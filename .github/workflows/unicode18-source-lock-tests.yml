@@ -1,0 +1,53 @@
+name: Unicode 18 Source-Lock Mutation Tests
+
+on:
+  push:
+    branches:
+      - "remediation/r1-u7-c-source-lock-tests"
+    paths:
+      - "unicode18-audit-tests/**"
+      - "docs/evidence/UNICODE18_UCD_RAW_BYTE_MANIFEST_2026-11-15.json"
+      - ".github/workflows/unicode18-source-lock-tests.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: unicode18-source-lock-tests-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  source-lock-contract:
+    name: Verify pinned source-lock contract (no network acquisition)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Checkout exact tested revision
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+
+      - name: Run mutation and regression tests
+        shell: bash
+        env:
+          PINNED_STABLE_MANIFEST_SHA256: "965655de97a82e6efc751d4e5f5c577c9c484eaf798af9a90f1a0203516ac27c"
+        run: |
+          set -euo pipefail
+          python3 --version
+          PYTHONPATH=unicode18-audit-tests python3 -m unittest discover \
+            -s unicode18-audit-tests -p 'test_*.py' -v
+          PYTHONPATH=unicode18-audit-tests python3 - <<'PY'
+          import os
+          from pathlib import Path
+          from source_lock import verify_manifest_bytes
+
+          raw = Path(
+              "docs/evidence/UNICODE18_UCD_RAW_BYTE_MANIFEST_2026-11-15.json"
+          ).read_bytes()
+          document = verify_manifest_bytes(
+              raw, os.environ["PINNED_STABLE_MANIFEST_SHA256"]
+          )
+          print("APPROVED_MANIFEST_LOCK=VERIFIED")
+          print("UNICODE_VERSION=" + document["unicode_version"])
+          print("LOCKED_FILES=" + str(len(document["files"])))
+          PY

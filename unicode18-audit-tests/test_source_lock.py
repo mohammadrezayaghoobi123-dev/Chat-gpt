@@ -102,9 +102,11 @@ class SourceLockTests(unittest.TestCase):
         changed = copy.deepcopy(self.manifest)
         changed["files"][0]["sha256"] = "0" * 64
         raw = json.dumps(changed, sort_keys=True, separators=(",", ":")).encode()
-        pinned = self.manifest["stable_manifest_sha256"]
-        with self.assertRaisesRegex(ValueError, "pinned stable manifest digest mismatch"):
-            verify_manifest_bytes(raw, pinned)
+        original_raw = json.dumps(self.manifest, sort_keys=True, separators=(",", ":")).encode()
+        with self.assertRaisesRegex(ValueError, "pinned raw manifest SHA-256 mismatch"):
+            verify_manifest_bytes(
+                raw, sha(original_raw), self.manifest["stable_manifest_sha256"]
+            )
 
     def test_m4_rejects_missing_inventory_entry(self):
         direct = dict(self.direct)
@@ -122,10 +124,13 @@ class SourceLockTests(unittest.TestCase):
         parsed = json.loads(raw.decode("utf-8"))
         self.assertNotEqual(
             canonical_stable_digest(parsed),
-            parsed["stable_manifest_sha256"],
+            self.manifest["stable_manifest_sha256"],
         )
-        with self.assertRaisesRegex(ValueError, "pinned stable manifest digest mismatch"):
-            self.verify(manifest=parsed)
+        original_raw = json.dumps(self.manifest, sort_keys=True, separators=(",", ":")).encode()
+        with self.assertRaisesRegex(ValueError, "pinned raw manifest SHA-256 mismatch"):
+            verify_manifest_bytes(
+                raw, sha(original_raw), self.manifest["stable_manifest_sha256"]
+            )
 
     def test_m6_rejects_matching_direct_and_zip_substitution(self):
         direct = dict(self.direct)

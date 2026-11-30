@@ -63,16 +63,26 @@ def make_manifest(files=None):
 class SourceLockTests(unittest.TestCase):
     def setUp(self):
         self.manifest, self.archive = make_manifest()
+        self.raw_manifest = json.dumps(
+            self.manifest, sort_keys=True, separators=(",", ":")
+        ).encode()
+        self.raw_manifest_sha256 = sha(self.raw_manifest)
         self.direct = dict(FILES)
         self.zip_members = dict(FILES)
 
     def verify(self, manifest=None, direct=None, zip_members=None, archive=None):
+        raw_manifest = self.raw_manifest
+        if manifest is not None:
+            raw_manifest = json.dumps(
+                manifest, sort_keys=True, separators=(",", ":")
+            ).encode()
         return verify_acquisition(
-            self.manifest if manifest is None else manifest,
+            raw_manifest,
+            self.raw_manifest_sha256,
+            self.manifest["stable_manifest_sha256"],
             self.archive if archive is None else archive,
             self.direct if direct is None else direct,
             self.zip_members if zip_members is None else zip_members,
-            self.manifest["stable_manifest_sha256"],
         )
 
     def test_p0_accepts_exact_locked_bytes(self):

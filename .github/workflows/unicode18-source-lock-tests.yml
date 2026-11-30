@@ -44,6 +44,8 @@ jobs:
           raw = Path(
               "docs/evidence/UNICODE18_UCD_RAW_BYTE_MANIFEST_2026-11-15.json"
           ).read_bytes()
+          import hashlib
+          print("RAW_MANIFEST_SHA256=" + hashlib.sha256(raw).hexdigest())
           document = verify_manifest_bytes(
               raw, os.environ["PINNED_STABLE_MANIFEST_SHA256"]
           )

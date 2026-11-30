@@ -131,7 +131,7 @@ class SourceLockTests(unittest.TestCase):
         direct = dict(self.direct)
         zipped = dict(self.zip_members)
         path = REQUIRED[2]
-        substitute = b"attacker-controlled"
+        substitute = b"X" * len(direct[path])
         direct[path] = substitute
         zipped[path] = substitute
         self.assertEqual(direct[path], zipped[path])

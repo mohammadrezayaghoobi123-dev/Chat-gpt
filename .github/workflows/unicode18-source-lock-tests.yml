@@ -30,6 +30,7 @@ jobs:
       - name: Run mutation and regression tests
         shell: bash
         env:
+          PINNED_RAW_MANIFEST_SHA256: "3613dfa8532b9886381912327b6ad273391161a92bfa49d3cf18a97aeab4eb51"
           PINNED_STABLE_MANIFEST_SHA256: "965655de97a82e6efc751d4e5f5c577c9c484eaf798af9a90f1a0203516ac27c"
         run: |
           set -euo pipefail
@@ -44,10 +45,10 @@ jobs:
           raw = Path(
               "docs/evidence/UNICODE18_UCD_RAW_BYTE_MANIFEST_2026-11-15.json"
           ).read_bytes()
-          import hashlib
-          print("RAW_MANIFEST_SHA256=" + hashlib.sha256(raw).hexdigest())
           document = verify_manifest_bytes(
-              raw, os.environ["PINNED_STABLE_MANIFEST_SHA256"]
+              raw,
+              os.environ["PINNED_RAW_MANIFEST_SHA256"],
+              os.environ["PINNED_STABLE_MANIFEST_SHA256"],
           )
           print("APPROVED_MANIFEST_LOCK=VERIFIED")
           print("UNICODE_VERSION=" + document["unicode_version"])

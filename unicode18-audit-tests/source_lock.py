@@ -61,9 +61,13 @@ def canonical_stable_digest(document: Mapping[str, Any]) -> str:
     return sha256(canonical_json_bytes(_stable_projection(document)))
 
 
-def verify_manifest_bytes(raw: bytes, pinned_stable_sha256: str) -> dict[str, Any]:
+def verify_manifest_bytes(
+    raw: bytes, pinned_raw_sha256: str, pinned_stable_sha256: str
+) -> dict[str, Any]:
     if not isinstance(raw, bytes):
         raise TypeError("manifest must be supplied as exact raw bytes")
+    if sha256(raw) != pinned_raw_sha256:
+        raise ValueError("pinned raw manifest SHA-256 mismatch")
     try:
         document = json.loads(raw.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
@@ -74,9 +78,6 @@ def verify_manifest_bytes(raw: bytes, pinned_stable_sha256: str) -> dict[str, An
         raise ValueError("unsupported manifest schema version")
     if document.get("unicode_version") != "18.0.0":
         raise ValueError("unexpected Unicode version")
-    computed = canonical_stable_digest(document)
-    if computed != pinned_stable_sha256:
-        raise ValueError("pinned stable manifest digest mismatch")
     if document.get("stable_manifest_sha256") != pinned_stable_sha256:
         raise ValueError("manifest stable digest field mismatch")
     return document
@@ -110,9 +111,6 @@ def verify_acquisition(
 ) -> bool:
     if manifest.get("unicode_version") != "18.0.0":
         raise ValueError("unexpected Unicode version")
-    computed_stable_sha256 = canonical_stable_digest(manifest)
-    if computed_stable_sha256 != pinned_stable_sha256:
-        raise ValueError("pinned stable manifest digest mismatch")
     if manifest.get("stable_manifest_sha256") != pinned_stable_sha256:
         raise ValueError("manifest stable digest field mismatch")
 

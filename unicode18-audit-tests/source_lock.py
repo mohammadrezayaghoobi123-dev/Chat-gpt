@@ -50,7 +50,7 @@ def _stable_projection(document: Mapping[str, Any]) -> dict[str, Any]:
                 "sha256": item["sha256"],
                 "zip_member_sha256": item["zip_member_sha256"],
                 "direct_vs_zip_equal": item["direct_vs_zip_equal"],
-                "header_validation": item.get("header_validation"),
+                "header_validation": item.get("header_validation", item.get("validation")),
             }
             for item in files
         ],

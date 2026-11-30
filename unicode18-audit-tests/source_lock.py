@@ -103,17 +103,16 @@ def _validate_inventory(document: Mapping[str, Any]) -> dict[str, Mapping[str, A
 
 
 def verify_acquisition(
-    manifest: Mapping[str, Any],
+    raw_manifest: bytes,
+    pinned_raw_sha256: str,
+    pinned_stable_sha256: str,
     archive_bytes: bytes,
     direct_files: Mapping[str, bytes],
     zip_members: Mapping[str, bytes],
-    pinned_stable_sha256: str,
 ) -> bool:
-    if manifest.get("unicode_version") != "18.0.0":
-        raise ValueError("unexpected Unicode version")
-    if manifest.get("stable_manifest_sha256") != pinned_stable_sha256:
-        raise ValueError("manifest stable digest field mismatch")
-
+    manifest = verify_manifest_bytes(
+        raw_manifest, pinned_raw_sha256, pinned_stable_sha256
+    )
     locked = _validate_inventory(manifest)
     required = set(REQUIRED_PATHS)
     if set(direct_files) != required or set(zip_members) != required:

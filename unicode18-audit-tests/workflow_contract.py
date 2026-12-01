@@ -187,6 +187,48 @@ def _is_blocked_stage_assignment(statement: ast.stmt) -> bool:
     )
 
 
+def _contains_workflow_source_read(
+    statements: list[ast.stmt], variable: str, expected_path: str
+) -> bool:
+    for statement in statements:
+        if not isinstance(statement, ast.Assign):
+            continue
+        if not any(
+            isinstance(target, ast.Name) and target.id == variable
+            for target in statement.targets
+        ):
+            continue
+        value = statement.value
+        if not (
+            isinstance(value, ast.Call)
+            and isinstance(value.func, ast.Attribute)
+            and value.func.attr == "read_text"
+            and isinstance(value.func.value, ast.Call)
+            and isinstance(value.func.value.func, ast.Name)
+            and value.func.value.func.id == "Path"
+            and value.func.value.args
+            and isinstance(value.func.value.args[0], ast.Constant)
+            and value.func.value.args[0].value == expected_path
+            and any(
+                keyword.arg == "encoding"
+                and isinstance(keyword.value, ast.Constant)
+                and keyword.value.value == "utf-8"
+                for keyword in value.keywords
+            )
+        ):
+            continue
+        return True
+    return False
+
+
+def _imports_module(tree: ast.Module, module_name: str) -> bool:
+    return any(
+        isinstance(node, ast.Import)
+        and any(alias.name == module_name for alias in node.names)
+        for node in tree.body
+    )
+
+
 def _validate_executable_gate(tree: ast.Module) -> None:
     main_functions = [
         node for node in tree.body
@@ -201,6 +243,36 @@ def _validate_executable_gate(tree: ast.Module) -> None:
         raise ValueError("workflow contract violated: one guarded acquisition try block is required")
     guarded = try_blocks[0]
     body = guarded.body
+
+    guard_calls = [
+        _attribute_call(statement, "workflow_contract", "validate_workflow_contract")
+        for statement in body
+    ]
+    guard_calls = [call for call in guard_calls if call is not None]
+    if (
+        not _imports_module(tree, "workflow_contract")
+        or len(guard_calls) != 1
+        or not (
+            len(guard_calls[0].args) == 2
+            and isinstance(guard_calls[0].args[0], ast.Name)
+            and guard_calls[0].args[0].id == "acquisition_workflow"
+            and isinstance(guard_calls[0].args[1], ast.Name)
+            and guard_calls[0].args[1].id == "mutation_workflow"
+        )
+        or not _contains_workflow_source_read(
+            body,
+            "acquisition_workflow",
+            ".github/workflows/unicode18-raw-byte-acquisition.yml",
+        )
+        or not _contains_workflow_source_read(
+            body,
+            "mutation_workflow",
+            ".github/workflows/unicode18-source-lock-tests.yml",
+        )
+    ):
+        raise ValueError(
+            "workflow contract violated: live acquisition must run the AST workflow-contract guard before network access"
+        )
 
     manifest_calls = [
         _attribute_call(statement, "source_lock", "verify_manifest_bytes")
@@ -259,14 +331,18 @@ def _validate_executable_gate(tree: ast.Module) -> None:
             )
 
     archive_position = _archive_fetch_position(body)
-    if archive_position is None or manifest_call.lineno >= archive_position:
+    if (
+        archive_position is None
+        or guard_calls[0].lineno >= archive_position
+        or manifest_call.lineno >= archive_position
+    ):
         raise ValueError(
             "workflow contract order violated: raw manifest preflight must precede archive network acquisition"
         )
 
     if not _has_direct_zip_mismatch_check(guarded):
         raise ValueError(
-            "workflow contract violated: executable direct-versus-ZIP byte comparison is required"
+            "workflow contract violated: direct-versus-ZIP mismatch branch must raise"
         )
     mismatch_positions = [
         child.lineno for child in ast.walk(guarded)
@@ -338,7 +414,7 @@ def _validate_executable_gate(tree: ast.Module) -> None:
     )
     if not blocked or not emits or not reraises or not blocked_stage:
         raise ValueError(
-            "workflow contract violated: exception path must record BLOCKED, emit the report, and re-raise"
+            "workflow contract violated: failure path must identify the blocked source-lock stage"
         )
     if not (blocked[0].lineno < emits[0].lineno < reraises[0].lineno):
         raise ValueError(
@@ -373,6 +449,8 @@ def validate_workflow_contract(
          "acquisition workflow must trigger its own audit"),
         ('      - "unicode18-audit-tests/source_lock.py"',
          "source-lock verifier changes must trigger live acquisition"),
+        ('      - "unicode18-audit-tests/workflow_contract.py"',
+         "workflow-contract guard changes must trigger live acquisition"),
         (f'      - "{MANIFEST_PATH}"',
          "manifest changes must trigger live acquisition"),
     )

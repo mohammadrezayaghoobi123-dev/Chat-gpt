@@ -349,7 +349,7 @@ class GitleaksAllowlistIntegrityTests(unittest.TestCase):
 
 
     def test_trusted_baseline_is_an_immutable_main_commit(self):
-        from validate_gitleaks_allowlists import TRUSTED_BASELINE_COMMIT
+        from validate_gitleaks_allowlists import TRUSTED_BASELINE_COMMIT, EXPECTED_FIXTURES
 
         self.assertRegex(TRUSTED_BASELINE_COMMIT, r"^[0-9a-f]{40}$")
         result = subprocess.run(
@@ -360,7 +360,13 @@ class GitleaksAllowlistIntegrityTests(unittest.TestCase):
             check=True,
         )
         baseline = tomllib.loads(result.stdout)
-        self.assertEqual(len(baseline.get("allowlists", [])), 15)
+        baseline_allowlists = baseline.get("allowlists", [])
+        self.assertEqual(len(baseline_allowlists), 17)
+        legacy_allowlists = [
+            entry for entry in baseline_allowlists
+            if entry.get("description") not in EXPECTED_FIXTURES
+        ]
+        self.assertEqual(len(legacy_allowlists), 15)
 
 if __name__ == "__main__":
     unittest.main()

@@ -135,27 +135,56 @@ def _archive_fetch_position(statements: list[ast.stmt]) -> int | None:
     return None
 
 
-def _has_direct_zip_mismatch_check(node: ast.AST) -> bool:
-    for child in ast.walk(node):
-        if not isinstance(child, ast.Compare):
-            continue
-        if not (
-            isinstance(child.left, ast.Name)
-            and child.left.id == "packaged"
-            and len(child.ops) == 1
-            and isinstance(child.ops[0], ast.NotEq)
-        ):
-            continue
-        if any(
+def _is_direct_zip_mismatch_condition(node: ast.AST) -> bool:
+    return (
+        isinstance(node, ast.Compare)
+        and isinstance(node.left, ast.Name)
+        and node.left.id == "packaged"
+        and len(node.ops) == 1
+        and isinstance(node.ops[0], ast.NotEq)
+        and any(
             isinstance(item, ast.Subscript)
             and isinstance(item.value, ast.Name)
             and item.value.id == "direct"
             and isinstance(item.slice, ast.Name)
             and item.slice.id == "path"
-            for item in child.comparators
+            for item in node.comparators
+        )
+    )
+
+
+def _has_direct_zip_mismatch_check(node: ast.AST) -> bool:
+    for child in ast.walk(node):
+        if not isinstance(child, ast.If):
+            continue
+        if _is_direct_zip_mismatch_condition(child.test) and any(
+            isinstance(statement, ast.Raise) for statement in child.body
         ):
             return True
     return False
+
+
+def _is_blocked_stage_assignment(statement: ast.stmt) -> bool:
+    if not isinstance(statement, ast.Assign):
+        return False
+    target_ok = any(
+        isinstance(target, ast.Subscript)
+        and isinstance(target.value, ast.Name)
+        and target.value.id == "report"
+        and isinstance(target.slice, ast.Constant)
+        and target.slice.value == "source_lock_verification"
+        for target in statement.targets
+    )
+    value = statement.value
+    return (
+        target_ok
+        and isinstance(value, ast.BinOp)
+        and isinstance(value.op, ast.Add)
+        and isinstance(value.left, ast.Constant)
+        and value.left.value == "BLOCKED_AT_STAGE:"
+        and isinstance(value.right, ast.Name)
+        and value.right.id == "stage"
+    )
 
 
 def _validate_executable_gate(tree: ast.Module) -> None:
@@ -207,14 +236,27 @@ def _validate_executable_gate(tree: ast.Module) -> None:
     ):
         raise ValueError("workflow contract violated: manifest preflight arguments are incomplete")
 
-    expected_gate_keywords = {
-        "raw_manifest", "pinned_raw_sha256", "pinned_stable_sha256",
-        "archive_bytes", "direct_files", "zip_members",
+    expected_gate_bindings = {
+        "raw_manifest": "raw_manifest",
+        "pinned_raw_sha256": "PINNED_RAW_MANIFEST_SHA256",
+        "pinned_stable_sha256": "PINNED_STABLE_MANIFEST_SHA256",
+        "archive_bytes": "archive_bytes",
+        "direct_files": "direct",
+        "zip_members": "zip_members",
     }
-    if not expected_gate_keywords.issubset(
-        {keyword.arg for keyword in gate_call.keywords}
-    ):
+    actual_gate_bindings = {
+        keyword.arg: keyword.value
+        for keyword in gate_call.keywords
+        if keyword.arg is not None
+    }
+    if set(expected_gate_bindings) - set(actual_gate_bindings):
         raise ValueError("workflow contract violated: acquisition gate arguments are incomplete")
+    for argument, expected_name in expected_gate_bindings.items():
+        value = actual_gate_bindings[argument]
+        if not isinstance(value, ast.Name) or value.id != expected_name:
+            raise ValueError(
+                "workflow contract violated: acquisition gate must bind the acquired raw-byte inputs"
+            )
 
     archive_position = _archive_fetch_position(body)
     if archive_position is None or manifest_call.lineno >= archive_position:
@@ -291,15 +333,7 @@ def _validate_executable_gate(tree: ast.Module) -> None:
         if isinstance(statement, ast.Raise) and statement.exc is None
     ]
     blocked_stage = any(
-        isinstance(statement, ast.Assign)
-        and any(
-            isinstance(target, ast.Subscript)
-            and isinstance(target.value, ast.Name)
-            and target.value.id == "report"
-            and isinstance(target.slice, ast.Constant)
-            and target.slice.value == "source_lock_verification"
-            for target in statement.targets
-        )
+        _is_blocked_stage_assignment(statement)
         for statement in handler_body
     )
     if not blocked or not emits or not reraises or not blocked_stage:

@@ -71,6 +71,46 @@ class WorkflowContractMutationTests(unittest.TestCase):
             expected="acquisition gate must be an executable top-level verification call",
         )
 
+    def test_rejects_gate_nested_under_unreachable_branch(self):
+        executable_call = (
+            "                  source_lock.verify_acquisition(\n"
+            "                      raw_manifest=raw_manifest,\n"
+            "                      pinned_raw_sha256=PINNED_RAW_MANIFEST_SHA256,\n"
+            "                      pinned_stable_sha256=PINNED_STABLE_MANIFEST_SHA256,\n"
+            "                      archive_bytes=archive_bytes,\n"
+            "                      direct_files=direct,\n"
+            "                      zip_members=zip_members,\n"
+            "                  )\n"
+        )
+        nested_call = (
+            "                  if False:\n"
+            "                      source_lock.verify_acquisition(\n"
+            "                          raw_manifest=raw_manifest,\n"
+            "                          pinned_raw_sha256=PINNED_RAW_MANIFEST_SHA256,\n"
+            "                          pinned_stable_sha256=PINNED_STABLE_MANIFEST_SHA256,\n"
+            "                          archive_bytes=archive_bytes,\n"
+            "                          direct_files=direct,\n"
+            "                          zip_members=zip_members,\n"
+            "                      )\n"
+        )
+        self.assertEqual(self.acquisition.count(executable_call), 1)
+        changed = self.acquisition.replace(executable_call, nested_call, 1)
+        self.assert_rejected(
+            acquisition=changed,
+            expected="acquisition gate must be an executable top-level verification call",
+        )
+
+    def test_rejects_removal_of_direct_zip_inequality_guard(self):
+        changed = self.acquisition.replace(
+            "if packaged != direct[path]:",
+            "if packaged == direct[path]:",
+            1,
+        )
+        self.assert_rejected(
+            acquisition=changed,
+            expected="executable direct-versus-ZIP byte comparison is required",
+        )
+
     def test_rejects_acquisition_gate_bypass(self):
         changed = self.acquisition.replace(
             "source_lock.verify_acquisition(",

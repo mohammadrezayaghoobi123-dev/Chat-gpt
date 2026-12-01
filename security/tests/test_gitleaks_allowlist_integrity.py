@@ -336,5 +336,16 @@ class GitleaksAllowlistIntegrityTests(unittest.TestCase):
                 self.assertEqual(actual_paths, expected_paths)
 
 
+
+    def test_allowlist_integrity_workflow_pins_every_action_to_full_commit_sha(self):
+        workflow = (ROOT / ".github" / "workflows" / "gitleaks-allowlist-integrity.yml").read_text(
+            encoding="utf-8"
+        )
+        action_refs = re.findall(r"^\\s*uses:\\s*([^\\s#]+)", workflow, re.MULTILINE)
+        self.assertGreaterEqual(len(action_refs), 2)
+        for action_ref in action_refs:
+            with self.subTest(action_ref=action_ref):
+                self.assertRegex(action_ref, r"^[^@]+@[0-9a-f]{40}$")
+
 if __name__ == "__main__":
     unittest.main()

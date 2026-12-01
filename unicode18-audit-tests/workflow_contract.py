@@ -268,7 +268,7 @@ def _validate_executable_gate(tree: ast.Module) -> None:
 
     if not _has_direct_zip_mismatch_check(guarded):
         raise ValueError(
-            "workflow contract violated: executable direct-versus-ZIP byte comparison is required"
+            "workflow contract violated: executable direct-versus-ZIP byte comparison is required; direct-versus-ZIP mismatch branch must raise"
         )
     mismatch_positions = [
         child.lineno for child in ast.walk(guarded)
@@ -335,7 +335,7 @@ def _validate_executable_gate(tree: ast.Module) -> None:
     )
     if not blocked or not emits or not reraises or not blocked_stage:
         raise ValueError(
-            "workflow contract violated: exception path must record BLOCKED, emit the report, and re-raise"
+            "workflow contract violated: exception path must record BLOCKED, emit the report, and re-raise; failure path must identify the blocked source-lock stage"
         )
     if not (blocked[0].lineno < emits[0].lineno < reraises[0].lineno):
         raise ValueError(

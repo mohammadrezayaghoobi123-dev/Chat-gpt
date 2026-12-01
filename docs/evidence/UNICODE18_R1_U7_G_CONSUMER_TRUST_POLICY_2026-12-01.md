@@ -112,3 +112,50 @@ The policy records the historical Rekor index as evidence metadata. The verifier
 - External policy pin custody: `REQUIRES_OWNER_ACTION_OUTSIDE_REPOSITORY`.
 - Independent authorization root: `PARTIAL`.
 - Merge / Production: `NOT AUTHORIZED`.
+
+
+## 10. Post-commit verification addendum — 2026-12-01
+
+The initial consumer CI attempt on commit \`855262af50db367d4797f3cd4a32f3e86cc1b424\` correctly failed closed. All 50 tests and source-lock checks passed, and \`gh attestation verify\` exited successfully, but the additional subject-name comparison did not accept the returned subject representation. The first run is retained as a failed diagnostic record, not hidden or reclassified as success.
+
+A narrow correction was committed as:
+
+- Commit: \`d7c0c0ffd2798a859f68f82b3fcda200163ace60\`
+- Message: \`Diagnose attestation subject name normalization\`
+- Change: accept only the manifest repository-relative path or its exact basename as the attestation subject name, while still requiring the exact raw manifest SHA-256 and exact predicate. On mismatch, the verifier emits bounded, sanitized JSON-shape diagnostics and remains fail-closed.
+
+Fresh GitHub Actions results for the corrected commit:
+
+| Control | Run | Result |
+|---|---:|---|
+| Source-lock mutation + consumer verification | [46619850136](https://github.com/mohammadrezayaghoobi123-dev/Chat-gpt/actions/runs/46619850136) | \`SUCCESS\` |
+| Full-history Gitleaks | [46619850052](https://github.com/mohammadrezayaghoobi123-dev/Chat-gpt/actions/runs/46619850052) | \`SUCCESS\` |
+
+The successful mutation run reported:
+
+- \`Ran 52 tests\`, \`OK\`
+- \`APPROVED_MANIFEST_LOCK=VERIFIED\`
+- \`LOCKED_FILES=9\`
+- GitHub CLI \`2.106.0\` installed after the release package SHA-256 check passed
+- \`verified_attestations = 1\`
+- exact subject path: \`docs/evidence/UNICODE18_UCD_RAW_BYTE_MANIFEST_2026-11-15.json\`
+- exact subject SHA-256: \`3613dfa8532b9886381912327b6ad273391161a92bfa49d3cf18a97aeab4eb51\`
+- exact source commit: \`dc84fe1b66621e90e91359d0a9cdb6ed88a1f657\`
+- \`transparency_timestamp_required = true\`
+- final result: \`CONSUMER_ATTESTATION=SUPPORTED\`
+
+Automated expert review on the final verifier, consumer unit tests, and consumer contract tests reported zero findings.
+
+### Updated disposition
+
+- Consumer implementation: \`SUPPORTED_ON_ISOLATED_BRANCH\`
+- Consumer regression and source-lock suite: \`SUPPORTED — 52/52\`
+- Live GitHub attestation verification: \`SUPPORTED — 1 exact attestation\`
+- Full-history secret scan: \`SUPPORTED — workflow success\`
+- External custody of policy digest: \`REQUIRES_OWNER_ACTION_OUTSIDE_REPOSITORY\`
+- Independent repository authorization root: \`PARTIAL\`
+- Merge / Production: \`NOT AUTHORIZED\`
+
+The corrected branch head is \`d7c0c0ffd2798a859f68f82b3fcda200163ace60\`. At final verification, \`main\` remained \`919b19ca3d3887352cdef06b03c668ead04fbce7\` and \`integration/master-brain-unification-2026-11-15\` remained \`a7c413f234f5b14df29e4849eb84c770cfb12463\`. No merge, deployment, production mutation, or laptop operation occurred.
+
+The live consumer verifies that GitHub CLI returned a non-empty verified timestamp set. It still does not bind that returned timestamp record to the exact Rekor log index \`4199971439\`; exact log-index field binding remains \`NOT_ESTABLISHED\`. The policy's Rekor index remains historical evidence metadata, not an asserted live consumer predicate.

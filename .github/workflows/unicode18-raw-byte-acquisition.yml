@@ -10,6 +10,7 @@ on:
     paths:
       - ".github/workflows/unicode18-raw-byte-acquisition.yml"
       - "unicode18-audit-tests/source_lock.py"
+      - "unicode18-audit-tests/workflow_contract.py"
       - "docs/evidence/UNICODE18_UCD_RAW_BYTE_MANIFEST_2026-11-15.json"
 
 permissions: {}
@@ -58,6 +59,7 @@ jobs:
 
           sys.path.insert(0, str(Path.cwd() / "unicode18-audit-tests"))
           import source_lock
+          import workflow_contract
 
           VERSION = "18.0.0"
           MANIFEST_PATH = Path("docs/evidence/UNICODE18_UCD_RAW_BYTE_MANIFEST_2026-11-15.json")
@@ -133,6 +135,7 @@ jobs:
                   "## Unicode 18.0.0 raw-byte acquisition report",
                   "",
                   "- Status: **" + str(report.get("status", "UNKNOWN")) + "**",
+                  "- Workflow contract verification: **" + str(report.get("workflow_contract_verification", "UNKNOWN")) + "**",
                   "- Source-lock verification: **" + str(report.get("source_lock_verification", "UNKNOWN")) + "**",
                   "- Acquired at (UTC): " + str(report.get("acquired_at_utc", "NOT_COMPLETED")),
                   "- Run ID / attempt: " + str(environment.get("github_run_id", "UNKNOWN")) + " / " + str(environment.get("github_run_attempt", "UNKNOWN")),
@@ -432,6 +435,7 @@ jobs:
                   "cross_representation_status": "NOT_COMPLETED",
                   "stable_manifest_sha256": None,
                   "source_lock_verification": "NOT_COMPLETED",
+                  "workflow_contract_verification": "NOT_COMPLETED",
                   "raw_source_contents_logged": False,
                   "artifacts_uploaded": False,
                   "independent_publisher_corroboration": "NOT_ESTABLISHED",
@@ -439,8 +443,19 @@ jobs:
                   "independent_reproduction_scope": "separate curl/unzip job environment; same GitHub Actions control plane; cloud-provider independence NOT_ESTABLISHED",
                   "manifest_or_source_lock_modified": False,
               }
-              stage = "source_lock_manifest_preflight"
+              stage = "workflow_contract_preflight"
               try:
+                  acquisition_workflow = Path(
+                      ".github/workflows/unicode18-raw-byte-acquisition.yml"
+                  ).read_text(encoding="utf-8")
+                  mutation_workflow = Path(
+                      ".github/workflows/unicode18-source-lock-tests.yml"
+                  ).read_text(encoding="utf-8")
+                  workflow_contract.validate_workflow_contract(
+                      acquisition_workflow, mutation_workflow
+                  )
+                  report["workflow_contract_verification"] = "SUPPORTED"
+                  stage = "source_lock_manifest_preflight"
                   raw_manifest = MANIFEST_PATH.read_bytes()
                   source_lock.verify_manifest_bytes(
                       raw_manifest,
@@ -534,6 +549,8 @@ jobs:
                   report["acquired_at_utc"] = datetime.now(timezone.utc).isoformat()
               except Exception as exc:
                   report["status"] = "BLOCKED"
+                  if stage == "workflow_contract_preflight":
+                      report["workflow_contract_verification"] = "BLOCKED_AT_STAGE:" + stage
                   report["source_lock_verification"] = "BLOCKED_AT_STAGE:" + stage
                   report["failed_stage"] = stage
                   report["failure"] = {

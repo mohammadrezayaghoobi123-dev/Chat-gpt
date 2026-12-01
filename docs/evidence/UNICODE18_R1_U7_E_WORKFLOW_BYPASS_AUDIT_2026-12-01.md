@@ -3,7 +3,7 @@
 **Audit date:** 2026-12-01  
 **Scope branch:** `remediation/r1-u7-c-source-lock-tests`  
 **Implementation baseline commit:** `f86caa886e7950b82001b39396ccb4071f8993dd`  
-**Previous baseline (R1-U7-C):** `80fdf50249bcb7ee34c8a6d03a`  
+**Previous baseline (R1-U7-C):** `80fdf50249bcb7ee34c8aeb10bab7a6154ec75ce`  
 **Disposition:** Test-branch only; no merge or deployment.
 
 ## 1. Objective

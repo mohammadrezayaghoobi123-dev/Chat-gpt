@@ -49,6 +49,17 @@ class WorkflowContractMutationTests(unittest.TestCase):
             expected="manifest preflight must use source_lock",
         )
 
+    def test_rejects_gate_that_exists_only_in_a_comment(self):
+        changed = self.acquisition.replace(
+            "                  source_lock.verify_acquisition(",
+            "                  # source_lock.verify_acquisition(",
+            1,
+        )
+        self.assert_rejected(
+            acquisition=changed,
+            expected="must be an executable top-level verification call",
+        )
+
     def test_rejects_acquisition_gate_bypass(self):
         changed = self.acquisition.replace(
             "source_lock.verify_acquisition(",

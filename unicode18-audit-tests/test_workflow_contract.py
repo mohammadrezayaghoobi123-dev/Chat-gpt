@@ -46,18 +46,29 @@ class WorkflowContractMutationTests(unittest.TestCase):
         )
         self.assert_rejected(
             acquisition=changed,
-            expected="manifest preflight must use source_lock",
+            expected="manifest preflight must be an executable top-level verification call",
         )
 
     def test_rejects_gate_that_exists_only_in_a_comment(self):
+        executable_call = (
+            "                  source_lock.verify_acquisition(\n"
+            "                      raw_manifest=raw_manifest,\n"
+            "                      pinned_raw_sha256=PINNED_RAW_MANIFEST_SHA256,\n"
+            "                      pinned_stable_sha256=PINNED_STABLE_MANIFEST_SHA256,\n"
+            "                      archive_bytes=archive_bytes,\n"
+            "                      direct_files=direct,\n"
+            "                      zip_members=zip_members,\n"
+            "                  )\n"
+        )
+        self.assertEqual(self.acquisition.count(executable_call), 1)
         changed = self.acquisition.replace(
-            "                  source_lock.verify_acquisition(",
-            "                  # source_lock.verify_acquisition(",
+            executable_call,
+            "                  # source_lock.verify_acquisition intentionally disabled\n",
             1,
         )
         self.assert_rejected(
             acquisition=changed,
-            expected="must be an executable top-level verification call",
+            expected="acquisition gate must be an executable top-level verification call",
         )
 
     def test_rejects_acquisition_gate_bypass(self):
@@ -68,7 +79,7 @@ class WorkflowContractMutationTests(unittest.TestCase):
         )
         self.assert_rejected(
             acquisition=changed,
-            expected="acquired bytes must pass the source-lock gate",
+            expected="acquisition gate must be an executable top-level verification call",
         )
 
     def test_rejects_supported_status_before_gate(self):
@@ -80,7 +91,7 @@ class WorkflowContractMutationTests(unittest.TestCase):
         changed = changed.replace(gate, success + gate, 1)
         self.assert_rejected(
             acquisition=changed,
-            expected="the lock gate must precede a SUPPORTED report",
+            expected="the executable lock gate must precede SUPPORTED",
         )
 
     def test_rejects_failure_handler_without_reraise(self):
@@ -89,7 +100,7 @@ class WorkflowContractMutationTests(unittest.TestCase):
         changed = self.acquisition.replace(failure_tail, "                  emit_report(report)\n", 1)
         self.assert_rejected(
             acquisition=changed,
-            expected="failure handler must emit BLOCKED evidence and re-raise",
+            expected="exception path must record BLOCKED, emit the report, and re-raise",
         )
 
     def test_source_lock_changes_trigger_live_acquisition(self):

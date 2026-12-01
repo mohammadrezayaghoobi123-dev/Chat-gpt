@@ -347,5 +347,20 @@ class GitleaksAllowlistIntegrityTests(unittest.TestCase):
             with self.subTest(action_ref=action_ref):
                 self.assertRegex(action_ref, r"^[^@]+@[0-9a-f]{40}$")
 
+
+    def test_trusted_baseline_is_an_immutable_main_commit(self):
+        from validate_gitleaks_allowlists import TRUSTED_BASELINE_COMMIT
+
+        self.assertRegex(TRUSTED_BASELINE_COMMIT, r"^[0-9a-f]{40}$")
+        result = subprocess.run(
+            ["git", "show", f"{TRUSTED_BASELINE_COMMIT}:.gitleaks.toml"],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        baseline = tomllib.loads(result.stdout)
+        self.assertEqual(len(baseline.get("allowlists", [])), 15)
+
 if __name__ == "__main__":
     unittest.main()

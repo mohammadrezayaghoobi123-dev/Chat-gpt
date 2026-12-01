@@ -35,6 +35,7 @@ EXPECTED_LINE_EXCEPTIONS = {
     "Computed scheduler idempotency identifier line 277 (2729a325).": ("2729a325991c989cbab182967135aa76f864ac29", "cloud-engineering-connector/worker.js", 277),
 }
 EXPECTED_ALLOWLIST_COUNT = 30
+TRUSTED_BASELINE_COMMIT = "919b19ca3d3887352cdef06b03c668ead04fbce7"
 
 
 def _invalid_regex(pattern: str) -> bool:
@@ -87,14 +88,14 @@ def validate_config(config: dict, repo_root: pathlib.Path) -> list[str]:
         return errors
 
     baseline_result = subprocess.run(
-        ["git", "show", "origin/main:.gitleaks.toml"],
+        ["git", "show", f"{TRUSTED_BASELINE_COMMIT}:.gitleaks.toml"],
         cwd=repo_root,
         capture_output=True,
         text=True,
         check=False,
     )
     if baseline_result.returncode != 0:
-        errors.append("trusted origin/main Gitleaks baseline is unavailable")
+        errors.append("trusted immutable Gitleaks baseline commit is unavailable")
         return errors
     try:
         baseline_config = tomllib.loads(baseline_result.stdout)

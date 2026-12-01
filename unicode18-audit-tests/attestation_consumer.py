@@ -183,6 +183,47 @@ def build_verify_command(
     ]
 
 
+def _verification_output_diagnostic(document: Any) -> dict[str, Any]:
+    """Return bounded, non-secret shape data to diagnose strict parser mismatches."""
+    diagnostic: dict[str, Any] = {"top_level_type": type(document).__name__}
+    if not isinstance(document, list):
+        return diagnostic
+    diagnostic["attestation_count"] = len(document)
+    entries = []
+    for item in document[:5]:
+        if not isinstance(item, dict):
+            entries.append({"item_type": type(item).__name__})
+            continue
+        entry: dict[str, Any] = {"item_keys": sorted(item.keys())}
+        result = item.get("verificationResult")
+        if isinstance(result, dict):
+            entry["verification_result_keys"] = sorted(result.keys())
+            statement = result.get("statement")
+            if isinstance(statement, dict):
+                subjects = statement.get("subject")
+                entry["predicate_type"] = statement.get("predicateType")
+                entry["subjects"] = [
+                    {
+                        "name": subject.get("name"),
+                        "digest_keys": sorted(subject.get("digest", {}).keys())
+                        if isinstance(subject.get("digest"), dict) else [],
+                        "sha256": subject.get("digest", {}).get("sha256")
+                        if isinstance(subject.get("digest"), dict) else None,
+                    }
+                    for subject in subjects[:5]
+                    if isinstance(subject, dict)
+                ] if isinstance(subjects, list) else {"type": type(subjects).__name__}
+            signature = result.get("signature")
+            certificate = signature.get("certificate") if isinstance(signature, dict) else None
+            entry["certificate_keys"] = sorted(certificate.keys()) if isinstance(certificate, dict) else []
+            timestamps = result.get("verifiedTimestamps")
+            entry["verified_timestamp_count"] = len(timestamps) if isinstance(timestamps, list) else None
+            entry["verified_timestamp_keys"] = sorted(timestamps[0].keys()) if isinstance(timestamps, list) and timestamps and isinstance(timestamps[0], dict) else []
+        entries.append(entry)
+    diagnostic["entries"] = entries
+    return diagnostic
+
+
 def validate_verification_output(output: str | bytes, policy: Mapping[str, Any]) -> dict[str, Any]:
     """Require a successful CLI verification result for the exact subject and evidence."""
     document = _decode_json(output, "GitHub CLI verification output")
@@ -208,7 +249,7 @@ def validate_verification_output(output: str | bytes, policy: Mapping[str, Any])
             continue
         subject_matches = any(
             isinstance(subject, dict)
-            and subject.get("name") == expected_path
+            and subject.get("name") in {expected_path, Path(expected_path).name}
             and isinstance(subject.get("digest"), dict)
             and subject["digest"].get("sha256") == expected_digest
             for subject in subjects
@@ -228,7 +269,8 @@ def validate_verification_output(output: str | bytes, policy: Mapping[str, Any])
         verified += 1
 
     if verified == 0:
-        raise ValueError("no verified attestation matches the pinned subject and predicate")
+        diagnostic = json.dumps(_verification_output_diagnostic(document), sort_keys=True)
+        raise ValueError("no verified attestation matches the pinned subject and predicate; output_shape=" + diagnostic)
     return {
         "status": "SUPPORTED",
         "verified_attestations": verified,

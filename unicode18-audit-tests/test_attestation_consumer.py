@@ -133,6 +133,18 @@ class AttestationConsumerTests(unittest.TestCase):
         self.assertEqual(result["verified_attestations"], 1)
         self.assertEqual(result["subject_sha256"], MANIFEST_SHA256)
 
+    def test_accepts_subject_basename_when_digest_is_exact(self):
+        report = report_document()
+        report[0]["verificationResult"]["statement"]["subject"][0]["name"] = Path(MANIFEST_PATH).name
+        result = validate_verification_output(json.dumps(report), policy_document())
+        self.assertEqual(result["subject_sha256"], MANIFEST_SHA256)
+
+    def test_reports_sanitized_shape_when_subject_does_not_match(self):
+        report = report_document()
+        report[0]["verificationResult"]["statement"]["subject"][0]["name"] = "unexpected-name"
+        with self.assertRaisesRegex(ValueError, "output_shape=.*unexpected-name"):
+            validate_verification_output(json.dumps(report), policy_document())
+
     def test_rejects_subject_digest_substitution(self):
         report = report_document()
         report[0]["verificationResult"]["statement"]["subject"][0]["digest"]["sha256"] = "0" * 64

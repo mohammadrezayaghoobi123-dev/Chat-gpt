@@ -30,7 +30,8 @@ jobs:
       - name: Checkout pinned source-lock verifier
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: ${{ github.ref }}
+          ref: ${{ github.sha }}
+          persist-credentials: false
       - name: Run bounded integrity checks and dual-path acquisition
         shell: bash
         run: |
@@ -531,6 +532,7 @@ jobs:
                   report["acquired_at_utc"] = datetime.now(timezone.utc).isoformat()
               except Exception as exc:
                   report["status"] = "BLOCKED"
+                  report["source_lock_verification"] = "BLOCKED_AT_STAGE:" + stage
                   report["failed_stage"] = stage
                   report["failure"] = {
                       "type": type(exc).__name__,

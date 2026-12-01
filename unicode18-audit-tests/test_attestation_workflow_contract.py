@@ -38,7 +38,7 @@ class ManifestAttestationWorkflowTests(unittest.TestCase):
             "verify_manifest_bytes",
             f"uses: actions/attest@{ATTEST_ACTION_SHA}",
             f"subject-path: {MANIFEST_PATH}",
-            f'GH_VERSION="{GH_VERSION}"',
+            f'      GH_VERSION: "{GH_VERSION}"',
             GH_DEB_SHA256,
             "gh attestation verify",
             f"--repo {REPOSITORY}",

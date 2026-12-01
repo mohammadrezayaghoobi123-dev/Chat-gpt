@@ -7,6 +7,7 @@ on:
     paths:
       - "unicode18-audit-tests/**"
       - "docs/evidence/UNICODE18_UCD_RAW_BYTE_MANIFEST_2026-11-15.json"
+      - "docs/evidence/UNICODE18_ATTESTATION_CONSUMER_POLICY_2026-12-01.json"
       - ".gitleaks.toml"
       - ".github/workflows/unicode18-source-lock-tests.yml"
       - ".github/workflows/unicode18-raw-byte-acquisition.yml"
@@ -14,6 +15,7 @@ on:
 
 permissions:
   contents: read
+  attestations: read
 
 concurrency:
   group: unicode18-source-lock-tests-${{ github.ref }}
@@ -23,7 +25,10 @@ jobs:
   source-lock-contract:
     name: Verify pinned source-lock contract (no network acquisition)
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      attestations: read
     steps:
       - name: Checkout exact tested revision
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -57,3 +62,28 @@ jobs:
           print("UNICODE_VERSION=" + document["unicode_version"])
           print("LOCKED_FILES=" + str(len(document["files"])))
           PY
+
+
+      - name: Install patched GitHub CLI with release checksum verification
+        shell: bash
+        env:
+          GH_VERSION: "2.106.0"
+          GH_DEB_SHA256: "d76d387b8fe7619b9b7bfdf40883fa2b38f6e80cf773a3f4b1fcd5e8070ab346"
+        run: |
+          set -euo pipefail
+          deb="$RUNNER_TEMP/gh_2.106.0_linux_amd64.deb"
+          url="https://github.com/cli/cli/releases/download/v2.106.0/gh_2.106.0_linux_amd64.deb"
+          curl --fail --location --silent --show-error --retry 3 "$url" --output "$deb"
+          printf '%s  %s\n' "$GH_DEB_SHA256" "$deb" | sha256sum --check
+          sudo dpkg --install "$deb"
+          gh --version
+          gh version | grep -F "gh version 2.106.0"
+
+      - name: Verify the exact pinned manifest attestation as a consumer
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UNICODE18_TRUST_POLICY_SHA256: "0595cce954566d7dc2d7c7339c14b51649a8421c0be2cc35b9c8c88187d6e7ae"
+        run: |
+          set -euo pipefail
+          PYTHONPATH=unicode18-audit-tests python3 unicode18-audit-tests/attestation_consumer.py --policy docs/evidence/UNICODE18_ATTESTATION_CONSUMER_POLICY_2026-12-01.json --repository-root .

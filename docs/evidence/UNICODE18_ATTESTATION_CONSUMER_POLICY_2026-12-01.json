@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "policy_id": "UNICODE18-MANIFEST-CONSUMER-TRUST-V1",
+  "subject": {
+    "path": "docs/evidence/UNICODE18_UCD_RAW_BYTE_MANIFEST_2026-11-15.json",
+    "sha256": "3613dfa8532b9886381912327b6ad273391161a92bfa49d3cf18a97aeab4eb51"
+  },
+  "source": {
+    "repository": "mohammadrezayaghoobi123-dev/Chat-gpt",
+    "ref": "refs/heads/remediation/r1-u7-c-source-lock-tests",
+    "commit": "dc84fe1b66621e90e91359d0a9cdb6ed88a1f657"
+  },
+  "signer": {
+    "workflow": "mohammadrezayaghoobi123-dev/Chat-gpt/.github/workflows/unicode18-source-lock-attestation.yml",
+    "minimum_gh_cli_version": "2.106.0"
+  },
+  "predicate_type": "https://slsa.dev/provenance/v1",
+  "stable_manifest_sha256": "965655de97a82e6efc751d4e5f5c577c9c484eaf798af9a90f1a0203516ac27c",
+  "attestation_record": {
+    "github_attestation_id": "74518484",
+    "rekor_log_index": 4199971439
+  },
+  "trust_assessment": {
+    "exact_manifest_subject": "SUPPORTED",
+    "exact_source_provenance": "SUPPORTED_FOR_PINNED_COMMIT",
+    "independent_repository_trust_root": "PARTIAL",
+    "consumer_acceptance": "REQUIRES_EXTERNAL_POLICY_PIN",
+    "automatic_acceptance": false
+  }
+}

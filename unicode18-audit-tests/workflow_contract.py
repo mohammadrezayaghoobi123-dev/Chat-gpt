@@ -197,11 +197,13 @@ def _validate_executable_gate(tree: ast.Module) -> None:
     if not _contains_raw_manifest_read(body):
         raise ValueError("workflow contract violated: verifier input must come from raw manifest bytes")
 
-    expected_manifest_keywords = {
-        "raw", "pinned_raw_sha256", "pinned_stable_sha256"
-    }
-    if not expected_manifest_keywords.issubset(
-        {keyword.arg for keyword in manifest_call.keywords}
+    if len(manifest_call.args) != 3 or not (
+        isinstance(manifest_call.args[0], ast.Name)
+        and manifest_call.args[0].id == "raw_manifest"
+        and isinstance(manifest_call.args[1], ast.Name)
+        and manifest_call.args[1].id == "PINNED_RAW_MANIFEST_SHA256"
+        and isinstance(manifest_call.args[2], ast.Name)
+        and manifest_call.args[2].id == "PINNED_STABLE_MANIFEST_SHA256"
     ):
         raise ValueError("workflow contract violated: manifest preflight arguments are incomplete")
 

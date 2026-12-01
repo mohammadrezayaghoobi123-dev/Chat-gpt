@@ -101,6 +101,7 @@ jobs:
             --repo "$GITHUB_REPOSITORY" \
             --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/unicode18-source-lock-attestation.yml" \
             --source-ref "$GITHUB_REF" \
+            --source-digest "$GITHUB_SHA" \
             --predicate-type "https://slsa.dev/provenance/v1"
           printf '\n- Manifest attestation verification: **SUPPORTED**\n' >> "$GITHUB_STEP_SUMMARY"
           printf -- '- Source commit: `%s`\n' "$GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"

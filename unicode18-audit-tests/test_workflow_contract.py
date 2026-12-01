@@ -24,11 +24,15 @@ class WorkflowContractMutationTests(unittest.TestCase):
                 self.mutation if mutation is None else mutation,
             )
 
-    def test_requires_live_ast_guard_before_network_acquisition(self):
-        self.assert_rejected(
-            acquisition=self.acquisition,
-            expected="live acquisition must run the AST workflow-contract guard before network access",
+    def test_live_ast_guard_runs_before_network_acquisition(self):
+        validate_workflow_contract(self.acquisition, self.mutation)
+        guard = self.acquisition.index(
+            "workflow_contract.validate_workflow_contract("
         )
+        network = self.acquisition.index(
+            "archive_bytes, archive_meta = fetch_exact(ARCHIVE_URL"
+        )
+        self.assertLess(guard, network)
 
     def test_accepts_current_fail_closed_contract(self):
         validate_workflow_contract(self.acquisition, self.mutation)
@@ -176,8 +180,8 @@ class WorkflowContractMutationTests(unittest.TestCase):
 
     def test_rejects_uninformative_failure_status(self):
         changed = self.acquisition.replace(
-            '"BLOCKED_AT_STAGE:" + stage',
-            '"UNKNOWN"',
+            'report["source_lock_verification"] = "BLOCKED_AT_STAGE:" + stage',
+            'report["source_lock_verification"] = "UNKNOWN"',
             1,
         )
         self.assertNotEqual(changed, self.acquisition)

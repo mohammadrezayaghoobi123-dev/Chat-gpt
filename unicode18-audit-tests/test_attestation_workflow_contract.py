@@ -41,8 +41,8 @@ class ManifestAttestationWorkflowTests(unittest.TestCase):
             f'      GH_VERSION: "{GH_VERSION}"',
             GH_DEB_SHA256,
             "gh attestation verify",
-            f"--repo {REPOSITORY}",
-            f"--signer-workflow {REPOSITORY}/.github/workflows/unicode18-source-lock-attestation.yml",
+            '--repo "$GITHUB_REPOSITORY"',
+            '--signer-workflow "$GITHUB_REPOSITORY/.github/workflows/unicode18-source-lock-attestation.yml"',
             f"--source-ref \"$GITHUB_REF\"",
         ):
             with self.subTest(required=required):

@@ -11,7 +11,6 @@ on:
       - ".github/workflows/unicode18-raw-byte-acquisition.yml"
       - "unicode18-audit-tests/source_lock.py"
       - "unicode18-audit-tests/workflow_contract.py"
-      - "unicode18-audit-tests/workflow_contract.py"
       - "docs/evidence/UNICODE18_UCD_RAW_BYTE_MANIFEST_2026-11-15.json"
 
 permissions: {}

@@ -47,6 +47,13 @@ class AttestationConsumerContractTests(unittest.TestCase):
         self.assertNotIn("attestations: write", workflow)
         self.assertIn("GH_TOKEN: " + chr(36) + "{{ github.token }}", workflow)
 
+    def test_consumer_binds_the_exact_rekor_entry_from_the_verified_bundle(self):
+        verifier = (ROOT / "unicode18-audit-tests/attestation_consumer.py").read_text(encoding="utf-8")
+        self.assertIn('verification_material.get("tlogEntries")', verifier)
+        self.assertIn('entry.get("logIndex"), expected_log_index', verifier)
+        self.assertIn('timestamp.get("type") == "Tlog"', verifier)
+        self.assertIn('"rekor_log_index": expected_log_index', verifier)
+
     def test_consumer_policy_declares_external_pin_requirement(self):
         policy = POLICY_PATH.read_text(encoding="utf-8")
         self.assertIn('"independent_repository_trust_root": "PARTIAL"', policy)

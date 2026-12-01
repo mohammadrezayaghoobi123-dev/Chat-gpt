@@ -218,14 +218,31 @@ def _verification_output_diagnostic(document: Any) -> dict[str, Any]:
             entry["certificate_keys"] = sorted(certificate.keys()) if isinstance(certificate, dict) else []
             timestamps = result.get("verifiedTimestamps")
             entry["verified_timestamp_count"] = len(timestamps) if isinstance(timestamps, list) else None
+            entry["verified_timestamp_types"] = [
+                timestamp.get("type") for timestamp in timestamps[:5] if isinstance(timestamp, dict)
+            ] if isinstance(timestamps, list) else []
             entry["verified_timestamp_keys"] = sorted(timestamps[0].keys()) if isinstance(timestamps, list) and timestamps and isinstance(timestamps[0], dict) else []
+        attestation = item.get("attestation")
+        bundle = attestation.get("bundle") if isinstance(attestation, dict) else None
+        material = bundle.get("verificationMaterial") if isinstance(bundle, dict) else None
+        entries = material.get("tlogEntries") if isinstance(material, dict) else None
+        entry["bundle_tlog_log_indices"] = [
+            tlog_entry.get("logIndex") for tlog_entry in entries[:5] if isinstance(tlog_entry, dict)
+        ] if isinstance(entries, list) else []
         entries.append(entry)
     diagnostic["entries"] = entries
     return diagnostic
 
 
+def _matches_log_index(value: Any, expected: int) -> bool:
+    """Compare protobuf JSON int64 values without accepting booleans or floats."""
+    if type(value) is int:
+        return value == expected
+    return isinstance(value, str) and value.isascii() and value.isdigit() and int(value) == expected
+
+
 def validate_verification_output(output: str | bytes, policy: Mapping[str, Any]) -> dict[str, Any]:
-    """Require a successful CLI verification result for the exact subject and evidence."""
+    """Require the exact subject, signer-filtered verification, and pinned Rekor log entry."""
     document = _decode_json(output, "GitHub CLI verification output")
     if not isinstance(document, list) or not document:
         raise ValueError("no verification results returned by GitHub CLI")
@@ -233,7 +250,9 @@ def validate_verification_output(output: str | bytes, policy: Mapping[str, Any])
     expected_path = policy["subject"]["path"]
     expected_digest = policy["subject"]["sha256"]
     expected_predicate = policy["predicate_type"]
+    expected_log_index = policy["attestation_record"]["rekor_log_index"]
     verified = 0
+    verified_tlog_timestamps = 0
 
     for item in document:
         if not isinstance(item, dict):
@@ -261,16 +280,42 @@ def validate_verification_output(output: str | bytes, policy: Mapping[str, Any])
         certificate = signature.get("certificate") if isinstance(signature, dict) else None
         if not isinstance(certificate, dict) or not certificate:
             raise ValueError("verified attestation is missing certificate identity")
+
         timestamps = result.get("verifiedTimestamps")
         if not isinstance(timestamps, list) or not timestamps:
             raise ValueError("verified attestation is missing a verified transparency timestamp")
         if not all(isinstance(timestamp, dict) and timestamp for timestamp in timestamps):
             raise ValueError("verified transparency timestamp record is malformed")
+        tlog_timestamps = [
+            timestamp for timestamp in timestamps
+            if timestamp.get("type") == "Tlog"
+        ]
+        if not tlog_timestamps:
+            raise ValueError("verified attestation has no verified transparency-log timestamp")
+
+        attestation = item.get("attestation")
+        bundle = attestation.get("bundle") if isinstance(attestation, dict) else None
+        if not isinstance(bundle, dict):
+            raise ValueError("verified attestation is missing its signed bundle")
+        verification_material = bundle.get("verificationMaterial")
+        if not isinstance(verification_material, dict):
+            raise ValueError("verified attestation is missing bundle verification material")
+        tlog_entries = verification_material.get("tlogEntries")
+        if not isinstance(tlog_entries, list) or not tlog_entries:
+            raise ValueError("verified attestation bundle contains no transparency-log entries")
+        if not any(
+            isinstance(entry, dict)
+            and _matches_log_index(entry.get("logIndex"), expected_log_index)
+            for entry in tlog_entries
+        ):
+            raise ValueError("verified attestation bundle does not contain the pinned Rekor log index")
+
+        verified_tlog_timestamps += len(tlog_timestamps)
         verified += 1
 
     if verified == 0:
         diagnostic = json.dumps(_verification_output_diagnostic(document), sort_keys=True)
-        raise ValueError("no verified attestation matches the pinned subject and predicate; output_shape=" + diagnostic)
+        raise ValueError("no verified attestation matches the pinned subject, predicate, and Rekor entry; output_shape=" + diagnostic)
     return {
         "status": "SUPPORTED",
         "verified_attestations": verified,
@@ -281,6 +326,8 @@ def validate_verification_output(output: str | bytes, policy: Mapping[str, Any])
         "source_commit": policy["source"]["commit"],
         "signer_workflow": policy["signer"]["workflow"],
         "predicate_type": expected_predicate,
+        "rekor_log_index": expected_log_index,
+        "verified_tlog_timestamps": verified_tlog_timestamps,
         "transparency_timestamp_required": True,
     }
 

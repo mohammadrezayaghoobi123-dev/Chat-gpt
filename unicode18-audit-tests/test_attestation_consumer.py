@@ -49,11 +49,20 @@ def policy_document(subject_sha256=MANIFEST_SHA256):
     }
 
 
-def report_document(subject_sha256=MANIFEST_SHA256):
+def report_document(subject_sha256=MANIFEST_SHA256, rekor_log_index=4199971439, timestamp_type="Tlog"):
     return [{
+        "attestation": {
+            "bundle": {
+                "verificationMaterial": {
+                    "tlogEntries": [{"logIndex": str(rekor_log_index)}]
+                }
+            }
+        },
         "verificationResult": {
             "signature": {"certificate": {"subject": "workflow identity"}},
-            "verifiedTimestamps": [{"logIndex": 4199971439}],
+            "verifiedTimestamps": [
+                {"type": timestamp_type, "uri": "https://rekor.sigstore.dev", "timestamp": "2026-11-25T00:00:00Z"}
+            ],
             "statement": {
                 "subject": [{"name": MANIFEST_PATH, "digest": {"sha256": subject_sha256}}],
                 "predicateType": PREDICATE,
@@ -156,6 +165,28 @@ class AttestationConsumerTests(unittest.TestCase):
         report[0]["verificationResult"]["statement"]["predicateType"] = "https://example.invalid/predicate"
         with self.assertRaisesRegex(ValueError, "no verified attestation matches the pinned subject"):
             validate_verification_output(json.dumps(report), policy_document())
+
+    def test_rejects_substituted_rekor_log_index(self):
+        report = report_document(rekor_log_index=4199971440)
+        with self.assertRaisesRegex(ValueError, "pinned Rekor log index"):
+            validate_verification_output(json.dumps(report), policy_document())
+
+    def test_rejects_missing_signed_bundle_log_entries(self):
+        report = report_document()
+        report[0]["attestation"]["bundle"]["verificationMaterial"]["tlogEntries"] = []
+        with self.assertRaisesRegex(ValueError, "no transparency-log entries"):
+            validate_verification_output(json.dumps(report), policy_document())
+
+    def test_rejects_timestamp_authority_without_verified_rekor_timestamp(self):
+        report = report_document(timestamp_type="TimestampAuthority")
+        with self.assertRaisesRegex(ValueError, "no verified transparency-log timestamp"):
+            validate_verification_output(json.dumps(report), policy_document())
+
+    def test_accepts_exact_pinned_rekor_log_index_from_signed_bundle(self):
+        report = report_document(rekor_log_index="4199971439")
+        result = validate_verification_output(json.dumps(report), policy_document())
+        self.assertEqual(result["rekor_log_index"], 4199971439)
+        self.assertEqual(result["verified_tlog_timestamps"], 1)
 
     def test_rejects_missing_verified_transparency_timestamp(self):
         report = report_document()

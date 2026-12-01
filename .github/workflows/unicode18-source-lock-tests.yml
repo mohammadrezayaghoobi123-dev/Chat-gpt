@@ -10,6 +10,7 @@ on:
       - ".gitleaks.toml"
       - ".github/workflows/unicode18-source-lock-tests.yml"
       - ".github/workflows/unicode18-raw-byte-acquisition.yml"
+      - ".github/workflows/unicode18-source-lock-attestation.yml"
 
 permissions:
   contents: read

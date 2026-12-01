@@ -14,12 +14,12 @@
     "node": ">=22"
   },
   "devDependencies": {
-    "@cloudflare/vitest-plugin": "1.4.11",
-    "vitest": "4.1.12",
-    "wrangler": "4.155.0"
+    "@cloudflare/vitest-plugin": "1.10.0",
+    "vitest": "5.1.2",
+    "wrangler": "4.169.0"
   },
   "dependencies": {
-    "@cloudflare/workers-oauth-provider": "1.2.4"
+    "@cloudflare/workers-oauth-provider": "1.4.0"
   },
   "overrides": {
     "ws": "8.23.0"

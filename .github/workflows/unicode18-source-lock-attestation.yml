@@ -1,0 +1,109 @@
+name: Unicode 18 Manifest Provenance Attestation
+
+on:
+  push:
+    branches:
+      - "remediation/r1-u7-c-source-lock-tests"
+    paths:
+      - ".github/workflows/unicode18-source-lock-attestation.yml"
+      - ".github/workflows/unicode18-raw-byte-acquisition.yml"
+      - ".github/workflows/unicode18-source-lock-tests.yml"
+      - "unicode18-audit-tests/source_lock.py"
+      - "unicode18-audit-tests/workflow_contract.py"
+      - "docs/evidence/UNICODE18_UCD_RAW_BYTE_MANIFEST_2026-11-15.json"
+
+permissions: {}
+
+concurrency:
+  group: unicode18-manifest-attestation-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  attest-approved-manifest:
+    name: Verify and attest the pinned Unicode 18 manifest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    env:
+      PYTHONUNBUFFERED: "1"
+      PYTHONDONTWRITEBYTECODE: "1"
+      MANIFEST_PATH: docs/evidence/UNICODE18_UCD_RAW_BYTE_MANIFEST_2026-11-15.json
+      PINNED_RAW_MANIFEST_SHA256: "3613dfa8532b9886381912327b6ad273391161a92bfa49d3cf18a97aeab4eb51"
+      PINNED_STABLE_MANIFEST_SHA256: "965655de97a82e6efc751d4e5f5c577c9c484eaf798af9a90f1a0203516ac27c"
+      GH_VERSION: "2.102.0"
+      GH_DEB_SHA256: "7e54a307f90afdc59796c325ec0c49fb09e6c18537727207a8ac7513584ea5b0"
+    steps:
+      - name: Checkout the exact triggering commit without persisted credentials
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Verify workflow contract and approved raw manifest
+        shell: bash
+        run: |
+          set -euo pipefail
+          PYTHONPATH=unicode18-audit-tests python3 - <<'PY'
+          import hashlib
+          import os
+          from pathlib import Path
+          from source_lock import verify_manifest_bytes
+          from workflow_contract import validate_workflow_contract
+
+          acquisition = Path(
+              ".github/workflows/unicode18-raw-byte-acquisition.yml"
+          ).read_text(encoding="utf-8")
+          mutation = Path(
+              ".github/workflows/unicode18-source-lock-tests.yml"
+          ).read_text(encoding="utf-8")
+          validate_workflow_contract(acquisition, mutation)
+
+          raw = Path(os.environ["MANIFEST_PATH"]).read_bytes()
+          document = verify_manifest_bytes(
+              raw,
+              os.environ["PINNED_RAW_MANIFEST_SHA256"],
+              os.environ["PINNED_STABLE_MANIFEST_SHA256"],
+          )
+          print("ATTESTATION_PREFLIGHT=SUPPORTED")
+          print("SOURCE_COMMIT=" + os.environ["GITHUB_SHA"])
+          print("MANIFEST_SHA256=" + hashlib.sha256(raw).hexdigest())
+          print("STABLE_MANIFEST_SHA256=" + document["stable_manifest_sha256"])
+          print("LOCKED_FILES=" + str(len(document["files"])))
+          PY
+
+      - name: Install patched GitHub CLI with checksum verification
+        shell: bash
+        run: |
+          set -euo pipefail
+          deb="$RUNNER_TEMP/gh_${GH_VERSION}_linux_amd64.deb"
+          url="https://github.com/cli/cli/releases/download/v${GH_VERSION}/gh_${GH_VERSION}_linux_amd64.deb"
+          curl --fail --location --silent --show-error --retry 3 "$url" --output "$deb"
+          printf '%s  %s\n' "$GH_DEB_SHA256" "$deb" | sha256sum --check
+          sudo dpkg --install "$deb"
+          gh --version
+          gh version | grep -F "gh version ${GH_VERSION}"
+
+      - name: Create Sigstore-backed SLSA provenance attestation
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+        with:
+          subject-path: docs/evidence/UNICODE18_UCD_RAW_BYTE_MANIFEST_2026-11-15.json
+
+      - name: Verify attestation identity, predicate, and exact source ref
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh attestation verify "$MANIFEST_PATH" \
+            --repo "$GITHUB_REPOSITORY" \
+            --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/unicode18-source-lock-attestation.yml" \
+            --source-ref "$GITHUB_REF" \
+            --predicate-type "https://slsa.dev/provenance/v1"
+          printf '\n- Manifest attestation verification: **SUPPORTED**\n' >> "$GITHUB_STEP_SUMMARY"
+          printf -- '- Source commit: `%s`\n' "$GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+          printf -- '- Manifest SHA-256: `%s`\n' "$PINNED_RAW_MANIFEST_SHA256" >> "$GITHUB_STEP_SUMMARY"
+          printf -- '- Signer workflow: `%s/.github/workflows/unicode18-source-lock-attestation.yml`\n' "$GITHUB_REPOSITORY" >> "$GITHUB_STEP_SUMMARY"
+          printf -- '- Source ref: `%s`\n' "$GITHUB_REF" >> "$GITHUB_STEP_SUMMARY"

@@ -9,6 +9,8 @@ on:
       - "remediation/r1-u7-c-source-lock-tests"
     paths:
       - ".github/workflows/unicode18-raw-byte-acquisition.yml"
+      - "unicode18-audit-tests/source_lock.py"
+      - "docs/evidence/UNICODE18_UCD_RAW_BYTE_MANIFEST_2026-11-15.json"
 
 permissions: {}
 

@@ -11,6 +11,7 @@ on:
       - ".github/workflows/unicode18-raw-byte-acquisition.yml"
       - "unicode18-audit-tests/source_lock.py"
       - "unicode18-audit-tests/workflow_contract.py"
+      - "unicode18-audit-tests/workflow_contract.py"
       - "docs/evidence/UNICODE18_UCD_RAW_BYTE_MANIFEST_2026-11-15.json"
 
 permissions: {}
@@ -35,6 +36,11 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
+      - name: Verify acquisition workflow contract before network access
+        shell: bash
+        run: |
+          set -euo pipefail
+          PYTHONPATH=unicode18-audit-tests python3 -c 'from pathlib import Path; from workflow_contract import validate_workflow_contract; validate_workflow_contract(Path(".github/workflows/unicode18-raw-byte-acquisition.yml").read_text(encoding="utf-8"), Path(".github/workflows/unicode18-source-lock-tests.yml").read_text(encoding="utf-8")); print("ACQUISITION_WORKFLOW_CONTRACT=VERIFIED")'
       - name: Run bounded integrity checks and dual-path acquisition
         shell: bash
         run: |

@@ -24,6 +24,12 @@ class WorkflowContractMutationTests(unittest.TestCase):
                 self.mutation if mutation is None else mutation,
             )
 
+    def test_requires_live_ast_guard_before_network_acquisition(self):
+        self.assert_rejected(
+            acquisition=self.acquisition,
+            expected="live acquisition must run the AST workflow-contract guard before network access",
+        )
+
     def test_accepts_current_fail_closed_contract(self):
         validate_workflow_contract(self.acquisition, self.mutation)
 

@@ -143,6 +143,43 @@ class WorkflowContractMutationTests(unittest.TestCase):
             expected="exception path must record BLOCKED, emit the report, and re-raise",
         )
 
+
+    def test_rejects_mismatch_branch_without_raise(self):
+        changed = self.acquisition.replace(
+            'raise ValueError("direct-download and UCD.zip bytes differ: " + path)',
+            "pass",
+            1,
+        )
+        self.assertNotEqual(changed, self.acquisition)
+        self.assert_rejected(
+            acquisition=changed,
+            expected="direct-versus-ZIP mismatch branch must raise",
+        )
+
+    def test_rejects_wrong_raw_bytes_passed_to_gate(self):
+        changed = self.acquisition.replace(
+            "archive_bytes=archive_bytes,",
+            "archive_bytes=b'',",
+            1,
+        )
+        self.assertNotEqual(changed, self.acquisition)
+        self.assert_rejected(
+            acquisition=changed,
+            expected="acquisition gate must bind the acquired raw-byte inputs",
+        )
+
+    def test_rejects_uninformative_failure_status(self):
+        changed = self.acquisition.replace(
+            '"BLOCKED_AT_STAGE:" + stage',
+            '"UNKNOWN"',
+            1,
+        )
+        self.assertNotEqual(changed, self.acquisition)
+        self.assert_rejected(
+            acquisition=changed,
+            expected="failure path must identify the blocked source-lock stage",
+        )
+
     def test_source_lock_changes_trigger_live_acquisition(self):
         changed = self.acquisition.replace(
             '      - "unicode18-audit-tests/source_lock.py"\n', "", 1

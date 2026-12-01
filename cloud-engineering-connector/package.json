@@ -20,5 +20,8 @@
   },
   "dependencies": {
     "@cloudflare/workers-oauth-provider": "1.2.4"
+  },
+  "overrides": {
+    "ws": "8.23.0"
   }
 }

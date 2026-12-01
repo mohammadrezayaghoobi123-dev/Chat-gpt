@@ -8,6 +8,7 @@ on:
       - "unicode18-audit-tests/**"
       - "docs/evidence/UNICODE18_UCD_RAW_BYTE_MANIFEST_2026-11-15.json"
       - ".github/workflows/unicode18-source-lock-tests.yml"
+      - ".github/workflows/unicode18-raw-byte-acquisition.yml"
 
 permissions:
   contents: read

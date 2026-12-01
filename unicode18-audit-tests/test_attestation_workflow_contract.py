@@ -44,6 +44,7 @@ class ManifestAttestationWorkflowTests(unittest.TestCase):
             '--repo "$GITHUB_REPOSITORY"',
             '--signer-workflow "$GITHUB_REPOSITORY/.github/workflows/unicode18-source-lock-attestation.yml"',
             f"--source-ref \"$GITHUB_REF\"",
+            f"--source-digest \"$GITHUB_SHA\"",
         ):
             with self.subTest(required=required):
                 self.assertIn(required, workflow)

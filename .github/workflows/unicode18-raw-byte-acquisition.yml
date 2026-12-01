@@ -6,6 +6,7 @@ on:
   push:
     branches:
       - "integration/master-brain-unification-2026-11-15"
+      - "remediation/r1-u7-c-source-lock-tests"
     paths:
       - ".github/workflows/unicode18-raw-byte-acquisition.yml"
 
@@ -20,10 +21,16 @@ jobs:
     name: Acquire official UCD bytes and compare ZIP members
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    permissions:
+      contents: read
     env:
       PYTHONUNBUFFERED: "1"
       PYTHONDONTWRITEBYTECODE: "1"
     steps:
+      - name: Checkout pinned source-lock verifier
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.ref }}
       - name: Run bounded integrity checks and dual-path acquisition
         shell: bash
         run: |
@@ -44,8 +51,15 @@ jobs:
           import zipfile
           from datetime import datetime, timezone
           from io import BytesIO
+          from pathlib import Path
+
+          sys.path.insert(0, str(Path.cwd() / "unicode18-audit-tests"))
+          import source_lock
 
           VERSION = "18.0.0"
+          MANIFEST_PATH = Path("docs/evidence/UNICODE18_UCD_RAW_BYTE_MANIFEST_2026-11-15.json")
+          PINNED_RAW_MANIFEST_SHA256 = "3613dfa8532b9886381912327b6ad273391161a92bfa49d3cf18a97aeab4eb51"
+          PINNED_STABLE_MANIFEST_SHA256 = "965655de97a82e6efc751d4e5f5c577c9c484eaf798af9a90f1a0203516ac27c"
           ROOT = "https://www.unicode.org/Public/18.0.0/ucd/"
           ARCHIVE_URL = ROOT + "UCD.zip"
           REQUIRED = (
@@ -116,6 +130,7 @@ jobs:
                   "## Unicode 18.0.0 raw-byte acquisition report",
                   "",
                   "- Status: **" + str(report.get("status", "UNKNOWN")) + "**",
+                  "- Source-lock verification: **" + str(report.get("source_lock_verification", "UNKNOWN")) + "**",
                   "- Acquired at (UTC): " + str(report.get("acquired_at_utc", "NOT_COMPLETED")),
                   "- Run ID / attempt: " + str(environment.get("github_run_id", "UNKNOWN")) + " / " + str(environment.get("github_run_attempt", "UNKNOWN")),
                   "- Commit: " + str(environment.get("github_sha", "UNKNOWN")),
@@ -413,6 +428,7 @@ jobs:
                   "files": [],
                   "cross_representation_status": "NOT_COMPLETED",
                   "stable_manifest_sha256": None,
+                  "source_lock_verification": "NOT_COMPLETED",
                   "raw_source_contents_logged": False,
                   "artifacts_uploaded": False,
                   "independent_publisher_corroboration": "NOT_ESTABLISHED",
@@ -420,8 +436,16 @@ jobs:
                   "independent_reproduction_scope": "separate curl/unzip job environment; same GitHub Actions control plane; cloud-provider independence NOT_ESTABLISHED",
                   "manifest_or_source_lock_modified": False,
               }
-              stage = "archive_acquisition"
+              stage = "source_lock_manifest_preflight"
               try:
+                  raw_manifest = MANIFEST_PATH.read_bytes()
+                  source_lock.verify_manifest_bytes(
+                      raw_manifest,
+                      PINNED_RAW_MANIFEST_SHA256,
+                      PINNED_STABLE_MANIFEST_SHA256,
+                  )
+                  report["source_lock_verification"] = "MANIFEST_RAW_AND_STABLE_PINS_VERIFIED"
+                  stage = "archive_acquisition"
                   archive_bytes, archive_meta = fetch_exact(ARCHIVE_URL, MAX_ARCHIVE, "zip")
                   archive_meta["sha256"] = hashlib.sha256(archive_bytes).hexdigest()
                   report["archive"] = archive_meta
@@ -449,6 +473,7 @@ jobs:
                   with zipfile.ZipFile(BytesIO(archive_bytes), "r") as archive:
                       index = validate_zip_index(archive.infolist())
                       results = []
+                      zip_members = {}
                       for path in REQUIRED:
                           info, _ = index[path]
                           if info.file_size > MAX_FILE:
@@ -458,6 +483,7 @@ jobs:
                               raise ValueError("ZIP member size mismatch: " + path)
                           if packaged != direct[path]:
                               raise ValueError("direct-download and UCD.zip bytes differ: " + path)
+                          zip_members[path] = packaged
                           results.append({
                               "relative_path": path,
                               **direct_meta[path],
@@ -465,6 +491,16 @@ jobs:
                               "zip_member_sha256": hashlib.sha256(packaged).hexdigest(),
                               "direct_vs_zip_equal": True,
                           })
+                  stage = "approved_source_lock_verification"
+                  source_lock.verify_acquisition(
+                      raw_manifest=raw_manifest,
+                      pinned_raw_sha256=PINNED_RAW_MANIFEST_SHA256,
+                      pinned_stable_sha256=PINNED_STABLE_MANIFEST_SHA256,
+                      archive_bytes=archive_bytes,
+                      direct_files=direct,
+                      zip_members=zip_members,
+                  )
+                  report["source_lock_verification"] = "SUPPORTED_FOR_ARCHIVE_AND_ALL_NINE_FILES"
                   report["files"] = results
                   report["cross_representation_status"] = "SUPPORTED_FOR_ALL_NINE_FILES"
 

@@ -316,7 +316,8 @@ jobs:
             listNamespaces(),
             api(`/workers/scripts/${worker}/deployments?page=1&per_page=10`),
           ]);
-          const bindings = settings.bindings ?? [];
+          assert.ok(Array.isArray(settings.bindings), 'Worker settings must include a bindings array');
+          const bindings = settings.bindings;
           const plan = inspectStagingDurableObjectBindings(bindings, namespaceInventory, worker);
           assert.equal(plan.state, 'existing', 'all three Durable Object classes must be live after deployment');
           assert.deepEqual(plan.classes.map(item => item.migrationTag), ['v1', 'v2', 'v3']);

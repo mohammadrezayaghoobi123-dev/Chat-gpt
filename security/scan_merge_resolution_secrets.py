@@ -35,7 +35,7 @@ def run(command: list[str], *, cwd: pathlib.Path, expected: tuple[int, ...] = (0
 
 def snapshot_refs(repo: pathlib.Path) -> dict[str, str]:
     result = run(
-        ["git", "for-each-ref", "--format=%(refname)%00%(objectname)%00%(objecttype)"],
+        ["git", "for-each-ref", "--format=%(refname) %(objectname) %(objecttype)"],
         cwd=repo,
     )
     refs: dict[str, str] = {}

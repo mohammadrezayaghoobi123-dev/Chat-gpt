@@ -13,8 +13,9 @@ const PROJECT_ID = "project-reconciliation";
 const WORKER_ID = "worker-reconciliation";
 const WORKER_KEYS = JSON.stringify({ worker: "a".repeat(64) });
 const EVIDENCE_SECRET = "b".repeat(64);
-const EVIDENCE_KEYS = JSON.stringify({ evidence: EVIDENCE_SECRET });
-const ALLOWED_ISSUERS = JSON.stringify(["trusted-reconciliation-authority"]);
+const FOREIGN_SECRET = "c".repeat(64);
+const EVIDENCE_KEYS = JSON.stringify({ evidence: EVIDENCE_SECRET, foreign: FOREIGN_SECRET });
+const ALLOWED_ISSUERS = JSON.stringify(["trusted-reconciliation-authority", "other-approved-authority"]);
 
 function ledgerFor(name) {
   return env.ORCHESTRATOR_LEDGER.get(env.ORCHESTRATOR_LEDGER.idFromName(name));
@@ -223,6 +224,47 @@ describe("OrchestratorLedger trusted reconciliation evidence", () => {
         "SELECT COUNT(*) AS count FROM orchestrator_consumed_reconciliation_evidence WHERE task_id = ?",
         taskId,
       ).one().count).toBe(1);
+    });
+  });
+
+  it("rejects a claim that uses one issuer's key while naming another approved issuer", async () => {
+    const taskId = "task-reconciliation-cross-issuer";
+    const ledger = ledgerFor("trusted-reconciliation-cross-issuer");
+    await runInDurableObject(ledger, async instance => {
+      await createScheduledTask(instance, taskId);
+      const initial = await claim(instance, taskId, NOW, { leaseMs: 100 });
+      expect(initial).toMatchObject({ claimed: true, leaseGeneration: 1 });
+
+      const recoveryAt = NOW + 101;
+      // This envelope is signed by KID "evidence", but claims a different,
+      // otherwise-approved issuer. The verifier must bind each KID to one issuer.
+      const evidence = await makeEvidence({
+        taskId,
+        priorGeneration: 1,
+        evidenceId: "evidence-cross-issuer-0001",
+        issuer: "other-approved-authority",
+        issuedAt: recoveryAt,
+        kid: "evidence",
+      });
+      const rejected = await claim(instance, taskId, recoveryAt, {
+        leaseMs: 5_000,
+        reconciliationEvidence: evidence,
+      });
+      expect(rejected).toEqual({ claimed: false, reason: "RECONCILIATION_REQUIRED" });
+
+      const sql = instance.ctx.storage.sql;
+      expect(sql.exec(
+        "SELECT worker_id, lease_generation, lease_until FROM orchestrator_execution_leases WHERE task_id = ?",
+        taskId,
+      ).one()).toEqual({
+        worker_id: WORKER_ID,
+        lease_generation: 1,
+        lease_until: NOW + 100,
+      });
+      expect(sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_consumed_reconciliation_evidence WHERE task_id = ?",
+        taskId,
+      ).one().count).toBe(0);
     });
   });
 

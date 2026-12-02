@@ -265,9 +265,26 @@ describe("TenantDirectory execution-start reservation authority", () => {
     expect(firstResult, "first reservation response: " + JSON.stringify(firstResult))
       .toMatchObject({ reserved: true, replay: false });
 
-    const substituted = { ...firstInput.input, executorId: "executor-substitute" };
-    const reusedId = await adapters.executionStartStore.reserveExecutionStart(substituted);
-    expect(reusedId).toMatchObject({ reserved: false, conflict: true, reason: "START_RESERVATION_CONFLICT" });
+    const substitutions = [
+      { principalId: "principal-substitute" },
+      { membershipVersion: firstInput.input.membershipVersion + 1 },
+      { action: "task.delete" },
+      { resourceDigest: await sha256("resource-substitute") },
+      { admissionReceiptJti: "admission-jti-substitute" },
+      { executorId: "executor-substitute" },
+      { leaseGeneration: firstInput.input.leaseGeneration + 1 },
+      { startReservationId: "start-reservation-substitute" },
+    ];
+    for (const substitution of substitutions) {
+      const reusedAssertion = await adapters.executionStartStore.reserveExecutionStart({
+        ...firstInput.input,
+        ...substitution,
+      });
+      expect(reusedAssertion).toMatchObject({
+        reserved: false,
+        reason: "AUTHENTICATED_LEDGER_REQUIRED",
+      });
+    }
 
     const secondInput = await makeReservationInput({
       tenantId, projectId, principalId, taskId, action, resourceDigest,

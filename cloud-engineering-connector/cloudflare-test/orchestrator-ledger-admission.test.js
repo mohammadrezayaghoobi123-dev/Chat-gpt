@@ -12,7 +12,7 @@ import {
 const WORKER_KEYS = JSON.stringify({ test: "f".repeat(64) });
 
 async function makeAdmissionFixture({ suffix = crypto.randomUUID(), taskId, tenantId, projectId,
-  idempotencyKey, inputHash, admissionId, jti, action, resourceDigest } = {}) {
+  idempotencyKey, inputHash, admissionId, jti, action = "task.create", resourceDigest } = {}) {
   const now = Date.now();
   const issuedAt = Math.floor(now / 1000);
   const privateKeyPair = await crypto.subtle.generateKey(

@@ -58,25 +58,29 @@ test("Staging preflight reads settings and deployments without reading secret va
 });
 
 test("Cloudflare credentials are scoped only to preflight and deploy steps", () => {
-  const jobEnv = workflow.match(/    env:\\n([\\s\\S]*?)    steps:/)?.[1] ?? "";
+  const lines = workflow.split("\\n");
+  const jobEnvStart = lines.findIndex(line => line === "    env:");
+  const jobStepsStart = lines.findIndex(line => line === "    steps:");
+  assert.ok(jobEnvStart >= 0 && jobStepsStart > jobEnvStart);
+  const jobEnv = lines.slice(jobEnvStart, jobStepsStart).join("\\n");
   assert.doesNotMatch(jobEnv, /CLOUDFLARE_API_TOKEN|CLOUDFLARE_ACCOUNT_ID/);
 
-  const preflight = workflow.match(
-    /- name: Verify current Staging prerequisites[\\s\\S]*?(?=\\n      - name:)/,
-  )?.[0] ?? "";
-  const deploy = workflow.match(
-    /- name: Deploy the explicitly named Staging environment[\\s\\S]*?(?=\\n      - name:)/,
-  )?.[0] ?? "";
-  const dependencyInstall = workflow.match(
-    /- name: Install locked connector dependencies[\\s\\S]*?(?=\\n      - name:)/,
-  )?.[0] ?? "";
-  const tests = workflow.match(
-    /- name: Run connector and Durable Object tests[\\s\\S]*?(?=\\n      - name:)/,
-  )?.[0] ?? "";
+  const getStep = (name) => {
+    const start = lines.findIndex(line => line.trim() === `- name: ${name}`);
+    assert.ok(start >= 0, `missing workflow step: ${name}`);
+    let end = start + 1;
+    while (end < lines.length && !/^      - name: /.test(lines[end])) end += 1;
+    return lines.slice(start, end).join("\\n");
+  };
+
+  const preflight = getStep("Verify current Staging prerequisites and record rollback target");
+  const deploy = getStep("Deploy the explicitly named Staging environment");
+  const dependencyInstall = getStep("Install locked connector dependencies");
+  const tests = getStep("Run connector and Durable Object tests");
 
   for (const step of [preflight, deploy]) {
-    assert.match(step, /CLOUDFLARE_API_TOKEN:\\s*\\$\\{\\{ secrets\\.CLOUDFLARE_API_TOKEN \\}\\}/);
-    assert.match(step, /CLOUDFLARE_ACCOUNT_ID:\\s*\\$\\{\\{ secrets\\.CLOUDFLARE_ACCOUNT_ID \\}\\}/);
+    assert.ok(step.includes("CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}"));
+    assert.ok(step.includes("CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}"));
   }
   for (const step of [dependencyInstall, tests]) {
     assert.doesNotMatch(step, /CLOUDFLARE_API_TOKEN|CLOUDFLARE_ACCOUNT_ID/);

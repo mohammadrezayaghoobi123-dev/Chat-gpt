@@ -24,6 +24,26 @@ async function assertionFor(subject, role, operation, now, scope = {}) {
   });
 }
 
+function receiptScope(event, leaseGeneration, envelopeSha256 = "c".repeat(64)) {
+  return {
+    eventId: event.eventId,
+    eventType: event.eventType,
+    idempotencyKey: event.idempotencyKey,
+    taskId: event.taskId,
+    tenantId: event.tenantId ?? TENANT_ID,
+    projectId: event.projectId ?? PROJECT_ID,
+    leaseGeneration,
+    createdAt: event.createdAt,
+    schemaVersion: 1,
+    envelopeSha256,
+  };
+}
+
+async function receiptAssertion(event, leaseGeneration, now, envelopeSha256 = "c".repeat(64)) {
+  return assertionFor(CONSUMER_ID, "consumer", "recordOutboxReceipt", now,
+    receiptScope(event, leaseGeneration, envelopeSha256));
+}
+
 function insertTaskAndOutbox(instance, { taskId, eventId, createdAt }) {
   const payload = { taskId, version: 1 };
   const payloadJson = JSON.stringify(payload);
@@ -55,6 +75,8 @@ function insertTaskAndOutbox(instance, { taskId, eventId, createdAt }) {
     taskId,
     payload,
     createdAt,
+    tenantId: TENANT_ID,
+    projectId: PROJECT_ID,
   };
 }
 
@@ -85,10 +107,12 @@ async function claimEvent(instance, event, now, leaseMs = 5_000) {
 async function recordReceipt(instance, event, leaseGeneration, now, workerAssertion, envelopeSha256 = "c".repeat(64)) {
   return instance.recordOutboxReceipt({
     ...event,
+    tenantId: event.tenantId ?? TENANT_ID,
+    projectId: event.projectId ?? PROJECT_ID,
     schemaVersion: 1,
     envelopeSha256,
     consumerId: CONSUMER_ID,
-    workerAssertion: workerAssertion ?? await assertionFor(CONSUMER_ID, "consumer", "recordOutboxReceipt", now),
+    workerAssertion: workerAssertion ?? await receiptAssertion(event, leaseGeneration, now, envelopeSha256),
     leaseGeneration,
     now,
   });
@@ -140,13 +164,7 @@ describe("OrchestratorLedger Outbox receipt-gated completion and ambiguous deliv
         "consumer",
         "recordOutboxReceipt",
         createdAt + 22,
-        {
-          eventId: eventA.eventId,
-          tenantId: TENANT_ID,
-          projectId: PROJECT_ID,
-          taskId: eventA.taskId,
-          leaseGeneration: claimA.leaseGeneration,
-        },
+        receiptScope(eventA, claimA.leaseGeneration),
       );
 
       const substituted = await instance.recordOutboxReceipt({
@@ -268,7 +286,7 @@ describe("OrchestratorLedger Outbox receipt-gated completion and ambiguous deliv
         event,
         1,
         receiptNow,
-        await assertionFor(CONSUMER_ID, "consumer", "recordOutboxReceipt", receiptNow),
+        await receiptAssertion(event, 1, receiptNow),
       );
       expect(receiptReplay).toMatchObject({
         recorded: false,
@@ -304,12 +322,13 @@ describe("OrchestratorLedger Outbox receipt-gated completion and ambiguous deliv
     const claimNow = createdAt + 10;
     const receiptNow = claimNow + 1;
     const external = providerSink({ idempotent: true });
-    const consumerAssertion = await assertionFor(CONSUMER_ID, "consumer", "recordOutboxReceipt", receiptNow);
+    let consumerAssertion;
     let event;
 
     await runInDurableObject(ledger, async instance => {
       instance.env.LEDGER_WORKER_ASSERTION_KEYS = KEY_SET;
       event = insertTaskAndOutbox(instance, { taskId, eventId, createdAt });
+      consumerAssertion = await receiptAssertion(event, 1, receiptNow);
       const claimed = await claimEvent(instance, event, claimNow);
       expect(claimed).toMatchObject({ claimed: true, leaseGeneration: 1 });
       expect(await external.deliver(event)).toMatchObject({ status: 202, effects: 1 });
@@ -369,7 +388,7 @@ describe("OrchestratorLedger Outbox receipt-gated completion and ambiguous deliv
         event,
         1,
         receiptNow + 2,
-        await assertionFor(CONSUMER_ID, "consumer", "recordOutboxReceipt", receiptNow + 2),
+        await receiptAssertion(event, 1, receiptNow + 2),
       );
       expect(replay).toMatchObject({ recorded: false, replay: true, eventId });
       const conflict = await recordReceipt(
@@ -377,7 +396,7 @@ describe("OrchestratorLedger Outbox receipt-gated completion and ambiguous deliv
         event,
         1,
         receiptNow + 3,
-        await assertionFor(CONSUMER_ID, "consumer", "recordOutboxReceipt", receiptNow + 3),
+        await receiptAssertion(event, 1, receiptNow + 3, "d".repeat(64)),
         "d".repeat(64),
       );
       expect(conflict).toMatchObject({
@@ -423,7 +442,7 @@ describe("OrchestratorLedger Outbox receipt-gated completion and ambiguous deliv
           event,
           1,
           reclaimedAt,
-          await assertionFor(CONSUMER_ID, "consumer", "recordOutboxReceipt", reclaimedAt),
+          await receiptAssertion(event, 1, reclaimedAt),
         );
         expect(expiredReceipt).toMatchObject({
           recorded: false,
@@ -444,7 +463,7 @@ describe("OrchestratorLedger Outbox receipt-gated completion and ambiguous deliv
           event,
           1,
           claimedAt + 1,
-          await assertionFor(CONSUMER_ID, "consumer", "recordOutboxReceipt", claimedAt + 1),
+          await receiptAssertion(event, 1, claimedAt + 1),
         );
         expect(staleReceipt).toMatchObject({
           recorded: false,

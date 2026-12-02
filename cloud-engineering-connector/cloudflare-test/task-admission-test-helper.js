@@ -10,7 +10,7 @@ import { createScheduledWorkerAssertion } from "../orchestrator-worker-identity.
  * issuer per call and publishes only the public verification JWK to the Ledger.
  * No private key is written to repository state or Ledger environment.
  */
-export async function createTaskWithAdmission(instance, {
+export async function createTaskAdmissionProofs(instance, {
   task,
   idempotencyKey,
   inputHash,
@@ -70,13 +70,41 @@ export async function createTaskWithAdmission(instance, {
     nowMs: Date.now(),
   });
 
+  return { admissionGrant, workerAssertion };
+}
+
+export async function createTaskWithAdmission(instance, options = {}) {
+  const {
+    task,
+    idempotencyKey,
+    inputHash,
+    now = Date.now(),
+    workerKeySet,
+    workerKid = "test",
+    principalId = "principal-admission-test",
+    membershipId = "membership-admission-test",
+    admissionGrant: suppliedGrant,
+    workerAssertion: suppliedAssertion,
+  } = options;
+  const proofs = suppliedGrant && suppliedAssertion
+    ? { admissionGrant: suppliedGrant, workerAssertion: suppliedAssertion }
+    : await createTaskAdmissionProofs(instance, {
+        task,
+        idempotencyKey,
+        inputHash,
+        now,
+        workerKeySet,
+        workerKid,
+        principalId,
+        membershipId,
+      });
   return instance.createTask({
     task,
     idempotencyKey,
     inputHash,
     now,
     workerId: "orchestrator-scheduler",
-    workerAssertion,
-    admissionGrant,
+    workerAssertion: suppliedAssertion ?? proofs.workerAssertion,
+    admissionGrant: suppliedGrant ?? proofs.admissionGrant,
   });
 }

@@ -29,6 +29,14 @@ test("Release job fails closed when Cloudflare credentials are absent", () => {
   assert.match(workflow, /CLOUDFLARE_ACCOUNT_ID/);
 });
 
+test("Workflow uses the dedicated Staging GitHub environment and fixed Staging Worker host", () => {
+  assert.match(workflow, /environment:\s*cloudflare-staging/);
+  assert.match(
+    workflow,
+    /https:\/\/chat-gpt111-staging\.mohammadrezayaghoobi123\.workers\.dev/,
+  );
+});
+
 test("Only the named Staging Wrangler environment can be deployed", () => {
   assert.match(workflow, /wrangler deploy --env staging --config wrangler\.toml/);
   assert.doesNotMatch(workflow, /wrangler deploy --env production/i);

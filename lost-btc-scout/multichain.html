@@ -34,7 +34,7 @@ let lastScanAt=0;
 const SCAN_COOLDOWN_MS=5000;
 async function fetchWithTimeout(url,options={},timeoutMs=12000){const controller=new AbortController();const timer=setTimeout(()=>controller.abort(),timeoutMs);try{return await fetch(url,{...options,signal:controller.signal})}finally{clearTimeout(timer)}}
 function metric(label,value){return '<div class="metric"><div class="label">'+label+'</div><div class="value">'+value+'</div></div>'}
-function rpc(url,method,params){return fetch(url,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:1,method,params})}).then(async r=>{if(!r.ok)throw Error('RPC HTTP '+r.status);const j=await r.json();if(j.error)throw Error(j.error.message||'RPC error');return j.result})}
+function rpc(url,method,params){return fetchWithTimeout(url,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:1,method,params})}).then(async r=>{if(!r.ok)throw Error('RPC HTTP '+r.status);const j=await r.json();if(j.error)throw Error(j.error.message||'RPC error');return j.result})}
 async function scan(){
  const key=$('network').value,n=networks[key],a=$('address').value.trim();
  if(n.kind==='evm'&&!/^0x[a-fA-F0-9]{40}$/.test(a)){$('status').innerHTML='<span class="error">آدرس EVM باید با 0x شروع شود و ۴۰ رقم هگزادسیمال داشته باشد.</span>';return}

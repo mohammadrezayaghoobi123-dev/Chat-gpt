@@ -189,6 +189,8 @@ describe("OrchestratorLedger trusted reconciliation evidence", () => {
 
       const staleRenewal = await instance.renewLease({
         taskId,
+        tenantId: TENANT_ID,
+        projectId: PROJECT_ID,
         workerId: WORKER_ID,
         workerAssertion: await workerAssertion("renewLease", recoveryAt, taskId),
         leaseGeneration: initial.leaseGeneration,
@@ -241,9 +243,27 @@ describe("OrchestratorLedger trusted reconciliation evidence", () => {
         taskId, priorGeneration: 1, evidenceId: "evidence-tampered-mac-0001",
         issuedAt: at,
       });
+      const separator = evidence.signature.lastIndexOf(".") + 1;
+      const mac = evidence.signature.slice(separator);
+      const replacement = mac[0] === "A" ? "B" : "A";
       return {
         ...evidence,
-        signature: evidence.signature.slice(0, -1) + (evidence.signature.endsWith("A") ? "B" : "A"),
+        signature: evidence.signature.slice(0, separator) + replacement + mac.slice(1),
+      };
+    }],
+    ["non-canonical MAC pad bits", async ({ taskId, at }) => {
+      const evidence = await makeEvidence({
+        taskId, priorGeneration: 1, evidenceId: "evidence-noncanonical-mac-0001",
+        issuedAt: at,
+      });
+      const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+      const separator = evidence.signature.lastIndexOf(".") + 1;
+      const mac = evidence.signature.slice(separator);
+      const lastValue = alphabet.indexOf(mac.at(-1));
+      const alternateLast = alphabet[(lastValue & 0b111100) | ((lastValue + 1) & 0b11)];
+      return {
+        ...evidence,
+        signature: evidence.signature.slice(0, -1) + alternateLast,
       };
     }],
     ["expired evidence", async ({ taskId, at }) => makeEvidence({

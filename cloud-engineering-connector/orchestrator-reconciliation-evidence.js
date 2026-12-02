@@ -37,20 +37,25 @@ function decodeBase64Url(value, maxBytes) {
 
 const MAX_JSON_NESTING = 16;
 
+function isJsonWhitespaceCode(code) {
+  return code === 0x20 || code === 0x09 || code === 0x0a || code === 0x0d;
+}
+
 function skipJsonWhitespace(source, cursor) {
-  while (source[cursor] === " " || source[cursor] === "\\t" ||
-      source[cursor] === "\\n" || source[cursor] === "\\r") {
+  while (cursor < source.length && isJsonWhitespaceCode(source.charCodeAt(cursor))) {
     cursor += 1;
   }
   return cursor;
 }
 
 function readJsonString(source, cursor) {
+  if (source[cursor] !== '"') throw new TypeError("Invalid JSON string.");
   const start = cursor;
   cursor += 1;
   while (cursor < source.length) {
     const character = source[cursor];
-    if (character === "\\\\") {
+    if (character === "\\") {
+      if (cursor + 1 >= source.length) throw new TypeError("Invalid JSON escape.");
       cursor += 2;
       continue;
     }
@@ -60,12 +65,19 @@ function readJsonString(source, cursor) {
         next: cursor + 1,
       };
     }
-    if (character.charCodeAt(0) < 0x20) {
+    if (source.charCodeAt(cursor) < 0x20) {
       throw new TypeError("Invalid JSON string.");
     }
     cursor += 1;
   }
   throw new TypeError("Unterminated JSON string.");
+}
+
+function isJsonValueDelimiter(source, cursor) {
+  if (cursor >= source.length) return true;
+  const character = source[cursor];
+  return isJsonWhitespaceCode(source.charCodeAt(cursor)) ||
+    character === "," || character === "}" || character === "]";
 }
 
 function scanUniqueJsonValue(source, cursor, depth) {
@@ -113,7 +125,7 @@ function scanUniqueJsonValue(source, cursor, depth) {
   }
 
   const start = cursor;
-  while (cursor < source.length && !/[\\s,\\]}]/.test(source[cursor])) {
+  while (cursor < source.length && !isJsonValueDelimiter(source, cursor)) {
     cursor += 1;
   }
   if (cursor === start) throw new TypeError("Invalid JSON value.");
@@ -127,7 +139,6 @@ function parseJsonWithUniqueObjectKeys(source) {
   }
   return JSON.parse(source);
 }
-
 function parsePublicKeySet(keySet) {
   if (typeof keySet !== "string" || keySet.length > MAX_KEY_SET_BYTES) {
     throw new TypeError("Reconciliation public key set unavailable.");

@@ -81,6 +81,64 @@ class MergeResolutionScannerIntegrationTests(unittest.TestCase):
         )
         return config
 
+    def create_octopus_repo(self, root, include_marker):
+        repo = root / "octopus-repo"
+        repo.mkdir()
+        run(["git", "init", "-b", "main"], cwd=repo)
+        run(["git", "config", "user.name", "Synthetic Scanner Test"], cwd=repo)
+        run(["git", "config", "user.email", "synthetic@example.invalid"], cwd=repo)
+        (repo / "base.txt").write_text("base\n", encoding="utf-8")
+        run(["git", "add", "base.txt"], cwd=repo)
+        run(["git", "commit", "-m", "base"], cwd=repo)
+
+        run(["git", "checkout", "-b", "one"], cwd=repo)
+        (repo / "one.txt").write_text("branch one\n", encoding="utf-8")
+        run(["git", "add", "one.txt"], cwd=repo)
+        run(["git", "commit", "-m", "branch one"], cwd=repo)
+
+        run(["git", "checkout", "main"], cwd=repo)
+        run(["git", "checkout", "-b", "two"], cwd=repo)
+        marker = "SYNTHETIC_OCTOPUS_FIRST_PARENT_SENTINEL"
+        text = f"branch two\n{marker}\n" if include_marker else "branch two\n"
+        (repo / "two.txt").write_text(text, encoding="utf-8")
+        run(["git", "add", "two.txt"], cwd=repo)
+        run(["git", "commit", "-m", "branch two"], cwd=repo)
+
+        run(["git", "checkout", "main"], cwd=repo)
+        run(["git", "merge", "--no-ff", "-m", "octopus merge", "one", "two"], cwd=repo)
+        merge_sha = run(["git", "rev-parse", "HEAD"], cwd=repo).stdout.strip()
+        parent_count = len(run(["git", "rev-list", "--parents", "-n", "1", "HEAD"], cwd=repo).stdout.split()) - 1
+        self.assertEqual(parent_count, 3)
+        return repo, merge_sha, marker
+
+    def write_octopus_config(self, repo, marker, merge_sha=None):
+        lines = [
+            'title = "Synthetic octopus scanner fixture"',
+            'minVersion = "8.30.1"',
+            "[extend]",
+            "useDefault = false",
+            "",
+            "[[rules]]",
+            'id = "synthetic-octopus"',
+            'description = "Synthetic octopus marker"',
+            f"regex = '''{marker}'''",
+        ]
+        if merge_sha is not None:
+            lines.extend([
+                "",
+                "[[allowlists]]",
+                'description = "Must not suppress findings in conservative octopus mode"',
+                'targetRules = ["synthetic-octopus"]',
+                'condition = "AND"',
+                f'commits = ["{merge_sha}"]',
+                r"paths = ['''^two\.txt$''']",
+                'regexTarget = "line"',
+                f"regexes = ['''{marker}''']",
+            ])
+        config = repo / ".gitleaks.toml"
+        config.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        return config
+
     def run_scanner(self, repo, config, summary, expected):
         return run(
             [
@@ -119,64 +177,13 @@ class MergeResolutionScannerIntegrationTests(unittest.TestCase):
     def test_wrong_merge_sha_does_not_suppress_resolution_finding(self):
         with tempfile.TemporaryDirectory(prefix="merge-resolution-wrong-sha-") as temporary:
             root = pathlib.Path(temporary)
-            repo, merge_sha, marker = self.create_merge_repo(root)
+            repo, _merge_sha, marker = self.create_merge_repo(root)
             config = self.write_config(repo, "f" * 40, marker)
             summary_path = root / "summary.json"
 
             result = self.run_scanner(repo, config, summary_path, expected=1)
             self.assertIn("unallowlisted finding", result.stderr)
             self.assertNotIn(marker, result.stdout + result.stderr)
-
-
-    def create_octopus_repo(self, root, include_marker):
-        repo = root / "octopus-repo"
-        repo.mkdir()
-        run(["git", "init", "-b", "main"], cwd=repo)
-        run(["git", "config", "user.name", "Synthetic Scanner Test"], cwd=repo)
-        run(["git", "config", "user.email", "synthetic@example.invalid"], cwd=repo)
-        (repo / "base.txt").write_text("base\n", encoding="utf-8")
-        run(["git", "add", "base.txt"], cwd=repo)
-        run(["git", "commit", "-m", "base"], cwd=repo)
-
-        run(["git", "checkout", "-b", "one"], cwd=repo)
-        (repo / "one.txt").write_text("branch one\n", encoding="utf-8")
-        run(["git", "add", "one.txt"], cwd=repo)
-        run(["git", "commit", "-m", "branch one"], cwd=repo)
-
-        run(["git", "checkout", "main"], cwd=repo)
-        run(["git", "checkout", "-b", "two"], cwd=repo)
-        marker = "SYNTHETIC_OCTOPUS_FIRST_PARENT_SENTINEL"
-        text = f"branch two\n{marker}\n" if include_marker else "branch two\n"
-        (repo / "two.txt").write_text(text, encoding="utf-8")
-        run(["git", "add", "two.txt"], cwd=repo)
-        run(["git", "commit", "-m", "branch two"], cwd=repo)
-
-        run(["git", "checkout", "main"], cwd=repo)
-        run(["git", "merge", "--no-ff", "-m", "octopus merge", "one", "two"], cwd=repo)
-        merge_sha = run(["git", "rev-parse", "HEAD"], cwd=repo).stdout.strip()
-        parent_count = len(run(["git", "rev-list", "--parents", "-n", "1", "HEAD"], cwd=repo).stdout.split()) - 1
-        self.assertEqual(parent_count, 3)
-        return repo, merge_sha, marker
-
-    def write_octopus_config(self, repo, marker, merge_sha=None):
-        config = repo / ".gitleaks.toml"
-        content = (
-            'title = "Synthetic octopus scanner fixture"\n'
-            'minVersion = "8.30.1"\n'
-            '[extend]\nuseDefault = false\n'
-            '[[rules]]\n'
-            'id = "synthetic-octopus"\n'
-            'description = "Synthetic octopus marker"\n'
-            f"regex = '''{marker}'''\n"
-        )
-        if merge_sha is not None:
-            content += (
-                '[[allowlists]]\n'
-                'description = "Must not suppress findings in conservative octopus mode"\n'
-                'targetRules = ["synthetic-octopus"]\n'
-                'condition = "AND"\n'
-                f'commits = ["{merge_sha}"]\n'
-                "paths = ['''^two\\.txt
 
     def test_octopus_merge_uses_conservative_first_parent_scan(self):
         with tempfile.TemporaryDirectory(prefix="octopus-clean-") as temporary:
@@ -196,7 +203,7 @@ class MergeResolutionScannerIntegrationTests(unittest.TestCase):
             self.assertEqual(summary["scans"][0]["diff_mode"], "first-parent")
             self.assertEqual(summary["scans"][0]["adjusted_allowlist_count"], 0)
 
-    def test_octopus_first_parent_scan_fails_closed_on_secondary_parent_finding(self):
+    def test_octopus_first_parent_scan_fails_closed_even_when_merge_scoped_allowlist_matches(self):
         with tempfile.TemporaryDirectory(prefix="octopus-finding-") as temporary:
             root = pathlib.Path(temporary)
             repo, merge_sha, marker = self.create_octopus_repo(root, include_marker=True)
@@ -207,43 +214,6 @@ class MergeResolutionScannerIntegrationTests(unittest.TestCase):
             self.assertIn("unallowlisted finding", result.stderr)
             self.assertNotIn(marker, result.stdout + result.stderr)
 
-if __name__ == "__main__":
-    unittest.main()
-'']\n"
-                'regexTarget = "line"\n'
-                f"regexes = ['''{marker}''']\n"
-            )
-        config.write_text(content, encoding="utf-8")
-        return config
-
-    def test_octopus_merge_uses_conservative_first_parent_scan(self):
-        with tempfile.TemporaryDirectory(prefix="octopus-clean-") as temporary:
-            root = pathlib.Path(temporary)
-            repo, merge_sha, marker = self.create_octopus_repo(root, include_marker=False)
-            config = self.write_octopus_config(repo, marker)
-            summary_path = root / "summary.json"
-
-            result = self.run_scanner(repo, config, summary_path, expected=0)
-            summary = json.loads(summary_path.read_text(encoding="utf-8"))
-
-            self.assertIn("status=complete", result.stdout)
-            self.assertEqual(summary["merge_count"], 1)
-            self.assertEqual(summary["covered_count"], 1)
-            self.assertEqual(summary["octopus_conservative_count"], 1)
-            self.assertEqual(summary["scans"][0]["merge_sha"], merge_sha)
-            self.assertEqual(summary["scans"][0]["diff_mode"], "first-parent")
-            self.assertEqual(summary["scans"][0]["adjusted_allowlist_count"], 0)
-
-    def test_octopus_first_parent_scan_fails_closed_on_secondary_parent_finding(self):
-        with tempfile.TemporaryDirectory(prefix="octopus-finding-") as temporary:
-            root = pathlib.Path(temporary)
-            repo, _merge_sha, marker = self.create_octopus_repo(root, include_marker=True)
-            config = self.write_octopus_config(repo, marker)
-            summary_path = root / "summary.json"
-
-            result = self.run_scanner(repo, config, summary_path, expected=1)
-            self.assertIn("unallowlisted finding", result.stderr)
-            self.assertNotIn(marker, result.stdout + result.stderr)
 
 if __name__ == "__main__":
     unittest.main()

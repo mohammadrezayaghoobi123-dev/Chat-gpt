@@ -21,6 +21,8 @@ function claims(nowMs = 1_800_000_000_000) {
   const issuedAt = Math.floor(nowMs / 1000);
   return {
     principalId: "principal-admission-01",
+    action: "task.create",
+    resourceDigest: "d".repeat(64),
     tenantId: "tenant-admission-01",
     projectId: "project-admission-01",
     taskId: "task-admission-01",
@@ -105,6 +107,7 @@ test("issues an Ed25519 admission grant and verifies the exact tenant, project, 
     iss: "tenant-directory",
     aud: "orchestrator-ledger",
     sub: expected.principalId,
+    action: expected.action,
     tenantId: expected.tenantId,
     projectId: expected.projectId,
     taskId: expected.taskId,

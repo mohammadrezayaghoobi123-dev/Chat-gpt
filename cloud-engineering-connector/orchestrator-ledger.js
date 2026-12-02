@@ -3,7 +3,7 @@ import { transitionTask as transitionTaskCore, TASK_STATES } from "./orchestrato
 import { assertAgentRoundLimit } from "./orchestrator-protocol.js";
 import { canonicalJson, sha256Canonical, validateMessageEnvelope } from "./orchestrator-protocol.js";
 import { verifyWorkerAssertion } from "./orchestrator-worker-identity.js";
-import { verifyReconciliationEvidence } from "./orchestrator-reconciliation-evidence.js";
+import { isReconciliationEvidenceTimeValidAt, verifyReconciliationEvidence } from "./orchestrator-reconciliation-evidence.js";
 import { verifyOwnerAssertion } from "./orchestrator-owner-assertion.js";
 
 const SHA256 = /^[a-f0-9]{64}$/;
@@ -1157,9 +1157,20 @@ export class OrchestratorLedger extends DurableObject {
       ? await sha256Canonical(reconciliationEvidence)
       : null;
     return this.ctx.storage.transactionSync(() => {
-      const confirmedNowMs = advanceLedgerClock(sql, now, "worker:" + workerId);
-      if (confirmedNowMs === null || confirmedNowMs !== now) {
+      // Refresh time after asynchronous signature verification and evidence hashing.
+      // Keep the existing caller-clock high-water contract, but never let a slow
+      // crypto await make assertion/evidence expiry checks use an older timestamp.
+      const commitTimeCandidateMs = Math.max(now, Date.now());
+      const confirmedNowMs = advanceLedgerClock(
+        sql, commitTimeCandidateMs, "worker:" + workerId,
+      );
+      if (confirmedNowMs === null) {
         return { claimed: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
+      }
+      now = confirmedNowMs;
+      if (hasReconciliationEvidence &&
+          !isReconciliationEvidenceTimeValidAt(verifiedReconciliationEvidence, now)) {
+        return { claimed: false, reason: "RECONCILIATION_REQUIRED" };
       }
       pruneConsumedReconciliationEvidenceInTransaction(sql, tenantId, projectId, now);
       let row;

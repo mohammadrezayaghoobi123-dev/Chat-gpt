@@ -1,6 +1,6 @@
 import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { createAgentWorkerAssertion } from "../orchestrator-worker-identity.js";
 
 function ledgerFor(name) {
@@ -43,10 +43,10 @@ describe("OrchestratorLedger cross-tenant API isolation", () => {
     });
   });
 
-  it("rejects foreign-scope task mutations and does not alter the owning tenant's rows", async () => {
+  it  it("rejects foreign-scope task mutations and does not alter the owning tenant's rows", async () => {
     const ledger = ledgerFor("cross-tenant-task-api-isolation");
     await runInDurableObject(ledger, async instance => {
-      const now = 1_800_000_000_000;
+      const now = Date.now();
       const keyHex = "c".repeat(64);
       instance.env.LEDGER_WORKER_ASSERTION_KEYS = JSON.stringify({ test: keyHex });
       const sql = instance.ctx.storage.sql;

@@ -2,6 +2,7 @@ import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { createScheduledWorkerAssertion } from "../orchestrator-worker-identity.js";
+import { createTestTaskAdmissionGrant } from "./helpers/admission-fixture.js";
 
 function ledgerFor(name) {
   return env.ORCHESTRATOR_LEDGER.get(env.ORCHESTRATOR_LEDGER.idFromName(name));
@@ -11,7 +12,7 @@ describe("OrchestratorLedger tenant/project idempotency isolation", () => {
   it("allows the same caller idempotency key in different tenant/project scopes", async () => {
     const ledger = ledgerFor("task-idempotency-same-key-different-tenants");
     await runInDurableObject(ledger, async instance => {
-      const now = 1_800_000_000_000;
+      const now = Date.now();
       const keySet = JSON.stringify({ test: "f".repeat(64) });
       instance.env.LEDGER_WORKER_ASSERTION_KEYS = keySet;
       const create = async ({ taskId, tenantId, projectId, inputHash }) => {
@@ -21,16 +22,22 @@ describe("OrchestratorLedger tenant/project idempotency isolation", () => {
           operation: "createTask",
           nowMs: now,
         });
+        const task = {
+          taskId, tenantId, projectId, state: "SCHEDULED", version: 1,
+          createdAt: now, updatedAt: now, executorId: "worker-a", agentRound: 0,
+        };
+        const idempotencyKey = "client-request-42";
+        const { grant } = await createTestTaskAdmissionGrant(instance, {
+          task, idempotencyKey, inputHash, now,
+        });
         return instance.createTask({
-          task: {
-            taskId, tenantId, projectId, state: "SCHEDULED", version: 1,
-            createdAt: now, updatedAt: now, executorId: "worker-a",
-          },
-          idempotencyKey: "client-request-42",
+          task,
+          idempotencyKey,
           inputHash,
           now,
           workerId: "orchestrator-scheduler",
           workerAssertion,
+          admissionGrant: grant,
         });
       };
 
@@ -156,7 +163,7 @@ describe("OrchestratorLedger tenant/project idempotency isolation", () => {
   it("rejects a reused idempotency key with a different Task ID inside the same tenant/project scope", async () => {
     const ledger = ledgerFor("task-idempotency-different-task-same-scope");
     await runInDurableObject(ledger, async instance => {
-      const now = 1_800_000_000_000;
+      const now = Date.now();
       const keySet = JSON.stringify({ test: "f".repeat(64) });
       instance.env.LEDGER_WORKER_ASSERTION_KEYS = keySet;
       const create = async taskId => {
@@ -166,22 +173,30 @@ describe("OrchestratorLedger tenant/project idempotency isolation", () => {
           operation: "createTask",
           nowMs: now,
         });
+        const task = {
+          taskId,
+          tenantId: "tenant-alpha",
+          projectId: "project-red",
+          state: "SCHEDULED",
+          version: 1,
+          createdAt: now,
+          updatedAt: now,
+          executorId: "worker-a",
+          agentRound: 0,
+        };
+        const idempotencyKey = "client-request-task-identity-42";
+        const inputHash = "a".repeat(64);
+        const { grant } = await createTestTaskAdmissionGrant(instance, {
+          task, idempotencyKey, inputHash, now,
+        });
         return instance.createTask({
-          task: {
-            taskId,
-            tenantId: "tenant-alpha",
-            projectId: "project-red",
-            state: "SCHEDULED",
-            version: 1,
-            createdAt: now,
-            updatedAt: now,
-            executorId: "worker-a",
-          },
-          idempotencyKey: "client-request-task-identity-42",
-          inputHash: "a".repeat(64),
+          task,
+          idempotencyKey,
+          inputHash,
           now,
           workerId: "orchestrator-scheduler",
           workerAssertion,
+          admissionGrant: grant,
         });
       };
 

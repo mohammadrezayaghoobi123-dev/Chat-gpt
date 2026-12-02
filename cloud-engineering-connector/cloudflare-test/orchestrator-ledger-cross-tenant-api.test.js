@@ -43,7 +43,7 @@ describe("OrchestratorLedger cross-tenant API isolation", () => {
     });
   });
 
-  it  it("rejects foreign-scope task mutations and does not alter the owning tenant's rows", async () => {
+  it("rejects foreign-scope task mutations and does not alter the owning tenant's rows", async () => {
     const ledger = ledgerFor("cross-tenant-task-api-isolation");
     await runInDurableObject(ledger, async instance => {
       const now = Date.now();

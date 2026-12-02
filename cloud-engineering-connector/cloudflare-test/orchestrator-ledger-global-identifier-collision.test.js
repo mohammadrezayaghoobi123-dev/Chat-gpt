@@ -13,7 +13,7 @@ describe("OrchestratorLedger globally unique identifiers across tenant scopes", 
   it("returns opaque conflicts for message and audit identifiers already owned by another tenant", async () => {
     const ledger = ledgerFor("global-identifiers-cross-tenant-collision");
     await runInDurableObject(ledger, async instance => {
-      const now = 1_800_000_000_000;
+      const now = Date.now();
       const keyHex = "d".repeat(64);
       instance.env.LEDGER_WORKER_ASSERTION_KEYS = JSON.stringify({ test: keyHex });
       const sql = instance.ctx.storage.sql;

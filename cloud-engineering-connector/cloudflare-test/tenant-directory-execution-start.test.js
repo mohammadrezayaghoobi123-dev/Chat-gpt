@@ -36,6 +36,7 @@ async function sha256(value) {
 }
 
 async function provisionAllow(tenantId, projectId, principalId, action, resourceDigest, now) {
+  await configureDirectory(tenantId);
   const adapters = adaptersFor(tenantId);
   const membership = await adapters.provisioningStore.upsertMembership({
     assertion: await adminAssertion(
@@ -280,11 +281,14 @@ describe("TenantDirectory execution-start reservation authority", () => {
     const action = "task.create";
     const resourceDigest = await sha256("resource-start-race");
     const now = Date.now();
-    await provisionAllow(tenantId, projectId, principalId, action, resourceDigest, now);
-    await configureDirectory(tenantId);
+    const { policy } = await provisionAllow(tenantId, projectId, principalId, action, resourceDigest, now);
     const adapters = adaptersFor(tenantId);
     const reservation = await makeReservationInput({
       tenantId, projectId, principalId, taskId, action, resourceDigest, now: now + 2,
+      policyScopeEpoch: policy.policyScopeEpoch,
+      policyRuleVersion: policy.version,
+      policyDecisionId: policy.decisionId,
+      policyRuleResourceDigest: resourceDigest,
     });
     const revocation = {
       assertion: await adminAssertion(

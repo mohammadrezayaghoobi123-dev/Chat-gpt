@@ -13,21 +13,32 @@ const TENANT_ID = "tenant-reconciliation";
 const PROJECT_ID = "project-reconciliation";
 const WORKER_ID = "worker-reconciliation";
 const WORKER_KEYS = JSON.stringify({ worker: "a".repeat(64) });
-const EVIDENCE_SECRET = "b".repeat(64);
-const FOREIGN_SECRET = "c".repeat(64);
-const SIGNING_SECRETS = { evidence: EVIDENCE_SECRET, foreign: FOREIGN_SECRET };
-const EVIDENCE_KEYS = JSON.stringify({
-  evidence: { issuer: "trusted-reconciliation-authority", secret: EVIDENCE_SECRET },
-  foreign: { issuer: "other-approved-authority", secret: FOREIGN_SECRET },
-});
 const ALLOWED_ISSUERS = JSON.stringify(["trusted-reconciliation-authority", "other-approved-authority"]);
+let evidenceKeyMaterialPromise;
+
+async function evidenceKeyMaterial() {
+  if (!evidenceKeyMaterialPromise) {
+    evidenceKeyMaterialPromise = (async () => {
+      const definitions = [
+        ["evidence", "trusted-reconciliation-authority"],
+        ["foreign", "other-approved-authority"],
+      ];
+      const publicEntries = {};
+      const signingKeys = {};
+      for (const [kid, issuer] of definitions) {
+        const pair = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
+        const rawPublicKey = new Uint8Array(await crypto.subtle.exportKey("raw", pair.publicKey));
+        publicEntries[kid] = { issuer, publicKey: encodeBase64Url(rawPublicKey) };
+        signingKeys[kid] = pair.privateKey;
+      }
+      return { keySet: JSON.stringify(publicEntries), signingKeys };
+    })();
+  }
+  return evidenceKeyMaterialPromise;
+}
 
 function ledgerFor(name) {
   return env.ORCHESTRATOR_LEDGER.get(env.ORCHESTRATOR_LEDGER.idFromName(name));
-}
-
-function decodeHex(value) {
-  return Uint8Array.from(value.match(/.{2}/g), pair => Number.parseInt(pair, 16));
 }
 
 function encodeBase64Url(bytes) {
@@ -41,38 +52,33 @@ async function makeEvidence({
   priorGeneration,
   evidenceId,
   issuer = "trusted-reconciliation-authority",
+  tenantId = TENANT_ID,
+  projectId = PROJECT_ID,
+  previousOwnerId = WORKER_ID,
+  audience = "orchestrator-ledger",
+  operation = "reconcileExpiredLease",
   issuedAt,
   expiresAt = issuedAt + 60_000,
   kid = "evidence",
 }) {
+  const { signingKeys } = await evidenceKeyMaterial();
   const claims = {
-    taskId,
-    priorGeneration,
-    evidenceId,
-    issuer,
-    issuedAt,
-    expiresAt,
+    audience, taskId, tenantId, projectId, operation, previousOwnerId, priorGeneration,
+    evidenceId, issuer, issuedAt, expiresAt,
   };
-  const signedClaims = { v: 1, ...claims };
+  const signedClaims = { v: 2, ...claims };
   const payload = encodeBase64Url(new TextEncoder().encode(canonicalJson(signedClaims)));
-  const signingInput = "v1." + kid + "." + payload;
-  const signerSecret = SIGNING_SECRETS[kid];
-  if (!signerSecret) throw new TypeError("Unknown test reconciliation KID.");
-  const key = await crypto.subtle.importKey(
-    "raw",
-    decodeHex(signerSecret),
-    { name: "HMAC", hash: "SHA-256" },
-    false,
-    ["sign"],
-  );
+  const signingInput = "v2." + kid + "." + payload;
+  const privateKey = signingKeys[kid];
+  if (!privateKey) throw new TypeError("Unknown test reconciliation KID.");
   const signature = new Uint8Array(await crypto.subtle.sign(
-    "HMAC",
-    key,
+    { name: "Ed25519" },
+    privateKey,
     new TextEncoder().encode(signingInput),
   ));
   return {
     ...claims,
-    signature: "v1." + kid + "." + encodeBase64Url(signature),
+    signature: "v2." + kid + "." + encodeBase64Url(signature),
   };
 }
 
@@ -88,8 +94,9 @@ async function workerAssertion(operation, nowMs, taskId) {
 }
 
 async function createScheduledTask(instance, taskId) {
+  const { keySet } = await evidenceKeyMaterial();
   instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
-  instance.env.LEDGER_RECONCILIATION_EVIDENCE_KEYS = EVIDENCE_KEYS;
+  instance.env.LEDGER_RECONCILIATION_EVIDENCE_KEYS = keySet;
   instance.env.LEDGER_RECONCILIATION_EVIDENCE_ISSUERS = ALLOWED_ISSUERS;
   const assertion = await createScheduledWorkerAssertion(WORKER_KEYS, "worker", {
     subject: "orchestrator-scheduler",
@@ -134,37 +141,28 @@ async function claim(instance, taskId, nowMs, options = {}) {
 }
 
 describe("OrchestratorLedger trusted reconciliation evidence", () => {
-  it("requires a strict KID-to-issuer mapping and an allowed issuer for every configured key", () => {
-    expect(validateReconciliationEvidenceConfig(EVIDENCE_KEYS, ALLOWED_ISSUERS)).toBe(true);
+  it("requires issuer-bound, unique Ed25519 public keys and an approved issuer policy", async () => {
+    const { keySet } = await evidenceKeyMaterial();
+    expect(validateReconciliationEvidenceConfig(keySet, ALLOWED_ISSUERS)).toBe(true);
     expect(validateReconciliationEvidenceConfig(
-      JSON.stringify({ evidence: EVIDENCE_SECRET }),
+      JSON.stringify({ evidence: "b".repeat(64) }),
       ALLOWED_ISSUERS,
     )).toBe(false);
     expect(validateReconciliationEvidenceConfig(
-      EVIDENCE_KEYS,
+      JSON.stringify({
+        evidence: { issuer: "trusted-reconciliation-authority", secret: "b".repeat(64) },
+      }),
+      ALLOWED_ISSUERS,
+    )).toBe(false);
+    expect(validateReconciliationEvidenceConfig(
+      keySet,
       JSON.stringify(["trusted-reconciliation-authority"]),
     )).toBe(false);
-    expect(validateReconciliationEvidenceConfig(
-      JSON.stringify({
-        evidence: { issuer: "trusted-reconciliation-authority", secret: EVIDENCE_SECRET },
-        foreign: { issuer: "other-approved-authority", secret: EVIDENCE_SECRET },
-      }),
-      ALLOWED_ISSUERS,
-    )).toBe(false);
-  });
 
-  it("accepts a verifier-only Ed25519 public-key set and rejects symmetric secret material", async () => {
-    const pair = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
-    const publicKey = encodeBase64Url(new Uint8Array(await crypto.subtle.exportKey("raw", pair.publicKey)));
-    const publicKeySet = JSON.stringify({
-      evidence: { issuer: "trusted-reconciliation-authority", publicKey },
-    });
-
-    expect(validateReconciliationEvidenceConfig(publicKeySet, ALLOWED_ISSUERS)).toBe(true);
+    const duplicatePublicKeySet = JSON.parse(keySet);
+    duplicatePublicKeySet.foreign.publicKey = duplicatePublicKeySet.evidence.publicKey;
     expect(validateReconciliationEvidenceConfig(
-      JSON.stringify({
-        evidence: { issuer: "trusted-reconciliation-authority", secret: "d".repeat(64) },
-      }),
+      JSON.stringify(duplicatePublicKeySet),
       ALLOWED_ISSUERS,
     )).toBe(false);
   });
@@ -342,33 +340,63 @@ describe("OrchestratorLedger trusted reconciliation evidence", () => {
       });
       return { ...evidence, priorGeneration: 2 };
     }],
-    ["tampered MAC", async ({ taskId, at }) => {
+    ["tampered Ed25519 signature", async ({ taskId, at }) => {
       const evidence = await makeEvidence({
-        taskId, priorGeneration: 1, evidenceId: "evidence-tampered-mac-0001",
+        taskId, priorGeneration: 1, evidenceId: "evidence-tampered-signature-001",
         issuedAt: at,
       });
       const separator = evidence.signature.lastIndexOf(".") + 1;
-      const mac = evidence.signature.slice(separator);
-      const replacement = mac[0] === "A" ? "B" : "A";
+      const encodedSignature = evidence.signature.slice(separator);
+      const replacement = encodedSignature[0] === "A" ? "B" : "A";
       return {
         ...evidence,
-        signature: evidence.signature.slice(0, separator) + replacement + mac.slice(1),
+        signature: evidence.signature.slice(0, separator) + replacement + encodedSignature.slice(1),
       };
     }],
-    ["non-canonical MAC pad bits", async ({ taskId, at }) => {
+    ["non-canonical signature pad bits", async ({ taskId, at }) => {
       const evidence = await makeEvidence({
-        taskId, priorGeneration: 1, evidenceId: "evidence-noncanonical-mac-0001",
+        taskId, priorGeneration: 1, evidenceId: "evidence-noncanonical-signature-01",
         issuedAt: at,
       });
       const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
       const separator = evidence.signature.lastIndexOf(".") + 1;
       const mac = evidence.signature.slice(separator);
-      const lastValue = alphabet.indexOf(mac.at(-1));
-      const alternateLast = alphabet[(lastValue & 0b111100) | ((lastValue + 1) & 0b11)];
+      const lastValue = alphabet.indexOf(encodedSignature.at(-1));
+      const alternateLast = alphabet[(lastValue & 0b110000) | ((lastValue + 1) & 0b1111)];
       return {
         ...evidence,
         signature: evidence.signature.slice(0, -1) + alternateLast,
       };
+    }],
+    ["wrong tenant scope", async ({ taskId, at }) => {
+      const evidence = await makeEvidence({
+        taskId, priorGeneration: 1, evidenceId: "evidence-wrong-tenant-0001", issuedAt: at,
+      });
+      return { ...evidence, tenantId: "tenant-foreign" };
+    }],
+    ["wrong project scope", async ({ taskId, at }) => {
+      const evidence = await makeEvidence({
+        taskId, priorGeneration: 1, evidenceId: "evidence-wrong-project-0001", issuedAt: at,
+      });
+      return { ...evidence, projectId: "project-foreign" };
+    }],
+    ["wrong previous lease owner", async ({ taskId, at }) => makeEvidence({
+      taskId, priorGeneration: 1, evidenceId: "evidence-wrong-owner-00001", issuedAt: at,
+      previousOwnerId: "worker-foreign",
+    })],
+    ["wrong audience", async ({ taskId, at }) => makeEvidence({
+      taskId, priorGeneration: 1, evidenceId: "evidence-wrong-audience-001", issuedAt: at,
+      audience: "different-ledger",
+    })],
+    ["wrong operation", async ({ taskId, at }) => makeEvidence({
+      taskId, priorGeneration: 1, evidenceId: "evidence-wrong-operation-01", issuedAt: at,
+      operation: "claimTask",
+    })],
+    ["legacy v1 signature format", async ({ taskId, at }) => {
+      const evidence = await makeEvidence({
+        taskId, priorGeneration: 1, evidenceId: "evidence-legacy-v1-0001", issuedAt: at,
+      });
+      return { ...evidence, signature: "v1." + evidence.signature.slice(3) };
     }],
     ["expired evidence", async ({ taskId, at }) => makeEvidence({
       taskId, priorGeneration: 1, evidenceId: "evidence-expired-00000001",

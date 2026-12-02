@@ -1149,7 +1149,7 @@ export class OrchestratorLedger extends DurableObject {
         this.env?.LEDGER_RECONCILIATION_EVIDENCE_KEYS,
         this.env?.LEDGER_RECONCILIATION_EVIDENCE_ISSUERS,
         reconciliationEvidence,
-        { taskId: taskId ?? reconciliationEvidence?.taskId, nowMs: now },
+        { taskId: taskId ?? reconciliationEvidence?.taskId, tenantId, projectId, nowMs: now },
       )
       : null;
     const hasReconciliationEvidence = Boolean(verifiedReconciliationEvidence);
@@ -1181,8 +1181,8 @@ export class OrchestratorLedger extends DurableObject {
         let evidenceRow;
         if (hasReconciliationEvidence) {
           evidenceRow = sql.exec(
-            "SELECT task.* FROM orchestrator_tasks AS task INNER JOIN orchestrator_execution_leases AS lease ON lease.task_id = task.task_id WHERE task.task_id = ? AND task.tenant_id = ? AND task.project_id = ? AND lease.tenant_id = ? AND lease.project_id = ? AND task.state IN ('SCHEDULED','RUNNING','VERIFYING') AND COALESCE(json_extract(task.task_json, '$.executorId'), json_extract(task.task_json, '$.assignedAgentId')) = ? AND lease.worker_id IS NOT NULL AND lease.lease_until <= ? AND lease.lease_generation = ? LIMIT 1",
-            verifiedReconciliationEvidence.taskId, tenantId, projectId, tenantId, projectId, workerId, now, verifiedReconciliationEvidence.priorGeneration,
+            "SELECT task.* FROM orchestrator_tasks AS task INNER JOIN orchestrator_execution_leases AS lease ON lease.task_id = task.task_id WHERE task.task_id = ? AND task.tenant_id = ? AND task.project_id = ? AND lease.tenant_id = ? AND lease.project_id = ? AND task.state IN ('SCHEDULED','RUNNING','VERIFYING') AND COALESCE(json_extract(task.task_json, '$.executorId'), json_extract(task.task_json, '$.assignedAgentId')) = ? AND lease.worker_id = ? AND lease.lease_until <= ? AND lease.lease_generation = ? LIMIT 1",
+            verifiedReconciliationEvidence.taskId, tenantId, projectId, tenantId, projectId, workerId, verifiedReconciliationEvidence.previousOwnerId, now, verifiedReconciliationEvidence.priorGeneration,
           ).toArray()[0];
         }
         row = candidateRow;
@@ -1208,10 +1208,11 @@ export class OrchestratorLedger extends DurableObject {
             ).toArray()[0]);
           }
           blockedByReconciliation = Boolean(sql.exec(
-            "SELECT 1 FROM orchestrator_tasks AS task INNER JOIN orchestrator_execution_leases AS lease ON lease.task_id = task.task_id WHERE task.tenant_id = ? AND task.project_id = ? AND lease.tenant_id = ? AND lease.project_id = ? AND task.state IN ('SCHEDULED','RUNNING','VERIFYING') AND COALESCE(json_extract(task.task_json, '$.executorId'), json_extract(task.task_json, '$.assignedAgentId')) = ? AND lease.worker_id IS NOT NULL AND lease.lease_until <= ? AND (? = 0 OR lease.task_id != ? OR lease.lease_generation != ?) LIMIT 1",
+            "SELECT 1 FROM orchestrator_tasks AS task INNER JOIN orchestrator_execution_leases AS lease ON lease.task_id = task.task_id WHERE task.tenant_id = ? AND task.project_id = ? AND lease.tenant_id = ? AND lease.project_id = ? AND task.state IN ('SCHEDULED','RUNNING','VERIFYING') AND COALESCE(json_extract(task.task_json, '$.executorId'), json_extract(task.task_json, '$.assignedAgentId')) = ? AND lease.worker_id IS NOT NULL AND lease.lease_until <= ? AND (? = 0 OR lease.task_id != ? OR lease.lease_generation != ? OR lease.worker_id != ?) LIMIT 1",
             tenantId, projectId, tenantId, projectId, workerId, now, hasReconciliationEvidence ? 1 : 0,
             hasReconciliationEvidence ? verifiedReconciliationEvidence.taskId : "",
             hasReconciliationEvidence ? verifiedReconciliationEvidence.priorGeneration : -1,
+            hasReconciliationEvidence ? verifiedReconciliationEvidence.previousOwnerId : "",
           ).toArray()[0]);
         }
         return {
@@ -1242,6 +1243,7 @@ export class OrchestratorLedger extends DurableObject {
         if (lease.worker_id !== null && lease.lease_until <= now) {
           if (!hasReconciliationEvidence ||
               verifiedReconciliationEvidence.taskId !== row.task_id ||
+              verifiedReconciliationEvidence.previousOwnerId !== lease.worker_id ||
               verifiedReconciliationEvidence.priorGeneration !== lease.lease_generation) {
             return { claimed: false, reason: "RECONCILIATION_REQUIRED" };
           }

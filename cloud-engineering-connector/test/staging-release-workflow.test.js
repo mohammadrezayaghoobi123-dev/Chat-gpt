@@ -6,6 +6,10 @@ const workflow = readFileSync(
   new URL("../../.github/workflows/connector-staging-release.yml", import.meta.url),
   "utf8",
 );
+const wranglerConfig = readFileSync(
+  new URL("../wrangler.toml", import.meta.url),
+  "utf8",
+);
 
 test("Staging release is manual-only and cannot run from a non-main ref", () => {
   assert.match(workflow, /^on:\n  workflow_dispatch:/m);
@@ -155,7 +159,7 @@ test("Staging release verifies Durable Object bindings and SQLite namespace owne
   assert.ok(postDeployIndex > deployIndex);
   assert.match(workflow, /assert\.equal\(plan\.state, 'existing'/);
   assert.match(workflow, /PRIOR_WRITE_CONTROL_NAMESPACE_ID/);
-  assert.match(workflow, /assertStagingLegacyBindingPreserved/);
+  assert.match(workflow, /assertStagingLegacyNamespacePreserved/);
   assert.match(workflow, /New deployment ID/);
 });
 
@@ -168,4 +172,11 @@ test("Cloudflare credentials for post-deploy verification are scoped to that ste
   const step = lines.slice(start, end).join("\n");
   assert.ok(step.includes("CLOUDFLARE_API_TOKEN: " + "$" + "{{ secrets.CLOUDFLARE_API_TOKEN }}"));
   assert.ok(step.includes("CLOUDFLARE_ACCOUNT_ID: " + "$" + "{{ secrets.CLOUDFLARE_ACCOUNT_ID }}"));
+});
+
+test("legacy WriteControl storage is not deleted or migrated by this Staging release", () => {
+  assert.doesNotMatch(wranglerConfig, /deleted_classes\s*=\s*\[[^\]]*\bWriteControl\b/);
+  assert.doesNotMatch(wranglerConfig, /state\s*=\s*["']deleted["'][\s\S]*WriteControl/);
+  assert.match(workflow, /Legacy WRITE_CONTROL namespace data retained/);
+  assert.match(workflow, /legacyBindingStillActive/);
 });

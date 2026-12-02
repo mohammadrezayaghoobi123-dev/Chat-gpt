@@ -45,7 +45,7 @@ test("EVM JSON-RPC calls use the bounded timeout wrapper", async () => {
   const rpcSource = script.slice(rpcStart, scanStart);
   const calls = [];
   let timeoutMs;
-  const rpc = vm.runInNewContext(helper + "\\n" + rpcSource + "\\nrpc", {
+  const rpc = vm.runInNewContext(helper + "\n" + rpcSource + "\nrpc", {
     fetch: async (url, options = {}) => {
       assert.ok(options.signal, "RPC requests must carry an AbortSignal");
       assert.equal(options.signal.aborted, false);

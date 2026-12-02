@@ -35,7 +35,7 @@ test("EVM balance rendering avoids floating-point conversion", () => {
 
 test("EVM JSON-RPC calls use the bounded timeout wrapper", async () => {
   const html = readFileSync(new URL("../multichain.html", import.meta.url), "utf8");
-  const script = [...html.matchAll(/<script>([\\s\\S]*?)<\\/script>/gi)][0]?.[1] ?? "";
+    const script = [...html.matchAll(/<script>([\s\S]*?)<\/script>/gi)][0]?.[1] ?? "";
   const helperStart = script.indexOf("async function fetchWithTimeout(");
   const metricStart = script.indexOf("function metric(", helperStart);
   const rpcStart = script.indexOf("function rpc(", metricStart);

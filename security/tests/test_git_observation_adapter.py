@@ -65,6 +65,33 @@ class GitObservationAdapterTests(unittest.TestCase):
         self.assertEqual(observed["inventory"]["merges"][0]["status"], "eligible_unscanned")
 
 
+    def test_ambient_git_environment_cannot_redirect_observation(self):
+        own_head = self.commit("owned.txt", "owned repository")
+        foreign = pathlib.Path(self.temp.name) / "foreign"
+        foreign.mkdir()
+        subprocess.run(["git", "-C", str(foreign), "init", "-b", "main"], check=True, capture_output=True)
+        subprocess.run(["git", "-C", str(foreign), "config", "user.name", "Foreign"], check=True)
+        subprocess.run(["git", "-C", str(foreign), "config", "user.email", "foreign@example.invalid"], check=True)
+        (foreign / "foreign.txt").write_text("foreign repository", encoding="utf-8")
+        subprocess.run(["git", "-C", str(foreign), "add", "foreign.txt"], check=True)
+        subprocess.run(["git", "-C", str(foreign), "commit", "-m", "foreign"], check=True)
+        foreign_head = subprocess.run(
+            ["git", "-C", str(foreign), "rev-parse", "HEAD"],
+            check=True, capture_output=True, text=True,
+        ).stdout.strip()
+
+        with mock.patch.dict(os.environ, {
+            "GIT_DIR": str(foreign / ".git"),
+            "GIT_WORK_TREE": str(foreign),
+            "GIT_OBJECT_DIRECTORY": str(foreign / ".git" / "objects"),
+        }):
+            observed = observe_repository(self.repo)
+
+        reachable = set(observed["reachable_commits"])
+        self.assertIn(own_head, reachable)
+        self.assertNotIn(foreign_head, reachable)
+        self.assertEqual(observed["inventory"]["snapshot_status"], "complete")
+
     def test_ref_drift_during_enumeration_is_detected_from_captured_object_ids(self):
         before_oid = self.commit("before.txt", "before")
         after_oid = self.commit("after.txt", "after")

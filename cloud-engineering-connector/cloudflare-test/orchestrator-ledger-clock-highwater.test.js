@@ -313,3 +313,75 @@ describe("OrchestratorLedger monotonic assertion clock", () => {
     });
   });
 });
+
+
+describe("OrchestratorLedger signed worker clock-skew boundaries", () => {
+  it("accepts exactly five seconds of issue/expiry skew and rejects anything beyond it", async () => {
+    const now = 1_800_000_000_000;
+    const cases = [
+      {
+        taskId: "clock-issued-six-seconds-future",
+        deltaMs: -6_000,
+        expectedCreated: false,
+      },
+      {
+        taskId: "clock-issued-five-seconds-future",
+        deltaMs: -5_000,
+        expectedCreated: true,
+      },
+      {
+        taskId: "clock-expiry-five-seconds-past",
+        deltaMs: 65_000,
+        expectedCreated: true,
+      },
+      {
+        taskId: "clock-expiry-six-seconds-past",
+        deltaMs: 66_000,
+        expectedCreated: false,
+      },
+    ];
+
+    for (const scenario of cases) {
+      const ledger = ledgerFor("signed-worker-clock-boundary-" + scenario.taskId);
+      await runInDurableObject(ledger, async instance => {
+        const keySet = JSON.stringify({ test: "f".repeat(64) });
+        instance.env.LEDGER_WORKER_ASSERTION_KEYS = keySet;
+        const requestNow = now + scenario.deltaMs;
+        const workerAssertion = await createScheduledWorkerAssertion(keySet, "test", {
+          subject: "orchestrator-scheduler",
+          role: "system",
+          operation: "createTask",
+          nowMs: now,
+        });
+
+        const result = await instance.createTask({
+          task: task(scenario.taskId, requestNow),
+          idempotencyKey: "key-" + scenario.taskId,
+          inputHash: "f".repeat(64),
+          now: requestNow,
+          workerId: "orchestrator-scheduler",
+          workerAssertion,
+        });
+
+        if (scenario.expectedCreated) {
+          expect(result).toMatchObject({ created: true });
+        } else {
+          expect(result).toMatchObject({
+            created: false,
+            reason: "AUTHENTICATED_WORKER_REQUIRED",
+          });
+        }
+
+        const sql = instance.ctx.storage.sql;
+        expect(sql.exec(
+          "SELECT COUNT(*) AS count FROM orchestrator_tasks WHERE task_id = ?",
+          scenario.taskId,
+        ).one().count).toBe(scenario.expectedCreated ? 1 : 0);
+        expect(sql.exec(
+          "SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions WHERE subject = ?",
+          "orchestrator-scheduler",
+        ).one().count).toBe(scenario.expectedCreated ? 1 : 0);
+      });
+    }
+  });
+});

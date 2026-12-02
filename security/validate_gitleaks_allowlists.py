@@ -3,10 +3,13 @@ from __future__ import annotations
 import argparse
 import copy
 import json
+import math
+import os
 import pathlib
 import re
 import subprocess
 import sys
+import tempfile
 import tomllib
 
 EXPECTED_FIXTURES = {
@@ -461,26 +464,224 @@ def build_remerge_config(config: dict, merge_sha: str) -> tuple[dict, int]:
     return transformed, adjusted
 
 
+_GITLEAKS_TOP_LEVEL_FIELDS = {
+    "title", "description", "extend", "rules", "allowlist", "allowlists", "minVersion",
+}
+_GITLEAKS_EXTEND_FIELDS = {"path", "url", "useDefault", "disabledRules"}
+_GITLEAKS_RULE_FIELDS = {
+    "id", "description", "path", "regex", "secretGroup", "entropy",
+    "keywords", "tags", "allowlist", "allowlists", "required", "skipReport",
+}
+_GITLEAKS_RULE_ALLOWLIST_FIELDS = {
+    "description", "condition", "commits", "paths", "regexTarget", "regexes", "stopWords",
+}
+_GITLEAKS_GLOBAL_ALLOWLIST_FIELDS = _GITLEAKS_RULE_ALLOWLIST_FIELDS | {"targetRules"}
+_GITLEAKS_REQUIRED_FIELDS = {"id", "withinLines", "withinColumns"}
+
+
+def _validate_toml_table(
+    value: object,
+    *,
+    label: str,
+    allowed_fields: set[str],
+) -> dict:
+    if not isinstance(value, dict):
+        raise ValueError(f"{label} must be a TOML table")
+    unknown = set(value) - allowed_fields
+    if unknown:
+        raise ValueError(f"{label} contains unsupported field(s): {', '.join(sorted(unknown))}")
+    return value
+
+
+def _validate_string_field(table: dict, key: str, label: str) -> None:
+    if key in table and not isinstance(table[key], str):
+        raise ValueError(f"{label}.{key} must be a string")
+
+
+def _validate_string_array_field(table: dict, key: str, label: str) -> None:
+    if key in table:
+        value = table[key]
+        if not isinstance(value, list) or any(not isinstance(item, str) for item in value):
+            raise ValueError(f"{label}.{key} must be an array of strings")
+
+
+def _validate_rule_allowlist(value: object, *, label: str) -> None:
+    table = _validate_toml_table(
+        value, label=label, allowed_fields=_GITLEAKS_RULE_ALLOWLIST_FIELDS
+    )
+    for key in ("description", "condition", "regexTarget"):
+        _validate_string_field(table, key, label)
+    for key in ("commits", "paths", "regexes", "stopWords"):
+        _validate_string_array_field(table, key, label)
+
+
+def _validate_global_allowlist(value: object, *, label: str) -> None:
+    table = _validate_toml_table(
+        value, label=label, allowed_fields=_GITLEAKS_GLOBAL_ALLOWLIST_FIELDS
+    )
+    for key in ("description", "condition", "regexTarget"):
+        _validate_string_field(table, key, label)
+    for key in ("targetRules", "commits", "paths", "regexes", "stopWords"):
+        _validate_string_array_field(table, key, label)
+
+
+def _validate_gitleaks_toml_model(config: object) -> dict:
+    """Reject schema drift before serializing; never silently drop TOML fields."""
+    root = _validate_toml_table(
+        config, label="Gitleaks configuration", allowed_fields=_GITLEAKS_TOP_LEVEL_FIELDS
+    )
+    for key in ("title", "description", "minVersion"):
+        _validate_string_field(root, key, "Gitleaks configuration")
+
+    if "extend" in root:
+        extend = _validate_toml_table(
+            root["extend"], label="extend", allowed_fields=_GITLEAKS_EXTEND_FIELDS
+        )
+        for key in ("path", "url"):
+            _validate_string_field(extend, key, "extend")
+        if "useDefault" in extend and not isinstance(extend["useDefault"], bool):
+            raise ValueError("extend.useDefault must be a boolean")
+        _validate_string_array_field(extend, "disabledRules", "extend")
+
+    if "rules" in root:
+        rules = root["rules"]
+        if not isinstance(rules, list):
+            raise ValueError("rules must be an array of tables")
+        for index, value in enumerate(rules, start=1):
+            label = f"rules[{index}]"
+            rule = _validate_toml_table(
+                value, label=label, allowed_fields=_GITLEAKS_RULE_FIELDS
+            )
+            for key in ("id", "description", "path", "regex"):
+                _validate_string_field(rule, key, label)
+            for key in ("keywords", "tags"):
+                _validate_string_array_field(rule, key, label)
+            if "secretGroup" in rule and (
+                type(rule["secretGroup"]) is not int or rule["secretGroup"] < 0
+            ):
+                raise ValueError(f"{label}.secretGroup must be a non-negative integer")
+            if "entropy" in rule and (
+                isinstance(rule["entropy"], bool)
+                or not isinstance(rule["entropy"], (int, float))
+                or not math.isfinite(float(rule["entropy"]))
+            ):
+                raise ValueError(f"{label}.entropy must be a finite number")
+            if "skipReport" in rule and not isinstance(rule["skipReport"], bool):
+                raise ValueError(f"{label}.skipReport must be a boolean")
+            if "allowlist" in rule:
+                _validate_rule_allowlist(rule["allowlist"], label=f"{label}.allowlist")
+            if "allowlists" in rule:
+                nested = rule["allowlists"]
+                if not isinstance(nested, list):
+                    raise ValueError(f"{label}.allowlists must be an array of tables")
+                for nested_index, item in enumerate(nested, start=1):
+                    _validate_rule_allowlist(
+                        item, label=f"{label}.allowlists[{nested_index}]"
+                    )
+            if "required" in rule:
+                required = rule["required"]
+                if not isinstance(required, list):
+                    raise ValueError(f"{label}.required must be an array of tables")
+                for required_index, item in enumerate(required, start=1):
+                    required_label = f"{label}.required[{required_index}]"
+                    required_table = _validate_toml_table(
+                        item, label=required_label, allowed_fields=_GITLEAKS_REQUIRED_FIELDS
+                    )
+                    _validate_string_field(required_table, "id", required_label)
+                    for numeric_key in ("withinLines", "withinColumns"):
+                        if numeric_key in required_table and (
+                            type(required_table[numeric_key]) is not int
+                            or required_table[numeric_key] < 0
+                        ):
+                            raise ValueError(
+                                f"{required_label}.{numeric_key} must be a non-negative integer"
+                            )
+
+    if "allowlist" in root:
+        _validate_global_allowlist(root["allowlist"], label="allowlist")
+    if "allowlists" in root:
+        allowlists = root["allowlists"]
+        if not isinstance(allowlists, list):
+            raise ValueError("allowlists must be an array of tables")
+        for index, item in enumerate(allowlists, start=1):
+            _validate_global_allowlist(item, label=f"allowlists[{index}]")
+    return root
+
+
+def _toml_inline_value(value: object) -> str:
+    try:
+        return json.dumps(value, ensure_ascii=False, allow_nan=False)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"unsupported TOML value type: {type(value).__name__}") from exc
+
+
+def _append_inline_table(lines: list[str], key: str, value: dict) -> None:
+    lines.extend(["", f"[{key}]"])
+    for field, item in value.items():
+        lines.append(f"{field} = {_toml_inline_value(item)}")
+
+
+def _append_array_of_tables(lines: list[str], key: str, value: list[dict]) -> None:
+    if not value:
+        lines.append(f"{key} = []")
+        return
+    for table in value:
+        lines.extend(["", f"[[{key}]]"])
+        for field, item in table.items():
+            lines.append(f"{field} = {_toml_inline_value(item)}")
+
+
 def write_toml_config(config: dict, destination: pathlib.Path) -> None:
-    """Serialize this restricted Gitleaks config using TOML-compatible JSON strings."""
+    """Serialize a supported Gitleaks v8.30.1 config without lossy field filtering.
+
+    The output is reparsed and compared with the complete input model before an
+    atomic replacement. Unknown fields or unsupported types fail before the
+    destination is modified.
+    """
+    root = _validate_gitleaks_toml_model(config)
     lines: list[str] = []
-    for key in ("title", "minVersion"):
-        if key in config:
-            lines.append(f"{key} = {json.dumps(config[key])}")
-    extend = config.get("extend")
-    if isinstance(extend, dict):
-        lines.extend(["", "[extend]"])
-        for key, value in extend.items():
-            lines.append(f"{key} = {json.dumps(value)}")
-    for entry in config.get("rules", []):
-        lines.extend(["", "[[rules]]"])
-        for key, value in entry.items():
-            lines.append(f"{key} = {json.dumps(value)}")
-    for entry in config.get("allowlists", []):
-        lines.extend(["", "[[allowlists]]"])
-        for key, value in entry.items():
-            lines.append(f"{key} = {json.dumps(value)}")
-    destination.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    for key in ("title", "description", "minVersion"):
+        if key in root:
+            lines.append(f"{key} = {_toml_inline_value(root[key])}")
+
+    if "extend" in root:
+        _append_inline_table(lines, "extend", root["extend"])
+    if "rules" in root:
+        _append_array_of_tables(lines, "rules", root["rules"])
+    if "allowlist" in root:
+        _append_inline_table(lines, "allowlist", root["allowlist"])
+    if "allowlists" in root:
+        _append_array_of_tables(lines, "allowlists", root["allowlists"])
+
+    serialized = "\n".join(lines) + ("\n" if lines else "")
+    try:
+        reparsed = tomllib.loads(serialized)
+    except tomllib.TOMLDecodeError as exc:
+        raise ValueError("serialized Gitleaks TOML is not parseable") from exc
+    if reparsed != root:
+        raise ValueError("serialized Gitleaks TOML does not round-trip without semantic loss")
+
+    target = pathlib.Path(destination)
+    descriptor, temporary_name = tempfile.mkstemp(
+        prefix=f".{target.name}.", suffix=".tmp", dir=str(target.parent)
+    )
+    try:
+        os.fchmod(descriptor, 0o600)
+        with os.fdopen(descriptor, "w", encoding="utf-8", newline="\n") as handle:
+            descriptor = -1
+            handle.write(serialized)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temporary_name, target)
+    except Exception:
+        if descriptor >= 0:
+            os.close(descriptor)
+        raise
+    finally:
+        try:
+            os.unlink(temporary_name)
+        except FileNotFoundError:
+            pass
 
 
 def main() -> int:

@@ -74,7 +74,7 @@ class MergeResolutionScannerIntegrationTests(unittest.TestCase):
             'targetRules = ["synthetic-merge-resolution"]\n'
             'condition = "AND"\n'
             f'commits = ["{merge_sha}"]\n'
-            'paths = [\'\'^conflict\\.txt$\'\']\n'
+            "paths = ['''^conflict\\.txt$''']\n"
             'regexTarget = "line"\n'
             f"regexes = ['''{marker}''']\n",
             encoding="utf-8",

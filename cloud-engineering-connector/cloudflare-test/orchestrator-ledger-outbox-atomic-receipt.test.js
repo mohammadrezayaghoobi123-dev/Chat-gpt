@@ -145,6 +145,44 @@ describe("OrchestratorLedger Outbox receipt-gated completion and ambiguous deliv
     });
   });
 
+  it("rejects a generation-matching Receipt from an untrusted consumer", async () => {
+    const ledger = ledgerFor("outbox-receipt-untrusted-consumer");
+    const taskId = "untrusted-receipt-task";
+    const eventId = "untrusted-receipt-event";
+    const createdAt = NOW + 25;
+    const claimNow = createdAt + 10;
+
+    await runInDurableObject(ledger, async instance => {
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = KEY_SET;
+      insertTaskAndOutbox(instance, { taskId, eventId, createdAt });
+      expect(await claimEvent(instance, { eventId }, claimNow))
+        .toMatchObject({ claimed: true, leaseGeneration: 1 });
+
+      instance.ctx.storage.sql.exec(
+        "UPDATE orchestrator_outbox_events SET status = 'COMPLETED', lease_worker_id = NULL, lease_until = 0 WHERE event_id = ? AND lease_generation = 1",
+        eventId,
+      );
+      instance.ctx.storage.sql.exec(
+        "INSERT INTO orchestrator_outbox_receipts (event_id, event_type, schema_version, envelope_sha256, consumer_id, received_at, lease_generation, tenant_id, project_id) VALUES (?, ?, 1, ?, ?, ?, 1, ?, ?)",
+        eventId, "task.created", "c".repeat(64), "untrusted-consumer",
+        claimNow + 1, TENANT_ID, PROJECT_ID,
+      );
+
+      const result = await instance.completeOutbox({
+        eventId,
+        workerId: PUBLISHER_ID,
+        workerAssertion: await assertionFor(PUBLISHER_ID, "publisher", "completeOutbox", claimNow + 2),
+        leaseGeneration: 1,
+        now: claimNow + 2,
+      });
+      expect(result).toMatchObject({
+        completed: false,
+        reason: "OUTBOX_RECEIPT_UNTRUSTED",
+      });
+      expect(storedOutbox(instance, eventId)).toMatchObject({ status: "COMPLETED", lease_generation: 1 });
+    });
+  });
+
   it("keeps legacy generation-zero receipts unverified and unable to complete an active Outbox event", async () => {
     const ledger = ledgerFor("outbox-legacy-receipt-remains-unverified");
     const taskId = "legacy-receipt-task";

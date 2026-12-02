@@ -217,15 +217,17 @@ describe("OrchestratorLedger Durable Object eviction and recovery invariants", (
   it("preserves Claim Candidate and Outbox lease generations across repeated eviction and reconstruction", async () => {
     const ledger = ledgerFor("ledger-eviction-candidate-outbox");
     const taskId = "eviction-outbox-task";
-    const eventId = "eviction-outbox-event";
-    const payload = { taskId, version: 1, source: "eviction-recovery-test" };
-    const enqueueNow = NOW + 51;
+    let eventId;
+    let payload;
     const firstClaimNow = NOW + 52;
     const secondClaimNow = firstClaimNow + 5_001;
 
     await runInDurableObject(ledger, async instance => {
       instance.env.LEDGER_WORKER_ASSERTION_KEYS = KEY_SET;
-      await createScheduledTask(instance, taskId);
+      const created = await createScheduledTask(instance, taskId);
+      expect(created).toMatchObject({ created: true, outbox: { enqueued: true, event: { eventType: "task.admitted" } } });
+      eventId = created.outbox.event.eventId;
+      payload = created.outbox.event.payload;
       expect(candidateRows(instance, taskId)).toEqual([{
         task_id: taskId,
         executor_id: WORKER_ID,
@@ -233,26 +235,13 @@ describe("OrchestratorLedger Durable Object eviction and recovery invariants", (
         tenant_id: TENANT_ID,
         project_id: PROJECT_ID,
       }]);
-
-      const enqueued = await instance.enqueueOutbox({
-        eventId,
-        idempotencyKey: "eviction-outbox-idempotency",
-        taskId,
-        eventType: "task.created",
-        payload,
-        tenantId: TENANT_ID,
-        projectId: PROJECT_ID,
-        now: enqueueNow,
-        workerId: WORKER_ID,
-        workerAssertion: await assertionFor("enqueueOutbox", taskId, enqueueNow),
-      });
-      expect(enqueued).toMatchObject({ enqueued: true, event: { eventId, payload } });
       expect(outboxRow(instance, eventId)).toMatchObject({
         status: "PENDING",
         attempts: 0,
         lease_worker_id: null,
         lease_generation: 0,
       });
+      expect(JSON.parse(outboxRow(instance, eventId).payload_json)).toEqual(payload);
     });
 
     await evictDurableObject(ledger);

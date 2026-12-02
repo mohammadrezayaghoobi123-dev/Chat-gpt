@@ -1,6 +1,6 @@
 import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   createAgentWorkerAssertion,
   createScheduledWorkerAssertion,
@@ -138,6 +138,43 @@ async function claim(instance, taskId, nowMs, options = {}) {
       ? { reconciliationEvidence: options.reconciliationEvidence }
       : {}),
   });
+}
+
+async function claimAcrossWallClockAdvance(instance, taskId, nowMs, options, commitNowMs) {
+  let wallClockMs = nowMs;
+  let signalVerificationStarted;
+  let releaseVerification;
+  const verificationStarted = new Promise(resolve => {
+    signalVerificationStarted = resolve;
+  });
+  const verificationGate = new Promise(resolve => {
+    releaseVerification = resolve;
+  });
+  const originalVerify = crypto.subtle.verify.bind(crypto.subtle);
+  const wallClock = vi.spyOn(Date, "now").mockImplementation(() => wallClockMs);
+  const verification = vi.spyOn(crypto.subtle, "verify").mockImplementation(
+    async (algorithm, key, signature, data) => {
+      const valid = await originalVerify(algorithm, key, signature, data);
+      const algorithmName = typeof algorithm === "string" ? algorithm : algorithm.name;
+      if (algorithmName === "Ed25519") {
+        signalVerificationStarted();
+        await verificationGate;
+      }
+      return valid;
+    },
+  );
+
+  try {
+    const pendingClaim = claim(instance, taskId, nowMs, options);
+    await verificationStarted;
+    wallClockMs = commitNowMs;
+    releaseVerification();
+    return await pendingClaim;
+  } finally {
+    releaseVerification();
+    verification.mockRestore();
+    wallClock.mockRestore();
+  }
 }
 
 describe("OrchestratorLedger trusted reconciliation evidence", () => {
@@ -280,6 +317,96 @@ describe("OrchestratorLedger trusted reconciliation evidence", () => {
       expect(sql.exec(
         "SELECT COUNT(*) AS count FROM orchestrator_consumed_reconciliation_evidence WHERE task_id = ?",
         taskId,
+      ).one().count).toBe(1);
+    });
+  });
+
+  it("rejects reconciliation evidence that expires during asynchronous verification without changing lease state", async () => {
+    const taskId = "task-reconciliation-evidence-expiry-race";
+    const ledger = ledgerFor("trusted-reconciliation-evidence-expiry-race");
+    await runInDurableObject(ledger, async instance => {
+      await createScheduledTask(instance, taskId);
+      const initial = await claim(instance, taskId, NOW, { leaseMs: 100 });
+      expect(initial).toMatchObject({ claimed: true, leaseGeneration: 1 });
+
+      const recoveryAt = NOW + 101;
+      const evidence = await makeEvidence({
+        taskId,
+        priorGeneration: 1,
+        evidenceId: "evidence-expiry-race-00000001",
+        issuedAt: recoveryAt,
+        expiresAt: recoveryAt + 2_000,
+      });
+      const rejected = await claimAcrossWallClockAdvance(
+        instance,
+        taskId,
+        recoveryAt,
+        { leaseMs: 5_000, reconciliationEvidence: evidence },
+        recoveryAt + 2_001,
+      );
+      expect(rejected).toEqual({ claimed: false, reason: "RECONCILIATION_REQUIRED" });
+
+      const sql = instance.ctx.storage.sql;
+      expect(sql.exec(
+        "SELECT worker_id, lease_generation, lease_until, updated_at FROM orchestrator_execution_leases WHERE task_id = ?",
+        taskId,
+      ).one()).toEqual({
+        worker_id: WORKER_ID,
+        lease_generation: 1,
+        lease_until: NOW + 100,
+        updated_at: NOW,
+      });
+      expect(sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_consumed_reconciliation_evidence WHERE evidence_id = ?",
+        evidence.evidenceId,
+      ).one().count).toBe(0);
+    });
+  });
+
+  it("observes a lease that expires during asynchronous reconciliation verification", async () => {
+    const taskId = "task-reconciliation-lease-expiry-race";
+    const ledger = ledgerFor("trusted-reconciliation-lease-expiry-race");
+    await runInDurableObject(ledger, async instance => {
+      await createScheduledTask(instance, taskId);
+      const initial = await claim(instance, taskId, NOW, { leaseMs: 500 });
+      expect(initial).toMatchObject({ claimed: true, leaseGeneration: 1 });
+
+      const recoveryAt = NOW + 400;
+      const commitAt = NOW + 501;
+      const evidence = await makeEvidence({
+        taskId,
+        priorGeneration: 1,
+        evidenceId: "evidence-lease-race-00000001",
+        issuedAt: recoveryAt,
+      });
+      const recovered = await claimAcrossWallClockAdvance(
+        instance,
+        taskId,
+        recoveryAt,
+        { leaseMs: 5_000, reconciliationEvidence: evidence },
+        commitAt,
+      );
+      expect(recovered).toMatchObject({
+        claimed: true,
+        workerId: WORKER_ID,
+        leaseGeneration: 2,
+        reconciliationRequired: true,
+        leaseUntil: commitAt + 5_000,
+      });
+
+      const sql = instance.ctx.storage.sql;
+      expect(sql.exec(
+        "SELECT worker_id, lease_generation, lease_until, updated_at FROM orchestrator_execution_leases WHERE task_id = ?",
+        taskId,
+      ).one()).toEqual({
+        worker_id: WORKER_ID,
+        lease_generation: 2,
+        lease_until: commitAt + 5_000,
+        updated_at: commitAt,
+      });
+      expect(sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_consumed_reconciliation_evidence WHERE evidence_id = ?",
+        evidence.evidenceId,
       ).one().count).toBe(1);
     });
   });

@@ -192,3 +192,7 @@ test("live Durable Object namespace inventory is fully paginated and fails close
   assert.match(workflow, /namespace inventory changed during pagination/);
   assert.match(workflow, /100-page safety limit/);
 });
+
+test("missing Cloudflare Worker binding metadata cannot be treated as an empty first-install state", () => {
+  assert.equal((workflow.match(/Array\.isArray\(settings\.bindings\)/g) || []).length, 2);
+});

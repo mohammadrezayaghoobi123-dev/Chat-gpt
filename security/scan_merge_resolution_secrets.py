@@ -77,10 +77,19 @@ def scan_one_merge(
     base_config: dict[str, Any],
     merge_sha: str,
     workspace: pathlib.Path,
+    diff_mode: str = "remerge",
 ) -> dict[str, Any]:
-    transformed, adjusted_allowlists = build_remerge_config(base_config, merge_sha)
-    config_path = workspace / f"{merge_sha}.toml"
-    report_path = workspace / f"{merge_sha}.json"
+    if diff_mode == "remerge":
+        transformed, adjusted_allowlists = build_remerge_config(base_config, merge_sha)
+    elif diff_mode == "first-parent":
+        # Conservative fallback for octopus merges: do not relax any allowlist
+        # predicate. Findings inherited from secondary parents may fail the scan,
+        # but cannot be suppressed by an allowlist scoped to a different commit.
+        transformed, adjusted_allowlists = base_config, 0
+    else:
+        raise ValueError("unsupported merge diff mode")
+    config_path = workspace / f"{merge_sha}-{diff_mode}.toml"
+    report_path = workspace / f"{merge_sha}-{diff_mode}.json"
     write_toml_config(transformed, config_path)
 
     result = subprocess.run(
@@ -96,7 +105,7 @@ def scan_one_merge(
             "json",
             "--report-path",
             str(report_path),
-            f"--log-opts={merge_sha}^! --diff-merges=remerge --no-prefix",
+            f"--log-opts={merge_sha}^! --diff-merges={diff_mode} --no-prefix",
             str(repo),
         ],
         cwd=repo,
@@ -131,7 +140,7 @@ def scan_one_merge(
         "status": "covered",
         "adjusted_allowlist_count": adjusted_allowlists,
         "finding_count": 0,
-        "diff_mode": "remerge",
+        "diff_mode": diff_mode,
         "commit_binding": "single-merge-revision-range",
     }
 
@@ -157,10 +166,10 @@ def scan_repository(repo: pathlib.Path, gitleaks_bin: str, config_path: pathlib.
 
     merges = initial["merges"]
     eligible = [item for item in merges if item["status"] == "eligible_unscanned"]
-    unsupported = [item for item in merges if item["status"] == "unsupported_parent_count"]
+    octopus = [item for item in merges if item["status"] == "unsupported_parent_count"]
     scans: list[dict[str, Any]] = []
 
-    with tempfile.TemporaryDirectory(prefix="gitleaks-remerge-") as temporary:
+    with tempfile.TemporaryDirectory(prefix="gitleaks-merge-resolution-") as temporary:
         workspace = pathlib.Path(temporary)
         for item in eligible:
             scans.append(
@@ -170,6 +179,18 @@ def scan_repository(repo: pathlib.Path, gitleaks_bin: str, config_path: pathlib.
                     base_config=base_config,
                     merge_sha=item["sha"],
                     workspace=workspace,
+                    diff_mode="remerge",
+                )
+            )
+        for item in octopus:
+            scans.append(
+                scan_one_merge(
+                    repo=repo,
+                    gitleaks_bin=gitleaks_bin,
+                    base_config=base_config,
+                    merge_sha=item["sha"],
+                    workspace=workspace,
+                    diff_mode="first-parent",
                 )
             )
 
@@ -184,7 +205,7 @@ def scan_repository(repo: pathlib.Path, gitleaks_bin: str, config_path: pathlib.
     if final_inventory["snapshot_status"] != "complete":
         raise ScanError("Git refs changed or object inventory became incomplete during merge scanning")
 
-    complete = not unsupported and len(scans) == len(eligible)
+    complete = len(scans) == len(merges)
     return {
         "schema_version": 1,
         "status": "complete" if complete else "incomplete",
@@ -193,14 +214,12 @@ def scan_repository(repo: pathlib.Path, gitleaks_bin: str, config_path: pathlib.
         "reachable_commit_count": final_inventory["reachable_commit_count"],
         "merge_count": final_inventory["merge_count"],
         "eligible_two_parent_count": len(eligible),
+        "octopus_conservative_count": len(octopus),
         "covered_count": len(scans),
-        "unsupported_merge_count": len(unsupported),
-        "unscanned_count": len(unsupported),
+        "unsupported_merge_count": 0,
+        "unscanned_count": len(merges) - len(scans),
         "scans": scans,
-        "unsupported": [
-            {"merge_sha": item["sha"], "parent_count": item["parent_count"], "status": item["status"]}
-            for item in unsupported
-        ],
+        "unsupported": [],
     }
 
 
@@ -223,8 +242,9 @@ def main() -> int:
     rendered = json.dumps(summary, sort_keys=True, indent=2)
     if args.summary:
         pathlib.Path(args.summary).write_text(rendered + "\n", encoding="utf-8")
-    for item in summary["unsupported"]:
-        print(f"UNSUPPORTED_MERGE sha={item['merge_sha']} parent_count={item['parent_count']}")
+    for item in summary["scans"]:
+        if item["diff_mode"] == "first-parent":
+            print(f"CONSERVATIVE_OCTOPUS_SCAN sha={item['merge_sha']} mode=first-parent")
     print(
         "MERGE_RESOLUTION_SCAN "
         f"status={summary['status']} covered={summary['covered_count']} "

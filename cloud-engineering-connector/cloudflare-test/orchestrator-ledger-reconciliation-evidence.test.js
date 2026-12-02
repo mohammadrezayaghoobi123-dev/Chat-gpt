@@ -1,6 +1,6 @@
 import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   createAgentWorkerAssertion,
   createScheduledWorkerAssertion,
@@ -13,21 +13,32 @@ const TENANT_ID = "tenant-reconciliation";
 const PROJECT_ID = "project-reconciliation";
 const WORKER_ID = "worker-reconciliation";
 const WORKER_KEYS = JSON.stringify({ worker: "a".repeat(64) });
-const EVIDENCE_SECRET = "b".repeat(64);
-const FOREIGN_SECRET = "c".repeat(64);
-const SIGNING_SECRETS = { evidence: EVIDENCE_SECRET, foreign: FOREIGN_SECRET };
-const EVIDENCE_KEYS = JSON.stringify({
-  evidence: { issuer: "trusted-reconciliation-authority", secret: EVIDENCE_SECRET },
-  foreign: { issuer: "other-approved-authority", secret: FOREIGN_SECRET },
-});
 const ALLOWED_ISSUERS = JSON.stringify(["trusted-reconciliation-authority", "other-approved-authority"]);
+let evidenceKeyMaterialPromise;
+
+async function evidenceKeyMaterial() {
+  if (!evidenceKeyMaterialPromise) {
+    evidenceKeyMaterialPromise = (async () => {
+      const definitions = [
+        ["evidence", "trusted-reconciliation-authority"],
+        ["foreign", "other-approved-authority"],
+      ];
+      const publicEntries = {};
+      const signingKeys = {};
+      for (const [kid, issuer] of definitions) {
+        const pair = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
+        const rawPublicKey = new Uint8Array(await crypto.subtle.exportKey("raw", pair.publicKey));
+        publicEntries[kid] = { issuer, publicKey: encodeBase64Url(rawPublicKey) };
+        signingKeys[kid] = pair.privateKey;
+      }
+      return { keySet: JSON.stringify(publicEntries), signingKeys };
+    })();
+  }
+  return evidenceKeyMaterialPromise;
+}
 
 function ledgerFor(name) {
   return env.ORCHESTRATOR_LEDGER.get(env.ORCHESTRATOR_LEDGER.idFromName(name));
-}
-
-function decodeHex(value) {
-  return Uint8Array.from(value.match(/.{2}/g), pair => Number.parseInt(pair, 16));
 }
 
 function encodeBase64Url(bytes) {
@@ -41,38 +52,33 @@ async function makeEvidence({
   priorGeneration,
   evidenceId,
   issuer = "trusted-reconciliation-authority",
+  tenantId = TENANT_ID,
+  projectId = PROJECT_ID,
+  previousOwnerId = WORKER_ID,
+  audience = "orchestrator-ledger",
+  operation = "reconcileExpiredLease",
   issuedAt,
   expiresAt = issuedAt + 60_000,
   kid = "evidence",
 }) {
+  const { signingKeys } = await evidenceKeyMaterial();
   const claims = {
-    taskId,
-    priorGeneration,
-    evidenceId,
-    issuer,
-    issuedAt,
-    expiresAt,
+    audience, taskId, tenantId, projectId, operation, previousOwnerId, priorGeneration,
+    evidenceId, issuer, issuedAt, expiresAt,
   };
-  const signedClaims = { v: 1, ...claims };
+  const signedClaims = { v: 2, ...claims };
   const payload = encodeBase64Url(new TextEncoder().encode(canonicalJson(signedClaims)));
-  const signingInput = "v1." + kid + "." + payload;
-  const signerSecret = SIGNING_SECRETS[kid];
-  if (!signerSecret) throw new TypeError("Unknown test reconciliation KID.");
-  const key = await crypto.subtle.importKey(
-    "raw",
-    decodeHex(signerSecret),
-    { name: "HMAC", hash: "SHA-256" },
-    false,
-    ["sign"],
-  );
+  const signingInput = "v2." + kid + "." + payload;
+  const privateKey = signingKeys[kid];
+  if (!privateKey) throw new TypeError("Unknown test reconciliation KID.");
   const signature = new Uint8Array(await crypto.subtle.sign(
-    "HMAC",
-    key,
+    { name: "Ed25519" },
+    privateKey,
     new TextEncoder().encode(signingInput),
   ));
   return {
     ...claims,
-    signature: "v1." + kid + "." + encodeBase64Url(signature),
+    signature: "v2." + kid + "." + encodeBase64Url(signature),
   };
 }
 
@@ -88,8 +94,9 @@ async function workerAssertion(operation, nowMs, taskId) {
 }
 
 async function createScheduledTask(instance, taskId) {
+  const { keySet } = await evidenceKeyMaterial();
   instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
-  instance.env.LEDGER_RECONCILIATION_EVIDENCE_KEYS = EVIDENCE_KEYS;
+  instance.env.LEDGER_RECONCILIATION_EVIDENCE_KEYS = keySet;
   instance.env.LEDGER_RECONCILIATION_EVIDENCE_ISSUERS = ALLOWED_ISSUERS;
   const assertion = await createScheduledWorkerAssertion(WORKER_KEYS, "worker", {
     subject: "orchestrator-scheduler",
@@ -118,7 +125,7 @@ async function createScheduledTask(instance, taskId) {
   expect(result).toMatchObject({ created: true });
 }
 
-async function claim(instance, taskId, nowMs, options = {}) {
+async function invokeClaim(instance, taskId, nowMs, options = {}) {
   return instance.claimTask({
     workerId: WORKER_ID,
     workerAssertion: await workerAssertion("claimTask", nowMs, taskId),
@@ -133,24 +140,137 @@ async function claim(instance, taskId, nowMs, options = {}) {
   });
 }
 
+async function claim(instance, taskId, nowMs, options = {}) {
+  const wallClock = vi.spyOn(Date, "now").mockReturnValue(nowMs);
+  try {
+    return await invokeClaim(instance, taskId, nowMs, options);
+  } finally {
+    wallClock.mockRestore();
+  }
+}
+
+async function claimAcrossWallClockAdvance(instance, taskId, nowMs, options, commitNowMs) {
+  let wallClockMs = nowMs;
+  let signalVerificationStarted;
+  let releaseVerification;
+  const verificationStarted = new Promise(resolve => {
+    signalVerificationStarted = resolve;
+  });
+  const verificationGate = new Promise(resolve => {
+    releaseVerification = resolve;
+  });
+  const originalVerify = crypto.subtle.verify.bind(crypto.subtle);
+  const wallClock = vi.spyOn(Date, "now").mockImplementation(() => wallClockMs);
+  const verification = vi.spyOn(crypto.subtle, "verify").mockImplementation(
+    async (algorithm, key, signature, data) => {
+      const valid = await originalVerify(algorithm, key, signature, data);
+      const algorithmName = typeof algorithm === "string" ? algorithm : algorithm.name;
+      if (algorithmName === "Ed25519") {
+        signalVerificationStarted();
+        await verificationGate;
+      }
+      return valid;
+    },
+  );
+
+  try {
+    const pendingClaim = invokeClaim(instance, taskId, nowMs, options);
+    await verificationStarted;
+    wallClockMs = commitNowMs;
+    releaseVerification();
+    return await pendingClaim;
+  } finally {
+    releaseVerification();
+    verification.mockRestore();
+    wallClock.mockRestore();
+  }
+}
 describe("OrchestratorLedger trusted reconciliation evidence", () => {
-  it("requires a strict KID-to-issuer mapping and an allowed issuer for every configured key", () => {
-    expect(validateReconciliationEvidenceConfig(EVIDENCE_KEYS, ALLOWED_ISSUERS)).toBe(true);
+  it("requires issuer-bound, unique Ed25519 public keys and an approved issuer policy", async () => {
+    const { keySet } = await evidenceKeyMaterial();
+    expect(validateReconciliationEvidenceConfig(keySet, ALLOWED_ISSUERS)).toBe(true);
     expect(validateReconciliationEvidenceConfig(
-      JSON.stringify({ evidence: EVIDENCE_SECRET }),
+      JSON.stringify({ evidence: "b".repeat(64) }),
       ALLOWED_ISSUERS,
-    )).toBe(false);
-    expect(validateReconciliationEvidenceConfig(
-      EVIDENCE_KEYS,
-      JSON.stringify(["trusted-reconciliation-authority"]),
     )).toBe(false);
     expect(validateReconciliationEvidenceConfig(
       JSON.stringify({
-        evidence: { issuer: "trusted-reconciliation-authority", secret: EVIDENCE_SECRET },
-        foreign: { issuer: "other-approved-authority", secret: EVIDENCE_SECRET },
+        evidence: { issuer: "trusted-reconciliation-authority", secret: "b".repeat(64) },
       }),
       ALLOWED_ISSUERS,
     )).toBe(false);
+    expect(validateReconciliationEvidenceConfig(
+      keySet,
+      JSON.stringify(["trusted-reconciliation-authority"]),
+    )).toBe(false);
+
+    const duplicatePublicKeySet = JSON.parse(keySet);
+    duplicatePublicKeySet.foreign.publicKey = duplicatePublicKeySet.evidence.publicKey;
+    expect(validateReconciliationEvidenceConfig(
+      JSON.stringify(duplicatePublicKeySet),
+      ALLOWED_ISSUERS,
+    )).toBe(false);
+
+    // Duplicate raw JSON member names must be rejected before JSON.parse can
+    // collapse the duplicate KID and hide the ambiguity.
+    const parsedKeys = JSON.parse(keySet);
+    const duplicateKidEntry = JSON.stringify(parsedKeys.evidence);
+    const duplicateKidSet = `{"evidence":${duplicateKidEntry},"evidence":${duplicateKidEntry}}`;
+    expect(validateReconciliationEvidenceConfig(
+      duplicateKidSet,
+      ALLOWED_ISSUERS,
+    )).toBe(false);
+
+    const formattedKeySet = JSON.stringify(JSON.parse(keySet), null, "\t");
+    expect(validateReconciliationEvidenceConfig(
+      formattedKeySet,
+      ALLOWED_ISSUERS,
+    )).toBe(true);
+
+    // Escaped JSON names decode to the same member name and must not bypass the duplicate check.
+    const escapedDuplicateNestedIssuerSet =
+      `{"evidence":{"issuer":"trusted-reconciliation-authority","\\u0069ssuer":"trusted-reconciliation-authority","publicKey":${JSON.stringify(parsedKeys.evidence.publicKey)}}}`;
+    expect(validateReconciliationEvidenceConfig(
+      escapedDuplicateNestedIssuerSet,
+      ALLOWED_ISSUERS,
+    )).toBe(false);
+
+    const duplicateNestedIssuerSet =
+      `{"evidence":{"issuer":"trusted-reconciliation-authority","issuer":"trusted-reconciliation-authority","publicKey":${JSON.stringify(parsedKeys.evidence.publicKey)}}}`;
+    expect(validateReconciliationEvidenceConfig(
+      duplicateNestedIssuerSet,
+      ALLOWED_ISSUERS,
+    )).toBe(false);
+  });
+
+  it("does not let a caller-supplied future timestamp advance the Ledger clock", async () => {
+    const taskId = "task-reconciliation-caller-clock-injection";
+    const ledger = ledgerFor("trusted-reconciliation-caller-clock-injection");
+    await runInDurableObject(ledger, async instance => {
+      await createScheduledTask(instance, taskId);
+      const wallClock = vi.spyOn(Date, "now").mockReturnValue(NOW);
+      try {
+        const futureNow = NOW + 60_000;
+        const futureClaim = await invokeClaim(instance, taskId, futureNow, { leaseMs: 100 });
+        expect(futureClaim).toEqual({
+          claimed: false,
+          reason: "AUTHENTICATED_WORKER_REQUIRED",
+        });
+        expect(instance.ctx.storage.sql.exec(
+          "SELECT last_seen_ms FROM orchestrator_ledger_clock WHERE clock_domain = ?",
+          "worker:" + WORKER_ID,
+        ).one()).toEqual({ last_seen_ms: NOW });
+
+        const validClaim = await invokeClaim(instance, taskId, NOW, { leaseMs: 100 });
+        expect(validClaim).toMatchObject({
+          claimed: true,
+          workerId: WORKER_ID,
+          leaseGeneration: 1,
+        });
+      } finally {
+        wallClock.mockRestore();
+      }
+    });
   });
 
   it("atomically consumes valid evidence once, increments the lease generation, and preserves stale-worker fencing", async () => {
@@ -253,6 +373,96 @@ describe("OrchestratorLedger trusted reconciliation evidence", () => {
     });
   });
 
+  it("rejects reconciliation evidence that expires during asynchronous verification without changing lease state", async () => {
+    const taskId = "task-reconciliation-evidence-expiry-race";
+    const ledger = ledgerFor("trusted-reconciliation-evidence-expiry-race");
+    await runInDurableObject(ledger, async instance => {
+      await createScheduledTask(instance, taskId);
+      const initial = await claim(instance, taskId, NOW, { leaseMs: 100 });
+      expect(initial).toMatchObject({ claimed: true, leaseGeneration: 1 });
+
+      const recoveryAt = NOW + 101;
+      const evidence = await makeEvidence({
+        taskId,
+        priorGeneration: 1,
+        evidenceId: "evidence-expiry-race-00000001",
+        issuedAt: recoveryAt,
+        expiresAt: recoveryAt + 2_000,
+      });
+      const rejected = await claimAcrossWallClockAdvance(
+        instance,
+        taskId,
+        recoveryAt,
+        { leaseMs: 5_000, reconciliationEvidence: evidence },
+        recoveryAt + 2_001,
+      );
+      expect(rejected).toEqual({ claimed: false, reason: "RECONCILIATION_REQUIRED" });
+
+      const sql = instance.ctx.storage.sql;
+      expect(sql.exec(
+        "SELECT worker_id, lease_generation, lease_until, updated_at FROM orchestrator_execution_leases WHERE task_id = ?",
+        taskId,
+      ).one()).toEqual({
+        worker_id: WORKER_ID,
+        lease_generation: 1,
+        lease_until: NOW + 100,
+        updated_at: NOW,
+      });
+      expect(sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_consumed_reconciliation_evidence WHERE evidence_id = ?",
+        evidence.evidenceId,
+      ).one().count).toBe(0);
+    });
+  });
+
+  it("observes a lease that expires during asynchronous reconciliation verification", async () => {
+    const taskId = "task-reconciliation-lease-expiry-race";
+    const ledger = ledgerFor("trusted-reconciliation-lease-expiry-race");
+    await runInDurableObject(ledger, async instance => {
+      await createScheduledTask(instance, taskId);
+      const initial = await claim(instance, taskId, NOW, { leaseMs: 500 });
+      expect(initial).toMatchObject({ claimed: true, leaseGeneration: 1 });
+
+      const recoveryAt = NOW + 400;
+      const commitAt = NOW + 501;
+      const evidence = await makeEvidence({
+        taskId,
+        priorGeneration: 1,
+        evidenceId: "evidence-lease-race-00000001",
+        issuedAt: recoveryAt,
+      });
+      const recovered = await claimAcrossWallClockAdvance(
+        instance,
+        taskId,
+        recoveryAt,
+        { leaseMs: 5_000, reconciliationEvidence: evidence },
+        commitAt,
+      );
+      expect(recovered).toMatchObject({
+        claimed: true,
+        workerId: WORKER_ID,
+        leaseGeneration: 2,
+        reconciliationRequired: true,
+        leaseUntil: commitAt + 5_000,
+      });
+
+      const sql = instance.ctx.storage.sql;
+      expect(sql.exec(
+        "SELECT worker_id, lease_generation, lease_until, updated_at FROM orchestrator_execution_leases WHERE task_id = ?",
+        taskId,
+      ).one()).toEqual({
+        worker_id: WORKER_ID,
+        lease_generation: 2,
+        lease_until: commitAt + 5_000,
+        updated_at: commitAt,
+      });
+      expect(sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_consumed_reconciliation_evidence WHERE evidence_id = ?",
+        evidence.evidenceId,
+      ).one().count).toBe(1);
+    });
+  });
+
   it("rejects a claim that uses one issuer's key while naming another approved issuer", async () => {
     const taskId = "task-reconciliation-cross-issuer";
     const ledger = ledgerFor("trusted-reconciliation-cross-issuer");
@@ -326,33 +536,63 @@ describe("OrchestratorLedger trusted reconciliation evidence", () => {
       });
       return { ...evidence, priorGeneration: 2 };
     }],
-    ["tampered MAC", async ({ taskId, at }) => {
+    ["tampered Ed25519 signature", async ({ taskId, at }) => {
       const evidence = await makeEvidence({
-        taskId, priorGeneration: 1, evidenceId: "evidence-tampered-mac-0001",
+        taskId, priorGeneration: 1, evidenceId: "evidence-tampered-signature-001",
         issuedAt: at,
       });
       const separator = evidence.signature.lastIndexOf(".") + 1;
-      const mac = evidence.signature.slice(separator);
-      const replacement = mac[0] === "A" ? "B" : "A";
+      const encodedSignature = evidence.signature.slice(separator);
+      const replacement = encodedSignature[0] === "A" ? "B" : "A";
       return {
         ...evidence,
-        signature: evidence.signature.slice(0, separator) + replacement + mac.slice(1),
+        signature: evidence.signature.slice(0, separator) + replacement + encodedSignature.slice(1),
       };
     }],
-    ["non-canonical MAC pad bits", async ({ taskId, at }) => {
+    ["non-canonical signature pad bits", async ({ taskId, at }) => {
       const evidence = await makeEvidence({
-        taskId, priorGeneration: 1, evidenceId: "evidence-noncanonical-mac-0001",
+        taskId, priorGeneration: 1, evidenceId: "evidence-noncanonical-signature-01",
         issuedAt: at,
       });
       const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
       const separator = evidence.signature.lastIndexOf(".") + 1;
-      const mac = evidence.signature.slice(separator);
-      const lastValue = alphabet.indexOf(mac.at(-1));
-      const alternateLast = alphabet[(lastValue & 0b111100) | ((lastValue + 1) & 0b11)];
+      const encodedSignature = evidence.signature.slice(separator);
+      const lastValue = alphabet.indexOf(encodedSignature.at(-1));
+      const alternateLast = alphabet[(lastValue & 0b110000) | ((lastValue + 1) & 0b1111)];
       return {
         ...evidence,
         signature: evidence.signature.slice(0, -1) + alternateLast,
       };
+    }],
+    ["wrong tenant scope", async ({ taskId, at }) => {
+      const evidence = await makeEvidence({
+        taskId, priorGeneration: 1, evidenceId: "evidence-wrong-tenant-0001", issuedAt: at,
+      });
+      return { ...evidence, tenantId: "tenant-foreign" };
+    }],
+    ["wrong project scope", async ({ taskId, at }) => {
+      const evidence = await makeEvidence({
+        taskId, priorGeneration: 1, evidenceId: "evidence-wrong-project-0001", issuedAt: at,
+      });
+      return { ...evidence, projectId: "project-foreign" };
+    }],
+    ["wrong previous lease owner", async ({ taskId, at }) => makeEvidence({
+      taskId, priorGeneration: 1, evidenceId: "evidence-wrong-owner-00001", issuedAt: at,
+      previousOwnerId: "worker-foreign",
+    })],
+    ["wrong audience", async ({ taskId, at }) => makeEvidence({
+      taskId, priorGeneration: 1, evidenceId: "evidence-wrong-audience-001", issuedAt: at,
+      audience: "different-ledger",
+    })],
+    ["wrong operation", async ({ taskId, at }) => makeEvidence({
+      taskId, priorGeneration: 1, evidenceId: "evidence-wrong-operation-01", issuedAt: at,
+      operation: "claimTask",
+    })],
+    ["legacy v1 signature format", async ({ taskId, at }) => {
+      const evidence = await makeEvidence({
+        taskId, priorGeneration: 1, evidenceId: "evidence-legacy-v1-0001", issuedAt: at,
+      });
+      return { ...evidence, signature: "v1." + evidence.signature.slice(3) };
     }],
     ["expired evidence", async ({ taskId, at }) => makeEvidence({
       taskId, priorGeneration: 1, evidenceId: "evidence-expired-00000001",

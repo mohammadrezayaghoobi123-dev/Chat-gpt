@@ -153,6 +153,22 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
     });
   });
 
+
+  it("fails closed when the Admission public-key ring is absent without consuming the Scheduler assertion", async () => {
+    const fixture = await makeAdmissionFixture();
+    const ledger = ledgerFor("admission-public-key-missing-" + crypto.randomUUID());
+    await runInDurableObject(ledger, async instance => {
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
+      const result = await createTask(instance, fixture);
+      expect(result).toEqual({ created: false, reason: "TASK_ADMISSION_INVALID" });
+      expect(tableCount(instance, "orchestrator_tasks")).toBe(0);
+      expect(tableCount(instance, "orchestrator_task_admission_receipts")).toBe(0);
+      expect(tableCount(instance, "orchestrator_outbox_events")).toBe(0);
+      expect(tableCount(instance, "orchestrator_claim_candidates")).toBe(0);
+      expect(tableCount(instance, "orchestrator_consumed_assertions")).toBe(0);
+    });
+  });
+
   it("verifies the exact signed Task, tenant, project, idempotency, and input hashes before admission", async () => {
     const fixture = await makeAdmissionFixture();
     const ledger = ledgerFor("admission-substitution-" + crypto.randomUUID());

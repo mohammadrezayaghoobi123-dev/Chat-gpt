@@ -47,6 +47,10 @@ function parseKeySet(keySet) {
       })) {
     throw new TypeError("Invalid reconciliation key set.");
   }
+  const entries = Object.values(keys);
+  if (new Set(entries.map(entry => entry.secret)).size !== entries.length) {
+    throw new TypeError("Reconciliation KIDs must use distinct secrets.");
+  }
   return keys;
 }
 

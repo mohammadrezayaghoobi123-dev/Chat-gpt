@@ -72,7 +72,7 @@ jobs:
         run: |
           node --input-type=module <<'NODE'
           import assert from 'node:assert/strict';
-          import { inspectStagingDurableObjectBindings, assertStagingLegacyBindingPreserved } from './staging-release-contract.js';
+          import { inspectStagingDurableObjectBindings, assertStagingLegacyBindingPreserved, usesLegacyWriteControlBindingReference } from './staging-release-contract.js';
           import { appendFileSync, readFileSync, readdirSync } from 'node:fs';
           import { extname, join } from 'node:path';
 
@@ -150,7 +150,7 @@ jobs:
           assert.equal(durableObjectPlan.lifecycle, 'declarative-exports',
             'Staging Durable Objects must use the current declarative exports lifecycle');
           assert.equal(
-            /\\b(?:env|ctx\\.env|context\\.env)\\s*(?:(?:\\?\\s*)?\\.\\s*WRITE_CONTROL|\\[\\s*['"]WRITE_CONTROL['"]\\s*\\])/.test(readRuntimeSourceTree('.')),
+            usesLegacyWriteControlBindingReference(readRuntimeSourceTree('.')),
             false,
             'the public Worker runtime must not reactivate the legacy WRITE_CONTROL request path',
           );

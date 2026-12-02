@@ -12,8 +12,8 @@ SCANNER = ROOT / "security" / "scan_merge_resolution_secrets.py"
 GITLEAKS_BIN = os.environ.get("GITLEAKS_BIN", "/tmp/gitleaks-8.30.1/gitleaks")
 
 
-def run(command, *, cwd=None, expected=0):
-    result = subprocess.run(command, cwd=cwd, text=True, capture_output=True, check=False)
+def run(command, *, cwd=None, expected=0, env=None):
+    result = subprocess.run(command, cwd=cwd, env=env, text=True, capture_output=True, check=False)
     if result.returncode != expected:
         raise AssertionError(
             f"command returned {result.returncode}, expected {expected}: {command!r}\n"
@@ -139,7 +139,7 @@ class MergeResolutionScannerIntegrationTests(unittest.TestCase):
         config.write_text("\n".join(lines) + "\n", encoding="utf-8")
         return config
 
-    def run_scanner(self, repo, config, summary, expected):
+    def run_scanner(self, repo, config, summary, expected, env=None):
         return run(
             [
                 sys.executable,
@@ -154,6 +154,7 @@ class MergeResolutionScannerIntegrationTests(unittest.TestCase):
                 str(summary),
             ],
             expected=expected,
+            env=env,
         )
 
     def test_exact_merge_scoped_allowlist_covers_only_the_bound_remerge_diff(self):
@@ -173,6 +174,24 @@ class MergeResolutionScannerIntegrationTests(unittest.TestCase):
             self.assertEqual(summary["scans"][0]["merge_sha"], merge_sha)
             self.assertEqual(summary["scans"][0]["adjusted_allowlist_count"], 1)
             self.assertEqual(summary["scans"][0]["finding_count"], 0)
+
+    def test_ambient_git_environment_cannot_redirect_repository_observation(self):
+        with tempfile.TemporaryDirectory(prefix="merge-resolution-env-") as temporary:
+            root = pathlib.Path(temporary)
+            repo, merge_sha, marker = self.create_merge_repo(root)
+            config = self.write_config(repo, merge_sha, marker)
+            summary_path = root / "summary.json"
+            unrelated_git_dir = root / "unrelated.git"
+            run(["git", "init", "--bare", str(unrelated_git_dir)])
+            env = os.environ.copy()
+            env["GIT_DIR"] = str(unrelated_git_dir)
+            env["GIT_WORK_TREE"] = str(root)
+
+            result = self.run_scanner(repo, config, summary_path, expected=0, env=env)
+            summary = json.loads(summary_path.read_text(encoding="utf-8"))
+            self.assertIn("status=complete", result.stdout)
+            self.assertEqual(summary["covered_count"], 1)
+            self.assertEqual(summary["scans"][0]["merge_sha"], merge_sha)
 
     def test_wrong_merge_sha_does_not_suppress_resolution_finding(self):
         with tempfile.TemporaryDirectory(prefix="merge-resolution-wrong-sha-") as temporary:

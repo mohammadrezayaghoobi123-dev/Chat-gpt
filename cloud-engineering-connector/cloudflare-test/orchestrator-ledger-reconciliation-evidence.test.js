@@ -629,4 +629,184 @@ describe("OrchestratorLedger trusted reconciliation evidence", () => {
       ).one().count).toBe(0);
     });
   });
+
+
+function assertionJti(token) {
+  const payload = token.split(".")[2];
+  const normalized = payload.replace(/-/g, "+").replace(/_/g, "/");
+  const binary = atob(normalized + "=".repeat((4 - normalized.length % 4) % 4));
+  return JSON.parse(binary).jti;
+}
+
+async function claimWithAssertion(instance, taskId, nowMs, assertion, options = {}) {
+  const wallClock = vi.spyOn(Date, "now").mockReturnValue(nowMs);
+  try {
+    return await instance.claimTask({
+      workerId: WORKER_ID,
+      workerAssertion: assertion,
+      leaseMs: options.leaseMs ?? 100,
+      now: nowMs,
+      taskId,
+      tenantId: TENANT_ID,
+      projectId: PROJECT_ID,
+      ...(options.reconciliationEvidence
+        ? { reconciliationEvidence: options.reconciliationEvidence }
+        : {}),
+    });
+  } finally {
+    wallClock.mockRestore();
+  }
+}
+
+
+  it("keeps an expired lease fenced when reconciliation evidence is caller-controlled", async () => {
+    const taskId = "task-reconciliation-caller-evidence-not-authority";
+    const ledger = ledgerFor("trusted-reconciliation-caller-evidence-not-authority");
+    await runInDurableObject(ledger, async instance => {
+      await createScheduledTask(instance, taskId);
+
+      const initialAssertion = await workerAssertion("claimTask", NOW, taskId);
+      const initialJti = assertionJti(initialAssertion);
+      const first = await claimWithAssertion(instance, taskId, NOW, initialAssertion, { leaseMs: 100 });
+      expect(first).toMatchObject({
+        claimed: true,
+        workerId: WORKER_ID,
+        leaseGeneration: 1,
+        leaseUntil: NOW + 100,
+      });
+
+      const sql = instance.ctx.storage.sql;
+      const initialLease = sql.exec(
+        "SELECT worker_id, lease_generation, lease_until, updated_at FROM orchestrator_execution_leases WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
+        taskId, TENANT_ID, PROJECT_ID,
+      ).one();
+      const initialTask = sql.exec(
+        "SELECT state, version, updated_at FROM orchestrator_tasks WHERE task_id = ?",
+        taskId,
+      ).one();
+      const outboxBefore = sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_outbox_events",
+      ).one().count;
+
+      const expiredAt = NOW + 101;
+      const noEvidenceAssertion = await workerAssertion("claimTask", expiredAt, taskId);
+      const noEvidenceJti = assertionJti(noEvidenceAssertion);
+      await expect(claimWithAssertion(
+        instance, taskId, expiredAt, noEvidenceAssertion, { leaseMs: 100 },
+      )).resolves.toEqual({
+        claimed: false,
+        reason: "RECONCILIATION_REQUIRED",
+      });
+
+      const forgedAssertion = await workerAssertion("claimTask", expiredAt, taskId);
+      const forgedJti = assertionJti(forgedAssertion);
+      await expect(claimWithAssertion(
+        instance,
+        taskId,
+        expiredAt,
+        forgedAssertion,
+        {
+          leaseMs: 100,
+          reconciliationEvidence: {
+            checked: true,
+            priorGeneration: first.leaseGeneration,
+            evidenceRef: "github://caller-controlled/reference",
+          },
+        },
+      )).resolves.toEqual({
+        claimed: false,
+        reason: "RECONCILIATION_REQUIRED",
+      });
+
+      const renewalAssertion = await workerAssertion("renewLease", expiredAt, taskId);
+      const renewalJti = assertionJti(renewalAssertion);
+      await expect(instance.renewLease({
+        taskId,
+        workerId: WORKER_ID,
+        tenantId: TENANT_ID,
+        projectId: PROJECT_ID,
+        workerAssertion: renewalAssertion,
+        leaseGeneration: first.leaseGeneration,
+        leaseMs: 30_000,
+        now: expiredAt,
+      })).resolves.toEqual({
+        renewed: false,
+        reason: "LEASE_FENCE_MISMATCH",
+      });
+
+      const releaseAssertion = await workerAssertion("releaseLease", expiredAt, taskId);
+      const releaseJti = assertionJti(releaseAssertion);
+      await expect(instance.releaseLease({
+        taskId,
+        workerId: WORKER_ID,
+        tenantId: TENANT_ID,
+        projectId: PROJECT_ID,
+        workerAssertion: releaseAssertion,
+        leaseGeneration: first.leaseGeneration,
+        now: expiredAt,
+      })).resolves.toEqual({
+        released: false,
+        reason: "LEASE_FENCE_MISMATCH",
+      });
+
+      const transitionAssertion = await workerAssertion("transitionTask", expiredAt, taskId);
+      const transitionJti = assertionJti(transitionAssertion);
+      await expect(instance.transitionTask({
+        taskId,
+        tenantId: TENANT_ID,
+        projectId: PROJECT_ID,
+        expectedVersion: 1,
+        expectedState: "SCHEDULED",
+        nextState: "RUNNING",
+        actor: { id: WORKER_ID, role: "agent" },
+        evidence: { type: "caller-asserted-not-authority" },
+        now: expiredAt,
+        workerId: WORKER_ID,
+        workerAssertion: transitionAssertion,
+        leaseGeneration: first.leaseGeneration,
+      })).resolves.toEqual({
+        updated: false,
+        reason: "LEASE_FENCE_MISMATCH",
+      });
+
+      expect(sql.exec(
+        "SELECT worker_id, lease_generation, lease_until, updated_at FROM orchestrator_execution_leases WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
+        taskId, TENANT_ID, PROJECT_ID,
+      ).one()).toEqual(initialLease);
+      expect(sql.exec(
+        "SELECT state, version, updated_at FROM orchestrator_tasks WHERE task_id = ?",
+        taskId,
+      ).one()).toEqual(initialTask);
+      expect(sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_tasks",
+      ).one().count).toBe(1);
+      expect(sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_outbox_events",
+      ).one().count).toBe(outboxBefore);
+
+      expect(sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions WHERE jti = ?",
+        initialJti,
+      ).one().count).toBe(1);
+      for (const jti of [
+        noEvidenceJti,
+        forgedJti,
+        renewalJti,
+        releaseJti,
+        transitionJti,
+      ]) {
+        expect(sql.exec(
+          "SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions WHERE jti = ?",
+          jti,
+        ).one().count).toBe(0);
+      }
+
+      // Fail-closed operations may advance the trusted Worker clock, but cannot
+      // mutate lease/task state or consume the rejected operation assertions.
+      expect(sql.exec(
+        "SELECT last_seen_ms FROM orchestrator_ledger_clock WHERE clock_domain = ?",
+        "worker:" + WORKER_ID,
+      ).one()).toEqual({ last_seen_ms: expiredAt });
+    });
+  });
 });

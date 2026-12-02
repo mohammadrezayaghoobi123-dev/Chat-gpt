@@ -1,6 +1,6 @@
 import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   createAgentWorkerAssertion,
   createScheduledWorkerAssertion,
@@ -56,8 +56,8 @@ async function agentAssertion(operation, taskId, now) {
   });
 }
 
-async function claimTask(instance, taskId, now, workerAssertion, leaseMs = 30_000) {
-  return instance.claimTask({
+async function claimTask(instance, taskId, now, workerAssertion, leaseMs = 30_000, manageClock = true) {
+  const operation = () => instance.claimTask({
     workerId: WORKER_ID,
     workerAssertion,
     leaseMs,
@@ -66,6 +66,13 @@ async function claimTask(instance, taskId, now, workerAssertion, leaseMs = 30_00
     tenantId: TENANT_ID,
     projectId: PROJECT_ID,
   });
+  if (!manageClock) return operation();
+  const wallClock = vi.spyOn(Date, "now").mockReturnValue(now);
+  try {
+    return await operation();
+  } finally {
+    wallClock.mockRestore();
+  }
 }
 
 async function releaseLease(instance, taskId, now, leaseGeneration, workerAssertion) {
@@ -165,9 +172,15 @@ describe("OrchestratorLedger Claim Candidate and execution Lease lifecycle", () 
         agentAssertion("claimTask", taskId, now),
         agentAssertion("claimTask", taskId, now),
       ]);
-      const results = await Promise.all(
-        assertions.map(assertion => claimTask(instance, taskId, now, assertion)),
-      );
+      const wallClock = vi.spyOn(Date, "now").mockReturnValue(now);
+      let results;
+      try {
+        results = await Promise.all(
+          assertions.map(assertion => claimTask(instance, taskId, now, assertion, 30_000, false)),
+        );
+      } finally {
+        wallClock.mockRestore();
+      }
 
       expect(results.filter(result => result.claimed)).toHaveLength(1);
       expect(results.filter(result => !result.claimed)).toHaveLength(1);

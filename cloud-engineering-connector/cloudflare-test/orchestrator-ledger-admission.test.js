@@ -406,6 +406,85 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
     });
   });
 
+
+  it("rejects all Task-scoped writes for a legacy Task without an Admission Receipt", async () => {
+    const suffix = crypto.randomUUID();
+    const tenantId = "tenant-legacy-writes-" + suffix;
+    const projectId = "project-legacy-writes-" + suffix;
+    const workerId = "worker-legacy-writes-" + suffix;
+    const taskId = "task-legacy-writes-" + suffix;
+    const now = Date.now();
+    const leaseGeneration = 5;
+    const ledger = ledgerFor("legacy-unadmitted-writes-" + suffix);
+
+    await runInDurableObject(ledger, async instance => {
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
+      insertLegacyUnadmittedTask(instance, { taskId, tenantId, projectId, workerId, now });
+      instance.ctx.storage.sql.exec(
+        "INSERT INTO orchestrator_execution_leases (task_id, worker_id, lease_generation, lease_until, updated_at, tenant_id, project_id) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        taskId, workerId, leaseGeneration, now + 60_000, now, tenantId, projectId,
+      );
+      const assertion = operation => createAgentWorkerAssertion(WORKER_KEYS, "test", {
+        subject: workerId, operation, tenantId, projectId, taskId, nowMs: Date.now(),
+      });
+
+      const transition = await instance.transitionTask({
+        taskId, tenantId, projectId, expectedVersion: 1, expectedState: "SCHEDULED",
+        nextState: "RUNNING", actor: { id: workerId, role: "agent" }, evidence: {},
+        now, workerId, workerAssertion: await assertion("transitionTask"), leaseGeneration,
+      });
+      expect(transition).toEqual({ updated: false, reason: "TASK_ADMISSION_REQUIRED" });
+
+      const message = await instance.recordMessage({
+        messageId: "message-legacy-" + suffix, taskId, tenantId, projectId,
+        inputHash: "a".repeat(64), envelope: {}, now, workerId,
+        workerAssertion: await assertion("recordMessage"),
+      });
+      expect(message).toEqual({ accepted: false, reason: "TASK_ADMISSION_REQUIRED" });
+
+      const round = await instance.advanceAgentRound({
+        taskId, tenantId, projectId, expectedVersion: 1, expectedRound: 0, nextRound: 1,
+        workerId, workerAssertion: await assertion("advanceAgentRound"), leaseGeneration, now,
+      });
+      expect(round).toEqual({ advanced: false, reason: "TASK_ADMISSION_REQUIRED" });
+
+      const renewed = await instance.renewLease({
+        taskId, tenantId, projectId, workerId, workerAssertion: await assertion("renewLease"),
+        leaseGeneration, leaseMs: 30_000, now,
+      });
+      expect(renewed).toEqual({ renewed: false, reason: "TASK_ADMISSION_REQUIRED" });
+
+      const released = await instance.releaseLease({
+        taskId, tenantId, projectId, workerId, workerAssertion: await assertion("releaseLease"),
+        leaseGeneration, now,
+      });
+      expect(released).toEqual({ released: false, reason: "TASK_ADMISSION_REQUIRED" });
+
+      const outbox = await instance.enqueueOutbox({
+        eventId: "event-legacy-" + suffix,
+        idempotencyKey: "outbox-legacy-" + suffix,
+        taskId, tenantId, projectId, eventType: "task.transitioned",
+        payload: { version: 2 }, now, workerId,
+        workerAssertion: await assertion("enqueueOutbox"),
+      });
+      expect(outbox).toEqual({ enqueued: false, reason: "TASK_ADMISSION_REQUIRED" });
+
+      const persistedTask = instance.getTask({ taskId, tenantId, projectId });
+      expect(persistedTask).toMatchObject({ taskId, state: "SCHEDULED", version: 1 });
+      const persistedLease = instance.ctx.storage.sql.exec(
+        "SELECT worker_id, lease_generation, lease_until FROM orchestrator_execution_leases WHERE task_id = ?",
+        taskId,
+      ).one();
+      expect(persistedLease).toEqual({
+        worker_id: workerId, lease_generation: leaseGeneration, lease_until: now + 60_000,
+      });
+      expect(tableCount(instance, "orchestrator_task_admission_receipts")).toBe(0);
+      expect(tableCount(instance, "orchestrator_processed_messages")).toBe(0);
+      expect(tableCount(instance, "orchestrator_outbox_events")).toBe(0);
+      expect(tableCount(instance, "orchestrator_consumed_assertions")).toBe(0);
+    });
+  });
+
   it("quarantines pre-v15 Claim Candidates without fabricating Admission Receipts during schema migration", async () => {
     const suffix = crypto.randomUUID();
     const tenantId = "tenant-legacy-migration-" + suffix;
@@ -419,6 +498,18 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
       const sql = instance.ctx.storage.sql;
       insertLegacyUnadmittedTask(instance, { taskId, tenantId, projectId, workerId, now });
       expect(tableCount(instance, "orchestrator_claim_candidates")).toBe(1);
+      const oldLeaseGeneration = 7;
+      sql.exec(
+        "INSERT INTO orchestrator_execution_leases (task_id, worker_id, lease_generation, lease_until, updated_at, tenant_id, project_id) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        taskId, workerId, oldLeaseGeneration, now + 60_000, now, tenantId, projectId,
+      );
+      const oldEventId = "event-legacy-migration-" + suffix;
+      sql.exec(
+        "INSERT INTO orchestrator_outbox_events (event_id, idempotency_key, task_id, event_type, payload_json, status, attempts, lease_worker_id, lease_generation, lease_until, created_at, updated_at, tenant_id, project_id) " +
+          "VALUES (?, ?, ?, 'task.transitioned', ?, 'IN_PROGRESS', 1, ?, 9, ?, ?, ?, ?, ?)",
+        oldEventId, "idem-legacy-migration-" + suffix, taskId, JSON.stringify({ version: 1 }),
+        "publisher-old", now + 60_000, now, now, tenantId, projectId,
+      );
 
       // Simulate a pre-v15 instance at the exact migration boundary: its old Task
       // and Candidate exist, while the v15 migration marker has not been committed.
@@ -430,6 +521,35 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
       expect(tableCount(instance, "orchestrator_claim_candidates")).toBe(0);
       expect(tableCount(instance, "orchestrator_task_admission_receipts")).toBe(0);
       expect(instance.getTask({ taskId, tenantId, projectId })).toMatchObject({ taskId, tenantId, projectId });
+      const fencedLease = sql.exec(
+        "SELECT worker_id, lease_generation, lease_until FROM orchestrator_execution_leases WHERE task_id = ?",
+        taskId,
+      ).one();
+      expect(fencedLease).toEqual({ worker_id: null, lease_generation: oldLeaseGeneration + 1, lease_until: 0 });
+      const quarantinedOutbox = sql.exec(
+        "SELECT status, retry_state, last_error_code, lease_worker_id, lease_generation, lease_until " +
+          "FROM orchestrator_outbox_events WHERE event_id = ?",
+        oldEventId,
+      ).one();
+      expect(quarantinedOutbox).toEqual({
+        status: "PENDING",
+        retry_state: "DEAD_LETTER",
+        last_error_code: "TASK_ADMISSION_REQUIRED",
+        lease_worker_id: null,
+        lease_generation: 10,
+        lease_until: 0,
+      });
+      const publisherAssertion = await createScheduledWorkerAssertion(WORKER_KEYS, "test", {
+        subject: "orchestrator-outbox-publisher", role: "publisher",
+        operation: "claimOutbox", nowMs: Date.now(),
+      });
+      const claim = await instance.claimOutbox({
+        workerId: "orchestrator-outbox-publisher",
+        workerAssertion: publisherAssertion,
+        leaseMs: 30_000,
+        now: Date.now(),
+      });
+      expect(claim).toEqual({ claimed: false, reason: "NO_OUTBOX_AVAILABLE" });
     });
   });
 

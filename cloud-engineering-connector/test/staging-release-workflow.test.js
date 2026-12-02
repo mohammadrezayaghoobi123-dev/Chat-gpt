@@ -57,6 +57,32 @@ test("Staging preflight reads settings and deployments without reading secret va
   assert.match(workflow, /secretValuesReadOrLogged: false/);
 });
 
+test("Cloudflare credentials are scoped only to preflight and deploy steps", () => {
+  const jobEnv = workflow.match(/    env:\\n([\\s\\S]*?)    steps:/)?.[1] ?? "";
+  assert.doesNotMatch(jobEnv, /CLOUDFLARE_API_TOKEN|CLOUDFLARE_ACCOUNT_ID/);
+
+  const preflight = workflow.match(
+    /- name: Verify current Staging prerequisites[\\s\\S]*?(?=\\n      - name:)/,
+  )?.[0] ?? "";
+  const deploy = workflow.match(
+    /- name: Deploy the explicitly named Staging environment[\\s\\S]*?(?=\\n      - name:)/,
+  )?.[0] ?? "";
+  const dependencyInstall = workflow.match(
+    /- name: Install locked connector dependencies[\\s\\S]*?(?=\\n      - name:)/,
+  )?.[0] ?? "";
+  const tests = workflow.match(
+    /- name: Run connector and Durable Object tests[\\s\\S]*?(?=\\n      - name:)/,
+  )?.[0] ?? "";
+
+  for (const step of [preflight, deploy]) {
+    assert.match(step, /CLOUDFLARE_API_TOKEN:\\s*\\$\\{\\{ secrets\\.CLOUDFLARE_API_TOKEN \\}\\}/);
+    assert.match(step, /CLOUDFLARE_ACCOUNT_ID:\\s*\\$\\{\\{ secrets\\.CLOUDFLARE_ACCOUNT_ID \\}\\}/);
+  }
+  for (const step of [dependencyInstall, tests]) {
+    assert.doesNotMatch(step, /CLOUDFLARE_API_TOKEN|CLOUDFLARE_ACCOUNT_ID/);
+  }
+});
+
 test("Only the named Staging Wrangler environment can be deployed", () => {
   assert.match(workflow, /wrangler deploy --env staging --config wrangler\.toml/);
   assert.doesNotMatch(workflow, /wrangler deploy --env production/i);

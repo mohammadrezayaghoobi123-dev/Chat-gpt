@@ -122,6 +122,8 @@ test("Legacy WRITE_CONTROL check scans runtime modules, not only Worker entrypoi
   assert.match(workflow, /readdirSync\(directory, \{ withFileTypes: true \}\)/);
   assert.match(workflow, /\['\.js', '\.mjs', '\.ts'\]/);
   assert.match(workflow, /runtime source/);
+  assert.match(workflow, /usesLegacyWriteControlBindingReference/);
+  assert.doesNotMatch(workflow, /WRITE_CONTROL\\|WriteControl/);
 });
 
 test("Only the named Staging Wrangler environment can be deployed", () => {

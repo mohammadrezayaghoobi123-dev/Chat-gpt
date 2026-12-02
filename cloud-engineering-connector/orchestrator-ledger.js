@@ -765,6 +765,7 @@ export class OrchestratorLedger extends DurableObject {
     const requiredTablesOk = [
       "orchestrator_tasks",
       "orchestrator_outbox_events",
+      "orchestrator_outbox_receipts",
       "orchestrator_audit_events",
       "orchestrator_owner_command_receipts",
       "orchestrator_ledger_clock",
@@ -1734,7 +1735,7 @@ export class OrchestratorLedger extends DurableObject {
           return { completed: false, reason: "LEASE_FENCE_MISMATCH" };
         }
         const receipt = sql.exec(
-          "SELECT lease_generation FROM orchestrator_outbox_receipts WHERE event_id = ?",
+          "SELECT event_type, schema_version, consumer_id, lease_generation FROM orchestrator_outbox_receipts WHERE event_id = ?",
           eventId,
         ).toArray()[0] ?? null;
         if (!receipt || receipt.lease_generation === 0) {
@@ -1743,6 +1744,10 @@ export class OrchestratorLedger extends DurableObject {
         if (receipt.lease_generation !== leaseGeneration ||
             row.lease_worker_id !== null || row.lease_until !== 0) {
           return { completed: false, reason: "LEASE_FENCE_MISMATCH" };
+        }
+        if (receipt.event_type !== row.event_type || receipt.schema_version !== 1 ||
+            receipt.consumer_id !== "orchestrator-outbox-consumer") {
+          return { completed: false, reason: "OUTBOX_RECEIPT_UNTRUSTED" };
         }
         const consumedNowMs = consumeWorkerAssertion(sql, verifiedAssertion, now);
         if (consumedNowMs === null) {
@@ -1757,7 +1762,7 @@ export class OrchestratorLedger extends DurableObject {
       }
 
       const receipt = sql.exec(
-        "SELECT lease_generation FROM orchestrator_outbox_receipts WHERE event_id = ?",
+        "SELECT event_type, schema_version, consumer_id, lease_generation FROM orchestrator_outbox_receipts WHERE event_id = ?",
         eventId,
       ).toArray()[0] ?? null;
       if (!receipt || receipt.lease_generation === 0) {
@@ -1765,6 +1770,10 @@ export class OrchestratorLedger extends DurableObject {
       }
       if (receipt.lease_generation !== leaseGeneration) {
         return { completed: false, reason: "LEASE_FENCE_MISMATCH" };
+      }
+      if (receipt.event_type !== row.event_type || receipt.schema_version !== 1 ||
+          receipt.consumer_id !== "orchestrator-outbox-consumer") {
+        return { completed: false, reason: "OUTBOX_RECEIPT_UNTRUSTED" };
       }
       // Receipt insertion and Outbox settlement are one transaction. An
       // IN_PROGRESS row with a pre-existing Receipt is an inconsistent state;
@@ -1836,7 +1845,8 @@ export class OrchestratorLedger extends DurableObject {
       if (existing) {
         const sameReceipt = existing.event_type === eventType &&
           existing.schema_version === schemaVersion &&
-          existing.envelope_sha256 === envelopeSha256;
+          existing.envelope_sha256 === envelopeSha256 &&
+          existing.consumer_id === consumerId;
         if (!sameReceipt) {
           return { recorded: false, conflict: true, reason: "OUTBOX_EVENT_ID_CONFLICT" };
         }

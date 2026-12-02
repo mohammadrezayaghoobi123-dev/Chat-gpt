@@ -711,13 +711,20 @@ def write_toml_config(config: dict, destination: pathlib.Path) -> None:
         if key in root:
             lines.append(f"{key} = {_toml_inline_value(root[key])}")
 
+    # Root-level empty arrays must be emitted before the first TOML table.
+    # Otherwise an empty root allowlists array written after [extend] is parsed
+    # as extend.allowlists, changing the scope of the configuration.
+    for key in ("rules", "allowlists"):
+        if key in root and not root[key]:
+            lines.append(f"{key} = []")
+
     if "extend" in root:
         _append_inline_table(lines, "extend", root["extend"])
-    if "rules" in root:
-        _append_array_of_tables(lines, "rules", root["rules"])
     if "allowlist" in root:
         _append_inline_table(lines, "allowlist", root["allowlist"])
-    if "allowlists" in root:
+    if "rules" in root and root["rules"]:
+        _append_array_of_tables(lines, "rules", root["rules"])
+    if "allowlists" in root and root["allowlists"]:
         _append_array_of_tables(lines, "allowlists", root["allowlists"])
 
     serialized = "\n".join(lines) + ("\n" if lines else "")

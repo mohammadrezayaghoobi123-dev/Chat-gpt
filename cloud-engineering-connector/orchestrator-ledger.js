@@ -735,10 +735,6 @@ export class OrchestratorLedger extends DurableObject {
     // that authorized delivery. Existing receipts default to generation 0 and
     // remain explicitly untrusted; they are never promoted during migration.
     this.ctx.storage.transactionSync(() => {
-      const applied = sql.exec(
-        "SELECT version FROM orchestrator_schema_migrations WHERE version = 14",
-      ).toArray()[0];
-      if (applied) return;
       const receiptColumns = new Set(
         sql.exec("PRAGMA table_info(orchestrator_outbox_receipts)").toArray().map(column => column.name),
       );
@@ -747,6 +743,10 @@ export class OrchestratorLedger extends DurableObject {
           "ALTER TABLE orchestrator_outbox_receipts ADD COLUMN lease_generation INTEGER NOT NULL DEFAULT 0 CHECK(lease_generation >= 0)",
         );
       }
+      const applied = sql.exec(
+        "SELECT version FROM orchestrator_schema_migrations WHERE version = 14",
+      ).toArray()[0];
+      if (applied) return;
       sql.exec(
         "INSERT INTO orchestrator_schema_migrations (version, applied_at, description) VALUES (14, ?, ?)",
         Date.now(),

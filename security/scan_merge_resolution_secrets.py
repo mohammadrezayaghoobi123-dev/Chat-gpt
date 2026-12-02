@@ -223,6 +223,8 @@ def main() -> int:
     rendered = json.dumps(summary, sort_keys=True, indent=2)
     if args.summary:
         pathlib.Path(args.summary).write_text(rendered + "\n", encoding="utf-8")
+    for item in summary["unsupported"]:
+        print(f"UNSUPPORTED_MERGE sha={item['merge_sha']} parent_count={item['parent_count']}")
     print(
         "MERGE_RESOLUTION_SCAN "
         f"status={summary['status']} covered={summary['covered_count']} "

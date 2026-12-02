@@ -478,7 +478,7 @@ def verify_necessity_report(report: object, expected_findings: object) -> list[s
     if any(count != 1 for count in expected.values()):
         errors.append("necessity manifest contains duplicate full-coordinate identities")
     if expected_source_keys != pinned_source_keys:
-        errors.append("necessity manifest does not bind exactly to the {len(EXPECTED_LINE_EXCEPTIONS)} pinned commit/path/line/rule records")
+        errors.append(f"necessity manifest does not bind exactly to the {len(EXPECTED_LINE_EXCEPTIONS)} pinned commit/path/line/rule records")
     if errors:
         return errors
 

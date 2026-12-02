@@ -1,7 +1,7 @@
 import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it, vi } from "vitest";
-import { createScheduledWorkerAssertion } from "../orchestrator-worker-identity.js";
+import { createAgentWorkerAssertion, createScheduledWorkerAssertion } from "../orchestrator-worker-identity.js";
 import {
   admissionTextDigest,
   taskAdmissionGrantDigest,
@@ -101,6 +101,26 @@ async function createTask(instance, fixture, overrides = {}) {
     workerAssertion: overrides.workerAssertion ?? await workerAssertion(now),
     ...(overrides.withoutGrant ? {} : { admissionGrant: overrides.grant ?? fixture.grant }),
   });
+}
+
+
+function insertLegacyUnadmittedTask(instance, { taskId, tenantId, projectId, workerId, now }) {
+  const task = {
+    taskId, tenantId, projectId, state: "SCHEDULED", version: 1,
+    createdAt: now, updatedAt: now, executorId: workerId, agentRound: 0,
+  };
+  const sql = instance.ctx.storage.sql;
+  sql.exec(
+    "INSERT INTO orchestrator_tasks (task_id, idempotency_key, input_hash, state, version, task_json, created_at, updated_at, tenant_id, project_id) " +
+      "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    taskId, "legacy-idempotency-" + taskId, "f".repeat(64), task.state, task.version,
+    JSON.stringify(task), task.createdAt, task.updatedAt, tenantId, projectId,
+  );
+  sql.exec(
+    "INSERT INTO orchestrator_claim_candidates (task_id, executor_id, created_at, tenant_id, project_id) VALUES (?, ?, ?, ?, ?)",
+    taskId, workerId, now, tenantId, projectId,
+  );
+  return task;
 }
 
 function tableCount(instance, table) {
@@ -327,4 +347,71 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
         .toEqual({ status: "conflict", reason: "TASK_ADMISSION_RECEIPT_MISMATCH" });
     });
   });
+  it("rejects direct and queue-based claims for legacy Tasks without an Admission Receipt", async () => {
+    const suffix = crypto.randomUUID();
+    const tenantId = "tenant-legacy-claim-" + suffix;
+    const projectId = "project-legacy-claim-" + suffix;
+    const workerId = "worker-legacy-claim-" + suffix;
+    const taskId = "task-legacy-claim-" + suffix;
+    const now = Date.now();
+    const ledger = ledgerFor("legacy-unadmitted-claim-" + suffix);
+
+    await runInDurableObject(ledger, async instance => {
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
+      insertLegacyUnadmittedTask(instance, { taskId, tenantId, projectId, workerId, now });
+      expect(tableCount(instance, "orchestrator_task_admission_receipts")).toBe(0);
+      expect(tableCount(instance, "orchestrator_claim_candidates")).toBe(1);
+
+      const directAssertion = await createAgentWorkerAssertion(WORKER_KEYS, "test", {
+        subject: workerId, operation: "claimTask", tenantId, projectId, taskId, nowMs: now,
+      });
+      const direct = await instance.claimTask({
+        tenantId, projectId, workerId, workerAssertion: directAssertion,
+        leaseMs: 30_000, now, taskId,
+      });
+      expect(direct).toEqual({ claimed: false, reason: "TASK_ADMISSION_REQUIRED" });
+
+      const queueAssertion = await createAgentWorkerAssertion(WORKER_KEYS, "test", {
+        subject: workerId, operation: "claimTask", tenantId, projectId, nowMs: now,
+      });
+      const queued = await instance.claimTask({
+        tenantId, projectId, workerId, workerAssertion: queueAssertion,
+        leaseMs: 30_000, now,
+      });
+      expect(queued).toEqual({ claimed: false, reason: "TASK_ADMISSION_REQUIRED" });
+
+      expect(tableCount(instance, "orchestrator_execution_leases")).toBe(0);
+      expect(tableCount(instance, "orchestrator_consumed_assertions")).toBe(0);
+      expect(tableCount(instance, "orchestrator_claim_candidates")).toBe(1);
+      expect(tableCount(instance, "orchestrator_task_admission_receipts")).toBe(0);
+    });
+  });
+
+  it("quarantines pre-v15 Claim Candidates without fabricating Admission Receipts during schema migration", async () => {
+    const suffix = crypto.randomUUID();
+    const tenantId = "tenant-legacy-migration-" + suffix;
+    const projectId = "project-legacy-migration-" + suffix;
+    const workerId = "worker-legacy-migration-" + suffix;
+    const taskId = "task-legacy-migration-" + suffix;
+    const now = Date.now();
+    const ledger = ledgerFor("legacy-unadmitted-migration-" + suffix);
+
+    await runInDurableObject(ledger, async instance => {
+      const sql = instance.ctx.storage.sql;
+      insertLegacyUnadmittedTask(instance, { taskId, tenantId, projectId, workerId, now });
+      expect(tableCount(instance, "orchestrator_claim_candidates")).toBe(1);
+
+      // Simulate a pre-v15 instance at the exact migration boundary: its old Task
+      // and Candidate exist, while the v15 migration marker has not been committed.
+      sql.exec("DELETE FROM orchestrator_schema_migrations WHERE version = 15");
+      instance.ensureSchema();
+
+      expect(tableCount(instance, "orchestrator_schema_migrations")).toBeGreaterThan(0);
+      expect(sql.exec("SELECT COUNT(*) AS count FROM orchestrator_schema_migrations WHERE version = 15").one().count).toBe(1);
+      expect(tableCount(instance, "orchestrator_claim_candidates")).toBe(0);
+      expect(tableCount(instance, "orchestrator_task_admission_receipts")).toBe(0);
+      expect(instance.getTask({ taskId, tenantId, projectId })).toMatchObject({ taskId, tenantId, projectId });
+    });
+  });
+
 });

@@ -255,7 +255,8 @@ describe("TenantDirectory execution-start reservation authority", () => {
       policyDecisionId: policy.decisionId,
       policyRuleResourceDigest: resourceDigest,
     });
-    expect((await adapters.executionStartStore.reserveExecutionStart(firstInput.input)).reserved).toBe(true);
+    const firstResult = await adapters.executionStartStore.reserveExecutionStart(firstInput.input);
+    expect(firstResult).toMatchObject({ reserved: true, replay: false });
 
     const substituted = { ...firstInput.input, executorId: "executor-substitute" };
     const reusedId = await adapters.executionStartStore.reserveExecutionStart(substituted);
@@ -303,7 +304,7 @@ describe("TenantDirectory execution-start reservation authority", () => {
         .then(value => ({ ok: true, value }), error => ({ ok: false, code: error.code })),
       adapters.provisioningStore.revokeMembership(revocation),
     ]);
-    expect(revoked.revoked).toBe(true);
+    expect(revoked).toMatchObject({ revoked: true });
 
     await runInDurableObject(reservation.stub, instance => {
       const rows = instance.ctx.storage.sql.exec(

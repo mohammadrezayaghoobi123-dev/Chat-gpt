@@ -10,6 +10,8 @@ import unittest
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 SCANNER = ROOT / "security" / "scan_merge_resolution_secrets.py"
 GITLEAKS_BIN = os.environ.get("GITLEAKS_BIN", "/tmp/gitleaks-8.30.1/gitleaks")
+sys.path.insert(0, str(ROOT / "security"))
+from scan_merge_resolution_secrets import ScanError, scan_one_merge
 
 
 def run(command, *, cwd=None, expected=0, env=None):
@@ -156,6 +158,38 @@ class MergeResolutionScannerIntegrationTests(unittest.TestCase):
             expected=expected,
             env=env,
         )
+
+    def test_gitleaks_findings_exit_with_empty_report_is_not_marked_covered(self):
+        with tempfile.TemporaryDirectory(prefix="gitleaks-inconsistent-result-") as temporary:
+            root = pathlib.Path(temporary)
+            repo = root / "repo"
+            repo.mkdir()
+            fake_gitleaks = root / "fake-gitleaks"
+            fake_gitleaks.write_text(
+                "#!/usr/bin/env python3\n"
+                "import pathlib, sys\n"
+                "report = pathlib.Path(sys.argv[sys.argv.index('--report-path') + 1])\n"
+                "report.write_text('[]', encoding='utf-8')\n"
+                "sys.exit(2)\n",
+                encoding="utf-8",
+            )
+            fake_gitleaks.chmod(0o755)
+            config = {
+                "title": "Synthetic status/report consistency",
+                "extend": {"useDefault": False},
+                "rules": [],
+                "allowlists": [],
+            }
+
+            with self.assertRaisesRegex(ScanError, "exit code 2 with an empty report"):
+                scan_one_merge(
+                    repo=repo,
+                    gitleaks_bin=str(fake_gitleaks),
+                    base_config=config,
+                    merge_sha="a" * 40,
+                    workspace=root,
+                    diff_mode="remerge",
+                )
 
     def test_exact_merge_scoped_allowlist_covers_only_the_bound_remerge_diff(self):
         with tempfile.TemporaryDirectory(prefix="merge-resolution-scanner-") as temporary:

@@ -1,11 +1,13 @@
-import os
 import pathlib
 import stat
 import tempfile
+import sys
 import unittest
 import tomllib
 
-from security.validate_gitleaks_allowlists import write_toml_config
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "security"))
+from validate_gitleaks_allowlists import write_toml_config
 
 
 class GitleaksTomlSerializationTests(unittest.TestCase):

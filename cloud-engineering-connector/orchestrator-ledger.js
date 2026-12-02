@@ -731,6 +731,29 @@ export class OrchestratorLedger extends DurableObject {
       );
     });
 
+    // Schema v14: bind each durable Outbox Receipt to the Lease generation
+    // that authorized delivery. Existing receipts default to generation 0 and
+    // remain explicitly untrusted; they are never promoted during migration.
+    this.ctx.storage.transactionSync(() => {
+      const applied = sql.exec(
+        "SELECT version FROM orchestrator_schema_migrations WHERE version = 14",
+      ).toArray()[0];
+      if (applied) return;
+      const receiptColumns = new Set(
+        sql.exec("PRAGMA table_info(orchestrator_outbox_receipts)").toArray().map(column => column.name),
+      );
+      if (!receiptColumns.has("lease_generation")) {
+        sql.exec(
+          "ALTER TABLE orchestrator_outbox_receipts ADD COLUMN lease_generation INTEGER NOT NULL DEFAULT 0 CHECK(lease_generation >= 0)",
+        );
+      }
+      sql.exec(
+        "INSERT INTO orchestrator_schema_migrations (version, applied_at, description) VALUES (14, ?, ?)",
+        Date.now(),
+        "Bind Outbox receipts to the authorizing Lease generation; keep legacy receipts unverified at generation zero",
+      );
+    });
+
   }
 
   ping() {
@@ -748,7 +771,7 @@ export class OrchestratorLedger extends DurableObject {
     ].every(name => tableNames.has(name));
     return {
       ok: Number(result.ok) === 1 && requiredTablesOk,
-      schemaVersion: 13,
+      schemaVersion: 14,
       storage: {
         requiredTables: requiredTablesOk,
       },
@@ -1686,6 +1709,10 @@ export class OrchestratorLedger extends DurableObject {
   async completeOutbox({ eventId, workerId, workerAssertion, leaseGeneration, now }) {
     identifier(eventId, "eventId");
     identifier(workerId, "workerId");
+    if (!Number.isSafeInteger(leaseGeneration) || leaseGeneration < 1) {
+      throw fail("leaseGeneration must be positive.");
+    }
+    timestamp(now);
     let verifiedAssertion;
     try {
       verifiedAssertion = await verifyWorkerAssertion(this.env?.LEDGER_WORKER_ASSERTION_KEYS, workerAssertion, {
@@ -1694,32 +1721,51 @@ export class OrchestratorLedger extends DurableObject {
     } catch {
       return { completed: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
     }
-    if (!Number.isSafeInteger(leaseGeneration) || leaseGeneration < 1) throw fail("leaseGeneration must be positive.");
-    timestamp(now);
     return this.ctx.storage.transactionSync(() => {
       const sql = this.ctx.storage.sql;
       const effectiveNowMs = advanceLedgerClock(sql, now, "worker:" + workerId);
       if (effectiveNowMs === null) return { completed: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
       now = effectiveNowMs;
       const row = sql.exec("SELECT * FROM orchestrator_outbox_events WHERE event_id = ?", eventId).toArray()[0];
-      if (!row || row.status !== "IN_PROGRESS" || row.lease_worker_id !== workerId ||
+      if (!row) return { completed: false, reason: "LEASE_FENCE_MISMATCH" };
+
+      const receipt = sql.exec(
+        "SELECT lease_generation FROM orchestrator_outbox_receipts WHERE event_id = ?",
+        eventId,
+      ).toArray()[0] ?? null;
+      if (!receipt || receipt.lease_generation === 0) {
+        return { completed: false, reason: "OUTBOX_RECEIPT_REQUIRED" };
+      }
+
+      if (row.status === "COMPLETED") {
+        if (row.lease_generation !== leaseGeneration || receipt.lease_generation !== leaseGeneration ||
+            row.lease_worker_id !== null || row.lease_until !== 0) {
+          return { completed: false, reason: "LEASE_FENCE_MISMATCH" };
+        }
+        const consumedNowMs = consumeWorkerAssertion(sql, verifiedAssertion, now);
+        if (consumedNowMs === null) {
+          return { completed: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
+        }
+        return { completed: true, replay: true, eventId, leaseGeneration };
+      }
+
+      if (row.status !== "IN_PROGRESS" || row.lease_worker_id !== workerId ||
           row.lease_generation !== leaseGeneration || row.lease_until <= now) {
         return { completed: false, reason: "LEASE_FENCE_MISMATCH" };
       }
-      const consumedNowMs = consumeWorkerAssertion(sql, verifiedAssertion, now);
-      if (consumedNowMs === null) return { completed: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
-      now = consumedNowMs;
-      sql.exec(
-        "UPDATE orchestrator_outbox_events SET status = 'COMPLETED', lease_worker_id = NULL, lease_until = 0, updated_at = ? WHERE event_id = ? AND status = 'IN_PROGRESS' AND lease_worker_id = ? AND lease_generation = ?",
-        now, eventId, workerId, leaseGeneration,
-      );
-      return { completed: true, eventId, leaseGeneration };
+      // Receipt insertion and Outbox settlement are one transaction. An
+      // IN_PROGRESS row with a pre-existing Receipt is an inconsistent state;
+      // do not repair it by completing outside the original atomic operation.
+      if (receipt.lease_generation !== leaseGeneration) {
+        return { completed: false, reason: "LEASE_FENCE_MISMATCH" };
+      }
+      return { completed: false, reason: "OUTBOX_RECEIPT_STATE_INCONSISTENT" };
     });
   }
 
   async recordOutboxReceipt({
     eventId, eventType, idempotencyKey, taskId, payload, createdAt,
-    schemaVersion, envelopeSha256, consumerId, workerAssertion, now,
+    schemaVersion, envelopeSha256, consumerId, workerAssertion, leaseGeneration, now,
   } = {}) {
     identifier(eventId, "eventId");
     identifier(eventType, "eventType");
@@ -1728,6 +1774,9 @@ export class OrchestratorLedger extends DurableObject {
     timestamp(createdAt, "createdAt");
     hash(envelopeSha256, "envelopeSha256");
     timestamp(now);
+    if (!Number.isSafeInteger(leaseGeneration) || leaseGeneration < 1) {
+      throw fail("leaseGeneration must be positive.");
+    }
     if (schemaVersion !== 1 || consumerId !== "orchestrator-outbox-consumer") {
       return { recorded: false, reason: "INVALID_OUTBOX_RECEIPT" };
     }
@@ -1739,8 +1788,10 @@ export class OrchestratorLedger extends DurableObject {
     } catch {
       return { recorded: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
     }
+
     // Authenticate the consumer before inspecting the untrusted receipt payload.
-    // Consume its one-time assertion even when the authenticated payload is rejected.
+    // The JTI is consumed within the same transaction as Receipt + Event settlement;
+    // any SQLite failure rolls back all three changes.
     let payloadJson;
     let payloadRejectionReason = null;
     try {
@@ -1759,7 +1810,7 @@ export class OrchestratorLedger extends DurableObject {
         return { recorded: false, reason: payloadRejectionReason };
       }
       const source = sql.exec(
-        "SELECT event_type, idempotency_key, task_id, payload_json, created_at, tenant_id, project_id FROM orchestrator_outbox_events WHERE event_id = ?",
+        "SELECT event_type, idempotency_key, task_id, payload_json, created_at, tenant_id, project_id, status, lease_worker_id, lease_generation, lease_until FROM orchestrator_outbox_events WHERE event_id = ?",
         eventId,
       ).toArray()[0];
       if (!source || source.event_type !== eventType ||
@@ -1767,17 +1818,42 @@ export class OrchestratorLedger extends DurableObject {
           source.payload_json !== payloadJson || source.created_at !== createdAt) {
         return { recorded: false, reason: "OUTBOX_SOURCE_NOT_FOUND" };
       }
+
       const existing = sql.exec(
         "SELECT * FROM orchestrator_outbox_receipts WHERE event_id = ?",
         eventId,
       ).toArray()[0];
       if (existing) {
-        if (existing.event_type === eventType && existing.schema_version === schemaVersion &&
-            existing.envelope_sha256 === envelopeSha256) {
-          return { recorded: false, replay: true, eventId };
+        const sameReceipt = existing.event_type === eventType &&
+          existing.schema_version === schemaVersion &&
+          existing.envelope_sha256 === envelopeSha256;
+        if (!sameReceipt) {
+          return { recorded: false, conflict: true, reason: "OUTBOX_EVENT_ID_CONFLICT" };
         }
-        return { recorded: false, conflict: true, reason: "OUTBOX_EVENT_ID_CONFLICT" };
+        if (existing.lease_generation === 0) {
+          return { recorded: false, blocked: true, reason: "LEGACY_OUTBOX_RECEIPT_UNVERIFIED" };
+        }
+        if (source.status === "COMPLETED" &&
+            source.lease_generation === existing.lease_generation &&
+            existing.lease_generation === leaseGeneration &&
+            source.lease_worker_id === null && source.lease_until === 0) {
+          return { recorded: false, replay: true, eventId, leaseGeneration };
+        }
+        return {
+          recorded: false,
+          blocked: true,
+          reason: existing.lease_generation !== leaseGeneration ||
+            source.lease_generation !== existing.lease_generation
+            ? "OUTBOX_RECEIPT_GENERATION_MISMATCH"
+            : "OUTBOX_RECEIPT_STATE_INCONSISTENT",
+        };
       }
+
+      if (source.status !== "IN_PROGRESS" || source.lease_worker_id === null ||
+          source.lease_generation !== leaseGeneration || source.lease_until <= now) {
+        return { recorded: false, blocked: true, reason: "OUTBOX_LEASE_FENCE_MISMATCH" };
+      }
+
       if (eventType === "task.created" || eventType === "task.transitioned") {
         const receiptPayload = parseJson(source.payload_json, "outbox receipt payload");
         if (!Number.isSafeInteger(receiptPayload?.version) || receiptPayload.version < 1) {
@@ -1792,11 +1868,25 @@ export class OrchestratorLedger extends DurableObject {
           return { recorded: false, blocked: true, reason: "TASK_VERSION_FENCED" };
         }
       }
+
       sql.exec(
-        "INSERT INTO orchestrator_outbox_receipts (event_id, event_type, schema_version, envelope_sha256, consumer_id, received_at, tenant_id, project_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-        eventId, eventType, schemaVersion, envelopeSha256, consumerId, now, source.tenant_id, source.project_id,
+        "INSERT INTO orchestrator_outbox_receipts (event_id, event_type, schema_version, envelope_sha256, consumer_id, received_at, lease_generation, tenant_id, project_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        eventId, eventType, schemaVersion, envelopeSha256, consumerId, now, leaseGeneration,
+        source.tenant_id, source.project_id,
       );
-      return { recorded: true, eventId };
+      sql.exec(
+        "UPDATE orchestrator_outbox_events SET status = 'COMPLETED', lease_worker_id = NULL, lease_until = 0, updated_at = ? WHERE event_id = ? AND status = 'IN_PROGRESS' AND lease_generation = ? AND lease_until > ?",
+        now, eventId, leaseGeneration, now,
+      );
+      const completed = sql.exec(
+        "SELECT status, lease_worker_id, lease_generation, lease_until FROM orchestrator_outbox_events WHERE event_id = ?",
+        eventId,
+      ).toArray()[0];
+      if (!completed || completed.status !== "COMPLETED" || completed.lease_worker_id !== null ||
+          completed.lease_generation !== leaseGeneration || completed.lease_until !== 0) {
+        throw fail("Outbox receipt settlement verification failed; transaction rolled back.", "OUTBOX_RECEIPT_SETTLEMENT_FAILED");
+      }
+      return { recorded: true, completed: true, eventId, leaseGeneration };
     });
   }
 

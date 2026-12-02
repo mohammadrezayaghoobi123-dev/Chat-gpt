@@ -196,3 +196,21 @@ export function assertStagingLegacyBindingPreserved(
     storage: "sqlite",
   });
 }
+
+
+/**
+ * Detect only actual access to the legacy Worker binding. Merely exporting or
+ * declaring the WriteControl class is allowed so the SQLite data lifecycle can
+ * remain preserved without reopening the old public request path.
+ */
+export function usesLegacyWriteControlBindingReference(source) {
+  if (typeof source !== "string") {
+    throw invalidContract("Runtime source must be a string.");
+  }
+
+  const directAccess =
+    /\b(?:env|ctx\s*\.\s*env|context\s*\.\s*env)\s*(?:(?:\?\s*)?\.\s*WRITE_CONTROL|\[\s*["']WRITE_CONTROL["']\s*\])/;
+  const destructuredAccess =
+    /\b(?:const|let|var)\s*\{[^}]*\bWRITE_CONTROL\b[^}]*\}\s*=\s*(?:env|ctx\s*\.\s*env|context\s*\.\s*env)\b/;
+  return directAccess.test(source) || destructuredAccess.test(source);
+}

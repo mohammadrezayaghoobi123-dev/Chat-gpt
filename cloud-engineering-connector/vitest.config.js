@@ -18,6 +18,9 @@ export default defineConfig({
     cloudflareTest({
       wrangler: { configPath: "./wrangler.toml", environment: "staging" },
       miniflare: {
+        bindings: {
+          TENANT_DIRECTORY_SIGNER_AUTH_KEYS: signerEnvironment.TENANT_DIRECTORY_SIGNER_AUTH_KEYS,
+        },
         serviceBindings: {
           ADMISSION_SIGNER: request => admissionSigner.fetch(request, signerEnvironment),
         },

@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   inspectStagingDurableObjectBindings,
   assertStagingLegacyBindingPreserved,
+  usesLegacyWriteControlBindingReference,
 } from "../staging-release-contract.js";
 
 const TARGETS = [
@@ -176,4 +177,25 @@ test("rejects duplicate or malformed legacy WriteControl bindings", () => {
     prior,
     inventory,
   ));
+});
+
+test("detects actual legacy binding use without mistaking class exports for runtime access", () => {
+  for (const source of [
+    "const store = env.WRITE_CONTROL;",
+    "const store = env?.WRITE_CONTROL;",
+    "const store = ctx.env.WRITE_CONTROL;",
+    "const store = context.env[\"WRITE_CONTROL\"];",
+    "const { WRITE_CONTROL } = env;",
+  ]) {
+    assert.equal(usesLegacyWriteControlBindingReference(source), true, source);
+  }
+  for (const source of [
+    "export class WriteControl extends DurableObject {}",
+    "export { WriteControl } from './write-control.js';",
+    "const name = 'WRITE_CONTROL';",
+    "env.MCP_AUTH_TOKEN;",
+  ]) {
+    assert.equal(usesLegacyWriteControlBindingReference(source), false, source);
+  }
+  assert.throws(() => usesLegacyWriteControlBindingReference(null));
 });

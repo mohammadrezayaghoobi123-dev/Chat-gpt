@@ -1,5 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { verifyTenantDirectoryAdminAssertion } from "./tenant-directory-assertion.js";
+import { verifyWorkerAssertion } from "../orchestrator-worker-identity.js";
+import { sha256Canonical } from "../orchestrator-protocol.js";
 
 const IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const SHA256 = /^[a-f0-9]{64}$/;
@@ -70,7 +72,7 @@ export class TenantDirectory extends DurableObject {
       "SELECT MAX(version) AS version FROM tenant_directory_schema_migrations"
     ).one();
     const schemaVersionBefore = Number(migrationRow.version ?? 0);
-    if (!Number.isSafeInteger(schemaVersionBefore) || schemaVersionBefore < 0 || schemaVersionBefore > 2) {
+    if (!Number.isSafeInteger(schemaVersionBefore) || schemaVersionBefore < 0 || schemaVersionBefore > 3) {
       throw fail("TENANT_DIRECTORY_SCHEMA_UNSUPPORTED", "Tenant Directory schema version is unsupported.");
     }
 
@@ -81,6 +83,15 @@ export class TenantDirectory extends DurableObject {
       throw fail(
         "TENANT_DIRECTORY_SCHEMA_CORRUPT",
         "Schema version 2 requires the tenant policy scope epoch table."
+      );
+    }
+    const reservationTableBefore = sql.exec(
+      "SELECT name FROM sqlite_master WHERE type='table' AND name='tenant_directory_execution_start_reservations'"
+    ).toArray()[0];
+    if (schemaVersionBefore >= 3 && !reservationTableBefore) {
+      throw fail(
+        "TENANT_DIRECTORY_SCHEMA_CORRUPT",
+        "Schema version 3 requires the execution-start reservation table."
       );
     }
 
@@ -139,7 +150,6 @@ export class TenantDirectory extends DurableObject {
           Date.now()
         );
       });
-      return;
     }
 
     // Once v2 is committed, missing authorization history is corruption.
@@ -156,11 +166,60 @@ export class TenantDirectory extends DurableObject {
         "Schema version 2 is missing a valid epoch for persisted policy history."
       );
     }
+
+    // Schema v3 adds the append-only, per-tenant execution-start reservation.
+    // It serializes against membership/policy mutations in this same DO.
+    this.ctx.storage.transactionSync(() => {
+      const applied = sql.exec(
+        "SELECT version FROM tenant_directory_schema_migrations WHERE version=3"
+      ).toArray()[0];
+      if (applied) return;
+      sql.exec(
+        "CREATE TABLE IF NOT EXISTS tenant_directory_execution_start_reservations (" +
+        "start_reservation_id TEXT PRIMARY KEY, request_digest TEXT NOT NULL CHECK(length(request_digest)=64 AND request_digest NOT GLOB '*[^0-9a-f]*'), " +
+        "tenant_id TEXT NOT NULL, project_id TEXT NOT NULL, principal_id TEXT NOT NULL, task_id TEXT NOT NULL, " +
+        "task_digest TEXT NOT NULL CHECK(length(task_digest)=64 AND task_digest NOT GLOB '*[^0-9a-f]*'), " +
+        "admission_id TEXT NOT NULL, admission_receipt_jti TEXT NOT NULL, " +
+        "membership_id TEXT NOT NULL, membership_version INTEGER NOT NULL CHECK(membership_version>0), " +
+        "policy_scope_epoch INTEGER NOT NULL CHECK(policy_scope_epoch>=0), policy_rule_version INTEGER NOT NULL CHECK(policy_rule_version>0), " +
+        "policy_decision_id TEXT NOT NULL, policy_rule_resource_digest TEXT NOT NULL, action TEXT NOT NULL, " +
+        "resource_digest TEXT NOT NULL CHECK(length(resource_digest)=64 AND resource_digest NOT GLOB '*[^0-9a-f]*'), " +
+        "task_version INTEGER NOT NULL CHECK(task_version>0), task_state TEXT NOT NULL CHECK(task_state IN ('SCHEDULED','RUNNING','VERIFYING')), " +
+        "executor_id TEXT NOT NULL, lease_generation INTEGER NOT NULL CHECK(lease_generation>0), created_at INTEGER NOT NULL, " +
+        "UNIQUE(tenant_id, project_id, task_id, lease_generation))"
+      );
+      sql.exec("CREATE INDEX IF NOT EXISTS tenant_directory_start_reservations_by_task ON tenant_directory_execution_start_reservations(tenant_id, project_id, task_id, created_at)");
+      sql.exec(
+        "CREATE TRIGGER IF NOT EXISTS tenant_directory_start_reservations_no_update " +
+        "BEFORE UPDATE ON tenant_directory_execution_start_reservations " +
+        "BEGIN SELECT RAISE(ABORT, 'TENANT_DIRECTORY_START_RESERVATION_IMMUTABLE'); END"
+      );
+      sql.exec(
+        "CREATE TRIGGER IF NOT EXISTS tenant_directory_start_reservations_no_delete " +
+        "BEFORE DELETE ON tenant_directory_execution_start_reservations " +
+        "BEGIN SELECT RAISE(ABORT, 'TENANT_DIRECTORY_START_RESERVATION_IMMUTABLE'); END"
+      );
+      sql.exec(
+        "INSERT INTO tenant_directory_schema_migrations(version, applied_at) VALUES(3, ?)",
+        Date.now()
+      );
+    });
+
+    const reservationSchema = sql.exec(
+      "SELECT name FROM sqlite_master WHERE type='trigger' AND name IN ('tenant_directory_start_reservations_no_update','tenant_directory_start_reservations_no_delete')"
+    ).toArray();
+    if (reservationSchema.length !== 2) {
+      throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "Schema version 3 requires immutable reservation triggers.");
+    }
   }
 
   ping() {
-    const row = this.ctx.storage.sql.exec("SELECT MAX(version) AS version FROM tenant_directory_schema_migrations").one();
-    return { ok: Number(row.version) === 2, schemaVersion: Number(row.version ?? 0) };
+    const sql = this.ctx.storage.sql;
+    const row = sql.exec("SELECT MAX(version) AS version FROM tenant_directory_schema_migrations").one();
+    const reservationTable = sql.exec(
+      "SELECT 1 AS present FROM sqlite_master WHERE type='table' AND name='tenant_directory_execution_start_reservations'"
+    ).toArray()[0];
+    return { ok: Number(row.version) === 3 && Boolean(reservationTable), schemaVersion: Number(row.version ?? 0) };
   }
   async #verifyAdmin(assertion, operation, tenantId, projectId, target, now) {
     try {
@@ -399,6 +458,219 @@ export class TenantDirectory extends DurableObject {
     });
   }
 
+  async reserveExecutionStart(input) {
+    const tenantId = identifier(input?.tenantId, "tenantId");
+    const projectId = identifier(input?.projectId, "projectId");
+    const principalId = identifier(input?.principalId, "principalId");
+    const taskId = identifier(input?.taskId, "taskId");
+    const startReservationId = identifier(input?.startReservationId, "startReservationId");
+    const admissionId = identifier(input?.admissionId, "admissionId");
+    const admissionReceiptJti = identifier(input?.admissionReceiptJti, "admissionReceiptJti");
+    const membershipId = identifier(input?.membershipId, "membershipId");
+    const executorId = identifier(input?.executorId, "executorId");
+    const action = requiredString(input?.action, "action", 128);
+    const policyDecisionId = identifier(input?.policyDecisionId, "policyDecisionId");
+    const taskDigest = input?.taskDigest;
+    const resourceDigest = input?.resourceDigest;
+    const policyRuleResourceDigest = input?.policyRuleResourceDigest;
+    if (!SHA256.test(taskDigest ?? "") || !SHA256.test(resourceDigest ?? "") ||
+        (policyRuleResourceDigest !== "*" && policyRuleResourceDigest !== resourceDigest)) {
+      throw fail("INVALID_TENANT_DIRECTORY_INPUT", "Task and resource digests or selected policy scope are invalid.");
+    }
+    const positive = (value, field) => {
+      if (!Number.isSafeInteger(value) || value < 1) throw fail("INVALID_TENANT_DIRECTORY_INPUT", field + " must be a positive safe integer.");
+      return value;
+    };
+    const nonNegative = (value, field) => {
+      if (!Number.isSafeInteger(value) || value < 0) throw fail("INVALID_TENANT_DIRECTORY_INPUT", field + " must be a non-negative safe integer.");
+      return value;
+    };
+    const membershipVersion = positive(input?.membershipVersion, "membershipVersion");
+    const policyScopeEpoch = nonNegative(input?.policyScopeEpoch, "policyScopeEpoch");
+    const policyRuleVersion = positive(input?.policyRuleVersion, "policyRuleVersion");
+    const taskVersion = positive(input?.taskVersion, "taskVersion");
+    const leaseGeneration = positive(input?.leaseGeneration, "leaseGeneration");
+    const taskState = input?.taskState;
+    if (!["SCHEDULED", "RUNNING", "VERIFYING"].includes(taskState)) {
+      throw fail("INVALID_TENANT_DIRECTORY_INPUT", "Task state is not eligible for execution start.");
+    }
+
+    let verifiedAssertion;
+    try {
+      verifiedAssertion = await verifyWorkerAssertion(
+        this.env?.LEDGER_WORKER_ASSERTION_KEYS,
+        input?.assertion,
+        {
+          subject: "orchestrator-ledger",
+          role: "agent",
+          operation: "reserveExecutionStart",
+          tenantId,
+          projectId,
+          taskId,
+          nowMs: Date.now(),
+        },
+      );
+    } catch {
+      return { reserved: false, reason: "AUTHENTICATED_LEDGER_REQUIRED" };
+    }
+
+    const request = {
+      tenantId, projectId, principalId, taskId, taskDigest,
+      admissionId, admissionReceiptJti, membershipId, membershipVersion,
+      policyScopeEpoch, policyRuleVersion, policyDecisionId,
+      policyRuleResourceDigest, action, resourceDigest,
+      taskVersion, taskState, executorId, leaseGeneration, startReservationId,
+    };
+    const requestDigest = await sha256Canonical(request);
+    return this.ctx.storage.transactionSync(() => {
+      const sql = this.ctx.storage.sql;
+      const commitTime = Date.now();
+      if (verifiedAssertion.expiresAt <= Math.floor(commitTime / 1000)) {
+        return { reserved: false, reason: "AUTHENTICATED_LEDGER_REQUIRED" };
+      }
+
+      // Exact replay is resolved before current-policy reads. Once the immutable
+      // reservation committed, later revocation does not retroactively erase it.
+      const existing = sql.exec(
+        "SELECT * FROM tenant_directory_execution_start_reservations WHERE start_reservation_id=?",
+        startReservationId,
+      ).toArray()[0];
+      if (existing) {
+        if (existing.request_digest !== requestDigest) {
+          return { reserved: false, conflict: true, reason: "START_RESERVATION_CONFLICT" };
+        }
+        return {
+          reserved: true,
+          replay: true,
+          startReservationId,
+          requestDigest,
+          tenantId,
+          projectId,
+          principalId,
+          taskId,
+          admissionId,
+          admissionReceiptJti,
+          taskDigest,
+          executorId,
+          taskVersion,
+          taskState,
+          leaseGeneration,
+          membershipId,
+          membershipVersion,
+          policyScopeEpoch,
+          policyRuleVersion,
+          policyDecisionId,
+          policyRuleResourceDigest,
+          action,
+          resourceDigest,
+          createdAt: existing.created_at,
+        };
+      }
+
+      const generationOwner = sql.exec(
+        "SELECT start_reservation_id FROM tenant_directory_execution_start_reservations " +
+        "WHERE tenant_id=? AND project_id=? AND task_id=? AND lease_generation=?",
+        tenantId, projectId, taskId, leaseGeneration,
+      ).toArray()[0];
+      if (generationOwner) {
+        return { reserved: false, conflict: true, reason: "START_RESERVATION_CONFLICT" };
+      }
+
+      const membership = sql.exec(
+        "SELECT membership_id, status, version FROM tenant_memberships WHERE tenant_id=? AND principal_id=?",
+        tenantId, principalId,
+      ).toArray()[0];
+      if (!membership || membership.status !== "active" ||
+          membership.membership_id !== membershipId || membership.version !== membershipVersion) {
+        return { reserved: false, reason: "EXECUTION_START_AUTHORIZATION_STALE" };
+      }
+
+      const epochRow = sql.exec(
+        "SELECT epoch FROM tenant_policy_scope_epochs WHERE tenant_id=? AND project_id=? AND principal_id=? AND action=?",
+        tenantId, projectId, principalId, action,
+      ).toArray()[0];
+      const hasPolicyHistory = sql.exec(
+        "SELECT 1 AS present FROM tenant_project_policy_rules WHERE tenant_id=? AND project_id=? AND principal_id=? AND action=? LIMIT 1",
+        tenantId, projectId, principalId, action,
+      ).toArray()[0];
+      if (!epochRow && hasPolicyHistory) {
+        throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "A policy scope with persisted rules is missing its monotonic epoch.");
+      }
+      const currentEpoch = epochRow ? Number(epochRow.epoch) : 0;
+      if (!Number.isSafeInteger(currentEpoch) || currentEpoch !== policyScopeEpoch) {
+        return { reserved: false, reason: "EXECUTION_START_AUTHORIZATION_STALE" };
+      }
+
+      // Match the exact-resource-before-wildcard precedence used by
+      // authorizeProjectAction(). A different active rule is never substituted.
+      const rule = sql.exec(
+        "SELECT effect, decision_id, version, resource_digest FROM tenant_project_policy_rules " +
+        "WHERE tenant_id=? AND project_id=? AND principal_id=? AND action=? AND status='active' " +
+        "AND resource_digest IN (?, '*') ORDER BY CASE WHEN resource_digest=? THEN 0 ELSE 1 END LIMIT 1",
+        tenantId, projectId, principalId, action, resourceDigest, resourceDigest,
+      ).toArray()[0];
+      if (!rule || rule.effect !== "allow" ||
+          rule.version !== policyRuleVersion ||
+          rule.decision_id !== policyDecisionId ||
+          rule.resource_digest !== policyRuleResourceDigest) {
+        return { reserved: false, reason: "EXECUTION_START_AUTHORIZATION_STALE" };
+      }
+
+      sql.exec(
+        "INSERT INTO tenant_directory_execution_start_reservations (" +
+        "start_reservation_id, request_digest, tenant_id, project_id, principal_id, task_id, task_digest, " +
+        "admission_id, admission_receipt_jti, membership_id, membership_version, policy_scope_epoch, " +
+        "policy_rule_version, policy_decision_id, policy_rule_resource_digest, action, resource_digest, " +
+        "task_version, task_state, executor_id, lease_generation, created_at" +
+        ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        startReservationId, requestDigest, tenantId, projectId, principalId, taskId, taskDigest,
+        admissionId, admissionReceiptJti, membershipId, membershipVersion, policyScopeEpoch,
+        policyRuleVersion, policyDecisionId, policyRuleResourceDigest, action, resourceDigest,
+        taskVersion, taskState, executorId, leaseGeneration, commitTime,
+      );
+      // The immutable row and its audit record share this Directory transaction.
+      const auditEventId = this.#appendAuditEvent(
+        sql,
+        { subject: verifiedAssertion.subject, targetDigest: requestDigest },
+        "reserveExecutionStart",
+        tenantId,
+        projectId,
+        startReservationId,
+        null,
+        leaseGeneration,
+        commitTime,
+        { startReservationId, requestDigest, taskId, executorId, leaseGeneration, admissionId },
+      );
+      return {
+        reserved: true,
+        replay: false,
+        startReservationId,
+        requestDigest,
+        tenantId,
+        projectId,
+        principalId,
+        taskId,
+        admissionId,
+        admissionReceiptJti,
+        taskDigest,
+        executorId,
+        taskVersion,
+        taskState,
+        leaseGeneration,
+        membershipId,
+        membershipVersion,
+        policyScopeEpoch,
+        policyRuleVersion,
+        policyDecisionId,
+        policyRuleResourceDigest,
+        action,
+        resourceDigest,
+        createdAt: commitTime,
+        auditEventId,
+      };
+    });
+  }
+
   authorizeProjectAction(input) {
     const tenantId = identifier(input?.tenantId, "tenantId");
     const principalId = identifier(input?.principalId, "principalId");
@@ -458,7 +730,7 @@ export class TenantDirectory extends DurableObject {
       }
 
       const rule = sql.exec(
-        "SELECT effect, policy_version, decision_id, version FROM tenant_project_policy_rules " +
+        "SELECT effect, policy_version, decision_id, version, resource_digest FROM tenant_project_policy_rules " +
         "WHERE tenant_id=? AND project_id=? AND principal_id=? AND action=? AND status='active' " +
         "AND resource_digest IN (?, '*') ORDER BY CASE WHEN resource_digest=? THEN 0 ELSE 1 END LIMIT 1",
         tenantId, projectId, principalId, action, resourceDigest, resourceDigest
@@ -479,6 +751,7 @@ export class TenantDirectory extends DurableObject {
         decisionId: rule.decision_id,
         policyVersion: rule.policy_version,
         policyRuleVersion,
+        policyRuleResourceDigest: rule.resource_digest,
       };
     });
   }

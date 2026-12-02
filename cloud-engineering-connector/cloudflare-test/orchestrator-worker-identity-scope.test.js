@@ -43,6 +43,37 @@ describe("task-scoped agent worker assertions", () => {
       .rejects.toMatchObject({ code: "AUTHENTICATED_WORKER_REQUIRED" });
   });
 
+  it("binds a Start Reservation assertion to the complete canonical request digest", async () => {
+    const reservation = {
+      ...base,
+      operation: "reserveExecutionStart",
+      requestDigest: "a".repeat(64),
+    };
+    const token = await createAgentWorkerAssertion(keySet, "test", reservation);
+    await expect(verifyWorkerAssertion(keySet, token, reservation)).resolves.toMatchObject({
+      operation: "reserveExecutionStart",
+      requestDigest: reservation.requestDigest,
+      tenantId: reservation.tenantId,
+      projectId: reservation.projectId,
+      taskId: reservation.taskId,
+    });
+    await expect(verifyWorkerAssertion(keySet, token, {
+      ...reservation,
+      requestDigest: "b".repeat(64),
+    })).rejects.toMatchObject({ code: "AUTHENTICATED_WORKER_REQUIRED" });
+  });
+
+  it.each([
+    ["missing", undefined],
+    ["malformed", "not-a-sha256-digest"],
+  ])("refuses to mint a Start Reservation assertion with a %s request digest", async (_label, requestDigest) => {
+    await expect(createAgentWorkerAssertion(keySet, "test", {
+      ...base,
+      operation: "reserveExecutionStart",
+      requestDigest,
+    })).rejects.toMatchObject({ code: "AUTHENTICATED_WORKER_REQUIRED" });
+  });
+
   it("permits a tenant/project-scoped claim capability only for claimTask without a selected task", async () => {
     const claim = {
       ...base,

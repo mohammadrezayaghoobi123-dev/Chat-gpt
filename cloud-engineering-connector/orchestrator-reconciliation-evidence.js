@@ -197,6 +197,18 @@ export function validateReconciliationEvidenceConfig(keySet, issuerPolicy) {
   }
 }
 
+export function isReconciliationEvidenceTimeValidAt(evidence, nowMs) {
+  return Boolean(
+    evidence &&
+    Number.isSafeInteger(nowMs) && nowMs >= 1 &&
+    Number.isSafeInteger(evidence.issuedAt) &&
+    Number.isSafeInteger(evidence.expiresAt) &&
+    evidence.expiresAt > evidence.issuedAt &&
+    evidence.issuedAt <= nowMs + CLOCK_SKEW_MS &&
+    evidence.expiresAt > nowMs
+  );
+}
+
 export async function verifyReconciliationEvidence(keySet, issuerPolicy, evidence, expected) {
   try {
     if (!evidence || typeof evidence !== "object" || Array.isArray(evidence) ||

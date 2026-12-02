@@ -144,6 +144,13 @@ describe("OrchestratorLedger trusted reconciliation evidence", () => {
       EVIDENCE_KEYS,
       JSON.stringify(["trusted-reconciliation-authority"]),
     )).toBe(false);
+    expect(validateReconciliationEvidenceConfig(
+      JSON.stringify({
+        evidence: { issuer: "trusted-reconciliation-authority", secret: EVIDENCE_SECRET },
+        foreign: { issuer: "other-approved-authority", secret: EVIDENCE_SECRET },
+      }),
+      ALLOWED_ISSUERS,
+    )).toBe(false);
   });
 
   it("atomically consumes valid evidence once, increments the lease generation, and preserves stale-worker fencing", async () => {

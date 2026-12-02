@@ -1803,7 +1803,7 @@ export class OrchestratorLedger extends DurableObject {
     if (!input || typeof input !== "object" || Array.isArray(input)) {
       return { applied: false, reason: "INVALID_OWNER_COMMAND" };
     }
-    const { assertion, assertionContext, command, bodySha256, provenance, now } = input;
+    let { assertion, assertionContext, command, bodySha256, provenance, now } = input;
     try {
       timestamp(now);
       if (!command || typeof command !== "object" || Array.isArray(command) ||
@@ -1849,7 +1849,7 @@ export class OrchestratorLedger extends DurableObject {
           typeof context.commentId !== "string" || !/^[0-9]{1,20}$/.test(context.commentId)) {
         return { applied: false, reason: "OWNER_ASSERTION_REJECTED" };
       }
-      const verified = await verifyOwnerAssertion(
+      let verified = await verifyOwnerAssertion(
         this.env?.LEDGER_OWNER_ASSERTION_KEYS,
         assertion,
         { ...context, nowMs: now },
@@ -1868,6 +1868,23 @@ export class OrchestratorLedger extends DurableObject {
       }[command.operation];
 
       for (let attempt = 0; attempt < 3; attempt += 1) {
+        // Only a cryptographically verified Owner assertion may move this clock.
+        const effectiveNowMs = this.ctx.storage.transactionSync(
+          () => advanceLedgerClock(sql, now, "owner"),
+        );
+        if (effectiveNowMs === null) {
+          return { applied: false, reason: "LEDGER_CLOCK_ROLLBACK" };
+        }
+        now = effectiveNowMs;
+        try {
+          verified = await verifyOwnerAssertion(
+            this.env?.LEDGER_OWNER_ASSERTION_KEYS,
+            assertion,
+            { ...context, nowMs: now },
+          );
+        } catch {
+          return { applied: false, reason: "OWNER_ASSERTION_REJECTED" };
+        }
         const taskRow = sql.exec("SELECT * FROM orchestrator_tasks WHERE task_id = ?", command.taskId).toArray()[0] ?? null;
         const currentTask = taskFromRow(taskRow);
         const taskTenantId = taskRow?.tenant_id ?? "__legacy__";
@@ -1956,6 +1973,11 @@ export class OrchestratorLedger extends DurableObject {
             };
         const resultJson = serializeBounded(successResult, "Owner command result");
         const transactionResult = this.ctx.storage.transactionSync(() => {
+          // Recheck inside the state-mutation transaction to close a race with
+          // another Owner command advancing the clock during async hashing.
+          const transactionNow = advanceLedgerClock(sql, now, "owner");
+          if (transactionNow === null) return { clockRollback: true };
+          if (transactionNow !== now) return { retry: true, now: transactionNow };
           const priorReceipt = sql.exec(
             "SELECT * FROM orchestrator_owner_command_receipts WHERE delivery_id = ? OR comment_id = ?",
             context.deliveryId, context.commentId,
@@ -2066,7 +2088,11 @@ export class OrchestratorLedger extends DurableObject {
           );
           return { replay: false, result: successResult };
         });
-        if (transactionResult.retry) continue;
+        if (transactionResult.clockRollback) return { applied: false, reason: "LEDGER_CLOCK_ROLLBACK" };
+        if (transactionResult.retry) {
+          if (Number.isSafeInteger(transactionResult.now)) now = transactionResult.now;
+          continue;
+        }
         if (transactionResult.conflict) return { applied: false, conflict: true, reason: transactionResult.reason };
         return { ...transactionResult.result, ...(transactionResult.replay ? { replay: true } : {}) };
       }

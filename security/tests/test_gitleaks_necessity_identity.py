@@ -126,6 +126,12 @@ class GitleaksNecessityIdentityTests(unittest.TestCase):
         self.assertEqual(verify_necessity_report(manifest, manifest), [])
         self.assertTrue({"Secret", "Match", "Line"}.isdisjoint(manifest[0]))
 
+    def test_secret_bearing_fields_in_identity_manifest_are_rejected(self):
+        manifest = self.manifest()
+        manifest[0]["Secret"] = "REDACTED"
+        errors = verify_necessity_report(manifest, manifest)
+        self.assertTrue(any("malformed full-coordinate records" in error for error in errors))
+
 
 if __name__ == "__main__":
     unittest.main()

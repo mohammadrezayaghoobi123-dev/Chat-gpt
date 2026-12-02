@@ -7,8 +7,9 @@ import {
 } from "../orchestrator-worker-identity.js";
 import { canonicalJson } from "../orchestrator-protocol.js";
 import { validateReconciliationEvidenceConfig } from "../orchestrator-reconciliation-evidence.js";
+import { createTestTaskAdmissionGrant } from "./helpers/admission-fixture.js";
 
-const NOW = 1_800_000_000_000;
+const NOW = Date.now();
 const TENANT_ID = "tenant-reconciliation";
 const PROJECT_ID = "project-reconciliation";
 const WORKER_ID = "worker-reconciliation";
@@ -104,23 +105,30 @@ async function createScheduledTask(instance, taskId) {
     operation: "createTask",
     nowMs: NOW,
   });
+  const task = {
+    taskId,
+    tenantId: TENANT_ID,
+    projectId: PROJECT_ID,
+    executorId: WORKER_ID,
+    state: "SCHEDULED",
+    version: 1,
+    createdAt: NOW,
+    updatedAt: NOW,
+    agentRound: 0,
+  };
+  const idempotencyKey = "create-" + taskId;
+  const inputHash = "c".repeat(64);
+  const { grant } = await createTestTaskAdmissionGrant(instance, {
+    task, idempotencyKey, inputHash, now: NOW,
+  });
   const result = await instance.createTask({
-    task: {
-      taskId,
-      tenantId: TENANT_ID,
-      projectId: PROJECT_ID,
-      executorId: WORKER_ID,
-      state: "SCHEDULED",
-      version: 1,
-      createdAt: NOW,
-      updatedAt: NOW,
-      agentRound: 0,
-    },
-    idempotencyKey: "create-" + taskId,
-    inputHash: "c".repeat(64),
+    task,
+    idempotencyKey,
+    inputHash,
     now: NOW,
     workerId: "orchestrator-scheduler",
     workerAssertion: assertion,
+    admissionGrant: grant,
   });
   expect(result).toMatchObject({ created: true });
 }

@@ -37,6 +37,26 @@ test("Workflow uses the dedicated Staging GitHub environment and fixed Staging W
   );
 });
 
+test("Staging preflight requires its current Bearer secret and pinned rate-limit namespace", () => {
+  assert.match(workflow, /MCP_AUTH_TOKEN/);
+  assert.match(workflow, /MCP_RATE_LIMITER/);
+  assert.match(workflow, /78294164/);
+  assert.match(workflow, /prior_version_id/);
+});
+
+test("Staging preflight records previous deployment and rejects used legacy WriteControl", () => {
+  assert.match(workflow, /workers\/scripts\/\$\{worker\}\/deployments/);
+  assert.match(workflow, /prior_deployment_id/);
+  assert.match(workflow, /WRITE_CONTROL\|WriteControl/);
+  assert.match(workflow, /manual rollback target/);
+});
+
+test("Staging preflight reads settings and deployments without reading secret values", () => {
+  assert.match(workflow, /workers\/scripts\/\$\{worker\}\/settings/);
+  assert.match(workflow, /binding\.type === 'secret_text'/);
+  assert.match(workflow, /secretValuesReadOrLogged: false/);
+});
+
 test("Only the named Staging Wrangler environment can be deployed", () => {
   assert.match(workflow, /wrangler deploy --env staging --config wrangler\.toml/);
   assert.doesNotMatch(workflow, /wrangler deploy --env production/i);

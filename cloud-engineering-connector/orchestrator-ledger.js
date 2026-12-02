@@ -151,6 +151,12 @@ function syncClaimCandidateInTransaction(sql, taskId) {
     WHERE task.task_id = ?
       AND task.state IN ('SCHEDULED','RUNNING','VERIFYING')
       AND COALESCE(json_extract(task.task_json, '$.executorId'), json_extract(task.task_json, '$.assignedAgentId')) IS NOT NULL
+      AND EXISTS (
+        SELECT 1 FROM orchestrator_task_admission_receipts AS admission
+        WHERE admission.task_id = task.task_id
+          AND admission.tenant_id = task.tenant_id
+          AND admission.project_id = task.project_id
+      )
       AND NOT EXISTS (
         SELECT 1 FROM orchestrator_execution_leases AS lease
         WHERE lease.task_id = task.task_id AND lease.worker_id IS NOT NULL
@@ -819,6 +825,17 @@ export class OrchestratorLedger extends DurableObject {
         BEFORE DELETE ON orchestrator_task_admission_receipts
         BEGIN SELECT RAISE(ABORT, 'TASK_ADMISSION_RECEIPT_IMMUTABLE'); END
       `);
+      // Legacy Tasks without an Admission Receipt are quarantined from the
+      // claim index. No synthetic Receipt is created during this migration.
+      sql.exec(`
+        DELETE FROM orchestrator_claim_candidates
+        WHERE NOT EXISTS (
+          SELECT 1 FROM orchestrator_task_admission_receipts AS admission
+          WHERE admission.task_id = orchestrator_claim_candidates.task_id
+            AND admission.tenant_id = orchestrator_claim_candidates.tenant_id
+            AND admission.project_id = orchestrator_claim_candidates.project_id
+        )
+      `);
       const applied = sql.exec(
         "SELECT version FROM orchestrator_schema_migrations WHERE version = 15",
       ).toArray()[0];
@@ -1123,7 +1140,6 @@ export class OrchestratorLedger extends DurableObject {
         normalizedTask.version, taskJson, normalizedTask.createdAt, normalizedTask.updatedAt,
         normalizedTask.tenantId, normalizedTask.projectId,
       );
-      syncClaimCandidateInTransaction(sql, normalizedTask.taskId);
 
       sql.exec(
         "INSERT INTO orchestrator_task_admission_receipts (" +
@@ -1140,6 +1156,8 @@ export class OrchestratorLedger extends DurableObject {
         verifiedAdmission.policyDecisionId, verifiedAdmission.iat, verifiedAdmission.exp,
         admissionKeyId, grantDigest, consumedNowMs,
       );
+      // The task becomes claimable only after its immutable Receipt exists.
+      syncClaimCandidateInTransaction(sql, normalizedTask.taskId);
 
       const outboxInput = validateOutboxInput({
         eventId: "task-admitted-" + grantDigest.slice(0, 40),
@@ -1500,7 +1518,11 @@ export class OrchestratorLedger extends DurableObject {
       let row;
       if (taskId) {
         row = sql.exec(
-          "SELECT * FROM orchestrator_tasks WHERE task_id = ? AND tenant_id = ? AND project_id = ? AND state IN ('SCHEDULED','RUNNING','VERIFYING') ORDER BY created_at, task_id LIMIT 1",
+          "SELECT task.* FROM orchestrator_tasks AS task " +
+            "INNER JOIN orchestrator_task_admission_receipts AS admission " +
+            "ON admission.task_id = task.task_id AND admission.tenant_id = task.tenant_id AND admission.project_id = task.project_id " +
+            "WHERE task.task_id = ? AND task.tenant_id = ? AND task.project_id = ? AND task.state IN ('SCHEDULED','RUNNING','VERIFYING') " +
+            "ORDER BY task.created_at, task.task_id LIMIT 1",
           taskId, tenantId, projectId,
         ).toArray()[0];
       } else {
@@ -1510,13 +1532,23 @@ export class OrchestratorLedger extends DurableObject {
         // evidence, avoiding an unbounded scan of leased tasks.
         reconcileClaimCandidatesInBoundedBatch(sql, workerId, tenantId, projectId, now);
         let candidateRow = sql.exec(
-          "SELECT task.* FROM orchestrator_claim_candidates AS candidate INNER JOIN orchestrator_tasks AS task ON task.task_id = candidate.task_id WHERE candidate.executor_id = ? AND candidate.tenant_id = ? AND candidate.project_id = ? AND task.tenant_id = ? AND task.project_id = ? ORDER BY candidate.created_at, candidate.task_id LIMIT 1",
+          "SELECT task.* FROM orchestrator_claim_candidates AS candidate " +
+            "INNER JOIN orchestrator_tasks AS task ON task.task_id = candidate.task_id " +
+            "INNER JOIN orchestrator_task_admission_receipts AS admission ON admission.task_id = task.task_id AND admission.tenant_id = task.tenant_id AND admission.project_id = task.project_id " +
+            "WHERE candidate.executor_id = ? AND candidate.tenant_id = ? AND candidate.project_id = ? " +
+            "AND task.tenant_id = ? AND task.project_id = ? ORDER BY candidate.created_at, candidate.task_id LIMIT 1",
           workerId, tenantId, projectId, tenantId, projectId,
         ).toArray()[0];
         let evidenceRow;
         if (hasReconciliationEvidence) {
           evidenceRow = sql.exec(
-            "SELECT task.* FROM orchestrator_tasks AS task INNER JOIN orchestrator_execution_leases AS lease ON lease.task_id = task.task_id WHERE task.task_id = ? AND task.tenant_id = ? AND task.project_id = ? AND lease.tenant_id = ? AND lease.project_id = ? AND task.state IN ('SCHEDULED','RUNNING','VERIFYING') AND COALESCE(json_extract(task.task_json, '$.executorId'), json_extract(task.task_json, '$.assignedAgentId')) = ? AND lease.worker_id = ? AND lease.lease_until <= ? AND lease.lease_generation = ? LIMIT 1",
+            "SELECT task.* FROM orchestrator_tasks AS task " +
+              "INNER JOIN orchestrator_task_admission_receipts AS admission ON admission.task_id = task.task_id AND admission.tenant_id = task.tenant_id AND admission.project_id = task.project_id " +
+              "INNER JOIN orchestrator_execution_leases AS lease ON lease.task_id = task.task_id " +
+              "WHERE task.task_id = ? AND task.tenant_id = ? AND task.project_id = ? " +
+              "AND lease.tenant_id = ? AND lease.project_id = ? AND task.state IN ('SCHEDULED','RUNNING','VERIFYING') " +
+              "AND COALESCE(json_extract(task.task_json, '$.executorId'), json_extract(task.task_json, '$.assignedAgentId')) = ? " +
+              "AND lease.worker_id = ? AND lease.lease_until <= ? AND lease.lease_generation = ? LIMIT 1",
             verifiedReconciliationEvidence.taskId, tenantId, projectId, tenantId, projectId, workerId, verifiedReconciliationEvidence.previousOwnerId, now, verifiedReconciliationEvidence.priorGeneration,
           ).toArray()[0];
         }
@@ -1529,6 +1561,24 @@ export class OrchestratorLedger extends DurableObject {
       }
 
       if (!row) {
+        const unadmitted = taskId
+          ? sql.exec(
+            "SELECT 1 FROM orchestrator_tasks AS task WHERE task.task_id = ? AND task.tenant_id = ? AND task.project_id = ? " +
+              "AND task.state IN ('SCHEDULED','RUNNING','VERIFYING') AND NOT EXISTS (" +
+              "SELECT 1 FROM orchestrator_task_admission_receipts AS admission WHERE admission.task_id = task.task_id " +
+              "AND admission.tenant_id = task.tenant_id AND admission.project_id = task.project_id) LIMIT 1",
+            taskId, tenantId, projectId,
+          ).toArray()[0]
+          : sql.exec(
+            "SELECT 1 FROM orchestrator_tasks AS task WHERE task.tenant_id = ? AND task.project_id = ? " +
+              "AND task.state IN ('SCHEDULED','RUNNING','VERIFYING') " +
+              "AND COALESCE(json_extract(task.task_json, '$.executorId'), json_extract(task.task_json, '$.assignedAgentId')) = ? " +
+              "AND NOT EXISTS (SELECT 1 FROM orchestrator_task_admission_receipts AS admission " +
+              "WHERE admission.task_id = task.task_id AND admission.tenant_id = task.tenant_id " +
+              "AND admission.project_id = task.project_id) LIMIT 1",
+            tenantId, projectId, workerId,
+          ).toArray()[0];
+        if (unadmitted) return { claimed: false, reason: "TASK_ADMISSION_REQUIRED" };
         let assigneeMismatch = false;
         let blockedByReconciliation = false;
         if (!taskId) {

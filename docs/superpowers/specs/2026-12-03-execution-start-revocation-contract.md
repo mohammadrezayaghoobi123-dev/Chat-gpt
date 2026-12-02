@@ -1,0 +1,152 @@
+# Execution Start Reservation and Revocation Contract
+
+**Date:** 2026-12-03  
+**Status:** Owner-approved semantic contract; implementation gate OPEN  
+**Target:** Current main integrated through PR #557  
+**Deployment:** Not included. No Worker, Durable Object, secret, namespace, Cron, Staging, or Production resource is changed by this contract.
+
+## 1. Owner decision
+
+The owner approved this v1 rule:
+
+- A membership or project-policy revocation that commits before the durable Start Reservation must prevent execution start.
+- The Start Reservation is the authorization linearization point. Its commit must be serialized inside the per-tenant TenantDirectory authority against membership and policy mutations.
+- Once the immutable reservation commits, the system does not claim that an already-authorized external side effect can be canceled. No cross-Durable-Object ACID or absolute post-reservation cancellation guarantee is claimed.
+- An uncertain RPC outcome is retried using the same stable startReservationId. Recovery must not create a second reservation merely because an acknowledgement was lost.
+
+This decision does not approve any runtime activation, secret creation, Cloudflare mutation, Staging acceptance, or Production release.
+
+## 2. Current source facts
+
+1. Current-main TenantDirectory.revokeMembership() changes membership status/version, disables affected active policies, advances each distinct policy-scope epoch, and appends the audit event inside one transactionSync transaction.
+2. Current-main TenantDirectory.authorizeProjectAction() reads membership status/version, the policy-scope epoch, and the selected exact-or-wildcard rule in one synchronous transaction.
+3. PR #557 adds an immutable Ledger-side Admission Receipt, but the current claimTask() path only tests that a matching receipt exists. A historical receipt is not evidence that the underlying membership and policy remain current.
+4. Durable Objects have independent storage transactions. A Ledger transaction and a TenantDirectory transaction cannot be described as one ACID transaction.
+5. The currently inspected live Cloudflare inventory does not establish a deployed TenantDirectory, OrchestratorLedger, Admission Signer binding, or execution-permit key configuration. Source code or Wrangler configuration is not live-runtime evidence.
+
+## 3. Authority and ownership
+
+- **TenantDirectory is the sole authority** for membership, policy state, policy-scope epochs, and the immutable decision to reserve an execution start.
+- **OrchestratorLedger is the sole authority** for Task, Lease, Lease Generation, and Ledger-side one-time permit consumption.
+- **The isolated Admission Signer** is the recommended cryptographic signing boundary for per-tenant Ed25519 Start Permits. It is not an HSM/KMS. Its master wrapping-key secret remains a trust root and must not be bound to the application Worker or TenantDirectory.
+- **OpenClaw or another executor** receives only the task and the resulting fenced Lease contract. It receives no TenantDirectory signing key, admission signer master key, or broad Backend credential.
+
+No second policy database, second Lease writer, or generic execution proxy is introduced.
+
+## 4. Reservation protocol
+
+### Phase A — Ledger preflight
+
+The Ledger authenticates the executor using its existing tenant/project/task-scoped Worker assertion. It reads the Task, its immutable Admission Receipt, and the current Lease row without holding a SQLite transaction across an RPC.
+
+It derives the expected next Lease Generation and a deterministic request digest over:
+
+- Tenant, Project, Task ID and canonical Task digest;
+- Admission ID and Admission Receipt JTI;
+- Task version and exact Task state;
+- executor identity;
+- expected next Lease Generation;
+- membership ID/version;
+- policy-scope epoch, selected policy-rule version, decision ID, action and resource digest;
+- the stable startReservationId.
+
+The Ledger does not accept a caller-supplied policy snapshot as authority. It uses only the stored Admission Receipt projection and authenticates the call to TenantDirectory as the Ledger service principal.
+
+### Phase B — TenantDirectory reservation
+
+The Ledger calls the selected TenantDirectory object through its internal Durable Object binding. The call carries a narrowly scoped, short-lived, authenticated service assertion bound to Tenant, Project and Task.
+
+Inside one TenantDirectory transactionSync transaction, reserveExecutionStart(input) must:
+
+1. Verify the internal Ledger caller assertion and exact Tenant/Project/Task scope.
+2. Verify that the current membership exists, is active, and exactly matches the receipt's membership ID and version.
+3. Verify that the current policy-scope epoch equals the receipt's epoch.
+4. Re-select the current exact-resource-or-wildcard policy rule using the same precedence as authorizeProjectAction(); require allow effect and exact equality of selected rule version, decision ID, selected resource digest, action and resource digest to the Admission Receipt.
+5. Verify the Task digest and all reservation fields are internally consistent with the caller-authenticated Ledger projection.
+6. Insert one immutable reservation record with a stable startReservationId, request digest, admission identity, policy snapshot, Task version/state, executor and expected Lease Generation.
+7. Enforce uniqueness for startReservationId and for the tuple (tenant_id, project_id, task_id, lease_generation).
+
+The reservation insert is the authorization linearization point. Because both this insert and revokeMembership() serialize through the same TenantDirectory storage transaction, exactly one of these orderings applies:
+
+- Revocation commits first: reservation fails with a stable authorization-stale result and no reservation row is created.
+- Reservation commits first: the reservation remains valid after later revocation; the system makes no promise that an already-authorized external effect can be recalled.
+
+An exact retry of the same startReservationId and request digest returns the same reservation. Reusing the ID with different claims or trying to reserve the same Task/Lease Generation under a different ID is a conflict.
+
+### Phase C — Ledger finalization
+
+After TenantDirectory returns the reservation/permit, the Ledger starts a new synchronous SQLite transaction and re-reads the Task and Lease. It must:
+
+1. Require exact equality with the Task version/state, executor, Admission Receipt JTI/digest, reservation ID and expected Lease Generation used in preflight.
+2. Verify the Start Permit with a trusted per-tenant public key resolved from TenantDirectory/Signer metadata. The public key supplied by the caller or embedded in the permit is never trusted by itself.
+3. Verify issuer, audience, key ID, signature, JTI, validity window, Tenant, Project, Principal, Admission ID, Task digest, expected Task version/state, executor, reservation ID, operation and Lease Generation.
+4. Consume the permit JTI and reservation ID using unique constraints in the same transaction that consumes the Worker assertion and creates/updates the execution Lease.
+5. Store start_reservation_id and the permit JTI against the resulting Lease Generation for idempotent recovery.
+6. Return the result only after the transaction commits.
+
+A changed Task, changed Lease Generation, competing executor, consumed permit JTI, or conflicting reservation must produce no Lease update and no partial assertion/permit consumption. A SQLite abort must roll back all Ledger-local writes together.
+
+## 5. Retry and recovery semantics
+
+- **Lost TenantDirectory response:** retry the same startReservationId and request digest. Directory returns the same immutable reservation.
+- **Signer unavailable after reservation commit:** keep the reservation. Retry permit issuance for that same reservation; do not insert a second reservation.
+- **Lost Ledger acknowledgement after Lease commit:** the Ledger recognizes the same startReservationId and Lease Generation and returns the original committed result without creating a new Lease Generation or consuming another permit.
+- **Lease changed before Ledger finalization:** reject the stale finalization. Do not silently overwrite the new Lease. Reconcile from the actual Ledger row and create a fresh reservation only for the genuinely next generation.
+- **Legacy Task or legacy Receipt without complete policy snapshot:** fail closed. Do not synthesize action, resource, membership, epoch, decision or permit claims from current state.
+- **Signer/key unavailable, key revoked, unknown key ID, invalid signature, expiry, or malformed claims:** fail closed before Lease creation.
+- **Post-reservation external effects:** the durable reservation is the boundary. The system may report the later revocation, but must not claim it canceled an external effect already authorized after that boundary.
+
+## 6. Required data constraints
+
+### TenantDirectory
+
+An append-only reservation table records at least:
+
+- start_reservation_id (primary key);
+- request_digest;
+- tenant_id, project_id, principal_id;
+- admission_id, admission_receipt_jti, task_id, task_digest;
+- membership_id, membership_version;
+- policy_scope_epoch, policy_rule_version, policy_decision_id, action, resource_digest;
+- task_version, task_state, executor_id, lease_generation;
+- created_at.
+
+The reservation itself is immutable. Permit issuance/reissuance, if stored, is a separate append-only record keyed by permit JTI and references the same reservation ID. Permit refresh must never create a new reservation.
+
+### OrchestratorLedger
+
+The Ledger records one-time consumed permit JTIs and the stable reservation ID used for each resulting Lease Generation. Uniqueness prevents a second executor or replay from creating another Lease for the same reservation.
+
+Existing v15 receipts are not backfilled with policy fields that were not captured at admission. New admission claims must bind action and resource digest before the Ledger can permit a start. Any additive schema migration must be monotonic, marker-guarded, and tested for one-time execution and reconstruction.
+
+## 7. Adversarial acceptance matrix
+
+| Case | Expected outcome |
+|---|---|
+| Membership revoked before reservation | Deny; no reservation, Lease, consumed permit or consumed Worker assertion |
+| Policy disabled/epoch advanced before reservation | Deny; no reservation or Ledger side effect |
+| Reservation commits, then membership is revoked | Reservation remains valid; no claim that external effects are canceled |
+| Reservation and revocation race | Result corresponds to the actual TenantDirectory transaction order; no partial mutation |
+| Exact reservation retry after lost acknowledgement | Same reservation ID and request digest; one reservation row |
+| Same reservation ID with different Task/Executor/Generation | Conflict; no second reservation |
+| Different reservation ID for the same Task/Lease Generation | Conflict |
+| Task version/state or Lease Generation changes before finalization | Deny; no Lease or permit consumption |
+| Wrong tenant, project, principal, task digest, action, resource or executor | Deny; no Ledger side effects |
+| Invalid signature, unknown/revoked key, wrong issuer/audience, expiry | Deny; no Lease |
+| Permit JTI replay or second executor | Deny; preserve first committed Lease |
+| SQLite failure during Ledger finalization | Roll back Lease, consumed permit, reservation consumption and Worker assertion together |
+| Durable Object eviction after reservation, before Ledger commit | Retry same reservation; no duplicate reservation |
+| Durable Object eviction after Lease commit, before response | Return idempotent committed result; do not allocate another generation |
+| Legacy Task/Receipt lacking complete admission snapshot | Deny; no inferred authorization fields |
+
+## 8. Release gates
+
+1. Exact-source tests pass on real SQLite-backed TenantDirectory and Ledger Durable Objects.
+2. Revocation-before-reservation, reservation-before-revocation, and concurrent ordering tests pass.
+3. Retry, eviction, permit replay, generation fencing and injected transaction failure tests pass.
+4. Existing Ledger Lease, reconciliation, Outbox, migration and idempotency regression suites remain green.
+5. Exact-head CI, syntax/Wrangler checks and full-history secret scan pass.
+6. A separate data-impact plan covers v15 quarantine of legacy Task/Lease/Outbox state and a recovery rehearsal.
+7. Only after source gates pass may a separate Staging plan be prepared. Live bindings, signer keys, namespaces, Cron and Staging/Production remain disabled until a separately reviewed operational change is approved.
+
+**Current classification:** owner decision APPROVED; protocol specification RECORDED; source implementation NOT YET CLOSED; Staging/Production NOT AUTHORIZED.

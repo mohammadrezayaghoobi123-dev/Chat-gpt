@@ -215,5 +215,24 @@ class MergeResolutionScannerIntegrationTests(unittest.TestCase):
             self.assertNotIn(marker, result.stdout + result.stderr)
 
 
+    def test_replace_refs_fail_closed_before_claiming_merge_coverage(self):
+        with tempfile.TemporaryDirectory(prefix="merge-resolution-replace-ref-") as temporary:
+            root = pathlib.Path(temporary)
+            repo, merge_sha, marker = self.create_merge_repo(root)
+            replacement = run(
+                ["git", "rev-parse", f"{merge_sha}^1"],
+                cwd=repo,
+            ).stdout.strip()
+            run(["git", "replace", merge_sha, replacement], cwd=repo)
+
+            config = self.write_config(repo, merge_sha, marker)
+            summary_path = root / "summary.json"
+
+            result = self.run_scanner(repo, config, summary_path, expected=1)
+
+            self.assertIn("replace refs", result.stderr.lower())
+            self.assertFalse(summary_path.exists(), "an incomplete replace-ref snapshot must not emit a coverage summary")
+
+
 if __name__ == "__main__":
     unittest.main()

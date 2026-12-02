@@ -688,4 +688,60 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
     });
   });
 
+  it("adds action/resource columns to legacy v15 receipts without fabricating policy scope", async () => {
+    const suffix = crypto.randomUUID();
+    const tenantId = "tenant-v15-receipt-" + suffix;
+    const projectId = "project-v15-receipt-" + suffix;
+    const taskId = "task-v15-receipt-" + suffix;
+    const now = Date.now();
+    const ledger = ledgerFor("admission-v15-row-preservation-" + suffix);
+
+    await runInDurableObject(ledger, async instance => {
+      const sql = instance.ctx.storage.sql;
+      const task = {
+        taskId, tenantId, projectId, state: "SCHEDULED", version: 1,
+        createdAt: now, updatedAt: now, executorId: "worker-v15-" + suffix, agentRound: 0,
+      };
+      sql.exec(
+        "INSERT INTO orchestrator_tasks (task_id, idempotency_key, input_hash, state, version, task_json, created_at, updated_at, tenant_id, project_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        taskId, "v15-client-idem-" + suffix, "a".repeat(64), task.state, task.version,
+        JSON.stringify(task), now, now, tenantId, projectId,
+      );
+
+      sql.exec("DROP TRIGGER orchestrator_task_admission_receipts_no_update");
+      sql.exec("DROP TRIGGER orchestrator_task_admission_receipts_no_delete");
+      sql.exec("ALTER TABLE orchestrator_task_admission_receipts DROP COLUMN action");
+      sql.exec("ALTER TABLE orchestrator_task_admission_receipts DROP COLUMN resource_digest");
+      sql.exec("DELETE FROM orchestrator_schema_migrations WHERE version = 16");
+
+      sql.exec(
+        "INSERT INTO orchestrator_task_admission_receipts (" +
+          "admission_id, jti, task_id, tenant_id, project_id, principal_id, task_digest, " +
+          "idempotency_key_digest, input_hash, membership_id, membership_version, " +
+          "policy_scope_epoch, policy_rule_version, policy_rule_resource_digest, policy_decision_id, " +
+          "issued_at, expires_at, key_id, grant_digest, created_at" +
+        ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "admission-v15-" + suffix, "jti-v15-" + suffix, taskId, tenantId, projectId,
+        "principal-v15-" + suffix, "b".repeat(64), "c".repeat(64), "a".repeat(64),
+        "membership-v15-" + suffix, 1, 1, 1, "*", "decision-v15-" + suffix,
+        Math.floor(now / 1000), Math.floor(now / 1000) + 60, "legacy-key",
+        "d".repeat(64), now,
+      );
+
+      expect(sql.exec("PRAGMA table_info(orchestrator_task_admission_receipts)")
+        .toArray().some(column => column.name === "action")).toBe(false);
+      instance.ensureSchema();
+
+      const migrated = sql.exec(
+        "SELECT action, resource_digest FROM orchestrator_task_admission_receipts WHERE task_id = ?",
+        taskId,
+      ).one();
+      expect(migrated).toEqual({ action: "", resource_digest: "" });
+      expect(instance.ping().schemaVersion).toBe(16);
+      expect(sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_schema_migrations WHERE version = 16",
+      ).one().count).toBe(1);
+    });
+  });
+
 });

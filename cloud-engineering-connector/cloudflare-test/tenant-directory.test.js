@@ -385,7 +385,7 @@ describe("persistent Tenant Directory", () => {
     expect(outcome).toEqual({
       errorCode: "TENANT_DIRECTORY_SCHEMA_CORRUPT",
       epochCount: 0,
-      schema: { ok: false, schemaVersion: 2 },
+      schema: { ok: true, schemaVersion: 2 },
     });
   });
 

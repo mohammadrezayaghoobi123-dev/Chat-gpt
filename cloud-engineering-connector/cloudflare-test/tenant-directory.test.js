@@ -293,13 +293,10 @@ describe("persistent Tenant Directory", () => {
 
     const migrated = await runInDurableObject(stub, instance => {
       const sql = instance.ctx.storage.sql;
-      // The constructor has created the real v1 schema. Seed a legacy policy scope
-      // directly so this test isolates migration behavior from admin assertion signing.
-      sql.exec(
-        "INSERT INTO tenant_memberships(tenant_id, principal_id, membership_id, role, status, version, created_at, updated_at, revoked_at) " +
-        "VALUES(?, ?, ?, ?, 'active', 1, 1800000000000, 1800000000000, NULL)",
-        tenantId, principalId, "membership-epoch-migration", "tenant-member",
-      );
+      // The constructor has initialized the current v2 schema. Rewind only this
+      // isolated test DO to the persisted v1 shape to model an upgrade from legacy data.
+      sql.exec("DROP TABLE tenant_policy_scope_epochs");
+      sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version > 1");
       sql.exec(
         "INSERT INTO tenant_project_policy_rules(tenant_id, project_id, principal_id, action, resource_digest, effect, policy_version, decision_id, status, version, created_at, updated_at) " +
         "VALUES(?, ?, ?, ?, ?, 'allow', 'migration-v1', 'decision-migration-v1', 'active', 1, 1800000000001, 1800000000001)",
@@ -360,18 +357,11 @@ describe("persistent Tenant Directory", () => {
         "VALUES(?, ?, ?, ?, ?, 'allow', 'epoch-row-v1', 'decision-epoch-row-v1', 'active', 1, 1800000000001, 1800000000001)",
         tenantId, projectId, principalId, action, resourceDigest,
       );
-      sql.exec(
-        "CREATE TABLE tenant_policy_scope_epochs (" +
-        "tenant_id TEXT NOT NULL, project_id TEXT NOT NULL, principal_id TEXT NOT NULL, action TEXT NOT NULL, " +
-        "epoch INTEGER NOT NULL CHECK(epoch > 0), updated_at INTEGER NOT NULL, " +
-        "PRIMARY KEY(tenant_id, project_id, principal_id, action))",
-      );
+      // The constructor has already initialized schema v2 and its epoch table.
+      // Insert and then remove the row to model persisted authorization-history loss.
       sql.exec(
         "INSERT INTO tenant_policy_scope_epochs(tenant_id, project_id, principal_id, action, epoch, updated_at) VALUES(?, ?, ?, ?, 1, ?)",
         tenantId, projectId, principalId, action, 1800000000001,
-      );
-      sql.exec(
-        "INSERT INTO tenant_directory_schema_migrations(version, applied_at) VALUES(2, 1800000000002)",
       );
       sql.exec(
         "DELETE FROM tenant_policy_scope_epochs WHERE tenant_id=? AND project_id=? AND principal_id=? AND action=?",

@@ -13,8 +13,8 @@ const MAX_GRANT_LIFETIME_SECONDS = 300;
 const MAX_FUTURE_SKEW_SECONDS = 30;
 
 const CLAIM_KEYS = Object.freeze([
-  "admissionId",
   "action",
+  "admissionId",
   "aud",
   "exp",
   "iat",

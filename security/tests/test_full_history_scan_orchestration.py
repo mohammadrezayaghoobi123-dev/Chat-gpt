@@ -150,15 +150,25 @@ esac
             "Author": "NEVER_PRINT_AUTHOR_SENTINEL",
             "Message": "NEVER_PRINT_COMMIT_MESSAGE_SENTINEL",
         }
+        invalid_path_finding = {
+            **finding,
+            "File": "cloud-engineering-connector\\\\test\\\\secret.js",
+            "StartLine": 1,
+            "StartColumn": 1,
+            "EndLine": 1,
+            "EndColumn": 2,
+        }
         result = self.run_orchestrator(
             BASELINE_STATUS=2,
-            BASELINE_REPORT_CONTENT=json.dumps([finding]),
+            BASELINE_REPORT_CONTENT=json.dumps([finding, invalid_path_finding]),
         )
         self.assertEqual(result.returncode, 2, result.stderr)
         self.assertIn("GITLEAKS_BASELINE_FINDING", result.stderr)
         self.assertIn("path=cloud-engineering-connector/test/example.test.js", result.stderr)
         self.assertIn("rule=generic-api-key", result.stderr)
         self.assertIn("start=12:3 end=12:39", result.stderr)
+        self.assertIn("findings=2 identities_emitted=1 malformed=1", result.stderr)
+        self.assertNotIn("secret.js", result.stderr)
         for sentinel in (
             "NEVER_PRINT_SECRET_SENTINEL",
             "NEVER_PRINT_MATCH_SENTINEL",

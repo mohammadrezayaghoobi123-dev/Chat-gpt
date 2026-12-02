@@ -11,6 +11,7 @@ const IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/;
 const MAX_RECORD_BYTES = 32_768;
 const MAX_LEASE_MS = 86_400_000;
 const MAX_OUTBOX_ATTEMPTS = 8;
+const LEDGER_CLOCK_BACKWARD_TOLERANCE_MS = 5_000;
 const OUTBOX_RETRY_BASE_MS = 1_000;
 const OUTBOX_RETRY_MAX_MS = 900_000;
 const SECRET_FIELD = /(?:secret|token|password|credential|api[_-]?key|private[_-]?key)/i;
@@ -86,21 +87,50 @@ function validLeaseMs(value) {
 }
 
 
+function advanceLedgerClock(sql, nowMs, clockDomain) {
+  if (!Number.isSafeInteger(nowMs) || nowMs < 1 ||
+      !(clockDomain === "owner" || clockDomain === "ledger" ||
+        (typeof clockDomain === "string" && /^worker:[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/.test(clockDomain)))) {
+    return null;
+  }
+  const previous = sql.exec(
+    "SELECT last_seen_ms FROM orchestrator_ledger_clock WHERE clock_domain = ?",
+    clockDomain,
+  ).toArray()[0];
+  if (previous && nowMs < previous.last_seen_ms - LEDGER_CLOCK_BACKWARD_TOLERANCE_MS) {
+    return null;
+  }
+  const effectiveNowMs = Math.max(nowMs, previous?.last_seen_ms ?? nowMs);
+  sql.exec(
+    "INSERT INTO orchestrator_ledger_clock (clock_domain, last_seen_ms) VALUES (?, ?) " +
+      "ON CONFLICT(clock_domain) DO UPDATE SET last_seen_ms = MAX(last_seen_ms, excluded.last_seen_ms)",
+    clockDomain, effectiveNowMs,
+  );
+  return effectiveNowMs;
+}
+
 function consumeWorkerAssertion(sql, assertion, nowMs) {
-  const nowSeconds = Math.floor(nowMs / 1000);
-  // Keep consumed IDs beyond expiry, clock skew, and an additional 10-minute margin.
-  sql.exec("DELETE FROM orchestrator_consumed_assertions WHERE expires_at < ?", nowSeconds - 600);
+  const effectiveNowMs = advanceLedgerClock(sql, nowMs, "worker:" + assertion.subject);
+  if (effectiveNowMs === null) return null;
+  const nowSeconds = Math.floor(effectiveNowMs / 1000);
+  if (assertion.issuedAt > nowSeconds + 5 || assertion.expiresAt < nowSeconds - 5) return null;
+  // Retain each issuer's consumed IDs independently; one busy worker must not
+  // prune another issuer's replay record from a future clock position.
+  sql.exec(
+    "DELETE FROM orchestrator_consumed_assertions WHERE subject = ? AND expires_at < ?",
+    assertion.subject, nowSeconds - 600,
+  );
   const existing = sql.exec(
     "SELECT jti FROM orchestrator_consumed_assertions WHERE jti = ?",
     assertion.jti,
   ).toArray()[0];
-  if (existing) return false;
+  if (existing) return null;
   sql.exec(
     "INSERT INTO orchestrator_consumed_assertions (jti, subject, role, operation, key_id, issued_at, expires_at, consumed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
     assertion.jti, assertion.subject, assertion.role, assertion.operation,
-    assertion.kid, assertion.issuedAt, assertion.expiresAt, Math.floor(nowMs / 1000),
+    assertion.kid, assertion.issuedAt, assertion.expiresAt, nowSeconds,
   );
-  return true;
+  return effectiveNowMs;
 }
 
 function taskFromRow(row) {
@@ -679,6 +709,28 @@ export class OrchestratorLedger extends DurableObject {
       );
     });
 
+    // Schema v13: persist monotonic high-water timestamps per worker issuer and Owner.
+    this.ctx.storage.transactionSync(() => {
+      sql.exec(`
+        CREATE TABLE IF NOT EXISTS orchestrator_ledger_clock (
+          clock_domain TEXT PRIMARY KEY CHECK(
+            clock_domain IN ('owner','ledger') OR
+            (substr(clock_domain, 1, 7) = 'worker:' AND length(clock_domain) BETWEEN 8 AND 167)
+          ),
+          last_seen_ms INTEGER NOT NULL CHECK(last_seen_ms > 0)
+        )
+      `);
+      const applied = sql.exec(
+        "SELECT version FROM orchestrator_schema_migrations WHERE version = 13",
+      ).toArray()[0];
+      if (applied) return;
+      sql.exec(
+        "INSERT INTO orchestrator_schema_migrations (version, applied_at, description) VALUES (13, ?, ?)",
+        Date.now(),
+        "Persist per-issuer monotonic assertion clock high-water timestamps",
+      );
+    });
+
   }
 
   ping() {
@@ -692,10 +744,11 @@ export class OrchestratorLedger extends DurableObject {
       "orchestrator_outbox_events",
       "orchestrator_audit_events",
       "orchestrator_owner_command_receipts",
+      "orchestrator_ledger_clock",
     ].every(name => tableNames.has(name));
     return {
       ok: Number(result.ok) === 1 && requiredTablesOk,
-      schemaVersion: 12,
+      schemaVersion: 13,
       storage: {
         requiredTables: requiredTablesOk,
       },

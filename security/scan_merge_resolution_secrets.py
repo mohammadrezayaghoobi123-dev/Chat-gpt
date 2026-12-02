@@ -95,6 +95,8 @@ def scan_one_merge(
         raise ScanError(f"Gitleaks report invalid for merge {merge_sha}: {type(exc).__name__}") from exc
     if not isinstance(findings, list):
         raise ScanError(f"Gitleaks report is not a JSON array for merge {merge_sha}")
+    if result.returncode == 2 and not findings:
+        raise ScanError(f"Gitleaks returned exit code 2 with an empty report for merge {merge_sha}")
 
     for finding in findings:
         if not isinstance(finding, dict):
@@ -128,8 +130,10 @@ def scan_repository(repo: pathlib.Path, gitleaks_bin: str, config_path: pathlib.
     if initial["snapshot_status"] != "complete":
         diagnostics = initial_observation.get("diagnostics", [])
         detail = sorted(set(initial["reasons"]) | set(diagnostics))
-        readable_detail = ", ".join(item.replace("_", " ") for item in detail)
-        raise ScanError("Git ref/object snapshot is incomplete: " + readable_detail)
+        rendered_detail = ", ".join(
+            f"{item} ({item.replace('_', ' ')})" for item in detail
+        )
+        raise ScanError("Git ref/object snapshot is incomplete: " + rendered_detail)
     raw_refs_snapshot = initial_observation["raw_refs_after"]
     reachable_snapshot = initial_observation["reachable_commits"]
 

@@ -8,6 +8,7 @@ const workflow = readFileSync(
 );
 const wrangler = readFileSync(new URL("../wrangler.toml", import.meta.url), "utf8");
 const worker = readFileSync(new URL("../worker.js", import.meta.url), "utf8");
+const contract = readFileSync(new URL("../staging-release-contract.js", import.meta.url), "utf8");
 
 test("Staging release is manual-only, main-only, and never deploys Production", () => {
   assert.match(workflow, /^on:\n  workflow_dispatch:/m);
@@ -69,8 +70,8 @@ test("Preflight verifies authentication, rate limiting, full namespace inventory
 
 test("WriteControl must remain attached to its exact SQLite namespace", () => {
   assert.match(workflow, /assertStagingWriteControlPreserved/);
-  assert.match(workflow, /1d0f4257b609483eba4fc5fdb39ed781/);
-  assert.match(workflow, /namespace data retained: true/);
+  assert.match(contract, /1d0f4257b609483eba4fc5fdb39ed781/);
+  assert.match(workflow, /Legacy WRITE_CONTROL namespace retained:/);
   assert.match(wrangler, /name = "WRITE_CONTROL"[\s\S]*?class_name = "WriteControl"/);
   assert.match(wrangler, /\[env\.staging\.exports\.WriteControl\]/);
   assert.doesNotMatch(wrangler, /\[exports\.WriteControl\]/);
@@ -116,13 +117,15 @@ test("Post-deploy smoke checks health, security headers, method contract, and in
   assert.match(workflow, /healthz/);
   assert.match(workflow, /x-content-type-options/);
   assert.match(workflow, /GET \/mcp must be rejected/);
-  assert.match(workflow, /POST \/mcp must reject an invalid Bearer token/);
-  assert.match(workflow, /WWW-Authenticate/);
+  assert.match(workflow, /assert\.equal\(denied\.status, 401\)/);
+  assert.match(workflow, /www-authenticate/);
 });
 
 test("Credentials are never logged and no automatic rollback is claimed", () => {
   assert.match(workflow, /credentialValuesLogged: false/);
   assert.match(workflow, /secretValuesReadOrLogged: false/);
   assert.match(workflow, /manual rollback/);
+  assert.match(workflow, /environment: cloudflare-staging/);
+  assert.match(workflow, /STAGING_MCP_URL/);
   assert.doesNotMatch(workflow, /wrangler rollback|automatic rollback/i);
 });

@@ -269,7 +269,13 @@ describe("TenantDirectory execution-start reservation authority", () => {
       { principalId: "principal-substitute" },
       { membershipVersion: firstInput.input.membershipVersion + 1 },
       { action: "task.delete" },
-      { resourceDigest: await sha256("resource-substitute") },
+      (() => {
+        const substitutedDigest = "0".repeat(64);
+        return {
+          resourceDigest: substitutedDigest,
+          policyRuleResourceDigest: substitutedDigest,
+        };
+      })(),
       { admissionReceiptJti: "admission-jti-substitute" },
       { executorId: "executor-substitute" },
       { leaseGeneration: firstInput.input.leaseGeneration + 1 },

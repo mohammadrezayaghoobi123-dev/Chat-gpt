@@ -497,6 +497,15 @@ export class TenantDirectory extends DurableObject {
       throw fail("INVALID_TENANT_DIRECTORY_INPUT", "Task state is not eligible for execution start.");
     }
 
+    const request = {
+      tenantId, projectId, principalId, taskId, taskDigest,
+      admissionId, admissionReceiptJti, membershipId, membershipVersion,
+      policyScopeEpoch, policyRuleVersion, policyDecisionId,
+      policyRuleResourceDigest, action, resourceDigest,
+      taskVersion, taskState, executorId, leaseGeneration, startReservationId,
+    };
+    const requestDigest = await sha256Canonical(request);
+
     let verifiedAssertion;
     try {
       verifiedAssertion = await verifyWorkerAssertion(
@@ -509,21 +518,13 @@ export class TenantDirectory extends DurableObject {
           tenantId,
           projectId,
           taskId,
+          requestDigest,
           nowMs: Date.now(),
         },
       );
     } catch {
       return { reserved: false, reason: "AUTHENTICATED_LEDGER_REQUIRED" };
     }
-
-    const request = {
-      tenantId, projectId, principalId, taskId, taskDigest,
-      admissionId, admissionReceiptJti, membershipId, membershipVersion,
-      policyScopeEpoch, policyRuleVersion, policyDecisionId,
-      policyRuleResourceDigest, action, resourceDigest,
-      taskVersion, taskState, executorId, leaseGeneration, startReservationId,
-    };
-    const requestDigest = await sha256Canonical(request);
     return this.ctx.storage.transactionSync(() => {
       const sql = this.ctx.storage.sql;
       const commitTime = Date.now();

@@ -29,6 +29,8 @@ async function makeAdmissionGrant(authority, task, idempotencyKey, inputHash) {
     projectId: task.projectId,
     taskId: task.taskId,
     taskDigest: await taskAdmissionDigest(task),
+    action: "task.create",
+    resourceDigest: await taskAdmissionDigest(task),
     idempotencyKeyDigest: await admissionTextDigest(idempotencyKey),
     inputHash,
     membershipId: "membership-" + task.tenantId,

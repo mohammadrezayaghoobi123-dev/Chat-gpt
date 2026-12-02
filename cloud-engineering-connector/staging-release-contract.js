@@ -187,3 +187,74 @@ export function assertStagingWriteControlPreserved(
     storage: "sqlite",
   });
 }
+
+
+export const STAGING_OAUTH_KV_NAMESPACE_ID = "4a2b689d12f34f3e8348720c0637589d";
+export const STAGING_OAUTH_KV_NAMESPACE_TITLE = "chat-gpt111-oauth-staging";
+
+/**
+ * Verify that the exact Staging OAuth KV namespace is provisioned in this
+ * account before deployment. This is read-only and does not create resources.
+ */
+export function assertOAuthKvNamespaceProvisioned(
+  namespaceInventoryInput,
+  expectedNamespaceId = STAGING_OAUTH_KV_NAMESPACE_ID,
+  expectedTitle = STAGING_OAUTH_KV_NAMESPACE_TITLE,
+) {
+  const namespaceInventory = requireArray(namespaceInventoryInput, "Workers KV namespace inventory");
+  if (typeof expectedNamespaceId !== "string" || !NAMESPACE_ID.test(expectedNamespaceId)) {
+    throw invalidContract("expected OAuth KV namespace ID is malformed.");
+  }
+  if (typeof expectedTitle !== "string" || expectedTitle.length === 0) {
+    throw invalidContract("expected OAuth KV namespace title is required.");
+  }
+
+  const idMatches = namespaceInventory.filter(namespace =>
+    namespace && namespace.id === expectedNamespaceId,
+  );
+  if (idMatches.length !== 1 || idMatches[0].title !== expectedTitle) {
+    throw invalidContract("the pinned OAuth KV namespace must exist exactly once with its expected title.");
+  }
+
+  const titleMatches = namespaceInventory.filter(namespace =>
+    namespace && namespace.title === expectedTitle,
+  );
+  if (titleMatches.length !== 1) {
+    throw invalidContract("the pinned OAuth KV namespace title must resolve exactly once.");
+  }
+
+  return Object.freeze({
+    provisioned: true,
+    namespaceId: expectedNamespaceId,
+    title: expectedTitle,
+  });
+}
+
+/**
+ * Verify that the deployed Worker has exactly one OAUTH_KV binding attached
+ * to the preflight-verified namespace. This never mutates Worker settings.
+ */
+export function assertOAuthKvBindingAttached(
+  bindingsInput,
+  expectedNamespaceId = STAGING_OAUTH_KV_NAMESPACE_ID,
+) {
+  const bindings = requireArray(bindingsInput, "Post-deploy Worker bindings");
+  if (typeof expectedNamespaceId !== "string" || !NAMESPACE_ID.test(expectedNamespaceId)) {
+    throw invalidContract("expected OAuth KV namespace ID is malformed.");
+  }
+
+  const matches = bindingsForName(bindings, "OAUTH_KV");
+  if (
+    matches.length !== 1 ||
+    matches[0].type !== "kv_namespace" ||
+    matches[0].namespace_id !== expectedNamespaceId
+  ) {
+    throw invalidContract("the deployed OAUTH_KV binding must resolve exactly once to the pinned Staging namespace.");
+  }
+
+  return Object.freeze({
+    attached: true,
+    bindingName: "OAUTH_KV",
+    namespaceId: expectedNamespaceId,
+  });
+}

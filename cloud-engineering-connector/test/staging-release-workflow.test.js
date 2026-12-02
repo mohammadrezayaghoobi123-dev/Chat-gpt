@@ -66,28 +66,44 @@ test("Cloudflare credentials are scoped only to preflight and deploy steps", () 
   const jobEnv = lines.slice(jobEnvStart, jobStepsStart).join(newline);
   assert.doesNotMatch(jobEnv, /CLOUDFLARE_API_TOKEN|CLOUDFLARE_ACCOUNT_ID/);
 
-  const getStep = (name) => {
-    const start = lines.findIndex(line => line.trim() === `- name: ${name}`);
-    assert.ok(start >= 0, `missing workflow step: ${name}`);
-    let end = start + 1;
-    while (end < lines.length && !/^      - name: /.test(lines[end])) end += 1;
-    return lines.slice(start, end).join(newline);
+  const stepIndex = (name) => {
+    const index = lines.findIndex(line => line.trim() === `- name: ${name}`);
+    assert.ok(index >= 0, `missing workflow step: ${name}`);
+    return index;
   };
+  const nextStepIndex = (after) => lines.findIndex(
+    (line, index) => index > after && line.trim().startsWith("- name: "),
+  );
+  const preflightStart = stepIndex("Verify current Staging prerequisites and record rollback target");
+  const dependencyStart = stepIndex("Install locked connector dependencies");
+  const testStart = stepIndex("Run connector and Durable Object tests");
+  const deployStart = stepIndex("Deploy the explicitly named Staging environment");
+  const preflightEnd = nextStepIndex(preflightStart);
+  const deployEnd = nextStepIndex(deployStart);
 
-  const preflight = getStep("Verify current Staging prerequisites and record rollback target");
-  const deploy = getStep("Deploy the explicitly named Staging environment");
-  const dependencyInstall = getStep("Install locked connector dependencies");
-  const tests = getStep("Run connector and Durable Object tests");
+  const tokenLines = lines.map((line, index) => ({ line, index })).filter(
+    item => item.line.includes("CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}"),
+  );
+  const accountLines = lines.map((line, index) => ({ line, index })).filter(
+    item => item.line.includes("CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}"),
+  );
+  assert.equal(tokenLines.length, 2, "Cloudflare API token must be scoped to exactly two steps");
+  assert.equal(accountLines.length, 2, "Cloudflare account ID must be scoped to exactly two steps");
 
-  for (const step of [preflight, deploy]) {
-    assert.ok(step.includes("CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}"));
-    assert.ok(step.includes("CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}"));
-  }
-  for (const step of [dependencyInstall, tests]) {
-    assert.doesNotMatch(step, /CLOUDFLARE_API_TOKEN|CLOUDFLARE_ACCOUNT_ID/);
+  assert.ok(tokenLines[0].index > preflightStart && tokenLines[0].index < preflightEnd);
+  assert.ok(accountLines[0].index > preflightStart && accountLines[0].index < preflightEnd);
+  assert.ok(tokenLines[1].index > deployStart && tokenLines[1].index < deployEnd);
+  assert.ok(accountLines[1].index > deployStart && accountLines[1].index < deployEnd);
+
+  assert.ok(preflightEnd <= dependencyStart, "preflight must end before dependency installation");
+  const beforeDeploy = [dependencyStart, testStart];
+  for (const index of beforeDeploy) {
+    const end = nextStepIndex(index);
+    const block = lines.slice(index, end < 0 ? lines.length : end).join(newline);
+    assert.doesNotMatch(block, /CLOUDFLARE_API_TOKEN|CLOUDFLARE_ACCOUNT_ID/);
   }
 });
-
+ 
 test("Only the named Staging Wrangler environment can be deployed", () => {
   assert.match(workflow, /wrangler deploy --env staging --config wrangler\.toml/);
   assert.doesNotMatch(workflow, /wrangler deploy --env production/i);

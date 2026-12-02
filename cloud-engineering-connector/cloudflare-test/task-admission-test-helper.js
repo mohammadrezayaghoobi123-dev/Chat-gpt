@@ -60,7 +60,7 @@ export async function createTaskAdmissionProofs(instance, {
     admissionId: "admission-" + crypto.randomUUID(),
     jti: "admission-jti-" + crypto.randomUUID(),
     issuedAt,
-    expiresAt: issuedAt + 60,
+    expiresAt: issuedAt + 300,
   };
   const admissionGrant = await createTaskAdmissionGrant(privateKeySet, workerKid, claims);
   const workerAssertion = await createScheduledWorkerAssertion(workerKeySet, workerKid, {

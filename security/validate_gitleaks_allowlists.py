@@ -669,6 +669,35 @@ def _append_array_of_tables(lines: list[str], key: str, value: list[dict]) -> No
             lines.append(f"{_toml_key(field)} = {_toml_inline_value(item)}")
 
 
+def _first_toml_difference(left: object, right: object, path: str = "$") -> str | None:
+    """Return a structural path only; never include potentially sensitive values."""
+    if left == right:
+        return None
+    if isinstance(left, dict) and isinstance(right, dict):
+        left_keys = set(left)
+        right_keys = set(right)
+        missing = sorted(left_keys - right_keys)
+        extra = sorted(right_keys - left_keys)
+        if missing:
+            return f"{path}.{missing[0]} (missing after parse)"
+        if extra:
+            return f"{path}.{extra[0]} (unexpected after parse)"
+        for key in sorted(left_keys):
+            difference = _first_toml_difference(left[key], right[key], f"{path}.{key}")
+            if difference:
+                return difference
+        return path
+    if isinstance(left, list) and isinstance(right, list):
+        if len(left) != len(right):
+            return f"{path} (array length {len(left)} != {len(right)})"
+        for index, (left_item, right_item) in enumerate(zip(left, right)):
+            difference = _first_toml_difference(left_item, right_item, f"{path}[{index}]")
+            if difference:
+                return difference
+        return path
+    return f"{path} (type {type(left).__name__} != {type(right).__name__})"
+
+
 def write_toml_config(config: dict, destination: pathlib.Path) -> None:
     """Serialize a supported Gitleaks v8.30.1 config without lossy field filtering.
 
@@ -697,7 +726,10 @@ def write_toml_config(config: dict, destination: pathlib.Path) -> None:
     except tomllib.TOMLDecodeError as exc:
         raise ValueError("serialized Gitleaks TOML is not parseable") from exc
     if reparsed != root:
-        raise ValueError("serialized Gitleaks TOML does not round-trip without semantic loss")
+        difference = _first_toml_difference(root, reparsed) or "$"
+        raise ValueError(
+            "serialized Gitleaks TOML does not round-trip without semantic loss at " + difference
+        )
 
     target = pathlib.Path(destination)
     descriptor, temporary_name = tempfile.mkstemp(

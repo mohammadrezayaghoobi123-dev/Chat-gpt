@@ -50,6 +50,7 @@ describe("persistent Tenant Directory", () => {
       action: "project.read",
       resource: null,
       resourceDigest: await sha256("null"),
+      expectedMembershipVersion: 1,
     });
     expect(decision).toMatchObject({
       effect: "deny",
@@ -172,6 +173,7 @@ describe("persistent Tenant Directory", () => {
       action: "project.read",
       resource: null,
       resourceDigest: await sha256("null"),
+      expectedMembershipVersion: 1,
     });
     expect(denied.effect).toBe("deny");
   });
@@ -279,6 +281,7 @@ describe("persistent Tenant Directory", () => {
       action: "project.read",
       resource: null,
       resourceDigest,
+      expectedMembershipVersion: 3,
     });
     expect(reactivatedDecision.effect).toBe("deny");
   });
@@ -556,12 +559,8 @@ describe("persistent Tenant Directory", () => {
     const stub = env.TENANT_DIRECTORY.get(env.TENANT_DIRECTORY.idFromName(tenantId));
     const before = await runInDurableObject(stub, instance => {
       const sql = instance.ctx.storage.sql;
-      // Seed the already-existing v2 high-water row independently of the unimplemented
-      // policy mutation path, so the rollback test reaches the intended update boundary.
-      sql.exec(
-        "INSERT INTO tenant_policy_scope_epochs(tenant_id, project_id, principal_id, action, epoch, updated_at) VALUES(?, ?, ?, ?, 1, ?)",
-        tenantId, "project-rollback", principalId, "project.read", now + 1_000,
-      );
+      // The preceding policy upsert created the initial v2 epoch. Abort the
+      // subsequent epoch update so the rollback test exercises the real mutation path.
       sql.exec(
         "CREATE TRIGGER test_abort_policy_scope_epoch_update BEFORE UPDATE ON tenant_policy_scope_epochs BEGIN SELECT RAISE(ABORT, 'TEST_POLICY_SCOPE_EPOCH_ABORT'); END",
       );

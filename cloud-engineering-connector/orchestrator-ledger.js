@@ -1137,11 +1137,6 @@ export class OrchestratorLedger extends DurableObject {
       return { claimed: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
     }
     const sql = this.ctx.storage.sql;
-    const initialEffectiveNowMs = this.ctx.storage.transactionSync(
-      () => advanceLedgerClock(sql, now, "worker:" + workerId),
-    );
-    if (initialEffectiveNowMs === null) return { claimed: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
-    now = initialEffectiveNowMs;
     if (taskId !== undefined) identifier(taskId, "taskId");
 
     const verifiedReconciliationEvidence = reconciliationEvidence
@@ -1157,10 +1152,17 @@ export class OrchestratorLedger extends DurableObject {
       ? await sha256Canonical(reconciliationEvidence)
       : null;
     return this.ctx.storage.transactionSync(() => {
-      // Refresh time after asynchronous signature verification and evidence hashing.
-      // Keep the existing caller-clock high-water contract, but never let a slow
-      // crypto await make assertion/evidence expiry checks use an older timestamp.
-      const commitTimeCandidateMs = Math.max(now, Date.now());
+      // Use only the Durable Object wall clock after all asynchronous crypto/hash work.
+      // The request's caller-supplied "now" must never advance this clock domain.
+      const commitTimeCandidateMs = Date.now();
+      const previousClock = sql.exec(
+        "SELECT last_seen_ms FROM orchestrator_ledger_clock WHERE clock_domain = ?",
+        "worker:" + workerId,
+      ).toArray()[0];
+      if (previousClock &&
+          previousClock.last_seen_ms > commitTimeCandidateMs + LEDGER_CLOCK_BACKWARD_TOLERANCE_MS) {
+        return { claimed: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
+      }
       const confirmedNowMs = advanceLedgerClock(
         sql, commitTimeCandidateMs, "worker:" + workerId,
       );

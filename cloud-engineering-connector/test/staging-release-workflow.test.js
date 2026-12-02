@@ -58,11 +58,12 @@ test("Staging preflight reads settings and deployments without reading secret va
 });
 
 test("Cloudflare credentials are scoped only to preflight and deploy steps", () => {
-  const lines = workflow.split("\\n");
+  const lines = workflow.split(/\r?\n/);
+  const newline = String.fromCharCode(10);
   const jobEnvStart = lines.findIndex(line => line === "    env:");
   const jobStepsStart = lines.findIndex(line => line === "    steps:");
   assert.ok(jobEnvStart >= 0 && jobStepsStart > jobEnvStart);
-  const jobEnv = lines.slice(jobEnvStart, jobStepsStart).join("\\n");
+  const jobEnv = lines.slice(jobEnvStart, jobStepsStart).join(newline);
   assert.doesNotMatch(jobEnv, /CLOUDFLARE_API_TOKEN|CLOUDFLARE_ACCOUNT_ID/);
 
   const getStep = (name) => {
@@ -70,7 +71,7 @@ test("Cloudflare credentials are scoped only to preflight and deploy steps", () 
     assert.ok(start >= 0, `missing workflow step: ${name}`);
     let end = start + 1;
     while (end < lines.length && !/^      - name: /.test(lines[end])) end += 1;
-    return lines.slice(start, end).join("\\n");
+    return lines.slice(start, end).join(newline);
   };
 
   const preflight = getStep("Verify current Staging prerequisites and record rollback target");

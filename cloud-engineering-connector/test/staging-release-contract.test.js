@@ -135,3 +135,29 @@ test("requires the legacy WriteControl namespace to remain unchanged when it exi
 test("permits the legacy binding to be absent without requiring its creation", () => {
   assert.equal(assertStagingLegacyBindingPreserved([], targetBindings()), false);
 });
+
+test("validates the legacy WriteControl namespace owner and SQLite state", () => {
+  const prior = [{
+    name: "WRITE_CONTROL",
+    type: "durable_object_namespace",
+    class_name: "WriteControl",
+    namespace_id: "1d0f4257b609483eba4fc5fdb39ed781",
+  }];
+  const inventory = [{
+    id: prior[0].namespace_id,
+    name: "chat-gpt111-staging_WriteControl",
+    script: "chat-gpt111-staging",
+    class: "WriteControl",
+    use_sqlite: true,
+  }];
+  assert.equal(assertStagingLegacyBindingPreserved(prior, prior, inventory), true);
+  assert.throws(() => assertStagingLegacyBindingPreserved(prior, prior, []));
+  assert.throws(() => assertStagingLegacyBindingPreserved(prior, prior, [{
+    ...inventory[0],
+    script: "another-worker",
+  }]));
+  assert.throws(() => assertStagingLegacyBindingPreserved(prior, prior, [{
+    ...inventory[0],
+    use_sqlite: false,
+  }]));
+});

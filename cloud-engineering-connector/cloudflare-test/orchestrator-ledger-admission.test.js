@@ -12,7 +12,7 @@ import {
 const WORKER_KEYS = JSON.stringify({ test: "f".repeat(64) });
 
 async function makeAdmissionFixture({ suffix = crypto.randomUUID(), taskId, tenantId, projectId,
-  idempotencyKey, inputHash, admissionId, jti } = {}) {
+  idempotencyKey, inputHash, admissionId, jti, action, resourceDigest } = {}) {
   const now = Date.now();
   const issuedAt = Math.floor(now / 1000);
   const privateKeyPair = await crypto.subtle.generateKey(
@@ -59,6 +59,7 @@ async function makeAdmissionFixture({ suffix = crypto.randomUUID(), taskId, tena
     policyRuleVersion: 1,
     policyRuleResourceDigest: "*",
     policyDecisionId: "policy-decision-" + suffix,
+    ...(action ? { action, resourceDigest: resourceDigest ?? taskDigest } : {}),
     admissionId: admissionId ?? "admission-" + suffix,
     jti: jti ?? "admission-jti-" + crypto.randomUUID(),
     issuedAt,
@@ -251,6 +252,32 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
         "DELETE FROM orchestrator_task_admission_receipts WHERE admission_id = ?",
         fixture.claims.admissionId,
       )).toThrow();
+    });
+  });
+
+  it("binds the Admission Receipt to the exact project action and resource digest", async () => {
+    const fixture = await makeAdmissionFixture({ action: "task.create" });
+    const ledger = ledgerFor("admission-policy-scope-" + crypto.randomUUID());
+    await runInDurableObject(ledger, async instance => {
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
+
+      const result = await createTask(instance, fixture);
+      expect(result).toMatchObject({
+        created: true,
+        admissionReceipt: {
+          action: "task.create",
+          resourceDigest: fixture.claims.resourceDigest,
+        },
+      });
+      const stored = instance.ctx.storage.sql.exec(
+        "SELECT action, resource_digest FROM orchestrator_task_admission_receipts WHERE task_id = ?",
+        fixture.task.taskId,
+      ).toArray()[0];
+      expect(stored).toEqual({
+        action: "task.create",
+        resource_digest: fixture.claims.resourceDigest,
+      });
     });
   });
 

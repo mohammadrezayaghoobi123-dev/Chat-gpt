@@ -848,6 +848,23 @@ export class OrchestratorLedger extends DurableObject {
       // Old in-flight/pending delivery attempts without an Admission Receipt
       // are quarantined. Incrementing the generation fences any late Publisher
       // acknowledgement from before this migration.
+      const admissionMigrationNow = Date.now();
+      // Invalidate every pre-Admission execution Lease. A late worker's
+      // generation cannot renew, release, or transition after this boundary.
+      sql.exec(`
+        UPDATE orchestrator_execution_leases
+        SET worker_id = NULL,
+            lease_generation = lease_generation + 1,
+            lease_until = 0,
+            updated_at = ?
+        WHERE (worker_id IS NOT NULL OR lease_until != 0)
+          AND NOT EXISTS (
+            SELECT 1 FROM orchestrator_task_admission_receipts AS admission
+            WHERE admission.task_id = orchestrator_execution_leases.task_id
+              AND admission.tenant_id = orchestrator_execution_leases.tenant_id
+              AND admission.project_id = orchestrator_execution_leases.project_id
+          )
+      `, admissionMigrationNow);
       sql.exec(`
         UPDATE orchestrator_outbox_events
         SET status = 'PENDING',
@@ -865,7 +882,7 @@ export class OrchestratorLedger extends DurableObject {
               AND admission.tenant_id = orchestrator_outbox_events.tenant_id
               AND admission.project_id = orchestrator_outbox_events.project_id
           )
-      `, Date.now(), Date.now());
+      `, admissionMigrationNow, admissionMigrationNow);
       const applied = sql.exec(
         "SELECT version FROM orchestrator_schema_migrations WHERE version = 15",
       ).toArray()[0];

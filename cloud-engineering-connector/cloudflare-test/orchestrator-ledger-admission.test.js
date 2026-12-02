@@ -382,7 +382,10 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
 
       expect(tableCount(instance, "orchestrator_execution_leases")).toBe(0);
       expect(tableCount(instance, "orchestrator_consumed_assertions")).toBe(0);
-      expect(tableCount(instance, "orchestrator_claim_candidates")).toBe(1);
+      // A refused legacy candidate may be removed from the claim index, but
+      // the Task and lack of an Admission Receipt remain unchanged.
+      expect(tableCount(instance, "orchestrator_claim_candidates")).toBe(0);
+      expect(tableCount(instance, "orchestrator_tasks")).toBe(1);
       expect(tableCount(instance, "orchestrator_task_admission_receipts")).toBe(0);
     });
   });

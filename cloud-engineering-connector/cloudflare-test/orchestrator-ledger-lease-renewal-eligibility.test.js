@@ -1,6 +1,6 @@
 import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   createAgentWorkerAssertion,
   createScheduledWorkerAssertion,
@@ -58,15 +58,20 @@ async function assertionFor(operation, taskId, now) {
 
 async function claim(instance, taskId, now) {
   const workerAssertion = await assertionFor("claimTask", taskId, now);
-  return instance.claimTask({
-    taskId,
-    tenantId: TENANT_ID,
-    projectId: PROJECT_ID,
-    workerId: WORKER_ID,
-    workerAssertion,
-    leaseMs: 30_000,
-    now,
-  });
+  const wallClock = vi.spyOn(Date, "now").mockReturnValue(now);
+  try {
+    return await instance.claimTask({
+      taskId,
+      tenantId: TENANT_ID,
+      projectId: PROJECT_ID,
+      workerId: WORKER_ID,
+      workerAssertion,
+      leaseMs: 30_000,
+      now,
+    });
+  } finally {
+    wallClock.mockRestore();
+  }
 }
 
 function persistedLease(instance, taskId) {

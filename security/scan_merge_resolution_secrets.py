@@ -18,7 +18,7 @@ import tempfile
 import tomllib
 from typing import Any
 
-from git_observation_adapter import observe_repository
+from git_observation_adapter import GitObservationError, observe_repository
 from validate_gitleaks_allowlists import build_remerge_config, write_toml_config
 
 
@@ -59,9 +59,10 @@ def scan_one_merge(
     safe_environment["GIT_TERMINAL_PROMPT"] = "0"
     safe_environment["GIT_OPTIONAL_LOCKS"] = "0"
 
-    result = subprocess.run(
-        [
-            gitleaks_bin,
+    try:
+        result = subprocess.run(
+            [
+                gitleaks_bin,
             "git",
             "--config",
             str(config_path),
@@ -80,8 +81,10 @@ def scan_one_merge(
         capture_output=True,
         check=False,
         env=safe_environment,
-        timeout=120,
-    )
+            timeout=120,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise ScanError(f"Gitleaks timed out for merge {merge_sha}") from exc
     if result.returncode not in (0, 2):
         raise ScanError(f"Gitleaks operational failure for merge {merge_sha}: exit {result.returncode}")
     if not report_path.is_file() or report_path.stat().st_size == 0:
@@ -208,7 +211,7 @@ def main() -> int:
         config_path = (repo / config_path).resolve()
     try:
         summary = scan_repository(repo, args.gitleaks_bin, config_path)
-    except (OSError, ScanError, ValueError) as exc:
+    except (OSError, ScanError, GitObservationError, ValueError) as exc:
         print(f"FAIL: merge-resolution scan stopped safely: {type(exc).__name__}: {exc}", file=sys.stderr)
         return 1
     rendered = json.dumps(summary, sort_keys=True, indent=2)

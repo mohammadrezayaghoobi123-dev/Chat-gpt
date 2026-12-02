@@ -150,6 +150,8 @@ describe("TenantDirectory execution-start reservation authority", () => {
       leaseGeneration: 1,
       policyScopeEpoch: policy.policyScopeEpoch,
     });
+    expect(typeof first.startPermit, "a durable reservation must return a signed one-time Start Permit").toBe("string");
+    expect(first.startPermit).toMatch(/^esp1\\.[A-Za-z0-9._-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+$/);
 
     const replay = await directory.executionStartStore.reserveExecutionStart(reservation.input);
     expect(replay).toMatchObject({

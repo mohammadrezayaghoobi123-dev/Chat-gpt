@@ -4,7 +4,7 @@
 Gitleaks remerge reports omit Commit. Each invocation is therefore restricted to
 exactly one verified merge SHA; only allowlists explicitly naming that SHA have
 their commit predicate removed in a temporary config. All path/rule/line predicates
-remain intact. Octopus merges use a conservative first-parent scan with unmodified allowlists; any finding fails closed.
+remain intact. Octopus merges use a conservative first-parent scan with all allowlists disabled; any finding fails closed.
 """
 from __future__ import annotations
 
@@ -185,7 +185,7 @@ def scan_repository(repo: pathlib.Path, gitleaks_bin: str, config_path: pathlib.
         "schema_version": 1,
         "status": "complete" if complete else "incomplete",
         "snapshot_status": final_inventory["snapshot_status"],
-        "ref_count": len(refs_before),
+        "ref_count": len(raw_refs_snapshot),
         "reachable_commit_count": final_inventory["reachable_commit_count"],
         "merge_count": final_inventory["merge_count"],
         "eligible_two_parent_count": len(eligible),

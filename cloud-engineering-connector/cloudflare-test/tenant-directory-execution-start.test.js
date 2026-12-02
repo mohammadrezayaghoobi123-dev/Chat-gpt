@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { createAgentWorkerAssertion } from "../orchestrator-worker-identity.js";
 import { createTenantDirectoryAdminAssertion } from "../identity/tenant-directory-assertion.js";
 import { createTenantDirectoryAdapters } from "../identity/tenant-directory-adapter.js";
+import { sha256Canonical } from "../orchestrator-protocol.js";
 
 const KEY_SET = JSON.stringify({ test: "e".repeat(64) });
 
@@ -78,41 +79,46 @@ async function makeReservationInput({
   taskState = "SCHEDULED",
 } = {}) {
   const stub = env.TENANT_DIRECTORY.get(env.TENANT_DIRECTORY.idFromName(tenantId));
+  const input = {
+    tenantId,
+    projectId,
+    principalId,
+    taskId,
+    taskDigest: await sha256("task:" + taskId),
+    admissionId: "admission-" + taskId,
+    admissionReceiptJti: "admission-jti-" + taskId,
+    membershipId,
+    membershipVersion,
+    policyScopeEpoch,
+    policyRuleVersion,
+    policyDecisionId,
+    policyRuleResourceDigest,
+    action,
+    resourceDigest,
+    taskVersion,
+    taskState,
+    executorId,
+    leaseGeneration,
+    startReservationId,
+    now,
+  };
+  const requestDigest = await sha256Canonical({
+    tenantId, projectId, principalId, taskId, taskDigest: input.taskDigest,
+    admissionId: input.admissionId, admissionReceiptJti: input.admissionReceiptJti,
+    membershipId, membershipVersion, policyScopeEpoch, policyRuleVersion,
+    policyDecisionId, policyRuleResourceDigest, action, resourceDigest,
+    taskVersion, taskState, executorId, leaseGeneration, startReservationId,
+  });
   const assertion = await createAgentWorkerAssertion(KEY_SET, "test", {
     subject: "orchestrator-ledger",
     operation: "reserveExecutionStart",
     tenantId,
     projectId,
     taskId,
+    requestDigest,
     nowMs: now,
   });
-  return {
-    stub,
-    input: {
-      assertion,
-      tenantId,
-      projectId,
-      principalId,
-      taskId,
-      taskDigest: await sha256("task:" + taskId),
-      admissionId: "admission-" + taskId,
-      admissionReceiptJti: "admission-jti-" + taskId,
-      membershipId,
-      membershipVersion,
-      policyScopeEpoch,
-      policyRuleVersion,
-      policyDecisionId,
-      policyRuleResourceDigest,
-      action,
-      resourceDigest,
-      taskVersion,
-      taskState,
-      executorId,
-      leaseGeneration,
-      startReservationId,
-      now,
-    },
-  };
+  return { stub, input: { ...input, assertion } };
 }
 
 describe("TenantDirectory execution-start reservation authority", () => {

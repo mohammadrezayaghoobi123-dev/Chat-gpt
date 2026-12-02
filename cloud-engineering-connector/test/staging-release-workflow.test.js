@@ -184,3 +184,11 @@ test("legacy WriteControl storage is not deleted or migrated by this Staging rel
 test("legacy WriteControl source scan excludes the workflow-only contract validator", () => {
   assert.match(workflow, /entry\.name === 'staging-release-contract\.js'\) continue/);
 });
+
+test("live Durable Object namespace inventory is fully paginated and fails closed on incomplete metadata", () => {
+  assert.match(workflow, /const listNamespaces = async/);
+  assert.match(workflow, /info\.total_count/);
+  assert.match(workflow, /info\.count, envelope\.result\.length/);
+  assert.match(workflow, /namespace inventory changed during pagination/);
+  assert.match(workflow, /100-page safety limit/);
+});

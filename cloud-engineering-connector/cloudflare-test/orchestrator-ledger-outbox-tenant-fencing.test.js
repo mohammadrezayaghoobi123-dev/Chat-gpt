@@ -2,6 +2,7 @@ import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { createScheduledWorkerAssertion } from "../orchestrator-worker-identity.js";
+import { createTaskWithAdmission } from "./task-admission-test-helper.js";
 
 function ledgerFor(name) {
   return env.ORCHESTRATOR_LEDGER.get(env.ORCHESTRATOR_LEDGER.idFromName(name));
@@ -54,11 +55,14 @@ describe("OrchestratorLedger outbox tenant attribution and lease fencing", () =>
         createdAt: now - 100,
         updatedAt: now - 50,
       };
-      sql.exec(
-        "INSERT INTO orchestrator_tasks (task_id, idempotency_key, input_hash, state, version, task_json, created_at, updated_at, tenant_id, project_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        task.taskId, "scoped-task-idem", "a".repeat(64), task.state, task.version,
-        JSON.stringify(task), task.createdAt, task.updatedAt, task.tenantId, task.projectId,
-      );
+      const admitted = await createTaskWithAdmission(instance, {
+        task,
+        idempotencyKey: "scoped-task-idem",
+        inputHash: "a".repeat(64),
+        now,
+        workerKeySet: keySet,
+      });
+      expect(admitted.created).toBe(true);
       const payload = { taskId: task.taskId, version: 1 };
       const eventId = "outbox-fenced-event";
       sql.exec(

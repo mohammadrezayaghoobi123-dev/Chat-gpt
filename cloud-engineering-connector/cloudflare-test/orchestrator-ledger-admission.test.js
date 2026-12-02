@@ -328,39 +328,52 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
     });
   });
 
-  it("reports absent, admitted, and conflicting receipt state without returning the bearer Grant", async () => {
+  it("keeps the immutable Admission Receipt internal and stores no bearer Grant material", async () => {
     const fixture = await makeAdmissionFixture();
-    const ledger = ledgerFor("admission-receipt-probe-" + crypto.randomUUID());
+    const ledger = ledgerFor("admission-receipt-internal-projection-" + crypto.randomUUID());
     await runInDurableObject(ledger, async instance => {
       instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
       instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
-      const query = {
-        tenantId: fixture.task.tenantId,
-        projectId: fixture.task.projectId,
-        principalId: fixture.claims.principalId,
-        taskId: fixture.task.taskId,
-        taskDigest: fixture.claims.taskDigest,
-        idempotencyKeyDigest: fixture.claims.idempotencyKeyDigest,
-        inputHash: fixture.inputHash,
-      };
-      expect(await instance.getTaskAdmissionReceipt(query)).toEqual({ status: "not_found" });
+      const sql = instance.ctx.storage.sql;
+      const readReceipt = () => sql.exec(
+        "SELECT * FROM orchestrator_task_admission_receipts WHERE tenant_id = ? AND project_id = ? AND task_id = ? AND principal_id = ? AND task_digest = ? AND idempotency_key_digest = ? AND input_hash = ?",
+        fixture.task.tenantId,
+        fixture.task.projectId,
+        fixture.task.taskId,
+        fixture.claims.principalId,
+        fixture.claims.taskDigest,
+        fixture.claims.idempotencyKeyDigest,
+        fixture.inputHash,
+      ).toArray()[0] ?? null;
+
+      expect(readReceipt()).toBeNull();
       expect((await createTask(instance, fixture)).created).toBe(true);
-      const result = await instance.getTaskAdmissionReceipt(query);
-      expect(result).toMatchObject({
-        status: "admitted",
-        receipt: {
-          admissionId: fixture.claims.admissionId,
-          jti: fixture.claims.jti,
-          taskId: fixture.task.taskId,
-          tenantId: fixture.task.tenantId,
-          projectId: fixture.task.projectId,
-          principalId: fixture.claims.principalId,
-        },
+      const receipt = readReceipt();
+      expect(receipt).toMatchObject({
+        admission_id: fixture.claims.admissionId,
+        jti: fixture.claims.jti,
+        task_id: fixture.task.taskId,
+        tenant_id: fixture.task.tenantId,
+        project_id: fixture.task.projectId,
+        principal_id: fixture.claims.principalId,
+        task_digest: fixture.claims.taskDigest,
+        idempotency_key_digest: fixture.claims.idempotencyKeyDigest,
+        input_hash: fixture.inputHash,
+        grant_digest: fixture.digest,
       });
-      expect(JSON.stringify(result)).not.toContain(fixture.grant);
-      expect(result.receipt).not.toHaveProperty("grant");
-      expect(await instance.getTaskAdmissionReceipt({ ...query, inputHash: "b".repeat(64) }))
-        .toEqual({ status: "conflict", reason: "TASK_ADMISSION_RECEIPT_MISMATCH" });
+      expect(JSON.stringify(receipt)).not.toContain(fixture.grant);
+      expect(Object.keys(receipt)).not.toContain("grant");
+      expect(typeof instance.getTaskAdmissionReceipt).toBe("undefined");
+      expect(sql.exec(
+        "SELECT * FROM orchestrator_task_admission_receipts WHERE tenant_id = ? AND project_id = ? AND task_id = ? AND principal_id = ? AND task_digest = ? AND idempotency_key_digest = ? AND input_hash = ?",
+        fixture.task.tenantId,
+        fixture.task.projectId,
+        fixture.task.taskId,
+        fixture.claims.principalId,
+        fixture.claims.taskDigest,
+        fixture.claims.idempotencyKeyDigest,
+        "b".repeat(64),
+      ).toArray()).toHaveLength(0);
     });
   });
   it("rejects direct and queue-based claims for legacy Tasks without an Admission Receipt", async () => {

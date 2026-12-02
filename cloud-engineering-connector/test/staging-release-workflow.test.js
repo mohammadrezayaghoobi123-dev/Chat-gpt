@@ -180,3 +180,7 @@ test("legacy WriteControl storage is not deleted or migrated by this Staging rel
   assert.match(workflow, /Legacy WRITE_CONTROL namespace data retained/);
   assert.match(workflow, /legacyBindingStillActive/);
 });
+
+test("legacy WriteControl source scan excludes the workflow-only contract validator", () => {
+  assert.match(workflow, /entry\.name === 'staging-release-contract\.js'\) continue/);
+});

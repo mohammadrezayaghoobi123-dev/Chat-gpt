@@ -77,6 +77,9 @@ jobs:
             assertStagingWriteControlPreserved,
             STAGING_RATE_LIMIT_NAMESPACE,
             LEGACY_WRITE_CONTROL_NAMESPACE,
+            assertOAuthKvNamespaceProvisioned,
+            STAGING_OAUTH_KV_NAMESPACE_ID,
+            STAGING_OAUTH_KV_NAMESPACE_TITLE,
           } from './staging-release-contract.js';
 
           const account = process.env.CLOUDFLARE_ACCOUNT_ID;
@@ -118,12 +121,42 @@ jobs:
             }
             throw new Error('Durable Object namespace inventory exceeded the 100-page safety limit');
           };
+          const listKvNamespaces = async () => {
+            const all = [];
+            let totalCount = null;
+            for (let page = 1; page <= 100; page += 1) {
+              const envelope = await apiEnvelope('/storage/kv/namespaces?page=' + page + '&per_page=1000');
+              const info = envelope.result_info;
+              assert.ok(Array.isArray(envelope.result), 'Workers KV namespace inventory must be an array');
+              assert.ok(Number.isInteger(info?.page) && Number.isInteger(info?.per_page) &&
+                Number.isInteger(info?.count) && Number.isInteger(info?.total_count),
+                'Workers KV namespace pagination metadata is required');
+              assert.equal(info.page, page);
+              assert.equal(info.per_page, 1000);
+              assert.equal(info.count, envelope.result.length);
+              if (totalCount === null) totalCount = info.total_count;
+              else assert.equal(info.total_count, totalCount, 'KV namespace inventory changed during pagination');
+              all.push(...envelope.result);
+              assert.ok(all.length <= totalCount, 'KV namespace inventory returned more records than total_count');
+              if (all.length === totalCount) return all;
+              assert.ok(envelope.result.length > 0, 'KV namespace inventory pagination ended before total_count');
+            }
+            throw new Error('Workers KV namespace inventory exceeded the 100-page safety limit');
+          };
 
           const settings = await api('/workers/scripts/' + worker + '/settings');
           assert.ok(Array.isArray(settings.bindings), 'Worker settings must include a bindings array');
           const bindings = settings.bindings;
-          const namespaceInventory = await listNamespaces();
+          const [namespaceInventory, kvNamespaceInventory] = await Promise.all([
+            listNamespaces(),
+            listKvNamespaces(),
+          ]);
           const doPlan = inspectStagingDurableObjectBindings(bindings, namespaceInventory, worker);
+          const oauthKv = assertOAuthKvNamespaceProvisioned(
+            kvNamespaceInventory,
+            STAGING_OAUTH_KV_NAMESPACE_ID,
+            STAGING_OAUTH_KV_NAMESPACE_TITLE,
+          );
           const writeControl = assertStagingWriteControlPreserved(
             bindings, bindings, namespaceInventory, worker, LEGACY_WRITE_CONTROL_NAMESPACE,
           );
@@ -150,6 +183,7 @@ jobs:
             'prior_version_id=' + previousVersion.version_id,
             'durable_object_state=' + doPlan.state,
             'prior_write_control_namespace_id=' + writeControl.namespaceId,
+            'oauth_kv_namespace_id=' + oauthKv.namespaceId,
           ].join('\n') + '\n');
 
           appendFileSync(process.env.GITHUB_STEP_SUMMARY, [
@@ -159,6 +193,7 @@ jobs:
             ' - Prior version ID: ' + previousVersion.version_id,
             ' - MCP_AUTH_TOKEN binding present: true',
             ' - MCP_RATE_LIMITER namespace verified: true',
+            ' - OAuth KV namespace provisioned and title verified: ' + oauthKv.namespaceId,
             ' - Application Durable Object state: ' + doPlan.state,
             ' - Application lifecycle: declarative SQLite exports; classes planned=' + doPlan.classes.length,
             ' - Legacy WRITE_CONTROL namespace retained: ' + writeControl.namespaceId,
@@ -173,6 +208,8 @@ jobs:
             priorDeploymentRecorded: true,
             authSecretBindingPresent: true,
             rateLimiterBindingVerified: true,
+            oauthKvNamespaceProvisioned: true,
+            oauthKvNamespaceId: oauthKv.namespaceId,
             durableObjectState: doPlan.state,
             applicationDurableObjectCount: doPlan.classes.length,
             writeControlNamespacePreserved: true,
@@ -246,6 +283,8 @@ jobs:
             assertStagingWriteControlPreserved,
             STAGING_RATE_LIMIT_NAMESPACE,
             LEGACY_WRITE_CONTROL_NAMESPACE,
+            assertOAuthKvBindingAttached,
+            STAGING_OAUTH_KV_NAMESPACE_ID,
           } from './staging-release-contract.js';
 
           const account = process.env.CLOUDFLARE_ACCOUNT_ID;
@@ -297,6 +336,10 @@ jobs:
           const bindings = settings.bindings;
           const plan = inspectStagingDurableObjectBindings(bindings, namespaceInventory, worker);
           assert.equal(plan.state, 'existing', 'all three application Durable Object classes must be live after deployment');
+          const oauthKvBinding = assertOAuthKvBindingAttached(
+            bindings,
+            STAGING_OAUTH_KV_NAMESPACE_ID,
+          );
 
           const priorBinding = [{
             name: 'WRITE_CONTROL',
@@ -327,6 +370,7 @@ jobs:
             ' - Worker: ' + worker,
             ' - Live application classes: KNOWLEDGE_STORE / KnowledgeStore, ORCHESTRATOR_LEDGER / OrchestratorLedger, TENANT_DIRECTORY / TenantDirectory',
             ' - Namespace inventory and SQLite ownership verified: true',
+            ' - OAUTH_KV binding attached to pinned namespace: ' + oauthKvBinding.namespaceId,
             ' - Legacy WRITE_CONTROL namespace retained: ' + writeControl.namespaceId,
             ' - Legacy WRITE_CONTROL binding remains attached to the same namespace.',
             ' - New deployment ID: ' + current.id,
@@ -342,6 +386,8 @@ jobs:
             worker,
             durableObjectClasses: plan.classes.map(item => ({ name: item.name, className: item.className, storage: item.storage })),
             writeControlNamespacePreserved: true,
+            oauthKvBindingVerified: true,
+            oauthKvNamespaceId: oauthKvBinding.namespaceId,
             newDeploymentObserved: true,
             secretValuesReadOrLogged: false,
           }));

@@ -256,7 +256,8 @@ describe("TenantDirectory execution-start reservation authority", () => {
       policyRuleResourceDigest: resourceDigest,
     });
     const firstResult = await adapters.executionStartStore.reserveExecutionStart(firstInput.input);
-    expect(firstResult).toMatchObject({ reserved: true, replay: false });
+    expect(firstResult, "first reservation response: " + JSON.stringify(firstResult))
+      .toMatchObject({ reserved: true, replay: false });
 
     const substituted = { ...firstInput.input, executorId: "executor-substitute" };
     const reusedId = await adapters.executionStartStore.reserveExecutionStart(substituted);
@@ -311,11 +312,14 @@ describe("TenantDirectory execution-start reservation authority", () => {
         "SELECT start_reservation_id FROM tenant_directory_execution_start_reservations WHERE tenant_id = ? AND project_id = ? AND task_id = ?",
         tenantId, projectId, taskId,
       ).toArray();
-      if (reserved.ok) {
-        expect(reserved.value.reserved).toBe(true);
+      if (reserved.ok && reserved.value.reserved === true) {
         expect(rows).toEqual([{ start_reservation_id: reservation.input.startReservationId }]);
       } else {
-        expect(reserved.code).toBe("EXECUTION_START_AUTHORIZATION_STALE");
+        expect(reserved.ok).toBe(true);
+        expect(reserved.value).toMatchObject({
+          reserved: false,
+          reason: "EXECUTION_START_AUTHORIZATION_STALE",
+        });
         expect(rows).toEqual([]);
       }
     });

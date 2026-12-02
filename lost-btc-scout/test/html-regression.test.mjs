@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
+import vm from "node:vm";
 
 for (const file of ["index.html", "multichain.html"]) {
   test("inline JavaScript parses in " + file, () => {

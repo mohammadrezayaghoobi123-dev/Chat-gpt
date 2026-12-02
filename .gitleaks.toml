@@ -293,3 +293,22 @@ commits = ["2729a325991c989cbab182967135aa76f864ac29"]
 paths = ['''^cloud-engineering-connector/worker\.js$''']
 regexTarget = "line"
 regexes = ['''^\s*const idempotencyKey=idempotencyPrefix\+":"\+controller\.scheduledTime\+":"\+taskId;$''']
+
+
+[[allowlists]]
+description = "Public Staging OAuth KV namespace ID in historical contract test line 147 (1523614e)."
+targetRules = ["generic-api-key"]
+condition = "AND"
+commits = ["1523614ee89cf99fc31a6731b57eeed6fbf25bc2"]
+paths = ['''^cloud-engineering-connector/test/staging-release-contract\\.test\\.js$''']
+regexTarget = "line"
+regexes = ['''^\\s*const STAGING_OAUTH_KV_ID = "4a2b689d12f34f3e8348720c0637589d";$''']
+
+[[allowlists]]
+description = "Public Staging OAuth KV namespace ID in historical release contract line 192 (e06a5cc6)."
+targetRules = ["generic-api-key"]
+condition = "AND"
+commits = ["e06a5cc6de17c3538916b687939899aa3e0b7915"]
+paths = ['''^cloud-engineering-connector/staging-release-contract\\.js$''']
+regexTarget = "line"
+regexes = ['''^\\s*export const STAGING_OAUTH_KV_NAMESPACE_ID = "4a2b689d12f34f3e8348720c0637589d";$''']

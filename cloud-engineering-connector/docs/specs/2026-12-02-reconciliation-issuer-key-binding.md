@@ -23,7 +23,8 @@ The verifier:
 1. Rejects legacy string-valued key entries and malformed objects.
 2. Rejects unknown properties and malformed KID, issuer, or secret values.
 3. Requires every configured key's issuer to appear in the existing issuer allowlist.
-4. Resolves the envelope's KID and compares the mapped issuer to the signed issuer claim before verifying the HMAC.
+4. Rejects duplicate secret material across distinct KIDs so one key cannot be aliased under multiple issuer identities.
+5. Resolves the envelope's KID and compares the mapped issuer to the signed issuer claim before verifying the HMAC.
 5. Retains the existing strict claim schema, canonical JSON payload, canonical Base64URL check, HMAC verification, task binding, expiry checks, and one-time Ledger consumption.
 
 Multiple KIDs may map to the same issuer to support controlled key rotation. One KID cannot map to multiple issuers.
@@ -50,6 +51,7 @@ The existing `LEDGER_RECONCILIATION_EVIDENCE_ISSUERS` remains an independent all
 - The same second issuer with its own correctly bound KID: accepted.
 - Legacy unbound key-set format: configuration validation returns false.
 - Key-set whose mapped issuer is absent from the allowlist: configuration validation returns false.
+- Distinct KIDs with identical secret material: configuration validation returns false.
 - Existing wrong issuer, altered generation, tampered MAC, non-canonical Base64URL pad bits, expired evidence, one-time replay, and stale lease-generation fencing tests remain in the suite.
 
 ## Residual limitations

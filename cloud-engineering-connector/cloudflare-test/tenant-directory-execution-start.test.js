@@ -68,7 +68,7 @@ async function makeReservationInput({
   startReservationId = "start-reservation-a",
   leaseGeneration = 1,
   now = Date.now(),
-  membershipId = "membership-principal-start-a",
+  membershipId = "membership-" + principalId,
   membershipVersion = 1,
   policyScopeEpoch = 1,
   policyRuleVersion = 1,

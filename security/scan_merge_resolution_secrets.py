@@ -95,6 +95,8 @@ def scan_one_merge(
         raise ScanError(f"Gitleaks report invalid for merge {merge_sha}: {type(exc).__name__}") from exc
     if not isinstance(findings, list):
         raise ScanError(f"Gitleaks report is not a JSON array for merge {merge_sha}")
+    if result.returncode == 2 and not findings:
+        raise ScanError(f"Gitleaks returned exit code 2 with an empty report for merge {merge_sha}")
 
     for finding in findings:
         if not isinstance(finding, dict):

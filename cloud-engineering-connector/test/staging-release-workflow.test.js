@@ -51,6 +51,12 @@ test("Staging preflight records previous deployment and rejects used legacy Writ
   assert.match(workflow, /manual rollback target/);
 });
 
+test("Staging release fails closed while the legacy WRITE_CONTROL binding remains live", () => {
+  assert.match(workflow, /Legacy WRITE_CONTROL remains bound in live Staging/);
+  assert.match(workflow, /assert\.equal\(\s*legacyWriteControl,\s*undefined/s);
+  assert.match(workflow, /migration lineage must be reconciled/);
+});
+
 test("Staging preflight reads settings and deployments without reading secret values", () => {
   assert.match(workflow, /workers\/scripts\/\$\{worker\}\/settings/);
   assert.match(workflow, /binding\.type === 'secret_text'/);

@@ -25,7 +25,7 @@ The verifier:
 3. Requires every configured key's issuer to appear in the existing issuer allowlist.
 4. Rejects duplicate secret material across distinct KIDs so one key cannot be aliased under multiple issuer identities.
 5. Resolves the envelope's KID and compares the mapped issuer to the signed issuer claim before verifying the HMAC.
-5. Retains the existing strict claim schema, canonical JSON payload, canonical Base64URL check, HMAC verification, task binding, expiry checks, and one-time Ledger consumption.
+6. Retains the existing strict claim schema, canonical JSON payload, canonical Base64URL check, HMAC verification, task binding, expiry checks, and one-time Ledger consumption.
 
 Multiple KIDs may map to the same issuer to support controlled key rotation. One KID cannot map to multiple issuers.
 

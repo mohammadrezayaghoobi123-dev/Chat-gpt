@@ -114,6 +114,7 @@ jobs:
                 if (['node_modules', 'test', 'cloudflare-test', 'docs', '.wrangler'].includes(entry.name)) continue;
                 chunks.push(readRuntimeSourceTree(join(directory, entry.name)));
               } else if (entry.isFile() && ['.js', '.mjs', '.ts'].includes(extname(entry.name))) {
+                if (entry.name === 'staging-release-contract.js') continue;
                 chunks.push(readFileSync(join(directory, entry.name), 'utf8'));
               }
             }

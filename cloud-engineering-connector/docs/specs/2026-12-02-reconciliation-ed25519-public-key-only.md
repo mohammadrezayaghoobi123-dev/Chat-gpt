@@ -80,7 +80,7 @@ This increment does not establish:
 3. a running Reconciliation Coordinator or an authorized runtime route that invokes the Ledger method;
 4. fencing of every external side effect by current lease generation;
 5. live Cloudflare configuration, secret/variable migration, Staging acceptance, deployed source-to-version provenance, rollback, or Production readiness;
-6. an independently attested wall-clock source or a complete issuer/key startup-readiness gate. The evidence expiry check uses the existing `claimTask` clock/high-water input; this increment does not independently establish wall-clock integrity or synchronization.
+6. an independently attested wall-clock source or a complete issuer/key startup-readiness gate. Initial evidence verification uses the `claimTask` clock/high-water input. The final synchronous transaction samples `Date.now()`, takes the monotonic maximum with the request timestamp, advances the worker clock high-water, and rechecks evidence expiry before consuming evidence or mutating the lease. This closes the asynchronous verification/hash expiry window but does not independently attest wall-clock integrity or reject forward caller-clock jumps.
 
 The selected separation remains: TRA evaluates and signs, Coordinator gathers evidence and retries without lease-write authority, and Ledger alone performs the atomic lease-state mutation.
 

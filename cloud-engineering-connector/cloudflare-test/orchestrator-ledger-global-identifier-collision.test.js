@@ -2,7 +2,7 @@ import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { createAgentWorkerAssertion, verifyWorkerAssertion } from "../orchestrator-worker-identity.js";
-import { createTaskAdmissionProofs } from "./task-admission-test-helper.js";
+import { createTaskAdmissionProofs, createTaskWithAdmission } from "./task-admission-test-helper.js";
 
 function ledgerFor(name) {
   return env.ORCHESTRATOR_LEDGER.get(env.ORCHESTRATOR_LEDGER.idFromName(name));
@@ -36,11 +36,14 @@ describe("OrchestratorLedger globally unique identifiers across tenant scopes", 
         updatedAt: now - 50,
       };
       for (const task of [taskA, taskB]) {
-        sql.exec(
-          "INSERT INTO orchestrator_tasks (task_id, idempotency_key, input_hash, state, version, task_json, created_at, updated_at, tenant_id, project_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-          task.taskId, "idem-" + task.tenantId, "e".repeat(64), task.state, task.version,
-          JSON.stringify(task), task.createdAt, task.updatedAt, task.tenantId, task.projectId,
-        );
+        const admitted = await createTaskWithAdmission(instance, {
+          task: { ...task, executorId: "worker-a", agentRound: 0 },
+          idempotencyKey: "idem-" + task.tenantId,
+          inputHash: "e".repeat(64),
+          now,
+          workerKeySet: JSON.stringify({ test: keyHex }),
+        });
+        expect(admitted.created).toBe(true);
       }
 
       const messageId = "globally-owned-message";

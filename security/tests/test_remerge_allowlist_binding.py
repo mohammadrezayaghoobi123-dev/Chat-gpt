@@ -19,7 +19,12 @@ class RemergeAllowlistBindingTests(unittest.TestCase):
     def setUp(self):
         self.config = {
             "title": "Synthetic config",
-            "extend": {"useDefault": True},
+            "extend": {"useDefault": False},
+            "rules": [{
+                "id": "synthetic-rule",
+                "description": "Synthetic rule",
+                "regex": "SYNTHETIC_SENTINEL",
+            }],
             "allowlists": [
                 {
                     "description": "exact merge",
@@ -96,6 +101,7 @@ class RemergeAllowlistBindingTests(unittest.TestCase):
             write_toml_config(transformed, output)
             reparsed = tomllib.loads(output.read_text(encoding="utf-8"))
         self.assertEqual(reparsed, transformed)
+        self.assertEqual(reparsed["rules"], transformed["rules"])
 
 
 if __name__ == "__main__":

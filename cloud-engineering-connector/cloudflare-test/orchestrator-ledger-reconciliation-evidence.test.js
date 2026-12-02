@@ -153,6 +153,22 @@ describe("OrchestratorLedger trusted reconciliation evidence", () => {
     )).toBe(false);
   });
 
+  it("accepts a verifier-only Ed25519 public-key set and rejects symmetric secret material", async () => {
+    const pair = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
+    const publicKey = encodeBase64Url(new Uint8Array(await crypto.subtle.exportKey("raw", pair.publicKey)));
+    const publicKeySet = JSON.stringify({
+      evidence: { issuer: "trusted-reconciliation-authority", publicKey },
+    });
+
+    expect(validateReconciliationEvidenceConfig(publicKeySet, ALLOWED_ISSUERS)).toBe(true);
+    expect(validateReconciliationEvidenceConfig(
+      JSON.stringify({
+        evidence: { issuer: "trusted-reconciliation-authority", secret: "d".repeat(64) },
+      }),
+      ALLOWED_ISSUERS,
+    )).toBe(false);
+  });
+
   it("atomically consumes valid evidence once, increments the lease generation, and preserves stale-worker fencing", async () => {
     const taskId = "task-reconciliation-positive";
     const ledger = ledgerFor("trusted-reconciliation-positive");

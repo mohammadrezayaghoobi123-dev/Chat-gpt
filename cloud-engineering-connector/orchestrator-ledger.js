@@ -1729,16 +1729,18 @@ export class OrchestratorLedger extends DurableObject {
       const row = sql.exec("SELECT * FROM orchestrator_outbox_events WHERE event_id = ?", eventId).toArray()[0];
       if (!row) return { completed: false, reason: "LEASE_FENCE_MISMATCH" };
 
-      const receipt = sql.exec(
-        "SELECT lease_generation FROM orchestrator_outbox_receipts WHERE event_id = ?",
-        eventId,
-      ).toArray()[0] ?? null;
-      if (!receipt || receipt.lease_generation === 0) {
-        return { completed: false, reason: "OUTBOX_RECEIPT_REQUIRED" };
-      }
-
       if (row.status === "COMPLETED") {
-        if (row.lease_generation !== leaseGeneration || receipt.lease_generation !== leaseGeneration ||
+        if (row.lease_generation !== leaseGeneration) {
+          return { completed: false, reason: "LEASE_FENCE_MISMATCH" };
+        }
+        const receipt = sql.exec(
+          "SELECT lease_generation FROM orchestrator_outbox_receipts WHERE event_id = ?",
+          eventId,
+        ).toArray()[0] ?? null;
+        if (!receipt || receipt.lease_generation === 0) {
+          return { completed: false, reason: "OUTBOX_RECEIPT_REQUIRED" };
+        }
+        if (receipt.lease_generation !== leaseGeneration ||
             row.lease_worker_id !== null || row.lease_until !== 0) {
           return { completed: false, reason: "LEASE_FENCE_MISMATCH" };
         }
@@ -1753,12 +1755,20 @@ export class OrchestratorLedger extends DurableObject {
           row.lease_generation !== leaseGeneration || row.lease_until <= now) {
         return { completed: false, reason: "LEASE_FENCE_MISMATCH" };
       }
-      // Receipt insertion and Outbox settlement are one transaction. An
-      // IN_PROGRESS row with a pre-existing Receipt is an inconsistent state;
-      // do not repair it by completing outside the original atomic operation.
+
+      const receipt = sql.exec(
+        "SELECT lease_generation FROM orchestrator_outbox_receipts WHERE event_id = ?",
+        eventId,
+      ).toArray()[0] ?? null;
+      if (!receipt || receipt.lease_generation === 0) {
+        return { completed: false, reason: "OUTBOX_RECEIPT_REQUIRED" };
+      }
       if (receipt.lease_generation !== leaseGeneration) {
         return { completed: false, reason: "LEASE_FENCE_MISMATCH" };
       }
+      // Receipt insertion and Outbox settlement are one transaction. An
+      // IN_PROGRESS row with a pre-existing Receipt is an inconsistent state;
+      // do not repair it by completing outside the original atomic operation.
       return { completed: false, reason: "OUTBOX_RECEIPT_STATE_INCONSISTENT" };
     });
   }

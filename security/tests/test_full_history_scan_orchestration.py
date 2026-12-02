@@ -135,6 +135,41 @@ esac
     def test_baseline_findings_stop_before_any_downstream_action(self):
         self.assert_baseline_findings_fail_closed()
 
+    def test_baseline_failure_emits_safe_coordinates_without_secret_material(self):
+        finding = {
+            "Commit": "a" * 40,
+            "File": "cloud-engineering-connector/test/example.test.js",
+            "RuleID": "generic-api-key",
+            "StartLine": 12,
+            "StartColumn": 3,
+            "EndLine": 12,
+            "EndColumn": 39,
+            "Secret": "NEVER_PRINT_SECRET_SENTINEL",
+            "Match": "NEVER_PRINT_MATCH_SENTINEL",
+            "Line": "NEVER_PRINT_LINE_SENTINEL",
+            "Author": "NEVER_PRINT_AUTHOR_SENTINEL",
+            "Message": "NEVER_PRINT_COMMIT_MESSAGE_SENTINEL",
+        }
+        result = self.run_orchestrator(
+            BASELINE_STATUS=2,
+            BASELINE_REPORT_CONTENT=json.dumps([finding]),
+        )
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("GITLEAKS_BASELINE_FINDING", result.stderr)
+        self.assertIn("path=cloud-engineering-connector/test/example.test.js", result.stderr)
+        self.assertIn("rule=generic-api-key", result.stderr)
+        self.assertIn("start=12:3 end=12:39", result.stderr)
+        for sentinel in (
+            "NEVER_PRINT_SECRET_SENTINEL",
+            "NEVER_PRINT_MATCH_SENTINEL",
+            "NEVER_PRINT_LINE_SENTINEL",
+            "NEVER_PRINT_AUTHOR_SENTINEL",
+            "NEVER_PRINT_COMMIT_MESSAGE_SENTINEL",
+        ):
+            self.assertNotIn(sentinel, result.stdout + result.stderr)
+        self.assertEqual(self.calls(), ["gitleaks-baseline"])
+        self.assert_temp_workspace_cleaned()
+
     def test_baseline_operational_errors_fail_closed(self):
         for status in (1, 7, 124, 137, 143):
             with self.subTest(status=status):

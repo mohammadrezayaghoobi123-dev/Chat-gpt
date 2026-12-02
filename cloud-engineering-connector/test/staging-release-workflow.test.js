@@ -109,14 +109,14 @@ test("Post-deploy verification proves all SQLite classes and unchanged WriteCont
   assert.match(workflow, /assert\.equal\(plan\.state, 'existing'/);
   assert.match(workflow, /New deployment ID/);
   assert.match(workflow, /assertStagingWriteControlPreserved/);
-  assert.match(workflow, /New active version ID/);
+  assert.match(workflow, /Active version ID:/);
 });
 
 test("Post-deploy smoke checks health, security headers, method contract, and invalid-token denial", () => {
   assert.match(workflow, /Verify Staging health and fail-closed MCP authentication/);
   assert.match(workflow, /healthz/);
   assert.match(workflow, /x-content-type-options/);
-  assert.match(workflow, /GET \/mcp must be rejected/);
+  assert.match(workflow, /assert\\.equal\\(getMcp\\.status, 405\\)/);
   assert.match(workflow, /assert\.equal\(denied\.status, 401\)/);
   assert.match(workflow, /www-authenticate/);
 });

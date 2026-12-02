@@ -341,7 +341,7 @@ export class TenantDirectory extends DurableObject {
         sql, verified, "revokeMembership", tenantId, null, target,
         current.version, nextMembershipVersion, now, auditDetails
       );
-      return { revoked: true, tenantId, principalId, version: nextVersion, auditEventId, affectedPolicyScopes };
+      return { revoked: true, tenantId, principalId, version: nextMembershipVersion, auditEventId, affectedPolicyScopes };
     });
   }
 

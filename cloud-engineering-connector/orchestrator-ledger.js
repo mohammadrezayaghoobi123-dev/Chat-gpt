@@ -240,6 +240,12 @@ function outboxFromRow(row) {
   };
 }
 
+function hasTaskAdmissionReceipt(sql, { taskId, tenantId, projectId }) {
+  return Boolean(sql.exec(
+    "SELECT 1 FROM orchestrator_task_admission_receipts WHERE task_id = ? AND tenant_id = ? AND project_id = ? LIMIT 1",
+    taskId, tenantId, projectId,
+  ).toArray()[0]);
+}
 function taskAdmissionReceiptFromRow(row) {
   if (!row) return null;
   return {
@@ -298,6 +304,9 @@ function enqueueOutboxInTransaction(sql, input) {
     input.taskId, input.tenantId, input.projectId,
   ).toArray()[0];
   if (!taskScope) return { enqueued: false, reason: "TASK_NOT_FOUND" };
+  if (!hasTaskAdmissionReceipt(sql, input)) {
+    return { enqueued: false, reason: "TASK_ADMISSION_REQUIRED" };
+  }
   const existing = sql.exec(
     "SELECT * FROM orchestrator_outbox_events WHERE idempotency_key = ? AND tenant_id = ? AND project_id = ?",
     input.idempotencyKey, input.tenantId, input.projectId,
@@ -836,6 +845,27 @@ export class OrchestratorLedger extends DurableObject {
             AND admission.project_id = orchestrator_claim_candidates.project_id
         )
       `);
+      // Old in-flight/pending delivery attempts without an Admission Receipt
+      // are quarantined. Incrementing the generation fences any late Publisher
+      // acknowledgement from before this migration.
+      sql.exec(`
+        UPDATE orchestrator_outbox_events
+        SET status = 'PENDING',
+            retry_state = 'DEAD_LETTER',
+            last_error_code = 'TASK_ADMISSION_REQUIRED',
+            dead_lettered_at = COALESCE(dead_lettered_at, ?),
+            lease_worker_id = NULL,
+            lease_generation = lease_generation + 1,
+            lease_until = 0,
+            updated_at = ?
+        WHERE retry_state != 'DEAD_LETTER'
+          AND NOT EXISTS (
+            SELECT 1 FROM orchestrator_task_admission_receipts AS admission
+            WHERE admission.task_id = orchestrator_outbox_events.task_id
+              AND admission.tenant_id = orchestrator_outbox_events.tenant_id
+              AND admission.project_id = orchestrator_outbox_events.project_id
+          )
+      `, Date.now(), Date.now());
       const applied = sql.exec(
         "SELECT version FROM orchestrator_schema_migrations WHERE version = 15",
       ).toArray()[0];
@@ -1283,6 +1313,9 @@ export class OrchestratorLedger extends DurableObject {
         taskId, tenantId, projectId,
       ).toArray()[0];
       if (!row) return { updated: false, reason: "NOT_FOUND" };
+      if (!hasTaskAdmissionReceipt(sql, { taskId, tenantId, projectId })) {
+        return { updated: false, reason: "TASK_ADMISSION_REQUIRED" };
+      }
       if (row.version !== expectedVersion || row.state !== expectedState) {
         return { updated: false, reason: "VERSION_OR_STATE_CONFLICT", task: taskFromRow(row) };
       }
@@ -1387,6 +1420,14 @@ export class OrchestratorLedger extends DurableObject {
     // Time-dependent envelope validation uses the issuer's effective high-water time.
     const sql = this.ctx.storage.sql;
     return this.ctx.storage.transactionSync(() => {
+      const task = sql.exec(
+        "SELECT task_id FROM orchestrator_tasks WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
+        taskId, tenantId, projectId,
+      ).toArray()[0];
+      if (!task) return { accepted: false, reason: "TASK_NOT_FOUND" };
+      if (!hasTaskAdmissionReceipt(sql, { taskId, tenantId, projectId })) {
+        return { accepted: false, reason: "TASK_ADMISSION_REQUIRED" };
+      }
       const consumedNowMs = consumeWorkerAssertion(sql, verifiedAssertion, now);
       if (consumedNowMs === null) {
         return { accepted: false, reason: "AUTHENTICATED_SENDER_REQUIRED" };
@@ -1427,11 +1468,6 @@ export class OrchestratorLedger extends DurableObject {
       if (payloadRejectionReason) {
         return { accepted: false, reason: payloadRejectionReason };
       }
-      const task = sql.exec(
-        "SELECT task_id FROM orchestrator_tasks WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
-        taskId, tenantId, projectId,
-      ).toArray()[0];
-      if (!task) return { accepted: false, reason: "TASK_NOT_FOUND" };
       const existing = sql.exec(
         "SELECT * FROM orchestrator_processed_messages WHERE message_id = ? AND tenant_id = ? AND project_id = ?",
         messageId, tenantId, projectId,
@@ -1715,6 +1751,9 @@ export class OrchestratorLedger extends DurableObject {
         taskId, tenantId, projectId,
       ).toArray()[0];
       if (!row) return { advanced: false, reason: "NOT_FOUND" };
+      if (!hasTaskAdmissionReceipt(sql, { taskId, tenantId, projectId })) {
+        return { advanced: false, reason: "TASK_ADMISSION_REQUIRED" };
+      }
       const current = taskFromRow(row);
       if (row.version !== expectedVersion || (current.agentRound ?? 0) !== expectedRound) {
         return { advanced: false, reason: "VERSION_OR_ROUND_CONFLICT", task: current };
@@ -1790,8 +1829,12 @@ export class OrchestratorLedger extends DurableObject {
         "SELECT * FROM orchestrator_tasks WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
         taskId, tenantId, projectId,
       ).toArray()[0];
-      const task = taskRow ? taskFromRow(taskRow) : null;
-      if (task && !["SCHEDULED", "RUNNING", "VERIFYING"].includes(task.state)) {
+      if (!taskRow) return { renewed: false, reason: "TASK_NOT_FOUND" };
+      if (!hasTaskAdmissionReceipt(sql, { taskId, tenantId, projectId })) {
+        return { renewed: false, reason: "TASK_ADMISSION_REQUIRED" };
+      }
+      const task = taskFromRow(taskRow);
+      if (!["SCHEDULED", "RUNNING", "VERIFYING"].includes(task.state)) {
         return { renewed: false, reason: "TASK_NOT_LEASE_ELIGIBLE" };
       }
       if (task) {
@@ -1846,6 +1889,9 @@ export class OrchestratorLedger extends DurableObject {
         taskId, tenantId, projectId,
       ).toArray()[0];
       if (!taskRow) return { released: false, reason: "LEASE_FENCE_MISMATCH" };
+      if (!hasTaskAdmissionReceipt(sql, { taskId, tenantId, projectId })) {
+        return { released: false, reason: "TASK_ADMISSION_REQUIRED" };
+      }
       const current = taskFromRow(taskRow);
       const assignedAgentId = current.executorId ?? current.assignedAgentId;
       if (assignedAgentId !== workerId) {
@@ -1902,21 +1948,25 @@ export class OrchestratorLedger extends DurableObject {
     }
     const sql = this.ctx.storage.sql;
     return this.ctx.storage.transactionSync(() => {
+      const taskRow = sql.exec(
+        "SELECT task_id FROM orchestrator_tasks WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
+        input.taskId, input.tenantId, input.projectId,
+      ).toArray()[0];
+      if (!taskRow) return { enqueued: false, reason: "TASK_NOT_FOUND" };
+      if (!hasTaskAdmissionReceipt(sql, {
+        taskId: input.taskId, tenantId: input.tenantId, projectId: input.projectId,
+      })) {
+        return { enqueued: false, reason: "TASK_ADMISSION_REQUIRED" };
+      }
       const consumedNowMs = consumeWorkerAssertion(sql, verifiedAssertion, now);
       if (consumedNowMs === null) {
         return { enqueued: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
       }
       now = consumedNowMs;
-      normalized.now = now;
       if (payloadRejectionReason) {
         return { enqueued: false, reason: payloadRejectionReason };
       }
-      if (!sql.exec(
-        "SELECT task_id FROM orchestrator_tasks WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
-        normalized.taskId, input.tenantId, input.projectId,
-      ).toArray()[0]) {
-        return { enqueued: false, reason: "TASK_NOT_FOUND" };
-      }
+      normalized.now = now;
       return enqueueOutboxInTransaction(sql, normalized);
     });
   }
@@ -1939,7 +1989,14 @@ export class OrchestratorLedger extends DurableObject {
       if (effectiveNowMs === null) return { claimed: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
       now = effectiveNowMs;
       const row = sql.exec(
-        "SELECT * FROM orchestrator_outbox_events WHERE (status = 'PENDING' AND retry_state != 'DEAD_LETTER' AND next_attempt_at <= ?) OR (status = 'IN_PROGRESS' AND retry_state != 'DEAD_LETTER' AND lease_until <= ?) ORDER BY created_at LIMIT 1",
+        "SELECT event.* FROM orchestrator_outbox_events AS event " +
+          "INNER JOIN orchestrator_tasks AS task ON task.task_id = event.task_id " +
+          "AND task.tenant_id = event.tenant_id AND task.project_id = event.project_id " +
+          "INNER JOIN orchestrator_task_admission_receipts AS admission ON admission.task_id = task.task_id " +
+          "AND admission.tenant_id = task.tenant_id AND admission.project_id = task.project_id " +
+          "WHERE ((event.status = 'PENDING' AND event.retry_state != 'DEAD_LETTER' AND event.next_attempt_at <= ?) " +
+          "OR (event.status = 'IN_PROGRESS' AND event.retry_state != 'DEAD_LETTER' AND event.lease_until <= ?)) " +
+          "ORDER BY event.created_at LIMIT 1",
         now, now,
       ).toArray()[0];
       if (!row) return { claimed: false, reason: "NO_OUTBOX_AVAILABLE" };
@@ -2003,6 +2060,11 @@ export class OrchestratorLedger extends DurableObject {
           row.lease_generation !== leaseGeneration || row.lease_until <= now) {
         return { failed: false, reason: "LEASE_FENCE_MISMATCH" };
       }
+      if (!hasTaskAdmissionReceipt(sql, {
+        taskId: row.task_id, tenantId: row.tenant_id, projectId: row.project_id,
+      })) {
+        return { failed: false, reason: "TASK_ADMISSION_REQUIRED" };
+      }
       const consumedNowMs = consumeWorkerAssertion(sql, verifiedAssertion, now);
       if (consumedNowMs === null) {
         return { failed: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
@@ -2058,6 +2120,11 @@ export class OrchestratorLedger extends DurableObject {
       now = effectiveNowMs;
       const row = sql.exec("SELECT * FROM orchestrator_outbox_events WHERE event_id = ?", eventId).toArray()[0];
       if (!row) return { completed: false, reason: "LEASE_FENCE_MISMATCH" };
+      if (!hasTaskAdmissionReceipt(sql, {
+        taskId: row.task_id, tenantId: row.tenant_id, projectId: row.project_id,
+      })) {
+        return { completed: false, reason: "TASK_ADMISSION_REQUIRED" };
+      }
 
       if (row.status === "COMPLETED") {
         if (row.lease_generation !== leaseGeneration) {
@@ -2153,11 +2220,6 @@ export class OrchestratorLedger extends DurableObject {
     }
     const sql = this.ctx.storage.sql;
     return this.ctx.storage.transactionSync(() => {
-      const consumedNowMs = consumeWorkerAssertion(sql, verifiedAssertion, now);
-      if (consumedNowMs === null) {
-        return { recorded: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
-      }
-      now = consumedNowMs;
       if (payloadRejectionReason) {
         return { recorded: false, reason: payloadRejectionReason };
       }
@@ -2171,6 +2233,14 @@ export class OrchestratorLedger extends DurableObject {
           source.payload_json !== payloadJson || source.created_at !== createdAt) {
         return { recorded: false, reason: "OUTBOX_SOURCE_NOT_FOUND" };
       }
+      if (!hasTaskAdmissionReceipt(sql, { taskId, tenantId, projectId })) {
+        return { recorded: false, reason: "TASK_ADMISSION_REQUIRED" };
+      }
+      const consumedNowMs = consumeWorkerAssertion(sql, verifiedAssertion, now);
+      if (consumedNowMs === null) {
+        return { recorded: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
+      }
+      now = consumedNowMs;
 
       const existing = sql.exec(
         "SELECT * FROM orchestrator_outbox_receipts WHERE event_id = ?",
@@ -2447,8 +2517,14 @@ export class OrchestratorLedger extends DurableObject {
             : !["COMPLETED", "FAILED", "CANCELLED"].includes(currentTask.state) &&
               (command.operation !== "quarantine" || currentTask.state !== "QUARANTINED")
         );
+        const taskHasAdmissionReceipt = taskRow
+          ? hasTaskAdmissionReceipt(sql, {
+              taskId: command.taskId, tenantId: taskTenantId, projectId: taskProjectId,
+            })
+          : false;
         const conflictReason = !currentTask ? "TASK_NOT_FOUND"
           : !transitionAllowed ? "ILLEGAL_OWNER_TRANSITION"
+          : command.operation === "release" && !taskHasAdmissionReceipt ? "TASK_ADMISSION_REQUIRED"
           : null;
         const resultingTask = conflictReason ? null : {
           ...currentTask,

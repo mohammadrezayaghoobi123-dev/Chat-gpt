@@ -85,7 +85,9 @@ def scan_one_merge(
         # Conservative fallback for octopus merges: do not relax any allowlist
         # predicate. Findings inherited from secondary parents may fail the scan,
         # but cannot be suppressed by an allowlist scoped to a different commit.
-        transformed, adjusted_allowlists = base_config, 0
+        transformed = dict(base_config)
+        transformed["allowlists"] = []
+        adjusted_allowlists = 0
     else:
         raise ValueError("unsupported merge diff mode")
     config_path = workspace / f"{merge_sha}-{diff_mode}.toml"

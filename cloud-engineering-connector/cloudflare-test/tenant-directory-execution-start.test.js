@@ -63,7 +63,7 @@ async function makeReservationInput({
   taskId = "task-start-a",
   executorId = "executor-start-a",
   action = "task.create",
-  resourceDigest = await sha256("resource-start-a"),
+  resourceDigest,
   startReservationId = "start-reservation-a",
   leaseGeneration = 1,
   now = Date.now(),

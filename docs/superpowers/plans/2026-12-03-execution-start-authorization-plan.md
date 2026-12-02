@@ -1,0 +1,133 @@
+# Execution Start Reservation Implementation Plan
+
+> **For agentic workers:** Use the host's available task-by-task implementation workflow. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** Close the Ledger Task Admission P1 by making a current TenantDirectory decision at a durable Start Reservation boundary and requiring a one-time, task/worker/generation-bound permit before Lease assignment.
+
+**Architecture:** TenantDirectory remains the single authority for membership, policy and Start Reservation. The Ledger first prepares a stable request, asks TenantDirectory to commit the reservation, then verifies and consumes a signed Start Permit in its own SQLite transaction while assigning the Lease. The two Durable Objects do not share an ACID transaction; the stable reservation ID and one-time permit/Lease records provide idempotent recovery.
+
+**Tech Stack:** Cloudflare Durable Objects + SQLite, JavaScript ES modules, WebCrypto Ed25519, Workers Service Bindings, Vitest with cloudflare:test, GitHub Actions.
+
+## Global Constraints
+
+- Owner-approved semantics: revocation before durable Start Reservation blocks execution; after reservation, no absolute external-side-effect cancellation is claimed.
+- TenantDirectory alone owns membership/policy decisions and Start Reservation.
+- OrchestratorLedger alone owns Task/Lease state and one-time permit consumption.
+- Never call another Durable Object while holding a transactionSync transaction.
+- Never claim cross-DO ACID or exactly-once external side effects.
+- A stable startReservationId is reused after uncertain RPC outcomes.
+- No permit may be minted from caller-supplied public keys or caller-supplied unverified claims.
+- Legacy v15 receipts without action/resource binding remain non-executable; do not backfill policy metadata.
+- No merge, deployment, secret creation, binding mutation, namespace creation, Cron activation, Staging or Production change is part of this plan.
+- Keep PR #557 Draft until every source and security gate is closed.
+
+---
+
+### Task 1: Version the Admission scope so execution can be revalidated
+
+**Files:**
+- Modify: cloud-engineering-connector/orchestrator-admission.js
+- Modify: cloud-engineering-connector/orchestrator-ledger.js
+- Modify: cloud-engineering-connector/cloudflare-test/task-admission-test-helper.js
+- Test: cloud-engineering-connector/cloudflare-test/orchestrator-ledger-admission.test.js
+
+**Interfaces:**
+- Admission Grant claims add exact action and resourceDigest fields.
+- Ledger receipt projection stores these fields as nullable/empty for legacy schema rows; newly admitted rows must provide valid values.
+- taskAdmissionReceiptFromRow() exposes only the persisted non-secret authorization snapshot to internal code.
+
+- [ ] Add failing tests for exact action/resource binding, altered action/resource rejection, and no fabricated metadata for existing v15 rows.
+- [ ] Run the focused Admission test and confirm failure is caused by absent action/resource binding.
+- [ ] Update canonical claim-key validation, signing, verification and receipt INSERT mapping; keep exact claim-key checks and secret-field rejection.
+- [ ] Add an additive v16 migration with marker check before one-time effects; new columns have a fail-closed legacy representation and no historical backfill.
+- [ ] Run focused tests and the migration test; expect all existing v15 data to remain unchanged while new admissions persist exact policy scope.
+- [ ] Run affected idempotency and tenant-scope migration tests.
+
+### Task 2: Add TenantDirectory's immutable reservation authority
+
+**Files:**
+- Modify: cloud-engineering-connector/identity/tenant-directory.js
+- Modify: cloud-engineering-connector/identity/tenant-directory-adapter.js
+- Modify: cloud-engineering-connector/orchestrator-worker-identity.js
+- Test: cloud-engineering-connector/cloudflare-test/tenant-directory-execution-start.test.js
+- Test: cloud-engineering-connector/cloudflare-test/tenant-directory.test.js
+
+**Interfaces:**
+- TenantDirectory.reserveExecutionStart(input) consumes a Tenant/Project/Task-scoped internal Ledger assertion and the stored Admission snapshot.
+- The result is a stable reservation record with startReservationId, request digest, admission JTI, Task version/state, executor and expected Lease Generation.
+- createTenantDirectoryAdapters(...) exposes a Tenant-scoped executionStartStore.reserveExecutionStart(input) adapter only.
+
+- [ ] Add RED tests for revocation-before-reservation, policy-epoch change-before-reservation, exact replay, request substitution, executor substitution and duplicate Task/Generation.
+- [ ] Prove the tests fail because the reservation method/table does not exist, not because of setup or import errors.
+- [ ] Add a marker-guarded TenantDirectory schema migration; create an append-only reservation table with uniqueness on reservation ID and Task/Lease Generation.
+- [ ] Implement the reservation method: verify internal Ledger assertion; in one synchronous transaction read current membership and selected rule; compare membership ID/version, policy epoch/rule version/decision/action/resource to the Admission snapshot; insert the immutable reservation.
+- [ ] Ensure revokeMembership() and reservation insertion serialize on the same Directory transaction boundary; do not change the existing revoke/epoch atomicity.
+- [ ] Verify deterministic revoke-first and reserve-first ordering, exact retry, rollback injection and schema reconstruction.
+- [ ] Verify current TenantDirectory tests remain green.
+
+### Task 3: Define and verify the signed Start Permit
+
+**Files:**
+- Create: cloud-engineering-connector/orchestrator-execution-permit.js
+- Create: cloud-engineering-connector/cloudflare-test/orchestrator-execution-permit.test.js
+- Reuse selectively: the isolated signer Worker source and tests from the historical hybrid-admission branch, after checking every copied file against current main.
+- Modify: cloud-engineering-connector/identity/tenant-directory.js
+- Modify: cloud-engineering-connector/wrangler.toml
+
+**Interfaces:**
+- verifyExecutionStartPermit(publicKeySet, permit, expected) verifies canonical claims, Ed25519 signature, issuer, audience, JTI, validity window, task digest, receipt JTI, principal, membership/policy snapshot, Task version/state, executor, reservation ID and expected Lease Generation.
+- The public key is resolved from the trusted per-tenant signer/Directory metadata; it is never accepted from the permit as the trust root.
+- A missing signer binding, missing key, unknown key ID, invalid signature or expired permit fails closed.
+- The signer is a separated Worker with encrypted tenant-key envelopes, not an HSM/KMS. No master key or private signing material is added to the application Worker or TenantDirectory.
+
+- [ ] Add RED tests for valid signature, altered claim, malformed canonical payload, wrong issuer/audience, tenant/project/task substitution, wrong executor/generation, expired permit, unknown key and replay identity.
+- [ ] Confirm the focused tests fail only because the verifier/module is absent.
+- [ ] Implement the minimal canonical Ed25519 verifier and trusted key lookup; use the isolated signer boundary without copying the divergent PR #425 implementation wholesale.
+- [ ] Test signer-unavailable and missing-key behavior as fail-closed; do not create or deploy the secret.
+- [ ] Run signer and verifier tests on the exact Workers runtime.
+
+### Task 4: Make Ledger Claim a two-phase, idempotent reservation protocol
+
+**Files:**
+- Modify: cloud-engineering-connector/orchestrator-ledger.js
+- Modify: cloud-engineering-connector/orchestrator-worker-identity.js
+- Modify: cloud-engineering-connector/cloudflare-test/task-admission-test-helper.js
+- Modify claim fixtures in:
+  - cloud-engineering-connector/cloudflare-test/orchestrator-ledger-claim-candidate-lease-lifecycle.test.js
+  - cloud-engineering-connector/cloudflare-test/orchestrator-ledger-eviction-recovery.test.js
+  - cloud-engineering-connector/cloudflare-test/orchestrator-ledger-lease-renewal-eligibility.test.js
+  - cloud-engineering-connector/cloudflare-test/orchestrator-ledger-lease-concurrency-recovery.test.js
+  - cloud-engineering-connector/cloudflare-test/orchestrator-ledger-reconciliation-evidence.test.js
+  - cloud-engineering-connector/cloudflare-test/orchestrator-ledger-admission.test.js
+
+**Interfaces:**
+- claimTask({ ..., executionPermit }) is the only Lease-start entry point.
+- The Ledger creates a task/worker/generation-scoped internal assertion and calls TenantDirectory before opening its final SQLite transaction.
+- The Ledger consumes Permit JTI and reservation ID in the same transaction as Worker assertion consumption and Lease assignment.
+- The Lease stores start_reservation_id and execution_permit_jti; replay of the same committed reservation returns the original result, not a new generation.
+
+- [ ] Add RED tests for missing/invalid permit, stale task version/state, changed lease generation, competing worker, permit JTI replay and idempotent post-commit retry.
+- [ ] Add a failure-injection test proving a SQLite abort rolls back the consumed permit, assertion and Lease together.
+- [ ] Implement the preflight / Directory reservation / Ledger finalization sequence. No external Durable Object call occurs inside transactionSync.
+- [ ] Re-read Task, Receipt and Lease inside the final transaction and compare against the preflight/permit claims before consuming any one-time evidence.
+- [ ] Adapt existing claim fixtures to obtain a genuine TenantDirectory reservation and test permit; do not weaken Lease or reconciliation assertions.
+- [ ] Prove eviction after Directory reservation but before Ledger finalization retries the same reservation; prove lost Ledger acknowledgement returns the same committed Lease result.
+- [ ] Run all affected Lease, Candidate, Reconciliation, Admission and Outbox tests.
+
+### Task 5: Independent hostile integration verification
+
+**Files:**
+- Review all changed source/test files.
+- Modify: docs/superpowers/specs/2026-12-03-execution-start-revocation-contract.md only if verified implementation facts change.
+
+- [ ] Verify both deterministic race orderings using real SQLite-backed TenantDirectory and Ledger objects.
+- [ ] Verify no cross-tenant, cross-project, task, digest, executor, generation, permit or reservation substitution.
+- [ ] Verify exact idempotent retry, eviction, alarm/recovery, signing-key rotation/revocation and signer outage.
+- [ ] Run npm run test:node, npm run test:do, npm audit --audit-level=moderate, npm run check from cloud-engineering-connector.
+- [ ] Run exact-head Full History Secret Scan and inspect the complete run result.
+- [ ] Re-read the exact PR head, changed file list, commit history, CI jobs and logs. Keep unknown evidence classified as UNKNOWN.
+- [ ] Keep PR #557 Draft and all live execution paths disabled until every release gate and separate Staging approval is complete.
+
+## Open operational gates
+
+The user-approved revocation semantics are not an open decision. The remaining gates are evidence and operations: the signer service/binding/key custody is not live-verified; the current live inventory does not establish Ledger/TenantDirectory namespaces; v15 legacy quarantine needs a backup/recovery rehearsal; and Staging/Production have not been approved or changed.

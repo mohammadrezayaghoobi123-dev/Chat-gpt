@@ -72,7 +72,7 @@ jobs:
         run: |
           node --input-type=module <<'NODE'
           import assert from 'node:assert/strict';
-          import { inspectStagingDurableObjectBindings, assertStagingLegacyBindingPreserved } from './staging-release-contract.js';
+          import { inspectStagingDurableObjectBindings, assertStagingLegacyNamespacePreserved } from './staging-release-contract.js';
           import { appendFileSync, readFileSync, readdirSync } from 'node:fs';
           import { extname, join } from 'node:path';
 
@@ -96,7 +96,7 @@ jobs:
           const bindings = settings.bindings ?? [];
           const namespaceInventory = await api('/workers/durable_objects/namespaces?page=1&per_page=100');
           const durableObjectPlan = inspectStagingDurableObjectBindings(bindings, namespaceInventory, worker);
-          const legacyWriteControlPreserved = assertStagingLegacyBindingPreserved(bindings, bindings, namespaceInventory, worker);
+          const legacyWriteControlNamespacePreserved = assertStagingLegacyNamespacePreserved(bindings, bindings, namespaceInventory, worker);
           assert.ok(
             bindings.some(binding => binding.name === 'MCP_AUTH_TOKEN' && binding.type === 'secret_text'),
             'Staging MCP_AUTH_TOKEN secret binding must exist before deployment',
@@ -121,7 +121,7 @@ jobs:
           }
 
           const legacyWriteControl = bindings.find(binding => binding.name === 'WRITE_CONTROL');
-          if (legacyWriteControlPreserved) {
+          if (legacyWriteControlNamespacePreserved) {
             assert.equal(
               /WRITE_CONTROL|WriteControl/.test(readRuntimeSourceTree('.')),
               false,
@@ -153,7 +153,7 @@ jobs:
               `- MCP_RATE_LIMITER namespace verified: true`,
               `- Durable Object provisioning state: ${durableObjectPlan.state}`,
               `- Expected migration sequence: ${durableObjectPlan.classes.map(item => item.migrationTag).join(',') || 'v1,v2,v3 (first install)'}`,
-              `- Legacy WRITE_CONTROL binding and namespace preserved: ${legacyWriteControlPreserved}`,
+              `- Legacy WRITE_CONTROL namespace data retained: ${legacyWriteControlNamespacePreserved}`,
               '- Secret values were not read or logged.',
               '',
             ].join('\n'),
@@ -166,7 +166,7 @@ jobs:
             rateLimiterBindingVerified: true,
             durableObjectState: durableObjectPlan.state,
             durableObjectMigrations: ['v1', 'v2', 'v3'],
-            legacyWriteControlPreserved,
+            legacyWriteControlNamespacePreserved,
             secretValuesReadOrLogged: false,
           }));
           NODE
@@ -244,7 +244,7 @@ jobs:
           node --input-type=module <<'NODE'
           import assert from 'node:assert/strict';
           import { appendFileSync } from 'node:fs';
-          import { inspectStagingDurableObjectBindings, assertStagingLegacyBindingPreserved } from './staging-release-contract.js';
+          import { inspectStagingDurableObjectBindings, assertStagingLegacyNamespacePreserved } from './staging-release-contract.js';
 
           const account = process.env.CLOUDFLARE_ACCOUNT_ID;
           const token = process.env.CLOUDFLARE_API_TOKEN;
@@ -280,12 +280,14 @@ jobs:
             class_name: 'WriteControl',
             namespace_id: priorNamespaceId,
           }] : [];
-          const legacyPreserved = assertStagingLegacyBindingPreserved(
+          const legacyNamespacePreserved = assertStagingLegacyNamespacePreserved(
             priorLegacy,
             bindings,
             namespaceInventory,
             worker,
           );
+          const legacyBindingAfter = bindings.filter(binding => binding.name === 'WRITE_CONTROL');
+          const legacyBindingStillActive = legacyBindingAfter.length === 1;
           if (!priorNamespaceId) {
             assert.equal(bindings.filter(binding => binding.name === 'WRITE_CONTROL').length, 0,
               'release must not create an unplanned legacy WRITE_CONTROL binding');
@@ -310,7 +312,8 @@ jobs:
             `- Worker: ${worker}`,
             '- Live classes: KNOWLEDGE_STORE / KnowledgeStore (v1), ORCHESTRATOR_LEDGER / OrchestratorLedger (v2), TENANT_DIRECTORY / TenantDirectory (v3)',
             `- Namespace inventory and SQLite ownership verified: ${plan.state === 'existing'}`,
-            `- Legacy WRITE_CONTROL preserved: ${legacyPreserved}`,
+            `- Legacy WRITE_CONTROL namespace data retained: ${legacyNamespacePreserved}`,
+            `- Legacy WRITE_CONTROL binding state: ${legacyBindingStillActive ? 'still attached' : 'detached; namespace retained'}`,
             `- New deployment ID: ${current.id}`,
             `- Active version ID: ${activeVersion.version_id}`,
             '- Secret values were not read or logged.',
@@ -322,7 +325,7 @@ jobs:
             result: 'PASS',
             worker,
             durableObjectClasses: plan.classes.map(item => ({ name: item.name, className: item.className, migrationTag: item.migrationTag })),
-            legacyWriteControlPreserved: legacyPreserved,
+            legacyWriteControlNamespacePreserved: legacyNamespacePreserved,
             newDeploymentObserved: true,
             secretValuesReadOrLogged: false,
           }));

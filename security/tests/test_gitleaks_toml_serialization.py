@@ -48,11 +48,6 @@ class GitleaksTomlSerializationTests(unittest.TestCase):
                 "required": [{"id": "other-rule", "withinLines": 2, "withinColumns": 10}],
                 "skipReport": True,
             }],
-            "allowlist": {
-                "description": "deprecated compatibility table",
-                "condition": "OR",
-                "paths": [r"^legacy/.*$"],
-            },
             "allowlists": [{
                 "description": "global allowlist",
                 "targetRules": ["generic-api-key"],
@@ -80,7 +75,7 @@ class GitleaksTomlSerializationTests(unittest.TestCase):
             write_toml_config(config, destination)
             text = destination.read_text(encoding="utf-8")
             self.assertIn("description =", text)
-            self.assertIn("[allowlist]", text)
+            self.assertIn("[[allowlists]]", text)
 
     def test_unknown_top_level_field_is_rejected_without_overwriting_destination(self):
         config = self.config()
@@ -148,6 +143,55 @@ class GitleaksTomlSerializationTests(unittest.TestCase):
             write_toml_config(config, destination)
             with destination.open("rb") as handle:
                 self.assertEqual(tomllib.load(handle), config)
+
+    def test_deprecated_single_allowlist_tables_round_trip_without_array_form(self):
+        config = self.config()
+        config.pop("allowlists")
+        config["allowlist"] = {
+            "description": "deprecated compatibility table",
+            "condition": "OR",
+            "paths": [r"^legacy/.*$"],
+        }
+        config["rules"][0].pop("allowlists")
+        config["rules"][0]["allowlist"] = {
+            "description": "legacy rule-level allowlist",
+            "condition": "AND",
+            "regexes": ["legacy-value"],
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            destination = pathlib.Path(directory) / "legacy.toml"
+            write_toml_config(config, destination)
+            with destination.open("rb") as handle:
+                self.assertEqual(tomllib.load(handle), config)
+            self.assertIn("[allowlist]", destination.read_text(encoding="utf-8"))
+
+    def test_deprecated_and_array_allowlist_forms_cannot_be_combined(self):
+        config = self.config()
+        config["allowlist"] = {"paths": [r"^legacy/.*$"]}
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertRaisesRegex(ValueError, "cannot be combined"):
+                write_toml_config(config, pathlib.Path(directory) / "bad.toml")
+        config = self.config()
+        config["rules"][0]["allowlist"] = {"paths": [r"^legacy/.*$"]}
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertRaisesRegex(ValueError, "cannot be combined"):
+                write_toml_config(config, pathlib.Path(directory) / "bad-rule.toml")
+
+    def test_unsupported_allowlist_condition_and_regex_target_fail_closed(self):
+        for key, value in (("condition", "XOR"), ("regexTarget", "unknown")):
+            config = self.config()
+            config["allowlists"][0][key] = value
+            with self.subTest(key=key):
+                with tempfile.TemporaryDirectory() as directory:
+                    with self.assertRaisesRegex(ValueError, "not supported"):
+                        write_toml_config(config, pathlib.Path(directory) / "bad.toml")
+
+    def test_extend_path_and_use_default_conflict_is_rejected(self):
+        config = self.config()
+        config["extend"]["useDefault"] = True
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertRaisesRegex(ValueError, "cannot be set together"):
+                write_toml_config(config, pathlib.Path(directory) / "bad.toml")
 
     def test_output_is_written_atomically_with_private_permissions(self):
         config = self.config()

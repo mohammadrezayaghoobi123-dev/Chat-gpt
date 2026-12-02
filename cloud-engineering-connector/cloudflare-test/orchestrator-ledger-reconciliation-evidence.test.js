@@ -3,8 +3,8 @@ import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it, vi } from "vitest";
 import {
   createAgentWorkerAssertion,
-  createScheduledWorkerAssertion,
 } from "../orchestrator-worker-identity.js";
+import { createTaskWithAdmission } from "./task-admission-test-helper.js";
 import { canonicalJson } from "../orchestrator-protocol.js";
 import { validateReconciliationEvidenceConfig } from "../orchestrator-reconciliation-evidence.js";
 
@@ -95,32 +95,26 @@ async function workerAssertion(operation, nowMs, taskId) {
 
 async function createScheduledTask(instance, taskId) {
   const { keySet } = await evidenceKeyMaterial();
-  instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
   instance.env.LEDGER_RECONCILIATION_EVIDENCE_KEYS = keySet;
   instance.env.LEDGER_RECONCILIATION_EVIDENCE_ISSUERS = ALLOWED_ISSUERS;
-  const assertion = await createScheduledWorkerAssertion(WORKER_KEYS, "worker", {
-    subject: "orchestrator-scheduler",
-    role: "system",
-    operation: "createTask",
-    nowMs: NOW,
-  });
-  const result = await instance.createTask({
-    task: {
-      taskId,
-      tenantId: TENANT_ID,
-      projectId: PROJECT_ID,
-      executorId: WORKER_ID,
-      state: "SCHEDULED",
-      version: 1,
-      createdAt: NOW,
-      updatedAt: NOW,
-      agentRound: 0,
-    },
+  const task = {
+    taskId,
+    tenantId: TENANT_ID,
+    projectId: PROJECT_ID,
+    executorId: WORKER_ID,
+    state: "SCHEDULED",
+    version: 1,
+    createdAt: NOW,
+    updatedAt: NOW,
+    agentRound: 0,
+  };
+  const result = await createTaskWithAdmission(instance, {
+    task,
     idempotencyKey: "create-" + taskId,
     inputHash: "c".repeat(64),
     now: NOW,
-    workerId: "orchestrator-scheduler",
-    workerAssertion: assertion,
+    workerKeySet: WORKER_KEYS,
+    workerKid: "worker",
   });
   expect(result).toMatchObject({ created: true });
 }

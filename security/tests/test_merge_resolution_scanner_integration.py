@@ -283,7 +283,7 @@ class MergeResolutionScannerIntegrationTests(unittest.TestCase):
 
             result = self.run_scanner(repo, config, summary_path, expected=1)
 
-            self.assertIn("replace refs", result.stderr.lower())
+            self.assertIn("replace_refs_present", result.stderr.lower())
             self.assertFalse(summary_path.exists(), "an incomplete replace-ref snapshot must not emit a coverage summary")
 
 

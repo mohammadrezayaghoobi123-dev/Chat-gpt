@@ -159,53 +159,26 @@ esac
         self.assertEqual(self.calls(), ["gitleaks-baseline", "validator-baseline"])
         self.assert_temp_workspace_cleaned()
 
-    def test_necessity_scan_must_return_findings_exit_code(self):
-        result = self.run_orchestrator(NECESSITY_STATUS=0)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertEqual(
-            self.calls(),
-            [
-                "gitleaks-baseline",
-                "validator-baseline",
-                "validator-config",
-                "gitleaks-necessity",
-            ],
-        )
-        self.assert_temp_workspace_cleaned()
-
-    def test_necessity_report_validator_failure_stops_success(self):
-        result = self.run_orchestrator(NECESSITY_VALIDATOR_STATUS=1)
-        self.assertEqual(result.returncode, 1, result.stderr)
-        self.assertEqual(
-            self.calls(),
-            [
-                "gitleaks-baseline",
-                "validator-baseline",
-                "validator-config",
-                "gitleaks-necessity",
-                "validator-necessity",
-            ],
-        )
-        self.assert_temp_workspace_cleaned()
-
-    def test_both_history_scans_keep_all_ref_scope(self):
+    def test_legacy_necessity_proof_is_explicitly_not_run_without_reviewed_manifest(self):
         result = self.run_orchestrator()
         self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("NECESSITY_NOT_RUN", result.stdout)
+        self.assertIn("UNKNOWN", result.stdout)
+        self.assertEqual(self.calls(), ["gitleaks-baseline", "validator-baseline"])
         arguments = self.args_log.read_text(encoding="utf-8").splitlines()
-        self.assertEqual(arguments.count("--log-opts=--all"), 2, arguments)
+        self.assertEqual(arguments.count("--log-opts=--all"), 1, arguments)
+        self.assertNotIn("--necessity-report", arguments)
+        self.assertNotIn("--necessity-config", arguments)
+        self.assert_temp_workspace_cleaned()
 
-    def test_successful_sequence_is_ordered_and_cleans_temporary_files(self):
+    def test_successful_baseline_scan_does_not_claim_necessity_proof(self):
         result = self.run_orchestrator()
         self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("full-history baseline: PASS", result.stdout)
+        self.assertIn("NECESSITY_NOT_RUN", result.stdout)
         self.assertEqual(
             self.calls(),
-            [
-                "gitleaks-baseline",
-                "validator-baseline",
-                "validator-config",
-                "gitleaks-necessity",
-                "validator-necessity",
-            ],
+            ["gitleaks-baseline", "validator-baseline"],
         )
         self.assert_temp_workspace_cleaned()
 
@@ -237,26 +210,30 @@ class GitleaksNecessityContractTests(unittest.TestCase):
             reparsed = tomllib.loads(output.read_text(encoding="utf-8"))
             self.assertEqual(reparsed, reduced)
 
-    def test_necessity_report_requires_exactly_thirteen_unique_expected_tuples(self):
-        expected = [
+    def test_necessity_report_requires_exactly_thirteen_unique_full_coordinate_findings(self):
+        manifest = [
             {
                 "Commit": commit,
                 "File": path,
-                "StartLine": line_number,
                 "RuleID": "generic-api-key",
+                "StartLine": line_number,
+                "StartColumn": index,
+                "EndLine": line_number,
+                "EndColumn": index + 12,
             }
-            for commit, path, line_number in EXPECTED_LINE_EXCEPTIONS.values()
+            for index, (commit, path, line_number) in enumerate(
+                EXPECTED_LINE_EXCEPTIONS.values(), start=1
+            )
         ]
-        self.assertEqual(verify_necessity_report(expected), [])
-        self.assertTrue(verify_necessity_report(expected[:-1]))
-        self.assertTrue(verify_necessity_report(expected + [expected[0]]))
-        self.assertTrue(verify_necessity_report(expected + [{
-            "Commit": "f" * 40,
-            "File": "unexpected.txt",
-            "StartLine": 1,
-            "RuleID": "generic-api-key",
-        }]))
-        self.assertTrue(verify_necessity_report([{"Commit": "not-a-sha"}]))
+        self.assertEqual(verify_necessity_report(manifest, manifest), [])
+        self.assertTrue(verify_necessity_report(manifest[:-1], manifest))
+        duplicate_report = manifest + [manifest[0]]
+        self.assertTrue(verify_necessity_report(duplicate_report, manifest))
+        changed_column = [dict(item) for item in manifest]
+        changed_column[0]["StartColumn"] += 1
+        self.assertTrue(verify_necessity_report(changed_column, manifest))
+        self.assertTrue(verify_necessity_report([{"Commit": "not-a-sha"}], manifest))
+        self.assertTrue(verify_necessity_report(manifest, manifest[:-1]))
 
 
 if __name__ == "__main__":

@@ -376,55 +376,134 @@ def verify_baseline_report(report: object) -> list[str]:
     return []
 
 
-def verify_necessity_report(report: object) -> list[str]:
-    """Verify the redacted report contains exactly the 13 expected finding tuples."""
+def canonical_finding_identity(finding: object) -> tuple[str, str, str, int, int, int, int] | None:
+    """Return the full, redacted-safe Gitleaks Finding identity.
+
+    Identity is (Commit, File, RuleID, StartLine, StartColumn, EndLine, EndColumn).
+    Gitleaks JSON Finding exposes all four source coordinates; omitting any of
+    them can conflate distinct matches in the same file and line.
+    """
+    if not isinstance(finding, dict):
+        return None
+
+    commit = finding.get("Commit")
+    path = finding.get("File")
+    rule = finding.get("RuleID")
+    coordinates = (
+        finding.get("StartLine"),
+        finding.get("StartColumn"),
+        finding.get("EndLine"),
+        finding.get("EndColumn"),
+    )
+    if (
+        not isinstance(commit, str)
+        or re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", commit) is None
+        or not isinstance(path, str)
+        or not path
+        or path.startswith("/")
+        or "\\x00" in path
+        or not isinstance(rule, str)
+        or not rule
+    ):
+        return None
+    if any(type(value) is not int or value < 1 for value in coordinates):
+        return None
+
+    start_line, start_column, end_line, end_column = coordinates
+    if end_line < start_line:
+        return None
+    if end_line == start_line and end_column <= start_column:
+        return None
+
+    return (
+        commit,
+        path,
+        rule,
+        start_line,
+        start_column,
+        end_line,
+        end_column,
+    )
+
+
+def verify_necessity_report(report: object, expected_findings: object) -> list[str]:
+    """Compare redacted findings with an independently reviewed full-coordinate manifest.
+
+    The expected manifest is an array of Gitleaks-shaped records containing only
+    the seven canonical identity fields. Secret, Match, Line, author, and message
+    fields are neither required nor emitted. The manifest must bind exactly one
+    full-coordinate identity to each of the 13 pinned historical line exceptions.
+    """
     from collections import Counter
 
-    expected = Counter(
+    if not isinstance(expected_findings, list):
+        return ["necessity manifest must be a JSON array of full-coordinate findings"]
+    if len(expected_findings) != len(EXPECTED_LINE_EXCEPTIONS):
+        return [
+            "necessity manifest must contain exactly "
+            f"{len(EXPECTED_LINE_EXCEPTIONS)} full-coordinate findings"
+        ]
+
+    expected = Counter()
+    expected_source_keys = Counter()
+    expected_errors = 0
+    manifest_fields = {
+        "Commit", "File", "RuleID", "StartLine",
+        "StartColumn", "EndLine", "EndColumn",
+    }
+    for finding in expected_findings:
+        if not isinstance(finding, dict) or set(finding) != manifest_fields:
+            expected_errors += 1
+            continue
+        identity = canonical_finding_identity(finding)
+        if identity is None:
+            expected_errors += 1
+            continue
+        commit, path, rule, start_line, _start_column, _end_line, _end_column = identity
+        expected[(identity)] += 1
+        expected_source_keys[(commit, path, start_line, rule)] += 1
+
+    pinned_source_keys = Counter(
         (commit, path, line_number, "generic-api-key")
         for commit, path, line_number in EXPECTED_LINE_EXCEPTIONS.values()
     )
-    observed = Counter()
-    malformed = 0
+    errors: list[str] = []
+    if expected_errors:
+        errors.append(f"necessity manifest contains malformed full-coordinate records: {expected_errors}")
+    if any(count != 1 for count in expected.values()):
+        errors.append("necessity manifest contains duplicate full-coordinate identities")
+    if expected_source_keys != pinned_source_keys:
+        errors.append("necessity manifest does not bind exactly to the 13 pinned commit/path/line/rule records")
+    if errors:
+        return errors
+
     if not isinstance(report, list):
         return ["necessity report must be a JSON array"]
-    for finding in report:
-        if not isinstance(finding, dict):
-            malformed += 1
-            continue
-        commit = finding.get("Commit")
-        path = finding.get("File")
-        line_number = finding.get("StartLine")
-        rule = finding.get("RuleID")
-        if (
-            not isinstance(commit, str)
-            or re.fullmatch(r"[0-9a-f]{40}", commit) is None
-            or not isinstance(path, str)
-            or not path
-            or not isinstance(line_number, int)
-            or isinstance(line_number, bool)
-            or line_number < 1
-            or rule != "generic-api-key"
-        ):
-            malformed += 1
-            continue
-        observed[(commit, path, line_number, rule)] += 1
 
-    errors: list[str] = []
+    observed = Counter()
+    malformed = 0
+    for finding in report:
+        identity = canonical_finding_identity(finding)
+        if identity is None:
+            malformed += 1
+            continue
+        observed[identity] += 1
+
     if malformed:
-        errors.append(f"necessity report contains malformed finding records: {malformed}")
+        errors.append(f"necessity report contains malformed full-coordinate records: {malformed}")
     missing = sum((expected - observed).values())
     extra = sum((observed - expected).values())
     duplicate = sum(count - 1 for count in observed.values() if count > 1)
     if duplicate:
-        errors.append(f"necessity report contains duplicate finding tuples: {duplicate}")
+        errors.append(f"necessity report contains duplicate full-coordinate findings: {duplicate}")
     if missing:
-        errors.append(f"necessity report is missing expected finding tuples: {missing}")
+        errors.append(f"necessity report is missing expected full-coordinate findings: {missing}")
     if extra:
-        errors.append(f"necessity report contains unexpected finding tuples: {extra}")
-    if sum(observed.values()) + malformed != 13:
+        errors.append(f"necessity report contains unexpected full-coordinate findings: {extra}")
+    if sum(observed.values()) + malformed != len(EXPECTED_LINE_EXCEPTIONS):
         errors.append(
-            f"necessity report must contain exactly 13 records, observed {sum(observed.values()) + malformed}"
+            "necessity report must contain exactly "
+            f"{len(EXPECTED_LINE_EXCEPTIONS)} records, observed {sum(observed.values()) + malformed}"
         )
     return errors
 
@@ -490,6 +569,7 @@ def main() -> int:
     parser.add_argument("--baseline-report", default=None, help="Require a valid empty redacted baseline report before downstream diagnostics.")
     parser.add_argument("--necessity-config", default=None, help="Write a diagnostic config with exactly 13 new line exceptions removed.")
     parser.add_argument("--necessity-report", default=None, help="Verify the redacted report against the exact 13 expected finding tuples.")
+    parser.add_argument("--necessity-manifest", default=None, help="Independent JSON array of 13 redacted-safe full-coordinate Finding identities; required with --necessity-report.")
     args = parser.parse_args()
     config_path = pathlib.Path(args.config).resolve()
     try:
@@ -525,19 +605,24 @@ def main() -> int:
             print(f"Necessity config generation failed: {type(exc).__name__}")
             return 2
         print("PASS: diagnostic config preserves 15 baseline entries and 2 fixtures; removes exactly 13 new exceptions.")
-    if args.necessity_report:
+    if args.necessity_report or args.necessity_manifest:
+        if not args.necessity_report or not args.necessity_manifest:
+            print("Necessity verification requires both --necessity-report and --necessity-manifest.")
+            return 2
         try:
             with pathlib.Path(args.necessity_report).open("r", encoding="utf-8") as handle:
                 necessity_report = json.load(handle)
-        except (OSError, json.JSONDecodeError) as exc:
-            print(f"Necessity report load failed: {type(exc).__name__}")
+            with pathlib.Path(args.necessity_manifest).open("r", encoding="utf-8") as handle:
+                necessity_manifest = json.load(handle)
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+            print(f"Necessity evidence load failed: {type(exc).__name__}")
             return 2
-        necessity_errors = verify_necessity_report(necessity_report)
+        necessity_errors = verify_necessity_report(necessity_report, necessity_manifest)
         if necessity_errors:
             for error in necessity_errors:
                 print(f"FAIL: {error}")
             return 1
-        print("PASS: redacted necessity report contains exactly the 13 expected finding tuples.")
+        print("PASS: redacted necessity report matches the independent full-coordinate manifest.")
     if args.report:
         try:
             with pathlib.Path(args.report).open("r", encoding="utf-8") as handle:

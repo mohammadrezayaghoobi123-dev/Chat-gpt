@@ -126,7 +126,9 @@ def scan_repository(repo: pathlib.Path, gitleaks_bin: str, config_path: pathlib.
     )
     initial = initial_observation["inventory"]
     if initial["snapshot_status"] != "complete":
-        raise ScanError("Git ref/object snapshot is incomplete: " + ",".join(initial["reasons"]))
+        diagnostics = initial_observation.get("diagnostics", [])
+        detail = sorted(set(initial["reasons"]) | set(diagnostics))
+        raise ScanError("Git ref/object snapshot is incomplete: " + ",".join(detail))
     raw_refs_snapshot = initial_observation["raw_refs_after"]
     reachable_snapshot = initial_observation["reachable_commits"]
 

@@ -16,7 +16,11 @@ function decodeBase64Url(value) {
   }
   const normalized = value.replace(/-/g, "+").replace(/_/g, "/");
   const binary = atob(normalized + "=".repeat((4 - normalized.length % 4) % 4));
-  return Uint8Array.from(binary, character => character.charCodeAt(0));
+  const decoded = Uint8Array.from(binary, character => character.charCodeAt(0));
+  if (encodeBase64Url(decoded) !== value) {
+    throw new TypeError("Non-canonical reconciliation signature encoding.");
+  }
+  return decoded;
 }
 
 function encodeBase64Url(bytes) {

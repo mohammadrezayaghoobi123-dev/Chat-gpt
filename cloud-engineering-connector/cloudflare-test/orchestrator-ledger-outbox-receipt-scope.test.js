@@ -2,6 +2,7 @@ import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { createScheduledWorkerAssertion } from "../orchestrator-worker-identity.js";
+import { createTaskWithAdmission } from "./task-admission-test-helper.js";
 
 function ledgerFor(name) {
   return env.ORCHESTRATOR_LEDGER.get(env.ORCHESTRATOR_LEDGER.idFromName(name));
@@ -52,11 +53,14 @@ describe("OrchestratorLedger outbox receipt tenant/project binding", () => {
       const eventType = "task.created";
       const idempotencyKey = "receipt-scope-idem";
       const createdAt = now - 4;
-      sql.exec(
-        "INSERT INTO orchestrator_tasks (task_id, idempotency_key, input_hash, state, version, task_json, created_at, updated_at, tenant_id, project_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        task.taskId, "task-scope-idem", "a".repeat(64), task.state, task.version,
-        JSON.stringify(task), task.createdAt, task.updatedAt, task.tenantId, task.projectId,
-      );
+      const admitted = await createTaskWithAdmission(instance, {
+        task,
+        idempotencyKey: "task-scope-idem",
+        inputHash: "a".repeat(64),
+        now,
+        workerKeySet: keySet,
+      });
+      expect(admitted.created).toBe(true);
       sql.exec(
         "INSERT INTO orchestrator_outbox_events (event_id, idempotency_key, task_id, event_type, payload_json, status, attempts, lease_generation, lease_until, created_at, updated_at, tenant_id, project_id) VALUES (?, ?, ?, ?, ?, 'PENDING', 0, 0, 0, ?, ?, ?, ?)",
         eventId, idempotencyKey, task.taskId, eventType, payloadJson, createdAt, createdAt,
@@ -69,7 +73,9 @@ describe("OrchestratorLedger outbox receipt tenant/project binding", () => {
         leaseMs: 5_000,
         now,
       });
-      expect(claimed).toMatchObject({ claimed: true, leaseGeneration: 1 });
+      // A malformed cross-tenant Outbox row cannot be claimed even when
+      // its Task has a valid Receipt for a different tenant/project.
+      expect(claimed).toEqual({ claimed: false, reason: "NO_OUTBOX_AVAILABLE" });
 
       const result = await instance.recordOutboxReceipt({
         eventId,
@@ -88,10 +94,9 @@ describe("OrchestratorLedger outbox receipt tenant/project binding", () => {
         now,
       });
 
-      expect(result).toMatchObject({
+      expect(result).toEqual({
         recorded: false,
-        blocked: true,
-        reason: "TASK_VERSION_FENCED",
+        reason: "TASK_ADMISSION_REQUIRED",
       });
       expect(sql.exec("SELECT COUNT(*) AS count FROM orchestrator_outbox_receipts").one().count).toBe(0);
     });

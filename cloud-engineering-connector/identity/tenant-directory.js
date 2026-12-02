@@ -182,10 +182,12 @@ export class TenantDirectory extends DurableObject {
         "admission_id TEXT NOT NULL, admission_receipt_jti TEXT NOT NULL, " +
         "membership_id TEXT NOT NULL, membership_version INTEGER NOT NULL CHECK(membership_version>0), " +
         "policy_scope_epoch INTEGER NOT NULL CHECK(policy_scope_epoch>=0), policy_rule_version INTEGER NOT NULL CHECK(policy_rule_version>0), " +
-        "policy_decision_id TEXT NOT NULL, policy_rule_resource_digest TEXT NOT NULL, action TEXT NOT NULL, " +
+        "policy_decision_id TEXT NOT NULL, " +
+        "policy_rule_resource_digest TEXT NOT NULL CHECK(policy_rule_resource_digest='*' OR (length(policy_rule_resource_digest)=64 AND policy_rule_resource_digest NOT GLOB '*[^0-9a-f]*')), " +
+        "action TEXT NOT NULL CHECK(length(action) BETWEEN 1 AND 128), " +
         "resource_digest TEXT NOT NULL CHECK(length(resource_digest)=64 AND resource_digest NOT GLOB '*[^0-9a-f]*'), " +
         "task_version INTEGER NOT NULL CHECK(task_version>0), task_state TEXT NOT NULL CHECK(task_state IN ('SCHEDULED','RUNNING','VERIFYING')), " +
-        "executor_id TEXT NOT NULL, lease_generation INTEGER NOT NULL CHECK(lease_generation>0), created_at INTEGER NOT NULL, " +
+        "executor_id TEXT NOT NULL, lease_generation INTEGER NOT NULL CHECK(lease_generation>0), created_at INTEGER NOT NULL CHECK(created_at>0), " +
         "UNIQUE(tenant_id, project_id, task_id, lease_generation))"
       );
       sql.exec("CREATE INDEX IF NOT EXISTS tenant_directory_start_reservations_by_task ON tenant_directory_execution_start_reservations(tenant_id, project_id, task_id, created_at)");

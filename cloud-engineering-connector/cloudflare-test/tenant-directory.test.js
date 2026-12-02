@@ -807,7 +807,7 @@ describe("persistent Tenant Directory", () => {
     const projectId = "project-version-exhaustion";
     const action = "project.read";
     const adapters = adaptersFor(tenantId);
-    const keySet = JSON.stringify({ test: "g".repeat(64) });
+    const keySet = JSON.stringify({ test: "7".repeat(64) });
     const now = 1_800_200_000_000;
     await configureDirectory(tenantId, keySet);
 

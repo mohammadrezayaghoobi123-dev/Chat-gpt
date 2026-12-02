@@ -35,11 +35,104 @@ function decodeBase64Url(value, maxBytes) {
   return decoded;
 }
 
+const MAX_JSON_NESTING = 16;
+
+function skipJsonWhitespace(source, cursor) {
+  while (source[cursor] === " " || source[cursor] === "\\t" ||
+      source[cursor] === "\\n" || source[cursor] === "\\r") {
+    cursor += 1;
+  }
+  return cursor;
+}
+
+function readJsonString(source, cursor) {
+  const start = cursor;
+  cursor += 1;
+  while (cursor < source.length) {
+    const character = source[cursor];
+    if (character === "\\\\") {
+      cursor += 2;
+      continue;
+    }
+    if (character === '"') {
+      return {
+        value: JSON.parse(source.slice(start, cursor + 1)),
+        next: cursor + 1,
+      };
+    }
+    if (character.charCodeAt(0) < 0x20) {
+      throw new TypeError("Invalid JSON string.");
+    }
+    cursor += 1;
+  }
+  throw new TypeError("Unterminated JSON string.");
+}
+
+function scanUniqueJsonValue(source, cursor, depth) {
+  if (depth > MAX_JSON_NESTING) {
+    throw new TypeError("JSON nesting limit exceeded.");
+  }
+  cursor = skipJsonWhitespace(source, cursor);
+  const marker = source[cursor];
+
+  if (marker === '"') {
+    return readJsonString(source, cursor).next;
+  }
+
+  if (marker === "{") {
+    cursor = skipJsonWhitespace(source, cursor + 1);
+    const names = new Set();
+    if (source[cursor] === "}") return cursor + 1;
+    while (cursor < source.length) {
+      if (source[cursor] !== '"') throw new TypeError("Invalid JSON object key.");
+      const key = readJsonString(source, cursor);
+      if (names.has(key.value)) throw new TypeError("Duplicate JSON object key.");
+      names.add(key.value);
+      cursor = skipJsonWhitespace(source, key.next);
+      if (source[cursor] !== ":") throw new TypeError("Invalid JSON object member.");
+      cursor = scanUniqueJsonValue(source, cursor + 1, depth + 1);
+      cursor = skipJsonWhitespace(source, cursor);
+      if (source[cursor] === "}") return cursor + 1;
+      if (source[cursor] !== ",") throw new TypeError("Invalid JSON object delimiter.");
+      cursor = skipJsonWhitespace(source, cursor + 1);
+    }
+    throw new TypeError("Unterminated JSON object.");
+  }
+
+  if (marker === "[") {
+    cursor = skipJsonWhitespace(source, cursor + 1);
+    if (source[cursor] === "]") return cursor + 1;
+    while (cursor < source.length) {
+      cursor = scanUniqueJsonValue(source, cursor, depth + 1);
+      cursor = skipJsonWhitespace(source, cursor);
+      if (source[cursor] === "]") return cursor + 1;
+      if (source[cursor] !== ",") throw new TypeError("Invalid JSON array delimiter.");
+      cursor = skipJsonWhitespace(source, cursor + 1);
+    }
+    throw new TypeError("Unterminated JSON array.");
+  }
+
+  const start = cursor;
+  while (cursor < source.length && !/[\\s,\\]}]/.test(source[cursor])) {
+    cursor += 1;
+  }
+  if (cursor === start) throw new TypeError("Invalid JSON value.");
+  return cursor;
+}
+
+function parseJsonWithUniqueObjectKeys(source) {
+  const end = scanUniqueJsonValue(source, 0, 0);
+  if (skipJsonWhitespace(source, end) !== source.length) {
+    throw new TypeError("Unexpected trailing JSON content.");
+  }
+  return JSON.parse(source);
+}
+
 function parsePublicKeySet(keySet) {
   if (typeof keySet !== "string" || keySet.length > MAX_KEY_SET_BYTES) {
     throw new TypeError("Reconciliation public key set unavailable.");
   }
-  const keys = JSON.parse(keySet);
+  const keys = parseJsonWithUniqueObjectKeys(keySet);
   if (!keys || typeof keys !== "object" || Array.isArray(keys)) {
     throw new TypeError("Invalid reconciliation public key set.");
   }
@@ -75,7 +168,7 @@ function allowedIssuers(value) {
   if (typeof value !== "string" || value.length > 2048) {
     throw new TypeError("Issuer policy unavailable.");
   }
-  const issuers = JSON.parse(value);
+  const issuers = parseJsonWithUniqueObjectKeys(value);
   if (!Array.isArray(issuers) || issuers.length < 1 || issuers.length > 16 ||
       issuers.some(issuer => typeof issuer !== "string" || !ID.test(issuer)) ||
       new Set(issuers).size !== issuers.length) {

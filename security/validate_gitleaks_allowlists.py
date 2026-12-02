@@ -624,17 +624,39 @@ def _validate_gitleaks_toml_model(config: object) -> dict:
     return root
 
 
+def _toml_key(value: object) -> str:
+    if not isinstance(value, str) or not value:
+        raise ValueError("TOML keys must be non-empty strings")
+    return json.dumps(value, ensure_ascii=False)
+
+
 def _toml_inline_value(value: object) -> str:
-    try:
-        return json.dumps(value, ensure_ascii=False, allow_nan=False)
-    except (TypeError, ValueError) as exc:
-        raise ValueError(f"unsupported TOML value type: {type(value).__name__}") from exc
+    """Encode TOML values recursively; JSON object syntax is not TOML inline-table syntax."""
+    if isinstance(value, str):
+        return json.dumps(value, ensure_ascii=False)
+    if type(value) is bool:
+        return "true" if value else "false"
+    if type(value) is int:
+        return str(value)
+    if type(value) is float:
+        if not math.isfinite(value):
+            raise ValueError("TOML floating-point values must be finite")
+        return repr(value)
+    if isinstance(value, list):
+        return "[" + ", ".join(_toml_inline_value(item) for item in value) + "]"
+    if isinstance(value, dict):
+        entries = [
+            f"{_toml_key(key)} = {_toml_inline_value(item)}"
+            for key, item in value.items()
+        ]
+        return "{ " + ", ".join(entries) + " }" if entries else "{}"
+    raise ValueError(f"unsupported TOML value type: {type(value).__name__}")
 
 
 def _append_inline_table(lines: list[str], key: str, value: dict) -> None:
     lines.extend(["", f"[{key}]"])
     for field, item in value.items():
-        lines.append(f"{field} = {_toml_inline_value(item)}")
+        lines.append(f"{_toml_key(field)} = {_toml_inline_value(item)}")
 
 
 def _append_array_of_tables(lines: list[str], key: str, value: list[dict]) -> None:
@@ -644,7 +666,7 @@ def _append_array_of_tables(lines: list[str], key: str, value: list[dict]) -> No
     for table in value:
         lines.extend(["", f"[[{key}]]"])
         for field, item in table.items():
-            lines.append(f"{field} = {_toml_inline_value(item)}")
+            lines.append(f"{_toml_key(field)} = {_toml_inline_value(item)}")
 
 
 def write_toml_config(config: dict, destination: pathlib.Path) -> None:

@@ -2,7 +2,8 @@ import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { createScheduledWorkerAssertion } from "../orchestrator-worker-identity.js";
-const NOW = 1_800_000_000_000;
+import { createTestTaskAdmissionGrant } from "./helpers/admission-fixture.js";
+const NOW = Date.now();
 const KEY_SET = JSON.stringify({ test: "a".repeat(64) });
 const WORKER_ID = "orchestrator-scheduler";
 function ledgerFor(name) {
@@ -14,10 +15,13 @@ async function createTask(instance, { taskId, state, tenantId = "tenant-alpha",
   const workerAssertion = await createScheduledWorkerAssertion(KEY_SET, "test", {
     subject: WORKER_ID, role: "system", operation: "createTask", nowMs: NOW,
   });
-  return instance.createTask({ task: { taskId, tenantId, projectId, state, version: 1,
-    createdAt: NOW, updatedAt: NOW, ...(executorId === undefined ? {} : { executorId }), agentRound: 0 },
-    idempotencyKey: "idempotency-" + taskId, inputHash: "b".repeat(64), now: NOW,
-    workerId: WORKER_ID, workerAssertion });
+  const task = { taskId, tenantId, projectId, state, version: 1,
+    createdAt: NOW, updatedAt: NOW, ...(executorId === undefined ? {} : { executorId }), agentRound: 0 };
+  const idempotencyKey = "idempotency-" + taskId;
+  const inputHash = "b".repeat(64);
+  const { grant } = await createTestTaskAdmissionGrant(instance, { task, idempotencyKey, inputHash, now: NOW });
+  return instance.createTask({ task, idempotencyKey, inputHash, now: NOW,
+    workerId: WORKER_ID, workerAssertion, admissionGrant: grant });
 }
 async function claimCandidates(instance, taskId) {
   return instance.ctx.storage.sql.exec(

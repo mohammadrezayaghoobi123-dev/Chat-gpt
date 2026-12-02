@@ -69,6 +69,12 @@ async function insertTaskAndOutbox(instance, { taskId, eventId, createdAt }) {
   expect(admitted.created).toBe(true);
   instance.env.LEDGER_WORKER_ASSERTION_KEYS = KEY_SET;
   const sql = instance.ctx.storage.sql;
+  // This suite targets task.created receipt behavior; keep the atomic
+  // task.admitted event out of this fixture's publisher candidate set.
+  sql.exec(
+    "UPDATE orchestrator_outbox_events SET retry_state = 'DEAD_LETTER', last_error_code = 'TEST_FIXTURE_ISOLATION', dead_lettered_at = ?, updated_at = ? WHERE task_id = ? AND event_type = 'task.admitted'",
+    createdAt, createdAt, taskId,
+  );
   sql.exec(
     "INSERT INTO orchestrator_outbox_events (event_id, idempotency_key, task_id, event_type, payload_json, status, attempts, lease_worker_id, lease_generation, lease_until, created_at, updated_at, tenant_id, project_id) VALUES (?, ?, ?, ?, ?, 'PENDING', 0, NULL, 0, 0, ?, ?, ?, ?)",
     eventId, idempotencyKey, taskId, "task.created", JSON.stringify(payload),

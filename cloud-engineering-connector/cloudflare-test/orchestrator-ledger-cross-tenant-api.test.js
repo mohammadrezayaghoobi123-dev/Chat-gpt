@@ -1,6 +1,6 @@
 import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { createAgentWorkerAssertion } from "../orchestrator-worker-identity.js";
 
 function ledgerFor(name) {
@@ -146,32 +146,23 @@ describe("OrchestratorLedger cross-tenant API isolation", () => {
         }),
       ]);
 
-      // This fixture uses a deterministic synthetic timestamp. Align the
-      // Durable Object wall clock with that fixture instead of relying on the
-      // runner's real wall clock (claimTask now correctly uses Date.now at commit).
-      const wallClock = vi.spyOn(Date, "now").mockReturnValue(now);
-      let fallbackClaim;
-      try {
-        fallbackClaim = await instance.claimTask({
-          workerId: "worker-a",
-          workerAssertion: await createAgentWorkerAssertion(
-            JSON.stringify({ test: keyHex }), "test", {
-              subject: "worker-a",
-              operation: "claimTask",
-              tenantId: "tenant-beta",
-              projectId: "project-blue",
-              taskId: null,
-              nowMs: now,
-            },
-          ),
-          leaseMs: 5_000,
-          now,
-          tenantId: "tenant-beta",
-          projectId: "project-blue",
-        });
-      } finally {
-        wallClock.mockRestore();
-      }
+      const fallbackClaim = await instance.claimTask({
+        workerId: "worker-a",
+        workerAssertion: await createAgentWorkerAssertion(
+          JSON.stringify({ test: keyHex }), "test", {
+            subject: "worker-a",
+            operation: "claimTask",
+            tenantId: "tenant-beta",
+            projectId: "project-blue",
+            taskId: null,
+            nowMs: now,
+          },
+        ),
+        leaseMs: 5_000,
+        now,
+        tenantId: "tenant-beta",
+        projectId: "project-blue",
+      });
       expect(fallbackClaim).toMatchObject({ claimed: false, reason: "NO_TASK_AVAILABLE" });
 
       expect(instance.getTask({

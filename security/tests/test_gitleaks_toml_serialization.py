@@ -127,6 +127,33 @@ class GitleaksTomlSerializationTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "non-negative integer"):
                 write_toml_config(config, pathlib.Path(directory) / "config.toml")
 
+    def test_empty_root_allowlists_stays_outside_extend_table(self):
+        config = {
+            "title": "first-parent safety config",
+            "extend": {"useDefault": True},
+            "allowlists": [],
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            destination = pathlib.Path(directory) / "first-parent.toml"
+            write_toml_config(config, destination)
+            with destination.open("rb") as handle:
+                parsed = tomllib.load(handle)
+            self.assertEqual(parsed, config)
+            self.assertEqual(parsed["allowlists"], [])
+            self.assertNotIn("allowlists", parsed["extend"])
+
+    def test_empty_root_rules_and_allowlists_stay_outside_extend_table(self):
+        config = {
+            "extend": {"useDefault": True},
+            "rules": [],
+            "allowlists": [],
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            destination = pathlib.Path(directory) / "empty-root-arrays.toml"
+            write_toml_config(config, destination)
+            with destination.open("rb") as handle:
+                self.assertEqual(tomllib.load(handle), config)
+
     def test_empty_rules_and_allowlists_are_preserved(self):
         config = {"rules": [], "allowlists": []}
         with tempfile.TemporaryDirectory() as directory:

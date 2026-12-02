@@ -71,7 +71,8 @@ jobs:
         run: |
           node --input-type=module <<'NODE'
           import assert from 'node:assert/strict';
-          import { appendFileSync, readFileSync } from 'node:fs';
+          import { appendFileSync, readFileSync, readdirSync } from 'node:fs';
+          import { extname, join } from 'node:path';
 
           const account = process.env.CLOUDFLARE_ACCOUNT_ID;
           const token = process.env.CLOUDFLARE_API_TOKEN;
@@ -101,16 +102,27 @@ jobs:
             'Staging MCP rate-limit namespace must match the pinned configuration',
           );
 
-          const workerSource = readFileSync('worker.js', 'utf8');
-          const entrySource = readFileSync('index.js', 'utf8');
+          function readRuntimeSourceTree(directory) {
+            const chunks = [];
+            for (const entry of readdirSync(directory, { withFileTypes: true })) {
+              if (entry.isDirectory()) {
+                if (['node_modules', 'test', 'cloudflare-test', 'docs', '.wrangler'].includes(entry.name)) continue;
+                chunks.push(readRuntimeSourceTree(join(directory, entry.name)));
+              } else if (entry.isFile() && ['.js', '.mjs', '.ts'].includes(extname(entry.name))) {
+                chunks.push(readFileSync(join(directory, entry.name), 'utf8'));
+              }
+            }
+            return chunks.join('\\n');
+          }
+
           const legacyWriteControl = bindings.find(binding =>
             binding.name === 'WRITE_CONTROL' && binding.type === 'durable_object_namespace',
           );
           if (legacyWriteControl) {
             assert.equal(
-              /WRITE_CONTROL|WriteControl/.test(workerSource + entrySource),
+              /WRITE_CONTROL|WriteControl/.test(readRuntimeSourceTree('.')),
               false,
-              'Legacy WRITE_CONTROL is referenced by source; require manual reconciliation before detaching its binding',
+              'Legacy WRITE_CONTROL is referenced by runtime source; require manual reconciliation before detaching its binding',
             );
           }
 
@@ -144,6 +156,50 @@ jobs:
             rateLimiterBindingVerified: true,
             legacyWriteControlUnreferenced: Boolean(legacyWriteControl),
             secretValuesReadOrLogged: false,
+          }));
+          NODE
+
+      - name: Verify current Staging endpoint before release
+        run: |
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';
+
+          const base = process.env.STAGING_MCP_URL;
+          assert.ok(base?.startsWith('https://'), 'Staging MCP URL must use HTTPS');
+
+          const health = await fetch(new URL('/healthz', base), {
+            signal: AbortSignal.timeout(15000),
+          });
+          assert.equal(health.status, 200, 'Existing Staging /healthz must be healthy before release');
+          const healthBody = await health.json();
+          assert.equal(healthBody.status, 'ok');
+          assert.equal(healthBody.service, 'cloud-engineering-connector');
+          assert.equal(healthBody.execution, 'cloudflare-workers');
+
+          const denied = await fetch(new URL('/mcp', base), {
+            method: 'POST',
+            headers: {
+              'content-type': 'application/json',
+              accept: 'application/json, text/event-stream',
+              authorization: 'Bearer deliberately-invalid-staging-preflight',
+            },
+            body: JSON.stringify({
+              jsonrpc: '2.0',
+              id: 92000,
+              method: 'tools/list',
+              params: {},
+            }),
+            signal: AbortSignal.timeout(15000),
+          });
+          assert.equal(denied.status, 401, 'Existing Staging must enforce its configured Bearer authentication before release');
+          assert.equal(denied.headers.get('www-authenticate'), 'Bearer');
+          await denied.body?.cancel();
+
+          console.log(JSON.stringify({
+            result: 'PASS',
+            target: new URL(base).host,
+            checks: ['existing Staging health', 'existing Staging rejects invalid Bearer token'],
+            credentialValuesLogged: false,
           }));
           NODE
 

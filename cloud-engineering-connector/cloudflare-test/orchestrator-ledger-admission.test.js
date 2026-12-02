@@ -17,12 +17,19 @@ async function makeAdmissionFixture({ suffix = crypto.randomUUID(), taskId, tena
   const privateKeyPair = await crypto.subtle.generateKey(
     { name: "Ed25519" }, true, ["sign", "verify"],
   );
-  const privateKeys = JSON.stringify({
-    test: await crypto.subtle.exportKey("jwk", privateKeyPair.privateKey),
-  });
-  const publicKeys = JSON.stringify({
-    test: await crypto.subtle.exportKey("jwk", privateKeyPair.publicKey),
-  });
+  const privateJwk = await crypto.subtle.exportKey("jwk", privateKeyPair.privateKey);
+  const publicJwk = await crypto.subtle.exportKey("jwk", privateKeyPair.publicKey);
+  // Chromium/Node implementations may include a non-standard EdDSA JWK alg label.
+  // The protocol fixes Ed25519 through the WebCrypto algorithm parameter, so
+  // omit the optional JWK alg member rather than accepting an ambiguous alias.
+  delete privateJwk.alg;
+  delete publicJwk.alg;
+  console.log("ADMISSION_TEST_KEY_METADATA", JSON.stringify({
+    private: { kty: privateJwk.kty, crv: privateJwk.crv, key_ops: privateJwk.key_ops, ext: privateJwk.ext, hasD: typeof privateJwk.d === "string" },
+    public: { kty: publicJwk.kty, crv: publicJwk.crv, key_ops: publicJwk.key_ops, ext: publicJwk.ext, hasD: Object.prototype.hasOwnProperty.call(publicJwk, "d") },
+  }));
+  const privateKeys = JSON.stringify({ test: privateJwk });
+  const publicKeys = JSON.stringify({ test: publicJwk });
   const task = {
     taskId: taskId ?? "task-admission-" + suffix,
     tenantId: tenantId ?? "tenant-admission-" + suffix,
@@ -243,6 +250,30 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
     await runInDurableObject(ledger, async instance => {
       instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
       instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
+      instance.ctx.storage.sql.exec(`
+        CREATE TABLE IF NOT EXISTS orchestrator_task_admission_receipts (
+          admission_id TEXT PRIMARY KEY,
+          jti TEXT NOT NULL UNIQUE,
+          task_id TEXT NOT NULL UNIQUE,
+          tenant_id TEXT NOT NULL,
+          project_id TEXT NOT NULL,
+          principal_id TEXT NOT NULL,
+          task_digest TEXT NOT NULL,
+          idempotency_key_digest TEXT NOT NULL,
+          input_hash TEXT NOT NULL,
+          membership_id TEXT NOT NULL,
+          membership_version INTEGER NOT NULL,
+          policy_scope_epoch INTEGER NOT NULL,
+          policy_rule_version INTEGER NOT NULL,
+          policy_rule_resource_digest TEXT NOT NULL,
+          policy_decision_id TEXT NOT NULL,
+          issued_at INTEGER NOT NULL,
+          expires_at INTEGER NOT NULL,
+          key_id TEXT NOT NULL,
+          grant_digest TEXT NOT NULL,
+          created_at INTEGER NOT NULL
+        )
+      `);
       instance.ctx.storage.sql.exec(
         "CREATE TRIGGER reject_admission_receipt BEFORE INSERT ON orchestrator_task_admission_receipts " +
         "BEGIN SELECT RAISE(ABORT, 'TEST_ADMISSION_RECEIPT_ABORT'); END",

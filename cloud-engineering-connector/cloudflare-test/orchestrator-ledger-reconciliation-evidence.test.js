@@ -165,6 +165,23 @@ describe("OrchestratorLedger trusted reconciliation evidence", () => {
       JSON.stringify(duplicatePublicKeySet),
       ALLOWED_ISSUERS,
     )).toBe(false);
+
+    // Duplicate raw JSON member names must be rejected before JSON.parse can
+    // collapse the duplicate KID and hide the ambiguity.
+    const parsedKeys = JSON.parse(keySet);
+    const duplicateKidEntry = JSON.stringify(parsedKeys.evidence);
+    const duplicateKidSet = `{"evidence":${duplicateKidEntry},"evidence":${duplicateKidEntry}}`;
+    expect(validateReconciliationEvidenceConfig(
+      duplicateKidSet,
+      ALLOWED_ISSUERS,
+    )).toBe(false);
+
+    const duplicateNestedIssuerSet =
+      `{"evidence":{"issuer":"trusted-reconciliation-authority","issuer":"trusted-reconciliation-authority","publicKey":${JSON.stringify(parsedKeys.evidence.publicKey)}}}`;
+    expect(validateReconciliationEvidenceConfig(
+      duplicateNestedIssuerSet,
+      ALLOWED_ISSUERS,
+    )).toBe(false);
   });
 
   it("atomically consumes valid evidence once, increments the lease generation, and preserves stale-worker fencing", async () => {
@@ -360,7 +377,7 @@ describe("OrchestratorLedger trusted reconciliation evidence", () => {
       });
       const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
       const separator = evidence.signature.lastIndexOf(".") + 1;
-      const mac = evidence.signature.slice(separator);
+      const encodedSignature = evidence.signature.slice(separator);
       const lastValue = alphabet.indexOf(encodedSignature.at(-1));
       const alternateLast = alphabet[(lastValue & 0b110000) | ((lastValue + 1) & 0b1111)];
       return {

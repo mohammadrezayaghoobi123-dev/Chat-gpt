@@ -511,6 +511,10 @@ def _validate_rule_allowlist(value: object, *, label: str) -> None:
     )
     for key in ("description", "condition", "regexTarget"):
         _validate_string_field(table, key, label)
+    if "condition" in table and table["condition"].upper() not in {"", "AND", "&&", "OR", "||"}:
+        raise ValueError(f"{label}.condition is not supported by Gitleaks v8.30.1")
+    if "regexTarget" in table and table["regexTarget"] not in {"", "secret", "match", "line"}:
+        raise ValueError(f"{label}.regexTarget is not supported by Gitleaks v8.30.1")
     for key in ("commits", "paths", "regexes", "stopWords"):
         _validate_string_array_field(table, key, label)
 
@@ -533,10 +537,14 @@ def _validate_gitleaks_toml_model(config: object) -> dict:
     for key in ("title", "description", "minVersion"):
         _validate_string_field(root, key, "Gitleaks configuration")
 
+    if "allowlist" in root and "allowlists" in root:
+        raise ValueError("deprecated allowlist cannot be combined with allowlists")
     if "extend" in root:
         extend = _validate_toml_table(
             root["extend"], label="extend", allowed_fields=_GITLEAKS_EXTEND_FIELDS
         )
+        if extend.get("useDefault") is True and extend.get("path"):
+            raise ValueError("extend.path and extend.useDefault cannot be set together")
         for key in ("path", "url"):
             _validate_string_field(extend, key, "extend")
         if "useDefault" in extend and not isinstance(extend["useDefault"], bool):
@@ -568,6 +576,10 @@ def _validate_gitleaks_toml_model(config: object) -> dict:
                 raise ValueError(f"{label}.entropy must be a finite number")
             if "skipReport" in rule and not isinstance(rule["skipReport"], bool):
                 raise ValueError(f"{label}.skipReport must be a boolean")
+            if "allowlist" in rule and "allowlists" in rule:
+                raise ValueError(
+                    f"{label}.allowlist cannot be combined with {label}.allowlists"
+                )
             if "allowlist" in rule:
                 _validate_rule_allowlist(rule["allowlist"], label=f"{label}.allowlist")
             if "allowlists" in rule:

@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import { createScheduledWorkerAssertion } from "../orchestrator-worker-identity.js";
 import {
   admissionTextDigest,
+  taskAdmissionGrantDigest,
   createTaskAdmissionGrant,
   taskAdmissionDigest,
 } from "../orchestrator-admission.js";
@@ -24,6 +25,9 @@ async function makeAdmissionFixture({ suffix = crypto.randomUUID(), taskId, tena
   // omit the optional JWK alg member rather than accepting an ambiguous alias.
   delete privateJwk.alg;
   delete publicJwk.alg;
+  // Defensive normalization: the public JWK export in this Workers runtime
+  // includes a private-member property; never place it in a verifier key ring.
+  delete publicJwk.d;
   console.log("ADMISSION_TEST_KEY_METADATA", JSON.stringify({
     private: { kty: privateJwk.kty, crv: privateJwk.crv, key_ops: privateJwk.key_ops, ext: privateJwk.ext, hasD: typeof privateJwk.d === "string" },
     public: { kty: publicJwk.kty, crv: publicJwk.crv, key_ops: publicJwk.key_ops, ext: publicJwk.ext, hasD: Object.prototype.hasOwnProperty.call(publicJwk, "d") },
@@ -73,7 +77,7 @@ async function makeAdmissionFixture({ suffix = crypto.randomUUID(), taskId, tena
     publicKeys,
     grant,
     claims,
-    digest: await admissionTextDigest(grant),
+    digest: await taskAdmissionGrantDigest(grant),
   };
 }
 

@@ -140,3 +140,11 @@ No schema, production secrets, Cloudflare bindings, deployment settings, API rou
 - The first CI attempt exposed a test-fixture defect, not a production implementation failure: the fixture included the signed protocol version (`v: 1`) as a top-level envelope field, while the verifier intentionally rejects all envelope fields outside its exact allowlist. The version belongs inside the signed canonical claims only.
 - The fixture now signs `{ v: 1, ...claims }` while returning only the seven allowed envelope fields. Production verification rules and runtime behavior are unchanged.
 - The initial red run is recorded as a malformed test envelope; a passing exact-head rerun is still required before this evidence can be considered provisionally supported.
+
+
+## Revalidation note — canonical signature encoding
+
+- Exact-head test run `46890947857` reproduced a real verifier edge case: changing only unused Base64URL pad bits left the decoded 32-byte HMAC unchanged, and the altered string was accepted as an alias of the original signature.
+- The verifier now re-encodes the decoded bytes and requires byte-for-byte equality with the supplied unpadded Base64URL value. Non-canonical aliases fail before MAC verification.
+- The test matrix distinguishes a changed MAC byte (ordinary tampering) from a non-canonical pad-bit alias. It also supplies the required Tenant/Project scope to the stale-lease fencing assertion.
+- This is a narrow parsing-hardening change only. It does not add a signer, issuer, route, key, configuration, or production recovery capability.

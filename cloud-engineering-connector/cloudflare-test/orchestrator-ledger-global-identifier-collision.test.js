@@ -1,7 +1,8 @@
 import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import { createAgentWorkerAssertion, createScheduledWorkerAssertion, verifyWorkerAssertion } from "../orchestrator-worker-identity.js";
+import { createAgentWorkerAssertion, verifyWorkerAssertion } from "../orchestrator-worker-identity.js";
+import { createTaskAdmissionProofs } from "./task-admission-test-helper.js";
 
 function ledgerFor(name) {
   return env.ORCHESTRATOR_LEDGER.get(env.ORCHESTRATOR_LEDGER.idFromName(name));
@@ -141,21 +142,32 @@ describe("OrchestratorLedger globally unique identifiers across tenant scopes", 
   it("rejects a Task ID already owned by another tenant/project without altering the original Task or Claim Candidate", async () => {
     const ledger = ledgerFor("global-task-id-collision-across-tenant-scopes");
     await runInDurableObject(ledger, async instance => {
-      const now = 1_800_000_000_000;
+      const now = Date.now();
       const keySet = JSON.stringify({ test: "a".repeat(64) });
-      instance.env.LEDGER_WORKER_ASSERTION_KEYS = keySet;
       const taskId = "global-task-id-owner";
       const create = async ({ tenantId, projectId, idempotencyKey, inputHash }) => {
-        const workerAssertion = await createScheduledWorkerAssertion(keySet, "test", {
-          subject: "orchestrator-scheduler", role: "system", operation: "createTask", nowMs: now,
+        const taskInput = {
+          taskId, tenantId, projectId, state: "SCHEDULED", version: 1,
+          createdAt: now, updatedAt: now, executorId: "worker-a", agentRound: 0,
+        };
+        const proofs = await createTaskAdmissionProofs(instance, {
+          task: taskInput,
+          idempotencyKey,
+          inputHash,
+          now,
+          workerKeySet: keySet,
         });
-        const verified = await verifyWorkerAssertion(keySet, workerAssertion, {
-          subject: "orchestrator-scheduler", role: "system", operation: "createTask", nowMs: now,
+        const verified = await verifyWorkerAssertion(keySet, proofs.workerAssertion, {
+          subject: "orchestrator-scheduler", role: "system", operation: "createTask", nowMs: Date.now(),
         });
         const outcome = await instance.createTask({
-          task: { taskId, tenantId, projectId, state: "SCHEDULED", version: 1,
-            createdAt: now, updatedAt: now, executorId: "worker-a", agentRound: 0 },
-          idempotencyKey, inputHash, now, workerId: "orchestrator-scheduler", workerAssertion,
+          task: taskInput,
+          idempotencyKey,
+          inputHash,
+          now,
+          workerId: "orchestrator-scheduler",
+          workerAssertion: proofs.workerAssertion,
+          admissionGrant: proofs.admissionGrant,
         }).then(
           result => ({ threw: false, result }),
           error => ({ threw: true, errorName: error?.name ?? "UnknownError" }),

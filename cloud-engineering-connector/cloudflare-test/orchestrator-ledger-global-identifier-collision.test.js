@@ -2,6 +2,7 @@ import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { createAgentWorkerAssertion, createScheduledWorkerAssertion, verifyWorkerAssertion } from "../orchestrator-worker-identity.js";
+import { createTestTaskAdmissionGrant } from "./helpers/admission-fixture.js";
 
 function ledgerFor(name) {
   return env.ORCHESTRATOR_LEDGER.get(env.ORCHESTRATOR_LEDGER.idFromName(name));
@@ -12,7 +13,7 @@ describe("OrchestratorLedger globally unique identifiers across tenant scopes", 
   it("returns opaque conflicts for message and audit identifiers already owned by another tenant", async () => {
     const ledger = ledgerFor("global-identifiers-cross-tenant-collision");
     await runInDurableObject(ledger, async instance => {
-      const now = 1_800_000_000_000;
+      const now = Date.now();
       const keyHex = "d".repeat(64);
       instance.env.LEDGER_WORKER_ASSERTION_KEYS = JSON.stringify({ test: keyHex });
       const sql = instance.ctx.storage.sql;
@@ -152,10 +153,21 @@ describe("OrchestratorLedger globally unique identifiers across tenant scopes", 
         const verified = await verifyWorkerAssertion(keySet, workerAssertion, {
           subject: "orchestrator-scheduler", role: "system", operation: "createTask", nowMs: now,
         });
+        const task = {
+          taskId, tenantId, projectId, state: "SCHEDULED", version: 1,
+          createdAt: now, updatedAt: now, executorId: "worker-a", agentRound: 0,
+        };
+        const { grant } = await createTestTaskAdmissionGrant(instance, {
+          task, idempotencyKey, inputHash, now,
+        });
         const outcome = await instance.createTask({
-          task: { taskId, tenantId, projectId, state: "SCHEDULED", version: 1,
-            createdAt: now, updatedAt: now, executorId: "worker-a", agentRound: 0 },
-          idempotencyKey, inputHash, now, workerId: "orchestrator-scheduler", workerAssertion,
+          task,
+          idempotencyKey,
+          inputHash,
+          now,
+          workerId: "orchestrator-scheduler",
+          workerAssertion,
+          admissionGrant: grant,
         }).then(
           result => ({ threw: false, result }),
           error => ({ threw: true, errorName: error?.name ?? "UnknownError" }),

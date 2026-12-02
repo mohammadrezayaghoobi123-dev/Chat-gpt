@@ -728,6 +728,7 @@ export class TenantDirectory extends DurableObject {
       executorId: reservation.executorId,
       startReservationId: reservation.startReservationId,
       leaseGeneration: reservation.leaseGeneration,
+      requestDigest: reservation.requestDigest,
       iat: issuedAt,
       exp: expiresAt,
       jti,

@@ -63,6 +63,10 @@ describe("OrchestratorLedger outbox tenant attribution and lease fencing", () =>
         workerKeySet: keySet,
       });
       expect(admitted.created).toBe(true);
+      sql.exec(
+        "UPDATE orchestrator_outbox_events SET retry_state = 'DEAD_LETTER', last_error_code = 'TEST_FIXTURE_ISOLATION', dead_lettered_at = ?, updated_at = ? WHERE task_id = ? AND event_type = 'task.admitted'",
+        now, now, task.taskId,
+      );
       const payload = { taskId: task.taskId, version: 1 };
       const eventId = "outbox-fenced-event";
       sql.exec(

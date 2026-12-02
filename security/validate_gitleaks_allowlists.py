@@ -472,6 +472,10 @@ def write_toml_config(config: dict, destination: pathlib.Path) -> None:
         lines.extend(["", "[extend]"])
         for key, value in extend.items():
             lines.append(f"{key} = {json.dumps(value)}")
+    for entry in config.get("rules", []):
+        lines.extend(["", "[[rules]]"])
+        for key, value in entry.items():
+            lines.append(f"{key} = {json.dumps(value)}")
     for entry in config.get("allowlists", []):
         lines.extend(["", "[[allowlists]]"])
         for key, value in entry.items():

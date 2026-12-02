@@ -556,6 +556,12 @@ describe("persistent Tenant Directory", () => {
     const stub = env.TENANT_DIRECTORY.get(env.TENANT_DIRECTORY.idFromName(tenantId));
     const before = await runInDurableObject(stub, instance => {
       const sql = instance.ctx.storage.sql;
+      // Seed the already-existing v2 high-water row independently of the unimplemented
+      // policy mutation path, so the rollback test reaches the intended update boundary.
+      sql.exec(
+        "INSERT INTO tenant_policy_scope_epochs(tenant_id, project_id, principal_id, action, epoch, updated_at) VALUES(?, ?, ?, ?, 1, ?)",
+        tenantId, "project-rollback", principalId, "project.read", now + 1_000,
+      );
       sql.exec(
         "CREATE TRIGGER test_abort_policy_scope_epoch_update BEFORE UPDATE ON tenant_policy_scope_epochs BEGIN SELECT RAISE(ABORT, 'TEST_POLICY_SCOPE_EPOCH_ABORT'); END",
       );

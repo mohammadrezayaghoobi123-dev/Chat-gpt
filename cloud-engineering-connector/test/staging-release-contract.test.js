@@ -141,3 +141,62 @@ test("fails closed when WriteControl is missing, remapped, duplicated, foreign, 
     { ...legacyNamespace(), use_sqlite: false },
   ]));
 });
+
+import * as releaseContract from "../staging-release-contract.js";
+
+const STAGING_OAUTH_KV_ID = "4a2b689d12f34f3e8348720c0637589d";
+const STAGING_OAUTH_KV_TITLE = "chat-gpt111-oauth-staging";
+
+test("exposes a fail-closed OAuth KV namespace preflight contract", () => {
+  assert.equal(
+    typeof releaseContract.assertOAuthKvNamespaceProvisioned,
+    "function",
+    "the release contract must expose OAuth KV namespace preflight validation",
+  );
+  const inventory = [{ id: STAGING_OAUTH_KV_ID, title: STAGING_OAUTH_KV_TITLE }];
+  assert.deepEqual(
+    releaseContract.assertOAuthKvNamespaceProvisioned(
+      inventory,
+      STAGING_OAUTH_KV_ID,
+      STAGING_OAUTH_KV_TITLE,
+    ),
+    { provisioned: true, namespaceId: STAGING_OAUTH_KV_ID, title: STAGING_OAUTH_KV_TITLE },
+  );
+  assert.throws(() => releaseContract.assertOAuthKvNamespaceProvisioned(
+    [], STAGING_OAUTH_KV_ID, STAGING_OAUTH_KV_TITLE,
+  ));
+  assert.throws(() => releaseContract.assertOAuthKvNamespaceProvisioned(
+    [{ id: STAGING_OAUTH_KV_ID, title: "wrong-namespace" }],
+    STAGING_OAUTH_KV_ID,
+    STAGING_OAUTH_KV_TITLE,
+  ));
+  assert.throws(() => releaseContract.assertOAuthKvNamespaceProvisioned(
+    [
+      { id: STAGING_OAUTH_KV_ID, title: STAGING_OAUTH_KV_TITLE },
+      { id: STAGING_OAUTH_KV_ID, title: STAGING_OAUTH_KV_TITLE },
+    ],
+    STAGING_OAUTH_KV_ID,
+    STAGING_OAUTH_KV_TITLE,
+  ));
+});
+
+test("exposes a fail-closed post-deploy OAuth KV binding contract", () => {
+  assert.equal(
+    typeof releaseContract.assertOAuthKvBindingAttached,
+    "function",
+    "the release contract must expose OAuth KV post-deploy binding validation",
+  );
+  const binding = { type: "kv_namespace", name: "OAUTH_KV", namespace_id: STAGING_OAUTH_KV_ID };
+  assert.deepEqual(
+    releaseContract.assertOAuthKvBindingAttached([binding], STAGING_OAUTH_KV_ID),
+    { attached: true, bindingName: "OAUTH_KV", namespaceId: STAGING_OAUTH_KV_ID },
+  );
+  for (const invalid of [
+    [],
+    [{ ...binding, namespace_id: "3cc3207de5754d7cb968be0df9604cac" }],
+    [{ ...binding, type: "durable_object_namespace" }],
+    [binding, { ...binding }],
+  ]) {
+    assert.throws(() => releaseContract.assertOAuthKvBindingAttached(invalid, STAGING_OAUTH_KV_ID));
+  }
+});

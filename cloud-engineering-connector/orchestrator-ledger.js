@@ -937,53 +937,124 @@ export class OrchestratorLedger extends DurableObject {
     });
   }
 
-  async createTask({ task, idempotencyKey, inputHash, now, workerId, workerAssertion }) {
+  async createTask({
+    task, idempotencyKey, inputHash, now, workerId, workerAssertion, admissionGrant,
+  } = {}) {
     if (!task || !hasTenantProjectScope(task.tenantId, task.projectId)) {
       return { created: false, reason: "TENANT_PROJECT_SCOPE_REQUIRED" };
     }
     identifier(idempotencyKey, "idempotencyKey");
     hash(inputHash, "inputHash");
     timestamp(now);
+
+    // The historical Scheduler HMAC assertion alone is insufficient. Every
+    // new Task requires a signed grant bound to the exact canonical request.
+    if (typeof admissionGrant !== "string" || admissionGrant.length === 0) {
+      return { created: false, reason: "TASK_ADMISSION_REQUIRED" };
+    }
     if (workerId !== "orchestrator-scheduler") {
       return { created: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
     }
+
+    let normalizedTask;
+    let taskJson;
+    try {
+      normalizedTask = normalizeTaskForAdmission(task);
+      taskJson = serializeBounded(normalizedTask, "task");
+    } catch (error) {
+      return {
+        created: false,
+        reason: typeof error?.code === "string" ? error.code : "INVALID_TASK",
+      };
+    }
+
+    let verifiedAdmission;
+    let grantDigest;
+    let taskDigest;
+    let idempotencyKeyDigest;
+    let admissionKeyId;
+    let preflightNowMs;
+    try {
+      const decoded = decodeTaskAdmissionGrantClaims(admissionGrant);
+      admissionKeyId = decoded.keyId;
+      taskDigest = await taskAdmissionDigest(normalizedTask);
+      idempotencyKeyDigest = await admissionTextDigest(idempotencyKey);
+      grantDigest = await taskAdmissionGrantDigest(admissionGrant);
+      preflightNowMs = Date.now();
+      verifiedAdmission = await verifyTaskAdmissionGrant(
+        this.env?.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS,
+        admissionGrant,
+        {
+          principalId: decoded.claims.sub,
+          tenantId: normalizedTask.tenantId,
+          projectId: normalizedTask.projectId,
+          taskId: normalizedTask.taskId,
+          taskDigest,
+          idempotencyKeyDigest,
+          inputHash,
+          membershipId: decoded.claims.membershipId,
+          membershipVersion: decoded.claims.membershipVersion,
+          policyScopeEpoch: decoded.claims.policyScopeEpoch,
+          policyRuleVersion: decoded.claims.policyRuleVersion,
+          policyRuleResourceDigest: decoded.claims.policyRuleResourceDigest,
+          policyDecisionId: decoded.claims.policyDecisionId,
+          admissionId: decoded.claims.admissionId,
+          jti: decoded.claims.jti,
+          issuedAt: decoded.claims.iat,
+          expiresAt: decoded.claims.exp,
+          nowMs: preflightNowMs,
+        },
+      );
+    } catch {
+      return { created: false, reason: "TASK_ADMISSION_INVALID" };
+    }
+
     let verifiedAssertion;
     try {
-      verifiedAssertion = await verifyWorkerAssertion(this.env?.LEDGER_WORKER_ASSERTION_KEYS, workerAssertion, {
-        subject: "orchestrator-scheduler", role: "system", operation: "createTask", nowMs: now,
-      });
+      verifiedAssertion = await verifyWorkerAssertion(
+        this.env?.LEDGER_WORKER_ASSERTION_KEYS,
+        workerAssertion,
+        {
+          subject: "orchestrator-scheduler",
+          role: "system",
+          operation: "createTask",
+          nowMs: preflightNowMs,
+        },
+      );
     } catch {
       return { created: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
     }
-    let normalizedTask;
-    let taskJson;
-    let taskRejectionReason = null;
-    try {
-      if (!task || typeof task !== "object" || Array.isArray(task)) throw fail("task must be an object.");
-      identifier(task.taskId, "taskId");
-      if (!TASK_STATES.includes(task.state) || !Number.isSafeInteger(task.version) || task.version < 1 ||
-          !Number.isSafeInteger(task.createdAt) || !Number.isSafeInteger(task.updatedAt) ||
-          task.createdAt < 1 || task.updatedAt < task.createdAt) {
-        throw fail("task projection is invalid.");
-      }
-      normalizedTask = { ...task, agentRound: task.agentRound ?? 0 };
-      if (!Number.isSafeInteger(normalizedTask.agentRound) || normalizedTask.agentRound < 0 || normalizedTask.agentRound > 4) {
-        throw fail("agentRound must be an integer from zero through four.", "INVALID_AGENT_ROUND");
-      }
-      taskJson = serializeBounded(normalizedTask, "task");
-    } catch (error) {
-      taskRejectionReason = typeof error?.code === "string" ? error.code : "INVALID_TASK";
-    }
+
     const sql = this.ctx.storage.sql;
     return this.ctx.storage.transactionSync(() => {
-      const consumedNowMs = consumeWorkerAssertion(sql, verifiedAssertion, now);
+      // Re-sample the Durable Object wall clock inside the commit boundary.
+      // The request timestamp and asynchronous crypto time cannot authorize a
+      // grant that expires before this transaction commits.
+      const commitTimeCandidateMs = Date.now();
+      const previousClock = sql.exec(
+        "SELECT last_seen_ms FROM orchestrator_ledger_clock WHERE clock_domain = ?",
+        "worker:orchestrator-scheduler",
+      ).toArray()[0];
+      if (previousClock &&
+          previousClock.last_seen_ms > commitTimeCandidateMs + LEDGER_CLOCK_BACKWARD_TOLERANCE_MS) {
+        return { created: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
+      }
+      const effectiveNowMs = Math.max(commitTimeCandidateMs, previousClock?.last_seen_ms ?? commitTimeCandidateMs);
+      const effectiveNowSeconds = Math.floor(effectiveNowMs / 1000);
+      if (verifiedAdmission.exp <= effectiveNowSeconds) {
+        return { created: false, reason: "TASK_ADMISSION_EXPIRED" };
+      }
+      if (verifiedAdmission.iat > effectiveNowSeconds + 30) {
+        return { created: false, reason: "TASK_ADMISSION_INVALID" };
+      }
+
+      // Consumption is in the same synchronous transaction as Task, Receipt,
+      // Claim Candidate and Outbox persistence. SQL failures roll all of them back.
+      const consumedNowMs = consumeWorkerAssertion(sql, verifiedAssertion, effectiveNowMs);
       if (consumedNowMs === null) {
         return { created: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
       }
-      now = consumedNowMs;
-      if (taskRejectionReason) {
-        return { created: false, reason: taskRejectionReason };
-      }
+
       const scopedIdempotencyKey = tenantProjectIdempotencyKey(
         normalizedTask.tenantId, normalizedTask.projectId, idempotencyKey,
       );
@@ -995,18 +1066,149 @@ export class OrchestratorLedger extends DurableObject {
         if (existing.input_hash !== inputHash || existing.task_id !== normalizedTask.taskId) {
           return { created: false, conflict: true, reason: "IDEMPOTENCY_CONFLICT" };
         }
-        return { created: false, replay: true, task: taskFromRow(existing) };
+        const receiptRow = sql.exec(
+          "SELECT * FROM orchestrator_task_admission_receipts WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
+          normalizedTask.taskId, normalizedTask.tenantId, normalizedTask.projectId,
+        ).toArray()[0];
+        if (!receiptRow) {
+          return { created: false, reason: "TASK_ADMISSION_RECEIPT_MISSING" };
+        }
+        if (receiptRow.grant_digest !== grantDigest ||
+            receiptRow.task_digest !== taskDigest ||
+            receiptRow.idempotency_key_digest !== idempotencyKeyDigest ||
+            receiptRow.input_hash !== inputHash ||
+            receiptRow.admission_id !== verifiedAdmission.admissionId ||
+            receiptRow.jti !== verifiedAdmission.jti) {
+          return { created: false, conflict: true, reason: "TASK_ADMISSION_RECEIPT_MISMATCH" };
+        }
+        const outboxIdempotencyKey = tenantProjectIdempotencyKey(
+          normalizedTask.tenantId, normalizedTask.projectId, "task.admitted:" + grantDigest,
+        );
+        const outboxRow = sql.exec(
+          "SELECT * FROM orchestrator_outbox_events WHERE idempotency_key = ? AND tenant_id = ? AND project_id = ? AND task_id = ? AND event_type = ?",
+          outboxIdempotencyKey, normalizedTask.tenantId, normalizedTask.projectId, normalizedTask.taskId, "task.admitted",
+        ).toArray()[0];
+        if (!outboxRow) {
+          return { created: false, reason: "TASK_ADMISSION_OUTBOX_MISSING" };
+        }
+        return {
+          created: false,
+          replay: true,
+          task: taskFromRow(existing),
+          admissionReceipt: taskAdmissionReceiptFromRow(receiptRow),
+          outbox: { enqueued: false, replay: true, event: outboxFromRow(outboxRow) },
+        };
       }
-      const taskIdExisting = sql.exec("SELECT task_id FROM orchestrator_tasks WHERE task_id = ?", normalizedTask.taskId).toArray()[0];
-      if (taskIdExisting) return { created: false, conflict: true, reason: "TASK_ID_CONFLICT" };
+
+      const taskIdExisting = sql.exec(
+        "SELECT task_id FROM orchestrator_tasks WHERE task_id = ?",
+        normalizedTask.taskId,
+      ).toArray()[0];
+      if (taskIdExisting) {
+        return { created: false, conflict: true, reason: "TASK_ID_CONFLICT" };
+      }
+
+      const reusedGrant = sql.exec(
+        "SELECT admission_id, jti, task_id FROM orchestrator_task_admission_receipts " +
+          "WHERE admission_id = ? OR jti = ? OR task_id = ?",
+        verifiedAdmission.admissionId, verifiedAdmission.jti, normalizedTask.taskId,
+      ).toArray()[0];
+      if (reusedGrant) {
+        return { created: false, reason: "TASK_ADMISSION_INVALID" };
+      }
+
       sql.exec(
         "INSERT INTO orchestrator_tasks (task_id, idempotency_key, input_hash, state, version, task_json, created_at, updated_at, tenant_id, project_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        normalizedTask.taskId, scopedIdempotencyKey, inputHash, normalizedTask.state, normalizedTask.version, taskJson,
-        normalizedTask.createdAt, normalizedTask.updatedAt, normalizedTask.tenantId, normalizedTask.projectId,
+        normalizedTask.taskId, scopedIdempotencyKey, inputHash, normalizedTask.state,
+        normalizedTask.version, taskJson, normalizedTask.createdAt, normalizedTask.updatedAt,
+        normalizedTask.tenantId, normalizedTask.projectId,
       );
       syncClaimCandidateInTransaction(sql, normalizedTask.taskId);
-      return { created: true, task: normalizedTask };
+
+      sql.exec(
+        "INSERT INTO orchestrator_task_admission_receipts (" +
+          "admission_id, jti, task_id, tenant_id, project_id, principal_id, task_digest, " +
+          "idempotency_key_digest, input_hash, membership_id, membership_version, " +
+          "policy_scope_epoch, policy_rule_version, policy_rule_resource_digest, policy_decision_id, " +
+          "issued_at, expires_at, key_id, grant_digest, created_at" +
+        ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        verifiedAdmission.admissionId, verifiedAdmission.jti, normalizedTask.taskId,
+        normalizedTask.tenantId, normalizedTask.projectId, verifiedAdmission.sub, taskDigest,
+        idempotencyKeyDigest, inputHash, verifiedAdmission.membershipId,
+        verifiedAdmission.membershipVersion, verifiedAdmission.policyScopeEpoch,
+        verifiedAdmission.policyRuleVersion, verifiedAdmission.policyRuleResourceDigest,
+        verifiedAdmission.policyDecisionId, verifiedAdmission.iat, verifiedAdmission.exp,
+        admissionKeyId, grantDigest, consumedNowMs,
+      );
+
+      const outboxInput = validateOutboxInput({
+        eventId: "task-admitted-" + grantDigest.slice(0, 40),
+        idempotencyKey: "task.admitted:" + grantDigest,
+        taskId: normalizedTask.taskId,
+        tenantId: normalizedTask.tenantId,
+        projectId: normalizedTask.projectId,
+        eventType: "task.admitted",
+        now: consumedNowMs,
+        payload: {
+          admissionId: verifiedAdmission.admissionId,
+          tenantId: normalizedTask.tenantId,
+          projectId: normalizedTask.projectId,
+          taskId: normalizedTask.taskId,
+          principalId: verifiedAdmission.sub,
+          taskDigest,
+          idempotencyKeyDigest,
+          inputHash,
+          membershipId: verifiedAdmission.membershipId,
+          membershipVersion: verifiedAdmission.membershipVersion,
+          policyScopeEpoch: verifiedAdmission.policyScopeEpoch,
+          policyRuleVersion: verifiedAdmission.policyRuleVersion,
+          policyRuleResourceDigest: verifiedAdmission.policyRuleResourceDigest,
+          policyDecisionId: verifiedAdmission.policyDecisionId,
+          grantDigest,
+        },
+      });
+      const outbox = enqueueOutboxInTransaction(sql, outboxInput);
+      if (!outbox.enqueued) {
+        throw fail("Task Admission Outbox event could not be committed.", "TASK_ADMISSION_OUTBOX_CONFLICT");
+      }
+
+      const receiptRow = sql.exec(
+        "SELECT * FROM orchestrator_task_admission_receipts WHERE admission_id = ?",
+        verifiedAdmission.admissionId,
+      ).toArray()[0];
+      return {
+        created: true,
+        task: normalizedTask,
+        admissionReceipt: taskAdmissionReceiptFromRow(receiptRow),
+        outbox,
+      };
     });
+  }
+
+  getTaskAdmissionReceipt({
+    tenantId, projectId, principalId, taskId, taskDigest, idempotencyKeyDigest, inputHash,
+  } = {}) {
+    try {
+      identifier(tenantId, "tenantId");
+      identifier(projectId, "projectId");
+      identifier(principalId, "principalId");
+      identifier(taskId, "taskId");
+      hash(taskDigest, "taskDigest");
+      hash(idempotencyKeyDigest, "idempotencyKeyDigest");
+      hash(inputHash, "inputHash");
+    } catch {
+      return { status: "not_found" };
+    }
+    const row = this.ctx.storage.sql.exec(
+      "SELECT * FROM orchestrator_task_admission_receipts WHERE tenant_id = ? AND project_id = ? AND task_id = ?",
+      tenantId, projectId, taskId,
+    ).toArray()[0];
+    if (!row) return { status: "not_found" };
+    if (row.principal_id !== principalId || row.task_digest !== taskDigest ||
+        row.idempotency_key_digest !== idempotencyKeyDigest || row.input_hash !== inputHash) {
+      return { status: "conflict", reason: "TASK_ADMISSION_RECEIPT_MISMATCH" };
+    }
+    return { status: "admitted", receipt: taskAdmissionReceiptFromRow(row) };
   }
 
   getTask({ taskId, tenantId, projectId } = {}) {

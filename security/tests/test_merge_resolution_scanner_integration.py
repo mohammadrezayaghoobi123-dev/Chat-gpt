@@ -158,18 +158,62 @@ class MergeResolutionScannerIntegrationTests(unittest.TestCase):
         self.assertEqual(parent_count, 3)
         return repo, merge_sha, marker
 
-    def write_octopus_config(self, repo, marker):
+    def write_octopus_config(self, repo, marker, merge_sha=None):
         config = repo / ".gitleaks.toml"
-        config.write_text(
+        content = (
             'title = "Synthetic octopus scanner fixture"\n'
             'minVersion = "8.30.1"\n'
             '[extend]\nuseDefault = false\n'
             '[[rules]]\n'
             'id = "synthetic-octopus"\n'
             'description = "Synthetic octopus marker"\n'
-            f"regex = '''{marker}'''\n",
-            encoding="utf-8",
+            f"regex = '''{marker}'''\n"
         )
+        if merge_sha is not None:
+            content += (
+                '[[allowlists]]\n'
+                'description = "Must not suppress findings in conservative octopus mode"\n'
+                'targetRules = ["synthetic-octopus"]\n'
+                'condition = "AND"\n'
+                f'commits = ["{merge_sha}"]\n'
+                "paths = ['''^two\\.txt
+
+    def test_octopus_merge_uses_conservative_first_parent_scan(self):
+        with tempfile.TemporaryDirectory(prefix="octopus-clean-") as temporary:
+            root = pathlib.Path(temporary)
+            repo, merge_sha, marker = self.create_octopus_repo(root, include_marker=False)
+            config = self.write_octopus_config(repo, marker)
+            summary_path = root / "summary.json"
+
+            result = self.run_scanner(repo, config, summary_path, expected=0)
+            summary = json.loads(summary_path.read_text(encoding="utf-8"))
+
+            self.assertIn("status=complete", result.stdout)
+            self.assertEqual(summary["merge_count"], 1)
+            self.assertEqual(summary["covered_count"], 1)
+            self.assertEqual(summary["octopus_conservative_count"], 1)
+            self.assertEqual(summary["scans"][0]["merge_sha"], merge_sha)
+            self.assertEqual(summary["scans"][0]["diff_mode"], "first-parent")
+            self.assertEqual(summary["scans"][0]["adjusted_allowlist_count"], 0)
+
+    def test_octopus_first_parent_scan_fails_closed_on_secondary_parent_finding(self):
+        with tempfile.TemporaryDirectory(prefix="octopus-finding-") as temporary:
+            root = pathlib.Path(temporary)
+            repo, merge_sha, marker = self.create_octopus_repo(root, include_marker=True)
+            config = self.write_octopus_config(repo, marker, merge_sha)
+            summary_path = root / "summary.json"
+
+            result = self.run_scanner(repo, config, summary_path, expected=1)
+            self.assertIn("unallowlisted finding", result.stderr)
+            self.assertNotIn(marker, result.stdout + result.stderr)
+
+if __name__ == "__main__":
+    unittest.main()
+'']\n"
+                'regexTarget = "line"\n'
+                f"regexes = ['''{marker}''']\n"
+            )
+        config.write_text(content, encoding="utf-8")
         return config
 
     def test_octopus_merge_uses_conservative_first_parent_scan(self):

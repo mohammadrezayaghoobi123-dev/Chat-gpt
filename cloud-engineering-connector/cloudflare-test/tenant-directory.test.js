@@ -282,4 +282,170 @@ describe("persistent Tenant Directory", () => {
     });
     expect(reactivatedDecision.effect).toBe("deny");
   });
+
+  it("migrates legacy policy scopes to epoch one once and preserves later high-water values", async () => {
+    const tenantId = "tenant-epoch-migration-current-main";
+    const principalId = "principal-epoch-migration-current-main";
+    const adapters = adaptersFor(tenantId);
+    const keySet = JSON.stringify({ test: "b".repeat(64) });
+    const now = 1_800_140_000_000;
+    await configureDirectory(tenantId, keySet);
+
+    const membership = {
+      principalId,
+      membershipId: "membership-epoch-migration-current-main",
+      role: "tenant-member",
+      status: "active",
+      expectedVersion: 0,
+    };
+    await adapters.provisioningStore.upsertMembership({
+      assertion: await adminAssertion(keySet, "upsertMembership", tenantId, null, now, membership),
+      tenantId,
+      ...membership,
+      now,
+    });
+
+    const resourceDigest = await sha256("migration-resource-current-main");
+    const policy = {
+      projectId: "project-epoch-migration-current-main",
+      principalId,
+      action: "project.read",
+      resourceDigest,
+      effect: "allow",
+      policyVersion: "migration-v1",
+      status: "active",
+      expectedVersion: 0,
+    };
+    await adapters.provisioningStore.upsertProjectPolicy({
+      assertion: await adminAssertion(keySet, "upsertProjectPolicy", tenantId, policy.projectId, now + 1_000, policy),
+      tenantId,
+      ...policy,
+      now: now + 1_000,
+    });
+
+    const stub = env.TENANT_DIRECTORY.get(env.TENANT_DIRECTORY.idFromName(tenantId));
+    const migrated = await runInDurableObject(stub, instance => {
+      instance.ensureSchema();
+      const sql = instance.ctx.storage.sql;
+      const epochTable = sql.exec(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name='tenant_policy_scope_epochs'",
+      ).toArray()[0];
+      const epoch = epochTable
+        ? sql.exec(
+            "SELECT epoch FROM tenant_policy_scope_epochs WHERE tenant_id=? AND project_id=? AND principal_id=? AND action=?",
+            tenantId, policy.projectId, principalId, policy.action,
+          ).toArray()[0]?.epoch ?? null
+        : null;
+      if (epochTable && epoch !== null) {
+        sql.exec(
+          "UPDATE tenant_policy_scope_epochs SET epoch=7 WHERE tenant_id=? AND project_id=? AND principal_id=? AND action=?",
+          tenantId, policy.projectId, principalId, policy.action,
+        );
+        instance.ensureSchema();
+      }
+      const preserved = epochTable
+        ? sql.exec(
+            "SELECT epoch FROM tenant_policy_scope_epochs WHERE tenant_id=? AND project_id=? AND principal_id=? AND action=?",
+            tenantId, policy.projectId, principalId, policy.action,
+          ).toArray()[0]?.epoch ?? null
+        : null;
+      return {
+        schema: instance.ping(),
+        epochTablePresent: Boolean(epochTable),
+        initialEpoch: epoch,
+        preservedEpoch: preserved,
+      };
+    });
+
+    expect(migrated).toEqual({
+      schema: { ok: true, schemaVersion: 2 },
+      epochTablePresent: true,
+      initialEpoch: 1,
+      preservedEpoch: 7,
+    });
+  });
+
+  it("fails closed instead of reconstructing a missing schema-v2 epoch after reinitialization", async () => {
+    const tenantId = "tenant-epoch-row-restart-corruption";
+    const principalId = "principal-epoch-row-restart-corruption";
+    const adapters = adaptersFor(tenantId);
+    const keySet = JSON.stringify({ test: "d".repeat(64) });
+    const now = 1_800_150_000_000;
+    await configureDirectory(tenantId, keySet);
+
+    const membership = {
+      principalId,
+      membershipId: "membership-epoch-row-restart-corruption",
+      role: "tenant-member",
+      status: "active",
+      expectedVersion: 0,
+    };
+    await adapters.provisioningStore.upsertMembership({
+      assertion: await adminAssertion(keySet, "upsertMembership", tenantId, null, now, membership),
+      tenantId,
+      ...membership,
+      now,
+    });
+
+    const resourceDigest = await sha256("epoch-row-restart-corruption");
+    const policy = {
+      projectId: "project-epoch-row-restart-corruption",
+      principalId,
+      action: "project.read",
+      resourceDigest,
+      effect: "allow",
+      policyVersion: "epoch-row-v1",
+      status: "active",
+      expectedVersion: 0,
+    };
+    await adapters.provisioningStore.upsertProjectPolicy({
+      assertion: await adminAssertion(keySet, "upsertProjectPolicy", tenantId, policy.projectId, now + 1_000, policy),
+      tenantId,
+      ...policy,
+      now: now + 1_000,
+    });
+
+    const stub = env.TENANT_DIRECTORY.get(env.TENANT_DIRECTORY.idFromName(tenantId));
+    const outcome = await runInDurableObject(stub, instance => {
+      const sql = instance.ctx.storage.sql;
+      sql.exec(
+        "CREATE TABLE IF NOT EXISTS tenant_policy_scope_epochs (" +
+        "tenant_id TEXT NOT NULL, project_id TEXT NOT NULL, principal_id TEXT NOT NULL, action TEXT NOT NULL, " +
+        "epoch INTEGER NOT NULL CHECK(epoch > 0), updated_at INTEGER NOT NULL, " +
+        "PRIMARY KEY(tenant_id, project_id, principal_id, action))",
+      );
+      sql.exec(
+        "INSERT OR REPLACE INTO tenant_policy_scope_epochs(tenant_id, project_id, principal_id, action, epoch, updated_at) VALUES(?, ?, ?, ?, 1, ?)",
+        tenantId, policy.projectId, principalId, policy.action, now + 1_000,
+      );
+      sql.exec(
+        "INSERT OR REPLACE INTO tenant_directory_schema_migrations(version, applied_at) VALUES(2, ?)",
+        now + 2_000,
+      );
+      sql.exec(
+        "DELETE FROM tenant_policy_scope_epochs WHERE tenant_id=? AND project_id=? AND principal_id=? AND action=?",
+        tenantId, policy.projectId, principalId, policy.action,
+      );
+
+      let errorCode = null;
+      try {
+        // This is the same initializer called by the Durable Object constructor.
+        instance.ensureSchema();
+      } catch (error) {
+        errorCode = error?.code ?? null;
+      }
+      const epochCount = Number(sql.exec(
+        "SELECT COUNT(*) AS count FROM tenant_policy_scope_epochs WHERE tenant_id=? AND project_id=? AND principal_id=? AND action=?",
+        tenantId, policy.projectId, principalId, policy.action,
+      ).one().count);
+      return { errorCode, epochCount, schema: instance.ping() };
+    });
+
+    expect(outcome).toEqual({
+      errorCode: "TENANT_DIRECTORY_SCHEMA_CORRUPT",
+      epochCount: 0,
+      schema: { ok: false, schemaVersion: 2 },
+    });
+  });
+
 });

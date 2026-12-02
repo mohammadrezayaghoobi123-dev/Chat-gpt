@@ -1,6 +1,8 @@
 # Reconciliation Evidence v2 — Ed25519 Verifier-Only Key Contract
 
-**Status:** Implemented on an isolated candidate branch; hosted exact-head CI is not yet observed.
+**Source integration:** Implemented on `main` via PR #530 (merge commit `9c32165521dcf96603bc97e230611da2c429302d`); clock behavior revalidated against `main@ae663263f875749a84030e5703c98e3e324c0a91`.
+**Validation evidence:** Exact PR-head Connector CI passed (Node 190/190, Durable Object 102/102, `npm audit` 0 vulnerabilities, syntax checks, and Wrangler dry-runs for the default and Staging configurations). The post-merge Full History Secret Scan passed on the merge commit (5,826 commits scanned; no leaks found; merge-resolution scan complete). The scanner explicitly reports `NECESSITY_NOT_RUN: UNKNOWN` for historical allowlist necessity; no necessity PASS is claimed.
+**Deployment status:** No Staging or Production deployment was performed; the post-deploy Staging smoke job was skipped.
 **Date:** 2026-12-02
 **Scope:** Ledger-side reconciliation evidence verification and Durable Object regression tests.
 **Production status:** NOT APPROVED. No production or staging key, route, Worker binding, schema, lease, or deployment is changed.
@@ -80,10 +82,14 @@ This increment does not establish:
 3. a running Reconciliation Coordinator or an authorized runtime route that invokes the Ledger method;
 4. fencing of every external side effect by current lease generation;
 5. live Cloudflare configuration, secret/variable migration, Staging acceptance, deployed source-to-version provenance, rollback, or Production readiness;
-6. an independently attested wall-clock source or a complete issuer/key startup-readiness gate. Initial evidence verification uses the `claimTask` clock/high-water input. The final synchronous transaction samples `Date.now()`, takes the monotonic maximum with the request timestamp, advances the worker clock high-water, and rechecks evidence expiry before consuming evidence or mutating the lease. This closes the asynchronous verification/hash expiry window but does not independently attest wall-clock integrity or reject forward caller-clock jumps.
+6. an independently attested wall-clock source or a complete issuer/key startup-readiness gate. During preflight, `claimTask` verifies the Worker assertion and reconciliation evidence against the caller-supplied request timestamp; that timestamp is not written to the Ledger clock. After Ed25519 verification and evidence hashing complete, the final synchronous Durable Object transaction samples the Durable Object wall clock with `Date.now()`. It rejects when the persisted per-worker high-water mark is more than `LEDGER_CLOCK_BACKWARD_TOLERANCE_MS` ahead of that sample, then advances the high-water mark using only the sampled Durable Object time and the prior persisted value. The resulting effective time is used consistently for evidence expiry revalidation, Worker assertion consumption, lease-expiry checks, and the new lease timestamp. This closes the asynchronous verification/hash expiry window and prevents caller-supplied future timestamps from advancing the Ledger clock; it does not independently attest wall-clock integrity or protect against a compromised runtime clock.
 
 The selected separation remains: TRA evaluates and signs, Coordinator gathers evidence and retries without lease-write authority, and Ledger alone performs the atomic lease-state mutation.
 
-## 7. Release decision
+## 7. Merge and release decision
 
-Keep this change isolated and unmerged until exact-head Durable Object tests, connector CI, dependency audit, full-history secret scan, and source review pass. Even after merge, no deployment or live lease recovery is authorized without separate runtime and operational acceptance.
+The verifier implementation and its five-file regression increment are merged into `main` through PR #530. Its exact pre-merge PR head passed Connector CI, dependency audit, Wrangler dry-runs, and the Full History Secret Scan. The post-merge history scan also completed with no leaks. These are source-integration and validation results, not Production approval.
+
+The historical Gitleaks allowlist necessity analysis remains `UNKNOWN`: the independent full-coordinate oracle and reviewed 16-scan legacy allowlist matrix have not been implemented. The successful baseline and merge-resolution scans do not prove that every historical exception is necessary.
+
+No Staging post-deploy smoke was executed, no Staging or Production deployment occurred, and no live secrets, variables, bindings, schema, routes, or keys were changed. Do not enable live reconciliation until the separate TRA signer and key custody/rotation/revocation, evidence provenance and counter-evidence, Coordinator reachability, external side-effect generation fencing, issuer/key readiness, clock trust, Staging acceptance, and rollback gates have independent evidence.

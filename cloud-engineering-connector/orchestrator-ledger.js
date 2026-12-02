@@ -875,9 +875,11 @@ export class OrchestratorLedger extends DurableObject {
     }
     const sql = this.ctx.storage.sql;
     return this.ctx.storage.transactionSync(() => {
-      if (!consumeWorkerAssertion(sql, verifiedAssertion, now)) {
+      const consumedNowMs = consumeWorkerAssertion(sql, verifiedAssertion, now);
+      if (consumedNowMs === null) {
         return { created: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
       }
+      now = consumedNowMs;
       if (taskRejectionReason) {
         return { created: false, reason: taskRejectionReason };
       }
@@ -1134,6 +1136,12 @@ export class OrchestratorLedger extends DurableObject {
     } catch {
       return { claimed: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
     }
+    const sql = this.ctx.storage.sql;
+    const initialEffectiveNowMs = this.ctx.storage.transactionSync(
+      () => advanceLedgerClock(sql, now, "worker:" + workerId),
+    );
+    if (initialEffectiveNowMs === null) return { claimed: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
+    now = initialEffectiveNowMs;
     if (taskId !== undefined) identifier(taskId, "taskId");
 
     const verifiedReconciliationEvidence = reconciliationEvidence
@@ -1148,8 +1156,11 @@ export class OrchestratorLedger extends DurableObject {
     const reconciliationEvidenceHash = hasReconciliationEvidence
       ? await sha256Canonical(reconciliationEvidence)
       : null;
-    const sql = this.ctx.storage.sql;
     return this.ctx.storage.transactionSync(() => {
+      const confirmedNowMs = advanceLedgerClock(sql, now, "worker:" + workerId);
+      if (confirmedNowMs === null || confirmedNowMs !== now) {
+        return { claimed: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
+      }
       pruneConsumedReconciliationEvidenceInTransaction(sql, tenantId, projectId, now);
       let row;
       if (taskId) {
@@ -1469,7 +1480,7 @@ export class OrchestratorLedger extends DurableObject {
     if (!hasTenantProjectScope(input.tenantId, input.projectId)) {
       return { enqueued: false, reason: "TENANT_PROJECT_SCOPE_REQUIRED" };
     }
-    const now = timestamp(input.now);
+    let now = timestamp(input.now);
     if (typeof input.workerId !== "string" || input.workerId.length === 0) {
       return { enqueued: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
     }
@@ -1492,9 +1503,12 @@ export class OrchestratorLedger extends DurableObject {
     }
     const sql = this.ctx.storage.sql;
     return this.ctx.storage.transactionSync(() => {
-      if (!consumeWorkerAssertion(sql, verifiedAssertion, now)) {
+      const consumedNowMs = consumeWorkerAssertion(sql, verifiedAssertion, now);
+      if (consumedNowMs === null) {
         return { enqueued: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
       }
+      now = consumedNowMs;
+      normalized.now = now;
       if (payloadRejectionReason) {
         return { enqueued: false, reason: payloadRejectionReason };
       }
@@ -1522,14 +1536,19 @@ export class OrchestratorLedger extends DurableObject {
     }
     const sql = this.ctx.storage.sql;
     return this.ctx.storage.transactionSync(() => {
+      const effectiveNowMs = advanceLedgerClock(sql, now, "worker:" + workerId);
+      if (effectiveNowMs === null) return { claimed: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
+      now = effectiveNowMs;
       const row = sql.exec(
         "SELECT * FROM orchestrator_outbox_events WHERE (status = 'PENDING' AND retry_state != 'DEAD_LETTER' AND next_attempt_at <= ?) OR (status = 'IN_PROGRESS' AND retry_state != 'DEAD_LETTER' AND lease_until <= ?) ORDER BY created_at LIMIT 1",
         now, now,
       ).toArray()[0];
       if (!row) return { claimed: false, reason: "NO_OUTBOX_AVAILABLE" };
-      if (!consumeWorkerAssertion(sql, verifiedAssertion, now)) {
+      const consumedNowMs = consumeWorkerAssertion(sql, verifiedAssertion, now);
+      if (consumedNowMs === null) {
         return { claimed: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
       }
+      now = consumedNowMs;
       if (row.attempts >= MAX_OUTBOX_ATTEMPTS) {
         sql.exec(
           "UPDATE orchestrator_outbox_events SET status = 'PENDING', retry_state = 'DEAD_LETTER', dead_lettered_at = ?, lease_worker_id = NULL, lease_until = 0, updated_at = ? WHERE event_id = ? AND lease_generation = ?",
@@ -1577,14 +1596,19 @@ export class OrchestratorLedger extends DurableObject {
     }
     const sql = this.ctx.storage.sql;
     return this.ctx.storage.transactionSync(() => {
+      const effectiveNowMs = advanceLedgerClock(sql, now, "worker:" + workerId);
+      if (effectiveNowMs === null) return { failed: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
+      now = effectiveNowMs;
       const row = sql.exec("SELECT * FROM orchestrator_outbox_events WHERE event_id = ?", eventId).toArray()[0];
       if (!row || row.status !== "IN_PROGRESS" || row.lease_worker_id !== workerId ||
           row.lease_generation !== leaseGeneration || row.lease_until <= now) {
         return { failed: false, reason: "LEASE_FENCE_MISMATCH" };
       }
-      if (!consumeWorkerAssertion(sql, verifiedAssertion, now)) {
+      const consumedNowMs = consumeWorkerAssertion(sql, verifiedAssertion, now);
+      if (consumedNowMs === null) {
         return { failed: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
       }
+      now = consumedNowMs;
       const deadLettered = !retryable || row.attempts >= MAX_OUTBOX_ATTEMPTS;
       const retryScheduled = !deadLettered;
       const delay = retryScheduled
@@ -1628,12 +1652,17 @@ export class OrchestratorLedger extends DurableObject {
     timestamp(now);
     return this.ctx.storage.transactionSync(() => {
       const sql = this.ctx.storage.sql;
+      const effectiveNowMs = advanceLedgerClock(sql, now, "worker:" + workerId);
+      if (effectiveNowMs === null) return { completed: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
+      now = effectiveNowMs;
       const row = sql.exec("SELECT * FROM orchestrator_outbox_events WHERE event_id = ?", eventId).toArray()[0];
       if (!row || row.status !== "IN_PROGRESS" || row.lease_worker_id !== workerId ||
           row.lease_generation !== leaseGeneration || row.lease_until <= now) {
         return { completed: false, reason: "LEASE_FENCE_MISMATCH" };
       }
-      if (!consumeWorkerAssertion(sql, verifiedAssertion, now)) return { completed: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
+      const consumedNowMs = consumeWorkerAssertion(sql, verifiedAssertion, now);
+      if (consumedNowMs === null) return { completed: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
+      now = consumedNowMs;
       sql.exec(
         "UPDATE orchestrator_outbox_events SET status = 'COMPLETED', lease_worker_id = NULL, lease_until = 0, updated_at = ? WHERE event_id = ? AND status = 'IN_PROGRESS' AND lease_worker_id = ? AND lease_generation = ?",
         now, eventId, workerId, leaseGeneration,
@@ -1675,9 +1704,11 @@ export class OrchestratorLedger extends DurableObject {
     }
     const sql = this.ctx.storage.sql;
     return this.ctx.storage.transactionSync(() => {
-      if (!consumeWorkerAssertion(sql, verifiedAssertion, now)) {
+      const consumedNowMs = consumeWorkerAssertion(sql, verifiedAssertion, now);
+      if (consumedNowMs === null) {
         return { recorded: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
       }
+      now = consumedNowMs;
       if (payloadRejectionReason) {
         return { recorded: false, reason: payloadRejectionReason };
       }
@@ -1765,9 +1796,11 @@ export class OrchestratorLedger extends DurableObject {
     }
     const sql = this.ctx.storage.sql;
     return this.ctx.storage.transactionSync(() => {
-      if (!consumeWorkerAssertion(sql, verifiedAssertion, now)) {
+      const consumedNowMs = consumeWorkerAssertion(sql, verifiedAssertion, now);
+      if (consumedNowMs === null) {
         return { recorded: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
       }
+      now = consumedNowMs;
       if (bodyRejectionReason) {
         return { recorded: false, reason: bodyRejectionReason };
       }

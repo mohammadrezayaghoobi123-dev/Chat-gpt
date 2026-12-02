@@ -11,6 +11,7 @@ const IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/;
 const MAX_RECORD_BYTES = 32_768;
 const MAX_LEASE_MS = 86_400_000;
 const MAX_OUTBOX_ATTEMPTS = 8;
+const LEDGER_CLOCK_BACKWARD_TOLERANCE_MS = 5_000;
 const OUTBOX_RETRY_BASE_MS = 1_000;
 const OUTBOX_RETRY_MAX_MS = 900_000;
 const SECRET_FIELD = /(?:secret|token|password|credential|api[_-]?key|private[_-]?key)/i;
@@ -86,21 +87,50 @@ function validLeaseMs(value) {
 }
 
 
+function advanceLedgerClock(sql, nowMs, clockDomain) {
+  if (!Number.isSafeInteger(nowMs) || nowMs < 1 ||
+      !(clockDomain === "owner" || clockDomain === "ledger" ||
+        (typeof clockDomain === "string" && /^worker:[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/.test(clockDomain)))) {
+    return null;
+  }
+  const previous = sql.exec(
+    "SELECT last_seen_ms FROM orchestrator_ledger_clock WHERE clock_domain = ?",
+    clockDomain,
+  ).toArray()[0];
+  if (previous && nowMs < previous.last_seen_ms - LEDGER_CLOCK_BACKWARD_TOLERANCE_MS) {
+    return null;
+  }
+  const effectiveNowMs = Math.max(nowMs, previous?.last_seen_ms ?? nowMs);
+  sql.exec(
+    "INSERT INTO orchestrator_ledger_clock (clock_domain, last_seen_ms) VALUES (?, ?) " +
+      "ON CONFLICT(clock_domain) DO UPDATE SET last_seen_ms = MAX(last_seen_ms, excluded.last_seen_ms)",
+    clockDomain, effectiveNowMs,
+  );
+  return effectiveNowMs;
+}
+
 function consumeWorkerAssertion(sql, assertion, nowMs) {
-  const nowSeconds = Math.floor(nowMs / 1000);
-  // Keep consumed IDs beyond expiry, clock skew, and an additional 10-minute margin.
-  sql.exec("DELETE FROM orchestrator_consumed_assertions WHERE expires_at < ?", nowSeconds - 600);
+  const effectiveNowMs = advanceLedgerClock(sql, nowMs, "worker:" + assertion.subject);
+  if (effectiveNowMs === null) return null;
+  const nowSeconds = Math.floor(effectiveNowMs / 1000);
+  if (assertion.issuedAt > nowSeconds + 5 || assertion.expiresAt < nowSeconds - 5) return null;
+  // Retain each issuer's consumed IDs independently; one busy worker must not
+  // prune another issuer's replay record from a future clock position.
+  sql.exec(
+    "DELETE FROM orchestrator_consumed_assertions WHERE subject = ? AND expires_at < ?",
+    assertion.subject, nowSeconds - 600,
+  );
   const existing = sql.exec(
     "SELECT jti FROM orchestrator_consumed_assertions WHERE jti = ?",
     assertion.jti,
   ).toArray()[0];
-  if (existing) return false;
+  if (existing) return null;
   sql.exec(
     "INSERT INTO orchestrator_consumed_assertions (jti, subject, role, operation, key_id, issued_at, expires_at, consumed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
     assertion.jti, assertion.subject, assertion.role, assertion.operation,
-    assertion.kid, assertion.issuedAt, assertion.expiresAt, Math.floor(nowMs / 1000),
+    assertion.kid, assertion.issuedAt, assertion.expiresAt, nowSeconds,
   );
-  return true;
+  return effectiveNowMs;
 }
 
 function taskFromRow(row) {
@@ -679,6 +709,28 @@ export class OrchestratorLedger extends DurableObject {
       );
     });
 
+    // Schema v13: persist monotonic high-water timestamps per worker issuer and Owner.
+    this.ctx.storage.transactionSync(() => {
+      sql.exec(`
+        CREATE TABLE IF NOT EXISTS orchestrator_ledger_clock (
+          clock_domain TEXT PRIMARY KEY CHECK(
+            clock_domain IN ('owner','ledger') OR
+            (substr(clock_domain, 1, 7) = 'worker:' AND length(clock_domain) BETWEEN 8 AND 167)
+          ),
+          last_seen_ms INTEGER NOT NULL CHECK(last_seen_ms > 0)
+        )
+      `);
+      const applied = sql.exec(
+        "SELECT version FROM orchestrator_schema_migrations WHERE version = 13",
+      ).toArray()[0];
+      if (applied) return;
+      sql.exec(
+        "INSERT INTO orchestrator_schema_migrations (version, applied_at, description) VALUES (13, ?, ?)",
+        Date.now(),
+        "Persist per-issuer monotonic assertion clock high-water timestamps",
+      );
+    });
+
   }
 
   ping() {
@@ -692,10 +744,11 @@ export class OrchestratorLedger extends DurableObject {
       "orchestrator_outbox_events",
       "orchestrator_audit_events",
       "orchestrator_owner_command_receipts",
+      "orchestrator_ledger_clock",
     ].every(name => tableNames.has(name));
     return {
       ok: Number(result.ok) === 1 && requiredTablesOk,
-      schemaVersion: 12,
+      schemaVersion: 13,
       storage: {
         requiredTables: requiredTablesOk,
       },
@@ -822,9 +875,11 @@ export class OrchestratorLedger extends DurableObject {
     }
     const sql = this.ctx.storage.sql;
     return this.ctx.storage.transactionSync(() => {
-      if (!consumeWorkerAssertion(sql, verifiedAssertion, now)) {
+      const consumedNowMs = consumeWorkerAssertion(sql, verifiedAssertion, now);
+      if (consumedNowMs === null) {
         return { created: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
       }
+      now = consumedNowMs;
       if (taskRejectionReason) {
         return { created: false, reason: taskRejectionReason };
       }
@@ -870,7 +925,7 @@ export class OrchestratorLedger extends DurableObject {
 
   async transitionTask(input) {
     if (!input || typeof input !== "object") throw fail("transition input must be an object.");
-    const {
+    let {
       taskId, tenantId, projectId, expectedVersion, expectedState, nextState, actor, evidence, now,
       workerId, workerAssertion, leaseGeneration, outboxEvent,
     } = input;
@@ -898,6 +953,10 @@ export class OrchestratorLedger extends DurableObject {
     }
     const sql = this.ctx.storage.sql;
     return this.ctx.storage.transactionSync(() => {
+      const effectiveNowMs = advanceLedgerClock(sql, now, "worker:" + workerId);
+      if (effectiveNowMs === null) return { updated: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
+      now = effectiveNowMs;
+      if (normalizedOutboxInput) normalizedOutboxInput.now = now;
       const row = sql.exec(
         "SELECT * FROM orchestrator_tasks WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
         taskId, tenantId, projectId,
@@ -920,9 +979,11 @@ export class OrchestratorLedger extends DurableObject {
       if (!lease || lease.worker_id !== workerId || lease.lease_generation !== leaseGeneration || lease.lease_until <= now) {
         return { updated: false, reason: "LEASE_FENCE_MISMATCH" };
       }
-      if (!consumeWorkerAssertion(sql, verifiedAssertion, now)) {
+      const consumedNowMs = consumeWorkerAssertion(sql, verifiedAssertion, now);
+      if (consumedNowMs === null) {
         return { updated: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
       }
+      now = consumedNowMs;
       if (outboxRejectionReason) {
         return { updated: false, reason: outboxRejectionReason };
       }
@@ -983,43 +1044,45 @@ export class OrchestratorLedger extends DurableObject {
       return { accepted: false, reason: "AUTHENTICATED_SENDER_REQUIRED" };
     }
     // Authenticate the sender before inspecting the untrusted message envelope.
-    // Any bounded-envelope rejection consumes the authenticated one-time assertion.
-    let payloadRejectionReason = null;
-    let envelopeJson;
-    try {
-      serializeBounded(envelope, "message envelope");
-    } catch (error) {
-      payloadRejectionReason = typeof error?.code === "string" ? error.code : "INVALID_MESSAGE";
-    }
-    if (!payloadRejectionReason) {
-      const authenticatedSender = { id: verifiedAssertion.subject, authenticated: true, identityVerified: true };
-      if (!envelope || typeof envelope !== "object" || envelope.senderId !== authenticatedSender.id) {
-        payloadRejectionReason = "SENDER_IDENTITY_MISMATCH";
-      } else if (envelope.messageId !== messageId || envelope.taskId !== taskId) {
-        payloadRejectionReason = "MESSAGE_ENVELOPE_MISMATCH";
-      } else {
-        let validatedEnvelope;
-        try {
-          validatedEnvelope = validateMessageEnvelope(envelope, { now, authenticatedSender });
-        } catch (error) {
-          payloadRejectionReason = typeof error?.code === "string" ? error.code : "INVALID_MESSAGE";
-        }
-        if (!payloadRejectionReason && validatedEnvelope.inputHash !== inputHash) {
+    // Time-dependent envelope validation uses the issuer's effective high-water time.
+    const sql = this.ctx.storage.sql;
+    return this.ctx.storage.transactionSync(() => {
+      const consumedNowMs = consumeWorkerAssertion(sql, verifiedAssertion, now);
+      if (consumedNowMs === null) {
+        return { accepted: false, reason: "AUTHENTICATED_SENDER_REQUIRED" };
+      }
+      now = consumedNowMs;
+      let payloadRejectionReason = null;
+      let envelopeJson;
+      try {
+        serializeBounded(envelope, "message envelope");
+      } catch (error) {
+        payloadRejectionReason = typeof error?.code === "string" ? error.code : "INVALID_MESSAGE";
+      }
+      if (!payloadRejectionReason) {
+        const authenticatedSender = { id: verifiedAssertion.subject, authenticated: true, identityVerified: true };
+        if (!envelope || typeof envelope !== "object" || envelope.senderId !== authenticatedSender.id) {
+          payloadRejectionReason = "SENDER_IDENTITY_MISMATCH";
+        } else if (envelope.messageId !== messageId || envelope.taskId !== taskId) {
           payloadRejectionReason = "MESSAGE_ENVELOPE_MISMATCH";
-        }
-        if (!payloadRejectionReason) {
+        } else {
+          let validatedEnvelope;
           try {
-            envelopeJson = serializeBounded(validatedEnvelope, "validated message envelope");
+            validatedEnvelope = validateMessageEnvelope(envelope, { now, authenticatedSender });
           } catch (error) {
             payloadRejectionReason = typeof error?.code === "string" ? error.code : "INVALID_MESSAGE";
           }
+          if (!payloadRejectionReason && validatedEnvelope.inputHash !== inputHash) {
+            payloadRejectionReason = "MESSAGE_ENVELOPE_MISMATCH";
+          }
+          if (!payloadRejectionReason) {
+            try {
+              envelopeJson = serializeBounded(validatedEnvelope, "validated message envelope");
+            } catch (error) {
+              payloadRejectionReason = typeof error?.code === "string" ? error.code : "INVALID_MESSAGE";
+            }
+          }
         }
-      }
-    }
-    const sql = this.ctx.storage.sql;
-    return this.ctx.storage.transactionSync(() => {
-      if (!consumeWorkerAssertion(sql, verifiedAssertion, now)) {
-        return { accepted: false, reason: "AUTHENTICATED_SENDER_REQUIRED" };
       }
       if (payloadRejectionReason) {
         return { accepted: false, reason: payloadRejectionReason };
@@ -1073,6 +1136,12 @@ export class OrchestratorLedger extends DurableObject {
     } catch {
       return { claimed: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
     }
+    const sql = this.ctx.storage.sql;
+    const initialEffectiveNowMs = this.ctx.storage.transactionSync(
+      () => advanceLedgerClock(sql, now, "worker:" + workerId),
+    );
+    if (initialEffectiveNowMs === null) return { claimed: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
+    now = initialEffectiveNowMs;
     if (taskId !== undefined) identifier(taskId, "taskId");
 
     const verifiedReconciliationEvidence = reconciliationEvidence
@@ -1087,8 +1156,11 @@ export class OrchestratorLedger extends DurableObject {
     const reconciliationEvidenceHash = hasReconciliationEvidence
       ? await sha256Canonical(reconciliationEvidence)
       : null;
-    const sql = this.ctx.storage.sql;
     return this.ctx.storage.transactionSync(() => {
+      const confirmedNowMs = advanceLedgerClock(sql, now, "worker:" + workerId);
+      if (confirmedNowMs === null || confirmedNowMs !== now) {
+        return { claimed: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
+      }
       pruneConsumedReconciliationEvidenceInTransaction(sql, tenantId, projectId, now);
       let row;
       if (taskId) {
@@ -1248,6 +1320,9 @@ export class OrchestratorLedger extends DurableObject {
     if (nextRound > 4) return { advanced: false, reason: "AGENT_ROUND_LIMIT" };
     const sql = this.ctx.storage.sql;
     return this.ctx.storage.transactionSync(() => {
+      const effectiveNowMs = advanceLedgerClock(sql, now, "worker:" + workerId);
+      if (effectiveNowMs === null) return { advanced: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
+      now = effectiveNowMs;
       const row = sql.exec(
         "SELECT * FROM orchestrator_tasks WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
         taskId, tenantId, projectId,
@@ -1279,9 +1354,11 @@ export class OrchestratorLedger extends DurableObject {
           lease.lease_generation !== leaseGeneration || lease.lease_until <= now) {
         return { advanced: false, reason: "LEASE_FENCE_MISMATCH", task: current };
       }
-      if (!consumeWorkerAssertion(sql, verifiedAssertion, now)) {
+      const consumedNowMs = consumeWorkerAssertion(sql, verifiedAssertion, now);
+      if (consumedNowMs === null) {
         return { advanced: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
       }
+      now = consumedNowMs;
       const next = {
         ...current,
         agentRound: nextRound,
@@ -1323,6 +1400,9 @@ export class OrchestratorLedger extends DurableObject {
     }
     return this.ctx.storage.transactionSync(() => {
       const sql = this.ctx.storage.sql;
+      const effectiveNowMs = advanceLedgerClock(sql, now, "worker:" + workerId);
+      if (effectiveNowMs === null) return { renewed: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
+      now = effectiveNowMs;
       const task = sql.exec(
         "SELECT task_id FROM orchestrator_tasks WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
         taskId, tenantId, projectId,
@@ -1334,9 +1414,11 @@ export class OrchestratorLedger extends DurableObject {
       if (!lease || lease.worker_id !== workerId || lease.lease_generation !== leaseGeneration || lease.lease_until <= now) {
         return { renewed: false, reason: "LEASE_FENCE_MISMATCH" };
       }
-      if (!consumeWorkerAssertion(sql, verifiedAssertion, now)) {
+      const consumedNowMs = consumeWorkerAssertion(sql, verifiedAssertion, now);
+      if (consumedNowMs === null) {
         return { renewed: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
       }
+      now = consumedNowMs;
       sql.exec(
         "UPDATE orchestrator_execution_leases SET lease_until = ?, updated_at = ? WHERE task_id = ? AND tenant_id = ? AND project_id = ? AND worker_id = ? AND lease_generation = ?",
         now + leaseMs, now, taskId, tenantId, projectId, workerId, leaseGeneration,
@@ -1363,6 +1445,9 @@ export class OrchestratorLedger extends DurableObject {
     }
     return this.ctx.storage.transactionSync(() => {
       const sql = this.ctx.storage.sql;
+      const effectiveNowMs = advanceLedgerClock(sql, now, "worker:" + workerId);
+      if (effectiveNowMs === null) return { released: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
+      now = effectiveNowMs;
       const task = sql.exec(
         "SELECT task_id FROM orchestrator_tasks WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
         taskId, tenantId, projectId,
@@ -1374,9 +1459,11 @@ export class OrchestratorLedger extends DurableObject {
       if (!lease || lease.worker_id !== workerId || lease.lease_generation !== leaseGeneration || lease.lease_until <= now) {
         return { released: false, reason: "LEASE_FENCE_MISMATCH" };
       }
-      if (!consumeWorkerAssertion(sql, verifiedAssertion, now)) {
+      const consumedNowMs = consumeWorkerAssertion(sql, verifiedAssertion, now);
+      if (consumedNowMs === null) {
         return { released: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
       }
+      now = consumedNowMs;
       sql.exec(
         "UPDATE orchestrator_execution_leases SET worker_id = NULL, lease_until = 0, updated_at = ? WHERE task_id = ? AND tenant_id = ? AND project_id = ? AND worker_id = ? AND lease_generation = ?",
         now, taskId, tenantId, projectId, workerId, leaseGeneration,
@@ -1393,7 +1480,7 @@ export class OrchestratorLedger extends DurableObject {
     if (!hasTenantProjectScope(input.tenantId, input.projectId)) {
       return { enqueued: false, reason: "TENANT_PROJECT_SCOPE_REQUIRED" };
     }
-    const now = timestamp(input.now);
+    let now = timestamp(input.now);
     if (typeof input.workerId !== "string" || input.workerId.length === 0) {
       return { enqueued: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
     }
@@ -1416,9 +1503,12 @@ export class OrchestratorLedger extends DurableObject {
     }
     const sql = this.ctx.storage.sql;
     return this.ctx.storage.transactionSync(() => {
-      if (!consumeWorkerAssertion(sql, verifiedAssertion, now)) {
+      const consumedNowMs = consumeWorkerAssertion(sql, verifiedAssertion, now);
+      if (consumedNowMs === null) {
         return { enqueued: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
       }
+      now = consumedNowMs;
+      normalized.now = now;
       if (payloadRejectionReason) {
         return { enqueued: false, reason: payloadRejectionReason };
       }
@@ -1446,14 +1536,19 @@ export class OrchestratorLedger extends DurableObject {
     }
     const sql = this.ctx.storage.sql;
     return this.ctx.storage.transactionSync(() => {
+      const effectiveNowMs = advanceLedgerClock(sql, now, "worker:" + workerId);
+      if (effectiveNowMs === null) return { claimed: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
+      now = effectiveNowMs;
       const row = sql.exec(
         "SELECT * FROM orchestrator_outbox_events WHERE (status = 'PENDING' AND retry_state != 'DEAD_LETTER' AND next_attempt_at <= ?) OR (status = 'IN_PROGRESS' AND retry_state != 'DEAD_LETTER' AND lease_until <= ?) ORDER BY created_at LIMIT 1",
         now, now,
       ).toArray()[0];
       if (!row) return { claimed: false, reason: "NO_OUTBOX_AVAILABLE" };
-      if (!consumeWorkerAssertion(sql, verifiedAssertion, now)) {
+      const consumedNowMs = consumeWorkerAssertion(sql, verifiedAssertion, now);
+      if (consumedNowMs === null) {
         return { claimed: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
       }
+      now = consumedNowMs;
       if (row.attempts >= MAX_OUTBOX_ATTEMPTS) {
         sql.exec(
           "UPDATE orchestrator_outbox_events SET status = 'PENDING', retry_state = 'DEAD_LETTER', dead_lettered_at = ?, lease_worker_id = NULL, lease_until = 0, updated_at = ? WHERE event_id = ? AND lease_generation = ?",
@@ -1501,14 +1596,19 @@ export class OrchestratorLedger extends DurableObject {
     }
     const sql = this.ctx.storage.sql;
     return this.ctx.storage.transactionSync(() => {
+      const effectiveNowMs = advanceLedgerClock(sql, now, "worker:" + workerId);
+      if (effectiveNowMs === null) return { failed: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
+      now = effectiveNowMs;
       const row = sql.exec("SELECT * FROM orchestrator_outbox_events WHERE event_id = ?", eventId).toArray()[0];
       if (!row || row.status !== "IN_PROGRESS" || row.lease_worker_id !== workerId ||
           row.lease_generation !== leaseGeneration || row.lease_until <= now) {
         return { failed: false, reason: "LEASE_FENCE_MISMATCH" };
       }
-      if (!consumeWorkerAssertion(sql, verifiedAssertion, now)) {
+      const consumedNowMs = consumeWorkerAssertion(sql, verifiedAssertion, now);
+      if (consumedNowMs === null) {
         return { failed: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
       }
+      now = consumedNowMs;
       const deadLettered = !retryable || row.attempts >= MAX_OUTBOX_ATTEMPTS;
       const retryScheduled = !deadLettered;
       const delay = retryScheduled
@@ -1552,12 +1652,17 @@ export class OrchestratorLedger extends DurableObject {
     timestamp(now);
     return this.ctx.storage.transactionSync(() => {
       const sql = this.ctx.storage.sql;
+      const effectiveNowMs = advanceLedgerClock(sql, now, "worker:" + workerId);
+      if (effectiveNowMs === null) return { completed: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
+      now = effectiveNowMs;
       const row = sql.exec("SELECT * FROM orchestrator_outbox_events WHERE event_id = ?", eventId).toArray()[0];
       if (!row || row.status !== "IN_PROGRESS" || row.lease_worker_id !== workerId ||
           row.lease_generation !== leaseGeneration || row.lease_until <= now) {
         return { completed: false, reason: "LEASE_FENCE_MISMATCH" };
       }
-      if (!consumeWorkerAssertion(sql, verifiedAssertion, now)) return { completed: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
+      const consumedNowMs = consumeWorkerAssertion(sql, verifiedAssertion, now);
+      if (consumedNowMs === null) return { completed: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
+      now = consumedNowMs;
       sql.exec(
         "UPDATE orchestrator_outbox_events SET status = 'COMPLETED', lease_worker_id = NULL, lease_until = 0, updated_at = ? WHERE event_id = ? AND status = 'IN_PROGRESS' AND lease_worker_id = ? AND lease_generation = ?",
         now, eventId, workerId, leaseGeneration,
@@ -1599,9 +1704,11 @@ export class OrchestratorLedger extends DurableObject {
     }
     const sql = this.ctx.storage.sql;
     return this.ctx.storage.transactionSync(() => {
-      if (!consumeWorkerAssertion(sql, verifiedAssertion, now)) {
+      const consumedNowMs = consumeWorkerAssertion(sql, verifiedAssertion, now);
+      if (consumedNowMs === null) {
         return { recorded: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
       }
+      now = consumedNowMs;
       if (payloadRejectionReason) {
         return { recorded: false, reason: payloadRejectionReason };
       }
@@ -1689,9 +1796,11 @@ export class OrchestratorLedger extends DurableObject {
     }
     const sql = this.ctx.storage.sql;
     return this.ctx.storage.transactionSync(() => {
-      if (!consumeWorkerAssertion(sql, verifiedAssertion, now)) {
+      const consumedNowMs = consumeWorkerAssertion(sql, verifiedAssertion, now);
+      if (consumedNowMs === null) {
         return { recorded: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
       }
+      now = consumedNowMs;
       if (bodyRejectionReason) {
         return { recorded: false, reason: bodyRejectionReason };
       }
@@ -1750,7 +1859,7 @@ export class OrchestratorLedger extends DurableObject {
     if (!input || typeof input !== "object" || Array.isArray(input)) {
       return { applied: false, reason: "INVALID_OWNER_COMMAND" };
     }
-    const { assertion, assertionContext, command, bodySha256, provenance, now } = input;
+    let { assertion, assertionContext, command, bodySha256, provenance, now } = input;
     try {
       timestamp(now);
       if (!command || typeof command !== "object" || Array.isArray(command) ||
@@ -1796,7 +1905,7 @@ export class OrchestratorLedger extends DurableObject {
           typeof context.commentId !== "string" || !/^[0-9]{1,20}$/.test(context.commentId)) {
         return { applied: false, reason: "OWNER_ASSERTION_REJECTED" };
       }
-      const verified = await verifyOwnerAssertion(
+      let verified = await verifyOwnerAssertion(
         this.env?.LEDGER_OWNER_ASSERTION_KEYS,
         assertion,
         { ...context, nowMs: now },
@@ -1815,6 +1924,23 @@ export class OrchestratorLedger extends DurableObject {
       }[command.operation];
 
       for (let attempt = 0; attempt < 3; attempt += 1) {
+        // Only a cryptographically verified Owner assertion may move this clock.
+        const effectiveNowMs = this.ctx.storage.transactionSync(
+          () => advanceLedgerClock(sql, now, "owner"),
+        );
+        if (effectiveNowMs === null) {
+          return { applied: false, reason: "LEDGER_CLOCK_ROLLBACK" };
+        }
+        now = effectiveNowMs;
+        try {
+          verified = await verifyOwnerAssertion(
+            this.env?.LEDGER_OWNER_ASSERTION_KEYS,
+            assertion,
+            { ...context, nowMs: now },
+          );
+        } catch {
+          return { applied: false, reason: "OWNER_ASSERTION_REJECTED" };
+        }
         const taskRow = sql.exec("SELECT * FROM orchestrator_tasks WHERE task_id = ?", command.taskId).toArray()[0] ?? null;
         const currentTask = taskFromRow(taskRow);
         const taskTenantId = taskRow?.tenant_id ?? "__legacy__";
@@ -1903,6 +2029,11 @@ export class OrchestratorLedger extends DurableObject {
             };
         const resultJson = serializeBounded(successResult, "Owner command result");
         const transactionResult = this.ctx.storage.transactionSync(() => {
+          // Recheck inside the state-mutation transaction to close a race with
+          // another Owner command advancing the clock during async hashing.
+          const transactionNow = advanceLedgerClock(sql, now, "owner");
+          if (transactionNow === null) return { clockRollback: true };
+          if (transactionNow !== now) return { retry: true, now: transactionNow };
           const priorReceipt = sql.exec(
             "SELECT * FROM orchestrator_owner_command_receipts WHERE delivery_id = ? OR comment_id = ?",
             context.deliveryId, context.commentId,
@@ -2013,7 +2144,11 @@ export class OrchestratorLedger extends DurableObject {
           );
           return { replay: false, result: successResult };
         });
-        if (transactionResult.retry) continue;
+        if (transactionResult.clockRollback) return { applied: false, reason: "LEDGER_CLOCK_ROLLBACK" };
+        if (transactionResult.retry) {
+          if (Number.isSafeInteger(transactionResult.now)) now = transactionResult.now;
+          continue;
+        }
         if (transactionResult.conflict) return { applied: false, conflict: true, reason: transactionResult.reason };
         return { ...transactionResult.result, ...(transactionResult.replay ? { replay: true } : {}) };
       }

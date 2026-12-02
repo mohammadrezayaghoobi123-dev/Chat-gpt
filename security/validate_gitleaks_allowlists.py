@@ -37,8 +37,10 @@ EXPECTED_LINE_EXCEPTIONS = {
     "Historical Owner command idempotency fixture line 1260 (75ca4409).": ("75ca4409487e887279b45b66563c346015ce2342", "cloud-engineering-connector/cloudflare-test/orchestrator-owner-command.test.js", 1260),
     "Synthetic API_KEY placeholder comment line 1402 (04d76f8f).": ("04d76f8fd734eaf4053c86461e1204caf18d9c9c", "cloud-engineering-connector/cloudflare-test/orchestrator-owner-command.test.js", 1402),
     "Computed scheduler idempotency identifier line 277 (2729a325).": ("2729a325991c989cbab182967135aa76f864ac29", "cloud-engineering-connector/worker.js", 277),
+    "Public Staging OAuth KV namespace ID in historical contract test line 147 (1523614e).": ("1523614ee89cf99fc31a6731b57eeed6fbf25bc2", "cloud-engineering-connector/test/staging-release-contract.test.js", 147),
+    "Public Staging OAuth KV namespace ID in historical release contract line 192 (e06a5cc6).": ("e06a5cc6de17c3538916b687939899aa3e0b7915", "cloud-engineering-connector/staging-release-contract.js", 192),
 }
-EXPECTED_ALLOWLIST_COUNT = 30
+EXPECTED_ALLOWLIST_COUNT = 32
 TRUSTED_BASELINE_COMMIT = "919b19ca3d3887352cdef06b03c668ead04fbce7"
 
 
@@ -216,7 +218,7 @@ def validate_config(config: dict, repo_root: pathlib.Path) -> list[str]:
     ]
     line_by_description = {entry.get("description"): entry for entry in line_entries}
     if len(line_entries) != len(EXPECTED_LINE_EXCEPTIONS) or set(line_by_description) != set(EXPECTED_LINE_EXCEPTIONS):
-        errors.append("expected exactly 13 atomic historical line exceptions")
+        errors.append(f"expected exactly {len(EXPECTED_LINE_EXCEPTIONS)} atomic historical line exceptions")
         return errors
 
     for description, (expected_commit, expected_path, line_number) in EXPECTED_LINE_EXCEPTIONS.items():
@@ -344,7 +346,7 @@ def diagnose_report(report: list[dict], config: dict) -> list[str]:
 
 
 def build_necessity_config(config: dict) -> dict:
-    """Remove only the 13 newly-added line exceptions for necessity testing."""
+    """Remove only the pinned historical line exceptions for necessity testing."""
     if not isinstance(config, dict):
         raise ValueError("necessity config must be a TOML table")
     allowlists = config.get("allowlists")
@@ -356,15 +358,15 @@ def build_necessity_config(config: dict) -> dict:
     expected = set(EXPECTED_LINE_EXCEPTIONS)
     observed = {description for description in descriptions if description in expected}
     if observed != expected:
-        raise ValueError("necessity config must contain all 13 exact pinned line exceptions")
+        raise ValueError(f"necessity config must contain all {len(expected)} exact pinned line exceptions")
     reduced = json.loads(json.dumps(config))
     reduced_allowlists = reduced["allowlists"]
     reduced["allowlists"] = [
         item for item in reduced_allowlists
         if item.get("description") not in expected
     ]
-    if len(reduced_allowlists) - len(reduced["allowlists"]) != 13:
-        raise ValueError("necessity config must remove exactly 13 pinned line exceptions")
+    if len(reduced_allowlists) - len(reduced["allowlists"]) != len(expected):
+        raise ValueError(f"necessity config must remove exactly {len(expected)} pinned line exceptions")
     if len(reduced["allowlists"]) != 17:
         raise ValueError("necessity config must retain 15 baseline entries and 2 synthetic fixtures")
     return reduced
@@ -435,7 +437,7 @@ def verify_necessity_report(report: object, expected_findings: object) -> list[s
     The expected manifest is an array of Gitleaks-shaped records containing only
     the seven canonical identity fields. Secret, Match, Line, author, and message
     fields are neither required nor emitted. The manifest must bind exactly one
-    full-coordinate identity to each of the 13 pinned historical line exceptions.
+    full-coordinate identity to each pinned historical line exception.
     """
     from collections import Counter
 
@@ -476,7 +478,7 @@ def verify_necessity_report(report: object, expected_findings: object) -> list[s
     if any(count != 1 for count in expected.values()):
         errors.append("necessity manifest contains duplicate full-coordinate identities")
     if expected_source_keys != pinned_source_keys:
-        errors.append("necessity manifest does not bind exactly to the 13 pinned commit/path/line/rule records")
+        errors.append(f"necessity manifest does not bind exactly to the {len(EXPECTED_LINE_EXCEPTIONS)} pinned commit/path/line/rule records")
     if errors:
         return errors
 
@@ -844,9 +846,9 @@ def main() -> int:
     parser.add_argument("--config", default=".gitleaks.toml")
     parser.add_argument("--report", default=None, help="Optional redacted Gitleaks JSON report for predicate diagnostics.")
     parser.add_argument("--baseline-report", default=None, help="Require a valid empty redacted baseline report before downstream diagnostics.")
-    parser.add_argument("--necessity-config", default=None, help="Write a diagnostic config with exactly 13 new line exceptions removed.")
-    parser.add_argument("--necessity-report", default=None, help="Verify the redacted report against the exact 13 expected finding tuples.")
-    parser.add_argument("--necessity-manifest", default=None, help="Independent JSON array of 13 redacted-safe full-coordinate Finding identities; required with --necessity-report.")
+    parser.add_argument("--necessity-config", default=None, help="Write a diagnostic config with the pinned line exceptions removed.")
+    parser.add_argument("--necessity-report", default=None, help="Verify the redacted report against the exact pinned finding tuples.")
+    parser.add_argument("--necessity-manifest", default=None, help="Independent JSON array of redacted-safe full-coordinate Finding identities; required with --necessity-report.")
     args = parser.parse_args()
     config_path = pathlib.Path(args.config).resolve()
     try:
@@ -881,7 +883,7 @@ def main() -> int:
         except (OSError, ValueError) as exc:
             print(f"Necessity config generation failed: {type(exc).__name__}")
             return 2
-        print("PASS: diagnostic config preserves 15 baseline entries and 2 fixtures; removes exactly 13 new exceptions.")
+        print(f"PASS: diagnostic config preserves 15 baseline entries and 2 fixtures; removes exactly {len(EXPECTED_LINE_EXCEPTIONS)} pinned exceptions.")
     if args.necessity_report or args.necessity_manifest:
         if not args.necessity_report or not args.necessity_manifest:
             print("Necessity verification requires both --necessity-report and --necessity-manifest.")

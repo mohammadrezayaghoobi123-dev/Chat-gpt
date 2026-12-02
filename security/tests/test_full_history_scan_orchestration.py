@@ -135,6 +135,51 @@ esac
     def test_baseline_findings_stop_before_any_downstream_action(self):
         self.assert_baseline_findings_fail_closed()
 
+    def test_baseline_failure_emits_safe_coordinates_without_secret_material(self):
+        finding = {
+            "Commit": "a" * 40,
+            "File": "cloud-engineering-connector/test/example.test.js",
+            "RuleID": "generic-api-key",
+            "StartLine": 12,
+            "StartColumn": 3,
+            "EndLine": 12,
+            "EndColumn": 39,
+            "Secret": "NEVER_PRINT_SECRET_SENTINEL",
+            "Match": "NEVER_PRINT_MATCH_SENTINEL",
+            "Line": "NEVER_PRINT_LINE_SENTINEL",
+            "Author": "NEVER_PRINT_AUTHOR_SENTINEL",
+            "Message": "NEVER_PRINT_COMMIT_MESSAGE_SENTINEL",
+        }
+        invalid_path_finding = {
+            **finding,
+            "File": "cloud-engineering-connector\\\\test\\\\secret.js",
+            "StartLine": 1,
+            "StartColumn": 1,
+            "EndLine": 1,
+            "EndColumn": 2,
+        }
+        result = self.run_orchestrator(
+            BASELINE_STATUS=2,
+            BASELINE_REPORT_CONTENT=json.dumps([finding, invalid_path_finding]),
+        )
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("GITLEAKS_BASELINE_FINDING", result.stderr)
+        self.assertIn("path=cloud-engineering-connector/test/example.test.js", result.stderr)
+        self.assertIn("rule=generic-api-key", result.stderr)
+        self.assertIn("start=12:3 end=12:39", result.stderr)
+        self.assertIn("findings=2 identities_emitted=1 malformed=1", result.stderr)
+        self.assertNotIn("secret.js", result.stderr)
+        for sentinel in (
+            "NEVER_PRINT_SECRET_SENTINEL",
+            "NEVER_PRINT_MATCH_SENTINEL",
+            "NEVER_PRINT_LINE_SENTINEL",
+            "NEVER_PRINT_AUTHOR_SENTINEL",
+            "NEVER_PRINT_COMMIT_MESSAGE_SENTINEL",
+        ):
+            self.assertNotIn(sentinel, result.stdout + result.stderr)
+        self.assertEqual(self.calls(), ["gitleaks-baseline"])
+        self.assert_temp_workspace_cleaned()
+
     def test_baseline_operational_errors_fail_closed(self):
         for status in (1, 7, 124, 137, 143):
             with self.subTest(status=status):
@@ -196,7 +241,7 @@ class GitleaksNecessityContractTests(unittest.TestCase):
         reduced = build_necessity_config(config)
         original = config["allowlists"]
         remaining = reduced["allowlists"]
-        self.assertEqual(len(original), 30)
+        self.assertEqual(len(original), 32)
         self.assertEqual(len(remaining), 17)
         removed = {
             entry["description"] for entry in original

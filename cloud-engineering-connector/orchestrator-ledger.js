@@ -834,6 +834,14 @@ export class OrchestratorLedger extends DurableObject {
         BEFORE DELETE ON orchestrator_task_admission_receipts
         BEGIN SELECT RAISE(ABORT, 'TASK_ADMISSION_RECEIPT_IMMUTABLE'); END
       `);
+      const applied = sql.exec(
+        "SELECT version FROM orchestrator_schema_migrations WHERE version = 15",
+      ).toArray()[0];
+      if (applied) return;
+
+      // The quarantine below is a one-time migration effect, not a recurring
+      // repair loop. All runtime entry points independently fail closed for
+      // Tasks without an Admission Receipt after this marker is committed.
       // Legacy Tasks without an Admission Receipt are quarantined from the
       // claim index. No synthetic Receipt is created during this migration.
       sql.exec(`
@@ -883,10 +891,6 @@ export class OrchestratorLedger extends DurableObject {
               AND admission.project_id = orchestrator_outbox_events.project_id
           )
       `, admissionMigrationNow, admissionMigrationNow);
-      const applied = sql.exec(
-        "SELECT version FROM orchestrator_schema_migrations WHERE version = 15",
-      ).toArray()[0];
-      if (applied) return;
       sql.exec(
         "INSERT INTO orchestrator_schema_migrations (version, applied_at, description) VALUES (15, ?, ?)",
         Date.now(),

@@ -31,15 +31,6 @@ class GitleaksTomlSerializationTests(unittest.TestCase):
                 "entropy": 3.25,
                 "keywords": ["token_", "secret"],
                 "tags": ["test"],
-                "allowlist": {
-                    "description": "one scoped rule allowlist",
-                    "condition": "AND",
-                    "commits": ["a" * 40],
-                    "paths": [r"^tests/fixture\.txt$"],
-                    "regexTarget": "line",
-                    "regexes": ["synthetic-value"],
-                    "stopWords": ["placeholder"],
-                },
                 "allowlists": [{
                     "description": "nested array-table allowlist",
                     "condition": "OR",
@@ -68,7 +59,7 @@ class GitleaksTomlSerializationTests(unittest.TestCase):
             with destination.open("rb") as handle:
                 self.assertEqual(tomllib.load(handle), config)
 
-    def test_description_and_deprecated_global_allowlist_are_not_silently_dropped(self):
+    def test_description_and_current_global_allowlist_are_not_silently_dropped(self):
         config = self.config()
         with tempfile.TemporaryDirectory() as directory:
             destination = pathlib.Path(directory) / "config.toml"

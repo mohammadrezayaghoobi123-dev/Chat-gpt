@@ -800,4 +800,99 @@ describe("persistent Tenant Directory", () => {
   });
 
 
+
+  it("fails closed at safe-integer version exhaustion without partial authorization writes", async () => {
+    const tenantId = "tenant-version-exhaustion";
+    const principalId = "principal-version-exhaustion";
+    const projectId = "project-version-exhaustion";
+    const action = "project.read";
+    const adapters = adaptersFor(tenantId);
+    const keySet = JSON.stringify({ test: "g".repeat(64) });
+    const now = 1_800_200_000_000;
+    await configureDirectory(tenantId, keySet);
+
+    const membershipTarget = {
+      principalId,
+      membershipId: "membership-version-exhaustion",
+      role: "tenant-member",
+      status: "active",
+      expectedVersion: 0,
+    };
+    await adapters.provisioningStore.upsertMembership({
+      assertion: await adminAssertion(keySet, "upsertMembership", tenantId, null, now, membershipTarget),
+      tenantId, ...membershipTarget, now,
+    });
+
+    const stub = env.TENANT_DIRECTORY.get(env.TENANT_DIRECTORY.idFromName(tenantId));
+    await runInDurableObject(stub, instance => instance.ctx.storage.sql.exec(
+      "UPDATE tenant_memberships SET version=? WHERE tenant_id=? AND principal_id=?",
+      Number.MAX_SAFE_INTEGER, tenantId, principalId,
+    ));
+    const membershipAuditBefore = await runInDurableObject(stub, instance => Number(instance.ctx.storage.sql.exec(
+      "SELECT COUNT(*) AS count FROM tenant_directory_audit_events WHERE tenant_id=?", tenantId,
+    ).one().count));
+    const exhaustedMembershipTarget = { ...membershipTarget, expectedVersion: Number.MAX_SAFE_INTEGER };
+    await expect(adapters.provisioningStore.upsertMembership({
+      assertion: await adminAssertion(keySet, "upsertMembership", tenantId, null, now + 1, exhaustedMembershipTarget),
+      tenantId, ...exhaustedMembershipTarget, now: now + 1,
+    })).rejects.toMatchObject({ code: "TENANT_DIRECTORY_VERSION_EXHAUSTED" });
+    await expect(adapters.membershipStore.getActiveMembership({ principalId, tenantId }))
+      .resolves.toMatchObject({ version: Number.MAX_SAFE_INTEGER, status: "active" });
+    await expect(runInDurableObject(stub, instance => Number(instance.ctx.storage.sql.exec(
+      "SELECT COUNT(*) AS count FROM tenant_directory_audit_events WHERE tenant_id=?", tenantId,
+    ).one().count))).resolves.toBe(membershipAuditBefore);
+
+    await runInDurableObject(stub, instance => instance.ctx.storage.sql.exec(
+      "UPDATE tenant_memberships SET version=1 WHERE tenant_id=? AND principal_id=?", tenantId, principalId,
+    ));
+    const resourceDigest = await sha256("version-exhaustion-resource");
+    const policyTarget = {
+      projectId, principalId, action, resourceDigest, effect: "allow",
+      policyVersion: "version-exhaustion-v1", status: "active", expectedVersion: 0,
+    };
+    await adapters.provisioningStore.upsertProjectPolicy({
+      assertion: await adminAssertion(keySet, "upsertProjectPolicy", tenantId, projectId, now + 2, policyTarget),
+      tenantId, ...policyTarget, now: now + 2,
+    });
+    await runInDurableObject(stub, instance => instance.ctx.storage.sql.exec(
+      "UPDATE tenant_project_policy_rules SET version=? WHERE tenant_id=? AND project_id=? AND principal_id=? AND action=? AND resource_digest=?",
+      Number.MAX_SAFE_INTEGER, tenantId, projectId, principalId, action, resourceDigest,
+    ));
+
+    const exhaustedPolicyTarget = { ...policyTarget, expectedVersion: Number.MAX_SAFE_INTEGER };
+    await expect(adapters.provisioningStore.upsertProjectPolicy({
+      assertion: await adminAssertion(keySet, "upsertProjectPolicy", tenantId, projectId, now + 3, exhaustedPolicyTarget),
+      tenantId, ...exhaustedPolicyTarget, now: now + 3,
+    })).rejects.toMatchObject({ code: "TENANT_DIRECTORY_VERSION_EXHAUSTED" });
+
+    const beforeRevocation = await runInDurableObject(stub, instance => {
+      const sql = instance.ctx.storage.sql;
+      return {
+        auditCount: Number(sql.exec("SELECT COUNT(*) AS count FROM tenant_directory_audit_events WHERE tenant_id=?", tenantId).one().count),
+        epoch: Number(sql.exec("SELECT epoch FROM tenant_policy_scope_epochs WHERE tenant_id=? AND project_id=? AND principal_id=? AND action=?", tenantId, projectId, principalId, action).one().epoch),
+      };
+    });
+    const revokeTarget = { principalId, expectedVersion: 1 };
+    await expect(adapters.provisioningStore.revokeMembership({
+      assertion: await adminAssertion(keySet, "revokeMembership", tenantId, null, now + 4, revokeTarget),
+      tenantId, ...revokeTarget, now: now + 4,
+    })).rejects.toMatchObject({ code: "TENANT_DIRECTORY_VERSION_EXHAUSTED" });
+
+    const afterRevocation = await runInDurableObject(stub, instance => {
+      const sql = instance.ctx.storage.sql;
+      return {
+        membership: sql.exec("SELECT status, version FROM tenant_memberships WHERE tenant_id=? AND principal_id=?", tenantId, principalId).one(),
+        policy: sql.exec("SELECT status, version FROM tenant_project_policy_rules WHERE tenant_id=? AND project_id=? AND principal_id=? AND action=? AND resource_digest=?", tenantId, projectId, principalId, action, resourceDigest).one(),
+        auditCount: Number(sql.exec("SELECT COUNT(*) AS count FROM tenant_directory_audit_events WHERE tenant_id=?", tenantId).one().count),
+        epoch: Number(sql.exec("SELECT epoch FROM tenant_policy_scope_epochs WHERE tenant_id=? AND project_id=? AND principal_id=? AND action=?", tenantId, projectId, principalId, action).one().epoch),
+      };
+    });
+    expect(afterRevocation).toEqual({
+      membership: { status: "active", version: 1 },
+      policy: { status: "active", version: Number.MAX_SAFE_INTEGER },
+      auditCount: beforeRevocation.auditCount,
+      epoch: beforeRevocation.epoch,
+    });
+  });
+
 });

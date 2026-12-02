@@ -51,6 +51,24 @@ export class TenantDirectory extends DurableObject {
   ensureSchema() {
     const sql = this.ctx.storage.sql;
     sql.exec("CREATE TABLE IF NOT EXISTS tenant_directory_schema_migrations (version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL)");
+    const migrationRow = sql.exec(
+      "SELECT MAX(version) AS version FROM tenant_directory_schema_migrations"
+    ).one();
+    const schemaVersionBefore = Number(migrationRow.version ?? 0);
+    if (!Number.isSafeInteger(schemaVersionBefore) || schemaVersionBefore < 0 || schemaVersionBefore > 2) {
+      throw fail("TENANT_DIRECTORY_SCHEMA_UNSUPPORTED", "Tenant Directory schema version is unsupported.");
+    }
+
+    const epochTableBefore = sql.exec(
+      "SELECT name FROM sqlite_master WHERE type='table' AND name='tenant_policy_scope_epochs'"
+    ).toArray()[0];
+    if (schemaVersionBefore >= 2 && !epochTableBefore) {
+      throw fail(
+        "TENANT_DIRECTORY_SCHEMA_CORRUPT",
+        "Schema version 2 requires the tenant policy scope epoch table."
+      );
+    }
+
     sql.exec(
       "CREATE TABLE IF NOT EXISTS tenant_memberships (" +
       "tenant_id TEXT NOT NULL, principal_id TEXT NOT NULL, membership_id TEXT NOT NULL, role TEXT NOT NULL, " +
@@ -67,6 +85,16 @@ export class TenantDirectory extends DurableObject {
       "PRIMARY KEY(tenant_id, project_id, principal_id, action, resource_digest))"
     );
     sql.exec("CREATE INDEX IF NOT EXISTS tenant_project_policy_rules_active ON tenant_project_policy_rules(tenant_id, project_id, principal_id, action, status)");
+
+    if (schemaVersionBefore < 2) {
+      sql.exec(
+        "CREATE TABLE IF NOT EXISTS tenant_policy_scope_epochs (" +
+        "tenant_id TEXT NOT NULL, project_id TEXT NOT NULL, principal_id TEXT NOT NULL, action TEXT NOT NULL, " +
+        "epoch INTEGER NOT NULL CHECK(epoch > 0), updated_at INTEGER NOT NULL, " +
+        "PRIMARY KEY(tenant_id, project_id, principal_id, action))"
+      );
+    }
+
     sql.exec(
       "CREATE TABLE IF NOT EXISTS tenant_directory_audit_events (" +
       "sequence INTEGER PRIMARY KEY AUTOINCREMENT, event_id TEXT NOT NULL UNIQUE, tenant_id TEXT NOT NULL, " +
@@ -77,14 +105,48 @@ export class TenantDirectory extends DurableObject {
     sql.exec("CREATE INDEX IF NOT EXISTS tenant_directory_audit_by_tenant ON tenant_directory_audit_events(tenant_id, sequence DESC)");
     sql.exec("CREATE TRIGGER IF NOT EXISTS tenant_directory_audit_no_update BEFORE UPDATE ON tenant_directory_audit_events BEGIN SELECT RAISE(ABORT, 'TENANT_DIRECTORY_AUDIT_APPEND_ONLY'); END");
     sql.exec("CREATE TRIGGER IF NOT EXISTS tenant_directory_audit_no_delete BEFORE DELETE ON tenant_directory_audit_events BEGIN SELECT RAISE(ABORT, 'TENANT_DIRECTORY_AUDIT_APPEND_ONLY'); END");
-    sql.exec("INSERT OR IGNORE INTO tenant_directory_schema_migrations(version, applied_at) VALUES(1, ?)", Date.now());
+
+    if (schemaVersionBefore < 2) {
+      // The baseline epoch is inferred only during the one-time schema-v1 to
+      // schema-v2 migration. Its rows and migration marker commit atomically.
+      this.ctx.storage.transactionSync(() => {
+        sql.exec(
+          "INSERT OR IGNORE INTO tenant_directory_schema_migrations(version, applied_at) VALUES(1, ?)",
+          Date.now()
+        );
+        sql.exec(
+          "INSERT OR IGNORE INTO tenant_policy_scope_epochs(tenant_id, project_id, principal_id, action, epoch, updated_at) " +
+          "SELECT tenant_id, project_id, principal_id, action, 1, MAX(updated_at) " +
+          "FROM tenant_project_policy_rules GROUP BY tenant_id, project_id, principal_id, action"
+        );
+        sql.exec(
+          "INSERT OR IGNORE INTO tenant_directory_schema_migrations(version, applied_at) VALUES(2, ?)",
+          Date.now()
+        );
+      });
+      return;
+    }
+
+    // Once v2 is committed, missing authorization history is corruption.
+    // Never reconstruct an epoch row from the remaining policy rule version.
+    const missingEpoch = sql.exec(
+      "SELECT p.tenant_id, p.project_id, p.principal_id, p.action " +
+      "FROM tenant_project_policy_rules p LEFT JOIN tenant_policy_scope_epochs e " +
+      "ON e.tenant_id=p.tenant_id AND e.project_id=p.project_id AND e.principal_id=p.principal_id AND e.action=p.action " +
+      "WHERE e.tenant_id IS NULL OR typeof(e.epoch) <> 'integer' OR e.epoch < 1 LIMIT 1"
+    ).toArray()[0];
+    if (missingEpoch) {
+      throw fail(
+        "TENANT_DIRECTORY_SCHEMA_CORRUPT",
+        "Schema version 2 is missing a valid epoch for persisted policy history."
+      );
+    }
   }
 
   ping() {
     const row = this.ctx.storage.sql.exec("SELECT MAX(version) AS version FROM tenant_directory_schema_migrations").one();
-    return { ok: Number(row.version) === 1, schemaVersion: Number(row.version ?? 0) };
+    return { ok: Number(row.version) === 2, schemaVersion: Number(row.version ?? 0) };
   }
-
   async #verifyAdmin(assertion, operation, tenantId, projectId, target, now) {
     try {
       return await verifyTenantDirectoryAdminAssertion(

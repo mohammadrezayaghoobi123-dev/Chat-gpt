@@ -1,13 +1,18 @@
 import { DurableObject } from "cloudflare:workers";
 import { verifyTenantDirectoryAdminAssertion } from "./tenant-directory-assertion.js";
 import { verifyWorkerAssertion } from "../orchestrator-worker-identity.js";
-import { sha256Canonical } from "../orchestrator-protocol.js";
+import { canonicalJson, sha256Canonical } from "../orchestrator-protocol.js";
+import { createTenantDirectorySignerAssertion } from "./tenant-directory-signer-assertion.js";
 
 const IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const SHA256 = /^[a-f0-9]{64}$/;
 const POLICY_EFFECTS = new Set(["allow", "deny"]);
 const MEMBERSHIP_STATUSES = new Set(["active", "suspended"]);
 const POLICY_STATUSES = new Set(["active", "disabled"]);
+const START_PERMIT_LIFETIME_SECONDS = 30;
+const START_PERMIT_ISSUER = "tenant-directory";
+const START_PERMIT_AUDIENCE = "orchestrator-ledger";
+const ED25519 = Object.freeze({ name: "Ed25519" });
 
 function fail(code, message) {
   return Object.assign(new Error(message), { code });
@@ -57,6 +62,48 @@ function membershipRecord(row) {
   };
 }
 
+function bytesToBase64(bytes) {
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary);
+}
+
+function base64ToBytes(value, expectedLength = null, maxLength = 4096) {
+  if (typeof value !== "string" ||
+      !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(value) ||
+      value.length > Math.ceil(maxLength / 3) * 4 + 4) {
+    throw fail("EXECUTION_START_SIGNER_UNAVAILABLE", "The signer returned malformed key material.");
+  }
+  const bytes = Uint8Array.from(atob(value), character => character.charCodeAt(0));
+  if (bytes.length > maxLength || (expectedLength !== null && bytes.length !== expectedLength)) {
+    bytes.fill(0);
+    throw fail("EXECUTION_START_SIGNER_UNAVAILABLE", "The signer returned invalid key material length.");
+  }
+  return bytes;
+}
+
+function encodeBase64Url(bytes) {
+  return bytesToBase64(bytes).split("=").join("").split("+").join("-").split("/").join("_");
+}
+
+function decodeBase64Url(value, expectedLength = null) {
+  if (typeof value !== "string" || !/^[A-Za-z0-9_-]+$/.test(value) || value.length % 4 === 1) {
+    throw fail("EXECUTION_START_SIGNER_UNAVAILABLE", "The signer returned an invalid signature encoding.");
+  }
+  const normalized = value.replace(/-/g, "+").replace(/_/g, "/");
+  const bytes = base64ToBytes(normalized + "=".repeat((4 - normalized.length % 4) % 4), expectedLength, 128);
+  if (encodeBase64Url(bytes) !== value) {
+    bytes.fill(0);
+    throw fail("EXECUTION_START_SIGNER_UNAVAILABLE", "The signer returned a non-canonical signature encoding.");
+  }
+  return bytes;
+}
+
+async function sha256Text(value) {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
+  return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+}
+
 export class TenantDirectory extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
@@ -72,7 +119,7 @@ export class TenantDirectory extends DurableObject {
       "SELECT MAX(version) AS version FROM tenant_directory_schema_migrations"
     ).one();
     const schemaVersionBefore = Number(migrationRow.version ?? 0);
-    if (!Number.isSafeInteger(schemaVersionBefore) || schemaVersionBefore < 0 || schemaVersionBefore > 3) {
+    if (!Number.isSafeInteger(schemaVersionBefore) || schemaVersionBefore < 0 || schemaVersionBefore > 4) {
       throw fail("TENANT_DIRECTORY_SCHEMA_UNSUPPORTED", "Tenant Directory schema version is unsupported.");
     }
 
@@ -92,6 +139,16 @@ export class TenantDirectory extends DurableObject {
       throw fail(
         "TENANT_DIRECTORY_SCHEMA_CORRUPT",
         "Schema version 3 requires the execution-start reservation table."
+      );
+    }
+
+    const signingKeyTableBefore = sql.exec(
+      "SELECT name FROM sqlite_master WHERE type='table' AND name='tenant_directory_execution_signing_keys'"
+    ).toArray()[0];
+    if (schemaVersionBefore >= 4 && !signingKeyTableBefore) {
+      throw fail(
+        "TENANT_DIRECTORY_SCHEMA_CORRUPT",
+        "Schema version 4 requires the execution signing-key registry."
       );
     }
 
@@ -213,6 +270,59 @@ export class TenantDirectory extends DurableObject {
     if (reservationSchema.length !== 2) {
       throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "Schema version 3 requires immutable reservation triggers.");
     }
+
+    // Schema v4 stores only tenant-bound public keys and encrypted private-key envelopes.
+    // Plaintext private signing material and the signer master key remain outside this Durable Object.
+    this.ctx.storage.transactionSync(() => {
+      const applied = sql.exec(
+        "SELECT version FROM tenant_directory_schema_migrations WHERE version=4"
+      ).toArray()[0];
+      sql.exec(
+        "CREATE TABLE IF NOT EXISTS tenant_directory_execution_signing_keys (" +
+        "key_id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, status TEXT NOT NULL " +
+        "CHECK(status IN ('provisioning','active','verify_only','revoked')), " +
+        "public_key TEXT, envelope_json TEXT, created_at INTEGER NOT NULL CHECK(created_at>0), " +
+        "updated_at INTEGER NOT NULL CHECK(updated_at>0), " +
+        "CHECK((status='provisioning' AND public_key IS NULL AND envelope_json IS NULL) OR " +
+        "(status IN ('active','verify_only','revoked') AND public_key IS NOT NULL AND envelope_json IS NOT NULL)), " +
+        "UNIQUE(tenant_id, key_id))"
+      );
+      sql.exec(
+        "CREATE UNIQUE INDEX IF NOT EXISTS tenant_directory_one_active_execution_key " +
+        "ON tenant_directory_execution_signing_keys(tenant_id) WHERE status='active'"
+      );
+      sql.exec(
+        "CREATE TRIGGER IF NOT EXISTS tenant_directory_execution_signing_keys_no_delete " +
+        "BEFORE DELETE ON tenant_directory_execution_signing_keys " +
+        "BEGIN SELECT RAISE(ABORT, 'TENANT_DIRECTORY_EXECUTION_KEY_IMMUTABLE'); END"
+      );
+      sql.exec(
+        "CREATE TRIGGER IF NOT EXISTS tenant_directory_execution_signing_keys_transition_guard " +
+        "BEFORE UPDATE ON tenant_directory_execution_signing_keys " +
+        "WHEN OLD.tenant_id <> NEW.tenant_id OR OLD.key_id <> NEW.key_id OR " +
+        "(OLD.status='provisioning' AND NEW.status NOT IN ('provisioning','active')) OR " +
+        "(OLD.status='active' AND NEW.status NOT IN ('active','verify_only','revoked')) OR " +
+        "(OLD.status='verify_only' AND NEW.status NOT IN ('verify_only','revoked')) OR " +
+        "(OLD.status='revoked' AND NEW.status <> 'revoked') OR " +
+        "(OLD.status<>'provisioning' AND (OLD.public_key <> NEW.public_key OR OLD.envelope_json <> NEW.envelope_json)) " +
+        "BEGIN SELECT RAISE(ABORT, 'TENANT_DIRECTORY_EXECUTION_KEY_IMMUTABLE'); END"
+      );
+      if (!applied) {
+        sql.exec(
+          "INSERT INTO tenant_directory_schema_migrations(version, applied_at) VALUES(4, ?)",
+          Date.now()
+        );
+      }
+    });
+
+    const signingKeySchema = sql.exec(
+      "SELECT name FROM sqlite_master WHERE type='trigger' AND name IN (" +
+      "'tenant_directory_execution_signing_keys_no_delete'," +
+      "'tenant_directory_execution_signing_keys_transition_guard')"
+    ).toArray();
+    if (signingKeySchema.length !== 2) {
+      throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "Schema version 4 requires immutable execution-key registry triggers.");
+    }
   }
 
   ping() {
@@ -221,7 +331,13 @@ export class TenantDirectory extends DurableObject {
     const reservationTable = sql.exec(
       "SELECT 1 AS present FROM sqlite_master WHERE type='table' AND name='tenant_directory_execution_start_reservations'"
     ).toArray()[0];
-    return { ok: Number(row.version) === 3 && Boolean(reservationTable), schemaVersion: Number(row.version ?? 0) };
+    const signingKeyTable = sql.exec(
+      "SELECT 1 AS present FROM sqlite_master WHERE type='table' AND name='tenant_directory_execution_signing_keys'"
+    ).toArray()[0];
+    return {
+      ok: Number(row.version) === 4 && Boolean(reservationTable) && Boolean(signingKeyTable),
+      schemaVersion: Number(row.version ?? 0),
+    };
   }
   async #verifyAdmin(assertion, operation, tenantId, projectId, target, now) {
     try {
@@ -460,6 +576,256 @@ export class TenantDirectory extends DurableObject {
     });
   }
 
+  async #getOrProvisionExecutionSigningKey(tenantId) {
+    const signer = this.env?.ADMISSION_SIGNER;
+    const authKeySet = this.env?.TENANT_DIRECTORY_SIGNER_AUTH_KEYS;
+    const authKid = this.env?.TENANT_DIRECTORY_SIGNER_AUTH_ACTIVE_KID;
+    if (!signer || typeof signer.fetch !== "function" ||
+        typeof authKeySet !== "string" || !authKid) {
+      throw fail("EXECUTION_START_SIGNER_UNAVAILABLE", "The tenant execution signer is not configured.");
+    }
+
+    const sql = this.ctx.storage.sql;
+    const candidateKeyId = "exec-" + crypto.randomUUID();
+    const reservation = this.ctx.storage.transactionSync(() => {
+      const active = sql.exec(
+        "SELECT * FROM tenant_directory_execution_signing_keys WHERE tenant_id=? AND status='active'",
+        tenantId,
+      ).toArray()[0];
+      if (active) return active;
+
+      const provisioning = sql.exec(
+        "SELECT * FROM tenant_directory_execution_signing_keys WHERE tenant_id=? AND status='provisioning' ORDER BY created_at, key_id LIMIT 1",
+        tenantId,
+      ).toArray()[0];
+      if (provisioning) return provisioning;
+
+      const now = Date.now();
+      sql.exec(
+        "INSERT INTO tenant_directory_execution_signing_keys(key_id, tenant_id, status, public_key, envelope_json, created_at, updated_at) " +
+        "VALUES(?, ?, 'provisioning', NULL, NULL, ?, ?)",
+        candidateKeyId, tenantId, now, now,
+      );
+      return sql.exec(
+        "SELECT * FROM tenant_directory_execution_signing_keys WHERE key_id=? AND tenant_id=?",
+        candidateKeyId, tenantId,
+      ).one();
+    });
+
+    if (reservation.status === "active") {
+      if (!reservation.public_key || !reservation.envelope_json) {
+        throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "The active execution signing key is incomplete.");
+      }
+      return reservation;
+    }
+    if (reservation.status !== "provisioning") {
+      throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "The execution signing key has an invalid provisioning state.");
+    }
+
+    const keyId = reservation.key_id;
+    const assertion = await createTenantDirectorySignerAssertion(authKeySet, authKid, {
+      operation: "provisionExecutionKey",
+      tenantId,
+      keyId,
+      projectId: null,
+      taskId: null,
+      startReservationId: null,
+      requestDigest: null,
+      messageDigest: null,
+      nowMs: Date.now(),
+    });
+    let response;
+    try {
+      response = await signer.fetch(new Request("https://admission-signer.internal/internal/v1/tenant-keys", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ tenantId, keyId, assertion }),
+      }));
+    } catch {
+      throw fail("EXECUTION_START_SIGNER_UNAVAILABLE", "The tenant execution signer could not be reached.");
+    }
+    if (!response.ok) {
+      throw fail("EXECUTION_START_SIGNER_UNAVAILABLE", "The tenant execution signer rejected key provisioning.");
+    }
+
+    let envelope;
+    try {
+      envelope = await response.json();
+      if (!envelope || envelope.version !== 1 || envelope.tenantId !== tenantId ||
+          envelope.keyId !== keyId || typeof envelope.wrappingKeyId !== "string" ||
+          typeof envelope.publicKey !== "string" || typeof envelope.kdfSalt !== "string" ||
+          typeof envelope.iv !== "string" || typeof envelope.wrappedPrivateKey !== "string") {
+        throw new TypeError("Invalid signing key envelope.");
+      }
+      base64ToBytes(envelope.publicKey, 32, 32).fill(0);
+      base64ToBytes(envelope.kdfSalt, 32, 32).fill(0);
+      base64ToBytes(envelope.iv, 12, 12).fill(0);
+      base64ToBytes(envelope.wrappedPrivateKey, null, 4096).fill(0);
+    } catch {
+      throw fail("EXECUTION_START_SIGNER_UNAVAILABLE", "The tenant execution signer returned an invalid key envelope.");
+    }
+
+    const envelopeJson = canonicalJson(envelope);
+    const now = Date.now();
+    const activeRecord = this.ctx.storage.transactionSync(() => {
+      const current = sql.exec(
+        "SELECT * FROM tenant_directory_execution_signing_keys WHERE tenant_id=? AND key_id=?",
+        tenantId, keyId,
+      ).toArray()[0];
+      if (!current) {
+        throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "The execution signing-key reservation disappeared.");
+      }
+      if (current.status === "active") return current;
+      if (current.status !== "provisioning") {
+        throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "The execution signing key changed during provisioning.");
+      }
+      sql.exec(
+        "UPDATE tenant_directory_execution_signing_keys SET status='active', public_key=?, envelope_json=?, updated_at=? " +
+        "WHERE tenant_id=? AND key_id=? AND status='provisioning'",
+        envelope.publicKey, envelopeJson, now, tenantId, keyId,
+      );
+      return sql.exec(
+        "SELECT * FROM tenant_directory_execution_signing_keys WHERE tenant_id=? AND status='active'",
+        tenantId,
+      ).toArray()[0] ?? null;
+    });
+    if (!activeRecord || !activeRecord.public_key || !activeRecord.envelope_json) {
+      throw fail("EXECUTION_START_SIGNER_UNAVAILABLE", "The execution signing key was not activated.");
+    }
+    return activeRecord;
+  }
+
+  async #issueExecutionStartPermit(reservation) {
+    const keyRecord = await this.#getOrProvisionExecutionSigningKey(reservation.tenantId);
+    if (keyRecord.status !== "active" || keyRecord.tenant_id !== reservation.tenantId) {
+      throw fail("EXECUTION_START_SIGNER_UNAVAILABLE", "No active tenant execution signing key is available.");
+    }
+
+    const issuedAt = Math.floor(Date.now() / 1000);
+    const expiresAt = issuedAt + START_PERMIT_LIFETIME_SECONDS;
+    const jti = "esp-" + crypto.randomUUID();
+    const claims = {
+      v: 1,
+      iss: START_PERMIT_ISSUER,
+      aud: START_PERMIT_AUDIENCE,
+      sub: reservation.principalId,
+      tenantId: reservation.tenantId,
+      projectId: reservation.projectId,
+      taskId: reservation.taskId,
+      taskDigest: reservation.taskDigest,
+      admissionId: reservation.admissionId,
+      admissionReceiptJti: reservation.admissionReceiptJti,
+      membershipId: reservation.membershipId,
+      membershipVersion: reservation.membershipVersion,
+      policyScopeEpoch: reservation.policyScopeEpoch,
+      policyRuleVersion: reservation.policyRuleVersion,
+      policyDecisionId: reservation.policyDecisionId,
+      policyRuleResourceDigest: reservation.policyRuleResourceDigest,
+      action: reservation.action,
+      resourceDigest: reservation.resourceDigest,
+      taskVersion: reservation.taskVersion,
+      taskState: reservation.taskState,
+      executorId: reservation.executorId,
+      startReservationId: reservation.startReservationId,
+      leaseGeneration: reservation.leaseGeneration,
+      iat: issuedAt,
+      exp: expiresAt,
+      jti,
+    };
+    const payload = encodeBase64Url(new TextEncoder().encode(canonicalJson(claims)));
+    const signingInput = "esp1." + keyRecord.key_id + "." + payload;
+    const messageBytes = new TextEncoder().encode(signingInput);
+    const messageDigest = await sha256Text(signingInput);
+    const requestDigest = reservation.requestDigest;
+
+    const authKeySet = this.env?.TENANT_DIRECTORY_SIGNER_AUTH_KEYS;
+    const authKid = this.env?.TENANT_DIRECTORY_SIGNER_AUTH_ACTIVE_KID;
+    const signer = this.env?.ADMISSION_SIGNER;
+    if (!signer || typeof signer.fetch !== "function" ||
+        typeof authKeySet !== "string" || !authKid) {
+      messageBytes.fill(0);
+      throw fail("EXECUTION_START_SIGNER_UNAVAILABLE", "The tenant execution signer is not configured.");
+    }
+
+    const assertion = await createTenantDirectorySignerAssertion(authKeySet, authKid, {
+      operation: "signExecutionPermit",
+      tenantId: reservation.tenantId,
+      keyId: keyRecord.key_id,
+      projectId: reservation.projectId,
+      taskId: reservation.taskId,
+      startReservationId: reservation.startReservationId,
+      requestDigest,
+      messageDigest,
+      nowMs: Date.now(),
+    });
+
+    let response;
+    try {
+      const envelope = JSON.parse(keyRecord.envelope_json);
+      response = await signer.fetch(new Request("https://admission-signer.internal/internal/v1/sign", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          ...envelope,
+          tenantId: reservation.tenantId,
+          projectId: reservation.projectId,
+          taskId: reservation.taskId,
+          startReservationId: reservation.startReservationId,
+          requestDigest,
+          message: bytesToBase64(messageBytes),
+          assertion,
+        }),
+      }));
+    } catch {
+      messageBytes.fill(0);
+      throw fail("EXECUTION_START_SIGNER_UNAVAILABLE", "The tenant execution signer could not sign the Start Permit.");
+    }
+    if (!response.ok) {
+      messageBytes.fill(0);
+      throw fail("EXECUTION_START_SIGNER_UNAVAILABLE", "The tenant execution signer rejected the Start Permit.");
+    }
+
+    let signed;
+    try {
+      signed = await response.json();
+    } catch {
+      messageBytes.fill(0);
+      throw fail("EXECUTION_START_SIGNER_UNAVAILABLE", "The tenant execution signer returned malformed permit data.");
+    }
+    messageBytes.fill(0);
+    if (signed?.keyId !== keyRecord.key_id || signed?.algorithm !== "Ed25519" ||
+        typeof signed?.signature !== "string") {
+      throw fail("EXECUTION_START_SIGNER_UNAVAILABLE", "The tenant execution signer returned an invalid signature record.");
+    }
+
+    const signatureBytes = base64ToBytes(signed.signature, 64, 128);
+    const publicKeyBytes = base64ToBytes(keyRecord.public_key, 32, 32);
+    try {
+      const publicKey = await crypto.subtle.importKey("raw", publicKeyBytes, ED25519, false, ["verify"]);
+      const signatureValid = await crypto.subtle.verify(
+        ED25519, publicKey, signatureBytes, new TextEncoder().encode(signingInput),
+      );
+      if (!signatureValid) {
+        throw fail("EXECUTION_START_SIGNER_UNAVAILABLE", "The Start Permit signature does not match the tenant public key.");
+      }
+    } finally {
+      signatureBytes.fill(0);
+      publicKeyBytes.fill(0);
+    }
+
+    const signature = encodeBase64Url(decodeBase64Url(bytesToBase64(base64ToBytes(signed.signature, 64, 128)), 64));
+    return {
+      token: signingInput + "." + signature,
+      keyId: keyRecord.key_id,
+      algorithm: "Ed25519",
+      publicKey: keyRecord.public_key,
+      issuedAt,
+      expiresAt,
+      jti,
+      requestDigest,
+    };
+  }
+
   async reserveExecutionStart(input) {
     const tenantId = identifier(input?.tenantId, "tenantId");
     const projectId = identifier(input?.projectId, "projectId");
@@ -525,7 +891,7 @@ export class TenantDirectory extends DurableObject {
     } catch {
       return { reserved: false, reason: "AUTHENTICATED_LEDGER_REQUIRED" };
     }
-    return this.ctx.storage.transactionSync(() => {
+    const reservation = this.ctx.storage.transactionSync(() => {
       const sql = this.ctx.storage.sql;
       const commitTime = Date.now();
       if (verifiedAssertion.expiresAt <= Math.floor(commitTime / 1000)) {
@@ -672,6 +1038,35 @@ export class TenantDirectory extends DurableObject {
         auditEventId,
       };
     });
+    if (!reservation.reserved) return reservation;
+
+    try {
+      const permit = await this.#issueExecutionStartPermit(reservation);
+      return {
+        ...reservation,
+        permitIssued: true,
+        startPermit: permit.token,
+        startPermitKey: {
+          keyId: permit.keyId,
+          algorithm: permit.algorithm,
+          publicKey: permit.publicKey,
+        },
+        startPermitIssuedAt: permit.issuedAt,
+        startPermitExpiresAt: permit.expiresAt,
+        startPermitJti: permit.jti,
+      };
+    } catch (error) {
+      // The immutable Directory reservation has committed. A missing Permit must
+      // never authorize Ledger Lease creation; retry the same reservation ID.
+      return {
+        ...reservation,
+        permitIssued: false,
+        startPermit: null,
+        permitErrorCode: error?.code === "TENANT_DIRECTORY_SIGNER_ASSERTION_REJECTED"
+          ? "EXECUTION_START_SIGNER_UNAVAILABLE"
+          : (typeof error?.code === "string" ? error.code : "EXECUTION_START_SIGNER_UNAVAILABLE"),
+      };
+    }
   }
 
   authorizeProjectAction(input) {

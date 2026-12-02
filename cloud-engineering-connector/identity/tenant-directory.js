@@ -799,6 +799,7 @@ export class TenantDirectory extends DurableObject {
     }
 
     const signatureBytes = base64ToBytes(signed.signature, 64, 128);
+    const signature = encodeBase64Url(signatureBytes);
     const publicKeyBytes = base64ToBytes(keyRecord.public_key, 32, 32);
     try {
       const publicKey = await crypto.subtle.importKey("raw", publicKeyBytes, ED25519, false, ["verify"]);
@@ -813,7 +814,9 @@ export class TenantDirectory extends DurableObject {
       publicKeyBytes.fill(0);
     }
 
-    const signature = encodeBase64Url(decodeBase64Url(bytesToBase64(base64ToBytes(signed.signature, 64, 128)), 64));
+    if (Math.floor(Date.now() / 1000) >= expiresAt) {
+      throw fail("EXECUTION_START_PERMIT_EXPIRED", "The Start Permit expired before it could be returned.");
+    }
     return {
       token: signingInput + "." + signature,
       keyId: keyRecord.key_id,

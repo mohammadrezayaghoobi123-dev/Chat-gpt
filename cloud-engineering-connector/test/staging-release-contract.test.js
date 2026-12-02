@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   inspectStagingDurableObjectBindings,
-  assertStagingLegacyBindingPreserved,
+  assertStagingLegacyNamespacePreserved,
 } from "../staging-release-contract.js";
 
 const TARGETS = [
@@ -117,23 +117,32 @@ test("fails closed on wrong type, class, missing, foreign, or non-SQLite namespa
   );
 });
 
-test("requires the legacy WriteControl namespace to remain unchanged when it existed before release", () => {
+test("preserves the legacy WriteControl namespace while allowing an unused binding to detach", () => {
   const prior = [{
     name: "WRITE_CONTROL",
     type: "durable_object_namespace",
     class_name: "WriteControl",
     namespace_id: "1d0f4257b609483eba4fc5fdb39ed781",
   }];
-  assert.equal(assertStagingLegacyBindingPreserved(prior, [...prior, ...targetBindings()]), true);
-  assert.throws(() => assertStagingLegacyBindingPreserved(prior, targetBindings()));
-  assert.throws(() => assertStagingLegacyBindingPreserved(prior, [{
+  const inventory = [{
+    id: prior[0].namespace_id,
+    name: "chat-gpt111-staging_WriteControl",
+    script: "chat-gpt111-staging",
+    class: "WriteControl",
+    use_sqlite: true,
+  }];
+
+  assert.equal(assertStagingLegacyNamespacePreserved(prior, [...prior, ...targetBindings()], inventory), true);
+  assert.equal(assertStagingLegacyNamespacePreserved(prior, targetBindings(), inventory), true);
+  assert.throws(() => assertStagingLegacyNamespacePreserved(prior, [{
     ...prior[0],
     namespace_id: "00000000000000000000000000000001",
-  }, ...targetBindings()]));
+  }, ...targetBindings()], inventory));
+  assert.throws(() => assertStagingLegacyNamespacePreserved(prior, targetBindings(), []));
 });
 
 test("permits the legacy binding to be absent without requiring its creation", () => {
-  assert.equal(assertStagingLegacyBindingPreserved([], targetBindings()), false);
+  assert.equal(assertStagingLegacyNamespacePreserved([], targetBindings()), false);
 });
 
 test("validates the legacy WriteControl namespace owner and SQLite state", () => {
@@ -150,13 +159,13 @@ test("validates the legacy WriteControl namespace owner and SQLite state", () =>
     class: "WriteControl",
     use_sqlite: true,
   }];
-  assert.equal(assertStagingLegacyBindingPreserved(prior, prior, inventory), true);
-  assert.throws(() => assertStagingLegacyBindingPreserved(prior, prior, []));
-  assert.throws(() => assertStagingLegacyBindingPreserved(prior, prior, [{
+  assert.equal(assertStagingLegacyNamespacePreserved(prior, prior, inventory), true);
+  assert.throws(() => assertStagingLegacyNamespacePreserved(prior, prior, []));
+  assert.throws(() => assertStagingLegacyNamespacePreserved(prior, prior, [{
     ...inventory[0],
     script: "another-worker",
   }]));
-  assert.throws(() => assertStagingLegacyBindingPreserved(prior, prior, [{
+  assert.throws(() => assertStagingLegacyNamespacePreserved(prior, prior, [{
     ...inventory[0],
     use_sqlite: false,
   }]));

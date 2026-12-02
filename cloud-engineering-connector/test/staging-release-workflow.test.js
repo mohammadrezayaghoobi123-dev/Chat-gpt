@@ -88,6 +88,19 @@ test("Cloudflare credentials are scoped only to preflight and deploy steps", () 
   }
 });
 
+test("Staging release audits the locked dependency graph before test and deploy", () => {
+  const installIndex = workflow.indexOf("name: Install locked connector dependencies");
+  const auditIndex = workflow.indexOf("name: Audit locked connector dependencies");
+  const testsIndex = workflow.indexOf("name: Run connector and Durable Object tests");
+  const deployIndex = workflow.indexOf("name: Deploy the explicitly named Staging environment");
+
+  assert.ok(installIndex >= 0);
+  assert.ok(auditIndex > installIndex);
+  assert.ok(testsIndex > auditIndex);
+  assert.ok(deployIndex > testsIndex);
+  assert.match(workflow, /npm audit --audit-level=moderate/);
+});
+
 test("Only the named Staging Wrangler environment can be deployed", () => {
   assert.match(workflow, /wrangler deploy --env staging --config wrangler\.toml/);
   assert.doesNotMatch(workflow, /wrangler deploy --env production/i);

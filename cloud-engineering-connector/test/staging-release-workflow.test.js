@@ -1,0 +1,50 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+
+const workflow = readFileSync(
+  new URL("../../.github/workflows/connector-staging-release.yml", import.meta.url),
+  "utf8",
+);
+
+test("Staging release is manual-only and cannot run from a non-main ref", () => {
+  assert.match(workflow, /^on:\n  workflow_dispatch:/m);
+  assert.doesNotMatch(workflow, /^  pull_request:/m);
+  assert.doesNotMatch(workflow, /^  push:/m);
+  assert.match(workflow, /github\.ref == 'refs\/heads\/main'/);
+});
+
+test("Staging release requires an explicit positive confirmation and exact SHA", () => {
+  assert.match(workflow, /confirm_staging_only:/);
+  assert.match(workflow, /default: false/);
+  assert.match(workflow, /inputs\.confirm_staging_only == true/);
+  assert.match(workflow, /EXPECTED_MAIN_SHA/);
+  assert.match(workflow, /process\.env\.EXPECTED_MAIN_SHA, process\.env\.GITHUB_SHA/);
+});
+
+test("Release job fails closed when Cloudflare credentials are absent", () => {
+  assert.match(workflow, /secrets\.CLOUDFLARE_API_TOKEN/);
+  assert.match(workflow, /secrets\.CLOUDFLARE_ACCOUNT_ID/);
+  assert.match(workflow, /CLOUDFLARE_API_TOKEN is required/);
+  assert.match(workflow, /CLOUDFLARE_ACCOUNT_ID/);
+});
+
+test("Only the named Staging Wrangler environment can be deployed", () => {
+  assert.match(workflow, /wrangler deploy --env staging --config wrangler\.toml/);
+  assert.doesNotMatch(workflow, /wrangler deploy --env production/i);
+  assert.doesNotMatch(workflow, /wrangler deploy --config wrangler\.toml\s*$/m);
+});
+
+test("Staging smoke test verifies health, security headers, and invalid-token denial", () => {
+  assert.match(workflow, /STAGING_MCP_URL/);
+  assert.match(workflow, /healthz/);
+  assert.match(workflow, /www-authenticate/);
+  assert.match(workflow, /assert\.equal\(denied\.status, 401\)/);
+  assert.match(workflow, /deliberately-invalid-staging-probe/);
+});
+
+test("Workflow never logs credential values", () => {
+  assert.match(workflow, /credentialValuesLogged: false/);
+  assert.doesNotMatch(workflow, /echo\s+\$CLOUDFLARE_API_TOKEN/);
+  assert.doesNotMatch(workflow, /console\.log\([^\n]*CLOUDFLARE_API_TOKEN/);
+});

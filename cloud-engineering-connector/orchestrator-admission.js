@@ -315,7 +315,7 @@ function validateJwkShape(jwk, privateKey) {
         jwk.key_ops[0] !== requiredUsage) throw reject();
   }
   if (jwk.ext !== undefined && typeof jwk.ext !== "boolean") throw reject();
-  if (jwk.alg !== undefined && jwk.alg !== "EdDSA") throw reject();
+  if (jwk.alg !== undefined && jwk.alg !== "Ed25519") throw reject();
   if (jwk.use !== undefined && jwk.use !== "sig") throw reject();
 }
 

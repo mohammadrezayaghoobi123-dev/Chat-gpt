@@ -14,6 +14,12 @@ describe("OrchestratorLedger outbox receipt tenant/project binding", () => {
       const now = 1_800_000_000_000;
       const keySet = JSON.stringify({ test: "a".repeat(64) });
       instance.env.LEDGER_WORKER_ASSERTION_KEYS = keySet;
+      const publisherAssertion = await createScheduledWorkerAssertion(keySet, "test", {
+        subject: "orchestrator-outbox-publisher",
+        role: "publisher",
+        operation: "claimOutbox",
+        nowMs: now,
+      });
       const assertion = await createScheduledWorkerAssertion(keySet, "test", {
         subject: "orchestrator-outbox-consumer",
         role: "consumer",
@@ -47,6 +53,14 @@ describe("OrchestratorLedger outbox receipt tenant/project binding", () => {
         "tenant-beta", "project-blue",
       );
 
+      const claimed = await instance.claimOutbox({
+        workerId: "orchestrator-outbox-publisher",
+        workerAssertion: publisherAssertion,
+        leaseMs: 5_000,
+        now,
+      });
+      expect(claimed).toMatchObject({ claimed: true, leaseGeneration: 1 });
+
       const result = await instance.recordOutboxReceipt({
         eventId,
         eventType,
@@ -58,6 +72,7 @@ describe("OrchestratorLedger outbox receipt tenant/project binding", () => {
         envelopeSha256: "b".repeat(64),
         consumerId: "orchestrator-outbox-consumer",
         workerAssertion: assertion,
+        leaseGeneration: 1,
         now,
       });
 

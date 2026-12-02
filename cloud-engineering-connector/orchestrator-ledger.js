@@ -5,6 +5,7 @@ import { canonicalJson, sha256Canonical, validateMessageEnvelope } from "./orche
 import { verifyWorkerAssertion } from "./orchestrator-worker-identity.js";
 import { isReconciliationEvidenceTimeValidAt, verifyReconciliationEvidence } from "./orchestrator-reconciliation-evidence.js";
 import { verifyOwnerAssertion } from "./orchestrator-owner-assertion.js";
+import { admissionTextDigest, decodeTaskAdmissionGrantClaims, normalizeTaskForAdmission, taskAdmissionDigest, taskAdmissionGrantDigest, verifyTaskAdmissionGrant } from "./orchestrator-admission.js";
 
 const SHA256 = /^[a-f0-9]{64}$/;
 const IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/;
@@ -233,6 +234,31 @@ function outboxFromRow(row) {
   };
 }
 
+function taskAdmissionReceiptFromRow(row) {
+  if (!row) return null;
+  return {
+    admissionId: row.admission_id,
+    jti: row.jti,
+    taskId: row.task_id,
+    tenantId: row.tenant_id,
+    projectId: row.project_id,
+    principalId: row.principal_id,
+    taskDigest: row.task_digest,
+    idempotencyKeyDigest: row.idempotency_key_digest,
+    inputHash: row.input_hash,
+    membershipId: row.membership_id,
+    membershipVersion: row.membership_version,
+    policyScopeEpoch: row.policy_scope_epoch,
+    policyRuleVersion: row.policy_rule_version,
+    policyRuleResourceDigest: row.policy_rule_resource_digest,
+    policyDecisionId: row.policy_decision_id,
+    issuedAt: row.issued_at,
+    expiresAt: row.expires_at,
+    keyId: row.key_id,
+    grantDigest: row.grant_digest,
+    createdAt: row.created_at,
+  };
+}
 function tenantProjectIdempotencyKey(tenantId, projectId, idempotencyKey) {
   // The reserved legacy scope is valid only for rows being migrated; public
   // APIs independently require a verified, non-legacy tenant/project scope.
@@ -753,6 +779,56 @@ export class OrchestratorLedger extends DurableObject {
         "Bind Outbox receipts to the authorizing Lease generation; keep legacy receipts unverified at generation zero",
       );
     });
+    // Schema v15: persist an immutable, one-time Admission Receipt before a
+    // Task can enter the claimable projection. Legacy Tasks are not backfilled:
+    // they remain unadmitted until an explicit, independently authorized migration.
+    this.ctx.storage.transactionSync(() => {
+      sql.exec(`
+        CREATE TABLE IF NOT EXISTS orchestrator_task_admission_receipts (
+          admission_id TEXT PRIMARY KEY,
+          jti TEXT NOT NULL UNIQUE,
+          task_id TEXT NOT NULL UNIQUE REFERENCES orchestrator_tasks(task_id) ON DELETE RESTRICT,
+          tenant_id TEXT NOT NULL,
+          project_id TEXT NOT NULL,
+          principal_id TEXT NOT NULL,
+          task_digest TEXT NOT NULL CHECK(length(task_digest) = 64 AND task_digest NOT GLOB '*[^0-9a-f]*'),
+          idempotency_key_digest TEXT NOT NULL CHECK(length(idempotency_key_digest) = 64 AND idempotency_key_digest NOT GLOB '*[^0-9a-f]*'),
+          input_hash TEXT NOT NULL CHECK(length(input_hash) = 64 AND input_hash NOT GLOB '*[^0-9a-f]*'),
+          membership_id TEXT NOT NULL,
+          membership_version INTEGER NOT NULL CHECK(membership_version > 0),
+          policy_scope_epoch INTEGER NOT NULL CHECK(policy_scope_epoch >= 0),
+          policy_rule_version INTEGER NOT NULL CHECK(policy_rule_version > 0),
+          policy_rule_resource_digest TEXT NOT NULL,
+          policy_decision_id TEXT NOT NULL,
+          issued_at INTEGER NOT NULL CHECK(issued_at > 0),
+          expires_at INTEGER NOT NULL CHECK(expires_at > issued_at),
+          key_id TEXT NOT NULL,
+          grant_digest TEXT NOT NULL CHECK(length(grant_digest) = 64 AND grant_digest NOT GLOB '*[^0-9a-f]*'),
+          created_at INTEGER NOT NULL,
+          UNIQUE(tenant_id, project_id, idempotency_key_digest)
+        )
+      `);
+      sql.exec("CREATE INDEX IF NOT EXISTS orchestrator_task_admission_receipts_by_scope ON orchestrator_task_admission_receipts(tenant_id, project_id, task_id)");
+      sql.exec(`
+        CREATE TRIGGER IF NOT EXISTS orchestrator_task_admission_receipts_no_update
+        BEFORE UPDATE ON orchestrator_task_admission_receipts
+        BEGIN SELECT RAISE(ABORT, 'TASK_ADMISSION_RECEIPT_IMMUTABLE'); END
+      `);
+      sql.exec(`
+        CREATE TRIGGER IF NOT EXISTS orchestrator_task_admission_receipts_no_delete
+        BEFORE DELETE ON orchestrator_task_admission_receipts
+        BEGIN SELECT RAISE(ABORT, 'TASK_ADMISSION_RECEIPT_IMMUTABLE'); END
+      `);
+      const applied = sql.exec(
+        "SELECT version FROM orchestrator_schema_migrations WHERE version = 15",
+      ).toArray()[0];
+      if (applied) return;
+      sql.exec(
+        "INSERT INTO orchestrator_schema_migrations (version, applied_at, description) VALUES (15, ?, ?)",
+        Date.now(),
+        "Require an immutable TenantDirectory-signed Admission Receipt for every newly created Task; atomically persist Task, Receipt and admission Outbox event",
+      );
+    });
 
   }
 
@@ -766,13 +842,14 @@ export class OrchestratorLedger extends DurableObject {
       "orchestrator_tasks",
       "orchestrator_outbox_events",
       "orchestrator_outbox_receipts",
+      "orchestrator_task_admission_receipts",
       "orchestrator_audit_events",
       "orchestrator_owner_command_receipts",
       "orchestrator_ledger_clock",
     ].every(name => tableNames.has(name));
     return {
       ok: Number(result.ok) === 1 && requiredTablesOk,
-      schemaVersion: 14,
+      schemaVersion: 15,
       storage: {
         requiredTables: requiredTablesOk,
       },

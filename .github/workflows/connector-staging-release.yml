@@ -1,0 +1,147 @@
+name: Cloud Engineering Connector — Staging Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      expected_main_sha:
+        description: "Exact 40-character main commit SHA to deploy"
+        required: true
+        type: string
+      confirm_staging_only:
+        description: "I confirm this workflow deploys Staging only (never Production)"
+        required: true
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: connector-staging-release
+  cancel-in-progress: false
+
+jobs:
+  deploy-staging:
+    name: Validate, deploy, and smoke-test Staging only
+    if: github.ref == 'refs/heads/main' && inputs.confirm_staging_only == true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    environment: cloudflare-staging
+    defaults:
+      run:
+        working-directory: cloud-engineering-connector
+    env:
+      EXPECTED_MAIN_SHA: ${{ inputs.expected_main_sha }}
+      CONFIRM_STAGING_ONLY: ${{ inputs.confirm_staging_only }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      STAGING_MCP_URL: https://chat-gpt111-staging.mohammadrezayaghoobi123.workers.dev
+    steps:
+      - name: Checkout the selected main revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+          package-manager-cache: false
+
+      - name: Validate exact main SHA and staging-only authorization
+        run: |
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';
+
+          assert.match(process.env.EXPECTED_MAIN_SHA ?? '', /^[0-9a-f]{40}$/);
+          assert.equal(process.env.EXPECTED_MAIN_SHA, process.env.GITHUB_SHA);
+          assert.equal(process.env.GITHUB_REF, 'refs/heads/main');
+          assert.equal(process.env.CONFIRM_STAGING_ONLY, 'true');
+          assert.ok(process.env.CLOUDFLARE_API_TOKEN, 'CLOUDFLARE_API_TOKEN is required');
+          assert.match(process.env.CLOUDFLARE_ACCOUNT_ID ?? '', /^[0-9a-f]{32}$/i);
+          console.log(JSON.stringify({
+            result: 'PASS',
+            target: 'Staging only',
+            commit: process.env.GITHUB_SHA,
+            credentialValuesLogged: false,
+          }));
+          NODE
+
+      - name: Install locked connector dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Run connector and Durable Object tests
+        run: npm test
+
+      - name: Validate Worker syntax and both Wrangler configurations
+        run: npm run check
+
+      - name: Deploy the explicitly named Staging environment
+        run: npx wrangler deploy --env staging --config wrangler.toml
+
+      - name: Verify Staging health and fail-closed MCP authentication
+        run: |
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';
+
+          const base = process.env.STAGING_MCP_URL;
+          assert.ok(base?.startsWith('https://'));
+
+          const health = await fetch(new URL('/healthz', base), {
+            signal: AbortSignal.timeout(15000),
+          });
+          assert.equal(health.status, 200);
+          const healthBody = await health.json();
+          assert.equal(healthBody.status, 'ok');
+          assert.equal(healthBody.service, 'cloud-engineering-connector');
+          assert.equal(healthBody.execution, 'cloudflare-workers');
+          assert.equal(healthBody.laptop_dependency, false);
+
+          for (const [header, expected] of [
+            ['x-content-type-options', 'nosniff'],
+            ['x-frame-options', 'DENY'],
+            ['referrer-policy', 'no-referrer'],
+            ['cache-control', 'no-store'],
+          ]) {
+            assert.equal(health.headers.get(header), expected, `security header ${header}`);
+          }
+
+          const getMcp = await fetch(new URL('/mcp', base), {
+            signal: AbortSignal.timeout(15000),
+          });
+          assert.equal(getMcp.status, 405);
+          assert.match(getMcp.headers.get('allow') ?? '', /POST/);
+
+          const denied = await fetch(new URL('/mcp', base), {
+            method: 'POST',
+            headers: {
+              'content-type': 'application/json',
+              accept: 'application/json, text/event-stream',
+              authorization: 'Bearer deliberately-invalid-staging-probe',
+            },
+            body: JSON.stringify({
+              jsonrpc: '2.0',
+              id: 92001,
+              method: 'tools/list',
+              params: {},
+            }),
+            signal: AbortSignal.timeout(15000),
+          });
+          assert.equal(denied.status, 401);
+          assert.equal(denied.headers.get('www-authenticate'), 'Bearer');
+          const body = await denied.json();
+          assert.equal(body.error, 'unauthorized');
+
+          console.log(JSON.stringify({
+            result: 'PASS',
+            target: new URL(base).host,
+            checks: [
+              'healthz and cloud-only metadata',
+              'security response headers',
+              'GET /mcp rejected',
+              'invalid bearer token rejected with HTTP 401',
+            ],
+            credentialValuesLogged: false,
+          }, null, 2));
+          NODE

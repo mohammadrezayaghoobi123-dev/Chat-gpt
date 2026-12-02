@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import copy
 import json
 import pathlib
 import re
@@ -426,6 +427,38 @@ def verify_necessity_report(report: object) -> list[str]:
             f"necessity report must contain exactly 13 records, observed {sum(observed.values()) + malformed}"
         )
     return errors
+
+
+def build_remerge_config(config: dict, merge_sha: str) -> tuple[dict, int]:
+    """Bind commit-scoped allowlists to one externally verified merge SHA.
+
+    Gitleaks' --diff-merges=remerge report omits Commit. This transformation is
+    safe only when the caller scans exactly one merge SHA per invocation: remove
+    the commit predicate only from allowlists that explicitly name that SHA,
+    while preserving rule, path, line-regex, and all other predicates.
+    """
+    if not isinstance(merge_sha, str) or re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", merge_sha) is None:
+        raise ValueError("merge_sha must be a lowercase SHA-1 or SHA-256 object ID")
+    if not isinstance(config, dict):
+        raise ValueError("config must be a mapping")
+
+    transformed = copy.deepcopy(config)
+    allowlists = transformed.get("allowlists")
+    if not isinstance(allowlists, list):
+        raise ValueError("config allowlists must be a list")
+
+    adjusted = 0
+    for entry in allowlists:
+        if not isinstance(entry, dict):
+            raise ValueError("every allowlist entry must be a mapping")
+        commits = entry.get("commits")
+        if isinstance(commits, list) and merge_sha in commits:
+            # The scanner's git revision range is exactly <merge_sha>^!.
+            # Therefore removing this one predicate cannot broaden the scan to
+            # any other commit; all remaining predicates stay unchanged.
+            del entry["commits"]
+            adjusted += 1
+    return transformed, adjusted
 
 
 def write_toml_config(config: dict, destination: pathlib.Path) -> None:

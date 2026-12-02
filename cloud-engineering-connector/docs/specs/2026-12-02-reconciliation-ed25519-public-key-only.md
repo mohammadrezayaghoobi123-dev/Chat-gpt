@@ -1,6 +1,6 @@
 # Reconciliation Evidence v2 — Ed25519 Verifier-Only Key Contract
 
-**Status:** Implemented on an isolated candidate branch; hosted exact-head CI is not yet observed.
+**Implementation status:** Candidate change on PR #531; no live configuration or deployment is included.
 **Date:** 2026-12-02
 **Scope:** Ledger-side reconciliation evidence verification and Durable Object regression tests.
 **Production status:** NOT APPROVED. No production or staging key, route, Worker binding, schema, lease, or deployment is changed.
@@ -80,7 +80,7 @@ This increment does not establish:
 3. a running Reconciliation Coordinator or an authorized runtime route that invokes the Ledger method;
 4. fencing of every external side effect by current lease generation;
 5. live Cloudflare configuration, secret/variable migration, Staging acceptance, deployed source-to-version provenance, rollback, or Production readiness;
-6. an independently attested wall-clock source or a complete issuer/key startup-readiness gate. Initial evidence verification uses the `claimTask` clock/high-water input. The final synchronous transaction samples `Date.now()`, takes the monotonic maximum with the request timestamp, advances the worker clock high-water, and rechecks evidence expiry before consuming evidence or mutating the lease. This closes the asynchronous verification/hash expiry window but does not independently attest wall-clock integrity or reject forward caller-clock jumps.
+6. an independently attested wall-clock source or a complete issuer/key startup-readiness gate. During preflight, `claimTask` verifies the Worker assertion and reconciliation evidence against the caller-supplied request timestamp; that timestamp is not written to the Ledger clock. After Ed25519 verification and evidence hashing complete, the final synchronous Durable Object transaction samples the Durable Object wall clock with `Date.now()`. It rejects when the persisted per-worker high-water mark is more than `LEDGER_CLOCK_BACKWARD_TOLERANCE_MS` ahead of that sample, then advances the high-water mark using only the sampled Durable Object time and the prior persisted value. The resulting effective time is used consistently for evidence expiry revalidation, Worker assertion consumption, lease-expiry checks, and the new lease timestamp. This closes the asynchronous verification/hash expiry window and prevents caller-supplied future timestamps from advancing the Ledger clock; it does not independently attest wall-clock integrity or protect against a compromised runtime clock.
 
 The selected separation remains: TRA evaluates and signs, Coordinator gathers evidence and retries without lease-write authority, and Ledger alone performs the atomic lease-state mutation.
 

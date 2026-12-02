@@ -447,7 +447,14 @@ def verify_necessity_report(report: object, expected_findings: object) -> list[s
     expected = Counter()
     expected_source_keys = Counter()
     expected_errors = 0
+    manifest_fields = {
+        "Commit", "File", "RuleID", "StartLine",
+        "StartColumn", "EndLine", "EndColumn",
+    }
     for finding in expected_findings:
+        if not isinstance(finding, dict) or set(finding) != manifest_fields:
+            expected_errors += 1
+            continue
         identity = canonical_finding_identity(finding)
         if identity is None:
             expected_errors += 1

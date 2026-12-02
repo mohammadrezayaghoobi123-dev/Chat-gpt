@@ -8,8 +8,8 @@ VALIDATOR_SCRIPT="${VALIDATOR_SCRIPT:-security/validate_gitleaks_allowlists.py}"
 TEMP_ROOT="${TMPDIR:-${RUNNER_TEMP:-/tmp}}"
 workspace="$(mktemp -d "${TEMP_ROOT%/}/gitleaks-history.XXXXXXXX")"
 full_report="$workspace/full-history-redacted.json"
-necessity_config="$workspace/necessity-config.toml"
-necessity_report="$workspace/necessity-report-redacted.json"
+# The previous one-scan/13-line diagnostic is not the reviewed 16-scan
+# legacy allowlist matrix and must not be reported as a necessity proof.
 trap 'rm -rf "$workspace"' EXIT
 
 if "$GITLEAKS_BIN" git --config .gitleaks.toml --redact --exit-code 2 \
@@ -31,20 +31,5 @@ if [ ! -s "$full_report" ]; then
 fi
 "$PYTHON_BIN" "$VALIDATOR_SCRIPT" --baseline-report "$full_report"
 
-"$PYTHON_BIN" "$VALIDATOR_SCRIPT" --necessity-config "$necessity_config"
-
-if "$GITLEAKS_BIN" git --config "$necessity_config" --redact --exit-code 2 \
-  --report-format json --report-path "$necessity_report" --log-opts="--all" .; then
-  necessity_status=0
-else
-  necessity_status=$?
-fi
-if [ "$necessity_status" -ne 2 ]; then
-  echo "Necessity scan must produce findings (expected exit code 2); observed $necessity_status" >&2
-  exit 1
-fi
-if [ ! -s "$necessity_report" ]; then
-  echo "Redacted necessity report missing or empty" >&2
-  exit 1
-fi
-"$PYTHON_BIN" "$VALIDATOR_SCRIPT" --necessity-report "$necessity_report"
+echo "full-history baseline: PASS"
+echo "NECESSITY_NOT_RUN: UNKNOWN — independent full-coordinate oracle and the reviewed 16-scan legacy allowlist matrix are not implemented. No allowlist necessity PASS is claimed."

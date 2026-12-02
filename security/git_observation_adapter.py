@@ -44,6 +44,11 @@ class GitObservationError(ValueError):
 
 def _git_env() -> dict[str, str]:
     env = os.environ.copy()
+    # Ambient Git variables can redirect -C commands to another repository or
+    # object store. The observer must inspect only the explicitly supplied path.
+    for key in tuple(env):
+        if key.startswith("GIT_"):
+            env.pop(key, None)
     env.update(
         {
             "GIT_NO_REPLACE_OBJECTS": "1",

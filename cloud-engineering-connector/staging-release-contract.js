@@ -136,7 +136,12 @@ export function inspectStagingDurableObjectBindings(
  * Preserve an existing legacy WRITE_CONTROL binding exactly. This helper never
  * creates or deletes a binding; it only verifies a pre/post release snapshot.
  */
-export function assertStagingLegacyBindingPreserved(beforeBindingsInput, afterBindingsInput) {
+export function assertStagingLegacyBindingPreserved(
+  beforeBindingsInput,
+  afterBindingsInput,
+  namespaceInventoryInput,
+  workerName = "chat-gpt111-staging",
+) {
   const beforeBindings = requireArray(beforeBindingsInput, "Pre-release Worker bindings");
   const afterBindings = requireArray(afterBindingsInput, "Post-release Worker bindings");
   const before = bindingsForName(beforeBindings, "WRITE_CONTROL");
@@ -164,6 +169,19 @@ export function assertStagingLegacyBindingPreserved(beforeBindingsInput, afterBi
       current.class_name !== prior.class_name ||
       current.namespace_id !== prior.namespace_id) {
     throw invalidContract("existing WRITE_CONTROL binding changed during release.");
+  }
+
+  if (namespaceInventoryInput !== undefined) {
+    const namespaceInventory = requireArray(namespaceInventoryInput, "Durable Object namespace inventory");
+    const namespaceMatches = namespaceInventory.filter(namespace =>
+      namespace && namespace.id === prior.namespace_id,
+    );
+    if (namespaceMatches.length !== 1 ||
+        namespaceMatches[0].script !== workerName ||
+        namespaceMatches[0].class !== "WriteControl" ||
+        namespaceMatches[0].use_sqlite !== true) {
+      throw invalidContract("legacy WRITE_CONTROL namespace is missing or no longer owned by the expected Worker.");
+    }
   }
 
   return true;

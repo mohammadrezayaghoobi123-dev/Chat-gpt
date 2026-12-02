@@ -136,7 +136,13 @@ export function inspectStagingDurableObjectBindings(
  * Preserve an existing legacy WRITE_CONTROL binding exactly. This helper never
  * creates or deletes a binding; it only verifies a pre/post release snapshot.
  */
-export function assertStagingLegacyBindingPreserved(
+/**
+ * Preserve the legacy WRITE_CONTROL Durable Object namespace and its data.
+ * The Worker binding may be detached when the release config no longer uses it,
+ * but if it remains attached it must retain the exact original namespace ID.
+ * No deletion/rename is performed by this validator.
+ */
+export function assertStagingLegacyNamespacePreserved(
   beforeBindingsInput,
   afterBindingsInput,
   namespaceInventoryInput,
@@ -160,28 +166,28 @@ export function assertStagingLegacyBindingPreserved(
   }
 
   const after = bindingsForName(afterBindings, "WRITE_CONTROL");
-  if (after.length !== 1) {
-    throw invalidContract("existing WRITE_CONTROL binding must remain exactly once after release.");
+  if (after.length > 1) {
+    throw invalidContract("post-release WRITE_CONTROL binding must not be duplicated.");
   }
-
-  const current = after[0];
-  if (current.type !== prior.type ||
-      current.class_name !== prior.class_name ||
-      current.namespace_id !== prior.namespace_id) {
+  if (after.length === 1 &&
+      (after[0].type !== prior.type ||
+       after[0].class_name !== prior.class_name ||
+       after[0].namespace_id !== prior.namespace_id)) {
     throw invalidContract("existing WRITE_CONTROL binding changed during release.");
   }
 
-  if (namespaceInventoryInput !== undefined) {
-    const namespaceInventory = requireArray(namespaceInventoryInput, "Durable Object namespace inventory");
-    const namespaceMatches = namespaceInventory.filter(namespace =>
-      namespace && namespace.id === prior.namespace_id,
-    );
-    if (namespaceMatches.length !== 1 ||
-        namespaceMatches[0].script !== workerName ||
-        namespaceMatches[0].class !== "WriteControl" ||
-        namespaceMatches[0].use_sqlite !== true) {
-      throw invalidContract("legacy WRITE_CONTROL namespace is missing or no longer owned by the expected Worker.");
-    }
+  const namespaceInventory = requireArray(
+    namespaceInventoryInput,
+    "Durable Object namespace inventory",
+  );
+  const namespaceMatches = namespaceInventory.filter(namespace =>
+    namespace && namespace.id === prior.namespace_id,
+  );
+  if (namespaceMatches.length !== 1 ||
+      namespaceMatches[0].script !== workerName ||
+      namespaceMatches[0].class !== "WriteControl" ||
+      namespaceMatches[0].use_sqlite !== true) {
+    throw invalidContract("legacy WRITE_CONTROL namespace data is missing or no longer owned by the expected Worker.");
   }
 
   return true;

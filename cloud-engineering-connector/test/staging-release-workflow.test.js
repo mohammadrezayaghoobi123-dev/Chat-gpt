@@ -60,7 +60,8 @@ test("Cloudflare credentials are step-scoped and absent from install, test, and 
 test("Preflight verifies authentication, rate limiting, full namespace inventory, and rollback target", () => {
   assert.match(workflow, /MCP_AUTH_TOKEN/);
   assert.match(workflow, /MCP_RATE_LIMITER/);
-  assert.match(workflow, /78294164/);
+  assert.match(workflow, /STAGING_RATE_LIMIT_NAMESPACE/);
+  assert.match(contract, /STAGING_RATE_LIMIT_NAMESPACE = "78294164"/);
   assert.match(workflow, /listNamespaces/);
   assert.match(workflow, /total_count/);
   assert.match(workflow, /prior_deployment_id/);
@@ -80,14 +81,15 @@ test("WriteControl must remain attached to its exact SQLite namespace", () => {
 test("WriteControl class remains disconnected from the public Worker route", () => {
   assert.doesNotMatch(worker, /\benv\.WRITE_CONTROL\b|\bwriteControl\./);
   assert.match(workflow, /worker\.js/);
-  assert.match(workflow, /env\.WRITE_CONTROL/);
+  assert.match(workflow, /readFileSync\(\x27\.\/worker\.js\x27/);
+  assert.match(workflow, /assert\.doesNotMatch\(workerSource/);
   assert.doesNotMatch(workflow, /readRuntimeSourceTree/);
 });
 
 test("Production and Staging use declarative SQLite exports without migration arrays", () => {
   for (const name of ["KnowledgeStore", "OrchestratorLedger", "TenantDirectory"]) {
-    assert.match(wrangler, new RegExp("^\[exports\." + name + "\]$", "m"));
-    assert.match(wrangler, new RegExp("^\[env\.staging\.exports\." + name + "\]$", "m"));
+    assert.ok(wrangler.includes("[exports." + name + "]"));
+    assert.ok(wrangler.includes("[env.staging.exports." + name + "]"));
   }
   assert.doesNotMatch(wrangler, /^\[\[(?:env\.staging\.)?migrations\]\]/m);
   assert.match(wrangler, /storage = "sqlite"/);

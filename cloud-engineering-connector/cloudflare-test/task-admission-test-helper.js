@@ -49,6 +49,8 @@ export async function createTaskAdmissionProofs(instance, {
     projectId: task.projectId,
     taskId: task.taskId,
     taskDigest: await taskAdmissionDigest(task),
+    action: "task.create",
+    resourceDigest: await taskAdmissionDigest(task),
     idempotencyKeyDigest: await admissionTextDigest(idempotencyKey),
     inputHash,
     membershipId,

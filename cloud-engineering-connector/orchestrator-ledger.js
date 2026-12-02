@@ -1783,11 +1783,13 @@ export class OrchestratorLedger extends DurableObject {
   }
 
   async recordOutboxReceipt({
-    eventId, eventType, idempotencyKey, taskId, payload, createdAt,
+    eventId, eventType, idempotencyKey, taskId, tenantId, projectId, payload, createdAt,
     schemaVersion, envelopeSha256, consumerId, workerAssertion, leaseGeneration, now,
   } = {}) {
     identifier(eventId, "eventId");
     identifier(eventType, "eventType");
+    identifier(tenantId, "tenantId");
+    identifier(projectId, "projectId");
     identifier(idempotencyKey, "idempotencyKey");
     identifier(taskId, "taskId");
     timestamp(createdAt, "createdAt");
@@ -1802,7 +1804,9 @@ export class OrchestratorLedger extends DurableObject {
     let verifiedAssertion;
     try {
       verifiedAssertion = await verifyWorkerAssertion(this.env?.LEDGER_WORKER_ASSERTION_KEYS, workerAssertion, {
-        subject: consumerId, role: "consumer", operation: "recordOutboxReceipt", nowMs: now,
+        subject: consumerId, role: "consumer", operation: "recordOutboxReceipt",
+        eventId, eventType, idempotencyKey, taskId, tenantId, projectId,
+        leaseGeneration, createdAt, schemaVersion, envelopeSha256, nowMs: now,
       });
     } catch {
       return { recorded: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
@@ -1834,6 +1838,7 @@ export class OrchestratorLedger extends DurableObject {
       ).toArray()[0];
       if (!source || source.event_type !== eventType ||
           source.idempotency_key !== idempotencyKey || source.task_id !== taskId ||
+          source.tenant_id !== tenantId || source.project_id !== projectId ||
           source.payload_json !== payloadJson || source.created_at !== createdAt) {
         return { recorded: false, reason: "OUTBOX_SOURCE_NOT_FOUND" };
       }

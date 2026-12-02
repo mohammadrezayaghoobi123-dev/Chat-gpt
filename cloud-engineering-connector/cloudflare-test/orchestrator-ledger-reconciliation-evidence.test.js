@@ -213,6 +213,20 @@ describe("OrchestratorLedger trusted reconciliation evidence", () => {
       ALLOWED_ISSUERS,
     )).toBe(false);
 
+    const formattedKeySet = JSON.stringify(JSON.parse(keySet), null, "\t");
+    expect(validateReconciliationEvidenceConfig(
+      formattedKeySet,
+      ALLOWED_ISSUERS,
+    )).toBe(true);
+
+    // Escaped JSON names decode to the same member name and must not bypass the duplicate check.
+    const escapedDuplicateNestedIssuerSet =
+      `{"evidence":{"issuer":"trusted-reconciliation-authority","\\u0069ssuer":"trusted-reconciliation-authority","publicKey":${JSON.stringify(parsedKeys.evidence.publicKey)}}}`;
+    expect(validateReconciliationEvidenceConfig(
+      escapedDuplicateNestedIssuerSet,
+      ALLOWED_ISSUERS,
+    )).toBe(false);
+
     const duplicateNestedIssuerSet =
       `{"evidence":{"issuer":"trusted-reconciliation-authority","issuer":"trusted-reconciliation-authority","publicKey":${JSON.stringify(parsedKeys.evidence.publicKey)}}}`;
     expect(validateReconciliationEvidenceConfig(

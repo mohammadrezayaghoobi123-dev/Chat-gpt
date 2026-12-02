@@ -8,6 +8,7 @@ on:
   push:
     branches:
       - "feature/ctp-evidence-demo-current-main"
+      - "integration/ctp-evidence-lab-current-main-2026-12-02"
     paths:
       - "public-demos/ctp-evidence-lab/**"
       - ".github/workflows/ctp-evidence-lab-checks.yml"

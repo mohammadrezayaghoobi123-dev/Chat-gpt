@@ -14,12 +14,13 @@ function ledgerFor(name) {
   return env.ORCHESTRATOR_LEDGER.get(env.ORCHESTRATOR_LEDGER.idFromName(name));
 }
 
-async function assertionFor(subject, role, operation, now) {
+async function assertionFor(subject, role, operation, now, scope = {}) {
   return createScheduledWorkerAssertion(KEY_SET, "test", {
     subject,
     role,
     operation,
     nowMs: now,
+    ...scope,
   });
 }
 
@@ -112,6 +113,66 @@ function providerSink({ idempotent }) {
 }
 
 describe("OrchestratorLedger Outbox receipt-gated completion and ambiguous delivery", () => {
+  it("rejects a Receipt assertion presented for a different Outbox event", async () => {
+    const ledger = ledgerFor("outbox-receipt-assertion-event-substitution");
+    const createdAt = NOW + 350;
+
+    await runInDurableObject(ledger, async instance => {
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = KEY_SET;
+      const eventA = insertTaskAndOutbox(instance, {
+        taskId: "receipt-assertion-task-a",
+        eventId: "receipt-assertion-event-a",
+        createdAt,
+      });
+      const eventB = insertTaskAndOutbox(instance, {
+        taskId: "receipt-assertion-task-b",
+        eventId: "receipt-assertion-event-b",
+        createdAt: createdAt + 1,
+      });
+
+      const claimA = await claimEvent(instance, eventA, createdAt + 20);
+      const claimB = await claimEvent(instance, eventB, createdAt + 21);
+      expect(claimA).toMatchObject({ claimed: true, leaseGeneration: 1 });
+      expect(claimB).toMatchObject({ claimed: true, leaseGeneration: 1 });
+
+      const assertionForA = await assertionFor(
+        CONSUMER_ID,
+        "consumer",
+        "recordOutboxReceipt",
+        createdAt + 22,
+        {
+          eventId: eventA.eventId,
+          tenantId: TENANT_ID,
+          projectId: PROJECT_ID,
+          taskId: eventA.taskId,
+          leaseGeneration: claimA.leaseGeneration,
+        },
+      );
+
+      const substituted = await instance.recordOutboxReceipt({
+        ...eventB,
+        tenantId: TENANT_ID,
+        projectId: PROJECT_ID,
+        schemaVersion: 1,
+        envelopeSha256: "c".repeat(64),
+        consumerId: CONSUMER_ID,
+        workerAssertion: assertionForA,
+        leaseGeneration: claimB.leaseGeneration,
+        now: createdAt + 23,
+      });
+
+      expect(substituted).toMatchObject({
+        recorded: false,
+        reason: "AUTHENTICATED_WORKER_REQUIRED",
+      });
+      expect(storedOutbox(instance, eventB.eventId)).toMatchObject({
+        status: "IN_PROGRESS",
+        lease_generation: 1,
+      });
+      expect(receiptCount(instance, eventB.eventId)).toBe(0);
+    });
+  });
+
   it("rejects completion until a durable receipt exists", async () => {
     const ledger = ledgerFor("outbox-completion-requires-receipt");
     const taskId = "receipt-required-task";

@@ -40,7 +40,7 @@ def snapshot_refs(repo: pathlib.Path) -> dict[str, str]:
     )
     refs: dict[str, str] = {}
     for line in result.stdout.splitlines():
-        parts = line.split("\0")
+        parts = line.split()
         if len(parts) != 3:
             raise ScanError("ref enumeration returned a malformed record")
         name, _object_id, _object_type = parts

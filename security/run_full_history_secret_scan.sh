@@ -58,7 +58,7 @@ if isinstance(report, list):
             isinstance(path, str)
             and 0 < len(path) <= 512
             and not path.startswith("/")
-            and "\\\\" not in path
+            and "\\" not in path
             and all(part not in {"", ".", ".."} for part in path.split("/"))
             and not any(ord(ch) < 32 or ord(ch) == 127 for ch in path)
         )

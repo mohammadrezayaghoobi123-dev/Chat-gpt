@@ -8,6 +8,7 @@ on:
   push:
     branches:
       - "feature/lost-btc-scout"
+      - "integration/crypto-scout-current-main-2026-12-02"
     paths:
       - "lost-btc-scout/**"
       - ".github/workflows/lost-btc-scout.yml"

@@ -1376,24 +1376,10 @@ export class OrchestratorLedger extends DurableObject {
         return { advanced: false, reason: error?.code ?? "INVALID_AGENT_ROUND" };
       }
       const assignedAgentId = current.executorId ?? current.assignedAgentId;
-      const taskRow = sql.exec(
-        "SELECT * FROM orchestrator_tasks WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
-        taskId, tenantId, projectId,
-      ).toArray()[0];
-      const task = taskRow ? taskFromRow(taskRow) : null;
-      if (task && !["SCHEDULED", "RUNNING", "VERIFYING"].includes(task.state)) {
-        return { renewed: false, reason: "TASK_NOT_LEASE_ELIGIBLE" };
-      }
-      if (task) {
-        const assignedAgentId = task.executorId ?? task.assignedAgentId;
-        if (assignedAgentId !== workerId) {
-          return { renewed: false, reason: "ASSIGNEE_MISMATCH" };
-        }
-      }
-      const lease = taskRow ? sql.exec(
+      const lease = sql.exec(
         "SELECT * FROM orchestrator_execution_leases WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
         taskId, tenantId, projectId,
-      ).toArray()[0] : null;
+      ).toArray()[0];
       if (assignedAgentId !== workerId || !lease || lease.worker_id !== workerId ||
           lease.lease_generation !== leaseGeneration || lease.lease_until <= now) {
         return { advanced: false, reason: "LEASE_FENCE_MISMATCH", task: current };
@@ -1451,16 +1437,20 @@ export class OrchestratorLedger extends DurableObject {
         "SELECT * FROM orchestrator_tasks WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
         taskId, tenantId, projectId,
       ).toArray()[0];
-      if (!taskRow) return { released: false, reason: "LEASE_FENCE_MISMATCH" };
-      const current = taskFromRow(taskRow);
-      const assignedAgentId = current.executorId ?? current.assignedAgentId;
-      if (assignedAgentId !== workerId) {
-        return { released: false, reason: "ASSIGNEE_MISMATCH" };
+      const task = taskRow ? taskFromRow(taskRow) : null;
+      if (task && !["SCHEDULED", "RUNNING", "VERIFYING"].includes(task.state)) {
+        return { renewed: false, reason: "TASK_NOT_LEASE_ELIGIBLE" };
       }
-      const lease = sql.exec(
+      if (task) {
+        const assignedAgentId = task.executorId ?? task.assignedAgentId;
+        if (assignedAgentId !== workerId) {
+          return { renewed: false, reason: "ASSIGNEE_MISMATCH" };
+        }
+      }
+      const lease = taskRow ? sql.exec(
         "SELECT * FROM orchestrator_execution_leases WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
         taskId, tenantId, projectId,
-      ).toArray()[0];
+      ).toArray()[0] : null;
       if (!lease || lease.worker_id !== workerId || lease.lease_generation !== leaseGeneration || lease.lease_until <= now) {
         return { renewed: false, reason: "LEASE_FENCE_MISMATCH" };
       }
@@ -1498,14 +1488,20 @@ export class OrchestratorLedger extends DurableObject {
       const effectiveNowMs = advanceLedgerClock(sql, now, "worker:" + workerId);
       if (effectiveNowMs === null) return { released: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
       now = effectiveNowMs;
-      const task = sql.exec(
-        "SELECT task_id FROM orchestrator_tasks WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
+      const taskRow = sql.exec(
+        "SELECT * FROM orchestrator_tasks WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
         taskId, tenantId, projectId,
       ).toArray()[0];
-      const lease = task ? sql.exec(
+      if (!taskRow) return { released: false, reason: "LEASE_FENCE_MISMATCH" };
+      const current = taskFromRow(taskRow);
+      const assignedAgentId = current.executorId ?? current.assignedAgentId;
+      if (assignedAgentId !== workerId) {
+        return { released: false, reason: "ASSIGNEE_MISMATCH" };
+      }
+      const lease = sql.exec(
         "SELECT * FROM orchestrator_execution_leases WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
         taskId, tenantId, projectId,
-      ).toArray()[0] : null;
+      ).toArray()[0];
       if (!lease || lease.worker_id !== workerId || lease.lease_generation !== leaseGeneration || lease.lease_until <= now) {
         return { released: false, reason: "LEASE_FENCE_MISMATCH" };
       }

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   createAgentWorkerAssertion,
+  createScheduledWorkerAssertion,
   verifyWorkerAssertion,
 } from "../orchestrator-worker-identity.js";
 
@@ -59,5 +60,79 @@ describe("task-scoped agent worker assertions", () => {
       operation: "transitionTask",
       taskId: null,
     })).rejects.toMatchObject({ code: "AUTHENTICATED_WORKER_REQUIRED" });
+  });
+});
+
+
+describe("event-scoped Outbox Consumer assertions", () => {
+  const keySet = JSON.stringify({ test: "9".repeat(64) });
+  const base = {
+    subject: "orchestrator-outbox-consumer",
+    role: "consumer",
+    operation: "recordOutboxReceipt",
+    eventId: "event-alpha",
+    eventType: "task.created",
+    idempotencyKey: "outbox-idem-alpha",
+    taskId: "task-alpha",
+    tenantId: "tenant-alpha",
+    projectId: "project-red",
+    leaseGeneration: 7,
+    createdAt: 1_800_000_000_000,
+    schemaVersion: 1,
+    envelopeSha256: "a".repeat(64),
+    nowMs: 1_800_000_000_100,
+  };
+
+  it("mints a v2 assertion bound to the exact event, scope, generation, and envelope digest", async () => {
+    const token = await createScheduledWorkerAssertion(keySet, "test", base);
+    expect(token.startsWith("v2.")).toBe(true);
+    await expect(verifyWorkerAssertion(keySet, token, base)).resolves.toMatchObject({
+      subject: base.subject,
+      role: base.role,
+      operation: base.operation,
+      eventId: base.eventId,
+      eventType: base.eventType,
+      idempotencyKey: base.idempotencyKey,
+      taskId: base.taskId,
+      tenantId: base.tenantId,
+      projectId: base.projectId,
+      leaseGeneration: base.leaseGeneration,
+      createdAt: base.createdAt,
+      schemaVersion: base.schemaVersion,
+      envelopeSha256: base.envelopeSha256,
+    });
+  });
+
+  it.each([
+    ["event ID", { eventId: "event-beta" }],
+    ["event type", { eventType: "task.transitioned" }],
+    ["idempotency key", { idempotencyKey: "outbox-idem-beta" }],
+    ["task", { taskId: "task-beta" }],
+    ["tenant", { tenantId: "tenant-beta" }],
+    ["project", { projectId: "project-blue" }],
+    ["lease generation", { leaseGeneration: 8 }],
+    ["created timestamp", { createdAt: base.createdAt + 1 }],
+    ["schema version", { schemaVersion: 2 }],
+    ["envelope digest", { envelopeSha256: "b".repeat(64) }],
+  ])("rejects a receipt assertion replayed with a different %s", async (_label, override) => {
+    const token = await createScheduledWorkerAssertion(keySet, "test", base);
+    await expect(verifyWorkerAssertion(keySet, token, { ...base, ...override }))
+      .rejects.toMatchObject({ code: "AUTHENTICATED_WORKER_REQUIRED" });
+  });
+
+  it.each([
+    ["event ID", { eventId: 7 }],
+    ["event type", { eventType: undefined }],
+    ["idempotency key", { idempotencyKey: null }],
+    ["task ID", { taskId: 9 }],
+    ["tenant ID", { tenantId: {} }],
+    ["project ID", { projectId: false }],
+    ["lease generation", { leaseGeneration: 0 }],
+    ["created timestamp", { createdAt: "not-a-timestamp" }],
+    ["schema version", { schemaVersion: 0 }],
+    ["envelope digest", { envelopeSha256: "not-a-digest" }],
+  ])("refuses to mint an assertion with an invalid %s", async (_label, override) => {
+    await expect(createScheduledWorkerAssertion(keySet, "test", { ...base, ...override }))
+      .rejects.toMatchObject({ code: "AUTHENTICATED_WORKER_REQUIRED" });
   });
 });

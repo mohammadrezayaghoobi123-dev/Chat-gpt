@@ -255,6 +255,8 @@ function taskAdmissionReceiptFromRow(row) {
     tenantId: row.tenant_id,
     projectId: row.project_id,
     principalId: row.principal_id,
+    action: row.action ?? "",
+    resourceDigest: row.resource_digest ?? "",
     taskDigest: row.task_digest,
     idempotencyKeyDigest: row.idempotency_key_digest,
     inputHash: row.input_hash,
@@ -806,6 +808,8 @@ export class OrchestratorLedger extends DurableObject {
           tenant_id TEXT NOT NULL,
           project_id TEXT NOT NULL,
           principal_id TEXT NOT NULL,
+          action TEXT NOT NULL DEFAULT '',
+          resource_digest TEXT NOT NULL DEFAULT '',
           task_digest TEXT NOT NULL CHECK(length(task_digest) = 64 AND task_digest NOT GLOB '*[^0-9a-f]*'),
           idempotency_key_digest TEXT NOT NULL CHECK(length(idempotency_key_digest) = 64 AND idempotency_key_digest NOT GLOB '*[^0-9a-f]*'),
           input_hash TEXT NOT NULL CHECK(length(input_hash) = 64 AND input_hash NOT GLOB '*[^0-9a-f]*'),
@@ -898,6 +902,30 @@ export class OrchestratorLedger extends DurableObject {
       );
     });
 
+    // Schema v16: persist the authorization action and resource digest captured
+    // by the Admission Grant. Legacy v15 rows remain empty and non-executable.
+    this.ctx.storage.transactionSync(() => {
+      const applied = sql.exec(
+        "SELECT version FROM orchestrator_schema_migrations WHERE version = 16",
+      ).toArray()[0];
+      if (applied) return;
+      const columns = new Set(
+        sql.exec("PRAGMA table_info(orchestrator_task_admission_receipts)")
+          .toArray().map(row => row.name),
+      );
+      if (!columns.has("action")) {
+        sql.exec("ALTER TABLE orchestrator_task_admission_receipts ADD COLUMN action TEXT NOT NULL DEFAULT ''");
+      }
+      if (!columns.has("resource_digest")) {
+        sql.exec("ALTER TABLE orchestrator_task_admission_receipts ADD COLUMN resource_digest TEXT NOT NULL DEFAULT ''");
+      }
+      sql.exec(
+        "INSERT INTO orchestrator_schema_migrations (version, applied_at, description) VALUES (16, ?, ?)",
+        Date.now(),
+        "Bind Admission Receipts to the exact authorized action and resource digest; preserve legacy rows as unscoped",
+      );
+    });
+
   }
 
   ping() {
@@ -917,7 +945,7 @@ export class OrchestratorLedger extends DurableObject {
     ].every(name => tableNames.has(name));
     return {
       ok: Number(result.ok) === 1 && requiredTablesOk,
-      schemaVersion: 15,
+      schemaVersion: 16,
       storage: {
         requiredTables: requiredTablesOk,
       },
@@ -1058,6 +1086,8 @@ export class OrchestratorLedger extends DurableObject {
           projectId: normalizedTask.projectId,
           taskId: normalizedTask.taskId,
           taskDigest,
+          action: decoded.claims.action,
+          resourceDigest: decoded.claims.resourceDigest,
           idempotencyKeyDigest,
           inputHash,
           membershipId: decoded.claims.membershipId,
@@ -1143,6 +1173,8 @@ export class OrchestratorLedger extends DurableObject {
         }
         if (receiptRow.grant_digest !== grantDigest ||
             receiptRow.task_digest !== taskDigest ||
+            receiptRow.action !== verifiedAdmission.action ||
+            receiptRow.resource_digest !== verifiedAdmission.resourceDigest ||
             receiptRow.idempotency_key_digest !== idempotencyKeyDigest ||
             receiptRow.input_hash !== inputHash ||
             receiptRow.admission_id !== verifiedAdmission.admissionId ||
@@ -1194,13 +1226,14 @@ export class OrchestratorLedger extends DurableObject {
 
       sql.exec(
         "INSERT INTO orchestrator_task_admission_receipts (" +
-          "admission_id, jti, task_id, tenant_id, project_id, principal_id, task_digest, " +
+          "admission_id, jti, task_id, tenant_id, project_id, principal_id, action, resource_digest, task_digest, " +
           "idempotency_key_digest, input_hash, membership_id, membership_version, " +
           "policy_scope_epoch, policy_rule_version, policy_rule_resource_digest, policy_decision_id, " +
           "issued_at, expires_at, key_id, grant_digest, created_at" +
-        ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         verifiedAdmission.admissionId, verifiedAdmission.jti, normalizedTask.taskId,
-        normalizedTask.tenantId, normalizedTask.projectId, verifiedAdmission.sub, taskDigest,
+        normalizedTask.tenantId, normalizedTask.projectId, verifiedAdmission.sub,
+        verifiedAdmission.action, verifiedAdmission.resourceDigest, taskDigest,
         idempotencyKeyDigest, inputHash, verifiedAdmission.membershipId,
         verifiedAdmission.membershipVersion, verifiedAdmission.policyScopeEpoch,
         verifiedAdmission.policyRuleVersion, verifiedAdmission.policyRuleResourceDigest,
@@ -1225,6 +1258,8 @@ export class OrchestratorLedger extends DurableObject {
           taskId: normalizedTask.taskId,
           principalId: verifiedAdmission.sub,
           taskDigest,
+          action: verifiedAdmission.action,
+          resourceDigest: verifiedAdmission.resourceDigest,
           idempotencyKeyDigest,
           inputHash,
           membershipId: verifiedAdmission.membershipId,

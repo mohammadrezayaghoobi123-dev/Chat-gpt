@@ -198,9 +198,15 @@ describe("OrchestratorLedger trusted reconciliation evidence", () => {
       expect(staleRenewal).toEqual({ renewed: false, reason: "LEASE_FENCE_MISMATCH" });
 
       const replayAt = recoveryAt + 5_001;
+      const replayedEvidence = await makeEvidence({
+        taskId,
+        priorGeneration: 2,
+        evidenceId: evidence.evidenceId,
+        issuedAt: replayAt,
+      });
       const replay = await claim(instance, taskId, replayAt, {
         leaseMs: 5_000,
-        reconciliationEvidence: evidence,
+        reconciliationEvidence: replayedEvidence,
       });
       expect(replay).toEqual({ claimed: false, reason: "RECONCILIATION_REQUIRED" });
       expect(sql.exec(

@@ -36,6 +36,12 @@ async function sha256(value) {
   return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
 }
 
+function decodeBase64Url(value) {
+  const normalized = value.replace(/-/g, "+").replace(/_/g, "/");
+  const binary = atob(normalized + "=".repeat((4 - normalized.length % 4) % 4));
+  return Uint8Array.from(binary, character => character.charCodeAt(0));
+}
+
 async function provisionAllow(tenantId, projectId, principalId, action, resourceDigest, now) {
   await configureDirectory(tenantId);
   const adapters = adaptersFor(tenantId);
@@ -152,6 +158,45 @@ describe("TenantDirectory execution-start reservation authority", () => {
     });
     expect(typeof first.startPermit, "a durable reservation must return a signed one-time Start Permit").toBe("string");
     expect(first.startPermit).toMatch(/^esp1\\.[A-Za-z0-9._-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+$/);
+    expect(first).toMatchObject({
+      permitIssued: true,
+      startPermitKey: { algorithm: "Ed25519", keyId: expect.any(String), publicKey: expect.any(String) },
+      startPermitJti: expect.stringMatching(/^esp-/),
+    });
+    const permitParts = first.startPermit.split(".");
+    const permitClaimsText = new TextDecoder().decode(decodeBase64Url(permitParts[2]));
+    const permitClaims = JSON.parse(permitClaimsText);
+    expect(permitClaims).toMatchObject({
+      iss: "tenant-directory",
+      aud: "orchestrator-ledger",
+      tenantId,
+      projectId,
+      principalId,
+      taskId,
+      admissionReceiptJti: reservation.input.admissionReceiptJti,
+      startReservationId: first.startReservationId,
+      leaseGeneration: first.leaseGeneration,
+      executorId: reservation.input.executorId,
+    });
+    expect(permitClaims.jti).toBe(first.startPermitJti);
+    expect(permitClaims.exp - permitClaims.iat).toBe(30);
+    const verificationKeyBytes = Uint8Array.from(
+      atob(first.startPermitKey.publicKey),
+      character => character.charCodeAt(0),
+    );
+    const verificationKey = await crypto.subtle.importKey(
+      "raw", verificationKeyBytes, { name: "Ed25519" }, false, ["verify"],
+    );
+    const permitSignature = decodeBase64Url(permitParts[3]);
+    const verified = await crypto.subtle.verify(
+      { name: "Ed25519" },
+      verificationKey,
+      permitSignature,
+      new TextEncoder().encode(permitParts.slice(0, 3).join(".")),
+    );
+    expect(verified).toBe(true);
+    verificationKeyBytes.fill(0);
+    permitSignature.fill(0);
 
     const replay = await directory.executionStartStore.reserveExecutionStart(reservation.input);
     expect(replay).toMatchObject({
@@ -160,6 +205,10 @@ describe("TenantDirectory execution-start reservation authority", () => {
       startReservationId: reservation.input.startReservationId,
       requestDigest: first.requestDigest,
     });
+    expect(replay.permitIssued).toBe(true);
+    expect(replay.startPermitKey.keyId).toBe(first.startPermitKey.keyId);
+    expect(replay.startPermit).not.toBe(first.startPermit);
+    expect(replay.startPermitJti).not.toBe(first.startPermitJti);
 
     await runInDurableObject(reservation.stub, instance => {
       const sql = instance.ctx.storage.sql;

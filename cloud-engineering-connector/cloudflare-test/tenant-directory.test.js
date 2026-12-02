@@ -286,67 +286,47 @@ describe("persistent Tenant Directory", () => {
   it("migrates legacy policy scopes to epoch one once and preserves later high-water values", async () => {
     const tenantId = "tenant-epoch-migration-current-main";
     const principalId = "principal-epoch-migration-current-main";
-    const adapters = adaptersFor(tenantId);
-    const keySet = JSON.stringify({ test: "b".repeat(64) });
-    const now = 1_800_140_000_000;
-    await configureDirectory(tenantId, keySet);
-
-    const membership = {
-      principalId,
-      membershipId: "membership-epoch-migration-current-main",
-      role: "tenant-member",
-      status: "active",
-      expectedVersion: 0,
-    };
-    await adapters.provisioningStore.upsertMembership({
-      assertion: await adminAssertion(keySet, "upsertMembership", tenantId, null, now, membership),
-      tenantId,
-      ...membership,
-      now,
-    });
-
-    const resourceDigest = await sha256("migration-resource-current-main");
-    const policy = {
-      projectId: "project-epoch-migration-current-main",
-      principalId,
-      action: "project.read",
-      resourceDigest,
-      effect: "allow",
-      policyVersion: "migration-v1",
-      status: "active",
-      expectedVersion: 0,
-    };
-    await adapters.provisioningStore.upsertProjectPolicy({
-      assertion: await adminAssertion(keySet, "upsertProjectPolicy", tenantId, policy.projectId, now + 1_000, policy),
-      tenantId,
-      ...policy,
-      now: now + 1_000,
-    });
-
+    const projectId = "project-epoch-migration-current-main";
+    const action = "project.read";
+    const resourceDigest = "a".repeat(64);
     const stub = env.TENANT_DIRECTORY.get(env.TENANT_DIRECTORY.idFromName(tenantId));
+
     const migrated = await runInDurableObject(stub, instance => {
-      instance.ensureSchema();
       const sql = instance.ctx.storage.sql;
+      // The constructor has created the real v1 schema. Seed a legacy policy scope
+      // directly so this test isolates migration behavior from admin assertion signing.
+      sql.exec(
+        "INSERT INTO tenant_memberships(tenant_id, principal_id, membership_id, role, status, version, created_at, updated_at, revoked_at) " +
+        "VALUES(?, ?, ?, ?, 'active', 1, 1800000000000, 1800000000000, NULL)",
+        tenantId, principalId, "membership-epoch-migration", "tenant-member",
+      );
+      sql.exec(
+        "INSERT INTO tenant_project_policy_rules(tenant_id, project_id, principal_id, action, resource_digest, effect, policy_version, decision_id, status, version, created_at, updated_at) " +
+        "VALUES(?, ?, ?, ?, ?, 'allow', 'migration-v1', 'decision-migration-v1', 'active', 1, 1800000000001, 1800000000001)",
+        tenantId, projectId, principalId, action, resourceDigest,
+      );
+
+      instance.ensureSchema();
       const epochTable = sql.exec(
         "SELECT name FROM sqlite_master WHERE type='table' AND name='tenant_policy_scope_epochs'",
       ).toArray()[0];
       const epoch = epochTable
         ? sql.exec(
             "SELECT epoch FROM tenant_policy_scope_epochs WHERE tenant_id=? AND project_id=? AND principal_id=? AND action=?",
-            tenantId, policy.projectId, principalId, policy.action,
+            tenantId, projectId, principalId, action,
           ).toArray()[0]?.epoch ?? null
         : null;
       if (epochTable && epoch !== null) {
         sql.exec(
           "UPDATE tenant_policy_scope_epochs SET epoch=7 WHERE tenant_id=? AND project_id=? AND principal_id=? AND action=?",
-          tenantId, policy.projectId, principalId, policy.action,
+          tenantId, projectId, principalId, action,
         );
         instance.ensureSchema();
       }
       const preserved = epochTable
         ? sql.exec(
             "SELECT epoch FROM tenant_policy_scope_epochs WHERE tenant_id=? AND project_id=? AND principal_id=? AND action=?",
-            tenantId, policy.projectId, principalId, policy.action,
+            tenantId, projectId, principalId, action,
           ).toArray()[0]?.epoch ?? null
         : null;
       return {
@@ -368,63 +348,34 @@ describe("persistent Tenant Directory", () => {
   it("fails closed instead of reconstructing a missing schema-v2 epoch after reinitialization", async () => {
     const tenantId = "tenant-epoch-row-restart-corruption";
     const principalId = "principal-epoch-row-restart-corruption";
-    const adapters = adaptersFor(tenantId);
-    const keySet = JSON.stringify({ test: "d".repeat(64) });
-    const now = 1_800_150_000_000;
-    await configureDirectory(tenantId, keySet);
-
-    const membership = {
-      principalId,
-      membershipId: "membership-epoch-row-restart-corruption",
-      role: "tenant-member",
-      status: "active",
-      expectedVersion: 0,
-    };
-    await adapters.provisioningStore.upsertMembership({
-      assertion: await adminAssertion(keySet, "upsertMembership", tenantId, null, now, membership),
-      tenantId,
-      ...membership,
-      now,
-    });
-
-    const resourceDigest = await sha256("epoch-row-restart-corruption");
-    const policy = {
-      projectId: "project-epoch-row-restart-corruption",
-      principalId,
-      action: "project.read",
-      resourceDigest,
-      effect: "allow",
-      policyVersion: "epoch-row-v1",
-      status: "active",
-      expectedVersion: 0,
-    };
-    await adapters.provisioningStore.upsertProjectPolicy({
-      assertion: await adminAssertion(keySet, "upsertProjectPolicy", tenantId, policy.projectId, now + 1_000, policy),
-      tenantId,
-      ...policy,
-      now: now + 1_000,
-    });
-
+    const projectId = "project-epoch-row-restart-corruption";
+    const action = "project.read";
+    const resourceDigest = "d".repeat(64);
     const stub = env.TENANT_DIRECTORY.get(env.TENANT_DIRECTORY.idFromName(tenantId));
+
     const outcome = await runInDurableObject(stub, instance => {
       const sql = instance.ctx.storage.sql;
       sql.exec(
-        "CREATE TABLE IF NOT EXISTS tenant_policy_scope_epochs (" +
+        "INSERT INTO tenant_project_policy_rules(tenant_id, project_id, principal_id, action, resource_digest, effect, policy_version, decision_id, status, version, created_at, updated_at) " +
+        "VALUES(?, ?, ?, ?, ?, 'allow', 'epoch-row-v1', 'decision-epoch-row-v1', 'active', 1, 1800000000001, 1800000000001)",
+        tenantId, projectId, principalId, action, resourceDigest,
+      );
+      sql.exec(
+        "CREATE TABLE tenant_policy_scope_epochs (" +
         "tenant_id TEXT NOT NULL, project_id TEXT NOT NULL, principal_id TEXT NOT NULL, action TEXT NOT NULL, " +
         "epoch INTEGER NOT NULL CHECK(epoch > 0), updated_at INTEGER NOT NULL, " +
         "PRIMARY KEY(tenant_id, project_id, principal_id, action))",
       );
       sql.exec(
-        "INSERT OR REPLACE INTO tenant_policy_scope_epochs(tenant_id, project_id, principal_id, action, epoch, updated_at) VALUES(?, ?, ?, ?, 1, ?)",
-        tenantId, policy.projectId, principalId, policy.action, now + 1_000,
+        "INSERT INTO tenant_policy_scope_epochs(tenant_id, project_id, principal_id, action, epoch, updated_at) VALUES(?, ?, ?, ?, 1, ?)",
+        tenantId, projectId, principalId, action, 1800000000001,
       );
       sql.exec(
-        "INSERT OR REPLACE INTO tenant_directory_schema_migrations(version, applied_at) VALUES(2, ?)",
-        now + 2_000,
+        "INSERT INTO tenant_directory_schema_migrations(version, applied_at) VALUES(2, 1800000000002)",
       );
       sql.exec(
         "DELETE FROM tenant_policy_scope_epochs WHERE tenant_id=? AND project_id=? AND principal_id=? AND action=?",
-        tenantId, policy.projectId, principalId, policy.action,
+        tenantId, projectId, principalId, action,
       );
 
       let errorCode = null;
@@ -436,7 +387,7 @@ describe("persistent Tenant Directory", () => {
       }
       const epochCount = Number(sql.exec(
         "SELECT COUNT(*) AS count FROM tenant_policy_scope_epochs WHERE tenant_id=? AND project_id=? AND principal_id=? AND action=?",
-        tenantId, policy.projectId, principalId, policy.action,
+        tenantId, projectId, principalId, action,
       ).one().count);
       return { errorCode, epochCount, schema: instance.ping() };
     });

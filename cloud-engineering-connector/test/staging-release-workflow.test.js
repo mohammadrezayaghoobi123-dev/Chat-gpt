@@ -101,6 +101,25 @@ test("Staging release audits the locked dependency graph before test and deploy"
   assert.match(workflow, /npm audit --audit-level=moderate/);
 });
 
+test("Staging preflight verifies the existing endpoint before installing or deploying", () => {
+  const preflightIndex = workflow.indexOf("name: Verify current Staging endpoint before release");
+  const installIndex = workflow.indexOf("name: Install locked connector dependencies");
+  const deployIndex = workflow.indexOf("name: Deploy the explicitly named Staging environment");
+  assert.ok(preflightIndex >= 0);
+  assert.ok(installIndex > preflightIndex);
+  assert.ok(deployIndex > installIndex);
+  assert.match(workflow, /Existing Staging \/healthz must be healthy before release/);
+  assert.match(workflow, /Existing Staging must enforce its configured Bearer authentication/);
+  assert.match(workflow, /deliberately-invalid-staging-preflight/);
+});
+
+test("Legacy WRITE_CONTROL check scans runtime modules, not only Worker entrypoints", () => {
+  assert.match(workflow, /readRuntimeSourceTree/);
+  assert.match(workflow, /readdirSync\(directory, \{ withFileTypes: true \}\)/);
+  assert.match(workflow, /\['\.js', '\.mjs', '\.ts'\]/);
+  assert.match(workflow, /runtime source/);
+});
+
 test("Only the named Staging Wrangler environment can be deployed", () => {
   assert.match(workflow, /wrangler deploy --env staging --config wrangler\.toml/);
   assert.doesNotMatch(workflow, /wrangler deploy --env production/i);

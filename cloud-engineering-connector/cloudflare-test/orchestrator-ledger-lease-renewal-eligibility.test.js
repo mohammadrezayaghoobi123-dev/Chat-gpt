@@ -5,6 +5,7 @@ import {
   createAgentWorkerAssertion,
   createScheduledWorkerAssertion,
 } from "../orchestrator-worker-identity.js";
+import { createTestTaskAdmissionGrant } from "./helpers/admission-fixture.js";
 
 const NOW = Date.now();
 const KEY_SET = JSON.stringify({ test: "a".repeat(64) });
@@ -25,23 +26,28 @@ async function createScheduledTask(instance, taskId) {
     operation: "createTask",
     nowMs: NOW,
   });
+  const task = {
+    taskId,
+    tenantId: TENANT_ID,
+    projectId: PROJECT_ID,
+    state: "SCHEDULED",
+    version: 1,
+    createdAt: NOW,
+    updatedAt: NOW,
+    executorId: WORKER_ID,
+    agentRound: 0,
+  };
+  const idempotencyKey = "idempotency-" + taskId;
+  const inputHash = "d".repeat(64);
+  const { grant } = await createTestTaskAdmissionGrant(instance, { task, idempotencyKey, inputHash, now: NOW });
   return instance.createTask({
-    task: {
-      taskId,
-      tenantId: TENANT_ID,
-      projectId: PROJECT_ID,
-      state: "SCHEDULED",
-      version: 1,
-      createdAt: NOW,
-      updatedAt: NOW,
-      executorId: WORKER_ID,
-      agentRound: 0,
-    },
-    idempotencyKey: "idempotency-" + taskId,
-    inputHash: "d".repeat(64),
+    task,
+    idempotencyKey,
+    inputHash,
     now: NOW,
     workerId: SCHEDULER_ID,
     workerAssertion: assertion,
+    admissionGrant: grant,
   });
 }
 

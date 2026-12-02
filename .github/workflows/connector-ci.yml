@@ -7,6 +7,7 @@ on:
       - ".github/workflows/connector-ci.yml"
       - ".github/workflows/cloud-engineering-connector.yml"
       - ".github/workflows/connector-staging-release.yml"
+      - ".github/workflows/connector-staging-release.yml"
   push:
     branches:
       - "feature/cloud-engineering-connector"
@@ -18,6 +19,7 @@ on:
       - "cloud-engineering-connector/**"
       - ".github/workflows/connector-ci.yml"
       - ".github/workflows/cloud-engineering-connector.yml"
+      - ".github/workflows/connector-staging-release.yml"
       - ".github/workflows/connector-staging-release.yml"
 
 permissions:

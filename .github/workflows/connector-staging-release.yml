@@ -116,7 +116,8 @@ jobs:
           };
 
           const settings = await api(`/workers/scripts/${worker}/settings`);
-          const bindings = settings.bindings ?? [];
+          assert.ok(Array.isArray(settings.bindings), 'Worker settings must include a bindings array');
+          const bindings = settings.bindings;
           const namespaceInventory = await listNamespaces();
           const durableObjectPlan = inspectStagingDurableObjectBindings(bindings, namespaceInventory, worker);
           const legacyWriteControlNamespacePreserved = assertStagingLegacyNamespacePreserved(bindings, bindings, namespaceInventory, worker);

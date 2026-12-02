@@ -25,6 +25,16 @@ describe("OrchestratorLedger outbox receipt tenant/project binding", () => {
         role: "consumer",
         operation: "recordOutboxReceipt",
         nowMs: now,
+        eventId: "receipt-scope-event",
+        eventType: "task.created",
+        idempotencyKey: "receipt-scope-idem",
+        taskId: "receipt-scope-task",
+        tenantId: "tenant-beta",
+        projectId: "project-blue",
+        leaseGeneration: 1,
+        createdAt: now - 4,
+        schemaVersion: 1,
+        envelopeSha256: "b".repeat(64),
       });
       const sql = instance.ctx.storage.sql;
       const task = {
@@ -72,6 +82,8 @@ describe("OrchestratorLedger outbox receipt tenant/project binding", () => {
         envelopeSha256: "b".repeat(64),
         consumerId: "orchestrator-outbox-consumer",
         workerAssertion: assertion,
+        tenantId: "tenant-beta",
+        projectId: "project-blue",
         leaseGeneration: 1,
         now,
       });

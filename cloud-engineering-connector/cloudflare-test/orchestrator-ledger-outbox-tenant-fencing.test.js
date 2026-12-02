@@ -18,12 +18,22 @@ async function assertion(keySet, operation, nowMs) {
   });
 }
 
-async function consumerAssertion(keySet, nowMs) {
+async function consumerAssertion(keySet, event, leaseGeneration, envelopeSha256, nowMs) {
   return createScheduledWorkerAssertion(keySet, "test", {
     subject: "orchestrator-outbox-consumer",
     role: "consumer",
     operation: "recordOutboxReceipt",
     nowMs,
+    eventId: event.eventId,
+    eventType: event.eventType,
+    idempotencyKey: event.idempotencyKey,
+    taskId: event.taskId,
+    tenantId: event.tenantId,
+    projectId: event.projectId,
+    leaseGeneration,
+    createdAt: event.createdAt,
+    schemaVersion: 1,
+    envelopeSha256,
   });
 }
 
@@ -117,7 +127,16 @@ describe("OrchestratorLedger outbox tenant attribution and lease fencing", () =>
         schemaVersion: 1,
         envelopeSha256: "c".repeat(64),
         consumerId: "orchestrator-outbox-consumer",
-        workerAssertion: await consumerAssertion(keySet, reclaimedAt + 3),
+        workerAssertion: await consumerAssertion(
+          keySet,
+          { eventId, eventType: "task.created", idempotencyKey: "scoped-outbox-idem", taskId: task.taskId,
+            tenantId: task.tenantId, projectId: task.projectId, createdAt: now - 10 },
+          2,
+          "c".repeat(64),
+          reclaimedAt + 3,
+        ),
+        tenantId: task.tenantId,
+        projectId: task.projectId,
         leaseGeneration: 2,
         now: reclaimedAt + 3,
       });

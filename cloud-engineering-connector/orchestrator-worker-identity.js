@@ -6,6 +6,11 @@ const MAX_LIFETIME_SECONDS = 60;
 const CLOCK_SKEW_SECONDS = 5;
 const BASE_CLAIM_KEYS = ["aud", "exp", "iat", "iss", "jti", "op", "role", "sub", "v"];
 const AGENT_CLAIM_KEYS = [...BASE_CLAIM_KEYS, "projectId", "taskId", "tenantId"].sort();
+const OUTBOX_RECEIPT_CLAIM_KEYS = [
+  ...BASE_CLAIM_KEYS,
+  "createdAt", "envelopeSha256", "eventId", "eventType", "idempotencyKey",
+  "leaseGeneration", "projectId", "schemaVersion", "taskId", "tenantId",
+].sort();
 const AGENT_OPERATIONS = Object.freeze(["transitionTask", "recordMessage", "claimTask", "advanceAgentRound", "renewLease", "releaseLease", "enqueueOutbox", "appendAuditEvent"]);
 const ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/;
 const KID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$/;
@@ -39,12 +44,41 @@ function loadKey(keySet, kid) {
   return raw;
 }
 
+function outboxReceiptScope(value) {
+  if (!value || typeof value !== "object" ||
+      !ID.test(value.eventId) || !ID.test(value.eventType) ||
+      !ID.test(value.idempotencyKey) || !ID.test(value.taskId) ||
+      !ID.test(value.tenantId) || !ID.test(value.projectId) ||
+      !Number.isSafeInteger(value.leaseGeneration) || value.leaseGeneration < 1 ||
+      !Number.isSafeInteger(value.createdAt) || value.createdAt < 1 ||
+      value.schemaVersion !== 1 ||
+      typeof value.envelopeSha256 !== "string" || !/^[a-f0-9]{64}$/.test(value.envelopeSha256)) {
+    throw reject();
+  }
+  return {
+    eventId: value.eventId,
+    eventType: value.eventType,
+    idempotencyKey: value.idempotencyKey,
+    taskId: value.taskId,
+    tenantId: value.tenantId,
+    projectId: value.projectId,
+    leaseGeneration: value.leaseGeneration,
+    createdAt: value.createdAt,
+    schemaVersion: value.schemaVersion,
+    envelopeSha256: value.envelopeSha256,
+  };
+}
+
 function validClaims(claims, expected) {
   if (!claims || typeof claims !== "object" || Array.isArray(claims)) throw reject();
+  const isOutboxReceipt = claims.role === "consumer" && claims.op === "recordOutboxReceipt";
   const keys = Object.keys(claims).sort();
-  const requiredKeys = claims.role === "agent" ? AGENT_CLAIM_KEYS : BASE_CLAIM_KEYS;
+  const requiredKeys = claims.role === "agent"
+    ? AGENT_CLAIM_KEYS
+    : isOutboxReceipt ? OUTBOX_RECEIPT_CLAIM_KEYS : BASE_CLAIM_KEYS;
   if (keys.length !== requiredKeys.length || keys.some((key, index) => key !== requiredKeys[index])) throw reject();
-  if (claims.v !== (claims.role === "agent" ? 2 : 1) || claims.iss !== ISSUER || claims.aud !== AUDIENCE ||
+  if (claims.v !== (claims.role === "agent" || isOutboxReceipt ? 2 : 1) ||
+      claims.iss !== ISSUER || claims.aud !== AUDIENCE ||
       claims.sub !== expected.subject || claims.role !== expected.role ||
       claims.op !== expected.operation || !ID.test(claims.sub) ||
       !ID.test(claims.jti) || claims.jti.length < 22 ||
@@ -54,6 +88,12 @@ function validClaims(claims, expected) {
         !(claims.taskId === null || (typeof claims.taskId === "string" && ID.test(claims.taskId))) ||
         claims.tenantId !== expected.tenantId || claims.projectId !== expected.projectId ||
         claims.taskId !== expected.taskId) throw reject();
+  } else if (isOutboxReceipt) {
+    const actualScope = outboxReceiptScope(claims);
+    const expectedScope = outboxReceiptScope(expected);
+    for (const [field, value] of Object.entries(actualScope)) {
+      if (value !== expectedScope[field]) throw reject();
+    }
   } else if (expected.tenantId !== undefined || expected.projectId !== undefined || expected.taskId !== undefined) {
     throw reject();
   }
@@ -78,8 +118,11 @@ export async function verifyWorkerAssertion(keySet, token, expected) {
     if (expected.role === "agent" &&
         (!ID.test(expected.tenantId) || !ID.test(expected.projectId) ||
          !(expected.taskId === null || (typeof expected.taskId === "string" && ID.test(expected.taskId))))) throw reject();
+    const isOutboxReceipt = expected.role === "consumer" && expected.operation === "recordOutboxReceipt";
+    if (isOutboxReceipt) outboxReceiptScope(expected);
+    const expectedVersion = expected.role === "agent" || isOutboxReceipt ? "v2" : "v1";
     const parts = token.split(".");
-    if (parts.length !== 4 || parts[0] !== (expected.role === "agent" ? "v2" : "v1") || !KID.test(parts[1])) throw reject();
+    if (parts.length !== 4 || parts[0] !== expectedVersion || !KID.test(parts[1])) throw reject();
     const key = loadKey(keySet, parts[1]);
     const payloadBytes = decodeBase64Url(parts[2]);
     if (payloadBytes.byteLength > 2048) throw reject();
@@ -93,6 +136,7 @@ export async function verifyWorkerAssertion(keySet, token, expected) {
       jti: claims.jti, subject: claims.sub, role: claims.role, operation: claims.op,
       kid: parts[1], issuedAt: claims.iat, expiresAt: claims.exp,
       ...(claims.role === "agent" ? { tenantId: claims.tenantId, projectId: claims.projectId, taskId: claims.taskId } : {}),
+      ...(isOutboxReceipt ? outboxReceiptScope(claims) : {}),
     });
   } catch {
     throw reject();
@@ -163,8 +207,10 @@ export async function createScheduledWorkerAssertion(keySet, activeKid, expected
     if (!permittedOperations || !permittedOperations.includes(expected.operation)) throw reject();
     const keyBytes = loadKey(keySet, activeKid);
     const issuedAt = Math.floor(expected.nowMs / 1000);
+    const isOutboxReceipt = expected.role === "consumer" && expected.operation === "recordOutboxReceipt";
+    const receiptScope = isOutboxReceipt ? outboxReceiptScope(expected) : {};
     const claims = {
-      v: 1,
+      v: isOutboxReceipt ? 2 : 1,
       iss: ISSUER,
       aud: AUDIENCE,
       sub: expected.subject,
@@ -173,9 +219,10 @@ export async function createScheduledWorkerAssertion(keySet, activeKid, expected
       iat: issuedAt,
       exp: issuedAt + MAX_LIFETIME_SECONDS,
       jti: "jti-" + encodeBase64Url(crypto.getRandomValues(new Uint8Array(16))),
+      ...receiptScope,
     };
     const payload = encodeBase64Url(new TextEncoder().encode(canonicalJson(claims)));
-    const signingInput = "v1." + activeKid + "." + payload;
+    const signingInput = "v" + claims.v + "." + activeKid + "." + payload;
     const key = await crypto.subtle.importKey("raw", keyBytes, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
     const signature = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(signingInput)));
     return signingInput + "." + encodeBase64Url(signature);

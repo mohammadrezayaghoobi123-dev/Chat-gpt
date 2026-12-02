@@ -1254,32 +1254,6 @@ export class OrchestratorLedger extends DurableObject {
     });
   }
 
-  getTaskAdmissionReceipt({
-    tenantId, projectId, principalId, taskId, taskDigest, idempotencyKeyDigest, inputHash,
-  } = {}) {
-    try {
-      identifier(tenantId, "tenantId");
-      identifier(projectId, "projectId");
-      identifier(principalId, "principalId");
-      identifier(taskId, "taskId");
-      hash(taskDigest, "taskDigest");
-      hash(idempotencyKeyDigest, "idempotencyKeyDigest");
-      hash(inputHash, "inputHash");
-    } catch {
-      return { status: "not_found" };
-    }
-    const row = this.ctx.storage.sql.exec(
-      "SELECT * FROM orchestrator_task_admission_receipts WHERE tenant_id = ? AND project_id = ? AND task_id = ?",
-      tenantId, projectId, taskId,
-    ).toArray()[0];
-    if (!row) return { status: "not_found" };
-    if (row.principal_id !== principalId || row.task_digest !== taskDigest ||
-        row.idempotency_key_digest !== idempotencyKeyDigest || row.input_hash !== inputHash) {
-      return { status: "conflict", reason: "TASK_ADMISSION_RECEIPT_MISMATCH" };
-    }
-    return { status: "admitted", receipt: taskAdmissionReceiptFromRow(row) };
-  }
-
   getTask({ taskId, tenantId, projectId } = {}) {
     try {
       identifier(taskId, "taskId");

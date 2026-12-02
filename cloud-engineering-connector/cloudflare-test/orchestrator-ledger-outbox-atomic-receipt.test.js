@@ -239,7 +239,7 @@ describe("OrchestratorLedger Outbox receipt-gated completion and ambiguous deliv
 
     await runInDurableObject(ledger, async instance => {
       instance.env.LEDGER_WORKER_ASSERTION_KEYS = KEY_SET;
-      insertTaskAndOutbox(instance, { taskId, eventId, createdAt });
+      await insertTaskAndOutbox(instance, { taskId, eventId, createdAt });
       expect(await claimEvent(instance, { eventId }, claimNow))
         .toMatchObject({ claimed: true, leaseGeneration: 1 });
 
@@ -333,7 +333,7 @@ describe("OrchestratorLedger Outbox receipt-gated completion and ambiguous deliv
 
     await runInDurableObject(ledger, async instance => {
       instance.env.LEDGER_WORKER_ASSERTION_KEYS = KEY_SET;
-      event = insertTaskAndOutbox(instance, { taskId, eventId, createdAt });
+      event = await insertTaskAndOutbox(instance, { taskId, eventId, createdAt });
       consumerAssertion = await receiptAssertion(event, 1, receiptNow);
       const claimed = await claimEvent(instance, event, claimNow);
       expect(claimed).toMatchObject({ claimed: true, leaseGeneration: 1 });
@@ -433,7 +433,7 @@ describe("OrchestratorLedger Outbox receipt-gated completion and ambiguous deliv
 
       await runInDurableObject(ledger, async instance => {
         instance.env.LEDGER_WORKER_ASSERTION_KEYS = KEY_SET;
-        event = insertTaskAndOutbox(instance, { taskId, eventId, createdAt });
+        event = await insertTaskAndOutbox(instance, { taskId, eventId, createdAt });
         const first = await claimEvent(instance, event, firstClaimAt, firstLeaseMs);
         expect(first).toMatchObject({ claimed: true, leaseGeneration: 1 });
         expect(await external.deliver(event)).toMatchObject({ status: 202, effects: 1 });

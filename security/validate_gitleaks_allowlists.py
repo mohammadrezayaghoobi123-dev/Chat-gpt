@@ -525,6 +525,10 @@ def _validate_global_allowlist(value: object, *, label: str) -> None:
     )
     for key in ("description", "condition", "regexTarget"):
         _validate_string_field(table, key, label)
+    if "condition" in table and table["condition"].upper() not in {"", "AND", "&&", "OR", "||"}:
+        raise ValueError(f"{label}.condition is not supported by Gitleaks v8.30.1")
+    if "regexTarget" in table and table["regexTarget"] not in {"", "secret", "match", "line"}:
+        raise ValueError(f"{label}.regexTarget is not supported by Gitleaks v8.30.1")
     for key in ("targetRules", "commits", "paths", "regexes", "stopWords"):
         _validate_string_array_field(table, key, label)
 

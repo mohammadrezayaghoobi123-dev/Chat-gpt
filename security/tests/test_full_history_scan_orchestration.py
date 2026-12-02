@@ -26,6 +26,7 @@ class FullHistoryScanOrchestrationTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.temp_root = pathlib.Path(self.temp.name)
         self.log = self.temp_root / "calls.log"
+        self.args_log = self.temp_root / "gitleaks-args.log"
         self.tmpdir = self.temp_root / "tmp"
         self.tmpdir.mkdir()
         self.gitleaks = self.temp_root / "fake-gitleaks"
@@ -35,6 +36,7 @@ class FullHistoryScanOrchestrationTests(unittest.TestCase):
 set -euo pipefail
 report_path=""
 previous=""
+printf '%s\n' "$@" >> "$ARGS_LOG"
 for argument in "$@"; do
   if [[ "$previous" == "--report-path" ]]; then report_path="$argument"; fi
   previous="$argument"
@@ -99,6 +101,7 @@ esac
         env.update(
             {
                 "CALL_LOG": str(self.log),
+                "ARGS_LOG": str(self.args_log),
                 "TMPDIR": str(self.tmpdir),
                 "GITLEAKS_BIN": str(self.gitleaks),
                 "PYTHON_BIN": str(self.python),
@@ -184,6 +187,12 @@ esac
             ],
         )
         self.assert_temp_workspace_cleaned()
+
+    def test_both_history_scans_keep_all_ref_scope(self):
+        result = self.run_orchestrator()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        arguments = self.args_log.read_text(encoding="utf-8").splitlines()
+        self.assertEqual(arguments.count("--log-opts=--all"), 2, arguments)
 
     def test_successful_sequence_is_ordered_and_cleans_temporary_files(self):
         result = self.run_orchestrator()

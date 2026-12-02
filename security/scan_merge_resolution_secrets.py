@@ -18,56 +18,12 @@ import tempfile
 import tomllib
 from typing import Any
 
-from merge_coverage_inventory import build_merge_coverage_inventory
+from git_observation_adapter import observe_repository
 from validate_gitleaks_allowlists import build_remerge_config, write_toml_config
 
 
 class ScanError(RuntimeError):
     pass
-
-
-def run(command: list[str], *, cwd: pathlib.Path, expected: tuple[int, ...] = (0,)) -> subprocess.CompletedProcess[str]:
-    result = subprocess.run(command, cwd=cwd, text=True, capture_output=True, check=False)
-    if result.returncode not in expected:
-        raise ScanError(f"command failed ({result.returncode}): {pathlib.Path(command[0]).name} {command[1]}")
-    return result
-
-
-def snapshot_refs(repo: pathlib.Path) -> dict[str, str]:
-    result = run(
-        ["git", "for-each-ref", "--format=%(refname) %(objectname) %(objecttype)"],
-        cwd=repo,
-    )
-    refs: dict[str, str] = {}
-    for line in result.stdout.splitlines():
-        parts = line.split()
-        if len(parts) != 3:
-            raise ScanError("ref enumeration returned a malformed record")
-        name, _object_id, _object_type = parts
-        commit = run(["git", "rev-parse", "--verify", f"{name}^{{commit}}"], cwd=repo).stdout.strip()
-        if not commit:
-            raise ScanError(f"ref does not resolve to a commit: {name}")
-        refs[name] = commit
-    if not refs:
-        raise ScanError("no refs were enumerated")
-    return refs
-
-
-def reachable_commit_graph(repo: pathlib.Path) -> dict[str, list[str]]:
-    shallow = run(["git", "rev-parse", "--is-shallow-repository"], cwd=repo).stdout.strip()
-    if shallow != "false":
-        raise ScanError("shallow repository is not eligible for complete merge coverage")
-    run(["git", "fsck", "--connectivity-only", "--no-reflogs"], cwd=repo)
-    output = run(["git", "rev-list", "--all", "--parents"], cwd=repo).stdout
-    graph: dict[str, list[str]] = {}
-    for line in output.splitlines():
-        fields = line.split()
-        if not fields:
-            continue
-        graph[fields[0]] = fields[1:]
-    if not graph:
-        raise ScanError("reachable commit enumeration is empty")
-    return graph
 
 
 def scan_one_merge(
@@ -94,6 +50,15 @@ def scan_one_merge(
     report_path = workspace / f"{merge_sha}-{diff_mode}.json"
     write_toml_config(transformed, config_path)
 
+    safe_environment = {
+        key: value
+        for key, value in os.environ.items()
+        if not key.startswith("GIT_")
+    }
+    safe_environment["GIT_CONFIG_NOSYSTEM"] = "1"
+    safe_environment["GIT_TERMINAL_PROMPT"] = "0"
+    safe_environment["GIT_OPTIONAL_LOCKS"] = "0"
+
     result = subprocess.run(
         [
             gitleaks_bin,
@@ -114,6 +79,8 @@ def scan_one_merge(
         text=True,
         capture_output=True,
         check=False,
+        env=safe_environment,
+        timeout=120,
     )
     if result.returncode not in (0, 2):
         raise ScanError(f"Gitleaks operational failure for merge {merge_sha}: exit {result.returncode}")
@@ -148,17 +115,17 @@ def scan_one_merge(
 
 
 def scan_repository(repo: pathlib.Path, gitleaks_bin: str, config_path: pathlib.Path) -> dict[str, Any]:
-    refs_before = snapshot_refs(repo)
-    graph = reachable_commit_graph(repo)
-    initial = build_merge_coverage_inventory(
-        refs_before=refs_before,
-        refs_after=refs_before,
-        reachable_commits=graph,
-        enumeration_complete=True,
-        object_inventory_complete=True,
+    initial_observation = observe_repository(
+        repo,
+        timeout_seconds=60.0,
+        max_commits=100_000,
+        max_output_bytes=64 * 1024 * 1024,
     )
+    initial = initial_observation["inventory"]
     if initial["snapshot_status"] != "complete":
         raise ScanError("Git ref/object snapshot is incomplete: " + ",".join(initial["reasons"]))
+    raw_refs_snapshot = initial_observation["raw_refs_after"]
+    reachable_snapshot = initial_observation["reachable_commits"]
 
     try:
         with config_path.open("rb") as handle:
@@ -196,17 +163,20 @@ def scan_repository(repo: pathlib.Path, gitleaks_bin: str, config_path: pathlib.
                 )
             )
 
-    refs_after = snapshot_refs(repo)
-    final_inventory = build_merge_coverage_inventory(
-        refs_before=refs_before,
-        refs_after=refs_after,
-        reachable_commits=graph,
-        enumeration_complete=True,
-        object_inventory_complete=True,
+    final_observation = observe_repository(
+        repo,
+        timeout_seconds=60.0,
+        max_commits=100_000,
+        max_output_bytes=64 * 1024 * 1024,
     )
-    if final_inventory["snapshot_status"] != "complete":
+    if final_observation["inventory"]["snapshot_status"] != "complete":
         raise ScanError("Git refs changed or object inventory became incomplete during merge scanning")
+    if final_observation["raw_refs_before"] != raw_refs_snapshot or final_observation["raw_refs_after"] != raw_refs_snapshot:
+        raise ScanError("Git ref snapshot changed during merge scanning")
+    if final_observation["reachable_commits"] != reachable_snapshot:
+        raise ScanError("reachable Git commit graph changed during merge scanning")
 
+    final_inventory = final_observation["inventory"]
     complete = len(scans) == len(merges)
     return {
         "schema_version": 1,

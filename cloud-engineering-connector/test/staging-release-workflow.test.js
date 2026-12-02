@@ -202,6 +202,7 @@ test("Staging uses declarative exports and retains the exact legacy WriteControl
   assert.match(wranglerConfig, /^name = "WRITE_CONTROL"$/m);
   assert.match(wranglerConfig, /^class_name = "WriteControl"$/m);
   assert.doesNotMatch(wranglerConfig, /^\[\[env\.staging\.migrations\]\]$/m);
+  assert.match(workflow, /usesLegacyWriteControlBindingReference/);
   assert.match(workflow, /the public Worker runtime must not reactivate the legacy WRITE_CONTROL request path/);
   assert.match(workflow, /assertStagingLegacyBindingPreserved/);
   assert.match(workflow, /PRIOR_WRITE_CONTROL_NAMESPACE_ID/);

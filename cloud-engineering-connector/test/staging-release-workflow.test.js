@@ -86,8 +86,8 @@ test("WriteControl class remains disconnected from the public Worker route", () 
 
 test("Production and Staging use declarative SQLite exports without migration arrays", () => {
   for (const name of ["KnowledgeStore", "OrchestratorLedger", "TenantDirectory"]) {
-    assert.match(wrangler, new RegExp("^\\[exports\\." + name + "\\]$", "m"));
-    assert.match(wrangler, new RegExp("^\\[env\\.staging\\.exports\\." + name + "\\]$", "m"));
+    assert.match(wrangler, new RegExp("^\[exports\." + name + "\]$", "m"));
+    assert.match(wrangler, new RegExp("^\[env\.staging\.exports\." + name + "\]$", "m"));
   }
   assert.doesNotMatch(wrangler, /^\[\[(?:env\.staging\.)?migrations\]\]/m);
   assert.match(wrangler, /storage = "sqlite"/);
@@ -116,7 +116,7 @@ test("Post-deploy smoke checks health, security headers, method contract, and in
   assert.match(workflow, /Verify Staging health and fail-closed MCP authentication/);
   assert.match(workflow, /healthz/);
   assert.match(workflow, /x-content-type-options/);
-  assert.match(workflow, /assert\\.equal\\(getMcp\\.status, 405\\)/);
+  assert.match(workflow, /assert\.equal\(getMcp\.status, 405\)/);
   assert.match(workflow, /assert\.equal\(denied\.status, 401\)/);
   assert.match(workflow, /www-authenticate/);
 });

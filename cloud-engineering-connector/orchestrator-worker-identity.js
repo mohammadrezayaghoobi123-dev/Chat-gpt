@@ -45,10 +45,11 @@ function loadKey(keySet, kid) {
 }
 
 function outboxReceiptScope(value) {
-  if (!value || typeof value !== "object" ||
-      !ID.test(value.eventId) || !ID.test(value.eventType) ||
-      !ID.test(value.idempotencyKey) || !ID.test(value.taskId) ||
-      !ID.test(value.tenantId) || !ID.test(value.projectId) ||
+  const validIdentifier = field => typeof field === "string" && ID.test(field);
+  if (!value || typeof value !== "object" || Array.isArray(value) ||
+      !validIdentifier(value.eventId) || !validIdentifier(value.eventType) ||
+      !validIdentifier(value.idempotencyKey) || !validIdentifier(value.taskId) ||
+      !validIdentifier(value.tenantId) || !validIdentifier(value.projectId) ||
       !Number.isSafeInteger(value.leaseGeneration) || value.leaseGeneration < 1 ||
       !Number.isSafeInteger(value.createdAt) || value.createdAt < 1 ||
       value.schemaVersion !== 1 ||

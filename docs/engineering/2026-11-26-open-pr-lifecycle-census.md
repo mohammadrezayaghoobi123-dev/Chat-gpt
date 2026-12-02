@@ -240,3 +240,73 @@ Relevant exact check evidence:
 - No source value, annotation, regex literal, or secret fingerprint was opened. No suppression, branch deletion, history rewrite, or scanner weakening was performed.
 
 **Census PR disposition: HOLD.** This documentation-only change has a clean diff scan but an unresolved full-history security gate; the PR remains Draft/open/unmerged.
+
+
+## Full refresh — 2026-12-02 (exact paginated snapshot)
+
+### Method and repository scope
+
+This snapshot was read directly from GitHub's paginated `GET /pulls?state=open&per_page=100&page=N` endpoint for the five repositories visible to the connected primary identity. Pages were exhausted until an empty page was returned. Dependency edges use exact SHA equality: a PR's `base.sha` equals another currently open PR's `head.sha`. This is a mechanical parent-candidate relation, not proof of semantic necessity or safe merge order.
+
+Verified default-branch snapshots at the time of this refresh:
+- `Chat-gpt`: `2d6934756a1e297fd9029aa6520cfc5c19b043e7`
+- `Master-Brain-MCP-Hub`: `724816e71207c98a3c780628f972900ffc2352b9`
+- `Master_Brain`: `a2ac64f2b6d602059f7a3b2c9f31c7a4e6bc8104`
+- `openclaw`: `2f5bb506ef61ab6e327df88133bfc68d95e0c90a`
+
+### Current inventory
+
+| Repository | Open | Draft | Ready | Base = main | Non-main base | Exact dependency edges |
+|---|---:|---:|---:|---:|---:|---:|
+| Chat-gpt | 158 | 158 | 0 | 22 | 136 | 108 |
+| Master-Brain-MCP-Hub | 0 | 0 | 0 | 0 | 0 | 0 |
+| Master_Brain | 1 | 1 | 0 | 1 | 0 | 0 |
+| openclaw | 4 | 4 | 0 | 2 | 2 | 1 |
+| verbose-funicular | 0 | 0 | 0 | 0 | 0 | 0 |
+| **Total** | **163** | **163** | **0** | **25** | **138** | **109** |
+
+All currently open PRs in this accessible scope are Draft after the OpenClaw PR #3 readiness correction below. The exact dependency edges are 109; 108 are in Chat-gpt and one is in OpenClaw (#5 → #4). A PR with a non-main base but no open-parent SHA match may depend on a closed branch, a retained integration branch, or a historical stack; it is not automatically independent.
+
+### Representative active dependency groups
+
+- **Chat-gpt Ledger / Agent lifecycle:** #347 → #353 → #356 → #358, with several validation and clock-boundary children based on #358; #479 → #480 → #481 is a separate Agent-lease follow-up.
+- **Chat-gpt Ledger receipt / JTI chain:** #327 → #328 → #329 → #330 → #334 → #336 → #338 → #340, with additional clock-boundary descendants.
+- **Chat-gpt EGIS formal verification:** #468 → #470 → #471 → #472 → #475.
+- **Chat-gpt environment / release-authorization chain:** #405 → #411 → #415 → #418 → #421 → #427 → #429 → #430 → #432 → #433 → #436.
+- **OpenClaw upstream / retry tests:** #4 → #5.
+
+These arrows denote exact SHA parent relationships. The graph still needs semantic review for duplicate work, superseded attempts, and cross-component invariants before any promotion.
+
+### Reconciled integration evidence
+
+**Backend**
+- Current main is `a2ac64f2b6d602059f7a3b2c9f31c7a4e6bc8104`. Runtime CI push run `46892196352` succeeded. The root CI workflow on main still has a failing workflow-evaluation run (`46892192576`); the job-level `hashFiles()` defect is repaired in the current governance candidate, not yet in main.
+- Governance PR #2 now carries the combined candidate head `5e4f3dec04f8a7ac22307c182521ffdd9bf2c662`, based on current main with **40 commits ahead / 0 behind**. It contains the governance hardening plus the root-workflow repair formerly isolated in PR #11.
+- Exact candidate root tests: **38/38 passed**; core CI Gate passed; secret scan, Quality Gate, PR Quality, Runtime PR and push checks passed. The Production Checklist and Production Gate failed correctly because `PRODUCTION_CHECKLIST.md` still has **0 complete / 120 open**; the organization aggregate gate also fails for that same readiness blocker.
+- PR #11 is closed as superseded only after all of its five changed files were confirmed present in PR #2's candidate tree. PR #2 remains Draft. No checklist item was checked and no release gate was weakened.
+
+**Hub ↔ Backend**
+- Hub main has **zero open PRs** in the current inventory. PR #51 was merged on 2026-12-02 as commit `724816e71207c98a3c780628f972900ffc2352b9`.
+- PR #51 pinned Backend main `a2ac64f2b6d602059f7a3b2c9f31c7a4e6bc8104` and ran the real Hub client against that Backend process plus disposable PostgreSQL 16. The integration run `46895399200` passed **1/1**; Hub PR CI `46895399206` passed. The current Hub main push CI `46895804016` also passed.
+- The old Hub PR #36 branch is not a valid integration base for current main: the exact comparison shows it is 170 commits behind and 27 ahead. Its old candidate must not be merged wholesale into current main; the current main integration path supersedes that branch.
+
+**Chat-gpt / Orchestrator security**
+- Current main is `2d6934756a1e297fd9029aa6520cfc5c19b043e7`. The current-main Full History Secret Scan run `46905542774` passed.
+- PR #506 (merge-resolution Gitleaks coverage) and PR #507 (monotonic assertion clock high-water) are merged. Current main is seven commits ahead of PR #507's merge commit and is not behind it.
+- Historical PR #493 is closed unmerged and must not be revived as a whole; its clock/JTI work was selectively ported in PR #507. Its old stack is not a safe merge target.
+- The current Chat-gpt open-PR backlog is still concentrated in Draft stacks; #515 is a main-based TenantDirectory epoch candidate and remains under exact-head review.
+
+**OpenClaw**
+- Current main is `2f5bb506ef61ab6e327df88133bfc68d95e0c90a`; four PRs remain open.
+- PR #3 was converted back to Draft because the repository has Actions disabled, the manual workflow dispatch was rejected, and there is no exact-head test run or submitted review. Its previous Ready metadata was therefore misleading.
+- PR #5 depends exactly on PR #4. None of the four open PRs is a merge-ready candidate on current evidence.
+
+### Hostile disposition
+
+- **The count of 163 open PRs is not a merge queue.** It contains feature work, tests, security hardening, migration safeguards, architecture records, and historical candidates with different exit criteria.
+- `mergeable=true` or a Ready label is not approval. Exact-head tests, branch ancestry, secret scans, review state, runtime scope, and deployment authority remain separate gates.
+- The 109 SHA dependency edges do not establish that each parent is safe or needed. A child must not be promoted until the parent's unique changes and evidence are reconciled.
+- Unknown external and production conditions remain UNKNOWN; CI in disposable infrastructure is not production evidence.
+- No branch protection, Cloudflare resource, Worker, secret, live database, staging service, or Production deployment was changed in this census refresh.
+
+**Verdict:** PROVISIONALLY ACCEPTED as a current paginated inventory and targeted integration-status record. It is not a complete per-PR source/security review of all 163 items, and it grants no merge or deployment authority.

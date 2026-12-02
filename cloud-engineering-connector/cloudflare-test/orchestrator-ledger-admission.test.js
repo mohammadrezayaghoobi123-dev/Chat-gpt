@@ -553,4 +553,99 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
     });
   });
 
+
+  it("does not repeat the one-time v15 quarantine after the migration marker is committed", async () => {
+    const suffix = crypto.randomUUID();
+    const tenantId = "tenant-post-v15-" + suffix;
+    const projectId = "project-post-v15-" + suffix;
+    const workerId = "worker-post-v15-" + suffix;
+    const taskId = "task-post-v15-" + suffix;
+    const now = Date.now();
+    const ledger = ledgerFor("post-v15-migration-idempotency-" + suffix);
+
+    await runInDurableObject(ledger, async instance => {
+      const sql = instance.ctx.storage.sql;
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
+      insertLegacyUnadmittedTask(instance, { taskId, tenantId, projectId, workerId, now });
+      sql.exec(
+        "INSERT INTO orchestrator_execution_leases (task_id, worker_id, lease_generation, lease_until, updated_at, tenant_id, project_id) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        taskId, workerId, 11, now + 60_000, now, tenantId, projectId,
+      );
+      const eventId = "event-post-v15-" + suffix;
+      sql.exec(
+        "INSERT INTO orchestrator_outbox_events (event_id, idempotency_key, task_id, event_type, payload_json, status, attempts, lease_worker_id, lease_generation, lease_until, created_at, updated_at, tenant_id, project_id) " +
+          "VALUES (?, ?, ?, 'task.transitioned', ?, 'IN_PROGRESS', 1, ?, 13, ?, ?, ?, ?, ?)",
+        eventId, "idem-post-v15-" + suffix, taskId, JSON.stringify({ version: 1 }),
+        "publisher-post-v15", now + 60_000, now, now, tenantId, projectId,
+      );
+
+      expect(sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_schema_migrations WHERE version = 15",
+      ).one().count).toBe(1);
+      const leaseBefore = sql.exec(
+        "SELECT worker_id, lease_generation, lease_until, updated_at FROM orchestrator_execution_leases WHERE task_id = ?",
+        taskId,
+      ).one();
+      const outboxBefore = sql.exec(
+        "SELECT status, retry_state, last_error_code, lease_worker_id, lease_generation, lease_until, updated_at FROM orchestrator_outbox_events WHERE event_id = ?",
+        eventId,
+      ).one();
+      expect(tableCount(instance, "orchestrator_claim_candidates")).toBe(1);
+
+      // Re-entering ensureSchema after v15 is committed must not replay the
+      // destructive migration cleanup. Runtime queries still exclude the
+      // unadmitted Task and its Outbox event.
+      instance.ensureSchema();
+
+      expect(sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_schema_migrations WHERE version = 15",
+      ).one().count).toBe(1);
+      expect(tableCount(instance, "orchestrator_task_admission_receipts")).toBe(0);
+      expect(tableCount(instance, "orchestrator_claim_candidates")).toBe(1);
+      expect(sql.exec(
+        "SELECT worker_id, lease_generation, lease_until, updated_at FROM orchestrator_execution_leases WHERE task_id = ?",
+        taskId,
+      ).one()).toEqual(leaseBefore);
+      expect(sql.exec(
+        "SELECT status, retry_state, last_error_code, lease_worker_id, lease_generation, lease_until, updated_at FROM orchestrator_outbox_events WHERE event_id = ?",
+        eventId,
+      ).one()).toEqual(outboxBefore);
+
+      const claimNow = Date.now();
+      const claimAssertion = await createAgentWorkerAssertion(WORKER_KEYS, "test", {
+        subject: workerId,
+        operation: "claimTask",
+        tenantId,
+        projectId,
+        taskId,
+        nowMs: claimNow,
+      });
+      const directClaim = await instance.claimTask({
+        taskId,
+        tenantId,
+        projectId,
+        workerId,
+        workerAssertion: claimAssertion,
+        leaseMs: 30_000,
+        now: claimNow,
+      });
+      expect(directClaim).toEqual({ claimed: false, reason: "TASK_ADMISSION_REQUIRED" });
+
+      const publisherNow = Date.now();
+      const publisherAssertion = await createScheduledWorkerAssertion(WORKER_KEYS, "test", {
+        subject: "orchestrator-outbox-publisher",
+        role: "publisher",
+        operation: "claimOutbox",
+        nowMs: publisherNow,
+      });
+      const outboxClaim = await instance.claimOutbox({
+        workerId: "orchestrator-outbox-publisher",
+        workerAssertion: publisherAssertion,
+        leaseMs: 30_000,
+        now: publisherNow,
+      });
+      expect(outboxClaim).toEqual({ claimed: false, reason: "NO_OUTBOX_AVAILABLE" });
+    });
+  });
+
 });

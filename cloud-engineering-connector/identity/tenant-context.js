@@ -331,6 +331,7 @@ export async function authorizeProjectAction({
   if (
     !Number.isSafeInteger(decision.policyScopeEpoch) ||
     decision.policyScopeEpoch < 0 ||
+    (decision.effect === "allow" && decision.policyScopeEpoch < 1) ||
     (decision.policyRuleVersion !== null &&
       (!Number.isSafeInteger(decision.policyRuleVersion) || decision.policyRuleVersion < 1)) ||
     (decision.effect === "allow" &&

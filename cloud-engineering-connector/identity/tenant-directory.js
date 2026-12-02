@@ -417,7 +417,7 @@ export class TenantDirectory extends DurableObject {
         );
       }
       const numericEpoch = epochRow ? Number(epochRow.epoch) : 0;
-      if (!Number.isSafeInteger(numericEpoch) || numericEpoch < 0) {
+      if (!Number.isSafeInteger(numericEpoch) || (epochRow ? numericEpoch < 1 : numericEpoch !== 0)) {
         throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "The tenant policy scope epoch is invalid.");
       }
       const snapshot = {

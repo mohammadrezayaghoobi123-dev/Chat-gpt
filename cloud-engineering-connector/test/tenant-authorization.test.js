@@ -232,7 +232,7 @@ test("accepts only an allow decision bound to the exact principal, tenant, proje
           projectId: "project-01",
           membershipId: "membership-01",
           membershipVersion: 1,
-          policyScopeEpoch: 0,
+          policyScopeEpoch: 1,
           policyRuleVersion: 1,
           decisionId: "decision-02",
           policyVersion: "policy-v1",
@@ -248,7 +248,7 @@ test("accepts only an allow decision bound to the exact principal, tenant, proje
     resourceDigest: request.resourceDigest,
     membershipId: "membership-01",
     membershipVersion: 1,
-    policyScopeEpoch: 0,
+    policyScopeEpoch: 1,
     policyRuleVersion: 1,
     decisionId: "decision-02",
     policyVersion: "policy-v1",
@@ -502,5 +502,36 @@ test("resolvePrincipal rejects OIDC identity without a verified email claim", as
       },
     }),
     error => error.code === "AUTHENTICATION_FAILED",
+  );
+});
+
+
+test("rejects an allow decision without a positive policy-scope epoch", async () => {
+  await assert.rejects(
+    authorizeProjectAction({
+      principal,
+      tenantContext,
+      projectSelector: "project-01",
+      action: "project.read",
+      authorizationStore: {
+        async authorizeProjectAction(input) {
+          return {
+            principalId: principal.id,
+            tenantId: "tenant-alpha",
+            projectId: "project-01",
+            action: "project.read",
+            resourceDigest: input.resourceDigest,
+            membershipId: "membership-01",
+            membershipVersion: input.expectedMembershipVersion,
+            policyScopeEpoch: 0,
+            policyRuleVersion: 1,
+            effect: "allow",
+            decisionId: "invalid-zero-epoch",
+            policyVersion: "policy-v1",
+          };
+        },
+      },
+    }),
+    error => error.code === "POLICY_DECISION_SCOPE_MISMATCH",
   );
 });

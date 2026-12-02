@@ -6,6 +6,7 @@ import {
   createScheduledWorkerAssertion,
 } from "../orchestrator-worker-identity.js";
 import { canonicalJson } from "../orchestrator-protocol.js";
+import { validateReconciliationEvidenceConfig } from "../orchestrator-reconciliation-evidence.js";
 
 const NOW = 1_800_000_000_000;
 const TENANT_ID = "tenant-reconciliation";
@@ -13,8 +14,13 @@ const PROJECT_ID = "project-reconciliation";
 const WORKER_ID = "worker-reconciliation";
 const WORKER_KEYS = JSON.stringify({ worker: "a".repeat(64) });
 const EVIDENCE_SECRET = "b".repeat(64);
-const EVIDENCE_KEYS = JSON.stringify({ evidence: EVIDENCE_SECRET });
-const ALLOWED_ISSUERS = JSON.stringify(["trusted-reconciliation-authority"]);
+const FOREIGN_SECRET = "c".repeat(64);
+const SIGNING_SECRETS = { evidence: EVIDENCE_SECRET, foreign: FOREIGN_SECRET };
+const EVIDENCE_KEYS = JSON.stringify({
+  evidence: { issuer: "trusted-reconciliation-authority", secret: EVIDENCE_SECRET },
+  foreign: { issuer: "other-approved-authority", secret: FOREIGN_SECRET },
+});
+const ALLOWED_ISSUERS = JSON.stringify(["trusted-reconciliation-authority", "other-approved-authority"]);
 
 function ledgerFor(name) {
   return env.ORCHESTRATOR_LEDGER.get(env.ORCHESTRATOR_LEDGER.idFromName(name));
@@ -50,9 +56,11 @@ async function makeEvidence({
   const signedClaims = { v: 1, ...claims };
   const payload = encodeBase64Url(new TextEncoder().encode(canonicalJson(signedClaims)));
   const signingInput = "v1." + kid + "." + payload;
+  const signerSecret = SIGNING_SECRETS[kid];
+  if (!signerSecret) throw new TypeError("Unknown test reconciliation KID.");
   const key = await crypto.subtle.importKey(
     "raw",
-    decodeHex(EVIDENCE_SECRET),
+    decodeHex(signerSecret),
     { name: "HMAC", hash: "SHA-256" },
     false,
     ["sign"],
@@ -126,6 +134,25 @@ async function claim(instance, taskId, nowMs, options = {}) {
 }
 
 describe("OrchestratorLedger trusted reconciliation evidence", () => {
+  it("requires a strict KID-to-issuer mapping and an allowed issuer for every configured key", () => {
+    expect(validateReconciliationEvidenceConfig(EVIDENCE_KEYS, ALLOWED_ISSUERS)).toBe(true);
+    expect(validateReconciliationEvidenceConfig(
+      JSON.stringify({ evidence: EVIDENCE_SECRET }),
+      ALLOWED_ISSUERS,
+    )).toBe(false);
+    expect(validateReconciliationEvidenceConfig(
+      EVIDENCE_KEYS,
+      JSON.stringify(["trusted-reconciliation-authority"]),
+    )).toBe(false);
+    expect(validateReconciliationEvidenceConfig(
+      JSON.stringify({
+        evidence: { issuer: "trusted-reconciliation-authority", secret: EVIDENCE_SECRET },
+        foreign: { issuer: "other-approved-authority", secret: EVIDENCE_SECRET },
+      }),
+      ALLOWED_ISSUERS,
+    )).toBe(false);
+  });
+
   it("atomically consumes valid evidence once, increments the lease generation, and preserves stale-worker fencing", async () => {
     const taskId = "task-reconciliation-positive";
     const ledger = ledgerFor("trusted-reconciliation-positive");
@@ -223,6 +250,67 @@ describe("OrchestratorLedger trusted reconciliation evidence", () => {
         "SELECT COUNT(*) AS count FROM orchestrator_consumed_reconciliation_evidence WHERE task_id = ?",
         taskId,
       ).one().count).toBe(1);
+    });
+  });
+
+  it("rejects a claim that uses one issuer's key while naming another approved issuer", async () => {
+    const taskId = "task-reconciliation-cross-issuer";
+    const ledger = ledgerFor("trusted-reconciliation-cross-issuer");
+    await runInDurableObject(ledger, async instance => {
+      await createScheduledTask(instance, taskId);
+      const initial = await claim(instance, taskId, NOW, { leaseMs: 100 });
+      expect(initial).toMatchObject({ claimed: true, leaseGeneration: 1 });
+
+      const recoveryAt = NOW + 101;
+      // This envelope is signed by KID "evidence", but claims a different,
+      // otherwise-approved issuer. The verifier must bind each KID to one issuer.
+      const evidence = await makeEvidence({
+        taskId,
+        priorGeneration: 1,
+        evidenceId: "evidence-cross-issuer-0001",
+        issuer: "other-approved-authority",
+        issuedAt: recoveryAt,
+        kid: "evidence",
+      });
+      const rejected = await claim(instance, taskId, recoveryAt, {
+        leaseMs: 5_000,
+        reconciliationEvidence: evidence,
+      });
+      expect(rejected).toEqual({ claimed: false, reason: "RECONCILIATION_REQUIRED" });
+
+      const sql = instance.ctx.storage.sql;
+      expect(sql.exec(
+        "SELECT worker_id, lease_generation, lease_until FROM orchestrator_execution_leases WHERE task_id = ?",
+        taskId,
+      ).one()).toEqual({
+        worker_id: WORKER_ID,
+        lease_generation: 1,
+        lease_until: NOW + 100,
+      });
+      expect(sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_consumed_reconciliation_evidence WHERE task_id = ?",
+        taskId,
+      ).one().count).toBe(0);
+
+      // The matching key/issuer pair remains valid after rejecting the substitution.
+      const validEvidence = await makeEvidence({
+        taskId,
+        priorGeneration: 1,
+        evidenceId: "evidence-cross-issuer-valid-0001",
+        issuer: "other-approved-authority",
+        issuedAt: recoveryAt,
+        kid: "foreign",
+      });
+      const accepted = await claim(instance, taskId, recoveryAt, {
+        leaseMs: 5_000,
+        reconciliationEvidence: validEvidence,
+      });
+      expect(accepted).toMatchObject({
+        claimed: true,
+        workerId: WORKER_ID,
+        leaseGeneration: 2,
+        reconciliationRequired: true,
+      });
     });
   });
 

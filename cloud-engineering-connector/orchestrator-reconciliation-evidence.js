@@ -36,24 +36,38 @@ function parseKeySet(keySet) {
   const keys = JSON.parse(keySet);
   if (!keys || typeof keys !== "object" || Array.isArray(keys) ||
       Object.keys(keys).length < 1 || Object.keys(keys).length > 4 ||
-      Object.keys(keys).some(key => !KID.test(key) ||
-        typeof keys[key] !== "string" || !/^[a-f0-9]{64,128}$/.test(keys[key]))) {
+      Object.keys(keys).some(key => {
+        if (!KID.test(key)) return true;
+        const entry = keys[key];
+        if (!entry || typeof entry !== "object" || Array.isArray(entry)) return true;
+        const fields = Object.keys(entry).sort();
+        return fields.length !== 2 || fields[0] !== "issuer" || fields[1] !== "secret" ||
+          typeof entry.issuer !== "string" || !ID.test(entry.issuer) ||
+          typeof entry.secret !== "string" || !/^[a-f0-9]{64,128}$/.test(entry.secret);
+      })) {
     throw new TypeError("Invalid reconciliation key set.");
+  }
+  const entries = Object.values(keys);
+  if (new Set(entries.map(entry => entry.secret)).size !== entries.length) {
+    throw new TypeError("Reconciliation KIDs must use distinct secrets.");
   }
   return keys;
 }
 
-function loadKey(keySet, kid) {
+function loadKey(keySet, kid, expectedIssuer) {
   if (!KID.test(kid)) throw new TypeError("Reconciliation key unavailable.");
-  const encoded = parseKeySet(keySet)[kid];
-  if (typeof encoded !== "string") throw new TypeError("Reconciliation key unavailable.");
-  return Uint8Array.from(encoded.match(/.{2}/g), pair => Number.parseInt(pair, 16));
+  const entry = parseKeySet(keySet)[kid];
+  if (!entry || entry.issuer !== expectedIssuer) {
+    throw new TypeError("Reconciliation key is not authorized for this issuer.");
+  }
+  return Uint8Array.from(entry.secret.match(/.{2}/g), pair => Number.parseInt(pair, 16));
 }
 
 export function validateReconciliationEvidenceConfig(keySet, issuerPolicy) {
   try {
-    parseKeySet(keySet);
-    allowedIssuers(issuerPolicy);
+    const keys = parseKeySet(keySet);
+    const issuers = allowedIssuers(issuerPolicy);
+    if (Object.values(keys).some(entry => !issuers.has(entry.issuer))) return false;
     return true;
   } catch {
     return false;
@@ -106,7 +120,7 @@ export async function verifyReconciliationEvidence(keySet, issuerPolicy, evidenc
     if (parts.length !== 3 || parts[0] !== "v1" || !KID.test(parts[1])) {
       throw new TypeError("Invalid reconciliation signature format.");
     }
-    const keyBytes = loadKey(keySet, parts[1]);
+    const keyBytes = loadKey(keySet, parts[1], issuer);
     const signedPayload = {
       v: 1, taskId, priorGeneration, evidenceId, issuer, issuedAt, expiresAt,
     };

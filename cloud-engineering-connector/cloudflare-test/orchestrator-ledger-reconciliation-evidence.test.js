@@ -125,7 +125,7 @@ async function createScheduledTask(instance, taskId) {
   expect(result).toMatchObject({ created: true });
 }
 
-async function claim(instance, taskId, nowMs, options = {}) {
+async function invokeClaim(instance, taskId, nowMs, options = {}) {
   return instance.claimTask({
     workerId: WORKER_ID,
     workerAssertion: await workerAssertion("claimTask", nowMs, taskId),
@@ -138,6 +138,15 @@ async function claim(instance, taskId, nowMs, options = {}) {
       ? { reconciliationEvidence: options.reconciliationEvidence }
       : {}),
   });
+}
+
+async function claim(instance, taskId, nowMs, options = {}) {
+  const wallClock = vi.spyOn(Date, "now").mockReturnValue(nowMs);
+  try {
+    return await invokeClaim(instance, taskId, nowMs, options);
+  } finally {
+    wallClock.mockRestore();
+  }
 }
 
 async function claimAcrossWallClockAdvance(instance, taskId, nowMs, options, commitNowMs) {
@@ -165,7 +174,7 @@ async function claimAcrossWallClockAdvance(instance, taskId, nowMs, options, com
   );
 
   try {
-    const pendingClaim = claim(instance, taskId, nowMs, options);
+    const pendingClaim = invokeClaim(instance, taskId, nowMs, options);
     await verificationStarted;
     wallClockMs = commitNowMs;
     releaseVerification();
@@ -176,7 +185,6 @@ async function claimAcrossWallClockAdvance(instance, taskId, nowMs, options, com
     wallClock.mockRestore();
   }
 }
-
 describe("OrchestratorLedger trusted reconciliation evidence", () => {
   it("requires issuer-bound, unique Ed25519 public keys and an approved issuer policy", async () => {
     const { keySet } = await evidenceKeyMaterial();
@@ -233,6 +241,36 @@ describe("OrchestratorLedger trusted reconciliation evidence", () => {
       duplicateNestedIssuerSet,
       ALLOWED_ISSUERS,
     )).toBe(false);
+  });
+
+  it("does not let a caller-supplied future timestamp advance the Ledger clock", async () => {
+    const taskId = "task-reconciliation-caller-clock-injection";
+    const ledger = ledgerFor("trusted-reconciliation-caller-clock-injection");
+    await runInDurableObject(ledger, async instance => {
+      await createScheduledTask(instance, taskId);
+      const wallClock = vi.spyOn(Date, "now").mockReturnValue(NOW);
+      try {
+        const futureNow = NOW + 60_000;
+        const futureClaim = await invokeClaim(instance, taskId, futureNow, { leaseMs: 100 });
+        expect(futureClaim).toEqual({
+          claimed: false,
+          reason: "AUTHENTICATED_WORKER_REQUIRED",
+        });
+        expect(instance.ctx.storage.sql.exec(
+          "SELECT last_seen_ms FROM orchestrator_ledger_clock WHERE clock_domain = ?",
+          "worker:" + WORKER_ID,
+        ).one()).toEqual({ last_seen_ms: NOW });
+
+        const validClaim = await invokeClaim(instance, taskId, NOW, { leaseMs: 100 });
+        expect(validClaim).toMatchObject({
+          claimed: true,
+          workerId: WORKER_ID,
+          leaseGeneration: 1,
+        });
+      } finally {
+        wallClock.mockRestore();
+      }
+    });
   });
 
   it("atomically consumes valid evidence once, increments the lease generation, and preserves stale-worker fencing", async () => {

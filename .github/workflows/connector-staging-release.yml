@@ -117,7 +117,7 @@ jobs:
                 chunks.push(readFileSync(join(directory, entry.name), 'utf8'));
               }
             }
-            return chunks.join('\\n');
+            return chunks.join('\n');
           }
 
           const legacyWriteControl = bindings.find(binding => binding.name === 'WRITE_CONTROL');
@@ -141,7 +141,7 @@ jobs:
             `prior_version_id=${previousVersion.version_id}`,
             `durable_object_state=${durableObjectPlan.state}`,
             `prior_write_control_namespace_id=${legacyWriteControl?.namespace_id ?? ''}`,
-          ].join('\\n') + '\\n');
+          ].join('\n') + '\n');
           appendFileSync(
             process.env.GITHUB_STEP_SUMMARY,
             [
@@ -315,9 +315,9 @@ jobs:
             `- Active version ID: ${activeVersion.version_id}`,
             '- Secret values were not read or logged.',
             '',
-          ].join('\\n'));
+          ].join('\n'));
           appendFileSync(process.env.GITHUB_OUTPUT,
-            `deployment_id=${current.id}\\nversion_id=${activeVersion.version_id}\\n`);
+            `deployment_id=${current.id}\nversion_id=${activeVersion.version_id}\n`);
           console.log(JSON.stringify({
             result: 'PASS',
             worker,

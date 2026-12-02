@@ -1,10 +1,27 @@
+import { randomBytes } from "node:crypto";
+import admissionSigner from "./admission-signer/worker.js";
 import { cloudflareTest } from "@cloudflare/vitest-plugin";
 import { defineConfig } from "vitest/config";
+
+const signerAuthKey = randomBytes(32).toString("hex");
+const signerMasterKey = randomBytes(32).toString("base64");
+const signerEnvironment = {
+  ADMISSION_SIGNER_MASTER_KEYS: JSON.stringify({
+    activeKeyId: "vitest-kek-v1",
+    keys: { "vitest-kek-v1": signerMasterKey },
+  }),
+  TENANT_DIRECTORY_SIGNER_AUTH_KEYS: JSON.stringify({ test: signerAuthKey }),
+};
 
 export default defineConfig({
   plugins: [
     cloudflareTest({
       wrangler: { configPath: "./wrangler.toml", environment: "staging" },
+      miniflare: {
+        serviceBindings: {
+          ADMISSION_SIGNER: request => admissionSigner.fetch(request, signerEnvironment),
+        },
+      },
     }),
   ],
   test: {

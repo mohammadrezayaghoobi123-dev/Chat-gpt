@@ -1,0 +1,299 @@
+import { env } from "cloudflare:workers";
+import { runInDurableObject } from "cloudflare:test";
+import { describe, expect, it, vi } from "vitest";
+import { createScheduledWorkerAssertion } from "../orchestrator-worker-identity.js";
+import {
+  admissionTextDigest,
+  createTaskAdmissionGrant,
+  taskAdmissionDigest,
+} from "../orchestrator-admission.js";
+
+const WORKER_KEYS = JSON.stringify({ test: "f".repeat(64) });
+
+async function makeAdmissionFixture({ suffix = crypto.randomUUID(), taskId, tenantId, projectId,
+  idempotencyKey, inputHash, admissionId, jti } = {}) {
+  const now = Date.now();
+  const issuedAt = Math.floor(now / 1000);
+  const privateKeyPair = await crypto.subtle.generateKey(
+    { name: "Ed25519" }, true, ["sign", "verify"],
+  );
+  const privateKeys = JSON.stringify({
+    test: await crypto.subtle.exportKey("jwk", privateKeyPair.privateKey),
+  });
+  const publicKeys = JSON.stringify({
+    test: await crypto.subtle.exportKey("jwk", privateKeyPair.publicKey),
+  });
+  const task = {
+    taskId: taskId ?? "task-admission-" + suffix,
+    tenantId: tenantId ?? "tenant-admission-" + suffix,
+    projectId: projectId ?? "project-admission-" + suffix,
+    state: "SCHEDULED",
+    version: 1,
+    createdAt: now,
+    updatedAt: now,
+    executorId: "worker-admission-" + suffix,
+    agentRound: 0,
+  };
+  const idempotency = idempotencyKey ?? "idempotency-admission-" + suffix;
+  const hash = inputHash ?? "a".repeat(64);
+  const taskDigest = await taskAdmissionDigest(task);
+  const idempotencyKeyDigest = await admissionTextDigest(idempotency);
+  const claims = {
+    principalId: "principal-admission-" + suffix,
+    tenantId: task.tenantId,
+    projectId: task.projectId,
+    taskId: task.taskId,
+    taskDigest,
+    idempotencyKeyDigest,
+    inputHash: hash,
+    membershipId: "membership-admission-" + suffix,
+    membershipVersion: 1,
+    policyScopeEpoch: 1,
+    policyRuleVersion: 1,
+    policyRuleResourceDigest: "*",
+    policyDecisionId: "policy-decision-" + suffix,
+    admissionId: admissionId ?? "admission-" + suffix,
+    jti: jti ?? "admission-jti-" + crypto.randomUUID(),
+    issuedAt,
+    expiresAt: issuedAt + 60,
+  };
+  const grant = await createTaskAdmissionGrant(privateKeys, "test", claims);
+  return {
+    now,
+    task,
+    idempotencyKey: idempotency,
+    inputHash: hash,
+    publicKeys,
+    grant,
+    claims,
+    digest: await admissionTextDigest(grant),
+  };
+}
+
+async function workerAssertion(now) {
+  return createScheduledWorkerAssertion(WORKER_KEYS, "test", {
+    subject: "orchestrator-scheduler",
+    role: "system",
+    operation: "createTask",
+    nowMs: now,
+  });
+}
+
+function ledgerFor(name) {
+  return env.ORCHESTRATOR_LEDGER.get(env.ORCHESTRATOR_LEDGER.idFromName(name));
+}
+
+async function createTask(instance, fixture, overrides = {}) {
+  const now = overrides.now ?? Date.now();
+  return instance.createTask({
+    task: overrides.task ?? fixture.task,
+    idempotencyKey: overrides.idempotencyKey ?? fixture.idempotencyKey,
+    inputHash: overrides.inputHash ?? fixture.inputHash,
+    now,
+    workerId: "orchestrator-scheduler",
+    workerAssertion: overrides.workerAssertion ?? await workerAssertion(now),
+    ...(overrides.withoutGrant ? {} : { admissionGrant: overrides.grant ?? fixture.grant }),
+  });
+}
+
+function tableCount(instance, table) {
+  return Number(instance.ctx.storage.sql.exec("SELECT COUNT(*) AS count FROM " + table).one().count);
+}
+
+describe("OrchestratorLedger atomic Task Admission boundary", () => {
+  it("rejects legacy scheduler Task creation without an Admission Grant before consuming the assertion or writing state", async () => {
+    const fixture = await makeAdmissionFixture();
+    const ledger = ledgerFor("admission-required-" + crypto.randomUUID());
+    await runInDurableObject(ledger, async instance => {
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
+      const before = {
+        tasks: tableCount(instance, "orchestrator_tasks"),
+        receipts: tableCount(instance, "orchestrator_task_admission_receipts"),
+        outbox: tableCount(instance, "orchestrator_outbox_events"),
+        assertions: tableCount(instance, "orchestrator_consumed_assertions"),
+        candidates: tableCount(instance, "orchestrator_claim_candidates"),
+      };
+      const result = await createTask(instance, fixture, { withoutGrant: true });
+      expect(result).toEqual({ created: false, reason: "TASK_ADMISSION_REQUIRED" });
+      expect({
+        tasks: tableCount(instance, "orchestrator_tasks"),
+        receipts: tableCount(instance, "orchestrator_task_admission_receipts"),
+        outbox: tableCount(instance, "orchestrator_outbox_events"),
+        assertions: tableCount(instance, "orchestrator_consumed_assertions"),
+        candidates: tableCount(instance, "orchestrator_claim_candidates"),
+      }).toEqual(before);
+    });
+  });
+
+  it("verifies the exact signed Task, tenant, project, idempotency, and input hashes before admission", async () => {
+    const fixture = await makeAdmissionFixture();
+    const ledger = ledgerFor("admission-substitution-" + crypto.randomUUID());
+    await runInDurableObject(ledger, async instance => {
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
+      const mutations = [
+        { task: { ...fixture.task, tenantId: "tenant-foreign" } },
+        { task: { ...fixture.task, projectId: "project-foreign" } },
+        { task: { ...fixture.task, taskId: "task-foreign" } },
+        { inputHash: "b".repeat(64) },
+        { idempotencyKey: "foreign-idempotency-key" },
+      ];
+      for (const mutation of mutations) {
+        const result = await createTask(instance, fixture, mutation);
+        expect(result).toMatchObject({ created: false, reason: "TASK_ADMISSION_INVALID" });
+      }
+      const parts = fixture.grant.split(".");
+      parts[3] = (parts[3][0] === "A" ? "B" : "A") + parts[3].slice(1);
+      expect(await createTask(instance, fixture, { grant: parts.join(".") }))
+        .toMatchObject({ created: false, reason: "TASK_ADMISSION_INVALID" });
+      expect(tableCount(instance, "orchestrator_tasks")).toBe(0);
+      expect(tableCount(instance, "orchestrator_task_admission_receipts")).toBe(0);
+      expect(tableCount(instance, "orchestrator_outbox_events")).toBe(0);
+    });
+  });
+
+  it("stores an immutable one-time Admission Receipt with the Task and returns only a verified replay", async () => {
+    const fixture = await makeAdmissionFixture();
+    const ledger = ledgerFor("admission-valid-replay-" + crypto.randomUUID());
+    await runInDurableObject(ledger, async instance => {
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
+      const first = await createTask(instance, fixture);
+      expect(first).toMatchObject({
+        created: true,
+        admissionReceipt: {
+          admissionId: fixture.claims.admissionId,
+          jti: fixture.claims.jti,
+          taskDigest: fixture.claims.taskDigest,
+        },
+      });
+      expect(first.outbox).toMatchObject({
+        enqueued: true,
+        event: { eventType: "task.admitted" },
+      });
+      const replay = await createTask(instance, fixture, { now: Date.now() });
+      expect(replay).toMatchObject({
+        created: false,
+        replay: true,
+        admissionReceipt: {
+          admissionId: fixture.claims.admissionId,
+          jti: fixture.claims.jti,
+        },
+      });
+      expect(tableCount(instance, "orchestrator_tasks")).toBe(1);
+      expect(tableCount(instance, "orchestrator_task_admission_receipts")).toBe(1);
+      expect(tableCount(instance, "orchestrator_outbox_events")).toBe(1);
+      expect(tableCount(instance, "orchestrator_consumed_assertions")).toBe(2);
+
+      const receipt = instance.ctx.storage.sql.exec(
+        "SELECT * FROM orchestrator_task_admission_receipts WHERE admission_id = ?",
+        fixture.claims.admissionId,
+      ).toArray()[0];
+      expect(receipt).toMatchObject({
+        jti: fixture.claims.jti,
+        tenant_id: fixture.task.tenantId,
+        project_id: fixture.task.projectId,
+        principal_id: fixture.claims.principalId,
+        task_digest: fixture.claims.taskDigest,
+        idempotency_key_digest: fixture.claims.idempotencyKeyDigest,
+        input_hash: fixture.inputHash,
+        grant_digest: fixture.digest,
+      });
+      expect(() => instance.ctx.storage.sql.exec(
+        "UPDATE orchestrator_task_admission_receipts SET grant_digest = ? WHERE admission_id = ?",
+        "0".repeat(64), fixture.claims.admissionId,
+      )).toThrow();
+      expect(() => instance.ctx.storage.sql.exec(
+        "DELETE FROM orchestrator_task_admission_receipts WHERE admission_id = ?",
+        fixture.claims.admissionId,
+      )).toThrow();
+    });
+  });
+
+  it("rejects a grant that expires between signature verification and the transaction commit", async () => {
+    const fixture = await makeAdmissionFixture();
+    const ledger = ledgerFor("admission-expiry-fence-" + crypto.randomUUID());
+    await runInDurableObject(ledger, async instance => {
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
+      const proof = await workerAssertion(fixture.now);
+      const clock = vi.spyOn(Date, "now").mockReturnValueOnce((fixture.claims.expiresAt - 1) * 1000)
+        .mockReturnValueOnce(fixture.claims.expiresAt * 1000);
+      let result;
+      try {
+        result = await createTask(instance, fixture, {
+          now: fixture.now,
+          workerAssertion: proof,
+        });
+      } finally {
+        clock.mockRestore();
+      }
+      expect(result).toEqual({ created: false, reason: "TASK_ADMISSION_EXPIRED" });
+      expect(tableCount(instance, "orchestrator_tasks")).toBe(0);
+      expect(tableCount(instance, "orchestrator_task_admission_receipts")).toBe(0);
+      expect(tableCount(instance, "orchestrator_outbox_events")).toBe(0);
+      expect(tableCount(instance, "orchestrator_consumed_assertions")).toBe(0);
+    });
+  });
+
+  it("rolls back Task, Receipt, Outbox, Claim Candidate, and one-time assertion together on persistence failure", async () => {
+    const fixture = await makeAdmissionFixture();
+    const ledger = ledgerFor("admission-atomic-rollback-" + crypto.randomUUID());
+    await runInDurableObject(ledger, async instance => {
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
+      instance.ctx.storage.sql.exec(
+        "CREATE TRIGGER reject_admission_receipt BEFORE INSERT ON orchestrator_task_admission_receipts " +
+        "BEGIN SELECT RAISE(ABORT, 'TEST_ADMISSION_RECEIPT_ABORT'); END",
+      );
+      const proof = await workerAssertion(fixture.now);
+      await expect(createTask(instance, fixture, {
+        now: fixture.now,
+        workerAssertion: proof,
+      })).rejects.toThrow();
+      expect(tableCount(instance, "orchestrator_tasks")).toBe(0);
+      expect(tableCount(instance, "orchestrator_task_admission_receipts")).toBe(0);
+      expect(tableCount(instance, "orchestrator_outbox_events")).toBe(0);
+      expect(tableCount(instance, "orchestrator_claim_candidates")).toBe(0);
+      expect(tableCount(instance, "orchestrator_consumed_assertions")).toBe(0);
+      instance.ctx.storage.sql.exec("DROP TRIGGER reject_admission_receipt");
+    });
+  });
+
+  it("reports absent, admitted, and conflicting receipt state without returning the bearer Grant", async () => {
+    const fixture = await makeAdmissionFixture();
+    const ledger = ledgerFor("admission-receipt-probe-" + crypto.randomUUID());
+    await runInDurableObject(ledger, async instance => {
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
+      const query = {
+        tenantId: fixture.task.tenantId,
+        projectId: fixture.task.projectId,
+        principalId: fixture.claims.principalId,
+        taskId: fixture.task.taskId,
+        taskDigest: fixture.claims.taskDigest,
+        idempotencyKeyDigest: fixture.claims.idempotencyKeyDigest,
+        inputHash: fixture.inputHash,
+      };
+      expect(await instance.getTaskAdmissionReceipt(query)).toEqual({ status: "not_found" });
+      expect((await createTask(instance, fixture)).created).toBe(true);
+      const result = await instance.getTaskAdmissionReceipt(query);
+      expect(result).toMatchObject({
+        status: "admitted",
+        receipt: {
+          admissionId: fixture.claims.admissionId,
+          jti: fixture.claims.jti,
+          taskId: fixture.task.taskId,
+          tenantId: fixture.task.tenantId,
+          projectId: fixture.task.projectId,
+          principalId: fixture.claims.principalId,
+        },
+      });
+      expect(JSON.stringify(result)).not.toContain(fixture.grant);
+      expect(result.receipt).not.toHaveProperty("grant");
+      expect(await instance.getTaskAdmissionReceipt({ ...query, inputHash: "b".repeat(64) }))
+        .toEqual({ status: "conflict", reason: "TASK_ADMISSION_RECEIPT_MISMATCH" });
+    });
+  });
+});

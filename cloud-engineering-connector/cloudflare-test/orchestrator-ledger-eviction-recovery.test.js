@@ -6,7 +6,7 @@ import {
   createScheduledWorkerAssertion,
 } from "../orchestrator-worker-identity.js";
 
-const NOW = 1_800_000_300_000;
+const NOW = Date.now();
 const KEY_SET = JSON.stringify({ test: "a".repeat(64) });
 const TENANT_ID = "tenant-alpha";
 const PROJECT_ID = "project-red";

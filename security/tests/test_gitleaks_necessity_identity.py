@@ -1,5 +1,4 @@
 import copy
-import importlib.util
 import pathlib
 import sys
 import unittest
@@ -125,7 +124,7 @@ class GitleaksNecessityIdentityTests(unittest.TestCase):
     def test_no_secret_bearing_fields_are_required_in_identity_manifest(self):
         manifest = self.manifest()
         self.assertEqual(verify_necessity_report(manifest, manifest), [])
-        self.assertFalse(any("Secret" in item or "Match" in item or "Line" in item for item in manifest[0]))
+        self.assertTrue({"Secret", "Match", "Line"}.isdisjoint(manifest[0]))
 
 
 if __name__ == "__main__":

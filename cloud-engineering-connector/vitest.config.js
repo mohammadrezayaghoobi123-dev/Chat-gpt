@@ -20,6 +20,7 @@ export default defineConfig({
       miniflare: {
         bindings: {
           TENANT_DIRECTORY_SIGNER_AUTH_KEYS: signerEnvironment.TENANT_DIRECTORY_SIGNER_AUTH_KEYS,
+          TENANT_DIRECTORY_SIGNER_AUTH_ACTIVE_KID: "test",
         },
         serviceBindings: {
           ADMISSION_SIGNER: request => admissionSigner.fetch(request, signerEnvironment),

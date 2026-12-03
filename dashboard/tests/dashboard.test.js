@@ -59,7 +59,7 @@ test("dashboard assets are local and do not require third-party font services", 
 test("navigation controls are explicit buttons with accessible labels", () => {
   const nav = html.match(/<nav id="primary-nav"[\s\S]*?<\/nav>/)?.[0] || "";
   assert.ok(nav.length > 0);
-  assert.equal((nav.match(/<button type="button" data-view=/g) || []).length, 5);
+  assert.equal((nav.match(/<button[^>]*type="button"[^>]*data-view=/g) || []).length, 5);
   assert.equal((nav.match(/aria-hidden="true"/g) || []).length, 5);
 });
 

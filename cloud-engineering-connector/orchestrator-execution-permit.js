@@ -75,6 +75,16 @@ function isRecord(value) {
 
 function hasExactKeys(value, expectedKeys) {
   if (!isRecord(value)) return false;
+  const prototype = Object.getPrototypeOf(value);
+  if (prototype !== Object.prototype && prototype !== null) return false;
+  const ownKeys = Reflect.ownKeys(value);
+  if (ownKeys.length !== expectedKeys.length ||
+      ownKeys.some(key => typeof key !== "string")) return false;
+  for (const key of expectedKeys) {
+    const descriptor = Object.getOwnPropertyDescriptor(value, key);
+    if (!descriptor || !descriptor.enumerable ||
+        !Object.prototype.hasOwnProperty.call(descriptor, "value")) return false;
+  }
   const keys = Object.keys(value).sort();
   const expected = [...expectedKeys].sort();
   return keys.length === expected.length &&
@@ -172,9 +182,16 @@ function loadTrustedPublicKey(publicKeySet, tenantId, keyId) {
   }
 
   const entries = Object.entries(parsed.keys);
-  if (entries.length < 1 || entries.length > MAX_PUBLIC_KEYS ||
-      entries.some(([candidateKeyId]) => !KEY_ID.test(candidateKeyId))) {
-    throw reject();
+  if (entries.length < 1 || entries.length > MAX_PUBLIC_KEYS) throw reject();
+  for (const [candidateKeyId, candidate] of entries) {
+    if (!KEY_ID.test(candidateKeyId) ||
+        !hasExactKeys(candidate, ["algorithm", "status", "publicKey"]) ||
+        candidate.algorithm !== "Ed25519" ||
+        !["active", "verify_only", "revoked"].includes(candidate.status)) {
+      throw reject();
+    }
+    const candidateBytes = decodeBase64(candidate.publicKey, 32);
+    candidateBytes.fill(0);
   }
 
   const metadata = Object.prototype.hasOwnProperty.call(parsed.keys, keyId)

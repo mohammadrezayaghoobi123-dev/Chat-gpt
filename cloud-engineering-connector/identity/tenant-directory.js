@@ -822,6 +822,7 @@ export class TenantDirectory extends DurableObject {
       token: signingInput + "." + signature,
       keyId: keyRecord.key_id,
       algorithm: "Ed25519",
+      status: keyRecord.status,
       publicKey: keyRecord.public_key,
       issuedAt,
       expiresAt,
@@ -1053,6 +1054,7 @@ export class TenantDirectory extends DurableObject {
         startPermitKey: {
           keyId: permit.keyId,
           algorithm: permit.algorithm,
+          status: permit.status,
           publicKey: permit.publicKey,
         },
         startPermitIssuedAt: permit.issuedAt,

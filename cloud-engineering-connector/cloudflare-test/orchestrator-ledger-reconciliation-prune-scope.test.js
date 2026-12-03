@@ -32,11 +32,13 @@ describe("OrchestratorLedger reconciliation evidence pruning", () => {
         tenantId: "tenant-alpha",
         projectId: "project-red",
         taskId: null,
+        claimOperationId: "claim-prune-scope-alpha",
         nowMs: now,
       });
       const result = await instance.claimTask({
         workerId: "worker-a",
         workerAssertion,
+        claimOperationId: "claim-prune-scope-alpha",
         leaseMs: 5_000,
         now,
         tenantId: "tenant-alpha",

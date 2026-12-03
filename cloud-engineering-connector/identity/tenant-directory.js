@@ -410,9 +410,6 @@ export class TenantDirectory extends DurableObject {
       throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "Schema version 6 requires the immutable execution-key rotation registry.");
     }
 
-  }
-
-
     // Schema v7 bounds verification-only trust to an explicit expiry.
     this.ctx.storage.transactionSync(() => {
       const applied = sql.exec(
@@ -475,6 +472,7 @@ export class TenantDirectory extends DurableObject {
     if (verifyGraceColumn.length !== 1 || rotationGraceColumn.length !== 1) {
       throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "Schema version 7 requires bounded signing-key verification metadata.");
     }
+  }
 
   ping() {
     const sql = this.ctx.storage.sql;

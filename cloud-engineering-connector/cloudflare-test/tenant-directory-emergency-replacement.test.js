@@ -126,6 +126,14 @@ describe("Tenant Directory emergency signing-key replacement", () => {
       previousKey: { keyId: "compromised-key", status: "revoked" },
       activeKey: { keyId: "replacement-key", status: "active" },
     });
+    const replayNow = Date.now();
+    const replayAssertion = await assertion(replayNow, operationTarget);
+    await expect(stub.emergencyReplaceExecutionSigningKey({
+      tenantId,
+      ...operationTarget,
+      assertion: replayAssertion,
+      now: replayNow,
+    })).resolves.toMatchObject({ replaced: true, replay: true });
 
     const finalState = await runInDurableObject(stub, instance => ({
       oldStatus: instance.ctx.storage.sql.exec(

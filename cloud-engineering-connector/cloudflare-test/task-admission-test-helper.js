@@ -1,9 +1,119 @@
+import { env } from "cloudflare:workers";
+import { runInDurableObject } from "cloudflare:test";
 import {
   admissionTextDigest,
   createTaskAdmissionGrant,
   taskAdmissionDigest,
 } from "../orchestrator-admission.js";
 import { createScheduledWorkerAssertion } from "../orchestrator-worker-identity.js";
+import { createTenantDirectoryAdminAssertion } from "../identity/tenant-directory-assertion.js";
+import { createTenantDirectoryAdapters } from "../identity/tenant-directory-adapter.js";
+
+async function provisionExecutionStartSnapshot({
+  task, principalId, membershipId, workerKeySet, workerKid, now, action, resourceDigest,
+}) {
+  const namespace = env.TENANT_DIRECTORY;
+  if (!namespace) throw new Error("TENANT_DIRECTORY binding is required for execution-start tests.");
+  const stub = namespace.get(namespace.idFromName(task.tenantId));
+  await runInDurableObject(stub, instance => {
+    instance.env.TENANT_DIRECTORY_ADMIN_ASSERTION_KEYS = workerKeySet;
+    instance.env.LEDGER_WORKER_ASSERTION_KEYS = workerKeySet;
+  });
+  const adapters = createTenantDirectoryAdapters(namespace, task.tenantId);
+
+  let membership = await adapters.membershipStore.getActiveMembership({
+    tenantId: task.tenantId,
+    principalId,
+  });
+  if (!membership) {
+    const persistedMembership = await runInDurableObject(stub, instance => (
+      instance.ctx.storage.sql.exec(
+        "SELECT membership_id, status, version FROM tenant_memberships WHERE tenant_id = ? AND principal_id = ?",
+        task.tenantId, principalId,
+      ).toArray()[0] ?? null
+    ));
+    if (persistedMembership) {
+      throw new Error("Execution-start fixture will not reactivate a suspended or revoked TenantDirectory membership.");
+    }
+    const target = {
+      principalId,
+      membershipId,
+      role: "tenant-member",
+      status: "active",
+      expectedVersion: 0,
+    };
+    membership = await adapters.provisioningStore.upsertMembership({
+      assertion: await createTenantDirectoryAdminAssertion(workerKeySet, workerKid, {
+        subject: "tenant-directory-provisioner",
+        operation: "upsertMembership",
+        tenantId: task.tenantId,
+        projectId: null,
+        nowMs: now,
+        target,
+      }),
+      tenantId: task.tenantId,
+      ...target,
+      now,
+    });
+  }
+
+  const policyRows = await runInDurableObject(stub, instance => (
+    instance.ctx.storage.sql.exec(
+      "SELECT resource_digest FROM tenant_project_policy_rules WHERE tenant_id = ? AND project_id = ? AND principal_id = ? AND action = ?",
+      task.tenantId, task.projectId, principalId, action,
+    ).toArray()
+  ));
+  if (policyRows.length === 0) {
+    const target = {
+      projectId: task.projectId,
+      principalId,
+      action,
+      resourceDigest: "*",
+      effect: "allow",
+      policyVersion: "execution-start-test-v1",
+      status: "active",
+      expectedVersion: 0,
+    };
+    await adapters.provisioningStore.upsertProjectPolicy({
+      assertion: await createTenantDirectoryAdminAssertion(workerKeySet, workerKid, {
+        subject: "tenant-directory-provisioner",
+        operation: "upsertProjectPolicy",
+        tenantId: task.tenantId,
+        projectId: task.projectId,
+        nowMs: now + 1,
+        target,
+      }),
+      tenantId: task.tenantId,
+      ...target,
+      now: now + 1,
+    });
+  }
+
+  const decision = await adapters.authorizationStore.authorizeProjectAction({
+    tenantId: task.tenantId,
+    projectId: task.projectId,
+    principalId,
+    action,
+    resourceDigest,
+    expectedMembershipVersion: membership.version,
+  });
+  if (!decision || decision.membershipId !== membership.membershipId ||
+      decision.membershipVersion !== membership.version ||
+      !Number.isSafeInteger(decision.policyScopeEpoch) ||
+      !Number.isSafeInteger(decision.policyRuleVersion) ||
+      typeof decision.decisionId !== "string" ||
+      typeof decision.policyRuleResourceDigest !== "string") {
+    throw new Error("Execution-start fixture could not obtain a complete Directory authorization snapshot.");
+  }
+  return {
+    membershipId: decision.membershipId,
+    membershipVersion: decision.membershipVersion,
+    policyScopeEpoch: decision.policyScopeEpoch,
+    policyRuleVersion: decision.policyRuleVersion,
+    policyRuleResourceDigest: decision.policyRuleResourceDigest,
+    policyDecisionId: decision.decisionId,
+  };
+}
 
 /**
  * Test-only TenantDirectory grant fixture. It generates an ephemeral Ed25519
@@ -17,8 +127,9 @@ export async function createTaskAdmissionProofs(instance, {
   now = Date.now(),
   workerKeySet,
   workerKid = "test",
-  principalId = "principal-admission-test",
-  membershipId = "membership-admission-test",
+  principalId = "principal-admission-" + task?.taskId,
+  membershipId = "membership-admission-" + task?.taskId,
+  provisionExecutionStart = false,
 } = {}) {
   if (typeof workerKeySet !== "string" || workerKeySet.length === 0) {
     throw new TypeError("A Worker assertion key set is required for this test fixture.");
@@ -27,6 +138,30 @@ export async function createTaskAdmissionProofs(instance, {
       typeof inputHash !== "string") {
     throw new TypeError("A Task, idempotency key, and input hash are required.");
   }
+
+  instance.env.LEDGER_WORKER_ASSERTION_KEYS = workerKeySet;
+  instance.env.LEDGER_WORKER_ASSERTION_ACTIVE_KID = workerKid;
+
+  const taskDigest = await taskAdmissionDigest(task);
+  const authorization = provisionExecutionStart
+    ? await provisionExecutionStartSnapshot({
+        task,
+        principalId,
+        membershipId,
+        workerKeySet,
+        workerKid,
+        now,
+        action: "task.create",
+        resourceDigest: taskDigest,
+      })
+    : {
+        membershipId,
+        membershipVersion: 1,
+        policyScopeEpoch: 1,
+        policyRuleVersion: 1,
+        policyRuleResourceDigest: "*",
+        policyDecisionId: "policy-decision-" + task.taskId,
+      };
 
   const pair = await crypto.subtle.generateKey(
     { name: "Ed25519" }, true, ["sign", "verify"],
@@ -39,26 +174,25 @@ export async function createTaskAdmissionProofs(instance, {
 
   const privateKeySet = JSON.stringify({ [workerKid]: privateJwk });
   const publicKeySet = JSON.stringify({ [workerKid]: publicJwk });
-  instance.env.LEDGER_WORKER_ASSERTION_KEYS = workerKeySet;
   instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = publicKeySet;
 
-  const issuedAt = Math.floor(Date.now() / 1000);
+  const issuedAt = Math.floor(now / 1000);
   const claims = {
     principalId,
     tenantId: task.tenantId,
     projectId: task.projectId,
     taskId: task.taskId,
-    taskDigest: await taskAdmissionDigest(task),
+    taskDigest,
     action: "task.create",
-    resourceDigest: await taskAdmissionDigest(task),
+    resourceDigest: taskDigest,
     idempotencyKeyDigest: await admissionTextDigest(idempotencyKey),
     inputHash,
-    membershipId,
-    membershipVersion: 1,
-    policyScopeEpoch: 1,
-    policyRuleVersion: 1,
-    policyRuleResourceDigest: "*",
-    policyDecisionId: "policy-decision-" + task.taskId,
+    membershipId: authorization.membershipId,
+    membershipVersion: authorization.membershipVersion,
+    policyScopeEpoch: authorization.policyScopeEpoch,
+    policyRuleVersion: authorization.policyRuleVersion,
+    policyRuleResourceDigest: authorization.policyRuleResourceDigest,
+    policyDecisionId: authorization.policyDecisionId,
     admissionId: "admission-" + crypto.randomUUID(),
     jti: "admission-jti-" + crypto.randomUUID(),
     issuedAt,
@@ -69,10 +203,10 @@ export async function createTaskAdmissionProofs(instance, {
     subject: "orchestrator-scheduler",
     role: "system",
     operation: "createTask",
-    nowMs: Date.now(),
+    nowMs: now,
   });
 
-  return { admissionGrant, workerAssertion };
+  return { admissionGrant, workerAssertion, claims };
 }
 
 export async function createTaskWithAdmission(instance, options = {}) {
@@ -83,10 +217,11 @@ export async function createTaskWithAdmission(instance, options = {}) {
     now = Date.now(),
     workerKeySet,
     workerKid = "test",
-    principalId = "principal-admission-test",
-    membershipId = "membership-admission-test",
+    principalId = "principal-admission-" + task?.taskId,
+    membershipId = "membership-admission-" + task?.taskId,
     admissionGrant: suppliedGrant,
     workerAssertion: suppliedAssertion,
+    provisionExecutionStart = false,
   } = options;
   const proofs = suppliedGrant && suppliedAssertion
     ? { admissionGrant: suppliedGrant, workerAssertion: suppliedAssertion }
@@ -99,6 +234,7 @@ export async function createTaskWithAdmission(instance, options = {}) {
         workerKid,
         principalId,
         membershipId,
+        provisionExecutionStart,
       });
   return instance.createTask({
     task,

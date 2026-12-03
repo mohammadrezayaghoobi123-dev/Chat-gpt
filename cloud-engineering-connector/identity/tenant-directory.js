@@ -11,6 +11,7 @@ const MEMBERSHIP_STATUSES = new Set(["active", "suspended"]);
 const POLICY_STATUSES = new Set(["active", "disabled"]);
 const START_PERMIT_LIFETIME_SECONDS = 30;
 const MAX_EXECUTION_KEY_VERIFY_GRACE_MS = 30 * 24 * 60 * 60 * 1000;
+const EXECUTION_KEY_REVOCATION_REASONS = new Set(["grace_expired", "emergency_compromise", "operator_request"]);
 const START_PERMIT_ISSUER = "tenant-directory";
 const START_PERMIT_AUDIENCE = "orchestrator-ledger";
 const ED25519 = Object.freeze({ name: "Ed25519" });
@@ -813,6 +814,9 @@ export class TenantDirectory extends DurableObject {
     const newKeyId = identifier(input?.newKeyId, "newKeyId");
     const rotationId = identifier(input?.rotationId, "rotationId");
     const now = timestamp(input?.now ?? Date.now());
+    if (Math.abs(Date.now() - now) > 5_000) {
+      throw fail("INVALID_TENANT_DIRECTORY_INPUT", "Key lifecycle operations require a current server-time assertion.");
+    }
     const verifyOnlyUntil = timestamp(input?.verifyOnlyUntil);
     if (verifyOnlyUntil <= now || verifyOnlyUntil > now + MAX_EXECUTION_KEY_VERIFY_GRACE_MS) {
       throw fail("INVALID_TENANT_DIRECTORY_INPUT", "verifyOnlyUntil must be within the bounded 30-day verification grace window.");
@@ -1006,6 +1010,57 @@ export class TenantDirectory extends DurableObject {
     });
   }
 
+  async revokeExecutionSigningKey(input) {
+    const tenantId = identifier(input?.tenantId, "tenantId");
+    const keyId = identifier(input?.keyId, "keyId");
+    const now = timestamp(input?.now ?? Date.now());
+    if (Math.abs(Date.now() - now) > 5_000) {
+      throw fail("INVALID_TENANT_DIRECTORY_INPUT", "Key lifecycle operations require a current server-time assertion.");
+    }
+    const force = input?.force ?? false;
+    const reasonCode = input?.reasonCode;
+    if (typeof force !== "boolean" || !EXECUTION_KEY_REVOCATION_REASONS.has(reasonCode) ||
+        (force && !["emergency_compromise", "operator_request"].includes(reasonCode)) ||
+        (!force && reasonCode !== "grace_expired")) {
+      throw fail("INVALID_TENANT_DIRECTORY_INPUT", "The key revocation reason and force flag are invalid.");
+    }
+    const target = { keyId, force, reasonCode };
+    const verified = await this.#verifyAdmin(
+      input?.assertion, "revokeExecutionSigningKey", tenantId, null, target, now,
+    );
+    const sql = this.ctx.storage.sql;
+    return this.ctx.storage.transactionSync(() => {
+      const key = sql.exec(
+        "SELECT key_id, status, verify_only_until FROM tenant_directory_execution_signing_keys WHERE tenant_id=? AND key_id=?",
+        tenantId, keyId,
+      ).toArray()[0];
+      if (!key) throw fail("EXECUTION_SIGNING_KEY_NOT_FOUND", "The tenant signing key does not exist.");
+      if (key.status === "revoked") {
+        return { revoked: true, replay: true, tenantId, keyId, status: "revoked" };
+      }
+      if (key.status !== "verify_only") {
+        throw fail("EXECUTION_SIGNING_KEY_STATE_INVALID", "Only verification-only signing keys can be retired through this operation.");
+      }
+      if (!force && (!Number.isSafeInteger(key.verify_only_until) || key.verify_only_until > now)) {
+        throw fail("EXECUTION_SIGNING_KEY_GRACE_ACTIVE", "The verification grace period has not expired.");
+      }
+      sql.exec(
+        "UPDATE tenant_directory_execution_signing_keys SET status='revoked', updated_at=? " +
+        "WHERE tenant_id=? AND key_id=? AND status='verify_only'",
+        now, tenantId, keyId,
+      );
+      const auditEventId = this.#appendAuditEvent(
+        sql, verified, "revokeExecutionSigningKey", tenantId, null, keyId,
+        1, 2, now,
+        {
+          keyId, previousStatus: "verify_only", status: "revoked",
+          verifyOnlyUntil: key.verify_only_until ?? null, force, reasonCode,
+        },
+      );
+      return { revoked: true, replay: false, tenantId, keyId, status: "revoked", auditEventId };
+    });
+  }
+
   async rewrapExecutionSigningKeys(input) {
     const tenantId = identifier(input?.tenantId, "tenantId");
     const operationId = identifier(input?.operationId, "operationId");
@@ -1015,6 +1070,9 @@ export class TenantDirectory extends DurableObject {
       throw fail("INVALID_TENANT_DIRECTORY_INPUT", "batchSize must be an integer from 1 to 20.");
     }
     const now = timestamp(input?.now ?? Date.now());
+    if (Math.abs(Date.now() - now) > 5_000) {
+      throw fail("INVALID_TENANT_DIRECTORY_INPUT", "Key lifecycle operations require a current server-time assertion.");
+    }
     const target = { operationId, targetWrappingKeyId };
     const verified = await this.#verifyAdmin(
       input?.assertion, "rewrapExecutionSigningKeys", tenantId, null, target, now,

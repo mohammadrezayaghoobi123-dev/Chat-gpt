@@ -27,11 +27,21 @@ The initial snapshot is pinned to Chat-gpt@c17d5385a62d2d1ea3be7ff7577b52be7ffaf
 
 The first snapshot does not claim live telemetry. The date and source ref are visible in the UI so the read model cannot be mistaken for real-time health.
 
-## Local verification
+## Local preview and verification
 
 Requires Node.js 22 or newer.
 
-Run npm test and npm run check from this directory.
+From this directory, run:
+
+```sh
+npm run check
+npm test
+python -m http.server 4173
+```
+
+Open `http://localhost:4173` in a browser. The preview is static and requires no API credentials or third-party font service.
+
+GitHub Actions runs the same syntax and contract checks on changes to this dashboard. A passing CI run verifies the static dashboard contract only; it does not establish live service connectivity, staging acceptance, or production readiness.
 
 ## Next integration gates
 

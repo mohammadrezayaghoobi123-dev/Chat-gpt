@@ -259,4 +259,64 @@ describe("OrchestratorLedger atomic execution-start reservation", () => {
       expect(startReceiptRows(instance, taskId)).toHaveLength(1);
     });
   });
+
+  it("fences a pre-v17 active Lease once and rejects the old Worker after migration", async () => {
+    const ledger = ledgerFor("execution-start-v17-legacy-lease-fence");
+    await runInDurableObject(ledger, async instance => {
+      const taskId = "execution-start-legacy-lease-task";
+      const { now } = await makeTask(instance, taskId);
+      const sql = instance.ctx.storage.sql;
+      sql.exec(
+        "INSERT INTO orchestrator_execution_leases " +
+          "(task_id, worker_id, lease_generation, lease_until, updated_at, tenant_id, project_id) " +
+          "VALUES (?, ?, ?, ?, ?, ?, ?)",
+        taskId, WORKER_ID, 7, now + 5_000, now, TENANT_ID, PROJECT_ID,
+      );
+
+      // Reconstruct a v16-to-v17 upgrade: remove only the v17 marker/table.
+      // The v17 Lease columns remain, as they do after an additive migration.
+      sql.exec("DELETE FROM orchestrator_schema_migrations WHERE version = 17");
+      sql.exec("DROP TABLE orchestrator_execution_start_receipts");
+      instance.ensureSchema();
+
+      const fenced = sql.exec(
+        "SELECT worker_id, lease_generation, lease_until, start_reservation_id, execution_permit_jti " +
+          "FROM orchestrator_execution_leases WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
+        taskId, TENANT_ID, PROJECT_ID,
+      ).toArray()[0];
+      expect(fenced).toEqual({
+        worker_id: null,
+        lease_generation: 8,
+        lease_until: 0,
+        start_reservation_id: null,
+        execution_permit_jti: null,
+      });
+      expect(instance.ping()).toMatchObject({ ok: true, schemaVersion: 17 });
+
+      // The marker makes fencing a one-time migration effect.
+      instance.ensureSchema();
+      expect(sql.exec(
+        "SELECT lease_generation FROM orchestrator_execution_leases WHERE task_id = ?",
+        taskId,
+      ).one().lease_generation).toBe(8);
+
+      const staleAssertion = await agentAssertion("renewLease", taskId, now + 2);
+      const renewed = await instance.renewLease({
+        taskId,
+        tenantId: TENANT_ID,
+        projectId: PROJECT_ID,
+        workerId: WORKER_ID,
+        workerAssertion: staleAssertion,
+        leaseGeneration: 7,
+        leaseMs: 30_000,
+        now: now + 2,
+      });
+      expect(renewed).toEqual({ renewed: false, reason: "LEASE_FENCE_MISMATCH" });
+      expect(sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions WHERE jti = ?",
+        assertionJti(staleAssertion),
+      ).one().count).toBe(0);
+    });
+  });
+
 });

@@ -201,3 +201,11 @@ No Master Brain-specific Task Admission, receiver-side Lease Fencing, tenant aut
 - All main refs remain separate immutable baselines; no main branch or Production resource was changed by this evidence refresh.
 - Tenant identity/isolation, Task Admission, receiver-side Lease Generation Fencing, stale-executor rejection, and privileged OpenClaw binding remain NOT ESTABLISHED / NOT AUTHORIZED.
 - Production checklist remains 0/120 complete. No merge, deployment, credential grant, or privileged execution is authorized.
+
+
+### Hub PR #55 CI scope clarification
+
+- Hub PR #55 quality CI `47178443351` succeeded on Node 22.14, 24 and 26 with npm audit.
+- Hub PR #55 integration run `47178442594` passed 1/1 real `BrainClient` test, but its log proves it checked out Backend `main` `489d086d38f46165084c7b6c5bf918be83f9fa0a`, not Backend PR #2 candidate.
+- Therefore PR #55 CI is not evidence of compatibility with the current Backend candidate. Candidate integration evidence remains Hub PR #54's separate workflow pinned to Backend candidate `2c9b95a6ec2ad6af97acbe68315bb9e97603db46`.
+- Neither integration run establishes semantic search. Backend candidate explicitly returns 501 and tests that rejection.

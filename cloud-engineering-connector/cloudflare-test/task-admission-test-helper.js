@@ -81,7 +81,7 @@ async function provisionExecutionStartSnapshot({
         operation: "upsertProjectPolicy",
         tenantId: task.tenantId,
         projectId: task.projectId,
-        nowMs: now + 1,
+        nowMs: provisionNow + 1,
         target,
       }),
       tenantId: task.tenantId,
@@ -209,7 +209,7 @@ export async function createTaskAdmissionProofs(instance, {
     subject: "orchestrator-scheduler",
     role: "system",
     operation: "createTask",
-    nowMs: provisionNow,
+    nowMs: Date.now(),
   });
 
   return { admissionGrant, workerAssertion, claims };

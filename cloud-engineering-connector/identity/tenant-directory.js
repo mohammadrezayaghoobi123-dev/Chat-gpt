@@ -630,6 +630,22 @@ export class TenantDirectory extends DurableObject {
       ).toArray()[0];
       if (active) return active;
 
+      // A retired tenant key is an explicit trust-boundary change, not a
+      // request to silently mint a replacement during an ordinary claim.
+      // Rotation/revocation must be performed by an authenticated lifecycle
+      // operation; until then, new Start Permits fail closed.
+      const retired = sql.exec(
+        "SELECT key_id, status FROM tenant_directory_execution_signing_keys " +
+          "WHERE tenant_id=? AND status IN ('verify_only','revoked') ORDER BY updated_at DESC, key_id LIMIT 1",
+        tenantId,
+      ).toArray()[0];
+      if (retired) {
+        throw fail(
+          "EXECUTION_START_SIGNER_UNAVAILABLE",
+          "Tenant execution signing-key lifecycle requires an explicit rotation before replacement provisioning.",
+        );
+      }
+
       const provisioning = sql.exec(
         "SELECT * FROM tenant_directory_execution_signing_keys WHERE tenant_id=? AND status='provisioning' ORDER BY created_at, key_id LIMIT 1",
         tenantId,

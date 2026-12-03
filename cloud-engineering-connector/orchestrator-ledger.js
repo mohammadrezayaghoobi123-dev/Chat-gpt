@@ -1895,6 +1895,13 @@ export class OrchestratorLedger extends DurableObject {
         };
       }
 
+      const fencedOperation = sql.exec(
+        "SELECT start_reservation_id FROM orchestrator_execution_start_fence_events " +
+          "WHERE tenant_id = ? AND project_id = ? AND claim_operation_id = ?",
+        tenantId, projectId, claimOperationId,
+      ).toArray()[0];
+      if (fencedOperation) return { ok: false, reason: "EXECUTION_START_STALE" };
+
       let row;
       if (taskId) {
         row = sql.exec(
@@ -2097,6 +2104,8 @@ export class OrchestratorLedger extends DurableObject {
         taskJson: row.task_json,
         taskVersion: row.version,
         taskState: taskProjection.state,
+        taskStateColumn: row.state,
+        taskUpdatedAt: row.updated_at,
         taskProjection,
         admissionReceipt,
         admissionReceiptJson: canonicalJson(admissionReceipt),
@@ -2346,6 +2355,8 @@ export class OrchestratorLedger extends DurableObject {
       };
 
       if (!currentTaskRow || currentTaskRow.version !== preflight.taskVersion ||
+          currentTaskRow.state !== preflight.taskStateColumn ||
+          currentTaskRow.updated_at !== preflight.taskUpdatedAt ||
           currentTaskRow.task_json !== preflight.taskJson) {
         return fenceStaleReservation("TASK_SNAPSHOT_CHANGED");
       }

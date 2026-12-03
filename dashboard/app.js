@@ -23,7 +23,7 @@ export const dashboardModel = Object.freeze({
       "Hub PR #54 proves Hub ↔ Backend candidate compatibility using the real Hub BrainClient and an ephemeral PostgreSQL 16 instance, including concurrent replay, conflicting key rejection, post-commit response loss, process restart, and durable receipt replay.",
       "Disputed capability mismatch: Hub tool schema and API contract advertise semantic search, while Backend returns HTTP 501 SEMANTIC_SEARCH_UNAVAILABLE. Hybrid is integration-tested; semantic is NOT ESTABLISHED. No contract or runtime change was authorized.",
       "Task Admission, receiver-side Lease Fencing, tenant authorization, and OpenClaw executor binding remain NOT ESTABLISHED and NOT AUTHORIZED.",
-      "Full-history Gitleaks scan on Dashboard PR head 7d37e518 (run 47161591073) scanned 6,308 commits and found no leaks. Allowlist-necessity proof was NOT RUN because the independent full-coordinate oracle and reviewed 16-scan legacy matrix are not implemented; that result remains UNKNOWN.",
+      "Full-history Gitleaks scan on Dashboard PR head b2ab0f25 (run 47175109784) scanned 6,315 commits and found no leaks; merge-resolution coverage completed for 189 commits (188 eligible, zero unsupported, zero unscanned). Allowlist-necessity proof was NOT RUN because the independent full-coordinate oracle and reviewed 16-scan legacy matrix are not implemented; that result remains UNKNOWN.",
       "The account's OpenClaw fork has no verified Master_Brain Task/Lease adapter. The bundled gbrain extension targets garrytan/gbrain (a separate project); llm-task is a generic JSON-only tool and openclaw-id-access is the OpenClaw remote-access UI, not tenant identity or executor authorization."
     ]
   },

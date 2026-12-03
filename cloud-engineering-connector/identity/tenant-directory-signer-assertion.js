@@ -1,6 +1,7 @@
 const ISSUER = "tenant-directory-signer-client";
 const AUDIENCE = "admission-signer";
 const MAX_LIFETIME_SECONDS = 30;
+const MAX_KEY_OVERLAP_MS = 30 * 24 * 60 * 60 * 1000;
 const IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const KEY_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const DIGEST = /^[a-f0-9]{64}$/;
@@ -81,7 +82,8 @@ function parseKeyPolicy(policyValue, keys, nowMs) {
   const previousEntries = Object.entries(policy.verifyOnlyUntil);
   if (previousEntries.length > 3 || previousEntries.some(([keyId, verifyUntil]) =>
       !KEY_ID.test(keyId) || keyId === activeKeyId || !keys.has(keyId) ||
-      !Number.isSafeInteger(verifyUntil) || verifyUntil < 1)) throw reject();
+      !Number.isSafeInteger(verifyUntil) || verifyUntil < 1 ||
+      verifyUntil > nowMs + MAX_KEY_OVERLAP_MS)) throw reject();
   const previous = new Map(previousEntries);
   for (const keyId of keys.keys()) {
     if (keyId !== activeKeyId && !previous.has(keyId)) throw reject();

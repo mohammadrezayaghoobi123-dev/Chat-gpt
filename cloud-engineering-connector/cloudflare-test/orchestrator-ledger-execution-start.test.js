@@ -78,7 +78,6 @@ async function claim(instance, taskId, now, workerAssertion, leaseMs = 30_000) {
       tenantId: TENANT_ID,
       projectId: PROJECT_ID,
     });
-    console.log("EXECUTION_START_DIAGNOSTIC", JSON.stringify(result));
     return result;
   } finally {
     wallClock.mockRestore();

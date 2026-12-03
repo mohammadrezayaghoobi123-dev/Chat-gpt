@@ -173,3 +173,31 @@ No Master Brain-specific Task Admission, receiver-side Lease Fencing, tenant aut
 - Backend PR #2, Hub PR #54, and Dashboard PR #561 remain OPEN / DRAFT.
 - No merge, Staging mutation, Production operation, credential grant, or privileged OpenClaw binding is authorized.
 - Human independent review is not a prerequisite; internal hostile verification is used and is not represented as external independent assurance.
+
+
+## 11. Exact-head source revalidation and semantic contract review — 2026-12-03
+
+### Backend candidate revalidation
+
+- Backend PR #2 current exact candidate HEAD: `9b0442920d9e69edb90797e44ed0763891f8b220`; 83 commits ahead / 0 behind the immutable Backend `main` ref at last comparison.
+- Runtime source remains at blob `d3cb6c62398e2998b2566454b4be8880dbbe5573`; auth source `c0ebe53e86a45e0479a37bc375878becb7d1d6d9`; schema `8aeb9cc9ff6828e42633b4afbfe73cbe3434be85`; runtime integration test `73b8d66e9b011e754af327c1a1a967d2804fa3b7`.
+- Exact-head push Runtime CI `47177253794` and PR Runtime CI `47177265117` succeeded. Quality Gate `47177265200` and PR Quality Checks `47177265261` succeeded. Root PR CI `47177265148` remains fail-closed at Production checklist 0/120.
+- The hostile source review confirms shared workload-token auth without principal/tenant context, caller-supplied `source.user_id`, no tenant predicates/RLS, and no Task/Lease/Executor result authority.
+- Backend `PROJECT_STATE.md` explicitly describes optional idempotency behavior; Backend `README.md` contains no Idempotency-Key statement. Any previous claim of a README contradiction was unsupported and is withdrawn.
+
+### Hub semantic-search contract review
+
+- Hub PR #55: https://github.com/mohammadrezayaghoobi123-dev/Master-Brain-MCP-Hub/pull/55
+- Review commit: `ebb2992d5419062a5556c5cdab63c9b4d99fe088`; documentation-only, 1 commit ahead / 0 behind Hub `main`.
+- Exact Hub blobs: search schema/tool `eb7ca15ba2868535c2212f510f3f5cbd3235ad2f`; client `847199aa1f0c623749227e5ecb1c4b2132e5d6f2`; result type `dcd83a4526a37f081abe235dacd2ec8076f92338`; API contract `dc6013c1bd578cfd9a93aaac0c9664792c590377`; README `ff87cd81242b0fb04db7fbee13b24c60721118ec`.
+- Backend candidate route explicitly returns 501 `SEMANTIC_SEARCH_UNAVAILABLE` for `mode=semantic`, and its runtime integration test asserts this response.
+- Finding: semantic search is `DISPUTED / NOT ESTABLISHED`. The real Hub integration's hybrid mode test does not establish semantic retrieval.
+- The report presents three options: narrow the Hub capability contract, implement actual semantic retrieval in Backend, or temporarily fail fast in Hub. No option is selected without owner approval; no runtime/API contract changes were made.
+
+### Current candidate and release boundary
+
+- Dashboard PR #561 is updated on its isolated branch with this evidence; it remains OPEN / DRAFT pending exact-head CI.
+- Backend PR #2, Hub PR #54, Hub PR #55 and Dashboard PR #561 remain unmerged.
+- All main refs remain separate immutable baselines; no main branch or Production resource was changed by this evidence refresh.
+- Tenant identity/isolation, Task Admission, receiver-side Lease Generation Fencing, stale-executor rejection, and privileged OpenClaw binding remain NOT ESTABLISHED / NOT AUTHORIZED.
+- Production checklist remains 0/120 complete. No merge, deployment, credential grant, or privileged execution is authorized.

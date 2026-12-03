@@ -56,6 +56,10 @@ export function createTenantDirectoryAdapters(namespace, selectedTenantId) {
         assertTenant(input);
         return stub.rotateExecutionSigningKey(input);
       },
+      async revokeExecutionSigningKey(input) {
+        assertTenant(input);
+        return stub.revokeExecutionSigningKey(input);
+      },
       async rewrapExecutionSigningKeys(input) {
         assertTenant(input);
         return stub.rewrapExecutionSigningKeys(input);

@@ -868,6 +868,28 @@ export class TenantDirectory extends DurableObject {
       publicKeyBytes.fill(0);
     }
 
+    // The signer RPC is an asynchronous boundary. A rotation or revocation
+    // may commit while it is in flight, so never return a Permit using the
+    // stale active-key snapshot captured before the RPC.
+    const stillActive = this.ctx.storage.transactionSync(() => {
+      const current = this.ctx.storage.sql.exec(
+        "SELECT status, public_key, envelope_json FROM tenant_directory_execution_signing_keys WHERE tenant_id=? AND key_id=?",
+        reservation.tenantId, keyRecord.key_id,
+      ).toArray()[0];
+      return Boolean(
+        current &&
+        current.status === "active" &&
+        current.public_key === keyRecord.public_key &&
+        current.envelope_json === keyRecord.envelope_json
+      );
+    });
+    if (!stillActive) {
+      throw fail(
+        "EXECUTION_START_SIGNER_UNAVAILABLE",
+        "The tenant execution signing key was retired while the Start Permit was being signed.",
+      );
+    }
+
     if (Math.floor(Date.now() / 1000) >= expiresAt) {
       throw fail("EXECUTION_START_PERMIT_EXPIRED", "The Start Permit expired before it could be returned.");
     }

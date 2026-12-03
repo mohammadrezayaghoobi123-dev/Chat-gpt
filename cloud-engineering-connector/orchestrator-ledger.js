@@ -2444,7 +2444,12 @@ export class OrchestratorLedger extends DurableObject {
         preflight.leaseGeneration = preparationResult.retryGeneration;
         continue;
       }
-      return { claimed: false, reason: preparationResult.reason ?? "EXECUTION_START_STALE" };
+      return {
+        claimed: false,
+        reason: preparationResult.reason === "EXECUTION_START_ATTEMPT_PENDING"
+          ? "NO_TASK_AVAILABLE"
+          : preparationResult.reason ?? "EXECUTION_START_STALE",
+      };
     }
     if (!attemptPrepared) return { claimed: false, reason: "EXECUTION_START_STALE" };
 

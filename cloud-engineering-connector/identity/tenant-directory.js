@@ -1067,12 +1067,6 @@ export class TenantDirectory extends DurableObject {
     }
     const target = { operationId, expectedActiveKeyId, newKeyId, reasonCode };
     const verified = await this.#verifyAdmin(input?.assertion, "emergencyReplaceExecutionSigningKey", tenantId, null, target, now);
-    const signer = this.env?.ADMISSION_SIGNER;
-    const authKeySet = this.env?.TENANT_DIRECTORY_SIGNER_AUTH_KEYS;
-    const authKid = this.env?.TENANT_DIRECTORY_SIGNER_AUTH_ACTIVE_KID;
-    if (!signer || typeof signer.fetch !== "function" || typeof authKeySet !== "string" || !authKid) {
-      throw fail("EXECUTION_START_SIGNER_UNAVAILABLE", "The tenant execution signer is not configured.");
-    }
     const sql = this.ctx.storage.sql;
     const prepared = this.ctx.storage.transactionSync(() => {
       const existing = sql.exec("SELECT * FROM tenant_directory_emergency_key_replacements WHERE tenant_id=? AND operation_id=?", tenantId, operationId).toArray()[0];
@@ -1105,6 +1099,12 @@ export class TenantDirectory extends DurableObject {
     });
     if (prepared.completed) return { replaced: true, replay: true, tenantId, operationId,
       previousKey: { keyId: expectedActiveKeyId, status: "revoked" }, activeKey: { keyId: newKeyId, status: "active", algorithm: "Ed25519" } };
+    const signer = this.env?.ADMISSION_SIGNER;
+    const authKeySet = this.env?.TENANT_DIRECTORY_SIGNER_AUTH_KEYS;
+    const authKid = this.env?.TENANT_DIRECTORY_SIGNER_AUTH_ACTIVE_KID;
+    if (!signer || typeof signer.fetch !== "function" || typeof authKeySet !== "string" || !authKid) {
+      throw fail("EXECUTION_START_SIGNER_UNAVAILABLE", "The compromised key has been revoked; signer configuration is unavailable. Retry with the same operationId after restoring signer access.");
+    }
     const assertion = await createTenantDirectorySignerAssertion(authKeySet, authKid, {
       operation: "provisionExecutionKey", tenantId, keyId: newKeyId, projectId: null,
       taskId: null, startReservationId: null, requestDigest: null, messageDigest: null, nowMs: Date.now(),

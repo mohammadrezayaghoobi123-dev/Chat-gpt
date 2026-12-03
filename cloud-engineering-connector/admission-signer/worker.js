@@ -131,6 +131,16 @@ function parseMasterKeyRing(env) {
   return { activeKeyId: parsed.activeKeyId, keys };
 }
 
+function canonicalJson(value) {
+  const keys = Object.keys(value).sort();
+  return "{" + keys.map(key => JSON.stringify(key) + ":" + JSON.stringify(value[key])).join(",") + "}";
+}
+
+async function digestHex(bytes) {
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+  return Array.from(digest, byte => byte.toString(16).padStart(2, "0")).join("");
+}
+
 function envelopeAssociatedData(envelope) {
   return textEncoder.encode(JSON.stringify({
     version: ENVELOPE_VERSION,
@@ -268,6 +278,160 @@ function validateEnvelope(body) {
   base64ToBytes(body.wrappedPrivateKey, null, 4_096).fill(0);
 }
 
+async function rewrapTenantKey(env, body) {
+  const envelope = body.envelope;
+  try {
+    if (!isRecord(envelope)) throw new TypeError("Invalid envelope.");
+    validateEnvelope(envelope);
+  } catch {
+    return jsonError(400, "SIGNING_KEY_INVALID", "The signing key envelope is invalid.");
+  }
+  if (body.tenantId !== envelope.tenantId || body.keyId !== envelope.keyId ||
+      !validIdentifier(body.tenantId) || !validIdentifier(body.keyId, KEY_ID_PATTERN) ||
+      !validIdentifier(body.targetWrappingKeyId, KEY_ID_PATTERN)) {
+    return jsonError(400, "SIGNING_KEY_INVALID", "The signing key envelope scope is invalid.");
+  }
+
+  const messageDigest = await digestHex(textEncoder.encode(canonicalJson(envelope)));
+  const requestDigest = await digestHex(textEncoder.encode(canonicalJson({
+    tenantId: envelope.tenantId,
+    keyId: envelope.keyId,
+    targetWrappingKeyId: body.targetWrappingKeyId,
+    messageDigest,
+  })));
+  if (body.requestDigest !== requestDigest) {
+    return jsonError(400, "REWRAP_REQUEST_INVALID", "The envelope rewrap request digest is invalid.");
+  }
+
+  try {
+    await verifyTenantDirectorySignerAssertion(
+      env?.TENANT_DIRECTORY_SIGNER_AUTH_KEYS,
+      body.assertion,
+      {
+        operation: "rewrapExecutionKey",
+        tenantId: envelope.tenantId,
+        keyId: envelope.keyId,
+        projectId: null,
+        taskId: null,
+        startReservationId: null,
+        requestDigest,
+        messageDigest,
+        nowMs: Date.now(),
+      },
+      env?.TENANT_DIRECTORY_SIGNER_AUTH_KEY_POLICY,
+    );
+  } catch {
+    return jsonError(401, "SIGNER_CALLER_UNAUTHENTICATED", "A valid TenantDirectory envelope-rewrap assertion is required.");
+  }
+
+  const ring = parseMasterKeyRing(env);
+  if (body.targetWrappingKeyId !== ring.activeKeyId) {
+    for (const keyBytes of ring.keys.values()) keyBytes.fill(0);
+    return jsonError(409, "WRAPPING_KEY_TARGET_NOT_ACTIVE", "The requested wrapping key is not the active master key.");
+  }
+  if (envelope.wrappingKeyId === ring.activeKeyId) {
+    for (const keyBytes of ring.keys.values()) keyBytes.fill(0);
+    return Response.json({ rewrapped: false, envelope });
+  }
+  const oldMasterKeyBytes = ring.keys.get(envelope.wrappingKeyId);
+  if (!oldMasterKeyBytes) {
+    for (const keyBytes of ring.keys.values()) keyBytes.fill(0);
+    return jsonError(409, "WRAPPING_KEY_RETIRED", "The envelope's original wrapping key is unavailable.");
+  }
+
+  let privateKeyBytes;
+  let roundTripBytes;
+  let oldIv;
+  let oldCiphertext;
+  let newIv;
+  let newCiphertext;
+  let publicKeyBytes;
+  let challenge;
+  let challengeSignature;
+  try {
+    const oldWrappingKey = await deriveWrappingKey(oldMasterKeyBytes, envelope, ["decrypt"]);
+    oldIv = base64ToBytes(envelope.iv, 12, 12);
+    oldCiphertext = base64ToBytes(envelope.wrappedPrivateKey, null, 4_096);
+    privateKeyBytes = new Uint8Array(await crypto.subtle.decrypt(
+      {
+        name: "AES-GCM",
+        iv: oldIv,
+        additionalData: envelopeAssociatedData(envelope),
+        tagLength: 128,
+      },
+      oldWrappingKey,
+      oldCiphertext,
+    ));
+
+    const nextEnvelope = {
+      version: ENVELOPE_VERSION,
+      tenantId: envelope.tenantId,
+      keyId: envelope.keyId,
+      wrappingKeyId: ring.activeKeyId,
+      publicKey: envelope.publicKey,
+      kdfSalt: bytesToBase64(crypto.getRandomValues(new Uint8Array(32))),
+    };
+    const newWrappingKey = await deriveWrappingKey(ring.keys.get(ring.activeKeyId), nextEnvelope, ["encrypt"]);
+    newIv = crypto.getRandomValues(new Uint8Array(12));
+    newCiphertext = new Uint8Array(await crypto.subtle.encrypt(
+      {
+        name: "AES-GCM",
+        iv: newIv,
+        additionalData: envelopeAssociatedData(nextEnvelope),
+        tagLength: 128,
+      },
+      newWrappingKey,
+      privateKeyBytes,
+    ));
+    const resultEnvelope = {
+      ...nextEnvelope,
+      iv: bytesToBase64(newIv),
+      wrappedPrivateKey: bytesToBase64(newCiphertext),
+    };
+
+    const verifyWrappingKey = await deriveWrappingKey(
+      ring.keys.get(ring.activeKeyId), resultEnvelope, ["decrypt"],
+    );
+    roundTripBytes = new Uint8Array(await crypto.subtle.decrypt(
+      {
+        name: "AES-GCM",
+        iv: newIv,
+        additionalData: envelopeAssociatedData(resultEnvelope),
+        tagLength: 128,
+      },
+      verifyWrappingKey,
+      newCiphertext,
+    ));
+    if (roundTripBytes.length !== privateKeyBytes.length ||
+        !roundTripBytes.every((byte, index) => byte === privateKeyBytes[index])) {
+      throw new TypeError("Rewrapped private key integrity check failed.");
+    }
+
+    publicKeyBytes = base64ToBytes(envelope.publicKey, 32, 32);
+    const privateKey = await crypto.subtle.importKey("pkcs8", roundTripBytes, ED25519, false, ["sign"]);
+    const publicKey = await crypto.subtle.importKey("raw", publicKeyBytes, ED25519, false, ["verify"]);
+    challenge = crypto.getRandomValues(new Uint8Array(32));
+    challengeSignature = new Uint8Array(await crypto.subtle.sign(ED25519, privateKey, challenge));
+    const keyPairMatches = await crypto.subtle.verify(ED25519, publicKey, challengeSignature, challenge);
+    if (!keyPairMatches) throw new TypeError("Rewrapped private key does not match the stored public key.");
+
+    return Response.json({ rewrapped: true, envelope: resultEnvelope });
+  } catch {
+    return jsonError(400, "SIGNING_KEY_INVALID", "The signing key envelope could not be safely rewrapped.");
+  } finally {
+    privateKeyBytes?.fill(0);
+    roundTripBytes?.fill(0);
+    oldIv?.fill(0);
+    oldCiphertext?.fill(0);
+    newIv?.fill(0);
+    newCiphertext?.fill(0);
+    publicKeyBytes?.fill(0);
+    challenge?.fill(0);
+    challengeSignature?.fill(0);
+    for (const keyBytes of ring.keys.values()) keyBytes.fill(0);
+  }
+}
+
 async function signWithTenantKey(env, body) {
   const envelope = {
     version: body.version,
@@ -393,7 +557,8 @@ export default {
     const url = new URL(request.url);
     const recognizedPath =
       url.pathname === "/internal/v1/tenant-keys" ||
-      url.pathname === "/internal/v1/sign";
+      url.pathname === "/internal/v1/sign" ||
+      url.pathname === "/internal/v1/rewrap";
     if (!recognizedPath) return jsonError(404, "NOT_FOUND", "The requested route does not exist.");
     if (request.method !== "POST") {
       return jsonError(405, "METHOD_NOT_ALLOWED", "Only POST is supported for this route.");
@@ -420,6 +585,7 @@ export default {
 
     try {
       if (url.pathname === "/internal/v1/tenant-keys") return await createTenantKey(env, body);
+      if (url.pathname === "/internal/v1/rewrap") return await rewrapTenantKey(env, body);
       return await signWithTenantKey(env, body);
     } catch {
       return jsonError(503, "SIGNER_UNAVAILABLE", "The admission signer is unavailable.");

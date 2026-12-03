@@ -12,7 +12,7 @@ Policy format:
 {
   "activeKid": "admin-current",
   "verifyOnlyUntil": {
-    "admin-previous": 1799000000000
+    "admin-previous": 1798000000000
   }
 }
 ```

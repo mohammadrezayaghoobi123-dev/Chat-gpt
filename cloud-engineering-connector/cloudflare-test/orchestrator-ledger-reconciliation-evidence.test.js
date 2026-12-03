@@ -1,6 +1,6 @@
 import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   createAgentWorkerAssertion,
 } from "../orchestrator-worker-identity.js";
@@ -8,7 +8,8 @@ import { createTaskWithAdmission } from "./task-admission-test-helper.js";
 import { canonicalJson } from "../orchestrator-protocol.js";
 import { validateReconciliationEvidenceConfig } from "../orchestrator-reconciliation-evidence.js";
 
-const NOW = 1_800_000_000_000;
+let NOW;
+beforeEach(() => { NOW = Date.now(); });
 const TENANT_ID = "tenant-reconciliation";
 const PROJECT_ID = "project-reconciliation";
 const WORKER_ID = "worker-reconciliation";

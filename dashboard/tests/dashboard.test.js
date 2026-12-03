@@ -27,7 +27,7 @@ test("snapshot pins exact cross-repository revisions and preserves unresolved fi
   assert.match(dashboardModel.snapshot.findings.join(" "), /Idempotency-Key is optional/i);
   assert.match(dashboardModel.snapshot.findings.join(" "), /46892196352/);
   assert.match(dashboardModel.snapshot.findings.join(" "), /34\/34/);
-  assert.match(dashboardModel.snapshot.findings.join(" "), /0\/120/i);
+  assert.match(dashboardModel.snapshot.findings.join(" "), /0 complete \/ 120 open/i);
   assert.match(dashboardModel.snapshot.findings.join(" "), /6,308 commits/i);
   assert.match(dashboardModel.snapshot.findings.join(" "), /Allowlist-necessity proof was NOT RUN/i);
   assert.match(dashboardModel.snapshot.findings.join(" "), /garrytan\/gbrain/);
@@ -81,7 +81,7 @@ test("candidate evidence pins exact Backend and Hub PR heads and exact-head CI",
   const candidates = Object.fromEntries(dashboardModel.snapshot.candidates.map((item) => [item.name, item]));
   assert.equal(candidates["Master_Brain PR #2"].ref, "2c9b95a6ec2ad6af97acbe68315bb9e97603db46");
   assert.match(candidates["Master_Brain PR #2"].evidence, /43\/43/);
-  assert.match(candidates["Master_Brain PR #2"].evidence, /0 complete \/ 120 open/);
+  assert.match(candidates["Master_Brain PR #2"].evidence, /0\/120/);
   assert.equal(candidates["MCP Hub PR #54"].ref, "086c551a2e062410b8bb411d9900c47719b2d2ef");
   assert.match(candidates["MCP Hub PR #54"].evidence, /47174150940/);
   assert.match(candidates["MCP Hub PR #54"].evidence, /47174161027/);

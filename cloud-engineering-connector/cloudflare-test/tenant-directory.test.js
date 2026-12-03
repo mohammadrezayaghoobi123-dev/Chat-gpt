@@ -381,7 +381,7 @@ describe("persistent Tenant Directory", () => {
     });
 
     expect(migrated).toEqual({
-      schema: { ok: true, schemaVersion: 8 },
+      schema: { ok: true, schemaVersion: 9 },
       epochTablePresent: true,
       initialEpoch: 1,
       preservedEpoch: 7,
@@ -755,6 +755,8 @@ describe("persistent Tenant Directory", () => {
       instance.ctx.storage.sql.exec("DROP TABLE tenant_directory_execution_signing_keys");
       instance.ctx.storage.sql.exec("DROP TABLE tenant_directory_execution_key_rotations");
       instance.ctx.storage.sql.exec("DROP TABLE tenant_directory_execution_key_rewrap_operations");
+      instance.ctx.storage.sql.exec("DROP TABLE tenant_directory_emergency_key_replacements");
+      instance.ctx.storage.sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version=9");
       instance.ctx.storage.sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version=8");
       instance.ctx.storage.sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version=7");
       instance.ctx.storage.sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version=6");

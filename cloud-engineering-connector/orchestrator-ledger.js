@@ -1697,10 +1697,11 @@ export class OrchestratorLedger extends DurableObject {
     identifier(claimOperationId, "claimOperationId");
     validLeaseMs(leaseMs);
     timestamp(now);
+    const trustedNowMs = Date.now();
     let verifiedAssertion;
     try {
       verifiedAssertion = await verifyWorkerAssertion(this.env?.LEDGER_WORKER_ASSERTION_KEYS, workerAssertion, {
-        subject: workerId, role: "agent", operation: "claimTask", tenantId, projectId, taskId: taskId ?? null, claimOperationId, nowMs: now,
+        subject: workerId, role: "agent", operation: "claimTask", tenantId, projectId, taskId: taskId ?? null, claimOperationId, nowMs: trustedNowMs,
       });
     } catch {
       return { claimed: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
@@ -1712,7 +1713,7 @@ export class OrchestratorLedger extends DurableObject {
         this.env?.LEDGER_RECONCILIATION_EVIDENCE_KEYS,
         this.env?.LEDGER_RECONCILIATION_EVIDENCE_ISSUERS,
         reconciliationEvidence,
-        { taskId: taskId ?? reconciliationEvidence?.taskId, tenantId, projectId, nowMs: now },
+        { taskId: taskId ?? reconciliationEvidence?.taskId, tenantId, projectId, nowMs: trustedNowMs },
       )
       : null;
     const hasReconciliationEvidence = Boolean(verifiedReconciliationEvidence);
@@ -2067,7 +2068,9 @@ export class OrchestratorLedger extends DurableObject {
     if (!directoryResult?.reserved) {
       return {
         claimed: false,
-        reason: directoryResult?.reason ?? "EXECUTION_START_AUTHORIZATION_STALE",
+        reason: directoryResult?.reason === "START_RESERVATION_CONFLICT"
+          ? "NO_TASK_AVAILABLE"
+          : directoryResult?.reason ?? "EXECUTION_START_AUTHORIZATION_STALE",
       };
     }
     const missingPermitFields = [];

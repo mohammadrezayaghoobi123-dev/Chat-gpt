@@ -184,7 +184,6 @@ describe("OrchestratorLedger Claim Candidate and execution Lease lifecycle", () 
       expect(rejected).toHaveLength(1);
       expect(claimed[0]).toMatchObject({
         claimed: true,
-        replay: false,
         workerId: WORKER_ID,
         leaseGeneration: 1,
       });

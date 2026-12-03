@@ -164,7 +164,7 @@ function validateExpected(expected) {
   }
 }
 
-function loadTrustedPublicKey(publicKeySet, tenantId, keyId) {
+function loadTrustedPublicKey(publicKeySet, tenantId, keyId, nowMs) {
   if (typeof publicKeySet !== "string" ||
       publicKeySet.length < 2 ||
       new TextEncoder().encode(publicKeySet).byteLength > MAX_KEY_SET_BYTES) {
@@ -188,10 +188,15 @@ function loadTrustedPublicKey(publicKeySet, tenantId, keyId) {
   const entries = Object.entries(parsed.keys);
   if (entries.length < 1 || entries.length > MAX_PUBLIC_KEYS) throw reject();
   for (const [candidateKeyId, candidate] of entries) {
+    const baseShape = hasExactKeys(candidate, ["algorithm", "status", "publicKey"]);
+    const graceShape = hasExactKeys(candidate, ["algorithm", "status", "publicKey", "verifyOnlyUntil"]);
     if (!KEY_ID.test(candidateKeyId) ||
-        !hasExactKeys(candidate, ["algorithm", "status", "publicKey"]) ||
+        (!baseShape && !graceShape) ||
         candidate.algorithm !== "Ed25519" ||
-        !["active", "verify_only", "revoked"].includes(candidate.status)) {
+        !["active", "verify_only", "revoked"].includes(candidate.status) ||
+        (candidate.status === "verify_only" && !graceShape) ||
+        (graceShape && (!Number.isSafeInteger(candidate.verifyOnlyUntil) || candidate.verifyOnlyUntil < 1)) ||
+        (candidate.status === "active" && graceShape)) {
       throw reject();
     }
     const candidateBytes = decodeBase64(candidate.publicKey, 32);
@@ -201,9 +206,13 @@ function loadTrustedPublicKey(publicKeySet, tenantId, keyId) {
   const metadata = Object.prototype.hasOwnProperty.call(parsed.keys, keyId)
     ? parsed.keys[keyId]
     : null;
-  if (!hasExactKeys(metadata, ["algorithm", "status", "publicKey"]) ||
-      metadata.algorithm !== "Ed25519" ||
-      !["active", "verify_only"].includes(metadata.status)) {
+  const activeMetadata = hasExactKeys(metadata, ["algorithm", "status", "publicKey"]) &&
+    metadata.status === "active";
+  const verifyOnlyMetadata = hasExactKeys(metadata, ["algorithm", "status", "publicKey", "verifyOnlyUntil"]) &&
+    metadata.status === "verify_only" &&
+    Number.isSafeInteger(metadata.verifyOnlyUntil) &&
+    metadata.verifyOnlyUntil > nowMs;
+  if (metadata.algorithm !== "Ed25519" || (!activeMetadata && !verifyOnlyMetadata)) {
     throw reject();
   }
 
@@ -311,7 +320,7 @@ export async function verifyExecutionStartPermit(publicKeySet, permit, expected)
     }
 
     verificationStage = "load_trusted_key";
-    publicKeyBytes = loadTrustedPublicKey(publicKeySet, expected.tenantId, parts[1]);
+    publicKeyBytes = loadTrustedPublicKey(publicKeySet, expected.tenantId, parts[1], expected.nowMs);
     verificationStage = "decode_claims";
     payloadBytes = decodeBase64Url(parts[2]);
     if (payloadBytes.byteLength < 2 || payloadBytes.byteLength > MAX_CLAIMS_BYTES) {

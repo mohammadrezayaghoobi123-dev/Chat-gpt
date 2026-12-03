@@ -692,6 +692,256 @@ describe("TenantDirectory execution-start reservation authority", () => {
     expect(second).toMatchObject({ reserved: false, conflict: true, reason: "START_RESERVATION_CONFLICT" });
   });
 
+  it("rotates the tenant Ed25519 signing key idempotently and retains the prior key for verification only", async () => {
+    const tenantId = "tenant-signing-key-rotation";
+    const projectId = "project-signing-key-rotation";
+    const principalId = "principal-signing-key-rotation";
+    const taskId = "task-signing-key-rotation";
+    const action = "task.create";
+    const resourceDigest = await sha256("resource-signing-key-rotation");
+    const now = Date.now();
+    const { policy } = await provisionAllow(tenantId, projectId, principalId, action, resourceDigest, now);
+    const adapters = adaptersFor(tenantId);
+    const firstInput = await makeReservationInput({
+      tenantId, projectId, principalId, taskId, action, resourceDigest, now: now + 2,
+      policyScopeEpoch: policy.policyScopeEpoch,
+      policyRuleVersion: policy.version,
+      policyDecisionId: policy.decisionId,
+      policyRuleResourceDigest: resourceDigest,
+    });
+    const first = await adapters.executionStartStore.reserveExecutionStart(firstInput.input);
+    expect(first).toMatchObject({ reserved: true });
+    const activeKeyId = await runInDurableObject(firstInput.stub, instance => instance.ctx.storage.sql.exec(
+      "SELECT key_id FROM tenant_directory_execution_signing_keys WHERE tenant_id = ? AND status = 'active'",
+      tenantId,
+    ).one().key_id);
+
+    const rotation = {
+      tenantId,
+      expectedActiveKeyId: activeKeyId,
+      newKeyId: "exec-rotation-" + crypto.randomUUID(),
+      rotationId: "rotation-" + crypto.randomUUID(),
+      verifyOnlyUntil: now + 500,
+      now: now + 3,
+    };
+    const target = {
+      rotationId: rotation.rotationId,
+      expectedActiveKeyId: rotation.expectedActiveKeyId,
+      newKeyId: rotation.newKeyId,
+      verifyOnlyUntil: rotation.verifyOnlyUntil,
+    };
+    const request = {
+      ...rotation,
+      assertion: await adminAssertion("rotateExecutionSigningKey", tenantId, null, rotation.now, target),
+    };
+
+    const rotated = await adapters.provisioningStore.rotateExecutionSigningKey(request);
+    expect(rotated).toMatchObject({
+      rotated: true,
+      replay: false,
+      tenantId,
+      rotationId: rotation.rotationId,
+      previousKey: { keyId: rotation.expectedActiveKeyId, status: "verify_only", verifyOnlyUntil: rotation.verifyOnlyUntil },
+      activeKey: { keyId: rotation.newKeyId, status: "active", algorithm: "Ed25519" },
+    });
+
+    const replay = await adapters.provisioningStore.rotateExecutionSigningKey(request);
+    expect(replay).toMatchObject({ rotated: true, replay: true, rotationId: rotation.rotationId });
+
+    const activeRevokeNow = Date.now();
+    const activeRevokeTarget = {
+      keyId: rotation.newKeyId,
+      force: true,
+      reasonCode: "emergency_compromise",
+    };
+    await expect(adapters.provisioningStore.revokeExecutionSigningKey({
+      tenantId,
+      ...activeRevokeTarget,
+      now: activeRevokeNow,
+      assertion: await adminAssertion(
+        "revokeExecutionSigningKey", tenantId, null, activeRevokeNow, activeRevokeTarget,
+      ),
+    })).rejects.toMatchObject({ code: "EXECUTION_SIGNING_KEY_STATE_INVALID" });
+
+    const revokeTarget = {
+      keyId: rotation.expectedActiveKeyId,
+      force: false,
+      reasonCode: "grace_expired",
+    };
+    const earlyRevokeNow = Date.now();
+    await expect(adapters.provisioningStore.revokeExecutionSigningKey({
+      tenantId,
+      ...revokeTarget,
+      now: earlyRevokeNow,
+      assertion: await adminAssertion(
+        "revokeExecutionSigningKey", tenantId, null, earlyRevokeNow, revokeTarget,
+      ),
+    })).rejects.toMatchObject({ code: "EXECUTION_SIGNING_KEY_GRACE_ACTIVE" });
+
+    await new Promise(resolve => setTimeout(resolve, Math.max(0, rotation.verifyOnlyUntil - Date.now() + 10)));
+    const revokeNow = Date.now();
+    const revoked = await adapters.provisioningStore.revokeExecutionSigningKey({
+      tenantId,
+      ...revokeTarget,
+      now: revokeNow,
+      assertion: await adminAssertion(
+        "revokeExecutionSigningKey", tenantId, null, revokeNow, revokeTarget,
+      ),
+    });
+    expect(revoked).toMatchObject({ revoked: true, replay: false, keyId: rotation.expectedActiveKeyId, status: "revoked" });
+
+    const revokeReplayNow = Date.now();
+    const revokeReplay = await adapters.provisioningStore.revokeExecutionSigningKey({
+      tenantId,
+      ...revokeTarget,
+      now: revokeReplayNow,
+      assertion: await adminAssertion(
+        "revokeExecutionSigningKey", tenantId, null, revokeReplayNow, revokeTarget,
+      ),
+    });
+    expect(revokeReplay).toMatchObject({ revoked: true, replay: true, keyId: rotation.expectedActiveKeyId });
+
+    await runInDurableObject(firstInput.stub, instance => {
+      expect(instance.ctx.storage.sql.exec(
+        "SELECT key_id, status, verify_only_until FROM tenant_directory_execution_signing_keys WHERE tenant_id = ? ORDER BY key_id",
+        tenantId,
+      ).toArray()).toEqual(expect.arrayContaining([
+        { key_id: rotation.expectedActiveKeyId, status: "revoked", verify_only_until: rotation.verifyOnlyUntil },
+        { key_id: rotation.newKeyId, status: "active", verify_only_until: null },
+      ]));
+      expect(instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM tenant_directory_execution_key_rotations WHERE tenant_id = ? AND rotation_id = ? AND status = 'completed'",
+        tenantId, rotation.rotationId,
+      ).one().count).toBe(1);
+    });
+  });
+
+  it("rewraps every tenant envelope in bounded resumable batches and records per-tenant completion", async () => {
+    const tenantId = "tenant-envelope-rewrap";
+    const projectId = "project-envelope-rewrap";
+    const principalId = "principal-envelope-rewrap";
+    const taskId = "task-envelope-rewrap";
+    const action = "task.create";
+    const resourceDigest = await sha256("resource-envelope-rewrap");
+    const now = Date.now();
+    const { policy } = await provisionAllow(tenantId, projectId, principalId, action, resourceDigest, now);
+    const adapters = adaptersFor(tenantId);
+    const firstInput = await makeReservationInput({
+      tenantId, projectId, principalId, taskId, action, resourceDigest, now: now + 2,
+      policyScopeEpoch: policy.policyScopeEpoch,
+      policyRuleVersion: policy.version,
+      policyDecisionId: policy.decisionId,
+      policyRuleResourceDigest: resourceDigest,
+    });
+    const first = await adapters.executionStartStore.reserveExecutionStart(firstInput.input);
+    expect(first).toMatchObject({ reserved: true });
+
+    const activeKeyId = await runInDurableObject(firstInput.stub, instance => instance.ctx.storage.sql.exec(
+      "SELECT key_id FROM tenant_directory_execution_signing_keys WHERE tenant_id=? AND status='active'",
+      tenantId,
+    ).one().key_id);
+    const rotation = {
+      tenantId,
+      expectedActiveKeyId: activeKeyId,
+      newKeyId: "exec-rewrap-" + crypto.randomUUID(),
+      rotationId: "rotation-rewrap-" + crypto.randomUUID(),
+      verifyOnlyUntil: now + 24 * 60 * 60 * 1000,
+      now: now + 3,
+    };
+    const rotationTarget = {
+      rotationId: rotation.rotationId,
+      expectedActiveKeyId: rotation.expectedActiveKeyId,
+      newKeyId: rotation.newKeyId,
+      verifyOnlyUntil: rotation.verifyOnlyUntil,
+    };
+    await adapters.provisioningStore.rotateExecutionSigningKey({
+      ...rotation,
+      assertion: await adminAssertion("rotateExecutionSigningKey", tenantId, null, rotation.now, rotationTarget),
+    });
+
+    const targetWrappingKeyId = "test-wrapping-key-v2";
+    await runInDurableObject(firstInput.stub, instance => {
+      instance.env.ADMISSION_SIGNER = {
+        async fetch(request) {
+          const body = await request.json();
+          return Response.json({
+            rewrapped: true,
+            envelope: {
+              ...body.envelope,
+              wrappingKeyId: body.targetWrappingKeyId,
+            },
+          });
+        },
+      };
+    });
+
+    const operationId = "rewrap-" + crypto.randomUUID();
+    async function runBatch(batchSize) {
+      const batchNow = Date.now();
+      const assertion = await adminAssertion(
+        "rewrapExecutionSigningKeys",
+        tenantId,
+        null,
+        batchNow,
+        { operationId, targetWrappingKeyId },
+      );
+      return adapters.provisioningStore.rewrapExecutionSigningKeys({
+        tenantId, operationId, targetWrappingKeyId, batchSize, now: batchNow, assertion,
+      });
+    }
+
+    const firstBatch = await runBatch(1);
+    expect(firstBatch).toMatchObject({
+      tenantId, operationId, targetWrappingKeyId,
+      tenantComplete: false, processedThisBatch: 1, scannedCount: 1,
+    });
+
+    const rotationDuringRewrap = {
+      tenantId,
+      expectedActiveKeyId: rotation.newKeyId,
+      newKeyId: "exec-rewrap-blocked-" + crypto.randomUUID(),
+      rotationId: "rotation-rewrap-blocked-" + crypto.randomUUID(),
+      verifyOnlyUntil: now + 24 * 60 * 60 * 1000,
+      now: Date.now(),
+    };
+    const blockedTarget = {
+      rotationId: rotationDuringRewrap.rotationId,
+      expectedActiveKeyId: rotationDuringRewrap.expectedActiveKeyId,
+      newKeyId: rotationDuringRewrap.newKeyId,
+      verifyOnlyUntil: rotationDuringRewrap.verifyOnlyUntil,
+    };
+    await expect(adapters.provisioningStore.rotateExecutionSigningKey({
+      ...rotationDuringRewrap,
+      assertion: await adminAssertion(
+        "rotateExecutionSigningKey", tenantId, null,
+        rotationDuringRewrap.now, blockedTarget,
+      ),
+    })).rejects.toMatchObject({ code: "EXECUTION_KEY_REWRAP_IN_PROGRESS" });
+
+    const secondBatch = await runBatch(1);
+    expect(secondBatch).toMatchObject({
+      tenantComplete: true, processedThisBatch: 1, scannedCount: 2,
+    });
+    const replay = await runBatch(1);
+    expect(replay).toMatchObject({
+      tenantComplete: true, replay: true, processedThisBatch: 0, scannedCount: 2,
+    });
+
+    const state = await runInDurableObject(firstInput.stub, instance => ({
+      envelopes: instance.ctx.storage.sql.exec(
+        "SELECT key_id, envelope_json FROM tenant_directory_execution_signing_keys WHERE tenant_id=? ORDER BY key_id",
+        tenantId,
+      ).toArray().map(row => ({ keyId: row.key_id, envelope: JSON.parse(row.envelope_json) })),
+      operation: instance.ctx.storage.sql.exec(
+        "SELECT status, scanned_count FROM tenant_directory_execution_key_rewrap_operations WHERE tenant_id=? AND operation_id=?",
+        tenantId, operationId,
+      ).one(),
+    }));
+    expect(state.envelopes).toHaveLength(2);
+    expect(state.envelopes.every(row => row.envelope.wrappingKeyId === targetWrappingKeyId)).toBe(true);
+    expect(state.operation).toEqual({ status: "completed", scanned_count: 2 });
+  });
+
   it("serializes revocation and reservation on one TenantDirectory transaction boundary", async () => {
     const tenantId = "tenant-start-race";
     const projectId = "project-start-race";

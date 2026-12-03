@@ -6,7 +6,7 @@ import {
   resolvePrincipal,
   resolveTenantContext,
 } from "../identity/tenant-context.js";
-import { createTenantDirectoryAdminAssertion } from "../identity/tenant-directory-assertion.js";
+import { createTenantDirectoryAdminAssertion, verifyTenantDirectoryAdminAssertion } from "../identity/tenant-directory-assertion.js";
 import { createTenantDirectoryAdapters } from "../identity/tenant-directory-adapter.js";
 
 function adaptersFor(selectedTenantId) {
@@ -30,6 +30,52 @@ async function adminAssertion(keySet, operation, tenantId, projectId, nowMs, tar
     target,
   });
 }
+
+describe("Tenant Directory admin HMAC key policy", () => {
+  const nowMs = Date.now();
+  const expected = {
+    subject: "tenant-directory-provisioner",
+    operation: "upsertMembership",
+    tenantId: "tenant-admin-key-policy",
+    projectId: null,
+    nowMs,
+    target: { principalId: "principal-policy", expectedVersion: 0 },
+  };
+  const oldKeySet = JSON.stringify({ old: "a".repeat(64) });
+  const activeKeySet = JSON.stringify({ old: "a".repeat(64), current: "b".repeat(64) });
+  const overlapPolicy = {
+    activeKid: "current",
+    verifyOnlyUntil: { old: nowMs + 60_000 },
+  };
+
+  it("allows an old assertion only during an explicit bounded verification overlap", async () => {
+    const oldToken = await createTenantDirectoryAdminAssertion(oldKeySet, "old", expected);
+    await expect(verifyTenantDirectoryAdminAssertion(activeKeySet, oldToken, expected, overlapPolicy))
+      .resolves.toMatchObject({ operation: "upsertMembership", tenantId: expected.tenantId });
+    const currentToken = await createTenantDirectoryAdminAssertion(activeKeySet, "current", expected, overlapPolicy);
+    await expect(verifyTenantDirectoryAdminAssertion(activeKeySet, currentToken, expected, overlapPolicy))
+      .resolves.toMatchObject({ operation: "upsertMembership" });
+  });
+
+  it("rejects an ungoverned multi-key ring", async () => {
+    const token = await createTenantDirectoryAdminAssertion(oldKeySet, "old", expected);
+    await expect(verifyTenantDirectoryAdminAssertion(activeKeySet, token, expected))
+      .rejects.toMatchObject({ code: "TENANT_DIRECTORY_ADMIN_ASSERTION_REJECTED" });
+  });
+
+  it("rejects expired verification keys and overlap beyond thirty days", async () => {
+    const oldToken = await createTenantDirectoryAdminAssertion(oldKeySet, "old", expected);
+    const expiredPolicy = { activeKid: "current", verifyOnlyUntil: { old: nowMs - 1 } };
+    await expect(verifyTenantDirectoryAdminAssertion(activeKeySet, oldToken, expected, expiredPolicy))
+      .rejects.toMatchObject({ code: "TENANT_DIRECTORY_ADMIN_ASSERTION_REJECTED" });
+    const activeToken = await createTenantDirectoryAdminAssertion(activeKeySet, "current", expected, expiredPolicy);
+    await expect(verifyTenantDirectoryAdminAssertion(activeKeySet, activeToken, expected, expiredPolicy))
+      .resolves.toMatchObject({ operation: "upsertMembership" });
+    await expect(createTenantDirectoryAdminAssertion(activeKeySet, "current", expected, {
+      activeKid: "current", verifyOnlyUntil: { old: nowMs + 30 * 24 * 60 * 60 * 1000 + 1 },
+    })).rejects.toMatchObject({ code: "TENANT_DIRECTORY_ADMIN_ASSERTION_REJECTED" });
+  });
+});
 
 async function sha256(value) {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
@@ -338,7 +384,7 @@ describe("persistent Tenant Directory", () => {
     });
 
     expect(migrated).toEqual({
-      schema: { ok: true, schemaVersion: 5 },
+      schema: { ok: true, schemaVersion: 9 },
       epochTablePresent: true,
       initialEpoch: 1,
       preservedEpoch: 7,
@@ -388,7 +434,7 @@ describe("persistent Tenant Directory", () => {
     expect(outcome).toEqual({
       errorCode: "TENANT_DIRECTORY_SCHEMA_CORRUPT",
       epochCount: 0,
-      schema: { ok: true, schemaVersion: 5 },
+      schema: { ok: true, schemaVersion: 9 },
     });
   });
 
@@ -442,7 +488,7 @@ describe("persistent Tenant Directory", () => {
     });
 
     const stub = env.TENANT_DIRECTORY.get(env.TENANT_DIRECTORY.idFromName(tenantId));
-    await expect(stub.ping()).resolves.toMatchObject({ ok: true, schemaVersion: 5 });
+    await expect(stub.ping()).resolves.toMatchObject({ ok: true, schemaVersion: 9 });
   });
 
   it("advances each distinct policy scope once when membership is revoked", async () => {
@@ -710,6 +756,13 @@ describe("persistent Tenant Directory", () => {
     await runInDurableObject(stub, instance => {
       instance.ctx.storage.sql.exec("DROP TABLE tenant_directory_execution_start_reservations");
       instance.ctx.storage.sql.exec("DROP TABLE tenant_directory_execution_signing_keys");
+      instance.ctx.storage.sql.exec("DROP TABLE tenant_directory_execution_key_rotations");
+      instance.ctx.storage.sql.exec("DROP TABLE tenant_directory_execution_key_rewrap_operations");
+      instance.ctx.storage.sql.exec("DROP TABLE tenant_directory_emergency_key_replacements");
+      instance.ctx.storage.sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version=9");
+      instance.ctx.storage.sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version=8");
+      instance.ctx.storage.sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version=7");
+      instance.ctx.storage.sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version=6");
       instance.ctx.storage.sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version=5");
       instance.ctx.storage.sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version=4");
       instance.ctx.storage.sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version=3");
@@ -725,7 +778,7 @@ describe("persistent Tenant Directory", () => {
         tenantId, "project-migration", principalId, "project.read",
       ).one().epoch),
     }));
-    expect(state.ping).toEqual({ ok: true, schemaVersion: 5 });
+    expect(state.ping).toEqual({ ok: true, schemaVersion: 9 });
     expect(state.epoch).toBe(1);
 
     await runInDurableObject(stub, instance => {
@@ -758,7 +811,7 @@ describe("persistent Tenant Directory", () => {
     const tenantId = "tenant-epoch-schema-corruption";
     const stub = env.TENANT_DIRECTORY.get(env.TENANT_DIRECTORY.idFromName(tenantId));
     await runInDurableObject(stub, instance => {
-      expect(instance.ping()).toEqual({ ok: true, schemaVersion: 5 });
+      expect(instance.ping()).toEqual({ ok: true, schemaVersion: 9 });
       instance.ctx.storage.sql.exec("DROP TABLE tenant_policy_scope_epochs");
     });
     await expect(runInDurableObject(stub, instance => instance.ensureSchema()))

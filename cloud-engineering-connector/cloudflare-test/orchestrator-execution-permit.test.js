@@ -20,6 +20,7 @@ async function makeSignedPermit({
   expectedOverrides = {},
   keyId = KEY_ID,
   status = "active",
+  verifyOnlyUntil = null,
   algorithm = "Ed25519",
   keySetTenantId = "tenant-alpha",
   canonical = true,
@@ -96,15 +97,15 @@ async function makeSignedPermit({
     { name: "Ed25519" }, pair.privateKey, new TextEncoder().encode(signingInput),
   ));
   const permit = signingInput + "." + encodeBase64Url(signature);
+  const keyMetadata = {
+    algorithm,
+    status,
+    publicKey: bytesToBase64(publicKeyBytes),
+  };
+  if (status === "verify_only") keyMetadata.verifyOnlyUntil = verifyOnlyUntil;
   const publicKeySet = canonicalJson({
     tenantId: keySetTenantId,
-    keys: {
-      [keyId]: {
-        algorithm,
-        status,
-        publicKey: bytesToBase64(publicKeyBytes),
-      },
-    },
+    keys: { [keyId]: keyMetadata },
   });
   return { expected, claims, keyId, permit, publicKeySet };
 }
@@ -202,6 +203,20 @@ describe("TenantDirectory Execution Start Permit verification", () => {
       .rejects.toMatchObject({ code: "EXECUTION_START_PERMIT_INVALID" });
     const duplicate = await makeSignedPermit({ duplicateVersion: true });
     await expect(verify(duplicate))
+      .rejects.toMatchObject({ code: "EXECUTION_START_PERMIT_INVALID" });
+  });
+
+  it("accepts a verification-only key only before its explicit grace deadline", async () => {
+    const verifyOnlyUntil = NOW_MS + 5_000;
+    const fixture = await makeSignedPermit({
+      status: "verify_only",
+      verifyOnlyUntil,
+    });
+    await expect(verify(fixture, { nowMs: NOW_MS + 4_000 })).resolves.toMatchObject({
+      keyId: fixture.keyId,
+      algorithm: "Ed25519",
+    });
+    await expect(verify(fixture, { nowMs: verifyOnlyUntil }))
       .rejects.toMatchObject({ code: "EXECUTION_START_PERMIT_INVALID" });
   });
 

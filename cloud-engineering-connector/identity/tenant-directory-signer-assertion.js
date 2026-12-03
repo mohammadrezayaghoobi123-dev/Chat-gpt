@@ -1,6 +1,7 @@
 const ISSUER = "tenant-directory-signer-client";
 const AUDIENCE = "admission-signer";
 const MAX_LIFETIME_SECONDS = 30;
+const MAX_KEY_OVERLAP_MS = 30 * 24 * 60 * 60 * 1000;
 const IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const KEY_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const DIGEST = /^[a-f0-9]{64}$/;
@@ -55,8 +56,50 @@ function parseKeyRing(keySet, kid) {
   return keys;
 }
 
+function parseKeyPolicy(policyValue, keys, nowMs) {
+  if (policyValue === undefined || policyValue === null || policyValue === "") {
+    if (keys.size !== 1) throw reject();
+    const [activeKeyId] = keys.keys();
+    return {
+      activeKeyId,
+      accepts(keyId) { return keyId === activeKeyId; },
+    };
+  }
+  let policy;
+  try {
+    policy = typeof policyValue === "string" ? JSON.parse(policyValue) : policyValue;
+  } catch {
+    throw reject();
+  }
+  if (!policy || typeof policy !== "object" || Array.isArray(policy) ||
+      Object.keys(policy).sort().join(",") !== "activeKeyId,verifyOnlyUntil" ||
+      !KEY_ID.test(policy.activeKeyId ?? "") ||
+      !policy.verifyOnlyUntil || typeof policy.verifyOnlyUntil !== "object" ||
+      Array.isArray(policy.verifyOnlyUntil)) throw reject();
+
+  const activeKeyId = policy.activeKeyId;
+  if (!keys.has(activeKeyId)) throw reject();
+  const previousEntries = Object.entries(policy.verifyOnlyUntil);
+  if (previousEntries.length > 3 || previousEntries.some(([keyId, verifyUntil]) =>
+      !KEY_ID.test(keyId) || keyId === activeKeyId || !keys.has(keyId) ||
+      !Number.isSafeInteger(verifyUntil) || verifyUntil < 1 ||
+      verifyUntil > nowMs + MAX_KEY_OVERLAP_MS)) throw reject();
+  const previous = new Map(previousEntries);
+  for (const keyId of keys.keys()) {
+    if (keyId !== activeKeyId && !previous.has(keyId)) throw reject();
+  }
+  return {
+    activeKeyId,
+    accepts(keyId) {
+      if (keyId === activeKeyId) return true;
+      const verifyUntil = previous.get(keyId);
+      return Number.isSafeInteger(verifyUntil) && nowMs < verifyUntil;
+    },
+  };
+}
+
 function validateExpected(expected) {
-  if (!expected || !["provisionExecutionKey", "signExecutionPermit"].includes(expected.operation) ||
+  if (!expected || !["provisionExecutionKey", "signExecutionPermit", "rewrapExecutionKey"].includes(expected.operation) ||
       !IDENTIFIER.test(expected.tenantId ?? "") || !KEY_ID.test(expected.keyId ?? "") ||
       !Number.isSafeInteger(expected.nowMs) || expected.nowMs < 1) throw reject();
 
@@ -64,9 +107,13 @@ function validateExpected(expected) {
     if (expected.projectId !== null || expected.taskId !== null ||
         expected.startReservationId !== null || expected.requestDigest !== null ||
         expected.messageDigest !== null) throw reject();
-  } else {
+  } else if (expected.operation === "signExecutionPermit") {
     if (!IDENTIFIER.test(expected.projectId ?? "") || !IDENTIFIER.test(expected.taskId ?? "") ||
         !IDENTIFIER.test(expected.startReservationId ?? "") ||
+        !DIGEST.test(expected.requestDigest ?? "") || !DIGEST.test(expected.messageDigest ?? "")) throw reject();
+  } else {
+    if (expected.projectId !== null || expected.taskId !== null ||
+        expected.startReservationId !== null ||
         !DIGEST.test(expected.requestDigest ?? "") || !DIGEST.test(expected.messageDigest ?? "")) throw reject();
   }
 }
@@ -98,10 +145,12 @@ async function verifyMac(keyBytes, message, signature) {
  * Mint only inside TenantDirectory after it has verified and durably committed
  * the corresponding execution-start reservation.
  */
-export async function createTenantDirectorySignerAssertion(keySet, activeKid, expected) {
+export async function createTenantDirectorySignerAssertion(keySet, activeKid, expected, keyPolicy) {
   try {
     validateExpected(expected);
     const keys = parseKeyRing(keySet, activeKid);
+    const policy = parseKeyPolicy(keyPolicy, keys, expected.nowMs);
+    if (policy.activeKeyId !== activeKid) throw reject();
     const issuedAt = Math.floor(expected.nowMs / 1000);
     const claims = {
       v: 1,
@@ -130,13 +179,15 @@ export async function createTenantDirectorySignerAssertion(keySet, activeKid, ex
 }
 
 /** Verify the signer caller and every operation-specific field. */
-export async function verifyTenantDirectorySignerAssertion(keySet, token, expected) {
+export async function verifyTenantDirectorySignerAssertion(keySet, token, expected, keyPolicy) {
   try {
     validateExpected(expected);
     if (typeof token !== "string" || token.length > 4096) throw reject();
     const parts = token.split(".");
     if (parts.length !== 4 || parts[0] !== "tds1" || !KEY_ID.test(parts[1])) throw reject();
     const keys = parseKeyRing(keySet, parts[1]);
+    const policy = parseKeyPolicy(keyPolicy, keys, expected.nowMs);
+    if (!policy.accepts(parts[1])) throw reject();
     const payloadBytes = decodeBase64Url(parts[2]);
     if (payloadBytes.byteLength > 2048) throw reject();
     const payloadText = new TextDecoder("utf-8", { fatal: true }).decode(payloadBytes);

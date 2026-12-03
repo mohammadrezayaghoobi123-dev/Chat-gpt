@@ -335,6 +335,11 @@ describe("OrchestratorLedger atomic execution-start reservation", () => {
       expect(leaseRow(instance, taskId)).toMatchObject({
         worker_id: WORKER_ID,
         lease_generation: 1,
+      });
+      expect(instance.ctx.storage.sql.exec(
+        "SELECT start_reservation_id, execution_permit_jti FROM orchestrator_execution_leases WHERE task_id = ?",
+        taskId,
+      ).one()).toEqual({
         start_reservation_id: reservationId,
         execution_permit_jti: retried.executionPermitJti,
       });

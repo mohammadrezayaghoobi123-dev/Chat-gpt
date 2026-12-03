@@ -267,6 +267,13 @@ describe("OrchestratorLedger trusted reconciliation evidence", () => {
         ).toArray();
         expect(clockAfter).toEqual(clockBefore);
 
+        const validClaim = await invokeClaim(instance, taskId, NOW, { leaseMs: 100 });
+        expect(validClaim).toMatchObject({
+          claimed: true,
+          workerId: WORKER_ID,
+          leaseGeneration: 1,
+        });
+
         const directory = env.TENANT_DIRECTORY.get(env.TENANT_DIRECTORY.idFromName(TENANT_ID));
         const reservations = await runInDurableObject(directory, directoryInstance => (
           directoryInstance.ctx.storage.sql.exec(
@@ -274,14 +281,7 @@ describe("OrchestratorLedger trusted reconciliation evidence", () => {
             TENANT_ID, PROJECT_ID, taskId,
           ).toArray()
         ));
-        expect(reservations).toEqual([]);
-
-        const validClaim = await invokeClaim(instance, taskId, NOW, { leaseMs: 100 });
-        expect(validClaim).toMatchObject({
-          claimed: true,
-          workerId: WORKER_ID,
-          leaseGeneration: 1,
-        });
+        expect(reservations).toHaveLength(1);
       } finally {
         wallClock.mockRestore();
       }

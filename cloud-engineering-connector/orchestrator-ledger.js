@@ -5,6 +5,7 @@ import { canonicalJson, sha256Canonical, validateMessageEnvelope } from "./orche
 import { verifyWorkerAssertion } from "./orchestrator-worker-identity.js";
 import { isReconciliationEvidenceTimeValidAt, verifyReconciliationEvidence } from "./orchestrator-reconciliation-evidence.js";
 import { verifyOwnerAssertion } from "./orchestrator-owner-assertion.js";
+import { isReconciliationBlocked } from "./orchestrator-reconciliation-probe.js";
 
 const SHA256 = /^[a-f0-9]{64}$/;
 const IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/;
@@ -754,6 +755,33 @@ export class OrchestratorLedger extends DurableObject {
       );
     });
 
+    // Schema v15: bound reconciliation diagnostics by the indexed expired-Lease
+    // range. The partial index excludes unowned rows and preserves deterministic
+    // expiry/task ordering; the probe reads at most limit + 1 rows.
+    this.ctx.storage.transactionSync(() => {
+      sql.exec(
+        "CREATE INDEX IF NOT EXISTS orchestrator_execution_leases_by_scope_expiry_task " +
+          "ON orchestrator_execution_leases(tenant_id, project_id, lease_until, task_id, worker_id, lease_generation) " +
+          "WHERE worker_id IS NOT NULL",
+      );
+      const applied = sql.exec(
+        "SELECT version FROM orchestrator_schema_migrations WHERE version = 15",
+      ).toArray()[0];
+      if (!applied) {
+        sql.exec(
+          "INSERT INTO orchestrator_schema_migrations (version, applied_at, description) VALUES (15, ?, ?)",
+          Date.now(),
+          "Bound reconciliation diagnostics to an indexed, capped expired-Lease probe",
+        );
+      }
+    });
+    const reconciliationIndex = sql.exec(
+      "SELECT name FROM sqlite_master WHERE type='index' AND name='orchestrator_execution_leases_by_scope_expiry_task'",
+    ).toArray();
+    if (reconciliationIndex.length !== 1) {
+      throw fail("Schema version 15 requires the bounded reconciliation Lease index.", "LEDGER_SCHEMA_CORRUPT");
+    }
+
   }
 
   ping() {
@@ -770,11 +798,15 @@ export class OrchestratorLedger extends DurableObject {
       "orchestrator_owner_command_receipts",
       "orchestrator_ledger_clock",
     ].every(name => tableNames.has(name));
+    const requiredIndexesOk = sql.exec(
+      "SELECT name FROM sqlite_master WHERE type='index' AND name='orchestrator_execution_leases_by_scope_expiry_task'",
+    ).toArray().length === 1;
     return {
-      ok: Number(result.ok) === 1 && requiredTablesOk,
-      schemaVersion: 14,
+      ok: Number(result.ok) === 1 && requiredTablesOk && requiredIndexesOk,
+      schemaVersion: 15,
       storage: {
         requiredTables: requiredTablesOk,
+        requiredIndexes: requiredIndexesOk,
       },
     };
   }
@@ -1263,13 +1295,17 @@ export class OrchestratorLedger extends DurableObject {
               tenantId, projectId,
             ).toArray()[0]);
           }
-          blockedByReconciliation = Boolean(sql.exec(
-            "SELECT 1 FROM orchestrator_tasks AS task INNER JOIN orchestrator_execution_leases AS lease ON lease.task_id = task.task_id WHERE task.tenant_id = ? AND task.project_id = ? AND lease.tenant_id = ? AND lease.project_id = ? AND task.state IN ('SCHEDULED','RUNNING','VERIFYING') AND COALESCE(json_extract(task.task_json, '$.executorId'), json_extract(task.task_json, '$.assignedAgentId')) = ? AND lease.worker_id IS NOT NULL AND lease.lease_until <= ? AND (? = 0 OR lease.task_id != ? OR lease.lease_generation != ? OR lease.worker_id != ?) LIMIT 1",
-            tenantId, projectId, tenantId, projectId, workerId, now, hasReconciliationEvidence ? 1 : 0,
-            hasReconciliationEvidence ? verifiedReconciliationEvidence.taskId : "",
-            hasReconciliationEvidence ? verifiedReconciliationEvidence.priorGeneration : -1,
-            hasReconciliationEvidence ? verifiedReconciliationEvidence.previousOwnerId : "",
-          ).toArray()[0]);
+          blockedByReconciliation = isReconciliationBlocked(sql, {
+            tenantId,
+            projectId,
+            workerId,
+            now,
+            evidence: hasReconciliationEvidence ? {
+              taskId: verifiedReconciliationEvidence.taskId,
+              priorGeneration: verifiedReconciliationEvidence.priorGeneration,
+              previousOwnerId: verifiedReconciliationEvidence.previousOwnerId,
+            } : null,
+          });
         }
         return {
           claimed: false,

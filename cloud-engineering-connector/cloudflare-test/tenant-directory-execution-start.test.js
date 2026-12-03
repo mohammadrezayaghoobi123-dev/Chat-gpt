@@ -171,7 +171,7 @@ describe("TenantDirectory execution-start reservation authority", () => {
       aud: "orchestrator-ledger",
       tenantId,
       projectId,
-      principalId,
+      sub: principalId,
       taskId,
       admissionReceiptJti: reservation.input.admissionReceiptJti,
       startReservationId: first.startReservationId,

@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import admissionSigner from "../admission-signer/worker.js";
-import { createTenantDirectorySignerAssertion } from "../identity/tenant-directory-signer-assertion.js";
+import {
+  createTenantDirectorySignerAssertion,
+  verifyTenantDirectorySignerAssertion,
+} from "../identity/tenant-directory-signer-assertion.js";
 
 const AUTH_KID = "test-auth-v1";
 const AUTH_KEY = "a".repeat(64);
@@ -196,6 +199,64 @@ describe("Admission Signer isolated Ed25519 service", () => {
     expect(await response.json()).toMatchObject({
       error: { code: "SIGNING_KEY_INVALID" },
     });
+  });
+
+  it("accepts previous HMAC assertion keys only during their bounded overlap and rejects them after retirement", async () => {
+    const nextKid = "test-auth-v2";
+    const nextKey = "b".repeat(64);
+    const oldExpected = {
+      operation: "provisionExecutionKey",
+      tenantId: "tenant-hmac-rotation",
+      keyId: "execution-key-hmac-rotation",
+      projectId: null,
+      taskId: null,
+      startReservationId: null,
+      requestDigest: null,
+      messageDigest: null,
+      nowMs: Date.now(),
+    };
+    const oldAssertion = await createTenantDirectorySignerAssertion(
+      AUTH_KEY_SET,
+      AUTH_KID,
+      oldExpected,
+      AUTH_KEY_POLICY,
+    );
+    const overlapKeySet = JSON.stringify({
+      [AUTH_KID]: AUTH_KEY,
+      [nextKid]: nextKey,
+    });
+    const overlapUntil = Date.now() + 10_000;
+    const overlapPolicy = JSON.stringify({
+      activeKeyId: nextKid,
+      verifyOnlyUntil: { [AUTH_KID]: overlapUntil },
+    });
+
+    await expect(verifyTenantDirectorySignerAssertion(
+      overlapKeySet,
+      oldAssertion,
+      oldExpected,
+      overlapPolicy,
+    )).resolves.toMatchObject({ keyId: oldExpected.keyId });
+
+    const expiredPolicy = JSON.stringify({
+      activeKeyId: nextKid,
+      verifyOnlyUntil: { [AUTH_KID]: Date.now() - 1 },
+    });
+    await expect(verifyTenantDirectorySignerAssertion(
+      overlapKeySet,
+      oldAssertion,
+      oldExpected,
+      expiredPolicy,
+    )).rejects.toMatchObject({ code: "TENANT_DIRECTORY_SIGNER_ASSERTION_REJECTED" });
+
+    const retiredKeySet = JSON.stringify({ [nextKid]: nextKey });
+    const retiredPolicy = JSON.stringify({ activeKeyId: nextKid, verifyOnlyUntil: {} });
+    await expect(verifyTenantDirectorySignerAssertion(
+      retiredKeySet,
+      oldAssertion,
+      oldExpected,
+      retiredPolicy,
+    )).rejects.toMatchObject({ code: "TENANT_DIRECTORY_SIGNER_ASSERTION_REJECTED" });
   });
 
   it("fails closed for missing caller proof, unsupported methods and unknown paths", async () => {

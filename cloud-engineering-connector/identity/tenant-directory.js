@@ -121,7 +121,7 @@ export class TenantDirectory extends DurableObject {
       "SELECT MAX(version) AS version FROM tenant_directory_schema_migrations"
     ).one();
     const schemaVersionBefore = Number(migrationRow.version ?? 0);
-    if (!Number.isSafeInteger(schemaVersionBefore) || schemaVersionBefore < 0 || schemaVersionBefore > 8) {
+    if (!Number.isSafeInteger(schemaVersionBefore) || schemaVersionBefore < 0 || schemaVersionBefore > 9) {
       throw fail("TENANT_DIRECTORY_SCHEMA_UNSUPPORTED", "Tenant Directory schema version is unsupported.");
     }
 
@@ -544,6 +544,35 @@ export class TenantDirectory extends DurableObject {
     ).toArray();
     if (rewrapTable.length !== 1 || rewrapGuards.length !== 2) {
       throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "Schema version 8 requires the immutable rewrap-operation registry.");
+    }
+    this.ctx.storage.transactionSync(() => {
+      const applied = sql.exec("SELECT version FROM tenant_directory_schema_migrations WHERE version=9").toArray()[0];
+      sql.exec("CREATE TABLE IF NOT EXISTS tenant_directory_emergency_key_replacements (" +
+        "tenant_id TEXT NOT NULL, operation_id TEXT NOT NULL, expected_active_key_id TEXT NOT NULL, " +
+        "new_key_id TEXT NOT NULL, reason_code TEXT NOT NULL CHECK(reason_code='emergency_compromise'), " +
+        "status TEXT NOT NULL CHECK(status IN ('provisioning','completed')), " +
+        "created_at INTEGER NOT NULL CHECK(created_at>0), updated_at INTEGER NOT NULL CHECK(updated_at>0), " +
+        "PRIMARY KEY(tenant_id, operation_id), UNIQUE(tenant_id, new_key_id))");
+      sql.exec("CREATE UNIQUE INDEX IF NOT EXISTS tenant_directory_one_emergency_key_replacement " +
+        "ON tenant_directory_emergency_key_replacements(tenant_id) WHERE status='provisioning'");
+      sql.exec("CREATE TRIGGER IF NOT EXISTS tenant_directory_emergency_key_replacement_no_delete " +
+        "BEFORE DELETE ON tenant_directory_emergency_key_replacements " +
+        "BEGIN SELECT RAISE(ABORT, 'TENANT_DIRECTORY_EMERGENCY_REPLACEMENT_IMMUTABLE'); END");
+      sql.exec("CREATE TRIGGER IF NOT EXISTS tenant_directory_emergency_key_replacement_transition_guard " +
+        "BEFORE UPDATE ON tenant_directory_emergency_key_replacements " +
+        "WHEN OLD.tenant_id <> NEW.tenant_id OR OLD.operation_id <> NEW.operation_id OR " +
+        "OLD.expected_active_key_id <> NEW.expected_active_key_id OR OLD.new_key_id <> NEW.new_key_id OR " +
+        "OLD.reason_code <> NEW.reason_code OR OLD.created_at <> NEW.created_at OR " +
+        "(OLD.status='provisioning' AND NEW.status NOT IN ('provisioning','completed')) OR " +
+        "(OLD.status='completed' AND NEW.status <> 'completed') " +
+        "BEGIN SELECT RAISE(ABORT, 'TENANT_DIRECTORY_EMERGENCY_REPLACEMENT_IMMUTABLE'); END");
+      if (!applied) sql.exec("INSERT INTO tenant_directory_schema_migrations(version, applied_at) VALUES(9, ?)", Date.now());
+    });
+    const emergencyTable = sql.exec("SELECT name FROM sqlite_master WHERE type='table' AND name='tenant_directory_emergency_key_replacements'").toArray();
+    const emergencyGuards = sql.exec("SELECT name FROM sqlite_master WHERE type='trigger' AND name IN (" +
+      "'tenant_directory_emergency_key_replacement_no_delete','tenant_directory_emergency_key_replacement_transition_guard')").toArray();
+    if (emergencyTable.length !== 1 || emergencyGuards.length !== 2) {
+      throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "Schema version 9 requires the immutable emergency-replacement registry.");
     }
   }
 

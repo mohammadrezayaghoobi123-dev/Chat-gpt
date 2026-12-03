@@ -7,6 +7,7 @@ const html = await readFile(new URL("../index.html", import.meta.url), "utf8");
 const css = await readFile(new URL("../styles.css", import.meta.url), "utf8");
 const workflow = await readFile(new URL("../../.github/workflows/dashboard-ci.yml", import.meta.url), "utf8");
 const identityContract = await readFile(new URL("../../docs/architecture/MASTER_BRAIN_IDENTITY_OWNERSHIP_CONTRACT_DRAFT_V0.md", import.meta.url), "utf8");
+const taskContract = await readFile(new URL("../../docs/architecture/MASTER_BRAIN_TASK_ADMISSION_OPENCLAW_LEASE_CONTRACT_DRAFT_V0.md", import.meta.url), "utf8");
 
 test("snapshot is read-only and provenance-pinned", () => {
   assert.equal(dashboardModel.mode, "read-only");
@@ -117,10 +118,20 @@ test("dashboard does not confuse Backend service token with user identity", () =
 });
 
 
-test("identity contract changes are included in both CI path filters", () => {
-  const identityPath = "docs/architecture/MASTER_BRAIN_IDENTITY_OWNERSHIP_CONTRACT_DRAFT_V0.md";
+test("all architecture contract changes are included in both CI path filters", () => {
+  const architectureGlob = "docs/architecture/**";
   const pushBlock = workflow.match(/push:[\s\S]*?pull_request:/)?.[0] || "";
   const pullRequestBlock = workflow.match(/pull_request:[\s\S]*?permissions:/)?.[0] || "";
-  assert.ok(pushBlock.includes(identityPath));
-  assert.ok(pullRequestBlock.includes(identityPath));
+  assert.ok(pushBlock.includes(architectureGlob));
+  assert.ok(pullRequestBlock.includes(architectureGlob));
+});
+
+test("Task Admission and Lease contract remains draft, fail-closed, and non-authorizing", () => {
+  assert.match(taskContract, /Status:\*\* PROPOSED — NOT APPROVED/);
+  assert.match(taskContract, /Authority:\*\* NONE/);
+  assert.match(taskContract, /monotonically increasing `lease_generation`/);
+  assert.match(taskContract, /old lease generation/i);
+  assert.match(taskContract, /Internal hostile verification protocol/);
+  assert.match(taskContract, /No independent human reviewer is assumed or required/);
+  assert.match(taskContract, /Production authorization remains \*\*NONE\*\*/);
 });

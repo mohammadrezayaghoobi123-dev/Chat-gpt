@@ -69,7 +69,7 @@ async function agentAssertion(operation, taskId, now) {
 async function claim(instance, taskId, now, workerAssertion, leaseMs = 30_000) {
   const wallClock = vi.spyOn(Date, "now").mockReturnValue(now);
   try {
-    return await instance.claimTask({
+    const result = await instance.claimTask({
       workerId: WORKER_ID,
       workerAssertion,
       leaseMs,
@@ -78,6 +78,8 @@ async function claim(instance, taskId, now, workerAssertion, leaseMs = 30_000) {
       tenantId: TENANT_ID,
       projectId: PROJECT_ID,
     });
+    console.log("EXECUTION_START_DIAGNOSTIC", JSON.stringify(result));
+    return result;
   } finally {
     wallClock.mockRestore();
   }

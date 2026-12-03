@@ -1074,7 +1074,15 @@ export class TenantDirectory extends DurableObject {
         if (existing.expected_active_key_id !== expectedActiveKeyId || existing.new_key_id !== newKeyId || existing.reason_code !== reasonCode) {
           throw fail("EXECUTION_SIGNING_KEY_EMERGENCY_CONFLICT", "The emergency operation ID is bound to different key identifiers.");
         }
-        if (existing.status === "completed") return { completed: true };
+        if (existing.status === "completed") {
+          const completedOldKey = sql.exec("SELECT status FROM tenant_directory_execution_signing_keys WHERE tenant_id=? AND key_id=?", tenantId, expectedActiveKeyId).toArray()[0];
+          const completedNewKey = sql.exec("SELECT status, public_key, envelope_json FROM tenant_directory_execution_signing_keys WHERE tenant_id=? AND key_id=?", tenantId, newKeyId).toArray()[0];
+          if (completedOldKey?.status !== "revoked" || completedNewKey?.status !== "active" ||
+              typeof completedNewKey.public_key !== "string" || typeof completedNewKey.envelope_json !== "string") {
+            throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "Completed emergency replacement does not match the persisted key states.");
+          }
+          return { completed: true };
+        }
         const oldKey = sql.exec("SELECT status FROM tenant_directory_execution_signing_keys WHERE tenant_id=? AND key_id=?", tenantId, expectedActiveKeyId).toArray()[0];
         const newKey = sql.exec("SELECT status FROM tenant_directory_execution_signing_keys WHERE tenant_id=? AND key_id=?", tenantId, newKeyId).toArray()[0];
         if (oldKey?.status !== "revoked" || newKey?.status !== "provisioning") {
@@ -1085,7 +1093,8 @@ export class TenantDirectory extends DurableObject {
       const rewrap = sql.exec("SELECT operation_id FROM tenant_directory_execution_key_rewrap_operations WHERE tenant_id=? AND status='in_progress'", tenantId).toArray()[0];
       const rotation = sql.exec("SELECT rotation_id FROM tenant_directory_execution_key_rotations WHERE tenant_id=? AND status='provisioning'", tenantId).toArray()[0];
       const emergency = sql.exec("SELECT operation_id FROM tenant_directory_emergency_key_replacements WHERE tenant_id=? AND status='provisioning'", tenantId).toArray()[0];
-      if (rewrap || rotation || emergency) throw fail("EXECUTION_SIGNING_KEY_LIFECYCLE_BUSY", "Emergency replacement cannot overlap another key lifecycle operation.");
+      const pendingKey = sql.exec("SELECT key_id FROM tenant_directory_execution_signing_keys WHERE tenant_id=? AND status='provisioning' LIMIT 1", tenantId).toArray()[0];
+      if (rewrap || rotation || emergency || pendingKey) throw fail("EXECUTION_SIGNING_KEY_LIFECYCLE_BUSY", "Emergency replacement cannot overlap another key lifecycle operation.");
       const active = sql.exec("SELECT key_id FROM tenant_directory_execution_signing_keys WHERE tenant_id=? AND status='active'", tenantId).toArray()[0];
       if (active?.key_id !== expectedActiveKeyId) throw fail("EXECUTION_SIGNING_KEY_STATE_CHANGED", "The expected compromised key is no longer active.");
       const collision = sql.exec("SELECT key_id FROM tenant_directory_execution_signing_keys WHERE key_id=?", newKeyId).toArray()[0];

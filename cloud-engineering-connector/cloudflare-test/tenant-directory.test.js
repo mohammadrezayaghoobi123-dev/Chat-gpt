@@ -338,7 +338,7 @@ describe("persistent Tenant Directory", () => {
     });
 
     expect(migrated).toEqual({
-      schema: { ok: true, schemaVersion: 5 },
+      schema: { ok: true, schemaVersion: 6 },
       epochTablePresent: true,
       initialEpoch: 1,
       preservedEpoch: 7,
@@ -388,7 +388,7 @@ describe("persistent Tenant Directory", () => {
     expect(outcome).toEqual({
       errorCode: "TENANT_DIRECTORY_SCHEMA_CORRUPT",
       epochCount: 0,
-      schema: { ok: true, schemaVersion: 5 },
+      schema: { ok: true, schemaVersion: 6 },
     });
   });
 
@@ -442,7 +442,7 @@ describe("persistent Tenant Directory", () => {
     });
 
     const stub = env.TENANT_DIRECTORY.get(env.TENANT_DIRECTORY.idFromName(tenantId));
-    await expect(stub.ping()).resolves.toMatchObject({ ok: true, schemaVersion: 5 });
+    await expect(stub.ping()).resolves.toMatchObject({ ok: true, schemaVersion: 6 });
   });
 
   it("advances each distinct policy scope once when membership is revoked", async () => {
@@ -725,7 +725,7 @@ describe("persistent Tenant Directory", () => {
         tenantId, "project-migration", principalId, "project.read",
       ).one().epoch),
     }));
-    expect(state.ping).toEqual({ ok: true, schemaVersion: 5 });
+    expect(state.ping).toEqual({ ok: true, schemaVersion: 6 });
     expect(state.epoch).toBe(1);
 
     await runInDurableObject(stub, instance => {
@@ -758,7 +758,7 @@ describe("persistent Tenant Directory", () => {
     const tenantId = "tenant-epoch-schema-corruption";
     const stub = env.TENANT_DIRECTORY.get(env.TENANT_DIRECTORY.idFromName(tenantId));
     await runInDurableObject(stub, instance => {
-      expect(instance.ping()).toEqual({ ok: true, schemaVersion: 5 });
+      expect(instance.ping()).toEqual({ ok: true, schemaVersion: 6 });
       instance.ctx.storage.sql.exec("DROP TABLE tenant_policy_scope_epochs");
     });
     await expect(runInDurableObject(stub, instance => instance.ensureSchema()))

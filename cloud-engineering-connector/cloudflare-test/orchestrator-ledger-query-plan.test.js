@@ -1,6 +1,10 @@
 import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
+import {
+  RECONCILIATION_LEASE_PROBE_LIMIT,
+  RECONCILIATION_LEASE_PROBE_SQL,
+} from "../orchestrator-reconciliation-probe.js";
 
 function ledgerFor(name) {
   return env.ORCHESTRATOR_LEDGER.get(env.ORCHESTRATOR_LEDGER.idFromName(name));
@@ -122,30 +126,23 @@ describe("OrchestratorLedger tenant/project query plans", () => {
     });
   });
 
-  it("uses a scope/state/executor-leading index for expired-lease reconciliation probes", async () => {
+  it("uses the capped scope/expiry Lease index for reconciliation probes", async () => {
     const ledger = ledgerFor("claim-reconciliation-existence-query-plan");
     await runInDurableObject(ledger, async instance => {
       const plan = instance.ctx.storage.sql.exec(
-        `EXPLAIN QUERY PLAN
-         SELECT 1
-         FROM orchestrator_tasks AS task
-         INNER JOIN orchestrator_execution_leases AS lease ON lease.task_id = task.task_id
-         WHERE task.tenant_id = ?
-           AND task.project_id = ?
-           AND lease.tenant_id = ?
-           AND lease.project_id = ?
-           AND task.state IN ('SCHEDULED','RUNNING','VERIFYING')
-           AND COALESCE(json_extract(task.task_json, '$.executorId'), json_extract(task.task_json, '$.assignedAgentId')) = ?
-           AND lease.worker_id IS NOT NULL
-           AND lease.lease_until <= ?
-           AND (? = 0 OR lease.task_id != ? OR lease.lease_generation != ?)
-         LIMIT 1`,
-        "tenant-alpha", "project-red", "tenant-alpha", "project-red",
-        "worker-a", 1000, 0, "", -1,
+        "EXPLAIN QUERY PLAN " + RECONCILIATION_LEASE_PROBE_SQL,
+        "tenant-alpha", "project-red", 1000, RECONCILIATION_LEASE_PROBE_LIMIT + 1,
+        "tenant-alpha", "project-red", "worker-a", 0, "", -1, "",
+        RECONCILIATION_LEASE_PROBE_LIMIT,
       ).toArray();
-      const details = plan.map(row => row.detail).join("\\n");
-      expect(details).toContain("orchestrator_tasks_by_scope_state_executor_created");
-      expect(details).toMatch(/tenant_id=\?.*project_id=\?.*state=\?.*<expr>=\?/);
+      const details = plan.map(row => row.detail);
+      expect(details.some(detail =>
+        detail.includes("orchestrator_execution_leases_by_scope_expiry_task"),
+      )).toBe(true);
+      expect(details.some(detail =>
+        detail.includes("SEARCH task") && detail.includes("(task_id=?)"),
+      )).toBe(true);
+      expect(details.join("\\n")).not.toContain("USE TEMP B-TREE FOR ORDER BY");
     });
   });
 

@@ -835,6 +835,13 @@ export class TenantDirectory extends DurableObject {
         return { completed: false, previousKeyId: expectedActiveKeyId, activeKeyId: newKeyId, verifyOnlyUntil };
       }
 
+      const rewrap = sql.exec(
+        "SELECT operation_id FROM tenant_directory_execution_key_rewrap_operations WHERE tenant_id=? AND status='in_progress'",
+        tenantId,
+      ).toArray()[0];
+      if (rewrap) {
+        throw fail("EXECUTION_KEY_REWRAP_IN_PROGRESS", "Signing-key rotation is paused while this tenant's envelopes are being rewrapped.");
+      }
       const active = sql.exec(
         "SELECT key_id FROM tenant_directory_execution_signing_keys WHERE tenant_id=? AND status='active'",
         tenantId,
@@ -1225,6 +1232,14 @@ export class TenantDirectory extends DurableObject {
         tenantId,
       ).toArray()[0];
       if (active) return active;
+
+      const rewrap = sql.exec(
+        "SELECT operation_id FROM tenant_directory_execution_key_rewrap_operations WHERE tenant_id=? AND status='in_progress'",
+        tenantId,
+      ).toArray()[0];
+      if (rewrap) {
+        throw fail("EXECUTION_KEY_REWRAP_IN_PROGRESS", "New signing-key provisioning is paused while this tenant's envelopes are being rewrapped.");
+      }
 
       // A retired tenant key is an explicit trust-boundary change, not a
       // request to silently mint a replacement during an ordinary claim.

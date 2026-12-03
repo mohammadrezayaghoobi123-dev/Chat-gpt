@@ -91,7 +91,7 @@ A changed Task, changed Lease Generation, competing executor, consumed permit JT
 - **Lost TenantDirectory response:** retry the same startReservationId and request digest. Directory returns the same immutable reservation.
 - **Signer unavailable after reservation commit:** keep the reservation. Retry permit issuance for that same reservation; do not insert a second reservation.
 - **Lost Ledger acknowledgement after Lease commit:** the Ledger recognizes the same startReservationId and Lease Generation and returns the original committed result without creating a new Lease Generation or consuming another permit.
-- **Lease changed before Ledger finalization:** reject the stale finalization. Do not silently overwrite the new Lease. Reconcile from the actual Ledger row and create a fresh reservation only for the genuinely next generation.
+- **Lease or Task snapshot changed before Ledger finalization:** reject the stale finalization. Do not silently overwrite the new Task or Lease, and do not consume its Worker assertion or permit. In the same Ledger-local transaction, append an immutable `orchestrator_execution_start_fence_events` row binding the stale Directory reservation, request digest, claim operation, expected/observed Task version, expected/observed Lease generation, and exact stale reason. The Directory reservation remains immutable and is never deleted or updated. The fenced `claimOperationId` is terminal and replays as `EXECUTION_START_STALE`; a new logical claim must use a new signed operation ID and a fresh Directory reservation for the next generation `max(current Lease generation, highest fenced generation) + 1`.
 - **Legacy Task or legacy Receipt without complete policy snapshot:** fail closed. Do not synthesize action, resource, membership, epoch, decision or permit claims from current state.
 - **Signer/key unavailable, key revoked, unknown key ID, invalid signature, expiry, or malformed claims:** fail closed before Lease creation.
 - **Post-reservation external effects:** the durable reservation is the boundary. The system may report the later revocation, but must not claim it canceled an external effect already authorized after that boundary.
@@ -117,6 +117,8 @@ The reservation itself is immutable. Permit issuance/reissuance, if stored, is a
 
 The Ledger records one-time consumed permit JTIs and the stable reservation ID used for each resulting Lease Generation. Uniqueness prevents a second executor or replay from creating another Lease for the same reservation.
 
+The Ledger also records stale Phase-C finalizations in an append-only `orchestrator_execution_start_fence_events` table (schema v19). Fence rows are keyed by the immutable Directory reservation ID and uniquely bind the tenant/project/task/Lease Generation and claim operation. They preserve the request digest, preflight and observed Task versions, preflight and observed Lease generations, failure reason, and timestamp. Fence rows have no update/delete path. Future generation selection uses the maximum of the persisted Lease generation and the latest fenced generation; historical Directory reservations and their audit records remain untouched.
+
 Existing v15 receipts are not backfilled with policy fields that were not captured at admission. New admission claims must bind action and resource digest before the Ledger can permit a start. Any additive schema migration must be monotonic, marker-guarded, and tested for one-time execution and reconstruction.
 
 ## 7. Adversarial acceptance matrix
@@ -130,7 +132,7 @@ Existing v15 receipts are not backfilled with policy fields that were not captur
 | Exact reservation retry after lost acknowledgement | Same reservation ID and request digest; one reservation row |
 | Same reservation ID with different Task/Executor/Generation | Conflict; no second reservation |
 | Different reservation ID for the same Task/Lease Generation | Conflict |
-| Task version/state or Lease Generation changes before finalization | Deny; no Lease or permit consumption |
+| Task version/state or Lease Generation changes before finalization | Deny; no Lease or permit consumption; append one immutable Ledger Fence; a new operation ID may retry only at the next generation |
 | Wrong tenant, project, principal, task digest, action, resource or executor | Deny; no Ledger side effects |
 | Invalid signature, unknown/revoked key, wrong issuer/audience, expiry | Deny; no Lease |
 | Permit JTI replay or second executor | Deny; preserve first committed Lease |
@@ -149,4 +151,22 @@ Existing v15 receipts are not backfilled with policy fields that were not captur
 6. A separate data-impact plan covers v15 quarantine of legacy Task/Lease/Outbox state and a recovery rehearsal.
 7. Only after source gates pass may a separate Staging plan be prepared. Live bindings, signer keys, namespaces, Cron and Staging/Production remain disabled until a separately reviewed operational change is approved.
 
-**Current classification:** owner decision APPROVED; protocol specification RECORDED; source implementation NOT YET CLOSED; Staging/Production NOT AUTHORIZED.
+**Current classification:** owner decision APPROVED; protocol specification RECORDED; source implementation partially verified; remaining adversarial and operational release gates remain OPEN; Staging/Production NOT AUTHORIZED.
+
+
+## Exact-head stale-snapshot recovery verification — 2026-12-03
+
+- Exact source ref: `bb4a5d371532a3e815aded56f9b8f2241377879b`.
+- Ledger schema v19 adds append-only `orchestrator_execution_start_fence_events`; TenantDirectory reservation rows remain immutable and are not deleted or modified.
+- Phase C now compares the Task's SQL version/state/updated_at and canonical task JSON, the complete Admission Receipt projection, and all persisted Lease fields against the Phase-A snapshot.
+- A stale Task or Lease mismatch appends a Ledger Fence in the same local transaction as the stale result. The failed Worker assertion and Start Permit are not consumed, and no Lease is assigned by the stale operation.
+- Preflight selects the next generation from `max(current Lease generation, highest fenced generation) + 1`. The old fenced operation ID is terminal; a fresh operation ID is required for a new reservation.
+- Real Durable Object regression tests cover both post-reservation Task mutation (fence generation 1, recovery Lease generation 2) and post-reservation Lease mutation (fence generation 2, recovery Lease generation 3). They also assert Directory history retains the original reservations, Fence rows cannot be updated/deleted, and the original Worker assertion remains unconsumed.
+- The initial RED test was observed on exact commit `85db69795b0ccca659fe4f3cf61473e8ee1ff7bd`: after a real Directory reservation and a Task mutation, the next claim failed because the same immutable Task/Generation reservation blocked reuse. The test then passed after the Ledger Fence/generation recovery implementation.
+- Exact-head Cloud Engineering Connector CI run `47090366029`: **SUCCESS** — 220 Node tests; 31 Vitest files / 254 tests; npm audit 0 vulnerabilities; syntax checks and default/Staging Wrangler dry-runs succeeded. Post-deploy Staging smoke was **SKIPPED**.
+- Exact-head Full History Secret Scan run `47090366204`: **SUCCESS** — PR diff, merge-resolution diffs, reachable Git object database, and fetched-ref/reachable-commit scans all completed.
+- The PR remains Open/Draft, unmerged; formal GitHub review submissions remain 0. No live Cloudflare resources, Staging, Production, secrets, or namespaces were changed.
+- Remaining gaps are separate: deterministic reserve-first/revoke-first ordering evidence, signing-key lifecycle, competing-executor/permit-JTI replay matrix, Scheduler provenance, retention/archival/cost controls, and live migration/rollback rehearsal.
+
+**Current classification:** stale Task/Lease snapshot recovery is source-implemented and exact-head CI-tested; the broader protocol is still **NOT RELEASE-CLOSED**. Staging/Production remain **NOT AUTHORIZED**.
+

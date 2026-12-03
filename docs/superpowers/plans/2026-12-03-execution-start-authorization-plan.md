@@ -170,3 +170,57 @@ The current Ledger implementation adds an append-only fence event when a Directo
 ### Residual crash window — OPEN
 
 The current flow does not persist a Ledger-side claim-attempt intent before calling TenantDirectory. If the Ledger Durable Object is evicted after Directory commits the reservation but before Phase C can write a fence, and the Task changes before the retry, the new snapshot may calculate the already-reserved generation again. Directory's uniqueness boundary correctly rejects the second reservation, but no Ledger fence may exist yet to advance the generation. Add a durable pre-RPC intent and an eviction-after-reservation-plus-Task-change test before claiming crash-complete recovery. The intent must be written before the external RPC, fenced atomically when superseded, and checked by every late finalizer so an older in-flight request cannot commit after a newer attempt supersedes it.
+
+
+---
+
+## Durable intent, late-response fencing and concurrent replay — 2026-12-03 (Schema v20)
+
+This section supersedes the earlier "Residual crash window" statement above.
+
+### Implemented Ledger intent protocol
+
+Before the external TenantDirectory RPC, OrchestratorLedger now persists a PREPARED execution-start attempt in its own SQLite transaction. The attempt binds the stable reservation ID and request digest to tenant/project/task, claim operation, executor, Lease Generation, and canonical Task, Admission Receipt and Lease snapshot digests.
+
+The attempt table is append-only at the identity level and supports only one-way terminal transitions:
+
+- `PREPARED -> COMMITTED`: in the same Ledger transaction as the Start Receipt, Permit JTI / Worker assertion consumption and Lease assignment.
+- `PREPARED -> FENCED`: atomically with an immutable v19 fence event when the Task, Receipt, Lease or expected generation has changed.
+- `PREPARED -> REJECTED`: only after a definite authorization-stale result from TenantDirectory.
+
+There is one PREPARED attempt per tenant/project/task/Lease Generation and one logical claim operation per tenant/project. UPDATE/DELETE of attempt identities and DELETE of attempts are blocked by SQLite guards. The next generation is computed from the current Lease and all committed stale-generation fence events.
+
+### Verified adversarial/recovery cases
+
+- [x] Persist the PREPARED intent before the Directory RPC and preserve it across Ledger Durable Object eviction.
+- [x] Simulate Directory commit followed by a lost response, mutate the Task, evict Ledger, and recover with generation 2 and a new Directory reservation.
+- [x] Verify the original intent becomes FENCED and the recovered intent becomes COMMITTED; the old operation remains stale after recovery.
+- [x] Hold an original Directory response after its reservation commits; allow a newer operation to fence the old intent and commit generation 2; release the old response and prove it cannot overwrite the newer Lease or consume its Worker assertion.
+- [x] Race two concurrent requests with the same claimOperationId and prove both receive the same committed Lease result (one primary response, one replay), with exactly one Ledger Receipt and one Directory Reservation.
+- [x] Preserve the public conflict response for distinct concurrent claim operations; an internal PREPARED collision maps to NO_TASK_AVAILABLE.
+- [x] Verify signer outage leaves the same PREPARED intent and immutable Directory reservation recoverable with the same logical operation.
+- [x] Re-run schema readiness, legacy migration and tenant/project scope migration tests at schema version 20.
+
+### Exact-head evidence — 2026-12-03
+
+- PR head: `67770b2c28345a4298fb99cdb944650ad1d94021`.
+- Cloud Engineering Connector CI run `47096211984`: **SUCCESS**.
+  - Node: 220 passed / 0 failed.
+  - Vitest: 31 files, 257 passed / 0 failed.
+  - npm audit: 0 vulnerabilities reported.
+  - JavaScript syntax checks and Wrangler default/Staging dry-runs passed.
+  - Post-deploy Staging smoke: SKIPPED; no deployment occurred.
+- Full History Secret Scan run `47096212043`: **SUCCESS**; all 12 stages completed, including PR diff, merge-resolution diffs, reachable Git object audit and fetched-ref/reachable-commit scan. The separate historical allowlist-necessity proof remains UNKNOWN / NOT RUN.
+
+### Remaining release gates — OPEN / UNKNOWN
+
+1. Authenticated tenant signing-key rotation, verify-only transition and revocation APIs, including in-flight signing and recovery, remain incomplete. Schema transition constraints are not a complete key lifecycle.
+2. The two Directory revocation/reservation orderings have not both been deterministically forced by separate tests. The concurrent race test permits either serialized outcome; it does not prove both orderings independently.
+3. Scheduler `ScheduledController` provenance is not established.
+4. Retention/archival/cost controls for immutable attempts, reservation/fence records and audit events are not verified.
+5. The live Cloudflare account still lacks the source-declared Ledger/Directory namespaces and Admission Signer Workers/bindings. No live resources, Secrets, namespaces or bindings were changed.
+6. v15–v20 migration, legacy quarantine, backup/restore and rollback rehearsal have not been performed against live or isolated production-like storage.
+7. No Staging deployment/smoke or Production release is approved. OpenClaw executor-to-Ledger Lease integration remains unestablished.
+8. No independent formal review is recorded for PR #557.
+
+Keep PR #557 Open/Draft. Source-level intent/recovery tests and green CI are not Staging acceptance or Production authorization.

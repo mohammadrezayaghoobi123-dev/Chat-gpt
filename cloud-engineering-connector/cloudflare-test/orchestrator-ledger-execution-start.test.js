@@ -233,7 +233,7 @@ describe("OrchestratorLedger atomic execution-start reservation", () => {
         END
       `);
 
-      await expect(claim(instance, taskId, now + 1, firstAssertion))
+      await expect(claim(instance, taskId, now + 1, firstAssertion, 30_000, claimOperationId))
         .rejects.toThrow("forced_execution_start_receipt_abort");
       expect(leaseRow(instance, taskId)).toBeNull();
       expect(startReceiptRows(instance, taskId)).toEqual([]);

@@ -222,7 +222,8 @@ describe("OrchestratorLedger atomic execution-start reservation", () => {
     await runInDurableObject(ledger, async instance => {
       const taskId = "execution-start-rollback-task";
       const { created, now } = await makeTask(instance, taskId);
-      const firstAssertion = await agentAssertion("claimTask", taskId, now + 1);
+      const claimOperationId = "claim-operation-rollback-" + taskId;
+      const firstAssertion = await agentAssertion("claimTask", taskId, now + 1, claimOperationId);
       instance.ctx.storage.sql.exec(`
         CREATE TRIGGER reject_execution_start_receipt
         BEFORE INSERT ON orchestrator_execution_start_receipts
@@ -253,8 +254,8 @@ describe("OrchestratorLedger atomic execution-start reservation", () => {
       expect(reservations).toHaveLength(1);
 
       instance.ctx.storage.sql.exec("DROP TRIGGER reject_execution_start_receipt");
-      const retryAssertion = await agentAssertion("claimTask", taskId, now + 2);
-      const retried = await claim(instance, taskId, now + 2, retryAssertion);
+      const retryAssertion = await agentAssertion("claimTask", taskId, now + 2, claimOperationId);
+      const retried = await claim(instance, taskId, now + 2, retryAssertion, 30_000, claimOperationId);
       expect(retried).toMatchObject({
         claimed: true,
         leaseGeneration: 1,

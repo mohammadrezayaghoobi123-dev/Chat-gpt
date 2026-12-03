@@ -13,6 +13,7 @@ const MAX_GRANT_LIFETIME_SECONDS = 300;
 const MAX_FUTURE_SKEW_SECONDS = 30;
 
 const CLAIM_KEYS = Object.freeze([
+  "action",
   "admissionId",
   "aud",
   "exp",
@@ -28,6 +29,7 @@ const CLAIM_KEYS = Object.freeze([
   "policyRuleVersion",
   "policyScopeEpoch",
   "projectId",
+  "resourceDigest",
   "sub",
   "taskDigest",
   "taskId",
@@ -325,6 +327,8 @@ function validateClaimsInput(expected) {
   if (now !== undefined && (!Number.isSafeInteger(now) || now < 1)) throw reject();
 
   requireIdentifier(expected.principalId);
+  requireIdentifier(expected.action);
+  requireDigest(expected.resourceDigest);
   requireIdentifier(expected.tenantId);
   requireIdentifier(expected.projectId);
   requireIdentifier(expected.taskId);
@@ -341,7 +345,7 @@ function validateClaimsInput(expected) {
     throw reject();
   }
   if (expected.policyRuleResourceDigest !== "*" &&
-      expected.policyRuleResourceDigest !== expected.taskDigest) throw reject();
+      expected.policyRuleResourceDigest !== expected.resourceDigest) throw reject();
   requirePositiveInteger(expected.issuedAt);
   requirePositiveInteger(expected.expiresAt);
   if (expected.expiresAt <= expected.issuedAt ||
@@ -362,8 +366,10 @@ function claimsForSigning(expected) {
     iss: "tenant-directory",
     aud: "orchestrator-ledger",
     sub: expected.principalId,
+    action: expected.action,
     tenantId: expected.tenantId,
     projectId: expected.projectId,
+    resourceDigest: expected.resourceDigest,
     taskId: expected.taskId,
     taskDigest: expected.taskDigest,
     idempotencyKeyDigest: expected.idempotencyKeyDigest,
@@ -441,6 +447,8 @@ export function decodeTaskAdmissionGrantClaims(token) {
         claims.aud !== "orchestrator-ledger") throw reject();
     validateClaimsInput({
       principalId: claims.sub,
+      action: claims.action,
+      resourceDigest: claims.resourceDigest,
       tenantId: claims.tenantId,
       projectId: claims.projectId,
       taskId: claims.taskId,

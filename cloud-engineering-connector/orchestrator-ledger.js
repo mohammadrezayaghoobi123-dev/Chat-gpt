@@ -2,9 +2,12 @@ import { DurableObject } from "cloudflare:workers";
 import { transitionTask as transitionTaskCore, TASK_STATES, isTerminalTaskState } from "./orchestrator-core.js";
 import { assertAgentRoundLimit } from "./orchestrator-protocol.js";
 import { canonicalJson, sha256Canonical, validateMessageEnvelope } from "./orchestrator-protocol.js";
-import { verifyWorkerAssertion } from "./orchestrator-worker-identity.js";
+import { createAgentWorkerAssertion, verifyWorkerAssertion } from "./orchestrator-worker-identity.js";
+import { createTenantDirectoryAdapters } from "./identity/tenant-directory-adapter.js";
+import { verifyExecutionStartPermit } from "./orchestrator-execution-permit.js";
 import { isReconciliationEvidenceTimeValidAt, verifyReconciliationEvidence } from "./orchestrator-reconciliation-evidence.js";
 import { verifyOwnerAssertion } from "./orchestrator-owner-assertion.js";
+import { admissionTextDigest, decodeTaskAdmissionGrantClaims, normalizeTaskForAdmission, taskAdmissionDigest, taskAdmissionGrantDigest, verifyTaskAdmissionGrant } from "./orchestrator-admission.js";
 
 const SHA256 = /^[a-f0-9]{64}$/;
 const IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/;
@@ -133,6 +136,96 @@ function consumeWorkerAssertion(sql, assertion, nowMs) {
   return effectiveNowMs;
 }
 
+function recordExecutionStartFenceInTransaction(sql, {
+  startReservationId,
+  requestDigest,
+  taskId,
+  tenantId,
+  projectId,
+  claimOperationId,
+  leaseGeneration,
+  preflightTaskVersion,
+  observedTaskVersion,
+  preflightLeaseGeneration,
+  observedLeaseGeneration,
+  reason,
+  createdAt,
+}) {
+  sql.exec(
+    "INSERT INTO orchestrator_execution_start_fence_events (" +
+      "start_reservation_id, request_digest, task_id, tenant_id, project_id, claim_operation_id, " +
+      "lease_generation, preflight_task_version, observed_task_version, " +
+      "preflight_lease_generation, observed_lease_generation, reason, created_at" +
+    ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    startReservationId,
+    requestDigest,
+    taskId,
+    tenantId,
+    projectId,
+    claimOperationId,
+    leaseGeneration,
+    preflightTaskVersion,
+    observedTaskVersion,
+    preflightLeaseGeneration,
+    observedLeaseGeneration,
+    reason,
+    createdAt,
+  );
+}
+
+function fencePreparedExecutionStartAttemptInTransaction(sql, attempt, {
+  observedTaskRow,
+  observedLease,
+  reason,
+  nowMs,
+}) {
+  recordExecutionStartFenceInTransaction(sql, {
+    startReservationId: attempt.start_reservation_id,
+    requestDigest: attempt.request_digest,
+    taskId: attempt.task_id,
+    tenantId: attempt.tenant_id,
+    projectId: attempt.project_id,
+    claimOperationId: attempt.claim_operation_id,
+    leaseGeneration: attempt.lease_generation,
+    preflightTaskVersion: attempt.preflight_task_version,
+    observedTaskVersion: observedTaskRow?.version ?? null,
+    preflightLeaseGeneration: attempt.preflight_lease_generation,
+    observedLeaseGeneration: observedLease?.lease_generation ?? 0,
+    reason,
+    createdAt: nowMs,
+  });
+  sql.exec(
+    "UPDATE orchestrator_execution_start_attempts SET status = 'FENCED', fence_reason = ?, updated_at = ? " +
+      "WHERE start_reservation_id = ? AND status = 'PREPARED'",
+    reason, nowMs, attempt.start_reservation_id,
+  );
+  const updated = sql.exec(
+    "SELECT status, fence_reason FROM orchestrator_execution_start_attempts WHERE start_reservation_id = ?",
+    attempt.start_reservation_id,
+  ).toArray()[0];
+  if (!updated || updated.status !== "FENCED" || updated.fence_reason !== reason) {
+    throw fail("Execution-start attempt fence did not commit its terminal state.", "LEDGER_SCHEMA_CORRUPT");
+  }
+}
+
+function transitionExecutionStartAttemptInTransaction(sql, startReservationId, status, nowMs) {
+  if (!["COMMITTED", "REJECTED"].includes(status)) {
+    throw new TypeError("Unsupported execution-start attempt terminal state.");
+  }
+  sql.exec(
+    "UPDATE orchestrator_execution_start_attempts SET status = ?, updated_at = ? " +
+      "WHERE start_reservation_id = ? AND status = 'PREPARED'",
+    status, nowMs, startReservationId,
+  );
+  const updated = sql.exec(
+    "SELECT status FROM orchestrator_execution_start_attempts WHERE start_reservation_id = ?",
+    startReservationId,
+  ).toArray()[0];
+  if (!updated || updated.status !== status) {
+    throw fail("Execution-start attempt transition did not commit.", "LEDGER_SCHEMA_CORRUPT");
+  }
+}
+
 function taskFromRow(row) {
   return row ? parseJson(row.task_json, "task") : null;
 }
@@ -150,6 +243,12 @@ function syncClaimCandidateInTransaction(sql, taskId) {
     WHERE task.task_id = ?
       AND task.state IN ('SCHEDULED','RUNNING','VERIFYING')
       AND COALESCE(json_extract(task.task_json, '$.executorId'), json_extract(task.task_json, '$.assignedAgentId')) IS NOT NULL
+      AND EXISTS (
+        SELECT 1 FROM orchestrator_task_admission_receipts AS admission
+        WHERE admission.task_id = task.task_id
+          AND admission.tenant_id = task.tenant_id
+          AND admission.project_id = task.project_id
+      )
       AND NOT EXISTS (
         SELECT 1 FROM orchestrator_execution_leases AS lease
         WHERE lease.task_id = task.task_id AND lease.worker_id IS NOT NULL
@@ -233,6 +332,39 @@ function outboxFromRow(row) {
   };
 }
 
+function hasTaskAdmissionReceipt(sql, { taskId, tenantId, projectId }) {
+  return Boolean(sql.exec(
+    "SELECT 1 FROM orchestrator_task_admission_receipts WHERE task_id = ? AND tenant_id = ? AND project_id = ? LIMIT 1",
+    taskId, tenantId, projectId,
+  ).toArray()[0]);
+}
+function taskAdmissionReceiptFromRow(row) {
+  if (!row) return null;
+  return {
+    admissionId: row.admission_id,
+    jti: row.jti,
+    taskId: row.task_id,
+    tenantId: row.tenant_id,
+    projectId: row.project_id,
+    principalId: row.principal_id,
+    action: row.action ?? "",
+    resourceDigest: row.resource_digest ?? "",
+    taskDigest: row.task_digest,
+    idempotencyKeyDigest: row.idempotency_key_digest,
+    inputHash: row.input_hash,
+    membershipId: row.membership_id,
+    membershipVersion: row.membership_version,
+    policyScopeEpoch: row.policy_scope_epoch,
+    policyRuleVersion: row.policy_rule_version,
+    policyRuleResourceDigest: row.policy_rule_resource_digest,
+    policyDecisionId: row.policy_decision_id,
+    issuedAt: row.issued_at,
+    expiresAt: row.expires_at,
+    keyId: row.key_id,
+    grantDigest: row.grant_digest,
+    createdAt: row.created_at,
+  };
+}
 function tenantProjectIdempotencyKey(tenantId, projectId, idempotencyKey) {
   // The reserved legacy scope is valid only for rows being migrated; public
   // APIs independently require a verified, non-legacy tenant/project scope.
@@ -266,6 +398,9 @@ function enqueueOutboxInTransaction(sql, input) {
     input.taskId, input.tenantId, input.projectId,
   ).toArray()[0];
   if (!taskScope) return { enqueued: false, reason: "TASK_NOT_FOUND" };
+  if (!hasTaskAdmissionReceipt(sql, input)) {
+    return { enqueued: false, reason: "TASK_ADMISSION_REQUIRED" };
+  }
   const existing = sql.exec(
     "SELECT * FROM orchestrator_outbox_events WHERE idempotency_key = ? AND tenant_id = ? AND project_id = ?",
     input.idempotencyKey, input.tenantId, input.projectId,
@@ -753,7 +888,434 @@ export class OrchestratorLedger extends DurableObject {
         "Bind Outbox receipts to the authorizing Lease generation; keep legacy receipts unverified at generation zero",
       );
     });
+    // Schema v15: persist an immutable, one-time Admission Receipt before a
+    // Task can enter the claimable projection. Legacy Tasks are not backfilled:
+    // they remain unadmitted until an explicit, independently authorized migration.
+    this.ctx.storage.transactionSync(() => {
+      sql.exec(`
+        CREATE TABLE IF NOT EXISTS orchestrator_task_admission_receipts (
+          admission_id TEXT PRIMARY KEY,
+          jti TEXT NOT NULL UNIQUE,
+          task_id TEXT NOT NULL UNIQUE REFERENCES orchestrator_tasks(task_id) ON DELETE RESTRICT,
+          tenant_id TEXT NOT NULL,
+          project_id TEXT NOT NULL,
+          principal_id TEXT NOT NULL,
+          action TEXT NOT NULL DEFAULT '' CHECK(action = '' OR length(action) BETWEEN 1 AND 128),
+          resource_digest TEXT NOT NULL DEFAULT '' CHECK(resource_digest = '' OR (length(resource_digest) = 64 AND resource_digest NOT GLOB '*[^0-9a-f]*')),
+          task_digest TEXT NOT NULL CHECK(length(task_digest) = 64 AND task_digest NOT GLOB '*[^0-9a-f]*'),
+          idempotency_key_digest TEXT NOT NULL CHECK(length(idempotency_key_digest) = 64 AND idempotency_key_digest NOT GLOB '*[^0-9a-f]*'),
+          input_hash TEXT NOT NULL CHECK(length(input_hash) = 64 AND input_hash NOT GLOB '*[^0-9a-f]*'),
+          membership_id TEXT NOT NULL,
+          membership_version INTEGER NOT NULL CHECK(membership_version > 0),
+          policy_scope_epoch INTEGER NOT NULL CHECK(policy_scope_epoch >= 0),
+          policy_rule_version INTEGER NOT NULL CHECK(policy_rule_version > 0),
+          policy_rule_resource_digest TEXT NOT NULL,
+          policy_decision_id TEXT NOT NULL,
+          issued_at INTEGER NOT NULL CHECK(issued_at > 0),
+          expires_at INTEGER NOT NULL CHECK(expires_at > issued_at),
+          key_id TEXT NOT NULL,
+          grant_digest TEXT NOT NULL CHECK(length(grant_digest) = 64 AND grant_digest NOT GLOB '*[^0-9a-f]*'),
+          created_at INTEGER NOT NULL,
+          UNIQUE(tenant_id, project_id, idempotency_key_digest)
+        )
+      `);
+      sql.exec("CREATE INDEX IF NOT EXISTS orchestrator_task_admission_receipts_by_scope ON orchestrator_task_admission_receipts(tenant_id, project_id, task_id)");
+      sql.exec(`
+        CREATE TRIGGER IF NOT EXISTS orchestrator_task_admission_receipts_no_update
+        BEFORE UPDATE ON orchestrator_task_admission_receipts
+        BEGIN SELECT RAISE(ABORT, 'TASK_ADMISSION_RECEIPT_IMMUTABLE'); END
+      `);
+      sql.exec(`
+        CREATE TRIGGER IF NOT EXISTS orchestrator_task_admission_receipts_no_delete
+        BEFORE DELETE ON orchestrator_task_admission_receipts
+        BEGIN SELECT RAISE(ABORT, 'TASK_ADMISSION_RECEIPT_IMMUTABLE'); END
+      `);
+      const applied = sql.exec(
+        "SELECT version FROM orchestrator_schema_migrations WHERE version = 15",
+      ).toArray()[0];
+      if (applied) return;
 
+      // The quarantine below is a one-time migration effect, not a recurring
+      // repair loop. All runtime entry points independently fail closed for
+      // Tasks without an Admission Receipt after this marker is committed.
+      // Legacy Tasks without an Admission Receipt are quarantined from the
+      // claim index. No synthetic Receipt is created during this migration.
+      sql.exec(`
+        DELETE FROM orchestrator_claim_candidates
+        WHERE NOT EXISTS (
+          SELECT 1 FROM orchestrator_task_admission_receipts AS admission
+          WHERE admission.task_id = orchestrator_claim_candidates.task_id
+            AND admission.tenant_id = orchestrator_claim_candidates.tenant_id
+            AND admission.project_id = orchestrator_claim_candidates.project_id
+        )
+      `);
+      // Old in-flight/pending delivery attempts without an Admission Receipt
+      // are quarantined. Incrementing the generation fences any late Publisher
+      // acknowledgement from before this migration.
+      const admissionMigrationNow = Date.now();
+      // Invalidate every pre-Admission execution Lease. A late worker's
+      // generation cannot renew, release, or transition after this boundary.
+      sql.exec(`
+        UPDATE orchestrator_execution_leases
+        SET worker_id = NULL,
+            lease_generation = lease_generation + 1,
+            lease_until = 0,
+            updated_at = ?
+        WHERE (worker_id IS NOT NULL OR lease_until != 0)
+          AND NOT EXISTS (
+            SELECT 1 FROM orchestrator_task_admission_receipts AS admission
+            WHERE admission.task_id = orchestrator_execution_leases.task_id
+              AND admission.tenant_id = orchestrator_execution_leases.tenant_id
+              AND admission.project_id = orchestrator_execution_leases.project_id
+          )
+      `, admissionMigrationNow);
+      sql.exec(`
+        UPDATE orchestrator_outbox_events
+        SET status = 'PENDING',
+            retry_state = 'DEAD_LETTER',
+            last_error_code = 'TASK_ADMISSION_REQUIRED',
+            dead_lettered_at = COALESCE(dead_lettered_at, ?),
+            lease_worker_id = NULL,
+            lease_generation = lease_generation + 1,
+            lease_until = 0,
+            updated_at = ?
+        WHERE retry_state != 'DEAD_LETTER'
+          AND NOT EXISTS (
+            SELECT 1 FROM orchestrator_task_admission_receipts AS admission
+            WHERE admission.task_id = orchestrator_outbox_events.task_id
+              AND admission.tenant_id = orchestrator_outbox_events.tenant_id
+              AND admission.project_id = orchestrator_outbox_events.project_id
+          )
+      `, admissionMigrationNow, admissionMigrationNow);
+      sql.exec(
+        "INSERT INTO orchestrator_schema_migrations (version, applied_at, description) VALUES (15, ?, ?)",
+        Date.now(),
+        "Require an immutable TenantDirectory-signed Admission Receipt for every newly created Task; atomically persist Task, Receipt and admission Outbox event",
+      );
+    });
+
+    // Schema v16: persist the authorization action and resource digest captured
+    // by the Admission Grant. Legacy v15 rows remain empty and non-executable.
+    this.ctx.storage.transactionSync(() => {
+      const applied = sql.exec(
+        "SELECT version FROM orchestrator_schema_migrations WHERE version = 16",
+      ).toArray()[0];
+      if (applied) return;
+      const columns = new Set(
+        sql.exec("PRAGMA table_info(orchestrator_task_admission_receipts)")
+          .toArray().map(row => row.name),
+      );
+      if (!columns.has("action")) {
+        sql.exec("ALTER TABLE orchestrator_task_admission_receipts ADD COLUMN action TEXT NOT NULL DEFAULT '' CHECK(action = '' OR length(action) BETWEEN 1 AND 128)");
+      }
+      if (!columns.has("resource_digest")) {
+        sql.exec("ALTER TABLE orchestrator_task_admission_receipts ADD COLUMN resource_digest TEXT NOT NULL DEFAULT '' CHECK(resource_digest = '' OR (length(resource_digest) = 64 AND resource_digest NOT GLOB '*[^0-9a-f]*'))");
+      }
+      sql.exec(
+        "INSERT INTO orchestrator_schema_migrations (version, applied_at, description) VALUES (16, ?, ?)",
+        Date.now(),
+        "Bind Admission Receipts to the exact authorized action and resource digest; preserve legacy rows as unscoped",
+      );
+    });
+
+
+    // Schema v17: bind each committed Lease generation to one immutable,
+    // tenant-scoped Start Reservation and its one-time Ed25519 Permit JTI.
+    this.ctx.storage.transactionSync(() => {
+      const applied = sql.exec(
+        "SELECT version FROM orchestrator_schema_migrations WHERE version = 17",
+      ).toArray()[0];
+      const leaseColumns = new Set(
+        sql.exec("PRAGMA table_info(orchestrator_execution_leases)").toArray().map(row => row.name),
+      );
+      if (!leaseColumns.has("start_reservation_id")) {
+        sql.exec("ALTER TABLE orchestrator_execution_leases ADD COLUMN start_reservation_id TEXT");
+      }
+      if (!leaseColumns.has("execution_permit_jti")) {
+        sql.exec("ALTER TABLE orchestrator_execution_leases ADD COLUMN execution_permit_jti TEXT");
+      }
+      sql.exec(
+        "CREATE TABLE IF NOT EXISTS orchestrator_execution_start_receipts (" +
+        "start_reservation_id TEXT PRIMARY KEY, permit_jti TEXT NOT NULL UNIQUE, " +
+        "task_id TEXT NOT NULL REFERENCES orchestrator_tasks(task_id) ON DELETE RESTRICT, " +
+        "tenant_id TEXT NOT NULL, project_id TEXT NOT NULL, principal_id TEXT NOT NULL, executor_id TEXT NOT NULL, " +
+        "lease_generation INTEGER NOT NULL CHECK(lease_generation > 0), " +
+        "request_digest TEXT NOT NULL CHECK(length(request_digest) = 64 AND request_digest NOT GLOB '*[^0-9a-f]*'), " +
+        "permit_digest TEXT NOT NULL CHECK(length(permit_digest) = 64 AND permit_digest NOT GLOB '*[^0-9a-f]*'), " +
+        "issued_at INTEGER NOT NULL CHECK(issued_at > 0), " +
+        "expires_at INTEGER NOT NULL CHECK(expires_at > issued_at), " +
+        "consumed_at INTEGER NOT NULL CHECK(consumed_at > 0), " +
+        "UNIQUE(task_id, tenant_id, project_id, lease_generation))"
+      );
+      sql.exec(
+        "CREATE INDEX IF NOT EXISTS orchestrator_execution_start_receipts_by_scope " +
+        "ON orchestrator_execution_start_receipts(tenant_id, project_id, task_id, lease_generation)"
+      );
+      sql.exec(
+        "CREATE TRIGGER IF NOT EXISTS orchestrator_execution_start_receipts_no_update " +
+        "BEFORE UPDATE ON orchestrator_execution_start_receipts " +
+        "BEGIN SELECT RAISE(ABORT, 'EXECUTION_START_RECEIPT_IMMUTABLE'); END"
+      );
+      sql.exec(
+        "CREATE TRIGGER IF NOT EXISTS orchestrator_execution_start_receipts_no_delete " +
+        "BEFORE DELETE ON orchestrator_execution_start_receipts " +
+        "BEGIN SELECT RAISE(ABORT, 'EXECUTION_START_RECEIPT_IMMUTABLE'); END"
+      );
+      if (!applied) {
+        // A pre-v17 active Lease has no cryptographically bound Directory
+        // reservation. Fence it exactly once at the migration boundary so an
+        // old Worker cannot renew or release it after Start Permits become
+        // mandatory. Do not synthesize receipts or authorization metadata.
+        const unsafeLegacyLease = sql.exec(
+          "SELECT task_id FROM orchestrator_execution_leases AS lease " +
+          "WHERE (lease.worker_id IS NOT NULL OR lease.lease_until <> 0 OR " +
+          "lease.start_reservation_id IS NOT NULL OR lease.execution_permit_jti IS NOT NULL) " +
+          "AND NOT EXISTS (" +
+            "SELECT 1 FROM orchestrator_execution_start_receipts AS receipt " +
+            "WHERE receipt.task_id = lease.task_id " +
+            "AND receipt.tenant_id = lease.tenant_id AND receipt.project_id = lease.project_id " +
+            "AND receipt.lease_generation = lease.lease_generation " +
+            "AND receipt.start_reservation_id = lease.start_reservation_id " +
+            "AND receipt.permit_jti = lease.execution_permit_jti" +
+          ") AND lease.lease_generation >= 9007199254740991 LIMIT 1"
+        ).toArray()[0];
+        if (unsafeLegacyLease) {
+          throw fail(
+            "Schema v17 cannot safely fence a legacy Lease generation outside the supported integer range.",
+            "LEDGER_SCHEMA_CORRUPT",
+          );
+        }
+        const fenceAt = Date.now();
+        sql.exec(
+          "UPDATE orchestrator_execution_leases AS lease " +
+          "SET worker_id = NULL, lease_generation = lease_generation + 1, " +
+          "lease_until = 0, updated_at = ?, start_reservation_id = NULL, execution_permit_jti = NULL " +
+          "WHERE (lease.worker_id IS NOT NULL OR lease.lease_until <> 0 OR " +
+          "lease.start_reservation_id IS NOT NULL OR lease.execution_permit_jti IS NOT NULL) " +
+          "AND NOT EXISTS (" +
+            "SELECT 1 FROM orchestrator_execution_start_receipts AS receipt " +
+            "WHERE receipt.task_id = lease.task_id " +
+            "AND receipt.tenant_id = lease.tenant_id AND receipt.project_id = lease.project_id " +
+            "AND receipt.lease_generation = lease.lease_generation " +
+            "AND receipt.start_reservation_id = lease.start_reservation_id " +
+            "AND receipt.permit_jti = lease.execution_permit_jti" +
+          ")",
+          fenceAt,
+        );
+        const remainingUnboundLease = sql.exec(
+          "SELECT task_id FROM orchestrator_execution_leases AS lease " +
+          "WHERE (lease.worker_id IS NOT NULL OR lease.lease_until <> 0) " +
+          "AND NOT EXISTS (" +
+            "SELECT 1 FROM orchestrator_execution_start_receipts AS receipt " +
+            "WHERE receipt.task_id = lease.task_id " +
+            "AND receipt.tenant_id = lease.tenant_id AND receipt.project_id = lease.project_id " +
+            "AND receipt.lease_generation = lease.lease_generation " +
+            "AND receipt.start_reservation_id = lease.start_reservation_id " +
+            "AND receipt.permit_jti = lease.execution_permit_jti" +
+          ") LIMIT 1"
+        ).toArray()[0];
+        if (remainingUnboundLease) {
+          throw fail("Schema v17 left an active Lease without a committed Start Permit receipt.", "LEDGER_SCHEMA_CORRUPT");
+        }
+        sql.exec(
+          "INSERT INTO orchestrator_schema_migrations (version, applied_at, description) VALUES (17, ?, ?)",
+          fenceAt,
+          "Bind new Lease generations to immutable Start Permit receipts; fence pre-v17 active Leases once and preserve legacy rows without fabricated authorization",
+        );
+      }
+    });
+    const executionStartSchema = sql.exec(
+      "SELECT name FROM sqlite_master WHERE type='table' AND name='orchestrator_execution_start_receipts'"
+    ).toArray();
+    const executionStartTriggers = sql.exec(
+      "SELECT name FROM sqlite_master WHERE type='trigger' AND name IN (" +
+      "'orchestrator_execution_start_receipts_no_update','orchestrator_execution_start_receipts_no_delete')"
+    ).toArray();
+    const executionLeaseColumns = new Set(
+      sql.exec("PRAGMA table_info(orchestrator_execution_leases)").toArray().map(row => row.name),
+    );
+    if (executionStartSchema.length !== 1 || executionStartTriggers.length !== 2 ||
+        !executionLeaseColumns.has("start_reservation_id") ||
+        !executionLeaseColumns.has("execution_permit_jti")) {
+      throw fail("Schema version 17 requires immutable execution-start receipts and Lease permit bindings.", "LEDGER_SCHEMA_CORRUPT");
+    }
+
+    // Schema v18 adds a durable idempotency identity for each logical claim.
+    // Existing v17 receipts remain NULL; no historical operation ID is guessed.
+    this.ctx.storage.transactionSync(() => {
+      const applied = sql.exec(
+        "SELECT version FROM orchestrator_schema_migrations WHERE version = 18",
+      ).toArray()[0];
+      const columns = new Set(
+        sql.exec("PRAGMA table_info(orchestrator_execution_start_receipts)")
+          .toArray().map(row => row.name),
+      );
+      if (!columns.has("claim_operation_id")) {
+        sql.exec("ALTER TABLE orchestrator_execution_start_receipts ADD COLUMN claim_operation_id TEXT");
+      }
+      sql.exec(
+        "CREATE UNIQUE INDEX IF NOT EXISTS orchestrator_execution_start_claim_operation_unique " +
+        "ON orchestrator_execution_start_receipts(tenant_id, project_id, claim_operation_id) " +
+        "WHERE claim_operation_id IS NOT NULL",
+      );
+      if (!applied) {
+        sql.exec(
+          "INSERT INTO orchestrator_schema_migrations (version, applied_at, description) VALUES (18, ?, ?)",
+          Date.now(),
+          "Bind immutable Start Permit receipts to a caller-signed logical Claim Operation ID; preserve legacy rows as NULL",
+        );
+      }
+    });
+    const claimOperationColumns = new Set(
+      sql.exec("PRAGMA table_info(orchestrator_execution_start_receipts)")
+        .toArray().map(row => row.name),
+    );
+    const claimOperationIndex = sql.exec(
+      "SELECT name FROM sqlite_master WHERE type='index' AND name='orchestrator_execution_start_claim_operation_unique'",
+    ).toArray();
+    if (!claimOperationColumns.has("claim_operation_id") || claimOperationIndex.length !== 1) {
+      throw fail("Schema version 18 requires the unique claim-operation receipt index.", "LEDGER_SCHEMA_CORRUPT");
+    }
+
+    // Schema v19 records every Directory reservation that Ledger cannot
+    // finalize because the Task, Admission Receipt, or Lease snapshot changed.
+    // These append-only fences burn the reserved generation without deleting
+    // or mutating the immutable TenantDirectory reservation.
+    this.ctx.storage.transactionSync(() => {
+      const applied = sql.exec(
+        "SELECT version FROM orchestrator_schema_migrations WHERE version = 19",
+      ).toArray()[0];
+      sql.exec(
+        "CREATE TABLE IF NOT EXISTS orchestrator_execution_start_fence_events (" +
+          "start_reservation_id TEXT PRIMARY KEY, " +
+          "request_digest TEXT NOT NULL CHECK(length(request_digest) = 64 AND request_digest NOT GLOB '*[^0-9a-f]*'), " +
+          "task_id TEXT NOT NULL, tenant_id TEXT NOT NULL, project_id TEXT NOT NULL, claim_operation_id TEXT NOT NULL, " +
+          "lease_generation INTEGER NOT NULL CHECK(lease_generation > 0), " +
+          "preflight_task_version INTEGER NOT NULL CHECK(preflight_task_version > 0), " +
+          "observed_task_version INTEGER, " +
+          "preflight_lease_generation INTEGER NOT NULL CHECK(preflight_lease_generation >= 0), " +
+          "observed_lease_generation INTEGER, " +
+          "reason TEXT NOT NULL CHECK(reason IN ('TASK_SNAPSHOT_CHANGED','ADMISSION_RECEIPT_CHANGED','LEASE_SNAPSHOT_CHANGED','LEASE_GENERATION_CHANGED')), " +
+          "created_at INTEGER NOT NULL CHECK(created_at > 0), " +
+          "UNIQUE(tenant_id, project_id, task_id, lease_generation))"
+      );
+      sql.exec(
+        "CREATE INDEX IF NOT EXISTS orchestrator_execution_start_fences_by_task " +
+        "ON orchestrator_execution_start_fence_events(tenant_id, project_id, task_id, lease_generation)"
+      );
+      sql.exec(
+        "CREATE UNIQUE INDEX IF NOT EXISTS orchestrator_execution_start_fences_by_operation " +
+        "ON orchestrator_execution_start_fence_events(tenant_id, project_id, claim_operation_id)"
+      );
+      sql.exec(
+        "CREATE TRIGGER IF NOT EXISTS orchestrator_execution_start_fences_no_update " +
+        "BEFORE UPDATE ON orchestrator_execution_start_fence_events " +
+        "BEGIN SELECT RAISE(ABORT, 'EXECUTION_START_FENCE_IMMUTABLE'); END"
+      );
+      sql.exec(
+        "CREATE TRIGGER IF NOT EXISTS orchestrator_execution_start_fences_no_delete " +
+        "BEFORE DELETE ON orchestrator_execution_start_fence_events " +
+        "BEGIN SELECT RAISE(ABORT, 'EXECUTION_START_FENCE_IMMUTABLE'); END"
+      );
+      if (!applied) {
+        sql.exec(
+          "INSERT INTO orchestrator_schema_migrations (version, applied_at, description) VALUES (19, ?, ?)",
+          Date.now(),
+          "Persist append-only Ledger fences for stale immutable Directory Start Reservations and advance future Lease generations without mutating Directory history",
+        );
+      }
+    });
+    const fenceTable = sql.exec(
+      "SELECT name FROM sqlite_master WHERE type='table' AND name='orchestrator_execution_start_fence_events'",
+    ).toArray();
+    const fenceTriggers = sql.exec(
+      "SELECT name FROM sqlite_master WHERE type='trigger' AND name IN (" +
+        "'orchestrator_execution_start_fences_no_update','orchestrator_execution_start_fences_no_delete')",
+    ).toArray();
+    if (fenceTable.length !== 1 || fenceTriggers.length !== 2) {
+      throw fail("Schema version 19 requires append-only execution-start fence events.", "LEDGER_SCHEMA_CORRUPT");
+    }
+
+    // Schema v20 persists the Ledger's claim intent before the Directory RPC.
+    // A prepared intent survives DO eviction; stale intents are terminally
+    // fenced so a late Phase-C response can never commit an obsolete Lease.
+    this.ctx.storage.transactionSync(() => {
+      const applied = sql.exec(
+        "SELECT version FROM orchestrator_schema_migrations WHERE version = 20",
+      ).toArray()[0];
+      sql.exec(
+        "CREATE TABLE IF NOT EXISTS orchestrator_execution_start_attempts (" +
+          "start_reservation_id TEXT PRIMARY KEY, " +
+          "request_digest TEXT NOT NULL CHECK(length(request_digest) = 64 AND request_digest NOT GLOB '*[^0-9a-f]*'), " +
+          "tenant_id TEXT NOT NULL, project_id TEXT NOT NULL, task_id TEXT NOT NULL, " +
+          "claim_operation_id TEXT NOT NULL, executor_id TEXT NOT NULL, " +
+          "lease_generation INTEGER NOT NULL CHECK(lease_generation > 0), " +
+          "task_digest TEXT NOT NULL CHECK(length(task_digest) = 64 AND task_digest NOT GLOB '*[^0-9a-f]*'), " +
+          "admission_receipt_digest TEXT NOT NULL CHECK(length(admission_receipt_digest) = 64 AND admission_receipt_digest NOT GLOB '*[^0-9a-f]*'), " +
+          "lease_digest TEXT NOT NULL CHECK(length(lease_digest) = 64 AND lease_digest NOT GLOB '*[^0-9a-f]*'), " +
+          "preflight_task_version INTEGER NOT NULL CHECK(preflight_task_version > 0), " +
+          "preflight_task_state TEXT NOT NULL CHECK(preflight_task_state IN ('SCHEDULED','RUNNING','VERIFYING')), " +
+          "preflight_task_updated_at INTEGER NOT NULL CHECK(preflight_task_updated_at > 0), " +
+          "preflight_lease_generation INTEGER NOT NULL CHECK(preflight_lease_generation >= 0), " +
+          "status TEXT NOT NULL CHECK(status IN ('PREPARED','COMMITTED','FENCED','REJECTED')), " +
+          "fence_reason TEXT CHECK(fence_reason IS NULL OR fence_reason IN ('TASK_SNAPSHOT_CHANGED','ADMISSION_RECEIPT_CHANGED','LEASE_SNAPSHOT_CHANGED','LEASE_GENERATION_CHANGED')), " +
+          "created_at INTEGER NOT NULL CHECK(created_at > 0), updated_at INTEGER NOT NULL CHECK(updated_at >= created_at), " +
+          "UNIQUE(tenant_id, project_id, claim_operation_id))"
+      );
+      sql.exec(
+        "CREATE UNIQUE INDEX IF NOT EXISTS orchestrator_execution_start_attempts_one_prepared_generation " +
+          "ON orchestrator_execution_start_attempts(tenant_id, project_id, task_id, lease_generation) " +
+          "WHERE status = 'PREPARED'"
+      );
+      sql.exec(
+        "CREATE INDEX IF NOT EXISTS orchestrator_execution_start_attempts_by_task " +
+          "ON orchestrator_execution_start_attempts(tenant_id, project_id, task_id, status, lease_generation)"
+      );
+      sql.exec(
+        "CREATE TRIGGER IF NOT EXISTS orchestrator_execution_start_attempts_transition_guard " +
+        "BEFORE UPDATE ON orchestrator_execution_start_attempts " +
+        "WHEN OLD.status <> 'PREPARED' OR NEW.status NOT IN ('COMMITTED','FENCED','REJECTED') OR " +
+        "NEW.start_reservation_id IS NOT OLD.start_reservation_id OR NEW.request_digest IS NOT OLD.request_digest OR " +
+        "NEW.tenant_id IS NOT OLD.tenant_id OR NEW.project_id IS NOT OLD.project_id OR NEW.task_id IS NOT OLD.task_id OR " +
+        "NEW.claim_operation_id IS NOT OLD.claim_operation_id OR NEW.executor_id IS NOT OLD.executor_id OR " +
+        "NEW.lease_generation IS NOT OLD.lease_generation OR NEW.task_digest IS NOT OLD.task_digest OR " +
+        "NEW.admission_receipt_digest IS NOT OLD.admission_receipt_digest OR NEW.lease_digest IS NOT OLD.lease_digest OR " +
+        "NEW.preflight_task_version IS NOT OLD.preflight_task_version OR NEW.preflight_task_state IS NOT OLD.preflight_task_state OR " +
+        "NEW.preflight_task_updated_at IS NOT OLD.preflight_task_updated_at OR " +
+        "NEW.preflight_lease_generation IS NOT OLD.preflight_lease_generation OR NEW.created_at IS NOT OLD.created_at OR " +
+        "NEW.updated_at < OLD.updated_at OR " +
+        "(NEW.status = 'FENCED' AND NEW.fence_reason IS NULL) OR " +
+        "(NEW.status <> 'FENCED' AND NEW.fence_reason IS NOT NULL) " +
+        "BEGIN SELECT RAISE(ABORT, 'EXECUTION_START_ATTEMPT_TRANSITION_INVALID'); END"
+      );
+      sql.exec(
+        "CREATE TRIGGER IF NOT EXISTS orchestrator_execution_start_attempts_no_delete " +
+        "BEFORE DELETE ON orchestrator_execution_start_attempts " +
+        "BEGIN SELECT RAISE(ABORT, 'EXECUTION_START_ATTEMPT_IMMUTABLE'); END"
+      );
+      if (!applied) {
+        sql.exec(
+          "INSERT INTO orchestrator_schema_migrations (version, applied_at, description) VALUES (20, ?, ?)",
+          Date.now(),
+          "Persist pre-Directory execution-start intent with one-way terminal transitions for eviction-safe reservation recovery",
+        );
+      }
+    });
+    const attemptTable = sql.exec(
+      "SELECT name FROM sqlite_master WHERE type='table' AND name='orchestrator_execution_start_attempts'",
+    ).toArray();
+    const attemptTriggers = sql.exec(
+      "SELECT name FROM sqlite_master WHERE type='trigger' AND name IN (" +
+        "'orchestrator_execution_start_attempts_transition_guard','orchestrator_execution_start_attempts_no_delete')",
+    ).toArray();
+    const attemptIndexes = sql.exec(
+      "SELECT name FROM sqlite_master WHERE type='index' AND name IN (" +
+        "'orchestrator_execution_start_attempts_one_prepared_generation'," +
+        "'orchestrator_execution_start_attempts_by_task')",
+    ).toArray();
+    if (attemptTable.length !== 1 || attemptTriggers.length !== 2 || attemptIndexes.length !== 2) {
+      throw fail("Schema version 20 requires durable execution-start attempts and one-way transition guards.", "LEDGER_SCHEMA_CORRUPT");
+    }
   }
 
   ping() {
@@ -766,13 +1328,17 @@ export class OrchestratorLedger extends DurableObject {
       "orchestrator_tasks",
       "orchestrator_outbox_events",
       "orchestrator_outbox_receipts",
+      "orchestrator_task_admission_receipts",
       "orchestrator_audit_events",
       "orchestrator_owner_command_receipts",
       "orchestrator_ledger_clock",
+      "orchestrator_execution_start_receipts",
+      "orchestrator_execution_start_fence_events",
+      "orchestrator_execution_start_attempts",
     ].every(name => tableNames.has(name));
     return {
       ok: Number(result.ok) === 1 && requiredTablesOk,
-      schemaVersion: 14,
+      schemaVersion: 20,
       storage: {
         requiredTables: requiredTablesOk,
       },
@@ -860,53 +1426,126 @@ export class OrchestratorLedger extends DurableObject {
     });
   }
 
-  async createTask({ task, idempotencyKey, inputHash, now, workerId, workerAssertion }) {
+  async createTask({
+    task, idempotencyKey, inputHash, now, workerId, workerAssertion, admissionGrant,
+  } = {}) {
     if (!task || !hasTenantProjectScope(task.tenantId, task.projectId)) {
       return { created: false, reason: "TENANT_PROJECT_SCOPE_REQUIRED" };
     }
     identifier(idempotencyKey, "idempotencyKey");
     hash(inputHash, "inputHash");
     timestamp(now);
+
+    // The historical Scheduler HMAC assertion alone is insufficient. Every
+    // new Task requires a signed grant bound to the exact canonical request.
+    if (typeof admissionGrant !== "string" || admissionGrant.length === 0) {
+      return { created: false, reason: "TASK_ADMISSION_REQUIRED" };
+    }
     if (workerId !== "orchestrator-scheduler") {
       return { created: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
     }
+
+    let normalizedTask;
+    let taskJson;
+    try {
+      normalizedTask = normalizeTaskForAdmission(task);
+      taskJson = serializeBounded(normalizedTask, "task");
+    } catch (error) {
+      return {
+        created: false,
+        reason: typeof error?.code === "string" ? error.code : "INVALID_TASK",
+      };
+    }
+
+    let verifiedAdmission;
+    let grantDigest;
+    let taskDigest;
+    let idempotencyKeyDigest;
+    let admissionKeyId;
+    let preflightNowMs;
+    try {
+      const decoded = decodeTaskAdmissionGrantClaims(admissionGrant);
+      admissionKeyId = decoded.keyId;
+      taskDigest = await taskAdmissionDigest(normalizedTask);
+      idempotencyKeyDigest = await admissionTextDigest(idempotencyKey);
+      grantDigest = await taskAdmissionGrantDigest(admissionGrant);
+      preflightNowMs = Date.now();
+      verifiedAdmission = await verifyTaskAdmissionGrant(
+        this.env?.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS,
+        admissionGrant,
+        {
+          principalId: decoded.claims.sub,
+          tenantId: normalizedTask.tenantId,
+          projectId: normalizedTask.projectId,
+          taskId: normalizedTask.taskId,
+          taskDigest,
+          action: decoded.claims.action,
+          resourceDigest: decoded.claims.resourceDigest,
+          idempotencyKeyDigest,
+          inputHash,
+          membershipId: decoded.claims.membershipId,
+          membershipVersion: decoded.claims.membershipVersion,
+          policyScopeEpoch: decoded.claims.policyScopeEpoch,
+          policyRuleVersion: decoded.claims.policyRuleVersion,
+          policyRuleResourceDigest: decoded.claims.policyRuleResourceDigest,
+          policyDecisionId: decoded.claims.policyDecisionId,
+          admissionId: decoded.claims.admissionId,
+          jti: decoded.claims.jti,
+          issuedAt: decoded.claims.iat,
+          expiresAt: decoded.claims.exp,
+          nowMs: preflightNowMs,
+        },
+      );
+    } catch {
+      return { created: false, reason: "TASK_ADMISSION_INVALID" };
+    }
+
     let verifiedAssertion;
     try {
-      verifiedAssertion = await verifyWorkerAssertion(this.env?.LEDGER_WORKER_ASSERTION_KEYS, workerAssertion, {
-        subject: "orchestrator-scheduler", role: "system", operation: "createTask", nowMs: now,
-      });
+      verifiedAssertion = await verifyWorkerAssertion(
+        this.env?.LEDGER_WORKER_ASSERTION_KEYS,
+        workerAssertion,
+        {
+          subject: "orchestrator-scheduler",
+          role: "system",
+          operation: "createTask",
+          nowMs: preflightNowMs,
+        },
+      );
     } catch {
       return { created: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
     }
-    let normalizedTask;
-    let taskJson;
-    let taskRejectionReason = null;
-    try {
-      if (!task || typeof task !== "object" || Array.isArray(task)) throw fail("task must be an object.");
-      identifier(task.taskId, "taskId");
-      if (!TASK_STATES.includes(task.state) || !Number.isSafeInteger(task.version) || task.version < 1 ||
-          !Number.isSafeInteger(task.createdAt) || !Number.isSafeInteger(task.updatedAt) ||
-          task.createdAt < 1 || task.updatedAt < task.createdAt) {
-        throw fail("task projection is invalid.");
-      }
-      normalizedTask = { ...task, agentRound: task.agentRound ?? 0 };
-      if (!Number.isSafeInteger(normalizedTask.agentRound) || normalizedTask.agentRound < 0 || normalizedTask.agentRound > 4) {
-        throw fail("agentRound must be an integer from zero through four.", "INVALID_AGENT_ROUND");
-      }
-      taskJson = serializeBounded(normalizedTask, "task");
-    } catch (error) {
-      taskRejectionReason = typeof error?.code === "string" ? error.code : "INVALID_TASK";
-    }
+
     const sql = this.ctx.storage.sql;
     return this.ctx.storage.transactionSync(() => {
-      const consumedNowMs = consumeWorkerAssertion(sql, verifiedAssertion, now);
+      // Re-sample the Durable Object wall clock inside the commit boundary.
+      // The request timestamp and asynchronous crypto time cannot authorize a
+      // grant that expires before this transaction commits.
+      const commitTimeCandidateMs = Date.now();
+      const previousClock = sql.exec(
+        "SELECT last_seen_ms FROM orchestrator_ledger_clock WHERE clock_domain = ?",
+        "worker:orchestrator-scheduler",
+      ).toArray()[0];
+      if (previousClock &&
+          previousClock.last_seen_ms > commitTimeCandidateMs + LEDGER_CLOCK_BACKWARD_TOLERANCE_MS) {
+        return { created: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
+      }
+      const effectiveNowMs = Math.max(commitTimeCandidateMs, previousClock?.last_seen_ms ?? commitTimeCandidateMs);
+      const effectiveNowSeconds = Math.floor(effectiveNowMs / 1000);
+      if (verifiedAdmission.exp <= effectiveNowSeconds) {
+        return { created: false, reason: "TASK_ADMISSION_EXPIRED" };
+      }
+      if (verifiedAdmission.iat > effectiveNowSeconds + 30) {
+        return { created: false, reason: "TASK_ADMISSION_INVALID" };
+      }
+
+      // Consumption is in the same synchronous transaction as Task, Receipt,
+      // Claim Candidate and Outbox persistence. SQL failures roll all of them back.
+      const consumedNowMs = consumeWorkerAssertion(sql, verifiedAssertion, effectiveNowMs);
       if (consumedNowMs === null) {
         return { created: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
       }
-      now = consumedNowMs;
-      if (taskRejectionReason) {
-        return { created: false, reason: taskRejectionReason };
-      }
+
       const scopedIdempotencyKey = tenantProjectIdempotencyKey(
         normalizedTask.tenantId, normalizedTask.projectId, idempotencyKey,
       );
@@ -918,17 +1557,128 @@ export class OrchestratorLedger extends DurableObject {
         if (existing.input_hash !== inputHash || existing.task_id !== normalizedTask.taskId) {
           return { created: false, conflict: true, reason: "IDEMPOTENCY_CONFLICT" };
         }
-        return { created: false, replay: true, task: taskFromRow(existing) };
+        const receiptRow = sql.exec(
+          "SELECT * FROM orchestrator_task_admission_receipts WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
+          normalizedTask.taskId, normalizedTask.tenantId, normalizedTask.projectId,
+        ).toArray()[0];
+        if (!receiptRow) {
+          return { created: false, reason: "TASK_ADMISSION_RECEIPT_MISSING" };
+        }
+        if (receiptRow.grant_digest !== grantDigest ||
+            receiptRow.task_digest !== taskDigest ||
+            receiptRow.action !== verifiedAdmission.action ||
+            receiptRow.resource_digest !== verifiedAdmission.resourceDigest ||
+            receiptRow.idempotency_key_digest !== idempotencyKeyDigest ||
+            receiptRow.input_hash !== inputHash ||
+            receiptRow.admission_id !== verifiedAdmission.admissionId ||
+            receiptRow.jti !== verifiedAdmission.jti) {
+          return { created: false, conflict: true, reason: "TASK_ADMISSION_RECEIPT_MISMATCH" };
+        }
+        const outboxIdempotencyKey = tenantProjectIdempotencyKey(
+          normalizedTask.tenantId, normalizedTask.projectId, "task.admitted:" + grantDigest,
+        );
+        const outboxRow = sql.exec(
+          "SELECT * FROM orchestrator_outbox_events WHERE idempotency_key = ? AND tenant_id = ? AND project_id = ? AND task_id = ? AND event_type = ?",
+          outboxIdempotencyKey, normalizedTask.tenantId, normalizedTask.projectId, normalizedTask.taskId, "task.admitted",
+        ).toArray()[0];
+        if (!outboxRow) {
+          return { created: false, reason: "TASK_ADMISSION_OUTBOX_MISSING" };
+        }
+        return {
+          created: false,
+          replay: true,
+          task: taskFromRow(existing),
+          admissionReceipt: taskAdmissionReceiptFromRow(receiptRow),
+          outbox: { enqueued: false, replay: true, event: outboxFromRow(outboxRow) },
+        };
       }
-      const taskIdExisting = sql.exec("SELECT task_id FROM orchestrator_tasks WHERE task_id = ?", normalizedTask.taskId).toArray()[0];
-      if (taskIdExisting) return { created: false, conflict: true, reason: "TASK_ID_CONFLICT" };
+
+      const taskIdExisting = sql.exec(
+        "SELECT task_id FROM orchestrator_tasks WHERE task_id = ?",
+        normalizedTask.taskId,
+      ).toArray()[0];
+      if (taskIdExisting) {
+        return { created: false, conflict: true, reason: "TASK_ID_CONFLICT" };
+      }
+
+      const reusedGrant = sql.exec(
+        "SELECT admission_id, jti, task_id FROM orchestrator_task_admission_receipts " +
+          "WHERE admission_id = ? OR jti = ? OR task_id = ?",
+        verifiedAdmission.admissionId, verifiedAdmission.jti, normalizedTask.taskId,
+      ).toArray()[0];
+      if (reusedGrant) {
+        return { created: false, reason: "TASK_ADMISSION_INVALID" };
+      }
+
       sql.exec(
         "INSERT INTO orchestrator_tasks (task_id, idempotency_key, input_hash, state, version, task_json, created_at, updated_at, tenant_id, project_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        normalizedTask.taskId, scopedIdempotencyKey, inputHash, normalizedTask.state, normalizedTask.version, taskJson,
-        normalizedTask.createdAt, normalizedTask.updatedAt, normalizedTask.tenantId, normalizedTask.projectId,
+        normalizedTask.taskId, scopedIdempotencyKey, inputHash, normalizedTask.state,
+        normalizedTask.version, taskJson, normalizedTask.createdAt, normalizedTask.updatedAt,
+        normalizedTask.tenantId, normalizedTask.projectId,
       );
+
+      sql.exec(
+        "INSERT INTO orchestrator_task_admission_receipts (" +
+          "admission_id, jti, task_id, tenant_id, project_id, principal_id, action, resource_digest, task_digest, " +
+          "idempotency_key_digest, input_hash, membership_id, membership_version, " +
+          "policy_scope_epoch, policy_rule_version, policy_rule_resource_digest, policy_decision_id, " +
+          "issued_at, expires_at, key_id, grant_digest, created_at" +
+        ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        verifiedAdmission.admissionId, verifiedAdmission.jti, normalizedTask.taskId,
+        normalizedTask.tenantId, normalizedTask.projectId, verifiedAdmission.sub,
+        verifiedAdmission.action, verifiedAdmission.resourceDigest, taskDigest,
+        idempotencyKeyDigest, inputHash, verifiedAdmission.membershipId,
+        verifiedAdmission.membershipVersion, verifiedAdmission.policyScopeEpoch,
+        verifiedAdmission.policyRuleVersion, verifiedAdmission.policyRuleResourceDigest,
+        verifiedAdmission.policyDecisionId, verifiedAdmission.iat, verifiedAdmission.exp,
+        admissionKeyId, grantDigest, consumedNowMs,
+      );
+      // The task becomes claimable only after its immutable Receipt exists.
       syncClaimCandidateInTransaction(sql, normalizedTask.taskId);
-      return { created: true, task: normalizedTask };
+
+      const outboxInput = validateOutboxInput({
+        eventId: "task-admitted-" + grantDigest.slice(0, 40),
+        idempotencyKey: "task.admitted:" + grantDigest,
+        taskId: normalizedTask.taskId,
+        tenantId: normalizedTask.tenantId,
+        projectId: normalizedTask.projectId,
+        eventType: "task.admitted",
+        now: consumedNowMs,
+        payload: {
+          admissionId: verifiedAdmission.admissionId,
+          tenantId: normalizedTask.tenantId,
+          projectId: normalizedTask.projectId,
+          taskId: normalizedTask.taskId,
+          principalId: verifiedAdmission.sub,
+          taskDigest,
+          action: verifiedAdmission.action,
+          resourceDigest: verifiedAdmission.resourceDigest,
+          idempotencyKeyDigest,
+          inputHash,
+          membershipId: verifiedAdmission.membershipId,
+          membershipVersion: verifiedAdmission.membershipVersion,
+          policyScopeEpoch: verifiedAdmission.policyScopeEpoch,
+          policyRuleVersion: verifiedAdmission.policyRuleVersion,
+          policyRuleResourceDigest: verifiedAdmission.policyRuleResourceDigest,
+          policyDecisionId: verifiedAdmission.policyDecisionId,
+          grantDigest,
+        },
+      });
+      const outbox = enqueueOutboxInTransaction(sql, outboxInput);
+      if (!outbox.enqueued) {
+        throw fail("Task Admission Outbox event could not be committed.", "TASK_ADMISSION_OUTBOX_CONFLICT");
+      }
+
+      const receiptRow = sql.exec(
+        "SELECT * FROM orchestrator_task_admission_receipts WHERE admission_id = ?",
+        verifiedAdmission.admissionId,
+      ).toArray()[0];
+      return {
+        created: true,
+        task: normalizedTask,
+        admissionReceipt: taskAdmissionReceiptFromRow(receiptRow),
+        outbox,
+      };
     });
   }
 
@@ -986,6 +1736,9 @@ export class OrchestratorLedger extends DurableObject {
         taskId, tenantId, projectId,
       ).toArray()[0];
       if (!row) return { updated: false, reason: "NOT_FOUND" };
+      if (!hasTaskAdmissionReceipt(sql, { taskId, tenantId, projectId })) {
+        return { updated: false, reason: "TASK_ADMISSION_REQUIRED" };
+      }
       if (row.version !== expectedVersion || row.state !== expectedState) {
         return { updated: false, reason: "VERSION_OR_STATE_CONFLICT", task: taskFromRow(row) };
       }
@@ -1090,6 +1843,14 @@ export class OrchestratorLedger extends DurableObject {
     // Time-dependent envelope validation uses the issuer's effective high-water time.
     const sql = this.ctx.storage.sql;
     return this.ctx.storage.transactionSync(() => {
+      const task = sql.exec(
+        "SELECT task_id FROM orchestrator_tasks WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
+        taskId, tenantId, projectId,
+      ).toArray()[0];
+      if (!task) return { accepted: false, reason: "TASK_NOT_FOUND" };
+      if (!hasTaskAdmissionReceipt(sql, { taskId, tenantId, projectId })) {
+        return { accepted: false, reason: "TASK_ADMISSION_REQUIRED" };
+      }
       const consumedNowMs = consumeWorkerAssertion(sql, verifiedAssertion, now);
       if (consumedNowMs === null) {
         return { accepted: false, reason: "AUTHENTICATED_SENDER_REQUIRED" };
@@ -1130,11 +1891,6 @@ export class OrchestratorLedger extends DurableObject {
       if (payloadRejectionReason) {
         return { accepted: false, reason: payloadRejectionReason };
       }
-      const task = sql.exec(
-        "SELECT task_id FROM orchestrator_tasks WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
-        taskId, tenantId, projectId,
-      ).toArray()[0];
-      if (!task) return { accepted: false, reason: "TASK_NOT_FOUND" };
       const existing = sql.exec(
         "SELECT * FROM orchestrator_processed_messages WHERE message_id = ? AND tenant_id = ? AND project_id = ?",
         messageId, tenantId, projectId,
@@ -1164,22 +1920,23 @@ export class OrchestratorLedger extends DurableObject {
     });
   }
 
-  async claimTask({ workerId, workerAssertion, leaseMs, now, taskId, tenantId, projectId, reconciliationEvidence } = {}) {
+  async claimTask({ workerId, workerAssertion, leaseMs, now, taskId, tenantId, projectId, reconciliationEvidence, claimOperationId } = {}) {
     if (!hasTenantProjectScope(tenantId, projectId)) {
       return { claimed: false, reason: "TENANT_PROJECT_SCOPE_REQUIRED" };
     }
     identifier(workerId, "workerId");
+    identifier(claimOperationId, "claimOperationId");
     validLeaseMs(leaseMs);
     timestamp(now);
+    const trustedNowMs = Date.now();
     let verifiedAssertion;
     try {
       verifiedAssertion = await verifyWorkerAssertion(this.env?.LEDGER_WORKER_ASSERTION_KEYS, workerAssertion, {
-        subject: workerId, role: "agent", operation: "claimTask", tenantId, projectId, taskId: taskId ?? null, nowMs: now,
+        subject: workerId, role: "agent", operation: "claimTask", tenantId, projectId, taskId: taskId ?? null, claimOperationId, nowMs: trustedNowMs,
       });
     } catch {
       return { claimed: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
     }
-    const sql = this.ctx.storage.sql;
     if (taskId !== undefined) identifier(taskId, "taskId");
 
     const verifiedReconciliationEvidence = reconciliationEvidence
@@ -1187,16 +1944,18 @@ export class OrchestratorLedger extends DurableObject {
         this.env?.LEDGER_RECONCILIATION_EVIDENCE_KEYS,
         this.env?.LEDGER_RECONCILIATION_EVIDENCE_ISSUERS,
         reconciliationEvidence,
-        { taskId: taskId ?? reconciliationEvidence?.taskId, tenantId, projectId, nowMs: now },
+        { taskId: taskId ?? reconciliationEvidence?.taskId, tenantId, projectId, nowMs: trustedNowMs },
       )
       : null;
     const hasReconciliationEvidence = Boolean(verifiedReconciliationEvidence);
     const reconciliationEvidenceHash = hasReconciliationEvidence
       ? await sha256Canonical(reconciliationEvidence)
       : null;
-    return this.ctx.storage.transactionSync(() => {
-      // Use only the Durable Object wall clock after all asynchronous crypto/hash work.
-      // The request's caller-supplied "now" must never advance this clock domain.
+    const sql = this.ctx.storage.sql;
+
+    // Phase A: read a stable Task/Receipt/Lease snapshot. This transaction ends
+    // before TenantDirectory is called; Durable Objects never share a transaction.
+    const preflight = this.ctx.storage.transactionSync(() => {
       const commitTimeCandidateMs = Date.now();
       const previousClock = sql.exec(
         "SELECT last_seen_ms FROM orchestrator_ledger_clock WHERE clock_domain = ?",
@@ -1204,41 +1963,114 @@ export class OrchestratorLedger extends DurableObject {
       ).toArray()[0];
       if (previousClock &&
           previousClock.last_seen_ms > commitTimeCandidateMs + LEDGER_CLOCK_BACKWARD_TOLERANCE_MS) {
-        return { claimed: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
+        return { ok: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
       }
       const confirmedNowMs = advanceLedgerClock(
         sql, commitTimeCandidateMs, "worker:" + workerId,
       );
       if (confirmedNowMs === null) {
-        return { claimed: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
+        return { ok: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
       }
-      now = confirmedNowMs;
       if (hasReconciliationEvidence &&
-          !isReconciliationEvidenceTimeValidAt(verifiedReconciliationEvidence, now)) {
-        return { claimed: false, reason: "RECONCILIATION_REQUIRED" };
+          !isReconciliationEvidenceTimeValidAt(verifiedReconciliationEvidence, confirmedNowMs)) {
+        return { ok: false, reason: "RECONCILIATION_REQUIRED" };
       }
-      pruneConsumedReconciliationEvidenceInTransaction(sql, tenantId, projectId, now);
+      pruneConsumedReconciliationEvidenceInTransaction(sql, tenantId, projectId, confirmedNowMs);
+
+      // A committed claim is replayable only by the same caller-generated,
+      // assertion-bound logical operation ID. A new operation targeting the
+      // same Task must not inherit another operation's successful response.
+      const operationReceipt = sql.exec(
+        "SELECT * FROM orchestrator_execution_start_receipts " +
+        "WHERE tenant_id = ? AND project_id = ? AND claim_operation_id = ?",
+        tenantId, projectId, claimOperationId,
+      ).toArray()[0];
+      if (operationReceipt) {
+        if ((taskId && operationReceipt.task_id !== taskId) ||
+            operationReceipt.executor_id !== workerId ||
+            operationReceipt.claim_operation_id !== claimOperationId) {
+          return { ok: false, reason: "CLAIM_OPERATION_CONFLICT" };
+        }
+        const operationTaskRow = sql.exec(
+          "SELECT * FROM orchestrator_tasks WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
+          operationReceipt.task_id, tenantId, projectId,
+        ).toArray()[0];
+        const operationLease = sql.exec(
+          "SELECT * FROM orchestrator_execution_leases WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
+          operationReceipt.task_id, tenantId, projectId,
+        ).toArray()[0];
+        const operationTask = operationTaskRow ? taskFromRow(operationTaskRow) : null;
+        const operationExecutor = operationTask?.executorId ?? operationTask?.assignedAgentId;
+        if (!operationTaskRow || !operationLease ||
+            operationExecutor !== workerId ||
+            operationReceipt.lease_generation !== operationLease.lease_generation ||
+            operationReceipt.start_reservation_id !== operationLease.start_reservation_id ||
+            operationReceipt.permit_jti !== operationLease.execution_permit_jti ||
+            operationLease.worker_id !== workerId ||
+            operationLease.lease_until <= confirmedNowMs) {
+          return { ok: false, reason: "CLAIM_OPERATION_NOT_ACTIVE" };
+        }
+        const consumedNowMs = consumeWorkerAssertion(sql, verifiedAssertion, confirmedNowMs);
+        if (consumedNowMs === null) return { ok: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
+        return {
+          ok: true,
+          replay: true,
+          result: {
+            claimed: true,
+            replay: true,
+            task: operationTask,
+            workerId,
+            leaseGeneration: operationLease.lease_generation,
+            leaseUntil: operationLease.lease_until,
+            reconciliationRequired: false,
+            startReservationId: operationReceipt.start_reservation_id,
+            executionPermitJti: operationReceipt.permit_jti,
+            claimOperationId,
+          },
+        };
+      }
+
+      const fencedOperation = sql.exec(
+        "SELECT start_reservation_id FROM orchestrator_execution_start_fence_events " +
+          "WHERE tenant_id = ? AND project_id = ? AND claim_operation_id = ?",
+        tenantId, projectId, claimOperationId,
+      ).toArray()[0];
+      if (fencedOperation) return { ok: false, reason: "EXECUTION_START_STALE" };
+
       let row;
       if (taskId) {
         row = sql.exec(
-          "SELECT * FROM orchestrator_tasks WHERE task_id = ? AND tenant_id = ? AND project_id = ? AND state IN ('SCHEDULED','RUNNING','VERIFYING') ORDER BY created_at, task_id LIMIT 1",
+          "SELECT task.* FROM orchestrator_tasks AS task " +
+            "INNER JOIN orchestrator_task_admission_receipts AS admission " +
+            "ON admission.task_id = task.task_id AND admission.tenant_id = task.tenant_id AND admission.project_id = task.project_id " +
+            "WHERE task.task_id = ? AND task.tenant_id = ? AND task.project_id = ? AND task.state IN ('SCHEDULED','RUNNING','VERIFYING') " +
+            "ORDER BY task.created_at, task.task_id LIMIT 1",
           taskId, tenantId, projectId,
         ).toArray()[0];
       } else {
-        // The primary scheduler path reads only unleased rows from the
-        // executor/order candidate index. An expired worker-owned lease is
-        // considered only through the single task bound by reconciliation
-        // evidence, avoiding an unbounded scan of leased tasks.
-        reconcileClaimCandidatesInBoundedBatch(sql, workerId, tenantId, projectId, now);
-        let candidateRow = sql.exec(
-          "SELECT task.* FROM orchestrator_claim_candidates AS candidate INNER JOIN orchestrator_tasks AS task ON task.task_id = candidate.task_id WHERE candidate.executor_id = ? AND candidate.tenant_id = ? AND candidate.project_id = ? AND task.tenant_id = ? AND task.project_id = ? ORDER BY candidate.created_at, candidate.task_id LIMIT 1",
+        // Candidate discovery may update the bounded index, but it never crosses
+        // the Durable Object boundary or consumes an assertion.
+        reconcileClaimCandidatesInBoundedBatch(sql, workerId, tenantId, projectId, confirmedNowMs);
+        const candidateRow = sql.exec(
+          "SELECT task.* FROM orchestrator_claim_candidates AS candidate " +
+            "INNER JOIN orchestrator_tasks AS task ON task.task_id = candidate.task_id " +
+            "INNER JOIN orchestrator_task_admission_receipts AS admission ON admission.task_id = task.task_id AND admission.tenant_id = task.tenant_id AND admission.project_id = task.project_id " +
+            "WHERE candidate.executor_id = ? AND candidate.tenant_id = ? AND candidate.project_id = ? " +
+            "AND task.tenant_id = ? AND task.project_id = ? ORDER BY candidate.created_at, candidate.task_id LIMIT 1",
           workerId, tenantId, projectId, tenantId, projectId,
         ).toArray()[0];
         let evidenceRow;
         if (hasReconciliationEvidence) {
           evidenceRow = sql.exec(
-            "SELECT task.* FROM orchestrator_tasks AS task INNER JOIN orchestrator_execution_leases AS lease ON lease.task_id = task.task_id WHERE task.task_id = ? AND task.tenant_id = ? AND task.project_id = ? AND lease.tenant_id = ? AND lease.project_id = ? AND task.state IN ('SCHEDULED','RUNNING','VERIFYING') AND COALESCE(json_extract(task.task_json, '$.executorId'), json_extract(task.task_json, '$.assignedAgentId')) = ? AND lease.worker_id = ? AND lease.lease_until <= ? AND lease.lease_generation = ? LIMIT 1",
-            verifiedReconciliationEvidence.taskId, tenantId, projectId, tenantId, projectId, workerId, verifiedReconciliationEvidence.previousOwnerId, now, verifiedReconciliationEvidence.priorGeneration,
+            "SELECT task.* FROM orchestrator_tasks AS task " +
+              "INNER JOIN orchestrator_task_admission_receipts AS admission ON admission.task_id = task.task_id AND admission.tenant_id = task.tenant_id AND admission.project_id = task.project_id " +
+              "INNER JOIN orchestrator_execution_leases AS lease ON lease.task_id = task.task_id " +
+              "WHERE task.task_id = ? AND task.tenant_id = ? AND task.project_id = ? " +
+              "AND lease.tenant_id = ? AND lease.project_id = ? AND task.state IN ('SCHEDULED','RUNNING','VERIFYING') " +
+              "AND COALESCE(json_extract(task.task_json, '$.executorId'), json_extract(task.task_json, '$.assignedAgentId')) = ? " +
+              "AND lease.worker_id = ? AND lease.lease_until <= ? AND lease.lease_generation = ? LIMIT 1",
+            verifiedReconciliationEvidence.taskId, tenantId, projectId, tenantId, projectId, workerId,
+            verifiedReconciliationEvidence.previousOwnerId, confirmedNowMs, verifiedReconciliationEvidence.priorGeneration,
           ).toArray()[0];
         }
         row = candidateRow;
@@ -1250,6 +2082,25 @@ export class OrchestratorLedger extends DurableObject {
       }
 
       if (!row) {
+        const unadmitted = taskId
+          ? sql.exec(
+            "SELECT 1 FROM orchestrator_tasks AS task WHERE task.task_id = ? AND task.tenant_id = ? AND task.project_id = ? " +
+              "AND task.state IN ('SCHEDULED','RUNNING','VERIFYING') AND NOT EXISTS (" +
+              "SELECT 1 FROM orchestrator_task_admission_receipts AS admission WHERE admission.task_id = task.task_id " +
+              "AND admission.tenant_id = task.tenant_id AND admission.project_id = task.project_id) LIMIT 1",
+            taskId, tenantId, projectId,
+          ).toArray()[0]
+          : sql.exec(
+            "SELECT 1 FROM orchestrator_tasks AS task WHERE task.tenant_id = ? AND task.project_id = ? " +
+              "AND task.state IN ('SCHEDULED','RUNNING','VERIFYING') " +
+              "AND COALESCE(json_extract(task.task_json, '$.executorId'), json_extract(task.task_json, '$.assignedAgentId')) = ? " +
+              "AND NOT EXISTS (SELECT 1 FROM orchestrator_task_admission_receipts AS admission " +
+              "WHERE admission.task_id = task.task_id AND admission.tenant_id = task.tenant_id " +
+              "AND admission.project_id = task.project_id) LIMIT 1",
+            tenantId, projectId, workerId,
+          ).toArray()[0];
+        if (unadmitted) return { ok: false, reason: "TASK_ADMISSION_REQUIRED" };
+
         let assigneeMismatch = false;
         let blockedByReconciliation = false;
         if (!taskId) {
@@ -1264,15 +2115,20 @@ export class OrchestratorLedger extends DurableObject {
             ).toArray()[0]);
           }
           blockedByReconciliation = Boolean(sql.exec(
-            "SELECT 1 FROM orchestrator_tasks AS task INNER JOIN orchestrator_execution_leases AS lease ON lease.task_id = task.task_id WHERE task.tenant_id = ? AND task.project_id = ? AND lease.tenant_id = ? AND lease.project_id = ? AND task.state IN ('SCHEDULED','RUNNING','VERIFYING') AND COALESCE(json_extract(task.task_json, '$.executorId'), json_extract(task.task_json, '$.assignedAgentId')) = ? AND lease.worker_id IS NOT NULL AND lease.lease_until <= ? AND (? = 0 OR lease.task_id != ? OR lease.lease_generation != ? OR lease.worker_id != ?) LIMIT 1",
-            tenantId, projectId, tenantId, projectId, workerId, now, hasReconciliationEvidence ? 1 : 0,
+            "SELECT 1 FROM orchestrator_tasks AS task INNER JOIN orchestrator_execution_leases AS lease ON lease.task_id = task.task_id " +
+              "WHERE task.tenant_id = ? AND task.project_id = ? AND lease.tenant_id = ? AND lease.project_id = ? " +
+              "AND task.state IN ('SCHEDULED','RUNNING','VERIFYING') " +
+              "AND COALESCE(json_extract(task.task_json, '$.executorId'), json_extract(task.task_json, '$.assignedAgentId')) = ? " +
+              "AND lease.worker_id IS NOT NULL AND lease.lease_until <= ? " +
+              "AND (? = 0 OR lease.task_id != ? OR lease.lease_generation != ? OR lease.worker_id != ?) LIMIT 1",
+            tenantId, projectId, tenantId, projectId, workerId, confirmedNowMs, hasReconciliationEvidence ? 1 : 0,
             hasReconciliationEvidence ? verifiedReconciliationEvidence.taskId : "",
             hasReconciliationEvidence ? verifiedReconciliationEvidence.priorGeneration : -1,
             hasReconciliationEvidence ? verifiedReconciliationEvidence.previousOwnerId : "",
           ).toArray()[0]);
         }
         return {
-          claimed: false,
+          ok: false,
           reason: blockedByReconciliation ? "RECONCILIATION_REQUIRED"
             : assigneeMismatch ? "ASSIGNEE_MISMATCH"
             : "NO_TASK_AVAILABLE",
@@ -1282,41 +2138,607 @@ export class OrchestratorLedger extends DurableObject {
       const taskProjection = taskFromRow(row);
       const assignedAgentId = taskProjection.executorId ?? taskProjection.assignedAgentId;
       if (typeof assignedAgentId !== "string" || assignedAgentId !== workerId) {
-        return { claimed: false, reason: "ASSIGNEE_MISMATCH" };
+        return { ok: false, reason: "ASSIGNEE_MISMATCH" };
       }
 
       const lease = sql.exec(
         "SELECT * FROM orchestrator_execution_leases WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
         row.task_id, tenantId, projectId,
-      ).toArray()[0];
-      let generation = 1;
+      ).toArray()[0] ?? null;
+
+      // A retry after a lost Ledger acknowledgement returns the already-committed
+      // receipt only when the exact Lease generation still belongs to this Worker.
+      if (taskId && lease && lease.worker_id === workerId && lease.lease_until > confirmedNowMs &&
+          lease.start_reservation_id && lease.execution_permit_jti) {
+        const existingReceipt = sql.exec(
+          "SELECT * FROM orchestrator_execution_start_receipts WHERE task_id = ? AND tenant_id = ? AND project_id = ? AND lease_generation = ?",
+          row.task_id, tenantId, projectId, lease.lease_generation,
+        ).toArray()[0];
+        if (existingReceipt &&
+            existingReceipt.start_reservation_id === lease.start_reservation_id &&
+            existingReceipt.permit_jti === lease.execution_permit_jti &&
+            existingReceipt.claim_operation_id === claimOperationId) {
+          const consumedNowMs = consumeWorkerAssertion(sql, verifiedAssertion, confirmedNowMs);
+          if (consumedNowMs === null) return { ok: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
+          return {
+            ok: true,
+            replay: true,
+            result: {
+              claimed: true,
+              replay: true,
+              task: taskProjection,
+              workerId,
+              leaseGeneration: lease.lease_generation,
+              leaseUntil: lease.lease_until,
+              reconciliationRequired: false,
+              startReservationId: existingReceipt.start_reservation_id,
+              executionPermitJti: existingReceipt.permit_jti,
+              claimOperationId,
+            },
+          };
+        }
+      }
+
+      const highestFencedGeneration = Number(sql.exec(
+        "SELECT COALESCE(MAX(lease_generation), 0) AS lease_generation " +
+          "FROM orchestrator_execution_start_fence_events " +
+          "WHERE tenant_id = ? AND project_id = ? AND task_id = ?",
+        tenantId, projectId, row.task_id,
+      ).one().lease_generation ?? 0);
+      let generation = Math.max(lease?.lease_generation ?? 0, highestFencedGeneration) + 1;
       let reconciliationRequired = false;
       if (lease) {
-        if (lease.worker_id !== null && lease.lease_until > now) {
-          return { claimed: false, reason: "NO_TASK_AVAILABLE" };
+        if (lease.worker_id !== null && lease.lease_until > confirmedNowMs) {
+          return { ok: false, reason: "NO_TASK_AVAILABLE" };
         }
-        generation = lease.lease_generation + 1;
-        if (lease.worker_id !== null && lease.lease_until <= now) {
+        if (lease.worker_id !== null && lease.lease_until <= confirmedNowMs) {
           if (!hasReconciliationEvidence ||
               verifiedReconciliationEvidence.taskId !== row.task_id ||
               verifiedReconciliationEvidence.previousOwnerId !== lease.worker_id ||
               verifiedReconciliationEvidence.priorGeneration !== lease.lease_generation) {
-            return { claimed: false, reason: "RECONCILIATION_REQUIRED" };
+            return { ok: false, reason: "RECONCILIATION_REQUIRED" };
           }
           reconciliationRequired = true;
         }
       }
-
+      if (!Number.isSafeInteger(generation) || generation < 1) {
+        return { ok: false, reason: "LEASE_GENERATION_INVALID" };
+      }
       if (reconciliationRequired && sql.exec(
         "SELECT 1 FROM orchestrator_consumed_reconciliation_evidence WHERE evidence_id = ?",
         verifiedReconciliationEvidence.evidenceId,
       ).toArray()[0]) {
-        return { claimed: false, reason: "RECONCILIATION_REQUIRED" };
+        return { ok: false, reason: "RECONCILIATION_REQUIRED" };
       }
-      if (!consumeWorkerAssertion(sql, verifiedAssertion, now)) {
+
+      const receiptRow = sql.exec(
+        "SELECT * FROM orchestrator_task_admission_receipts WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
+        row.task_id, tenantId, projectId,
+      ).toArray()[0];
+      if (!receiptRow) return { ok: false, reason: "TASK_ADMISSION_REQUIRED" };
+      const admissionReceipt = taskAdmissionReceiptFromRow(receiptRow);
+      if (admissionReceipt.action.length < 1 ||
+          !SHA256.test(admissionReceipt.resourceDigest) ||
+          !SHA256.test(admissionReceipt.taskDigest) ||
+          !IDENTIFIER.test(admissionReceipt.principalId) ||
+          !IDENTIFIER.test(admissionReceipt.admissionId) ||
+          !IDENTIFIER.test(admissionReceipt.jti) ||
+          !IDENTIFIER.test(admissionReceipt.membershipId) ||
+          !Number.isSafeInteger(admissionReceipt.membershipVersion) || admissionReceipt.membershipVersion < 1 ||
+          !Number.isSafeInteger(admissionReceipt.policyScopeEpoch) || admissionReceipt.policyScopeEpoch < 0 ||
+          !Number.isSafeInteger(admissionReceipt.policyRuleVersion) || admissionReceipt.policyRuleVersion < 1 ||
+          !IDENTIFIER.test(admissionReceipt.policyDecisionId) ||
+          !(admissionReceipt.policyRuleResourceDigest === "*" || SHA256.test(admissionReceipt.policyRuleResourceDigest))) {
+        return { ok: false, reason: "EXECUTION_START_AUTHORIZATION_STALE" };
+      }
+
+      return {
+        ok: true,
+        replay: false,
+        taskId: row.task_id,
+        taskJson: row.task_json,
+        taskVersion: row.version,
+        taskState: taskProjection.state,
+        taskStateColumn: row.state,
+        taskUpdatedAt: row.updated_at,
+        taskProjection,
+        admissionReceipt,
+        admissionReceiptJson: canonicalJson(admissionReceipt),
+        lease: lease ? {
+          workerId: lease.worker_id,
+          leaseGeneration: lease.lease_generation,
+          leaseUntil: lease.lease_until,
+          updatedAt: lease.updated_at,
+          startReservationId: lease.start_reservation_id ?? null,
+          executionPermitJti: lease.execution_permit_jti ?? null,
+        } : null,
+        leaseGeneration: generation,
+        reconciliationRequired,
+        preflightNowMs: confirmedNowMs,
+      };
+    });
+    if (!preflight.ok) return { claimed: false, reason: preflight.reason };
+    if (preflight.replay) return preflight.result;
+
+    // Snapshot fingerprints are persisted with a Ledger-side intent before
+    // the external Directory call. They allow a post-eviction retry to fence
+    // an abandoned generation without trusting volatile instance memory.
+    const taskDigest = await sha256Canonical(preflight.taskJson);
+    const admissionReceiptDigest = await sha256Canonical(preflight.admissionReceipt);
+    const leaseDigest = await sha256Canonical(preflight.lease ?? null);
+    let reservationIdentity;
+    let startReservationId;
+    let request;
+    let requestDigest;
+    let attemptPrepared = false;
+
+    for (let preparation = 0; preparation < 4; preparation += 1) {
+      // Stable across retries, but scoped to every immutable claim input.
+      reservationIdentity = {
+        tenantId,
+        projectId,
+        principalId: preflight.admissionReceipt.principalId,
+        taskId: preflight.taskId,
+        taskDigest: preflight.admissionReceipt.taskDigest,
+        admissionId: preflight.admissionReceipt.admissionId,
+        admissionReceiptJti: preflight.admissionReceipt.jti,
+        membershipId: preflight.admissionReceipt.membershipId,
+        membershipVersion: preflight.admissionReceipt.membershipVersion,
+        policyScopeEpoch: preflight.admissionReceipt.policyScopeEpoch,
+        policyRuleVersion: preflight.admissionReceipt.policyRuleVersion,
+        policyDecisionId: preflight.admissionReceipt.policyDecisionId,
+        policyRuleResourceDigest: preflight.admissionReceipt.policyRuleResourceDigest,
+        action: preflight.admissionReceipt.action,
+        resourceDigest: preflight.admissionReceipt.resourceDigest,
+        taskVersion: preflight.taskVersion,
+        taskState: preflight.taskState,
+        executorId: workerId,
+        leaseGeneration: preflight.leaseGeneration,
+        claimOperationId,
+      };
+      startReservationId = "start-" + await sha256Canonical(reservationIdentity);
+      request = { ...reservationIdentity, startReservationId };
+      requestDigest = await sha256Canonical(request);
+
+      const preparationResult = this.ctx.storage.transactionSync(() => {
+        const currentTaskRow = sql.exec(
+          "SELECT * FROM orchestrator_tasks WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
+          preflight.taskId, tenantId, projectId,
+        ).toArray()[0];
+        const currentReceiptRow = sql.exec(
+          "SELECT * FROM orchestrator_task_admission_receipts WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
+          preflight.taskId, tenantId, projectId,
+        ).toArray()[0];
+        const currentLease = sql.exec(
+          "SELECT * FROM orchestrator_execution_leases WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
+          preflight.taskId, tenantId, projectId,
+        ).toArray()[0] ?? null;
+        const sameTaskSnapshot = currentTaskRow &&
+          currentTaskRow.version === preflight.taskVersion &&
+          currentTaskRow.state === preflight.taskStateColumn &&
+          currentTaskRow.updated_at === preflight.taskUpdatedAt &&
+          currentTaskRow.task_json === preflight.taskJson;
+        const sameReceiptSnapshot = currentReceiptRow &&
+          canonicalJson(taskAdmissionReceiptFromRow(currentReceiptRow)) === preflight.admissionReceiptJson;
+        const sameLeaseSnapshot = (!currentLease && !preflight.lease) ||
+          (currentLease && preflight.lease &&
+            currentLease.worker_id === preflight.lease.workerId &&
+            currentLease.lease_generation === preflight.lease.leaseGeneration &&
+            currentLease.lease_until === preflight.lease.leaseUntil &&
+            currentLease.updated_at === preflight.lease.updatedAt &&
+            (currentLease.start_reservation_id ?? null) === preflight.lease.startReservationId &&
+            (currentLease.execution_permit_jti ?? null) === preflight.lease.executionPermitJti);
+        if (!sameTaskSnapshot || !sameReceiptSnapshot || !sameLeaseSnapshot) {
+          return { ok: false, reason: "EXECUTION_START_STALE" };
+        }
+
+        const operationAttempt = sql.exec(
+          "SELECT * FROM orchestrator_execution_start_attempts " +
+            "WHERE tenant_id = ? AND project_id = ? AND claim_operation_id = ?",
+          tenantId, projectId, claimOperationId,
+        ).toArray()[0];
+        if (operationAttempt) {
+          if (operationAttempt.status === "FENCED") {
+            return { ok: false, reason: "EXECUTION_START_STALE" };
+          }
+          if (operationAttempt.status === "REJECTED") {
+            return { ok: false, reason: "EXECUTION_START_AUTHORIZATION_STALE" };
+          }
+          if (operationAttempt.status === "COMMITTED") {
+            throw fail("A committed execution-start attempt has no matching receipt.", "LEDGER_SCHEMA_CORRUPT");
+          }
+          if (operationAttempt.request_digest !== requestDigest ||
+              operationAttempt.start_reservation_id !== startReservationId) {
+            return { ok: false, reason: "CLAIM_OPERATION_CONFLICT" };
+          }
+          if (operationAttempt.task_digest !== taskDigest ||
+              operationAttempt.admission_receipt_digest !== admissionReceiptDigest ||
+              operationAttempt.lease_digest !== leaseDigest ||
+              operationAttempt.lease_generation !== preflight.leaseGeneration) {
+            const reason = operationAttempt.task_digest !== taskDigest ||
+                operationAttempt.preflight_task_version !== preflight.taskVersion ||
+                operationAttempt.preflight_task_state !== preflight.taskStateColumn ||
+                operationAttempt.preflight_task_updated_at !== preflight.taskUpdatedAt
+              ? "TASK_SNAPSHOT_CHANGED"
+              : operationAttempt.admission_receipt_digest !== admissionReceiptDigest
+                ? "ADMISSION_RECEIPT_CHANGED"
+                : operationAttempt.lease_digest !== leaseDigest
+                  ? "LEASE_SNAPSHOT_CHANGED"
+                  : "LEASE_GENERATION_CHANGED";
+            fencePreparedExecutionStartAttemptInTransaction(sql, operationAttempt, {
+              observedTaskRow: currentTaskRow,
+              observedLease: currentLease,
+              reason,
+              nowMs: Date.now(),
+            });
+            return { ok: false, reason: "EXECUTION_START_STALE" };
+          }
+          return { ok: true, reused: true };
+        }
+
+        const pendingAttempts = sql.exec(
+          "SELECT * FROM orchestrator_execution_start_attempts " +
+            "WHERE tenant_id = ? AND project_id = ? AND task_id = ? AND status = 'PREPARED' " +
+            "ORDER BY lease_generation",
+          tenantId, projectId, preflight.taskId,
+        ).toArray();
+        for (const pendingAttempt of pendingAttempts) {
+          const samePendingSnapshot =
+            pendingAttempt.task_digest === taskDigest &&
+            pendingAttempt.admission_receipt_digest === admissionReceiptDigest &&
+            pendingAttempt.lease_digest === leaseDigest &&
+            pendingAttempt.lease_generation === preflight.leaseGeneration;
+          if (samePendingSnapshot) {
+            return { ok: false, reason: "EXECUTION_START_ATTEMPT_PENDING" };
+          }
+          const reason = pendingAttempt.task_digest !== taskDigest ||
+              pendingAttempt.preflight_task_version !== preflight.taskVersion ||
+              pendingAttempt.preflight_task_state !== preflight.taskStateColumn ||
+              pendingAttempt.preflight_task_updated_at !== preflight.taskUpdatedAt
+            ? "TASK_SNAPSHOT_CHANGED"
+            : pendingAttempt.admission_receipt_digest !== admissionReceiptDigest
+              ? "ADMISSION_RECEIPT_CHANGED"
+              : pendingAttempt.lease_digest !== leaseDigest
+                ? "LEASE_SNAPSHOT_CHANGED"
+                : "LEASE_GENERATION_CHANGED";
+          fencePreparedExecutionStartAttemptInTransaction(sql, pendingAttempt, {
+            observedTaskRow: currentTaskRow,
+            observedLease: currentLease,
+            reason,
+            nowMs: Date.now(),
+          });
+        }
+
+        const highestFencedGeneration = Number(sql.exec(
+          "SELECT COALESCE(MAX(lease_generation), 0) AS lease_generation " +
+            "FROM orchestrator_execution_start_fence_events " +
+            "WHERE tenant_id = ? AND project_id = ? AND task_id = ?",
+          tenantId, projectId, preflight.taskId,
+        ).one().lease_generation ?? 0);
+        const expectedGeneration = Math.max(currentLease?.lease_generation ?? 0, highestFencedGeneration) + 1;
+        if (expectedGeneration !== preflight.leaseGeneration) {
+          return { ok: false, retryGeneration: expectedGeneration };
+        }
+
+        sql.exec(
+          "INSERT INTO orchestrator_execution_start_attempts (" +
+            "start_reservation_id, request_digest, tenant_id, project_id, task_id, claim_operation_id, " +
+            "executor_id, lease_generation, task_digest, admission_receipt_digest, lease_digest, " +
+            "preflight_task_version, preflight_task_state, preflight_task_updated_at, " +
+            "preflight_lease_generation, status, fence_reason, created_at, updated_at" +
+          ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PREPARED', NULL, ?, ?)",
+          startReservationId, requestDigest, tenantId, projectId, preflight.taskId, claimOperationId,
+          workerId, preflight.leaseGeneration, taskDigest, admissionReceiptDigest, leaseDigest,
+          preflight.taskVersion, preflight.taskStateColumn, preflight.taskUpdatedAt,
+          preflight.lease?.leaseGeneration ?? 0, Date.now(), Date.now(),
+        );
+        return { ok: true, reused: false };
+      });
+
+      if (preparationResult.ok) {
+        attemptPrepared = true;
+        break;
+      }
+      if (Number.isSafeInteger(preparationResult.retryGeneration) &&
+          preparationResult.retryGeneration > preflight.leaseGeneration) {
+        preflight.leaseGeneration = preparationResult.retryGeneration;
+        continue;
+      }
+      return {
+        claimed: false,
+        reason: preparationResult.reason === "EXECUTION_START_ATTEMPT_PENDING"
+          ? "NO_TASK_AVAILABLE"
+          : preparationResult.reason ?? "EXECUTION_START_STALE",
+      };
+    }
+    if (!attemptPrepared) return { claimed: false, reason: "EXECUTION_START_STALE" };
+
+    let directoryResult;
+    try {
+      const directoryAssertion = await createAgentWorkerAssertion(
+        this.env?.LEDGER_WORKER_ASSERTION_KEYS,
+        this.env?.LEDGER_WORKER_ASSERTION_ACTIVE_KID,
+        {
+          subject: "orchestrator-ledger",
+          operation: "reserveExecutionStart",
+          tenantId,
+          projectId,
+          taskId: preflight.taskId,
+          requestDigest,
+          nowMs: Date.now(),
+        },
+      );
+      const directoryAdapters = createTenantDirectoryAdapters(this.env?.TENANT_DIRECTORY, tenantId);
+      directoryResult = await directoryAdapters.executionStartStore.reserveExecutionStart({
+        ...request,
+        assertion: directoryAssertion,
+      });
+    } catch {
+      return { claimed: false, reason: "EXECUTION_START_AUTHORITY_UNAVAILABLE" };
+    }
+    if (!directoryResult?.reserved) {
+      if (directoryResult?.reason === "EXECUTION_START_AUTHORIZATION_STALE") {
+        this.ctx.storage.transactionSync(() => (
+          transitionExecutionStartAttemptInTransaction(sql, startReservationId, "REJECTED", Date.now())
+        ));
+      } else if (directoryResult?.reason === "START_RESERVATION_CONFLICT") {
+        this.ctx.storage.transactionSync(() => {
+          const attempt = sql.exec(
+            "SELECT * FROM orchestrator_execution_start_attempts WHERE start_reservation_id = ?",
+            startReservationId,
+          ).toArray()[0];
+          const currentTaskRow = sql.exec(
+            "SELECT * FROM orchestrator_tasks WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
+            preflight.taskId, tenantId, projectId,
+          ).toArray()[0];
+          const currentLease = sql.exec(
+            "SELECT * FROM orchestrator_execution_leases WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
+            preflight.taskId, tenantId, projectId,
+          ).toArray()[0] ?? null;
+          if (!attempt || attempt.status !== "PREPARED") {
+            throw fail("Directory reservation conflict has no prepared Ledger intent.", "LEDGER_SCHEMA_CORRUPT");
+          }
+          fencePreparedExecutionStartAttemptInTransaction(sql, attempt, {
+            observedTaskRow: currentTaskRow,
+            observedLease: currentLease,
+            reason: "LEASE_GENERATION_CHANGED",
+            nowMs: Date.now(),
+          });
+        });
+      }
+      return {
+        claimed: false,
+        reason: directoryResult?.reason === "START_RESERVATION_CONFLICT"
+          ? "NO_TASK_AVAILABLE"
+          : directoryResult?.reason ?? "EXECUTION_START_AUTHORIZATION_STALE",
+      };
+    }
+    const missingPermitFields = [];
+    if (!directoryResult.permitIssued) missingPermitFields.push("permitIssued");
+    if (typeof directoryResult.startPermit !== "string") missingPermitFields.push("startPermit");
+    if (!directoryResult.startPermitKey || directoryResult.startPermitKey.status !== "active") missingPermitFields.push("activeKey");
+    if (directoryResult.startPermitKey?.algorithm !== "Ed25519") missingPermitFields.push("algorithm");
+    if (typeof directoryResult.startPermitKey?.keyId !== "string") missingPermitFields.push("keyId");
+    if (typeof directoryResult.startPermitKey?.publicKey !== "string") missingPermitFields.push("publicKey");
+    if (directoryResult.startReservationId !== startReservationId) missingPermitFields.push("reservationId");
+    if (directoryResult.requestDigest !== requestDigest) missingPermitFields.push("requestDigest");
+    if (missingPermitFields.length > 0) {
+      console.log("EXECUTION_START_DIAG_RESPONSE", JSON.stringify({
+        fields: missingPermitFields,
+        permitErrorCode: directoryResult?.permitErrorCode ?? null,
+      }));
+      return {
+        claimed: false,
+        reason: directoryResult?.permitErrorCode ?? "EXECUTION_START_SIGNER_UNAVAILABLE",
+      };
+    }
+    const responseFields = [
+      "tenantId", "projectId", "principalId", "taskId", "admissionId", "admissionReceiptJti",
+      "taskDigest", "executorId", "taskVersion", "taskState", "leaseGeneration",
+      "membershipId", "membershipVersion", "policyScopeEpoch", "policyRuleVersion",
+      "policyDecisionId", "policyRuleResourceDigest", "action", "resourceDigest", "claimOperationId",
+    ];
+    const mismatchedResponseFields = responseFields.filter(field => directoryResult[field] !== request[field]);
+    if (mismatchedResponseFields.length > 0) {
+      console.log("EXECUTION_START_DIAG_DIRECTORY_SCOPE", JSON.stringify({ fields: mismatchedResponseFields }));
+      return { claimed: false, reason: "EXECUTION_START_PERMIT_INVALID" };
+    }
+
+    const publicKeySet = canonicalJson({
+      tenantId,
+      keys: {
+        [directoryResult.startPermitKey.keyId]: {
+          algorithm: directoryResult.startPermitKey.algorithm,
+          status: directoryResult.startPermitKey.status,
+          publicKey: directoryResult.startPermitKey.publicKey,
+        },
+      },
+    });
+    let verifiedPermit;
+    try {
+      verifiedPermit = await verifyExecutionStartPermit(
+        publicKeySet,
+        directoryResult.startPermit,
+        { ...request, requestDigest, nowMs: Date.now() },
+      );
+    } catch {
+      console.log("EXECUTION_START_DIAG_VERIFY", JSON.stringify({
+        ledgerNowMs: Date.now(),
+        issuedAt: directoryResult.startPermitIssuedAt ?? null,
+        expiresAt: directoryResult.startPermitExpiresAt ?? null,
+        permitLength: directoryResult.startPermit.length,
+        keyId: directoryResult.startPermitKey.keyId,
+      }));
+      return { claimed: false, reason: "EXECUTION_START_PERMIT_INVALID" };
+    }
+    if (verifiedPermit.jti !== directoryResult.startPermitJti ||
+        verifiedPermit.keyId !== directoryResult.startPermitKey.keyId ||
+        verifiedPermit.expiresAt !== directoryResult.startPermitExpiresAt) {
+      console.log("EXECUTION_START_DIAG_METADATA", JSON.stringify({
+        jtiMatches: verifiedPermit.jti === directoryResult.startPermitJti,
+        keyMatches: verifiedPermit.keyId === directoryResult.startPermitKey.keyId,
+        expiryMatches: verifiedPermit.expiresAt === directoryResult.startPermitExpiresAt,
+        verifiedExpiry: verifiedPermit.expiresAt,
+        directoryExpiry: directoryResult.startPermitExpiresAt,
+      }));
+      return { claimed: false, reason: "EXECUTION_START_PERMIT_INVALID" };
+    }
+    const permitDigestBytes = new Uint8Array(await crypto.subtle.digest(
+      "SHA-256",
+      new TextEncoder().encode(directoryResult.startPermit),
+    ));
+    const permitDigest = Array.from(permitDigestBytes, byte => byte.toString(16).padStart(2, "0")).join("");
+    permitDigestBytes.fill(0);
+
+    // Phase C: verify the permit above, then atomically consume it with the
+    // Worker assertion, reconciliation evidence, and Lease generation.
+    return this.ctx.storage.transactionSync(() => {
+      const commitTimeCandidateMs = Date.now();
+      const previousClock = sql.exec(
+        "SELECT last_seen_ms FROM orchestrator_ledger_clock WHERE clock_domain = ?",
+        "worker:" + workerId,
+      ).toArray()[0];
+      if (previousClock &&
+          previousClock.last_seen_ms > commitTimeCandidateMs + LEDGER_CLOCK_BACKWARD_TOLERANCE_MS) {
         return { claimed: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
       }
-      if (reconciliationRequired) {
+      const confirmedNowMs = advanceLedgerClock(sql, commitTimeCandidateMs, "worker:" + workerId);
+      if (confirmedNowMs === null) {
+        return { claimed: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
+      }
+      if (verifiedPermit.expiresAt <= Math.floor(confirmedNowMs / 1000)) {
+        return { claimed: false, reason: "EXECUTION_START_PERMIT_EXPIRED" };
+      }
+      if (hasReconciliationEvidence &&
+          !isReconciliationEvidenceTimeValidAt(verifiedReconciliationEvidence, confirmedNowMs)) {
+        return { claimed: false, reason: "RECONCILIATION_REQUIRED" };
+      }
+
+      const currentTaskRow = sql.exec(
+        "SELECT * FROM orchestrator_tasks WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
+        preflight.taskId, tenantId, projectId,
+      ).toArray()[0];
+      const currentReceiptRow = sql.exec(
+        "SELECT * FROM orchestrator_task_admission_receipts WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
+        preflight.taskId, tenantId, projectId,
+      ).toArray()[0];
+      const currentLease = sql.exec(
+        "SELECT * FROM orchestrator_execution_leases WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
+        preflight.taskId, tenantId, projectId,
+      ).toArray()[0] ?? null;
+      const preparedAttempt = sql.exec(
+        "SELECT * FROM orchestrator_execution_start_attempts WHERE start_reservation_id = ?",
+        startReservationId,
+      ).toArray()[0];
+
+      // A late duplicate response may arrive after an identical request already
+      // committed the Lease. Replay that exact receipt before requiring PREPARED.
+      const existingFence = sql.exec(
+        "SELECT start_reservation_id FROM orchestrator_execution_start_fence_events WHERE start_reservation_id = ?",
+        startReservationId,
+      ).toArray()[0];
+      if (existingFence) return { claimed: false, reason: "EXECUTION_START_STALE" };
+
+      const committedReceipt = sql.exec(
+        "SELECT * FROM orchestrator_execution_start_receipts WHERE start_reservation_id = ?",
+        startReservationId,
+      ).toArray()[0];
+      if (committedReceipt) {
+        if (currentLease && currentLease.worker_id === workerId &&
+            currentLease.lease_generation === committedReceipt.lease_generation &&
+            currentLease.start_reservation_id === committedReceipt.start_reservation_id &&
+            currentLease.execution_permit_jti === committedReceipt.permit_jti &&
+            committedReceipt.claim_operation_id === claimOperationId) {
+          const consumedNowMs = consumeWorkerAssertion(sql, verifiedAssertion, confirmedNowMs);
+          if (consumedNowMs === null) return { claimed: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
+          return {
+            claimed: true,
+            replay: true,
+            task: currentTaskRow ? taskFromRow(currentTaskRow) : preflight.taskProjection,
+            workerId,
+            leaseGeneration: currentLease.lease_generation,
+            leaseUntil: currentLease.lease_until,
+            reconciliationRequired: false,
+            startReservationId: committedReceipt.start_reservation_id,
+            executionPermitJti: committedReceipt.permit_jti,
+            claimOperationId,
+          };
+        }
+        return { claimed: false, reason: "EXECUTION_START_RESERVATION_CONFLICT" };
+      }
+      if (!preparedAttempt || preparedAttempt.status !== "PREPARED" ||
+          preparedAttempt.request_digest !== requestDigest ||
+          preparedAttempt.claim_operation_id !== claimOperationId) {
+        return { claimed: false, reason: "EXECUTION_START_STALE" };
+      }
+
+      const preflightLeaseGeneration = preflight.lease?.leaseGeneration ?? 0;
+      const observedLeaseGeneration = currentLease?.lease_generation ?? 0;
+      const fenceStaleReservation = reason => {
+        fencePreparedExecutionStartAttemptInTransaction(sql, preparedAttempt, {
+          observedTaskRow: currentTaskRow,
+          observedLease: currentLease,
+          reason,
+          nowMs: confirmedNowMs,
+        });
+        return { claimed: false, reason: "EXECUTION_START_STALE" };
+      };
+
+      if (!currentTaskRow || currentTaskRow.version !== preflight.taskVersion ||
+          currentTaskRow.state !== preflight.taskStateColumn ||
+          currentTaskRow.updated_at !== preflight.taskUpdatedAt ||
+          currentTaskRow.task_json !== preflight.taskJson) {
+        return fenceStaleReservation("TASK_SNAPSHOT_CHANGED");
+      }
+      if (!currentReceiptRow ||
+          canonicalJson(taskAdmissionReceiptFromRow(currentReceiptRow)) !== preflight.admissionReceiptJson) {
+        return fenceStaleReservation("ADMISSION_RECEIPT_CHANGED");
+      }
+      const sameLease = (!currentLease && !preflight.lease) ||
+        (currentLease && preflight.lease &&
+          currentLease.worker_id === preflight.lease.workerId &&
+          currentLease.lease_generation === preflight.lease.leaseGeneration &&
+          currentLease.lease_until === preflight.lease.leaseUntil &&
+          currentLease.updated_at === preflight.lease.updatedAt &&
+          (currentLease.start_reservation_id ?? null) === preflight.lease.startReservationId &&
+          (currentLease.execution_permit_jti ?? null) === preflight.lease.executionPermitJti);
+      if (!sameLease) return fenceStaleReservation("LEASE_SNAPSHOT_CHANGED");
+
+      const currentFencedGeneration = Number(sql.exec(
+        "SELECT COALESCE(MAX(lease_generation), 0) AS lease_generation " +
+          "FROM orchestrator_execution_start_fence_events " +
+          "WHERE tenant_id = ? AND project_id = ? AND task_id = ?",
+        tenantId, projectId, preflight.taskId,
+      ).one().lease_generation ?? 0);
+      const actualGeneration = Math.max(currentLease?.lease_generation ?? 0, currentFencedGeneration) + 1;
+      if (actualGeneration !== preflight.leaseGeneration) {
+        return fenceStaleReservation("LEASE_GENERATION_CHANGED");
+      }
+      if (currentLease && currentLease.worker_id !== null && currentLease.lease_until > confirmedNowMs) {
+        return { claimed: false, reason: "NO_TASK_AVAILABLE" };
+      }
+      if (currentLease && currentLease.worker_id !== null && currentLease.lease_until <= confirmedNowMs &&
+          !preflight.reconciliationRequired) {
+        return { claimed: false, reason: "RECONCILIATION_REQUIRED" };
+      }
+      if (preflight.reconciliationRequired) {
+        if (!hasReconciliationEvidence ||
+            verifiedReconciliationEvidence.taskId !== preflight.taskId ||
+            verifiedReconciliationEvidence.previousOwnerId !== currentLease?.worker_id ||
+            verifiedReconciliationEvidence.priorGeneration !== currentLease?.lease_generation ||
+            sql.exec(
+              "SELECT 1 FROM orchestrator_consumed_reconciliation_evidence WHERE evidence_id = ?",
+              verifiedReconciliationEvidence.evidenceId,
+            ).toArray()[0]) {
+          return { claimed: false, reason: "RECONCILIATION_REQUIRED" };
+        }
+      }
+
+      const consumedNowMs = consumeWorkerAssertion(sql, verifiedAssertion, confirmedNowMs);
+      if (consumedNowMs === null) {
+        return { claimed: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
+      }
+      if (preflight.reconciliationRequired) {
         sql.exec(
           "INSERT INTO orchestrator_consumed_reconciliation_evidence (evidence_id, evidence_hash, task_id, prior_generation, issuer, issued_at, expires_at, consumed_at, tenant_id, project_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
           verifiedReconciliationEvidence.evidenceId,
@@ -1326,34 +2748,52 @@ export class OrchestratorLedger extends DurableObject {
           verifiedReconciliationEvidence.issuer,
           verifiedReconciliationEvidence.issuedAt,
           verifiedReconciliationEvidence.expiresAt,
-          now,
+          consumedNowMs,
           tenantId,
           projectId,
         );
       }
-      if (lease) {
+
+      sql.exec(
+        "INSERT INTO orchestrator_execution_start_receipts (" +
+          "start_reservation_id, permit_jti, task_id, tenant_id, project_id, principal_id, executor_id, " +
+          "lease_generation, request_digest, permit_digest, issued_at, expires_at, consumed_at, claim_operation_id" +
+        ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        startReservationId, verifiedPermit.jti, preflight.taskId, tenantId, projectId,
+        preflight.admissionReceipt.principalId, workerId, preflight.leaseGeneration,
+        requestDigest, permitDigest, verifiedPermit.issuedAt, verifiedPermit.expiresAt,
+        consumedNowMs, claimOperationId,
+      );
+      if (currentLease) {
         sql.exec(
-          "UPDATE orchestrator_execution_leases SET worker_id = ?, lease_generation = ?, lease_until = ?, updated_at = ? WHERE task_id = ? AND tenant_id = ? AND project_id = ? AND lease_generation = ?",
-          workerId, generation, now + leaseMs, now, row.task_id, tenantId, projectId, lease.lease_generation,
+          "UPDATE orchestrator_execution_leases SET worker_id = ?, lease_generation = ?, lease_until = ?, updated_at = ?, start_reservation_id = ?, execution_permit_jti = ? " +
+            "WHERE task_id = ? AND tenant_id = ? AND project_id = ? AND lease_generation = ?",
+          workerId, preflight.leaseGeneration, confirmedNowMs + leaseMs, confirmedNowMs,
+          startReservationId, verifiedPermit.jti, preflight.taskId, tenantId, projectId, currentLease.lease_generation,
         );
       } else {
         sql.exec(
-          "INSERT INTO orchestrator_execution_leases (task_id, worker_id, lease_generation, lease_until, updated_at, tenant_id, project_id) VALUES (?, ?, 1, ?, ?, ?, ?)",
-          row.task_id, workerId, now + leaseMs, now, tenantId, projectId,
+          "INSERT INTO orchestrator_execution_leases (task_id, worker_id, lease_generation, lease_until, updated_at, tenant_id, project_id, start_reservation_id, execution_permit_jti) " +
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+          preflight.taskId, workerId, preflight.leaseGeneration, confirmedNowMs + leaseMs, confirmedNowMs,
+          tenantId, projectId, startReservationId, verifiedPermit.jti,
         );
       }
-      syncClaimCandidateInTransaction(sql, row.task_id);
+      syncClaimCandidateInTransaction(sql, preflight.taskId);
+      transitionExecutionStartAttemptInTransaction(sql, startReservationId, "COMMITTED", confirmedNowMs);
       return {
         claimed: true,
-        task: taskProjection,
+        task: preflight.taskProjection,
         workerId,
-        leaseGeneration: generation,
-        leaseUntil: now + leaseMs,
-        reconciliationRequired,
+        leaseGeneration: preflight.leaseGeneration,
+        leaseUntil: confirmedNowMs + leaseMs,
+        reconciliationRequired: preflight.reconciliationRequired,
+        startReservationId,
+        executionPermitJti: verifiedPermit.jti,
+        claimOperationId,
       };
     });
   }
-
   async advanceAgentRound({ taskId, tenantId, projectId, expectedVersion, expectedRound, nextRound, workerId, workerAssertion, leaseGeneration, now }) {
     if (!hasTenantProjectScope(tenantId, projectId)) {
       return { advanced: false, reason: "TENANT_PROJECT_SCOPE_REQUIRED" };
@@ -1386,6 +2826,9 @@ export class OrchestratorLedger extends DurableObject {
         taskId, tenantId, projectId,
       ).toArray()[0];
       if (!row) return { advanced: false, reason: "NOT_FOUND" };
+      if (!hasTaskAdmissionReceipt(sql, { taskId, tenantId, projectId })) {
+        return { advanced: false, reason: "TASK_ADMISSION_REQUIRED" };
+      }
       const current = taskFromRow(row);
       if (row.version !== expectedVersion || (current.agentRound ?? 0) !== expectedRound) {
         return { advanced: false, reason: "VERSION_OR_ROUND_CONFLICT", task: current };
@@ -1461,8 +2904,12 @@ export class OrchestratorLedger extends DurableObject {
         "SELECT * FROM orchestrator_tasks WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
         taskId, tenantId, projectId,
       ).toArray()[0];
-      const task = taskRow ? taskFromRow(taskRow) : null;
-      if (task && !["SCHEDULED", "RUNNING", "VERIFYING"].includes(task.state)) {
+      if (!taskRow) return { renewed: false, reason: "TASK_NOT_FOUND" };
+      if (!hasTaskAdmissionReceipt(sql, { taskId, tenantId, projectId })) {
+        return { renewed: false, reason: "TASK_ADMISSION_REQUIRED" };
+      }
+      const task = taskFromRow(taskRow);
+      if (!["SCHEDULED", "RUNNING", "VERIFYING"].includes(task.state)) {
         return { renewed: false, reason: "TASK_NOT_LEASE_ELIGIBLE" };
       }
       if (task) {
@@ -1517,6 +2964,9 @@ export class OrchestratorLedger extends DurableObject {
         taskId, tenantId, projectId,
       ).toArray()[0];
       if (!taskRow) return { released: false, reason: "LEASE_FENCE_MISMATCH" };
+      if (!hasTaskAdmissionReceipt(sql, { taskId, tenantId, projectId })) {
+        return { released: false, reason: "TASK_ADMISSION_REQUIRED" };
+      }
       const current = taskFromRow(taskRow);
       const assignedAgentId = current.executorId ?? current.assignedAgentId;
       if (assignedAgentId !== workerId) {
@@ -1573,21 +3023,25 @@ export class OrchestratorLedger extends DurableObject {
     }
     const sql = this.ctx.storage.sql;
     return this.ctx.storage.transactionSync(() => {
+      const taskRow = sql.exec(
+        "SELECT task_id FROM orchestrator_tasks WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
+        input.taskId, input.tenantId, input.projectId,
+      ).toArray()[0];
+      if (!taskRow) return { enqueued: false, reason: "TASK_NOT_FOUND" };
+      if (!hasTaskAdmissionReceipt(sql, {
+        taskId: input.taskId, tenantId: input.tenantId, projectId: input.projectId,
+      })) {
+        return { enqueued: false, reason: "TASK_ADMISSION_REQUIRED" };
+      }
       const consumedNowMs = consumeWorkerAssertion(sql, verifiedAssertion, now);
       if (consumedNowMs === null) {
         return { enqueued: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
       }
       now = consumedNowMs;
-      normalized.now = now;
       if (payloadRejectionReason) {
         return { enqueued: false, reason: payloadRejectionReason };
       }
-      if (!sql.exec(
-        "SELECT task_id FROM orchestrator_tasks WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
-        normalized.taskId, input.tenantId, input.projectId,
-      ).toArray()[0]) {
-        return { enqueued: false, reason: "TASK_NOT_FOUND" };
-      }
+      normalized.now = now;
       return enqueueOutboxInTransaction(sql, normalized);
     });
   }
@@ -1610,7 +3064,14 @@ export class OrchestratorLedger extends DurableObject {
       if (effectiveNowMs === null) return { claimed: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
       now = effectiveNowMs;
       const row = sql.exec(
-        "SELECT * FROM orchestrator_outbox_events WHERE (status = 'PENDING' AND retry_state != 'DEAD_LETTER' AND next_attempt_at <= ?) OR (status = 'IN_PROGRESS' AND retry_state != 'DEAD_LETTER' AND lease_until <= ?) ORDER BY created_at LIMIT 1",
+        "SELECT event.* FROM orchestrator_outbox_events AS event " +
+          "INNER JOIN orchestrator_tasks AS task ON task.task_id = event.task_id " +
+          "AND task.tenant_id = event.tenant_id AND task.project_id = event.project_id " +
+          "INNER JOIN orchestrator_task_admission_receipts AS admission ON admission.task_id = task.task_id " +
+          "AND admission.tenant_id = task.tenant_id AND admission.project_id = task.project_id " +
+          "WHERE ((event.status = 'PENDING' AND event.retry_state != 'DEAD_LETTER' AND event.next_attempt_at <= ?) " +
+          "OR (event.status = 'IN_PROGRESS' AND event.retry_state != 'DEAD_LETTER' AND event.lease_until <= ?)) " +
+          "ORDER BY event.created_at LIMIT 1",
         now, now,
       ).toArray()[0];
       if (!row) return { claimed: false, reason: "NO_OUTBOX_AVAILABLE" };
@@ -1674,6 +3135,11 @@ export class OrchestratorLedger extends DurableObject {
           row.lease_generation !== leaseGeneration || row.lease_until <= now) {
         return { failed: false, reason: "LEASE_FENCE_MISMATCH" };
       }
+      if (!hasTaskAdmissionReceipt(sql, {
+        taskId: row.task_id, tenantId: row.tenant_id, projectId: row.project_id,
+      })) {
+        return { failed: false, reason: "TASK_ADMISSION_REQUIRED" };
+      }
       const consumedNowMs = consumeWorkerAssertion(sql, verifiedAssertion, now);
       if (consumedNowMs === null) {
         return { failed: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
@@ -1729,6 +3195,11 @@ export class OrchestratorLedger extends DurableObject {
       now = effectiveNowMs;
       const row = sql.exec("SELECT * FROM orchestrator_outbox_events WHERE event_id = ?", eventId).toArray()[0];
       if (!row) return { completed: false, reason: "LEASE_FENCE_MISMATCH" };
+      if (!hasTaskAdmissionReceipt(sql, {
+        taskId: row.task_id, tenantId: row.tenant_id, projectId: row.project_id,
+      })) {
+        return { completed: false, reason: "TASK_ADMISSION_REQUIRED" };
+      }
 
       if (row.status === "COMPLETED") {
         if (row.lease_generation !== leaseGeneration) {
@@ -1824,11 +3295,6 @@ export class OrchestratorLedger extends DurableObject {
     }
     const sql = this.ctx.storage.sql;
     return this.ctx.storage.transactionSync(() => {
-      const consumedNowMs = consumeWorkerAssertion(sql, verifiedAssertion, now);
-      if (consumedNowMs === null) {
-        return { recorded: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
-      }
-      now = consumedNowMs;
       if (payloadRejectionReason) {
         return { recorded: false, reason: payloadRejectionReason };
       }
@@ -1842,6 +3308,14 @@ export class OrchestratorLedger extends DurableObject {
           source.payload_json !== payloadJson || source.created_at !== createdAt) {
         return { recorded: false, reason: "OUTBOX_SOURCE_NOT_FOUND" };
       }
+      if (!hasTaskAdmissionReceipt(sql, { taskId, tenantId, projectId })) {
+        return { recorded: false, reason: "TASK_ADMISSION_REQUIRED" };
+      }
+      const consumedNowMs = consumeWorkerAssertion(sql, verifiedAssertion, now);
+      if (consumedNowMs === null) {
+        return { recorded: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
+      }
+      now = consumedNowMs;
 
       const existing = sql.exec(
         "SELECT * FROM orchestrator_outbox_receipts WHERE event_id = ?",
@@ -2118,8 +3592,14 @@ export class OrchestratorLedger extends DurableObject {
             : !["COMPLETED", "FAILED", "CANCELLED"].includes(currentTask.state) &&
               (command.operation !== "quarantine" || currentTask.state !== "QUARANTINED")
         );
+        const taskHasAdmissionReceipt = taskRow
+          ? hasTaskAdmissionReceipt(sql, {
+              taskId: command.taskId, tenantId: taskTenantId, projectId: taskProjectId,
+            })
+          : false;
         const conflictReason = !currentTask ? "TASK_NOT_FOUND"
           : !transitionAllowed ? "ILLEGAL_OWNER_TRANSITION"
+          : command.operation === "release" && !taskHasAdmissionReceipt ? "TASK_ADMISSION_REQUIRED"
           : null;
         const resultingTask = conflictReason ? null : {
           ...currentTask,

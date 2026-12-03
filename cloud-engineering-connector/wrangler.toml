@@ -33,6 +33,10 @@ class_name = "OrchestratorLedger"
 name = "TENANT_DIRECTORY"
 class_name = "TenantDirectory"
 
+[[services]]
+binding = "ADMISSION_SIGNER"
+service = "chat-gpt111-admission-signer"
+
 [exports.KnowledgeStore]
 type = "durable-object"
 storage = "sqlite"
@@ -75,6 +79,10 @@ class_name = "OrchestratorLedger"
 [[env.staging.durable_objects.bindings]]
 name = "TENANT_DIRECTORY"
 class_name = "TenantDirectory"
+
+[[env.staging.services]]
+binding = "ADMISSION_SIGNER"
+service = "chat-gpt111-admission-signer-staging"
 
 [[env.staging.durable_objects.bindings]]
 name = "WRITE_CONTROL"

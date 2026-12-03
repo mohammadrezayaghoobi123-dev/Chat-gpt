@@ -1,9 +1,10 @@
 import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createAgentWorkerAssertion, createScheduledWorkerAssertion } from "../orchestrator-worker-identity.js";
 import { createOwnerAssertion } from "../orchestrator-owner-assertion.js";
 import { sha256Canonical } from "../orchestrator-protocol.js";
+import { createTaskAdmissionProofs, createTaskWithAdmission } from "./task-admission-test-helper.js";
 
 function ledgerFor(name) {
   return env.ORCHESTRATOR_LEDGER.get(env.ORCHESTRATOR_LEDGER.idFromName(name));
@@ -23,19 +24,12 @@ function task(taskId, now) {
 }
 
 async function createScheduledTask(instance, keySet, { taskId, now, idempotencyKey }) {
-  const assertion = await createScheduledWorkerAssertion(keySet, "test", {
-    subject: "orchestrator-scheduler",
-    role: "system",
-    operation: "createTask",
-    nowMs: now,
-  });
-  return instance.createTask({
+  return createTaskWithAdmission(instance, {
     task: task(taskId, now),
     idempotencyKey,
     inputHash: "a".repeat(64),
     now,
-    workerId: "orchestrator-scheduler",
-    workerAssertion: assertion,
+    workerKeySet: keySet,
   });
 }
 
@@ -72,10 +66,10 @@ async function ownerInput(keySet, { taskId, now, operation, eventId, deliveryId,
 }
 
 describe("OrchestratorLedger monotonic assertion clock", () => {
-  it("reports schema version 13 and persists the issuer clock table", async () => {
+  it("reports schema version 16 and persists the issuer clock table", async () => {
     const ledger = ledgerFor("clock-highwater-schema");
     await runInDurableObject(ledger, async instance => {
-      expect(instance.ping()).toMatchObject({ ok: true, schemaVersion: 14 });
+      expect(instance.ping()).toMatchObject({ ok: true, schemaVersion: 20 });
       const tables = instance.ctx.storage.sql
         .exec("SELECT name FROM sqlite_master WHERE type = 'table'")
         .toArray().map(row => row.name);
@@ -88,25 +82,30 @@ describe("OrchestratorLedger monotonic assertion clock", () => {
     await runInDurableObject(ledger, async instance => {
       const now = 1_800_000_000_000;
       const keySet = JSON.stringify({ test: "f".repeat(64) });
-      instance.env.LEDGER_WORKER_ASSERTION_KEYS = keySet;
+      const clock = vi.spyOn(Date, "now").mockReturnValue(now);
 
-      const originalAssertion = await createScheduledWorkerAssertion(keySet, "test", {
-        subject: "orchestrator-scheduler",
-        role: "system",
-        operation: "createTask",
-        nowMs: now,
+      const firstTask = task("clock-first-task", now);
+      const firstProof = await createTaskAdmissionProofs(instance, {
+        task: firstTask,
+        idempotencyKey: "clock-first-task-key",
+        inputHash: "1".repeat(64),
+        now,
+        workerKeySet: keySet,
       });
+      const originalAssertion = firstProof.workerAssertion;
       const first = await instance.createTask({
-        task: task("clock-first-task", now),
+        task: firstTask,
         idempotencyKey: "clock-first-task-key",
         inputHash: "1".repeat(64),
         now,
         workerId: "orchestrator-scheduler",
         workerAssertion: originalAssertion,
+        admissionGrant: firstProof.admissionGrant,
       });
       expect(first.created).toBe(true);
 
       const forwardNow = now + 661_000;
+      clock.mockReturnValue(forwardNow);
       const forward = await createScheduledTask(instance, keySet, {
         taskId: "clock-forward-task",
         now: forwardNow,
@@ -115,13 +114,23 @@ describe("OrchestratorLedger monotonic assertion clock", () => {
       expect(forward.created).toBe(true);
 
       const rolledBackNow = now + 10_000;
+      clock.mockReturnValue(rolledBackNow);
+      const replayTask = task("clock-replayed-task", rolledBackNow);
+      const replayProof = await createTaskAdmissionProofs(instance, {
+        task: replayTask,
+        idempotencyKey: "clock-replayed-task-key",
+        inputHash: "3".repeat(64),
+        now: rolledBackNow,
+        workerKeySet: keySet,
+      });
       const replay = await instance.createTask({
-        task: task("clock-replayed-task", rolledBackNow),
+        task: replayTask,
         idempotencyKey: "clock-replayed-task-key",
         inputHash: "3".repeat(64),
         now: rolledBackNow,
         workerId: "orchestrator-scheduler",
         workerAssertion: originalAssertion,
+        admissionGrant: replayProof.admissionGrant,
       });
       expect(replay).toMatchObject({
         created: false,
@@ -137,6 +146,7 @@ describe("OrchestratorLedger monotonic assertion clock", () => {
         "SELECT last_seen_ms FROM orchestrator_ledger_clock WHERE clock_domain = ?",
         "worker:orchestrator-scheduler",
       ).one().last_seen_ms).toBe(forwardNow);
+      clock.mockRestore();
     });
   });
 
@@ -213,7 +223,7 @@ describe("OrchestratorLedger monotonic assertion clock", () => {
     await runInDurableObject(ledger, async instance => {
       const now = 1_800_000_000_400;
       const keySet = JSON.stringify({ test: "d".repeat(64) });
-      instance.env.LEDGER_WORKER_ASSERTION_KEYS = keySet;
+      const clock = vi.spyOn(Date, "now").mockReturnValue(now);
       await createScheduledTask(instance, keySet, {
         taskId: "clock-skew-anchor",
         now,
@@ -221,19 +231,13 @@ describe("OrchestratorLedger monotonic assertion clock", () => {
       });
 
       const rolledBackNow = now - 4_000;
-      const assertion = await createScheduledWorkerAssertion(keySet, "test", {
-        subject: "orchestrator-scheduler",
-        role: "system",
-        operation: "createTask",
-        nowMs: rolledBackNow,
-      });
-      const result = await instance.createTask({
+      clock.mockReturnValue(rolledBackNow);
+      const result = await createTaskWithAdmission(instance, {
         task: task("clock-skew-accepted-task", rolledBackNow),
         idempotencyKey: "clock-skew-accepted-task-key",
         inputHash: "4".repeat(64),
         now: rolledBackNow,
-        workerId: "orchestrator-scheduler",
-        workerAssertion: assertion,
+        workerKeySet: keySet,
       });
       expect(result.created).toBe(true);
       const consumed = instance.ctx.storage.sql.exec(
@@ -241,6 +245,7 @@ describe("OrchestratorLedger monotonic assertion clock", () => {
         "orchestrator-scheduler",
       ).one();
       expect(consumed.consumed_at).toBe(Math.floor(now / 1000));
+      clock.mockRestore();
     });
   });
 
@@ -345,22 +350,25 @@ describe("OrchestratorLedger signed worker clock-skew boundaries", () => {
       const ledger = ledgerFor("signed-worker-clock-boundary-" + scenario.taskId);
       await runInDurableObject(ledger, async instance => {
         const keySet = JSON.stringify({ test: "f".repeat(64) });
-        instance.env.LEDGER_WORKER_ASSERTION_KEYS = keySet;
+        const clock = vi.spyOn(Date, "now").mockReturnValue(now);
         const requestNow = now + scenario.deltaMs;
-        const workerAssertion = await createScheduledWorkerAssertion(keySet, "test", {
-          subject: "orchestrator-scheduler",
-          role: "system",
-          operation: "createTask",
-          nowMs: now,
+        const taskInput = task(scenario.taskId, requestNow);
+        const proofs = await createTaskAdmissionProofs(instance, {
+          task: taskInput,
+          idempotencyKey: "key-" + scenario.taskId,
+          inputHash: "f".repeat(64),
+          now,
+          workerKeySet: keySet,
         });
-
+        clock.mockReturnValue(requestNow);
         const result = await instance.createTask({
-          task: task(scenario.taskId, requestNow),
+          task: taskInput,
           idempotencyKey: "key-" + scenario.taskId,
           inputHash: "f".repeat(64),
           now: requestNow,
           workerId: "orchestrator-scheduler",
-          workerAssertion,
+          workerAssertion: proofs.workerAssertion,
+          admissionGrant: proofs.admissionGrant,
         });
 
         if (scenario.expectedCreated) {
@@ -381,6 +389,7 @@ describe("OrchestratorLedger signed worker clock-skew boundaries", () => {
           "SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions WHERE subject = ?",
           "orchestrator-scheduler",
         ).one().count).toBe(scenario.expectedCreated ? 1 : 0);
+        clock.mockRestore();
       });
     }
   });

@@ -1,12 +1,13 @@
 import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   createAgentWorkerAssertion,
-  createScheduledWorkerAssertion,
 } from "../orchestrator-worker-identity.js";
+import { createTaskWithAdmission } from "./task-admission-test-helper.js";
 
-const NOW = Date.now();
+let NOW;
+beforeEach(() => { NOW = Date.now(); });
 const KEY_SET = JSON.stringify({ test: "a".repeat(64) });
 const TENANT_ID = "tenant-alpha";
 const PROJECT_ID = "project-red";
@@ -18,48 +19,39 @@ function ledgerFor(name) {
 }
 
 async function createScheduledTask(instance, taskId) {
-  instance.env.LEDGER_WORKER_ASSERTION_KEYS = KEY_SET;
-  const workerAssertion = await createScheduledWorkerAssertion(KEY_SET, "test", {
-    subject: SCHEDULER_ID,
-    role: "system",
-    operation: "createTask",
-    nowMs: NOW,
-  });
-  return instance.createTask({
+  return createTaskWithAdmission(instance, {
     task: {
-      taskId,
-      tenantId: TENANT_ID,
-      projectId: PROJECT_ID,
-      state: "SCHEDULED",
-      version: 1,
-      createdAt: NOW,
-      updatedAt: NOW,
-      executorId: WORKER_ID,
-      agentRound: 0,
+      taskId, tenantId: TENANT_ID, projectId: PROJECT_ID,
+      state: "SCHEDULED", version: 1, createdAt: NOW, updatedAt: NOW,
+      executorId: WORKER_ID, agentRound: 0,
     },
     idempotencyKey: "idempotency-" + taskId,
     inputHash: "c".repeat(64),
     now: NOW,
-    workerId: SCHEDULER_ID,
-    workerAssertion,
+    workerKeySet: KEY_SET,
+    provisionExecutionStart: true,
   });
 }
 
-async function agentAssertion(operation, taskId, now) {
+async function agentAssertion(operation, taskId, now,
+  claimOperationId = "claim-" + (taskId ?? "candidate") + "-" + now) {
   return createAgentWorkerAssertion(KEY_SET, "test", {
     subject: WORKER_ID,
     operation,
     tenantId: TENANT_ID,
     projectId: PROJECT_ID,
     taskId,
+    ...(operation === "claimTask" ? { claimOperationId } : {}),
     nowMs: now,
   });
 }
 
-async function claimTask(instance, taskId, now, workerAssertion, leaseMs = 30_000, manageClock = true) {
+async function claimTask(instance, taskId, now, workerAssertion, leaseMs = 30_000, manageClock = true,
+  claimOperationId = "claim-" + (taskId ?? "candidate") + "-" + now) {
   const operation = () => instance.claimTask({
     workerId: WORKER_ID,
     workerAssertion,
+    claimOperationId,
     leaseMs,
     now,
     ...(taskId === null ? {} : { taskId }),
@@ -168,28 +160,67 @@ describe("OrchestratorLedger Claim Candidate and execution Lease lifecycle", () 
       const taskId = "concurrent-claim-task";
       await createScheduledTask(instance, taskId);
       const now = NOW + 2;
-      const assertions = await Promise.all([
-        agentAssertion("claimTask", taskId, now),
-        agentAssertion("claimTask", taskId, now),
-      ]);
+      const operationIds = ["claim-operation-concurrent-a", "claim-operation-concurrent-b"];
+      const assertions = await Promise.all(operationIds.map(operationId =>
+        agentAssertion("claimTask", taskId, now, operationId),
+      ));
       const wallClock = vi.spyOn(Date, "now").mockReturnValue(now);
       let results;
       try {
         results = await Promise.all(
-          assertions.map(assertion => claimTask(instance, taskId, now, assertion, 30_000, false)),
+          assertions.map((assertion, index) =>
+            claimTask(instance, taskId, now, assertion, 30_000, false, operationIds[index]),
+          ),
         );
       } finally {
         wallClock.mockRestore();
       }
 
-      expect(results.filter(result => result.claimed)).toHaveLength(1);
-      expect(results.filter(result => !result.claimed)).toHaveLength(1);
-      expect(results.find(result => !result.claimed)).toMatchObject({
+      // Independent logical claim operations must not inherit the same
+      // Lease success merely because they target the same Task and executor.
+      const claimed = results.filter(result => result.claimed);
+      const rejected = results.filter(result => !result.claimed);
+      expect(claimed).toHaveLength(1);
+      expect(rejected).toHaveLength(1);
+      expect(claimed[0]).toMatchObject({
+        claimed: true,
+        workerId: WORKER_ID,
+        leaseGeneration: 1,
+      });
+      expect(rejected[0]).toMatchObject({
         claimed: false,
         reason: "NO_TASK_AVAILABLE",
       });
       expect(leaseRow(instance, taskId)).toMatchObject({
         worker_id: WORKER_ID,
+        lease_generation: 1,
+      });
+      const receiptRows = instance.ctx.storage.sql.exec(
+        "SELECT start_reservation_id, permit_jti, task_id, tenant_id, project_id, executor_id, lease_generation " +
+          "FROM orchestrator_execution_start_receipts WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
+        taskId, TENANT_ID, PROJECT_ID,
+      ).toArray();
+      expect(receiptRows).toHaveLength(1);
+      expect(receiptRows[0]).toMatchObject({
+        start_reservation_id: claimed[0].startReservationId,
+        permit_jti: claimed[0].executionPermitJti,
+        task_id: taskId,
+        tenant_id: TENANT_ID,
+        project_id: PROJECT_ID,
+        executor_id: WORKER_ID,
+        lease_generation: 1,
+      });
+      const directory = env.TENANT_DIRECTORY.get(env.TENANT_DIRECTORY.idFromName(TENANT_ID));
+      const directoryRows = await runInDurableObject(directory, instance => (
+        instance.ctx.storage.sql.exec(
+          "SELECT start_reservation_id, request_digest, lease_generation FROM tenant_directory_execution_start_reservations " +
+            "WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
+          taskId, TENANT_ID, PROJECT_ID,
+        ).toArray()
+      ));
+      expect(directoryRows).toHaveLength(1);
+      expect(directoryRows[0]).toMatchObject({
+        start_reservation_id: claimed[0].startReservationId,
         lease_generation: 1,
       });
       expect(candidateRows(instance, taskId)).toEqual([]);

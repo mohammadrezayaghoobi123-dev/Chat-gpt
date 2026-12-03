@@ -21,6 +21,8 @@ function claims(nowMs = 1_800_000_000_000) {
   const issuedAt = Math.floor(nowMs / 1000);
   return {
     principalId: "principal-admission-01",
+    action: "task.create",
+    resourceDigest: "d".repeat(64),
     tenantId: "tenant-admission-01",
     projectId: "project-admission-01",
     taskId: "task-admission-01",
@@ -76,6 +78,8 @@ test("decodes admission claims as untrusted data without treating extraction as 
   const decoded = decodeTaskAdmissionGrantClaims(token);
   assert.equal(decoded.keyId, "test");
   assert.equal(decoded.claims.sub, expected.principalId);
+  assert.equal(decoded.claims.action, expected.action);
+  assert.equal(decoded.claims.resourceDigest, expected.resourceDigest);
   assert.equal(decoded.claims.taskDigest, expected.taskDigest);
 
   const parts = token.split(".");
@@ -105,7 +109,9 @@ test("issues an Ed25519 admission grant and verifies the exact tenant, project, 
     iss: "tenant-directory",
     aud: "orchestrator-ledger",
     sub: expected.principalId,
+    action: expected.action,
     tenantId: expected.tenantId,
+    resourceDigest: expected.resourceDigest,
     projectId: expected.projectId,
     taskId: expected.taskId,
     taskDigest: expected.taskDigest,
@@ -171,6 +177,8 @@ test("rejects scope, digest, idempotency, and input-hash substitution", async ()
     { tenantId: "tenant-foreign" },
     { projectId: "project-foreign" },
     { taskId: "task-foreign" },
+    { action: "task.delete" },
+    { resourceDigest: "e".repeat(64) },
     { taskDigest: "d".repeat(64) },
     { idempotencyKeyDigest: "e".repeat(64) },
     { inputHash: "f".repeat(64) },

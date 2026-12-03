@@ -2,35 +2,76 @@ import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { createScheduledWorkerAssertion } from "../orchestrator-worker-identity.js";
+import { admissionTextDigest, createTaskAdmissionGrant, taskAdmissionDigest } from "../orchestrator-admission.js";
 
 function ledgerFor(name) {
   return env.ORCHESTRATOR_LEDGER.get(env.ORCHESTRATOR_LEDGER.idFromName(name));
+}
+
+async function admissionAuthority() {
+  const pair = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
+  const privateJwk = await crypto.subtle.exportKey("jwk", pair.privateKey);
+  const publicJwk = await crypto.subtle.exportKey("jwk", pair.publicKey);
+  delete privateJwk.alg;
+  delete publicJwk.alg;
+  delete publicJwk.d;
+  return {
+    privateKeys: JSON.stringify({ test: privateJwk }),
+    publicKeys: JSON.stringify({ test: publicJwk }),
+  };
+}
+
+async function makeAdmissionGrant(authority, task, idempotencyKey, inputHash) {
+  const nowSeconds = Math.floor(Date.now() / 1000);
+  const claims = {
+    principalId: "principal-idempotency-test",
+    tenantId: task.tenantId,
+    projectId: task.projectId,
+    taskId: task.taskId,
+    taskDigest: await taskAdmissionDigest(task),
+    action: "task.create",
+    resourceDigest: await taskAdmissionDigest(task),
+    idempotencyKeyDigest: await admissionTextDigest(idempotencyKey),
+    inputHash,
+    membershipId: "membership-" + task.tenantId,
+    membershipVersion: 1,
+    policyScopeEpoch: 1,
+    policyRuleVersion: 1,
+    policyRuleResourceDigest: "*",
+    policyDecisionId: "policy-decision-" + task.taskId,
+    admissionId: "admission-" + crypto.randomUUID(),
+    jti: "admission-jti-" + crypto.randomUUID(),
+    issuedAt: nowSeconds,
+    expiresAt: nowSeconds + 60,
+  };
+  return createTaskAdmissionGrant(authority.privateKeys, "test", claims);
 }
 
 describe("OrchestratorLedger tenant/project idempotency isolation", () => {
   it("allows the same caller idempotency key in different tenant/project scopes", async () => {
     const ledger = ledgerFor("task-idempotency-same-key-different-tenants");
     await runInDurableObject(ledger, async instance => {
-      const now = 1_800_000_000_000;
+      const now = Date.now();
+      const authority = await admissionAuthority();
       const keySet = JSON.stringify({ test: "f".repeat(64) });
       instance.env.LEDGER_WORKER_ASSERTION_KEYS = keySet;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = authority.publicKeys;
       const create = async ({ taskId, tenantId, projectId, inputHash }) => {
+        const task = {
+          taskId, tenantId, projectId, state: "SCHEDULED", version: 1,
+          createdAt: now, updatedAt: now, executorId: "worker-a",
+        };
+        const idempotencyKey = "client-request-42";
         const workerAssertion = await createScheduledWorkerAssertion(keySet, "test", {
           subject: "orchestrator-scheduler",
           role: "system",
           operation: "createTask",
           nowMs: now,
         });
+        const admissionGrant = await makeAdmissionGrant(authority, task, idempotencyKey, inputHash);
         return instance.createTask({
-          task: {
-            taskId, tenantId, projectId, state: "SCHEDULED", version: 1,
-            createdAt: now, updatedAt: now, executorId: "worker-a",
-          },
-          idempotencyKey: "client-request-42",
-          inputHash,
-          now,
-          workerId: "orchestrator-scheduler",
-          workerAssertion,
+          task, idempotencyKey, inputHash, now,
+          workerId: "orchestrator-scheduler", workerAssertion, admissionGrant,
         });
       };
 
@@ -156,32 +197,34 @@ describe("OrchestratorLedger tenant/project idempotency isolation", () => {
   it("rejects a reused idempotency key with a different Task ID inside the same tenant/project scope", async () => {
     const ledger = ledgerFor("task-idempotency-different-task-same-scope");
     await runInDurableObject(ledger, async instance => {
-      const now = 1_800_000_000_000;
+      const now = Date.now();
+      const authority = await admissionAuthority();
       const keySet = JSON.stringify({ test: "f".repeat(64) });
       instance.env.LEDGER_WORKER_ASSERTION_KEYS = keySet;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = authority.publicKeys;
       const create = async taskId => {
+        const task = {
+          taskId,
+          tenantId: "tenant-alpha",
+          projectId: "project-red",
+          state: "SCHEDULED",
+          version: 1,
+          createdAt: now,
+          updatedAt: now,
+          executorId: "worker-a",
+        };
+        const idempotencyKey = "client-request-task-identity-42";
+        const inputHash = "a".repeat(64);
         const workerAssertion = await createScheduledWorkerAssertion(keySet, "test", {
           subject: "orchestrator-scheduler",
           role: "system",
           operation: "createTask",
           nowMs: now,
         });
+        const admissionGrant = await makeAdmissionGrant(authority, task, idempotencyKey, inputHash);
         return instance.createTask({
-          task: {
-            taskId,
-            tenantId: "tenant-alpha",
-            projectId: "project-red",
-            state: "SCHEDULED",
-            version: 1,
-            createdAt: now,
-            updatedAt: now,
-            executorId: "worker-a",
-          },
-          idempotencyKey: "client-request-task-identity-42",
-          inputHash: "a".repeat(64),
-          now,
-          workerId: "orchestrator-scheduler",
-          workerAssertion,
+          task, idempotencyKey, inputHash, now,
+          workerId: "orchestrator-scheduler", workerAssertion, admissionGrant,
         });
       };
 

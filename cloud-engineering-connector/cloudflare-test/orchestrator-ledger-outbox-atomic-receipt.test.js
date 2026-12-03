@@ -2,6 +2,7 @@ import { env } from "cloudflare:workers";
 import { evictDurableObject, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { createScheduledWorkerAssertion } from "../orchestrator-worker-identity.js";
+import { createTaskWithAdmission } from "./task-admission-test-helper.js";
 
 const NOW = Date.now();
 const KEY_SET = JSON.stringify({ test: "a".repeat(64) });
@@ -44,9 +45,8 @@ async function receiptAssertion(event, leaseGeneration, now, envelopeSha256 = "c
     receiptScope(event, leaseGeneration, envelopeSha256));
 }
 
-function insertTaskAndOutbox(instance, { taskId, eventId, createdAt }) {
+async function insertTaskAndOutbox(instance, { taskId, eventId, createdAt }) {
   const payload = { taskId, version: 1 };
-  const payloadJson = JSON.stringify(payload);
   const idempotencyKey = "outbox-idem-" + eventId;
   const task = {
     taskId,
@@ -56,16 +56,28 @@ function insertTaskAndOutbox(instance, { taskId, eventId, createdAt }) {
     version: 1,
     createdAt: createdAt - 10,
     updatedAt: createdAt - 5,
+    executorId: "worker-outbox-test",
+    agentRound: 0,
   };
+  const admitted = await createTaskWithAdmission(instance, {
+    task,
+    idempotencyKey: "task-idem-" + taskId,
+    inputHash: "a".repeat(64),
+    now: Date.now(),
+    workerKeySet: KEY_SET,
+  });
+  expect(admitted.created).toBe(true);
+  instance.env.LEDGER_WORKER_ASSERTION_KEYS = KEY_SET;
   const sql = instance.ctx.storage.sql;
+  // This suite targets task.created receipt behavior; keep the atomic
+  // task.admitted event out of this fixture's publisher candidate set.
   sql.exec(
-    "INSERT INTO orchestrator_tasks (task_id, idempotency_key, input_hash, state, version, task_json, created_at, updated_at, tenant_id, project_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-    taskId, "task-idem-" + taskId, "a".repeat(64), task.state, task.version,
-    JSON.stringify(task), task.createdAt, task.updatedAt, TENANT_ID, PROJECT_ID,
+    "UPDATE orchestrator_outbox_events SET retry_state = 'DEAD_LETTER', last_error_code = 'TEST_FIXTURE_ISOLATION', dead_lettered_at = ?, updated_at = ? WHERE task_id = ? AND event_type = 'task.admitted'",
+    createdAt, createdAt, taskId,
   );
   sql.exec(
     "INSERT INTO orchestrator_outbox_events (event_id, idempotency_key, task_id, event_type, payload_json, status, attempts, lease_worker_id, lease_generation, lease_until, created_at, updated_at, tenant_id, project_id) VALUES (?, ?, ?, ?, ?, 'PENDING', 0, NULL, 0, 0, ?, ?, ?, ?)",
-    eventId, idempotencyKey, taskId, "task.created", payloadJson,
+    eventId, idempotencyKey, taskId, "task.created", JSON.stringify(payload),
     createdAt, createdAt, TENANT_ID, PROJECT_ID,
   );
   return {
@@ -143,12 +155,12 @@ describe("OrchestratorLedger Outbox receipt-gated completion and ambiguous deliv
 
     await runInDurableObject(ledger, async instance => {
       instance.env.LEDGER_WORKER_ASSERTION_KEYS = KEY_SET;
-      const eventA = insertTaskAndOutbox(instance, {
+      const eventA = await insertTaskAndOutbox(instance, {
         taskId: "receipt-assertion-task-a",
         eventId: "receipt-assertion-event-a",
         createdAt,
       });
-      const eventB = insertTaskAndOutbox(instance, {
+      const eventB = await insertTaskAndOutbox(instance, {
         taskId: "receipt-assertion-task-b",
         eventId: "receipt-assertion-event-b",
         createdAt: createdAt + 1,
@@ -200,7 +212,7 @@ describe("OrchestratorLedger Outbox receipt-gated completion and ambiguous deliv
 
     await runInDurableObject(ledger, async instance => {
       instance.env.LEDGER_WORKER_ASSERTION_KEYS = KEY_SET;
-      insertTaskAndOutbox(instance, { taskId, eventId, createdAt });
+      await insertTaskAndOutbox(instance, { taskId, eventId, createdAt });
       expect(await claimEvent(instance, { eventId }, claimNow))
         .toMatchObject({ claimed: true, leaseGeneration: 1 });
 
@@ -233,7 +245,7 @@ describe("OrchestratorLedger Outbox receipt-gated completion and ambiguous deliv
 
     await runInDurableObject(ledger, async instance => {
       instance.env.LEDGER_WORKER_ASSERTION_KEYS = KEY_SET;
-      insertTaskAndOutbox(instance, { taskId, eventId, createdAt });
+      await insertTaskAndOutbox(instance, { taskId, eventId, createdAt });
       expect(await claimEvent(instance, { eventId }, claimNow))
         .toMatchObject({ claimed: true, leaseGeneration: 1 });
 
@@ -272,7 +284,7 @@ describe("OrchestratorLedger Outbox receipt-gated completion and ambiguous deliv
 
     await runInDurableObject(ledger, async instance => {
       instance.env.LEDGER_WORKER_ASSERTION_KEYS = KEY_SET;
-      const event = insertTaskAndOutbox(instance, { taskId, eventId, createdAt });
+      const event = await insertTaskAndOutbox(instance, { taskId, eventId, createdAt });
       expect(await claimEvent(instance, event, claimNow))
         .toMatchObject({ claimed: true, leaseGeneration: 1 });
 
@@ -327,7 +339,7 @@ describe("OrchestratorLedger Outbox receipt-gated completion and ambiguous deliv
 
     await runInDurableObject(ledger, async instance => {
       instance.env.LEDGER_WORKER_ASSERTION_KEYS = KEY_SET;
-      event = insertTaskAndOutbox(instance, { taskId, eventId, createdAt });
+      event = await insertTaskAndOutbox(instance, { taskId, eventId, createdAt });
       consumerAssertion = await receiptAssertion(event, 1, receiptNow);
       const claimed = await claimEvent(instance, event, claimNow);
       expect(claimed).toMatchObject({ claimed: true, leaseGeneration: 1 });
@@ -427,7 +439,7 @@ describe("OrchestratorLedger Outbox receipt-gated completion and ambiguous deliv
 
       await runInDurableObject(ledger, async instance => {
         instance.env.LEDGER_WORKER_ASSERTION_KEYS = KEY_SET;
-        event = insertTaskAndOutbox(instance, { taskId, eventId, createdAt });
+        event = await insertTaskAndOutbox(instance, { taskId, eventId, createdAt });
         const first = await claimEvent(instance, event, firstClaimAt, firstLeaseMs);
         expect(first).toMatchObject({ claimed: true, leaseGeneration: 1 });
         expect(await external.deliver(event)).toMatchObject({ status: 202, effects: 1 });

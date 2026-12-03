@@ -9,6 +9,7 @@ const MAX_PERMIT_BYTES = 8_192;
 const MAX_CLAIMS_BYTES = 4_096;
 const MAX_PUBLIC_KEYS = 2;
 const MAX_PERMIT_LIFETIME_SECONDS = 30;
+const PERMIT_ISSUANCE_CLOCK_SKEW_SECONDS = 5;
 const EXPECTED_KEYS = Object.freeze([
   "action",
   "admissionId",
@@ -241,7 +242,10 @@ function validateClaims(claims, expected) {
   }
 
   const nowSeconds = Math.floor(expected.nowMs / 1000);
-  if (claims.iat > nowSeconds || claims.exp <= nowSeconds) throw reject();
+  // TenantDirectory and OrchestratorLedger run in separate Durable Objects.
+  // Allow only the same bounded five-second future-iat skew used by Worker assertions;
+  // expiry remains strict at the Ledger clock.
+  if (claims.iat > nowSeconds + PERMIT_ISSUANCE_CLOCK_SKEW_SECONDS || claims.exp <= nowSeconds) throw reject();
 }
 
 function verifiedResult(claims, keyId) {

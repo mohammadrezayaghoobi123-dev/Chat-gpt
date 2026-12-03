@@ -22,6 +22,7 @@ test("snapshot pins exact cross-repository revisions and preserves unresolved fi
   assert.equal(refs["Chat-gpt"], "c17d5385a62d2d1ea3be7ff7577b52be7ffafb8b");
   assert.equal(refs.Master_Brain, "489d086d38f46165084c7b6c5bf918be83f9fa0a");
   assert.equal(refs["Master-Brain-MCP-Hub"], "07c0a5c392a50fbd1b4adde93be033f406e76243");
+  assert.equal(refs.openclaw, "2f5bb506ef61ab6e327df88133bfc68d95e0c90a");
   assert.ok(dashboardModel.snapshot.sourceRefs.includes("docs/architecture/2026-12-03-dashboard-evidence-refresh.md"));
   assert.match(dashboardModel.snapshot.findings.join(" "), /Idempotency-Key is optional/i);
   assert.match(dashboardModel.snapshot.findings.join(" "), /46892196352/);
@@ -29,6 +30,8 @@ test("snapshot pins exact cross-repository revisions and preserves unresolved fi
   assert.match(dashboardModel.snapshot.findings.join(" "), /cause remains UNKNOWN/i);
   assert.match(dashboardModel.snapshot.findings.join(" "), /6,305 commits scanned/i);
   assert.match(dashboardModel.snapshot.findings.join(" "), /Allowlist-necessity proof was NOT RUN/i);
+  assert.match(dashboardModel.snapshot.findings.join(" "), /garrytan\/gbrain/);
+  assert.match(dashboardModel.snapshot.findings.join(" "), /No Task\/Lease executor binding verified/i);
 });
 
 test("overview renders evidence provenance and unresolved hostile findings", () => {

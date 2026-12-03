@@ -10,13 +10,15 @@ export const dashboardModel = Object.freeze({
     repositories: [
       { name: "Chat-gpt", ref: "c17d5385a62d2d1ea3be7ff7577b52be7ffafb8b", evidence: "Dashboard baseline and cross-repository boundary audit." },
       { name: "Master_Brain", ref: "489d086d38f46165084c7b6c5bf918be83f9fa0a", evidence: "Runtime Build and Contract CI passed 34/34 tests on parent a2ac64; source/test blobs are unchanged in current main. Current Quality Gate passed; legacy CI failed without job details." },
-      { name: "Master-Brain-MCP-Hub", ref: "07c0a5c392a50fbd1b4adde93be033f406e76243", evidence: "Hub main; integration workflow pins the Backend at 489d086; Hub CI passed." }
+      { name: "Master-Brain-MCP-Hub", ref: "07c0a5c392a50fbd1b4adde93be033f406e76243", evidence: "Hub main; integration workflow pins the Backend at 489d086; Hub CI passed." },
+      { name: "openclaw", ref: "2f5bb506ef61ab6e327df88133bfc68d95e0c90a", evidence: "Account repository is a fork of openclaw/openclaw. Inspected bundled gbrain targets garrytan/gbrain; llm-task is generic; openclaw-id-access is OpenClaw remote access, not Master_Brain identity. No Task/Lease executor binding verified." }
     ],
     findings: [
       "Backend source and receiver-level test confirm Idempotency-Key is optional for POST /api/brain/entries; the exact same source/test blobs passed 34/34 Runtime Build and Contract CI tests on parent a2ac64 (run 46892196352), including the no-header case. The later infra/README.md section contradicts this and requires owner-side documentation reconciliation.",
       "Master_Brain legacy CI run 46991719737 failed, but the API exposed zero jobs and no attributable job-level cause; the cause remains UNKNOWN. Its separate Quality Gate run 46991722261 passed.",
       "Task Admission, receiver-side Lease Fencing, tenant authorization, and OpenClaw executor binding remain NOT ESTABLISHED and NOT AUTHORIZED.",
-      "Full-history Gitleaks baseline passed on this PR head: 6,305 commits scanned, no leaks found. Allowlist-necessity proof was NOT RUN because the independent full-coordinate oracle and reviewed 16-scan legacy matrix are not implemented; that result remains UNKNOWN."
+      "Full-history Gitleaks baseline passed on prior PR head c82b8a87027e470a90ae85c21318344657d9d5ee: 6,305 commits scanned, no leaks found. The refreshed head 08dd7fe998df367b15c0696b187ff8bb968f9463 scanned 6,306 commits with no leaks. Allowlist-necessity proof was NOT RUN because the independent full-coordinate oracle and reviewed 16-scan legacy matrix are not implemented; that result remains UNKNOWN.",
+      "The account's OpenClaw fork has no verified Master_Brain Task/Lease adapter. The bundled gbrain extension targets garrytan/gbrain (a separate project); llm-task is a generic JSON-only tool and openclaw-id-access is the OpenClaw remote-access UI, not tenant identity or executor authorization."
     ]
   },
   production: { authorization: "NONE", state: "not-authorized" },

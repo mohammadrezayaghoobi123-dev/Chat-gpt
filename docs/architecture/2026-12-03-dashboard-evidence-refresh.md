@@ -94,3 +94,23 @@ Do not activate these paths or infer runtime authority from source exports, desi
 **Critical limitation — allowlist necessity remains UNKNOWN:** the scan log explicitly reports `NECESSITY_NOT_RUN` because the independent full-coordinate oracle and reviewed 16-scan legacy allowlist matrix are not implemented. A successful baseline scan does not prove that every historical allowlist exception is necessary or safe. Do not describe the allowlist as fully justified or the security review as complete.
 
 The PR remains Draft. Browser-level accessibility and viewport acceptance, live service binding, Task Admission, receiver-side Lease Fencing, tenant authorization, and OpenClaw executor binding remain unverified. No Production or Staging authority is granted.
+
+
+## 8. OpenClaw repository and extension disambiguation
+
+The account's `mohammadrezayaghoobi123-dev/openclaw` repository is a fork of `openclaw/openclaw`, with inspected main commit `2f5bb506ef61ab6e327df88133bfc68d95e0c90a` (last updated 2026-11-18). The fork relationship is confirmed by GitHub repository metadata; it is not itself proof of a Master_Brain integration.
+
+Relevant bundled extension evidence:
+
+- `extensions/gbrain/README.md` blob `291c6a350038425a8dc3e99be02fe13bb5887e7f` explicitly connects OpenClaw to the separate `garrytan/gbrain` project. This is a name collision, not a connector to `mohammadrezayaghoobi123-dev/Master_Brain`.
+- `extensions/llm-task/README.md` blob `f5e1f8711adbf7af0f875d243cf58835b933b1cf` describes an optional generic JSON-only LLM task tool; it does not implement Task Admission or Ledger-owned leases.
+- `extensions/openclaw-id-access/openclaw.plugin.json` blob `b6338d250df6f3f6d9bc6a7a56f72392e70e80eb` and `index.ts` blob `d092933ab647a211baab5f3a5e35fb69bf29238f` describe the OpenClaw remote-access Control UI, not a Master_Brain tenant identity issuer or executor authorization system.
+
+**Disposition:** No Master_Brain-specific Task Admission, receiver-side Lease Fencing, or privileged OpenClaw executor binding was found in the inspected fork/extension entry points. Treat all three as **NOT ESTABLISHED / NOT AUTHORIZED**. Do not enable the GBrain extension as a substitute connector and do not infer identity or lease authority from the generic extensions.
+
+## 9. Updated integration boundary
+
+- `Master_Brain` Backend owns canonical BrainEntry persistence; `Master-Brain-MCP-Hub` is the MCP edge and pins the Backend at its current main commit.
+- `Chat-gpt` remains the dashboard/orchestration candidate and does not inherit Backend or Hub data authority.
+- The OpenClaw fork is an upstream-derived executor platform candidate, not an authenticated Master_Brain executor integration.
+- The identity, Task Admission, Lease Fencing, tenant authorization, and result-receipt contracts remain proposals only. No live service binding, credentials, staging mutation, or production operation is authorized.

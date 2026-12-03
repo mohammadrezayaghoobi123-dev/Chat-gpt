@@ -166,7 +166,7 @@ This draft may become an approved contract only after:
 1. Each owning service owner reviews the sections affecting that service.
 2. The selected issuer, ownership matrix, tenant model, and revocation semantics are explicitly decided.
 3. Each service publishes a versioned contract and compatibility tests.
-4. Independent reviewers verify the negative tests and evidence provenance.
+4. Run the recorded internal hostile-verification protocol: contract consistency, adversarial falsification, security-boundary, concurrency/failure, and evidence-reconciliation passes. These are internal checks and must not be represented as independent external assurance.
 5. Staging proves the exact candidate artifact and actual bindings without Production writes.
 
 Until then, the only permitted use of this document is design review. All live integration gates remain NOT ESTABLISHED; Production authorization remains NONE.

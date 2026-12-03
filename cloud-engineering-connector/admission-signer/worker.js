@@ -201,6 +201,7 @@ async function createTenantKey(env, body) {
         messageDigest: null,
         nowMs: Date.now(),
       },
+      env?.TENANT_DIRECTORY_SIGNER_AUTH_KEY_POLICY,
     );
   } catch {
     return jsonError(401, "SIGNER_CALLER_UNAUTHENTICATED", "A valid TenantDirectory key-provisioning assertion is required.");

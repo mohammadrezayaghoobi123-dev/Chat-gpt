@@ -378,6 +378,17 @@ describe("Admission Signer isolated Ed25519 service", () => {
       expiredPolicy,
     )).rejects.toMatchObject({ code: "TENANT_DIRECTORY_SIGNER_ASSERTION_REJECTED" });
 
+    const overlongPolicy = JSON.stringify({
+      activeKeyId: nextKid,
+      verifyOnlyUntil: { [AUTH_KID]: Date.now() + 31 * 24 * 60 * 60 * 1000 },
+    });
+    await expect(verifyTenantDirectorySignerAssertion(
+      overlapKeySet,
+      oldAssertion,
+      oldExpected,
+      overlongPolicy,
+    )).rejects.toMatchObject({ code: "TENANT_DIRECTORY_SIGNER_ASSERTION_REJECTED" });
+
     const retiredKeySet = JSON.stringify({ [nextKid]: nextKey });
     const retiredPolicy = JSON.stringify({ activeKeyId: nextKid, verifyOnlyUntil: {} });
     await expect(verifyTenantDirectorySignerAssertion(

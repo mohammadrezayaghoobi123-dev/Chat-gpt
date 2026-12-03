@@ -76,6 +76,27 @@ test("every module has a unique id, owner, evidence, and controlled status", () 
   }
 });
 
+
+test("candidate evidence pins exact Backend and Hub PR heads and exact-head CI", () => {
+  const candidates = Object.fromEntries(dashboardModel.snapshot.candidates.map((item) => [item.name, item]));
+  assert.equal(candidates["Master_Brain PR #2"].ref, "2c9b95a6ec2ad6af97acbe68315bb9e97603db46");
+  assert.match(candidates["Master_Brain PR #2"].evidence, /43\/43/);
+  assert.match(candidates["Master_Brain PR #2"].evidence, /0 complete \/ 120 open/);
+  assert.equal(candidates["MCP Hub PR #54"].ref, "086c551a2e062410b8bb411d9900c47719b2d2ef");
+  assert.match(candidates["MCP Hub PR #54"].evidence, /47174150940/);
+  assert.match(candidates["MCP Hub PR #54"].evidence, /47174161027/);
+  assert.match(candidates["MCP Hub PR #54"].evidence, /1\/1/);
+  assert.match(dashboardModel.snapshot.findings.join(" "), /SEMANTIC_SEARCH_UNAVAILABLE/);
+});
+
+test("release gate does not require an independent human reviewer", () => {
+  const release = dashboardModel.releaseGates.find((item) => item.title === "Production authorization");
+  assert.ok(release);
+  assert.match(release.detail, /internal hostile-verification/i);
+  assert.match(release.detail, /no independent human reviewer/i);
+  assert.match(dashboardModel.snapshot.findings.join(" "), /Task Admission/);
+});
+
 test("HTML exposes keyboard navigation and a primary content landmark", () => {
   assert.match(html, /class="skip-link" href="#main-content"/);
   assert.match(html, /<main id="main-content"/);

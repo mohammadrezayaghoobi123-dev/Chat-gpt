@@ -149,4 +149,24 @@ describe("OrchestratorLedger tenant/project query plans", () => {
     });
   });
 
+  it("uses the dedicated partial scope/expiry index for a bounded expired-Lease reconciliation probe", async () => {
+    const ledger = ledgerFor("claim-reconciliation-bounded-probe-query-plan");
+    await runInDurableObject(ledger, async instance => {
+      const plan = instance.ctx.storage.sql.exec(
+        `EXPLAIN QUERY PLAN
+         WITH expired_leases AS (
+           SELECT task_id, worker_id, lease_generation
+           FROM orchestrator_execution_leases
+           WHERE tenant_id = ? AND project_id = ? AND worker_id IS NOT NULL AND lease_until <= ?
+           ORDER BY lease_until, task_id
+           LIMIT ?
+         )
+         SELECT task_id FROM expired_leases`,
+        "tenant-alpha", "project-red", 1000, 33,
+      ).toArray();
+      const details = plan.map(row => row.detail).join("\\n");
+      expect(details).toContain("orchestrator_execution_leases_by_scope_expiry_task");
+      expect(details).not.toContain("SCAN orchestrator_execution_leases");
+    });
+  });
 });

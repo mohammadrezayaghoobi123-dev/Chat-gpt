@@ -260,6 +260,15 @@ describe("OrchestratorLedger trusted reconciliation evidence", () => {
           "worker:" + WORKER_ID,
         ).one()).toEqual({ last_seen_ms: NOW });
 
+        const directory = env.TENANT_DIRECTORY.get(env.TENANT_DIRECTORY.idFromName(TENANT_ID));
+        const reservations = await runInDurableObject(directory, directoryInstance => (
+          directoryInstance.ctx.storage.sql.exec(
+            "SELECT start_reservation_id FROM tenant_directory_execution_start_reservations WHERE tenant_id = ? AND project_id = ? AND task_id = ?",
+            TENANT_ID, PROJECT_ID, taskId,
+          ).toArray()
+        ));
+        expect(reservations).toEqual([]);
+
         const validClaim = await invokeClaim(instance, taskId, NOW, { leaseMs: 100 });
         expect(validClaim).toMatchObject({
           claimed: true,

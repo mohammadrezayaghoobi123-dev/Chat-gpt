@@ -83,13 +83,14 @@ async function makeEvidence({
   };
 }
 
-async function workerAssertion(operation, nowMs, taskId) {
+async function workerAssertion(operation, nowMs, taskId, claimOperationId = "claim-" + (taskId ?? "candidate") + "-" + nowMs) {
   return createAgentWorkerAssertion(WORKER_KEYS, "worker", {
     subject: WORKER_ID,
     operation,
     tenantId: TENANT_ID,
     projectId: PROJECT_ID,
     taskId,
+    ...(operation === "claimTask" ? { claimOperationId } : {}),
     nowMs,
   });
 }
@@ -122,9 +123,11 @@ async function createScheduledTask(instance, taskId) {
 }
 
 async function invokeClaim(instance, taskId, nowMs, options = {}) {
+  const claimOperationId = options.claimOperationId ?? "claim-" + (taskId ?? "candidate") + "-" + nowMs;
   return instance.claimTask({
     workerId: WORKER_ID,
-    workerAssertion: await workerAssertion("claimTask", nowMs, taskId),
+    workerAssertion: await workerAssertion("claimTask", nowMs, taskId, claimOperationId),
+    claimOperationId,
     leaseMs: options.leaseMs ?? 100,
     now: nowMs,
     taskId,
@@ -634,12 +637,20 @@ function assertionJti(token) {
   return JSON.parse(binary).jti;
 }
 
+function claimOperationIdFromAssertion(token) {
+  const payload = token.split(".")[2];
+  const normalized = payload.replace(/-/g, "+").replace(/_/g, "/");
+  const binary = atob(normalized + "=".repeat((4 - normalized.length % 4) % 4));
+  return JSON.parse(binary).claimOperationId;
+}
+
 async function claimWithAssertion(instance, taskId, nowMs, assertion, options = {}) {
   const wallClock = vi.spyOn(Date, "now").mockReturnValue(nowMs);
   try {
     return await instance.claimTask({
       workerId: WORKER_ID,
       workerAssertion: assertion,
+      claimOperationId: options.claimOperationId ?? claimOperationIdFromAssertion(assertion),
       leaseMs: options.leaseMs ?? 100,
       now: nowMs,
       taskId,

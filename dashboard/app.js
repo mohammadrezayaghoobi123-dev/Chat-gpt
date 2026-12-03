@@ -15,7 +15,8 @@ export const dashboardModel = Object.freeze({
     findings: [
       "Backend source and receiver-level test confirm Idempotency-Key is optional for POST /api/brain/entries; the exact same source/test blobs passed 34/34 Runtime Build and Contract CI tests on parent a2ac64 (run 46892196352), including the no-header case. The later infra/README.md section contradicts this and requires owner-side documentation reconciliation.",
       "Master_Brain legacy CI run 46991719737 failed, but the API exposed zero jobs and no attributable job-level cause; the cause remains UNKNOWN. Its separate Quality Gate run 46991722261 passed.",
-      "Task Admission, receiver-side Lease Fencing, tenant authorization, and OpenClaw executor binding remain NOT ESTABLISHED and NOT AUTHORIZED."
+      "Task Admission, receiver-side Lease Fencing, tenant authorization, and OpenClaw executor binding remain NOT ESTABLISHED and NOT AUTHORIZED.",
+      "Full-history Gitleaks baseline passed on this PR head: 6,305 commits scanned, no leaks found. Allowlist-necessity proof was NOT RUN because the independent full-coordinate oracle and reviewed 16-scan legacy matrix are not implemented; that result remains UNKNOWN."
     ]
   },
   production: { authorization: "NONE", state: "not-authorized" },

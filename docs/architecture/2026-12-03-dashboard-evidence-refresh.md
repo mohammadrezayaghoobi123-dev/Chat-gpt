@@ -80,3 +80,17 @@ Do not activate these paths or infer runtime authority from source exports, desi
 3. Complete browser accessibility and viewport acceptance against a non-production preview without changing Production.
 4. Locate and verify the actual Task/Lease receiver seam and OpenClaw executor binding before designing any live adapter.
 5. Keep PR #561 Draft until all required dashboard acceptance gates have evidence.
+
+
+## 7. Latest PR #561 verification — exact head `c82b8a87027e470a90ae85c21318344657d9d5ee`
+
+| Control | Run | Result | Bounded conclusion |
+|---|---:|---|---|
+| Dashboard CI (pull request) | `47156982907` | SUCCESS | JavaScript syntax and 20/20 dashboard contract tests passed |
+| Dashboard CI (push) | `47156967388` | SUCCESS | 20/20 dashboard contract tests passed |
+| Full History Secret Scan | `47156982863` | SUCCESS | Gitleaks scanned 6,305 commits (~20.16 MB); no leaks found |
+| Merge-resolution coverage | Included in `47156982863` | COMPLETE | 189 covered, 188 eligible, 0 unsupported, 0 unscanned |
+
+**Critical limitation — allowlist necessity remains UNKNOWN:** the scan log explicitly reports `NECESSITY_NOT_RUN` because the independent full-coordinate oracle and reviewed 16-scan legacy allowlist matrix are not implemented. A successful baseline scan does not prove that every historical allowlist exception is necessary or safe. Do not describe the allowlist as fully justified or the security review as complete.
+
+The PR remains Draft. Browser-level accessibility and viewport acceptance, live service binding, Task Admission, receiver-side Lease Fencing, tenant authorization, and OpenClaw executor binding remain unverified. No Production or Staging authority is granted.

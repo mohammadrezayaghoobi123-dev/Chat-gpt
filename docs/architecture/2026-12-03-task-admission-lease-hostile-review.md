@@ -24,7 +24,7 @@ The current green Dashboard CI and Full History Secret Scan establish only that 
 |---|---|---|
 | Task Admission / Lease Fencing Draft v0.1 | Present; status PROPOSED — NOT APPROVED; authority NONE | Design requirements exist only |
 | Identity and Ownership Draft v0.1 | Present; status PROPOSED — NOT APPROVED | Identity and tenant ownership remain unresolved |
-| Dashboard contract tests | 17 tests in current CI run | Static dashboard and architecture-contract checks pass; no live Ledger protocol tests |
+| Dashboard contract tests | 17 tests at the reviewed baseline | Static dashboard and architecture-contract checks pass; no live Ledger protocol tests |
 | Dashboard CI path filters | Push and pull_request include `docs/architecture/**` | Architecture documentation changes trigger this workflow |
 | Dashboard CI run | `47150486899`, SUCCESS on reviewed SHA | Syntax and dashboard contract test job passed |
 | Full History Secret Scan | `47150486825`, SUCCESS on reviewed SHA | Configured history/diff scan completed successfully; not a general security certification |
@@ -63,7 +63,7 @@ The current green Dashboard CI and Full History Secret Scan establish only that 
 
 - **Outcome:** SUPPORTED
 - **Severity:** HIGH evidence limitation
-- **Evidence:** Current tests assert dashboard behavior, workflow path filters, and selected text markers in the contract documents. They do not instantiate an admission/lease state machine or call a real receiver.
+- **Evidence:** Tests at the reviewed baseline assert dashboard behavior, workflow path filters, and selected text markers in the contract documents. They do not instantiate an admission/lease state machine or call a real receiver.
 - **Counter-hypothesis:** Runtime-level tests may exist in another repository.
 - **Discriminating evidence required:** Locate and verify exact test suites in the owning runtime repository and tie them to the deployed candidate artifact.
 - **Required action:** Describe the current 17 tests as dashboard/contract-presence tests only. Do not call them Task Admission or Lease Fencing behavioral tests.
@@ -119,3 +119,18 @@ These are internal checks, not independent external assurance. No human-review d
 - Production mutation: **NOT AUTHORIZED**
 
 The next valid engineering step is source/runtime discovery in the owning Ledger and OpenClaw repositories, followed by receiver-level behavioral tests. If the owner implementation cannot be located or tied to a deployed binding, record the capability as **NOT ESTABLISHED** and do not build a speculative adapter.
+
+
+## 7. Post-review evidence refresh — exact PR #561 head
+
+This section updates verification evidence without changing the original review baseline or its runtime conclusions.
+
+- Current PR head: `c82b8a87027e470a90ae85c21318344657d9d5ee`.
+- Dashboard CI run `47156982907`: SUCCESS, 20/20 tests.
+- Push Dashboard CI run `47156967388`: SUCCESS, 20/20 tests.
+- Full History Secret Scan run `47156982863`: SUCCESS; 6,305 commits scanned (~20.16 MB), no leaks found.
+- Merge-resolution coverage: 189 covered, 188 eligible, zero unsupported, zero unscanned.
+- **Allowlist-necessity proof: NOT RUN / UNKNOWN.** The independent full-coordinate oracle and reviewed 16-scan legacy allowlist matrix are not implemented. Do not convert baseline-scan success into a claim that every allowlist exception is necessary.
+- The 20 dashboard tests remain static dashboard and contract-presence checks. They do not execute Task Admission, Lease Fencing, tenant authorization, or OpenClaw runtime behavior.
+
+The original hostile findings HR-01 through HR-06 remain unchanged. No runtime capability is promoted to IMPLEMENTED or AUTHORIZED by this evidence refresh.

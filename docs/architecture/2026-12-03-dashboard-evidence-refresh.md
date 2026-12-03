@@ -1,0 +1,78 @@
+# Dashboard Evidence Refresh — 2026-12-03
+
+- **Purpose:** Revalidate the dashboard's cross-repository source references and record contradictions discovered during hostile review.
+- **Method:** Read-only GitHub source, tree, test, workflow, and run inspection.
+- **Write boundary:** This refresh changes only the isolated `Chat-gpt` dashboard branch. `Master_Brain` and `Master-Brain-MCP-Hub` remain read-only.
+- **Production / Staging authorization:** NONE.
+
+## 1. Immutable repository references
+
+| Repository | Main commit inspected | Evidence |
+|---|---|---|
+| `Chat-gpt` | `c17d5385a62d2d1ea3be7ff7577b52be7ffafb8b` | Current dashboard baseline and integration-boundary audit |
+| `Master_Brain` | `489d086d38f46165084c7b6c5bf918be83f9fa0a` | Backend runtime source, README, and integration tests |
+| `Master-Brain-MCP-Hub` | `07c0a5c392a50fbd1b4adde93be033f406e76243` | Hub source, integration test, and pinned Backend integration workflow |
+
+Relevant exact blobs:
+
+- Backend runtime: `infra/src/index.js` — `98e2dbcd320a5280904988041971eac77b6a6a5e`
+- Backend runtime integration tests: `infra/test/runtime.integration.test.js` — `76b48f557c9ecaa04c85a00192fb17b33d84e52b`
+- Hub-to-Backend integration workflow: `.github/workflows/backend-contract-integration.yml` — `c812a50fc3211674defdbf9e55e4f109970bd199`
+- Hub integration test: `tests/brain-backend.integration.test.ts` — `f16b1b4b314907ef681300040e3034626dca28ca`
+
+The Hub integration workflow pins the Backend checkout to `489d086d38f46165084c7b6c5bf918be83f9fa0a`; this is an immutable source-level integration target, not proof of a deployed service.
+
+## 2. CI evidence — do not collapse independent results
+
+| Repository / workflow | Run | Result | Safe conclusion |
+|---|---:|---|---|
+| Chat-gpt Dashboard CI | `47151281878` | SUCCESS | Dashboard syntax and contract tests passed on PR head `2b59d06f5e57c88110f79e87f80955111beac1b4` |
+| Chat-gpt Full History Secret Scan | `47151281847` | SUCCESS | Configured history scan completed; not a general security certification |
+| Master_Brain Quality Gate | `46991722261` | SUCCESS | The configured Quality Gate passed |
+| Master_Brain legacy `.github/workflows/ci.yml` | `46991719737` | FAILURE | Workflow run failed; GitHub API exposed zero jobs, so the cause is UNKNOWN |
+| Master-Brain-MCP-Hub CI | `46992408282` | SUCCESS | Hub CI passed on the inspected main commit |
+
+A successful Quality Gate does not erase the separate failed CI workflow. No root cause is assigned without job-level evidence.
+
+## 3. Backend Idempotency-Key contradiction
+
+The current Backend source at `infra/src/index.js` handles `POST /api/brain/entries` as follows:
+
+- The source explicitly describes `Idempotency-Key` as an optional extension (lines 246–249).
+- When supplied, the key is validated and receiver-side replay/conflict handling is applied.
+- When absent, the request proceeds through the normal insert path without creating an idempotency receipt.
+
+The receiver-level test `infra/test/runtime.integration.test.js` includes a test named `canonical BrainEntry POST accepts the frozen contract without an Idempotency-Key header` (starting at line 222).
+
+However, a later section of `infra/README.md` says the canonical Brain API requires a valid idempotency key. That statement conflicts with both the current route implementation and the no-header integration test.
+
+**Disposition:** source and test behavior support an optional header; the README inconsistency remains an owner-side documentation defect. No change was made to the Backend repository.
+
+## 4. Task Admission, Lease, and OpenClaw boundary
+
+The inspected `Master_Brain` and `Master-Brain-MCP-Hub` main trees did not expose a path-named Task Admission, Lease, Ledger, TenantDirectory, or OpenClaw executor implementation. This inventory observation is not a claim that no equivalent symbol can exist anywhere else.
+
+The existing cross-repository boundary audit records source-level Worker/Ledger code in `Chat-gpt`, but no verified deployed Ledger/TenantDirectory namespace or end-to-end OpenClaw Task/Lease binding. Therefore:
+
+- Task Admission runtime authority: **NOT ESTABLISHED / NOT AUTHORIZED**
+- Receiver-side Lease Fencing: **NOT ESTABLISHED / NOT AUTHORIZED**
+- Tenant authorization and cross-system identity: **NOT ESTABLISHED**
+- Privileged OpenClaw executor binding: **NOT ESTABLISHED / NOT AUTHORIZED**
+
+Do not activate these paths or infer runtime authority from source exports, design documents, or passing dashboard tests.
+
+## 5. Dashboard acceptance boundary
+
+- Repository provenance is now represented explicitly in the overview.
+- The evidence panel is a dated snapshot, not live telemetry.
+- Browser-level keyboard, screen-reader, and cross-viewport acceptance remains pending because this branch has no approved preview deployment.
+- No service adapters, secrets, Staging mutations, Production mutations, merges, or deployments are authorized by this refresh.
+- Internal hostile checks are recorded as internal verification only; no independent human reviewer is assumed.
+
+## 6. Next atomic actions
+
+1. Reconcile the Backend README statement in the owning repository through its normal isolated change process.
+2. Diagnose the failed legacy Backend CI workflow from an available run/check log; retain UNKNOWN until attributable evidence exists.
+3. Complete browser accessibility and viewport acceptance against a non-production preview without changing Production.
+4. Locate and verify the actual Task/Lease receiver seam and OpenClaw executor binding before designing any live adapter.
+5. Keep PR #561 Draft until all required dashboard acceptance gates have evidence.

@@ -3,7 +3,20 @@ export const dashboardModel = Object.freeze({
   snapshot: {
     date: "2026-12-03",
     ref: "Chat-gpt@c17d5385a62d2d1ea3be7ff7577b52be7ffafb8b",
-    sourceRefs: ["docs/architecture/2026-12-03-cross-repository-integration-boundary-audit.md"]
+    sourceRefs: [
+      "docs/architecture/2026-12-03-cross-repository-integration-boundary-audit.md",
+      "docs/architecture/2026-12-03-dashboard-evidence-refresh.md"
+    ],
+    repositories: [
+      { name: "Chat-gpt", ref: "c17d5385a62d2d1ea3be7ff7577b52be7ffafb8b", evidence: "Dashboard baseline and cross-repository boundary audit." },
+      { name: "Master_Brain", ref: "489d086d38f46165084c7b6c5bf918be83f9fa0a", evidence: "Backend source and receiver-level tests inspected; Quality Gate passed, legacy CI workflow failed without exposing job details." },
+      { name: "Master-Brain-MCP-Hub", ref: "07c0a5c392a50fbd1b4adde93be033f406e76243", evidence: "Hub main; integration workflow pins the Backend at 489d086; Hub CI passed." }
+    ],
+    findings: [
+      "Backend source and receiver-level tests confirm Idempotency-Key is optional for POST /api/brain/entries; a later infra/README.md section contradicts this and requires owner-side documentation reconciliation.",
+      "Master_Brain legacy CI run 46991719737 failed, but the API exposed zero jobs and no attributable job-level cause; the cause remains UNKNOWN. Its separate Quality Gate run 46991722261 passed.",
+      "Task Admission, receiver-side Lease Fencing, tenant authorization, and OpenClaw executor binding remain NOT ESTABLISHED and NOT AUTHORIZED."
+    ]
   },
   production: { authorization: "NONE", state: "not-authorized" },
   statuses: {
@@ -15,7 +28,7 @@ export const dashboardModel = Object.freeze({
     "not-authorized": { label: "Not authorized", tone: "red" }
   },
   modules: [
-    { id: "brain-api", name: "BrainEntry API", layer: "Memory plane", owner: "Master_Brain Backend", status: "implemented-source", summary: "Canonical BrainEntry HTTP persistence and receiver-side idempotency exist in source.", boundary: "Backend owns BrainEntry persistence. Legacy /memory/* remains a separate data family.", evidence: "Boundary audit · §3.1", next: "Resolve tenant ownership and database-enforced isolation before multi-tenant exposure." },
+    { id: "brain-api", name: "BrainEntry API", layer: "Memory plane", owner: "Master_Brain Backend", status: "implemented-source", summary: "Canonical BrainEntry persistence and optional receiver-side idempotency extension exist in source.", boundary: "Backend owns BrainEntry persistence. Legacy /memory/* remains a separate data family; Idempotency-Key is optional on the canonical POST contract.", evidence: "Backend main 489d086 · runtime source and integration tests", next: "Reconcile the contradictory Backend README statement and resolve tenant ownership and database-enforced isolation before multi-tenant exposure." },
     { id: "mcp-hub", name: "MCP Hub", layer: "MCP edge plane", owner: "Master-Brain-MCP-Hub", status: "implemented-source", summary: "Typed MCP client and explicit brain_observe tool are implemented in source.", boundary: "The Hub is an adapter, not the canonical Brain database. Observation is not ambient.", evidence: "Boundary audit · §3.2", next: "Verify client hooks and observation coverage; retain omission as an observable state." },
     { id: "worker", name: "Worker / Connector", layer: "Cloud connector plane", owner: "Chat-gpt", status: "implemented-source", summary: "Connector source exists; source exports do not prove deployed authority.", boundary: "Connector access remains distinct from Backend identity and OpenClaw execution identity.", evidence: "Boundary audit · §3.3–§4", next: "Keep cross-repository adapters versioned and authenticated." },
     { id: "orchestrator", name: "Orchestrator Ledger", layer: "Task and lease plane", owner: "Chat-gpt", status: "not-present", summary: "Ledger and TenantDirectory namespaces were absent from the returned Cloudflare inventory.", boundary: "No Task or Lease write authority is exposed by this dashboard.", evidence: "Boundary audit · §5 and §9", next: "Do not activate until admission provenance, tenant authorization, signer isolation, and runtime parity are proven." },
@@ -102,6 +115,28 @@ function heading(main, eyebrow, title, lead) {
   main.append(section);
 }
 
+function renderEvidenceSnapshot() {
+  const section = el("section", "evidence-panel");
+  section.append(el("div", "panel-heading", "Evidence provenance · exact repository revisions"));
+  section.append(el("p", "muted", "Pinned source references, not live telemetry. Each repository is evaluated at its own immutable commit."));
+  const list = el("div", "evidence-list");
+  for (const repository of dashboardModel.snapshot.repositories) {
+    const row = el("article", "evidence-row");
+    const meta = el("div", "evidence-row__meta");
+    meta.append(el("strong", "", repository.name), el("code", "evidence-row__ref", repository.ref));
+    row.append(meta, el("p", "evidence-row__detail", repository.evidence));
+    list.append(row);
+  }
+  section.append(list);
+  const warning = el("aside", "notice notice--warning");
+  warning.append(
+    el("strong", "", "Hostile review findings · unresolved"),
+    el("p", "", dashboardModel.snapshot.findings.join(" "))
+  );
+  section.append(warning);
+  return section;
+}
+
 function renderOverview() {
   const main = $("#view");
   main.replaceChildren();
@@ -154,6 +189,7 @@ function renderOverview() {
   proof.append(cycle);
   grid.append(proof);
   main.append(grid);
+  main.append(renderEvidenceSnapshot());
 
   const section = el("section", "module-section");
   const title = el("div", "section-heading");

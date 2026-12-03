@@ -4,6 +4,7 @@ import { readFile } from "node:fs/promises";
 import { dashboardModel, filterModules, summarizeStatuses, scrollBehaviorFor } from "../app.js";
 
 const html = await readFile(new URL("../index.html", import.meta.url), "utf8");
+const appSource = await readFile(new URL("../app.js", import.meta.url), "utf8");
 const css = await readFile(new URL("../styles.css", import.meta.url), "utf8");
 const workflow = await readFile(new URL("../../.github/workflows/dashboard-ci.yml", import.meta.url), "utf8");
 const identityContract = await readFile(new URL("../../docs/architecture/MASTER_BRAIN_IDENTITY_OWNERSHIP_CONTRACT_DRAFT_V0.md", import.meta.url), "utf8");
@@ -14,6 +15,22 @@ test("snapshot is read-only and provenance-pinned", () => {
   assert.equal(dashboardModel.snapshot.date, "2026-12-03");
   assert.ok(dashboardModel.snapshot.sourceRefs.length >= 1);
   assert.equal(dashboardModel.production.authorization, "NONE");
+});
+
+test("snapshot pins exact cross-repository revisions and preserves unresolved findings", () => {
+  const refs = Object.fromEntries(dashboardModel.snapshot.repositories.map(({ name, ref }) => [name, ref]));
+  assert.equal(refs["Chat-gpt"], "c17d5385a62d2d1ea3be7ff7577b52be7ffafb8b");
+  assert.equal(refs.Master_Brain, "489d086d38f46165084c7b6c5bf918be83f9fa0a");
+  assert.equal(refs["Master-Brain-MCP-Hub"], "07c0a5c392a50fbd1b4adde93be033f406e76243");
+  assert.ok(dashboardModel.snapshot.sourceRefs.includes("docs/architecture/2026-12-03-dashboard-evidence-refresh.md"));
+  assert.match(dashboardModel.snapshot.findings.join(" "), /Idempotency-Key is optional/i);
+  assert.match(dashboardModel.snapshot.findings.join(" "), /cause remains UNKNOWN/i);
+});
+
+test("overview renders evidence provenance and unresolved hostile findings", () => {
+  assert.match(appSource, /function renderEvidenceSnapshot\(\)/);
+  assert.match(appSource, /evidence-panel/);
+  assert.match(appSource, /dashboardModel\.snapshot\.findings/);
 });
 
 test("unknown states are never promoted to success", () => {

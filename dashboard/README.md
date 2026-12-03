@@ -25,7 +25,9 @@ The initial snapshot is pinned to Chat-gpt@c17d5385a62d2d1ea3be7ff7577b52be7ffaf
 - unknown: available evidence cannot establish the state.
 - not-authorized: an operation is explicitly outside the approved release boundary.
 
-The first snapshot does not claim live telemetry. The date and source ref are visible in the UI so the read model cannot be mistaken for real-time health.
+The overview exposes the exact immutable source revisions for Chat-gpt, Master_Brain, and Master-Brain-MCP-Hub. The snapshot does not claim live telemetry; repository refs and unresolved findings are shown separately from runtime health.
+
+The 2026-12-03 evidence refresh records a Backend README contradiction about the optional BrainEntry Idempotency-Key and a failed legacy Backend CI workflow whose API response exposed no job-level details. These findings remain unresolved; the separate Backend Quality Gate and Hub CI successes do not override them. See [Dashboard Evidence Refresh](../docs/architecture/2026-12-03-dashboard-evidence-refresh.md) for exact refs and run IDs.
 
 ## Local preview and verification
 

@@ -14,6 +14,7 @@ const EXPECTED_KEYS = Object.freeze([
   "action",
   "admissionId",
   "admissionReceiptJti",
+  "claimOperationId",
   "executorId",
   "leaseGeneration",
   "membershipId",
@@ -39,6 +40,7 @@ const CLAIM_KEYS = Object.freeze([
   "admissionId",
   "admissionReceiptJti",
   "aud",
+  "claimOperationId",
   "exp",
   "executorId",
   "iat",
@@ -136,6 +138,7 @@ function validateExpected(expected) {
       !validateIdentifier(expected.taskId) ||
       !validateIdentifier(expected.admissionId) ||
       !validateIdentifier(expected.admissionReceiptJti) ||
+      !validateIdentifier(expected.claimOperationId) ||
       !validateIdentifier(expected.membershipId) ||
       !validateIdentifier(expected.policyDecisionId) ||
       !validateIdentifier(expected.executorId) ||
@@ -219,6 +222,7 @@ function validateClaims(claims, expected) {
       claims.taskDigest !== expected.taskDigest ||
       claims.admissionId !== expected.admissionId ||
       claims.admissionReceiptJti !== expected.admissionReceiptJti ||
+      claims.claimOperationId !== expected.claimOperationId ||
       claims.membershipId !== expected.membershipId ||
       claims.membershipVersion !== expected.membershipVersion ||
       claims.policyScopeEpoch !== expected.policyScopeEpoch ||
@@ -259,6 +263,7 @@ function verifiedResult(claims, keyId) {
     taskDigest: claims.taskDigest,
     admissionId: claims.admissionId,
     admissionReceiptJti: claims.admissionReceiptJti,
+    claimOperationId: claims.claimOperationId,
     membershipId: claims.membershipId,
     membershipVersion: claims.membershipVersion,
     policyScopeEpoch: claims.policyScopeEpoch,

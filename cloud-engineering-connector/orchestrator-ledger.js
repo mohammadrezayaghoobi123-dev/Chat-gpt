@@ -5,6 +5,7 @@ import { canonicalJson, sha256Canonical, validateMessageEnvelope } from "./orche
 import { verifyWorkerAssertion } from "./orchestrator-worker-identity.js";
 import { isReconciliationEvidenceTimeValidAt, verifyReconciliationEvidence } from "./orchestrator-reconciliation-evidence.js";
 import { verifyOwnerAssertion } from "./orchestrator-owner-assertion.js";
+import { isReconciliationBlocked } from "./orchestrator-reconciliation-probe.js";
 
 const SHA256 = /^[a-f0-9]{64}$/;
 const IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/;
@@ -138,7 +139,6 @@ function taskFromRow(row) {
 }
 
 const CLAIM_FALLBACK_BATCH_SIZE = 32;
-const RECONCILIATION_LEASE_PROBE_LIMIT = 32;
 const RECONCILIATION_EVIDENCE_RETENTION_MS = 600_000;
 const RECONCILIATION_EVIDENCE_PRUNE_BATCH = 100;
 
@@ -1295,28 +1295,17 @@ export class OrchestratorLedger extends DurableObject {
               tenantId, projectId,
             ).toArray()[0]);
           }
-          const reconciliationProbe = sql.exec(
-            "WITH expired_leases AS (" +
-              "SELECT task_id, worker_id, lease_generation FROM orchestrator_execution_leases " +
-              "WHERE tenant_id = ? AND project_id = ? AND worker_id IS NOT NULL AND lease_until <= ? " +
-              "ORDER BY lease_until, task_id LIMIT ?" +
-            "), matching AS (" +
-              "SELECT 1 FROM expired_leases AS lease " +
-              "INNER JOIN orchestrator_tasks AS task ON task.task_id = lease.task_id " +
-              "WHERE task.tenant_id = ? AND task.project_id = ? " +
-              "AND task.state IN ('SCHEDULED','RUNNING','VERIFYING') " +
-              "AND COALESCE(json_extract(task.task_json, '$.executorId'), json_extract(task.task_json, '$.assignedAgentId')) = ? " +
-              "AND (? = 0 OR lease.task_id != ? OR lease.lease_generation != ? OR lease.worker_id != ?) LIMIT 1" +
-            ") SELECT CASE WHEN EXISTS (SELECT 1 FROM matching) THEN 1 " +
-              "WHEN (SELECT COUNT(*) FROM expired_leases) > ? THEN 1 ELSE 0 END AS blocked",
-            tenantId, projectId, now, RECONCILIATION_LEASE_PROBE_LIMIT + 1,
-            tenantId, projectId, workerId, hasReconciliationEvidence ? 1 : 0,
-            hasReconciliationEvidence ? verifiedReconciliationEvidence.taskId : "",
-            hasReconciliationEvidence ? verifiedReconciliationEvidence.priorGeneration : -1,
-            hasReconciliationEvidence ? verifiedReconciliationEvidence.previousOwnerId : "",
-            RECONCILIATION_LEASE_PROBE_LIMIT,
-          ).toArray()[0];
-          blockedByReconciliation = Number(reconciliationProbe?.blocked) === 1;
+          blockedByReconciliation = isReconciliationBlocked(sql, {
+            tenantId,
+            projectId,
+            workerId,
+            now,
+            evidence: hasReconciliationEvidence ? {
+              taskId: verifiedReconciliationEvidence.taskId,
+              priorGeneration: verifiedReconciliationEvidence.priorGeneration,
+              previousOwnerId: verifiedReconciliationEvidence.previousOwnerId,
+            } : null,
+          });
         }
         return {
           claimed: false,

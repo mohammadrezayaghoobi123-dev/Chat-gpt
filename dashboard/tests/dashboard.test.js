@@ -31,7 +31,7 @@ test("snapshot pins exact cross-repository revisions and preserves unresolved fi
   assert.match(dashboardModel.snapshot.findings.join(" "), /6,305 commits scanned/i);
   assert.match(dashboardModel.snapshot.findings.join(" "), /Allowlist-necessity proof was NOT RUN/i);
   assert.match(dashboardModel.snapshot.findings.join(" "), /garrytan\/gbrain/);
-  assert.match(dashboardModel.snapshot.findings.join(" "), /No Task\/Lease executor binding verified/i);
+  assert.match(dashboardModel.snapshot.findings.join(" "), /no verified Master_Brain Task\/Lease adapter/i);
 });
 
 test("overview renders evidence provenance and unresolved hostile findings", () => {

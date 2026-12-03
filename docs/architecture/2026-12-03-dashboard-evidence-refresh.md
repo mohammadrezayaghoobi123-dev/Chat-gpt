@@ -28,6 +28,7 @@ The Hub integration workflow pins the Backend checkout to `489d086d38f46165084c7
 |---|---:|---|---|
 | Chat-gpt Dashboard CI | `47151281878` | SUCCESS | Dashboard syntax and contract tests passed on PR head `2b59d06f5e57c88110f79e87f80955111beac1b4` |
 | Chat-gpt Full History Secret Scan | `47151281847` | SUCCESS | Configured history scan completed; not a general security certification |
+| Master_Brain Runtime Build and Contract CI | `46892196352` | SUCCESS | 34/34 tests passed on parent `a2ac64f2`; the Backend source and integration-test blob SHAs are identical in current main `489d086` |
 | Master_Brain Quality Gate | `46991722261` | SUCCESS | The configured Quality Gate passed |
 | Master_Brain legacy `.github/workflows/ci.yml` | `46991719737` | FAILURE | Workflow run failed; GitHub API exposed zero jobs, so the cause is UNKNOWN |
 | Master-Brain-MCP-Hub CI | `46992408282` | SUCCESS | Hub CI passed on the inspected main commit |
@@ -41,10 +42,13 @@ The current Backend source at `infra/src/index.js` handles `POST /api/brain/entr
 - The source explicitly describes `Idempotency-Key` as an optional extension (lines 246–249).
 - When supplied, the key is validated and receiver-side replay/conflict handling is applied.
 - When absent, the request proceeds through the normal insert path without creating an idempotency receipt.
+- The no-header receiver test executed successfully in Runtime Build and Contract CI run `46892196352` (34/34 tests); its source and test blobs are unchanged in current main.
 
 The receiver-level test `infra/test/runtime.integration.test.js` includes a test named `canonical BrainEntry POST accepts the frozen contract without an Idempotency-Key header` (starting at line 222).
 
-However, a later section of `infra/README.md` says the canonical Brain API requires a valid idempotency key. That statement conflicts with both the current route implementation and the no-header integration test.
+Runtime Build and Contract CI run `46892196352` executed this test on parent commit `a2ac64f2b6d602059f7a3b2c9f31c7a4e6bc8104`: 34 tests passed, zero failed, and the PostgreSQL contract job completed successfully. The current main commit `489d086d38f46165084c7b6c5bf918be83f9fa0a` is one docs-only commit ahead; the compare result contains only `infra/README.md`, and the `infra/src/index.js` and `infra/test/runtime.integration.test.js` blob SHAs are identical across both commits. Therefore the successful runtime-test evidence applies to the unchanged source and test blobs in current main.
+
+However, a later section of `infra/README.md` says the canonical Brain API requires a valid idempotency key. That statement conflicts with both the current route implementation and the executed no-header integration test.
 
 **Disposition:** source and test behavior support an optional header; the README inconsistency remains an owner-side documentation defect. No change was made to the Backend repository.
 

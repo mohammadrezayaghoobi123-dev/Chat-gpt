@@ -9,11 +9,11 @@ export const dashboardModel = Object.freeze({
     ],
     repositories: [
       { name: "Chat-gpt", ref: "c17d5385a62d2d1ea3be7ff7577b52be7ffafb8b", evidence: "Dashboard baseline and cross-repository boundary audit." },
-      { name: "Master_Brain", ref: "489d086d38f46165084c7b6c5bf918be83f9fa0a", evidence: "Backend source and receiver-level tests inspected; Quality Gate passed, legacy CI workflow failed without exposing job details." },
+      { name: "Master_Brain", ref: "489d086d38f46165084c7b6c5bf918be83f9fa0a", evidence: "Runtime Build and Contract CI passed 34/34 tests on parent a2ac64; source/test blobs are unchanged in current main. Current Quality Gate passed; legacy CI failed without job details." },
       { name: "Master-Brain-MCP-Hub", ref: "07c0a5c392a50fbd1b4adde93be033f406e76243", evidence: "Hub main; integration workflow pins the Backend at 489d086; Hub CI passed." }
     ],
     findings: [
-      "Backend source and receiver-level tests confirm Idempotency-Key is optional for POST /api/brain/entries; a later infra/README.md section contradicts this and requires owner-side documentation reconciliation.",
+      "Backend source and receiver-level test confirm Idempotency-Key is optional for POST /api/brain/entries; the exact same source/test blobs passed 34/34 Runtime Build and Contract CI tests on parent a2ac64 (run 46892196352), including the no-header case. The later infra/README.md section contradicts this and requires owner-side documentation reconciliation.",
       "Master_Brain legacy CI run 46991719737 failed, but the API exposed zero jobs and no attributable job-level cause; the cause remains UNKNOWN. Its separate Quality Gate run 46991722261 passed.",
       "Task Admission, receiver-side Lease Fencing, tenant authorization, and OpenClaw executor binding remain NOT ESTABLISHED and NOT AUTHORIZED."
     ]

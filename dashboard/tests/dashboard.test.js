@@ -24,6 +24,8 @@ test("snapshot pins exact cross-repository revisions and preserves unresolved fi
   assert.equal(refs["Master-Brain-MCP-Hub"], "07c0a5c392a50fbd1b4adde93be033f406e76243");
   assert.ok(dashboardModel.snapshot.sourceRefs.includes("docs/architecture/2026-12-03-dashboard-evidence-refresh.md"));
   assert.match(dashboardModel.snapshot.findings.join(" "), /Idempotency-Key is optional/i);
+  assert.match(dashboardModel.snapshot.findings.join(" "), /46892196352/);
+  assert.match(dashboardModel.snapshot.findings.join(" "), /34\/34/);
   assert.match(dashboardModel.snapshot.findings.join(" "), /cause remains UNKNOWN/i);
 });
 

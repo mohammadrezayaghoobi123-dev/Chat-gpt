@@ -9,15 +9,21 @@ export const dashboardModel = Object.freeze({
     ],
     repositories: [
       { name: "Chat-gpt", ref: "c17d5385a62d2d1ea3be7ff7577b52be7ffafb8b", evidence: "Dashboard baseline and cross-repository boundary audit." },
-      { name: "Master_Brain", ref: "489d086d38f46165084c7b6c5bf918be83f9fa0a", evidence: "Runtime Build and Contract CI passed 34/34 tests on parent a2ac64; source/test blobs are unchanged in current main. Current Quality Gate passed; legacy CI failed without job details." },
-      { name: "Master-Brain-MCP-Hub", ref: "07c0a5c392a50fbd1b4adde93be033f406e76243", evidence: "Hub main; integration workflow pins the Backend at 489d086; Hub CI passed." },
+      { name: "Master_Brain", ref: "489d086d38f46165084c7b6c5bf918be83f9fa0a", evidence: "Main baseline: Runtime Build and Contract CI passed 34/34 tests on parent a2ac64; source/test blobs are unchanged in main. Candidate PR #2 at 2c9b95a6 passed exact-head Runtime CI 43/43; release gates remain blocked at 0/120." },
+      { name: "Master-Brain-MCP-Hub", ref: "07c0a5c392a50fbd1b4adde93be033f406e76243", evidence: "Main baseline remains unchanged. Draft PR #54 validates the real Hub client against Backend candidate 2c9b95a6; exact-head integration passed." },
       { name: "openclaw", ref: "2f5bb506ef61ab6e327df88133bfc68d95e0c90a", evidence: "Account repository is a fork of openclaw/openclaw. Inspected bundled gbrain targets garrytan/gbrain; llm-task is generic; openclaw-id-access is OpenClaw remote access, not Master_Brain identity. No Task/Lease executor binding verified." }
     ],
+    candidates: [
+      { name: "Master_Brain PR #2", ref: "2c9b95a6ec2ad6af97acbe68315bb9e97603db46", status: "OPEN / DRAFT", evidence: "Runtime PR CI 47172601826 and push CI 47172590448 passed 43/43 tests; Quality Gate 47172601910 and PR Quality 47172601764 passed. Root CI 47172601741 and Organization Policy 47172601919 remain fail-closed at 0/120 production items." },
+      { name: "MCP Hub PR #54", ref: "086c551a2e062410b8bb411d9900c47719b2d2ef", status: "OPEN / DRAFT", evidence: "Pins Backend candidate 2c9b95a6. Push integration 47174150940 and PR integration 47174161027 passed 1/1 real HTTP/PostgreSQL test; Hub CI 47174161072 passed on Node 22.14, 24 and 26 with npm audit." }
+    ],
     findings: [
-      "Backend source and receiver-level test confirm Idempotency-Key is optional for POST /api/brain/entries; the exact same source/test blobs passed 34/34 Runtime Build and Contract CI tests on parent a2ac64 (run 46892196352), including the no-header case. The later infra/README.md section contradicts this and requires owner-side documentation reconciliation.",
-      "Master_Brain legacy CI run 46991719737 failed, but the API exposed zero jobs and no attributable job-level cause; the cause remains UNKNOWN. Its separate Quality Gate run 46991722261 passed.",
+      "Backend source and receiver-level test confirm Idempotency-Key is optional for POST /api/brain/entries; main source/test blobs passed 34/34 on parent a2ac64 (run 46892196352). Candidate PR #2 passed 43/43 on exact HEAD 2c9b95a6 (PR run 47172601826). The later infra/README.md statement remains contradictory and requires owner-side documentation reconciliation.",
+      "Backend candidate PR #2 remains OPEN/DRAFT. Runtime and quality checks pass, but Root CI and Organization Policy correctly fail closed because the production checklist is 0 complete / 120 open.",
+      "Hub PR #54 proves Hub ↔ Backend candidate compatibility using the real Hub BrainClient and an ephemeral PostgreSQL 16 instance, including concurrent replay, conflicting key rejection, post-commit response loss, process restart, and durable receipt replay.",
+      "Disputed capability mismatch: Hub tool schema and API contract advertise semantic search, while Backend returns HTTP 501 SEMANTIC_SEARCH_UNAVAILABLE. Hybrid is integration-tested; semantic is NOT ESTABLISHED. No contract or runtime change was authorized.",
       "Task Admission, receiver-side Lease Fencing, tenant authorization, and OpenClaw executor binding remain NOT ESTABLISHED and NOT AUTHORIZED.",
-      "Full-history Gitleaks baseline passed on prior PR head c82b8a87027e470a90ae85c21318344657d9d5ee: 6,305 commits scanned, no leaks found. The refreshed head 08dd7fe998df367b15c0696b187ff8bb968f9463 scanned 6,306 commits with no leaks. Allowlist-necessity proof was NOT RUN because the independent full-coordinate oracle and reviewed 16-scan legacy matrix are not implemented; that result remains UNKNOWN.",
+      "Full-history Gitleaks scan on Dashboard PR head 7d37e518 (run 47161591073) scanned 6,308 commits and found no leaks. Allowlist-necessity proof was NOT RUN because the independent full-coordinate oracle and reviewed 16-scan legacy matrix are not implemented; that result remains UNKNOWN.",
       "The account's OpenClaw fork has no verified Master_Brain Task/Lease adapter. The bundled gbrain extension targets garrytan/gbrain (a separate project); llm-task is a generic JSON-only tool and openclaw-id-access is the OpenClaw remote-access UI, not tenant identity or executor authorization."
     ]
   },
@@ -53,7 +59,7 @@ export const dashboardModel = Object.freeze({
     { title: "Versioned service contracts", state: "not-established", detail: "BrainEntry, Task Admission, Lease, Outbox, and executor contracts." },
     { title: "Isolated adapters", state: "unknown", detail: "No shared credentials or duplicate system-of-record ownership." },
     { title: "Staging failure semantics", state: "not-established", detail: "Replay, revocation, stale executor, lost acknowledgement, and rollback." },
-    { title: "Production authorization", state: "not-authorized", detail: "Independent approval and exact-artifact acceptance are required." }
+    { title: "Production authorization", state: "not-authorized", detail: "Internal hostile-verification passes and exact-artifact acceptance are required; no independent human reviewer is a prerequisite." }
   ]
 });
 
@@ -131,6 +137,18 @@ function renderEvidenceSnapshot() {
     list.append(row);
   }
   section.append(list);
+  if (dashboardModel.snapshot.candidates?.length) {
+    section.append(el("h3", "panel-subheading", "Candidate integration evidence · not merged"));
+    const candidates = el("div", "evidence-list");
+    for (const candidate of dashboardModel.snapshot.candidates) {
+      const row = el("article", "evidence-row");
+      const meta = el("div", "evidence-row__meta");
+      meta.append(el("h3", "", candidate.name), el("code", "evidence-row__ref", candidate.ref), el("span", "status status--amber", candidate.status));
+      row.append(meta, el("p", "evidence-row__detail", candidate.evidence));
+      candidates.append(row);
+    }
+    section.append(candidates);
+  }
   const warning = el("aside", "notice notice--warning");
   warning.append(
     el("strong", "", "Hostile review findings · unresolved"),
@@ -224,7 +242,7 @@ function renderArchitecture() {
     ["Domain islands", "General knowledge, industrial, economics and markets, accounting, and future research remain separately governed domains."],
     ["Proof plane", "Evidence, contradiction handling, falsification, reconciliation, provenance, and decision records."],
     ["Execution plane", "MCP tools, connectors, agents, and OpenClaw remain distinct execution boundaries."],
-    ["Atomic delivery", "Small changes, focused tests, independent review, provenance, rollback, and controlled release."]
+    ["Atomic delivery", "Small changes, focused tests, internal hostile verification, provenance, rollback, and controlled release."]
   ];
   const stack = el("section", "layer-stack");
   layers.forEach((layer, index) => {

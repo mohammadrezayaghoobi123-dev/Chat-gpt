@@ -292,8 +292,10 @@ export async function verifyExecutionStartPermit(publicKeySet, permit, expected)
   let publicKeyBytes;
   let signatureBytes;
   let payloadBytes;
+  let verificationStage = "validate_expected";
   try {
     validateExpected(expected);
+    verificationStage = "validate_permit";
     if (typeof permit !== "string" || permit.length < 1 || permit.length > MAX_PERMIT_BYTES) {
       throw reject();
     }
@@ -303,7 +305,9 @@ export async function verifyExecutionStartPermit(publicKeySet, permit, expected)
       throw reject();
     }
 
+    verificationStage = "load_trusted_key";
     publicKeyBytes = loadTrustedPublicKey(publicKeySet, expected.tenantId, parts[1]);
+    verificationStage = "decode_claims";
     payloadBytes = decodeBase64Url(parts[2]);
     if (payloadBytes.byteLength < 2 || payloadBytes.byteLength > MAX_CLAIMS_BYTES) {
       throw reject();
@@ -311,15 +315,20 @@ export async function verifyExecutionStartPermit(publicKeySet, permit, expected)
 
     const payloadText = new TextDecoder("utf-8", { fatal: true }).decode(payloadBytes);
     let claims;
+    verificationStage = "parse_claims";
     try {
       claims = JSON.parse(payloadText);
     } catch {
       throw reject();
     }
+    verificationStage = "canonical_claims";
     if (canonicalJson(claims) !== payloadText) throw reject();
+    verificationStage = "validate_claims";
     validateClaims(claims, expected);
 
+    verificationStage = "decode_signature";
     signatureBytes = decodeBase64Url(parts[3], 64);
+    verificationStage = "import_ed25519_key";
     const publicKey = await crypto.subtle.importKey(
       "raw",
       publicKeyBytes,
@@ -327,6 +336,7 @@ export async function verifyExecutionStartPermit(publicKeySet, permit, expected)
       false,
       ["verify"],
     );
+    verificationStage = "verify_ed25519_signature";
     const signatureValid = await crypto.subtle.verify(
       { name: "Ed25519" },
       publicKey,
@@ -335,8 +345,14 @@ export async function verifyExecutionStartPermit(publicKeySet, permit, expected)
     );
     if (!signatureValid) throw reject();
 
+    verificationStage = "return_verified_claims";
     return verifiedResult(claims, parts[1]);
-  } catch {
+  } catch (error) {
+    console.log("EXECUTION_PERMIT_VERIFY_STAGE", JSON.stringify({
+      stage: verificationStage,
+      errorCode: typeof error?.code === "string" ? error.code : null,
+      errorName: typeof error?.name === "string" ? error.name : null,
+    }));
     throw reject();
   } finally {
     if (publicKeyBytes) publicKeyBytes.fill(0);

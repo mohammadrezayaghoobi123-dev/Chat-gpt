@@ -832,7 +832,7 @@ export class TenantDirectory extends DurableObject {
       requestDigest: null,
       messageDigest: null,
       nowMs: Date.now(),
-    });
+    }, this.env?.TENANT_DIRECTORY_SIGNER_AUTH_KEY_POLICY);
     let response;
     try {
       response = await signer.fetch(new Request("https://admission-signer.internal/internal/v1/tenant-keys", {
@@ -996,7 +996,7 @@ export class TenantDirectory extends DurableObject {
       requestDigest: null,
       messageDigest: null,
       nowMs: Date.now(),
-    });
+    }, this.env?.TENANT_DIRECTORY_SIGNER_AUTH_KEY_POLICY);
     let response;
     try {
       response = await signer.fetch(new Request("https://admission-signer.internal/internal/v1/tenant-keys", {
@@ -1122,7 +1122,7 @@ export class TenantDirectory extends DurableObject {
       requestDigest,
       messageDigest,
       nowMs: Date.now(),
-    });
+    }, this.env?.TENANT_DIRECTORY_SIGNER_AUTH_KEY_POLICY);
 
     let response;
     try {

@@ -153,3 +153,20 @@ Reviewed candidate HEAD: `6a92ac62828827d33654cbc25298694384d278ab`.
 7. Staging acceptance and Production approval are absent. OpenClaw-to-Ledger executor/Lease integration is not established.
 
 The checked implementation/test tasks above are source/CI milestones only; none is a Staging or Production release approval.
+
+
+## Stale-reservation fencing and recovery — 2026-12-03 (Schema v19)
+
+The current Ledger implementation adds an append-only fence event when a Directory reservation can no longer be finalized against the Ledger's current Task, Admission Receipt, or Lease snapshot.
+
+- [x] Add a real Durable Object test that mutates the Task after Directory reservation and proves the original generation is fenced, the old logical operation remains stale, and a new claim obtains the next generation.
+- [x] Add a real Durable Object test that changes the Lease generation after Directory reservation and proves the stale claim is fenced and the next generation can be claimed.
+- [x] Add Ledger schema v19 append-only fence events with unique reservation ID, Task/tenant/project/generation, and claim-operation identity; reject UPDATE and DELETE.
+- [x] Include the fence table in Ledger readiness and schema reconstruction checks.
+- [x] Calculate the next Lease Generation from the maximum of the current Lease Generation and the latest fenced generation.
+- [x] Verify both stale-snapshot recovery tests on exact PR head `2edce8372d06a1c09f5cc90421f808be0bc0c4e4`.
+- [x] Verify exact-head CI and Full History Secret Scan.
+
+### Residual crash window — OPEN
+
+The current flow does not persist a Ledger-side claim-attempt intent before calling TenantDirectory. If the Ledger Durable Object is evicted after Directory commits the reservation but before Phase C can write a fence, and the Task changes before the retry, the new snapshot may calculate the already-reserved generation again. Directory's uniqueness boundary correctly rejects the second reservation, but no Ledger fence may exist yet to advance the generation. Add a durable pre-RPC intent and an eviction-after-reservation-plus-Task-change test before claiming crash-complete recovery. The intent must be written before the external RPC, fenced atomically when superseded, and checked by every late finalizer so an older in-flight request cannot commit after a newer attempt supersedes it.

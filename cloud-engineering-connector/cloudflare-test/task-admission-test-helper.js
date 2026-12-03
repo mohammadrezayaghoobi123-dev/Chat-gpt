@@ -160,7 +160,7 @@ export async function createTaskAdmissionProofs(instance, {
         resourceDigest: taskDigest,
       })
     : {
-        membershipId,
+        membershipId: effectiveMembershipId,
         membershipVersion: 1,
         policyScopeEpoch: 1,
         policyRuleVersion: 1,

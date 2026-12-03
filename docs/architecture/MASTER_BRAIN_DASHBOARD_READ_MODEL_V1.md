@@ -63,11 +63,15 @@ Outcome labels are SUPPORTED, DISPUTED, REJECTED, and UNKNOWN. Unknown is not su
 - Runtime connectivity requires an approved versioned identity/ownership contract and service-specific read-only authorization.
 - Staging acceptance and Production approval are separate gates.
 
-## 7. Known limitations
+## 7. Identity and ownership design dependency
+
+The proposed cross-system identity and ownership model is recorded in `MASTER_BRAIN_IDENTITY_OWNERSHIP_CONTRACT_DRAFT_V0.md`. It is explicitly not approved and does not authorize implementation, credential issuance, live adapters, or tenant exposure. The existing Hub-to-Backend shared service token and optional `source.user_id` metadata do not establish end-user identity or tenant isolation.
+
+## 8. Known limitations
 
 The current dashboard slice is a static, pinned evidence snapshot. It has no live service adapters, authentication, user/tenant isolation, real-time telemetry, or operational controls. Browser-level interaction, screen-reader, and cross-viewport acceptance remain pending and must be completed before the PR is marked ready. It must not be published as a live system-health dashboard until those capabilities are designed, implemented, and independently verified.
 
-## 8. Acceptance criteria for this slice
+## 9. Acceptance criteria for this slice
 
 - All five views are navigable and responsive.
 - Every module displays owner, evidence reference, state, and next proof.

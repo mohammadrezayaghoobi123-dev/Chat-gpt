@@ -6,6 +6,7 @@ import { dashboardModel, filterModules, summarizeStatuses, scrollBehaviorFor } f
 const html = await readFile(new URL("../index.html", import.meta.url), "utf8");
 const css = await readFile(new URL("../styles.css", import.meta.url), "utf8");
 const workflow = await readFile(new URL("../../.github/workflows/dashboard-ci.yml", import.meta.url), "utf8");
+const identityContract = await readFile(new URL("../../docs/architecture/MASTER_BRAIN_IDENTITY_OWNERSHIP_CONTRACT_DRAFT_V0.md", import.meta.url), "utf8");
 
 test("snapshot is read-only and provenance-pinned", () => {
   assert.equal(dashboardModel.mode, "read-only");
@@ -94,4 +95,23 @@ test("workflow actions are pinned to immutable commit SHAs", () => {
 test("skip-link and focus-visible rules are defined once", () => {
   assert.equal((css.match(/\.skip-link\s*\{/g) || []).length, 1);
   assert.equal((css.match(/:focus-visible\s*\{/g) || []).length, 1);
+});
+
+
+test("identity contract remains explicitly draft and non-authorizing", () => {
+  assert.match(identityContract, /Status:\*\* PROPOSED — NOT APPROVED/);
+  assert.match(identityContract, /Production authorization remains NONE/);
+  assert.match(identityContract, /does not establish tenant isolation/i);
+  assert.match(identityContract, /service credential possession only/i);
+  assert.match(identityContract, /Required adversarial acceptance tests/);
+  assert.match(identityContract, /Unresolved owner decisions — blockers/);
+});
+
+test("dashboard does not confuse Backend service token with user identity", () => {
+  const identity = dashboardModel.modules.find((item) => item.id === "identity");
+  assert.ok(identity);
+  assert.equal(identity.status, "not-established");
+  assert.match(identity.summary, /shared Backend service token/i);
+  assert.match(identity.boundary, /not established/i);
+  assert.match(identity.next, /before any live adapter/i);
 });

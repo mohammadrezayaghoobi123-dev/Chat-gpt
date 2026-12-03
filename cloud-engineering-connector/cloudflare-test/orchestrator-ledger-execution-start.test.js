@@ -423,6 +423,15 @@ describe("OrchestratorLedger atomic execution-start reservation", () => {
       ));
       expect(firstReservations).toHaveLength(1);
       expect(firstReservations[0].lease_generation).toBe(1);
+      expect(instance.ctx.storage.sql.exec(
+        "SELECT start_reservation_id, claim_operation_id, lease_generation, status FROM orchestrator_execution_start_attempts WHERE task_id = ?",
+        taskId,
+      ).toArray()).toEqual([{
+        start_reservation_id: firstReservations[0].start_reservation_id,
+        claim_operation_id: originalClaimOperationId,
+        lease_generation: 1,
+        status: "PREPARED",
+      }]);
     });
 
     await evictDurableObject(ledger);
@@ -454,6 +463,39 @@ describe("OrchestratorLedger atomic execution-start reservation", () => {
         lease_generation: 2,
       });
       expect(startReceiptRows(instance, taskId)).toHaveLength(1);
+      const attempts = instance.ctx.storage.sql.exec(
+        "SELECT claim_operation_id, lease_generation, status, fence_reason FROM orchestrator_execution_start_attempts WHERE task_id = ? ORDER BY lease_generation",
+        taskId,
+      ).toArray();
+      expect(attempts).toEqual([
+        {
+          claim_operation_id: originalClaimOperationId,
+          lease_generation: 1,
+          status: "FENCED",
+          fence_reason: "TASK_SNAPSHOT_CHANGED",
+        },
+        {
+          claim_operation_id: recoveryClaimOperationId,
+          lease_generation: 2,
+          status: "COMMITTED",
+          fence_reason: null,
+        },
+      ]);
+      const oldRetryNow = Date.now() + 1;
+      const oldRetryAssertion = await agentAssertion(
+        "claimTask", taskId, oldRetryNow, originalClaimOperationId,
+      );
+      expect(await claim(
+        instance, taskId, oldRetryNow, oldRetryAssertion, 30_000, originalClaimOperationId,
+      )).toEqual({ claimed: false, reason: "EXECUTION_START_STALE" });
+      expect(() => instance.ctx.storage.sql.exec(
+        "UPDATE orchestrator_execution_start_attempts SET status = 'PREPARED' WHERE claim_operation_id = ?",
+        originalClaimOperationId,
+      )).toThrow();
+      expect(() => instance.ctx.storage.sql.exec(
+        "DELETE FROM orchestrator_execution_start_attempts WHERE claim_operation_id = ?",
+        originalClaimOperationId,
+      )).toThrow();
 
       const directory = env.TENANT_DIRECTORY.get(env.TENANT_DIRECTORY.idFromName(TENANT_ID));
       const reservations = await runInDurableObject(directory, directoryInstance => (

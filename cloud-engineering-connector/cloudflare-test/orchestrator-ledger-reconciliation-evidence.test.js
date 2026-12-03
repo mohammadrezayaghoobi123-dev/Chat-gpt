@@ -265,7 +265,7 @@ describe("OrchestratorLedger trusted reconciliation evidence", () => {
           "SELECT last_seen_ms FROM orchestrator_ledger_clock WHERE clock_domain = ?",
           "worker:" + WORKER_ID,
         ).toArray();
-        expect(clockAfter).toEqual(clockBefore);
+        expect(clockAfter).toEqual([{ last_seen_ms: NOW }]);
 
         const validClaim = await invokeClaim(instance, taskId, NOW, { leaseMs: 100 });
         expect(validClaim).toMatchObject({

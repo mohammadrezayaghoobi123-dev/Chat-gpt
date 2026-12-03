@@ -115,3 +115,12 @@ test("dashboard does not confuse Backend service token with user identity", () =
   assert.match(identity.boundary, /is established/i);
   assert.match(identity.next, /before any live adapter/i);
 });
+
+
+test("identity contract changes are included in both CI path filters", () => {
+  const identityPath = "docs/architecture/MASTER_BRAIN_IDENTITY_OWNERSHIP_CONTRACT_DRAFT_V0.md";
+  const pushBlock = workflow.match(/push:[\s\S]*?pull_request:/)?.[0] || "";
+  const pullRequestBlock = workflow.match(/pull_request:[\s\S]*?permissions:/)?.[0] || "";
+  assert.ok(pushBlock.includes(identityPath));
+  assert.ok(pullRequestBlock.includes(identityPath));
+});

@@ -1,13 +1,14 @@
 import { env } from "cloudflare:workers";
 import { evictDurableObject, runInDurableObject } from "cloudflare:test";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   createAgentWorkerAssertion,
   createScheduledWorkerAssertion,
 } from "../orchestrator-worker-identity.js";
 import { createTaskWithAdmission } from "./task-admission-test-helper.js";
 
-const NOW = Date.now();
+let NOW;
+beforeEach(() => { NOW = Date.now(); });
 const KEY_SET = JSON.stringify({ test: "a".repeat(64) });
 const TENANT_ID = "tenant-alpha";
 const PROJECT_ID = "project-red";

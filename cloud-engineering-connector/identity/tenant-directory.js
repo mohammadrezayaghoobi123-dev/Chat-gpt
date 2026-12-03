@@ -154,6 +154,16 @@ export class TenantDirectory extends DurableObject {
       );
     }
 
+    const emergencyTableBefore = sql.exec(
+      "SELECT name FROM sqlite_master WHERE type='table' AND name='tenant_directory_emergency_key_replacements'"
+    ).toArray()[0];
+    if (schemaVersionBefore >= 9 && !emergencyTableBefore) {
+      throw fail(
+        "TENANT_DIRECTORY_SCHEMA_CORRUPT",
+        "Schema version 9 requires the emergency key-replacement operation registry."
+      );
+    }
+
     sql.exec(
       "CREATE TABLE IF NOT EXISTS tenant_memberships (" +
       "tenant_id TEXT NOT NULL, principal_id TEXT NOT NULL, membership_id TEXT NOT NULL, role TEXT NOT NULL, " +

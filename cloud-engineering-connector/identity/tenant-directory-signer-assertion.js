@@ -97,7 +97,7 @@ function parseKeyPolicy(policyValue, keys, nowMs) {
 }
 
 function validateExpected(expected) {
-  if (!expected || !["provisionExecutionKey", "signExecutionPermit"].includes(expected.operation) ||
+  if (!expected || !["provisionExecutionKey", "signExecutionPermit", "rewrapExecutionKey"].includes(expected.operation) ||
       !IDENTIFIER.test(expected.tenantId ?? "") || !KEY_ID.test(expected.keyId ?? "") ||
       !Number.isSafeInteger(expected.nowMs) || expected.nowMs < 1) throw reject();
 
@@ -105,9 +105,13 @@ function validateExpected(expected) {
     if (expected.projectId !== null || expected.taskId !== null ||
         expected.startReservationId !== null || expected.requestDigest !== null ||
         expected.messageDigest !== null) throw reject();
-  } else {
+  } else if (expected.operation === "signExecutionPermit") {
     if (!IDENTIFIER.test(expected.projectId ?? "") || !IDENTIFIER.test(expected.taskId ?? "") ||
         !IDENTIFIER.test(expected.startReservationId ?? "") ||
+        !DIGEST.test(expected.requestDigest ?? "") || !DIGEST.test(expected.messageDigest ?? "")) throw reject();
+  } else {
+    if (expected.projectId !== null || expected.taskId !== null ||
+        expected.startReservationId !== null ||
         !DIGEST.test(expected.requestDigest ?? "") || !DIGEST.test(expected.messageDigest ?? "")) throw reject();
   }
 }

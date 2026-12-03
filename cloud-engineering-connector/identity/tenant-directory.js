@@ -119,7 +119,7 @@ export class TenantDirectory extends DurableObject {
       "SELECT MAX(version) AS version FROM tenant_directory_schema_migrations"
     ).one();
     const schemaVersionBefore = Number(migrationRow.version ?? 0);
-    if (!Number.isSafeInteger(schemaVersionBefore) || schemaVersionBefore < 0 || schemaVersionBefore > 4) {
+    if (!Number.isSafeInteger(schemaVersionBefore) || schemaVersionBefore < 0 || schemaVersionBefore > 5) {
       throw fail("TENANT_DIRECTORY_SCHEMA_UNSUPPORTED", "Tenant Directory schema version is unsupported.");
     }
 
@@ -323,6 +323,42 @@ export class TenantDirectory extends DurableObject {
     if (signingKeySchema.length !== 2) {
       throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "Schema version 4 requires immutable execution-key registry triggers.");
     }
+
+    // Schema v5 binds a TenantDirectory reservation to one logical Ledger
+    // claim operation. Legacy v3/v4 reservations remain NULL and are never
+    // retroactively assigned an operation identity.
+    this.ctx.storage.transactionSync(() => {
+      const applied = sql.exec(
+        "SELECT version FROM tenant_directory_schema_migrations WHERE version=5",
+      ).toArray()[0];
+      const columns = new Set(
+        sql.exec("PRAGMA table_info(tenant_directory_execution_start_reservations)")
+          .toArray().map(row => row.name),
+      );
+      if (!columns.has("claim_operation_id")) {
+        sql.exec("ALTER TABLE tenant_directory_execution_start_reservations ADD COLUMN claim_operation_id TEXT");
+      }
+      sql.exec(
+        "CREATE UNIQUE INDEX IF NOT EXISTS tenant_directory_start_claim_operation_unique " +
+        "ON tenant_directory_execution_start_reservations(tenant_id, project_id, claim_operation_id) " +
+        "WHERE claim_operation_id IS NOT NULL",
+      );
+      if (!applied) {
+        sql.exec(
+          "INSERT INTO tenant_directory_schema_migrations(version, applied_at) VALUES(5, ?)",
+          Date.now(),
+        );
+      }
+    });
+    const claimOperationColumn = sql.exec(
+      "PRAGMA table_info(tenant_directory_execution_start_reservations)",
+    ).toArray().filter(row => row.name === "claim_operation_id");
+    const claimOperationIndex = sql.exec(
+      "SELECT name FROM sqlite_master WHERE type='index' AND name='tenant_directory_start_claim_operation_unique'",
+    ).toArray();
+    if (claimOperationColumn.length !== 1 || claimOperationIndex.length !== 1) {
+      throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "Schema version 5 requires the unique claim-operation reservation index.");
+    }
   }
 
   ping() {
@@ -335,7 +371,7 @@ export class TenantDirectory extends DurableObject {
       "SELECT 1 AS present FROM sqlite_master WHERE type='table' AND name='tenant_directory_execution_signing_keys'"
     ).toArray()[0];
     return {
-      ok: Number(row.version) === 4 && Boolean(reservationTable) && Boolean(signingKeyTable),
+      ok: Number(row.version) === 5 && Boolean(reservationTable) && Boolean(signingKeyTable),
       schemaVersion: Number(row.version ?? 0),
     };
   }
@@ -729,6 +765,7 @@ export class TenantDirectory extends DurableObject {
       startReservationId: reservation.startReservationId,
       leaseGeneration: reservation.leaseGeneration,
       requestDigest: reservation.requestDigest,
+      claimOperationId: reservation.claimOperationId,
       iat: issuedAt,
       exp: expiresAt,
       jti,
@@ -837,6 +874,7 @@ export class TenantDirectory extends DurableObject {
     const principalId = identifier(input?.principalId, "principalId");
     const taskId = identifier(input?.taskId, "taskId");
     const startReservationId = identifier(input?.startReservationId, "startReservationId");
+    const claimOperationId = identifier(input?.claimOperationId, "claimOperationId");
     const admissionId = identifier(input?.admissionId, "admissionId");
     const admissionReceiptJti = identifier(input?.admissionReceiptJti, "admissionReceiptJti");
     const membershipId = identifier(input?.membershipId, "membershipId");
@@ -873,7 +911,7 @@ export class TenantDirectory extends DurableObject {
       admissionId, admissionReceiptJti, membershipId, membershipVersion,
       policyScopeEpoch, policyRuleVersion, policyDecisionId,
       policyRuleResourceDigest, action, resourceDigest,
-      taskVersion, taskState, executorId, leaseGeneration, startReservationId,
+      taskVersion, taskState, executorId, leaseGeneration, startReservationId, claimOperationId,
     };
     const requestDigest = await sha256Canonical(request);
 
@@ -917,6 +955,7 @@ export class TenantDirectory extends DurableObject {
           reserved: true,
           replay: true,
           startReservationId,
+          claimOperationId,
           requestDigest,
           tenantId,
           projectId,
@@ -939,6 +978,16 @@ export class TenantDirectory extends DurableObject {
           resourceDigest,
           createdAt: existing.created_at,
         };
+      }
+
+      const operationOwner = sql.exec(
+        "SELECT start_reservation_id, request_digest FROM tenant_directory_execution_start_reservations " +
+        "WHERE tenant_id=? AND project_id=? AND claim_operation_id=?",
+        tenantId, projectId, claimOperationId,
+      ).toArray()[0];
+      if (operationOwner &&
+          (operationOwner.request_digest !== requestDigest || operationOwner.start_reservation_id !== startReservationId)) {
+        return { reserved: false, conflict: true, reason: "CLAIM_OPERATION_CONFLICT" };
       }
 
       const generationOwner = sql.exec(
@@ -995,12 +1044,12 @@ export class TenantDirectory extends DurableObject {
         "start_reservation_id, request_digest, tenant_id, project_id, principal_id, task_id, task_digest, " +
         "admission_id, admission_receipt_jti, membership_id, membership_version, policy_scope_epoch, " +
         "policy_rule_version, policy_decision_id, policy_rule_resource_digest, action, resource_digest, " +
-        "task_version, task_state, executor_id, lease_generation, created_at" +
-        ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "task_version, task_state, executor_id, lease_generation, created_at, claim_operation_id" +
+        ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         startReservationId, requestDigest, tenantId, projectId, principalId, taskId, taskDigest,
         admissionId, admissionReceiptJti, membershipId, membershipVersion, policyScopeEpoch,
         policyRuleVersion, policyDecisionId, policyRuleResourceDigest, action, resourceDigest,
-        taskVersion, taskState, executorId, leaseGeneration, commitTime,
+        taskVersion, taskState, executorId, leaseGeneration, commitTime, claimOperationId,
       );
       // The immutable row and its audit record share this Directory transaction.
       const auditEventId = this.#appendAuditEvent(
@@ -1013,7 +1062,7 @@ export class TenantDirectory extends DurableObject {
         null,
         leaseGeneration,
         commitTime,
-        { startReservationId, requestDigest, taskId, executorId, leaseGeneration, admissionId },
+        { startReservationId, claimOperationId, requestDigest, taskId, executorId, leaseGeneration, admissionId },
       );
       return {
         reserved: true,

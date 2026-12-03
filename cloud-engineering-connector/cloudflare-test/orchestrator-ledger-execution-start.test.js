@@ -730,8 +730,10 @@ describe("OrchestratorLedger atomic execution-start reservation", () => {
         taskId, WORKER_ID, 7, now + 5_000, now, TENANT_ID, PROJECT_ID,
       );
 
-      // Reconstruct a pre-v17 schema, including the later append-only fence table.
+      // Reconstruct a pre-v17 schema, including the later append-only attempt/fence tables.
       // The additive Lease columns remain, as they do after a v17 migration.
+      sql.exec("DELETE FROM orchestrator_schema_migrations WHERE version = 20");
+      sql.exec("DROP TABLE orchestrator_execution_start_attempts");
       sql.exec("DELETE FROM orchestrator_schema_migrations WHERE version = 19");
       sql.exec("DROP TABLE orchestrator_execution_start_fence_events");
       sql.exec("DELETE FROM orchestrator_schema_migrations WHERE version = 18");
@@ -751,7 +753,7 @@ describe("OrchestratorLedger atomic execution-start reservation", () => {
         start_reservation_id: null,
         execution_permit_jti: null,
       });
-      expect(instance.ping()).toMatchObject({ ok: true, schemaVersion: 19 });
+      expect(instance.ping()).toMatchObject({ ok: true, schemaVersion: 20 });
 
       // The marker makes fencing a one-time migration effect.
       instance.ensureSchema();

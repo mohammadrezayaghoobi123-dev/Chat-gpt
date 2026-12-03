@@ -231,6 +231,85 @@ describe("TenantDirectory execution-start reservation authority", () => {
     });
   });
 
+  it("retains one immutable reservation across signer outage and retries the same reservation after recovery", async () => {
+    const tenantId = "tenant-start-signer-outage";
+    const projectId = "project-start-signer-outage";
+    const principalId = "principal-start-signer-outage";
+    const taskId = "task-start-signer-outage";
+    const action = "task.create";
+    const resourceDigest = await sha256("resource-start-signer-outage");
+    const now = Date.now();
+    const { policy } = await provisionAllow(tenantId, projectId, principalId, action, resourceDigest, now);
+    const adapters = adaptersFor(tenantId);
+    const reservation = await makeReservationInput({
+      tenantId, projectId, principalId, taskId, action, resourceDigest, now: now + 2,
+      policyScopeEpoch: policy.policyScopeEpoch,
+      policyRuleVersion: policy.version,
+      policyDecisionId: policy.decisionId,
+      policyRuleResourceDigest: resourceDigest,
+    });
+
+    let originalSigner;
+    await runInDurableObject(reservation.stub, instance => {
+      originalSigner = instance.env.ADMISSION_SIGNER;
+      expect(typeof originalSigner?.fetch).toBe("function");
+      instance.env.ADMISSION_SIGNER = {
+        fetch: async () => { throw new Error("synthetic signer outage"); },
+      };
+    });
+
+    const unavailable = await adapters.executionStartStore.reserveExecutionStart(reservation.input);
+    expect(unavailable).toMatchObject({
+      reserved: true,
+      replay: false,
+      permitIssued: false,
+      startReservationId: reservation.input.startReservationId,
+      permitErrorCode: "EXECUTION_START_SIGNER_UNAVAILABLE",
+    });
+    expect(unavailable.startPermit).toBeNull();
+
+    await runInDurableObject(reservation.stub, instance => {
+      const sql = instance.ctx.storage.sql;
+      expect(sql.exec(
+        "SELECT start_reservation_id, request_digest FROM tenant_directory_execution_start_reservations WHERE tenant_id = ? AND project_id = ? AND task_id = ?",
+        tenantId, projectId, taskId,
+      ).toArray()).toEqual([{
+        start_reservation_id: reservation.input.startReservationId,
+        request_digest: unavailable.requestDigest,
+      }]);
+      expect(sql.exec(
+        "SELECT status FROM tenant_directory_execution_signing_keys WHERE tenant_id = ?",
+        tenantId,
+      ).toArray()).toEqual([{ status: "provisioning" }]);
+    });
+
+    await runInDurableObject(reservation.stub, instance => {
+      instance.env.ADMISSION_SIGNER = originalSigner;
+    });
+    const recovered = await adapters.executionStartStore.reserveExecutionStart(reservation.input);
+    expect(recovered).toMatchObject({
+      reserved: true,
+      replay: true,
+      permitIssued: true,
+      startReservationId: reservation.input.startReservationId,
+      startPermitJti: expect.stringMatching(/^esp-/),
+      startPermitKey: { algorithm: "Ed25519", status: "active" },
+    });
+    expect(recovered.startPermit).toMatch(/^esp1\./);
+
+    await runInDurableObject(reservation.stub, instance => {
+      const sql = instance.ctx.storage.sql;
+      expect(sql.exec(
+        "SELECT COUNT(*) AS count FROM tenant_directory_execution_start_reservations WHERE tenant_id = ? AND project_id = ? AND task_id = ?",
+        tenantId, projectId, taskId,
+      ).one().count).toBe(1);
+      expect(sql.exec(
+        "SELECT status FROM tenant_directory_execution_signing_keys WHERE tenant_id = ?",
+        tenantId,
+      ).toArray()).toEqual([{ status: "active" }]);
+    });
+  });
+
   it("denies membership revocation before reservation without creating a reservation", async () => {
     const tenantId = "tenant-start-revoked";
     const projectId = "project-start-revoked";

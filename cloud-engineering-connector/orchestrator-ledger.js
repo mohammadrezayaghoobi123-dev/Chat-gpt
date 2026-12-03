@@ -2172,7 +2172,7 @@ export class OrchestratorLedger extends DurableObject {
           verifiedReconciliationEvidence.issuer,
           verifiedReconciliationEvidence.issuedAt,
           verifiedReconciliationEvidence.expiresAt,
-          Math.floor(consumedNowMs / 1000),
+          consumedNowMs,
           tenantId,
           projectId,
         );
@@ -2186,7 +2186,7 @@ export class OrchestratorLedger extends DurableObject {
         startReservationId, verifiedPermit.jti, preflight.taskId, tenantId, projectId,
         preflight.admissionReceipt.principalId, workerId, preflight.leaseGeneration,
         requestDigest, permitDigest, verifiedPermit.issuedAt, verifiedPermit.expiresAt,
-        Math.floor(consumedNowMs / 1000),
+        consumedNowMs,
       );
       if (currentLease) {
         sql.exec(

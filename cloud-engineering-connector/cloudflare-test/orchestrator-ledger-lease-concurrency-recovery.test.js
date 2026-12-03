@@ -33,18 +33,19 @@ async function createScheduledTask(instance, taskId) {
   });
 }
 
-async function assertionFor(operation, taskId, now) {
+async function assertionFor(operation, taskId, now, claimOperationId = "claim-" + (taskId ?? "candidate") + "-" + now) {
   return createAgentWorkerAssertion(KEY_SET, "test", {
     subject: WORKER_ID,
     operation,
     tenantId: TENANT_ID,
     projectId: PROJECT_ID,
     taskId,
+    ...(operation === "claimTask" ? { claimOperationId } : {}),
     nowMs: now,
   });
 }
 
-async function claimTask(instance, taskId, now, workerAssertion) {
+async function claimTask(instance, taskId, now, workerAssertion, claimOperationId = "claim-" + (taskId ?? "candidate") + "-" + now) {
   const wallClock = vi.spyOn(Date, "now").mockReturnValue(now);
   try {
     return await instance.claimTask({
@@ -52,6 +53,7 @@ async function claimTask(instance, taskId, now, workerAssertion) {
       projectId: PROJECT_ID,
       workerId: WORKER_ID,
       workerAssertion,
+      claimOperationId,
       leaseMs: 30_000,
       now,
       ...(taskId === null ? {} : { taskId }),

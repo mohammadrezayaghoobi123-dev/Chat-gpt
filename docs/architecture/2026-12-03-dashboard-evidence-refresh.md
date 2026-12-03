@@ -2,7 +2,7 @@
 
 - **Purpose:** Revalidate the dashboard's cross-repository source references and record contradictions discovered during hostile review.
 - **Method:** Read-only GitHub source, tree, test, workflow, and run inspection.
-- **Write boundary:** This refresh changes only the isolated `Chat-gpt` dashboard branch. `Master_Brain` and `Master-Brain-MCP-Hub` remain read-only.
+- **Write boundary:** Dashboard changes are isolated to this Chat-gpt branch. A separate Hub PR #54 changes only its CI workflow to pin the Backend candidate; Backend source is not modified in this evidence pass. All `main` branches remain unchanged.
 - **Production / Staging authorization:** NONE.
 
 ## 1. Immutable repository references
@@ -82,7 +82,7 @@ Do not activate these paths or infer runtime authority from source exports, desi
 5. Keep PR #561 Draft until all required dashboard acceptance gates have evidence.
 
 
-## 7. Latest PR #561 verification — exact head `c82b8a87027e470a90ae85c21318344657d9d5ee`
+## 7. Previous PR #561 verification — exact head `c82b8a87027e470a90ae85c21318344657d9d5ee`
 
 | Control | Run | Result | Bounded conclusion |
 |---|---:|---|---|
@@ -93,7 +93,7 @@ Do not activate these paths or infer runtime authority from source exports, desi
 
 **Critical limitation — allowlist necessity remains UNKNOWN:** the scan log explicitly reports `NECESSITY_NOT_RUN` because the independent full-coordinate oracle and reviewed 16-scan legacy allowlist matrix are not implemented. A successful baseline scan does not prove that every historical allowlist exception is necessary or safe. Do not describe the allowlist as fully justified or the security review as complete.
 
-The PR remains Draft. Browser-level accessibility and viewport acceptance, live service binding, Task Admission, receiver-side Lease Fencing, tenant authorization, and OpenClaw executor binding remain unverified. No Production or Staging authority is granted.
+The PR remained Draft at this historical checkpoint. Browser-level accessibility and viewport acceptance, live service binding, Task Admission, receiver-side Lease Fencing, tenant authorization, and OpenClaw executor binding remained unverified. No Production or Staging authority was granted.
 
 
 ## 8. OpenClaw repository and extension disambiguation
@@ -114,3 +114,60 @@ Relevant bundled extension evidence:
 - `Chat-gpt` remains the dashboard/orchestration candidate and does not inherit Backend or Hub data authority.
 - The OpenClaw fork is an upstream-derived executor platform candidate, not an authenticated Master_Brain executor integration.
 - The identity, Task Admission, Lease Fencing, tenant authorization, and result-receipt contracts remain proposals only. No live service binding, credentials, staging mutation, or production operation is authorized.
+
+
+## 10. Cross-repository candidate integration — 2026-12-03
+
+This section supplements the immutable `main` snapshot above. Candidate PRs are shown separately and must not be mistaken for merged main refs.
+
+### Backend PR #2 candidate
+
+- PR: https://github.com/mohammadrezayaghoobi123-dev/Master_Brain/pull/2
+- Exact candidate HEAD: `2c9b95a6ec2ad6af97acbe68315bb9e97603db46`
+- State: OPEN / DRAFT; 82 commits ahead / 0 behind at verification.
+- Runtime Build and Contract CI PR run `47172601826`: SUCCESS; 43 tests, 0 failures, 0 skipped.
+- Runtime Build and Contract CI push run `47172590448`: SUCCESS.
+- Quality Gate `47172601910`: SUCCESS.
+- PR Quality `47172601764`: SUCCESS.
+- Root CI `47172601741`: FAIL-CLOSED; production checklist 0 complete / 120 open.
+- Organization Policy `47172601919`: FAIL-CLOSED only at production readiness and aggregate gate; all non-release checks passed.
+- The release checklist was not weakened, edited, or marked complete to obtain green CI.
+
+### Hub PR #54 candidate integration
+
+- PR: https://github.com/mohammadrezayaghoobi123-dev/Master-Brain-MCP-Hub/pull/54
+- Exact Hub HEAD: `086c551a2e062410b8bb411d9900c47719b2d2ef`
+- Immutable Backend candidate pin: `2c9b95a6ec2ad6af97acbe68315bb9e97603db46`
+- State: OPEN / DRAFT; 2 commits ahead / 0 behind at verification.
+- Push integration `47174150940`: SUCCESS.
+- PR integration `47174161027`: SUCCESS.
+- Hub CI `47174161072`: SUCCESS on Node 22.14, 24 and 26; npm audit passed.
+- The real Hub `BrainClient` test passed 1/1, zero failures, zero skips. It used ephemeral PostgreSQL 16 and exercised authenticated access, concurrent and sequential replay, optional Idempotency-Key behavior, conflict rejection, post-commit response loss, Backend restart, durable receipt replay, reads, and cleanup.
+- The workflow's Backend checkout step is explicitly named candidate snapshot; it verifies the exact immutable SHA before running the test.
+
+### Disputed search capability
+
+The Hub's search Zod schema, MCP tool definition, TypeScript result type, and API contract advertise `semantic` mode. The Backend candidate explicitly returns HTTP 501 `SEMANTIC_SEARCH_UNAVAILABLE`; its implemented modes are `keyword` and `hybrid`. The real integration test exercises `hybrid`, not semantic. Therefore semantic search is **DISPUTED / NOT ESTABLISHED** end-to-end. No runtime or frozen API contract change was made; owner approval is required before changing this capability contract.
+
+### OpenClaw boundary revalidation
+
+The fork's inspected main extensions remain distinct products:
+- `gbrain` connects to `garrytan/gbrain`, not this Master_Brain Backend.
+- `llm-task` is a generic JSON-only model tool, not Task Admission or Lease authority.
+- `openclaw-id-access` is the OpenClaw Control UI remote-access page using Gateway-owned `openclawId.*` methods, not Master Brain tenant identity.
+
+No Master Brain-specific Task Admission, receiver-side Lease Fencing, tenant authorization, or privileged executor binding is established. OpenClaw remains untrusted and unprivileged.
+
+### Dashboard PR #561 latest pre-refresh verification
+
+- Exact previous Dashboard HEAD: `7d37e5188bd56490b014858cf0066c91fbdcbf03`
+- Dashboard CI PR run `47161591187`: SUCCESS, 20/20 tests.
+- Full History Secret Scan `47161591073`: SUCCESS, 6,308 commits scanned, no leaks; allowlist necessity remains UNKNOWN / NOT RUN.
+- The dashboard branch is being updated to render these candidate refs separately from immutable `main` refs. Fresh CI is required for the resulting new Dashboard HEAD.
+
+### Safety and disposition
+
+- All Backend, Hub, Dashboard, and OpenClaw `main` refs remain unchanged.
+- Backend PR #2, Hub PR #54, and Dashboard PR #561 remain OPEN / DRAFT.
+- No merge, Staging mutation, Production operation, credential grant, or privileged OpenClaw binding is authorized.
+- Human independent review is not a prerequisite; internal hostile verification is used and is not represented as external independent assurance.

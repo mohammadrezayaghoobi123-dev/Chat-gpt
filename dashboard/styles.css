@@ -150,7 +150,7 @@ button,input { font: inherit; } button { color: inherit; }
 .evidence-list { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 10px; margin-top: 12px; }
 .evidence-row { min-width: 0; padding: 12px; border: 1px solid var(--line); border-radius: 10px; background: rgba(7,18,31,.32); }
 .evidence-row__meta { display: flex; flex-direction: column; gap: 7px; }
-.evidence-row__meta strong { color: var(--text); font-size: 10px; }
+.evidence-row__meta h3 { margin: 0; color: var(--text); font-size: 10px; }
 .evidence-row__ref { color: var(--cyan); font-size: 8px; overflow-wrap: anywhere; white-space: normal; }
 .evidence-row__detail { color: var(--muted); font-size: 9px; line-height: 1.65; margin: 9px 0 0; }
 @media (max-width: 700px) {

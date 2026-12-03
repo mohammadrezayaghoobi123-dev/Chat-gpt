@@ -33,6 +33,11 @@ test("overview renders evidence provenance and unresolved hostile findings", () 
   assert.match(appSource, /dashboardModel\.snapshot\.findings/);
 });
 
+test("evidence provenance uses a semantic heading hierarchy", () => {
+  assert.match(appSource, /el\("h2", "panel-heading", "Evidence provenance/);
+  assert.match(appSource, /el\("h3", "", repository\.name\)/);
+});
+
 test("unknown states are never promoted to success", () => {
   const values = Object.keys(dashboardModel.statuses);
   assert.ok(values.includes("unknown"));

@@ -117,13 +117,13 @@ function heading(main, eyebrow, title, lead) {
 
 function renderEvidenceSnapshot() {
   const section = el("section", "evidence-panel");
-  section.append(el("div", "panel-heading", "Evidence provenance · exact repository revisions"));
+  section.append(el("h2", "panel-heading", "Evidence provenance · exact repository revisions"));
   section.append(el("p", "muted", "Pinned source references, not live telemetry. Each repository is evaluated at its own immutable commit."));
   const list = el("div", "evidence-list");
   for (const repository of dashboardModel.snapshot.repositories) {
     const row = el("article", "evidence-row");
     const meta = el("div", "evidence-row__meta");
-    meta.append(el("strong", "", repository.name), el("code", "evidence-row__ref", repository.ref));
+    meta.append(el("h3", "", repository.name), el("code", "evidence-row__ref", repository.ref));
     row.append(meta, el("p", "evidence-row__detail", repository.evidence));
     list.append(row);
   }

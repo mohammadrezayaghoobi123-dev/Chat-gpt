@@ -158,11 +158,11 @@ The fork's inspected main extensions remain distinct products:
 
 No Master Brain-specific Task Admission, receiver-side Lease Fencing, tenant authorization, or privileged executor binding is established. OpenClaw remains untrusted and unprivileged.
 
-### Most recent completed Dashboard verification — exact head `b2ab0f251590c17e47f075c6f49ee640524eae47`
+### Most recent completed Dashboard verification — exact head `f27a98413f1435df43320b7aa8a6164eb97a513c`
 
-- Dashboard CI push run `47175100708`: SUCCESS, 22/22 tests.
-- Dashboard CI PR run `47175109764`: SUCCESS, 22/22 tests.
-- Full History Secret Scan `47175109784`: SUCCESS, 6,315 commits scanned (~20.18 MB), no leaks.
+- Dashboard CI push run `47175584636`: SUCCESS, 22/22 tests.
+- Dashboard CI PR run `47175598526`: SUCCESS, 22/22 tests.
+- Full History Secret Scan `47175598570`: SUCCESS, 6,319 commits scanned (~20.18 MB), no leaks.
 - Merge-resolution coverage: 189 covered, 188 eligible, zero unsupported, zero unscanned.
 - Allowlist necessity remains UNKNOWN / NOT RUN because the independent full-coordinate oracle and reviewed 16-scan legacy matrix are not implemented.
 - This verification covers the exact head above. Subsequent documentation-only evidence refresh commits require their own exact-head CI before being described as verified.

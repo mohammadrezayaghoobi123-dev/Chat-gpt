@@ -163,6 +163,7 @@ describe("OrchestratorLedger cross-tenant API isolation", () => {
             nowMs: now,
           },
         ),
+        claimOperationId: "claim-foreign-fallback",
         leaseMs: 5_000,
         now,
         tenantId: "tenant-beta",

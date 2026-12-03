@@ -60,12 +60,17 @@ describe("Tenant Directory emergency signing-key replacement", () => {
     const operationTarget = target(operationId, "compromised-key", "replacement-key");
     const now = Date.now();
     const firstAssertion = await assertion(now, operationTarget);
-    await expect(stub.emergencyReplaceExecutionSigningKey({
-      tenantId,
-      ...operationTarget,
-      assertion: firstAssertion,
-      now,
-    })).rejects.toMatchObject({ code: "EXECUTION_START_SIGNER_UNAVAILABLE" });
+    const firstAttempt = await runInDurableObject(stub, async instance => {
+      try {
+        await instance.emergencyReplaceExecutionSigningKey({
+          tenantId, ...operationTarget, assertion: firstAssertion, now,
+        });
+        return { code: null };
+      } catch (error) {
+        return { code: error.code ?? null };
+      }
+    });
+    expect(firstAttempt).toEqual({ code: "EXECUTION_START_SIGNER_UNAVAILABLE" });
 
     const quarantined = await runInDurableObject(stub, instance => ({
       oldStatus: instance.ctx.storage.sql.exec(
@@ -114,12 +119,11 @@ describe("Tenant Directory emergency signing-key replacement", () => {
     });
     const retryNow = Date.now();
     const retryAssertion = await assertion(retryNow, operationTarget);
-    const result = await stub.emergencyReplaceExecutionSigningKey({
-      tenantId,
-      ...operationTarget,
-      assertion: retryAssertion,
-      now: retryNow,
-    });
+    const result = await runInDurableObject(stub, instance =>
+      instance.emergencyReplaceExecutionSigningKey({
+        tenantId, ...operationTarget, assertion: retryAssertion, now: retryNow,
+      }),
+    );
     expect(result).toMatchObject({
       replaced: true,
       replay: false,
@@ -128,12 +132,12 @@ describe("Tenant Directory emergency signing-key replacement", () => {
     });
     const replayNow = Date.now();
     const replayAssertion = await assertion(replayNow, operationTarget);
-    await expect(stub.emergencyReplaceExecutionSigningKey({
-      tenantId,
-      ...operationTarget,
-      assertion: replayAssertion,
-      now: replayNow,
-    })).resolves.toMatchObject({ replaced: true, replay: true });
+    const replayResult = await runInDurableObject(stub, instance =>
+      instance.emergencyReplaceExecutionSigningKey({
+        tenantId, ...operationTarget, assertion: replayAssertion, now: replayNow,
+      }),
+    );
+    expect(replayResult).toMatchObject({ replaced: true, replay: true });
 
     const finalState = await runInDurableObject(stub, instance => ({
       oldStatus: instance.ctx.storage.sql.exec(

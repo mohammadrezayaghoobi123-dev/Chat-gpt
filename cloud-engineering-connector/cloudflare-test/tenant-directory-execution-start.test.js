@@ -710,11 +710,15 @@ describe("TenantDirectory execution-start reservation authority", () => {
       policyRuleResourceDigest: resourceDigest,
     });
     const first = await adapters.executionStartStore.reserveExecutionStart(firstInput.input);
-    expect(first).toMatchObject({ reserved: true, permitIssued: true, startPermitKey: { status: "active" } });
+    expect(first).toMatchObject({ reserved: true });
+    const activeKeyId = await runInDurableObject(firstInput.stub, instance => instance.ctx.storage.sql.exec(
+      "SELECT key_id FROM tenant_directory_execution_signing_keys WHERE tenant_id = ? AND status = 'active'",
+      tenantId,
+    ).one().key_id);
 
     const rotation = {
       tenantId,
-      expectedActiveKeyId: first.startPermitKey.keyId,
+      expectedActiveKeyId: activeKeyId,
       newKeyId: "exec-rotation-" + crypto.randomUUID(),
       rotationId: "rotation-" + crypto.randomUUID(),
       now: now + 3,

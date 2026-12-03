@@ -55,23 +55,26 @@ async function makeTask(instance, taskId) {
   return { task, created, now };
 }
 
-async function agentAssertion(operation, taskId, now) {
+async function agentAssertion(operation, taskId, now, claimOperationId = "claim-" + taskId + "-" + now) {
   return createAgentWorkerAssertion(KEY_SET, "test", {
     subject: WORKER_ID,
     operation,
     tenantId: TENANT_ID,
     projectId: PROJECT_ID,
     taskId,
+    ...(operation === "claimTask" ? { claimOperationId } : {}),
     nowMs: now,
   });
 }
 
-async function claim(instance, taskId, now, workerAssertion, leaseMs = 30_000) {
+async function claim(instance, taskId, now, workerAssertion, leaseMs = 30_000,
+  claimOperationId = "claim-" + taskId + "-" + now) {
   const wallClock = vi.spyOn(Date, "now").mockReturnValue(now);
   try {
     const result = await instance.claimTask({
       workerId: WORKER_ID,
       workerAssertion,
+      claimOperationId,
       leaseMs,
       now,
       taskId,
@@ -93,7 +96,7 @@ function leaseRow(instance, taskId) {
 
 function startReceiptRows(instance, taskId) {
   return instance.ctx.storage.sql.exec(
-    "SELECT start_reservation_id, permit_jti, task_id, tenant_id, project_id, principal_id, executor_id, lease_generation, request_digest, permit_digest, issued_at, expires_at, consumed_at FROM orchestrator_execution_start_receipts WHERE task_id = ? ORDER BY lease_generation",
+    "SELECT start_reservation_id, permit_jti, task_id, tenant_id, project_id, principal_id, executor_id, lease_generation, request_digest, permit_digest, issued_at, expires_at, consumed_at, claim_operation_id FROM orchestrator_execution_start_receipts WHERE task_id = ? ORDER BY lease_generation",
     taskId,
   ).toArray();
 }
@@ -125,8 +128,9 @@ describe("OrchestratorLedger atomic execution-start reservation", () => {
     await runInDurableObject(ledger, async instance => {
       const taskId = "execution-start-valid-task";
       const { now } = await makeTask(instance, taskId);
-      const workerAssertion = await agentAssertion("claimTask", taskId, now + 1);
-      const result = await claim(instance, taskId, now + 1, workerAssertion);
+      const claimOperationId = "claim-operation-" + taskId;
+      const workerAssertion = await agentAssertion("claimTask", taskId, now + 1, claimOperationId);
+      const result = await claim(instance, taskId, now + 1, workerAssertion, 30_000, claimOperationId);
 
       expect(result).toMatchObject({
         claimed: true,
@@ -134,6 +138,7 @@ describe("OrchestratorLedger atomic execution-start reservation", () => {
         leaseGeneration: 1,
         startReservationId: expect.stringMatching(/^start-/),
         executionPermitJti: expect.stringMatching(/^esp-/),
+        claimOperationId,
       });
       const lease = leaseRow(instance, taskId);
       expect(lease).toMatchObject({
@@ -153,6 +158,7 @@ describe("OrchestratorLedger atomic execution-start reservation", () => {
         executor_id: WORKER_ID,
         lease_generation: 1,
         consumed_at: now + 1,
+        claim_operation_id: claimOperationId,
       });
       expect(instance.ctx.storage.sql.exec(
         "SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions WHERE jti = ?",
@@ -185,13 +191,14 @@ describe("OrchestratorLedger atomic execution-start reservation", () => {
     await runInDurableObject(ledger, async instance => {
       const taskId = "execution-start-retry-task";
       const { now } = await makeTask(instance, taskId);
-      const firstAssertion = await agentAssertion("claimTask", taskId, now + 1);
-      const first = await claim(instance, taskId, now + 1, firstAssertion);
+      const claimOperationId = "claim-operation-lost-ack-" + taskId;
+      const firstAssertion = await agentAssertion("claimTask", taskId, now + 1, claimOperationId);
+      const first = await claim(instance, taskId, now + 1, firstAssertion, 30_000, claimOperationId);
       expect(first).toMatchObject({ claimed: true, leaseGeneration: 1 });
       const before = leaseRow(instance, taskId);
 
-      const retryAssertion = await agentAssertion("claimTask", taskId, now + 2);
-      const retry = await claim(instance, taskId, now + 2, retryAssertion);
+      const retryAssertion = await agentAssertion("claimTask", taskId, now + 2, claimOperationId);
+      const retry = await claim(instance, taskId, now + 2, retryAssertion, 30_000, claimOperationId);
       expect(retry).toMatchObject({
         claimed: true,
         replay: true,
@@ -199,6 +206,7 @@ describe("OrchestratorLedger atomic execution-start reservation", () => {
         leaseGeneration: 1,
         startReservationId: first.startReservationId,
         executionPermitJti: first.executionPermitJti,
+        claimOperationId,
       });
       expect(leaseRow(instance, taskId)).toEqual(before);
       expect(startReceiptRows(instance, taskId)).toHaveLength(1);
@@ -291,7 +299,7 @@ describe("OrchestratorLedger atomic execution-start reservation", () => {
         start_reservation_id: null,
         execution_permit_jti: null,
       });
-      expect(instance.ping()).toMatchObject({ ok: true, schemaVersion: 17 });
+      expect(instance.ping()).toMatchObject({ ok: true, schemaVersion: 18 });
 
       // The marker makes fencing a one-time migration effect.
       instance.ensureSchema();

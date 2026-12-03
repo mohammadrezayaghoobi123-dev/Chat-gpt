@@ -109,7 +109,7 @@
 - The Ledger consumes Permit JTI and reservation ID in the same transaction as Worker assertion consumption and Lease assignment.
 - The Lease stores start_reservation_id and execution_permit_jti; only the same `claimOperationId` may replay its committed result. A distinct concurrent operation ID cannot inherit that success or a new Lease generation.
 
-- [ ] Add RED tests for missing/invalid permit, stale task version/state, changed lease generation, competing worker, permit JTI replay and idempotent post-commit retry.
+- [x] Add tests for missing/invalid permit, stale Task/Lease snapshot, changed Lease Generation, competing Worker, cross-Task Permit replay and idempotent post-commit retry.
 - [ ] Add a failure-injection test proving a SQLite abort rolls back the consumed permit, assertion and Lease together.
 - [x] Implement the preflight / Directory reservation / Ledger finalization sequence. No external Durable Object call occurs inside transactionSync.
 - [x] Re-read Task, Receipt and Lease inside the final transaction and compare against the preflight/permit claims before consuming any one-time evidence.
@@ -125,7 +125,10 @@
 
 - [x] Verify both deterministic revocation/reservation orderings using real SQLite-backed TenantDirectory objects and the Ledger's revocation-before-claim integration test.
 - [x] Verify no cross-tenant, cross-project, task, digest, executor, generation, permit or reservation substitution.
-- [ ] Verify exact idempotent retry, eviction, alarm/recovery, signing-key rotation/revocation and signer outage.
+- [x] Verify exact idempotent retry after commit and eviction/reconstruction after Directory reservation.
+- [x] Verify signer outage, refusal of silent replacement after key retirement, and rejection of a Permit signed with a key revoked during the Signer RPC.
+- [ ] Verify alarm/recovery behavior for the durable execution-start attempt.
+- [ ] Implement and test authenticated tenant signing-key creation/rotation/verify-only/revocation APIs, including idempotent recovery and overlapping rotations.
 - [x] Run Node and Durable Object test suites, npm audit, JavaScript syntax and Wrangler configuration checks from cloud-engineering-connector.
 - [x] Run exact-head Full History Secret Scan and inspect the complete run result. Gitleaks reported no leaks; allowlist-necessity proof remains UNKNOWN / NOT RUN.
 - [x] Re-read the exact PR head, changed file list, commit history, CI jobs and logs. Keep unknown evidence classified as UNKNOWN.
@@ -147,8 +150,8 @@ Reviewed candidate HEAD: `6a92ac62828827d33654cbc25298694384d278ab`.
 
 ### Still open — do not mark complete
 
-1. A verified, authorized TenantDirectory execution-key lifecycle API and tests for rotation, verify-only, revocation, in-flight signing and recovery are not implemented. Schema transition constraints alone are not a lifecycle workflow.
-2. The deterministic revoke-first and reserve-first orderings are now separately tested. A broader signer outage plus key rotation/revocation interleaving matrix remains incomplete.
+1. A verified, authorized TenantDirectory execution-key lifecycle API and tests for rotation, verify-only, revocation, and recovery are not implemented. Current fail-closed guards reject retired keys and stale in-flight signatures, but Schema transition constraints and regression tests alone are not a lifecycle workflow.
+2. The deterministic revoke-first/reserve-first orderings, signer outage, and in-flight key-retirement interleaving are now separately tested. Alarm recovery and a broader authenticated key-rotation/revocation lifecycle matrix remain incomplete.
 3. Full-history allowlist-necessity proof remains UNKNOWN / NOT RUN.
 4. Live Cloudflare inventory has no OrchestratorLedger/TenantDirectory namespaces and no Admission Signer Workers. Candidate Wrangler bindings are not live-runtime evidence.
 5. The Worker has no scheduled() entry point; Scheduler event provenance is not established.
@@ -263,3 +266,31 @@ This update records the verified deterministic TenantDirectory orderings and the
 5. The live Cloudflare resources/bindings are still not provisioned or verified. No secret, namespace, binding, Worker, Staging, or Production resource was changed.
 
 **Disposition:** source-level deterministic ordering and key-retirement fail-closed behavior are tested on the exact head; signing-key lifecycle is not release-closed. Keep PR #557 Open/Draft.
+
+
+## Competing executor and cross-task Permit replay verification — 2026-12-03
+
+### Competing executor boundary
+- A Worker with a valid tenant/project/task-scoped Assertion but an identity different from the Task's assigned executor receives `ASSIGNEE_MISMATCH`.
+- The regression test verifies the rejection occurs before TenantDirectory reservation, Ledger PREPARED attempt insertion, Start Receipt/Lease writes, or Worker Assertion consumption.
+- Test file: `cloudflare-test/orchestrator-ledger-execution-start.test.js`.
+
+### Cross-task Permit replay boundary
+- A real Directory Permit successfully used for Task A is deliberately substituted into the Directory response for Task B, while preserving Task B's current reservation metadata.
+- Ledger rejects the replayed Permit as `EXECUTION_START_PERMIT_INVALID`; no Task B Lease/Start Receipt is created and its Worker Assertion remains unconsumed.
+- The Task B Ledger attempt remains PREPARED and the immutable Directory reservation remains. An exact Retry of the same Task B logical operation obtains a fresh Permit from the same reservation and commits Lease Generation 1; the Permit JTI differs from Task A's.
+- This verifies a replayed signed token cannot authorize a different Task/reservation and that an invalid permit response does not consume the logical claim or strand the stable reservation.
+
+### Exact-head evidence
+- Source/test head: `7d047a8a5cd842f8227588091a6021eb6525360d`.
+- Cloud Engineering Connector CI run `47102139486`: **SUCCESS** — 220 Node tests; 31 Vitest files / 262 tests; npm audit 0 vulnerabilities; syntax and Wrangler default/Staging dry-runs succeeded. Post-deploy Staging smoke was **SKIPPED**.
+- Full History Secret Scan run `47102139448`: **SUCCESS** — all 12 stages completed, including PR diff, merge-resolution diffs, reachable Git object audit, and fetched-ref/reachable-commit scan.
+- Historical Full History allowlist-necessity proof remains **UNKNOWN / NOT RUN**.
+
+### Remaining open tests and release gates
+1. Authenticated tenant signing-key lifecycle APIs (create/rotate/verify-only/revoke), idempotent recovery, overlapping rotation, and key lifecycle rollback remain unimplemented.
+2. Alarm-based recovery for durable PREPARED execution-start attempts remains to be verified.
+3. Scheduler provenance, retention/archival/cost controls, backup/restore/rollback rehearsal, live Cloudflare namespace/binding provisioning, and separately approved Staging acceptance remain open.
+4. No independent formal review is recorded; the historical allowlist-necessity proof remains UNKNOWN / NOT RUN.
+
+**Disposition:** competing executor and cross-task Permit replay boundaries are source-tested; keep PR #557 Open/Draft.

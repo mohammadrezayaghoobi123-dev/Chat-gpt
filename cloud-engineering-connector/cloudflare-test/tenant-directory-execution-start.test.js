@@ -157,7 +157,7 @@ describe("TenantDirectory execution-start reservation authority", () => {
       policyScopeEpoch: policy.policyScopeEpoch,
     });
     expect(typeof first.startPermit, "a durable reservation must return a signed one-time Start Permit").toBe("string");
-    expect(first.startPermit).toMatch(/^esp1\\.[A-Za-z0-9._-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+$/);
+    expect(first.startPermit).toMatch(/^esp1\.[A-Za-z0-9._-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/);
     expect(first).toMatchObject({
       permitIssued: true,
       startPermitKey: { algorithm: "Ed25519", keyId: expect.any(String), publicKey: expect.any(String) },

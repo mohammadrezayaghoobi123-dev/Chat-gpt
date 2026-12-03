@@ -127,8 +127,8 @@ export async function createTaskAdmissionProofs(instance, {
   now = Date.now(),
   workerKeySet,
   workerKid = "test",
-  principalId = "principal-admission-" + task?.taskId,
-  membershipId = "membership-admission-" + task?.taskId,
+  principalId,
+  membershipId,
   provisionExecutionStart = false,
 } = {}) {
   if (typeof workerKeySet !== "string" || workerKeySet.length === 0) {
@@ -142,12 +142,17 @@ export async function createTaskAdmissionProofs(instance, {
   instance.env.LEDGER_WORKER_ASSERTION_KEYS = workerKeySet;
   instance.env.LEDGER_WORKER_ASSERTION_ACTIVE_KID = workerKid;
 
+  const effectivePrincipalId = principalId ??
+    (provisionExecutionStart ? "principal-admission-" + task.taskId : "principal-admission-test");
+  const effectiveMembershipId = membershipId ??
+    (provisionExecutionStart ? "membership-admission-" + task.taskId : "membership-admission-test");
+
   const taskDigest = await taskAdmissionDigest(task);
   const authorization = provisionExecutionStart
     ? await provisionExecutionStartSnapshot({
         task,
-        principalId,
-        membershipId,
+        principalId: effectivePrincipalId,
+        membershipId: effectiveMembershipId,
         workerKeySet,
         workerKid,
         now,
@@ -178,7 +183,7 @@ export async function createTaskAdmissionProofs(instance, {
 
   const issuedAt = Math.floor(now / 1000);
   const claims = {
-    principalId,
+    principalId: effectivePrincipalId,
     tenantId: task.tenantId,
     projectId: task.projectId,
     taskId: task.taskId,
@@ -217,12 +222,16 @@ export async function createTaskWithAdmission(instance, options = {}) {
     now = Date.now(),
     workerKeySet,
     workerKid = "test",
-    principalId = "principal-admission-" + task?.taskId,
-    membershipId = "membership-admission-" + task?.taskId,
+    principalId,
+    membershipId,
     admissionGrant: suppliedGrant,
     workerAssertion: suppliedAssertion,
     provisionExecutionStart = false,
   } = options;
+  const effectivePrincipalId = principalId ??
+    (provisionExecutionStart ? "principal-admission-" + task.taskId : "principal-admission-test");
+  const effectiveMembershipId = membershipId ??
+    (provisionExecutionStart ? "membership-admission-" + task.taskId : "membership-admission-test");
   const proofs = suppliedGrant && suppliedAssertion
     ? { admissionGrant: suppliedGrant, workerAssertion: suppliedAssertion }
     : await createTaskAdmissionProofs(instance, {
@@ -232,8 +241,8 @@ export async function createTaskWithAdmission(instance, options = {}) {
         now,
         workerKeySet,
         workerKid,
-        principalId,
-        membershipId,
+        principalId: effectivePrincipalId,
+        membershipId: effectiveMembershipId,
         provisionExecutionStart,
       });
   return instance.createTask({

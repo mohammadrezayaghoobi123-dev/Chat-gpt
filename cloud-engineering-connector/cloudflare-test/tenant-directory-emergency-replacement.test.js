@@ -54,7 +54,7 @@ describe("Tenant Directory emergency signing-key replacement", () => {
       requestDigest: null,
       messageDigest: null,
       nowMs: Date.now(),
-    }, signerPolicy)).resolves.toMatch(/^tds1\\./);
+    }, signerPolicy)).resolves.toMatch(/^tds1[.]/);
 
     const operationId = "emergency-op-001";
     const operationTarget = target(operationId, "compromised-key", "replacement-key");

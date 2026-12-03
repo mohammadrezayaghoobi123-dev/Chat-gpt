@@ -10,6 +10,7 @@ const POLICY_EFFECTS = new Set(["allow", "deny"]);
 const MEMBERSHIP_STATUSES = new Set(["active", "suspended"]);
 const POLICY_STATUSES = new Set(["active", "disabled"]);
 const START_PERMIT_LIFETIME_SECONDS = 30;
+const MAX_EXECUTION_KEY_VERIFY_GRACE_MS = 30 * 24 * 60 * 60 * 1000;
 const START_PERMIT_ISSUER = "tenant-directory";
 const START_PERMIT_AUDIENCE = "orchestrator-ledger";
 const ED25519 = Object.freeze({ name: "Ed25519" });
@@ -119,7 +120,7 @@ export class TenantDirectory extends DurableObject {
       "SELECT MAX(version) AS version FROM tenant_directory_schema_migrations"
     ).one();
     const schemaVersionBefore = Number(migrationRow.version ?? 0);
-    if (!Number.isSafeInteger(schemaVersionBefore) || schemaVersionBefore < 0 || schemaVersionBefore > 6) {
+    if (!Number.isSafeInteger(schemaVersionBefore) || schemaVersionBefore < 0 || schemaVersionBefore > 7) {
       throw fail("TENANT_DIRECTORY_SCHEMA_UNSUPPORTED", "Tenant Directory schema version is unsupported.");
     }
 
@@ -411,6 +412,70 @@ export class TenantDirectory extends DurableObject {
 
   }
 
+
+    // Schema v7 bounds verification-only trust to an explicit expiry.
+    this.ctx.storage.transactionSync(() => {
+      const applied = sql.exec(
+        "SELECT version FROM tenant_directory_schema_migrations WHERE version=7",
+      ).toArray()[0];
+      const signingColumns = new Set(
+        sql.exec("PRAGMA table_info(tenant_directory_execution_signing_keys)").toArray().map(row => row.name),
+      );
+      if (!signingColumns.has("verify_only_until")) {
+        sql.exec("ALTER TABLE tenant_directory_execution_signing_keys ADD COLUMN verify_only_until INTEGER");
+      }
+      const rotationColumns = new Set(
+        sql.exec("PRAGMA table_info(tenant_directory_execution_key_rotations)").toArray().map(row => row.name),
+      );
+      if (!rotationColumns.has("verify_only_until")) {
+        sql.exec("ALTER TABLE tenant_directory_execution_key_rotations ADD COLUMN verify_only_until INTEGER");
+      }
+      sql.exec("DROP TRIGGER IF EXISTS tenant_directory_execution_signing_keys_transition_guard");
+      sql.exec(
+        "CREATE TRIGGER tenant_directory_execution_signing_keys_transition_guard " +
+        "BEFORE UPDATE ON tenant_directory_execution_signing_keys " +
+        "WHEN OLD.tenant_id <> NEW.tenant_id OR OLD.key_id <> NEW.key_id OR " +
+        "(OLD.status='provisioning' AND NEW.status NOT IN ('provisioning','active')) OR " +
+        "(OLD.status='active' AND NEW.status NOT IN ('active','verify_only','revoked')) OR " +
+        "(OLD.status='verify_only' AND NEW.status NOT IN ('verify_only','revoked')) OR " +
+        "(OLD.status='revoked' AND NEW.status <> 'revoked') OR " +
+        "(OLD.status<>'provisioning' AND (OLD.public_key <> NEW.public_key OR OLD.envelope_json <> NEW.envelope_json)) OR " +
+        "(NEW.status='active' AND NEW.verify_only_until IS NOT NULL) OR " +
+        "(OLD.status='active' AND NEW.status='verify_only' AND (" +
+        "NEW.verify_only_until IS NULL OR NEW.verify_only_until <= NEW.updated_at OR " +
+        "NEW.verify_only_until > NEW.updated_at + 2592000000)) OR " +
+        "(OLD.status='verify_only' AND NEW.verify_only_until IS NOT OLD.verify_only_until) OR " +
+        "(OLD.status='revoked' AND NEW.verify_only_until IS NOT OLD.verify_only_until) " +
+        "BEGIN SELECT RAISE(ABORT, 'TENANT_DIRECTORY_EXECUTION_KEY_IMMUTABLE'); END"
+      );
+      sql.exec("DROP TRIGGER IF EXISTS tenant_directory_execution_key_rotations_transition_guard");
+      sql.exec(
+        "CREATE TRIGGER tenant_directory_execution_key_rotations_transition_guard " +
+        "BEFORE UPDATE ON tenant_directory_execution_key_rotations " +
+        "WHEN OLD.tenant_id <> NEW.tenant_id OR OLD.rotation_id <> NEW.rotation_id OR " +
+        "OLD.expected_active_key_id <> NEW.expected_active_key_id OR OLD.new_key_id <> NEW.new_key_id OR " +
+        "OLD.verify_only_until IS NOT NEW.verify_only_until OR " +
+        "(OLD.status='provisioning' AND NEW.status NOT IN ('provisioning','completed')) OR " +
+        "(OLD.status='completed' AND NEW.status <> 'completed') " +
+        "BEGIN SELECT RAISE(ABORT, 'TENANT_DIRECTORY_KEY_ROTATION_IMMUTABLE'); END"
+      );
+      if (!applied) {
+        sql.exec(
+          "INSERT INTO tenant_directory_schema_migrations(version, applied_at) VALUES(7, ?)",
+          Date.now(),
+        );
+      }
+    });
+    const verifyGraceColumn = sql.exec(
+      "PRAGMA table_info(tenant_directory_execution_signing_keys)",
+    ).toArray().filter(row => row.name === "verify_only_until");
+    const rotationGraceColumn = sql.exec(
+      "PRAGMA table_info(tenant_directory_execution_key_rotations)",
+    ).toArray().filter(row => row.name === "verify_only_until");
+    if (verifyGraceColumn.length !== 1 || rotationGraceColumn.length !== 1) {
+      throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "Schema version 7 requires bounded signing-key verification metadata.");
+    }
+
   ping() {
     const sql = this.ctx.storage.sql;
     const row = sql.exec("SELECT MAX(version) AS version FROM tenant_directory_schema_migrations").one();
@@ -423,8 +488,11 @@ export class TenantDirectory extends DurableObject {
     const rotationTable = sql.exec(
       "SELECT 1 AS present FROM sqlite_master WHERE type='table' AND name='tenant_directory_execution_key_rotations'"
     ).toArray()[0];
+    const verifyGraceColumn = sql.exec(
+      "PRAGMA table_info(tenant_directory_execution_signing_keys)",
+    ).toArray().some(column => column.name === "verify_only_until");
     return {
-      ok: Number(row.version) === 6 && Boolean(reservationTable) && Boolean(signingKeyTable) && Boolean(rotationTable),
+      ok: Number(row.version) === 7 && Boolean(reservationTable) && Boolean(signingKeyTable) && Boolean(rotationTable) && verifyGraceColumn,
       schemaVersion: Number(row.version ?? 0),
     };
   }
@@ -671,10 +739,14 @@ export class TenantDirectory extends DurableObject {
     const newKeyId = identifier(input?.newKeyId, "newKeyId");
     const rotationId = identifier(input?.rotationId, "rotationId");
     const now = timestamp(input?.now ?? Date.now());
+    const verifyOnlyUntil = timestamp(input?.verifyOnlyUntil);
+    if (verifyOnlyUntil <= now || verifyOnlyUntil > now + MAX_EXECUTION_KEY_VERIFY_GRACE_MS) {
+      throw fail("INVALID_TENANT_DIRECTORY_INPUT", "verifyOnlyUntil must be within the bounded 30-day verification grace window.");
+    }
     if (expectedActiveKeyId === newKeyId) {
       throw fail("INVALID_TENANT_DIRECTORY_INPUT", "A rotation must use a distinct new key identifier.");
     }
-    const target = { rotationId, expectedActiveKeyId, newKeyId };
+    const target = { rotationId, expectedActiveKeyId, newKeyId, verifyOnlyUntil };
     const verified = await this.#verifyAdmin(
       input?.assertion, "rotateExecutionSigningKey", tenantId, null, target, now,
     );
@@ -693,11 +765,12 @@ export class TenantDirectory extends DurableObject {
         tenantId, rotationId,
       ).toArray()[0];
       if (existing) {
-        if (existing.expected_active_key_id !== expectedActiveKeyId || existing.new_key_id !== newKeyId) {
+        if (existing.expected_active_key_id !== expectedActiveKeyId || existing.new_key_id !== newKeyId ||
+            existing.verify_only_until !== verifyOnlyUntil) {
           throw fail("EXECUTION_SIGNING_KEY_ROTATION_CONFLICT", "The rotation identifier is already bound to different key identifiers.");
         }
         if (existing.status === "completed") {
-          return { completed: true, previousKeyId: expectedActiveKeyId, activeKeyId: newKeyId };
+          return { completed: true, previousKeyId: expectedActiveKeyId, activeKeyId: newKeyId, verifyOnlyUntil };
         }
         const pendingKey = sql.exec(
           "SELECT status FROM tenant_directory_execution_signing_keys WHERE tenant_id=? AND key_id=?",
@@ -706,7 +779,7 @@ export class TenantDirectory extends DurableObject {
         if (pendingKey?.status !== "provisioning") {
           throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "The pending rotation key is missing or has an invalid state.");
         }
-        return { completed: false, previousKeyId: expectedActiveKeyId, activeKeyId: newKeyId };
+        return { completed: false, previousKeyId: expectedActiveKeyId, activeKeyId: newKeyId, verifyOnlyUntil };
       }
 
       const active = sql.exec(
@@ -731,22 +804,22 @@ export class TenantDirectory extends DurableObject {
         throw fail("EXECUTION_SIGNING_KEY_ID_CONFLICT", "The proposed signing-key identifier is already registered.");
       }
       sql.exec(
-        "INSERT INTO tenant_directory_execution_key_rotations(tenant_id, rotation_id, expected_active_key_id, new_key_id, status, created_at, updated_at) " +
-        "VALUES(?, ?, ?, ?, 'provisioning', ?, ?)",
-        tenantId, rotationId, expectedActiveKeyId, newKeyId, now, now,
+        "INSERT INTO tenant_directory_execution_key_rotations(tenant_id, rotation_id, expected_active_key_id, new_key_id, status, created_at, updated_at, verify_only_until) " +
+        "VALUES(?, ?, ?, ?, 'provisioning', ?, ?, ?)",
+        tenantId, rotationId, expectedActiveKeyId, newKeyId, now, now, verifyOnlyUntil,
       );
       sql.exec(
         "INSERT INTO tenant_directory_execution_signing_keys(key_id, tenant_id, status, public_key, envelope_json, created_at, updated_at) " +
         "VALUES(?, ?, 'provisioning', NULL, NULL, ?, ?)",
         newKeyId, tenantId, now, now,
       );
-      return { completed: false, previousKeyId: expectedActiveKeyId, activeKeyId: newKeyId };
+      return { completed: false, previousKeyId: expectedActiveKeyId, activeKeyId: newKeyId, verifyOnlyUntil };
     });
 
     if (prepared.completed) {
       return {
         rotated: true, replay: true, tenantId, rotationId,
-        previousKey: { keyId: prepared.previousKeyId, status: "verify_only" },
+        previousKey: { keyId: prepared.previousKeyId, status: "verify_only", verifyOnlyUntil: prepared.verifyOnlyUntil },
         activeKey: { keyId: prepared.activeKeyId, status: "active", algorithm: "Ed25519" },
       };
     }
@@ -799,13 +872,14 @@ export class TenantDirectory extends DurableObject {
         "SELECT * FROM tenant_directory_execution_key_rotations WHERE tenant_id=? AND rotation_id=?",
         tenantId, rotationId,
       ).toArray()[0];
-      if (!rotation || rotation.expected_active_key_id !== expectedActiveKeyId || rotation.new_key_id !== newKeyId) {
+      if (!rotation || rotation.expected_active_key_id !== expectedActiveKeyId ||
+          rotation.new_key_id !== newKeyId || rotation.verify_only_until !== verifyOnlyUntil) {
         throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "The signing-key rotation reservation changed unexpectedly.");
       }
       if (rotation.status === "completed") {
         return {
           rotated: true, replay: true, tenantId, rotationId,
-          previousKey: { keyId: expectedActiveKeyId, status: "verify_only" },
+          previousKey: { keyId: expectedActiveKeyId, status: "verify_only", verifyOnlyUntil },
           activeKey: { keyId: newKeyId, status: "active", algorithm: "Ed25519" },
         };
       }
@@ -822,8 +896,8 @@ export class TenantDirectory extends DurableObject {
       }
 
       sql.exec(
-        "UPDATE tenant_directory_execution_signing_keys SET status='verify_only', updated_at=? WHERE tenant_id=? AND key_id=? AND status='active'",
-        now, tenantId, expectedActiveKeyId,
+        "UPDATE tenant_directory_execution_signing_keys SET status='verify_only', verify_only_until=?, updated_at=? WHERE tenant_id=? AND key_id=? AND status='active'",
+        verifyOnlyUntil, now, tenantId, expectedActiveKeyId,
       );
       sql.exec(
         "UPDATE tenant_directory_execution_signing_keys SET status='active', public_key=?, envelope_json=?, updated_at=? " +
@@ -844,7 +918,7 @@ export class TenantDirectory extends DurableObject {
       );
       return {
         rotated: true, replay: false, tenantId, rotationId,
-        previousKey: { keyId: expectedActiveKeyId, status: "verify_only" },
+        previousKey: { keyId: expectedActiveKeyId, status: "verify_only", verifyOnlyUntil },
         activeKey: { keyId: newKeyId, status: "active", algorithm: "Ed25519" },
         auditEventId,
       };

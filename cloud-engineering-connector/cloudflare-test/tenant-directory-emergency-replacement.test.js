@@ -33,6 +33,7 @@ describe("Tenant Directory emergency signing-key replacement", () => {
       instance.env.TENANT_DIRECTORY_ADMIN_ASSERTION_KEYS = adminKeys;
       instance.env.TENANT_DIRECTORY_SIGNER_AUTH_KEYS = signerKeys;
       instance.env.TENANT_DIRECTORY_SIGNER_AUTH_ACTIVE_KID = "signer";
+      instance.env.TENANT_DIRECTORY_SIGNER_AUTH_KEY_POLICY = JSON.stringify({ activeKeyId: "signer", verifyOnlyUntil: {} });
       instance.env.ADMISSION_SIGNER = { async fetch() { throw new Error("simulated signer outage"); } };
       instance.ctx.storage.sql.exec(
         "INSERT INTO tenant_directory_execution_signing_keys(key_id, tenant_id, status, public_key, envelope_json, created_at, updated_at) " +

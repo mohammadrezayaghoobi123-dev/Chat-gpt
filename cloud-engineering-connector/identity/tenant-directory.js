@@ -489,6 +489,27 @@ export class TenantDirectory extends DurableObject {
         "CREATE UNIQUE INDEX IF NOT EXISTS tenant_directory_one_key_rewrap_in_progress " +
         "ON tenant_directory_execution_key_rewrap_operations(tenant_id) WHERE status='in_progress'"
       );
+      sql.exec("DROP TRIGGER IF EXISTS tenant_directory_execution_signing_keys_transition_guard");
+      sql.exec(
+        "CREATE TRIGGER tenant_directory_execution_signing_keys_transition_guard " +
+        "BEFORE UPDATE ON tenant_directory_execution_signing_keys " +
+        "WHEN OLD.tenant_id <> NEW.tenant_id OR OLD.key_id <> NEW.key_id OR " +
+        "(OLD.status='provisioning' AND NEW.status NOT IN ('provisioning','active')) OR " +
+        "(OLD.status='active' AND NEW.status NOT IN ('active','verify_only','revoked')) OR " +
+        "(OLD.status='verify_only' AND NEW.status NOT IN ('verify_only','revoked')) OR " +
+        "(OLD.status='revoked' AND NEW.status <> 'revoked') OR " +
+        "(OLD.status<>'provisioning' AND OLD.public_key <> NEW.public_key) OR " +
+        "(OLD.status<>'provisioning' AND OLD.envelope_json <> NEW.envelope_json AND NOT EXISTS (" +
+        "SELECT 1 FROM tenant_directory_execution_key_rewrap_operations r " +
+        "WHERE r.tenant_id=OLD.tenant_id AND r.status='in_progress')) OR " +
+        "(NEW.status='active' AND NEW.verify_only_until IS NOT NULL) OR " +
+        "(OLD.status='active' AND NEW.status='verify_only' AND (" +
+        "NEW.verify_only_until IS NULL OR NEW.verify_only_until <= NEW.updated_at OR " +
+        "NEW.verify_only_until > NEW.updated_at + 2592000000)) OR " +
+        "(OLD.status='verify_only' AND NEW.verify_only_until IS NOT OLD.verify_only_until) OR " +
+        "(OLD.status='revoked' AND NEW.verify_only_until IS NOT OLD.verify_only_until) " +
+        "BEGIN SELECT RAISE(ABORT, 'TENANT_DIRECTORY_EXECUTION_KEY_IMMUTABLE'); END"
+      );
       sql.exec(
         "CREATE TRIGGER IF NOT EXISTS tenant_directory_execution_key_rewrap_no_delete " +
         "BEFORE DELETE ON tenant_directory_execution_key_rewrap_operations " +

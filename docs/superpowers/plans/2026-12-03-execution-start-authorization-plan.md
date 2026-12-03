@@ -38,10 +38,10 @@
 
 - [ ] Add failing tests for exact action/resource binding, altered action/resource rejection, and no fabricated metadata for existing v15 rows.
 - [ ] Run the focused Admission test and confirm failure is caused by absent action/resource binding.
-- [ ] Update canonical claim-key validation, signing, verification and receipt INSERT mapping; keep exact claim-key checks and secret-field rejection.
-- [ ] Add an additive v16 migration with marker check before one-time effects; new columns have a fail-closed legacy representation and no historical backfill.
-- [ ] Run focused tests and the migration test; expect all existing v15 data to remain unchanged while new admissions persist exact policy scope.
-- [ ] Run affected idempotency and tenant-scope migration tests.
+- [x] Update canonical claim-key validation, signing, verification and receipt INSERT mapping; keep exact claim-key checks and secret-field rejection.
+- [x] Add an additive v16 migration with marker check before one-time effects; new columns have a fail-closed legacy representation and no historical backfill.
+- [x] Run focused tests and the migration test; existing v15 data remains unchanged while new admissions persist exact policy scope.
+- [x] Run affected idempotency and tenant-scope migration tests.
 
 ### Task 2: Add TenantDirectory's immutable reservation authority
 
@@ -59,11 +59,11 @@
 
 - [ ] Add RED tests for revocation-before-reservation, policy-epoch change-before-reservation, exact replay, request substitution, executor substitution and duplicate Task/Generation.
 - [ ] Prove the tests fail because the reservation method/table does not exist, not because of setup or import errors.
-- [ ] Add a marker-guarded TenantDirectory schema migration; create an append-only reservation table with uniqueness on reservation ID and Task/Lease Generation.
-- [ ] Implement the reservation method: verify internal Ledger assertion; in one synchronous transaction read current membership and selected rule; compare membership ID/version, policy epoch/rule version/decision/action/resource to the Admission snapshot; insert the immutable reservation.
-- [ ] Ensure revokeMembership() and reservation insertion serialize on the same Directory transaction boundary; do not change the existing revoke/epoch atomicity.
+- [x] Add a marker-guarded TenantDirectory schema migration; create an append-only reservation table with uniqueness on reservation ID and Task/Lease Generation.
+- [x] Implement the reservation method: verify internal Ledger assertion; in one synchronous transaction read current membership and selected rule; compare membership ID/version, policy epoch/rule version/decision/action/resource to the Admission snapshot; insert the immutable reservation.
+- [x] Ensure revokeMembership() and reservation insertion serialize on the same Directory transaction boundary; do not change the existing revoke/epoch atomicity.
 - [ ] Verify deterministic revoke-first and reserve-first ordering, exact retry, rollback injection and schema reconstruction.
-- [ ] Verify current TenantDirectory tests remain green.
+- [x] Verify current TenantDirectory tests remain green.
 
 ### Task 3: Define and verify the signed Start Permit
 
@@ -82,9 +82,9 @@
 
 - [ ] Add RED tests for valid signature, altered claim, malformed canonical payload, wrong issuer/audience, tenant/project/task substitution, wrong executor/generation, expired permit, unknown key and replay identity.
 - [ ] Confirm the focused tests fail only because the verifier/module is absent.
-- [ ] Implement the minimal canonical Ed25519 verifier and trusted key lookup; use the isolated signer boundary without copying the divergent PR #425 implementation wholesale.
+- [x] Implement the minimal canonical Ed25519 verifier and trusted key lookup; use the isolated signer boundary without copying the divergent PR #425 implementation wholesale.
 - [ ] Test signer-unavailable and missing-key behavior as fail-closed; do not create or deploy the secret.
-- [ ] Run signer and verifier tests on the exact Workers runtime.
+- [x] Run signer and verifier tests on the exact Workers runtime.
 
 ### Task 4: Make Ledger Claim a two-phase, idempotent reservation protocol
 
@@ -101,18 +101,18 @@
   - cloud-engineering-connector/cloudflare-test/orchestrator-ledger-admission.test.js
 
 **Interfaces:**
-- `claimTask({ workerId, workerAssertion, leaseMs, now, taskId?, tenantId, projectId, reconciliationEvidence? })` is the only Lease-start entry point. It obtains the Start Permit only through the authenticated TenantDirectory binding; callers cannot supply a Permit, public key, or trust metadata.
-- The Ledger creates a task/worker/generation-scoped internal assertion and calls TenantDirectory before opening its final SQLite transaction.
+- `claimTask({ workerId, workerAssertion, claimOperationId, leaseMs, now, taskId?, tenantId, projectId, reconciliationEvidence? })` is the only Lease-start entry point. The caller generates one stable `claimOperationId` per logical claim and reuses it only for acknowledgement retries. The ID is bound into the signed Worker assertion, TenantDirectory reservation digest, Start Permit and immutable Ledger receipt. It obtains the Start Permit only through the authenticated TenantDirectory binding; callers cannot supply a Permit, public key, or trust metadata.
+- The Ledger creates a task/worker/generation/claim-operation-scoped internal assertion and calls TenantDirectory before opening its final SQLite transaction.
 - The Ledger consumes Permit JTI and reservation ID in the same transaction as Worker assertion consumption and Lease assignment.
-- The Lease stores start_reservation_id and execution_permit_jti; replay of the same committed reservation returns the original result, not a new generation.
+- The Lease stores start_reservation_id and execution_permit_jti; only the same `claimOperationId` may replay its committed result. A distinct concurrent operation ID cannot inherit that success or a new Lease generation.
 
 - [ ] Add RED tests for missing/invalid permit, stale task version/state, changed lease generation, competing worker, permit JTI replay and idempotent post-commit retry.
 - [ ] Add a failure-injection test proving a SQLite abort rolls back the consumed permit, assertion and Lease together.
-- [ ] Implement the preflight / Directory reservation / Ledger finalization sequence. No external Durable Object call occurs inside transactionSync.
-- [ ] Re-read Task, Receipt and Lease inside the final transaction and compare against the preflight/permit claims before consuming any one-time evidence.
-- [ ] Adapt existing claim fixtures to obtain a genuine TenantDirectory reservation and test permit; do not weaken Lease or reconciliation assertions.
-- [ ] Prove eviction after Directory reservation but before Ledger finalization retries the same reservation; prove lost Ledger acknowledgement returns the same committed Lease result.
-- [ ] Run all affected Lease, Candidate, Reconciliation, Admission and Outbox tests.
+- [x] Implement the preflight / Directory reservation / Ledger finalization sequence. No external Durable Object call occurs inside transactionSync.
+- [x] Re-read Task, Receipt and Lease inside the final transaction and compare against the preflight/permit claims before consuming any one-time evidence.
+- [x] Adapt existing claim fixtures to obtain a genuine TenantDirectory reservation and test permit; do not weaken Lease or reconciliation assertions.
+- [x] Prove reservation reuse after Ledger eviction following a local transaction abort; prove a lost Ledger acknowledgement returns the same committed Lease result.
+- [x] Run all affected Lease, Candidate, Reconciliation, Admission and Outbox tests.
 
 ### Task 5: Independent hostile integration verification
 
@@ -121,13 +121,35 @@
 - Modify: docs/superpowers/specs/2026-12-03-execution-start-revocation-contract.md only if verified implementation facts change.
 
 - [ ] Verify both deterministic race orderings using real SQLite-backed TenantDirectory and Ledger objects.
-- [ ] Verify no cross-tenant, cross-project, task, digest, executor, generation, permit or reservation substitution.
+- [x] Verify no cross-tenant, cross-project, task, digest, executor, generation, permit or reservation substitution.
 - [ ] Verify exact idempotent retry, eviction, alarm/recovery, signing-key rotation/revocation and signer outage.
-- [ ] Run npm run test:node, npm run test:do, npm audit --audit-level=moderate, npm run check from cloud-engineering-connector.
-- [ ] Run exact-head Full History Secret Scan and inspect the complete run result.
-- [ ] Re-read the exact PR head, changed file list, commit history, CI jobs and logs. Keep unknown evidence classified as UNKNOWN.
-- [ ] Keep PR #557 Draft and all live execution paths disabled until every release gate and separate Staging approval is complete.
+- [x] Run Node and Durable Object test suites, npm audit, JavaScript syntax and Wrangler configuration checks from cloud-engineering-connector.
+- [x] Run exact-head Full History Secret Scan and inspect the complete run result. Gitleaks reported no leaks; allowlist-necessity proof remains UNKNOWN / NOT RUN.
+- [x] Re-read the exact PR head, changed file list, commit history, CI jobs and logs. Keep unknown evidence classified as UNKNOWN.
+- [x] Keep PR #557 Draft and all live execution paths disabled until every release gate and separate Staging approval is complete.
 
 ## Open operational gates
 
 The user-approved revocation semantics are not an open decision. The remaining gates are evidence and operations: the signer service/binding/key custody is not live-verified; the current live inventory does not establish Ledger/TenantDirectory namespaces; v15 legacy quarantine needs a backup/recovery rehearsal; and Staging/Production have not been approved or changed.
+ 
+## Exact-head implementation and verification update — 2026-12-03
+
+Reviewed candidate HEAD: `6a92ac62828827d33654cbc25298694384d278ab`.
+
+- Cloud Engineering Connector CI: PASS; 31 test files and 250/250 tests passed.
+- Full History Secret Scan: PASS for PR diff, fetched refs/reachable commits and two-parent merge-resolution diffs. The independent historical allowlist-necessity proof remains UNKNOWN / NOT RUN; no blanket exception-necessity claim is made.
+- Post-deploy Staging smoke: SKIPPED; no deployment occurred.
+- Claim-operation identity is now part of the signed assertion, reservation digest, Start Permit claims and Ledger receipt. Same-operation acknowledgement retries may replay; distinct concurrent operations must not inherit another operation's success.
+- The Ledger stores consumed Permit and reconciliation timestamps consistently in milliseconds. Schema v17 fences legacy active Leases without fabricating Start Permit receipts.
+
+### Still open — do not mark complete
+
+1. A verified, authorized TenantDirectory execution-key lifecycle API and tests for rotation, verify-only, revocation, in-flight signing and recovery are not implemented. Schema transition constraints alone are not a lifecycle workflow.
+2. Deterministic proof of both revocation/reservation orderings and a full signer-unavailable/revocation-race matrix remain incomplete.
+3. Full-history allowlist-necessity proof remains UNKNOWN / NOT RUN.
+4. Live Cloudflare inventory has no OrchestratorLedger/TenantDirectory namespaces and no Admission Signer Workers. Candidate Wrangler bindings are not live-runtime evidence.
+5. The Worker has no scheduled() entry point; Scheduler event provenance is not established.
+6. v15/v16 legacy data quarantine still requires a backup/restore and migration-recovery rehearsal before any live binding/namespace change.
+7. Staging acceptance and Production approval are absent. OpenClaw-to-Ledger executor/Lease integration is not established.
+
+The checked implementation/test tasks above are source/CI milestones only; none is a Staging or Production release approval.

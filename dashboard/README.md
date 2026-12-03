@@ -1,0 +1,40 @@
+# Master Brain Atomic Dashboard
+
+A dependency-free, responsive, read-only architecture console.
+
+## Scope
+
+This first dashboard slice provides five navigable views:
+
+1. Command Center
+2. Atomic Architecture
+3. Intelligence Layer
+4. Proof & Audit
+5. Engineering Operations
+
+The UI is an evidence-pinned read model, not an operational control plane. It does not call service APIs, execute agents, write memory, mutate GitHub, change Cloudflare resources, or deploy.
+
+## Evidence model
+
+The initial snapshot is pinned to Chat-gpt@c17d5385a62d2d1ea3be7ff7577b52be7ffafb8b and the cross-repository boundary audit dated 2026-12-03. Statuses are deliberately conservative:
+
+- implemented-source: source implementation exists; this is not runtime acceptance.
+- source-test-supported: source and focused tests support the behavior; this is not proof of deployed runtime behavior.
+- not-established: required evidence or a cross-system contract is missing.
+- not-present: the referenced live inventory did not contain the required runtime component.
+- unknown: available evidence cannot establish the state.
+- not-authorized: an operation is explicitly outside the approved release boundary.
+
+The first snapshot does not claim live telemetry. The date and source ref are visible in the UI so the read model cannot be mistaken for real-time health.
+
+## Local verification
+
+Requires Node.js 22 or newer.
+
+Run npm test and npm run check from this directory.
+
+## Next integration gates
+
+Do not connect live services until the versioned identity and ownership model is approved. Then define read-only, versioned adapters for each service boundary, add contract tests, and pin the evidence freshness and provenance for every displayed status.
+
+Production authorization remains NONE.

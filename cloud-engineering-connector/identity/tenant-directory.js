@@ -120,7 +120,7 @@ export class TenantDirectory extends DurableObject {
       "SELECT MAX(version) AS version FROM tenant_directory_schema_migrations"
     ).one();
     const schemaVersionBefore = Number(migrationRow.version ?? 0);
-    if (!Number.isSafeInteger(schemaVersionBefore) || schemaVersionBefore < 0 || schemaVersionBefore > 7) {
+    if (!Number.isSafeInteger(schemaVersionBefore) || schemaVersionBefore < 0 || schemaVersionBefore > 8) {
       throw fail("TENANT_DIRECTORY_SCHEMA_UNSUPPORTED", "Tenant Directory schema version is unsupported.");
     }
 
@@ -472,6 +472,57 @@ export class TenantDirectory extends DurableObject {
     if (verifyGraceColumn.length !== 1 || rotationGraceColumn.length !== 1) {
       throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "Schema version 7 requires bounded signing-key verification metadata.");
     }
+
+    // Schema v8 records resumable per-tenant master-key envelope rewrap operations.
+    this.ctx.storage.transactionSync(() => {
+      const applied = sql.exec(
+        "SELECT version FROM tenant_directory_schema_migrations WHERE version=8",
+      ).toArray()[0];
+      sql.exec(
+        "CREATE TABLE IF NOT EXISTS tenant_directory_execution_key_rewrap_operations (" +
+        "tenant_id TEXT NOT NULL, operation_id TEXT NOT NULL, target_wrapping_key_id TEXT NOT NULL, " +
+        "status TEXT NOT NULL CHECK(status IN ('in_progress','completed')), last_key_id TEXT, " +
+        "scanned_count INTEGER NOT NULL CHECK(scanned_count>=0), created_at INTEGER NOT NULL CHECK(created_at>0), " +
+        "updated_at INTEGER NOT NULL CHECK(updated_at>0), PRIMARY KEY(tenant_id, operation_id))"
+      );
+      sql.exec(
+        "CREATE UNIQUE INDEX IF NOT EXISTS tenant_directory_one_key_rewrap_in_progress " +
+        "ON tenant_directory_execution_key_rewrap_operations(tenant_id) WHERE status='in_progress'"
+      );
+      sql.exec(
+        "CREATE TRIGGER IF NOT EXISTS tenant_directory_execution_key_rewrap_no_delete " +
+        "BEFORE DELETE ON tenant_directory_execution_key_rewrap_operations " +
+        "BEGIN SELECT RAISE(ABORT, 'TENANT_DIRECTORY_KEY_REWRAP_IMMUTABLE'); END"
+      );
+      sql.exec(
+        "CREATE TRIGGER IF NOT EXISTS tenant_directory_execution_key_rewrap_transition_guard " +
+        "BEFORE UPDATE ON tenant_directory_execution_key_rewrap_operations " +
+        "WHEN OLD.tenant_id <> NEW.tenant_id OR OLD.operation_id <> NEW.operation_id OR " +
+        "OLD.target_wrapping_key_id <> NEW.target_wrapping_key_id OR " +
+        "NEW.scanned_count < OLD.scanned_count OR " +
+        "(OLD.last_key_id IS NOT NULL AND (NEW.last_key_id IS NULL OR NEW.last_key_id < OLD.last_key_id)) OR " +
+        "(OLD.status='in_progress' AND NEW.status NOT IN ('in_progress','completed')) OR " +
+        "(OLD.status='completed' AND NEW.status <> 'completed') " +
+        "BEGIN SELECT RAISE(ABORT, 'TENANT_DIRECTORY_KEY_REWRAP_IMMUTABLE'); END"
+      );
+      if (!applied) {
+        sql.exec(
+          "INSERT INTO tenant_directory_schema_migrations(version, applied_at) VALUES(8, ?)",
+          Date.now(),
+        );
+      }
+    });
+    const rewrapTable = sql.exec(
+      "SELECT name FROM sqlite_master WHERE type='table' AND name='tenant_directory_execution_key_rewrap_operations'",
+    ).toArray();
+    const rewrapGuards = sql.exec(
+      "SELECT name FROM sqlite_master WHERE type='trigger' AND name IN (" +
+      "'tenant_directory_execution_key_rewrap_no_delete'," +
+      "'tenant_directory_execution_key_rewrap_transition_guard')",
+    ).toArray();
+    if (rewrapTable.length !== 1 || rewrapGuards.length !== 2) {
+      throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "Schema version 8 requires the immutable rewrap-operation registry.");
+    }
   }
 
   ping() {
@@ -489,8 +540,12 @@ export class TenantDirectory extends DurableObject {
     const verifyGraceColumn = sql.exec(
       "PRAGMA table_info(tenant_directory_execution_signing_keys)",
     ).toArray().some(column => column.name === "verify_only_until");
+    const rewrapTable = sql.exec(
+      "SELECT 1 AS present FROM sqlite_master WHERE type='table' AND name='tenant_directory_execution_key_rewrap_operations'"
+    ).toArray()[0];
     return {
-      ok: Number(row.version) === 7 && Boolean(reservationTable) && Boolean(signingKeyTable) && Boolean(rotationTable) && verifyGraceColumn,
+      ok: Number(row.version) === 8 && Boolean(reservationTable) && Boolean(signingKeyTable) &&
+        Boolean(rotationTable) && verifyGraceColumn && Boolean(rewrapTable),
       schemaVersion: Number(row.version ?? 0),
     };
   }

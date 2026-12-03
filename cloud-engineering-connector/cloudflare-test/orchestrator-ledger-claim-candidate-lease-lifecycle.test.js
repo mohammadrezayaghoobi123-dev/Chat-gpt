@@ -170,14 +170,53 @@ describe("OrchestratorLedger Claim Candidate and execution Lease lifecycle", () 
         wallClock.mockRestore();
       }
 
-      expect(results.filter(result => result.claimed)).toHaveLength(1);
-      expect(results.filter(result => !result.claimed)).toHaveLength(1);
-      expect(results.find(result => !result.claimed)).toMatchObject({
-        claimed: false,
-        reason: "NO_TASK_AVAILABLE",
+      // Both identical in-flight calls resolve to the same committed claim.
+      // The replay is successful for idempotent recovery, but it must not
+      // allocate another Lease Generation or consume a second Directory reservation.
+      const claimed = results.filter(result => result.claimed);
+      expect(claimed).toHaveLength(2);
+      expect(claimed.filter(result => result.replay !== true)).toHaveLength(1);
+      expect(claimed.filter(result => result.replay === true)).toHaveLength(1);
+      expect(new Set(claimed.map(result => [
+        result.leaseGeneration,
+        result.startReservationId,
+        result.executionPermitJti,
+      ].join(":"))).size).toBe(1);
+      expect(claimed[0]).toMatchObject({
+        claimed: true,
+        workerId: WORKER_ID,
+        leaseGeneration: 1,
       });
       expect(leaseRow(instance, taskId)).toMatchObject({
         worker_id: WORKER_ID,
+        lease_generation: 1,
+      });
+      const receiptRows = instance.ctx.storage.sql.exec(
+        "SELECT start_reservation_id, permit_jti, task_id, tenant_id, project_id, executor_id, lease_generation " +
+          "FROM orchestrator_execution_start_receipts WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
+        taskId, TENANT_ID, PROJECT_ID,
+      ).toArray();
+      expect(receiptRows).toHaveLength(1);
+      expect(receiptRows[0]).toMatchObject({
+        start_reservation_id: claimed[0].startReservationId,
+        permit_jti: claimed[0].executionPermitJti,
+        task_id: taskId,
+        tenant_id: TENANT_ID,
+        project_id: PROJECT_ID,
+        executor_id: WORKER_ID,
+        lease_generation: 1,
+      });
+      const directory = env.TENANT_DIRECTORY.get(env.TENANT_DIRECTORY.idFromName(TENANT_ID));
+      const directoryRows = await runInDurableObject(directory, instance => (
+        instance.ctx.storage.sql.exec(
+          "SELECT start_reservation_id, request_digest, lease_generation FROM tenant_directory_execution_start_reservations " +
+            "WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
+          taskId, TENANT_ID, PROJECT_ID,
+        ).toArray()
+      ));
+      expect(directoryRows).toHaveLength(1);
+      expect(directoryRows[0]).toMatchObject({
+        start_reservation_id: claimed[0].startReservationId,
         lease_generation: 1,
       });
       expect(candidateRows(instance, taskId)).toEqual([]);

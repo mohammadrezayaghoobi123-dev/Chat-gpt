@@ -89,3 +89,22 @@ No secret creation/rotation in Cloudflare, no live key provisioning, no namespac
 - The rotation implementation then passed on exact head `775a629298e77ba040e385d217289aaee812cde0` with 263 Vitest tests.
 - The bounded grace implementation passed on exact head `39858aadeb715ea6b6582c7464c79ad344fa4bf4` with 264 Vitest tests.
 - HMAC policy changes must be reported separately and are not considered complete until the current exact head has green CI and Full History Secret Scan.
+
+
+### Additional Stage 1 and Stage 2 implementation — exact source snapshot `d40b35040706665b7748d02a3dd93c085a0a256a`
+
+- Added authenticated `revokeExecutionSigningKey`: only `verify_only` keys may be retired by the normal API; routine revocation requires the grace deadline to have elapsed. Emergency/operator revocation requires an explicit `force` flag and reason code. Active-key revocation is rejected to avoid silently leaving a tenant without a signer.
+- Key lifecycle operations require a current server-time assertion (±5 seconds); callers cannot advance the grace clock by supplying a future timestamp.
+- Added Admission Signer `POST /internal/v1/rewrap`. It authenticates a distinct `rewrapExecutionKey` HMAC assertion bound to tenant/key/envelope/target digest, decrypts using the envelope's original master key, encrypts under the current active master key, decrypts the new envelope again, and verifies a fresh Ed25519 challenge signature against the unchanged public key. Private key bytes are never returned.
+- Added per-tenant `rewrapExecutionSigningKeys` batch API. It uses a stable operation ID, bounded batch size (1–20), durable lexical cursor, per-row transactional envelope/cursor updates, append-only audit events, retry recovery and a per-tenant rewrap lock. New key provisioning and Ed25519 rotation are paused while a tenant rewrap is in progress; existing active-key signing remains available.
+- Schema v8 adds an immutable per-tenant rewrap operation registry. The key-envelope update trigger permits envelope mutation only while an authenticated per-tenant rewrap operation is in progress; public-key identity and key lifecycle state remain protected.
+- The per-tenant completion result is **not** a global master-key retirement certificate. Global zero-reference proof remains blocked until a complete tenant inventory registry and authoritative legacy backfill exist.
+
+### Exact-head verification — snapshot `d40b35040706665b7748d02a3dd93c085a0a256a`
+- Cloud Engineering Connector CI run `47121429467`: **SUCCESS**.
+- Vitest: **31 files / 268 tests passed**.
+- npm audit: **0 vulnerabilities reported**.
+- JavaScript syntax checks and Wrangler dry-runs for default and Staging configurations: **SUCCESS**.
+- Post-deploy Staging smoke: **SKIPPED**; no deployment occurred.
+- Full History Secret Scan run `47121429533`: **IN PROGRESS** at this record; do not claim final secret-scan completion until it reports success.
+- PR #560 remains Draft/Open, based on PR #557's exact head `b32a6f4a0385a75dc323265b1957dd6fb82b4559`; PR #557 and #559 remain Draft/Open and unmerged.

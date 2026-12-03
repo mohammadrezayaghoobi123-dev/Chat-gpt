@@ -721,7 +721,7 @@ describe("TenantDirectory execution-start reservation authority", () => {
       expectedActiveKeyId: activeKeyId,
       newKeyId: "exec-rotation-" + crypto.randomUUID(),
       rotationId: "rotation-" + crypto.randomUUID(),
-      verifyOnlyUntil: now + 24 * 60 * 60 * 1000,
+      verifyOnlyUntil: now + 500,
       now: now + 3,
     };
     const target = {
@@ -748,12 +748,65 @@ describe("TenantDirectory execution-start reservation authority", () => {
     const replay = await adapters.provisioningStore.rotateExecutionSigningKey(request);
     expect(replay).toMatchObject({ rotated: true, replay: true, rotationId: rotation.rotationId });
 
+    const activeRevokeNow = Date.now();
+    const activeRevokeTarget = {
+      keyId: rotation.newKeyId,
+      force: true,
+      reasonCode: "emergency_compromise",
+    };
+    await expect(adapters.provisioningStore.revokeExecutionSigningKey({
+      tenantId,
+      ...activeRevokeTarget,
+      now: activeRevokeNow,
+      assertion: await adminAssertion(
+        "revokeExecutionSigningKey", tenantId, null, activeRevokeNow, activeRevokeTarget,
+      ),
+    })).rejects.toMatchObject({ code: "EXECUTION_SIGNING_KEY_STATE_INVALID" });
+
+    const revokeTarget = {
+      keyId: rotation.expectedActiveKeyId,
+      force: false,
+      reasonCode: "grace_expired",
+    };
+    const earlyRevokeNow = Date.now();
+    await expect(adapters.provisioningStore.revokeExecutionSigningKey({
+      tenantId,
+      ...revokeTarget,
+      now: earlyRevokeNow,
+      assertion: await adminAssertion(
+        "revokeExecutionSigningKey", tenantId, null, earlyRevokeNow, revokeTarget,
+      ),
+    })).rejects.toMatchObject({ code: "EXECUTION_SIGNING_KEY_GRACE_ACTIVE" });
+
+    await new Promise(resolve => setTimeout(resolve, Math.max(0, rotation.verifyOnlyUntil - Date.now() + 10)));
+    const revokeNow = Date.now();
+    const revoked = await adapters.provisioningStore.revokeExecutionSigningKey({
+      tenantId,
+      ...revokeTarget,
+      now: revokeNow,
+      assertion: await adminAssertion(
+        "revokeExecutionSigningKey", tenantId, null, revokeNow, revokeTarget,
+      ),
+    });
+    expect(revoked).toMatchObject({ revoked: true, replay: false, keyId: rotation.expectedActiveKeyId, status: "revoked" });
+
+    const revokeReplayNow = Date.now();
+    const revokeReplay = await adapters.provisioningStore.revokeExecutionSigningKey({
+      tenantId,
+      ...revokeTarget,
+      now: revokeReplayNow,
+      assertion: await adminAssertion(
+        "revokeExecutionSigningKey", tenantId, null, revokeReplayNow, revokeTarget,
+      ),
+    });
+    expect(revokeReplay).toMatchObject({ revoked: true, replay: true, keyId: rotation.expectedActiveKeyId });
+
     await runInDurableObject(firstInput.stub, instance => {
       expect(instance.ctx.storage.sql.exec(
         "SELECT key_id, status, verify_only_until FROM tenant_directory_execution_signing_keys WHERE tenant_id = ? ORDER BY key_id",
         tenantId,
       ).toArray()).toEqual(expect.arrayContaining([
-        { key_id: rotation.expectedActiveKeyId, status: "verify_only", verify_only_until: rotation.verifyOnlyUntil },
+        { key_id: rotation.expectedActiveKeyId, status: "revoked", verify_only_until: rotation.verifyOnlyUntil },
         { key_id: rotation.newKeyId, status: "active", verify_only_until: null },
       ]));
       expect(instance.ctx.storage.sql.exec(

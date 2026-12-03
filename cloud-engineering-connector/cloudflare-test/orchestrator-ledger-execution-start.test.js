@@ -759,6 +759,150 @@ describe("OrchestratorLedger atomic execution-start reservation", () => {
     });
   });
 
+  it("rejects a late Directory response after a newer claim fences the original intent", async () => {
+    const ledger = ledgerFor("execution-start-late-directory-response");
+    const taskId = "execution-start-late-response-task";
+    const originalClaimOperationId = "claim-operation-late-original-" + taskId;
+    const recoveryClaimOperationId = "claim-operation-late-recovery-" + taskId;
+
+    await runInDurableObject(ledger, async instance => {
+      const { now } = await makeTask(instance, taskId);
+      const originalNow = Math.max(now + 1, Date.now());
+      const originalAssertion = await agentAssertion(
+        "claimTask", taskId, originalNow, originalClaimOperationId,
+      );
+      const originalNamespace = instance.env.TENANT_DIRECTORY;
+      let signalDirectoryCommitted;
+      const directoryCommitted = new Promise(resolve => {
+        signalDirectoryCommitted = resolve;
+      });
+      let releaseDirectoryResponse;
+      const responseGate = new Promise(resolve => {
+        releaseDirectoryResponse = resolve;
+      });
+      instance.env.TENANT_DIRECTORY = {
+        idFromName: name => originalNamespace.idFromName(name),
+        get: id => {
+          const directory = originalNamespace.get(id);
+          return {
+            reserveExecutionStart: async input => {
+              const reserved = await directory.reserveExecutionStart(input);
+              if (reserved.reserved && input.claimOperationId === originalClaimOperationId) {
+                const sql = instance.ctx.storage.sql;
+                const current = sql.exec(
+                  "SELECT version, task_json FROM orchestrator_tasks WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
+                  taskId, TENANT_ID, PROJECT_ID,
+                ).one();
+                const task = JSON.parse(current.task_json);
+                const nextVersion = current.version + 1;
+                task.version = nextVersion;
+                task.updatedAt = Date.now() + 1;
+                sql.exec(
+                  "UPDATE orchestrator_tasks SET version = ?, task_json = ?, updated_at = ? " +
+                    "WHERE task_id = ? AND tenant_id = ? AND project_id = ? AND version = ?",
+                  nextVersion, JSON.stringify(task), task.updatedAt,
+                  taskId, TENANT_ID, PROJECT_ID, current.version,
+                );
+                signalDirectoryCommitted(reserved);
+                await responseGate;
+              }
+              return reserved;
+            },
+          };
+        },
+      };
+
+      const originalPromise = instance.claimTask({
+        workerId: WORKER_ID,
+        workerAssertion: originalAssertion,
+        claimOperationId: originalClaimOperationId,
+        leaseMs: 30_000,
+        now: originalNow,
+        taskId,
+        tenantId: TENANT_ID,
+        projectId: PROJECT_ID,
+      });
+
+      const firstReservation = await directoryCommitted;
+      expect(firstReservation).toMatchObject({
+        reserved: true,
+        leaseGeneration: 1,
+        claimOperationId: originalClaimOperationId,
+      });
+      instance.env.TENANT_DIRECTORY = originalNamespace;
+
+      const recoveryNow = Math.max(originalNow + 1, Date.now());
+      const recoveryAssertion = await agentAssertion(
+        "claimTask", taskId, recoveryNow, recoveryClaimOperationId,
+      );
+      let recovery;
+      let recoveryError;
+      try {
+        recovery = await instance.claimTask({
+          workerId: WORKER_ID,
+          workerAssertion: recoveryAssertion,
+          claimOperationId: recoveryClaimOperationId,
+          leaseMs: 30_000,
+          now: recoveryNow,
+          taskId,
+          tenantId: TENANT_ID,
+          projectId: PROJECT_ID,
+        });
+      } catch (error) {
+        recoveryError = error;
+      } finally {
+        releaseDirectoryResponse();
+      }
+      const original = await originalPromise;
+      if (recoveryError) throw recoveryError;
+
+      expect(recovery).toMatchObject({
+        claimed: true,
+        workerId: WORKER_ID,
+        leaseGeneration: 2,
+        claimOperationId: recoveryClaimOperationId,
+      });
+      expect(original).toEqual({ claimed: false, reason: "EXECUTION_START_STALE" });
+      expect(leaseRow(instance, taskId)).toMatchObject({
+        worker_id: WORKER_ID,
+        lease_generation: 2,
+        start_reservation_id: recovery.startReservationId,
+        execution_permit_jti: recovery.executionPermitJti,
+      });
+      expect(startReceiptRows(instance, taskId)).toHaveLength(1);
+      expect(instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions WHERE jti = ?",
+        assertionJti(originalAssertion),
+      ).one().count).toBe(0);
+      expect(instance.ctx.storage.sql.exec(
+        "SELECT claim_operation_id, lease_generation, status FROM orchestrator_execution_start_attempts " +
+          "WHERE task_id = ? ORDER BY lease_generation",
+        taskId,
+      ).toArray()).toEqual([
+        {
+          claim_operation_id: originalClaimOperationId,
+          lease_generation: 1,
+          status: "FENCED",
+        },
+        {
+          claim_operation_id: recoveryClaimOperationId,
+          lease_generation: 2,
+          status: "COMMITTED",
+        },
+      ]);
+
+      const directory = originalNamespace.get(originalNamespace.idFromName(TENANT_ID));
+      const reservations = await runInDurableObject(directory, directoryInstance => (
+        directoryInstance.ctx.storage.sql.exec(
+          "SELECT lease_generation FROM tenant_directory_execution_start_reservations " +
+            "WHERE tenant_id = ? AND project_id = ? AND task_id = ? ORDER BY lease_generation",
+          TENANT_ID, PROJECT_ID, taskId,
+        ).toArray()
+      ));
+      expect(reservations.map(row => row.lease_generation)).toEqual([1, 2]);
+    });
+  });
+
   it("fences a pre-v17 active Lease once and rejects the old Worker after migration", async () => {
     const ledger = ledgerFor("execution-start-v17-legacy-lease-fence");
     await runInDurableObject(ledger, async instance => {

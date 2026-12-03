@@ -74,24 +74,36 @@ describe("task-scoped agent worker assertions", () => {
     })).rejects.toMatchObject({ code: "AUTHENTICATED_WORKER_REQUIRED" });
   });
 
-  it("permits a tenant/project-scoped claim capability only for claimTask without a selected task", async () => {
+  it("binds a stable claim operation ID into the claimTask assertion", async () => {
     const claim = {
       ...base,
       operation: "claimTask",
       taskId: null,
+      claimOperationId: "claim-operation-42",
     };
     const token = await createAgentWorkerAssertion(keySet, "test", claim);
     await expect(verifyWorkerAssertion(keySet, token, claim)).resolves.toMatchObject({
       tenantId: "tenant-alpha",
       projectId: "project-red",
       taskId: null,
+      claimOperationId: "claim-operation-42",
     });
+    await expect(verifyWorkerAssertion(keySet, token, {
+      ...claim,
+      claimOperationId: "claim-operation-43",
+    })).rejects.toMatchObject({ code: "AUTHENTICATED_WORKER_REQUIRED" });
+    await expect(createAgentWorkerAssertion(keySet, "test", {
+      ...base,
+      operation: "claimTask",
+      taskId: null,
+    })).rejects.toMatchObject({ code: "AUTHENTICATED_WORKER_REQUIRED" });
     await expect(createAgentWorkerAssertion(keySet, "test", {
       ...base,
       operation: "transitionTask",
       taskId: null,
+      claimOperationId: "claim-operation-42",
     })).rejects.toMatchObject({ code: "AUTHENTICATED_WORKER_REQUIRED" });
-  });
+  });;
 });
 
 

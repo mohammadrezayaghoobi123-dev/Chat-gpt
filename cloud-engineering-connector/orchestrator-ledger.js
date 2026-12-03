@@ -2630,14 +2630,9 @@ export class OrchestratorLedger extends DurableObject {
         "SELECT * FROM orchestrator_execution_start_attempts WHERE start_reservation_id = ?",
         startReservationId,
       ).toArray()[0];
-      if (!preparedAttempt || preparedAttempt.status !== "PREPARED" ||
-          preparedAttempt.request_digest !== requestDigest ||
-          preparedAttempt.claim_operation_id !== claimOperationId) {
-        return { claimed: false, reason: "EXECUTION_START_STALE" };
-      }
 
-      // If another identical request committed while the Directory RPC was in
-      // flight, return that exact reservation/Lease instead of allocating a new one.
+      // A late duplicate response may arrive after an identical request already
+      // committed the Lease. Replay that exact receipt before requiring PREPARED.
       const existingFence = sql.exec(
         "SELECT start_reservation_id FROM orchestrator_execution_start_fence_events WHERE start_reservation_id = ?",
         startReservationId,
@@ -2670,6 +2665,11 @@ export class OrchestratorLedger extends DurableObject {
           };
         }
         return { claimed: false, reason: "EXECUTION_START_RESERVATION_CONFLICT" };
+      }
+      if (!preparedAttempt || preparedAttempt.status !== "PREPARED" ||
+          preparedAttempt.request_digest !== requestDigest ||
+          preparedAttempt.claim_operation_id !== claimOperationId) {
+        return { claimed: false, reason: "EXECUTION_START_STALE" };
       }
 
       const preflightLeaseGeneration = preflight.lease?.leaseGeneration ?? 0;

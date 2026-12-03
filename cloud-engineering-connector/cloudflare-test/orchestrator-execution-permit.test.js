@@ -94,7 +94,7 @@ async function makeSignedPermit({
     { name: "Ed25519" }, pair.privateKey, new TextEncoder().encode(signingInput),
   ));
   const permit = signingInput + "." + encodeBase64Url(signature);
-  const publicKeySet = JSON.stringify({
+  const publicKeySet = canonicalJson({
     tenantId: keySetTenantId,
     keys: {
       [keyId]: {
@@ -242,7 +242,7 @@ describe("TenantDirectory Execution Start Permit verification", () => {
     const unknownKey = await makeSignedPermit({ keyId: "unknown-key" });
     const wrongKeySet = {
       ...unknownKey,
-      publicKeySet: JSON.stringify({
+      publicKeySet: canonicalJson({
         tenantId: "tenant-alpha",
         keys: {
           "another-key": JSON.parse(unknownKey.publicKeySet).keys["unknown-key"],

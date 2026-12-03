@@ -310,6 +310,74 @@ describe("TenantDirectory execution-start reservation authority", () => {
     });
   });
 
+  it("preserves a committed reservation when revocation happens afterward and replays the same reservation", async () => {
+    const tenantId = "tenant-start-reserve-first";
+    const projectId = "project-start-reserve-first";
+    const principalId = "principal-start-reserve-first";
+    const taskId = "task-start-reserve-first";
+    const action = "task.create";
+    const resourceDigest = await sha256("resource-start-reserve-first");
+    const now = Date.now();
+    const { policy } = await provisionAllow(tenantId, projectId, principalId, action, resourceDigest, now);
+    const adapters = adaptersFor(tenantId);
+    const reservation = await makeReservationInput({
+      tenantId, projectId, principalId, taskId, action, resourceDigest, now: now + 2,
+      policyScopeEpoch: policy.policyScopeEpoch,
+      policyRuleVersion: policy.version,
+      policyDecisionId: policy.decisionId,
+      policyRuleResourceDigest: resourceDigest,
+    });
+
+    // Deterministically commit the authorization boundary before revocation.
+    const first = await adapters.executionStartStore.reserveExecutionStart(reservation.input);
+    expect(first).toMatchObject({
+      reserved: true,
+      replay: false,
+      permitIssued: true,
+      startReservationId: reservation.input.startReservationId,
+      requestDigest: expect.any(String),
+      startPermitJti: expect.stringMatching(/^esp-/),
+    });
+    expect(first.startPermit).toMatch(/^esp1\./);
+
+    const revoked = await adapters.provisioningStore.revokeMembership({
+      assertion: await adminAssertion(
+        "revokeMembership", tenantId, null, now + 3,
+        { principalId, expectedVersion: 1 },
+      ),
+      tenantId, principalId, expectedVersion: 1, now: now + 3,
+    });
+    expect(revoked).toMatchObject({ revoked: true });
+
+    const replay = await adapters.executionStartStore.reserveExecutionStart(reservation.input);
+    expect(replay).toMatchObject({
+      reserved: true,
+      replay: true,
+      permitIssued: true,
+      startReservationId: first.startReservationId,
+      requestDigest: first.requestDigest,
+      startPermitKey: { keyId: first.startPermitKey.keyId, algorithm: "Ed25519", status: "active" },
+    });
+    expect(replay.startPermit).toMatch(/^esp1\./);
+    expect(replay.startPermitJti).not.toBe(first.startPermitJti);
+
+    await runInDurableObject(reservation.stub, instance => {
+      const sql = instance.ctx.storage.sql;
+      expect(sql.exec(
+        "SELECT status, version FROM tenant_memberships WHERE tenant_id = ? AND principal_id = ?",
+        tenantId, principalId,
+      ).toArray()).toEqual([{ status: "revoked", version: 2 }]);
+      expect(sql.exec(
+        "SELECT start_reservation_id, request_digest, lease_generation FROM tenant_directory_execution_start_reservations WHERE tenant_id = ? AND project_id = ? AND task_id = ?",
+        tenantId, projectId, taskId,
+      ).toArray()).toEqual([{
+        start_reservation_id: first.startReservationId,
+        request_digest: first.requestDigest,
+        lease_generation: 1,
+      }]);
+    });
+  });
+
   it("denies membership revocation before reservation without creating a reservation", async () => {
     const tenantId = "tenant-start-revoked";
     const projectId = "project-start-revoked";

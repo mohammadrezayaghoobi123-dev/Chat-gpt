@@ -112,6 +112,7 @@ describe("OrchestratorLedger cross-tenant API isolation", () => {
         instance.claimTask({
           taskId: task.taskId, tenantId: "tenant-beta", projectId: "project-blue",
           workerId: "worker-a", workerAssertion: await assertion("claimTask"),
+          claimOperationId,
           leaseMs: 5_000, now,
         }),
         instance.advanceAgentRound({

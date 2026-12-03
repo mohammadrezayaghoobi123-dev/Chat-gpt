@@ -329,6 +329,7 @@ async function signWithTenantKey(env, body) {
         messageDigest,
         nowMs: Date.now(),
       },
+      env?.TENANT_DIRECTORY_SIGNER_AUTH_KEY_POLICY,
     );
   } catch {
     messageBytes.fill(0);

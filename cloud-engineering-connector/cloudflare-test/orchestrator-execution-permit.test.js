@@ -2,6 +2,9 @@ import { describe, expect, it } from "vitest";
 import { canonicalJson } from "../orchestrator-protocol.js";
 import { verifyExecutionStartPermit } from "../orchestrator-execution-permit.js";
 
+const NOW_MS = 1_800_000_000_000;
+const KEY_ID = "tenant-key-v1";
+
 function bytesToBase64(bytes) {
   let binary = "";
   for (const byte of bytes) binary += String.fromCharCode(byte);
@@ -12,14 +15,21 @@ function encodeBase64Url(bytes) {
   return bytesToBase64(bytes).replace(/=/g, "").replace(/\\+/g, "-").replace(/\\//g, "_");
 }
 
-async function makeSignedPermit() {
-  const nowMs = Date.now();
-  const issuedAt = Math.floor(nowMs / 1000) - 1;
-  const keyId = "tenant-key-v1";
+async function makeSignedPermit({
+  claimOverrides = {},
+  expectedOverrides = {},
+  keyId = KEY_ID,
+  status = "active",
+  algorithm = "Ed25519",
+  keySetTenantId = "tenant-alpha",
+  canonical = true,
+  duplicateVersion = false,
+} = {}) {
   const pair = await crypto.subtle.generateKey(
     { name: "Ed25519" }, true, ["sign", "verify"],
   );
   const publicKeyBytes = new Uint8Array(await crypto.subtle.exportKey("raw", pair.publicKey));
+  const nowSeconds = Math.floor(NOW_MS / 1000);
   const expected = {
     tenantId: "tenant-alpha",
     projectId: "project-red",
@@ -42,7 +52,8 @@ async function makeSignedPermit() {
     startReservationId: "start-reservation-42",
     leaseGeneration: 7,
     requestDigest: "c".repeat(64),
-    nowMs,
+    nowMs: NOW_MS,
+    ...expectedOverrides,
   };
   const claims = {
     v: 1,
@@ -69,22 +80,26 @@ async function makeSignedPermit() {
     startReservationId: expected.startReservationId,
     leaseGeneration: expected.leaseGeneration,
     requestDigest: expected.requestDigest,
-    iat: issuedAt,
-    exp: issuedAt + 30,
+    iat: nowSeconds - 1,
+    exp: nowSeconds + 29,
     jti: "esp-test-42",
+    ...claimOverrides,
   };
-  const payload = encodeBase64Url(new TextEncoder().encode(canonicalJson(claims)));
+  const canonicalPayload = canonicalJson(claims);
+  let payloadText = canonical ? canonicalPayload : JSON.stringify(claims);
+  if (duplicateVersion) payloadText = '{"v":1,' + canonicalPayload.slice(1);
+  const payload = encodeBase64Url(new TextEncoder().encode(payloadText));
   const signingInput = "esp1." + keyId + "." + payload;
   const signature = new Uint8Array(await crypto.subtle.sign(
     { name: "Ed25519" }, pair.privateKey, new TextEncoder().encode(signingInput),
   ));
   const permit = signingInput + "." + encodeBase64Url(signature);
   const publicKeySet = JSON.stringify({
-    tenantId: expected.tenantId,
+    tenantId: keySetTenantId,
     keys: {
       [keyId]: {
-        algorithm: "Ed25519",
-        status: "active",
+        algorithm,
+        status,
         publicKey: bytesToBase64(publicKeyBytes),
       },
     },
@@ -92,14 +107,18 @@ async function makeSignedPermit() {
   return { expected, claims, keyId, permit, publicKeySet };
 }
 
+async function verify(fixture, overrides = {}) {
+  return verifyExecutionStartPermit(
+    fixture.publicKeySet,
+    fixture.permit,
+    { ...fixture.expected, ...overrides },
+  );
+}
+
 describe("TenantDirectory Execution Start Permit verification", () => {
   it("verifies the Directory signature and exact Task, admission, policy, executor and generation scope", async () => {
     const fixture = await makeSignedPermit();
-    const verified = await verifyExecutionStartPermit(
-      fixture.publicKeySet,
-      fixture.permit,
-      fixture.expected,
-    );
+    const verified = await verify(fixture);
 
     expect(verified).toMatchObject({
       algorithm: "Ed25519",
@@ -108,8 +127,19 @@ describe("TenantDirectory Execution Start Permit verification", () => {
       projectId: fixture.expected.projectId,
       principalId: fixture.expected.principalId,
       taskId: fixture.expected.taskId,
+      taskDigest: fixture.expected.taskDigest,
       admissionId: fixture.expected.admissionId,
       admissionReceiptJti: fixture.expected.admissionReceiptJti,
+      membershipId: fixture.expected.membershipId,
+      membershipVersion: fixture.expected.membershipVersion,
+      policyScopeEpoch: fixture.expected.policyScopeEpoch,
+      policyRuleVersion: fixture.expected.policyRuleVersion,
+      policyDecisionId: fixture.expected.policyDecisionId,
+      policyRuleResourceDigest: fixture.expected.policyRuleResourceDigest,
+      action: fixture.expected.action,
+      resourceDigest: fixture.expected.resourceDigest,
+      taskVersion: fixture.expected.taskVersion,
+      taskState: fixture.expected.taskState,
       executorId: fixture.expected.executorId,
       startReservationId: fixture.expected.startReservationId,
       leaseGeneration: fixture.expected.leaseGeneration,
@@ -118,5 +148,116 @@ describe("TenantDirectory Execution Start Permit verification", () => {
       issuedAt: fixture.claims.iat,
       expiresAt: fixture.claims.exp,
     });
+  });
+
+  it.each([
+    ["tenant", { tenantId: "tenant-beta" }],
+    ["project", { projectId: "project-blue" }],
+    ["principal", { principalId: "principal-beta" }],
+    ["task", { taskId: "task-43" }],
+    ["Task digest", { taskDigest: "d".repeat(64) }],
+    ["Admission ID", { admissionId: "admission-43" }],
+    ["Admission receipt JTI", { admissionReceiptJti: "admission-jti-43" }],
+    ["membership", { membershipId: "membership-43" }],
+    ["membership version", { membershipVersion: 4 }],
+    ["policy epoch", { policyScopeEpoch: 5 }],
+    ["policy rule version", { policyRuleVersion: 6 }],
+    ["policy decision", { policyDecisionId: "policy-decision-43" }],
+    ["policy resource selection", { policyRuleResourceDigest: "e".repeat(64) }],
+    ["action", { action: "task.delete" }],
+    ["resource", { resourceDigest: "f".repeat(64) }],
+    ["Task version", { taskVersion: 7 }],
+    ["Task state", { taskState: "RUNNING" }],
+    ["executor", { executorId: "worker-beta" }],
+    ["reservation", { startReservationId: "start-reservation-43" }],
+    ["Lease generation", { leaseGeneration: 8 }],
+    ["request digest", { requestDigest: "d".repeat(64) }],
+  ])("rejects a correctly signed permit substituted to another %s", async (_label, override) => {
+    const fixture = await makeSignedPermit();
+    await expect(verify(fixture, override))
+      .rejects.toMatchObject({ code: "EXECUTION_START_PERMIT_INVALID" });
+  });
+
+  it("rejects a modified signature without changing the permit claims", async () => {
+    const fixture = await makeSignedPermit();
+    const last = fixture.permit.slice(-1);
+    const tampered = { ...fixture, permit: fixture.permit.slice(0, -1) + (last === "A" ? "B" : "A") };
+    await expect(verify(tampered))
+      .rejects.toMatchObject({ code: "EXECUTION_START_PERMIT_INVALID" });
+  });
+
+  it("rejects wrong issuer, audience, malformed canonical payload and duplicate JSON members", async () => {
+    for (const claimOverrides of [
+      { iss: "untrusted-directory" },
+      { aud: "another-service" },
+    ]) {
+      const fixture = await makeSignedPermit({ claimOverrides });
+      await expect(verify(fixture))
+        .rejects.toMatchObject({ code: "EXECUTION_START_PERMIT_INVALID" });
+    }
+    const nonCanonical = await makeSignedPermit({ canonical: false });
+    await expect(verify(nonCanonical))
+      .rejects.toMatchObject({ code: "EXECUTION_START_PERMIT_INVALID" });
+    const duplicate = await makeSignedPermit({ duplicateVersion: true });
+    await expect(verify(duplicate))
+      .rejects.toMatchObject({ code: "EXECUTION_START_PERMIT_INVALID" });
+  });
+
+  it("rejects expired, future-issued and overlong permits at the supplied Ledger clock", async () => {
+    const valid = await makeSignedPermit();
+    await expect(verify(valid, { nowMs: valid.claims.exp * 1000 }))
+      .rejects.toMatchObject({ code: "EXECUTION_START_PERMIT_INVALID" });
+
+    const futureIssued = await makeSignedPermit({
+      claimOverrides: {
+        iat: Math.floor(NOW_MS / 1000) + 1,
+        exp: Math.floor(NOW_MS / 1000) + 31,
+      },
+    });
+    await expect(verify(futureIssued))
+      .rejects.toMatchObject({ code: "EXECUTION_START_PERMIT_INVALID" });
+
+    const overlong = await makeSignedPermit({
+      claimOverrides: {
+        exp: Math.floor(NOW_MS / 1000) + 31,
+      },
+    });
+    await expect(verify(overlong))
+      .rejects.toMatchObject({ code: "EXECUTION_START_PERMIT_INVALID" });
+  });
+
+  it("rejects missing, revoked, wrong-tenant or non-Ed25519 trusted key metadata", async () => {
+    const revoked = await makeSignedPermit({ status: "revoked" });
+    await expect(verify(revoked))
+      .rejects.toMatchObject({ code: "EXECUTION_START_PERMIT_INVALID" });
+
+    const wrongTenant = await makeSignedPermit({ keySetTenantId: "tenant-beta" });
+    await expect(verify(wrongTenant))
+      .rejects.toMatchObject({ code: "EXECUTION_START_PERMIT_INVALID" });
+
+    const wrongAlgorithm = await makeSignedPermit({ algorithm: "HS256" });
+    await expect(verify(wrongAlgorithm))
+      .rejects.toMatchObject({ code: "EXECUTION_START_PERMIT_INVALID" });
+
+    const unknownKey = await makeSignedPermit({ keyId: "unknown-key" });
+    const wrongKeySet = {
+      ...unknownKey,
+      publicKeySet: JSON.stringify({
+        tenantId: "tenant-alpha",
+        keys: {
+          "another-key": JSON.parse(unknownKey.publicKeySet).keys["unknown-key"],
+        },
+      }),
+    };
+    await expect(verify(wrongKeySet))
+      .rejects.toMatchObject({ code: "EXECUTION_START_PERMIT_INVALID" });
+  });
+
+  it("preserves the permit JTI as the identity for atomic Ledger-side one-time consumption", async () => {
+    const fixture = await makeSignedPermit();
+    const first = await verify(fixture);
+    const second = await verify(fixture);
+    expect(first.jti).toBe("esp-test-42");
+    expect(second.jti).toBe(first.jti);
   });
 });

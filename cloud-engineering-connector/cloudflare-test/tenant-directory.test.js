@@ -65,9 +65,12 @@ describe("Tenant Directory admin HMAC key policy", () => {
 
   it("rejects expired verification keys and overlap beyond thirty days", async () => {
     const oldToken = await createTenantDirectoryAdminAssertion(oldKeySet, "old", expected);
-    await expect(verifyTenantDirectoryAdminAssertion(activeKeySet, oldToken, expected, {
-      activeKid: "current", verifyOnlyUntil: { old: nowMs - 1 },
-    })).rejects.toMatchObject({ code: "TENANT_DIRECTORY_ADMIN_ASSERTION_REJECTED" });
+    const expiredPolicy = { activeKid: "current", verifyOnlyUntil: { old: nowMs - 1 } };
+    await expect(verifyTenantDirectoryAdminAssertion(activeKeySet, oldToken, expected, expiredPolicy))
+      .rejects.toMatchObject({ code: "TENANT_DIRECTORY_ADMIN_ASSERTION_REJECTED" });
+    const activeToken = await createTenantDirectoryAdminAssertion(activeKeySet, "current", expected, expiredPolicy);
+    await expect(verifyTenantDirectoryAdminAssertion(activeKeySet, activeToken, expected, expiredPolicy))
+      .resolves.toMatchObject({ operation: "upsertMembership" });
     await expect(createTenantDirectoryAdminAssertion(activeKeySet, "current", expected, {
       activeKid: "current", verifyOnlyUntil: { old: nowMs + 30 * 24 * 60 * 60 * 1000 + 1 },
     })).rejects.toMatchObject({ code: "TENANT_DIRECTORY_ADMIN_ASSERTION_REJECTED" });

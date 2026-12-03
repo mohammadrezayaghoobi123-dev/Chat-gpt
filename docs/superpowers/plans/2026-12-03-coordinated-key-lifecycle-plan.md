@@ -57,3 +57,35 @@ No component receives raw key material belonging to another authority. Lifecycle
 ## Explicit non-goals
 
 No secret creation/rotation in Cloudflare, no live key provisioning, no namespace or binding changes, no Staging/Production deployment, no merges, no PR promotion, no live data migration, and no claims of independent review from owner-authored tests or CI.
+
+
+## Implementation notes — 2026-12-03
+
+### Stage 1: Tenant Ed25519 lifecycle
+- Implemented an authenticated, tenant-scoped `rotateExecutionSigningKey` operation.
+- Rotation identity binds the expected active key, new key, rotation ID and explicit `verifyOnlyUntil` timestamp.
+- The previous active key becomes `verify_only` and the replacement becomes `active` in one TenantDirectory SQLite transaction.
+- Rotation preparation is durable and idempotent. A retry of the same rotation ID reuses the pending operation; conflicting parameters and concurrent rotations fail closed.
+- Schema v6 records immutable rotation operations. Schema v7 adds the bounded verification deadline and transition guards.
+- The permit verifier accepts `verify_only` public-key metadata only while its `verifyOnlyUntil` timestamp is in the future. The maximum configured grace is 30 days.
+- Exact-head CI on implementation snapshot `39858aadeb715ea6b6582c7464c79ad344fa4bf4`: 264 Vitest tests / 31 files passed; npm audit reported 0 vulnerabilities; syntax and Wrangler dry-runs passed. A later HMAC-policy integration introduced a missing second verifier argument; that defect is being repaired and the latest head must be reverified before stage acceptance.
+
+### Stage 3: HMAC assertion overlap
+- Added a strict non-secret policy document in `TENANT_DIRECTORY_SIGNER_AUTH_KEY_POLICY`:
+  `{"activeKeyId":"new-key-id","verifyOnlyUntil":{"old-key-id":<unix-ms-deadline>}}`.
+- Exactly one key signs new assertions. Previous keys may verify only until their explicit deadline. Every non-active key in the configured key set must have a deadline; unknown, unlisted, expired or retired keys fail closed.
+- The policy must be present in both TenantDirectory and Admission Signer environments. The live Cloudflare configuration has not been changed.
+- Rotation procedure: provision the new secret out of band; publish a key set containing new + previous key and a policy with the new active ID plus a bounded deadline for the previous ID; after the deadline, remove the previous key from both key set and policy. Never commit key bytes to Git.
+- The assertion lifetime remains 30 seconds; operational overlap must account for assertion lifetime and clock skew. The policy is not a substitute for an audited secret-manager change record.
+
+### Stage 2: Master wrapping-key inventory blocker
+- Admission Signer is currently stateless for key-envelope inventory, while encrypted envelopes are stored in per-tenant TenantDirectory Durable Objects.
+- The Wrangler source declares no global tenant/key inventory registry and Durable Object namespaces do not provide a complete tenant enumeration API. Therefore a per-tenant rewrap success cannot prove that every envelope in the system has been rewrapped.
+- **Hard gate:** do not retire an old master wrapping key based only on per-tenant progress or an operator-supplied partial list. A trusted global tenant registry / complete inventory authority must be implemented and backfilled from an authoritative source before global zero-reference retirement can be proven.
+- Next master-key work may implement per-tenant bounded rewrap and integrity verification, but the global retirement gate remains closed until inventory completeness is independently evidenced.
+
+### Verification discipline
+- The red result for initial Ed25519 rotation was observed on exact head `6b28d813d3df8047ed25958e7cdad16af773c5f3`: the new operation was rejected because the authenticated admin-assertion operation was not yet supported.
+- The rotation implementation then passed on exact head `775a629298e77ba040e385d217289aaee812cde0` with 263 Vitest tests.
+- The bounded grace implementation passed on exact head `39858aadeb715ea6b6582c7464c79ad344fa4bf4` with 264 Vitest tests.
+- HMAC policy changes must be reported separately and are not considered complete until the current exact head has green CI and Full History Secret Scan.

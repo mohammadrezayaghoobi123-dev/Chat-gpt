@@ -28,6 +28,7 @@ async function createScheduledTask(instance, taskId) {
     inputHash: "d".repeat(64),
     now: NOW,
     workerKeySet: KEY_SET,
+    provisionExecutionStart: true,
   });
 }
 

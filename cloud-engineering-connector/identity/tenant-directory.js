@@ -576,7 +576,8 @@ export class TenantDirectory extends DurableObject {
       return await verifyTenantDirectoryAdminAssertion(
         this.env?.TENANT_DIRECTORY_ADMIN_ASSERTION_KEYS,
         assertion,
-        { subject: "tenant-directory-provisioner", operation, tenantId, projectId, target, nowMs: now }
+        { subject: "tenant-directory-provisioner", operation, tenantId, projectId, target, nowMs: now },
+        this.env?.TENANT_DIRECTORY_ADMIN_ASSERTION_KEY_POLICY
       );
     } catch {
       throw fail("TENANT_DIRECTORY_ADMIN_ASSERTION_REJECTED", "A valid tenant-scoped provisioning assertion is required.");

@@ -253,6 +253,21 @@ describe("TenantDirectory Execution Start Permit verification", () => {
       .rejects.toMatchObject({ code: "EXECUTION_START_PERMIT_INVALID" });
   });
 
+  it("rejects expected-scope objects with inherited properties or accessors", async () => {
+    const fixture = await makeSignedPermit();
+    const inherited = Object.assign(Object.create({ tenantId: "tenant-alpha" }), fixture.expected);
+    await expect(verifyExecutionStartPermit(fixture.publicKeySet, fixture.permit, inherited))
+      .rejects.toMatchObject({ code: "EXECUTION_START_PERMIT_INVALID" });
+
+    const accessor = { ...fixture.expected };
+    Object.defineProperty(accessor, "tenantId", {
+      enumerable: true,
+      get() { return "tenant-alpha"; },
+    });
+    await expect(verifyExecutionStartPermit(fixture.publicKeySet, fixture.permit, accessor))
+      .rejects.toMatchObject({ code: "EXECUTION_START_PERMIT_INVALID" });
+  });
+
   it("preserves the permit JTI as the identity for atomic Ledger-side one-time consumption", async () => {
     const fixture = await makeSignedPermit();
     const first = await verify(fixture);

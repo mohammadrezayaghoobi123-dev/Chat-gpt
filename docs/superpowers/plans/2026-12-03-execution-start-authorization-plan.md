@@ -101,7 +101,7 @@
   - cloud-engineering-connector/cloudflare-test/orchestrator-ledger-admission.test.js
 
 **Interfaces:**
-- claimTask({ ..., executionPermit }) is the only Lease-start entry point.
+- `claimTask({ workerId, workerAssertion, leaseMs, now, taskId?, tenantId, projectId, reconciliationEvidence? })` is the only Lease-start entry point. It obtains the Start Permit only through the authenticated TenantDirectory binding; callers cannot supply a Permit, public key, or trust metadata.
 - The Ledger creates a task/worker/generation-scoped internal assertion and calls TenantDirectory before opening its final SQLite transaction.
 - The Ledger consumes Permit JTI and reservation ID in the same transaction as Worker assertion consumption and Lease assignment.
 - The Lease stores start_reservation_id and execution_permit_jti; replay of the same committed reservation returns the original result, not a new generation.

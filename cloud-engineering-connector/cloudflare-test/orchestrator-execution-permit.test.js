@@ -12,7 +12,7 @@ function bytesToBase64(bytes) {
 }
 
 function encodeBase64Url(bytes) {
-  return bytesToBase64(bytes).replace(/=/g, "").replace(/\\+/g, "-").replace(/\\//g, "_");
+  return bytesToBase64(bytes).replaceAll("=", "").replaceAll("+", "-").replaceAll("/", "_");
 }
 
 async function makeSignedPermit({

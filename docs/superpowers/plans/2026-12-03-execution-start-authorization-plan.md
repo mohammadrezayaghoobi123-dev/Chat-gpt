@@ -109,7 +109,7 @@
 - The Ledger consumes Permit JTI and reservation ID in the same transaction as Worker assertion consumption and Lease assignment.
 - The Lease stores start_reservation_id and execution_permit_jti; only the same `claimOperationId` may replay its committed result. A distinct concurrent operation ID cannot inherit that success or a new Lease generation.
 
-- [x] Add tests for missing/invalid permit, stale Task/Lease snapshot, changed Lease Generation, competing Worker, cross-Task Permit replay and idempotent post-commit retry.
+- [x] Add tests for missing/invalid Permit, stale Task/Lease snapshots, changed Lease Generation, competing Worker, cross-Task Permit replay and idempotent post-commit retry. Exact-head tests verify rejection occurs before Lease/Assertion consumption and an exact retry can recover the same reservation.
 - [ ] Add a failure-injection test proving a SQLite abort rolls back the consumed permit, assertion and Lease together.
 - [x] Implement the preflight / Directory reservation / Ledger finalization sequence. No external Durable Object call occurs inside transactionSync.
 - [x] Re-read Task, Receipt and Lease inside the final transaction and compare against the preflight/permit claims before consuming any one-time evidence.
@@ -127,7 +127,7 @@
 - [x] Verify no cross-tenant, cross-project, task, digest, executor, generation, permit or reservation substitution.
 - [x] Verify exact idempotent retry after commit and eviction/reconstruction after Directory reservation.
 - [x] Verify signer outage, refusal of silent replacement after key retirement, and rejection of a Permit signed with a key revoked during the Signer RPC.
-- [ ] Verify alarm/recovery behavior for the durable execution-start attempt.
+- [ ] Verify alarm-driven recovery behavior for durable PREPARED execution-start attempts. Current source inspection found no Ledger `setAlarm`/`alarm()` handler for this attempt lifecycle; recovery is currently via explicit subsequent Claim/Retry.
 - [ ] Implement and test authenticated tenant signing-key creation/rotation/verify-only/revocation APIs, including idempotent recovery and overlapping rotations.
 - [x] Run Node and Durable Object test suites, npm audit, JavaScript syntax and Wrangler configuration checks from cloud-engineering-connector.
 - [x] Run exact-head Full History Secret Scan and inspect the complete run result. Gitleaks reported no leaks; allowlist-necessity proof remains UNKNOWN / NOT RUN.
@@ -294,3 +294,28 @@ This update records the verified deterministic TenantDirectory orderings and the
 4. No independent formal review is recorded; the historical allowlist-necessity proof remains UNKNOWN / NOT RUN.
 
 **Disposition:** competing executor and cross-task Permit replay boundaries are source-tested; keep PR #557 Open/Draft.
+
+
+## Current exact-head replay and executor verification — 2026-12-03
+
+### Additional adversarial tests
+- A valid but non-assigned Worker is rejected as `ASSIGNEE_MISMATCH` before any Directory reservation, Ledger PREPARED attempt, Lease/Start Receipt write, or Worker Assertion consumption.
+- A signed Start Permit from Task A is deliberately substituted into the Directory response for Task B. Ledger rejects it as `EXECUTION_START_PERMIT_INVALID`; no Task B Lease is written and its Worker Assertion remains unconsumed.
+- The Task B PREPARED intent and immutable Directory reservation remain recoverable. Retrying the same logical operation obtains a fresh Permit for the same reservation and commits generation 1; the Permit JTI is distinct from Task A's.
+- Alarm audit: the Ledger source currently exposes no `setAlarm` or `alarm()` handler for PREPARED execution-start intents. Claim/Retry recovery is tested; automatic Alarm-driven recovery is not implemented or tested.
+
+### Exact-head evidence
+- Exact documentation/test head: `f4bb84746c6f4e8b7e41be1956b557587007dab1`.
+- Current source/test implementation is unchanged from the tested code head; intervening commits update only the English plan and contract.
+- Cloud Engineering Connector CI run `47102512041`: **SUCCESS** — 220 Node tests / 0 failed; 31 Vitest files / 262 tests / 0 failed; npm audit 0 vulnerabilities; syntax checks and Wrangler default/Staging dry-runs passed. Post-deploy Staging smoke: **SKIPPED**.
+- Full History Secret Scan run `47102512062`: **SUCCESS** — all 12 stages passed, including PR diff, two-parent merge-resolution diffs, reachable Git object audit, and fetched-ref/reachable-commit scan.
+- Historical Full History allowlist-necessity proof remains **UNKNOWN / NOT RUN**.
+
+### Open release gates
+1. Authenticated tenant signing-key creation/rotation/verify-only/revocation APIs, idempotent recovery and overlapping rotations remain incomplete; fail-closed guards do not replace the lifecycle API.
+2. Alarm-driven recovery of PREPARED execution-start attempts remains unimplemented/unverified.
+3. Scheduler provenance, append-only record retention/archival/cost controls, and migration/backup/restore/rollback rehearsal remain open.
+4. Live Cloudflare binding/namespace provisioning and separately approved Staging smoke remain open. No live Cloudflare resource or secret was changed.
+5. Formal independent review remains absent; historical allowlist-necessity proof remains UNKNOWN / NOT RUN.
+
+**Disposition:** exact-head source CI and Full History scan pass; replay/competing-executor checks are now tested; PR #557 remains Open/Draft and is not release-closed.

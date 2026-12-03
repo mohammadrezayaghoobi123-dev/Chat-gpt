@@ -138,7 +138,7 @@ function renderEvidenceSnapshot() {
   }
   section.append(list);
   if (dashboardModel.snapshot.candidates?.length) {
-    section.append(el("h3", "panel-subheading", "Candidate integration evidence · not merged"));
+    section.append(el("div", "panel-heading", "Candidate integration evidence · not merged"));
     const candidates = el("div", "evidence-list");
     for (const candidate of dashboardModel.snapshot.candidates) {
       const row = el("article", "evidence-row");

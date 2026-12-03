@@ -908,6 +908,133 @@ describe("OrchestratorLedger atomic execution-start reservation", () => {
     });
   });
 
+  it("replays the same committed Lease for concurrent requests with one claim operation ID", async () => {
+    const ledger = ledgerFor("execution-start-concurrent-same-operation-replay");
+    const taskId = "execution-start-concurrent-same-operation-task";
+    const claimOperationId = "claim-operation-concurrent-same-" + taskId;
+
+    await runInDurableObject(ledger, async instance => {
+      const { now } = await makeTask(instance, taskId);
+      const claimNow = Math.max(now + 1, Date.now());
+      const assertions = await Promise.all([
+        agentAssertion("claimTask", taskId, claimNow, claimOperationId),
+        agentAssertion("claimTask", taskId, claimNow, claimOperationId),
+      ]);
+      const originalNamespace = instance.env.TENANT_DIRECTORY;
+      let calls = 0;
+      let signalBothDirectoryResponses;
+      const bothDirectoryResponses = new Promise(resolve => {
+        signalBothDirectoryResponses = resolve;
+      });
+      let releaseSecondResponse;
+      const secondResponseGate = new Promise(resolve => {
+        releaseSecondResponse = resolve;
+      });
+      instance.env.TENANT_DIRECTORY = {
+        idFromName: name => originalNamespace.idFromName(name),
+        get: id => {
+          const directory = originalNamespace.get(id);
+          return {
+            reserveExecutionStart: async input => {
+              const callIndex = ++calls;
+              const result = await directory.reserveExecutionStart(input);
+              if (calls === 2) signalBothDirectoryResponses();
+              await bothDirectoryResponses;
+              if (callIndex === 2) await secondResponseGate;
+              return result;
+            },
+          };
+        },
+      };
+
+      const firstPromise = instance.claimTask({
+        workerId: WORKER_ID,
+        workerAssertion: assertions[0],
+        claimOperationId,
+        leaseMs: 30_000,
+        now: claimNow,
+        taskId,
+        tenantId: TENANT_ID,
+        projectId: PROJECT_ID,
+      });
+      const secondPromise = instance.claimTask({
+        workerId: WORKER_ID,
+        workerAssertion: assertions[1],
+        claimOperationId,
+        leaseMs: 30_000,
+        now: claimNow,
+        taskId,
+        tenantId: TENANT_ID,
+        projectId: PROJECT_ID,
+      });
+
+      let first;
+      let second;
+      try {
+        await bothDirectoryResponses;
+        first = await firstPromise;
+      } finally {
+        releaseSecondResponse();
+        instance.env.TENANT_DIRECTORY = originalNamespace;
+      }
+      second = await secondPromise;
+
+      expect(first).toMatchObject({
+        claimed: true,
+        workerId: WORKER_ID,
+        leaseGeneration: 1,
+        claimOperationId,
+      });
+      expect(second).toMatchObject({
+        claimed: true,
+        replay: true,
+        workerId: WORKER_ID,
+        leaseGeneration: 1,
+        claimOperationId,
+        startReservationId: first.startReservationId,
+        executionPermitJti: first.executionPermitJti,
+      });
+      expect(leaseRow(instance, taskId)).toMatchObject({
+        worker_id: WORKER_ID,
+        lease_generation: 1,
+      });
+      expect(instance.ctx.storage.sql.exec(
+        "SELECT start_reservation_id, execution_permit_jti FROM orchestrator_execution_leases WHERE task_id = ?",
+        taskId,
+      ).one()).toEqual({
+        start_reservation_id: first.startReservationId,
+        execution_permit_jti: first.executionPermitJti,
+      });
+      expect(startReceiptRows(instance, taskId)).toHaveLength(1);
+      expect(instance.ctx.storage.sql.exec(
+        "SELECT claim_operation_id, lease_generation, status FROM orchestrator_execution_start_attempts WHERE task_id = ?",
+        taskId,
+      ).toArray()).toEqual([{
+        claim_operation_id: claimOperationId,
+        lease_generation: 1,
+        status: "COMMITTED",
+      }]);
+      expect(instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions WHERE jti IN (?, ?)",
+        assertionJti(assertions[0]), assertionJti(assertions[1]),
+      ).one().count).toBe(2);
+
+      const directory = originalNamespace.get(originalNamespace.idFromName(TENANT_ID));
+      const reservations = await runInDurableObject(directory, directoryInstance => (
+        directoryInstance.ctx.storage.sql.exec(
+          "SELECT start_reservation_id, lease_generation FROM tenant_directory_execution_start_reservations " +
+            "WHERE tenant_id = ? AND project_id = ? AND task_id = ?",
+          TENANT_ID, PROJECT_ID, taskId,
+        ).toArray()
+      ));
+      expect(reservations).toHaveLength(1);
+      expect(reservations[0]).toMatchObject({
+        start_reservation_id: first.startReservationId,
+        lease_generation: 1,
+      });
+    });
+  });
+
   it("fences a pre-v17 active Lease once and rejects the old Worker after migration", async () => {
     const ledger = ledgerFor("execution-start-v17-legacy-lease-fence");
     await runInDurableObject(ledger, async instance => {

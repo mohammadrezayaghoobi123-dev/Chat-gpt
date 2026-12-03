@@ -692,6 +692,71 @@ describe("TenantDirectory execution-start reservation authority", () => {
     expect(second).toMatchObject({ reserved: false, conflict: true, reason: "START_RESERVATION_CONFLICT" });
   });
 
+  it("rotates the tenant Ed25519 signing key idempotently and retains the prior key for verification only", async () => {
+    const tenantId = "tenant-signing-key-rotation";
+    const projectId = "project-signing-key-rotation";
+    const principalId = "principal-signing-key-rotation";
+    const taskId = "task-signing-key-rotation";
+    const action = "task.create";
+    const resourceDigest = await sha256("resource-signing-key-rotation");
+    const now = Date.now();
+    const { policy } = await provisionAllow(tenantId, projectId, principalId, action, resourceDigest, now);
+    const adapters = adaptersFor(tenantId);
+    const firstInput = await makeReservationInput({
+      tenantId, projectId, principalId, taskId, action, resourceDigest, now: now + 2,
+      policyScopeEpoch: policy.policyScopeEpoch,
+      policyRuleVersion: policy.version,
+      policyDecisionId: policy.decisionId,
+      policyRuleResourceDigest: resourceDigest,
+    });
+    const first = await adapters.executionStartStore.reserveExecutionStart(firstInput.input);
+    expect(first).toMatchObject({ reserved: true, permitIssued: true, startPermitKey: { status: "active" } });
+
+    const rotation = {
+      tenantId,
+      expectedActiveKeyId: first.startPermitKey.keyId,
+      newKeyId: "exec-rotation-" + crypto.randomUUID(),
+      rotationId: "rotation-" + crypto.randomUUID(),
+      now: now + 3,
+    };
+    const target = {
+      rotationId: rotation.rotationId,
+      expectedActiveKeyId: rotation.expectedActiveKeyId,
+      newKeyId: rotation.newKeyId,
+    };
+    const request = {
+      ...rotation,
+      assertion: await adminAssertion("rotateExecutionSigningKey", tenantId, null, rotation.now, target),
+    };
+
+    const rotated = await adapters.provisioningStore.rotateExecutionSigningKey(request);
+    expect(rotated).toMatchObject({
+      rotated: true,
+      replay: false,
+      tenantId,
+      rotationId: rotation.rotationId,
+      previousKey: { keyId: rotation.expectedActiveKeyId, status: "verify_only" },
+      activeKey: { keyId: rotation.newKeyId, status: "active", algorithm: "Ed25519" },
+    });
+
+    const replay = await adapters.provisioningStore.rotateExecutionSigningKey(request);
+    expect(replay).toMatchObject({ rotated: true, replay: true, rotationId: rotation.rotationId });
+
+    await runInDurableObject(firstInput.stub, instance => {
+      expect(instance.ctx.storage.sql.exec(
+        "SELECT key_id, status FROM tenant_directory_execution_signing_keys WHERE tenant_id = ? ORDER BY key_id",
+        tenantId,
+      ).toArray()).toEqual(expect.arrayContaining([
+        { key_id: rotation.expectedActiveKeyId, status: "verify_only" },
+        { key_id: rotation.newKeyId, status: "active" },
+      ]));
+      expect(instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM tenant_directory_execution_key_rotations WHERE tenant_id = ? AND rotation_id = ? AND status = 'completed'",
+        tenantId, rotation.rotationId,
+      ).one().count).toBe(1);
+    });
+  });
+
   it("serializes revocation and reservation on one TenantDirectory transaction boundary", async () => {
     const tenantId = "tenant-start-race";
     const projectId = "project-start-race";

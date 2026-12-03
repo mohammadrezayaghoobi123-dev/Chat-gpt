@@ -119,7 +119,7 @@ export class TenantDirectory extends DurableObject {
       "SELECT MAX(version) AS version FROM tenant_directory_schema_migrations"
     ).one();
     const schemaVersionBefore = Number(migrationRow.version ?? 0);
-    if (!Number.isSafeInteger(schemaVersionBefore) || schemaVersionBefore < 0 || schemaVersionBefore > 5) {
+    if (!Number.isSafeInteger(schemaVersionBefore) || schemaVersionBefore < 0 || schemaVersionBefore > 6) {
       throw fail("TENANT_DIRECTORY_SCHEMA_UNSUPPORTED", "Tenant Directory schema version is unsupported.");
     }
 
@@ -359,6 +359,56 @@ export class TenantDirectory extends DurableObject {
     if (claimOperationColumn.length !== 1 || claimOperationIndex.length !== 1) {
       throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "Schema version 5 requires the unique claim-operation reservation index.");
     }
+
+    // Schema v6 records resumable, tenant-scoped signing-key rotations.
+    this.ctx.storage.transactionSync(() => {
+      const applied = sql.exec(
+        "SELECT version FROM tenant_directory_schema_migrations WHERE version=6",
+      ).toArray()[0];
+      sql.exec(
+        "CREATE TABLE IF NOT EXISTS tenant_directory_execution_key_rotations (" +
+        "tenant_id TEXT NOT NULL, rotation_id TEXT NOT NULL, expected_active_key_id TEXT NOT NULL, " +
+        "new_key_id TEXT NOT NULL, status TEXT NOT NULL CHECK(status IN ('provisioning','completed')), " +
+        "created_at INTEGER NOT NULL CHECK(created_at>0), updated_at INTEGER NOT NULL CHECK(updated_at>0), " +
+        "PRIMARY KEY(tenant_id, rotation_id), UNIQUE(tenant_id, new_key_id))"
+      );
+      sql.exec(
+        "CREATE UNIQUE INDEX IF NOT EXISTS tenant_directory_one_execution_key_rotation_in_progress " +
+        "ON tenant_directory_execution_key_rotations(tenant_id) WHERE status='provisioning'"
+      );
+      sql.exec(
+        "CREATE TRIGGER IF NOT EXISTS tenant_directory_execution_key_rotations_no_delete " +
+        "BEFORE DELETE ON tenant_directory_execution_key_rotations " +
+        "BEGIN SELECT RAISE(ABORT, 'TENANT_DIRECTORY_KEY_ROTATION_IMMUTABLE'); END"
+      );
+      sql.exec(
+        "CREATE TRIGGER IF NOT EXISTS tenant_directory_execution_key_rotations_transition_guard " +
+        "BEFORE UPDATE ON tenant_directory_execution_key_rotations " +
+        "WHEN OLD.tenant_id <> NEW.tenant_id OR OLD.rotation_id <> NEW.rotation_id OR " +
+        "OLD.expected_active_key_id <> NEW.expected_active_key_id OR OLD.new_key_id <> NEW.new_key_id OR " +
+        "(OLD.status='provisioning' AND NEW.status NOT IN ('provisioning','completed')) OR " +
+        "(OLD.status='completed' AND NEW.status <> 'completed') " +
+        "BEGIN SELECT RAISE(ABORT, 'TENANT_DIRECTORY_KEY_ROTATION_IMMUTABLE'); END"
+      );
+      if (!applied) {
+        sql.exec(
+          "INSERT INTO tenant_directory_schema_migrations(version, applied_at) VALUES(6, ?)",
+          Date.now(),
+        );
+      }
+    });
+    const rotationSchema = sql.exec(
+      "SELECT name FROM sqlite_master WHERE type='table' AND name='tenant_directory_execution_key_rotations'",
+    ).toArray();
+    const rotationGuards = sql.exec(
+      "SELECT name FROM sqlite_master WHERE type='trigger' AND name IN (" +
+      "'tenant_directory_execution_key_rotations_no_delete'," +
+      "'tenant_directory_execution_key_rotations_transition_guard')",
+    ).toArray();
+    if (rotationSchema.length !== 1 || rotationGuards.length !== 2) {
+      throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "Schema version 6 requires the immutable execution-key rotation registry.");
+    }
+
   }
 
   ping() {
@@ -370,8 +420,11 @@ export class TenantDirectory extends DurableObject {
     const signingKeyTable = sql.exec(
       "SELECT 1 AS present FROM sqlite_master WHERE type='table' AND name='tenant_directory_execution_signing_keys'"
     ).toArray()[0];
+    const rotationTable = sql.exec(
+      "SELECT 1 AS present FROM sqlite_master WHERE type='table' AND name='tenant_directory_execution_key_rotations'"
+    ).toArray()[0];
     return {
-      ok: Number(row.version) === 5 && Boolean(reservationTable) && Boolean(signingKeyTable),
+      ok: Number(row.version) === 6 && Boolean(reservationTable) && Boolean(signingKeyTable) && Boolean(rotationTable),
       schemaVersion: Number(row.version ?? 0),
     };
   }
@@ -608,6 +661,192 @@ export class TenantDirectory extends DurableObject {
         tenantId, projectId, principalId, action, resourceDigest, effect,
         policyVersion, decisionId, status, version: nextRuleVersion,
         policyScopeEpoch, auditEventId,
+      };
+    });
+  }
+
+  async rotateExecutionSigningKey(input) {
+    const tenantId = identifier(input?.tenantId, "tenantId");
+    const expectedActiveKeyId = identifier(input?.expectedActiveKeyId, "expectedActiveKeyId");
+    const newKeyId = identifier(input?.newKeyId, "newKeyId");
+    const rotationId = identifier(input?.rotationId, "rotationId");
+    const now = timestamp(input?.now ?? Date.now());
+    if (expectedActiveKeyId === newKeyId) {
+      throw fail("INVALID_TENANT_DIRECTORY_INPUT", "A rotation must use a distinct new key identifier.");
+    }
+    const target = { rotationId, expectedActiveKeyId, newKeyId };
+    const verified = await this.#verifyAdmin(
+      input?.assertion, "rotateExecutionSigningKey", tenantId, null, target, now,
+    );
+    const signer = this.env?.ADMISSION_SIGNER;
+    const authKeySet = this.env?.TENANT_DIRECTORY_SIGNER_AUTH_KEYS;
+    const authKid = this.env?.TENANT_DIRECTORY_SIGNER_AUTH_ACTIVE_KID;
+    if (!signer || typeof signer.fetch !== "function" ||
+        typeof authKeySet !== "string" || !authKid) {
+      throw fail("EXECUTION_START_SIGNER_UNAVAILABLE", "The tenant execution signer is not configured.");
+    }
+
+    const sql = this.ctx.storage.sql;
+    const prepared = this.ctx.storage.transactionSync(() => {
+      const existing = sql.exec(
+        "SELECT * FROM tenant_directory_execution_key_rotations WHERE tenant_id=? AND rotation_id=?",
+        tenantId, rotationId,
+      ).toArray()[0];
+      if (existing) {
+        if (existing.expected_active_key_id !== expectedActiveKeyId || existing.new_key_id !== newKeyId) {
+          throw fail("EXECUTION_SIGNING_KEY_ROTATION_CONFLICT", "The rotation identifier is already bound to different key identifiers.");
+        }
+        if (existing.status === "completed") {
+          return { completed: true, previousKeyId: expectedActiveKeyId, activeKeyId: newKeyId };
+        }
+        const pendingKey = sql.exec(
+          "SELECT status FROM tenant_directory_execution_signing_keys WHERE tenant_id=? AND key_id=?",
+          tenantId, newKeyId,
+        ).toArray()[0];
+        if (pendingKey?.status !== "provisioning") {
+          throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "The pending rotation key is missing or has an invalid state.");
+        }
+        return { completed: false, previousKeyId: expectedActiveKeyId, activeKeyId: newKeyId };
+      }
+
+      const active = sql.exec(
+        "SELECT key_id FROM tenant_directory_execution_signing_keys WHERE tenant_id=? AND status='active'",
+        tenantId,
+      ).toArray()[0];
+      if (!active || active.key_id !== expectedActiveKeyId) {
+        throw fail("EXECUTION_SIGNING_KEY_STATE_CHANGED", "The expected active signing key is no longer active.");
+      }
+      const inProgress = sql.exec(
+        "SELECT rotation_id FROM tenant_directory_execution_key_rotations WHERE tenant_id=? AND status='provisioning'",
+        tenantId,
+      ).toArray()[0];
+      if (inProgress) {
+        throw fail("EXECUTION_SIGNING_KEY_ROTATION_IN_PROGRESS", "Another signing-key rotation is already in progress for this tenant.");
+      }
+      const collision = sql.exec(
+        "SELECT key_id FROM tenant_directory_execution_signing_keys WHERE key_id=?",
+        newKeyId,
+      ).toArray()[0];
+      if (collision) {
+        throw fail("EXECUTION_SIGNING_KEY_ID_CONFLICT", "The proposed signing-key identifier is already registered.");
+      }
+      sql.exec(
+        "INSERT INTO tenant_directory_execution_key_rotations(tenant_id, rotation_id, expected_active_key_id, new_key_id, status, created_at, updated_at) " +
+        "VALUES(?, ?, ?, ?, 'provisioning', ?, ?)",
+        tenantId, rotationId, expectedActiveKeyId, newKeyId, now, now,
+      );
+      sql.exec(
+        "INSERT INTO tenant_directory_execution_signing_keys(key_id, tenant_id, status, public_key, envelope_json, created_at, updated_at) " +
+        "VALUES(?, ?, 'provisioning', NULL, NULL, ?, ?)",
+        newKeyId, tenantId, now, now,
+      );
+      return { completed: false, previousKeyId: expectedActiveKeyId, activeKeyId: newKeyId };
+    });
+
+    if (prepared.completed) {
+      return {
+        rotated: true, replay: true, tenantId, rotationId,
+        previousKey: { keyId: prepared.previousKeyId, status: "verify_only" },
+        activeKey: { keyId: prepared.activeKeyId, status: "active", algorithm: "Ed25519" },
+      };
+    }
+
+    const assertion = await createTenantDirectorySignerAssertion(authKeySet, authKid, {
+      operation: "provisionExecutionKey",
+      tenantId,
+      keyId: newKeyId,
+      projectId: null,
+      taskId: null,
+      startReservationId: null,
+      requestDigest: null,
+      messageDigest: null,
+      nowMs: Date.now(),
+    });
+    let response;
+    try {
+      response = await signer.fetch(new Request("https://admission-signer.internal/internal/v1/tenant-keys", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ tenantId, keyId: newKeyId, assertion }),
+      }));
+    } catch {
+      throw fail("EXECUTION_START_SIGNER_UNAVAILABLE", "The tenant execution signer could not be reached during rotation.");
+    }
+    if (!response.ok) {
+      throw fail("EXECUTION_START_SIGNER_UNAVAILABLE", "The tenant execution signer rejected rotation key provisioning.");
+    }
+
+    let envelope;
+    try {
+      envelope = await response.json();
+      if (!envelope || envelope.version !== 1 || envelope.tenantId !== tenantId ||
+          envelope.keyId !== newKeyId || typeof envelope.wrappingKeyId !== "string" ||
+          typeof envelope.publicKey !== "string" || typeof envelope.kdfSalt !== "string" ||
+          typeof envelope.iv !== "string" || typeof envelope.wrappedPrivateKey !== "string") {
+        throw new TypeError("Invalid signing key envelope.");
+      }
+      base64ToBytes(envelope.publicKey, 32, 32).fill(0);
+      base64ToBytes(envelope.kdfSalt, 32, 32).fill(0);
+      base64ToBytes(envelope.iv, 12, 12).fill(0);
+      base64ToBytes(envelope.wrappedPrivateKey, null, 4096).fill(0);
+    } catch {
+      throw fail("EXECUTION_START_SIGNER_UNAVAILABLE", "The tenant execution signer returned an invalid rotation envelope.");
+    }
+
+    const envelopeJson = canonicalJson(envelope);
+    return this.ctx.storage.transactionSync(() => {
+      const rotation = sql.exec(
+        "SELECT * FROM tenant_directory_execution_key_rotations WHERE tenant_id=? AND rotation_id=?",
+        tenantId, rotationId,
+      ).toArray()[0];
+      if (!rotation || rotation.expected_active_key_id !== expectedActiveKeyId || rotation.new_key_id !== newKeyId) {
+        throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "The signing-key rotation reservation changed unexpectedly.");
+      }
+      if (rotation.status === "completed") {
+        return {
+          rotated: true, replay: true, tenantId, rotationId,
+          previousKey: { keyId: expectedActiveKeyId, status: "verify_only" },
+          activeKey: { keyId: newKeyId, status: "active", algorithm: "Ed25519" },
+        };
+      }
+      const oldActive = sql.exec(
+        "SELECT key_id FROM tenant_directory_execution_signing_keys WHERE tenant_id=? AND key_id=? AND status='active'",
+        tenantId, expectedActiveKeyId,
+      ).toArray()[0];
+      const newPending = sql.exec(
+        "SELECT status FROM tenant_directory_execution_signing_keys WHERE tenant_id=? AND key_id=?",
+        tenantId, newKeyId,
+      ).toArray()[0];
+      if (!oldActive || newPending?.status !== "provisioning") {
+        throw fail("EXECUTION_SIGNING_KEY_STATE_CHANGED", "The signing-key state changed before rotation could commit.");
+      }
+
+      sql.exec(
+        "UPDATE tenant_directory_execution_signing_keys SET status='verify_only', updated_at=? WHERE tenant_id=? AND key_id=? AND status='active'",
+        now, tenantId, expectedActiveKeyId,
+      );
+      sql.exec(
+        "UPDATE tenant_directory_execution_signing_keys SET status='active', public_key=?, envelope_json=?, updated_at=? " +
+        "WHERE tenant_id=? AND key_id=? AND status='provisioning'",
+        envelope.publicKey, envelopeJson, now, tenantId, newKeyId,
+      );
+      sql.exec(
+        "UPDATE tenant_directory_execution_key_rotations SET status='completed', updated_at=? WHERE tenant_id=? AND rotation_id=? AND status='provisioning'",
+        now, tenantId, rotationId,
+      );
+      const auditEventId = this.#appendAuditEvent(
+        sql, verified, "rotateExecutionSigningKey", tenantId, null, rotationId,
+        1, 2, now,
+        {
+          rotationId, previousKeyId: expectedActiveKeyId, previousKeyStatus: "verify_only",
+          activeKeyId: newKeyId, activeKeyStatus: "active",
+        },
+      );
+      return {
+        rotated: true, replay: false, tenantId, rotationId,
+        previousKey: { keyId: expectedActiveKeyId, status: "verify_only" },
+        activeKey: { keyId: newKeyId, status: "active", algorithm: "Ed25519" },
+        auditEventId,
       };
     });
   }

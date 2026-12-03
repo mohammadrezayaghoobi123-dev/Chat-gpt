@@ -73,6 +73,7 @@ async function makeReservationInput({
   action = "task.create",
   resourceDigest,
   startReservationId = "start-reservation-a",
+  claimOperationId = "claim-operation-" + taskId,
   leaseGeneration = 1,
   now = Date.now(),
   membershipId = "membership-" + principalId,
@@ -106,6 +107,7 @@ async function makeReservationInput({
     executorId,
     leaseGeneration,
     startReservationId,
+    claimOperationId,
     now,
   };
   const requestDigest = await sha256Canonical({
@@ -113,7 +115,7 @@ async function makeReservationInput({
     admissionId: input.admissionId, admissionReceiptJti: input.admissionReceiptJti,
     membershipId, membershipVersion, policyScopeEpoch, policyRuleVersion,
     policyDecisionId, policyRuleResourceDigest, action, resourceDigest,
-    taskVersion, taskState, executorId, leaseGeneration, startReservationId,
+    taskVersion, taskState, executorId, leaseGeneration, startReservationId, claimOperationId,
   });
   const assertion = await createAgentWorkerAssertion(KEY_SET, "test", {
     subject: "orchestrator-ledger",
@@ -152,6 +154,7 @@ describe("TenantDirectory execution-start reservation authority", () => {
       reserved: true,
       replay: false,
       startReservationId: reservation.input.startReservationId,
+      claimOperationId: reservation.input.claimOperationId,
       tenantId, projectId, principalId, taskId,
       leaseGeneration: 1,
       policyScopeEpoch: policy.policyScopeEpoch,
@@ -174,6 +177,7 @@ describe("TenantDirectory execution-start reservation authority", () => {
       sub: principalId,
       taskId,
       admissionReceiptJti: reservation.input.admissionReceiptJti,
+      claimOperationId: reservation.input.claimOperationId,
       startReservationId: first.startReservationId,
       leaseGeneration: first.leaseGeneration,
       executorId: reservation.input.executorId,
@@ -331,6 +335,7 @@ describe("TenantDirectory execution-start reservation authority", () => {
       { executorId: "executor-substitute" },
       { leaseGeneration: firstInput.input.leaseGeneration + 1 },
       { startReservationId: "start-reservation-substitute" },
+      { claimOperationId: "claim-operation-substitute" },
     ];
     for (const substitution of substitutions) {
       const reusedAssertion = await adapters.executionStartStore.reserveExecutionStart({

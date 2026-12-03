@@ -2022,7 +2022,7 @@ export class OrchestratorLedger extends DurableObject {
       verifiedPermit = await verifyExecutionStartPermit(
         publicKeySet,
         directoryResult.startPermit,
-        { ...request, nowMs: Date.now() },
+        { ...request, requestDigest, nowMs: Date.now() },
       );
     } catch {
       console.log("EXECUTION_START_DIAG_VERIFY", JSON.stringify({

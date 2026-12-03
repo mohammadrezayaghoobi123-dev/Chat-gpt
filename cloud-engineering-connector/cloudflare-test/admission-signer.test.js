@@ -5,6 +5,7 @@ import { createTenantDirectorySignerAssertion } from "../identity/tenant-directo
 const AUTH_KID = "test-auth-v1";
 const AUTH_KEY = "a".repeat(64);
 const AUTH_KEY_SET = JSON.stringify({ [AUTH_KID]: AUTH_KEY });
+const AUTH_KEY_POLICY = JSON.stringify({ activeKeyId: AUTH_KID, verifyOnlyUntil: {} });
 const MASTER_BYTES = Uint8Array.from({ length: 32 }, (_, index) => index + 1);
 
 function bytesToBase64(bytes) {
@@ -32,6 +33,7 @@ function makeEnvironment() {
       keys: { "test-wrapping-v1": bytesToBase64(MASTER_BYTES) },
     }),
     TENANT_DIRECTORY_SIGNER_AUTH_KEYS: AUTH_KEY_SET,
+    TENANT_DIRECTORY_SIGNER_AUTH_KEY_POLICY: AUTH_KEY_POLICY,
   };
 }
 
@@ -66,7 +68,7 @@ async function mintAssertion({
     requestDigest,
     messageDigest,
     nowMs: Date.now(),
-  });
+  }, AUTH_KEY_POLICY);
 }
 
 async function provisionKey({ tenantId = "tenant-signer-alpha", keyId = "exec-signer-alpha" } = {}) {

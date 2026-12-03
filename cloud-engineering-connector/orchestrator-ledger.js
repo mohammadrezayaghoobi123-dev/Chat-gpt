@@ -136,6 +136,43 @@ function consumeWorkerAssertion(sql, assertion, nowMs) {
   return effectiveNowMs;
 }
 
+function recordExecutionStartFenceInTransaction(sql, {
+  startReservationId,
+  requestDigest,
+  taskId,
+  tenantId,
+  projectId,
+  claimOperationId,
+  leaseGeneration,
+  preflightTaskVersion,
+  observedTaskVersion,
+  preflightLeaseGeneration,
+  observedLeaseGeneration,
+  reason,
+  createdAt,
+}) {
+  sql.exec(
+    "INSERT INTO orchestrator_execution_start_fence_events (" +
+      "start_reservation_id, request_digest, task_id, tenant_id, project_id, claim_operation_id, " +
+      "lease_generation, preflight_task_version, observed_task_version, " +
+      "preflight_lease_generation, observed_lease_generation, reason, created_at" +
+    ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    startReservationId,
+    requestDigest,
+    taskId,
+    tenantId,
+    projectId,
+    claimOperationId,
+    leaseGeneration,
+    preflightTaskVersion,
+    observedTaskVersion,
+    preflightLeaseGeneration,
+    observedLeaseGeneration,
+    reason,
+    createdAt,
+  );
+}
+
 function taskFromRow(row) {
   return row ? parseJson(row.task_json, "task") : null;
 }
@@ -1087,6 +1124,64 @@ export class OrchestratorLedger extends DurableObject {
       throw fail("Schema version 18 requires the unique claim-operation receipt index.", "LEDGER_SCHEMA_CORRUPT");
     }
 
+    // Schema v19 records every Directory reservation that Ledger cannot
+    // finalize because the Task, Admission Receipt, or Lease snapshot changed.
+    // These append-only fences burn the reserved generation without deleting
+    // or mutating the immutable TenantDirectory reservation.
+    this.ctx.storage.transactionSync(() => {
+      const applied = sql.exec(
+        "SELECT version FROM orchestrator_schema_migrations WHERE version = 19",
+      ).toArray()[0];
+      sql.exec(
+        "CREATE TABLE IF NOT EXISTS orchestrator_execution_start_fence_events (" +
+          "start_reservation_id TEXT PRIMARY KEY, " +
+          "request_digest TEXT NOT NULL CHECK(length(request_digest) = 64 AND request_digest NOT GLOB '*[^0-9a-f]*'), " +
+          "task_id TEXT NOT NULL, tenant_id TEXT NOT NULL, project_id TEXT NOT NULL, claim_operation_id TEXT NOT NULL, " +
+          "lease_generation INTEGER NOT NULL CHECK(lease_generation > 0), " +
+          "preflight_task_version INTEGER NOT NULL CHECK(preflight_task_version > 0), " +
+          "observed_task_version INTEGER, " +
+          "preflight_lease_generation INTEGER NOT NULL CHECK(preflight_lease_generation >= 0), " +
+          "observed_lease_generation INTEGER, " +
+          "reason TEXT NOT NULL CHECK(reason IN ('TASK_SNAPSHOT_CHANGED','ADMISSION_RECEIPT_CHANGED','LEASE_SNAPSHOT_CHANGED','LEASE_GENERATION_CHANGED')), " +
+          "created_at INTEGER NOT NULL CHECK(created_at > 0), " +
+          "UNIQUE(tenant_id, project_id, task_id, lease_generation))"
+      );
+      sql.exec(
+        "CREATE INDEX IF NOT EXISTS orchestrator_execution_start_fences_by_task " +
+        "ON orchestrator_execution_start_fence_events(tenant_id, project_id, task_id, lease_generation)"
+      );
+      sql.exec(
+        "CREATE UNIQUE INDEX IF NOT EXISTS orchestrator_execution_start_fences_by_operation " +
+        "ON orchestrator_execution_start_fence_events(tenant_id, project_id, claim_operation_id)"
+      );
+      sql.exec(
+        "CREATE TRIGGER IF NOT EXISTS orchestrator_execution_start_fences_no_update " +
+        "BEFORE UPDATE ON orchestrator_execution_start_fence_events " +
+        "BEGIN SELECT RAISE(ABORT, 'EXECUTION_START_FENCE_IMMUTABLE'); END"
+      );
+      sql.exec(
+        "CREATE TRIGGER IF NOT EXISTS orchestrator_execution_start_fences_no_delete " +
+        "BEFORE DELETE ON orchestrator_execution_start_fence_events " +
+        "BEGIN SELECT RAISE(ABORT, 'EXECUTION_START_FENCE_IMMUTABLE'); END"
+      );
+      if (!applied) {
+        sql.exec(
+          "INSERT INTO orchestrator_schema_migrations (version, applied_at, description) VALUES (19, ?, ?)",
+          Date.now(),
+          "Persist append-only Ledger fences for stale immutable Directory Start Reservations and advance future Lease generations without mutating Directory history",
+        );
+      }
+    });
+    const fenceTable = sql.exec(
+      "SELECT name FROM sqlite_master WHERE type='table' AND name='orchestrator_execution_start_fence_events'",
+    ).toArray();
+    const fenceTriggers = sql.exec(
+      "SELECT name FROM sqlite_master WHERE type='trigger' AND name IN (" +
+        "'orchestrator_execution_start_fences_no_update','orchestrator_execution_start_fences_no_delete')",
+    ).toArray();
+    if (fenceTable.length !== 1 || fenceTriggers.length !== 2) {
+      throw fail("Schema version 19 requires append-only execution-start fence events.", "LEDGER_SCHEMA_CORRUPT");
+    }
   }
 
   ping() {
@@ -1104,10 +1199,11 @@ export class OrchestratorLedger extends DurableObject {
       "orchestrator_owner_command_receipts",
       "orchestrator_ledger_clock",
       "orchestrator_execution_start_receipts",
+      "orchestrator_execution_start_fence_events",
     ].every(name => tableNames.has(name));
     return {
       ok: Number(result.ok) === 1 && requiredTablesOk,
-      schemaVersion: 18,
+      schemaVersion: 19,
       storage: {
         requiredTables: requiredTablesOk,
       },
@@ -1941,13 +2037,18 @@ export class OrchestratorLedger extends DurableObject {
         }
       }
 
-      let generation = 1;
+      const highestFencedGeneration = Number(sql.exec(
+        "SELECT COALESCE(MAX(lease_generation), 0) AS lease_generation " +
+          "FROM orchestrator_execution_start_fence_events " +
+          "WHERE tenant_id = ? AND project_id = ? AND task_id = ?",
+        tenantId, projectId, row.task_id,
+      ).one().lease_generation ?? 0);
+      let generation = Math.max(lease?.lease_generation ?? 0, highestFencedGeneration) + 1;
       let reconciliationRequired = false;
       if (lease) {
         if (lease.worker_id !== null && lease.lease_until > confirmedNowMs) {
           return { ok: false, reason: "NO_TASK_AVAILABLE" };
         }
-        generation = lease.lease_generation + 1;
         if (lease.worker_id !== null && lease.lease_until <= confirmedNowMs) {
           if (!hasReconciliationEvidence ||
               verifiedReconciliationEvidence.taskId !== row.task_id ||
@@ -2189,6 +2290,12 @@ export class OrchestratorLedger extends DurableObject {
 
       // If another identical request committed while the Directory RPC was in
       // flight, return that exact reservation/Lease instead of allocating a new one.
+      const existingFence = sql.exec(
+        "SELECT start_reservation_id FROM orchestrator_execution_start_fence_events WHERE start_reservation_id = ?",
+        startReservationId,
+      ).toArray()[0];
+      if (existingFence) return { claimed: false, reason: "EXECUTION_START_STALE" };
+
       const committedReceipt = sql.exec(
         "SELECT * FROM orchestrator_execution_start_receipts WHERE start_reservation_id = ?",
         startReservationId,
@@ -2217,11 +2324,34 @@ export class OrchestratorLedger extends DurableObject {
         return { claimed: false, reason: "EXECUTION_START_RESERVATION_CONFLICT" };
       }
 
-      if (!currentTaskRow || currentTaskRow.version !== preflight.taskVersion ||
-          currentTaskRow.task_json !== preflight.taskJson ||
-          !currentReceiptRow ||
-          canonicalJson(taskAdmissionReceiptFromRow(currentReceiptRow)) !== preflight.admissionReceiptJson) {
+      const preflightLeaseGeneration = preflight.lease?.leaseGeneration ?? 0;
+      const observedLeaseGeneration = currentLease?.lease_generation ?? 0;
+      const fenceStaleReservation = reason => {
+        recordExecutionStartFenceInTransaction(sql, {
+          startReservationId,
+          requestDigest,
+          taskId: preflight.taskId,
+          tenantId,
+          projectId,
+          claimOperationId,
+          leaseGeneration: preflight.leaseGeneration,
+          preflightTaskVersion: preflight.taskVersion,
+          observedTaskVersion: currentTaskRow?.version ?? null,
+          preflightLeaseGeneration,
+          observedLeaseGeneration,
+          reason,
+          createdAt: confirmedNowMs,
+        });
         return { claimed: false, reason: "EXECUTION_START_STALE" };
+      };
+
+      if (!currentTaskRow || currentTaskRow.version !== preflight.taskVersion ||
+          currentTaskRow.task_json !== preflight.taskJson) {
+        return fenceStaleReservation("TASK_SNAPSHOT_CHANGED");
+      }
+      if (!currentReceiptRow ||
+          canonicalJson(taskAdmissionReceiptFromRow(currentReceiptRow)) !== preflight.admissionReceiptJson) {
+        return fenceStaleReservation("ADMISSION_RECEIPT_CHANGED");
       }
       const sameLease = (!currentLease && !preflight.lease) ||
         (currentLease && preflight.lease &&
@@ -2231,11 +2361,17 @@ export class OrchestratorLedger extends DurableObject {
           currentLease.updated_at === preflight.lease.updatedAt &&
           (currentLease.start_reservation_id ?? null) === preflight.lease.startReservationId &&
           (currentLease.execution_permit_jti ?? null) === preflight.lease.executionPermitJti);
-      if (!sameLease) return { claimed: false, reason: "EXECUTION_START_STALE" };
+      if (!sameLease) return fenceStaleReservation("LEASE_SNAPSHOT_CHANGED");
 
-      const actualGeneration = currentLease ? currentLease.lease_generation + 1 : 1;
+      const currentFencedGeneration = Number(sql.exec(
+        "SELECT COALESCE(MAX(lease_generation), 0) AS lease_generation " +
+          "FROM orchestrator_execution_start_fence_events " +
+          "WHERE tenant_id = ? AND project_id = ? AND task_id = ?",
+        tenantId, projectId, preflight.taskId,
+      ).one().lease_generation ?? 0);
+      const actualGeneration = Math.max(currentLease?.lease_generation ?? 0, currentFencedGeneration) + 1;
       if (actualGeneration !== preflight.leaseGeneration) {
-        return { claimed: false, reason: "EXECUTION_START_STALE" };
+        return fenceStaleReservation("LEASE_GENERATION_CHANGED");
       }
       if (currentLease && currentLease.worker_id !== null && currentLease.lease_until > confirmedNowMs) {
         return { claimed: false, reason: "NO_TASK_AVAILABLE" };

@@ -418,21 +418,25 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
       expect(tableCount(instance, "orchestrator_task_admission_receipts")).toBe(0);
       expect(tableCount(instance, "orchestrator_claim_candidates")).toBe(1);
 
+      const directClaimOperationId = "claim-legacy-direct-" + taskId;
       const directAssertion = await createAgentWorkerAssertion(WORKER_KEYS, "test", {
-        subject: workerId, operation: "claimTask", tenantId, projectId, taskId, nowMs: now,
+        subject: workerId, operation: "claimTask", tenantId, projectId, taskId,
+        claimOperationId: directClaimOperationId, nowMs: now,
       });
       const direct = await instance.claimTask({
         tenantId, projectId, workerId, workerAssertion: directAssertion,
-        leaseMs: 30_000, now, taskId,
+        claimOperationId: directClaimOperationId, leaseMs: 30_000, now, taskId,
       });
       expect(direct).toEqual({ claimed: false, reason: "TASK_ADMISSION_REQUIRED" });
 
+      const queueClaimOperationId = "claim-legacy-queue-" + taskId;
       const queueAssertion = await createAgentWorkerAssertion(WORKER_KEYS, "test", {
-        subject: workerId, operation: "claimTask", tenantId, projectId, nowMs: now,
+        subject: workerId, operation: "claimTask", tenantId, projectId,
+        claimOperationId: queueClaimOperationId, nowMs: now,
       });
       const queued = await instance.claimTask({
         tenantId, projectId, workerId, workerAssertion: queueAssertion,
-        leaseMs: 30_000, now,
+        claimOperationId: queueClaimOperationId, leaseMs: 30_000, now,
       });
       expect(queued).toEqual({ claimed: false, reason: "TASK_ADMISSION_REQUIRED" });
 
@@ -652,12 +656,14 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
       ).one()).toEqual(outboxBefore);
 
       const claimNow = Date.now();
+      const claimOperationId = "claim-legacy-write-" + taskId;
       const claimAssertion = await createAgentWorkerAssertion(WORKER_KEYS, "test", {
         subject: workerId,
         operation: "claimTask",
         tenantId,
         projectId,
         taskId,
+        claimOperationId,
         nowMs: claimNow,
       });
       const directClaim = await instance.claimTask({
@@ -666,6 +672,7 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
         projectId,
         workerId,
         workerAssertion: claimAssertion,
+        claimOperationId,
         leaseMs: 30_000,
         now: claimNow,
       });

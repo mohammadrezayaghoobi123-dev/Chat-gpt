@@ -66,7 +66,7 @@ function parsePolicy(keySet, policyValue, nowMs) {
   const verifyOnlyUntil = new Map();
   for (const [kid, until] of graceEntries) {
     if (!keys.has(kid) || kid === policy.activeKid || !Number.isSafeInteger(until) ||
-        until <= nowMs || until > nowMs + MAX_VERIFY_OVERLAP_MS) throw reject();
+        until < 1 || until > nowMs + MAX_VERIFY_OVERLAP_MS) throw reject();
     verifyOnlyUntil.set(kid, until);
   }
   return { keys, activeKid: policy.activeKid, verifyOnlyUntil };

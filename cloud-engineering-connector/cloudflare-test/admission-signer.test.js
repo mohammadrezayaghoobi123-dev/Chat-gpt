@@ -29,25 +29,30 @@ async function sha256Hex(bytes) {
   return bytesToHex(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)));
 }
 
-function makeEnvironment() {
+function canonicalJson(value) {
+  const keys = Object.keys(value).sort();
+  return "{" + keys.map(key => JSON.stringify(key) + ":" + JSON.stringify(value[key])).join(",") + "}";
+}
+
+function makeEnvironment(masterKeyRing = {
+  activeKeyId: "test-wrapping-v1",
+  keys: { "test-wrapping-v1": bytesToBase64(MASTER_BYTES) },
+}) {
   return {
-    ADMISSION_SIGNER_MASTER_KEYS: JSON.stringify({
-      activeKeyId: "test-wrapping-v1",
-      keys: { "test-wrapping-v1": bytesToBase64(MASTER_BYTES) },
-    }),
+    ADMISSION_SIGNER_MASTER_KEYS: JSON.stringify(masterKeyRing),
     TENANT_DIRECTORY_SIGNER_AUTH_KEYS: AUTH_KEY_SET,
     TENANT_DIRECTORY_SIGNER_AUTH_KEY_POLICY: AUTH_KEY_POLICY,
   };
 }
 
-function post(path, body) {
+function post(path, body, environment = makeEnvironment()) {
   return admissionSigner.fetch(
     new Request("https://admission-signer.internal" + path, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(body),
     }),
-    makeEnvironment(),
+    environment,
   );
 }
 
@@ -74,13 +79,17 @@ async function mintAssertion({
   }, AUTH_KEY_POLICY);
 }
 
-async function provisionKey({ tenantId = "tenant-signer-alpha", keyId = "exec-signer-alpha" } = {}) {
+async function provisionKey({
+  tenantId = "tenant-signer-alpha",
+  keyId = "exec-signer-alpha",
+  environment = makeEnvironment(),
+} = {}) {
   const assertion = await mintAssertion({
     operation: "provisionExecutionKey",
     tenantId,
     keyId,
   });
-  const response = await post("/internal/v1/tenant-keys", { tenantId, keyId, assertion });
+  const response = await post("/internal/v1/tenant-keys", { tenantId, keyId, assertion }, environment);
   return { response, envelope: await response.json(), tenantId, keyId };
 }
 
@@ -233,6 +242,92 @@ describe("Admission Signer isolated Ed25519 service", () => {
       assertion,
       expected,
     )).rejects.toMatchObject({ code: "TENANT_DIRECTORY_SIGNER_ASSERTION_REJECTED" });
+  });
+
+  it("rewraps a tenant signing-key envelope to the active master key without exposing private material", async () => {
+    const oldMaster = Uint8Array.from({ length: 32 }, (_, index) => 255 - index);
+    const newMaster = Uint8Array.from({ length: 32 }, (_, index) => index + 33);
+    const oldKeyId = "test-wrapping-old";
+    const newKeyId = "test-wrapping-new";
+    const oldEnvironment = makeEnvironment({
+      activeKeyId: oldKeyId,
+      keys: { [oldKeyId]: bytesToBase64(oldMaster) },
+    });
+    const provisioned = await provisionKey({
+      tenantId: "tenant-rewrap",
+      keyId: "execution-key-rewrap",
+      environment: oldEnvironment,
+    });
+    expect(provisioned.response.status).toBe(201);
+
+    const newEnvironment = makeEnvironment({
+      activeKeyId: newKeyId,
+      keys: {
+        [oldKeyId]: bytesToBase64(oldMaster),
+        [newKeyId]: bytesToBase64(newMaster),
+      },
+    });
+    const envelope = provisioned.envelope;
+    const messageDigest = await sha256Hex(new TextEncoder().encode(canonicalJson(envelope)));
+    const requestDigest = await sha256Hex(new TextEncoder().encode(canonicalJson({
+      tenantId: envelope.tenantId,
+      keyId: envelope.keyId,
+      targetWrappingKeyId: newKeyId,
+      messageDigest,
+    })));
+    const assertion = await mintAssertion({
+      operation: "rewrapExecutionKey",
+      tenantId: envelope.tenantId,
+      keyId: envelope.keyId,
+      requestDigest,
+      messageDigest,
+    });
+    const response = await post("/internal/v1/rewrap", {
+      tenantId: envelope.tenantId,
+      keyId: envelope.keyId,
+      targetWrappingKeyId: newKeyId,
+      envelope,
+      requestDigest,
+      assertion,
+    }, newEnvironment);
+    expect(response.status).toBe(200);
+    const result = await response.json();
+    expect(result).toMatchObject({
+      rewrapped: true,
+      envelope: {
+        version: 1,
+        tenantId: envelope.tenantId,
+        keyId: envelope.keyId,
+        wrappingKeyId: newKeyId,
+        publicKey: envelope.publicKey,
+      },
+    });
+    expect(result.envelope).not.toHaveProperty("privateKey");
+    expect(result.envelope.wrappedPrivateKey).not.toBe(envelope.wrappedPrivateKey);
+
+    const signAssertion = await mintAssertion({
+      operation: "signExecutionPermit",
+      tenantId: envelope.tenantId,
+      keyId: envelope.keyId,
+      projectId: "project-rewrap",
+      taskId: "task-rewrap",
+      startReservationId: "reservation-rewrap",
+      requestDigest: "d".repeat(64),
+      messageDigest: await sha256Hex(new TextEncoder().encode("rewrapped-envelope-sign-test")),
+    });
+    const message = new TextEncoder().encode("rewrapped-envelope-sign-test");
+    const signResponse = await post("/internal/v1/sign", {
+      ...result.envelope,
+      projectId: "project-rewrap",
+      taskId: "task-rewrap",
+      startReservationId: "reservation-rewrap",
+      requestDigest: "d".repeat(64),
+      message: bytesToBase64(message),
+      assertion: signAssertion,
+    }, newEnvironment);
+    expect(signResponse.status).toBe(200);
+    oldMaster.fill(0);
+    newMaster.fill(0);
   });
 
   it("accepts previous HMAC assertion keys only during their bounded overlap and rejects them after retirement", async () => {

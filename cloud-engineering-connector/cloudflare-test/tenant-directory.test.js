@@ -710,6 +710,8 @@ describe("persistent Tenant Directory", () => {
     await runInDurableObject(stub, instance => {
       instance.ctx.storage.sql.exec("DROP TABLE tenant_directory_execution_start_reservations");
       instance.ctx.storage.sql.exec("DROP TABLE tenant_directory_execution_signing_keys");
+      instance.ctx.storage.sql.exec("DROP TABLE tenant_directory_execution_key_rotations");
+      instance.ctx.storage.sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version=6");
       instance.ctx.storage.sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version=5");
       instance.ctx.storage.sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version=4");
       instance.ctx.storage.sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version=3");

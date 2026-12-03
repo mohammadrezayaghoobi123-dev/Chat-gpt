@@ -255,10 +255,12 @@ describe("OrchestratorLedger trusted reconciliation evidence", () => {
           claimed: false,
           reason: "AUTHENTICATED_WORKER_REQUIRED",
         });
-        expect(instance.ctx.storage.sql.exec(
+        const clockBefore = [];
+        const clockAfter = instance.ctx.storage.sql.exec(
           "SELECT last_seen_ms FROM orchestrator_ledger_clock WHERE clock_domain = ?",
           "worker:" + WORKER_ID,
-        ).one()).toEqual({ last_seen_ms: NOW });
+        ).toArray();
+        expect(clockAfter).toEqual(clockBefore);
 
         const directory = env.TENANT_DIRECTORY.get(env.TENANT_DIRECTORY.idFromName(TENANT_ID));
         const reservations = await runInDurableObject(directory, directoryInstance => (

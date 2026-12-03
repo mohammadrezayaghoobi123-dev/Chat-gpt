@@ -6,7 +6,7 @@ import {
   resolvePrincipal,
   resolveTenantContext,
 } from "../identity/tenant-context.js";
-import { createTenantDirectoryAdminAssertion } from "../identity/tenant-directory-assertion.js";
+import { createTenantDirectoryAdminAssertion, verifyTenantDirectoryAdminAssertion } from "../identity/tenant-directory-assertion.js";
 import { createTenantDirectoryAdapters } from "../identity/tenant-directory-adapter.js";
 
 function adaptersFor(selectedTenantId) {
@@ -30,6 +30,49 @@ async function adminAssertion(keySet, operation, tenantId, projectId, nowMs, tar
     target,
   });
 }
+
+describe("Tenant Directory admin HMAC key policy", () => {
+  const nowMs = Date.now();
+  const expected = {
+    subject: "tenant-directory-provisioner",
+    operation: "upsertMembership",
+    tenantId: "tenant-admin-key-policy",
+    projectId: null,
+    nowMs,
+    target: { principalId: "principal-policy", expectedVersion: 0 },
+  };
+  const oldKeySet = JSON.stringify({ old: "a".repeat(64) });
+  const activeKeySet = JSON.stringify({ old: "a".repeat(64), current: "b".repeat(64) });
+  const overlapPolicy = {
+    activeKid: "current",
+    verifyOnlyUntil: { old: nowMs + 60_000 },
+  };
+
+  it("allows an old assertion only during an explicit bounded verification overlap", async () => {
+    const oldToken = await createTenantDirectoryAdminAssertion(oldKeySet, "old", expected);
+    await expect(verifyTenantDirectoryAdminAssertion(activeKeySet, oldToken, expected, overlapPolicy))
+      .resolves.toMatchObject({ operation: "upsertMembership", tenantId: expected.tenantId });
+    const currentToken = await createTenantDirectoryAdminAssertion(activeKeySet, "current", expected, overlapPolicy);
+    await expect(verifyTenantDirectoryAdminAssertion(activeKeySet, currentToken, expected, overlapPolicy))
+      .resolves.toMatchObject({ operation: "upsertMembership" });
+  });
+
+  it("rejects an ungoverned multi-key ring", async () => {
+    const token = await createTenantDirectoryAdminAssertion(oldKeySet, "old", expected);
+    await expect(verifyTenantDirectoryAdminAssertion(activeKeySet, token, expected))
+      .rejects.toMatchObject({ code: "TENANT_DIRECTORY_ADMIN_ASSERTION_REJECTED" });
+  });
+
+  it("rejects expired verification keys and overlap beyond thirty days", async () => {
+    const oldToken = await createTenantDirectoryAdminAssertion(oldKeySet, "old", expected);
+    await expect(verifyTenantDirectoryAdminAssertion(activeKeySet, oldToken, expected, {
+      activeKid: "current", verifyOnlyUntil: { old: nowMs - 1 },
+    })).rejects.toMatchObject({ code: "TENANT_DIRECTORY_ADMIN_ASSERTION_REJECTED" });
+    await expect(createTenantDirectoryAdminAssertion(activeKeySet, "current", expected, {
+      activeKid: "current", verifyOnlyUntil: { old: nowMs + 30 * 24 * 60 * 60 * 1000 + 1 },
+    })).rejects.toMatchObject({ code: "TENANT_DIRECTORY_ADMIN_ASSERTION_REJECTED" });
+  });
+});
 
 async function sha256(value) {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));

@@ -81,7 +81,6 @@ Do not activate these paths or infer runtime authority from source exports, desi
 4. Locate and verify the actual Task/Lease receiver seam and OpenClaw executor binding before designing any live adapter.
 5. Keep PR #561 Draft until all required dashboard acceptance gates have evidence.
 
-
 ## 7. Previous PR #561 verification — exact head `c82b8a87027e470a90ae85c21318344657d9d5ee`
 
 | Control | Run | Result | Bounded conclusion |
@@ -94,7 +93,6 @@ Do not activate these paths or infer runtime authority from source exports, desi
 **Critical limitation — allowlist necessity remains UNKNOWN:** the scan log explicitly reports `NECESSITY_NOT_RUN` because the independent full-coordinate oracle and reviewed 16-scan legacy allowlist matrix are not implemented. A successful baseline scan does not prove that every historical allowlist exception is necessary or safe. Do not describe the allowlist as fully justified or the security review as complete.
 
 The PR remained Draft at this historical checkpoint. Browser-level accessibility and viewport acceptance, live service binding, Task Admission, receiver-side Lease Fencing, tenant authorization, and OpenClaw executor binding remained unverified. No Production or Staging authority was granted.
-
 
 ## 8. OpenClaw repository and extension disambiguation
 
@@ -115,7 +113,6 @@ Relevant bundled extension evidence:
 - The OpenClaw fork is an upstream-derived executor platform candidate, not an authenticated Master_Brain executor integration.
 - The identity, Task Admission, Lease Fencing, tenant authorization, and result-receipt contracts remain proposals only. No live service binding, credentials, staging mutation, or production operation is authorized.
 
-
 ## 10. Cross-repository candidate integration — 2026-12-03
 
 This section supplements the immutable `main` snapshot above. Candidate PRs are shown separately and must not be mistaken for merged main refs.
@@ -123,7 +120,7 @@ This section supplements the immutable `main` snapshot above. Candidate PRs are 
 ### Backend PR #2 candidate
 
 - PR: https://github.com/mohammadrezayaghoobi123-dev/Master_Brain/pull/2
-- Exact candidate HEAD: `2c9b95a6ec2ad6af97acbe68315bb9e97603db46`
+- Exact candidate HEAD at this checkpoint: `2c9b95a6ec2ad6af97acbe68315bb9e97603db46`
 - State: OPEN / DRAFT; 82 commits ahead / 0 behind at verification.
 - Runtime Build and Contract CI PR run `47172601826`: SUCCESS; 43 tests, 0 failures, 0 skipped.
 - Runtime Build and Contract CI push run `47172590448`: SUCCESS.
@@ -136,8 +133,8 @@ This section supplements the immutable `main` snapshot above. Candidate PRs are 
 ### Hub PR #54 candidate integration
 
 - PR: https://github.com/mohammadrezayaghoobi123-dev/Master-Brain-MCP-Hub/pull/54
-- Exact Hub HEAD: `086c551a2e062410b8bb411d9900c47719b2d2ef`
-- Immutable Backend candidate pin: `2c9b95a6ec2ad6af97acbe68315bb9e97603db46`
+- Exact Hub HEAD at this checkpoint: `086c551a2e062410b8bb411d9900c47719b2d2ef`
+- Immutable Backend candidate pin at this checkpoint: `2c9b95a6ec2ad6af97acbe68315bb9e97603db46`
 - State: OPEN / DRAFT; 2 commits ahead / 0 behind at verification.
 - Push integration `47174150940`: SUCCESS.
 - PR integration `47174161027`: SUCCESS.
@@ -174,7 +171,6 @@ No Master Brain-specific Task Admission, receiver-side Lease Fencing, tenant aut
 - No merge, Staging mutation, Production operation, credential grant, or privileged OpenClaw binding is authorized.
 - Human independent review is not a prerequisite; internal hostile verification is used and is not represented as external independent assurance.
 
-
 ## 11. Exact-head source revalidation and semantic contract review — 2026-12-03
 
 ### Backend candidate revalidation
@@ -202,10 +198,35 @@ No Master Brain-specific Task Admission, receiver-side Lease Fencing, tenant aut
 - Tenant identity/isolation, Task Admission, receiver-side Lease Generation Fencing, stale-executor rejection, and privileged OpenClaw binding remain NOT ESTABLISHED / NOT AUTHORIZED.
 - Production checklist remains 0/120 complete. No merge, deployment, credential grant, or privileged execution is authorized.
 
-
 ### Hub PR #55 CI scope clarification
 
 - Hub PR #55 quality CI `47178443351` succeeded on Node 22.14, 24 and 26 with npm audit.
 - Hub PR #55 integration run `47178442594` passed 1/1 real `BrainClient` test, but its log proves it checked out Backend `main` `489d086d38f46165084c7b6c5bf918be83f9fa0a`, not Backend PR #2 candidate.
 - Therefore PR #55 CI is not evidence of compatibility with the current Backend candidate. Candidate integration evidence remains Hub PR #54's separate workflow pinned to Backend candidate `2c9b95a6ec2ad6af97acbe68315bb9e97603db46`.
 - Neither integration run establishes semantic search. Backend candidate explicitly returns 501 and tests that rejection.
+
+## 12. Exact latest candidate integration refresh — 2026-12-03
+
+### Backend PR #2 candidate and Hub PR #54 pin
+
+- Backend PR #2 exact HEAD: `9b0442920d9e69edb90797e44ed0763891f8b220`.
+- Compare from the previously pinned Backend candidate `2c9b95a6ec2ad6af97acbe68315bb9e97603db46` to `9b0442920d9e69edb90797e44ed0763891f8b220`: exactly one commit ahead, one documentation-only file change in `docs/architecture/2026-12-03-task-admission-lease-hostile-review.md`; no Runtime, API, schema, migration, or test source changes.
+- Hostile review found Hub PR #54's integration workflow still pinned the earlier Backend commit. The workflow was updated on the isolated Hub PR #54 branch only; exact Hub commit `74d5a7f5c91b2847c571a73a5b12d0e86b42a609`.
+- The exact workflow diff is one immutable SHA replacement in `.github/workflows/backend-contract-integration.yml`: Backend pin `2c9b95a6ec2ad6af97acbe68315bb9e97603db46` → `9b0442920d9e69edb90797e44ed0763891f8b220`. The checkout step still verifies `git rev-parse HEAD` equals `BACKEND_COMMIT`; permissions remain `contents: read`, checkout credentials are not persisted, and PostgreSQL is ephemeral.
+
+### Exact-head Hub verification
+
+| Workflow | Run | Result | Evidence |
+|---|---:|---|---|
+| Hub CI PR | `47181285849` | SUCCESS | Node 22.14, 24 and 26 quality jobs; npm audit passed |
+| Hub → Backend candidate integration PR | `47181286188` | SUCCESS | Exact immutable Backend SHA checkout verified; PostgreSQL 16 initialized; real `BrainClient` integration 1/1, 0 failures, 0 skipped |
+| Hub → Backend candidate integration push | `47181277865` | IN PROGRESS at last poll | Push duplicate run; PR-event integration is terminal SUCCESS |
+
+The integration job log explicitly shows checkout of Backend HEAD `9b0442920d9e69edb90797e44ed0763891f8b220`, successful exact-SHA assertion, PostgreSQL schema initialization, and `tests/brain-backend.integration.test.ts` passing 1/1. This closes the stale-candidate pin gap for the PR-event integration test.
+
+### Remaining limitations
+
+- The integration proves Hub client compatibility with the current Backend PR candidate for the tested BrainEntry contract only. It does not prove tenant isolation, semantic retrieval, Task Admission, receiver-side Lease Fencing, OpenClaw executor authority, or Production behavior.
+- Semantic search remains `DISPUTED / NOT ESTABLISHED`; no owner decision or contract change was made.
+- Backend PR #2 remains OPEN / DRAFT; Production checklist remains 0/120 complete / 120 open.
+- Hub PR #54, Hub PR #55, and Dashboard PR #561 remain OPEN / DRAFT. No `main` branch, Staging, Production, secrets, credentials, or persistent data were changed.

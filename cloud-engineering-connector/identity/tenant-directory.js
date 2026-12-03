@@ -978,6 +978,236 @@ export class TenantDirectory extends DurableObject {
     });
   }
 
+  async rewrapExecutionSigningKeys(input) {
+    const tenantId = identifier(input?.tenantId, "tenantId");
+    const operationId = identifier(input?.operationId, "operationId");
+    const targetWrappingKeyId = identifier(input?.targetWrappingKeyId, "targetWrappingKeyId");
+    const batchSize = input?.batchSize ?? 10;
+    if (!Number.isSafeInteger(batchSize) || batchSize < 1 || batchSize > 20) {
+      throw fail("INVALID_TENANT_DIRECTORY_INPUT", "batchSize must be an integer from 1 to 20.");
+    }
+    const now = timestamp(input?.now ?? Date.now());
+    const target = { operationId, targetWrappingKeyId };
+    const verified = await this.#verifyAdmin(
+      input?.assertion, "rewrapExecutionSigningKeys", tenantId, null, target, now,
+    );
+    const signer = this.env?.ADMISSION_SIGNER;
+    const authKeySet = this.env?.TENANT_DIRECTORY_SIGNER_AUTH_KEYS;
+    const authKid = this.env?.TENANT_DIRECTORY_SIGNER_AUTH_ACTIVE_KID;
+    if (!signer || typeof signer.fetch !== "function" ||
+        typeof authKeySet !== "string" || !authKid) {
+      throw fail("EXECUTION_START_SIGNER_UNAVAILABLE", "The tenant execution signer is not configured.");
+    }
+
+    const sql = this.ctx.storage.sql;
+    const prepared = this.ctx.storage.transactionSync(() => {
+      const existing = sql.exec(
+        "SELECT * FROM tenant_directory_execution_key_rewrap_operations WHERE tenant_id=? AND operation_id=?",
+        tenantId, operationId,
+      ).toArray()[0];
+      if (existing) {
+        if (existing.target_wrapping_key_id !== targetWrappingKeyId) {
+          throw fail("EXECUTION_KEY_REWRAP_CONFLICT", "The rewrap operation ID is already bound to another target key.");
+        }
+        return existing;
+      }
+      const provisioning = sql.exec(
+        "SELECT key_id FROM tenant_directory_execution_signing_keys WHERE tenant_id=? AND status='provisioning' LIMIT 1",
+        tenantId,
+      ).toArray()[0];
+      if (provisioning) {
+        throw fail("EXECUTION_KEY_PROVISIONING_IN_PROGRESS", "Wait for pending signing-key provisioning before starting a rewrap batch.");
+      }
+      const inProgress = sql.exec(
+        "SELECT operation_id FROM tenant_directory_execution_key_rewrap_operations WHERE tenant_id=? AND status='in_progress'",
+        tenantId,
+      ).toArray()[0];
+      if (inProgress) {
+        throw fail("EXECUTION_KEY_REWRAP_IN_PROGRESS", "Another master-key rewrap operation is already in progress for this tenant.");
+      }
+      sql.exec(
+        "INSERT INTO tenant_directory_execution_key_rewrap_operations(" +
+        "tenant_id, operation_id, target_wrapping_key_id, status, last_key_id, scanned_count, created_at, updated_at) " +
+        "VALUES(?, ?, ?, 'in_progress', NULL, 0, ?, ?)",
+        tenantId, operationId, targetWrappingKeyId, now, now,
+      );
+      return sql.exec(
+        "SELECT * FROM tenant_directory_execution_key_rewrap_operations WHERE tenant_id=? AND operation_id=?",
+        tenantId, operationId,
+      ).one();
+    });
+    if (prepared.status === "completed") {
+      return {
+        tenantId, operationId, targetWrappingKeyId, tenantComplete: true,
+        replay: true, processedThisBatch: 0, scannedCount: prepared.scanned_count,
+        lastKeyId: prepared.last_key_id,
+      };
+    }
+
+    let processedThisBatch = 0;
+    while (processedThisBatch < batchSize) {
+      const operation = sql.exec(
+        "SELECT * FROM tenant_directory_execution_key_rewrap_operations WHERE tenant_id=? AND operation_id=?",
+        tenantId, operationId,
+      ).toArray()[0];
+      if (!operation || operation.status !== "in_progress" ||
+          operation.target_wrapping_key_id !== targetWrappingKeyId) {
+        throw fail("EXECUTION_KEY_REWRAP_CONFLICT", "The rewrap operation changed before the next batch item.");
+      }
+      const row = sql.exec(
+        "SELECT key_id, public_key, envelope_json FROM tenant_directory_execution_signing_keys " +
+        "WHERE tenant_id=? AND envelope_json IS NOT NULL AND (? IS NULL OR key_id > ?) " +
+        "ORDER BY key_id LIMIT 1",
+        tenantId, operation.last_key_id, operation.last_key_id,
+      ).toArray()[0];
+      if (!row) break;
+
+      let envelope;
+      try {
+        envelope = JSON.parse(row.envelope_json);
+        if (!envelope || canonicalJson(envelope) !== row.envelope_json ||
+            envelope.tenantId !== tenantId || envelope.keyId !== row.key_id ||
+            envelope.publicKey !== row.public_key || typeof envelope.wrappingKeyId !== "string") {
+          throw new TypeError("Persisted envelope metadata mismatch.");
+        }
+      } catch {
+        throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "A persisted signing-key envelope is malformed or mismatched.");
+      }
+
+      let nextEnvelope = envelope;
+      if (envelope.wrappingKeyId !== targetWrappingKeyId) {
+        const messageDigest = await sha256Canonical(envelope);
+        const requestDigest = await sha256Canonical({
+          tenantId, keyId: row.key_id, targetWrappingKeyId, messageDigest,
+        });
+        const assertion = await createTenantDirectorySignerAssertion(authKeySet, authKid, {
+          operation: "rewrapExecutionKey",
+          tenantId,
+          keyId: row.key_id,
+          projectId: null,
+          taskId: null,
+          startReservationId: null,
+          requestDigest,
+          messageDigest,
+          nowMs: Date.now(),
+        }, this.env?.TENANT_DIRECTORY_SIGNER_AUTH_KEY_POLICY);
+        let response;
+        try {
+          response = await signer.fetch(new Request("https://admission-signer.internal/internal/v1/rewrap", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({
+              tenantId, keyId: row.key_id, targetWrappingKeyId,
+              envelope, requestDigest, assertion,
+            }),
+          }));
+        } catch {
+          throw fail("EXECUTION_KEY_REWRAP_UNAVAILABLE", "The Admission Signer could not be reached during envelope rewrap.");
+        }
+        let result;
+        try { result = await response.json(); } catch { result = null; }
+        if (!response.ok) {
+          const code = result?.error?.code === "WRAPPING_KEY_RETIRED"
+            ? "WRAPPING_KEY_RETIRED"
+            : "EXECUTION_KEY_REWRAP_UNAVAILABLE";
+          throw fail(code, "The Admission Signer rejected a signing-key envelope rewrap.");
+        }
+        nextEnvelope = result?.envelope;
+        if (result?.rewrapped !== true || !nextEnvelope ||
+            nextEnvelope.version !== 1 || nextEnvelope.tenantId !== tenantId ||
+            nextEnvelope.keyId !== row.key_id || nextEnvelope.publicKey !== row.public_key ||
+            nextEnvelope.wrappingKeyId !== targetWrappingKeyId) {
+          throw fail("EXECUTION_KEY_REWRAP_INVALID", "The Admission Signer returned an invalid rewrapped envelope.");
+        }
+        try {
+          base64ToBytes(nextEnvelope.publicKey, 32, 32).fill(0);
+          base64ToBytes(nextEnvelope.kdfSalt, 32, 32).fill(0);
+          base64ToBytes(nextEnvelope.iv, 12, 12).fill(0);
+          base64ToBytes(nextEnvelope.wrappedPrivateKey, null, 4096).fill(0);
+        } catch {
+          throw fail("EXECUTION_KEY_REWRAP_INVALID", "The Admission Signer returned malformed envelope material.");
+        }
+      }
+
+      const nextEnvelopeJson = canonicalJson(nextEnvelope);
+      const committedAt = Date.now();
+      this.ctx.storage.transactionSync(() => {
+        const currentOperation = sql.exec(
+          "SELECT * FROM tenant_directory_execution_key_rewrap_operations WHERE tenant_id=? AND operation_id=?",
+          tenantId, operationId,
+        ).toArray()[0];
+        if (!currentOperation || currentOperation.status !== "in_progress" ||
+            currentOperation.last_key_id !== operation.last_key_id ||
+            currentOperation.scanned_count !== operation.scanned_count) {
+          throw fail("EXECUTION_KEY_REWRAP_CONFLICT", "The rewrap cursor changed concurrently; retry the same operation ID.");
+        }
+        const currentKey = sql.exec(
+          "SELECT envelope_json FROM tenant_directory_execution_signing_keys WHERE tenant_id=? AND key_id=?",
+          tenantId, row.key_id,
+        ).toArray()[0];
+        if (!currentKey || currentKey.envelope_json !== row.envelope_json) {
+          throw fail("EXECUTION_KEY_REWRAP_CONFLICT", "The signing-key envelope changed concurrently; retry the same operation ID.");
+        }
+        if (nextEnvelopeJson !== row.envelope_json) {
+          sql.exec(
+            "UPDATE tenant_directory_execution_signing_keys SET envelope_json=?, updated_at=? WHERE tenant_id=? AND key_id=?",
+            nextEnvelopeJson, committedAt, tenantId, row.key_id,
+          );
+        }
+        sql.exec(
+          "UPDATE tenant_directory_execution_key_rewrap_operations SET last_key_id=?, scanned_count=scanned_count+1, updated_at=? " +
+          "WHERE tenant_id=? AND operation_id=? AND status='in_progress'",
+          row.key_id, committedAt, tenantId, operationId,
+        );
+        this.#appendAuditEvent(
+          sql, verified, "rewrapExecutionSigningKeys", tenantId, null, operationId,
+          operation.scanned_count, operation.scanned_count + 1, committedAt,
+          {
+            operationId, targetWrappingKeyId, keyId: row.key_id,
+            previousWrappingKeyId: envelope.wrappingKeyId,
+            newWrappingKeyId: nextEnvelope.wrappingKeyId,
+          },
+        );
+      });
+      processedThisBatch += 1;
+    }
+
+    const finalState = this.ctx.storage.transactionSync(() => {
+      const operation = sql.exec(
+        "SELECT * FROM tenant_directory_execution_key_rewrap_operations WHERE tenant_id=? AND operation_id=?",
+        tenantId, operationId,
+      ).toArray()[0];
+      if (!operation) throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "The rewrap operation record disappeared.");
+      const remaining = sql.exec(
+        "SELECT key_id FROM tenant_directory_execution_signing_keys " +
+        "WHERE tenant_id=? AND envelope_json IS NOT NULL AND (? IS NULL OR key_id > ?) ORDER BY key_id LIMIT 1",
+        tenantId, operation.last_key_id, operation.last_key_id,
+      ).toArray()[0];
+      if (!remaining && operation.status === "in_progress") {
+        sql.exec(
+          "UPDATE tenant_directory_execution_key_rewrap_operations SET status='completed', updated_at=? " +
+          "WHERE tenant_id=? AND operation_id=? AND status='in_progress'",
+          Date.now(), tenantId, operationId,
+        );
+        this.#appendAuditEvent(
+          sql, verified, "rewrapExecutionSigningKeys", tenantId, null, operationId,
+          operation.scanned_count, operation.scanned_count, Date.now(),
+          { operationId, targetWrappingKeyId, tenantComplete: true, scannedCount: operation.scanned_count },
+        );
+        return { ...operation, status: "completed" };
+      }
+      return operation;
+    });
+    return {
+      tenantId, operationId, targetWrappingKeyId,
+      tenantComplete: finalState.status === "completed",
+      replay: false,
+      processedThisBatch,
+      scannedCount: finalState.scanned_count,
+      lastKeyId: finalState.last_key_id,
+    };
+  }
+
   async #getOrProvisionExecutionSigningKey(tenantId) {
     const signer = this.env?.ADMISSION_SIGNER;
     const authKeySet = this.env?.TENANT_DIRECTORY_SIGNER_AUTH_KEYS;

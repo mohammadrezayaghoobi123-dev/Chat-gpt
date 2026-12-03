@@ -123,28 +123,23 @@ button,input { font: inherit; } button { color: inherit; }
 }
 @media (prefers-reduced-motion: reduce) { *,*::before,*::after { scroll-behavior: auto !important; transition-duration: .01ms !important; animation-duration: .01ms !important; } }
 
-/* Keyboard access: keep focus visible without changing pointer interactions. */
+/* Keyboard access: visible skip navigation and consistent focus indication. */
 .skip-link {
-  position: fixed;
+  position: absolute;
   z-index: 20;
-  top: 12px;
+  top: -60px;
   left: 12px;
   padding: 10px 14px;
   border: 1px solid var(--cyan);
   border-radius: 9px;
   background: #0b1c2d;
   color: var(--text);
-  transform: translateY(-160%);
-  transition: transform .18s ease;
+  font-size: 12px;
+  font-weight: 700;
 }
-.skip-link:focus { transform: translateY(0); }
+.skip-link:focus { top: 12px; }
 :focus-visible {
   outline: 2px solid var(--cyan);
   outline-offset: 3px;
 }
 #main-content:focus { outline: none; }
-
-
-.skip-link { position: absolute; left: 12px; top: -60px; z-index: 20; padding: 10px 14px; border-radius: 8px; background: #dff8ff; color: #07111f; font-size: 12px; font-weight: 700; }
-.skip-link:focus { top: 12px; }
-:focus-visible { outline: 2px solid var(--cyan); outline-offset: 3px; }

@@ -19,6 +19,7 @@ export const dashboardModel = Object.freeze({
     { id: "mcp-hub", name: "MCP Hub", layer: "MCP edge plane", owner: "Master-Brain-MCP-Hub", status: "implemented-source", summary: "Typed MCP client and explicit brain_observe tool are implemented in source.", boundary: "The Hub is an adapter, not the canonical Brain database. Observation is not ambient.", evidence: "Boundary audit · §3.2", next: "Verify client hooks and observation coverage; retain omission as an observable state." },
     { id: "worker", name: "Worker / Connector", layer: "Cloud connector plane", owner: "Chat-gpt", status: "implemented-source", summary: "Connector source exists; source exports do not prove deployed authority.", boundary: "Connector access remains distinct from Backend identity and OpenClaw execution identity.", evidence: "Boundary audit · §3.3–§4", next: "Keep cross-repository adapters versioned and authenticated." },
     { id: "orchestrator", name: "Orchestrator Ledger", layer: "Task and lease plane", owner: "Chat-gpt", status: "not-present", summary: "Ledger and TenantDirectory namespaces were absent from the returned Cloudflare inventory.", boundary: "No Task or Lease write authority is exposed by this dashboard.", evidence: "Boundary audit · §5 and §9", next: "Do not activate until admission provenance, tenant authorization, signer isolation, and runtime parity are proven." },
+    { id: "outbox", name: "Outbox / Consumer v2", layer: "Delivery plane", owner: "Chat-gpt · Ledger/Consumer source", status: "source-test-supported", summary: "Generation-bound receipts, local settlement, and event-bound assertions are supported by source and focused tests.", boundary: "Local atomicity does not guarantee exactly-once provider delivery; a live Consumer runtime is not established.", evidence: "Boundary audit · §3.3 and §9", next: "Prove wake-up recovery, duplicate submission, and ambiguous provider-ack handling in Staging." },
     { id: "tra", name: "Trusted Reconciliation Authority", layer: "Proof and reconciliation plane", owner: "Governed service boundary", status: "not-established", summary: "Architecture and verifier work do not establish an independently trusted, live reconciliation authority.", boundary: "A valid signature is not proof that evidence is factually true.", evidence: "Boundary audit · §3.3 and §9", next: "Establish independent signer, evidence provenance, policy, coordinator boundary, and runtime invocation." },
     { id: "openclaw", name: "OpenClaw Gateway", layer: "Agent execution plane", owner: "OpenClaw", status: "implemented-source", summary: "A separate Gateway runtime exists; shared naming does not create an authenticated project connection.", boundary: "No verified session-to-principal, tenant, task, lease-generation, or receipt binding is established.", evidence: "Boundary audit · §3.4", next: "Design a narrow executor adapter; do not share broad Backend, Ledger, or TRA credentials." },
     { id: "identity", name: "Cross-system Identity", layer: "Trust foundation", owner: "Shared contract — not yet approved", status: "not-established", summary: "No common issuer, principal mapping, tenant-claim contract, revocation protocol, or correlation identity is established.", boundary: "Service-token possession is not end-user identity or tenant authorization.", evidence: "Boundary audit · §4 and §7", next: "Approve a versioned identity and ownership model before connecting live data." },
@@ -54,6 +55,15 @@ export function summarizeStatuses(modules = dashboardModel.modules) {
     summary[module.status] = (summary[module.status] || 0) + 1;
     return summary;
   }, {});
+}
+
+export function scrollBehaviorFor(reducedMotion) {
+  return reducedMotion ? "auto" : "smooth";
+}
+
+function currentScrollBehavior() {
+  const reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches === true;
+  return scrollBehaviorFor(reducedMotion);
 }
 
 const $ = (selector) => document.querySelector(selector);
@@ -95,11 +105,11 @@ function heading(main, eyebrow, title, lead) {
 function renderOverview() {
   const main = $("#view");
   main.replaceChildren();
-  heading(main, "SYSTEM OVERVIEW / EVIDENCE SNAPSHOT", "One intelligence. Explicit boundaries.", "A read-only control surface for the Master Brain architecture. Every status is tied to evidence; unknown is a valid result.");
+  heading(main, "SYSTEM OVERVIEW / EVIDENCE SNAPSHOT", "One intelligence. Explicit boundaries.", "A read-only architecture console for Master Brain. Every status is tied to evidence; unknown is a valid result.");
   const counts = summarizeStatuses();
   const metrics = [
     ["Architecture modules", String(dashboardModel.modules.length), "tracked components"],
-    ["Source implemented", String(counts["implemented-source"] || 0), "source evidence only"],
+    ["Source-backed", String((counts["implemented-source"] || 0) + (counts["source-test-supported"] || 0)), "source/test, not runtime acceptance"],
     ["Not established", String(counts["not-established"] || 0), "proof still required"],
     ["Production", "NO-GO", "no authorization"]
   ];
@@ -116,7 +126,7 @@ function renderOverview() {
   architecture.append(el("div", "panel-heading", "Atomic system map"));
   architecture.append(el("p", "muted", "Independent domains connect through versioned contracts — not shared databases or credentials."));
   const core = el("div", "atomic-core");
-  core.append(el("span", "atomic-core__orbit", "TRUSTED RECONCILIATION"), el("strong", "", "MASTER BRAIN"), el("small", "", "Strategic Intelligence · Evidence · Governance"));
+  core.append(el("span", "atomic-core__orbit", "PROOF / RECONCILIATION · TARGET"), el("strong", "", "MASTER BRAIN"), el("small", "", "Strategic Intelligence · Evidence · Governance"));
   architecture.append(core);
   const atoms = el("div", "atom-grid");
   for (const module of dashboardModel.modules) {
@@ -279,13 +289,13 @@ function boot() {
     });
     title.textContent = button.dataset.label;
     views[button.dataset.view]();
-    window.scrollTo({ top: 0, behavior: "smooth" });
+    window.scrollTo({ top: 0, behavior: currentScrollBehavior() });
   });
   $("#view").addEventListener("click", (event) => {
     const button = event.target.closest("button[data-focus-module]");
     if (!button) return;
     const card = document.querySelector('[data-module="' + button.dataset.focusModule + '"]');
-    card?.scrollIntoView({ behavior: "smooth", block: "center" });
+    card?.scrollIntoView({ behavior: currentScrollBehavior(), block: "center" });
     card?.classList.add("is-highlighted");
     window.setTimeout(() => card?.classList.remove("is-highlighted"), 1400);
   });

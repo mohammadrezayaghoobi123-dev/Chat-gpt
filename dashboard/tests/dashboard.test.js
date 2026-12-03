@@ -1,10 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { dashboardModel, filterModules, summarizeStatuses } from "../app.js";
+import { dashboardModel, filterModules, summarizeStatuses, scrollBehaviorFor } from "../app.js";
 
 const html = await readFile(new URL("../index.html", import.meta.url), "utf8");
 const css = await readFile(new URL("../styles.css", import.meta.url), "utf8");
+const workflow = await readFile(new URL("../../.github/workflows/dashboard-ci.yml", import.meta.url), "utf8");
 
 test("snapshot is read-only and provenance-pinned", () => {
   assert.equal(dashboardModel.mode, "read-only");
@@ -67,4 +68,30 @@ test("responsive and reduced-motion behavior is defined", () => {
   assert.match(css, /@media\s*\(max-width:\s*700px\)/);
   assert.match(css, /@media\s*\(prefers-reduced-motion:\s*reduce\)/);
   assert.match(css, /:focus-visible/);
+});
+
+
+test("Outbox evidence is source/test-supported without implying live delivery", () => {
+  const outbox = dashboardModel.modules.find((item) => item.id === "outbox");
+  assert.ok(outbox);
+  assert.equal(outbox.status, "source-test-supported");
+  assert.match(outbox.boundary, /exactly-once provider delivery/i);
+  assert.match(outbox.next, /wake-up recovery/i);
+  assert.equal(summarizeStatuses()["source-test-supported"], 1);
+});
+
+test("reduced-motion preference disables scripted smooth scrolling", () => {
+  assert.equal(scrollBehaviorFor(true), "auto");
+  assert.equal(scrollBehaviorFor(false), "smooth");
+});
+
+test("workflow actions are pinned to immutable commit SHAs", () => {
+  assert.match(workflow, /uses:\s*actions\/checkout@[a-f0-9]{40}/);
+  assert.match(workflow, /uses:\s*actions\/setup-node@[a-f0-9]{40}/);
+  assert.match(workflow, /persist-credentials:\s*false/);
+});
+
+test("skip-link and focus-visible rules are defined once", () => {
+  assert.equal((css.match(/\.skip-link\s*\{/g) || []).length, 1);
+  assert.equal((css.match(/:focus-visible\s*\{/g) || []).length, 1);
 });

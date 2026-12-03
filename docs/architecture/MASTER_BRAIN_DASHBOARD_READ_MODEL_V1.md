@@ -65,7 +65,7 @@ Outcome labels are SUPPORTED, DISPUTED, REJECTED, and UNKNOWN. Unknown is not su
 
 ## 7. Known limitations
 
-The current dashboard slice is a static, pinned evidence snapshot. It has no live service adapters, authentication, user/tenant isolation, real-time telemetry, or operational controls. It must not be published as a live system-health dashboard until those capabilities are designed, implemented, and independently verified.
+The current dashboard slice is a static, pinned evidence snapshot. It has no live service adapters, authentication, user/tenant isolation, real-time telemetry, or operational controls. Browser-level interaction, screen-reader, and cross-viewport acceptance remain pending and must be completed before the PR is marked ready. It must not be published as a live system-health dashboard until those capabilities are designed, implemented, and independently verified.
 
 ## 8. Acceptance criteria for this slice
 

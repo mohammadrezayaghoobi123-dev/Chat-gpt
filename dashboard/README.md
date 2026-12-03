@@ -12,7 +12,7 @@ This first dashboard slice provides five navigable views:
 4. Proof & Audit
 5. Engineering Operations
 
-The UI is an evidence-pinned read model, not an operational control plane. It does not call service APIs, execute agents, write memory, mutate GitHub, change Cloudflare resources, or deploy.
+The UI is an evidence-pinned read model, not an operational control plane. The central proof/reconciliation graphic is a target-architecture marker; it does not assert that a live Trusted Reconciliation Authority is deployed. It does not call service APIs, execute agents, write memory, mutate GitHub, change Cloudflare resources, or deploy.
 
 ## Evidence model
 
@@ -41,7 +41,7 @@ python -m http.server 4173
 
 Open `http://localhost:4173` in a browser. The preview is static and requires no API credentials or third-party font service.
 
-GitHub Actions runs the same syntax and contract checks on changes to this dashboard. A passing CI run verifies the static dashboard contract only; it does not establish live service connectivity, staging acceptance, or production readiness.
+GitHub Actions runs the same syntax and contract checks on changes to this dashboard. A passing CI run verifies the static dashboard contract only; it does not establish live service connectivity, staging acceptance, or production readiness. CI does not launch a real browser or perform screen-reader and cross-viewport acceptance; browser-level review remains a release-readiness gate.
 
 ## Next integration gates
 

@@ -1,0 +1,298 @@
+export const dashboardModel = Object.freeze({
+  mode: "read-only",
+  snapshot: {
+    date: "2026-12-03",
+    ref: "Chat-gpt@c17d5385a62d2d1ea3be7ff7577b52be7ffafb8b",
+    sourceRefs: ["docs/architecture/2026-12-03-cross-repository-integration-boundary-audit.md"]
+  },
+  production: { authorization: "NONE", state: "not-authorized" },
+  statuses: {
+    "implemented-source": { label: "Implemented in source", tone: "blue" },
+    "source-test-supported": { label: "Source / test supported", tone: "cyan" },
+    "not-established": { label: "Not established", tone: "amber" },
+    "not-present": { label: "Not present in live inventory", tone: "red" },
+    "unknown": { label: "Unknown", tone: "slate" },
+    "not-authorized": { label: "Not authorized", tone: "red" }
+  },
+  modules: [
+    { id: "brain-api", name: "BrainEntry API", layer: "Memory plane", owner: "Master_Brain Backend", status: "implemented-source", summary: "Canonical BrainEntry HTTP persistence and receiver-side idempotency exist in source.", boundary: "Backend owns BrainEntry persistence. Legacy /memory/* remains a separate data family.", evidence: "Boundary audit · §3.1", next: "Resolve tenant ownership and database-enforced isolation before multi-tenant exposure." },
+    { id: "mcp-hub", name: "MCP Hub", layer: "MCP edge plane", owner: "Master-Brain-MCP-Hub", status: "implemented-source", summary: "Typed MCP client and explicit brain_observe tool are implemented in source.", boundary: "The Hub is an adapter, not the canonical Brain database. Observation is not ambient.", evidence: "Boundary audit · §3.2", next: "Verify client hooks and observation coverage; retain omission as an observable state." },
+    { id: "worker", name: "Worker / Connector", layer: "Cloud connector plane", owner: "Chat-gpt", status: "implemented-source", summary: "Connector source exists; source exports do not prove deployed authority.", boundary: "Connector access remains distinct from Backend identity and OpenClaw execution identity.", evidence: "Boundary audit · §3.3–§4", next: "Keep cross-repository adapters versioned and authenticated." },
+    { id: "orchestrator", name: "Orchestrator Ledger", layer: "Task and lease plane", owner: "Chat-gpt", status: "not-present", summary: "Ledger and TenantDirectory namespaces were absent from the returned Cloudflare inventory.", boundary: "No Task or Lease write authority is exposed by this dashboard.", evidence: "Boundary audit · §5 and §9", next: "Do not activate until admission provenance, tenant authorization, signer isolation, and runtime parity are proven." },
+    { id: "tra", name: "Trusted Reconciliation Authority", layer: "Proof and reconciliation plane", owner: "Governed service boundary", status: "not-established", summary: "Architecture and verifier work do not establish an independently trusted, live reconciliation authority.", boundary: "A valid signature is not proof that evidence is factually true.", evidence: "Boundary audit · §3.3 and §9", next: "Establish independent signer, evidence provenance, policy, coordinator boundary, and runtime invocation." },
+    { id: "openclaw", name: "OpenClaw Gateway", layer: "Agent execution plane", owner: "OpenClaw", status: "implemented-source", summary: "A separate Gateway runtime exists; shared naming does not create an authenticated project connection.", boundary: "No verified session-to-principal, tenant, task, lease-generation, or receipt binding is established.", evidence: "Boundary audit · §3.4", next: "Design a narrow executor adapter; do not share broad Backend, Ledger, or TRA credentials." },
+    { id: "identity", name: "Cross-system Identity", layer: "Trust foundation", owner: "Shared contract — not yet approved", status: "not-established", summary: "No common issuer, principal mapping, tenant-claim contract, revocation protocol, or correlation identity is established.", boundary: "Service-token possession is not end-user identity or tenant authorization.", evidence: "Boundary audit · §4 and §7", next: "Approve a versioned identity and ownership model before connecting live data." },
+    { id: "runtime", name: "Live Runtime Parity", layer: "Operations plane", owner: "Cloudflare / service owners", status: "unknown", summary: "Source configuration, CI, health checks, and deployed runtime are separate evidence classes.", boundary: "No deployment or resource mutation is authorized by this dashboard.", evidence: "Boundary audit · §5", next: "Pin candidate artifacts and prove actual bindings, namespaces, smoke tests, monitoring, and rollback in Staging." }
+  ],
+  proofCycle: [
+    { title: "Hypothesis", detail: "State the claim and its scope." },
+    { title: "Counter-evidence", detail: "Search for contradictions and alternative explanations." },
+    { title: "Falsification test", detail: "Define a test that could disprove the claim." },
+    { title: "Reconciliation", detail: "Resolve conflicts without erasing provenance." },
+    { title: "Decision record", detail: "Record outcome, confidence, and what would change it." }
+  ],
+  releaseGates: [
+    { title: "Identity and ownership", state: "not-established", detail: "Principal, tenant, project, task, session, and correlation mapping." },
+    { title: "Versioned service contracts", state: "not-established", detail: "BrainEntry, Task Admission, Lease, Outbox, and executor contracts." },
+    { title: "Isolated adapters", state: "unknown", detail: "No shared credentials or duplicate system-of-record ownership." },
+    { title: "Staging failure semantics", state: "not-established", detail: "Replay, revocation, stale executor, lost acknowledgement, and rollback." },
+    { title: "Production authorization", state: "not-authorized", detail: "Independent approval and exact-artifact acceptance are required." }
+  ]
+});
+
+export function filterModules(query = "") {
+  const needle = String(query).trim().toLowerCase();
+  if (!needle) return [...dashboardModel.modules];
+  return dashboardModel.modules.filter((module) =>
+    [module.name, module.layer, module.owner, module.summary, module.boundary]
+      .some((value) => value.toLowerCase().includes(needle))
+  );
+}
+
+export function summarizeStatuses(modules = dashboardModel.modules) {
+  return modules.reduce((summary, module) => {
+    summary[module.status] = (summary[module.status] || 0) + 1;
+    return summary;
+  }, {});
+}
+
+const $ = (selector) => document.querySelector(selector);
+const el = (tag, className, text) => {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+};
+
+function pill(status) {
+  const meta = dashboardModel.statuses[status] || dashboardModel.statuses.unknown;
+  return el("span", "status status--" + meta.tone, meta.label);
+}
+
+function moduleCard(module) {
+  const card = el("article", "module-card");
+  card.dataset.module = module.id;
+  const top = el("div", "module-card__top");
+  top.append(el("span", "eyebrow", module.layer), pill(module.status));
+  card.append(top, el("h3", "", module.name), el("p", "module-card__summary", module.summary));
+  card.append(el("div", "module-card__owner", "OWNER BOUNDARY · " + module.owner));
+  card.append(el("p", "module-card__boundary", module.boundary));
+  const footer = el("div", "module-card__footer");
+  footer.append(el("span", "evidence-ref", module.evidence));
+  const details = el("details", "module-detail");
+  details.append(el("summary", "", "Next proof"), el("p", "", module.next));
+  footer.append(details);
+  card.append(footer);
+  return card;
+}
+
+function heading(main, eyebrow, title, lead) {
+  const section = el("section", "page-heading");
+  section.append(el("p", "eyebrow", eyebrow), el("h1", "", title), el("p", "page-lede", lead));
+  main.append(section);
+}
+
+function renderOverview() {
+  const main = $("#view");
+  main.replaceChildren();
+  heading(main, "SYSTEM OVERVIEW / EVIDENCE SNAPSHOT", "One intelligence. Explicit boundaries.", "A read-only control surface for the Master Brain architecture. Every status is tied to evidence; unknown is a valid result.");
+  const counts = summarizeStatuses();
+  const metrics = [
+    ["Architecture modules", String(dashboardModel.modules.length), "tracked components"],
+    ["Source implemented", String(counts["implemented-source"] || 0), "source evidence only"],
+    ["Not established", String(counts["not-established"] || 0), "proof still required"],
+    ["Production", "NO-GO", "no authorization"]
+  ];
+  const strip = el("section", "metric-strip");
+  for (const metric of metrics) {
+    const card = el("article", "metric");
+    card.append(el("span", "metric__label", metric[0]), el("strong", "metric__value", metric[1]), el("span", "metric__note", metric[2]));
+    strip.append(card);
+  }
+  main.append(strip);
+
+  const grid = el("section", "overview-grid");
+  const architecture = el("article", "panel architecture-panel");
+  architecture.append(el("div", "panel-heading", "Atomic system map"));
+  architecture.append(el("p", "muted", "Independent domains connect through versioned contracts — not shared databases or credentials."));
+  const core = el("div", "atomic-core");
+  core.append(el("span", "atomic-core__orbit", "TRUSTED RECONCILIATION"), el("strong", "", "MASTER BRAIN"), el("small", "", "Strategic Intelligence · Evidence · Governance"));
+  architecture.append(core);
+  const atoms = el("div", "atom-grid");
+  for (const module of dashboardModel.modules) {
+    const atom = el("button", "atom", module.name);
+    atom.type = "button";
+    atom.dataset.focusModule = module.id;
+    atom.append(pill(module.status));
+    atoms.append(atom);
+  }
+  architecture.append(atoms);
+  grid.append(architecture);
+
+  const proof = el("article", "panel proof-panel");
+  proof.append(el("div", "panel-heading", "Contradiction → Proof"));
+  proof.append(el("p", "muted", "A claim advances only when counter-evidence and falsification conditions are recorded."));
+  const cycle = el("ol", "proof-cycle");
+  dashboardModel.proofCycle.forEach((stage, index) => {
+    const item = el("li", "proof-step");
+    item.append(el("span", "proof-step__index", String(index + 1).padStart(2, "0")));
+    const copy = el("div");
+    copy.append(el("strong", "", stage.title), el("p", "", stage.detail));
+    item.append(copy);
+    cycle.append(item);
+  });
+  proof.append(cycle);
+  grid.append(proof);
+  main.append(grid);
+
+  const section = el("section", "module-section");
+  const title = el("div", "section-heading");
+  title.append(el("div", "", "Tracked architecture modules"));
+  const search = el("input", "module-search");
+  search.type = "search";
+  search.placeholder = "Filter modules or owners…";
+  search.setAttribute("aria-label", "Filter architecture modules");
+  title.append(search);
+  section.append(title);
+  const cards = el("div", "module-grid");
+  const empty = el("p", "empty-state", "No modules match this filter.");
+  empty.hidden = true;
+  cards.append(...dashboardModel.modules.map(moduleCard));
+  search.addEventListener("input", () => {
+    cards.replaceChildren(...filterModules(search.value).map(moduleCard));
+    empty.hidden = cards.childElementCount > 0;
+  });
+  section.append(cards, empty);
+  main.append(section);
+}
+
+function renderArchitecture() {
+  const main = $("#view");
+  main.replaceChildren();
+  heading(main, "01 / ATOMIC ARCHITECTURE", "Independent by design. Composable by contract.", "Each atom has one owner, one declared responsibility, an explicit trust boundary, and evidence that can be challenged.");
+  const layers = [
+    ["Control and cognition", "Strategic Intelligence decomposes work, routes specialist domains, and checks dependencies. Live runtime status is not established by this snapshot."],
+    ["Domain islands", "General knowledge, industrial, economics and markets, accounting, and future research remain separately governed domains."],
+    ["Proof plane", "Evidence, contradiction handling, falsification, reconciliation, provenance, and decision records."],
+    ["Execution plane", "MCP tools, connectors, agents, and OpenClaw remain distinct execution boundaries."],
+    ["Atomic delivery", "Small changes, focused tests, independent review, provenance, rollback, and controlled release."]
+  ];
+  const stack = el("section", "layer-stack");
+  layers.forEach((layer, index) => {
+    const row = el("article", "layer-row");
+    row.append(el("span", "layer-row__index", "L" + String(index + 1).padStart(2, "0")));
+    const copy = el("div");
+    copy.append(el("h2", "", layer[0]), el("p", "", layer[1]));
+    row.append(copy);
+    stack.append(row);
+  });
+  main.append(stack);
+  const note = el("aside", "notice notice--warning");
+  note.append(el("strong", "", "Composition rule"), el("p", "", "Do not collapse Backend, MCP Hub, Worker/Ledger, and OpenClaw into one runtime or share credentials. Integration proceeds through versioned authenticated contracts."));
+  main.append(note);
+}
+
+function renderIntelligence() {
+  const main = $("#view");
+  main.replaceChildren();
+  heading(main, "02 / INTELLIGENCE", "Strategic coordination without false authority.", "The target architecture coordinates models and domain islands. This page separates intended structure from proven runtime capability.");
+  const items = [
+    ["Strategic Intelligence & Cognition", "Decomposition, specialization, routing, dependency mapping, and evidence checks."],
+    ["Multi-model reasoning", "Independent analysis paths, disagreement capture, and alternative explanations."],
+    ["Domain islands", "General, industrial, economics and markets, accounting, and future domains."],
+    ["Agent orchestration", "Bounded agents with explicit identity, task scope, lease generation, and result acknowledgement."]
+  ];
+  const grid = el("div", "module-grid");
+  items.forEach((item) => {
+    const card = el("article", "module-card");
+    card.append(el("span", "eyebrow", "COGNITION LAYER"), el("h3", "", item[0]), el("p", "module-card__summary", item[1]), el("p", "module-card__boundary", "Target architecture · runtime not established"), pill("not-established"));
+    grid.append(card);
+  });
+  main.append(grid);
+}
+
+function renderProof() {
+  const main = $("#view");
+  main.replaceChildren();
+  heading(main, "03 / PROOF & AUDIT", "No claim without a way to refute it.", "The dashboard never upgrades an assertion based on presentation, a green icon, or a valid signature alone.");
+  const cycle = el("section", "proof-detail");
+  dashboardModel.proofCycle.forEach((stage, index) => {
+    const row = el("article", "proof-detail__row");
+    row.append(el("span", "proof-step__index", String(index + 1).padStart(2, "0")));
+    const copy = el("div");
+    copy.append(el("h2", "", stage.title), el("p", "", stage.detail));
+    row.append(copy);
+    cycle.append(row);
+  });
+  main.append(cycle);
+  const outcomes = [
+    ["Supported", "Only within the tested scope; not universal truth.", "cyan"],
+    ["Disputed", "Material counter-evidence remains unresolved.", "amber"],
+    ["Rejected", "A stated falsification condition was met.", "red"],
+    ["Unknown", "Evidence is missing, incomplete, stale, or not independently verified.", "slate"]
+  ];
+  const grid = el("section", "outcome-grid");
+  outcomes.forEach((item) => {
+    const card = el("article", "outcome-card");
+    card.append(el("span", "status status--" + item[2], item[0]), el("p", "", item[1]));
+    grid.append(card);
+  });
+  main.append(grid);
+}
+
+function renderOperations() {
+  const main = $("#view");
+  main.replaceChildren();
+  heading(main, "04 / ENGINEERING OPERATIONS", "Atomic delivery. Governed release.", "CI, source, Staging, and Production are separate evidence classes. A successful test does not authorize deployment.");
+  const gates = el("section", "gate-list");
+  dashboardModel.releaseGates.forEach((gate) => {
+    const row = el("article", "gate-row");
+    const copy = el("div");
+    copy.append(el("h2", "", gate.title), el("p", "", gate.detail));
+    row.append(copy, pill(gate.state));
+    gates.append(row);
+  });
+  main.append(gates);
+  const note = el("aside", "notice notice--danger");
+  note.append(el("strong", "", "Production authorization: NONE"), el("p", "", "This interface is read-only. It cannot deploy, merge, mutate secrets, create namespaces, or change live traffic."));
+  main.append(note);
+}
+
+const views = {
+  overview: renderOverview,
+  architecture: renderArchitecture,
+  intelligence: renderIntelligence,
+  proof: renderProof,
+  operations: renderOperations
+};
+
+function boot() {
+  const nav = $("#primary-nav");
+  const title = $("#current-view");
+  nav.addEventListener("click", (event) => {
+    const button = event.target.closest("button[data-view]");
+    if (!button || !views[button.dataset.view]) return;
+    nav.querySelectorAll("button[data-view]").forEach((item) => {
+      const active = item === button;
+      item.classList.toggle("is-active", active);
+      item.setAttribute("aria-current", active ? "page" : "false");
+    });
+    title.textContent = button.dataset.label;
+    views[button.dataset.view]();
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  });
+  $("#view").addEventListener("click", (event) => {
+    const button = event.target.closest("button[data-focus-module]");
+    if (!button) return;
+    const card = document.querySelector('[data-module="' + button.dataset.focusModule + '"]');
+    card?.scrollIntoView({ behavior: "smooth", block: "center" });
+    card?.classList.add("is-highlighted");
+    window.setTimeout(() => card?.classList.remove("is-highlighted"), 1400);
+  });
+  renderOverview();
+}
+
+if (typeof document !== "undefined") {
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot, { once: true });
+  else boot();
+}

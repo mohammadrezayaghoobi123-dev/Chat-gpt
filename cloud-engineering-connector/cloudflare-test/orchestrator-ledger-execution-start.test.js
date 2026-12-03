@@ -218,6 +218,128 @@ describe("OrchestratorLedger atomic execution-start reservation", () => {
     });
   });
 
+  it("rejects a Start Permit replayed across Tasks and recovers the same prepared reservation with a fresh Permit", async () => {
+    const ledger = ledgerFor("execution-start-cross-task-permit-replay");
+    const firstTaskId = "execution-start-permit-replay-source-task";
+    const secondTaskId = "execution-start-permit-replay-target-task";
+    const secondClaimOperationId = "claim-operation-permit-replay-target-" + secondTaskId;
+    let firstPermit;
+
+    await runInDurableObject(ledger, async instance => {
+      const originalNamespace = instance.env.TENANT_DIRECTORY;
+      const firstTask = await makeTask(instance, firstTaskId);
+
+      instance.env.TENANT_DIRECTORY = {
+        idFromName: name => originalNamespace.idFromName(name),
+        get: id => {
+          const directory = originalNamespace.get(id);
+          return {
+            reserveExecutionStart: async input => {
+              const result = await directory.reserveExecutionStart(input);
+              if (result.reserved && result.permitIssued) {
+                firstPermit = {
+                  token: result.startPermit,
+                  key: result.startPermitKey,
+                  issuedAt: result.startPermitIssuedAt,
+                  expiresAt: result.startPermitExpiresAt,
+                  jti: result.startPermitJti,
+                };
+              }
+              return result;
+            },
+          };
+        },
+      };
+      const firstOperationId = "claim-operation-permit-replay-source-" + firstTaskId;
+      const firstAssertion = await agentAssertion("claimTask", firstTaskId, firstTask.now + 1, firstOperationId);
+      const first = await claim(instance, firstTaskId, firstTask.now + 1, firstAssertion, 30_000, firstOperationId);
+      instance.env.TENANT_DIRECTORY = originalNamespace;
+      expect(first).toMatchObject({ claimed: true, leaseGeneration: 1 });
+      expect(firstPermit?.jti).toBe(first.executionPermitJti);
+
+      const secondTask = await makeTask(instance, secondTaskId);
+      const secondNow = Date.now();
+      const secondAssertion = await agentAssertion("claimTask", secondTaskId, secondNow, secondClaimOperationId);
+      let actualReservationId;
+
+      // Simulate a Directory/service-boundary replay: return a validly signed
+      // Permit from another Task while preserving the target reservation metadata.
+      instance.env.TENANT_DIRECTORY = {
+        idFromName: name => originalNamespace.idFromName(name),
+        get: id => {
+          const directory = originalNamespace.get(id);
+          return {
+            reserveExecutionStart: async input => {
+              const result = await directory.reserveExecutionStart(input);
+              if (result.reserved) actualReservationId = result.startReservationId;
+              return {
+                ...result,
+                startPermit: firstPermit.token,
+                startPermitKey: firstPermit.key,
+                startPermitIssuedAt: firstPermit.issuedAt,
+                startPermitExpiresAt: firstPermit.expiresAt,
+                startPermitJti: firstPermit.jti,
+              };
+            },
+          };
+        },
+      };
+      const replayed = await claim(
+        instance, secondTaskId, secondNow, secondAssertion, 30_000, secondClaimOperationId,
+      );
+      instance.env.TENANT_DIRECTORY = originalNamespace;
+
+      expect(replayed).toEqual({ claimed: false, reason: "EXECUTION_START_PERMIT_INVALID" });
+      expect(actualReservationId).toMatch(/^start-/);
+      expect(leaseRow(instance, secondTaskId)).toBeNull();
+      expect(startReceiptRows(instance, secondTaskId)).toEqual([]);
+      expect(instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions WHERE jti = ?",
+        assertionJti(secondAssertion),
+      ).one().count).toBe(0);
+      expect(instance.ctx.storage.sql.exec(
+        "SELECT status FROM orchestrator_execution_start_attempts WHERE task_id = ? AND claim_operation_id = ?",
+        secondTaskId, secondClaimOperationId,
+      ).toArray()).toEqual([{ status: "PREPARED" }]);
+
+      const directory = originalNamespace.get(originalNamespace.idFromName(TENANT_ID));
+      const targetReservations = await runInDurableObject(directory, directoryInstance => (
+        directoryInstance.ctx.storage.sql.exec(
+          "SELECT start_reservation_id, lease_generation FROM tenant_directory_execution_start_reservations " +
+            "WHERE tenant_id = ? AND project_id = ? AND task_id = ?",
+          TENANT_ID, PROJECT_ID, secondTaskId,
+        ).toArray()
+      ));
+      expect(targetReservations).toEqual([{
+        start_reservation_id: actualReservationId,
+        lease_generation: 1,
+      }]);
+
+      const retryNow = secondNow + 1;
+      const retryAssertion = await agentAssertion("claimTask", secondTaskId, retryNow, secondClaimOperationId);
+      const recovered = await claim(
+        instance, secondTaskId, retryNow, retryAssertion, 30_000, secondClaimOperationId,
+      );
+      expect(recovered).toMatchObject({
+        claimed: true,
+        workerId: WORKER_ID,
+        leaseGeneration: 1,
+        startReservationId: actualReservationId,
+        claimOperationId: secondClaimOperationId,
+      });
+      expect(recovered.executionPermitJti).not.toBe(firstPermit.jti);
+      expect(leaseRow(instance, secondTaskId)).toMatchObject({
+        worker_id: WORKER_ID,
+        lease_generation: 1,
+      });
+      expect(startReceiptRows(instance, secondTaskId)).toHaveLength(1);
+      expect(instance.ctx.storage.sql.exec(
+        "SELECT status FROM orchestrator_execution_start_attempts WHERE task_id = ? AND claim_operation_id = ?",
+        secondTaskId, secondClaimOperationId,
+      ).toArray()).toEqual([{ status: "COMMITTED" }]);
+    });
+  });
+
   it("blocks execution when TenantDirectory membership is revoked before Start Reservation", async () => {
     const ledger = ledgerFor("execution-start-revocation-before-reservation");
     await runInDurableObject(ledger, async instance => {

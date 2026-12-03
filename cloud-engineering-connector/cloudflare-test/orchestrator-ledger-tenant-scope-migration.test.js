@@ -670,4 +670,46 @@ describe("OrchestratorLedger tenant/project scope schema migration", () => {
   });
 
 
+
+  it("creates the v15 reconciliation index and migration marker atomically", async () => {
+    const ledger = ledgerFor("reconciliation-v15-index-migration-atomicity");
+    await runInDurableObject(ledger, async instance => {
+      const sql = instance.ctx.storage.sql;
+      const indexName = "orchestrator_execution_leases_by_scope_expiry_task";
+      sql.exec("DROP INDEX IF EXISTS " + indexName);
+      sql.exec("DELETE FROM orchestrator_schema_migrations WHERE version = 15");
+      sql.exec(`
+        CREATE TRIGGER reject_v15_migration_marker
+        BEFORE INSERT ON orchestrator_schema_migrations
+        WHEN NEW.version = 15
+        BEGIN
+          SELECT RAISE(ABORT, 'forced v15 marker failure');
+        END
+      `);
+
+      expect(() => instance.ensureSchema()).toThrow(/forced v15 marker failure/);
+      expect(sql.exec(
+        "SELECT name FROM sqlite_master WHERE type = 'index' AND name = ?",
+        indexName,
+      ).toArray()[0]).toBeUndefined();
+      expect(sql.exec(
+        "SELECT version FROM orchestrator_schema_migrations WHERE version = 15",
+      ).toArray()[0]).toBeUndefined();
+
+      sql.exec("DROP TRIGGER reject_v15_migration_marker");
+      instance.ensureSchema();
+      expect(sql.exec(
+        "SELECT name FROM sqlite_master WHERE type = 'index' AND name = ?",
+        indexName,
+      ).toArray()[0]?.name).toBe(indexName);
+      expect(sql.exec(
+        "SELECT version FROM orchestrator_schema_migrations WHERE version = 15",
+      ).toArray()[0]?.version).toBe(15);
+      expect(instance.ping()).toMatchObject({
+        ok: true,
+        schemaVersion: 15,
+        storage: { requiredIndexes: true },
+      });
+    });
+  });
 });

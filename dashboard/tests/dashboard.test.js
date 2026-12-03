@@ -10,7 +10,7 @@ test("snapshot is read-only and provenance-pinned", () => {
 });
 
 test("unknown states are never promoted to success", () => {
-  const values = Object.values(dashboardModel.statuses);
+  const values = Object.keys(dashboardModel.statuses);
   assert.ok(values.includes("unknown"));
   assert.ok(values.includes("not-established"));
   assert.ok(!values.includes("pass"));

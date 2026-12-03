@@ -167,6 +167,57 @@ describe("OrchestratorLedger atomic execution-start reservation", () => {
     });
   });
 
+  it("rejects a valid but non-assigned executor before Directory reservation or assertion consumption", async () => {
+    const ledger = ledgerFor("execution-start-competing-executor");
+    await runInDurableObject(ledger, async instance => {
+      const taskId = "execution-start-competing-executor-task";
+      const { now } = await makeTask(instance, taskId);
+      const competingWorkerId = "worker-execution-start-competing";
+      const claimOperationId = "claim-operation-competing-" + taskId;
+      const assertionNow = Date.now();
+      const workerAssertion = await createAgentWorkerAssertion(KEY_SET, "test", {
+        subject: competingWorkerId,
+        operation: "claimTask",
+        tenantId: TENANT_ID,
+        projectId: PROJECT_ID,
+        taskId,
+        claimOperationId,
+        nowMs: assertionNow,
+      });
+
+      const result = await instance.claimTask({
+        workerId: competingWorkerId,
+        workerAssertion,
+        claimOperationId,
+        leaseMs: 30_000,
+        now: assertionNow,
+        taskId,
+        tenantId: TENANT_ID,
+        projectId: PROJECT_ID,
+      });
+      expect(result).toEqual({ claimed: false, reason: "ASSIGNEE_MISMATCH" });
+      expect(leaseRow(instance, taskId)).toBeNull();
+      expect(startReceiptRows(instance, taskId)).toEqual([]);
+      expect(instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions WHERE jti = ?",
+        assertionJti(workerAssertion),
+      ).one().count).toBe(0);
+      expect(instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_execution_start_attempts WHERE task_id = ?",
+        taskId,
+      ).one().count).toBe(0);
+
+      const directory = env.TENANT_DIRECTORY.get(env.TENANT_DIRECTORY.idFromName(TENANT_ID));
+      const reservations = await runInDurableObject(directory, directoryInstance => (
+        directoryInstance.ctx.storage.sql.exec(
+          "SELECT COUNT(*) AS count FROM tenant_directory_execution_start_reservations WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
+          taskId, TENANT_ID, PROJECT_ID,
+        ).one().count
+      ));
+      expect(reservations).toBe(0);
+    });
+  });
+
   it("blocks execution when TenantDirectory membership is revoked before Start Reservation", async () => {
     const ledger = ledgerFor("execution-start-revocation-before-reservation");
     await runInDurableObject(ledger, async instance => {

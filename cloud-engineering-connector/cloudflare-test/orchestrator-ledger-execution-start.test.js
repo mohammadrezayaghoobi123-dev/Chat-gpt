@@ -283,6 +283,7 @@ describe("OrchestratorLedger atomic execution-start reservation", () => {
 
       // Reconstruct a v16-to-v17 upgrade: remove only the v17 marker/table.
       // The v17 Lease columns remain, as they do after an additive migration.
+      sql.exec("DELETE FROM orchestrator_schema_migrations WHERE version = 18");
       sql.exec("DELETE FROM orchestrator_schema_migrations WHERE version = 17");
       sql.exec("DROP TABLE orchestrator_execution_start_receipts");
       instance.ensureSchema();

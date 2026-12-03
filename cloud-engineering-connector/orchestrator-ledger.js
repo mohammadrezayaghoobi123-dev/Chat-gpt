@@ -972,10 +972,65 @@ export class OrchestratorLedger extends DurableObject {
         "BEGIN SELECT RAISE(ABORT, 'EXECUTION_START_RECEIPT_IMMUTABLE'); END"
       );
       if (!applied) {
+        // A pre-v17 active Lease has no cryptographically bound Directory
+        // reservation. Fence it exactly once at the migration boundary so an
+        // old Worker cannot renew or release it after Start Permits become
+        // mandatory. Do not synthesize receipts or authorization metadata.
+        const unsafeLegacyLease = sql.exec(
+          "SELECT task_id FROM orchestrator_execution_leases AS lease " +
+          "WHERE (lease.worker_id IS NOT NULL OR lease.lease_until <> 0 OR " +
+          "lease.start_reservation_id IS NOT NULL OR lease.execution_permit_jti IS NOT NULL) " +
+          "AND NOT EXISTS (" +
+            "SELECT 1 FROM orchestrator_execution_start_receipts AS receipt " +
+            "WHERE receipt.task_id = lease.task_id " +
+            "AND receipt.tenant_id = lease.tenant_id AND receipt.project_id = lease.project_id " +
+            "AND receipt.lease_generation = lease.lease_generation " +
+            "AND receipt.start_reservation_id = lease.start_reservation_id " +
+            "AND receipt.permit_jti = lease.execution_permit_jti" +
+          ") AND lease.lease_generation >= 9007199254740991 LIMIT 1"
+        ).toArray()[0];
+        if (unsafeLegacyLease) {
+          throw fail(
+            "Schema v17 cannot safely fence a legacy Lease generation outside the supported integer range.",
+            "LEDGER_SCHEMA_CORRUPT",
+          );
+        }
+        const fenceAt = Date.now();
+        sql.exec(
+          "UPDATE orchestrator_execution_leases AS lease " +
+          "SET worker_id = NULL, lease_generation = lease_generation + 1, " +
+          "lease_until = 0, updated_at = ?, start_reservation_id = NULL, execution_permit_jti = NULL " +
+          "WHERE (lease.worker_id IS NOT NULL OR lease.lease_until <> 0 OR " +
+          "lease.start_reservation_id IS NOT NULL OR lease.execution_permit_jti IS NOT NULL) " +
+          "AND NOT EXISTS (" +
+            "SELECT 1 FROM orchestrator_execution_start_receipts AS receipt " +
+            "WHERE receipt.task_id = lease.task_id " +
+            "AND receipt.tenant_id = lease.tenant_id AND receipt.project_id = lease.project_id " +
+            "AND receipt.lease_generation = lease.lease_generation " +
+            "AND receipt.start_reservation_id = lease.start_reservation_id " +
+            "AND receipt.permit_jti = lease.execution_permit_jti" +
+          ")",
+          fenceAt,
+        );
+        const remainingUnboundLease = sql.exec(
+          "SELECT task_id FROM orchestrator_execution_leases AS lease " +
+          "WHERE (lease.worker_id IS NOT NULL OR lease.lease_until <> 0) " +
+          "AND NOT EXISTS (" +
+            "SELECT 1 FROM orchestrator_execution_start_receipts AS receipt " +
+            "WHERE receipt.task_id = lease.task_id " +
+            "AND receipt.tenant_id = lease.tenant_id AND receipt.project_id = lease.project_id " +
+            "AND receipt.lease_generation = lease.lease_generation " +
+            "AND receipt.start_reservation_id = lease.start_reservation_id " +
+            "AND receipt.permit_jti = lease.execution_permit_jti" +
+          ") LIMIT 1"
+        ).toArray()[0];
+        if (remainingUnboundLease) {
+          throw fail("Schema v17 left an active Lease without a committed Start Permit receipt.", "LEDGER_SCHEMA_CORRUPT");
+        }
         sql.exec(
           "INSERT INTO orchestrator_schema_migrations (version, applied_at, description) VALUES (17, ?, ?)",
-          Date.now(),
-          "Bind every newly committed Lease generation to an immutable TenantDirectory reservation and one-time Start Permit JTI; preserve legacy Lease rows as unbound",
+          fenceAt,
+          "Bind new Lease generations to immutable Start Permit receipts; fence pre-v17 active Leases once and preserve legacy rows without fabricated authorization",
         );
       }
     });

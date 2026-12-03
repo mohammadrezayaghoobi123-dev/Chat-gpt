@@ -6,7 +6,7 @@ on:
       - feature/master-brain-atomic-dashboard-v1
     paths:
       - "dashboard/**"
-      - "docs/architecture/MASTER_BRAIN_IDENTITY_OWNERSHIP_CONTRACT_DRAFT_V0.md"
+      - "docs/architecture/**"
       - ".github/workflows/dashboard-ci.yml"
   pull_request:
     paths:

@@ -74,7 +74,9 @@ describe("OrchestratorLedger cross-tenant API isolation", () => {
       const assertion = async operation => createAgentWorkerAssertion(
         JSON.stringify({ test: keyHex }), "test", {
           subject: "worker-a", operation, tenantId: "tenant-beta",
-          projectId: "project-blue", taskId: task.taskId, nowMs: now,
+          projectId: "project-blue", taskId: task.taskId,
+          ...(operation === "claimTask" ? { claimOperationId: "claim-foreign-scope-" + task.taskId } : {}),
+          nowMs: now,
         },
       );
       const messageInputHash = "e".repeat(64);

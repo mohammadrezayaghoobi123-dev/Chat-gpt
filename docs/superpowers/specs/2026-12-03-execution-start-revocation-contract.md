@@ -20,7 +20,7 @@ This decision does not approve any runtime activation, secret creation, Cloudfla
 
 1. Current-main TenantDirectory.revokeMembership() changes membership status/version, disables affected active policies, advances each distinct policy-scope epoch, and appends the audit event inside one transactionSync transaction.
 2. Current-main TenantDirectory.authorizeProjectAction() reads membership status/version, the policy-scope epoch, and the selected exact-or-wildcard rule in one synchronous transaction.
-3. PR #557 adds an immutable Ledger-side Admission Receipt, but the current claimTask() path only tests that a matching receipt exists. A historical receipt is not evidence that the underlying membership and policy remain current.
+3. PR #557 now implements the source-level two-phase execution-start path: Ledger preflight persists a durable PREPARED attempt, TenantDirectory serializes membership/policy revalidation with an immutable Start Reservation, and Ledger finalization re-reads Task/Receipt/Lease before consuming the signed Start Permit and committing the Lease in one Ledger-local transaction. The system does not claim cross-Durable-Object ACID.
 4. Durable Objects have independent storage transactions. A Ledger transaction and a TenantDirectory transaction cannot be described as one ACID transaction.
 5. The currently inspected live Cloudflare inventory does not establish a deployed TenantDirectory, OrchestratorLedger, Admission Signer binding, or execution-permit key configuration. Source code or Wrangler configuration is not live-runtime evidence.
 
@@ -170,3 +170,19 @@ Existing v15 receipts are not backfilled with policy fields that were not captur
 
 **Current classification:** stale Task/Lease snapshot recovery is source-implemented and exact-head CI-tested; the broader protocol is still **NOT RELEASE-CLOSED**. Staging/Production remain **NOT AUTHORIZED**.
 
+
+
+## 9. Signing-key retirement and in-flight Permit issuance
+
+The following fail-closed invariants are now implemented and source-tested in PR #557:
+
+1. Ordinary execution-start provisioning may create the first tenant signing key only when the tenant has no signing-key history. It may resume a key row that is already in `provisioning`. If no key is `active` and the tenant has a `verify_only` or `revoked` key, ordinary claim handling must not silently provision a replacement; it returns `EXECUTION_START_SIGNER_UNAVAILABLE` until an explicit authenticated rotation workflow exists.
+2. The Signer RPC is an asynchronous trust boundary. After the signer returns a signature and the Directory verifies it against the captured public key, Directory re-reads the exact tenant/key row in its own local transaction. It returns the Permit only when the same key remains `active` and its public key and encrypted envelope are unchanged. If the key was retired or altered while signing was in flight, no Permit is returned; the immutable reservation remains for recovery.
+3. These checks do **not** implement the missing tenant-key lifecycle API. Authenticated create/rotation, `active -> verify_only -> revoked`, in-flight rotation coordination, idempotent retry, and recovery after partial rotation still require a separately designed and tested lifecycle workflow.
+4. A Permit already returned before a later key retirement is not retroactively described as canceled. The approved Start Reservation boundary and the existing short Permit validity window remain the governing execution semantics; no external-side-effect cancellation guarantee is claimed.
+
+### Deterministic ordering evidence
+
+- **Revoke-first:** membership revocation commits first; the subsequent Start Reservation is denied and no reservation row is created.
+- **Reserve-first:** the immutable Start Reservation commits first; membership revocation then commits; an exact retry returns the same reservation ID and request digest with a fresh short-lived Permit under the still-active signing key. Exactly one Directory reservation row remains.
+- A separate concurrent race test remains complementary. It does not replace these two deterministic ordering tests.

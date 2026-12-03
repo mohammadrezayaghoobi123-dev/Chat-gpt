@@ -348,9 +348,29 @@ describe("TenantDirectory execution-start reservation authority", () => {
       });
     }
 
+    const operationIdReuse = await makeReservationInput({
+      tenantId, projectId, principalId, taskId, action, resourceDigest,
+      executorId: "executor-operation-substitute",
+      startReservationId: "start-reservation-operation-substitute",
+      claimOperationId: firstInput.input.claimOperationId,
+      now: now + 3,
+      policyScopeEpoch: policy.policyScopeEpoch,
+      policyRuleVersion: policy.version,
+      policyDecisionId: policy.decisionId,
+      policyRuleResourceDigest: resourceDigest,
+    });
+    const operationConflict = await adapters.executionStartStore.reserveExecutionStart(operationIdReuse.input);
+    expect(operationConflict).toMatchObject({
+      reserved: false,
+      conflict: true,
+      reason: "CLAIM_OPERATION_CONFLICT",
+    });
+
     const secondInput = await makeReservationInput({
       tenantId, projectId, principalId, taskId, action, resourceDigest,
-      startReservationId: "start-reservation-second", now: now + 3,
+      startReservationId: "start-reservation-second",
+      claimOperationId: "claim-operation-second-" + taskId,
+      now: now + 4,
       policyScopeEpoch: policy.policyScopeEpoch,
       policyRuleVersion: policy.version,
       policyDecisionId: policy.decisionId,

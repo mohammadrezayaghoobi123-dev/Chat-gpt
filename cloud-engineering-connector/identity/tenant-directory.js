@@ -1068,6 +1068,7 @@ export class TenantDirectory extends DurableObject {
         reserved: true,
         replay: false,
         startReservationId,
+        claimOperationId,
         requestDigest,
         tenantId,
         projectId,

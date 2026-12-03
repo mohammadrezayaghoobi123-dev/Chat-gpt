@@ -52,6 +52,10 @@ export function createTenantDirectoryAdapters(namespace, selectedTenantId) {
         assertTenant(input);
         return stub.upsertProjectPolicy(input);
       },
+      async rotateExecutionSigningKey(input) {
+        assertTenant(input);
+        return stub.rotateExecutionSigningKey(input);
+      },
     }),
   });
 }

@@ -173,6 +173,59 @@ function recordExecutionStartFenceInTransaction(sql, {
   );
 }
 
+function fencePreparedExecutionStartAttemptInTransaction(sql, attempt, {
+  observedTaskRow,
+  observedLease,
+  reason,
+  nowMs,
+}) {
+  recordExecutionStartFenceInTransaction(sql, {
+    startReservationId: attempt.start_reservation_id,
+    requestDigest: attempt.request_digest,
+    taskId: attempt.task_id,
+    tenantId: attempt.tenant_id,
+    projectId: attempt.project_id,
+    claimOperationId: attempt.claim_operation_id,
+    leaseGeneration: attempt.lease_generation,
+    preflightTaskVersion: attempt.preflight_task_version,
+    observedTaskVersion: observedTaskRow?.version ?? null,
+    preflightLeaseGeneration: attempt.preflight_lease_generation,
+    observedLeaseGeneration: observedLease?.lease_generation ?? 0,
+    reason,
+    createdAt: nowMs,
+  });
+  sql.exec(
+    "UPDATE orchestrator_execution_start_attempts SET status = 'FENCED', fence_reason = ?, updated_at = ? " +
+      "WHERE start_reservation_id = ? AND status = 'PREPARED'",
+    reason, nowMs, attempt.start_reservation_id,
+  );
+  const updated = sql.exec(
+    "SELECT status, fence_reason FROM orchestrator_execution_start_attempts WHERE start_reservation_id = ?",
+    attempt.start_reservation_id,
+  ).toArray()[0];
+  if (!updated || updated.status !== "FENCED" || updated.fence_reason !== reason) {
+    throw fail("Execution-start attempt fence did not commit its terminal state.", "LEDGER_SCHEMA_CORRUPT");
+  }
+}
+
+function transitionExecutionStartAttemptInTransaction(sql, startReservationId, status, nowMs) {
+  if (!["COMMITTED", "REJECTED"].includes(status)) {
+    throw new TypeError("Unsupported execution-start attempt terminal state.");
+  }
+  sql.exec(
+    "UPDATE orchestrator_execution_start_attempts SET status = ?, updated_at = ? " +
+      "WHERE start_reservation_id = ? AND status = 'PREPARED'",
+    status, nowMs, startReservationId,
+  );
+  const updated = sql.exec(
+    "SELECT status FROM orchestrator_execution_start_attempts WHERE start_reservation_id = ?",
+    startReservationId,
+  ).toArray()[0];
+  if (!updated || updated.status !== status) {
+    throw fail("Execution-start attempt transition did not commit.", "LEDGER_SCHEMA_CORRUPT");
+  }
+}
+
 function taskFromRow(row) {
   return row ? parseJson(row.task_json, "task") : null;
 }
@@ -1182,6 +1235,87 @@ export class OrchestratorLedger extends DurableObject {
     if (fenceTable.length !== 1 || fenceTriggers.length !== 2) {
       throw fail("Schema version 19 requires append-only execution-start fence events.", "LEDGER_SCHEMA_CORRUPT");
     }
+
+    // Schema v20 persists the Ledger's claim intent before the Directory RPC.
+    // A prepared intent survives DO eviction; stale intents are terminally
+    // fenced so a late Phase-C response can never commit an obsolete Lease.
+    this.ctx.storage.transactionSync(() => {
+      const applied = sql.exec(
+        "SELECT version FROM orchestrator_schema_migrations WHERE version = 20",
+      ).toArray()[0];
+      sql.exec(
+        "CREATE TABLE IF NOT EXISTS orchestrator_execution_start_attempts (" +
+          "start_reservation_id TEXT PRIMARY KEY, " +
+          "request_digest TEXT NOT NULL CHECK(length(request_digest) = 64 AND request_digest NOT GLOB '*[^0-9a-f]*'), " +
+          "tenant_id TEXT NOT NULL, project_id TEXT NOT NULL, task_id TEXT NOT NULL, " +
+          "claim_operation_id TEXT NOT NULL, executor_id TEXT NOT NULL, " +
+          "lease_generation INTEGER NOT NULL CHECK(lease_generation > 0), " +
+          "task_digest TEXT NOT NULL CHECK(length(task_digest) = 64 AND task_digest NOT GLOB '*[^0-9a-f]*'), " +
+          "admission_receipt_digest TEXT NOT NULL CHECK(length(admission_receipt_digest) = 64 AND admission_receipt_digest NOT GLOB '*[^0-9a-f]*'), " +
+          "lease_digest TEXT NOT NULL CHECK(length(lease_digest) = 64 AND lease_digest NOT GLOB '*[^0-9a-f]*'), " +
+          "preflight_task_version INTEGER NOT NULL CHECK(preflight_task_version > 0), " +
+          "preflight_task_state TEXT NOT NULL CHECK(preflight_task_state IN ('SCHEDULED','RUNNING','VERIFYING')), " +
+          "preflight_task_updated_at INTEGER NOT NULL CHECK(preflight_task_updated_at > 0), " +
+          "preflight_lease_generation INTEGER NOT NULL CHECK(preflight_lease_generation >= 0), " +
+          "status TEXT NOT NULL CHECK(status IN ('PREPARED','COMMITTED','FENCED','REJECTED')), " +
+          "fence_reason TEXT CHECK(fence_reason IS NULL OR fence_reason IN ('TASK_SNAPSHOT_CHANGED','ADMISSION_RECEIPT_CHANGED','LEASE_SNAPSHOT_CHANGED','LEASE_GENERATION_CHANGED')), " +
+          "created_at INTEGER NOT NULL CHECK(created_at > 0), updated_at INTEGER NOT NULL CHECK(updated_at >= created_at), " +
+          "UNIQUE(tenant_id, project_id, claim_operation_id))"
+      );
+      sql.exec(
+        "CREATE UNIQUE INDEX IF NOT EXISTS orchestrator_execution_start_attempts_one_prepared_generation " +
+          "ON orchestrator_execution_start_attempts(tenant_id, project_id, task_id, lease_generation) " +
+          "WHERE status = 'PREPARED'"
+      );
+      sql.exec(
+        "CREATE INDEX IF NOT EXISTS orchestrator_execution_start_attempts_by_task " +
+          "ON orchestrator_execution_start_attempts(tenant_id, project_id, task_id, status, lease_generation)"
+      );
+      sql.exec(
+        "CREATE TRIGGER IF NOT EXISTS orchestrator_execution_start_attempts_transition_guard " +
+        "BEFORE UPDATE ON orchestrator_execution_start_attempts " +
+        "WHEN OLD.status <> 'PREPARED' OR NEW.status NOT IN ('COMMITTED','FENCED','REJECTED') OR " +
+        "NEW.start_reservation_id IS NOT OLD.start_reservation_id OR NEW.request_digest IS NOT OLD.request_digest OR " +
+        "NEW.tenant_id IS NOT OLD.tenant_id OR NEW.project_id IS NOT OLD.project_id OR NEW.task_id IS NOT OLD.task_id OR " +
+        "NEW.claim_operation_id IS NOT OLD.claim_operation_id OR NEW.executor_id IS NOT OLD.executor_id OR " +
+        "NEW.lease_generation IS NOT OLD.lease_generation OR NEW.task_digest IS NOT OLD.task_digest OR " +
+        "NEW.admission_receipt_digest IS NOT OLD.admission_receipt_digest OR NEW.lease_digest IS NOT OLD.lease_digest OR " +
+        "NEW.preflight_task_version IS NOT OLD.preflight_task_version OR NEW.preflight_task_state IS NOT OLD.preflight_task_state OR " +
+        "NEW.preflight_task_updated_at IS NOT OLD.preflight_task_updated_at OR " +
+        "NEW.preflight_lease_generation IS NOT OLD.preflight_lease_generation OR NEW.created_at IS NOT OLD.created_at OR " +
+        "NEW.updated_at < OLD.updated_at OR " +
+        "(NEW.status = 'FENCED' AND NEW.fence_reason IS NULL) OR " +
+        "(NEW.status <> 'FENCED' AND NEW.fence_reason IS NOT NULL) " +
+        "BEGIN SELECT RAISE(ABORT, 'EXECUTION_START_ATTEMPT_TRANSITION_INVALID'); END"
+      );
+      sql.exec(
+        "CREATE TRIGGER IF NOT EXISTS orchestrator_execution_start_attempts_no_delete " +
+        "BEFORE DELETE ON orchestrator_execution_start_attempts " +
+        "BEGIN SELECT RAISE(ABORT, 'EXECUTION_START_ATTEMPT_IMMUTABLE'); END"
+      );
+      if (!applied) {
+        sql.exec(
+          "INSERT INTO orchestrator_schema_migrations (version, applied_at, description) VALUES (20, ?, ?)",
+          Date.now(),
+          "Persist pre-Directory execution-start intent with one-way terminal transitions for eviction-safe reservation recovery",
+        );
+      }
+    });
+    const attemptTable = sql.exec(
+      "SELECT name FROM sqlite_master WHERE type='table' AND name='orchestrator_execution_start_attempts'",
+    ).toArray();
+    const attemptTriggers = sql.exec(
+      "SELECT name FROM sqlite_master WHERE type='trigger' AND name IN (" +
+        "'orchestrator_execution_start_attempts_transition_guard','orchestrator_execution_start_attempts_no_delete')",
+    ).toArray();
+    const attemptIndexes = sql.exec(
+      "SELECT name FROM sqlite_master WHERE type='index' AND name IN (" +
+        "'orchestrator_execution_start_attempts_one_prepared_generation'," +
+        "'orchestrator_execution_start_attempts_by_task')",
+    ).toArray();
+    if (attemptTable.length !== 1 || attemptTriggers.length !== 2 || attemptIndexes.length !== 2) {
+      throw fail("Schema version 20 requires durable execution-start attempts and one-way transition guards.", "LEDGER_SCHEMA_CORRUPT");
+    }
   }
 
   ping() {
@@ -1200,10 +1334,11 @@ export class OrchestratorLedger extends DurableObject {
       "orchestrator_ledger_clock",
       "orchestrator_execution_start_receipts",
       "orchestrator_execution_start_fence_events",
+      "orchestrator_execution_start_attempts",
     ].every(name => tableNames.has(name));
     return {
       ok: Number(result.ok) === 1 && requiredTablesOk,
-      schemaVersion: 19,
+      schemaVersion: 20,
       storage: {
         requiredTables: requiredTablesOk,
       },

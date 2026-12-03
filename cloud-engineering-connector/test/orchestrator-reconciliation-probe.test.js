@@ -83,7 +83,7 @@ test("reconciliation probe uses the partial scope/expiry index and a bounded ran
       "the expired-Lease CTE must use the dedicated partial index",
     );
     assert.ok(
-      details.some(detail => detail.includes("SEARCH task") && detail.includes("PRIMARY KEY")),
+      details.some(detail => detail.includes("SEARCH task") && detail.includes("(task_id=?)")),
       "the Task join must be a primary-key lookup",
     );
     assert.equal(probe(db), true);

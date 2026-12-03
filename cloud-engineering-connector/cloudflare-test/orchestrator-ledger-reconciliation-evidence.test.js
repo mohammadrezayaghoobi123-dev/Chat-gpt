@@ -247,6 +247,11 @@ describe("OrchestratorLedger trusted reconciliation evidence", () => {
     const ledger = ledgerFor("trusted-reconciliation-caller-clock-injection");
     await runInDurableObject(ledger, async instance => {
       await createScheduledTask(instance, taskId);
+      instance.ctx.storage.sql.exec(
+        "INSERT INTO orchestrator_ledger_clock (clock_domain, last_seen_ms) VALUES (?, ?)",
+        "worker:" + WORKER_ID,
+        NOW,
+      );
       const wallClock = vi.spyOn(Date, "now").mockReturnValue(NOW);
       try {
         const futureNow = NOW + 60_000;

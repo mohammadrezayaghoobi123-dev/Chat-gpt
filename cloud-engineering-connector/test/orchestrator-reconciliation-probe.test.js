@@ -74,7 +74,7 @@ test("reconciliation probe uses the partial scope/expiry index and a bounded ran
     );
     const details = plan.map(row => row.detail);
     assert.ok(
-      details.some(detail => detail.includes("SEARCH lease USING") && detail.includes(INDEX_NAME)),
+      details.some(detail => detail.includes("SEARCH orchestrator_execution_leases USING") && detail.includes(INDEX_NAME)),
       "the expired-Lease CTE must use the dedicated partial index",
     );
     assert.ok(

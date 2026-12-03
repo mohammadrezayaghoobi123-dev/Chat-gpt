@@ -159,6 +159,7 @@ describe("OrchestratorLedger cross-tenant API isolation", () => {
             tenantId: "tenant-beta",
             projectId: "project-blue",
             taskId: null,
+            claimOperationId: "claim-foreign-fallback",
             nowMs: now,
           },
         ),

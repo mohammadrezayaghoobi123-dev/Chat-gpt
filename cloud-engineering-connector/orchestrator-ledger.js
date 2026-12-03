@@ -1050,6 +1050,43 @@ export class OrchestratorLedger extends DurableObject {
       throw fail("Schema version 17 requires immutable execution-start receipts and Lease permit bindings.", "LEDGER_SCHEMA_CORRUPT");
     }
 
+    // Schema v18 adds a durable idempotency identity for each logical claim.
+    // Existing v17 receipts remain NULL; no historical operation ID is guessed.
+    this.ctx.storage.transactionSync(() => {
+      const applied = sql.exec(
+        "SELECT version FROM orchestrator_schema_migrations WHERE version = 18",
+      ).toArray()[0];
+      const columns = new Set(
+        sql.exec("PRAGMA table_info(orchestrator_execution_start_receipts)")
+          .toArray().map(row => row.name),
+      );
+      if (!columns.has("claim_operation_id")) {
+        sql.exec("ALTER TABLE orchestrator_execution_start_receipts ADD COLUMN claim_operation_id TEXT");
+      }
+      sql.exec(
+        "CREATE UNIQUE INDEX IF NOT EXISTS orchestrator_execution_start_claim_operation_unique " +
+        "ON orchestrator_execution_start_receipts(tenant_id, project_id, claim_operation_id) " +
+        "WHERE claim_operation_id IS NOT NULL",
+      );
+      if (!applied) {
+        sql.exec(
+          "INSERT INTO orchestrator_schema_migrations (version, applied_at, description) VALUES (18, ?, ?)",
+          Date.now(),
+          "Bind immutable Start Permit receipts to a caller-signed logical Claim Operation ID; preserve legacy rows as NULL",
+        );
+      }
+    });
+    const claimOperationColumns = new Set(
+      sql.exec("PRAGMA table_info(orchestrator_execution_start_receipts)")
+        .toArray().map(row => row.name),
+    );
+    const claimOperationIndex = sql.exec(
+      "SELECT name FROM sqlite_master WHERE type='index' AND name='orchestrator_execution_start_claim_operation_unique'",
+    ).toArray();
+    if (!claimOperationColumns.has("claim_operation_id") || claimOperationIndex.length !== 1) {
+      throw fail("Schema version 18 requires the unique claim-operation receipt index.", "LEDGER_SCHEMA_CORRUPT");
+    }
+
   }
 
   ping() {
@@ -1070,7 +1107,7 @@ export class OrchestratorLedger extends DurableObject {
     ].every(name => tableNames.has(name));
     return {
       ok: Number(result.ok) === 1 && requiredTablesOk,
-      schemaVersion: 17,
+      schemaVersion: 18,
       storage: {
         requiredTables: requiredTablesOk,
       },
@@ -1652,17 +1689,18 @@ export class OrchestratorLedger extends DurableObject {
     });
   }
 
-  async claimTask({ workerId, workerAssertion, leaseMs, now, taskId, tenantId, projectId, reconciliationEvidence } = {}) {
+  async claimTask({ workerId, workerAssertion, leaseMs, now, taskId, tenantId, projectId, reconciliationEvidence, claimOperationId } = {}) {
     if (!hasTenantProjectScope(tenantId, projectId)) {
       return { claimed: false, reason: "TENANT_PROJECT_SCOPE_REQUIRED" };
     }
     identifier(workerId, "workerId");
+    identifier(claimOperationId, "claimOperationId");
     validLeaseMs(leaseMs);
     timestamp(now);
     let verifiedAssertion;
     try {
       verifiedAssertion = await verifyWorkerAssertion(this.env?.LEDGER_WORKER_ASSERTION_KEYS, workerAssertion, {
-        subject: workerId, role: "agent", operation: "claimTask", tenantId, projectId, taskId: taskId ?? null, nowMs: now,
+        subject: workerId, role: "agent", operation: "claimTask", tenantId, projectId, taskId: taskId ?? null, claimOperationId, nowMs: now,
       });
     } catch {
       return { claimed: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
@@ -1706,6 +1744,59 @@ export class OrchestratorLedger extends DurableObject {
         return { ok: false, reason: "RECONCILIATION_REQUIRED" };
       }
       pruneConsumedReconciliationEvidenceInTransaction(sql, tenantId, projectId, confirmedNowMs);
+
+      // A committed claim is replayable only by the same caller-generated,
+      // assertion-bound logical operation ID. A new operation targeting the
+      // same Task must not inherit another operation's successful response.
+      const operationReceipt = sql.exec(
+        "SELECT * FROM orchestrator_execution_start_receipts " +
+        "WHERE tenant_id = ? AND project_id = ? AND claim_operation_id = ?",
+        tenantId, projectId, claimOperationId,
+      ).toArray()[0];
+      if (operationReceipt) {
+        if ((taskId && operationReceipt.task_id !== taskId) ||
+            operationReceipt.executor_id !== workerId ||
+            operationReceipt.claim_operation_id !== claimOperationId) {
+          return { ok: false, reason: "CLAIM_OPERATION_CONFLICT" };
+        }
+        const operationTaskRow = sql.exec(
+          "SELECT * FROM orchestrator_tasks WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
+          operationReceipt.task_id, tenantId, projectId,
+        ).toArray()[0];
+        const operationLease = sql.exec(
+          "SELECT * FROM orchestrator_execution_leases WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
+          operationReceipt.task_id, tenantId, projectId,
+        ).toArray()[0];
+        const operationTask = operationTaskRow ? taskFromRow(operationTaskRow) : null;
+        const operationExecutor = operationTask?.executorId ?? operationTask?.assignedAgentId;
+        if (!operationTaskRow || !operationLease ||
+            operationExecutor !== workerId ||
+            operationReceipt.lease_generation !== operationLease.lease_generation ||
+            operationReceipt.start_reservation_id !== operationLease.start_reservation_id ||
+            operationReceipt.permit_jti !== operationLease.execution_permit_jti ||
+            operationLease.worker_id !== workerId ||
+            operationLease.lease_until <= confirmedNowMs) {
+          return { ok: false, reason: "CLAIM_OPERATION_NOT_ACTIVE" };
+        }
+        const consumedNowMs = consumeWorkerAssertion(sql, verifiedAssertion, confirmedNowMs);
+        if (consumedNowMs === null) return { ok: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
+        return {
+          ok: true,
+          replay: true,
+          result: {
+            claimed: true,
+            replay: true,
+            task: operationTask,
+            workerId,
+            leaseGeneration: operationLease.lease_generation,
+            leaseUntil: operationLease.lease_until,
+            reconciliationRequired: false,
+            startReservationId: operationReceipt.start_reservation_id,
+            executionPermitJti: operationReceipt.permit_jti,
+            claimOperationId,
+          },
+        };
+      }
 
       let row;
       if (taskId) {
@@ -1826,7 +1917,8 @@ export class OrchestratorLedger extends DurableObject {
         ).toArray()[0];
         if (existingReceipt &&
             existingReceipt.start_reservation_id === lease.start_reservation_id &&
-            existingReceipt.permit_jti === lease.execution_permit_jti) {
+            existingReceipt.permit_jti === lease.execution_permit_jti &&
+            existingReceipt.claim_operation_id === claimOperationId) {
           const consumedNowMs = consumeWorkerAssertion(sql, verifiedAssertion, confirmedNowMs);
           if (consumedNowMs === null) return { ok: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
           return {
@@ -1842,6 +1934,7 @@ export class OrchestratorLedger extends DurableObject {
               reconciliationRequired: false,
               startReservationId: existingReceipt.start_reservation_id,
               executionPermitJti: existingReceipt.permit_jti,
+              claimOperationId,
             },
           };
         }
@@ -1942,6 +2035,7 @@ export class OrchestratorLedger extends DurableObject {
       taskState: preflight.taskState,
       executorId: workerId,
       leaseGeneration: preflight.leaseGeneration,
+      claimOperationId,
     };
     const startReservationId = "start-" + await sha256Canonical(reservationIdentity);
     const request = { ...reservationIdentity, startReservationId };
@@ -1999,7 +2093,7 @@ export class OrchestratorLedger extends DurableObject {
       "tenantId", "projectId", "principalId", "taskId", "admissionId", "admissionReceiptJti",
       "taskDigest", "executorId", "taskVersion", "taskState", "leaseGeneration",
       "membershipId", "membershipVersion", "policyScopeEpoch", "policyRuleVersion",
-      "policyDecisionId", "policyRuleResourceDigest", "action", "resourceDigest",
+      "policyDecisionId", "policyRuleResourceDigest", "action", "resourceDigest", "claimOperationId",
     ];
     const mismatchedResponseFields = responseFields.filter(field => directoryResult[field] !== request[field]);
     if (mismatchedResponseFields.length > 0) {
@@ -2100,7 +2194,8 @@ export class OrchestratorLedger extends DurableObject {
         if (currentLease && currentLease.worker_id === workerId &&
             currentLease.lease_generation === committedReceipt.lease_generation &&
             currentLease.start_reservation_id === committedReceipt.start_reservation_id &&
-            currentLease.execution_permit_jti === committedReceipt.permit_jti) {
+            currentLease.execution_permit_jti === committedReceipt.permit_jti &&
+            committedReceipt.claim_operation_id === claimOperationId) {
           const consumedNowMs = consumeWorkerAssertion(sql, verifiedAssertion, confirmedNowMs);
           if (consumedNowMs === null) return { claimed: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
           return {
@@ -2113,6 +2208,7 @@ export class OrchestratorLedger extends DurableObject {
             reconciliationRequired: false,
             startReservationId: committedReceipt.start_reservation_id,
             executionPermitJti: committedReceipt.permit_jti,
+            claimOperationId,
           };
         }
         return { claimed: false, reason: "EXECUTION_START_RESERVATION_CONFLICT" };
@@ -2181,12 +2277,12 @@ export class OrchestratorLedger extends DurableObject {
       sql.exec(
         "INSERT INTO orchestrator_execution_start_receipts (" +
           "start_reservation_id, permit_jti, task_id, tenant_id, project_id, principal_id, executor_id, " +
-          "lease_generation, request_digest, permit_digest, issued_at, expires_at, consumed_at" +
-        ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+          "lease_generation, request_digest, permit_digest, issued_at, expires_at, consumed_at, claim_operation_id" +
+        ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         startReservationId, verifiedPermit.jti, preflight.taskId, tenantId, projectId,
         preflight.admissionReceipt.principalId, workerId, preflight.leaseGeneration,
         requestDigest, permitDigest, verifiedPermit.issuedAt, verifiedPermit.expiresAt,
-        consumedNowMs,
+        consumedNowMs, claimOperationId,
       );
       if (currentLease) {
         sql.exec(
@@ -2213,6 +2309,7 @@ export class OrchestratorLedger extends DurableObject {
         reconciliationRequired: preflight.reconciliationRequired,
         startReservationId,
         executionPermitJti: verifiedPermit.jti,
+        claimOperationId,
       };
     });
   }

@@ -186,3 +186,12 @@ The following fail-closed invariants are now implemented and source-tested in PR
 - **Revoke-first:** membership revocation commits first; the subsequent Start Reservation is denied and no reservation row is created.
 - **Reserve-first:** the immutable Start Reservation commits first; membership revocation then commits; an exact retry returns the same reservation ID and request digest with a fresh short-lived Permit under the still-active signing key. Exactly one Directory reservation row remains.
 - A separate concurrent race test remains complementary. It does not replace these two deterministic ordering tests.
+
+
+## 10. Executor binding and cross-task Permit replay
+
+- A valid Worker Assertion is necessary but not sufficient to start execution. Before the Ledger asks TenantDirectory to reserve a Start, the authenticated Worker ID must equal the executor assigned in the current Task projection. A different valid Worker receives `ASSIGNEE_MISMATCH` before a Directory reservation, Ledger PREPARED attempt, Lease, Start Receipt, or Worker Assertion consumption is created.
+- The Start Permit is bound to the exact Tenant, Project, Principal, Task ID and digest, Admission Receipt identity, membership/policy snapshot, executor, expected Lease Generation, claimOperationId, startReservationId and canonical request digest. Replaying a signed Permit from another Task/reservation must fail verification even when the signing key is valid for the same tenant.
+- A rejected replayed Permit does not authorize or mutate a Lease and does not consume the Worker's Assertion. The Ledger's PREPARED intent and the immutable Directory reservation remain recoverable. An exact Retry of the same logical operation reuses that reservation and may obtain a fresh short-lived Permit; it must not allocate another reservation or inherit a different Task's Permit JTI.
+- These semantics are source-tested with a valid-but-unassigned competing Worker and a real TenantDirectory response whose Permit is deliberately substituted from another Task. The test verifies rejection before Lease/Assertion consumption and successful retry using the same stable reservation.
+

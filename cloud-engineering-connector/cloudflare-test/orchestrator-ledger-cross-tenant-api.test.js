@@ -71,11 +71,12 @@ describe("OrchestratorLedger cross-tenant API isolation", () => {
         task.taskId, "worker-a", now + 10_000, now - 40, task.tenantId, task.projectId,
       );
 
+      const claimOperationId = "claim-foreign-scope-" + task.taskId;
       const assertion = async operation => createAgentWorkerAssertion(
         JSON.stringify({ test: keyHex }), "test", {
           subject: "worker-a", operation, tenantId: "tenant-beta",
           projectId: "project-blue", taskId: task.taskId,
-          ...(operation === "claimTask" ? { claimOperationId: "claim-foreign-scope-" + task.taskId } : {}),
+          ...(operation === "claimTask" ? { claimOperationId } : {}),
           nowMs: now,
         },
       );

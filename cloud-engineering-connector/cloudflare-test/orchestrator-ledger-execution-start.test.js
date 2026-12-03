@@ -1,5 +1,5 @@
 import { env } from "cloudflare:workers";
-import { runInDurableObject } from "cloudflare:test";
+import { evictDurableObject, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it, vi } from "vitest";
 import { createAgentWorkerAssertion } from "../orchestrator-worker-identity.js";
 import { createTenantDirectoryAdminAssertion } from "../identity/tenant-directory-assertion.js";
@@ -266,6 +266,89 @@ describe("OrchestratorLedger atomic execution-start reservation", () => {
         lease_generation: 1,
       });
       expect(startReceiptRows(instance, taskId)).toHaveLength(1);
+    });
+  });
+
+  it("reuses the immutable Directory reservation after Ledger eviction following a local transaction abort", async () => {
+    const ledger = ledgerFor("execution-start-ledger-eviction-retry");
+    const taskId = "execution-start-ledger-eviction-task";
+    const claimOperationId = "claim-operation-ledger-eviction-" + taskId;
+    let now;
+    let reservationId;
+    let originalInstance;
+
+    await runInDurableObject(ledger, async instance => {
+      const { created, now: createdAt } = await makeTask(instance, taskId);
+      now = createdAt;
+      const firstAssertion = await agentAssertion("claimTask", taskId, now + 1, claimOperationId);
+      instance.ctx.storage.sql.exec(`
+        CREATE TRIGGER reject_eviction_execution_start_receipt
+        BEFORE INSERT ON orchestrator_execution_start_receipts
+        WHEN NEW.task_id = 'execution-start-ledger-eviction-task'
+        BEGIN
+          SELECT RAISE(ABORT, 'forced_eviction_execution_start_receipt_abort');
+        END
+      `);
+
+      await expect(claim(instance, taskId, now + 1, firstAssertion, 30_000, claimOperationId))
+        .rejects.toThrow("forced_eviction_execution_start_receipt_abort");
+      expect(leaseRow(instance, taskId)).toBeNull();
+      expect(startReceiptRows(instance, taskId)).toEqual([]);
+      expect(instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions WHERE jti = ?",
+        assertionJti(firstAssertion),
+      ).one().count).toBe(0);
+
+      const directoryStub = env.TENANT_DIRECTORY.get(
+        env.TENANT_DIRECTORY.idFromName(created.admissionReceipt.tenantId),
+      );
+      const reservations = await runInDurableObject(directoryStub, directory => (
+        directory.ctx.storage.sql.exec(
+          "SELECT start_reservation_id, request_digest FROM tenant_directory_execution_start_reservations WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
+          taskId, TENANT_ID, PROJECT_ID,
+        ).toArray()
+      ));
+      expect(reservations).toHaveLength(1);
+      reservationId = reservations[0].start_reservation_id;
+
+      instance.ctx.storage.sql.exec("DROP TRIGGER reject_eviction_execution_start_receipt");
+      instance.__testEvictionSentinel = "volatile-ledger-before-eviction";
+      originalInstance = instance;
+    });
+
+    await evictDurableObject(ledger);
+
+    await runInDurableObject(ledger, async instance => {
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = KEY_SET;
+      instance.env.LEDGER_WORKER_ASSERTION_ACTIVE_KID = "test";
+      expect(instance).not.toBe(originalInstance);
+      expect(instance.__testEvictionSentinel).toBeUndefined();
+
+      const retryAssertion = await agentAssertion("claimTask", taskId, now + 2, claimOperationId);
+      const retried = await claim(instance, taskId, now + 2, retryAssertion, 30_000, claimOperationId);
+      expect(retried).toMatchObject({
+        claimed: true,
+        leaseGeneration: 1,
+        startReservationId: reservationId,
+        claimOperationId,
+      });
+      expect(leaseRow(instance, taskId)).toMatchObject({
+        worker_id: WORKER_ID,
+        lease_generation: 1,
+        start_reservation_id: reservationId,
+        execution_permit_jti: retried.executionPermitJti,
+      });
+      expect(startReceiptRows(instance, taskId)).toHaveLength(1);
+
+      const directoryStub = env.TENANT_DIRECTORY.get(env.TENANT_DIRECTORY.idFromName(TENANT_ID));
+      const reservations = await runInDurableObject(directoryStub, directory => (
+        directory.ctx.storage.sql.exec(
+          "SELECT start_reservation_id, request_digest FROM tenant_directory_execution_start_reservations WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
+          taskId, TENANT_ID, PROJECT_ID,
+        ).toArray()
+      ));
+      expect(reservations).toHaveLength(1);
+      expect(reservations[0].start_reservation_id).toBe(reservationId);
     });
   });
 

@@ -420,6 +420,38 @@ describe("OrchestratorLedger atomic execution-start reservation", () => {
       expect(firstReservations).toHaveLength(1);
       expect(firstReservations[0].lease_generation).toBe(1);
 
+      const firstFence = instance.ctx.storage.sql.exec(
+        "SELECT start_reservation_id, request_digest, task_id, tenant_id, project_id, claim_operation_id, " +
+          "lease_generation, preflight_task_version, observed_task_version, preflight_lease_generation, " +
+          "observed_lease_generation, reason FROM orchestrator_execution_start_fence_events WHERE start_reservation_id = ?",
+        firstReservations[0].start_reservation_id,
+      ).toArray()[0];
+      expect(firstFence).toMatchObject({
+        start_reservation_id: firstReservations[0].start_reservation_id,
+        task_id: taskId,
+        tenant_id: TENANT_ID,
+        project_id: PROJECT_ID,
+        claim_operation_id: originalClaimOperationId,
+        lease_generation: 1,
+        preflight_task_version: 1,
+        observed_task_version: 2,
+        preflight_lease_generation: 0,
+        observed_lease_generation: 0,
+        reason: "TASK_SNAPSHOT_CHANGED",
+      });
+      expect(instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions WHERE jti = ?",
+        assertionJti(originalAssertion),
+      ).one().count).toBe(0);
+      expect(() => instance.ctx.storage.sql.exec(
+        "UPDATE orchestrator_execution_start_fence_events SET reason = 'LEASE_SNAPSHOT_CHANGED' WHERE start_reservation_id = ?",
+        firstFence.start_reservation_id,
+      )).toThrow();
+      expect(() => instance.ctx.storage.sql.exec(
+        "DELETE FROM orchestrator_execution_start_fence_events WHERE start_reservation_id = ?",
+        firstFence.start_reservation_id,
+      )).toThrow();
+
       const recoveryAssertion = await agentAssertion(
         "claimTask", taskId, now + 3, recoveryClaimOperationId,
       );
@@ -436,7 +468,142 @@ describe("OrchestratorLedger atomic execution-start reservation", () => {
         worker_id: WORKER_ID,
         lease_generation: 2,
       });
+      const committedReceipts = startReceiptRows(instance, taskId);
+      expect(committedReceipts).toHaveLength(1);
+      expect(committedReceipts[0]).toMatchObject({
+        start_reservation_id: recovered.startReservationId,
+        lease_generation: 2,
+        claim_operation_id: recoveryClaimOperationId,
+      });
+      const allReservations = await runInDurableObject(directory, directoryInstance => (
+        directoryInstance.ctx.storage.sql.exec(
+          "SELECT start_reservation_id, lease_generation FROM tenant_directory_execution_start_reservations " +
+            "WHERE tenant_id = ? AND project_id = ? AND task_id = ? ORDER BY lease_generation",
+          TENANT_ID, PROJECT_ID, taskId,
+        ).toArray()
+      ));
+      expect(allReservations.map(row => row.lease_generation)).toEqual([1, 2]);
+
+      const sameOperationRetryAssertion = await agentAssertion(
+        "claimTask", taskId, now + 4, originalClaimOperationId,
+      );
+      const sameOperationRetry = await claim(
+        instance, taskId, now + 4, sameOperationRetryAssertion, 30_000, originalClaimOperationId,
+      );
+      expect(sameOperationRetry).toEqual({ claimed: false, reason: "EXECUTION_START_STALE" });
+    });
+  });
+
+  it("fences a stale Lease snapshot and recovers with a later Ledger Lease generation", async () => {
+    const ledger = ledgerFor("execution-start-stale-lease-recovery");
+    const taskId = "execution-start-stale-lease-task";
+    const originalClaimOperationId = "claim-operation-stale-lease-original-" + taskId;
+    const recoveryClaimOperationId = "claim-operation-stale-lease-recovery-" + taskId;
+
+    await runInDurableObject(ledger, async instance => {
+      const { now } = await makeTask(instance, taskId);
+      const sql = instance.ctx.storage.sql;
+      sql.exec(
+        "INSERT INTO orchestrator_execution_leases " +
+          "(task_id, worker_id, lease_generation, lease_until, updated_at, tenant_id, project_id) " +
+          "VALUES (?, NULL, 1, 0, ?, ?, ?)",
+        taskId, now, TENANT_ID, PROJECT_ID,
+      );
+
+      const originalAssertion = await agentAssertion(
+        "claimTask", taskId, now + 1, originalClaimOperationId,
+      );
+      const originalNamespace = instance.env.TENANT_DIRECTORY;
+      let mutated = false;
+      instance.env.TENANT_DIRECTORY = {
+        idFromName: name => originalNamespace.idFromName(name),
+        get: id => {
+          const directory = originalNamespace.get(id);
+          return {
+            reserveExecutionStart: async input => {
+              const reserved = await directory.reserveExecutionStart(input);
+              if (reserved.reserved) {
+                sql.exec(
+                  "UPDATE orchestrator_execution_leases SET lease_generation = ?, updated_at = ? " +
+                    "WHERE task_id = ? AND tenant_id = ? AND project_id = ? AND lease_generation = ?",
+                  2, now + 2, taskId, TENANT_ID, PROJECT_ID, 1,
+                );
+                mutated = true;
+              }
+              return reserved;
+            },
+          };
+        },
+      };
+
+      let stale;
+      try {
+        stale = await claim(
+          instance, taskId, now + 1, originalAssertion, 30_000, originalClaimOperationId,
+        );
+      } finally {
+        instance.env.TENANT_DIRECTORY = originalNamespace;
+      }
+
+      expect(mutated).toBe(true);
+      expect(stale).toEqual({ claimed: false, reason: "EXECUTION_START_STALE" });
+      expect(leaseRow(instance, taskId)).toMatchObject({
+        worker_id: null,
+        lease_generation: 2,
+        lease_until: 0,
+      });
+      expect(startReceiptRows(instance, taskId)).toEqual([]);
+
+      const directory = originalNamespace.get(originalNamespace.idFromName(TENANT_ID));
+      const firstReservations = await runInDurableObject(directory, directoryInstance => (
+        directoryInstance.ctx.storage.sql.exec(
+          "SELECT start_reservation_id, lease_generation FROM tenant_directory_execution_start_reservations " +
+            "WHERE tenant_id = ? AND project_id = ? AND task_id = ?",
+          TENANT_ID, PROJECT_ID, taskId,
+        ).toArray()
+      ));
+      expect(firstReservations).toHaveLength(1);
+      expect(firstReservations[0].lease_generation).toBe(2);
+
+      const fence = sql.exec(
+        "SELECT * FROM orchestrator_execution_start_fence_events WHERE start_reservation_id = ?",
+        firstReservations[0].start_reservation_id,
+      ).one();
+      expect(fence).toMatchObject({
+        claim_operation_id: originalClaimOperationId,
+        lease_generation: 2,
+        preflight_task_version: 1,
+        observed_task_version: 1,
+        preflight_lease_generation: 1,
+        observed_lease_generation: 2,
+        reason: "LEASE_SNAPSHOT_CHANGED",
+      });
+
+      const recoveryAssertion = await agentAssertion(
+        "claimTask", taskId, now + 3, recoveryClaimOperationId,
+      );
+      const recovered = await claim(
+        instance, taskId, now + 3, recoveryAssertion, 30_000, recoveryClaimOperationId,
+      );
+      expect(recovered).toMatchObject({
+        claimed: true,
+        workerId: WORKER_ID,
+        leaseGeneration: 3,
+        claimOperationId: recoveryClaimOperationId,
+      });
+      expect(leaseRow(instance, taskId)).toMatchObject({
+        worker_id: WORKER_ID,
+        lease_generation: 3,
+      });
       expect(startReceiptRows(instance, taskId)).toHaveLength(1);
+      const allReservations = await runInDurableObject(directory, directoryInstance => (
+        directoryInstance.ctx.storage.sql.exec(
+          "SELECT lease_generation FROM tenant_directory_execution_start_reservations " +
+            "WHERE tenant_id = ? AND project_id = ? AND task_id = ? ORDER BY lease_generation",
+          TENANT_ID, PROJECT_ID, taskId,
+        ).toArray()
+      ));
+      expect(allReservations.map(row => row.lease_generation)).toEqual([2, 3]);
     });
   });
 
@@ -453,8 +620,10 @@ describe("OrchestratorLedger atomic execution-start reservation", () => {
         taskId, WORKER_ID, 7, now + 5_000, now, TENANT_ID, PROJECT_ID,
       );
 
-      // Reconstruct a v16-to-v17 upgrade: remove only the v17 marker/table.
-      // The v17 Lease columns remain, as they do after an additive migration.
+      // Reconstruct a pre-v17 schema, including the later append-only fence table.
+      // The additive Lease columns remain, as they do after a v17 migration.
+      sql.exec("DELETE FROM orchestrator_schema_migrations WHERE version = 19");
+      sql.exec("DROP TABLE orchestrator_execution_start_fence_events");
       sql.exec("DELETE FROM orchestrator_schema_migrations WHERE version = 18");
       sql.exec("DELETE FROM orchestrator_schema_migrations WHERE version = 17");
       sql.exec("DROP TABLE orchestrator_execution_start_receipts");
@@ -472,7 +641,7 @@ describe("OrchestratorLedger atomic execution-start reservation", () => {
         start_reservation_id: null,
         execution_permit_jti: null,
       });
-      expect(instance.ping()).toMatchObject({ ok: true, schemaVersion: 18 });
+      expect(instance.ping()).toMatchObject({ ok: true, schemaVersion: 19 });
 
       // The marker makes fencing a one-time migration effect.
       instance.ensureSchema();

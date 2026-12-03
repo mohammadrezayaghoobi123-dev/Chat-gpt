@@ -33,21 +33,25 @@ async function createScheduledTask(instance, taskId) {
   });
 }
 
-async function agentAssertion(operation, taskId, now) {
+async function agentAssertion(operation, taskId, now,
+  claimOperationId = "claim-" + (taskId ?? "candidate") + "-" + now) {
   return createAgentWorkerAssertion(KEY_SET, "test", {
     subject: WORKER_ID,
     operation,
     tenantId: TENANT_ID,
     projectId: PROJECT_ID,
     taskId,
+    ...(operation === "claimTask" ? { claimOperationId } : {}),
     nowMs: now,
   });
 }
 
-async function claimTask(instance, taskId, now, workerAssertion, leaseMs = 30_000, manageClock = true) {
+async function claimTask(instance, taskId, now, workerAssertion, leaseMs = 30_000, manageClock = true,
+  claimOperationId = "claim-" + (taskId ?? "candidate") + "-" + now) {
   const operation = () => instance.claimTask({
     workerId: WORKER_ID,
     workerAssertion,
+    claimOperationId,
     leaseMs,
     now,
     ...(taskId === null ? {} : { taskId }),
@@ -156,36 +160,37 @@ describe("OrchestratorLedger Claim Candidate and execution Lease lifecycle", () 
       const taskId = "concurrent-claim-task";
       await createScheduledTask(instance, taskId);
       const now = NOW + 2;
-      const assertions = await Promise.all([
-        agentAssertion("claimTask", taskId, now),
-        agentAssertion("claimTask", taskId, now),
-      ]);
+      const operationIds = ["claim-operation-concurrent-a", "claim-operation-concurrent-b"];
+      const assertions = await Promise.all(operationIds.map(operationId =>
+        agentAssertion("claimTask", taskId, now, operationId),
+      ));
       const wallClock = vi.spyOn(Date, "now").mockReturnValue(now);
       let results;
       try {
         results = await Promise.all(
-          assertions.map(assertion => claimTask(instance, taskId, now, assertion, 30_000, false)),
+          assertions.map((assertion, index) =>
+            claimTask(instance, taskId, now, assertion, 30_000, false, operationIds[index]),
+          ),
         );
       } finally {
         wallClock.mockRestore();
       }
 
-      // Both identical in-flight calls resolve to the same committed claim.
-      // The replay is successful for idempotent recovery, but it must not
-      // allocate another Lease Generation or consume a second Directory reservation.
+      // Independent logical claim operations must not inherit the same
+      // Lease success merely because they target the same Task and executor.
       const claimed = results.filter(result => result.claimed);
-      expect(claimed).toHaveLength(2);
-      expect(claimed.filter(result => result.replay !== true)).toHaveLength(1);
-      expect(claimed.filter(result => result.replay === true)).toHaveLength(1);
-      expect(new Set(claimed.map(result => [
-        result.leaseGeneration,
-        result.startReservationId,
-        result.executionPermitJti,
-      ].join(":"))).size).toBe(1);
+      const rejected = results.filter(result => !result.claimed);
+      expect(claimed).toHaveLength(1);
+      expect(rejected).toHaveLength(1);
       expect(claimed[0]).toMatchObject({
         claimed: true,
+        replay: false,
         workerId: WORKER_ID,
         leaseGeneration: 1,
+      });
+      expect(rejected[0]).toMatchObject({
+        claimed: false,
+        reason: "NO_TASK_AVAILABLE",
       });
       expect(leaseRow(instance, taskId)).toMatchObject({
         worker_id: WORKER_ID,

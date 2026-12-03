@@ -458,6 +458,91 @@ describe("TenantDirectory execution-start reservation authority", () => {
     });
   });
 
+  it("does not return a permit when its signing key is revoked during the signer RPC", async () => {
+    const tenantId = "tenant-start-key-revoked-in-flight";
+    const projectId = "project-start-key-revoked-in-flight";
+    const principalId = "principal-start-key-revoked-in-flight";
+    const action = "task.create";
+    const resourceDigest = await sha256("resource-start-key-revoked-in-flight");
+    const now = Date.now();
+    const { policy } = await provisionAllow(tenantId, projectId, principalId, action, resourceDigest, now);
+    const adapters = adaptersFor(tenantId);
+    const firstReservation = await makeReservationInput({
+      tenantId,
+      projectId,
+      principalId,
+      taskId: "task-start-key-revoked-in-flight-first",
+      action,
+      resourceDigest,
+      now: now + 2,
+      policyScopeEpoch: policy.policyScopeEpoch,
+      policyRuleVersion: policy.version,
+      policyDecisionId: policy.decisionId,
+      policyRuleResourceDigest: resourceDigest,
+    });
+    const first = await adapters.executionStartStore.reserveExecutionStart(firstReservation.input);
+    expect(first).toMatchObject({
+      reserved: true,
+      permitIssued: true,
+      startPermitKey: { status: "active", algorithm: "Ed25519" },
+    });
+
+    let signerCalls = 0;
+    await runInDurableObject(firstReservation.stub, instance => {
+      const originalSigner = instance.env.ADMISSION_SIGNER;
+      instance.env.ADMISSION_SIGNER = {
+        fetch: async request => {
+          const url = new URL(request.url);
+          if (url.pathname === "/internal/v1/sign") {
+            signerCalls += 1;
+            instance.ctx.storage.sql.exec(
+              "UPDATE tenant_directory_execution_signing_keys SET status = 'revoked', updated_at = ? WHERE tenant_id = ? AND key_id = ? AND status = 'active'",
+              now + 10, tenantId, first.startPermitKey.keyId,
+            );
+          }
+          return originalSigner.fetch(request);
+        },
+      };
+    });
+
+    const secondReservation = await makeReservationInput({
+      tenantId,
+      projectId,
+      principalId,
+      taskId: "task-start-key-revoked-in-flight-second",
+      action,
+      resourceDigest,
+      startReservationId: "start-reservation-key-revoked-in-flight-second",
+      claimOperationId: "claim-operation-key-revoked-in-flight-second",
+      now: now + 11,
+      policyScopeEpoch: policy.policyScopeEpoch,
+      policyRuleVersion: policy.version,
+      policyDecisionId: policy.decisionId,
+      policyRuleResourceDigest: resourceDigest,
+    });
+    const result = await adapters.executionStartStore.reserveExecutionStart(secondReservation.input);
+    expect(signerCalls).toBe(1);
+    expect(result).toMatchObject({
+      reserved: true,
+      permitIssued: false,
+      startReservationId: secondReservation.input.startReservationId,
+      permitErrorCode: "EXECUTION_START_SIGNER_UNAVAILABLE",
+    });
+    expect(result.startPermit).toBeNull();
+
+    await runInDurableObject(secondReservation.stub, instance => {
+      const sql = instance.ctx.storage.sql;
+      expect(sql.exec(
+        "SELECT status FROM tenant_directory_execution_signing_keys WHERE tenant_id = ? AND key_id = ?",
+        tenantId, first.startPermitKey.keyId,
+      ).toArray()).toEqual([{ status: "revoked" }]);
+      expect(sql.exec(
+        "SELECT COUNT(*) AS count FROM tenant_directory_execution_start_reservations WHERE tenant_id = ? AND project_id = ? AND task_id = ?",
+        tenantId, projectId, secondReservation.input.taskId,
+      ).one().count).toBe(1);
+    });
+  });
+
   it("denies membership revocation before reservation without creating a reservation", async () => {
     const tenantId = "tenant-start-revoked";
     const projectId = "project-start-revoked";

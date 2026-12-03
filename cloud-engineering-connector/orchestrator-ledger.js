@@ -1976,13 +1976,20 @@ export class OrchestratorLedger extends DurableObject {
         reason: directoryResult?.reason ?? "EXECUTION_START_AUTHORIZATION_STALE",
       };
     }
-    if (!directoryResult.permitIssued || typeof directoryResult.startPermit !== "string" ||
-        !directoryResult.startPermitKey || directoryResult.startPermitKey.status !== "active" ||
-        directoryResult.startPermitKey.algorithm !== "Ed25519" ||
-        typeof directoryResult.startPermitKey.keyId !== "string" ||
-        typeof directoryResult.startPermitKey.publicKey !== "string" ||
-        directoryResult.startReservationId !== startReservationId ||
-        directoryResult.requestDigest !== requestDigest) {
+    const missingPermitFields = [];
+    if (!directoryResult.permitIssued) missingPermitFields.push("permitIssued");
+    if (typeof directoryResult.startPermit !== "string") missingPermitFields.push("startPermit");
+    if (!directoryResult.startPermitKey || directoryResult.startPermitKey.status !== "active") missingPermitFields.push("activeKey");
+    if (directoryResult.startPermitKey?.algorithm !== "Ed25519") missingPermitFields.push("algorithm");
+    if (typeof directoryResult.startPermitKey?.keyId !== "string") missingPermitFields.push("keyId");
+    if (typeof directoryResult.startPermitKey?.publicKey !== "string") missingPermitFields.push("publicKey");
+    if (directoryResult.startReservationId !== startReservationId) missingPermitFields.push("reservationId");
+    if (directoryResult.requestDigest !== requestDigest) missingPermitFields.push("requestDigest");
+    if (missingPermitFields.length > 0) {
+      console.log("EXECUTION_START_DIAG_RESPONSE", JSON.stringify({
+        fields: missingPermitFields,
+        permitErrorCode: directoryResult?.permitErrorCode ?? null,
+      }));
       return {
         claimed: false,
         reason: directoryResult?.permitErrorCode ?? "EXECUTION_START_SIGNER_UNAVAILABLE",
@@ -1994,7 +2001,9 @@ export class OrchestratorLedger extends DurableObject {
       "membershipId", "membershipVersion", "policyScopeEpoch", "policyRuleVersion",
       "policyDecisionId", "policyRuleResourceDigest", "action", "resourceDigest",
     ];
-    if (responseFields.some(field => directoryResult[field] !== request[field])) {
+    const mismatchedResponseFields = responseFields.filter(field => directoryResult[field] !== request[field]);
+    if (mismatchedResponseFields.length > 0) {
+      console.log("EXECUTION_START_DIAG_DIRECTORY_SCOPE", JSON.stringify({ fields: mismatchedResponseFields }));
       return { claimed: false, reason: "EXECUTION_START_PERMIT_INVALID" };
     }
 
@@ -2016,11 +2025,25 @@ export class OrchestratorLedger extends DurableObject {
         { ...request, nowMs: Date.now() },
       );
     } catch {
+      console.log("EXECUTION_START_DIAG_VERIFY", JSON.stringify({
+        ledgerNowMs: Date.now(),
+        issuedAt: directoryResult.startPermitIssuedAt ?? null,
+        expiresAt: directoryResult.startPermitExpiresAt ?? null,
+        permitLength: directoryResult.startPermit.length,
+        keyId: directoryResult.startPermitKey.keyId,
+      }));
       return { claimed: false, reason: "EXECUTION_START_PERMIT_INVALID" };
     }
     if (verifiedPermit.jti !== directoryResult.startPermitJti ||
         verifiedPermit.keyId !== directoryResult.startPermitKey.keyId ||
         verifiedPermit.expiresAt !== directoryResult.startPermitExpiresAt) {
+      console.log("EXECUTION_START_DIAG_METADATA", JSON.stringify({
+        jtiMatches: verifiedPermit.jti === directoryResult.startPermitJti,
+        keyMatches: verifiedPermit.keyId === directoryResult.startPermitKey.keyId,
+        expiryMatches: verifiedPermit.expiresAt === directoryResult.startPermitExpiresAt,
+        verifiedExpiry: verifiedPermit.expiresAt,
+        directoryExpiry: directoryResult.startPermitExpiresAt,
+      }));
       return { claimed: false, reason: "EXECUTION_START_PERMIT_INVALID" };
     }
     const permitDigestBytes = new Uint8Array(await crypto.subtle.digest(

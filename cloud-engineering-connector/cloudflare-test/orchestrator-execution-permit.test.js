@@ -208,10 +208,20 @@ describe("TenantDirectory Execution Start Permit verification", () => {
     await expect(verify(valid, { nowMs: valid.claims.exp * 1000 }))
       .rejects.toMatchObject({ code: "EXECUTION_START_PERMIT_INVALID" });
 
+    const nowSeconds = Math.floor(NOW_MS / 1000);
+    const withinClockSkew = await makeSignedPermit({
+      claimOverrides: {
+        iat: nowSeconds + 5,
+        exp: nowSeconds + 35,
+      },
+    });
+    await expect(verify(withinClockSkew))
+      .resolves.toMatchObject({ issuedAt: nowSeconds + 5 });
+
     const futureIssued = await makeSignedPermit({
       claimOverrides: {
-        iat: Math.floor(NOW_MS / 1000) + 1,
-        exp: Math.floor(NOW_MS / 1000) + 31,
+        iat: nowSeconds + 6,
+        exp: nowSeconds + 36,
       },
     });
     await expect(verify(futureIssued))

@@ -721,12 +721,14 @@ describe("TenantDirectory execution-start reservation authority", () => {
       expectedActiveKeyId: activeKeyId,
       newKeyId: "exec-rotation-" + crypto.randomUUID(),
       rotationId: "rotation-" + crypto.randomUUID(),
+      verifyOnlyUntil: now + 24 * 60 * 60 * 1000,
       now: now + 3,
     };
     const target = {
       rotationId: rotation.rotationId,
       expectedActiveKeyId: rotation.expectedActiveKeyId,
       newKeyId: rotation.newKeyId,
+      verifyOnlyUntil: rotation.verifyOnlyUntil,
     };
     const request = {
       ...rotation,
@@ -739,7 +741,7 @@ describe("TenantDirectory execution-start reservation authority", () => {
       replay: false,
       tenantId,
       rotationId: rotation.rotationId,
-      previousKey: { keyId: rotation.expectedActiveKeyId, status: "verify_only" },
+      previousKey: { keyId: rotation.expectedActiveKeyId, status: "verify_only", verifyOnlyUntil: rotation.verifyOnlyUntil },
       activeKey: { keyId: rotation.newKeyId, status: "active", algorithm: "Ed25519" },
     });
 
@@ -748,11 +750,11 @@ describe("TenantDirectory execution-start reservation authority", () => {
 
     await runInDurableObject(firstInput.stub, instance => {
       expect(instance.ctx.storage.sql.exec(
-        "SELECT key_id, status FROM tenant_directory_execution_signing_keys WHERE tenant_id = ? ORDER BY key_id",
+        "SELECT key_id, status, verify_only_until FROM tenant_directory_execution_signing_keys WHERE tenant_id = ? ORDER BY key_id",
         tenantId,
       ).toArray()).toEqual(expect.arrayContaining([
-        { key_id: rotation.expectedActiveKeyId, status: "verify_only" },
-        { key_id: rotation.newKeyId, status: "active" },
+        { key_id: rotation.expectedActiveKeyId, status: "verify_only", verify_only_until: rotation.verifyOnlyUntil },
+        { key_id: rotation.newKeyId, status: "active", verify_only_until: null },
       ]));
       expect(instance.ctx.storage.sql.exec(
         "SELECT COUNT(*) AS count FROM tenant_directory_execution_key_rotations WHERE tenant_id = ? AND rotation_id = ? AND status = 'completed'",

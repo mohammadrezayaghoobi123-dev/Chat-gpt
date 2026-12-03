@@ -2472,6 +2472,35 @@ export class OrchestratorLedger extends DurableObject {
       return { claimed: false, reason: "EXECUTION_START_AUTHORITY_UNAVAILABLE" };
     }
     if (!directoryResult?.reserved) {
+      if (directoryResult?.reason === "EXECUTION_START_AUTHORIZATION_STALE") {
+        this.ctx.storage.transactionSync(() => (
+          transitionExecutionStartAttemptInTransaction(sql, startReservationId, "REJECTED", Date.now())
+        ));
+      } else if (directoryResult?.reason === "START_RESERVATION_CONFLICT") {
+        this.ctx.storage.transactionSync(() => {
+          const attempt = sql.exec(
+            "SELECT * FROM orchestrator_execution_start_attempts WHERE start_reservation_id = ?",
+            startReservationId,
+          ).toArray()[0];
+          const currentTaskRow = sql.exec(
+            "SELECT * FROM orchestrator_tasks WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
+            preflight.taskId, tenantId, projectId,
+          ).toArray()[0];
+          const currentLease = sql.exec(
+            "SELECT * FROM orchestrator_execution_leases WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
+            preflight.taskId, tenantId, projectId,
+          ).toArray()[0] ?? null;
+          if (!attempt || attempt.status !== "PREPARED") {
+            throw fail("Directory reservation conflict has no prepared Ledger intent.", "LEDGER_SCHEMA_CORRUPT");
+          }
+          fencePreparedExecutionStartAttemptInTransaction(sql, attempt, {
+            observedTaskRow: currentTaskRow,
+            observedLease: currentLease,
+            reason: "LEASE_GENERATION_CHANGED",
+            nowMs: Date.now(),
+          });
+        });
+      }
       return {
         claimed: false,
         reason: directoryResult?.reason === "START_RESERVATION_CONFLICT"
@@ -2592,6 +2621,15 @@ export class OrchestratorLedger extends DurableObject {
         "SELECT * FROM orchestrator_execution_leases WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
         preflight.taskId, tenantId, projectId,
       ).toArray()[0] ?? null;
+      const preparedAttempt = sql.exec(
+        "SELECT * FROM orchestrator_execution_start_attempts WHERE start_reservation_id = ?",
+        startReservationId,
+      ).toArray()[0];
+      if (!preparedAttempt || preparedAttempt.status !== "PREPARED" ||
+          preparedAttempt.request_digest !== requestDigest ||
+          preparedAttempt.claim_operation_id !== claimOperationId) {
+        return { claimed: false, reason: "EXECUTION_START_STALE" };
+      }
 
       // If another identical request committed while the Directory RPC was in
       // flight, return that exact reservation/Lease instead of allocating a new one.
@@ -2632,20 +2670,11 @@ export class OrchestratorLedger extends DurableObject {
       const preflightLeaseGeneration = preflight.lease?.leaseGeneration ?? 0;
       const observedLeaseGeneration = currentLease?.lease_generation ?? 0;
       const fenceStaleReservation = reason => {
-        recordExecutionStartFenceInTransaction(sql, {
-          startReservationId,
-          requestDigest,
-          taskId: preflight.taskId,
-          tenantId,
-          projectId,
-          claimOperationId,
-          leaseGeneration: preflight.leaseGeneration,
-          preflightTaskVersion: preflight.taskVersion,
-          observedTaskVersion: currentTaskRow?.version ?? null,
-          preflightLeaseGeneration,
-          observedLeaseGeneration,
+        fencePreparedExecutionStartAttemptInTransaction(sql, preparedAttempt, {
+          observedTaskRow: currentTaskRow,
+          observedLease: currentLease,
           reason,
-          createdAt: confirmedNowMs,
+          nowMs: confirmedNowMs,
         });
         return { claimed: false, reason: "EXECUTION_START_STALE" };
       };
@@ -2746,6 +2775,7 @@ export class OrchestratorLedger extends DurableObject {
         );
       }
       syncClaimCandidateInTransaction(sql, preflight.taskId);
+      transitionExecutionStartAttemptInTransaction(sql, startReservationId, "COMMITTED", confirmedNowMs);
       return {
         claimed: true,
         task: preflight.taskProjection,

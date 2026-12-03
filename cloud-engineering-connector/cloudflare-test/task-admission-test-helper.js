@@ -15,6 +15,7 @@ async function provisionExecutionStartSnapshot({
   const namespace = env.TENANT_DIRECTORY;
   if (!namespace) throw new Error("TENANT_DIRECTORY binding is required for execution-start tests.");
   const stub = namespace.get(namespace.idFromName(task.tenantId));
+  const provisionNow = Date.now();
   await runInDurableObject(stub, instance => {
     instance.env.TENANT_DIRECTORY_ADMIN_ASSERTION_KEYS = workerKeySet;
     instance.env.LEDGER_WORKER_ASSERTION_KEYS = workerKeySet;
@@ -48,12 +49,12 @@ async function provisionExecutionStartSnapshot({
         operation: "upsertMembership",
         tenantId: task.tenantId,
         projectId: null,
-        nowMs: now,
+        nowMs: provisionNow,
         target,
       }),
       tenantId: task.tenantId,
       ...target,
-      now,
+      now: provisionNow,
     });
   }
 
@@ -85,7 +86,7 @@ async function provisionExecutionStartSnapshot({
       }),
       tenantId: task.tenantId,
       ...target,
-      now: now + 1,
+      now: provisionNow + 1,
     });
   }
 
@@ -181,7 +182,7 @@ export async function createTaskAdmissionProofs(instance, {
   const publicKeySet = JSON.stringify({ [workerKid]: publicJwk });
   instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = publicKeySet;
 
-  const issuedAt = Math.floor(now / 1000);
+  const issuedAt = Math.floor(Date.now() / 1000);
   const claims = {
     principalId: effectivePrincipalId,
     tenantId: task.tenantId,
@@ -208,7 +209,7 @@ export async function createTaskAdmissionProofs(instance, {
     subject: "orchestrator-scheduler",
     role: "system",
     operation: "createTask",
-    nowMs: now,
+    nowMs: provisionNow,
   });
 
   return { admissionGrant, workerAssertion, claims };

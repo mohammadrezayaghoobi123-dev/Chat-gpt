@@ -56,6 +56,14 @@ function parseKeyRing(keySet, kid) {
 }
 
 function parseKeyPolicy(policyValue, keys, nowMs) {
+  if (policyValue === undefined || policyValue === null || policyValue === "") {
+    if (keys.size !== 1) throw reject();
+    const [activeKeyId] = keys.keys();
+    return {
+      activeKeyId,
+      accepts(keyId) { return keyId === activeKeyId; },
+    };
+  }
   let policy;
   try {
     policy = typeof policyValue === "string" ? JSON.parse(policyValue) : policyValue;

@@ -138,6 +138,7 @@ function taskFromRow(row) {
 }
 
 const CLAIM_FALLBACK_BATCH_SIZE = 32;
+const RECONCILIATION_LEASE_PROBE_LIMIT = 32;
 const RECONCILIATION_EVIDENCE_RETENTION_MS = 600_000;
 const RECONCILIATION_EVIDENCE_PRUNE_BATCH = 100;
 
@@ -754,6 +755,33 @@ export class OrchestratorLedger extends DurableObject {
       );
     });
 
+    // Schema v15: bound reconciliation diagnostics by the indexed expired-Lease
+    // range. The partial index excludes unowned rows and preserves deterministic
+    // expiry/task ordering; the probe reads at most limit + 1 rows.
+    this.ctx.storage.transactionSync(() => {
+      sql.exec(
+        "CREATE INDEX IF NOT EXISTS orchestrator_execution_leases_by_scope_expiry_task " +
+          "ON orchestrator_execution_leases(tenant_id, project_id, lease_until, task_id, worker_id, lease_generation) " +
+          "WHERE worker_id IS NOT NULL",
+      );
+      const applied = sql.exec(
+        "SELECT version FROM orchestrator_schema_migrations WHERE version = 15",
+      ).toArray()[0];
+      if (!applied) {
+        sql.exec(
+          "INSERT INTO orchestrator_schema_migrations (version, applied_at, description) VALUES (15, ?, ?)",
+          Date.now(),
+          "Bound reconciliation diagnostics to an indexed, capped expired-Lease probe",
+        );
+      }
+    });
+    const reconciliationIndex = sql.exec(
+      "SELECT name FROM sqlite_master WHERE type='index' AND name='orchestrator_execution_leases_by_scope_expiry_task'",
+    ).toArray();
+    if (reconciliationIndex.length !== 1) {
+      throw fail("Schema version 15 requires the bounded reconciliation Lease index.", "LEDGER_SCHEMA_CORRUPT");
+    }
+
   }
 
   ping() {
@@ -770,11 +798,15 @@ export class OrchestratorLedger extends DurableObject {
       "orchestrator_owner_command_receipts",
       "orchestrator_ledger_clock",
     ].every(name => tableNames.has(name));
+    const requiredIndexesOk = sql.exec(
+      "SELECT name FROM sqlite_master WHERE type='index' AND name='orchestrator_execution_leases_by_scope_expiry_task'",
+    ).toArray().length === 1;
     return {
-      ok: Number(result.ok) === 1 && requiredTablesOk,
-      schemaVersion: 14,
+      ok: Number(result.ok) === 1 && requiredTablesOk && requiredIndexesOk,
+      schemaVersion: 15,
       storage: {
         requiredTables: requiredTablesOk,
+        requiredIndexes: requiredIndexesOk,
       },
     };
   }
@@ -1263,13 +1295,28 @@ export class OrchestratorLedger extends DurableObject {
               tenantId, projectId,
             ).toArray()[0]);
           }
-          blockedByReconciliation = Boolean(sql.exec(
-            "SELECT 1 FROM orchestrator_tasks AS task INNER JOIN orchestrator_execution_leases AS lease ON lease.task_id = task.task_id WHERE task.tenant_id = ? AND task.project_id = ? AND lease.tenant_id = ? AND lease.project_id = ? AND task.state IN ('SCHEDULED','RUNNING','VERIFYING') AND COALESCE(json_extract(task.task_json, '$.executorId'), json_extract(task.task_json, '$.assignedAgentId')) = ? AND lease.worker_id IS NOT NULL AND lease.lease_until <= ? AND (? = 0 OR lease.task_id != ? OR lease.lease_generation != ? OR lease.worker_id != ?) LIMIT 1",
-            tenantId, projectId, tenantId, projectId, workerId, now, hasReconciliationEvidence ? 1 : 0,
+          const reconciliationProbe = sql.exec(
+            "WITH expired_leases AS (" +
+              "SELECT task_id, worker_id, lease_generation FROM orchestrator_execution_leases " +
+              "WHERE tenant_id = ? AND project_id = ? AND worker_id IS NOT NULL AND lease_until <= ? " +
+              "ORDER BY lease_until, task_id LIMIT ?" +
+            "), matching AS (" +
+              "SELECT 1 FROM expired_leases AS lease " +
+              "INNER JOIN orchestrator_tasks AS task ON task.task_id = lease.task_id " +
+              "WHERE task.tenant_id = ? AND task.project_id = ? " +
+              "AND task.state IN ('SCHEDULED','RUNNING','VERIFYING') " +
+              "AND COALESCE(json_extract(task.task_json, '$.executorId'), json_extract(task.task_json, '$.assignedAgentId')) = ? " +
+              "AND (? = 0 OR lease.task_id != ? OR lease.lease_generation != ? OR lease.worker_id != ?) LIMIT 1" +
+            ") SELECT CASE WHEN EXISTS (SELECT 1 FROM matching) THEN 1 " +
+              "WHEN (SELECT COUNT(*) FROM expired_leases) > ? THEN 1 ELSE 0 END AS blocked",
+            tenantId, projectId, now, RECONCILIATION_LEASE_PROBE_LIMIT + 1,
+            tenantId, projectId, workerId, hasReconciliationEvidence ? 1 : 0,
             hasReconciliationEvidence ? verifiedReconciliationEvidence.taskId : "",
             hasReconciliationEvidence ? verifiedReconciliationEvidence.priorGeneration : -1,
             hasReconciliationEvidence ? verifiedReconciliationEvidence.previousOwnerId : "",
-          ).toArray()[0]);
+            RECONCILIATION_LEASE_PROBE_LIMIT,
+          ).toArray()[0];
+          blockedByReconciliation = Number(reconciliationProbe?.blocked) === 1;
         }
         return {
           claimed: false,

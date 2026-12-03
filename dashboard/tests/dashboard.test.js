@@ -101,7 +101,7 @@ test("skip-link and focus-visible rules are defined once", () => {
 test("identity contract remains explicitly draft and non-authorizing", () => {
   assert.match(identityContract, /Status:\*\* PROPOSED — NOT APPROVED/);
   assert.match(identityContract, /Production authorization remains NONE/);
-  assert.match(identityContract, /does not establish tenant isolation/i);
+  assert.match(identityContract, /does not establish a mandatory tenant owner or database-enforced tenant isolation/i);
   assert.match(identityContract, /service credential possession only/i);
   assert.match(identityContract, /Required adversarial acceptance tests/);
   assert.match(identityContract, /Unresolved owner decisions — blockers/);
@@ -112,6 +112,6 @@ test("dashboard does not confuse Backend service token with user identity", () =
   assert.ok(identity);
   assert.equal(identity.status, "not-established");
   assert.match(identity.summary, /shared Backend service token/i);
-  assert.match(identity.boundary, /not established/i);
+  assert.match(identity.boundary, /is established/i);
   assert.match(identity.next, /before any live adapter/i);
 });

@@ -2260,32 +2260,193 @@ export class OrchestratorLedger extends DurableObject {
     if (!preflight.ok) return { claimed: false, reason: preflight.reason };
     if (preflight.replay) return preflight.result;
 
-    // Stable across RPC retries, but scoped to every immutable claim input.
-    const reservationIdentity = {
-      tenantId,
-      projectId,
-      principalId: preflight.admissionReceipt.principalId,
-      taskId: preflight.taskId,
-      taskDigest: preflight.admissionReceipt.taskDigest,
-      admissionId: preflight.admissionReceipt.admissionId,
-      admissionReceiptJti: preflight.admissionReceipt.jti,
-      membershipId: preflight.admissionReceipt.membershipId,
-      membershipVersion: preflight.admissionReceipt.membershipVersion,
-      policyScopeEpoch: preflight.admissionReceipt.policyScopeEpoch,
-      policyRuleVersion: preflight.admissionReceipt.policyRuleVersion,
-      policyDecisionId: preflight.admissionReceipt.policyDecisionId,
-      policyRuleResourceDigest: preflight.admissionReceipt.policyRuleResourceDigest,
-      action: preflight.admissionReceipt.action,
-      resourceDigest: preflight.admissionReceipt.resourceDigest,
-      taskVersion: preflight.taskVersion,
-      taskState: preflight.taskState,
-      executorId: workerId,
-      leaseGeneration: preflight.leaseGeneration,
-      claimOperationId,
-    };
-    const startReservationId = "start-" + await sha256Canonical(reservationIdentity);
-    const request = { ...reservationIdentity, startReservationId };
-    const requestDigest = await sha256Canonical(request);
+    // Snapshot fingerprints are persisted with a Ledger-side intent before
+    // the external Directory call. They allow a post-eviction retry to fence
+    // an abandoned generation without trusting volatile instance memory.
+    const taskDigest = await sha256Canonical(preflight.taskJson);
+    const admissionReceiptDigest = await sha256Canonical(preflight.admissionReceipt);
+    const leaseDigest = await sha256Canonical(preflight.lease ?? null);
+    let reservationIdentity;
+    let startReservationId;
+    let request;
+    let requestDigest;
+    let attemptPrepared = false;
+
+    for (let preparation = 0; preparation < 4; preparation += 1) {
+      // Stable across retries, but scoped to every immutable claim input.
+      reservationIdentity = {
+        tenantId,
+        projectId,
+        principalId: preflight.admissionReceipt.principalId,
+        taskId: preflight.taskId,
+        taskDigest: preflight.admissionReceipt.taskDigest,
+        admissionId: preflight.admissionReceipt.admissionId,
+        admissionReceiptJti: preflight.admissionReceipt.jti,
+        membershipId: preflight.admissionReceipt.membershipId,
+        membershipVersion: preflight.admissionReceipt.membershipVersion,
+        policyScopeEpoch: preflight.admissionReceipt.policyScopeEpoch,
+        policyRuleVersion: preflight.admissionReceipt.policyRuleVersion,
+        policyDecisionId: preflight.admissionReceipt.policyDecisionId,
+        policyRuleResourceDigest: preflight.admissionReceipt.policyRuleResourceDigest,
+        action: preflight.admissionReceipt.action,
+        resourceDigest: preflight.admissionReceipt.resourceDigest,
+        taskVersion: preflight.taskVersion,
+        taskState: preflight.taskState,
+        executorId: workerId,
+        leaseGeneration: preflight.leaseGeneration,
+        claimOperationId,
+      };
+      startReservationId = "start-" + await sha256Canonical(reservationIdentity);
+      request = { ...reservationIdentity, startReservationId };
+      requestDigest = await sha256Canonical(request);
+
+      const preparationResult = this.ctx.storage.transactionSync(() => {
+        const currentTaskRow = sql.exec(
+          "SELECT * FROM orchestrator_tasks WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
+          preflight.taskId, tenantId, projectId,
+        ).toArray()[0];
+        const currentReceiptRow = sql.exec(
+          "SELECT * FROM orchestrator_task_admission_receipts WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
+          preflight.taskId, tenantId, projectId,
+        ).toArray()[0];
+        const currentLease = sql.exec(
+          "SELECT * FROM orchestrator_execution_leases WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
+          preflight.taskId, tenantId, projectId,
+        ).toArray()[0] ?? null;
+        const sameTaskSnapshot = currentTaskRow &&
+          currentTaskRow.version === preflight.taskVersion &&
+          currentTaskRow.state === preflight.taskStateColumn &&
+          currentTaskRow.updated_at === preflight.taskUpdatedAt &&
+          currentTaskRow.task_json === preflight.taskJson;
+        const sameReceiptSnapshot = currentReceiptRow &&
+          canonicalJson(taskAdmissionReceiptFromRow(currentReceiptRow)) === preflight.admissionReceiptJson;
+        const sameLeaseSnapshot = (!currentLease && !preflight.lease) ||
+          (currentLease && preflight.lease &&
+            currentLease.worker_id === preflight.lease.workerId &&
+            currentLease.lease_generation === preflight.lease.leaseGeneration &&
+            currentLease.lease_until === preflight.lease.leaseUntil &&
+            currentLease.updated_at === preflight.lease.updatedAt &&
+            (currentLease.start_reservation_id ?? null) === preflight.lease.startReservationId &&
+            (currentLease.execution_permit_jti ?? null) === preflight.lease.executionPermitJti);
+        if (!sameTaskSnapshot || !sameReceiptSnapshot || !sameLeaseSnapshot) {
+          return { ok: false, reason: "EXECUTION_START_STALE" };
+        }
+
+        const operationAttempt = sql.exec(
+          "SELECT * FROM orchestrator_execution_start_attempts " +
+            "WHERE tenant_id = ? AND project_id = ? AND claim_operation_id = ?",
+          tenantId, projectId, claimOperationId,
+        ).toArray()[0];
+        if (operationAttempt) {
+          if (operationAttempt.status === "FENCED") {
+            return { ok: false, reason: "EXECUTION_START_STALE" };
+          }
+          if (operationAttempt.status === "REJECTED") {
+            return { ok: false, reason: "EXECUTION_START_AUTHORIZATION_STALE" };
+          }
+          if (operationAttempt.status === "COMMITTED") {
+            throw fail("A committed execution-start attempt has no matching receipt.", "LEDGER_SCHEMA_CORRUPT");
+          }
+          if (operationAttempt.request_digest !== requestDigest ||
+              operationAttempt.start_reservation_id !== startReservationId) {
+            return { ok: false, reason: "CLAIM_OPERATION_CONFLICT" };
+          }
+          if (operationAttempt.task_digest !== taskDigest ||
+              operationAttempt.admission_receipt_digest !== admissionReceiptDigest ||
+              operationAttempt.lease_digest !== leaseDigest ||
+              operationAttempt.lease_generation !== preflight.leaseGeneration) {
+            const reason = operationAttempt.task_digest !== taskDigest ||
+                operationAttempt.preflight_task_version !== preflight.taskVersion ||
+                operationAttempt.preflight_task_state !== preflight.taskStateColumn ||
+                operationAttempt.preflight_task_updated_at !== preflight.taskUpdatedAt
+              ? "TASK_SNAPSHOT_CHANGED"
+              : operationAttempt.admission_receipt_digest !== admissionReceiptDigest
+                ? "ADMISSION_RECEIPT_CHANGED"
+                : operationAttempt.lease_digest !== leaseDigest
+                  ? "LEASE_SNAPSHOT_CHANGED"
+                  : "LEASE_GENERATION_CHANGED";
+            fencePreparedExecutionStartAttemptInTransaction(sql, operationAttempt, {
+              observedTaskRow: currentTaskRow,
+              observedLease: currentLease,
+              reason,
+              nowMs: Date.now(),
+            });
+            return { ok: false, reason: "EXECUTION_START_STALE" };
+          }
+          return { ok: true, reused: true };
+        }
+
+        const pendingAttempts = sql.exec(
+          "SELECT * FROM orchestrator_execution_start_attempts " +
+            "WHERE tenant_id = ? AND project_id = ? AND task_id = ? AND status = 'PREPARED' " +
+            "ORDER BY lease_generation",
+          tenantId, projectId, preflight.taskId,
+        ).toArray();
+        for (const pendingAttempt of pendingAttempts) {
+          const samePendingSnapshot =
+            pendingAttempt.task_digest === taskDigest &&
+            pendingAttempt.admission_receipt_digest === admissionReceiptDigest &&
+            pendingAttempt.lease_digest === leaseDigest &&
+            pendingAttempt.lease_generation === preflight.leaseGeneration;
+          if (samePendingSnapshot) {
+            return { ok: false, reason: "EXECUTION_START_ATTEMPT_PENDING" };
+          }
+          const reason = pendingAttempt.task_digest !== taskDigest ||
+              pendingAttempt.preflight_task_version !== preflight.taskVersion ||
+              pendingAttempt.preflight_task_state !== preflight.taskStateColumn ||
+              pendingAttempt.preflight_task_updated_at !== preflight.taskUpdatedAt
+            ? "TASK_SNAPSHOT_CHANGED"
+            : pendingAttempt.admission_receipt_digest !== admissionReceiptDigest
+              ? "ADMISSION_RECEIPT_CHANGED"
+              : pendingAttempt.lease_digest !== leaseDigest
+                ? "LEASE_SNAPSHOT_CHANGED"
+                : "LEASE_GENERATION_CHANGED";
+          fencePreparedExecutionStartAttemptInTransaction(sql, pendingAttempt, {
+            observedTaskRow: currentTaskRow,
+            observedLease: currentLease,
+            reason,
+            nowMs: Date.now(),
+          });
+        }
+
+        const highestFencedGeneration = Number(sql.exec(
+          "SELECT COALESCE(MAX(lease_generation), 0) AS lease_generation " +
+            "FROM orchestrator_execution_start_fence_events " +
+            "WHERE tenant_id = ? AND project_id = ? AND task_id = ?",
+          tenantId, projectId, preflight.taskId,
+        ).one().lease_generation ?? 0);
+        const expectedGeneration = Math.max(currentLease?.lease_generation ?? 0, highestFencedGeneration) + 1;
+        if (expectedGeneration !== preflight.leaseGeneration) {
+          return { ok: false, retryGeneration: expectedGeneration };
+        }
+
+        sql.exec(
+          "INSERT INTO orchestrator_execution_start_attempts (" +
+            "start_reservation_id, request_digest, tenant_id, project_id, task_id, claim_operation_id, " +
+            "executor_id, lease_generation, task_digest, admission_receipt_digest, lease_digest, " +
+            "preflight_task_version, preflight_task_state, preflight_task_updated_at, " +
+            "preflight_lease_generation, status, fence_reason, created_at, updated_at" +
+          ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PREPARED', NULL, ?, ?)",
+          startReservationId, requestDigest, tenantId, projectId, preflight.taskId, claimOperationId,
+          workerId, preflight.leaseGeneration, taskDigest, admissionReceiptDigest, leaseDigest,
+          preflight.taskVersion, preflight.taskStateColumn, preflight.taskUpdatedAt,
+          preflight.lease?.leaseGeneration ?? 0, Date.now(), Date.now(),
+        );
+        return { ok: true, reused: false };
+      });
+
+      if (preparationResult.ok) {
+        attemptPrepared = true;
+        break;
+      }
+      if (Number.isSafeInteger(preparationResult.retryGeneration) &&
+          preparationResult.retryGeneration > preflight.leaseGeneration) {
+        preflight.leaseGeneration = preparationResult.retryGeneration;
+        continue;
+      }
+      return { claimed: false, reason: preparationResult.reason ?? "EXECUTION_START_STALE" };
+    }
+    if (!attemptPrepared) return { claimed: false, reason: "EXECUTION_START_STALE" };
 
     let directoryResult;
     try {

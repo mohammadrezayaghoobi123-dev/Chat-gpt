@@ -2,6 +2,7 @@ import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { createTenantDirectoryAdminAssertion } from "../identity/tenant-directory-assertion.js";
+import { createTenantDirectorySignerAssertion } from "../identity/tenant-directory-signer-assertion.js";
 
 const tenantId = "tenant-emergency-replacement";
 const adminKeys = JSON.stringify({ admin: "a".repeat(64) });
@@ -41,6 +42,19 @@ describe("Tenant Directory emergency signing-key replacement", () => {
         "compromised-key", tenantId, encoded(32), JSON.stringify({ legacy: true }), Date.now(), Date.now(),
       );
     });
+
+    const signerPolicy = { activeKeyId: "signer", verifyOnlyUntil: {} };
+    await expect(createTenantDirectorySignerAssertion(signerKeys, "signer", {
+      operation: "provisionExecutionKey",
+      tenantId,
+      keyId: "replacement-key",
+      projectId: null,
+      taskId: null,
+      startReservationId: null,
+      requestDigest: null,
+      messageDigest: null,
+      nowMs: Date.now(),
+    }, signerPolicy)).resolves.toMatch(/^tds1\\./);
 
     const operationId = "emergency-op-001";
     const operationTarget = target(operationId, "compromised-key", "replacement-key");

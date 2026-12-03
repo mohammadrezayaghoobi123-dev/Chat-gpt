@@ -201,6 +201,40 @@ describe("Admission Signer isolated Ed25519 service", () => {
     });
   });
 
+  it("preserves legacy single-key HMAC configuration but rejects ungoverned multi-key rings", async () => {
+    const expected = {
+      operation: "provisionExecutionKey",
+      tenantId: "tenant-hmac-legacy",
+      keyId: "execution-key-hmac-legacy",
+      projectId: null,
+      taskId: null,
+      startReservationId: null,
+      requestDigest: null,
+      messageDigest: null,
+      nowMs: Date.now(),
+    };
+    const assertion = await createTenantDirectorySignerAssertion(
+      AUTH_KEY_SET,
+      AUTH_KID,
+      expected,
+    );
+    await expect(verifyTenantDirectorySignerAssertion(
+      AUTH_KEY_SET,
+      assertion,
+      expected,
+    )).resolves.toMatchObject({ keyId: expected.keyId });
+
+    const ungovernedRing = JSON.stringify({
+      [AUTH_KID]: AUTH_KEY,
+      "test-auth-untracked": "c".repeat(64),
+    });
+    await expect(verifyTenantDirectorySignerAssertion(
+      ungovernedRing,
+      assertion,
+      expected,
+    )).rejects.toMatchObject({ code: "TENANT_DIRECTORY_SIGNER_ASSERTION_REJECTED" });
+  });
+
   it("accepts previous HMAC assertion keys only during their bounded overlap and rejects them after retirement", async () => {
     const nextKid = "test-auth-v2";
     const nextKey = "b".repeat(64);

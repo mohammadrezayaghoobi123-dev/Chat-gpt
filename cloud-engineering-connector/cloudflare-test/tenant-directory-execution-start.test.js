@@ -160,7 +160,7 @@ describe("TenantDirectory execution-start reservation authority", () => {
     expect(first.startPermit).toMatch(/^esp1\.[A-Za-z0-9._-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/);
     expect(first).toMatchObject({
       permitIssued: true,
-      startPermitKey: { algorithm: "Ed25519", keyId: expect.any(String), publicKey: expect.any(String) },
+      startPermitKey: { algorithm: "Ed25519", status: "active", keyId: expect.any(String), publicKey: expect.any(String) },
       startPermitJti: expect.stringMatching(/^esp-/),
     });
     const permitParts = first.startPermit.split(".");

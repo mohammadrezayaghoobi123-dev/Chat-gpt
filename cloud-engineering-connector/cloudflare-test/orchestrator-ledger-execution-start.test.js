@@ -1,0 +1,261 @@
+import { env } from "cloudflare:workers";
+import { runInDurableObject } from "cloudflare:test";
+import { describe, expect, it, vi } from "vitest";
+import { createAgentWorkerAssertion } from "../orchestrator-worker-identity.js";
+import { createTenantDirectoryAdminAssertion } from "../identity/tenant-directory-assertion.js";
+import { createTenantDirectoryAdapters } from "../identity/tenant-directory-adapter.js";
+import { createTaskWithAdmission } from "./task-admission-test-helper.js";
+
+const KEY_SET = JSON.stringify({ test: "a".repeat(64) });
+const TENANT_ID = "tenant-execution-start";
+const PROJECT_ID = "project-execution-start";
+const WORKER_ID = "worker-execution-start";
+
+function ledgerFor(name) {
+  return env.ORCHESTRATOR_LEDGER.get(env.ORCHESTRATOR_LEDGER.idFromName(name));
+}
+
+function assertionJti(token) {
+  const payload = token.split(".")[2];
+  const normalized = payload.replace(/-/g, "+").replace(/_/g, "/");
+  const binary = atob(normalized + "=".repeat((4 - normalized.length % 4) % 4));
+  return JSON.parse(binary).jti;
+}
+
+async function makeTask(instance, taskId) {
+  const now = Date.now();
+  const task = {
+    taskId,
+    tenantId: TENANT_ID,
+    projectId: PROJECT_ID,
+    state: "SCHEDULED",
+    version: 1,
+    createdAt: now,
+    updatedAt: now,
+    executorId: WORKER_ID,
+    agentRound: 0,
+  };
+  const created = await createTaskWithAdmission(instance, {
+    task,
+    idempotencyKey: "idempotency-" + taskId,
+    inputHash: "b".repeat(64),
+    now,
+    workerKeySet: KEY_SET,
+    provisionExecutionStart: true,
+  });
+  expect(created).toMatchObject({
+    created: true,
+    admissionReceipt: {
+      taskId,
+      tenantId: TENANT_ID,
+      projectId: PROJECT_ID,
+      action: "task.create",
+    },
+  });
+  return { task, created, now };
+}
+
+async function agentAssertion(operation, taskId, now) {
+  return createAgentWorkerAssertion(KEY_SET, "test", {
+    subject: WORKER_ID,
+    operation,
+    tenantId: TENANT_ID,
+    projectId: PROJECT_ID,
+    taskId,
+    nowMs: now,
+  });
+}
+
+async function claim(instance, taskId, now, workerAssertion, leaseMs = 30_000) {
+  const wallClock = vi.spyOn(Date, "now").mockReturnValue(now);
+  try {
+    return await instance.claimTask({
+      workerId: WORKER_ID,
+      workerAssertion,
+      leaseMs,
+      now,
+      taskId,
+      tenantId: TENANT_ID,
+      projectId: PROJECT_ID,
+    });
+  } finally {
+    wallClock.mockRestore();
+  }
+}
+
+function leaseRow(instance, taskId) {
+  return instance.ctx.storage.sql.exec(
+    "SELECT task_id, worker_id, lease_generation, lease_until, updated_at, tenant_id, project_id FROM orchestrator_execution_leases WHERE task_id = ?",
+    taskId,
+  ).toArray()[0] ?? null;
+}
+
+function startReceiptRows(instance, taskId) {
+  return instance.ctx.storage.sql.exec(
+    "SELECT start_reservation_id, permit_jti, task_id, tenant_id, project_id, principal_id, executor_id, lease_generation, request_digest, permit_digest, issued_at, expires_at, consumed_at FROM orchestrator_execution_start_receipts WHERE task_id = ? ORDER BY lease_generation",
+    taskId,
+  ).toArray();
+}
+
+async function revokeAdmissionMembership(receipt, now) {
+  const adapters = createTenantDirectoryAdapters(env.TENANT_DIRECTORY, receipt.tenantId);
+  const target = {
+    principalId: receipt.principalId,
+    expectedVersion: receipt.membershipVersion,
+  };
+  return adapters.provisioningStore.revokeMembership({
+    assertion: await createTenantDirectoryAdminAssertion(KEY_SET, "test", {
+      subject: "tenant-directory-provisioner",
+      operation: "revokeMembership",
+      tenantId: receipt.tenantId,
+      projectId: null,
+      nowMs: now,
+      target,
+    }),
+    tenantId: receipt.tenantId,
+    ...target,
+    now,
+  });
+}
+
+describe("OrchestratorLedger atomic execution-start reservation", () => {
+  it("requires a signed Directory Start Permit and atomically records it with the first Lease generation", async () => {
+    const ledger = ledgerFor("execution-start-valid-atomic");
+    await runInDurableObject(ledger, async instance => {
+      const taskId = "execution-start-valid-task";
+      const { now } = await makeTask(instance, taskId);
+      const workerAssertion = await agentAssertion("claimTask", taskId, now + 1);
+      const result = await claim(instance, taskId, now + 1, workerAssertion);
+
+      expect(result).toMatchObject({
+        claimed: true,
+        workerId: WORKER_ID,
+        leaseGeneration: 1,
+        startReservationId: expect.stringMatching(/^start-/),
+        executionPermitJti: expect.stringMatching(/^esp-/),
+      });
+      const lease = leaseRow(instance, taskId);
+      expect(lease).toMatchObject({
+        worker_id: WORKER_ID,
+        lease_generation: 1,
+        lease_until: now + 1 + 30_000,
+      });
+      const receipts = startReceiptRows(instance, taskId);
+      expect(receipts).toHaveLength(1);
+      expect(receipts[0]).toMatchObject({
+        start_reservation_id: result.startReservationId,
+        permit_jti: result.executionPermitJti,
+        task_id: taskId,
+        tenant_id: TENANT_ID,
+        project_id: PROJECT_ID,
+        principal_id: result.task.principalId ?? receipts[0].principal_id,
+        executor_id: WORKER_ID,
+        lease_generation: 1,
+        consumed_at: now + 1,
+      });
+      expect(instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions WHERE jti = ?",
+        assertionJti(workerAssertion),
+      ).one().count).toBe(1);
+    });
+  });
+
+  it("blocks execution when TenantDirectory membership is revoked before Start Reservation", async () => {
+    const ledger = ledgerFor("execution-start-revocation-before-reservation");
+    await runInDurableObject(ledger, async instance => {
+      const taskId = "execution-start-revoked-task";
+      const { created, now } = await makeTask(instance, taskId);
+      await revokeAdmissionMembership(created.admissionReceipt, now + 1);
+      const workerAssertion = await agentAssertion("claimTask", taskId, now + 2);
+      const result = await claim(instance, taskId, now + 2, workerAssertion);
+
+      expect(result).toEqual({ claimed: false, reason: "EXECUTION_START_AUTHORIZATION_STALE" });
+      expect(leaseRow(instance, taskId)).toBeNull();
+      expect(startReceiptRows(instance, taskId)).toEqual([]);
+      expect(instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions WHERE jti = ?",
+        assertionJti(workerAssertion),
+      ).one().count).toBe(0);
+    });
+  });
+
+  it("returns the original committed Lease on a retry after a lost Ledger acknowledgement", async () => {
+    const ledger = ledgerFor("execution-start-lost-ack-retry");
+    await runInDurableObject(ledger, async instance => {
+      const taskId = "execution-start-retry-task";
+      const { now } = await makeTask(instance, taskId);
+      const firstAssertion = await agentAssertion("claimTask", taskId, now + 1);
+      const first = await claim(instance, taskId, now + 1, firstAssertion);
+      expect(first).toMatchObject({ claimed: true, leaseGeneration: 1 });
+      const before = leaseRow(instance, taskId);
+
+      const retryAssertion = await agentAssertion("claimTask", taskId, now + 2);
+      const retry = await claim(instance, taskId, now + 2, retryAssertion);
+      expect(retry).toMatchObject({
+        claimed: true,
+        replay: true,
+        workerId: WORKER_ID,
+        leaseGeneration: 1,
+        startReservationId: first.startReservationId,
+        executionPermitJti: first.executionPermitJti,
+      });
+      expect(leaseRow(instance, taskId)).toEqual(before);
+      expect(startReceiptRows(instance, taskId)).toHaveLength(1);
+      expect(instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions WHERE jti IN (?, ?)",
+        assertionJti(firstAssertion), assertionJti(retryAssertion),
+      ).one().count).toBe(2);
+    });
+  });
+
+  it("rolls back permit, Worker assertion and Lease together when Ledger persistence aborts, then retries the same Directory reservation", async () => {
+    const ledger = ledgerFor("execution-start-atomic-rollback");
+    await runInDurableObject(ledger, async instance => {
+      const taskId = "execution-start-rollback-task";
+      const { created, now } = await makeTask(instance, taskId);
+      const firstAssertion = await agentAssertion("claimTask", taskId, now + 1);
+      instance.ctx.storage.sql.exec(`
+        CREATE TRIGGER reject_execution_start_receipt
+        BEFORE INSERT ON orchestrator_execution_start_receipts
+        WHEN NEW.task_id = 'execution-start-rollback-task'
+        BEGIN
+          SELECT RAISE(ABORT, 'forced_execution_start_receipt_abort');
+        END
+      `);
+
+      await expect(claim(instance, taskId, now + 1, firstAssertion))
+        .rejects.toThrow("forced_execution_start_receipt_abort");
+      expect(leaseRow(instance, taskId)).toBeNull();
+      expect(startReceiptRows(instance, taskId)).toEqual([]);
+      expect(instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions WHERE jti = ?",
+        assertionJti(firstAssertion),
+      ).one().count).toBe(0);
+
+      const directoryStub = env.TENANT_DIRECTORY.get(
+        env.TENANT_DIRECTORY.idFromName(created.admissionReceipt.tenantId),
+      );
+      const reservations = await runInDurableObject(directoryStub, directory => (
+        directory.ctx.storage.sql.exec(
+          "SELECT start_reservation_id, request_digest FROM tenant_directory_execution_start_reservations WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
+          taskId, TENANT_ID, PROJECT_ID,
+        ).toArray()
+      ));
+      expect(reservations).toHaveLength(1);
+
+      instance.ctx.storage.sql.exec("DROP TRIGGER reject_execution_start_receipt");
+      const retryAssertion = await agentAssertion("claimTask", taskId, now + 2);
+      const retried = await claim(instance, taskId, now + 2, retryAssertion);
+      expect(retried).toMatchObject({
+        claimed: true,
+        leaseGeneration: 1,
+        startReservationId: reservations[0].start_reservation_id,
+      });
+      expect(leaseRow(instance, taskId)).toMatchObject({
+        worker_id: WORKER_ID,
+        lease_generation: 1,
+      });
+      expect(startReceiptRows(instance, taskId)).toHaveLength(1);
+    });
+  });
+});

@@ -115,6 +115,7 @@ async function createScheduledTask(instance, taskId) {
     now: NOW,
     workerKeySet: WORKER_KEYS,
     workerKid: "worker",
+    provisionExecutionStart: true,
   });
   expect(result).toMatchObject({ created: true });
 }

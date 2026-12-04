@@ -1,0 +1,342 @@
+# Atomic Integration v2 Implementation Plan
+
+> **For agentic workers:** Execute task-by-task in the host's available inline workflow. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** Establish a safe, evidence-backed integration program across Chat-gpt Worker/Orchestrator, Master_Brain Backend, Master-Brain-MCP-Hub, and OpenClaw without merging their repositories or activating unproven runtime authority.
+
+**Architecture:** Keep each system's source of truth and credentials separate. Integrate through versioned contracts, server-derived identity, a narrowly scoped execution adapter, independent proof authority, and local atomic state transitions. Every cross-service workflow uses durable intent, idempotency, explicit acknowledgement, and reconciliation rather than an assumed distributed transaction.
+
+**Tech Stack:** JavaScript ES modules, Cloudflare Workers and Durable Objects with SQLite, Node.js 22, Vitest with `cloudflare:test`, GitHub Actions, the Backend repository's existing API/database stack (must be re-inspected at its exact ref), MCP client contracts, and OpenClaw Gateway/runtime contracts.
+
+**Spec:** `docs/architecture/2026-12-05-atomic-integration-v2-design.md`
+
+## Global Constraints
+
+- Chat-gpt baseline: `main` at `c17d5385a62d2d1ea3be7ff7577b52be7ffafb8b`.
+- Work only on `integration/atomic-integration-v2-20261205` and subsequent isolated branches.
+- Do not merge to `main`, force-update `main`, rebase shared branches, or delete historical branches.
+- Keep Chat-gpt, Master_Brain Backend, Master-Brain-MCP-Hub, and OpenClaw as separate repositories and independent release units.
+- Do not read, print, copy, or log secret/credential values.
+- Do not change Cloudflare resources, bindings, secrets, variables, routes, namespaces, databases, or deployments.
+- Do not run live migrations or mutate tenant data.
+- No Staging or Production activation is authorized by this plan.
+- Do not treat a successful workflow on an old SHA as evidence for a newer SHA.
+- Do not treat separate green PR workflows as proof of the combined dependency stack.
+- Preserve legacy `/memory/*` and canonical `/api/brain/*` semantics until a separately versioned migration is proven.
+- Keep Task, Lease, and Outbox writes within OrchestratorLedger; keep membership and policy writes within TenantDirectory; keep BrainEntry persistence within the Backend.
+- Unknown or unavailable evidence remains UNKNOWN, not PASS or FAIL.
+- Every behavior change follows a recorded Red → Green → Refactor cycle; if Red was not observed, label the test as tests-after, not TDD.
+- Every task stops if the exact base SHA changes unexpectedly or a required upstream contract is unresolved.
+
+---
+
+## Task 0: Freeze and verify the integration baseline
+
+**Files:**
+- Read: `docs/architecture/2026-12-03-cross-repository-integration-boundary-audit.md`
+- Read: `docs/audits/2026-12-02-cloudflare-runtime-binding-parity.md`
+- Read: `docs/architecture/REFERENCE_ARCHITECTURE_MULTI_TENANT_V1.md`
+- Read: `cloud-engineering-connector/package.json`
+- Read: `.github/workflows/connector-ci.yml`
+- Read: `.github/workflows/secret-history-scan.yml`
+- Record: `docs/evidence/2026-12-05-atomic-integration-baseline.md`
+
+**Interfaces:**
+- Input: exact Git refs, source file blob SHAs, workflow run IDs, PR head/base SHAs, and read-only runtime inventory.
+- Output: a timestamped evidence manifest with source/runtime provenance and UNKNOWN fields.
+- No secrets or secret values are inputs or outputs.
+
+- [ ] **Step 1: Capture exact source refs**
+  - Record the Chat-gpt main SHA and exact blobs for Worker, TenantDirectory, tenant context, Ledger, reconciliation verifier, Wrangler config, and the query-plan/outbox test suites.
+  - For each external repository, inspect its current default branch SHA and only the files needed to identify API, database, MCP, and Gateway contracts.
+  - Record inaccessible repositories or APIs as UNKNOWN; do not infer their current state from old audit documents.
+
+- [ ] **Step 2: Inventory PR dependencies**
+  - Page all open PRs in each accessible repository.
+  - Record head/base refs and SHAs, draft status, changed paths, reviews, mergeability, workflow run IDs, and direct dependency edges.
+  - Build overlap sets for files changed by more than one candidate.
+  - Mark stale-base, closed-unmerged, missing-CI, and unknown-mergeability branches separately.
+
+- [ ] **Step 3: Verify workflow evidence**
+  - For each candidate head SHA, enumerate its workflow runs and jobs.
+  - Require CI and Full History Secret Scan to reference the exact head SHA.
+  - Do not accept dry-run as deployment evidence or separate green PRs as combined-stack evidence.
+
+- [ ] **Step 4: Refresh runtime parity without mutation**
+  - Read only Worker metadata, active version allocation, binding names/identifiers, and deployment metadata.
+  - Do not request secret values.
+  - Record source-to-version provenance and live namespace presence independently.
+  - Expected: no deployment or configuration changes; every unavailable observation is UNKNOWN.
+
+- [ ] **Step 5: Review baseline manifest**
+  - Confirm the evidence manifest distinguishes source-supported, test-supported, runtime-observed, and unverified claims.
+  - Stop if the main SHA moved during collection; restart from the new exact SHA rather than mixing snapshots.
+
+## Task 1: Define canonical identity, ownership, and versioned contracts
+
+**Files:**
+- Create: `docs/contracts/atomic-integration-v2-contract-catalog.md`
+- Create: `docs/contracts/atomic-integration-v2-identity-ownership.md`
+- Read: current TenantDirectory and tenant-context implementations in Chat-gpt.
+- Read: current BrainEntry API/client contracts in the exact Backend and MCP Hub refs.
+- Read: current Gateway authentication/executor surface in the exact OpenClaw ref.
+
+**Interfaces:**
+- Principal: immutable `(issuer, subject)` or an explicitly approved non-OIDC principal tuple.
+- Tenant context: server-derived `tenantId`, `principalId`, `membershipId`, `membershipVersion`.
+- Project decision: tenant/project/action/resource digest, policy scope epoch, policy rule version, decision ID.
+- Task admission: tenant/project/task ID, canonical task digest, principal/workload identity, policy version, expiry, revocation semantics, correlation ID.
+- Lease: task ID, tenant/project scope, worker identity, monotonically increasing generation, expiry.
+- Outbox receipt: event ID/type, idempotency key, task scope, Lease generation, payload digest, schema version.
+- BrainEntry: API version, source identity, idempotency key, canonical request digest, tenant ownership policy.
+- Executor result: task ID, Lease generation, result digest, operation-scoped acknowledgement.
+
+- [ ] **Step 1: Resolve the five owner decisions**
+  - Obtain explicit owner decisions for Backend tenancy, Task admission scope, signer custody, OpenClaw executor tenancy, and required observation coverage.
+  - Until each decision is approved, mark its dependent subsystem BLOCKED/UNKNOWN and do not implement a guessed policy.
+
+- [ ] **Step 2: Define one producer and one authority per state family**
+  - BrainEntry persistence: Backend only.
+  - Membership and project policy: TenantDirectory only.
+  - Task, Lease, and Outbox state: OrchestratorLedger only.
+  - MCP Hub: typed client/edge only.
+  - OpenClaw: executor only; no authority to mint admission or reconciliation proof.
+  - Evidence coordinator: gather/verify only; no self-signing and no direct Ledger mutation.
+
+- [ ] **Step 3: Define contract schemas and error taxonomy**
+  - Specify version, producer, consumer, principal, scope, canonical digest, replay rules, expiry, revocation, idempotency, success/error codes, redaction, and compatibility.
+  - Define exact fail-closed behavior for missing tenant context, stale membership, revoked authorization, stale Lease generation, replay, invalid proof, and ambiguous external acknowledgement.
+  - Do not widen v1 contracts silently.
+
+- [ ] **Step 4: Contract review**
+  - Run schema consistency checks and producer/consumer compatibility tests in each repository.
+  - Expected: no field is interpreted as authorization merely because it is a descriptive metadata field.
+  - Expected: all cross-repository IDs and error codes have one canonical definition or an explicit versioned mapping.
+
+## Task 2: Close Chat-gpt Task Admission provenance and proof binding
+
+**Files:**
+- Inspect/modify as required: `cloud-engineering-connector/orchestrator-worker-identity.js`
+- Inspect/modify as required: `cloud-engineering-connector/orchestrator-owner-assertion.js`
+- Inspect/modify as required: `cloud-engineering-connector/orchestrator-ledger.js`
+- Inspect/modify as required: `cloud-engineering-connector/worker.js`
+- Test: `cloud-engineering-connector/cloudflare-test/orchestrator-ledger-*.test.js`
+- Test: `cloud-engineering-connector/test/worker.test.js`
+
+**Interfaces:**
+- Admission verifier consumes a proof issued only by the approved isolated signer.
+- The proof binds exact tenant, project, task ID, canonical task digest, operation, issuer, key ID, issued/expiry time, policy decision/version, and correlation ID.
+- Ledger remains the only component that atomically creates Task/Lease/Outbox state.
+- Public HTTP/MCP request handlers cannot access a Scheduler private key or create an assertion from caller-supplied claims.
+
+- [ ] **Step 1: Add forged-origin and task-substitution tests**
+  - Attempt to call the public Worker/MCP surface with caller-supplied scheduler identity, operation, tenant, project, task ID, digest, or timestamps.
+  - Pair a valid test proof for Task A with Task B, another tenant/project, a changed canonical digest, and a different operation.
+  - Expected: every unauthorized or substituted request is rejected before Ledger mutation.
+
+- [ ] **Step 2: Verify RED**
+  - Run the focused Node and Durable Object tests using the repository's existing test scripts.
+  - Expected: each new test fails because the targeted authority boundary is missing; setup/import errors do not count as RED.
+
+- [ ] **Step 3: Implement the minimum isolated authority boundary**
+  - Do not add a signer private key to Worker environment or Wrangler configuration.
+  - Introduce only the approved verifier/issuer interface after signer custody and provenance are decided.
+  - Bind the proof to the canonical task digest and the full operation scope.
+  - Consume proof/replay identity atomically with Task creation in Ledger.
+  - Keep all public request paths unable to self-issue admission proof.
+
+- [ ] **Step 4: Verify GREEN and regressions**
+  - Re-run the exact focused command.
+  - Run existing Task Admission, assertion replay, TenantDirectory freshness, Ledger concurrency, and Outbox receipt tests.
+  - Expected: invalid origin, payload substitution, cross-tenant substitution, replay, and expired proof all fail closed; valid proof is consumed once.
+
+## Task 3: Prove Orchestrator boundedness, fencing, and recovery
+
+**Files:**
+- Inspect/modify: `cloud-engineering-connector/orchestrator-ledger.js`
+- Test: `cloud-engineering-connector/cloudflare-test/orchestrator-ledger-query-plan.test.js`
+- Test: `cloud-engineering-connector/cloudflare-test/orchestrator-ledger-lease-concurrency-recovery.test.js`
+- Test: `cloud-engineering-connector/cloudflare-test/orchestrator-ledger-reconciliation-evidence.test.js`
+- Test: `cloud-engineering-connector/cloudflare-test/orchestrator-ledger-outbox-atomic-receipt.test.js`
+
+**Interfaces:**
+- Candidate selection is scoped by tenant, project, state, executor, and deterministic cursor/order.
+- Backfill/reconciliation batches have explicit maximum row count and resumable cursor.
+- Lease mutations require the current generation and cannot be performed by a stale owner.
+- Outbox receipt binds event identity and Lease generation; external delivery semantics remain explicit.
+
+- [ ] **Step 1: Add adversarial workload tests**
+  - Dense eligible/ineligible candidate sets; many active leases; many expired leases; mixed tenant/project; equal timestamps; cursor boundary; restart between batches.
+  - Assert the intended index is selected and no temporary sort/full scan is used for bounded hot-path queries where the plan contract requires it.
+  - Assert examined-row/batch bounds using deterministic instrumentation or fixture counters; do not infer bounded work from `LIMIT 1`.
+  - Race at least two claimants for the same task and multiple tasks in one scope.
+  - Reclaim a Lease, then attempt renew/release/transition/result with the old generation.
+  - Drop or delay Outbox wake-up and simulate provider acceptance with lost acknowledgement.
+
+- [ ] **Step 2: Verify RED**
+  - Run the focused Vitest Durable Object test files.
+  - Expected: new assertions expose any unbounded query, stale-generation acceptance, duplicate local settlement, or unrecoverable wake-up loss.
+
+- [ ] **Step 3: Implement only proven defects**
+  - Preserve existing index and cursor contracts when already correct.
+  - Add or change indexes only when EXPLAIN QUERY PLAN and workload tests demonstrate the need.
+  - Keep state changes and evidence in the same Durable Object transaction.
+  - Do not claim exactly-once external delivery without provider-side idempotency evidence.
+
+- [ ] **Step 4: Verify GREEN**
+  - Re-run the focused tests and all affected Ledger Durable Object suites.
+  - Expected: query-plan assertions, deterministic batch bounds, concurrency, generation fencing, reconciliation, and recovery all pass.
+
+## Task 4: Establish Backend BrainEntry tenant boundary and MCP compatibility
+
+**Repository boundaries:**
+- Backend: `Master_Brain` repository; exact current ref and paths must be discovered in Task 0.
+- MCP Hub: `Master-Brain-MCP-Hub` repository; exact current ref and paths must be discovered in Task 0.
+- Chat-gpt remains a consumer of versioned contracts; it does not own Backend persistence.
+
+**Interfaces:**
+- BrainEntry v1 retains its existing semantics.
+- Any tenant-aware BrainEntry contract is explicitly versioned and derives tenant ownership from trusted server identity.
+- Receiver idempotency binds the key to a canonical request digest and rejects conflicting key reuse.
+- MCP Hub invokes explicit observation and exposes a truthful not-observed state when the call/hook is absent.
+
+- [ ] **Step 1: Add Backend cross-tenant tests**
+  - Tenant A attempts create/read/update/delete/replay against Tenant B record identifiers.
+  - Reuse an idempotency key with identical and conflicting canonical request digests.
+  - Expected: cross-tenant requests deny; identical retry returns the original response; conflicting reuse rejects without mutation.
+
+- [ ] **Step 2: Verify RED**
+  - Run the Backend's actual test command from its current package manifest.
+  - Expected: new tenant-isolation assertions fail only where the current contract is absent.
+
+- [ ] **Step 3: Implement the approved tenancy mode**
+  - If single-tenant is selected, document and enforce the single-tenant trust boundary; do not imply tenant isolation.
+  - If multi-tenant is selected, derive tenant from authenticated server identity, enforce it in every query/mutation, and add database-level isolation or equivalent constraints.
+  - Preserve legacy `/memory/*` and canonical `/api/brain/*` separation until a separate migration is approved.
+
+- [ ] **Step 4: Verify MCP consumer compatibility**
+  - Test supported BrainEntry versions, idempotency conflict behavior, explicit `brain_observe`, omitted observation, and safe error mapping.
+  - Expected: Hub remains a client and does not create a second canonical memory store.
+
+## Task 5: Define and verify the OpenClaw executor adapter
+
+**Repository boundary:**
+- OpenClaw repository/runtime is separate; exact current ref and paths must be discovered in Task 0.
+
+**Interfaces:**
+- Input: authenticated short-lived executor capability bound to tenant, project, task ID, operation, and Lease generation.
+- Output: bounded result envelope with canonical digest and idempotent acknowledgement.
+- OpenClaw receives no Backend bearer token, Ledger signing key, TRA private key, or broad Cloudflare credential.
+
+- [ ] **Step 1: Add executor contract tests**
+  - Missing/invalid identity, wrong tenant/project/task, expired capability, stale Lease generation, replayed result, oversized result, and ambiguous acknowledgement.
+  - Expected: reject unauthorized/stale operations without state mutation; repeated valid acknowledgement is idempotent.
+
+- [ ] **Step 2: Verify RED and implement**
+  - Use the OpenClaw repository's current test harness after exact ref discovery.
+  - Implement only the narrow adapter; do not create a generic cloud reverse proxy.
+
+- [ ] **Step 3: Verify retry and external effect semantics**
+  - Simulate provider accepted/request acknowledgement lost/retry.
+  - Expected: provider idempotency is used where available; otherwise behavior is documented as at-least-once with reconciliation.
+
+## Task 6: Staging parity and release evidence (authorization required separately)
+
+**Files:**
+- Read: `cloud-engineering-connector/wrangler.toml`
+- Read: `.github/workflows/connector-staging-release.yml`
+- Read: `.github/workflows/connector-ci.yml`
+- Read: runtime inventory and deployment metadata through read-only Cloudflare access.
+
+**Interfaces:**
+- Release manifest binds repository, commit SHA, build artifact digest, Worker version ID, compatibility date, binding/namespace IDs, migration marker, and smoke-test run IDs.
+- Smoke results are bound to the exact deployed Worker version.
+- Rollback manifest identifies the exact previous known-good version and compatible schema state.
+
+- [ ] **Step 1: Complete read-only parity comparison**
+  - Compare source configuration to live binding names/IDs and actual namespace inventory.
+  - Verify secret presence/permission metadata only; never read values.
+  - Expected: mismatch remains a release blocker.
+
+- [ ] **Step 2: Prepare staging acceptance plan**
+  - Define bounded health, authentication-denial, tenant-isolation, Ledger, and rollback probes.
+  - Use synthetic tenants and non-production data only.
+  - No deploy or migration is performed by this task.
+
+- [ ] **Step 3: Obtain separate staging authorization**
+  - Do not proceed to deployment without explicit approval for the exact artifact, environment, migrations, and rollback target.
+
+- [ ] **Step 4: Verify deployed provenance**
+  - After separately authorized staging deployment, bind the exact version ID to source SHA and artifact digest.
+  - Run smoke tests against that version and record complete output.
+  - Expected: source-to-version provenance and smoke evidence are independently reproducible.
+
+## Task 7: Integrated adversarial verification and PR gate
+
+**Files:**
+- Review all changed files in each participating repository.
+- Read: `.github/workflows/connector-ci.yml`, `.github/workflows/secret-history-scan.yml`, and each participating repository's current workflows.
+
+**Interfaces:**
+- Verification manifest maps each claim to repository, exact commit SHA, changed paths, test command, workflow run ID, conclusion, and reviewer disposition.
+- A combined integration candidate is an explicit set of exact repository SHAs; it is not a moving branch name.
+
+- [ ] **Step 1: Build the integration candidate manifest**
+  - Pin one exact SHA per repository and one exact contract version per boundary.
+  - Record dependencies and file overlap; reject candidates with unresolved parent PRs or stale-base assumptions.
+
+- [ ] **Step 2: Run producer and consumer tests**
+  - Run every repository's focused suite and cross-repository contract tests against the pinned versions.
+  - Expected: all required tests pass on the exact candidate set.
+
+- [ ] **Step 3: Run security and governance checks**
+  - Run Full History Secret Scan on each repository candidate.
+  - Verify branch protection/rulesets and required checks through authorized read-only endpoints.
+  - Expected: no secret values are exposed and missing governance evidence is reported, not assumed.
+
+- [ ] **Step 4: Hostile review**
+  - Review counter-hypotheses, replay, race, stale state, schema drift, missing evidence, and rollback failure.
+  - Classify each claim as REJECTED, DISPUTED, PROVISIONALLY SUPPORTED, or UNKNOWN.
+
+- [ ] **Step 5: Create reviewable PRs**
+  - Create one focused PR per independently testable repository deliverable.
+  - Keep PRs Draft until required evidence and independent review are complete.
+  - Do not merge to main or deploy.
+
+## Required verification commands in Chat-gpt
+
+Run from `cloud-engineering-connector/` after dependencies are installed:
+
+- `npm ci --ignore-scripts --no-audit --no-fund`
+- `npm run test:node`
+- `npm run test:do`
+- `npm test`
+- `npm audit --audit-level=moderate`
+- `npm run check`
+
+The `check` script includes JavaScript syntax checks and Wrangler dry-runs for Production and Staging configurations. A successful dry-run is configuration/build evidence only; it is not a deployment or live binding proof.
+
+Run Full History Secret Scan using the repository workflow on the exact candidate commit. Do not copy secret-bearing diagnostics into reports.
+
+## Self-review checklist
+
+- [ ] All four repository boundaries have one owner and one authority per state family.
+- [ ] No physical repository merge or shared credential is proposed.
+- [ ] Backend tenant mode, Task admission scope, signer custody, OpenClaw tenancy, and observation coverage remain explicit owner decisions.
+- [ ] Task Admission proof binds the full task scope and canonical digest.
+- [ ] TenantDirectory freshness and OrchestratorLedger generation fencing remain independent and complementary.
+- [ ] Candidate query boundedness is measured; `LIMIT 1` is not accepted as a scan bound.
+- [ ] Outbox semantics do not claim cross-service ACID or exactly-once external effects.
+- [ ] Staging and Production remain separately authorized.
+- [ ] CI evidence is pinned to exact SHAs and combined candidates.
+- [ ] No placeholder, unverified path, or implied success is present.
+
+## Unresolved owner decisions
+
+1. Backend BrainEntry tenancy: single-tenant or multi-tenant?
+2. Task admission authority: platform-global or tenant-scoped?
+3. Independent signer custody and rotation/revocation owner?
+4. OpenClaw executor tenancy: tenant-scoped or separately approved local executor?
+5. Required `brain_observe` coverage and how omission is surfaced?
+
+Implementation tasks depending on these decisions remain blocked until the owner records the selected contract.

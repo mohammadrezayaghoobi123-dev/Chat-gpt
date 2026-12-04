@@ -99,6 +99,7 @@ describe("OrchestratorLedger isolated reviewer lease schema", () => {
         notAfter: nowSeconds + 3600,
         notBefore: nowSeconds - 60,
         publicKey: encode(publicKeyBytes),
+        purpose: "completion-review",
         reviewerId: "isolated-reviewer",
         status: "ACTIVE",
       },

@@ -2032,7 +2032,7 @@ export class OrchestratorLedger extends DurableObject {
         "SELECT reviewer_id, lease_generation, lease_until FROM orchestrator_completion_review_leases WHERE review_request_id = ?",
         reviewRequestId,
       ).toArray()[0];
-      const challengeNonce = existingRequest?.challenge_nonce || candidateChallengeNonce;
+      const challengeNonce = existingRequest?.challenge_nonce || randomBase64Url();
       const reviewPayload = {
         reviewRequestId,
         tenantId,
@@ -2060,6 +2060,7 @@ export class OrchestratorLedger extends DurableObject {
           existingRequest.commit_sha === current.commitSha &&
           existingRequest.evidence_digest === evidenceDigest &&
           existingRequest.policy_version === policyVersion &&
+          existingRequest.challenge_nonce === challengeNonce &&
           existingReviewLease?.reviewer_id === null &&
           existingReviewLease.lease_generation === 0 &&
           existingReviewLease.lease_until === 0 &&
@@ -2087,6 +2088,7 @@ export class OrchestratorLedger extends DurableObject {
             commitSha: current.commitSha,
             evidenceDigest,
             policyVersion,
+            challengeNonce,
             status: existingRequest.status,
             createdAt: existingRequest.created_at,
           },
@@ -2233,6 +2235,7 @@ export class OrchestratorLedger extends DurableObject {
           persistedRequest.commit_sha !== current.commitSha ||
           persistedRequest.evidence_digest !== evidenceDigest ||
           persistedRequest.policy_version !== policyVersion ||
+          persistedRequest.challenge_nonce !== challengeNonce ||
           persistedRequest.status !== "PENDING" ||
           !persistedReviewLease || persistedReviewLease.reviewer_id !== null ||
           persistedReviewLease.lease_generation !== 0 || persistedReviewLease.lease_until !== 0 ||
@@ -2257,6 +2260,7 @@ export class OrchestratorLedger extends DurableObject {
           commitSha: current.commitSha,
           evidenceDigest,
           policyVersion,
+          challengeNonce,
           status: "PENDING",
           createdAt: consumedNowMs,
         },

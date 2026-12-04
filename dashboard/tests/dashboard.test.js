@@ -9,6 +9,7 @@ const css = await readFile(new URL("../styles.css", import.meta.url), "utf8");
 const workflow = await readFile(new URL("../../.github/workflows/dashboard-ci.yml", import.meta.url), "utf8");
 const identityContract = await readFile(new URL("../../docs/architecture/MASTER_BRAIN_IDENTITY_OWNERSHIP_CONTRACT_DRAFT_V0.md", import.meta.url), "utf8");
 const taskContract = await readFile(new URL("../../docs/architecture/MASTER_BRAIN_TASK_ADMISSION_OPENCLAW_LEASE_CONTRACT_DRAFT_V0.md", import.meta.url), "utf8");
+const reviewerWorkflowEvidence = await readFile(new URL("../../docs/architecture/2026-12-04-review-workflow-integration-evidence.md", import.meta.url), "utf8");
 
 test("snapshot is read-only and provenance-pinned", () => {
   assert.equal(dashboardModel.mode, "read-only");
@@ -184,4 +185,31 @@ test("Task Admission and Lease contract remains draft, fail-closed, and non-auth
   assert.match(taskContract, /Internal hostile verification protocol/);
   assert.match(taskContract, /No independent human reviewer is assumed or required/);
   assert.match(taskContract, /Production authorization remains \*\*NONE\*\*/);
+});
+
+
+test("Reviewer workflow candidates remain source-only and non-authorizing", () => {
+  assert.equal(dashboardModel.snapshot.date, "2026-12-04");
+  assert.ok(dashboardModel.snapshot.sourceRefs.includes("docs/architecture/2026-12-04-review-workflow-integration-evidence.md"));
+  const worker = dashboardModel.modules.find((item) => item.id === "worker");
+  const ledger = dashboardModel.modules.find((item) => item.id === "orchestrator");
+  const identity = dashboardModel.modules.find((item) => item.id === "identity");
+  assert.equal(ledger.status, "not-present");
+  assert.equal(identity.status, "not-established");
+  assert.match(worker.summary, /open Draft PR #580/);
+  assert.match(ledger.summary, /PRs #577 and #579/);
+  assert.match(identity.boundary, /not immediate cross-DO revocation/);
+  assert.match(dashboardModel.snapshot.findings.join(" "), /#577.*#579.*#580/);
+  assert.match(reviewerWorkflowEvidence, /OPEN \/ DRAFT \/ UNMERGED/);
+  assert.match(reviewerWorkflowEvidence, /Production authorization remains \*\*NONE\*\*/);
+});
+
+test("Backend PR #2 and Hub PR #54 evidence pins are not conflated", () => {
+  const backend = dashboardModel.snapshot.candidates.find((item) => item.name === "Master_Brain PR #2");
+  const hub = dashboardModel.snapshot.candidates.find((item) => item.name === "MCP Hub PR #54");
+  assert.equal(backend.ref, "fa99a5e662d8c6d903296af4ee670beb4131df6a");
+  assert.equal(hub.ref, "61a5035d2b975b8c536511621625a23b83fb585f");
+  assert.match(hub.evidence, /ca945d/);
+  assert.match(hub.evidence, /six commits ahead/);
+  assert.match(reviewerWorkflowEvidence, /does not prove compatibility with current PR #2 head/);
 });

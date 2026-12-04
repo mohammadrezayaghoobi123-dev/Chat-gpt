@@ -36,7 +36,7 @@ The following evidence was inspected at exact Chat-gpt main commit `c17d5385a62d
 | Secret history scan | `.github/workflows/secret-history-scan.yml` | Full-history scan is configured for PRs, main pushes, and scheduled runs |
 | Runtime parity | `docs/audits/2026-12-02-cloudflare-runtime-binding-parity.md` and 2026-12-03 boundary audit | Live Ledger/TenantDirectory binding parity and source-to-deployment provenance are not established |
 
-The baseline is a source snapshot, not proof that all tests were run in this execution. The Cloudflare inventory in the dated audit is read-only historical evidence and must be refreshed before any staging decision.
+The exact external repository refs and selected Backend, MCP Hub, and OpenClaw source/documentation blobs are recorded in `docs/evidence/2026-12-05-atomic-integration-baseline.md`. The OpenClaw recursive tree response was truncated; its inspection is explicitly partial. The baseline is a source snapshot, not proof that all tests were run in this execution. The Cloudflare inventory in the dated audit is read-only historical evidence and must be refreshed before any staging decision.
 
 ## 3. System boundaries and authorities
 

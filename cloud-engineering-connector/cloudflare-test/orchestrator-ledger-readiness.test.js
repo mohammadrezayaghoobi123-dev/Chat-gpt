@@ -120,7 +120,7 @@ it("applies the v22 completion-review request migration idempotently and exposes
     expect(migrationRows).toHaveLength(1);
     expect(tableRows).toHaveLength(1);
     expect(triggerRows).toHaveLength(2);
-    expect(instance.ping().schemaVersion).toBe(22);
+    expect(instance.ping().schemaVersion).toBe(23);
     expect(instance.ping().storage.requiredTables).toBe(true);
   });
 });

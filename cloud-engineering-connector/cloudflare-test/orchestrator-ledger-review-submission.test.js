@@ -218,13 +218,23 @@ async function createReviewContext(instance, suffix, { provisionReviewer = true 
       principalId: REVIEWER_ID,
     });
     if (!reviewerMembership) {
+      const persistedMembership = await runInDurableObject(
+        env.TENANT_DIRECTORY.get(env.TENANT_DIRECTORY.idFromName(TENANT_ID)),
+        instance => instance.ctx.storage.sql.exec(
+          "SELECT membership_id, version FROM tenant_memberships WHERE tenant_id = ? AND principal_id = ?",
+          TENANT_ID, REVIEWER_ID,
+        ).toArray()[0] ?? null,
+      );
       const membershipTarget = {
         principalId: REVIEWER_ID,
         membershipId: "membership-" + REVIEWER_ID,
         role: "tenant-reviewer",
         status: "active",
-        expectedVersion: 0,
+        expectedVersion: persistedMembership?.version ?? 0,
       };
+      if (persistedMembership && persistedMembership.membership_id !== membershipTarget.membershipId) {
+        throw new Error("Reviewer membership fixture cannot rebind an existing membership ID.");
+      }
       const membershipNow = now + 5;
       await directory.provisioningStore.upsertMembership({
         assertion: await createTenantDirectoryAdminAssertion(KEY_SET, "test", {
@@ -243,11 +253,11 @@ async function createReviewContext(instance, suffix, { provisionReviewer = true 
     const existingPolicy = await runInDurableObject(
       env.TENANT_DIRECTORY.get(env.TENANT_DIRECTORY.idFromName(TENANT_ID)),
       instance => instance.ctx.storage.sql.exec(
-        "SELECT version FROM tenant_project_policy_rules WHERE tenant_id = ? AND project_id = ? AND principal_id = ? AND action = ? AND resource_digest = '*'",
+        "SELECT version, status FROM tenant_project_policy_rules WHERE tenant_id = ? AND project_id = ? AND principal_id = ? AND action = ? AND resource_digest = '*'",
         TENANT_ID, PROJECT_ID, REVIEWER_ID, "completion.review",
       ).toArray()[0] ?? null,
     );
-    if (!existingPolicy) {
+    if (!existingPolicy || existingPolicy.status !== "active") {
       const policyTarget = {
         projectId: PROJECT_ID,
         principalId: REVIEWER_ID,
@@ -256,7 +266,7 @@ async function createReviewContext(instance, suffix, { provisionReviewer = true 
         effect: "allow",
         policyVersion: "completion-review-test-v1",
         status: "active",
-        expectedVersion: 0,
+        expectedVersion: existingPolicy?.version ?? 0,
       };
       const policyNow = now + 6;
       await directory.provisioningStore.upsertProjectPolicy({
@@ -1183,3 +1193,91 @@ it("rejects a correctly signed completion attestation whose source digest differ
       expect(after).toEqual(before);
     });
   });
+
+
+it("rejects a completion review when membership revocation linearizes after authorization and before Ledger commit", async () => {
+  const ledger = env.ORCHESTRATOR_LEDGER.get(
+    env.ORCHESTRATOR_LEDGER.idFromName("completion-review-tenant-revocation-race"),
+  );
+  await runInDurableObject(ledger, async instance => {
+    const context = await createReviewContext(instance, "tenant-revocation-race");
+    const jti = "review-submit-tenant-revocation-race-0123456789";
+    const reviewerAssertion = await submissionAssertion(context, supportedReport, jti);
+    const originalNamespace = instance.env.TENANT_DIRECTORY;
+    let revokeResult;
+    instance.env.TENANT_DIRECTORY = {
+      idFromName: name => originalNamespace.idFromName(name),
+      get: id => {
+        const directory = originalNamespace.get(id);
+        return {
+          getActiveMembership: input => directory.getActiveMembership(input),
+          authorizeProjectAction: async input => {
+            const decision = await directory.authorizeProjectAction(input);
+            const membership = await directory.getActiveMembership({
+              tenantId: TENANT_ID,
+              principalId: REVIEWER_ID,
+            });
+            if (membership) {
+              const revokeNow = Date.now();
+              const revokeTarget = {
+                principalId: REVIEWER_ID,
+                expectedVersion: membership.version,
+              };
+              revokeResult = await directory.revokeMembership({
+                assertion: await createTenantDirectoryAdminAssertion(KEY_SET, "test", {
+                  subject: "tenant-directory-provisioner",
+                  operation: "revokeMembership",
+                  tenantId: TENANT_ID,
+                  projectId: null,
+                  nowMs: revokeNow,
+                  target: revokeTarget,
+                }),
+                tenantId: TENANT_ID,
+                ...revokeTarget,
+                now: revokeNow,
+              });
+            }
+            return decision;
+          },
+        };
+      },
+    };
+
+    const sql = instance.ctx.storage.sql;
+    const before = {
+      task: sql.exec("SELECT state, version, task_json FROM orchestrator_tasks WHERE task_id = ?", context.taskId).one(),
+      request: sql.exec("SELECT status FROM orchestrator_completion_review_requests WHERE review_request_id = ?", context.reviewRequestId).one(),
+      lease: sql.exec("SELECT reviewer_id, lease_generation, lease_until FROM orchestrator_completion_review_leases WHERE review_request_id = ?", context.reviewRequestId).one(),
+      receipts: sql.exec("SELECT COUNT(*) AS count FROM orchestrator_completion_review_receipts WHERE review_request_id = ?", context.reviewRequestId).one().count,
+      outbox: sql.exec("SELECT COUNT(*) AS count FROM orchestrator_outbox_events WHERE task_id = ? AND event_type = 'TASK_REVIEW_SUBMITTED'", context.taskId).one().count,
+      consumedJti: sql.exec("SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions WHERE jti = ?", jti).one().count,
+    };
+    let result;
+    try {
+      result = await submitReview(instance, context, {
+        reviewRequestId: context.reviewRequestId,
+        reviewerId: REVIEWER_ID,
+        reviewerAssertion,
+        reviewReport: supportedReport,
+        now: Date.now(),
+      });
+    } finally {
+      instance.env.TENANT_DIRECTORY = originalNamespace;
+    }
+
+    expect(revokeResult).toMatchObject({ revoked: true });
+    expect(result).toEqual({
+      submitted: false,
+      reason: "TENANT_REVIEW_AUTHORIZATION_REQUIRED",
+    });
+    const after = {
+      task: sql.exec("SELECT state, version, task_json FROM orchestrator_tasks WHERE task_id = ?", context.taskId).one(),
+      request: sql.exec("SELECT status FROM orchestrator_completion_review_requests WHERE review_request_id = ?", context.reviewRequestId).one(),
+      lease: sql.exec("SELECT reviewer_id, lease_generation, lease_until FROM orchestrator_completion_review_leases WHERE review_request_id = ?", context.reviewRequestId).one(),
+      receipts: sql.exec("SELECT COUNT(*) AS count FROM orchestrator_completion_review_receipts WHERE review_request_id = ?", context.reviewRequestId).one().count,
+      outbox: sql.exec("SELECT COUNT(*) AS count FROM orchestrator_outbox_events WHERE task_id = ? AND event_type = 'TASK_REVIEW_SUBMITTED'", context.taskId).one().count,
+      consumedJti: sql.exec("SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions WHERE jti = ?", jti).one().count,
+    };
+    expect(after).toEqual(before);
+  });
+});

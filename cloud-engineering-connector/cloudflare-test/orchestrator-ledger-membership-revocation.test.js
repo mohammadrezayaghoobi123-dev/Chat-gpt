@@ -157,6 +157,24 @@ describe("OrchestratorLedger atomic membership revocation fence", () => {
       expect(replay).toMatchObject({ applied: true, replay: true, transitionId: envelope.transitionId });
       expect(replay.receipt.receiptId).toBe(first.receipt.receiptId);
 
+      const refreshedIssuedAt = Math.floor(Date.now() / 1000) + 1;
+      const refreshedAssertion = await transitionAssertion(keyPair, {
+        ...envelope,
+        iat: refreshedIssuedAt,
+        exp: refreshedIssuedAt + 60,
+        jti: "revocation-transition-jti-000009",
+      });
+      const refreshedReplay = await instance.applyMembershipRevocationFence({
+        transitionAssertion: refreshedAssertion,
+        now: Date.now(),
+      });
+      expect(refreshedReplay).toMatchObject({
+        applied: true,
+        replay: true,
+        transitionId: envelope.transitionId,
+      });
+      expect(refreshedReplay.receipt.receiptId).toBe(first.receipt.receiptId);
+
       const substituted = await transitionAssertion(keyPair, {
         ...envelope,
         previousAuthorizationEpoch: 1,

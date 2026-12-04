@@ -639,8 +639,8 @@ export class TenantDirectory extends DurableObject {
     return {
       ok: Number(row.version) === 10 && Boolean(reservationTable) && Boolean(signingKeyTable) &&
         Boolean(rotationTable) && verifyGraceColumn && Boolean(rewrapTable) &&
-        Boolean(sql.exec("SELECT 1 FROM sqlite_master WHERE type='table' AND name='tenant_directory_emergency_key_replacements'").toArray()[0]),
-      Boolean(sql.exec("SELECT 1 FROM sqlite_master WHERE type='table' AND name='tenant_directory_review_authorization_reservations'").toArray()[0]),
+        Boolean(sql.exec("SELECT 1 FROM sqlite_master WHERE type='table' AND name='tenant_directory_emergency_key_replacements'").toArray()[0]) &&
+        Boolean(sql.exec("SELECT 1 FROM sqlite_master WHERE type='table' AND name='tenant_directory_review_authorization_reservations'").toArray()[0]),
       schemaVersion: Number(row.version ?? 0),
     };
   }

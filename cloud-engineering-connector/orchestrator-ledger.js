@@ -2298,6 +2298,9 @@ export class OrchestratorLedger extends DurableObject {
         };
       }
 
+      if (this.env?.COMPLETION_REVIEW_POLICY_VERSION !== request.policy_version) {
+        return { submitted: false, reason: "REVIEW_POLICY_VERSION_MISMATCH" };
+      }
       if (request.status !== "IN_PROGRESS") {
         return { submitted: false, reason: "REVIEW_REQUEST_NOT_SUBMITTABLE" };
       }

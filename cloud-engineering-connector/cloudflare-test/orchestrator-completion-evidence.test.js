@@ -58,6 +58,7 @@ describe("completion evidence verifier", () => {
   it("accepts only a valid Ed25519 attestation bound to the exact review scope", async () => {
     const f = await fixture();
     const evidence = await f.signed();
+    expect(evidence.signature.length).toBeGreaterThan(512);
     const verified = await verifyCompletionEvidence(f.keySet, f.issuerPolicy, evidence, EXPECTED);
     expect(verified).toMatchObject({
       purpose: "completion-evidence",

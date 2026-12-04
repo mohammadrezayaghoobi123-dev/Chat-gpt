@@ -1896,6 +1896,10 @@ export class OrchestratorLedger extends DurableObject {
         "SELECT * FROM orchestrator_completion_review_requests WHERE review_request_id = ?",
         reviewRequestId,
       ).toArray()[0];
+      const existingReviewLease = sql.exec(
+        "SELECT reviewer_id, lease_generation, lease_until FROM orchestrator_completion_review_leases WHERE review_request_id = ?",
+        reviewRequestId,
+      ).toArray()[0];
 
       if (existingRequest) {
         const existingOutbox = sql.exec(
@@ -1911,6 +1915,9 @@ export class OrchestratorLedger extends DurableObject {
           existingRequest.commit_sha === current.commitSha &&
           existingRequest.evidence_digest === evidenceDigest &&
           existingRequest.policy_version === policyVersion &&
+          existingReviewLease?.reviewer_id === null &&
+          existingReviewLease.lease_generation === 0 &&
+          existingReviewLease.lease_until === 0 &&
           current.version >= nextTaskVersion &&
           existingOutbox?.event_type === "TASK_REVIEW_REQUESTED" &&
           existingOutbox.payload_json === canonicalJson(reviewPayload);
@@ -2050,6 +2057,12 @@ export class OrchestratorLedger extends DurableObject {
         reviewRequestId, taskId, tenantId, projectId, next.version, workerId,
         current.commitSha, evidenceDigest, policyVersion, consumedNowMs, consumedNowMs,
       );
+      sql.exec(
+        "INSERT INTO orchestrator_completion_review_leases " +
+          "(review_request_id, reviewer_id, lease_generation, lease_until, updated_at) " +
+          "VALUES (?, NULL, 0, 0, ?)",
+        reviewRequestId, consumedNowMs,
+      );
       const outboxResult = enqueueOutboxInTransaction(sql, normalizedOutboxInput);
       if (!outboxResult.enqueued || outboxResult.conflict) {
         throw fail("Review request Outbox event was not uniquely enqueued; transaction rolled back.", "OUTBOX_CONFLICT");
@@ -2065,6 +2078,10 @@ export class OrchestratorLedger extends DurableObject {
           "WHERE event_id = ? AND tenant_id = ? AND project_id = ?",
         reviewRequestId, tenantId, projectId,
       ).toArray()[0];
+      const persistedReviewLease = sql.exec(
+        "SELECT reviewer_id, lease_generation, lease_until FROM orchestrator_completion_review_leases WHERE review_request_id = ?",
+        reviewRequestId,
+      ).toArray()[0];
       if (!persistedRequest || persistedRequest.task_id !== taskId ||
           persistedRequest.task_version !== next.version ||
           persistedRequest.executor_id !== workerId ||
@@ -2072,6 +2089,8 @@ export class OrchestratorLedger extends DurableObject {
           persistedRequest.evidence_digest !== evidenceDigest ||
           persistedRequest.policy_version !== policyVersion ||
           persistedRequest.status !== "PENDING" ||
+          !persistedReviewLease || persistedReviewLease.reviewer_id !== null ||
+          persistedReviewLease.lease_generation !== 0 || persistedReviewLease.lease_until !== 0 ||
           !persistedOutbox || persistedOutbox.event_type !== "TASK_REVIEW_REQUESTED" ||
           persistedOutbox.status !== "PENDING" ||
           persistedOutbox.payload_json !== canonicalJson(reviewPayload)) {

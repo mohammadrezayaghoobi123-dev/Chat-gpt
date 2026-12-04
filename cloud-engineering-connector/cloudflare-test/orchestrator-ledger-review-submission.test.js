@@ -671,4 +671,32 @@ describe("OrchestratorLedger atomic completion review submission", () => {
   });
 
 
+
+  it("rejects a review submitted under a policy version that is no longer active", async () => {
+    const ledger = env.ORCHESTRATOR_LEDGER.get(
+      env.ORCHESTRATOR_LEDGER.idFromName("completion-review-submission-stale-policy"),
+    );
+    await runInDurableObject(ledger, async instance => {
+      const context = await createReviewContext(instance, "stale-policy");
+      instance.env.COMPLETION_REVIEW_POLICY_VERSION = "completion-policy-v2";
+      const jti = "review-submit-stale-policy-0123456789";
+      const result = await instance.submitCompletionReview({
+        reviewRequestId: context.reviewRequestId,
+        reviewerId: REVIEWER_ID,
+        reviewerAssertion: await submissionAssertion(context, supportedReport, jti),
+        reviewReport: supportedReport,
+        now: Date.now(),
+      });
+      expect(result).toEqual({
+        submitted: false,
+        reason: "REVIEW_POLICY_VERSION_MISMATCH",
+      });
+      expect(instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions WHERE jti = ?",
+        jti,
+      ).one().count).toBe(0);
+    });
+  });
+
+
 });

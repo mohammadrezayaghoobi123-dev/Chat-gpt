@@ -21,6 +21,35 @@ async function configureDirectory(selectedTenantId, keySet) {
   });
 }
 
+async function configureTransitionSigner(selectedTenantId, keyId = "test-transition-key") {
+  const nowMs = Date.now();
+  const keyPair = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
+  const privateKeyBytes = new Uint8Array(await crypto.subtle.exportKey("pkcs8", keyPair.privateKey));
+  const encode = bytes => {
+    let binary = "";
+    for (const byte of bytes) binary += String.fromCharCode(byte);
+    return btoa(binary).replace(/=/g, "").replaceAll("+", "-").replaceAll("/", "_");
+  };
+  const publicKey = encode(new Uint8Array(await crypto.subtle.exportKey("raw", keyPair.publicKey)));
+  const privateKey = encode(privateKeyBytes);
+  const registry = canonicalJson({
+    [keyId]: {
+      notAfter: Math.floor(nowMs / 1000) + 3600,
+      notBefore: Math.floor(nowMs / 1000) - 60,
+      publicKey,
+      purpose: "tenant-authorization-transition",
+      status: "ACTIVE",
+    },
+  });
+  const stub = env.TENANT_DIRECTORY.get(env.TENANT_DIRECTORY.idFromName(selectedTenantId));
+  await runInDurableObject(stub, instance => {
+    instance.env.TENANT_AUTHORIZATION_TRANSITION_SIGNING_KEY_ID = keyId;
+    instance.env.TENANT_AUTHORIZATION_TRANSITION_SIGNING_PRIVATE_KEY_PKCS8_B64URL = privateKey;
+  });
+  privateKeyBytes.fill(0);
+  return { registry, keyPair, keyId };
+}
+
 async function adminAssertion(keySet, operation, tenantId, projectId, nowMs, target) {
   return createTenantDirectoryAdminAssertion(keySet, "test", {
     subject: "tenant-directory-provisioner",
@@ -275,6 +304,7 @@ describe("persistent Tenant Directory", () => {
     const keySet = JSON.stringify({ test: "d".repeat(64) });
     const now = 1_800_000_000_000;
     await configureDirectory("tenant-revoke", keySet);
+    await configureTransitionSigner("tenant-revoke");
     await adapters.provisioningStore.upsertMembership({
       assertion: await adminAssertion(keySet, "upsertMembership", "tenant-revoke", null, now, { principalId: "principal-revoke", membershipId: "membership-revoke", role: "tenant-member", status: "active", expectedVersion: 0 }),
       tenantId: "tenant-revoke",
@@ -502,6 +532,7 @@ describe("persistent Tenant Directory", () => {
     const keySet = JSON.stringify({ test: "f".repeat(64) });
     const now = 1_800_110_000_000;
     await configureDirectory(tenantId, keySet);
+    await configureTransitionSigner(tenantId);
 
     const addMembership = async (id, at) => {
       const target = {
@@ -978,6 +1009,7 @@ describe("persistent Tenant Directory", () => {
     const keySet = JSON.stringify({ test: "d".repeat(64) });
     const now = 1_800_150_000_000;
     await configureDirectory(tenantId, keySet);
+    await configureTransitionSigner(tenantId);
     await adapters.provisioningStore.upsertMembership({
       assertion: await adminAssertion(keySet, "upsertMembership", tenantId, null, now, {
         principalId, membershipId, role: "tenant-member", status: "active", expectedVersion: 0,
@@ -1070,32 +1102,7 @@ describe("persistent Tenant Directory", () => {
     const now = Date.now();
     await configureDirectory(tenantId, adminKeySet);
 
-    const keyPair = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
-    const privateKeyBytes = new Uint8Array(await crypto.subtle.exportKey("pkcs8", keyPair.privateKey));
-    const encode = bytes => {
-      let binary = "";
-      for (const byte of bytes) binary += String.fromCharCode(byte);
-      return btoa(binary).replace(/=/g, "").replaceAll("+", "-").replaceAll("/", "_");
-    };
-    const publicKey = encode(new Uint8Array(await crypto.subtle.exportKey("raw", keyPair.publicKey)));
-    const privateKey = encode(privateKeyBytes);
-    const keyId = "tenant-transition-test-key";
-    const registry = canonicalJson({
-      [keyId]: {
-        notAfter: Math.floor(now / 1000) + 3600,
-        notBefore: Math.floor(now / 1000) - 60,
-        publicKey,
-        purpose: "tenant-authorization-transition",
-        status: "ACTIVE",
-      },
-    });
-    await runInDurableObject(
-      env.TENANT_DIRECTORY.get(env.TENANT_DIRECTORY.idFromName(tenantId)),
-      instance => {
-        instance.env.TENANT_AUTHORIZATION_TRANSITION_SIGNING_KEY_ID = keyId;
-        instance.env.TENANT_AUTHORIZATION_TRANSITION_SIGNING_PRIVATE_KEY_PKCS8_B64URL = privateKey;
-      },
-    );
+    const { registry } = await configureTransitionSigner(tenantId, "tenant-transition-test-key");
 
     await adapters.provisioningStore.upsertMembership({
       assertion: await adminAssertion(adminKeySet, "upsertMembership", tenantId, null, now, {

@@ -1432,6 +1432,41 @@ export class OrchestratorLedger extends DurableObject {
           "Add isolated completion Reviewer Lease state",
         );
       }
+
+      // Schema v24 persists a cryptographically random challenge in the
+      // immutable review request. Existing requests receive an empty legacy
+      // sentinel and cannot be claimed by the new Reviewer protocol.
+      const reviewRequestColumns = new Set(
+        sql.exec("PRAGMA table_info(orchestrator_completion_review_requests)")
+          .toArray().map(column => column.name),
+      );
+      if (!reviewRequestColumns.has("challenge_nonce")) {
+        sql.exec(
+          "ALTER TABLE orchestrator_completion_review_requests " +
+          "ADD COLUMN challenge_nonce TEXT NOT NULL DEFAULT '' " +
+          "CHECK(challenge_nonce = '' OR (length(challenge_nonce) = 43 AND challenge_nonce NOT GLOB '*[^A-Za-z0-9_-]*'))",
+        );
+      }
+      sql.exec("DROP TRIGGER IF EXISTS orchestrator_completion_review_requests_immutable_fields");
+      sql.exec(`
+        CREATE TRIGGER orchestrator_completion_review_requests_immutable_fields
+        BEFORE UPDATE OF review_request_id, task_id, tenant_id, project_id, task_version,
+          executor_id, commit_sha, evidence_digest, policy_version, challenge_nonce, created_at
+        ON orchestrator_completion_review_requests
+        BEGIN
+          SELECT RAISE(ABORT, 'completion review request claims are immutable');
+        END
+      `);
+      const challengeNonceMigration = sql.exec(
+        "SELECT version FROM orchestrator_schema_migrations WHERE version = 24",
+      ).toArray()[0];
+      if (!challengeNonceMigration) {
+        sql.exec(
+          "INSERT INTO orchestrator_schema_migrations (version, applied_at, description) VALUES (24, ?, ?)",
+          Date.now(),
+          "Bind completion Reviewer assertions to immutable challenge nonces",
+        );
+      }
     });
   }
 
@@ -1457,12 +1492,18 @@ export class OrchestratorLedger extends DurableObject {
     ].every(name => tableNames.has(name));
     const reconciliationIndexOk = hasExpectedReconciliationIndex(this.ctx.storage.sql);
     const completionReviewLeases = tableNames.has("orchestrator_completion_review_leases");
+    const reviewRequestColumns = new Set(
+      this.ctx.storage.sql.exec("PRAGMA table_info(orchestrator_completion_review_requests)")
+        .toArray().map(column => column.name),
+    );
+    const completionReviewChallengeNonce = reviewRequestColumns.has("challenge_nonce");
     return {
-      ok: Number(result.ok) === 1 && requiredTablesOk && reconciliationIndexOk,
-      schemaVersion: 23,
+      ok: Number(result.ok) === 1 && requiredTablesOk && reconciliationIndexOk && completionReviewChallengeNonce,
+      schemaVersion: 24,
       storage: {
         requiredTables: requiredTablesOk,
         completionReviewLeases,
+        completionReviewChallengeNonce,
         reconciliationIndex: reconciliationIndexOk,
       },
     };
@@ -1622,6 +1663,13 @@ export class OrchestratorLedger extends DurableObject {
     } catch {
       return { created: false, reason: "TASK_ADMISSION_INVALID" };
     }
+
+    const nonceBytes = new Uint8Array(32);
+    crypto.getRandomValues(nonceBytes);
+    let nonceBinary = "";
+    for (const byte of nonceBytes) nonceBinary += String.fromCharCode(byte);
+    const candidateChallengeNonce = btoa(nonceBinary)
+      .replace(/=/g, "").replaceAll("+", "-").replaceAll("/", "_");
 
     let verifiedAssertion;
     try {
@@ -1916,6 +1964,15 @@ export class OrchestratorLedger extends DurableObject {
       }
 
       const nextTaskVersion = expectedVersion + 1;
+      const existingRequest = sql.exec(
+        "SELECT * FROM orchestrator_completion_review_requests WHERE review_request_id = ?",
+        reviewRequestId,
+      ).toArray()[0];
+      const existingReviewLease = sql.exec(
+        "SELECT reviewer_id, lease_generation, lease_until FROM orchestrator_completion_review_leases WHERE review_request_id = ?",
+        reviewRequestId,
+      ).toArray()[0];
+      const challengeNonce = existingRequest?.challenge_nonce || candidateChallengeNonce;
       const reviewPayload = {
         reviewRequestId,
         tenantId,
@@ -1926,15 +1983,8 @@ export class OrchestratorLedger extends DurableObject {
         commitSha: current.commitSha,
         evidenceDigest,
         policyVersion,
+        challengeNonce,
       };
-      const existingRequest = sql.exec(
-        "SELECT * FROM orchestrator_completion_review_requests WHERE review_request_id = ?",
-        reviewRequestId,
-      ).toArray()[0];
-      const existingReviewLease = sql.exec(
-        "SELECT reviewer_id, lease_generation, lease_until FROM orchestrator_completion_review_leases WHERE review_request_id = ?",
-        reviewRequestId,
-      ).toArray()[0];
 
       if (existingRequest) {
         const existingOutbox = sql.exec(
@@ -2087,10 +2137,10 @@ export class OrchestratorLedger extends DurableObject {
 
       sql.exec(
         "INSERT INTO orchestrator_completion_review_requests " +
-          "(review_request_id, task_id, tenant_id, project_id, task_version, executor_id, commit_sha, evidence_digest, policy_version, status, created_at, updated_at) " +
-          "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING', ?, ?)",
+          "(review_request_id, task_id, tenant_id, project_id, task_version, executor_id, commit_sha, evidence_digest, policy_version, status, created_at, updated_at, challenge_nonce) " +
+          "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING', ?, ?, ?)",
         reviewRequestId, taskId, tenantId, projectId, next.version, workerId,
-        current.commitSha, evidenceDigest, policyVersion, consumedNowMs, consumedNowMs,
+        current.commitSha, evidenceDigest, policyVersion, consumedNowMs, consumedNowMs, challengeNonce,
       );
       sql.exec(
         "INSERT INTO orchestrator_completion_review_leases " +

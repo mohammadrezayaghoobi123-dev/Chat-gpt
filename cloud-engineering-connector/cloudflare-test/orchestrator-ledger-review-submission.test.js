@@ -3,6 +3,8 @@ import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { canonicalJson, sha256Canonical } from "../orchestrator-protocol.js";
 import { createAgentWorkerAssertion } from "../orchestrator-worker-identity.js";
+import { createTenantDirectoryAdminAssertion } from "../identity/tenant-directory-assertion.js";
+import { createTenantDirectoryAdapters } from "../identity/tenant-directory-adapter.js";
 import { createTaskWithAdmission } from "./task-admission-test-helper.js";
 
 const KEY_SET = JSON.stringify({ test: "a".repeat(64) });
@@ -36,6 +38,86 @@ async function workerAssertion(operation, taskId, now, extra = {}) {
     nowMs: now,
     ...extra,
   });
+}
+
+async function provisionReviewerAuthorization(instance) {
+  const tenantNamespace = env.TENANT_DIRECTORY;
+  const stub = tenantNamespace.get(tenantNamespace.idFromName(TENANT_ID));
+  const now = Date.now();
+  await runInDurableObject(stub, directory => {
+    directory.env.TENANT_DIRECTORY_ADMIN_ASSERTION_KEYS = KEY_SET;
+    directory.env.LEDGER_WORKER_ASSERTION_KEYS = KEY_SET;
+  });
+  instance.env.LEDGER_WORKER_ASSERTION_KEYS = KEY_SET;
+  instance.env.LEDGER_WORKER_ASSERTION_ACTIVE_KID = "test";
+  const adapters = createTenantDirectoryAdapters(tenantNamespace, TENANT_ID);
+  let membership = await adapters.membershipStore.getActiveMembership({
+    tenantId: TENANT_ID, principalId: REVIEWER_ID,
+  });
+  if (!membership) {
+    const persisted = await runInDurableObject(stub, directory => (
+      directory.ctx.storage.sql.exec(
+        "SELECT membership_id, status, version FROM tenant_memberships WHERE tenant_id=? AND principal_id=?",
+        TENANT_ID, REVIEWER_ID,
+      ).toArray()[0] ?? null
+    ));
+    if (persisted) throw new Error("Reviewer test fixture will not reactivate a suspended or revoked membership.");
+    const target = {
+      principalId: REVIEWER_ID,
+      membershipId: "membership-" + REVIEWER_ID,
+      role: "reviewer",
+      status: "active",
+      expectedVersion: 0,
+    };
+    membership = await adapters.provisioningStore.upsertMembership({
+      tenantId: TENANT_ID,
+      ...target,
+      now,
+      assertion: await createTenantDirectoryAdminAssertion(KEY_SET, "test", {
+        subject: "tenant-directory-provisioner",
+        operation: "upsertMembership",
+        tenantId: TENANT_ID,
+        projectId: null,
+        nowMs: now,
+        target,
+      }),
+    });
+  }
+  for (const action of ["completion.review.claim", "completion.review.submit"]) {
+    const existing = await runInDurableObject(stub, directory => (
+      directory.ctx.storage.sql.exec(
+        "SELECT effect, status FROM tenant_project_policy_rules WHERE tenant_id=? AND project_id=? AND principal_id=? AND action=? AND resource_digest='*'",
+        TENANT_ID, PROJECT_ID, REVIEWER_ID, action,
+      ).toArray()[0] ?? null
+    ));
+    if (!existing) {
+      const target = {
+        projectId: PROJECT_ID,
+        principalId: REVIEWER_ID,
+        action,
+        resourceDigest: "*",
+        effect: "allow",
+        policyVersion: "completion-review-test-v1",
+        status: "active",
+        expectedVersion: 0,
+      };
+      await adapters.provisioningStore.upsertProjectPolicy({
+        tenantId: TENANT_ID,
+        ...target,
+        now: now + 1,
+        assertion: await createTenantDirectoryAdminAssertion(KEY_SET, "test", {
+          subject: "tenant-directory-provisioner",
+          operation: "upsertProjectPolicy",
+          tenantId: TENANT_ID,
+          projectId: PROJECT_ID,
+          nowMs: now + 1,
+          target,
+        }),
+      });
+    } else if (existing.effect !== "allow" || existing.status !== "active") {
+      throw new Error("Reviewer test fixture will not silently override a denied or disabled policy.");
+    }
+  }
 }
 
 async function createReviewContext(instance, suffix) {
@@ -129,6 +211,7 @@ async function createReviewContext(instance, suffix) {
       status: "ACTIVE",
     },
   });
+  await provisionReviewerAuthorization(instance);
   const claimClaims = {
     aud: "orchestrator-ledger",
     challengeNonce: request.challenge_nonce,
@@ -178,7 +261,7 @@ async function createReviewContext(instance, suffix) {
       publicKey: evidencePublicKey,
     },
   });
-  instance.env.COMPLETION_EVIDENCE_ISSUERS = JSON.stringify(["trusted-evidence-authority"]);
+  instance.env.COMPLETION_EVIDENCE_TRUSTED_ISSUERS = JSON.stringify(["trusted-evidence-authority"]);
   const evidenceAttestation = await signCompletionEvidence(request, evidenceKeyPair);
   const reviewReport = { ...supportedReport, evidenceAttestation };
   return {
@@ -1035,5 +1118,140 @@ it("rejects a valid attestation whose content digest differs from the immutable 
     };
     expect(result).toEqual({ submitted: false, reason: "COMPLETION_EVIDENCE_DIGEST_MISMATCH" });
     expect(after).toEqual(before);
+  });
+});
+it("fails closed when the completion evidence public-key registry is absent without mutating Ledger or TenantDirectory state", async () => {
+  const ledger = env.ORCHESTRATOR_LEDGER.get(
+    env.ORCHESTRATOR_LEDGER.idFromName("completion-review-missing-evidence-keyset-no-mutation"),
+  );
+  await runInDurableObject(ledger, async instance => {
+    const context = await createReviewContext(instance, "missing-evidence-keyset");
+    delete instance.env.COMPLETION_EVIDENCE_PUBLIC_KEYS;
+    const jti = "review-submit-missing-evidence-keyset-0123456789";
+    const sql = instance.ctx.storage.sql;
+    const directory = env.TENANT_DIRECTORY.get(env.TENANT_DIRECTORY.idFromName(TENANT_ID));
+    const directoryReservations = async () => runInDurableObject(directory, directoryInstance =>
+      Number(directoryInstance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM tenant_directory_review_authorization_reservations WHERE reviewer_assertion_jti=?",
+        jti,
+      ).one().count));
+    const snapshot = async () => ({
+      task: sql.exec("SELECT state, version, task_json FROM orchestrator_tasks WHERE task_id=?", context.taskId).one(),
+      request: sql.exec("SELECT status, updated_at FROM orchestrator_completion_review_requests WHERE review_request_id=?", context.reviewRequestId).one(),
+      lease: sql.exec("SELECT reviewer_id, lease_generation, lease_until FROM orchestrator_completion_review_leases WHERE review_request_id=?", context.reviewRequestId).one(),
+      receipts: sql.exec("SELECT COUNT(*) AS count FROM orchestrator_completion_review_receipts WHERE review_request_id=?", context.reviewRequestId).one().count,
+      outbox: sql.exec("SELECT COUNT(*) AS count FROM orchestrator_outbox_events WHERE task_id=? AND event_type='TASK_REVIEW_SUBMITTED'", context.taskId).one().count,
+      consumed: sql.exec("SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions WHERE jti=?", jti).one().count,
+      directoryReservations: await directoryReservations(),
+    });
+    const before = await snapshot();
+    const result = await instance.submitCompletionReview({
+      reviewRequestId: context.reviewRequestId,
+      reviewerId: REVIEWER_ID,
+      reviewerAssertion: await submissionAssertion(context, context.supportedReport, jti),
+      reviewReport: context.supportedReport,
+      now: Date.now(),
+    });
+    expect(result).toEqual({ submitted: false, reason: "COMPLETION_EVIDENCE_AUTHORITY_NOT_CONFIGURED" });
+    expect(await snapshot()).toEqual(before);
+  });
+});
+
+it("fails closed when the trusted completion evidence issuer policy is absent without mutating Ledger or TenantDirectory state", async () => {
+  const ledger = env.ORCHESTRATOR_LEDGER.get(
+    env.ORCHESTRATOR_LEDGER.idFromName("completion-review-missing-evidence-issuers-no-mutation"),
+  );
+  await runInDurableObject(ledger, async instance => {
+    const context = await createReviewContext(instance, "missing-evidence-issuers");
+    delete instance.env.COMPLETION_EVIDENCE_TRUSTED_ISSUERS;
+    const jti = "review-submit-missing-evidence-issuers-0123456789";
+    const sql = instance.ctx.storage.sql;
+    const directory = env.TENANT_DIRECTORY.get(env.TENANT_DIRECTORY.idFromName(TENANT_ID));
+    const directoryReservations = async () => runInDurableObject(directory, directoryInstance =>
+      Number(directoryInstance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM tenant_directory_review_authorization_reservations WHERE reviewer_assertion_jti=?",
+        jti,
+      ).one().count));
+    const snapshot = async () => ({
+      task: sql.exec("SELECT state, version, task_json FROM orchestrator_tasks WHERE task_id=?", context.taskId).one(),
+      request: sql.exec("SELECT status, updated_at FROM orchestrator_completion_review_requests WHERE review_request_id=?", context.reviewRequestId).one(),
+      lease: sql.exec("SELECT reviewer_id, lease_generation, lease_until FROM orchestrator_completion_review_leases WHERE review_request_id=?", context.reviewRequestId).one(),
+      receipts: sql.exec("SELECT COUNT(*) AS count FROM orchestrator_completion_review_receipts WHERE review_request_id=?", context.reviewRequestId).one().count,
+      outbox: sql.exec("SELECT COUNT(*) AS count FROM orchestrator_outbox_events WHERE task_id=? AND event_type='TASK_REVIEW_SUBMITTED'", context.taskId).one().count,
+      consumed: sql.exec("SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions WHERE jti=?", jti).one().count,
+      directoryReservations: await directoryReservations(),
+    });
+    const before = await snapshot();
+    const result = await instance.submitCompletionReview({
+      reviewRequestId: context.reviewRequestId,
+      reviewerId: REVIEWER_ID,
+      reviewerAssertion: await submissionAssertion(context, context.supportedReport, jti),
+      reviewReport: context.supportedReport,
+      now: Date.now(),
+    });
+    expect(result).toEqual({ submitted: false, reason: "COMPLETION_EVIDENCE_AUTHORITY_NOT_CONFIGURED" });
+    expect(await snapshot()).toEqual(before);
+  });
+});
+
+it("rejects a revoked Reviewer before any Ledger state or JTI mutation", async () => {
+  const ledger = env.ORCHESTRATOR_LEDGER.get(
+    env.ORCHESTRATOR_LEDGER.idFromName("completion-review-revoked-reviewer-no-mutation"),
+  );
+  await runInDurableObject(ledger, async instance => {
+    const context = await createReviewContext(instance, "revoked-reviewer-no-mutation");
+    const directory = createTenantDirectoryAdapters(env.TENANT_DIRECTORY, TENANT_ID);
+    const revokeTarget = { principalId: REVIEWER_ID, expectedVersion: 1 };
+    const now = Date.now();
+    await directory.provisioningStore.revokeMembership({
+      tenantId: TENANT_ID,
+      ...revokeTarget,
+      now,
+      assertion: await createTenantDirectoryAdminAssertion(KEY_SET, "test", {
+        subject: "tenant-directory-provisioner",
+        operation: "revokeMembership",
+        tenantId: TENANT_ID,
+        projectId: null,
+        nowMs: now,
+        target: revokeTarget,
+      }),
+    });
+    const report = context.supportedReport;
+    const jti = "review-submit-revoked-reviewer-0123456789";
+    const reviewerAssertion = await submissionAssertion(context, report, jti);
+    const sql = instance.ctx.storage.sql;
+    const before = {
+      task: sql.exec("SELECT state, version, task_json FROM orchestrator_tasks WHERE task_id=?", context.taskId).one(),
+      request: sql.exec("SELECT status, updated_at FROM orchestrator_completion_review_requests WHERE review_request_id=?", context.reviewRequestId).one(),
+      lease: sql.exec("SELECT reviewer_id, lease_generation, lease_until FROM orchestrator_completion_review_leases WHERE review_request_id=?", context.reviewRequestId).one(),
+      receipts: sql.exec("SELECT COUNT(*) AS count FROM orchestrator_completion_review_receipts WHERE review_request_id=?", context.reviewRequestId).one().count,
+      outbox: sql.exec("SELECT COUNT(*) AS count FROM orchestrator_outbox_events WHERE task_id=? AND event_type='TASK_REVIEW_SUBMITTED'", context.taskId).one().count,
+      consumed: sql.exec("SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions WHERE jti=?", jti).one().count,
+    };
+    const result = await instance.submitCompletionReview({
+      reviewRequestId: context.reviewRequestId,
+      reviewerId: REVIEWER_ID,
+      reviewerAssertion,
+      reviewReport: report,
+      now: Date.now(),
+    });
+    const after = {
+      task: sql.exec("SELECT state, version, task_json FROM orchestrator_tasks WHERE task_id=?", context.taskId).one(),
+      request: sql.exec("SELECT status, updated_at FROM orchestrator_completion_review_requests WHERE review_request_id=?", context.reviewRequestId).one(),
+      lease: sql.exec("SELECT reviewer_id, lease_generation, lease_until FROM orchestrator_completion_review_leases WHERE review_request_id=?", context.reviewRequestId).one(),
+      receipts: sql.exec("SELECT COUNT(*) AS count FROM orchestrator_completion_review_receipts WHERE review_request_id=?", context.reviewRequestId).one().count,
+      outbox: sql.exec("SELECT COUNT(*) AS count FROM orchestrator_outbox_events WHERE task_id=? AND event_type='TASK_REVIEW_SUBMITTED'", context.taskId).one().count,
+      consumed: sql.exec("SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions WHERE jti=?", jti).one().count,
+    };
+    expect(result).toEqual({ submitted: false, reason: "REVIEWER_MEMBERSHIP_REQUIRED" });
+    expect(after).toEqual(before);
+    const directoryRows = await runInDurableObject(
+      env.TENANT_DIRECTORY.get(env.TENANT_DIRECTORY.idFromName(TENANT_ID)),
+      directoryInstance => Number(directoryInstance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM tenant_directory_review_authorization_reservations WHERE reviewer_assertion_jti=?",
+        jti,
+      ).one().count),
+    );
+    expect(directoryRows).toBe(0);
   });
 });

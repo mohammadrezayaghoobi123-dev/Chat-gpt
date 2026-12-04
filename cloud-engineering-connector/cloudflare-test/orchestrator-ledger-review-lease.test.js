@@ -3,6 +3,8 @@ import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { canonicalJson } from "../orchestrator-protocol.js";
 import { createAgentWorkerAssertion } from "../orchestrator-worker-identity.js";
+import { createTenantDirectoryAdminAssertion } from "../identity/tenant-directory-assertion.js";
+import { createTenantDirectoryAdapters } from "../identity/tenant-directory-adapter.js";
 import { createTaskWithAdmission } from "./task-admission-test-helper.js";
 import { verifyReviewerAssertion } from "../orchestrator-reviewer-identity.js";
 
@@ -263,6 +265,51 @@ describe("OrchestratorLedger isolated reviewer lease schema", () => {
         new Uint8Array(await crypto.subtle.exportKey("raw", keyPair.publicKey)),
       );
       const reviewerId = "isolated-reviewer-lease";
+      const directoryAdapters = createTenantDirectoryAdapters(env.TENANT_DIRECTORY, TENANT_ID);
+      const directoryNow = Date.now();
+      const membershipTarget = {
+        principalId: reviewerId,
+        membershipId: "membership-" + reviewerId,
+        role: "reviewer",
+        status: "active",
+        expectedVersion: 0,
+      };
+      await directoryAdapters.provisioningStore.upsertMembership({
+        tenantId: TENANT_ID,
+        ...membershipTarget,
+        now: directoryNow,
+        assertion: await createTenantDirectoryAdminAssertion(KEY_SET, "test", {
+          subject: "tenant-directory-provisioner",
+          operation: "upsertMembership",
+          tenantId: TENANT_ID,
+          projectId: null,
+          nowMs: directoryNow,
+          target: membershipTarget,
+        }),
+      });
+      const policyTarget = {
+        projectId: PROJECT_ID,
+        principalId: reviewerId,
+        action: "completion.review.claim",
+        resourceDigest: "*",
+        effect: "allow",
+        policyVersion: "completion-review-test-v1",
+        status: "active",
+        expectedVersion: 0,
+      };
+      await directoryAdapters.provisioningStore.upsertProjectPolicy({
+        tenantId: TENANT_ID,
+        ...policyTarget,
+        now: directoryNow + 1,
+        assertion: await createTenantDirectoryAdminAssertion(KEY_SET, "test", {
+          subject: "tenant-directory-provisioner",
+          operation: "upsertProjectPolicy",
+          tenantId: TENANT_ID,
+          projectId: PROJECT_ID,
+          nowMs: directoryNow + 1,
+          target: policyTarget,
+        }),
+      });
       const nowSeconds = Math.floor(Date.now() / 1000);
       instance.env.COMPLETION_REVIEWER_PUBLIC_KEYS = canonicalJson({
         "reviewer-key-1": {

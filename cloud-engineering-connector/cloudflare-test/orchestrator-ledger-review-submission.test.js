@@ -936,6 +936,7 @@ describe("OrchestratorLedger atomic completion review submission", () => {
         reviewRequestId: context.reviewRequestId,
         reviewerId: REVIEWER_ID,
         reviewerAssertion: context.claimAssertion,
+membershipAssertion: context.membershipAssertion,
         now: Date.now(),
       });
       expect(staleClaim).toEqual({ claimed: false, reason: "REVIEWER_MEMBERSHIP_REVOKED" });

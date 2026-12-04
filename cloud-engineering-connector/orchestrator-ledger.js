@@ -6,6 +6,7 @@ import { createAgentWorkerAssertion, verifyWorkerAssertion } from "./orchestrato
 import { createTenantDirectoryAdapters } from "./identity/tenant-directory-adapter.js";
 import { verifyExecutionStartPermit } from "./orchestrator-execution-permit.js";
 import { isReconciliationEvidenceTimeValidAt, verifyReconciliationEvidence } from "./orchestrator-reconciliation-evidence.js";
+import { isReconciliationBlocked } from "./orchestrator-reconciliation-probe.js";
 import { verifyOwnerAssertion } from "./orchestrator-owner-assertion.js";
 import { admissionTextDigest, decodeTaskAdmissionGrantClaims, normalizeTaskForAdmission, taskAdmissionDigest, taskAdmissionGrantDigest, verifyTaskAdmissionGrant } from "./orchestrator-admission.js";
 
@@ -2144,18 +2145,17 @@ export class OrchestratorLedger extends DurableObject {
               tenantId, projectId,
             ).toArray()[0]);
           }
-          blockedByReconciliation = Boolean(sql.exec(
-            "SELECT 1 FROM orchestrator_tasks AS task INNER JOIN orchestrator_execution_leases AS lease ON lease.task_id = task.task_id " +
-              "WHERE task.tenant_id = ? AND task.project_id = ? AND lease.tenant_id = ? AND lease.project_id = ? " +
-              "AND task.state IN ('SCHEDULED','RUNNING','VERIFYING') " +
-              "AND COALESCE(json_extract(task.task_json, '$.executorId'), json_extract(task.task_json, '$.assignedAgentId')) = ? " +
-              "AND lease.worker_id IS NOT NULL AND lease.lease_until <= ? " +
-              "AND (? = 0 OR lease.task_id != ? OR lease.lease_generation != ? OR lease.worker_id != ?) LIMIT 1",
-            tenantId, projectId, tenantId, projectId, workerId, confirmedNowMs, hasReconciliationEvidence ? 1 : 0,
-            hasReconciliationEvidence ? verifiedReconciliationEvidence.taskId : "",
-            hasReconciliationEvidence ? verifiedReconciliationEvidence.priorGeneration : -1,
-            hasReconciliationEvidence ? verifiedReconciliationEvidence.previousOwnerId : "",
-          ).toArray()[0]);
+          blockedByReconciliation = isReconciliationBlocked(sql, {
+            tenantId,
+            projectId,
+            workerId,
+            now: confirmedNowMs,
+            evidence: hasReconciliationEvidence ? {
+              taskId: verifiedReconciliationEvidence.taskId,
+              priorGeneration: verifiedReconciliationEvidence.priorGeneration,
+              previousOwnerId: verifiedReconciliationEvidence.previousOwnerId,
+            } : null,
+          });
         }
         return {
           ok: false,

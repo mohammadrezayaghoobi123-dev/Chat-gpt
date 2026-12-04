@@ -223,7 +223,7 @@ test("owner-approved revocation policy keeps 30-second reservations and immediat
   assert.match(snapshot, /8 Vitest failures/);
   assert.match(snapshot, /authenticated Ledger receipt verification/);
   assert.match(reviewerWorkflowEvidence, /Owner decision: bounded reservation plus independent immediate revocation/);
-  assert.match(reviewerWorkflowEvidence, /not alternatives/);
+  assert.match(reviewerWorkflowEvidence, /complementary/);
 });
 
 test("Backend PR #2 and Hub PR #54 evidence pins are not conflated", () => {

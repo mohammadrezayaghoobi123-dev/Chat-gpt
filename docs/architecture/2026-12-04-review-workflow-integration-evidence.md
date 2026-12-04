@@ -8,6 +8,8 @@ This is a read-only evidence refresh for Dashboard PR #561. It does not activate
 
 | PR | Candidate head | Scope | Exact-head verification | State |
 |---|---|---|---|---|
+| #572 | `04c191731ccc414ba913bb5759c0dfb051e02858` | Immutable Acceptance Contract reapplication on the current review parent | CI `47387996382` SUCCESS (220 Node / 314 Vitest); Full History Secret Scan `47387996472` SUCCESS (6,509 commits, no leaks) | OPEN / DRAFT / UNMERGED |
+| #573 | `521c09a6209f0ca7dc3298e23ad88eeae1ee7bd0` | Purpose-bound signed completion-evidence binding to Ledger submission | CI `47389295163` SUCCESS (220 Node / 316 Vitest); Full History Secret Scan `47389295522` SUCCESS (6,522 commits, no leaks) | OPEN / DRAFT / UNMERGED |
 | #577 | `a6aa8ae3a923ea64bfea5ad3e1c7cc4d25208d17` | TenantDirectory schema v10; immutable 30-second Reviewer authorization reservation; active membership and project-policy snapshot; append-only audit | Cloud Engineering Connector CI `47393294059` SUCCESS; Full History Secret Scan `47393294142` SUCCESS | OPEN / DRAFT / UNMERGED |
 | #579 | `4f057d0274c15d90cec13b654d63b4654aebe0a3` | Ledger preflights and consumes the reservation atomically; canonical `COMPLETION_EVIDENCE_TRUSTED_ISSUERS` binding and two no-mutation tests for missing evidence trust configuration | CI `47402578645` SUCCESS (220 Node / 320 Vitest); Full History Secret Scan `47402578920` SUCCESS | OPEN / DRAFT / UNMERGED |
 | #582 | `2a20332b73f9b46d10405c145ab62ea9e74779ad` | Rebased authenticated MCP claim/submit tools; tenant-scoped Ledger routing convention `tenant:<tenant_id>`; 32 KiB report cap | CI `47403015398` SUCCESS (224 Node / 320 Vitest); Full History Secret Scan `47403015488` SUCCESS | OPEN / DRAFT / UNMERGED |
@@ -101,3 +103,16 @@ PR #580 (`d473bec41e32dad24c18182de6a909c0aabed167`) was closed unmerged because
 - Full History Secret Scan `47404351130`: PASS, 6,628 commits scanned, no leaks; merge-resolution coverage 191 covered / 190 eligible / 0 unsupported / 0 unscanned.
 - Allowlist necessity remains UNKNOWN / NOT RUN because the independent full-coordinate oracle and reviewed 16-scan legacy matrix are not implemented. No allowlist necessity PASS is claimed.
 - Dashboard remains read-only. No live Cloudflare binding parity, Staging acceptance, Production authorization, or OpenClaw execution integration is established.
+
+
+## Active Reviewer workflow dependency lineage
+
+The current base refs form a linear candidate stack: **#572 → #573 → #577 → #579 → #582**.
+
+- #572 exact head `04c191731ccc414ba913bb5759c0dfb051e02858`; CI `47387996382` passes 220 Node / 314 Vitest; Full History Secret Scan `47387996472` passes (6,509 commits, no leaks).
+- #573 exact head `521c09a6209f0ca7dc3298e23ad88eeae1ee7bd0`; CI `47389295163` passes 220 Node / 316 Vitest; Full History Secret Scan `47389295522` passes (6,522 commits, no leaks).
+- #577 exact head `a6aa8ae3a923ea64bfea5ad3e1c7cc4d25208d17`; CI `47393294059` passes 220 Node / 317 Vitest; Full History Secret Scan `47393294142` passes (6,569 commits, no leaks).
+- #579 exact head `4f057d0274c15d90cec13b654d63b4654aebe0a3`; CI `47402578645` passes 220 Node / 320 Vitest; Full History Secret Scan `47402578920` passes (6,614 commits, no leaks).
+- #582 exact head `2a20332b73f9b46d10405c145ab62ea9e74779ad`; CI `47403015398` passes 224 Node / 320 Vitest; Full History Secret Scan `47403015488` passes (6,617 commits, no leaks).
+
+All five are OPEN/DRAFT/UNMERGED. PR #576 is an alternative acceptance/evidence branch; PR #575/#578 are a separate membership-revocation design. Do not merge or cherry-pick those alternatives into the active stack without file-level reconciliation.

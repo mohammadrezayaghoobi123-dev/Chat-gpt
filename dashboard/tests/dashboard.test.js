@@ -197,7 +197,7 @@ test("Reviewer workflow candidates remain source-only and non-authorizing", () =
   assert.equal(ledger.status, "not-present");
   assert.equal(identity.status, "not-established");
   assert.match(worker.summary, /open Draft PR #582/);
-  assert.match(ledger.summary, /PRs #577\/#579/);
+  assert.match(ledger.summary, /#572\/#573\/#577\/#579/);
   assert.match(identity.boundary, /not immediate cross-DO revocation/);
   assert.match(dashboardModel.snapshot.findings.join(" "), /#577.*#579.*#582/);
   assert.match(reviewerWorkflowEvidence, /OPEN \/ DRAFT \/ UNMERGED/);

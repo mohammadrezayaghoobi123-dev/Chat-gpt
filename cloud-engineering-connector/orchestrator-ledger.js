@@ -1614,6 +1614,8 @@ export class OrchestratorLedger extends DurableObject {
         BEFORE UPDATE ON orchestrator_membership_authorization_fences
         WHEN OLD.tenant_id <> NEW.tenant_id OR OLD.membership_id <> NEW.membership_id OR
           OLD.principal_id <> NEW.principal_id OR
+          NEW.transition_id = OLD.transition_id OR
+          NEW.updated_at <= OLD.updated_at OR
           NEW.membership_version <> OLD.membership_version + 1 OR
           NEW.authorization_epoch <> OLD.authorization_epoch + 1
         BEGIN

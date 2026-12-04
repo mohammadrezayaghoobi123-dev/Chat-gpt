@@ -1060,4 +1060,90 @@ describe("persistent Tenant Directory", () => {
     })).resolves.toMatchObject({ status: "active", version: 1 });
   });
 
+  it("returns a verifiable Ed25519 transition assertion and preserves transition identity on replay", async () => {
+    const tenantId = "tenant-revocation-signed-transition";
+    const principalId = "principal-revocation-signed-transition";
+    const transitionId = "transition-signed-revocation-000001";
+    const adapters = adaptersFor(tenantId);
+    const adminKeySet = JSON.stringify({ test: "f".repeat(64) });
+    const now = 1_800_200_000_000;
+    await configureDirectory(tenantId, adminKeySet);
+
+    const keyPair = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
+    const privateKeyBytes = new Uint8Array(await crypto.subtle.exportKey("pkcs8", keyPair.privateKey));
+    const encode = bytes => {
+      let binary = "";
+      for (const byte of bytes) binary += String.fromCharCode(byte);
+      return btoa(binary).replace(/=/g, "").replaceAll("+", "-").replaceAll("/", "_");
+    };
+    const publicKey = encode(new Uint8Array(await crypto.subtle.exportKey("raw", keyPair.publicKey)));
+    const privateKey = encode(privateKeyBytes);
+    const keyId = "tenant-transition-test-key";
+    const registry = JSON.stringify({
+      [keyId]: {
+        notAfter: Math.floor(now / 1000) + 3600,
+        notBefore: Math.floor(now / 1000) - 60,
+        publicKey,
+        purpose: "tenant-authorization-transition",
+        status: "ACTIVE",
+      },
+    }, Object.keys({
+      [keyId]: {
+        notAfter: 0, notBefore: 0, publicKey: "", purpose: "", status: "",
+      },
+    }).sort());
+    await runInDurableObject(
+      env.TENANT_DIRECTORY.get(env.TENANT_DIRECTORY.idFromName(tenantId)),
+      instance => {
+        instance.env.TENANT_AUTHORIZATION_TRANSITION_SIGNING_KEY_ID = keyId;
+        instance.env.TENANT_AUTHORIZATION_TRANSITION_SIGNING_PRIVATE_KEY_PKCS8_B64URL = privateKey;
+      },
+    );
+
+    await adapters.provisioningStore.upsertMembership({
+      assertion: await adminAssertion(adminKeySet, "upsertMembership", tenantId, null, now, {
+        principalId, membershipId: "membership-signed-transition", role: "tenant-member",
+        status: "active", expectedVersion: 0,
+      }),
+      tenantId, principalId, membershipId: "membership-signed-transition",
+      role: "tenant-member", status: "active", expectedVersion: 0, now,
+    });
+
+    const target = { principalId, expectedVersion: 1, transitionId };
+    const first = await adapters.provisioningStore.beginMembershipRevocation({
+      assertion: await adminAssertion(adminKeySet, "beginMembershipRevocation", tenantId, null, now + 1, target),
+      tenantId, ...target, now: now + 1,
+    });
+    expect(first.transitionAssertion).toEqual(expect.stringMatching(/^t1\\.tenant-transition-test-key\\./));
+    const { verifyMembershipRevocationTransition } = await import("../orchestrator-authorization-transition.js");
+    const verifiedFirst = await verifyMembershipRevocationTransition(registry, first.transitionAssertion, now + 1);
+    expect(verifiedFirst).toMatchObject({
+      tenantId,
+      principalId,
+      membershipId: "membership-signed-transition",
+      transitionId,
+      previousMembershipVersion: 1,
+      nextMembershipVersion: 2,
+      previousAuthorizationEpoch: 0,
+      nextAuthorizationEpoch: 1,
+    });
+
+    const replay = await adapters.provisioningStore.beginMembershipRevocation({
+      assertion: await adminAssertion(adminKeySet, "beginMembershipRevocation", tenantId, null, now + 2, target),
+      tenantId, ...target, now: now + 2,
+    });
+    const verifiedReplay = await verifyMembershipRevocationTransition(registry, replay.transitionAssertion, now + 2);
+    expect(replay).toMatchObject({ pending: true, replay: true, transitionId });
+    expect(verifiedReplay).toMatchObject({
+      tenantId,
+      principalId,
+      membershipId: "membership-signed-transition",
+      transitionId,
+      previousMembershipVersion: 1,
+      nextMembershipVersion: 2,
+      previousAuthorizationEpoch: 0,
+      nextAuthorizationEpoch: 1,
+    });
+  });
+
 });

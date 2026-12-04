@@ -2298,6 +2298,22 @@ export class OrchestratorLedger extends DurableObject {
       if (!claimsMatch) {
         return { claimed: false, reason: "REVIEWER_ASSERTION_SCOPE_MISMATCH" };
       }
+      const membershipFence = sql.exec(
+        "SELECT principal_id, membership_version, authorization_epoch FROM " +
+          "orchestrator_membership_authorization_fences WHERE tenant_id=? AND membership_id=?",
+        verifiedReviewer.tenantId, verifiedReviewer.membershipId,
+      ).toArray()[0];
+      if (membershipFence) {
+        return {
+          claimed: false,
+          reason: membershipFence.principal_id === reviewerId
+            ? "REVIEWER_MEMBERSHIP_REVOKED"
+            : "REVIEWER_MEMBERSHIP_SCOPE_MISMATCH",
+        };
+      }
+      if (verifiedReviewer.authorizationEpoch !== 0) {
+        return { claimed: false, reason: "REVIEWER_AUTHORIZATION_EPOCH_NOT_PROJECTED" };
+      }
       if (request.executor_id === reviewerId) {
         return { claimed: false, reason: "REVIEWER_MUST_BE_DISTINCT_FROM_EXECUTOR" };
       }
@@ -2591,6 +2607,22 @@ export class OrchestratorLedger extends DurableObject {
         };
       }
 
+      const membershipFence = sql.exec(
+        "SELECT principal_id, membership_version, authorization_epoch FROM " +
+          "orchestrator_membership_authorization_fences WHERE tenant_id=? AND membership_id=?",
+        verifiedReviewer.tenantId, verifiedReviewer.membershipId,
+      ).toArray()[0];
+      if (membershipFence) {
+        return {
+          submitted: false,
+          reason: membershipFence.principal_id === reviewerId
+            ? "REVIEWER_MEMBERSHIP_REVOKED"
+            : "REVIEWER_MEMBERSHIP_SCOPE_MISMATCH",
+        };
+      }
+      if (verifiedReviewer.authorizationEpoch !== 0) {
+        return { submitted: false, reason: "REVIEWER_AUTHORIZATION_EPOCH_NOT_PROJECTED" };
+      }
       if (this.env?.COMPLETION_REVIEW_POLICY_VERSION !== request.policy_version) {
         return { submitted: false, reason: "REVIEW_POLICY_VERSION_MISMATCH" };
       }

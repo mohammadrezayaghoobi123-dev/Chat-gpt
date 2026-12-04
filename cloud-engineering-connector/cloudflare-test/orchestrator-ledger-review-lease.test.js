@@ -38,6 +38,15 @@ async function signedReviewerAssertion(privateKey, claims) {
   return `${signedInput}.${encodeBase64Url(signature)}`;
 }
 
+async function signedMembershipAssertion(privateKey, claims) {
+  const payload = encodeBase64Url(new TextEncoder().encode(canonicalJson(claims)));
+  const signedInput = `m1.membership-key-1.${payload}`;
+  const signature = new Uint8Array(await crypto.subtle.sign(
+    { name: "Ed25519" }, privateKey, new TextEncoder().encode(signedInput),
+  ));
+  return `${signedInput}.${encodeBase64Url(signature)}`;
+}
+
 describe("OrchestratorLedger isolated reviewer lease schema", () => {
   it("exposes a separate reviewer-claim boundary that fails closed without reviewer authority", async () => {
     const ledger = env.ORCHESTRATOR_LEDGER.get(
@@ -298,6 +307,35 @@ describe("OrchestratorLedger isolated reviewer lease schema", () => {
         tenantId: request.tenant_id,
         v: 1,
       };
+      const membershipKeyPair = await crypto.subtle.generateKey(
+        { name: "Ed25519" }, true, ["sign", "verify"],
+      );
+      const membershipPublicKey = encodeBase64Url(
+        new Uint8Array(await crypto.subtle.exportKey("raw", membershipKeyPair.publicKey)),
+      );
+      instance.env.TENANT_MEMBERSHIP_AUTHORITY_PUBLIC_KEYS = canonicalJson({
+        "membership-key-1": {
+          notAfter: nowSeconds + 3600,
+          notBefore: nowSeconds - 60,
+          publicKey: membershipPublicKey,
+          purpose: "tenant-membership-authority",
+          status: "ACTIVE",
+        },
+      });
+      const membershipAssertion = await signedMembershipAssertion(membershipKeyPair.privateKey, {
+        aud: "orchestrator-ledger",
+        authorizationEpoch: 0,
+        exp: nowSeconds + 45,
+        iat: nowSeconds,
+        iss: "tenant-directory-membership",
+        jti: "tenant-membership-lease-assertion-0123456789",
+        membershipId: "membership-review-lease",
+        membershipVersion: 3,
+        principalId: reviewerId,
+        status: "ACTIVE",
+        tenantId: TENANT_ID,
+        v: 1,
+      });
       const staleGenerationToken = await signedReviewerAssertion(keyPair.privateKey, {
         ...claims,
         jti: "review-lease-jti-stale-generation",
@@ -307,6 +345,7 @@ describe("OrchestratorLedger isolated reviewer lease schema", () => {
         reviewRequestId,
         reviewerId,
         reviewerAssertion: staleGenerationToken,
+        membershipAssertion,
         now: Date.now(),
       });
       expect(staleGeneration).toEqual({
@@ -319,6 +358,7 @@ describe("OrchestratorLedger isolated reviewer lease schema", () => {
         reviewRequestId,
         reviewerId,
         reviewerAssertion: token,
+        membershipAssertion,
         now: now + 5,
       });
       expect(claimed).toMatchObject({
@@ -358,6 +398,7 @@ describe("OrchestratorLedger isolated reviewer lease schema", () => {
         reviewRequestId,
         reviewerId,
         reviewerAssertion: retryToken,
+        membershipAssertion,
         now: Date.now(),
       });
       expect(retry).toMatchObject({

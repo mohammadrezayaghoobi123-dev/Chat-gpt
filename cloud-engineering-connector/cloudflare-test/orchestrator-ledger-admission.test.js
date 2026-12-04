@@ -744,7 +744,7 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
         taskId,
       ).one();
       expect(migrated).toEqual({ action: "", resource_digest: "" });
-      expect(instance.ping().schemaVersion).toBe(20);
+      expect(instance.ping().schemaVersion).toBe(21);
       expect(sql.exec(
         "SELECT COUNT(*) AS count FROM orchestrator_schema_migrations WHERE version = 16",
       ).one().count).toBe(1);

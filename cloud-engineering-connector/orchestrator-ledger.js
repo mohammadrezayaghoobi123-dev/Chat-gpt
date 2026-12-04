@@ -6,6 +6,7 @@ import { createAgentWorkerAssertion, verifyWorkerAssertion } from "./orchestrato
 import { createTenantDirectoryAdapters } from "./identity/tenant-directory-adapter.js";
 import { verifyExecutionStartPermit } from "./orchestrator-execution-permit.js";
 import { isReconciliationEvidenceTimeValidAt, verifyReconciliationEvidence } from "./orchestrator-reconciliation-evidence.js";
+import { isReconciliationBlocked } from "./orchestrator-reconciliation-probe.js";
 import { verifyOwnerAssertion } from "./orchestrator-owner-assertion.js";
 import { admissionTextDigest, decodeTaskAdmissionGrantClaims, normalizeTaskForAdmission, taskAdmissionDigest, taskAdmissionGrantDigest, verifyTaskAdmissionGrant } from "./orchestrator-admission.js";
 
@@ -21,6 +22,19 @@ const SECRET_FIELD = /(?:secret|token|password|credential|api[_-]?key|private[_-
 
 function fail(message, code = "INVALID_INPUT") {
   return Object.assign(new TypeError(message), { code });
+}
+
+function hasExpectedReconciliationIndex(sql) {
+  const row = sql.exec(
+    "SELECT sql FROM sqlite_master WHERE type='index' AND name='orchestrator_execution_leases_by_scope_expiry_task'",
+  ).toArray()[0];
+  const definition = typeof row?.sql === "string"
+    ? row.sql.replace(/\s+/g, " ").trim().toLowerCase()
+    : "";
+  return definition ===
+    "create index orchestrator_execution_leases_by_scope_expiry_task " +
+    "on orchestrator_execution_leases(tenant_id, project_id, lease_until, task_id) " +
+    "where worker_id is not null";
 }
 
 function identifier(value, field) {
@@ -1316,6 +1330,29 @@ export class OrchestratorLedger extends DurableObject {
     if (attemptTable.length !== 1 || attemptTriggers.length !== 2 || attemptIndexes.length !== 2) {
       throw fail("Schema version 20 requires durable execution-start attempts and one-way transition guards.", "LEDGER_SCHEMA_CORRUPT");
     }
+
+    // Schema v21 adds a partial, scope-leading index for bounded expired-Lease
+    // reconciliation. It is additive and does not rewrite or reclassify Lease rows.
+    this.ctx.storage.transactionSync(() => {
+      const applied = sql.exec(
+        "SELECT version FROM orchestrator_schema_migrations WHERE version = 21",
+      ).toArray()[0];
+      sql.exec(
+        "CREATE INDEX IF NOT EXISTS orchestrator_execution_leases_by_scope_expiry_task " +
+          "ON orchestrator_execution_leases(tenant_id, project_id, lease_until, task_id) " +
+          "WHERE worker_id IS NOT NULL"
+      );
+      if (!applied) {
+        sql.exec(
+          "INSERT INTO orchestrator_schema_migrations (version, applied_at, description) VALUES (21, ?, ?)",
+          Date.now(),
+          "Add partial tenant/project/expiry index for bounded expired-Lease reconciliation",
+        );
+      }
+    });
+    if (!hasExpectedReconciliationIndex(sql)) {
+      throw fail("Schema version 21 requires the exact partial scope/expiry Lease index definition.", "LEDGER_SCHEMA_CORRUPT");
+    }
   }
 
   ping() {
@@ -1336,11 +1373,13 @@ export class OrchestratorLedger extends DurableObject {
       "orchestrator_execution_start_fence_events",
       "orchestrator_execution_start_attempts",
     ].every(name => tableNames.has(name));
+    const reconciliationIndexOk = hasExpectedReconciliationIndex(this.ctx.storage.sql);
     return {
-      ok: Number(result.ok) === 1 && requiredTablesOk,
-      schemaVersion: 20,
+      ok: Number(result.ok) === 1 && requiredTablesOk && reconciliationIndexOk,
+      schemaVersion: 21,
       storage: {
         requiredTables: requiredTablesOk,
+        reconciliationIndex: reconciliationIndexOk,
       },
     };
   }
@@ -2114,18 +2153,17 @@ export class OrchestratorLedger extends DurableObject {
               tenantId, projectId,
             ).toArray()[0]);
           }
-          blockedByReconciliation = Boolean(sql.exec(
-            "SELECT 1 FROM orchestrator_tasks AS task INNER JOIN orchestrator_execution_leases AS lease ON lease.task_id = task.task_id " +
-              "WHERE task.tenant_id = ? AND task.project_id = ? AND lease.tenant_id = ? AND lease.project_id = ? " +
-              "AND task.state IN ('SCHEDULED','RUNNING','VERIFYING') " +
-              "AND COALESCE(json_extract(task.task_json, '$.executorId'), json_extract(task.task_json, '$.assignedAgentId')) = ? " +
-              "AND lease.worker_id IS NOT NULL AND lease.lease_until <= ? " +
-              "AND (? = 0 OR lease.task_id != ? OR lease.lease_generation != ? OR lease.worker_id != ?) LIMIT 1",
-            tenantId, projectId, tenantId, projectId, workerId, confirmedNowMs, hasReconciliationEvidence ? 1 : 0,
-            hasReconciliationEvidence ? verifiedReconciliationEvidence.taskId : "",
-            hasReconciliationEvidence ? verifiedReconciliationEvidence.priorGeneration : -1,
-            hasReconciliationEvidence ? verifiedReconciliationEvidence.previousOwnerId : "",
-          ).toArray()[0]);
+          blockedByReconciliation = isReconciliationBlocked(sql, {
+            tenantId,
+            projectId,
+            workerId,
+            now: confirmedNowMs,
+            evidence: hasReconciliationEvidence ? {
+              taskId: verifiedReconciliationEvidence.taskId,
+              priorGeneration: verifiedReconciliationEvidence.priorGeneration,
+              previousOwnerId: verifiedReconciliationEvidence.previousOwnerId,
+            } : null,
+          });
         }
         return {
           ok: false,

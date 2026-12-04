@@ -269,7 +269,7 @@ describe("persistent Tenant Directory", () => {
     })).rejects.toMatchObject({ code: "TENANT_DIRECTORY_ADMIN_ASSERTION_REJECTED" });
   });
 
-  it("revokes membership persistently and immediately restores default deny", async () => {
+  it("suspends membership and disables policies while the Ledger revocation fence is pending", async () => {
     const adapters = adaptersFor("tenant-revoke");
     const keySet = JSON.stringify({ test: "d".repeat(64) });
     const now = 1_800_000_000_000;
@@ -298,11 +298,15 @@ describe("persistent Tenant Directory", () => {
       expectedVersion: 0,
       now: now + 1,
     });
-    await adapters.provisioningStore.revokeMembership({
-      assertion: await adminAssertion(keySet, "revokeMembership", "tenant-revoke", null, now + 2, { principalId: "principal-revoke", expectedVersion: 1 }),
-      tenantId: "tenant-revoke",
+    const revokeTarget = {
       principalId: "principal-revoke",
       expectedVersion: 1,
+      transitionId: "tenant-revoke-transition-000001",
+    };
+    await adapters.provisioningStore.beginMembershipRevocation({
+      assertion: await adminAssertion(keySet, "beginMembershipRevocation", "tenant-revoke", null, now + 2, revokeTarget),
+      tenantId: "tenant-revoke",
+      ...revokeTarget,
       now: now + 2,
     });
     await expect(adapters.membershipStore.getActiveMembership({
@@ -310,16 +314,14 @@ describe("persistent Tenant Directory", () => {
       tenantId: "tenant-revoke",
     })).resolves.toBeNull();
 
-    await adapters.provisioningStore.upsertMembership({
-      assertion: await adminAssertion(keySet, "upsertMembership", "tenant-revoke", null, now + 3, { principalId: "principal-revoke", membershipId: "membership-revoke", role: "tenant-member", status: "active", expectedVersion: 2 }),
-      tenantId: "tenant-revoke",
-      principalId: "principal-revoke",
-      membershipId: "membership-revoke",
-      role: "tenant-member",
-      status: "active",
-      expectedVersion: 2,
-      now: now + 3,
-    });
+    const reactivationTarget = {
+      principalId: "principal-revoke", membershipId: "membership-revoke",
+      role: "tenant-member", status: "active", expectedVersion: 2,
+    };
+    await expect(adapters.provisioningStore.upsertMembership({
+      assertion: await adminAssertion(keySet, "upsertMembership", "tenant-revoke", null, now + 3, reactivationTarget),
+      tenantId: "tenant-revoke", ...reactivationTarget, now: now + 3,
+    })).rejects.toMatchObject({ code: "TENANT_DIRECTORY_REVOCATION_PENDING" });
     const reactivatedDecision = await adapters.authorizationStore.authorizeProjectAction({
       principalId: "principal-revoke",
       tenantId: "tenant-revoke",
@@ -327,7 +329,7 @@ describe("persistent Tenant Directory", () => {
       action: "project.read",
       resource: null,
       resourceDigest,
-      expectedMembershipVersion: 3,
+      expectedMembershipVersion: 2,
     });
     expect(reactivatedDecision.effect).toBe("deny");
   });
@@ -384,7 +386,7 @@ describe("persistent Tenant Directory", () => {
     });
 
     expect(migrated).toEqual({
-      schema: { ok: true, schemaVersion: 9 },
+      schema: { ok: true, schemaVersion: 10 },
       epochTablePresent: true,
       initialEpoch: 1,
       preservedEpoch: 7,
@@ -434,7 +436,7 @@ describe("persistent Tenant Directory", () => {
     expect(outcome).toEqual({
       errorCode: "TENANT_DIRECTORY_SCHEMA_CORRUPT",
       epochCount: 0,
-      schema: { ok: true, schemaVersion: 9 },
+      schema: { ok: true, schemaVersion: 10 },
     });
   });
 
@@ -488,7 +490,7 @@ describe("persistent Tenant Directory", () => {
     });
 
     const stub = env.TENANT_DIRECTORY.get(env.TENANT_DIRECTORY.idFromName(tenantId));
-    await expect(stub.ping()).resolves.toMatchObject({ ok: true, schemaVersion: 9 });
+    await expect(stub.ping()).resolves.toMatchObject({ ok: true, schemaVersion: 10 });
   });
 
   it("advances each distinct policy scope once when membership is revoked", async () => {
@@ -534,9 +536,12 @@ describe("persistent Tenant Directory", () => {
     await addPolicy("project-b", principalId, "project.read", "*");
     await addPolicy("project-c", unaffectedPrincipalId, "project.read", "*");
 
-    const revokeTarget = { principalId, expectedVersion: 1 };
-    await adapters.provisioningStore.revokeMembership({
-      assertion: await adminAssertion(keySet, "revokeMembership", tenantId, null, policyClock, revokeTarget),
+    const revokeTarget = {
+      principalId, expectedVersion: 1,
+      transitionId: "tenant-epoch-revoke-transition-000001",
+    };
+    await adapters.provisioningStore.beginMembershipRevocation({
+      assertion: await adminAssertion(keySet, "beginMembershipRevocation", tenantId, null, policyClock, revokeTarget),
       tenantId, ...revokeTarget, now: policyClock,
     });
 
@@ -553,7 +558,7 @@ describe("persistent Tenant Directory", () => {
           tenantId, principalId,
         ).toArray(),
         audit: sql.exec(
-          "SELECT details_json FROM tenant_directory_audit_events WHERE tenant_id=? AND operation='revokeMembership' ORDER BY sequence DESC LIMIT 1",
+          "SELECT details_json FROM tenant_directory_audit_events WHERE tenant_id=? AND operation='beginMembershipRevocation' ORDER BY sequence DESC LIMIT 1",
           tenantId,
         ).toArray()[0],
       };
@@ -617,9 +622,12 @@ describe("persistent Tenant Directory", () => {
       };
     });
 
-    const revokeTarget = { principalId, expectedVersion: 1 };
-    await expect(adapters.provisioningStore.revokeMembership({
-      assertion: await adminAssertion(keySet, "revokeMembership", tenantId, null, now + 2_000, revokeTarget),
+    const revokeTarget = {
+      principalId, expectedVersion: 1,
+      transitionId: "tenant-epoch-rollback-transition-000001",
+    };
+    await expect(adapters.provisioningStore.beginMembershipRevocation({
+      assertion: await adminAssertion(keySet, "beginMembershipRevocation", tenantId, null, now + 2_000, revokeTarget),
       tenantId, ...revokeTarget, now: now + 2_000,
     })).rejects.toThrow();
 
@@ -778,7 +786,7 @@ describe("persistent Tenant Directory", () => {
         tenantId, "project-migration", principalId, "project.read",
       ).one().epoch),
     }));
-    expect(state.ping).toEqual({ ok: true, schemaVersion: 9 });
+    expect(state.ping).toMatchObject({ ok: true, schemaVersion: 10, membershipRevocationIntegrity: true });
     expect(state.epoch).toBe(1);
 
     await runInDurableObject(stub, instance => {
@@ -811,7 +819,7 @@ describe("persistent Tenant Directory", () => {
     const tenantId = "tenant-epoch-schema-corruption";
     const stub = env.TENANT_DIRECTORY.get(env.TENANT_DIRECTORY.idFromName(tenantId));
     await runInDurableObject(stub, instance => {
-      expect(instance.ping()).toEqual({ ok: true, schemaVersion: 9 });
+      expect(instance.ping()).toMatchObject({ ok: true, schemaVersion: 10, membershipRevocationIntegrity: true });
       instance.ctx.storage.sql.exec("DROP TABLE tenant_policy_scope_epochs");
     });
     await expect(runInDurableObject(stub, instance => instance.ensureSchema()))
@@ -930,9 +938,12 @@ describe("persistent Tenant Directory", () => {
         epoch: Number(sql.exec("SELECT epoch FROM tenant_policy_scope_epochs WHERE tenant_id=? AND project_id=? AND principal_id=? AND action=?", tenantId, projectId, principalId, action).one().epoch),
       };
     });
-    const revokeTarget = { principalId, expectedVersion: 1 };
-    await expect(adapters.provisioningStore.revokeMembership({
-      assertion: await adminAssertion(keySet, "revokeMembership", tenantId, null, now + 4, revokeTarget),
+    const revokeTarget = {
+      principalId, expectedVersion: 1,
+      transitionId: "tenant-version-exhausted-transition-000001",
+    };
+    await expect(adapters.provisioningStore.beginMembershipRevocation({
+      assertion: await adminAssertion(keySet, "beginMembershipRevocation", tenantId, null, now + 4, revokeTarget),
       tenantId, ...revokeTarget, now: now + 4,
     })).rejects.toMatchObject({ code: "TENANT_DIRECTORY_VERSION_EXHAUSTED" });
 

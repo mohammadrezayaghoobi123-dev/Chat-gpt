@@ -1405,6 +1405,32 @@ export class OrchestratorLedger extends DurableObject {
           "Persist immutable Task/commit/evidence-bound completion review requests",
         );
       }
+
+      // Schema v23 adds a distinct receiver-side Reviewer Lease. It is not
+      // interchangeable with the Executor's execution Lease.
+      sql.exec(`
+        CREATE TABLE IF NOT EXISTS orchestrator_completion_review_leases (
+          review_request_id TEXT PRIMARY KEY NOT NULL,
+          reviewer_id TEXT,
+          lease_generation INTEGER NOT NULL DEFAULT 0 CHECK(lease_generation >= 0),
+          lease_until INTEGER NOT NULL DEFAULT 0 CHECK(lease_until >= 0),
+          updated_at INTEGER NOT NULL,
+          CHECK(
+            (reviewer_id IS NULL AND lease_until = 0) OR
+            (reviewer_id IS NOT NULL AND lease_until > 0)
+          )
+        )
+      `);
+      const reviewLeaseMigration = sql.exec(
+        "SELECT version FROM orchestrator_schema_migrations WHERE version = 23",
+      ).toArray()[0];
+      if (!reviewLeaseMigration) {
+        sql.exec(
+          "INSERT INTO orchestrator_schema_migrations (version, applied_at, description) VALUES (23, ?, ?)",
+          Date.now(),
+          "Add isolated completion Reviewer Lease state",
+        );
+      }
     });
   }
 
@@ -1426,13 +1452,16 @@ export class OrchestratorLedger extends DurableObject {
       "orchestrator_execution_start_fence_events",
       "orchestrator_execution_start_attempts",
       "orchestrator_completion_review_requests",
+      "orchestrator_completion_review_leases",
     ].every(name => tableNames.has(name));
     const reconciliationIndexOk = hasExpectedReconciliationIndex(this.ctx.storage.sql);
+    const completionReviewLeases = tableNames.has("orchestrator_completion_review_leases");
     return {
       ok: Number(result.ok) === 1 && requiredTablesOk && reconciliationIndexOk,
-      schemaVersion: 22,
+      schemaVersion: 23,
       storage: {
         requiredTables: requiredTablesOk,
+        completionReviewLeases,
         reconciliationIndex: reconciliationIndexOk,
       },
     };

@@ -2264,12 +2264,47 @@ export class OrchestratorLedger extends DurableObject {
         verifiedReviewer.reviewReportDigest !== reviewReportDigest) {
       return { submitted: false, reason: "REVIEWER_ASSERTION_SCOPE_MISMATCH" };
     }
+
     const sql = this.ctx.storage.sql;
     const evidenceRequest = sql.exec(
-      "SELECT tenant_id, project_id, task_id, evidence_digest FROM orchestrator_completion_review_requests WHERE review_request_id = ?",
+      "SELECT tenant_id, project_id, task_id, task_version, executor_id, commit_sha, evidence_digest, policy_version, challenge_nonce FROM orchestrator_completion_review_requests WHERE review_request_id = ?",
       reviewRequestId,
     ).toArray()[0];
     if (!evidenceRequest) return { submitted: false, reason: "REVIEW_REQUEST_NOT_FOUND" };
+    const preflightClaimsMatch =
+      evidenceRequest.tenant_id === verifiedReviewer.tenantId &&
+      evidenceRequest.project_id === verifiedReviewer.projectId &&
+      evidenceRequest.task_id === verifiedReviewer.taskId &&
+      evidenceRequest.task_version === verifiedReviewer.taskVersion &&
+      evidenceRequest.executor_id === verifiedReviewer.executorId &&
+      evidenceRequest.commit_sha === verifiedReviewer.commitSha &&
+      evidenceRequest.evidence_digest === verifiedReviewer.evidenceDigest &&
+      evidenceRequest.policy_version === verifiedReviewer.policyVersion &&
+      evidenceRequest.challenge_nonce === verifiedReviewer.challengeNonce;
+    if (!preflightClaimsMatch) {
+      return { submitted: false, reason: "REVIEWER_ASSERTION_SCOPE_MISMATCH" };
+    }
+    const existingReceiptForReplay = sql.exec(
+      "SELECT reviewer_id, lease_generation FROM orchestrator_completion_review_receipts WHERE review_request_id = ?",
+      reviewRequestId,
+    ).toArray()[0];
+    if (existingReceiptForReplay) {
+      if (existingReceiptForReplay.reviewer_id !== reviewerId ||
+          existingReceiptForReplay.lease_generation !== verifiedReviewer.leaseGeneration) {
+        return { submitted: false, reason: "REVIEW_LEASE_GENERATION_MISMATCH" };
+      }
+    } else {
+      const preflightLease = sql.exec(
+        "SELECT reviewer_id, lease_generation, lease_until FROM orchestrator_completion_review_leases WHERE review_request_id = ?",
+        reviewRequestId,
+      ).toArray()[0];
+      const preflightNowMs = Date.now();
+      if (!preflightLease || preflightLease.reviewer_id !== reviewerId ||
+          preflightLease.lease_generation !== verifiedReviewer.leaseGeneration ||
+          preflightLease.lease_until <= preflightNowMs) {
+        return { submitted: false, reason: "REVIEW_LEASE_GENERATION_MISMATCH" };
+      }
+    }
     const verifiedEvidence = await verifyCompletionEvidence(
       completionEvidenceKeySet, completionEvidenceIssuers, completionEvidence, {
         tenantId: evidenceRequest.tenant_id,
@@ -2285,13 +2320,123 @@ export class OrchestratorLedger extends DurableObject {
     if (verifiedEvidence.source.contentDigest !== evidenceRequest.evidence_digest) {
       return { submitted: false, reason: "COMPLETION_EVIDENCE_DIGEST_MISMATCH" };
     }
+    // Reserve the authorization in TenantDirectory before any Ledger mutation.
+    // The Directory serializes reservation creation against membership revocation.
+    const reviewResourceDigest = await sha256Canonical({
+      action: "completion.review",
+      tenantId: verifiedReviewer.tenantId,
+      projectId: verifiedReviewer.projectId,
+      taskId: verifiedReviewer.taskId,
+      reviewRequestId,
+      commitSha: verifiedReviewer.commitSha,
+      evidenceDigest: verifiedReviewer.evidenceDigest,
+      policyVersion: verifiedReviewer.policyVersion,
+    });
+    const reservationId = "review-auth-" + await sha256Canonical({
+      reviewRequestId,
+      leaseGeneration: verifiedReviewer.leaseGeneration,
+      reviewerId,
+      reviewerJti: verifiedReviewer.jti,
+    });
+    const reservationRequest = {
+      reservationId,
+      tenantId: verifiedReviewer.tenantId,
+      projectId: verifiedReviewer.projectId,
+      principalId: reviewerId,
+      reviewerId,
+      taskId: verifiedReviewer.taskId,
+      reviewRequestId,
+      leaseGeneration: verifiedReviewer.leaseGeneration,
+      reviewerJti: verifiedReviewer.jti,
+      action: "completion.review",
+      resourceDigest: reviewResourceDigest,
+    };
+    const reservationDigest = await sha256Canonical(reservationRequest);
+    let directory;
+    let reservation;
+    try {
+      directory = createTenantDirectoryAdapters(
+        this.env?.TENANT_DIRECTORY,
+        verifiedReviewer.tenantId,
+      );
+      const reserveAssertion = await createAgentWorkerAssertion(
+        this.env?.LEDGER_WORKER_ASSERTION_KEYS,
+        this.env?.LEDGER_WORKER_ASSERTION_ACTIVE_KID,
+        {
+          subject: "orchestrator-ledger",
+          operation: "reserveCompletionReviewAuthorization",
+          tenantId: verifiedReviewer.tenantId,
+          projectId: verifiedReviewer.projectId,
+          taskId: verifiedReviewer.taskId,
+          requestDigest: reservationDigest,
+          nowMs: Date.now(),
+        },
+      );
+      reservation = await directory.completionReviewStore.reserveCompletionReviewAuthorization({
+        ...reservationRequest,
+        requestDigest: reservationDigest,
+        assertion: reserveAssertion,
+      });
+      if (!reservation?.reserved) {
+        return { submitted: false, reason: reservation?.reason ?? "TENANT_REVIEW_AUTHORIZATION_REQUIRED" };
+      }
+      const beginAssertion = await createAgentWorkerAssertion(
+        this.env?.LEDGER_WORKER_ASSERTION_KEYS,
+        this.env?.LEDGER_WORKER_ASSERTION_ACTIVE_KID,
+        {
+          subject: "orchestrator-ledger",
+          operation: "beginCompletionReviewAuthorization",
+          tenantId: verifiedReviewer.tenantId,
+          projectId: verifiedReviewer.projectId,
+          taskId: verifiedReviewer.taskId,
+          requestDigest: reservationDigest,
+          nowMs: Date.now(),
+        },
+      );
+      const begun = await directory.completionReviewStore.beginCompletionReviewAuthorization({
+        tenantId: verifiedReviewer.tenantId,
+        reservationId,
+        requestDigest: reservationDigest,
+        assertion: beginAssertion,
+      });
+      if (!begun?.begun) {
+        return { submitted: false, reason: begun?.reason ?? "TENANT_REVIEW_AUTHORIZATION_REQUIRED" };
+      }
+    } catch {
+      return { submitted: false, reason: "TENANT_REVIEW_AUTHORIZATION_REQUIRED" };
+    }
+    const resolveReservation = async outcome => {
+      const assertion = await createAgentWorkerAssertion(
+        this.env?.LEDGER_WORKER_ASSERTION_KEYS,
+        this.env?.LEDGER_WORKER_ASSERTION_ACTIVE_KID,
+        {
+          subject: "orchestrator-ledger",
+          operation: "resolveCompletionReviewAuthorization",
+          tenantId: verifiedReviewer.tenantId,
+          projectId: verifiedReviewer.projectId,
+          taskId: verifiedReviewer.taskId,
+          requestDigest: reservationDigest,
+          nowMs: Date.now(),
+        },
+      );
+      return directory.completionReviewStore.resolveCompletionReviewAuthorization({
+        tenantId: verifiedReviewer.tenantId,
+        reservationId,
+        requestDigest: reservationDigest,
+        outcome,
+        assertion,
+      });
+    };
+
     const assertionDigest = await sha256Canonical({ assertion: reviewerAssertion });
 
     const receiptId = "review-receipt-" + await sha256Canonical({
       reviewRequestId,
       leaseGeneration: verifiedReviewer.leaseGeneration,
     });
-    return this.ctx.storage.transactionSync(() => {
+    let ledgerResult;
+    try {
+      ledgerResult = this.ctx.storage.transactionSync(() => {
       const effectiveNowMs = advanceLedgerClock(
         sql, trustedNowMs, "worker:reviewer:" + reviewerId,
       );
@@ -2724,7 +2869,21 @@ export class OrchestratorLedger extends DurableObject {
         reviewReceipt: completionReviewReceiptFromRow(persistedReceipt),
         outbox: outboxResult,
       };
-    });
+      });
+    } catch (error) {
+      try { await resolveReservation("ABORTED"); } catch { /* remain fail-closed */ }
+      throw error;
+    }
+    let resolution;
+    try {
+      resolution = await resolveReservation(ledgerResult?.submitted ? "COMMITTED" : "ABORTED");
+    } catch {
+      return { submitted: false, reason: "TENANT_REVIEW_AUTHORIZATION_UNCERTAIN" };
+    }
+    if (!resolution?.resolved) {
+      return { submitted: false, reason: "TENANT_REVIEW_AUTHORIZATION_UNCERTAIN" };
+    }
+    return ledgerResult;
   }
 
   async beginCompletionReview({

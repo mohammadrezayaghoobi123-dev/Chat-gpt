@@ -121,7 +121,7 @@ export class TenantDirectory extends DurableObject {
       "SELECT MAX(version) AS version FROM tenant_directory_schema_migrations"
     ).one();
     const schemaVersionBefore = Number(migrationRow.version ?? 0);
-    if (!Number.isSafeInteger(schemaVersionBefore) || schemaVersionBefore < 0 || schemaVersionBefore > 9) {
+    if (!Number.isSafeInteger(schemaVersionBefore) || schemaVersionBefore < 0 || schemaVersionBefore > 10) {
       throw fail("TENANT_DIRECTORY_SCHEMA_UNSUPPORTED", "Tenant Directory schema version is unsupported.");
     }
 
@@ -584,6 +584,78 @@ export class TenantDirectory extends DurableObject {
     if (emergencyTable.length !== 1 || emergencyGuards.length !== 2) {
       throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "Schema version 9 requires the immutable emergency-replacement registry.");
     }
+
+    const reviewReservationTableBefore = sql.exec(
+      "SELECT name FROM sqlite_master WHERE type='table' AND name='tenant_directory_completion_review_reservations'"
+    ).toArray()[0];
+    const membershipRevocationTableBefore = sql.exec(
+      "SELECT name FROM sqlite_master WHERE type='table' AND name='tenant_directory_membership_revocations'"
+    ).toArray()[0];
+    if (schemaVersionBefore >= 10 && (!reviewReservationTableBefore || !membershipRevocationTableBefore)) {
+      throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "Schema version 10 requires completion-review reservations and membership revocation fencing.");
+    }
+
+    this.ctx.storage.transactionSync(() => {
+      const applied = sql.exec(
+        "SELECT version FROM tenant_directory_schema_migrations WHERE version=10"
+      ).toArray()[0];
+      if (applied) return;
+      sql.exec(
+        "CREATE TABLE IF NOT EXISTS tenant_directory_membership_revocations (" +
+        "tenant_id TEXT NOT NULL, principal_id TEXT NOT NULL, membership_id TEXT NOT NULL, " +
+        "requested_version INTEGER NOT NULL CHECK(requested_version>0), " +
+        "status TEXT NOT NULL CHECK(status IN ('REVOKING','REVOKED','SUPERSEDED')), " +
+        "requested_at INTEGER NOT NULL CHECK(requested_at>0), updated_at INTEGER NOT NULL CHECK(updated_at>0), " +
+        "completed_at INTEGER, PRIMARY KEY(tenant_id, principal_id))"
+      );
+      sql.exec(
+        "CREATE TABLE IF NOT EXISTS tenant_directory_completion_review_reservations (" +
+        "reservation_id TEXT PRIMARY KEY, request_digest TEXT NOT NULL CHECK(length(request_digest)=64 AND request_digest NOT GLOB '*[^0-9a-f]*'), " +
+        "tenant_id TEXT NOT NULL, project_id TEXT NOT NULL, principal_id TEXT NOT NULL, reviewer_id TEXT NOT NULL, " +
+        "task_id TEXT NOT NULL, review_request_id TEXT NOT NULL, lease_generation INTEGER NOT NULL CHECK(lease_generation>0), " +
+        "reviewer_jti TEXT NOT NULL, action TEXT NOT NULL CHECK(action='completion.review'), " +
+        "resource_digest TEXT NOT NULL CHECK(length(resource_digest)=64 AND resource_digest NOT GLOB '*[^0-9a-f]*'), " +
+        "membership_id TEXT NOT NULL, membership_version INTEGER NOT NULL CHECK(membership_version>0), " +
+        "policy_scope_epoch INTEGER NOT NULL CHECK(policy_scope_epoch>=0), policy_rule_version INTEGER NOT NULL CHECK(policy_rule_version>0), " +
+        "policy_decision_id TEXT NOT NULL, policy_rule_resource_digest TEXT NOT NULL, " +
+        "status TEXT NOT NULL CHECK(status IN ('RESERVED','COMMITTING','COMMITTED','ABORTED')), " +
+        "created_at INTEGER NOT NULL CHECK(created_at>0), updated_at INTEGER NOT NULL CHECK(updated_at>0), " +
+        "UNIQUE(tenant_id, project_id, review_request_id, lease_generation, reviewer_jti))"
+      );
+      sql.exec("CREATE INDEX IF NOT EXISTS tenant_directory_completion_review_pending ON tenant_directory_completion_review_reservations(tenant_id, principal_id, status)");
+      sql.exec(
+        "CREATE TRIGGER IF NOT EXISTS tenant_directory_completion_review_reservation_no_delete " +
+        "BEFORE DELETE ON tenant_directory_completion_review_reservations " +
+        "BEGIN SELECT RAISE(ABORT, 'TENANT_DIRECTORY_COMPLETION_REVIEW_RESERVATION_IMMUTABLE'); END"
+      );
+      sql.exec(
+        "CREATE TRIGGER IF NOT EXISTS tenant_directory_completion_review_reservation_transition_guard " +
+        "BEFORE UPDATE ON tenant_directory_completion_review_reservations WHEN " +
+        "OLD.reservation_id <> NEW.reservation_id OR OLD.request_digest <> NEW.request_digest OR " +
+        "OLD.tenant_id <> NEW.tenant_id OR OLD.project_id <> NEW.project_id OR OLD.principal_id <> NEW.principal_id OR " +
+        "OLD.reviewer_id <> NEW.reviewer_id OR OLD.task_id <> NEW.task_id OR OLD.review_request_id <> NEW.review_request_id OR " +
+        "OLD.lease_generation <> NEW.lease_generation OR OLD.reviewer_jti <> NEW.reviewer_jti OR OLD.action <> NEW.action OR " +
+        "OLD.resource_digest <> NEW.resource_digest OR OLD.membership_id <> NEW.membership_id OR " +
+        "OLD.membership_version <> NEW.membership_version OR OLD.policy_scope_epoch <> NEW.policy_scope_epoch OR " +
+        "OLD.policy_rule_version <> NEW.policy_rule_version OR OLD.policy_decision_id <> NEW.policy_decision_id OR " +
+        "OLD.policy_rule_resource_digest <> NEW.policy_rule_resource_digest OR OLD.created_at <> NEW.created_at OR " +
+        "NOT ((OLD.status='RESERVED' AND NEW.status IN ('COMMITTING','ABORTED')) OR " +
+        "(OLD.status='COMMITTING' AND NEW.status IN ('COMMITTED','ABORTED'))) " +
+        "BEGIN SELECT RAISE(ABORT, 'TENANT_DIRECTORY_COMPLETION_REVIEW_RESERVATION_TRANSITION_INVALID'); END"
+      );
+      sql.exec(
+        "INSERT INTO tenant_directory_schema_migrations(version, applied_at) VALUES(10, ?)",
+        Date.now()
+      );
+    });
+    const reviewReservationGuards = sql.exec(
+      "SELECT name FROM sqlite_master WHERE type='trigger' AND name IN (" +
+      "'tenant_directory_completion_review_reservation_no_delete','tenant_directory_completion_review_reservation_transition_guard')"
+    ).toArray();
+    if (reviewReservationGuards.length !== 2 ||
+        !sql.exec("SELECT 1 FROM sqlite_master WHERE type='table' AND name='tenant_directory_membership_revocations'").toArray()[0]) {
+      throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "Schema version 10 completion-review reservation guards are incomplete.");
+    }
   }
 
   ping() {
@@ -605,7 +677,7 @@ export class TenantDirectory extends DurableObject {
       "SELECT 1 AS present FROM sqlite_master WHERE type='table' AND name='tenant_directory_execution_key_rewrap_operations'"
     ).toArray()[0];
     return {
-      ok: Number(row.version) === 9 && Boolean(reservationTable) && Boolean(signingKeyTable) &&
+      ok: Number(row.version) === 10 && Boolean(reservationTable) && Boolean(signingKeyTable) &&
         Boolean(rotationTable) && verifyGraceColumn && Boolean(rewrapTable) &&
         Boolean(sql.exec("SELECT 1 FROM sqlite_master WHERE type='table' AND name='tenant_directory_emergency_key_replacements'").toArray()[0]),
       schemaVersion: Number(row.version ?? 0),
@@ -709,7 +781,9 @@ export class TenantDirectory extends DurableObject {
     const principalId = identifier(input?.principalId, "principalId");
     const row = this.ctx.storage.sql.exec(
       "SELECT tenant_id, principal_id, membership_id, role, status, version FROM tenant_memberships " +
-      "WHERE tenant_id = ? AND principal_id = ? AND status = 'active'",
+      "WHERE tenant_id = ? AND principal_id = ? AND status = 'active' " +
+      "AND NOT EXISTS (SELECT 1 FROM tenant_directory_membership_revocations r WHERE r.tenant_id=tenant_memberships.tenant_id " +
+      "AND r.principal_id=tenant_memberships.principal_id AND r.status IN ('REVOKING','REVOKED'))",
       tenantId, principalId
     ).toArray()[0];
     return membershipRecord(row);
@@ -732,6 +806,13 @@ export class TenantDirectory extends DurableObject {
         "SELECT membership_id, version, created_at FROM tenant_memberships WHERE tenant_id = ? AND principal_id = ?",
         tenantId, principalId
       ).toArray()[0];
+      const revocation = sql.exec(
+        "SELECT status FROM tenant_directory_membership_revocations WHERE tenant_id=? AND principal_id=?",
+        tenantId, principalId,
+      ).toArray()[0];
+      if (revocation?.status === "REVOKING") {
+        throw fail("TENANT_DIRECTORY_REVOCATION_PENDING", "Membership cannot be reactivated while revocation is pending.");
+      }
       if (!current && expectedVersion !== 0) throw fail("TENANT_DIRECTORY_VERSION_CONFLICT", "Membership does not exist at the expected version.");
       if (current && current.version !== expectedVersion) throw fail("TENANT_DIRECTORY_VERSION_CONFLICT", "Membership version changed.");
       if (current && current.membership_id !== membershipId) throw fail("TENANT_DIRECTORY_MEMBERSHIP_ID_IMMUTABLE", "Membership ID cannot be rebound.");
@@ -747,6 +828,12 @@ export class TenantDirectory extends DurableObject {
         "role=excluded.role, status=excluded.status, version=excluded.version, updated_at=excluded.updated_at, revoked_at=NULL",
         tenantId, principalId, membershipId, role, status, nextMembershipVersion, current?.created_at ?? now, now
       );
+      if (status === "active" && revocation?.status === "REVOKED") {
+        sql.exec(
+          "UPDATE tenant_directory_membership_revocations SET status='SUPERSEDED', updated_at=?, completed_at=? WHERE tenant_id=? AND principal_id=? AND status='REVOKED'",
+          now, now, tenantId, principalId,
+        );
+      }
       const affectedPolicyScopes = status !== "active"
         ? this.#disableMembershipPolicies(sql, tenantId, principalId, now)
         : [];
@@ -778,15 +865,71 @@ export class TenantDirectory extends DurableObject {
         "SELECT membership_id, version, status FROM tenant_memberships WHERE tenant_id = ? AND principal_id = ?",
         tenantId, principalId
       ).toArray()[0];
-      if (!current || current.version !== expectedVersion) throw fail("TENANT_DIRECTORY_VERSION_CONFLICT", "Membership is missing or its version changed.");
-      if (current.status === "revoked") return { revoked: true, tenantId, principalId, version: current.version };
+      if (!current) throw fail("TENANT_DIRECTORY_VERSION_CONFLICT", "Membership is missing.");
+      if (current.status === "revoked") {
+        return { revoked: true, tenantId, principalId, version: current.version, replay: true };
+      }
+      if (current.version !== expectedVersion) {
+        throw fail("TENANT_DIRECTORY_VERSION_CONFLICT", "Membership version changed.");
+      }
+      const existingRevocation = sql.exec(
+        "SELECT status, membership_id, requested_version FROM tenant_directory_membership_revocations WHERE tenant_id=? AND principal_id=?",
+        tenantId, principalId,
+      ).toArray()[0];
+      if (existingRevocation?.status === "REVOKING" &&
+          (existingRevocation.membership_id !== current.membership_id ||
+           existingRevocation.requested_version !== expectedVersion)) {
+        throw fail("TENANT_DIRECTORY_REVOCATION_CONFLICT", "A different membership revocation is already pending.");
+      }
+      if (!existingRevocation || existingRevocation.status === "SUPERSEDED") {
+        sql.exec(
+          "INSERT INTO tenant_directory_membership_revocations(tenant_id, principal_id, membership_id, requested_version, status, requested_at, updated_at, completed_at) " +
+          "VALUES(?, ?, ?, ?, 'REVOKING', ?, ?, NULL) ON CONFLICT(tenant_id, principal_id) DO UPDATE SET " +
+          "membership_id=excluded.membership_id, requested_version=excluded.requested_version, status='REVOKING', " +
+          "requested_at=excluded.requested_at, updated_at=excluded.updated_at, completed_at=NULL",
+          tenantId, principalId, current.membership_id, expectedVersion, now, now,
+        );
+      } else if (existingRevocation.status === "REVOKED") {
+        return { revoked: true, tenantId, principalId, version: current.version, replay: true };
+      }
+
+      sql.exec(
+        "UPDATE tenant_directory_completion_review_reservations SET status='ABORTED', updated_at=? " +
+        "WHERE tenant_id=? AND principal_id=? AND status='RESERVED'",
+        now, tenantId, principalId,
+      );
+      const pending = Number(sql.exec(
+        "SELECT COUNT(*) AS count FROM tenant_directory_completion_review_reservations " +
+        "WHERE tenant_id=? AND principal_id=? AND status='COMMITTING'",
+        tenantId, principalId,
+      ).one().count);
+      if (pending > 0) {
+        const auditEventId = this.#appendAuditEvent(
+          sql, verified, "revokeMembershipPending", tenantId, null, target,
+          current.version, current.version, now, { ...target, pendingReservations: pending }
+        );
+        sql.exec(
+          "UPDATE tenant_directory_membership_revocations SET updated_at=? WHERE tenant_id=? AND principal_id=? AND status='REVOKING'",
+          now, tenantId, principalId,
+        );
+        return {
+          revoked: false, pending: true, reason: "COMPLETION_REVIEW_RESERVATIONS_PENDING",
+          tenantId, principalId, pendingReservations: pending, auditEventId,
+        };
+      }
+
       const nextMembershipVersion = nextVersion(current.version, "Membership");
       sql.exec(
         "UPDATE tenant_memberships SET status='revoked', version=?, updated_at=?, revoked_at=? WHERE tenant_id=? AND principal_id=? AND version=?",
         nextMembershipVersion, now, now, tenantId, principalId, expectedVersion
       );
       const affectedPolicyScopes = this.#disableMembershipPolicies(sql, tenantId, principalId, now);
-      const auditDetails = { ...target, affectedPolicyScopes };
+      sql.exec(
+        "UPDATE tenant_directory_membership_revocations SET status='REVOKED', updated_at=?, completed_at=? " +
+        "WHERE tenant_id=? AND principal_id=? AND status='REVOKING'",
+        now, now, tenantId, principalId,
+      );
+      const auditDetails = { ...target, affectedPolicyScopes, pendingReservations: 0 };
       const auditEventId = this.#appendAuditEvent(
         sql, verified, "revokeMembership", tenantId, null, target,
         current.version, nextMembershipVersion, now, auditDetails
@@ -1745,6 +1888,284 @@ export class TenantDirectory extends DurableObject {
     };
   }
 
+
+  async reserveCompletionReviewAuthorization(input) {
+    const tenantId = identifier(input?.tenantId, "tenantId");
+    const projectId = identifier(input?.projectId, "projectId");
+    const principalId = identifier(input?.principalId, "principalId");
+    const reviewerId = identifier(input?.reviewerId, "reviewerId");
+    const taskId = identifier(input?.taskId, "taskId");
+    const reviewRequestId = identifier(input?.reviewRequestId, "reviewRequestId");
+    const reservationId = identifier(input?.reservationId, "reservationId");
+    const reviewerJti = identifier(input?.reviewerJti, "reviewerJti");
+    const leaseGeneration = input?.leaseGeneration;
+    if (!Number.isSafeInteger(leaseGeneration) || leaseGeneration < 1) {
+      throw fail("INVALID_TENANT_DIRECTORY_INPUT", "leaseGeneration must be a positive safe integer.");
+    }
+    const action = requiredString(input?.action, "action", 128);
+    if (action !== "completion.review") {
+      throw fail("INVALID_TENANT_DIRECTORY_INPUT", "Completion review reservations require completion.review action.");
+    }
+    const resourceDigest = input?.resourceDigest;
+    if (!SHA256.test(resourceDigest ?? "")) {
+      throw fail("INVALID_TENANT_DIRECTORY_INPUT", "resourceDigest must be a SHA-256 digest.");
+    }
+    const request = {
+      reservationId, tenantId, projectId, principalId, reviewerId, taskId,
+      reviewRequestId, leaseGeneration, reviewerJti, action, resourceDigest,
+    };
+    const requestDigest = await sha256Canonical(request);
+    if (input?.requestDigest !== requestDigest) {
+      return { reserved: false, reason: "COMPLETION_REVIEW_RESERVATION_DIGEST_MISMATCH" };
+    }
+    let verifiedAssertion;
+    try {
+      verifiedAssertion = await verifyWorkerAssertion(
+        this.env?.LEDGER_WORKER_ASSERTION_KEYS,
+        input?.assertion,
+        {
+          subject: "orchestrator-ledger",
+          role: "agent",
+          operation: "reserveCompletionReviewAuthorization",
+          tenantId, projectId, taskId, requestDigest,
+          nowMs: Date.now(),
+        },
+      );
+    } catch {
+      return { reserved: false, reason: "AUTHENTICATED_LEDGER_REQUIRED" };
+    }
+    return this.ctx.storage.transactionSync(() => {
+      const sql = this.ctx.storage.sql;
+      const now = Date.now();
+      if (verifiedAssertion.expiresAt <= Math.floor(now / 1000)) {
+        return { reserved: false, reason: "AUTHENTICATED_LEDGER_REQUIRED" };
+      }
+      const existing = sql.exec(
+        "SELECT * FROM tenant_directory_completion_review_reservations WHERE reservation_id=?",
+        reservationId,
+      ).toArray()[0];
+      if (existing) {
+        if (existing.request_digest !== requestDigest) {
+          return { reserved: false, conflict: true, reason: "COMPLETION_REVIEW_RESERVATION_CONFLICT" };
+        }
+        if (existing.status === "ABORTED") {
+          return { reserved: false, reason: "TENANT_REVIEW_AUTHORIZATION_REQUIRED" };
+        }
+        return {
+          reserved: true, replay: true, reservationId, requestDigest,
+          membershipId: existing.membership_id,
+          membershipVersion: existing.membership_version,
+          policyScopeEpoch: existing.policy_scope_epoch,
+          policyRuleVersion: existing.policy_rule_version,
+          policyDecisionId: existing.policy_decision_id,
+          policyRuleResourceDigest: existing.policy_rule_resource_digest,
+          status: existing.status,
+        };
+      }
+      const revocation = sql.exec(
+        "SELECT status FROM tenant_directory_membership_revocations WHERE tenant_id=? AND principal_id=?",
+        tenantId, principalId,
+      ).toArray()[0];
+      if (revocation && (revocation.status === "REVOKING" || revocation.status === "REVOKED")) {
+        return { reserved: false, reason: "TENANT_REVIEW_AUTHORIZATION_REQUIRED" };
+      }
+      const membership = sql.exec(
+        "SELECT membership_id, status, version FROM tenant_memberships WHERE tenant_id=? AND principal_id=?",
+        tenantId, principalId,
+      ).toArray()[0];
+      if (!membership || membership.status !== "active") {
+        return { reserved: false, reason: "TENANT_REVIEW_AUTHORIZATION_REQUIRED" };
+      }
+      const epochRow = sql.exec(
+        "SELECT epoch FROM tenant_policy_scope_epochs WHERE tenant_id=? AND project_id=? AND principal_id=? AND action=?",
+        tenantId, projectId, principalId, action,
+      ).toArray()[0];
+      const policyScopeEpoch = epochRow ? Number(epochRow.epoch) : 0;
+      if (!Number.isSafeInteger(policyScopeEpoch) || policyScopeEpoch < 0) {
+        throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "The completion-review policy epoch is invalid.");
+      }
+      const rule = sql.exec(
+        "SELECT effect, decision_id, version, resource_digest FROM tenant_project_policy_rules " +
+        "WHERE tenant_id=? AND project_id=? AND principal_id=? AND action=? AND status='active' " +
+        "AND resource_digest IN (?, '*') ORDER BY CASE WHEN resource_digest=? THEN 0 ELSE 1 END LIMIT 1",
+        tenantId, projectId, principalId, action, resourceDigest, resourceDigest,
+      ).toArray()[0];
+      if (!rule || rule.effect !== "allow") {
+        return { reserved: false, reason: "TENANT_REVIEW_AUTHORIZATION_REQUIRED" };
+      }
+      const policyRuleVersion = Number(rule.version);
+      if (!Number.isSafeInteger(policyRuleVersion) || policyRuleVersion < 1) {
+        throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "The completion-review policy-rule version is invalid.");
+      }
+      sql.exec(
+        "INSERT INTO tenant_directory_completion_review_reservations(" +
+        "reservation_id, request_digest, tenant_id, project_id, principal_id, reviewer_id, task_id, review_request_id, " +
+        "lease_generation, reviewer_jti, action, resource_digest, membership_id, membership_version, policy_scope_epoch, " +
+        "policy_rule_version, policy_decision_id, policy_rule_resource_digest, status, created_at, updated_at) " +
+        "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'RESERVED', ?, ?)",
+        reservationId, requestDigest, tenantId, projectId, principalId, reviewerId, taskId, reviewRequestId,
+        leaseGeneration, reviewerJti, action, resourceDigest, membership.membership_id, membership.version,
+        policyScopeEpoch, policyRuleVersion, rule.decision_id, rule.resource_digest, now, now,
+      );
+      return {
+        reserved: true, replay: false, reservationId, requestDigest,
+        membershipId: membership.membership_id,
+        membershipVersion: membership.version,
+        policyScopeEpoch, policyRuleVersion,
+        policyDecisionId: rule.decision_id,
+        policyRuleResourceDigest: rule.resource_digest,
+        status: "RESERVED",
+      };
+    });
+  }
+
+  async beginCompletionReviewAuthorization(input) {
+    const tenantId = identifier(input?.tenantId, "tenantId");
+    const reservationId = identifier(input?.reservationId, "reservationId");
+    const requestDigest = input?.requestDigest;
+    if (!SHA256.test(requestDigest ?? "")) {
+      throw fail("INVALID_TENANT_DIRECTORY_INPUT", "requestDigest must be a SHA-256 digest.");
+    }
+    const sql = this.ctx.storage.sql;
+    const existing = sql.exec(
+      "SELECT * FROM tenant_directory_completion_review_reservations WHERE reservation_id=? AND tenant_id=?",
+      reservationId, tenantId,
+    ).toArray()[0];
+    if (!existing || existing.request_digest !== requestDigest) {
+      return { begun: false, reason: "COMPLETION_REVIEW_RESERVATION_NOT_FOUND" };
+    }
+    let verifiedAssertion;
+    try {
+      verifiedAssertion = await verifyWorkerAssertion(
+        this.env?.LEDGER_WORKER_ASSERTION_KEYS,
+        input?.assertion,
+        {
+          subject: "orchestrator-ledger",
+          role: "agent",
+          operation: "beginCompletionReviewAuthorization",
+          tenantId, projectId: existing.project_id, taskId: existing.task_id,
+          requestDigest, nowMs: Date.now(),
+        },
+      );
+    } catch {
+      return { begun: false, reason: "AUTHENTICATED_LEDGER_REQUIRED" };
+    }
+    return this.ctx.storage.transactionSync(() => {
+      const now = Date.now();
+      if (verifiedAssertion.expiresAt <= Math.floor(now / 1000)) {
+        return { begun: false, reason: "AUTHENTICATED_LEDGER_REQUIRED" };
+      }
+      const row = sql.exec(
+        "SELECT * FROM tenant_directory_completion_review_reservations WHERE reservation_id=?",
+        reservationId,
+      ).toArray()[0];
+      if (!row || row.request_digest !== requestDigest) {
+        return { begun: false, reason: "COMPLETION_REVIEW_RESERVATION_NOT_FOUND" };
+      }
+      if (row.status === "COMMITTING" || row.status === "COMMITTED") {
+        return { begun: true, replay: true, reservationId, requestDigest };
+      }
+      if (row.status !== "RESERVED") {
+        return { begun: false, reason: "TENANT_REVIEW_AUTHORIZATION_REQUIRED" };
+      }
+      const revocation = sql.exec(
+        "SELECT status FROM tenant_directory_membership_revocations WHERE tenant_id=? AND principal_id=?",
+        row.tenant_id, row.principal_id,
+      ).toArray()[0];
+      const membership = sql.exec(
+        "SELECT membership_id, status, version FROM tenant_memberships WHERE tenant_id=? AND principal_id=?",
+        row.tenant_id, row.principal_id,
+      ).toArray()[0];
+      const epoch = sql.exec(
+        "SELECT epoch FROM tenant_policy_scope_epochs WHERE tenant_id=? AND project_id=? AND principal_id=? AND action=?",
+        row.tenant_id, row.project_id, row.principal_id, row.action,
+      ).toArray()[0];
+      const rule = sql.exec(
+        "SELECT effect, decision_id, version, resource_digest FROM tenant_project_policy_rules " +
+        "WHERE tenant_id=? AND project_id=? AND principal_id=? AND action=? AND status='active' " +
+        "AND resource_digest IN (?, '*') ORDER BY CASE WHEN resource_digest=? THEN 0 ELSE 1 END LIMIT 1",
+        row.tenant_id, row.project_id, row.principal_id, row.action, row.resource_digest, row.resource_digest,
+      ).toArray()[0];
+      const stale = (revocation && (revocation.status === "REVOKING" || revocation.status === "REVOKED")) ||
+        !membership || membership.status !== "active" ||
+        membership.membership_id !== row.membership_id || membership.version !== row.membership_version ||
+        Number(epoch?.epoch ?? 0) !== row.policy_scope_epoch ||
+        !rule || rule.effect !== "allow" || Number(rule.version) !== row.policy_rule_version ||
+        rule.decision_id !== row.policy_decision_id || rule.resource_digest !== row.policy_rule_resource_digest;
+      if (stale) {
+        sql.exec(
+          "UPDATE tenant_directory_completion_review_reservations SET status='ABORTED', updated_at=? WHERE reservation_id=? AND status='RESERVED'",
+          now, reservationId,
+        );
+        return { begun: false, reason: "TENANT_REVIEW_AUTHORIZATION_REQUIRED" };
+      }
+      sql.exec(
+        "UPDATE tenant_directory_completion_review_reservations SET status='COMMITTING', updated_at=? WHERE reservation_id=? AND status='RESERVED'",
+        now, reservationId,
+      );
+      return { begun: true, replay: false, reservationId, requestDigest };
+    });
+  }
+
+  async resolveCompletionReviewAuthorization(input) {
+    const tenantId = identifier(input?.tenantId, "tenantId");
+    const reservationId = identifier(input?.reservationId, "reservationId");
+    const requestDigest = input?.requestDigest;
+    const outcome = input?.outcome;
+    if (!SHA256.test(requestDigest ?? "") || !["COMMITTED", "ABORTED"].includes(outcome)) {
+      throw fail("INVALID_TENANT_DIRECTORY_INPUT", "Reservation resolution input is invalid.");
+    }
+    const sql = this.ctx.storage.sql;
+    const existing = sql.exec(
+      "SELECT * FROM tenant_directory_completion_review_reservations WHERE reservation_id=? AND tenant_id=?",
+      reservationId, tenantId,
+    ).toArray()[0];
+    if (!existing || existing.request_digest !== requestDigest) {
+      return { resolved: false, reason: "COMPLETION_REVIEW_RESERVATION_NOT_FOUND" };
+    }
+    let verifiedAssertion;
+    try {
+      verifiedAssertion = await verifyWorkerAssertion(
+        this.env?.LEDGER_WORKER_ASSERTION_KEYS,
+        input?.assertion,
+        {
+          subject: "orchestrator-ledger",
+          role: "agent",
+          operation: "resolveCompletionReviewAuthorization",
+          tenantId, projectId: existing.project_id, taskId: existing.task_id,
+          requestDigest, nowMs: Date.now(),
+        },
+      );
+    } catch {
+      return { resolved: false, reason: "AUTHENTICATED_LEDGER_REQUIRED" };
+    }
+    return this.ctx.storage.transactionSync(() => {
+      const now = Date.now();
+      if (verifiedAssertion.expiresAt <= Math.floor(now / 1000)) {
+        return { resolved: false, reason: "AUTHENTICATED_LEDGER_REQUIRED" };
+      }
+      const row = sql.exec(
+        "SELECT status, request_digest FROM tenant_directory_completion_review_reservations WHERE reservation_id=?",
+        reservationId,
+      ).toArray()[0];
+      if (!row || row.request_digest !== requestDigest) {
+        return { resolved: false, reason: "COMPLETION_REVIEW_RESERVATION_NOT_FOUND" };
+      }
+      if (row.status === outcome) {
+        return { resolved: true, replay: true, reservationId, outcome };
+      }
+      if (row.status === "COMMITTED" || row.status === "ABORTED" ||
+          (outcome === "COMMITTED" && row.status !== "COMMITTING")) {
+        return { resolved: false, reason: "COMPLETION_REVIEW_RESERVATION_STATE_CONFLICT" };
+      }
+      sql.exec(
+        "UPDATE tenant_directory_completion_review_reservations SET status=?, updated_at=? WHERE reservation_id=?",
+        outcome, now, reservationId,
+      );
+      return { resolved: true, replay: false, reservationId, outcome };
+    });
+  }
+
   async reserveExecutionStart(input) {
     const tenantId = identifier(input?.tenantId, "tenantId");
     const projectId = identifier(input?.projectId, "projectId");
@@ -2020,6 +2441,10 @@ export class TenantDirectory extends DurableObject {
         "SELECT membership_id, status, version FROM tenant_memberships WHERE tenant_id=? AND principal_id=?",
         tenantId, principalId
       ).toArray()[0];
+      const revocation = sql.exec(
+        "SELECT status FROM tenant_directory_membership_revocations WHERE tenant_id=? AND principal_id=?",
+        tenantId, principalId,
+      ).toArray()[0];
       const epochRow = sql.exec(
         "SELECT epoch FROM tenant_policy_scope_epochs WHERE tenant_id=? AND project_id=? AND principal_id=? AND action=?",
         tenantId, projectId, principalId, action
@@ -2048,7 +2473,7 @@ export class TenantDirectory extends DurableObject {
         policyScopeEpoch: numericEpoch,
       };
 
-      if (!membership || membership.status !== "active") {
+      if (!membership || membership.status !== "active" || revocation?.status === "REVOKING" || revocation?.status === "REVOKED") {
         return defaultDeny({
           principalId, tenantId, projectId, action, resourceDigest, ...snapshot,
         });

@@ -195,6 +195,10 @@ describe("OrchestratorLedger isolated reviewer lease schema", () => {
         executorId: WORKER_ID,
         agentRound: 0,
         commitSha: "f".repeat(40),
+        acceptanceContract: {
+          version: "acceptance-v1",
+          criteria: [{ criterionId: "verify-commit-provenance" }],
+        },
       };
       const created = await createTaskWithAdmission(instance, {
         task,

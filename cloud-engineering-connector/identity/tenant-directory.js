@@ -121,7 +121,7 @@ export class TenantDirectory extends DurableObject {
       "SELECT MAX(version) AS version FROM tenant_directory_schema_migrations"
     ).one();
     const schemaVersionBefore = Number(migrationRow.version ?? 0);
-    if (!Number.isSafeInteger(schemaVersionBefore) || schemaVersionBefore < 0 || schemaVersionBefore > 9) {
+    if (!Number.isSafeInteger(schemaVersionBefore) || schemaVersionBefore < 0 || schemaVersionBefore > 10) {
       throw fail("TENANT_DIRECTORY_SCHEMA_UNSUPPORTED", "Tenant Directory schema version is unsupported.");
     }
 
@@ -584,6 +584,38 @@ export class TenantDirectory extends DurableObject {
     if (emergencyTable.length !== 1 || emergencyGuards.length !== 2) {
       throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "Schema version 9 requires the immutable emergency-replacement registry.");
     }
+
+    // Schema v10 adds short-lived, append-only Reviewer authorization reservations.
+    // The reservation is the linearization point for authorization in this DO;
+    // later membership revocation does not retroactively revoke an issued grant.
+    this.ctx.storage.transactionSync(() => {
+      const applied = sql.exec("SELECT version FROM tenant_directory_schema_migrations WHERE version=10").toArray()[0];
+      sql.exec(
+        "CREATE TABLE IF NOT EXISTS tenant_directory_review_authorization_reservations (" +
+        "reservation_id TEXT PRIMARY KEY, request_digest TEXT NOT NULL CHECK(length(request_digest)=64 AND request_digest NOT GLOB '*[^0-9a-f]*'), " +
+        "reviewer_assertion_jti TEXT NOT NULL UNIQUE, tenant_id TEXT NOT NULL, project_id TEXT NOT NULL, " +
+        "principal_id TEXT NOT NULL, task_id TEXT NOT NULL, review_request_id TEXT NOT NULL, " +
+        "operation TEXT NOT NULL CHECK(operation IN ('claimCompletionReview','submitCompletionReview')), " +
+        "action TEXT NOT NULL CHECK(action IN ('completion.review.claim','completion.review.submit')), " +
+        "resource_digest TEXT NOT NULL CHECK(length(resource_digest)=64 AND resource_digest NOT GLOB '*[^0-9a-f]*'), " +
+        "evidence_digest TEXT NOT NULL CHECK(length(evidence_digest)=64 AND evidence_digest NOT GLOB '*[^0-9a-f]*'), " +
+        "review_report_digest TEXT CHECK(review_report_digest IS NULL OR (length(review_report_digest)=64 AND review_report_digest NOT GLOB '*[^0-9a-f]*')), " +
+        "membership_id TEXT NOT NULL, membership_version INTEGER NOT NULL CHECK(membership_version>0), " +
+        "policy_scope_epoch INTEGER NOT NULL CHECK(policy_scope_epoch>=0), policy_rule_version INTEGER NOT NULL CHECK(policy_rule_version>0), " +
+        "policy_decision_id TEXT NOT NULL, policy_rule_resource_digest TEXT NOT NULL, " +
+        "created_at INTEGER NOT NULL CHECK(created_at>0), expires_at INTEGER NOT NULL CHECK(expires_at>created_at), " +
+        "UNIQUE(tenant_id, project_id, review_request_id, principal_id, operation, reviewer_assertion_jti))"
+      );
+      sql.exec("CREATE INDEX IF NOT EXISTS tenant_directory_review_authorization_by_expiry ON tenant_directory_review_authorization_reservations(expires_at, tenant_id, project_id)");
+      sql.exec("CREATE TRIGGER IF NOT EXISTS tenant_directory_review_authorization_no_update BEFORE UPDATE ON tenant_directory_review_authorization_reservations BEGIN SELECT RAISE(ABORT, 'TENANT_DIRECTORY_REVIEW_AUTHORIZATION_IMMUTABLE'); END");
+      sql.exec("CREATE TRIGGER IF NOT EXISTS tenant_directory_review_authorization_no_delete BEFORE DELETE ON tenant_directory_review_authorization_reservations BEGIN SELECT RAISE(ABORT, 'TENANT_DIRECTORY_REVIEW_AUTHORIZATION_IMMUTABLE'); END");
+      if (!applied) sql.exec("INSERT INTO tenant_directory_schema_migrations(version, applied_at) VALUES(10, ?)", Date.now());
+    });
+    const reviewReservationTable = sql.exec("SELECT name FROM sqlite_master WHERE type='table' AND name='tenant_directory_review_authorization_reservations'").toArray();
+    const reviewReservationGuards = sql.exec("SELECT name FROM sqlite_master WHERE type='trigger' AND name IN ('tenant_directory_review_authorization_no_update','tenant_directory_review_authorization_no_delete')").toArray();
+    if (reviewReservationTable.length !== 1 || reviewReservationGuards.length !== 2) {
+      throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "Schema version 10 requires immutable Reviewer authorization reservations.");
+    }
   }
 
   ping() {
@@ -605,9 +637,10 @@ export class TenantDirectory extends DurableObject {
       "SELECT 1 AS present FROM sqlite_master WHERE type='table' AND name='tenant_directory_execution_key_rewrap_operations'"
     ).toArray()[0];
     return {
-      ok: Number(row.version) === 9 && Boolean(reservationTable) && Boolean(signingKeyTable) &&
+      ok: Number(row.version) === 10 && Boolean(reservationTable) && Boolean(signingKeyTable) &&
         Boolean(rotationTable) && verifyGraceColumn && Boolean(rewrapTable) &&
         Boolean(sql.exec("SELECT 1 FROM sqlite_master WHERE type='table' AND name='tenant_directory_emergency_key_replacements'").toArray()[0]),
+      Boolean(sql.exec("SELECT 1 FROM sqlite_master WHERE type='table' AND name='tenant_directory_review_authorization_reservations'").toArray()[0]),
       schemaVersion: Number(row.version ?? 0),
     };
   }
@@ -700,6 +733,147 @@ export class TenantDirectory extends DurableObject {
         projectId: scope.projectId,
         action: scope.action,
         epoch: this.#advancePolicyScopeEpoch(sql, scope, now),
+      };
+    });
+  }
+
+  async reserveCompletionReviewAuthorization(input) {
+    const tenantId = identifier(input?.tenantId, "tenantId");
+    const projectId = identifier(input?.projectId, "projectId");
+    const principalId = identifier(input?.principalId, "principalId");
+    const taskId = identifier(input?.taskId, "taskId");
+    const reviewRequestId = identifier(input?.reviewRequestId, "reviewRequestId");
+    const reviewerAssertionJti = identifier(input?.reviewerAssertionJti, "reviewerAssertionJti");
+    const operation = input?.operation;
+    const expectedAction = operation === "claimCompletionReview"
+      ? "completion.review.claim"
+      : operation === "submitCompletionReview" ? "completion.review.submit" : null;
+    if (!expectedAction || input?.action !== expectedAction) {
+      throw fail("INVALID_TENANT_DIRECTORY_INPUT", "Reviewer authorization operation and action do not match.");
+    }
+    const resourceDigest = input?.resourceDigest;
+    const evidenceDigest = input?.evidenceDigest;
+    const reviewReportDigest = input?.reviewReportDigest ?? null;
+    if (!SHA256.test(resourceDigest ?? "") || !SHA256.test(evidenceDigest ?? "") ||
+        (reviewReportDigest !== null && !SHA256.test(reviewReportDigest))) {
+      throw fail("INVALID_TENANT_DIRECTORY_INPUT", "Reviewer authorization digests are invalid.");
+    }
+    if ((operation === "claimCompletionReview" && reviewReportDigest !== null) ||
+        (operation === "submitCompletionReview" && reviewReportDigest === null)) {
+      throw fail("INVALID_TENANT_DIRECTORY_INPUT", "Reviewer authorization report digest does not match the operation.");
+    }
+    const request = {
+      tenantId, projectId, principalId, taskId, reviewRequestId, reviewerAssertionJti,
+      operation, action: expectedAction, resourceDigest, evidenceDigest, reviewReportDigest,
+    };
+    const requestDigest = await sha256Canonical(request);
+    let verifiedAssertion;
+    try {
+      verifiedAssertion = await verifyWorkerAssertion(
+        this.env?.LEDGER_WORKER_ASSERTION_KEYS,
+        input?.assertion,
+        {
+          subject: "orchestrator-ledger", role: "agent",
+          operation: "reserveCompletionReviewAuthorization",
+          tenantId, projectId, taskId, requestDigest, nowMs: Date.now(),
+        },
+      );
+    } catch {
+      return { reserved: false, reason: "AUTHENTICATED_LEDGER_REQUIRED" };
+    }
+    const reservationId = "review-auth-" + requestDigest;
+    return this.ctx.storage.transactionSync(() => {
+      const sql = this.ctx.storage.sql;
+      const createdAt = Date.now();
+      if (verifiedAssertion.expiresAt <= Math.floor(createdAt / 1000)) {
+        return { reserved: false, reason: "AUTHENTICATED_LEDGER_REQUIRED" };
+      }
+      const existing = sql.exec(
+        "SELECT * FROM tenant_directory_review_authorization_reservations WHERE reviewer_assertion_jti=?",
+        reviewerAssertionJti,
+      ).toArray()[0];
+      if (existing) {
+        if (existing.request_digest !== requestDigest || existing.reservation_id !== reservationId) {
+          return { reserved: false, conflict: true, reason: "REVIEW_AUTHORIZATION_RESERVATION_CONFLICT" };
+        }
+        if (existing.expires_at <= createdAt) {
+          return { reserved: false, reason: "REVIEW_AUTHORIZATION_RESERVATION_EXPIRED" };
+        }
+        return {
+          reserved: true, replay: true, reservationId, requestDigest,
+          tenantId: existing.tenant_id, projectId: existing.project_id,
+          principalId: existing.principal_id, taskId: existing.task_id,
+          reviewRequestId: existing.review_request_id, operation: existing.operation,
+          action: existing.action, resourceDigest: existing.resource_digest,
+          evidenceDigest: existing.evidence_digest, reviewReportDigest: existing.review_report_digest,
+          membershipId: existing.membership_id, membershipVersion: existing.membership_version,
+          policyScopeEpoch: existing.policy_scope_epoch, policyRuleVersion: existing.policy_rule_version,
+          policyDecisionId: existing.policy_decision_id,
+          policyRuleResourceDigest: existing.policy_rule_resource_digest,
+          createdAt: existing.created_at, expiresAt: existing.expires_at,
+        };
+      }
+      const membership = sql.exec(
+        "SELECT membership_id, status, version FROM tenant_memberships WHERE tenant_id=? AND principal_id=?",
+        tenantId, principalId,
+      ).toArray()[0];
+      if (!membership || membership.status !== "active" ||
+          !Number.isSafeInteger(membership.version) || membership.version < 1) {
+        return { reserved: false, reason: "REVIEWER_MEMBERSHIP_REQUIRED" };
+      }
+      const epochRow = sql.exec(
+        "SELECT epoch FROM tenant_policy_scope_epochs WHERE tenant_id=? AND project_id=? AND principal_id=? AND action=?",
+        tenantId, projectId, principalId, expectedAction,
+      ).toArray()[0];
+      const hasPolicyHistory = sql.exec(
+        "SELECT 1 AS present FROM tenant_project_policy_rules WHERE tenant_id=? AND project_id=? AND principal_id=? AND action=? LIMIT 1",
+        tenantId, projectId, principalId, expectedAction,
+      ).toArray()[0];
+      if (!epochRow && hasPolicyHistory) {
+        throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "Reviewer policy history is missing its monotonic epoch.");
+      }
+      const policyScopeEpoch = epochRow ? Number(epochRow.epoch) : 0;
+      if (!Number.isSafeInteger(policyScopeEpoch) || policyScopeEpoch < 0) {
+        throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "Reviewer policy scope epoch is invalid.");
+      }
+      const rule = sql.exec(
+        "SELECT effect, decision_id, version, resource_digest FROM tenant_project_policy_rules " +
+        "WHERE tenant_id=? AND project_id=? AND principal_id=? AND action=? AND status='active' " +
+        "AND resource_digest IN (?, '*') ORDER BY CASE WHEN resource_digest=? THEN 0 ELSE 1 END LIMIT 1",
+        tenantId, projectId, principalId, expectedAction, resourceDigest, resourceDigest,
+      ).toArray()[0];
+      if (!rule || rule.effect !== "allow" ||
+          !Number.isSafeInteger(rule.version) || rule.version < 1) {
+        return { reserved: false, reason: "REVIEWER_PROJECT_AUTHORIZATION_DENIED" };
+      }
+      const expiresAt = createdAt + 30_000;
+      sql.exec(
+        "INSERT INTO tenant_directory_review_authorization_reservations (" +
+        "reservation_id, request_digest, reviewer_assertion_jti, tenant_id, project_id, principal_id, task_id, " +
+        "review_request_id, operation, action, resource_digest, evidence_digest, review_report_digest, " +
+        "membership_id, membership_version, policy_scope_epoch, policy_rule_version, policy_decision_id, " +
+        "policy_rule_resource_digest, created_at, expires_at) " +
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        reservationId, requestDigest, reviewerAssertionJti, tenantId, projectId, principalId, taskId,
+        reviewRequestId, operation, expectedAction, resourceDigest, evidenceDigest, reviewReportDigest,
+        membership.membership_id, membership.version, policyScopeEpoch, rule.version, rule.decision_id,
+        rule.resource_digest, createdAt, expiresAt,
+      );
+      const auditEventId = this.#appendAuditEvent(
+        sql, { subject: verifiedAssertion.subject, targetDigest: requestDigest },
+        "reserveCompletionReviewAuthorization", tenantId, projectId, reservationId,
+        null, membership.version, createdAt,
+        { reservationId, reviewRequestId, principalId, taskId, operation, action: expectedAction,
+          membershipId: membership.membership_id, membershipVersion: membership.version,
+          policyScopeEpoch, policyRuleVersion: rule.version, expiresAt },
+      );
+      return {
+        reserved: true, replay: false, reservationId, requestDigest,
+        tenantId, projectId, principalId, taskId, reviewRequestId, operation,
+        action: expectedAction, resourceDigest, evidenceDigest, reviewReportDigest,
+        membershipId: membership.membership_id, membershipVersion: membership.version,
+        policyScopeEpoch, policyRuleVersion: rule.version, policyDecisionId: rule.decision_id,
+        policyRuleResourceDigest: rule.resource_digest, createdAt, expiresAt, auditEventId,
       };
     });
   }

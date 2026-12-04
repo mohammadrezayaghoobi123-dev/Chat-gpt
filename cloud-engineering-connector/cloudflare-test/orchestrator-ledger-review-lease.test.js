@@ -12,6 +12,7 @@ describe("OrchestratorLedger isolated reviewer lease schema", () => {
       const tables = instance.ctx.storage.sql.exec(
         "SELECT name FROM sqlite_master WHERE type = 'table'",
       ).toArray().map(row => row.name);
+      expect(status.ok).toBe(true);
       expect(status.schemaVersion).toBe(23);
       expect(status.storage.completionReviewLeases).toBe(true);
       expect(tables).toContain("orchestrator_completion_review_leases");

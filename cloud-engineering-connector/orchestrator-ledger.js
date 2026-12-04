@@ -1902,10 +1902,136 @@ export class OrchestratorLedger extends DurableObject {
     if (verifiedReviewer.reviewRequestId !== reviewRequestId) {
       return { claimed: false, reason: "REVIEWER_ASSERTION_SCOPE_MISMATCH" };
     }
-    // A valid isolated signature is necessary but not sufficient. The
-    // receiver-side request/Lease transaction is implemented in the next
-    // atomic slice; until then no Reviewer Lease is granted.
-    return { claimed: false, reason: "REVIEW_LEASE_CLAIM_NOT_IMPLEMENTED" };
+    const sql = this.ctx.storage.sql;
+    const reviewLeaseMs = 60_000;
+    return this.ctx.storage.transactionSync(() => {
+      const effectiveNowMs = advanceLedgerClock(sql, now, "reviewer:" + reviewerId);
+      if (effectiveNowMs === null) {
+        return { claimed: false, reason: "AUTHENTICATED_REVIEWER_REQUIRED" };
+      }
+      const request = sql.exec(
+        "SELECT * FROM orchestrator_completion_review_requests WHERE review_request_id = ?",
+        reviewRequestId,
+      ).toArray()[0];
+      if (!request) return { claimed: false, reason: "REVIEW_REQUEST_NOT_FOUND" };
+
+      const claimsMatch =
+        request.tenant_id === verifiedReviewer.tenantId &&
+        request.project_id === verifiedReviewer.projectId &&
+        request.task_id === verifiedReviewer.taskId &&
+        request.task_version === verifiedReviewer.taskVersion &&
+        request.executor_id === verifiedReviewer.executorId &&
+        request.commit_sha === verifiedReviewer.commitSha &&
+        request.evidence_digest === verifiedReviewer.evidenceDigest &&
+        request.policy_version === verifiedReviewer.policyVersion &&
+        request.challenge_nonce === verifiedReviewer.challengeNonce;
+      if (!claimsMatch) {
+        return { claimed: false, reason: "REVIEWER_ASSERTION_SCOPE_MISMATCH" };
+      }
+      if (request.executor_id === reviewerId) {
+        return { claimed: false, reason: "REVIEWER_MUST_BE_DISTINCT_FROM_EXECUTOR" };
+      }
+      if (!["PENDING", "IN_PROGRESS"].includes(request.status)) {
+        return { claimed: false, reason: "REVIEW_REQUEST_NOT_CLAIMABLE" };
+      }
+
+      const taskRow = sql.exec(
+        "SELECT * FROM orchestrator_tasks WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
+        request.task_id, request.tenant_id, request.project_id,
+      ).toArray()[0];
+      if (!taskRow || !hasTaskAdmissionReceipt(sql, {
+        taskId: request.task_id,
+        tenantId: request.tenant_id,
+        projectId: request.project_id,
+      })) {
+        return { claimed: false, reason: "TASK_ADMISSION_REQUIRED" };
+      }
+      const task = taskFromRow(taskRow);
+      if (task.state !== "REVIEW_PENDING" ||
+          task.version !== request.task_version ||
+          task.commitSha !== request.commit_sha) {
+        return { claimed: false, reason: "REVIEW_REQUEST_STALE" };
+      }
+
+      const lease = sql.exec(
+        "SELECT reviewer_id, lease_generation, lease_until FROM orchestrator_completion_review_leases WHERE review_request_id = ?",
+        reviewRequestId,
+      ).toArray()[0];
+      if (!lease) return { claimed: false, reason: "REVIEW_LEASE_NOT_FOUND" };
+      if (verifiedReviewer.leaseGeneration !== lease.lease_generation) {
+        return { claimed: false, reason: "REVIEW_LEASE_GENERATION_MISMATCH" };
+      }
+
+      const activeLease = lease.reviewer_id !== null && lease.lease_until > effectiveNowMs;
+      if (activeLease) {
+        if (lease.reviewer_id !== reviewerId) {
+          return { claimed: false, reason: "REVIEW_LEASE_HELD_BY_ANOTHER_REVIEWER" };
+        }
+        const consumedRetry = consumeReviewerAssertion(sql, verifiedReviewer, effectiveNowMs);
+        if (consumedRetry === null) {
+          return { claimed: false, reason: "AUTHENTICATED_REVIEWER_REQUIRED" };
+        }
+        return {
+          claimed: true,
+          replay: true,
+          reviewRequestId,
+          taskId: request.task_id,
+          reviewerId,
+          leaseGeneration: lease.lease_generation,
+          leaseUntil: lease.lease_until,
+        };
+      }
+
+      if (lease.lease_generation >= Number.MAX_SAFE_INTEGER) {
+        return { claimed: false, reason: "REVIEW_LEASE_GENERATION_EXHAUSTED" };
+      }
+      if (effectiveNowMs > Number.MAX_SAFE_INTEGER - reviewLeaseMs) {
+        return { claimed: false, reason: "REVIEW_LEASE_EXPIRY_OVERFLOW" };
+      }
+      const consumedNowMs = consumeReviewerAssertion(sql, verifiedReviewer, effectiveNowMs);
+      if (consumedNowMs === null) {
+        return { claimed: false, reason: "AUTHENTICATED_REVIEWER_REQUIRED" };
+      }
+      const nextGeneration = lease.lease_generation + 1;
+      const leaseUntil = consumedNowMs + reviewLeaseMs;
+      sql.exec(
+        "UPDATE orchestrator_completion_review_leases " +
+          "SET reviewer_id = ?, lease_generation = ?, lease_until = ?, updated_at = ? " +
+          "WHERE review_request_id = ? AND lease_generation = ? AND lease_until <= ?",
+        reviewerId, nextGeneration, leaseUntil, consumedNowMs,
+        reviewRequestId, lease.lease_generation, consumedNowMs,
+      );
+      const changed = sql.exec(
+        "SELECT reviewer_id, lease_generation, lease_until FROM orchestrator_completion_review_leases WHERE review_request_id = ?",
+        reviewRequestId,
+      ).toArray()[0];
+      if (!changed || changed.reviewer_id !== reviewerId ||
+          changed.lease_generation !== nextGeneration ||
+          changed.lease_until !== leaseUntil) {
+        throw fail("Reviewer Lease read-back verification failed; transaction rolled back.", "PERSISTENCE_VERIFICATION_FAILED");
+      }
+      sql.exec(
+        "UPDATE orchestrator_completion_review_requests SET status = 'IN_PROGRESS', updated_at = ? " +
+          "WHERE review_request_id = ? AND status IN ('PENDING','IN_PROGRESS')",
+        consumedNowMs, reviewRequestId,
+      );
+      const persistedRequest = sql.exec(
+        "SELECT status FROM orchestrator_completion_review_requests WHERE review_request_id = ?",
+        reviewRequestId,
+      ).toArray()[0];
+      if (persistedRequest?.status !== "IN_PROGRESS") {
+        throw fail("Reviewer request status read-back verification failed; transaction rolled back.", "PERSISTENCE_VERIFICATION_FAILED");
+      }
+      return {
+        claimed: true,
+        replay: false,
+        reviewRequestId,
+        taskId: request.task_id,
+        reviewerId,
+        leaseGeneration: nextGeneration,
+        leaseUntil,
+      };
+    });
   }
 
   async beginCompletionReview({

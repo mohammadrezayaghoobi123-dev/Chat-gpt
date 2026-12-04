@@ -978,6 +978,67 @@ it("rejects completion submission without a separately signed evidence attestati
   });
 });
 
+
+it("fails closed when the trusted completion evidence public-key registry is absent without mutating Ledger state", async () => {
+  const ledger = env.ORCHESTRATOR_LEDGER.get(
+    env.ORCHESTRATOR_LEDGER.idFromName("completion-review-missing-evidence-keyset-no-mutation"),
+  );
+  await runInDurableObject(ledger, async instance => {
+    const context = await createReviewContext(instance, "missing-evidence-keyset");
+    delete instance.env.COMPLETION_EVIDENCE_PUBLIC_KEYS;
+    const jti = "review-submit-missing-evidence-keyset-0123456789";
+    const sql = instance.ctx.storage.sql;
+    const snapshot = () => ({
+      task: sql.exec("SELECT state, version, task_json FROM orchestrator_tasks WHERE task_id = ?", context.taskId).one(),
+      request: sql.exec("SELECT status, updated_at FROM orchestrator_completion_review_requests WHERE review_request_id = ?", context.reviewRequestId).one(),
+      lease: sql.exec("SELECT reviewer_id, lease_generation, lease_until FROM orchestrator_completion_review_leases WHERE review_request_id = ?", context.reviewRequestId).one(),
+      receipts: sql.exec("SELECT COUNT(*) AS count FROM orchestrator_completion_review_receipts WHERE review_request_id = ?", context.reviewRequestId).one().count,
+      outbox: sql.exec("SELECT COUNT(*) AS count FROM orchestrator_outbox_events WHERE event_id LIKE 'review-receipt-%' AND task_id = ?", context.taskId).one().count,
+      consumed: sql.exec("SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions WHERE jti = ?", jti).one().count,
+    });
+    const before = snapshot();
+    const result = await submitReview(instance, context, {
+      reviewRequestId: context.reviewRequestId,
+      reviewerId: REVIEWER_ID,
+      reviewerAssertion: await submissionAssertion(context, supportedReport, jti),
+      reviewReport: supportedReport,
+      now: Date.now(),
+    });
+    expect(result).toEqual({ submitted: false, reason: "COMPLETION_EVIDENCE_AUTHORITY_NOT_CONFIGURED" });
+    expect(snapshot()).toEqual(before);
+  });
+});
+
+it("fails closed when the trusted completion evidence issuer policy is absent without mutating Ledger state", async () => {
+  const ledger = env.ORCHESTRATOR_LEDGER.get(
+    env.ORCHESTRATOR_LEDGER.idFromName("completion-review-missing-evidence-issuers-no-mutation"),
+  );
+  await runInDurableObject(ledger, async instance => {
+    const context = await createReviewContext(instance, "missing-evidence-issuers");
+    delete instance.env.COMPLETION_EVIDENCE_TRUSTED_ISSUERS;
+    const jti = "review-submit-missing-evidence-issuers-0123456789";
+    const sql = instance.ctx.storage.sql;
+    const snapshot = () => ({
+      task: sql.exec("SELECT state, version, task_json FROM orchestrator_tasks WHERE task_id = ?", context.taskId).one(),
+      request: sql.exec("SELECT status, updated_at FROM orchestrator_completion_review_requests WHERE review_request_id = ?", context.reviewRequestId).one(),
+      lease: sql.exec("SELECT reviewer_id, lease_generation, lease_until FROM orchestrator_completion_review_leases WHERE review_request_id = ?", context.reviewRequestId).one(),
+      receipts: sql.exec("SELECT COUNT(*) AS count FROM orchestrator_completion_review_receipts WHERE review_request_id = ?", context.reviewRequestId).one().count,
+      outbox: sql.exec("SELECT COUNT(*) AS count FROM orchestrator_outbox_events WHERE event_id LIKE 'review-receipt-%' AND task_id = ?", context.taskId).one().count,
+      consumed: sql.exec("SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions WHERE jti = ?", jti).one().count,
+    });
+    const before = snapshot();
+    const result = await submitReview(instance, context, {
+      reviewRequestId: context.reviewRequestId,
+      reviewerId: REVIEWER_ID,
+      reviewerAssertion: await submissionAssertion(context, supportedReport, jti),
+      reviewReport: supportedReport,
+      now: Date.now(),
+    });
+    expect(result).toEqual({ submitted: false, reason: "COMPLETION_EVIDENCE_AUTHORITY_NOT_CONFIGURED" });
+    expect(snapshot()).toEqual(before);
+  });
+});
+
 it("rejects a correctly signed completion attestation whose source digest differs from the persisted request without mutation", async () => {
   const ledger = env.ORCHESTRATOR_LEDGER.get(
     env.ORCHESTRATOR_LEDGER.idFromName("completion-review-evidence-digest-mismatch-no-mutation"),

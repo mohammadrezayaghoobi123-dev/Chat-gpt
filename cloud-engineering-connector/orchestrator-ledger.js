@@ -2264,6 +2264,53 @@ export class OrchestratorLedger extends DurableObject {
         verifiedReviewer.reviewReportDigest !== reviewReportDigest) {
       return { submitted: false, reason: "REVIEWER_ASSERTION_SCOPE_MISMATCH" };
     }
+
+    // A valid signature proves key possession and claim integrity, not current
+    // Tenant membership or project authorization. Resolve both from the
+    // authoritative TenantDirectory and fail closed before any Ledger mutation.
+    try {
+      const directory = createTenantDirectoryAdapters(
+        this.env?.TENANT_DIRECTORY,
+        verifiedReviewer.tenantId,
+      );
+      const membership = await directory.membershipStore.getActiveMembership({
+        tenantId: verifiedReviewer.tenantId,
+        principalId: reviewerId,
+      });
+      if (!membership || membership.status !== "active") {
+        return { submitted: false, reason: "TENANT_REVIEW_AUTHORIZATION_REQUIRED" };
+      }
+      const reviewResourceDigest = await sha256Canonical({
+        action: "completion.review",
+        tenantId: verifiedReviewer.tenantId,
+        projectId: verifiedReviewer.projectId,
+        taskId: verifiedReviewer.taskId,
+        reviewRequestId,
+        commitSha: verifiedReviewer.commitSha,
+        evidenceDigest: verifiedReviewer.evidenceDigest,
+        policyVersion: verifiedReviewer.policyVersion,
+      });
+      const authorization = await directory.authorizationStore.authorizeProjectAction({
+        tenantId: verifiedReviewer.tenantId,
+        projectId: verifiedReviewer.projectId,
+        principalId: reviewerId,
+        action: "completion.review",
+        resourceDigest: reviewResourceDigest,
+        expectedMembershipVersion: membership.version,
+      });
+      if (!authorization || authorization.effect !== "allow" ||
+          authorization.membershipId !== membership.membershipId ||
+          authorization.membershipVersion !== membership.version ||
+          authorization.principalId !== reviewerId ||
+          authorization.tenantId !== verifiedReviewer.tenantId ||
+          authorization.projectId !== verifiedReviewer.projectId ||
+          authorization.action !== "completion.review" ||
+          authorization.resourceDigest !== reviewResourceDigest) {
+        return { submitted: false, reason: "TENANT_REVIEW_AUTHORIZATION_REQUIRED" };
+      }
+    } catch {
+      return { submitted: false, reason: "TENANT_REVIEW_AUTHORIZATION_REQUIRED" };
+    }
     const sql = this.ctx.storage.sql;
     const evidenceRequest = sql.exec(
       "SELECT tenant_id, project_id, task_id, evidence_digest FROM orchestrator_completion_review_requests WHERE review_request_id = ?",

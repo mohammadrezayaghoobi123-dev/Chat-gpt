@@ -113,6 +113,9 @@ describe("TenantDirectory signed membership assertions", () => {
     const stub = env.TENANT_DIRECTORY.get(env.TENANT_DIRECTORY.idFromName(tenantId));
     let token;
     await runInDurableObject(stub, async instance => {
+      await expect(instance.issueMembershipAssertion({
+        tenantId, principalId, membershipId, membershipVersion: 1,
+      })).rejects.toMatchObject({ code: "TENANT_MEMBERSHIP_SIGNER_UNAVAILABLE" });
       instance.env.TENANT_MEMBERSHIP_SIGNING_KEY_ID = "membership-key-1";
       instance.env.TENANT_MEMBERSHIP_SIGNING_PRIVATE_KEY_PKCS8_B64URL = encode(privateKey);
       token = await instance.issueMembershipAssertion({

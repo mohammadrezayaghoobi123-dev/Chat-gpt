@@ -77,13 +77,13 @@ describe("OrchestratorLedger isolated reviewer lease schema", () => {
       leaseGeneration: 0,
       op: "claimCompletionReview",
       policyVersion: "completion-policy-v1",
-      projectId: PROJECT_ID,
+      projectId: "project-review-identity-test",
       reviewRequestId: "review-request-ed25519",
       role: "reviewer",
       sub: "isolated-reviewer",
       taskId: "task-review-ed25519",
       taskVersion: 3,
-      tenantId: TENANT_ID,
+      tenantId: "tenant-review-identity-test",
       v: 1,
     };
     const payload = encode(new TextEncoder().encode(canonicalJson(claims)));

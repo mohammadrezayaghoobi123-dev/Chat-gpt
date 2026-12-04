@@ -121,7 +121,7 @@ export class TenantDirectory extends DurableObject {
       "SELECT MAX(version) AS version FROM tenant_directory_schema_migrations"
     ).one();
     const schemaVersionBefore = Number(migrationRow.version ?? 0);
-    if (!Number.isSafeInteger(schemaVersionBefore) || schemaVersionBefore < 0 || schemaVersionBefore > 9) {
+    if (!Number.isSafeInteger(schemaVersionBefore) || schemaVersionBefore < 0 || schemaVersionBefore > 10) {
       throw fail("TENANT_DIRECTORY_SCHEMA_UNSUPPORTED", "Tenant Directory schema version is unsupported.");
     }
 
@@ -161,6 +161,19 @@ export class TenantDirectory extends DurableObject {
       throw fail(
         "TENANT_DIRECTORY_SCHEMA_CORRUPT",
         "Schema version 9 requires the emergency key-replacement operation registry."
+      );
+    }
+    const membershipAuthorizationEpochTableBefore = sql.exec(
+      "SELECT name FROM sqlite_master WHERE type='table' AND name='tenant_directory_membership_authorization_epochs'"
+    ).toArray()[0];
+    const membershipRevocationIntentTableBefore = sql.exec(
+      "SELECT name FROM sqlite_master WHERE type='table' AND name='tenant_directory_membership_revocation_intents'"
+    ).toArray()[0];
+    if (schemaVersionBefore >= 10 &&
+        (!membershipAuthorizationEpochTableBefore || !membershipRevocationIntentTableBefore)) {
+      throw fail(
+        "TENANT_DIRECTORY_SCHEMA_CORRUPT",
+        "Schema version 10 requires membership authorization epochs and revocation intents."
       );
     }
 
@@ -583,6 +596,108 @@ export class TenantDirectory extends DurableObject {
       "'tenant_directory_emergency_key_replacement_no_delete','tenant_directory_emergency_key_replacement_transition_guard')").toArray();
     if (emergencyTable.length !== 1 || emergencyGuards.length !== 2) {
       throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "Schema version 9 requires the immutable emergency-replacement registry.");
+    }
+
+    // Schema v10 records the Ledger-fencing intent before a membership can be
+    // reported as revoked. Legacy memberships begin at authorization epoch 0.
+    this.ctx.storage.transactionSync(() => {
+      const applied = sql.exec(
+        "SELECT version FROM tenant_directory_schema_migrations WHERE version=10",
+      ).toArray()[0];
+      sql.exec(
+        "CREATE TABLE IF NOT EXISTS tenant_directory_membership_authorization_epochs (" +
+        "tenant_id TEXT NOT NULL, membership_id TEXT NOT NULL, principal_id TEXT NOT NULL, " +
+        "authorization_epoch INTEGER NOT NULL CHECK(authorization_epoch>=0), " +
+        "updated_at INTEGER NOT NULL CHECK(updated_at>0), " +
+        "PRIMARY KEY(tenant_id,membership_id), UNIQUE(tenant_id,principal_id))",
+      );
+      sql.exec(
+        "CREATE TABLE IF NOT EXISTS tenant_directory_membership_revocation_intents (" +
+        "transition_id TEXT PRIMARY KEY NOT NULL, tenant_id TEXT NOT NULL, membership_id TEXT NOT NULL, " +
+        "principal_id TEXT NOT NULL, previous_membership_version INTEGER NOT NULL CHECK(previous_membership_version>0), " +
+        "next_membership_version INTEGER NOT NULL CHECK(next_membership_version=previous_membership_version+1), " +
+        "previous_authorization_epoch INTEGER NOT NULL CHECK(previous_authorization_epoch>=0), " +
+        "next_authorization_epoch INTEGER NOT NULL CHECK(next_authorization_epoch=previous_authorization_epoch+1), " +
+        "status TEXT NOT NULL CHECK(status='PENDING'), created_at INTEGER NOT NULL CHECK(created_at>0), " +
+        "updated_at INTEGER NOT NULL CHECK(updated_at>=created_at), UNIQUE(tenant_id,membership_id))",
+      );
+      sql.exec(
+        "CREATE INDEX IF NOT EXISTS tenant_directory_revocation_intents_by_tenant " +
+        "ON tenant_directory_membership_revocation_intents(tenant_id,status,created_at)",
+      );
+      sql.exec(
+        "CREATE TRIGGER IF NOT EXISTS tenant_directory_membership_authorization_epochs_no_delete " +
+        "BEFORE DELETE ON tenant_directory_membership_authorization_epochs " +
+        "BEGIN SELECT RAISE(ABORT, 'TENANT_DIRECTORY_MEMBERSHIP_AUTHORIZATION_EPOCH_IMMUTABLE'); END",
+      );
+      sql.exec(
+        "CREATE TRIGGER IF NOT EXISTS tenant_directory_membership_authorization_epochs_no_replace " +
+        "BEFORE INSERT ON tenant_directory_membership_authorization_epochs " +
+        "WHEN EXISTS (SELECT 1 FROM tenant_directory_membership_authorization_epochs " +
+        "WHERE tenant_id=NEW.tenant_id AND membership_id=NEW.membership_id) " +
+        "BEGIN SELECT RAISE(ABORT, 'TENANT_DIRECTORY_MEMBERSHIP_AUTHORIZATION_EPOCH_IMMUTABLE'); END",
+      );
+      sql.exec(
+        "CREATE TRIGGER IF NOT EXISTS tenant_directory_membership_authorization_epochs_transition_guard " +
+        "BEFORE UPDATE ON tenant_directory_membership_authorization_epochs " +
+        "WHEN OLD.tenant_id<>NEW.tenant_id OR OLD.membership_id<>NEW.membership_id OR " +
+        "OLD.principal_id<>NEW.principal_id OR NEW.authorization_epoch<>OLD.authorization_epoch+1 OR " +
+        "NEW.updated_at<=OLD.updated_at " +
+        "BEGIN SELECT RAISE(ABORT, 'TENANT_DIRECTORY_MEMBERSHIP_AUTHORIZATION_EPOCH_INVALID'); END",
+      );
+      sql.exec(
+        "CREATE TRIGGER IF NOT EXISTS tenant_directory_membership_revocation_intents_no_update " +
+        "BEFORE UPDATE ON tenant_directory_membership_revocation_intents " +
+        "BEGIN SELECT RAISE(ABORT, 'TENANT_DIRECTORY_REVOCATION_INTENT_IMMUTABLE'); END",
+      );
+      sql.exec(
+        "CREATE TRIGGER IF NOT EXISTS tenant_directory_membership_revocation_intents_no_delete " +
+        "BEFORE DELETE ON tenant_directory_membership_revocation_intents " +
+        "BEGIN SELECT RAISE(ABORT, 'TENANT_DIRECTORY_REVOCATION_INTENT_IMMUTABLE'); END",
+      );
+      sql.exec(
+        "CREATE TRIGGER IF NOT EXISTS tenant_directory_membership_revocation_intents_no_replace " +
+        "BEFORE INSERT ON tenant_directory_membership_revocation_intents " +
+        "WHEN EXISTS (SELECT 1 FROM tenant_directory_membership_revocation_intents " +
+        "WHERE transition_id=NEW.transition_id OR (tenant_id=NEW.tenant_id AND membership_id=NEW.membership_id)) " +
+        "BEGIN SELECT RAISE(ABORT, 'TENANT_DIRECTORY_REVOCATION_INTENT_IMMUTABLE'); END",
+      );
+      sql.exec(
+        "INSERT OR IGNORE INTO tenant_directory_membership_authorization_epochs " +
+        "(tenant_id,membership_id,principal_id,authorization_epoch,updated_at) " +
+        "SELECT tenant_id,membership_id,principal_id,0,MAX(updated_at,1) FROM tenant_memberships",
+      );
+      if (!applied) {
+        sql.exec(
+          "INSERT INTO tenant_directory_schema_migrations(version, applied_at) VALUES(10, ?)",
+          Date.now(),
+        );
+      }
+    });
+    const membershipAuthorizationEpochTable = sql.exec(
+      "SELECT name FROM sqlite_master WHERE type='table' AND name='tenant_directory_membership_authorization_epochs'",
+    ).toArray();
+    const membershipRevocationIntentTable = sql.exec(
+      "SELECT name FROM sqlite_master WHERE type='table' AND name='tenant_directory_membership_revocation_intents'",
+    ).toArray();
+    const membershipRevocationGuards = sql.exec(
+      "SELECT name FROM sqlite_master WHERE type='trigger' AND name IN (" +
+      "'tenant_directory_membership_authorization_epochs_no_delete'," +
+      "'tenant_directory_membership_authorization_epochs_no_replace'," +
+      "'tenant_directory_membership_authorization_epochs_transition_guard'," +
+      "'tenant_directory_membership_revocation_intents_no_update'," +
+      "'tenant_directory_membership_revocation_intents_no_delete'," +
+      "'tenant_directory_membership_revocation_intents_no_replace')",
+    ).toArray();
+    const missingMembershipAuthorizationEpoch = sql.exec(
+      "SELECT 1 AS missing FROM tenant_memberships m LEFT JOIN tenant_directory_membership_authorization_epochs e " +
+      "ON e.tenant_id=m.tenant_id AND e.membership_id=m.membership_id AND e.principal_id=m.principal_id " +
+      "WHERE e.tenant_id IS NULL LIMIT 1",
+    ).toArray()[0];
+    if (membershipAuthorizationEpochTable.length !== 1 ||
+        membershipRevocationIntentTable.length !== 1 ||
+        membershipRevocationGuards.length !== 6 || missingMembershipAuthorizationEpoch) {
+      throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "Schema version 10 requires complete membership revocation intent storage and guards.");
     }
   }
 

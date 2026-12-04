@@ -183,11 +183,11 @@ async function createReviewContext(instance, suffix) {
   const reviewReport = { ...context.supportedReport, evidenceAttestation };
   return {
     keyPair, request, taskId, reviewRequestId, claimAssertion, now,
-    evidenceKeyPair, context.supportedReport: reviewReport,
+    evidenceKeyPair, supportedReport: reviewReport,
   };
 }
 
-const context.supportedReport = {
+const supportedReport = {
   outcome: "SUPPORTED",
   acceptance: {
     contractVersion: "acceptance-v1",

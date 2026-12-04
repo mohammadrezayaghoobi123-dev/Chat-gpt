@@ -1909,6 +1909,26 @@ export class OrchestratorLedger extends DurableObject {
         normalizedTask.tenantId, normalizedTask.projectId,
       );
 
+      // The Admission grant digest already commits to normalizedTask, including this contract.
+      // Persist its canonical bytes and digest in a separate append-only authority table.
+      const acceptanceContract = normalizedTask.acceptanceContract;
+      if (acceptanceContract && typeof acceptanceContract === "object" &&
+          !Array.isArray(acceptanceContract) &&
+          typeof acceptanceContract.version === "string" &&
+          /^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/.test(acceptanceContract.version) &&
+          Array.isArray(acceptanceContract.criteria) && acceptanceContract.criteria.length > 0 &&
+          acceptanceContract.criteria.every(item => item && typeof item === "object" &&
+            !Array.isArray(item) && typeof item.criterionId === "string" &&
+            /^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/.test(item.criterionId))) {
+        const contractJson = canonicalJson(acceptanceContract);
+        const contractDigest = await sha256Canonical(acceptanceContract);
+        sql.exec(
+          "INSERT INTO orchestrator_task_acceptance_contracts (task_id, tenant_id, project_id, contract_version, contract_json, contract_digest, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+          normalizedTask.taskId, normalizedTask.tenantId, normalizedTask.projectId,
+          acceptanceContract.version, contractJson, contractDigest, consumedNowMs,
+        );
+      }
+
       sql.exec(
         "INSERT INTO orchestrator_task_admission_receipts (" +
           "admission_id, jti, task_id, tenant_id, project_id, principal_id, action, resource_digest, task_digest, " +

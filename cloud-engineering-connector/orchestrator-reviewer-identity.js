@@ -19,13 +19,23 @@ function reject() {
   });
 }
 
+function encodeBase64Url(bytes) {
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/=/g, "").replaceAll("+", "-").replaceAll("/", "_");
+}
+
 function decodeBase64Url(value) {
   if (typeof value !== "string" || !BASE64URL.test(value) || value.length % 4 === 1) {
     throw reject();
   }
   const normalized = value.replace(/-/g, "+").replace(/_/g, "/");
   const binary = atob(normalized + "=".repeat((4 - normalized.length % 4) % 4));
-  return Uint8Array.from(binary, character => character.charCodeAt(0));
+  const decoded = Uint8Array.from(binary, character => character.charCodeAt(0));
+  // Reject alternate encodings that decode to the same bytes (including
+  // non-zero unused trailing bits), so signatures have one wire form.
+  if (encodeBase64Url(decoded) !== value) throw reject();
+  return decoded;
 }
 
 function validateRegistry(registryText, kid, nowSeconds) {

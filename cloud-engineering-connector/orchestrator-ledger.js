@@ -1819,6 +1819,15 @@ export class OrchestratorLedger extends DurableObject {
     return taskFromRow(row);
   }
 
+  async claimCompletionReview({} = {}) {
+    const reviewerKeyRegistry = this.env?.COMPLETION_REVIEWER_PUBLIC_KEYS;
+    if (typeof reviewerKeyRegistry !== "string" ||
+        reviewerKeyRegistry.length < 2 || reviewerKeyRegistry.length > 8192) {
+      return { claimed: false, reason: "REVIEWER_AUTHORITY_NOT_CONFIGURED" };
+    }
+    return { claimed: false, reason: "REVIEWER_ASSERTION_REQUIRED" };
+  }
+
   async beginCompletionReview({
     taskId, tenantId, projectId, expectedVersion, workerId, workerAssertion,
     leaseGeneration, reviewRequestId, evidenceDigest, policyVersion, now,

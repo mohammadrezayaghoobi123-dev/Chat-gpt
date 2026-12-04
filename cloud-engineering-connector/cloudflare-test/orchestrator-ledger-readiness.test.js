@@ -121,7 +121,7 @@ it("applies the v22 completion-review request migration idempotently and exposes
 
     expect(migrationRows).toHaveLength(1);
     expect(tableRows).toHaveLength(1);
-    expect(triggerRows).toHaveLength(3);
+    expect(triggerRows).toHaveLength(2);
     expect(instance.ping().schemaVersion).toBe(24);
     expect(instance.ping().storage.requiredTables).toBe(true);
     expect(instance.ping().storage.completionReviewReceipts).toBe(true);
@@ -163,7 +163,7 @@ it("applies schema v24 immutable completion-review receipt migration idempotentl
     ).toArray();
     expect(migrationRows).toHaveLength(1);
     expect(tableRows).toHaveLength(1);
-    expect(triggerRows).toHaveLength(2);
+    expect(triggerRows).toHaveLength(3);
     expect(instance.ping()).toMatchObject({
       ok: true,
       schemaVersion: 24,

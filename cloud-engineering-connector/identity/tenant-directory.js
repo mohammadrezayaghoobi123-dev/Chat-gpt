@@ -781,7 +781,9 @@ export class TenantDirectory extends DurableObject {
     const principalId = identifier(input?.principalId, "principalId");
     const row = this.ctx.storage.sql.exec(
       "SELECT tenant_id, principal_id, membership_id, role, status, version FROM tenant_memberships " +
-      "WHERE tenant_id = ? AND principal_id = ? AND status = 'active'",
+      "WHERE tenant_id = ? AND principal_id = ? AND status = 'active' " +
+      "AND NOT EXISTS (SELECT 1 FROM tenant_directory_membership_revocations r WHERE r.tenant_id=tenant_memberships.tenant_id " +
+      "AND r.principal_id=tenant_memberships.principal_id AND r.status IN ('REVOKING','REVOKED'))",
       tenantId, principalId
     ).toArray()[0];
     return membershipRecord(row);
@@ -804,6 +806,13 @@ export class TenantDirectory extends DurableObject {
         "SELECT membership_id, version, created_at FROM tenant_memberships WHERE tenant_id = ? AND principal_id = ?",
         tenantId, principalId
       ).toArray()[0];
+      const revocation = sql.exec(
+        "SELECT status FROM tenant_directory_membership_revocations WHERE tenant_id=? AND principal_id=?",
+        tenantId, principalId,
+      ).toArray()[0];
+      if (revocation?.status === "REVOKING") {
+        throw fail("TENANT_DIRECTORY_REVOCATION_PENDING", "Membership cannot be reactivated while revocation is pending.");
+      }
       if (!current && expectedVersion !== 0) throw fail("TENANT_DIRECTORY_VERSION_CONFLICT", "Membership does not exist at the expected version.");
       if (current && current.version !== expectedVersion) throw fail("TENANT_DIRECTORY_VERSION_CONFLICT", "Membership version changed.");
       if (current && current.membership_id !== membershipId) throw fail("TENANT_DIRECTORY_MEMBERSHIP_ID_IMMUTABLE", "Membership ID cannot be rebound.");
@@ -819,6 +828,12 @@ export class TenantDirectory extends DurableObject {
         "role=excluded.role, status=excluded.status, version=excluded.version, updated_at=excluded.updated_at, revoked_at=NULL",
         tenantId, principalId, membershipId, role, status, nextMembershipVersion, current?.created_at ?? now, now
       );
+      if (status === "active" && revocation?.status === "REVOKED") {
+        sql.exec(
+          "UPDATE tenant_directory_membership_revocations SET status='SUPERSEDED', updated_at=?, completed_at=? WHERE tenant_id=? AND principal_id=? AND status='REVOKED'",
+          now, now, tenantId, principalId,
+        );
+      }
       const affectedPolicyScopes = status !== "active"
         ? this.#disableMembershipPolicies(sql, tenantId, principalId, now)
         : [];
@@ -850,15 +865,71 @@ export class TenantDirectory extends DurableObject {
         "SELECT membership_id, version, status FROM tenant_memberships WHERE tenant_id = ? AND principal_id = ?",
         tenantId, principalId
       ).toArray()[0];
-      if (!current || current.version !== expectedVersion) throw fail("TENANT_DIRECTORY_VERSION_CONFLICT", "Membership is missing or its version changed.");
-      if (current.status === "revoked") return { revoked: true, tenantId, principalId, version: current.version };
+      if (!current) throw fail("TENANT_DIRECTORY_VERSION_CONFLICT", "Membership is missing.");
+      if (current.status === "revoked") {
+        return { revoked: true, tenantId, principalId, version: current.version, replay: true };
+      }
+      if (current.version !== expectedVersion) {
+        throw fail("TENANT_DIRECTORY_VERSION_CONFLICT", "Membership version changed.");
+      }
+      const existingRevocation = sql.exec(
+        "SELECT status, membership_id, requested_version FROM tenant_directory_membership_revocations WHERE tenant_id=? AND principal_id=?",
+        tenantId, principalId,
+      ).toArray()[0];
+      if (existingRevocation?.status === "REVOKING" &&
+          (existingRevocation.membership_id !== current.membership_id ||
+           existingRevocation.requested_version !== expectedVersion)) {
+        throw fail("TENANT_DIRECTORY_REVOCATION_CONFLICT", "A different membership revocation is already pending.");
+      }
+      if (!existingRevocation || existingRevocation.status === "SUPERSEDED") {
+        sql.exec(
+          "INSERT INTO tenant_directory_membership_revocations(tenant_id, principal_id, membership_id, requested_version, status, requested_at, updated_at, completed_at) " +
+          "VALUES(?, ?, ?, ?, 'REVOKING', ?, ?, NULL) ON CONFLICT(tenant_id, principal_id) DO UPDATE SET " +
+          "membership_id=excluded.membership_id, requested_version=excluded.requested_version, status='REVOKING', " +
+          "requested_at=excluded.requested_at, updated_at=excluded.updated_at, completed_at=NULL",
+          tenantId, principalId, current.membership_id, expectedVersion, now, now,
+        );
+      } else if (existingRevocation.status === "REVOKED") {
+        return { revoked: true, tenantId, principalId, version: current.version, replay: true };
+      }
+
+      sql.exec(
+        "UPDATE tenant_directory_completion_review_reservations SET status='ABORTED', updated_at=? " +
+        "WHERE tenant_id=? AND principal_id=? AND status='RESERVED'",
+        now, tenantId, principalId,
+      );
+      const pending = Number(sql.exec(
+        "SELECT COUNT(*) AS count FROM tenant_directory_completion_review_reservations " +
+        "WHERE tenant_id=? AND principal_id=? AND status='COMMITTING'",
+        tenantId, principalId,
+      ).one().count);
+      if (pending > 0) {
+        const auditEventId = this.#appendAuditEvent(
+          sql, verified, "revokeMembershipPending", tenantId, null, target,
+          current.version, current.version, now, { ...target, pendingReservations: pending }
+        );
+        sql.exec(
+          "UPDATE tenant_directory_membership_revocations SET updated_at=? WHERE tenant_id=? AND principal_id=? AND status='REVOKING'",
+          now, tenantId, principalId,
+        );
+        return {
+          revoked: false, pending: true, reason: "COMPLETION_REVIEW_RESERVATIONS_PENDING",
+          tenantId, principalId, pendingReservations: pending, auditEventId,
+        };
+      }
+
       const nextMembershipVersion = nextVersion(current.version, "Membership");
       sql.exec(
         "UPDATE tenant_memberships SET status='revoked', version=?, updated_at=?, revoked_at=? WHERE tenant_id=? AND principal_id=? AND version=?",
         nextMembershipVersion, now, now, tenantId, principalId, expectedVersion
       );
       const affectedPolicyScopes = this.#disableMembershipPolicies(sql, tenantId, principalId, now);
-      const auditDetails = { ...target, affectedPolicyScopes };
+      sql.exec(
+        "UPDATE tenant_directory_membership_revocations SET status='REVOKED', updated_at=?, completed_at=? " +
+        "WHERE tenant_id=? AND principal_id=? AND status='REVOKING'",
+        now, now, tenantId, principalId,
+      );
+      const auditDetails = { ...target, affectedPolicyScopes, pendingReservations: 0 };
       const auditEventId = this.#appendAuditEvent(
         sql, verified, "revokeMembership", tenantId, null, target,
         current.version, nextMembershipVersion, now, auditDetails
@@ -2370,6 +2441,10 @@ export class TenantDirectory extends DurableObject {
         "SELECT membership_id, status, version FROM tenant_memberships WHERE tenant_id=? AND principal_id=?",
         tenantId, principalId
       ).toArray()[0];
+      const revocation = sql.exec(
+        "SELECT status FROM tenant_directory_membership_revocations WHERE tenant_id=? AND principal_id=?",
+        tenantId, principalId,
+      ).toArray()[0];
       const epochRow = sql.exec(
         "SELECT epoch FROM tenant_policy_scope_epochs WHERE tenant_id=? AND project_id=? AND principal_id=? AND action=?",
         tenantId, projectId, principalId, action
@@ -2398,7 +2473,7 @@ export class TenantDirectory extends DurableObject {
         policyScopeEpoch: numericEpoch,
       };
 
-      if (!membership || membership.status !== "active") {
+      if (!membership || membership.status !== "active" || revocation?.status === "REVOKING" || revocation?.status === "REVOKED") {
         return defaultDeny({
           principalId, tenantId, projectId, action, resourceDigest, ...snapshot,
         });

@@ -727,4 +727,55 @@ describe("OrchestratorLedger atomic completion review submission", () => {
   });
 
 
+
+  it("enforces receipt immutability against UPDATE, DELETE, and INSERT OR REPLACE", async () => {
+    const ledger = env.ORCHESTRATOR_LEDGER.get(
+      env.ORCHESTRATOR_LEDGER.idFromName("completion-review-submission-receipt-immutable"),
+    );
+    await runInDurableObject(ledger, async instance => {
+      const context = await createReviewContext(instance, "receipt-immutable");
+      const jti = "review-submit-receipt-immutable-0123456789";
+      const result = await instance.submitCompletionReview({
+        reviewRequestId: context.reviewRequestId,
+        reviewerId: REVIEWER_ID,
+        reviewerAssertion: await submissionAssertion(context, supportedReport, jti),
+        reviewReport: supportedReport,
+        now: Date.now(),
+      });
+      expect(result.submitted).toBe(true);
+      const sql = instance.ctx.storage.sql;
+      const receiptId = result.reviewReceipt.receiptId;
+      const receiptBefore = sql.exec(
+        "SELECT * FROM orchestrator_completion_review_receipts WHERE receipt_id = ?",
+        receiptId,
+      ).one();
+
+      expect(() => sql.exec(
+        "UPDATE orchestrator_completion_review_receipts SET review_outcome = 'UNKNOWN' WHERE receipt_id = ?",
+        receiptId,
+      )).toThrow();
+
+      expect(() => sql.exec(
+        "DELETE FROM orchestrator_completion_review_receipts WHERE receipt_id = ?",
+        receiptId,
+      )).toThrow();
+
+      expect(() => sql.exec(
+        "INSERT OR REPLACE INTO orchestrator_completion_review_receipts SELECT * " +
+          "FROM orchestrator_completion_review_receipts WHERE receipt_id = ?",
+        receiptId,
+      )).toThrow();
+
+      expect(sql.exec(
+        "SELECT * FROM orchestrator_completion_review_receipts WHERE receipt_id = ?",
+        receiptId,
+      ).one()).toEqual(receiptBefore);
+      expect(sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_completion_review_receipts WHERE review_request_id = ?",
+        context.reviewRequestId,
+      ).one().count).toBe(1);
+    });
+  });
+
+
 });

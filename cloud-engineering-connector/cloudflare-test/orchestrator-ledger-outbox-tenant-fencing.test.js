@@ -39,7 +39,7 @@ async function consumerAssertion(keySet, event, leaseGeneration, envelopeSha256,
 }
 
 describe("OrchestratorLedger outbox tenant attribution and lease fencing", () => {
-  it("preserves source tenant/project attribution across reclaim and rejects stale publisher generations", async () => {
+  it("preserves source tenant/project attribution and rejects stale publisher and consumer generations after reclaim", async () => {
     const ledger = ledgerFor("outbox-tenant-attribution-lease-fencing");
     await runInDurableObject(ledger, async instance => {
       const now = 1_800_000_000_000;
@@ -125,6 +125,39 @@ describe("OrchestratorLedger outbox tenant attribution and lease fencing", () =>
       expect(staleFail).toMatchObject({ failed: false, reason: "LEASE_FENCE_MISMATCH" });
       expect(staleComplete).toMatchObject({ completed: false, reason: "LEASE_FENCE_MISMATCH" });
 
+      const staleConsumerReceipt = await instance.recordOutboxReceipt({
+        eventId,
+        eventType: "task.created",
+        idempotencyKey: "scoped-outbox-idem",
+        taskId: task.taskId,
+        payload,
+        createdAt: now - 10,
+        schemaVersion: 1,
+        envelopeSha256: "c".repeat(64),
+        consumerId: "orchestrator-outbox-consumer",
+        workerAssertion: await consumerAssertion(
+          keySet,
+          { eventId, eventType: "task.created", idempotencyKey: "scoped-outbox-idem", taskId: task.taskId,
+            tenantId: task.tenantId, projectId: task.projectId, createdAt: now - 10 },
+          1,
+          "c".repeat(64),
+          reclaimedAt + 3,
+        ),
+        tenantId: task.tenantId,
+        projectId: task.projectId,
+        leaseGeneration: 1,
+        now: reclaimedAt + 3,
+      });
+      expect(staleConsumerReceipt).toMatchObject({
+        recorded: false,
+        blocked: true,
+        reason: "OUTBOX_LEASE_FENCE_MISMATCH",
+      });
+      expect(sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_outbox_receipts WHERE event_id = ?",
+        eventId,
+      ).one().count).toBe(0);
+
       const receipt = await instance.recordOutboxReceipt({
         eventId,
         eventType: "task.created",
@@ -141,12 +174,12 @@ describe("OrchestratorLedger outbox tenant attribution and lease fencing", () =>
             tenantId: task.tenantId, projectId: task.projectId, createdAt: now - 10 },
           2,
           "c".repeat(64),
-          reclaimedAt + 3,
+          reclaimedAt + 4,
         ),
         tenantId: task.tenantId,
         projectId: task.projectId,
         leaseGeneration: 2,
-        now: reclaimedAt + 3,
+        now: reclaimedAt + 4,
       });
       expect(receipt).toMatchObject({
         recorded: true,
@@ -158,9 +191,9 @@ describe("OrchestratorLedger outbox tenant attribution and lease fencing", () =>
       const completed = await instance.completeOutbox({
         eventId,
         workerId: PUBLISHER,
-        workerAssertion: await assertion(keySet, "completeOutbox", reclaimedAt + 4),
+        workerAssertion: await assertion(keySet, "completeOutbox", reclaimedAt + 5),
         leaseGeneration: 2,
-        now: reclaimedAt + 4,
+        now: reclaimedAt + 5,
       });
       expect(completed).toMatchObject({ completed: true, replay: true, eventId, leaseGeneration: 2 });
       expect(sql.exec(

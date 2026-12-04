@@ -1362,14 +1362,15 @@ export class OrchestratorLedger extends DurableObject {
       "orchestrator_execution_start_fence_events",
       "orchestrator_execution_start_attempts",
     ].every(name => tableNames.has(name));
+    const reconciliationIndexOk = this.ctx.storage.sql.exec(
+      "SELECT name FROM sqlite_master WHERE type='index' AND name='orchestrator_execution_leases_by_scope_expiry_task'",
+    ).toArray().length === 1;
     return {
-      ok: Number(result.ok) === 1 && requiredTablesOk,
+      ok: Number(result.ok) === 1 && requiredTablesOk && reconciliationIndexOk,
       schemaVersion: 21,
       storage: {
         requiredTables: requiredTablesOk,
-        reconciliationIndex: this.ctx.storage.sql.exec(
-          "SELECT name FROM sqlite_master WHERE type='index' AND name='orchestrator_execution_leases_by_scope_expiry_task'",
-        ).toArray().length === 1,
+        reconciliationIndex: reconciliationIndexOk,
       },
     };
   }

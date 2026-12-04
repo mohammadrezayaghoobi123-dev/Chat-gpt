@@ -3,6 +3,7 @@ import { transitionTask as transitionTaskCore, TASK_STATES, isTerminalTaskState 
 import { assertAgentRoundLimit } from "./orchestrator-protocol.js";
 import { canonicalJson, sha256Canonical, validateMessageEnvelope } from "./orchestrator-protocol.js";
 import { createAgentWorkerAssertion, verifyWorkerAssertion } from "./orchestrator-worker-identity.js";
+import { verifyReviewerAssertion } from "./orchestrator-reviewer-identity.js";
 import { createTenantDirectoryAdapters } from "./identity/tenant-directory-adapter.js";
 import { verifyExecutionStartPermit } from "./orchestrator-execution-permit.js";
 import { isReconciliationEvidenceTimeValidAt, verifyReconciliationEvidence } from "./orchestrator-reconciliation-evidence.js";
@@ -1819,13 +1820,38 @@ export class OrchestratorLedger extends DurableObject {
     return taskFromRow(row);
   }
 
-  async claimCompletionReview({} = {}) {
+  async claimCompletionReview({ reviewRequestId, reviewerId, reviewerAssertion, now } = {}) {
     const reviewerKeyRegistry = this.env?.COMPLETION_REVIEWER_PUBLIC_KEYS;
     if (typeof reviewerKeyRegistry !== "string" ||
         reviewerKeyRegistry.length < 2 || reviewerKeyRegistry.length > 8192) {
       return { claimed: false, reason: "REVIEWER_AUTHORITY_NOT_CONFIGURED" };
     }
-    return { claimed: false, reason: "REVIEWER_ASSERTION_REQUIRED" };
+    if (typeof reviewerAssertion !== "string") {
+      return { claimed: false, reason: "REVIEWER_ASSERTION_REQUIRED" };
+    }
+    identifier(reviewRequestId, "reviewRequestId");
+    identifier(reviewerId, "reviewerId");
+    timestamp(now);
+    let verifiedReviewer;
+    try {
+      // Signature verification is asynchronous and must finish before any
+      // Ledger transaction starts. The transaction will rebind every claim
+      // to the current immutable request and consume the JTI atomically.
+      verifiedReviewer = await verifyReviewerAssertion(
+        reviewerKeyRegistry,
+        reviewerAssertion,
+        { reviewerId, nowMs: Date.now() },
+      );
+    } catch {
+      return { claimed: false, reason: "AUTHENTICATED_REVIEWER_REQUIRED" };
+    }
+    if (verifiedReviewer.reviewRequestId !== reviewRequestId) {
+      return { claimed: false, reason: "REVIEWER_ASSERTION_SCOPE_MISMATCH" };
+    }
+    // A valid isolated signature is necessary but not sufficient. The
+    // receiver-side request/Lease transaction is implemented in the next
+    // atomic slice; until then no Reviewer Lease is granted.
+    return { claimed: false, reason: "REVIEW_LEASE_CLAIM_NOT_IMPLEMENTED" };
   }
 
   async beginCompletionReview({

@@ -43,6 +43,22 @@ describe("task-scoped agent worker assertions", () => {
       .rejects.toMatchObject({ code: "AUTHENTICATED_WORKER_REQUIRED" });
   });
 
+  it("rejects reviewer authority from the agent and scheduled-worker assertion domains", async () => {
+    const agentToken = await createAgentWorkerAssertion(keySet, "test", base);
+    await expect(verifyWorkerAssertion(keySet, agentToken, {
+      ...base,
+      role: "reviewer",
+      operation: "submitCompletionReview",
+    })).rejects.toMatchObject({ code: "AUTHENTICATED_WORKER_REQUIRED" });
+
+    await expect(createScheduledWorkerAssertion(keySet, "test", {
+      subject: "orchestrator-hostile-reviewer",
+      role: "reviewer",
+      operation: "submitCompletionReview",
+      nowMs: base.nowMs,
+    })).rejects.toMatchObject({ code: "AUTHENTICATED_WORKER_REQUIRED" });
+  });
+
   it("binds a Start Reservation assertion to the complete canonical request digest", async () => {
     const reservation = {
       ...base,

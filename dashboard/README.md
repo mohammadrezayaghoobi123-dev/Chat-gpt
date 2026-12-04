@@ -35,7 +35,7 @@ A cross-repository capability mismatch remains disputed: the Hub advertises `sem
 
 Reviewer workflow candidates in Chat-gpt are separate from runtime authority: PR #577 adds TenantDirectory schema v10 and immutable 30-second reservations; PR #579 consumes them in the Ledger transaction and now uses the canonical `COMPLETION_EVIDENCE_TRUSTED_ISSUERS` binding; PR #582 exposes authenticated MCP claim/submit tools on the corrected #579 base. #577/#579 exact-head CI and Full History Secret Scan pass; #582 CI passes while its exact-head Full History Secret Scan is pending. All remain Draft and unmerged. No keys, policy rows, external Reviewer service, Dashboard adapter, or live runtime were activated. Revocation before reservation creation denies; revocation after issue does not retroactively revoke the 30-second capability.
 
-Latest completed Dashboard evidence head `d3ae405041e5bccc6526318496b90b2826e8626f`: Dashboard CI `47400668530` passed 24/24 tests (0 failed, 0 skipped). Full History Secret Scan `47400668685` passed: Gitleaks scanned 6,604 commits and reported no leaks; merge-resolution coverage completed for 191 commits (190 eligible, zero unsupported, zero unscanned). Allowlist-necessity proof remains UNKNOWN / NOT RUN because the independent full-coordinate oracle and reviewed 16-scan legacy allowlist matrix are not implemented. A successful baseline scan is not proof that every historical allowlist exception is necessary. See [Dashboard Evidence Refresh](../docs/architecture/2026-12-03-dashboard-evidence-refresh.md) and [Reviewer Workflow Evidence](../docs/architecture/2026-12-04-review-workflow-integration-evidence.md) for exact refs and run IDs.
+Latest completed Dashboard evidence head `f0ebe4a495347c9ad9248f23a84e9e8e6eadc40f`: Dashboard CI `47404351192` passed 24/24 tests (0 failed, 0 skipped). Full History Secret Scan `47404351130` passed: Gitleaks scanned 6,628 commits and reported no leaks; merge-resolution coverage completed for 191 commits (190 eligible, zero unsupported, zero unscanned). Allowlist-necessity proof remains UNKNOWN / NOT RUN because the independent full-coordinate oracle and reviewed 16-scan legacy allowlist matrix are not implemented. A successful baseline scan is not proof that every historical allowlist exception is necessary. See [Dashboard Evidence Refresh](../docs/architecture/2026-12-03-dashboard-evidence-refresh.md) and [Reviewer Workflow Evidence](../docs/architecture/2026-12-04-review-workflow-integration-evidence.md) for exact refs and run IDs.
 
 ## Local preview and verification
 
@@ -81,7 +81,7 @@ The evidence inventory also records the account's `openclaw` repository as a for
 
 ### Final verification snapshot — 2026-12-04
 
-- Exact candidate HEAD `d3ae405041e5bccc6526318496b90b2826e8626f` is verified by Dashboard CI `47400668530` (24/24, 0 failed, 0 skipped) and Full History Secret Scan `47400668685` (6,604 commits, no leaks; 191 merge resolutions covered, 190 eligible, 0 unsupported, 0 unscanned).
+- Exact candidate HEAD `f0ebe4a495347c9ad9248f23a84e9e8e6eadc40f` is verified by Dashboard CI `47404351192` (24/24, 0 failed, 0 skipped) and Full History Secret Scan `47404351130` (6,628 commits, no leaks; 191 merge resolutions covered, 190 eligible, 0 unsupported, 0 unscanned).
 - The independent allowlist-necessity proof remains UNKNOWN / NOT RUN. The Dashboard PR remains OPEN/DRAFT; mergeability is not approval. No live service or Staging/Production change is claimed.
 
 

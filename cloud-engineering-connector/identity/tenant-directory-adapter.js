@@ -26,6 +26,10 @@ export function createTenantDirectoryAdapters(namespace, selectedTenantId) {
         assertTenant(input);
         return stub.getActiveMembership(input);
       },
+      async issueMembershipAssertion(input) {
+        assertTenant(input);
+        return stub.issueMembershipAssertion(input);
+      },
     }),
     authorizationStore: Object.freeze({
       async authorizeProjectAction(input) {

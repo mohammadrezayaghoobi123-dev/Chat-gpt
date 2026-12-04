@@ -165,6 +165,7 @@ describe("OrchestratorLedger isolated reviewer lease schema", () => {
         notAfter: nowSeconds + 3600,
         notBefore: nowSeconds - 60,
         publicKey: encode(publicKeyBytes),
+        purpose: "completion-review",
         reviewerId: "isolated-reviewer",
         status: "REVOKED",
       },
@@ -258,7 +259,7 @@ describe("OrchestratorLedger isolated reviewer lease schema", () => {
         new Uint8Array(await crypto.subtle.exportKey("raw", keyPair.publicKey)),
       );
       const reviewerId = "isolated-reviewer-lease";
-      const nowSeconds = Math.floor((now + 5) / 1000);
+      const nowSeconds = Math.floor(Date.now() / 1000);
       instance.env.COMPLETION_REVIEWER_PUBLIC_KEYS = canonicalJson({
         "reviewer-key-1": {
           notAfter: nowSeconds + 3600,
@@ -322,7 +323,7 @@ describe("OrchestratorLedger isolated reviewer lease schema", () => {
         reviewRequestId,
       ).one().status).toBe("IN_PROGRESS");
 
-      const retryNowSeconds = Math.floor((now + 6) / 1000);
+      const retryNowSeconds = Math.floor(Date.now() / 1000);
       const retryClaims = {
         ...claims,
         exp: retryNowSeconds + 45,

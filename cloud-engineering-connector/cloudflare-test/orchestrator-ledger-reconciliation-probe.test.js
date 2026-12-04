@@ -90,6 +90,37 @@ describe("bounded expired-Lease reconciliation probe", () => {
         now: 1001,
         evidence: { ...exactEvidence, priorGeneration: 2 },
       })).toBe(true);
+
+      expect(isReconciliationBlocked(sql, {
+        tenantId: "tenant-alpha",
+        projectId: "project-red",
+        workerId: "worker-a",
+        now: 1001,
+        evidence: { ...exactEvidence, previousOwnerId: "different-worker" },
+      })).toBe(true);
+
+      expect(isReconciliationBlocked(sql, {
+        tenantId: "tenant-alpha",
+        projectId: "project-red",
+        workerId: "worker-a",
+        now: 1001,
+        evidence: { ...exactEvidence, taskId: "different-task" },
+      })).toBe(true);
+    });
+  });
+
+  it("does not inspect or block on expired Leases belonging to another project in the same tenant", async () => {
+    const ledger = ledgerFor("reconciliation-probe-project-isolation");
+    await runInDurableObject(ledger, async instance => {
+      const sql = instance.ctx.storage.sql;
+      seedExpiredLeases(sql, { count: 33, projectId: "project-blue" });
+
+      expect(isReconciliationBlocked(sql, {
+        tenantId: "tenant-alpha",
+        projectId: "project-red",
+        workerId: "worker-a",
+        now: 1001,
+      })).toBe(false);
     });
   });
 

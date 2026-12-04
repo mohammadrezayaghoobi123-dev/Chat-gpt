@@ -1579,6 +1579,18 @@ export class OrchestratorLedger extends DurableObject {
 
       // Schema v25 stores the current membership authorization fence and
       // immutable receipts for signed cross-object revocation transitions.
+      const revocationMigrationBefore = sql.exec(
+        "SELECT version FROM orchestrator_schema_migrations WHERE version=25",
+      ).toArray()[0];
+      const fenceTableBefore = sql.exec(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name='orchestrator_membership_authorization_fences'",
+      ).toArray()[0];
+      const revocationReceiptTableBefore = sql.exec(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name='orchestrator_membership_revocation_receipts'",
+      ).toArray()[0];
+      if (revocationMigrationBefore && (!fenceTableBefore || !revocationReceiptTableBefore)) {
+        throw fail("Ledger schema version 25 is missing a required membership revocation table.", "LEDGER_SCHEMA_CORRUPT");
+      }
       sql.exec(`
         CREATE TABLE IF NOT EXISTS orchestrator_membership_authorization_fences (
           tenant_id TEXT NOT NULL,
@@ -1626,6 +1638,7 @@ export class OrchestratorLedger extends DurableObject {
         CREATE TABLE IF NOT EXISTS orchestrator_membership_revocation_receipts (
           receipt_id TEXT PRIMARY KEY NOT NULL,
           transition_id TEXT NOT NULL UNIQUE,
+          transition_jti TEXT NOT NULL UNIQUE,
           payload_digest TEXT NOT NULL CHECK(length(payload_digest)=64 AND payload_digest NOT GLOB '*[^0-9a-f]*'),
           tenant_id TEXT NOT NULL,
           membership_id TEXT NOT NULL,
@@ -1657,7 +1670,7 @@ export class OrchestratorLedger extends DurableObject {
         BEFORE INSERT ON orchestrator_membership_revocation_receipts
         WHEN EXISTS (
           SELECT 1 FROM orchestrator_membership_revocation_receipts
-          WHERE receipt_id=NEW.receipt_id OR transition_id=NEW.transition_id
+          WHERE receipt_id=NEW.receipt_id OR transition_id=NEW.transition_id OR transition_jti=NEW.transition_jti
         )
         BEGIN
           SELECT RAISE(ABORT, 'membership revocation receipts cannot be replaced');
@@ -1750,8 +1763,8 @@ export class OrchestratorLedger extends DurableObject {
     const sql = this.ctx.storage.sql;
     return this.ctx.storage.transactionSync(() => {
       const existingReceipt = sql.exec(
-        "SELECT * FROM orchestrator_membership_revocation_receipts WHERE transition_id=?",
-        transition.transitionId,
+        "SELECT * FROM orchestrator_membership_revocation_receipts WHERE transition_id=? OR transition_jti=?",
+        transition.transitionId, transition.jti,
       ).toArray()[0];
       if (existingReceipt) {
         if (existingReceipt.payload_digest !== payloadDigest) {
@@ -1791,6 +1804,14 @@ export class OrchestratorLedger extends DurableObject {
         return { applied: false, replay: false, reason: "AUTHORIZATION_EPOCH_CONFLICT" };
       }
 
+      if (currentFence && (!Number.isSafeInteger(currentFence.updated_at) ||
+          currentFence.updated_at < 1 || currentFence.updated_at >= Number.MAX_SAFE_INTEGER)) {
+        return { applied: false, replay: false, reason: "LEDGER_FENCE_STATE_CORRUPT" };
+      }
+      const fenceUpdatedAt = currentFence
+        ? Math.max(trustedNowMs, currentFence.updated_at + 1)
+        : trustedNowMs;
+
       const leaseGenerationOverflow = sql.exec(
         "SELECT 1 AS overflow FROM orchestrator_completion_review_leases l " +
           "JOIN orchestrator_completion_review_requests r ON r.review_request_id=l.review_request_id " +
@@ -1815,7 +1836,7 @@ export class OrchestratorLedger extends DurableObject {
           transition.nextMembershipVersion,
           transition.nextAuthorizationEpoch,
           transition.transitionId,
-          trustedNowMs,
+          fenceUpdatedAt,
           transition.tenantId,
           transition.membershipId,
           transition.principalId,
@@ -1833,7 +1854,7 @@ export class OrchestratorLedger extends DurableObject {
           transition.nextMembershipVersion,
           transition.nextAuthorizationEpoch,
           transition.transitionId,
-          trustedNowMs,
+          fenceUpdatedAt,
         );
       }
 
@@ -1845,15 +1866,26 @@ export class OrchestratorLedger extends DurableObject {
         trustedNowMs, transition.principalId, transition.tenantId,
       );
 
+      const remainingActiveLeases = Number(sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_completion_review_leases l " +
+          "JOIN orchestrator_completion_review_requests r ON r.review_request_id=l.review_request_id " +
+          "WHERE r.tenant_id=? AND l.reviewer_id=?",
+        transition.tenantId, transition.principalId,
+      ).one().count);
+      if (remainingActiveLeases !== 0) {
+        throw fail("Membership revocation did not fence every active Reviewer Lease.", "PERSISTENCE_VERIFICATION_FAILED");
+      }
+
       const receiptId = "membership-revocation-" + crypto.randomUUID();
       sql.exec(
         "INSERT INTO orchestrator_membership_revocation_receipts (" +
-          "receipt_id,transition_id,payload_digest,tenant_id,membership_id,principal_id," +
+          "receipt_id,transition_id,transition_jti,payload_digest,tenant_id,membership_id,principal_id," +
           "previous_membership_version,membership_version,previous_authorization_epoch," +
           "authorization_epoch,fenced_lease_count,committed_at" +
-        ") VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+        ") VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
         receiptId,
         transition.transitionId,
+        transition.jti,
         payloadDigest,
         transition.tenantId,
         transition.membershipId,
@@ -1865,6 +1897,24 @@ export class OrchestratorLedger extends DurableObject {
         fencedLeaseCount,
         trustedNowMs,
       );
+      const persistedFence = sql.exec(
+        "SELECT membership_version, authorization_epoch, transition_id FROM " +
+          "orchestrator_membership_authorization_fences WHERE tenant_id=? AND membership_id=?",
+        transition.tenantId, transition.membershipId,
+      ).toArray()[0];
+      const persistedReceipt = sql.exec(
+        "SELECT receipt_id, payload_digest, transition_jti FROM " +
+          "orchestrator_membership_revocation_receipts WHERE transition_id=?",
+        transition.transitionId,
+      ).toArray()[0];
+      if (!persistedFence || persistedFence.membership_version !== transition.nextMembershipVersion ||
+          persistedFence.authorization_epoch !== transition.nextAuthorizationEpoch ||
+          persistedFence.transition_id !== transition.transitionId ||
+          !persistedReceipt || persistedReceipt.receipt_id !== receiptId ||
+          persistedReceipt.payload_digest !== payloadDigest ||
+          persistedReceipt.transition_jti !== transition.jti) {
+        throw fail("Membership revocation fence read-back verification failed; transaction rolled back.", "PERSISTENCE_VERIFICATION_FAILED");
+      }
       return {
         applied: true,
         replay: false,

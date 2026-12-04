@@ -1094,5 +1094,3 @@ it("rejects a correctly signed completion attestation whose source digest differ
       expect(after).toEqual(before);
     });
   });
-
-});

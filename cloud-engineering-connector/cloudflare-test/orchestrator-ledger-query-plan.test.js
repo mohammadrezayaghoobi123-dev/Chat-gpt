@@ -98,8 +98,9 @@ describe("OrchestratorLedger tenant/project query plans", () => {
         "tenant-alpha", "project-red", "worker-a",
       ).toArray();
       const details = plan.map(row => row.detail).join("\\n");
-      expect(details).toContain("orchestrator_tasks_by_scope_state_executor_created");
-      expect(details).toMatch(/tenant_id=\?.*project_id=\?.*state=\?.*<expr>=\?/);
+      expect(details).toContain("orchestrator_execution_leases_by_scope_expiry_task");
+      expect(details).toContain("sqlite_autoindex_orchestrator_tasks_1");
+      expect(details).not.toContain("SCAN task");
     });
   });
 
@@ -122,7 +123,7 @@ describe("OrchestratorLedger tenant/project query plans", () => {
     });
   });
 
-  it("uses a scope/state/executor-leading index for expired-lease reconciliation probes", async () => {
+  it("uses the partial scope/expiry Lease index and task primary key for expired-Lease reconciliation probes", async () => {
     const ledger = ledgerFor("claim-reconciliation-existence-query-plan");
     await runInDurableObject(ledger, async instance => {
       const plan = instance.ctx.storage.sql.exec(

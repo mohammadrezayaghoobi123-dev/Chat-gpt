@@ -56,3 +56,10 @@ The inspected OpenClaw fork has no verified Master_Brain Task/Lease adapter. The
 - Dashboard PR #561 head `d3ae405041e5bccc6526318496b90b2826e8626f` passed CI run `47400668530` (24/24 tests, 0 failures, 0 skipped).
 - Full History Secret Scan `47400668685` passed: Gitleaks 6,604 commits, no leaks; merge-resolution coverage 191 covered / 190 eligible / 0 unsupported / 0 unscanned.
 - Allowlist-necessity proof remains UNKNOWN / NOT RUN. Dashboard remains read-only, OPEN/DRAFT, and not a live runtime acceptance proof.
+
+
+## Backend PR #19 and current MCP Hub integration refresh
+
+- Backend PR #19 exact head `6efbaa38860835cb1294ba4c52fe3e499b63932e`, stacked on PR #2 exact head `fa99a5e662d8c6d903296af4ee670beb4131df6a`. Runtime CI `47397881537` passed 45/45 tests; Quality Gate `47397881639` and Organization Policy `47397881526` passed. PR #19 adds auth/rate-limit rejection audit events only; it does not remove PR #2's Production checklist blocker (0/120).
+- MCP Hub PR #54 exact head `912a33471f044bc565e1b0d52d1dd687c2a2b611` pins Backend PR #19 exact head `6efbaa38860835cb1294ba4c52fe3e499b63932e`. Integration `47398503280` and Hub CI `47398503484` passed. This proves only the tested BrainClient/PostgreSQL 16 integration contract.
+- Hub PR #55 exact head `82d6c64aeccdf892e1d52b852bfdacf22c027f75` remains open/draft and documents the semantic-search 501 mismatch; no contract resolution has been approved.

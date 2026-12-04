@@ -16,6 +16,7 @@ describe("OrchestratorLedger readiness and integrity diagnostics", () => {
       expect(result.ok).toBe(true);
       expect(result.schemaVersion).toBe(24);
       expect(result.storage.requiredTables).toBe(true);
+      expect(result.storage.completionReviewChallengeNonce).toBe(true);
       expect(result.storage.reconciliationIndex).toBe(true);
       expect(result.storage).not.toHaveProperty("integrityCheck");
       expect(execSpy.mock.calls.some(([statement]) =>

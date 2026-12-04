@@ -116,3 +116,19 @@ The current base refs form a linear candidate stack: **#572 → #573 → #577 �
 - #582 exact head `2a20332b73f9b46d10405c145ab62ea9e74779ad`; CI `47403015398` passes 224 Node / 320 Vitest; Full History Secret Scan `47403015488` passes (6,617 commits, no leaks).
 
 All five are OPEN/DRAFT/UNMERGED. PR #576 is an alternative acceptance/evidence branch; PR #575/#578 are a separate membership-revocation design. Do not merge or cherry-pick those alternatives into the active stack without file-level reconciliation.
+
+
+## Owner decision: bounded reservation plus independent immediate revocation — 2026-12-04
+
+The system owner approved both controls as complementary:
+
+- **Normal Reviewer authorization:** immutable TenantDirectory reservation with a maximum 30-second lifetime, as implemented in candidate PRs #577/#579. A revocation after reservation issuance does not retroactively cancel that capability; the bounded validity is explicit contract semantics.
+- **Immediate membership revocation:** separate two-phase protocol, candidate PRs #575/#578. Phase 1 suspends membership, disables policy grants, advances the authorization epoch, and persists REVOCATION_PENDING. Phase 2 commits the signed Ledger fence, invalidates affected Reviewer Leases, and only then finalizes the TenantDirectory intent after authenticated receipt verification.
+
+Hostile boundary review:
+- PR #575 contains Ledger fence/receipt persistence and applyMembershipRevocationFence.
+- PR #578 contains TenantDirectory intent creation and suspension, but no finalization method and no Ledger receipt authentication.
+- Exact PR #578 CI run 47395066691 is RED: Node 220/220 pass; Vitest 312/320 pass, 8 failures across 4 test files. Failures include callers expecting the old direct revokeMembership behavior and stale TenantDirectory schema-v9 expectations. The earlier summary of 3 failures was incomplete; the actual run log reports 8.
+- PR #578 Full History Secret Scan 47395066780 passed. A green secret scan does not offset failing tests or missing protocol stages.
+
+Decision consequence: retain #577/#579 reservation chain unchanged; continue #575/#578 as a separate branch family. No merge, deploy, Staging mutation, Production authorization, or live key provisioning. REVOCATION_PENDING must remain fail-closed through any uncertain cross-DO outcome. Finalization requires a Ledger receipt authenticity mechanism, not merely caller-supplied receipt fields.

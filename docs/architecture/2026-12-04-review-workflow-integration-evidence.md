@@ -31,8 +31,8 @@ This is a read-only evidence refresh for Dashboard PR #561. It does not activate
 
 ## Dashboard verification and release state
 
-- Dashboard PR #561 current head: `9097c49c73894b8074ef5d4b29770ba11efb4dfb`; Dashboard CI `47181711644` passed 22/22 tests.
-- Full History Secret Scan `47181712028` passed: 6,328 commits scanned, no leaks found; merge-resolution scan covered 189 merges (188 eligible, zero unsupported, zero unscanned).
+- Dashboard PR #561 latest verified evidence head: `98dcf92f9aaefd1e5ba47e4a1a7d5fccf79f529e`; Dashboard CI `47398820042` passed 24/24 tests.
+- Full History Secret Scan `47398819894` passed: 6,598 commits scanned, no leaks found; merge-resolution scan covered 191 merges (190 eligible, zero unsupported, zero unscanned).
 - Allowlist-necessity proof remains `UNKNOWN / NOT RUN`; a passing full-history baseline does not prove every historical allowlist exception is necessary.
 - The Dashboard is static and read-only. It does not invoke Ledger methods, claim Leases, submit reviews, configure secrets, or deploy.
 - Production authorization remains **NONE**. Source code and green CI do not prove live Cloudflare bindings, Staging acceptance, or Production authority.

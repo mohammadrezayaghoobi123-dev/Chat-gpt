@@ -14,7 +14,7 @@ describe("OrchestratorLedger readiness and integrity diagnostics", () => {
       const result = instance.ping();
 
       expect(result.ok).toBe(true);
-      expect(result.schemaVersion).toBe(21);
+      expect(result.schemaVersion).toBe(22);
       expect(result.storage.requiredTables).toBe(true);
       expect(result.storage.reconciliationIndex).toBe(true);
       expect(result.storage).not.toHaveProperty("integrityCheck");
@@ -97,6 +97,33 @@ describe("OrchestratorLedger readiness and integrity diagnostics", () => {
     });
   });
 
+
+it("applies the v22 completion-review request migration idempotently and exposes its immutable table", async () => {
+  const ledger = ledgerFor("readiness-v22-review-request-migration");
+  await runInDurableObject(ledger, async instance => {
+    instance.ensureSchema();
+    instance.ensureSchema();
+
+    const sql = instance.ctx.storage.sql;
+    const migrationRows = sql.exec(
+      "SELECT version FROM orchestrator_schema_migrations WHERE version = 22",
+    ).toArray();
+    const tableRows = sql.exec(
+      "SELECT name FROM sqlite_master WHERE type='table' AND name='orchestrator_completion_review_requests'",
+    ).toArray();
+    const triggerRows = sql.exec(
+      "SELECT name FROM sqlite_master WHERE type='trigger' AND name IN (" +
+        "'orchestrator_completion_review_requests_immutable_fields'," +
+        "'orchestrator_completion_review_requests_no_delete')",
+    ).toArray();
+
+    expect(migrationRows).toHaveLength(1);
+    expect(tableRows).toHaveLength(1);
+    expect(triggerRows).toHaveLength(2);
+    expect(instance.ping().schemaVersion).toBe(22);
+    expect(instance.ping().storage.requiredTables).toBe(true);
+  });
+});
 
 it("owns orchestration persistence without creating Brain Store tables", async () => {
   const ledger = ledgerFor("orchestration-ownership-boundary");

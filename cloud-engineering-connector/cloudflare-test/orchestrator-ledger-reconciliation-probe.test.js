@@ -8,8 +8,10 @@ function ledgerFor(name) {
 }
 
 function seedExpiredLeases(sql, { count, tenantId = "tenant-alpha", projectId = "project-red", executorId = "worker-other" }) {
+  const taskIds = [];
   for (let index = 0; index < count; index += 1) {
     const taskId = `task-${tenantId}-${index}`;
+    taskIds.push(taskId);
     sql.exec(
       "INSERT INTO orchestrator_tasks (task_id, idempotency_key, input_hash, state, version, task_json, created_at, updated_at, tenant_id, project_id) VALUES (?, ?, ?, 'RUNNING', 1, ?, 1, 1, ?, ?)",
       taskId,
@@ -27,6 +29,7 @@ function seedExpiredLeases(sql, { count, tenantId = "tenant-alpha", projectId = 
       projectId,
     );
   }
+  return taskIds;
 }
 
 describe("bounded expired-Lease reconciliation probe", () => {
@@ -57,6 +60,36 @@ describe("bounded expired-Lease reconciliation probe", () => {
         workerId: "worker-a",
         now: 1001,
       })).toBe(false);
+    });
+  });
+
+
+  it("exempts only the exact task, prior generation, and previous owner covered by verified evidence", async () => {
+    const ledger = ledgerFor("reconciliation-probe-exact-evidence");
+    await runInDurableObject(ledger, async instance => {
+      const sql = instance.ctx.storage.sql;
+      const [taskId] = seedExpiredLeases(sql, { count: 1, executorId: "worker-a" });
+      const exactEvidence = {
+        taskId,
+        priorGeneration: 1,
+        previousOwnerId: "previous-worker",
+      };
+
+      expect(isReconciliationBlocked(sql, {
+        tenantId: "tenant-alpha",
+        projectId: "project-red",
+        workerId: "worker-a",
+        now: 1001,
+        evidence: exactEvidence,
+      })).toBe(false);
+
+      expect(isReconciliationBlocked(sql, {
+        tenantId: "tenant-alpha",
+        projectId: "project-red",
+        workerId: "worker-a",
+        now: 1001,
+        evidence: { ...exactEvidence, priorGeneration: 2 },
+      })).toBe(true);
     });
   });
 

@@ -105,3 +105,11 @@ Two candidate branches encode different revocation semantics and are not a singl
 
 - PR #579 exact head `4f057d0274c15d90cec13b654d63b4654aebe0a3` aligns the Ledger issuer-policy binding to `COMPLETION_EVIDENCE_TRUSTED_ISSUERS` and adds two no-mutation tests for missing evidence public keys and missing trusted issuer policy. CI `47402578645`: 220/220 Node, 320/320 Vitest across 37 files, npm audit 0 vulnerabilities; Full History Secret Scan `47402578920`: 6,614 commits, no leaks; merge-resolution 191 covered / 190 eligible / 0 unsupported / 0 unscanned. Allowlist necessity remains UNKNOWN / NOT RUN.
 - Old PR #580 was closed as stale-base/superseded. PR #582 (`2a20332b73f9b46d10405c145ab62ea9e74779ad`) is its rebased successor on PR #579 exact head `4f057d...`. CI `47403015398` passes 224/224 Node and 320/320 Vitest across 37 files; Full History Secret Scan `47403015488` is still running. No deployment or key provisioning.
+
+
+### Rebased MCP tool PR verification — 2026-12-04
+
+- PR #582 exact head `2a20332b73f9b46d10405c145ab62ea9e74779ad` is based on corrected PR #579 head `4f057d0274c15d90cec13b654d63b4654aebe0a3`.
+- Cloud Engineering Connector CI `47403015398`: PASS, Node 224/224, Vitest 320/320 across 37 files, npm audit 0 vulnerabilities, syntax and Wrangler dry-run checks passed.
+- Full History Secret Scan `47403015488`: PASS, 6,617 commits, no leaks; merge-resolution 191 covered / 190 eligible / 0 unsupported / 0 unscanned. Allowlist necessity remains UNKNOWN / NOT RUN.
+- PR #580 is closed unmerged as stale-base; PR #582 is its rebased successor. Both are not merged; no deployment.

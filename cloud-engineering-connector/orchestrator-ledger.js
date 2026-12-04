@@ -1832,6 +1832,7 @@ export class OrchestratorLedger extends DurableObject {
       acceptanceContractDigest = await sha256Canonical(acceptanceContract);
     }
 
+    const sql = this.ctx.storage.sql;
     return this.ctx.storage.transactionSync(() => {
       // Re-sample the Durable Object wall clock inside the commit boundary.
       // The request timestamp and asynchronous crypto time cannot authorize a
@@ -2293,7 +2294,6 @@ export class OrchestratorLedger extends DurableObject {
       reviewRequestId,
       leaseGeneration: verifiedReviewer.leaseGeneration,
     });
-    const sql = this.ctx.storage.sql;
     return this.ctx.storage.transactionSync(() => {
       const effectiveNowMs = advanceLedgerClock(
         sql, trustedNowMs, "worker:reviewer:" + reviewerId,

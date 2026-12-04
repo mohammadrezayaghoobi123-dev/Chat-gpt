@@ -1,0 +1,51 @@
+# Reviewer Workflow and Cross-Repository Evidence Refresh — 2026-12-04
+
+## Scope and evidence discipline
+
+This is a read-only evidence refresh for Dashboard PR #561. It does not activate a service, approve a draft contract, configure credentials, or grant merge/deployment authority. Exact source refs, workflow outcomes, and runtime state are separate evidence classes.
+
+## Chat-gpt Reviewer workflow candidate stack
+
+| PR | Candidate head | Scope | Exact-head verification | State |
+|---|---|---|---|---|
+| #577 | `a6aa8ae3a923ea64bfea5ad3e1c7cc4d25208d17` | TenantDirectory schema v10; immutable 30-second Reviewer authorization reservation; active membership and project-policy snapshot; append-only audit | Cloud Engineering Connector CI `47393294059` SUCCESS; Full History Secret Scan `47393294142` SUCCESS | OPEN / DRAFT / UNMERGED |
+| #579 | `78694948b06a30a1c4dc86fdbfb0680c7a090835` | Ledger preflights and consumes the reservation atomically with Reviewer JTI and Lease/receipt/Task/Outbox mutation | CI `47395058670` SUCCESS; Full History Secret Scan `47395058615` SUCCESS | OPEN / DRAFT / UNMERGED |
+| #580 | `d473bec41e32dad24c18182de6a909c0aabed167` | Authenticated MCP claim/submit tools; tenant-scoped Ledger routing convention `tenant:<tenant_id>`; 32 KiB report cap | CI `47396953827` SUCCESS; Full History Secret Scan `47396953830` SUCCESS | OPEN / DRAFT / UNMERGED |
+
+### Security semantics and limits
+
+- TenantDirectory reservation creation is the authorization linearization point. A membership/policy revocation committed before reservation creation denies the request.
+- A revocation after reservation issuance does not retroactively revoke the 30-second capability. Immediate cross-Durable-Object revocation is not claimed.
+- Reservation and audit records are append-only; retention/compaction is not yet implemented and storage growth must be addressed before high-volume production use.
+- Reviewer evidence verification checks the purpose-bound signature and the signed digest binding. It does not fetch source bytes, independently recompute the source digest, establish evidence completeness/executability, or prove that acceptance criteria are true.
+- Key custody, onboarding, rotation, revocation, tenant policy provisioning, external Reviewer service, and live runtime bindings remain unconfigured/unverified.
+- PR #580's Worker tools are not in the unauthenticated public read-only allowlist. The MCP bearer authenticates a service caller; it does not itself establish a human Reviewer identity.
+- No Dashboard, Backend, MCP Hub, or OpenClaw live adapter is connected to this candidate workflow. Dashboard remains read-only.
+
+## Backend and MCP Hub
+
+- Backend PR #2 current head: `fa99a5e662d8c6d903296af4ee670beb4131df6a`; base main `489d086d38f46165084c7c6b5bf918be83f9fa0a`; 83 ahead / 0 behind.
+- Backend Runtime Build and Contract CI `47393252644`, Quality Gate `47393252344`, and PR Quality Checks `47393252322` passed. Root CI `47393252570` and Organization Policy `47393252340` failed closed because the Production checklist is 0 complete / 120 open. Do not mark unsupported items complete to bypass the gate.
+- MCP Hub PR #54 current head: `61a5035d2b975b8c536511621625a23b83fb585f`. Its integration workflow pins Backend commit `ca945d3333c623af300843ba78a71160d1c25388`, which is six commits ahead of current Backend PR #2 head `fa99a5e...` and is a distinct snapshot. Hub CI `47395958104` and Hub-to-Backend integration `47395958142` passed for the tested BrainClient contract against that pinned snapshot only; this does not prove compatibility with current PR #2 head or tenant isolation.
+- MCP Hub PR #55 current head: `e9da8485f283511aa6791817a2597abbd48c0125`; documentation-only hostile review. Semantic search remains `SEMANTIC_SEARCH_UNAVAILABLE` (HTTP 501) in the Backend contract; hybrid is tested, semantic is not established. The Hub's API contract explicitly constrains client endpoints; no new API was added to the Hub without owner approval.
+
+## Dashboard verification and release state
+
+- Dashboard PR #561 current head: `9097c49c73894b8074ef5d4b29770ba11efb4dfb`; Dashboard CI `47181711644` passed 22/22 tests.
+- Full History Secret Scan `47181712028` passed: 6,328 commits scanned, no leaks found; merge-resolution scan covered 189 merges (188 eligible, zero unsupported, zero unscanned).
+- Allowlist-necessity proof remains `UNKNOWN / NOT RUN`; a passing full-history baseline does not prove every historical allowlist exception is necessary.
+- The Dashboard is static and read-only. It does not invoke Ledger methods, claim Leases, submit reviews, configure secrets, or deploy.
+- Production authorization remains **NONE**. Source code and green CI do not prove live Cloudflare bindings, Staging acceptance, or Production authority.
+
+## OpenClaw boundary
+
+The inspected OpenClaw fork has no verified Master_Brain Task/Lease adapter. The bundled `gbrain` extension targets a separate project; generic model-task and remote-access tools do not establish tenant identity, Task Admission, lease-generation fencing, or an authorized executor binding.
+
+## Required next proofs
+
+1. Reconcile the full PR dependency stack in order; keep all candidate PRs Draft until exact-head CI, Secret Scan, ancestry, and hostile tests pass.
+2. Establish independent key governance and tenant policy provisioning without copying shared service credentials into human identity.
+3. Add source-byte retrieval and digest recomputation plus evidence completeness/executability checks before making factual acceptance claims.
+4. Define reservation retention/compaction and recovery behavior.
+5. Establish actual Staging bindings and test claim/submit, revocation races, replay, expiry, stale generation, and rollback without touching Production.
+6. Obtain explicit owner approval before changing the MCP Hub API contract or connecting the Dashboard/OpenClaw to write-capable services.

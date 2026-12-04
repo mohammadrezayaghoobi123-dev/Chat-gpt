@@ -3,6 +3,7 @@ import { verifyTenantDirectoryAdminAssertion } from "./tenant-directory-assertio
 import { verifyWorkerAssertion } from "../orchestrator-worker-identity.js";
 import { canonicalJson, sha256Canonical } from "../orchestrator-protocol.js";
 import { createTenantDirectorySignerAssertion } from "./tenant-directory-signer-assertion.js";
+import { createMembershipRevocationTransitionAssertion } from "../orchestrator-authorization-transition.js";
 
 const IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const SHA256 = /^[a-f0-9]{64}$/;
@@ -966,7 +967,7 @@ export class TenantDirectory extends DurableObject {
     const verified = await this.#verifyAdmin(
       input?.assertion, "beginMembershipRevocation", tenantId, null, target, now,
     );
-    return this.ctx.storage.transactionSync(() => {
+    const pending = this.ctx.storage.transactionSync(() => {
       const sql = this.ctx.storage.sql;
       const existingByTransition = sql.exec(
         "SELECT * FROM tenant_directory_membership_revocation_intents WHERE transition_id=?",
@@ -1130,6 +1131,13 @@ export class TenantDirectory extends DurableObject {
         affectedPolicyScopes,
       };
     });
+    const transitionAssertion = await createMembershipRevocationTransitionAssertion({
+      keyId: this.env?.TENANT_AUTHORIZATION_TRANSITION_SIGNING_KEY_ID,
+      privateKeyPkcs8B64Url: this.env?.TENANT_AUTHORIZATION_TRANSITION_SIGNING_PRIVATE_KEY_PKCS8_B64URL,
+      transition: pending.transition,
+      nowMs: Date.now(),
+    });
+    return { ...pending, transitionAssertion };
   }
 
   async upsertProjectPolicy(input) {

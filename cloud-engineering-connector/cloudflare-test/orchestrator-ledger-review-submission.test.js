@@ -1282,3 +1282,162 @@ it("rejects a completion review when membership revocation linearizes after auth
     expect(after).toEqual(before);
   });
 });
+
+
+it("keeps revocation pending while a completion review is COMMITTING, then permits acknowledgement", async () => {
+  const ledger = env.ORCHESTRATOR_LEDGER.get(
+    env.ORCHESTRATOR_LEDGER.idFromName("completion-review-committing-revocation"),
+  );
+  await runInDurableObject(ledger, async instance => {
+    const context = await createReviewContext(instance, "committing-revocation");
+    const reviewerAssertion = await submissionAssertion(
+      context, supportedReport, "review-submit-committing-revocation-0123456789",
+    );
+    const originalNamespace = instance.env.TENANT_DIRECTORY;
+    const directoryStub = originalNamespace.get(originalNamespace.idFromName(TENANT_ID));
+    const membership = await directoryStub.getActiveMembership({
+      tenantId: TENANT_ID,
+      principalId: REVIEWER_ID,
+    });
+    let pendingRevoke;
+    instance.env.TENANT_DIRECTORY = {
+      idFromName: name => originalNamespace.idFromName(name),
+      get: id => {
+        const directory = originalNamespace.get(id);
+        return {
+          reserveCompletionReviewAuthorization: input =>
+            directory.reserveCompletionReviewAuthorization(input),
+          beginCompletionReviewAuthorization: async input => {
+            const begun = await directory.beginCompletionReviewAuthorization(input);
+            if (begun.begun) {
+              const revokeNow = Date.now();
+              const target = { principalId: REVIEWER_ID, expectedVersion: membership.version };
+              pendingRevoke = await directory.revokeMembership({
+                assertion: await createTenantDirectoryAdminAssertion(KEY_SET, "test", {
+                  subject: "tenant-directory-provisioner",
+                  operation: "revokeMembership",
+                  tenantId: TENANT_ID,
+                  projectId: null,
+                  nowMs: revokeNow,
+                  target,
+                }),
+                tenantId: TENANT_ID,
+                ...target,
+                now: revokeNow,
+              });
+            }
+            return begun;
+          },
+          resolveCompletionReviewAuthorization: input =>
+            directory.resolveCompletionReviewAuthorization(input),
+        };
+      },
+    };
+
+    let result;
+    try {
+      result = await submitReview(instance, context, {
+        reviewRequestId: context.reviewRequestId,
+        reviewerId: REVIEWER_ID,
+        reviewerAssertion,
+        reviewReport: supportedReport,
+        now: Date.now(),
+      });
+    } finally {
+      instance.env.TENANT_DIRECTORY = originalNamespace;
+    }
+    expect(pendingRevoke).toMatchObject({
+      revoked: false,
+      pending: true,
+      reason: "COMPLETION_REVIEW_RESERVATIONS_PENDING",
+    });
+    expect(result).toMatchObject({ submitted: true, outcome: "SUPPORTED" });
+
+    const retryNow = Date.now();
+    const retryTarget = { principalId: REVIEWER_ID, expectedVersion: membership.version };
+    const finalized = await directoryStub.revokeMembership({
+      assertion: await createTenantDirectoryAdminAssertion(KEY_SET, "test", {
+        subject: "tenant-directory-provisioner",
+        operation: "revokeMembership",
+        tenantId: TENANT_ID,
+        projectId: null,
+        nowMs: retryNow,
+        target: retryTarget,
+      }),
+      tenantId: TENANT_ID,
+      ...retryTarget,
+      now: retryNow,
+    });
+    expect(finalized).toMatchObject({ revoked: true });
+    expect(await directoryStub.getActiveMembership({
+      tenantId: TENANT_ID,
+      principalId: REVIEWER_ID,
+    })).toBeNull();
+  });
+});
+
+it("recovers a committed review after the Directory resolution acknowledgement is lost", async () => {
+  const ledger = env.ORCHESTRATOR_LEDGER.get(
+    env.ORCHESTRATOR_LEDGER.idFromName("completion-review-directory-ack-loss"),
+  );
+  await runInDurableObject(ledger, async instance => {
+    const context = await createReviewContext(instance, "directory-ack-loss");
+    const jti = "review-submit-directory-ack-loss-0123456789";
+    const reviewerAssertion = await submissionAssertion(context, supportedReport, jti);
+    const originalNamespace = instance.env.TENANT_DIRECTORY;
+    let simulatedLoss = false;
+    instance.env.TENANT_DIRECTORY = {
+      idFromName: name => originalNamespace.idFromName(name),
+      get: id => {
+        const directory = originalNamespace.get(id);
+        return {
+          reserveCompletionReviewAuthorization: input =>
+            directory.reserveCompletionReviewAuthorization(input),
+          beginCompletionReviewAuthorization: input =>
+            directory.beginCompletionReviewAuthorization(input),
+          resolveCompletionReviewAuthorization: async input => {
+            if (!simulatedLoss) {
+              simulatedLoss = true;
+              throw new Error("simulated Directory acknowledgement loss");
+            }
+            return directory.resolveCompletionReviewAuthorization(input);
+          },
+        };
+      },
+    };
+    let first;
+    try {
+      first = await submitReview(instance, context, {
+        reviewRequestId: context.reviewRequestId,
+        reviewerId: REVIEWER_ID,
+        reviewerAssertion,
+        reviewReport: supportedReport,
+        now: Date.now(),
+      });
+    } finally {
+      instance.env.TENANT_DIRECTORY = originalNamespace;
+    }
+    expect(first).toEqual({
+      submitted: false,
+      reason: "TENANT_REVIEW_AUTHORIZATION_UNCERTAIN",
+    });
+
+    const recovered = await submitReview(instance, context, {
+      reviewRequestId: context.reviewRequestId,
+      reviewerId: REVIEWER_ID,
+      reviewerAssertion,
+      reviewReport: supportedReport,
+      now: Date.now(),
+    });
+    expect(recovered).toMatchObject({ submitted: true, replay: true, outcome: "SUPPORTED" });
+    const sql = instance.ctx.storage.sql;
+    expect(sql.exec(
+      "SELECT COUNT(*) AS count FROM orchestrator_completion_review_receipts WHERE review_request_id = ?",
+      context.reviewRequestId,
+    ).one().count).toBe(1);
+    expect(sql.exec(
+      "SELECT COUNT(*) AS count FROM orchestrator_outbox_events WHERE task_id = ? AND event_type = 'TASK_REVIEW_SUBMITTED'",
+      context.taskId,
+    ).one().count).toBe(1);
+  });
+});

@@ -1210,9 +1210,8 @@ it("rejects a completion review when membership revocation linearizes after auth
       get: id => {
         const directory = originalNamespace.get(id);
         return {
-          getActiveMembership: input => directory.getActiveMembership(input),
-          authorizeProjectAction: async input => {
-            const decision = await directory.authorizeProjectAction(input);
+          reserveCompletionReviewAuthorization: async input => {
+            const reservation = await directory.reserveCompletionReviewAuthorization(input);
             const membership = await directory.getActiveMembership({
               tenantId: TENANT_ID,
               principalId: REVIEWER_ID,
@@ -1237,8 +1236,10 @@ it("rejects a completion review when membership revocation linearizes after auth
                 now: revokeNow,
               });
             }
-            return decision;
+            return reservation;
           },
+          beginCompletionReviewAuthorization: input => directory.beginCompletionReviewAuthorization(input),
+          resolveCompletionReviewAuthorization: input => directory.resolveCompletionReviewAuthorization(input),
         };
       },
     };

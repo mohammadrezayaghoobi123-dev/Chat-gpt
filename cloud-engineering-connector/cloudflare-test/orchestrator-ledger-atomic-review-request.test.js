@@ -151,3 +151,104 @@ describe("OrchestratorLedger atomic completion review request", () => {
     });
   });
 });
+
+
+  it("rolls back Task, Lease, review request and assertion consumption when Outbox insertion conflicts", async () => {
+    const ledger = ledgerFor("atomic-completion-review-outbox-rollback");
+    await runInDurableObject(ledger, async instance => {
+      const now = Date.now();
+      const taskId = "atomic-review-rollback-task";
+      const task = {
+        taskId,
+        tenantId: TENANT_ID,
+        projectId: PROJECT_ID,
+        state: "SCHEDULED",
+        version: 1,
+        createdAt: now,
+        updatedAt: now,
+        executorId: WORKER_ID,
+        agentRound: 0,
+        commitSha: "f".repeat(40),
+      };
+      const created = await createTaskWithAdmission(instance, {
+        task,
+        idempotencyKey: "atomic-review-rollback-admission",
+        inputHash: "1".repeat(64),
+        now,
+        workerKeySet: KEY_SET,
+        provisionExecutionStart: true,
+      });
+      expect(created.created).toBe(true);
+
+      const claimOperationId = "atomic-review-rollback-claim";
+      const claim = await instance.claimTask({
+        workerId: WORKER_ID,
+        workerAssertion: await assertion("claimTask", taskId, now + 1, { claimOperationId }),
+        claimOperationId,
+        leaseMs: 30_000,
+        now: now + 1,
+        taskId,
+        tenantId: TENANT_ID,
+        projectId: PROJECT_ID,
+      });
+      expect(claim.claimed).toBe(true);
+
+      let current = claim.task;
+      const running = await transition(instance, current, "RUNNING", claim.leaseGeneration, now + 2);
+      expect(running.updated).toBe(true);
+      current = running.task;
+      const verifying = await transition(instance, current, "VERIFYING", claim.leaseGeneration, now + 3);
+      expect(verifying.updated).toBe(true);
+      current = verifying.task;
+
+      const reviewRequestId = "review-request-rollback-1";
+      const reviewAssertion = await assertion("beginCompletionReview", taskId, now + 4);
+      const leaseBefore = instance.ctx.storage.sql.exec(
+        "SELECT worker_id, lease_generation, lease_until FROM orchestrator_execution_leases WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
+        taskId, TENANT_ID, PROJECT_ID,
+      ).one();
+
+      instance.ctx.storage.sql.exec(
+        "INSERT INTO orchestrator_outbox_events " +
+          "(event_id, idempotency_key, task_id, event_type, payload_json, status, attempts, lease_worker_id, lease_generation, lease_until, created_at, updated_at, tenant_id, project_id) " +
+          "VALUES (?, ?, ?, 'UNRELATED_EVENT', '{}', 'PENDING', 0, NULL, 0, 0, ?, ?, ?, ?)",
+        reviewRequestId, "preexisting-outbox-collision", taskId,
+        now + 4, now + 4, TENANT_ID, PROJECT_ID,
+      );
+
+      await expect(instance.beginCompletionReview({
+        taskId,
+        tenantId: TENANT_ID,
+        projectId: PROJECT_ID,
+        expectedVersion: current.version,
+        workerId: WORKER_ID,
+        workerAssertion: reviewAssertion,
+        leaseGeneration: claim.leaseGeneration,
+        reviewRequestId,
+        evidenceDigest: "2".repeat(64),
+        policyVersion: "completion-policy-v1",
+        now: now + 4,
+      })).rejects.toMatchObject({ code: "OUTBOX_CONFLICT" });
+
+      expect(instance.getTask({ taskId, tenantId: TENANT_ID, projectId: PROJECT_ID })).toMatchObject({
+        state: "VERIFYING",
+        version: current.version,
+      });
+      expect(instance.ctx.storage.sql.exec(
+        "SELECT worker_id, lease_generation, lease_until FROM orchestrator_execution_leases WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
+        taskId, TENANT_ID, PROJECT_ID,
+      ).one()).toEqual(leaseBefore);
+      expect(instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_completion_review_requests WHERE review_request_id = ?",
+        reviewRequestId,
+      ).one().count).toBe(0);
+      expect(instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions WHERE subject = ? AND operation = 'beginCompletionReview'",
+        WORKER_ID,
+      ).one().count).toBe(0);
+      expect(instance.ctx.storage.sql.exec(
+        "SELECT event_type FROM orchestrator_outbox_events WHERE event_id = ?",
+        reviewRequestId,
+      ).one().event_type).toBe("UNRELATED_EVENT");
+    });
+  });

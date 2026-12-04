@@ -953,4 +953,97 @@ describe("persistent Tenant Directory", () => {
     });
   });
 
+
+  it("records an idempotent revocation intent and suspends the membership pending the Ledger fence", async () => {
+    const tenantId = "tenant-revocation-intent";
+    const principalId = "principal-revocation-intent";
+    const membershipId = "membership-revocation-intent";
+    const transitionId = "revocation-intent-transition-000001";
+    const adapters = adaptersFor(tenantId);
+    const keySet = JSON.stringify({ test: "d".repeat(64) });
+    const now = 1_800_150_000_000;
+    await configureDirectory(tenantId, keySet);
+    await adapters.provisioningStore.upsertMembership({
+      assertion: await adminAssertion(keySet, "upsertMembership", tenantId, null, now, {
+        principalId, membershipId, role: "tenant-member", status: "active", expectedVersion: 0,
+      }),
+      tenantId, principalId, membershipId, role: "tenant-member",
+      status: "active", expectedVersion: 0, now,
+    });
+
+    const target = { principalId, expectedVersion: 1, transitionId };
+    const input = {
+      assertion: await adminAssertion(keySet, "beginMembershipRevocation", tenantId, null, now + 1, target),
+      tenantId, ...target, now: now + 1,
+    };
+    const first = await adapters.provisioningStore.beginMembershipRevocation(input);
+    expect(first).toMatchObject({
+      pending: true,
+      replay: false,
+      tenantId,
+      principalId,
+      membershipId,
+      previousMembershipVersion: 1,
+      nextMembershipVersion: 2,
+      previousAuthorizationEpoch: 0,
+      nextAuthorizationEpoch: 1,
+      transitionId,
+    });
+    await expect(adapters.membershipStore.getActiveMembership({
+      tenantId, principalId,
+    })).resolves.toBeNull();
+
+    const replay = await adapters.provisioningStore.beginMembershipRevocation(input);
+    expect(replay).toMatchObject({ pending: true, replay: true, transitionId });
+    const stub = env.TENANT_DIRECTORY.get(env.TENANT_DIRECTORY.idFromName(tenantId));
+    const persisted = await runInDurableObject(stub, instance => {
+      const sql = instance.ctx.storage.sql;
+      return {
+        membership: sql.exec(
+          "SELECT status, version FROM tenant_memberships WHERE tenant_id=? AND principal_id=?",
+          tenantId, principalId,
+        ).one(),
+        epoch: sql.exec(
+          "SELECT authorization_epoch FROM tenant_directory_membership_authorization_epochs WHERE tenant_id=? AND membership_id=?",
+          tenantId, membershipId,
+        ).one(),
+        intentCount: sql.exec(
+          "SELECT COUNT(*) AS count FROM tenant_directory_membership_revocation_intents WHERE transition_id=?",
+          transitionId,
+        ).one().count,
+      };
+    });
+    expect(persisted).toEqual({
+      membership: { status: "suspended", version: 2 },
+      epoch: { authorization_epoch: 1 },
+      intentCount: 1,
+    });
+  });
+
+  it("rejects legacy direct revocation until the Ledger fence protocol is completed", async () => {
+    const tenantId = "tenant-direct-revocation-blocked";
+    const principalId = "principal-direct-revocation-blocked";
+    const adapters = adaptersFor(tenantId);
+    const keySet = JSON.stringify({ test: "e".repeat(64) });
+    const now = 1_800_151_000_000;
+    await configureDirectory(tenantId, keySet);
+    await adapters.provisioningStore.upsertMembership({
+      assertion: await adminAssertion(keySet, "upsertMembership", tenantId, null, now, {
+        principalId, membershipId: "membership-direct-revocation-blocked",
+        role: "tenant-member", status: "active", expectedVersion: 0,
+      }),
+      tenantId, principalId, membershipId: "membership-direct-revocation-blocked",
+      role: "tenant-member", status: "active", expectedVersion: 0, now,
+    });
+    await expect(adapters.provisioningStore.revokeMembership({
+      assertion: await adminAssertion(keySet, "revokeMembership", tenantId, null, now + 1, {
+        principalId, expectedVersion: 1,
+      }),
+      tenantId, principalId, expectedVersion: 1, now: now + 1,
+    })).rejects.toMatchObject({ code: "TENANT_DIRECTORY_REVOCATION_FENCE_REQUIRED" });
+    await expect(adapters.membershipStore.getActiveMembership({
+      tenantId, principalId,
+    })).resolves.toMatchObject({ status: "active", version: 1 });
+  });
+
 });

@@ -180,7 +180,7 @@ async function createReviewContext(instance, suffix) {
   });
   instance.env.COMPLETION_EVIDENCE_ISSUERS = JSON.stringify(["trusted-evidence-authority"]);
   const evidenceAttestation = await signCompletionEvidence(request, evidenceKeyPair);
-  const reviewReport = { ...context.supportedReport, evidenceAttestation };
+  const reviewReport = { ...supportedReport, evidenceAttestation };
   return {
     keyPair, request, taskId, reviewRequestId, claimAssertion, now,
     evidenceKeyPair, supportedReport: reviewReport,

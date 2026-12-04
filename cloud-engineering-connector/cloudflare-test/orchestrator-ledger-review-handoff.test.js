@@ -118,7 +118,7 @@ describe("OrchestratorLedger reviewer handoff boundary", () => {
         updated: false,
         reason: "REVIEW_HANDOFF_REQUIRED",
       });
-      expect(instance.getTask({ taskId, tenantId: TENANT_ID, projectId })).toMatchObject({
+      expect(instance.getTask({ taskId, tenantId: TENANT_ID, projectId: PROJECT_ID })).toMatchObject({
         state: "VERIFYING",
         version: current.version,
       });

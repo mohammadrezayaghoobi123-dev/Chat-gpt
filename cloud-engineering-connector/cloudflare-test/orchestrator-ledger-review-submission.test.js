@@ -388,6 +388,7 @@ describe("OrchestratorLedger atomic completion review submission", () => {
         reviewRequestId: context.reviewRequestId,
         reviewerId: REVIEWER_ID,
         reviewerAssertion: await submissionAssertion(context, report, jti),
+        membershipAssertion: context.membershipAssertion,
         reviewReport: report,
         now: Date.now(),
       });
@@ -451,6 +452,7 @@ describe("OrchestratorLedger atomic completion review submission", () => {
         reviewerAssertion: await submissionAssertion(
           context, report, "review-submit-provisional-allowed-0123456789",
         ),
+        membershipAssertion: context.membershipAssertion,
         reviewReport: report,
         now: Date.now(),
       });
@@ -479,6 +481,7 @@ describe("OrchestratorLedger atomic completion review submission", () => {
         reviewRequestId: context.reviewRequestId,
         reviewerId: REVIEWER_ID,
         reviewerAssertion: await submissionAssertion(context, supportedReport, jti, 0),
+        membershipAssertion: context.membershipAssertion,
         reviewReport: supportedReport,
         now: Date.now(),
       });
@@ -558,6 +561,7 @@ describe("OrchestratorLedger atomic completion review submission", () => {
         reviewRequestId: context.reviewRequestId,
         reviewerId: REVIEWER_ID,
         reviewerAssertion: await submissionAssertion(context, supportedReport, jti),
+        membershipAssertion: context.membershipAssertion,
         reviewReport: supportedReport,
         now: Date.now(),
       })).rejects.toMatchObject({ code: "OUTBOX_CONFLICT" });
@@ -645,6 +649,7 @@ describe("OrchestratorLedger atomic completion review submission", () => {
         reviewRequestId: context.reviewRequestId,
         reviewerId: REVIEWER_ID,
         reviewerAssertion: context.claimAssertion,
+        membershipAssertion: context.membershipAssertion,
         reviewReport: supportedReport,
         now: Date.now(),
       });
@@ -680,6 +685,7 @@ describe("OrchestratorLedger atomic completion review submission", () => {
         reviewerAssertion: await submissionAssertion(
           context, supportedReport, jti, 1, { tenantId: "tenant-substituted" },
         ),
+        membershipAssertion: context.membershipAssertion,
         reviewReport: supportedReport,
         now: Date.now(),
       });
@@ -706,6 +712,7 @@ describe("OrchestratorLedger atomic completion review submission", () => {
         reviewRequestId: context.reviewRequestId,
         reviewerId: REVIEWER_ID,
         reviewerAssertion: await submissionAssertion(context, report, jti),
+        membershipAssertion: context.membershipAssertion,
         reviewReport: report,
         now: Date.now(),
       });
@@ -740,6 +747,7 @@ describe("OrchestratorLedger atomic completion review submission", () => {
         reviewRequestId: context.reviewRequestId,
         reviewerId: REVIEWER_ID,
         reviewerAssertion: await submissionAssertion(context, supportedReport, secondJti),
+        membershipAssertion: context.membershipAssertion,
         reviewReport: supportedReport,
         now: Date.now(),
       });
@@ -800,6 +808,7 @@ describe("OrchestratorLedger atomic completion review submission", () => {
         reviewRequestId: context.reviewRequestId,
         reviewerId: REVIEWER_ID,
         reviewerAssertion: await submissionAssertion(context, report, jti),
+        membershipAssertion: context.membershipAssertion,
         reviewReport: report,
         now: Date.now(),
       });
@@ -948,6 +957,7 @@ membershipAssertion: context.membershipAssertion,
         reviewerAssertion: await submissionAssertion(
           context, supportedReport, staleSubmissionJti,
         ),
+        membershipAssertion: context.membershipAssertion,
         reviewReport: supportedReport,
         now: Date.now(),
       });

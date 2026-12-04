@@ -118,7 +118,9 @@ describe("OrchestratorLedger atomic membership revocation fence", () => {
 
       const substituted = await transitionAssertion(keyPair, {
         ...envelope,
+        previousAuthorizationEpoch: 1,
         nextAuthorizationEpoch: 2,
+        previousMembershipVersion: 4,
         nextMembershipVersion: 5,
       });
       await expect(instance.applyMembershipRevocationFence({
@@ -156,10 +158,24 @@ describe("OrchestratorLedger atomic membership revocation fence", () => {
       env.ORCHESTRATOR_LEDGER.idFromName("membership-revocation-fence-no-authority"),
     );
     await runInDurableObject(ledger, async instance => {
+      instance.env.TENANT_AUTHORIZATION_TRANSITION_PUBLIC_KEYS = "";
       await expect(instance.applyMembershipRevocationFence({
         transitionAssertion: "t1.invalid.payload.signature",
         now: Date.now(),
       })).resolves.toMatchObject({ applied: false, reason: "TRANSITION_AUTHORITY_NOT_CONFIGURED" });
+    });
+  });
+
+  it("rejects an invalid Ed25519 signature when the transition authority is configured", async () => {
+    const { ledger, keyPair } = await configuredLedger("membership-revocation-fence-invalid-signature");
+    const assertion = await transitionAssertion(keyPair, claims());
+    const parts = assertion.split(".");
+    parts[3] = (parts[3].startsWith("A") ? "B" : "A") + parts[3].slice(1);
+    await runInDurableObject(ledger, async instance => {
+      await expect(instance.applyMembershipRevocationFence({
+        transitionAssertion: parts.join("."),
+        now: Date.now(),
+      })).resolves.toMatchObject({ applied: false, reason: "AUTHENTICATED_TRANSITION_REQUIRED" });
     });
   });
 });

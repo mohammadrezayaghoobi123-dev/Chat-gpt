@@ -386,7 +386,7 @@ describe("persistent Tenant Directory", () => {
     });
 
     expect(migrated).toEqual({
-      schema: { ok: true, schemaVersion: 10 },
+      schema: { ok: true, schemaVersion: 10, membershipRevocationIntegrity: true },
       epochTablePresent: true,
       initialEpoch: 1,
       preservedEpoch: 7,
@@ -436,7 +436,7 @@ describe("persistent Tenant Directory", () => {
     expect(outcome).toEqual({
       errorCode: "TENANT_DIRECTORY_SCHEMA_CORRUPT",
       epochCount: 0,
-      schema: { ok: true, schemaVersion: 10 },
+      schema: { ok: true, schemaVersion: 10, membershipRevocationIntegrity: true },
     });
   });
 
@@ -767,6 +767,9 @@ describe("persistent Tenant Directory", () => {
       instance.ctx.storage.sql.exec("DROP TABLE tenant_directory_execution_key_rotations");
       instance.ctx.storage.sql.exec("DROP TABLE tenant_directory_execution_key_rewrap_operations");
       instance.ctx.storage.sql.exec("DROP TABLE tenant_directory_emergency_key_replacements");
+      instance.ctx.storage.sql.exec("DROP TABLE tenant_directory_membership_revocation_intents");
+      instance.ctx.storage.sql.exec("DROP TABLE tenant_directory_membership_authorization_epochs");
+      instance.ctx.storage.sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version=10");
       instance.ctx.storage.sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version=9");
       instance.ctx.storage.sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version=8");
       instance.ctx.storage.sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version=7");

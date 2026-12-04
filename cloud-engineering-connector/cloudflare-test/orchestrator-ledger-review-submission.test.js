@@ -26,6 +26,24 @@ async function signReviewer(privateKey, claims) {
   return `${signedInput}.${encodeBase64Url(signature)}`;
 }
 
+async function signCompletionEvidence(privateKey, kid, claims) {
+  const signedClaims = { v: 1, ...claims };
+  const payload = encodeBase64Url(new TextEncoder().encode(canonicalJson(signedClaims)));
+  const signedInput = `v1.${kid}.${payload}`;
+  const signature = new Uint8Array(await crypto.subtle.sign(
+    { name: "Ed25519" }, privateKey, new TextEncoder().encode(signedInput),
+  ));
+  return { ...claims, signature: `${signedInput}.${encodeBase64Url(signature)}` };
+}
+
+async function submitReview(instance, context, input) {
+  const { omitCompletionEvidence, ...submission } = input;
+  return submitReview(instance, context, {
+    ...submission,
+    ...(omitCompletionEvidence ? {} : { completionEvidence: context.completionEvidence }),
+  });
+}
+
 async function workerAssertion(operation, taskId, now, extra = {}) {
   return createAgentWorkerAssertion(KEY_SET, "test", {
     subject: WORKER_ID,
@@ -151,8 +169,31 @@ async function createReviewContext(instance, suffix) {
     tenantId: request.tenant_id,
     v: 1,
   };
-  const claimAssertion = await signReviewer(keyPair.privateKey, claimClaims);
-  const claimed = await instance.claimCompletionReview({
+  const evidenceKeyPair = await crypto.subtle.generateKey(
+    { name: "Ed25519" }, true, ["sign", "verify"],
+  );
+  const evidencePublicKey = encodeBase64Url(
+    new Uint8Array(await crypto.subtle.exportKey("raw", evidenceKeyPair.publicKey)),
+  );
+  instance.env.COMPLETION_EVIDENCE_PUBLIC_KEYS = canonicalJson({
+    "completion-key-1": { issuer: "completion-evidence-authority", publicKey: evidencePublicKey },
+  });
+  instance.env.COMPLETION_EVIDENCE_TRUSTED_ISSUERS = JSON.stringify(["completion-evidence-authority"]);
+  const evidenceClaims = {
+    purpose: "completion-evidence",
+    audience: "orchestrator-ledger-completion-review",
+    tenantId: request.tenant_id,
+    projectId: request.project_id,
+    taskId: request.task_id,
+    reviewRequestId,
+    evidenceId: `evidence-${suffix}`,
+    source: { locator: `https://evidence.example/${suffix}`, contentDigest: request.evidence_digest },
+    issuer: "completion-evidence-authority",
+    issuedAt: Date.now(),
+    expiresAt: Date.now() + 120_000,
+  };
+  const completionEvidence = await signCompletionEvidence(evidenceKeyPair.privateKey, "completion-key-1", evidenceClaims);
+  const claimAssertion = await signReviewer(keyPair.privateKey, claimClaims);  const claimed = await instance.claimCompletionReview({
     reviewRequestId,
     reviewerId: REVIEWER_ID,
     reviewerAssertion: claimAssertion,
@@ -166,7 +207,7 @@ async function createReviewContext(instance, suffix) {
     taskId,
     leaseGeneration: 1,
   });
-  return { keyPair, request, taskId, reviewRequestId, claimAssertion, now };
+  return { keyPair, request, taskId, reviewRequestId, claimAssertion, completionEvidence, now };
 }
 
 const supportedReport = {
@@ -231,7 +272,7 @@ describe("OrchestratorLedger atomic completion review submission", () => {
       const reviewerAssertion = await submissionAssertion(
         context, supportedReport, "review-submit-supported-0123456789",
       );
-      const result = await instance.submitCompletionReview({
+      const result = await submitReview(instance, context, {
         reviewRequestId: context.reviewRequestId,
         reviewerId: REVIEWER_ID,
         reviewerAssertion,
@@ -305,7 +346,7 @@ describe("OrchestratorLedger atomic completion review submission", () => {
       const context = await createReviewContext(instance, outcome.toLowerCase());
       const report = { ...supportedReport, outcome };
       const jti = "review-submit-" + outcome.toLowerCase() + "-0123456789";
-      const result = await instance.submitCompletionReview({
+      const result = await submitReview(instance, context, {
         reviewRequestId: context.reviewRequestId,
         reviewerId: REVIEWER_ID,
         reviewerAssertion: await submissionAssertion(context, report, jti),
@@ -338,7 +379,7 @@ describe("OrchestratorLedger atomic completion review submission", () => {
     await runInDurableObject(ledger, async instance => {
       const context = await createReviewContext(instance, "provisional-denied");
       const report = { ...supportedReport, outcome: "PROVISIONALLY_SUPPORTED" };
-      const result = await instance.submitCompletionReview({
+      const result = await submitReview(instance, context, {
         reviewRequestId: context.reviewRequestId,
         reviewerId: REVIEWER_ID,
         reviewerAssertion: await submissionAssertion(
@@ -365,7 +406,7 @@ describe("OrchestratorLedger atomic completion review submission", () => {
       instance.env.COMPLETION_REVIEW_PROVISIONAL_POLICY_VERSION = "completion-policy-v1";
       const context = await createReviewContext(instance, "provisional-allowed");
       const report = { ...supportedReport, outcome: "PROVISIONALLY_SUPPORTED" };
-      const result = await instance.submitCompletionReview({
+      const result = await submitReview(instance, context, {
         reviewRequestId: context.reviewRequestId,
         reviewerId: REVIEWER_ID,
         reviewerAssertion: await submissionAssertion(
@@ -395,7 +436,7 @@ describe("OrchestratorLedger atomic completion review submission", () => {
         context.reviewRequestId,
       ).one();
       const jti = "review-submit-stale-generation-0123456789";
-      const result = await instance.submitCompletionReview({
+      const result = await submitReview(instance, context, {
         reviewRequestId: context.reviewRequestId,
         reviewerId: REVIEWER_ID,
         reviewerAssertion: await submissionAssertion(context, supportedReport, jti, 0),
@@ -428,7 +469,7 @@ describe("OrchestratorLedger atomic completion review submission", () => {
         ...supportedReport,
         falsificationConditions: [{ condition: "different", test: "tampered report" }],
       };
-      const result = await instance.submitCompletionReview({
+      const result = await submitReview(instance, context, {
         reviewRequestId: context.reviewRequestId,
         reviewerId: REVIEWER_ID,
         reviewerAssertion: await submissionAssertion(context, supportedReport, jti),
@@ -473,7 +514,7 @@ describe("OrchestratorLedger atomic completion review submission", () => {
         Date.now(), Date.now(), TENANT_ID, PROJECT_ID,
       );
       const jti = "review-submit-outbox-rollback-0123456789";
-      await expect(instance.submitCompletionReview({
+      await expect(submitReview(instance, context, {
         reviewRequestId: context.reviewRequestId,
         reviewerId: REVIEWER_ID,
         reviewerAssertion: await submissionAssertion(context, supportedReport, jti),
@@ -560,7 +601,7 @@ describe("OrchestratorLedger atomic completion review submission", () => {
         "SELECT reviewer_id, lease_generation, lease_until FROM orchestrator_completion_review_leases WHERE review_request_id = ?",
         context.reviewRequestId,
       ).one();
-      const result = await instance.submitCompletionReview({
+      const result = await submitReview(instance, context, {
         reviewRequestId: context.reviewRequestId,
         reviewerId: REVIEWER_ID,
         reviewerAssertion: context.claimAssertion,
@@ -593,7 +634,7 @@ describe("OrchestratorLedger atomic completion review submission", () => {
     await runInDurableObject(ledger, async instance => {
       const context = await createReviewContext(instance, "tenant-binding");
       const jti = "review-submit-tenant-binding-0123456789";
-      const result = await instance.submitCompletionReview({
+      const result = await submitReview(instance, context, {
         reviewRequestId: context.reviewRequestId,
         reviewerId: REVIEWER_ID,
         reviewerAssertion: await submissionAssertion(
@@ -621,7 +662,7 @@ describe("OrchestratorLedger atomic completion review submission", () => {
       const context = await createReviewContext(instance, "evidence-required");
       const report = { ...supportedReport, counterEvidence: [] };
       const jti = "review-submit-evidence-required-0123456789";
-      const result = await instance.submitCompletionReview({
+      const result = await submitReview(instance, context, {
         reviewRequestId: context.reviewRequestId,
         reviewerId: REVIEWER_ID,
         reviewerAssertion: await submissionAssertion(context, report, jti),
@@ -647,14 +688,14 @@ describe("OrchestratorLedger atomic completion review submission", () => {
       const context = await createReviewContext(instance, "fresh-jti-replay");
       const firstJti = "review-submit-first-jti-replay-0123456789";
       const secondJti = "review-submit-second-jti-replay-0123456789";
-      const first = await instance.submitCompletionReview({
+      const first = await submitReview(instance, context, {
         reviewRequestId: context.reviewRequestId,
         reviewerId: REVIEWER_ID,
         reviewerAssertion: await submissionAssertion(context, supportedReport, firstJti),
         reviewReport: supportedReport,
         now: Date.now(),
       });
-      const replay = await instance.submitCompletionReview({
+      const replay = await submitReview(instance, context, {
         reviewRequestId: context.reviewRequestId,
         reviewerId: REVIEWER_ID,
         reviewerAssertion: await submissionAssertion(context, supportedReport, secondJti),
@@ -685,7 +726,7 @@ describe("OrchestratorLedger atomic completion review submission", () => {
       const context = await createReviewContext(instance, "stale-policy");
       instance.env.COMPLETION_REVIEW_POLICY_VERSION = "completion-policy-v2";
       const jti = "review-submit-stale-policy-0123456789";
-      const result = await instance.submitCompletionReview({
+      const result = await submitReview(instance, context, {
         reviewRequestId: context.reviewRequestId,
         reviewerId: REVIEWER_ID,
         reviewerAssertion: await submissionAssertion(context, supportedReport, jti),
@@ -713,7 +754,7 @@ describe("OrchestratorLedger atomic completion review submission", () => {
       const context = await createReviewContext(instance, "empty-evidence-record");
       const report = { ...supportedReport, counterEvidence: [{}] };
       const jti = "review-submit-empty-evidence-record-0123456789";
-      const result = await instance.submitCompletionReview({
+      const result = await submitReview(instance, context, {
         reviewRequestId: context.reviewRequestId,
         reviewerId: REVIEWER_ID,
         reviewerAssertion: await submissionAssertion(context, report, jti),
@@ -740,7 +781,7 @@ describe("OrchestratorLedger atomic completion review submission", () => {
     await runInDurableObject(ledger, async instance => {
       const context = await createReviewContext(instance, "receipt-immutable");
       const jti = "review-submit-receipt-immutable-0123456789";
-      const result = await instance.submitCompletionReview({
+      const result = await submitReview(instance, context, {
         reviewRequestId: context.reviewRequestId,
         reviewerId: REVIEWER_ID,
         reviewerAssertion: await submissionAssertion(context, supportedReport, jti),
@@ -830,7 +871,7 @@ describe("OrchestratorLedger atomic completion review submission", () => {
         ).one().count,
       });
       const before = snapshot();
-      const result = await instance.submitCompletionReview({
+      const result = await submitReview(instance, context, {
         reviewRequestId: context.reviewRequestId,
         reviewerId: REVIEWER_ID,
         reviewerAssertion,
@@ -865,7 +906,7 @@ it("rejects a Task projection whose Acceptance Contract diverges from its admitt
     );
 
     const jti = "review-submit-task-contract-divergence-0123456789";
-    const result = await instance.submitCompletionReview({
+    const result = await submitReview(instance, context, {
       reviewRequestId: context.reviewRequestId,
       reviewerId: REVIEWER_ID,
       reviewerAssertion: await submissionAssertion(context, supportedReport, jti),
@@ -923,10 +964,11 @@ it("rejects completion submission without a separately signed evidence attestati
       ).one().count,
     });
     const before = snapshot();
-    const result = await instance.submitCompletionReview({
+    const result = await submitReview(instance, context, {
       reviewRequestId: context.reviewRequestId,
       reviewerId: REVIEWER_ID,
       reviewerAssertion: await submissionAssertion(context, supportedReport, jti),
+      omitCompletionEvidence: true,
       reviewReport: supportedReport,
       now: Date.now(),
     });

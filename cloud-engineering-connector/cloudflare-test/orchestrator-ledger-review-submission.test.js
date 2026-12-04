@@ -693,7 +693,7 @@ describe("OrchestratorLedger atomic completion review submission", () => {
       });
       expect(result).toEqual({
         submitted: false,
-        reason: "REVIEWER_ASSERTION_SCOPE_MISMATCH",
+        reason: "TENANT_MEMBERSHIP_ASSERTION_REQUIRED",
       });
       expect(instance.ctx.storage.sql.exec(
         "SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions WHERE jti = ?",

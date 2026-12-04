@@ -98,9 +98,42 @@ describe("OrchestratorLedger atomic membership revocation fence", () => {
         envelope.transitionId,
       )).toBeDefined();
       expect(() => sql.exec(
+        "UPDATE orchestrator_membership_revocation_receipts SET principal_id='forged' WHERE transition_id=?",
+        envelope.transitionId,
+      )).toThrow();
+      expect(() => sql.exec(
         "DELETE FROM orchestrator_membership_revocation_receipts WHERE transition_id=?",
         envelope.transitionId,
       )).toThrow();
+      expect(() => sql.exec(
+        "INSERT OR REPLACE INTO orchestrator_membership_revocation_receipts " +
+          "SELECT * FROM orchestrator_membership_revocation_receipts WHERE transition_id=?",
+        envelope.transitionId,
+      )).toThrow();
+      expect(() => sql.exec(
+        "UPDATE orchestrator_membership_authorization_fences SET membership_version=5, " +
+          "authorization_epoch=2, transition_id='unsigned-direct-update', updated_at=updated_at+1 " +
+          "WHERE tenant_id=? AND membership_id=?",
+        envelope.tenantId, envelope.membershipId,
+      )).toThrow();
+      expect(() => sql.exec(
+        "DELETE FROM orchestrator_membership_authorization_fences WHERE tenant_id=? AND membership_id=?",
+        envelope.tenantId, envelope.membershipId,
+      )).toThrow();
+      expect(() => sql.exec(
+        "INSERT OR REPLACE INTO orchestrator_membership_authorization_fences " +
+          "SELECT * FROM orchestrator_membership_authorization_fences WHERE tenant_id=? AND membership_id=?",
+        envelope.tenantId, envelope.membershipId,
+      )).toThrow();
+
+      instance.ensureSchema();
+      expect(sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_schema_migrations WHERE version=25",
+      ).one().count).toBe(1);
+      expect(sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_membership_revocation_receipts WHERE transition_id=?",
+        envelope.transitionId,
+      ).one().count).toBe(1);
       expect(instance.ping().schemaVersion).toBe(25);
     });
   });

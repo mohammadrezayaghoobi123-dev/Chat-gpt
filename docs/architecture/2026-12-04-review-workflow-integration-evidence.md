@@ -31,7 +31,7 @@ This is a read-only evidence refresh for Dashboard PR #561. It does not activate
 
 ## Dashboard verification and release state
 
-- Dashboard PR #561 predecessor verified evidence head: `d3ae405041e5bccc6526318496b90b2826e8626f`; Dashboard CI `47400668530` passed 24/24 tests. Later Dashboard commits require their own exact-head checks.
+- Dashboard PR #561 exact verified head: `f0ebe4a495347c9ad9248f23a84e9e8e6eadc40f`; Dashboard CI `47404351192` passed 24/24 tests (0 failed, 0 skipped).
 - Full History Secret Scan `47398819894` passed: 6,598 commits scanned, no leaks found; merge-resolution scan covered 191 merges (190 eligible, zero unsupported, zero unscanned).
 - Allowlist-necessity proof remains `UNKNOWN / NOT RUN`; a passing full-history baseline does not prove every historical allowlist exception is necessary.
 - The Dashboard is static and read-only. It does not invoke Ledger methods, claim Leases, submit reviews, configure secrets, or deploy.
@@ -92,3 +92,12 @@ PR #575 and PR #578 form a separate revocation-fence branch family from the Revi
 ## Stale MCP branch disposition
 
 PR #580 (`d473bec41e32dad24c18182de6a909c0aabed167`) was closed unmerged because it remained based on the previous #579 head. Its rebased successor is PR #582 (`2a20332b73f9b46d10405c145ab62ea9e74779ad`) based on corrected #579 head `4f057d0274c15d90cec13b654d63b4654aebe0a3`; exact CI and Full History Secret Scan both pass. No merge or deployment.
+
+
+## Dashboard exact-head verification — final candidate snapshot
+
+- Dashboard PR #561 exact head `f0ebe4a495347c9ad9248f23a84e9e8e6eadc40f` is OPEN/DRAFT, 88 commits ahead / 0 behind main; mergeable=true is only a conflict-status indicator, not approval.
+- Dashboard CI `47404351192`: PASS, 24/24 tests, 0 failures, 0 skipped.
+- Full History Secret Scan `47404351130`: PASS, 6,628 commits scanned, no leaks; merge-resolution coverage 191 covered / 190 eligible / 0 unsupported / 0 unscanned.
+- Allowlist necessity remains UNKNOWN / NOT RUN because the independent full-coordinate oracle and reviewed 16-scan legacy matrix are not implemented. No allowlist necessity PASS is claimed.
+- Dashboard remains read-only. No live Cloudflare binding parity, Staging acceptance, Production authorization, or OpenClaw execution integration is established.

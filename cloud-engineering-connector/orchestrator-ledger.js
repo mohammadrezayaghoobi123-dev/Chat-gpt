@@ -2706,6 +2706,16 @@ export class OrchestratorLedger extends DurableObject {
       if (assignedExecutorId !== workerId) {
         return { started: false, reason: "ASSIGNEE_MISMATCH", task: current };
       }
+      const acceptanceContractRow = sql.exec(
+        "SELECT contract_version, contract_json, contract_digest FROM orchestrator_task_acceptance_contracts WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
+        taskId, tenantId, projectId,
+      ).toArray()[0];
+      if (!acceptanceContractRow ||
+          typeof acceptanceContractRow.contract_json !== "string" ||
+          typeof acceptanceContractRow.contract_digest !== "string" ||
+          !SHA256.test(acceptanceContractRow.contract_digest)) {
+        return { started: false, reason: "TASK_ACCEPTANCE_CONTRACT_REQUIRED", task: current };
+      }
       if (typeof current.commitSha !== "string" || !/^[a-f0-9]{40}$/.test(current.commitSha)) {
         return { started: false, reason: "TASK_COMMIT_SHA_REQUIRED", task: current };
       }
@@ -2731,6 +2741,9 @@ export class OrchestratorLedger extends DurableObject {
         evidenceDigest,
         policyVersion,
         challengeNonce,
+        acceptanceContractVersion: acceptanceContractRow.contract_version,
+        acceptanceContractJson: acceptanceContractRow.contract_json,
+        acceptanceContractDigest: acceptanceContractRow.contract_digest,
       };
 
       if (existingRequest) {
@@ -2748,6 +2761,9 @@ export class OrchestratorLedger extends DurableObject {
           existingRequest.evidence_digest === evidenceDigest &&
           existingRequest.policy_version === policyVersion &&
           existingRequest.challenge_nonce === challengeNonce &&
+          existingRequest.acceptance_contract_version === acceptanceContractRow.contract_version &&
+          existingRequest.acceptance_contract_json === acceptanceContractRow.contract_json &&
+          existingRequest.acceptance_contract_digest === acceptanceContractRow.contract_digest &&
           existingReviewLease?.reviewer_id === null &&
           existingReviewLease.lease_generation === 0 &&
           existingReviewLease.lease_until === 0 &&
@@ -2886,10 +2902,11 @@ export class OrchestratorLedger extends DurableObject {
 
       sql.exec(
         "INSERT INTO orchestrator_completion_review_requests " +
-          "(review_request_id, task_id, tenant_id, project_id, task_version, executor_id, commit_sha, evidence_digest, policy_version, status, created_at, updated_at, challenge_nonce) " +
-          "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING', ?, ?, ?)",
+          "(review_request_id, task_id, tenant_id, project_id, task_version, executor_id, commit_sha, evidence_digest, policy_version, status, created_at, updated_at, challenge_nonce, acceptance_contract_version, acceptance_contract_json, acceptance_contract_digest) " +
+          "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING', ?, ?, ?, ?, ?, ?)",
         reviewRequestId, taskId, tenantId, projectId, next.version, workerId,
         current.commitSha, evidenceDigest, policyVersion, consumedNowMs, consumedNowMs, challengeNonce,
+        acceptanceContractRow.contract_version, acceptanceContractRow.contract_json, acceptanceContractRow.contract_digest,
       );
       sql.exec(
         "INSERT INTO orchestrator_completion_review_leases " +
@@ -2923,6 +2940,9 @@ export class OrchestratorLedger extends DurableObject {
           persistedRequest.evidence_digest !== evidenceDigest ||
           persistedRequest.policy_version !== policyVersion ||
           persistedRequest.challenge_nonce !== challengeNonce ||
+          persistedRequest.acceptance_contract_version !== acceptanceContractRow.contract_version ||
+          persistedRequest.acceptance_contract_json !== acceptanceContractRow.contract_json ||
+          persistedRequest.acceptance_contract_digest !== acceptanceContractRow.contract_digest ||
           persistedRequest.status !== "PENDING" ||
           !persistedReviewLease || persistedReviewLease.reviewer_id !== null ||
           persistedReviewLease.lease_generation !== 0 || persistedReviewLease.lease_until !== 0 ||

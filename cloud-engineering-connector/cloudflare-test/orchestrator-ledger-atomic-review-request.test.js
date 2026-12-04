@@ -148,6 +148,53 @@ describe("OrchestratorLedger atomic completion review request", () => {
         reviewRequestId, TENANT_ID, PROJECT_ID,
       ).one();
       expect(outbox).toEqual({ event_type: "TASK_REVIEW_REQUESTED", status: "PENDING" });
+
+      const retryAssertion = await assertion("beginCompletionReview", taskId, now + 5);
+      const replay = await instance.beginCompletionReview({
+        taskId,
+        tenantId: TENANT_ID,
+        projectId: PROJECT_ID,
+        expectedVersion: current.version,
+        workerId: WORKER_ID,
+        workerAssertion: retryAssertion,
+        leaseGeneration: claim.leaseGeneration,
+        reviewRequestId,
+        evidenceDigest: "e".repeat(64),
+        policyVersion: "completion-policy-v1",
+        now: now + 5,
+      });
+      expect(replay).toMatchObject({
+        started: true,
+        replay: true,
+        task: { taskId, state: "REVIEW_PENDING", version: current.version + 1 },
+        reviewRequest: { reviewRequestId, status: "PENDING" },
+      });
+
+      const replayedAssertion = await instance.beginCompletionReview({
+        taskId,
+        tenantId: TENANT_ID,
+        projectId: PROJECT_ID,
+        expectedVersion: current.version,
+        workerId: WORKER_ID,
+        workerAssertion: retryAssertion,
+        leaseGeneration: claim.leaseGeneration,
+        reviewRequestId,
+        evidenceDigest: "e".repeat(64),
+        policyVersion: "completion-policy-v1",
+        now: now + 5,
+      });
+      expect(replayedAssertion).toEqual({
+        started: false,
+        reason: "AUTHENTICATED_WORKER_REQUIRED",
+      });
+      expect(instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_completion_review_requests WHERE task_id = ?",
+        taskId,
+      ).one().count).toBe(1);
+      expect(instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_outbox_events WHERE event_id = ?",
+        reviewRequestId,
+      ).one().count).toBe(1);
     });
   });
 });

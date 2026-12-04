@@ -169,11 +169,21 @@ export class TenantDirectory extends DurableObject {
     const membershipRevocationIntentTableBefore = sql.exec(
       "SELECT name FROM sqlite_master WHERE type='table' AND name='tenant_directory_membership_revocation_intents'"
     ).toArray()[0];
+    const membershipRevocationTriggersBefore = sql.exec(
+      "SELECT name FROM sqlite_master WHERE type='trigger' AND name IN (" +
+      "'tenant_directory_membership_authorization_epochs_no_delete'," +
+      "'tenant_directory_membership_authorization_epochs_no_replace'," +
+      "'tenant_directory_membership_authorization_epochs_transition_guard'," +
+      "'tenant_directory_membership_revocation_intents_no_update'," +
+      "'tenant_directory_membership_revocation_intents_no_delete'," +
+      "'tenant_directory_membership_revocation_intents_no_replace')",
+    ).toArray();
     if (schemaVersionBefore >= 10 &&
-        (!membershipAuthorizationEpochTableBefore || !membershipRevocationIntentTableBefore)) {
+        (!membershipAuthorizationEpochTableBefore || !membershipRevocationIntentTableBefore ||
+         membershipRevocationTriggersBefore.length !== 6)) {
       throw fail(
         "TENANT_DIRECTORY_SCHEMA_CORRUPT",
-        "Schema version 10 requires membership authorization epochs and revocation intents."
+        "Schema version 10 requires membership authorization epochs, revocation intents, and all integrity guards."
       );
     }
 
@@ -662,12 +672,14 @@ export class TenantDirectory extends DurableObject {
         "WHERE transition_id=NEW.transition_id OR (tenant_id=NEW.tenant_id AND membership_id=NEW.membership_id)) " +
         "BEGIN SELECT RAISE(ABORT, 'TENANT_DIRECTORY_REVOCATION_INTENT_IMMUTABLE'); END",
       );
-      sql.exec(
-        "INSERT OR IGNORE INTO tenant_directory_membership_authorization_epochs " +
-        "(tenant_id,membership_id,principal_id,authorization_epoch,updated_at) " +
-        "SELECT tenant_id,membership_id,principal_id,0,MAX(updated_at,1) FROM tenant_memberships",
-      );
       if (!applied) {
+        // This one-time backfill establishes epoch zero for legacy memberships.
+        // Once v10 is marked, a missing epoch row is corruption, never rebuilt.
+        sql.exec(
+          "INSERT OR IGNORE INTO tenant_directory_membership_authorization_epochs " +
+          "(tenant_id,membership_id,principal_id,authorization_epoch,updated_at) " +
+          "SELECT tenant_id,membership_id,principal_id,0,MAX(updated_at,1) FROM tenant_memberships",
+        );
         sql.exec(
           "INSERT INTO tenant_directory_schema_migrations(version, applied_at) VALUES(10, ?)",
           Date.now(),

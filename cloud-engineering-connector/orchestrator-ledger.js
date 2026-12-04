@@ -1886,15 +1886,16 @@ export class OrchestratorLedger extends DurableObject {
     identifier(reviewRequestId, "reviewRequestId");
     identifier(reviewerId, "reviewerId");
     timestamp(now);
+    const trustedNowMs = Date.now();
     let verifiedReviewer;
     try {
-      // Signature verification is asynchronous and must finish before any
-      // Ledger transaction starts. The transaction will rebind every claim
-      // to the current immutable request and consume the JTI atomically.
+      // Never trust a caller-supplied timestamp for Reviewer authentication.
+      // Verify the Ed25519 assertion against the Ledger host clock before
+      // entering the synchronous transaction.
       verifiedReviewer = await verifyReviewerAssertion(
         reviewerKeyRegistry,
         reviewerAssertion,
-        { reviewerId, nowMs: now },
+        { reviewerId, nowMs: trustedNowMs },
       );
     } catch {
       return { claimed: false, reason: "AUTHENTICATED_REVIEWER_REQUIRED" };
@@ -1905,7 +1906,7 @@ export class OrchestratorLedger extends DurableObject {
     const sql = this.ctx.storage.sql;
     const reviewLeaseMs = 60_000;
     return this.ctx.storage.transactionSync(() => {
-      const effectiveNowMs = advanceLedgerClock(sql, now, "reviewer:" + reviewerId);
+      const effectiveNowMs = advanceLedgerClock(sql, trustedNowMs, "reviewer:" + reviewerId);
       if (effectiveNowMs === null) {
         return { claimed: false, reason: "AUTHENTICATED_REVIEWER_REQUIRED" };
       }

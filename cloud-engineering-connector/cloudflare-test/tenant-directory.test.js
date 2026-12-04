@@ -878,7 +878,7 @@ describe("persistent Tenant Directory", () => {
     const action = "project.read";
     const adapters = adaptersFor(tenantId);
     const keySet = JSON.stringify({ test: "7".repeat(64) });
-    const now = Date.now();
+    const now = 1_800_200_000_000;
     await configureDirectory(tenantId, keySet);
 
     const membershipTarget = {
@@ -1067,7 +1067,7 @@ describe("persistent Tenant Directory", () => {
     const transitionId = "transition-signed-revocation-000001";
     const adapters = adaptersFor(tenantId);
     const adminKeySet = JSON.stringify({ test: "f".repeat(64) });
-    const now = 1_800_200_000_000;
+    const now = Date.now();
     await configureDirectory(tenantId, adminKeySet);
 
     const keyPair = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);

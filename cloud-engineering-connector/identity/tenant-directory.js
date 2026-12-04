@@ -121,7 +121,7 @@ export class TenantDirectory extends DurableObject {
       "SELECT MAX(version) AS version FROM tenant_directory_schema_migrations"
     ).one();
     const schemaVersionBefore = Number(migrationRow.version ?? 0);
-    if (!Number.isSafeInteger(schemaVersionBefore) || schemaVersionBefore < 0 || schemaVersionBefore > 9) {
+    if (!Number.isSafeInteger(schemaVersionBefore) || schemaVersionBefore < 0 || schemaVersionBefore > 10) {
       throw fail("TENANT_DIRECTORY_SCHEMA_UNSUPPORTED", "Tenant Directory schema version is unsupported.");
     }
 
@@ -584,6 +584,78 @@ export class TenantDirectory extends DurableObject {
     if (emergencyTable.length !== 1 || emergencyGuards.length !== 2) {
       throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "Schema version 9 requires the immutable emergency-replacement registry.");
     }
+
+    const reviewReservationTableBefore = sql.exec(
+      "SELECT name FROM sqlite_master WHERE type='table' AND name='tenant_directory_completion_review_reservations'"
+    ).toArray()[0];
+    const membershipRevocationTableBefore = sql.exec(
+      "SELECT name FROM sqlite_master WHERE type='table' AND name='tenant_directory_membership_revocations'"
+    ).toArray()[0];
+    if (schemaVersionBefore >= 10 && (!reviewReservationTableBefore || !membershipRevocationTableBefore)) {
+      throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "Schema version 10 requires completion-review reservations and membership revocation fencing.");
+    }
+
+    this.ctx.storage.transactionSync(() => {
+      const applied = sql.exec(
+        "SELECT version FROM tenant_directory_schema_migrations WHERE version=10"
+      ).toArray()[0];
+      if (applied) return;
+      sql.exec(
+        "CREATE TABLE IF NOT EXISTS tenant_directory_membership_revocations (" +
+        "tenant_id TEXT NOT NULL, principal_id TEXT NOT NULL, membership_id TEXT NOT NULL, " +
+        "requested_version INTEGER NOT NULL CHECK(requested_version>0), " +
+        "status TEXT NOT NULL CHECK(status IN ('REVOKING','REVOKED','SUPERSEDED')), " +
+        "requested_at INTEGER NOT NULL CHECK(requested_at>0), updated_at INTEGER NOT NULL CHECK(updated_at>0), " +
+        "completed_at INTEGER, PRIMARY KEY(tenant_id, principal_id))"
+      );
+      sql.exec(
+        "CREATE TABLE IF NOT EXISTS tenant_directory_completion_review_reservations (" +
+        "reservation_id TEXT PRIMARY KEY, request_digest TEXT NOT NULL CHECK(length(request_digest)=64 AND request_digest NOT GLOB '*[^0-9a-f]*'), " +
+        "tenant_id TEXT NOT NULL, project_id TEXT NOT NULL, principal_id TEXT NOT NULL, reviewer_id TEXT NOT NULL, " +
+        "task_id TEXT NOT NULL, review_request_id TEXT NOT NULL, lease_generation INTEGER NOT NULL CHECK(lease_generation>0), " +
+        "reviewer_jti TEXT NOT NULL, action TEXT NOT NULL CHECK(action='completion.review'), " +
+        "resource_digest TEXT NOT NULL CHECK(length(resource_digest)=64 AND resource_digest NOT GLOB '*[^0-9a-f]*'), " +
+        "membership_id TEXT NOT NULL, membership_version INTEGER NOT NULL CHECK(membership_version>0), " +
+        "policy_scope_epoch INTEGER NOT NULL CHECK(policy_scope_epoch>=0), policy_rule_version INTEGER NOT NULL CHECK(policy_rule_version>0), " +
+        "policy_decision_id TEXT NOT NULL, policy_rule_resource_digest TEXT NOT NULL, " +
+        "status TEXT NOT NULL CHECK(status IN ('RESERVED','COMMITTING','COMMITTED','ABORTED')), " +
+        "created_at INTEGER NOT NULL CHECK(created_at>0), updated_at INTEGER NOT NULL CHECK(updated_at>0), " +
+        "UNIQUE(tenant_id, project_id, review_request_id, lease_generation, reviewer_jti))"
+      );
+      sql.exec("CREATE INDEX IF NOT EXISTS tenant_directory_completion_review_pending ON tenant_directory_completion_review_reservations(tenant_id, principal_id, status)");
+      sql.exec(
+        "CREATE TRIGGER IF NOT EXISTS tenant_directory_completion_review_reservation_no_delete " +
+        "BEFORE DELETE ON tenant_directory_completion_review_reservations " +
+        "BEGIN SELECT RAISE(ABORT, 'TENANT_DIRECTORY_COMPLETION_REVIEW_RESERVATION_IMMUTABLE'); END"
+      );
+      sql.exec(
+        "CREATE TRIGGER IF NOT EXISTS tenant_directory_completion_review_reservation_transition_guard " +
+        "BEFORE UPDATE ON tenant_directory_completion_review_reservations WHEN " +
+        "OLD.reservation_id <> NEW.reservation_id OR OLD.request_digest <> NEW.request_digest OR " +
+        "OLD.tenant_id <> NEW.tenant_id OR OLD.project_id <> NEW.project_id OR OLD.principal_id <> NEW.principal_id OR " +
+        "OLD.reviewer_id <> NEW.reviewer_id OR OLD.task_id <> NEW.task_id OR OLD.review_request_id <> NEW.review_request_id OR " +
+        "OLD.lease_generation <> NEW.lease_generation OR OLD.reviewer_jti <> NEW.reviewer_jti OR OLD.action <> NEW.action OR " +
+        "OLD.resource_digest <> NEW.resource_digest OR OLD.membership_id <> NEW.membership_id OR " +
+        "OLD.membership_version <> NEW.membership_version OR OLD.policy_scope_epoch <> NEW.policy_scope_epoch OR " +
+        "OLD.policy_rule_version <> NEW.policy_rule_version OR OLD.policy_decision_id <> NEW.policy_decision_id OR " +
+        "OLD.policy_rule_resource_digest <> NEW.policy_rule_resource_digest OR OLD.created_at <> NEW.created_at OR " +
+        "NOT ((OLD.status='RESERVED' AND NEW.status IN ('COMMITTING','ABORTED')) OR " +
+        "(OLD.status='COMMITTING' AND NEW.status IN ('COMMITTED','ABORTED'))) " +
+        "BEGIN SELECT RAISE(ABORT, 'TENANT_DIRECTORY_COMPLETION_REVIEW_RESERVATION_TRANSITION_INVALID'); END"
+      );
+      sql.exec(
+        "INSERT INTO tenant_directory_schema_migrations(version, applied_at) VALUES(10, ?)",
+        Date.now()
+      );
+    });
+    const reviewReservationGuards = sql.exec(
+      "SELECT name FROM sqlite_master WHERE type='trigger' AND name IN (" +
+      "'tenant_directory_completion_review_reservation_no_delete','tenant_directory_completion_review_reservation_transition_guard')"
+    ).toArray();
+    if (reviewReservationGuards.length !== 2 ||
+        !sql.exec("SELECT 1 FROM sqlite_master WHERE type='table' AND name='tenant_directory_membership_revocations'").toArray()[0]) {
+      throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "Schema version 10 completion-review reservation guards are incomplete.");
+    }
   }
 
   ping() {
@@ -605,7 +677,7 @@ export class TenantDirectory extends DurableObject {
       "SELECT 1 AS present FROM sqlite_master WHERE type='table' AND name='tenant_directory_execution_key_rewrap_operations'"
     ).toArray()[0];
     return {
-      ok: Number(row.version) === 9 && Boolean(reservationTable) && Boolean(signingKeyTable) &&
+      ok: Number(row.version) === 10 && Boolean(reservationTable) && Boolean(signingKeyTable) &&
         Boolean(rotationTable) && verifyGraceColumn && Boolean(rewrapTable) &&
         Boolean(sql.exec("SELECT 1 FROM sqlite_master WHERE type='table' AND name='tenant_directory_emergency_key_replacements'").toArray()[0]),
       schemaVersion: Number(row.version ?? 0),

@@ -14,7 +14,7 @@ const OUTBOX_RECEIPT_CLAIM_KEYS = [
   "createdAt", "envelopeSha256", "eventId", "eventType", "idempotencyKey",
   "leaseGeneration", "projectId", "schemaVersion", "taskId", "tenantId",
 ].sort();
-const AGENT_OPERATIONS = Object.freeze(["transitionTask", "beginCompletionReview", "recordMessage", "claimTask", "reserveExecutionStart", "advanceAgentRound", "renewLease", "releaseLease", "enqueueOutbox", "appendAuditEvent"]);
+const AGENT_OPERATIONS = Object.freeze(["transitionTask", "beginCompletionReview", "recordMessage", "claimTask", "reserveExecutionStart", "reserveCompletionReviewAuthorization", "advanceAgentRound", "renewLease", "releaseLease", "enqueueOutbox", "appendAuditEvent"]);
 const ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/;
 const KID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$/;
 const BASE64URL = /^[A-Za-z0-9_-]+$/;
@@ -77,10 +77,11 @@ function validClaims(claims, expected) {
   if (!claims || typeof claims !== "object" || Array.isArray(claims)) throw reject();
   const isOutboxReceipt = claims.role === "consumer" && claims.op === "recordOutboxReceipt";
   const isStartReservation = claims.role === "agent" && claims.op === "reserveExecutionStart";
+  const isReviewReservation = claims.role === "agent" && claims.op === "reserveCompletionReviewAuthorization";
   const keys = Object.keys(claims).sort();
   const isClaimOperation = claims.role === "agent" && claims.op === "claimTask";
   const requiredKeys = claims.role === "agent"
-    ? (isStartReservation ? RESERVATION_AGENT_CLAIM_KEYS
+    ? ((isStartReservation || isReviewReservation) ? RESERVATION_AGENT_CLAIM_KEYS
       : isClaimOperation ? CLAIM_AGENT_CLAIM_KEYS : AGENT_CLAIM_KEYS)
     : isOutboxReceipt ? OUTBOX_RECEIPT_CLAIM_KEYS : BASE_CLAIM_KEYS;
   if (keys.length !== requiredKeys.length || keys.some((key, index) => key !== requiredKeys[index])) throw reject();
@@ -98,7 +99,7 @@ function validClaims(claims, expected) {
     if (isClaimOperation
       ? (!ID.test(claims.claimOperationId ?? "") || claims.claimOperationId !== expected.claimOperationId)
       : expected.claimOperationId !== undefined) throw reject();
-    if (isStartReservation &&
+    if ((isStartReservation || isReviewReservation) &&
         (!REQUEST_DIGEST.test(claims.requestDigest ?? "") ||
          claims.requestDigest !== expected.requestDigest)) throw reject();
   } else if (isOutboxReceipt) {
@@ -132,8 +133,9 @@ export async function verifyWorkerAssertion(keySet, token, expected) {
         (!ID.test(expected.tenantId) || !ID.test(expected.projectId) ||
          !(expected.taskId === null || (typeof expected.taskId === "string" && ID.test(expected.taskId))))) throw reject();
     const isStartReservation = expected.role === "agent" && expected.operation === "reserveExecutionStart";
+    const isReviewReservation = expected.role === "agent" && expected.operation === "reserveCompletionReviewAuthorization";
     const isClaimOperation = expected.role === "agent" && expected.operation === "claimTask";
-    if (isStartReservation
+    if (isStartReservation || isReviewReservation
       ? !REQUEST_DIGEST.test(expected.requestDigest ?? "")
       : expected.requestDigest !== undefined) throw reject();
     if (isClaimOperation
@@ -157,7 +159,7 @@ export async function verifyWorkerAssertion(keySet, token, expected) {
       jti: claims.jti, subject: claims.sub, role: claims.role, operation: claims.op,
       kid: parts[1], issuedAt: claims.iat, expiresAt: claims.exp,
       ...(claims.role === "agent" ? { tenantId: claims.tenantId, projectId: claims.projectId, taskId: claims.taskId } : {}),
-      ...(claims.role === "agent" && claims.op === "reserveExecutionStart" ? { requestDigest: claims.requestDigest } : {}),
+      ...(claims.role === "agent" && ["reserveExecutionStart", "reserveCompletionReviewAuthorization"].includes(claims.op) ? { requestDigest: claims.requestDigest } : {}),
       ...(claims.role === "agent" && claims.op === "claimTask" ? { claimOperationId: claims.claimOperationId } : {}),
       ...(isOutboxReceipt ? outboxReceiptScope(claims) : {}),
     });
@@ -179,8 +181,9 @@ export async function createAgentWorkerAssertion(keySet, activeKid, expected) {
     if (!(taskId === null || (typeof taskId === "string" && ID.test(taskId))) ||
         (taskId === null && expected.operation !== "claimTask")) throw reject();
     const isStartReservation = expected.operation === "reserveExecutionStart";
+    const isReviewReservation = expected.operation === "reserveCompletionReviewAuthorization";
     const isClaimOperation = expected.operation === "claimTask";
-    if (isStartReservation
+    if (isStartReservation || isReviewReservation
       ? !REQUEST_DIGEST.test(expected.requestDigest ?? "")
       : expected.requestDigest !== undefined) throw reject();
     if (isClaimOperation
@@ -193,7 +196,7 @@ export async function createAgentWorkerAssertion(keySet, activeKid, expected) {
       op: expected.operation, iat: issuedAt, exp: issuedAt + MAX_LIFETIME_SECONDS,
       jti: "jti-" + encodeBase64Url(crypto.getRandomValues(new Uint8Array(16))),
       tenantId: expected.tenantId, projectId: expected.projectId, taskId,
-      ...(isStartReservation ? { requestDigest: expected.requestDigest } : {}),
+      ...((isStartReservation || isReviewReservation) ? { requestDigest: expected.requestDigest } : {}),
       ...(isClaimOperation ? { claimOperationId: expected.claimOperationId } : {}),
     };
     const payload = encodeBase64Url(new TextEncoder().encode(canonicalJson(claims)));

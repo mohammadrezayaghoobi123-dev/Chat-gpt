@@ -24,6 +24,14 @@ function fail(message, code = "INVALID_INPUT") {
   return Object.assign(new TypeError(message), { code });
 }
 
+function hasExpectedReconciliationIndex(sql) {
+  const row = sql.exec(
+    "SELECT sql FROM sqlite_master WHERE type='index' AND name='orchestrator_execution_leases_by_scope_expiry_task'",
+  ).toArray()[0];
+  return typeof row?.sql === "string" &&
+    /ON\\s+orchestrator_execution_leases\\s*\\(tenant_id,\\s*project_id,\\s*lease_until,\\s*task_id\\)\\s*WHERE\\s+worker_id\\s+IS\\s+NOT\\s+NULL/i.test(row.sql);
+}
+
 function identifier(value, field) {
   if (typeof value !== "string" || !IDENTIFIER.test(value)) {
     throw fail(field + " must be a valid bounded identifier.");
@@ -1337,11 +1345,8 @@ export class OrchestratorLedger extends DurableObject {
         );
       }
     });
-    const reconciliationIndex = sql.exec(
-      "SELECT name FROM sqlite_master WHERE type='index' AND name='orchestrator_execution_leases_by_scope_expiry_task'",
-    ).toArray();
-    if (reconciliationIndex.length !== 1) {
-      throw fail("Schema version 21 requires the partial scope/expiry Lease index.", "LEDGER_SCHEMA_CORRUPT");
+    if (!hasExpectedReconciliationIndex(sql)) {
+      throw fail("Schema version 21 requires the exact partial scope/expiry Lease index definition.", "LEDGER_SCHEMA_CORRUPT");
     }
   }
 
@@ -1363,9 +1368,7 @@ export class OrchestratorLedger extends DurableObject {
       "orchestrator_execution_start_fence_events",
       "orchestrator_execution_start_attempts",
     ].every(name => tableNames.has(name));
-    const reconciliationIndexOk = this.ctx.storage.sql.exec(
-      "SELECT name FROM sqlite_master WHERE type='index' AND name='orchestrator_execution_leases_by_scope_expiry_task'",
-    ).toArray().length === 1;
+    const reconciliationIndexOk = hasExpectedReconciliationIndex(this.ctx.storage.sql);
     return {
       ok: Number(result.ok) === 1 && requiredTablesOk && reconciliationIndexOk,
       schemaVersion: 21,

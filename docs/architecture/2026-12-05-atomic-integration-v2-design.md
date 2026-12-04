@@ -250,10 +250,54 @@ A green CI run is valid only for its exact head SHA and workflow configuration. 
 
 These decisions materially affect the contract and must be approved before implementing the corresponding subsystem:
 
-1. **Brain tenancy:** single-tenant Backend with one platform owner, or multi-tenant Backend with server-derived tenant isolation and database enforcement?
+1. **Brain tenancy — RESOLVED by owner on 2026-12-05:** Multi-Tenant Backend with server-derived tenant isolation and database enforcement. See ADR-001 below. Implementation and security proof remain NOT ESTABLISHED until Wave 3 acceptance tests pass.
 2. **Task admission scope:** platform-global Scheduler authority, or tenant-scoped admission authority?
 3. **Signer custody:** which isolated component/operator owns the private signing key, and how is key rotation/revocation governed?
 4. **OpenClaw execution:** should OpenClaw be a first-class tenant-scoped executor, or a separately approved single-tenant local executor?
 5. **Observation semantics:** which clients must invoke `brain_observe`, and what constitutes an auditable coverage guarantee?
 
 No code path will silently decide these policy questions. Until decided, affected capabilities remain disabled or NOT ESTABLISHED.
+
+
+## 12. ADR-001: Brain Backend tenancy model
+
+- **Status:** ACCEPTED — owner decision recorded 2026-12-05
+- **Decision:** Multi-Tenant Brain Backend
+- **Decision scope:** Target architecture and implementation contract; this is not evidence that the current Backend already enforces tenant isolation.
+- **Selected isolation profile:** Hybrid logical multi-tenancy with mandatory application/service-layer enforcement and database-enforced defense in depth where supported by the verified datastore.
+- **Physical isolation:** Database-per-tenant is not required for the initial implementation. It remains a future isolation tier selected only after documented regulatory, contractual, threat-model, scale, and operational requirements justify it.
+
+### Context and alternatives
+
+The Backend is the canonical BrainEntry authority and must support independent organizational ownership boundaries. A single-tenant Backend would leave organization separation to an unspecified external layer and would not establish a safe contract for the multi-system integration. The selected Multi-Tenant model makes tenant ownership explicit at the data authority while preserving the separate ownership of TenantDirectory, OrchestratorLedger, MCP Hub, and OpenClaw.
+
+### Normative contract
+
+1. Every BrainEntry is owned by exactly one immutable tenant identifier. Tenant ownership is assigned by trusted server-side logic, not accepted as an authorization fact from caller-controlled request fields.
+2. Authentication establishes an issuer and immutable subject. TenantDirectory remains the authority for membership and policy; the Backend must validate a trusted, verifiable authorization context or equivalent service-to-service assertion before tenant-scoped operations.
+3. A request with absent, malformed, expired, revoked, or inconsistent identity/tenant context fails closed. No default tenant, caller-selected fallback, or cross-tenant administrative bypass is permitted.
+4. Every read, create, update, delete, search, replay, export, and administrative data path is tenant-scoped. This includes secondary indexes, vector/semantic search, cache keys, background jobs, exports, and backup/restore procedures.
+5. The Backend remains the sole owner of BrainEntry persistence and receiver-side idempotency. Idempotency records and uniqueness constraints must be scoped so that cross-tenant collisions or key reuse cannot disclose or mutate another tenant's data.
+6. Database-level defense in depth must be selected only after the actual database engine and deployment topology are re-verified. Use native row-level security where the verified engine supports it and where connection/session context can be safely established; otherwise implement equivalent database constraints/views or an explicitly reviewed isolation mechanism. Application filtering alone is not accepted as the complete target security posture.
+7. MCP Hub remains a typed client. It cannot set or override tenant ownership, hold broad database credentials, or become a second authorization authority.
+8. TenantDirectory owns membership and policy. The Backend must not independently invent membership state or treat descriptive `user_id` / `project` metadata as authorization.
+9. Cross-tenant access is denied by default. Any future support/administrative access requires a separately versioned, narrowly scoped, audited break-glass contract and is outside this ADR.
+10. Legacy `/memory/*` and canonical `/api/brain/*` remain separate until a separately approved migration plan proves compatibility, ownership mapping, rollback, and reconciliation.
+
+### Acceptance and falsification gates
+
+- Positive tests prove a valid member can perform only the authorized operations for its own tenant and policy scope.
+- Negative tests cover cross-tenant create/read/update/delete/search/export/replay, identifier substitution, forged tenant context, missing context, expired/revoked membership, stale policy version, and conflicting idempotency-key reuse.
+- Isolation tests cover direct repository/data-access paths, API routes, background workers, cache/index/vector paths, and restore/import paths that exist in the actual implementation.
+- Concurrency tests cover membership revocation and policy-epoch changes between authorization and commit; behavior must be deny or explicitly pending, never silently authorized using stale state.
+- Mutation tests must demonstrate that removing tenant predicates, authorization checks, or database isolation causes the relevant tests to fail.
+- Evidence must bind test output to the exact Backend commit SHA, schema version, and test command. Missing test configuration or unavailable external dependencies are UNKNOWN, not PASS.
+- Acceptance requires zero cross-tenant disclosures or mutations in the defined test corpus. This is a bounded test claim, not a proof of complete security.
+
+### Consequences and safeguards
+
+- Multi-tenant ownership becomes a mandatory Backend contract, not an optional descriptive field.
+- Initial implementation may use shared physical infrastructure, but logical isolation must be enforced at every data boundary with database defense in depth.
+- Physical per-tenant databases remain an upgrade path, not an assumed requirement.
+- This decision does not authorize schema migration, live tenant-data changes, Cloudflare changes, staging deployment, Production deployment, or PR merge.
+- Until the implementation and hostile tests pass, current Backend tenant isolation remains **NOT ESTABLISHED** and any tenant-sensitive integration capability remains blocked.

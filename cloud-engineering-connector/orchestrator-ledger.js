@@ -2284,6 +2284,16 @@ export class OrchestratorLedger extends DurableObject {
     if (!preflightClaimsMatch) {
       return { submitted: false, reason: "REVIEWER_ASSERTION_SCOPE_MISMATCH" };
     }
+    const preflightLease = sql.exec(
+      "SELECT reviewer_id, lease_generation, lease_until FROM orchestrator_completion_review_leases WHERE review_request_id = ?",
+      reviewRequestId,
+    ).toArray()[0];
+    const preflightNowMs = Date.now();
+    if (!preflightLease || preflightLease.reviewer_id !== reviewerId ||
+        preflightLease.lease_generation !== verifiedReviewer.leaseGeneration ||
+        preflightLease.lease_until <= preflightNowMs) {
+      return { submitted: false, reason: "REVIEW_LEASE_GENERATION_MISMATCH" };
+    }
     const verifiedEvidence = await verifyCompletionEvidence(
       completionEvidenceKeySet, completionEvidenceIssuers, completionEvidence, {
         tenantId: evidenceRequest.tenant_id,

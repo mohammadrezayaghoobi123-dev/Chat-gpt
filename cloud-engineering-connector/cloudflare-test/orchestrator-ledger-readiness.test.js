@@ -260,24 +260,30 @@ it("applies schema v24 immutable completion-review receipt migration idempotentl
 });
 
 
-it("initializes coordinated TenantDirectory v9 lifecycle beside Ledger v24", async () => {
+it("initializes coordinated TenantDirectory v10 lifecycle beside Ledger v24", async () => {
   const tenantDirectory = env.TENANT_DIRECTORY.get(
-    env.TENANT_DIRECTORY.idFromName("tenant-directory-v9-ledger-v24-integration"),
+    env.TENANT_DIRECTORY.idFromName("tenant-directory-v10-ledger-v24-integration"),
   );
   await runInDurableObject(tenantDirectory, async instance => {
     instance.ensureSchema();
     const status = instance.ping();
     const sql = instance.ctx.storage.sql;
-    expect(status).toMatchObject({ ok: true, schemaVersion: 9 });
+    expect(status).toMatchObject({ ok: true, schemaVersion: 10 });
     expect(sql.exec(
       "SELECT name FROM sqlite_master WHERE type='table' AND name='tenant_directory_execution_key_rotations'",
     ).toArray()).toHaveLength(1);
     expect(sql.exec(
       "SELECT name FROM sqlite_master WHERE type='table' AND name='tenant_directory_emergency_key_replacements'",
     ).toArray()).toHaveLength(1);
+    expect(sql.exec(
+      "SELECT name FROM sqlite_master WHERE type='table' AND name='tenant_directory_completion_review_reservations'",
+    ).toArray()).toHaveLength(1);
+    expect(sql.exec(
+      "SELECT name FROM sqlite_master WHERE type='table' AND name='tenant_directory_membership_revocations'",
+    ).toArray()).toHaveLength(1);
   });
 
-  const ledger = ledgerFor("tenant-directory-v9-ledger-v24-integration");
+  const ledger = ledgerFor("tenant-directory-v10-ledger-v24-integration");
   await runInDurableObject(ledger, async instance => {
     expect(instance.ping().schemaVersion).toBeGreaterThanOrEqual(24);
   });

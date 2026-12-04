@@ -2290,7 +2290,6 @@ export class OrchestratorLedger extends DurableObject {
       reviewRequestId,
       leaseGeneration: verifiedReviewer.leaseGeneration,
     });
-    const sql = this.ctx.storage.sql;
     return this.ctx.storage.transactionSync(() => {
       const effectiveNowMs = advanceLedgerClock(
         sql, trustedNowMs, "worker:reviewer:" + reviewerId,

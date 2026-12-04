@@ -92,3 +92,29 @@ The recursive OpenClaw tree response was truncated because the repository is lar
 - No Cloudflare resource, binding, route, namespace, secret, variable, or deployment was changed.
 - No test suite was executed in this documentation-only step; workflow evidence must be collected against exact candidate SHAs later.
 - OpenClaw source inspection is partial due to the truncated recursive tree response.
+
+
+## Owner architecture decision record
+
+### ADR-001 — Brain Backend tenancy
+
+- **Decision date:** 2026-12-05
+- **Decision authority:** Project owner decision recorded in the Atomic Integration v2 conversation and applied to PR #584.
+- **Selected model:** Multi-Tenant Brain Backend.
+- **Isolation profile:** Hybrid logical isolation with mandatory server-side tenant authorization and database-enforced defense in depth.
+- **Physical topology:** Shared infrastructure is acceptable initially only if all logical isolation controls are proven. Database-per-Tenant is a future risk-driven option, not an initial requirement.
+- **Authority boundaries:** TenantDirectory owns membership and policy; Brain Backend owns BrainEntry and receiver idempotency; MCP Hub remains a typed client; OrchestratorLedger owns Task/Lease/Outbox; OpenClaw remains a separate executor.
+- **Critical caveat:** This is a target architecture decision, not an implementation finding. The baseline Backend evidence records shared Bearer middleware and no demonstrated tenant ownership enforcement. Therefore, Backend tenant isolation remains **NOT ESTABLISHED**.
+- **Required proof:** exact-ref positive and negative integration tests; cross-tenant CRUD/search/export/replay denial; forged/missing/stale/revoked tenant context rejection; cache/index/vector isolation where applicable; idempotency conflict and concurrency tests; mutation tests; hostile review; exact commit and test-run provenance.
+- **Conditional database controls:** verify the actual datastore and deployment/session model before choosing RLS or an equivalent database constraint. PostgreSQL/RLS must not be assumed from the architecture decision.
+- **Blocked operations:** no schema migration, live tenant-data mutation, Cloudflare change, deployment, merge, or Production operation is authorized.
+
+### Classification delta
+
+| Claim | Decision / evidence status |
+|---|---|
+| Owner selected Multi-Tenant as target Backend model | ACCEPTED |
+| Existing Backend enforces tenant isolation | NOT ESTABLISHED |
+| Database engine supports a particular RLS implementation | UNKNOWN pending current-source/runtime verification |
+| Cross-tenant isolation tests pass | UNKNOWN; not run in this documentation amendment |
+| Production readiness | NOT APPROVED |

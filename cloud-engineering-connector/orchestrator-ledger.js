@@ -1840,7 +1840,7 @@ export class OrchestratorLedger extends DurableObject {
       verifiedReviewer = await verifyReviewerAssertion(
         reviewerKeyRegistry,
         reviewerAssertion,
-        { reviewerId, nowMs: Date.now() },
+        { reviewerId, nowMs: now },
       );
     } catch {
       return { claimed: false, reason: "AUTHENTICATED_REVIEWER_REQUIRED" };

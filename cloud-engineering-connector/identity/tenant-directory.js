@@ -719,11 +719,38 @@ export class TenantDirectory extends DurableObject {
     const rewrapTable = sql.exec(
       "SELECT 1 AS present FROM sqlite_master WHERE type='table' AND name='tenant_directory_execution_key_rewrap_operations'"
     ).toArray()[0];
+    const emergencyTable = sql.exec(
+      "SELECT 1 AS present FROM sqlite_master WHERE type='table' AND name='tenant_directory_emergency_key_replacements'"
+    ).toArray()[0];
+    const membershipAuthorizationEpochTable = sql.exec(
+      "SELECT 1 AS present FROM sqlite_master WHERE type='table' AND name='tenant_directory_membership_authorization_epochs'"
+    ).toArray()[0];
+    const membershipRevocationIntentTable = sql.exec(
+      "SELECT 1 AS present FROM sqlite_master WHERE type='table' AND name='tenant_directory_membership_revocation_intents'"
+    ).toArray()[0];
+    const membershipRevocationGuards = sql.exec(
+      "SELECT name FROM sqlite_master WHERE type='trigger' AND name IN (" +
+      "'tenant_directory_membership_authorization_epochs_no_delete'," +
+      "'tenant_directory_membership_authorization_epochs_no_replace'," +
+      "'tenant_directory_membership_authorization_epochs_transition_guard'," +
+      "'tenant_directory_membership_revocation_intents_no_update'," +
+      "'tenant_directory_membership_revocation_intents_no_delete'," +
+      "'tenant_directory_membership_revocation_intents_no_replace')",
+    ).toArray();
+    const missingMembershipAuthorizationEpoch = sql.exec(
+      "SELECT 1 AS missing FROM tenant_memberships m LEFT JOIN tenant_directory_membership_authorization_epochs e " +
+      "ON e.tenant_id=m.tenant_id AND e.membership_id=m.membership_id AND e.principal_id=m.principal_id " +
+      "WHERE e.tenant_id IS NULL LIMIT 1",
+    ).toArray()[0];
+    const membershipRevocationIntegrity = Boolean(membershipAuthorizationEpochTable) &&
+      Boolean(membershipRevocationIntentTable) && membershipRevocationGuards.length === 6 &&
+      !missingMembershipAuthorizationEpoch;
     return {
-      ok: Number(row.version) === 9 && Boolean(reservationTable) && Boolean(signingKeyTable) &&
+      ok: Number(row.version) === 10 && Boolean(reservationTable) && Boolean(signingKeyTable) &&
         Boolean(rotationTable) && verifyGraceColumn && Boolean(rewrapTable) &&
-        Boolean(sql.exec("SELECT 1 FROM sqlite_master WHERE type='table' AND name='tenant_directory_emergency_key_replacements'").toArray()[0]),
+        Boolean(emergencyTable) && membershipRevocationIntegrity,
       schemaVersion: Number(row.version ?? 0),
+      membershipRevocationIntegrity,
     };
   }
   async #verifyAdmin(assertion, operation, tenantId, projectId, target, now) {
@@ -844,9 +871,26 @@ export class TenantDirectory extends DurableObject {
     return this.ctx.storage.transactionSync(() => {
       const sql = this.ctx.storage.sql;
       const current = sql.exec(
-        "SELECT membership_id, version, created_at FROM tenant_memberships WHERE tenant_id = ? AND principal_id = ?",
+        "SELECT membership_id, version, status, created_at FROM tenant_memberships WHERE tenant_id = ? AND principal_id = ?",
         tenantId, principalId
       ).toArray()[0];
+      const pendingRevocation = sql.exec(
+        "SELECT transition_id FROM tenant_directory_membership_revocation_intents WHERE tenant_id=? AND membership_id=?",
+        tenantId, membershipId,
+      ).toArray()[0];
+      if (pendingRevocation) {
+        throw fail("TENANT_DIRECTORY_REVOCATION_PENDING", "Membership cannot be changed while its Ledger revocation fence is pending.");
+      }
+      if (current?.status === "revoked") {
+        throw fail("TENANT_DIRECTORY_REVOCATION_RECONCILIATION_REQUIRED", "Legacy revoked membership requires Ledger reconciliation before reactivation.");
+      }
+      if (current) {
+        const epochRow = sql.exec(
+          "SELECT authorization_epoch FROM tenant_directory_membership_authorization_epochs WHERE tenant_id=? AND membership_id=? AND principal_id=?",
+          tenantId, membershipId, principalId,
+        ).toArray()[0];
+        if (!epochRow) throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "Membership authorization epoch is missing.");
+      }
       if (!current && expectedVersion !== 0) throw fail("TENANT_DIRECTORY_VERSION_CONFLICT", "Membership does not exist at the expected version.");
       if (current && current.version !== expectedVersion) throw fail("TENANT_DIRECTORY_VERSION_CONFLICT", "Membership version changed.");
       if (current && current.membership_id !== membershipId) throw fail("TENANT_DIRECTORY_MEMBERSHIP_ID_IMMUTABLE", "Membership ID cannot be rebound.");
@@ -862,6 +906,13 @@ export class TenantDirectory extends DurableObject {
         "role=excluded.role, status=excluded.status, version=excluded.version, updated_at=excluded.updated_at, revoked_at=NULL",
         tenantId, principalId, membershipId, role, status, nextMembershipVersion, current?.created_at ?? now, now
       );
+      if (!current) {
+        sql.exec(
+          "INSERT INTO tenant_directory_membership_authorization_epochs " +
+            "(tenant_id,membership_id,principal_id,authorization_epoch,updated_at) VALUES(?,?,?,0,?)",
+          tenantId, membershipId, principalId, now,
+        );
+      }
       const affectedPolicyScopes = status !== "active"
         ? this.#disableMembershipPolicies(sql, tenantId, principalId, now)
         : [];
@@ -886,27 +937,183 @@ export class TenantDirectory extends DurableObject {
     const expectedVersion = version(input?.expectedVersion);
     const now = timestamp(input?.now);
     const target = { principalId, expectedVersion };
-    const verified = await this.#verifyAdmin(input?.assertion, "revokeMembership", tenantId, null, target, now);
+    await this.#verifyAdmin(input?.assertion, "revokeMembership", tenantId, null, target, now);
+    throw fail(
+      "TENANT_DIRECTORY_REVOCATION_FENCE_REQUIRED",
+      "Direct membership revocation is disabled. Begin a durable revocation intent and commit its Ledger fence first.",
+    );
+  }
+
+  async beginMembershipRevocation(input) {
+    const tenantId = identifier(input?.tenantId, "tenantId");
+    const principalId = identifier(input?.principalId, "principalId");
+    const transitionId = identifier(input?.transitionId, "transitionId");
+    const expectedVersion = version(input?.expectedVersion);
+    const now = timestamp(input?.now);
+    const target = { principalId, expectedVersion, transitionId };
+    const verified = await this.#verifyAdmin(
+      input?.assertion, "beginMembershipRevocation", tenantId, null, target, now,
+    );
     return this.ctx.storage.transactionSync(() => {
       const sql = this.ctx.storage.sql;
-      const current = sql.exec(
-        "SELECT membership_id, version, status FROM tenant_memberships WHERE tenant_id = ? AND principal_id = ?",
-        tenantId, principalId
+      const existingByTransition = sql.exec(
+        "SELECT * FROM tenant_directory_membership_revocation_intents WHERE transition_id=?",
+        transitionId,
       ).toArray()[0];
-      if (!current || current.version !== expectedVersion) throw fail("TENANT_DIRECTORY_VERSION_CONFLICT", "Membership is missing or its version changed.");
-      if (current.status === "revoked") return { revoked: true, tenantId, principalId, version: current.version };
+      if (existingByTransition) {
+        if (existingByTransition.tenant_id !== tenantId ||
+            existingByTransition.principal_id !== principalId ||
+            existingByTransition.previous_membership_version !== expectedVersion) {
+          throw fail("TENANT_DIRECTORY_TRANSITION_ID_CONFLICT", "The revocation transition ID is bound to another membership scope or version.");
+        }
+        const membership = sql.exec(
+          "SELECT status, version FROM tenant_memberships WHERE tenant_id=? AND principal_id=? AND membership_id=?",
+          tenantId, principalId, existingByTransition.membership_id,
+        ).toArray()[0];
+        const epoch = sql.exec(
+          "SELECT authorization_epoch FROM tenant_directory_membership_authorization_epochs WHERE tenant_id=? AND membership_id=?",
+          tenantId, existingByTransition.membership_id,
+        ).toArray()[0];
+        if (membership?.status !== "suspended" ||
+            membership.version !== existingByTransition.next_membership_version ||
+            epoch?.authorization_epoch !== existingByTransition.next_authorization_epoch) {
+          throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "Persisted revocation intent does not match membership state.");
+        }
+        return {
+          pending: true,
+          replay: true,
+          tenantId,
+          principalId,
+          membershipId: existingByTransition.membership_id,
+          previousMembershipVersion: existingByTransition.previous_membership_version,
+          nextMembershipVersion: existingByTransition.next_membership_version,
+          previousAuthorizationEpoch: existingByTransition.previous_authorization_epoch,
+          nextAuthorizationEpoch: existingByTransition.next_authorization_epoch,
+          transitionId,
+          transition: {
+            v: 1,
+            iss: "tenant-directory-authorization",
+            aud: "orchestrator-ledger",
+            op: "revokeMembership",
+            tenantId,
+            principalId,
+            membershipId: existingByTransition.membership_id,
+            previousMembershipVersion: existingByTransition.previous_membership_version,
+            nextMembershipVersion: existingByTransition.next_membership_version,
+            previousAuthorizationEpoch: existingByTransition.previous_authorization_epoch,
+            nextAuthorizationEpoch: existingByTransition.next_authorization_epoch,
+            transitionId,
+          },
+        };
+      }
+
+      const current = sql.exec(
+        "SELECT membership_id, version, status FROM tenant_memberships WHERE tenant_id=? AND principal_id=?",
+        tenantId, principalId,
+      ).toArray()[0];
+      if (!current || current.version !== expectedVersion) {
+        throw fail("TENANT_DIRECTORY_VERSION_CONFLICT", "Membership is missing or its version changed.");
+      }
+      if (current.status === "revoked") {
+        throw fail("TENANT_DIRECTORY_REVOCATION_RECONCILIATION_REQUIRED", "Legacy revoked membership requires Ledger reconciliation.");
+      }
+      const pendingForMembership = sql.exec(
+        "SELECT transition_id FROM tenant_directory_membership_revocation_intents WHERE tenant_id=? AND membership_id=?",
+        tenantId, current.membership_id,
+      ).toArray()[0];
+      if (pendingForMembership) {
+        throw fail("TENANT_DIRECTORY_REVOCATION_PENDING", "A revocation intent already exists for this membership.");
+      }
+      const epochRow = sql.exec(
+        "SELECT authorization_epoch, updated_at FROM tenant_directory_membership_authorization_epochs " +
+          "WHERE tenant_id=? AND membership_id=? AND principal_id=?",
+        tenantId, current.membership_id, principalId,
+      ).toArray()[0];
+      if (!epochRow || !Number.isSafeInteger(epochRow.authorization_epoch) ||
+          epochRow.authorization_epoch < 0 || !Number.isSafeInteger(epochRow.updated_at) ||
+          epochRow.updated_at < 1) {
+        throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "Membership authorization epoch is missing or invalid.");
+      }
       const nextMembershipVersion = nextVersion(current.version, "Membership");
+      const nextAuthorizationEpoch = nextVersion(epochRow.authorization_epoch, "Membership authorization epoch");
+      const epochUpdatedAt = Math.max(now, epochRow.updated_at + 1);
+
       sql.exec(
-        "UPDATE tenant_memberships SET status='revoked', version=?, updated_at=?, revoked_at=? WHERE tenant_id=? AND principal_id=? AND version=?",
-        nextMembershipVersion, now, now, tenantId, principalId, expectedVersion
+        "UPDATE tenant_memberships SET status='suspended', version=?, updated_at=?, revoked_at=NULL " +
+          "WHERE tenant_id=? AND principal_id=? AND membership_id=? AND version=?",
+        nextMembershipVersion, now, tenantId, principalId, current.membership_id, expectedVersion,
       );
       const affectedPolicyScopes = this.#disableMembershipPolicies(sql, tenantId, principalId, now);
-      const auditDetails = { ...target, affectedPolicyScopes };
-      const auditEventId = this.#appendAuditEvent(
-        sql, verified, "revokeMembership", tenantId, null, target,
-        current.version, nextMembershipVersion, now, auditDetails
+      sql.exec(
+        "UPDATE tenant_directory_membership_authorization_epochs SET authorization_epoch=?, updated_at=? " +
+          "WHERE tenant_id=? AND membership_id=? AND principal_id=? AND authorization_epoch=?",
+        nextAuthorizationEpoch, epochUpdatedAt, tenantId, current.membership_id, principalId,
+        epochRow.authorization_epoch,
       );
-      return { revoked: true, tenantId, principalId, version: nextMembershipVersion, auditEventId, affectedPolicyScopes };
+      const persistedMembership = sql.exec(
+        "SELECT status, version FROM tenant_memberships WHERE tenant_id=? AND principal_id=?",
+        tenantId, principalId,
+      ).toArray()[0];
+      const persistedEpoch = sql.exec(
+        "SELECT authorization_epoch FROM tenant_directory_membership_authorization_epochs WHERE tenant_id=? AND membership_id=?",
+        tenantId, current.membership_id,
+      ).toArray()[0];
+      if (persistedMembership?.status !== "suspended" ||
+          persistedMembership.version !== nextMembershipVersion ||
+          persistedEpoch?.authorization_epoch !== nextAuthorizationEpoch) {
+        throw fail("PERSISTENCE_VERIFICATION_FAILED", "Revocation intent projection failed read-back verification.");
+      }
+      sql.exec(
+        "INSERT INTO tenant_directory_membership_revocation_intents (" +
+          "transition_id,tenant_id,membership_id,principal_id,previous_membership_version," +
+          "next_membership_version,previous_authorization_epoch,next_authorization_epoch,status,created_at,updated_at" +
+        ") VALUES (?,?,?,?,?,?,?,?, 'PENDING',?,?)",
+        transitionId, tenantId, current.membership_id, principalId,
+        current.version, nextMembershipVersion, epochRow.authorization_epoch,
+        nextAuthorizationEpoch, now, now,
+      );
+      const auditDetails = {
+        ...target,
+        membershipId: current.membership_id,
+        previousMembershipVersion: current.version,
+        nextMembershipVersion,
+        previousAuthorizationEpoch: epochRow.authorization_epoch,
+        nextAuthorizationEpoch,
+        status: "PENDING",
+        affectedPolicyScopes,
+      };
+      const auditEventId = this.#appendAuditEvent(
+        sql, verified, "beginMembershipRevocation", tenantId, null, target,
+        current.version, nextMembershipVersion, now, auditDetails,
+      );
+      return {
+        pending: true,
+        replay: false,
+        tenantId,
+        principalId,
+        membershipId: current.membership_id,
+        previousMembershipVersion: current.version,
+        nextMembershipVersion,
+        previousAuthorizationEpoch: epochRow.authorization_epoch,
+        nextAuthorizationEpoch,
+        transitionId,
+        transition: {
+          v: 1,
+          iss: "tenant-directory-authorization",
+          aud: "orchestrator-ledger",
+          op: "revokeMembership",
+          tenantId,
+          principalId,
+          membershipId: current.membership_id,
+          previousMembershipVersion: current.version,
+          nextMembershipVersion,
+          previousAuthorizationEpoch: epochRow.authorization_epoch,
+          nextAuthorizationEpoch,
+          transitionId,
+        },
+        auditEventId,
+        affectedPolicyScopes,
+      };
     });
   }
 

@@ -413,6 +413,7 @@ describe("OrchestratorLedger isolated reviewer lease schema", () => {
         reviewRequestId,
         reviewerId,
         reviewerAssertion: retryToken,
+        membershipAssertion,
         now: Date.now(),
       });
       expect(replayedJti).toEqual({

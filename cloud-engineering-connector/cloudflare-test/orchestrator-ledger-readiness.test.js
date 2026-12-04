@@ -250,7 +250,7 @@ it("applies schema v24 immutable completion-review receipt migration idempotentl
     expect(triggerRows).toHaveLength(3);
     expect(instance.ping()).toMatchObject({
       ok: true,
-      schemaVersion: 24,
+      schemaVersion: 25,
       storage: {
         completionReviewReceipts: true,
         completionReviewLeases: true,

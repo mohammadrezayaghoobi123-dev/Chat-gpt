@@ -1875,11 +1875,8 @@ export class OrchestratorLedger extends DurableObject {
           existingRequest.commit_sha === current.commitSha &&
           existingRequest.evidence_digest === evidenceDigest &&
           existingRequest.policy_version === policyVersion &&
-          existingRequest.status === "PENDING" &&
-          current.state === "REVIEW_PENDING" &&
-          current.version === nextTaskVersion &&
+          current.version >= nextTaskVersion &&
           existingOutbox?.event_type === "TASK_REVIEW_REQUESTED" &&
-          existingOutbox.status === "PENDING" &&
           existingOutbox.payload_json === canonicalJson(reviewPayload);
         if (!exactReplay) {
           return { started: false, reason: "REVIEW_REQUEST_CONFLICT", task: current };

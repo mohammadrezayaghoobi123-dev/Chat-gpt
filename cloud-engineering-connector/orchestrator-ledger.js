@@ -2453,7 +2453,7 @@ export class OrchestratorLedger extends DurableObject {
     if (!preflightRequest) return { submitted: false, reason: "REVIEW_REQUEST_NOT_FOUND" };
 
     const evidenceKeySet = this.env?.COMPLETION_EVIDENCE_PUBLIC_KEYS;
-    const evidenceIssuers = this.env?.COMPLETION_EVIDENCE_ISSUERS;
+    const evidenceIssuers = this.env?.COMPLETION_EVIDENCE_TRUSTED_ISSUERS;
     if (typeof evidenceKeySet !== "string" || evidenceKeySet.length < 2 || evidenceKeySet.length > 4096 ||
         typeof evidenceIssuers !== "string" || evidenceIssuers.length < 2 || evidenceIssuers.length > 4096) {
       return { submitted: false, reason: "COMPLETION_EVIDENCE_AUTHORITY_NOT_CONFIGURED" };

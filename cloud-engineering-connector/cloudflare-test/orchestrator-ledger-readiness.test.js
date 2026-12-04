@@ -142,3 +142,35 @@ it("owns orchestration persistence without creating Brain Store tables", async (
     }
   });
 });
+
+
+it("applies schema v24 immutable completion-review receipt migration idempotently", async () => {
+  const ledger = ledgerFor("readiness-v24-review-receipt-migration");
+  await runInDurableObject(ledger, async instance => {
+    instance.ensureSchema();
+    instance.ensureSchema();
+    const sql = instance.ctx.storage.sql;
+    const migrationRows = sql.exec(
+      "SELECT version FROM orchestrator_schema_migrations WHERE version = 24",
+    ).toArray();
+    const tableRows = sql.exec(
+      "SELECT name FROM sqlite_master WHERE type='table' AND name='orchestrator_completion_review_receipts'",
+    ).toArray();
+    const triggerRows = sql.exec(
+      "SELECT name FROM sqlite_master WHERE type='trigger' AND name IN (" +
+        "'orchestrator_completion_review_receipts_immutable_fields'," +
+        "'orchestrator_completion_review_receipts_no_delete')",
+    ).toArray();
+    expect(migrationRows).toHaveLength(1);
+    expect(tableRows).toHaveLength(1);
+    expect(triggerRows).toHaveLength(2);
+    expect(instance.ping()).toMatchObject({
+      ok: true,
+      schemaVersion: 24,
+      storage: {
+        completionReviewReceipts: true,
+        completionReviewLeases: true,
+      },
+    });
+  });
+});

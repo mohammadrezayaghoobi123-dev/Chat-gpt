@@ -54,6 +54,10 @@ async function createReviewContext(instance, suffix) {
     executorId: WORKER_ID,
     agentRound: 0,
     commitSha: "f".repeat(40),
+    acceptanceContract: {
+      version: "acceptance-v1",
+      criteria: [{ criterionId: "verify-commit-provenance" }],
+    },
   };
   const created = await createTaskWithAdmission(instance, {
     task,
@@ -168,8 +172,9 @@ async function createReviewContext(instance, suffix) {
 const supportedReport = {
   outcome: "SUPPORTED",
   acceptance: {
+    contractVersion: "acceptance-v1",
     passed: true,
-    criteria: [{ criterionId: "contract-integrity", passed: true }],
+    criteria: [{ criterionId: "verify-commit-provenance", passed: true }],
   },
   counterEvidence: [{ examined: true, finding: "No disconfirming evidence in the reviewed set." }],
   alternatives: [{ hypothesis: "Alternative execution path", disposition: "tested and rejected" }],
@@ -778,4 +783,106 @@ describe("OrchestratorLedger atomic completion review submission", () => {
   });
 
 
+});
+
+
+  it("rejects Reviewer-invented acceptance criteria without consuming JTI or mutating Ledger state", async () => {
+    const ledger = env.ORCHESTRATOR_LEDGER.get(
+      env.ORCHESTRATOR_LEDGER.idFromName("completion-review-invented-acceptance"),
+    );
+    await runInDurableObject(ledger, async instance => {
+      const context = await createReviewContext(instance, "invented-acceptance");
+      const forgedReport = {
+        ...supportedReport,
+        acceptance: {
+          passed: true,
+          criteria: [{ criterionId: "trivial-invented-criterion", passed: true }],
+        },
+      };
+      const reviewerAssertion = await submissionAssertion(
+        context, forgedReport, "review-submit-invented-acceptance-0123456789",
+      );
+      const sql = instance.ctx.storage.sql;
+      const snapshot = () => ({
+        task: sql.exec(
+          "SELECT state, version, task_json FROM orchestrator_tasks WHERE task_id = ?",
+          context.taskId,
+        ).one(),
+        request: sql.exec(
+          "SELECT status, updated_at FROM orchestrator_completion_review_requests WHERE review_request_id = ?",
+          context.reviewRequestId,
+        ).one(),
+        lease: sql.exec(
+          "SELECT reviewer_id, lease_generation, lease_until FROM orchestrator_completion_review_leases WHERE review_request_id = ?",
+          context.reviewRequestId,
+        ).one(),
+        receipts: sql.exec(
+          "SELECT COUNT(*) AS count FROM orchestrator_completion_review_receipts WHERE review_request_id = ?",
+          context.reviewRequestId,
+        ).one().count,
+        outbox: sql.exec(
+          "SELECT COUNT(*) AS count FROM orchestrator_outbox_events WHERE event_id LIKE 'review-receipt-%' AND task_id = ?",
+          context.taskId,
+        ).one().count,
+        consumed: sql.exec(
+          "SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions WHERE jti = ?",
+          "review-submit-invented-acceptance-0123456789",
+        ).one().count,
+      });
+      const before = snapshot();
+      const result = await instance.submitCompletionReview({
+        reviewRequestId: context.reviewRequestId,
+        reviewerId: REVIEWER_ID,
+        reviewerAssertion,
+        reviewReport: forgedReport,
+        now: Date.now(),
+      });
+      const after = snapshot();
+      expect(result).toMatchObject({ submitted: false, reason: "ACCEPTANCE_CONTRACT_MISMATCH" });
+      expect(after).toEqual(before);
+    });
+  });
+
+
+it("rejects a Task projection whose Acceptance Contract diverges from its admitted immutable record", async () => {
+  const ledger = env.ORCHESTRATOR_LEDGER.get(
+    env.ORCHESTRATOR_LEDGER.idFromName("completion-review-task-contract-divergence"),
+  );
+  await runInDurableObject(ledger, async instance => {
+    const context = await createReviewContext(instance, "task-contract-divergence");
+    const sql = instance.ctx.storage.sql;
+    const taskRow = sql.exec(
+      "SELECT task_json FROM orchestrator_tasks WHERE task_id = ?",
+      context.taskId,
+    ).one();
+    const alteredTask = JSON.parse(taskRow.task_json);
+    alteredTask.acceptanceContract.criteria = [
+      { criterionId: "reviewer-invented-task-criterion" },
+    ];
+    sql.exec(
+      "UPDATE orchestrator_tasks SET task_json = ? WHERE task_id = ?",
+      JSON.stringify(alteredTask), context.taskId,
+    );
+
+    const jti = "review-submit-task-contract-divergence-0123456789";
+    const result = await instance.submitCompletionReview({
+      reviewRequestId: context.reviewRequestId,
+      reviewerId: REVIEWER_ID,
+      reviewerAssertion: await submissionAssertion(context, supportedReport, jti),
+      reviewReport: supportedReport,
+      now: Date.now(),
+    });
+    expect(result).toEqual({
+      submitted: false,
+      reason: "ACCEPTANCE_CONTRACT_MISMATCH",
+    });
+    expect(sql.exec(
+      "SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions WHERE jti = ?",
+      jti,
+    ).one().count).toBe(0);
+    expect(sql.exec(
+      "SELECT COUNT(*) AS count FROM orchestrator_completion_review_receipts WHERE review_request_id = ?",
+      context.reviewRequestId,
+    ).one().count).toBe(0);
+  });
 });

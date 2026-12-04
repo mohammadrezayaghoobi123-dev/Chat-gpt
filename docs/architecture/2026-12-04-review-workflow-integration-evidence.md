@@ -63,3 +63,19 @@ The inspected OpenClaw fork has no verified Master_Brain Task/Lease adapter. The
 - Backend PR #19 exact head `6efbaa38860835cb1294ba4c52fe3e499b63932e`, stacked on PR #2 exact head `fa99a5e662d8c6d903296af4ee670beb4131df6a`. Runtime Build and Contract CI `47397870070` passed 45/45 tests; Root CI `47397881537` passed; Quality Gate `47397881639` and Organization Policy `47397881526` passed. PR #19 adds auth/rate-limit rejection audit events only; it does not remove PR #2's Production checklist blocker (0/120).
 - MCP Hub PR #54 exact head `912a33471f044bc565e1b0d52d1dd687c2a2b611` pins Backend PR #19 exact head `6efbaa38860835cb1294ba4c52fe3e499b63932e`. Integration `47398503280` and Hub CI `47398503484` passed. This proves only the tested BrainClient/PostgreSQL 16 integration contract.
 - Hub PR #55 exact head `82d6c64aeccdf892e1d52b852bfdacf22c027f75` remains open/draft and documents the semantic-search 501 mismatch; no contract resolution has been approved.
+
+
+## Hostile reconciliation — membership revocation branch conflict
+
+PR #575 and PR #578 form a separate revocation-fence branch family from the Reviewer reservation path:
+
+- PR #575 head `a9e952a7e5d35bec822798dba658c65487f68ff3` implements the Ledger-side signed membership fence; CI `47393242621` and Full History Secret Scan `47393242721` pass. It explicitly lacks TenantDirectory durable `REVOCATION_PENDING` intent/finalization.
+- PR #578 head `a92a62590233d9b9b42f6340992a90929bb6e482` is test-only for that missing Directory protocol. CI `47395066691` fails with 3 assertion failures after 220 Node tests pass; one failure expects schema v9 while the observed schema is v10. Full History Secret Scan `47395066780` passes. No runtime implementation is present.
+- PR #577/#579 use a distinct 30-second reservation model. PR #579 has no `applyMembershipRevocationFence` method or `orchestrator_membership_authorization_fences` table. Its semantics explicitly allow a valid reservation to survive later revocation until expiry.
+- Compare results show these branches diverge from common base `6be14d4210c0d4fc18a0b987b4ce4b259c813008`; do not merge/cherry-pick as a linear sequence. Owner decision required: bounded 30-second capability vs complete two-phase revocation fence.
+
+## Corrected Reviewer stack and stale PR replacement
+
+- PR #579 head `4f057d0274c15d90cec13b654d63b4654aebe0a3` fixes the evidence issuer variable to `COMPLETION_EVIDENCE_TRUSTED_ISSUERS`, and adds no-mutation tests for absent evidence keys and issuer policy. CI `47402578645`: Node 220/220, Vitest 320/320 in 37 files, npm audit 0 vulnerabilities. Full History Secret Scan `47402578920`: 6,614 commits, no leaks; merge-resolution 191/190/0/0. Allowlist necessity remains UNKNOWN / NOT RUN.
+- PR #580 was closed, unmerged, because its head was based on the previous #579 head. Rebased successor PR #582 head `2a20332b73f9b46d10405c145ab62ea9e74779ad` is based on corrected #579 head `4f057d...` and changes only Worker, worker tests, and MCP README. CI `47403015398`: Node 224/224, Vitest 320/320 in 37 files, npm audit 0 vulnerabilities; Full History Secret Scan `47403015488` remains in progress at this addendum.
+- PR #582 remains Draft; no deployment, Staging mutation, Production operation, key provisioning, Dashboard adapter, Hub API change, or OpenClaw executor connection.

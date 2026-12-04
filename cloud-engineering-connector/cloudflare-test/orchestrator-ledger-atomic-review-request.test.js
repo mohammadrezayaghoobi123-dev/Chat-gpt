@@ -13,7 +13,7 @@ function ledgerFor(name) {
   return env.ORCHESTRATOR_LEDGER.get(env.ORCHESTRATOR_LEDGER.idFromName(name));
 }
 
-async function assertion(operation, taskId, now) {
+async function assertion(operation, taskId, now, extra = {}) {
   return createAgentWorkerAssertion(KEY_SET, "test", {
     subject: WORKER_ID,
     operation,
@@ -21,6 +21,7 @@ async function assertion(operation, taskId, now) {
     projectId: PROJECT_ID,
     taskId,
     nowMs: now,
+    ...extra,
   });
 }
 
@@ -72,7 +73,7 @@ describe("OrchestratorLedger atomic completion review request", () => {
       const claimOperationId = "atomic-review-claim";
       const claim = await instance.claimTask({
         workerId: WORKER_ID,
-        workerAssertion: await assertion("claimTask", taskId, now + 1),
+        workerAssertion: await assertion("claimTask", taskId, now + 1, { claimOperationId }),
         claimOperationId,
         leaseMs: 30_000,
         now: now + 1,

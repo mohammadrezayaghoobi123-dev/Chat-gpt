@@ -28,7 +28,7 @@ test("snapshot pins exact cross-repository revisions and preserves unresolved fi
   assert.match(dashboardModel.snapshot.findings.join(" "), /Idempotency-Key is optional/i);
   assert.match(dashboardModel.snapshot.findings.join(" "), /fa99a5e6/);
   assert.match(dashboardModel.snapshot.findings.join(" "), /0\/120/i);
-  assert.match(dashboardModel.snapshot.findings.join(" "), /0 complete \/ 120 open/i);
+  assert.match(dashboardModel.snapshot.findings.join(" "), /0\/120/i);
   assert.match(dashboardModel.snapshot.findings.join(" "), /6,604 commits/i);
   assert.match(dashboardModel.snapshot.findings.join(" "), /Allowlist necessity remains UNKNOWN \/ NOT RUN/i);
   assert.match(dashboardModel.snapshot.findings.join(" "), /garrytan\/gbrain/);

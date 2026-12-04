@@ -1801,6 +1801,13 @@ export class OrchestratorLedger extends DurableObject {
     identifier(workerId, "workerId");
     identifier(reviewRequestId, "reviewRequestId");
     hash(evidenceDigest, "evidenceDigest");
+    const configuredPolicyVersion = this.env?.COMPLETION_REVIEW_POLICY_VERSION;
+    if (typeof configuredPolicyVersion !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/.test(configuredPolicyVersion)) {
+      return { started: false, reason: "REVIEW_POLICY_NOT_CONFIGURED" };
+    }
+    if (policyVersion !== configuredPolicyVersion) {
+      return { started: false, reason: "REVIEW_POLICY_VERSION_MISMATCH" };
+    }
     identifier(policyVersion, "policyVersion");
     timestamp(now);
     if (!Number.isSafeInteger(expectedVersion) || expectedVersion < 1 ||

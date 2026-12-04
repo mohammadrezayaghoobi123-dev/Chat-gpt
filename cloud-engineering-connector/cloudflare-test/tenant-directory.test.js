@@ -878,7 +878,7 @@ describe("persistent Tenant Directory", () => {
     const action = "project.read";
     const adapters = adaptersFor(tenantId);
     const keySet = JSON.stringify({ test: "7".repeat(64) });
-    const now = 1_800_200_000_000;
+    const now = Date.now();
     await configureDirectory(tenantId, keySet);
 
     const membershipTarget = {

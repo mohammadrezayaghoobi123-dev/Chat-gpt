@@ -292,6 +292,22 @@ describe("OrchestratorLedger isolated reviewer lease schema", () => {
         tenantId: request.tenant_id,
         v: 1,
       };
+      const staleGenerationToken = await signedReviewerAssertion(keyPair.privateKey, {
+        ...claims,
+        jti: "review-lease-jti-stale-generation",
+        leaseGeneration: 1,
+      });
+      const staleGeneration = await instance.claimCompletionReview({
+        reviewRequestId,
+        reviewerId,
+        reviewerAssertion: staleGenerationToken,
+        now: Date.now(),
+      });
+      expect(staleGeneration).toEqual({
+        claimed: false,
+        reason: "REVIEW_LEASE_GENERATION_MISMATCH",
+      });
+
       const token = await signedReviewerAssertion(keyPair.privateKey, claims);
       const claimed = await instance.claimCompletionReview({
         reviewRequestId,
@@ -318,6 +334,20 @@ describe("OrchestratorLedger isolated reviewer lease schema", () => {
         lease_generation: 1,
         lease_until: claimed.leaseUntil,
       });
+      const replayedJti = await instance.claimCompletionReview({
+        reviewRequestId,
+        reviewerId,
+        reviewerAssertion: token,
+        now: Date.now(),
+      });
+      expect(replayedJti).toEqual({
+        claimed: false,
+        reason: "AUTHENTICATED_REVIEWER_REQUIRED",
+      });
+      expect(instance.ctx.storage.sql.exec(
+        "SELECT reviewer_id, lease_generation, lease_until FROM orchestrator_completion_review_leases WHERE review_request_id = ?",
+        reviewRequestId,
+      ).one()).toEqual(lease);
       expect(instance.ctx.storage.sql.exec(
         "SELECT status FROM orchestrator_completion_review_requests WHERE review_request_id = ?",
         reviewRequestId,

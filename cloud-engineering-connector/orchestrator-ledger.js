@@ -1805,6 +1805,14 @@ export class OrchestratorLedger extends DurableObject {
         return { updated: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
       }
       now = consumedNowMs;
+      // REVIEW_PENDING is a privileged execution-to-review handoff, not an
+      // ordinary executor transition. Until the dedicated Ledger-owned
+      // beginCompletionReview transaction exists, fail closed after consuming
+      // this one-time worker assertion so it cannot be replayed for another
+      // transition. The Task and execution Lease remain unchanged.
+      if (nextState === "REVIEW_PENDING") {
+        return { updated: false, reason: "REVIEW_HANDOFF_REQUIRED" };
+      }
       if (outboxRejectionReason) {
         return { updated: false, reason: outboxRejectionReason };
       }

@@ -1578,7 +1578,6 @@ export class OrchestratorLedger extends DurableObject {
 
     // Schema v25 binds Completion Review to the immutable Acceptance Contract admitted with the Task.
     // Legacy Tasks are deliberately not backfilled and remain ineligible for supported completion.
-    this.ctx.storage.transactionSync(() => {
       sql.exec("CREATE TABLE IF NOT EXISTS orchestrator_task_acceptance_contracts (task_id TEXT PRIMARY KEY NOT NULL REFERENCES orchestrator_tasks(task_id) ON DELETE RESTRICT, tenant_id TEXT NOT NULL, project_id TEXT NOT NULL, contract_version TEXT NOT NULL CHECK(length(contract_version) BETWEEN 1 AND 160), contract_json TEXT NOT NULL CHECK(json_valid(contract_json)), contract_digest TEXT NOT NULL CHECK(length(contract_digest) = 64 AND contract_digest NOT GLOB '*[^0-9a-f]*'), created_at INTEGER NOT NULL, UNIQUE(task_id, tenant_id, project_id))");
       sql.exec("CREATE TRIGGER IF NOT EXISTS orchestrator_task_acceptance_contracts_immutable BEFORE UPDATE ON orchestrator_task_acceptance_contracts BEGIN SELECT RAISE(ABORT, 'TASK_ACCEPTANCE_CONTRACT_IMMUTABLE'); END");
       sql.exec("CREATE TRIGGER IF NOT EXISTS orchestrator_task_acceptance_contracts_no_delete BEFORE DELETE ON orchestrator_task_acceptance_contracts BEGIN SELECT RAISE(ABORT, 'TASK_ACCEPTANCE_CONTRACT_IMMUTABLE'); END");
@@ -1591,7 +1590,6 @@ export class OrchestratorLedger extends DurableObject {
       sql.exec("CREATE TRIGGER orchestrator_completion_review_requests_immutable_fields BEFORE UPDATE OF review_request_id, task_id, tenant_id, project_id, task_version, executor_id, commit_sha, evidence_digest, policy_version, challenge_nonce, acceptance_contract_version, acceptance_contract_json, acceptance_contract_digest, created_at ON orchestrator_completion_review_requests BEGIN SELECT RAISE(ABORT, 'completion review request claims are immutable'); END");
       const applied = sql.exec("SELECT version FROM orchestrator_schema_migrations WHERE version = 25").toArray()[0];
       if (!applied) sql.exec("INSERT INTO orchestrator_schema_migrations (version, applied_at, description) VALUES (25, ?, ?)", Date.now(), "Bind Completion Review requests to immutable Task Admission acceptance contracts; legacy Tasks remain uncontracted");
-    });
     });
   }
 

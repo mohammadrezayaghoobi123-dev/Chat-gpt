@@ -29,6 +29,15 @@ async function signReviewer(privateKey, claims) {
   return `${signedInput}.${encodeBase64Url(signature)}`;
 }
 
+async function signMembershipRevocationTransition(privateKey, claims) {
+  const payload = encodeBase64Url(new TextEncoder().encode(canonicalJson(claims)));
+  const signedInput = `t1.revocation-key-1.${payload}`;
+  const signature = new Uint8Array(await crypto.subtle.sign(
+    { name: "Ed25519" }, privateKey, new TextEncoder().encode(signedInput),
+  ));
+  return `${signedInput}.${encodeBase64Url(signature)}`;
+}
+
 async function workerAssertion(operation, taskId, now, extra = {}) {
   return createAgentWorkerAssertion(KEY_SET, "test", {
     subject: WORKER_ID,
@@ -783,6 +792,109 @@ describe("OrchestratorLedger atomic completion review submission", () => {
         "SELECT COUNT(*) AS count FROM orchestrator_completion_review_receipts WHERE review_request_id = ?",
         context.reviewRequestId,
       ).one().count).toBe(1);
+    });
+  });
+
+
+  it("fences an active Reviewer Lease and rejects stale assertions after the Ledger revocation commit", async () => {
+    const ledger = env.ORCHESTRATOR_LEDGER.get(
+      env.ORCHESTRATOR_LEDGER.idFromName("completion-review-membership-revocation-fence"),
+    );
+    await runInDurableObject(ledger, async instance => {
+      const context = await createReviewContext(instance, "membership-revoked");
+      const transitionKeyPair = await crypto.subtle.generateKey(
+        { name: "Ed25519" }, true, ["sign", "verify"],
+      );
+      const nowSeconds = Math.floor(Date.now() / 1000);
+      const transitionPublicKey = encodeBase64Url(
+        new Uint8Array(await crypto.subtle.exportKey("raw", transitionKeyPair.publicKey)),
+      );
+      instance.env.TENANT_AUTHORIZATION_TRANSITION_PUBLIC_KEYS = canonicalJson({
+        "revocation-key-1": {
+          notAfter: nowSeconds + 3600,
+          notBefore: nowSeconds - 60,
+          publicKey: transitionPublicKey,
+          purpose: "tenant-authorization-transition",
+          status: "ACTIVE",
+        },
+      });
+      const transition = {
+        aud: "orchestrator-ledger",
+        exp: nowSeconds + 45,
+        iat: nowSeconds,
+        iss: "tenant-directory-authorization",
+        jti: "reviewer-revocation-transition-jti-0001",
+        membershipId: REVIEWER_MEMBERSHIP_ID,
+        nextAuthorizationEpoch: 1,
+        nextMembershipVersion: REVIEWER_MEMBERSHIP_VERSION + 1,
+        op: "revokeMembership",
+        previousAuthorizationEpoch: REVIEWER_AUTHORIZATION_EPOCH,
+        previousMembershipVersion: REVIEWER_MEMBERSHIP_VERSION,
+        principalId: REVIEWER_ID,
+        tenantId: TENANT_ID,
+        transitionId: "reviewer-revocation-transition-0001",
+        v: 1,
+      };
+      const transitionAssertion = await signMembershipRevocationTransition(
+        transitionKeyPair.privateKey, transition,
+      );
+      const applied = await instance.applyMembershipRevocationFence({
+        transitionAssertion,
+        now: Date.now(),
+      });
+      expect(applied).toMatchObject({
+        applied: true,
+        replay: false,
+        fence: {
+          tenantId: TENANT_ID,
+          membershipId: REVIEWER_MEMBERSHIP_ID,
+          principalId: REVIEWER_ID,
+          membershipVersion: REVIEWER_MEMBERSHIP_VERSION + 1,
+          authorizationEpoch: 1,
+        },
+        receipt: { fencedLeaseCount: 1 },
+      });
+
+      const sql = instance.ctx.storage.sql;
+      expect(sql.exec(
+        "SELECT reviewer_id, lease_generation, lease_until FROM orchestrator_completion_review_leases WHERE review_request_id=?",
+        context.reviewRequestId,
+      ).one()).toEqual({ reviewer_id: null, lease_generation: 2, lease_until: 0 });
+
+      const staleClaim = await instance.claimCompletionReview({
+        reviewRequestId: context.reviewRequestId,
+        reviewerId: REVIEWER_ID,
+        reviewerAssertion: context.claimAssertion,
+        now: Date.now(),
+      });
+      expect(staleClaim).toEqual({ claimed: false, reason: "REVIEWER_MEMBERSHIP_REVOKED" });
+
+      const staleSubmissionJti = "review-submit-after-membership-revocation-0001";
+      const staleSubmission = await instance.submitCompletionReview({
+        reviewRequestId: context.reviewRequestId,
+        reviewerId: REVIEWER_ID,
+        reviewerAssertion: await submissionAssertion(
+          context, supportedReport, staleSubmissionJti,
+        ),
+        reviewReport: supportedReport,
+        now: Date.now(),
+      });
+      expect(staleSubmission).toEqual({
+        submitted: false,
+        reason: "REVIEWER_MEMBERSHIP_REVOKED",
+      });
+      expect(sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_completion_review_receipts WHERE review_request_id=?",
+        context.reviewRequestId,
+      ).one().count).toBe(0);
+      expect(sql.exec(
+        "SELECT jti FROM orchestrator_consumed_assertions WHERE jti=?",
+        staleSubmissionJti,
+      ).toArray()).toHaveLength(0);
+      expect(sql.exec(
+        "SELECT status FROM orchestrator_completion_review_requests WHERE review_request_id=?",
+        context.reviewRequestId,
+      ).one().status).toBe("IN_PROGRESS");
     });
   });
 

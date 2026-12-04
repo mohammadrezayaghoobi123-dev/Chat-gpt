@@ -8,6 +8,7 @@ import {
 } from "../identity/tenant-context.js";
 import { createTenantDirectoryAdminAssertion, verifyTenantDirectoryAdminAssertion } from "../identity/tenant-directory-assertion.js";
 import { createTenantDirectoryAdapters } from "../identity/tenant-directory-adapter.js";
+import { verifyTenantMembershipAssertion } from "../orchestrator-membership-identity.js";
 
 function adaptersFor(selectedTenantId) {
   return createTenantDirectoryAdapters(env.TENANT_DIRECTORY, selectedTenantId);
@@ -81,6 +82,68 @@ async function sha256(value) {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
   return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
 }
+
+describe("TenantDirectory signed membership assertions", () => {
+  it("issues only short-lived assertions for the exact active membership and fails closed without signer material", async () => {
+    const tenantId = "tenant-membership-assertion";
+    const principalId = "principal-membership-assertion";
+    const membershipId = "membership-assertion-01";
+    const keySet = JSON.stringify({ test: "m".repeat(64) });
+    const now = Date.now();
+    const adapters = adaptersFor(tenantId);
+    await configureDirectory(tenantId, keySet);
+    await adapters.provisioningStore.upsertMembership({
+      assertion: await adminAssertion(keySet, "upsertMembership", tenantId, null, now, {
+        principalId, membershipId, role: "tenant-member", status: "active", expectedVersion: 0,
+      }),
+      tenantId, principalId, membershipId, role: "tenant-member",
+      status: "active", expectedVersion: 0, now,
+    });
+
+    const signer = await crypto.subtle.generateKey(
+      { name: "Ed25519" }, true, ["sign", "verify"],
+    );
+    const privateKey = new Uint8Array(await crypto.subtle.exportKey("pkcs8", signer.privateKey));
+    const publicKey = new Uint8Array(await crypto.subtle.exportKey("raw", signer.publicKey));
+    const encode = bytes => {
+      let binary = "";
+      for (const byte of bytes) binary += String.fromCharCode(byte);
+      return btoa(binary).replace(/=/g, "").replaceAll("+", "-").replaceAll("/", "_");
+    };
+    const stub = env.TENANT_DIRECTORY.get(env.TENANT_DIRECTORY.idFromName(tenantId));
+    let token;
+    await runInDurableObject(stub, async instance => {
+      instance.env.TENANT_MEMBERSHIP_SIGNING_KEY_ID = "membership-key-1";
+      instance.env.TENANT_MEMBERSHIP_SIGNING_PRIVATE_KEY_PKCS8_B64URL = encode(privateKey);
+      token = await instance.issueMembershipAssertion({
+        tenantId, principalId, membershipId, membershipVersion: 1,
+      });
+    });
+    const nowSeconds = Math.floor(Date.now() / 1000);
+    const registry = JSON.stringify({
+      "membership-key-1": {
+        notAfter: nowSeconds + 3600,
+        notBefore: nowSeconds - 60,
+        publicKey: encode(publicKey),
+        purpose: "tenant-membership-authority",
+        status: "ACTIVE",
+      },
+    });
+    await expect(verifyTenantMembershipAssertion(registry, token, {
+      tenantId, principalId, membershipId, membershipVersion: 1, authorizationEpoch: 0,
+    }, Date.now())).resolves.toMatchObject({ status: "ACTIVE", membershipVersion: 1 });
+
+    await expect(verifyTenantMembershipAssertion(registry, token, {
+      tenantId, principalId, membershipId, membershipVersion: 2, authorizationEpoch: 0,
+    }, Date.now())).rejects.toMatchObject({ code: "TENANT_MEMBERSHIP_ASSERTION_REQUIRED" });
+
+    await runInDurableObject(stub, async instance => {
+      await expect(instance.issueMembershipAssertion({
+        tenantId, principalId, membershipId, membershipVersion: 2,
+      })).rejects.toMatchObject({ code: "TENANT_MEMBERSHIP_ASSERTION_STALE" });
+    });
+  });
+});
 
 describe("persistent Tenant Directory", () => {
   it("defaults to deny when membership or project policy is absent", async () => {

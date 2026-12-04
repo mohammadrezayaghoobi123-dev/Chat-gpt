@@ -37,10 +37,10 @@ async function signCompletionEvidence(privateKey, kid, claims) {
 }
 
 async function submitReview(instance, context, input) {
-  const { omitCompletionEvidence, ...submission } = input;
+  const { omitCompletionEvidence, completionEvidence: suppliedEvidence, ...submission } = input;
   return instance.submitCompletionReview({
     ...submission,
-    ...(omitCompletionEvidence ? {} : { completionEvidence: context.completionEvidence }),
+    ...(omitCompletionEvidence ? {} : { completionEvidence: suppliedEvidence ?? context.completionEvidence }),
   });
 }
 
@@ -208,7 +208,7 @@ async function createReviewContext(instance, suffix) {
     taskId,
     leaseGeneration: 1,
   });
-  return { keyPair, request, taskId, reviewRequestId, claimAssertion, completionEvidence, now };
+  return { keyPair, evidenceKeyPair, request, taskId, reviewRequestId, claimAssertion, completionEvidence, now };
 }
 
 const supportedReport = {
@@ -974,6 +974,42 @@ it("rejects completion submission without a separately signed evidence attestati
       now: Date.now(),
     });
     expect(result).toEqual({ submitted: false, reason: "COMPLETION_EVIDENCE_REQUIRED" });
+    expect(snapshot()).toEqual(before);
+  });
+});
+
+it("rejects a correctly signed completion attestation whose source digest differs from the persisted request without mutation", async () => {
+  const ledger = env.ORCHESTRATOR_LEDGER.get(
+    env.ORCHESTRATOR_LEDGER.idFromName("completion-review-evidence-digest-mismatch-no-mutation"),
+  );
+  await runInDurableObject(ledger, async instance => {
+    const context = await createReviewContext(instance, "evidence-digest-mismatch");
+    const jti = "review-submit-evidence-digest-mismatch-0123456789";
+    const { signature: _signature, ...claims } = context.completionEvidence;
+    const wrongEvidence = await signCompletionEvidence(
+      context.evidenceKeyPair.privateKey,
+      "completion-key-1",
+      { ...claims, source: { ...claims.source, contentDigest: "c".repeat(64) } },
+    );
+    const sql = instance.ctx.storage.sql;
+    const snapshot = () => ({
+      task: sql.exec("SELECT state, version, task_json FROM orchestrator_tasks WHERE task_id = ?", context.taskId).one(),
+      request: sql.exec("SELECT status, updated_at FROM orchestrator_completion_review_requests WHERE review_request_id = ?", context.reviewRequestId).one(),
+      lease: sql.exec("SELECT reviewer_id, lease_generation, lease_until FROM orchestrator_completion_review_leases WHERE review_request_id = ?", context.reviewRequestId).one(),
+      receipts: sql.exec("SELECT COUNT(*) AS count FROM orchestrator_completion_review_receipts WHERE review_request_id = ?", context.reviewRequestId).one().count,
+      outbox: sql.exec("SELECT COUNT(*) AS count FROM orchestrator_outbox_events WHERE event_id LIKE 'review-receipt-%' AND task_id = ?", context.taskId).one().count,
+      consumed: sql.exec("SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions WHERE jti = ?", jti).one().count,
+    });
+    const before = snapshot();
+    const result = await submitReview(instance, context, {
+      reviewRequestId: context.reviewRequestId,
+      reviewerId: REVIEWER_ID,
+      reviewerAssertion: await submissionAssertion(context, supportedReport, jti),
+      completionEvidence: wrongEvidence,
+      reviewReport: supportedReport,
+      now: Date.now(),
+    });
+    expect(result).toEqual({ submitted: false, reason: "COMPLETION_EVIDENCE_DIGEST_MISMATCH" });
     expect(snapshot()).toEqual(before);
   });
 });

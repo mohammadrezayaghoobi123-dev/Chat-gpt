@@ -379,7 +379,7 @@ describe("OrchestratorLedger isolated reviewer lease schema", () => {
     });
   });
 
-  it("advertises schema v23 only when the dedicated review lease table exists", async () => {
+  it("advertises schema v24 only when the dedicated review lease table exists", async () => {
     const ledger = env.ORCHESTRATOR_LEDGER.get(
       env.ORCHESTRATOR_LEDGER.idFromName("isolated-review-lease-schema"),
     );
@@ -389,14 +389,16 @@ describe("OrchestratorLedger isolated reviewer lease schema", () => {
         "SELECT name FROM sqlite_master WHERE type = 'table'",
       ).toArray().map(row => row.name);
       expect(status.ok).toBe(true);
-      expect(status.schemaVersion).toBe(23);
+      expect(status.schemaVersion).toBe(24);
       expect(status.storage.completionReviewLeases).toBe(true);
+      expect(status.storage.completionReviewReceipts).toBe(true);
       expect(status.storage.completionReviewChallengeNonce).toBe(true);
       const reviewRequestColumns = instance.ctx.storage.sql.exec(
         "PRAGMA table_info(orchestrator_completion_review_requests)",
       ).toArray().map(column => column.name);
       expect(reviewRequestColumns).toContain("challenge_nonce");
       expect(tables).toContain("orchestrator_completion_review_leases");
+      expect(tables).toContain("orchestrator_completion_review_receipts");
     });
   });
 });

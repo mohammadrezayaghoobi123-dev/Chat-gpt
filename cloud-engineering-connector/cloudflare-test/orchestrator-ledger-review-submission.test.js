@@ -699,4 +699,32 @@ describe("OrchestratorLedger atomic completion review submission", () => {
   });
 
 
+
+  it("rejects empty evidence records even when their section arrays are non-empty", async () => {
+    const ledger = env.ORCHESTRATOR_LEDGER.get(
+      env.ORCHESTRATOR_LEDGER.idFromName("completion-review-submission-empty-evidence-record"),
+    );
+    await runInDurableObject(ledger, async instance => {
+      const context = await createReviewContext(instance, "empty-evidence-record");
+      const report = { ...supportedReport, counterEvidence: [{}] };
+      const jti = "review-submit-empty-evidence-record-0123456789";
+      const result = await instance.submitCompletionReview({
+        reviewRequestId: context.reviewRequestId,
+        reviewerId: REVIEWER_ID,
+        reviewerAssertion: await submissionAssertion(context, report, jti),
+        reviewReport: report,
+        now: Date.now(),
+      });
+      expect(result).toEqual({
+        submitted: false,
+        reason: "REVIEW_EVIDENCE_INCOMPLETE",
+      });
+      expect(instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions WHERE jti = ?",
+        jti,
+      ).one().count).toBe(0);
+    });
+  });
+
+
 });

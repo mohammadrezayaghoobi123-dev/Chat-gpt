@@ -1676,6 +1676,7 @@ export class OrchestratorLedger extends DurableObject {
           receipt_id TEXT PRIMARY KEY NOT NULL,
           transition_id TEXT NOT NULL UNIQUE,
           transition_jti TEXT NOT NULL UNIQUE,
+          transition_key_id TEXT NOT NULL,
           payload_digest TEXT NOT NULL CHECK(length(payload_digest)=64 AND payload_digest NOT GLOB '*[^0-9a-f]*'),
           tenant_id TEXT NOT NULL,
           membership_id TEXT NOT NULL,
@@ -1846,6 +1847,7 @@ export class OrchestratorLedger extends DurableObject {
           receipt: {
             receiptId: existingReceipt.receipt_id,
             transitionId: existingReceipt.transition_id,
+            transitionKeyId: existingReceipt.transition_key_id,
             tenantId: existingReceipt.tenant_id,
             membershipId: existingReceipt.membership_id,
             principalId: existingReceipt.principal_id,
@@ -1900,13 +1902,14 @@ export class OrchestratorLedger extends DurableObject {
       const receiptId = "membership-revocation-" + crypto.randomUUID();
       sql.exec(
         "INSERT INTO orchestrator_membership_revocation_receipts (" +
-          "receipt_id,transition_id,transition_jti,payload_digest,tenant_id,membership_id,principal_id," +
+          "receipt_id,transition_id,transition_jti,transition_key_id,payload_digest,tenant_id,membership_id,principal_id," +
           "previous_membership_version,membership_version,previous_authorization_epoch," +
           "authorization_epoch,fenced_lease_count,committed_at" +
-        ") VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        ") VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         receiptId,
         transition.transitionId,
         transition.jti,
+        transition.kid,
         payloadDigest,
         transition.tenantId,
         transition.membershipId,
@@ -1973,7 +1976,7 @@ export class OrchestratorLedger extends DurableObject {
         transition.tenantId, transition.membershipId,
       ).toArray()[0];
       const persistedReceipt = sql.exec(
-        "SELECT receipt_id, payload_digest, transition_jti FROM " +
+        "SELECT receipt_id, payload_digest, transition_jti, transition_key_id FROM " +
           "orchestrator_membership_revocation_receipts WHERE transition_id=?",
         transition.transitionId,
       ).toArray()[0];
@@ -1982,7 +1985,8 @@ export class OrchestratorLedger extends DurableObject {
           persistedFence.transition_id !== transition.transitionId ||
           !persistedReceipt || persistedReceipt.receipt_id !== receiptId ||
           persistedReceipt.payload_digest !== payloadDigest ||
-          persistedReceipt.transition_jti !== transition.jti) {
+          persistedReceipt.transition_jti !== transition.jti ||
+          persistedReceipt.transition_key_id !== transition.kid) {
         throw fail("Membership revocation fence read-back verification failed; transaction rolled back.", "PERSISTENCE_VERIFICATION_FAILED");
       }
       return {
@@ -1999,6 +2003,7 @@ export class OrchestratorLedger extends DurableObject {
         receipt: {
           receiptId,
           transitionId: transition.transitionId,
+          transitionKeyId: transition.kid,
           tenantId: transition.tenantId,
           membershipId: transition.membershipId,
           principalId: transition.principalId,

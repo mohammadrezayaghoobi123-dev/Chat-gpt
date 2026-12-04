@@ -232,6 +232,25 @@ describe("OrchestratorLedger atomic completion review request", () => {
         started: false,
         reason: "AUTHENTICATED_WORKER_REQUIRED",
       });
+
+      const conflictingReplay = await instance.beginCompletionReview({
+        taskId,
+        tenantId: TENANT_ID,
+        projectId: PROJECT_ID,
+        expectedVersion: current.version,
+        workerId: WORKER_ID,
+        workerAssertion: await assertion("beginCompletionReview", taskId, now + 7),
+        leaseGeneration: claim.leaseGeneration,
+        reviewRequestId,
+        evidenceDigest: "9".repeat(64),
+        policyVersion: "completion-policy-v1",
+        now: now + 7,
+      });
+      expect(conflictingReplay).toMatchObject({
+        started: false,
+        reason: "REVIEW_REQUEST_CONFLICT",
+      });
+
       expect(instance.ctx.storage.sql.exec(
         "SELECT COUNT(*) AS count FROM orchestrator_completion_review_requests WHERE task_id = ?",
         taskId,

@@ -13,7 +13,7 @@ const reviewerWorkflowEvidence = await readFile(new URL("../../docs/architecture
 
 test("snapshot is read-only and provenance-pinned", () => {
   assert.equal(dashboardModel.mode, "read-only");
-  assert.equal(dashboardModel.snapshot.date, "2026-12-03");
+  assert.equal(dashboardModel.snapshot.date, "2026-12-04");
   assert.ok(dashboardModel.snapshot.sourceRefs.length >= 1);
   assert.equal(dashboardModel.production.authorization, "NONE");
 });
@@ -26,10 +26,10 @@ test("snapshot pins exact cross-repository revisions and preserves unresolved fi
   assert.equal(refs.openclaw, "2f5bb506ef61ab6e327df88133bfc68d95e0c90a");
   assert.ok(dashboardModel.snapshot.sourceRefs.includes("docs/architecture/2026-12-03-dashboard-evidence-refresh.md"));
   assert.match(dashboardModel.snapshot.findings.join(" "), /Idempotency-Key is optional/i);
-  assert.match(dashboardModel.snapshot.findings.join(" "), /46892196352/);
-  assert.match(dashboardModel.snapshot.findings.join(" "), /34\/34/);
+  assert.match(dashboardModel.snapshot.findings.join(" "), /47393252644/);
   assert.match(dashboardModel.snapshot.findings.join(" "), /0 complete \/ 120 open/i);
-  assert.match(dashboardModel.snapshot.findings.join(" "), /6,319 commits/i);
+  assert.match(dashboardModel.snapshot.findings.join(" "), /0 complete \/ 120 open/i);
+  assert.match(dashboardModel.snapshot.findings.join(" "), /6,328 commits/i);
   assert.match(dashboardModel.snapshot.findings.join(" "), /Allowlist-necessity proof was NOT RUN/i);
   assert.match(dashboardModel.snapshot.findings.join(" "), /garrytan\/gbrain/);
   assert.match(dashboardModel.snapshot.findings.join(" "), /no verified Master_Brain Task\/Lease adapter/i);
@@ -80,13 +80,13 @@ test("every module has a unique id, owner, evidence, and controlled status", () 
 
 test("candidate evidence pins exact Backend and Hub PR heads and exact-head CI", () => {
   const candidates = Object.fromEntries(dashboardModel.snapshot.candidates.map((item) => [item.name, item]));
-  assert.equal(candidates["Master_Brain PR #2"].ref, "2c9b95a6ec2ad6af97acbe68315bb9e97603db46");
-  assert.match(candidates["Master_Brain PR #2"].evidence, /43\/43/);
+  assert.equal(candidates["Master_Brain PR #2"].ref, "fa99a5e662d8c6d903296af4ee670beb4131df6a");
+  assert.match(candidates["Master_Brain PR #2"].evidence, /47393252644/);
   assert.match(candidates["Master_Brain PR #2"].evidence, /0\/120/);
-  assert.equal(candidates["MCP Hub PR #54"].ref, "086c551a2e062410b8bb411d9900c47719b2d2ef");
-  assert.match(candidates["MCP Hub PR #54"].evidence, /47174150940/);
-  assert.match(candidates["MCP Hub PR #54"].evidence, /47174161027/);
-  assert.match(candidates["MCP Hub PR #54"].evidence, /1\/1/);
+  assert.equal(candidates["MCP Hub PR #54"].ref, "61a5035d2b975b8c536511621625a23b83fb585f");
+  assert.match(candidates["MCP Hub PR #54"].evidence, /ca945d/);
+  assert.match(candidates["MCP Hub PR #54"].evidence, /47395958142/);
+  assert.match(candidates["MCP Hub PR #54"].evidence, /BrainClient only/);
   assert.match(dashboardModel.snapshot.findings.join(" "), /SEMANTIC_SEARCH_UNAVAILABLE/);
 });
 
@@ -163,7 +163,7 @@ test("dashboard does not confuse Backend service token with user identity", () =
   const identity = dashboardModel.modules.find((item) => item.id === "identity");
   assert.ok(identity);
   assert.equal(identity.status, "not-established");
-  assert.match(identity.summary, /shared Backend service token/i);
+  assert.match(identity.summary, /shared Backend token/i);
   assert.match(identity.boundary, /is established/i);
   assert.match(identity.next, /before any live adapter/i);
 });

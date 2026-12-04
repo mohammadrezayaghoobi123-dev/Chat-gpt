@@ -8,6 +8,7 @@ import {
 } from "../identity/tenant-context.js";
 import { createTenantDirectoryAdminAssertion, verifyTenantDirectoryAdminAssertion } from "../identity/tenant-directory-assertion.js";
 import { createTenantDirectoryAdapters } from "../identity/tenant-directory-adapter.js";
+import { canonicalJson } from "../orchestrator-protocol.js";
 
 function adaptersFor(selectedTenantId) {
   return createTenantDirectoryAdapters(env.TENANT_DIRECTORY, selectedTenantId);
@@ -1079,7 +1080,7 @@ describe("persistent Tenant Directory", () => {
     const publicKey = encode(new Uint8Array(await crypto.subtle.exportKey("raw", keyPair.publicKey)));
     const privateKey = encode(privateKeyBytes);
     const keyId = "tenant-transition-test-key";
-    const registry = JSON.stringify({
+    const registry = canonicalJson({
       [keyId]: {
         notAfter: Math.floor(now / 1000) + 3600,
         notBefore: Math.floor(now / 1000) - 60,
@@ -1087,11 +1088,7 @@ describe("persistent Tenant Directory", () => {
         purpose: "tenant-authorization-transition",
         status: "ACTIVE",
       },
-    }, Object.keys({
-      [keyId]: {
-        notAfter: 0, notBefore: 0, publicKey: "", purpose: "", status: "",
-      },
-    }).sort());
+    });
     await runInDurableObject(
       env.TENANT_DIRECTORY.get(env.TENANT_DIRECTORY.idFromName(tenantId)),
       instance => {

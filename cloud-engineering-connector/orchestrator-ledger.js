@@ -1946,12 +1946,6 @@ export class OrchestratorLedger extends DurableObject {
         return { started: false, reason: typeof error?.code === "string" ? error.code : "INVALID_OUTBOX_EVENT" };
       }
 
-      const consumedNowMs = consumeWorkerAssertion(sql, verifiedAssertion, effectiveNowMs);
-      if (consumedNowMs === null) {
-        return { started: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
-      }
-      normalizedOutboxInput.now = consumedNowMs;
-
       const actor = {
         id: workerId,
         role: "agent",
@@ -1961,19 +1955,28 @@ export class OrchestratorLedger extends DurableObject {
       let next;
       let nextTaskJson;
       try {
+        // Preflight deterministic Task transition and serialization rules
+        // before consuming the one-time assertion. A rejected preflight must
+        // not burn a valid assertion while leaving Task/Lease untouched.
         next = transitionTaskCore({
           task: current,
           expectedVersion,
           nextState: "REVIEW_PENDING",
           actor,
           evidence: { reviewRequestId, evidenceDigest, policyVersion, commitSha: current.commitSha },
-          now: consumedNowMs,
+          now: effectiveNowMs,
         });
         nextTaskJson = serializeBounded(next, "task");
       } catch (error) {
         if (typeof error?.code !== "string") throw error;
         return { started: false, reason: error.code };
       }
+
+      const consumedNowMs = consumeWorkerAssertion(sql, verifiedAssertion, effectiveNowMs);
+      if (consumedNowMs === null) {
+        return { started: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
+      }
+      normalizedOutboxInput.now = consumedNowMs;
 
       sql.exec(
         "UPDATE orchestrator_tasks SET state = ?, version = ?, task_json = ?, updated_at = ? " +

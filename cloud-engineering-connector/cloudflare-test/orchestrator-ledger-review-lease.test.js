@@ -1,6 +1,8 @@
 import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
+import { canonicalJson } from "../orchestrator-protocol.js";
+import { verifyReviewerAssertion } from "../orchestrator-reviewer-identity.js";
 
 describe("OrchestratorLedger isolated reviewer lease schema", () => {
   it("exposes a separate reviewer-claim boundary that fails closed without reviewer authority", async () => {
@@ -46,6 +48,80 @@ describe("OrchestratorLedger isolated reviewer lease schema", () => {
         reason: "AUTHENTICATED_REVIEWER_REQUIRED",
       });
     });
+  });
+
+  it("verifies a canonical Ed25519 Reviewer assertion and rejects signature tampering", async () => {
+    const keyPair = await crypto.subtle.generateKey(
+      { name: "Ed25519" },
+      true,
+      ["sign", "verify"],
+    );
+    const publicKeyBytes = new Uint8Array(await crypto.subtle.exportKey("raw", keyPair.publicKey));
+    const encode = bytes => {
+      let binary = "";
+      for (const byte of bytes) binary += String.fromCharCode(byte);
+      return btoa(binary).replace(/=/g, "").replace(/\\+/g, "-").replace(/\\//g, "_");
+    };
+    const nowMs = Date.now();
+    const nowSeconds = Math.floor(nowMs / 1000);
+    const claims = {
+      aud: "orchestrator-ledger",
+      challengeNonce: "N".repeat(43),
+      commitSha: "c".repeat(40),
+      evidenceDigest: "e".repeat(64),
+      exp: nowSeconds + 45,
+      executorId: "executor-review-test",
+      iat: nowSeconds,
+      iss: "master-brain-reviewer",
+      jti: "review-jti-0123456789abcdef",
+      leaseGeneration: 0,
+      op: "claimCompletionReview",
+      policyVersion: "completion-policy-v1",
+      projectId: PROJECT_ID,
+      reviewRequestId: "review-request-ed25519",
+      role: "reviewer",
+      sub: "isolated-reviewer",
+      taskId: "task-review-ed25519",
+      taskVersion: 3,
+      tenantId: TENANT_ID,
+      v: 1,
+    };
+    const payload = encode(new TextEncoder().encode(canonicalJson(claims)));
+    const signedInput = `r1.reviewer-key-1.${payload}`;
+    const signature = new Uint8Array(await crypto.subtle.sign(
+      { name: "Ed25519" },
+      keyPair.privateKey,
+      new TextEncoder().encode(signedInput),
+    ));
+    const token = `${signedInput}.${encode(signature)}`;
+    const registry = canonicalJson({
+      "reviewer-key-1": {
+        notAfter: nowSeconds + 3600,
+        notBefore: nowSeconds - 60,
+        publicKey: encode(publicKeyBytes),
+        reviewerId: "isolated-reviewer",
+        status: "ACTIVE",
+      },
+    });
+
+    const verified = await verifyReviewerAssertion(registry, token, {
+      reviewerId: "isolated-reviewer",
+      nowMs,
+    });
+    expect(verified).toMatchObject({
+      reviewRequestId: "review-request-ed25519",
+      reviewerId: undefined,
+      sub: "isolated-reviewer",
+      role: "reviewer",
+      op: "claimCompletionReview",
+      kid: "reviewer-key-1",
+    });
+
+    const tampered = token.slice(0, -1) + (token.endsWith("A") ? "B" : "A");
+    await expect(verifyReviewerAssertion(registry, tampered, {
+      reviewerId: "isolated-reviewer",
+      nowMs,
+    })).rejects.toMatchObject({ code: "AUTHENTICATED_REVIEWER_REQUIRED" });
   });
 
   it("advertises schema v23 only when the dedicated review lease table exists", async () => {

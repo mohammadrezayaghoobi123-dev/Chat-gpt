@@ -3,6 +3,8 @@ import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { canonicalJson, sha256Canonical } from "../orchestrator-protocol.js";
 import { createAgentWorkerAssertion } from "../orchestrator-worker-identity.js";
+import { createTenantDirectoryAdminAssertion } from "../identity/tenant-directory-assertion.js";
+import { createTenantDirectoryAdapters } from "../identity/tenant-directory-adapter.js";
 import { createTaskWithAdmission } from "./task-admission-test-helper.js";
 
 const KEY_SET = JSON.stringify({ test: "a".repeat(64) });
@@ -56,7 +58,7 @@ async function workerAssertion(operation, taskId, now, extra = {}) {
   });
 }
 
-async function createReviewContext(instance, suffix) {
+async function createReviewContext(instance, suffix, { provisionReviewer = true } = {}) {
   instance.env.COMPLETION_REVIEW_POLICY_VERSION = "completion-policy-v1";
   const now = Date.now();
   const taskId = `review-submit-task-${suffix}`;
@@ -208,6 +210,71 @@ async function createReviewContext(instance, suffix) {
     taskId,
     leaseGeneration: 1,
   });
+
+  if (provisionReviewer) {
+    const directory = createTenantDirectoryAdapters(env.TENANT_DIRECTORY, TENANT_ID);
+    const reviewerMembership = await directory.membershipStore.getActiveMembership({
+      tenantId: TENANT_ID,
+      principalId: REVIEWER_ID,
+    });
+    if (!reviewerMembership) {
+      const membershipTarget = {
+        principalId: REVIEWER_ID,
+        membershipId: "membership-" + REVIEWER_ID,
+        role: "tenant-reviewer",
+        status: "active",
+        expectedVersion: 0,
+      };
+      const membershipNow = now + 5;
+      await directory.provisioningStore.upsertMembership({
+        assertion: await createTenantDirectoryAdminAssertion(KEY_SET, "test", {
+          subject: "tenant-directory-provisioner",
+          operation: "upsertMembership",
+          tenantId: TENANT_ID,
+          projectId: null,
+          nowMs: membershipNow,
+          target: membershipTarget,
+        }),
+        tenantId: TENANT_ID,
+        ...membershipTarget,
+        now: membershipNow,
+      });
+    }
+    const existingPolicy = await runInDurableObject(
+      env.TENANT_DIRECTORY.get(env.TENANT_DIRECTORY.idFromName(TENANT_ID)),
+      instance => instance.ctx.storage.sql.exec(
+        "SELECT version FROM tenant_project_policy_rules WHERE tenant_id = ? AND project_id = ? AND principal_id = ? AND action = ? AND resource_digest = '*'",
+        TENANT_ID, PROJECT_ID, REVIEWER_ID, "completion.review",
+      ).toArray()[0] ?? null,
+    );
+    if (!existingPolicy) {
+      const policyTarget = {
+        projectId: PROJECT_ID,
+        principalId: REVIEWER_ID,
+        action: "completion.review",
+        resourceDigest: "*",
+        effect: "allow",
+        policyVersion: "completion-review-test-v1",
+        status: "active",
+        expectedVersion: 0,
+      };
+      const policyNow = now + 6;
+      await directory.provisioningStore.upsertProjectPolicy({
+        assertion: await createTenantDirectoryAdminAssertion(KEY_SET, "test", {
+          subject: "tenant-directory-provisioner",
+          operation: "upsertProjectPolicy",
+          tenantId: TENANT_ID,
+          projectId: PROJECT_ID,
+          nowMs: policyNow,
+          target: policyTarget,
+        }),
+        tenantId: TENANT_ID,
+        ...policyTarget,
+        now: policyNow,
+      });
+    }
+  }
+
   return { keyPair, evidenceKeyPair, request, taskId, reviewRequestId, claimAssertion, completionEvidence, now };
 }
 
@@ -1020,7 +1087,7 @@ it("rejects a correctly signed completion attestation whose source digest differ
       env.ORCHESTRATOR_LEDGER.idFromName("completion-review-missing-tenant-membership"),
     );
     await runInDurableObject(ledger, async instance => {
-      const context = await createReviewContext(instance, "tenant-auth-missing");
+      const context = await createReviewContext(instance, "tenant-auth-missing", { provisionReviewer: false });
       const jti = "review-submit-tenant-auth-missing-0123456789";
       const reviewerAssertion = await submissionAssertion(
         context, supportedReport, jti,

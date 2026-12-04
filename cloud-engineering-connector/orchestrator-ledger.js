@@ -1622,14 +1622,39 @@ export class OrchestratorLedger extends DurableObject {
         END
       `);
       sql.exec(`
-        CREATE TRIGGER IF NOT EXISTS orchestrator_membership_authorization_fences_transition_guard
+        CREATE TRIGGER IF NOT EXISTS orchestrator_membership_authorization_fences_insert_guard
+        BEFORE INSERT ON orchestrator_membership_authorization_fences
+        WHEN NOT EXISTS (
+          SELECT 1 FROM orchestrator_membership_revocation_receipts r
+          WHERE r.transition_id=NEW.transition_id AND r.tenant_id=NEW.tenant_id
+            AND r.membership_id=NEW.membership_id AND r.principal_id=NEW.principal_id
+            AND r.membership_version=NEW.membership_version
+            AND r.authorization_epoch=NEW.authorization_epoch
+            AND r.previous_authorization_epoch=0
+        )
+        BEGIN
+          SELECT RAISE(ABORT, 'membership authorization fence requires a matching transition receipt');
+        END
+      `);
+      sql.exec("DROP TRIGGER IF EXISTS orchestrator_membership_authorization_fences_transition_guard");
+      sql.exec(`
+        CREATE TRIGGER orchestrator_membership_authorization_fences_transition_guard
         BEFORE UPDATE ON orchestrator_membership_authorization_fences
         WHEN OLD.tenant_id <> NEW.tenant_id OR OLD.membership_id <> NEW.membership_id OR
           OLD.principal_id <> NEW.principal_id OR
           NEW.transition_id = OLD.transition_id OR
           NEW.updated_at <= OLD.updated_at OR
           NEW.membership_version <> OLD.membership_version + 1 OR
-          NEW.authorization_epoch <> OLD.authorization_epoch + 1
+          NEW.authorization_epoch <> OLD.authorization_epoch + 1 OR
+          NOT EXISTS (
+            SELECT 1 FROM orchestrator_membership_revocation_receipts r
+            WHERE r.transition_id=NEW.transition_id AND r.tenant_id=NEW.tenant_id
+              AND r.membership_id=NEW.membership_id AND r.principal_id=NEW.principal_id
+              AND r.previous_membership_version=OLD.membership_version
+              AND r.previous_authorization_epoch=OLD.authorization_epoch
+              AND r.membership_version=NEW.membership_version
+              AND r.authorization_epoch=NEW.authorization_epoch
+          )
         BEGIN
           SELECT RAISE(ABORT, 'membership authorization fence transition is invalid');
         END
@@ -1650,6 +1675,25 @@ export class OrchestratorLedger extends DurableObject {
           fenced_lease_count INTEGER NOT NULL CHECK(fenced_lease_count >= 0),
           committed_at INTEGER NOT NULL CHECK(committed_at > 0)
         )
+      `);
+      sql.exec(`
+        CREATE TRIGGER IF NOT EXISTS orchestrator_membership_revocation_receipts_insert_guard
+        BEFORE INSERT ON orchestrator_membership_revocation_receipts
+        WHEN EXISTS (
+          SELECT 1 FROM orchestrator_membership_authorization_fences f
+          WHERE f.tenant_id=NEW.tenant_id AND f.membership_id=NEW.membership_id
+            AND (f.principal_id<>NEW.principal_id OR
+              f.membership_version<>NEW.previous_membership_version OR
+              f.authorization_epoch<>NEW.previous_authorization_epoch)
+        ) OR (
+          NOT EXISTS (
+            SELECT 1 FROM orchestrator_membership_authorization_fences f
+            WHERE f.tenant_id=NEW.tenant_id AND f.membership_id=NEW.membership_id
+          ) AND NEW.previous_authorization_epoch<>0
+        )
+        BEGIN
+          SELECT RAISE(ABORT, 'membership revocation receipt transition is out of order');
+        END
       `);
       sql.exec(`
         CREATE TRIGGER IF NOT EXISTS orchestrator_membership_revocation_receipts_immutable_fields
@@ -1828,6 +1872,28 @@ export class OrchestratorLedger extends DurableObject {
           "WHERE r.tenant_id=? AND l.reviewer_id=?",
         transition.tenantId, transition.principalId,
       ).one().count);
+      const receiptId = "membership-revocation-" + crypto.randomUUID();
+      sql.exec(
+        "INSERT INTO orchestrator_membership_revocation_receipts (" +
+          "receipt_id,transition_id,transition_jti,payload_digest,tenant_id,membership_id,principal_id," +
+          "previous_membership_version,membership_version,previous_authorization_epoch," +
+          "authorization_epoch,fenced_lease_count,committed_at" +
+        ") VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        receiptId,
+        transition.transitionId,
+        transition.jti,
+        payloadDigest,
+        transition.tenantId,
+        transition.membershipId,
+        transition.principalId,
+        transition.previousMembershipVersion,
+        transition.nextMembershipVersion,
+        transition.previousAuthorizationEpoch,
+        transition.nextAuthorizationEpoch,
+        fencedLeaseCount,
+        trustedNowMs,
+      );
+
       if (currentFence) {
         sql.exec(
           "UPDATE orchestrator_membership_authorization_fences SET membership_version=?, " +
@@ -1876,27 +1942,6 @@ export class OrchestratorLedger extends DurableObject {
         throw fail("Membership revocation did not fence every active Reviewer Lease.", "PERSISTENCE_VERIFICATION_FAILED");
       }
 
-      const receiptId = "membership-revocation-" + crypto.randomUUID();
-      sql.exec(
-        "INSERT INTO orchestrator_membership_revocation_receipts (" +
-          "receipt_id,transition_id,transition_jti,payload_digest,tenant_id,membership_id,principal_id," +
-          "previous_membership_version,membership_version,previous_authorization_epoch," +
-          "authorization_epoch,fenced_lease_count,committed_at" +
-        ") VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
-        receiptId,
-        transition.transitionId,
-        transition.jti,
-        payloadDigest,
-        transition.tenantId,
-        transition.membershipId,
-        transition.principalId,
-        transition.previousMembershipVersion,
-        transition.nextMembershipVersion,
-        transition.previousAuthorizationEpoch,
-        transition.nextAuthorizationEpoch,
-        fencedLeaseCount,
-        trustedNowMs,
-      );
       const persistedFence = sql.exec(
         "SELECT membership_version, authorization_epoch, transition_id FROM " +
           "orchestrator_membership_authorization_fences WHERE tenant_id=? AND membership_id=?",

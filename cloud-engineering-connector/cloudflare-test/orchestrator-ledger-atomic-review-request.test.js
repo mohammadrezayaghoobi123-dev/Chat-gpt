@@ -143,6 +143,7 @@ describe("OrchestratorLedger atomic completion review request", () => {
       expect(persistedRequest.commit_sha).toBe(task.commitSha);
       expect(persistedRequest.evidence_digest).toBe("e".repeat(64));
       expect(persistedRequest.status).toBe("PENDING");
+      expect(persistedRequest.challenge_nonce).toMatch(/^[A-Za-z0-9_-]{43}$/);
 
       const initialReviewLease = instance.ctx.storage.sql.exec(
         "SELECT reviewer_id, lease_generation, lease_until FROM orchestrator_completion_review_leases WHERE review_request_id = ?",
@@ -159,6 +160,10 @@ describe("OrchestratorLedger atomic completion review request", () => {
         reviewRequestId, TENANT_ID, PROJECT_ID,
       ).one();
       expect(outbox).toEqual({ event_type: "TASK_REVIEW_REQUESTED", status: "PENDING" });
+      expect(JSON.parse(instance.ctx.storage.sql.exec(
+        "SELECT payload_json FROM orchestrator_outbox_events WHERE event_id = ?",
+        reviewRequestId,
+      ).one().payload_json).challengeNonce).toBe(persistedRequest.challenge_nonce);
 
       const staleRelease = await instance.releaseLease({
         taskId,

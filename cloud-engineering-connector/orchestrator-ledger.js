@@ -104,13 +104,6 @@ function validLeaseMs(value) {
   }
 }
 
-function randomBase64Url(byteLength = 32) {
-  const bytes = crypto.getRandomValues(new Uint8Array(byteLength));
-  let binary = "";
-  for (const byte of bytes) binary += String.fromCharCode(byte);
-  return btoa(binary).replace(/=/g, "").replaceAll("+", "-").replaceAll("/", "_");
-}
-
 
 function advanceLedgerClock(sql, nowMs, clockDomain) {
   if (!Number.isSafeInteger(nowMs) || nowMs < 1 ||
@@ -1444,16 +1437,9 @@ export class OrchestratorLedger extends DurableObject {
       );
       if (!reviewRequestColumns.has("challenge_nonce")) {
         sql.exec(
-          "ALTER TABLE orchestrator_completion_review_requests ADD COLUMN challenge_nonce TEXT NOT NULL DEFAULT ''",
-        );
-      }
-      const nonceBackfill = sql.exec(
-        "SELECT review_request_id FROM orchestrator_completion_review_requests WHERE challenge_nonce = ''",
-      ).toArray();
-      for (const request of nonceBackfill) {
-        sql.exec(
-          "UPDATE orchestrator_completion_review_requests SET challenge_nonce = ? WHERE review_request_id = ? AND challenge_nonce = ''",
-          randomBase64Url(), request.review_request_id,
+          "ALTER TABLE orchestrator_completion_review_requests " +
+          "ADD COLUMN challenge_nonce TEXT NOT NULL DEFAULT '' " +
+          "CHECK(challenge_nonce = '' OR (length(challenge_nonce) = 43 AND challenge_nonce NOT GLOB '*[^A-Za-z0-9_-]*'))",
         );
       }
       sql.exec("DROP TRIGGER IF EXISTS orchestrator_completion_review_requests_immutable_fields");
@@ -1999,7 +1985,7 @@ export class OrchestratorLedger extends DurableObject {
         "SELECT reviewer_id, lease_generation, lease_until FROM orchestrator_completion_review_leases WHERE review_request_id = ?",
         reviewRequestId,
       ).toArray()[0];
-      const challengeNonce = existingRequest?.challenge_nonce || randomBase64Url();
+      const challengeNonce = existingRequest?.challenge_nonce || candidateChallengeNonce;
       const reviewPayload = {
         reviewRequestId,
         tenantId,

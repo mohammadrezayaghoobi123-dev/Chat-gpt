@@ -32,7 +32,6 @@ export const dashboardModel = Object.freeze({
       "Full-history Gitleaks scan on current Dashboard PR head 9097c49c (run 47181712028) scanned 6,328 commits and found no leaks; merge-resolution coverage completed for 189 commits (188 eligible, zero unsupported, zero unscanned). Allowlist-necessity proof was NOT RUN because the independent full-coordinate oracle and reviewed 16-scan legacy matrix are not implemented; that result remains UNKNOWN.",
       "The account's OpenClaw fork has no verified Master_Brain Task/Lease adapter. The bundled gbrain extension targets garrytan/gbrain (a separate project); llm-task is a generic JSON-only tool and openclaw-id-access is the OpenClaw remote-access UI, not tenant identity or executor authorization."
     ]
-  },    ]
   },
   production: { authorization: "NONE", state: "not-authorized" },
   statuses: {
@@ -62,7 +61,7 @@ export const dashboardModel = Object.freeze({
     { title: "Decision record", detail: "Record outcome, confidence, and what would change it." }
   ],
   releaseGates: [
-    { title: "Identity and ownership", state: "not-established", detail: "Draft v0.1 only: issuer, principal, tenant ownership, revocation, and service-owner approvals remain unresolved." },
+    { title: "Identity and ownership", state: "not-established", detail: "Draft v0.1 only: issuer, principal, tenant ownership, revocation, and service-owner approvals remain unresolved. Reviewer reservation source exists in open Draft PRs #577/#579 but does not establish common identity or live authority." },
     { title: "Versioned service contracts", state: "not-established", detail: "BrainEntry, Task Admission, Lease, Outbox, and executor contracts." },
     { title: "Isolated adapters", state: "unknown", detail: "No shared credentials or duplicate system-of-record ownership." },
     { title: "Staging failure semantics", state: "not-established", detail: "Replay, revocation, stale executor, lost acknowledgement, and rollback." },

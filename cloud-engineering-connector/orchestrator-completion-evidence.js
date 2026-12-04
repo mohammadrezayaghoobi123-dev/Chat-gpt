@@ -32,64 +32,93 @@ function decodeBase64Url(value, maxBytes) {
   return decoded;
 }
 
+const MAX_JSON_NESTING = 16;
+
+function isJsonWhitespaceCode(code) {
+  return code === 0x20 || code === 0x09 || code === 0x0a || code === 0x0d;
+}
+
+function skipJsonWhitespace(source, cursor) {
+  while (cursor < source.length && isJsonWhitespaceCode(source.charCodeAt(cursor))) cursor += 1;
+  return cursor;
+}
+
+function readJsonString(source, cursor) {
+  if (source[cursor] !== '"') throw new TypeError("Invalid JSON string.");
+  const start = cursor++;
+  while (cursor < source.length) {
+    const character = source[cursor];
+    if (character === "\\") {
+      if (cursor + 1 >= source.length) throw new TypeError("Invalid JSON escape.");
+      cursor += 2;
+      continue;
+    }
+    if (character === '"') {
+      return { value: JSON.parse(source.slice(start, cursor + 1)), next: cursor + 1 };
+    }
+    if (source.charCodeAt(cursor) < 0x20) throw new TypeError("Invalid JSON string.");
+    cursor += 1;
+  }
+  throw new TypeError("Unterminated JSON string.");
+}
+
+function isJsonValueDelimiter(source, cursor) {
+  if (cursor >= source.length) return true;
+  const character = source[cursor];
+  return isJsonWhitespaceCode(source.charCodeAt(cursor)) ||
+    character === "," || character === "}" || character === "]";
+}
+
+function scanUniqueJsonValue(source, cursor, depth) {
+  if (depth > MAX_JSON_NESTING) throw new TypeError("JSON nesting limit exceeded.");
+  cursor = skipJsonWhitespace(source, cursor);
+  const marker = source[cursor];
+  if (marker === '"') return readJsonString(source, cursor).next;
+  if (marker === "{") {
+    cursor = skipJsonWhitespace(source, cursor + 1);
+    const names = new Set();
+    if (source[cursor] === "}") return cursor + 1;
+    while (cursor < source.length) {
+      if (source[cursor] !== '"') throw new TypeError("Invalid JSON object key.");
+      const key = readJsonString(source, cursor);
+      if (names.has(key.value)) throw new TypeError("Duplicate JSON object key.");
+      names.add(key.value);
+      cursor = skipJsonWhitespace(source, key.next);
+      if (source[cursor] !== ":") throw new TypeError("Invalid JSON object member.");
+      cursor = scanUniqueJsonValue(source, cursor + 1, depth + 1);
+      cursor = skipJsonWhitespace(source, cursor);
+      if (source[cursor] === "}") return cursor + 1;
+      if (source[cursor] !== ",") throw new TypeError("Invalid JSON object delimiter.");
+      cursor = skipJsonWhitespace(source, cursor + 1);
+    }
+    throw new TypeError("Unterminated JSON object.");
+  }
+  if (marker === "[") {
+    cursor = skipJsonWhitespace(source, cursor + 1);
+    if (source[cursor] === "]") return cursor + 1;
+    while (cursor < source.length) {
+      cursor = scanUniqueJsonValue(source, cursor, depth + 1);
+      cursor = skipJsonWhitespace(source, cursor);
+      if (source[cursor] === "]") return cursor + 1;
+      if (source[cursor] !== ",") throw new TypeError("Invalid JSON array delimiter.");
+      cursor = skipJsonWhitespace(source, cursor + 1);
+    }
+    throw new TypeError("Unterminated JSON array.");
+  }
+  const start = cursor;
+  while (cursor < source.length && !isJsonValueDelimiter(source, cursor)) cursor += 1;
+  if (cursor === start) throw new TypeError("Invalid JSON value.");
+  return cursor;
+}
+
 function parseUniqueJson(source) {
   if (typeof source !== "string" || source.length > MAX_KEY_SET_BYTES) {
     throw new TypeError("Invalid key-set encoding.");
   }
-  let cursor = 0;
-  function whitespace() {
-    while (/[\\t\\n\\r ]/.test(source[cursor] ?? "\0")) cursor += 1;
+  const end = scanUniqueJsonValue(source, 0, 0);
+  if (skipJsonWhitespace(source, end) !== source.length) {
+    throw new TypeError("Unexpected trailing JSON content.");
   }
-  function string() {
-    const start = cursor++;
-    while (cursor < source.length) {
-      if (source[cursor] === "\\\\") { cursor += 2; continue; }
-      if (source[cursor] === '"') {
-        cursor += 1;
-        return JSON.parse(source.slice(start, cursor));
-      }
-      if (source.charCodeAt(cursor) < 0x20) throw new TypeError("Invalid JSON string.");
-      cursor += 1;
-    }
-    throw new TypeError("Unterminated JSON string.");
-  }
-  function value(depth) {
-    if (depth > 16) throw new TypeError("JSON nesting limit exceeded.");
-    whitespace();
-    if (source[cursor] === '"') { string(); return; }
-    if (source[cursor] === "{") {
-      cursor += 1; whitespace();
-      const names = new Set();
-      if (source[cursor] === "}") { cursor += 1; return; }
-      while (cursor < source.length) {
-        if (source[cursor] !== '"') throw new TypeError("Invalid JSON object key.");
-        const key = string();
-        if (names.has(key)) throw new TypeError("Duplicate JSON object key.");
-        names.add(key); whitespace();
-        if (source[cursor++] !== ":") throw new TypeError("Invalid JSON object member.");
-        value(depth + 1); whitespace();
-        if (source[cursor] === "}") { cursor += 1; return; }
-        if (source[cursor++] !== ",") throw new TypeError("Invalid JSON object delimiter.");
-        whitespace();
-      }
-      throw new TypeError("Unterminated JSON object.");
-    }
-    if (source[cursor] === "[") {
-      cursor += 1; whitespace();
-      if (source[cursor] === "]") { cursor += 1; return; }
-      while (cursor < source.length) {
-        value(depth + 1); whitespace();
-        if (source[cursor] === "]") { cursor += 1; return; }
-        if (source[cursor++] !== ",") throw new TypeError("Invalid JSON array delimiter.");
-      }
-      throw new TypeError("Unterminated JSON array.");
-    }
-    const start = cursor;
-    while (cursor < source.length && !/[\\s,}\\]]/.test(source[cursor])) cursor += 1;
-    if (cursor === start) throw new TypeError("Invalid JSON value.");
-  }
-  value(0); whitespace();
-  if (cursor !== source.length) throw new TypeError("Trailing JSON content.");
   return JSON.parse(source);
 }
 

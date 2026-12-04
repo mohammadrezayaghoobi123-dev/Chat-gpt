@@ -148,8 +148,31 @@ describe("OrchestratorLedger atomic completion review request", () => {
         reviewRequestId, TENANT_ID, PROJECT_ID,
       ).one();
       expect(outbox).toEqual({ event_type: "TASK_REVIEW_REQUESTED", status: "PENDING" });
+      expect(JSON.parse(instance.ctx.storage.sql.exec(
+        "SELECT payload_json FROM orchestrator_outbox_events WHERE event_id = ?",
+        reviewRequestId,
+      ).one().payload_json).commitSha).toBe(task.commitSha);
+      expect(() => instance.ctx.storage.sql.exec(
+        "UPDATE orchestrator_completion_review_requests SET evidence_digest = ? WHERE review_request_id = ?",
+        "9".repeat(64), reviewRequestId,
+      )).toThrow();
+      expect(() => instance.ctx.storage.sql.exec(
+        "DELETE FROM orchestrator_completion_review_requests WHERE review_request_id = ?",
+        reviewRequestId,
+      )).toThrow();
 
-      const retryAssertion = await assertion("beginCompletionReview", taskId, now + 5);
+      // A publisher may complete the Outbox event and a reviewer may advance
+      // request status before the original caller retries after response loss.
+      instance.ctx.storage.sql.exec(
+        "UPDATE orchestrator_completion_review_requests SET status = 'IN_PROGRESS', updated_at = ? WHERE review_request_id = ?",
+        now + 5, reviewRequestId,
+      );
+      instance.ctx.storage.sql.exec(
+        "UPDATE orchestrator_outbox_events SET status = 'COMPLETED', updated_at = ? WHERE event_id = ?",
+        now + 5, reviewRequestId,
+      );
+
+      const retryAssertion = await assertion("beginCompletionReview", taskId, now + 6);
       const replay = await instance.beginCompletionReview({
         taskId,
         tenantId: TENANT_ID,
@@ -161,14 +184,16 @@ describe("OrchestratorLedger atomic completion review request", () => {
         reviewRequestId,
         evidenceDigest: "e".repeat(64),
         policyVersion: "completion-policy-v1",
-        now: now + 5,
+        now: now + 6,
       });
       expect(replay).toMatchObject({
         started: true,
         replay: true,
         task: { taskId, state: "REVIEW_PENDING", version: current.version + 1 },
-        reviewRequest: { reviewRequestId, status: "PENDING" },
+        reviewRequest: { reviewRequestId, status: "IN_PROGRESS" },
       });
+
+      expect(replay.outbox.event.status).toBe("COMPLETED");
 
       const replayedAssertion = await instance.beginCompletionReview({
         taskId,
@@ -181,7 +206,7 @@ describe("OrchestratorLedger atomic completion review request", () => {
         reviewRequestId,
         evidenceDigest: "e".repeat(64),
         policyVersion: "completion-policy-v1",
-        now: now + 5,
+        now: now + 6,
       });
       expect(replayedAssertion).toEqual({
         started: false,

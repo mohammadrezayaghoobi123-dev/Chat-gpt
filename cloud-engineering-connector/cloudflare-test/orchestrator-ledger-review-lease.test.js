@@ -152,6 +152,11 @@ describe("OrchestratorLedger isolated reviewer lease schema", () => {
       expect(status.ok).toBe(true);
       expect(status.schemaVersion).toBe(24);
       expect(status.storage.completionReviewLeases).toBe(true);
+      expect(status.storage.completionReviewChallengeNonce).toBe(true);
+      const reviewRequestColumns = instance.ctx.storage.sql.exec(
+        "PRAGMA table_info(orchestrator_completion_review_requests)",
+      ).toArray().map(column => column.name);
+      expect(reviewRequestColumns).toContain("challenge_nonce");
       expect(tables).toContain("orchestrator_completion_review_leases");
     });
   });

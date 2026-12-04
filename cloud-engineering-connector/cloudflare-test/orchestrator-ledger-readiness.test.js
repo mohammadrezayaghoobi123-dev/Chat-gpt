@@ -43,6 +43,26 @@ describe("OrchestratorLedger readiness and integrity diagnostics", () => {
   });
 });
 
+  it("applies the v21 reconciliation index migration idempotently and verifies its partial predicate", async () => {
+    const ledger = ledgerFor("readiness-v21-idempotent-migration");
+    await runInDurableObject(ledger, async instance => {
+      instance.ensureSchema();
+      instance.ensureSchema();
+
+      const migrationRows = instance.ctx.storage.sql.exec(
+        "SELECT version FROM orchestrator_schema_migrations WHERE version = 21",
+      ).toArray();
+      const indexRows = instance.ctx.storage.sql.exec(
+        "SELECT sql FROM sqlite_master WHERE type='index' AND name='orchestrator_execution_leases_by_scope_expiry_task'",
+      ).toArray();
+
+      expect(migrationRows).toHaveLength(1);
+      expect(indexRows).toHaveLength(1);
+      expect(indexRows[0].sql).toContain("WHERE worker_id IS NOT NULL");
+      expect(instance.ping().ok).toBe(true);
+    });
+  });
+
 
 it("owns orchestration persistence without creating Brain Store tables", async () => {
   const ledger = ledgerFor("orchestration-ownership-boundary");

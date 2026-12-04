@@ -1724,13 +1724,6 @@ export class OrchestratorLedger extends DurableObject {
       return { created: false, reason: "TASK_ADMISSION_INVALID" };
     }
 
-    const nonceBytes = new Uint8Array(32);
-    crypto.getRandomValues(nonceBytes);
-    let nonceBinary = "";
-    for (const byte of nonceBytes) nonceBinary += String.fromCharCode(byte);
-    const candidateChallengeNonce = btoa(nonceBinary)
-      .replace(/=/g, "").replaceAll("+", "-").replaceAll("/", "_");
-
     let verifiedAssertion;
     try {
       verifiedAssertion = await verifyWorkerAssertion(
@@ -1988,6 +1981,13 @@ export class OrchestratorLedger extends DurableObject {
         leaseGeneration >= Number.MAX_SAFE_INTEGER) {
       throw fail("expectedVersion and leaseGeneration must be positive safe integers below the maximum.");
     }
+
+    const nonceBytes = new Uint8Array(32);
+    crypto.getRandomValues(nonceBytes);
+    let nonceBinary = "";
+    for (const byte of nonceBytes) nonceBinary += String.fromCharCode(byte);
+    const candidateChallengeNonce = btoa(nonceBinary)
+      .replace(/=/g, "").replaceAll("+", "-").replaceAll("/", "_");
 
     let verifiedAssertion;
     try {

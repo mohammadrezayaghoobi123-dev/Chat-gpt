@@ -46,10 +46,10 @@ function claims(overrides = {}) {
     iss: "tenant-directory-authorization",
     jti: "revocation-transition-jti-000001",
     membershipId: "membership-reviewer-01",
-    nextAuthorizationEpoch: 9,
+    nextAuthorizationEpoch: 1,
     nextMembershipVersion: 4,
     op: "revokeMembership",
-    previousAuthorizationEpoch: 8,
+    previousAuthorizationEpoch: 0,
     previousMembershipVersion: 3,
     principalId: "reviewer-principal-01",
     tenantId: "tenant-revocation-01",
@@ -78,7 +78,7 @@ describe("OrchestratorLedger atomic membership revocation fence", () => {
           membershipId: envelope.membershipId,
           principalId: envelope.principalId,
           membershipVersion: 4,
-          authorizationEpoch: 9,
+          authorizationEpoch: 1,
         },
       });
       const sql = instance.ctx.storage.sql;
@@ -91,7 +91,7 @@ describe("OrchestratorLedger atomic membership revocation fence", () => {
         membership_id: envelope.membershipId,
         principal_id: envelope.principalId,
         membership_version: 4,
-        authorization_epoch: 9,
+        authorization_epoch: 1,
       });
       expect(sql.exec(
         "SELECT transition_id FROM orchestrator_membership_revocation_receipts WHERE transition_id=?",
@@ -118,7 +118,7 @@ describe("OrchestratorLedger atomic membership revocation fence", () => {
 
       const substituted = await transitionAssertion(keyPair, {
         ...envelope,
-        nextAuthorizationEpoch: 10,
+        nextAuthorizationEpoch: 2,
         nextMembershipVersion: 5,
       });
       await expect(instance.applyMembershipRevocationFence({

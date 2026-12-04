@@ -113,3 +113,16 @@ Two candidate branches encode different revocation semantics and are not a singl
 - Cloud Engineering Connector CI `47403015398`: PASS, Node 224/224, Vitest 320/320 across 37 files, npm audit 0 vulnerabilities, syntax and Wrangler dry-run checks passed.
 - Full History Secret Scan `47403015488`: PASS, 6,617 commits, no leaks; merge-resolution 191 covered / 190 eligible / 0 unsupported / 0 unscanned. Allowlist necessity remains UNKNOWN / NOT RUN.
 - PR #580 is closed unmerged as stale-base; PR #582 is its rebased successor. Both are not merged; no deployment.
+
+
+### Reviewer workflow ancestry — exact dependency chain
+
+The active candidate lineage is **PR #572 → #573 → #577 → #579 → #582**. Their current base branches form a linear chain (each exact head is the next PR's base):
+
+- #572 `04c191731ccc414ba913bb5759c0dfb051e02858`: immutable Acceptance Contract reapplication; CI 220 Node / 314 Vitest, secret scan 6,509 commits, no leaks.
+- #573 `521c09a6209f0ca7dc3298e23ad88eeae1ee7bd0`: signed completion-evidence binding; CI 220 Node / 316 Vitest, secret scan 6,522 commits, no leaks.
+- #577 `a6aa8ae3a923ea64bfea5ad3e1c7cc4d25208d17`: TenantDirectory schema v10 and 30-second authorization reservations; CI 220 Node / 317 Vitest, secret scan 6,569 commits, no leaks.
+- #579 `4f057d0274c15d90cec13b654d63b4654aebe0a3`: atomic reservation consumption, canonical trusted-issuer binding, missing-trust no-mutation tests; CI 220 Node / 320 Vitest, secret scan 6,614 commits, no leaks.
+- #582 `2a20332b73f9b46d10405c145ab62ea9e74779ad`: authenticated MCP claim/submit tools; CI 224 Node / 320 Vitest, secret scan 6,617 commits, no leaks.
+
+All remain OPEN/DRAFT/UNMERGED. PR #576 is an alternate acceptance/evidence branch; PRs #575/#578 are an alternative membership-revocation design. Do not mix those branches into the active chain without explicit reconciliation.

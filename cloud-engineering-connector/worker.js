@@ -6,6 +6,7 @@ const MAX_FILE_BYTES = 100_000;
 const MAX_READ_FILE_BYTES = 100_000;
 const MAX_REQUEST_BYTES = 1_000_000;
 const MAX_GITHUB_RESPONSE_BYTES = 2_000_000;
+const MAX_REVIEW_REPORT_BYTES = 32_768;
 const ALLOWED_BASE_BRANCH = "feature/cloud-engineering-connector";
 const BLOCKED_PATHS = [/(^|\/)(?:\.git|\.github|\.ssh|\.aws|\.azure|\.kube|\.docker)(?:\/|$)/i, /(^|\/)\.config\/(?:gcloud|gh|containers|rclone)(?:\/|$)/i, /(^|\/)(?:\.env[^/]*|\.dev\.vars(?:\.[^/]*)?)(?:\/|$)/i, /(^|\/)(?:\.dockerconfigjson|\.htpasswd)$/i, /(^|\/)(?:terraform\.tfstate\.d|\.terraform)(?:\/|$)/i, /(^|\/)service[-_]?account[^/]*\.json$/i, /(^|\/)(?:secrets?|credentials?)(?:[._-][^/]*)?(?:\/|$)/i, /(^|\/)(?:id_(?:rsa|dsa|ecdsa|ed25519)(?:_sk)?|known_hosts|authorized_keys)$/i, /(^|\/)(?:\.npmrc|\.pypirc|\.netrc|\.gitconfig|\.git-credentials)$/i, /(?:^|\/)terraform\.tfstate(?:\.backup)?$/i, /\.(?:pem|key|p12|p8|pfx|tfvars|tfstate)$/i, /\.tfvars\.json$/i];
 const WRITE_BLOCKED_PATHS=[/(^|\/)(?:\.gitmodules|\.gitattributes|CODEOWNERS)$/i];
@@ -15,7 +16,9 @@ const TOOLS = [
 {name:"read_project_file",description:"Read a text file from a GitHub repository at a ref. Read-only.",inputSchema:{type:"object",properties:{owner:{type:"string"},repo:{type:"string"},path:{type:"string"},ref:{type:"string"}},required:["owner","repo","path"],additionalProperties:false}},
 {name:"engineering_standards",description:"Return mandatory operating standards for rigorous, evidence-aware software engineering assistance.",inputSchema:{type:"object",properties:{},additionalProperties:false}},
 {name:"architecture_review",description:"Return a strict architecture and engineering review rubric separating facts, assumptions, risks, evidence gaps, and required verification.",inputSchema:{type:"object",properties:{project_goal:{type:"string"},constraints:{type:"array",items:{type:"string"}},architecture_summary:{type:"string"},proposed_change:{type:"string"}},required:["project_goal","proposed_change"],additionalProperties:false}},
-{name:"create_change_pr",description:"Create an assistant/* branch and open a draft pull request containing proposed file changes. Never writes to base branch or merges. Protected paths and oversized changes are rejected.",inputSchema:{type:"object",properties:{owner:{type:"string",minLength:1,maxLength:100},repo:{type:"string",minLength:1,maxLength:100},tenant_id:{type:"string",minLength:1,maxLength:128},project_id:{type:"string",minLength:1,maxLength:128},base_branch:{type:"string",minLength:1,maxLength:255},title:{type:"string",minLength:1,maxLength:200},summary:{type:"string",minLength:1,maxLength:8000},files:{type:"array",minItems:1,maxItems:MAX_FILES,items:{type:"object",properties:{path:{type:"string",minLength:1,maxLength:240},content:{type:"string"}},required:["path","content"],additionalProperties:false}}},required:["owner","repo","tenant_id","project_id","base_branch","title","summary","files"],additionalProperties:false}}
+{name:"create_change_pr",description:"Create an assistant/* branch and open a draft pull request containing proposed file changes. Never writes to base branch or merges. Protected paths and oversized changes are rejected.",inputSchema:{type:"object",properties:{owner:{type:"string",minLength:1,maxLength:100},repo:{type:"string",minLength:1,maxLength:100},tenant_id:{type:"string",minLength:1,maxLength:128},project_id:{type:"string",minLength:1,maxLength:128},base_branch:{type:"string",minLength:1,maxLength:255},title:{type:"string",minLength:1,maxLength:200},summary:{type:"string",minLength:1,maxLength:8000},files:{type:"array",minItems:1,maxItems:MAX_FILES,items:{type:"object",properties:{path:{type:"string",minLength:1,maxLength:240},content:{type:"string"}},required:["path","content"],additionalProperties:false}}},required:["owner","repo","tenant_id","project_id","base_branch","title","summary","files"],additionalProperties:false}},
+{name:"claim_completion_review",description:"Claim a completion-review Lease for a tenant-scoped Task using a signed Reviewer assertion. Requires authenticated MCP service access and an active TenantDirectory Reviewer membership/policy.",inputSchema:{type:"object",properties:{tenant_id:{type:"string",minLength:1,maxLength:128,pattern:"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"},review_request_id:{type:"string",minLength:1,maxLength:128},reviewer_id:{type:"string",minLength:1,maxLength:128},reviewer_assertion:{type:"string",minLength:1,maxLength:8192}},required:["tenant_id","review_request_id","reviewer_id","reviewer_assertion"],additionalProperties:false}},
+{name:"submit_completion_review",description:"Submit a bounded completion-review report with a signed Reviewer assertion and evidence attestation. Requires authenticated MCP service access and an active TenantDirectory Reviewer membership/policy.",inputSchema:{type:"object",properties:{tenant_id:{type:"string",minLength:1,maxLength:128,pattern:"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"},review_request_id:{type:"string",minLength:1,maxLength:128},reviewer_id:{type:"string",minLength:1,maxLength:128},reviewer_assertion:{type:"string",minLength:1,maxLength:8192},review_report:{type:"object",properties:{outcome:{type:"string",enum:["SUPPORTED","PROVISIONALLY_SUPPORTED","UNKNOWN","DISPUTED","REJECTED"]},acceptance:{type:"object"},counterEvidence:{type:"array",minItems:1,items:{type:"object"}},alternatives:{type:"array",minItems:1,items:{type:"object"}},falsificationConditions:{type:"array",minItems:1,items:{type:"object"}},distinguishingTests:{type:"array",minItems:1,items:{type:"object"}},evidenceAttestation:{type:"object"}},required:["outcome","counterEvidence","alternatives","falsificationConditions","distinguishingTests","evidenceAttestation"],additionalProperties:true}},required:["tenant_id","review_request_id","reviewer_id","reviewer_assertion","review_report"],additionalProperties:false}}
 ];
 const SECURITY_HEADERS={
  "x-content-type-options":"nosniff",
@@ -209,7 +212,39 @@ function validateToolArguments(value,schema,path="$"){
  if(schema.type==="null")return value===null?null:path+" must be null.";
  return null;
 }
-async function callTool(name,args,env,principal){switch(name){case"project_inspect":return projectInspect(args,env);case"read_project_file":return readProjectFile(args,env);case"architecture_review":return architectureReview(args);case"engineering_standards":return engineeringStandards();case"create_change_pr":return createChangePr(args,env,principal);default:throw new Error("Unknown tool: "+name)}}
+function ledgerForTenant(env, tenantId) {
+ if(!env.ORCHESTRATOR_LEDGER||typeof env.ORCHESTRATOR_LEDGER.idFromName!=="function"||typeof env.ORCHESTRATOR_LEDGER.get!=="function")throw new Error("ORCHESTRATOR_LEDGER binding is not configured.");
+ return env.ORCHESTRATOR_LEDGER.get(env.ORCHESTRATOR_LEDGER.idFromName("tenant:"+tenantId));
+}
+function requireAuthenticatedReviewCaller(principal) {
+ if(!principal||principal.authenticated!==true)throw new Error("Completion-review tools require authenticated MCP service access.");
+}
+async function claimCompletionReviewTool(args,env,principal) {
+ requireAuthenticatedReviewCaller(principal);
+ const ledger=ledgerForTenant(env,args.tenant_id);
+ if(typeof ledger.claimCompletionReview!=="function")throw new Error("OrchestratorLedger claimCompletionReview method is unavailable.");
+ return ledger.claimCompletionReview({
+  reviewRequestId:args.review_request_id,
+  reviewerId:args.reviewer_id,
+  reviewerAssertion:args.reviewer_assertion,
+  now:Date.now(),
+ });
+}
+async function submitCompletionReviewTool(args,env,principal) {
+ requireAuthenticatedReviewCaller(principal);
+ const reportBytes=new TextEncoder().encode(JSON.stringify(args.review_report)).byteLength;
+ if(reportBytes>MAX_REVIEW_REPORT_BYTES)throw new Error("review_report exceeds the 32 KiB MCP input limit.");
+ const ledger=ledgerForTenant(env,args.tenant_id);
+ if(typeof ledger.submitCompletionReview!=="function")throw new Error("OrchestratorLedger submitCompletionReview method is unavailable.");
+ return ledger.submitCompletionReview({
+  reviewRequestId:args.review_request_id,
+  reviewerId:args.reviewer_id,
+  reviewerAssertion:args.reviewer_assertion,
+  reviewReport:args.review_report,
+  now:Date.now(),
+ });
+}
+async function callTool(name,args,env,principal){switch(name){case"project_inspect":return projectInspect(args,env);case"read_project_file":return readProjectFile(args,env);case"architecture_review":return architectureReview(args);case"engineering_standards":return engineeringStandards();case"create_change_pr":return createChangePr(args,env,principal);case"claim_completion_review":return claimCompletionReviewTool(args,env,principal);case"submit_completion_review":return submitCompletionReviewTool(args,env,principal);default:throw new Error("Unknown tool: "+name)}}
 async function enforceRateLimit(request,env,keyPrefix){const limiter=env.MCP_RATE_LIMITER;if(!limiter||typeof limiter.limit!=="function")return json({error:"rate_limiter_unavailable"},503);const clientIp=request.headers.get("cf-connecting-ip");const clientKey=clientIp&&clientIp.length<=128?rateLimitClientKey(clientIp):null;if(!clientKey)return json({error:"client_identity_unavailable"},503);let limitResult;try{limitResult=await limiter.limit({key:keyPrefix+clientKey})}catch{return json({error:"rate_limiter_unavailable"},503)}if(!limitResult||typeof limitResult.success!=="boolean")return json({error:"rate_limiter_unavailable"},503);if(limitResult.success===false)return json({error:"rate_limited"},429,{"retry-after":"60"});return null}
 const MAX_AUTHORIZATION_LENGTH=519;
 function constantTimeEqual(left,right){if(typeof left!=="string"||typeof right!=="string"||left.length>MAX_AUTHORIZATION_LENGTH||right.length>MAX_AUTHORIZATION_LENGTH)return false;let difference=left.length^right.length;for(let i=0;i<MAX_AUTHORIZATION_LENGTH;i++)difference|=(left.charCodeAt(i)||0)^(right.charCodeAt(i)||0);return difference===0}

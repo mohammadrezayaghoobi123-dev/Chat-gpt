@@ -148,6 +148,26 @@ describe("OrchestratorLedger atomic completion review request", () => {
         reviewRequestId, TENANT_ID, PROJECT_ID,
       ).one();
       expect(outbox).toEqual({ event_type: "TASK_REVIEW_REQUESTED", status: "PENDING" });
+
+      const staleRelease = await instance.releaseLease({
+        taskId,
+        tenantId: TENANT_ID,
+        projectId: PROJECT_ID,
+        workerId: WORKER_ID,
+        workerAssertion: await assertion("releaseLease", taskId, now + 5),
+        leaseGeneration: claim.leaseGeneration,
+        now: now + 5,
+      });
+      expect(staleRelease).toEqual({ released: false, reason: "LEASE_FENCE_MISMATCH" });
+      expect(instance.ctx.storage.sql.exec(
+        "SELECT worker_id, lease_generation, lease_until FROM orchestrator_execution_leases WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
+        taskId, TENANT_ID, PROJECT_ID,
+      ).one()).toEqual({
+        worker_id: null,
+        lease_generation: claim.leaseGeneration + 1,
+        lease_until: 0,
+      });
+
       expect(JSON.parse(instance.ctx.storage.sql.exec(
         "SELECT payload_json FROM orchestrator_outbox_events WHERE event_id = ?",
         reviewRequestId,

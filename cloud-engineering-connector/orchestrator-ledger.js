@@ -170,7 +170,7 @@ function consumeReviewerAssertion(sql, assertion, nowMs) {
   if (existing) return null;
   sql.exec(
     "INSERT INTO orchestrator_consumed_assertions (jti, subject, role, operation, key_id, issued_at, expires_at, consumed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-    assertion.jti, assertion.sub, "reviewer", "claimCompletionReview",
+    assertion.jti, assertion.sub, "reviewer", assertion.op,
     assertion.kid, assertion.iat, assertion.exp, nowSeconds,
   );
   return effectiveNowMs;
@@ -369,6 +369,33 @@ function outboxFromRow(row) {
     nextAttemptAt: row.next_attempt_at ?? 0,
     lastErrorCode: row.last_error_code ?? null,
     deadLetteredAt: row.dead_lettered_at ?? null,
+  };
+}
+
+function completionReviewReceiptFromRow(row) {
+  if (!row) return null;
+  return {
+    receiptId: row.receipt_id,
+    reviewRequestId: row.review_request_id,
+    taskId: row.task_id,
+    tenantId: row.tenant_id,
+    projectId: row.project_id,
+    taskVersion: row.task_version,
+    taskVersionAfter: row.task_version_after,
+    reviewerId: row.reviewer_id,
+    leaseGeneration: row.lease_generation,
+    outcome: row.review_outcome,
+    reviewReportDigest: row.review_report_digest,
+    reviewReport: parseJson(row.review_report_json, "completion review report"),
+    commitSha: row.commit_sha,
+    evidenceDigest: row.evidence_digest,
+    policyVersion: row.policy_version,
+    reviewerKeyId: row.reviewer_key_id,
+    reviewerJti: row.reviewer_jti,
+    taskStateBefore: row.task_state_before,
+    taskStateAfter: row.task_state_after,
+    requestStatusAfter: row.request_status_after,
+    createdAt: row.created_at,
   };
 }
 
@@ -1481,6 +1508,60 @@ export class OrchestratorLedger extends DurableObject {
         );
       }
 
+      // Schema v24 persists one immutable receipt per review-request/lease generation.
+      sql.exec(`
+        CREATE TABLE IF NOT EXISTS orchestrator_completion_review_receipts (
+          receipt_id TEXT PRIMARY KEY NOT NULL,
+          review_request_id TEXT NOT NULL REFERENCES orchestrator_completion_review_requests(review_request_id),
+          task_id TEXT NOT NULL,
+          tenant_id TEXT NOT NULL,
+          project_id TEXT NOT NULL,
+          task_version INTEGER NOT NULL CHECK(task_version > 0),
+          task_version_after INTEGER NOT NULL CHECK(task_version_after >= task_version),
+          reviewer_id TEXT NOT NULL,
+          lease_generation INTEGER NOT NULL CHECK(lease_generation > 0),
+          review_outcome TEXT NOT NULL CHECK(review_outcome IN (
+            'SUPPORTED','PROVISIONALLY_SUPPORTED','UNKNOWN','DISPUTED','REJECTED'
+          )),
+          review_report_digest TEXT NOT NULL CHECK(length(review_report_digest) = 64 AND review_report_digest NOT GLOB '*[^0-9a-f]*'),
+          review_report_json TEXT NOT NULL CHECK(json_valid(review_report_json)),
+          commit_sha TEXT NOT NULL CHECK(length(commit_sha) = 40 AND commit_sha NOT GLOB '*[^0-9a-f]*'),
+          evidence_digest TEXT NOT NULL CHECK(length(evidence_digest) = 64 AND evidence_digest NOT GLOB '*[^0-9a-f]*'),
+          policy_version TEXT NOT NULL,
+          reviewer_key_id TEXT NOT NULL,
+          reviewer_jti TEXT NOT NULL UNIQUE,
+          assertion_digest TEXT NOT NULL CHECK(length(assertion_digest) = 64 AND assertion_digest NOT GLOB '*[^0-9a-f]*'),
+          task_state_before TEXT NOT NULL,
+          task_state_after TEXT NOT NULL,
+          request_status_after TEXT NOT NULL CHECK(request_status_after IN ('IN_PROGRESS','ACCEPTED','REJECTED','DISPUTED')),
+          created_at INTEGER NOT NULL,
+          UNIQUE(review_request_id, lease_generation)
+        )
+      `);
+      sql.exec(`
+        CREATE TRIGGER IF NOT EXISTS orchestrator_completion_review_receipts_immutable_fields
+        BEFORE UPDATE ON orchestrator_completion_review_receipts
+        BEGIN
+          SELECT RAISE(ABORT, 'completion review receipts are immutable');
+        END
+      `);
+      sql.exec(`
+        CREATE TRIGGER IF NOT EXISTS orchestrator_completion_review_receipts_no_delete
+        BEFORE DELETE ON orchestrator_completion_review_receipts
+        BEGIN
+          SELECT RAISE(ABORT, 'completion review receipts cannot be deleted');
+        END
+      `);
+      const reviewReceiptMigration = sql.exec(
+        "SELECT version FROM orchestrator_schema_migrations WHERE version = 24",
+      ).toArray()[0];
+      if (!reviewReceiptMigration) {
+        sql.exec(
+          "INSERT INTO orchestrator_schema_migrations (version, applied_at, description) VALUES (24, ?, ?)",
+          Date.now(),
+          "Persist immutable signed completion review receipts",
+        );
+      }
 
     });
   }
@@ -1504,20 +1585,24 @@ export class OrchestratorLedger extends DurableObject {
       "orchestrator_execution_start_attempts",
       "orchestrator_completion_review_requests",
       "orchestrator_completion_review_leases",
+      "orchestrator_completion_review_receipts",
     ].every(name => tableNames.has(name));
     const reconciliationIndexOk = hasExpectedReconciliationIndex(this.ctx.storage.sql);
     const completionReviewLeases = tableNames.has("orchestrator_completion_review_leases");
+    const completionReviewReceipts = tableNames.has("orchestrator_completion_review_receipts");
     const reviewRequestColumns = new Set(
       this.ctx.storage.sql.exec("PRAGMA table_info(orchestrator_completion_review_requests)")
         .toArray().map(column => column.name),
     );
     const completionReviewChallengeNonce = reviewRequestColumns.has("challenge_nonce");
     return {
-      ok: Number(result.ok) === 1 && requiredTablesOk && reconciliationIndexOk && completionReviewChallengeNonce,
-      schemaVersion: 23,
+      ok: Number(result.ok) === 1 && requiredTablesOk && reconciliationIndexOk &&
+        completionReviewChallengeNonce && completionReviewReceipts,
+      schemaVersion: 24,
       storage: {
         requiredTables: requiredTablesOk,
         completionReviewLeases,
+        completionReviewReceipts,
         completionReviewChallengeNonce,
         reconciliationIndex: reconciliationIndexOk,
       },
@@ -2033,6 +2118,428 @@ export class OrchestratorLedger extends DurableObject {
         reviewerId,
         leaseGeneration: nextGeneration,
         leaseUntil,
+      };
+    });
+  }
+
+  async submitCompletionReview({
+    reviewRequestId, reviewerId, reviewerAssertion, reviewReport, now,
+  } = {}) {
+    const reviewerKeyRegistry = this.env?.COMPLETION_REVIEWER_PUBLIC_KEYS;
+    if (typeof reviewerKeyRegistry !== "string" ||
+        reviewerKeyRegistry.length < 2 || reviewerKeyRegistry.length > 8192) {
+      return { submitted: false, reason: "REVIEWER_AUTHORITY_NOT_CONFIGURED" };
+    }
+    if (typeof reviewerAssertion !== "string") {
+      return { submitted: false, reason: "REVIEWER_ASSERTION_REQUIRED" };
+    }
+    identifier(reviewRequestId, "reviewRequestId");
+    identifier(reviewerId, "reviewerId");
+    timestamp(now);
+
+    const reviewOutcomes = new Set([
+      "SUPPORTED", "PROVISIONALLY_SUPPORTED", "UNKNOWN", "DISPUTED", "REJECTED",
+    ]);
+    if (!reviewReport || typeof reviewReport !== "object" || Array.isArray(reviewReport) ||
+        !reviewOutcomes.has(reviewReport.outcome)) {
+      return { submitted: false, reason: "INVALID_REVIEW_REPORT" };
+    }
+    const requiredEvidenceSections = [
+      "counterEvidence", "alternatives", "falsificationConditions", "distinguishingTests",
+    ];
+    if (requiredEvidenceSections.some(section =>
+      !Array.isArray(reviewReport[section]) ||
+      reviewReport[section].length === 0 ||
+      reviewReport[section].some(item =>
+        !item || typeof item !== "object" || Array.isArray(item)))) {
+      return { submitted: false, reason: "REVIEW_EVIDENCE_INCOMPLETE" };
+    }
+    if (["SUPPORTED", "PROVISIONALLY_SUPPORTED"].includes(reviewReport.outcome) &&
+        (!reviewReport.acceptance ||
+         typeof reviewReport.acceptance !== "object" ||
+         Array.isArray(reviewReport.acceptance) ||
+         reviewReport.acceptance.passed !== true ||
+         !Array.isArray(reviewReport.acceptance.criteria) ||
+         reviewReport.acceptance.criteria.length === 0 ||
+         !reviewReport.acceptance.criteria.every(item =>
+           item && typeof item === "object" && !Array.isArray(item) && item.passed === true))) {
+      return { submitted: false, reason: "ACCEPTANCE_NOT_PASSED" };
+    }
+
+    let reviewReportJson;
+    try {
+      reviewReportJson = serializeBounded(reviewReport, "completion review report");
+    } catch (error) {
+      return {
+        submitted: false,
+        reason: typeof error?.code === "string" ? error.code : "INVALID_REVIEW_REPORT",
+      };
+    }
+    const reviewReportDigest = await sha256Canonical(reviewReport);
+    const assertionDigest = await sha256Canonical({ assertion: reviewerAssertion });
+    const trustedNowMs = Date.now();
+    let verifiedReviewer;
+    try {
+      verifiedReviewer = await verifyReviewerAssertion(
+        reviewerKeyRegistry,
+        reviewerAssertion,
+        { reviewerId, nowMs: trustedNowMs, operation: "submitCompletionReview" },
+      );
+    } catch {
+      return { submitted: false, reason: "AUTHENTICATED_REVIEWER_REQUIRED" };
+    }
+    if (verifiedReviewer.reviewRequestId !== reviewRequestId ||
+        verifiedReviewer.reviewOutcome !== reviewReport.outcome ||
+        verifiedReviewer.reviewReportDigest !== reviewReportDigest) {
+      return { submitted: false, reason: "REVIEWER_ASSERTION_SCOPE_MISMATCH" };
+    }
+
+    const receiptId = "review-receipt-" + await sha256Canonical({
+      reviewRequestId,
+      leaseGeneration: verifiedReviewer.leaseGeneration,
+    });
+    const sql = this.ctx.storage.sql;
+    return this.ctx.storage.transactionSync(() => {
+      const effectiveNowMs = advanceLedgerClock(
+        sql, trustedNowMs, "worker:reviewer:" + reviewerId,
+      );
+      if (effectiveNowMs === null) {
+        return { submitted: false, reason: "AUTHENTICATED_REVIEWER_REQUIRED" };
+      }
+      const request = sql.exec(
+        "SELECT * FROM orchestrator_completion_review_requests WHERE review_request_id = ?",
+        reviewRequestId,
+      ).toArray()[0];
+      if (!request) return { submitted: false, reason: "REVIEW_REQUEST_NOT_FOUND" };
+
+      const claimsMatch =
+        request.tenant_id === verifiedReviewer.tenantId &&
+        request.project_id === verifiedReviewer.projectId &&
+        request.task_id === verifiedReviewer.taskId &&
+        request.task_version === verifiedReviewer.taskVersion &&
+        request.executor_id === verifiedReviewer.executorId &&
+        request.commit_sha === verifiedReviewer.commitSha &&
+        request.evidence_digest === verifiedReviewer.evidenceDigest &&
+        request.policy_version === verifiedReviewer.policyVersion &&
+        request.challenge_nonce === verifiedReviewer.challengeNonce;
+      if (!claimsMatch) {
+        return { submitted: false, reason: "REVIEWER_ASSERTION_SCOPE_MISMATCH" };
+      }
+      if (request.executor_id === reviewerId) {
+        return { submitted: false, reason: "REVIEWER_MUST_BE_DISTINCT_FROM_EXECUTOR" };
+      }
+
+      const existingReceipt = sql.exec(
+        "SELECT * FROM orchestrator_completion_review_receipts " +
+          "WHERE review_request_id = ? AND lease_generation = ?",
+        reviewRequestId, verifiedReviewer.leaseGeneration,
+      ).toArray()[0];
+      if (existingReceipt) {
+        const exactReplay =
+          existingReceipt.receipt_id === receiptId &&
+          existingReceipt.reviewer_id === reviewerId &&
+          existingReceipt.review_outcome === reviewReport.outcome &&
+          existingReceipt.review_report_digest === reviewReportDigest &&
+          existingReceipt.commit_sha === request.commit_sha &&
+          existingReceipt.evidence_digest === request.evidence_digest &&
+          existingReceipt.policy_version === request.policy_version;
+        if (!exactReplay) {
+          return { submitted: false, reason: "REVIEW_RECEIPT_CONFLICT" };
+        }
+        if (existingReceipt.assertion_digest !== assertionDigest) {
+          const consumedReplayNowMs = consumeReviewerAssertion(
+            sql, verifiedReviewer, effectiveNowMs,
+          );
+          if (consumedReplayNowMs === null) {
+            return { submitted: false, reason: "AUTHENTICATED_REVIEWER_REQUIRED" };
+          }
+        } else {
+          const consumedOriginal = sql.exec(
+            "SELECT jti FROM orchestrator_consumed_assertions WHERE jti = ? " +
+              "AND subject = ? AND operation = 'submitCompletionReview'",
+            verifiedReviewer.jti, reviewerId,
+          ).toArray()[0];
+          if (!consumedOriginal) {
+            throw fail("Review receipt has no matching consumed Reviewer JTI.", "LEDGER_SCHEMA_CORRUPT");
+          }
+        }
+        const currentTaskRow = sql.exec(
+          "SELECT * FROM orchestrator_tasks WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
+          request.task_id, request.tenant_id, request.project_id,
+        ).toArray()[0];
+        const existingOutbox = sql.exec(
+          "SELECT * FROM orchestrator_outbox_events WHERE event_id = ? AND tenant_id = ? AND project_id = ?",
+          receiptId, request.tenant_id, request.project_id,
+        ).toArray()[0];
+        if (!currentTaskRow || !existingOutbox ||
+            existingOutbox.event_type !== "TASK_REVIEW_SUBMITTED") {
+          throw fail("Review receipt replay is missing its Task or Outbox record.", "LEDGER_SCHEMA_CORRUPT");
+        }
+        return {
+          submitted: true,
+          replay: true,
+          outcome: existingReceipt.review_outcome,
+          task: taskFromRow(currentTaskRow),
+          reviewReceipt: completionReviewReceiptFromRow(existingReceipt),
+          outbox: { enqueued: false, replay: true, event: outboxFromRow(existingOutbox) },
+        };
+      }
+
+      if (request.status !== "IN_PROGRESS") {
+        return { submitted: false, reason: "REVIEW_REQUEST_NOT_SUBMITTABLE" };
+      }
+      const taskRow = sql.exec(
+        "SELECT * FROM orchestrator_tasks WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
+        request.task_id, request.tenant_id, request.project_id,
+      ).toArray()[0];
+      if (!taskRow || !hasTaskAdmissionReceipt(sql, {
+        taskId: request.task_id,
+        tenantId: request.tenant_id,
+        projectId: request.project_id,
+      })) {
+        return { submitted: false, reason: "TASK_ADMISSION_REQUIRED" };
+      }
+      const currentTask = taskFromRow(taskRow);
+      if (currentTask.state !== "REVIEW_PENDING" ||
+          currentTask.version !== request.task_version ||
+          currentTask.commitSha !== request.commit_sha) {
+        return { submitted: false, reason: "REVIEW_REQUEST_STALE" };
+      }
+
+      const lease = sql.exec(
+        "SELECT reviewer_id, lease_generation, lease_until FROM orchestrator_completion_review_leases " +
+          "WHERE review_request_id = ?",
+        reviewRequestId,
+      ).toArray()[0];
+      if (!lease) return { submitted: false, reason: "REVIEW_LEASE_NOT_FOUND" };
+      if (verifiedReviewer.leaseGeneration !== lease.lease_generation) {
+        return { submitted: false, reason: "REVIEW_LEASE_GENERATION_MISMATCH" };
+      }
+      const transitionNowMs = Math.max(effectiveNowMs, currentTask.updatedAt);
+      if (lease.reviewer_id !== reviewerId || lease.lease_until <= transitionNowMs) {
+        return { submitted: false, reason: "REVIEW_LEASE_NOT_ACTIVE" };
+      }
+      if (lease.lease_generation >= Number.MAX_SAFE_INTEGER) {
+        return { submitted: false, reason: "REVIEW_LEASE_GENERATION_EXHAUSTED" };
+      }
+
+      const provisionalCompletionAuthorized =
+        this.env?.COMPLETION_REVIEW_ALLOW_PROVISIONAL_COMPLETION === "true" &&
+        this.env?.COMPLETION_REVIEW_PROVISIONAL_POLICY_VERSION === request.policy_version;
+      let nextState = currentTask.state;
+      let nextRequestStatus = "IN_PROGRESS";
+      if (reviewReport.outcome === "SUPPORTED" ||
+          (reviewReport.outcome === "PROVISIONALLY_SUPPORTED" && provisionalCompletionAuthorized)) {
+        nextState = "COMPLETED";
+        nextRequestStatus = "ACCEPTED";
+      } else if (reviewReport.outcome === "DISPUTED") {
+        nextState = "DISPUTED";
+        nextRequestStatus = "DISPUTED";
+      } else if (reviewReport.outcome === "REJECTED") {
+        nextState = "BLOCKED";
+        nextRequestStatus = "REJECTED";
+      }
+
+      const actor = {
+        id: reviewerId,
+        role: "reviewer",
+        authenticated: true,
+        identityVerified: true,
+      };
+      const transitionEvidence = {
+        reviewRequestId,
+        reviewOutcome: reviewReport.outcome,
+        reviewReceiptId: receiptId,
+        reviewReportDigest,
+        evidenceDigest: request.evidence_digest,
+        policyVersion: request.policy_version,
+        commitSha: request.commit_sha,
+      };
+      if (nextState === "COMPLETED") {
+        transitionEvidence.acceptance = reviewReport.acceptance;
+        transitionEvidence.approval = {
+          reviewerId,
+          executorId: request.executor_id,
+          independent: true,
+          commitSha: request.commit_sha,
+        };
+      }
+      let nextTask = currentTask;
+      let nextTaskJson = taskRow.task_json;
+      const taskChanged = nextState !== currentTask.state;
+      if (taskChanged) {
+        try {
+          nextTask = transitionTaskCore({
+            task: currentTask,
+            expectedVersion: currentTask.version,
+            nextState,
+            actor,
+            evidence: transitionEvidence,
+            now: transitionNowMs,
+          });
+          nextTaskJson = serializeBounded(nextTask, "task");
+        } catch (error) {
+          if (typeof error?.code === "string") {
+            return { submitted: false, reason: error.code };
+          }
+          throw error;
+        }
+      }
+
+      const outboxPayload = {
+        receiptId,
+        reviewRequestId,
+        taskId: request.task_id,
+        tenantId: request.tenant_id,
+        projectId: request.project_id,
+        taskVersion: request.task_version,
+        taskVersionAfter: nextTask.version,
+        reviewerId,
+        leaseGeneration: lease.lease_generation,
+        outcome: reviewReport.outcome,
+        reviewReportDigest,
+        taskStateAfter: nextTask.state,
+        requestStatusAfter: nextRequestStatus,
+        policyVersion: request.policy_version,
+      };
+      let normalizedOutboxInput;
+      try {
+        normalizedOutboxInput = validateOutboxInput({
+          eventId: receiptId,
+          tenantId: request.tenant_id,
+          projectId: request.project_id,
+          idempotencyKey: receiptId,
+          taskId: request.task_id,
+          eventType: "TASK_REVIEW_SUBMITTED",
+          payload: outboxPayload,
+          now: transitionNowMs,
+        });
+      } catch (error) {
+        return {
+          submitted: false,
+          reason: typeof error?.code === "string" ? error.code : "INVALID_REVIEW_OUTBOX",
+        };
+      }
+
+      const consumedNowMs = consumeReviewerAssertion(sql, verifiedReviewer, transitionNowMs);
+      if (consumedNowMs === null) {
+        return { submitted: false, reason: "AUTHENTICATED_REVIEWER_REQUIRED" };
+      }
+      normalizedOutboxInput.now = consumedNowMs;
+
+      sql.exec(
+        "INSERT INTO orchestrator_completion_review_receipts (" +
+          "receipt_id, review_request_id, task_id, tenant_id, project_id, task_version, " +
+          "task_version_after, reviewer_id, lease_generation, review_outcome, " +
+          "review_report_digest, review_report_json, commit_sha, evidence_digest, policy_version, " +
+          "reviewer_key_id, reviewer_jti, assertion_digest, task_state_before, task_state_after, " +
+          "request_status_after, created_at" +
+        ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        receiptId,
+        reviewRequestId,
+        request.task_id,
+        request.tenant_id,
+        request.project_id,
+        request.task_version,
+        nextTask.version,
+        reviewerId,
+        lease.lease_generation,
+        reviewReport.outcome,
+        reviewReportDigest,
+        reviewReportJson,
+        request.commit_sha,
+        request.evidence_digest,
+        request.policy_version,
+        verifiedReviewer.kid,
+        verifiedReviewer.jti,
+        assertionDigest,
+        currentTask.state,
+        nextTask.state,
+        nextRequestStatus,
+        consumedNowMs,
+      );
+
+      if (taskChanged) {
+        sql.exec(
+          "UPDATE orchestrator_tasks SET state = ?, version = ?, task_json = ?, updated_at = ? " +
+            "WHERE task_id = ? AND tenant_id = ? AND project_id = ? AND version = ? AND state = ?",
+          nextTask.state, nextTask.version, nextTaskJson, nextTask.updatedAt,
+          request.task_id, request.tenant_id, request.project_id,
+          currentTask.version, currentTask.state,
+        );
+      }
+      sql.exec(
+        "UPDATE orchestrator_completion_review_requests SET status = ?, updated_at = ? " +
+          "WHERE review_request_id = ? AND status = 'IN_PROGRESS'",
+        nextRequestStatus, consumedNowMs, reviewRequestId,
+      );
+      sql.exec(
+        "UPDATE orchestrator_completion_review_leases SET reviewer_id = NULL, " +
+          "lease_generation = lease_generation + 1, lease_until = 0, updated_at = ? " +
+          "WHERE review_request_id = ? AND reviewer_id = ? AND lease_generation = ? AND lease_until > ?",
+        consumedNowMs, reviewRequestId, reviewerId, lease.lease_generation, consumedNowMs,
+      );
+
+      const outboxResult = enqueueOutboxInTransaction(sql, normalizedOutboxInput);
+      if (!outboxResult.enqueued || outboxResult.conflict) {
+        throw fail("Review submission Outbox event was not uniquely enqueued; transaction rolled back.", "OUTBOX_CONFLICT");
+      }
+
+      const persistedTask = sql.exec(
+        "SELECT * FROM orchestrator_tasks WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
+        request.task_id, request.tenant_id, request.project_id,
+      ).toArray()[0];
+      const persistedRequest = sql.exec(
+        "SELECT status FROM orchestrator_completion_review_requests WHERE review_request_id = ?",
+        reviewRequestId,
+      ).toArray()[0];
+      const persistedLease = sql.exec(
+        "SELECT reviewer_id, lease_generation, lease_until FROM orchestrator_completion_review_leases " +
+          "WHERE review_request_id = ?",
+        reviewRequestId,
+      ).toArray()[0];
+      const persistedReceipt = sql.exec(
+        "SELECT * FROM orchestrator_completion_review_receipts WHERE receipt_id = ?",
+        receiptId,
+      ).toArray()[0];
+      const persistedOutbox = sql.exec(
+        "SELECT event_type, status, payload_json FROM orchestrator_outbox_events " +
+          "WHERE event_id = ? AND tenant_id = ? AND project_id = ?",
+        receiptId, request.tenant_id, request.project_id,
+      ).toArray()[0];
+      const consumedJti = sql.exec(
+        "SELECT subject, operation FROM orchestrator_consumed_assertions WHERE jti = ?",
+        verifiedReviewer.jti,
+      ).toArray()[0];
+      if (!persistedTask || persistedTask.state !== nextTask.state ||
+          persistedTask.version !== nextTask.version ||
+          persistedTask.task_json !== nextTaskJson ||
+          persistedRequest?.status !== nextRequestStatus ||
+          !persistedLease || persistedLease.reviewer_id !== null ||
+          persistedLease.lease_generation !== lease.lease_generation + 1 ||
+          persistedLease.lease_until !== 0 ||
+          !persistedReceipt || persistedReceipt.review_request_id !== reviewRequestId ||
+          persistedReceipt.review_report_digest !== reviewReportDigest ||
+          persistedReceipt.review_report_json !== reviewReportJson ||
+          persistedReceipt.reviewer_id !== reviewerId ||
+          persistedReceipt.lease_generation !== lease.lease_generation ||
+          persistedReceipt.reviewer_jti !== verifiedReviewer.jti ||
+          !persistedOutbox || persistedOutbox.event_type !== "TASK_REVIEW_SUBMITTED" ||
+          persistedOutbox.status !== "PENDING" ||
+          persistedOutbox.payload_json !== canonicalJson(outboxPayload) ||
+          consumedJti?.subject !== reviewerId ||
+          consumedJti?.operation !== "submitCompletionReview") {
+        throw fail("Completion review receipt, Task, Outbox, or Lease read-back verification failed; transaction rolled back.", "PERSISTENCE_VERIFICATION_FAILED");
+      }
+
+      if (taskChanged) syncClaimCandidateInTransaction(sql, request.task_id);
+      return {
+        submitted: true,
+        replay: false,
+        outcome: reviewReport.outcome,
+        task: taskFromRow(persistedTask),
+        reviewReceipt: completionReviewReceiptFromRow(persistedReceipt),
+        outbox: outboxResult,
       };
     });
   }

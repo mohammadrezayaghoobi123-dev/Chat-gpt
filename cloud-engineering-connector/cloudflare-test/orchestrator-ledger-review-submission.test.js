@@ -38,7 +38,7 @@ async function signCompletionEvidence(privateKey, kid, claims) {
 
 async function submitReview(instance, context, input) {
   const { omitCompletionEvidence, ...submission } = input;
-  return submitReview(instance, context, {
+  return instance.submitCompletionReview({
     ...submission,
     ...(omitCompletionEvidence ? {} : { completionEvidence: context.completionEvidence }),
   });
@@ -193,7 +193,8 @@ async function createReviewContext(instance, suffix) {
     expiresAt: Date.now() + 120_000,
   };
   const completionEvidence = await signCompletionEvidence(evidenceKeyPair.privateKey, "completion-key-1", evidenceClaims);
-  const claimAssertion = await signReviewer(keyPair.privateKey, claimClaims);  const claimed = await instance.claimCompletionReview({
+  const claimAssertion = await signReviewer(keyPair.privateKey, claimClaims);
+  const claimed = await instance.claimCompletionReview({
     reviewRequestId,
     reviewerId: REVIEWER_ID,
     reviewerAssertion: claimAssertion,

@@ -4,6 +4,7 @@ import { assertAgentRoundLimit } from "./orchestrator-protocol.js";
 import { canonicalJson, sha256Canonical, validateMessageEnvelope } from "./orchestrator-protocol.js";
 import { createAgentWorkerAssertion, verifyWorkerAssertion } from "./orchestrator-worker-identity.js";
 import { verifyReviewerAssertion } from "./orchestrator-reviewer-identity.js";
+import { verifyMembershipRevocationTransition } from "./orchestrator-authorization-transition.js";
 import { createTenantDirectoryAdapters } from "./identity/tenant-directory-adapter.js";
 import { verifyExecutionStartPermit } from "./orchestrator-execution-permit.js";
 import { isReconciliationEvidenceTimeValidAt, verifyReconciliationEvidence } from "./orchestrator-reconciliation-evidence.js";
@@ -1576,6 +1577,101 @@ export class OrchestratorLedger extends DurableObject {
         );
       }
 
+      // Schema v25 stores the current membership authorization fence and
+      // immutable receipts for signed cross-object revocation transitions.
+      sql.exec(`
+        CREATE TABLE IF NOT EXISTS orchestrator_membership_authorization_fences (
+          tenant_id TEXT NOT NULL,
+          membership_id TEXT NOT NULL,
+          principal_id TEXT NOT NULL,
+          membership_version INTEGER NOT NULL CHECK(membership_version > 0),
+          authorization_epoch INTEGER NOT NULL CHECK(authorization_epoch > 0),
+          transition_id TEXT NOT NULL,
+          updated_at INTEGER NOT NULL CHECK(updated_at > 0),
+          PRIMARY KEY(tenant_id, membership_id)
+        )
+      `);
+      sql.exec(`
+        CREATE TRIGGER IF NOT EXISTS orchestrator_membership_authorization_fences_no_delete
+        BEFORE DELETE ON orchestrator_membership_authorization_fences
+        BEGIN
+          SELECT RAISE(ABORT, 'membership authorization fences cannot be deleted');
+        END
+      `);
+      sql.exec(`
+        CREATE TRIGGER IF NOT EXISTS orchestrator_membership_authorization_fences_no_replace
+        BEFORE INSERT ON orchestrator_membership_authorization_fences
+        WHEN EXISTS (
+          SELECT 1 FROM orchestrator_membership_authorization_fences
+          WHERE tenant_id=NEW.tenant_id AND membership_id=NEW.membership_id
+        )
+        BEGIN
+          SELECT RAISE(ABORT, 'membership authorization fences cannot be replaced');
+        END
+      `);
+      sql.exec(`
+        CREATE TRIGGER IF NOT EXISTS orchestrator_membership_authorization_fences_transition_guard
+        BEFORE UPDATE ON orchestrator_membership_authorization_fences
+        WHEN OLD.tenant_id <> NEW.tenant_id OR OLD.membership_id <> NEW.membership_id OR
+          OLD.principal_id <> NEW.principal_id OR
+          NEW.membership_version <> OLD.membership_version + 1 OR
+          NEW.authorization_epoch <> OLD.authorization_epoch + 1
+        BEGIN
+          SELECT RAISE(ABORT, 'membership authorization fence transition is invalid');
+        END
+      `);
+      sql.exec(`
+        CREATE TABLE IF NOT EXISTS orchestrator_membership_revocation_receipts (
+          receipt_id TEXT PRIMARY KEY NOT NULL,
+          transition_id TEXT NOT NULL UNIQUE,
+          payload_digest TEXT NOT NULL CHECK(length(payload_digest)=64 AND payload_digest NOT GLOB '*[^0-9a-f]*'),
+          tenant_id TEXT NOT NULL,
+          membership_id TEXT NOT NULL,
+          principal_id TEXT NOT NULL,
+          previous_membership_version INTEGER NOT NULL CHECK(previous_membership_version > 0),
+          membership_version INTEGER NOT NULL CHECK(membership_version = previous_membership_version + 1),
+          previous_authorization_epoch INTEGER NOT NULL CHECK(previous_authorization_epoch >= 0),
+          authorization_epoch INTEGER NOT NULL CHECK(authorization_epoch = previous_authorization_epoch + 1),
+          fenced_lease_count INTEGER NOT NULL CHECK(fenced_lease_count >= 0),
+          committed_at INTEGER NOT NULL CHECK(committed_at > 0)
+        )
+      `);
+      sql.exec(`
+        CREATE TRIGGER IF NOT EXISTS orchestrator_membership_revocation_receipts_immutable_fields
+        BEFORE UPDATE ON orchestrator_membership_revocation_receipts
+        BEGIN
+          SELECT RAISE(ABORT, 'membership revocation receipts are immutable');
+        END
+      `);
+      sql.exec(`
+        CREATE TRIGGER IF NOT EXISTS orchestrator_membership_revocation_receipts_no_delete
+        BEFORE DELETE ON orchestrator_membership_revocation_receipts
+        BEGIN
+          SELECT RAISE(ABORT, 'membership revocation receipts cannot be deleted');
+        END
+      `);
+      sql.exec(`
+        CREATE TRIGGER IF NOT EXISTS orchestrator_membership_revocation_receipts_no_replace
+        BEFORE INSERT ON orchestrator_membership_revocation_receipts
+        WHEN EXISTS (
+          SELECT 1 FROM orchestrator_membership_revocation_receipts
+          WHERE receipt_id=NEW.receipt_id OR transition_id=NEW.transition_id
+        )
+        BEGIN
+          SELECT RAISE(ABORT, 'membership revocation receipts cannot be replaced');
+        END
+      `);
+      const revocationFenceMigration = sql.exec(
+        "SELECT version FROM orchestrator_schema_migrations WHERE version = 25",
+      ).toArray()[0];
+      if (!revocationFenceMigration) {
+        sql.exec(
+          "INSERT INTO orchestrator_schema_migrations (version, applied_at, description) VALUES (25, ?, ?)",
+          Date.now(),
+          "Add immutable membership revocation fences and receipts",
+        );
+      }
+
     });
   }
 
@@ -1599,6 +1695,8 @@ export class OrchestratorLedger extends DurableObject {
       "orchestrator_completion_review_requests",
       "orchestrator_completion_review_leases",
       "orchestrator_completion_review_receipts",
+      "orchestrator_membership_authorization_fences",
+      "orchestrator_membership_revocation_receipts",
     ].every(name => tableNames.has(name));
     const reconciliationIndexOk = hasExpectedReconciliationIndex(this.ctx.storage.sql);
     const completionReviewLeases = tableNames.has("orchestrator_completion_review_leases");
@@ -1611,15 +1709,184 @@ export class OrchestratorLedger extends DurableObject {
     return {
       ok: Number(result.ok) === 1 && requiredTablesOk && reconciliationIndexOk &&
         completionReviewChallengeNonce && completionReviewReceipts,
-      schemaVersion: 24,
+      schemaVersion: 25,
       storage: {
         requiredTables: requiredTablesOk,
         completionReviewLeases,
         completionReviewReceipts,
+        membershipAuthorizationFences: tableNames.has("orchestrator_membership_authorization_fences"),
+        membershipRevocationReceipts: tableNames.has("orchestrator_membership_revocation_receipts"),
         completionReviewChallengeNonce,
         reconciliationIndex: reconciliationIndexOk,
       },
     };
+  }
+
+  async applyMembershipRevocationFence({ transitionAssertion, now } = {}) {
+    const registry = this.env?.TENANT_AUTHORIZATION_TRANSITION_PUBLIC_KEYS;
+    if (typeof registry !== "string" || registry.length < 2 || registry.length > 8192) {
+      return { applied: false, replay: false, reason: "TRANSITION_AUTHORITY_NOT_CONFIGURED" };
+    }
+    try {
+      timestamp(now);
+    } catch {
+      return { applied: false, replay: false, reason: "INVALID_TRANSITION_INPUT" };
+    }
+
+    // The host clock, not the caller timestamp, determines assertion validity
+    // and the Ledger commit timestamp.
+    const trustedNowMs = Date.now();
+    let transition;
+    try {
+      transition = await verifyMembershipRevocationTransition(
+        registry, transitionAssertion, trustedNowMs,
+      );
+    } catch {
+      return { applied: false, replay: false, reason: "AUTHENTICATED_TRANSITION_REQUIRED" };
+    }
+    const payloadDigest = await sha256Canonical(transition);
+    const sql = this.ctx.storage.sql;
+    return this.ctx.storage.transactionSync(() => {
+      const existingReceipt = sql.exec(
+        "SELECT * FROM orchestrator_membership_revocation_receipts WHERE transition_id=?",
+        transition.transitionId,
+      ).toArray()[0];
+      if (existingReceipt) {
+        if (existingReceipt.payload_digest !== payloadDigest) {
+          return { applied: false, replay: false, reason: "TRANSITION_ID_CONFLICT" };
+        }
+        return {
+          applied: true,
+          replay: true,
+          transitionId: transition.transitionId,
+          receipt: {
+            receiptId: existingReceipt.receipt_id,
+            transitionId: existingReceipt.transition_id,
+            tenantId: existingReceipt.tenant_id,
+            membershipId: existingReceipt.membership_id,
+            principalId: existingReceipt.principal_id,
+            membershipVersion: existingReceipt.membership_version,
+            authorizationEpoch: existingReceipt.authorization_epoch,
+            fencedLeaseCount: existingReceipt.fenced_lease_count,
+            committedAt: existingReceipt.committed_at,
+          },
+        };
+      }
+
+      const currentFence = sql.exec(
+        "SELECT * FROM orchestrator_membership_authorization_fences WHERE tenant_id=? AND membership_id=?",
+        transition.tenantId, transition.membershipId,
+      ).toArray()[0];
+      if (currentFence) {
+        if (currentFence.principal_id !== transition.principalId ||
+            currentFence.membership_version !== transition.previousMembershipVersion ||
+            currentFence.authorization_epoch !== transition.previousAuthorizationEpoch) {
+          return { applied: false, replay: false, reason: "AUTHORIZATION_EPOCH_CONFLICT" };
+        }
+      } else if (transition.previousAuthorizationEpoch !== 0) {
+        // A first revocation establishes the Ledger projection from epoch zero.
+        // Subsequent transitions must chain from the exact persisted versions.
+        return { applied: false, replay: false, reason: "AUTHORIZATION_EPOCH_CONFLICT" };
+      }
+
+      const leaseGenerationOverflow = sql.exec(
+        "SELECT 1 AS overflow FROM orchestrator_completion_review_leases l " +
+          "JOIN orchestrator_completion_review_requests r ON r.review_request_id=l.review_request_id " +
+          "WHERE r.tenant_id=? AND l.reviewer_id=? AND l.lease_generation>=? LIMIT 1",
+        transition.tenantId, transition.principalId, Number.MAX_SAFE_INTEGER,
+      ).toArray()[0];
+      if (leaseGenerationOverflow) {
+        return { applied: false, replay: false, reason: "REVIEW_LEASE_GENERATION_EXHAUSTED" };
+      }
+
+      const fencedLeaseCount = Number(sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_completion_review_leases l " +
+          "JOIN orchestrator_completion_review_requests r ON r.review_request_id=l.review_request_id " +
+          "WHERE r.tenant_id=? AND l.reviewer_id=?",
+        transition.tenantId, transition.principalId,
+      ).one().count);
+      if (currentFence) {
+        sql.exec(
+          "UPDATE orchestrator_membership_authorization_fences SET membership_version=?, " +
+            "authorization_epoch=?, transition_id=?, updated_at=? " +
+            "WHERE tenant_id=? AND membership_id=? AND principal_id=? AND membership_version=? AND authorization_epoch=?",
+          transition.nextMembershipVersion,
+          transition.nextAuthorizationEpoch,
+          transition.transitionId,
+          trustedNowMs,
+          transition.tenantId,
+          transition.membershipId,
+          transition.principalId,
+          transition.previousMembershipVersion,
+          transition.previousAuthorizationEpoch,
+        );
+      } else {
+        sql.exec(
+          "INSERT INTO orchestrator_membership_authorization_fences " +
+            "(tenant_id,membership_id,principal_id,membership_version,authorization_epoch,transition_id,updated_at) " +
+            "VALUES (?,?,?,?,?,?,?)",
+          transition.tenantId,
+          transition.membershipId,
+          transition.principalId,
+          transition.nextMembershipVersion,
+          transition.nextAuthorizationEpoch,
+          transition.transitionId,
+          trustedNowMs,
+        );
+      }
+
+      sql.exec(
+        "UPDATE orchestrator_completion_review_leases SET reviewer_id=NULL, " +
+          "lease_generation=lease_generation+1, lease_until=0, updated_at=? " +
+          "WHERE reviewer_id=? AND review_request_id IN (" +
+          "SELECT review_request_id FROM orchestrator_completion_review_requests WHERE tenant_id=?)",
+        trustedNowMs, transition.principalId, transition.tenantId,
+      );
+
+      const receiptId = "membership-revocation-" + crypto.randomUUID();
+      sql.exec(
+        "INSERT INTO orchestrator_membership_revocation_receipts (" +
+          "receipt_id,transition_id,payload_digest,tenant_id,membership_id,principal_id," +
+          "previous_membership_version,membership_version,previous_authorization_epoch," +
+          "authorization_epoch,fenced_lease_count,committed_at" +
+        ") VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+        receiptId,
+        transition.transitionId,
+        payloadDigest,
+        transition.tenantId,
+        transition.membershipId,
+        transition.principalId,
+        transition.previousMembershipVersion,
+        transition.nextMembershipVersion,
+        transition.previousAuthorizationEpoch,
+        transition.nextAuthorizationEpoch,
+        fencedLeaseCount,
+        trustedNowMs,
+      );
+      return {
+        applied: true,
+        replay: false,
+        transitionId: transition.transitionId,
+        fence: {
+          tenantId: transition.tenantId,
+          membershipId: transition.membershipId,
+          principalId: transition.principalId,
+          membershipVersion: transition.nextMembershipVersion,
+          authorizationEpoch: transition.nextAuthorizationEpoch,
+        },
+        receipt: {
+          receiptId,
+          transitionId: transition.transitionId,
+          tenantId: transition.tenantId,
+          membershipId: transition.membershipId,
+          principalId: transition.principalId,
+          membershipVersion: transition.nextMembershipVersion,
+          authorizationEpoch: transition.nextAuthorizationEpoch,
+          fencedLeaseCount,
+          committedAt: trustedNowMs,
+        },
+      };
+    });
   }
 
   checkIntegrity() {

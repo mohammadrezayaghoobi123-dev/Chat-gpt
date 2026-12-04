@@ -715,6 +715,97 @@ export class TenantDirectory extends DurableObject {
     return membershipRecord(row);
   }
 
+  async issueMembershipAssertion(input) {
+    const tenantId = identifier(input?.tenantId, "tenantId");
+    const projectId = identifier(input?.projectId, "projectId");
+    const principalId = identifier(input?.principalId, "principalId");
+    const membershipId = identifier(input?.membershipId, "membershipId");
+    const membershipVersion = input?.membershipVersion;
+    if (!Number.isSafeInteger(membershipVersion) || membershipVersion < 1) {
+      throw fail("INVALID_TENANT_DIRECTORY_INPUT", "membershipVersion must be a positive safe integer.");
+    }
+    const trustedNowMs = Date.now();
+    try {
+      await verifyWorkerAssertion(
+        this.env?.LEDGER_WORKER_ASSERTION_KEYS,
+        input?.assertion,
+        {
+          subject: "orchestrator-ledger",
+          role: "agent",
+          operation: "issueMembershipAssertion",
+          tenantId,
+          projectId,
+          taskId: null,
+          nowMs: trustedNowMs,
+        },
+      );
+    } catch {
+      throw fail("AUTHENTICATED_LEDGER_REQUIRED", "A valid tenant-scoped Ledger assertion is required.");
+    }
+
+    // The signing key is deliberately separate from Reviewer assertion keys
+    // and is never generated, rotated, or provisioned by this method.
+    const keyId = this.env?.TENANT_MEMBERSHIP_SIGNING_KEY_ID;
+    const privateKeyText = this.env?.TENANT_MEMBERSHIP_SIGNING_PRIVATE_KEY_PKCS8_B64URL;
+    if (typeof keyId !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$/.test(keyId) ||
+        typeof privateKeyText !== "string" || privateKeyText.length < 40 ||
+        privateKeyText.length > 512) {
+      throw fail("TENANT_MEMBERSHIP_SIGNER_UNAVAILABLE", "Tenant membership signing authority is not configured.");
+    }
+
+    const current = this.ctx.storage.sql.exec(
+      "SELECT membership_id, status, version FROM tenant_memberships " +
+        "WHERE tenant_id=? AND principal_id=?",
+      tenantId, principalId,
+    ).toArray()[0];
+    if (!current || current.status !== "active" ||
+        current.membership_id !== membershipId || current.version !== membershipVersion) {
+      throw fail("TENANT_MEMBERSHIP_ASSERTION_STALE", "Membership is not active at the requested version.");
+    }
+
+    const nowSeconds = Math.floor(Date.now() / 1000);
+    const claims = {
+      aud: "orchestrator-ledger",
+      authorizationEpoch: 0,
+      exp: nowSeconds + 45,
+      iat: nowSeconds,
+      iss: "tenant-directory-membership",
+      jti: "tdm-" + crypto.randomUUID(),
+      membershipId,
+      membershipVersion,
+      principalId,
+      status: "ACTIVE",
+      tenantId,
+      v: 1,
+    };
+    let privateKey;
+    try {
+      privateKey = await crypto.subtle.importKey(
+        "pkcs8", decodeBase64Url(privateKeyText), { name: "Ed25519" }, false, ["sign"],
+      );
+      const payload = encodeBase64Url(new TextEncoder().encode(canonicalJson(claims)));
+      const signingInput = "m1." + keyId + "." + payload;
+      const signature = new Uint8Array(await crypto.subtle.sign(
+        { name: "Ed25519" }, privateKey, new TextEncoder().encode(signingInput),
+      ));
+      // Re-read after signing. If membership changed while signing, discard the
+      // assertion instead of returning a stale authorization snapshot.
+      const latest = this.ctx.storage.sql.exec(
+        "SELECT membership_id, status, version FROM tenant_memberships " +
+          "WHERE tenant_id=? AND principal_id=?",
+        tenantId, principalId,
+      ).toArray()[0];
+      if (!latest || latest.status !== "active" ||
+          latest.membership_id !== membershipId || latest.version !== membershipVersion) {
+        throw fail("TENANT_MEMBERSHIP_ASSERTION_STALE", "Membership changed while the assertion was being signed.");
+      }
+      return signingInput + "." + encodeBase64Url(signature);
+    } catch (error) {
+      if (error?.code === "TENANT_MEMBERSHIP_ASSERTION_STALE") throw error;
+      throw fail("TENANT_MEMBERSHIP_SIGNER_UNAVAILABLE", "Tenant membership assertion signing failed.");
+    }
+  }
+
   async upsertMembership(input) {
     const tenantId = identifier(input?.tenantId, "tenantId");
     const principalId = identifier(input?.principalId, "principalId");

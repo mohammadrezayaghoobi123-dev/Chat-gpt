@@ -10,6 +10,9 @@ const TENANT_ID = "tenant-review-submit";
 const PROJECT_ID = "project-review-submit";
 const WORKER_ID = "executor-review-submit";
 const REVIEWER_ID = "isolated-reviewer-submit";
+const REVIEWER_MEMBERSHIP_ID = "membership-reviewer-submit";
+const REVIEWER_MEMBERSHIP_VERSION = 3;
+const REVIEWER_AUTHORIZATION_EPOCH = 0;
 
 function encodeBase64Url(bytes) {
   let binary = "";
@@ -20,6 +23,24 @@ function encodeBase64Url(bytes) {
 async function signReviewer(privateKey, claims) {
   const payload = encodeBase64Url(new TextEncoder().encode(canonicalJson(claims)));
   const signedInput = `r1.reviewer-key-1.${payload}`;
+  const signature = new Uint8Array(await crypto.subtle.sign(
+    { name: "Ed25519" }, privateKey, new TextEncoder().encode(signedInput),
+  ));
+  return `${signedInput}.${encodeBase64Url(signature)}`;
+}
+
+async function signMembershipRevocationTransition(privateKey, claims) {
+  const payload = encodeBase64Url(new TextEncoder().encode(canonicalJson(claims)));
+  const signedInput = `t1.revocation-key-1.${payload}`;
+  const signature = new Uint8Array(await crypto.subtle.sign(
+    { name: "Ed25519" }, privateKey, new TextEncoder().encode(signedInput),
+  ));
+  return `${signedInput}.${encodeBase64Url(signature)}`;
+}
+
+async function signTenantMembership(privateKey, claims) {
+  const payload = encodeBase64Url(new TextEncoder().encode(canonicalJson(claims)));
+  const signedInput = `m1.membership-key-1.${payload}`;
   const signature = new Uint8Array(await crypto.subtle.sign(
     { name: "Ed25519" }, privateKey, new TextEncoder().encode(signedInput),
   ));
@@ -125,8 +146,40 @@ async function createReviewContext(instance, suffix) {
       status: "ACTIVE",
     },
   });
+  const membershipKeyPair = await crypto.subtle.generateKey(
+    { name: "Ed25519" }, true, ["sign", "verify"],
+  );
+  const membershipPublicKey = encodeBase64Url(
+    new Uint8Array(await crypto.subtle.exportKey("raw", membershipKeyPair.publicKey)),
+  );
+  instance.env.TENANT_MEMBERSHIP_AUTHORITY_PUBLIC_KEYS = canonicalJson({
+    "membership-key-1": {
+      notAfter: nowSeconds + 3600,
+      notBefore: nowSeconds - 60,
+      publicKey: membershipPublicKey,
+      purpose: "tenant-membership-authority",
+      status: "ACTIVE",
+    },
+  });
+  const membershipAssertion = await signTenantMembership(membershipKeyPair.privateKey, {
+    aud: "orchestrator-ledger",
+    authorizationEpoch: REVIEWER_AUTHORIZATION_EPOCH,
+    exp: nowSeconds + 45,
+    iat: nowSeconds,
+    iss: "tenant-directory-membership",
+    jti: `tenant-membership-${suffix}-0123456789`,
+    membershipId: REVIEWER_MEMBERSHIP_ID,
+    membershipVersion: REVIEWER_MEMBERSHIP_VERSION,
+    principalId: REVIEWER_ID,
+    status: "ACTIVE",
+    tenantId: TENANT_ID,
+    v: 1,
+  });
   const claimClaims = {
     aud: "orchestrator-ledger",
+    authorizationEpoch: REVIEWER_AUTHORIZATION_EPOCH,
+    membershipId: REVIEWER_MEMBERSHIP_ID,
+    membershipVersion: REVIEWER_MEMBERSHIP_VERSION,
     challengeNonce: request.challenge_nonce,
     commitSha: request.commit_sha,
     evidenceDigest: request.evidence_digest,
@@ -152,6 +205,7 @@ async function createReviewContext(instance, suffix) {
     reviewRequestId,
     reviewerId: REVIEWER_ID,
     reviewerAssertion: claimAssertion,
+    membershipAssertion,
     now: Date.now(),
   });
   expect(claimed).toMatchObject({
@@ -162,7 +216,7 @@ async function createReviewContext(instance, suffix) {
     taskId,
     leaseGeneration: 1,
   });
-  return { keyPair, request, taskId, reviewRequestId, claimAssertion, now };
+  return { keyPair, membershipAssertion, request, taskId, reviewRequestId, claimAssertion, now };
 }
 
 const supportedReport = {
@@ -181,6 +235,9 @@ async function submissionAssertion(context, report, jti, leaseGeneration = 1, ov
   const nowSeconds = Math.floor(Date.now() / 1000);
   const claims = {
     aud: "orchestrator-ledger",
+    authorizationEpoch: REVIEWER_AUTHORIZATION_EPOCH,
+    membershipId: REVIEWER_MEMBERSHIP_ID,
+    membershipVersion: REVIEWER_MEMBERSHIP_VERSION,
     challengeNonce: context.request.challenge_nonce,
     commitSha: context.request.commit_sha,
     evidenceDigest: context.request.evidence_digest,
@@ -208,6 +265,75 @@ async function submissionAssertion(context, report, jti, leaseGeneration = 1, ov
 }
 
 describe("OrchestratorLedger atomic completion review submission", () => {
+  it("rejects completion submission without a TenantDirectory-signed active membership assertion", async () => {
+    const ledger = env.ORCHESTRATOR_LEDGER.get(
+      env.ORCHESTRATOR_LEDGER.idFromName("completion-review-membership-assertion-required"),
+    );
+    await runInDurableObject(ledger, async instance => {
+      const context = await createReviewContext(instance, "membership-assertion-required");
+      const claimWithoutMembership = await instance.claimCompletionReview({
+        reviewRequestId: context.reviewRequestId,
+        reviewerId: REVIEWER_ID,
+        reviewerAssertion: context.claimAssertion,
+        now: Date.now(),
+      });
+      expect(claimWithoutMembership).toEqual({
+        claimed: false,
+        reason: "TENANT_MEMBERSHIP_ASSERTION_REQUIRED",
+      });
+      const result = await instance.submitCompletionReview({
+        reviewRequestId: context.reviewRequestId,
+        reviewerId: REVIEWER_ID,
+        reviewerAssertion: await submissionAssertion(
+          context, supportedReport, "review-submit-missing-membership-assertion-0001",
+        ),
+        membershipAssertion: undefined,
+        reviewReport: supportedReport,
+        now: Date.now(),
+      });
+      expect(result).toEqual({
+        submitted: false,
+        reason: "TENANT_MEMBERSHIP_ASSERTION_REQUIRED",
+      });
+      expect(instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_completion_review_receipts WHERE review_request_id=?",
+        context.reviewRequestId,
+      ).one().count).toBe(0);
+    });
+  });
+
+  it("rejects a tampered TenantDirectory membership signature before consuming Reviewer JTI", async () => {
+    const ledger = env.ORCHESTRATOR_LEDGER.get(
+      env.ORCHESTRATOR_LEDGER.idFromName("completion-review-membership-signature-tamper"),
+    );
+    await runInDurableObject(ledger, async instance => {
+      const context = await createReviewContext(instance, "membership-signature-tamper");
+      const parts = context.membershipAssertion.split(".");
+      parts[3] = (parts[3].startsWith("A") ? "B" : "A") + parts[3].slice(1);
+      const jti = "review-submit-membership-signature-tamper-0001";
+      const result = await instance.submitCompletionReview({
+        reviewRequestId: context.reviewRequestId,
+        reviewerId: REVIEWER_ID,
+        reviewerAssertion: await submissionAssertion(context, supportedReport, jti),
+        membershipAssertion: parts.join("."),
+        reviewReport: supportedReport,
+        now: Date.now(),
+      });
+      expect(result).toEqual({
+        submitted: false,
+        reason: "TENANT_MEMBERSHIP_ASSERTION_REQUIRED",
+      });
+      expect(instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions WHERE jti=?",
+        jti,
+      ).one().count).toBe(0);
+      expect(instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_completion_review_receipts WHERE review_request_id=?",
+        context.reviewRequestId,
+      ).one().count).toBe(0);
+    });
+  });
+
   it("exposes a dedicated receiver-side submission boundary", async () => {
     const ledger = env.ORCHESTRATOR_LEDGER.get(
       env.ORCHESTRATOR_LEDGER.idFromName("completion-review-submission-boundary"),
@@ -230,6 +356,7 @@ describe("OrchestratorLedger atomic completion review submission", () => {
         reviewRequestId: context.reviewRequestId,
         reviewerId: REVIEWER_ID,
         reviewerAssertion,
+        membershipAssertion: context.membershipAssertion,
         reviewReport: supportedReport,
         now: Date.now(),
       });
@@ -304,6 +431,7 @@ describe("OrchestratorLedger atomic completion review submission", () => {
         reviewRequestId: context.reviewRequestId,
         reviewerId: REVIEWER_ID,
         reviewerAssertion: await submissionAssertion(context, report, jti),
+        membershipAssertion: context.membershipAssertion,
         reviewReport: report,
         now: Date.now(),
       });
@@ -339,6 +467,7 @@ describe("OrchestratorLedger atomic completion review submission", () => {
         reviewerAssertion: await submissionAssertion(
           context, report, "review-submit-provisional-denied-0123456789",
         ),
+        membershipAssertion: context.membershipAssertion,
         reviewReport: report,
         now: Date.now(),
       });
@@ -366,6 +495,7 @@ describe("OrchestratorLedger atomic completion review submission", () => {
         reviewerAssertion: await submissionAssertion(
           context, report, "review-submit-provisional-allowed-0123456789",
         ),
+        membershipAssertion: context.membershipAssertion,
         reviewReport: report,
         now: Date.now(),
       });
@@ -394,6 +524,7 @@ describe("OrchestratorLedger atomic completion review submission", () => {
         reviewRequestId: context.reviewRequestId,
         reviewerId: REVIEWER_ID,
         reviewerAssertion: await submissionAssertion(context, supportedReport, jti, 0),
+        membershipAssertion: context.membershipAssertion,
         reviewReport: supportedReport,
         now: Date.now(),
       });
@@ -427,6 +558,7 @@ describe("OrchestratorLedger atomic completion review submission", () => {
         reviewRequestId: context.reviewRequestId,
         reviewerId: REVIEWER_ID,
         reviewerAssertion: await submissionAssertion(context, supportedReport, jti),
+        membershipAssertion: context.membershipAssertion,
         reviewReport: alteredReport,
         now: Date.now(),
       });
@@ -472,6 +604,7 @@ describe("OrchestratorLedger atomic completion review submission", () => {
         reviewRequestId: context.reviewRequestId,
         reviewerId: REVIEWER_ID,
         reviewerAssertion: await submissionAssertion(context, supportedReport, jti),
+        membershipAssertion: context.membershipAssertion,
         reviewReport: supportedReport,
         now: Date.now(),
       })).rejects.toMatchObject({ code: "OUTBOX_CONFLICT" });
@@ -514,6 +647,7 @@ describe("OrchestratorLedger atomic completion review submission", () => {
         reviewRequestId: context.reviewRequestId,
         reviewerId: REVIEWER_ID,
         reviewerAssertion,
+        membershipAssertion: context.membershipAssertion,
         reviewReport: supportedReport,
         now: Date.now(),
       };
@@ -559,6 +693,7 @@ describe("OrchestratorLedger atomic completion review submission", () => {
         reviewRequestId: context.reviewRequestId,
         reviewerId: REVIEWER_ID,
         reviewerAssertion: context.claimAssertion,
+        membershipAssertion: context.membershipAssertion,
         reviewReport: supportedReport,
         now: Date.now(),
       });
@@ -594,12 +729,13 @@ describe("OrchestratorLedger atomic completion review submission", () => {
         reviewerAssertion: await submissionAssertion(
           context, supportedReport, jti, 1, { tenantId: "tenant-substituted" },
         ),
+        membershipAssertion: context.membershipAssertion,
         reviewReport: supportedReport,
         now: Date.now(),
       });
       expect(result).toEqual({
         submitted: false,
-        reason: "REVIEWER_ASSERTION_SCOPE_MISMATCH",
+        reason: "TENANT_MEMBERSHIP_ASSERTION_REQUIRED",
       });
       expect(instance.ctx.storage.sql.exec(
         "SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions WHERE jti = ?",
@@ -620,6 +756,7 @@ describe("OrchestratorLedger atomic completion review submission", () => {
         reviewRequestId: context.reviewRequestId,
         reviewerId: REVIEWER_ID,
         reviewerAssertion: await submissionAssertion(context, report, jti),
+        membershipAssertion: context.membershipAssertion,
         reviewReport: report,
         now: Date.now(),
       });
@@ -646,6 +783,7 @@ describe("OrchestratorLedger atomic completion review submission", () => {
         reviewRequestId: context.reviewRequestId,
         reviewerId: REVIEWER_ID,
         reviewerAssertion: await submissionAssertion(context, supportedReport, firstJti),
+        membershipAssertion: context.membershipAssertion,
         reviewReport: supportedReport,
         now: Date.now(),
       });
@@ -653,6 +791,7 @@ describe("OrchestratorLedger atomic completion review submission", () => {
         reviewRequestId: context.reviewRequestId,
         reviewerId: REVIEWER_ID,
         reviewerAssertion: await submissionAssertion(context, supportedReport, secondJti),
+        membershipAssertion: context.membershipAssertion,
         reviewReport: supportedReport,
         now: Date.now(),
       });
@@ -684,6 +823,7 @@ describe("OrchestratorLedger atomic completion review submission", () => {
         reviewRequestId: context.reviewRequestId,
         reviewerId: REVIEWER_ID,
         reviewerAssertion: await submissionAssertion(context, supportedReport, jti),
+        membershipAssertion: context.membershipAssertion,
         reviewReport: supportedReport,
         now: Date.now(),
       });
@@ -712,6 +852,7 @@ describe("OrchestratorLedger atomic completion review submission", () => {
         reviewRequestId: context.reviewRequestId,
         reviewerId: REVIEWER_ID,
         reviewerAssertion: await submissionAssertion(context, report, jti),
+        membershipAssertion: context.membershipAssertion,
         reviewReport: report,
         now: Date.now(),
       });
@@ -739,6 +880,7 @@ describe("OrchestratorLedger atomic completion review submission", () => {
         reviewRequestId: context.reviewRequestId,
         reviewerId: REVIEWER_ID,
         reviewerAssertion: await submissionAssertion(context, supportedReport, jti),
+        membershipAssertion: context.membershipAssertion,
         reviewReport: supportedReport,
         now: Date.now(),
       });
@@ -774,6 +916,111 @@ describe("OrchestratorLedger atomic completion review submission", () => {
         "SELECT COUNT(*) AS count FROM orchestrator_completion_review_receipts WHERE review_request_id = ?",
         context.reviewRequestId,
       ).one().count).toBe(1);
+    });
+  });
+
+
+  it("fences an active Reviewer Lease and rejects stale assertions after the Ledger revocation commit", async () => {
+    const ledger = env.ORCHESTRATOR_LEDGER.get(
+      env.ORCHESTRATOR_LEDGER.idFromName("completion-review-membership-revocation-fence"),
+    );
+    await runInDurableObject(ledger, async instance => {
+      const context = await createReviewContext(instance, "membership-revoked");
+      const transitionKeyPair = await crypto.subtle.generateKey(
+        { name: "Ed25519" }, true, ["sign", "verify"],
+      );
+      const nowSeconds = Math.floor(Date.now() / 1000);
+      const transitionPublicKey = encodeBase64Url(
+        new Uint8Array(await crypto.subtle.exportKey("raw", transitionKeyPair.publicKey)),
+      );
+      instance.env.TENANT_AUTHORIZATION_TRANSITION_PUBLIC_KEYS = canonicalJson({
+        "revocation-key-1": {
+          notAfter: nowSeconds + 3600,
+          notBefore: nowSeconds - 60,
+          publicKey: transitionPublicKey,
+          purpose: "tenant-authorization-transition",
+          status: "ACTIVE",
+        },
+      });
+      const transition = {
+        aud: "orchestrator-ledger",
+        exp: nowSeconds + 45,
+        iat: nowSeconds,
+        iss: "tenant-directory-authorization",
+        jti: "reviewer-revocation-transition-jti-0001",
+        membershipId: REVIEWER_MEMBERSHIP_ID,
+        nextAuthorizationEpoch: 1,
+        nextMembershipVersion: REVIEWER_MEMBERSHIP_VERSION + 1,
+        op: "revokeMembership",
+        previousAuthorizationEpoch: REVIEWER_AUTHORIZATION_EPOCH,
+        previousMembershipVersion: REVIEWER_MEMBERSHIP_VERSION,
+        principalId: REVIEWER_ID,
+        tenantId: TENANT_ID,
+        transitionId: "reviewer-revocation-transition-0001",
+        v: 1,
+      };
+      const transitionAssertion = await signMembershipRevocationTransition(
+        transitionKeyPair.privateKey, transition,
+      );
+      const applied = await instance.applyMembershipRevocationFence({
+        transitionAssertion,
+        now: Date.now(),
+      });
+      expect(applied).toMatchObject({
+        applied: true,
+        replay: false,
+        fence: {
+          tenantId: TENANT_ID,
+          membershipId: REVIEWER_MEMBERSHIP_ID,
+          principalId: REVIEWER_ID,
+          membershipVersion: REVIEWER_MEMBERSHIP_VERSION + 1,
+          authorizationEpoch: 1,
+        },
+        receipt: { fencedLeaseCount: 1 },
+      });
+
+      const sql = instance.ctx.storage.sql;
+      expect(sql.exec(
+        "SELECT reviewer_id, lease_generation, lease_until FROM orchestrator_completion_review_leases WHERE review_request_id=?",
+        context.reviewRequestId,
+      ).one()).toEqual({ reviewer_id: null, lease_generation: 2, lease_until: 0 });
+
+      const staleClaim = await instance.claimCompletionReview({
+        reviewRequestId: context.reviewRequestId,
+        reviewerId: REVIEWER_ID,
+        reviewerAssertion: context.claimAssertion,
+membershipAssertion: context.membershipAssertion,
+        now: Date.now(),
+      });
+      expect(staleClaim).toEqual({ claimed: false, reason: "REVIEWER_MEMBERSHIP_REVOKED" });
+
+      const staleSubmissionJti = "review-submit-after-membership-revocation-0001";
+      const staleSubmission = await instance.submitCompletionReview({
+        reviewRequestId: context.reviewRequestId,
+        reviewerId: REVIEWER_ID,
+        reviewerAssertion: await submissionAssertion(
+          context, supportedReport, staleSubmissionJti,
+        ),
+        membershipAssertion: context.membershipAssertion,
+        reviewReport: supportedReport,
+        now: Date.now(),
+      });
+      expect(staleSubmission).toEqual({
+        submitted: false,
+        reason: "REVIEWER_MEMBERSHIP_REVOKED",
+      });
+      expect(sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_completion_review_receipts WHERE review_request_id=?",
+        context.reviewRequestId,
+      ).one().count).toBe(0);
+      expect(sql.exec(
+        "SELECT jti FROM orchestrator_consumed_assertions WHERE jti=?",
+        staleSubmissionJti,
+      ).toArray()).toHaveLength(0);
+      expect(sql.exec(
+        "SELECT status FROM orchestrator_completion_review_requests WHERE review_request_id=?",
+        context.reviewRequestId,
+      ).one().status).toBe("IN_PROGRESS");
     });
   });
 

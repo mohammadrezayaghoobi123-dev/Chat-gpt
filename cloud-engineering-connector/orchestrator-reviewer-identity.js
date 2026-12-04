@@ -9,6 +9,7 @@ const CLOCK_SKEW_SECONDS = 5;
 const CLAIM_REVIEWER_CLAIM_KEYS = [
   "aud", "challengeNonce", "commitSha", "evidenceDigest", "exp", "executorId",
   "iat", "iss", "jti", "leaseGeneration", "op", "policyVersion",
+  "authorizationEpoch", "membershipId", "membershipVersion",
   "projectId", "reviewRequestId", "role", "sub", "taskId", "taskVersion",
   "tenantId", "v",
 ].sort();
@@ -98,6 +99,9 @@ function validateClaims(claims, expected, nowSeconds) {
       !/^[a-f0-9]{64}$/.test(claims.evidenceDigest ?? "") ||
       !Number.isSafeInteger(claims.taskVersion) || claims.taskVersion < 1 ||
       !Number.isSafeInteger(claims.leaseGeneration) || claims.leaseGeneration < 0 ||
+      !ID.test(claims.membershipId) ||
+      !Number.isSafeInteger(claims.membershipVersion) || claims.membershipVersion < 1 ||
+      !Number.isSafeInteger(claims.authorizationEpoch) || claims.authorizationEpoch < 0 ||
       typeof claims.challengeNonce !== "string" ||
       !/^[A-Za-z0-9_-]{43}$/.test(claims.challengeNonce) ||
       !ID.test(claims.jti) || claims.jti.length < 22 ||

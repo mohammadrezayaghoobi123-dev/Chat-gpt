@@ -1,0 +1,252 @@
+import { env } from "cloudflare:workers";
+import { runInDurableObject } from "cloudflare:test";
+import { describe, expect, it } from "vitest";
+import { canonicalJson } from "../orchestrator-protocol.js";
+
+function encodeBase64Url(bytes) {
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/=/g, "").replaceAll("+", "-").replaceAll("/", "_");
+}
+
+async function transitionAssertion(keyPair, claims, kid = "transition-key-1") {
+  const payload = encodeBase64Url(new TextEncoder().encode(canonicalJson(claims)));
+  const signedInput = `t1.${kid}.${payload}`;
+  const signature = new Uint8Array(await crypto.subtle.sign(
+    { name: "Ed25519" }, keyPair.privateKey, new TextEncoder().encode(signedInput),
+  ));
+  return `${signedInput}.${encodeBase64Url(signature)}`;
+}
+
+async function configuredLedger(name) {
+  const ledger = env.ORCHESTRATOR_LEDGER.get(env.ORCHESTRATOR_LEDGER.idFromName(name));
+  const keyPair = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
+  const nowSeconds = Math.floor(Date.now() / 1000);
+  const publicKey = encodeBase64Url(new Uint8Array(await crypto.subtle.exportKey("raw", keyPair.publicKey)));
+  await runInDurableObject(ledger, instance => {
+    instance.env.TENANT_AUTHORIZATION_TRANSITION_PUBLIC_KEYS = canonicalJson({
+      "transition-key-1": {
+        notAfter: nowSeconds + 3600,
+        notBefore: nowSeconds - 60,
+        publicKey,
+        purpose: "tenant-authorization-transition",
+        status: "ACTIVE",
+      },
+    });
+  });
+  return { ledger, keyPair };
+}
+
+function claims(overrides = {}) {
+  const now = Math.floor(Date.now() / 1000);
+  return {
+    aud: "orchestrator-ledger",
+    exp: now + 45,
+    iat: now,
+    iss: "tenant-directory-authorization",
+    jti: "revocation-transition-jti-000001",
+    membershipId: "membership-reviewer-01",
+    nextAuthorizationEpoch: 1,
+    nextMembershipVersion: 4,
+    op: "revokeMembership",
+    previousAuthorizationEpoch: 0,
+    previousMembershipVersion: 3,
+    principalId: "reviewer-principal-01",
+    tenantId: "tenant-revocation-01",
+    transitionId: "revocation-transition-000001",
+    v: 1,
+    ...overrides,
+  };
+}
+
+describe("OrchestratorLedger atomic membership revocation fence", () => {
+  it("applies a signed membership fence and persists one immutable transition receipt", async () => {
+    const { ledger, keyPair } = await configuredLedger("membership-revocation-fence-apply");
+    const envelope = claims();
+    const assertion = await transitionAssertion(keyPair, envelope);
+    await runInDurableObject(ledger, async instance => {
+      const result = await instance.applyMembershipRevocationFence({
+        transitionAssertion: assertion,
+        now: Date.now(),
+      });
+      expect(result).toMatchObject({
+        applied: true,
+        replay: false,
+        transitionId: envelope.transitionId,
+        fence: {
+          tenantId: envelope.tenantId,
+          membershipId: envelope.membershipId,
+          principalId: envelope.principalId,
+          membershipVersion: 4,
+          authorizationEpoch: 1,
+        },
+      });
+      const sql = instance.ctx.storage.sql;
+      expect(sql.exec(
+        "SELECT transition_id, tenant_id, membership_id, principal_id, membership_version, authorization_epoch FROM orchestrator_membership_authorization_fences WHERE tenant_id=? AND membership_id=?",
+        envelope.tenantId, envelope.membershipId,
+      ).one()).toMatchObject({
+        transition_id: envelope.transitionId,
+        tenant_id: envelope.tenantId,
+        membership_id: envelope.membershipId,
+        principal_id: envelope.principalId,
+        membership_version: 4,
+        authorization_epoch: 1,
+      });
+      expect(sql.exec(
+        "SELECT transition_id, transition_jti, transition_key_id FROM orchestrator_membership_revocation_receipts WHERE transition_id=?",
+        envelope.transitionId,
+      ).one()).toEqual({
+        transition_id: envelope.transitionId,
+        transition_jti: envelope.jti,
+        transition_key_id: "transition-key-1",
+      });
+      expect(() => sql.exec(
+        "UPDATE orchestrator_membership_revocation_receipts SET principal_id='forged' WHERE transition_id=?",
+        envelope.transitionId,
+      )).toThrow();
+      expect(() => sql.exec(
+        "DELETE FROM orchestrator_membership_revocation_receipts WHERE transition_id=?",
+        envelope.transitionId,
+      )).toThrow();
+      expect(() => sql.exec(
+        "INSERT OR REPLACE INTO orchestrator_membership_revocation_receipts " +
+          "SELECT * FROM orchestrator_membership_revocation_receipts WHERE transition_id=?",
+        envelope.transitionId,
+      )).toThrow();
+      expect(() => sql.exec(
+        "UPDATE orchestrator_membership_authorization_fences SET membership_version=5, " +
+          "authorization_epoch=2, transition_id='unsigned-direct-update', updated_at=updated_at+1 " +
+          "WHERE tenant_id=? AND membership_id=?",
+        envelope.tenantId, envelope.membershipId,
+      )).toThrow();
+      expect(() => sql.exec(
+        "DELETE FROM orchestrator_membership_authorization_fences WHERE tenant_id=? AND membership_id=?",
+        envelope.tenantId, envelope.membershipId,
+      )).toThrow();
+      expect(() => sql.exec(
+        "INSERT OR REPLACE INTO orchestrator_membership_authorization_fences " +
+          "SELECT * FROM orchestrator_membership_authorization_fences WHERE tenant_id=? AND membership_id=?",
+        envelope.tenantId, envelope.membershipId,
+      )).toThrow();
+
+      instance.ensureSchema();
+      expect(sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_schema_migrations WHERE version=25",
+      ).one().count).toBe(1);
+      expect(sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_membership_revocation_receipts WHERE transition_id=?",
+        envelope.transitionId,
+      ).one().count).toBe(1);
+      expect(instance.ping()).toMatchObject({
+        ok: true,
+        schemaVersion: 25,
+        storage: { membershipFenceIntegrity: true },
+      });
+    });
+  });
+
+  it("replays the same transition receipt and rejects transition-ID payload substitution", async () => {
+    const { ledger, keyPair } = await configuredLedger("membership-revocation-fence-replay");
+    const envelope = claims();
+    const assertion = await transitionAssertion(keyPair, envelope);
+    await runInDurableObject(ledger, async instance => {
+      const first = await instance.applyMembershipRevocationFence({ transitionAssertion: assertion, now: Date.now() });
+      const replay = await instance.applyMembershipRevocationFence({ transitionAssertion: assertion, now: Date.now() });
+      expect(first.applied).toBe(true);
+      expect(replay).toMatchObject({ applied: true, replay: true, transitionId: envelope.transitionId });
+      expect(replay.receipt.receiptId).toBe(first.receipt.receiptId);
+
+      const substituted = await transitionAssertion(keyPair, {
+        ...envelope,
+        previousAuthorizationEpoch: 1,
+        nextAuthorizationEpoch: 2,
+        previousMembershipVersion: 4,
+        nextMembershipVersion: 5,
+      });
+      await expect(instance.applyMembershipRevocationFence({
+        transitionAssertion: substituted,
+        now: Date.now(),
+      })).resolves.toMatchObject({ applied: false, reason: "TRANSITION_ID_CONFLICT" });
+      const reusedJti = await transitionAssertion(keyPair, {
+        ...envelope,
+        transitionId: "revocation-transition-000003",
+        previousMembershipVersion: 4,
+        nextMembershipVersion: 5,
+        previousAuthorizationEpoch: 1,
+        nextAuthorizationEpoch: 2,
+      });
+      await expect(instance.applyMembershipRevocationFence({
+        transitionAssertion: reusedJti,
+        now: Date.now(),
+      })).resolves.toMatchObject({ applied: false, reason: "TRANSITION_ID_CONFLICT" });
+    });
+  });
+
+  it("rejects stale or skipped membership and authorization epochs", async () => {
+    const { ledger, keyPair } = await configuredLedger("membership-revocation-fence-order");
+    const first = claims();
+    const second = claims({
+      jti: "revocation-transition-jti-000002",
+      transitionId: "revocation-transition-000002",
+      previousMembershipVersion: 3,
+      nextMembershipVersion: 4,
+      previousAuthorizationEpoch: 0,
+      nextAuthorizationEpoch: 1,
+    });
+    const firstAssertion = await transitionAssertion(keyPair, first);
+    const secondAssertion = await transitionAssertion(keyPair, second);
+    await runInDurableObject(ledger, async instance => {
+      expect((await instance.applyMembershipRevocationFence({
+        transitionAssertion: firstAssertion, now: Date.now(),
+      })).applied).toBe(true);
+      await expect(instance.applyMembershipRevocationFence({
+        transitionAssertion: secondAssertion, now: Date.now(),
+      })).resolves.toMatchObject({ applied: false, reason: "AUTHORIZATION_EPOCH_CONFLICT" });
+    });
+  });
+
+  it("fails closed when the transition authority is not configured or the signature is invalid", async () => {
+    const ledger = env.ORCHESTRATOR_LEDGER.get(
+      env.ORCHESTRATOR_LEDGER.idFromName("membership-revocation-fence-no-authority"),
+    );
+    await runInDurableObject(ledger, async instance => {
+      instance.env.TENANT_AUTHORIZATION_TRANSITION_PUBLIC_KEYS = "";
+      await expect(instance.applyMembershipRevocationFence({
+        transitionAssertion: "t1.invalid.payload.signature",
+        now: Date.now(),
+      })).resolves.toMatchObject({ applied: false, reason: "TRANSITION_AUTHORITY_NOT_CONFIGURED" });
+    });
+  });
+
+  it("rejects an invalid Ed25519 signature when the transition authority is configured", async () => {
+    const { ledger, keyPair } = await configuredLedger("membership-revocation-fence-invalid-signature");
+    const assertion = await transitionAssertion(keyPair, claims());
+    const parts = assertion.split(".");
+    parts[3] = (parts[3].startsWith("A") ? "B" : "A") + parts[3].slice(1);
+    await runInDurableObject(ledger, async instance => {
+      await expect(instance.applyMembershipRevocationFence({
+        transitionAssertion: parts.join("."),
+        now: Date.now(),
+      })).resolves.toMatchObject({ applied: false, reason: "AUTHENTICATED_TRANSITION_REQUIRED" });
+    });
+  });
+
+  it("fails readiness closed when a committed v25 migration is missing an integrity trigger", async () => {
+    const ledger = env.ORCHESTRATOR_LEDGER.get(
+      env.ORCHESTRATOR_LEDGER.idFromName("membership-revocation-fence-corrupt-schema"),
+    );
+    await runInDurableObject(ledger, async instance => {
+      instance.ctx.storage.sql.exec(
+        "DROP TRIGGER orchestrator_membership_revocation_receipts_no_replace",
+      );
+      expect(() => instance.ensureSchema()).toThrow();
+      expect(instance.ping()).toMatchObject({
+        ok: false,
+        schemaVersion: 25,
+        storage: { membershipFenceIntegrity: false },
+      });
+    });
+  });
+
+});

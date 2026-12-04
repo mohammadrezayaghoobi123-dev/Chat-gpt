@@ -1614,6 +1614,7 @@ export class OrchestratorLedger extends DurableObject {
       "orchestrator_completion_review_requests",
       "orchestrator_completion_review_leases",
       "orchestrator_completion_review_receipts",
+      "orchestrator_task_acceptance_contracts",
     ].every(name => tableNames.has(name));
     const reconciliationIndexOk = hasExpectedReconciliationIndex(this.ctx.storage.sql);
     const completionReviewLeases = tableNames.has("orchestrator_completion_review_leases");
@@ -1626,7 +1627,7 @@ export class OrchestratorLedger extends DurableObject {
     return {
       ok: Number(result.ok) === 1 && requiredTablesOk && reconciliationIndexOk &&
         completionReviewChallengeNonce && completionReviewReceipts,
-      schemaVersion: 24,
+      schemaVersion: 25,
       storage: {
         requiredTables: requiredTablesOk,
         completionReviewLeases,
@@ -2383,6 +2384,33 @@ export class OrchestratorLedger extends DurableObject {
           currentTask.version !== request.task_version ||
           currentTask.commitSha !== request.commit_sha) {
         return { submitted: false, reason: "REVIEW_REQUEST_STALE" };
+      }
+
+      const persistedAcceptanceContract = sql.exec(
+        "SELECT contract_version, contract_json, contract_digest FROM orchestrator_task_acceptance_contracts WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
+        request.task_id, request.tenant_id, request.project_id,
+      ).toArray()[0];
+      if (!persistedAcceptanceContract ||
+          request.acceptance_contract_version !== persistedAcceptanceContract.contract_version ||
+          request.acceptance_contract_json !== persistedAcceptanceContract.contract_json ||
+          request.acceptance_contract_digest !== persistedAcceptanceContract.contract_digest ||
+          !SHA256.test(persistedAcceptanceContract.contract_digest)) {
+        return { submitted: false, reason: "ACCEPTANCE_CONTRACT_MISMATCH" };
+      }
+      if (["SUPPORTED", "PROVISIONALLY_SUPPORTED"].includes(reviewReport.outcome)) {
+        let admittedContract;
+        try { admittedContract = JSON.parse(persistedAcceptanceContract.contract_json); }
+        catch { return { submitted: false, reason: "ACCEPTANCE_CONTRACT_MISMATCH" }; }
+        const submittedCriteria = reviewReport.acceptance?.criteria;
+        const submittedIds = Array.isArray(submittedCriteria) ? submittedCriteria.map(item => item?.criterionId) : [];
+        const admittedIds = Array.isArray(admittedContract?.criteria) ? admittedContract.criteria.map(item => item?.criterionId) : [];
+        if (reviewReport.acceptance?.contractVersion !== persistedAcceptanceContract.contract_version ||
+            reviewReport.acceptance?.passed !== true ||
+            submittedIds.length !== admittedIds.length ||
+            submittedIds.some((id, index) => id !== admittedIds[index]) ||
+            !submittedCriteria.every(item => item && item.passed === true)) {
+          return { submitted: false, reason: "ACCEPTANCE_CONTRACT_MISMATCH" };
+        }
       }
 
       const lease = sql.exec(

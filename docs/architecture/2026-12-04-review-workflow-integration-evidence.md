@@ -49,3 +49,10 @@ The inspected OpenClaw fork has no verified Master_Brain Task/Lease adapter. The
 4. Define reservation retention/compaction and recovery behavior.
 5. Establish actual Staging bindings and test claim/submit, revocation races, replay, expiry, stale generation, and rollback without touching Production.
 6. Obtain explicit owner approval before changing the MCP Hub API contract or connecting the Dashboard/OpenClaw to write-capable services.
+
+
+## Dashboard exact-head verification addendum
+
+- Dashboard PR #561 head `d3ae405041e5bccc6526318496b90b2826e8626f` passed CI run `47400668530` (24/24 tests, 0 failures, 0 skipped).
+- Full History Secret Scan `47400668685` passed: Gitleaks 6,604 commits, no leaks; merge-resolution coverage 191 covered / 190 eligible / 0 unsupported / 0 unscanned.
+- Allowlist-necessity proof remains UNKNOWN / NOT RUN. Dashboard remains read-only, OPEN/DRAFT, and not a live runtime acceptance proof.

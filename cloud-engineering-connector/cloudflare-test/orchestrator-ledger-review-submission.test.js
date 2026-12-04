@@ -10,6 +10,9 @@ const TENANT_ID = "tenant-review-submit";
 const PROJECT_ID = "project-review-submit";
 const WORKER_ID = "executor-review-submit";
 const REVIEWER_ID = "isolated-reviewer-submit";
+const REVIEWER_MEMBERSHIP_ID = "membership-reviewer-submit";
+const REVIEWER_MEMBERSHIP_VERSION = 3;
+const REVIEWER_AUTHORIZATION_EPOCH = 0;
 
 function encodeBase64Url(bytes) {
   let binary = "";
@@ -127,6 +130,9 @@ async function createReviewContext(instance, suffix) {
   });
   const claimClaims = {
     aud: "orchestrator-ledger",
+    authorizationEpoch: REVIEWER_AUTHORIZATION_EPOCH,
+    membershipId: REVIEWER_MEMBERSHIP_ID,
+    membershipVersion: REVIEWER_MEMBERSHIP_VERSION,
     challengeNonce: request.challenge_nonce,
     commitSha: request.commit_sha,
     evidenceDigest: request.evidence_digest,
@@ -181,6 +187,9 @@ async function submissionAssertion(context, report, jti, leaseGeneration = 1, ov
   const nowSeconds = Math.floor(Date.now() / 1000);
   const claims = {
     aud: "orchestrator-ledger",
+    authorizationEpoch: REVIEWER_AUTHORIZATION_EPOCH,
+    membershipId: REVIEWER_MEMBERSHIP_ID,
+    membershipVersion: REVIEWER_MEMBERSHIP_VERSION,
     challengeNonce: context.request.challenge_nonce,
     commitSha: context.request.commit_sha,
     evidenceDigest: context.request.evidence_digest,

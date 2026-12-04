@@ -124,6 +124,20 @@ describe("OrchestratorLedger isolated reviewer lease schema", () => {
       reviewerId: "isolated-reviewer",
       nowMs,
     })).rejects.toMatchObject({ code: "AUTHENTICATED_REVIEWER_REQUIRED" });
+
+    const revokedRegistry = canonicalJson({
+      "reviewer-key-1": {
+        notAfter: nowSeconds + 3600,
+        notBefore: nowSeconds - 60,
+        publicKey: encode(publicKeyBytes),
+        reviewerId: "isolated-reviewer",
+        status: "REVOKED",
+      },
+    });
+    await expect(verifyReviewerAssertion(revokedRegistry, token, {
+      reviewerId: "isolated-reviewer",
+      nowMs,
+    })).rejects.toMatchObject({ code: "AUTHENTICATED_REVIEWER_REQUIRED" });
   });
 
   it("advertises schema v23 only when the dedicated review lease table exists", async () => {

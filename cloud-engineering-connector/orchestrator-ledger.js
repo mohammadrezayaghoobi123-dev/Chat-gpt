@@ -2217,10 +2217,13 @@ export class OrchestratorLedger extends DurableObject {
     return this.ctx.storage.transactionSync(() => {
       if (!isValidReviewAuthorizationReservation(
         reviewAuthorizationReservation, reviewAuthorizationExpected, Date.now(),
-      ) || hasConsumedReviewAuthorizationReservation(
-        sql, reviewAuthorizationReservation, reviewerId, "claimCompletionReview",
       )) {
         return { claimed: false, reason: "REVIEWER_AUTHORIZATION_RESERVATION_INVALID" };
+      }
+      if (hasConsumedReviewAuthorizationReservation(
+        sql, reviewAuthorizationReservation, reviewerId, "claimCompletionReview",
+      )) {
+        return { claimed: false, reason: "AUTHENTICATED_REVIEWER_REQUIRED" };
       }
       const effectiveNowMs = advanceLedgerClock(sql, trustedNowMs, "worker:reviewer:" + reviewerId);
       if (effectiveNowMs === null) {

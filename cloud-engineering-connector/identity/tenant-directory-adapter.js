@@ -48,6 +48,10 @@ export function createTenantDirectoryAdapters(namespace, selectedTenantId) {
         assertTenant(input);
         return stub.revokeMembership(input);
       },
+      async beginMembershipRevocation(input) {
+        assertTenant(input);
+        return stub.beginMembershipRevocation(input);
+      },
       async upsertProjectPolicy(input) {
         assertTenant(input);
         return stub.upsertProjectPolicy(input);

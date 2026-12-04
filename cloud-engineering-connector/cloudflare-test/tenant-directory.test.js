@@ -88,7 +88,7 @@ describe("TenantDirectory signed membership assertions", () => {
     const tenantId = "tenant-membership-assertion";
     const principalId = "principal-membership-assertion";
     const membershipId = "membership-assertion-01";
-    const keySet = JSON.stringify({ test: "m".repeat(64) });
+    const keySet = JSON.stringify({ test: "d".repeat(64) });
     const now = Date.now();
     const adapters = adaptersFor(tenantId);
     await configureDirectory(tenantId, keySet);

@@ -8,6 +8,8 @@ import {
 } from "../identity/tenant-context.js";
 import { createTenantDirectoryAdminAssertion, verifyTenantDirectoryAdminAssertion } from "../identity/tenant-directory-assertion.js";
 import { createTenantDirectoryAdapters } from "../identity/tenant-directory-adapter.js";
+import { createAgentWorkerAssertion } from "../orchestrator-worker-identity.js";
+import { canonicalJson, sha256Canonical } from "../orchestrator-protocol.js";
 
 function adaptersFor(selectedTenantId) {
   return createTenantDirectoryAdapters(env.TENANT_DIRECTORY, selectedTenantId);
@@ -17,6 +19,7 @@ async function configureDirectory(selectedTenantId, keySet) {
   const stub = env.TENANT_DIRECTORY.get(env.TENANT_DIRECTORY.idFromName(selectedTenantId));
   await runInDurableObject(stub, instance => {
     instance.env.TENANT_DIRECTORY_ADMIN_ASSERTION_KEYS = keySet;
+    instance.env.LEDGER_WORKER_ASSERTION_KEYS = keySet;
   });
 }
 
@@ -952,5 +955,108 @@ describe("persistent Tenant Directory", () => {
       epoch: beforeRevocation.epoch,
     });
   });
+
+  it("reserves Reviewer authorization atomically, binds all scope, and fails closed after revocation", async () => {
+    const tenantId = "tenant-review-auth-reservation";
+    const projectId = "project-review-auth-reservation";
+    const principalId = "reviewer-review-auth-reservation";
+    const taskId = "task-review-auth-reservation";
+    const reviewRequestId = "request-review-auth-reservation";
+    const action = "completion.review.claim";
+    const resourceDigest = await sha256(canonicalJson({ taskId, reviewRequestId, action }));
+    const keySet = JSON.stringify({ test: "a".repeat(64) });
+    const adapters = adaptersFor(tenantId);
+    const now = Date.now();
+    await configureDirectory(tenantId, keySet);
+
+    const membershipTarget = {
+      principalId, membershipId: "membership-review-auth-reservation",
+      role: "reviewer", status: "active", expectedVersion: 0,
+    };
+    await adapters.provisioningStore.upsertMembership({
+      tenantId, ...membershipTarget, now,
+      assertion: await adminAssertion(keySet, "upsertMembership", tenantId, null, now, membershipTarget),
+    });
+    const policyTarget = {
+      projectId, principalId, action, resourceDigest,
+      effect: "allow", policyVersion: "review-auth-v1", status: "active", expectedVersion: 0,
+    };
+    await adapters.provisioningStore.upsertProjectPolicy({
+      tenantId, ...policyTarget, now: now + 1,
+      assertion: await adminAssertion(keySet, "upsertProjectPolicy", tenantId, projectId, now + 1, policyTarget),
+    });
+
+    const request = {
+      tenantId, projectId, principalId, taskId, reviewRequestId,
+      reviewerAssertionJti: "review-assertion-reservation-0001",
+      operation: "claimCompletionReview", action, resourceDigest,
+      evidenceDigest: "b".repeat(64), reviewReportDigest: null,
+    };
+    const requestDigest = await sha256Canonical(request);
+    const assertion = await createAgentWorkerAssertion(keySet, "test", {
+      subject: "orchestrator-ledger",
+      operation: "reserveCompletionReviewAuthorization",
+      tenantId, projectId, taskId, requestDigest, nowMs: Date.now(),
+    });
+    const reserved = await adapters.reviewAuthorizationStore.reserveCompletionReviewAuthorization({
+      ...request, assertion,
+    });
+    expect(reserved).toMatchObject({
+      reserved: true, replay: false, tenantId, projectId, principalId, taskId,
+      reviewRequestId, operation: "claimCompletionReview", action,
+      membershipId: membershipTarget.membershipId, membershipVersion: 1,
+      policyRuleVersion: 1, resourceDigest, evidenceDigest: "b".repeat(64),
+    });
+    expect(reserved.expiresAt - reserved.createdAt).toBe(30_000);
+
+    const replay = await adapters.reviewAuthorizationStore.reserveCompletionReviewAuthorization({
+      ...request, assertion,
+    });
+    expect(replay).toMatchObject({
+      reserved: true, replay: true, reservationId: reserved.reservationId,
+      requestDigest: reserved.requestDigest,
+    });
+
+    const revokeTarget = { principalId, expectedVersion: 1 };
+    await adapters.provisioningStore.revokeMembership({
+      tenantId, ...revokeTarget, now: now + 2,
+      assertion: await adminAssertion(keySet, "revokeMembership", tenantId, null, now + 2, revokeTarget),
+    });
+    const newRequest = {
+      ...request,
+      reviewerAssertionJti: "review-assertion-reservation-0002",
+    };
+    const newDigest = await sha256Canonical(newRequest);
+    const newAssertion = await createAgentWorkerAssertion(keySet, "test", {
+      subject: "orchestrator-ledger",
+      operation: "reserveCompletionReviewAuthorization",
+      tenantId, projectId, taskId, requestDigest: newDigest, nowMs: Date.now(),
+    });
+    await expect(adapters.reviewAuthorizationStore.reserveCompletionReviewAuthorization({
+      ...newRequest, assertion: newAssertion,
+    })).resolves.toMatchObject({
+      reserved: false, reason: "REVIEWER_MEMBERSHIP_REQUIRED",
+    });
+
+    const stub = env.TENANT_DIRECTORY.get(env.TENANT_DIRECTORY.idFromName(tenantId));
+    await expect(runInDurableObject(stub, instance => {
+      const sql = instance.ctx.storage.sql;
+      sql.exec(
+        "UPDATE tenant_directory_review_authorization_reservations SET expires_at=expires_at+1 WHERE reservation_id=?",
+        reserved.reservationId,
+      );
+    })).rejects.toThrow("TENANT_DIRECTORY_REVIEW_AUTHORIZATION_IMMUTABLE");
+    await expect(runInDurableObject(stub, instance => {
+      const sql = instance.ctx.storage.sql;
+      sql.exec(
+        "DELETE FROM tenant_directory_review_authorization_reservations WHERE reservation_id=?",
+        reserved.reservationId,
+      );
+    })).rejects.toThrow("TENANT_DIRECTORY_REVIEW_AUTHORIZATION_IMMUTABLE");
+    await expect(adapters.reviewAuthorizationStore.reserveCompletionReviewAuthorization({
+      ...request, tenantId: "tenant-other-scope", assertion,
+    })).rejects.toMatchObject({ code: "TENANT_DIRECTORY_SCOPE_MISMATCH" });
+  });
+
 
 });

@@ -314,6 +314,7 @@ describe("OrchestratorLedger atomic completion review submission", () => {
         reviewRequestId: context.reviewRequestId,
         reviewerId: REVIEWER_ID,
         reviewerAssertion,
+        membershipAssertion: context.membershipAssertion,
         reviewReport: supportedReport,
         now: Date.now(),
       });
@@ -604,6 +605,7 @@ describe("OrchestratorLedger atomic completion review submission", () => {
         reviewRequestId: context.reviewRequestId,
         reviewerId: REVIEWER_ID,
         reviewerAssertion,
+        membershipAssertion: context.membershipAssertion,
         reviewReport: supportedReport,
         now: Date.now(),
       };

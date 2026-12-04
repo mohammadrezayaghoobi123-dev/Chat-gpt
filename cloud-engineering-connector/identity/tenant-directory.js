@@ -1948,8 +1948,8 @@ export class TenantDirectory extends DurableObject {
         if (existing.request_digest !== requestDigest) {
           return { reserved: false, conflict: true, reason: "COMPLETION_REVIEW_RESERVATION_CONFLICT" };
         }
-        if (existing.status !== "RESERVED" && existing.status !== "COMMITTING") {
-          return { reserved: false, reason: "COMPLETION_REVIEW_RESERVATION_TERMINAL" };
+        if (existing.status === "ABORTED") {
+          return { reserved: false, reason: "TENANT_REVIEW_AUTHORIZATION_REQUIRED" };
         }
         return {
           reserved: true, replay: true, reservationId, requestDigest,
@@ -2062,11 +2062,11 @@ export class TenantDirectory extends DurableObject {
       if (!row || row.request_digest !== requestDigest) {
         return { begun: false, reason: "COMPLETION_REVIEW_RESERVATION_NOT_FOUND" };
       }
-      if (row.status === "COMMITTING") {
+      if (row.status === "COMMITTING" || row.status === "COMMITTED") {
         return { begun: true, replay: true, reservationId, requestDigest };
       }
       if (row.status !== "RESERVED") {
-        return { begun: false, reason: "COMPLETION_REVIEW_RESERVATION_TERMINAL" };
+        return { begun: false, reason: "TENANT_REVIEW_AUTHORIZATION_REQUIRED" };
       }
       const revocation = sql.exec(
         "SELECT status FROM tenant_directory_membership_revocations WHERE tenant_id=? AND principal_id=?",

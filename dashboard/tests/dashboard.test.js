@@ -198,7 +198,7 @@ test("Reviewer workflow candidates remain source-only and non-authorizing", () =
   assert.equal(identity.status, "not-established");
   assert.match(worker.summary, /open Draft PR #582/);
   assert.match(ledger.summary, /#572\/#573\/#577\/#579/);
-  assert.match(identity.boundary, /not immediate cross-DO revocation/);
+  assert.match(identity.boundary, /separate approved protocol requiring Ledger fence commit/);
   assert.match(dashboardModel.snapshot.findings.join(" "), /#577.*#579.*#582/);
   assert.match(reviewerWorkflowEvidence, /OPEN \/ DRAFT \/ UNMERGED/);
   assert.match(reviewerWorkflowEvidence, /Production authorization remains \*\*NONE\*\*/);
@@ -222,7 +222,7 @@ test("owner-approved revocation policy keeps 30-second reservations and immediat
   assert.match(snapshot, /separate two-phase protocol in PRs #575\/#578/);
   assert.match(snapshot, /8 Vitest failures/);
   assert.match(snapshot, /authenticated Ledger receipt verification/);
-  assert.match(reviewerWorkflowEvidence, /Owner decision accepted/);
+  assert.match(reviewerWorkflowEvidence, /Owner decision: bounded reservation plus independent immediate revocation/);
   assert.match(reviewerWorkflowEvidence, /not alternatives/);
 });
 

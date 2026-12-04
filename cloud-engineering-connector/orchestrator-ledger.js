@@ -104,11 +104,19 @@ function validLeaseMs(value) {
   }
 }
 
+function randomBase64Url(byteLength = 32) {
+  const bytes = crypto.getRandomValues(new Uint8Array(byteLength));
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/=/g, "").replaceAll("+", "-").replaceAll("/", "_");
+}
+
 
 function advanceLedgerClock(sql, nowMs, clockDomain) {
   if (!Number.isSafeInteger(nowMs) || nowMs < 1 ||
       !(clockDomain === "owner" || clockDomain === "ledger" ||
-        (typeof clockDomain === "string" && /^worker:[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/.test(clockDomain)))) {
+        (typeof clockDomain === "string" &&
+          /^(?:worker|reviewer):[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/.test(clockDomain)))) {
     return null;
   }
   const previous = sql.exec(
@@ -147,6 +155,28 @@ function consumeWorkerAssertion(sql, assertion, nowMs) {
     "INSERT INTO orchestrator_consumed_assertions (jti, subject, role, operation, key_id, issued_at, expires_at, consumed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
     assertion.jti, assertion.subject, assertion.role, assertion.operation,
     assertion.kid, assertion.issuedAt, assertion.expiresAt, nowSeconds,
+  );
+  return effectiveNowMs;
+}
+
+function consumeReviewerAssertion(sql, assertion, nowMs) {
+  const effectiveNowMs = advanceLedgerClock(sql, nowMs, "reviewer:" + assertion.sub);
+  if (effectiveNowMs === null) return null;
+  const nowSeconds = Math.floor(effectiveNowMs / 1000);
+  if (assertion.iat > nowSeconds + 5 || assertion.exp < nowSeconds - 5) return null;
+  sql.exec(
+    "DELETE FROM orchestrator_consumed_assertions WHERE subject = ? AND expires_at < ?",
+    assertion.sub, nowSeconds - 600,
+  );
+  const existing = sql.exec(
+    "SELECT jti FROM orchestrator_consumed_assertions WHERE jti = ?",
+    assertion.jti,
+  ).toArray()[0];
+  if (existing) return null;
+  sql.exec(
+    "INSERT INTO orchestrator_consumed_assertions (jti, subject, role, operation, key_id, issued_at, expires_at, consumed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+    assertion.jti, assertion.sub, "reviewer", "claimCompletionReview",
+    assertion.kid, assertion.iat, assertion.exp, nowSeconds,
   );
   return effectiveNowMs;
 }
@@ -1406,6 +1436,36 @@ export class OrchestratorLedger extends DurableObject {
           "Persist immutable Task/commit/evidence-bound completion review requests",
         );
       }
+
+      // Add an unpredictable, immutable challenge for the isolated Reviewer.
+      const reviewRequestColumns = new Set(
+        sql.exec("PRAGMA table_info(orchestrator_completion_review_requests)")
+          .toArray().map(column => column.name),
+      );
+      if (!reviewRequestColumns.has("challenge_nonce")) {
+        sql.exec(
+          "ALTER TABLE orchestrator_completion_review_requests ADD COLUMN challenge_nonce TEXT NOT NULL DEFAULT ''",
+        );
+      }
+      const nonceBackfill = sql.exec(
+        "SELECT review_request_id FROM orchestrator_completion_review_requests WHERE challenge_nonce = ''",
+      ).toArray();
+      for (const request of nonceBackfill) {
+        sql.exec(
+          "UPDATE orchestrator_completion_review_requests SET challenge_nonce = ? WHERE review_request_id = ? AND challenge_nonce = ''",
+          randomBase64Url(), request.review_request_id,
+        );
+      }
+      sql.exec("DROP TRIGGER IF EXISTS orchestrator_completion_review_requests_immutable_fields");
+      sql.exec(`
+        CREATE TRIGGER orchestrator_completion_review_requests_immutable_fields
+        BEFORE UPDATE OF review_request_id, task_id, tenant_id, project_id, task_version,
+          executor_id, commit_sha, evidence_digest, policy_version, challenge_nonce, created_at
+        ON orchestrator_completion_review_requests
+        BEGIN
+          SELECT RAISE(ABORT, 'completion review request claims are immutable');
+        END
+      `);
 
       // Schema v23 adds a distinct receiver-side Reviewer Lease. It is not
       // interchangeable with the Executor's execution Lease.

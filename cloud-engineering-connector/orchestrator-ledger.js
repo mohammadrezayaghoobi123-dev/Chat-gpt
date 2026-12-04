@@ -1493,40 +1493,7 @@ export class OrchestratorLedger extends DurableObject {
         );
       }
 
-      // Schema v24 persists a cryptographically random challenge in the
-      // immutable review request. Existing requests receive an empty legacy
-      // sentinel and cannot be claimed by the new Reviewer protocol.
-      const reviewRequestColumns = new Set(
-        sql.exec("PRAGMA table_info(orchestrator_completion_review_requests)")
-          .toArray().map(column => column.name),
-      );
-      if (!reviewRequestColumns.has("challenge_nonce")) {
-        sql.exec(
-          "ALTER TABLE orchestrator_completion_review_requests " +
-          "ADD COLUMN challenge_nonce TEXT NOT NULL DEFAULT '' " +
-          "CHECK(challenge_nonce = '' OR (length(challenge_nonce) = 43 AND challenge_nonce NOT GLOB '*[^A-Za-z0-9_-]*'))",
-        );
-      }
-      sql.exec("DROP TRIGGER IF EXISTS orchestrator_completion_review_requests_immutable_fields");
-      sql.exec(`
-        CREATE TRIGGER orchestrator_completion_review_requests_immutable_fields
-        BEFORE UPDATE OF review_request_id, task_id, tenant_id, project_id, task_version,
-          executor_id, commit_sha, evidence_digest, policy_version, challenge_nonce, created_at
-        ON orchestrator_completion_review_requests
-        BEGIN
-          SELECT RAISE(ABORT, 'completion review request claims are immutable');
-        END
-      `);
-      const challengeNonceMigration = sql.exec(
-        "SELECT version FROM orchestrator_schema_migrations WHERE version = 24",
-      ).toArray()[0];
-      if (!challengeNonceMigration) {
-        sql.exec(
-          "INSERT INTO orchestrator_schema_migrations (version, applied_at, description) VALUES (24, ?, ?)",
-          Date.now(),
-          "Bind completion Reviewer assertions to immutable challenge nonces",
-        );
-      }
+
     });
   }
 
@@ -1559,7 +1526,7 @@ export class OrchestratorLedger extends DurableObject {
     const completionReviewChallengeNonce = reviewRequestColumns.has("challenge_nonce");
     return {
       ok: Number(result.ok) === 1 && requiredTablesOk && reconciliationIndexOk && completionReviewChallengeNonce,
-      schemaVersion: 24,
+      schemaVersion: 23,
       storage: {
         requiredTables: requiredTablesOk,
         completionReviewLeases,

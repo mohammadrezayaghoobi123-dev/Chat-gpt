@@ -19,7 +19,7 @@ This is a read-only evidence refresh for Dashboard PR #561. It does not activate
 - Reservation and audit records are append-only; retention/compaction is not yet implemented and storage growth must be addressed before high-volume production use.
 - Reviewer evidence verification checks the purpose-bound signature and the signed digest binding. It does not fetch source bytes, independently recompute the source digest, establish evidence completeness/executability, or prove that acceptance criteria are true.
 - Key custody, onboarding, rotation, revocation, tenant policy provisioning, external Reviewer service, and live runtime bindings remain unconfigured/unverified.
-- PR #580's Worker tools are not in the unauthenticated public read-only allowlist. The MCP bearer authenticates a service caller; it does not itself establish a human Reviewer identity.
+- PR #582's Worker tools are not in the unauthenticated public read-only allowlist. The MCP bearer authenticates a service caller; it does not itself establish a human Reviewer identity.
 - No Dashboard, Backend, MCP Hub, or OpenClaw live adapter is connected to this candidate workflow. Dashboard remains read-only.
 
 ## Backend and MCP Hub
@@ -79,3 +79,11 @@ PR #575 and PR #578 form a separate revocation-fence branch family from the Revi
 - PR #579 head `4f057d0274c15d90cec13b654d63b4654aebe0a3` fixes the evidence issuer variable to `COMPLETION_EVIDENCE_TRUSTED_ISSUERS`, and adds no-mutation tests for absent evidence keys and issuer policy. CI `47402578645`: Node 220/220, Vitest 320/320 in 37 files, npm audit 0 vulnerabilities. Full History Secret Scan `47402578920`: 6,614 commits, no leaks; merge-resolution 191/190/0/0. Allowlist necessity remains UNKNOWN / NOT RUN.
 - PR #580 was closed, unmerged, because its head was based on the previous #579 head. Rebased successor PR #582 head `2a20332b73f9b46d10405c145ab62ea9e74779ad` is based on corrected #579 head `4f057d...` and changes only Worker, worker tests, and MCP README. CI `47403015398`: Node 224/224, Vitest 320/320 in 37 files, npm audit 0 vulnerabilities; Full History Secret Scan `47403015488` remains in progress at this addendum.
 - PR #582 remains Draft; no deployment, Staging mutation, Production operation, key provisioning, Dashboard adapter, Hub API change, or OpenClaw executor connection.
+
+
+## Rebased MCP Worker verification
+
+- PR #582 exact head `2a20332b73f9b46d10405c145ab62ea9e74779ad`, based on corrected PR #579 head `4f057d0274c15d90cec13b654d63b4654aebe0a3`.
+- Cloud Engineering Connector CI `47403015398`: PASS, Node 224/224, Vitest 320/320 across 37 files, npm audit 0 vulnerabilities, syntax and Wrangler dry-run checks passed.
+- Full History Secret Scan `47403015488`: PASS, Gitleaks 6,617 commits, no leaks; merge-resolution 191 covered / 190 eligible / 0 unsupported / 0 unscanned. Allowlist necessity remains UNKNOWN / NOT RUN.
+- PR #580 is closed unmerged as stale-base; PR #582 is the rebased successor. Both remain Draft/unmerged; no deployment.

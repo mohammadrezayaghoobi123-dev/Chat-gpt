@@ -261,7 +261,7 @@ async function createReviewContext(instance, suffix) {
       publicKey: evidencePublicKey,
     },
   });
-  instance.env.COMPLETION_EVIDENCE_ISSUERS = JSON.stringify(["trusted-evidence-authority"]);
+  instance.env.COMPLETION_EVIDENCE_TRUSTED_ISSUERS = JSON.stringify(["trusted-evidence-authority"]);
   const evidenceAttestation = await signCompletionEvidence(request, evidenceKeyPair);
   const reviewReport = { ...supportedReport, evidenceAttestation };
   return {
@@ -1120,6 +1120,80 @@ it("rejects a valid attestation whose content digest differs from the immutable 
     expect(after).toEqual(before);
   });
 });
+it("fails closed when the completion evidence public-key registry is absent without mutating Ledger or TenantDirectory state", async () => {
+  const ledger = env.ORCHESTRATOR_LEDGER.get(
+    env.ORCHESTRATOR_LEDGER.idFromName("completion-review-missing-evidence-keyset-no-mutation"),
+  );
+  await runInDurableObject(ledger, async instance => {
+    const context = await createReviewContext(instance, "missing-evidence-keyset");
+    delete instance.env.COMPLETION_EVIDENCE_PUBLIC_KEYS;
+    const jti = "review-submit-missing-evidence-keyset-0123456789";
+    const sql = instance.ctx.storage.sql;
+    const directory = env.TENANT_DIRECTORY.get(env.TENANT_DIRECTORY.idFromName(TENANT_ID));
+    const directoryReservations = async () => runInDurableObject(directory, directoryInstance =>
+      Number(directoryInstance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM tenant_directory_review_authorization_reservations WHERE reviewer_assertion_jti=?",
+        jti,
+      ).one().count));
+    const snapshot = async () => ({
+      task: sql.exec("SELECT state, version, task_json FROM orchestrator_tasks WHERE task_id=?", context.taskId).one(),
+      request: sql.exec("SELECT status, updated_at FROM orchestrator_completion_review_requests WHERE review_request_id=?", context.reviewRequestId).one(),
+      lease: sql.exec("SELECT reviewer_id, lease_generation, lease_until FROM orchestrator_completion_review_leases WHERE review_request_id=?", context.reviewRequestId).one(),
+      receipts: sql.exec("SELECT COUNT(*) AS count FROM orchestrator_completion_review_receipts WHERE review_request_id=?", context.reviewRequestId).one().count,
+      outbox: sql.exec("SELECT COUNT(*) AS count FROM orchestrator_outbox_events WHERE task_id=? AND event_type='TASK_REVIEW_SUBMITTED'", context.taskId).one().count,
+      consumed: sql.exec("SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions WHERE jti=?", jti).one().count,
+      directoryReservations: await directoryReservations(),
+    });
+    const before = await snapshot();
+    const result = await instance.submitCompletionReview({
+      reviewRequestId: context.reviewRequestId,
+      reviewerId: REVIEWER_ID,
+      reviewerAssertion: await submissionAssertion(context, context.supportedReport, jti),
+      reviewReport: context.supportedReport,
+      now: Date.now(),
+    });
+    expect(result).toEqual({ submitted: false, reason: "COMPLETION_EVIDENCE_AUTHORITY_NOT_CONFIGURED" });
+    expect(await snapshot()).toEqual(before);
+  });
+});
+
+it("fails closed when the trusted completion evidence issuer policy is absent without mutating Ledger or TenantDirectory state", async () => {
+  const ledger = env.ORCHESTRATOR_LEDGER.get(
+    env.ORCHESTRATOR_LEDGER.idFromName("completion-review-missing-evidence-issuers-no-mutation"),
+  );
+  await runInDurableObject(ledger, async instance => {
+    const context = await createReviewContext(instance, "missing-evidence-issuers");
+    delete instance.env.COMPLETION_EVIDENCE_TRUSTED_ISSUERS;
+    const jti = "review-submit-missing-evidence-issuers-0123456789";
+    const sql = instance.ctx.storage.sql;
+    const directory = env.TENANT_DIRECTORY.get(env.TENANT_DIRECTORY.idFromName(TENANT_ID));
+    const directoryReservations = async () => runInDurableObject(directory, directoryInstance =>
+      Number(directoryInstance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM tenant_directory_review_authorization_reservations WHERE reviewer_assertion_jti=?",
+        jti,
+      ).one().count));
+    const snapshot = async () => ({
+      task: sql.exec("SELECT state, version, task_json FROM orchestrator_tasks WHERE task_id=?", context.taskId).one(),
+      request: sql.exec("SELECT status, updated_at FROM orchestrator_completion_review_requests WHERE review_request_id=?", context.reviewRequestId).one(),
+      lease: sql.exec("SELECT reviewer_id, lease_generation, lease_until FROM orchestrator_completion_review_leases WHERE review_request_id=?", context.reviewRequestId).one(),
+      receipts: sql.exec("SELECT COUNT(*) AS count FROM orchestrator_completion_review_receipts WHERE review_request_id=?", context.reviewRequestId).one().count,
+      outbox: sql.exec("SELECT COUNT(*) AS count FROM orchestrator_outbox_events WHERE task_id=? AND event_type='TASK_REVIEW_SUBMITTED'", context.taskId).one().count,
+      consumed: sql.exec("SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions WHERE jti=?", jti).one().count,
+      directoryReservations: await directoryReservations(),
+    });
+    const before = await snapshot();
+    const result = await instance.submitCompletionReview({
+      reviewRequestId: context.reviewRequestId,
+      reviewerId: REVIEWER_ID,
+      reviewerAssertion: await submissionAssertion(context, context.supportedReport, jti),
+      reviewReport: context.supportedReport,
+      now: Date.now(),
+    });
+    expect(result).toEqual({ submitted: false, reason: "COMPLETION_EVIDENCE_AUTHORITY_NOT_CONFIGURED" });
+    expect(await snapshot()).toEqual(before);
+  });
+});
+
 it("rejects a revoked Reviewer before any Ledger state or JTI mutation", async () => {
   const ledger = env.ORCHESTRATOR_LEDGER.get(
     env.ORCHESTRATOR_LEDGER.idFromName("completion-review-revoked-reviewer-no-mutation"),

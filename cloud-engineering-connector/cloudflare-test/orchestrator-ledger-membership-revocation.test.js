@@ -211,4 +211,22 @@ describe("OrchestratorLedger atomic membership revocation fence", () => {
       })).resolves.toMatchObject({ applied: false, reason: "AUTHENTICATED_TRANSITION_REQUIRED" });
     });
   });
+
+  it("fails readiness closed when a committed v25 migration is missing an integrity trigger", async () => {
+    const ledger = env.ORCHESTRATOR_LEDGER.get(
+      env.ORCHESTRATOR_LEDGER.idFromName("membership-revocation-fence-corrupt-schema"),
+    );
+    await runInDurableObject(ledger, async instance => {
+      instance.ctx.storage.sql.exec(
+        "DROP TRIGGER orchestrator_membership_revocation_receipts_no_replace",
+      );
+      expect(() => instance.ensureSchema()).toThrow();
+      expect(instance.ping()).toMatchObject({
+        ok: false,
+        schemaVersion: 25,
+        storage: { membershipFenceIntegrity: false },
+      });
+    });
+  });
+
 });

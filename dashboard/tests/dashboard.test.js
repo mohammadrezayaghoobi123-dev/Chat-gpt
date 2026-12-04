@@ -204,6 +204,18 @@ test("Reviewer workflow candidates remain source-only and non-authorizing", () =
   assert.match(reviewerWorkflowEvidence, /Production authorization remains \*\*NONE\*\*/);
 });
 
+test("Reviewer workflow dependency chain pins its actual parent PR heads", () => {
+  const candidates = Object.fromEntries(dashboardModel.snapshot.candidates.map(item => [item.name, item]));
+  assert.equal(candidates["Chat-gpt PR #572"].ref, "04c191731ccc414ba913bb5759c0dfb051e02858");
+  assert.equal(candidates["Chat-gpt PR #573"].ref, "521c09a6209f0ca7dc3298e23ad88eeae1ee7bd0");
+  assert.equal(candidates["Chat-gpt PR #577"].ref, "a6aa8ae3a923ea64bfea5ad3e1c7cc4d25208d17");
+  assert.equal(candidates["Chat-gpt PR #579"].ref, "4f057d0274c15d90cec13b654d63b4654aebe0a3");
+  assert.equal(candidates["Chat-gpt PR #582"].ref, "2a20332b73f9b46d10405c145ab62ea9e74779ad");
+  const findings = dashboardModel.snapshot.findings.join(" ");
+  assert.match(findings, /#572.*#573.*#577.*#579.*#582/);
+  assert.match(findings, /OPEN\/DRAFT\/UNMERGED/);
+});
+
 test("Backend PR #2 and Hub PR #54 evidence pins are not conflated", () => {
   const backend = dashboardModel.snapshot.candidates.find((item) => item.name === "Master_Brain PR #2");
   const hub = dashboardModel.snapshot.candidates.find((item) => item.name === "MCP Hub PR #54");

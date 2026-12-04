@@ -1552,6 +1552,19 @@ export class OrchestratorLedger extends DurableObject {
           SELECT RAISE(ABORT, 'completion review receipts cannot be deleted');
         END
       `);
+      sql.exec(`
+        CREATE TRIGGER IF NOT EXISTS orchestrator_completion_review_receipts_no_replace
+        BEFORE INSERT ON orchestrator_completion_review_receipts
+        WHEN EXISTS (
+          SELECT 1 FROM orchestrator_completion_review_receipts
+          WHERE receipt_id = NEW.receipt_id
+             OR (review_request_id = NEW.review_request_id AND lease_generation = NEW.lease_generation)
+             OR reviewer_jti = NEW.reviewer_jti
+        )
+        BEGIN
+          SELECT RAISE(ABORT, 'completion review receipts cannot be replaced');
+        END
+      `);
       const reviewReceiptMigration = sql.exec(
         "SELECT version FROM orchestrator_schema_migrations WHERE version = 24",
       ).toArray()[0];
@@ -2518,12 +2531,28 @@ export class OrchestratorLedger extends DurableObject {
           !persistedLease || persistedLease.reviewer_id !== null ||
           persistedLease.lease_generation !== lease.lease_generation + 1 ||
           persistedLease.lease_until !== 0 ||
-          !persistedReceipt || persistedReceipt.review_request_id !== reviewRequestId ||
+          !persistedReceipt || persistedReceipt.receipt_id !== receiptId ||
+          persistedReceipt.review_request_id !== reviewRequestId ||
+          persistedReceipt.task_id !== request.task_id ||
+          persistedReceipt.tenant_id !== request.tenant_id ||
+          persistedReceipt.project_id !== request.project_id ||
+          persistedReceipt.task_version !== request.task_version ||
+          persistedReceipt.task_version_after !== nextTask.version ||
+          persistedReceipt.review_outcome !== reviewReport.outcome ||
           persistedReceipt.review_report_digest !== reviewReportDigest ||
           persistedReceipt.review_report_json !== reviewReportJson ||
+          persistedReceipt.commit_sha !== request.commit_sha ||
+          persistedReceipt.evidence_digest !== request.evidence_digest ||
+          persistedReceipt.policy_version !== request.policy_version ||
           persistedReceipt.reviewer_id !== reviewerId ||
+          persistedReceipt.reviewer_key_id !== verifiedReviewer.kid ||
           persistedReceipt.lease_generation !== lease.lease_generation ||
           persistedReceipt.reviewer_jti !== verifiedReviewer.jti ||
+          persistedReceipt.assertion_digest !== assertionDigest ||
+          persistedReceipt.task_state_before !== currentTask.state ||
+          persistedReceipt.task_state_after !== nextTask.state ||
+          persistedReceipt.request_status_after !== nextRequestStatus ||
+          persistedReceipt.created_at !== consumedNowMs ||
           !persistedOutbox || persistedOutbox.event_type !== "TASK_REVIEW_SUBMITTED" ||
           persistedOutbox.status !== "PENDING" ||
           persistedOutbox.payload_json !== canonicalJson(outboxPayload) ||

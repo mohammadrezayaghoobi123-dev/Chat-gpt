@@ -160,6 +160,18 @@ describe("OrchestratorLedger atomic membership revocation fence", () => {
         transitionAssertion: substituted,
         now: Date.now(),
       })).resolves.toMatchObject({ applied: false, reason: "TRANSITION_ID_CONFLICT" });
+      const reusedJti = await transitionAssertion(keyPair, {
+        ...envelope,
+        transitionId: "revocation-transition-000003",
+        previousMembershipVersion: 4,
+        nextMembershipVersion: 5,
+        previousAuthorizationEpoch: 1,
+        nextAuthorizationEpoch: 2,
+      });
+      await expect(instance.applyMembershipRevocationFence({
+        transitionAssertion: reusedJti,
+        now: Date.now(),
+      })).resolves.toMatchObject({ applied: false, reason: "TRANSITION_ID_CONFLICT" });
     });
   });
 

@@ -26,6 +26,23 @@ describe("OrchestratorLedger readiness and integrity diagnostics", () => {
     });
   });
 
+
+  it("fails closed when the reconciliation index name exists with an incorrect definition", async () => {
+    const ledger = ledgerFor("readiness-v21-wrong-index-definition");
+    await runInDurableObject(ledger, async instance => {
+      const sql = instance.ctx.storage.sql;
+      sql.exec("DROP INDEX orchestrator_execution_leases_by_scope_expiry_task");
+      sql.exec(
+        "CREATE INDEX orchestrator_execution_leases_by_scope_expiry_task " +
+          "ON orchestrator_execution_leases(tenant_id, project_id) WHERE worker_id IS NOT NULL"
+      );
+
+      const result = instance.ping();
+      expect(result.ok).toBe(false);
+      expect(result.storage.reconciliationIndex).toBe(false);
+    });
+  });
+
   it("runs the deep SQLite integrity check only through an explicit diagnostic", async () => {
     const ledger = ledgerFor("explicit-integrity-diagnostic");
     await runInDurableObject(ledger, async instance => {

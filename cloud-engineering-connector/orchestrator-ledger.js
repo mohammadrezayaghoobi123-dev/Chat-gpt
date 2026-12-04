@@ -153,6 +153,127 @@ function consumeWorkerAssertion(sql, assertion, nowMs) {
   return effectiveNowMs;
 }
 
+async function reserveCompletionReviewAuthorization(env, request, reviewer, operation, reviewReportDigest = null) {
+  const action = operation === "claimCompletionReview"
+    ? "completion.review.claim"
+    : operation === "submitCompletionReview" ? "completion.review.submit" : null;
+  if (!action || !request || !reviewer ||
+      (operation === "claimCompletionReview" && reviewReportDigest !== null) ||
+      (operation === "submitCompletionReview" && !SHA256.test(reviewReportDigest ?? ""))) {
+    throw fail("Reviewer authorization reservation scope is invalid.", "REVIEWER_AUTHORIZATION_SCOPE_INVALID");
+  }
+  const resourceDigest = await sha256Canonical({
+    tenantId: request.tenant_id,
+    projectId: request.project_id,
+    taskId: request.task_id,
+    reviewRequestId: request.review_request_id,
+    action,
+  });
+  const authorizationRequest = {
+    tenantId: request.tenant_id,
+    projectId: request.project_id,
+    principalId: reviewer.sub,
+    taskId: request.task_id,
+    reviewRequestId: request.review_request_id,
+    reviewerAssertionJti: reviewer.jti,
+    operation,
+    action,
+    resourceDigest,
+    evidenceDigest: request.evidence_digest,
+    reviewReportDigest,
+  };
+  const requestDigest = await sha256Canonical(authorizationRequest);
+  const assertion = await createAgentWorkerAssertion(
+    env?.LEDGER_WORKER_ASSERTION_KEYS,
+    env?.LEDGER_WORKER_ASSERTION_ACTIVE_KID,
+    {
+      subject: "orchestrator-ledger",
+      operation: "reserveCompletionReviewAuthorization",
+      tenantId: request.tenant_id,
+      projectId: request.project_id,
+      taskId: request.task_id,
+      requestDigest,
+      nowMs: Date.now(),
+    },
+  );
+  const directoryAdapters = createTenantDirectoryAdapters(
+    env?.TENANT_DIRECTORY,
+    request.tenant_id,
+  );
+  const result = await directoryAdapters.reviewAuthorizationStore.reserveCompletionReviewAuthorization({
+    ...authorizationRequest,
+    assertion,
+  });
+  return {
+    result,
+    expected: {
+      ...authorizationRequest,
+      requestDigest,
+      reservationId: "review-auth-" + requestDigest,
+    },
+  };
+}
+
+function isValidReviewAuthorizationReservation(reservation, expected, nowMs) {
+  if (!reservation || reservation.reserved !== true || !expected ||
+      reservation.reservationId !== expected.reservationId ||
+      reservation.requestDigest !== expected.requestDigest ||
+      reservation.tenantId !== expected.tenantId ||
+      reservation.projectId !== expected.projectId ||
+      reservation.principalId !== expected.principalId ||
+      reservation.taskId !== expected.taskId ||
+      reservation.reviewRequestId !== expected.reviewRequestId ||
+      reservation.reviewerAssertionJti !== undefined && reservation.reviewerAssertionJti !== expected.reviewerAssertionJti ||
+      reservation.operation !== expected.operation ||
+      reservation.action !== expected.action ||
+      reservation.resourceDigest !== expected.resourceDigest ||
+      reservation.evidenceDigest !== expected.evidenceDigest ||
+      reservation.reviewReportDigest !== expected.reviewReportDigest ||
+      !IDENTIFIER.test(reservation.membershipId ?? "") ||
+      !Number.isSafeInteger(reservation.membershipVersion) || reservation.membershipVersion < 1 ||
+      !Number.isSafeInteger(reservation.policyScopeEpoch) || reservation.policyScopeEpoch < 0 ||
+      !Number.isSafeInteger(reservation.policyRuleVersion) || reservation.policyRuleVersion < 1 ||
+      !IDENTIFIER.test(reservation.policyDecisionId ?? "") ||
+      !(reservation.policyRuleResourceDigest === "*" || reservation.policyRuleResourceDigest === expected.resourceDigest) ||
+      !Number.isSafeInteger(reservation.createdAt) || reservation.createdAt < 1 ||
+      !Number.isSafeInteger(reservation.expiresAt) ||
+      reservation.expiresAt - reservation.createdAt !== 30_000 ||
+      reservation.createdAt > nowMs + 5_000 ||
+      reservation.expiresAt <= nowMs) {
+    return false;
+  }
+  return true;
+}
+
+function hasConsumedReviewAuthorizationReservation(sql, reservation, reviewerId, operation) {
+  const row = sql.exec(
+    "SELECT subject, role, operation, key_id FROM orchestrator_consumed_assertions WHERE jti=?",
+    reservation?.reservationId,
+  ).toArray()[0];
+  return Boolean(row && row.subject === reviewerId && row.role === "reviewer" &&
+    row.operation === operation && row.key_id === "tenant-directory");
+}
+
+function consumeReviewAuthorizationReservation(sql, reservation, expected, reviewerId, operation, nowMs) {
+  if (!isValidReviewAuthorizationReservation(reservation, expected, nowMs)) return false;
+  const existing = sql.exec(
+    "SELECT jti FROM orchestrator_consumed_assertions WHERE jti=?",
+    reservation.reservationId,
+  ).toArray()[0];
+  if (existing) return false;
+  sql.exec(
+    "INSERT INTO orchestrator_consumed_assertions (jti, subject, role, operation, key_id, issued_at, expires_at, consumed_at) " +
+    "VALUES (?, ?, 'reviewer', ?, 'tenant-directory', ?, ?, ?)",
+    reservation.reservationId,
+    reviewerId,
+    operation,
+    Math.floor(reservation.createdAt / 1000),
+    Math.floor(reservation.expiresAt / 1000),
+    Math.floor(nowMs / 1000),
+  );
+  return true;
+}
+
 function consumeReviewerAssertion(sql, assertion, nowMs) {
   // Keep reviewer clocks isolated by principal while satisfying the existing
   // ledger-clock CHECK constraint, which admits only the worker: namespace.

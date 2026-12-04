@@ -39,7 +39,7 @@
 - Read: `cloud-engineering-connector/package.json`
 - Read: `.github/workflows/connector-ci.yml`
 - Read: `.github/workflows/secret-history-scan.yml`
-- Record: `docs/evidence/2026-12-05-atomic-integration-baseline.md`
+- Maintain: `docs/evidence/2026-12-05-atomic-integration-baseline.md` (created from exact refs in this execution; refresh before implementation candidates)
 
 **Interfaces:**
 - Input: exact Git refs, source file blob SHAs, workflow run IDs, PR head/base SHAs, and read-only runtime inventory.
@@ -48,8 +48,8 @@
 
 - [ ] **Step 1: Capture exact source refs**
   - Record the Chat-gpt main SHA and exact blobs for Worker, TenantDirectory, tenant context, Ledger, reconciliation verifier, Wrangler config, and the query-plan/outbox test suites.
-  - For each external repository, inspect its current default branch SHA and only the files needed to identify API, database, MCP, and Gateway contracts.
-  - Record inaccessible repositories or APIs as UNKNOWN; do not infer their current state from old audit documents.
+  - Baseline refs observed in this execution: `Master_Brain` main `489d086d38f46165084c7b6c5bf918be83f9fa0a`; `Master-Brain-MCP-Hub` main `07c0a5c392a50fbd1b4adde93be033f406e76243`; `openclaw` main `2f5bb506ef61ab6e327df88133bfc68d95e0c90a`. The selected source/documentation blobs are pinned in the evidence snapshot. Refresh each ref before implementation because these values are not permanent.
+  - OpenClaw's recursive tree response was truncated; this snapshot is a targeted documentation inspection, not a full source audit. Record inaccessible repositories or APIs as UNKNOWN; do not infer their current state from old audit documents.
 
 - [ ] **Step 2: Inventory PR dependencies**
   - Page all open PRs in each accessible repository.

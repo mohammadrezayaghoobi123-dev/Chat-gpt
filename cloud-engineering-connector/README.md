@@ -19,6 +19,10 @@ A cloud-hosted MCP connector for rigorous software engineering: repository inspe
 - `architecture_review`: review rubric for requirements, architecture, correctness, security, operations, testing, and evidence.
 - `engineering_standards`: mandatory operating rules and a quality gate for evidence, testing, safety, and reporting.
 - `create_change_pr`: create a new `assistant/*` branch and draft PR; never merge.
+- `claim_completion_review`: claim a tenant-scoped completion-review Lease using a signed Reviewer assertion.
+- `submit_completion_review`: submit a bounded, evidence-attested completion report using a signed Reviewer assertion.
+
+The completion-review tools require authenticated MCP access. They route to the OrchestratorLedger Durable Object named `tenant:<tenant_id>`; the Ledger verifies the Reviewer signature and consumes a short-lived TenantDirectory authorization reservation bound to tenant, project, reviewer, task, request, action, and evidence/report digests. TenantDirectory requires an active membership and an active project policy. These tools are not in the unauthenticated public read-only allowlist. The reservation is a 30-second capability: revocation before reservation creation denies the operation; revocation after issuance does not retroactively revoke that capability. No cross-Durable-Object atomic revocation is claimed.
 
 The model using this connector must perform substantive reasoning, inspect relevant files, consult primary sources where necessary, and run/inspect CI. Tool output alone is not proof that code is correct. The connector also validates tool-call arguments against the schema subset currently used by its tool definitions (object/array/string/numeric/boolean/null types, required fields, nested properties, additional-properties rejection, and array item bounds). This is not a full JSON Schema 2020-12 validator; do not add unsupported schema keywords without extending the validator and its negative tests.
 

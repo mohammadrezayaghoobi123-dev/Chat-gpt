@@ -6,12 +6,24 @@ const BASE64URL = /^[A-Za-z0-9_-]+$/;
 const MAX_TOKEN_BYTES = 8192;
 const MAX_LIFETIME_SECONDS = 60;
 const CLOCK_SKEW_SECONDS = 5;
-const REVIEWER_CLAIM_KEYS = [
+const CLAIM_REVIEWER_CLAIM_KEYS = [
   "aud", "challengeNonce", "commitSha", "evidenceDigest", "exp", "executorId",
   "iat", "iss", "jti", "leaseGeneration", "op", "policyVersion",
   "projectId", "reviewRequestId", "role", "sub", "taskId", "taskVersion",
   "tenantId", "v",
 ].sort();
+const SUBMIT_REVIEWER_CLAIM_KEYS = [
+  ...CLAIM_REVIEWER_CLAIM_KEYS,
+  "reviewOutcome",
+  "reviewReportDigest",
+].sort();
+const REVIEW_OUTCOMES = new Set([
+  "SUPPORTED",
+  "PROVISIONALLY_SUPPORTED",
+  "UNKNOWN",
+  "DISPUTED",
+  "REJECTED",
+]);
 
 function reject() {
   return Object.assign(new Error("Reviewer assertion rejected."), {
@@ -64,12 +76,19 @@ function validateRegistry(registryText, kid, nowSeconds) {
 
 function validateClaims(claims, expected, nowSeconds) {
   if (!claims || typeof claims !== "object" || Array.isArray(claims)) throw reject();
+  const operation = expected.operation ?? "claimCompletionReview";
+  const expectedKeys = operation === "claimCompletionReview"
+    ? CLAIM_REVIEWER_CLAIM_KEYS
+    : operation === "submitCompletionReview"
+      ? SUBMIT_REVIEWER_CLAIM_KEYS
+      : null;
+  if (!expectedKeys) throw reject();
   const keys = Object.keys(claims).sort();
-  if (keys.length !== REVIEWER_CLAIM_KEYS.length ||
-      keys.some((key, index) => key !== REVIEWER_CLAIM_KEYS[index])) throw reject();
+  if (keys.length !== expectedKeys.length ||
+      keys.some((key, index) => key !== expectedKeys[index])) throw reject();
   if (claims.v !== 1 || claims.iss !== "master-brain-reviewer" ||
       claims.aud !== "orchestrator-ledger" || claims.role !== "reviewer" ||
-      claims.op !== "claimCompletionReview" ||
+      claims.op !== operation ||
       claims.sub !== expected.reviewerId || !ID.test(claims.sub) ||
       !ID.test(claims.reviewRequestId) || !ID.test(claims.tenantId) ||
       !ID.test(claims.projectId) || !ID.test(claims.taskId) ||
@@ -86,6 +105,9 @@ function validateClaims(claims, expected, nowSeconds) {
       claims.exp <= claims.iat || claims.exp - claims.iat > MAX_LIFETIME_SECONDS ||
       claims.iat > nowSeconds + CLOCK_SKEW_SECONDS ||
       claims.exp < nowSeconds - CLOCK_SKEW_SECONDS) throw reject();
+  if (operation === "submitCompletionReview" &&
+      (!REVIEW_OUTCOMES.has(claims.reviewOutcome) ||
+       !/^[a-f0-9]{64}$/.test(claims.reviewReportDigest ?? ""))) throw reject();
 }
 
 export async function verifyReviewerAssertion(registryText, token, expected) {

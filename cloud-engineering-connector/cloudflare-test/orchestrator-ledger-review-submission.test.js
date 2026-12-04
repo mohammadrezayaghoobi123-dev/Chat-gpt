@@ -54,6 +54,10 @@ async function createReviewContext(instance, suffix) {
     executorId: WORKER_ID,
     agentRound: 0,
     commitSha: "f".repeat(40),
+    acceptanceContract: {
+      version: "acceptance-v1",
+      criteria: [{ criterionId: "verify-commit-provenance" }],
+    },
   };
   const created = await createTaskWithAdmission(instance, {
     task,
@@ -779,3 +783,61 @@ describe("OrchestratorLedger atomic completion review submission", () => {
 
 
 });
+
+
+  it("rejects Reviewer-invented acceptance criteria without consuming JTI or mutating Ledger state", async () => {
+    const ledger = env.ORCHESTRATOR_LEDGER.get(
+      env.ORCHESTRATOR_LEDGER.idFromName("completion-review-invented-acceptance"),
+    );
+    await runInDurableObject(ledger, async instance => {
+      const context = await createReviewContext(instance, "invented-acceptance");
+      const forgedReport = {
+        ...supportedReport,
+        acceptance: {
+          passed: true,
+          criteria: [{ criterionId: "trivial-invented-criterion", passed: true }],
+        },
+      };
+      const reviewerAssertion = await submissionAssertion(
+        context, forgedReport, "review-submit-invented-acceptance-0123456789",
+      );
+      const sql = instance.ctx.storage.sql;
+      const snapshot = () => ({
+        task: sql.exec(
+          "SELECT state, version, task_json FROM orchestrator_tasks WHERE task_id = ?",
+          context.taskId,
+        ).one(),
+        request: sql.exec(
+          "SELECT status, updated_at FROM orchestrator_completion_review_requests WHERE review_request_id = ?",
+          context.reviewRequestId,
+        ).one(),
+        lease: sql.exec(
+          "SELECT reviewer_id, lease_generation, lease_until FROM orchestrator_completion_review_leases WHERE review_request_id = ?",
+          context.reviewRequestId,
+        ).one(),
+        receipts: sql.exec(
+          "SELECT COUNT(*) AS count FROM orchestrator_completion_review_receipts WHERE review_request_id = ?",
+          context.reviewRequestId,
+        ).one().count,
+        outbox: sql.exec(
+          "SELECT COUNT(*) AS count FROM orchestrator_outbox_events WHERE event_id LIKE 'review-receipt-%' AND task_id = ?",
+          context.taskId,
+        ).one().count,
+        consumed: sql.exec(
+          "SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions WHERE jti = ?",
+          "review-submit-invented-acceptance-0123456789",
+        ).one().count,
+      });
+      const before = snapshot();
+      const result = await instance.submitCompletionReview({
+        reviewRequestId: context.reviewRequestId,
+        reviewerId: REVIEWER_ID,
+        reviewerAssertion,
+        reviewReport: forgedReport,
+        now: Date.now(),
+      });
+      const after = snapshot();
+      expect(result).toMatchObject({ submitted: false, reason: "ACCEPTANCE_CONTRACT_MISMATCH" });
+      expect(after).toEqual(before);
+    });
+  });

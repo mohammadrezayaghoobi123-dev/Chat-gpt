@@ -1353,6 +1353,59 @@ export class OrchestratorLedger extends DurableObject {
     if (!hasExpectedReconciliationIndex(sql)) {
       throw fail("Schema version 21 requires the exact partial scope/expiry Lease index definition.", "LEDGER_SCHEMA_CORRUPT");
     }
+
+    // Schema v22 stores immutable, Task/commit/evidence-bound completion review
+    // requests. The request is local to this Ledger transaction; reviewer
+    // identity and review-lease acquisition are separate trust-boundary work.
+    this.ctx.storage.transactionSync(() => {
+      sql.exec(`
+        CREATE TABLE IF NOT EXISTS orchestrator_completion_review_requests (
+          review_request_id TEXT PRIMARY KEY,
+          task_id TEXT NOT NULL,
+          tenant_id TEXT NOT NULL,
+          project_id TEXT NOT NULL,
+          task_version INTEGER NOT NULL CHECK(task_version > 0),
+          executor_id TEXT NOT NULL,
+          commit_sha TEXT NOT NULL CHECK(length(commit_sha) = 40 AND commit_sha NOT GLOB '*[^0-9a-f]*'),
+          evidence_digest TEXT NOT NULL CHECK(length(evidence_digest) = 64 AND evidence_digest NOT GLOB '*[^0-9a-f]*'),
+          policy_version TEXT NOT NULL,
+          status TEXT NOT NULL CHECK(status IN ('PENDING','IN_PROGRESS','ACCEPTED','REJECTED','DISPUTED')),
+          created_at INTEGER NOT NULL,
+          updated_at INTEGER NOT NULL,
+          UNIQUE(tenant_id, project_id, task_id, task_version)
+        )
+      `);
+      sql.exec(
+        "CREATE INDEX IF NOT EXISTS orchestrator_completion_review_requests_by_scope_status " +
+          "ON orchestrator_completion_review_requests(tenant_id, project_id, status, created_at, review_request_id)"
+      );
+      sql.exec(`
+        CREATE TRIGGER IF NOT EXISTS orchestrator_completion_review_requests_immutable_fields
+        BEFORE UPDATE OF review_request_id, task_id, tenant_id, project_id, task_version,
+          executor_id, commit_sha, evidence_digest, policy_version, created_at
+        ON orchestrator_completion_review_requests
+        BEGIN
+          SELECT RAISE(ABORT, 'completion review request claims are immutable');
+        END
+      `);
+      sql.exec(`
+        CREATE TRIGGER IF NOT EXISTS orchestrator_completion_review_requests_no_delete
+        BEFORE DELETE ON orchestrator_completion_review_requests
+        BEGIN
+          SELECT RAISE(ABORT, 'completion review requests cannot be deleted');
+        END
+      `);
+      const applied = sql.exec(
+        "SELECT version FROM orchestrator_schema_migrations WHERE version = 22",
+      ).toArray()[0];
+      if (!applied) {
+        sql.exec(
+          "INSERT INTO orchestrator_schema_migrations (version, applied_at, description) VALUES (22, ?, ?)",
+          Date.now(),
+          "Persist immutable Task/commit/evidence-bound completion review requests",
+        );
+      }
+    });
   }
 
   ping() {
@@ -1372,11 +1425,12 @@ export class OrchestratorLedger extends DurableObject {
       "orchestrator_execution_start_receipts",
       "orchestrator_execution_start_fence_events",
       "orchestrator_execution_start_attempts",
+      "orchestrator_completion_review_requests",
     ].every(name => tableNames.has(name));
     const reconciliationIndexOk = hasExpectedReconciliationIndex(this.ctx.storage.sql);
     return {
       ok: Number(result.ok) === 1 && requiredTablesOk && reconciliationIndexOk,
-      schemaVersion: 21,
+      schemaVersion: 22,
       storage: {
         requiredTables: requiredTablesOk,
         reconciliationIndex: reconciliationIndexOk,
@@ -1734,6 +1788,212 @@ export class OrchestratorLedger extends DurableObject {
       taskId, tenantId, projectId,
     ).toArray()[0];
     return taskFromRow(row);
+  }
+
+  async beginCompletionReview({
+    taskId, tenantId, projectId, expectedVersion, workerId, workerAssertion,
+    leaseGeneration, reviewRequestId, evidenceDigest, policyVersion, now,
+  } = {}) {
+    if (!hasTenantProjectScope(tenantId, projectId)) {
+      return { started: false, reason: "TENANT_PROJECT_SCOPE_REQUIRED" };
+    }
+    identifier(taskId, "taskId");
+    identifier(workerId, "workerId");
+    identifier(reviewRequestId, "reviewRequestId");
+    hash(evidenceDigest, "evidenceDigest");
+    identifier(policyVersion, "policyVersion");
+    timestamp(now);
+    if (!Number.isSafeInteger(expectedVersion) || expectedVersion < 1 ||
+        !Number.isSafeInteger(leaseGeneration) || leaseGeneration < 1 ||
+        leaseGeneration >= Number.MAX_SAFE_INTEGER) {
+      throw fail("expectedVersion and leaseGeneration must be positive safe integers.");
+    }
+
+    let verifiedAssertion;
+    try {
+      verifiedAssertion = await verifyWorkerAssertion(this.env?.LEDGER_WORKER_ASSERTION_KEYS, workerAssertion, {
+        subject: workerId, role: "agent", operation: "beginCompletionReview",
+        tenantId, projectId, taskId, nowMs: now,
+      });
+    } catch {
+      return { started: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
+    }
+
+    const reviewPayload = {
+      reviewRequestId, tenantId, projectId, taskId,
+      taskVersion: expectedVersion + 1,
+      executorId: workerId,
+      evidenceDigest,
+      policyVersion,
+    };
+    let normalizedOutboxInput;
+    try {
+      normalizedOutboxInput = validateOutboxInput({
+        eventId: reviewRequestId,
+        tenantId,
+        projectId,
+        idempotencyKey: reviewRequestId,
+        taskId,
+        eventType: "TASK_REVIEW_REQUESTED",
+        payload: reviewPayload,
+        now,
+      });
+    } catch (error) {
+      return { started: false, reason: typeof error?.code === "string" ? error.code : "INVALID_OUTBOX_EVENT" };
+    }
+
+    const sql = this.ctx.storage.sql;
+    return this.ctx.storage.transactionSync(() => {
+      const effectiveNowMs = advanceLedgerClock(sql, now, "worker:" + workerId);
+      if (effectiveNowMs === null) {
+        return { started: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
+      }
+      normalizedOutboxInput.now = effectiveNowMs;
+      const row = sql.exec(
+        "SELECT * FROM orchestrator_tasks WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
+        taskId, tenantId, projectId,
+      ).toArray()[0];
+      if (!row) return { started: false, reason: "NOT_FOUND" };
+      if (!hasTaskAdmissionReceipt(sql, { taskId, tenantId, projectId })) {
+        return { started: false, reason: "TASK_ADMISSION_REQUIRED" };
+      }
+      if (row.version !== expectedVersion || row.state !== "VERIFYING") {
+        return { started: false, reason: "VERSION_OR_STATE_CONFLICT", task: taskFromRow(row) };
+      }
+
+      const current = taskFromRow(row);
+      const assignedExecutorId = current.executorId ?? current.assignedAgentId;
+      if (assignedExecutorId !== workerId) {
+        return { started: false, reason: "ASSIGNEE_MISMATCH", task: current };
+      }
+      if (typeof current.commitSha !== "string" || !/^[a-f0-9]{40}$/.test(current.commitSha)) {
+        return { started: false, reason: "TASK_COMMIT_SHA_REQUIRED", task: current };
+      }
+      const lease = sql.exec(
+        "SELECT * FROM orchestrator_execution_leases WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
+        taskId, tenantId, projectId,
+      ).toArray()[0];
+      if (!lease || lease.worker_id !== workerId ||
+          lease.lease_generation !== leaseGeneration || lease.lease_until <= effectiveNowMs) {
+        return { started: false, reason: "LEASE_FENCE_MISMATCH" };
+      }
+
+      const consumedNowMs = consumeWorkerAssertion(sql, verifiedAssertion, effectiveNowMs);
+      if (consumedNowMs === null) {
+        return { started: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
+      }
+      normalizedOutboxInput.now = consumedNowMs;
+
+      const actor = {
+        id: workerId,
+        role: "agent",
+        authenticated: true,
+        identityVerified: true,
+      };
+      let next;
+      let nextTaskJson;
+      try {
+        next = transitionTaskCore({
+          task: current,
+          expectedVersion,
+          nextState: "REVIEW_PENDING",
+          actor,
+          evidence: { reviewRequestId, evidenceDigest, policyVersion, commitSha: current.commitSha },
+          now: consumedNowMs,
+        });
+        nextTaskJson = serializeBounded(next, "task");
+      } catch (error) {
+        if (typeof error?.code !== "string") throw error;
+        return { started: false, reason: error.code };
+      }
+
+      sql.exec(
+        "UPDATE orchestrator_tasks SET state = ?, version = ?, task_json = ?, updated_at = ? " +
+          "WHERE task_id = ? AND tenant_id = ? AND project_id = ? AND version = ? AND state = 'VERIFYING'",
+        next.state, next.version, nextTaskJson, next.updatedAt,
+        taskId, tenantId, projectId, expectedVersion,
+      );
+      const persistedTask = sql.exec(
+        "SELECT * FROM orchestrator_tasks WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
+        taskId, tenantId, projectId,
+      ).toArray()[0];
+      if (!persistedTask || persistedTask.version !== next.version ||
+          persistedTask.state !== "REVIEW_PENDING" ||
+          persistedTask.task_json !== canonicalJson(next)) {
+        throw fail("Review handoff Task persistence verification failed; transaction rolled back.", "PERSISTENCE_VERIFICATION_FAILED");
+      }
+
+      sql.exec(
+        "UPDATE orchestrator_execution_leases SET worker_id = NULL, lease_generation = lease_generation + 1, " +
+          "lease_until = 0, updated_at = ? WHERE task_id = ? AND tenant_id = ? AND project_id = ? " +
+          "AND worker_id = ? AND lease_generation = ? AND lease_until > ?",
+        consumedNowMs, taskId, tenantId, projectId, workerId, leaseGeneration, consumedNowMs,
+      );
+      const fencedLease = sql.exec(
+        "SELECT worker_id, lease_generation, lease_until FROM orchestrator_execution_leases " +
+          "WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
+        taskId, tenantId, projectId,
+      ).toArray()[0];
+      if (!fencedLease || fencedLease.worker_id !== null ||
+          fencedLease.lease_generation !== leaseGeneration + 1 || fencedLease.lease_until !== 0) {
+        throw fail("Review handoff failed to fence the execution Lease; transaction rolled back.", "LEASE_HANDOFF_FAILED");
+      }
+
+      sql.exec(
+        "INSERT INTO orchestrator_completion_review_requests " +
+          "(review_request_id, task_id, tenant_id, project_id, task_version, executor_id, commit_sha, evidence_digest, policy_version, status, created_at, updated_at) " +
+          "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING', ?, ?)",
+        reviewRequestId, taskId, tenantId, projectId, next.version, workerId,
+        current.commitSha, evidenceDigest, policyVersion, consumedNowMs, consumedNowMs,
+      );
+      const outboxResult = enqueueOutboxInTransaction(sql, normalizedOutboxInput);
+      if (!outboxResult.enqueued || outboxResult.conflict) {
+        throw fail("Review request Outbox event was not uniquely enqueued; transaction rolled back.", "OUTBOX_CONFLICT");
+      }
+
+      const persistedRequest = sql.exec(
+        "SELECT * FROM orchestrator_completion_review_requests " +
+          "WHERE review_request_id = ? AND tenant_id = ? AND project_id = ?",
+        reviewRequestId, tenantId, projectId,
+      ).toArray()[0];
+      const persistedOutbox = sql.exec(
+        "SELECT event_type, status, payload_json FROM orchestrator_outbox_events " +
+          "WHERE event_id = ? AND tenant_id = ? AND project_id = ?",
+        reviewRequestId, tenantId, projectId,
+      ).toArray()[0];
+      if (!persistedRequest || persistedRequest.task_id !== taskId ||
+          persistedRequest.task_version !== next.version ||
+          persistedRequest.executor_id !== workerId ||
+          persistedRequest.commit_sha !== current.commitSha ||
+          persistedRequest.evidence_digest !== evidenceDigest ||
+          persistedRequest.policy_version !== policyVersion ||
+          persistedRequest.status !== "PENDING" ||
+          !persistedOutbox || persistedOutbox.event_type !== "TASK_REVIEW_REQUESTED" ||
+          persistedOutbox.status !== "PENDING" ||
+          persistedOutbox.payload_json !== canonicalJson(reviewPayload)) {
+        throw fail("Review request or Outbox read-back verification failed; transaction rolled back.", "PERSISTENCE_VERIFICATION_FAILED");
+      }
+
+      syncClaimCandidateInTransaction(sql, taskId);
+      return {
+        started: true,
+        task: next,
+        reviewRequest: {
+          reviewRequestId,
+          taskId,
+          tenantId,
+          projectId,
+          taskVersion: next.version,
+          executorId: workerId,
+          commitSha: current.commitSha,
+          evidenceDigest,
+          policyVersion,
+          status: "PENDING",
+          createdAt: consumedNowMs,
+        },
+        outbox: outboxResult,
+      };
+    });
   }
 
   async transitionTask(input) {

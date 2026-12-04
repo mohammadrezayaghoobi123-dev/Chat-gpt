@@ -19,7 +19,7 @@ describe("OrchestratorLedger tenant/project query plans", () => {
          LIMIT 1`,
         "tenant-alpha", "project-red",
       ).toArray();
-      const details = plan.map(row => row.detail).join("\\n");
+      const details = plan.map(row => row.detail).join("\n");
       expect(details).toContain("orchestrator_audit_events_by_tenant_project");
       expect(details).not.toContain("USE TEMP B-TREE FOR ORDER BY");
     });
@@ -46,6 +46,7 @@ describe("OrchestratorLedger tenant/project query plans", () => {
       expect(details).toContain("orchestrator_claim_candidates_by_scope_executor_order");
     });
   });
+
   it("uses the scope/executor index for both initial and cursor-based bounded legacy backfill batches", async () => {
     const ledger = ledgerFor("claim-candidate-backfill-scope-query-plan");
     await runInDurableObject(ledger, async instance => {
@@ -75,7 +76,7 @@ describe("OrchestratorLedger tenant/project query plans", () => {
       ).toArray();
 
       for (const plan of [initialBatchPlan, cursorBatchPlan]) {
-        const details = plan.map(row => row.detail).join("\\n");
+        const details = plan.map(row => row.detail).join("\n");
         expect(details).toContain("orchestrator_tasks_by_scope_executor_created");
         expect(details).toMatch(/tenant_id=\?.*project_id=\?.*<expr>=\?/);
         expect(details).not.toContain("USE TEMP B-TREE FOR ORDER BY");
@@ -97,10 +98,10 @@ describe("OrchestratorLedger tenant/project query plans", () => {
          LIMIT 1`,
         "tenant-alpha", "project-red", "worker-a",
       ).toArray();
-      const details = plan.map(row => row.detail).join("\\n");
-      expect(details).toContain("orchestrator_execution_leases_by_scope_expiry_task");
-      expect(details).toContain("sqlite_autoindex_orchestrator_tasks_1");
-      expect(details).not.toContain("SCAN task");
+      const details = plan.map(row => row.detail).join("\n");
+      expect(details).toContain("orchestrator_tasks_by_scope_state_executor_created");
+      expect(details).toMatch(/tenant_id=\?.*project_id=\?.*state=\?.*<expr>=\?/);
+      expect(details).not.toContain("SCAN orchestrator_tasks");
     });
   });
 
@@ -117,7 +118,7 @@ describe("OrchestratorLedger tenant/project query plans", () => {
          LIMIT 1`,
         "tenant-alpha", "project-red",
       ).toArray();
-      const details = plan.map(row => row.detail).join("\\n");
+      const details = plan.map(row => row.detail).join("\n");
       expect(details).toContain("orchestrator_tasks_by_scope_state_executor_created");
       expect(details).toMatch(/tenant_id=\?.*project_id=\?.*state=\?/);
     });
@@ -144,9 +145,11 @@ describe("OrchestratorLedger tenant/project query plans", () => {
         "tenant-alpha", "project-red", "tenant-alpha", "project-red",
         "worker-a", 1000, 0, "", -1,
       ).toArray();
-      const details = plan.map(row => row.detail).join("\\n");
-      expect(details).toContain("orchestrator_tasks_by_scope_state_executor_created");
-      expect(details).toMatch(/tenant_id=\?.*project_id=\?.*state=\?.*<expr>=\?/);
+      const details = plan.map(row => row.detail).join("\n");
+      expect(details).toContain("orchestrator_execution_leases_by_scope_expiry_task");
+      expect(details).toContain("sqlite_autoindex_orchestrator_tasks_1");
+      expect(details).not.toContain("SCAN lease");
+      expect(details).not.toContain("SCAN task");
     });
   });
 
@@ -165,9 +168,10 @@ describe("OrchestratorLedger tenant/project query plans", () => {
          SELECT task_id FROM expired_leases`,
         "tenant-alpha", "project-red", 1000, 33,
       ).toArray();
-      const details = plan.map(row => row.detail).join("\\n");
+      const details = plan.map(row => row.detail).join("\n");
       expect(details).toContain("orchestrator_execution_leases_by_scope_expiry_task");
       expect(details).not.toContain("SCAN orchestrator_execution_leases");
+      expect(details).not.toContain("USE TEMP B-TREE FOR ORDER BY");
     });
   });
 });

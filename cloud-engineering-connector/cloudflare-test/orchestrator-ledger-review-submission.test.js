@@ -226,6 +226,32 @@ async function submissionAssertion(context, report, jti, leaseGeneration = 1, ov
 }
 
 describe("OrchestratorLedger atomic completion review submission", () => {
+  it("rejects completion submission without a TenantDirectory-signed active membership assertion", async () => {
+    const ledger = env.ORCHESTRATOR_LEDGER.get(
+      env.ORCHESTRATOR_LEDGER.idFromName("completion-review-membership-assertion-required"),
+    );
+    await runInDurableObject(ledger, async instance => {
+      const context = await createReviewContext(instance, "membership-assertion-required");
+      const result = await instance.submitCompletionReview({
+        reviewRequestId: context.reviewRequestId,
+        reviewerId: REVIEWER_ID,
+        reviewerAssertion: await submissionAssertion(
+          context, supportedReport, "review-submit-missing-membership-assertion-0001",
+        ),
+        reviewReport: supportedReport,
+        now: Date.now(),
+      });
+      expect(result).toEqual({
+        submitted: false,
+        reason: "TENANT_MEMBERSHIP_ASSERTION_REQUIRED",
+      });
+      expect(instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_completion_review_receipts WHERE review_request_id=?",
+        context.reviewRequestId,
+      ).one().count).toBe(0);
+    });
+  });
+
   it("exposes a dedicated receiver-side submission boundary", async () => {
     const ledger = env.ORCHESTRATOR_LEDGER.get(
       env.ORCHESTRATOR_LEDGER.idFromName("completion-review-submission-boundary"),

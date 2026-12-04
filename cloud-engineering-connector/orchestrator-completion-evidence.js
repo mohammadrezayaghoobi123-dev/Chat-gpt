@@ -8,6 +8,7 @@ const MAX_LIFETIME_MS = 300_000;
 const CLOCK_SKEW_MS = 30_000;
 const MAX_KEY_SET_BYTES = 4096;
 const MAX_KEYS = 4;
+const MAX_SIGNATURE_TOKEN_LENGTH = 4096;
 const CLAIM_FIELDS = [
   "audience", "evidenceId", "expiresAt", "issuedAt", "issuer", "projectId",
   "purpose", "reviewRequestId", "source", "taskId", "tenantId",
@@ -183,7 +184,7 @@ export async function verifyCompletionEvidence(keySet, issuerPolicy, evidence, e
         !Number.isSafeInteger(expiresAt) || expiresAt <= issuedAt ||
         expiresAt - issuedAt > MAX_LIFETIME_MS ||
         issuedAt > expected.nowMs + CLOCK_SKEW_MS || expiresAt <= expected.nowMs ||
-        typeof signature !== "string" || signature.length > 512) {
+        typeof signature !== "string" || signature.length > MAX_SIGNATURE_TOKEN_LENGTH) {
       throw new TypeError("Invalid completion evidence claims.");
     }
     const keys = parseKeySet(keySet, issuerPolicy);

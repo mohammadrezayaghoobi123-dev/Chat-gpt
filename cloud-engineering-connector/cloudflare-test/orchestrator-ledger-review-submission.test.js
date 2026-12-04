@@ -280,6 +280,11 @@ describe("OrchestratorLedger atomic completion review submission", () => {
         "DELETE FROM orchestrator_completion_review_receipts WHERE receipt_id = ?",
         result.reviewReceipt.receiptId,
       )).toThrow();
+      expect(() => sql.exec(
+        "INSERT OR REPLACE INTO orchestrator_completion_review_receipts " +
+          "SELECT * FROM orchestrator_completion_review_receipts WHERE receipt_id = ?",
+        result.reviewReceipt.receiptId,
+      )).toThrow();
     });
   });
 

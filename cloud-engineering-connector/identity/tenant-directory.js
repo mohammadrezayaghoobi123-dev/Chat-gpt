@@ -803,6 +803,7 @@ export class TenantDirectory extends DurableObject {
           reserved: true, replay: true, reservationId, requestDigest,
           tenantId: existing.tenant_id, projectId: existing.project_id,
           principalId: existing.principal_id, taskId: existing.task_id,
+          reviewerAssertionJti: existing.reviewer_assertion_jti,
           reviewRequestId: existing.review_request_id, operation: existing.operation,
           action: existing.action, resourceDigest: existing.resource_digest,
           evidenceDigest: existing.evidence_digest, reviewReportDigest: existing.review_report_digest,
@@ -869,7 +870,8 @@ export class TenantDirectory extends DurableObject {
       );
       return {
         reserved: true, replay: false, reservationId, requestDigest,
-        tenantId, projectId, principalId, taskId, reviewRequestId, operation,
+        tenantId, projectId, principalId, taskId,
+        reviewerAssertionJti, reviewRequestId, operation,
         action: expectedAction, resourceDigest, evidenceDigest, reviewReportDigest,
         membershipId: membership.membership_id, membershipVersion: membership.version,
         policyScopeEpoch, policyRuleVersion: rule.version, policyDecisionId: rule.decision_id,

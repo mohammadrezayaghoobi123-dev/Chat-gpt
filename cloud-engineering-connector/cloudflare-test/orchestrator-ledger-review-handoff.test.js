@@ -24,8 +24,9 @@ async function agentAssertion(operation, taskId, now) {
   });
 }
 
-async function transition(instance, task, nextState, leaseGeneration, now) {
-  const workerAssertion = await agentAssertion("transitionTask", task.taskId, now);
+async function transition(instance, task, nextState, leaseGeneration, now, assertionOverride) {
+  const workerAssertion = assertionOverride ??
+    await agentAssertion("transitionTask", task.taskId, now);
   return instance.transitionTask({
     taskId: task.taskId,
     tenantId: TENANT_ID,
@@ -110,13 +111,23 @@ describe("OrchestratorLedger reviewer handoff boundary", () => {
       expect(verifying.updated).toBe(true);
       current = verifying.task;
 
+      const rejectedAssertion = await agentAssertion("transitionTask", taskId, now + 4);
       const reviewPending = await transition(
         instance, current, "REVIEW_PENDING", claimed.leaseGeneration, now + 4,
+        rejectedAssertion,
       );
 
       expect(reviewPending).toEqual({
         updated: false,
         reason: "REVIEW_HANDOFF_REQUIRED",
+      });
+      const replayedReviewPending = await transition(
+        instance, current, "REVIEW_PENDING", claimed.leaseGeneration, now + 4,
+        rejectedAssertion,
+      );
+      expect(replayedReviewPending).toEqual({
+        updated: false,
+        reason: "AUTHENTICATED_WORKER_REQUIRED",
       });
       expect(instance.getTask({ taskId, tenantId: TENANT_ID, projectId: PROJECT_ID })).toMatchObject({
         state: "VERIFYING",

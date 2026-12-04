@@ -278,9 +278,7 @@ it("initializes coordinated TenantDirectory v9 lifecycle beside Ledger v25", asy
     ).toArray()).toHaveLength(1);
   });
 
-  const ledger = env.ORCHESTRATOR_LEDGER.get(
-    env.ORCHESTRATOR_LEDGER.idFromName("tenant-directory-v9-ledger-v25-integration"),
-  );
+  const ledger = ledgerFor("tenant-directory-v9-ledger-v25-integration");
   await runInDurableObject(ledger, async instance => {
     expect(instance.ping()).toMatchObject({ ok: true, schemaVersion: 25 });
   });

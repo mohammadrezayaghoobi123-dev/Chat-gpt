@@ -4,6 +4,7 @@ import { assertAgentRoundLimit } from "./orchestrator-protocol.js";
 import { canonicalJson, sha256Canonical, validateMessageEnvelope } from "./orchestrator-protocol.js";
 import { createAgentWorkerAssertion, verifyWorkerAssertion } from "./orchestrator-worker-identity.js";
 import { verifyReviewerAssertion } from "./orchestrator-reviewer-identity.js";
+import { verifyCompletionEvidence } from "./orchestrator-completion-evidence.js";
 import { createTenantDirectoryAdapters } from "./identity/tenant-directory-adapter.js";
 import { verifyExecutionStartPermit } from "./orchestrator-execution-permit.js";
 import { isReconciliationEvidenceTimeValidAt, verifyReconciliationEvidence } from "./orchestrator-reconciliation-evidence.js";
@@ -2185,7 +2186,7 @@ export class OrchestratorLedger extends DurableObject {
   }
 
   async submitCompletionReview({
-    reviewRequestId, reviewerId, reviewerAssertion, reviewReport, now,
+    reviewRequestId, reviewerId, reviewerAssertion, reviewReport, completionEvidence, now,
   } = {}) {
     const reviewerKeyRegistry = this.env?.COMPLETION_REVIEWER_PUBLIC_KEYS;
     if (typeof reviewerKeyRegistry !== "string" ||
@@ -2194,6 +2195,15 @@ export class OrchestratorLedger extends DurableObject {
     }
     if (typeof reviewerAssertion !== "string") {
       return { submitted: false, reason: "REVIEWER_ASSERTION_REQUIRED" };
+    }
+    if (completionEvidence === undefined || completionEvidence === null) {
+      return { submitted: false, reason: "COMPLETION_EVIDENCE_REQUIRED" };
+    }
+    const completionEvidenceKeySet = this.env?.COMPLETION_EVIDENCE_PUBLIC_KEYS;
+    const completionEvidenceIssuers = this.env?.COMPLETION_EVIDENCE_TRUSTED_ISSUERS;
+    if (typeof completionEvidenceKeySet !== "string" || completionEvidenceKeySet.length < 2 ||
+        typeof completionEvidenceIssuers !== "string" || completionEvidenceIssuers.length < 2) {
+      return { submitted: false, reason: "COMPLETION_EVIDENCE_AUTHORITY_NOT_CONFIGURED" };
     }
     identifier(reviewRequestId, "reviewRequestId");
     identifier(reviewerId, "reviewerId");
@@ -2254,13 +2264,33 @@ export class OrchestratorLedger extends DurableObject {
         verifiedReviewer.reviewReportDigest !== reviewReportDigest) {
       return { submitted: false, reason: "REVIEWER_ASSERTION_SCOPE_MISMATCH" };
     }
+    const sql = this.ctx.storage.sql;
+    const evidenceRequest = sql.exec(
+      "SELECT tenant_id, project_id, task_id, evidence_digest FROM orchestrator_completion_review_requests WHERE review_request_id = ?",
+      reviewRequestId,
+    ).toArray()[0];
+    if (!evidenceRequest) return { submitted: false, reason: "REVIEW_REQUEST_NOT_FOUND" };
+    const verifiedEvidence = await verifyCompletionEvidence(
+      completionEvidenceKeySet, completionEvidenceIssuers, completionEvidence, {
+        tenantId: evidenceRequest.tenant_id,
+        projectId: evidenceRequest.project_id,
+        taskId: evidenceRequest.task_id,
+        reviewRequestId,
+        nowMs: trustedNowMs,
+      },
+    );
+    if (!verifiedEvidence) {
+      return { submitted: false, reason: "COMPLETION_EVIDENCE_INVALID" };
+    }
+    if (verifiedEvidence.source.contentDigest !== evidenceRequest.evidence_digest) {
+      return { submitted: false, reason: "COMPLETION_EVIDENCE_DIGEST_MISMATCH" };
+    }
     const assertionDigest = await sha256Canonical({ assertion: reviewerAssertion });
 
     const receiptId = "review-receipt-" + await sha256Canonical({
       reviewRequestId,
       leaseGeneration: verifiedReviewer.leaseGeneration,
     });
-    const sql = this.ctx.storage.sql;
     return this.ctx.storage.transactionSync(() => {
       const effectiveNowMs = advanceLedgerClock(
         sql, trustedNowMs, "worker:reviewer:" + reviewerId,
@@ -2268,11 +2298,21 @@ export class OrchestratorLedger extends DurableObject {
       if (effectiveNowMs === null) {
         return { submitted: false, reason: "AUTHENTICATED_REVIEWER_REQUIRED" };
       }
+      if (verifiedEvidence.expiresAt <= effectiveNowMs) {
+        return { submitted: false, reason: "COMPLETION_EVIDENCE_EXPIRED" };
+      }
       const request = sql.exec(
         "SELECT * FROM orchestrator_completion_review_requests WHERE review_request_id = ?",
         reviewRequestId,
       ).toArray()[0];
       if (!request) return { submitted: false, reason: "REVIEW_REQUEST_NOT_FOUND" };
+      if (request.tenant_id !== verifiedEvidence.tenantId ||
+          request.project_id !== verifiedEvidence.projectId ||
+          request.task_id !== verifiedEvidence.taskId ||
+          request.review_request_id !== verifiedEvidence.reviewRequestId ||
+          request.evidence_digest !== verifiedEvidence.source.contentDigest) {
+        return { submitted: false, reason: "COMPLETION_EVIDENCE_SCOPE_MISMATCH" };
+      }
 
       const claimsMatch =
         request.tenant_id === verifiedReviewer.tenantId &&

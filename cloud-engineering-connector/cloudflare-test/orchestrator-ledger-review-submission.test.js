@@ -271,6 +271,16 @@ describe("OrchestratorLedger atomic completion review submission", () => {
     );
     await runInDurableObject(ledger, async instance => {
       const context = await createReviewContext(instance, "membership-assertion-required");
+      const claimWithoutMembership = await instance.claimCompletionReview({
+        reviewRequestId: context.reviewRequestId,
+        reviewerId: REVIEWER_ID,
+        reviewerAssertion: context.claimAssertion,
+        now: Date.now(),
+      });
+      expect(claimWithoutMembership).toEqual({
+        claimed: false,
+        reason: "TENANT_MEMBERSHIP_ASSERTION_REQUIRED",
+      });
       const result = await instance.submitCompletionReview({
         reviewRequestId: context.reviewRequestId,
         reviewerId: REVIEWER_ID,
@@ -285,6 +295,38 @@ describe("OrchestratorLedger atomic completion review submission", () => {
         submitted: false,
         reason: "TENANT_MEMBERSHIP_ASSERTION_REQUIRED",
       });
+      expect(instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_completion_review_receipts WHERE review_request_id=?",
+        context.reviewRequestId,
+      ).one().count).toBe(0);
+    });
+  });
+
+  it("rejects a tampered TenantDirectory membership signature before consuming Reviewer JTI", async () => {
+    const ledger = env.ORCHESTRATOR_LEDGER.get(
+      env.ORCHESTRATOR_LEDGER.idFromName("completion-review-membership-signature-tamper"),
+    );
+    await runInDurableObject(ledger, async instance => {
+      const context = await createReviewContext(instance, "membership-signature-tamper");
+      const parts = context.membershipAssertion.split(".");
+      parts[3] = (parts[3].startsWith("A") ? "B" : "A") + parts[3].slice(1);
+      const jti = "review-submit-membership-signature-tamper-0001";
+      const result = await instance.submitCompletionReview({
+        reviewRequestId: context.reviewRequestId,
+        reviewerId: REVIEWER_ID,
+        reviewerAssertion: await submissionAssertion(context, supportedReport, jti),
+        membershipAssertion: parts.join("."),
+        reviewReport: supportedReport,
+        now: Date.now(),
+      });
+      expect(result).toEqual({
+        submitted: false,
+        reason: "TENANT_MEMBERSHIP_ASSERTION_REQUIRED",
+      });
+      expect(instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions WHERE jti=?",
+        jti,
+      ).one().count).toBe(0);
       expect(instance.ctx.storage.sql.exec(
         "SELECT COUNT(*) AS count FROM orchestrator_completion_review_receipts WHERE review_request_id=?",
         context.reviewRequestId,

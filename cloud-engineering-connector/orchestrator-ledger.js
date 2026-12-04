@@ -1804,9 +1804,10 @@ export class OrchestratorLedger extends DurableObject {
     identifier(policyVersion, "policyVersion");
     timestamp(now);
     if (!Number.isSafeInteger(expectedVersion) || expectedVersion < 1 ||
+        expectedVersion >= Number.MAX_SAFE_INTEGER ||
         !Number.isSafeInteger(leaseGeneration) || leaseGeneration < 1 ||
         leaseGeneration >= Number.MAX_SAFE_INTEGER) {
-      throw fail("expectedVersion and leaseGeneration must be positive safe integers.");
+      throw fail("expectedVersion and leaseGeneration must be positive safe integers below the maximum.");
     }
 
     let verifiedAssertion;
@@ -1819,36 +1820,12 @@ export class OrchestratorLedger extends DurableObject {
       return { started: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
     }
 
-    const reviewPayload = {
-      reviewRequestId, tenantId, projectId, taskId,
-      taskVersion: expectedVersion + 1,
-      executorId: workerId,
-      evidenceDigest,
-      policyVersion,
-    };
-    let normalizedOutboxInput;
-    try {
-      normalizedOutboxInput = validateOutboxInput({
-        eventId: reviewRequestId,
-        tenantId,
-        projectId,
-        idempotencyKey: reviewRequestId,
-        taskId,
-        eventType: "TASK_REVIEW_REQUESTED",
-        payload: reviewPayload,
-        now,
-      });
-    } catch (error) {
-      return { started: false, reason: typeof error?.code === "string" ? error.code : "INVALID_OUTBOX_EVENT" };
-    }
-
     const sql = this.ctx.storage.sql;
     return this.ctx.storage.transactionSync(() => {
       const effectiveNowMs = advanceLedgerClock(sql, now, "worker:" + workerId);
       if (effectiveNowMs === null) {
         return { started: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
       }
-      normalizedOutboxInput.now = effectiveNowMs;
       const row = sql.exec(
         "SELECT * FROM orchestrator_tasks WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
         taskId, tenantId, projectId,
@@ -1856,9 +1833,6 @@ export class OrchestratorLedger extends DurableObject {
       if (!row) return { started: false, reason: "NOT_FOUND" };
       if (!hasTaskAdmissionReceipt(sql, { taskId, tenantId, projectId })) {
         return { started: false, reason: "TASK_ADMISSION_REQUIRED" };
-      }
-      if (row.version !== expectedVersion || row.state !== "VERIFYING") {
-        return { started: false, reason: "VERSION_OR_STATE_CONFLICT", task: taskFromRow(row) };
       }
 
       const current = taskFromRow(row);
@@ -1869,6 +1843,84 @@ export class OrchestratorLedger extends DurableObject {
       if (typeof current.commitSha !== "string" || !/^[a-f0-9]{40}$/.test(current.commitSha)) {
         return { started: false, reason: "TASK_COMMIT_SHA_REQUIRED", task: current };
       }
+
+      const nextTaskVersion = expectedVersion + 1;
+      const reviewPayload = {
+        reviewRequestId,
+        tenantId,
+        projectId,
+        taskId,
+        taskVersion: nextTaskVersion,
+        executorId: workerId,
+        commitSha: current.commitSha,
+        evidenceDigest,
+        policyVersion,
+      };
+      const existingRequest = sql.exec(
+        "SELECT * FROM orchestrator_completion_review_requests WHERE review_request_id = ?",
+        reviewRequestId,
+      ).toArray()[0];
+
+      if (existingRequest) {
+        const existingOutbox = sql.exec(
+          "SELECT * FROM orchestrator_outbox_events WHERE event_id = ? AND tenant_id = ? AND project_id = ?",
+          reviewRequestId, tenantId, projectId,
+        ).toArray()[0];
+        const exactReplay =
+          existingRequest.tenant_id === tenantId &&
+          existingRequest.project_id === projectId &&
+          existingRequest.task_id === taskId &&
+          existingRequest.task_version === nextTaskVersion &&
+          existingRequest.executor_id === workerId &&
+          existingRequest.commit_sha === current.commitSha &&
+          existingRequest.evidence_digest === evidenceDigest &&
+          existingRequest.policy_version === policyVersion &&
+          existingRequest.status === "PENDING" &&
+          current.state === "REVIEW_PENDING" &&
+          current.version === nextTaskVersion &&
+          existingOutbox?.event_type === "TASK_REVIEW_REQUESTED" &&
+          existingOutbox.status === "PENDING" &&
+          existingOutbox.payload_json === canonicalJson(reviewPayload);
+        if (!exactReplay) {
+          return { started: false, reason: "REVIEW_REQUEST_CONFLICT", task: current };
+        }
+        const consumedReplayNowMs = consumeWorkerAssertion(sql, verifiedAssertion, effectiveNowMs);
+        if (consumedReplayNowMs === null) {
+          return { started: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
+        }
+        return {
+          started: true,
+          replay: true,
+          task: current,
+          reviewRequest: {
+            reviewRequestId,
+            taskId,
+            tenantId,
+            projectId,
+            taskVersion: existingRequest.task_version,
+            executorId: workerId,
+            commitSha: current.commitSha,
+            evidenceDigest,
+            policyVersion,
+            status: existingRequest.status,
+            createdAt: existingRequest.created_at,
+          },
+          outbox: { enqueued: false, replay: true, event: outboxFromRow(existingOutbox) },
+        };
+      }
+
+      const existingTaskVersionRequest = sql.exec(
+        "SELECT review_request_id FROM orchestrator_completion_review_requests " +
+          "WHERE tenant_id = ? AND project_id = ? AND task_id = ? AND task_version = ?",
+        tenantId, projectId, taskId, nextTaskVersion,
+      ).toArray()[0];
+      if (existingTaskVersionRequest) {
+        return { started: false, reason: "REVIEW_REQUEST_CONFLICT", task: current };
+      }
+      if (row.version !== expectedVersion || row.state !== "VERIFYING") {
+        return { started: false, reason: "VERSION_OR_STATE_CONFLICT", task: current };
+      }
+
       const lease = sql.exec(
         "SELECT * FROM orchestrator_execution_leases WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
         taskId, tenantId, projectId,
@@ -1876,6 +1928,22 @@ export class OrchestratorLedger extends DurableObject {
       if (!lease || lease.worker_id !== workerId ||
           lease.lease_generation !== leaseGeneration || lease.lease_until <= effectiveNowMs) {
         return { started: false, reason: "LEASE_FENCE_MISMATCH" };
+      }
+
+      let normalizedOutboxInput;
+      try {
+        normalizedOutboxInput = validateOutboxInput({
+          eventId: reviewRequestId,
+          tenantId,
+          projectId,
+          idempotencyKey: reviewRequestId,
+          taskId,
+          eventType: "TASK_REVIEW_REQUESTED",
+          payload: reviewPayload,
+          now: effectiveNowMs,
+        });
+      } catch (error) {
+        return { started: false, reason: typeof error?.code === "string" ? error.code : "INVALID_OUTBOX_EVENT" };
       }
 
       const consumedNowMs = consumeWorkerAssertion(sql, verifiedAssertion, effectiveNowMs);
@@ -1977,6 +2045,7 @@ export class OrchestratorLedger extends DurableObject {
       syncClaimCandidateInTransaction(sql, taskId);
       return {
         started: true,
+        replay: false,
         task: next,
         reviewRequest: {
           reviewRequestId,

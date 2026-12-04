@@ -6,6 +6,90 @@ function ledgerFor(name) {
   return env.ORCHESTRATOR_LEDGER.get(env.ORCHESTRATOR_LEDGER.idFromName(name));
 }
 
+it("applies schema v25 acceptance-contract storage idempotently and rejects replacement", async () => {
+  const ledger = ledgerFor("readiness-v25-acceptance-contract-migration");
+  await runInDurableObject(ledger, async instance => {
+    instance.ensureSchema();
+    instance.ensureSchema();
+    const sql = instance.ctx.storage.sql;
+    const migrationRows = sql.exec(
+      "SELECT version FROM orchestrator_schema_migrations WHERE version = 25",
+    ).toArray();
+    const tableRows = sql.exec(
+      "SELECT name FROM sqlite_master WHERE type='table' AND name='orchestrator_task_acceptance_contracts'",
+    ).toArray();
+    const triggerRows = sql.exec(
+      "SELECT name FROM sqlite_master WHERE type='trigger' AND name IN (" +
+        "'orchestrator_task_acceptance_contracts_immutable'," +
+        "'orchestrator_task_acceptance_contracts_no_delete'," +
+        "'orchestrator_task_acceptance_contracts_no_replace')",
+    ).toArray();
+    const columns = new Set(sql.exec(
+      "PRAGMA table_info(orchestrator_completion_review_requests)",
+    ).toArray().map(column => column.name));
+
+    expect(migrationRows).toHaveLength(1);
+    expect(tableRows).toHaveLength(1);
+    expect(triggerRows).toHaveLength(3);
+    expect([
+      "acceptance_contract_version", "acceptance_contract_json", "acceptance_contract_digest",
+    ].every(column => columns.has(column))).toBe(true);
+
+    const now = Date.now();
+    const taskId = "readiness-acceptance-contract-task";
+    const contract = {
+      version: "acceptance-v1",
+      criteria: [{ criterionId: "verify-commit-provenance" }],
+    };
+    sql.exec(
+      "INSERT INTO orchestrator_tasks " +
+        "(task_id, idempotency_key, input_hash, state, version, task_json, created_at, updated_at, tenant_id, project_id) " +
+        "VALUES (?, ?, ?, 'SCHEDULED', 1, ?, ?, ?, ?, ?)",
+      taskId, "readiness-acceptance-contract-idempotency", "a".repeat(64),
+      JSON.stringify({ taskId, tenantId: "tenant-readiness", projectId: "project-readiness", acceptanceContract: contract }),
+      now, now, "tenant-readiness", "project-readiness",
+    );
+    const contractJson = JSON.stringify(contract);
+    sql.exec(
+      "INSERT INTO orchestrator_task_acceptance_contracts " +
+        "(task_id, tenant_id, project_id, contract_version, contract_json, contract_digest, created_at) " +
+        "VALUES (?, ?, ?, ?, ?, ?, ?)",
+      taskId, "tenant-readiness", "project-readiness", "acceptance-v1", contractJson, "b".repeat(64), now,
+    );
+    const before = sql.exec(
+      "SELECT * FROM orchestrator_task_acceptance_contracts WHERE task_id = ?",
+      taskId,
+    ).one();
+
+    expect(() => sql.exec(
+      "UPDATE orchestrator_task_acceptance_contracts SET contract_version = 'acceptance-v2' WHERE task_id = ?",
+      taskId,
+    )).toThrow();
+    expect(() => sql.exec(
+      "DELETE FROM orchestrator_task_acceptance_contracts WHERE task_id = ?",
+      taskId,
+    )).toThrow();
+    expect(() => sql.exec(
+      "INSERT OR REPLACE INTO orchestrator_task_acceptance_contracts " +
+        "(task_id, tenant_id, project_id, contract_version, contract_json, contract_digest, created_at) " +
+        "VALUES (?, ?, ?, ?, ?, ?, ?)",
+      taskId, "tenant-readiness", "project-readiness", "acceptance-v2", contractJson, "c".repeat(64), now,
+    )).toThrow();
+    expect(sql.exec(
+      "SELECT * FROM orchestrator_task_acceptance_contracts WHERE task_id = ?",
+      taskId,
+    ).one()).toEqual(before);
+    expect(instance.ping()).toMatchObject({
+      ok: true,
+      schemaVersion: 25,
+      storage: {
+        completionReviewAcceptanceContracts: true,
+        completionReviewAcceptanceContractColumns: true,
+      },
+    });
+  });
+});
+
 describe("OrchestratorLedger readiness and integrity diagnostics", () => {
   it("keeps deep SQLite integrity scans off the readiness path", async () => {
     const ledger = ledgerFor("readiness-bounded-check");
@@ -170,91 +254,6 @@ it("applies schema v24 immutable completion-review receipt migration idempotentl
       storage: {
         completionReviewReceipts: true,
         completionReviewLeases: true,
-      },
-    });
-  });
-});
-
-
-it("applies schema v25 acceptance-contract storage idempotently and rejects replacement", async () => {
-  const ledger = ledgerFor("readiness-v25-acceptance-contract-migration");
-  await runInDurableObject(ledger, async instance => {
-    instance.ensureSchema();
-    instance.ensureSchema();
-    const sql = instance.ctx.storage.sql;
-    const migrationRows = sql.exec(
-      "SELECT version FROM orchestrator_schema_migrations WHERE version = 25",
-    ).toArray();
-    const tableRows = sql.exec(
-      "SELECT name FROM sqlite_master WHERE type='table' AND name='orchestrator_task_acceptance_contracts'",
-    ).toArray();
-    const triggerRows = sql.exec(
-      "SELECT name FROM sqlite_master WHERE type='trigger' AND name IN (" +
-        "'orchestrator_task_acceptance_contracts_immutable'," +
-        "'orchestrator_task_acceptance_contracts_no_delete'," +
-        "'orchestrator_task_acceptance_contracts_no_replace')",
-    ).toArray();
-    const columns = new Set(sql.exec(
-      "PRAGMA table_info(orchestrator_completion_review_requests)",
-    ).toArray().map(column => column.name));
-
-    expect(migrationRows).toHaveLength(1);
-    expect(tableRows).toHaveLength(1);
-    expect(triggerRows).toHaveLength(3);
-    expect([
-      "acceptance_contract_version", "acceptance_contract_json", "acceptance_contract_digest",
-    ].every(column => columns.has(column))).toBe(true);
-
-    const now = Date.now();
-    const taskId = "readiness-acceptance-contract-task";
-    const contract = {
-      version: "acceptance-v1",
-      criteria: [{ criterionId: "verify-commit-provenance" }],
-    };
-    sql.exec(
-      "INSERT INTO orchestrator_tasks " +
-        "(task_id, idempotency_key, input_hash, state, version, task_json, created_at, updated_at, tenant_id, project_id) " +
-        "VALUES (?, ?, ?, 'SCHEDULED', 1, ?, ?, ?, ?, ?)",
-      taskId, "readiness-acceptance-contract-idempotency", "a".repeat(64),
-      JSON.stringify({ taskId, tenantId: "tenant-readiness", projectId: "project-readiness", acceptanceContract: contract }),
-      now, now, "tenant-readiness", "project-readiness",
-    );
-    const contractJson = JSON.stringify(contract);
-    sql.exec(
-      "INSERT INTO orchestrator_task_acceptance_contracts " +
-        "(task_id, tenant_id, project_id, contract_version, contract_json, contract_digest, created_at) " +
-        "VALUES (?, ?, ?, ?, ?, ?, ?)",
-      taskId, "tenant-readiness", "project-readiness", "acceptance-v1", contractJson, "b".repeat(64), now,
-    );
-    const before = sql.exec(
-      "SELECT * FROM orchestrator_task_acceptance_contracts WHERE task_id = ?",
-      taskId,
-    ).one();
-
-    expect(() => sql.exec(
-      "UPDATE orchestrator_task_acceptance_contracts SET contract_version = 'acceptance-v2' WHERE task_id = ?",
-      taskId,
-    )).toThrow();
-    expect(() => sql.exec(
-      "DELETE FROM orchestrator_task_acceptance_contracts WHERE task_id = ?",
-      taskId,
-    )).toThrow();
-    expect(() => sql.exec(
-      "INSERT OR REPLACE INTO orchestrator_task_acceptance_contracts " +
-        "(task_id, tenant_id, project_id, contract_version, contract_json, contract_digest, created_at) " +
-        "VALUES (?, ?, ?, ?, ?, ?, ?)",
-      taskId, "tenant-readiness", "project-readiness", "acceptance-v2", contractJson, "c".repeat(64), now,
-    )).toThrow();
-    expect(sql.exec(
-      "SELECT * FROM orchestrator_task_acceptance_contracts WHERE task_id = ?",
-      taskId,
-    ).one()).toEqual(before);
-    expect(instance.ping()).toMatchObject({
-      ok: true,
-      schemaVersion: 25,
-      storage: {
-        completionReviewAcceptanceContracts: true,
-        completionReviewAcceptanceContractColumns: true,
       },
     });
   });

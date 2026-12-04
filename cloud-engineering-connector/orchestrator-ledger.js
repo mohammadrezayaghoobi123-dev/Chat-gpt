@@ -2164,7 +2164,7 @@ export class OrchestratorLedger extends DurableObject {
       !Array.isArray(reviewReport[section]) ||
       reviewReport[section].length === 0 ||
       reviewReport[section].some(item =>
-        !item || typeof item !== "object" || Array.isArray(item)))) {
+        !item || typeof item !== "object" || Array.isArray(item) || Object.keys(item).length === 0))) {
       return { submitted: false, reason: "REVIEW_EVIDENCE_INCOMPLETE" };
     }
     if (["SUPPORTED", "PROVISIONALLY_SUPPORTED"].includes(reviewReport.outcome) &&
@@ -2189,7 +2189,6 @@ export class OrchestratorLedger extends DurableObject {
       };
     }
     const reviewReportDigest = await sha256Canonical(reviewReport);
-    const assertionDigest = await sha256Canonical({ assertion: reviewerAssertion });
     const trustedNowMs = Date.now();
     let verifiedReviewer;
     try {
@@ -2206,6 +2205,7 @@ export class OrchestratorLedger extends DurableObject {
         verifiedReviewer.reviewReportDigest !== reviewReportDigest) {
       return { submitted: false, reason: "REVIEWER_ASSERTION_SCOPE_MISMATCH" };
     }
+    const assertionDigest = await sha256Canonical({ assertion: reviewerAssertion });
 
     const receiptId = "review-receipt-" + await sha256Canonical({
       reviewRequestId,
@@ -2250,6 +2250,11 @@ export class OrchestratorLedger extends DurableObject {
       if (existingReceipt) {
         const exactReplay =
           existingReceipt.receipt_id === receiptId &&
+          existingReceipt.review_request_id === reviewRequestId &&
+          existingReceipt.task_id === request.task_id &&
+          existingReceipt.tenant_id === request.tenant_id &&
+          existingReceipt.project_id === request.project_id &&
+          existingReceipt.task_version === request.task_version &&
           existingReceipt.reviewer_id === reviewerId &&
           existingReceipt.review_outcome === reviewReport.outcome &&
           existingReceipt.review_report_digest === reviewReportDigest &&
@@ -2284,15 +2289,34 @@ export class OrchestratorLedger extends DurableObject {
           "SELECT * FROM orchestrator_outbox_events WHERE event_id = ? AND tenant_id = ? AND project_id = ?",
           receiptId, request.tenant_id, request.project_id,
         ).toArray()[0];
-        if (!currentTaskRow || !existingOutbox ||
-            existingOutbox.event_type !== "TASK_REVIEW_SUBMITTED") {
-          throw fail("Review receipt replay is missing its Task or Outbox record.", "LEDGER_SCHEMA_CORRUPT");
+        const replayTask = currentTaskRow ? taskFromRow(currentTaskRow) : null;
+        const replayOutboxPayload = {
+          receiptId,
+          reviewRequestId,
+          taskId: existingReceipt.task_id,
+          tenantId: existingReceipt.tenant_id,
+          projectId: existingReceipt.project_id,
+          taskVersion: existingReceipt.task_version,
+          taskVersionAfter: existingReceipt.task_version_after,
+          reviewerId: existingReceipt.reviewer_id,
+          leaseGeneration: existingReceipt.lease_generation,
+          outcome: existingReceipt.review_outcome,
+          reviewReportDigest: existingReceipt.review_report_digest,
+          taskStateAfter: existingReceipt.task_state_after,
+          requestStatusAfter: existingReceipt.request_status_after,
+          policyVersion: existingReceipt.policy_version,
+        };
+        if (!replayTask || replayTask.state !== existingReceipt.task_state_after ||
+            replayTask.version !== existingReceipt.task_version_after ||
+            !existingOutbox || existingOutbox.event_type !== "TASK_REVIEW_SUBMITTED" ||
+            existingOutbox.payload_json !== canonicalJson(replayOutboxPayload)) {
+          throw fail("Review receipt replay is missing or mismatching its Task or Outbox record.", "LEDGER_SCHEMA_CORRUPT");
         }
         return {
           submitted: true,
           replay: true,
           outcome: existingReceipt.review_outcome,
-          task: taskFromRow(currentTaskRow),
+          task: replayTask,
           reviewReceipt: completionReviewReceiptFromRow(existingReceipt),
           outbox: { enqueued: false, replay: true, event: outboxFromRow(existingOutbox) },
         };
@@ -2383,6 +2407,9 @@ export class OrchestratorLedger extends DurableObject {
       let nextTask = currentTask;
       let nextTaskJson = taskRow.task_json;
       const taskChanged = nextState !== currentTask.state;
+      if (taskChanged && currentTask.version >= Number.MAX_SAFE_INTEGER) {
+        return { submitted: false, reason: "TASK_VERSION_EXHAUSTED" };
+      }
       if (taskChanged) {
         try {
           nextTask = transitionTaskCore({

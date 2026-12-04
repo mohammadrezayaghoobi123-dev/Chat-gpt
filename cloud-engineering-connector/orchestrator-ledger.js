@@ -1829,7 +1829,15 @@ export class OrchestratorLedger extends DurableObject {
     } catch {
       return { applied: false, replay: false, reason: "AUTHENTICATED_TRANSITION_REQUIRED" };
     }
-    const payloadDigest = await sha256Canonical(transition);
+    // Retry assertions may be re-signed after expiry or key rotation. Bind the
+    // immutable business transition, not transient signature metadata, so a
+    // renewed assertion for the same transition ID is an idempotent replay.
+    const semanticTransition = { ...transition };
+    delete semanticTransition.jti;
+    delete semanticTransition.iat;
+    delete semanticTransition.exp;
+    delete semanticTransition.kid;
+    const payloadDigest = await sha256Canonical(semanticTransition);
     const sql = this.ctx.storage.sql;
     return this.ctx.storage.transactionSync(() => {
       const existingReceipt = sql.exec(

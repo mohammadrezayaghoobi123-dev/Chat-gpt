@@ -98,7 +98,7 @@ describe("OrchestratorLedger atomic completion review request", () => {
         projectId: PROJECT_ID,
         expectedVersion: current.version,
         workerId: WORKER_ID,
-        workerAssertion: await assertion("transitionTask", taskId, now + 4),
+        workerAssertion: await assertion("beginCompletionReview", taskId, now + 4),
         leaseGeneration: claim.leaseGeneration,
         reviewRequestId,
         evidenceDigest: "e".repeat(64),

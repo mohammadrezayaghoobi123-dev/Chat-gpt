@@ -116,7 +116,10 @@ describe("OrchestratorLedger isolated reviewer lease schema", () => {
       kid: "reviewer-key-1",
     });
 
-    const tampered = token.slice(0, -1) + (token.endsWith("A") ? "B" : "A");
+    const tokenParts = token.split(".");
+    const signaturePart = tokenParts[3];
+    tokenParts[3] = (signaturePart.startsWith("A") ? "B" : "A") + signaturePart.slice(1);
+    const tampered = tokenParts.join(".");
     await expect(verifyReviewerAssertion(registry, tampered, {
       reviewerId: "isolated-reviewer",
       nowMs,

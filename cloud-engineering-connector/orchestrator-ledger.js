@@ -29,7 +29,7 @@ function hasExpectedReconciliationIndex(sql) {
     "SELECT sql FROM sqlite_master WHERE type='index' AND name='orchestrator_execution_leases_by_scope_expiry_task'",
   ).toArray()[0];
   return typeof row?.sql === "string" &&
-    /ON\\s+orchestrator_execution_leases\\s*\\(tenant_id,\\s*project_id,\\s*lease_until,\\s*task_id\\)\\s*WHERE\\s+worker_id\\s+IS\\s+NOT\\s+NULL/i.test(row.sql);
+    /ON\s+orchestrator_execution_leases\s*\(tenant_id,\s*project_id,\s*lease_until,\s*task_id\)\s*WHERE\s+worker_id\s+IS\s+NOT\s+NULL/i.test(row.sql);
 }
 
 function identifier(value, field) {

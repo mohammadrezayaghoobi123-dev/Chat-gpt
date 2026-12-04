@@ -717,11 +717,30 @@ export class TenantDirectory extends DurableObject {
 
   async issueMembershipAssertion(input) {
     const tenantId = identifier(input?.tenantId, "tenantId");
+    const projectId = identifier(input?.projectId, "projectId");
     const principalId = identifier(input?.principalId, "principalId");
     const membershipId = identifier(input?.membershipId, "membershipId");
     const membershipVersion = input?.membershipVersion;
     if (!Number.isSafeInteger(membershipVersion) || membershipVersion < 1) {
       throw fail("INVALID_TENANT_DIRECTORY_INPUT", "membershipVersion must be a positive safe integer.");
+    }
+    const trustedNowMs = Date.now();
+    try {
+      await verifyWorkerAssertion(
+        this.env?.LEDGER_WORKER_ASSERTION_KEYS,
+        input?.assertion,
+        {
+          subject: "orchestrator-ledger",
+          role: "agent",
+          operation: "issueMembershipAssertion",
+          tenantId,
+          projectId,
+          taskId: null,
+          nowMs: trustedNowMs,
+        },
+      );
+    } catch {
+      throw fail("AUTHENTICATED_LEDGER_REQUIRED", "A valid tenant-scoped Ledger assertion is required.");
     }
 
     // The signing key is deliberately separate from Reviewer assertion keys

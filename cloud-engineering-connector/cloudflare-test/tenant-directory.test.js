@@ -126,6 +126,9 @@ describe("TenantDirectory signed membership assertions", () => {
     await runInDurableObject(stub, async instance => {
       instance.env.LEDGER_WORKER_ASSERTION_KEYS = workerKeySet;
       await expect(instance.issueMembershipAssertion({
+        projectId, tenantId, principalId, membershipId, membershipVersion: 1,
+      })).rejects.toMatchObject({ code: "AUTHENTICATED_LEDGER_REQUIRED" });
+      await expect(instance.issueMembershipAssertion({
         assertion: workerAssertion, projectId, tenantId, principalId, membershipId, membershipVersion: 1,
       })).rejects.toMatchObject({ code: "TENANT_MEMBERSHIP_SIGNER_UNAVAILABLE" });
       instance.env.TENANT_MEMBERSHIP_SIGNING_KEY_ID = "membership-key-1";

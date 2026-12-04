@@ -120,3 +120,61 @@ Candidate source inspected:
 - `cloud-engineering-connector/cloudflare-test/orchestrator-ledger-admission.test.js`: tests verify Admission Receipt enforcement for Task-scoped writes, but the inspected tests do not establish a successful durable `REVIEW_PENDING -> COMPLETED` path.
 
 The exact candidate SHA reviewed is `8404bdc97d5cac66ff1784ebf4ec372252816a5a`. This document records a design blocker and does not claim a runtime repair.
+
+
+## 9. Additional signer-boundary findings from hostile source review
+
+A second source pass examined the worker-assertion and owner-assertion modules at parent candidate `8404bdc97d5cac66ff1784ebf4ec372252816a5a`.
+
+### 9.1 No reviewer principal exists in the worker assertion policy
+
+In `orchestrator-worker-identity.js`:
+
+- `verifyWorkerAssertion` accepts only roles `agent`, `publisher`, `system`, and `consumer`; `reviewer` is not an accepted role.
+- `AGENT_OPERATIONS` includes `transitionTask` but no review/approve/complete operation.
+- `SCHEDULED_SIGNER_POLICY` allowlists scheduler, Outbox publisher, Outbox consumer, and DLQ archiver principals; it has no review principal or completion operation.
+- Agent assertions are bound to tenant/project/task, but they are explicitly executor capabilities, not independent review authority.
+
+Consequently, no existing worker assertion can currently authenticate the required non-human reviewer role.
+
+### 9.2 Existing Owner Assertion is not a completion-review authority
+
+In `orchestrator-owner-assertion.js`:
+
+- The assertion is issuer-bound to `chat-gpt111-owner-webhook` and uses an HMAC key set.
+- Its allowed operations are exactly `cancel`, `quarantine`, and `release`.
+- Claims bind GitHub actor/repository/task, webhook delivery/comment IDs, command hash, and short expiry.
+- Claims do not bind the task commit SHA, evidence digest, reviewer run, or acceptance policy version.
+
+This mechanism must not be repurposed as an automated reviewer. It represents a separate owner-control webhook capability, not independent hostile review of executor output.
+
+### 9.3 Ledger receiver constraints
+
+In `OrchestratorLedger.transitionTask`:
+
+- The method verifies `LEDGER_WORKER_ASSERTION_KEYS` with expected role `agent` and operation `transitionTask`.
+- It then requires `actor.role === "agent"`, `workerId === actor.id`, and the active task Lease owner/generation/expiry to match.
+- It calls the core transition function only after these gates.
+
+This confirms that merely passing a reviewer-shaped actor object in `evidence` cannot establish reviewer identity. The authenticated reviewer must be independently verified by the receiving Ledger method itself, not accepted from caller metadata.
+
+### 9.4 Architecture consequence
+
+The reviewer capability needs a distinct trust domain from both agent and owner-webhook assertions. Before implementation, the owner must select:
+
+1. A fixed non-human reviewer principal and its runtime boundary (separate Worker/service or equivalently isolated authority).
+2. A dedicated reviewer verification key set at the Ledger receiver and a signing authority unavailable to the executor. Prefer asymmetric signatures so the verifier does not possess minting authority; if the platform constraint requires symmetric MAC, document and test strict key custody and service isolation.
+3. A narrow operation allowlist, initially only `submitCompletionReview`, with no generic task mutation permissions.
+4. Exact claims: issuer, audience, subject, role, operation, JTI, issued/expiry times, tenant/project/task, executor ID, task version, commit SHA, evidence digest, reviewer-run ID, policy version, and review outcome.
+5. Durable one-time assertion consumption and immutable review receipt persistence in the same transaction as the final completion decision.
+
+No existing Owner Assertion key, Worker Assertion key, admission key, or Outbox key should be silently reused as reviewer authority. No secret/key configuration should be changed by this documentation PR.
+
+## 10. Updated hostile disposition
+
+- Completion path compatibility: `BLOCKED / NOT ESTABLISHED`.
+- Reviewer principal and signer: `NOT IMPLEMENTED`.
+- Existing owner webhook assertion as reviewer: `REJECTED` (wrong purpose and missing commit/evidence binding).
+- Existing agent assertion as reviewer: `REJECTED` (wrong role and same executor trust domain).
+- Atomic durable completion: `UNKNOWN / NOT ESTABLISHED`.
+- Human reviewer prerequisite: `NOT REQUIRED`; independent non-human review authority remains mandatory.

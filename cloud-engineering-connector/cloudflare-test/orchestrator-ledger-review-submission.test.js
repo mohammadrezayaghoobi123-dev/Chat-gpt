@@ -564,8 +564,8 @@ describe("OrchestratorLedger atomic completion review submission", () => {
         reviewReport: supportedReport,
         now: Date.now(),
       };
-      const first = await instance.submitCompletionReview(input);
-      const replay = await instance.submitCompletionReview(input);
+      const first = await submitReview(instance, context, input);
+      const replay = await submitReview(instance, context, input);
       expect(first.submitted).toBe(true);
       expect(replay).toMatchObject({
         submitted: true,

@@ -1013,6 +1013,8 @@ it("rejects a correctly signed completion attestation whose source digest differ
     expect(snapshot()).toEqual(before);
   });
 
+  });
+
   it("rejects a cryptographically valid reviewer with no Tenant membership and performs no mutation", async () => {
     const ledger = env.ORCHESTRATOR_LEDGER.get(
       env.ORCHESTRATOR_LEDGER.idFromName("completion-review-missing-tenant-membership"),

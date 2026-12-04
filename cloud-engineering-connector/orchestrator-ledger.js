@@ -1808,6 +1808,21 @@ export class OrchestratorLedger extends DurableObject {
       return { created: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
     }
 
+    const acceptanceContract = normalizedTask.acceptanceContract;
+    let acceptanceContractJson = null;
+    let acceptanceContractDigest = null;
+    if (acceptanceContract && typeof acceptanceContract === "object" &&
+        !Array.isArray(acceptanceContract) &&
+        typeof acceptanceContract.version === "string" &&
+        /^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/.test(acceptanceContract.version) &&
+        Array.isArray(acceptanceContract.criteria) && acceptanceContract.criteria.length > 0 &&
+        acceptanceContract.criteria.every(item => item && typeof item === "object" &&
+          !Array.isArray(item) && typeof item.criterionId === "string" &&
+          /^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/.test(item.criterionId))) {
+      acceptanceContractJson = canonicalJson(acceptanceContract);
+      acceptanceContractDigest = await sha256Canonical(acceptanceContract);
+    }
+
     const sql = this.ctx.storage.sql;
     return this.ctx.storage.transactionSync(() => {
       // Re-sample the Durable Object wall clock inside the commit boundary.
@@ -1909,23 +1924,12 @@ export class OrchestratorLedger extends DurableObject {
         normalizedTask.tenantId, normalizedTask.projectId,
       );
 
-      // The Admission grant digest already commits to normalizedTask, including this contract.
-      // Persist its canonical bytes and digest in a separate append-only authority table.
-      const acceptanceContract = normalizedTask.acceptanceContract;
-      if (acceptanceContract && typeof acceptanceContract === "object" &&
-          !Array.isArray(acceptanceContract) &&
-          typeof acceptanceContract.version === "string" &&
-          /^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/.test(acceptanceContract.version) &&
-          Array.isArray(acceptanceContract.criteria) && acceptanceContract.criteria.length > 0 &&
-          acceptanceContract.criteria.every(item => item && typeof item === "object" &&
-            !Array.isArray(item) && typeof item.criterionId === "string" &&
-            /^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/.test(item.criterionId))) {
-        const contractJson = canonicalJson(acceptanceContract);
-        const contractDigest = await sha256Canonical(acceptanceContract);
+      // The Admission grant digest commits to normalizedTask, including this contract.
+      if (acceptanceContractJson !== null && acceptanceContractDigest !== null) {
         sql.exec(
           "INSERT INTO orchestrator_task_acceptance_contracts (task_id, tenant_id, project_id, contract_version, contract_json, contract_digest, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
           normalizedTask.taskId, normalizedTask.tenantId, normalizedTask.projectId,
-          acceptanceContract.version, contractJson, contractDigest, consumedNowMs,
+          acceptanceContract.version, acceptanceContractJson, acceptanceContractDigest, consumedNowMs,
         );
       }
 

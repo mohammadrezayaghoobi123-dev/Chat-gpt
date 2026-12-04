@@ -363,3 +363,26 @@ describe("OrchestratorLedger atomic completion review request", () => {
       ).one().event_type).toBe("UNRELATED_EVENT");
     });
   });
+
+
+it("fails closed when no authoritative completion-review policy version is configured", async () => {
+  const ledger = ledgerFor("review-policy-version-required");
+  await runInDurableObject(ledger, async instance => {
+    delete instance.env.COMPLETION_REVIEW_POLICY_VERSION;
+    const result = await instance.beginCompletionReview({
+      taskId: "unconfigured-policy-task",
+      tenantId: TENANT_ID,
+      projectId: PROJECT_ID,
+      expectedVersion: 1,
+      workerId: WORKER_ID,
+      leaseGeneration: 1,
+      reviewRequestId: "review-request-no-policy",
+      evidenceDigest: "3".repeat(64),
+      now: Date.now(),
+    });
+    expect(result).toEqual({
+      started: false,
+      reason: "REVIEW_POLICY_NOT_CONFIGURED",
+    });
+  });
+});

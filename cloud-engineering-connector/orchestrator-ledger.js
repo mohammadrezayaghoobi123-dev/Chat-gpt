@@ -1582,6 +1582,7 @@ export class OrchestratorLedger extends DurableObject {
       sql.exec("CREATE TABLE IF NOT EXISTS orchestrator_task_acceptance_contracts (task_id TEXT PRIMARY KEY NOT NULL REFERENCES orchestrator_tasks(task_id) ON DELETE RESTRICT, tenant_id TEXT NOT NULL, project_id TEXT NOT NULL, contract_version TEXT NOT NULL CHECK(length(contract_version) BETWEEN 1 AND 160), contract_json TEXT NOT NULL CHECK(json_valid(contract_json)), contract_digest TEXT NOT NULL CHECK(length(contract_digest) = 64 AND contract_digest NOT GLOB '*[^0-9a-f]*'), created_at INTEGER NOT NULL, UNIQUE(task_id, tenant_id, project_id))");
       sql.exec("CREATE TRIGGER IF NOT EXISTS orchestrator_task_acceptance_contracts_immutable BEFORE UPDATE ON orchestrator_task_acceptance_contracts BEGIN SELECT RAISE(ABORT, 'TASK_ACCEPTANCE_CONTRACT_IMMUTABLE'); END");
       sql.exec("CREATE TRIGGER IF NOT EXISTS orchestrator_task_acceptance_contracts_no_delete BEFORE DELETE ON orchestrator_task_acceptance_contracts BEGIN SELECT RAISE(ABORT, 'TASK_ACCEPTANCE_CONTRACT_IMMUTABLE'); END");
+      sql.exec("CREATE TRIGGER IF NOT EXISTS orchestrator_task_acceptance_contracts_no_replace BEFORE INSERT ON orchestrator_task_acceptance_contracts WHEN EXISTS (SELECT 1 FROM orchestrator_task_acceptance_contracts WHERE task_id = NEW.task_id) BEGIN SELECT RAISE(ABORT, 'TASK_ACCEPTANCE_CONTRACT_IMMUTABLE'); END");
       const columns = new Set(sql.exec("PRAGMA table_info(orchestrator_completion_review_requests)").toArray().map(column => column.name));
       if (!columns.has("acceptance_contract_version")) sql.exec("ALTER TABLE orchestrator_completion_review_requests ADD COLUMN acceptance_contract_version TEXT NOT NULL DEFAULT ''");
       if (!columns.has("acceptance_contract_json")) sql.exec("ALTER TABLE orchestrator_completion_review_requests ADD COLUMN acceptance_contract_json TEXT NOT NULL DEFAULT '{}'");
@@ -1624,15 +1625,22 @@ export class OrchestratorLedger extends DurableObject {
         .toArray().map(column => column.name),
     );
     const completionReviewChallengeNonce = reviewRequestColumns.has("challenge_nonce");
+    const completionReviewAcceptanceContracts = tableNames.has("orchestrator_task_acceptance_contracts");
+    const completionReviewAcceptanceContractColumns = [
+      "acceptance_contract_version", "acceptance_contract_json", "acceptance_contract_digest",
+    ].every(column => reviewRequestColumns.has(column));
     return {
       ok: Number(result.ok) === 1 && requiredTablesOk && reconciliationIndexOk &&
-        completionReviewChallengeNonce && completionReviewReceipts,
+        completionReviewChallengeNonce && completionReviewReceipts &&
+        completionReviewAcceptanceContracts && completionReviewAcceptanceContractColumns,
       schemaVersion: 25,
       storage: {
         requiredTables: requiredTablesOk,
         completionReviewLeases,
         completionReviewReceipts,
         completionReviewChallengeNonce,
+        completionReviewAcceptanceContracts,
+        completionReviewAcceptanceContractColumns,
         reconciliationIndex: reconciliationIndexOk,
       },
     };
@@ -1819,7 +1827,8 @@ export class OrchestratorLedger extends DurableObject {
         Array.isArray(acceptanceContract.criteria) && acceptanceContract.criteria.length > 0 &&
         acceptanceContract.criteria.every(item => item && typeof item === "object" &&
           !Array.isArray(item) && typeof item.criterionId === "string" &&
-          /^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/.test(item.criterionId))) {
+          /^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/.test(item.criterionId)) &&
+        new Set(acceptanceContract.criteria.map(item => item.criterionId)).size === acceptanceContract.criteria.length) {
       acceptanceContractJson = canonicalJson(acceptanceContract);
       acceptanceContractDigest = await sha256Canonical(acceptanceContract);
     }
@@ -2390,11 +2399,16 @@ export class OrchestratorLedger extends DurableObject {
         "SELECT contract_version, contract_json, contract_digest FROM orchestrator_task_acceptance_contracts WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
         request.task_id, request.tenant_id, request.project_id,
       ).toArray()[0];
+      const taskAcceptanceContract = currentTask.acceptanceContract;
+      const taskAcceptanceContractJson = taskAcceptanceContract
+        ? canonicalJson(taskAcceptanceContract) : null;
       if (!persistedAcceptanceContract ||
           request.acceptance_contract_version !== persistedAcceptanceContract.contract_version ||
           request.acceptance_contract_json !== persistedAcceptanceContract.contract_json ||
           request.acceptance_contract_digest !== persistedAcceptanceContract.contract_digest ||
-          !SHA256.test(persistedAcceptanceContract.contract_digest)) {
+          !SHA256.test(persistedAcceptanceContract.contract_digest) ||
+          taskAcceptanceContractJson !== persistedAcceptanceContract.contract_json ||
+          taskAcceptanceContract?.version !== persistedAcceptanceContract.contract_version) {
         return { submitted: false, reason: "ACCEPTANCE_CONTRACT_MISMATCH" };
       }
       if (["SUPPORTED", "PROVISIONALLY_SUPPORTED"].includes(reviewReport.outcome)) {
@@ -2406,6 +2420,9 @@ export class OrchestratorLedger extends DurableObject {
         const admittedIds = Array.isArray(admittedContract?.criteria) ? admittedContract.criteria.map(item => item?.criterionId) : [];
         if (reviewReport.acceptance?.contractVersion !== persistedAcceptanceContract.contract_version ||
             reviewReport.acceptance?.passed !== true ||
+            admittedIds.length === 0 ||
+            admittedIds.some(id => typeof id !== "string" || !IDENTIFIER.test(id)) ||
+            new Set(admittedIds).size !== admittedIds.length ||
             submittedIds.length !== admittedIds.length ||
             submittedIds.some((id, index) => id !== admittedIds[index]) ||
             !submittedCriteria.every(item => item && item.passed === true)) {

@@ -138,8 +138,8 @@ describe("OrchestratorLedger atomic membership revocation fence", () => {
       transitionId: "revocation-transition-000002",
       previousMembershipVersion: 3,
       nextMembershipVersion: 4,
-      previousAuthorizationEpoch: 8,
-      nextAuthorizationEpoch: 9,
+      previousAuthorizationEpoch: 0,
+      nextAuthorizationEpoch: 1,
     });
     const firstAssertion = await transitionAssertion(keyPair, first);
     const secondAssertion = await transitionAssertion(keyPair, second);

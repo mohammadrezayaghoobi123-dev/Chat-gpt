@@ -48,11 +48,12 @@ function validateRegistry(registryText, kid, nowSeconds) {
       canonicalJson(registry) !== registryText ||
       Object.keys(registry).some(key => !KID.test(key))) throw reject();
   const entry = registry[kid];
-  const required = ["notAfter", "notBefore", "publicKey", "reviewerId", "status"];
+  const required = ["notAfter", "notBefore", "publicKey", "purpose", "reviewerId", "status"];
   if (!entry || typeof entry !== "object" || Array.isArray(entry) ||
       Object.keys(entry).sort().some((key, index) => key !== required[index]) ||
       Object.keys(entry).length !== required.length ||
-      !ID.test(entry.reviewerId) || entry.status !== "ACTIVE" ||
+      !ID.test(entry.reviewerId) || entry.purpose !== "completion-review" ||
+      entry.status !== "ACTIVE" ||
       !Number.isSafeInteger(entry.notBefore) || !Number.isSafeInteger(entry.notAfter) ||
       entry.notBefore < 1 || entry.notAfter <= entry.notBefore ||
       nowSeconds < entry.notBefore || nowSeconds > entry.notAfter) throw reject();

@@ -1088,6 +1088,28 @@ it("rejects a correctly signed completion attestation whose source digest differ
     );
     await runInDurableObject(ledger, async instance => {
       const context = await createReviewContext(instance, "tenant-auth-missing", { provisionReviewer: false });
+      const directory = createTenantDirectoryAdapters(env.TENANT_DIRECTORY, TENANT_ID);
+      const existingMembership = await directory.membershipStore.getActiveMembership({
+        tenantId: TENANT_ID,
+        principalId: REVIEWER_ID,
+      });
+      if (existingMembership) {
+        const revokeNow = Date.now();
+        const revokeTarget = { principalId: REVIEWER_ID, expectedVersion: existingMembership.version };
+        await directory.provisioningStore.revokeMembership({
+          assertion: await createTenantDirectoryAdminAssertion(KEY_SET, "test", {
+            subject: "tenant-directory-provisioner",
+            operation: "revokeMembership",
+            tenantId: TENANT_ID,
+            projectId: null,
+            nowMs: revokeNow,
+            target: revokeTarget,
+          }),
+          tenantId: TENANT_ID,
+          ...revokeTarget,
+          now: revokeNow,
+        });
+      }
       const jti = "review-submit-tenant-auth-missing-0123456789";
       const reviewerAssertion = await submissionAssertion(
         context, supportedReport, jti,

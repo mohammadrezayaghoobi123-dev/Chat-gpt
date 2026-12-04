@@ -2265,6 +2265,40 @@ export class OrchestratorLedger extends DurableObject {
       return { submitted: false, reason: "REVIEWER_ASSERTION_SCOPE_MISMATCH" };
     }
 
+    const sql = this.ctx.storage.sql;
+    const evidenceRequest = sql.exec(
+      "SELECT tenant_id, project_id, task_id, task_version, executor_id, commit_sha, evidence_digest, policy_version, challenge_nonce FROM orchestrator_completion_review_requests WHERE review_request_id = ?",
+      reviewRequestId,
+    ).toArray()[0];
+    if (!evidenceRequest) return { submitted: false, reason: "REVIEW_REQUEST_NOT_FOUND" };
+    const preflightClaimsMatch =
+      evidenceRequest.tenant_id === verifiedReviewer.tenantId &&
+      evidenceRequest.project_id === verifiedReviewer.projectId &&
+      evidenceRequest.task_id === verifiedReviewer.taskId &&
+      evidenceRequest.task_version === verifiedReviewer.taskVersion &&
+      evidenceRequest.executor_id === verifiedReviewer.executorId &&
+      evidenceRequest.commit_sha === verifiedReviewer.commitSha &&
+      evidenceRequest.evidence_digest === verifiedReviewer.evidenceDigest &&
+      evidenceRequest.policy_version === verifiedReviewer.policyVersion &&
+      evidenceRequest.challenge_nonce === verifiedReviewer.challengeNonce;
+    if (!preflightClaimsMatch) {
+      return { submitted: false, reason: "REVIEWER_ASSERTION_SCOPE_MISMATCH" };
+    }
+    const verifiedEvidence = await verifyCompletionEvidence(
+      completionEvidenceKeySet, completionEvidenceIssuers, completionEvidence, {
+        tenantId: evidenceRequest.tenant_id,
+        projectId: evidenceRequest.project_id,
+        taskId: evidenceRequest.task_id,
+        reviewRequestId,
+        nowMs: trustedNowMs,
+      },
+    );
+    if (!verifiedEvidence) {
+      return { submitted: false, reason: "COMPLETION_EVIDENCE_INVALID" };
+    }
+    if (verifiedEvidence.source.contentDigest !== evidenceRequest.evidence_digest) {
+      return { submitted: false, reason: "COMPLETION_EVIDENCE_DIGEST_MISMATCH" };
+    }
     // A valid signature proves key possession and claim integrity, not current
     // Tenant membership or project authorization. Resolve both from the
     // authoritative TenantDirectory and fail closed before any Ledger mutation.
@@ -2310,27 +2344,6 @@ export class OrchestratorLedger extends DurableObject {
       }
     } catch {
       return { submitted: false, reason: "TENANT_REVIEW_AUTHORIZATION_REQUIRED" };
-    }
-    const sql = this.ctx.storage.sql;
-    const evidenceRequest = sql.exec(
-      "SELECT tenant_id, project_id, task_id, evidence_digest FROM orchestrator_completion_review_requests WHERE review_request_id = ?",
-      reviewRequestId,
-    ).toArray()[0];
-    if (!evidenceRequest) return { submitted: false, reason: "REVIEW_REQUEST_NOT_FOUND" };
-    const verifiedEvidence = await verifyCompletionEvidence(
-      completionEvidenceKeySet, completionEvidenceIssuers, completionEvidence, {
-        tenantId: evidenceRequest.tenant_id,
-        projectId: evidenceRequest.project_id,
-        taskId: evidenceRequest.task_id,
-        reviewRequestId,
-        nowMs: trustedNowMs,
-      },
-    );
-    if (!verifiedEvidence) {
-      return { submitted: false, reason: "COMPLETION_EVIDENCE_INVALID" };
-    }
-    if (verifiedEvidence.source.contentDigest !== evidenceRequest.evidence_digest) {
-      return { submitted: false, reason: "COMPLETION_EVIDENCE_DIGEST_MISMATCH" };
     }
     const assertionDigest = await sha256Canonical({ assertion: reviewerAssertion });
 

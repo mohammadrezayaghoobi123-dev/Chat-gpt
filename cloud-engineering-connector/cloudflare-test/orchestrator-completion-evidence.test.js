@@ -120,6 +120,20 @@ describe("completion evidence verifier", () => {
     expect(await verifyCompletionEvidence(f.keySet, f.issuerPolicy, unknownKid, EXPECTED)).toBeNull();
   });
 
+  it("rejects escaped duplicate JSON keys and malformed trailing policy content", async () => {
+    const f = await fixture();
+    const evidence = await f.signed();
+    const duplicateEscapedIssuer =
+      '{"completionKey1":{"issuer":"trusted-evidence-authority","\\u0069ssuer":"attacker","publicKey":"' +
+      JSON.parse(f.keySet).completionKey1.publicKey + '"}}';
+    expect(await verifyCompletionEvidence(
+      duplicateEscapedIssuer, f.issuerPolicy, evidence, EXPECTED,
+    )).toBeNull();
+    expect(await verifyCompletionEvidence(
+      f.keySet + " true", f.issuerPolicy, evidence, EXPECTED,
+    )).toBeNull();
+  });
+
   it("rejects unexpected claim fields and invalid source digests", async () => {
     const f = await fixture();
     expect(await verifyCompletionEvidence(

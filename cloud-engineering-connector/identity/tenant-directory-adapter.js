@@ -39,6 +39,12 @@ export function createTenantDirectoryAdapters(namespace, selectedTenantId) {
         return stub.reserveExecutionStart(input);
       },
     }),
+    reviewAuthorizationStore: Object.freeze({
+      async reserveCompletionReviewAuthorization(input) {
+        assertTenant(input);
+        return stub.reserveCompletionReviewAuthorization(input);
+      },
+    }),
     provisioningStore: Object.freeze({
       async upsertMembership(input) {
         assertTenant(input);

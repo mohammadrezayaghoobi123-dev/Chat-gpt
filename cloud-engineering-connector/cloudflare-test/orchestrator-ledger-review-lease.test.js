@@ -100,6 +100,9 @@ describe("OrchestratorLedger isolated reviewer lease schema", () => {
     const nowSeconds = Math.floor(nowMs / 1000);
     const claims = {
       aud: "orchestrator-ledger",
+      authorizationEpoch: 0,
+      membershipId: "membership-review-lease",
+      membershipVersion: 3,
       challengeNonce: "N".repeat(43),
       commitSha: "c".repeat(40),
       evidenceDigest: "e".repeat(64),
@@ -272,6 +275,9 @@ describe("OrchestratorLedger isolated reviewer lease schema", () => {
       });
       const claims = {
         aud: "orchestrator-ledger",
+        authorizationEpoch: 0,
+        membershipId: "membership-review-lease",
+        membershipVersion: 3,
         challengeNonce: request.challenge_nonce,
         commitSha: request.commit_sha,
         evidenceDigest: request.evidence_digest,

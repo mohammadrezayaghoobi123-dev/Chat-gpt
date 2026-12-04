@@ -27,7 +27,7 @@ test("snapshot pins exact cross-repository revisions and preserves unresolved fi
   assert.ok(dashboardModel.snapshot.sourceRefs.includes("docs/architecture/2026-12-03-dashboard-evidence-refresh.md"));
   assert.match(dashboardModel.snapshot.findings.join(" "), /Idempotency-Key is optional/i);
   assert.match(dashboardModel.snapshot.findings.join(" "), /fa99a5e6/);
-  assert.match(dashboardModel.snapshot.findings.join(" "), /0 complete \/ 120 open/i);
+  assert.match(dashboardModel.snapshot.findings.join(" "), /0\/120/i);
   assert.match(dashboardModel.snapshot.findings.join(" "), /0 complete \/ 120 open/i);
   assert.match(dashboardModel.snapshot.findings.join(" "), /6,604 commits/i);
   assert.match(dashboardModel.snapshot.findings.join(" "), /Allowlist necessity remains UNKNOWN \/ NOT RUN/i);
@@ -197,7 +197,7 @@ test("Reviewer workflow candidates remain source-only and non-authorizing", () =
   assert.equal(ledger.status, "not-present");
   assert.equal(identity.status, "not-established");
   assert.match(worker.summary, /open Draft PR #582/);
-  assert.match(ledger.summary, /PRs #577 and #579/);
+  assert.match(ledger.summary, /PRs #577\/#579/);
   assert.match(identity.boundary, /not immediate cross-DO revocation/);
   assert.match(dashboardModel.snapshot.findings.join(" "), /#577.*#579.*#582/);
   assert.match(reviewerWorkflowEvidence, /OPEN \/ DRAFT \/ UNMERGED/);

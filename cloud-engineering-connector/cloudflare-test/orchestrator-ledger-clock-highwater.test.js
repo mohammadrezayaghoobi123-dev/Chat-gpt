@@ -69,7 +69,7 @@ describe("OrchestratorLedger monotonic assertion clock", () => {
   it("reports the current schema version and persists the issuer clock table", async () => {
     const ledger = ledgerFor("clock-highwater-schema");
     await runInDurableObject(ledger, async instance => {
-      expect(instance.ping()).toMatchObject({ ok: true, schemaVersion: 22 });
+      expect(instance.ping()).toMatchObject({ ok: true, schemaVersion: 23 });
       const tables = instance.ctx.storage.sql
         .exec("SELECT name FROM sqlite_master WHERE type = 'table'")
         .toArray().map(row => row.name);

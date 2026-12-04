@@ -26,7 +26,7 @@ test("snapshot pins exact cross-repository revisions and preserves unresolved fi
   assert.equal(refs.openclaw, "2f5bb506ef61ab6e327df88133bfc68d95e0c90a");
   assert.ok(dashboardModel.snapshot.sourceRefs.includes("docs/architecture/2026-12-03-dashboard-evidence-refresh.md"));
   assert.match(dashboardModel.snapshot.findings.join(" "), /Idempotency-Key is optional/i);
-  assert.match(dashboardModel.snapshot.findings.join(" "), /47393252644/);
+  assert.match(dashboardModel.snapshot.findings.join(" "), /fa99a5e6/);
   assert.match(dashboardModel.snapshot.findings.join(" "), /0 complete \/ 120 open/i);
   assert.match(dashboardModel.snapshot.findings.join(" "), /0 complete \/ 120 open/i);
   assert.match(dashboardModel.snapshot.findings.join(" "), /6,328 commits/i);

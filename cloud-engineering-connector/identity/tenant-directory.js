@@ -1035,7 +1035,10 @@ export class TenantDirectory extends DurableObject {
         throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "Membership authorization epoch is missing or invalid.");
       }
       const nextMembershipVersion = nextVersion(current.version, "Membership");
-      const nextAuthorizationEpoch = nextVersion(epochRow.authorization_epoch, "Membership authorization epoch");
+      if (epochRow.authorization_epoch >= Number.MAX_SAFE_INTEGER) {
+        throw fail("TENANT_DIRECTORY_VERSION_EXHAUSTED", "Membership authorization epoch cannot be advanced safely.");
+      }
+      const nextAuthorizationEpoch = epochRow.authorization_epoch + 1;
       const epochUpdatedAt = Math.max(now, epochRow.updated_at + 1);
 
       sql.exec(

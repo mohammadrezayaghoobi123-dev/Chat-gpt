@@ -99,7 +99,7 @@ Two candidate branches encode different revocation semantics and are not a singl
 - PR #575 (`a9e952a7e5d35bec822798dba658c65487f68ff3`) implements a Ledger-side signed membership-revocation fence. Exact-head CI `47393242621` and Full History Secret Scan `47393242721` pass. Its own description states that TenantDirectory durable `REVOCATION_PENDING` intent and finalization are not implemented.
 - PR #578 (`a92a62590233d9b9b42f6340992a90929bb6e482`) is test-only for that missing TenantDirectory protocol. CI `47395066691` fails: 220 Node tests pass, but 3 assertions fail (including a stale schema-version expectation); Full History Secret Scan `47395066780` passes. It adds no runtime implementation.
 - PRs #577/#579 instead define a 30-second TenantDirectory authorization reservation. Reservation creation is the authorization linearization point; revocation after issuance does not retroactively revoke the capability. PR #579 does not contain PR #575's `applyMembershipRevocationFence` method or `orchestrator_membership_authorization_fences` table.
-- These branches diverge from common base `6be14d4210c0d4fc18a0b987b4ce4b259c813008`. Do not merge or cherry-pick them as one stack. The system owner must select either bounded 30-second capability semantics or a complete two-phase revocation-fence protocol before activation.
+- These branches diverge from common base `6be14d4210c0d4fc18a0b987b4ce4b259c813008`. Do not merge or cherry-pick them as one stack. Owner decision accepted: retain bounded 30-second Reviewer reservations as the normal authorization capability and implement immediate membership revocation as a separate two-phase protocol. These controls are complementary, not alternatives. The revocation branch remains blocked until Ledger receipt authenticity, TenantDirectory finalization, and exact-head CI are proven.
 
 ### Corrected Reviewer integration stack
 
@@ -126,3 +126,16 @@ The active candidate lineage is **PR #572 → #573 → #577 → #579 → #582**.
 - #582 `2a20332b73f9b46d10405c145ab62ea9e74779ad`: authenticated MCP claim/submit tools; CI 224 Node / 320 Vitest, secret scan 6,617 commits, no leaks.
 
 All remain OPEN/DRAFT/UNMERGED. PR #576 is an alternate acceptance/evidence branch; PRs #575/#578 are an alternative membership-revocation design. Do not mix those branches into the active chain without explicit reconciliation.
+
+
+### Owner-approved revocation contract — 2026-12-04
+
+**Decision:** preserve the 30-second immutable Reviewer authorization reservation in PRs #577/#579 as the normal authorization capability. Implement immediate membership revocation separately through the PR #575/#578 design. The two mechanisms are complementary and must not be collapsed into one stack.
+
+**Required state machine:**
+
+1. ACTIVE → REVOCATION_PENDING: TenantDirectory atomically suspends membership, disables all policy grants, advances the membership authorization epoch, and appends an immutable revocation intent. Authorization must deny immediately from this point.
+2. REVOCATION_PENDING → REVOKED: Ledger verifies the signed transition, atomically writes its immutable authorization fence and receipt, and fences every affected Reviewer Lease. TenantDirectory may finalize only after it verifies an authenticated Ledger receipt bound to the exact tenant, membership, principal, transition ID, membership version, authorization epoch, and receipt digest.
+3. Any timeout, unavailable Ledger, invalid receipt, stale version, duplicate conflict, or uncertain cross-DO result remains REVOCATION_PENDING and fail-closed. No automatic unsuspend or optimistic REVOKED state.
+
+**Current hostile findings:** PR #575 provides Ledger-side fence storage and applyMembershipRevocationFence; PR #578 adds durable TenantDirectory pending intents but has no finalize method or receipt-authentication step. CI 47395066691 shows 220 Node tests pass and 8 Vitest failures (312 passed / 8 failed across 38 files), including legacy direct-revocation callers and stale schema-v9 expectations. Full History Secret Scan 47395066780 passed. This is not a deployable protocol. Keep #575/#578 Draft and separate from the #572→#573→#577→#579→#582 reservation chain.

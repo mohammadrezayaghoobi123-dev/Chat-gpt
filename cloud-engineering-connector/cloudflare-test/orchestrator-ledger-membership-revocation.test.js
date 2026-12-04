@@ -94,9 +94,13 @@ describe("OrchestratorLedger atomic membership revocation fence", () => {
         authorization_epoch: 1,
       });
       expect(sql.exec(
-        "SELECT transition_id FROM orchestrator_membership_revocation_receipts WHERE transition_id=?",
+        "SELECT transition_id, transition_jti, transition_key_id FROM orchestrator_membership_revocation_receipts WHERE transition_id=?",
         envelope.transitionId,
-      )).toBeDefined();
+      ).one()).toEqual({
+        transition_id: envelope.transitionId,
+        transition_jti: envelope.jti,
+        transition_key_id: "transition-key-1",
+      });
       expect(() => sql.exec(
         "UPDATE orchestrator_membership_revocation_receipts SET principal_id='forged' WHERE transition_id=?",
         envelope.transitionId,
@@ -134,7 +138,11 @@ describe("OrchestratorLedger atomic membership revocation fence", () => {
         "SELECT COUNT(*) AS count FROM orchestrator_membership_revocation_receipts WHERE transition_id=?",
         envelope.transitionId,
       ).one().count).toBe(1);
-      expect(instance.ping().schemaVersion).toBe(25);
+      expect(instance.ping()).toMatchObject({
+        ok: true,
+        schemaVersion: 25,
+        storage: { membershipFenceIntegrity: true },
+      });
     });
   });
 

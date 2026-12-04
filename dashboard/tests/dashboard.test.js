@@ -216,6 +216,16 @@ test("Reviewer workflow dependency chain pins its actual parent PR heads", () =>
   assert.match(findings, /OPEN\/DRAFT\/UNMERGED/);
 });
 
+test("owner-approved revocation policy keeps 30-second reservations and immediate revocation separate", () => {
+  const snapshot = dashboardModel.snapshot.findings.join(" ");
+  assert.match(snapshot, /preserve PRs #577\/#579 30-second immutable Reviewer reservations/);
+  assert.match(snapshot, /separate two-phase protocol in PRs #575\/#578/);
+  assert.match(snapshot, /8 Vitest failures/);
+  assert.match(snapshot, /authenticated Ledger receipt verification/);
+  assert.match(reviewerWorkflowEvidence, /Owner decision accepted/);
+  assert.match(reviewerWorkflowEvidence, /not alternatives/);
+});
+
 test("Backend PR #2 and Hub PR #54 evidence pins are not conflated", () => {
   const backend = dashboardModel.snapshot.candidates.find((item) => item.name === "Master_Brain PR #2");
   const hub = dashboardModel.snapshot.candidates.find((item) => item.name === "MCP Hub PR #54");

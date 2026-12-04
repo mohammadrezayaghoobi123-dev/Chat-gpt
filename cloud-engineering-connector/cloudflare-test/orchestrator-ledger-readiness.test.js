@@ -259,3 +259,29 @@ it("applies schema v25 acceptance-contract storage idempotently and rejects repl
     });
   });
 });
+
+
+it("initializes coordinated TenantDirectory v9 lifecycle beside Ledger v25", async () => {
+  const tenantDirectory = env.TENANT_DIRECTORY.get(
+    env.TENANT_DIRECTORY.idFromName("tenant-directory-v9-ledger-v25-integration"),
+  );
+  await runInDurableObject(tenantDirectory, async instance => {
+    instance.ensureSchema();
+    const status = instance.ping();
+    const sql = instance.ctx.storage.sql;
+    expect(status).toMatchObject({ ok: true, schemaVersion: 9 });
+    expect(sql.exec(
+      "SELECT name FROM sqlite_master WHERE type='table' AND name='tenant_directory_execution_key_rotations'",
+    ).toArray()).toHaveLength(1);
+    expect(sql.exec(
+      "SELECT name FROM sqlite_master WHERE type='table' AND name='tenant_directory_emergency_key_replacements'",
+    ).toArray()).toHaveLength(1);
+  });
+
+  const ledger = env.ORCHESTRATOR_LEDGER.get(
+    env.ORCHESTRATOR_LEDGER.idFromName("tenant-directory-v9-ledger-v25-integration"),
+  );
+  await runInDurableObject(ledger, async instance => {
+    expect(instance.ping()).toMatchObject({ ok: true, schemaVersion: 25 });
+  });
+});

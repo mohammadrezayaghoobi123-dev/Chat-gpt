@@ -1588,8 +1588,20 @@ export class OrchestratorLedger extends DurableObject {
       const revocationReceiptTableBefore = sql.exec(
         "SELECT name FROM sqlite_master WHERE type='table' AND name='orchestrator_membership_revocation_receipts'",
       ).toArray()[0];
-      if (revocationMigrationBefore && (!fenceTableBefore || !revocationReceiptTableBefore)) {
-        throw fail("Ledger schema version 25 is missing a required membership revocation table.", "LEDGER_SCHEMA_CORRUPT");
+      const revocationTriggersBefore = sql.exec(
+        "SELECT name FROM sqlite_master WHERE type='trigger' AND name IN (" +
+          "'orchestrator_membership_authorization_fences_no_delete'," +
+          "'orchestrator_membership_authorization_fences_no_replace'," +
+          "'orchestrator_membership_authorization_fences_insert_guard'," +
+          "'orchestrator_membership_authorization_fences_transition_guard'," +
+          "'orchestrator_membership_revocation_receipts_insert_guard'," +
+          "'orchestrator_membership_revocation_receipts_immutable_fields'," +
+          "'orchestrator_membership_revocation_receipts_no_delete'," +
+          "'orchestrator_membership_revocation_receipts_no_replace')",
+      ).toArray();
+      if (revocationMigrationBefore &&
+          (!fenceTableBefore || !revocationReceiptTableBefore || revocationTriggersBefore.length !== 8)) {
+        throw fail("Ledger schema version 25 is missing required membership revocation storage guards.", "LEDGER_SCHEMA_CORRUPT");
       }
       sql.exec(`
         CREATE TABLE IF NOT EXISTS orchestrator_membership_authorization_fences (
@@ -1758,6 +1770,18 @@ export class OrchestratorLedger extends DurableObject {
       "orchestrator_membership_revocation_receipts",
     ].every(name => tableNames.has(name));
     const reconciliationIndexOk = hasExpectedReconciliationIndex(this.ctx.storage.sql);
+    const membershipFenceTriggers = sql.exec(
+      "SELECT name FROM sqlite_master WHERE type='trigger' AND name IN (" +
+        "'orchestrator_membership_authorization_fences_no_delete'," +
+        "'orchestrator_membership_authorization_fences_no_replace'," +
+        "'orchestrator_membership_authorization_fences_insert_guard'," +
+        "'orchestrator_membership_authorization_fences_transition_guard'," +
+        "'orchestrator_membership_revocation_receipts_insert_guard'," +
+        "'orchestrator_membership_revocation_receipts_immutable_fields'," +
+        "'orchestrator_membership_revocation_receipts_no_delete'," +
+        "'orchestrator_membership_revocation_receipts_no_replace')",
+    ).toArray();
+    const membershipFenceIntegrity = membershipFenceTriggers.length === 8;
     const completionReviewLeases = tableNames.has("orchestrator_completion_review_leases");
     const completionReviewReceipts = tableNames.has("orchestrator_completion_review_receipts");
     const reviewRequestColumns = new Set(
@@ -1767,7 +1791,7 @@ export class OrchestratorLedger extends DurableObject {
     const completionReviewChallengeNonce = reviewRequestColumns.has("challenge_nonce");
     return {
       ok: Number(result.ok) === 1 && requiredTablesOk && reconciliationIndexOk &&
-        completionReviewChallengeNonce && completionReviewReceipts,
+        completionReviewChallengeNonce && completionReviewReceipts && membershipFenceIntegrity,
       schemaVersion: 25,
       storage: {
         requiredTables: requiredTablesOk,
@@ -1775,6 +1799,7 @@ export class OrchestratorLedger extends DurableObject {
         completionReviewReceipts,
         membershipAuthorizationFences: tableNames.has("orchestrator_membership_authorization_fences"),
         membershipRevocationReceipts: tableNames.has("orchestrator_membership_revocation_receipts"),
+        membershipFenceIntegrity,
         completionReviewChallengeNonce,
         reconciliationIndex: reconciliationIndexOk,
       },

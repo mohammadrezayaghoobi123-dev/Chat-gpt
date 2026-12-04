@@ -14,9 +14,10 @@ describe("OrchestratorLedger readiness and integrity diagnostics", () => {
       const result = instance.ping();
 
       expect(result.ok).toBe(true);
-      expect(result.schemaVersion).toBe(23);
+      expect(result.schemaVersion).toBe(24);
       expect(result.storage.requiredTables).toBe(true);
       expect(result.storage.completionReviewChallengeNonce).toBe(true);
+      expect(result.storage.completionReviewReceipts).toBe(true);
       expect(result.storage.reconciliationIndex).toBe(true);
       expect(result.storage).not.toHaveProperty("integrityCheck");
       expect(execSpy.mock.calls.some(([statement]) =>
@@ -121,8 +122,9 @@ it("applies the v22 completion-review request migration idempotently and exposes
     expect(migrationRows).toHaveLength(1);
     expect(tableRows).toHaveLength(1);
     expect(triggerRows).toHaveLength(2);
-    expect(instance.ping().schemaVersion).toBe(23);
+    expect(instance.ping().schemaVersion).toBe(24);
     expect(instance.ping().storage.requiredTables).toBe(true);
+    expect(instance.ping().storage.completionReviewReceipts).toBe(true);
   });
 });
 

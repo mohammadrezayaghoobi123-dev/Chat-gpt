@@ -842,3 +842,47 @@ describe("OrchestratorLedger atomic completion review submission", () => {
       expect(after).toEqual(before);
     });
   });
+
+
+it("rejects a Task projection whose Acceptance Contract diverges from its admitted immutable record", async () => {
+  const ledger = env.ORCHESTRATOR_LEDGER.get(
+    env.ORCHESTRATOR_LEDGER.idFromName("completion-review-task-contract-divergence"),
+  );
+  await runInDurableObject(ledger, async instance => {
+    const context = await createReviewContext(instance, "task-contract-divergence");
+    const sql = instance.ctx.storage.sql;
+    const taskRow = sql.exec(
+      "SELECT task_json FROM orchestrator_tasks WHERE task_id = ?",
+      context.taskId,
+    ).one();
+    const alteredTask = JSON.parse(taskRow.task_json);
+    alteredTask.acceptanceContract.criteria = [
+      { criterionId: "reviewer-invented-task-criterion" },
+    ];
+    sql.exec(
+      "UPDATE orchestrator_tasks SET task_json = ? WHERE task_id = ?",
+      JSON.stringify(alteredTask), context.taskId,
+    );
+
+    const jti = "review-submit-task-contract-divergence-0123456789";
+    const result = await instance.submitCompletionReview({
+      reviewRequestId: context.reviewRequestId,
+      reviewerId: REVIEWER_ID,
+      reviewerAssertion: await submissionAssertion(context, supportedReport, jti),
+      reviewReport: supportedReport,
+      now: Date.now(),
+    });
+    expect(result).toEqual({
+      submitted: false,
+      reason: "ACCEPTANCE_CONTRACT_MISMATCH",
+    });
+    expect(sql.exec(
+      "SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions WHERE jti = ?",
+      jti,
+    ).one().count).toBe(0);
+    expect(sql.exec(
+      "SELECT COUNT(*) AS count FROM orchestrator_completion_review_receipts WHERE review_request_id = ?",
+      context.reviewRequestId,
+    ).one().count).toBe(0);
+  });
+});

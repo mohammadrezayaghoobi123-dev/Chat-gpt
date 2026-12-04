@@ -340,14 +340,15 @@ describe("TenantDirectory execution-start reservation authority", () => {
     });
     expect(first.startPermit).toMatch(/^esp1\./);
 
-    const revoked = await adapters.provisioningStore.revokeMembership({
+    const revoked = await adapters.provisioningStore.beginMembershipRevocation({
       assertion: await adminAssertion(
-        "revokeMembership", tenantId, null, now + 3,
-        { principalId, expectedVersion: 1 },
+        "beginMembershipRevocation", tenantId, null, now + 3,
+        { principalId, expectedVersion: 1, transitionId: "transition-start-reserve-first" },
       ),
-      tenantId, principalId, expectedVersion: 1, now: now + 3,
+      tenantId, principalId, expectedVersion: 1,
+      transitionId: "transition-start-reserve-first", now: now + 3,
     });
-    expect(revoked).toMatchObject({ revoked: true });
+    expect(revoked).toMatchObject({ pending: true, replay: false });
 
     const replay = await adapters.executionStartStore.reserveExecutionStart(reservation.input);
     expect(replay).toMatchObject({
@@ -366,7 +367,7 @@ describe("TenantDirectory execution-start reservation authority", () => {
       expect(sql.exec(
         "SELECT status, version FROM tenant_memberships WHERE tenant_id = ? AND principal_id = ?",
         tenantId, principalId,
-      ).toArray()).toEqual([{ status: "revoked", version: 2 }]);
+      ).toArray()).toEqual([{ status: "suspended", version: 2 }]);
       expect(sql.exec(
         "SELECT start_reservation_id, request_digest, lease_generation FROM tenant_directory_execution_start_reservations WHERE tenant_id = ? AND project_id = ? AND task_id = ?",
         tenantId, projectId, taskId,
@@ -554,12 +555,13 @@ describe("TenantDirectory execution-start reservation authority", () => {
     await provisionAllow(tenantId, projectId, principalId, action, resourceDigest, now);
     await configureDirectory(tenantId);
     const adapters = adaptersFor(tenantId);
-    await adapters.provisioningStore.revokeMembership({
+    await adapters.provisioningStore.beginMembershipRevocation({
       assertion: await adminAssertion(
-        "revokeMembership", tenantId, null, now + 3,
-        { principalId, expectedVersion: 1 },
+        "beginMembershipRevocation", tenantId, null, now + 3,
+        { principalId, expectedVersion: 1, transitionId: "transition-start-revoked" },
       ),
-      tenantId, principalId, expectedVersion: 1, now: now + 3,
+      tenantId, principalId, expectedVersion: 1,
+      transitionId: "transition-start-revoked", now: now + 3,
     });
     const reservation = await makeReservationInput({
       tenantId, projectId, principalId, taskId, action, resourceDigest, now: now + 4,
@@ -961,18 +963,19 @@ describe("TenantDirectory execution-start reservation authority", () => {
     });
     const revocation = {
       assertion: await adminAssertion(
-        "revokeMembership", tenantId, null, now + 2,
-        { principalId, expectedVersion: 1 },
+        "beginMembershipRevocation", tenantId, null, now + 2,
+        { principalId, expectedVersion: 1, transitionId: "transition-start-race" },
       ),
-      tenantId, principalId, expectedVersion: 1, now: now + 2,
+      tenantId, principalId, expectedVersion: 1,
+      transitionId: "transition-start-race", now: now + 2,
     };
 
     const [reserved, revoked] = await Promise.all([
       adapters.executionStartStore.reserveExecutionStart(reservation.input)
         .then(value => ({ ok: true, value }), error => ({ ok: false, code: error.code })),
-      adapters.provisioningStore.revokeMembership(revocation),
+      adapters.provisioningStore.beginMembershipRevocation(revocation),
     ]);
-    expect(revoked).toMatchObject({ revoked: true });
+    expect(revoked).toMatchObject({ pending: true, replay: false });
 
     await runInDurableObject(reservation.stub, instance => {
       const rows = instance.ctx.storage.sql.exec(

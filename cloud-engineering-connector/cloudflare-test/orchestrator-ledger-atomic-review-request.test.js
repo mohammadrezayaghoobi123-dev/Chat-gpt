@@ -143,6 +143,7 @@ describe("OrchestratorLedger atomic completion review request", () => {
       expect(persistedRequest.commit_sha).toBe(task.commitSha);
       expect(persistedRequest.evidence_digest).toBe("e".repeat(64));
       expect(persistedRequest.status).toBe("PENDING");
+      expect(persistedRequest).toHaveProperty("challenge_nonce");
       expect(persistedRequest.challenge_nonce).toMatch(/^[A-Za-z0-9_-]{43}$/);
 
       const initialReviewLease = instance.ctx.storage.sql.exec(

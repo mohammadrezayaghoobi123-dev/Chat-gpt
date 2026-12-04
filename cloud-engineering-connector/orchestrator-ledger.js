@@ -6,6 +6,7 @@ import { createAgentWorkerAssertion, verifyWorkerAssertion } from "./orchestrato
 import { verifyReviewerAssertion } from "./orchestrator-reviewer-identity.js";
 import { createTenantDirectoryAdapters } from "./identity/tenant-directory-adapter.js";
 import { verifyExecutionStartPermit } from "./orchestrator-execution-permit.js";
+import { verifyCompletionEvidence } from "./orchestrator-completion-evidence.js";
 import { isReconciliationEvidenceTimeValidAt, verifyReconciliationEvidence } from "./orchestrator-reconciliation-evidence.js";
 import { isReconciliationBlocked } from "./orchestrator-reconciliation-probe.js";
 import { verifyOwnerAssertion } from "./orchestrator-owner-assertion.js";
@@ -2229,6 +2230,9 @@ export class OrchestratorLedger extends DurableObject {
     let reviewReportJson;
     try {
       reviewReportJson = serializeBounded(reviewReport, "completion review report");
+      // Verify a private snapshot so asynchronous cryptographic checks cannot race
+      // caller mutation of the original report object.
+      reviewReport = JSON.parse(reviewReportJson);
     } catch (error) {
       return {
         submitted: false,
@@ -2237,6 +2241,38 @@ export class OrchestratorLedger extends DurableObject {
     }
     const reviewReportDigest = await sha256Canonical(reviewReport);
     const trustedNowMs = Date.now();
+    const sql = this.ctx.storage.sql;
+    const preflightRequest = sql.exec(
+      "SELECT * FROM orchestrator_completion_review_requests WHERE review_request_id = ?",
+      reviewRequestId,
+    ).toArray()[0];
+    if (!preflightRequest) return { submitted: false, reason: "REVIEW_REQUEST_NOT_FOUND" };
+
+    const evidenceKeySet = this.env?.COMPLETION_EVIDENCE_PUBLIC_KEYS;
+    const evidenceIssuers = this.env?.COMPLETION_EVIDENCE_ISSUERS;
+    if (typeof evidenceKeySet !== "string" || evidenceKeySet.length < 2 || evidenceKeySet.length > 4096 ||
+        typeof evidenceIssuers !== "string" || evidenceIssuers.length < 2 || evidenceIssuers.length > 4096) {
+      return { submitted: false, reason: "COMPLETION_EVIDENCE_AUTHORITY_NOT_CONFIGURED" };
+    }
+    const verifiedEvidence = await verifyCompletionEvidence(
+      evidenceKeySet,
+      evidenceIssuers,
+      reviewReport.evidenceAttestation,
+      {
+        tenantId: preflightRequest.tenant_id,
+        projectId: preflightRequest.project_id,
+        taskId: preflightRequest.task_id,
+        reviewRequestId: preflightRequest.review_request_id,
+        nowMs: trustedNowMs,
+      },
+    );
+    if (!verifiedEvidence) {
+      return { submitted: false, reason: "COMPLETION_EVIDENCE_INVALID" };
+    }
+    if (verifiedEvidence.source.contentDigest !== preflightRequest.evidence_digest) {
+      return { submitted: false, reason: "COMPLETION_EVIDENCE_DIGEST_MISMATCH" };
+    }
+
     let verifiedReviewer;
     try {
       verifiedReviewer = await verifyReviewerAssertion(
@@ -2258,7 +2294,6 @@ export class OrchestratorLedger extends DurableObject {
       reviewRequestId,
       leaseGeneration: verifiedReviewer.leaseGeneration,
     });
-    const sql = this.ctx.storage.sql;
     return this.ctx.storage.transactionSync(() => {
       const effectiveNowMs = advanceLedgerClock(
         sql, trustedNowMs, "worker:reviewer:" + reviewerId,
@@ -2271,6 +2306,20 @@ export class OrchestratorLedger extends DurableObject {
         reviewRequestId,
       ).toArray()[0];
       if (!request) return { submitted: false, reason: "REVIEW_REQUEST_NOT_FOUND" };
+
+      const evidenceClaimsMatch =
+        request.tenant_id === verifiedEvidence.tenantId &&
+        request.project_id === verifiedEvidence.projectId &&
+        request.task_id === verifiedEvidence.taskId &&
+        request.review_request_id === verifiedEvidence.reviewRequestId &&
+        request.evidence_digest === verifiedEvidence.source.contentDigest &&
+        request.tenant_id === preflightRequest.tenant_id &&
+        request.project_id === preflightRequest.project_id &&
+        request.task_id === preflightRequest.task_id &&
+        request.evidence_digest === preflightRequest.evidence_digest;
+      if (!evidenceClaimsMatch) {
+        return { submitted: false, reason: "COMPLETION_EVIDENCE_SCOPE_MISMATCH" };
+      }
 
       const claimsMatch =
         request.tenant_id === verifiedReviewer.tenantId &&

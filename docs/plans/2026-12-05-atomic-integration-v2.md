@@ -30,6 +30,19 @@
 
 ---
 
+## OWNER DECISION — ADR-001 (2026-12-05)
+
+**Decision: Multi-Tenant Brain Backend, using hybrid logical isolation with database-enforced defense in depth.** This owner-approved decision closes only the Backend tenancy choice. It does not claim that current code, schema, or runtime already satisfies the contract.
+
+- Tenant ownership is immutable and server-derived from authenticated principal plus verified TenantDirectory membership/policy context.
+- Every BrainEntry operation and secondary data path is tenant-scoped; missing, stale, revoked, malformed, or conflicting context fails closed.
+- The Backend remains the sole BrainEntry authority; TenantDirectory remains the membership/policy authority; MCP Hub remains a typed client.
+- Database-level isolation must match the actual verified datastore. Native RLS is conditional on engine support and safe session-context handling; do not assume PostgreSQL or invent an RLS implementation before inspection.
+- Database-per-Tenant is not required initially; it remains a risk-driven future isolation tier.
+- Required adversarial tests include cross-tenant CRUD/search/export/replay, forged or missing tenant context, stale/revoked membership, cache/index/vector isolation where present, idempotency conflicts, and authorization/commit races.
+- **Implementation status: NOT ESTABLISHED.** The current baseline explicitly does not prove Backend tenant isolation. Wave 3 remains blocked until exact-source implementation, negative tests, mutation tests, and independent hostile review pass.
+- No migration, live data change, Cloudflare change, deployment, merge, or Production operation is authorized by this decision.
+
 ## Task 0: Freeze and verify the integration baseline
 
 **Files:**
@@ -92,7 +105,7 @@
 - Executor result: task ID, Lease generation, result digest, operation-scoped acknowledgement.
 
 - [ ] **Step 1: Resolve the five owner decisions**
-  - Obtain explicit owner decisions for Backend tenancy, Task admission scope, signer custody, OpenClaw executor tenancy, and required observation coverage.
+  - Backend tenancy is resolved by ADR-001: Multi-Tenant with hybrid logical isolation and database defense in depth. Obtain explicit owner decisions for Task admission scope, signer custody, OpenClaw executor tenancy, and required observation coverage.
   - Until each decision is approved, mark its dependent subsystem BLOCKED/UNKNOWN and do not implement a guessed policy.
 
 - [ ] **Step 2: Define one producer and one authority per state family**
@@ -211,7 +224,7 @@
 
 - [ ] **Step 3: Implement the approved tenancy mode**
   - If single-tenant is selected, document and enforce the single-tenant trust boundary; do not imply tenant isolation.
-  - If multi-tenant is selected, derive tenant from authenticated server identity, enforce it in every query/mutation, and add database-level isolation or equivalent constraints.
+  - Implement the ADR-001 Multi-Tenant contract: derive tenant from authenticated principal plus verified TenantDirectory membership/policy context; enforce tenant ownership in every query/mutation and every secondary data path; add database-level isolation or equivalent constraints only after verifying the actual datastore and connection model.
   - Preserve legacy `/memory/*` and canonical `/api/brain/*` separation until a separate migration is approved.
 
 - [ ] **Step 4: Verify MCP consumer compatibility**
@@ -333,7 +346,7 @@ Run Full History Secret Scan using the repository workflow on the exact candidat
 
 ## Unresolved owner decisions
 
-1. Backend BrainEntry tenancy: single-tenant or multi-tenant?
+1. Backend BrainEntry tenancy: RESOLVED — Multi-Tenant under ADR-001; implementation remains NOT ESTABLISHED until Wave 3 evidence passes.
 2. Task admission authority: platform-global or tenant-scoped?
 3. Independent signer custody and rotation/revocation owner?
 4. OpenClaw executor tenancy: tenant-scoped or separately approved local executor?

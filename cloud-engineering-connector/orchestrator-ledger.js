@@ -1588,8 +1588,8 @@ export class OrchestratorLedger extends DurableObject {
       if (!columns.has("acceptance_contract_digest")) sql.exec("ALTER TABLE orchestrator_completion_review_requests ADD COLUMN acceptance_contract_digest TEXT NOT NULL DEFAULT ''");
       sql.exec("DROP TRIGGER IF EXISTS orchestrator_completion_review_requests_immutable_fields");
       sql.exec("CREATE TRIGGER orchestrator_completion_review_requests_immutable_fields BEFORE UPDATE OF review_request_id, task_id, tenant_id, project_id, task_version, executor_id, commit_sha, evidence_digest, policy_version, challenge_nonce, acceptance_contract_version, acceptance_contract_json, acceptance_contract_digest, created_at ON orchestrator_completion_review_requests BEGIN SELECT RAISE(ABORT, 'completion review request claims are immutable'); END");
-      const applied = sql.exec("SELECT version FROM orchestrator_schema_migrations WHERE version = 25").toArray()[0];
-      if (!applied) sql.exec("INSERT INTO orchestrator_schema_migrations (version, applied_at, description) VALUES (25, ?, ?)", Date.now(), "Bind Completion Review requests to immutable Task Admission acceptance contracts; legacy Tasks remain uncontracted");
+      const acceptanceContractMigration = sql.exec("SELECT version FROM orchestrator_schema_migrations WHERE version = 25").toArray()[0];
+      if (!acceptanceContractMigration) sql.exec("INSERT INTO orchestrator_schema_migrations (version, applied_at, description) VALUES (25, ?, ?)", Date.now(), "Bind Completion Review requests to immutable Task Admission acceptance contracts; legacy Tasks remain uncontracted");
     });
   }
 

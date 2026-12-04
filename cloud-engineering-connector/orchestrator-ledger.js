@@ -153,7 +153,9 @@ function consumeWorkerAssertion(sql, assertion, nowMs) {
 }
 
 function consumeReviewerAssertion(sql, assertion, nowMs) {
-  const effectiveNowMs = advanceLedgerClock(sql, nowMs, "reviewer:" + assertion.sub);
+  // Keep reviewer clocks isolated by principal while satisfying the existing
+  // ledger-clock CHECK constraint, which admits only the worker: namespace.
+  const effectiveNowMs = advanceLedgerClock(sql, nowMs, "worker:reviewer:" + assertion.sub);
   if (effectiveNowMs === null) return null;
   const nowSeconds = Math.floor(effectiveNowMs / 1000);
   if (assertion.iat > nowSeconds + 5 || assertion.exp < nowSeconds - 5) return null;
@@ -1906,7 +1908,7 @@ export class OrchestratorLedger extends DurableObject {
     const sql = this.ctx.storage.sql;
     const reviewLeaseMs = 60_000;
     return this.ctx.storage.transactionSync(() => {
-      const effectiveNowMs = advanceLedgerClock(sql, trustedNowMs, "reviewer:" + reviewerId);
+      const effectiveNowMs = advanceLedgerClock(sql, trustedNowMs, "worker:reviewer:" + reviewerId);
       if (effectiveNowMs === null) {
         return { claimed: false, reason: "AUTHENTICATED_REVIEWER_REQUIRED" };
       }

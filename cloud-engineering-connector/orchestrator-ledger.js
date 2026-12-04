@@ -223,7 +223,7 @@ function isValidReviewAuthorizationReservation(reservation, expected, nowMs) {
       reservation.principalId !== expected.principalId ||
       reservation.taskId !== expected.taskId ||
       reservation.reviewRequestId !== expected.reviewRequestId ||
-      reservation.reviewerAssertionJti !== undefined && reservation.reviewerAssertionJti !== expected.reviewerAssertionJti ||
+      reservation.reviewerAssertionJti !== expected.reviewerAssertionJti ||
       reservation.operation !== expected.operation ||
       reservation.action !== expected.action ||
       reservation.resourceDigest !== expected.resourceDigest ||
@@ -2195,6 +2195,14 @@ export class OrchestratorLedger extends DurableObject {
     if (!["PENDING", "IN_PROGRESS"].includes(preflightRequest.status)) {
       return { claimed: false, reason: "REVIEW_REQUEST_NOT_CLAIMABLE" };
     }
+    const preflightLease = sql.exec(
+      "SELECT reviewer_id, lease_generation, lease_until FROM orchestrator_completion_review_leases WHERE review_request_id = ?",
+      reviewRequestId,
+    ).toArray()[0];
+    if (!preflightLease) return { claimed: false, reason: "REVIEW_LEASE_NOT_FOUND" };
+    if (verifiedReviewer.leaseGeneration !== preflightLease.lease_generation) {
+      return { claimed: false, reason: "REVIEW_LEASE_GENERATION_MISMATCH" };
+    }
     let authorization;
     try {
       authorization = await reserveCompletionReviewAuthorization(
@@ -2475,6 +2483,22 @@ export class OrchestratorLedger extends DurableObject {
         verifiedReviewer.reviewOutcome !== reviewReport.outcome ||
         verifiedReviewer.reviewReportDigest !== reviewReportDigest) {
       return { submitted: false, reason: "REVIEWER_ASSERTION_SCOPE_MISMATCH" };
+    }
+    const preflightClaimsMatch =
+      preflightRequest.tenant_id === verifiedReviewer.tenantId &&
+      preflightRequest.project_id === verifiedReviewer.projectId &&
+      preflightRequest.task_id === verifiedReviewer.taskId &&
+      preflightRequest.task_version === verifiedReviewer.taskVersion &&
+      preflightRequest.executor_id === verifiedReviewer.executorId &&
+      preflightRequest.commit_sha === verifiedReviewer.commitSha &&
+      preflightRequest.evidence_digest === verifiedReviewer.evidenceDigest &&
+      preflightRequest.policy_version === verifiedReviewer.policyVersion &&
+      preflightRequest.challenge_nonce === verifiedReviewer.challengeNonce;
+    if (!preflightClaimsMatch) {
+      return { submitted: false, reason: "REVIEWER_ASSERTION_SCOPE_MISMATCH" };
+    }
+    if (preflightRequest.executor_id === reviewerId) {
+      return { submitted: false, reason: "REVIEWER_MUST_BE_DISTINCT_FROM_EXECUTOR" };
     }
     let authorization;
     try {

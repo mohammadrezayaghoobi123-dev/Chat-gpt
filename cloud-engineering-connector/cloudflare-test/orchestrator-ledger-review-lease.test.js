@@ -334,20 +334,6 @@ describe("OrchestratorLedger isolated reviewer lease schema", () => {
         lease_generation: 1,
         lease_until: claimed.leaseUntil,
       });
-      const replayedJti = await instance.claimCompletionReview({
-        reviewRequestId,
-        reviewerId,
-        reviewerAssertion: token,
-        now: Date.now(),
-      });
-      expect(replayedJti).toEqual({
-        claimed: false,
-        reason: "AUTHENTICATED_REVIEWER_REQUIRED",
-      });
-      expect(instance.ctx.storage.sql.exec(
-        "SELECT reviewer_id, lease_generation, lease_until FROM orchestrator_completion_review_leases WHERE review_request_id = ?",
-        reviewRequestId,
-      ).one()).toEqual(lease);
       expect(instance.ctx.storage.sql.exec(
         "SELECT status FROM orchestrator_completion_review_requests WHERE review_request_id = ?",
         reviewRequestId,
@@ -361,11 +347,12 @@ describe("OrchestratorLedger isolated reviewer lease schema", () => {
         jti: "review-lease-jti-0123456789-retry",
         leaseGeneration: 1,
       };
+      const retryToken = await signedReviewerAssertion(keyPair.privateKey, retryClaims);
       const retry = await instance.claimCompletionReview({
         reviewRequestId,
         reviewerId,
-        reviewerAssertion: await signedReviewerAssertion(keyPair.privateKey, retryClaims),
-        now: now + 6,
+        reviewerAssertion: retryToken,
+        now: Date.now(),
       });
       expect(retry).toMatchObject({
         claimed: true,
@@ -375,6 +362,20 @@ describe("OrchestratorLedger isolated reviewer lease schema", () => {
         leaseGeneration: 1,
         leaseUntil: claimed.leaseUntil,
       });
+      const replayedJti = await instance.claimCompletionReview({
+        reviewRequestId,
+        reviewerId,
+        reviewerAssertion: retryToken,
+        now: Date.now(),
+      });
+      expect(replayedJti).toEqual({
+        claimed: false,
+        reason: "AUTHENTICATED_REVIEWER_REQUIRED",
+      });
+      expect(instance.ctx.storage.sql.exec(
+        "SELECT reviewer_id, lease_generation, lease_until FROM orchestrator_completion_review_leases WHERE review_request_id = ?",
+        reviewRequestId,
+      ).one()).toEqual(lease);
     });
   });
 

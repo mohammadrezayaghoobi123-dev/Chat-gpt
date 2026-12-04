@@ -92,7 +92,7 @@ async function createReviewContext(instance, suffix) {
       workerAssertion: await workerAssertion("transitionTask", taskId, now + index + 2),
       leaseGeneration: execution.leaseGeneration,
     });
-    expect(changed.updated).toBe(true);
+    expect(changed, JSON.stringify(changed)).toMatchObject({ updated: true });
     current = changed.task;
   }
 

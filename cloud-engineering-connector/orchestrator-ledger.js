@@ -2298,6 +2298,9 @@ export class OrchestratorLedger extends DurableObject {
       if (effectiveNowMs === null) {
         return { submitted: false, reason: "AUTHENTICATED_REVIEWER_REQUIRED" };
       }
+      if (verifiedEvidence.expiresAt <= effectiveNowMs) {
+        return { submitted: false, reason: "COMPLETION_EVIDENCE_EXPIRED" };
+      }
       const request = sql.exec(
         "SELECT * FROM orchestrator_completion_review_requests WHERE review_request_id = ?",
         reviewRequestId,

@@ -2364,8 +2364,16 @@ export class OrchestratorLedger extends DurableObject {
         "SELECT status FROM orchestrator_completion_review_requests WHERE review_request_id = ?",
         reviewRequestId,
       ).toArray()[0];
-      if (persistedRequest?.status !== "IN_PROGRESS") {
-        throw fail("Reviewer request status read-back verification failed; transaction rolled back.", "PERSISTENCE_VERIFICATION_FAILED");
+      const consumedAuthorization = sql.exec(
+        "SELECT subject, role, operation, key_id FROM orchestrator_consumed_assertions WHERE jti=?",
+        reviewAuthorizationReservation.reservationId,
+      ).toArray()[0];
+      if (persistedRequest?.status !== "IN_PROGRESS" ||
+          consumedAuthorization?.subject !== reviewerId ||
+          consumedAuthorization?.role !== "reviewer" ||
+          consumedAuthorization?.operation !== "claimCompletionReview" ||
+          consumedAuthorization?.key_id !== "tenant-directory") {
+        throw fail("Reviewer request or authorization reservation read-back verification failed; transaction rolled back.", "PERSISTENCE_VERIFICATION_FAILED");
       }
       return {
         claimed: true,
@@ -2955,6 +2963,10 @@ export class OrchestratorLedger extends DurableObject {
         "SELECT subject, operation FROM orchestrator_consumed_assertions WHERE jti = ?",
         verifiedReviewer.jti,
       ).toArray()[0];
+      const consumedAuthorization = sql.exec(
+        "SELECT subject, role, operation, key_id FROM orchestrator_consumed_assertions WHERE jti = ?",
+        reviewAuthorizationReservation.reservationId,
+      ).toArray()[0];
       if (!persistedTask || persistedTask.state !== nextTask.state ||
           persistedTask.version !== nextTask.version ||
           persistedTask.task_json !== nextTaskJson ||
@@ -2988,7 +3000,11 @@ export class OrchestratorLedger extends DurableObject {
           persistedOutbox.status !== "PENDING" ||
           persistedOutbox.payload_json !== canonicalJson(outboxPayload) ||
           consumedJti?.subject !== reviewerId ||
-          consumedJti?.operation !== "submitCompletionReview") {
+          consumedJti?.operation !== "submitCompletionReview" ||
+          consumedAuthorization?.subject !== reviewerId ||
+          consumedAuthorization?.role !== "reviewer" ||
+          consumedAuthorization?.operation !== "submitCompletionReview" ||
+          consumedAuthorization?.key_id !== "tenant-directory") {
         throw fail("Completion review receipt, Task, Outbox, or Lease read-back verification failed; transaction rolled back.", "PERSISTENCE_VERIFICATION_FAILED");
       }
 

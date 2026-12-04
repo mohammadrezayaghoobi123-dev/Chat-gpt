@@ -28,8 +28,13 @@ function hasExpectedReconciliationIndex(sql) {
   const row = sql.exec(
     "SELECT sql FROM sqlite_master WHERE type='index' AND name='orchestrator_execution_leases_by_scope_expiry_task'",
   ).toArray()[0];
-  return typeof row?.sql === "string" &&
-    /ON\s+orchestrator_execution_leases\s*\(tenant_id,\s*project_id,\s*lease_until,\s*task_id\)\s*WHERE\s+worker_id\s+IS\s+NOT\s+NULL/i.test(row.sql);
+  const definition = typeof row?.sql === "string"
+    ? row.sql.replace(/\s+/g, " ").trim().toLowerCase()
+    : "";
+  return definition ===
+    "create index orchestrator_execution_leases_by_scope_expiry_task " +
+    "on orchestrator_execution_leases(tenant_id, project_id, lease_until, task_id) " +
+    "where worker_id is not null";
 }
 
 function identifier(value, field) {

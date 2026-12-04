@@ -9,8 +9,8 @@ This is a read-only evidence refresh for Dashboard PR #561. It does not activate
 | PR | Candidate head | Scope | Exact-head verification | State |
 |---|---|---|---|---|
 | #577 | `a6aa8ae3a923ea64bfea5ad3e1c7cc4d25208d17` | TenantDirectory schema v10; immutable 30-second Reviewer authorization reservation; active membership and project-policy snapshot; append-only audit | Cloud Engineering Connector CI `47393294059` SUCCESS; Full History Secret Scan `47393294142` SUCCESS | OPEN / DRAFT / UNMERGED |
-| #579 | `78694948b06a30a1c4dc86fdbfb0680c7a090835` | Ledger preflights and consumes the reservation atomically with Reviewer JTI and Lease/receipt/Task/Outbox mutation | CI `47395058670` SUCCESS; Full History Secret Scan `47395058615` SUCCESS | OPEN / DRAFT / UNMERGED |
-| #580 | `d473bec41e32dad24c18182de6a909c0aabed167` | Authenticated MCP claim/submit tools; tenant-scoped Ledger routing convention `tenant:<tenant_id>`; 32 KiB report cap | CI `47396953827` SUCCESS; Full History Secret Scan `47396953830` SUCCESS | OPEN / DRAFT / UNMERGED |
+| #579 | `4f057d0274c15d90cec13b654d63b4654aebe0a3` | Ledger preflights and consumes the reservation atomically; canonical `COMPLETION_EVIDENCE_TRUSTED_ISSUERS` binding and two no-mutation tests for missing evidence trust configuration | CI `47402578645` SUCCESS (220 Node / 320 Vitest); Full History Secret Scan `47402578920` SUCCESS | OPEN / DRAFT / UNMERGED |
+| #582 | `2a20332b73f9b46d10405c145ab62ea9e74779ad` | Rebased authenticated MCP claim/submit tools; tenant-scoped Ledger routing convention `tenant:<tenant_id>`; 32 KiB report cap | CI `47403015398` SUCCESS (224 Node / 320 Vitest); Full History Secret Scan `47403015488` SUCCESS | OPEN / DRAFT / UNMERGED |
 
 ### Security semantics and limits
 
@@ -26,12 +26,12 @@ This is a read-only evidence refresh for Dashboard PR #561. It does not activate
 
 - Backend PR #2 current head: `fa99a5e662d8c6d903296af4ee670beb4131df6a`; base main `489d086d38f46165084c7c6b5bf918be83f9fa0a`; 83 ahead / 0 behind.
 - Backend Runtime Build and Contract CI `47393252644`, Quality Gate `47393252344`, and PR Quality Checks `47393252322` passed. Root CI `47393252570` and Organization Policy `47393252340` failed closed because the Production checklist is 0 complete / 120 open. Do not mark unsupported items complete to bypass the gate.
-- MCP Hub PR #54 current head: `61a5035d2b975b8c536511621625a23b83fb585f`. Its integration workflow pins Backend commit `ca945d3333c623af300843ba78a71160d1c25388`, which is six commits ahead of current Backend PR #2 head `fa99a5e...` and is a distinct snapshot. Hub CI `47395958104` and Hub-to-Backend integration `47395958142` passed for the tested BrainClient contract against that pinned snapshot only; this does not prove compatibility with current PR #2 head or tenant isolation.
-- MCP Hub PR #55 current head: `e9da8485f283511aa6791817a2597abbd48c0125`; documentation-only hostile review. Semantic search remains `SEMANTIC_SEARCH_UNAVAILABLE` (HTTP 501) in the Backend contract; hybrid is tested, semantic is not established. The Hub's API contract explicitly constrains client endpoints; no new API was added to the Hub without owner approval.
+- MCP Hub PR #54 current head: `912a33471f044bc565e1b0d52d1dd687c2a2b611`. Its integration workflow pins Backend PR #19 exact head `6efbaa38860835cb1294ba4c52fe3e499b63932e`, stacked on PR #2 head `fa99a5e...`. Hub CI `47398503484` and integration `47398503280` passed for the tested BrainClient/PostgreSQL 16 contract only; this does not prove tenant isolation, semantic retrieval, Task Admission, Reviewer workflow, or Production readiness.
+- MCP Hub PR #55 current head: `82d6c64aeccdf892e1d52b852bfdacf22c027f75`; documentation-only hostile review. Semantic search remains `SEMANTIC_SEARCH_UNAVAILABLE` (HTTP 501) in the Backend contract; hybrid is tested, semantic is not established. The Hub API contract explicitly constrains client endpoints; no new API was added without owner approval.
 
 ## Dashboard verification and release state
 
-- Dashboard PR #561 latest verified evidence head: `98dcf92f9aaefd1e5ba47e4a1a7d5fccf79f529e`; Dashboard CI `47398820042` passed 24/24 tests.
+- Dashboard PR #561 predecessor verified evidence head: `d3ae405041e5bccc6526318496b90b2826e8626f`; Dashboard CI `47400668530` passed 24/24 tests. Later Dashboard commits require their own exact-head checks.
 - Full History Secret Scan `47398819894` passed: 6,598 commits scanned, no leaks found; merge-resolution scan covered 191 merges (190 eligible, zero unsupported, zero unscanned).
 - Allowlist-necessity proof remains `UNKNOWN / NOT RUN`; a passing full-history baseline does not prove every historical allowlist exception is necessary.
 - The Dashboard is static and read-only. It does not invoke Ledger methods, claim Leases, submit reviews, configure secrets, or deploy.
@@ -87,3 +87,8 @@ PR #575 and PR #578 form a separate revocation-fence branch family from the Revi
 - Cloud Engineering Connector CI `47403015398`: PASS, Node 224/224, Vitest 320/320 across 37 files, npm audit 0 vulnerabilities, syntax and Wrangler dry-run checks passed.
 - Full History Secret Scan `47403015488`: PASS, Gitleaks 6,617 commits, no leaks; merge-resolution 191 covered / 190 eligible / 0 unsupported / 0 unscanned. Allowlist necessity remains UNKNOWN / NOT RUN.
 - PR #580 is closed unmerged as stale-base; PR #582 is the rebased successor. Both remain Draft/unmerged; no deployment.
+
+
+## Stale MCP branch disposition
+
+PR #580 (`d473bec41e32dad24c18182de6a909c0aabed167`) was closed unmerged because it remained based on the previous #579 head. Its rebased successor is PR #582 (`2a20332b73f9b46d10405c145ab62ea9e74779ad`) based on corrected #579 head `4f057d0274c15d90cec13b654d63b4654aebe0a3`; exact CI and Full History Secret Scan both pass. No merge or deployment.

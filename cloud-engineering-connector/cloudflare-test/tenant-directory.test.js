@@ -1120,7 +1120,7 @@ describe("persistent Tenant Directory", () => {
     });
     expect(first.transitionAssertion).toEqual(expect.stringMatching(/^t1\\.tenant-transition-test-key\\./));
     const { verifyMembershipRevocationTransition } = await import("../orchestrator-authorization-transition.js");
-    const verifiedFirst = await verifyMembershipRevocationTransition(registry, first.transitionAssertion, now + 1);
+    const verifiedFirst = await verifyMembershipRevocationTransition(registry, first.transitionAssertion, Date.now());
     expect(verifiedFirst).toMatchObject({
       tenantId,
       principalId,
@@ -1136,7 +1136,7 @@ describe("persistent Tenant Directory", () => {
       assertion: await adminAssertion(adminKeySet, "beginMembershipRevocation", tenantId, null, now + 2, target),
       tenantId, ...target, now: now + 2,
     });
-    const verifiedReplay = await verifyMembershipRevocationTransition(registry, replay.transitionAssertion, now + 2);
+    const verifiedReplay = await verifyMembershipRevocationTransition(registry, replay.transitionAssertion, Date.now());
     expect(replay).toMatchObject({ pending: true, replay: true, transitionId });
     expect(verifiedReplay).toMatchObject({
       tenantId,

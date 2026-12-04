@@ -5,6 +5,7 @@ import { canonicalJson, sha256Canonical, validateMessageEnvelope } from "./orche
 import { createAgentWorkerAssertion, verifyWorkerAssertion } from "./orchestrator-worker-identity.js";
 import { verifyReviewerAssertion } from "./orchestrator-reviewer-identity.js";
 import { verifyMembershipRevocationTransition } from "./orchestrator-authorization-transition.js";
+import { verifyTenantMembershipAssertion } from "./orchestrator-membership-identity.js";
 import { createTenantDirectoryAdapters } from "./identity/tenant-directory-adapter.js";
 import { verifyExecutionStartPermit } from "./orchestrator-execution-permit.js";
 import { isReconciliationEvidenceTimeValidAt, verifyReconciliationEvidence } from "./orchestrator-reconciliation-evidence.js";
@@ -2368,7 +2369,7 @@ export class OrchestratorLedger extends DurableObject {
     return taskFromRow(row);
   }
 
-  async claimCompletionReview({ reviewRequestId, reviewerId, reviewerAssertion, now } = {}) {
+  async claimCompletionReview({ reviewRequestId, reviewerId, reviewerAssertion, membershipAssertion, now } = {}) {
     const reviewerKeyRegistry = this.env?.COMPLETION_REVIEWER_PUBLIC_KEYS;
     if (typeof reviewerKeyRegistry !== "string" ||
         reviewerKeyRegistry.length < 2 || reviewerKeyRegistry.length > 8192) {
@@ -2396,6 +2397,21 @@ export class OrchestratorLedger extends DurableObject {
     }
     if (verifiedReviewer.reviewRequestId !== reviewRequestId) {
       return { claimed: false, reason: "REVIEWER_ASSERTION_SCOPE_MISMATCH" };
+    }
+    const membershipRegistry = this.env?.TENANT_MEMBERSHIP_AUTHORITY_PUBLIC_KEYS;
+    if (typeof membershipRegistry !== "string" || membershipRegistry.length < 2) {
+      return { claimed: false, reason: "TENANT_MEMBERSHIP_AUTHORITY_NOT_CONFIGURED" };
+    }
+    try {
+      await verifyTenantMembershipAssertion(membershipRegistry, membershipAssertion, {
+        tenantId: verifiedReviewer.tenantId,
+        principalId: reviewerId,
+        membershipId: verifiedReviewer.membershipId,
+        membershipVersion: verifiedReviewer.membershipVersion,
+        authorizationEpoch: verifiedReviewer.authorizationEpoch,
+      }, trustedNowMs);
+    } catch {
+      return { claimed: false, reason: "TENANT_MEMBERSHIP_ASSERTION_REQUIRED" };
     }
     const sql = this.ctx.storage.sql;
     const reviewLeaseMs = 60_000;
@@ -2546,7 +2562,7 @@ export class OrchestratorLedger extends DurableObject {
   }
 
   async submitCompletionReview({
-    reviewRequestId, reviewerId, reviewerAssertion, reviewReport, now,
+    reviewRequestId, reviewerId, reviewerAssertion, membershipAssertion, reviewReport, now,
   } = {}) {
     const reviewerKeyRegistry = this.env?.COMPLETION_REVIEWER_PUBLIC_KEYS;
     if (typeof reviewerKeyRegistry !== "string" ||
@@ -2614,6 +2630,21 @@ export class OrchestratorLedger extends DurableObject {
         verifiedReviewer.reviewOutcome !== reviewReport.outcome ||
         verifiedReviewer.reviewReportDigest !== reviewReportDigest) {
       return { submitted: false, reason: "REVIEWER_ASSERTION_SCOPE_MISMATCH" };
+    }
+    const membershipRegistry = this.env?.TENANT_MEMBERSHIP_AUTHORITY_PUBLIC_KEYS;
+    if (typeof membershipRegistry !== "string" || membershipRegistry.length < 2) {
+      return { submitted: false, reason: "TENANT_MEMBERSHIP_AUTHORITY_NOT_CONFIGURED" };
+    }
+    try {
+      await verifyTenantMembershipAssertion(membershipRegistry, membershipAssertion, {
+        tenantId: verifiedReviewer.tenantId,
+        principalId: reviewerId,
+        membershipId: verifiedReviewer.membershipId,
+        membershipVersion: verifiedReviewer.membershipVersion,
+        authorizationEpoch: verifiedReviewer.authorizationEpoch,
+      }, trustedNowMs);
+    } catch {
+      return { submitted: false, reason: "TENANT_MEMBERSHIP_ASSERTION_REQUIRED" };
     }
     const assertionDigest = await sha256Canonical({ assertion: reviewerAssertion });
 

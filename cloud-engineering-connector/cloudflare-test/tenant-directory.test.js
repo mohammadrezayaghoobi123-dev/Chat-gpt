@@ -9,6 +9,7 @@ import {
 import { createTenantDirectoryAdminAssertion, verifyTenantDirectoryAdminAssertion } from "../identity/tenant-directory-assertion.js";
 import { createTenantDirectoryAdapters } from "../identity/tenant-directory-adapter.js";
 import { verifyTenantMembershipAssertion } from "../orchestrator-membership-identity.js";
+import { createAgentWorkerAssertion } from "../orchestrator-worker-identity.js";
 
 function adaptersFor(selectedTenantId) {
   return createTenantDirectoryAdapters(env.TENANT_DIRECTORY, selectedTenantId);
@@ -111,15 +112,26 @@ describe("TenantDirectory signed membership assertions", () => {
       return btoa(binary).replace(/=/g, "").replaceAll("+", "-").replaceAll("/", "_");
     };
     const stub = env.TENANT_DIRECTORY.get(env.TENANT_DIRECTORY.idFromName(tenantId));
+    const projectId = "project-membership-assertion";
+    const workerKeySet = JSON.stringify({ test: "e".repeat(64) });
+    const workerAssertion = await createAgentWorkerAssertion(workerKeySet, "test", {
+      subject: "orchestrator-ledger",
+      operation: "issueMembershipAssertion",
+      tenantId,
+      projectId,
+      taskId: null,
+      nowMs: Date.now(),
+    });
     let token;
     await runInDurableObject(stub, async instance => {
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = workerKeySet;
       await expect(instance.issueMembershipAssertion({
-        tenantId, principalId, membershipId, membershipVersion: 1,
+        assertion: workerAssertion, projectId, tenantId, principalId, membershipId, membershipVersion: 1,
       })).rejects.toMatchObject({ code: "TENANT_MEMBERSHIP_SIGNER_UNAVAILABLE" });
       instance.env.TENANT_MEMBERSHIP_SIGNING_KEY_ID = "membership-key-1";
       instance.env.TENANT_MEMBERSHIP_SIGNING_PRIVATE_KEY_PKCS8_B64URL = encode(privateKey);
       token = await instance.issueMembershipAssertion({
-        tenantId, principalId, membershipId, membershipVersion: 1,
+        assertion: workerAssertion, projectId, tenantId, principalId, membershipId, membershipVersion: 1,
       });
     });
     const nowSeconds = Math.floor(Date.now() / 1000);
@@ -142,7 +154,7 @@ describe("TenantDirectory signed membership assertions", () => {
 
     await runInDurableObject(stub, async instance => {
       await expect(instance.issueMembershipAssertion({
-        tenantId, principalId, membershipId, membershipVersion: 2,
+        assertion: workerAssertion, projectId, tenantId, principalId, membershipId, membershipVersion: 2,
       })).rejects.toMatchObject({ code: "TENANT_MEMBERSHIP_ASSERTION_STALE" });
     });
   });

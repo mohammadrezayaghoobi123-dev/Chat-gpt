@@ -100,7 +100,7 @@ export async function createMembershipRevocationTransitionAssertion({
   let privateKeyBytes;
   try {
     if (!KID.test(keyId ?? "") ||
-        typeof privateKeyPkcs8B64Url !== "string" ||
+        typeof privateKeyPkcs8B64Url !== "string" || privateKeyPkcs8B64Url.length > 128 ||
         !Number.isSafeInteger(nowMs) || nowMs < 1 ||
         !transition || typeof transition !== "object" || Array.isArray(transition)) {
       throw reject();

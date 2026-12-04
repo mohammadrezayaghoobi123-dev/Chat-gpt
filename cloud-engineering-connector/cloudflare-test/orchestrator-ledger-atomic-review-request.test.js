@@ -144,6 +144,16 @@ describe("OrchestratorLedger atomic completion review request", () => {
       expect(persistedRequest.evidence_digest).toBe("e".repeat(64));
       expect(persistedRequest.status).toBe("PENDING");
 
+      const initialReviewLease = instance.ctx.storage.sql.exec(
+        "SELECT reviewer_id, lease_generation, lease_until FROM orchestrator_completion_review_leases WHERE review_request_id = ?",
+        reviewRequestId,
+      ).one();
+      expect(initialReviewLease).toEqual({
+        reviewer_id: null,
+        lease_generation: 0,
+        lease_until: 0,
+      });
+
       const outbox = instance.ctx.storage.sql.exec(
         "SELECT event_type, status FROM orchestrator_outbox_events WHERE event_id = ? AND tenant_id = ? AND project_id = ?",
         reviewRequestId, TENANT_ID, PROJECT_ID,

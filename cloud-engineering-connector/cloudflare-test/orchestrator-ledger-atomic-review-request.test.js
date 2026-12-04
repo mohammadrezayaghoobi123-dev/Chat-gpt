@@ -1,0 +1,152 @@
+import { env } from "cloudflare:workers";
+import { runInDurableObject } from "cloudflare:test";
+import { describe, expect, it } from "vitest";
+import { createAgentWorkerAssertion } from "../orchestrator-worker-identity.js";
+import { createTaskWithAdmission } from "./task-admission-test-helper.js";
+
+const KEY_SET = JSON.stringify({ test: "a".repeat(64) });
+const TENANT_ID = "tenant-atomic-review";
+const PROJECT_ID = "project-atomic-review";
+const WORKER_ID = "worker-atomic-review";
+
+function ledgerFor(name) {
+  return env.ORCHESTRATOR_LEDGER.get(env.ORCHESTRATOR_LEDGER.idFromName(name));
+}
+
+async function assertion(operation, taskId, now) {
+  return createAgentWorkerAssertion(KEY_SET, "test", {
+    subject: WORKER_ID,
+    operation,
+    tenantId: TENANT_ID,
+    projectId: PROJECT_ID,
+    taskId,
+    nowMs: now,
+  });
+}
+
+async function transition(instance, task, nextState, leaseGeneration, now) {
+  return instance.transitionTask({
+    taskId: task.taskId,
+    tenantId: TENANT_ID,
+    projectId: PROJECT_ID,
+    expectedVersion: task.version,
+    expectedState: task.state,
+    nextState,
+    actor: { id: WORKER_ID, role: "agent", authenticated: true, identityVerified: true },
+    evidence: {},
+    now,
+    workerId: WORKER_ID,
+    workerAssertion: await assertion("transitionTask", task.taskId, now),
+    leaseGeneration,
+  });
+}
+
+describe("OrchestratorLedger atomic completion review request", () => {
+  it("atomically moves an admitted VERIFYING Task into review and fences its execution Lease", async () => {
+    const ledger = ledgerFor("atomic-completion-review-request");
+    await runInDurableObject(ledger, async instance => {
+      const now = Date.now();
+      const taskId = "atomic-review-task";
+      const task = {
+        taskId,
+        tenantId: TENANT_ID,
+        projectId: PROJECT_ID,
+        state: "SCHEDULED",
+        version: 1,
+        createdAt: now,
+        updatedAt: now,
+        executorId: WORKER_ID,
+        agentRound: 0,
+        commitSha: "c".repeat(40),
+      };
+      const created = await createTaskWithAdmission(instance, {
+        task,
+        idempotencyKey: "atomic-review-admission",
+        inputHash: "d".repeat(64),
+        now,
+        workerKeySet: KEY_SET,
+        provisionExecutionStart: true,
+      });
+      expect(created.created).toBe(true);
+
+      const claimOperationId = "atomic-review-claim";
+      const claim = await instance.claimTask({
+        workerId: WORKER_ID,
+        workerAssertion: await assertion("claimTask", taskId, now + 1),
+        claimOperationId,
+        leaseMs: 30_000,
+        now: now + 1,
+        taskId,
+        tenantId: TENANT_ID,
+        projectId: PROJECT_ID,
+      });
+      expect(claim.claimed).toBe(true);
+
+      let current = claim.task;
+      const running = await transition(instance, current, "RUNNING", claim.leaseGeneration, now + 2);
+      expect(running.updated).toBe(true);
+      current = running.task;
+      const verifying = await transition(instance, current, "VERIFYING", claim.leaseGeneration, now + 3);
+      expect(verifying.updated).toBe(true);
+      current = verifying.task;
+
+      const reviewRequestId = "review-request-atomic-1";
+      const result = await instance.beginCompletionReview({
+        taskId,
+        tenantId: TENANT_ID,
+        projectId: PROJECT_ID,
+        expectedVersion: current.version,
+        workerId: WORKER_ID,
+        workerAssertion: await assertion("transitionTask", taskId, now + 4),
+        leaseGeneration: claim.leaseGeneration,
+        reviewRequestId,
+        evidenceDigest: "e".repeat(64),
+        policyVersion: "completion-policy-v1",
+        now: now + 4,
+      });
+
+      expect(result.started).toBe(true);
+      expect(result.task).toMatchObject({
+        taskId,
+        state: "REVIEW_PENDING",
+        version: current.version + 1,
+        commitSha: task.commitSha,
+      });
+      expect(result.reviewRequest).toMatchObject({
+        reviewRequestId,
+        tenantId: TENANT_ID,
+        projectId: PROJECT_ID,
+        taskId,
+        taskVersion: current.version + 1,
+        executorId: WORKER_ID,
+        commitSha: task.commitSha,
+        evidenceDigest: "e".repeat(64),
+        policyVersion: "completion-policy-v1",
+        status: "PENDING",
+      });
+
+      const leaseAfter = instance.ctx.storage.sql.exec(
+        "SELECT worker_id, lease_generation, lease_until FROM orchestrator_execution_leases WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
+        taskId, TENANT_ID, PROJECT_ID,
+      ).one();
+      expect(leaseAfter.worker_id).toBeNull();
+      expect(leaseAfter.lease_until).toBe(0);
+      expect(leaseAfter.lease_generation).toBe(claim.leaseGeneration + 1);
+
+      const persistedRequest = instance.ctx.storage.sql.exec(
+        "SELECT * FROM orchestrator_completion_review_requests WHERE review_request_id = ? AND tenant_id = ? AND project_id = ?",
+        reviewRequestId, TENANT_ID, PROJECT_ID,
+      ).one();
+      expect(persistedRequest.task_id).toBe(taskId);
+      expect(persistedRequest.commit_sha).toBe(task.commitSha);
+      expect(persistedRequest.evidence_digest).toBe("e".repeat(64));
+      expect(persistedRequest.status).toBe("PENDING");
+
+      const outbox = instance.ctx.storage.sql.exec(
+        "SELECT event_type, status FROM orchestrator_outbox_events WHERE event_id = ? AND tenant_id = ? AND project_id = ?",
+        reviewRequestId, TENANT_ID, PROJECT_ID,
+      ).one();
+      expect(outbox).toEqual({ event_type: "TASK_REVIEW_REQUESTED", status: "PENDING" });
+    });
+  });
+});

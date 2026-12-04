@@ -112,3 +112,29 @@ it("owns orchestration persistence without creating Brain Store tables", async (
     }
   });
 });
+
+
+it("initializes TenantDirectory v9 key lifecycle beside Ledger v21", async () => {
+  const tenantDirectory = env.TENANT_DIRECTORY.get(
+    env.TENANT_DIRECTORY.idFromName("tenant-directory-v9-ledger-v21-integration"),
+  );
+  await runInDurableObject(tenantDirectory, async instance => {
+    instance.ensureSchema();
+    const status = instance.ping();
+    const sql = instance.ctx.storage.sql;
+    const emergencyReplacement = sql.exec(
+      "SELECT name FROM sqlite_master WHERE type='table' AND name='tenant_directory_emergency_key_replacements'",
+    ).toArray();
+    const keyRotations = sql.exec(
+      "SELECT name FROM sqlite_master WHERE type='table' AND name='tenant_directory_execution_key_rotations'",
+    ).toArray();
+    expect(status).toMatchObject({ ok: true, schemaVersion: 9 });
+    expect(emergencyReplacement).toHaveLength(1);
+    expect(keyRotations).toHaveLength(1);
+  });
+
+  const ledger = ledgerFor("tenant-directory-v9-ledger-v21-integration");
+  await runInDurableObject(ledger, async instance => {
+    expect(instance.ping()).toMatchObject({ ok: true, schemaVersion: 21 });
+  });
+});

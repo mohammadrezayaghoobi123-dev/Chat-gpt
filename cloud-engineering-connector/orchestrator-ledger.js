@@ -2473,6 +2473,25 @@ export class OrchestratorLedger extends DurableObject {
         verifiedReviewer.reviewReportDigest !== reviewReportDigest) {
       return { submitted: false, reason: "REVIEWER_ASSERTION_SCOPE_MISMATCH" };
     }
+    let authorization;
+    try {
+      authorization = await reserveCompletionReviewAuthorization(
+        this.env, preflightRequest, verifiedReviewer,
+        "submitCompletionReview", reviewReportDigest,
+      );
+    } catch {
+      return { submitted: false, reason: "REVIEWER_AUTHORIZATION_UNAVAILABLE" };
+    }
+    const reviewAuthorizationReservation = authorization?.result;
+    const reviewAuthorizationExpected = authorization?.expected;
+    if (!isValidReviewAuthorizationReservation(
+      reviewAuthorizationReservation, reviewAuthorizationExpected, Date.now(),
+    )) {
+      return {
+        submitted: false,
+        reason: reviewAuthorizationReservation?.reason ?? "REVIEWER_PROJECT_AUTHORIZATION_DENIED",
+      };
+    }
     const assertionDigest = await sha256Canonical({ assertion: reviewerAssertion });
 
     const receiptId = "review-receipt-" + await sha256Canonical({
@@ -2480,6 +2499,11 @@ export class OrchestratorLedger extends DurableObject {
       leaseGeneration: verifiedReviewer.leaseGeneration,
     });
     return this.ctx.storage.transactionSync(() => {
+      if (!isValidReviewAuthorizationReservation(
+        reviewAuthorizationReservation, reviewAuthorizationExpected, Date.now(),
+      )) {
+        return { submitted: false, reason: "REVIEWER_AUTHORIZATION_RESERVATION_INVALID" };
+      }
       const effectiveNowMs = advanceLedgerClock(
         sql, trustedNowMs, "worker:reviewer:" + reviewerId,
       );
@@ -2504,6 +2528,13 @@ export class OrchestratorLedger extends DurableObject {
         request.evidence_digest === preflightRequest.evidence_digest;
       if (!evidenceClaimsMatch) {
         return { submitted: false, reason: "COMPLETION_EVIDENCE_SCOPE_MISMATCH" };
+      }
+      if (request.tenant_id !== reviewAuthorizationExpected.tenantId ||
+          request.project_id !== reviewAuthorizationExpected.projectId ||
+          request.task_id !== reviewAuthorizationExpected.taskId ||
+          request.review_request_id !== reviewAuthorizationExpected.reviewRequestId ||
+          request.evidence_digest !== reviewAuthorizationExpected.evidenceDigest) {
+        return { submitted: false, reason: "REVIEWER_AUTHORIZATION_SCOPE_MISMATCH" };
       }
 
       const claimsMatch =
@@ -2546,11 +2577,22 @@ export class OrchestratorLedger extends DurableObject {
           return { submitted: false, reason: "REVIEW_RECEIPT_CONFLICT" };
         }
         if (existingReceipt.assertion_digest !== assertionDigest) {
+          if (hasConsumedReviewAuthorizationReservation(
+            sql, reviewAuthorizationReservation, reviewerId, "submitCompletionReview",
+          )) {
+            return { submitted: false, reason: "REVIEWER_AUTHORIZATION_RESERVATION_INVALID" };
+          }
           const consumedReplayNowMs = consumeReviewerAssertion(
             sql, verifiedReviewer, effectiveNowMs,
           );
           if (consumedReplayNowMs === null) {
             return { submitted: false, reason: "AUTHENTICATED_REVIEWER_REQUIRED" };
+          }
+          if (!consumeReviewAuthorizationReservation(
+            sql, reviewAuthorizationReservation, reviewAuthorizationExpected,
+            reviewerId, "submitCompletionReview", consumedReplayNowMs,
+          )) {
+            throw fail("Reviewer authorization reservation could not be consumed atomically.", "REVIEWER_AUTHORIZATION_RESERVATION_INVALID");
           }
         } else {
           const consumedOriginal = sql.exec(
@@ -2560,6 +2602,11 @@ export class OrchestratorLedger extends DurableObject {
           ).toArray()[0];
           if (!consumedOriginal) {
             throw fail("Review receipt has no matching consumed Reviewer JTI.", "LEDGER_SCHEMA_CORRUPT");
+          }
+          if (!hasConsumedReviewAuthorizationReservation(
+            sql, reviewAuthorizationReservation, reviewerId, "submitCompletionReview",
+          )) {
+            throw fail("Review receipt has no matching consumed TenantDirectory authorization reservation.", "LEDGER_SCHEMA_CORRUPT");
           }
         }
         const currentTaskRow = sql.exec(
@@ -2780,9 +2827,20 @@ export class OrchestratorLedger extends DurableObject {
         };
       }
 
+      if (hasConsumedReviewAuthorizationReservation(
+        sql, reviewAuthorizationReservation, reviewerId, "submitCompletionReview",
+      )) {
+        return { submitted: false, reason: "REVIEWER_AUTHORIZATION_RESERVATION_INVALID" };
+      }
       const consumedNowMs = consumeReviewerAssertion(sql, verifiedReviewer, transitionNowMs);
       if (consumedNowMs === null) {
         return { submitted: false, reason: "AUTHENTICATED_REVIEWER_REQUIRED" };
+      }
+      if (!consumeReviewAuthorizationReservation(
+        sql, reviewAuthorizationReservation, reviewAuthorizationExpected,
+        reviewerId, "submitCompletionReview", consumedNowMs,
+      )) {
+        throw fail("Reviewer authorization reservation could not be consumed atomically.", "REVIEWER_AUTHORIZATION_RESERVATION_INVALID");
       }
       normalizedOutboxInput.now = consumedNowMs;
 

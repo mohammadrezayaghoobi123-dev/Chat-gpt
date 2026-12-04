@@ -172,8 +172,9 @@ async function createReviewContext(instance, suffix) {
 const supportedReport = {
   outcome: "SUPPORTED",
   acceptance: {
+    contractVersion: "acceptance-v1",
     passed: true,
-    criteria: [{ criterionId: "contract-integrity", passed: true }],
+    criteria: [{ criterionId: "verify-commit-provenance", passed: true }],
   },
   counterEvidence: [{ examined: true, finding: "No disconfirming evidence in the reviewed set." }],
   alternatives: [{ hypothesis: "Alternative execution path", disposition: "tested and rejected" }],

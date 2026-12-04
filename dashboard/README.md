@@ -83,3 +83,10 @@ The evidence inventory also records the account's `openclaw` repository as a for
 
 - Exact candidate HEAD `d3ae405041e5bccc6526318496b90b2826e8626f` is verified by Dashboard CI `47400668530` (24/24, 0 failed, 0 skipped) and Full History Secret Scan `47400668685` (6,604 commits, no leaks; 191 merge resolutions covered, 190 eligible, 0 unsupported, 0 unscanned).
 - The independent allowlist-necessity proof remains UNKNOWN / NOT RUN. The Dashboard PR remains OPEN/DRAFT; mergeability is not approval. No live service or Staging/Production change is claimed.
+
+
+### Cross-repository candidate refresh — 2026-12-04
+
+- Backend PR #19 current head `6efbaa38860835cb1294ba4c52fe3e499b63932e` is stacked on Backend PR #2 head `fa99a5e662d8c6d903296af4ee670beb4131df6a`. It adds privacy-preserving auth/rate-limit rejection audit events. Runtime CI `47397881537` passed 45/45 tests; Quality Gate `47397881639` and Organization Policy `47397881526` passed. This does not resolve PR #2's 0/120 Production checklist blocker; PR #19 remains Draft and Production readiness is not approved.
+- MCP Hub PR #54 current head `912a33471f044bc565e1b0d52d1dd687c2a2b611` pins Backend PR #19 exact head `6efbaa38860835cb1294ba4c52fe3e499b63932e`. Its integration run `47398503280` and Hub CI `47398503484` passed. This verifies the tested BrainClient/PostgreSQL 16 contract only, not tenant isolation, semantic retrieval, Task Admission, Reviewer workflow, or OpenClaw executor authority.
+- Hub PR #55 remains Draft; semantic search still returns HTTP 501 `SEMANTIC_SEARCH_UNAVAILABLE` in the Backend contract. No silent fallback or API contract change is authorized.

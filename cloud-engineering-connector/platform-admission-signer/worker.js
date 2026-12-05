@@ -179,7 +179,43 @@ export class AdmissionIssuanceRegistry {
     } catch {
       return jsonError(400, "INVALID_JSON", "A valid JSON object is required.");
     }
-    if (!isRecord(input) ||
+    if (!isRecord(input)) return jsonError(400, "REGISTRY_INPUT_INVALID", "The registry input is invalid.");
+
+    if (input.action === "observe-keysets") {
+      const expectedKeys = ["directory", "scheduler", "signer"];
+      if (Object.keys(input).length !== 2 ||
+          !isRecord(input.versions) ||
+          Object.keys(input.versions).sort().join(",") !== expectedKeys.join(",") ||
+          expectedKeys.some(key => !Number.isSafeInteger(input.versions[key]) || input.versions[key] < 1)) {
+        return jsonError(400, "KEYSET_VERSION_INVALID", "The keyset version record is invalid.");
+      }
+      try {
+        const observed = await this.ctx.storage.transaction(async transaction => {
+          for (const key of expectedKeys) {
+            const previous = await transaction.get("keyset-version:" + key);
+            if (previous !== undefined && input.versions[key] < previous) {
+              return { status: 409, code: "KEYSET_ROLLBACK_REJECTED" };
+            }
+          }
+          for (const key of expectedKeys) {
+            await transaction.put("keyset-version:" + key, input.versions[key]);
+          }
+          return { status: 200 };
+        });
+        if (observed.status === 409) {
+          return jsonError(409, observed.code, "A trusted keyset version rollback was rejected.");
+        }
+        return Response.json({ observed: true, versions: input.versions }, { status: 200 });
+      } catch {
+        return jsonError(503, "ISSUANCE_REGISTRY_UNAVAILABLE", "The keyset version registry is unavailable.");
+      }
+    }
+
+    const allowedKeys = new Set([
+      "idempotencyScope", "requestDigest", "grantJti", "schedulerJti",
+      "directoryJti", "admissionId", "expiresAt", "token",
+    ]);
+    if (Object.keys(input).some(key => !allowedKeys.has(key)) ||
         typeof input.idempotencyScope !== "string" || !SHA256.test(input.idempotencyScope) ||
         typeof input.requestDigest !== "string" || !SHA256.test(input.requestDigest) ||
         typeof input.grantJti !== "string" || !IDENTIFIER.test(input.grantJti) ||
@@ -187,7 +223,9 @@ export class AdmissionIssuanceRegistry {
         typeof input.directoryJti !== "string" || !IDENTIFIER.test(input.directoryJti) ||
         typeof input.admissionId !== "string" || !IDENTIFIER.test(input.admissionId) ||
         typeof input.token !== "string" || input.token.length > 4096 ||
-        !Number.isSafeInteger(input.expiresAt) || input.expiresAt < 1) {
+        !Number.isSafeInteger(input.expiresAt) ||
+        input.expiresAt <= Math.floor(Date.now() / 1000) ||
+        input.expiresAt > Math.floor(Date.now() / 1000) + MAX_GRANT_LIFETIME_SECONDS) {
       return jsonError(400, "REGISTRY_INPUT_INVALID", "The issuance registry input is invalid.");
     }
 
@@ -213,21 +251,31 @@ export class AdmissionIssuanceRegistry {
           if (await transaction.get(key)) return { status: 409, code: "PROOF_REPLAY_OR_ADMISSION_COLLISION" };
         }
 
+        const retentionExpiresAtMs = input.expiresAt * 1000 + 600_000;
         const record = {
           admissionId: input.admissionId,
           directoryJti: input.directoryJti,
           expiresAt: input.expiresAt,
           grantJti: input.grantJti,
+          idempotencyScope: input.idempotencyScope,
           requestDigest: input.requestDigest,
+          retentionExpiresAtMs,
           schedulerJti: input.schedulerJti,
           token: input.token,
         };
+        await transaction.put("record:" + input.grantJti, record);
         await transaction.put(idempotencyKey, record);
         for (const key of uniqueKeys) await transaction.put(key, record);
+        const expiryKey = "expiry:" + String(retentionExpiresAtMs).padStart(16, "0") + ":" + input.grantJti;
+        await transaction.put(expiryKey, input.grantJti);
         return { status: 201, replayed: false, record };
       });
       if (result.status === 409) {
         return jsonError(409, result.code, "The admission identity or proof has already been consumed.");
+      }
+      const currentAlarm = await this.ctx.storage.getAlarm();
+      if (currentAlarm === null || currentAlarm > result.record.retentionExpiresAtMs) {
+        await this.ctx.storage.setAlarm(result.record.retentionExpiresAtMs);
       }
       return Response.json({
         grant: result.record.token,
@@ -237,8 +285,40 @@ export class AdmissionIssuanceRegistry {
       return jsonError(503, "ISSUANCE_REGISTRY_UNAVAILABLE", "The durable issuance registry is unavailable.");
     }
   }
-}
 
+  async alarm() {
+    const now = Date.now();
+    const expiries = await this.ctx.storage.list({ prefix: "expiry:", limit: 100 });
+    for (const [expiryKey, grantJti] of expiries) {
+      const parts = expiryKey.split(":");
+      const expiryMs = Number(parts[1]);
+      if (!Number.isSafeInteger(expiryMs) || expiryMs > now) break;
+      await this.ctx.storage.transaction(async transaction => {
+        const record = await transaction.get("record:" + grantJti);
+        if (!record) {
+          await transaction.delete(expiryKey);
+          return;
+        }
+        if (record.retentionExpiresAtMs > now) return;
+        await transaction.delete("record:" + record.grantJti);
+        await transaction.delete("idempotency:" + record.idempotencyScope);
+        await transaction.delete("grant-jti:" + record.grantJti);
+        await transaction.delete("scheduler-jti:" + record.schedulerJti);
+        await transaction.delete("directory-jti:" + record.directoryJti);
+        await transaction.delete("admission:" + record.admissionId);
+        await transaction.delete(expiryKey);
+      });
+    }
+    const next = await this.ctx.storage.list({ prefix: "expiry:", limit: 1 });
+    if (next.size > 0) {
+      const nextKey = next.keys().next().value;
+      const nextExpiryMs = Number(nextKey.split(":")[1]);
+      await this.ctx.storage.setAlarm(Math.max(Date.now() + 1000, nextExpiryMs));
+    } else {
+      await this.ctx.storage.deleteAlarm();
+    }
+  }
+}
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);

@@ -90,7 +90,7 @@ async function authenticateExecutor(request, env) {
       !KEY_ID.test(parts[1]) || !/^[A-Za-z0-9_-]{43,86}$/.test(parts[2])) {
     throw Object.assign(new Error("Executor authentication required."), { status: 401 });
   }
-  const credentials = parseCredentialConfig(env?.OPENCLAW_EXECUTOR_CREDENTIALS);
+  const credentials = parseCredentialConfig(env?.EXECUTOR_CREDENTIALS);
   const entry = credentials[parts[1]];
   if (!entry || entry.status === "revoked") {
     throw Object.assign(new Error("Executor authentication required."), { status: 401 });

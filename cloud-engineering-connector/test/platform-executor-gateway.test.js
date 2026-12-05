@@ -7,7 +7,7 @@ import { verifyWorkerAssertion } from "../orchestrator-worker-identity.js";
 
 const SECRET = "A".repeat(43);
 const KEY_SET = JSON.stringify({ test: "a".repeat(64) });
-const WORKER_ID = "openclaw-primary";
+const WORKER_ID = "executor-primary";
 const TENANT_ID = "tenant-alpha";
 const PROJECT_ID = "project-red";
 const TASK_ID = "task-001";
@@ -46,8 +46,8 @@ function makeEnv({ status = "active", rateLimit = async () => ({ success: true }
     ...ledger,
   };
   const env = {
-    OPENCLAW_EXECUTOR_CREDENTIALS: canonicalJson({
-      "openclaw-kid": {
+    EXECUTOR_CREDENTIALS: canonicalJson({
+      "executor-kid": {
         workerId: WORKER_ID,
         status,
         credentialSha256: digest(SECRET),
@@ -67,7 +67,7 @@ function makeEnv({ status = "active", rateLimit = async () => ({ success: true }
   return { env, calls };
 }
 
-function request(path, body, authorization = "Bearer oec1.openclaw-kid." + SECRET) {
+function request(path, body, authorization = "Bearer oec1.executor-kid." + SECRET) {
   return new Request("https://connector.example" + path, {
     method: "POST",
     headers: {

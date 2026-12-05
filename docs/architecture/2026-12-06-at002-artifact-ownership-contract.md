@@ -12,7 +12,7 @@ AT-002 combines two complementary responsibilities:
 - **A — Backend logical authority:** the Master Brain Backend is the intended owner of the tenant-scoped Artifact record, lifecycle, authorization policy, retention policy, and logical association to a Task. This ownership becomes effective only after a concrete Backend runtime, persistence layer, tenant authorization contract, and deployment owner are verified.
 - **C — Independent durable storage:** a replaceable Artifact Storage adapter owns the physical bytes and provides durable write, exact-object read-back, integrity checking, and recovery primitives. The initial implementation may be local or provider-backed, but the interface must not encode a single vendor.
 
-The two layers are not competing authorities. Backend owns the logical Artifact identity and policy; Storage owns bytes. Orchestrator Ledger owns Task/Lease state and stores only an immutable Artifact Manifest reference plus digest. OpenClaw is an Executor and must not become an Artifact registry or final verifier. MCP Hub remains a memory-tool adapter and is not an Artifact or Ledger authority.
+The two layers are not competing authorities. Backend owns the logical Artifact identity and policy; Storage owns bytes. Orchestrator Ledger owns Task/Lease state and stores only an immutable Artifact Manifest reference plus digest. The Executor is a replaceable execution client and must not become an Artifact registry or final verifier. MCP Hub remains a memory-tool adapter and is not an Artifact or Ledger authority.
 
 **Important qualification:** the current cross-system authority audit reports Master_Brain main as template/governance baseline and its runtime candidate as branch-only. Therefore Backend ownership is a target authority boundary, not a claim that the current main branch already implements it.
 
@@ -46,7 +46,7 @@ All operations require authenticated principal context and exact tenant/project/
 - Deny cross-tenant and cross-project reads even when the caller knows an artifact ID or digest.
 - Bind every artifact to exactly one Task scope at creation. Rebinding requires a new artifact record and an audited operation.
 - Keep Executor worker credentials, Ledger worker assertions, end-user membership proofs, and Backend API credentials distinct.
-- Storage grants must be narrow, short-lived, object-specific, and read/write-purpose-specific. Do not expose long-lived storage credentials to OpenClaw or MCP tools.
+- Storage grants must be narrow, short-lived, object-specific, and read/write-purpose-specific. Do not expose long-lived storage credentials to Executor or MCP tools.
 
 ## 4. Storage adapter contract
 
@@ -198,7 +198,7 @@ The phrase "signed manifest" above is a security requirement, not an implementat
 - The Backend issues a canonical, versioned manifest envelope. The signing input is the exact canonical byte representation of the manifest claims; the signature is not computed over an ad-hoc JSON serialization.
 - The envelope includes `issuer`, `keyId`, `audience` (the Orchestrator Ledger), `issuedAt`, `expiresAt`, `manifestVersion`, and a unique `registrationId`, in addition to the immutable artifact claims.
 - The initial asymmetric signature suite is Ed25519. If the selected production runtime cannot import, sign, and verify this suite using its supported cryptographic API, implementation is blocked pending a reviewed suite decision; there is no silent downgrade to unsigned references, shared worker credentials, or an unreviewed algorithm.
-- Ledger maintains a pinned Backend public-key trust set with explicit key IDs, activation windows, and revocation state. Private signing keys remain only in the Backend's protected secret boundary. OpenClaw, Executor Gateway callers, MCP Hub, and Storage adapters never receive them.
+- Ledger maintains a pinned Backend public-key trust set with explicit key IDs, activation windows, and revocation state. Private signing keys remain only in the Backend's protected secret boundary. Executor, Executor Gateway callers, MCP Hub, and Storage adapters never receive them.
 - Ledger verifies issuer, audience, key status, signature, issue/expiry window, manifest schema version, exact tenant/project/task binding, artifact state, digest, and registration ID before accepting a reference.
 - Repeating the same registration ID with byte-identical claims is idempotent. Reusing it with different claims is a hard conflict. Expired, revoked, unknown-key, wrong-audience, wrong-scope, or invalid-signature envelopes fail closed.
 - Key rotation requires an overlap window in which old and new public keys are both explicitly trusted; retirement/revocation is recorded and tested. A key ID alone is never proof of trust.
@@ -249,11 +249,11 @@ This section supersedes earlier Backend and Gateway evidence references in this 
 - The Gateway independently rejects `VERIFYING` with HTTP 503 before invoking the Ledger. A static call-site inventory of all 26 non-test JavaScript modules in the exact PR #603 Cloud Engineering Connector tree found one production call to `ledger.transitionTask`: `platform-executor-gateway.js`. The `transitionTaskCore` domain function is imported and invoked only inside `orchestrator-ledger.js`; no other production module imports or calls it. This inventory excludes test code and does not prove that future dynamic/reflection-based invocation is impossible; the Ledger guard remains mandatory.
 - This is a defensive stop, not Artifact verification. The Ledger still does not validate a signed Artifact manifest, durable Storage registration, or independent read-back proof. Before enabling `VERIFYING`, it must require a cryptographically authenticated, scope-bound registration/read-back receipt and reject missing, stale, cross-scope, or replayed proof.
 
-### Hub and OpenClaw boundaries
+### Hub and Executor boundaries
 
 - MCP Hub PR #54 pins the Backend PR #19 candidate for a real BrainClient/BrainEntry integration test. That evidence is limited to the tested BrainEntry contract.
 - MCP Hub PR #55 still records the semantic-search contract mismatch; the candidate Backend returns `501 SEMANTIC_SEARCH_UNAVAILABLE` while the Hub advertises semantic mode.
-- No verified Backend-to-Ledger signed-manifest protocol, independent Storage read-back, tenant-bound Artifact Registry, or OpenClaw privileged executor binding exists in the inspected evidence.
+- No verified Backend-to-Ledger signed-manifest protocol, independent Storage read-back, tenant-bound Artifact Registry, or Executor privileged executor binding exists in the inspected evidence.
 
 ### Decision
 

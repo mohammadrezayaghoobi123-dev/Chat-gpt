@@ -1,0 +1,12 @@
+name = "master-brain-platform-admission-signer"
+main = "platform-admission-signer/worker.js"
+compatibility_date = "2026-12-05"
+workers_dev = false
+
+[[durable_objects.bindings]]
+name = "ISSUANCE_REGISTRY"
+class_name = "AdmissionIssuanceRegistry"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["AdmissionIssuanceRegistry"]

@@ -184,6 +184,59 @@ describe("OrchestratorLedger atomic execution-start reservation", () => {
     });
   });
 
+  it("blocks agent-round advancement and Lease operations when immutable Task fields drift", async () => {
+    const ledger = ledgerFor("execution-start-mutation-snapshot-drift");
+    const taskId = "execution-start-mutation-snapshot-drift-task";
+
+    await runInDurableObject(ledger, async instance => {
+      const { now } = await makeTask(instance, taskId);
+      const claimOperationId = "claim-mutation-snapshot-drift-" + taskId;
+      const claimAssertion = await agentAssertion("claimTask", taskId, now + 1, claimOperationId);
+      const claimed = await claim(instance, taskId, now + 1, claimAssertion, 30_000, claimOperationId);
+      expect(claimed.claimed).toBe(true);
+
+      const row = instance.ctx.storage.sql.exec(
+        "SELECT task_json FROM orchestrator_tasks WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
+        taskId, TENANT_ID, PROJECT_ID,
+      ).toArray()[0];
+      const mutated = JSON.parse(row.task_json);
+      mutated.executorId = "attacker-worker";
+      instance.ctx.storage.sql.exec(
+        "UPDATE orchestrator_tasks SET task_json = ? WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
+        JSON.stringify(mutated), taskId, TENANT_ID, PROJECT_ID,
+      );
+
+      const operationNow = now + 2;
+      const roundAssertion = await agentAssertion("advanceAgentRound", taskId, operationNow);
+      const advanced = await instance.advanceAgentRound({
+        taskId, tenantId: TENANT_ID, projectId: PROJECT_ID,
+        expectedVersion: 1, expectedRound: 0, nextRound: 1,
+        workerId: WORKER_ID, workerAssertion: roundAssertion,
+        leaseGeneration: claimed.leaseGeneration, now: operationNow,
+      });
+      expect(advanced).toEqual({ advanced: false, reason: "LEDGER_INTEGRITY_ERROR" });
+
+      const renewAssertion = await agentAssertion("renewLease", taskId, operationNow);
+      const renewed = await instance.renewLease({
+        taskId, tenantId: TENANT_ID, projectId: PROJECT_ID,
+        workerId: WORKER_ID, workerAssertion: renewAssertion,
+        leaseGeneration: claimed.leaseGeneration, leaseMs: 30_000, now: operationNow,
+      });
+      expect(renewed).toEqual({ renewed: false, reason: "LEDGER_INTEGRITY_ERROR" });
+
+      const releaseAssertion = await agentAssertion("releaseLease", taskId, operationNow);
+      const released = await instance.releaseLease({
+        taskId, tenantId: TENANT_ID, projectId: PROJECT_ID,
+        workerId: WORKER_ID, workerAssertion: releaseAssertion,
+        leaseGeneration: claimed.leaseGeneration, now: operationNow,
+      });
+      expect(released).toEqual({ released: false, reason: "LEDGER_INTEGRITY_ERROR" });
+      expect(leaseRow(instance, taskId)).toMatchObject({
+        worker_id: WORKER_ID, lease_generation: claimed.leaseGeneration,
+      });
+    });
+  });
+
   it("requires a signed Directory Start Permit and atomically records it with the first Lease generation", async () => {
     const ledger = ledgerFor("execution-start-valid-atomic");
     await runInDurableObject(ledger, async instance => {

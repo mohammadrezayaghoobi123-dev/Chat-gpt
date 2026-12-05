@@ -4001,9 +4001,16 @@ export class OrchestratorLedger extends DurableObject {
           return { applied: false, reason: "OWNER_ASSERTION_REJECTED" };
         }
         const taskRow = sql.exec("SELECT * FROM orchestrator_tasks WHERE task_id = ?", command.taskId).toArray()[0] ?? null;
-        const currentTask = taskFromRow(taskRow);
         const taskTenantId = taskRow?.tenant_id ?? "__legacy__";
         const taskProjectId = taskRow?.project_id ?? "__legacy__";
+        const taskIntegrity = taskRow
+          ? taskAdmissionIntegrityFromSql(sql, taskRow, {
+              taskId: command.taskId, tenantId: taskTenantId, projectId: taskProjectId,
+            })
+          : { valid: false, task: null, receiptCount: 0 };
+        const currentTask = taskIntegrity.receiptCount > 0
+          ? (taskIntegrity.valid ? taskIntegrity.task : null)
+          : taskFromRow(taskRow);
         const auditHead = sql.exec("SELECT event_hash FROM orchestrator_audit_events WHERE tenant_id = ? AND project_id = ? ORDER BY sequence DESC LIMIT 1", taskTenantId, taskProjectId).toArray()[0];
         const previousHash = auditHead?.event_hash ?? null;
         // Expected state/version are derived from this trusted Durable Object
@@ -4016,12 +4023,10 @@ export class OrchestratorLedger extends DurableObject {
             : !["COMPLETED", "FAILED", "CANCELLED"].includes(currentTask.state) &&
               (command.operation !== "quarantine" || currentTask.state !== "QUARANTINED")
         );
-        const taskHasAdmissionReceipt = taskRow
-          ? hasTaskAdmissionReceipt(sql, {
-              taskId: command.taskId, tenantId: taskTenantId, projectId: taskProjectId,
-            })
-          : false;
-        const conflictReason = !currentTask ? "TASK_NOT_FOUND"
+        const taskHasAdmissionReceipt = taskIntegrity.receiptCount > 0;
+        const conflictReason = taskRow && taskHasAdmissionReceipt && !taskIntegrity.valid
+          ? "LEDGER_INTEGRITY_ERROR"
+          : !currentTask ? "TASK_NOT_FOUND"
           : !transitionAllowed ? "ILLEGAL_OWNER_TRANSITION"
           : command.operation === "release" && !taskHasAdmissionReceipt ? "TASK_ADMISSION_REQUIRED"
           : null;

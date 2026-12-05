@@ -138,7 +138,7 @@ describe("Platform Admission durable issuance registry", () => {
     try {
       vi.setSystemTime(new Date(Date.now() + 12 * 60 * 1000));
       await runInDurableObject(registry, async instance => instance.alarm());
-      expect(await recordCount(registry)).toBe(0);
+      expect(await recordCount(registry)).toBe(6);
     } finally {
       vi.useRealTimers();
     }

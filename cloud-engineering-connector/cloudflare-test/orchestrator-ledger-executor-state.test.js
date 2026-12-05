@@ -161,3 +161,35 @@ describe("OrchestratorLedger Executor state reconciliation", () => {
     });
   });
 });
+
+
+  it("marks the lease non-current once the Task leaves the Executor-owned states", async () => {
+    const ledger = ledgerFor("executor-state-read-review-pending");
+    await runInDurableObject(ledger, async instance => {
+      const taskId = "executor-state-review-task";
+      await createAssignedTask(instance, taskId);
+      const claimNow = NOW + 1;
+      const claimOperationId = "claim-executor-state-review";
+      const claimAssertion = await createAgentWorkerAssertion(KEY_SET, "test", {
+        subject: WORKER_ID, operation: "claimTask", tenantId: TENANT_ID,
+        projectId: PROJECT_ID, taskId, claimOperationId, nowMs: claimNow,
+      });
+      const claimed = await instance.claimTask({
+        taskId, tenantId: TENANT_ID, projectId: PROJECT_ID,
+        workerId: WORKER_ID, workerAssertion: claimAssertion,
+        claimOperationId, leaseMs: 30_000, now: claimNow,
+      });
+      expect(claimed).toMatchObject({ claimed: true, leaseGeneration: 1 });
+      instance.ctx.storage.sql.exec(
+        "UPDATE orchestrator_tasks SET state = 'REVIEW_PENDING', version = 2, task_json = json_set(task_json, '$.state', 'REVIEW_PENDING', '$.version', 2) WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
+        taskId, TENANT_ID, PROJECT_ID,
+      );
+      const readNow = claimNow + 1;
+      const workerAssertion = await assertionFor(WORKER_ID, taskId, readNow);
+      const result = await instance.readExecutionState({
+        taskId, tenantId: TENANT_ID, projectId: PROJECT_ID,
+        workerId: WORKER_ID, workerAssertion, now: readNow,
+      });
+      expect(result).toMatchObject({ read: true, task: { state: "REVIEW_PENDING" }, leaseCurrent: false });
+    });
+  });

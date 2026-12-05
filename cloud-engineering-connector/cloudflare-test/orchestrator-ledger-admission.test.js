@@ -13,7 +13,8 @@ import {
 const WORKER_KEYS = JSON.stringify({ test: "f".repeat(64) });
 
 async function makeAdmissionFixture({ suffix = crypto.randomUUID(), taskId, tenantId, projectId,
-  idempotencyKey, inputHash, admissionId, jti, action = "task.create", resourceDigest } = {}) {
+  idempotencyKey, inputHash, admissionId, jti, action = "task.create", resourceDigest,
+  signerKeysetVersion = 1 } = {}) {
   const now = Date.now();
   const issuedAt = Math.floor(now / 1000);
   const privateKeyPair = await crypto.subtle.generateKey(
@@ -62,7 +63,7 @@ async function makeAdmissionFixture({ suffix = crypto.randomUUID(), taskId, tena
     policyDecisionId: "policy-decision-" + suffix,
     ...(action ? { action, resourceDigest: resourceDigest ?? taskDigest } : {}),
     admissionId: admissionId ?? "admission-" + suffix,
-    signerKeysetVersion: 1,
+    signerKeysetVersion,
     jti: jti ?? "admission-jti-" + crypto.randomUUID(),
     issuedAt,
     expiresAt: issuedAt + 60,
@@ -83,6 +84,22 @@ async function makeAdmissionFixture({ suffix = crypto.randomUUID(), taskId, tena
     grant,
     claims,
     digest: await taskAdmissionGrantDigest(grant),
+  };
+}
+
+async function addActiveAdmissionKey(fixture, testStatus) {
+  const pair = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
+  const publicJwk = await crypto.subtle.exportKey("jwk", pair.publicKey);
+  delete publicJwk.alg;
+  delete publicJwk.d;
+  const keys = JSON.parse(fixture.publicKeys);
+  keys.active = publicJwk;
+  return {
+    publicKeys: JSON.stringify(keys),
+    keyStatus: JSON.stringify({
+      test: testStatus,
+      active: { status: "active" },
+    }),
   };
 }
 

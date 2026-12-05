@@ -301,3 +301,24 @@ The Backend is the canonical BrainEntry authority and must support independent o
 - Physical per-tenant databases remain an upgrade path, not an assumed requirement.
 - This decision does not authorize schema migration, live tenant-data changes, Cloudflare changes, staging deployment, Production deployment, or PR merge.
 - Until the implementation and hostile tests pass, current Backend tenant isolation remains **NOT ESTABLISHED** and any tenant-sensitive integration capability remains blocked.
+
+
+## ADR-003 — Independent Platform Admission Signer (owner-approved)
+
+The owner selected architecture B on 2026-12-05: a dedicated Platform Admission Signer Worker, separate from the existing Tenant Execution Start signer, with a dedicated Ed25519 key domain and durable issuance registry. This resolves signer custody architecture only; it does not establish that production grant issuance or trusted Scheduler provenance currently exists.
+
+The trust sequence is: (1) authenticated Platform Scheduler assertion bound to a canonical request digest; (2) TenantDirectory signed policy receipt proving the current membership and operation-scoped policy decision; (3) independent Signer verification of both proofs, key status, expiry, replay, and exact scope; (4) short-lived Platform Task Admission Grant; (5) Ledger verification and one-time JTI consumption inside the same SQLite transaction as Task, Admission Receipt, Claim Candidate, and Outbox writes.
+
+The Platform Admission key domain is independent of execution-start signing keys. No private key may be exposed to public Worker routes, MCP Hub, Backend, OpenClaw, repository content, CI logs, or ordinary application configuration. Scheduler provenance cannot be inferred from caller-supplied fields or from a helper's static policy alone. Service Binding is transport isolation, not by itself cryptographic proof of caller identity.
+
+Routine rotation is ACTIVE → VERIFY_ONLY → REVOKED. Emergency compromise revocation must fail closed under an explicitly measured propagation bound; keyset version rollback must be rejected. Issuance must be idempotent for the same admission identity and reject conflicting payload reuse. Cross-Durable-Object ACID and exactly-once external side effects are not claimed.
+
+The design requires hostile tests for forged Scheduler identity, forged/stale Directory receipts, tenant/project/task/resource digest substitution, expiry/future time, replay, concurrent issuance/consumption, signer outage, crash/retry, key rotation/revocation/rollback, and zero-partial-write Ledger rollback. Test-only keys prove verifier behavior only, not production key custody or issuer wiring.
+
+**Status:** architecture approved; implementation/runtime NOT ESTABLISHED. No merge, deployment, live migration, Cloudflare resource change, or Production operation is authorized.
+
+## Updated integration disposition
+
+The integration remains a multi-repository program, not a physical repository merge. Backend owns BrainEntry; TenantDirectory owns membership and project policy; OrchestratorLedger owns Task/Lease/Outbox; MCP Hub is a typed client; OpenClaw is an executor; independent authorities own their respective signatures. Each repository remains an independent release unit.
+
+Open decisions continue to block only their dependent work: OpenClaw executor tenancy/identity and observation coverage; semantic-search product behavior while the Backend route is HTTP 501; and runtime observation/activation criteria. These must not be guessed or silently implemented.

@@ -60,7 +60,7 @@ The current branch adds a dedicated HTTPS surface, separate from the MCP JSON-RP
 | POST | /v1/executor/state | Read Task/Lease state for the authenticated assignee |
 | POST | /v1/executor/transition | Submit bounded executor outcome evidence and an allowed nonterminal transition |
 
-The endpoint is bearer-authenticated, JSON-only, no-CORS, rate-limited per worker, and bounded to 16 KiB request bodies. The state-read operation consumes its single-use worker assertion and advances the Ledger authentication clock, but does not mutate Task, Lease or Outbox business state. It is not an MCP tool and does not accept a caller-supplied workerId or workerAssertion.
+The endpoint is bearer-authenticated, JSON-only, no-CORS, rate-limited per worker, and bounded to 16 KiB request bodies. The state-read operation consumes its single-use worker assertion and advances the Ledger authentication clock, but does not mutate Task, Lease or Outbox business state. It reports leaseCurrent only for SCHEDULED/RUNNING Tasks with the matching active Lease. It is not an MCP tool and does not accept a caller-supplied workerId or workerAssertion.
 
 Credential configuration is canonical JSON in the server-only OPENCLAW_EXECUTOR_CREDENTIALS environment variable. Each key entry has exactly workerId, status and credentialSha256. The raw per-worker secret is never stored in the config. LEDGER_WORKER_ASSERTION_KEYS and its active key ID remain server-side; the Gateway mints the short-lived Ledger assertion only after authenticating the per-worker credential.
 

@@ -98,8 +98,10 @@ describe("OrchestratorLedger tenant/project query plans", () => {
         "tenant-alpha", "project-red", "worker-a",
       ).toArray();
       const details = plan.map(row => row.detail).join("\\n");
-      expect(details).toContain("orchestrator_tasks_by_scope_state_executor_created");
-      expect(details).toMatch(/tenant_id=\?.*project_id=\?.*state=\?.*<expr>=\?/);
+      expect(details).toContain("orchestrator_execution_leases_by_scope_expiry_task");
+      expect(details).toMatch(/SEARCH lease USING COVERING INDEX orchestrator_execution_leases_by_scope_expiry_task/);
+      expect(details).toContain("SEARCH task USING");
+      expect(details).not.toContain("SCAN lease");
     });
   });
 

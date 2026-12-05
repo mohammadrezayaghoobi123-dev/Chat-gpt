@@ -238,6 +238,8 @@ This section supersedes earlier Backend and Gateway evidence references in this 
 - `source.user_id` is validated as request metadata; it is not derived from authenticated identity. Authentication remains a single configured Bearer token.
 - The source Production checklist remains 0/120 complete. Runtime and quality CI successes do not establish Production readiness or authorize new privileged runtime contracts.
 - PR #19's audit telemetry is not a tenant identity or artifact-ownership implementation.
+- Backend PR #17 (`6e179cf74a8af601be78bcd42d6a84ef1aab6045`) proposes the tenant-authorization ADR as a documentation-only change. It explicitly leaves the identity issuer, tenant-directory authority, project permission model, database isolation strategy, service-to-service assertion, and transition-signing key custody unresolved pending owner decisions. It changes no runtime, schema, credential, Worker binding, or Production behavior.
+- The ADR's security invariants are useful design constraints, but its status is PROPOSED / owner decision required; it is not evidence that tenant authorization exists. Artifact Registry implementation must remain blocked until those authority decisions are resolved and a receiver-enforced tenant principal is implemented and tested.
 
 ### Hub and OpenClaw boundaries
 

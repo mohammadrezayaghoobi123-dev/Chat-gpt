@@ -188,3 +188,27 @@ At the inspected Chat-gpt PR #603 HEAD `7efea9c2e6c94533c70a57a56539a584176d8573
 - No durable Artifact Storage binding or live cross-repository handoff is established by the evidence inspected.
 
 Therefore AT-002 remains **NOT IMPLEMENTED / NOT VERIFIED** at runtime. This document fixes the intended contract and implementation gates; it does not upgrade the system's operational status.
+
+
+## 12. Manifest authenticity, key lifecycle, and replay resistance
+
+The phrase "signed manifest" above is a security requirement, not an implementation detail that may be left to an arbitrary adapter.
+
+- The Backend issues a canonical, versioned manifest envelope. The signing input is the exact canonical byte representation of the manifest claims; the signature is not computed over an ad-hoc JSON serialization.
+- The envelope includes `issuer`, `keyId`, `audience` (the Orchestrator Ledger), `issuedAt`, `expiresAt`, `manifestVersion`, and a unique `registrationId`, in addition to the immutable artifact claims.
+- The initial asymmetric signature suite is Ed25519. If the selected production runtime cannot import, sign, and verify this suite using its supported cryptographic API, implementation is blocked pending a reviewed suite decision; there is no silent downgrade to unsigned references, shared worker credentials, or an unreviewed algorithm.
+- Ledger maintains a pinned Backend public-key trust set with explicit key IDs, activation windows, and revocation state. Private signing keys remain only in the Backend's protected secret boundary. OpenClaw, Executor Gateway callers, MCP Hub, and Storage adapters never receive them.
+- Ledger verifies issuer, audience, key status, signature, issue/expiry window, manifest schema version, exact tenant/project/task binding, artifact state, digest, and registration ID before accepting a reference.
+- Repeating the same registration ID with byte-identical claims is idempotent. Reusing it with different claims is a hard conflict. Expired, revoked, unknown-key, wrong-audience, wrong-scope, or invalid-signature envelopes fail closed.
+- Key rotation requires an overlap window in which old and new public keys are both explicitly trusted; retirement/revocation is recorded and tested. A key ID alone is never proof of trust.
+
+The Ledger may persist a bounded immutable snapshot of the verified signed manifest claims and signature, plus the opaque Backend artifact reference and digest. It must not dereference caller-supplied arbitrary URLs or trust a mutable Backend lookup as a substitute for the signed snapshot.
+
+## 13. Additional security and operational gates
+
+- Storage transport must use authenticated TLS. Stored objects must be encrypted at rest by the selected provider or deployment boundary; key ownership, rotation, backup, and recovery must be documented before production use.
+- Upload and read operations require bounded byte limits, media-type allowlists where applicable, per-tenant quotas, and explicit timeout behavior. A quota or size rejection must not leave a manifest in `DURABLE_VERIFIED`.
+- Artifact content is untrusted input. Reviewers and downstream tools must treat it as data, never as executable instructions; previews and parsers require format-specific limits and isolation.
+- Logs and audit records contain identifiers, state transitions, digests, and bounded reason codes only. They must not contain artifact bytes, signed URLs, bearer credentials, private keys, or sensitive payload excerpts.
+- Backup/restore tests must prove that a restored Backend manifest and Storage object still match by digest and scope. A database backup without corresponding object retention is not a successful artifact backup.
+- The independent verifier is logically separate from the write acknowledgement path. It may run within a distinct service identity or isolated process, but must fetch the stored object afresh and calculate the digest from returned bytes. A shared helper that merely returns the pre-upload digest does not meet the requirement.

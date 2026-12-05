@@ -1,0 +1,190 @@
+# AT-002 — Artifact Ownership and Durable Handoff Contract
+
+**Status:** Proposed integration contract; branch-only; not production-ready.
+**Decision:** Combined Model A+C.
+**Scope:** Result-artifact identity, ownership, persistence, Ledger binding, independent verification, and crash recovery.
+**Non-goals:** Implementing a production object store, changing Production configuration, provisioning secrets, or claiming cross-repository runtime integration.
+
+## 1. Decision and authority model
+
+AT-002 combines two complementary responsibilities:
+
+- **A — Backend logical authority:** the Master Brain Backend is the intended owner of the tenant-scoped Artifact record, lifecycle, authorization policy, retention policy, and logical association to a Task. This ownership becomes effective only after a concrete Backend runtime, persistence layer, tenant authorization contract, and deployment owner are verified.
+- **C — Independent durable storage:** a replaceable Artifact Storage adapter owns the physical bytes and provides durable write, exact-object read-back, integrity checking, and recovery primitives. The initial implementation may be local or provider-backed, but the interface must not encode a single vendor.
+
+The two layers are not competing authorities. Backend owns the logical Artifact identity and policy; Storage owns bytes. Orchestrator Ledger owns Task/Lease state and stores only an immutable Artifact Manifest reference plus digest. OpenClaw is an Executor and must not become an Artifact registry or final verifier. MCP Hub remains a memory-tool adapter and is not an Artifact or Ledger authority.
+
+**Important qualification:** the current cross-system authority audit reports Master_Brain main as template/governance baseline and its runtime candidate as branch-only. Therefore Backend ownership is a target authority boundary, not a claim that the current main branch already implements it.
+
+## 2. Required identifiers and immutable manifest
+
+Every artifact must have a server-issued, opaque `artifactId` and an immutable manifest containing:
+
+- `schemaVersion`
+- `artifactId`
+- `tenantId`, `projectId`, `taskId`
+- `producerId` and `producerKind`
+- `mediaType`
+- `byteLength`
+- `digestAlgorithm` (initially `sha256`)
+- `digest` (lowercase 64-character SHA-256 hex)
+- `storageObjectKey` (opaque, server-generated; never a client path)
+- `createdAt`
+- `retentionClass`
+- `state`
+
+The manifest is immutable after finalization. Corrections create a new artifact/version and an explicit supersession relation; they never overwrite the bytes addressed by an existing finalized manifest.
+
+The digest is computed by the trusted storage boundary from the exact bytes accepted, not trusted from an Executor-supplied claim. The Executor may provide a claimed digest as a hint, but it is not authoritative evidence.
+
+## 3. Scope and authorization
+
+All operations require authenticated principal context and exact tenant/project/task scope. Authorization must be enforced by the Backend logical authority and independently constrained by storage access grants.
+
+- Never derive tenant identity from an artifact ID, object key, filename, prompt, or untrusted metadata.
+- Never accept a caller-selected storage bucket, filesystem path, or object key.
+- Deny cross-tenant and cross-project reads even when the caller knows an artifact ID or digest.
+- Bind every artifact to exactly one Task scope at creation. Rebinding requires a new artifact record and an audited operation.
+- Keep Executor worker credentials, Ledger worker assertions, end-user membership proofs, and Backend API credentials distinct.
+- Storage grants must be narrow, short-lived, object-specific, and read/write-purpose-specific. Do not expose long-lived storage credentials to OpenClaw or MCP tools.
+
+## 4. Storage adapter contract
+
+The replaceable adapter must expose equivalent semantics to:
+
+1. `putIfAbsent(objectKey, bytes, expectedDigest)` — immutable conditional creation; identical retries are idempotent, conflicting bytes fail closed.
+2. `head(objectKey)` — return object existence, byte length, and provider checksum metadata where trustworthy.
+3. `read(objectKey)` — retrieve the exact stored bytes through an authorized service identity.
+4. `delete(objectKey, precondition)` — conditional deletion only after retention and reference checks.
+5. `health()` — bounded dependency health; health success is not proof that a particular object exists.
+
+The adapter must not silently overwrite an existing key. It must surface timeout/unknown outcomes distinctly from definite failure. Provider ETags are not assumed to be SHA-256 unless the provider contract proves that property for the selected upload mode.
+
+## 5. Durable write and read-back protocol
+
+Artifact finalization follows this order:
+
+1. Backend authenticates the producer and authorizes the exact tenant/project/task scope.
+2. Backend creates an idempotent upload intent with a server-generated artifact ID and object key.
+3. Storage writes the bytes using conditional immutable creation.
+4. Storage performs a fresh read through the independent read path.
+5. The verifier hashes the bytes actually read and checks digest and byte length against the upload intent.
+6. Backend atomically finalizes the immutable manifest as `DURABLE_VERIFIED` only after successful read-back.
+7. Only then may the Backend issue a signed, scope-bound manifest reference for Ledger registration.
+
+A successful upload response, provider acknowledgement, HEAD response, client-supplied digest, or existence of a manifest alone is insufficient to establish durable verified content.
+
+The read-back verifier must use a distinct read operation and must not simply echo the digest computed before upload. Independence here means a separately executed retrieval and hash of the stored bytes; it does not require a separate human reviewer.
+
+## 6. Ledger binding and state transition
+
+The Ledger stores only bounded metadata/reference, never artifact bytes:
+
+- artifact ID and manifest version
+- tenant/project/task scope
+- manifest digest
+- manifest issuer/key ID and signature or equivalent authenticated binding
+- verification status and timestamp
+
+The Ledger must validate the signed manifest binding, exact Task scope, digest format, and allowed artifact state. The Ledger must not trust an arbitrary URL or storage object key supplied by the Executor.
+
+**VERIFYING gate:** a transition to `VERIFYING` must require at least one valid, finalized, scope-matching artifact manifest whose independent read-back has succeeded. A bare `resultDigest` is not sufficient. The current Executor Gateway source validates a SHA-256-shaped `resultDigest` for `VERIFYING`, while `artifactRefs` are optional and are only syntax-checked when present. This is a confirmed contract gap at the current PR #603 HEAD and must be closed before claiming AT-002 implementation.
+
+The Ledger remains the sole owner of Task/Lease state. The Backend cannot directly mark a Task complete. Independent review owns the final completion decision under the existing authority model.
+
+## 7. Crash consistency and reconciliation
+
+No distributed transaction is claimed across Backend, Storage, and Ledger. Use an explicit recoverable state machine:
+
+- `INTENT_CREATED`
+- `UPLOAD_PENDING`
+- `OBJECT_WRITE_UNKNOWN`
+- `OBJECT_STORED_UNVERIFIED`
+- `READBACK_PENDING`
+- `DURABLE_VERIFIED`
+- `LEDGER_REGISTER_PENDING`
+- `LEDGER_REGISTERED`
+- `QUARANTINED`
+- `EXPIRED`
+
+Recovery rules:
+
+- Crash before object write: retry the same intent and object key.
+- Timeout during object write: mark `OBJECT_WRITE_UNKNOWN`; inspect/read the exact key before retrying. Never assume failure and overwrite.
+- Object exists but manifest not finalized: read-back, verify, then finalize idempotently.
+- Manifest finalized but Ledger registration unknown: query Ledger by idempotency key/reference before retrying registration.
+- Ledger reference exists but object is missing or unreadable: quarantine the artifact and Task evidence; do not enter or remain in `VERIFYING`.
+- Conflicting bytes at an immutable key: quarantine and raise an integrity incident; never overwrite to make the check pass.
+- Orphan object with no valid intent/manifest: quarantine and garbage-collect only after a conservative grace period and a complete reference scan.
+- Any inconclusive recovery result remains `UNKNOWN`/quarantined. UNKNOWN is neither success nor failure.
+
+Every mutation is idempotent under a stable operation ID. Retries must preserve tenant/project/task scope, artifact ID, manifest version, and expected digest.
+
+## 8. Retention, deletion, and privacy
+
+Deletion is a policy-controlled lifecycle operation, not a direct Executor capability. Before deleting bytes, the Backend must prove that no live Ledger reference, active review, legal hold, retention rule, or recovery intent requires them. Use tombstones and delayed garbage collection. Record who authorized deletion, the policy decision, and the result without logging secrets or artifact contents.
+
+## 9. Required tests — hostile acceptance matrix
+
+| Threat / failure | Required assertion |
+| --- | --- |
+| Digest supplied without artifact | VERIFYING rejected |
+| Artifact from another tenant/project/task | Rejected at Backend and Ledger boundary |
+| Correct ID, wrong worker/principal | Read denied |
+| Storage write acknowledged but read-back fails | Not DURABLE_VERIFIED; no Ledger binding |
+| Object bytes mutate after manifest finalization | Read-back mismatch; quarantine |
+| Duplicate upload with same bytes | Idempotent success, one immutable manifest |
+| Duplicate upload with different bytes | Conflict; original bytes unchanged |
+| Crash after object write before manifest finalization | Recovery discovers and verifies exact object |
+| Crash after manifest finalization before Ledger registration | Idempotent Ledger reconciliation |
+| Ledger reference exists but object is missing | Quarantine; VERIFYING blocked |
+| Concurrent finalization attempts | Exactly one immutable manifest version |
+| Expired or revoked read grant | Read denied; no fallback to broad credentials |
+| Malformed/oversized manifest | Rejected before persistence |
+| Storage provider returns opaque ETag | Never treated as SHA-256 without proof |
+| Orphan cleanup races with new reference | Conditional delete fails safely |
+| Backend unavailable | No bypass through MCP or direct object access |
+
+Tests must include deterministic fault injection at every boundary, restart/replay tests, tenant-isolation tests, and exact-head CI evidence.
+
+## 10. Implementation sequence and exit criteria
+
+### AT-002.1 — Contract and gap closure
+- Freeze this manifest schema and state machine.
+- Update the Executor Gateway contract so `VERIFYING` requires authenticated artifact manifest references, not only a digest.
+- Add negative tests proving digest-only transitions fail.
+
+### AT-002.2 — Backend logical authority
+- Identify and verify the actual Master_Brain runtime entry point, persistence, authentication, tenant authorization, and deployment owner.
+- Implement artifact intents, immutable manifests, authorization, retention, and idempotency.
+- Do not infer runtime readiness from template files or a draft ADR.
+
+### AT-002.3 — Storage adapter
+- Implement one free/local-first adapter behind the interface, with durable semantics explicitly documented for its deployment environment.
+- Add immutable writes, read-back, digest calculation, and fault injection.
+- Keep provider-specific behavior behind the adapter.
+
+### AT-002.4 — Ledger registration
+- Add authenticated, signed manifest registration and scope validation.
+- Persist only bounded manifest references in Ledger.
+- Require the verified reference for `VERIFYING`.
+
+### AT-002.5 — Recovery and hostile audit
+- Implement reconciliation workers/operations and quarantine handling.
+- Run the full hostile acceptance matrix against exact integration SHAs.
+- Reconcile all affected repositories before any merge or deployment decision.
+
+Exit criteria require exact source SHAs, tests on the combined candidate, a demonstrated durable read-back, cross-tenant denial, restart recovery, and a verified Ledger-to-Backend manifest binding. Documentation, mocks, isolated CI, or a provider upload acknowledgement alone do not satisfy these criteria.
+
+## 11. Current evidence and explicit unknowns
+
+At the inspected Chat-gpt PR #603 HEAD `7efea9c2e6c94533c70a57a56539a584176d8573`:
+
+- `platform-executor-gateway.js` accepts `VERIFYING` when `resultDigest` is a valid SHA-256 string.
+- `artifactRefs` are optional and only syntax-validated when supplied.
+- No artifact-store read-back occurs in this transition path.
+- The PR description explicitly says artifact-store read-back and final completion authority remain unproven; staging smoke was not run.
+- The cross-system authority audit says Master_Brain main is still a template/governance baseline and Backend runtime candidates are branch-only.
+- No durable Artifact Storage binding or live cross-repository handoff is established by the evidence inspected.
+
+Therefore AT-002 remains **NOT IMPLEMENTED / NOT VERIFIED** at runtime. This document fixes the intended contract and implementation gates; it does not upgrade the system's operational status.

@@ -269,6 +269,30 @@ function projectExecutorState(result, scope, workerId) {
   };
 }
 
+
+function projectExecutorTransition(result, scope, workerId) {
+  if (!isRecord(result)) throw taskProjectionUnavailable();
+  if (result.updated === false) {
+    const keys = Object.keys(result);
+    if (keys.some(key => !["updated", "reason", "task"].includes(key)) ||
+        !exactKeys(result, keys) ||
+        typeof result.reason !== "string" ||
+        !/^[A-Z][A-Z0-9_]{0,79}$/.test(result.reason)) {
+      throw taskProjectionUnavailable();
+    }
+    return { updated: false, reason: result.reason };
+  }
+  if (result.updated !== true ||
+      !exactKeys(result, ["outbox", "task", "updated"]) ||
+      result.outbox !== null) {
+    throw taskProjectionUnavailable();
+  }
+  return {
+    updated: true,
+    task: projectExecutorTask(result.task, scope, workerId),
+  };
+}
+
 function projectExecutorClaim(result, scope, workerId, claimOperationId) {
   if (!isRecord(result)) throw taskProjectionUnavailable();
   if (result.claimed === false) {
@@ -526,7 +550,7 @@ export async function handlePlatformExecutorRequest(request, env) {
         evidence: body.evidence,
         now: Date.now(),
       });
-      return response(200, result);
+      return response(200, projectExecutorTransition(result, scope, executor.workerId));
     }
 
     return response(404, { error: "NOT_FOUND" });

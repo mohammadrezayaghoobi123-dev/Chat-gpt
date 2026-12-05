@@ -14,7 +14,7 @@ const OUTBOX_RECEIPT_CLAIM_KEYS = [
   "createdAt", "envelopeSha256", "eventId", "eventType", "idempotencyKey",
   "leaseGeneration", "projectId", "schemaVersion", "taskId", "tenantId",
 ].sort();
-const AGENT_OPERATIONS = Object.freeze(["transitionTask", "recordMessage", "claimTask", "reserveExecutionStart", "advanceAgentRound", "renewLease", "releaseLease", "enqueueOutbox", "appendAuditEvent"]);
+const AGENT_OPERATIONS = Object.freeze(["transitionTask", "recordMessage", "claimTask", "readExecutionState", "reserveExecutionStart", "advanceAgentRound", "renewLease", "releaseLease", "enqueueOutbox", "appendAuditEvent"]);
 const ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/;
 const KID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$/;
 const BASE64URL = /^[A-Za-z0-9_-]+$/;

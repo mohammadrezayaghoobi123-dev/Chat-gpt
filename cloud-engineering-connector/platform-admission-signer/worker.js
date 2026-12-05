@@ -299,8 +299,7 @@ export class AdmissionIssuanceRegistry {
         typeof input.directoryJti !== "string" || !IDENTIFIER.test(input.directoryJti) ||
         typeof input.admissionId !== "string" || !IDENTIFIER.test(input.admissionId) ||
         typeof input.token !== "string" || input.token.length > 4096 ||
-        !Number.isSafeInteger(input.expiresAt) ||
-        input.expiresAt <= Math.floor(Date.now() / 1000) ||
+        !Number.isSafeInteger(input.expiresAt) || input.expiresAt < 1 ||
         input.expiresAt > Math.floor(Date.now() / 1000) + MAX_GRANT_LIFETIME_SECONDS ||
         !isRecord(input.keysetVersions) ||
         Object.keys(input.keysetVersions).sort().join(",") !== "directory,scheduler,signer" ||
@@ -336,6 +335,10 @@ export class AdmissionIssuanceRegistry {
           return { status: 200, replayed: true, record: existing };
         }
 
+        if (input.expiresAt <= Math.floor(Date.now() / 1000)) {
+          return { status: 400, code: "ADMISSION_EXPIRY_INVALID" };
+        }
+
         const uniqueKeys = [
           "grant-jti:" + input.grantJti,
           "scheduler-jti:" + input.schedulerJti,
@@ -367,8 +370,8 @@ export class AdmissionIssuanceRegistry {
         await transaction.put(expiryKey, input.grantJti);
         return { status: 201, replayed: false, record };
       });
-      if (result.status === 409 || result.status === 503) {
-        return jsonError(result.status, result.code, "The admission identity or proof could not be consumed.");
+      if (result.status === 400 || result.status === 409 || result.status === 503) {
+        return jsonError(result.status, result.code, "The admission identity, expiry, or proof could not be consumed.");
       }
       const currentAlarm = await this.ctx.storage.getAlarm();
       if (currentAlarm === null || currentAlarm > result.record.retentionExpiresAtMs) {

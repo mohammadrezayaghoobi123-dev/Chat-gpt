@@ -221,7 +221,77 @@ describe("OrchestratorLedger Lease renewal eligibility and fencing", () => {
         now: releaseNow,
       });
       expect(released).toMatchObject({ released: false, reason: "LEASE_FENCE_MISMATCH" });
+
+      const transitionNow = claimNow + 4;
+      const transitionAssertion = await assertionFor("transitionTask", taskId, transitionNow);
+      const transitioned = await instance.transitionTask({
+        taskId,
+        tenantId: TENANT_ID,
+        projectId: PROJECT_ID,
+        expectedVersion: 1,
+        expectedState: "SCHEDULED",
+        nextState: "RUNNING",
+        actor: {
+          id: WORKER_ID,
+          role: "agent",
+          authenticated: true,
+          identityVerified: true,
+        },
+        evidence: {},
+        workerId: WORKER_ID,
+        workerAssertion: transitionAssertion,
+        leaseGeneration: 1,
+        now: transitionNow,
+      });
+      expect(transitioned).toMatchObject({ updated: false, reason: "LEASE_FENCE_MISMATCH" });
+      expect(instance.getTask({ taskId, tenantId: TENANT_ID, projectId: PROJECT_ID }))
+        .toMatchObject({ state: "SCHEDULED", version: 1 });
+      expect(instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_outbox_events WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
+        taskId, TENANT_ID, PROJECT_ID,
+      ).one().count).toBe(0);
       expect(persistedLease(instance, taskId)).toEqual(before);
+    });
+  });
+
+  it("rejects renewal and release at and after the exact Lease expiry boundary", async () => {
+    const ledger = ledgerFor("lease-expiry-exact-boundary");
+    await runInDurableObject(ledger, async instance => {
+      const taskId = "lease-expiry-boundary-task";
+      await createScheduledTask(instance, taskId);
+      const claimNow = NOW + 13;
+      const claimed = await claim(instance, taskId, claimNow);
+      expect(claimed).toMatchObject({ claimed: true, leaseGeneration: 1 });
+      expect(Number.isSafeInteger(claimed.leaseUntil)).toBe(true);
+      const before = persistedLease(instance, taskId);
+
+      for (const observedNow of [claimed.leaseUntil, claimed.leaseUntil + 1]) {
+        const renewAssertion = await assertionFor("renewLease", taskId, observedNow);
+        const renewed = await instance.renewLease({
+          taskId,
+          tenantId: TENANT_ID,
+          projectId: PROJECT_ID,
+          workerId: WORKER_ID,
+          workerAssertion: renewAssertion,
+          leaseGeneration: 1,
+          leaseMs: 5_000,
+          now: observedNow,
+        });
+        expect(renewed).toMatchObject({ renewed: false, reason: "LEASE_FENCE_MISMATCH" });
+
+        const releaseAssertion = await assertionFor("releaseLease", taskId, observedNow);
+        const released = await instance.releaseLease({
+          taskId,
+          tenantId: TENANT_ID,
+          projectId: PROJECT_ID,
+          workerId: WORKER_ID,
+          workerAssertion: releaseAssertion,
+          leaseGeneration: 1,
+          now: observedNow,
+        });
+        expect(released).toMatchObject({ released: false, reason: "LEASE_FENCE_MISMATCH" });
+        expect(persistedLease(instance, taskId)).toEqual(before);
+      }
     });
   });
 

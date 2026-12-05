@@ -768,7 +768,7 @@ export class OrchestratorLedger extends DurableObject {
       sql.exec(
         "INSERT INTO orchestrator_schema_migrations (version, applied_at, description) VALUES (15, ?, ?)",
         Date.now(),
-        "Index non-null worker leases by tenant, project and expiry for bounded reconciliation probes",
+        "Index non-null worker leases by tenant, project and expiry for selective reconciliation probes",
       );
     });
 

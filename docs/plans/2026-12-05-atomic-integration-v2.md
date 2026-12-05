@@ -637,13 +637,14 @@ The exact-ref audit is recorded in `docs/evidence/2026-12-05-cross-repository-so
 The cross-repository program remains NO-GO until each dependency is repaired and verified on immutable producer/consumer SHAs. The unresolved semantic-search and OpenClaw executor-tenancy decisions remain hard gates for their dependent implementation only.
 
 
-## Implementation evidence — Platform proof-verification slice
+## Implementation evidence — Platform Admission Signer and Ledger trust enforcement
 
 - Follow-up Draft PR: [#596](https://github.com/mohammadrezayaghoobi123-dev/Chat-gpt/pull/596)
-- Exact head: `9a792869bb039944626b476188b482a7982c4682`; base is the unmerged Task Admission candidate branch `fix/ledger-task-admission-atomic-v15-20261203` at `b32a6f4a0385a75dc323265b1957dd6fb82b4559`.
-- TDD red evidence: test-only run `47496784520` failed because the Grant constructor allowed issuance without Scheduler and Directory proofs.
-- Exact-head Connector CI run `47497738913` passed tests, JavaScript syntax, and Wrangler configuration checks.
-- Full History Secret Scan run `47497738915`: SUCCESS on the exact PR #596 head.
-- Source changes: final Grant issuer is `platform-admission-signer`; final Grant construction verifies Ed25519 Scheduler and TenantDirectory proofs, exact canonical request binding, policy resource digest, proof digests, and distinct key material; Ledger recomputes the canonical request digest before verifying/consuming the Grant. Test fixtures cover forged Scheduler signature, cross-tenant substitution, deny decision, expiry, and request-digest substitution.
-- Important limitation: the verification primitive receives explicitly named trusted keysets as inputs. Production Signer must load those sets from its own protected registry/configuration, never from request data. The independent Signer Worker, production Scheduler/Directory proof issuance, durable JTI replay/issuance registry, key lifecycle/revocation, and runtime wiring are NOT IMPLEMENTED by this slice.
-- PR #596 remains Draft and stacked on #557; it is not merged into main and does not establish a canonical release candidate.
+- Exact head: `7b0b138f9df879787a3848d57b0feedd67fa335e`; base is the unmerged Task Admission candidate branch `fix/ledger-task-admission-atomic-v15-20261203` at `b32a6f4a0385a75dc323265b1957dd6fb82b4559`.
+- Test-first red evidence includes `47496784520` (Grant construction accepted missing Scheduler/Directory proofs) and subsequent signer/registry/ledger anti-rollback red cycles recorded in the PR history.
+- Exact-head Cloud Engineering Connector CI run `47502730743`: SUCCESS. Node tests: 237 passed; existing Cloudflare Vitest suite: 267 passed across 31 files; isolated SQLite Durable Object suite: 7 passed. JavaScript syntax checks and Wrangler dry-runs for the isolated Signer and existing Worker configurations passed.
+- Exact-head Full History Secret Scan run `47502730752`: IN PROGRESS at the last inspection; not yet accepted as a pass.
+- Source changes: isolated `platform-admission-signer/worker.js`, separate Wrangler configuration with `workers_dev = false` and no public route, SQLite Durable Object issuance registry, atomic idempotency/JTI/admission indexes, bounded replay retention and alarm pruning, monotonic keyset versions plus fingerprints, bounded `verify_only` grace, and revoked-key rejection. Request-supplied keysets are not trusted.
+- Grant claims now bind `signerKeysetVersion`. Ledger validates key status and version, rejects revoked/expired verify-only keys and newer-than-trusted grants, persists anti-rollback state in schema v21, and records the signer version in the immutable Admission Receipt. Task, Receipt, Claim Candidate, Outbox, assertion consumption, and keyset-state update remain in the Ledger transaction.
+- Remaining blockers: production Scheduler Assertion issuance, production TenantDirectory Receipt issuance, private Service Binding from Scheduler to Signer, coordinated runtime key provisioning/status distribution to Ledger, cross-repository Backend/MCP/OpenClaw contracts, independent hostile review, and runtime evidence.
+- PR #596 remains Draft and stacked on unmerged PR #557. No merge, live migration, Cloudflare binding/secret change, deployment, or Production operation occurred. This is not a mainline integration or release candidate.

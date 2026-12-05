@@ -338,7 +338,7 @@ describe("persistent Tenant Directory", () => {
     });
 
     expect(migrated).toEqual({
-      schema: { ok: true, schemaVersion: 2 },
+      schema: { ok: true, schemaVersion: 5 },
       epochTablePresent: true,
       initialEpoch: 1,
       preservedEpoch: 7,
@@ -388,7 +388,7 @@ describe("persistent Tenant Directory", () => {
     expect(outcome).toEqual({
       errorCode: "TENANT_DIRECTORY_SCHEMA_CORRUPT",
       epochCount: 0,
-      schema: { ok: true, schemaVersion: 2 },
+      schema: { ok: true, schemaVersion: 5 },
     });
   });
 
@@ -442,7 +442,7 @@ describe("persistent Tenant Directory", () => {
     });
 
     const stub = env.TENANT_DIRECTORY.get(env.TENANT_DIRECTORY.idFromName(tenantId));
-    await expect(stub.ping()).resolves.toMatchObject({ ok: true, schemaVersion: 2 });
+    await expect(stub.ping()).resolves.toMatchObject({ ok: true, schemaVersion: 5 });
   });
 
   it("advances each distinct policy scope once when membership is revoked", async () => {
@@ -678,7 +678,7 @@ describe("persistent Tenant Directory", () => {
     })).rejects.toMatchObject({ code: "TENANT_MEMBERSHIP_REQUIRED" });
   });
 
-  it("backfills a baseline scope epoch for policy rows present before schema v2", async () => {
+  it("replays the v1-to-v2 epoch backfill and v3 reservation migration", async () => {
     const tenantId = "tenant-epoch-migration";
     const principalId = "principal-epoch-migration";
     const adapters = adaptersFor(tenantId);
@@ -708,6 +708,11 @@ describe("persistent Tenant Directory", () => {
 
     const stub = env.TENANT_DIRECTORY.get(env.TENANT_DIRECTORY.idFromName(tenantId));
     await runInDurableObject(stub, instance => {
+      instance.ctx.storage.sql.exec("DROP TABLE tenant_directory_execution_start_reservations");
+      instance.ctx.storage.sql.exec("DROP TABLE tenant_directory_execution_signing_keys");
+      instance.ctx.storage.sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version=5");
+      instance.ctx.storage.sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version=4");
+      instance.ctx.storage.sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version=3");
       instance.ctx.storage.sql.exec("DROP TABLE tenant_policy_scope_epochs");
       instance.ctx.storage.sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version=2");
       instance.ensureSchema();
@@ -720,7 +725,7 @@ describe("persistent Tenant Directory", () => {
         tenantId, "project-migration", principalId, "project.read",
       ).one().epoch),
     }));
-    expect(state.ping).toEqual({ ok: true, schemaVersion: 2 });
+    expect(state.ping).toEqual({ ok: true, schemaVersion: 5 });
     expect(state.epoch).toBe(1);
 
     await runInDurableObject(stub, instance => {
@@ -749,17 +754,17 @@ describe("persistent Tenant Directory", () => {
     });
   });
 
-  it("fails closed when a schema-v2 directory has lost its policy epoch table", async () => {
+  it("fails closed when a schema-v5 directory has lost its policy epoch table", async () => {
     const tenantId = "tenant-epoch-schema-corruption";
     const stub = env.TENANT_DIRECTORY.get(env.TENANT_DIRECTORY.idFromName(tenantId));
     await runInDurableObject(stub, instance => {
-      expect(instance.ping()).toEqual({ ok: true, schemaVersion: 2 });
+      expect(instance.ping()).toEqual({ ok: true, schemaVersion: 5 });
       instance.ctx.storage.sql.exec("DROP TABLE tenant_policy_scope_epochs");
     });
     await expect(runInDurableObject(stub, instance => instance.ensureSchema()))
       .rejects.toMatchObject({ code: "TENANT_DIRECTORY_SCHEMA_CORRUPT" });
   });
-  it("fails closed when a schema-v2 policy scope has lost its epoch row", async () => {
+  it("fails closed when a schema-v5 policy scope has lost its epoch row", async () => {
     const tenantId = "tenant-epoch-row-corruption";
     const principalId = "principal-epoch-row-corruption";
     const adapters = adaptersFor(tenantId);

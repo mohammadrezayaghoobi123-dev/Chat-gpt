@@ -1,7 +1,7 @@
 import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import { createScheduledWorkerAssertion } from "../orchestrator-worker-identity.js";
+import { createTaskWithAdmission } from "./task-admission-test-helper.js";
 const NOW = 1_800_000_000_000;
 const KEY_SET = JSON.stringify({ test: "a".repeat(64) });
 const WORKER_ID = "orchestrator-scheduler";
@@ -10,14 +10,14 @@ function ledgerFor(name) {
 }
 async function createTask(instance, { taskId, state, tenantId = "tenant-alpha",
   projectId = "project-red", executorId }) {
-  instance.env.LEDGER_WORKER_ASSERTION_KEYS = KEY_SET;
-  const workerAssertion = await createScheduledWorkerAssertion(KEY_SET, "test", {
-    subject: WORKER_ID, role: "system", operation: "createTask", nowMs: NOW,
+  return createTaskWithAdmission(instance, {
+    task: { taskId, tenantId, projectId, state, version: 1,
+      createdAt: NOW, updatedAt: NOW, ...(executorId === undefined ? {} : { executorId }), agentRound: 0 },
+    idempotencyKey: "idempotency-" + taskId,
+    inputHash: "b".repeat(64),
+    now: NOW,
+    workerKeySet: KEY_SET,
   });
-  return instance.createTask({ task: { taskId, tenantId, projectId, state, version: 1,
-    createdAt: NOW, updatedAt: NOW, ...(executorId === undefined ? {} : { executorId }), agentRound: 0 },
-    idempotencyKey: "idempotency-" + taskId, inputHash: "b".repeat(64), now: NOW,
-    workerId: WORKER_ID, workerAssertion });
 }
 async function claimCandidates(instance, taskId) {
   return instance.ctx.storage.sql.exec(

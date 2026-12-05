@@ -430,9 +430,9 @@ describe("OrchestratorLedger claim admission-integrity boundary", () => {
       });
       expect(result).toEqual({ claimed: false, reason: "LEDGER_INTEGRITY_ERROR" });
       expect(instance.ctx.storage.sql.exec(
-        "SELECT worker_id, lease_generation FROM orchestrator_execution_leases WHERE task_id = ?",
+        "SELECT task_id FROM orchestrator_execution_leases WHERE task_id = ?",
         taskId,
-      ).toArray()[0]).toMatchObject({ worker_id: null, lease_generation: 0 });
+      ).toArray()).toHaveLength(0);
       expect(instance.ctx.storage.sql.exec(
         "SELECT COUNT(*) AS count FROM orchestrator_execution_start_attempts WHERE task_id = ?",
         taskId,
@@ -458,9 +458,9 @@ describe("OrchestratorLedger claim admission-integrity boundary", () => {
       });
       expect(result).toEqual({ claimed: false, reason: "LEDGER_INTEGRITY_ERROR" });
       expect(instance.ctx.storage.sql.exec(
-        "SELECT worker_id, lease_generation FROM orchestrator_execution_leases WHERE task_id = ?",
+        "SELECT task_id FROM orchestrator_execution_leases WHERE task_id = ?",
         taskId,
-      ).toArray()[0]).toMatchObject({ worker_id: null, lease_generation: 0 });
+      ).toArray()).toHaveLength(0);
       expect(instance.ctx.storage.sql.exec(
         "SELECT COUNT(*) AS count FROM orchestrator_execution_start_attempts WHERE task_id = ?",
         taskId,

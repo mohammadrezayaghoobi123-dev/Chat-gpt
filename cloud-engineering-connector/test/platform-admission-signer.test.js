@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import signer, { AdmissionIssuanceRegistry } from "../platform-admission-signer/worker.js";
 import { createPlatformAdmissionProofFixture } from "./platform-admission-proof-fixture.js";
-import { decodeTaskAdmissionGrantClaims, verifyTaskAdmissionGrant } from "../orchestrator-admission.js";
+import { decodeTaskAdmissionGrantClaims, taskAdmissionGrantDigest, verifyTaskAdmissionGrant } from "../orchestrator-admission.js";
 
 function createMemoryStorage() {
   let records = new Map();
@@ -126,4 +126,96 @@ test("independent Platform Admission Signer issues a verifiable grant from trust
   });
   assert.equal(verified.iss, "platform-admission-signer");
   assert.equal(verified.tenantId, fixture.expected.tenantId);
+  assert.equal(result.grantDigest, await taskAdmissionGrantDigest(result.grant));
+});
+
+test("idempotent retries return the exact previously persisted grant and digest", async () => {
+  const fixture = await makeRequest();
+  const first = await post(fixture.body, fixture.env);
+  const firstResult = await first.json();
+  const retry = await post(fixture.body, fixture.env);
+  const retryResult = await retry.json();
+  assert.equal(first.status, 201);
+  assert.equal(retry.status, 200);
+  assert.equal(retryResult.replayed, true);
+  assert.equal(retryResult.grant, firstResult.grant);
+  assert.equal(retryResult.grantDigest, firstResult.grantDigest);
+});
+
+test("forged Scheduler proof is rejected without consuming the valid proof or admission identity", async () => {
+  const fixture = await makeRequest();
+  const last = fixture.body.schedulerAssertion.at(-1);
+  const forged = {
+    ...fixture.body,
+    schedulerAssertion: fixture.body.schedulerAssertion.slice(0, -1) + (last === "A" ? "B" : "A"),
+  };
+  const rejected = await post(forged, fixture.env);
+  assert.equal(rejected.status, 401);
+  const valid = await post(fixture.body, fixture.env);
+  assert.equal(valid.status, 201);
+});
+
+test("caller-supplied trust keysets are rejected instead of overriding Signer-owned configuration", async () => {
+  const fixture = await makeRequest();
+  const response = await post({
+    ...fixture.body,
+    trustedSchedulerPublicKeys: fixture.env.PLATFORM_ADMISSION_SCHEDULER_PUBLIC_KEYS,
+  }, fixture.env);
+  assert.equal(response.status, 400);
+});
+
+test("revoked Scheduler key is rejected even when another active key exists", async () => {
+  const fixture = await makeRequest();
+  const keyset = JSON.parse(fixture.env.PLATFORM_ADMISSION_SCHEDULER_PUBLIC_KEYS);
+  keyset.active = keyset.test;
+  fixture.env.PLATFORM_ADMISSION_SCHEDULER_PUBLIC_KEYS = JSON.stringify(keyset);
+  fixture.env.PLATFORM_ADMISSION_SCHEDULER_KEY_STATUS = JSON.stringify({
+    test: { status: "revoked", revokedAt: Date.now() },
+    active: { status: "active" },
+  });
+  fixture.env.PLATFORM_ADMISSION_SCHEDULER_KEYSET_VERSION = "2";
+  const response = await post(fixture.body, fixture.env);
+  assert.equal(response.status, 401);
+});
+
+test("verify-only Scheduler key is accepted only before its explicit grace deadline", async () => {
+  const accepted = await makeRequest();
+  const acceptedKeys = JSON.parse(accepted.env.PLATFORM_ADMISSION_SCHEDULER_PUBLIC_KEYS);
+  acceptedKeys.active = acceptedKeys.test;
+  accepted.env.PLATFORM_ADMISSION_SCHEDULER_PUBLIC_KEYS = JSON.stringify(acceptedKeys);
+  accepted.env.PLATFORM_ADMISSION_SCHEDULER_KEY_STATUS = JSON.stringify({
+    test: { status: "verify_only", verifyOnlyUntil: Date.now() + 60_000 },
+    active: { status: "active" },
+  });
+  accepted.env.PLATFORM_ADMISSION_SCHEDULER_KEYSET_VERSION = "2";
+  assert.equal((await post(accepted.body, accepted.env)).status, 201);
+
+  const expired = await makeRequest();
+  const expiredKeys = JSON.parse(expired.env.PLATFORM_ADMISSION_SCHEDULER_PUBLIC_KEYS);
+  expiredKeys.active = expiredKeys.test;
+  expired.env.PLATFORM_ADMISSION_SCHEDULER_PUBLIC_KEYS = JSON.stringify(expiredKeys);
+  expired.env.PLATFORM_ADMISSION_SCHEDULER_KEY_STATUS = JSON.stringify({
+    test: { status: "verify_only", verifyOnlyUntil: Date.now() - 1 },
+    active: { status: "active" },
+  });
+  expired.env.PLATFORM_ADMISSION_SCHEDULER_KEYSET_VERSION = "2";
+  assert.equal((await post(expired.body, expired.env)).status, 401);
+});
+
+test("keyset version rollback is rejected before proof replay processing", async () => {
+  const fixture = await makeRequest();
+  fixture.env.PLATFORM_ADMISSION_SIGNER_KEYSET_VERSION = "2";
+  assert.equal((await post(fixture.body, fixture.env)).status, 201);
+  fixture.env.PLATFORM_ADMISSION_SIGNER_KEYSET_VERSION = "1";
+  const response = await post(fixture.body, fixture.env);
+  assert.equal(response.status, 409);
+});
+
+test("concurrent idempotent issuance returns one persisted grant", async () => {
+  const fixture = await makeRequest();
+  const responses = await Promise.all(Array.from({ length: 6 }, () => post(fixture.body, fixture.env)));
+  const statuses = responses.map(response => response.status).sort((a, b) => a - b);
+  assert.deepEqual(statuses, [200, 200, 200, 200, 200, 201]);
+  const bodies = await Promise.all(responses.map(response => response.json()));
+  assert.equal(new Set(bodies.map(body => body.grant)).size, 1);
 });

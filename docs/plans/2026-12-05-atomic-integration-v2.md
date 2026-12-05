@@ -144,6 +144,40 @@
 
 **Status:** Authority scope selected by owner. Signer custody, executor tenancy, observation coverage, implementation, and runtime behavior remain UNKNOWN/BLOCKED until independently resolved and tested. This ADR does not authorize merge, migration, deployment, Cloudflare changes, or Production activity.
 
+## Hostile implementation finding — Task Admission issuer gap (2026-12-05)
+
+**Disposition: BLOCKED / NOT IMPLEMENTED as an end-to-end issuance path.**
+
+The current candidate evidence must not be interpreted as proof that the selected Platform-global Task Admission authority exists in executable form:
+
+- PR #557 head `b32a6f4a0385a75dc323265b1957dd6fb82b4559` adds `admission-signer/worker.js`, but its exposed operations are tenant execution-key provisioning and signing of TenantDirectory-bound execution-start permits. The signer endpoints are `/internal/v1/tenant-keys` and `/internal/v1/sign`; the signing request requires a TenantDirectory assertion and is bound to tenant/project/task/start-reservation/request digest.
+- The PR #557 `identity/tenant-directory.js` uses that signer for execution-start permits. Its inspected source imports `createTenantDirectorySignerAssertion`; it does not import or call `createTaskAdmissionGrant`.
+- The PR #557 `cloudflare-test/orchestrator-ledger-admission.test.js` creates an Ed25519 keypair inside test fixtures and calls `createTaskAdmissionGrant` directly. This proves verifier behavior in tests, not a production grant-issuance authority.
+- The Ledger consumes `ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS` and verifies grants whose issuer claim is `tenant-directory`. No production issuer call path for those Task Admission grants was established in the inspected source.
+- Therefore, the separate Admission Signer currently evidenced by PR #557 is an execution-start permit signer, not yet the Platform-global Task Admission grant issuer selected by ADR-002. Do not conflate these capabilities or infer that the production grant minting path is complete.
+- PR #557 exact-head CI and Full History Secret Scan are green, but there are no submitted reviews or inline review threads. PR #557 and #426 remain diverged (265 ahead / 76 behind) with extensive overlapping files; neither is selected or integrated.
+
+### Required target trust flow before implementation
+
+1. TenantDirectory remains the policy authority and produces an independently verifiable, short-lived, operation-scoped authorization decision/receipt after checking membership and policy epochs.
+2. The Platform-global Scheduler is the control-plane coordinator. It authenticates as a fixed workload identity and binds the canonical task, tenant/project scope, action/resource, idempotency and input digests, policy decision, and execution context.
+3. A dedicated Platform Admission Signer, isolated from the public Worker and OpenClaw, verifies both the Scheduler workload provenance and the TenantDirectory authorization receipt before issuing the short-lived Platform-global Task Admission grant. The private admission-signing key is held only by this signer; consumers receive a versioned public-key set with explicit key status and rotation/revocation metadata.
+4. OrchestratorLedger verifies the exact grant and consumes its JTI/replay identity in the same SQLite transaction as Task, Admission Receipt, Claim Candidate, and Outbox writes. Invalid, stale, substituted, revoked, or replayed grants cause zero partial mutation.
+5. The existing tenant execution-start signer remains a distinct capability unless a separately reviewed design proves safe key and protocol separation. Task Admission and execution-start signing must not share implicit authorization semantics.
+
+### Additional hostile acceptance tests
+
+- Scheduler workload identity is forged, expired, revoked, or from an unauthorized service.
+- Valid TenantDirectory receipt is replayed, expired, policy-epoch stale, or substituted across tenant/project/task/action/resource.
+- Valid Scheduler assertion is paired with an invalid or mismatched Directory receipt.
+- Signer receives direct public/MCP/OpenClaw invocation or an unsupported signing operation.
+- Active/verify-only/revoked key states and key rotation overlap are tested; revoked keys cannot mint or verify new grants outside the documented historical-verification policy.
+- Duplicate JTI, idempotency conflict, concurrent issuance, signer outage, retry, and signer recovery have deterministic outcomes.
+- The grant is bound to the exact canonical Task digest and cannot be reused after task mutation.
+- No private signing key is exposed in Worker, TenantDirectory, MCP Hub, OpenClaw, logs, artifacts, or repository files.
+
+**Owner decision still required:** approve this split-authority custody model (TenantDirectory policy receipt + Platform-global Scheduler identity + isolated Platform Admission Signer) before implementation. This is the narrowest design that preserves the selected global Scheduler control-plane authority without allowing a global credential to bypass tenant policy.
+
 ## Task 2: Close Chat-gpt Task Admission provenance and proof binding
 
 **Files:**

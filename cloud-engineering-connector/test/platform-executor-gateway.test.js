@@ -689,3 +689,38 @@ test("Executor transition rejects unknown Ledger failure reason codes", async ()
   assert.equal(response.status, 503);
   assert.deepEqual(await response.json(), { error: "EXECUTOR_TASK_PROJECTION_UNAVAILABLE" });
 });
+
+test("Executor state projection defaults a missing legacy agentRound to zero", async () => {
+  const { env } = makeEnv({
+    ledger: {
+      async readExecutionState(input) {
+        const now = Date.now();
+        return {
+          read: true,
+          workerId: input.workerId,
+          task: {
+            taskId: input.taskId,
+            tenantId: input.tenantId,
+            projectId: input.projectId,
+            state: "SCHEDULED",
+            version: 1,
+            createdAt: now,
+            updatedAt: now,
+            executorId: input.workerId,
+          },
+          lease: null,
+          leaseCurrent: false,
+          observedAt: now,
+        };
+      },
+    },
+  });
+  const response = await worker.fetch(request("/v1/executor/state", {
+    tenantId: TENANT_ID,
+    projectId: PROJECT_ID,
+    taskId: TASK_ID,
+  }), env);
+  assert.equal(response.status, 200, JSON.stringify(await response.clone().json()));
+  const result = await response.json();
+  assert.equal(result.task.agentRound, 0);
+});

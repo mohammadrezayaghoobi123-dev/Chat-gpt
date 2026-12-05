@@ -1198,6 +1198,40 @@ describe("OrchestratorLedger atomic execution-start reservation", () => {
     });
   });
 
+  it("rejects committed claim replay after immutable Task assignment drift", async () => {
+    const ledger = ledgerFor("execution-start-committed-replay-task-drift");
+    const taskId = "execution-start-committed-replay-task-drift-task";
+    const claimOperationId = "claim-operation-committed-replay-task-drift-" + taskId;
+
+    await runInDurableObject(ledger, async instance => {
+      const { now } = await makeTask(instance, taskId);
+      const claimNow = Math.max(now + 1, Date.now());
+      const firstAssertion = await agentAssertion("claimTask", taskId, claimNow, claimOperationId);
+      const first = await claim(instance, taskId, claimNow, firstAssertion, 30_000, claimOperationId);
+      expect(first).toMatchObject({ claimed: true, leaseGeneration: 1 });
+
+      const taskRow = instance.ctx.storage.sql.exec(
+        "SELECT task_json FROM orchestrator_tasks WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
+        taskId, TENANT_ID, PROJECT_ID,
+      ).toArray()[0];
+      const mutated = JSON.parse(taskRow.task_json);
+      mutated.executorId = "attacker-worker";
+      instance.ctx.storage.sql.exec(
+        "UPDATE orchestrator_tasks SET task_json = ? WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
+        JSON.stringify(mutated), taskId, TENANT_ID, PROJECT_ID,
+      );
+
+      const retryNow = claimNow + 1;
+      const retryAssertion = await agentAssertion("claimTask", taskId, retryNow, claimOperationId);
+      const replay = await claim(instance, taskId, retryNow, retryAssertion, 30_000, claimOperationId);
+      expect(replay).toEqual({ claimed: false, reason: "LEDGER_INTEGRITY_ERROR" });
+      expect(leaseRow(instance, taskId)).toMatchObject({
+        worker_id: WORKER_ID,
+        lease_generation: 1,
+      });
+    });
+  });
+
   it("replays the same committed Lease for concurrent requests with one claim operation ID", async () => {
     const ledger = ledgerFor("execution-start-concurrent-same-operation-replay");
     const taskId = "execution-start-concurrent-same-operation-task";

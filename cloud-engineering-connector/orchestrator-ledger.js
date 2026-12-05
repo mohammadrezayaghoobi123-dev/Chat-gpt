@@ -2417,7 +2417,10 @@ export class OrchestratorLedger extends DurableObject {
         );
         const operationTask = operationIntegrity.task;
         const operationExecutor = operationTask?.executorId ?? operationTask?.assignedAgentId;
-        if (!operationIntegrity.valid || !operationTaskRow || !operationAdmissionReceiptRow || !operationLease ||
+        if (!operationIntegrity.valid) {
+          return { ok: false, reason: "LEDGER_INTEGRITY_ERROR" };
+        }
+        if (!operationTaskRow || !operationAdmissionReceiptRow || !operationLease ||
             operationExecutor !== workerId ||
             operationReceipt.lease_generation !== operationLease.lease_generation ||
             operationReceipt.start_reservation_id !== operationLease.start_reservation_id ||

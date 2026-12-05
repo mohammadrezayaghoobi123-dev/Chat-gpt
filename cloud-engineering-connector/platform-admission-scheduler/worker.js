@@ -669,9 +669,12 @@ export default {
   },
 
   async scheduled(controller, env) {
-    if (!controller || controller.type !== "scheduled" ||
-        !Number.isSafeInteger(controller.scheduledTime) || controller.scheduledTime < 1) {
-      throw new TypeError("A valid Cloudflare Scheduled Event is required.");
+    // Cloudflare ScheduledController exposes scheduledTime and cron; it does not
+    // define an Event.type discriminator. The platform invokes this handler only
+    // for a configured cron trigger, so validate the documented controller shape.
+    if (!controller || !Number.isSafeInteger(controller.scheduledTime) || controller.scheduledTime < 1 ||
+        (controller.cron !== undefined && typeof controller.cron !== "string")) {
+      throw new TypeError("A valid Cloudflare ScheduledController is required.");
     }
     const queue = queueStub(env);
     const intents = await queue.claimBatch(Date.now(), MAX_BATCH_SIZE, CLAIM_LEASE_MS);

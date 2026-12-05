@@ -255,7 +255,10 @@ function taskAdmissionIntegrityFromRows(row, receiptRows, { taskId, tenantId, pr
     }
     const admittedTask = parseJson(snapshotJson, "admitted task snapshot");
     // Older Task rows may omit agentRound; the pre-v23 semantic default is zero.
-    const taskAgentRound = task.agentRound ?? 0;
+    // Only an absent property receives the pre-v23 default; explicit null is malformed.
+    const hasTaskAgentRound = task && typeof task === "object" &&
+      Object.prototype.hasOwnProperty.call(task, "agentRound");
+    const taskAgentRound = hasTaskAgentRound ? task.agentRound : 0;
     const immutableTaskProjection = value => {
       const projection = { ...value };
       for (const key of ["state", "version", "updatedAt", "agentRound", "lastTransition", "lastAgentRound"]) {
@@ -1496,8 +1499,7 @@ export class OrchestratorLedger extends DurableObject {
           "WHEN json_type(task_json, '$.agentRound') = 'integer' " +
           "AND json_extract(task_json, '$.agentRound') BETWEEN 0 AND 4 " +
           "THEN json_extract(task_json, '$.agentRound') " +
-          "WHEN json_type(task_json, '$.agentRound') IS NULL OR " +
-          "json_type(task_json, '$.agentRound') = 'null' THEN 0 ELSE -1 END",
+          "WHEN json_type(task_json, '$.agentRound') IS NULL THEN 0 ELSE -1 END",
         );
       }
       if (!applied) {

@@ -322,3 +322,10 @@ The design requires hostile tests for forged Scheduler identity, forged/stale Di
 The integration remains a multi-repository program, not a physical repository merge. Backend owns BrainEntry; TenantDirectory owns membership and project policy; OrchestratorLedger owns Task/Lease/Outbox; MCP Hub is a typed client; OpenClaw is an executor; independent authorities own their respective signatures. Each repository remains an independent release unit.
 
 Open decisions continue to block only their dependent work: OpenClaw executor tenancy/identity and observation coverage; semantic-search product behavior while the Backend route is HTTP 501; and runtime observation/activation criteria. These must not be guessed or silently implemented.
+
+
+## Scheduler provenance — required isolation refinement
+
+The Platform Admission Signer design requires a dedicated Scheduler Worker deployment with no public `fetch` handler, public route, or webhook-triggered entry path. It may be invoked only by a platform-controlled scheduled Workflow/Cron trigger and must reject invocations lacking platform-generated schedule metadata. Its Ed25519 private workload key is provisioned only to that Scheduler deployment; the independent Platform Admission Signer receives only the corresponding public key set. The public connector Worker must not possess the Scheduler private key or expose an assertion-minting path.
+
+The Scheduler Assertion binds a canonical request digest, fixed operation, exact tenant/project/task/admission scope, issuer, audience, time window, key ID, and JTI. Service Binding is private transport, not caller authentication. Cloudflare Access context does not propagate through Service Bindings, so it is not an acceptable substitute for the signed assertion. The Signer verifies the assertion and TenantDirectory receipt independently.

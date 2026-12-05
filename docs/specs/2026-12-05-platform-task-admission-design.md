@@ -68,11 +68,11 @@ The Scheduler Assertion is a signed, short-lived, one-operation proof. Required 
 Validation:
 1. The Scheduler public-key set is loaded only from Signer-owned trusted configuration/registry; the request body may carry the assertion token but never an authoritative public-key set.
 2. Signature and key status are verified against the Scheduler trust set.
-2. Issuer, audience, subject, and operation must match fixed policy.
-3. Request digest and all repeated scope claims must equal the canonical request.
-4. Issue/expiry window and maximum lifetime are enforced.
-5. JTI replay is rejected at the Signer issuance boundary.
-6. A caller-supplied identity field or a static helper allowlist is not proof of actual Scheduler provenance. The source of the assertion key and invocation path must be separately authenticated and threat-reviewed.
+3. Issuer, audience, subject, and operation must match fixed policy.
+4. Request digest and all repeated scope claims must equal the canonical request.
+5. Issue/expiry window and maximum lifetime are enforced.
+6. JTI replay is rejected at the Signer issuance boundary.
+7. A caller-supplied identity field or a static helper allowlist is not proof of actual Scheduler provenance. The source of the assertion key and invocation path must be separately authenticated and threat-reviewed.
 
 
 

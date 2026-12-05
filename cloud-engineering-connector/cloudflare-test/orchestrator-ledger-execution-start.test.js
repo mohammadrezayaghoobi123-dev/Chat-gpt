@@ -127,7 +127,7 @@ describe("OrchestratorLedger atomic execution-start reservation", () => {
     const ledger = ledgerFor("execution-start-valid-atomic");
     await runInDurableObject(ledger, async instance => {
       const taskId = "execution-start-valid-task";
-      const { now } = await makeTask(instance, taskId);
+      const { now, created } = await makeTask(instance, taskId);
       const claimOperationId = "claim-operation-" + taskId;
       const workerAssertion = await agentAssertion("claimTask", taskId, now + 1, claimOperationId);
       const result = await claim(instance, taskId, now + 1, workerAssertion, 30_000, claimOperationId);
@@ -139,6 +139,7 @@ describe("OrchestratorLedger atomic execution-start reservation", () => {
         startReservationId: expect.stringMatching(/^start-/),
         executionPermitJti: expect.stringMatching(/^esp-/),
         claimOperationId,
+        admissionReceipt: created.admissionReceipt,
       });
       const lease = leaseRow(instance, taskId);
       expect(lease).toMatchObject({
@@ -363,7 +364,7 @@ describe("OrchestratorLedger atomic execution-start reservation", () => {
     const ledger = ledgerFor("execution-start-lost-ack-retry");
     await runInDurableObject(ledger, async instance => {
       const taskId = "execution-start-retry-task";
-      const { now } = await makeTask(instance, taskId);
+      const { now, created } = await makeTask(instance, taskId);
       const claimOperationId = "claim-operation-lost-ack-" + taskId;
       const firstAssertion = await agentAssertion("claimTask", taskId, now + 1, claimOperationId);
       const first = await claim(instance, taskId, now + 1, firstAssertion, 30_000, claimOperationId);
@@ -380,7 +381,9 @@ describe("OrchestratorLedger atomic execution-start reservation", () => {
         startReservationId: first.startReservationId,
         executionPermitJti: first.executionPermitJti,
         claimOperationId,
+        admissionReceipt: created.admissionReceipt,
       });
+      expect(retry.admissionReceipt).toEqual(first.admissionReceipt);
       expect(leaseRow(instance, taskId)).toEqual(before);
       expect(startReceiptRows(instance, taskId)).toHaveLength(1);
       expect(instance.ctx.storage.sql.exec(

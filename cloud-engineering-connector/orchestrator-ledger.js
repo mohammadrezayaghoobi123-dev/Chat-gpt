@@ -2103,13 +2103,17 @@ export class OrchestratorLedger extends DurableObject {
           "SELECT * FROM orchestrator_tasks WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
           operationReceipt.task_id, tenantId, projectId,
         ).toArray()[0];
+        const operationAdmissionReceiptRow = sql.exec(
+          "SELECT * FROM orchestrator_task_admission_receipts WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
+          operationReceipt.task_id, tenantId, projectId,
+        ).toArray()[0];
         const operationLease = sql.exec(
           "SELECT * FROM orchestrator_execution_leases WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
           operationReceipt.task_id, tenantId, projectId,
         ).toArray()[0];
         const operationTask = operationTaskRow ? taskFromRow(operationTaskRow) : null;
         const operationExecutor = operationTask?.executorId ?? operationTask?.assignedAgentId;
-        if (!operationTaskRow || !operationLease ||
+        if (!operationTaskRow || !operationAdmissionReceiptRow || !operationLease ||
             operationExecutor !== workerId ||
             operationReceipt.lease_generation !== operationLease.lease_generation ||
             operationReceipt.start_reservation_id !== operationLease.start_reservation_id ||
@@ -2127,6 +2131,7 @@ export class OrchestratorLedger extends DurableObject {
             claimed: true,
             replay: true,
             task: operationTask,
+            admissionReceipt: taskAdmissionReceiptFromRow(operationAdmissionReceiptRow),
             workerId,
             leaseGeneration: operationLease.lease_generation,
             leaseUntil: operationLease.lease_until,
@@ -2275,6 +2280,7 @@ export class OrchestratorLedger extends DurableObject {
               claimed: true,
               replay: true,
               task: taskProjection,
+              admissionReceipt,
               workerId,
               leaseGeneration: lease.lease_generation,
               leaseUntil: lease.lease_until,
@@ -2763,6 +2769,7 @@ export class OrchestratorLedger extends DurableObject {
             claimed: true,
             replay: true,
             task: currentTaskRow ? taskFromRow(currentTaskRow) : preflight.taskProjection,
+            admissionReceipt: preflight.admissionReceipt,
             workerId,
             leaseGeneration: currentLease.lease_generation,
             leaseUntil: currentLease.lease_until,
@@ -2892,6 +2899,7 @@ export class OrchestratorLedger extends DurableObject {
       return {
         claimed: true,
         task: preflight.taskProjection,
+        admissionReceipt: preflight.admissionReceipt,
         workerId,
         leaseGeneration: preflight.leaseGeneration,
         leaseUntil: confirmedNowMs + leaseMs,

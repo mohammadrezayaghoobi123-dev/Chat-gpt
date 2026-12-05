@@ -193,3 +193,68 @@ describe("OrchestratorLedger Executor state reconciliation", () => {
       expect(result).toMatchObject({ read: true, task: { state: "REVIEW_PENDING" }, leaseCurrent: false });
     });
   });
+
+
+it("atomically releases the Executor lease when handing a Task to independent verification", async () => {
+  const ledger = ledgerFor("executor-state-verification-handoff");
+  await runInDurableObject(ledger, async instance => {
+    const taskId = "executor-verification-handoff-task";
+    await createAssignedTask(instance, taskId);
+    const claimNow = NOW + 1;
+    const claimOperationId = "claim-executor-verification-handoff";
+    const claimAssertion = await createAgentWorkerAssertion(KEY_SET, "test", {
+      subject: WORKER_ID, operation: "claimTask", tenantId: TENANT_ID,
+      projectId: PROJECT_ID, taskId, claimOperationId, nowMs: claimNow,
+    });
+    const claimed = await instance.claimTask({
+      taskId, tenantId: TENANT_ID, projectId: PROJECT_ID,
+      workerId: WORKER_ID, workerAssertion: claimAssertion,
+      claimOperationId, leaseMs: 30_000, now: claimNow,
+    });
+    expect(claimed).toMatchObject({ claimed: true, leaseGeneration: 1 });
+
+    const runningNow = claimNow + 1;
+    const runningAssertion = await createAgentWorkerAssertion(KEY_SET, "test", {
+      subject: WORKER_ID, operation: "transitionTask", tenantId: TENANT_ID,
+      projectId: PROJECT_ID, taskId, nowMs: runningNow,
+    });
+    const running = await instance.transitionTask({
+      taskId, tenantId: TENANT_ID, projectId: PROJECT_ID,
+      workerId: WORKER_ID, workerAssertion: runningAssertion,
+      leaseGeneration: 1, expectedVersion: 1, expectedState: "SCHEDULED",
+      nextState: "RUNNING",
+      actor: { id: WORKER_ID, role: "agent", authenticated: true, identityVerified: true },
+      evidence: {}, now: runningNow,
+    });
+    expect(running).toMatchObject({ updated: true, task: { state: "RUNNING", version: 2 } });
+
+    const verifyingNow = runningNow + 1;
+    const verifyingAssertion = await createAgentWorkerAssertion(KEY_SET, "test", {
+      subject: WORKER_ID, operation: "transitionTask", tenantId: TENANT_ID,
+      projectId: PROJECT_ID, taskId, nowMs: verifyingNow,
+    });
+    const verifying = await instance.transitionTask({
+      taskId, tenantId: TENANT_ID, projectId: PROJECT_ID,
+      workerId: WORKER_ID, workerAssertion: verifyingAssertion,
+      leaseGeneration: 1, expectedVersion: 2, expectedState: "RUNNING",
+      nextState: "VERIFYING",
+      actor: { id: WORKER_ID, role: "agent", authenticated: true, identityVerified: true },
+      evidence: { resultDigest: "e".repeat(64) }, now: verifyingNow,
+    });
+    expect(verifying).toMatchObject({ updated: true, task: { state: "VERIFYING", version: 3 } });
+
+    const lease = await instance.ctx.storage.sql.exec(
+      "SELECT worker_id, lease_until, lease_generation FROM orchestrator_execution_leases WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
+      taskId, TENANT_ID, PROJECT_ID,
+    ).one();
+    expect(lease).toEqual({ worker_id: null, lease_until: 0, lease_generation: 1 });
+
+    const readNow = verifyingNow + 1;
+    const readAssertion = await assertionFor(WORKER_ID, taskId, readNow);
+    const state = await instance.readExecutionState({
+      taskId, tenantId: TENANT_ID, projectId: PROJECT_ID,
+      workerId: WORKER_ID, workerAssertion: readAssertion, now: readNow,
+    });
+    expect(state).toMatchObject({ read: true, task: { state: "VERIFYING" }, leaseCurrent: false });
+  });
+});

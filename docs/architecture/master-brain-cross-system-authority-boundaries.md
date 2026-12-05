@@ -20,7 +20,7 @@ Define which repository owns each state and prevent the four-repository system f
 1. TenantDirectory is the membership/policy authority for platform Task admission.
 2. Orchestrator Ledger is the sole authority for platform Task creation, claim, Lease generation, renewal, fencing, settlement, Outbox and UNKNOWN reconciliation.
 3. OpenClaw is the Executor. It uses its existing Agent Run Admission lifecycle to bind a Ledger-verified claim to one run.
-4. Master Brain Backend owns BrainEntry/memory semantics only after its runtime implementation and API contract are verified. It does not own platform Task or Lease state.
+4. Master Brain Backend owns BrainEntry/memory semantics and, under the approved AT-002 A+C target architecture, the logical Artifact Registry (artifact identity, immutable manifest lifecycle, tenant/project/task authorization, retention policy, and manifest issuance) only after its runtime implementation, persistence, tenant-authorization contract, and signing-key trust path are verified. This Artifact Registry authority does not transfer Task/Lease ownership: Orchestrator Ledger remains the sole owner of platform Task and Lease state. Until those runtime gates pass, Backend Artifact Registry ownership is a target boundary, not an implemented capability.
 5. MCP Hub is a memory-tool adapter. It must not be used as a substitute for the authenticated Ledger API. Its current API contract only describes Brain memory endpoints.
 
 ## Non-equivalences
@@ -81,6 +81,17 @@ PR #600 and PR #602 are both CI-green against PR #599 independently, but neither
 - Preserve current memory tool contracts.
 - Align semantic search behavior to the actual Backend implementation.
 - Do not add Task/Lease tools unless a separate adapter contract and authority boundary are explicitly designed; do not make MCP Hub a Ledger owner.
+
+## AT-002 Artifact authority — approved target, not yet implemented
+
+The approved architecture combines:
+
+- **A — Backend logical authority:** Master Brain Backend owns the tenant-scoped Artifact Registry and its immutable manifest lifecycle, authorization, retention, and signed manifest issuance, subject to runtime and security gates.
+- **C — Independent durable storage:** a replaceable storage adapter owns physical artifact bytes, immutable writes, fresh read-back, digest verification, and recovery.
+
+The Backend is not the physical blob store; Storage is not the logical policy authority; Ledger stores only verified manifest references and remains the Task/Lease state owner. OpenClaw remains the Executor and MCP Hub remains a memory-tool adapter.
+
+The normative details and hostile acceptance matrix are in `docs/architecture/2026-12-06-at002-artifact-ownership-contract.md`. This target decision does not establish that the Backend runtime or durable storage adapter currently exists.
 
 ## Newly confirmed runtime blockers
 

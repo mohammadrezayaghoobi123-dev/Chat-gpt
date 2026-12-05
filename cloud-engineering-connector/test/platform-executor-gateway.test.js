@@ -16,7 +16,7 @@ const digest = value => createHash("sha256").update(value).digest("hex");
 
 function makeEnv({ status = "active", rateLimit = async () => ({ success: true }), ledger = {} } = {}) {
   const calls = [];
-  const stub = Object.fromEntries(Object.entries({
+  const stub = {
     async claimTask(input) {
       calls.push(["claimTask", input]);
       return {
@@ -39,12 +39,16 @@ function makeEnv({ status = "active", rateLimit = async () => ({ success: true }
       calls.push(["releaseLease", input]);
       return { released: true, leaseGeneration: input.leaseGeneration };
     },
+    async readExecutionState(input) {
+      calls.push(["readExecutionState", input]);
+      return { read: true, workerId: input.workerId, task: { taskId: input.taskId, tenantId: input.tenantId, projectId: input.projectId }, lease: { leaseGeneration: 3, leaseUntil: Date.now() + 30_000 }, leaseCurrent: true };
+    },
     async transitionTask(input) {
       calls.push(["transitionTask", input]);
       return { updated: true, task: { taskId: input.taskId, state: input.nextState, version: input.expectedVersion + 1 } };
     },
     ...ledger,
-  }).entries());
+  };
   const env = {
     OPENCLAW_EXECUTOR_CREDENTIALS: canonicalJson({
       "openclaw-kid": {
@@ -214,5 +218,41 @@ test("Executor rate limiting fails closed", async () => {
     leaseMs: 30_000,
   }), env);
   assert.equal(response.status, 503);
+  assert.equal(calls.length, 0);
+});
+
+
+test("Executor state reads are authenticated, scoped and Ledger-owned", async () => {
+  const { env, calls } = makeEnv();
+  const response = await worker.fetch(request("/v1/executor/state", {
+    tenantId: TENANT_ID,
+    projectId: PROJECT_ID,
+    taskId: TASK_ID,
+  }), env);
+  assert.equal(response.status, 200);
+  const result = await response.json();
+  assert.equal(result.read, true);
+  assert.equal(result.workerId, WORKER_ID);
+  assert.equal(calls[0][0], "readExecutionState");
+  const verified = await verifyWorkerAssertion(KEY_SET, calls[0][1].workerAssertion, {
+    subject: WORKER_ID,
+    role: "agent",
+    operation: "readExecutionState",
+    tenantId: TENANT_ID,
+    projectId: PROJECT_ID,
+    taskId: TASK_ID,
+    nowMs: Date.now(),
+  });
+  assert.equal(verified.operation, "readExecutionState");
+});
+
+test("revoked Executor credentials cannot read or mutate Ledger state", async () => {
+  const { env, calls } = makeEnv({ status: "revoked" });
+  const response = await worker.fetch(request("/v1/executor/state", {
+    tenantId: TENANT_ID,
+    projectId: PROJECT_ID,
+    taskId: TASK_ID,
+  }), env);
+  assert.equal(response.status, 401);
   assert.equal(calls.length, 0);
 });

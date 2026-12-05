@@ -1,4 +1,6 @@
-# OpenClaw Executor Ledger Contract — Hostile Tests
+# OpenClaw Executor Ledger Contract — Hostile Test Plan
+
+**Status:** planned coverage, not a completed end-to-end test report. The current candidate has 11 Gateway-focused tests and 5 Durable Object owner-path tests; these do not prove the full 20-case cross-repository runtime contract. OpenClaw runtime polling, lease-controller and tool-boundary integration are not implemented in this candidate.
 
 Run against the real Orchestrator Ledger owner methods, with deterministic Durable Object tests.
 

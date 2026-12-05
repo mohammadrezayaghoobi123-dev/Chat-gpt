@@ -16,6 +16,7 @@ describe("OrchestratorLedger readiness and integrity diagnostics", () => {
       expect(result.ok).toBe(true);
       expect(result.schemaVersion).toBe(22);
       expect(result.storage.requiredTables).toBe(true);
+      expect(result.storage.requiredColumns).toBe(true);
       const migrations = instance.ctx.storage.sql.exec(
         "SELECT version, description FROM orchestrator_schema_migrations WHERE version IN (18, 22) ORDER BY version",
       ).toArray();

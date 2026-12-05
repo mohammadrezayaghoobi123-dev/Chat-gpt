@@ -1483,11 +1483,16 @@ export class OrchestratorLedger extends DurableObject {
       "orchestrator_execution_start_fence_events",
       "orchestrator_execution_start_attempts",
     ].every(name => tableNames.has(name));
+    const admissionReceiptColumns = new Set(
+      sql.exec("PRAGMA table_info(orchestrator_task_admission_receipts)").toArray().map(row => row.name),
+    );
+    const requiredColumnsOk = admissionReceiptColumns.has("task_snapshot_json");
     return {
-      ok: Number(result.ok) === 1 && requiredTablesOk,
+      ok: Number(result.ok) === 1 && requiredTablesOk && requiredColumnsOk,
       schemaVersion: 22,
       storage: {
         requiredTables: requiredTablesOk,
+        requiredColumns: requiredColumnsOk,
       },
     };
   }

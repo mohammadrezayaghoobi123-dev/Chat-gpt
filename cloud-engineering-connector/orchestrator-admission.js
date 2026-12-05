@@ -183,6 +183,13 @@ export async function admissionTextDigest(value) {
   return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
 }
 
+export async function taskAdmissionProofDigest(value) {
+  if (typeof value !== "string" || value.length < 1 || value.length > 3072 ||
+      value.trim() !== value || /[\u0000-\u001f\u007f]/.test(value)) throw reject();
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
+  return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+}
+
 function encodeBase64Url(bytes) {
   let binary = "";
   for (const byte of bytes) binary += String.fromCharCode(byte);
@@ -463,7 +470,7 @@ async function verifySignedAdmissionProof(publicKeySet, token, prefix, issuer, a
   if (!valid) throw reject();
   return Object.freeze({
     claims: Object.freeze({ ...claims }),
-    digest: await admissionTextDigest(token),
+    digest: await taskAdmissionProofDigest(token),
   });
 }
 

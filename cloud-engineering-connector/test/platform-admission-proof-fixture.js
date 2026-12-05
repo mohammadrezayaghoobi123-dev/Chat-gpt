@@ -73,9 +73,9 @@ export async function createPlatformAdmissionProofFixture(expected, nowMs = expe
   const directoryReceipt = await signProof("pdr1", directoryClaims, directory.privateKey);
   return {
     schedulerAssertion,
-    schedulerPublicKeys: scheduler.publicKeys,
+    trustedSchedulerPublicKeys: scheduler.publicKeys,
     directoryReceipt,
-    directoryPublicKeys: directory.publicKeys,
+    trustedDirectoryPublicKeys: directory.publicKeys,
     requestDigest,
     schedulerAssertionDigest: await taskAdmissionProofDigest(schedulerAssertion),
     directoryReceiptDigest: await taskAdmissionProofDigest(directoryReceipt),

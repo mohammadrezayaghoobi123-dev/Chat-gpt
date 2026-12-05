@@ -14,7 +14,7 @@ describe("OrchestratorLedger readiness and integrity diagnostics", () => {
       const result = instance.ping();
 
       expect(result.ok).toBe(true);
-      expect(result.schemaVersion).toBe(22);
+      expect(result.schemaVersion).toBe(23);
       expect(result.storage.requiredTables).toBe(true);
       expect(result.storage.requiredColumns).toBe(true);
       const migrations = instance.ctx.storage.sql.exec(
@@ -27,6 +27,14 @@ describe("OrchestratorLedger readiness and integrity diagnostics", () => {
         "PRAGMA table_info(orchestrator_task_admission_receipts)",
       ).toArray().map(row => row.name));
       expect(receiptColumns.has("task_snapshot_json")).toBe(true);
+      const taskColumns = new Set(instance.ctx.storage.sql.exec(
+        "PRAGMA table_info(orchestrator_tasks)",
+      ).toArray().map(row => row.name));
+      expect(taskColumns.has("agent_round")).toBe(true);
+      const agentRoundMigration = instance.ctx.storage.sql.exec(
+        "SELECT description FROM orchestrator_schema_migrations WHERE version = 23",
+      ).toArray()[0];
+      expect(agentRoundMigration.description).toContain("agentRound independently");
       expect(result.storage).not.toHaveProperty("integrityCheck");
       expect(execSpy.mock.calls.some(([statement]) =>
         String(statement).toLowerCase().includes("quick_check")

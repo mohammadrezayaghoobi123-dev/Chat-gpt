@@ -268,6 +268,8 @@ function taskAdmissionIntegrityFromRows(row, receiptRows, { taskId, tenantId, pr
       task.taskId === taskId && task.tenantId === tenantId && task.projectId === projectId &&
       task.state === row.state && task.version === row.version &&
       task.createdAt === row.created_at && task.updatedAt === row.updated_at &&
+      Number.isSafeInteger(row.agent_round) && row.agent_round >= 0 && row.agent_round <= 4 &&
+      task.agentRound === row.agent_round &&
       canonicalJson(immutableTaskProjection(task)) === canonicalJson(immutableTaskProjection(admittedTask));
     const validReceipt = admissionReceipt.taskId === taskId &&
       admissionReceipt.tenantId === tenantId && admissionReceipt.projectId === projectId &&
@@ -1474,6 +1476,41 @@ export class OrchestratorLedger extends DurableObject {
     if (!admittedSnapshotColumns.has("task_snapshot_json")) {
       throw fail("Schema version 22 requires immutable Task admission snapshots.", "LEDGER_SCHEMA_CORRUPT");
     }
+
+    // Schema v23: persist agentRound independently so the execution-round cap
+    // cannot be bypassed by editing only the Task JSON projection.
+    this.ctx.storage.transactionSync(() => {
+      const applied = sql.exec(
+        "SELECT version FROM orchestrator_schema_migrations WHERE version = 23",
+      ).toArray()[0];
+      const columns = new Set(
+        sql.exec("PRAGMA table_info(orchestrator_tasks)").toArray().map(row => row.name),
+      );
+      if (!columns.has("agent_round")) {
+        sql.exec("ALTER TABLE orchestrator_tasks ADD COLUMN agent_round INTEGER NOT NULL DEFAULT 0");
+        sql.exec(
+          "UPDATE orchestrator_tasks SET agent_round = CASE " +
+          "WHEN json_type(task_json, '$.agentRound') = 'integer' " +
+          "AND json_extract(task_json, '$.agentRound') BETWEEN 0 AND 4 " +
+          "THEN json_extract(task_json, '$.agentRound') " +
+          "WHEN json_type(task_json, '$.agentRound') IS NULL OR " +
+          "json_type(task_json, '$.agentRound') = 'null' THEN 0 ELSE -1 END",
+        );
+      }
+      if (!applied) {
+        sql.exec(
+          "INSERT INTO orchestrator_schema_migrations (version, applied_at, description) VALUES (23, ?, ?)",
+          Date.now(),
+          "Persist the bounded Task agentRound independently and fail closed on Task/index divergence",
+        );
+      }
+    });
+    const taskColumnsV23 = new Set(
+      sql.exec("PRAGMA table_info(orchestrator_tasks)").toArray().map(row => row.name),
+    );
+    if (!taskColumnsV23.has("agent_round")) {
+      throw fail("Schema version 23 requires an independent Task agent-round column.", "LEDGER_SCHEMA_CORRUPT");
+    }
   }
 
   ping() {
@@ -1498,10 +1535,14 @@ export class OrchestratorLedger extends DurableObject {
     const admissionReceiptColumns = new Set(
       sql.exec("PRAGMA table_info(orchestrator_task_admission_receipts)").toArray().map(row => row.name),
     );
-    const requiredColumnsOk = admissionReceiptColumns.has("task_snapshot_json");
+    const taskColumns = new Set(
+      sql.exec("PRAGMA table_info(orchestrator_tasks)").toArray().map(row => row.name),
+    );
+    const requiredColumnsOk = admissionReceiptColumns.has("task_snapshot_json") &&
+      taskColumns.has("agent_round");
     return {
       ok: Number(result.ok) === 1 && requiredTablesOk && requiredColumnsOk,
-      schemaVersion: 22,
+      schemaVersion: 23,
       storage: {
         requiredTables: requiredTablesOk,
         requiredColumns: requiredColumnsOk,
@@ -1828,10 +1869,10 @@ export class OrchestratorLedger extends DurableObject {
       }
 
       sql.exec(
-        "INSERT INTO orchestrator_tasks (task_id, idempotency_key, input_hash, state, version, task_json, created_at, updated_at, tenant_id, project_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO orchestrator_tasks (task_id, idempotency_key, input_hash, state, version, task_json, created_at, updated_at, tenant_id, project_id, agent_round) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         normalizedTask.taskId, scopedIdempotencyKey, inputHash, normalizedTask.state,
         normalizedTask.version, taskJson, normalizedTask.createdAt, normalizedTask.updatedAt,
-        normalizedTask.tenantId, normalizedTask.projectId,
+        normalizedTask.tenantId, normalizedTask.projectId, normalizedTask.agentRound,
       );
 
       sql.exec(
@@ -3302,14 +3343,15 @@ export class OrchestratorLedger extends DurableObject {
         lastAgentRound: { from: expectedRound, to: nextRound, workerId, leaseGeneration, occurredAt: now },
       };
       sql.exec(
-        "UPDATE orchestrator_tasks SET version = ?, task_json = ?, updated_at = ? WHERE task_id = ? AND tenant_id = ? AND project_id = ? AND version = ?",
-        next.version, serializeBounded(next, "task"), now, taskId, tenantId, projectId, expectedVersion,
+        "UPDATE orchestrator_tasks SET version = ?, task_json = ?, updated_at = ?, agent_round = ? WHERE task_id = ? AND tenant_id = ? AND project_id = ? AND version = ?",
+        next.version, serializeBounded(next, "task"), now, nextRound, taskId, tenantId, projectId, expectedVersion,
       );
       const persisted = sql.exec(
         "SELECT * FROM orchestrator_tasks WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
         taskId, tenantId, projectId,
       ).toArray()[0];
-      if (!persisted || persisted.version !== next.version || persisted.task_json !== canonicalJson(next)) {
+      if (!persisted || persisted.version !== next.version ||
+          persisted.agent_round !== nextRound || persisted.task_json !== canonicalJson(next)) {
         throw fail("Agent round persistence verification failed; transaction rolled back.", "PERSISTENCE_VERIFICATION_FAILED");
       }
       return { advanced: true, task: next };

@@ -237,6 +237,28 @@ describe("OrchestratorLedger atomic execution-start reservation", () => {
     });
   });
 
+  it("rejects Task agentRound drift from its independently persisted Ledger value", async () => {
+    const ledger = ledgerFor("execution-start-agent-round-index-drift");
+    const taskId = "execution-start-agent-round-index-drift-task";
+
+    await runInDurableObject(ledger, async instance => {
+      const { now } = await makeTask(instance, taskId);
+      instance.ctx.storage.sql.exec(
+        "UPDATE orchestrator_tasks SET task_json = json_set(task_json, '$.agentRound', 4) WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
+        taskId, TENANT_ID, PROJECT_ID,
+      );
+
+      const claimNow = Math.max(now + 1, Date.now());
+      const claimOperationId = "claim-agent-round-index-drift-" + taskId;
+      const assertion = await agentAssertion("claimTask", taskId, claimNow, claimOperationId);
+      const result = await claim(instance, taskId, claimNow, assertion, 30_000, claimOperationId);
+
+      expect(result).toEqual({ claimed: false, reason: "LEDGER_INTEGRITY_ERROR" });
+      expect(leaseRow(instance, taskId)).toBeNull();
+      expect(startReceiptRows(instance, taskId)).toHaveLength(0);
+    });
+  });
+
   it("requires a signed Directory Start Permit and atomically records it with the first Lease generation", async () => {
     const ledger = ledgerFor("execution-start-valid-atomic");
     await runInDurableObject(ledger, async instance => {
@@ -1475,7 +1497,7 @@ describe("OrchestratorLedger atomic execution-start reservation", () => {
         start_reservation_id: null,
         execution_permit_jti: null,
       });
-      expect(instance.ping()).toMatchObject({ ok: true, schemaVersion: 22 });
+      expect(instance.ping()).toMatchObject({ ok: true, schemaVersion: 23 });
 
       // The marker makes fencing a one-time migration effect.
       instance.ensureSchema();

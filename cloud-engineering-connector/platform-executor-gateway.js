@@ -158,8 +158,7 @@ function requireLease(body) {
 }
 
 const EXECUTOR_TASK_REQUIRED_FIELDS = Object.freeze([
-  "agentRound", "createdAt", "projectId", "state", "taskId", "tenantId",
-  "updatedAt", "version",
+  "createdAt", "projectId", "state", "taskId", "tenantId", "updatedAt", "version",
 ]);
 const EXECUTOR_TASK_OPTIONAL_FIELDS = Object.freeze(["assignedAgentId", "executorId"]);
 const EXECUTOR_STATE_READ_FAILURE_REASONS = new Set([
@@ -200,8 +199,12 @@ function projectExecutorTask(task, scope, workerId) {
       !TASK_STATES.includes(task.state) ||
       !Number.isSafeInteger(task.version) || task.version < 1 ||
       !Number.isSafeInteger(task.createdAt) || task.createdAt < 1 ||
-      !Number.isSafeInteger(task.updatedAt) || task.updatedAt < task.createdAt ||
-      !Number.isSafeInteger(task.agentRound) || task.agentRound < 0 || task.agentRound > 4) {
+      !Number.isSafeInteger(task.updatedAt) || task.updatedAt < task.createdAt) {
+    throw taskProjectionUnavailable();
+  }
+  // Pre-v23 Task JSON may omit agentRound; the Ledger's established semantic default is zero.
+  const agentRound = task.agentRound ?? 0;
+  if (!Number.isSafeInteger(agentRound) || agentRound < 0 || agentRound > 4) {
     throw taskProjectionUnavailable();
   }
   const assignedExecutorId = task.executorId ?? task.assignedAgentId;
@@ -218,7 +221,7 @@ function projectExecutorTask(task, scope, workerId) {
     version: task.version,
     createdAt: task.createdAt,
     updatedAt: task.updatedAt,
-    agentRound: task.agentRound,
+    agentRound,
     ...(task.executorId !== undefined ? { executorId: task.executorId } : {}),
     ...(task.assignedAgentId !== undefined ? { assignedAgentId: task.assignedAgentId } : {}),
   };

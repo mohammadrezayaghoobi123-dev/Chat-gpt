@@ -143,6 +143,36 @@ test("Executor claim authenticates per-worker credential and mints a scope-bound
   assert.equal(verified.subject, WORKER_ID);
 });
 
+test("Executor claim preserves the legacy zero default when Task JSON omits agentRound", async () => {
+  const { env } = makeEnv({
+    ledger: {
+      async claimTask(input) {
+        const now = Date.now();
+        return {
+          claimed: true, workerId: input.workerId,
+          task: {
+            taskId: TASK_ID, tenantId: TENANT_ID, projectId: PROJECT_ID,
+            state: "SCHEDULED", version: 1, createdAt: now, updatedAt: now,
+            executorId: WORKER_ID,
+          },
+          admissionReceipt: { principalId: "private-principal" },
+          leaseGeneration: 3, leaseUntil: now + 30_000,
+          startReservationId: "reservation-legacy", executionPermitJti: "esp-legacy",
+          claimOperationId: input.claimOperationId, reconciliationRequired: false,
+        };
+      },
+    },
+  });
+  const response = await worker.fetch(request("/v1/executor/claim", {
+    tenantId: TENANT_ID, projectId: PROJECT_ID, taskId: TASK_ID,
+    claimOperationId: CLAIM_OPERATION_ID, leaseMs: 30_000,
+  }), env);
+  assert.equal(response.status, 200, JSON.stringify(await response.clone().json()));
+  const body = await response.json();
+  assert.equal(body.task.agentRound, 0);
+  assert.equal(Object.prototype.hasOwnProperty.call(body, "admissionReceipt"), false);
+});
+
 test("Executor identity cannot be selected by request body", async () => {
   const { env, calls } = makeEnv();
   const response = await worker.fetch(request("/v1/executor/claim", {

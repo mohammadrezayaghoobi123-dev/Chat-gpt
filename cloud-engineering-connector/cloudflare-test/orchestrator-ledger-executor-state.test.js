@@ -85,6 +85,26 @@ describe("OrchestratorLedger Executor state reconciliation", () => {
     });
   });
 
+  it("fails closed when the Task input hash diverges from its immutable Admission Receipt", async () => {
+    const ledger = ledgerFor("executor-state-input-hash-integrity");
+    await runInDurableObject(ledger, async instance => {
+      const taskId = "executor-state-input-hash-task";
+      await createAssignedTask(instance, taskId);
+      instance.ctx.storage.sql.exec(
+        "UPDATE orchestrator_tasks SET input_hash = ? WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
+        "e".repeat(64), taskId, TENANT_ID, PROJECT_ID,
+      );
+
+      const now = NOW + 1;
+      const workerAssertion = await assertionFor(WORKER_ID, taskId, now);
+      const result = await instance.readExecutionState({
+        taskId, tenantId: TENANT_ID, projectId: PROJECT_ID,
+        workerId: WORKER_ID, workerAssertion, now,
+      });
+      expect(result).toEqual({ read: false, reason: "LEDGER_INTEGRITY_ERROR" });
+    });
+  });
+
   it("does not disclose a Task to a different Executor identity", async () => {
     const ledger = ledgerFor("executor-state-read-wrong-worker");
     await runInDurableObject(ledger, async instance => {

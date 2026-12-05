@@ -1920,7 +1920,9 @@ export class OrchestratorLedger extends DurableObject {
       if (
         admissionReceipt.taskId !== taskId ||
         admissionReceipt.tenantId !== tenantId ||
-        admissionReceipt.projectId !== projectId
+        admissionReceipt.projectId !== projectId ||
+        !SHA256.test(row.input_hash ?? "") ||
+        row.input_hash !== admissionReceipt.inputHash
       ) {
         return { read: false, reason: "LEDGER_INTEGRITY_ERROR" };
       }

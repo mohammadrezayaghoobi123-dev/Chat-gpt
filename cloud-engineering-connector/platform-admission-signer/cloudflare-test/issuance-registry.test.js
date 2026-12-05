@@ -1,6 +1,6 @@
 import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 function registryFor(label) {
   return env.ISSUANCE_REGISTRY.get(
@@ -80,6 +80,46 @@ describe("Platform Admission durable issuance registry", () => {
     const bodies = await Promise.all(responses.map(response => response.json()));
     expect(new Set(bodies.map(body => body.grant)).size).toBe(1);
     expect(bodies.filter(body => body.replayed === false)).toHaveLength(1);
+  });
+
+
+  it("persists monotonic keyset versions and rejects rollback atomically", async () => {
+    const registry = registryFor(crypto.randomUUID());
+    const observe = versions => registry.fetch(new Request("https://registry.internal/v1/observe-keysets", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ action: "observe-keysets", versions }),
+    }));
+    const first = await observe({ signer: 3, scheduler: 7, directory: 5 });
+    expect(first.status).toBe(200);
+    const rollback = await observe({ signer: 2, scheduler: 7, directory: 5 });
+    expect(rollback.status).toBe(409);
+    const state = await runInDurableObject(registry, async instance => {
+      return {
+        signer: await instance.ctx.storage.get("keyset-version:signer"),
+        scheduler: await instance.ctx.storage.get("keyset-version:scheduler"),
+        directory: await instance.ctx.storage.get("keyset-version:directory"),
+      };
+    });
+    expect(state).toEqual({ signer: 3, scheduler: 7, directory: 5 });
+  });
+
+  it("expires replay and idempotency indexes only after the grant expiry retention window", async () => {
+    const registry = registryFor(crypto.randomUUID());
+    const input = requestRecord();
+    const response = await consume(registry, input);
+    expect(response.status).toBe(201);
+    const alarm = await runInDurableObject(registry, async instance => instance.ctx.storage.getAlarm());
+    expect(alarm).toBeTypeOf("number");
+
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date(Date.now() + 12 * 60 * 1000));
+      await runInDurableObject(registry, async instance => instance.alarm());
+      expect(await recordCount(registry)).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("rejects malformed registry records without partial persistence", async () => {

@@ -254,6 +254,8 @@ function taskAdmissionIntegrityFromRows(row, receiptRows, { taskId, tenantId, pr
       return { valid: false, task: null, admissionReceipt: null };
     }
     const admittedTask = parseJson(snapshotJson, "admitted task snapshot");
+    // Older Task rows may omit agentRound; the pre-v23 semantic default is zero.
+    const taskAgentRound = task.agentRound ?? 0;
     const immutableTaskProjection = value => {
       const projection = { ...value };
       for (const key of ["state", "version", "updatedAt", "agentRound", "lastAgentRound"]) {
@@ -269,7 +271,8 @@ function taskAdmissionIntegrityFromRows(row, receiptRows, { taskId, tenantId, pr
       task.state === row.state && task.version === row.version &&
       task.createdAt === row.created_at && task.updatedAt === row.updated_at &&
       Number.isSafeInteger(row.agent_round) && row.agent_round >= 0 && row.agent_round <= 4 &&
-      task.agentRound === row.agent_round &&
+      Number.isSafeInteger(taskAgentRound) && taskAgentRound >= 0 && taskAgentRound <= 4 &&
+      taskAgentRound === row.agent_round &&
       canonicalJson(immutableTaskProjection(task)) === canonicalJson(immutableTaskProjection(admittedTask));
     const validReceipt = admissionReceipt.taskId === taskId &&
       admissionReceipt.tenantId === tenantId && admissionReceipt.projectId === projectId &&

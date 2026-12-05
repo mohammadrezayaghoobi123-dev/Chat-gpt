@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - feature/platform-admission-executor-integrated-20261205
+      - feature/admission-queue-capacity-atomic-20261205
     paths:
       - "cloud-engineering-connector/**"
       - ".github/workflows/pr603-free-security-scans.yml"

@@ -38,7 +38,7 @@ The Ledger internally obtains and verifies the TenantDirectory `esp1` permit. Op
 
 OpenClaw accepts a successful claim only when all checks pass:
 
-1. Response arrived over authenticated TLS/service transport pinned to the intended Ledger endpoint.
+1. Response arrived over HTTPS from the configured Executor Gateway endpoint with certificate validation enabled.
 2. `claimed === true`.
 3. `workerId`, `claimOperationId`, `tenantId`, `projectId` and `taskId` match the exact request and returned Task projection.
 4. `leaseGeneration` is a positive safe integer; `leaseUntil` is a future Ledger timestamp.
@@ -50,7 +50,7 @@ A replayed claim receipt is acceptable only for the same `claimOperationId`, wor
 
 ### Authority binding in OpenClaw
 
-- The adapter creates a host-only, non-serializable capability bound to one OpenClaw operational run instance.
+- The adapter creates a host-only, non-serializable capability bound to one OpenClaw operational run instance. It uses the per-worker Gateway credential; Ledger worker-assertion signing keys remain server-side.
 - The capability is attached before model invocation and passed through existing `prepareAgentRunAdmission` / `assertSourceCurrent` lifecycle. No second admission owner is introduced.
 - Public Gateway, API, plugin and model ingress cannot construct or preserve this capability.
 - The capability binds `workerId`, tenant, project, Task, claim operation, start reservation, permit JTI, lease generation and lease expiry.
@@ -63,7 +63,7 @@ A replayed claim receipt is acceptable only for the same `claimOperationId`, wor
 - If renewal fails, returns a fence mismatch, or cannot complete before the safety deadline, abort the run and prevent new write-capable tool calls.
 - A renewal after generation supersession must fail at the Ledger. OpenClaw must not locally override the failure.
 - On completion/failure, transition the Task with expected version/state, worker identity, and current lease generation. Any stale generation is rejected by the Ledger.
-- On cancellation or unrecoverable failure, release only the exact current lease generation where allowed. A stale release must not affect a newer owner.
+- On cancellation or unrecoverable failure, POST /v1/executor/release releases only the exact current lease generation where allowed. A stale release must not affect a newer owner.
 - On ambiguous claim/renew/settlement response, mark the local execution outcome UNKNOWN and reconcile read-only. Do not claim a new Task or repeat a non-idempotent side effect.
 
 ### Security and failure semantics

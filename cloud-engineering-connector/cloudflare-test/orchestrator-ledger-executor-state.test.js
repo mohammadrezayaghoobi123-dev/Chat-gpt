@@ -254,7 +254,7 @@ it("fails closed at the Ledger boundary before handing a Task to independent ver
       read: true,
       task: { state: "RUNNING", version: 2 },
       leaseCurrent: true,
-      lease: { leaseGeneration: 1, workerId: WORKER_ID },
+      lease: { leaseGeneration: 1 },
     });
   });
 });

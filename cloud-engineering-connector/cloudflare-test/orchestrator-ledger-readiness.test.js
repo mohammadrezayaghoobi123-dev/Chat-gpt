@@ -14,8 +14,18 @@ describe("OrchestratorLedger readiness and integrity diagnostics", () => {
       const result = instance.ping();
 
       expect(result.ok).toBe(true);
-      expect(result.schemaVersion).toBe(21);
+      expect(result.schemaVersion).toBe(22);
       expect(result.storage.requiredTables).toBe(true);
+      const migrations = instance.ctx.storage.sql.exec(
+        "SELECT version, description FROM orchestrator_schema_migrations WHERE version IN (18, 22) ORDER BY version",
+      ).toArray();
+      expect(migrations.map(row => row.version)).toEqual([18, 22]);
+      expect(migrations[0].description).toContain("Claim Operation ID");
+      expect(migrations[1].description).toContain("admitted Task snapshot");
+      const receiptColumns = new Set(instance.ctx.storage.sql.exec(
+        "PRAGMA table_info(orchestrator_task_admission_receipts)",
+      ).toArray().map(row => row.name));
+      expect(receiptColumns.has("task_snapshot_json")).toBe(true);
       expect(result.storage).not.toHaveProperty("integrityCheck");
       expect(execSpy.mock.calls.some(([statement]) =>
         String(statement).toLowerCase().includes("quick_check")

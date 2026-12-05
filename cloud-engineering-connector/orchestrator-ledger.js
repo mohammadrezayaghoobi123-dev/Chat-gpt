@@ -1190,23 +1190,6 @@ export class OrchestratorLedger extends DurableObject {
       }
     });
 
-    // Schema v18: retain the exact admitted Task snapshot. Runtime lifecycle
-    // fields may evolve; all other admission-bound fields must remain identical.
-    this.ctx.storage.transactionSync(() => {
-      const columns = new Set(
-        sql.exec("PRAGMA table_info(orchestrator_task_admission_receipts)")
-          .toArray().map(row => row.name),
-      );
-      if (!columns.has("task_snapshot_json")) {
-        sql.exec("ALTER TABLE orchestrator_task_admission_receipts ADD COLUMN task_snapshot_json TEXT");
-      }
-      sql.exec(
-        "INSERT OR IGNORE INTO orchestrator_schema_migrations (version, applied_at, description) VALUES (18, ?, ?)",
-        Date.now(),
-        "Bind Task immutable fields to the original admitted Task snapshot; legacy receipts without snapshots fail closed",
-      );
-    });
-
     const executionStartSchema = sql.exec(
       "SELECT name FROM sqlite_master WHERE type='table' AND name='orchestrator_execution_start_receipts'"
     ).toArray();
@@ -1451,6 +1434,34 @@ export class OrchestratorLedger extends DurableObject {
     if (admissionKeysetTable.length !== 1 || !admissionReceiptColumns.has("signer_keyset_version")) {
       throw fail("Schema version 21 requires monotonic admission keyset state and versioned Receipts.", "LEDGER_SCHEMA_CORRUPT");
     }
+
+    // Schema v22: bind immutable Task fields to the original admitted snapshot.
+    // v18 is already owned by the claim-operation receipt migration.
+    this.ctx.storage.transactionSync(() => {
+      const applied = sql.exec(
+        "SELECT version FROM orchestrator_schema_migrations WHERE version = 22",
+      ).toArray()[0];
+      const columns = new Set(
+        sql.exec("PRAGMA table_info(orchestrator_task_admission_receipts)")
+          .toArray().map(row => row.name),
+      );
+      if (!columns.has("task_snapshot_json")) {
+        sql.exec("ALTER TABLE orchestrator_task_admission_receipts ADD COLUMN task_snapshot_json TEXT");
+      }
+      if (!applied) {
+        sql.exec(
+          "INSERT INTO orchestrator_schema_migrations (version, applied_at, description) VALUES (22, ?, ?)",
+          Date.now(),
+          "Bind Task immutable fields to the original admitted Task snapshot; legacy receipts without snapshots fail closed",
+        );
+      }
+    });
+    const admittedSnapshotColumns = new Set(
+      sql.exec("PRAGMA table_info(orchestrator_task_admission_receipts)").toArray().map(row => row.name),
+    );
+    if (!admittedSnapshotColumns.has("task_snapshot_json")) {
+      throw fail("Schema version 22 requires immutable Task admission snapshots.", "LEDGER_SCHEMA_CORRUPT");
+    }
   }
 
   ping() {
@@ -1474,7 +1485,7 @@ export class OrchestratorLedger extends DurableObject {
     ].every(name => tableNames.has(name));
     return {
       ok: Number(result.ok) === 1 && requiredTablesOk,
-      schemaVersion: 21,
+      schemaVersion: 22,
       storage: {
         requiredTables: requiredTablesOk,
       },

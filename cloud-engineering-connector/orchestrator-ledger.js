@@ -237,11 +237,26 @@ function taskAdmissionIntegrityFromRows(row, receiptRows, { taskId, tenantId, pr
   try {
     const task = taskFromRow(row);
     const admissionReceipt = taskAdmissionReceiptFromRow(receiptRows[0]);
+    const snapshotJson = receiptRows[0].task_snapshot_json;
+    if (typeof snapshotJson !== "string" || snapshotJson.length === 0) {
+      return { valid: false, task: null, admissionReceipt: null };
+    }
+    const admittedTask = parseJson(snapshotJson, "admitted task snapshot");
+    const immutableTaskProjection = value => {
+      const projection = { ...value };
+      for (const key of ["state", "version", "updatedAt", "agentRound", "lastTransition", "lastAgentRound"]) {
+        delete projection[key];
+      }
+      return projection;
+    };
     const validTask = task && typeof task === "object" && !Array.isArray(task) &&
       Object.getPrototypeOf(task) === Object.prototype &&
+      admittedTask && typeof admittedTask === "object" && !Array.isArray(admittedTask) &&
+      Object.getPrototypeOf(admittedTask) === Object.prototype &&
       task.taskId === taskId && task.tenantId === tenantId && task.projectId === projectId &&
       task.state === row.state && task.version === row.version &&
-      task.createdAt === row.created_at && task.updatedAt === row.updated_at;
+      task.createdAt === row.created_at && task.updatedAt === row.updated_at &&
+      canonicalJson(immutableTaskProjection(task)) === canonicalJson(immutableTaskProjection(admittedTask));
     const validReceipt = admissionReceipt.taskId === taskId &&
       admissionReceipt.tenantId === tenantId && admissionReceipt.projectId === projectId &&
       typeof row.input_hash === "string" && SHA256.test(row.input_hash) &&
@@ -1069,6 +1084,23 @@ export class OrchestratorLedger extends DurableObject {
     });
 
 
+    // Schema v18: retain the exact admitted Task snapshot. Runtime lifecycle
+    // fields may evolve; all other admission-bound fields must remain identical.
+    this.ctx.storage.transactionSync(() => {
+      const columns = new Set(
+        sql.exec("PRAGMA table_info(orchestrator_task_admission_receipts)")
+          .toArray().map(row => row.name),
+      );
+      if (!columns.has("task_snapshot_json")) {
+        sql.exec("ALTER TABLE orchestrator_task_admission_receipts ADD COLUMN task_snapshot_json TEXT");
+      }
+      sql.exec(
+        "INSERT OR IGNORE INTO orchestrator_schema_migrations (version, applied_at, description) VALUES (18, ?, ?)",
+        Date.now(),
+        "Bind Task immutable fields to the original admitted Task snapshot; legacy receipts without snapshots fail closed",
+      );
+    });
+
     // Schema v17: bind each committed Lease generation to one immutable,
     // tenant-scoped Start Reservation and its one-time Ed25519 Permit JTI.
     this.ctx.storage.transactionSync(() => {
@@ -1766,8 +1798,8 @@ export class OrchestratorLedger extends DurableObject {
           "admission_id, jti, task_id, tenant_id, project_id, principal_id, action, resource_digest, task_digest, " +
           "idempotency_key_digest, input_hash, membership_id, membership_version, " +
           "policy_scope_epoch, policy_rule_version, policy_rule_resource_digest, policy_decision_id, " +
-          "issued_at, expires_at, key_id, signer_keyset_version, grant_digest, created_at" +
-        ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+          "issued_at, expires_at, key_id, signer_keyset_version, grant_digest, created_at, task_snapshot_json" +
+        ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         verifiedAdmission.admissionId, verifiedAdmission.jti, normalizedTask.taskId,
         normalizedTask.tenantId, normalizedTask.projectId, verifiedAdmission.sub,
         verifiedAdmission.action, verifiedAdmission.resourceDigest, taskDigest,
@@ -1775,7 +1807,7 @@ export class OrchestratorLedger extends DurableObject {
         verifiedAdmission.membershipVersion, verifiedAdmission.policyScopeEpoch,
         verifiedAdmission.policyRuleVersion, verifiedAdmission.policyRuleResourceDigest,
         verifiedAdmission.policyDecisionId, verifiedAdmission.iat, verifiedAdmission.exp,
-        admissionKeyId, verifiedAdmission.signerKeysetVersion, grantDigest, consumedNowMs,
+        admissionKeyId, verifiedAdmission.signerKeysetVersion, grantDigest, consumedNowMs, taskJson,
       );
       // The task becomes claimable only after its immutable Receipt exists.
       syncClaimCandidateInTransaction(sql, normalizedTask.taskId);

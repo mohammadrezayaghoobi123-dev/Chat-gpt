@@ -66,7 +66,8 @@ The Scheduler Assertion is a signed, short-lived, one-operation proof. Required 
 ```
 
 Validation:
-1. Signature and key status are verified against the Scheduler trust set.
+1. The Scheduler public-key set is loaded only from Signer-owned trusted configuration/registry; the request body may carry the assertion token but never an authoritative public-key set.
+2. Signature and key status are verified against the Scheduler trust set.
 2. Issuer, audience, subject, and operation must match fixed policy.
 3. Request digest and all repeated scope claims must equal the canonical request.
 4. Issue/expiry window and maximum lifetime are enforced.
@@ -126,9 +127,10 @@ Required claims:
 - `tenantId`, `projectId`, `taskId`, `taskDigest`, `action`, `resourceDigest`, `inputHash`, `idempotencyKeyDigest`.
 - `membershipId`, `membershipVersion`, `policyScopeEpoch`, `policyRuleVersion`, `policyDecisionId`.
 - `schedulerAssertionDigest`, `directoryReceiptDigest`, `requestDigest`.
+- `requestDigest`, `schedulerAssertionDigest`, `directoryReceiptDigest`.
 - `admissionId`, `iat`, `exp`, `jti`, `keyId`.
 
-The signature algorithm is Ed25519. The Grant lifetime is short and bounded by the policy receipt's remaining lifetime and the configured maximum. A Grant cannot be widened, retargeted, renewed by the consumer, or reused for another Task. The Ledger validates exact claim equality against its canonical Task object.
+The signature algorithm is Ed25519. The Grant lifetime is short and bounded by the policy receipt's remaining lifetime and the configured maximum. A Grant cannot be widened, retargeted, renewed by the consumer, or reused for another Task. The Ledger recomputes `requestDigest` from the canonical principal/tenant/project/task/action/resource/idempotency/input/admission tuple, validates exact claim equality against its canonical Task object, and checks that both proof digests are well-formed SHA-256 values covered by the Signer signature.
 
 ## 7. Signer API and persistence contract
 

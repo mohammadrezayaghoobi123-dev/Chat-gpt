@@ -7,6 +7,7 @@ import {
   taskAdmissionRequestDigest,
 } from "../orchestrator-admission.js";
 import { createScheduledWorkerAssertion } from "../orchestrator-worker-identity.js";
+import { handleExecutorRequest } from "./executor-api.js";
 
 const MAX_JSON_BYTES = 16_384;
 const MAX_BATCH_SIZE = 10;
@@ -801,6 +802,9 @@ async function processIntent(queue, intent, env) {
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
+    if (url.pathname.startsWith("/executor/v1/")) {
+      return await handleExecutorRequest(request, env);
+    }
     if (url.pathname !== "/internal/v1/intents") return jsonError(404, "NOT_FOUND", "Route not found.");
     if (request.method !== "POST") return jsonError(405, "METHOD_NOT_ALLOWED", "POST is required.");
     if (!request.headers.get("content-type")?.toLowerCase().startsWith("application/json")) {

@@ -96,9 +96,9 @@ The normative details and hostile acceptance matrix are in `docs/architecture/20
 
 - The Executor Gateway currently has no provisioned per-worker credential. It fails closed until an operator creates a unique high-entropy secret and configures only its SHA-256 digest and workerId mapping.
 - A runtime-side Gateway client and lease-renewal controller are outside this platform-only candidate and are not required for its acceptance.
-- No durable result-artifact store/binding has been verified. A result digest alone is insufficient for independent review; a Task must not enter VERIFYING until the reviewer can retrieve the exact artifact and verify its integrity.
-- The Backend's proposed tenant authorization ADR has unresolved owner decisions. The Executor executor credential must not be used as a substitute for end-user membership or BrainEntry tenant authorization.
-- The Chat-gpt Executor Gateway permits SCHEDULED -> RUNNING and RUNNING -> VERIFYING/BLOCKED/FAILED/RETRY_WAIT. COMPLETED remains excluded. The Ledger atomically clears the Executor Lease when VERIFYING is persisted, so independent review owns the next state transition.
+- No durable result-artifact store/binding has been verified. A result digest alone is insufficient; a Task must not enter VERIFYING until an independent machine verifier can retrieve the exact artifact and verify its integrity.
+- The Backend's proposed tenant authorization ADR has unresolved owner decisions. Per-worker Executor credentials must not be used as a substitute for end-user membership or BrainEntry tenant authorization.
+- The Chat-gpt Executor Gateway permits SCHEDULED -> RUNNING and RUNNING -> VERIFYING/BLOCKED/FAILED/RETRY_WAIT. COMPLETED remains excluded. The Ledger atomically clears the Executor Lease when VERIFYING is persisted, so the Ledger retains the next state transition and requires a machine-verifiable evidence/policy decision before completion.
 
 ## Integration acceptance gates
 

@@ -230,6 +230,44 @@ function taskFromRow(row) {
   return row ? parseJson(row.task_json, "task") : null;
 }
 
+function taskAdmissionIntegrityFromRows(row, receiptRows, { taskId, tenantId, projectId }) {
+  if (!row || !Array.isArray(receiptRows) || receiptRows.length !== 1) {
+    return { valid: false, task: null, admissionReceipt: null };
+  }
+  try {
+    const task = taskFromRow(row);
+    const admissionReceipt = taskAdmissionReceiptFromRow(receiptRows[0]);
+    const validTask = task && typeof task === "object" && !Array.isArray(task) &&
+      Object.getPrototypeOf(task) === Object.prototype &&
+      task.taskId === taskId && task.tenantId === tenantId && task.projectId === projectId &&
+      task.state === row.state && task.version === row.version &&
+      task.createdAt === row.created_at && task.updatedAt === row.updated_at;
+    const validReceipt = admissionReceipt.taskId === taskId &&
+      admissionReceipt.tenantId === tenantId && admissionReceipt.projectId === projectId &&
+      typeof row.input_hash === "string" && SHA256.test(row.input_hash) &&
+      row.input_hash === admissionReceipt.inputHash &&
+      admissionReceipt.action.length > 0 &&
+      SHA256.test(admissionReceipt.resourceDigest) &&
+      SHA256.test(admissionReceipt.taskDigest) &&
+      IDENTIFIER.test(admissionReceipt.principalId) &&
+      IDENTIFIER.test(admissionReceipt.admissionId) &&
+      IDENTIFIER.test(admissionReceipt.jti) &&
+      IDENTIFIER.test(admissionReceipt.membershipId) &&
+      Number.isSafeInteger(admissionReceipt.membershipVersion) && admissionReceipt.membershipVersion >= 1 &&
+      Number.isSafeInteger(admissionReceipt.policyScopeEpoch) && admissionReceipt.policyScopeEpoch >= 0 &&
+      Number.isSafeInteger(admissionReceipt.policyRuleVersion) && admissionReceipt.policyRuleVersion >= 1 &&
+      IDENTIFIER.test(admissionReceipt.policyDecisionId) &&
+      (admissionReceipt.policyRuleResourceDigest === "*" || SHA256.test(admissionReceipt.policyRuleResourceDigest));
+    return {
+      valid: Boolean(validTask && validReceipt),
+      task: validTask ? task : null,
+      admissionReceipt: validReceipt ? admissionReceipt : null,
+    };
+  } catch {
+    return { valid: false, task: null, admissionReceipt: null };
+  }
+}
+
 const CLAIM_FALLBACK_BATCH_SIZE = 32;
 const RECONCILIATION_EVIDENCE_RETENTION_MS = 600_000;
 const RECONCILIATION_EVIDENCE_PRUNE_BATCH = 100;

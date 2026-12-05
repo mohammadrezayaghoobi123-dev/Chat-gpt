@@ -9,7 +9,7 @@ function encodeBase64Url(bytes) {
 }
 
 async function makeFixture({ denied = false, stale = false } = {}) {
-  const nowMs = 1_800_000_000_000;
+  const nowMs = Date.now();
   const now = Math.floor(nowMs / 1000);
   const expected = {
     principalId: "service:shared-mcp-bearer",

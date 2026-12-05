@@ -117,7 +117,7 @@ async function provisionExecutionStartSnapshot({
 }
 
 /**
- * Test-only TenantDirectory grant fixture. It generates an ephemeral Ed25519
+ * Test-only Platform Admission Signer grant fixture. It generates an ephemeral Ed25519
  * issuer per call and publishes only the public verification JWK to the Ledger.
  * No private key is written to repository state or Ledger environment.
  */

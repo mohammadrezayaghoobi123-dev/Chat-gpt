@@ -1,0 +1,39 @@
+# Free Security Scanning
+
+## Scope
+
+This toolchain is initially scoped to PR #603 and the `cloud-engineering-connector/` directory. Expansion to the full repository is a separate acceptance step.
+
+## Tools
+
+### Semgrep Community Edition
+
+- Version: `1.188.0`, pinned in the workflow.
+- Rule pack: `p/security-audit`.
+- Execution: local CLI in GitHub Actions; no Semgrep account, API token, or payment card.
+- Telemetry: disabled with `--metrics=off`.
+- Initial mode: findings are inventoried in CI logs for baseline triage; scanner execution errors still fail the job.
+- Limitation: Community Edition is a supplemental static-analysis signal and does not provide complete cross-file/interprocedural data-flow analysis. A clean scan is not proof of security.
+
+### OSV-Scanner
+
+- Version: reusable workflow pinned to commit `87a33814e525266e92b7ecaa23a9743ee5a702b8` (OSV-Scanner Action v2.7.1).
+- Scope: recursive dependency scan of `cloud-engineering-connector/`.
+- Gate: `fail-on-vuln: true`.
+- SARIF upload: disabled with `upload-sarif: false`; this avoids depending on GitHub Advanced Security code-scanning upload.
+- Execution: public OSV vulnerability data; no API key, paid account, or payment card.
+
+### Existing checks retained
+
+- `npm audit --audit-level=moderate` for npm dependency advisories.
+- Gitleaks PR-diff and full-history scanning, including fetched refs and merge-resolution diffs.
+- Existing unit, Durable Object, admission-signer, syntax, and Wrangler checks.
+
+## Execution and acceptance rules
+
+1. Semgrep findings must be triaged; do not silently convert findings into accepted risk.
+2. OSV findings are blocking until fixed or explicitly adjudicated with evidence.
+3. Semgrep CE and OSV-Scanner are complementary; neither replaces hostile code review, Ledger invariants, or runtime verification.
+4. DAST (for example OWASP ZAP) is deferred because this PR has no authorized staging deployment. No Production or staging deployment is implied.
+5. The workflow is present on the PR head. GitHub evaluates pull-request workflow definitions from the base branch, so its first PR-triggered run is pending until the workflow is present on the base branch. No merge was performed to activate it.
+6. This file records the initial PR #603 scope only. Widening scans to the whole repository requires a separate reviewed change.

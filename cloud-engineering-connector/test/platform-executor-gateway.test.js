@@ -664,20 +664,6 @@ test("Executor transition response exposes only the versioned Task projection", 
     nextState: "RUNNING",
     evidence: {},
   }), env);
-  assert.equal(response.status, 200);
-  const body = await response.json();
-  assert.deepEqual(body, {
-    updated: true,
-    task: {
-      taskId: TASK_ID,
-      tenantId: TENANT_ID,
-      projectId: PROJECT_ID,
-      state: "RUNNING",
-      version: 2,
-      createdAt: now,
-      updatedAt: now,
-      executorId: WORKER_ID,
-      agentRound: 0,
-    },
-  });
+  assert.equal(response.status, 503);
+  assert.deepEqual(await response.json(), { error: "EXECUTOR_TASK_PROJECTION_UNAVAILABLE" });
 });

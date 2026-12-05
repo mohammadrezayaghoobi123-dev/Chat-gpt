@@ -101,8 +101,8 @@ The Brain memory plane and execution plane remain separate. A common correlation
 | Hub PR #55 | Hub CI and pinned integration SUCCESS | Does not implement semantic retrieval; records HTTP 501 mismatch |
 | OpenClaw PR #4 | No runs returned | UNKNOWN |
 | OpenClaw PR #5 | No runs returned | UNKNOWN |
-| Chat-gpt PR #557/#426 | Both CI and full-history scans SUCCESS on exact candidate SHAs | Does not resolve divergent implementation or architecture B issuer gap |
-| Chat-gpt PR #586 | Red test cycle for issuer boundary observed; green verification pending | One isolated verifier slice only |
+| Chat-gpt PR #557/#426 | Both CI and full-history scans SUCCESS on exact candidate SHAs | Does not resolve divergent implementation; #596 closes the proof-verifier slice but not the production issuer gap |
+| Chat-gpt PR #596 | Exact-head Connector CI and Full History Secret Scan SUCCESS | Proof-verification/Ledger-binding source slice only; no production signer path |
 
 ## 7. Required repair order
 

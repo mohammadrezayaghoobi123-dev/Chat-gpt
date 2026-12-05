@@ -11,6 +11,7 @@ const MAX_GRANT_BYTES = 4096;
 const MAX_TASK_BYTES = 32768;
 const MAX_GRANT_LIFETIME_SECONDS = 300;
 const MAX_FUTURE_SKEW_SECONDS = 30;
+const MAX_KEY_GRACE_MS = 30 * 24 * 60 * 60 * 1000;
 
 const CLAIM_KEYS = Object.freeze([
   "action", "admissionId", "aud", "directoryReceiptDigest", "exp", "iat",
@@ -323,6 +324,64 @@ function parseKeyRing(keySet, privateKeys) {
   for (const [, jwk] of entries) validateJwkShape(jwk, privateKeys);
   return parsed;
 }
+function parseKeyStatusSet(publicKeySet, statusSet, nowMs) {
+  const keyRing = parseKeyRing(publicKeySet, false);
+  let statuses;
+  try {
+    statuses = typeof statusSet === "string"
+      ? parseJsonWithUniqueObjectKeys(statusSet)
+      : statusSet;
+  } catch {
+    throw reject();
+  }
+  if (!isRecord(statuses) ||
+      (Object.getPrototypeOf(statuses) !== Object.prototype && Object.getPrototypeOf(statuses) !== null)) {
+    throw reject();
+  }
+  const keyIds = Object.keys(keyRing).sort();
+  const statusIds = Object.keys(statuses).sort();
+  if (keyIds.length !== statusIds.length ||
+      keyIds.some((keyId, index) => keyId !== statusIds[index])) throw reject();
+
+  let activeCount = 0;
+  for (const keyId of keyIds) {
+    const entry = statuses[keyId];
+    if (!isRecord(entry)) throw reject();
+    if (entry.status === "active" && Object.keys(entry).length === 1) {
+      activeCount += 1;
+    } else if (entry.status === "verify_only" &&
+        Object.keys(entry).length === 2 &&
+        Number.isSafeInteger(entry.verifyOnlyUntil) &&
+        entry.verifyOnlyUntil > 0 &&
+        entry.verifyOnlyUntil <= nowMs + MAX_KEY_GRACE_MS) {
+      // Expired verify-only keys remain represented but cannot verify new grants.
+    } else if (entry.status === "revoked" &&
+        Object.keys(entry).length === 2 &&
+        Number.isSafeInteger(entry.revokedAt) &&
+        entry.revokedAt > 0) {
+      // Revocation is terminal for new admission consumption.
+    } else {
+      throw reject();
+    }
+  }
+  if (activeCount !== 1) throw reject();
+  return Object.freeze({ keyRing, statuses: Object.freeze({ ...statuses }) });
+}
+
+function isAdmissionKeyUsable(status, nowMs) {
+  return status?.status === "active" ||
+    (status?.status === "verify_only" && status.verifyOnlyUntil > nowMs);
+}
+
+export async function taskAdmissionKeysetFingerprint(publicKeySet, statusSet) {
+  try {
+    const policy = parseKeyStatusSet(publicKeySet, statusSet, Date.now());
+    return await sha256Canonical({ keyRing: policy.keyRing, statuses: policy.statuses });
+  } catch {
+    throw reject();
+  }
+}
+
 function validateJwkShape(jwk, privateKey) {
   if (!isRecord(jwk) || jwk.kty !== "OKP" || jwk.crv !== "Ed25519" ||
       typeof jwk.x !== "string" || !BASE64URL.test(jwk.x) ||
@@ -648,7 +707,7 @@ function verifyExpectedClaims(claims, expected) {
   }
 }
 
-export async function verifyTaskAdmissionGrant(publicKeySet, token, expected) {
+export async function verifyTaskAdmissionGrant(publicKeySet, token, expected, keyPolicy) {
   try {
     if (typeof token !== "string" || token.length > MAX_GRANT_BYTES) throw reject();
     if (!isRecord(expected) || !Number.isSafeInteger(expected.nowMs) || expected.nowMs < 1) {
@@ -657,6 +716,13 @@ export async function verifyTaskAdmissionGrant(publicKeySet, token, expected) {
     const parts = token.split(".");
     if (parts.length !== 4 || parts[0] !== "ad1" || !KEY_ID.test(parts[1])) throw reject();
 
+    let trustedKeyStatus = null;
+    if (keyPolicy !== undefined) {
+      if (!isRecord(keyPolicy) ||
+          !Number.isSafeInteger(keyPolicy.keysetVersion) || keyPolicy.keysetVersion < 1 ||
+          keyPolicy.keyStatusSet === undefined) throw reject();
+      trustedKeyStatus = parseKeyStatusSet(publicKeySet, keyPolicy.keyStatusSet, expected.nowMs).statuses;
+    }
     const keyRing = parseKeyRing(publicKeySet, false);
     const keyJwk = Object.prototype.hasOwnProperty.call(keyRing, parts[1]) ? keyRing[parts[1]] : null;
     if (!keyJwk) throw reject();
@@ -671,6 +737,10 @@ export async function verifyTaskAdmissionGrant(publicKeySet, token, expected) {
         claimKeys.some((key, index) => key !== CLAIM_KEYS[index])) throw reject();
     if (claims.v !== 1 || claims.iss !== "platform-admission-signer" ||
         claims.aud !== "orchestrator-ledger") throw reject();
+    requirePositiveInteger(claims.signerKeysetVersion);
+    if (keyPolicy !== undefined &&
+        (claims.signerKeysetVersion > keyPolicy.keysetVersion ||
+         !isAdmissionKeyUsable(trustedKeyStatus[parts[1]], expected.nowMs))) throw reject();
 
     verifyExpectedClaims(claims, expected);
 

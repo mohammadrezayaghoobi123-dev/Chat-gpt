@@ -1,5 +1,6 @@
 import {
   createTaskAdmissionGrant,
+  decodeTaskAdmissionGrantClaims,
   taskAdmissionGrantDigest,
   verifyPlatformAdmissionProofs,
 } from "../orchestrator-admission.js";
@@ -319,6 +320,9 @@ export class AdmissionIssuanceRegistry {
               existing.admissionId !== input.admissionId) {
             return { status: 409, code: "IDEMPOTENCY_CONFLICT" };
           }
+          if (existing.expiresAt <= Math.floor(Date.now() / 1000)) {
+            return { status: 409, code: "IDEMPOTENCY_GRANT_EXPIRED" };
+          }
           return { status: 200, replayed: true, record: existing };
         }
 
@@ -539,9 +543,19 @@ export default {
         return jsonError(registryResponse.status, registryResult?.error?.code ?? "ISSUANCE_REJECTED",
           "The admission could not be issued because its identity or proof was already consumed.");
       }
+      const returnedKeyId = registryResult.grant.split(".")[1];
+      const returnedClaims = decodeTaskAdmissionGrantClaims(registryResult.grant).claims;
+      if (returnedClaims.iss !== "platform-admission-signer" ||
+          !Number.isSafeInteger(returnedClaims.exp) ||
+          returnedClaims.exp <= nowSeconds) {
+        return jsonError(409, "IDEMPOTENCY_GRANT_EXPIRED", "The previously issued admission grant is no longer valid.");
+      }
+      if (!isProofKeyUsable(signerConfig.statuses[returnedKeyId], nowMs)) {
+        return jsonError(409, "ISSUED_GRANT_KEY_REVOKED", "The previously issued grant key is no longer trusted.");
+      }
       return Response.json({
         issuer: "platform-admission-signer",
-        keyId: registryResult.grant.split(".")[1],
+        keyId: returnedKeyId,
         grant: registryResult.grant,
         grantDigest: await taskAdmissionGrantDigest(registryResult.grant),
         replayed: registryResult.replayed,

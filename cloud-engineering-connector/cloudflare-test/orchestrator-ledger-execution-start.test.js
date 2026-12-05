@@ -310,6 +310,79 @@ describe("OrchestratorLedger atomic execution-start reservation", () => {
     });
   });
 
+
+  it("schema v23 preserves only a missing legacy agentRound as zero and rejects explicit null", async () => {
+    const ledger = ledgerFor("execution-start-agent-round-v23-null-migration");
+    await runInDurableObject(ledger, async instance => {
+      const sql = instance.ctx.storage.sql;
+      const missingTask = {
+        taskId: "legacy-agent-round-missing",
+        tenantId: TENANT_ID,
+        projectId: PROJECT_ID,
+        state: "SCHEDULED",
+        version: 1,
+        createdAt: 100,
+        updatedAt: 100,
+      };
+      const nullTask = {
+        ...missingTask,
+        taskId: "legacy-agent-round-null",
+        agentRound: null,
+      };
+      for (const [task, suffix] of [[missingTask, "missing"], [nullTask, "null"]]) {
+        sql.exec(
+          "INSERT INTO orchestrator_tasks (task_id, idempotency_key, input_hash, state, version, task_json, created_at, updated_at, tenant_id, project_id, agent_round) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)",
+          task.taskId, "legacy-agent-round-" + suffix, "a".repeat(64),
+          task.state, task.version, JSON.stringify(task), task.createdAt,
+          task.updatedAt, task.tenantId, task.projectId,
+        );
+      }
+
+      sql.exec("ALTER TABLE orchestrator_tasks DROP COLUMN agent_round");
+      sql.exec("DELETE FROM orchestrator_schema_migrations WHERE version = 23");
+      instance.ensureSchema();
+
+      const missingRound = sql.exec(
+        "SELECT agent_round FROM orchestrator_tasks WHERE task_id = ?",
+        missingTask.taskId,
+      ).toArray()[0].agent_round;
+      const nullRound = sql.exec(
+        "SELECT agent_round FROM orchestrator_tasks WHERE task_id = ?",
+        nullTask.taskId,
+      ).toArray()[0].agent_round;
+      expect(missingRound).toBe(0);
+      expect(nullRound).toBe(-1);
+    });
+  });
+
+  it("rejects explicit null agentRound when the independently persisted round is zero", async () => {
+    const ledger = ledgerFor("execution-start-agent-round-explicit-null");
+    const taskId = "execution-start-agent-round-explicit-null-task";
+
+    await runInDurableObject(ledger, async instance => {
+      const { now } = await makeTask(instance, taskId);
+      const row = instance.ctx.storage.sql.exec(
+        "SELECT task_json FROM orchestrator_tasks WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
+        taskId, TENANT_ID, PROJECT_ID,
+      ).toArray()[0];
+      const mutated = JSON.parse(row.task_json);
+      mutated.agentRound = null;
+      instance.ctx.storage.sql.exec(
+        "UPDATE orchestrator_tasks SET task_json = ? WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
+        JSON.stringify(mutated), taskId, TENANT_ID, PROJECT_ID,
+      );
+
+      const claimNow = Math.max(now + 1, Date.now());
+      const claimOperationId = "claim-agent-round-explicit-null-" + taskId;
+      const assertion = await agentAssertion("claimTask", taskId, claimNow, claimOperationId);
+      const result = await claim(instance, taskId, claimNow, assertion, 30_000, claimOperationId);
+
+      expect(result).toEqual({ claimed: false, reason: "LEDGER_INTEGRITY_ERROR" });
+      expect(leaseRow(instance, taskId)).toBeNull();
+      expect(startReceiptRows(instance, taskId)).toHaveLength(0);
+    });
+  });
+
   it("requires a signed Directory Start Permit and atomically records it with the first Lease generation", async () => {
     const ledger = ledgerFor("execution-start-valid-atomic");
     await runInDurableObject(ledger, async instance => {

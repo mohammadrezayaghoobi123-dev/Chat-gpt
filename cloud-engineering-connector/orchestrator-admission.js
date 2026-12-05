@@ -477,10 +477,18 @@ async function verifySignedAdmissionProof(publicKeySet, token, prefix, issuer, a
 export async function verifyPlatformAdmissionProofs(proofs, expected) {
   try {
     if (!isRecord(proofs) || !isRecord(expected)) throw reject();
-    const proofKeys = Object.keys(proofs).sort();
-    const allowedProofKeys = ["directoryPublicKeys", "directoryReceipt", "nowMs", "schedulerAssertion", "schedulerPublicKeys"];
-    if (proofKeys.length !== allowedProofKeys.length ||
-        proofKeys.some((key, index) => key !== allowedProofKeys[index])) throw reject();
+    const proofKeys = Object.keys(proofs);
+    const allowedProofKeys = new Set([
+      "directoryPublicKeys", "directoryReceipt", "directoryReceiptDigest",
+      "nowMs", "requestDigest", "schedulerAssertion",
+      "schedulerAssertionDigest", "schedulerPublicKeys",
+    ]);
+    const requiredProofKeys = [
+      "directoryPublicKeys", "directoryReceipt", "nowMs",
+      "schedulerAssertion", "schedulerPublicKeys",
+    ];
+    if (proofKeys.some(key => !allowedProofKeys.has(key)) ||
+        requiredProofKeys.some(key => !Object.prototype.hasOwnProperty.call(proofs, key))) throw reject();
     const nowMs = proofs.nowMs ?? expected.nowMs;
     if (!Number.isSafeInteger(nowMs) || nowMs < 1) throw reject();
     const schedulerRing = parseKeyRing(proofs.schedulerPublicKeys, false);
@@ -497,6 +505,11 @@ export async function verifyPlatformAdmissionProofs(proofs, expected) {
       proofs.directoryPublicKeys, proofs.directoryReceipt, "pdr1",
       "tenant-directory", "platform-admission-signer", DIRECTORY_PROOF_KEYS, nowMs,
     );
+    if ((proofs.requestDigest !== undefined && proofs.requestDigest !== requestDigest) ||
+        (proofs.schedulerAssertionDigest !== undefined &&
+          proofs.schedulerAssertionDigest !== scheduler.digest) ||
+        (proofs.directoryReceiptDigest !== undefined &&
+          proofs.directoryReceiptDigest !== directory.digest)) throw reject();
     const s = scheduler.claims;
     const d = directory.claims;
     if (s.sub !== "orchestrator-scheduler" ||

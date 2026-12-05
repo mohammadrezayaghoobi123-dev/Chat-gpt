@@ -516,6 +516,7 @@ export default {
         issuedAt: nowSeconds,
         expiresAt: Math.min(body.expected.expiresAt, nowSeconds + MAX_GRANT_LIFETIME_SECONDS),
         jti: "platform-admission-" + crypto.randomUUID(),
+        signerKeysetVersion: signerConfig.keysetVersions.signer,
         nowMs,
       };
       const proofs = {

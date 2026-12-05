@@ -241,6 +241,13 @@ This section supersedes earlier Backend and Gateway evidence references in this 
 - Backend PR #17 (`6e179cf74a8af601be78bcd42d6a84ef1aab6045`) proposes the tenant-authorization ADR as a documentation-only change. It explicitly leaves the identity issuer, tenant-directory authority, project permission model, database isolation strategy, service-to-service assertion, and transition-signing key custody unresolved pending owner decisions. It changes no runtime, schema, credential, Worker binding, or Production behavior.
 - The ADR's security invariants are useful design constraints, but its status is PROPOSED / owner decision required; it is not evidence that tenant authorization exists. Artifact Registry implementation must remain blocked until those authority decisions are resolved and a receiver-enforced tenant principal is implemented and tested.
 
+### Ledger enforcement boundary — residual defense-in-depth requirement
+
+- `OrchestratorLedger.transitionTask` independently validates the signed worker assertion, exact tenant/project/task scope, admission receipt, worker identity, and current lease generation before committing a transition.
+- The Ledger transition path does not currently verify an Artifact manifest, durable Storage registration, or independent read-back proof for `VERIFYING`. The shared transition core validates generic evidence and legal state transitions; it does not establish artifact durability.
+- The inspected Worker entry point routes external Executor requests through `handlePlatformExecutorRequest`, which now blocks `VERIFYING` before invoking the Ledger. No additional call site for `transitionTask` was found in the repository search. This is evidence about the inspected source tree, not proof that future internal callers cannot be added.
+- Therefore the current Gateway gate is a safe operational stop, not the final trust boundary. Before enabling `VERIFYING`, the Ledger must also require a verifiable, scope-bound artifact registration/read-back receipt (or an equivalent cryptographically authenticated verifier result) and reject missing, stale, cross-scope, or replayed proof. A future internal caller must not be able to bypass the Gateway gate by invoking the Ledger transition directly.
+
 ### Hub and OpenClaw boundaries
 
 - MCP Hub PR #54 pins the Backend PR #19 candidate for a real BrainClient/BrainEntry integration test. That evidence is limited to the tested BrainEntry contract.

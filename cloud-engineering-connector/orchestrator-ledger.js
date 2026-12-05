@@ -1539,6 +1539,7 @@ export class OrchestratorLedger extends DurableObject {
       }
       admissionKeysetVersion = Number(rawAdmissionKeysetVersion);
       if (!Number.isSafeInteger(admissionKeysetVersion)) throw fail("Ledger admission keyset version is invalid.", "TASK_ADMISSION_INVALID");
+      preflightNowMs = Date.now();
       const admissionPublicKeys = this.env?.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS;
       const admissionKeyStatus = this.env?.ORCHESTRATOR_LEDGER_ADMISSION_KEY_STATUS;
       admissionKeysetFingerprint = await taskAdmissionKeysetFingerprint(admissionPublicKeys, admissionKeyStatus, preflightNowMs);
@@ -1557,7 +1558,6 @@ export class OrchestratorLedger extends DurableObject {
         admissionId: decoded.claims.admissionId,
       });
       grantDigest = await taskAdmissionGrantDigest(admissionGrant);
-      preflightNowMs = Date.now();
       verifiedAdmission = await verifyTaskAdmissionGrant(
         this.env?.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS,
         admissionGrant,

@@ -1,0 +1,94 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { canonicalJson } from "../orchestrator-protocol.js";
+import { verifyTaskAdmissionGrant } from "../orchestrator-admission.js";
+
+function base64url(bytes) {
+  return Buffer.from(bytes).toString("base64url");
+}
+
+async function makeSignedGrant(issuer) {
+  const pair = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
+  const publicJwk = await crypto.subtle.exportKey("jwk", pair.publicKey);
+  delete publicJwk.alg;
+  delete publicJwk.d;
+  const now = Math.floor(Date.now() / 1000);
+  const claims = {
+    action: "task.create",
+    admissionId: "admission-platform-01",
+    aud: "orchestrator-ledger",
+    exp: now + 120,
+    iat: now,
+    idempotencyKeyDigest: "1".repeat(64),
+    inputHash: "2".repeat(64),
+    iss: issuer,
+    jti: "admission-jti-platform-01",
+    membershipId: "membership-platform-01",
+    membershipVersion: 3,
+    policyDecisionId: "policy-decision-platform-01",
+    policyRuleResourceDigest: "*",
+    policyRuleVersion: 7,
+    policyScopeEpoch: 5,
+    projectId: "project-platform-01",
+    resourceDigest: "3".repeat(64),
+    sub: "principal-platform-01",
+    taskDigest: "4".repeat(64),
+    taskId: "task-platform-01",
+    tenantId: "tenant-platform-01",
+    v: 1,
+  };
+  const payload = base64url(Buffer.from(canonicalJson(claims), "utf8"));
+  const signingInput = "ad1.platform-key-01." + payload;
+  const signature = new Uint8Array(await crypto.subtle.sign(
+    { name: "Ed25519" },
+    pair.privateKey,
+    new TextEncoder().encode(signingInput),
+  ));
+  return {
+    token: signingInput + "." + base64url(signature),
+    publicKeys: JSON.stringify({ "platform-key-01": publicJwk }),
+    claims,
+    expected: {
+      principalId: claims.sub,
+      tenantId: claims.tenantId,
+      projectId: claims.projectId,
+      taskId: claims.taskId,
+      taskDigest: claims.taskDigest,
+      action: claims.action,
+      resourceDigest: claims.resourceDigest,
+      idempotencyKeyDigest: claims.idempotencyKeyDigest,
+      inputHash: claims.inputHash,
+      membershipId: claims.membershipId,
+      membershipVersion: claims.membershipVersion,
+      policyScopeEpoch: claims.policyScopeEpoch,
+      policyRuleVersion: claims.policyRuleVersion,
+      policyRuleResourceDigest: claims.policyRuleResourceDigest,
+      policyDecisionId: claims.policyDecisionId,
+      admissionId: claims.admissionId,
+      jti: claims.jti,
+      issuedAt: claims.iat,
+      expiresAt: claims.exp,
+      nowMs: Date.now(),
+    },
+  };
+}
+
+test("Ledger Grant verifier accepts only the independent Platform Admission Signer issuer", async () => {
+  const grant = await makeSignedGrant("platform-admission-signer");
+  const verified = await verifyTaskAdmissionGrant(
+    grant.publicKeys,
+    grant.token,
+    grant.expected,
+  );
+  assert.equal(verified.iss, "platform-admission-signer");
+  assert.equal(verified.aud, "orchestrator-ledger");
+  assert.equal(verified.tenantId, grant.expected.tenantId);
+});
+
+test("Ledger Grant verifier rejects a TenantDirectory-issued final Task Admission Grant", async () => {
+  const grant = await makeSignedGrant("tenant-directory");
+  await assert.rejects(
+    verifyTaskAdmissionGrant(grant.publicKeys, grant.token, grant.expected),
+    error => error?.code === "TASK_ADMISSION_INVALID",
+  );
+});

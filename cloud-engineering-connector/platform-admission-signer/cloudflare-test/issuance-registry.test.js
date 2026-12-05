@@ -18,9 +18,21 @@ function requestRecord(overrides = {}) {
     directoryJti: "directory-jti-" + id,
     admissionId: "admission-" + id,
     expiresAt: Math.floor(Date.now() / 1000) + 120,
+    keysetVersions: { signer: 3, scheduler: 7, directory: 5 },
+    keysetFingerprints: { signer: "a".repeat(64), scheduler: "b".repeat(64), directory: "c".repeat(64) },
     token: "ad1.platform-key-test.payload.signature",
     ...overrides,
   };
+}
+
+async function observeKeysets(registry, versions, fingerprints = {
+  signer: "a".repeat(64), scheduler: "b".repeat(64), directory: "c".repeat(64),
+}) {
+  return registry.fetch(new Request("https://registry.internal/v1/observe-keysets", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ action: "observe-keysets", versions, fingerprints }),
+  }));
 }
 
 async function consume(registry, input) {
@@ -41,6 +53,7 @@ describe("Platform Admission durable issuance registry", () => {
   it("atomically persists idempotency, admission identity, and all three replay fences", async () => {
     const registry = registryFor(crypto.randomUUID());
     const input = requestRecord();
+    expect((await observeKeysets(registry, input.keysetVersions, input.keysetFingerprints)).status).toBe(200);
 
     const first = await consume(registry, input);
     expect(first.status).toBe(201);
@@ -71,6 +84,7 @@ describe("Platform Admission durable issuance registry", () => {
   it("linearizes concurrent duplicate issuance into one durable grant", async () => {
     const registry = registryFor(crypto.randomUUID());
     const input = requestRecord();
+    expect((await observeKeysets(registry, input.keysetVersions, input.keysetFingerprints)).status).toBe(200);
     const responses = await Promise.all(
       Array.from({ length: 8 }, () => consume(registry, input)),
     );
@@ -114,6 +128,7 @@ describe("Platform Admission durable issuance registry", () => {
   it("expires replay and idempotency indexes only after the grant expiry retention window", async () => {
     const registry = registryFor(crypto.randomUUID());
     const input = requestRecord();
+    expect((await observeKeysets(registry, input.keysetVersions, input.keysetFingerprints)).status).toBe(200);
     const response = await consume(registry, input);
     expect(response.status).toBe(201);
     const alarm = await runInDurableObject(registry, async instance => instance.ctx.storage.getAlarm());
@@ -127,6 +142,22 @@ describe("Platform Admission durable issuance registry", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+
+  it("rejects a stale keyset snapshot atomically at the admission-consume boundary", async () => {
+    const registry = registryFor(crypto.randomUUID());
+    const currentVersions = { signer: 4, scheduler: 8, directory: 6 };
+    const currentFingerprints = { signer: "d".repeat(64), scheduler: "e".repeat(64), directory: "f".repeat(64) };
+    expect((await observeKeysets(registry, currentVersions, currentFingerprints)).status).toBe(200);
+    const stale = requestRecord({
+      keysetVersions: { signer: 3, scheduler: 7, directory: 5 },
+      keysetFingerprints: { signer: "a".repeat(64), scheduler: "b".repeat(64), directory: "c".repeat(64) },
+    });
+    const before = await recordCount(registry);
+    const response = await consume(registry, stale);
+    expect(response.status).toBe(409);
+    expect(await recordCount(registry)).toBe(before);
   });
 
   it("rejects malformed registry records without partial persistence", async () => {

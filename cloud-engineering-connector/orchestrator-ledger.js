@@ -1790,6 +1790,68 @@ export class OrchestratorLedger extends DurableObject {
     });
   }
 
+  reconcileTaskAdmission({ taskId, tenantId, projectId, idempotencyKey, inputHash } = {}) {
+    try {
+      identifier(taskId, "taskId");
+      identifier(tenantId, "tenantId");
+      identifier(projectId, "projectId");
+      identifier(idempotencyKey, "idempotencyKey");
+      hash(inputHash, "inputHash");
+    } catch {
+      return { outcome: "INVALID_SCOPE" };
+    }
+    const scopedIdempotencyKey = tenantProjectIdempotencyKey(
+      tenantId, projectId, idempotencyKey,
+    );
+    const idempotencyKeyDigestPromise = admissionTextDigest(idempotencyKey);
+    return idempotencyKeyDigestPromise.then(idempotencyKeyDigest =>
+      this.ctx.storage.transactionSync(() => {
+        const sql = this.ctx.storage.sql;
+        const row = sql.exec(
+          "SELECT * FROM orchestrator_tasks WHERE idempotency_key=? AND tenant_id=? AND project_id=?",
+          scopedIdempotencyKey, tenantId, projectId,
+        ).toArray()[0];
+        if (!row) {
+          const taskCollision = sql.exec(
+            "SELECT task_id FROM orchestrator_tasks WHERE task_id=? AND tenant_id=? AND project_id=?",
+            taskId, tenantId, projectId,
+          ).toArray()[0];
+          return taskCollision
+            ? { outcome: "CONFLICT", reason: "TASK_ID_BOUND_TO_DIFFERENT_IDENTITY" }
+            : { outcome: "NOT_FOUND" };
+        }
+        if (row.task_id !== taskId || row.input_hash !== inputHash) {
+          return { outcome: "CONFLICT", reason: "IDEMPOTENCY_IDENTITY_MISMATCH" };
+        }
+        const receipt = sql.exec(
+          "SELECT * FROM orchestrator_task_admission_receipts WHERE task_id=? AND tenant_id=? AND project_id=?",
+          taskId, tenantId, projectId,
+        ).toArray()[0];
+        if (!receipt || receipt.idempotency_key_digest !== idempotencyKeyDigest ||
+            receipt.input_hash !== inputHash) {
+          return { outcome: "INTEGRITY_ERROR", reason: "ADMISSION_RECEIPT_MISSING_OR_MISMATCHED" };
+        }
+        const outboxKey = tenantProjectIdempotencyKey(
+          tenantId, projectId, "task.admitted:" + receipt.grant_digest,
+        );
+        const outbox = sql.exec(
+          "SELECT event_id FROM orchestrator_outbox_events WHERE idempotency_key=? " +
+          "AND tenant_id=? AND project_id=? AND task_id=? AND event_type='task.admitted'",
+          outboxKey, tenantId, projectId, taskId,
+        ).toArray()[0];
+        if (!outbox) {
+          return { outcome: "INTEGRITY_ERROR", reason: "ADMISSION_OUTBOX_MISSING" };
+        }
+        return {
+          outcome: "COMMITTED",
+          task: taskFromRow(row),
+          receipt: taskAdmissionReceiptFromRow(receipt),
+          outboxEventId: outbox.event_id,
+        };
+      }),
+    );
+  }
+
   getTask({ taskId, tenantId, projectId } = {}) {
     try {
       identifier(taskId, "taskId");

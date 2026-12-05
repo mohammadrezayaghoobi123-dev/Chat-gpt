@@ -25,6 +25,9 @@ const TASK_KEYS = Object.freeze([
   "taskId", "tenantId", "title", "updatedAt", "version",
 ]);
 const MAX_PENDING_INTENTS = 5_000;
+const MAX_ACTIVE_INTENTS_PER_TENANT = 500;
+const MAX_ACTIVE_INTENTS_PER_PROJECT = 200;
+const MAX_RETAINED_INTENTS = 25_000;
 
 function jsonError(status, code, message) {
   return Response.json({ error: { code, message } }, {
@@ -211,6 +214,14 @@ export class AdmissionIntentQueue extends DurableObject {
       "CREATE INDEX IF NOT EXISTS idx_platform_admission_intents_claim " +
       "ON platform_admission_intents(status, lease_until_ms, created_at)",
     );
+    sql.exec(
+      "CREATE INDEX IF NOT EXISTS idx_platform_admission_intents_tenant_active " +
+      "ON platform_admission_intents(tenant_id, status)",
+    );
+    sql.exec(
+      "CREATE INDEX IF NOT EXISTS idx_platform_admission_intents_project_active " +
+      "ON platform_admission_intents(tenant_id, project_id, status)",
+    );
   }
 
   async enqueueIntent(input) {
@@ -256,6 +267,32 @@ export class AdmissionIntentQueue extends DurableObject {
       if (existingTask) {
         return { accepted: false, conflict: true, reason: "INTENT_TASK_ID_ALREADY_EXISTS" };
       }
+      // Capacity decisions and insertion share this synchronous transaction. This
+      // makes the global, tenant, project, and retained-record limits linearizable.
+      const retainedCount = Number(sql.exec(
+        "SELECT COUNT(*) AS count FROM platform_admission_intents",
+      ).one().count);
+      if (!Number.isSafeInteger(retainedCount) || retainedCount >= MAX_RETAINED_INTENTS) {
+        return { accepted: false, busy: true, reason: "INTENT_QUEUE_STORAGE_CAPACITY_REACHED" };
+      }
+      const projectActiveCount = Number(sql.exec(
+        "SELECT COUNT(*) AS count FROM platform_admission_intents " +
+        "WHERE tenant_id=? AND project_id=? AND status IN ('PENDING','PROCESSING')",
+        input.tenantId, input.projectId,
+      ).one().count);
+      if (!Number.isSafeInteger(projectActiveCount) ||
+          projectActiveCount >= MAX_ACTIVE_INTENTS_PER_PROJECT) {
+        return { accepted: false, busy: true, reason: "INTENT_PROJECT_CAPACITY_REACHED" };
+      }
+      const tenantActiveCount = Number(sql.exec(
+        "SELECT COUNT(*) AS count FROM platform_admission_intents " +
+        "WHERE tenant_id=? AND status IN ('PENDING','PROCESSING')",
+        input.tenantId,
+      ).one().count);
+      if (!Number.isSafeInteger(tenantActiveCount) ||
+          tenantActiveCount >= MAX_ACTIVE_INTENTS_PER_TENANT) {
+        return { accepted: false, busy: true, reason: "INTENT_TENANT_CAPACITY_REACHED" };
+      }
       const pendingCount = Number(sql.exec(
         "SELECT COUNT(*) AS count FROM platform_admission_intents WHERE status IN ('PENDING','PROCESSING')",
       ).one().count);
@@ -273,6 +310,103 @@ export class AdmissionIntentQueue extends DurableObject {
         canonicalJson(input.task), now, now,
       );
       return { accepted: true, replayed: false, intentId, status: "PENDING" };
+    });
+  }
+
+  claimUnknownBatch(nowMs, limit = MAX_BATCH_SIZE, leaseMs = CLAIM_LEASE_MS) {
+    if (!Number.isSafeInteger(nowMs) || nowMs < 1 ||
+        !Number.isSafeInteger(limit) || limit < 1 || limit > MAX_BATCH_SIZE ||
+        !Number.isSafeInteger(leaseMs) || leaseMs < 5_000 || leaseMs > 300_000) {
+      throw new TypeError("Invalid UNKNOWN reconciliation claim parameters.");
+    }
+    return this.ctx.storage.transactionSync(() => {
+      const sql = this.ctx.storage.sql;
+      const rows = sql.exec(
+        "SELECT * FROM platform_admission_intents WHERE status='UNKNOWN' " +
+        "AND (lease_token IS NULL OR lease_until_ms <= ?) " +
+        "ORDER BY updated_at, intent_id LIMIT ?",
+        nowMs, limit,
+      ).toArray();
+      return rows.map(row => {
+        const leaseToken = crypto.randomUUID();
+        const leaseUntilMs = nowMs + leaseMs;
+        sql.exec(
+          "UPDATE platform_admission_intents SET lease_token=?, lease_until_ms=?, updated_at=? " +
+          "WHERE intent_id=? AND status='UNKNOWN' AND (lease_token IS NULL OR lease_until_ms <= ?)",
+          leaseToken, leaseUntilMs, nowMs, row.intent_id, nowMs,
+        );
+        if (Number(sql.exec("SELECT changes() AS count").one().count) !== 1) return null;
+        return {
+          intentId: row.intent_id,
+          tenantId: row.tenant_id,
+          projectId: row.project_id,
+          taskId: row.task_id,
+          idempotencyKey: row.idempotency_key,
+          inputHash: row.input_hash,
+          leaseToken,
+        };
+      }).filter(Boolean);
+    });
+  }
+
+  resolveUnknownCommitted(intentId, leaseToken, evidence) {
+    if (!IDENTIFIER.test(intentId) || !IDENTIFIER.test(leaseToken) || !isRecord(evidence)) {
+      throw new TypeError("Invalid UNKNOWN reconciliation evidence.");
+    }
+    const now = Date.now();
+    return this.ctx.storage.transactionSync(() => {
+      const sql = this.ctx.storage.sql;
+      const row = sql.exec(
+        "SELECT tenant_id, project_id, task_id, idempotency_digest, input_hash " +
+        "FROM platform_admission_intents WHERE intent_id=? AND status='UNKNOWN' AND lease_token=?",
+        intentId, leaseToken,
+      ).toArray()[0];
+      if (!row) return false;
+      const receipt = evidence.receipt;
+      if (evidence.outcome !== "COMMITTED" ||
+          evidence.task?.taskId !== row.task_id ||
+          evidence.task?.tenantId !== row.tenant_id ||
+          evidence.task?.projectId !== row.project_id ||
+          receipt?.taskId !== row.task_id ||
+          receipt?.tenantId !== row.tenant_id ||
+          receipt?.projectId !== row.project_id ||
+          receipt?.idempotencyKeyDigest !== row.idempotency_digest ||
+          receipt?.inputHash !== row.input_hash ||
+          typeof receipt?.grantDigest !== "string" || !SHA256.test(receipt.grantDigest) ||
+          typeof evidence.outboxEventId !== "string" || !IDENTIFIER.test(evidence.outboxEventId)) {
+        return false;
+      }
+      const result = sql.exec(
+        "UPDATE platform_admission_intents SET status='COMPLETED', result_json=?, lease_token=NULL, " +
+        "lease_until_ms=NULL, last_error_code=NULL, expected_json=NULL, scheduler_assertion=NULL, " +
+        "directory_receipt=NULL, grant_token=NULL, grant_expires_at=NULL, updated_at=? " +
+        "WHERE intent_id=? AND status='UNKNOWN' AND lease_token=?",
+        canonicalJson({
+          outcome: "COMMITTED",
+          taskId: row.task_id,
+          receipt: evidence.receipt,
+          outboxEventId: evidence.outboxEventId,
+          reconciledAt: now,
+        }),
+        now, intentId, leaseToken,
+      );
+      return Number(sql.exec("SELECT changes() AS count").one().count) === 1;
+    });
+  }
+
+  releaseUnknownReconciliation(intentId, leaseToken, code = "LEDGER_RECONCILIATION_UNAVAILABLE") {
+    if (!IDENTIFIER.test(intentId) || !IDENTIFIER.test(leaseToken) || !IDENTIFIER.test(code)) {
+      throw new TypeError("Invalid UNKNOWN reconciliation release.");
+    }
+    const now = Date.now();
+    return this.ctx.storage.transactionSync(() => {
+      const sql = this.ctx.storage.sql;
+      sql.exec(
+        "UPDATE platform_admission_intents SET lease_token=NULL, lease_until_ms=NULL, " +
+        "last_error_code=?, updated_at=? WHERE intent_id=? AND status='UNKNOWN' AND lease_token=?",
+        code, now, intentId, leaseToken,
+      );
+      return Number(sql.exec("SELECT changes() AS count").one().count) === 1;
     });
   }
 
@@ -371,6 +505,26 @@ export class AdmissionIntentQueue extends DurableObject {
         "directory_receipt=NULL, grant_token=NULL, grant_expires_at=NULL, updated_at=? " +
         "WHERE intent_id=? AND status='PROCESSING' AND lease_token=?",
         canonicalJson(result), now, intentId, leaseToken,
+      );
+      return Number(sql.exec("SELECT changes() AS count").one().count) === 1;
+    });
+  }
+
+  markUnknown(intentId, leaseToken, code = "LEDGER_OUTCOME_UNCERTAIN") {
+    if (!IDENTIFIER.test(intentId) || !IDENTIFIER.test(leaseToken) || !IDENTIFIER.test(code)) {
+      throw new TypeError("Invalid unknown-outcome transition.");
+    }
+    const now = Date.now();
+    return this.ctx.storage.transactionSync(() => {
+      const sql = this.ctx.storage.sql;
+      const result = sql.exec(
+        "UPDATE platform_admission_intents SET status='UNKNOWN', lease_token=NULL, " +
+        "lease_until_ms=NULL, last_error_code=?, next_attempt_ms=0, grant_token=NULL, " +
+        "grant_expires_at=NULL, result_json=?, updated_at=? " +
+        "WHERE intent_id=? AND status='PROCESSING' AND lease_token=?",
+        code,
+        canonicalJson({ outcome: "UNKNOWN", code, observedAt: now }),
+        now, intentId, leaseToken,
       );
       return Number(sql.exec("SELECT changes() AS count").one().count) === 1;
     });
@@ -602,15 +756,23 @@ async function processIntent(queue, intent, env) {
     throw new Error("OrchestratorLedger binding is unavailable.");
   }
   const ledger = ledgerBinding.get(ledgerBinding.idFromName("platform-task-admission-global-v1"));
-  const result = await ledger.createTask({
-    task: intent.task,
-    idempotencyKey: intent.idempotencyKey,
-    inputHash: intent.inputHash,
-    now: Date.now(),
-    workerId: "orchestrator-scheduler",
-    workerAssertion,
-    admissionGrant: grant,
-  });
+  let result;
+  try {
+    result = await ledger.createTask({
+      task: intent.task,
+      idempotencyKey: intent.idempotencyKey,
+      inputHash: intent.inputHash,
+      now: Date.now(),
+      workerId: "orchestrator-scheduler",
+      workerAssertion,
+      admissionGrant: grant,
+    });
+  } catch {
+    // The Ledger may have committed before the transport failed. Retrying
+    // automatically would be unsafe without a read-after-write reconciliation.
+    await queue.markUnknown(intent.intentId, intent.leaseToken, "LEDGER_OUTCOME_UNCERTAIN");
+    return;
+  }
   if (result?.created === true || result?.replay === true) {
     await queue.complete(intent.intentId, intent.leaseToken, {
       taskId: intent.taskId,
@@ -622,7 +784,11 @@ async function processIntent(queue, intent, env) {
     });
     return;
   }
-  const reason = typeof result?.reason === "string" ? result.reason : "TASK_ADMISSION_FAILED";
+  if (!isRecord(result) || typeof result.reason !== "string" || !IDENTIFIER.test(result.reason)) {
+    await queue.markUnknown(intent.intentId, intent.leaseToken, "LEDGER_OUTCOME_UNRECOGNIZED");
+    return;
+  }
+  const reason = result.reason;
   const retryable = reason === "TASK_ADMISSION_EXPIRED" ||
     reason === "AUTHENTICATED_WORKER_REQUIRED";
   await queue.release(intent.intentId, intent.leaseToken, {
@@ -687,6 +853,40 @@ export default {
           retryable: true,
           code: "SCHEDULER_DEPENDENCY_UNAVAILABLE",
         });
+      }
+    }
+
+    // UNKNOWN is a quarantine state, not a work queue. This bounded read-only
+    // reconciliation pass can promote it only on positive Ledger evidence.
+    const unknownIntents = await queue.claimUnknownBatch(Date.now(), MAX_BATCH_SIZE, CLAIM_LEASE_MS);
+    const ledgerBinding = env?.ORCHESTRATOR_LEDGER;
+    for (const intent of unknownIntents) {
+      try {
+        if (!ledgerBinding || typeof ledgerBinding.idFromName !== "function" ||
+            typeof ledgerBinding.get !== "function") {
+          throw new Error("OrchestratorLedger binding is unavailable.");
+        }
+        const ledger = ledgerBinding.get(ledgerBinding.idFromName("platform-task-admission-global-v1"));
+        const evidence = await ledger.reconcileTaskAdmission({
+          taskId: intent.taskId,
+          tenantId: intent.tenantId,
+          projectId: intent.projectId,
+          idempotencyKey: intent.idempotencyKey,
+          inputHash: intent.inputHash,
+        });
+        if (evidence?.outcome === "COMMITTED") {
+          await queue.resolveUnknownCommitted(intent.intentId, intent.leaseToken, evidence);
+        } else {
+          const code = evidence?.outcome === "NOT_FOUND" ? "LEDGER_TASK_NOT_YET_OBSERVED"
+            : evidence?.outcome === "CONFLICT" ? "LEDGER_RECONCILIATION_CONFLICT"
+            : evidence?.outcome === "INTEGRITY_ERROR" ? "LEDGER_RECONCILIATION_INTEGRITY_ERROR"
+            : "LEDGER_RECONCILIATION_UNAVAILABLE";
+          await queue.releaseUnknownReconciliation(intent.intentId, intent.leaseToken, code);
+        }
+      } catch {
+        await queue.releaseUnknownReconciliation(
+          intent.intentId, intent.leaseToken, "LEDGER_RECONCILIATION_UNAVAILABLE",
+        );
       }
     }
   },

@@ -223,8 +223,8 @@ function projectExecutorTask(task, scope, workerId) {
       !Number.isSafeInteger(task.updatedAt) || task.updatedAt < task.createdAt) {
     throw taskProjectionUnavailable();
   }
-  // Pre-v23 Task JSON may omit agentRound; the Ledger's established semantic default is zero.
-  const agentRound = task.agentRound ?? 0;
+  // Pre-v23 Task JSON may omit agentRound; only absence receives the legacy zero default.
+  const agentRound = Object.prototype.hasOwnProperty.call(task, "agentRound") ? task.agentRound : 0;
   if (!Number.isSafeInteger(agentRound) || agentRound < 0 || agentRound > 4) {
     throw taskProjectionUnavailable();
   }

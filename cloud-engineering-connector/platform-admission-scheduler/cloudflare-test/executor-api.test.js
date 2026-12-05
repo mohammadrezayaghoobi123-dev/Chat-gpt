@@ -264,9 +264,9 @@ describe("tenant-scoped Executor API", () => {
     }), env);
     const body = await response.json();
     expect(response.status).toBe(200);
-    expect(body).toMatchObject({ updated: true, released: true, task: { state: "VERIFYING" } });
+    expect(body).toMatchObject({ updated: true, released: false, leaseRetained: true, task: { state: "VERIFYING" } });
     expect(ledger.calls.find(call => call[0] === "transitionTask")[1].nextState).toBe("VERIFYING");
-    expect(ledger.calls.some(call => call[0] === "releaseLease")).toBe(true);
+    expect(ledger.calls.some(call => call[0] === "releaseLease")).toBe(false);
   });
 
   it("blocks failed execution and never accepts self-completion", async () => {
@@ -321,4 +321,46 @@ describe("tenant-scoped Executor API", () => {
     }), env);
     expect(stale.status).toBe(409);
   });
+
+  it("replays the exact verification receipt without releasing the retained Lease", async () => {
+    const ledger = makeLedger();
+    const summary = "Evidence already recorded for independent review.";
+    ledger.setTask({
+      ...ledger.getTask(),
+      state: "VERIFYING",
+      version: 5,
+      lastTransition: {
+        evidence: {
+          executionReceipt: {
+            executorId: EXECUTOR,
+            leaseGeneration: 7,
+            runId: "openclaw-run-replay-01",
+            resultDigest: await digest(summary),
+            summary,
+            outcome: "success",
+          },
+        },
+      },
+    });
+    const env = await makeEnv("active", ledger);
+    const response = await handleExecutorRequest(request("executor/v1/verify", {
+      taskId: TASK_ID,
+      leaseGeneration: 7,
+      expectedVersion: 4,
+      runId: "openclaw-run-replay-01",
+      resultDigest: await digest(summary),
+      summary,
+      outcome: "success",
+    }), env);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      updated: true,
+      leaseRetained: true,
+      replay: true,
+      task: { state: "VERIFYING", version: 5 },
+    });
+    expect(ledger.calls.some(call => call[0] === "transitionTask")).toBe(false);
+    expect(ledger.calls.some(call => call[0] === "releaseLease")).toBe(false);
+  });
+
 });

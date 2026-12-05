@@ -257,16 +257,6 @@ function validateClaim(body) {
   requireLeaseMs(body.leaseMs);
 }
 
-function validateReconcile(body) {
-  const keys = body.taskId === undefined
-    ? ["claimOperationId", "projectId", "tenantId"]
-    : ["claimOperationId", "projectId", "taskId", "tenantId"];
-  if (!exactKeys(body, keys) || !validIdentifier(body.tenantId) ||
-      !validIdentifier(body.projectId) || !validIdentifier(body.claimOperationId) ||
-      (body.taskId !== undefined && !validIdentifier(body.taskId))) {
-    throw Object.assign(new Error("Claim reconciliation request is invalid."), { status: 400 });
-  }
-}
 
 export async function handlePlatformExecutorRequest(request, env) {
   const pathname = new URL(request.url).pathname;
@@ -276,7 +266,7 @@ export async function handlePlatformExecutorRequest(request, env) {
   try {
     const executor = await authenticateExecutor(request, env);
     const operation = pathname.slice(PATH_PREFIX.length);
-    if (!["claim", "reconcile-claim", "renew", "release", "state", "transition"].includes(operation)) {
+    if (!["claim", "renew", "release", "state", "transition"].includes(operation)) {
       return response(404, { error: "NOT_FOUND" });
     }
     if (executor.status === "drain_only" && operation === "claim") {
@@ -305,23 +295,6 @@ export async function handlePlatformExecutorRequest(request, env) {
       return response(200, result);
     }
 
-    if (operation === "reconcile-claim") {
-      validateReconcile(body);
-      const scope = { tenantId: body.tenantId, projectId: body.projectId, taskId: body.taskId };
-      const assertion = await workerAssertion(env, executor.workerId, "claimTask", scope, {
-        claimOperationId: body.claimOperationId,
-      });
-      const result = await ledger.claimTask({
-        workerId: executor.workerId,
-        workerAssertion: assertion,
-        tenantId: body.tenantId,
-        projectId: body.projectId,
-        ...(body.taskId ? { taskId: body.taskId } : {}),
-        claimOperationId: body.claimOperationId,
-        now: Date.now(),
-      });
-      return response(200, result);
-    }
 
     requireScope(body);
     const scope = { tenantId: body.tenantId, projectId: body.projectId, taskId: body.taskId };

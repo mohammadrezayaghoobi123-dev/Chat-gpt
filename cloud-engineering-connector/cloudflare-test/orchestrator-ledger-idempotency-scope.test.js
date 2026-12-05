@@ -19,6 +19,8 @@ async function admissionAuthority() {
   return {
     privateKeys: JSON.stringify({ test: privateJwk }),
     publicKeys: JSON.stringify({ test: publicJwk }),
+    keyStatus: JSON.stringify({ test: { status: "active" } }),
+    keysetVersion: "1",
   };
 }
 
@@ -41,6 +43,7 @@ async function makeAdmissionGrant(authority, task, idempotencyKey, inputHash) {
     policyRuleResourceDigest: "*",
     policyDecisionId: "policy-decision-" + task.taskId,
     admissionId: "admission-" + crypto.randomUUID(),
+    signerKeysetVersion: 1,
     jti: "admission-jti-" + crypto.randomUUID(),
     issuedAt: nowSeconds,
     expiresAt: nowSeconds + 60,
@@ -61,6 +64,8 @@ describe("OrchestratorLedger tenant/project idempotency isolation", () => {
       const keySet = JSON.stringify({ test: "f".repeat(64) });
       instance.env.LEDGER_WORKER_ASSERTION_KEYS = keySet;
       instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = authority.publicKeys;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_KEY_STATUS = authority.keyStatus;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_KEYSET_VERSION = authority.keysetVersion;
       const create = async ({ taskId, tenantId, projectId, inputHash }) => {
         const task = {
           taskId, tenantId, projectId, state: "SCHEDULED", version: 1,

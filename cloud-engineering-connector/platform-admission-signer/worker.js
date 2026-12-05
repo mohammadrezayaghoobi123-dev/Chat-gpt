@@ -278,6 +278,7 @@ export class AdmissionIssuanceRegistry {
     const allowedKeys = new Set([
       "idempotencyScope", "requestDigest", "grantJti", "schedulerJti",
       "directoryJti", "admissionId", "expiresAt", "token",
+      "keysetVersions", "keysetFingerprints",
     ]);
     if (Object.keys(input).some(key => !allowedKeys.has(key)) ||
         typeof input.idempotencyScope !== "string" || !SHA256.test(input.idempotencyScope) ||
@@ -289,12 +290,26 @@ export class AdmissionIssuanceRegistry {
         typeof input.token !== "string" || input.token.length > 4096 ||
         !Number.isSafeInteger(input.expiresAt) ||
         input.expiresAt <= Math.floor(Date.now() / 1000) ||
-        input.expiresAt > Math.floor(Date.now() / 1000) + MAX_GRANT_LIFETIME_SECONDS) {
+        input.expiresAt > Math.floor(Date.now() / 1000) + MAX_GRANT_LIFETIME_SECONDS ||
+        !isRecord(input.keysetVersions) ||
+        Object.keys(input.keysetVersions).sort().join(",") !== "directory,scheduler,signer" ||
+        Object.values(input.keysetVersions).some(version => !Number.isSafeInteger(version) || version < 1) ||
+        !isRecord(input.keysetFingerprints) ||
+        Object.keys(input.keysetFingerprints).sort().join(",") !== "directory,scheduler,signer" ||
+        Object.values(input.keysetFingerprints).some(fingerprint => typeof fingerprint !== "string" || !SHA256.test(fingerprint))) {
       return jsonError(400, "REGISTRY_INPUT_INVALID", "The issuance registry input is invalid.");
     }
 
     try {
       const result = await this.ctx.storage.transaction(async transaction => {
+        for (const key of ["directory", "scheduler", "signer"]) {
+          const currentVersion = await transaction.get("keyset-version:" + key);
+          const currentFingerprint = await transaction.get("keyset-fingerprint:" + key);
+          if (currentVersion !== input.keysetVersions[key] ||
+              currentFingerprint !== input.keysetFingerprints[key]) {
+            return { status: 409, code: "KEYSET_STATE_CHANGED" };
+          }
+        }
         const idempotencyKey = "idempotency:" + input.idempotencyScope;
         const existingJti = await transaction.get(idempotencyKey);
         if (existingJti) {
@@ -324,6 +339,8 @@ export class AdmissionIssuanceRegistry {
           expiresAt: input.expiresAt,
           grantJti: input.grantJti,
           idempotencyScope: input.idempotencyScope,
+          keysetFingerprints: input.keysetFingerprints,
+          keysetVersions: input.keysetVersions,
           requestDigest: input.requestDigest,
           retentionExpiresAtMs,
           schedulerJti: input.schedulerJti,
@@ -512,6 +529,8 @@ export default {
           directoryJti: decodeVerifiedProofJti(body.directoryReceipt),
           admissionId: expected.admissionId,
           expiresAt: expected.expiresAt,
+          keysetVersions: signerConfig.keysetVersions,
+          keysetFingerprints,
           token: grant,
         }),
       }));

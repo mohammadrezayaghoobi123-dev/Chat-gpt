@@ -1303,8 +1303,22 @@ describe("OrchestratorLedger atomic execution-start reservation", () => {
           leaseGeneration: claimed.leaseGeneration,
           startReservationId: claimed.startReservationId,
           executionPermitJti: claimed.executionPermitJti,
-          admissionReceipt: created.admissionReceipt,
         },
+      });
+      expect(state.lease).not.toHaveProperty("admissionReceipt");
+      expect(JSON.stringify(state)).not.toContain(created.admissionReceipt.principalId);
+      expect(JSON.stringify(state)).not.toContain(created.admissionReceipt.membershipId);
+      expect(JSON.stringify(state)).not.toContain(created.admissionReceipt.policyDecisionId);
+
+      const persistedReceipt = instance.ctx.storage.sql.exec(
+        "SELECT principal_id, membership_id, policy_decision_id, grant_digest FROM orchestrator_task_admission_receipts WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
+        taskId, TENANT_ID, PROJECT_ID,
+      ).one();
+      expect(persistedReceipt).toMatchObject({
+        principal_id: created.admissionReceipt.principalId,
+        membership_id: created.admissionReceipt.membershipId,
+        policy_decision_id: created.admissionReceipt.policyDecisionId,
+        grant_digest: created.admissionReceipt.grantDigest,
       });
     });
   });

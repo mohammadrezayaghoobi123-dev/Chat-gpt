@@ -182,6 +182,8 @@ export async function createTaskAdmissionProofs(instance, {
   const privateKeySet = JSON.stringify({ [workerKid]: privateJwk });
   const publicKeySet = JSON.stringify({ [workerKid]: publicJwk });
   instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = publicKeySet;
+  instance.env.ORCHESTRATOR_LEDGER_ADMISSION_KEY_STATUS = JSON.stringify({ [workerKid]: { status: "active" } });
+  instance.env.ORCHESTRATOR_LEDGER_ADMISSION_KEYSET_VERSION = "1";
 
   const issuedAt = Math.floor(Date.now() / 1000);
   const claims = {
@@ -201,6 +203,7 @@ export async function createTaskAdmissionProofs(instance, {
     policyRuleResourceDigest: authorization.policyRuleResourceDigest,
     policyDecisionId: authorization.policyDecisionId,
     admissionId: "admission-" + crypto.randomUUID(),
+    signerKeysetVersion: 1,
     jti: "admission-jti-" + crypto.randomUUID(),
     issuedAt,
     expiresAt: issuedAt + 300,

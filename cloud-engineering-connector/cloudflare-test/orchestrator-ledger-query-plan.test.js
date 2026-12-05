@@ -137,10 +137,10 @@ describe("OrchestratorLedger tenant/project query plans", () => {
            AND COALESCE(json_extract(task.task_json, '$.executorId'), json_extract(task.task_json, '$.assignedAgentId')) = ?
            AND lease.worker_id IS NOT NULL
            AND lease.lease_until <= ?
-           AND (? = 0 OR lease.task_id != ? OR lease.lease_generation != ?)
+           AND (? = 0 OR lease.task_id != ? OR lease.lease_generation != ? OR lease.worker_id != ?)
          LIMIT 1`,
         "tenant-alpha", "project-red", "tenant-alpha", "project-red",
-        "worker-a", 1000, 0, "", -1,
+        "worker-a", 1000, 0, "", -1, "",
       ).toArray();
       const details = plan.map(row => row.detail).join("\\n");
       expect(details).toMatch(/SEARCH lease USING COVERING INDEX [^ ]+ \(tenant_id=\? AND project_id=\? AND lease_until<\?\)/);

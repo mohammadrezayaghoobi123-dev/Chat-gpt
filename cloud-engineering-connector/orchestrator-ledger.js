@@ -2703,6 +2703,14 @@ export class OrchestratorLedger extends DurableObject {
         return { ok: false, reason: "EXECUTION_START_AUTHORIZATION_STALE" };
       }
 
+      if (taskProjection.state === "VERIFYING") {
+        const consumedNowMs = consumeWorkerAssertion(sql, verifiedAssertion, confirmedNowMs);
+        if (consumedNowMs === null) {
+          return { ok: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
+        }
+        return { ok: false, reason: "ARTIFACT_VERIFICATION_UNAVAILABLE" };
+      }
+
       return {
         ok: true,
         replay: false,

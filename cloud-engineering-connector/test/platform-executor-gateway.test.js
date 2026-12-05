@@ -612,3 +612,57 @@ test("Executor may start an assigned Task under its current Lease generation", a
   assert.equal(calls[0][1].expectedState, "SCHEDULED");
   assert.equal(calls[0][1].nextState, "RUNNING");
 });
+
+test("Executor transition response exposes only the versioned Task projection", async () => {
+  const now = Date.now();
+  const { env } = makeEnv({
+    ledger: {
+      async transitionTask(input) {
+        return {
+          updated: true,
+          task: {
+            taskId: input.taskId,
+            tenantId: TENANT_ID,
+            projectId: PROJECT_ID,
+            state: input.nextState,
+            version: input.expectedVersion + 1,
+            createdAt: now,
+            updatedAt: now,
+            executorId: WORKER_ID,
+            agentRound: 0,
+            admissionReceipt: { principalId: "private-principal", membershipId: "private-membership" },
+            internalPolicyDecision: "ALLOW",
+            opaqueExecutionPayload: { secret: "must-not-leak" },
+          },
+          outbox: null,
+        };
+      },
+    },
+  });
+  const response = await worker.fetch(request("/v1/executor/transition", {
+    tenantId: TENANT_ID,
+    projectId: PROJECT_ID,
+    taskId: TASK_ID,
+    leaseGeneration: 3,
+    expectedVersion: 1,
+    expectedState: "SCHEDULED",
+    nextState: "RUNNING",
+    evidence: {},
+  }), env);
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.deepEqual(body, {
+    updated: true,
+    task: {
+      taskId: TASK_ID,
+      tenantId: TENANT_ID,
+      projectId: PROJECT_ID,
+      state: "RUNNING",
+      version: 2,
+      createdAt: now,
+      updatedAt: now,
+      executorId: WORKER_ID,
+      agentRound: 0,
+    },
+  });
+});

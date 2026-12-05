@@ -2002,8 +2002,8 @@ export class OrchestratorLedger extends DurableObject {
         outboxResult = enqueueOutboxInTransaction(sql, normalizedOutboxInput);
         if (outboxResult.conflict) throw fail("Outbox idempotency conflict; task transition rolled back.", "OUTBOX_CONFLICT");
       }
-      // VERIFYING hands ownership to independent review; release the Executor lease atomically with the Task transition.
-      if (isTerminalTaskState(next.state) || next.state === "VERIFYING") {
+      // Every Executor outcome relinquishes its Lease atomically; VERIFYING hands ownership to independent review.
+      if (isTerminalTaskState(next.state) || ["VERIFYING", "BLOCKED", "FAILED", "RETRY_WAIT"].includes(next.state)) {
         sql.exec(
           "UPDATE orchestrator_execution_leases SET worker_id = NULL, lease_until = 0, updated_at = ? WHERE task_id = ? AND tenant_id = ? AND project_id = ? AND worker_id = ? AND lease_generation = ?",
           now, taskId, tenantId, projectId, workerId, leaseGeneration,

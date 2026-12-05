@@ -13,7 +13,6 @@ const MAX_LEASE_MS = 300_000;
 const EXECUTOR_TRANSITIONS = Object.freeze({
   SCHEDULED: Object.freeze(["RUNNING"]),
   RUNNING: Object.freeze(["VERIFYING", "BLOCKED", "FAILED", "RETRY_WAIT"]),
-  VERIFYING: Object.freeze(["BLOCKED", "FAILED", "RETRY_WAIT"]),
 });
 
 function response(status, body) {
@@ -337,7 +336,7 @@ export async function handlePlatformExecutorRequest(request, env) {
     if (operation === "transition") {
       if (!exactKeys(body, ["expectedState", "expectedVersion", "evidence", "leaseGeneration", "nextState", "projectId", "taskId", "tenantId"]) ||
           !Number.isSafeInteger(body.expectedVersion) || body.expectedVersion < 1 ||
-          !["SCHEDULED", "RUNNING", "VERIFYING"].includes(body.expectedState) ||
+          !["SCHEDULED", "RUNNING"].includes(body.expectedState) ||
           !EXECUTOR_TRANSITIONS[body.expectedState]?.includes(body.nextState)) {
         throw Object.assign(new Error("Executor transition is not permitted."), { status: 403 });
       }

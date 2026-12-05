@@ -13,7 +13,7 @@ Define which repository owns each state and prevent the four-repository system f
 | Chat-gpt | Platform Admission Scheduler, TenantDirectory/Ledger integration and Task/Lease protocol candidate | OpenClaw runtime or Master Brain memory database |
 | openclaw | Agent runtime, existing Agent Run Admission, local and delegated execution | Task scheduler, Task database or membership authority |
 | Master-Brain-MCP-Hub | MCP stdio adapter for Brain memory tools; Brain search/save/stats/recent/observe; HTTP client to BRAIN_API_URL using BRAIN_API_KEY | Orchestrator Ledger client, Task scheduler or Lease authority |
-| Master_Brain | Repository currently contains governance/templates, contracts, capability registry, runbooks and schemas | Assumed live Backend API until an actual server, persistence, auth and tests are verified |
+| Master_Brain | Backend runtime candidate exists on stacked PR #2/#19 branches; main remains template/governance baseline | TenantDirectory identity authority, Task/Lease Ledger or production-ready backend |
 
 ## Hard authority boundaries
 
@@ -43,11 +43,11 @@ Define which repository owns each state and prevent the four-repository system f
 
 ## Integration blockers confirmed by source review
 
-- The current MCP Hub exposes memory-oriented tools and calls the Brain HTTP API. No Ledger claim/renew/settle adapter was found in the inspected MCP entry point or API contract.
-- The Master_Brain PROJECT_STATE.md is an unfilled template; its API and data contracts contain placeholders and generic examples. The inspected repository root lists governance, runbooks, agents, eval, infra, policies, schemas and tools, but no verified server entry point was established.
+- The current MCP Hub exposes memory-oriented tools and calls the Brain HTTP API. PR #54's passing immutable-candidate integration proves the BrainEntry client contract only. PR #55 records that semantic search is advertised by Hub but Backend returns HTTP 501; semantic retrieval remains DISPUTED / NOT ESTABLISHED. No Ledger claim/renew/settle adapter was found in the inspected MCP entry point or API contract.
+- Master_Brain main PROJECT_STATE.md and API/data contracts remain template-level. A real HTTP BrainEntry runtime exists only in candidate PR #2/#19 branches, not main. PR #2's source-pinned hostile review says its static Bearer auth does not establish end-user/tenant identity and its schema has no tenant/task/lease/RLS. PR #17 proposes a separate tenant-authorization contract but is Draft and leaves owner decisions unresolved.
 - The Master_Brain contract files are German template documents and conflict with the project's requirement for precise, versioned English technical integration contracts.
 - The OpenClaw repository has an existing Agent Run Admission and execution identity lifecycle. This should be reused; a parallel admission owner would violate single-owner architecture.
-- The platform candidate already verifies TenantDirectory esp1 permits inside the Ledger and returns generation-fenced claim receipts. This is not yet a complete OpenClaw integration because the authenticated remote Ledger transport and OpenClaw worker-key custody are not implemented/proven in the reviewed sources.
+- The platform candidate already verifies TenantDirectory esp1 permits inside the Ledger and returns generation-fenced claim receipts. The MCP Worker currently exposes task_submit only for intent intake; it does not expose a per-Executor claim/renew/settle API. Its current shared MCP bearer maps to a service principal, not a distinct OpenClaw worker identity. Therefore an authenticated remote Executor gateway and per-worker credential/identity mapping are missing.
 
 ## Required independent workstreams
 

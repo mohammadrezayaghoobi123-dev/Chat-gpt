@@ -6,6 +6,7 @@ import { decodeTaskAdmissionGrantClaims, verifyTaskAdmissionGrant } from "../orc
 
 function createMemoryStorage() {
   let records = new Map();
+  let alarm = null;
   let tail = Promise.resolve();
   return {
     async transaction(callback) {
@@ -22,6 +23,12 @@ function createMemoryStorage() {
       });
       tail = run.catch(() => {});
       return run;
+    },
+    async getAlarm() { return alarm; },
+    async setAlarm(value) { alarm = value; },
+    async deleteAlarm() { alarm = null; },
+    async list({ prefix = "", limit = 1000 } = {}) {
+      return new Map([...records.entries()].filter(([key]) => key.startsWith(prefix)).sort(([a], [b]) => a.localeCompare(b)).slice(0, limit));
     },
     snapshot() {
       return new Map(records);

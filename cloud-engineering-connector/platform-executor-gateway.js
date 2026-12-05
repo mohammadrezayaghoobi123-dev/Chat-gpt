@@ -11,6 +11,7 @@ const MAX_REQUEST_BYTES = 16_384;
 const MIN_LEASE_MS = 1_000;
 const MAX_LEASE_MS = 300_000;
 const EXECUTOR_TRANSITIONS = Object.freeze({
+  SCHEDULED: Object.freeze(["RUNNING"]),
   RUNNING: Object.freeze(["VERIFYING", "BLOCKED", "FAILED", "RETRY_WAIT"]),
   VERIFYING: Object.freeze(["BLOCKED", "FAILED", "RETRY_WAIT"]),
 });
@@ -163,7 +164,7 @@ function requireLeaseMs(value) {
 }
 
 function validateEvidence(evidence, nextState) {
-  const keys = ["artifactRefs", "reasonCode", "resultDigest", "summary", "testCounts"];
+  const keys = ["artifactRefs", "reasonCode", "resultDigest", "testCounts"];
   if (!isRecord(evidence) || Object.keys(evidence).some(key => !keys.includes(key))) {
     throw Object.assign(new Error("Executor evidence contains unsupported fields."), { status: 400 });
   }
@@ -172,16 +173,12 @@ function validateEvidence(evidence, nextState) {
   }
   if (evidence.artifactRefs !== undefined &&
       (!Array.isArray(evidence.artifactRefs) || evidence.artifactRefs.length > 32 ||
-       evidence.artifactRefs.some(value => typeof value !== "string" || value.length < 1 || value.length > 512))) {
+       evidence.artifactRefs.some(value => typeof value !== "string" ||
+         !/^(?:artifact:\/\/|sha256:)[A-Za-z0-9._:/-]{1,256}$/.test(value)))) {
     throw Object.assign(new Error("artifactRefs is invalid or exceeds its bound."), { status: 400 });
   }
   if (evidence.reasonCode !== undefined && !validIdentifier(evidence.reasonCode)) {
     throw Object.assign(new Error("reasonCode is invalid."), { status: 400 });
-  }
-  if (evidence.summary !== undefined &&
-      (typeof evidence.summary !== "string" || evidence.summary.length > 1_000 ||
-       /(?:api[_-]?key|password|secret|bearer\s|private[_-]?key)/i.test(evidence.summary))) {
-    throw Object.assign(new Error("summary is invalid or contains credential-like material."), { status: 400 });
   }
   if (evidence.testCounts !== undefined &&
       (!exactKeys(evidence.testCounts, ["failed", "passed", "skipped"]) ||
@@ -340,7 +337,7 @@ export async function handlePlatformExecutorRequest(request, env) {
     if (operation === "transition") {
       if (!exactKeys(body, ["expectedState", "expectedVersion", "evidence", "leaseGeneration", "nextState", "projectId", "taskId", "tenantId"]) ||
           !Number.isSafeInteger(body.expectedVersion) || body.expectedVersion < 1 ||
-          !["RUNNING", "VERIFYING"].includes(body.expectedState) ||
+          !["SCHEDULED", "RUNNING", "VERIFYING"].includes(body.expectedState) ||
           !EXECUTOR_TRANSITIONS[body.expectedState]?.includes(body.nextState)) {
         throw Object.assign(new Error("Executor transition is not permitted."), { status: 403 });
       }

@@ -110,11 +110,30 @@ describe("OrchestratorLedger Executor state reconciliation", () => {
         workerId: WORKER_ID, workerAssertion: claimAssertion,
         claimOperationId, leaseMs: 30_000, now: claimNow,
       });
-      instance.ctx.storage.sql.exec(
-        "UPDATE orchestrator_execution_leases SET lease_generation = 2 WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
-        taskId, TENANT_ID, PROJECT_ID,
-      );
-      const readNow = claimNow + 1;
+      const releaseNow = claimNow + 1;
+      const releaseAssertion = await createAgentWorkerAssertion(KEY_SET, "test", {
+        subject: WORKER_ID, operation: "releaseLease", tenantId: TENANT_ID,
+        projectId: PROJECT_ID, taskId, nowMs: releaseNow,
+      });
+      expect(await instance.releaseLease({
+        taskId, tenantId: TENANT_ID, projectId: PROJECT_ID,
+        workerId: WORKER_ID, workerAssertion: releaseAssertion,
+        leaseGeneration: 1, now: releaseNow,
+      })).toMatchObject({ released: true });
+
+      const nextClaimNow = releaseNow + 1;
+      const nextClaimOperationId = "claim-executor-state-generation-next";
+      const nextClaimAssertion = await createAgentWorkerAssertion(KEY_SET, "test", {
+        subject: WORKER_ID, operation: "claimTask", tenantId: TENANT_ID,
+        projectId: PROJECT_ID, taskId, claimOperationId: nextClaimOperationId, nowMs: nextClaimNow,
+      });
+      const nextClaim = await instance.claimTask({
+        taskId, tenantId: TENANT_ID, projectId: PROJECT_ID,
+        workerId: WORKER_ID, workerAssertion: nextClaimAssertion,
+        claimOperationId: nextClaimOperationId, leaseMs: 30_000, now: nextClaimNow,
+      });
+      expect(nextClaim).toMatchObject({ claimed: true, leaseGeneration: 2 });
+      const readNow = nextClaimNow + 1;
       const workerAssertion = await assertionFor(WORKER_ID, taskId, readNow);
       const result = await instance.readExecutionState({
         taskId, tenantId: TENANT_ID, projectId: PROJECT_ID,

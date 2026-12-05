@@ -270,3 +270,14 @@ No cross-repository merge candidate is independently releasable from these metad
 - Conclusion: the execution-start Admission Signer in #557 must not be represented as the Platform-global Task Admission signer. Production Task Admission grant issuance remains NOT ESTABLISHED / BLOCKED.
 - Recommended trust flow recorded in the plan: TenantDirectory policy receipt + authenticated Platform-global Scheduler workload identity + isolated Platform Admission Signer + atomic Ledger consumption.
 - Signer custody is still awaiting explicit owner approval. No runtime source, main branch, other repository, Cloudflare resource, migration, or deployment was changed in this audit.
+
+
+## Cross-repository candidate refresh — 2026-12-05
+
+The plan now includes the full current candidate matrix and exact-head evidence IDs. Key findings:
+- Backend PR #2 head `fa99a5e662d8c6d903296af4ee670beb4131df6a`: Runtime CI and Quality Gate pass; Root CI and org-policy PR runs fail closed at release governance. PR #19 head `5befeb7d08cc9c268e8025b8ff49d2c649268453` is stacked on #2 and its current exact-head Runtime/CI/Quality/org-policy runs are green. Neither proves Multi-Tenant authorization or task/lease lifecycle.
+- Hub PR #54 head `7ec71e1538de83d657a9ef645892ec45c33a55f2` passes exact pinned Backend integration runs `47404370507` and `47404379794`, plus Hub CI `47404379765`. This proves only the tested BrainClient contract against Backend #19.
+- Hub PR #55 head `82d6c64aeccdf892e1d52b852bfdacf22c027f75` has CI `47398170971` and integration `47398171036` green; it documents, but does not fix, semantic search mismatch (Backend returns HTTP 501).
+- OpenClaw PR #4 head `6a27c358fd6ccffdaa274b0760eb99085835b588` and PR #5 head `7043062c4542f13678d69e2a11ebf3d9bc5343a7` returned no exact-head push/PR workflow runs or combined status. Both remain unverified.
+- Chat-gpt PR #557/#426 remain divergent with 11 shared implementation paths; #557 exact-head Connector CI and Full History Secret Scan are green but there are no submitted reviews or inline review threads. The source inspection further establishes that #557's isolated Admission Signer signs tenant-scoped execution-start permits, not Platform-global Task Admission grants.
+- No exact immutable SHA set across all repositories has passed the complete producer/consumer, identity, admission, revocation, and executor acceptance suite. Overall integration remains INCOMPLETE / NOT RELEASE-READY.

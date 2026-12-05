@@ -1084,23 +1084,6 @@ export class OrchestratorLedger extends DurableObject {
     });
 
 
-    // Schema v18: retain the exact admitted Task snapshot. Runtime lifecycle
-    // fields may evolve; all other admission-bound fields must remain identical.
-    this.ctx.storage.transactionSync(() => {
-      const columns = new Set(
-        sql.exec("PRAGMA table_info(orchestrator_task_admission_receipts)")
-          .toArray().map(row => row.name),
-      );
-      if (!columns.has("task_snapshot_json")) {
-        sql.exec("ALTER TABLE orchestrator_task_admission_receipts ADD COLUMN task_snapshot_json TEXT");
-      }
-      sql.exec(
-        "INSERT OR IGNORE INTO orchestrator_schema_migrations (version, applied_at, description) VALUES (18, ?, ?)",
-        Date.now(),
-        "Bind Task immutable fields to the original admitted Task snapshot; legacy receipts without snapshots fail closed",
-      );
-    });
-
     // Schema v17: bind each committed Lease generation to one immutable,
     // tenant-scoped Start Reservation and its one-time Ed25519 Permit JTI.
     this.ctx.storage.transactionSync(() => {
@@ -1206,6 +1189,24 @@ export class OrchestratorLedger extends DurableObject {
         );
       }
     });
+
+    // Schema v18: retain the exact admitted Task snapshot. Runtime lifecycle
+    // fields may evolve; all other admission-bound fields must remain identical.
+    this.ctx.storage.transactionSync(() => {
+      const columns = new Set(
+        sql.exec("PRAGMA table_info(orchestrator_task_admission_receipts)")
+          .toArray().map(row => row.name),
+      );
+      if (!columns.has("task_snapshot_json")) {
+        sql.exec("ALTER TABLE orchestrator_task_admission_receipts ADD COLUMN task_snapshot_json TEXT");
+      }
+      sql.exec(
+        "INSERT OR IGNORE INTO orchestrator_schema_migrations (version, applied_at, description) VALUES (18, ?, ?)",
+        Date.now(),
+        "Bind Task immutable fields to the original admitted Task snapshot; legacy receipts without snapshots fail closed",
+      );
+    });
+
     const executionStartSchema = sql.exec(
       "SELECT name FROM sqlite_master WHERE type='table' AND name='orchestrator_execution_start_receipts'"
     ).toArray();

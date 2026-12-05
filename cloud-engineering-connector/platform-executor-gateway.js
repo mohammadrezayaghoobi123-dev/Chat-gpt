@@ -160,7 +160,7 @@ function requireLease(body) {
 const EXECUTOR_TASK_REQUIRED_FIELDS = Object.freeze([
   "createdAt", "projectId", "state", "taskId", "tenantId", "updatedAt", "version",
 ]);
-const EXECUTOR_TASK_OPTIONAL_FIELDS = Object.freeze(["assignedAgentId", "executorId"]);
+const EXECUTOR_TASK_OPTIONAL_FIELDS = Object.freeze(["agentRound", "assignedAgentId", "executorId"]);
 const EXECUTOR_STATE_READ_FAILURE_REASONS = new Set([
   "AUTHENTICATED_WORKER_REQUIRED",
   "LEDGER_INTEGRITY_ERROR",

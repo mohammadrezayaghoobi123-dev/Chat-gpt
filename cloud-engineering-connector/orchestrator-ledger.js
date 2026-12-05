@@ -1541,7 +1541,7 @@ export class OrchestratorLedger extends DurableObject {
       if (!Number.isSafeInteger(admissionKeysetVersion)) throw fail("Ledger admission keyset version is invalid.", "TASK_ADMISSION_INVALID");
       const admissionPublicKeys = this.env?.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS;
       const admissionKeyStatus = this.env?.ORCHESTRATOR_LEDGER_ADMISSION_KEY_STATUS;
-      admissionKeysetFingerprint = await taskAdmissionKeysetFingerprint(admissionPublicKeys, admissionKeyStatus);
+      admissionKeysetFingerprint = await taskAdmissionKeysetFingerprint(admissionPublicKeys, admissionKeyStatus, preflightNowMs);
       taskDigest = await taskAdmissionDigest(normalizedTask);
       idempotencyKeyDigest = await admissionTextDigest(idempotencyKey);
       const requestDigest = await taskAdmissionRequestDigest({

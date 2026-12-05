@@ -106,7 +106,7 @@ test("issues an Ed25519 admission grant and verifies the exact tenant, project, 
   assert.match(token, /^ad1\.test\./);
   assert.deepEqual(verified, {
     v: 1,
-    iss: "tenant-directory",
+    iss: "platform-admission-signer",
     aud: "orchestrator-ledger",
     sub: expected.principalId,
     action: expected.action,

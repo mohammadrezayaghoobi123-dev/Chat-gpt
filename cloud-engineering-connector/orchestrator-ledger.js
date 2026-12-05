@@ -1760,13 +1760,17 @@ export class OrchestratorLedger extends DurableObject {
         if (existing.input_hash !== inputHash || existing.task_id !== normalizedTask.taskId) {
           return { created: false, conflict: true, reason: "IDEMPOTENCY_CONFLICT" };
         }
-        const receiptRow = sql.exec(
+        const receiptRows = sql.exec(
           "SELECT * FROM orchestrator_task_admission_receipts WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
           normalizedTask.taskId, normalizedTask.tenantId, normalizedTask.projectId,
-        ).toArray()[0];
-        if (!receiptRow) {
-          return { created: false, reason: "TASK_ADMISSION_RECEIPT_MISSING" };
+        ).toArray();
+        if (receiptRows.length !== 1) {
+          return {
+            created: false,
+            reason: receiptRows.length === 0 ? "TASK_ADMISSION_RECEIPT_MISSING" : "LEDGER_INTEGRITY_ERROR",
+          };
         }
+        const receiptRow = receiptRows[0];
         if (receiptRow.grant_digest !== grantDigest ||
             receiptRow.task_digest !== taskDigest ||
             receiptRow.action !== verifiedAdmission.action ||
@@ -1778,7 +1782,7 @@ export class OrchestratorLedger extends DurableObject {
             receiptRow.signer_keyset_version !== verifiedAdmission.signerKeysetVersion) {
           return { created: false, conflict: true, reason: "TASK_ADMISSION_RECEIPT_MISMATCH" };
         }
-        const replayIntegrity = taskAdmissionIntegrityFromRows(existing, [receiptRow], {
+        const replayIntegrity = taskAdmissionIntegrityFromRows(existing, receiptRows, {
           taskId: normalizedTask.taskId,
           tenantId: normalizedTask.tenantId,
           projectId: normalizedTask.projectId,
@@ -1930,15 +1934,19 @@ export class OrchestratorLedger extends DurableObject {
         if (row.task_id !== taskId || row.input_hash !== inputHash) {
           return { outcome: "CONFLICT", reason: "IDEMPOTENCY_IDENTITY_MISMATCH" };
         }
-        const receipt = sql.exec(
+        const receiptRows = sql.exec(
           "SELECT * FROM orchestrator_task_admission_receipts WHERE task_id=? AND tenant_id=? AND project_id=?",
           taskId, tenantId, projectId,
-        ).toArray()[0];
-        if (!receipt || receipt.idempotency_key_digest !== idempotencyKeyDigest ||
+        ).toArray();
+        if (receiptRows.length !== 1) {
+          return { outcome: "INTEGRITY_ERROR", reason: "ADMISSION_RECEIPT_MISSING_OR_AMBIGUOUS" };
+        }
+        const receipt = receiptRows[0];
+        if (receipt.idempotency_key_digest !== idempotencyKeyDigest ||
             receipt.input_hash !== inputHash) {
           return { outcome: "INTEGRITY_ERROR", reason: "ADMISSION_RECEIPT_MISSING_OR_MISMATCHED" };
         }
-        const integrity = taskAdmissionIntegrityFromRows(row, [receipt], {
+        const integrity = taskAdmissionIntegrityFromRows(row, receiptRows, {
           taskId, tenantId, projectId,
         });
         if (!integrity.valid) {

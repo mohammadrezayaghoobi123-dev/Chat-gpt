@@ -27,10 +27,6 @@ function makeEnv({ status = "active", rateLimit = async () => ({ success: true }
         claimOperationId: input.claimOperationId, reconciliationRequired: false,
       };
     },
-    async reconcileExecutionClaim(input) {
-      calls.push(["reconcileExecutionClaim", input]);
-      return { reconciled: true, outcome: "COMMITTED", workerId: input.workerId, taskId: TASK_ID, leaseGeneration: 3, leaseUntil: Date.now() + 30_000 };
-    },
     async renewLease(input) {
       calls.push(["renewLease", input]);
       return { renewed: true, leaseGeneration: input.leaseGeneration, leaseUntil: Date.now() + input.leaseMs };

@@ -273,6 +273,53 @@ test("Executor state reads are authenticated, scoped and Ledger-owned", async ()
   assert.equal(verified.operation, "readExecutionState");
 });
 
+test("Executor state response allowlists Lease fields and never forwards internal Admission Receipt data", async () => {
+  const internalReceipt = {
+    principalId: "principal-private",
+    membershipId: "membership-private",
+    policyDecisionId: "policy-private",
+    grantDigest: "f".repeat(64),
+  };
+  const { env } = makeEnv({
+    ledger: {
+      async readExecutionState(input) {
+        return {
+          read: true,
+          workerId: input.workerId,
+          task: { taskId: input.taskId, tenantId: input.tenantId, projectId: input.projectId },
+          lease: {
+            leaseGeneration: 3,
+            leaseUntil: Date.now() + 30_000,
+            startReservationId: "reservation-001",
+            executionPermitJti: "esp-test-001",
+            admissionReceipt: internalReceipt,
+            internalDebug: "must-not-cross-boundary",
+          },
+          leaseCurrent: true,
+          observedAt: Date.now(),
+          internalDebug: "must-not-cross-boundary",
+        };
+      },
+    },
+  });
+  const response = await worker.fetch(request("/v1/executor/state", {
+    tenantId: TENANT_ID,
+    projectId: PROJECT_ID,
+    taskId: TASK_ID,
+  }), env);
+  assert.equal(response.status, 200);
+  const result = await response.json();
+  assert.deepEqual(Object.keys(result).sort(), [
+    "lease", "leaseCurrent", "observedAt", "read", "task", "workerId",
+  ]);
+  assert.deepEqual(Object.keys(result.lease).sort(), [
+    "executionPermitJti", "leaseGeneration", "leaseUntil", "startReservationId",
+  ]);
+  const serialized = JSON.stringify(result);
+  for (const value of Object.values(internalReceipt)) assert.equal(serialized.includes(value), false);
+  assert.equal(serialized.includes("must-not-cross-boundary"), false);
+});
+
 test("revoked Executor credentials cannot read or mutate Ledger state", async () => {
   const { env, calls } = makeEnv({ status: "revoked" });
   const response = await worker.fetch(request("/v1/executor/state", {

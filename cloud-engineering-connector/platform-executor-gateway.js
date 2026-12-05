@@ -156,6 +156,24 @@ function requireLease(body) {
   }
 }
 
+function projectExecutorState(result) {
+  if (!result || result.read !== true) return result;
+  const lease = result.lease;
+  return {
+    read: true,
+    workerId: result.workerId,
+    task: result.task,
+    lease: lease === null ? null : lease === undefined ? undefined : {
+      leaseGeneration: lease.leaseGeneration,
+      leaseUntil: lease.leaseUntil,
+      startReservationId: lease.startReservationId,
+      executionPermitJti: lease.executionPermitJti,
+    },
+    leaseCurrent: result.leaseCurrent,
+    observedAt: result.observedAt,
+  };
+}
+
 function requireLeaseMs(value) {
   if (!Number.isSafeInteger(value) || value < MIN_LEASE_MS || value > MAX_LEASE_MS) {
     throw Object.assign(new Error("leaseMs is outside the Executor lease policy."), { status: 400 });
@@ -330,7 +348,7 @@ export async function handlePlatformExecutorRequest(request, env) {
       const result = await ledger.readExecutionState({
         ...scope, workerId: executor.workerId, workerAssertion: assertion, now: Date.now(),
       });
-      return response(200, result);
+      return response(200, projectExecutorState(result));
     }
 
     if (operation === "transition") {

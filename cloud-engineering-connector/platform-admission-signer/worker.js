@@ -82,15 +82,15 @@ function validateProofKeyStatus(publicKeysRaw, statusRaw, nowMs) {
 }
 
 function parseKeysetVersions(env) {
-  const versions = {
-    signer: Number(env?.PLATFORM_ADMISSION_SIGNER_KEYSET_VERSION),
-    scheduler: Number(env?.PLATFORM_ADMISSION_SCHEDULER_KEYSET_VERSION),
-    directory: Number(env?.PLATFORM_ADMISSION_DIRECTORY_KEYSET_VERSION),
+  const raw = {
+    signer: env?.PLATFORM_ADMISSION_SIGNER_KEYSET_VERSION,
+    scheduler: env?.PLATFORM_ADMISSION_SCHEDULER_KEYSET_VERSION,
+    directory: env?.PLATFORM_ADMISSION_DIRECTORY_KEYSET_VERSION,
   };
-  if (Object.values(versions).some(version => !Number.isSafeInteger(version) || version < 1)) {
+  if (Object.values(raw).some(value => typeof value !== "string" || !/^[1-9][0-9]{0,14}$/.test(value))) {
     throw Object.assign(new Error("Platform Admission keyset versions are invalid."), { code: "SIGNER_NOT_CONFIGURED" });
   }
-  return versions;
+  return Object.fromEntries(Object.entries(raw).map(([key, value]) => [key, Number(value)]));
 }
 
 function validateSignerKeyConfig(env, nowMs) {
@@ -106,9 +106,16 @@ function validateSignerKeyConfig(env, nowMs) {
       keyIds.some(keyId => !KEY_ID.test(keyId) || !validateStatusEntry(statuses[keyId], nowMs))) {
     throw Object.assign(new Error("Platform Admission signing key policy is invalid."), { code: "SIGNER_NOT_CONFIGURED" });
   }
+  const activeJwk = privateKeys[activeKid];
+  if (!isRecord(activeJwk) || activeJwk.kty !== "OKP" ||
+      activeJwk.crv !== "Ed25519" || typeof activeJwk.x !== "string") {
+    throw Object.assign(new Error("Platform Admission signing public key projection is invalid."), { code: "SIGNER_NOT_CONFIGURED" });
+  }
   return {
     privateKeySet: JSON.stringify(privateKeys),
     activeKid,
+    publicKey: { kty: activeJwk.kty, crv: activeJwk.crv, x: activeJwk.x },
+    statuses,
     keysetVersions: parseKeysetVersions(env),
   };
 }
@@ -144,6 +151,18 @@ async function digestText(value) {
   const bytes = new TextEncoder().encode(value);
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
   return Array.from(digest, byte => byte.toString(16).padStart(2, "0")).join("");
+}
+
+function canonicalize(value) {
+  if (Array.isArray(value)) return value.map(canonicalize);
+  if (isRecord(value)) {
+    return Object.fromEntries(Object.keys(value).sort().map(key => [key, canonicalize(value[key])]));
+  }
+  return value;
+}
+
+function canonicalJson(value) {
+  return JSON.stringify(canonicalize(value));
 }
 
 async function readJsonLimited(request) {
@@ -390,9 +409,12 @@ export default {
     let signerConfig;
     let schedulerStatuses;
     let directoryStatuses;
+    let keysetFingerprints;
     try {
       const configNowMs = Date.now();
       signerConfig = validateSignerKeyConfig(env, configNowMs);
+      const schedulerKeys = parseRecord(env.PLATFORM_ADMISSION_SCHEDULER_PUBLIC_KEYS, "SIGNER_NOT_CONFIGURED");
+      const directoryKeys = parseRecord(env.PLATFORM_ADMISSION_DIRECTORY_PUBLIC_KEYS, "SIGNER_NOT_CONFIGURED");
       schedulerStatuses = validateProofKeyStatus(
         env.PLATFORM_ADMISSION_SCHEDULER_PUBLIC_KEYS,
         env.PLATFORM_ADMISSION_SCHEDULER_KEY_STATUS,
@@ -403,20 +425,41 @@ export default {
         env.PLATFORM_ADMISSION_DIRECTORY_KEY_STATUS,
         configNowMs,
       );
+      keysetFingerprints = {
+        signer: await digestText(canonicalJson({
+          activeKid: signerConfig.activeKid,
+          publicKey: signerConfig.publicKey,
+          statuses: signerConfig.statuses,
+        })),
+        scheduler: await digestText(canonicalJson({ keys: schedulerKeys, statuses: schedulerStatuses })),
+        directory: await digestText(canonicalJson({ keys: directoryKeys, statuses: directoryStatuses })),
+      };
     } catch {
       return jsonError(503, "SIGNER_NOT_CONFIGURED", "The Platform Admission Signer is not configured.");
     }
 
-    const registry = env.ISSUANCE_REGISTRY.get(
-      env.ISSUANCE_REGISTRY.idFromName("platform-task-admission-global-v1"),
-    );
-    const observedVersions = await registry.fetch(new Request("https://issuance-registry.internal/v1/observe-keysets", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ action: "observe-keysets", versions: signerConfig.keysetVersions }),
-    }));
-    if (!observedVersions.ok) {
-      return jsonError(observedVersions.status, "KEYSET_ROLLBACK_REJECTED", "A trusted keyset rollback was rejected.");
+    let registry;
+    try {
+      registry = env.ISSUANCE_REGISTRY.get(
+        env.ISSUANCE_REGISTRY.idFromName("platform-task-admission-global-v1"),
+      );
+      const observedVersions = await registry.fetch(new Request("https://issuance-registry.internal/v1/observe-keysets", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          action: "observe-keysets",
+          versions: signerConfig.keysetVersions,
+          fingerprints: keysetFingerprints,
+        }),
+      }));
+      if (!observedVersions.ok) {
+        const observedResult = await observedVersions.json().catch(() => null);
+        const status = observedVersions.status === 409 ? 409 : 503;
+        return jsonError(status, observedResult?.error?.code ?? "ISSUANCE_REGISTRY_UNAVAILABLE",
+          "The trusted keyset state could not be accepted.");
+      }
+    } catch {
+      return jsonError(503, "ISSUANCE_REGISTRY_UNAVAILABLE", "The trusted keyset registry is unavailable.");
     }
 
     const nowMs = Date.now();

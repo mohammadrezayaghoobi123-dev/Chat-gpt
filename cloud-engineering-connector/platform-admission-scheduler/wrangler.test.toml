@@ -1,0 +1,12 @@
+name = "platform-admission-scheduler-test"
+main = "worker.js"
+compatibility_date = "2026-12-05"
+workers_dev = false
+
+[[durable_objects.bindings]]
+name = "ADMISSION_INTENT_QUEUE"
+class_name = "AdmissionIntentQueue"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["AdmissionIntentQueue"]

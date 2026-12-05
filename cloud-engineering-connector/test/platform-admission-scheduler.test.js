@@ -40,6 +40,18 @@ function makeQueueStub({ intent = null } = {}) {
       state.calls.push(["claim", nowMs, limit, leaseMs]);
       return state.intent ? [state.intent] : [];
     },
+    async claimUnknownBatch(nowMs, limit, leaseMs) {
+      state.calls.push(["claim-unknown", nowMs, limit, leaseMs]);
+      return [];
+    },
+    async resolveUnknownCommitted(id, lease, evidence) {
+      state.calls.push(["resolve-unknown", id, lease, evidence]);
+      return true;
+    },
+    async releaseUnknownReconciliation(id, lease, code) {
+      state.calls.push(["release-unknown", id, lease, code]);
+      return true;
+    },
     async storeDirectoryProof(id, lease, proof) {
       state.calls.push(["directory-proof", id, lease]);
       state.storedProof = proof;

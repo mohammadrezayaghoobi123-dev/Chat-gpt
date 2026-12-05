@@ -159,7 +159,10 @@ test("Executor lease renewal is fenced by the server-mapped worker identity", as
     leaseMs: 30_000,
   }), env);
   assert.equal(response.status, 200);
-  assert.deepEqual(await response.json(), { renewed: true, leaseGeneration: 3, leaseUntil: assert.any });
+  const result = await response.json();
+  assert.equal(result.renewed, true);
+  assert.equal(result.leaseGeneration, 3);
+  assert.ok(Number.isSafeInteger(result.leaseUntil));
   assert.equal(calls[0][0], "renewLease");
   assert.equal(calls[0][1].workerId, WORKER_ID);
   assert.equal(calls[0][1].leaseGeneration, 3);

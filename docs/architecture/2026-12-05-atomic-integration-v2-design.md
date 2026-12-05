@@ -329,3 +329,10 @@ Open decisions continue to block only their dependent work: OpenClaw executor te
 The Platform Admission Signer design requires a dedicated Scheduler Worker deployment with no public `fetch` handler, public route, or webhook-triggered entry path. It may be invoked only by a platform-controlled scheduled Workflow/Cron trigger and must reject invocations lacking platform-generated schedule metadata. Its Ed25519 private workload key is provisioned only to that Scheduler deployment; the independent Platform Admission Signer receives only the corresponding public key set. The public connector Worker must not possess the Scheduler private key or expose an assertion-minting path.
 
 The Scheduler Assertion binds a canonical request digest, fixed operation, exact tenant/project/task/admission scope, issuer, audience, time window, key ID, and JTI. Service Binding is private transport, not caller authentication. Cloudflare Access context does not propagate through Service Bindings, so it is not an acceptable substitute for the signed assertion. The Signer verifies the assertion and TenantDirectory receipt independently.
+
+
+## Proof verification implementation refinement
+
+The Signer must load the Scheduler and TenantDirectory public-key sets from its own trusted key registry/configuration. Request-supplied public-key sets are never authoritative. Scheduler Assertion and Directory Receipt use separate Ed25519 key domains and are both bound to one canonical request digest. The final Grant carries that request digest plus SHA-256 digests of the two signed proofs; Ledger recomputes the request digest from its canonical Task and idempotency/input context before atomic consumption. The Directory receipt also binds `policyRuleResourceDigest`.
+
+The current isolated source slice adds proof-verification primitives and test fixtures only. It does not yet establish a durable issuance/JTI replay registry, key lifecycle/revocation, production Signer Worker, production Scheduler or Directory issuance path, or runtime key custody.

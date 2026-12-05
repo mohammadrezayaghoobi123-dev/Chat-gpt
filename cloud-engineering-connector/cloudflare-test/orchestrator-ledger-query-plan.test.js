@@ -122,7 +122,7 @@ describe("OrchestratorLedger tenant/project query plans", () => {
     });
   });
 
-  it("uses a scope/state/executor-leading index for expired-lease reconciliation probes", async () => {
+  it("uses a scoped expiry index for expired-lease reconciliation probes", async () => {
     const ledger = ledgerFor("claim-reconciliation-existence-query-plan");
     await runInDurableObject(ledger, async instance => {
       const plan = instance.ctx.storage.sql.exec(

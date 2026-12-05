@@ -11,25 +11,31 @@ import {
 } from "../orchestrator-admission.js";
 
 const WORKER_KEYS = JSON.stringify({ test: "f".repeat(64) });
+let admissionKeyPairPromise;
+
+async function getAdmissionKeyPair() {
+  if (!admissionKeyPairPromise) {
+    admissionKeyPairPromise = (async () => {
+      const pair = await crypto.subtle.generateKey(
+        { name: "Ed25519" }, true, ["sign", "verify"],
+      );
+      const privateJwk = await crypto.subtle.exportKey("jwk", pair.privateKey);
+      const publicJwk = await crypto.subtle.exportKey("jwk", pair.publicKey);
+      delete privateJwk.alg;
+      delete publicJwk.alg;
+      delete publicJwk.d;
+      return { privateJwk, publicJwk };
+    })();
+  }
+  return admissionKeyPairPromise;
+}
 
 async function makeAdmissionFixture({ suffix = crypto.randomUUID(), taskId, tenantId, projectId,
   idempotencyKey, inputHash, admissionId, jti, action = "task.create", resourceDigest,
   signerKeysetVersion = 1 } = {}) {
   const now = Date.now();
   const issuedAt = Math.floor(now / 1000);
-  const privateKeyPair = await crypto.subtle.generateKey(
-    { name: "Ed25519" }, true, ["sign", "verify"],
-  );
-  const privateJwk = await crypto.subtle.exportKey("jwk", privateKeyPair.privateKey);
-  const publicJwk = await crypto.subtle.exportKey("jwk", privateKeyPair.publicKey);
-  // Chromium/Node implementations may include a non-standard EdDSA JWK alg label.
-  // The protocol fixes Ed25519 through the WebCrypto algorithm parameter, so
-  // omit the optional JWK alg member rather than accepting an ambiguous alias.
-  delete privateJwk.alg;
-  delete publicJwk.alg;
-  // Defensive normalization: the public JWK export in this Workers runtime
-  // includes a private-member property; never place it in a verifier key ring.
-  delete publicJwk.d;
+  const { privateJwk, publicJwk } = await getAdmissionKeyPair();
   const privateKeys = JSON.stringify({ test: privateJwk });
   const publicKeys = JSON.stringify({ test: publicJwk });
   const task = {

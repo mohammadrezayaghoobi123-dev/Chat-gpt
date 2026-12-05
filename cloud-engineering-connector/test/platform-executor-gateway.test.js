@@ -65,7 +65,22 @@ function makeEnv({ status = "active", rateLimit = async () => ({ success: true }
     },
     async transitionTask(input) {
       calls.push(["transitionTask", input]);
-      return { updated: true, task: { taskId: input.taskId, state: input.nextState, version: input.expectedVersion + 1 } };
+      const now = Date.now();
+      return {
+        updated: true,
+        task: {
+          taskId: input.taskId,
+          tenantId: input.tenantId,
+          projectId: input.projectId,
+          state: input.nextState,
+          version: input.expectedVersion + 1,
+          createdAt: now,
+          updatedAt: now,
+          executorId: WORKER_ID,
+          agentRound: 0,
+        },
+        outbox: null,
+      };
     },
     ...ledger,
   };

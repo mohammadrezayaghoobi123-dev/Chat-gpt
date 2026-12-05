@@ -17,7 +17,7 @@ const CLAIM_KEYS = Object.freeze([
   "idempotencyKeyDigest", "inputHash", "iss", "jti", "membershipId",
   "membershipVersion", "policyDecisionId", "policyRuleResourceDigest",
   "policyRuleVersion", "policyScopeEpoch", "projectId", "requestDigest",
-  "resourceDigest", "schedulerAssertionDigest", "sub", "taskDigest",
+  "resourceDigest", "schedulerAssertionDigest", "signerKeysetVersion", "sub", "taskDigest",
   "taskId", "tenantId", "v",
 ]);
 
@@ -365,6 +365,7 @@ function validateClaimsInput(expected) {
   requirePositiveInteger(expected.policyRuleVersion);
   requireIdentifier(expected.policyDecisionId);
   requireIdentifier(expected.admissionId);
+  requirePositiveInteger(expected.signerKeysetVersion);
   requireDigest(expected.requestDigest);
   requireDigest(expected.schedulerAssertionDigest);
   requireDigest(expected.directoryReceiptDigest);
@@ -410,6 +411,7 @@ function claimsForSigning(expected) {
     admissionId: expected.admissionId,
     requestDigest: expected.requestDigest,
     schedulerAssertionDigest: expected.schedulerAssertionDigest,
+    signerKeysetVersion: expected.signerKeysetVersion,
     directoryReceiptDigest: expected.directoryReceiptDigest,
     jti: expected.jti,
     iat: expected.issuedAt,
@@ -621,6 +623,7 @@ export function decodeTaskAdmissionGrantClaims(token) {
       policyRuleResourceDigest: claims.policyRuleResourceDigest,
       policyDecisionId: claims.policyDecisionId,
       admissionId: claims.admissionId,
+      signerKeysetVersion: claims.signerKeysetVersion,
       requestDigest: claims.requestDigest,
       schedulerAssertionDigest: claims.schedulerAssertionDigest,
       directoryReceiptDigest: claims.directoryReceiptDigest,

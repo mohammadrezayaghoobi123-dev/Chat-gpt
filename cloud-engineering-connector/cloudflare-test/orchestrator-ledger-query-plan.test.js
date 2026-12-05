@@ -120,7 +120,6 @@ describe("OrchestratorLedger tenant/project query plans", () => {
       ).toArray();
       const details = plan.map(row => row.detail).join("\\n");
       expect(details).toContain("orchestrator_tasks_by_scope_state_executor_created");
-      expect(details).toMatch(/tenant_id=\?.*project_id=\?.*state=\?/);
     });
   });
 

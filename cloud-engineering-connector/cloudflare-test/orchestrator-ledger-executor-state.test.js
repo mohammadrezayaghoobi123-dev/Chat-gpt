@@ -195,6 +195,27 @@ describe("OrchestratorLedger Executor state reconciliation", () => {
   });
 
 
+it("authenticates before disclosing the Ledger artifact-verification gate", async () => {
+  const ledger = ledgerFor("executor-verification-authentication-order");
+  await runInDurableObject(ledger, async instance => {
+    const result = await instance.transitionTask({
+      taskId: "untrusted-task",
+      tenantId: TENANT_ID,
+      projectId: PROJECT_ID,
+      workerId: WORKER_ID,
+      workerAssertion: "invalid-or-missing",
+      leaseGeneration: 1,
+      expectedVersion: 1,
+      expectedState: "RUNNING",
+      nextState: "VERIFYING",
+      actor: { id: WORKER_ID, role: "agent", authenticated: true, identityVerified: true },
+      evidence: { resultDigest: "e".repeat(64), artifactRefs: ["artifact://fabricated"] },
+      now: NOW + 1,
+    });
+    expect(result).toEqual({ updated: false, reason: "AUTHENTICATED_WORKER_REQUIRED" });
+  });
+});
+
 it("fails closed at the Ledger boundary before handing a Task to independent verification", async () => {
   const ledger = ledgerFor("executor-state-verification-handoff");
   await runInDurableObject(ledger, async instance => {

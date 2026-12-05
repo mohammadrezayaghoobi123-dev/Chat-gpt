@@ -169,6 +169,27 @@ const EXECUTOR_STATE_READ_FAILURE_REASONS = new Set([
   "TENANT_PROJECT_SCOPE_REQUIRED",
 ]);
 
+const EXECUTOR_TRANSITION_FAILURE_REASONS = new Set([
+  "TENANT_PROJECT_SCOPE_REQUIRED",
+  "AUTHENTICATED_WORKER_REQUIRED",
+  "NOT_FOUND",
+  "TASK_ADMISSION_REQUIRED",
+  "LEDGER_INTEGRITY_ERROR",
+  "VERSION_OR_STATE_CONFLICT",
+  "LEASE_FENCE_MISMATCH",
+  "ASSIGNEE_MISMATCH",
+  "ARTIFACT_VERIFICATION_UNAVAILABLE",
+  "INVALID_TASK",
+  "UNAUTHENTICATED_ACTOR",
+  "INVALID_EVIDENCE",
+  "VERSION_CONFLICT",
+  "INVALID_TRANSITION",
+  "TERMINAL_STATE",
+  "INVALID_TIMESTAMP",
+  "OWNER_RESOLUTION_REQUIRED",
+]);
+
+
 function taskProjectionUnavailable() {
   return Object.assign(
     new Error("Task does not satisfy the versioned Executor state projection."),
@@ -273,11 +294,10 @@ function projectExecutorState(result, scope, workerId) {
 function projectExecutorTransition(result, scope, workerId) {
   if (!isRecord(result)) throw taskProjectionUnavailable();
   if (result.updated === false) {
-    const keys = Object.keys(result);
-    if (keys.some(key => !["updated", "reason", "task"].includes(key)) ||
-        !exactKeys(result, keys) ||
-        typeof result.reason !== "string" ||
-        !/^[A-Z][A-Z0-9_]{0,79}$/.test(result.reason)) {
+    const reasonOnly = exactKeys(result, ["updated", "reason"]);
+    const reasonWithTask = exactKeys(result, ["updated", "reason", "task"]);
+    if ((!reasonOnly && !reasonWithTask) ||
+        !EXECUTOR_TRANSITION_FAILURE_REASONS.has(result.reason)) {
       throw taskProjectionUnavailable();
     }
     return { updated: false, reason: result.reason };

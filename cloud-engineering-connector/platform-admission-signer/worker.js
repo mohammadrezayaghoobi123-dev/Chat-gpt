@@ -8,6 +8,7 @@ import {
 const MAX_JSON_BYTES = 16_384;
 const MAX_GRANT_LIFETIME_SECONDS = 300;
 const MAX_KEY_GRACE_MS = 30 * 24 * 60 * 60 * 1000;
+const REPLAY_RETENTION_MS = 10 * 60 * 1000;
 const IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/;
 const SHA256 = /^[a-f0-9]{64}$/;
 const KEY_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
@@ -104,6 +105,7 @@ function validateSignerKeyConfig(env, nowMs) {
       keyIds.filter(keyId => statuses[keyId]?.status === "active").length !== 1 ||
       Object.keys(privateKeys).length !== 1 ||
       Object.keys(privateKeys)[0] !== activeKid ||
+      keyIds.length > 4 ||
       keyIds.some(keyId => !KEY_ID.test(keyId) || !validateStatusEntry(statuses[keyId], nowMs))) {
     throw Object.assign(new Error("Platform Admission signing key policy is invalid."), { code: "SIGNER_NOT_CONFIGURED" });
   }
@@ -209,6 +211,9 @@ function validateRequestBody(body) {
       throw Object.assign(new Error("Invalid admission digest."), { status: 400 });
     }
   }
+  if (body.expected.action !== "task.create") {
+    throw Object.assign(new Error("Unsupported admission operation."), { status: 400 });
+  }
   if (body.expected.policyRuleResourceDigest !== "*" &&
       body.expected.policyRuleResourceDigest !== body.expected.resourceDigest) {
     throw Object.assign(new Error("Invalid policy resource scope."), { status: 400 });
@@ -237,8 +242,9 @@ export class AdmissionIssuanceRegistry {
       return jsonError(400, "INVALID_JSON", "A valid JSON object is required.");
     }
     if (!isRecord(input)) return jsonError(400, "REGISTRY_INPUT_INVALID", "The registry input is invalid.");
+    const registryPath = new URL(request.url).pathname;
 
-    if (input.action === "observe-keysets") {
+    if (registryPath === "/v1/observe-keysets" && input.action === "observe-keysets") {
       const expectedKeys = ["directory", "scheduler", "signer"];
       if (Object.keys(input).length !== 3 ||
           !isRecord(input.versions) ||
@@ -274,6 +280,10 @@ export class AdmissionIssuanceRegistry {
       } catch {
         return jsonError(503, "ISSUANCE_REGISTRY_UNAVAILABLE", "The keyset version registry is unavailable.");
       }
+    }
+
+    if (registryPath !== "/v1/consume" || input.action !== undefined) {
+      return jsonError(404, "NOT_FOUND", "The registry route does not exist.");
     }
 
     const allowedKeys = new Set([
@@ -336,7 +346,7 @@ export class AdmissionIssuanceRegistry {
           if (await transaction.get(key)) return { status: 409, code: "PROOF_REPLAY_OR_ADMISSION_COLLISION" };
         }
 
-        const retentionExpiresAtMs = input.expiresAt * 1000 + 600_000;
+        const retentionExpiresAtMs = input.expiresAt * 1000 + REPLAY_RETENTION_MS;
         const record = {
           admissionId: input.admissionId,
           directoryJti: input.directoryJti,

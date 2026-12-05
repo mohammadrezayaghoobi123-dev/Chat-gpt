@@ -235,6 +235,29 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
     });
   });
 
+  it("fails closed on idempotent Admission replay after immutable Task fields drift", async () => {
+    const fixture = await makeAdmissionFixture();
+    const ledger = ledgerFor("admission-replay-snapshot-drift-" + crypto.randomUUID());
+    await runInDurableObject(ledger, async instance => {
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_KEY_STATUS = fixture.keyStatus;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_KEYSET_VERSION = fixture.keysetVersion;
+      const first = await createTask(instance, fixture);
+      expect(first.created).toBe(true);
+
+      instance.ctx.storage.sql.exec(
+        "UPDATE orchestrator_tasks SET task_json = json_set(task_json, '$.executorId', ?) WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
+        "attacker-worker", fixture.task.taskId, fixture.task.tenantId, fixture.task.projectId,
+      );
+      const replay = await createTask(instance, fixture, { now: Date.now() });
+      expect(replay).toEqual({ created: false, reason: "LEDGER_INTEGRITY_ERROR" });
+      expect(tableCount(instance, "orchestrator_tasks")).toBe(1);
+      expect(tableCount(instance, "orchestrator_task_admission_receipts")).toBe(1);
+      expect(tableCount(instance, "orchestrator_outbox_events")).toBe(1);
+    });
+  });
+
   it("stores an immutable one-time Admission Receipt with the Task and returns only a verified replay", async () => {
     const fixture = await makeAdmissionFixture();
     const ledger = ledgerFor("admission-valid-replay-" + crypto.randomUUID());

@@ -1766,6 +1766,14 @@ export class OrchestratorLedger extends DurableObject {
             receiptRow.signer_keyset_version !== verifiedAdmission.signerKeysetVersion) {
           return { created: false, conflict: true, reason: "TASK_ADMISSION_RECEIPT_MISMATCH" };
         }
+        const replayIntegrity = taskAdmissionIntegrityFromRows(existing, [receiptRow], {
+          taskId: normalizedTask.taskId,
+          tenantId: normalizedTask.tenantId,
+          projectId: normalizedTask.projectId,
+        });
+        if (!replayIntegrity.valid) {
+          return { created: false, reason: "LEDGER_INTEGRITY_ERROR" };
+        }
         const outboxIdempotencyKey = tenantProjectIdempotencyKey(
           normalizedTask.tenantId, normalizedTask.projectId, "task.admitted:" + grantDigest,
         );
@@ -1780,7 +1788,7 @@ export class OrchestratorLedger extends DurableObject {
         return {
           created: false,
           replay: true,
-          task: taskFromRow(existing),
+          task: replayIntegrity.task,
           admissionReceipt: taskAdmissionReceiptFromRow(receiptRow),
           outbox: { enqueued: false, replay: true, event: outboxFromRow(outboxRow) },
         };

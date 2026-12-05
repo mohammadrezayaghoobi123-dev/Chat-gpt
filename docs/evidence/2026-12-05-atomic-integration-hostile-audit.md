@@ -242,3 +242,17 @@ No cross-repository merge candidate is independently releasable from these metad
 - No submitted review or inline review thread has been established for PR #584.
 - This is a plan/evidence repair only. No runtime source, other repository, main branch, Cloudflare resource, secret, database, migration, local OpenClaw runtime, or deployment was changed.
 - No cross-repository implementation has yet been executed. Backend, MCP Hub, and OpenClaw remain read-only in this execution; source implementation is blocked by unresolved authority decisions and repository-specific branch scoping.
+
+
+## Owner decision update — ADR-002 Platform-global Task Admission
+
+- Date: 2026-12-05.
+- Owner direction: option 2 selected — platform-global Scheduler authority.
+- Recorded plan commit: `0bb53dfa7a0ae882cb667e0839ef9b17e5e2300e`.
+- Plan blob SHA: `cedb2c6e3d67e288369d6c338ef58a34a7373f03`.
+- Interpretation: platform-global is control-plane authority scope only. It is not unrestricted data-plane access, a broad bearer credential, or permission to bypass tenant/project isolation, TenantDirectory policy, quotas, revocation, or audit.
+- Mandatory proof binding: tenant, project, task, canonical task digest, operation/resource digest, issuer/key identity, policy decision/version, time bounds, and correlation/idempotency context.
+- Mandatory atomicity: Ledger validates and consumes the proof in the same transaction that creates Task/Lease/Outbox state; any failed check must leave no partial mutation.
+- Still unresolved: independent signer custody and lifecycle; OpenClaw executor tenancy; required observation coverage. No implementation is authorized by this decision alone.
+- Required hostile cases include forged Scheduler origin, cross-tenant/task substitution, key compromise/revocation, expiry, policy drift, replay, conflicting idempotency, concurrent duplicate admission, crash/revocation races, stale Lease generation, and signer outage.
+- This is a documentation-only owner-decision record on the isolated integration branch. No source code, other repository, main branch, Cloudflare resource, migration, or deployment was changed.

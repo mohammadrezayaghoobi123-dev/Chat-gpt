@@ -3003,8 +3003,11 @@ export class OrchestratorLedger extends DurableObject {
       const currentSnapshotMatches = currentIntegrity.valid &&
         currentTaskRow.task_json === preflight.taskJson &&
         canonicalJson(currentIntegrity.admissionReceipt) === preflight.admissionReceiptJson;
+      if (committedReceipt && !currentSnapshotMatches) {
+        return { claimed: false, reason: "EXECUTION_START_STALE" };
+      }
       if (committedReceipt) {
-        if (currentSnapshotMatches && currentLease && currentLease.worker_id === workerId &&
+        if (currentLease && currentLease.worker_id === workerId &&
             currentLease.lease_generation === committedReceipt.lease_generation &&
             currentLease.start_reservation_id === committedReceipt.start_reservation_id &&
             currentLease.execution_permit_jti === committedReceipt.permit_jti &&

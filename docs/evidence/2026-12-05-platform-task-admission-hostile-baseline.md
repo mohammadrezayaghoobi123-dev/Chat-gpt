@@ -119,3 +119,16 @@ No secret values were accessed. No repository default branch, Cloudflare resourc
   - https://developers.cloudflare.com/workers/configuration/cloudflare-access/
   - https://developers.cloudflare.com/workflows/build/events-and-parameters/
   - https://developers.cloudflare.com/workers/configuration/cron-triggers/
+
+
+## 7. Follow-up implementation slice — PR #596
+
+- PR: https://github.com/mohammadrezayaghoobi123-dev/Chat-gpt/pull/596
+- Head: `9a792869bb039944626b476188b482a7982c4682`; base: `fix/ledger-task-admission-atomic-v15-20261203@b32a6f4a0385a75dc323265b1957dd6fb82b4559`.
+- Test-first red run `47496784520` proved the current Grant constructor accepted issuance without both proofs.
+- Exact-head Connector CI `47497738913` SUCCESS, including full tests, syntax, and Wrangler configuration checks.
+- Full History Secret Scan `47497738915` was still in progress at the last check.
+- The code now verifies the final Grant issuer, signed Scheduler and Directory proof envelopes, canonical request digest, proof digests, policy resource digest, and distinct key material; Ledger recomputes the request digest.
+- The first exact-head green run includes 31 test files and 262 tests in the Vitest suite; the final run summary is to be preserved from CI logs when scan completes.
+- Remaining gaps: no independent Signer Worker or service binding, no production Scheduler Assertion issuer, no production Directory Receipt issuer, no durable issuance/JTI replay registry, no key status/rotation/revocation registry, no exact production key custody, and no runtime deployment evidence.
+- PR #596 is Draft and stacked on PR #557's unmerged branch. It is not a mainline integration or release-ready artifact.

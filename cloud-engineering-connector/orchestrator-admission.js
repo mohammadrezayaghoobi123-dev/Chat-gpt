@@ -363,7 +363,7 @@ function claimsForSigning(expected) {
   validateClaimsInput(expected);
   return {
     v: 1,
-    iss: "tenant-directory",
+    iss: "platform-admission-signer",
     aud: "orchestrator-ledger",
     sub: expected.principalId,
     action: expected.action,
@@ -443,7 +443,7 @@ export function decodeTaskAdmissionGrantClaims(token) {
     const keys = Object.keys(claims).sort();
     if (keys.length !== CLAIM_KEYS.length ||
         keys.some((key, index) => key !== CLAIM_KEYS[index]) ||
-        claims.v !== 1 || claims.iss !== "tenant-directory" ||
+        claims.v !== 1 || claims.iss !== "platform-admission-signer" ||
         claims.aud !== "orchestrator-ledger") throw reject();
     validateClaimsInput({
       principalId: claims.sub,

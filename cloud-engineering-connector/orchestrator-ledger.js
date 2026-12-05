@@ -1282,8 +1282,8 @@ export class OrchestratorLedger extends DurableObject {
             ).toArray()[0]);
           }
           blockedByReconciliation = Boolean(sql.exec(
-            "SELECT 1 FROM orchestrator_tasks AS task INNER JOIN orchestrator_execution_leases AS lease ON lease.task_id = task.task_id WHERE task.tenant_id = ? AND task.project_id = ? AND lease.tenant_id = ? AND lease.project_id = ? AND task.state IN ('SCHEDULED','RUNNING','VERIFYING') AND COALESCE(json_extract(task.task_json, '$.executorId'), json_extract(task.task_json, '$.assignedAgentId')) = ? AND lease.worker_id IS NOT NULL AND lease.lease_until <= ? AND (? = 0 OR lease.task_id != ? OR lease.lease_generation != ? OR lease.worker_id != ?) LIMIT 1",
-            tenantId, projectId, tenantId, projectId, workerId, now, hasReconciliationEvidence ? 1 : 0,
+            "SELECT 1 FROM orchestrator_execution_leases AS lease CROSS JOIN orchestrator_tasks AS task ON task.task_id = lease.task_id WHERE lease.tenant_id = ? AND lease.project_id = ? AND lease.worker_id IS NOT NULL AND lease.lease_until <= ? AND task.tenant_id = ? AND task.project_id = ? AND task.state IN ('SCHEDULED','RUNNING','VERIFYING') AND COALESCE(json_extract(task.task_json, '$.executorId'), json_extract(task.task_json, '$.assignedAgentId')) = ? AND (? = 0 OR lease.task_id != ? OR lease.lease_generation != ? OR lease.worker_id != ?) LIMIT 1",
+            tenantId, projectId, now, tenantId, projectId, workerId, hasReconciliationEvidence ? 1 : 0,
             hasReconciliationEvidence ? verifiedReconciliationEvidence.taskId : "",
             hasReconciliationEvidence ? verifiedReconciliationEvidence.priorGeneration : -1,
             hasReconciliationEvidence ? verifiedReconciliationEvidence.previousOwnerId : "",

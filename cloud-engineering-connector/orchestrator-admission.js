@@ -13,28 +13,23 @@ const MAX_GRANT_LIFETIME_SECONDS = 300;
 const MAX_FUTURE_SKEW_SECONDS = 30;
 
 const CLAIM_KEYS = Object.freeze([
-  "action",
-  "admissionId",
-  "aud",
-  "exp",
-  "iat",
-  "idempotencyKeyDigest",
-  "inputHash",
-  "iss",
-  "jti",
-  "membershipId",
-  "membershipVersion",
-  "policyDecisionId",
-  "policyRuleResourceDigest",
-  "policyRuleVersion",
-  "policyScopeEpoch",
-  "projectId",
-  "resourceDigest",
-  "sub",
-  "taskDigest",
-  "taskId",
-  "tenantId",
-  "v",
+  "action", "admissionId", "aud", "directoryReceiptDigest", "exp", "iat",
+  "idempotencyKeyDigest", "inputHash", "iss", "jti", "membershipId",
+  "membershipVersion", "policyDecisionId", "policyRuleResourceDigest",
+  "policyRuleVersion", "policyScopeEpoch", "projectId", "requestDigest",
+  "resourceDigest", "schedulerAssertionDigest", "sub", "taskDigest",
+  "taskId", "tenantId", "v",
+]);
+
+const SCHEDULER_PROOF_KEYS = Object.freeze([
+  "admissionId", "aud", "exp", "iat", "iss", "jti", "operation",
+  "projectId", "requestDigest", "sub", "taskId", "tenantId", "v",
+]);
+const DIRECTORY_PROOF_KEYS = Object.freeze([
+  "action", "aud", "decision", "exp", "iat", "iss", "jti",
+  "membershipId", "membershipVersion", "policyDecisionId",
+  "policyRuleVersion", "policyScopeEpoch", "principalId", "projectId",
+  "requestDigest", "resourceDigest", "taskDigest", "tenantId", "v",
 ]);
 
 function reject() {
@@ -147,6 +142,27 @@ export function normalizeTaskForAdmission(task) {
 export async function taskAdmissionDigest(task) {
   const normalized = normalizeTaskForAdmission(task);
   return sha256Canonical(normalized);
+}
+
+export async function taskAdmissionRequestDigest(expected) {
+  try {
+    if (!isRecord(expected)) throw reject();
+    return await sha256Canonical({
+      version: 1,
+      principalId: requireIdentifier(expected.principalId),
+      tenantId: requireIdentifier(expected.tenantId),
+      projectId: requireIdentifier(expected.projectId),
+      taskId: requireIdentifier(expected.taskId),
+      taskDigest: requireDigest(expected.taskDigest),
+      action: requireIdentifier(expected.action),
+      resourceDigest: requireDigest(expected.resourceDigest),
+      idempotencyKeyDigest: requireDigest(expected.idempotencyKeyDigest),
+      inputHash: requireDigest(expected.inputHash),
+      admissionId: requireIdentifier(expected.admissionId),
+    });
+  } catch {
+    throw reject();
+  }
 }
 
 export async function taskAdmissionGrantDigest(value) {
@@ -341,6 +357,9 @@ function validateClaimsInput(expected) {
   requirePositiveInteger(expected.policyRuleVersion);
   requireIdentifier(expected.policyDecisionId);
   requireIdentifier(expected.admissionId);
+  requireDigest(expected.requestDigest);
+  requireDigest(expected.schedulerAssertionDigest);
+  requireDigest(expected.directoryReceiptDigest);
   if (typeof expected.jti !== "string" || !IDENTIFIER.test(expected.jti) || expected.jti.length < 16) {
     throw reject();
   }
@@ -381,6 +400,9 @@ function claimsForSigning(expected) {
     policyRuleResourceDigest: expected.policyRuleResourceDigest,
     policyDecisionId: expected.policyDecisionId,
     admissionId: expected.admissionId,
+    requestDigest: expected.requestDigest,
+    schedulerAssertionDigest: expected.schedulerAssertionDigest,
+    directoryReceiptDigest: expected.directoryReceiptDigest,
     jti: expected.jti,
     iat: expected.issuedAt,
     exp: expected.expiresAt,
@@ -405,13 +427,102 @@ async function importPublicKey(jwk) {
   }
 }
 
-export async function createTaskAdmissionGrant(privateKeySet, activeKid, expected) {
+async function verifySignedAdmissionProof(publicKeySet, token, prefix, issuer, audience, requiredKeys, nowMs) {
+  if (typeof token !== "string" || token.length > 3072 ||
+      !Number.isSafeInteger(nowMs) || nowMs < 1) throw reject();
+  const parts = token.split(".");
+  if (parts.length !== 4 || parts[0] !== prefix || !KEY_ID.test(parts[1])) throw reject();
+  const keyRing = parseKeyRing(publicKeySet, false);
+  const jwk = Object.prototype.hasOwnProperty.call(keyRing, parts[1]) ? keyRing[parts[1]] : null;
+  if (!jwk) throw reject();
+  const payloadBytes = decodeBase64Url(parts[2]);
+  if (payloadBytes.byteLength > 2048) throw reject();
+  const payloadText = new TextDecoder("utf-8", { fatal: true }).decode(payloadBytes);
+  const claims = JSON.parse(payloadText);
+  if (!isRecord(claims) || canonicalJson(claims) !== payloadText) throw reject();
+  const keys = Object.keys(claims).sort();
+  const expectedKeys = [...requiredKeys].sort();
+  if (keys.length !== expectedKeys.length ||
+      keys.some((key, index) => key !== expectedKeys[index])) throw reject();
+  if (claims.v !== 1 || claims.iss !== issuer || claims.aud !== audience) throw reject();
+  requireIdentifier(claims.jti);
+  if (claims.jti.length < 16) throw reject();
+  requirePositiveInteger(claims.iat);
+  requirePositiveInteger(claims.exp);
+  const nowSeconds = Math.floor(nowMs / 1000);
+  if (claims.exp <= nowSeconds ||
+      claims.iat > nowSeconds + MAX_FUTURE_SKEW_SECONDS ||
+      claims.exp <= claims.iat ||
+      claims.exp - claims.iat > MAX_GRANT_LIFETIME_SECONDS) throw reject();
+  const signature = decodeBase64Url(parts[3], 64);
+  const key = await importPublicKey(jwk);
+  const valid = await crypto.subtle.verify(
+    { name: "Ed25519" }, key, signature,
+    new TextEncoder().encode(parts.slice(0, 3).join(".")),
+  );
+  if (!valid) throw reject();
+  return Object.freeze({
+    claims: Object.freeze({ ...claims }),
+    digest: await admissionTextDigest(token),
+  });
+}
+
+export async function verifyPlatformAdmissionProofs(proofs, expected) {
+  try {
+    if (!isRecord(proofs) || !isRecord(expected)) throw reject();
+    const nowMs = proofs.nowMs ?? expected.nowMs;
+    if (!Number.isSafeInteger(nowMs) || nowMs < 1) throw reject();
+    const requestDigest = await taskAdmissionRequestDigest(expected);
+    if (expected.requestDigest !== undefined && expected.requestDigest !== requestDigest) throw reject();
+    const scheduler = await verifySignedAdmissionProof(
+      proofs.schedulerPublicKeys, proofs.schedulerAssertion, "psa1",
+      "platform-scheduler", "platform-admission-signer", SCHEDULER_PROOF_KEYS, nowMs,
+    );
+    const directory = await verifySignedAdmissionProof(
+      proofs.directoryPublicKeys, proofs.directoryReceipt, "pdr1",
+      "tenant-directory", "platform-admission-signer", DIRECTORY_PROOF_KEYS, nowMs,
+    );
+    const s = scheduler.claims;
+    const d = directory.claims;
+    if (s.sub !== "orchestrator-scheduler" ||
+        s.operation !== "issueTaskAdmission" ||
+        s.tenantId !== expected.tenantId ||
+        s.projectId !== expected.projectId ||
+        s.taskId !== expected.taskId ||
+        s.admissionId !== expected.admissionId ||
+        s.requestDigest !== requestDigest) throw reject();
+    if (d.decision !== "allow" ||
+        d.principalId !== expected.principalId ||
+        d.tenantId !== expected.tenantId ||
+        d.projectId !== expected.projectId ||
+        d.action !== expected.action ||
+        d.resourceDigest !== expected.resourceDigest ||
+        d.taskDigest !== expected.taskDigest ||
+        d.requestDigest !== requestDigest ||
+        d.membershipId !== expected.membershipId ||
+        d.membershipVersion !== expected.membershipVersion ||
+        d.policyScopeEpoch !== expected.policyScopeEpoch ||
+        d.policyRuleVersion !== expected.policyRuleVersion ||
+        d.policyDecisionId !== expected.policyDecisionId) throw reject();
+    if (expected.expiresAt > s.exp || expected.expiresAt > d.exp) throw reject();
+    return Object.freeze({
+      requestDigest,
+      schedulerAssertionDigest: scheduler.digest,
+      directoryReceiptDigest: directory.digest,
+    });
+  } catch {
+    throw reject();
+  }
+}
+
+export async function createTaskAdmissionGrant(privateKeySet, activeKid, expected, proofs) {
   try {
     if (typeof activeKid !== "string" || !KEY_ID.test(activeKid)) throw reject();
     const keyRing = parseKeyRing(privateKeySet, true);
     const keyJwk = Object.prototype.hasOwnProperty.call(keyRing, activeKid) ? keyRing[activeKid] : null;
     if (!keyJwk) throw reject();
-    const claims = claimsForSigning(expected);
+    const verifiedProofs = await verifyPlatformAdmissionProofs(proofs, expected);
+    const claims = claimsForSigning({ ...expected, ...verifiedProofs });
     const payload = encodeBase64Url(new TextEncoder().encode(canonicalJson(claims)));
     const signingInput = "ad1." + activeKid + "." + payload;
     const key = await importPrivateKey(keyJwk);
@@ -462,6 +573,9 @@ export function decodeTaskAdmissionGrantClaims(token) {
       policyRuleResourceDigest: claims.policyRuleResourceDigest,
       policyDecisionId: claims.policyDecisionId,
       admissionId: claims.admissionId,
+      requestDigest: claims.requestDigest,
+      schedulerAssertionDigest: claims.schedulerAssertionDigest,
+      directoryReceiptDigest: claims.directoryReceiptDigest,
       jti: claims.jti,
       issuedAt: claims.iat,
       expiresAt: claims.exp,
@@ -473,8 +587,11 @@ export function decodeTaskAdmissionGrantClaims(token) {
 }
 
 function verifyExpectedClaims(claims, expected) {
-  validateClaimsInput(expected);
-  const expectedClaims = claimsForSigning(expected);
+  const expectedClaims = claimsForSigning({
+    ...expected,
+    schedulerAssertionDigest: claims.schedulerAssertionDigest,
+    directoryReceiptDigest: claims.directoryReceiptDigest,
+  });
   for (const key of CLAIM_KEYS) {
     if (claims[key] !== expectedClaims[key]) throw reject();
   }

@@ -501,7 +501,7 @@ export async function verifyTaskAdmissionGrant(publicKeySet, token, expected) {
     const claimKeys = Object.keys(claims).sort();
     if (claimKeys.length !== CLAIM_KEYS.length ||
         claimKeys.some((key, index) => key !== CLAIM_KEYS[index])) throw reject();
-    if (claims.v !== 1 || claims.iss !== "tenant-directory" ||
+    if (claims.v !== 1 || claims.iss !== "platform-admission-signer" ||
         claims.aud !== "orchestrator-ledger") throw reject();
 
     verifyExpectedClaims(claims, expected);

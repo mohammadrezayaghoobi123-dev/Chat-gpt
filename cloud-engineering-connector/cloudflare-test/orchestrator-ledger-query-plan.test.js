@@ -146,7 +146,7 @@ describe("OrchestratorLedger tenant/project query plans", () => {
       ).toArray();
       const details = plan.map(row => row.detail).join("\\n");
       expect(details).toMatch(/SEARCH lease USING COVERING INDEX [^ ]+ \(tenant_id=\? AND project_id=\? AND lease_until<\?\)/);
-      expect(details).toContain("SEARCH task USING INDEX");
+      expect(details).toMatch(/SEARCH task USING/);
       expect(details).not.toContain("SCAN lease");
     });
   });

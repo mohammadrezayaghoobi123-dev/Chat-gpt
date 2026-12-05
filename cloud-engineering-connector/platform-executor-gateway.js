@@ -211,7 +211,12 @@ function projectExecutorTask(task, scope, workerId) {
 }
 
 function projectExecutorState(result, scope, workerId) {
-  if (!result || result.read !== true) return result;
+  if (!isRecord(result)) throw taskProjectionUnavailable();
+  if (result.read === false) {
+    if (!validIdentifier(result.reason)) throw taskProjectionUnavailable();
+    return { read: false, reason: result.reason };
+  }
+  if (result.read !== true) throw taskProjectionUnavailable();
   if (result.workerId !== workerId ||
       typeof result.leaseCurrent !== "boolean" ||
       !Number.isSafeInteger(result.observedAt) || result.observedAt < 1) {

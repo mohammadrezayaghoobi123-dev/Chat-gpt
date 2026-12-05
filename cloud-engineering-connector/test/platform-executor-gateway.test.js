@@ -288,6 +288,26 @@ test("Executor state reads are authenticated, scoped and Ledger-owned", async ()
   assert.equal(verified.operation, "readExecutionState");
 });
 
+test("Executor state failure responses do not forward Ledger-internal fields", async () => {
+  const { env } = makeEnv({
+    ledger: {
+      async readExecutionState() {
+        return {
+          read: false,
+          reason: "NOT_FOUND",
+          admissionReceipt: { principalId: "private-principal" },
+          internalDebug: "must-not-cross-boundary",
+        };
+      },
+    },
+  });
+  const response = await worker.fetch(request("/v1/executor/state", {
+    tenantId: TENANT_ID, projectId: PROJECT_ID, taskId: TASK_ID,
+  }), env);
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { read: false, reason: "NOT_FOUND" });
+});
+
 test("Executor state response allowlists Lease fields and never forwards internal Admission Receipt data", async () => {
   const internalReceipt = {
     principalId: "principal-private",

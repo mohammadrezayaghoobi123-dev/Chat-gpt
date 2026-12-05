@@ -23,7 +23,7 @@ async function signProof(prefix, claims, privateKey) {
   return signingInput + "." + encodeBase64Url(signature);
 }
 
-export async function createPlatformAdmissionProofFixture(expected, nowMs = expected.nowMs ?? Date.now()) {
+export async function createPlatformAdmissionProofFixture(expected, nowMs = expected.nowMs ?? Date.now(), options = {}) {
   const requestDigest = await taskAdmissionRequestDigest(expected);
   const issuedAt = expected.issuedAt ?? Math.floor(nowMs / 1000);
   const expiresAt = expected.expiresAt ?? issuedAt + 120;
@@ -49,7 +49,7 @@ export async function createPlatformAdmissionProofFixture(expected, nowMs = expe
     v: 1,
     iss: "tenant-directory",
     aud: "platform-admission-signer",
-    decision: "allow",
+    decision: options.directoryDecision ?? "allow",
     principalId: expected.principalId,
     tenantId: expected.tenantId,
     projectId: expected.projectId,

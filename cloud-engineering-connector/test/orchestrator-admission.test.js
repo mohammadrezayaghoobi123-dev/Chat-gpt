@@ -199,6 +199,7 @@ test("rejects scope, digest, idempotency, and input-hash substitution", async ()
     { taskDigest: "d".repeat(64) },
     { idempotencyKeyDigest: "e".repeat(64) },
     { inputHash: "f".repeat(64) },
+    { requestDigest: "e".repeat(64) },
   ]) {
     await assert.rejects(
       verifyTaskAdmissionGrant(keys.publicKeys, token, {

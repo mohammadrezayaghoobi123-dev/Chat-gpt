@@ -477,8 +477,16 @@ async function verifySignedAdmissionProof(publicKeySet, token, prefix, issuer, a
 export async function verifyPlatformAdmissionProofs(proofs, expected) {
   try {
     if (!isRecord(proofs) || !isRecord(expected)) throw reject();
+    const proofKeys = Object.keys(proofs).sort();
+    const allowedProofKeys = ["directoryPublicKeys", "directoryReceipt", "nowMs", "schedulerAssertion", "schedulerPublicKeys"];
+    if (proofKeys.length !== allowedProofKeys.length ||
+        proofKeys.some((key, index) => key !== allowedProofKeys[index])) throw reject();
     const nowMs = proofs.nowMs ?? expected.nowMs;
     if (!Number.isSafeInteger(nowMs) || nowMs < 1) throw reject();
+    const schedulerRing = parseKeyRing(proofs.schedulerPublicKeys, false);
+    const directoryRing = parseKeyRing(proofs.directoryPublicKeys, false);
+    const schedulerMaterial = new Set(Object.values(schedulerRing).map(jwk => jwk.x));
+    if (Object.values(directoryRing).some(jwk => schedulerMaterial.has(jwk.x))) throw reject();
     const requestDigest = await taskAdmissionRequestDigest(expected);
     if (expected.requestDigest !== undefined && expected.requestDigest !== requestDigest) throw reject();
     const scheduler = await verifySignedAdmissionProof(
@@ -529,6 +537,13 @@ export async function createTaskAdmissionGrant(privateKeySet, activeKid, expecte
     const keyJwk = Object.prototype.hasOwnProperty.call(keyRing, activeKid) ? keyRing[activeKid] : null;
     if (!keyJwk) throw reject();
     const verifiedProofs = await verifyPlatformAdmissionProofs(proofs, expected);
+    const schedulerRing = parseKeyRing(proofs.schedulerPublicKeys, false);
+    const directoryRing = parseKeyRing(proofs.directoryPublicKeys, false);
+    const proofKeyMaterial = new Set([
+      ...Object.values(schedulerRing).map(jwk => jwk.x),
+      ...Object.values(directoryRing).map(jwk => jwk.x),
+    ]);
+    if (proofKeyMaterial.has(keyJwk.x)) throw reject();
     const claims = claimsForSigning({ ...expected, ...verifiedProofs });
     const payload = encodeBase64Url(new TextEncoder().encode(canonicalJson(claims)));
     const signingInput = "ad1." + activeKid + "." + payload;

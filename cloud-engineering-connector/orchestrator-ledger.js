@@ -1880,7 +1880,8 @@ export class OrchestratorLedger extends DurableObject {
         lease &&
         lease.worker_id === workerId &&
         lease.lease_generation > 0 &&
-        lease.lease_until > consumedNowMs,
+        lease.lease_until > consumedNowMs &&
+        ["SCHEDULED", "RUNNING", "VERIFYING"].includes(task.state),
       );
       return {
         read: true,

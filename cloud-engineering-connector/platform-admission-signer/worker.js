@@ -6,6 +6,7 @@ import {
 
 const MAX_JSON_BYTES = 16_384;
 const MAX_GRANT_LIFETIME_SECONDS = 300;
+const MAX_KEY_GRACE_MS = 30 * 24 * 60 * 60 * 1000;
 const IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/;
 const SHA256 = /^[a-f0-9]{64}$/;
 const KEY_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
@@ -40,7 +41,24 @@ function parseRecord(raw, code) {
   return parsed;
 }
 
-function validateProofKeyStatus(publicKeysRaw, statusRaw) {
+function validateStatusEntry(entry, nowMs) {
+  if (!isRecord(entry) || typeof entry.status !== "string") return false;
+  if (entry.status === "active") return Object.keys(entry).length === 1;
+  if (entry.status === "verify_only") {
+    return Object.keys(entry).length === 2 &&
+      Number.isSafeInteger(entry.verifyOnlyUntil) &&
+      entry.verifyOnlyUntil > 0 &&
+      entry.verifyOnlyUntil <= nowMs + MAX_KEY_GRACE_MS;
+  }
+  if (entry.status === "revoked") {
+    return Object.keys(entry).length === 2 &&
+      Number.isSafeInteger(entry.revokedAt) &&
+      entry.revokedAt > 0;
+  }
+  return false;
+}
+
+function validateProofKeyStatus(publicKeysRaw, statusRaw, nowMs) {
   const keys = parseRecord(publicKeysRaw, "SIGNER_NOT_CONFIGURED");
   const statuses = parseRecord(statusRaw, "SIGNER_NOT_CONFIGURED");
   const keyIds = Object.keys(keys).sort();
@@ -52,11 +70,10 @@ function validateProofKeyStatus(publicKeysRaw, statusRaw) {
   }
   let activeCount = 0;
   for (const keyId of keyIds) {
-    if (!KEY_ID.test(keyId) ||
-        !["active", "verify_only", "revoked"].includes(statuses[keyId])) {
+    if (!KEY_ID.test(keyId) || !validateStatusEntry(statuses[keyId], nowMs)) {
       throw Object.assign(new Error("Trusted proof key status is invalid."), { code: "SIGNER_NOT_CONFIGURED" });
     }
-    if (statuses[keyId] === "active") activeCount += 1;
+    if (statuses[keyId].status === "active") activeCount += 1;
   }
   if (activeCount !== 1) {
     throw Object.assign(new Error("Trusted proof keyset must have exactly one active key."), { code: "SIGNER_NOT_CONFIGURED" });
@@ -64,21 +81,41 @@ function validateProofKeyStatus(publicKeysRaw, statusRaw) {
   return statuses;
 }
 
-function validateSignerKeyConfig(env) {
+function parseKeysetVersions(env) {
+  const versions = {
+    signer: Number(env?.PLATFORM_ADMISSION_SIGNER_KEYSET_VERSION),
+    scheduler: Number(env?.PLATFORM_ADMISSION_SCHEDULER_KEYSET_VERSION),
+    directory: Number(env?.PLATFORM_ADMISSION_DIRECTORY_KEYSET_VERSION),
+  };
+  if (Object.values(versions).some(version => !Number.isSafeInteger(version) || version < 1)) {
+    throw Object.assign(new Error("Platform Admission keyset versions are invalid."), { code: "SIGNER_NOT_CONFIGURED" });
+  }
+  return versions;
+}
+
+function validateSignerKeyConfig(env, nowMs) {
   const privateKeys = parseRecord(env?.PLATFORM_ADMISSION_SIGNER_PRIVATE_KEYS, "SIGNER_NOT_CONFIGURED");
   const statuses = parseRecord(env?.PLATFORM_ADMISSION_SIGNER_KEY_STATUS, "SIGNER_NOT_CONFIGURED");
   const activeKid = env?.PLATFORM_ADMISSION_SIGNER_ACTIVE_KID;
   const keyIds = Object.keys(statuses);
   if (!KEY_ID.test(activeKid ?? "") ||
-      statuses[activeKid] !== "active" ||
-      keyIds.filter(keyId => statuses[keyId] === "active").length !== 1 ||
+      statuses[activeKid]?.status !== "active" ||
+      keyIds.filter(keyId => statuses[keyId]?.status === "active").length !== 1 ||
       Object.keys(privateKeys).length !== 1 ||
       Object.keys(privateKeys)[0] !== activeKid ||
-      keyIds.some(keyId => !KEY_ID.test(keyId) ||
-        !["active", "verify_only", "revoked"].includes(statuses[keyId]))) {
+      keyIds.some(keyId => !KEY_ID.test(keyId) || !validateStatusEntry(statuses[keyId], nowMs))) {
     throw Object.assign(new Error("Platform Admission signing key policy is invalid."), { code: "SIGNER_NOT_CONFIGURED" });
   }
-  return { privateKeySet: JSON.stringify(privateKeys), activeKid };
+  return {
+    privateKeySet: JSON.stringify(privateKeys),
+    activeKid,
+    keysetVersions: parseKeysetVersions(env),
+  };
+}
+
+function isProofKeyUsable(status, nowMs) {
+  return status?.status === "active" ||
+    (status?.status === "verify_only" && status.verifyOnlyUntil > nowMs);
 }
 
 function proofKeyId(token, prefix) {
@@ -348,17 +385,32 @@ export default {
     let schedulerStatuses;
     let directoryStatuses;
     try {
-      signerConfig = validateSignerKeyConfig(env);
+      const configNowMs = Date.now();
+      signerConfig = validateSignerKeyConfig(env, configNowMs);
       schedulerStatuses = validateProofKeyStatus(
         env.PLATFORM_ADMISSION_SCHEDULER_PUBLIC_KEYS,
         env.PLATFORM_ADMISSION_SCHEDULER_KEY_STATUS,
+        configNowMs,
       );
       directoryStatuses = validateProofKeyStatus(
         env.PLATFORM_ADMISSION_DIRECTORY_PUBLIC_KEYS,
         env.PLATFORM_ADMISSION_DIRECTORY_KEY_STATUS,
+        configNowMs,
       );
     } catch {
       return jsonError(503, "SIGNER_NOT_CONFIGURED", "The Platform Admission Signer is not configured.");
+    }
+
+    const registry = env.ISSUANCE_REGISTRY.get(
+      env.ISSUANCE_REGISTRY.idFromName("platform-task-admission-global-v1"),
+    );
+    const observedVersions = await registry.fetch(new Request("https://issuance-registry.internal/v1/observe-keysets", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ action: "observe-keysets", versions: signerConfig.keysetVersions }),
+    }));
+    if (!observedVersions.ok) {
+      return jsonError(observedVersions.status, "KEYSET_ROLLBACK_REJECTED", "A trusted keyset rollback was rejected.");
     }
 
     const nowMs = Date.now();
@@ -371,10 +423,8 @@ export default {
     try {
       const schedulerKid = proofKeyId(body.schedulerAssertion, "psa1");
       const directoryKid = proofKeyId(body.directoryReceipt, "pdr1");
-      if (schedulerStatuses[schedulerKid] === undefined ||
-          schedulerStatuses[schedulerKid] === "revoked" ||
-          directoryStatuses[directoryKid] === undefined ||
-          directoryStatuses[directoryKid] === "revoked") {
+      if (!isProofKeyUsable(schedulerStatuses[schedulerKid], nowMs) ||
+          !isProofKeyUsable(directoryStatuses[directoryKid], nowMs)) {
         return jsonError(401, "ADMISSION_PROOF_REJECTED", "The authorization proofs are invalid or revoked.");
       }
 
@@ -402,9 +452,6 @@ export default {
       const idempotencyScope = await digestText(JSON.stringify([
         expected.tenantId, expected.projectId, expected.taskId, expected.idempotencyKeyDigest,
       ]));
-      const registry = env.ISSUANCE_REGISTRY.get(
-        env.ISSUANCE_REGISTRY.idFromName("platform-task-admission-global-v1"),
-      );
       const registryResponse = await registry.fetch(new Request("https://issuance-registry.internal/v1/consume", {
         method: "POST",
         headers: { "content-type": "application/json" },

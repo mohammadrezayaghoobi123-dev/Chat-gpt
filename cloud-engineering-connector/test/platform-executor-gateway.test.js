@@ -37,7 +37,22 @@ function makeEnv({ status = "active", rateLimit = async () => ({ success: true }
     },
     async readExecutionState(input) {
       calls.push(["readExecutionState", input]);
-      return { read: true, workerId: input.workerId, task: { taskId: input.taskId, tenantId: input.tenantId, projectId: input.projectId }, lease: { leaseGeneration: 3, leaseUntil: Date.now() + 30_000 }, leaseCurrent: true };
+      const now = Date.now();
+      return {
+        read: true,
+        workerId: input.workerId,
+        task: {
+          taskId: input.taskId, tenantId: input.tenantId, projectId: input.projectId,
+          state: "SCHEDULED", version: 1, createdAt: now, updatedAt: now,
+          executorId: input.workerId, agentRound: 0,
+        },
+        lease: {
+          leaseGeneration: 3, leaseUntil: now + 30_000,
+          startReservationId: "reservation-001", executionPermitJti: "esp-test-001",
+        },
+        leaseCurrent: true,
+        observedAt: now,
+      };
     },
     async transitionTask(input) {
       calls.push(["transitionTask", input]);
@@ -286,7 +301,11 @@ test("Executor state response allowlists Lease fields and never forwards interna
         return {
           read: true,
           workerId: input.workerId,
-          task: { taskId: input.taskId, tenantId: input.tenantId, projectId: input.projectId },
+          task: {
+            taskId: input.taskId, tenantId: input.tenantId, projectId: input.projectId,
+            state: "SCHEDULED", version: 1, createdAt: Date.now(), updatedAt: Date.now(),
+            executorId: input.workerId, agentRound: 0,
+          },
           lease: {
             leaseGeneration: 3,
             leaseUntil: Date.now() + 30_000,
@@ -310,14 +329,118 @@ test("Executor state response allowlists Lease fields and never forwards interna
   assert.equal(response.status, 200);
   const result = await response.json();
   assert.deepEqual(Object.keys(result).sort(), [
-    "lease", "leaseCurrent", "observedAt", "read", "task", "workerId",
+    "lease", "leaseCurrent", "observedAt", "projectionVersion", "read", "task", "workerId",
   ]);
+  assert.equal(result.projectionVersion, 1);
+  assert.deepEqual(result.task, {
+    taskId: TASK_ID,
+    tenantId: TENANT_ID,
+    projectId: PROJECT_ID,
+    state: "SCHEDULED",
+    version: 1,
+    createdAt: result.task.createdAt,
+    updatedAt: result.task.updatedAt,
+    agentRound: 0,
+    executorId: WORKER_ID,
+  });
   assert.deepEqual(Object.keys(result.lease).sort(), [
     "executionPermitJti", "leaseGeneration", "leaseUntil", "startReservationId",
   ]);
   const serialized = JSON.stringify(result);
   for (const value of Object.values(internalReceipt)) assert.equal(serialized.includes(value), false);
   assert.equal(serialized.includes("must-not-cross-boundary"), false);
+});
+
+test("Executor state projection fails closed on unknown Task fields without disclosing execution payloads", async () => {
+  const payload = "private-execution-payload-do-not-return";
+  const { env } = makeEnv({
+    ledger: {
+      async readExecutionState(input) {
+        const now = Date.now();
+        return {
+          read: true,
+          workerId: input.workerId,
+          task: {
+            taskId: input.taskId, tenantId: input.tenantId, projectId: input.projectId,
+            state: "SCHEDULED", version: 1, createdAt: now, updatedAt: now,
+            executorId: input.workerId, agentRound: 0,
+            executionPayload: payload,
+          },
+          lease: null,
+          leaseCurrent: false,
+          observedAt: now,
+        };
+      },
+    },
+  });
+  const response = await worker.fetch(request("/v1/executor/state", {
+    tenantId: TENANT_ID, projectId: PROJECT_ID, taskId: TASK_ID,
+  }), env);
+  assert.equal(response.status, 503);
+  assert.deepEqual(await response.json(), { error: "EXECUTOR_TASK_PROJECTION_UNAVAILABLE" });
+  assert.equal((await response.text()).includes(payload), false);
+});
+
+test("Executor state projection rejects cross-scope and assignee-mismatched Task records", async () => {
+  for (const taskOverrides of [
+    { tenantId: "tenant-foreign" },
+    { executorId: "executor-foreign" },
+    { executorId: "executor-foreign", assignedAgentId: WORKER_ID },
+  ]) {
+    const { env } = makeEnv({
+      ledger: {
+        async readExecutionState(input) {
+          const now = Date.now();
+          return {
+            read: true,
+            workerId: input.workerId,
+            task: {
+              taskId: input.taskId, tenantId: input.tenantId, projectId: input.projectId,
+              state: "SCHEDULED", version: 1, createdAt: now, updatedAt: now,
+              executorId: input.workerId, agentRound: 0, ...taskOverrides,
+            },
+            lease: null, leaseCurrent: false, observedAt: now,
+          };
+        },
+      },
+    });
+    const response = await worker.fetch(request("/v1/executor/state", {
+      tenantId: TENANT_ID, projectId: PROJECT_ID, taskId: TASK_ID,
+    }), env);
+    assert.equal(response.status, 503);
+    assert.deepEqual(await response.json(), { error: "EXECUTOR_TASK_PROJECTION_UNAVAILABLE" });
+  }
+});
+
+test("Executor state projection rejects unknown Lease fields", async () => {
+  const { env } = makeEnv({
+    ledger: {
+      async readExecutionState(input) {
+        const now = Date.now();
+        return {
+          read: true,
+          workerId: input.workerId,
+          task: {
+            taskId: input.taskId, tenantId: input.tenantId, projectId: input.projectId,
+            state: "SCHEDULED", version: 1, createdAt: now, updatedAt: now,
+            executorId: input.workerId, agentRound: 0,
+          },
+          lease: {
+            leaseGeneration: 1, leaseUntil: now + 10_000,
+            startReservationId: "reservation-001", executionPermitJti: "permit-001",
+            internalLeaseSecret: "must-not-cross-boundary",
+          },
+          leaseCurrent: true, observedAt: now,
+        };
+      },
+    },
+  });
+  const response = await worker.fetch(request("/v1/executor/state", {
+    tenantId: TENANT_ID, projectId: PROJECT_ID, taskId: TASK_ID,
+  }), env);
+  assert.equal(response.status, 503);
+  assert.deepEqual(await response.json(), { error: "EXECUTOR_TASK_PROJECTION_UNAVAILABLE" });
+  assert.equal((await response.text()).includes("must-not-cross-boundary"), false);
 });
 
 test("revoked Executor credentials cannot read or mutate Ledger state", async () => {

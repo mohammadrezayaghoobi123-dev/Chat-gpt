@@ -156,19 +156,92 @@ function requireLease(body) {
   }
 }
 
-function projectExecutorState(result) {
-  if (!result || result.read !== true) return result;
-  const lease = result.lease;
+const EXECUTOR_TASK_REQUIRED_FIELDS = Object.freeze([
+  "agentRound", "createdAt", "projectId", "state", "taskId", "tenantId",
+  "updatedAt", "version",
+]);
+const EXECUTOR_TASK_OPTIONAL_FIELDS = Object.freeze(["assignedAgentId", "executorId"]);
+
+function taskProjectionUnavailable() {
+  return Object.assign(
+    new Error("Task does not satisfy the versioned Executor state projection."),
+    { status: 503, code: "EXECUTOR_TASK_PROJECTION_UNAVAILABLE" },
+  );
+}
+
+function projectExecutorTask(task, scope, workerId) {
+  if (!isRecord(task)) throw taskProjectionUnavailable();
+  const ownKeys = Reflect.ownKeys(task);
+  const keys = Object.keys(task);
+  const allowed = new Set([...EXECUTOR_TASK_REQUIRED_FIELDS, ...EXECUTOR_TASK_OPTIONAL_FIELDS]);
+  if (ownKeys.length !== keys.length ||
+      ownKeys.some(key => typeof key !== "string") ||
+      EXECUTOR_TASK_REQUIRED_FIELDS.some(key => !Object.prototype.hasOwnProperty.call(task, key)) ||
+      keys.some(key => !allowed.has(key))) {
+    throw taskProjectionUnavailable();
+  }
+  if (!validIdentifier(task.taskId) || task.taskId !== scope.taskId ||
+      !validIdentifier(task.tenantId) || task.tenantId !== scope.tenantId ||
+      !validIdentifier(task.projectId) || task.projectId !== scope.projectId ||
+      !validIdentifier(task.state) ||
+      !Number.isSafeInteger(task.version) || task.version < 1 ||
+      !Number.isSafeInteger(task.createdAt) || task.createdAt < 1 ||
+      !Number.isSafeInteger(task.updatedAt) || task.updatedAt < task.createdAt ||
+      !Number.isSafeInteger(task.agentRound) || task.agentRound < 0 || task.agentRound > 4) {
+    throw taskProjectionUnavailable();
+  }
+  const assignedExecutorId = task.executorId ?? task.assignedAgentId;
+  if (!validIdentifier(assignedExecutorId) || assignedExecutorId !== workerId ||
+      (task.executorId !== undefined && task.assignedAgentId !== undefined &&
+       task.executorId !== task.assignedAgentId)) {
+    throw taskProjectionUnavailable();
+  }
   return {
-    read: true,
-    workerId: result.workerId,
-    task: result.task,
-    lease: lease === null ? null : lease === undefined ? undefined : {
+    taskId: task.taskId,
+    tenantId: task.tenantId,
+    projectId: task.projectId,
+    state: task.state,
+    version: task.version,
+    createdAt: task.createdAt,
+    updatedAt: task.updatedAt,
+    agentRound: task.agentRound,
+    ...(task.executorId !== undefined ? { executorId: task.executorId } : {}),
+    ...(task.assignedAgentId !== undefined ? { assignedAgentId: task.assignedAgentId } : {}),
+  };
+}
+
+function projectExecutorState(result, scope, workerId) {
+  if (!result || result.read !== true) return result;
+  if (result.workerId !== workerId ||
+      typeof result.leaseCurrent !== "boolean" ||
+      !Number.isSafeInteger(result.observedAt) || result.observedAt < 1) {
+    throw taskProjectionUnavailable();
+  }
+  const lease = result.lease;
+  let projectedLease = null;
+  if (lease !== null) {
+    if (!exactKeys(lease, [
+      "executionPermitJti", "leaseGeneration", "leaseUntil", "startReservationId",
+    ]) ||
+        !Number.isSafeInteger(lease.leaseGeneration) || lease.leaseGeneration < 1 ||
+        !Number.isSafeInteger(lease.leaseUntil) || lease.leaseUntil < 1 ||
+        !validIdentifier(lease.startReservationId) ||
+        !validIdentifier(lease.executionPermitJti)) {
+      throw taskProjectionUnavailable();
+    }
+    projectedLease = {
       leaseGeneration: lease.leaseGeneration,
       leaseUntil: lease.leaseUntil,
       startReservationId: lease.startReservationId,
       executionPermitJti: lease.executionPermitJti,
-    },
+    };
+  }
+  return {
+    projectionVersion: 1,
+    read: true,
+    workerId,
+    task: projectExecutorTask(result.task, scope, workerId),
+    lease: projectedLease,
     leaseCurrent: result.leaseCurrent,
     observedAt: result.observedAt,
   };
@@ -348,7 +421,7 @@ export async function handlePlatformExecutorRequest(request, env) {
       const result = await ledger.readExecutionState({
         ...scope, workerId: executor.workerId, workerAssertion: assertion, now: Date.now(),
       });
-      return response(200, projectExecutorState(result));
+      return response(200, projectExecutorState(result, scope, executor.workerId));
     }
 
     if (operation === "transition") {
@@ -390,7 +463,8 @@ export async function handlePlatformExecutorRequest(request, env) {
     return response(404, { error: "NOT_FOUND" });
   } catch (error) {
     const status = Number.isSafeInteger(error?.status) ? error.status : 503;
-    const code = error?.code === "ARTIFACT_VERIFICATION_UNAVAILABLE" ? error.code
+    const code = error?.code === "ARTIFACT_VERIFICATION_UNAVAILABLE" ||
+      error?.code === "EXECUTOR_TASK_PROJECTION_UNAVAILABLE" ? error.code
       : status === 401 ? "EXECUTOR_AUTHENTICATION_REQUIRED"
       : status === 403 ? "EXECUTOR_OPERATION_FORBIDDEN"
       : status === 429 ? "EXECUTOR_RATE_LIMITED"

@@ -105,7 +105,7 @@
 - Executor result: task ID, Lease generation, result digest, operation-scoped acknowledgement.
 
 - [ ] **Step 1: Resolve the five owner decisions**
-  - Backend tenancy is resolved by ADR-001: Multi-Tenant with hybrid logical isolation and database defense in depth. Task admission scope is OWNER-SELECTED PLATFORM-GLOBAL Scheduler authority (2026-12-05). This selects the authority scope only; it does not authorize an ambient/broad Scheduler credential or caller-asserted Scheduler identity. Signer custody, OpenClaw executor tenancy, and required observation coverage remain unresolved owner decisions.
+  - Backend tenancy is resolved by ADR-001: Multi-Tenant with hybrid logical isolation and database defense in depth. Task admission scope is OWNER-SELECTED PLATFORM-GLOBAL Scheduler authority (2026-12-05). Signer custody is resolved by ADR-003: an independent Platform Admission Signer with a dedicated Ed25519 key domain, separate from the existing Tenant Execution Start signer. The signer must independently verify Scheduler provenance and a signed TenantDirectory policy receipt before issuing a short-lived operation-scoped grant. This does not authorize an ambient/broad Scheduler credential or caller-asserted Scheduler identity. OpenClaw executor tenancy and required observation coverage remain unresolved owner decisions and their dependent work stays blocked.
   - Until each decision is approved, mark its dependent subsystem BLOCKED/UNKNOWN and do not implement a guessed policy.
 
 - [ ] **Step 2: Define one producer and one authority per state family**
@@ -560,3 +560,65 @@ Integration is not complete merely because files exist, PRs are mergeable, or in
 - Do not claim semantic retrieval while Backend returns HTTP 501.
 - Do not integrate revocation from a stale or untested dependency head.
 - Do not merge, deploy, migrate, or change live resources under this plan.
+
+
+## ADR-003 — Independent Platform Admission Signer (owner approval, 2026-12-05)
+
+**Decision:** Use a dedicated Platform Admission Signer Worker, separate from the existing Tenant Execution Start signer. It owns a distinct Ed25519 key domain and a durable issuance registry. The existing execution-start signer and its keys/protocol remain separate and unchanged.
+
+**Trust chain:** authenticated Platform Scheduler assertion → TenantDirectory signed operation-scoped policy receipt → independent Platform Admission Signer verification of both proofs → short-lived Platform Task Admission Grant → OrchestratorLedger verification and one-time atomic consumption.
+
+**Mandatory invariants:**
+- Scheduler provenance must be independently verifiable; caller-supplied headers, request body, MCP metadata, and OpenClaw identity claims are not Scheduler proof.
+- TenantDirectory remains the sole membership/project-policy authority and signs a receipt bound to principal, tenant, project, membership/version, policy epoch/rule/decision, action, resource digest, task digest, issue/expiry time, audience, issuer, key ID, and JTI.
+- The Platform Admission Signer verifies Scheduler assertion and Directory receipt, checks exact canonical request binding, key status, expiry, replay, and idempotent issuance before signing.
+- Platform Admission keys are never placed in the public Worker, MCP Hub, Backend, OpenClaw, repository, CI logs, or ordinary application configuration. Secret values must never be fetched or printed during this work.
+- The Ledger is the sole Grant consumer. Grant verification and JTI consumption occur in the same Ledger-local SQLite transaction as Task, Admission Receipt, Claim Candidate, and Outbox writes.
+- No cross-Durable-Object ACID or exactly-once external side-effect guarantee is claimed. Durable intent, idempotency, acknowledgement, and reconciliation are required.
+- Routine rotation uses ACTIVE → VERIFY_ONLY → REVOKED; emergency compromise revocation must fail closed under a measured maximum revocation propagation bound. Keyset rollback must be rejected using a monotonic version/fence.
+- Issuance recovery must make repeated requests with the same admission identity deterministic and must reject conflicting payload reuse.
+
+**Acceptance evidence:** exact-head red/green tests for forged Scheduler identity, forged/stale Directory receipt, scope/digest substitution, expiry/future time, replay, concurrent issuance, signer outage, crash/retry at each issuance state, key rotation/revocation/rollback, concurrent Ledger consumption, and complete SQLite rollback. Tests must exercise real production seams; fixtures may use test-only keys but must not be described as production issuance evidence.
+
+**Disposition:** owner-approved architecture; implementation and runtime status remain NOT ESTABLISHED until source, exact-SHA CI, hostile review, and separate runtime evidence are complete. No merge, live migration, Cloudflare change, deployment, or Production operation is authorized.
+
+## Cross-repository integration work packages and release gates
+
+### Wave A — Authority and contract closure
+- [ ] Freeze exact source refs and blob SHAs for all four repositories; enumerate all open PRs, changed paths, reviews, dependency edges, exact-head workflow runs, and overlapping files.
+- [ ] Reconcile PR #557 and PR #426 behavior against ADR-002/ADR-003. Do not select either branch wholesale; port only individually accepted behavior onto an isolated branch from the verified base.
+- [ ] Define canonical schemas and stable error codes for Principal, Tenant Context, Policy Receipt, Scheduler Assertion, Task Admission Grant, Task, Lease, Outbox Receipt, BrainEntry, MCP tool results, and OpenClaw executor acknowledgements.
+- [ ] Preserve the selected owner decisions: Backend multi-tenancy hybrid isolation; Platform-global Scheduler control-plane authority; independent Platform Admission Signer. Keep unresolved executor tenancy, semantic-search product behavior, and observation coverage blocked until their decisions are explicit.
+
+### Wave B — Platform Task Admission implementation
+- [ ] Add independent Signer Worker, key registry, issuance registry, and internal authenticated invocation contract on an isolated Chat-gpt branch.
+- [ ] Add signed TenantDirectory Policy Receipt issuance at the policy authority boundary without changing existing execution-start signing keys or semantics.
+- [ ] Add trusted Scheduler provenance and bind assertion to canonical request digest; prove the origin mechanism rather than treating a static helper policy as proof.
+- [ ] Preserve and extend Ledger-local atomic consumption. Verify all zero-partial-write invariants under replay, concurrency, injected SQL failure, and clock/key/policy changes.
+- [ ] Keep live namespace/binding/key provisioning, migrations, and deployment out of scope.
+
+### Wave C — Backend tenant isolation
+- [ ] Inspect the actual Backend runtime entry point, datastore engine, schema, auth middleware, and all BrainEntry/legacy-memory/query/export/delete paths at exact candidate refs.
+- [ ] Derive tenant ownership only from authenticated server-side identity plus verified TenantDirectory context; descriptive user/project metadata and shared API tokens are insufficient.
+- [ ] Implement hybrid logical isolation with datastore-enforced defense in depth only where the actual engine supports it safely; do not assume PostgreSQL/RLS from stale docs.
+- [ ] Add negative tests for cross-tenant CRUD, search, export, delete, idempotency replay, cache/index/vector paths, stale/revoked membership, and authorization/commit races.
+- [ ] Keep legacy /memory/* and canonical /api/brain/* data families separate unless a separately approved, versioned migration and rollback proof exists.
+
+### Wave D — MCP Hub contract integrity
+- [ ] Verify every Hub tool and BrainClient method against the exact Backend contract and error taxonomy.
+- [ ] Keep the Hub a typed edge/client, not a second memory authority; verify auth redaction, idempotency, dedup durability, and explicit observation behavior.
+- [ ] Semantic search remains NOT ESTABLISHED while Backend returns HTTP 501; do not silently fall back or advertise successful semantic retrieval. Implement only after an explicit product decision selects capability narrowing, real semantic implementation, or explicit unsupported behavior.
+- [ ] Test the exact Hub SHA against the exact Backend SHA in an immutable integration checkout.
+
+### Wave E — OpenClaw executor boundary and update safety
+- [ ] Inspect upstream synchronization ancestry, fork-only changes, package/runtime version, update admission/preflight/recovery protocols, plugin boundaries, and local gateway integration at exact refs.
+- [ ] Preserve OpenClaw as an executor, not a Task Admission or reconciliation authority. No broad Backend/Ledger credentials are allowed in OpenClaw.
+- [ ] Define task-bound executor capability, Lease-generation fencing, bounded result digest, and idempotent acknowledgement only after executor tenancy and identity semantics receive explicit owner approval.
+- [ ] Test update interruption, rollback, schema compatibility, process restart, and local configuration preservation without touching the user's installed gateway.
+
+### Wave F — Cross-repository proof and release candidate
+- [ ] Pin immutable candidate SHAs for Backend, Hub, Chat-gpt, and OpenClaw; build a dependency DAG and verify each consumer against the exact producer SHA.
+- [ ] Run contract, security, integration, recovery, performance/cost, and secret-history checks on exact candidate SHAs.
+- [ ] Record source-supported, test-supported, runtime-observed, and unknown claims separately. CI green is not runtime acceptance or independent review.
+- [ ] Produce a hostile-review report with finding IDs, severity, exploit preconditions, counter-evidence, remediation commit, regression test, and residual risk.
+- [ ] Final disposition is GO only when all mandatory gates are evidenced; otherwise remain NO-GO with exact blockers. No merge/deploy/live operation is implied.

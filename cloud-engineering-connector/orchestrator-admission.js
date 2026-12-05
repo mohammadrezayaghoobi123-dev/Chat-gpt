@@ -536,6 +536,54 @@ async function verifySignedAdmissionProof(publicKeySet, token, prefix, issuer, a
   });
 }
 
+export async function verifyPlatformSchedulerAssertion(
+  token,
+  expected,
+  trustedSchedulerPublicKeys,
+  nowMs = Date.now(),
+  keyPolicy,
+) {
+  try {
+    if (!isRecord(expected) || !Number.isSafeInteger(nowMs) || nowMs < 1) throw reject();
+    const parts = typeof token === "string" ? token.split(".") : [];
+    if (parts.length !== 4 || parts[0] !== "psa1" || !KEY_ID.test(parts[1])) throw reject();
+    if (keyPolicy !== undefined) {
+      if (!isRecord(keyPolicy) || keyPolicy.keyStatusSet === undefined) throw reject();
+      const trusted = parseKeyStatusSet(
+        trustedSchedulerPublicKeys, keyPolicy.keyStatusSet, nowMs,
+      );
+      if (!isAdmissionKeyUsable(trusted.statuses[parts[1]], nowMs)) throw reject();
+    }
+    const requestDigest = await taskAdmissionRequestDigest(expected);
+    if (expected.requestDigest !== undefined && expected.requestDigest !== requestDigest) throw reject();
+    const verified = await verifySignedAdmissionProof(
+      trustedSchedulerPublicKeys,
+      token,
+      "psa1",
+      "platform-scheduler",
+      "platform-admission-signer",
+      SCHEDULER_PROOF_KEYS,
+      nowMs,
+    );
+    const claims = verified.claims;
+    if (claims.sub !== "orchestrator-scheduler" ||
+        claims.operation !== "issueTaskAdmission" ||
+        claims.tenantId !== expected.tenantId ||
+        claims.projectId !== expected.projectId ||
+        claims.taskId !== expected.taskId ||
+        claims.admissionId !== expected.admissionId ||
+        claims.requestDigest !== requestDigest) throw reject();
+    return Object.freeze({
+      claims,
+      requestDigest,
+      digest: verified.digest,
+    });
+  } catch {
+    throw reject();
+  }
+}
+
+
 export async function verifyPlatformAdmissionProofs(proofs, expected) {
   let proofStage = "proof-context";
   try {

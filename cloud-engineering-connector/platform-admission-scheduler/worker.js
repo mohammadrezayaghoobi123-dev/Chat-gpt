@@ -214,6 +214,14 @@ export class AdmissionIntentQueue extends DurableObject {
       "CREATE INDEX IF NOT EXISTS idx_platform_admission_intents_claim " +
       "ON platform_admission_intents(status, lease_until_ms, created_at)",
     );
+    sql.exec(
+      "CREATE INDEX IF NOT EXISTS idx_platform_admission_intents_tenant_active " +
+      "ON platform_admission_intents(tenant_id, status)",
+    );
+    sql.exec(
+      "CREATE INDEX IF NOT EXISTS idx_platform_admission_intents_project_active " +
+      "ON platform_admission_intents(tenant_id, project_id, status)",
+    );
   }
 
   async enqueueIntent(input) {

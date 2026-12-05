@@ -28,7 +28,8 @@ const SCHEDULER_PROOF_KEYS = Object.freeze([
 const DIRECTORY_PROOF_KEYS = Object.freeze([
   "action", "aud", "decision", "exp", "iat", "iss", "jti",
   "membershipId", "membershipVersion", "policyDecisionId",
-  "policyRuleVersion", "policyScopeEpoch", "principalId", "projectId",
+  "policyRuleResourceDigest", "policyRuleVersion", "policyScopeEpoch",
+  "principalId", "projectId",
   "requestDigest", "resourceDigest", "taskDigest", "tenantId", "v",
 ]);
 

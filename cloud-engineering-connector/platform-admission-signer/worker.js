@@ -220,27 +220,35 @@ export class AdmissionIssuanceRegistry {
 
     if (input.action === "observe-keysets") {
       const expectedKeys = ["directory", "scheduler", "signer"];
-      if (Object.keys(input).length !== 2 ||
+      if (Object.keys(input).length !== 3 ||
           !isRecord(input.versions) ||
           Object.keys(input.versions).sort().join(",") !== expectedKeys.join(",") ||
-          expectedKeys.some(key => !Number.isSafeInteger(input.versions[key]) || input.versions[key] < 1)) {
+          expectedKeys.some(key => !Number.isSafeInteger(input.versions[key]) || input.versions[key] < 1) ||
+          !isRecord(input.fingerprints) ||
+          Object.keys(input.fingerprints).sort().join(",") !== expectedKeys.join(",") ||
+          expectedKeys.some(key => typeof input.fingerprints[key] !== "string" || !SHA256.test(input.fingerprints[key]))) {
         return jsonError(400, "KEYSET_VERSION_INVALID", "The keyset version record is invalid.");
       }
       try {
         const observed = await this.ctx.storage.transaction(async transaction => {
           for (const key of expectedKeys) {
-            const previous = await transaction.get("keyset-version:" + key);
-            if (previous !== undefined && input.versions[key] < previous) {
-              return { status: 409, code: "KEYSET_ROLLBACK_REJECTED" };
+            const previousVersion = await transaction.get("keyset-version:" + key);
+            const previousFingerprint = await transaction.get("keyset-fingerprint:" + key);
+            if (previousVersion !== undefined &&
+                (input.versions[key] < previousVersion ||
+                 (input.versions[key] === previousVersion && input.fingerprints[key] !== previousFingerprint))) {
+              return { status: 409, code: input.versions[key] < previousVersion
+                ? "KEYSET_ROLLBACK_REJECTED" : "KEYSET_VERSION_REUSE_REJECTED" };
             }
           }
           for (const key of expectedKeys) {
             await transaction.put("keyset-version:" + key, input.versions[key]);
+            await transaction.put("keyset-fingerprint:" + key, input.fingerprints[key]);
           }
           return { status: 200 };
         });
         if (observed.status === 409) {
-          return jsonError(409, observed.code, "A trusted keyset version rollback was rejected.");
+          return jsonError(409, observed.code, "A trusted keyset rollback or same-version key substitution was rejected.");
         }
         return Response.json({ observed: true, versions: input.versions }, { status: 200 });
       } catch {
@@ -269,8 +277,10 @@ export class AdmissionIssuanceRegistry {
     try {
       const result = await this.ctx.storage.transaction(async transaction => {
         const idempotencyKey = "idempotency:" + input.idempotencyScope;
-        const existing = await transaction.get(idempotencyKey);
-        if (existing) {
+        const existingJti = await transaction.get(idempotencyKey);
+        if (existingJti) {
+          const existing = await transaction.get("record:" + existingJti);
+          if (!existing) return { status: 503, code: "REGISTRY_INDEX_INCONSISTENT" };
           if (existing.requestDigest !== input.requestDigest ||
               existing.admissionId !== input.admissionId) {
             return { status: 409, code: "IDEMPOTENCY_CONFLICT" };
@@ -301,14 +311,14 @@ export class AdmissionIssuanceRegistry {
           token: input.token,
         };
         await transaction.put("record:" + input.grantJti, record);
-        await transaction.put(idempotencyKey, record);
-        for (const key of uniqueKeys) await transaction.put(key, record);
+        await transaction.put(idempotencyKey, input.grantJti);
+        for (const key of uniqueKeys) await transaction.put(key, input.grantJti);
         const expiryKey = "expiry:" + String(retentionExpiresAtMs).padStart(16, "0") + ":" + input.grantJti;
         await transaction.put(expiryKey, input.grantJti);
         return { status: 201, replayed: false, record };
       });
-      if (result.status === 409) {
-        return jsonError(409, result.code, "The admission identity or proof has already been consumed.");
+      if (result.status === 409 || result.status === 503) {
+        return jsonError(result.status, result.code, "The admission identity or proof could not be consumed.");
       }
       const currentAlarm = await this.ctx.storage.getAlarm();
       if (currentAlarm === null || currentAlarm > result.record.retentionExpiresAtMs) {
@@ -327,15 +337,11 @@ export class AdmissionIssuanceRegistry {
     const now = Date.now();
     const expiries = await this.ctx.storage.list({ prefix: "expiry:", limit: 100 });
     for (const [expiryKey, grantJti] of expiries) {
-      const parts = expiryKey.split(":");
-      const expiryMs = Number(parts[1]);
+      const expiryMs = Number(expiryKey.split(":")[1]);
       if (!Number.isSafeInteger(expiryMs) || expiryMs > now) break;
       await this.ctx.storage.transaction(async transaction => {
         const record = await transaction.get("record:" + grantJti);
-        if (!record) {
-          await transaction.delete(expiryKey);
-          return;
-        }
+        if (!record) throw new Error("Issuance registry index is inconsistent.");
         if (record.retentionExpiresAtMs > now) return;
         await transaction.delete("record:" + record.grantJti);
         await transaction.delete("idempotency:" + record.idempotencyScope);

@@ -479,30 +479,30 @@ export async function verifyPlatformAdmissionProofs(proofs, expected) {
     if (!isRecord(proofs) || !isRecord(expected)) throw reject();
     const proofKeys = Object.keys(proofs);
     const allowedProofKeys = new Set([
-      "directoryPublicKeys", "directoryReceipt", "directoryReceiptDigest",
+      "trustedDirectoryPublicKeys", "directoryReceipt", "directoryReceiptDigest",
       "nowMs", "requestDigest", "schedulerAssertion",
-      "schedulerAssertionDigest", "schedulerPublicKeys",
+      "schedulerAssertionDigest", "trustedSchedulerPublicKeys",
     ]);
     const requiredProofKeys = [
-      "directoryPublicKeys", "directoryReceipt", "nowMs",
-      "schedulerAssertion", "schedulerPublicKeys",
+      "trustedDirectoryPublicKeys", "directoryReceipt", "nowMs",
+      "schedulerAssertion", "trustedSchedulerPublicKeys",
     ];
     if (proofKeys.some(key => !allowedProofKeys.has(key)) ||
         requiredProofKeys.some(key => !Object.prototype.hasOwnProperty.call(proofs, key))) throw reject();
     const nowMs = proofs.nowMs ?? expected.nowMs;
     if (!Number.isSafeInteger(nowMs) || nowMs < 1) throw reject();
-    const schedulerRing = parseKeyRing(proofs.schedulerPublicKeys, false);
-    const directoryRing = parseKeyRing(proofs.directoryPublicKeys, false);
+    const schedulerRing = parseKeyRing(proofs.trustedSchedulerPublicKeys, false);
+    const directoryRing = parseKeyRing(proofs.trustedDirectoryPublicKeys, false);
     const schedulerMaterial = new Set(Object.values(schedulerRing).map(jwk => jwk.x));
     if (Object.values(directoryRing).some(jwk => schedulerMaterial.has(jwk.x))) throw reject();
     const requestDigest = await taskAdmissionRequestDigest(expected);
     if (expected.requestDigest !== undefined && expected.requestDigest !== requestDigest) throw reject();
     const scheduler = await verifySignedAdmissionProof(
-      proofs.schedulerPublicKeys, proofs.schedulerAssertion, "psa1",
+      proofs.trustedSchedulerPublicKeys, proofs.schedulerAssertion, "psa1",
       "platform-scheduler", "platform-admission-signer", SCHEDULER_PROOF_KEYS, nowMs,
     );
     const directory = await verifySignedAdmissionProof(
-      proofs.directoryPublicKeys, proofs.directoryReceipt, "pdr1",
+      proofs.trustedDirectoryPublicKeys, proofs.directoryReceipt, "pdr1",
       "tenant-directory", "platform-admission-signer", DIRECTORY_PROOF_KEYS, nowMs,
     );
     if ((proofs.requestDigest !== undefined && proofs.requestDigest !== requestDigest) ||
@@ -551,8 +551,8 @@ export async function createTaskAdmissionGrant(privateKeySet, activeKid, expecte
     const keyJwk = Object.prototype.hasOwnProperty.call(keyRing, activeKid) ? keyRing[activeKid] : null;
     if (!keyJwk) throw reject();
     const verifiedProofs = await verifyPlatformAdmissionProofs(proofs, expected);
-    const schedulerRing = parseKeyRing(proofs.schedulerPublicKeys, false);
-    const directoryRing = parseKeyRing(proofs.directoryPublicKeys, false);
+    const schedulerRing = parseKeyRing(proofs.trustedSchedulerPublicKeys, false);
+    const directoryRing = parseKeyRing(proofs.trustedDirectoryPublicKeys, false);
     const proofKeyMaterial = new Set([
       ...Object.values(schedulerRing).map(jwk => jwk.x),
       ...Object.values(directoryRing).map(jwk => jwk.x),

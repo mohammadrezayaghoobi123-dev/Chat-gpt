@@ -1,5 +1,5 @@
 import { canonicalJson } from "../orchestrator-protocol.js";
-import { taskAdmissionRequestDigest } from "../orchestrator-admission.js";
+import { admissionTextDigest, taskAdmissionRequestDigest } from "../orchestrator-admission.js";
 
 function encodeBase64Url(bytes) {
   let binary = "";
@@ -14,7 +14,7 @@ async function makeProofKeyPair() {
   return { privateKey: pair.privateKey, publicKeys: JSON.stringify({ test: publicJwk }) };
 }
 
-async function signProof(prefix, issuer, claims, privateKey) {
+async function signProof(prefix, claims, privateKey) {
   const payload = encodeBase64Url(new TextEncoder().encode(canonicalJson(claims)));
   const signingInput = prefix + ".test." + payload;
   const signature = new Uint8Array(await crypto.subtle.sign(
@@ -67,12 +67,16 @@ export async function createPlatformAdmissionProofFixture(expected, nowMs = expe
     exp: expiresAt,
   };
 
+  const schedulerAssertion = await signProof("psa1", schedulerClaims, scheduler.privateKey);
+  const directoryReceipt = await signProof("pdr1", directoryClaims, directory.privateKey);
   return {
-    schedulerAssertion: await signProof("psa1", "platform-scheduler", schedulerClaims, scheduler.privateKey),
+    schedulerAssertion,
     schedulerPublicKeys: scheduler.publicKeys,
-    directoryReceipt: await signProof("pdr1", "tenant-directory", directoryClaims, directory.privateKey),
+    directoryReceipt,
     directoryPublicKeys: directory.publicKeys,
     requestDigest,
+    schedulerAssertionDigest: await admissionTextDigest(schedulerAssertion),
+    directoryReceiptDigest: await admissionTextDigest(directoryReceipt),
     nowMs,
   };
 }

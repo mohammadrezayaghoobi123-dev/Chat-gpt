@@ -405,4 +405,37 @@ describe("Platform Admission durable intent queue", () => {
     expect(Number(retained)).toBe(25_000);
   });
 
+
+  it("serializes concurrent admissions at the final project-capacity slot", async () => {
+    const queue = queueFor();
+    await runInDurableObject(queue, instance => {
+      const sql = instance.ctx.storage.sql;
+      for (let index = 0; index < 199; index += 1) {
+        sql.exec(
+          "INSERT INTO platform_admission_intents (" +
+          "intent_id, tenant_id, project_id, task_id, principal_id, idempotency_digest, " +
+          "idempotency_key, input_hash, payload_digest, task_json, status, attempt_count, created_at, updated_at" +
+          ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING', 0, ?, ?)",
+          "seed-race-" + index, TENANT, PROJECT, "seed-race-task-" + index, PRINCIPAL,
+          "seed-race-digest-" + index, "seed-race-key-" + index, "a".repeat(64), "b".repeat(64),
+          "{}", Date.now(), Date.now(),
+        );
+      }
+    });
+    const [left, right] = await Promise.all([
+      intent("project-race-left", task("project-race-left-task")),
+      intent("project-race-right", task("project-race-right-task")),
+    ].map(input => input));
+    const results = await Promise.all([
+      queue.enqueueIntent(left),
+      queue.enqueueIntent(right),
+    ]);
+    expect(results.filter(result => result.accepted)).toHaveLength(1);
+    expect(results.filter(result => result.reason === "INTENT_PROJECT_CAPACITY_REACHED")).toHaveLength(1);
+    const count = await runInDurableObject(queue, instance =>
+      instance.ctx.storage.sql.exec("SELECT COUNT(*) AS count FROM platform_admission_intents").one().count,
+    );
+    expect(Number(count)).toBe(200);
+  });
+
 });

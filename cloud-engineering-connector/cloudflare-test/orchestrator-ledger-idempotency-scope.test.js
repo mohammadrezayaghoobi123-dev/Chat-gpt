@@ -2,6 +2,7 @@ import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { createScheduledWorkerAssertion } from "../orchestrator-worker-identity.js";
+import { createPlatformAdmissionProofFixture } from "../test/platform-admission-proof-fixture.js";
 import { admissionTextDigest, createTaskAdmissionGrant, taskAdmissionDigest } from "../orchestrator-admission.js";
 
 function ledgerFor(name) {
@@ -18,6 +19,8 @@ async function admissionAuthority() {
   return {
     privateKeys: JSON.stringify({ test: privateJwk }),
     publicKeys: JSON.stringify({ test: publicJwk }),
+    keyStatus: JSON.stringify({ test: { status: "active" } }),
+    keysetVersion: "1",
   };
 }
 
@@ -40,11 +43,16 @@ async function makeAdmissionGrant(authority, task, idempotencyKey, inputHash) {
     policyRuleResourceDigest: "*",
     policyDecisionId: "policy-decision-" + task.taskId,
     admissionId: "admission-" + crypto.randomUUID(),
+    signerKeysetVersion: 1,
     jti: "admission-jti-" + crypto.randomUUID(),
     issuedAt: nowSeconds,
     expiresAt: nowSeconds + 60,
   };
-  return createTaskAdmissionGrant(authority.privateKeys, "test", claims);
+  const proofs = await createPlatformAdmissionProofFixture(claims, Date.now());
+  claims.requestDigest = proofs.requestDigest;
+  claims.schedulerAssertionDigest = proofs.schedulerAssertionDigest;
+  claims.directoryReceiptDigest = proofs.directoryReceiptDigest;
+  return createTaskAdmissionGrant(authority.privateKeys, "test", claims, proofs);
 }
 
 describe("OrchestratorLedger tenant/project idempotency isolation", () => {
@@ -56,6 +64,8 @@ describe("OrchestratorLedger tenant/project idempotency isolation", () => {
       const keySet = JSON.stringify({ test: "f".repeat(64) });
       instance.env.LEDGER_WORKER_ASSERTION_KEYS = keySet;
       instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = authority.publicKeys;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_KEY_STATUS = authority.keyStatus;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_KEYSET_VERSION = authority.keysetVersion;
       const create = async ({ taskId, tenantId, projectId, inputHash }) => {
         const task = {
           taskId, tenantId, projectId, state: "SCHEDULED", version: 1,
@@ -202,6 +212,8 @@ describe("OrchestratorLedger tenant/project idempotency isolation", () => {
       const keySet = JSON.stringify({ test: "f".repeat(64) });
       instance.env.LEDGER_WORKER_ASSERTION_KEYS = keySet;
       instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = authority.publicKeys;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_KEY_STATUS = authority.keyStatus;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_KEYSET_VERSION = authority.keysetVersion;
       const create = async taskId => {
         const task = {
           taskId,

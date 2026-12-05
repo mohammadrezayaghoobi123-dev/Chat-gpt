@@ -293,4 +293,52 @@ describe("Platform Admission durable intent queue", () => {
     expect(Number(after)).toBe(Number(before));
   });
 
+
+  it("quarantines uncertain outcomes as UNKNOWN while preserving replay identity and reconciliation evidence", async () => {
+    const queue = queueFor();
+    const input = await intent("scheduler-unknown-outcome-001");
+    const accepted = await queue.enqueueIntent(input);
+    const claim = (await queue.claimBatch(Date.now(), 1, 5_000))[0];
+    expect(accepted.accepted).toBe(true);
+    expect(await queue.storeDirectoryProof(claim.intentId, claim.leaseToken, {
+      admissionId: "admission-unknown-001",
+      expected: { tenantId: TENANT, projectId: PROJECT, taskId: claim.taskId },
+      schedulerAssertion: "psa1.scheduler.payload.signature",
+      directoryReceipt: "pdr1.directory.payload.signature",
+    })).toBe(true);
+    expect(await queue.storeGrant(
+      claim.intentId, claim.leaseToken, "ad1.platform.payload.signature", 1_900_000_000,
+    )).toBe(true);
+    expect(await queue.markUnknown(
+      claim.intentId, claim.leaseToken, "LEDGER_OUTCOME_UNCERTAIN",
+    )).toBe(true);
+    expect(await queue.claimBatch(Date.now() + 86_400_000, 10, 60_000)).toHaveLength(0);
+    expect(await queue.enqueueIntent(input)).toMatchObject({
+      accepted: true,
+      replayed: true,
+      intentId: accepted.intentId,
+      status: "UNKNOWN",
+    });
+    const row = await runInDurableObject(queue, instance =>
+      instance.ctx.storage.sql.exec(
+        "SELECT status, lease_token, lease_until_ms, grant_token, grant_expires_at, " +
+        "scheduler_assertion, directory_receipt, expected_json, result_json " +
+        "FROM platform_admission_intents WHERE intent_id=?",
+        accepted.intentId,
+      ).one(),
+    );
+    expect(row.status).toBe("UNKNOWN");
+    expect(row.lease_token).toBeNull();
+    expect(row.lease_until_ms).toBeNull();
+    expect(row.grant_token).toBeNull();
+    expect(row.grant_expires_at).toBeNull();
+    expect(row.scheduler_assertion).toBe("psa1.scheduler.payload.signature");
+    expect(row.directory_receipt).toBe("pdr1.directory.payload.signature");
+    expect(JSON.parse(row.expected_json).taskId).toBe(claim.taskId);
+    expect(JSON.parse(row.result_json)).toMatchObject({
+      outcome: "UNKNOWN",
+      code: "LEDGER_OUTCOME_UNCERTAIN",
+    });
+  });
+
 });

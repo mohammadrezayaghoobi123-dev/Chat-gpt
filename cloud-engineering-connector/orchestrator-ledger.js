@@ -1393,6 +1393,7 @@ export class OrchestratorLedger extends DurableObject {
       "orchestrator_outbox_events",
       "orchestrator_outbox_receipts",
       "orchestrator_task_admission_receipts",
+      "orchestrator_admission_keyset_state",
       "orchestrator_audit_events",
       "orchestrator_owner_command_receipts",
       "orchestrator_ledger_clock",
@@ -1402,7 +1403,7 @@ export class OrchestratorLedger extends DurableObject {
     ].every(name => tableNames.has(name));
     return {
       ok: Number(result.ok) === 1 && requiredTablesOk,
-      schemaVersion: 20,
+      schemaVersion: 21,
       storage: {
         requiredTables: requiredTablesOk,
       },
@@ -1526,10 +1527,21 @@ export class OrchestratorLedger extends DurableObject {
     let taskDigest;
     let idempotencyKeyDigest;
     let admissionKeyId;
+    let admissionKeysetVersion;
+    let admissionKeysetFingerprint;
     let preflightNowMs;
     try {
       const decoded = decodeTaskAdmissionGrantClaims(admissionGrant);
       admissionKeyId = decoded.keyId;
+      const rawAdmissionKeysetVersion = this.env?.ORCHESTRATOR_LEDGER_ADMISSION_KEYSET_VERSION;
+      if (typeof rawAdmissionKeysetVersion !== "string" || !/^[1-9][0-9]{0,14}$/.test(rawAdmissionKeysetVersion)) {
+        throw fail("Ledger admission keyset version is not configured.", "TASK_ADMISSION_INVALID");
+      }
+      admissionKeysetVersion = Number(rawAdmissionKeysetVersion);
+      if (!Number.isSafeInteger(admissionKeysetVersion)) throw fail("Ledger admission keyset version is invalid.", "TASK_ADMISSION_INVALID");
+      const admissionPublicKeys = this.env?.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS;
+      const admissionKeyStatus = this.env?.ORCHESTRATOR_LEDGER_ADMISSION_KEY_STATUS;
+      admissionKeysetFingerprint = await taskAdmissionKeysetFingerprint(admissionPublicKeys, admissionKeyStatus);
       taskDigest = await taskAdmissionDigest(normalizedTask);
       idempotencyKeyDigest = await admissionTextDigest(idempotencyKey);
       const requestDigest = await taskAdmissionRequestDigest({
@@ -1567,10 +1579,15 @@ export class OrchestratorLedger extends DurableObject {
           policyRuleResourceDigest: decoded.claims.policyRuleResourceDigest,
           policyDecisionId: decoded.claims.policyDecisionId,
           admissionId: decoded.claims.admissionId,
+          signerKeysetVersion: decoded.claims.signerKeysetVersion,
           jti: decoded.claims.jti,
           issuedAt: decoded.claims.iat,
           expiresAt: decoded.claims.exp,
           nowMs: preflightNowMs,
+        },
+        {
+          keysetVersion: admissionKeysetVersion,
+          keyStatusSet: admissionKeyStatus,
         },
       );
     } catch {
@@ -1615,6 +1632,16 @@ export class OrchestratorLedger extends DurableObject {
       if (verifiedAdmission.iat > effectiveNowSeconds + 30) {
         return { created: false, reason: "TASK_ADMISSION_INVALID" };
       }
+      const keysetState = sql.exec(
+        "SELECT version, fingerprint FROM orchestrator_admission_keyset_state WHERE singleton = 1",
+      ).toArray()[0];
+      if (keysetState && admissionKeysetVersion < keysetState.version) {
+        return { created: false, reason: "TASK_ADMISSION_KEYSET_ROLLBACK" };
+      }
+      if (keysetState && admissionKeysetVersion === keysetState.version &&
+          admissionKeysetFingerprint !== keysetState.fingerprint) {
+        return { created: false, reason: "TASK_ADMISSION_KEYSET_VERSION_REUSE" };
+      }
 
       // Consumption is in the same synchronous transaction as Task, Receipt,
       // Claim Candidate and Outbox persistence. SQL failures roll all of them back.
@@ -1648,7 +1675,8 @@ export class OrchestratorLedger extends DurableObject {
             receiptRow.idempotency_key_digest !== idempotencyKeyDigest ||
             receiptRow.input_hash !== inputHash ||
             receiptRow.admission_id !== verifiedAdmission.admissionId ||
-            receiptRow.jti !== verifiedAdmission.jti) {
+            receiptRow.jti !== verifiedAdmission.jti ||
+            receiptRow.signer_keyset_version !== verifiedAdmission.signerKeysetVersion) {
           return { created: false, conflict: true, reason: "TASK_ADMISSION_RECEIPT_MISMATCH" };
         }
         const outboxIdempotencyKey = tenantProjectIdempotencyKey(
@@ -1661,6 +1689,7 @@ export class OrchestratorLedger extends DurableObject {
         if (!outboxRow) {
           return { created: false, reason: "TASK_ADMISSION_OUTBOX_MISSING" };
         }
+        persistAdmissionKeysetState(sql, admissionKeysetVersion, admissionKeysetFingerprint, consumedNowMs);
         return {
           created: false,
           replay: true,
@@ -1699,8 +1728,8 @@ export class OrchestratorLedger extends DurableObject {
           "admission_id, jti, task_id, tenant_id, project_id, principal_id, action, resource_digest, task_digest, " +
           "idempotency_key_digest, input_hash, membership_id, membership_version, " +
           "policy_scope_epoch, policy_rule_version, policy_rule_resource_digest, policy_decision_id, " +
-          "issued_at, expires_at, key_id, grant_digest, created_at" +
-        ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+          "issued_at, expires_at, key_id, signer_keyset_version, grant_digest, created_at" +
+        ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         verifiedAdmission.admissionId, verifiedAdmission.jti, normalizedTask.taskId,
         normalizedTask.tenantId, normalizedTask.projectId, verifiedAdmission.sub,
         verifiedAdmission.action, verifiedAdmission.resourceDigest, taskDigest,
@@ -1708,7 +1737,7 @@ export class OrchestratorLedger extends DurableObject {
         verifiedAdmission.membershipVersion, verifiedAdmission.policyScopeEpoch,
         verifiedAdmission.policyRuleVersion, verifiedAdmission.policyRuleResourceDigest,
         verifiedAdmission.policyDecisionId, verifiedAdmission.iat, verifiedAdmission.exp,
-        admissionKeyId, grantDigest, consumedNowMs,
+        admissionKeyId, verifiedAdmission.signerKeysetVersion, grantDigest, consumedNowMs,
       );
       // The task becomes claimable only after its immutable Receipt exists.
       syncClaimCandidateInTransaction(sql, normalizedTask.taskId);
@@ -1738,6 +1767,7 @@ export class OrchestratorLedger extends DurableObject {
           policyRuleVersion: verifiedAdmission.policyRuleVersion,
           policyRuleResourceDigest: verifiedAdmission.policyRuleResourceDigest,
           policyDecisionId: verifiedAdmission.policyDecisionId,
+          signerKeysetVersion: verifiedAdmission.signerKeysetVersion,
           grantDigest,
         },
       });
@@ -1745,6 +1775,7 @@ export class OrchestratorLedger extends DurableObject {
       if (!outbox.enqueued) {
         throw fail("Task Admission Outbox event could not be committed.", "TASK_ADMISSION_OUTBOX_CONFLICT");
       }
+      persistAdmissionKeysetState(sql, admissionKeysetVersion, admissionKeysetFingerprint, consumedNowMs);
 
       const receiptRow = sql.exec(
         "SELECT * FROM orchestrator_task_admission_receipts WHERE admission_id = ?",

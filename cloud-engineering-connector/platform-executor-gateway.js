@@ -266,6 +266,53 @@ function projectExecutorState(result, scope, workerId) {
   };
 }
 
+function projectExecutorClaim(result, scope, workerId, claimOperationId) {
+  if (!isRecord(result)) throw taskProjectionUnavailable();
+  if (result.claimed === false) {
+    if (!exactKeys(result, ["claimed", "reason"]) ||
+        typeof result.reason !== "string" || !/^[A-Z][A-Z0-9_]{0,79}$/.test(result.reason)) {
+      throw taskProjectionUnavailable();
+    }
+    return { claimed: false, reason: result.reason };
+  }
+  const allowed = [
+    "admissionReceipt", "claimOperationId", "claimed", "executionPermitJti",
+    "leaseGeneration", "leaseUntil", "reconciliationRequired", "replay",
+    "startReservationId", "task", "workerId",
+  ];
+  const keys = Object.keys(result);
+  if (!keys.includes("admissionReceipt") ||
+      keys.some(key => !allowed.includes(key)) ||
+      !exactKeys(result, keys) ||
+      result.claimed !== true ||
+      (result.replay !== undefined && typeof result.replay !== "boolean") ||
+      result.workerId !== workerId ||
+      result.claimOperationId !== claimOperationId ||
+      !Number.isSafeInteger(result.leaseGeneration) || result.leaseGeneration < 1 ||
+      !Number.isSafeInteger(result.leaseUntil) || result.leaseUntil < 1 ||
+      typeof result.reconciliationRequired !== "boolean" ||
+      !validIdentifier(result.startReservationId) ||
+      !validIdentifier(result.executionPermitJti) ||
+      !isRecord(result.admissionReceipt)) {
+    throw taskProjectionUnavailable();
+  }
+  const taskId = result.task?.taskId;
+  if (!validIdentifier(taskId)) throw taskProjectionUnavailable();
+  const task = projectExecutorTask(result.task, { ...scope, taskId }, workerId);
+  return {
+    claimed: true,
+    ...(result.replay === true ? { replay: true } : {}),
+    workerId,
+    task,
+    leaseGeneration: result.leaseGeneration,
+    leaseUntil: result.leaseUntil,
+    reconciliationRequired: result.reconciliationRequired,
+    startReservationId: result.startReservationId,
+    executionPermitJti: result.executionPermitJti,
+    claimOperationId,
+  };
+}
+
 function requireLeaseMs(value) {
   if (!Number.isSafeInteger(value) || value < MIN_LEASE_MS || value > MAX_LEASE_MS) {
     throw Object.assign(new Error("leaseMs is outside the Executor lease policy."), { status: 400 });
@@ -398,7 +445,7 @@ export async function handlePlatformExecutorRequest(request, env) {
         leaseMs: body.leaseMs,
         now: Date.now(),
       });
-      return response(200, result);
+      return response(200, projectExecutorClaim(result, scope, executor.workerId, body.claimOperationId));
     }
 
 

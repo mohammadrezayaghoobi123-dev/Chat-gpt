@@ -19,10 +19,19 @@ function makeEnv({ status = "active", rateLimit = async () => ({ success: true }
   const stub = {
     async claimTask(input) {
       calls.push(["claimTask", input]);
+      const now = Date.now();
       return {
         claimed: true, replay: false, workerId: input.workerId,
-        task: { taskId: TASK_ID, tenantId: TENANT_ID, projectId: PROJECT_ID, state: "SCHEDULED", version: 1, executorId: WORKER_ID },
-        leaseGeneration: 3, leaseUntil: Date.now() + 30_000,
+        task: {
+          taskId: TASK_ID, tenantId: TENANT_ID, projectId: PROJECT_ID,
+          state: "SCHEDULED", version: 1, createdAt: now, updatedAt: now,
+          agentRound: 0, executorId: WORKER_ID,
+        },
+        admissionReceipt: {
+          principalId: "private-principal", membershipId: "private-membership",
+          policyDecisionId: "private-policy-decision",
+        },
+        leaseGeneration: 3, leaseUntil: now + 30_000,
         startReservationId: "reservation-001", executionPermitJti: "esp-test-001",
         claimOperationId: input.claimOperationId, reconciliationRequired: false,
       };
@@ -106,6 +115,14 @@ test("Executor claim authenticates per-worker credential and mints a scope-bound
   const body = await response.json();
   assert.equal(body.claimed, true);
   assert.equal(body.workerId, WORKER_ID);
+  assert.equal(Object.prototype.hasOwnProperty.call(body, "admissionReceipt"), false);
+  assert.equal(JSON.stringify(body).includes("private-principal"), false);
+  assert.equal(JSON.stringify(body).includes("private-membership"), false);
+  assert.equal(JSON.stringify(body).includes("private-policy-decision"), false);
+  assert.deepEqual(Object.keys(body.task).sort(), [
+    "agentRound", "createdAt", "executorId", "projectId", "state",
+    "taskId", "tenantId", "updatedAt", "version",
+  ]);
   assert.equal(calls.length, 1);
   assert.equal(calls[0][0], "claimTask");
   assert.equal(calls[0][1].workerId, WORKER_ID);

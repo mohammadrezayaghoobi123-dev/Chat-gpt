@@ -265,6 +265,17 @@ it("fails closed at the Ledger boundary before handing a Task to independent ver
     });
     expect(verifying).toEqual({ updated: false, reason: "ARTIFACT_VERIFICATION_UNAVAILABLE" });
 
+    const replay = await instance.transitionTask({
+      taskId, tenantId: TENANT_ID, projectId: PROJECT_ID,
+      workerId: WORKER_ID, workerAssertion: verifyingAssertion,
+      leaseGeneration: 1, expectedVersion: 2, expectedState: "RUNNING",
+      nextState: "VERIFYING",
+      actor: { id: WORKER_ID, role: "agent", authenticated: true, identityVerified: true },
+      evidence: { resultDigest: "e".repeat(64), artifactRefs: ["artifact://fabricated"] },
+      now: verifyingNow,
+    });
+    expect(replay).toEqual({ updated: false, reason: "AUTHENTICATED_WORKER_REQUIRED" });
+
     const readNow = verifyingNow + 1;
     const readAssertion = await assertionFor(WORKER_ID, taskId, readNow);
     const state = await instance.readExecutionState({

@@ -90,7 +90,7 @@ The Ledger must validate the signed manifest binding, exact Task scope, digest f
 
 **VERIFYING gate:** a transition to `VERIFYING` must require at least one valid, finalized, scope-matching artifact manifest whose independent read-back has succeeded. A bare `resultDigest` is not sufficient. Until that verifier exists, both the Gateway and the authoritative Ledger reject `VERIFYING`; the Ledger consumes a valid one-time Worker Assertion before returning `ARTIFACT_VERIFICATION_UNAVAILABLE`, preserving authentication and replay controls without mutating Task, Lease, or outbox state. `artifactRefs` remain optional syntax-level input and are never treated as proof.
 
-The Ledger remains the sole owner of Task/Lease state. The Backend cannot directly mark a Task complete. Independent review owns the final completion decision under the existing authority model.
+The Ledger remains the sole owner of Task/Lease state. The Backend cannot directly mark a Task complete, and a human reviewer is not a mandatory completion dependency. Completion is eligible only when the Ledger receives a cryptographically bound, scope-matched artifact-verification result and a machine-verifiable policy/evidence decision that satisfies versioned acceptance rules. The Ledger alone enforces the final state transition; missing, contradictory, stale, or unverifiable evidence leaves the Task nonterminal/UNKNOWN and must never be interpreted as success. The decision issuer, policy version, and trust boundary must be explicitly configured and receiver-enforced before COMPLETED can be enabled.
 
 ## 7. Crash consistency and reconciliation
 

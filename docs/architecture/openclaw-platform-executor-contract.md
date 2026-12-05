@@ -74,7 +74,7 @@ Lease durations are currently bounded to 1,000–300,000 ms at the Gateway. This
 Executor transition allowlist:
 - RUNNING -> VERIFYING, BLOCKED, FAILED, RETRY_WAIT.
 - VERIFYING -> BLOCKED, FAILED, RETRY_WAIT.
-- COMPLETED is deliberately excluded. Independent review remains mandatory.
+- COMPLETED is deliberately excluded from Executor-controlled transitions. A human reviewer is not a mandatory completion dependency. Completion adjudication belongs to the trusted platform verification/policy path, and the Ledger remains the sole state writer. OpenClaw may submit evidence but cannot self-assert success. Until the verifier and versioned policy decision are configured and enforced, the Task remains nonterminal/UNKNOWN; absence of a human review must never be treated as approval.
 
 An ambiguous claim response is retried at the same /claim endpoint with the same claimOperationId and exact scope. The Ledger's idempotent claim-operation receipt is the authority; the client must not invent a new claimOperationId until the original operation is resolved.
 

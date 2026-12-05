@@ -178,14 +178,15 @@ Exit criteria require exact source SHAs, tests on the combined candidate, a demo
 
 ## 11. Current evidence and explicit unknowns
 
-At the inspected Chat-gpt PR #603 HEAD `7efea9c2e6c94533c70a57a56539a584176d8573`:
+At the inspected Chat-gpt PR #603 HEAD `6e4bd94fa98c6ead3f7a5a69d894f76c38760c16`:
 
-- `platform-executor-gateway.js` accepts `VERIFYING` when `resultDigest` is a valid SHA-256 string.
-- `artifactRefs` are optional and only syntax-validated when supplied.
-- No artifact-store read-back occurs in this transition path.
-- The PR description explicitly says artifact-store read-back and final completion authority remain unproven; staging smoke was not run.
-- The cross-system authority audit says Master_Brain main is still a template/governance baseline and Backend runtime candidates are branch-only.
-- No durable Artifact Storage binding or live cross-repository handoff is established by the evidence inspected.
+- The Gateway still validates the syntax of `resultDigest`; however, its transition handler now rejects every `VERIFYING` request with HTTP `503 ARTIFACT_VERIFICATION_UNAVAILABLE` before worker assertion or Ledger transition.
+- `artifactRefs` remain optional syntax-level input and are not accepted as proof of durable storage or manifest authenticity.
+- The previous positive test that accepted a fabricated `artifact://...` reference was replaced by negative tests asserting the 503 response and zero Ledger calls.
+- Exact-HEAD Cloud Engineering Connector CI, Full History Secret Scan, and Gitleaks Allowlist Integrity all completed successfully. The staging smoke job was skipped; no staging deployment or live Gateway operation is claimed.
+- The Backend dependency is `mohammadrezayaghoobi123-dev/Master_Brain` PR #2, not PR #2 in the Chat-gpt repository. Its current head is `fa99a5e662d8c6d903296af4ee670beb4131df6a`; Backend main remains `489d086d38f46165084c7b6c5bf918be83f9fa0a`.
+- Backend PR #2's exact-head hostile source review records a static shared `API_TOKEN`, caller-supplied `source.user_id`, and no tenant principal, Task Admission, lease-fencing, task-result, Artifact Registry, or tenant-scoped persistence schema. Its 120-item Production checklist remains `0 complete / 120 open`; runtime CI success does not override this release gate.
+- Backend PR #19 (`5befeb7d08cc9c268e8025b8ff49d2c649268453`) is stacked on PR #2 and adds privacy-bounded auth/rate-limit audit events only. Hub PR #54 pins that Backend candidate for the BrainEntry contract test; it does not prove tenant authorization, Task Admission, lease fencing, semantic retrieval, or AT-002.
 
 Therefore AT-002 remains **NOT IMPLEMENTED / NOT VERIFIED** at runtime. This document fixes the intended contract and implementation gates; it does not upgrade the system's operational status.
 
@@ -212,3 +213,38 @@ The Ledger may persist a bounded immutable snapshot of the verified signed manif
 - Logs and audit records contain identifiers, state transitions, digests, and bounded reason codes only. They must not contain artifact bytes, signed URLs, bearer credentials, private keys, or sensitive payload excerpts.
 - Backup/restore tests must prove that a restored Backend manifest and Storage object still match by digest and scope. A database backup without corresponding object retention is not a successful artifact backup.
 - The independent verifier is logically separate from the write acknowledgement path. It may run within a distinct service identity or isolated process, but must fetch the stored object afresh and calculate the digest from returned bytes. A shared helper that merely returns the pre-upload digest does not meet the requirement.
+
+
+## 14. Cross-repository hostile re-verification — 2026-12-06
+
+This section supersedes earlier Backend and Gateway evidence references in this document where their SHAs differ.
+
+### Chat-gpt Executor Gateway
+
+- Repository: `mohammadrezayaghoobi123-dev/Chat-gpt`.
+- PR #603 branch: `feature/platform-admission-executor-integrated-20261205`.
+- Verified source HEAD before this documentation refresh: `6e4bd94fa98c6ead3f7a5a69d894f76c38760c16`.
+- Gateway source blob: `518e1fd2d5866ddd9164ecd6bf0854595965c3bd`.
+- Gateway test blob: `b11dfd146b7c3ec0010aac229620f317fef58b4f`.
+- Runtime gate: all `VERIFYING` transitions fail closed with `503 ARTIFACT_VERIFICATION_UNAVAILABLE` before any Ledger call.
+- Exact-HEAD CI: Cloud Engineering Connector CI SUCCESS; Full History Secret Scan SUCCESS; Gitleaks Allowlist Integrity SUCCESS. The staging smoke job was SKIPPED, not passed.
+
+### Backend candidate
+
+- Repository: `mohammadrezayaghoobi123-dev/Master_Brain`.
+- PR #2: `fa99a5e662d8c6d903296af4ee670beb4131df6a`; base/main: `489d086d38f46165084c7b6c5bf918be83f9fa0a`.
+- PR #19: `5befeb7d08cc9c268e8025b8ff49d2c649268453`, stacked on PR #2.
+- The PR #2 source tree and inspected `infra/src/auth.js`, `infra/src/index.js`, and `infra/init.sql` show no authenticated tenant principal, tenant-scoped BrainEntry queries, Task Admission routes, lease-generation fencing, task-result receipt, Artifact Registry, or tenant/task/artifact persistence tables.
+- `source.user_id` is validated as request metadata; it is not derived from authenticated identity. Authentication remains a single configured Bearer token.
+- The source Production checklist remains 0/120 complete. Runtime and quality CI successes do not establish Production readiness or authorize new privileged runtime contracts.
+- PR #19's audit telemetry is not a tenant identity or artifact-ownership implementation.
+
+### Hub and OpenClaw boundaries
+
+- MCP Hub PR #54 pins the Backend PR #19 candidate for a real BrainClient/BrainEntry integration test. That evidence is limited to the tested BrainEntry contract.
+- MCP Hub PR #55 still records the semantic-search contract mismatch; the candidate Backend returns `501 SEMANTIC_SEARCH_UNAVAILABLE` while the Hub advertises semantic mode.
+- No verified Backend-to-Ledger signed-manifest protocol, independent Storage read-back, tenant-bound Artifact Registry, or OpenClaw privileged executor binding exists in the inspected evidence.
+
+### Decision
+
+AT-002 remains **NOT IMPLEMENTED / NOT VERIFIED**. The Gateway's 503 is the required safe state until the Backend has an authenticated tenant authority and artifact registry, Storage provides durable immutable writes plus independent read-back, and Ledger verifies a signed scope-bound manifest before accepting the artifact reference. No merge, deployment, Production mutation, or checklist waiver is authorized by this evidence refresh.

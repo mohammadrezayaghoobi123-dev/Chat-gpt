@@ -1,0 +1,193 @@
+import { env } from "cloudflare:workers";
+import { runInDurableObject } from "cloudflare:test";
+import { describe, expect, it } from "vitest";
+
+const PRINCIPAL = "service:shared-mcp-bearer";
+const TENANT = "tenant-scheduler-queue";
+const PROJECT = "project-scheduler-queue";
+
+function canonical(value) {
+  if (Array.isArray(value)) return "[" + value.map(canonical).join(",") + "]";
+  if (value && typeof value === "object") {
+    return "{" + Object.keys(value).sort().map(key =>
+      JSON.stringify(key) + ":" + canonical(value[key]),
+    ).join(",") + "}";
+  }
+  return JSON.stringify(value);
+}
+
+async function digest(value) {
+  const bytes = typeof value === "string" ? new TextEncoder().encode(value) : value;
+  const raw = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+  return Array.from(raw, byte => byte.toString(16).padStart(2, "0")).join("");
+}
+
+function task(taskId = "task-scheduler-queue-001", overrides = {}) {
+  const now = Date.now();
+  return {
+    taskId,
+    tenantId: TENANT,
+    projectId: PROJECT,
+    state: "RECEIVED",
+    version: 1,
+    createdAt: now,
+    updatedAt: now,
+    executorId: "unassigned",
+    agentRound: 0,
+    title: "Queue admission test",
+    description: "Test a durable Scheduler intent before any Task is claimable",
+    ...overrides,
+  };
+}
+
+async function intent(idempotencyKey = "scheduler-queue-idem-001", taskValue = task()) {
+  const input = {
+    principalId: PRINCIPAL,
+    tenantId: TENANT,
+    projectId: PROJECT,
+    task: taskValue,
+    idempotencyKey,
+  };
+  return {
+    ...input,
+    inputHash: await digest(canonical({
+      version: 1,
+      principalId: input.principalId,
+      idempotencyKey: input.idempotencyKey,
+      task: input.task,
+    })),
+  };
+}
+
+function queueFor(name = crypto.randomUUID()) {
+  return env.ADMISSION_INTENT_QUEUE.get(
+    env.ADMISSION_INTENT_QUEUE.idFromName("scheduler-intent-test-" + name),
+  );
+}
+
+describe("Platform Admission durable intent queue", () => {
+  it("persists one intent and returns the same intent for an exact retry", async () => {
+    const queue = queueFor();
+    const input = await intent();
+    const first = await queue.enqueueIntent(input);
+    const retry = await queue.enqueueIntent(input);
+    expect(first.accepted).toBe(true);
+    expect(first.replayed).toBe(false);
+    expect(retry).toMatchObject({
+      accepted: true,
+      replayed: true,
+      intentId: first.intentId,
+      status: "PENDING",
+    });
+    const count = await runInDurableObject(queue, instance =>
+      instance.ctx.storage.sql.exec("SELECT COUNT(*) AS count FROM platform_admission_intents").one().count,
+    );
+    expect(Number(count)).toBe(1);
+  });
+
+  it("rejects a conflicting payload under the same tenant/project idempotency key", async () => {
+    const queue = queueFor();
+    const first = await intent();
+    const changedTask = task(first.task.taskId, { title: "Mutated payload" });
+    const changed = await intent(first.idempotencyKey, changedTask);
+    expect((await queue.enqueueIntent(first)).accepted).toBe(true);
+    expect(await queue.enqueueIntent(changed)).toEqual({
+      accepted: false,
+      conflict: true,
+      reason: "INTENT_IDEMPOTENCY_CONFLICT",
+    });
+    const count = await runInDurableObject(queue, instance =>
+      instance.ctx.storage.sql.exec("SELECT COUNT(*) AS count FROM platform_admission_intents").one().count,
+    );
+    expect(Number(count)).toBe(1);
+  });
+
+  it("rejects an input hash that does not match the canonical intent before persistence", async () => {
+    const queue = queueFor();
+    const input = await intent();
+    input.inputHash = "f".repeat(64);
+    await expect(queue.enqueueIntent(input)).resolves.toMatchObject({
+      accepted: false,
+      conflict: true,
+      reason: "INTENT_INPUT_DIGEST_MISMATCH",
+    });
+    const count = await runInDurableObject(queue, instance =>
+      instance.ctx.storage.sql.exec("SELECT COUNT(*) AS count FROM platform_admission_intents").one().count,
+    );
+    expect(Number(count)).toBe(0);
+  });
+
+  it("linearizes concurrent claims so one valid lease owns each intent", async () => {
+    const queue = queueFor();
+    const input = await intent();
+    await queue.enqueueIntent(input);
+    const now = Date.now();
+    const [left, right] = await Promise.all([
+      queue.claimBatch(now, 10, 60_000),
+      queue.claimBatch(now, 10, 60_000),
+    ]);
+    const claims = [...left, ...right];
+    expect(claims).toHaveLength(1);
+    expect(claims[0].intentId).toBeTruthy();
+    expect(claims[0].attempt).toBe(1);
+    expect(claims[0].leaseToken).toBeTruthy();
+  });
+
+  it("reclaims an expired lease and fences every write from the old lease token", async () => {
+    const queue = queueFor();
+    await queue.enqueueIntent(await intent());
+    const first = (await queue.claimBatch(Date.now(), 1, 5_000))[0];
+    const second = (await queue.claimBatch(Date.now() + 5_001, 1, 5_000))[0];
+    expect(second.intentId).toBe(first.intentId);
+    expect(second.attempt).toBe(2);
+    expect(second.leaseToken).not.toBe(first.leaseToken);
+
+    const proofState = {
+      admissionId: "admission-scheduler-queue-001",
+      expected: { tenantId: TENANT, projectId: PROJECT },
+      schedulerAssertion: "psa1.scheduler.payload.signature",
+      directoryReceipt: "pdr1.directory.payload.signature",
+    };
+    expect(await queue.storeDirectoryProof(first.intentId, first.leaseToken, proofState)).toBe(false);
+    expect(await queue.storeDirectoryProof(second.intentId, second.leaseToken, proofState)).toBe(true);
+    expect(await queue.storeGrant(first.intentId, first.leaseToken, "ad1.platform.payload.signature", 1_900_000_000)).toBe(false);
+    expect(await queue.storeGrant(second.intentId, second.leaseToken, "ad1.platform.payload.signature", 1_900_000_000)).toBe(true);
+    expect(await queue.complete(first.intentId, first.leaseToken, { created: true })).toBe(false);
+    expect(await queue.complete(second.intentId, second.leaseToken, { created: true })).toBe(true);
+    const status = await runInDurableObject(queue, instance =>
+      instance.ctx.storage.sql.exec(
+        "SELECT status, lease_token, grant_token FROM platform_admission_intents WHERE intent_id=?",
+        second.intentId,
+      ).one(),
+    );
+    expect(status.status).toBe("COMPLETED");
+    expect(status.lease_token).toBeNull();
+    expect(status.grant_token).toBe("ad1.platform.payload.signature");
+  });
+
+  it("does not allow a released terminal policy denial to be claimed again", async () => {
+    const queue = queueFor();
+    await queue.enqueueIntent(await intent());
+    const claim = (await queue.claimBatch(Date.now(), 1, 5_000))[0];
+    expect(await queue.release(claim.intentId, claim.leaseToken, {
+      retryable: false,
+      code: "PROJECT_ACCESS_DENIED",
+      clearProofs: true,
+    })).toBe(true);
+    expect(await queue.claimBatch(Date.now() + 60_000, 10, 60_000)).toHaveLength(0);
+    const row = await runInDurableObject(queue, instance =>
+      instance.ctx.storage.sql.exec(
+        "SELECT status, last_error_code, scheduler_assertion, directory_receipt, grant_token " +
+        "FROM platform_admission_intents WHERE intent_id=?",
+        claim.intentId,
+      ).one(),
+    );
+    expect(row).toEqual({
+      status: "BLOCKED",
+      last_error_code: "PROJECT_ACCESS_DENIED",
+      scheduler_assertion: null,
+      directory_receipt: null,
+      grant_token: null,
+    });
+  });
+});

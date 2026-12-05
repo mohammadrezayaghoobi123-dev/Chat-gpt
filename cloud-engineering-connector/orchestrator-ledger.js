@@ -1867,6 +1867,116 @@ export class OrchestratorLedger extends DurableObject {
     return taskFromRow(row);
   }
 
+  async readExecutionState({ taskId, tenantId, projectId, workerId, workerAssertion, now } = {}) {
+    if (!hasTenantProjectScope(tenantId, projectId)) {
+      return { read: false, reason: "TENANT_PROJECT_SCOPE_REQUIRED" };
+    }
+    identifier(taskId, "taskId");
+    identifier(workerId, "workerId");
+    timestamp(now);
+
+    let verifiedAssertion;
+    try {
+      verifiedAssertion = await verifyWorkerAssertion(this.env?.LEDGER_WORKER_ASSERTION_KEYS, workerAssertion, {
+        subject: workerId,
+        role: "agent",
+        operation: "readExecutionState",
+        tenantId,
+        projectId,
+        taskId,
+        nowMs: now,
+      });
+    } catch {
+      return { read: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
+    }
+
+    const sql = this.ctx.storage.sql;
+    return this.ctx.storage.transactionSync(() => {
+      const effectiveNowMs = advanceLedgerClock(sql, now, "worker:" + workerId);
+      if (effectiveNowMs === null) {
+        return { read: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
+      }
+      const consumedNowMs = consumeWorkerAssertion(sql, verifiedAssertion, effectiveNowMs);
+      if (consumedNowMs === null) {
+        return { read: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
+      }
+
+      const row = sql.exec(
+        "SELECT * FROM orchestrator_tasks WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
+        taskId, tenantId, projectId,
+      ).toArray()[0];
+      if (!row) return { read: false, reason: "NOT_FOUND" };
+      const admissionReceiptRows = sql.exec(
+        "SELECT * FROM orchestrator_task_admission_receipts WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
+        taskId, tenantId, projectId,
+      ).toArray();
+      if (admissionReceiptRows.length === 0) {
+        return { read: false, reason: "TASK_ADMISSION_REQUIRED" };
+      }
+      if (admissionReceiptRows.length !== 1) {
+        return { read: false, reason: "LEDGER_INTEGRITY_ERROR" };
+      }
+      const admissionReceipt = taskAdmissionReceiptFromRow(admissionReceiptRows[0]);
+      if (
+        admissionReceipt.taskId !== taskId ||
+        admissionReceipt.tenantId !== tenantId ||
+        admissionReceipt.projectId !== projectId
+      ) {
+        return { read: false, reason: "LEDGER_INTEGRITY_ERROR" };
+      }
+
+      const task = taskFromRow(row);
+      const assignedExecutorId = task.executorId ?? task.assignedAgentId;
+      if (assignedExecutorId !== workerId) return { read: false, reason: "NOT_FOUND" };
+
+      const lease = sql.exec(
+        "SELECT * FROM orchestrator_execution_leases WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
+        taskId, tenantId, projectId,
+      ).toArray()[0] ?? null;
+      if (lease?.worker_id && lease.worker_id !== workerId) {
+        return { read: false, reason: "NOT_FOUND" };
+      }
+
+      if (lease && lease.lease_generation > 0) {
+        const receipt = sql.exec(
+          "SELECT executor_id, lease_generation, start_reservation_id, permit_jti " +
+          "FROM orchestrator_execution_start_receipts " +
+          "WHERE task_id = ? AND tenant_id = ? AND project_id = ? AND lease_generation = ?",
+          taskId, tenantId, projectId, lease.lease_generation,
+        ).toArray()[0];
+        if (!receipt ||
+            receipt.executor_id !== workerId ||
+            receipt.lease_generation !== lease.lease_generation ||
+            receipt.start_reservation_id !== lease.start_reservation_id ||
+            receipt.permit_jti !== lease.execution_permit_jti) {
+          return { read: false, reason: "LEDGER_INTEGRITY_ERROR" };
+        }
+      }
+
+      const leaseCurrent = Boolean(
+        lease &&
+        lease.worker_id === workerId &&
+        lease.lease_generation > 0 &&
+        lease.lease_until > consumedNowMs &&
+        ["SCHEDULED", "RUNNING"].includes(task.state),
+      );
+      return {
+        read: true,
+        workerId,
+        task,
+        lease: lease ? {
+          leaseGeneration: lease.lease_generation,
+          leaseUntil: lease.lease_until,
+          startReservationId: lease.start_reservation_id,
+          executionPermitJti: lease.execution_permit_jti,
+          admissionReceipt,
+        } : null,
+        leaseCurrent,
+        observedAt: consumedNowMs,
+      };
+    });
+  }
+
   async transitionTask(input) {
     if (!input || typeof input !== "object") throw fail("transition input must be an object.");
     let {
@@ -1970,7 +2080,8 @@ export class OrchestratorLedger extends DurableObject {
         outboxResult = enqueueOutboxInTransaction(sql, normalizedOutboxInput);
         if (outboxResult.conflict) throw fail("Outbox idempotency conflict; task transition rolled back.", "OUTBOX_CONFLICT");
       }
-      if (isTerminalTaskState(next.state)) {
+      // Every Executor outcome relinquishes its Lease atomically; VERIFYING hands ownership to independent review.
+      if (isTerminalTaskState(next.state) || ["VERIFYING", "BLOCKED", "FAILED", "RETRY_WAIT"].includes(next.state)) {
         sql.exec(
           "UPDATE orchestrator_execution_leases SET worker_id = NULL, lease_until = 0, updated_at = ? WHERE task_id = ? AND tenant_id = ? AND project_id = ? AND worker_id = ? AND lease_generation = ?",
           now, taskId, tenantId, projectId, workerId, leaseGeneration,
@@ -1981,7 +2092,7 @@ export class OrchestratorLedger extends DurableObject {
         ).toArray()[0];
         if (!releasedLease || releasedLease.worker_id !== null || releasedLease.lease_until !== 0 ||
             releasedLease.lease_generation !== leaseGeneration) {
-          throw fail("Terminal Task transition failed to invalidate its execution Lease; transaction rolled back.", "LEASE_TERMINALIZATION_FAILED");
+          throw fail("Executor outcome transition failed to invalidate its execution Lease; transaction rolled back.", "LEASE_TERMINALIZATION_FAILED");
         }
         syncClaimCandidateInTransaction(sql, taskId);
       }
@@ -2165,13 +2276,17 @@ export class OrchestratorLedger extends DurableObject {
           "SELECT * FROM orchestrator_tasks WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
           operationReceipt.task_id, tenantId, projectId,
         ).toArray()[0];
+        const operationAdmissionReceiptRow = sql.exec(
+          "SELECT * FROM orchestrator_task_admission_receipts WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
+          operationReceipt.task_id, tenantId, projectId,
+        ).toArray()[0];
         const operationLease = sql.exec(
           "SELECT * FROM orchestrator_execution_leases WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
           operationReceipt.task_id, tenantId, projectId,
         ).toArray()[0];
         const operationTask = operationTaskRow ? taskFromRow(operationTaskRow) : null;
         const operationExecutor = operationTask?.executorId ?? operationTask?.assignedAgentId;
-        if (!operationTaskRow || !operationLease ||
+        if (!operationTaskRow || !operationAdmissionReceiptRow || !operationLease ||
             operationExecutor !== workerId ||
             operationReceipt.lease_generation !== operationLease.lease_generation ||
             operationReceipt.start_reservation_id !== operationLease.start_reservation_id ||
@@ -2189,6 +2304,7 @@ export class OrchestratorLedger extends DurableObject {
             claimed: true,
             replay: true,
             task: operationTask,
+            admissionReceipt: taskAdmissionReceiptFromRow(operationAdmissionReceiptRow),
             workerId,
             leaseGeneration: operationLease.lease_generation,
             leaseUntil: operationLease.lease_until,
@@ -2337,6 +2453,7 @@ export class OrchestratorLedger extends DurableObject {
               claimed: true,
               replay: true,
               task: taskProjection,
+              admissionReceipt,
               workerId,
               leaseGeneration: lease.lease_generation,
               leaseUntil: lease.lease_until,
@@ -2825,6 +2942,7 @@ export class OrchestratorLedger extends DurableObject {
             claimed: true,
             replay: true,
             task: currentTaskRow ? taskFromRow(currentTaskRow) : preflight.taskProjection,
+            admissionReceipt: preflight.admissionReceipt,
             workerId,
             leaseGeneration: currentLease.lease_generation,
             leaseUntil: currentLease.lease_until,
@@ -2954,6 +3072,7 @@ export class OrchestratorLedger extends DurableObject {
       return {
         claimed: true,
         task: preflight.taskProjection,
+        admissionReceipt: preflight.admissionReceipt,
         workerId,
         leaseGeneration: preflight.leaseGeneration,
         leaseUntil: confirmedNowMs + leaseMs,

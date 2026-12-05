@@ -127,7 +127,7 @@ describe("OrchestratorLedger atomic execution-start reservation", () => {
     const ledger = ledgerFor("execution-start-valid-atomic");
     await runInDurableObject(ledger, async instance => {
       const taskId = "execution-start-valid-task";
-      const { now } = await makeTask(instance, taskId);
+      const { now, created } = await makeTask(instance, taskId);
       const claimOperationId = "claim-operation-" + taskId;
       const workerAssertion = await agentAssertion("claimTask", taskId, now + 1, claimOperationId);
       const result = await claim(instance, taskId, now + 1, workerAssertion, 30_000, claimOperationId);
@@ -139,6 +139,7 @@ describe("OrchestratorLedger atomic execution-start reservation", () => {
         startReservationId: expect.stringMatching(/^start-/),
         executionPermitJti: expect.stringMatching(/^esp-/),
         claimOperationId,
+        admissionReceipt: created.admissionReceipt,
       });
       const lease = leaseRow(instance, taskId);
       expect(lease).toMatchObject({
@@ -363,7 +364,7 @@ describe("OrchestratorLedger atomic execution-start reservation", () => {
     const ledger = ledgerFor("execution-start-lost-ack-retry");
     await runInDurableObject(ledger, async instance => {
       const taskId = "execution-start-retry-task";
-      const { now } = await makeTask(instance, taskId);
+      const { now, created } = await makeTask(instance, taskId);
       const claimOperationId = "claim-operation-lost-ack-" + taskId;
       const firstAssertion = await agentAssertion("claimTask", taskId, now + 1, claimOperationId);
       const first = await claim(instance, taskId, now + 1, firstAssertion, 30_000, claimOperationId);
@@ -380,7 +381,9 @@ describe("OrchestratorLedger atomic execution-start reservation", () => {
         startReservationId: first.startReservationId,
         executionPermitJti: first.executionPermitJti,
         claimOperationId,
+        admissionReceipt: created.admissionReceipt,
       });
+      expect(retry.admissionReceipt).toEqual(first.admissionReceipt);
       expect(leaseRow(instance, taskId)).toEqual(before);
       expect(startReceiptRows(instance, taskId)).toHaveLength(1);
       expect(instance.ctx.storage.sql.exec(
@@ -1269,6 +1272,40 @@ describe("OrchestratorLedger atomic execution-start reservation", () => {
         "SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions WHERE jti = ?",
         assertionJti(staleAssertion),
       ).one().count).toBe(0);
+    });
+  });
+
+  it("returns the immutable Task Admission Receipt with the authenticated current Lease snapshot", async () => {
+    const ledger = ledgerFor("execution-state-admission-receipt");
+    await runInDurableObject(ledger, async instance => {
+      const taskId = "execution-state-receipt-task";
+      const { now, created } = await makeTask(instance, taskId);
+      const claimOperationId = "claim-operation-" + taskId;
+      const claimAssertion = await agentAssertion("claimTask", taskId, now + 1, claimOperationId);
+      const claimed = await claim(instance, taskId, now + 1, claimAssertion, 30_000, claimOperationId);
+      expect(claimed.claimed).toBe(true);
+
+      const readAssertion = await agentAssertion("readExecutionState", taskId, now + 2);
+      const state = await instance.readExecutionState({
+        taskId,
+        tenantId: TENANT_ID,
+        projectId: PROJECT_ID,
+        workerId: WORKER_ID,
+        workerAssertion: readAssertion,
+        now: now + 2,
+      });
+
+      expect(state).toMatchObject({
+        read: true,
+        workerId: WORKER_ID,
+        leaseCurrent: true,
+        lease: {
+          leaseGeneration: claimed.leaseGeneration,
+          startReservationId: claimed.startReservationId,
+          executionPermitJti: claimed.executionPermitJti,
+          admissionReceipt: created.admissionReceipt,
+        },
+      });
     });
   });
 

@@ -255,7 +255,7 @@ class GitleaksNecessityContractTests(unittest.TestCase):
             reparsed = tomllib.loads(output.read_text(encoding="utf-8"))
             self.assertEqual(reparsed, reduced)
 
-    def test_necessity_report_requires_exactly_thirteen_unique_full_coordinate_findings(self):
+    def test_necessity_report_requires_exactly_eighteen_unique_full_coordinate_findings(self):
         manifest = [
             {
                 "Commit": commit,

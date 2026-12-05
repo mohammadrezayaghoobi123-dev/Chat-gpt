@@ -643,7 +643,7 @@ The cross-repository program remains NO-GO until each dependency is repaired and
 - Exact head: `9a792869bb039944626b476188b482a7982c4682`; base is the unmerged Task Admission candidate branch `fix/ledger-task-admission-atomic-v15-20261203` at `b32a6f4a0385a75dc323265b1957dd6fb82b4559`.
 - TDD red evidence: test-only run `47496784520` failed because the Grant constructor allowed issuance without Scheduler and Directory proofs.
 - Exact-head Connector CI run `47497738913` passed tests, JavaScript syntax, and Wrangler configuration checks.
-- Full History Secret Scan run `47497738915` was still running at the last inspection; status remains UNKNOWN until it completes.
+- Full History Secret Scan run `47497738915`: SUCCESS on the exact PR #596 head.
 - Source changes: final Grant issuer is `platform-admission-signer`; final Grant construction verifies Ed25519 Scheduler and TenantDirectory proofs, exact canonical request binding, policy resource digest, proof digests, and distinct key material; Ledger recomputes the canonical request digest before verifying/consuming the Grant. Test fixtures cover forged Scheduler signature, cross-tenant substitution, deny decision, expiry, and request-digest substitution.
 - Important limitation: the verification primitive receives explicitly named trusted keysets as inputs. Production Signer must load those sets from its own protected registry/configuration, never from request data. The independent Signer Worker, production Scheduler/Directory proof issuance, durable JTI replay/issuance registry, key lifecycle/revocation, and runtime wiring are NOT IMPLEMENTED by this slice.
 - PR #596 remains Draft and stacked on #557; it is not merged into main and does not establish a canonical release candidate.

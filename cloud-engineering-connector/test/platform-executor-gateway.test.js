@@ -667,3 +667,25 @@ test("Executor transition response exposes only the versioned Task projection", 
   assert.equal(response.status, 503);
   assert.deepEqual(await response.json(), { error: "EXECUTOR_TASK_PROJECTION_UNAVAILABLE" });
 });
+
+test("Executor transition rejects unknown Ledger failure reason codes", async () => {
+  const { env } = makeEnv({
+    ledger: {
+      async transitionTask() {
+        return { updated: false, reason: "INTERNAL_SQLITE_SCHEMA_CORRUPTION" };
+      },
+    },
+  });
+  const response = await worker.fetch(request("/v1/executor/transition", {
+    tenantId: TENANT_ID,
+    projectId: PROJECT_ID,
+    taskId: TASK_ID,
+    leaseGeneration: 3,
+    expectedVersion: 1,
+    expectedState: "SCHEDULED",
+    nextState: "RUNNING",
+    evidence: {},
+  }), env);
+  assert.equal(response.status, 503);
+  assert.deepEqual(await response.json(), { error: "EXECUTOR_TASK_PROJECTION_UNAVAILABLE" });
+});

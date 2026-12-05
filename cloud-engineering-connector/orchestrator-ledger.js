@@ -258,7 +258,7 @@ function taskAdmissionIntegrityFromRows(row, receiptRows, { taskId, tenantId, pr
     const taskAgentRound = task.agentRound ?? 0;
     const immutableTaskProjection = value => {
       const projection = { ...value };
-      for (const key of ["state", "version", "updatedAt", "agentRound", "lastAgentRound"]) {
+      for (const key of ["state", "version", "updatedAt", "agentRound", "lastTransition", "lastAgentRound"]) {
         delete projection[key];
       }
       return projection;

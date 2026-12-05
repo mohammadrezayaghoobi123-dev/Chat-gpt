@@ -65,7 +65,9 @@ async function makeAdmissionFixture({ suffix = crypto.randomUUID(), taskId, tena
     issuedAt,
     expiresAt: issuedAt + 60,
   };
-  const grant = await createTaskAdmissionGrant(privateKeys, "test", claims);
+  const admissionProofs = await createPlatformAdmissionProofFixture(claims, now);
+  claims.requestDigest = admissionProofs.requestDigest;
+  const grant = await createTaskAdmissionGrant(privateKeys, "test", claims, admissionProofs);
   return {
     now,
     task,

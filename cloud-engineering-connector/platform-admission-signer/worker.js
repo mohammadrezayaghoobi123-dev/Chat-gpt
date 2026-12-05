@@ -1,15 +1,359 @@
+import {
+  createTaskAdmissionGrant,
+  taskAdmissionGrantDigest,
+  verifyPlatformAdmissionProofs,
+} from "../orchestrator-admission.js";
+
+const MAX_JSON_BYTES = 16_384;
+const MAX_GRANT_LIFETIME_SECONDS = 300;
+const IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/;
+const SHA256 = /^[a-f0-9]{64}$/;
+const KEY_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+const EXPECTED_KEYS = new Set([
+  "principalId", "action", "resourceDigest", "tenantId", "projectId", "taskId",
+  "taskDigest", "idempotencyKeyDigest", "inputHash", "membershipId",
+  "membershipVersion", "policyScopeEpoch", "policyRuleVersion",
+  "policyRuleResourceDigest", "policyDecisionId", "admissionId", "expiresAt",
+]);
+
+function jsonError(status, code, message) {
+  return Response.json({ error: { code, message } }, { status });
+}
+
+function isRecord(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function parseRecord(raw, code) {
+  if (typeof raw !== "string" || raw.length < 2 || raw.length > 16_384) {
+    throw Object.assign(new Error("Signer configuration is unavailable."), { code });
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw Object.assign(new Error("Signer configuration is malformed."), { code });
+  }
+  if (!isRecord(parsed) || Object.getPrototypeOf(parsed) !== Object.prototype) {
+    throw Object.assign(new Error("Signer configuration is malformed."), { code });
+  }
+  return parsed;
+}
+
+function validateProofKeyStatus(publicKeysRaw, statusRaw) {
+  const keys = parseRecord(publicKeysRaw, "SIGNER_NOT_CONFIGURED");
+  const statuses = parseRecord(statusRaw, "SIGNER_NOT_CONFIGURED");
+  const keyIds = Object.keys(keys).sort();
+  const statusIds = Object.keys(statuses).sort();
+  if (keyIds.length === 0 || keyIds.length > 4 ||
+      keyIds.length !== statusIds.length ||
+      keyIds.some((keyId, index) => keyId !== statusIds[index])) {
+    throw Object.assign(new Error("Trusted proof key status is incomplete."), { code: "SIGNER_NOT_CONFIGURED" });
+  }
+  let activeCount = 0;
+  for (const keyId of keyIds) {
+    if (!KEY_ID.test(keyId) ||
+        !["active", "verify_only", "revoked"].includes(statuses[keyId])) {
+      throw Object.assign(new Error("Trusted proof key status is invalid."), { code: "SIGNER_NOT_CONFIGURED" });
+    }
+    if (statuses[keyId] === "active") activeCount += 1;
+  }
+  if (activeCount !== 1) {
+    throw Object.assign(new Error("Trusted proof keyset must have exactly one active key."), { code: "SIGNER_NOT_CONFIGURED" });
+  }
+  return statuses;
+}
+
+function validateSignerKeyConfig(env) {
+  const privateKeys = parseRecord(env?.PLATFORM_ADMISSION_SIGNER_PRIVATE_KEYS, "SIGNER_NOT_CONFIGURED");
+  const statuses = parseRecord(env?.PLATFORM_ADMISSION_SIGNER_KEY_STATUS, "SIGNER_NOT_CONFIGURED");
+  const activeKid = env?.PLATFORM_ADMISSION_SIGNER_ACTIVE_KID;
+  const keyIds = Object.keys(statuses);
+  if (!KEY_ID.test(activeKid ?? "") ||
+      statuses[activeKid] !== "active" ||
+      keyIds.filter(keyId => statuses[keyId] === "active").length !== 1 ||
+      Object.keys(privateKeys).length !== 1 ||
+      Object.keys(privateKeys)[0] !== activeKid ||
+      keyIds.some(keyId => !KEY_ID.test(keyId) ||
+        !["active", "verify_only", "revoked"].includes(statuses[keyId]))) {
+    throw Object.assign(new Error("Platform Admission signing key policy is invalid."), { code: "SIGNER_NOT_CONFIGURED" });
+  }
+  return { privateKeySet: JSON.stringify(privateKeys), activeKid };
+}
+
+function proofKeyId(token, prefix) {
+  if (typeof token !== "string" || token.length > 3072) throw new TypeError("Invalid proof.");
+  const parts = token.split(".");
+  if (parts.length !== 4 || parts[0] !== prefix || !KEY_ID.test(parts[1])) {
+    throw new TypeError("Invalid proof.");
+  }
+  return parts[1];
+}
+
+function decodeVerifiedProofJti(token) {
+  const payload = token.split(".")[2];
+  const normalized = payload.replace(/-/g, "+").replace(/_/g, "/");
+  const decoded = atob(normalized + "=".repeat((4 - normalized.length % 4) % 4));
+  const bytes = Uint8Array.from(decoded, character => character.charCodeAt(0));
+  const claims = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+  bytes.fill(0);
+  if (!isRecord(claims) || typeof claims.jti !== "string" || !IDENTIFIER.test(claims.jti)) {
+    throw new TypeError("Invalid verified proof.");
+  }
+  return claims.jti;
+}
+
+async function digestText(value) {
+  const bytes = new TextEncoder().encode(value);
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+  return Array.from(digest, byte => byte.toString(16).padStart(2, "0")).join("");
+}
+
+async function readJsonLimited(request) {
+  const contentLength = request.headers.get("content-length");
+  if (contentLength !== null) {
+    const size = Number(contentLength);
+    if (!Number.isSafeInteger(size) || size < 0 || size > MAX_JSON_BYTES) {
+      throw Object.assign(new Error("Request too large."), { status: 413 });
+    }
+  }
+  const text = await request.text();
+  if (new TextEncoder().encode(text).byteLength > MAX_JSON_BYTES) {
+    throw Object.assign(new Error("Request too large."), { status: 413 });
+  }
+  let body;
+  try {
+    body = JSON.parse(text);
+  } catch {
+    throw Object.assign(new Error("Invalid JSON."), { status: 400 });
+  }
+  if (!isRecord(body)) throw Object.assign(new Error("A JSON object is required."), { status: 400 });
+  return body;
+}
+
+function validateRequestBody(body) {
+  const allowed = new Set(["expected", "schedulerAssertion", "directoryReceipt"]);
+  if (Object.keys(body).some(key => !allowed.has(key)) ||
+      !isRecord(body.expected) ||
+      typeof body.schedulerAssertion !== "string" ||
+      typeof body.directoryReceipt !== "string" ||
+      Object.keys(body.expected).some(key => !EXPECTED_KEYS.has(key)) ||
+      Object.keys(body.expected).length !== EXPECTED_KEYS.size) {
+    throw Object.assign(new Error("Invalid admission request."), { status: 400 });
+  }
+  for (const key of ["tenantId", "projectId", "taskId", "principalId", "action",
+    "membershipId", "policyDecisionId", "admissionId"]) {
+    if (typeof body.expected[key] !== "string" || !IDENTIFIER.test(body.expected[key])) {
+      throw Object.assign(new Error("Invalid admission scope."), { status: 400 });
+    }
+  }
+  for (const key of ["resourceDigest", "taskDigest", "idempotencyKeyDigest", "inputHash"]) {
+    if (typeof body.expected[key] !== "string" || !SHA256.test(body.expected[key])) {
+      throw Object.assign(new Error("Invalid admission digest."), { status: 400 });
+    }
+  }
+  if (body.expected.policyRuleResourceDigest !== "*" &&
+      body.expected.policyRuleResourceDigest !== body.expected.resourceDigest) {
+    throw Object.assign(new Error("Invalid policy resource scope."), { status: 400 });
+  }
+  for (const key of ["membershipVersion", "policyRuleVersion", "expiresAt"]) {
+    if (!Number.isSafeInteger(body.expected[key]) || body.expected[key] < 1) {
+      throw Object.assign(new Error("Invalid admission version or expiry."), { status: 400 });
+    }
+  }
+  if (!Number.isSafeInteger(body.expected.policyScopeEpoch) || body.expected.policyScopeEpoch < 0) {
+    throw Object.assign(new Error("Invalid policy epoch."), { status: 400 });
+  }
+}
+
 export class AdmissionIssuanceRegistry {
   constructor(ctx) {
     this.ctx = ctx;
   }
 
-  async fetch() {
-    return Response.json({ error: { code: "NOT_IMPLEMENTED" } }, { status: 501 });
+  async fetch(request) {
+    if (request.method !== "POST") return jsonError(405, "METHOD_NOT_ALLOWED", "Only POST is supported.");
+    let input;
+    try {
+      input = await request.json();
+    } catch {
+      return jsonError(400, "INVALID_JSON", "A valid JSON object is required.");
+    }
+    if (!isRecord(input) ||
+        typeof input.idempotencyScope !== "string" || !SHA256.test(input.idempotencyScope) ||
+        typeof input.requestDigest !== "string" || !SHA256.test(input.requestDigest) ||
+        typeof input.grantJti !== "string" || !IDENTIFIER.test(input.grantJti) ||
+        typeof input.schedulerJti !== "string" || !IDENTIFIER.test(input.schedulerJti) ||
+        typeof input.directoryJti !== "string" || !IDENTIFIER.test(input.directoryJti) ||
+        typeof input.admissionId !== "string" || !IDENTIFIER.test(input.admissionId) ||
+        typeof input.token !== "string" || input.token.length > 4096 ||
+        !Number.isSafeInteger(input.expiresAt) || input.expiresAt < 1) {
+      return jsonError(400, "REGISTRY_INPUT_INVALID", "The issuance registry input is invalid.");
+    }
+
+    try {
+      const result = await this.ctx.storage.transaction(async transaction => {
+        const idempotencyKey = "idempotency:" + input.idempotencyScope;
+        const existing = await transaction.get(idempotencyKey);
+        if (existing) {
+          if (existing.requestDigest !== input.requestDigest ||
+              existing.admissionId !== input.admissionId) {
+            return { status: 409, code: "IDEMPOTENCY_CONFLICT" };
+          }
+          return { status: 200, replayed: true, record: existing };
+        }
+
+        const uniqueKeys = [
+          "grant-jti:" + input.grantJti,
+          "scheduler-jti:" + input.schedulerJti,
+          "directory-jti:" + input.directoryJti,
+          "admission:" + input.admissionId,
+        ];
+        for (const key of uniqueKeys) {
+          if (await transaction.get(key)) return { status: 409, code: "PROOF_REPLAY_OR_ADMISSION_COLLISION" };
+        }
+
+        const record = {
+          admissionId: input.admissionId,
+          directoryJti: input.directoryJti,
+          expiresAt: input.expiresAt,
+          grantJti: input.grantJti,
+          requestDigest: input.requestDigest,
+          schedulerJti: input.schedulerJti,
+          token: input.token,
+        };
+        await transaction.put(idempotencyKey, record);
+        for (const key of uniqueKeys) await transaction.put(key, record);
+        return { status: 201, replayed: false, record };
+      });
+      if (result.status === 409) {
+        return jsonError(409, result.code, "The admission identity or proof has already been consumed.");
+      }
+      return Response.json({
+        grant: result.record.token,
+        replayed: result.replayed,
+      }, { status: result.status });
+    } catch {
+      return jsonError(503, "ISSUANCE_REGISTRY_UNAVAILABLE", "The durable issuance registry is unavailable.");
+    }
   }
 }
 
 export default {
-  async fetch() {
-    return Response.json({ error: { code: "NOT_IMPLEMENTED" } }, { status: 501 });
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    if (url.pathname !== "/internal/v1/issue") return jsonError(404, "NOT_FOUND", "The requested route does not exist.");
+    if (request.method !== "POST") return jsonError(405, "METHOD_NOT_ALLOWED", "Only POST is supported.");
+    if (!request.headers.get("content-type")?.toLowerCase().startsWith("application/json")) {
+      return jsonError(415, "UNSUPPORTED_MEDIA_TYPE", "A JSON request is required.");
+    }
+
+    let body;
+    try {
+      body = await readJsonLimited(request);
+      validateRequestBody(body);
+    } catch (error) {
+      const status = Number.isInteger(error?.status) ? error.status : 400;
+      return jsonError(status, status === 413 ? "REQUEST_TOO_LARGE" : "INVALID_ADMISSION_REQUEST",
+        status === 413 ? "The admission request is too large." : "The admission request is invalid.");
+    }
+
+    if (!env?.ISSUANCE_REGISTRY ||
+        typeof env.ISSUANCE_REGISTRY.idFromName !== "function" ||
+        typeof env.ISSUANCE_REGISTRY.get !== "function") {
+      return jsonError(503, "ISSUANCE_REGISTRY_UNAVAILABLE", "The durable issuance registry is not configured.");
+    }
+
+    let signerConfig;
+    let schedulerStatuses;
+    let directoryStatuses;
+    try {
+      signerConfig = validateSignerKeyConfig(env);
+      schedulerStatuses = validateProofKeyStatus(
+        env.PLATFORM_ADMISSION_SCHEDULER_PUBLIC_KEYS,
+        env.PLATFORM_ADMISSION_SCHEDULER_KEY_STATUS,
+      );
+      directoryStatuses = validateProofKeyStatus(
+        env.PLATFORM_ADMISSION_DIRECTORY_PUBLIC_KEYS,
+        env.PLATFORM_ADMISSION_DIRECTORY_KEY_STATUS,
+      );
+    } catch {
+      return jsonError(503, "SIGNER_NOT_CONFIGURED", "The Platform Admission Signer is not configured.");
+    }
+
+    const nowMs = Date.now();
+    const nowSeconds = Math.floor(nowMs / 1000);
+    if (body.expected.expiresAt <= nowSeconds ||
+        body.expected.expiresAt > nowSeconds + MAX_GRANT_LIFETIME_SECONDS) {
+      return jsonError(400, "ADMISSION_EXPIRY_INVALID", "The requested admission expiry is outside the allowed window.");
+    }
+
+    try {
+      const schedulerKid = proofKeyId(body.schedulerAssertion, "psa1");
+      const directoryKid = proofKeyId(body.directoryReceipt, "pdr1");
+      if (schedulerStatuses[schedulerKid] === undefined ||
+          schedulerStatuses[schedulerKid] === "revoked" ||
+          directoryStatuses[directoryKid] === undefined ||
+          directoryStatuses[directoryKid] === "revoked") {
+        return jsonError(401, "ADMISSION_PROOF_REJECTED", "The authorization proofs are invalid or revoked.");
+      }
+
+      const expected = {
+        ...body.expected,
+        issuedAt: nowSeconds,
+        expiresAt: Math.min(body.expected.expiresAt, nowSeconds + MAX_GRANT_LIFETIME_SECONDS),
+        jti: "platform-admission-" + crypto.randomUUID(),
+        nowMs,
+      };
+      const proofs = {
+        schedulerAssertion: body.schedulerAssertion,
+        directoryReceipt: body.directoryReceipt,
+        trustedSchedulerPublicKeys: env.PLATFORM_ADMISSION_SCHEDULER_PUBLIC_KEYS,
+        trustedDirectoryPublicKeys: env.PLATFORM_ADMISSION_DIRECTORY_PUBLIC_KEYS,
+        nowMs,
+      };
+      const verified = await verifyPlatformAdmissionProofs(proofs, expected);
+      const grant = await createTaskAdmissionGrant(
+        signerConfig.privateKeySet,
+        signerConfig.activeKid,
+        expected,
+        proofs,
+      );
+      const grantDigest = await taskAdmissionGrantDigest(grant);
+      const idempotencyScope = await digestText(JSON.stringify([
+        expected.tenantId, expected.projectId, expected.taskId, expected.idempotencyKeyDigest,
+      ]));
+      const registry = env.ISSUANCE_REGISTRY.get(
+        env.ISSUANCE_REGISTRY.idFromName("platform-task-admission-global-v1"),
+      );
+      const registryResponse = await registry.fetch(new Request("https://issuance-registry.internal/v1/consume", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          idempotencyScope,
+          requestDigest: verified.requestDigest,
+          grantJti: expected.jti,
+          schedulerJti: decodeVerifiedProofJti(body.schedulerAssertion),
+          directoryJti: decodeVerifiedProofJti(body.directoryReceipt),
+          admissionId: expected.admissionId,
+          expiresAt: expected.expiresAt,
+          token: grant,
+        }),
+      }));
+      const registryResult = await registryResponse.json();
+      if (!registryResponse.ok) {
+        return jsonError(registryResponse.status, registryResult?.error?.code ?? "ISSUANCE_REJECTED",
+          "The admission could not be issued because its identity or proof was already consumed.");
+      }
+      return Response.json({
+        issuer: "platform-admission-signer",
+        keyId: signerConfig.activeKid,
+        grant: registryResult.grant,
+        grantDigest,
+        replayed: registryResult.replayed,
+      }, { status: registryResponse.status });
+    } catch {
+      return jsonError(401, "ADMISSION_PROOF_REJECTED", "The authorization proofs are invalid.");
+    }
   },
 };

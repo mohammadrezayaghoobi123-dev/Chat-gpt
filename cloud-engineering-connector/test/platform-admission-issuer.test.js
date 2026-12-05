@@ -134,7 +134,12 @@ test("final Task Admission Grant construction requires both independently signed
 test("accepts matching Scheduler and TenantDirectory signed proofs bound to one canonical request", async () => {
   const grant = await makeSignedGrant("platform-admission-signer");
   const proofs = await createPlatformAdmissionProofFixture(grant.expected, grant.expected.nowMs);
-  const verified = await verifyPlatformAdmissionProofs(proofs, grant.expected);
+  let verified;
+  try {
+    verified = await verifyPlatformAdmissionProofs(proofs, grant.expected);
+  } catch (error) {
+    assert.fail("proof verification failed at " + (error.proofStage ?? "unknown-stage"));
+  }
   assert.equal(verified.requestDigest, proofs.requestDigest);
   assert.equal(verified.schedulerAssertionDigest, proofs.schedulerAssertionDigest);
   assert.equal(verified.directoryReceiptDigest, proofs.directoryReceiptDigest);

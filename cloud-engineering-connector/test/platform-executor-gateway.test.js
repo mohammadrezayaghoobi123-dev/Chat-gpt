@@ -288,6 +288,21 @@ test("Executor state reads are authenticated, scoped and Ledger-owned", async ()
   assert.equal(verified.operation, "readExecutionState");
 });
 
+test("Executor state projection rejects unknown Ledger failure reasons", async () => {
+  const { env } = makeEnv({
+    ledger: {
+      async readExecutionState() {
+        return { read: false, reason: "PRIVATE_INTERNAL_DIAGNOSTIC" };
+      },
+    },
+  });
+  const response = await worker.fetch(request("/v1/executor/state", {
+    tenantId: TENANT_ID, projectId: PROJECT_ID, taskId: TASK_ID,
+  }), env);
+  assert.equal(response.status, 503);
+  assert.deepEqual(await response.json(), { error: "EXECUTOR_TASK_PROJECTION_UNAVAILABLE" });
+});
+
 test("Executor state failure responses do not forward Ledger-internal fields", async () => {
   const { env } = makeEnv({
     ledger: {

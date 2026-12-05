@@ -162,6 +162,13 @@ const EXECUTOR_TASK_REQUIRED_FIELDS = Object.freeze([
   "updatedAt", "version",
 ]);
 const EXECUTOR_TASK_OPTIONAL_FIELDS = Object.freeze(["assignedAgentId", "executorId"]);
+const EXECUTOR_STATE_READ_FAILURE_REASONS = new Set([
+  "AUTHENTICATED_WORKER_REQUIRED",
+  "LEDGER_INTEGRITY_ERROR",
+  "NOT_FOUND",
+  "TASK_ADMISSION_REQUIRED",
+  "TENANT_PROJECT_SCOPE_REQUIRED",
+]);
 
 function taskProjectionUnavailable() {
   return Object.assign(
@@ -220,7 +227,7 @@ function projectExecutorTask(task, scope, workerId) {
 function projectExecutorState(result, scope, workerId) {
   if (!isRecord(result)) throw taskProjectionUnavailable();
   if (result.read === false) {
-    if (!validIdentifier(result.reason)) throw taskProjectionUnavailable();
+    if (!EXECUTOR_STATE_READ_FAILURE_REASONS.has(result.reason)) throw taskProjectionUnavailable();
     return { read: false, reason: result.reason };
   }
   if (result.read !== true) throw taskProjectionUnavailable();

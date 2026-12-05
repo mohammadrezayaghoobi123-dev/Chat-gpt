@@ -105,7 +105,7 @@
 - Executor result: task ID, Lease generation, result digest, operation-scoped acknowledgement.
 
 - [ ] **Step 1: Resolve the five owner decisions**
-  - Backend tenancy is resolved by ADR-001: Multi-Tenant with hybrid logical isolation and database defense in depth. Obtain explicit owner decisions for Task admission scope, signer custody, OpenClaw executor tenancy, and required observation coverage.
+  - Backend tenancy is resolved by ADR-001: Multi-Tenant with hybrid logical isolation and database defense in depth. Task admission scope is OWNER-SELECTED PLATFORM-GLOBAL Scheduler authority (2026-12-05). This selects the authority scope only; it does not authorize an ambient/broad Scheduler credential or caller-asserted Scheduler identity. Signer custody, OpenClaw executor tenancy, and required observation coverage remain unresolved owner decisions.
   - Until each decision is approved, mark its dependent subsystem BLOCKED/UNKNOWN and do not implement a guessed policy.
 
 - [ ] **Step 2: Define one producer and one authority per state family**
@@ -125,6 +125,24 @@
   - Run schema consistency checks and producer/consumer compatibility tests in each repository.
   - Expected: no field is interpreted as authorization merely because it is a descriptive metadata field.
   - Expected: all cross-repository IDs and error codes have one canonical definition or an explicit versioned mapping.
+
+## ADR-002 — Platform-global Task Admission authority (owner selection, 2026-12-05)
+
+**Decision:** The Scheduler authority is platform-global. It may coordinate admission across tenants, but it does not receive unrestricted data-plane access and it does not make tenant/project isolation optional.
+
+**Security interpretation and mandatory invariants:**
+- Platform-global describes the authority's control-plane scope, not an unrestricted bearer credential or a blanket authorization to read/write tenant data.
+- Every admission proof is operation-scoped and binds the exact tenant, project, task ID, canonical task digest, operation/resource digest, issuer identity, key ID, policy decision/version, issue/expiry time, and correlation/idempotency context.
+- The Scheduler's identity and provenance must be established by an independently verifiable trust boundary. Caller-supplied headers, body claims, MCP metadata, or OpenClaw self-identification cannot establish Scheduler authority.
+- Signing keys are held by a separately isolated signer/authority. They must not be embedded in the public Worker, MCP surface, OpenClaw, repository, CI logs, or ordinary environment configuration. Signer custody, key rotation, revocation, recovery, and compromise response remain a required owner decision before implementation.
+- The Ledger is the sole atomic consumer of admission proofs: validate scope, freshness, issuer/key status, policy binding, replay/idempotency identity, and consume the proof in the same transaction that creates the Task/Lease/Outbox state. Failure at any check must leave no partial state.
+- Platform-global Scheduler authority does not bypass TenantDirectory membership/policy checks, tenant ownership, per-tenant quotas, project boundaries, revocation fences, or audit evidence.
+- A proof authorizes only the bound operation and payload digest. It cannot be reused for another tenant, project, task, operation, resource, task body, or Lease generation.
+- No cross-service ACID or exactly-once external side-effect guarantee is implied. External execution remains fenced and reconciled through operation-scoped idempotency and durable receipts.
+- Required hostile tests: forged Scheduler origin; compromised/unknown issuer; revoked/rotated key; cross-tenant/project/task substitution; operation/resource digest substitution; policy epoch/version drift; expired/future-dated proof; replay and conflicting idempotency key; concurrent duplicate admission; crash between validation and commit; revocation racing task start; stale Lease generation; signer outage and recovery.
+- Acceptance requires positive and negative tests at exact candidate SHAs, independent hostile review, and explicit proof that invalid/replayed proofs cause zero Ledger mutation.
+
+**Status:** Authority scope selected by owner. Signer custody, executor tenancy, observation coverage, implementation, and runtime behavior remain UNKNOWN/BLOCKED until independently resolved and tested. This ADR does not authorize merge, migration, deployment, Cloudflare changes, or Production activity.
 
 ## Task 2: Close Chat-gpt Task Admission provenance and proof binding
 
@@ -348,7 +366,7 @@ Run Full History Secret Scan using the repository workflow on the exact candidat
 ## Unresolved owner decisions
 
 1. Backend BrainEntry tenancy: RESOLVED — Multi-Tenant under ADR-001; implementation remains NOT ESTABLISHED until Wave 3 evidence passes.
-2. Task admission authority: platform-global or tenant-scoped?
+2. Task admission authority: RESOLVED — platform-global Scheduler authority. The implementation must still enforce per-operation tenant/project/task/resource scope and independent proof provenance.
 3. Independent signer custody and rotation/revocation owner?
 4. OpenClaw executor tenancy: tenant-scoped or separately approved local executor?
 5. Required `brain_observe` coverage and how omission is surfaced?

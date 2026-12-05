@@ -7,7 +7,7 @@ import { createTenantDirectoryAdapters } from "./identity/tenant-directory-adapt
 import { verifyExecutionStartPermit } from "./orchestrator-execution-permit.js";
 import { isReconciliationEvidenceTimeValidAt, verifyReconciliationEvidence } from "./orchestrator-reconciliation-evidence.js";
 import { verifyOwnerAssertion } from "./orchestrator-owner-assertion.js";
-import { admissionTextDigest, decodeTaskAdmissionGrantClaims, normalizeTaskForAdmission, taskAdmissionDigest, taskAdmissionGrantDigest, taskAdmissionRequestDigest, verifyTaskAdmissionGrant } from "./orchestrator-admission.js";
+import { admissionTextDigest, decodeTaskAdmissionGrantClaims, normalizeTaskForAdmission, taskAdmissionDigest, taskAdmissionGrantDigest, taskAdmissionRequestDigest, taskAdmissionKeysetFingerprint, verifyTaskAdmissionGrant } from "./orchestrator-admission.js";
 
 const SHA256 = /^[a-f0-9]{64}$/;
 const IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/;
@@ -332,6 +332,17 @@ function outboxFromRow(row) {
   };
 }
 
+function persistAdmissionKeysetState(sql, version, fingerprint, updatedAt) {
+  sql.exec(
+    "INSERT INTO orchestrator_admission_keyset_state (singleton, version, fingerprint, updated_at) " +
+      "VALUES (1, ?, ?, ?) ON CONFLICT(singleton) DO UPDATE SET " +
+      "version = excluded.version, fingerprint = excluded.fingerprint, " +
+      "updated_at = MAX(orchestrator_admission_keyset_state.updated_at, excluded.updated_at) " +
+      "WHERE excluded.version > orchestrator_admission_keyset_state.version",
+    version, fingerprint, updatedAt,
+  );
+}
+
 function hasTaskAdmissionReceipt(sql, { taskId, tenantId, projectId }) {
   return Boolean(sql.exec(
     "SELECT 1 FROM orchestrator_task_admission_receipts WHERE task_id = ? AND tenant_id = ? AND project_id = ? LIMIT 1",
@@ -362,6 +373,7 @@ function taskAdmissionReceiptFromRow(row) {
     expiresAt: row.expires_at,
     keyId: row.key_id,
     grantDigest: row.grant_digest,
+    signerKeysetVersion: row.signer_keyset_version ?? null,
     createdAt: row.created_at,
   };
 }
@@ -1315,6 +1327,58 @@ export class OrchestratorLedger extends DurableObject {
     ).toArray();
     if (attemptTable.length !== 1 || attemptTriggers.length !== 2 || attemptIndexes.length !== 2) {
       throw fail("Schema version 20 requires durable execution-start attempts and one-way transition guards.", "LEDGER_SCHEMA_CORRUPT");
+    }
+
+    // Schema v21 persists the monotonic Ledger trust version for Platform
+    // Admission signing keys and the exact version used by each immutable Receipt.
+    this.ctx.storage.transactionSync(() => {
+      const applied = sql.exec(
+        "SELECT version FROM orchestrator_schema_migrations WHERE version = 21",
+      ).toArray()[0];
+      sql.exec(
+        "CREATE TABLE IF NOT EXISTS orchestrator_admission_keyset_state (" +
+          "singleton INTEGER PRIMARY KEY CHECK(singleton = 1), " +
+          "version INTEGER NOT NULL CHECK(version > 0), " +
+          "fingerprint TEXT NOT NULL CHECK(length(fingerprint) = 64 AND fingerprint NOT GLOB '*[^0-9a-f]*'), " +
+          "updated_at INTEGER NOT NULL CHECK(updated_at > 0))"
+      );
+      const receiptColumns = new Set(
+        sql.exec("PRAGMA table_info(orchestrator_task_admission_receipts)").toArray().map(row => row.name),
+      );
+      if (!receiptColumns.has("signer_keyset_version")) {
+        sql.exec(
+          "ALTER TABLE orchestrator_task_admission_receipts ADD COLUMN signer_keyset_version INTEGER " +
+            "CHECK(signer_keyset_version IS NULL OR signer_keyset_version > 0)",
+        );
+      }
+      sql.exec(
+        "CREATE TRIGGER IF NOT EXISTS orchestrator_admission_keyset_state_no_delete " +
+          "BEFORE DELETE ON orchestrator_admission_keyset_state " +
+          "BEGIN SELECT RAISE(ABORT, 'ADMISSION_KEYSET_STATE_IMMUTABLE'); END"
+      );
+      sql.exec(
+        "CREATE TRIGGER IF NOT EXISTS orchestrator_admission_keyset_state_monotonic " +
+          "BEFORE UPDATE ON orchestrator_admission_keyset_state " +
+          "WHEN NEW.version < OLD.version OR " +
+          "(NEW.version = OLD.version AND NEW.fingerprint <> OLD.fingerprint) " +
+          "BEGIN SELECT RAISE(ABORT, 'ADMISSION_KEYSET_VERSION_ROLLBACK'); END"
+      );
+      if (!applied) {
+        sql.exec(
+          "INSERT INTO orchestrator_schema_migrations (version, applied_at, description) VALUES (21, ?, ?)",
+          Date.now(),
+          "Persist monotonic Platform Admission key trust state and immutable signer keyset version in every new Admission Receipt",
+        );
+      }
+    });
+    const admissionKeysetTable = sql.exec(
+      "SELECT name FROM sqlite_master WHERE type='table' AND name='orchestrator_admission_keyset_state'",
+    ).toArray();
+    const admissionReceiptColumns = new Set(
+      sql.exec("PRAGMA table_info(orchestrator_task_admission_receipts)").toArray().map(row => row.name),
+    );
+    if (admissionKeysetTable.length !== 1 || !admissionReceiptColumns.has("signer_keyset_version")) {
+      throw fail("Schema version 21 requires monotonic admission keyset state and versioned Receipts.", "LEDGER_SCHEMA_CORRUPT");
     }
   }
 

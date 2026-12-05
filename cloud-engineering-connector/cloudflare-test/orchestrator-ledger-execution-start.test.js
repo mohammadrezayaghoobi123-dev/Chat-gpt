@@ -1275,4 +1275,38 @@ describe("OrchestratorLedger atomic execution-start reservation", () => {
     });
   });
 
+  it("returns the immutable Task Admission Receipt with the authenticated current Lease snapshot", async () => {
+    const ledger = ledgerFor("execution-state-admission-receipt");
+    await runInDurableObject(ledger, async instance => {
+      const taskId = "execution-state-receipt-task";
+      const { now, created } = await makeTask(instance, taskId);
+      const claimOperationId = "claim-operation-" + taskId;
+      const claimAssertion = await agentAssertion("claimTask", taskId, now + 1, claimOperationId);
+      const claimed = await claim(instance, taskId, now + 1, claimAssertion, 30_000, claimOperationId);
+      expect(claimed.claimed).toBe(true);
+
+      const readAssertion = await agentAssertion("readExecutionState", taskId, now + 2);
+      const state = await instance.readExecutionState({
+        taskId,
+        tenantId: TENANT_ID,
+        projectId: PROJECT_ID,
+        workerId: WORKER_ID,
+        workerAssertion: readAssertion,
+        now: now + 2,
+      });
+
+      expect(state).toMatchObject({
+        read: true,
+        workerId: WORKER_ID,
+        leaseCurrent: true,
+        lease: {
+          leaseGeneration: claimed.leaseGeneration,
+          startReservationId: claimed.startReservationId,
+          executionPermitJti: claimed.executionPermitJti,
+          admissionReceipt: created.admissionReceipt,
+        },
+      });
+    });
+  });
+
 });

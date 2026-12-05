@@ -1906,8 +1906,23 @@ export class OrchestratorLedger extends DurableObject {
         taskId, tenantId, projectId,
       ).toArray()[0];
       if (!row) return { read: false, reason: "NOT_FOUND" };
-      if (!hasTaskAdmissionReceipt(sql, { taskId, tenantId, projectId })) {
+      const admissionReceiptRows = sql.exec(
+        "SELECT * FROM orchestrator_task_admission_receipts WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
+        taskId, tenantId, projectId,
+      ).toArray();
+      if (admissionReceiptRows.length === 0) {
         return { read: false, reason: "TASK_ADMISSION_REQUIRED" };
+      }
+      if (admissionReceiptRows.length !== 1) {
+        return { read: false, reason: "LEDGER_INTEGRITY_ERROR" };
+      }
+      const admissionReceipt = taskAdmissionReceiptFromRow(admissionReceiptRows[0]);
+      if (
+        admissionReceipt.taskId !== taskId ||
+        admissionReceipt.tenantId !== tenantId ||
+        admissionReceipt.projectId !== projectId
+      ) {
+        return { read: false, reason: "LEDGER_INTEGRITY_ERROR" };
       }
 
       const task = taskFromRow(row);
@@ -1954,6 +1969,7 @@ export class OrchestratorLedger extends DurableObject {
           leaseUntil: lease.lease_until,
           startReservationId: lease.start_reservation_id,
           executionPermitJti: lease.execution_permit_jti,
+          admissionReceipt,
         } : null,
         leaseCurrent,
         observedAt: consumedNowMs,

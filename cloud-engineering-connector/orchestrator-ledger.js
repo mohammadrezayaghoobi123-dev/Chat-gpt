@@ -2302,9 +2302,14 @@ export class OrchestratorLedger extends DurableObject {
           "SELECT * FROM orchestrator_execution_leases WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
           operationReceipt.task_id, tenantId, projectId,
         ).toArray()[0];
-        const operationTask = operationTaskRow ? taskFromRow(operationTaskRow) : null;
+        const operationIntegrity = taskAdmissionIntegrityFromRows(
+          operationTaskRow,
+          operationAdmissionReceiptRow ? [operationAdmissionReceiptRow] : [],
+          { taskId: operationReceipt.task_id, tenantId, projectId },
+        );
+        const operationTask = operationIntegrity.task;
         const operationExecutor = operationTask?.executorId ?? operationTask?.assignedAgentId;
-        if (!operationTaskRow || !operationAdmissionReceiptRow || !operationLease ||
+        if (!operationIntegrity.valid || !operationTaskRow || !operationAdmissionReceiptRow || !operationLease ||
             operationExecutor !== workerId ||
             operationReceipt.lease_generation !== operationLease.lease_generation ||
             operationReceipt.start_reservation_id !== operationLease.start_reservation_id ||
@@ -2439,7 +2444,17 @@ export class OrchestratorLedger extends DurableObject {
         };
       }
 
-      const taskProjection = taskFromRow(row);
+      const receiptRows = sql.exec(
+        "SELECT * FROM orchestrator_task_admission_receipts WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
+        row.task_id, tenantId, projectId,
+      ).toArray();
+      if (receiptRows.length === 0) return { ok: false, reason: "TASK_ADMISSION_REQUIRED" };
+      const integrity = taskAdmissionIntegrityFromRows(
+        row, receiptRows, { taskId: row.task_id, tenantId, projectId },
+      );
+      if (!integrity.valid) return { ok: false, reason: "LEDGER_INTEGRITY_ERROR" };
+      const taskProjection = integrity.task;
+      const admissionReceipt = integrity.admissionReceipt;
       const assignedAgentId = taskProjection.executorId ?? taskProjection.assignedAgentId;
       if (typeof assignedAgentId !== "string" || assignedAgentId !== workerId) {
         return { ok: false, reason: "ASSIGNEE_MISMATCH" };
@@ -2516,12 +2531,6 @@ export class OrchestratorLedger extends DurableObject {
         return { ok: false, reason: "RECONCILIATION_REQUIRED" };
       }
 
-      const receiptRow = sql.exec(
-        "SELECT * FROM orchestrator_task_admission_receipts WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
-        row.task_id, tenantId, projectId,
-      ).toArray()[0];
-      if (!receiptRow) return { ok: false, reason: "TASK_ADMISSION_REQUIRED" };
-      const admissionReceipt = taskAdmissionReceiptFromRow(receiptRow);
       if (admissionReceipt.action.length < 1 ||
           !SHA256.test(admissionReceipt.resourceDigest) ||
           !SHA256.test(admissionReceipt.taskDigest) ||

@@ -383,6 +383,42 @@ describe("OrchestratorLedger atomic execution-start reservation", () => {
     });
   });
 
+
+  it("does not reserve a Lease for VERIFYING Tasks while artifact verification is unavailable", async () => {
+    const ledger = ledgerFor("execution-start-verifying-unavailable");
+    const taskId = "execution-start-verifying-unavailable-task";
+
+    await runInDurableObject(ledger, async instance => {
+      const { now } = await makeTask(instance, taskId);
+      const row = instance.ctx.storage.sql.exec(
+        "SELECT task_json FROM orchestrator_tasks WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
+        taskId, TENANT_ID, PROJECT_ID,
+      ).toArray()[0];
+      const task = JSON.parse(row.task_json);
+      task.state = "VERIFYING";
+      task.version += 1;
+      task.updatedAt = now + 1;
+      instance.ctx.storage.sql.exec(
+        "UPDATE orchestrator_tasks SET state = ?, version = ?, task_json = ?, updated_at = ? WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
+        task.state, task.version, JSON.stringify(task), task.updatedAt,
+        taskId, TENANT_ID, PROJECT_ID,
+      );
+
+      const claimNow = Math.max(now + 2, Date.now());
+      const claimOperationId = "claim-verifying-unavailable-" + taskId;
+      const assertion = await agentAssertion("claimTask", taskId, claimNow, claimOperationId);
+      const result = await claim(instance, taskId, claimNow, assertion, 30_000, claimOperationId);
+
+      expect(result).toEqual({ claimed: false, reason: "ARTIFACT_VERIFICATION_UNAVAILABLE" });
+      expect(leaseRow(instance, taskId)).toBeNull();
+      expect(startReceiptRows(instance, taskId)).toHaveLength(0);
+      expect(instance.ctx.storage.sql.exec(
+        "SELECT 1 FROM orchestrator_execution_start_attempts WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
+        taskId, TENANT_ID, PROJECT_ID,
+      ).toArray()).toHaveLength(0);
+    });
+  });
+
   it("requires a signed Directory Start Permit and atomically records it with the first Lease generation", async () => {
     const ledger = ledgerFor("execution-start-valid-atomic");
     await runInDurableObject(ledger, async instance => {

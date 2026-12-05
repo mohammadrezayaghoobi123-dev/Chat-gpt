@@ -153,7 +153,7 @@ describe("Platform Admission durable intent queue", () => {
     expect(await queue.storeGrant(first.intentId, first.leaseToken, "ad1.platform.payload.signature", 1_900_000_000)).toBe(false);
     expect(await queue.storeGrant(second.intentId, second.leaseToken, "ad1.platform.payload.signature", 1_900_000_000)).toBe(true);
     expect(await queue.complete(first.intentId, first.leaseToken, { created: true })).toBe(false);
-    expect(await queue.complete(second.intentId, second.leaseToken, { created: true })).toBe(true);
+    expect(await queue.complete(second.intentId, second.leaseToken, { created: true, taskId: second.taskId })).toBe(true);
     const status = await runInDurableObject(queue, instance =>
       instance.ctx.storage.sql.exec(
         "SELECT status, lease_token, grant_token FROM platform_admission_intents WHERE intent_id=?",

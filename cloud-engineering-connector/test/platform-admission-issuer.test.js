@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { canonicalJson } from "../orchestrator-protocol.js";
-import { verifyTaskAdmissionGrant } from "../orchestrator-admission.js";
+import { createTaskAdmissionGrant, verifyTaskAdmissionGrant } from "../orchestrator-admission.js";
 
 function base64url(bytes) {
   return Buffer.from(bytes).toString("base64url");
@@ -89,6 +89,20 @@ test("Ledger Grant verifier rejects a TenantDirectory-issued final Task Admissio
   const grant = await makeSignedGrant("tenant-directory");
   await assert.rejects(
     verifyTaskAdmissionGrant(grant.publicKeys, grant.token, grant.expected),
+    error => error?.code === "TASK_ADMISSION_INVALID",
+  );
+});
+
+
+test("final Task Admission Grant construction requires both independently signed authorization proofs", async () => {
+  const grant = await makeSignedGrant("platform-admission-signer");
+  const pair = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
+  const privateJwk = await crypto.subtle.exportKey("jwk", pair.privateKey);
+  delete privateJwk.alg;
+  const privateKeySet = JSON.stringify({ "platform-key-01": privateJwk });
+
+  await assert.rejects(
+    createTaskAdmissionGrant(privateKeySet, "platform-key-01", grant.expected),
     error => error?.code === "TASK_ADMISSION_INVALID",
   );
 });

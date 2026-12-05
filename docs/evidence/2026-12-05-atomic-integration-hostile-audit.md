@@ -225,3 +225,20 @@ No cross-repository merge candidate is independently releasable from these metad
 - Do not proceed with revocation integration from #578 until its base/head dependency is repaired on an isolated branch and exact-head workflows are available.
 - Do not write to Backend, MCP Hub, or OpenClaw repositories.
 - Do not treat source presence, branch mergeability, skipped staging smoke, or historical CI as runtime acceptance.
+
+
+
+## Execution update — integration plan repair
+
+- Observation date: 2026-12-05
+- Updated plan: `docs/plans/2026-12-05-atomic-integration-v2.md`
+- Plan commit: `57ecd4055940554ddf05c5b8bc5139dd2a77b1fb`
+- Verified plan blob SHA: `03731280dab32368e517eb2ebdbdd7beff07ba08`
+- Verification: the updated file was fetched again from the isolated branch; the mandatory cross-repository integration execution contract is present and the stale conditional single-tenant implementation path is absent.
+- The plan now explicitly requires one exact SHA per repository, versioned producer/consumer contracts, resolved dependency/file-overlap topology, exact-SHA positive and negative tests, hostile review, rollback evidence, and separate release authorization.
+- The accepted ADR-001 Multi-Tenant Backend decision is now normative in Task 4; changing back to single-tenant requires a new explicit owner decision and superseding ADR.
+- Current PR #584 metadata after this commit: OPEN / DRAFT / unmerged; base remains `main@c17d5385a62d2d1ea3be7ff7577b52be7ffafb8b`; head is `57ecd4055940554ddf05c5b8bc5139dd2a77b1fb`; 4 changed files; 1,062 additions; 0 deletions.
+- Exact-head PR workflow lookup returned Full History Secret Scan run `47493698623` in QUEUED state. No Connector CI run and no combined status were returned. CI disposition: UNKNOWN / INCOMPLETE until exact-head workflows finish.
+- No submitted review or inline review thread has been established for PR #584.
+- This is a plan/evidence repair only. No runtime source, other repository, main branch, Cloudflare resource, secret, database, migration, local OpenClaw runtime, or deployment was changed.
+- No cross-repository implementation has yet been executed. Backend, MCP Hub, and OpenClaw remain read-only in this execution; source implementation is blocked by unresolved authority decisions and repository-specific branch scoping.

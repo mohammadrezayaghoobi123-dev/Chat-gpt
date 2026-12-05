@@ -256,3 +256,17 @@ No cross-repository merge candidate is independently releasable from these metad
 - Still unresolved: independent signer custody and lifecycle; OpenClaw executor tenancy; required observation coverage. No implementation is authorized by this decision alone.
 - Required hostile cases include forged Scheduler origin, cross-tenant/task substitution, key compromise/revocation, expiry, policy drift, replay, conflicting idempotency, concurrent duplicate admission, crash/revocation races, stale Lease generation, and signer outage.
 - This is a documentation-only owner-decision record on the isolated integration branch. No source code, other repository, main branch, Cloudflare resource, migration, or deployment was changed.
+
+
+## Hostile implementation finding — Task Admission issuer gap
+
+- Reviewed PR #557 at exact head `b32a6f4a0385a75dc323265b1957dd6fb82b4559`.
+- Reviewed `admission-signer/worker.js` blob `885414c51c9d99f87acb921489213fd68003256a`; it implements tenant execution-key provisioning and TenantDirectory-asserted execution-start signing, not the Platform-global Task Admission grant issuance API.
+- Reviewed `identity/tenant-directory.js` blob `1f4f4ed3b8c646c4d149d7a2aba6ec8bb9e52bf4`; the inspected implementation uses the signer for execution-start permits. No call to `createTaskAdmissionGrant` was found in that source.
+- Reviewed `orchestrator-ledger.js` blob `537122bb12ab120d66810e469ff8319ea6ed23fe`; Ledger verifies Task Admission grants against `ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS`.
+- Reviewed `cloudflare-test/orchestrator-ledger-admission.test.js` blob `91f62b1aeab0896d0d3256c71fe6185a59c53bcf`; test fixtures generate an Ed25519 keypair and call `createTaskAdmissionGrant` directly. This is verifier/test evidence, not proof of a production issuance path.
+- PR #557 exact-head workflows: Cloud Engineering Connector CI run `47102891169` SUCCESS; Full History Secret Scan run `47102891035` SUCCESS. No submitted review or inline review thread was returned.
+- PR #557 vs #426 compare: DIVERGED, 265 ahead / 76 behind, merge base `919b19ca3d3887352cdef06b03c668ead04fbce7`; extensive overlap remains. Neither candidate is selected.
+- Conclusion: the execution-start Admission Signer in #557 must not be represented as the Platform-global Task Admission signer. Production Task Admission grant issuance remains NOT ESTABLISHED / BLOCKED.
+- Recommended trust flow recorded in the plan: TenantDirectory policy receipt + authenticated Platform-global Scheduler workload identity + isolated Platform Admission Signer + atomic Ledger consumption.
+- Signer custody is still awaiting explicit owner approval. No runtime source, main branch, other repository, Cloudflare resource, migration, or deployment was changed in this audit.

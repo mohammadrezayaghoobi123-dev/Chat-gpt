@@ -1,5 +1,5 @@
 import { canonicalJson } from "../orchestrator-protocol.js";
-import { admissionTextDigest, taskAdmissionRequestDigest } from "../orchestrator-admission.js";
+import { taskAdmissionProofDigest, taskAdmissionRequestDigest } from "../orchestrator-admission.js";
 
 function encodeBase64Url(bytes) {
   let binary = "";
@@ -75,8 +75,8 @@ export async function createPlatformAdmissionProofFixture(expected, nowMs = expe
     directoryReceipt,
     directoryPublicKeys: directory.publicKeys,
     requestDigest,
-    schedulerAssertionDigest: await admissionTextDigest(schedulerAssertion),
-    directoryReceiptDigest: await admissionTextDigest(directoryReceipt),
+    schedulerAssertionDigest: await taskAdmissionProofDigest(schedulerAssertion),
+    directoryReceiptDigest: await taskAdmissionProofDigest(directoryReceipt),
     nowMs,
   };
 }

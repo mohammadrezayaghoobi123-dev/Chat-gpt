@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { canonicalJson } from "../orchestrator-protocol.js";
-import { createTaskAdmissionGrant, verifyTaskAdmissionGrant } from "../orchestrator-admission.js";
+import { createTaskAdmissionGrant, taskAdmissionRequestDigest, verifyTaskAdmissionGrant } from "../orchestrator-admission.js";
 
 function base64url(bytes) {
   return Buffer.from(bytes).toString("base64url");
@@ -44,8 +44,27 @@ async function makeSignedGrant(issuer) {
     pair.privateKey,
     new TextEncoder().encode(signingInput),
   ));
+  claims.requestDigest = await taskAdmissionRequestDigest({
+    principalId: claims.sub,
+    tenantId: claims.tenantId,
+    projectId: claims.projectId,
+    taskId: claims.taskId,
+    taskDigest: claims.taskDigest,
+    action: claims.action,
+    resourceDigest: claims.resourceDigest,
+    idempotencyKeyDigest: claims.idempotencyKeyDigest,
+    inputHash: claims.inputHash,
+    admissionId: claims.admissionId,
+  });
+  claims.schedulerAssertionDigest = "5".repeat(64);
+  claims.directoryReceiptDigest = "6".repeat(64);
+  const updatedPayload = base64url(Buffer.from(canonicalJson(claims), "utf8"));
+  const updatedInput = "ad1.platform-key-01." + updatedPayload;
+  const updatedSignature = new Uint8Array(await crypto.subtle.sign(
+    { name: "Ed25519" }, pair.privateKey, new TextEncoder().encode(updatedInput),
+  ));
   return {
-    token: signingInput + "." + base64url(signature),
+    token: updatedInput + "." + base64url(updatedSignature),
     publicKeys: JSON.stringify({ "platform-key-01": publicJwk }),
     claims,
     expected: {
@@ -65,6 +84,9 @@ async function makeSignedGrant(issuer) {
       policyRuleResourceDigest: claims.policyRuleResourceDigest,
       policyDecisionId: claims.policyDecisionId,
       admissionId: claims.admissionId,
+      requestDigest: claims.requestDigest,
+      schedulerAssertionDigest: claims.schedulerAssertionDigest,
+      directoryReceiptDigest: claims.directoryReceiptDigest,
       jti: claims.jti,
       issuedAt: claims.iat,
       expiresAt: claims.exp,

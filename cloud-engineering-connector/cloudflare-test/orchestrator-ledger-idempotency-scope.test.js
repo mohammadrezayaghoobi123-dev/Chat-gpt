@@ -2,6 +2,7 @@ import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { createScheduledWorkerAssertion } from "../orchestrator-worker-identity.js";
+import { createPlatformAdmissionProofFixture } from "../test/platform-admission-proof-fixture.js";
 import { admissionTextDigest, createTaskAdmissionGrant, taskAdmissionDigest } from "../orchestrator-admission.js";
 
 function ledgerFor(name) {
@@ -44,7 +45,11 @@ async function makeAdmissionGrant(authority, task, idempotencyKey, inputHash) {
     issuedAt: nowSeconds,
     expiresAt: nowSeconds + 60,
   };
-  return createTaskAdmissionGrant(authority.privateKeys, "test", claims);
+  const proofs = await createPlatformAdmissionProofFixture(claims, Date.now());
+  claims.requestDigest = proofs.requestDigest;
+  claims.schedulerAssertionDigest = proofs.schedulerAssertionDigest;
+  claims.directoryReceiptDigest = proofs.directoryReceiptDigest;
+  return createTaskAdmissionGrant(authority.privateKeys, "test", claims, proofs);
 }
 
 describe("OrchestratorLedger tenant/project idempotency isolation", () => {

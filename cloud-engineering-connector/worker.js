@@ -90,7 +90,7 @@ async function submitTask(args,env,principal){
   throw new Error("task_submit requires the authenticated shared-bearer service principal.");
  for(const key of ["tenant_id","project_id","task_id","idempotency_key"]){
   const value=args[key];
-  if(typeof value!=="string"||!value||value.length>160||value.trim()!==value||/[\\u0000-\\u001f\\u007f]/.test(value))
+  if(typeof value!=="string"||!value||value.length>160||value.trim()!==value||/[\u0000-\u001f\u007f]/.test(value))
    throw new Error("Invalid task identity or idempotency field: "+key);
  }
  if(args.task_id.length>128||args.tenant_id.length>128||args.project_id.length>128||
@@ -148,13 +148,13 @@ async function submitTask(args,env,principal){
  const timestamp=String(Date.now());
  const nonce=crypto.randomUUID();
  const intentDigest=await sha256Hex(canonicalJson(intent));
- const message="POST\\n/internal/v1/intents\\n"+timestamp+"\\n"+nonce+"\\n"+intentDigest;
+ const message="POST\n/internal/v1/intents\n"+timestamp+"\n"+nonce+"\n"+intentDigest;
  const key=await crypto.subtle.importKey(
   "raw",new TextEncoder().encode(intakeSecret),{name:"HMAC",hash:"SHA-256"},false,["sign"],
  );
  const signature=new Uint8Array(await crypto.subtle.sign("HMAC",key,new TextEncoder().encode(message)));
  const signatureBase64Url=btoa(String.fromCharCode(...signature))
-  .replace(/=/g,"").replace(/\\+/g,"-").replace(/\\//g,"_");
+  .replace(/=/g,"").replace(/\+/g,"-").replace(/\//g,"_");
  let response;
  try{
   response=await scheduler.fetch(new Request("https://platform-admission-scheduler.internal/internal/v1/intents",{

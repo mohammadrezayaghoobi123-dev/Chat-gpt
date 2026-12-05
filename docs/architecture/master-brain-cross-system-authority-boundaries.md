@@ -10,7 +10,7 @@ Define which repository owns each state and prevent the four-repository system f
 
 | Repository | Verified current role | Must not become |
 | --- | --- | --- |
-| Chat-gpt | Platform Admission Scheduler, TenantDirectory/Ledger integration and Task/Lease protocol candidate | OpenClaw runtime or Master Brain memory database |
+| Chat-gpt | Platform Admission Scheduler, TenantDirectory/Ledger and candidate per-worker Executor Gateway (PR #602) | OpenClaw runtime or Master Brain memory database |
 | openclaw | Agent runtime, existing Agent Run Admission, local and delegated execution | Task scheduler, Task database or membership authority |
 | Master-Brain-MCP-Hub | MCP stdio adapter for Brain memory tools; Brain search/save/stats/recent/observe; HTTP client to BRAIN_API_URL using BRAIN_API_KEY | Orchestrator Ledger client, Task scheduler or Lease authority |
 | Master_Brain | Backend runtime candidate exists on stacked PR #2/#19 branches; main remains template/governance baseline | TenantDirectory identity authority, Task/Lease Ledger or production-ready backend |
@@ -36,9 +36,9 @@ Define which repository owns each state and prevent the four-repository system f
 
 1. TenantDirectory authenticates principal membership and policy, then signs the existing esp1 Execution Start Permit for the Ledger audience.
 2. Orchestrator Ledger verifies and consumes that permit as part of its atomic claim/lease transaction.
-3. The trusted OpenClaw host adapter receives the committed Ledger claim receipt through a pinned authenticated Ledger transport.
+3. The trusted OpenClaw host adapter receives the committed Ledger claim receipt through the per-worker authenticated HTTPS Executor Gateway (/v1/executor/*), not through MCP.
 4. OpenClaw binds the Task/tenant/project/worker/lease generation to its existing admitted run context.
-5. OpenClaw renews and settles through Ledger operations using host-held, operation-scoped worker assertions.
+5. OpenClaw renews and submits bounded nonterminal outcomes through the Executor Gateway using a host-held per-worker credential; the Gateway mints operation-scoped Ledger assertions server-side. Independent review owns final completion.
 6. Brain memory writes, if requested, occur through the separate Brain API/MCP Hub path and are not part of Task authorization or settlement.
 
 ## Integration blockers confirmed by source review
@@ -47,17 +47,17 @@ Define which repository owns each state and prevent the four-repository system f
 - Master_Brain main PROJECT_STATE.md and API/data contracts remain template-level. A real HTTP BrainEntry runtime exists only in candidate PR #2/#19 branches, not main. PR #2's source-pinned hostile review says its static Bearer auth does not establish end-user/tenant identity and its schema has no tenant/task/lease/RLS. PR #17 proposes a separate tenant-authorization contract but is Draft and leaves owner decisions unresolved.
 - The Master_Brain contract files are German template documents and conflict with the project's requirement for precise, versioned English technical integration contracts.
 - The OpenClaw repository has an existing Agent Run Admission and execution identity lifecycle. This should be reused; a parallel admission owner would violate single-owner architecture.
-- The platform candidate already verifies TenantDirectory esp1 permits inside the Ledger and returns generation-fenced claim receipts. The MCP Worker currently exposes task_submit only for intent intake; it does not expose a per-Executor claim/renew/settle API. Its current shared MCP bearer maps to a service principal, not a distinct OpenClaw worker identity. Therefore an authenticated remote Executor gateway and per-worker credential/identity mapping are missing.
+- The platform candidate verifies TenantDirectory esp1 permits inside the Ledger and returns generation-fenced claim receipts. Candidate PR #602 adds a separate /v1/executor/* HTTPS Gateway with per-worker credential mapping and server-side assertion minting; this is branch-only code and is not merged or deployed. No live per-worker credential or assertion-key configuration has been provisioned. The MCP Worker still exposes task_submit only for intent intake, and its shared MCP bearer maps to a service principal, not an OpenClaw worker identity. OpenClaw's runtime client, host-secret custody, lease controller and tool-boundary fencing remain unimplemented.
 
 ## Required independent workstreams
 
 ### Workstream A — Platform Task authority
 - Complete admission queue, Ledger claim, lease renewal, transition/settlement, Outbox and UNKNOWN reconciliation.
-- Publish exact API schemas and worker assertion key lifecycle.
+- Publish exact Gateway/Ledger API schemas and worker assertion key lifecycle; keep signing keys server-side.
 - Prove tenant isolation and atomicity in Durable Object owner tests.
 
 ### Workstream B — OpenClaw Executor adapter
-- Implement a host-only Ledger client/adapter using pinned authenticated transport.
+- Implement a host-only HTTPS Executor Gateway client using the per-worker credential; do not connect directly to the Ledger.
 - Bind claims to existing Agent Run Admission and assertSourceCurrent.
 - Add lease renewal/abort and write-capable tool fencing.
 - Keep LOCAL execution behavior unchanged.

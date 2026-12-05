@@ -374,6 +374,11 @@ async function verify(requestBody, env, principal) {
   const outcome = requestBody.outcome;
   const nextState = outcome === "success" ? "VERIFYING" : "BLOCKED";
 
+  if (sameExecutionEvidence(current, principal, leaseGeneration, runId, requestBody.resultDigest, outcome)) {
+    return json(200, { updated: true, released: false, leaseRetained: true, replay: true, task: current });
+  }
+
+  let leaseUntil;
   if (!sameExecutionEvidence(current, principal, leaseGeneration, runId, requestBody.resultDigest, outcome)) {
     if (current.state !== "RUNNING" || current.version !== expectedVersion) {
       return json(409, { updated: false, released: false, reason: "TASK_VERSION_OR_STATE_CONFLICT", task: current });
@@ -387,6 +392,7 @@ async function verify(requestBody, env, principal) {
     if (!renewed?.renewed) {
       return json(409, { updated: false, released: false, reason: renewed?.reason ?? "LEASE_FENCE_MISMATCH" });
     }
+    leaseUntil = renewed.leaseUntil;
 
     const assertion = await workerAssertion(env, principal, "transitionTask", taskId);
     const now = Date.now();
@@ -415,33 +421,17 @@ async function verify(requestBody, env, principal) {
     }
   }
 
-  const releaseAssertion = await workerAssertion(env, principal, "releaseLease", taskId);
-  const released = await ledger.releaseLease({
-    taskId, tenantId: principal.tenantId, projectId: principal.projectId,
-    workerId: principal.executorId, workerAssertion: releaseAssertion,
-    leaseGeneration, now: Date.now(),
-  });
-  if (!released?.released) {
-    return json(409, { updated: true, released: false, reason: released?.reason ?? "LEASE_RELEASE_UNCONFIRMED" });
-  }
   const finalTask = ledger.getTask({ taskId, tenantId: principal.tenantId, projectId: principal.projectId });
-  return json(200, { updated: true, released: true, replay: current.state === nextState, task: finalTask });
+  return json(200, {
+    updated: true,
+    released: false,
+    leaseRetained: true,
+    replay: false,
+    leaseUntil,
+    task: finalTask,
+  });
 }
 
-async function release(requestBody, env, principal) {
-  if (!exactKeys(requestBody, ["taskId", "leaseGeneration"])) {
-    return error(400, "INVALID_REQUEST", "Release request fields are invalid.");
-  }
-  const taskId = identifier(requestBody.taskId, "taskId");
-  const leaseGeneration = positiveInteger(requestBody.leaseGeneration, "leaseGeneration");
-  const assertion = await workerAssertion(env, principal, "releaseLease", taskId);
-  const result = await ledgerFor(env).releaseLease({
-    taskId, tenantId: principal.tenantId, projectId: principal.projectId,
-    workerId: principal.executorId, workerAssertion: assertion,
-    leaseGeneration, now: Date.now(),
-  });
-  return json(result?.released ? 200 : 409, result);
-}
 
 export async function handleExecutorRequest(request, env) {
   const url = new URL(request.url);
@@ -457,7 +447,7 @@ export async function handleExecutorRequest(request, env) {
   }
 
   const route = url.pathname.slice(PREFIX.length);
-  if (!["claim", "renew", "start", "verify", "release"].includes(route)) {
+  if (!["claim", "renew", "start", "verify"].includes(route)) {
     return error(404, "NOT_FOUND", "Executor API route was not found.");
   }
 
@@ -484,7 +474,7 @@ export async function handleExecutorRequest(request, env) {
     if (route === "renew") return await renew(body, env, principal);
     if (route === "start") return await start(body, env, principal);
     if (route === "verify") return await verify(body, env, principal);
-    return await release(body, env, principal);
+    return error(404, "NOT_FOUND", "Executor API route was not found.");
   } catch (failure) {
     const code = typeof failure?.code === "string" && /^[A-Z0-9_]{1,64}$/.test(failure.code)
       ? failure.code

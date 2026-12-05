@@ -34,6 +34,7 @@ async function makeTask(instance, taskId) {
     updatedAt: now,
     executorId: WORKER_ID,
     agentRound: 0,
+    commitSha: "a".repeat(40),
   };
   const created = await createTaskWithAdmission(instance, {
     task,
@@ -123,6 +124,42 @@ async function revokeAdmissionMembership(receipt, now) {
 }
 
 describe("OrchestratorLedger atomic execution-start reservation", () => {
+  it("rejects immutable Task field drift from the original Admission snapshot before reserving execution", async () => {
+    const ledger = ledgerFor("execution-start-admission-snapshot-drift");
+    const taskId = "execution-start-admission-snapshot-drift-task";
+
+    await runInDurableObject(ledger, async instance => {
+      const { now } = await makeTask(instance, taskId);
+      const row = instance.ctx.storage.sql.exec(
+        "SELECT task_json FROM orchestrator_tasks WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
+        taskId, TENANT_ID, PROJECT_ID,
+      ).toArray()[0];
+      const mutated = JSON.parse(row.task_json);
+      mutated.commitSha = "c".repeat(40);
+      instance.ctx.storage.sql.exec(
+        "UPDATE orchestrator_tasks SET task_json = ? WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
+        JSON.stringify(mutated), taskId, TENANT_ID, PROJECT_ID,
+      );
+
+      const claimNow = Math.max(now + 1, Date.now());
+      const assertion = await agentAssertion("claimTask", taskId, claimNow);
+      const result = await instance.claimTask({
+        workerId: WORKER_ID,
+        workerAssertion: assertion,
+        claimOperationId: "claim-admission-snapshot-drift-" + taskId,
+        leaseMs: 30_000,
+        now: claimNow,
+        taskId,
+        tenantId: TENANT_ID,
+        projectId: PROJECT_ID,
+      });
+
+      expect(result).toEqual({ claimed: false, reason: "LEDGER_INTEGRITY_ERROR" });
+      expect(leaseRow(instance, taskId)).toBeNull();
+      expect(startReceiptRows(instance, taskId)).toHaveLength(0);
+    });
+  });
+
   it("requires a signed Directory Start Permit and atomically records it with the first Lease generation", async () => {
     const ledger = ledgerFor("execution-start-valid-atomic");
     await runInDurableObject(ledger, async instance => {

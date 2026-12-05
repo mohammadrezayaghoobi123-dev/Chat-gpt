@@ -230,6 +230,18 @@ function taskFromRow(row) {
   return row ? parseJson(row.task_json, "task") : null;
 }
 
+function taskAdmissionIntegrityFromSql(sql, row, scope) {
+  if (!row) return { valid: false, task: null, admissionReceipt: null, receiptCount: 0 };
+  const receiptRows = sql.exec(
+    "SELECT * FROM orchestrator_task_admission_receipts WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
+    scope.taskId, scope.tenantId, scope.projectId,
+  ).toArray();
+  return {
+    ...taskAdmissionIntegrityFromRows(row, receiptRows, scope),
+    receiptCount: receiptRows.length,
+  };
+}
+
 function taskAdmissionIntegrityFromRows(row, receiptRows, { taskId, tenantId, projectId }) {
   if (!row || !Array.isArray(receiptRows) || receiptRows.length !== 1) {
     return { valid: false, task: null, admissionReceipt: null };
@@ -1926,6 +1938,12 @@ export class OrchestratorLedger extends DurableObject {
             receipt.input_hash !== inputHash) {
           return { outcome: "INTEGRITY_ERROR", reason: "ADMISSION_RECEIPT_MISSING_OR_MISMATCHED" };
         }
+        const integrity = taskAdmissionIntegrityFromRows(row, [receipt], {
+          taskId, tenantId, projectId,
+        });
+        if (!integrity.valid) {
+          return { outcome: "INTEGRITY_ERROR", reason: "LEDGER_INTEGRITY_ERROR" };
+        }
         const outboxKey = tenantProjectIdempotencyKey(
           tenantId, projectId, "task.admitted:" + receipt.grant_digest,
         );
@@ -1939,7 +1957,7 @@ export class OrchestratorLedger extends DurableObject {
         }
         return {
           outcome: "COMMITTED",
-          task: taskFromRow(row),
+          task: integrity.task,
           receipt: taskAdmissionReceiptFromRow(receipt),
           outboxEventId: outbox.event_id,
         };
@@ -1955,11 +1973,15 @@ export class OrchestratorLedger extends DurableObject {
     } catch {
       return null;
     }
-    const row = this.ctx.storage.sql.exec(
+    const sql = this.ctx.storage.sql;
+    const row = sql.exec(
       "SELECT * FROM orchestrator_tasks WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
       taskId, tenantId, projectId,
     ).toArray()[0];
-    return taskFromRow(row);
+    if (!row) return null;
+    const integrity = taskAdmissionIntegrityFromSql(sql, row, { taskId, tenantId, projectId });
+    if (integrity.receiptCount === 0) return taskFromRow(row);
+    return integrity.valid ? integrity.task : null;
   }
 
   async readExecutionState({ taskId, tenantId, projectId, workerId, workerAssertion, now } = {}) {
@@ -2008,32 +2030,12 @@ export class OrchestratorLedger extends DurableObject {
       if (admissionReceiptRows.length === 0) {
         return { read: false, reason: "TASK_ADMISSION_REQUIRED" };
       }
-      if (admissionReceiptRows.length !== 1) {
-        return { read: false, reason: "LEDGER_INTEGRITY_ERROR" };
-      }
-      const admissionReceipt = taskAdmissionReceiptFromRow(admissionReceiptRows[0]);
-      if (
-        admissionReceipt.taskId !== taskId ||
-        admissionReceipt.tenantId !== tenantId ||
-        admissionReceipt.projectId !== projectId ||
-        !SHA256.test(row.input_hash ?? "") ||
-        row.input_hash !== admissionReceipt.inputHash
-      ) {
-        return { read: false, reason: "LEDGER_INTEGRITY_ERROR" };
-      }
-
-      const task = taskFromRow(row);
-      if (!task || typeof task !== "object" || Array.isArray(task) ||
-          Object.getPrototypeOf(task) !== Object.prototype ||
-          task.taskId !== taskId ||
-          task.tenantId !== tenantId ||
-          task.projectId !== projectId ||
-          task.state !== row.state ||
-          task.version !== row.version ||
-          task.createdAt !== row.created_at ||
-          task.updatedAt !== row.updated_at) {
-        return { read: false, reason: "LEDGER_INTEGRITY_ERROR" };
-      }
+      const integrity = taskAdmissionIntegrityFromRows(
+        row, admissionReceiptRows, { taskId, tenantId, projectId },
+      );
+      if (!integrity.valid) return { read: false, reason: "LEDGER_INTEGRITY_ERROR" };
+      const admissionReceipt = integrity.admissionReceipt;
+      const task = integrity.task;
       const assignedExecutorId = task.executorId ?? task.assignedAgentId;
       if (assignedExecutorId !== workerId) return { read: false, reason: "NOT_FOUND" };
 

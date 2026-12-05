@@ -48,6 +48,36 @@ OpenClaw accepts a successful claim only when all checks pass:
 
 A replayed claim receipt is acceptable only for the same `claimOperationId`, worker, Task and still-active lease generation. A different logical claim must not inherit the previous receipt.
 
+### Executor Gateway HTTP contract
+
+The current branch adds a dedicated HTTPS surface, separate from the MCP JSON-RPC endpoint:
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| POST | /v1/executor/claim | Claim an assigned Task; claimOperationId is stable across retries |
+| POST | /v1/executor/renew | Renew the exact current lease generation |
+| POST | /v1/executor/release | Release the exact current lease generation |
+| POST | /v1/executor/state | Read Task/Lease state for the authenticated assignee |
+| POST | /v1/executor/transition | Submit bounded executor outcome evidence and an allowed nonterminal transition |
+
+The endpoint is bearer-authenticated, JSON-only, no-CORS, rate-limited per worker, and bounded to 16 KiB request bodies. It is not an MCP tool and does not accept a caller-supplied workerId or workerAssertion.
+
+Credential configuration is canonical JSON in the server-only OPENCLAW_EXECUTOR_CREDENTIALS environment variable. Each key entry has exactly workerId, status and credentialSha256. The raw per-worker secret is never stored in the config. LEDGER_WORKER_ASSERTION_KEYS and its active key ID remain server-side; the Gateway mints the short-lived Ledger assertion only after authenticating the per-worker credential.
+
+Credential lifecycle:
+- active: claim and all lifecycle operations.
+- drain_only: no new claim; renew, release, state and allowed transitions remain available to drain existing work.
+- revoked: no operation.
+
+Lease durations are currently bounded to 1,000–300,000 ms at the Gateway. This is a conservative code guardrail, not a production-tuned timing policy; staging measurements must establish renewal cadence, safety margin and abort deadline.
+
+Executor transition allowlist:
+- RUNNING -> VERIFYING, BLOCKED, FAILED, RETRY_WAIT.
+- VERIFYING -> BLOCKED, FAILED, RETRY_WAIT.
+- COMPLETED is deliberately excluded. Independent review remains mandatory.
+
+An ambiguous claim response is retried at the same /claim endpoint with the same claimOperationId and exact scope. The Ledger's idempotent claim-operation receipt is the authority; the client must not invent a new claimOperationId until the original operation is resolved.
+
 ### Authority binding in OpenClaw
 
 - The adapter creates a host-only, non-serializable capability bound to one OpenClaw operational run instance. It uses the per-worker Gateway credential; Ledger worker-assertion signing keys remain server-side.

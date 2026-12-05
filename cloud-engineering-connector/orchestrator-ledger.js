@@ -754,6 +754,24 @@ export class OrchestratorLedger extends DurableObject {
       );
     });
 
+    // Schema v15: make expired-lease reconciliation start from the selective
+    // tenant/project/expiry range instead of walking every assigned Task and
+    // probing its Lease. The partial index excludes rows without an owner.
+    this.ctx.storage.transactionSync(() => {
+      const applied = sql.exec(
+        "SELECT version FROM orchestrator_schema_migrations WHERE version = 15",
+      ).toArray()[0];
+      if (applied) return;
+      sql.exec(
+        "CREATE INDEX IF NOT EXISTS orchestrator_execution_leases_by_scope_expiry_task ON orchestrator_execution_leases(tenant_id, project_id, lease_until, task_id, lease_generation, worker_id) WHERE worker_id IS NOT NULL",
+      );
+      sql.exec(
+        "INSERT INTO orchestrator_schema_migrations (version, applied_at, description) VALUES (15, ?, ?)",
+        Date.now(),
+        "Index non-null worker leases by tenant, project and expiry for selective reconciliation probes",
+      );
+    });
+
   }
 
   ping() {
@@ -772,7 +790,7 @@ export class OrchestratorLedger extends DurableObject {
     ].every(name => tableNames.has(name));
     return {
       ok: Number(result.ok) === 1 && requiredTablesOk,
-      schemaVersion: 14,
+      schemaVersion: 15,
       storage: {
         requiredTables: requiredTablesOk,
       },
@@ -1264,8 +1282,8 @@ export class OrchestratorLedger extends DurableObject {
             ).toArray()[0]);
           }
           blockedByReconciliation = Boolean(sql.exec(
-            "SELECT 1 FROM orchestrator_tasks AS task INNER JOIN orchestrator_execution_leases AS lease ON lease.task_id = task.task_id WHERE task.tenant_id = ? AND task.project_id = ? AND lease.tenant_id = ? AND lease.project_id = ? AND task.state IN ('SCHEDULED','RUNNING','VERIFYING') AND COALESCE(json_extract(task.task_json, '$.executorId'), json_extract(task.task_json, '$.assignedAgentId')) = ? AND lease.worker_id IS NOT NULL AND lease.lease_until <= ? AND (? = 0 OR lease.task_id != ? OR lease.lease_generation != ? OR lease.worker_id != ?) LIMIT 1",
-            tenantId, projectId, tenantId, projectId, workerId, now, hasReconciliationEvidence ? 1 : 0,
+            "SELECT 1 FROM orchestrator_execution_leases AS lease CROSS JOIN orchestrator_tasks AS task ON task.task_id = lease.task_id WHERE lease.tenant_id = ? AND lease.project_id = ? AND lease.worker_id IS NOT NULL AND lease.lease_until <= ? AND task.tenant_id = ? AND task.project_id = ? AND task.state IN ('SCHEDULED','RUNNING','VERIFYING') AND COALESCE(json_extract(task.task_json, '$.executorId'), json_extract(task.task_json, '$.assignedAgentId')) = ? AND (? = 0 OR lease.task_id != ? OR lease.lease_generation != ? OR lease.worker_id != ?) LIMIT 1",
+            tenantId, projectId, now, tenantId, projectId, workerId, hasReconciliationEvidence ? 1 : 0,
             hasReconciliationEvidence ? verifiedReconciliationEvidence.taskId : "",
             hasReconciliationEvidence ? verifiedReconciliationEvidence.priorGeneration : -1,
             hasReconciliationEvidence ? verifiedReconciliationEvidence.previousOwnerId : "",

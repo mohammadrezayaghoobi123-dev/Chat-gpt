@@ -754,6 +754,24 @@ export class OrchestratorLedger extends DurableObject {
       );
     });
 
+    // Schema v15: make expired-lease reconciliation start from the selective
+    // tenant/project/expiry range instead of walking every assigned Task and
+    // probing its Lease. The partial index excludes rows without an owner.
+    this.ctx.storage.transactionSync(() => {
+      const applied = sql.exec(
+        "SELECT version FROM orchestrator_schema_migrations WHERE version = 15",
+      ).toArray()[0];
+      if (applied) return;
+      sql.exec(
+        "CREATE INDEX IF NOT EXISTS orchestrator_execution_leases_by_scope_expiry_task ON orchestrator_execution_leases(tenant_id, project_id, lease_until, task_id, lease_generation, worker_id) WHERE worker_id IS NOT NULL",
+      );
+      sql.exec(
+        "INSERT INTO orchestrator_schema_migrations (version, applied_at, description) VALUES (15, ?, ?)",
+        Date.now(),
+        "Index non-null worker leases by tenant, project and expiry for bounded reconciliation probes",
+      );
+    });
+
   }
 
   ping() {
@@ -772,7 +790,7 @@ export class OrchestratorLedger extends DurableObject {
     ].every(name => tableNames.has(name));
     return {
       ok: Number(result.ok) === 1 && requiredTablesOk,
-      schemaVersion: 14,
+      schemaVersion: 15,
       storage: {
         requiredTables: requiredTablesOk,
       },

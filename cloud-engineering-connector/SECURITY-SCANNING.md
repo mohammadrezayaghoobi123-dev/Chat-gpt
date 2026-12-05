@@ -13,6 +13,7 @@ This toolchain is initially scoped to PR #603 and the `cloud-engineering-connect
 - Execution: local CLI in GitHub Actions; no Semgrep account, API token, or payment card.
 - Telemetry: disabled with `--metrics=off`.
 - Initial mode: findings are inventoried in CI logs for baseline triage; scanner execution errors still fail the job.
+- Rule-pack revision: `p/security-audit` is resolved from the Semgrep Registry at run time; the CLI is pinned but the rule-pack content is not. Keep this baseline non-blocking until the rule pack is pinned or vendored.
 - Limitation: Community Edition is a supplemental static-analysis signal and does not provide complete cross-file/interprocedural data-flow analysis. A clean scan is not proof of security.
 
 ### OSV-Scanner

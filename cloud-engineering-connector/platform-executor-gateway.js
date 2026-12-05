@@ -1,3 +1,4 @@
+import { TASK_STATES } from "./orchestrator-core.js";
 import { canonicalJson } from "./orchestrator-protocol.js";
 import { createAgentWorkerAssertion } from "./orchestrator-worker-identity.js";
 
@@ -171,19 +172,25 @@ function taskProjectionUnavailable() {
 
 function projectExecutorTask(task, scope, workerId) {
   if (!isRecord(task)) throw taskProjectionUnavailable();
+  const prototype = Object.getPrototypeOf(task);
   const ownKeys = Reflect.ownKeys(task);
   const keys = Object.keys(task);
   const allowed = new Set([...EXECUTOR_TASK_REQUIRED_FIELDS, ...EXECUTOR_TASK_OPTIONAL_FIELDS]);
-  if (ownKeys.length !== keys.length ||
+  if ((prototype !== Object.prototype && prototype !== null) ||
+      ownKeys.length !== keys.length ||
       ownKeys.some(key => typeof key !== "string") ||
       EXECUTOR_TASK_REQUIRED_FIELDS.some(key => !Object.prototype.hasOwnProperty.call(task, key)) ||
-      keys.some(key => !allowed.has(key))) {
+      keys.some(key => !allowed.has(key)) ||
+      keys.some(key => {
+        const descriptor = Object.getOwnPropertyDescriptor(task, key);
+        return !descriptor || !Object.prototype.hasOwnProperty.call(descriptor, "value");
+      })) {
     throw taskProjectionUnavailable();
   }
   if (!validIdentifier(task.taskId) || task.taskId !== scope.taskId ||
       !validIdentifier(task.tenantId) || task.tenantId !== scope.tenantId ||
       !validIdentifier(task.projectId) || task.projectId !== scope.projectId ||
-      !validIdentifier(task.state) ||
+      !TASK_STATES.includes(task.state) ||
       !Number.isSafeInteger(task.version) || task.version < 1 ||
       !Number.isSafeInteger(task.createdAt) || task.createdAt < 1 ||
       !Number.isSafeInteger(task.updatedAt) || task.updatedAt < task.createdAt ||

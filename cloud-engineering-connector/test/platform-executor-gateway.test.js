@@ -370,6 +370,63 @@ test("Executor state response allowlists Lease fields and never forwards interna
   assert.equal(serialized.includes("must-not-cross-boundary"), false);
 });
 
+test("Executor state projection rejects unknown Task states", async () => {
+  const { env } = makeEnv({
+    ledger: {
+      async readExecutionState(input) {
+        const now = Date.now();
+        return {
+          read: true,
+          workerId: input.workerId,
+          task: {
+            taskId: input.taskId, tenantId: input.tenantId, projectId: input.projectId,
+            state: "UNKNOWN_STATE", version: 1, createdAt: now, updatedAt: now,
+            executorId: input.workerId, agentRound: 0,
+          },
+          lease: null, leaseCurrent: false, observedAt: now,
+        };
+      },
+    },
+  });
+  const response = await worker.fetch(request("/v1/executor/state", {
+    tenantId: TENANT_ID, projectId: PROJECT_ID, taskId: TASK_ID,
+  }), env);
+  assert.equal(response.status, 503);
+  assert.deepEqual(await response.json(), { error: "EXECUTOR_TASK_PROJECTION_UNAVAILABLE" });
+});
+
+test("Executor state projection rejects inherited and accessor-backed Task data", async () => {
+  const now = Date.now();
+  const inheritedTask = Object.assign(Object.create({ internalSecret: "inherited" }), {
+    taskId: TASK_ID, tenantId: TENANT_ID, projectId: PROJECT_ID,
+    state: "SCHEDULED", version: 1, createdAt: now, updatedAt: now,
+    executorId: WORKER_ID, agentRound: 0,
+  });
+  const accessorTask = {
+    taskId: TASK_ID, tenantId: TENANT_ID, projectId: PROJECT_ID,
+    get state() { return "SCHEDULED"; },
+    version: 1, createdAt: now, updatedAt: now,
+    executorId: WORKER_ID, agentRound: 0,
+  };
+  for (const task of [inheritedTask, accessorTask]) {
+    const { env } = makeEnv({
+      ledger: {
+        async readExecutionState(input) {
+          return {
+            read: true, workerId: input.workerId, task,
+            lease: null, leaseCurrent: false, observedAt: now,
+          };
+        },
+      },
+    });
+    const response = await worker.fetch(request("/v1/executor/state", {
+      tenantId: TENANT_ID, projectId: PROJECT_ID, taskId: TASK_ID,
+    }), env);
+    assert.equal(response.status, 503);
+    assert.deepEqual(await response.json(), { error: "EXECUTOR_TASK_PROJECTION_UNAVAILABLE" });
+  }
+});
+
 test("Executor state projection fails closed on unknown Task fields without disclosing execution payloads", async () => {
   const payload = "private-execution-payload-do-not-return";
   const { env } = makeEnv({

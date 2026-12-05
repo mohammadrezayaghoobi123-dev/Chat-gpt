@@ -475,6 +475,7 @@ async function verifySignedAdmissionProof(publicKeySet, token, prefix, issuer, a
 }
 
 export async function verifyPlatformAdmissionProofs(proofs, expected) {
+  let proofStage = "proof-context";
   try {
     if (!isRecord(proofs) || !isRecord(expected)) throw reject();
     const proofKeys = Object.keys(proofs);
@@ -489,22 +490,27 @@ export async function verifyPlatformAdmissionProofs(proofs, expected) {
     ];
     if (proofKeys.some(key => !allowedProofKeys.has(key)) ||
         requiredProofKeys.some(key => !Object.prototype.hasOwnProperty.call(proofs, key))) throw reject();
+    proofStage = "keyset-validation";
     const nowMs = proofs.nowMs ?? expected.nowMs;
     if (!Number.isSafeInteger(nowMs) || nowMs < 1) throw reject();
     const schedulerRing = parseKeyRing(proofs.trustedSchedulerPublicKeys, false);
     const directoryRing = parseKeyRing(proofs.trustedDirectoryPublicKeys, false);
     const schedulerMaterial = new Set(Object.values(schedulerRing).map(jwk => jwk.x));
     if (Object.values(directoryRing).some(jwk => schedulerMaterial.has(jwk.x))) throw reject();
+    proofStage = "request-digest";
     const requestDigest = await taskAdmissionRequestDigest(expected);
     if (expected.requestDigest !== undefined && expected.requestDigest !== requestDigest) throw reject();
+    proofStage = "scheduler-signature";
     const scheduler = await verifySignedAdmissionProof(
       proofs.trustedSchedulerPublicKeys, proofs.schedulerAssertion, "psa1",
       "platform-scheduler", "platform-admission-signer", SCHEDULER_PROOF_KEYS, nowMs,
     );
+    proofStage = "directory-signature";
     const directory = await verifySignedAdmissionProof(
       proofs.trustedDirectoryPublicKeys, proofs.directoryReceipt, "pdr1",
       "tenant-directory", "platform-admission-signer", DIRECTORY_PROOF_KEYS, nowMs,
     );
+    proofStage = "proof-digest-binding";
     if ((proofs.requestDigest !== undefined && proofs.requestDigest !== requestDigest) ||
         (proofs.schedulerAssertionDigest !== undefined &&
           proofs.schedulerAssertionDigest !== scheduler.digest) ||
@@ -512,6 +518,7 @@ export async function verifyPlatformAdmissionProofs(proofs, expected) {
           proofs.directoryReceiptDigest !== directory.digest)) throw reject();
     const s = scheduler.claims;
     const d = directory.claims;
+    proofStage = "scheduler-scope-binding";
     if (s.sub !== "orchestrator-scheduler" ||
         s.operation !== "issueTaskAdmission" ||
         s.tenantId !== expected.tenantId ||
@@ -519,6 +526,7 @@ export async function verifyPlatformAdmissionProofs(proofs, expected) {
         s.taskId !== expected.taskId ||
         s.admissionId !== expected.admissionId ||
         s.requestDigest !== requestDigest) throw reject();
+    proofStage = "directory-policy-binding";
     if (d.decision !== "allow" ||
         d.principalId !== expected.principalId ||
         d.tenantId !== expected.tenantId ||
@@ -533,6 +541,7 @@ export async function verifyPlatformAdmissionProofs(proofs, expected) {
         d.policyRuleVersion !== expected.policyRuleVersion ||
         d.policyRuleResourceDigest !== expected.policyRuleResourceDigest ||
         d.policyDecisionId !== expected.policyDecisionId) throw reject();
+    proofStage = "proof-expiry-binding";
     if (expected.expiresAt > s.exp || expected.expiresAt > d.exp) throw reject();
     return Object.freeze({
       requestDigest,
@@ -540,7 +549,9 @@ export async function verifyPlatformAdmissionProofs(proofs, expected) {
       directoryReceiptDigest: directory.digest,
     });
   } catch {
-    throw reject();
+    const error = reject();
+    error.proofStage = proofStage;
+    throw error;
   }
 }
 

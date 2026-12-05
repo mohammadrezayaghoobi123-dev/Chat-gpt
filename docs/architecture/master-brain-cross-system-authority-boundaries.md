@@ -43,8 +43,8 @@ Define which repository owns each state and prevent the four-repository system f
 
 ## Integration blockers confirmed by source review
 
-- The current MCP Hub exposes memory-oriented tools and calls the Brain HTTP API. PR #54's passing immutable-candidate integration proves the BrainEntry client contract only. PR #55 records that semantic search is advertised by Hub but Backend returns HTTP 501; semantic retrieval remains DISPUTED / NOT ESTABLISHED. No Ledger claim/renew/settle adapter was found in the inspected MCP entry point or API contract.
-- Master_Brain main PROJECT_STATE.md and API/data contracts remain template-level. A real HTTP BrainEntry runtime exists only in candidate PR #2/#19 branches, not main. PR #2's source-pinned hostile review says its static Bearer auth does not establish end-user/tenant identity and its schema has no tenant/task/lease/RLS. PR #17 proposes a separate tenant-authorization contract but is Draft and leaves owner decisions unresolved.
+- The current MCP Hub exposes memory-oriented tools and calls the Brain HTTP API. PR #54's passing immutable-candidate integration proves the BrainEntry client contract only. PR #55 records that semantic search is advertised by Hub but Backend returns HTTP 501; semantic retrieval remains DISPUTED / NOT ESTABLISHED. No Ledger claim/renew/settle adapter is present in the MCP Hub; the new Executor Gateway is a separate Chat-gpt Worker route.
+- Master_Brain main PROJECT_STATE.md and API/data contracts remain template-level. A real HTTP BrainEntry runtime exists only in candidate PR #2/#19 branches, not main. PR #2's source-pinned hostile review says its static Bearer auth does not establish end-user/tenant identity and its schema has no tenant/task/lease/RLS. PR #17 proposes a separate tenant-authorization contract but is Draft, marked PROPOSED — owner decision required, and leaves principal issuer, TenantDirectory owner, project authorization and database isolation decisions unresolved.
 - The Master_Brain contract files are German template documents and conflict with the project's requirement for precise, versioned English technical integration contracts.
 - The OpenClaw repository has an existing Agent Run Admission and execution identity lifecycle. This should be reused; a parallel admission owner would violate single-owner architecture.
 - The platform candidate verifies TenantDirectory esp1 permits inside the Ledger and returns generation-fenced claim receipts. Candidate PR #602 adds a separate /v1/executor/* HTTPS Gateway with per-worker credential mapping and server-side assertion minting; this is branch-only code and is not merged or deployed. No live per-worker credential or assertion-key configuration has been provisioned. The MCP Worker still exposes task_submit only for intent intake, and its shared MCP bearer maps to a service principal, not an OpenClaw worker identity. OpenClaw's runtime client, host-secret custody, lease controller and tool-boundary fencing remain unimplemented.
@@ -81,6 +81,14 @@ PR #600 and PR #602 are both CI-green against PR #599 independently, but neither
 - Preserve current memory tool contracts.
 - Align semantic search behavior to the actual Backend implementation.
 - Do not add Task/Lease tools unless a separate adapter contract and authority boundary are explicitly designed; do not make MCP Hub a Ledger owner.
+
+## Newly confirmed runtime blockers
+
+- The Executor Gateway currently has no provisioned per-worker credential. It fails closed until an operator creates a unique high-entropy secret and configures only its SHA-256 digest and workerId mapping.
+- OpenClaw's runtime-side Gateway client and lease-renewal controller are not yet present. The OpenClaw PR in this workstream is documentation-only.
+- No durable result-artifact store/binding has been verified. A result digest alone is insufficient for independent review; a Task must not enter VERIFYING until the reviewer can retrieve the exact artifact and verify its integrity.
+- The Backend's proposed tenant authorization ADR has unresolved owner decisions. The OpenClaw executor credential must not be used as a substitute for end-user membership or BrainEntry tenant authorization.
+- The Chat-gpt Executor Gateway currently permits only SCHEDULED -> RUNNING, RUNNING -> VERIFYING/BLOCKED/FAILED/RETRY_WAIT, and VERIFYING -> BLOCKED/FAILED/RETRY_WAIT. COMPLETED remains excluded from the Executor API.
 
 ## Integration acceptance gates
 

@@ -334,7 +334,7 @@ function projectExecutorState(result, scope, workerId) {
 }
 
 
-function projectExecutorTransition(result, scope, workerId) {
+function projectExecutorTransition(result, scope, workerId, expectedVersion, nextState) {
   if (!isRecord(result)) throw taskProjectionUnavailable();
   if (result.updated === false) {
     const reasonOnly = exactKeys(result, ["updated", "reason"]);
@@ -350,10 +350,11 @@ function projectExecutorTransition(result, scope, workerId) {
       result.outbox !== null) {
     throw taskProjectionUnavailable();
   }
-  return {
-    updated: true,
-    task: projectExecutorTask(result.task, scope, workerId),
-  };
+  const task = projectExecutorTask(result.task, scope, workerId);
+  if (task.state !== nextState || task.version !== expectedVersion + 1) {
+    throw taskProjectionUnavailable();
+  }
+  return { updated: true, task };
 }
 
 function projectExecutorClaim(result, scope, workerId, claimOperationId) {
@@ -387,8 +388,11 @@ function projectExecutorClaim(result, scope, workerId, claimOperationId) {
     throw taskProjectionUnavailable();
   }
   const taskId = result.task?.taskId;
-  if (!validIdentifier(taskId)) throw taskProjectionUnavailable();
-  const task = projectExecutorTask(result.task, { ...scope, taskId }, workerId);
+  if (!validIdentifier(taskId) || taskId !== scope.taskId ||
+      result.leaseUntil <= Date.now()) {
+    throw taskProjectionUnavailable();
+  }
+  const task = projectExecutorTask(result.task, scope, workerId);
   return {
     claimed: true,
     ...(result.replay === true ? { replay: true } : {}),
@@ -416,7 +420,7 @@ function projectExecutorLeaseRenewal(result, expectedGeneration) {
   if (result.renewed !== true ||
       !exactKeys(result, ["leaseGeneration", "leaseUntil", "renewed"]) ||
       result.leaseGeneration !== expectedGeneration ||
-      !Number.isSafeInteger(result.leaseUntil) || result.leaseUntil < 1) {
+      !Number.isSafeInteger(result.leaseUntil) || result.leaseUntil <= Date.now()) {
     throw taskProjectionUnavailable();
   }
   return {
@@ -653,7 +657,9 @@ export async function handlePlatformExecutorRequest(request, env) {
         evidence: body.evidence,
         now: Date.now(),
       });
-      return response(200, projectExecutorTransition(result, scope, executor.workerId));
+      return response(200, projectExecutorTransition(
+        result, scope, executor.workerId, body.expectedVersion, body.nextState,
+      ));
     }
 
     return response(404, { error: "NOT_FOUND" });

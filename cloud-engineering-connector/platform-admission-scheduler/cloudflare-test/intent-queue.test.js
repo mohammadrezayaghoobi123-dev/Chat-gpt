@@ -258,4 +258,39 @@ describe("Platform Admission durable intent queue", () => {
     expect(Number(count)).toBe(1);
   });
 
+
+  it("fails closed when a project reaches its active-intent quota without deleting retained rows", async () => {
+    const queue = queueFor();
+    await runInDurableObject(queue, instance => {
+      const sql = instance.ctx.storage.sql;
+      for (let index = 0; index < 200; index += 1) {
+        sql.exec(
+          "INSERT INTO platform_admission_intents (" +
+          "intent_id, tenant_id, project_id, task_id, principal_id, idempotency_digest, " +
+          "idempotency_key, input_hash, payload_digest, task_json, status, attempt_count, created_at, updated_at" +
+          ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING', 0, ?, ?)",
+          "seed-project-" + index, TENANT, PROJECT, "seed-task-" + index, PRINCIPAL,
+          "seed-digest-" + index, "seed-key-" + index, "a".repeat(64), "b".repeat(64),
+          "{}", Date.now(), Date.now(),
+        );
+      }
+    });
+    const before = await runInDurableObject(queue, instance =>
+      instance.ctx.storage.sql.exec("SELECT COUNT(*) AS count FROM platform_admission_intents").one().count,
+    );
+    const rejected = await queue.enqueueIntent(await intent(
+      "project-quota-overflow",
+      task("project-quota-overflow-task"),
+    ));
+    const after = await runInDurableObject(queue, instance =>
+      instance.ctx.storage.sql.exec("SELECT COUNT(*) AS count FROM platform_admission_intents").one().count,
+    );
+    expect(rejected).toEqual({
+      accepted: false,
+      busy: true,
+      reason: "INTENT_PROJECT_CAPACITY_REACHED",
+    });
+    expect(Number(after)).toBe(Number(before));
+  });
+
 });

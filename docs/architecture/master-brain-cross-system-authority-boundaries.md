@@ -88,7 +88,7 @@ PR #600 and PR #602 are both CI-green against PR #599 independently, but neither
 - OpenClaw's runtime-side Gateway client and lease-renewal controller are not yet present. The OpenClaw PR in this workstream is documentation-only.
 - No durable result-artifact store/binding has been verified. A result digest alone is insufficient for independent review; a Task must not enter VERIFYING until the reviewer can retrieve the exact artifact and verify its integrity.
 - The Backend's proposed tenant authorization ADR has unresolved owner decisions. The OpenClaw executor credential must not be used as a substitute for end-user membership or BrainEntry tenant authorization.
-- The Chat-gpt Executor Gateway currently permits only SCHEDULED -> RUNNING, RUNNING -> VERIFYING/BLOCKED/FAILED/RETRY_WAIT, and VERIFYING -> BLOCKED/FAILED/RETRY_WAIT. COMPLETED remains excluded from the Executor API.
+- The Chat-gpt Executor Gateway permits SCHEDULED -> RUNNING and RUNNING -> VERIFYING/BLOCKED/FAILED/RETRY_WAIT. COMPLETED remains excluded. The Ledger atomically clears the Executor Lease when VERIFYING is persisted, so independent review owns the next state transition.
 
 ## Integration acceptance gates
 

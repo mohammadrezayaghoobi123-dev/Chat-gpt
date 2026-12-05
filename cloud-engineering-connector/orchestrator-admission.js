@@ -373,9 +373,9 @@ function isAdmissionKeyUsable(status, nowMs) {
     (status?.status === "verify_only" && status.verifyOnlyUntil > nowMs);
 }
 
-export async function taskAdmissionKeysetFingerprint(publicKeySet, statusSet) {
+export async function taskAdmissionKeysetFingerprint(publicKeySet, statusSet, nowMs = Date.now()) {
   try {
-    const policy = parseKeyStatusSet(publicKeySet, statusSet, Date.now());
+    const policy = parseKeyStatusSet(publicKeySet, statusSet, nowMs);
     return await sha256Canonical({ keyRing: policy.keyRing, statuses: policy.statuses });
   } catch {
     throw reject();

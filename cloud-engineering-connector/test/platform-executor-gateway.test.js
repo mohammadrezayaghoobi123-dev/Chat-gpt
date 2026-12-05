@@ -252,3 +252,22 @@ test("revoked Executor credentials cannot read or mutate Ledger state", async ()
   assert.equal(response.status, 401);
   assert.equal(calls.length, 0);
 });
+
+
+test("Executor may start an assigned Task under its current Lease generation", async () => {
+  const { env, calls } = makeEnv();
+  const response = await worker.fetch(request("/v1/executor/transition", {
+    tenantId: TENANT_ID,
+    projectId: PROJECT_ID,
+    taskId: TASK_ID,
+    leaseGeneration: 3,
+    expectedVersion: 1,
+    expectedState: "SCHEDULED",
+    nextState: "RUNNING",
+    evidence: {},
+  }), env);
+  assert.equal(response.status, 200);
+  assert.equal(calls[0][0], "transitionTask");
+  assert.equal(calls[0][1].expectedState, "SCHEDULED");
+  assert.equal(calls[0][1].nextState, "RUNNING");
+});

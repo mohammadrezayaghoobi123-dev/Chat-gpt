@@ -531,6 +531,7 @@ export async function verifyPlatformAdmissionProofs(proofs, expected) {
         d.membershipVersion !== expected.membershipVersion ||
         d.policyScopeEpoch !== expected.policyScopeEpoch ||
         d.policyRuleVersion !== expected.policyRuleVersion ||
+        d.policyRuleResourceDigest !== expected.policyRuleResourceDigest ||
         d.policyDecisionId !== expected.policyDecisionId) throw reject();
     if (expected.expiresAt > s.exp || expected.expiresAt > d.exp) throw reject();
     return Object.freeze({

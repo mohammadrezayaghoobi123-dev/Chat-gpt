@@ -290,7 +290,10 @@ async function start(requestBody, env, principal) {
       claimReceipt.workerId !== principal.executorId ||
       claimReceipt.leaseGeneration !== leaseGeneration ||
       claimReceipt.claimOperationId !== claimOperationId ||
-      claimReceipt.reconciliationRequired === true) {
+      claimReceipt.reconciliationRequired === true ||
+      !IDENTIFIER.test(claimReceipt.startReservationId ?? "") ||
+      !IDENTIFIER.test(claimReceipt.executionPermitJti ?? "") ||
+      !Number.isSafeInteger(claimReceipt.leaseUntil) || claimReceipt.leaseUntil <= Date.now()) {
     return json(409, { started: false, reason: claimReceipt?.reason ?? "CLAIM_RECEIPT_MISMATCH" });
   }
   const current = ledger.getTask({ taskId, tenantId: principal.tenantId, projectId: principal.projectId });

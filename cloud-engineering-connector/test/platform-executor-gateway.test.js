@@ -759,3 +759,80 @@ test("Executor state projection rejects explicit null agentRound", async () => {
   assert.equal(response.status, 503);
   assert.deepEqual(await response.json(), { error: "EXECUTOR_TASK_PROJECTION_UNAVAILABLE" });
 });
+
+test("Executor claim rejects unknown Ledger failure reason codes", async () => {
+  const { env } = makeEnv({
+    ledger: {
+      async claimTask() {
+        return { claimed: false, reason: "INTERNAL_SQLITE_SCHEMA_CORRUPTION" };
+      },
+    },
+  });
+  const response = await worker.fetch(request("/v1/executor/claim", {
+    tenantId: TENANT_ID,
+    projectId: PROJECT_ID,
+    taskId: TASK_ID,
+    claimOperationId: CLAIM_OPERATION_ID,
+    leaseMs: 30_000,
+  }), env);
+  assert.equal(response.status, 503);
+  assert.deepEqual(await response.json(), { error: "EXECUTOR_TASK_PROJECTION_UNAVAILABLE" });
+});
+
+test("Executor lease renewal rejects unprojected Ledger fields", async () => {
+  const { env } = makeEnv({
+    ledger: {
+      async renewLease() {
+        return {
+          renewed: true,
+          leaseGeneration: 3,
+          leaseUntil: Date.now() + 30_000,
+          internalTaskJson: "{private}",
+        };
+      },
+    },
+  });
+  const response = await worker.fetch(request("/v1/executor/renew", {
+    tenantId: TENANT_ID,
+    projectId: PROJECT_ID,
+    taskId: TASK_ID,
+    leaseGeneration: 3,
+    leaseMs: 30_000,
+  }), env);
+  assert.equal(response.status, 503);
+  assert.deepEqual(await response.json(), { error: "EXECUTOR_TASK_PROJECTION_UNAVAILABLE" });
+});
+
+test("Executor lease release projects the exact Ledger success contract", async () => {
+  const { env } = makeEnv();
+  const response = await worker.fetch(request("/v1/executor/release", {
+    tenantId: TENANT_ID,
+    projectId: PROJECT_ID,
+    taskId: TASK_ID,
+    leaseGeneration: 3,
+  }), env);
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { released: true, leaseGeneration: 3 });
+});
+
+test("Executor lease release rejects unprojected Ledger fields", async () => {
+  const { env } = makeEnv({
+    ledger: {
+      async releaseLease() {
+        return {
+          released: true,
+          leaseGeneration: 3,
+          internalTaskJson: "{private}",
+        };
+      },
+    },
+  });
+  const response = await worker.fetch(request("/v1/executor/release", {
+    tenantId: TENANT_ID,
+    projectId: PROJECT_ID,
+    taskId: TASK_ID,
+    leaseGeneration: 3,
+  }), env);
+  assert.equal(response.status, 503);
+  assert.deepEqual(await response.json(), { error: "EXECUTOR_TASK_PROJECTION_UNAVAILABLE" });
+});

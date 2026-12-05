@@ -10,6 +10,7 @@ function encodeBase64Url(bytes) {
 async function makeProofKeyPair() {
   const pair = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
   const publicJwk = await crypto.subtle.exportKey("jwk", pair.publicKey);
+  delete publicJwk.alg;
   delete publicJwk.d;
   return { privateKey: pair.privateKey, publicKeys: JSON.stringify({ test: publicJwk }) };
 }

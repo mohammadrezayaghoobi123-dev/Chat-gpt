@@ -48,15 +48,19 @@ Define which repository owns each state and prevent the three-repository platfor
 - No specific agent runtime is selected or required. Any future runtime adapter must remain replaceable and must not create a second admission, Lease, or completion authority.
 - The platform candidate verifies TenantDirectory esp1 permits inside the Ledger and returns generation-fenced claim receipts. Candidate PR #602 adds a separate /v1/executor/* HTTPS Gateway with per-worker credential mapping and server-side assertion minting; this is branch-only code and is not merged or deployed. No live per-worker credential or assertion-key configuration has been provisioned. The MCP Worker still exposes task_submit only for intent intake, and its shared MCP bearer maps to a service principal, not an Executor worker identity. Executor's runtime client, host-secret custody, lease controller and tool-boundary fencing remain unimplemented.
 
-## Candidate branch dependency and integration gate
+## Integrated Platform candidate and integration gate
 
-The current Platform work is split into sibling branches from the same PR #599 base:
+PR #603 is the current combined, runtime-neutral integration candidate. Its branch is based on the bounded-admission candidate and contains the reconciled per-worker Executor Gateway and Ledger state-operation changes in the same `orchestrator-ledger.js` owner file. Independent green checks on earlier sibling candidates are historical evidence only; acceptance is determined by checks on the exact PR #603 head.
 
-- PR #599: Platform Admission Scheduler / TenantDirectory / Ledger foundation.
-- PR #600: bounded admission queue capacity and tenant quotas; modifies `orchestrator-ledger.js`.
-- PR #602: per-worker Executor Gateway and Ledger Executor-state operations; also modifies `orchestrator-ledger.js`.
+The current PR #603 head has completed its repository test workflow, Gitleaks PR/ref scan, and allowlist-integrity check successfully. The post-deploy staging smoke is skipped and therefore provides no staging or deployment evidence. The PR remains open, draft, unmerged, and branch-only. Do not merge or deploy based on this evidence alone.
 
-PR #600 and PR #602 are both CI-green against PR #599 independently, but neither CI result proves the combined Ledger source. They are sibling candidates, not a validated linear stack. Do not merge them independently or infer compatibility from separate green runs. Before any future merge, create one integration candidate based on the exact current PR #600 head, reconcile the PR #602 Ledger delta into that owner file, then rerun the complete Cloudflare/Node suite, tenant-isolation, idempotency, queue-capacity, claim/renew/release/transition, and full-history secret scan on the combined head. Preserve both original branches until the combined candidate is verified. No merge or deploy is authorized by this document.
+Before any future merge, rerun the complete Cloudflare/Node suite, tenant-isolation, idempotency, queue-capacity, claim/renew/release/transition, and full-history secret scan on the exact proposed merge head. Preserve the source branches until the combined candidate is accepted. No merge or deploy is authorized by this document.
+
+## Executor state-read disclosure gate
+
+The current `readExecutionState` implementation returns the complete Task JSON and, when a Lease exists, the complete Admission Receipt nested in the Lease response. The receipt includes principal and membership identifiers, policy decision metadata, digests, validity timestamps, and signing-key metadata. Authentication, tenant/project scoping, worker assignment checks, and one-time assertion consumption are present, but they do not prove that every returned field is necessary for an Executor client.
+
+This is a confirmed data-minimization gap, not evidence of an observed exploit. Before production exposure, define a versioned, allowlisted Executor state projection; classify every Task and receipt field by consumer need; keep policy/internal identifiers private unless a documented proof use requires them; and add positive plus negative contract tests asserting that forbidden fields are absent. If the Executor needs to validate admission provenance, expose only a narrowly scoped signed receipt or verification result rather than the entire internal row projection. Do not remove proof-bearing data until the consumer contract and replacement verification path are specified.
 
 ## Required independent workstreams
 

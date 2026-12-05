@@ -127,6 +127,7 @@ test("independent Platform Admission Signer issues a verifiable grant from trust
   const verified = await verifyTaskAdmissionGrant(fixture.publicKeys, result.grant, {
     ...fixture.expected,
     requestDigest: claims.requestDigest,
+    signerKeysetVersion: claims.signerKeysetVersion,
     schedulerAssertionDigest: claims.schedulerAssertionDigest,
     directoryReceiptDigest: claims.directoryReceiptDigest,
     jti: claims.jti,

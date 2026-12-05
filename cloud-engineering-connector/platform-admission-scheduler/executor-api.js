@@ -193,12 +193,14 @@ function assertScopeTask(task, principal, taskId) {
   }
 }
 
-function sameStartEvidence(task, principal, leaseGeneration, claimOperationId) {
+function sameStartEvidence(task, principal, leaseGeneration, claimOperationId, startReservationId, executionPermitJti) {
   const evidence = task?.lastTransition?.evidence?.executorStart;
   return task?.state === "RUNNING" &&
     evidence?.executorId === principal.executorId &&
     evidence?.leaseGeneration === leaseGeneration &&
-    evidence?.claimOperationId === claimOperationId;
+    evidence?.claimOperationId === claimOperationId &&
+    evidence?.startReservationId === startReservationId &&
+    evidence?.executionPermitJti === executionPermitJti;
 }
 
 function sameExecutionEvidence(task, principal, leaseGeneration, runId, resultDigest, outcome) {
@@ -266,17 +268,38 @@ async function start(requestBody, env, principal) {
   if (principal.status !== "active") {
     return error(403, "EXECUTOR_CREDENTIAL_READ_ONLY", "This credential cannot start new work.");
   }
-  if (!exactKeys(requestBody, ["taskId", "leaseGeneration", "expectedVersion"])) {
+  if (!exactKeys(requestBody, ["taskId", "leaseGeneration", "expectedVersion", "claimOperationId"])) {
     return error(400, "INVALID_REQUEST", "Start request fields are invalid.");
   }
   const taskId = identifier(requestBody.taskId, "taskId");
   const leaseGeneration = positiveInteger(requestBody.leaseGeneration, "leaseGeneration");
   const expectedVersion = positiveInteger(requestBody.expectedVersion, "expectedVersion");
+  const claimOperationId = identifier(requestBody.claimOperationId, "claimOperationId");
   const ledger = ledgerFor(env);
+  const claimAssertion = await workerAssertion(env, principal, "claimTask", null, claimOperationId);
+  const claimReceipt = await ledger.claimTask({
+    workerId: principal.executorId,
+    workerAssertion: claimAssertion,
+    leaseMs: MAX_LEASE_MS,
+    now: Date.now(),
+    tenantId: principal.tenantId,
+    projectId: principal.projectId,
+    claimOperationId,
+  });
+  if (claimReceipt?.claimed !== true || claimReceipt.task?.taskId !== taskId ||
+      claimReceipt.workerId !== principal.executorId ||
+      claimReceipt.leaseGeneration !== leaseGeneration ||
+      claimReceipt.claimOperationId !== claimOperationId ||
+      claimReceipt.reconciliationRequired === true) {
+    return json(409, { started: false, reason: claimReceipt?.reason ?? "CLAIM_RECEIPT_MISMATCH" });
+  }
   const current = ledger.getTask({ taskId, tenantId: principal.tenantId, projectId: principal.projectId });
   if (!current) return error(404, "TASK_NOT_FOUND", "Task was not found in the authenticated scope.");
   assertScopeTask(current, principal, taskId);
-  if (sameStartEvidence(current, principal, leaseGeneration, current.lastTransition?.evidence?.executorStart?.claimOperationId)) {
+  if (sameStartEvidence(
+    current, principal, leaseGeneration, claimOperationId,
+    claimReceipt.startReservationId, claimReceipt.executionPermitJti,
+  )) {
     const renewAssertion = await workerAssertion(env, principal, "renewLease", taskId);
     const renewed = await ledger.renewLease({
       taskId, tenantId: principal.tenantId, projectId: principal.projectId,
@@ -307,9 +330,9 @@ async function start(requestBody, env, principal) {
       executorStart: {
         executorId: principal.executorId,
         leaseGeneration,
-        claimOperationId: current.lastTransition?.evidence?.claimOperationId ?? "claim-operation-unknown",
-        startReservationId: current.lastTransition?.evidence?.startReservationId ?? "start-reservation-unknown",
-        executionPermitJti: current.lastTransition?.evidence?.executionPermitJti ?? "permit-jti-unknown",
+        claimOperationId,
+        startReservationId: claimReceipt.startReservationId,
+        executionPermitJti: claimReceipt.executionPermitJti,
         startedAt: now,
       },
     },

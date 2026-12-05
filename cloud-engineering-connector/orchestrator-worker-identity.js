@@ -78,7 +78,7 @@ function validClaims(claims, expected) {
   const isOutboxReceipt = claims.role === "consumer" && claims.op === "recordOutboxReceipt";
   const isStartReservation = claims.role === "agent" && claims.op === "reserveExecutionStart";
   const keys = Object.keys(claims).sort();
-  const isClaimOperation = claims.role === "agent" && ["claimTask", "reconcileExecutionClaim"].includes(claims.op);
+  const isClaimOperation = claims.role === "agent" && claims.op === "claimTask";
   const requiredKeys = claims.role === "agent"
     ? (isStartReservation ? RESERVATION_AGENT_CLAIM_KEYS
       : isClaimOperation ? CLAIM_AGENT_CLAIM_KEYS : AGENT_CLAIM_KEYS)
@@ -132,7 +132,7 @@ export async function verifyWorkerAssertion(keySet, token, expected) {
         (!ID.test(expected.tenantId) || !ID.test(expected.projectId) ||
          !(expected.taskId === null || (typeof expected.taskId === "string" && ID.test(expected.taskId))))) throw reject();
     const isStartReservation = expected.role === "agent" && expected.operation === "reserveExecutionStart";
-    const isClaimOperation = expected.role === "agent" && ["claimTask", "reconcileExecutionClaim"].includes(expected.operation);
+    const isClaimOperation = expected.role === "agent" && expected.operation === "claimTask";
     if (isStartReservation
       ? !REQUEST_DIGEST.test(expected.requestDigest ?? "")
       : expected.requestDigest !== undefined) throw reject();
@@ -158,7 +158,7 @@ export async function verifyWorkerAssertion(keySet, token, expected) {
       kid: parts[1], issuedAt: claims.iat, expiresAt: claims.exp,
       ...(claims.role === "agent" ? { tenantId: claims.tenantId, projectId: claims.projectId, taskId: claims.taskId } : {}),
       ...(claims.role === "agent" && claims.op === "reserveExecutionStart" ? { requestDigest: claims.requestDigest } : {}),
-      ...(claims.role === "agent" && ["claimTask", "reconcileExecutionClaim"].includes(claims.op) ? { claimOperationId: claims.claimOperationId } : {}),
+      ...(claims.role === "agent" && claims.op === "claimTask" ? { claimOperationId: claims.claimOperationId } : {}),
       ...(isOutboxReceipt ? outboxReceiptScope(claims) : {}),
     });
   } catch {
@@ -177,9 +177,9 @@ export async function createAgentWorkerAssertion(keySet, activeKid, expected) {
         !ID.test(expected.tenantId) || !ID.test(expected.projectId) || !KID.test(activeKid)) throw reject();
     const taskId = expected.taskId ?? null;
     if (!(taskId === null || (typeof taskId === "string" && ID.test(taskId))) ||
-        (taskId === null && !["claimTask", "reconcileExecutionClaim"].includes(expected.operation))) throw reject();
+        (taskId === null && !expected.operation === "claimTask")) throw reject();
     const isStartReservation = expected.operation === "reserveExecutionStart";
-    const isClaimOperation = ["claimTask", "reconcileExecutionClaim"].includes(expected.operation);
+    const isClaimOperation = expected.operation === "claimTask";
     if (isStartReservation
       ? !REQUEST_DIGEST.test(expected.requestDigest ?? "")
       : expected.requestDigest !== undefined) throw reject();

@@ -336,7 +336,7 @@ export class AdmissionIntentQueue extends DurableObject {
         "WHERE intent_id=? AND status='PROCESSING' AND lease_token=?",
         admissionId, canonicalJson(expected), schedulerAssertion, directoryReceipt, now, intentId, leaseToken,
       );
-      return result.rowsWritten === 1;
+      return Number(sql.exec("SELECT changes() AS count").one().count) === 1;
     });
   }
 
@@ -353,7 +353,7 @@ export class AdmissionIntentQueue extends DurableObject {
         "WHERE intent_id=? AND status='PROCESSING' AND lease_token=? AND directory_receipt IS NOT NULL",
         grant, expiresAt, now, intentId, leaseToken,
       );
-      return result.rowsWritten === 1;
+      return Number(sql.exec("SELECT changes() AS count").one().count) === 1;
     });
   }
 
@@ -371,7 +371,7 @@ export class AdmissionIntentQueue extends DurableObject {
         "WHERE intent_id=? AND status='PROCESSING' AND lease_token=?",
         canonicalJson(result), now, intentId, leaseToken,
       );
-      return update.rowsWritten === 1;
+      return Number(sql.exec("SELECT changes() AS count").one().count) === 1;
     });
   }
 
@@ -407,7 +407,7 @@ export class AdmissionIntentQueue extends DurableObject {
         clearProofs ? 1 : 0, clearProofs ? 1 : 0, clearProofs ? 1 : 0,
         now, intentId, leaseToken,
       );
-      return update.rowsWritten === 1;
+      return Number(sql.exec("SELECT changes() AS count").one().count) === 1;
     });
   }
 }

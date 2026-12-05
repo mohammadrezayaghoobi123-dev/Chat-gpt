@@ -392,6 +392,134 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
     });
   });
 
+  it("rejects a revoked Signer key before consuming the Scheduler assertion or mutating Ledger state", async () => {
+    const fixture = await makeAdmissionFixture();
+    const rotated = await addActiveAdmissionKey(fixture, { status: "revoked", revokedAt: Date.now() });
+    const ledger = ledgerFor("admission-revoked-key-" + crypto.randomUUID());
+    await runInDurableObject(ledger, async instance => {
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = rotated.publicKeys;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_KEY_STATUS = rotated.keyStatus;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_KEYSET_VERSION = "2";
+      const before = {
+        tasks: tableCount(instance, "orchestrator_tasks"),
+        receipts: tableCount(instance, "orchestrator_task_admission_receipts"),
+        outbox: tableCount(instance, "orchestrator_outbox_events"),
+        assertions: tableCount(instance, "orchestrator_consumed_assertions"),
+        candidates: tableCount(instance, "orchestrator_claim_candidates"),
+      };
+      const result = await createTask(instance, fixture);
+      expect(result).toEqual({ created: false, reason: "TASK_ADMISSION_INVALID" });
+      expect({
+        tasks: tableCount(instance, "orchestrator_tasks"),
+        receipts: tableCount(instance, "orchestrator_task_admission_receipts"),
+        outbox: tableCount(instance, "orchestrator_outbox_events"),
+        assertions: tableCount(instance, "orchestrator_consumed_assertions"),
+        candidates: tableCount(instance, "orchestrator_claim_candidates"),
+      }).toEqual(before);
+    });
+  });
+
+  it("accepts a verify-only Grant key only within its explicit grace deadline", async () => {
+    const fixture = await makeAdmissionFixture();
+    const rotated = await addActiveAdmissionKey(fixture, {
+      status: "verify_only",
+      verifyOnlyUntil: Date.now() + 60_000,
+    });
+    const ledger = ledgerFor("admission-verify-only-key-" + crypto.randomUUID());
+    await runInDurableObject(ledger, async instance => {
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = rotated.publicKeys;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_KEY_STATUS = rotated.keyStatus;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_KEYSET_VERSION = "2";
+      const result = await createTask(instance, fixture);
+      expect(result.created).toBe(true);
+      expect(result.admissionReceipt.signerKeysetVersion).toBe(1);
+    });
+  });
+
+  it("rejects a verify-only Grant key after its grace deadline without partial state", async () => {
+    const fixture = await makeAdmissionFixture();
+    const rotated = await addActiveAdmissionKey(fixture, {
+      status: "verify_only",
+      verifyOnlyUntil: Date.now() - 1,
+    });
+    const ledger = ledgerFor("admission-expired-verify-only-key-" + crypto.randomUUID());
+    await runInDurableObject(ledger, async instance => {
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = rotated.publicKeys;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_KEY_STATUS = rotated.keyStatus;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_KEYSET_VERSION = "2";
+      const result = await createTask(instance, fixture);
+      expect(result).toEqual({ created: false, reason: "TASK_ADMISSION_INVALID" });
+      expect(tableCount(instance, "orchestrator_tasks")).toBe(0);
+      expect(tableCount(instance, "orchestrator_task_admission_receipts")).toBe(0);
+      expect(tableCount(instance, "orchestrator_outbox_events")).toBe(0);
+      expect(tableCount(instance, "orchestrator_consumed_assertions")).toBe(0);
+    });
+  });
+
+  it("rejects a grant signed under a keyset version newer than the Ledger trust configuration", async () => {
+    const fixture = await makeAdmissionFixture({ signerKeysetVersion: 2 });
+    const ledger = ledgerFor("admission-newer-grant-version-" + crypto.randomUUID());
+    await runInDurableObject(ledger, async instance => {
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_KEY_STATUS = fixture.keyStatus;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_KEYSET_VERSION = "1";
+      const result = await createTask(instance, fixture);
+      expect(result).toEqual({ created: false, reason: "TASK_ADMISSION_INVALID" });
+      expect(tableCount(instance, "orchestrator_tasks")).toBe(0);
+      expect(tableCount(instance, "orchestrator_task_admission_receipts")).toBe(0);
+    });
+  });
+
+  it("rejects Ledger keyset version rollback and same-version fingerprint substitution atomically", async () => {
+    const first = await makeAdmissionFixture();
+    const ledger = ledgerFor("admission-keyset-anti-rollback-" + crypto.randomUUID());
+    await runInDurableObject(ledger, async instance => {
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = first.publicKeys;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_KEY_STATUS = first.keyStatus;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_KEYSET_VERSION = "2";
+      expect((await createTask(instance, first)).created).toBe(true);
+
+      const second = await makeAdmissionFixture();
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = second.publicKeys;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_KEY_STATUS = second.keyStatus;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_KEYSET_VERSION = "1";
+      const beforeRollback = {
+        tasks: tableCount(instance, "orchestrator_tasks"),
+        receipts: tableCount(instance, "orchestrator_task_admission_receipts"),
+        outbox: tableCount(instance, "orchestrator_outbox_events"),
+      };
+      expect(await createTask(instance, second)).toEqual({
+        created: false,
+        reason: "TASK_ADMISSION_KEYSET_ROLLBACK",
+      });
+      expect({
+        tasks: tableCount(instance, "orchestrator_tasks"),
+        receipts: tableCount(instance, "orchestrator_task_admission_receipts"),
+        outbox: tableCount(instance, "orchestrator_outbox_events"),
+      }).toEqual(beforeRollback);
+
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_KEYSET_VERSION = "2";
+      const changed = await addActiveAdmissionKey(first, {
+        status: "verify_only",
+        verifyOnlyUntil: Date.now() + 60_000,
+      });
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = changed.publicKeys;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_KEY_STATUS = changed.keyStatus;
+      expect(await createTask(instance, first)).toEqual({
+        created: false,
+        reason: "TASK_ADMISSION_KEYSET_VERSION_REUSE",
+      });
+      expect(tableCount(instance, "orchestrator_tasks")).toBe(beforeRollback.tasks);
+      expect(tableCount(instance, "orchestrator_task_admission_receipts")).toBe(beforeRollback.receipts);
+      expect(tableCount(instance, "orchestrator_outbox_events")).toBe(beforeRollback.outbox);
+    });
+  });
+
   it("keeps the immutable Admission Receipt internal and stores no bearer Grant material", async () => {
     const fixture = await makeAdmissionFixture();
     const ledger = ledgerFor("admission-receipt-internal-projection-" + crypto.randomUUID());

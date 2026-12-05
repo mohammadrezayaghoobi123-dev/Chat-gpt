@@ -88,7 +88,7 @@ The Ledger stores only bounded metadata/reference, never artifact bytes:
 
 The Ledger must validate the signed manifest binding, exact Task scope, digest format, and allowed artifact state. The Ledger must not trust an arbitrary URL or storage object key supplied by the Executor.
 
-**VERIFYING gate:** a transition to `VERIFYING` must require at least one valid, finalized, scope-matching artifact manifest whose independent read-back has succeeded. A bare `resultDigest` is not sufficient. The current Executor Gateway source validates a SHA-256-shaped `resultDigest` for `VERIFYING`, while `artifactRefs` are optional and are only syntax-checked when present. This is a confirmed contract gap at the current PR #603 HEAD and must be closed before claiming AT-002 implementation.
+**VERIFYING gate:** a transition to `VERIFYING` must require at least one valid, finalized, scope-matching artifact manifest whose independent read-back has succeeded. A bare `resultDigest` is not sufficient. Until that verifier exists, both the Gateway and the authoritative Ledger reject `VERIFYING`; the Ledger consumes a valid one-time Worker Assertion before returning `ARTIFACT_VERIFICATION_UNAVAILABLE`, preserving authentication and replay controls without mutating Task, Lease, or outbox state. `artifactRefs` remain optional syntax-level input and are never treated as proof.
 
 The Ledger remains the sole owner of Task/Lease state. The Backend cannot directly mark a Task complete. Independent review owns the final completion decision under the existing authority model.
 
@@ -178,12 +178,12 @@ Exit criteria require exact source SHAs, tests on the combined candidate, a demo
 
 ## 11. Current evidence and explicit unknowns
 
-At the inspected Chat-gpt PR #603 HEAD `6e4bd94fa98c6ead3f7a5a69d894f76c38760c16`:
+At the inspected Chat-gpt PR #603 source HEAD `8aca40a7279ac68d28518d1b5b10564c78579130` (before this documentation refresh):
 
-- The Gateway still validates the syntax of `resultDigest`; however, its transition handler now rejects every `VERIFYING` request with HTTP `503 ARTIFACT_VERIFICATION_UNAVAILABLE` before worker assertion or Ledger transition.
+- The Gateway validates evidence syntax but rejects every `VERIFYING` request with HTTP `503 ARTIFACT_VERIFICATION_UNAVAILABLE` before creating a Worker Assertion or calling the Ledger.
 - `artifactRefs` remain optional syntax-level input and are not accepted as proof of durable storage or manifest authenticity.
 - The previous positive test that accepted a fabricated `artifact://...` reference was replaced by negative tests asserting the 503 response and zero Ledger calls.
-- Exact-HEAD Cloud Engineering Connector CI, Full History Secret Scan, and Gitleaks Allowlist Integrity all completed successfully. The staging smoke job was skipped; no staging deployment or live Gateway operation is claimed.
+- The Ledger independently rejects direct `VERIFYING` calls after validating and consuming a one-time Worker Assertion. Tests verify unauthenticated callers receive `AUTHENTICATED_WORKER_REQUIRED`, valid callers receive `ARTIFACT_VERIFICATION_UNAVAILABLE`, replayed assertions are rejected, and Task state/version plus the active Lease remain unchanged.
 - The Backend dependency is `mohammadrezayaghoobi123-dev/Master_Brain` PR #2, not PR #2 in the Chat-gpt repository. Its current head is `fa99a5e662d8c6d903296af4ee670beb4131df6a`; Backend main remains `489d086d38f46165084c7b6c5bf918be83f9fa0a`.
 - Backend PR #2's exact-head hostile source review records a static shared `API_TOKEN`, caller-supplied `source.user_id`, and no tenant principal, Task Admission, lease-fencing, task-result, Artifact Registry, or tenant-scoped persistence schema. Its 120-item Production checklist remains `0 complete / 120 open`; runtime CI success does not override this release gate.
 - Backend PR #19 (`5befeb7d08cc9c268e8025b8ff49d2c649268453`) is stacked on PR #2 and adds privacy-bounded auth/rate-limit audit events only. Hub PR #54 pins that Backend candidate for the BrainEntry contract test; it does not prove tenant authorization, Task Admission, lease fencing, semantic retrieval, or AT-002.
@@ -226,8 +226,8 @@ This section supersedes earlier Backend and Gateway evidence references in this 
 - Verified source HEAD before this documentation refresh: `6e4bd94fa98c6ead3f7a5a69d894f76c38760c16`.
 - Gateway source blob: `518e1fd2d5866ddd9164ecd6bf0854595965c3bd`.
 - Gateway test blob: `b11dfd146b7c3ec0010aac229620f317fef58b4f`.
-- Runtime gate: all `VERIFYING` transitions fail closed with `503 ARTIFACT_VERIFICATION_UNAVAILABLE` before any Ledger call.
-- Exact-HEAD CI: Cloud Engineering Connector CI SUCCESS; Full History Secret Scan SUCCESS; Gitleaks Allowlist Integrity SUCCESS. The staging smoke job was SKIPPED, not passed.
+- Runtime gates: Gateway rejects `VERIFYING` with HTTP `503 ARTIFACT_VERIFICATION_UNAVAILABLE` before Ledger invocation; Ledger independently rejects direct calls with `ARTIFACT_VERIFICATION_UNAVAILABLE` after one-time assertion verification/consumption and before Task, Lease, or outbox mutation.
+- Exact source-HEAD CI (`8aca40a7279ac68d28518d1b5b10564c78579130`): Cloud Engineering Connector CI SUCCESS; Full History Secret Scan SUCCESS; Gitleaks PR/ref scan SUCCESS; Allowlist Integrity SUCCESS. Staging smoke was SKIPPED, not passed.
 
 ### Backend candidate
 
@@ -241,12 +241,13 @@ This section supersedes earlier Backend and Gateway evidence references in this 
 - Backend PR #17 (`6e179cf74a8af601be78bcd42d6a84ef1aab6045`) proposes the tenant-authorization ADR as a documentation-only change. It explicitly leaves the identity issuer, tenant-directory authority, project permission model, database isolation strategy, service-to-service assertion, and transition-signing key custody unresolved pending owner decisions. It changes no runtime, schema, credential, Worker binding, or Production behavior.
 - The ADR's security invariants are useful design constraints, but its status is PROPOSED / owner decision required; it is not evidence that tenant authorization exists. Artifact Registry implementation must remain blocked until those authority decisions are resolved and a receiver-enforced tenant principal is implemented and tested.
 
-### Ledger enforcement boundary — residual defense-in-depth requirement
+### Ledger enforcement boundary — current fail-closed implementation and residual requirement
 
-- `OrchestratorLedger.transitionTask` independently validates the signed worker assertion, exact tenant/project/task scope, admission receipt, worker identity, and current lease generation before committing a transition.
-- The Ledger transition path does not currently verify an Artifact manifest, durable Storage registration, or independent read-back proof for `VERIFYING`. The shared transition core validates generic evidence and legal state transitions; it does not establish artifact durability.
-- The inspected Worker entry point routes external Executor requests through `handlePlatformExecutorRequest`, which now blocks `VERIFYING` before invoking the Ledger. No additional call site for `transitionTask` was found in the repository search. This is evidence about the inspected source tree, not proof that future internal callers cannot be added.
-- Therefore the current Gateway gate is a safe operational stop, not the final trust boundary. Before enabling `VERIFYING`, the Ledger must also require a verifiable, scope-bound artifact registration/read-back receipt (or an equivalent cryptographically authenticated verifier result) and reject missing, stale, cross-scope, or replayed proof. A future internal caller must not be able to bypass the Gateway gate by invoking the Ledger transition directly.
+- `OrchestratorLedger.transitionTask` validates tenant/project scope and the signed Worker Assertion, checks Task admission, expected state/version, Worker identity, and current Lease generation.
+- For `nextState === "VERIFYING"`, the Ledger consumes the valid one-time assertion and returns `{ updated: false, reason: "ARTIFACT_VERIFICATION_UNAVAILABLE" }` before `transitionTaskCore`, Task persistence, Lease release, or outbox enqueue. This intentionally consumes the assertion JTI; a retry must use a fresh assertion. Invalid or missing assertions return `AUTHENTICATED_WORKER_REQUIRED` instead of disclosing the artifact-verification gate.
+- Hostile tests cover direct Ledger invocation, unauthenticated invocation, assertion replay, fabricated digest/reference, unchanged Task state/version, and preservation of the active Lease.
+- The Gateway independently rejects `VERIFYING` with HTTP 503 before invoking the Ledger. The Worker entry point routes external Executor requests through `handlePlatformExecutorRequest`. No other direct `transitionTask` call site was found in the inspected repository search; this is not a guarantee against future internal callers.
+- This is a defensive stop, not Artifact verification. The Ledger still does not validate a signed Artifact manifest, durable Storage registration, or independent read-back proof. Before enabling `VERIFYING`, it must require a cryptographically authenticated, scope-bound registration/read-back receipt and reject missing, stale, cross-scope, or replayed proof.
 
 ### Hub and OpenClaw boundaries
 

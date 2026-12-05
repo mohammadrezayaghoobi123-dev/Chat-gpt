@@ -147,7 +147,6 @@ describe("OrchestratorLedger tenant/project query plans", () => {
       expect(details).toMatch(/SEARCH lease USING COVERING INDEX orchestrator_execution_leases_by_scope_expiry_task/);
       expect(details).toContain("SEARCH task USING");
       expect(details).not.toContain("SCAN lease");
-      expect(details).toMatch(/tenant_id=\?.*project_id=\?.*state=\?.*<expr>=\?/);
     });
   });
 

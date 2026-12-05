@@ -25,6 +25,9 @@ const TASK_KEYS = Object.freeze([
   "taskId", "tenantId", "title", "updatedAt", "version",
 ]);
 const MAX_PENDING_INTENTS = 5_000;
+const MAX_ACTIVE_INTENTS_PER_TENANT = 500;
+const MAX_ACTIVE_INTENTS_PER_PROJECT = 200;
+const MAX_RETAINED_INTENTS = 25_000;
 
 function jsonError(status, code, message) {
   return Response.json({ error: { code, message } }, {
@@ -255,6 +258,32 @@ export class AdmissionIntentQueue extends DurableObject {
       ).toArray()[0];
       if (existingTask) {
         return { accepted: false, conflict: true, reason: "INTENT_TASK_ID_ALREADY_EXISTS" };
+      }
+      // Capacity decisions and insertion share this synchronous transaction. This
+      // makes the global, tenant, project, and retained-record limits linearizable.
+      const retainedCount = Number(sql.exec(
+        "SELECT COUNT(*) AS count FROM platform_admission_intents",
+      ).one().count);
+      if (!Number.isSafeInteger(retainedCount) || retainedCount >= MAX_RETAINED_INTENTS) {
+        return { accepted: false, busy: true, reason: "INTENT_QUEUE_STORAGE_CAPACITY_REACHED" };
+      }
+      const projectActiveCount = Number(sql.exec(
+        "SELECT COUNT(*) AS count FROM platform_admission_intents " +
+        "WHERE tenant_id=? AND project_id=? AND status IN ('PENDING','PROCESSING')",
+        input.tenantId, input.projectId,
+      ).one().count);
+      if (!Number.isSafeInteger(projectActiveCount) ||
+          projectActiveCount >= MAX_ACTIVE_INTENTS_PER_PROJECT) {
+        return { accepted: false, busy: true, reason: "INTENT_PROJECT_CAPACITY_REACHED" };
+      }
+      const tenantActiveCount = Number(sql.exec(
+        "SELECT COUNT(*) AS count FROM platform_admission_intents " +
+        "WHERE tenant_id=? AND status IN ('PENDING','PROCESSING')",
+        input.tenantId,
+      ).one().count);
+      if (!Number.isSafeInteger(tenantActiveCount) ||
+          tenantActiveCount >= MAX_ACTIVE_INTENTS_PER_TENANT) {
+        return { accepted: false, busy: true, reason: "INTENT_TENANT_CAPACITY_REACHED" };
       }
       const pendingCount = Number(sql.exec(
         "SELECT COUNT(*) AS count FROM platform_admission_intents WHERE status IN ('PENDING','PROCESSING')",

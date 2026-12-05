@@ -142,17 +142,9 @@ describe("OrchestratorLedger atomic execution-start reservation", () => {
       );
 
       const claimNow = Math.max(now + 1, Date.now());
-      const assertion = await agentAssertion("claimTask", taskId, claimNow);
-      const result = await instance.claimTask({
-        workerId: WORKER_ID,
-        workerAssertion: assertion,
-        claimOperationId: "claim-admission-snapshot-drift-" + taskId,
-        leaseMs: 30_000,
-        now: claimNow,
-        taskId,
-        tenantId: TENANT_ID,
-        projectId: PROJECT_ID,
-      });
+      const claimOperationId = "claim-admission-snapshot-drift-" + taskId;
+      const assertion = await agentAssertion("claimTask", taskId, claimNow, claimOperationId);
+      const result = await claim(instance, taskId, claimNow, assertion, 30_000, claimOperationId);
 
       expect(result).toEqual({ claimed: false, reason: "LEDGER_INTEGRITY_ERROR" });
       expect(leaseRow(instance, taskId)).toBeNull();

@@ -11,6 +11,8 @@ import { createScheduledWorkerAssertion } from "../orchestrator-worker-identity.
 const MAX_JSON_BYTES = 16_384;
 const MAX_BATCH_SIZE = 10;
 const CLAIM_LEASE_MS = 60_000;
+const MAX_ATTEMPTS = 8;
+const MAX_RETRY_BACKOFF_MS = 5 * 60_000;
 const INTAKE_WINDOW_MS = 60_000;
 const IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/;
 const SHA256 = /^[a-f0-9]{64}$/;
@@ -189,7 +191,7 @@ export class AdmissionIntentQueue extends DurableObject {
       "task_json TEXT NOT NULL, status TEXT NOT NULL, attempt_count INTEGER NOT NULL DEFAULT 0, " +
       "lease_token TEXT, lease_until_ms INTEGER, admission_id TEXT, expected_json TEXT, " +
       "scheduler_assertion TEXT, directory_receipt TEXT, grant_token TEXT, grant_expires_at INTEGER, " +
-      "result_json TEXT, last_error_code TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, " +
+      "result_json TEXT, last_error_code TEXT, next_attempt_ms INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, " +
       "UNIQUE(tenant_id, project_id, idempotency_digest), UNIQUE(tenant_id, project_id, task_id))",
     );
     sql.exec(
@@ -257,9 +259,10 @@ export class AdmissionIntentQueue extends DurableObject {
     return this.ctx.storage.transactionSync(() => {
       const sql = this.ctx.storage.sql;
       const rows = sql.exec(
-        "SELECT * FROM platform_admission_intents WHERE status='PENDING' OR " +
+        "SELECT * FROM platform_admission_intents WHERE " +
+        "(status='PENDING' AND next_attempt_ms <= ?) OR " +
         "(status='PROCESSING' AND lease_until_ms <= ?) ORDER BY created_at, intent_id LIMIT ?",
-        nowMs, limit,
+        nowMs, nowMs, limit,
       ).toArray();
       return rows.map(row => {
         const leaseToken = crypto.randomUUID();
@@ -352,16 +355,27 @@ export class AdmissionIntentQueue extends DurableObject {
     const now = Date.now();
     return this.ctx.storage.transactionSync(() => {
       const sql = this.ctx.storage.sql;
+      const current = sql.exec(
+        "SELECT attempt_count FROM platform_admission_intents " +
+        "WHERE intent_id=? AND status='PROCESSING' AND lease_token=?",
+        intentId, leaseToken,
+      ).toArray()[0];
+      if (!current) return false;
+      const shouldRetry = retryable && current.attempt_count < MAX_ATTEMPTS;
+      const nextAttemptMs = shouldRetry
+        ? now + Math.min(MAX_RETRY_BACKOFF_MS, 1000 * (2 ** Math.max(0, current.attempt_count - 1)))
+        : 0;
       const update = sql.exec(
         "UPDATE platform_admission_intents SET status=?, lease_token=NULL, lease_until_ms=NULL, " +
-        "last_error_code=?, admission_id=CASE WHEN ? THEN NULL ELSE admission_id END, " +
+        "last_error_code=?, next_attempt_ms=?, " +
+        "admission_id=CASE WHEN ? THEN NULL ELSE admission_id END, " +
         "expected_json=CASE WHEN ? THEN NULL ELSE expected_json END, " +
         "scheduler_assertion=CASE WHEN ? THEN NULL ELSE scheduler_assertion END, " +
         "directory_receipt=CASE WHEN ? THEN NULL ELSE directory_receipt END, " +
         "grant_token=CASE WHEN ? THEN NULL ELSE grant_token END, " +
         "grant_expires_at=CASE WHEN ? THEN NULL ELSE grant_expires_at END, updated_at=? " +
         "WHERE intent_id=? AND status='PROCESSING' AND lease_token=?",
-        retryable ? "PENDING" : "BLOCKED", code,
+        shouldRetry ? "PENDING" : "BLOCKED", code, nextAttemptMs,
         clearProofs ? 1 : 0, clearProofs ? 1 : 0, clearProofs ? 1 : 0,
         clearProofs ? 1 : 0, clearProofs ? 1 : 0, clearProofs ? 1 : 0,
         now, intentId, leaseToken,

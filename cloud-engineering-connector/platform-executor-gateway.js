@@ -308,10 +308,10 @@ export async function handlePlatformExecutorRequest(request, env) {
     if (operation === "reconcile-claim") {
       validateReconcile(body);
       const scope = { tenantId: body.tenantId, projectId: body.projectId, taskId: body.taskId };
-      const assertion = await workerAssertion(env, executor.workerId, "reconcileExecutionClaim", scope, {
+      const assertion = await workerAssertion(env, executor.workerId, "claimTask", scope, {
         claimOperationId: body.claimOperationId,
       });
-      const result = await ledger.reconcileExecutionClaim({
+      const result = await ledger.claimTask({
         workerId: executor.workerId,
         workerAssertion: assertion,
         tenantId: body.tenantId,

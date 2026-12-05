@@ -184,6 +184,23 @@ test("Executor cannot transition a Task directly to COMPLETED", async () => {
   assert.equal(calls.length, 0);
 });
 
+test("unauthenticated Executor cannot probe the VERIFYING verifier gate", async () => {
+  const { env, calls } = makeEnv();
+  const response = await worker.fetch(request("/v1/executor/transition", {
+    tenantId: TENANT_ID,
+    projectId: PROJECT_ID,
+    taskId: TASK_ID,
+    leaseGeneration: 3,
+    expectedVersion: 2,
+    expectedState: "RUNNING",
+    nextState: "VERIFYING",
+    evidence: { resultDigest: "b".repeat(64), artifactRefs: ["artifact://result-1"] },
+  }, "Bearer invalid"), env);
+  assert.equal(response.status, 401);
+  assert.deepEqual(await response.json(), { error: "EXECUTOR_AUTHENTICATION_REQUIRED" });
+  assert.equal(calls.length, 0);
+});
+
 test("VERIFYING fails closed until an independent artifact manifest verifier is configured", async () => {
   const { env, calls } = makeEnv();
   const response = await worker.fetch(request("/v1/executor/transition", {

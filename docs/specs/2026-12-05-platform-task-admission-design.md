@@ -73,6 +73,16 @@ Validation:
 5. JTI replay is rejected at the Signer issuance boundary.
 6. A caller-supplied identity field or a static helper allowlist is not proof of actual Scheduler provenance. The source of the assertion key and invocation path must be separately authenticated and threat-reviewed.
 
+
+
+### 4.1 Trusted Scheduler deployment boundary
+
+The Scheduler Assertion MUST use an asymmetric Ed25519 workload keypair. The private key is available only to a dedicated Scheduler Worker deployment whose entrypoint has no public `fetch` handler, no public route, and no webhook-triggered path. It is invoked only by the platform-controlled scheduled Workflow/Cron mechanism. The Platform Admission Signer stores only the Scheduler public-key set and verifies the assertion; it must never possess the Scheduler private key. The Scheduler private key is provisioned as a protected Worker secret only in the Scheduler deployment and is never placed in the public connector Worker or repository.
+
+The scheduled Workflow must require platform-generated schedule metadata and reject API/event-triggered invocations without that metadata. The Scheduler signs the exact canonical request digest and fixed operation, tenant/project/task/admission identifiers, audience, issuer, issue/expiry window, key ID, and unique JTI. The Signer verifies the Ed25519 signature and the expected scheduled-workflow identity. The public connector Worker must not have a code path or key material that can mint Scheduler Assertions.
+
+A Service Binding is used only as a private transport path to the Signer. It is not itself proof of caller identity, and Cloudflare Access context must not be assumed to propagate through it. The Signer accepts only a valid Scheduler Assertion and Directory Receipt, regardless of transport. Any future change to the Scheduler deployment entrypoint, routes, triggers, key access, or binding is a security-sensitive change requiring hostile review.
+
 ## 5. TenantDirectory Policy Decision Receipt
 
 TenantDirectory evaluates the current membership and project policy at its own authority boundary. An `allow` receipt is signed using a Directory-specific key and is addressed to the Platform Admission Signer.

@@ -622,3 +622,16 @@ Integration is not complete merely because files exist, PRs are mergeable, or in
 - [ ] Record source-supported, test-supported, runtime-observed, and unknown claims separately. CI green is not runtime acceptance or independent review.
 - [ ] Produce a hostile-review report with finding IDs, severity, exploit preconditions, counter-evidence, remediation commit, regression test, and residual risk.
 - [ ] Final disposition is GO only when all mandatory gates are evidenced; otherwise remain NO-GO with exact blockers. No merge/deploy/live operation is implied.
+
+
+## Cross-repository source audit findings — 2026-12-05
+
+The exact-ref audit is recorded in `docs/evidence/2026-12-05-cross-repository-source-contract-audit.md`. It establishes the following implementation blockers from source, not assumptions:
+
+- **BRAIN-TENANT-01:** Backend PR #19 still authenticates a shared `API_TOKEN`; inspected BrainEntry create/recent/search/stats/delete routes do not show server-derived tenant identity or tenant-scoped predicates. The actual database schema/RLS/session setup remains unverified, so database-enforced isolation is UNKNOWN rather than presumed absent or present. No migration/backfill is authorized.
+- **HUB-SEMANTIC-01:** MCP Hub exposes semantic/keyword/hybrid search, while Backend explicitly returns HTTP 501 for semantic mode. Product behavior remains owner-unresolved; no silent fallback is permitted.
+- **OPENCLAW-UPSTREAM-01:** OpenClaw PR #4 is a large upstream sync (13,052 changed files; file-list API only returned a 3,000-path sample) and PR #4/#5 have no exact-head workflow runs. PR #4 package metadata reports 2026.12.1, state schema 41, agent schema 43, and Node `>=24.16.0 <25 || >=26.1.0`. Keep both candidates blocked until exact CI and update/migration compatibility are proven.
+- Backend PR #2 exact-head Root CI and org-policy runs fail on Production Checklist enforcement; Backend PR #19 exact-head CI/org-policy/Quality Gate runs succeeded but remain stacked on #2. The dependency is not cleared by the #19 green checks.
+- MCP Hub PR #54 exact-head Hub CI and pinned Backend integration succeeded; this is contract evidence only, not tenant isolation or semantic-search evidence.
+
+The cross-repository program remains NO-GO until each dependency is repaired and verified on immutable producer/consumer SHAs. The unresolved semantic-search and OpenClaw executor-tenancy decisions remain hard gates for their dependent implementation only.

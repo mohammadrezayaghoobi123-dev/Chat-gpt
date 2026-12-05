@@ -31,6 +31,18 @@ async function createAssignedTask(instance, taskId) {
   });
 }
 
+async function claimAssertionFor(workerId, taskId, claimOperationId, now) {
+  return createAgentWorkerAssertion(KEY_SET, "test", {
+    subject: workerId,
+    operation: "claimTask",
+    tenantId: TENANT_ID,
+    projectId: PROJECT_ID,
+    taskId,
+    claimOperationId,
+    nowMs: now,
+  });
+}
+
 async function assertionFor(workerId, taskId, now) {
   return createAgentWorkerAssertion(KEY_SET, "test", {
     subject: workerId,
@@ -396,4 +408,95 @@ describe("OrchestratorLedger Executor outcome lease release", () => {
       });
     },
   );
+});
+
+
+describe("OrchestratorLedger claim admission-integrity boundary", () => {
+  it("rejects a Task input hash mismatch before issuing a Lease or execution-start intent", async () => {
+    const ledger = ledgerFor("claim-integrity-input-hash");
+    await runInDurableObject(ledger, async instance => {
+      const taskId = "claim-integrity-input-hash-task";
+      await createAssignedTask(instance, taskId);
+      instance.ctx.storage.sql.exec(
+        "UPDATE orchestrator_tasks SET input_hash = ? WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
+        "e".repeat(64), taskId, TENANT_ID, PROJECT_ID,
+      );
+      const now = NOW + 1;
+      const claimOperationId = "claim-integrity-input-hash-operation";
+      const workerAssertion = await claimAssertionFor(WORKER_ID, taskId, claimOperationId, now);
+      const result = await instance.claimTask({
+        taskId, tenantId: TENANT_ID, projectId: PROJECT_ID,
+        workerId: WORKER_ID, workerAssertion, claimOperationId, leaseMs: 30_000, now,
+      });
+      expect(result).toEqual({ claimed: false, reason: "LEDGER_INTEGRITY_ERROR" });
+      expect(instance.ctx.storage.sql.exec(
+        "SELECT worker_id, lease_generation FROM orchestrator_execution_leases WHERE task_id = ?",
+        taskId,
+      ).toArray()[0]).toMatchObject({ worker_id: null, lease_generation: 0 });
+      expect(instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_execution_start_attempts WHERE task_id = ?",
+        taskId,
+      ).one().count).toBe(0);
+    });
+  });
+
+  it("rejects Task JSON that disagrees with indexed state/version before issuing a Lease", async () => {
+    const ledger = ledgerFor("claim-integrity-task-metadata");
+    await runInDurableObject(ledger, async instance => {
+      const taskId = "claim-integrity-task-metadata-task";
+      await createAssignedTask(instance, taskId);
+      instance.ctx.storage.sql.exec(
+        "UPDATE orchestrator_tasks SET task_json = json_set(task_json, '$.state', 'RUNNING', '$.version', 2) WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
+        taskId, TENANT_ID, PROJECT_ID,
+      );
+      const now = NOW + 1;
+      const claimOperationId = "claim-integrity-task-metadata-operation";
+      const workerAssertion = await claimAssertionFor(WORKER_ID, taskId, claimOperationId, now);
+      const result = await instance.claimTask({
+        taskId, tenantId: TENANT_ID, projectId: PROJECT_ID,
+        workerId: WORKER_ID, workerAssertion, claimOperationId, leaseMs: 30_000, now,
+      });
+      expect(result).toEqual({ claimed: false, reason: "LEDGER_INTEGRITY_ERROR" });
+      expect(instance.ctx.storage.sql.exec(
+        "SELECT worker_id, lease_generation FROM orchestrator_execution_leases WHERE task_id = ?",
+        taskId,
+      ).toArray()[0]).toMatchObject({ worker_id: null, lease_generation: 0 });
+      expect(instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_execution_start_attempts WHERE task_id = ?",
+        taskId,
+      ).one().count).toBe(0);
+    });
+  });
+
+  it("revalidates Task and Admission Receipt integrity before replaying a committed claim", async () => {
+    const ledger = ledgerFor("claim-integrity-replay");
+    await runInDurableObject(ledger, async instance => {
+      const taskId = "claim-integrity-replay-task";
+      await createAssignedTask(instance, taskId);
+      const claimOperationId = "claim-integrity-replay-operation";
+      const firstNow = NOW + 1;
+      const firstAssertion = await claimAssertionFor(WORKER_ID, taskId, claimOperationId, firstNow);
+      const first = await instance.claimTask({
+        taskId, tenantId: TENANT_ID, projectId: PROJECT_ID,
+        workerId: WORKER_ID, workerAssertion: firstAssertion,
+        claimOperationId, leaseMs: 30_000, now: firstNow,
+      });
+      expect(first).toMatchObject({ claimed: true });
+      instance.ctx.storage.sql.exec(
+        "UPDATE orchestrator_tasks SET input_hash = ? WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
+        "f".repeat(64), taskId, TENANT_ID, PROJECT_ID,
+      );
+      const replayNow = firstNow + 1;
+      const replayAssertion = await claimAssertionFor(WORKER_ID, taskId, claimOperationId, replayNow);
+      const replay = await instance.claimTask({
+        taskId, tenantId: TENANT_ID, projectId: PROJECT_ID,
+        workerId: WORKER_ID, workerAssertion: replayAssertion,
+        claimOperationId, leaseMs: 30_000, now: replayNow,
+      });
+      expect(replay.claimed).toBe(false);
+      expect(["CLAIM_OPERATION_NOT_ACTIVE", "LEDGER_INTEGRITY_ERROR"]).toContain(replay.reason);
+      expect(replay).not.toHaveProperty("task");
+      expect(replay).not.toHaveProperty("executionPermitJti");
+    });
+  });
 });

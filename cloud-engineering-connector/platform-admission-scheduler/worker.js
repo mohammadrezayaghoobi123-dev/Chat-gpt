@@ -249,6 +249,13 @@ export class AdmissionIntentQueue extends DurableObject {
         }
         return { accepted: true, replayed: true, intentId: existing.intent_id, status: existing.status };
       }
+      const existingTask = sql.exec(
+        "SELECT intent_id FROM platform_admission_intents WHERE tenant_id=? AND project_id=? AND task_id=?",
+        input.tenantId, input.projectId, input.task.taskId,
+      ).toArray()[0];
+      if (existingTask) {
+        return { accepted: false, conflict: true, reason: "INTENT_TASK_ID_ALREADY_EXISTS" };
+      }
       const pendingCount = Number(sql.exec(
         "SELECT COUNT(*) AS count FROM platform_admission_intents WHERE status IN ('PENDING','PROCESSING')",
       ).one().count);
@@ -359,7 +366,8 @@ export class AdmissionIntentQueue extends DurableObject {
       const sql = this.ctx.storage.sql;
       const update = sql.exec(
         "UPDATE platform_admission_intents SET status='COMPLETED', result_json=?, lease_token=NULL, " +
-        "lease_until_ms=NULL, last_error_code=NULL, updated_at=? " +
+        "lease_until_ms=NULL, last_error_code=NULL, expected_json=NULL, scheduler_assertion=NULL, " +
+        "directory_receipt=NULL, grant_token=NULL, grant_expires_at=NULL, updated_at=? " +
         "WHERE intent_id=? AND status='PROCESSING' AND lease_token=?",
         canonicalJson(result), now, intentId, leaseToken,
       );

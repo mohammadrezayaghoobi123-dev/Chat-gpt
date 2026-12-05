@@ -12,6 +12,8 @@ function requireFunction(name) {
 async function makeTaskAdmissionGrant(keys, expected) {
   const proofs = await createPlatformAdmissionProofFixture(expected, expected.nowMs ?? expected.issuedAt * 1000);
   expected.requestDigest = proofs.requestDigest;
+  expected.schedulerAssertionDigest = proofs.schedulerAssertionDigest;
+  expected.directoryReceiptDigest = proofs.directoryReceiptDigest;
   return requireFunction("createTaskAdmissionGrant")(
     keys.privateKeys,
     "test",
@@ -136,6 +138,9 @@ test("issues an Ed25519 admission grant and verifies the exact tenant, project, 
     policyRuleResourceDigest: expected.policyRuleResourceDigest,
     policyDecisionId: expected.policyDecisionId,
     admissionId: expected.admissionId,
+    requestDigest: expected.requestDigest,
+    schedulerAssertionDigest: expected.schedulerAssertionDigest,
+    directoryReceiptDigest: expected.directoryReceiptDigest,
     jti: expected.jti,
     iat: expected.issuedAt,
     exp: expected.expiresAt,

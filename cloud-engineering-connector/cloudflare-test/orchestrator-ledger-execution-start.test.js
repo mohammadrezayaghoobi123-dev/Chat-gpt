@@ -89,7 +89,7 @@ async function claim(instance, taskId, now, workerAssertion, leaseMs = 30_000,
 
 function leaseRow(instance, taskId) {
   return instance.ctx.storage.sql.exec(
-    "SELECT task_id, worker_id, lease_generation, lease_until, updated_at, tenant_id, project_id FROM orchestrator_execution_leases WHERE task_id = ?",
+    "SELECT task_id, worker_id, lease_generation, lease_until, updated_at, tenant_id, project_id, start_reservation_id, execution_permit_jti FROM orchestrator_execution_leases WHERE task_id = ?",
     taskId,
   ).toArray()[0] ?? null;
 }

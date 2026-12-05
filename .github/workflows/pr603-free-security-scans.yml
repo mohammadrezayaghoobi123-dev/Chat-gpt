@@ -1,0 +1,92 @@
+name: PR 603 Free Security Scans
+
+on:
+  push:
+    branches:
+      - feature/platform-admission-executor-integrated-20261205
+    paths:
+      - "cloud-engineering-connector/**"
+      - ".github/workflows/pr603-free-security-scans.yml"
+  pull_request:
+    branches:
+      - feature/admission-queue-capacity-atomic-20261205
+    paths:
+      - "cloud-engineering-connector/**"
+      - ".github/workflows/pr603-free-security-scans.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr603-free-security-scans-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  semgrep-ce:
+    name: Semgrep CE baseline (connector only)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Install pinned Semgrep CE
+        run: |
+          python3 -m venv "$RUNNER_TEMP/semgrep-venv"
+          "$RUNNER_TEMP/semgrep-venv/bin/python" -m pip install --no-cache-dir --disable-pip-version-check "semgrep==1.188.0"
+          echo "$RUNNER_TEMP/semgrep-venv/bin" >> "$GITHUB_PATH"
+
+      - name: Run Semgrep community security baseline
+        run: |
+          semgrep scan \
+            --config=p/security-audit \
+            --metrics=off \
+            --json \
+            --output="$RUNNER_TEMP/semgrep-results.json" \
+            cloud-engineering-connector
+
+      - name: Print compact finding inventory
+        if: always()
+        run: |
+          python3 - "$RUNNER_TEMP/semgrep-results.json" <<'PY'
+          import json
+          import pathlib
+          import sys
+
+          result_path = pathlib.Path(sys.argv[1])
+          if not result_path.exists():
+              print("Semgrep result inventory unavailable; scan did not produce JSON.")
+              raise SystemExit(1)
+
+          payload = json.loads(result_path.read_text(encoding="utf-8"))
+          results = payload.get("results", [])
+          print(f"Semgrep CE baseline findings: {len(results)}")
+          for item in results:
+              extra = item.get("extra", {})
+              start = item.get("start", {})
+              message = " ".join(str(extra.get("message", "")).split())
+              print(
+                  f"{extra.get('severity', 'UNKNOWN')} "
+                  f"{item.get('check_id', 'UNKNOWN')} "
+                  f"{item.get('path', '?')}:{start.get('line', '?')} "
+                  f"{message[:220]}"
+              )
+          PY
+
+  osv-scanner:
+    name: OSV Scanner dependency gate (connector only)
+    uses: google/osv-scanner-action/.github/workflows/osv-scanner-reusable.yml@87a33814e525266e92b7ecaa23a9743ee5a702b8
+    with:
+      scan-args: |-
+        -r ./cloud-engineering-connector
+      upload-sarif: false
+      fail-on-vuln: true
+    permissions:
+      actions: read
+      contents: read
+      security-events: write

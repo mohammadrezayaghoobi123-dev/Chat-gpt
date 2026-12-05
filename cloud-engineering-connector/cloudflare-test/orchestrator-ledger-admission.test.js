@@ -62,6 +62,7 @@ async function makeAdmissionFixture({ suffix = crypto.randomUUID(), taskId, tena
     policyDecisionId: "policy-decision-" + suffix,
     ...(action ? { action, resourceDigest: resourceDigest ?? taskDigest } : {}),
     admissionId: admissionId ?? "admission-" + suffix,
+    signerKeysetVersion: 1,
     jti: jti ?? "admission-jti-" + crypto.randomUUID(),
     issuedAt,
     expiresAt: issuedAt + 60,
@@ -77,6 +78,8 @@ async function makeAdmissionFixture({ suffix = crypto.randomUUID(), taskId, tena
     idempotencyKey: idempotency,
     inputHash: hash,
     publicKeys,
+    keyStatus: JSON.stringify({ test: { status: "active" } }),
+    keysetVersion: "1",
     grant,
     claims,
     digest: await taskAdmissionGrantDigest(grant),
@@ -140,6 +143,8 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
     await runInDurableObject(ledger, async instance => {
       instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
       instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_KEY_STATUS = fixture.keyStatus;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_KEYSET_VERSION = fixture.keysetVersion;
       const before = {
         tasks: tableCount(instance, "orchestrator_tasks"),
         receipts: tableCount(instance, "orchestrator_task_admission_receipts"),

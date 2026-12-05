@@ -115,7 +115,7 @@ async function schedulerSigningFixture() {
   const now = Date.now();
   const task = testTask();
   const principalId = "service:shared-mcp-bearer";
-  const idempotencyKey = "scheduler-idem-0001";
+  const idempotencyKey = "sched-idem-1";
   const inputHash = await digest(canonical({
     version: 1,
     principalId,
@@ -157,7 +157,7 @@ test("Scheduler fetch accepts only a timestamped HMAC-authenticated intent and n
   const queue = makeQueueStub();
   const task = testTask();
   const principalId = "service:shared-mcp-bearer";
-  const idempotencyKey = "scheduler-fetch-idem-0001";
+  const idempotencyKey = "sched-fetch-1";
   const inputHash = await digest(canonical({ version: 1, principalId, idempotencyKey, task }));
   const intent = { principalId, tenantId: task.tenantId, projectId: task.projectId, task, idempotencyKey, inputHash };
   const request = await signedIntake(secret, intent);
@@ -178,7 +178,7 @@ test("Scheduler rejects a forged intake signature before enqueueing any state", 
   const queue = makeQueueStub();
   const task = testTask();
   const principalId = "service:shared-mcp-bearer";
-  const idempotencyKey = "scheduler-forged-idem-0001";
+  const idempotencyKey = "sched-forged-1";
   const inputHash = await digest(canonical({ version: 1, principalId, idempotencyKey, task }));
   const intent = { principalId, tenantId: task.tenantId, projectId: task.projectId, task, idempotencyKey, inputHash };
   const valid = await signedIntake(secret, intent);

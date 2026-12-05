@@ -57,6 +57,7 @@ export async function createPlatformAdmissionProofFixture(expected, nowMs = expe
     membershipVersion: expected.membershipVersion,
     policyScopeEpoch: expected.policyScopeEpoch,
     policyRuleVersion: expected.policyRuleVersion,
+    policyRuleResourceDigest: expected.policyRuleResourceDigest,
     policyDecisionId: expected.policyDecisionId,
     action: expected.action,
     resourceDigest: expected.resourceDigest,

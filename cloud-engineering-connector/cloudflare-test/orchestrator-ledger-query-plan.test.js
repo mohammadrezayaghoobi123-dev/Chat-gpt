@@ -129,20 +129,20 @@ describe("OrchestratorLedger tenant/project query plans", () => {
       const plan = instance.ctx.storage.sql.exec(
         `EXPLAIN QUERY PLAN
          SELECT 1
-         FROM orchestrator_tasks AS task
-         INNER JOIN orchestrator_execution_leases AS lease ON lease.task_id = task.task_id
-         WHERE task.tenant_id = ?
-           AND task.project_id = ?
-           AND lease.tenant_id = ?
+         FROM orchestrator_execution_leases AS lease
+         CROSS JOIN orchestrator_tasks AS task ON task.task_id = lease.task_id
+         WHERE lease.tenant_id = ?
            AND lease.project_id = ?
-           AND task.state IN ('SCHEDULED','RUNNING','VERIFYING')
-           AND COALESCE(json_extract(task.task_json, '$.executorId'), json_extract(task.task_json, '$.assignedAgentId')) = ?
            AND lease.worker_id IS NOT NULL
            AND lease.lease_until <= ?
+           AND task.tenant_id = ?
+           AND task.project_id = ?
+           AND task.state IN ('SCHEDULED','RUNNING','VERIFYING')
+           AND COALESCE(json_extract(task.task_json, '$.executorId'), json_extract(task.task_json, '$.assignedAgentId')) = ?
            AND (? = 0 OR lease.task_id != ? OR lease.lease_generation != ? OR lease.worker_id != ?)
          LIMIT 1`,
-        "tenant-alpha", "project-red", "tenant-alpha", "project-red",
-        "worker-a", 1000, 0, "", -1, "",
+        "tenant-alpha", "project-red", 1000, "tenant-alpha", "project-red",
+        "worker-a", 0, "", -1, "",
       ).toArray();
       const details = plan.map(row => row.detail).join("\\n");
       expect(details).toMatch(/SEARCH lease USING COVERING INDEX [^ ]+ \(tenant_id=\? AND project_id=\? AND lease_until<\?\)/);

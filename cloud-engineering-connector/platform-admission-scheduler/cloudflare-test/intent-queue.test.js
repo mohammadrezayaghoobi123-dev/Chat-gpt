@@ -438,4 +438,77 @@ describe("Platform Admission durable intent queue", () => {
     expect(Number(count)).toBe(200);
   });
 
+
+  it("reconciles UNKNOWN only with lease-fenced, identity-matched positive Ledger evidence", async () => {
+    const queue = queueFor();
+    const input = await intent("scheduler-unknown-reconcile-001");
+    const accepted = await queue.enqueueIntent(input);
+    const processing = (await queue.claimBatch(Date.now(), 1, 5_000))[0];
+    expect(await queue.markUnknown(
+      processing.intentId, processing.leaseToken, "LEDGER_OUTCOME_UNCERTAIN",
+    )).toBe(true);
+
+    const claimed = (await queue.claimUnknownBatch(Date.now(), 1, 5_000))[0];
+    expect(claimed).toMatchObject({
+      intentId: accepted.intentId,
+      tenantId: TENANT,
+      projectId: PROJECT,
+      taskId: input.task.taskId,
+      idempotencyKey: input.idempotencyKey,
+      inputHash: input.inputHash,
+    });
+    const invalidEvidence = {
+      outcome: "COMMITTED",
+      task: { taskId: input.task.taskId, tenantId: TENANT, projectId: PROJECT },
+      receipt: {
+        taskId: input.task.taskId,
+        tenantId: TENANT,
+        projectId: PROJECT,
+        idempotencyKeyDigest: "0".repeat(64),
+        inputHash: input.inputHash,
+        grantDigest: "a".repeat(64),
+      },
+      outboxEventId: "task-admitted-test",
+    };
+    expect(await queue.resolveUnknownCommitted(
+      accepted.intentId, claimed.leaseToken, invalidEvidence,
+    )).toBe(false);
+    expect(await queue.releaseUnknownReconciliation(
+      accepted.intentId, claimed.leaseToken, "LEDGER_RECONCILIATION_CONFLICT",
+    )).toBe(true);
+
+    const secondClaim = (await queue.claimUnknownBatch(Date.now(), 1, 5_000))[0];
+    const validEvidence = {
+      ...invalidEvidence,
+      receipt: {
+        ...invalidEvidence.receipt,
+        idempotencyKeyDigest: await admissionTextDigest(input.idempotencyKey),
+      },
+    };
+    expect(await queue.resolveUnknownCommitted(
+      accepted.intentId, claimed.leaseToken, validEvidence,
+    )).toBe(false);
+    expect(await queue.resolveUnknownCommitted(
+      accepted.intentId, secondClaim.leaseToken, validEvidence,
+    )).toBe(true);
+    expect(await queue.claimBatch(Date.now() + 86_400_000, 10, 60_000)).toHaveLength(0);
+    const row = await runInDurableObject(queue, instance =>
+      instance.ctx.storage.sql.exec(
+        "SELECT status, lease_token, grant_token, scheduler_assertion, directory_receipt, result_json " +
+        "FROM platform_admission_intents WHERE intent_id=?",
+        accepted.intentId,
+      ).one(),
+    );
+    expect(row.status).toBe("COMPLETED");
+    expect(row.lease_token).toBeNull();
+    expect(row.grant_token).toBeNull();
+    expect(row.scheduler_assertion).toBeNull();
+    expect(row.directory_receipt).toBeNull();
+    expect(JSON.parse(row.result_json)).toMatchObject({
+      outcome: "COMMITTED",
+      taskId: input.task.taskId,
+      outboxEventId: "task-admitted-test",
+    });
+  });
+
 });

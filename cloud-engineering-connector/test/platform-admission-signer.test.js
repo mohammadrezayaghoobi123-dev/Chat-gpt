@@ -59,10 +59,7 @@ async function makeRequest(overrides = {}) {
     policyRuleResourceDigest: "*",
     policyDecisionId: "policy-signer-test",
     admissionId: "admission-signer-test",
-    jti: "grant-jti-signer-test-0001",
-    issuedAt,
     expiresAt: issuedAt + 120,
-    nowMs,
     ...overrides,
   };
   const proofs = await createPlatformAdmissionProofFixture(expected, nowMs);
@@ -112,6 +109,10 @@ test("independent Platform Admission Signer issues a verifiable grant from trust
     requestDigest: claims.requestDigest,
     schedulerAssertionDigest: claims.schedulerAssertionDigest,
     directoryReceiptDigest: claims.directoryReceiptDigest,
+    jti: claims.jti,
+    issuedAt: claims.iat,
+    expiresAt: claims.exp,
+    nowMs: Date.now(),
   });
   assert.equal(verified.iss, "platform-admission-signer");
   assert.equal(verified.tenantId, fixture.expected.tenantId);

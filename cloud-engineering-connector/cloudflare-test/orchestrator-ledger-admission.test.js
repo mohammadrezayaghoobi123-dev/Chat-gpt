@@ -252,6 +252,22 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
       );
       const replay = await createTask(instance, fixture, { now: Date.now() });
       expect(replay).toEqual({ created: false, reason: "LEDGER_INTEGRITY_ERROR" });
+      expect(instance.getTask({
+        taskId: fixture.task.taskId,
+        tenantId: fixture.task.tenantId,
+        projectId: fixture.task.projectId,
+      })).toBeNull();
+      const reconciliation = await instance.reconcileTaskAdmission({
+        taskId: fixture.task.taskId,
+        tenantId: fixture.task.tenantId,
+        projectId: fixture.task.projectId,
+        idempotencyKey: fixture.idempotencyKey,
+        inputHash: fixture.inputHash,
+      });
+      expect(reconciliation).toEqual({
+        outcome: "INTEGRITY_ERROR",
+        reason: "LEDGER_INTEGRITY_ERROR",
+      });
       expect(tableCount(instance, "orchestrator_tasks")).toBe(1);
       expect(tableCount(instance, "orchestrator_task_admission_receipts")).toBe(1);
       expect(tableCount(instance, "orchestrator_outbox_events")).toBe(1);

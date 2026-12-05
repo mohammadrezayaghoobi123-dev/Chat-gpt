@@ -283,6 +283,31 @@ The current candidate evidence must not be interpreted as proof that the selecte
   - Test supported BrainEntry versions, idempotency conflict behavior, explicit `brain_observe`, omitted observation, and safe error mapping.
   - Expected: Hub remains a client and does not create a second canonical memory store.
 
+## Cross-repository candidate status refresh — 2026-12-05
+
+This fresh read supersedes older PR status snapshots elsewhere in this plan. A green candidate workflow is not an integration/release approval.
+
+| Repository | Candidate | Exact head | Base / dependency | Exact-head CI observation | Disposition |
+|---|---:|---|---|---|---|
+| Chat-gpt | #557 | `b32a6f4a0385a75dc323265b1957dd6fb82b4559` | `main@c17d5385...` | Connector CI #47102891169 SUCCESS; secret scan #47102891035 SUCCESS | DISPUTED; no submitted review; conflicts with #426 |
+| Chat-gpt | #426 | `7763485ade7818ce747e7438d7a9d685a043da55` | `main@919b19ca...` (stale vs current main) | prior exact-head CI exists; branch diverged from #557 | BLOCKED; 265/76 divergence, 11 shared implementation paths |
+| Chat-gpt | #575 | `5525cd44979b67fc42a3a74575f8a8181c4cd954` | base SHA `6be14d4210c0d4fc18a0b987b4ce4b259c813008` | not revalidated in this refresh | UNKNOWN pending exact-head workflow check |
+| Chat-gpt | #578 | `241be44d34dd8cb503e35a680ab0983f60719500` | base SHA `a9e952a7e5d35bec822798dba658c65487f68ff3` | no exact-head CI established in prior check | BLOCKED; stale/misaligned dependency and no exact-head CI |
+| Backend | #2 | `fa99a5e662d8c6d903296af4ee670beb4131df6a` | `main@489d086d...` | Runtime CI and Quality Gate SUCCESS; Root CI and org-policy PR runs #47393252570/#47393252340 FAIL-CLOSED | OPEN/DRAFT; release gates intentionally fail closed; no task/lease/tenant isolation established |
+| Backend | #19 | `5befeb7d08cc9c268e8025b8ff49d2c649268453` | stacked on #2 head `fa99a5e...` | Runtime CI #47403681842 SUCCESS; CI #47403690974 SUCCESS; org-policy #47403690912 SUCCESS; Quality Gate #47403691013 SUCCESS | OPEN/DRAFT; does not remove #2 dependency or prove tenancy/task lifecycle |
+| MCP Hub | #54 | `7ec71e1538de83d657a9ef645892ec45c33a55f2` | `main@07c0a5c...` | Backend integration #47404370507/#47404379794 SUCCESS; Hub CI #47404379765 SUCCESS | OPEN/DRAFT; proves BrainClient integration against pinned Backend #19 only |
+| MCP Hub | #55 | `82d6c64aeccdf892e1d52b852bfdacf22c027f75` | `main@07c0a5c...` | Hub CI #47398170971 and integration #47398171036 SUCCESS | OPEN/DRAFT; semantic search mismatch remains DISPUTED; Backend returns HTTP 501 |
+| OpenClaw | #4 | `6a27c358fd6ccffdaa274b0760eb99085835b588` | `main@2f5bb506...` | no exact-head workflow run or combined status returned | BLOCKED / UNKNOWN; 13,052 changed files, 633,507 additions, 246,178 deletions; upstream sync not accepted |
+| OpenClaw | #5 | `7043062c4542f13678d69e2a11ebf3d9bc5343a7` | stacked on #4 head `6a27c358...` | no exact-head workflow run or combined status returned | BLOCKED / UNKNOWN; test-only change cannot be accepted before its base sync is verified |
+
+### Cross-repository conclusions
+
+- Backend PR #19 depends on Backend PR #2. Hub #54 tests the #19 candidate SHA; it does not make the Backend dependency independently releasable.
+- Hub #55's successful CI does not implement semantic retrieval. The capability remains unsupported at Backend HTTP 501; silent fallback is not permitted.
+- OpenClaw #4/#5 have no exact-head CI evidence in this refresh. Do not treat upstream release identity or a mergeable PR flag as fork verification.
+- Chat-gpt PR #557 is the stronger of the two conflicting Task Admission candidates for its current isolated signer/execution-start stack, but it does not establish a production Platform-global Task Admission grant issuer. It remains unselected pending a reconciled canonical design and independent review.
+- No cross-repository SHA set is currently accepted as one release candidate. Overall integration: INCOMPLETE / NOT RELEASE-READY.
+
 ## Task 5: Define and verify the OpenClaw executor adapter
 
 **Repository boundary:**

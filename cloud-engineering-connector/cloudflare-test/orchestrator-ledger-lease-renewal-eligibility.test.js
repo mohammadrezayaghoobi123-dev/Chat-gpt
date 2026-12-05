@@ -175,8 +175,7 @@ describe("OrchestratorLedger Lease renewal eligibility and fencing", () => {
       });
 
       expect(result).toMatchObject({ updated: false, reason: "LEDGER_INTEGRITY_ERROR" });
-      expect(instance.getTask({ taskId, tenantId: TENANT_ID, projectId: PROJECT_ID }))
-        .toMatchObject({ state: "SCHEDULED", version: 1, executorId: "worker-b" });
+      expect(instance.getTask({ taskId, tenantId: TENANT_ID, projectId: PROJECT_ID })).toBeNull();
     });
   });
 

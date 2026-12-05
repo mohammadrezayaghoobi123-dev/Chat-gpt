@@ -40,8 +40,8 @@ Cloudflare secret `PLATFORM_EXECUTOR_CLIENTS` contains a bounded JSON array of r
 ]
 ```
 
-- `active`: may claim, start, renew, verify, and release.
-- `verify_only`: may renew, verify, and release an already-started Lease; cannot claim or start new work.
+- `active`: may claim, start, renew, and verify.
+- `verify_only`: may renew and verify an already-started Lease; cannot claim or start new work.
 - `revoked`: rejected for every operation.
 - Duplicate key IDs, token digests, or active executor-scope mappings reject the entire registry as misconfigured.
 - Raw tokens are generated offline and stored only in the OpenClaw process environment. The Worker stores only their SHA-256 digests.
@@ -56,8 +56,7 @@ All routes require an active/verify-only credential and derive the scope from it
 | `POST /executor/v1/claim` | `{ claimOperationId }` | `claimTask` | Task + Lease generation + Reservation ID + Permit JTI |
 | `POST /executor/v1/renew` | `{ taskId, leaseGeneration }` | `renewLease` | Renewed Lease or refusal |
 | `POST /executor/v1/start` | `{ taskId, leaseGeneration, expectedVersion }` | `renewLease`, then `transitionTask` | Idempotent `SCHEDULED → RUNNING` |
-| `POST /executor/v1/verify` | `{ taskId, leaseGeneration, expectedVersion, runId, resultDigest, summary, outcome }` | `renewLease`, `transitionTask`, `releaseLease` | `VERIFYING` or `BLOCKED`, then release |
-| `POST /executor/v1/release` | `{ taskId, leaseGeneration }` | `releaseLease` | Released or exact replay |
+| `POST /executor/v1/verify` | `{ taskId, leaseGeneration, expectedVersion, runId, resultDigest, summary, outcome }` | `renewLease`, `transitionTask` | `VERIFYING` or `BLOCKED`; retain the Lease until expiry |
 
 The API never accepts arbitrary transition targets, arbitrary actor identity, arbitrary worker identity, or client-supplied tenant/project scope. Start and verify transitions are idempotent by checking the current Task version/state and matching recorded evidence before retrying.
 

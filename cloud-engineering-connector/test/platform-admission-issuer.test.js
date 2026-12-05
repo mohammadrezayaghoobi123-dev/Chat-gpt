@@ -1,7 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { canonicalJson } from "../orchestrator-protocol.js";
-import { createTaskAdmissionGrant, taskAdmissionRequestDigest, verifyTaskAdmissionGrant } from "../orchestrator-admission.js";
+import { createTaskAdmissionGrant, taskAdmissionRequestDigest, verifyPlatformAdmissionProofs, verifyTaskAdmissionGrant } from "../orchestrator-admission.js";
+import { createPlatformAdmissionProofFixture } from "./platform-admission-proof-fixture.js";
 
 function base64url(bytes) {
   return Buffer.from(bytes).toString("base64url");
@@ -125,6 +126,57 @@ test("final Task Admission Grant construction requires both independently signed
 
   await assert.rejects(
     createTaskAdmissionGrant(privateKeySet, "platform-key-01", grant.expected),
+    error => error?.code === "TASK_ADMISSION_INVALID",
+  );
+});
+
+
+test("accepts matching Scheduler and TenantDirectory signed proofs bound to one canonical request", async () => {
+  const grant = await makeSignedGrant("platform-admission-signer");
+  const proofs = await createPlatformAdmissionProofFixture(grant.expected, grant.expected.nowMs);
+  const verified = await verifyPlatformAdmissionProofs(proofs, grant.expected);
+  assert.equal(verified.requestDigest, proofs.requestDigest);
+  assert.equal(verified.schedulerAssertionDigest, proofs.schedulerAssertionDigest);
+  assert.equal(verified.directoryReceiptDigest, proofs.directoryReceiptDigest);
+});
+
+test("rejects a forged Scheduler Assertion signature", async () => {
+  const grant = await makeSignedGrant("platform-admission-signer");
+  const proofs = await createPlatformAdmissionProofFixture(grant.expected, grant.expected.nowMs);
+  const parts = proofs.schedulerAssertion.split(".");
+  parts[3] = (parts[3][0] === "A" ? "B" : "A") + parts[3].slice(1);
+  await assert.rejects(
+    verifyPlatformAdmissionProofs({ ...proofs, schedulerAssertion: parts.join(".") }, grant.expected),
+    error => error?.code === "TASK_ADMISSION_INVALID",
+  );
+});
+
+test("rejects cross-tenant request substitution and denied Directory policy receipts", async () => {
+  const grant = await makeSignedGrant("platform-admission-signer");
+  const proofs = await createPlatformAdmissionProofFixture(grant.expected, grant.expected.nowMs);
+  await assert.rejects(
+    verifyPlatformAdmissionProofs(proofs, { ...grant.expected, tenantId: "tenant-foreign" }),
+    error => error?.code === "TASK_ADMISSION_INVALID",
+  );
+  const denied = await createPlatformAdmissionProofFixture(
+    grant.expected,
+    grant.expected.nowMs,
+    { directoryDecision: "deny" },
+  );
+  await assert.rejects(
+    verifyPlatformAdmissionProofs(denied, grant.expected),
+    error => error?.code === "TASK_ADMISSION_INVALID",
+  );
+});
+
+test("rejects expired Scheduler and Directory proofs", async () => {
+  const grant = await makeSignedGrant("platform-admission-signer");
+  const proofs = await createPlatformAdmissionProofFixture(grant.expected, grant.expected.nowMs);
+  await assert.rejects(
+    verifyPlatformAdmissionProofs(
+      { ...proofs, nowMs: (grant.expected.expiresAt + 1) * 1000 },
+      grant.expected,
+    ),
     error => error?.code === "TASK_ADMISSION_INVALID",
   );
 });

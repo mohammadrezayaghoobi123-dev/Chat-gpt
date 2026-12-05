@@ -308,6 +308,79 @@ This fresh read supersedes older PR status snapshots elsewhere in this plan. A g
 - Chat-gpt PR #557 is the stronger of the two conflicting Task Admission candidates for its current isolated signer/execution-start stack, but it does not establish a production Platform-global Task Admission grant issuer. It remains unselected pending a reconciled canonical design and independent review.
 - No cross-repository SHA set is currently accepted as one release candidate. Overall integration: INCOMPLETE / NOT RELEASE-READY.
 
+## Corrected implementation baseline — exact source inspection, 2026-12-05
+
+This section corrects an over-broad reading in the earlier Task Admission gap note. PR #557 already contains substantial, tested source-level atomicity; the work below must extend and integrate it, not reimplement it.
+
+### Existing source capabilities confirmed at PR #557 head `b32a6f4a0385a75dc323265b1957dd6fb82b4559`
+
+1. **Task Admission verifier and Ledger-local atomic create are implemented.**
+   - `orchestrator-admission.js` exports `createTaskAdmissionGrant` (line 408) and `verifyTaskAdmissionGrant` (line 483), using Ed25519 and a strict canonical claim set. The signing helper requires a private-key set and active key ID.
+   - `orchestrator-ledger.js` `createTask()` (line 1429) rejects missing grants, verifies the grant against `ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS`, validates the Scheduler worker assertion, rechecks expiry against the effective Ledger clock inside the synchronous transaction, and atomically persists Task, immutable Admission Receipt, Claim Candidate, Outbox event, and assertion consumption.
+   - The Cloudflare test `orchestrator-ledger-admission.test.js` exercises missing grant, claim substitution, replay, idempotency, and atomic persistence. Its fixture directly calls `createTaskAdmissionGrant` with test-generated private keys; that is test evidence, not production issuer evidence.
+
+2. **Execution-start is already a two-DO durable protocol, not a single transaction.**
+   - `orchestrator-ledger.js` implements durable PREPARED execution-start intent, stale-snapshot fencing, and final Ledger-local atomic consumption of permit/worker assertion with Lease and Start Receipt.
+   - `identity/tenant-directory.js` has immutable tenant-bound execution signing-key records, provisioning guards, execution-start reservations, and post-signer-RPC key-state revalidation.
+   - `admission-signer/worker.js` provisions encrypted tenant execution-key envelopes and signs Start Permits after verifying TenantDirectory assertions.
+   - This is a saga/two-phase protocol across independent Durable Objects. It must not be described as cross-DO ACID or exactly-once external execution.
+
+3. **The remaining Task Admission gap is narrower and specific: production grant issuance and trusted Scheduler provenance.**
+   - The inspected production Worker and `orchestrator-core.js` do not expose a production Scheduler path that calls `createTaskAdmissionGrant` or invokes an isolated issuer.
+   - The only located grant-mint call is the Cloudflare test fixture. The Ledger's verifier is present; the production minting authority/invocation chain is not established by these inspected files.
+   - `createScheduledWorkerAssertion` in `orchestrator-worker-identity.js` is a local HMAC minting helper constrained by a static subject/role/operation policy. It does not, by itself, prove that the caller originated from Cloudflare's trusted ScheduledController event path.
+   - Therefore the unresolved work is not “implement Task Admission from scratch”; it is to add and test a production issuer path with independent Scheduler workload provenance, TenantDirectory policy evidence, isolated private-key custody, and versioned public-key lifecycle.
+
+### Required implementation contracts — no implicit distributed transaction
+
+**A. Task admission issuance**
+- Input is a canonical, bounded Task envelope plus authenticated principal, idempotency key and input digest.
+- Scheduler identity must come from an independently verified workload identity, never request JSON, MCP metadata, user-controlled headers or self-asserted Worker ID.
+- TenantDirectory returns a short-lived, signed policy decision bound to tenant/project/principal/action/resource/task digest, membership ID/version, policy epoch/rule/decision ID, idempotency digest, input hash and expiry.
+- An isolated Platform Admission Signer validates both the Scheduler assertion and TenantDirectory decision before signing the Ledger grant. The private key never enters the public Worker, OpenClaw, MCP, repository or CI.
+- Ledger remains the sole atomic consumer: verify signature, key state, scope, time and JTI; then consume JTI and write Task, Admission Receipt, Claim Candidate and Outbox in one SQLite transaction. Invalid input must produce zero writes.
+
+**B. Cross-DO execution-start**
+- Preserve the existing durable intent and reservation protocol.
+- Make the linearization points explicit: Directory transaction commits authorization reservation; Ledger transaction commits Lease + Start Receipt + permit/assertion consumption.
+- On uncertain acknowledgement, retry the same stable operation/reservation identity; never mint a second logical claim.
+- Add deterministic crash-window tests at every RPC/transaction boundary. A Directory reservation without a Ledger Lease is recoverable state, not permission to execute.
+- Do not claim cross-DO atomicity. Use durable state machine, idempotent commands, fencing generations, and reconciliation.
+
+**C. Key lifecycle**
+- Distinguish Platform Task Admission keys from tenant Execution Start keys. No shared key, issuer, audience or authorization semantics by accident.
+- Add authenticated create/rotate/activate/verify-only/revoke operations, monotonic key versions, overlapping verification windows, idempotent recovery and explicit compromise handling.
+- Key-state transition and grant issuance must serialize so a revoked/retired key cannot issue after revocation linearizes.
+- Public key sets expose key ID, algorithm, purpose, status and validity metadata; never private material.
+
+### Required hostile acceptance matrix
+
+| Boundary | Required adversarial case | Required invariant |
+|---|---|---|
+| Scheduler identity | forged subject, replayed assertion, wrong service, expired identity | no policy decision, no grant, no Ledger writes |
+| Directory decision | stale membership/policy epoch, cross-tenant/project substitution, altered resource digest | signer refuses issuance |
+| Signer | public/MCP/OpenClaw invocation, wrong assertion audience, key compromise/revocation race | no unauthorized signature; private key remains isolated |
+| Grant | changed Task digest, JTI replay, wrong issuer/audience/key purpose, expiry/future issue time | zero partial Ledger mutation |
+| Ledger | concurrent duplicate, idempotency conflict, injected SQL failure at each write | exactly one receipt/candidate/outbox set or zero |
+| Cross-DO claim | signer outage, Directory commit + lost response, Ledger abort, DO eviction/restart | same durable intent/reservation recovers; no second generation/side effect |
+| Revocation | revoke-first and reserve-first orderings, key revoked during signer RPC | linearizable result; no post-revocation permit |
+| Executor | unassigned executor, stale lease, permit replay across task/generation | no lease or execution authorization |
+| Recovery | retry storms, clock rollback, stale snapshot, partial outbox delivery | monotonic fencing and deterministic idempotent recovery |
+
+### Integration completion definition
+
+A repository set is not integrated merely because each PR is green. The release candidate must pin immutable SHAs for Backend, Hub, Orchestrator and OpenClaw and prove:
+- producer/consumer schema compatibility and version negotiation;
+- authenticated identity propagation without trusting caller-supplied tenant/user IDs;
+- tenant isolation at both application and database boundaries;
+- Task Admission grant issuance and consumption;
+- execution-start reservation, Lease fencing, revocation and recovery;
+- Outbox delivery as at-least-once with idempotent consumer receipts (never exactly-once external side effects);
+- OpenClaw executor scope, lease ownership and result/evidence submission;
+- end-to-end negative tests and independent review on the exact candidate SHA.
+
+**Current disposition:** Ledger Task Admission verification and Ledger-local atomic Task creation are provisionally supported by source/tests on #557 head. The existing execution-start saga is substantially implemented and tested on #557 head, with remaining lifecycle/observability/recovery gates tracked separately. Production Task Admission issuer and trusted Scheduler provenance remain NOT ESTABLISHED. No code, main branch, live resource, migration or deployment was changed by this correction.
+
 ## Task 5: Define and verify the OpenClaw executor adapter
 
 **Repository boundary:**

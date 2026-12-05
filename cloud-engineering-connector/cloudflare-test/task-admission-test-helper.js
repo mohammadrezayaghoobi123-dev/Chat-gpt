@@ -6,6 +6,7 @@ import {
   taskAdmissionDigest,
 } from "../orchestrator-admission.js";
 import { createScheduledWorkerAssertion } from "../orchestrator-worker-identity.js";
+import { createPlatformAdmissionProofFixture } from "../test/platform-admission-proof-fixture.js";
 import { createTenantDirectoryAdminAssertion } from "../identity/tenant-directory-assertion.js";
 import { createTenantDirectoryAdapters } from "../identity/tenant-directory-adapter.js";
 
@@ -204,7 +205,9 @@ export async function createTaskAdmissionProofs(instance, {
     issuedAt,
     expiresAt: issuedAt + 300,
   };
-  const admissionGrant = await createTaskAdmissionGrant(privateKeySet, workerKid, claims);
+  const admissionProofs = await createPlatformAdmissionProofFixture(claims, Date.now());
+  claims.requestDigest = admissionProofs.requestDigest;
+  const admissionGrant = await createTaskAdmissionGrant(privateKeySet, workerKid, claims, admissionProofs);
   const workerAssertion = await createScheduledWorkerAssertion(workerKeySet, workerKid, {
     subject: "orchestrator-scheduler",
     role: "system",

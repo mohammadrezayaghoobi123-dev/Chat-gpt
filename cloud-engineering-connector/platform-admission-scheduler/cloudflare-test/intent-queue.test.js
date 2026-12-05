@@ -482,7 +482,7 @@ describe("Platform Admission durable intent queue", () => {
       ...invalidEvidence,
       receipt: {
         ...invalidEvidence.receipt,
-        idempotencyKeyDigest: await admissionTextDigest(input.idempotencyKey),
+        idempotencyKeyDigest: await digest(input.idempotencyKey),
       },
     };
     expect(await queue.resolveUnknownCommitted(

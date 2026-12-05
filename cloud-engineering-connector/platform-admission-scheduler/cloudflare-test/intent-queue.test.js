@@ -190,4 +190,42 @@ describe("Platform Admission durable intent queue", () => {
       grant_token: null,
     });
   });
+
+  it("backs off retryable failures and blocks an intent after the bounded attempt budget", async () => {
+    const queue = queueFor();
+    await queue.enqueueIntent(await intent("scheduler-bounded-retry-001"));
+    let claim = (await queue.claimBatch(Date.now(), 1, 5_000))[0];
+    expect(claim.attempt).toBe(1);
+    expect(await queue.release(claim.intentId, claim.leaseToken, {
+      retryable: true,
+      code: "SCHEDULER_DEPENDENCY_UNAVAILABLE",
+    })).toBe(true);
+    expect(await queue.claimBatch(Date.now() + 500, 1, 5_000)).toHaveLength(0);
+
+    for (let attempt = 2; attempt <= 8; attempt += 1) {
+      const row = await runInDurableObject(queue, instance =>
+        instance.ctx.storage.sql.exec(
+          "SELECT next_attempt_ms FROM platform_admission_intents WHERE intent_id=?",
+          claim.intentId,
+        ).one(),
+      );
+      claim = (await queue.claimBatch(Number(row.next_attempt_ms), 1, 5_000))[0];
+      expect(claim.attempt).toBe(attempt);
+      expect(await queue.release(claim.intentId, claim.leaseToken, {
+        retryable: true,
+        code: "SCHEDULER_DEPENDENCY_UNAVAILABLE",
+      })).toBe(true);
+    }
+    const blocked = await runInDurableObject(queue, instance =>
+      instance.ctx.storage.sql.exec(
+        "SELECT status, attempt_count, last_error_code FROM platform_admission_intents WHERE intent_id=?",
+        claim.intentId,
+      ).one(),
+    );
+    expect(blocked.status).toBe("BLOCKED");
+    expect(blocked.attempt_count).toBe(8);
+    expect(blocked.last_error_code).toBe("SCHEDULER_DEPENDENCY_UNAVAILABLE");
+    expect(await queue.claimBatch(Date.now() + 86_400_000, 10, 60_000)).toHaveLength(0);
+  });
+
 });

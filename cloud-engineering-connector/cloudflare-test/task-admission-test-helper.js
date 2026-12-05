@@ -10,6 +10,8 @@ import { createPlatformAdmissionProofFixture } from "../test/platform-admission-
 import { createTenantDirectoryAdminAssertion } from "../identity/tenant-directory-assertion.js";
 import { createTenantDirectoryAdapters } from "../identity/tenant-directory-adapter.js";
 
+const admissionKeyPairs = new Map();
+
 async function provisionExecutionStartSnapshot({
   task, principalId, membershipId, workerKeySet, workerKid, now, action, resourceDigest,
 }) {
@@ -170,14 +172,22 @@ export async function createTaskAdmissionProofs(instance, {
         policyDecisionId: "policy-decision-" + task.taskId,
       };
 
-  const pair = await crypto.subtle.generateKey(
-    { name: "Ed25519" }, true, ["sign", "verify"],
-  );
-  const privateJwk = await crypto.subtle.exportKey("jwk", pair.privateKey);
-  const publicJwk = await crypto.subtle.exportKey("jwk", pair.publicKey);
-  delete privateJwk.alg;
-  delete publicJwk.alg;
-  delete publicJwk.d;
+  let admissionKeyPair = admissionKeyPairs.get(workerKid);
+  if (!admissionKeyPair) {
+    admissionKeyPair = (async () => {
+      const pair = await crypto.subtle.generateKey(
+        { name: "Ed25519" }, true, ["sign", "verify"],
+      );
+      const privateJwk = await crypto.subtle.exportKey("jwk", pair.privateKey);
+      const publicJwk = await crypto.subtle.exportKey("jwk", pair.publicKey);
+      delete privateJwk.alg;
+      delete publicJwk.alg;
+      delete publicJwk.d;
+      return { privateJwk, publicJwk };
+    })();
+    admissionKeyPairs.set(workerKid, admissionKeyPair);
+  }
+  const { privateJwk, publicJwk } = await admissionKeyPair;
 
   const privateKeySet = JSON.stringify({ [workerKid]: privateJwk });
   const publicKeySet = JSON.stringify({ [workerKid]: publicJwk });

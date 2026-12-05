@@ -1881,7 +1881,7 @@ export class OrchestratorLedger extends DurableObject {
         lease.worker_id === workerId &&
         lease.lease_generation > 0 &&
         lease.lease_until > consumedNowMs &&
-        ["SCHEDULED", "RUNNING", "VERIFYING"].includes(task.state),
+        ["SCHEDULED", "RUNNING"].includes(task.state),
       );
       return {
         read: true,
@@ -2002,7 +2002,7 @@ export class OrchestratorLedger extends DurableObject {
         outboxResult = enqueueOutboxInTransaction(sql, normalizedOutboxInput);
         if (outboxResult.conflict) throw fail("Outbox idempotency conflict; task transition rolled back.", "OUTBOX_CONFLICT");
       }
-      if (isTerminalTaskState(next.state)) {
+      if (isTerminalTaskState(next.state) || next.state === "VERIFYING") {
         sql.exec(
           "UPDATE orchestrator_execution_leases SET worker_id = NULL, lease_until = 0, updated_at = ? WHERE task_id = ? AND tenant_id = ? AND project_id = ? AND worker_id = ? AND lease_generation = ?",
           now, taskId, tenantId, projectId, workerId, leaseGeneration,

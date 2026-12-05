@@ -1,0 +1,215 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import worker from "../worker.js";
+import { canonicalJson } from "../orchestrator-protocol.js";
+import { verifyWorkerAssertion } from "../orchestrator-worker-identity.js";
+
+const SECRET = "A".repeat(43);
+const KEY_SET = JSON.stringify({ test: "a".repeat(64) });
+const WORKER_ID = "openclaw-primary";
+const TENANT_ID = "tenant-alpha";
+const PROJECT_ID = "project-red";
+const TASK_ID = "task-001";
+const CLAIM_OPERATION_ID = "claim-operation-001";
+const digest = value => createHash("sha256").update(value).digest("hex");
+
+function makeEnv({ status = "active", rateLimit = async () => ({ success: true }), ledger = {} } = {}) {
+  const calls = [];
+  const stub = Object.fromEntries(Object.entries({
+    async claimTask(input) {
+      calls.push(["claimTask", input]);
+      return {
+        claimed: true, replay: false, workerId: input.workerId,
+        task: { taskId: TASK_ID, tenantId: TENANT_ID, projectId: PROJECT_ID, state: "SCHEDULED", version: 1, executorId: WORKER_ID },
+        leaseGeneration: 3, leaseUntil: Date.now() + 30_000,
+        startReservationId: "reservation-001", executionPermitJti: "esp-test-001",
+        claimOperationId: input.claimOperationId, reconciliationRequired: false,
+      };
+    },
+    async reconcileExecutionClaim(input) {
+      calls.push(["reconcileExecutionClaim", input]);
+      return { reconciled: true, outcome: "COMMITTED", workerId: input.workerId, taskId: TASK_ID, leaseGeneration: 3, leaseUntil: Date.now() + 30_000 };
+    },
+    async renewLease(input) {
+      calls.push(["renewLease", input]);
+      return { renewed: true, leaseGeneration: input.leaseGeneration, leaseUntil: Date.now() + input.leaseMs };
+    },
+    async releaseLease(input) {
+      calls.push(["releaseLease", input]);
+      return { released: true, leaseGeneration: input.leaseGeneration };
+    },
+    async transitionTask(input) {
+      calls.push(["transitionTask", input]);
+      return { updated: true, task: { taskId: input.taskId, state: input.nextState, version: input.expectedVersion + 1 } };
+    },
+    ...ledger,
+  }).entries());
+  const env = {
+    OPENCLAW_EXECUTOR_CREDENTIALS: canonicalJson({
+      "openclaw-kid": {
+        workerId: WORKER_ID,
+        status,
+        credentialSha256: digest(SECRET),
+      },
+    }),
+    LEDGER_WORKER_ASSERTION_KEYS: KEY_SET,
+    LEDGER_WORKER_ASSERTION_ACTIVE_KID: "test",
+    ORCHESTRATOR_LEDGER: {
+      idFromName: name => name,
+      get: name => {
+        assert.equal(name, "platform-task-admission-global-v1");
+        return stub;
+      },
+    },
+    MCP_RATE_LIMITER: { limit: rateLimit },
+  };
+  return { env, calls };
+}
+
+function request(path, body, authorization = "Bearer oec1.openclaw-kid." + SECRET) {
+  return new Request("https://connector.example" + path, {
+    method: "POST",
+    headers: {
+      authorization,
+      "content-type": "application/json",
+    },
+    body: JSON.stringify(body),
+  });
+}
+
+test("Executor claim authenticates per-worker credential and mints a scope-bound Ledger assertion", async () => {
+  const { env, calls } = makeEnv();
+  const response = await worker.fetch(request("/v1/executor/claim", {
+    tenantId: TENANT_ID,
+    projectId: PROJECT_ID,
+    taskId: TASK_ID,
+    claimOperationId: CLAIM_OPERATION_ID,
+    leaseMs: 30_000,
+  }), env);
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.equal(body.claimed, true);
+  assert.equal(body.workerId, WORKER_ID);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0][0], "claimTask");
+  assert.equal(calls[0][1].workerId, WORKER_ID);
+  assert.equal(calls[0][1].tenantId, TENANT_ID);
+  assert.equal(calls[0][1].projectId, PROJECT_ID);
+  assert.equal(calls[0][1].claimOperationId, CLAIM_OPERATION_ID);
+  assert.equal(typeof calls[0][1].workerAssertion, "string");
+  const verified = await verifyWorkerAssertion(KEY_SET, calls[0][1].workerAssertion, {
+    subject: WORKER_ID,
+    role: "agent",
+    operation: "claimTask",
+    tenantId: TENANT_ID,
+    projectId: PROJECT_ID,
+    taskId: TASK_ID,
+    claimOperationId: CLAIM_OPERATION_ID,
+    nowMs: Date.now(),
+  });
+  assert.equal(verified.subject, WORKER_ID);
+});
+
+test("Executor identity cannot be selected by request body", async () => {
+  const { env, calls } = makeEnv();
+  const response = await worker.fetch(request("/v1/executor/claim", {
+    tenantId: TENANT_ID,
+    projectId: PROJECT_ID,
+    taskId: TASK_ID,
+    claimOperationId: CLAIM_OPERATION_ID,
+    leaseMs: 30_000,
+    workerId: "attacker-worker",
+  }), env);
+  assert.equal(response.status, 400);
+  assert.equal(calls.length, 0);
+});
+
+test("shared MCP bearer is not an Executor credential", async () => {
+  const { env, calls } = makeEnv();
+  const response = await worker.fetch(request(
+    "/v1/executor/claim",
+    { tenantId: TENANT_ID, projectId: PROJECT_ID, taskId: TASK_ID, claimOperationId: CLAIM_OPERATION_ID, leaseMs: 30_000 },
+    "Bearer xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+  ), env);
+  assert.equal(response.status, 401);
+  assert.equal(calls.length, 0);
+});
+
+test("drain-only Executor credential cannot claim new work", async () => {
+  const { env, calls } = makeEnv({ status: "drain_only" });
+  const response = await worker.fetch(request("/v1/executor/claim", {
+    tenantId: TENANT_ID,
+    projectId: PROJECT_ID,
+    taskId: TASK_ID,
+    claimOperationId: CLAIM_OPERATION_ID,
+    leaseMs: 30_000,
+  }), env);
+  assert.equal(response.status, 403);
+  assert.equal(calls.length, 0);
+});
+
+test("Executor lease renewal is fenced by the server-mapped worker identity", async () => {
+  const { env, calls } = makeEnv();
+  const response = await worker.fetch(request("/v1/executor/renew", {
+    tenantId: TENANT_ID,
+    projectId: PROJECT_ID,
+    taskId: TASK_ID,
+    leaseGeneration: 3,
+    leaseMs: 30_000,
+  }), env);
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { renewed: true, leaseGeneration: 3, leaseUntil: assert.any });
+  assert.equal(calls[0][0], "renewLease");
+  assert.equal(calls[0][1].workerId, WORKER_ID);
+  assert.equal(calls[0][1].leaseGeneration, 3);
+});
+
+test("Executor cannot transition a Task directly to COMPLETED", async () => {
+  const { env, calls } = makeEnv();
+  const response = await worker.fetch(request("/v1/executor/transition", {
+    tenantId: TENANT_ID,
+    projectId: PROJECT_ID,
+    taskId: TASK_ID,
+    leaseGeneration: 3,
+    expectedVersion: 2,
+    expectedState: "RUNNING",
+    nextState: "COMPLETED",
+    evidence: { resultDigest: "b".repeat(64) },
+  }), env);
+  assert.equal(response.status, 403);
+  assert.equal(calls.length, 0);
+});
+
+test("Executor can submit a result for independent verification, never self-complete", async () => {
+  const { env, calls } = makeEnv();
+  const response = await worker.fetch(request("/v1/executor/transition", {
+    tenantId: TENANT_ID,
+    projectId: PROJECT_ID,
+    taskId: TASK_ID,
+    leaseGeneration: 3,
+    expectedVersion: 2,
+    expectedState: "RUNNING",
+    nextState: "VERIFYING",
+    evidence: { resultDigest: "b".repeat(64), artifactRefs: ["artifact://result-1"] },
+  }), env);
+  assert.equal(response.status, 200);
+  assert.equal(calls[0][0], "transitionTask");
+  assert.equal(calls[0][1].nextState, "VERIFYING");
+  assert.deepEqual(calls[0][1].actor, {
+    id: WORKER_ID, role: "agent", authenticated: true, identityVerified: true,
+  });
+});
+
+test("Executor rate limiting fails closed", async () => {
+  const { env, calls } = makeEnv({ rateLimit: async () => { throw new Error("unavailable"); } });
+  const response = await worker.fetch(request("/v1/executor/claim", {
+    tenantId: TENANT_ID,
+    projectId: PROJECT_ID,
+    taskId: TASK_ID,
+    claimOperationId: CLAIM_OPERATION_ID,
+    leaseMs: 30_000,
+  }), env);
+  assert.equal(response.status, 503);
+  assert.equal(calls.length, 0);
+});

@@ -341,4 +341,68 @@ describe("Platform Admission durable intent queue", () => {
     });
   });
 
+
+  it("enforces the tenant active quota across multiple projects", async () => {
+    const queue = queueFor();
+    await runInDurableObject(queue, instance => {
+      const sql = instance.ctx.storage.sql;
+      for (let index = 0; index < 500; index += 1) {
+        const projectId = index % 3 === 0 ? PROJECT
+          : index % 3 === 1 ? "project-tenant-quota-a" : "project-tenant-quota-b";
+        sql.exec(
+          "INSERT INTO platform_admission_intents (" +
+          "intent_id, tenant_id, project_id, task_id, principal_id, idempotency_digest, " +
+          "idempotency_key, input_hash, payload_digest, task_json, status, attempt_count, created_at, updated_at" +
+          ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING', 0, ?, ?)",
+          "seed-tenant-" + index, TENANT, projectId, "seed-tenant-task-" + index, PRINCIPAL,
+          "seed-tenant-digest-" + index, "seed-tenant-key-" + index, "a".repeat(64), "b".repeat(64),
+          "{}", Date.now(), Date.now(),
+        );
+      }
+    });
+    const rejected = await queue.enqueueIntent(await intent(
+      "tenant-quota-overflow",
+      task("tenant-quota-overflow-task"),
+    ));
+    expect(rejected).toEqual({
+      accepted: false,
+      busy: true,
+      reason: "INTENT_TENANT_CAPACITY_REACHED",
+    });
+  });
+
+  it("fails closed at the retained-record limit without deleting terminal history", async () => {
+    const queue = queueFor();
+    await runInDurableObject(queue, instance => {
+      const sql = instance.ctx.storage.sql;
+      for (let batch = 0; batch < 25; batch += 1) {
+        sql.exec(
+          "WITH RECURSIVE seq(x) AS (" +
+          "SELECT 1 UNION ALL SELECT x + 1 FROM seq WHERE x < 1000" +
+          ") INSERT INTO platform_admission_intents (" +
+          "intent_id, tenant_id, project_id, task_id, principal_id, idempotency_digest, " +
+          "idempotency_key, input_hash, payload_digest, task_json, status, attempt_count, created_at, updated_at" +
+          ") SELECT printf('retained-%d-%d', ?, x), ?, ?, printf('retained-task-%d-%d', ?, x), ?, " +
+          "printf('retained-digest-%d-%d', ?, x), printf('retained-key-%d-%d', ?, x), ?, ?, '{}', " +
+          "'COMPLETED', 1, ?, ? FROM seq",
+          batch, TENANT, PROJECT, batch, PRINCIPAL, batch, batch,
+          "a".repeat(64), "b".repeat(64), Date.now(), Date.now(),
+        );
+      }
+    });
+    const rejected = await queue.enqueueIntent(await intent(
+      "retained-capacity-overflow",
+      task("retained-capacity-overflow-task"),
+    ));
+    const retained = await runInDurableObject(queue, instance =>
+      instance.ctx.storage.sql.exec("SELECT COUNT(*) AS count FROM platform_admission_intents").one().count,
+    );
+    expect(rejected).toEqual({
+      accepted: false,
+      busy: true,
+      reason: "INTENT_QUEUE_STORAGE_CAPACITY_REACHED",
+    });
+    expect(Number(retained)).toBe(25_000);
+  });
+
 });

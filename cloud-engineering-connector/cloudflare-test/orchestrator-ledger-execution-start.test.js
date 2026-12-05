@@ -1211,6 +1211,86 @@ describe("OrchestratorLedger atomic execution-start reservation", () => {
     });
   });
 
+  it("does not replay a committed claim after Admission Receipt integrity changes before Ledger commit", async () => {
+    const ledger = ledgerFor("execution-start-replay-admission-integrity");
+    const taskId = "execution-start-replay-admission-integrity-task";
+    const claimOperationId = "claim-operation-replay-admission-integrity-" + taskId;
+
+    await runInDurableObject(ledger, async instance => {
+      const { now } = await makeTask(instance, taskId);
+      const claimNow = Math.max(now + 1, Date.now());
+      const assertions = await Promise.all([
+        agentAssertion("claimTask", taskId, claimNow, claimOperationId),
+        agentAssertion("claimTask", taskId, claimNow, claimOperationId),
+      ]);
+      const originalNamespace = instance.env.TENANT_DIRECTORY;
+      let calls = 0;
+      let signalBothDirectoryResponses;
+      const bothDirectoryResponses = new Promise(resolve => {
+        signalBothDirectoryResponses = resolve;
+      });
+      let releaseSecondResponse;
+      const secondResponseGate = new Promise(resolve => {
+        releaseSecondResponse = resolve;
+      });
+      instance.env.TENANT_DIRECTORY = {
+        idFromName: name => originalNamespace.idFromName(name),
+        get: id => {
+          const directory = originalNamespace.get(id);
+          return {
+            reserveExecutionStart: async input => {
+              const callIndex = ++calls;
+              const result = await directory.reserveExecutionStart(input);
+              if (calls === 2) signalBothDirectoryResponses();
+              await bothDirectoryResponses;
+              if (callIndex === 2) await secondResponseGate;
+              return result;
+            },
+          };
+        },
+      };
+
+      const claimInput = assertion => ({
+        workerId: WORKER_ID,
+        workerAssertion: assertion,
+        claimOperationId,
+        leaseMs: 30_000,
+        now: claimNow,
+        taskId,
+        tenantId: TENANT_ID,
+        projectId: PROJECT_ID,
+      });
+      const firstPromise = instance.claimTask(claimInput(assertions[0]));
+      const secondPromise = instance.claimTask(claimInput(assertions[1]));
+      let first;
+      try {
+        await bothDirectoryResponses;
+        first = await firstPromise;
+        expect(first).toMatchObject({ claimed: true, leaseGeneration: 1 });
+        instance.ctx.storage.sql.exec(
+          "UPDATE orchestrator_tasks SET input_hash = ? WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
+          "c".repeat(64), taskId, TENANT_ID, PROJECT_ID,
+        );
+      } finally {
+        releaseSecondResponse();
+        instance.env.TENANT_DIRECTORY = originalNamespace;
+      }
+      const second = await secondPromise;
+      expect(second).toEqual({ claimed: false, reason: "EXECUTION_START_STALE" });
+      expect(leaseRow(instance, taskId)).toMatchObject({
+        worker_id: WORKER_ID,
+        lease_generation: 1,
+        start_reservation_id: first.startReservationId,
+        execution_permit_jti: first.executionPermitJti,
+      });
+      expect(startReceiptRows(instance, taskId)).toHaveLength(1);
+      expect(instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions WHERE jti IN (?, ?)",
+        assertionJti(assertions[0]), assertionJti(assertions[1]),
+      ).one().count).toBe(1);
+    });
+  });
+
   it("fences a pre-v17 active Lease once and rejects the old Worker after migration", async () => {
     const ledger = ledgerFor("execution-start-v17-legacy-lease-fence");
     await runInDurableObject(ledger, async instance => {

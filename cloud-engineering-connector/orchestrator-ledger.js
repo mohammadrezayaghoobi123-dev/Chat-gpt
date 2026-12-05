@@ -2995,8 +2995,16 @@ export class OrchestratorLedger extends DurableObject {
         "SELECT * FROM orchestrator_execution_start_receipts WHERE start_reservation_id = ?",
         startReservationId,
       ).toArray()[0];
+      const currentIntegrity = taskAdmissionIntegrityFromRows(
+        currentTaskRow,
+        currentReceiptRow ? [currentReceiptRow] : [],
+        { taskId: preflight.taskId, tenantId, projectId },
+      );
+      const currentSnapshotMatches = currentIntegrity.valid &&
+        currentTaskRow.task_json === preflight.taskJson &&
+        canonicalJson(currentIntegrity.admissionReceipt) === preflight.admissionReceiptJson;
       if (committedReceipt) {
-        if (currentLease && currentLease.worker_id === workerId &&
+        if (currentSnapshotMatches && currentLease && currentLease.worker_id === workerId &&
             currentLease.lease_generation === committedReceipt.lease_generation &&
             currentLease.start_reservation_id === committedReceipt.start_reservation_id &&
             currentLease.execution_permit_jti === committedReceipt.permit_jti &&
@@ -3006,7 +3014,7 @@ export class OrchestratorLedger extends DurableObject {
           return {
             claimed: true,
             replay: true,
-            task: currentTaskRow ? taskFromRow(currentTaskRow) : preflight.taskProjection,
+            task: currentIntegrity.task,
             admissionReceipt: preflight.admissionReceipt,
             workerId,
             leaseGeneration: currentLease.lease_generation,

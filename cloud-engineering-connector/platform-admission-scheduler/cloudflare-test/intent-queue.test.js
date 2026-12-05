@@ -162,7 +162,18 @@ describe("Platform Admission durable intent queue", () => {
     );
     expect(status.status).toBe("COMPLETED");
     expect(status.lease_token).toBeNull();
-    expect(status.grant_token).toBe("ad1.platform.payload.signature");
+    expect(status.grant_token).toBeNull();
+    const retained = await runInDurableObject(queue, instance =>
+      instance.ctx.storage.sql.exec(
+        "SELECT scheduler_assertion, directory_receipt, expected_json, result_json " +
+        "FROM platform_admission_intents WHERE intent_id=?",
+        second.intentId,
+      ).one(),
+    );
+    expect(retained.scheduler_assertion).toBeNull();
+    expect(retained.directory_receipt).toBeNull();
+    expect(retained.expected_json).toBeNull();
+    expect(JSON.parse(retained.result_json).taskId).toBe(second.taskId);
   });
 
   it("does not allow a released terminal policy denial to be claimed again", async () => {
@@ -226,6 +237,25 @@ describe("Platform Admission durable intent queue", () => {
     expect(blocked.attempt_count).toBe(8);
     expect(blocked.last_error_code).toBe("SCHEDULER_DEPENDENCY_UNAVAILABLE");
     expect(await queue.claimBatch(Date.now() + 86_400_000, 10, 60_000)).toHaveLength(0);
+  });
+
+
+  it("rejects a second intent that reuses a Task ID with another idempotency key", async () => {
+    const queue = queueFor();
+    const first = await intent("scheduler-task-id-first-001");
+    const second = await intent("scheduler-task-id-second-001", task(first.task.taskId, {
+      title: "Different idempotency identity",
+    }));
+    expect((await queue.enqueueIntent(first)).accepted).toBe(true);
+    expect(await queue.enqueueIntent(second)).toEqual({
+      accepted: false,
+      conflict: true,
+      reason: "INTENT_TASK_ID_ALREADY_EXISTS",
+    });
+    const count = await runInDurableObject(queue, instance =>
+      instance.ctx.storage.sql.exec("SELECT COUNT(*) AS count FROM platform_admission_intents").one().count,
+    );
+    expect(Number(count)).toBe(1);
   });
 
 });

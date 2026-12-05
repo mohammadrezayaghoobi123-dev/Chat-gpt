@@ -1805,6 +1805,100 @@ export class OrchestratorLedger extends DurableObject {
     return taskFromRow(row);
   }
 
+  async readExecutionState({ taskId, tenantId, projectId, workerId, workerAssertion, now } = {}) {
+    if (!hasTenantProjectScope(tenantId, projectId)) {
+      return { read: false, reason: "TENANT_PROJECT_SCOPE_REQUIRED" };
+    }
+    identifier(taskId, "taskId");
+    identifier(workerId, "workerId");
+    timestamp(now);
+
+    let verifiedAssertion;
+    try {
+      verifiedAssertion = await verifyWorkerAssertion(this.env?.LEDGER_WORKER_ASSERTION_KEYS, workerAssertion, {
+        subject: workerId,
+        role: "agent",
+        operation: "readExecutionState",
+        tenantId,
+        projectId,
+        taskId,
+        nowMs: now,
+      });
+    } catch {
+      return { read: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
+    }
+
+    const sql = this.ctx.storage.sql;
+    return this.ctx.storage.transactionSync(() => {
+      const effectiveNowMs = advanceLedgerClock(sql, now, "worker:" + workerId);
+      if (effectiveNowMs === null) {
+        return { read: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
+      }
+      const consumedNowMs = consumeWorkerAssertion(sql, verifiedAssertion, effectiveNowMs);
+      if (consumedNowMs === null) {
+        return { read: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
+      }
+
+      const row = sql.exec(
+        "SELECT * FROM orchestrator_tasks WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
+        taskId, tenantId, projectId,
+      ).toArray()[0];
+      if (!row) return { read: false, reason: "NOT_FOUND" };
+      if (!hasTaskAdmissionReceipt(sql, { taskId, tenantId, projectId })) {
+        return { read: false, reason: "TASK_ADMISSION_REQUIRED" };
+      }
+
+      const task = taskFromRow(row);
+      const assignedExecutorId = task.executorId ?? task.assignedAgentId;
+      if (assignedExecutorId !== workerId) return { read: false, reason: "NOT_FOUND" };
+
+      const lease = sql.exec(
+        "SELECT * FROM orchestrator_execution_leases WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
+        taskId, tenantId, projectId,
+      ).toArray()[0] ?? null;
+      if (lease?.worker_id && lease.worker_id !== workerId) {
+        return { read: false, reason: "NOT_FOUND" };
+      }
+
+      if (lease && lease.lease_generation > 0) {
+        const receipt = sql.exec(
+          "SELECT executor_id, lease_generation, start_reservation_id, permit_jti " +
+          "FROM orchestrator_execution_start_receipts " +
+          "WHERE task_id = ? AND tenant_id = ? AND project_id = ? AND lease_generation = ?",
+          taskId, tenantId, projectId, lease.lease_generation,
+        ).toArray()[0];
+        if (!receipt ||
+            receipt.executor_id !== workerId ||
+            receipt.lease_generation !== lease.lease_generation ||
+            receipt.start_reservation_id !== lease.start_reservation_id ||
+            receipt.permit_jti !== lease.execution_permit_jti) {
+          return { read: false, reason: "LEDGER_INTEGRITY_ERROR" };
+        }
+      }
+
+      const leaseCurrent = Boolean(
+        lease &&
+        lease.worker_id === workerId &&
+        lease.lease_generation > 0 &&
+        lease.lease_until > consumedNowMs &&
+        ["SCHEDULED", "RUNNING"].includes(task.state),
+      );
+      return {
+        read: true,
+        workerId,
+        task,
+        lease: lease ? {
+          leaseGeneration: lease.lease_generation,
+          leaseUntil: lease.lease_until,
+          startReservationId: lease.start_reservation_id,
+          executionPermitJti: lease.execution_permit_jti,
+        } : null,
+        leaseCurrent,
+        observedAt: consumedNowMs,
+      };
+    });
+  }
+
   async transitionTask(input) {
     if (!input || typeof input !== "object") throw fail("transition input must be an object.");
     let {
@@ -1908,7 +2002,8 @@ export class OrchestratorLedger extends DurableObject {
         outboxResult = enqueueOutboxInTransaction(sql, normalizedOutboxInput);
         if (outboxResult.conflict) throw fail("Outbox idempotency conflict; task transition rolled back.", "OUTBOX_CONFLICT");
       }
-      if (isTerminalTaskState(next.state)) {
+      // Every Executor outcome relinquishes its Lease atomically; VERIFYING hands ownership to independent review.
+      if (isTerminalTaskState(next.state) || ["VERIFYING", "BLOCKED", "FAILED", "RETRY_WAIT"].includes(next.state)) {
         sql.exec(
           "UPDATE orchestrator_execution_leases SET worker_id = NULL, lease_until = 0, updated_at = ? WHERE task_id = ? AND tenant_id = ? AND project_id = ? AND worker_id = ? AND lease_generation = ?",
           now, taskId, tenantId, projectId, workerId, leaseGeneration,

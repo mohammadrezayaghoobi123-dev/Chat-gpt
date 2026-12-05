@@ -2125,11 +2125,12 @@ export class OrchestratorLedger extends DurableObject {
         taskId, tenantId, projectId,
       ).toArray()[0];
       if (!row) return { updated: false, reason: "NOT_FOUND" };
-      if (!hasTaskAdmissionReceipt(sql, { taskId, tenantId, projectId })) {
-        return { updated: false, reason: "TASK_ADMISSION_REQUIRED" };
-      }
+      const integrity = taskAdmissionIntegrityFromSql(sql, row, { taskId, tenantId, projectId });
+      if (integrity.receiptCount === 0) return { updated: false, reason: "TASK_ADMISSION_REQUIRED" };
+      if (!integrity.valid) return { updated: false, reason: "LEDGER_INTEGRITY_ERROR" };
+      const current = integrity.task;
       if (row.version !== expectedVersion || row.state !== expectedState) {
-        return { updated: false, reason: "VERSION_OR_STATE_CONFLICT", task: taskFromRow(row) };
+        return { updated: false, reason: "VERSION_OR_STATE_CONFLICT", task: current };
       }
       // Every transition is lease-fenced. Never let a caller bypass fencing by
       // changing the self-declared actor role from "agent" to "owner"/"system".
@@ -2145,7 +2146,6 @@ export class OrchestratorLedger extends DurableObject {
       if (!lease || lease.worker_id !== workerId || lease.lease_generation !== leaseGeneration || lease.lease_until <= now) {
         return { updated: false, reason: "LEASE_FENCE_MISMATCH" };
       }
-      const current = taskFromRow(row);
       const assignedAgentId = current.executorId ?? current.assignedAgentId;
       if (assignedAgentId !== workerId) {
         return { updated: false, reason: "ASSIGNEE_MISMATCH", task: current };
@@ -3250,10 +3250,10 @@ export class OrchestratorLedger extends DurableObject {
         taskId, tenantId, projectId,
       ).toArray()[0];
       if (!row) return { advanced: false, reason: "NOT_FOUND" };
-      if (!hasTaskAdmissionReceipt(sql, { taskId, tenantId, projectId })) {
-        return { advanced: false, reason: "TASK_ADMISSION_REQUIRED" };
-      }
-      const current = taskFromRow(row);
+      const integrity = taskAdmissionIntegrityFromSql(sql, row, { taskId, tenantId, projectId });
+      if (integrity.receiptCount === 0) return { advanced: false, reason: "TASK_ADMISSION_REQUIRED" };
+      if (!integrity.valid) return { advanced: false, reason: "LEDGER_INTEGRITY_ERROR" };
+      const current = integrity.task;
       if (row.version !== expectedVersion || (current.agentRound ?? 0) !== expectedRound) {
         return { advanced: false, reason: "VERSION_OR_ROUND_CONFLICT", task: current };
       }
@@ -3329,10 +3329,10 @@ export class OrchestratorLedger extends DurableObject {
         taskId, tenantId, projectId,
       ).toArray()[0];
       if (!taskRow) return { renewed: false, reason: "TASK_NOT_FOUND" };
-      if (!hasTaskAdmissionReceipt(sql, { taskId, tenantId, projectId })) {
-        return { renewed: false, reason: "TASK_ADMISSION_REQUIRED" };
-      }
-      const task = taskFromRow(taskRow);
+      const integrity = taskAdmissionIntegrityFromSql(sql, taskRow, { taskId, tenantId, projectId });
+      if (integrity.receiptCount === 0) return { renewed: false, reason: "TASK_ADMISSION_REQUIRED" };
+      if (!integrity.valid) return { renewed: false, reason: "LEDGER_INTEGRITY_ERROR" };
+      const task = integrity.task;
       if (!["SCHEDULED", "RUNNING", "VERIFYING"].includes(task.state)) {
         return { renewed: false, reason: "TASK_NOT_LEASE_ELIGIBLE" };
       }
@@ -3388,10 +3388,10 @@ export class OrchestratorLedger extends DurableObject {
         taskId, tenantId, projectId,
       ).toArray()[0];
       if (!taskRow) return { released: false, reason: "LEASE_FENCE_MISMATCH" };
-      if (!hasTaskAdmissionReceipt(sql, { taskId, tenantId, projectId })) {
-        return { released: false, reason: "TASK_ADMISSION_REQUIRED" };
-      }
-      const current = taskFromRow(taskRow);
+      const integrity = taskAdmissionIntegrityFromSql(sql, taskRow, { taskId, tenantId, projectId });
+      if (integrity.receiptCount === 0) return { released: false, reason: "TASK_ADMISSION_REQUIRED" };
+      if (!integrity.valid) return { released: false, reason: "LEDGER_INTEGRITY_ERROR" };
+      const current = integrity.task;
       const assignedAgentId = current.executorId ?? current.assignedAgentId;
       if (assignedAgentId !== workerId) {
         return { released: false, reason: "ASSIGNEE_MISMATCH" };

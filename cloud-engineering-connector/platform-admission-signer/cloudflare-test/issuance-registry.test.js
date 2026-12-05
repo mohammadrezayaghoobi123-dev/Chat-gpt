@@ -85,13 +85,19 @@ describe("Platform Admission durable issuance registry", () => {
 
   it("persists monotonic keyset versions and rejects rollback atomically", async () => {
     const registry = registryFor(crypto.randomUUID());
-    const observe = versions => registry.fetch(new Request("https://registry.internal/v1/observe-keysets", {
+    const fingerprints = { signer: "a".repeat(64), scheduler: "b".repeat(64), directory: "c".repeat(64) };
+    const observe = (versions, nextFingerprints = fingerprints) => registry.fetch(new Request("https://registry.internal/v1/observe-keysets", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ action: "observe-keysets", versions }),
+      body: JSON.stringify({ action: "observe-keysets", versions, fingerprints: nextFingerprints }),
     }));
     const first = await observe({ signer: 3, scheduler: 7, directory: 5 });
     expect(first.status).toBe(200);
+    const sameVersionSubstitution = await observe(
+      { signer: 3, scheduler: 7, directory: 5 },
+      { ...fingerprints, signer: "d".repeat(64) },
+    );
+    expect(sameVersionSubstitution.status).toBe(409);
     const rollback = await observe({ signer: 2, scheduler: 7, directory: 5 });
     expect(rollback.status).toBe(409);
     const state = await runInDurableObject(registry, async instance => {
@@ -99,9 +105,10 @@ describe("Platform Admission durable issuance registry", () => {
         signer: await instance.ctx.storage.get("keyset-version:signer"),
         scheduler: await instance.ctx.storage.get("keyset-version:scheduler"),
         directory: await instance.ctx.storage.get("keyset-version:directory"),
+        signerFingerprint: await instance.ctx.storage.get("keyset-fingerprint:signer"),
       };
     });
-    expect(state).toEqual({ signer: 3, scheduler: 7, directory: 5 });
+    expect(state).toEqual({ signer: 3, scheduler: 7, directory: 5, signerFingerprint: fingerprints.signer });
   });
 
   it("expires replay and idempotency indexes only after the grant expiry retention window", async () => {

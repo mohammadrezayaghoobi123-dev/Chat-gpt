@@ -195,7 +195,7 @@ describe("OrchestratorLedger Executor state reconciliation", () => {
   });
 
 
-it("atomically releases the Executor lease when handing a Task to independent verification", async () => {
+it("fails closed at the Ledger boundary before handing a Task to independent verification", async () => {
   const ledger = ledgerFor("executor-state-verification-handoff");
   await runInDurableObject(ledger, async instance => {
     const taskId = "executor-verification-handoff-task";
@@ -239,15 +239,10 @@ it("atomically releases the Executor lease when handing a Task to independent ve
       leaseGeneration: 1, expectedVersion: 2, expectedState: "RUNNING",
       nextState: "VERIFYING",
       actor: { id: WORKER_ID, role: "agent", authenticated: true, identityVerified: true },
-      evidence: { resultDigest: "e".repeat(64) }, now: verifyingNow,
+      evidence: { resultDigest: "e".repeat(64), artifactRefs: ["artifact://fabricated"] },
+      now: verifyingNow,
     });
-    expect(verifying).toMatchObject({ updated: true, task: { state: "VERIFYING", version: 3 } });
-
-    const lease = await instance.ctx.storage.sql.exec(
-      "SELECT worker_id, lease_until, lease_generation FROM orchestrator_execution_leases WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
-      taskId, TENANT_ID, PROJECT_ID,
-    ).one();
-    expect(lease).toEqual({ worker_id: null, lease_until: 0, lease_generation: 1 });
+    expect(verifying).toEqual({ updated: false, reason: "ARTIFACT_VERIFICATION_UNAVAILABLE" });
 
     const readNow = verifyingNow + 1;
     const readAssertion = await assertionFor(WORKER_ID, taskId, readNow);
@@ -255,10 +250,14 @@ it("atomically releases the Executor lease when handing a Task to independent ve
       taskId, tenantId: TENANT_ID, projectId: PROJECT_ID,
       workerId: WORKER_ID, workerAssertion: readAssertion, now: readNow,
     });
-    expect(state).toMatchObject({ read: true, task: { state: "VERIFYING" }, leaseCurrent: false });
+    expect(state).toMatchObject({
+      read: true,
+      task: { state: "RUNNING", version: 2 },
+      leaseCurrent: true,
+      lease: { leaseGeneration: 1, workerId: WORKER_ID },
+    });
   });
 });
-
 
 
 describe("OrchestratorLedger Executor outcome lease release", () => {

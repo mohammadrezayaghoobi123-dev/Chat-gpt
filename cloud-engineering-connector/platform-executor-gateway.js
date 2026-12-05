@@ -342,6 +342,12 @@ export async function handlePlatformExecutorRequest(request, env) {
       }
       requireLease(body);
       validateEvidence(body.evidence, body.nextState);
+      if (body.nextState === "VERIFYING") {
+        throw Object.assign(
+          new Error("Artifact manifest verification is not configured."),
+          { status: 503, code: "ARTIFACT_VERIFICATION_UNAVAILABLE" },
+        );
+      }
       const assertion = await workerAssertion(env, executor.workerId, "transitionTask", scope);
       const result = await ledger.transitionTask({
         ...scope,
@@ -366,7 +372,8 @@ export async function handlePlatformExecutorRequest(request, env) {
     return response(404, { error: "NOT_FOUND" });
   } catch (error) {
     const status = Number.isSafeInteger(error?.status) ? error.status : 503;
-    const code = status === 401 ? "EXECUTOR_AUTHENTICATION_REQUIRED"
+    const code = error?.code === "ARTIFACT_VERIFICATION_UNAVAILABLE" ? error.code
+      : status === 401 ? "EXECUTOR_AUTHENTICATION_REQUIRED"
       : status === 403 ? "EXECUTOR_OPERATION_FORBIDDEN"
       : status === 429 ? "EXECUTOR_RATE_LIMITED"
       : status === 413 ? "REQUEST_TOO_LARGE"

@@ -1988,11 +1988,6 @@ export class OrchestratorLedger extends DurableObject {
     }
     identifier(taskId, "taskId");
     timestamp(now);
-    // Fail closed at the authoritative state boundary; the Gateway gate is defense in depth only.
-    // No Artifact manifest verifier or durable Storage read-back receipt is configured yet.
-    if (nextState === "VERIFYING") {
-      return { updated: false, reason: "ARTIFACT_VERIFICATION_UNAVAILABLE" };
-    }
     let verifiedAssertion;
     try {
       verifiedAssertion = await verifyWorkerAssertion(this.env?.LEDGER_WORKER_ASSERTION_KEYS, workerAssertion, {
@@ -2053,6 +2048,12 @@ export class OrchestratorLedger extends DurableObject {
       now = consumedNowMs;
       if (outboxRejectionReason) {
         return { updated: false, reason: outboxRejectionReason };
+      }
+      // Authenticate, scope-check, lease-fence, and consume the one-time assertion first.
+      // Then fail closed before any task, lease, or outbox state can be mutated.
+      // The Gateway check is defense in depth; this Ledger check is authoritative.
+      if (nextState === "VERIFYING") {
+        return { updated: false, reason: "ARTIFACT_VERIFICATION_UNAVAILABLE" };
       }
       let next;
       let nextTaskJson;

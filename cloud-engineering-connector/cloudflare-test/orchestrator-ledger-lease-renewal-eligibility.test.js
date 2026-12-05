@@ -134,7 +134,7 @@ describe("OrchestratorLedger Lease renewal eligibility and fencing", () => {
         now: renewNow,
       });
 
-      expect(result).toMatchObject({ renewed: false, reason: "ASSIGNEE_MISMATCH" });
+      expect(result).toMatchObject({ renewed: false, reason: "LEDGER_INTEGRITY_ERROR" });
       expect(persistedLease(instance, taskId)).toEqual(before);
     });
   });
@@ -174,7 +174,7 @@ describe("OrchestratorLedger Lease renewal eligibility and fencing", () => {
         now: transitionNow,
       });
 
-      expect(result).toMatchObject({ updated: false, reason: "ASSIGNEE_MISMATCH" });
+      expect(result).toMatchObject({ updated: false, reason: "LEDGER_INTEGRITY_ERROR" });
       expect(instance.getTask({ taskId, tenantId: TENANT_ID, projectId: PROJECT_ID }))
         .toMatchObject({ state: "SCHEDULED", version: 1, executorId: "worker-b" });
     });
@@ -325,7 +325,7 @@ describe("OrchestratorLedger Lease renewal eligibility and fencing", () => {
         now: releaseNow,
       });
 
-      expect(result).toMatchObject({ released: false, reason: "ASSIGNEE_MISMATCH" });
+      expect(result).toMatchObject({ released: false, reason: "LEDGER_INTEGRITY_ERROR" });
       expect(persistedLease(instance, taskId)).toEqual(before);
     });
   });

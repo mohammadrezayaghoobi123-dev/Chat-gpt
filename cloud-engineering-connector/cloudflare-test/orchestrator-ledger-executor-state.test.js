@@ -77,6 +77,11 @@ describe("OrchestratorLedger Executor state reconciliation", () => {
       });
       expect(result.lease).not.toHaveProperty("workerAssertion");
       expect(result.lease).not.toHaveProperty("leaseToken");
+      expect(result.lease).not.toHaveProperty("admissionReceipt");
+      expect(JSON.stringify(result)).not.toContain("principalId");
+      expect(JSON.stringify(result)).not.toContain("membershipId");
+      expect(JSON.stringify(result)).not.toContain("policyDecisionId");
+      expect(JSON.stringify(result)).not.toContain("grantDigest");
     });
   });
 

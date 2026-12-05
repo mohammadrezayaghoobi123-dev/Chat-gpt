@@ -1969,7 +1969,6 @@ export class OrchestratorLedger extends DurableObject {
           leaseUntil: lease.lease_until,
           startReservationId: lease.start_reservation_id,
           executionPermitJti: lease.execution_permit_jti,
-          admissionReceipt,
         } : null,
         leaseCurrent,
         observedAt: consumedNowMs,

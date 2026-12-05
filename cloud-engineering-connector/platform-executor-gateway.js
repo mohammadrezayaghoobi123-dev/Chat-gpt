@@ -190,6 +190,49 @@ const EXECUTOR_TRANSITION_FAILURE_REASONS = new Set([
 ]);
 
 
+const EXECUTOR_CLAIM_FAILURE_REASONS = new Set([
+  "TENANT_PROJECT_SCOPE_REQUIRED",
+  "AUTHENTICATED_WORKER_REQUIRED",
+  "RECONCILIATION_REQUIRED",
+  "CLAIM_OPERATION_CONFLICT",
+  "LEDGER_INTEGRITY_ERROR",
+  "CLAIM_OPERATION_NOT_ACTIVE",
+  "EXECUTION_START_STALE",
+  "TASK_ADMISSION_REQUIRED",
+  "ASSIGNEE_MISMATCH",
+  "NO_TASK_AVAILABLE",
+  "LEASE_GENERATION_INVALID",
+  "EXECUTION_START_AUTHORIZATION_STALE",
+  "EXECUTION_START_ATTEMPT_PENDING",
+  "EXECUTION_START_AUTHORITY_UNAVAILABLE",
+  "LEASE_GENERATION_CHANGED",
+  "EXECUTION_START_PERMIT_INVALID",
+  "EXECUTION_START_PERMIT_EXPIRED",
+  "EXECUTION_START_RESERVATION_CONFLICT",
+  "EXECUTION_START_SIGNER_UNAVAILABLE",
+]);
+
+const EXECUTOR_RENEW_FAILURE_REASONS = new Set([
+  "TENANT_PROJECT_SCOPE_REQUIRED",
+  "AUTHENTICATED_WORKER_REQUIRED",
+  "TASK_NOT_FOUND",
+  "TASK_ADMISSION_REQUIRED",
+  "LEDGER_INTEGRITY_ERROR",
+  "TASK_NOT_LEASE_ELIGIBLE",
+  "ASSIGNEE_MISMATCH",
+  "LEASE_FENCE_MISMATCH",
+]);
+
+const EXECUTOR_RELEASE_FAILURE_REASONS = new Set([
+  "TENANT_PROJECT_SCOPE_REQUIRED",
+  "AUTHENTICATED_WORKER_REQUIRED",
+  "LEASE_FENCE_MISMATCH",
+  "TASK_ADMISSION_REQUIRED",
+  "LEDGER_INTEGRITY_ERROR",
+  "ASSIGNEE_MISMATCH",
+]);
+
+
 function taskProjectionUnavailable() {
   return Object.assign(
     new Error("Task does not satisfy the versioned Executor state projection."),
@@ -317,7 +360,7 @@ function projectExecutorClaim(result, scope, workerId, claimOperationId) {
   if (!isRecord(result)) throw taskProjectionUnavailable();
   if (result.claimed === false) {
     if (!exactKeys(result, ["claimed", "reason"]) ||
-        typeof result.reason !== "string" || !/^[A-Z][A-Z0-9_]{0,79}$/.test(result.reason)) {
+        !EXECUTOR_CLAIM_FAILURE_REASONS.has(result.reason)) {
       throw taskProjectionUnavailable();
     }
     return { claimed: false, reason: result.reason };
@@ -358,6 +401,46 @@ function projectExecutorClaim(result, scope, workerId, claimOperationId) {
     executionPermitJti: result.executionPermitJti,
     claimOperationId,
   };
+}
+
+
+function projectExecutorLeaseRenewal(result, expectedGeneration) {
+  if (!isRecord(result)) throw taskProjectionUnavailable();
+  if (result.renewed === false) {
+    if (!exactKeys(result, ["reason", "renewed"]) ||
+        !EXECUTOR_RENEW_FAILURE_REASONS.has(result.reason)) {
+      throw taskProjectionUnavailable();
+    }
+    return { renewed: false, reason: result.reason };
+  }
+  if (result.renewed !== true ||
+      !exactKeys(result, ["leaseGeneration", "leaseUntil", "renewed"]) ||
+      result.leaseGeneration !== expectedGeneration ||
+      !Number.isSafeInteger(result.leaseUntil) || result.leaseUntil < 1) {
+    throw taskProjectionUnavailable();
+  }
+  return {
+    renewed: true,
+    leaseGeneration: expectedGeneration,
+    leaseUntil: result.leaseUntil,
+  };
+}
+
+function projectExecutorLeaseRelease(result, expectedGeneration) {
+  if (!isRecord(result)) throw taskProjectionUnavailable();
+  if (result.released === false) {
+    if (!exactKeys(result, ["reason", "released"]) ||
+        !EXECUTOR_RELEASE_FAILURE_REASONS.has(result.reason)) {
+      throw taskProjectionUnavailable();
+    }
+    return { released: false, reason: result.reason };
+  }
+  if (result.released !== true ||
+      !exactKeys(result, ["leaseGeneration", "released"]) ||
+      result.leaseGeneration !== expectedGeneration) {
+    throw taskProjectionUnavailable();
+  }
+  return { released: true, leaseGeneration: expectedGeneration };
 }
 
 function requireLeaseMs(value) {
@@ -510,7 +593,7 @@ export async function handlePlatformExecutorRequest(request, env) {
         ...scope, workerId: executor.workerId, workerAssertion: assertion,
         leaseGeneration: body.leaseGeneration, leaseMs: body.leaseMs, now: Date.now(),
       });
-      return response(200, result);
+      return response(200, projectExecutorLeaseRenewal(result, body.leaseGeneration));
     }
 
     if (operation === "release") {
@@ -523,7 +606,7 @@ export async function handlePlatformExecutorRequest(request, env) {
         ...scope, workerId: executor.workerId, workerAssertion: assertion,
         leaseGeneration: body.leaseGeneration, now: Date.now(),
       });
-      return response(200, result);
+      return response(200, projectExecutorLeaseRelease(result, body.leaseGeneration));
     }
 
     if (operation === "state") {

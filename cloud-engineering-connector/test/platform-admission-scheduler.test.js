@@ -207,8 +207,8 @@ test("Scheduler exposes no public arbitrary route and does not sign from fetch",
   assert.equal(queue.state.calls.length, 0);
 });
 
-test("scheduled handler rejects a non-ScheduledEvent invocation", async () => {
-  await assert.rejects(() => scheduler.scheduled({ type: "queue", scheduledTime: Date.now() }, {}), /Scheduled Event/);
+test("scheduled handler rejects an invalid ScheduledController shape", async () => {
+  await assert.rejects(() => scheduler.scheduled({ cron: "* * * * *" }, {}), /ScheduledController/);
 });
 
 test("only scheduled handler mints PSA1, obtains Directory Receipt, issues Grant, and calls the Ledger", async () => {

@@ -87,7 +87,7 @@ test("Executor claim authenticates per-worker credential and mints a scope-bound
     claimOperationId: CLAIM_OPERATION_ID,
     leaseMs: 30_000,
   }), env);
-  assert.equal(response.status, 200);
+  assert.equal(response.status, 200, JSON.stringify(await response.clone().json()));
   const body = await response.json();
   assert.equal(body.claimed, true);
   assert.equal(body.workerId, WORKER_ID);
@@ -158,7 +158,7 @@ test("Executor lease renewal is fenced by the server-mapped worker identity", as
     leaseGeneration: 3,
     leaseMs: 30_000,
   }), env);
-  assert.equal(response.status, 200);
+  assert.equal(response.status, 200, JSON.stringify(await response.clone().json()));
   const result = await response.json();
   assert.equal(result.renewed, true);
   assert.equal(result.leaseGeneration, 3);
@@ -196,7 +196,7 @@ test("Executor can submit a result for independent verification, never self-comp
     nextState: "VERIFYING",
     evidence: { resultDigest: "b".repeat(64), artifactRefs: ["artifact://result-1"] },
   }), env);
-  assert.equal(response.status, 200);
+  assert.equal(response.status, 200, JSON.stringify(await response.clone().json()));
   assert.equal(calls[0][0], "transitionTask");
   assert.equal(calls[0][1].nextState, "VERIFYING");
   assert.deepEqual(calls[0][1].actor, {
@@ -225,7 +225,7 @@ test("Executor state reads are authenticated, scoped and Ledger-owned", async ()
     projectId: PROJECT_ID,
     taskId: TASK_ID,
   }), env);
-  assert.equal(response.status, 200);
+  assert.equal(response.status, 200, JSON.stringify(await response.clone().json()));
   const result = await response.json();
   assert.equal(result.read, true);
   assert.equal(result.workerId, WORKER_ID);

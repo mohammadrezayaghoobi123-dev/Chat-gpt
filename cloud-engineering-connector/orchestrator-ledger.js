@@ -2399,17 +2399,20 @@ export class OrchestratorLedger extends DurableObject {
           "SELECT * FROM orchestrator_tasks WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
           operationReceipt.task_id, tenantId, projectId,
         ).toArray()[0];
-        const operationAdmissionReceiptRow = sql.exec(
+        const operationAdmissionReceiptRows = sql.exec(
           "SELECT * FROM orchestrator_task_admission_receipts WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
           operationReceipt.task_id, tenantId, projectId,
-        ).toArray()[0];
+        ).toArray();
+        const operationAdmissionReceiptRow = operationAdmissionReceiptRows.length === 1
+          ? operationAdmissionReceiptRows[0]
+          : null;
         const operationLease = sql.exec(
           "SELECT * FROM orchestrator_execution_leases WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
           operationReceipt.task_id, tenantId, projectId,
         ).toArray()[0];
         const operationIntegrity = taskAdmissionIntegrityFromRows(
           operationTaskRow,
-          operationAdmissionReceiptRow ? [operationAdmissionReceiptRow] : [],
+          operationAdmissionReceiptRows,
           { taskId: operationReceipt.task_id, tenantId, projectId },
         );
         const operationTask = operationIntegrity.task;

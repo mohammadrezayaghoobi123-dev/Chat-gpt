@@ -152,6 +152,30 @@ test("idempotent retries return the exact previously persisted grant and digest"
   assert.equal(retryResult.grantDigest, firstResult.grantDigest);
 });
 
+test("idempotent retry never returns a grant signed by a key that has since been revoked", async () => {
+  const fixture = await makeRequest();
+  const first = await post(fixture.body, fixture.env);
+  assert.equal(first.status, 201);
+
+  const replacement = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
+  const replacementPrivate = await crypto.subtle.exportKey("jwk", replacement.privateKey);
+  const replacementPublic = await crypto.subtle.exportKey("jwk", replacement.publicKey);
+  delete replacementPrivate.alg;
+  delete replacementPublic.alg;
+  delete replacementPublic.d;
+  fixture.env.PLATFORM_ADMISSION_SIGNER_PRIVATE_KEYS = JSON.stringify({ "platform-key-next": replacementPrivate });
+  fixture.env.PLATFORM_ADMISSION_SIGNER_ACTIVE_KID = "platform-key-next";
+  fixture.env.PLATFORM_ADMISSION_SIGNER_KEY_STATUS = JSON.stringify({
+    "platform-key-test": { status: "revoked", revokedAt: Date.now() },
+    "platform-key-next": { status: "active" },
+  });
+  fixture.env.PLATFORM_ADMISSION_SIGNER_KEYSET_VERSION = "2";
+
+  const retry = await post(fixture.body, fixture.env);
+  assert.equal(retry.status, 409);
+  assert.equal((await retry.json()).error.code, "ISSUED_GRANT_KEY_REVOKED");
+});
+
 test("forged Scheduler proof is rejected without consuming the valid proof or admission identity", async () => {
   const fixture = await makeRequest();
   const last = fixture.body.schedulerAssertion.at(-1);

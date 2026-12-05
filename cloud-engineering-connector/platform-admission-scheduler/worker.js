@@ -405,6 +405,26 @@ export class AdmissionIntentQueue extends DurableObject {
     });
   }
 
+  markUnknown(intentId, leaseToken, code = "LEDGER_OUTCOME_UNCERTAIN") {
+    if (!IDENTIFIER.test(intentId) || !IDENTIFIER.test(leaseToken) || !IDENTIFIER.test(code)) {
+      throw new TypeError("Invalid unknown-outcome transition.");
+    }
+    const now = Date.now();
+    return this.ctx.storage.transactionSync(() => {
+      const sql = this.ctx.storage.sql;
+      const result = sql.exec(
+        "UPDATE platform_admission_intents SET status='UNKNOWN', lease_token=NULL, " +
+        "lease_until_ms=NULL, last_error_code=?, next_attempt_ms=0, grant_token=NULL, " +
+        "grant_expires_at=NULL, result_json=?, updated_at=? " +
+        "WHERE intent_id=? AND status='PROCESSING' AND lease_token=?",
+        code,
+        canonicalJson({ outcome: "UNKNOWN", code, observedAt: now }),
+        now, intentId, leaseToken,
+      );
+      return Number(sql.exec("SELECT changes() AS count").one().count) === 1;
+    });
+  }
+
   release(intentId, leaseToken, { retryable = true, code = "SCHEDULER_RETRY", clearProofs = false } = {}) {
     if (!IDENTIFIER.test(intentId) || !IDENTIFIER.test(leaseToken) || !IDENTIFIER.test(code)) {
       throw new TypeError("Invalid intent release.");
@@ -631,15 +651,23 @@ async function processIntent(queue, intent, env) {
     throw new Error("OrchestratorLedger binding is unavailable.");
   }
   const ledger = ledgerBinding.get(ledgerBinding.idFromName("platform-task-admission-global-v1"));
-  const result = await ledger.createTask({
-    task: intent.task,
-    idempotencyKey: intent.idempotencyKey,
-    inputHash: intent.inputHash,
-    now: Date.now(),
-    workerId: "orchestrator-scheduler",
-    workerAssertion,
-    admissionGrant: grant,
-  });
+  let result;
+  try {
+    result = await ledger.createTask({
+      task: intent.task,
+      idempotencyKey: intent.idempotencyKey,
+      inputHash: intent.inputHash,
+      now: Date.now(),
+      workerId: "orchestrator-scheduler",
+      workerAssertion,
+      admissionGrant: grant,
+    });
+  } catch {
+    // The Ledger may have committed before the transport failed. Retrying
+    // automatically would be unsafe without a read-after-write reconciliation.
+    await queue.markUnknown(intent.intentId, intent.leaseToken, "LEDGER_OUTCOME_UNCERTAIN");
+    return;
+  }
   if (result?.created === true || result?.replay === true) {
     await queue.complete(intent.intentId, intent.leaseToken, {
       taskId: intent.taskId,
@@ -651,7 +679,11 @@ async function processIntent(queue, intent, env) {
     });
     return;
   }
-  const reason = typeof result?.reason === "string" ? result.reason : "TASK_ADMISSION_FAILED";
+  if (!isRecord(result) || typeof result.reason !== "string" || !IDENTIFIER.test(result.reason)) {
+    await queue.markUnknown(intent.intentId, intent.leaseToken, "LEDGER_OUTCOME_UNRECOGNIZED");
+    return;
+  }
+  const reason = result.reason;
   const retryable = reason === "TASK_ADMISSION_EXPIRED" ||
     reason === "AUTHENTICATED_WORKER_REQUIRED";
   await queue.release(intent.intentId, intent.leaseToken, {

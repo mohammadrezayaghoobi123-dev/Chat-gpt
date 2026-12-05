@@ -311,11 +311,10 @@ test("Executor state response allowlists Lease fields and never forwards interna
             leaseUntil: Date.now() + 30_000,
             startReservationId: "reservation-001",
             executionPermitJti: "esp-test-001",
-            admissionReceipt: internalReceipt,
-            internalDebug: "must-not-cross-boundary",
           },
           leaseCurrent: true,
           observedAt: Date.now(),
+          admissionReceipt: internalReceipt,
           internalDebug: "must-not-cross-boundary",
         };
       },
@@ -377,8 +376,9 @@ test("Executor state projection fails closed on unknown Task fields without disc
     tenantId: TENANT_ID, projectId: PROJECT_ID, taskId: TASK_ID,
   }), env);
   assert.equal(response.status, 503);
-  assert.deepEqual(await response.json(), { error: "EXECUTOR_TASK_PROJECTION_UNAVAILABLE" });
-  assert.equal((await response.text()).includes(payload), false);
+  const responseBody = await response.text();
+  assert.deepEqual(JSON.parse(responseBody), { error: "EXECUTOR_TASK_PROJECTION_UNAVAILABLE" });
+  assert.equal(responseBody.includes(payload), false);
 });
 
 test("Executor state projection rejects cross-scope and assignee-mismatched Task records", async () => {
@@ -439,8 +439,9 @@ test("Executor state projection rejects unknown Lease fields", async () => {
     tenantId: TENANT_ID, projectId: PROJECT_ID, taskId: TASK_ID,
   }), env);
   assert.equal(response.status, 503);
-  assert.deepEqual(await response.json(), { error: "EXECUTOR_TASK_PROJECTION_UNAVAILABLE" });
-  assert.equal((await response.text()).includes("must-not-cross-boundary"), false);
+  const responseBody = await response.text();
+  assert.deepEqual(JSON.parse(responseBody), { error: "EXECUTOR_TASK_PROJECTION_UNAVAILABLE" });
+  assert.equal(responseBody.includes("must-not-cross-boundary"), false);
 });
 
 test("revoked Executor credentials cannot read or mutate Ledger state", async () => {

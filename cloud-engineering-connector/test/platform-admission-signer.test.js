@@ -97,6 +97,16 @@ async function makeRequest(overrides = {}) {
   return { env, body, expected, publicKeys: JSON.stringify({ "platform-key-test": publicJwk }) };
 }
 
+async function addIndependentActiveSchedulerKey(env) {
+  const pair = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
+  const publicJwk = await crypto.subtle.exportKey("jwk", pair.publicKey);
+  delete publicJwk.alg;
+  delete publicJwk.d;
+  const keys = JSON.parse(env.PLATFORM_ADMISSION_SCHEDULER_PUBLIC_KEYS);
+  keys.active = publicJwk;
+  env.PLATFORM_ADMISSION_SCHEDULER_PUBLIC_KEYS = JSON.stringify(keys);
+}
+
 async function post(body, env) {
   return signer.fetch(new Request("https://platform-admission-signer.internal/internal/v1/issue", {
     method: "POST",
@@ -167,8 +177,7 @@ test("caller-supplied trust keysets are rejected instead of overriding Signer-ow
 test("revoked Scheduler key is rejected even when another active key exists", async () => {
   const fixture = await makeRequest();
   const keyset = JSON.parse(fixture.env.PLATFORM_ADMISSION_SCHEDULER_PUBLIC_KEYS);
-  keyset.active = keyset.test;
-  fixture.env.PLATFORM_ADMISSION_SCHEDULER_PUBLIC_KEYS = JSON.stringify(keyset);
+  await addIndependentActiveSchedulerKey(fixture.env);
   fixture.env.PLATFORM_ADMISSION_SCHEDULER_KEY_STATUS = JSON.stringify({
     test: { status: "revoked", revokedAt: Date.now() },
     active: { status: "active" },
@@ -181,8 +190,7 @@ test("revoked Scheduler key is rejected even when another active key exists", as
 test("verify-only Scheduler key is accepted only before its explicit grace deadline", async () => {
   const accepted = await makeRequest();
   const acceptedKeys = JSON.parse(accepted.env.PLATFORM_ADMISSION_SCHEDULER_PUBLIC_KEYS);
-  acceptedKeys.active = acceptedKeys.test;
-  accepted.env.PLATFORM_ADMISSION_SCHEDULER_PUBLIC_KEYS = JSON.stringify(acceptedKeys);
+  await addIndependentActiveSchedulerKey(accepted.env);
   accepted.env.PLATFORM_ADMISSION_SCHEDULER_KEY_STATUS = JSON.stringify({
     test: { status: "verify_only", verifyOnlyUntil: Date.now() + 60_000 },
     active: { status: "active" },
@@ -192,8 +200,7 @@ test("verify-only Scheduler key is accepted only before its explicit grace deadl
 
   const expired = await makeRequest();
   const expiredKeys = JSON.parse(expired.env.PLATFORM_ADMISSION_SCHEDULER_PUBLIC_KEYS);
-  expiredKeys.active = expiredKeys.test;
-  expired.env.PLATFORM_ADMISSION_SCHEDULER_PUBLIC_KEYS = JSON.stringify(expiredKeys);
+  await addIndependentActiveSchedulerKey(expired.env);
   expired.env.PLATFORM_ADMISSION_SCHEDULER_KEY_STATUS = JSON.stringify({
     test: { status: "verify_only", verifyOnlyUntil: Date.now() - 1 },
     active: { status: "active" },

@@ -319,7 +319,6 @@ export default {
         expected,
         proofs,
       );
-      const grantDigest = await taskAdmissionGrantDigest(grant);
       const idempotencyScope = await digestText(JSON.stringify([
         expected.tenantId, expected.projectId, expected.taskId, expected.idempotencyKeyDigest,
       ]));
@@ -347,9 +346,9 @@ export default {
       }
       return Response.json({
         issuer: "platform-admission-signer",
-        keyId: signerConfig.activeKid,
+        keyId: registryResult.grant.split(".")[1],
         grant: registryResult.grant,
-        grantDigest,
+        grantDigest: await taskAdmissionGrantDigest(registryResult.grant),
         replayed: registryResult.replayed,
       }, { status: registryResponse.status });
     } catch {

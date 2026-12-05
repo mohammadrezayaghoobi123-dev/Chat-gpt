@@ -1928,6 +1928,17 @@ export class OrchestratorLedger extends DurableObject {
       }
 
       const task = taskFromRow(row);
+      if (!task || typeof task !== "object" || Array.isArray(task) ||
+          Object.getPrototypeOf(task) !== Object.prototype ||
+          task.taskId !== taskId ||
+          task.tenantId !== tenantId ||
+          task.projectId !== projectId ||
+          task.state !== row.state ||
+          task.version !== row.version ||
+          task.createdAt !== row.created_at ||
+          task.updatedAt !== row.updated_at) {
+        return { read: false, reason: "LEDGER_INTEGRITY_ERROR" };
+      }
       const assignedExecutorId = task.executorId ?? task.assignedAgentId;
       if (assignedExecutorId !== workerId) return { read: false, reason: "NOT_FOUND" };
 

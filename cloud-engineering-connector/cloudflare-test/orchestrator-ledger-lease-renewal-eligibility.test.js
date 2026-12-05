@@ -194,6 +194,10 @@ describe("OrchestratorLedger Lease renewal eligibility and fencing", () => {
         claimNow + 1, taskId, TENANT_ID, PROJECT_ID,
       );
       const before = persistedLease(instance, taskId);
+      const outboxBefore = instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_outbox_events WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
+        taskId, TENANT_ID, PROJECT_ID,
+      ).one().count;
 
       const renewNow = claimNow + 2;
       const renewAssertion = await assertionFor("renewLease", taskId, renewNow);
@@ -249,7 +253,7 @@ describe("OrchestratorLedger Lease renewal eligibility and fencing", () => {
       expect(instance.ctx.storage.sql.exec(
         "SELECT COUNT(*) AS count FROM orchestrator_outbox_events WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
         taskId, TENANT_ID, PROJECT_ID,
-      ).one().count).toBe(0);
+      ).one().count).toBe(outboxBefore);
       expect(persistedLease(instance, taskId)).toEqual(before);
     });
   });

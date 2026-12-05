@@ -3,7 +3,6 @@ name: PR 603 Free Security Scans
 on:
   push:
     branches:
-      - feature/platform-admission-executor-integrated-20261205
       - feature/admission-queue-capacity-atomic-20261205
     paths:
       - "cloud-engineering-connector/**"

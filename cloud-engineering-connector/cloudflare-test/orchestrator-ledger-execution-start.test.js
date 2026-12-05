@@ -237,6 +237,57 @@ describe("OrchestratorLedger atomic execution-start reservation", () => {
     });
   });
 
+  it("updates the indexed agentRound atomically and rejects JSON-only drift", async () => {
+    const ledger = ledgerFor("execution-start-agent-round-index-update");
+    const taskId = "execution-start-agent-round-index-update-task";
+
+    await runInDurableObject(ledger, async instance => {
+      const { now } = await makeTask(instance, taskId);
+      const claimNow = Math.max(now + 1, Date.now());
+      const claimOperationId = "claim-agent-round-index-update-" + taskId;
+      const claimAssertion = await agentAssertion("claimTask", taskId, claimNow, claimOperationId);
+      const claimed = await claim(instance, taskId, claimNow, claimAssertion, 30_000, claimOperationId);
+      expect(claimed.claimed).toBe(true);
+
+      const roundNow = claimNow + 1;
+      const roundAssertion = await agentAssertion("advanceAgentRound", taskId, roundNow);
+      const advanced = await instance.advanceAgentRound({
+        taskId, tenantId: TENANT_ID, projectId: PROJECT_ID,
+        expectedVersion: 1, expectedRound: 0, nextRound: 1,
+        workerId: WORKER_ID, workerAssertion: roundAssertion,
+        leaseGeneration: claimed.leaseGeneration, now: roundNow,
+      });
+      expect(advanced).toMatchObject({ advanced: true, task: { agentRound: 1, version: 2 } });
+
+      const taskRow = instance.ctx.storage.sql.exec(
+        "SELECT task_json, agent_round FROM orchestrator_tasks WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
+        taskId, TENANT_ID, PROJECT_ID,
+      ).toArray()[0];
+      expect(taskRow.agent_round).toBe(1);
+
+      const mutated = JSON.parse(taskRow.task_json);
+      mutated.agentRound = 0;
+      instance.ctx.storage.sql.exec(
+        "UPDATE orchestrator_tasks SET task_json = ? WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
+        JSON.stringify(mutated), taskId, TENANT_ID, PROJECT_ID,
+      );
+
+      const retryNow = roundNow + 1;
+      const retryAssertion = await agentAssertion("advanceAgentRound", taskId, retryNow);
+      const retry = await instance.advanceAgentRound({
+        taskId, tenantId: TENANT_ID, projectId: PROJECT_ID,
+        expectedVersion: 2, expectedRound: 1, nextRound: 2,
+        workerId: WORKER_ID, workerAssertion: retryAssertion,
+        leaseGeneration: claimed.leaseGeneration, now: retryNow,
+      });
+      expect(retry).toEqual({ advanced: false, reason: "LEDGER_INTEGRITY_ERROR" });
+      expect(instance.ctx.storage.sql.exec(
+        "SELECT agent_round FROM orchestrator_tasks WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
+        taskId, TENANT_ID, PROJECT_ID,
+      ).toArray()[0].agent_round).toBe(1);
+    });
+  });
+
   it("rejects Task agentRound drift from its independently persisted Ledger value", async () => {
     const ledger = ledgerFor("execution-start-agent-round-index-drift");
     const taskId = "execution-start-agent-round-index-drift-task";

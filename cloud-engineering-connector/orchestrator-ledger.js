@@ -256,7 +256,7 @@ function taskAdmissionIntegrityFromRows(row, receiptRows, { taskId, tenantId, pr
     const admittedTask = parseJson(snapshotJson, "admitted task snapshot");
     const immutableTaskProjection = value => {
       const projection = { ...value };
-      for (const key of ["state", "version", "updatedAt", "agentRound", "lastTransition", "lastAgentRound"]) {
+      for (const key of ["state", "version", "updatedAt", "agentRound", "lastAgentRound"]) {
         delete projection[key];
       }
       return projection;

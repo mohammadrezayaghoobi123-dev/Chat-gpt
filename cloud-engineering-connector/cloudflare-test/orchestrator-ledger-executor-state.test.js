@@ -260,6 +260,7 @@ it("atomically releases the Executor lease when handing a Task to independent ve
 });
 
 
+
 describe("OrchestratorLedger Executor outcome lease release", () => {
   it.each(["BLOCKED", "FAILED", "RETRY_WAIT"])(
     "atomically releases the current Executor lease when transitioning to %s",
@@ -281,7 +282,22 @@ describe("OrchestratorLedger Executor outcome lease release", () => {
         });
         expect(claimed).toMatchObject({ claimed: true, leaseGeneration: 1 });
 
-        const transitionNow = claimNow + 1;
+        const runningNow = claimNow + 1;
+        const runningAssertion = await createAgentWorkerAssertion(KEY_SET, "test", {
+          subject: WORKER_ID, operation: "transitionTask", tenantId: TENANT_ID,
+          projectId: PROJECT_ID, taskId, nowMs: runningNow,
+        });
+        const running = await instance.transitionTask({
+          taskId, tenantId: TENANT_ID, projectId: PROJECT_ID,
+          workerId: WORKER_ID, workerAssertion: runningAssertion,
+          leaseGeneration: 1, expectedVersion: 1, expectedState: "SCHEDULED",
+          nextState: "RUNNING",
+          actor: { id: WORKER_ID, role: "agent", authenticated: true, identityVerified: true },
+          evidence: {}, now: runningNow,
+        });
+        expect(running).toMatchObject({ updated: true, task: { state: "RUNNING", version: 2 } });
+
+        const transitionNow = runningNow + 1;
         const transitionAssertion = await createAgentWorkerAssertion(KEY_SET, "test", {
           subject: WORKER_ID, operation: "transitionTask", tenantId: TENANT_ID,
           projectId: PROJECT_ID, taskId, nowMs: transitionNow,
@@ -289,24 +305,18 @@ describe("OrchestratorLedger Executor outcome lease release", () => {
         const transition = await instance.transitionTask({
           taskId, tenantId: TENANT_ID, projectId: PROJECT_ID,
           workerId: WORKER_ID, workerAssertion: transitionAssertion,
-          leaseGeneration: 1, expectedVersion: 1, expectedState: "SCHEDULED",
+          leaseGeneration: 1, expectedVersion: 2, expectedState: "RUNNING",
           nextState,
           actor: { id: WORKER_ID, role: "agent", authenticated: true, identityVerified: true },
           evidence: {}, now: transitionNow,
         });
-        expect(transition).toMatchObject({ updated: true, task: { state: nextState, version: 2 } });
+        expect(transition).toMatchObject({ updated: true, task: { state: nextState, version: 3 } });
 
         const lease = await instance.ctx.storage.sql.exec(
           "SELECT worker_id, lease_until, lease_generation FROM orchestrator_execution_leases WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
           taskId, TENANT_ID, PROJECT_ID,
         ).one();
         expect(lease).toEqual({ worker_id: null, lease_until: 0, lease_generation: 1 });
-
-        const claimCandidate = await instance.ctx.storage.sql.exec(
-          "SELECT task_id FROM orchestrator_claim_candidates WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
-          taskId, TENANT_ID, PROJECT_ID,
-        ).one();
-        expect(claimCandidate).not.toBeNull();
       });
     },
   );

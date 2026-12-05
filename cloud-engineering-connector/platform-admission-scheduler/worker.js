@@ -20,6 +20,11 @@ const KEY_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const INTENT_KEYS = Object.freeze([
   "idempotencyKey", "inputHash", "principalId", "projectId", "task", "tenantId",
 ]);
+const TASK_KEYS = Object.freeze([
+  "agentRound", "createdAt", "description", "executorId", "projectId", "state",
+  "taskId", "tenantId", "title", "updatedAt", "version",
+]);
+const MAX_PENDING_INTENTS = 5_000;
 
 function jsonError(status, code, message) {
   return Response.json({ error: { code, message } }, {
@@ -98,10 +103,18 @@ function validateIntent(input) {
   if (typeof input.idempotencyKey !== "string" || !IDENTIFIER.test(input.idempotencyKey) ||
       typeof input.inputHash !== "string" || !SHA256.test(input.inputHash) ||
       !isRecord(input.task) ||
+      Object.keys(input.task).length !== TASK_KEYS.length ||
+      Object.keys(input.task).some(key => !TASK_KEYS.includes(key)) ||
       input.task.tenantId !== input.tenantId ||
       input.task.projectId !== input.projectId ||
-      typeof input.task.taskId !== "string" || !IDENTIFIER.test(input.task.taskId)) {
-    throw Object.assign(new Error("Intent task scope is invalid."), { status: 400 });
+      typeof input.task.taskId !== "string" || !IDENTIFIER.test(input.task.taskId) ||
+      input.task.state !== "RECEIVED" || input.task.version !== 1 ||
+      input.task.executorId !== "unassigned" || input.task.agentRound !== 0 ||
+      !Number.isSafeInteger(input.task.createdAt) || input.task.createdAt < 1 ||
+      !Number.isSafeInteger(input.task.updatedAt) || input.task.updatedAt < input.task.createdAt ||
+      typeof input.task.title !== "string" || !input.task.title.trim() || input.task.title.length > 160 ||
+      typeof input.task.description !== "string" || !input.task.description.trim() || input.task.description.length > 10_000) {
+    throw Object.assign(new Error("Intent task scope or initial lifecycle state is invalid."), { status: 400 });
   }
 }
 
@@ -235,6 +248,12 @@ export class AdmissionIntentQueue extends DurableObject {
           return { accepted: false, conflict: true, reason: "INTENT_IDEMPOTENCY_CONFLICT" };
         }
         return { accepted: true, replayed: true, intentId: existing.intent_id, status: existing.status };
+      }
+      const pendingCount = Number(sql.exec(
+        "SELECT COUNT(*) AS count FROM platform_admission_intents WHERE status IN ('PENDING','PROCESSING')",
+      ).one().count);
+      if (!Number.isSafeInteger(pendingCount) || pendingCount >= MAX_PENDING_INTENTS) {
+        return { accepted: false, busy: true, reason: "INTENT_QUEUE_CAPACITY_REACHED" };
       }
       const intentId = crypto.randomUUID();
       sql.exec(
@@ -628,7 +647,10 @@ export default {
         return jsonError(401, "ADMISSION_INTAKE_AUTHENTICATION_FAILED", "Internal intake authentication failed.");
       }
       const result = await queueStub(env).enqueueIntent(body.intent);
-      if (!result.accepted) return jsonError(409, result.reason, "The idempotency scope conflicts with a prior intent.");
+      if (!result.accepted) {
+        return jsonError(result.busy ? 503 : 409, result.reason,
+          result.busy ? "The Scheduler queue is at capacity; retry later." : "The idempotency scope conflicts with a prior intent.");
+      }
       return Response.json(result, {
         status: result.replayed ? 200 : 202,
         headers: { "cache-control": "no-store", "x-content-type-options": "nosniff" },

@@ -125,6 +125,25 @@ describe("Platform Admission durable issuance registry", () => {
     expect(state).toEqual({ signer: 3, scheduler: 7, directory: 5, signerFingerprint: fingerprints.signer });
   });
 
+  it("does not return an expired grant on an idempotent retry", async () => {
+    const registry = registryFor(crypto.randomUUID());
+    const input = requestRecord({ expiresAt: Math.floor(Date.now() / 1000) + 1 });
+    expect((await observeKeysets(registry, input.keysetVersions, input.keysetFingerprints)).status).toBe(200);
+    expect((await consume(registry, input)).status).toBe(201);
+
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date(Date.now() + 2_000));
+      const retry = await consume(registry, input);
+      expect(retry.status).toBe(409);
+      expect(await retry.json()).toMatchObject({
+        error: { code: "IDEMPOTENCY_GRANT_EXPIRED" },
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("expires replay and idempotency indexes only after the grant expiry retention window", async () => {
     const registry = registryFor(crypto.randomUUID());
     const input = requestRecord();

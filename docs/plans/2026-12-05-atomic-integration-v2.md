@@ -222,9 +222,9 @@
   - Run the Backend's actual test command from its current package manifest.
   - Expected: new tenant-isolation assertions fail only where the current contract is absent.
 
-- [ ] **Step 3: Implement the approved tenancy mode**
-  - If single-tenant is selected, document and enforce the single-tenant trust boundary; do not imply tenant isolation.
-  - Implement the ADR-001 Multi-Tenant contract: derive tenant from authenticated principal plus verified TenantDirectory membership/policy context; enforce tenant ownership in every query/mutation and every secondary data path; add database-level isolation or equivalent constraints only after verifying the actual datastore and connection model.
+- [ ] **Step 3: Implement the owner-approved ADR-001 Multi-Tenant contract**
+  - Single-tenant is not an available implementation alternative under the accepted ADR-001. Do not downgrade the approved target without a new explicit owner decision and superseding ADR.
+  - Derive tenant from authenticated principal plus verified TenantDirectory membership/policy context; enforce tenant ownership in every query/mutation and every secondary data path; add database-level isolation or equivalent constraints only after verifying the actual datastore and connection model.
   - Preserve legacy `/memory/*` and canonical `/api/brain/*` separation until a separate migration is approved.
 
 - [ ] **Step 4: Verify MCP consumer compatibility**
@@ -335,7 +335,8 @@ Run Full History Secret Scan using the repository workflow on the exact candidat
 
 - [ ] All four repository boundaries have one owner and one authority per state family.
 - [ ] No physical repository merge or shared credential is proposed.
-- [ ] Backend tenant mode, Task admission scope, signer custody, OpenClaw tenancy, and observation coverage remain explicit owner decisions.
+- [ ] Backend tenant mode follows accepted ADR-001 (Multi-Tenant); its implementation remains unproven until Wave 3 acceptance.
+- [ ] Task admission scope, signer custody, OpenClaw tenancy, and observation coverage remain explicit owner decisions.
 - [ ] Task Admission proof binds the full task scope and canonical digest.
 - [ ] TenantDirectory freshness and OrchestratorLedger generation fencing remain independent and complementary.
 - [ ] Candidate query boundedness is measured; `LIMIT 1` is not accepted as a scan bound.
@@ -353,3 +354,59 @@ Run Full History Secret Scan using the repository workflow on the exact candidat
 5. Required `brain_observe` coverage and how omission is surfaced?
 
 Implementation tasks depending on these decisions remain blocked until the owner records the selected contract.
+
+
+## Cross-repository integration execution contract — mandatory
+
+This section makes integration a deliverable, not a documentation-only objective. It does not authorize writes to the Backend, MCP Hub, or OpenClaw repositories; each repository needs its own isolated branch and explicit execution scope before source changes there.
+
+### Canonical integration units
+
+| Unit | Producer / authority | Consumer | Required acceptance evidence | Current disposition |
+|---|---|---|---|---|
+| Identity and tenant policy | Chat-gpt TenantDirectory | Worker, Backend authorization adapter, executor adapter | issuer/subject binding; tenant/project scoping; membership version and policy epoch freshness; forged/stale/revoked-context denial | BLOCKED on admission and signer decisions; Backend implementation NOT ESTABLISHED |
+| BrainEntry v1 | Master_Brain Backend | MCP Hub and approved clients | versioned schema; server-derived tenant ownership; CRUD/search/export isolation; receiver idempotency and conflicting-key rejection | BLOCKED pending Backend implementation and tests |
+| MCP observation | MCP Hub | Backend BrainEntry API | explicit `brain_observe`; truthful not-observed outcome; retry and dedup semantics | PARTIAL; passive observation is not supported |
+| Task Admission | Chat-gpt isolated admission authority + Ledger | authorized scheduler/executor | origin provenance; full task digest/scope binding; replay protection; atomic consumption; exact-SHA adversarial tests | DISPUTED: PR #557 and #426 overlap; owner decisions required |
+| Task / Lease / Outbox | Chat-gpt OrchestratorLedger | executor adapter and reconciliation | single state authority; generation fencing; bounded candidate scans; durable receipt/retry; no distributed-ACID or exactly-once overclaim | PROVISIONALLY SUPPORTED in source/tests; fresh full-suite run required |
+| OpenClaw execution | OpenClaw Gateway behind narrow adapter | Chat-gpt Ledger | workload identity; short-lived task capability; Lease-generation fencing; bounded result; idempotent acknowledgement | UNKNOWN; upstream sync and executor contract not accepted |
+| Revocation | TenantDirectory + Ledger enforcement | admission and executor paths | revoke-vs-start race tests; crash recovery; authenticated finalization; exact-head CI | BLOCKED: current PR dependency/base mismatch |
+| Evidence and reconciliation | independent verifier/coordinator | audit/release decision | evidence provenance, independent authority, contradiction/falsification tests, no self-asserted truth | PARTIAL; no complete cross-system proof |
+| Release manifest | one exact SHA per repository | integration/release gate | contract versions, artifact digests, test run IDs, dependency graph, rollback target | NOT CREATED |
+
+### Mandatory integration order
+
+1. Freeze exact current refs and changed-file/dependency topology for all four repositories.
+2. Resolve owner decisions that determine authority boundaries before changing admission, signer, or executor code.
+3. Reconcile overlapping Task Admission candidates into one behaviorally specified implementation; do not cherry-pick or merge competing implementations by branch chronology.
+4. Implement and prove Backend Multi-Tenant BrainEntry under ADR-001 in its own isolated repository branch; keep migrations and live data changes separately gated.
+5. Align MCP Hub's advertised capabilities with actual Backend behavior. Semantic search must remain explicitly unavailable/fail-fast until implemented and tested; no silent keyword fallback.
+6. Establish the OpenClaw executor adapter as a separate narrow integration unit; validate upstream synchronization independently.
+7. Close revocation fencing and crash-recovery gaps before enabling task execution.
+8. Assemble an immutable candidate manifest containing exact repository SHAs and contract versions; run producer, consumer, negative-security, and cross-repository tests against that exact set.
+9. Conduct hostile review of counter-evidence, race/replay, tenant substitution, stale state, ambiguous acknowledgement, partial failure, and rollback.
+10. Keep each repository's deliverable in its own PR. A cross-repository release candidate is accepted only when every required dependency is pinned and independently verified.
+
+### Integration completion criteria
+
+Integration is not complete merely because files exist, PRs are mergeable, or individual CI workflows are green. Completion requires all of the following:
+
+- Every contract has one named state authority and a versioned producer/consumer schema.
+- Every dependency edge references an exact immutable commit SHA; no moving branch names are accepted as release evidence.
+- All changed-file overlaps and stacked-PR dependencies are resolved or explicitly excluded.
+- Positive and negative tests pass for each producer and consumer at the exact candidate SHAs.
+- Tenant isolation, admission provenance, signer custody, revocation races, Lease fencing, observation omission, and idempotency conflicts have adversarial coverage.
+- No capability is advertised when the receiving system returns unsupported/unavailable.
+- Evidence is classified as REJECTED, DISPUTED, PROVISIONALLY SUPPORTED, or UNKNOWN; unknown is never promoted to pass.
+- A rollback plan exists for each independently deployed component; cross-service side effects have reconciliation semantics.
+- Independent review is recorded; self-review and CI alone are not labeled independent.
+- Staging and Production remain separate authorization gates.
+
+### Current stop conditions
+
+- Do not select Task Admission implementation until the owner decides its scope and signer custody.
+- Do not enable OpenClaw execution until executor tenancy and capability semantics are approved.
+- Do not claim Backend isolation until ADR-001 negative tests and database enforcement are proven on exact refs.
+- Do not claim semantic retrieval while Backend returns HTTP 501.
+- Do not integrate revocation from a stale or untested dependency head.
+- Do not merge, deploy, migrate, or change live resources under this plan.

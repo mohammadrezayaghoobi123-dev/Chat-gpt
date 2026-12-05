@@ -348,7 +348,8 @@ export class AdmissionIntentQueue extends DurableObject {
     }
     const now = Date.now();
     return this.ctx.storage.transactionSync(() => {
-      const result = this.ctx.storage.sql.exec(
+      const sql = this.ctx.storage.sql;
+      const result = sql.exec(
         "UPDATE platform_admission_intents SET grant_token=?, grant_expires_at=?, updated_at=? " +
         "WHERE intent_id=? AND status='PROCESSING' AND lease_token=? AND directory_receipt IS NOT NULL",
         grant, expiresAt, now, intentId, leaseToken,

@@ -79,11 +79,14 @@ async function makeRequest(overrides = {}) {
   const env = {
     PLATFORM_ADMISSION_SIGNER_PRIVATE_KEYS: JSON.stringify({ "platform-key-test": privateJwk }),
     PLATFORM_ADMISSION_SIGNER_ACTIVE_KID: "platform-key-test",
-    PLATFORM_ADMISSION_SIGNER_KEY_STATUS: JSON.stringify({ "platform-key-test": "active" }),
+    PLATFORM_ADMISSION_SIGNER_KEY_STATUS: JSON.stringify({ "platform-key-test": { status: "active" } }),
     PLATFORM_ADMISSION_SCHEDULER_PUBLIC_KEYS: proofs.trustedSchedulerPublicKeys,
-    PLATFORM_ADMISSION_SCHEDULER_KEY_STATUS: JSON.stringify({ test: "active" }),
+    PLATFORM_ADMISSION_SCHEDULER_KEY_STATUS: JSON.stringify({ test: { status: "active" } }),
     PLATFORM_ADMISSION_DIRECTORY_PUBLIC_KEYS: proofs.trustedDirectoryPublicKeys,
-    PLATFORM_ADMISSION_DIRECTORY_KEY_STATUS: JSON.stringify({ test: "active" }),
+    PLATFORM_ADMISSION_SIGNER_KEYSET_VERSION: "1",
+    PLATFORM_ADMISSION_SCHEDULER_KEYSET_VERSION: "1",
+    PLATFORM_ADMISSION_DIRECTORY_KEYSET_VERSION: "1",
+    PLATFORM_ADMISSION_DIRECTORY_KEY_STATUS: JSON.stringify({ test: { status: "active" } }),
     ISSUANCE_REGISTRY: createRegistryNamespace(),
   };
   const body = {

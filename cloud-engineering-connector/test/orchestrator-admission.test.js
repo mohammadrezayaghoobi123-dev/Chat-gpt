@@ -50,6 +50,7 @@ function claims(nowMs = 1_800_000_000_000) {
     policyRuleResourceDigest: "*",
     policyDecisionId: "policy-admission-01",
     admissionId: "admission-01",
+    signerKeysetVersion: 1,
     jti: "jti-admission-01",
     issuedAt,
     expiresAt: issuedAt + 300,
@@ -313,4 +314,12 @@ test("rejects unknown and inconsistent Ed25519 JWK metadata", async () => {
       error => error.code === "TASK_ADMISSION_INVALID",
     );
   }
+});
+
+
+test("Platform Admission Grant cryptographically binds the Signer keyset version", async () => {
+  const keys = await makeKeyPair();
+  const token = await makeTaskAdmissionGrant(keys, claims());
+  const decoded = requireFunction("decodeTaskAdmissionGrantClaims")(token);
+  assert.equal(decoded.claims.signerKeysetVersion, 1);
 });

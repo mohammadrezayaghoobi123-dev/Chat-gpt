@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify Gitleaks' reported history count against scannable non-merge commits."""
+"""Verify Gitleaks' reported history count against non-merge file-change fragments."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ import sys
 
 
 _COMMIT_MARKER = re.compile(rb"COMMIT:(?:[0-9a-f]{40}|[0-9a-f]{64})\Z")
-_NUMSTAT = re.compile(rb"\n?([0-9]+|-)\t([0-9]+|-)\t")
+_STATUS = re.compile(rb"(?:[ACDMRTUXB]|[RC][0-9]{1,3})\Z")
 _SCANNED_COUNT = re.compile(r"([0-9]+) commits scanned\.", re.MULTILINE)
 
 
@@ -24,7 +24,7 @@ def expected_gitleaks_non_merge_commits(repository: pathlib.Path) -> int:
         result = subprocess.run(
             [
                 "git", "log", "--all", "--no-merges",
-                "--format=COMMIT:%H", "--numstat", "-z",
+                "--format=COMMIT:%H", "--name-status", "-z",
             ],
             cwd=repository,
             capture_output=True,
@@ -38,42 +38,37 @@ def expected_gitleaks_non_merge_commits(repository: pathlib.Path) -> int:
 
     tokens = result.stdout.split(b"\0")
     current_commit = False
-    current_has_scannable_diff = False
+    current_has_fragment = False
     scannable_commits = 0
     marker_count = 0
-    rename_paths_remaining = 0
+    paths_remaining = 0
     for token in tokens:
         if _COMMIT_MARKER.fullmatch(token):
-            if rename_paths_remaining:
-                raise CoverageError("Git returned an incomplete rename/copy numstat record")
-            if current_commit and current_has_scannable_diff:
+            if paths_remaining:
+                raise CoverageError("Git returned an incomplete rename/copy status record")
+            if current_commit and current_has_fragment:
                 scannable_commits += 1
             current_commit = True
-            current_has_scannable_diff = False
+            current_has_fragment = False
             marker_count += 1
         elif token:
-            if rename_paths_remaining:
-                rename_paths_remaining -= 1
+            if paths_remaining:
+                paths_remaining -= 1
                 continue
             if not current_commit:
-                raise CoverageError("Git returned numstat data outside a commit record")
-            match = _NUMSTAT.match(token)
-            if match is None:
-                raise CoverageError("Git returned an unrecognized numstat record")
-            path_field = token[match.end():]
-            if not path_field:
-                # With -z, Git emits the old and new names as separate tokens
-                # after an empty path field for rename/copy records.
-                rename_paths_remaining = 2
-            additions = match.group(1)
-            # Gitleaks counts text additions and binary diffs; deletion-only
-            # and empty commits have no added content to scan.
-            if additions == b"-" or int(additions) > 0:
-                current_has_scannable_diff = True
+                raise CoverageError("Git returned status data outside a commit record")
+            status = token.lstrip(b"\n")
+            if _STATUS.fullmatch(status) is None:
+                raise CoverageError("Git returned an unrecognized name-status record")
+            paths_remaining = 2 if status.startswith((b"R", b"C")) else 1
+            # Gitleaks skips whole-file deletions, but it yields fragments for
+            # other text changes, including deletion-only edits to a retained file.
+            if status != b"D":
+                current_has_fragment = True
 
-    if rename_paths_remaining:
-        raise CoverageError("Git returned an incomplete rename/copy numstat record")
-    if current_commit and current_has_scannable_diff:
+    if paths_remaining:
+        raise CoverageError("Git returned an incomplete rename/copy status record")
+    if current_commit and current_has_fragment:
         scannable_commits += 1
     if marker_count == 0:
         raise CoverageError("Git returned no reachable non-merge commits")

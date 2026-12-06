@@ -36,7 +36,7 @@ This toolchain is initially scoped to PR #603 and the `cloud-engineering-connect
 2. OSV findings are blocking until fixed or explicitly adjudicated with evidence.
 3. Semgrep CE and OSV-Scanner are complementary; neither replaces hostile code review, Ledger invariants, or runtime verification.
 4. DAST (for example OWASP ZAP) is deferred because this PR has no authorized staging deployment. No Production or staging deployment is implied.
-5. The workflow executed on PR #603 at code HEAD `af09b15472dc0cc97af31d89d65bdbbb02b3e71c`: Semgrep CE reported zero findings, and OSV-Scanner reported no issues across 197 packages.
+5. Exact-HEAD verification on PR #603 at `595ab7d058a8c2985ab34ac2e5dd624b5c7554f8`: Semgrep CE reported zero findings; OSV-Scanner reported no issues across 197 packages; the full-history Gitleaks baseline scanned 7,058 commits and reported no leaks. The merge-resolution scan completed with 191/191 merge entries covered (190 eligible two-parent merges plus one conservative octopus first-parent scan).
 6. OSV-Scanner's SARIF upload to GitHub Code Scanning is disabled. The reusable workflow still stores its SARIF output as a short-lived Actions artifact (5-day retention); this is not a Code Scanning upload.
 7. The push trigger is restricted to the PR base branch to avoid duplicate push-plus-pull-request scans on the feature branch. The pull-request trigger remains active for PR #603.
 8. This file records the initial PR #603 scope only. Widening scans to the whole repository requires a separate reviewed change.

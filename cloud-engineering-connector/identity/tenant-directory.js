@@ -122,7 +122,7 @@ export class TenantDirectory extends DurableObject {
       "SELECT MAX(version) AS version FROM tenant_directory_schema_migrations"
     ).one();
     const schemaVersionBefore = Number(migrationRow.version ?? 0);
-    if (!Number.isSafeInteger(schemaVersionBefore) || schemaVersionBefore < 0 || schemaVersionBefore > 10) {
+    if (!Number.isSafeInteger(schemaVersionBefore) || schemaVersionBefore < 0 || schemaVersionBefore > 11) {
       throw fail("TENANT_DIRECTORY_SCHEMA_UNSUPPORTED", "Tenant Directory schema version is unsupported.");
     }
 
@@ -714,6 +714,64 @@ export class TenantDirectory extends DurableObject {
     }
   }
 
+    // Schema v11 stores the independently verified Ledger receipt as a
+    // separate append-only finalization record. The original intent remains
+    // immutable and PENDING; terminal state is derived from this receipt row.
+    this.ctx.storage.transactionSync(() => {
+      const applied = sql.exec(
+        "SELECT version FROM tenant_directory_schema_migrations WHERE version=11",
+      ).toArray()[0];
+      sql.exec(
+        "CREATE TABLE IF NOT EXISTS tenant_directory_membership_revocation_finalizations (" +
+        "transition_id TEXT PRIMARY KEY NOT NULL, receipt_id TEXT NOT NULL UNIQUE, " +
+        "transition_key_id TEXT NOT NULL, payload_digest TEXT NOT NULL " +
+        "CHECK(length(payload_digest)=64 AND payload_digest NOT GLOB '*[^0-9a-f]*'), " +
+        "tenant_id TEXT NOT NULL, membership_id TEXT NOT NULL, principal_id TEXT NOT NULL, " +
+        "previous_membership_version INTEGER NOT NULL CHECK(previous_membership_version>0), " +
+        "membership_version INTEGER NOT NULL CHECK(membership_version=previous_membership_version+1), " +
+        "previous_authorization_epoch INTEGER NOT NULL CHECK(previous_authorization_epoch>=0), " +
+        "authorization_epoch INTEGER NOT NULL CHECK(authorization_epoch=previous_authorization_epoch+1), " +
+        "fenced_lease_count INTEGER NOT NULL CHECK(fenced_lease_count>=0), " +
+        "committed_at INTEGER NOT NULL CHECK(committed_at>0), finalized_at INTEGER NOT NULL CHECK(finalized_at>0))",
+      );
+      sql.exec(
+        "CREATE TRIGGER IF NOT EXISTS tenant_directory_membership_revocation_finalizations_no_update " +
+        "BEFORE UPDATE ON tenant_directory_membership_revocation_finalizations " +
+        "BEGIN SELECT RAISE(ABORT, 'TENANT_DIRECTORY_REVOCATION_FINALIZATION_IMMUTABLE'); END",
+      );
+      sql.exec(
+        "CREATE TRIGGER IF NOT EXISTS tenant_directory_membership_revocation_finalizations_no_delete " +
+        "BEFORE DELETE ON tenant_directory_membership_revocation_finalizations " +
+        "BEGIN SELECT RAISE(ABORT, 'TENANT_DIRECTORY_REVOCATION_FINALIZATION_IMMUTABLE'); END",
+      );
+      sql.exec(
+        "CREATE TRIGGER IF NOT EXISTS tenant_directory_membership_revocation_finalizations_no_replace " +
+        "BEFORE INSERT ON tenant_directory_membership_revocation_finalizations " +
+        "WHEN EXISTS (SELECT 1 FROM tenant_directory_membership_revocation_finalizations " +
+        "WHERE transition_id=NEW.transition_id OR receipt_id=NEW.receipt_id) " +
+        "BEGIN SELECT RAISE(ABORT, 'TENANT_DIRECTORY_REVOCATION_FINALIZATION_IMMUTABLE'); END",
+      );
+      if (!applied) {
+        sql.exec(
+          "INSERT INTO tenant_directory_schema_migrations(version, applied_at) VALUES(11, ?)",
+          Date.now(),
+        );
+      }
+    });
+    const finalizationTable = sql.exec(
+      "SELECT name FROM sqlite_master WHERE type='table' AND name='tenant_directory_membership_revocation_finalizations'",
+    ).toArray();
+    const finalizationGuards = sql.exec(
+      "SELECT name FROM sqlite_master WHERE type='trigger' AND name IN (" +
+      "'tenant_directory_membership_revocation_finalizations_no_update'," +
+      "'tenant_directory_membership_revocation_finalizations_no_delete'," +
+      "'tenant_directory_membership_revocation_finalizations_no_replace')",
+    ).toArray();
+    if (finalizationTable.length !== 1 || finalizationGuards.length !== 3) {
+      throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "Schema version 11 requires immutable Ledger receipt finalization storage.");
+    }
+  }
+
   ping() {
     const sql = this.ctx.storage.sql;
     const row = sql.exec("SELECT MAX(version) AS version FROM tenant_directory_schema_migrations").one();
@@ -755,15 +813,27 @@ export class TenantDirectory extends DurableObject {
       "ON e.tenant_id=m.tenant_id AND e.membership_id=m.membership_id AND e.principal_id=m.principal_id " +
       "WHERE e.tenant_id IS NULL LIMIT 1",
     ).toArray()[0];
+    const finalizationTable = sql.exec(
+      "SELECT 1 AS present FROM sqlite_master WHERE type='table' AND name='tenant_directory_membership_revocation_finalizations'"
+    ).toArray()[0];
+    const finalizationGuards = sql.exec(
+      "SELECT name FROM sqlite_master WHERE type='trigger' AND name IN (" +
+      "'tenant_directory_membership_revocation_finalizations_no_update'," +
+      "'tenant_directory_membership_revocation_finalizations_no_delete'," +
+      "'tenant_directory_membership_revocation_finalizations_no_replace')",
+    ).toArray();
     const membershipRevocationIntegrity = Boolean(membershipAuthorizationEpochTable) &&
       Boolean(membershipRevocationIntentTable) && membershipRevocationGuards.length === 6 &&
       !missingMembershipAuthorizationEpoch;
+    const membershipRevocationFinalizationIntegrity = Boolean(finalizationTable) &&
+      finalizationGuards.length === 3;
     return {
-      ok: Number(row.version) === 10 && Boolean(reservationTable) && Boolean(signingKeyTable) &&
+      ok: Number(row.version) === 11 && Boolean(reservationTable) && Boolean(signingKeyTable) &&
         Boolean(rotationTable) && verifyGraceColumn && Boolean(rewrapTable) &&
-        Boolean(emergencyTable) && membershipRevocationIntegrity,
+        Boolean(emergencyTable) && membershipRevocationIntegrity && membershipRevocationFinalizationIntegrity,
       schemaVersion: Number(row.version ?? 0),
       membershipRevocationIntegrity,
+      membershipRevocationFinalizationIntegrity,
     };
   }
   async #verifyAdmin(assertion, operation, tenantId, projectId, target, now) {

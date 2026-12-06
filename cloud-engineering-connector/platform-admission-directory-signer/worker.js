@@ -1,3 +1,4 @@
+import { compareCanonicalStrings } from "../orchestrator-protocol.js";
 import { createTenantDirectoryAdapters } from "../identity/tenant-directory-adapter.js";
 import {
   taskAdmissionProofDigest,
@@ -50,7 +51,7 @@ function encodeBase64Url(bytes) {
 function canonicalJson(value) {
   if (Array.isArray(value)) return "[" + value.map(canonicalJson).join(",") + "]";
   if (isRecord(value)) {
-    return "{" + Object.keys(value).sort().map(key =>
+    return "{" + Object.keys(value).sort(compareCanonicalStrings).map(key =>
       JSON.stringify(key) + ":" + canonicalJson(value[key]),
     ).join(",") + "}";
   }

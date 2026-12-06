@@ -1,4 +1,4 @@
-import { canonicalJson } from "./orchestrator-protocol.js";
+import { canonicalJson, compareCanonicalStrings } from "./orchestrator-protocol.js";
 
 const IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const KEY_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
@@ -88,8 +88,8 @@ function hasExactKeys(value, expectedKeys) {
     if (!descriptor || !descriptor.enumerable ||
         !Object.prototype.hasOwnProperty.call(descriptor, "value")) return false;
   }
-  const keys = Object.keys(value).sort();
-  const expected = [...expectedKeys].sort();
+  const keys = Object.keys(value).sort(compareCanonicalStrings);
+  const expected = [...expectedKeys].sort(compareCanonicalStrings);
   return keys.length === expected.length &&
     keys.every((key, index) => key === expected[index]);
 }

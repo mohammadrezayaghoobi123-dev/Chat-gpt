@@ -50,7 +50,7 @@
 - Added `docs/project-state/OPENCLAW_OPTIONAL_RUNTIME_DECISION.md`, decision MB-DEC-009.
 - Updated `docs/project-state/DECISION_LEDGER.md` to record MB-DEC-009.
 - These are documentation-only commits on the existing PR #606 branch. Main, Production, protected contracts, secrets, and deployments remain untouched.
-- Latest known commit after the decision-ledger update: `0580efd9680313e73342813afa238401fdcc007d`. Refresh branch head before any further write.
+- Decision and continuity documentation were subsequently committed on the same PR #606 branch. The branch head was refreshed and verified at `93ea43d7cba99331d9e4d64cf848acb202ee88d4`, with base `c17d5385a62d2d1ea3be7ff7577b52be7ffafb8b` and nine changed documentation files.
 
 ## Active workstream
 
@@ -66,4 +66,14 @@ Stage 0 — capability preservation, security finding triage, and cross-session 
 
 ## Next safe action
 
-Refresh PR #606 head and verify the two documentation commits and changed-file list. Then update the canonical capability registry and regression register to reflect MB-DEC-009 without changing application code. Triage the six Gitleaks matches separately; do not merge until the security workflow is resolved and exact-head evidence is complete. Do not modify Main, Production, protected contracts, or deploy.
+Next: triage the six Gitleaks matches and rerun the full-history scan on the final PR head after any safe remediation. Review the nine-file documentation diff hostilely. Keep PR #606 Draft/Open; do not merge until security evidence is clean or explicitly dispositioned under the repository's approved policy and all required checks are complete. Do not modify Main, Production, protected contracts, or deploy.
+
+
+## Decision and continuity verification — 2026-12-07
+
+- Owner decision MB-DEC-009 is committed in `OPENCLAW_OPTIONAL_RUNTIME_DECISION.md`, `DECISION_LEDGER.md`, `PROJECT_STATE.md`, the capability registry, and regression register.
+- `CHAT_CONTINUITY_PROTOCOL.md` now requires recovery of the OpenClaw optional-runtime decision record.
+- PR #606 remains OPEN / DRAFT / unmerged; base SHA is `c17d5385a62d2d1ea3be7ff7577b52be7ffafb8b`.
+- Last verified PR head before this checkpoint commit: `93ea43d7cba99331d9e4d64cf848acb202ee88d4`; nine changed files, all documentation.
+- No application code, protected contract, Main, Production, secret, or live resource was changed.
+- Full-history Gitleaks remains FAILED_CLOSED with six historical findings on run `47714360396`; exact-head rescan and safe triage remain mandatory.

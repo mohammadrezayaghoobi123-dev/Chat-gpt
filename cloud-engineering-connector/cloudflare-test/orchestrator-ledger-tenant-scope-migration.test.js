@@ -50,16 +50,17 @@ describe("OrchestratorLedger tenant/project scope schema migration", () => {
       const executorId = "worker-migration-v24";
       const now = Date.now();
       const candidates = [
-        ["migration-verifying-candidate", "VERIFYING", executorId, executorId, false],
-        ["migration-failed-candidate", "FAILED", executorId, executorId, false],
-        ["migration-scheduled-candidate", "SCHEDULED", executorId, executorId, false],
-        ["migration-running-candidate", "RUNNING", executorId, executorId, false],
-        ["migration-leased-candidate", "SCHEDULED", executorId, executorId, true],
-        ["migration-mismatched-candidate", "SCHEDULED", "worker-other", executorId, false],
+        ["migration-verifying-candidate", "VERIFYING", executorId, executorId, false, true],
+        ["migration-failed-candidate", "FAILED", executorId, executorId, false, true],
+        ["migration-scheduled-candidate", "SCHEDULED", executorId, executorId, false, true],
+        ["migration-running-candidate", "RUNNING", executorId, executorId, false, true],
+        ["migration-leased-candidate", "SCHEDULED", executorId, executorId, true, true],
+        ["migration-mismatched-candidate", "SCHEDULED", "worker-other", executorId, false, true],
+        ["migration-unadmitted-candidate", "SCHEDULED", executorId, executorId, false, false],
       ];
 
       for (let index = 0; index < candidates.length; index += 1) {
-        const [taskId, state, taskExecutorId, candidateExecutorId, hasActiveLease] = candidates[index];
+        const [taskId, state, taskExecutorId, candidateExecutorId, hasActiveLease, admitted] = candidates[index];
         const createdAt = now + index;
         const task = {
           taskId, tenantId, projectId, state, version: 1,
@@ -70,6 +71,15 @@ describe("OrchestratorLedger tenant/project scope schema migration", () => {
           taskId, "idem-" + taskId, "a".repeat(64), state, 1,
           JSON.stringify(task), createdAt, createdAt, tenantId, projectId, 0,
         );
+        if (admitted) {
+          sql.exec(
+            "INSERT INTO orchestrator_task_admission_receipts (admission_id, jti, task_id, tenant_id, project_id, principal_id, task_digest, idempotency_key_digest, input_hash, membership_id, membership_version, policy_scope_epoch, policy_rule_version, policy_rule_resource_digest, policy_decision_id, issued_at, expires_at, key_id, grant_digest, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 0, 1, ?, ?, ?, ?, ?, ?, ?)",
+            "admission-" + taskId, "jti-" + taskId, taskId, tenantId, projectId,
+            "principal-" + taskId, "b".repeat(64), "c".repeat(64), "d".repeat(64),
+            "membership-" + taskId, "e".repeat(64), "decision-" + taskId,
+            createdAt, createdAt + 10_000, "test-key", "f".repeat(64), createdAt,
+          );
+        }
         sql.exec(
           "INSERT INTO orchestrator_claim_candidates (task_id, executor_id, created_at, tenant_id, project_id) VALUES (?, ?, ?, ?, ?)",
           taskId, candidateExecutorId, createdAt, tenantId, projectId,
@@ -98,6 +108,7 @@ describe("OrchestratorLedger tenant/project scope schema migration", () => {
         "migration-running-candidate",
         "migration-scheduled-candidate",
       ]);
+      expect(candidateIds).not.toContain("migration-unadmitted-candidate");
       expect(sql.exec(
         "SELECT scan_complete FROM orchestrator_claim_scan_cursors WHERE executor_id = ?",
         cursorKey,

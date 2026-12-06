@@ -1,0 +1,229 @@
+# Master Brain Capability and Dependency Registry
+
+- **Document ID:** MB-CAP-REG-001
+- **Version:** 0.1.0-draft
+- **Evidence snapshot:** 2026-12-07
+- **Status:** Initial source-pinned audit; not an approval or release record
+- **Owner decision authority:** Repository owner
+- **Production authorization:** NONE
+- **Scope:** Chat-gpt, Master_Brain Backend, Master-Brain-MCP-Hub, Cloud Agent, Dashboard, and the OpenClaw integration boundary
+
+## 1. Purpose and governing rules
+
+This registry is the first cross-repository inventory of Master Brain capabilities. It distinguishes user-defined product requirements from code that exists, tests that pass, and behavior that has been demonstrated in a deployed runtime.
+
+The registry is deliberately conservative:
+
+1. A README, design document, branch, PR description, mock, signature, green CI run, or dashboard tile is not by itself proof of a usable capability.
+2. Every implementation claim must identify a repository, immutable commit SHA, path, and relevant test or workflow evidence.
+3. Source-level correctness and deployed-runtime correctness are separate dimensions.
+4. Unknown or missing evidence must remain UNKNOWN or NOT_ESTABLISHED; it must not be converted into success or failure.
+5. A capability is usable only when its required dependencies, identity and authorization boundaries, real execution path, observable result, and failure/recovery behavior have been verified.
+6. No protected API/data contract, main branch, Staging, Production, or live secret/configuration is changed by this registry.
+7. PR5 and PR12-17 are outside this registry's write scope and remain read-only.
+
+## 2. Evidence vocabulary
+
+| State | Meaning |
+|---|---|
+| IMPLEMENTED_SOURCE | Relevant implementation is present in the cited source. This does not imply tests or runtime acceptance. |
+| SOURCE_TEST_SUPPORTED | Relevant source and focused tests support the stated behavior on the cited exact SHA. This does not imply deployment or end-to-end usability. |
+| NOT_ESTABLISHED | Required implementation or evidence is absent, incomplete, or not yet verified. |
+| NOT_PRESENT | The audited source snapshot does not contain the capability/component. |
+| DISPUTED | Source, documentation, architecture decisions, or owner requirements conflict. |
+| UNKNOWN | Available evidence cannot establish the state. |
+| NOT_AUTHORIZED | The action or capability is explicitly outside the approved change/release boundary. |
+
+Each registry row carries two states:
+- **Source state:** what the pinned code/docs/tests establish.
+- **Operational state:** what is established in a real running environment.
+
+## 3. Immutable repository and candidate snapshot
+
+### 3.1 Default branches
+
+| Repository | Default branch SHA | Observed role |
+|---|---|---|
+| [Chat-gpt](https://github.com/mohammadrezayaghoobi123-dev/Chat-gpt) | `c17d5385a62d2d1ea3be7ff7577b52be7ffafb8b` | Platform Worker, TenantDirectory/Ledger, admission, Executor Gateway candidate, Cloud Agent, Dashboard, bootstrap assets |
+| [Master_Brain](https://github.com/mohammadrezayaghoobi123-dev/Master_Brain) | `489d086d38f46165084c7b6c5bf918be83f9fa0a` | Governance/templates baseline; runtime candidate exists on PR branches |
+| [Master-Brain-MCP-Hub](https://github.com/mohammadrezayaghoobi123-dev/Master-Brain-MCP-Hub) | `07c0a5c392a50fbd1b4adde93be033f406e76243` | MCP stdio adapter for Brain memory tools |
+
+### 3.2 Candidate PRs used as evidence
+
+| Repository | PR | Head SHA | Base relationship | Current state |
+|---|---:|---|---|---|
+| Chat-gpt | [#599](https://github.com/mohammadrezayaghoobi123-dev/Chat-gpt/pull/599) | `09466508d025ac3cc3ec6558e83f19872274cc3d` | main at `c17d5385...` | OPEN / DRAFT |
+| Chat-gpt | [#600](https://github.com/mohammadrezayaghoobi123-dev/Chat-gpt/pull/600) | `30f67e0d8fc0e48d398fa46fbc3b6a5e70e78b27` | PR #599 exact head | OPEN / DRAFT |
+| Chat-gpt | [#603](https://github.com/mohammadrezayaghoobi123-dev/Chat-gpt/pull/603) | `a74f12f7103406afead5cb3bde10dbcc791efc61` | PR #600 exact head | OPEN / DRAFT |
+| Chat-gpt | [#561](https://github.com/mohammadrezayaghoobi123-dev/Chat-gpt/pull/561) | `bb1a29871af461e1e9e0042fad68083b79a60850` | PR #603 exact head | OPEN / DRAFT |
+| Chat-gpt | [#605](https://github.com/mohammadrezayaghoobi123-dev/Chat-gpt/pull/605) | `971f5b0216756d11b21d512471659a5b764119fa` | PR #575 parent at `5525cd44979b67fc42a3a74575f8a8181c4cd954` | OPEN / DRAFT |
+| Master_Brain | [#2](https://github.com/mohammadrezayaghoobi123-dev/Master_Brain/pull/2) | `fa99a5e662d8c6d903296af4ee670beb4131df6a` | main at `489d086d...` | OPEN / DRAFT |
+| Master_Brain | [#19](https://github.com/mohammadrezayaghoobi123-dev/Master_Brain/pull/19) | `5befeb7d08cc9c268e8025b8ff49d2c649268453` | PR #2 exact head | OPEN / DRAFT |
+| MCP Hub | [#58](https://github.com/mohammadrezayaghoobi123-dev/Master-Brain-MCP-Hub/pull/58) | `76cce4d93e160a5c052b4a3106bc4616d10eb2e3` | main at `07c0a5c3...`; pins Backend PR #19 | OPEN / DRAFT |
+| MCP Hub | [#55](https://github.com/mohammadrezayaghoobi123-dev/Master-Brain-MCP-Hub/pull/55) | `82d6c64aeccdf892e1d52b852bfdacf22c027f75` | main at `07c0a5c3...` | OPEN / DRAFT |
+
+**Stacking correction:** the live PR metadata confirms the chain is #599 → #600 → #603 → #561. PR #599 targets main; #600 is based on #599; #603 is based on #600; #561 is based on #603. PR #605 is a separate membership-revocation chain. Do not treat all these PRs as independent candidates or merge them out of order.
+
+## 4. Capability registry
+
+| ID | Capability / acceptance target | Source owner and evidence | Source state | Operational state | Gap / next proof |
+|---|---|---|---|---|---|
+| MB-CAP-001 | Governance, policy checks, repository structure and capability-file validation | Backend PR #2: `scripts/ci/*`, `capabilities.yml`, `.github/workflows/*`; exact-head CI run `47394819857` | SOURCE_TEST_SUPPORTED | NOT_ESTABLISHED | Root CI's green run skipped Production Checklist and Production Gate jobs. Organization Policy run `47393252340` failed closed. Reconcile release-gate semantics; do not infer production readiness from the green core CI. |
+| MB-CAP-002 | Persistent BrainEntry memory API: create, search, recent, stats, health, delete | Backend PR #2 SHA `fa99a5e...`: `infra/src/index.js`, PostgreSQL migrations, runtime tests; PR #19 adds auth/rate-limit audit events | SOURCE_TEST_SUPPORTED | NOT_ESTABLISHED | Runtime exists on candidate branches, not Backend main. No live Staging/Production deployment, per-user identity, tenant isolation, key rotation, backup/restore proof, or end-to-end operational evidence. Backend uses a shared Bearer token. |
+| MB-CAP-003 | MCP adapter for Brain memory tools | Hub PR #58 SHA `76cce4d...`: `src/brain/client.ts`, `src/tools/*`, `tests/brain-backend.integration.test.ts`; Hub CI `47668996226`, pinned Backend integration `47668996236` passed | SOURCE_TEST_SUPPORTED | NOT_ESTABLISHED | Tests establish a candidate client/backend contract, not deployed connectivity. Hub is a memory adapter, not a Task/Lease/Ledger authority. |
+| MB-CAP-004 | Explicit Auto-Memory observation and deduplication | Hub: `src/middleware/auto-memory.ts`, `src/tools/observe.ts`, dedup store and Auto-Memory tests | SOURCE_TEST_SUPPORTED | NOT_ESTABLISHED | Observation is explicit: MCP stdio cannot passively observe the whole conversation. Without a caller/hook invoking `brain_observe`, nothing is ingested. Importance precision/recall has not been evaluated on a labeled dataset. |
+| MB-CAP-005 | Cloud Agent for bounded engineering assistance | Chat-gpt PR #603 SHA `a74f12f...`: `cloud-agent/src/*`, `cloud-agent/README.md`, tests and Wrangler config | SOURCE_TEST_SUPPORTED | NOT_ESTABLISHED | Current README describes one Workers AI model (`@cf/zai-org/glm-4.7-flash`), bounded sessions/budget and read-only GitHub tools. It explicitly has no shell, arbitrary code execution, write-capable GitHub operations, test-suite execution, code changes, merge or deploy. This is not the full strategic intelligence/execution layer. |
+| MB-CAP-006 | Platform Task admission, scheduling, bounded queue and UNKNOWN reconciliation | Chat-gpt PRs #599/#600/#603: `platform-admission-scheduler/worker.js`, signer, queue and Ledger source/tests | SOURCE_TEST_SUPPORTED | NOT_ESTABLISHED | Exact candidate tests pass, but there is no verified live admission path, deployed signer/secret configuration, or Staging smoke. Preserve UNKNOWN quarantine and verify queue/replay/concurrency behavior on one integrated exact head. |
+| MB-CAP-007 | Tenant-scoped Executor Gateway and Lease fencing | Chat-gpt PR #603: `platform-executor-gateway.js`, `orchestrator-ledger.js`, `orchestrator-worker-identity.js`, Gateway/Ledger tests | SOURCE_TEST_SUPPORTED | NOT_ESTABLISHED | No provisioned per-worker credential or runtime-side Gateway client/lease-renewal controller is evidenced. Gateway task projection is metadata-only; result-artifact retrieval and independent verification are not established. Staging smoke is skipped. |
+| MB-CAP-008 | Tenant membership revocation, receipt finalization and crash recovery | Chat-gpt PR #605: TenantDirectory/Ledger changes and adversarial tests; exact-head Cloud Engineering Connector CI reports 38 files / 329 tests passed | SOURCE_TEST_SUPPORTED | NOT_ESTABLISHED | PR #605 itself lists unresolved execution-start permit, Task Lease, reservation and issued-receipt revocation; no Worker route automatically runs the full protocol; receipt authenticity is internal-storage-based, not independently signed; Staging smoke skipped. |
+| MB-CAP-009 | Logical Artifact Registry plus independent durable byte storage (AT-002 A+C) | Chat-gpt `docs/architecture/2026-12-06-at002-artifact-ownership-contract.md` and cross-system authority document | NOT_ESTABLISHED | NOT_ESTABLISHED | Architecture assigns logical manifest/policy authority to Backend and physical immutable bytes/read-back/digest verification to replaceable storage. Neither complete Backend registry runtime nor durable storage binding has been verified. Ledger must not complete a Task from a digest alone. |
+| MB-CAP-010 | Read-only Master Brain Dashboard | Chat-gpt PR #561: `dashboard/app.js`, `dashboard/index.html`, `dashboard/styles.css`, tests; exact-head Dashboard CI and secret scans pass | SOURCE_TEST_SUPPORTED | NOT_ESTABLISHED | Dashboard is a static, pinned evidence snapshot with five views. It has no live adapters, authentication, tenant isolation, real-time telemetry or operational controls. Browser/accessibility/cross-viewport acceptance remains pending. It cannot create Tasks, claim Leases, write memory, merge or deploy. |
+| MB-CAP-011 | OpenClaw local runtime and optional Executor adapter | Chat-gpt main contains `openclaw/OPENCLAW_ARCHITECTURE.md` and bootstrap assets; PR #603 changed files delete that architecture document. PR #561 tests assert no OpenClaw module and its current architecture excludes external runtimes. | DISPUTED | NOT_ESTABLISHED | This conflicts with the owner requirement to make OpenClaw usable and preserve it as a replaceable runtime adapter. Existing bootstrap files are not proof of a working Windows runtime or Gateway-to-Ledger adapter. Resolve the architecture decision before merging #561/#603 or deleting/reintroducing runtime scope. |
+| MB-CAP-012 | Strategic Intelligence / cognition layer: task decomposition, specialist routing, evidence selection and multi-model orchestration | User-defined product requirement; Cloud Agent currently identifies one model; no complete cross-model router or cognition service identified in audited source | NOT_ESTABLISHED | NOT_ESTABLISHED | Specify contracts for task decomposition, model selection, tool selection, budget, fallback, evidence provenance and refusal/unknown states; then implement and test the router. |
+| MB-CAP-013 | Domain islands: general, industrial, economics, markets, accounting and future domains | Backend contains limited agent/playbook assets (AMP, callcenter, recruiting, solar); no complete domain-island architecture or requested domain coverage established | NOT_ESTABLISHED | NOT_ESTABLISHED | Treat existing agent templates as isolated assets, not complete domain systems. Each domain needs an owner, capability schema, data/evidence policy, tools, evaluations and end-to-end workflow. |
+| MB-CAP-014 | Contradiction/refutation engine and proof lifecycle | Chat-gpt EGIS standards/formal model, hostile-review docs and Dashboard Proof & Audit read-model design | SOURCE_TEST_SUPPORTED | NOT_ESTABLISHED | Design documents define rival hypotheses, counter-evidence, falsification and SUPPORTED/DISPUTED/REJECTED/UNKNOWN outcomes. A complete operational engine that ingests claims, runs discriminating tests, preserves provenance and reconciles outcomes is not established. |
+| MB-CAP-015 | Security, identity, audit and tenant isolation | Chat-gpt Ledger/TenantDirectory tests, PR #605, Gitleaks scans; Backend auth and security audit code; Hub validation and structured errors | SOURCE_TEST_SUPPORTED | NOT_ESTABLISHED | Controls are distributed and branch-bound. Backend's shared Bearer token does not establish end-user/tenant identity. No cross-system live tenant-isolation test or production credential lifecycle is proven. |
+| MB-CAP-016 | Cost, quota and bounded-resource controls | Chat-gpt Cloud Agent `budget.js` (daily Neuron reservation/settlement) and admission queue limits; bounded request/tool/session limits | SOURCE_TEST_SUPPORTED | NOT_ESTABLISHED | These are local controls, not a unified cost ledger or cross-service budget governor. Prove behavior under missing usage metadata, failed settlement, concurrent requests, quota exhaustion and multi-service aggregation. |
+| MB-CAP-017 | Recovery, rollback and idempotent side-effect handling | Chat-gpt queue UNKNOWN reconciliation and PR #605 crash recovery; Backend/Hub BrainEntry Idempotency-Key compatibility tests | SOURCE_TEST_SUPPORTED | NOT_ESTABLISHED | Partial recovery paths exist. Exactly-once external side effects, complete system rollback, backup/restore, disaster recovery and mixed-version migration recovery are not established. |
+| MB-CAP-018 | Research, opportunity discovery and ranking | Chat-gpt contains a narrow Lost BTC Scout project/demo; no general cross-domain research and opportunity-ranking service identified | NOT_ESTABLISHED | NOT_ESTABLISHED | Define evidence quality, source freshness, ranking objectives, uncertainty, conflicts of interest and reproducible evaluation before treating this as a product capability. |
+| MB-CAP-019 | Web, desktop, iOS and Android user experiences | Dashboard is a browser-based static UI; OpenClaw bootstrap is a separate runtime setup | NOT_ESTABLISHED | NOT_ESTABLISHED | No native desktop/iOS/Android clients or cross-device identity/sync/acceptance evidence found in the audited snapshots. |
+| MB-CAP-020 | Complete user-usable end-to-end Master Brain workflows | No single verified journey spans authenticated user → cognition/router → specialist domain → MCP/backend → Task/Lease executor → verified artifact/result → audit/dashboard | NOT_ESTABLISHED | NOT_ESTABLISHED | Define critical journeys and run them against a controlled Staging environment with real identities, credentials, data persistence, observable outputs, negative cases and recovery. No Production claim until separate release gates pass. |
+
+## 5. Confirmed dependency and authority graph
+
+The following graph is the current evidence-based target boundary, not a claim that all nodes are deployed:
+
+```text
+User / Client
+   |
+   v
+Strategic Intelligence Layer                 [NOT ESTABLISHED]
+   |  task decomposition / model-tool routing
+   +--------------------+--------------------------+
+   |                    |                          |
+   v                    v                          v
+Domain Islands       Brain Memory              Proof / Refutation
+[NOT ESTABLISHED]    API + MCP Hub              Engine
+                     [candidate source]         [design + partial controls]
+                          |                          |
+                          v                          |
+                    Master_Brain Backend             |
+                    BrainEntry authority             |
+                          |                          |
+                          +------------+-------------+
+                                       |
+                                       v
+                           Dashboard (read-only snapshot)
+                           [source-test-supported; not live]
+
+Platform execution path (separate authority plane):
+TenantDirectory -> Admission Scheduler/Signer -> Orchestrator Ledger
+                                                  |
+                                                  v
+                                        Executor Gateway
+                                                  |
+                                                  v
+                                  Runtime Adapter [not established]
+                                                  |
+                                                  v
+                                  Artifact Registry + Storage
+                                  [not established]
+                                                  |
+                                                  v
+                                  Independent verifier -> Ledger settlement
+
+MCP Hub is a Brain memory adapter; it is not the Ledger or Executor authority.
+Cloud Agent is a bounded, separate assistant; it is not the Task Executor.
+OpenClaw adapter is a disputed architecture decision and is not currently proven.
+```
+
+### 5.1 Single-owner invariants
+
+- TenantDirectory owns membership and policy assertions for platform admission.
+- Orchestrator Ledger owns Task state, Lease generation/fencing, admission receipts, Outbox and UNKNOWN reconciliation.
+- Executor Gateway is a bounded Ledger consumer; it does not own Task or Lease state.
+- Master_Brain Backend owns BrainEntry/memory semantics. Its proposed Artifact Registry authority remains conditional on runtime, persistence, tenant authorization and key-trust gates.
+- Storage owns physical artifact bytes and immutable read-back, not logical policy or Task state.
+- MCP Hub owns the MCP memory-tool adapter boundary only.
+- Dashboard is presentation/read-model only.
+- No service token, session ID, project label, correlation ID, BrainEntry or MCP call substitutes for an authenticated principal or Ledger-issued execution authority.
+
+## 6. Cross-repository contract findings
+
+### 6.1 BrainEntry idempotency
+
+Backend candidate PR #2 accepts an optional `Idempotency-Key` for BrainEntry creation and stores request hash/response replay state when supplied. Hub PR #58 sends a deterministic key. The source and candidate integration tests support this compatibility path.
+
+**Limit:** the header is optional, so this is not a universal exactly-once guarantee. It does not cover unrelated external side effects or Task/Lease execution.
+
+### 6.2 Search-mode mismatch
+
+Hub PR #58 source schema and TypeScript client expose `keyword` and `hybrid`. Backend candidate returns HTTP 501 `SEMANTIC_SEARCH_UNAVAILABLE` for semantic mode. The Hub README/API contract still contains semantic wording. PR #55 records the mismatch and owner-decision boundary.
+
+**State: DISPUTED.** Do not edit the protected API contract without explicit owner approval. Since the product goal is to make defined capabilities usable, evaluate implementing semantic retrieval before deciding to narrow the contract.
+
+### 6.3 Backend release gate
+
+Backend PR #2 has passing runtime/build and quality checks. Its later Root CI run `47394819857` is green, but the job details show Production Checklist and Production Gate were **skipped**. The earlier exact-head Root CI `47393252570` and Organization Policy `47393252340` failed closed with the Production checklist at 0 complete / 120 open. A green core CI with skipped production gates is not production approval.
+
+### 6.4 Executor and OpenClaw scope conflict
+
+PR #603 defines a runtime-neutral Executor Gateway and deletes the existing `openclaw/OPENCLAW_ARCHITECTURE.md`. PR #561's dashboard tests explicitly assert that the OpenClaw module is absent and that external runtimes are excluded. This conflicts with the owner requirement to preserve OpenClaw as a possible local runtime adapter.
+
+**Required decision:** do not merge these architecture changes as if the OpenClaw question were settled. A future adapter can use the shared Task/Identity/Capability/Lease/Result/Audit contracts without taking authority away from the Ledger, but that contract and implementation must be explicitly restored and tested if OpenClaw remains in scope.
+
+## 7. Exact-head CI evidence snapshot
+
+| Candidate | Exact-head evidence observed | Interpretation |
+|---|---|---|
+| Chat-gpt PR #603 `a74f12f...` | Six workflow runs completed successfully, including Cloud Engineering Connector CI, CTP checks, Gitleaks integrity and Full History Secret Scan | Source/CI evidence only; no Staging smoke or deployed runtime proof |
+| Chat-gpt PR #561 `bb1a298...` | Dashboard CI, Gitleaks Allowlist Integrity and Full History Secret Scan completed successfully | Supports the static dashboard slice only |
+| Chat-gpt PR #605 `971f5b0...` | Cloud Engineering Connector CI, Gitleaks integrity and Full History Secret Scan completed successfully; PR body reports 329/329 tests | Supports the stated revocation code/tests; blockers and skipped Staging smoke remain |
+| Backend PR #2 `fa99a5e...` | Runtime Build/Contract CI and Quality Gate pass; Root CI later green with Production jobs skipped; Organization Policy fail-closed | Not release-ready |
+| Backend PR #19 `5befeb7...` | Runtime CI, CI, Quality Gate and Organization Policy workflows pass | Stacked on PR #2; does not override PR #2 production gate or prove live tenant identity |
+| Hub PR #58 `76cce4d...` | Hub CI and pinned Backend integration pass | Supports keyword/hybrid and BrainEntry integration only; not semantic search, Ledger integration or deployed runtime |
+
+## 8. High-priority unresolved decisions and blockers
+
+| Priority | Issue | Why it blocks integration | Required resolution |
+|---|---|---|---|
+| P0 | OpenClaw inclusion/exclusion conflict | User requirement and current PR architecture disagree | Owner decision; if included, define and test a least-privilege adapter to the shared Gateway contract |
+| P0 | No complete end-to-end runtime journey | Source tests do not demonstrate usable product workflows | Define canonical journeys and verify them in Staging with real identities and persistent outputs |
+| P0 | Backend tenant identity and authorization | Shared Bearer auth is not end-user or tenant authorization | Approve identity issuer, tenant/project policy, isolation and key lifecycle; implement and adversarially test |
+| P0 | Executor worker credentials and runtime client | Gateway has no verified provisioned worker identity or operational client | Define secure enrollment/revocation, secret custody, lease controller and runtime adapter |
+| P0 | Artifact registry/storage/verifier | Result digest without retrievable immutable artifact cannot prove completion | Implement logical registry, durable storage, read-back/digest verification and independent machine verifier |
+| P1 | Semantic search mismatch | Docs promise semantic while source/backend do not provide it | Implement semantic retrieval or obtain explicit approval for a versioned contract change |
+| P1 | Strategic Intelligence and multi-model routing | Current Cloud Agent is single-model and read-only | Specify and implement model/tool routing, budget/fallback and evidence contracts |
+| P1 | Domain islands and evaluations | Existing agent templates do not cover the defined domain architecture | Define each domain's scope, tools, data policy, evaluation set and E2E journey |
+| P1 | Proof/contradiction engine | Architecture and review documents do not prove an operational refutation workflow | Implement claim lifecycle, counter-evidence, falsification execution and provenance-preserving reconciliation |
+| P1 | Backend release checklist | Production jobs are skipped or fail-closed | Reconcile each checklist item with evidence; do not mark unsupported items complete |
+| P2 | Multi-platform clients | Web snapshot does not establish desktop/iOS/Android clients | Define platform requirements and shared auth/state contracts before implementation |
+
+## 9. Required next engineering sequence
+
+1. **Owner decision record:** settle OpenClaw scope and confirm the target architecture without changing protected contracts.
+2. **Contract inventory:** enumerate every cross-repository API, event, data schema, identity assertion, Task/Lease state and artifact format. Record producer, consumer, version, failure semantics and tests.
+3. **Capability decomposition:** split each broad capability into independently testable atomic acceptance units. Assign one owner and one authoritative state store to each.
+4. **Parallel repair branches:** work only on isolated branches; keep PR dependencies explicit. Do not create another stacked PR unless it has a named parent and exact SHA.
+5. **Integrated candidate:** pin exact SHAs across all three repositories and run contract, integration, security, tenant-isolation, concurrency, recovery and cost tests on that exact set.
+6. **Staging E2E:** execute every approved user journey with real service bindings and credentials; verify persistent read-back, audit evidence and failure recovery.
+7. **Release review:** separately verify migrations, secrets, backups/restores, rollback, observability, performance, cost and incident response. Production remains NO-GO until evidence is complete and separately authorized.
+
+## 10. Hostile review: ways this registry could be wrong
+
+- **Stale source refs:** every claim is bound to an immutable SHA; refresh refs and rerun checks before using this registry for a merge decision.
+- **PR descriptions overstate implementation:** treat PR prose as a lead, not proof; inspect changed source and tests.
+- **Green CI hides skipped jobs:** inspect job-level conclusions, not only workflow conclusion.
+- **Mock tests masquerade as runtime proof:** require real network, persistence, identity and read-back tests for operational claims.
+- **Stacked branches create false independence:** validate the full parent chain and exact base SHAs.
+- **Documentation drift:** compare README, API contract, schemas, client types and runtime behavior; preserve disagreements as DISPUTED.
+- **Dashboard status laundering:** a visual state is not a service health signal unless backed by fresh, authenticated runtime evidence.
+- **Signature/receipt over-trust:** cryptographic validity does not prove issuer authority, policy correctness or truth of the underlying evidence.
+- **Exactly-once overclaim:** idempotency at one API boundary does not guarantee exactly-once external side effects.
+- **Capability-name inflation:** an agent template, route, demo or UI card is not a complete user-usable capability.
+
+## 11. Change log
+
+| Version | Date | Change |
+|---|---|---|
+| 0.1.0-draft | 2026-12-07 | First source-pinned capability inventory, dependency/authority graph, CI evidence and hostile findings across the three repositories |

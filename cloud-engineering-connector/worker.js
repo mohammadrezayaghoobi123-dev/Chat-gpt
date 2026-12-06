@@ -127,7 +127,17 @@ async function submitTask(args,env,principal){
   version:1,
   principalId:principal.id,
   idempotencyKey:args.idempotency_key,
-  task,
+  task:{
+   taskId:task.taskId,
+   tenantId:task.tenantId,
+   projectId:task.projectId,
+   state:task.state,
+   version:task.version,
+   executorId:task.executorId,
+   agentRound:task.agentRound,
+   title:task.title,
+   description:task.description,
+  },
  }));
  const authorization=await authorizeProjectAction({
   principal,

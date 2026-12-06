@@ -1,5 +1,8 @@
 # Dashboard Evidence Refresh — 2026-12-03
 
+> **Historical evidence notice — 2026-12-06:** This document records an earlier repository and architecture snapshot. External agent-runtime references, including any OpenClaw executor scope or acceptance criteria, are historical provenance only and are superseded by the owner decision excluding external runtimes. They are not current components, dependencies, blockers, or authorization. The current bounded executor boundary is the tenant-scoped Executor Gateway inside Chat-gpt. Do not use this snapshot as current-state evidence without exact-head revalidation.
+
+
 - **Purpose:** Revalidate the dashboard's cross-repository source references and record contradictions discovered during hostile review.
 - **Method:** Read-only GitHub source, tree, test, workflow, and run inspection.
 - **Write boundary:** Dashboard changes are isolated to this Chat-gpt branch. A separate Hub PR #54 changes only its CI workflow to pin the Backend candidate; Backend source is not modified in this evidence pass. All `main` branches remain unchanged.

@@ -66,11 +66,9 @@ The documented protected-route credential is \`BRAIN_API_KEY\`, which must match
 
 The Worker source contains tenant-context and project-policy authorization for its GitHub change path. It also exports Durable Object classes for orchestration-related components through the repository entry point.
 
-However, current \`worker.js\` exposes a \`fetch\` handler only; the inspected production entry path does not invoke \`createTask\`, \`claimTask\`, or Ledger reconciliation. A class export and a Wrangler binding declaration do not establish a deployed caller.
+The root worker.js exposes the connector's fetch handler; it is not the Scheduler entry point. The current branch contains a separate platform-admission-scheduler/worker.js with an internal /internal/v1/intents intake route and a Cloudflare scheduled(controller, env) handler. The intake route authenticates and enqueues intents; the scheduled path claims bounded batches, invokes processIntent, creates the orchestrator-scheduler assertion, and calls Ledger createTask and reconcileTaskAdmission through the internal Durable Object binding.
 
-The current Ledger \`createTask\` method verifies an HMAC assertion for the fixed \`orchestrator-scheduler / system / createTask\` tuple. The Scheduler assertion helper accepts caller-provided identity/operation/time fields and signs them under the supplied key set; it does not receive or verify a Cloudflare ScheduledController or other independently authenticated event-origin proof. The assertion expected by \`createTask\` does not bind tenant, project, task ID, canonical task digest, or a policy-decision identifier. Tenant/project values are read from the Task payload and checked for syntax/scope, not independently authorized by this assertion.
-
-This is a material admission-authority gap, not a demonstrated remote exploit. The inspected Worker has no production call site and the current Cloudflare inventory has no Ledger namespace. Do not expose this helper to an HTTP/MCP path or enable a Scheduler caller until signer isolation, invocation provenance, request binding, and the intended global-versus-tenant-scoped admission policy are implemented and tested.
+This closes the earlier source-level absence of a Scheduler call site. It does not establish live Cron invocation, provisioned Ledger/TenantDirectory namespaces, or deployed service bindings. The assertion helper itself does not cryptographically verify a ScheduledController; its trust depends on keeping assertion creation confined to the Scheduler's platform-invoked scheduled path and keeping its HMAC key isolated from public Worker/MCP paths. Exact source and tests must continue to prove that the intake/fetch path cannot mint the assertion. Treat runtime provenance as UNKNOWN until a separately approved Staging Cron invocation is observed.
 
 The separate TRA v2 work addresses a different operation: reclaiming an expired Lease. The Ledger's Ed25519 verifier can verify bounded signed claims and atomically consume accepted evidence while advancing a Lease generation. It does not create the missing Scheduler/Task-admission authority, and a valid signature does not establish that the underlying evidence is factually true. The TRA signer, evidence provenance/policy, Coordinator, and runtime invocation path remain unimplemented or unverified as recorded in the current-main hostile audit.
 
@@ -106,7 +104,7 @@ In the Backend repository, PR #2 remains Open/Draft as last inspected. The produ
 The following cases are release blockers, not assumptions to be waived:
 
 1. **Cross-tenant Brain access:** two tenants attempt to read, update, delete, or replay one another's entries using the same Backend service token. The current schema/API has no proven tenant filter or database isolation control.
-2. **Forged Scheduler provenance:** a non-scheduled request path attempts to mint a \`createTask\` assertion. Current helper inputs do not establish event origin; no production caller exists to enforce an exclusive boundary.
+2. **Forged Scheduler provenance:** an HTTP/MCP path attempts to mint a createTask assertion. The current source confines assertion creation to processIntent, reached from the Scheduler's scheduled() handler; the public-facing intake route only authenticates and enqueues. Keep the HMAC key isolated and prove no other production call path can mint this assertion. Live Cron invocation remains UNKNOWN until Staging evidence exists.
 3. **Task substitution:** a valid Scheduler assertion is paired with another tenant/project/task payload or a modified canonical Task digest. The current assertion scope does not bind those fields.
 4. **Revocation race:** membership/policy revocation commits between admission authorization and actual execution start. A receipt that authorizes a start is not itself proof that execution began before revocation.
 5. **Outbox wake-up loss:** SQL commit succeeds but a Queue/alarm wake-up is lost, delayed, or retried. Recovery must rely on durable discovery/replay, not an assumed atomic transaction across SQLite and Cloudflare scheduling.
@@ -151,7 +149,7 @@ Do not silently add fields to existing BrainEntry v1 or reconciliation evidence 
 
 ### Gate 4 — prove failure semantics in staging
 
-Required tests include cross-tenant negative tests, fake scheduled-event origin, tenant/task substitution, replay, revocation ordering, lost acknowledgement, Outbox wake-up recovery, duplicate provider delivery, missing \`brain_observe\`, and legacy/canonical memory separation.
+Required tests include cross-tenant negative tests, scheduled-handler-only assertion issuance, rejection of non-scheduled intake as an assertion-minting path, tenant/task substitution, replay, revocation ordering, lost acknowledgement, Outbox wake-up recovery, duplicate provider delivery, missing brain_observe, and legacy/canonical memory separation.
 
 Staging must use the exact candidate artifact, actual provisioned namespaces and bindings, safe synthetic tenants, secret-presence-only checks, bounded negative probes, and a tested rollback. Dry-run tests are not deployment evidence.
 
@@ -176,7 +174,7 @@ Production remains a separate authorization. It requires an approved trust model
 | Backend multi-tenant isolation | NOT ESTABLISHED |
 | Explicit MCP Auto-Memory observation | IMPLEMENTED AS A TOOL; client hooks/coverage are not ambient or universally established |
 | Ledger Outbox receipt and event-scope checks | SOURCE/TEST-SUPPORTED |
-| Scheduler-to-Task admission authority | NOT ESTABLISHED; do not activate |
+| Scheduler-to-Task admission authority | SOURCE-IMPLEMENTED; live Cron invocation and DO/binding provisioning NOT VERIFIED; do not activate |
 | Independent TRA and evidence provenance | NOT ESTABLISHED; do not activate |
 | Live Cloudflare Ledger/TenantDirectory runtime | NOT PRESENT IN THE RETURNED INVENTORY |
 | Staging acceptance and Production readiness | NOT APPROVED / UNKNOWN where evidence is absent |

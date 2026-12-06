@@ -65,11 +65,21 @@
 
 ## Strategic Intelligence and domain-island audit — 2026-12-07
 
-- Chat-gpt Cloud Agent PR #603 `cloud-agent/src/worker.js` blob `95b90c0fd962876ff92c8c675575d72f01bf0c4d` hardcodes `@cf/zai-org/glm-4.7-flash` and invokes that single model. Its README states it is read-only and cannot edit files, run project tests, create PRs, merge or deploy.
+- Chat-gpt main `c17d5385...` contains a separate Cloud Agent (`cloud-agent/src/worker.js`, blob `95b90c0fd962876ff92c8c675575d72f01bf0c4d`) that hardcodes `@cf/zai-org/glm-4.7-flash`. Its README states it is read-only and cannot edit files, run project tests, create PRs, merge or deploy; it is not part of PR #603's Executor Gateway diff.
 - Backend `infra/openrouter` contains only a README with a sample OpenRouter call and paid provider/model examples; no executable multi-model router or integrated provider-selection/budget/fallback service is present in that directory.
 - Backend `agents` has AMP, callcenter, recruiting and solar folders, with static role/flow/playbook artifacts. This does not establish the requested general, industrial, economics/markets or accounting domain islands.
 - Backend `eval/regression_tests.yaml` and `eval/scorecard.yaml` are callcenter consent/pricing/offer checks; they do not implement a general Claim Graph, contradiction/refutation lifecycle, counter-evidence engine or falsification runner.
 - No code, contract, deployment or provider configuration was changed during this audit.
+
+
+## Executor Gateway and runtime-worker audit — 2026-12-07
+
+- Chat-gpt PR #603 `platform-executor-gateway.js` implements authenticated `claim`, `renew`, `release`, `state` and `transition` routes. It binds worker identity to server-side credentials, issues short-lived scope-bound Ledger assertions and delegates Task/Lease authority to the Ledger.
+- The PR #603 scheduler persists admission intents, obtains Directory/Signer proofs, creates Tasks in the Ledger and reconciles uncertain admission outcomes. These are control-plane capabilities, not proof of an agent completing work.
+- The PR's MCP worker exposes project inspection, file reads, architecture review, `task_submit` and draft-PR creation. No runtime worker loop is present that claims a Task, performs work, renews its Lease while executing, captures artifacts and reports the result through the Gateway.
+- The separate Cloud Agent is a single-model, read-only assistant; it does not call the Executor Gateway or Ledger. Do not treat it as the missing runtime adapter.
+- The Gateway explicitly rejects `VERIFYING` with `ARTIFACT_VERIFICATION_UNAVAILABLE` until a manifest verifier is configured. Result artifact retrieval/read-back and independent verification are not established.
+- **Conclusion:** Task admission, Ledger authority and Gateway/Lease interfaces are source/test-supported; actual runtime Task execution and verified completion remain NOT_ESTABLISHED. No credentials were provisioned and no live environment was changed.
 
 ## Active workstream
 
@@ -83,8 +93,9 @@ Stage 0 — capability preservation, cross-repository contract reconciliation, a
 4. Backend `capabilities.yml` still defines only two repository capabilities and `PROJECT_STATE.md` remains a placeholder; neither is a full product registry.
 5. Auto-Memory requires explicit `brain_observe` invocation and Anthropic API credentials; durable dedup depends on SQLite, while development fallback and per-session counters are process-local.
 6. Backend Brain routes still use shared Bearer authentication with no authenticated user/tenant mapping or tenant-scoped query enforcement; Hub does not expose a `brain_delete` MCP tool.
-7. Strategic Intelligence and multi-model routing remain NOT_ESTABLISHED: Cloud Agent hardcodes one model; Backend OpenRouter folder is README-only. Four AMP/callcenter/recruiting/solar agent assets are static templates, not the requested domain islands; current eval YAML is callcenter-specific, not a contradiction engine.
-8. Capability baseline requires decomposition into atomic implementation and acceptance units; no complete end-to-end operational journey is established.
+7. Strategic Intelligence and multi-model routing remain NOT_ESTABLISHED: the separate Cloud Agent hardcodes one model; Backend OpenRouter folder is README-only. Four AMP/callcenter/recruiting/solar agent assets are static templates, not the requested domain islands; current eval YAML is callcenter-specific, not a contradiction engine.
+8. PR #603 has Task admission and Gateway control-plane APIs, but no runtime worker loop connected to the Gateway; `VERIFYING` is blocked until an artifact-manifest verifier is configured.
+9. Capability baseline requires decomposition into atomic implementation and acceptance units; no complete end-to-end operational journey is established.
 
 ## Next safe action
 
@@ -96,7 +107,7 @@ Next: complete the three-repository capability and contract matrix, starting wit
 - Owner decision MB-DEC-009 is committed in `OPENCLAW_OPTIONAL_RUNTIME_DECISION.md`, `DECISION_LEDGER.md`, `PROJECT_STATE.md`, the capability registry, and regression register.
 - `CHAT_CONTINUITY_PROTOCOL.md` now requires recovery of the OpenClaw optional-runtime decision record.
 - PR #606 remains OPEN / DRAFT / unmerged; base SHA is `c17d5385a62d2d1ea3be7ff7577b52be7ffafb8b`.
-- Last verified PR head before this checkpoint commit: `3884bc9782d15e4a0a5fa627bfc6fc913f857147`; nine changed files, all documentation. The continuity protocol canonical-record list includes `OPENCLAW_OPTIONAL_RUNTIME_DECISION.md`.
+- Last verified PR head before this checkpoint commit: `fc98db583663b659a2c5947f203e8751cec326cb`; nine changed files, all documentation. The continuity protocol canonical-record list includes `OPENCLAW_OPTIONAL_RUNTIME_DECISION.md`.
 - No application code, protected contract, Main, Production, secret, or live resource was changed. The decision record, decision ledger, capability registry, regression register, project state, evidence ledger, and continuity protocol were read back from the PR branch.
 - Full-history Gitleaks remains FAILED_CLOSED with six inherited historical findings on exact-head rescan run `47716544268`; source-context triage is provisional because the matched token is redacted. No scanner suppression or allowlist change was made.
 

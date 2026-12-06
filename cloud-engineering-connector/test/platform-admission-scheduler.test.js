@@ -28,8 +28,8 @@ function encodeBase64Url(bytes) {
   return Buffer.from(bytes).toString("base64url");
 }
 
-function makeQueueStub({ intent = null } = {}) {
-  const state = { intent, calls: [], storedProof: null, storedGrant: null, completed: null, released: null };
+function makeQueueStub({ intent = null, unknownIntents = [] } = {}) {
+  const state = { intent, unknownIntents, calls: [], storedProof: null, storedGrant: null, completed: null, released: null };
   return {
     state,
     async enqueueIntent(value) {
@@ -42,7 +42,7 @@ function makeQueueStub({ intent = null } = {}) {
     },
     async claimUnknownBatch(nowMs, limit, leaseMs) {
       state.calls.push(["claim-unknown", nowMs, limit, leaseMs]);
-      return [];
+      return state.unknownIntents;
     },
     async resolveUnknownCommitted(id, lease, evidence) {
       state.calls.push(["resolve-unknown", id, lease, evidence]);
@@ -388,4 +388,96 @@ test("scheduler persists a valid Directory proof before Signer and Ledger failur
   assert.equal(ledgerCalls, 0);
   assert.equal(queue.state.released.retryable, true);
   assert.equal(queue.state.released.code, "SCHEDULER_DEPENDENCY_UNAVAILABLE");
+});
+
+
+function unknownAdmissionIntent() {
+  return {
+    intentId: "intent-unknown-0001",
+    leaseToken: "lease-unknown-0001",
+    taskId: "task-unknown-0001",
+    tenantId: "tenant-unknown-0001",
+    projectId: "project-unknown-0001",
+    idempotencyKey: "unknown-idem-0001",
+    inputHash: "a".repeat(64),
+  };
+}
+
+test("scheduled reconciliation resolves UNKNOWN only on positive COMMITTED evidence", async () => {
+  const intent = unknownAdmissionIntent();
+  const evidence = { outcome: "COMMITTED", taskId: intent.taskId, version: 2 };
+  const queue = makeQueueStub({ unknownIntents: [intent] });
+  const ledgerCalls = [];
+  const env = {
+    ADMISSION_INTENT_QUEUE: queueBinding(queue),
+    ORCHESTRATOR_LEDGER: {
+      idFromName: name => name,
+      get: name => ({
+        async reconcileTaskAdmission(input) {
+          ledgerCalls.push(input);
+          return evidence;
+        },
+      }),
+    },
+  };
+
+  await scheduler.scheduled({ scheduledTime: Date.now(), cron: "* * * * *" }, env);
+
+  assert.deepEqual(ledgerCalls, [{
+    taskId: intent.taskId,
+    tenantId: intent.tenantId,
+    projectId: intent.projectId,
+    idempotencyKey: intent.idempotencyKey,
+    inputHash: intent.inputHash,
+  }]);
+  assert.deepEqual(queue.state.calls.filter(call => call[0] === "resolve-unknown"), [
+    ["resolve-unknown", intent.intentId, intent.leaseToken, evidence],
+  ]);
+  assert.equal(queue.state.calls.some(call => call[0] === "release-unknown"), false);
+});
+
+for (const [outcome, code] of [
+  ["NOT_FOUND", "LEDGER_TASK_NOT_YET_OBSERVED"],
+  ["CONFLICT", "LEDGER_RECONCILIATION_CONFLICT"],
+  ["INTEGRITY_ERROR", "LEDGER_RECONCILIATION_INTEGRITY_ERROR"],
+]) {
+  test("scheduled reconciliation maps " + outcome + " to its fail-closed release code", async () => {
+    const intent = unknownAdmissionIntent();
+    const queue = makeQueueStub({ unknownIntents: [intent] });
+    const env = {
+      ADMISSION_INTENT_QUEUE: queueBinding(queue),
+      ORCHESTRATOR_LEDGER: {
+        idFromName: name => name,
+        get: name => ({ async reconcileTaskAdmission() { return { outcome }; } }),
+      },
+    };
+
+    await scheduler.scheduled({ scheduledTime: Date.now(), cron: "* * * * *" }, env);
+
+    assert.deepEqual(queue.state.calls.filter(call => call[0] === "release-unknown"), [
+      ["release-unknown", intent.intentId, intent.leaseToken, code],
+    ]);
+    assert.equal(queue.state.calls.some(call => call[0] === "resolve-unknown"), false);
+  });
+}
+
+test("scheduled reconciliation maps a thrown Ledger read to LEDGER_RECONCILIATION_UNAVAILABLE", async () => {
+  const intent = unknownAdmissionIntent();
+  const queue = makeQueueStub({ unknownIntents: [intent] });
+  const env = {
+    ADMISSION_INTENT_QUEUE: queueBinding(queue),
+    ORCHESTRATOR_LEDGER: {
+      idFromName: name => name,
+      get: name => ({
+        async reconcileTaskAdmission() { throw new Error("transient Ledger outage"); },
+      }),
+    },
+  };
+
+  await scheduler.scheduled({ scheduledTime: Date.now(), cron: "* * * * *" }, env);
+
+  assert.deepEqual(queue.state.calls.filter(call => call[0] === "release-unknown"), [
+    ["release-unknown", intent.intentId, intent.leaseToken, "LEDGER_RECONCILIATION_UNAVAILABLE"],
+  ]);
+  assert.equal(queue.state.calls.some(call => call[0] === "resolve-unknown"), false);
 });

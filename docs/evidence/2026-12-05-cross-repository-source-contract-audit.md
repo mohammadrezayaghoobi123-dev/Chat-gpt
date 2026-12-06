@@ -1,5 +1,8 @@
 # Cross-Repository Source and Contract Audit
 
+> **Historical evidence notice (2026-12-06):** This file records a prior source/PR snapshot. The owner has removed OpenClaw from the current architecture, integration requirements, acceptance criteria, and dependency graph. Any OpenClaw references below are retained only for historical audit provenance and are not current components, blockers, or authorization.
+
+
 - **Date:** 2026-12-05
 - **Disposition:** INTEGRATION INCOMPLETE / NOT RELEASE-READY
 - **Scope:** Master_Brain Backend, Master-Brain-MCP-Hub, Chat-gpt Orchestrator, OpenClaw

@@ -21,7 +21,7 @@ async function configureDirectory(tenantId) {
   });
   await configureMembershipRevocationTransitionSigner(
     tenantId,
-    "tenant-directory-execution-start-test-key",
+    "td-exec-start-key",
   );
 }
 

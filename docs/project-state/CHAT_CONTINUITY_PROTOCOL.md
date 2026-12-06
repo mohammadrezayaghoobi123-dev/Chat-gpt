@@ -27,7 +27,7 @@ If an equivalent authoritative artifact exists in another repository, compare it
 At the start of every new project chat/session:
 
 1. Identify the three canonical repositories and read their current default branch SHAs.
-2. Read the canonical project state, checkpoint, decision ledger, capability registry and regression register from the current authorized branch.
+2. Read the canonical project state, checkpoint, decision ledger, OpenClaw optional-runtime decision, capability registry and regression register from the current authorized branch.
 3. Verify that every cited PR head/base SHA still matches GitHub. Refresh stale refs before acting.
 4. Reconstruct the active PR dependency graph; identify parent/child chains and independent branches.
 5. Load the latest exact-head workflow evidence, including skipped/failed jobs.
@@ -53,6 +53,7 @@ Every checkpoint must contain exact repository, branch, SHA, changed paths, comm
 - Do not assume a prior assistant summary is authoritative when GitHub source evidence is available.
 - Do not overwrite or erase historical decisions; append a new decision and explain supersession.
 - Never silently drop requirements when rewriting docs, plans, prompts, schemas or tests.
+- Treat deferred capabilities as preserved scope, not canceled scope. In particular, OpenClaw is an optional runtime under MB-DEC-009 and is not a core dependency.
 - Preserve PR5 and PR12–17 MCP Hub read-only boundary unless explicitly changed by the owner.
 - No Main/Production mutation, protected-contract edits, merge or deployment without the applicable explicit authorization.
 - Hostile review must test assumptions, counter-evidence, failure modes, contradictions, abuse cases, rollback and recovery.

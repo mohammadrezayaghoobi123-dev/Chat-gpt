@@ -287,7 +287,7 @@ function renderIntelligence() {
     ["Strategic Intelligence & Cognition", "Decomposition, specialization, routing, dependency mapping, and evidence checks."],
     ["Multi-model reasoning", "Independent analysis paths, disagreement capture, and alternative explanations."],
     ["Domain islands", "General, industrial, economics and markets, accounting, and future domains."],
-    ["Agent orchestration", "Bounded agents with explicit identity, task scope, lease generation, and result acknowledgement."]
+    ["Task orchestration", "Bounded execution tasks with explicit identity, tenant/project scope, Lease generation, and result acknowledgement."]
   ];
   const grid = el("div", "module-grid");
   items.forEach((item) => {

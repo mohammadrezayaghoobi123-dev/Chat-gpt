@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import gzip
 import os
 import pathlib
 import subprocess
@@ -58,6 +59,10 @@ def create_fixture(repository: pathlib.Path) -> None:
         archive.writestr("payload.txt", "archive fixture")
     git(repository, "add", "binary.zip")
     git(repository, "commit", "-qm", "binary archive change")
+
+    (repository / "compressed.gz").write_bytes(gzip.compress(b"compressed archive fixture"))
+    git(repository, "add", "compressed.gz")
+    git(repository, "commit", "-qm", "gzip archive change")
     (repository / "binary.zip").unlink()
     git(repository, "add", "-u", "binary.zip")
     git(repository, "commit", "-qm", "binary archive deletion")

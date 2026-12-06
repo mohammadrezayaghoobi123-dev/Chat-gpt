@@ -237,14 +237,16 @@ test("Reviewer workflow dependency chain pins its actual parent PR heads", () =>
 test("owner-approved revocation policy keeps 30-second reservations and immediate revocation separate", () => {
   const snapshot = dashboardModel.snapshot.findings.join(" ");
   assert.match(snapshot, /preserve PRs #577\/#579 30-second immutable Reviewer reservations/);
-  assert.match(snapshot, /separate two-phase protocol in PRs #575\/#578/);
+  assert.match(snapshot, /separate two-phase protocol in PRs #575\/#604/);
   const candidates = Object.fromEntries(dashboardModel.snapshot.candidates.map(item => [item.name, item]));
   assert.equal(candidates["Chat-gpt PR #575"].ref, "5525cd44979b67fc42a3a74575f8a8181c4cd954");
   assert.equal(candidates["Chat-gpt PR #578"].ref, "241be44d34dd8cb503e35a680ab0983f60719500");
-  assert.match(snapshot, /24 ahead \/ 20 behind/);
-  assert.match(snapshot, /no exact-head CI or push runs/);
-  assert.match(snapshot, /No TenantDirectory finalization method/);
-  assert.match(snapshot, /authenticated Ledger receipt verification/);
+  assert.equal(candidates["Chat-gpt PR #604"].ref, "97f464b2bbce7fbe72fd0300d913134fafb860c7");
+  assert.equal(candidates["Chat-gpt PR #578"].status, "SUPERSEDED / OPEN / DRAFT");
+  assert.match(snapshot, /19 ahead \/ 0 behind/);
+  assert.match(snapshot, /327\/327 tests/);
+  assert.match(snapshot, /Full History Secret Scan 47679901899 is still running/);
+  assert.match(snapshot, /execution-start permits, Task Leases, reservations, and issued receipts remain outside proven revocation scope/);
   assert.match(reviewerWorkflowEvidence, /Owner decision: bounded reservation plus independent immediate revocation/);
   assert.match(reviewerWorkflowEvidence, /complementary/);
 });

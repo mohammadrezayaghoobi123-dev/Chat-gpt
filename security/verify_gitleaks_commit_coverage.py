@@ -83,22 +83,24 @@ def _git_blob(repository: pathlib.Path, commit: bytes, path: bytes) -> bytes:
 
 
 def expected_gitleaks_non_merge_commits(repository: pathlib.Path) -> int:
+    # Disable rename detection so every numstat record has one unambiguous
+    # destination path. Gitleaks scans additions, not pure deletions or
+    # mode-only changes; binary additions are eligible only when archives.
     raw = _git_output(
-        repository, "log", "--all", "--no-merges",
+        repository, "log", "--all", "--no-merges", "--no-renames",
         "--format=COMMIT:%H", "--numstat", "-z",
     )
+    tokens = raw.split(b"\0")
     current_commit: bytes | None = None
     current_has_fragment = False
     scannable_commits = 0
     marker_count = 0
-    rename_paths_remaining = 0
-    rename_paths: list[bytes] = []
-    rename_is_binary = False
+    index = 0
 
-    for token in raw.split(b"\0"):
+    while index < len(tokens):
+        token = tokens[index]
+        index += 1
         if _COMMIT_MARKER.fullmatch(token):
-            if rename_paths_remaining:
-                raise CoverageError("Git returned an incomplete rename/copy numstat record")
             if current_commit is not None and current_has_fragment:
                 scannable_commits += 1
             current_commit = token.removeprefix(b"COMMIT:")
@@ -107,17 +109,6 @@ def expected_gitleaks_non_merge_commits(repository: pathlib.Path) -> int:
             continue
         if not token:
             continue
-        if rename_paths_remaining:
-            rename_paths.append(token)
-            rename_paths_remaining -= 1
-            if rename_paths_remaining == 0:
-                if rename_is_binary:
-                    assert current_commit is not None
-                    if _is_archive(_git_blob(repository, current_commit, rename_paths[-1])):
-                        current_has_fragment = True
-                rename_paths = []
-                rename_is_binary = False
-            continue
         if current_commit is None:
             raise CoverageError("Git returned numstat data outside a commit record")
         match = _NUMSTAT.match(token)
@@ -125,30 +116,23 @@ def expected_gitleaks_non_merge_commits(repository: pathlib.Path) -> int:
             raise CoverageError("Git returned an unrecognized numstat record")
         additions, deletions = match.group(1), match.group(2)
         path_field = token[match.end():]
+
         if additions == b"-" and deletions == b"-":
+            # With -z, Git emits the binary pathname as a separate NUL token.
             if path_field:
-                if _is_archive(_git_blob(repository, current_commit, path_field)):
-                    current_has_fragment = True
+                path = path_field
             else:
-                rename_paths_remaining = 2
-                rename_paths = []
-                rename_is_binary = True
+                if index >= len(tokens):
+                    raise CoverageError("Git returned a binary numstat record without a path")
+                path = tokens[index]
+                index += 1
+                if not path or _COMMIT_MARKER.fullmatch(path):
+                    raise CoverageError("Git returned an invalid binary numstat path")
+            if _is_archive(_git_blob(repository, current_commit, path)):
+                current_has_fragment = True
         elif additions.isdigit() and int(additions) > 0:
             current_has_fragment = True
-            if not path_field:
-                # Text rename/copy records also emit the old and new names as
-                # separate NUL-delimited tokens; consume them before next stat.
-                rename_paths_remaining = 2
-                rename_paths = []
-                rename_is_binary = False
-        elif not path_field:
-            # A zero-addition text rename/copy still has two path tokens.
-            rename_paths_remaining = 2
-            rename_paths = []
-            rename_is_binary = False
 
-    if rename_paths_remaining:
-        raise CoverageError("Git returned an incomplete rename/copy numstat record")
     if current_commit is not None and current_has_fragment:
         scannable_commits += 1
     if marker_count == 0:

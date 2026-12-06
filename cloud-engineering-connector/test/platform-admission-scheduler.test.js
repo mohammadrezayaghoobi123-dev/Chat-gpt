@@ -67,6 +67,10 @@ function makeQueueStub({ intent = null, unknownIntents = [] } = {}) {
       state.completed = result;
       return true;
     },
+    async markUnknown(id, lease, code) {
+      state.calls.push(["mark-unknown", id, lease, code]);
+      return true;
+    },
     async release(id, lease, options) {
       state.calls.push(["release", id, lease, options]);
       state.released = options;
@@ -481,3 +485,38 @@ test("scheduled reconciliation maps a thrown Ledger read to LEDGER_RECONCILIATIO
   ]);
   assert.equal(queue.state.calls.some(call => call[0] === "resolve-unknown"), false);
 });
+
+for (const [label, createTask] of [
+  ["throws after an ambiguous Ledger request", async () => { throw new Error("transport timeout after commit"); }],
+  ["returns an unrecognized Ledger result", async () => ({ created: "yes" })],
+]) {
+  test("Scheduler marks an UNKNOWN outcome when createTask " + label, async () => {
+    const fixture = await schedulerSigningFixture();
+    const intent = {
+      ...fixture.admissionIntent,
+      grant: "ad1.platform-key-test.payload.signature",
+      grantExpiresAt: Math.floor(Date.now() / 1000) + 60,
+    };
+    const queue = makeQueueStub({ intent });
+    const env = {
+      ADMISSION_INTENT_QUEUE: queueBinding(queue),
+      LEDGER_WORKER_ASSERTION_KEYS: JSON.stringify({ "ledger-worker-test": fixture.ledgerHmacKey }),
+      LEDGER_WORKER_ASSERTION_ACTIVE_KID: "ledger-worker-test",
+      ORCHESTRATOR_LEDGER: {
+        idFromName: name => name,
+        get: name => ({ createTask }),
+      },
+    };
+
+    await scheduler.scheduled({ scheduledTime: Date.now(), cron: "* * * * *" }, env);
+
+    const expectedCode = label.startsWith("throws")
+      ? "LEDGER_OUTCOME_UNCERTAIN"
+      : "LEDGER_OUTCOME_UNRECOGNIZED";
+    assert.deepEqual(queue.state.calls.filter(call => call[0] === "mark-unknown"), [
+      ["mark-unknown", intent.intentId, intent.leaseToken, expectedCode],
+    ]);
+    assert.equal(queue.state.calls.some(call => call[0] === "release"), false);
+    assert.equal(queue.state.calls.some(call => call[0] === "complete"), false);
+  });
+}

@@ -10,7 +10,7 @@ Define which repository owns each state and prevent the three-repository platfor
 
 | Repository | Verified current role | Must not become |
 | --- | --- | --- |
-| Chat-gpt | Platform Admission Scheduler, TenantDirectory/Ledger and candidate per-worker Executor Gateway (PR #602) | Executor runtime or Master Brain memory database |
+| Chat-gpt | Platform Admission Scheduler, TenantDirectory/Ledger and tenant-scoped Executor Gateway (PR #603) | Executor runtime or Master Brain memory database |
 | Master-Brain-MCP-Hub | MCP stdio adapter for Brain memory tools; Brain search/save/stats/recent/observe; HTTP client to BRAIN_API_URL using BRAIN_API_KEY | Orchestrator Ledger client, Task scheduler or Lease authority |
 | Master_Brain | Backend runtime candidate exists on stacked PR #2/#19 branches; main remains template/governance baseline | TenantDirectory identity authority, Task/Lease Ledger or production-ready backend |
 
@@ -35,7 +35,7 @@ Define which repository owns each state and prevent the three-repository platfor
 
 1. TenantDirectory authenticates principal membership and policy, then signs the existing esp1 Execution Start Permit for the Ledger audience.
 2. Orchestrator Ledger verifies and consumes that permit as part of its atomic claim/lease transaction.
-3. An authenticated Executor client receives the committed Ledger claim receipt through the per-worker HTTPS Executor Gateway (/v1/executor/*), not through MCP.
+3. An authenticated Executor client receives a bounded Task/Lease claim projection through the per-worker HTTPS Executor Gateway (/v1/executor/*), not through MCP. The immutable Task Admission Receipt remains Ledger-owned and is not exposed in the Executor response.
 4. The Executor binds the Task/tenant/project/worker/lease generation to its active execution context.
 5. The Executor renews its Lease and submits bounded nonterminal outcomes through the Gateway using a per-worker credential; the Gateway mints operation-scoped Ledger assertions server-side. The Ledger alone enforces final completion from machine-verifiable evidence and versioned policy.
 6. Brain memory writes, if requested, occur through the separate Brain API/MCP Hub path and are not part of Task authorization or settlement.
@@ -46,7 +46,7 @@ Define which repository owns each state and prevent the three-repository platfor
 - Master_Brain main PROJECT_STATE.md and API/data contracts remain template-level. A real HTTP BrainEntry runtime exists only in candidate PR #2/#19 branches, not main. PR #2's source-pinned hostile review says its static Bearer auth does not establish end-user/tenant identity and its schema has no tenant/task/lease/RLS. PR #17 proposes a separate tenant-authorization contract but is Draft, marked PROPOSED — owner decision required, and leaves principal issuer, TenantDirectory owner, project authorization and database isolation decisions unresolved.
 - The Master_Brain contract files are German template documents and conflict with the project's requirement for precise, versioned English technical integration contracts.
 - No specific agent runtime is selected or required. Any future runtime adapter must remain replaceable and must not create a second admission, Lease, or completion authority.
-- The platform candidate verifies TenantDirectory esp1 permits inside the Ledger and returns generation-fenced claim receipts. Candidate PR #602 adds a separate /v1/executor/* HTTPS Gateway with per-worker credential mapping and server-side assertion minting; this is branch-only code and is not merged or deployed. No live per-worker credential or assertion-key configuration has been provisioned. The MCP Worker still exposes task_submit only for intent intake, and its shared MCP bearer maps to a service principal, not an Executor worker identity. Executor's runtime client, host-secret custody, lease controller and tool-boundary fencing remain unimplemented.
+- The platform candidate verifies TenantDirectory esp1 permits inside the Ledger and returns generation-fenced claim receipts. PR #603 is the current combined /v1/executor/* HTTPS Gateway candidate with per-worker credential mapping and server-side assertion minting; it is branch-only code and is not merged or deployed. No live per-worker credential or assertion-key configuration has been provisioned. The MCP Worker still exposes task_submit only for intent intake, and its shared MCP bearer maps to a service principal, not an Executor worker identity. Executor's runtime client, host-secret custody, lease controller and tool-boundary fencing remain unimplemented.
 
 ## Integrated Platform candidate and integration gate
 
@@ -58,7 +58,7 @@ Before any future merge, rerun the complete Cloudflare/Node suite, tenant-isolat
 
 ## Executor state-read disclosure gate
 
-The Ledger validates the complete Admission Receipt internally, but the current `readExecutionState` response no longer nests or returns that receipt in the Lease projection. A hostile regression test asserts that principal, membership, policy-decision, and grant-digest fields are absent from the Executor response. The receipt remains persisted and is still used for scope/integrity checks inside the Ledger.
+The Ledger validates and persists the complete Admission Receipt internally. Neither the successful Claim projection nor the `readExecutionState` Lease projection returns that receipt or its principal, membership, policy-decision, or grant-digest fields. A hostile regression test asserts that principal, membership, policy-decision, and grant-digest fields are absent from the Executor response. The receipt remains persisted and is still used for scope/integrity checks inside the Ledger.
 
 The Gateway now emits a versioned `projectionVersion: 1` Executor state response and constructs the Task object from a strict metadata allowlist: task identity/scope, state/version, creation/update timestamps, agent round, and assigned executor identity. It validates that the Task scope and assignee match the authenticated request. Task state must belong to the canonical `TASK_STATES` enumeration; Task data must be a plain data object with no inherited fields, symbols, non-enumerable properties, or accessors. Unknown Task fields (including opaque execution payloads) fail closed with `EXECUTOR_TASK_PROJECTION_UNAVAILABLE`; they are not silently dropped or returned. The current repository contains no deployed Executor consumer or formal execution-input schema, and `inputHash` is persisted separately from `task_json`. Therefore this v1 contract is intentionally metadata-only. Any future execution-input delivery requires a separately specified, versioned, size-bounded, integrity-bound field and dedicated consumer contract tests before exposure.
 
@@ -71,7 +71,7 @@ The Gateway now emits a versioned `projectionVersion: 1` Executor state response
 
 ### Workstream B — Runtime-neutral Executor contract
 - Keep the per-worker HTTPS Gateway contract runtime-neutral; do not connect directly to the Ledger.
-- Require authenticated claim receipts and current-generation fencing for every write-capable operation.
+- Require an authenticated bounded Claim response and current-generation fencing for every write-capable operation.
 - Define lease renewal/abort semantics at the client boundary.
 - Keep execution runtime selection outside the platform authority layer.
 
@@ -112,7 +112,7 @@ The normative details and hostile acceptance matrix are in `docs/architecture/20
 - Claim, renewal, settlement and side effects are idempotent/fenced.
 - UNKNOWN remains quarantined until positive evidence exists.
 - Restart/recovery cannot reuse stale in-memory capabilities.
-- Exact SHAs and CI evidence are recorded for all four repositories.
+- Exact SHAs and CI evidence are recorded for all three repositories.
 - No production readiness claim is made from docs, mocks or branch-only CI alone.
 
 ## Current decision

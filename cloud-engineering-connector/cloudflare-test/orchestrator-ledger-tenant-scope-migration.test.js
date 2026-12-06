@@ -75,7 +75,7 @@ describe("OrchestratorLedger tenant/project scope schema migration", () => {
           sql.exec(
             "INSERT INTO orchestrator_task_admission_receipts (admission_id, jti, task_id, tenant_id, project_id, principal_id, task_digest, idempotency_key_digest, input_hash, membership_id, membership_version, policy_scope_epoch, policy_rule_version, policy_rule_resource_digest, policy_decision_id, issued_at, expires_at, key_id, grant_digest, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 0, 1, ?, ?, ?, ?, ?, ?, ?)",
             "admission-" + taskId, "jti-" + taskId, taskId, tenantId, projectId,
-            "principal-" + taskId, "b".repeat(64), "c".repeat(64), "d".repeat(64),
+            "principal-" + taskId, "b".repeat(64), index.toString(16).padStart(64, "0"), "d".repeat(64),
             "membership-" + taskId, "e".repeat(64), "decision-" + taskId,
             createdAt, createdAt + 10_000, "test-key", "f".repeat(64), createdAt,
           );

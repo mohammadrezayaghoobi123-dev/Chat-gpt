@@ -65,8 +65,10 @@ def _is_archive(data: bytes) -> bool:
     return any(data.startswith(signature) for signature in signatures)
 
 
-def _git_blob(repository: pathlib.Path, commit: bytes, path: bytes) -> bytes:
-    spec = commit.decode("ascii") + ":" + path.decode("utf-8", errors="surrogateescape")
+def _git_blob(repository: pathlib.Path, commit: bytes, path: bytes) -> bytes | None:
+    commit_text = commit.decode("ascii")
+    path_text = path.decode("utf-8", errors="surrogateescape")
+    spec = commit_text + ":" + path_text
     try:
         result = subprocess.run(
             ["git", "cat-file", "blob", spec],
@@ -77,9 +79,30 @@ def _git_blob(repository: pathlib.Path, commit: bytes, path: bytes) -> bytes:
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise CoverageError("Unable to inspect a binary Git blob") from exc
-    if result.returncode != 0:
-        raise CoverageError("Unable to inspect a binary Git blob")
-    return result.stdout
+    if result.returncode == 0:
+        return result.stdout
+
+    # A binary deletion has numstat -/- but no blob at the new commit. Confirm
+    # that the same path existed in its parent before classifying it as deletion.
+    parent = subprocess.run(
+        ["git", "rev-parse", "--verify", commit_text + "^"],
+        cwd=repository,
+        capture_output=True,
+        check=False,
+        timeout=30,
+    )
+    if parent.returncode == 0:
+        parent_sha = parent.stdout.decode("ascii").strip()
+        previous = subprocess.run(
+            ["git", "cat-file", "-e", parent_sha + ":" + path_text],
+            cwd=repository,
+            capture_output=True,
+            check=False,
+            timeout=30,
+        )
+        if previous.returncode == 0:
+            return None
+    raise CoverageError("Unable to inspect a binary Git blob")
 
 
 def expected_gitleaks_non_merge_commits(repository: pathlib.Path) -> int:
@@ -128,7 +151,8 @@ def expected_gitleaks_non_merge_commits(repository: pathlib.Path) -> int:
                 index += 1
                 if not path or _COMMIT_MARKER.fullmatch(path):
                     raise CoverageError("Git returned an invalid binary numstat path")
-            if _is_archive(_git_blob(repository, current_commit, path)):
+            blob = _git_blob(repository, current_commit, path)
+            if blob is not None and _is_archive(blob):
                 current_has_fragment = True
         elif additions.isdigit() and int(additions) > 0:
             current_has_fragment = True

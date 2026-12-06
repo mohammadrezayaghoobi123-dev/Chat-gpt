@@ -1,3 +1,4 @@
+import { compareCanonicalStrings } from "../orchestrator-protocol.js";
 const ISSUER = "tenant-directory-signer-client";
 const AUDIENCE = "admission-signer";
 const MAX_LIFETIME_SECONDS = 30;
@@ -17,7 +18,7 @@ function reject() {
 }
 
 function canonicalJson(value) {
-  const keys = Object.keys(value).sort();
+  const keys = Object.keys(value).sort(compareCanonicalStrings);
   return "{" + keys.map(key => JSON.stringify(key) + ":" + JSON.stringify(value[key])).join(",") + "}";
 }
 
@@ -143,7 +144,7 @@ export async function verifyTenantDirectorySignerAssertion(keySet, token, expect
     const claims = JSON.parse(payloadText);
     if (!claims || typeof claims !== "object" || Array.isArray(claims) ||
         canonicalJson(claims) !== payloadText) throw reject();
-    const names = Object.keys(claims).sort();
+    const names = Object.keys(claims).sort(compareCanonicalStrings);
     if (names.length !== CLAIM_KEYS.length || names.some((name, index) => name !== CLAIM_KEYS[index])) throw reject();
     const expectedFields = expectedClaims(expected);
     for (const [key, value] of Object.entries(expectedFields)) {

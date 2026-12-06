@@ -101,6 +101,45 @@ function startReceiptRows(instance, taskId) {
   ).toArray();
 }
 
+
+async function expectAbortedExecutionStart(instance, taskId, tenantId, workerAssertion) {
+  expect(leaseRow(instance, taskId)).toBeNull();
+  expect(startReceiptRows(instance, taskId)).toEqual([]);
+  expect(instance.ctx.storage.sql.exec(
+    "SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions WHERE jti = ?",
+    assertionJti(workerAssertion),
+  ).one().count).toBe(0);
+
+  const directoryStub = env.TENANT_DIRECTORY.get(env.TENANT_DIRECTORY.idFromName(tenantId));
+  const reservations = await runInDurableObject(directoryStub, directory => (
+    directory.ctx.storage.sql.exec(
+      "SELECT start_reservation_id, request_digest FROM tenant_directory_execution_start_reservations WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
+      taskId, tenantId, PROJECT_ID,
+    ).toArray()
+  ));
+  expect(reservations).toHaveLength(1);
+  return reservations;
+}
+
+
+function updateTaskSnapshotAfterDirectoryReservation(instance, taskId, updatedAt) {
+  const current = instance.ctx.storage.sql.exec(
+    "SELECT version, task_json FROM orchestrator_tasks WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
+    taskId, TENANT_ID, PROJECT_ID,
+  ).one();
+  const task = JSON.parse(current.task_json);
+  const nextVersion = current.version + 1;
+  task.version = nextVersion;
+  task.updatedAt = updatedAt;
+  instance.ctx.storage.sql.exec(
+    "UPDATE orchestrator_tasks SET version = ?, task_json = ?, updated_at = ? " +
+      "WHERE task_id = ? AND tenant_id = ? AND project_id = ? AND version = ?",
+    nextVersion, JSON.stringify(task), task.updatedAt,
+    taskId, TENANT_ID, PROJECT_ID, current.version,
+  );
+  return nextVersion;
+}
+
 async function revokeAdmissionMembership(receipt, now) {
   const adapters = createTenantDirectoryAdapters(env.TENANT_DIRECTORY, receipt.tenantId);
   const target = {
@@ -408,23 +447,9 @@ describe("OrchestratorLedger atomic execution-start reservation", () => {
 
       await expect(claim(instance, taskId, now + 1, firstAssertion, 30_000, claimOperationId))
         .rejects.toThrow("forced_execution_start_receipt_abort");
-      expect(leaseRow(instance, taskId)).toBeNull();
-      expect(startReceiptRows(instance, taskId)).toEqual([]);
-      expect(instance.ctx.storage.sql.exec(
-        "SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions WHERE jti = ?",
-        assertionJti(firstAssertion),
-      ).one().count).toBe(0);
-
-      const directoryStub = env.TENANT_DIRECTORY.get(
-        env.TENANT_DIRECTORY.idFromName(created.admissionReceipt.tenantId),
+      const reservations = await expectAbortedExecutionStart(
+        instance, taskId, created.admissionReceipt.tenantId, firstAssertion,
       );
-      const reservations = await runInDurableObject(directoryStub, directory => (
-        directory.ctx.storage.sql.exec(
-          "SELECT start_reservation_id, request_digest FROM tenant_directory_execution_start_reservations WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
-          taskId, TENANT_ID, PROJECT_ID,
-        ).toArray()
-      ));
-      expect(reservations).toHaveLength(1);
 
       instance.ctx.storage.sql.exec("DROP TRIGGER reject_execution_start_receipt");
       const retryAssertion = await agentAssertion("claimTask", taskId, now + 2, claimOperationId);
@@ -465,23 +490,9 @@ describe("OrchestratorLedger atomic execution-start reservation", () => {
 
       await expect(claim(instance, taskId, now + 1, firstAssertion, 30_000, claimOperationId))
         .rejects.toThrow("forced_eviction_execution_start_receipt_abort");
-      expect(leaseRow(instance, taskId)).toBeNull();
-      expect(startReceiptRows(instance, taskId)).toEqual([]);
-      expect(instance.ctx.storage.sql.exec(
-        "SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions WHERE jti = ?",
-        assertionJti(firstAssertion),
-      ).one().count).toBe(0);
-
-      const directoryStub = env.TENANT_DIRECTORY.get(
-        env.TENANT_DIRECTORY.idFromName(created.admissionReceipt.tenantId),
+      const reservations = await expectAbortedExecutionStart(
+        instance, taskId, created.admissionReceipt.tenantId, firstAssertion,
       );
-      const reservations = await runInDurableObject(directoryStub, directory => (
-        directory.ctx.storage.sql.exec(
-          "SELECT start_reservation_id, request_digest FROM tenant_directory_execution_start_reservations WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
-          taskId, TENANT_ID, PROJECT_ID,
-        ).toArray()
-      ));
-      expect(reservations).toHaveLength(1);
       reservationId = reservations[0].start_reservation_id;
 
       instance.ctx.storage.sql.exec("DROP TRIGGER reject_eviction_execution_start_receipt");
@@ -551,20 +562,7 @@ describe("OrchestratorLedger atomic execution-start reservation", () => {
             reserveExecutionStart: async input => {
               const reserved = await directory.reserveExecutionStart(input);
               if (reserved.reserved) {
-                const current = instance.ctx.storage.sql.exec(
-                  "SELECT version, task_json FROM orchestrator_tasks WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
-                  taskId, TENANT_ID, PROJECT_ID,
-                ).one();
-                const task = JSON.parse(current.task_json);
-                const nextVersion = current.version + 1;
-                task.version = nextVersion;
-                task.updatedAt = now + 2;
-                instance.ctx.storage.sql.exec(
-                  "UPDATE orchestrator_tasks SET version = ?, task_json = ?, updated_at = ? " +
-                    "WHERE task_id = ? AND tenant_id = ? AND project_id = ? AND version = ?",
-                  nextVersion, JSON.stringify(task), task.updatedAt,
-                  taskId, TENANT_ID, PROJECT_ID, current.version,
-                );
+                updateTaskSnapshotAfterDirectoryReservation(instance, taskId, now + 2);
                 directoryCommitted = true;
               }
               // Simulate a lost Directory response after its reservation transaction committed.
@@ -703,20 +701,7 @@ describe("OrchestratorLedger atomic execution-start reservation", () => {
             reserveExecutionStart: async input => {
               const reserved = await directory.reserveExecutionStart(input);
               if (reserved.reserved) {
-                const current = instance.ctx.storage.sql.exec(
-                  "SELECT version, task_json FROM orchestrator_tasks WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
-                  taskId, TENANT_ID, PROJECT_ID,
-                ).one();
-                const task = JSON.parse(current.task_json);
-                const nextVersion = current.version + 1;
-                task.version = nextVersion;
-                task.updatedAt = now + 2;
-                instance.ctx.storage.sql.exec(
-                  "UPDATE orchestrator_tasks SET version = ?, task_json = ?, updated_at = ? " +
-                    "WHERE task_id = ? AND tenant_id = ? AND project_id = ? AND version = ?",
-                  nextVersion, JSON.stringify(task), task.updatedAt,
-                  taskId, TENANT_ID, PROJECT_ID, current.version,
-                );
+                updateTaskSnapshotAfterDirectoryReservation(instance, taskId, now + 2);
                 mutated = true;
               }
               return reserved;

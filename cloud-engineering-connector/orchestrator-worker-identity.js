@@ -1,19 +1,19 @@
-import { canonicalJson } from "./orchestrator-protocol.js";
+import { canonicalJson, compareCanonicalStrings } from "./orchestrator-protocol.js";
 
 const ISSUER = "chat-gpt111-worker";
 const AUDIENCE = "orchestrator-ledger";
 const MAX_LIFETIME_SECONDS = 60;
 const CLOCK_SKEW_SECONDS = 5;
 const BASE_CLAIM_KEYS = ["aud", "exp", "iat", "iss", "jti", "op", "role", "sub", "v"];
-const AGENT_CLAIM_KEYS = [...BASE_CLAIM_KEYS, "projectId", "taskId", "tenantId"].sort();
-const RESERVATION_AGENT_CLAIM_KEYS = [...AGENT_CLAIM_KEYS, "requestDigest"].sort();
-const CLAIM_AGENT_CLAIM_KEYS = [...AGENT_CLAIM_KEYS, "claimOperationId"].sort();
+const AGENT_CLAIM_KEYS = [...BASE_CLAIM_KEYS, "projectId", "taskId", "tenantId"].sort(compareCanonicalStrings);
+const RESERVATION_AGENT_CLAIM_KEYS = [...AGENT_CLAIM_KEYS, "requestDigest"].sort(compareCanonicalStrings);
+const CLAIM_AGENT_CLAIM_KEYS = [...AGENT_CLAIM_KEYS, "claimOperationId"].sort(compareCanonicalStrings);
 const REQUEST_DIGEST = /^[a-f0-9]{64}$/;
 const OUTBOX_RECEIPT_CLAIM_KEYS = [
   ...BASE_CLAIM_KEYS,
   "createdAt", "envelopeSha256", "eventId", "eventType", "idempotencyKey",
   "leaseGeneration", "projectId", "schemaVersion", "taskId", "tenantId",
-].sort();
+].sort(compareCanonicalStrings);
 const AGENT_OPERATIONS = Object.freeze(["transitionTask", "recordMessage", "claimTask", "reserveExecutionStart", "advanceAgentRound", "renewLease", "releaseLease", "enqueueOutbox", "appendAuditEvent"]);
 const ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/;
 const KID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$/;
@@ -77,7 +77,7 @@ function validClaims(claims, expected) {
   if (!claims || typeof claims !== "object" || Array.isArray(claims)) throw reject();
   const isOutboxReceipt = claims.role === "consumer" && claims.op === "recordOutboxReceipt";
   const isStartReservation = claims.role === "agent" && claims.op === "reserveExecutionStart";
-  const keys = Object.keys(claims).sort();
+  const keys = Object.keys(claims).sort(compareCanonicalStrings);
   const isClaimOperation = claims.role === "agent" && claims.op === "claimTask";
   const requiredKeys = claims.role === "agent"
     ? (isStartReservation ? RESERVATION_AGENT_CLAIM_KEYS

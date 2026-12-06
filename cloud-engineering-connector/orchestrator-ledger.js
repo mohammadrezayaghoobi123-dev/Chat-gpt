@@ -1860,8 +1860,11 @@ export class OrchestratorLedger extends DurableObject {
             tenantId: existingReceipt.tenant_id,
             membershipId: existingReceipt.membership_id,
             principalId: existingReceipt.principal_id,
+            previousMembershipVersion: existingReceipt.previous_membership_version,
             membershipVersion: existingReceipt.membership_version,
+            previousAuthorizationEpoch: existingReceipt.previous_authorization_epoch,
             authorizationEpoch: existingReceipt.authorization_epoch,
+            payloadDigest: existingReceipt.payload_digest,
             fencedLeaseCount: existingReceipt.fenced_lease_count,
             committedAt: existingReceipt.committed_at,
           },
@@ -2016,13 +2019,47 @@ export class OrchestratorLedger extends DurableObject {
           tenantId: transition.tenantId,
           membershipId: transition.membershipId,
           principalId: transition.principalId,
+          previousMembershipVersion: transition.previousMembershipVersion,
           membershipVersion: transition.nextMembershipVersion,
+          previousAuthorizationEpoch: transition.previousAuthorizationEpoch,
           authorizationEpoch: transition.nextAuthorizationEpoch,
+          payloadDigest,
           fencedLeaseCount,
           committedAt: trustedNowMs,
         },
       };
     });
+  }
+
+  getMembershipRevocationReceipt({ transitionId } = {}) {
+    if (typeof transitionId !== "string" || !IDENTIFIER.test(transitionId)) {
+      return { found: false, reason: "INVALID_TRANSITION_ID" };
+    }
+    const row = this.ctx.storage.sql.exec(
+      "SELECT receipt_id,transition_id,transition_key_id,payload_digest,tenant_id,membership_id,principal_id," +
+        "previous_membership_version,membership_version,previous_authorization_epoch,authorization_epoch," +
+        "fenced_lease_count,committed_at FROM orchestrator_membership_revocation_receipts WHERE transition_id=?",
+      transitionId,
+    ).toArray()[0];
+    if (!row) return { found: false, reason: "RECEIPT_NOT_FOUND" };
+    return {
+      found: true,
+      receipt: {
+        receiptId: row.receipt_id,
+        transitionId: row.transition_id,
+        transitionKeyId: row.transition_key_id,
+        payloadDigest: row.payload_digest,
+        tenantId: row.tenant_id,
+        membershipId: row.membership_id,
+        principalId: row.principal_id,
+        previousMembershipVersion: row.previous_membership_version,
+        membershipVersion: row.membership_version,
+        previousAuthorizationEpoch: row.previous_authorization_epoch,
+        authorizationEpoch: row.authorization_epoch,
+        fencedLeaseCount: row.fenced_lease_count,
+        committedAt: row.committed_at,
+      },
+    };
   }
 
   checkIntegrity() {

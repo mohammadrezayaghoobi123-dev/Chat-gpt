@@ -5,7 +5,15 @@ const tenantDirectory={idFromName:name=>name,get:name=>({
  async getActiveMembership(input){return{tenantId:input.tenantId,principalId:input.principalId,membershipId:"test-membership",role:"service-operator",status:"active",version:1}},
  async authorizeProjectAction(input){return{...input,membershipId:"test-membership",membershipVersion:input.expectedMembershipVersion,policyScopeEpoch:1,policyRuleVersion:1,effect:"allow",decisionId:"test-decision",policyVersion:"test-policy-v1"}}
 })};
-const env={MCP_AUTH_TOKEN:"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",MCP_RATE_LIMITER:{limit:async()=>({success:true})},TENANT_DIRECTORY:tenantDirectory};
+const reviewToolCalls=[];
+const orchestratorLedger={
+ idFromName:name=>name,
+ get:id=>({
+  async claimCompletionReview(input){reviewToolCalls.push({id,method:"claimCompletionReview",input});return{claimed:true,reviewRequestId:input.reviewRequestId,reviewerId:input.reviewerId,leaseGeneration:1}},
+  async submitCompletionReview(input){reviewToolCalls.push({id,method:"submitCompletionReview",input});return{submitted:true,reviewRequestId:input.reviewRequestId,outcome:input.reviewReport.outcome}},
+ }),
+};
+const env={MCP_AUTH_TOKEN:"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",MCP_RATE_LIMITER:{limit:async()=>({success:true})},TENANT_DIRECTORY:tenantDirectory,ORCHESTRATOR_LEDGER:orchestratorLedger};
 const req=(path,options={})=>{const headers=new Headers(options.headers);if(path==="/mcp"&&!headers.has("cf-connecting-ip"))headers.set("cf-connecting-ip","203.0.113.10");return new Request("https://example.test"+path,{...options,headers})};
 const rpc=(method,params={},id=1)=>{
  const scopedParams=method==="tools/call"&&params?.name==="create_change_pr"
@@ -51,7 +59,76 @@ test("public read-only mode denies tools not on the allowlist by default",async(
 test("public mode never permits write tools without MCP_AUTH_TOKEN",async()=>{const r=await worker.fetch(rpc("tools/call",{name:"create_change_pr",arguments:{owner:"mohammadrezayaghoobi123-dev",repo:"Chat-gpt",title:"Example",summary:"Test",files:[{path:"README.md",content:"proposal"}]}},1,null),{PUBLIC_READ_ONLY:"true",MCP_RATE_LIMITER:{limit:async()=>({success:true})},GITHUB_TOKEN:"unused"});const b=await r.json();assert.equal(b.result.isError,true);assert.match(b.result.content[0].text,/not in the unauthenticated PUBLIC_READ_ONLY allowlist/)});
 test("MCP rejects missing bearer token",async()=>{const r=await worker.fetch(req("/mcp",{method:"POST",headers:{"content-type":"application/json","cf-connecting-ip":"203.0.113.10"},body:JSON.stringify({jsonrpc:"2.0",id:1,method:"initialize"})}),{...env,MCP_RATE_LIMITER:{limit:async()=>({success:true})}});assert.equal(r.status,401)});
 test("initialize advertises connector identity and tools capability",async()=>{const r=await worker.fetch(rpc("initialize",{protocolVersion:"2025-03-26",capabilities:{},clientInfo:{name:"test",version:"1"}}),env);const b=await r.json();assert.equal(b.result.serverInfo.name,"cloud-engineering-connector");assert.ok(b.result.capabilities.tools)});
-test("tools/list exposes all five declared tools",async()=>{const r=await worker.fetch(rpc("tools/list"),env);const b=await r.json();assert.deepEqual(b.result.tools.map(t=>t.name),["project_inspect","read_project_file","engineering_standards","architecture_review","create_change_pr"])});
+test("tools/list exposes all seven declared tools",async()=>{const r=await worker.fetch(rpc("tools/list"),env);const b=await r.json();assert.deepEqual(b.result.tools.map(t=>t.name),["project_inspect","read_project_file","engineering_standards","architecture_review","create_change_pr","claim_completion_review","submit_completion_review"])});
+test("completion-review tools are authenticated and tenant-scoped",async()=>{
+ reviewToolCalls.length=0;
+ const claimArgs={tenant_id:"tenant-review-api",review_request_id:"review-request-api",reviewer_id:"reviewer-api",reviewer_assertion:"signed-reviewer-token"};
+ const claimResponse=await worker.fetch(rpc("tools/call",{name:"claim_completion_review",arguments:claimArgs}),env);
+ assert.equal(claimResponse.status,200);
+ const claimBody=await claimResponse.json();
+ assert.equal(claimBody.result.isError,undefined);
+ assert.deepEqual(JSON.parse(claimBody.result.content[0].text),{claimed:true,reviewRequestId:claimArgs.review_request_id,reviewerId:claimArgs.reviewer_id,leaseGeneration:1});
+ assert.equal(reviewToolCalls[0].id,"tenant:tenant-review-api");
+ assert.equal(reviewToolCalls[0].method,"claimCompletionReview");
+ assert.equal(reviewToolCalls[0].input.reviewRequestId,claimArgs.review_request_id);
+ assert.equal(reviewToolCalls[0].input.reviewerId,claimArgs.reviewer_id);
+ assert.equal(reviewToolCalls[0].input.reviewerAssertion,claimArgs.reviewer_assertion);
+ assert.equal(typeof reviewToolCalls[0].input.now,"number");
+
+ const report={outcome:"UNKNOWN",counterEvidence:[{examined:true}],alternatives:[{hypothesis:"other"}],falsificationConditions:[{condition:"x"}],distinguishingTests:[{test:"y"}],evidenceAttestation:{signature:"signed"}};
+ const submitArgs={...claimArgs,review_request_id:"review-request-submit-api",review_report:report};
+ const submitResponse=await worker.fetch(rpc("tools/call",{name:"submit_completion_review",arguments:submitArgs}),env);
+ assert.equal(submitResponse.status,200);
+ const submitBody=await submitResponse.json();
+ assert.equal(submitBody.result.isError,undefined);
+ assert.deepEqual(JSON.parse(submitBody.result.content[0].text),{submitted:true,reviewRequestId:submitArgs.review_request_id,outcome:"UNKNOWN"});
+ assert.equal(reviewToolCalls[1].id,"tenant:tenant-review-api");
+ assert.equal(reviewToolCalls[1].method,"submitCompletionReview");
+ assert.deepEqual(reviewToolCalls[1].input.reviewReport,report);
+ assert.equal(typeof reviewToolCalls[1].input.now,"number");
+});
+
+test("completion-review tools remain unavailable to unauthenticated public read-only callers",async()=>{
+ for(const name of ["claim_completion_review","submit_completion_review"]){
+  const request=rpc("tools/call",{name,arguments:{}},1,null);
+  const response=await worker.fetch(request,{PUBLIC_READ_ONLY:"true",MCP_RATE_LIMITER:{limit:async()=>({success:true})}});
+  const body=await response.json();
+  assert.equal(body.result.isError,true);
+  assert.match(body.result.content[0].text,/not in the unauthenticated PUBLIC_READ_ONLY allowlist/);
+ }
+});
+
+test("completion-review tools fail closed without Ledger binding and on oversized report",async()=>{
+ const args={tenant_id:"tenant-review-api",review_request_id:"review-request-api",reviewer_id:"reviewer-api",reviewer_assertion:"signed-reviewer-token"};
+ const noBinding=await worker.fetch(rpc("tools/call",{name:"claim_completion_review",arguments:args}),{...env,ORCHESTRATOR_LEDGER:undefined});
+ const noBindingBody=await noBinding.json();
+ assert.equal(noBindingBody.result.isError,true);
+ assert.match(noBindingBody.result.content[0].text,/ORCHESTRATOR_LEDGER binding is not configured/);
+ const report={outcome:"UNKNOWN",counterEvidence:[{}],alternatives:[{}],falsificationConditions:[{}],distinguishingTests:[{}],evidenceAttestation:{},large:"x".repeat(33_000)};
+ const before=reviewToolCalls.length;
+ const oversized=await worker.fetch(rpc("tools/call",{name:"submit_completion_review",arguments:{...args,review_report:report}}),env);
+ const oversizedBody=await oversized.json();
+ assert.equal(oversizedBody.result.isError,true);
+ assert.match(oversizedBody.result.content[0].text,/32 KiB MCP input limit/);
+ assert.equal(reviewToolCalls.length,before);
+});
+
+test("completion-review tool schemas are bounded and reject unknown top-level properties",async()=>{
+ const response=await worker.fetch(rpc("tools/list"),env);
+ const tools=(await response.json()).result.tools;
+ const claim=tools.find(tool=>tool.name==="claim_completion_review");
+ const submit=tools.find(tool=>tool.name==="submit_completion_review");
+ assert.ok(claim&&submit);
+ assert.deepEqual(claim.inputSchema.required,["tenant_id","review_request_id","reviewer_id","reviewer_assertion"]);
+ assert.equal(claim.inputSchema.additionalProperties,false);
+ assert.equal(submit.inputSchema.additionalProperties,false);
+ assert.equal(submit.inputSchema.properties.review_report.type,"object");
+ const invalid=await worker.fetch(rpc("tools/call",{name:"claim_completion_review",arguments:{...{tenant_id:"tenant",review_request_id:"request",reviewer_id:"reviewer",reviewer_assertion:"token"},unexpected:true}}),env);
+ const invalidBody=await invalid.json();
+ assert.equal(invalidBody.result.isError,true);
+ assert.match(invalidBody.result.content[0].text,/unsupported property unexpected/);
+});
+
 test("tools/list schema requires base_branch for create_change_pr",async()=>{const r=await worker.fetch(rpc("tools/list"),env);const b=await r.json();const tool=b.result.tools.find(t=>t.name==="create_change_pr");assert.ok(tool,"create_change_pr must be listed");assert.ok(Array.isArray(tool.inputSchema.required));assert.ok(tool.inputSchema.required.includes("base_branch"));assert.ok(tool.inputSchema.required.includes("tenant_id"));assert.ok(tool.inputSchema.required.includes("project_id"));assert.ok(Object.hasOwn(tool.inputSchema.properties,"base_branch"));assert.equal(tool.inputSchema.additionalProperties,false)});
 test("architecture review labels its output unverified",async()=>{const r=await worker.fetch(rpc("tools/call",{name:"architecture_review",arguments:{project_goal:"Example",proposed_change:"Add cache"}}),env);const b=await r.json();const result=JSON.parse(b.result.content[0].text);assert.equal(result.status,"review_framework_generated_not_independently_verified");assert.ok(result.mandatory_output_sections.includes("Verification status"))});
 test("write tool fails closed without GitHub token",async()=>{const r=await worker.fetch(rpc("tools/call",{name:"create_change_pr",arguments:{owner:"mohammadrezayaghoobi123-dev",repo:"Chat-gpt",title:"Example",summary:"Test",files:[{path:"README.md",content:"proposal"}]}}),env);const b=await r.json();assert.equal(b.result.isError,true);assert.match(b.result.content[0].text,/GITHUB_TOKEN/)});

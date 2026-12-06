@@ -345,6 +345,103 @@ async function submissionAssertion(context, report, jti, leaseGeneration = 1, ov
   return signReviewer(context.keyPair.privateKey, claims);
 }
 
+
+function expectJtiUnconsumed(instance, jti) {
+  expect(instance.ctx.storage.sql.exec(
+    "SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions WHERE jti = ?",
+    jti,
+  ).one().count).toBe(0);
+}
+
+async function submitReview(instance, context, report, jti) {
+  return instance.submitCompletionReview({
+    reviewRequestId: context.reviewRequestId,
+    reviewerId: REVIEWER_ID,
+    reviewerAssertion: await submissionAssertion(context, report, jti),
+    reviewReport: report,
+    now: Date.now(),
+  });
+}
+
+
+function reviewSubmissionSnapshot(instance, context, jti, outboxMode) {
+  const sql = instance.ctx.storage.sql;
+  const snapshot = {
+    task: sql.exec(
+      "SELECT state, version, task_json FROM orchestrator_tasks WHERE task_id = ?",
+      context.taskId,
+    ).one(),
+    request: sql.exec(
+      "SELECT status, updated_at FROM orchestrator_completion_review_requests WHERE review_request_id = ?",
+      context.reviewRequestId,
+    ).one(),
+    lease: sql.exec(
+      "SELECT reviewer_id, lease_generation, lease_until FROM orchestrator_completion_review_leases WHERE review_request_id = ?",
+      context.reviewRequestId,
+    ).one(),
+    receipts: sql.exec(
+      "SELECT COUNT(*) AS count FROM orchestrator_completion_review_receipts WHERE review_request_id = ?",
+      context.reviewRequestId,
+    ).one().count,
+    consumed: sql.exec(
+      "SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions WHERE jti = ?",
+      jti,
+    ).one().count,
+  };
+  if (outboxMode === "receipt") {
+    snapshot.outbox = sql.exec(
+      "SELECT COUNT(*) AS count FROM orchestrator_outbox_events WHERE event_id LIKE 'review-receipt-%' AND task_id = ?",
+      context.taskId,
+    ).one().count;
+  } else if (outboxMode === "submitted") {
+    snapshot.outbox = sql.exec(
+      "SELECT COUNT(*) AS count FROM orchestrator_outbox_events WHERE task_id = ? AND event_type = 'TASK_REVIEW_SUBMITTED'",
+      context.taskId,
+    ).one().count;
+  }
+  return snapshot;
+}
+
+async function directoryReservationCount(jti) {
+  const directory = env.TENANT_DIRECTORY.get(env.TENANT_DIRECTORY.idFromName(TENANT_ID));
+  return runInDurableObject(directory, directoryInstance => Number(
+    directoryInstance.ctx.storage.sql.exec(
+      "SELECT COUNT(*) AS count FROM tenant_directory_review_authorization_reservations WHERE reviewer_assertion_jti=?",
+      jti,
+    ).one().count,
+  ));
+}
+
+async function reviewSubmissionSnapshotWithDirectory(instance, context, jti) {
+  return {
+    ...reviewSubmissionSnapshot(instance, context, jti, "submitted"),
+    directoryReservations: await directoryReservationCount(jti),
+  };
+}
+
+
+function expectProvisionalOutcome(instance, context, result, taskState, requestStatus) {
+  expect(result.submitted).toBe(true);
+  expect(result.task.state).toBe(taskState);
+  expect(instance.ctx.storage.sql.exec(
+    "SELECT status FROM orchestrator_completion_review_requests WHERE review_request_id = ?",
+    context.reviewRequestId,
+  ).one().status).toBe(requestStatus);
+}
+
+function expectEvidenceIncomplete(instance, jti, result) {
+  expect(result).toEqual({ submitted: false, reason: "REVIEW_EVIDENCE_INCOMPLETE" });
+  expectJtiUnconsumed(instance, jti);
+}
+
+async function expectSubmissionRejectedWithoutMutation(instance, context, report, jti, reason) {
+  const snapshot = () => reviewSubmissionSnapshotWithDirectory(instance, context, jti);
+  const before = await snapshot();
+  const result = await submitReview(instance, context, report, jti);
+  expect(result).toEqual({ submitted: false, reason });
+  expect(await snapshot()).toEqual(before);
+}
+
 describe("OrchestratorLedger atomic completion review submission", () => {
   it("exposes a dedicated receiver-side submission boundary", async () => {
     const ledger = env.ORCHESTRATOR_LEDGER.get(
@@ -438,13 +535,7 @@ describe("OrchestratorLedger atomic completion review submission", () => {
       const context = await createReviewContext(instance, outcome.toLowerCase());
       const report = { ...context.supportedReport, outcome };
       const jti = "review-submit-" + outcome.toLowerCase() + "-0123456789";
-      const result = await instance.submitCompletionReview({
-        reviewRequestId: context.reviewRequestId,
-        reviewerId: REVIEWER_ID,
-        reviewerAssertion: await submissionAssertion(context, report, jti),
-        reviewReport: report,
-        now: Date.now(),
-      });
+      const result = await submitReview(instance, context, report, jti);
       expect(result.submitted).toBe(true);
       expect(result.task.state).toBe(taskState);
       expect(result.task.state).not.toBe("COMPLETED");
@@ -471,21 +562,9 @@ describe("OrchestratorLedger atomic completion review submission", () => {
     await runInDurableObject(ledger, async instance => {
       const context = await createReviewContext(instance, "provisional-denied");
       const report = { ...context.supportedReport, outcome: "PROVISIONALLY_SUPPORTED" };
-      const result = await instance.submitCompletionReview({
-        reviewRequestId: context.reviewRequestId,
-        reviewerId: REVIEWER_ID,
-        reviewerAssertion: await submissionAssertion(
-          context, report, "review-submit-provisional-denied-0123456789",
-        ),
-        reviewReport: report,
-        now: Date.now(),
-      });
-      expect(result.submitted).toBe(true);
-      expect(result.task.state).toBe("REVIEW_PENDING");
-      expect(instance.ctx.storage.sql.exec(
-        "SELECT status FROM orchestrator_completion_review_requests WHERE review_request_id = ?",
-        context.reviewRequestId,
-      ).one().status).toBe("IN_PROGRESS");
+      const jti = "review-submit-provisional-denied-0123456789";
+      const result = await submitReview(instance, context, report, jti);
+      expectProvisionalOutcome(instance, context, result, "REVIEW_PENDING", "IN_PROGRESS");
     });
   });
 
@@ -498,21 +577,9 @@ describe("OrchestratorLedger atomic completion review submission", () => {
       instance.env.COMPLETION_REVIEW_PROVISIONAL_POLICY_VERSION = "completion-policy-v1";
       const context = await createReviewContext(instance, "provisional-allowed");
       const report = { ...context.supportedReport, outcome: "PROVISIONALLY_SUPPORTED" };
-      const result = await instance.submitCompletionReview({
-        reviewRequestId: context.reviewRequestId,
-        reviewerId: REVIEWER_ID,
-        reviewerAssertion: await submissionAssertion(
-          context, report, "review-submit-provisional-allowed-0123456789",
-        ),
-        reviewReport: report,
-        now: Date.now(),
-      });
-      expect(result.submitted).toBe(true);
-      expect(result.task.state).toBe("COMPLETED");
-      expect(instance.ctx.storage.sql.exec(
-        "SELECT status FROM orchestrator_completion_review_requests WHERE review_request_id = ?",
-        context.reviewRequestId,
-      ).one().status).toBe("ACCEPTED");
+      const jti = "review-submit-provisional-allowed-0123456789";
+      const result = await submitReview(instance, context, report, jti);
+      expectProvisionalOutcome(instance, context, result, "COMPLETED", "ACCEPTED");
     });
   });
 
@@ -572,10 +639,7 @@ describe("OrchestratorLedger atomic completion review submission", () => {
         submitted: false,
         reason: "REVIEWER_ASSERTION_SCOPE_MISMATCH",
       });
-      expect(instance.ctx.storage.sql.exec(
-        "SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions WHERE jti = ?",
-        jti,
-      ).one().count).toBe(0);
+      expectJtiUnconsumed(instance, jti);
     });
   });
 
@@ -739,10 +803,7 @@ describe("OrchestratorLedger atomic completion review submission", () => {
         submitted: false,
         reason: "REVIEWER_ASSERTION_SCOPE_MISMATCH",
       });
-      expect(instance.ctx.storage.sql.exec(
-        "SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions WHERE jti = ?",
-        jti,
-      ).one().count).toBe(0);
+      expectJtiUnconsumed(instance, jti);
     });
   });
 
@@ -754,21 +815,8 @@ describe("OrchestratorLedger atomic completion review submission", () => {
       const context = await createReviewContext(instance, "evidence-required");
       const report = { ...context.supportedReport, counterEvidence: [] };
       const jti = "review-submit-evidence-required-0123456789";
-      const result = await instance.submitCompletionReview({
-        reviewRequestId: context.reviewRequestId,
-        reviewerId: REVIEWER_ID,
-        reviewerAssertion: await submissionAssertion(context, report, jti),
-        reviewReport: report,
-        now: Date.now(),
-      });
-      expect(result).toEqual({
-        submitted: false,
-        reason: "REVIEW_EVIDENCE_INCOMPLETE",
-      });
-      expect(instance.ctx.storage.sql.exec(
-        "SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions WHERE jti = ?",
-        jti,
-      ).one().count).toBe(0);
+      const result = await submitReview(instance, context, report, jti);
+      expectEvidenceIncomplete(instance, jti, result);
     });
   });
 
@@ -829,10 +877,7 @@ describe("OrchestratorLedger atomic completion review submission", () => {
         submitted: false,
         reason: "REVIEW_POLICY_VERSION_MISMATCH",
       });
-      expect(instance.ctx.storage.sql.exec(
-        "SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions WHERE jti = ?",
-        jti,
-      ).one().count).toBe(0);
+      expectJtiUnconsumed(instance, jti);
     });
   });
 
@@ -846,21 +891,8 @@ describe("OrchestratorLedger atomic completion review submission", () => {
       const context = await createReviewContext(instance, "empty-evidence-record");
       const report = { ...context.supportedReport, counterEvidence: [{}] };
       const jti = "review-submit-empty-evidence-record-0123456789";
-      const result = await instance.submitCompletionReview({
-        reviewRequestId: context.reviewRequestId,
-        reviewerId: REVIEWER_ID,
-        reviewerAssertion: await submissionAssertion(context, report, jti),
-        reviewReport: report,
-        now: Date.now(),
-      });
-      expect(result).toEqual({
-        submitted: false,
-        reason: "REVIEW_EVIDENCE_INCOMPLETE",
-      });
-      expect(instance.ctx.storage.sql.exec(
-        "SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions WHERE jti = ?",
-        jti,
-      ).one().count).toBe(0);
+      const result = await submitReview(instance, context, report, jti);
+      expectEvidenceIncomplete(instance, jti, result);
     });
   });
 
@@ -932,36 +964,9 @@ describe("OrchestratorLedger atomic completion review submission", () => {
           criteria: [{ criterionId: "trivial-invented-criterion", passed: true }],
         },
       };
-      const reviewerAssertion = await submissionAssertion(
-        context, forgedReport, "review-submit-invented-acceptance-0123456789",
-      );
-      const sql = instance.ctx.storage.sql;
-      const snapshot = () => ({
-        task: sql.exec(
-          "SELECT state, version, task_json FROM orchestrator_tasks WHERE task_id = ?",
-          context.taskId,
-        ).one(),
-        request: sql.exec(
-          "SELECT status, updated_at FROM orchestrator_completion_review_requests WHERE review_request_id = ?",
-          context.reviewRequestId,
-        ).one(),
-        lease: sql.exec(
-          "SELECT reviewer_id, lease_generation, lease_until FROM orchestrator_completion_review_leases WHERE review_request_id = ?",
-          context.reviewRequestId,
-        ).one(),
-        receipts: sql.exec(
-          "SELECT COUNT(*) AS count FROM orchestrator_completion_review_receipts WHERE review_request_id = ?",
-          context.reviewRequestId,
-        ).one().count,
-        outbox: sql.exec(
-          "SELECT COUNT(*) AS count FROM orchestrator_outbox_events WHERE event_id LIKE 'review-receipt-%' AND task_id = ?",
-          context.taskId,
-        ).one().count,
-        consumed: sql.exec(
-          "SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions WHERE jti = ?",
-          "review-submit-invented-acceptance-0123456789",
-        ).one().count,
-      });
+      const jti = "review-submit-invented-acceptance-0123456789";
+      const reviewerAssertion = await submissionAssertion(context, forgedReport, jti);
+      const snapshot = () => reviewSubmissionSnapshot(instance, context, jti, "receipt");
       const before = snapshot();
       const result = await instance.submitCompletionReview({
         reviewRequestId: context.reviewRequestId,
@@ -1037,33 +1042,7 @@ it("rejects an invalid evidence attestation before consuming JTI or mutating Led
       evidenceAttestation: { ...original, signature: invalidSignature },
     };
     const reviewerAssertion = await submissionAssertion(context, report, jti);
-    const sql = instance.ctx.storage.sql;
-    const snapshot = () => ({
-      task: sql.exec(
-        "SELECT state, version, task_json FROM orchestrator_tasks WHERE task_id = ?",
-        context.taskId,
-      ).one(),
-      request: sql.exec(
-        "SELECT status, updated_at FROM orchestrator_completion_review_requests WHERE review_request_id = ?",
-        context.reviewRequestId,
-      ).one(),
-      lease: sql.exec(
-        "SELECT reviewer_id, lease_generation, lease_until FROM orchestrator_completion_review_leases WHERE review_request_id = ?",
-        context.reviewRequestId,
-      ).one(),
-      receipts: sql.exec(
-        "SELECT COUNT(*) AS count FROM orchestrator_completion_review_receipts WHERE review_request_id = ?",
-        context.reviewRequestId,
-      ).one().count,
-      outbox: sql.exec(
-        "SELECT COUNT(*) AS count FROM orchestrator_outbox_events WHERE task_id = ? AND event_type = 'TASK_REVIEW_SUBMITTED'",
-        context.taskId,
-      ).one().count,
-      consumed: sql.exec(
-        "SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions WHERE jti = ?",
-        jti,
-      ).one().count,
-    });
+    const snapshot = () => reviewSubmissionSnapshot(instance, context, jti, "submitted");
     const before = snapshot();
     const result = await instance.submitCompletionReview({
       reviewRequestId: context.reviewRequestId,
@@ -1128,32 +1107,7 @@ it("fails closed when the completion evidence public-key registry is absent with
     const context = await createReviewContext(instance, "missing-evidence-keyset");
     delete instance.env.COMPLETION_EVIDENCE_PUBLIC_KEYS;
     const jti = "review-submit-missing-evidence-keyset-0123456789";
-    const sql = instance.ctx.storage.sql;
-    const directory = env.TENANT_DIRECTORY.get(env.TENANT_DIRECTORY.idFromName(TENANT_ID));
-    const directoryReservations = async () => runInDurableObject(directory, directoryInstance =>
-      Number(directoryInstance.ctx.storage.sql.exec(
-        "SELECT COUNT(*) AS count FROM tenant_directory_review_authorization_reservations WHERE reviewer_assertion_jti=?",
-        jti,
-      ).one().count));
-    const snapshot = async () => ({
-      task: sql.exec("SELECT state, version, task_json FROM orchestrator_tasks WHERE task_id=?", context.taskId).one(),
-      request: sql.exec("SELECT status, updated_at FROM orchestrator_completion_review_requests WHERE review_request_id=?", context.reviewRequestId).one(),
-      lease: sql.exec("SELECT reviewer_id, lease_generation, lease_until FROM orchestrator_completion_review_leases WHERE review_request_id=?", context.reviewRequestId).one(),
-      receipts: sql.exec("SELECT COUNT(*) AS count FROM orchestrator_completion_review_receipts WHERE review_request_id=?", context.reviewRequestId).one().count,
-      outbox: sql.exec("SELECT COUNT(*) AS count FROM orchestrator_outbox_events WHERE task_id=? AND event_type='TASK_REVIEW_SUBMITTED'", context.taskId).one().count,
-      consumed: sql.exec("SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions WHERE jti=?", jti).one().count,
-      directoryReservations: await directoryReservations(),
-    });
-    const before = await snapshot();
-    const result = await instance.submitCompletionReview({
-      reviewRequestId: context.reviewRequestId,
-      reviewerId: REVIEWER_ID,
-      reviewerAssertion: await submissionAssertion(context, context.supportedReport, jti),
-      reviewReport: context.supportedReport,
-      now: Date.now(),
-    });
-    expect(result).toEqual({ submitted: false, reason: "COMPLETION_EVIDENCE_AUTHORITY_NOT_CONFIGURED" });
-    expect(await snapshot()).toEqual(before);
+    await expectSubmissionRejectedWithoutMutation(instance, context, context.supportedReport, jti, "COMPLETION_EVIDENCE_AUTHORITY_NOT_CONFIGURED");
   });
 });
 
@@ -1165,32 +1119,19 @@ it("fails closed when the trusted completion evidence issuer policy is absent wi
     const context = await createReviewContext(instance, "missing-evidence-issuers");
     delete instance.env.COMPLETION_EVIDENCE_TRUSTED_ISSUERS;
     const jti = "review-submit-missing-evidence-issuers-0123456789";
-    const sql = instance.ctx.storage.sql;
-    const directory = env.TENANT_DIRECTORY.get(env.TENANT_DIRECTORY.idFromName(TENANT_ID));
-    const directoryReservations = async () => runInDurableObject(directory, directoryInstance =>
-      Number(directoryInstance.ctx.storage.sql.exec(
-        "SELECT COUNT(*) AS count FROM tenant_directory_review_authorization_reservations WHERE reviewer_assertion_jti=?",
-        jti,
-      ).one().count));
-    const snapshot = async () => ({
-      task: sql.exec("SELECT state, version, task_json FROM orchestrator_tasks WHERE task_id=?", context.taskId).one(),
-      request: sql.exec("SELECT status, updated_at FROM orchestrator_completion_review_requests WHERE review_request_id=?", context.reviewRequestId).one(),
-      lease: sql.exec("SELECT reviewer_id, lease_generation, lease_until FROM orchestrator_completion_review_leases WHERE review_request_id=?", context.reviewRequestId).one(),
-      receipts: sql.exec("SELECT COUNT(*) AS count FROM orchestrator_completion_review_receipts WHERE review_request_id=?", context.reviewRequestId).one().count,
-      outbox: sql.exec("SELECT COUNT(*) AS count FROM orchestrator_outbox_events WHERE task_id=? AND event_type='TASK_REVIEW_SUBMITTED'", context.taskId).one().count,
-      consumed: sql.exec("SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions WHERE jti=?", jti).one().count,
-      directoryReservations: await directoryReservations(),
-    });
-    const before = await snapshot();
-    const result = await instance.submitCompletionReview({
-      reviewRequestId: context.reviewRequestId,
-      reviewerId: REVIEWER_ID,
-      reviewerAssertion: await submissionAssertion(context, context.supportedReport, jti),
-      reviewReport: context.supportedReport,
-      now: Date.now(),
-    });
-    expect(result).toEqual({ submitted: false, reason: "COMPLETION_EVIDENCE_AUTHORITY_NOT_CONFIGURED" });
-    expect(await snapshot()).toEqual(before);
+    await expectSubmissionRejectedWithoutMutation(instance, context, context.supportedReport, jti, "COMPLETION_EVIDENCE_AUTHORITY_NOT_CONFIGURED");
+  });
+});
+
+it("rejects completion submission without an evidence attestation before consuming JTI or mutating Ledger/Directory state", async () => {
+  const ledger = env.ORCHESTRATOR_LEDGER.get(
+    env.ORCHESTRATOR_LEDGER.idFromName("completion-review-missing-attestation-no-mutation"),
+  );
+  await runInDurableObject(ledger, async instance => {
+    const context = await createReviewContext(instance, "missing-attestation-no-mutation");
+    const { evidenceAttestation: _evidenceAttestation, ...report } = context.supportedReport;
+    const jti = "review-submit-evidence-required-0123456789";
+    await expectSubmissionRejectedWithoutMutation(instance, context, report, jti, "COMPLETION_EVIDENCE_INVALID");
   });
 });
 
@@ -1219,39 +1160,6 @@ it("rejects a revoked Reviewer before any Ledger state or JTI mutation", async (
     const report = context.supportedReport;
     const jti = "review-submit-revoked-reviewer-0123456789";
     const reviewerAssertion = await submissionAssertion(context, report, jti);
-    const sql = instance.ctx.storage.sql;
-    const before = {
-      task: sql.exec("SELECT state, version, task_json FROM orchestrator_tasks WHERE task_id=?", context.taskId).one(),
-      request: sql.exec("SELECT status, updated_at FROM orchestrator_completion_review_requests WHERE review_request_id=?", context.reviewRequestId).one(),
-      lease: sql.exec("SELECT reviewer_id, lease_generation, lease_until FROM orchestrator_completion_review_leases WHERE review_request_id=?", context.reviewRequestId).one(),
-      receipts: sql.exec("SELECT COUNT(*) AS count FROM orchestrator_completion_review_receipts WHERE review_request_id=?", context.reviewRequestId).one().count,
-      outbox: sql.exec("SELECT COUNT(*) AS count FROM orchestrator_outbox_events WHERE task_id=? AND event_type='TASK_REVIEW_SUBMITTED'", context.taskId).one().count,
-      consumed: sql.exec("SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions WHERE jti=?", jti).one().count,
-    };
-    const result = await instance.submitCompletionReview({
-      reviewRequestId: context.reviewRequestId,
-      reviewerId: REVIEWER_ID,
-      reviewerAssertion,
-      reviewReport: report,
-      now: Date.now(),
-    });
-    const after = {
-      task: sql.exec("SELECT state, version, task_json FROM orchestrator_tasks WHERE task_id=?", context.taskId).one(),
-      request: sql.exec("SELECT status, updated_at FROM orchestrator_completion_review_requests WHERE review_request_id=?", context.reviewRequestId).one(),
-      lease: sql.exec("SELECT reviewer_id, lease_generation, lease_until FROM orchestrator_completion_review_leases WHERE review_request_id=?", context.reviewRequestId).one(),
-      receipts: sql.exec("SELECT COUNT(*) AS count FROM orchestrator_completion_review_receipts WHERE review_request_id=?", context.reviewRequestId).one().count,
-      outbox: sql.exec("SELECT COUNT(*) AS count FROM orchestrator_outbox_events WHERE task_id=? AND event_type='TASK_REVIEW_SUBMITTED'", context.taskId).one().count,
-      consumed: sql.exec("SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions WHERE jti=?", jti).one().count,
-    };
-    expect(result).toEqual({ submitted: false, reason: "REVIEWER_MEMBERSHIP_REQUIRED" });
-    expect(after).toEqual(before);
-    const directoryRows = await runInDurableObject(
-      env.TENANT_DIRECTORY.get(env.TENANT_DIRECTORY.idFromName(TENANT_ID)),
-      directoryInstance => Number(directoryInstance.ctx.storage.sql.exec(
-        "SELECT COUNT(*) AS count FROM tenant_directory_review_authorization_reservations WHERE reviewer_assertion_jti=?",
-        jti,
-      ).one().count),
-    );
-    expect(directoryRows).toBe(0);
+    await expectSubmissionRejectedWithoutMutation(instance, context, report, jti, "REVIEWER_MEMBERSHIP_REQUIRED");
   });
 });

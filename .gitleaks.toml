@@ -315,7 +315,7 @@ regexes = ['''^\s*export const STAGING_OAUTH_KV_NAMESPACE_ID = "4a2b689d12f34f3e
 
 
 [[allowlists]]
-description = "Synthetic Scheduler idempotency test identifier line 118 (da274eb8); not a credential."
+description = "Synthetic Scheduler idempotency test identifier line 118; not a credential."
 targetRules = ["generic-api-key"]
 condition = "AND"
 commits = ["da274eb8ed472c543465205384df0572f37f6c0f"]
@@ -324,7 +324,7 @@ regexTarget = "line"
 regexes = ['''^\s*const idempotencyKey = "scheduler-idem-0001";$''']
 
 [[allowlists]]
-description = "Synthetic Scheduler fetch idempotency test identifier line 160 (da274eb8); not a credential."
+description = "Synthetic Scheduler fetch idempotency test identifier line 160; not a credential."
 targetRules = ["generic-api-key"]
 condition = "AND"
 commits = ["da274eb8ed472c543465205384df0572f37f6c0f"]
@@ -333,7 +333,7 @@ regexTarget = "line"
 regexes = ['''^\s*const idempotencyKey = "scheduler-fetch-idem-0001";$''']
 
 [[allowlists]]
-description = "Synthetic Scheduler forged-intake idempotency test identifier line 181 (da274eb8); not a credential."
+description = "Synthetic Scheduler forged-intake idempotency test identifier line 181; not a credential."
 targetRules = ["generic-api-key"]
 condition = "AND"
 commits = ["da274eb8ed472c543465205384df0572f37f6c0f"]

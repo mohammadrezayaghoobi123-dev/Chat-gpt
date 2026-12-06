@@ -267,4 +267,45 @@ describe("OrchestratorLedger atomic membership revocation fence", () => {
     });
   });
 
+
+  it("returns only the immutable receipt persisted for the exact transition ID", async () => {
+    const { ledger, keyPair } = await configuredLedger("membership-revocation-receipt-lookup");
+    const envelope = claims({
+      tenantId: "tenant-revocation-receipt-lookup",
+      transitionId: "revocation-receipt-lookup-000001",
+      jti: "revocation-receipt-lookup-jti-000001",
+    });
+    const assertion = await transitionAssertion(keyPair, envelope);
+    await runInDurableObject(ledger, async instance => {
+      expect(instance.getMembershipRevocationReceipt({ transitionId: "" })).toMatchObject({
+        found: false,
+        reason: "INVALID_TRANSITION_ID",
+      });
+      expect(instance.getMembershipRevocationReceipt({ transitionId: envelope.transitionId })).toMatchObject({
+        found: false,
+        reason: "RECEIPT_NOT_FOUND",
+      });
+      const applied = await instance.applyMembershipRevocationFence({
+        transitionAssertion: assertion,
+        now: Date.now(),
+      });
+      expect(applied).toMatchObject({ applied: true, replay: false, transitionId: envelope.transitionId });
+      expect(instance.getMembershipRevocationReceipt({ transitionId: envelope.transitionId })).toMatchObject({
+        found: true,
+        receipt: {
+          receiptId: applied.receipt.receiptId,
+          transitionId: envelope.transitionId,
+          tenantId: envelope.tenantId,
+          membershipId: envelope.membershipId,
+          principalId: envelope.principalId,
+          previousMembershipVersion: envelope.previousMembershipVersion,
+          membershipVersion: envelope.nextMembershipVersion,
+          previousAuthorizationEpoch: envelope.previousAuthorizationEpoch,
+          authorizationEpoch: envelope.nextAuthorizationEpoch,
+          payloadDigest: applied.receipt.payloadDigest,
+        },
+      });
+    });
+  });
+
 });

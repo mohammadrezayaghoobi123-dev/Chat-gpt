@@ -16,7 +16,7 @@ trap 'rm -rf "$workspace"' EXIT
 "$PYTHON_BIN" security/tests/verify_gitleaks_commit_count_semantics.py --gitleaks-bin "$GITLEAKS_BIN" --config .gitleaks.toml
 
 if "$GITLEAKS_BIN" git --config .gitleaks.toml --redact --exit-code 2 \
-  --report-format json --report-path "$full_report" --log-opts="--all --no-merges" . 2>&1 | tee "$scan_log"; then
+  --report-format json --report-path "$full_report" --log-opts="--all --no-merges --no-renames" . 2>&1 | tee "$scan_log"; then
   baseline_status=0
 else
   baseline_status=$?

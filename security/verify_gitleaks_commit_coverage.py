@@ -41,7 +41,7 @@ def _deleted_paths_by_commit(repository: pathlib.Path) -> set[tuple[bytes, bytes
         repository, "log", "--all", "--no-merges", "--no-renames",
         "--diff-filter=D", "--format=COMMIT:%H", "--name-status", "-z",
     )
-    tokens = raw.split(b"\\0")
+    tokens = raw.split(b"\0")
     deleted_paths: set[tuple[bytes, bytes]] = set()
     current_commit: bytes | None = None
     index = 0
@@ -56,7 +56,7 @@ def _deleted_paths_by_commit(repository: pathlib.Path) -> set[tuple[bytes, bytes
         # NUL-delimiting path records. Accept a commit header and its first
         # status record in the same token, as well as separate tokens.
         if token.startswith(b"COMMIT:"):
-            header, separator, remainder = token.partition(b"\\n")
+            header, separator, remainder = token.partition(b"\n")
             if not _COMMIT_MARKER.fullmatch(header):
                 raise CoverageError("Git returned an invalid deletion commit marker")
             current_commit = header.removeprefix(b"COMMIT:")
@@ -64,7 +64,7 @@ def _deleted_paths_by_commit(repository: pathlib.Path) -> set[tuple[bytes, bytes
             if not token:
                 continue
 
-        if token.startswith(b"D\\t"):
+        if token.startswith(b"D\t"):
             path = token[2:]
         elif token == b"D":
             if index >= len(tokens):

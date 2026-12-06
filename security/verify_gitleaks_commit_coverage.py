@@ -55,7 +55,7 @@ def _deleted_paths_by_commit(repository: pathlib.Path) -> set[tuple[bytes, bytes
         # Git may keep the pretty-format record separator as a newline while
         # NUL-delimiting path records. Accept a commit header and its first
         # status record in the same token, as well as separate tokens.
-        marker = re.search(rb"COMMIT:([0-9a-f]{40}|[0-9a-f]{64})", token)
+        marker = re.search(rb"COMMIT:([0-9a-f]{64}|[0-9a-f]{40})(?![0-9a-f])", token)
         if marker is not None:
             current_commit = marker.group(1)
             token = token[marker.end():].lstrip(b"\r\n")

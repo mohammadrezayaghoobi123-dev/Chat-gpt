@@ -1301,6 +1301,250 @@ export class TenantDirectory extends DurableObject {
     return { ...pending, transitionAssertion };
   }
 
+  async finalizeMembershipRevocation(input) {
+    const tenantId = identifier(input?.tenantId, "tenantId");
+    const transitionId = identifier(input?.transitionId, "transitionId");
+    const sql = this.ctx.storage.sql;
+    const intent = sql.exec(
+      "SELECT * FROM tenant_directory_membership_revocation_intents WHERE tenant_id=? AND transition_id=?",
+      tenantId, transitionId,
+    ).toArray()[0];
+    if (!intent) {
+      throw fail("TENANT_DIRECTORY_REVOCATION_INTENT_NOT_FOUND", "No matching durable membership revocation intent exists.");
+    }
+
+    const existingFinalization = sql.exec(
+      "SELECT * FROM tenant_directory_membership_revocation_finalizations WHERE transition_id=?",
+      transitionId,
+    ).toArray()[0];
+    if (existingFinalization) {
+      const membership = sql.exec(
+        "SELECT status,version FROM tenant_memberships WHERE tenant_id=? AND principal_id=? AND membership_id=?",
+        tenantId, intent.principal_id, intent.membership_id,
+      ).toArray()[0];
+      if (membership?.status !== "revoked" ||
+          membership.version !== intent.next_membership_version ||
+          existingFinalization.receipt_id === "" ||
+          existingFinalization.payload_digest.length !== 64) {
+        throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "Finalization record does not match the revoked membership projection.");
+      }
+      return {
+        finalized: true,
+        replay: true,
+        transitionId,
+        receiptId: existingFinalization.receipt_id,
+        membershipVersion: existingFinalization.membership_version,
+        authorizationEpoch: existingFinalization.authorization_epoch,
+        finalizedAt: existingFinalization.finalized_at,
+      };
+    }
+
+    const ledgerNamespace = this.env?.ORCHESTRATOR_LEDGER;
+    if (!ledgerNamespace || typeof ledgerNamespace.idFromName !== "function" ||
+        typeof ledgerNamespace.get !== "function") {
+      throw fail("LEDGER_RECEIPT_AUTHORITY_UNAVAILABLE", "The trusted Ledger receipt authority is not bound to TenantDirectory.");
+    }
+    let lookup;
+    try {
+      const ledger = ledgerNamespace.get(ledgerNamespace.idFromName(tenantId));
+      lookup = await ledger.getMembershipRevocationReceipt({ transitionId });
+    } catch {
+      throw fail("LEDGER_RECEIPT_LOOKUP_FAILED", "The trusted Ledger receipt lookup did not complete.");
+    }
+    if (!lookup?.found) {
+      return {
+        finalized: false,
+        pending: true,
+        replay: false,
+        transitionId,
+        reason: lookup?.reason === "RECEIPT_NOT_FOUND" ? "LEDGER_RECEIPT_NOT_FOUND" : "LEDGER_RECEIPT_UNAVAILABLE",
+      };
+    }
+
+    const receipt = lookup.receipt;
+    if (!receipt || receipt.transitionId !== transitionId ||
+        receipt.tenantId !== tenantId ||
+        receipt.membershipId !== intent.membership_id ||
+        receipt.principalId !== intent.principal_id ||
+        receipt.previousMembershipVersion !== intent.previous_membership_version ||
+        receipt.membershipVersion !== intent.next_membership_version ||
+        receipt.previousAuthorizationEpoch !== intent.previous_authorization_epoch ||
+        receipt.authorizationEpoch !== intent.next_authorization_epoch ||
+        typeof receipt.receiptId !== "string" || !IDENTIFIER.test(receipt.receiptId) ||
+        typeof receipt.transitionKeyId !== "string" || !IDENTIFIER.test(receipt.transitionKeyId) ||
+        typeof receipt.payloadDigest !== "string" || !SHA256.test(receipt.payloadDigest) ||
+        !Number.isSafeInteger(receipt.fencedLeaseCount) || receipt.fencedLeaseCount < 0 ||
+        !Number.isSafeInteger(receipt.committedAt) || receipt.committedAt < 1) {
+      throw fail("LEDGER_RECEIPT_MISMATCH", "The trusted Ledger receipt does not match the immutable TenantDirectory intent.");
+    }
+
+    const finalizedAt = timestamp(Date.now());
+    return this.ctx.storage.transactionSync(() => {
+      const currentIntent = sql.exec(
+        "SELECT * FROM tenant_directory_membership_revocation_intents WHERE tenant_id=? AND transition_id=?",
+        tenantId, transitionId,
+      ).toArray()[0];
+      if (!currentIntent ||
+          currentIntent.membership_id !== intent.membership_id ||
+          currentIntent.principal_id !== intent.principal_id ||
+          currentIntent.previous_membership_version !== intent.previous_membership_version ||
+          currentIntent.next_membership_version !== intent.next_membership_version ||
+          currentIntent.previous_authorization_epoch !== intent.previous_authorization_epoch ||
+          currentIntent.next_authorization_epoch !== intent.next_authorization_epoch) {
+        throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "The durable revocation intent changed during receipt verification.");
+      }
+
+      const alreadyFinalized = sql.exec(
+        "SELECT receipt_id,payload_digest FROM tenant_directory_membership_revocation_finalizations WHERE transition_id=?",
+        transitionId,
+      ).toArray()[0];
+      if (alreadyFinalized) {
+        if (alreadyFinalized.receipt_id !== receipt.receiptId ||
+            alreadyFinalized.payload_digest !== receipt.payloadDigest) {
+          throw fail("TENANT_DIRECTORY_TRANSITION_ID_CONFLICT", "A different Ledger receipt is already finalized for this transition.");
+        }
+        return {
+          finalized: true,
+          replay: true,
+          transitionId,
+          receiptId: receipt.receiptId,
+          membershipVersion: receipt.membershipVersion,
+          authorizationEpoch: receipt.authorizationEpoch,
+        };
+      }
+
+      const membership = sql.exec(
+        "SELECT status,version,updated_at FROM tenant_memberships WHERE tenant_id=? AND principal_id=? AND membership_id=?",
+        tenantId, intent.principal_id, intent.membership_id,
+      ).toArray()[0];
+      const epoch = sql.exec(
+        "SELECT authorization_epoch FROM tenant_directory_membership_authorization_epochs WHERE tenant_id=? AND membership_id=? AND principal_id=?",
+        tenantId, intent.membership_id, intent.principal_id,
+      ).toArray()[0];
+      if (membership?.status !== "suspended" ||
+          membership.version !== intent.next_membership_version ||
+          epoch?.authorization_epoch !== intent.next_authorization_epoch ||
+          !Number.isSafeInteger(membership.updated_at) ||
+          membership.updated_at >= Number.MAX_SAFE_INTEGER) {
+        throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "The local membership projection is not in the exact pending state.");
+      }
+
+      const updatedAt = Math.max(finalizedAt, membership.updated_at + 1);
+      sql.exec(
+        "UPDATE tenant_memberships SET status='revoked', revoked_at=?, updated_at=? " +
+          "WHERE tenant_id=? AND principal_id=? AND membership_id=? AND status='suspended' AND version=?",
+        receipt.committedAt, updatedAt, tenantId, intent.principal_id, intent.membership_id,
+        intent.next_membership_version,
+      );
+      sql.exec(
+        "INSERT INTO tenant_directory_membership_revocation_finalizations (" +
+          "transition_id,receipt_id,transition_key_id,payload_digest,tenant_id,membership_id,principal_id," +
+          "previous_membership_version,membership_version,previous_authorization_epoch,authorization_epoch," +
+          "fenced_lease_count,committed_at,finalized_at" +
+        ") VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        transitionId, receipt.receiptId, receipt.transitionKeyId, receipt.payloadDigest,
+        tenantId, intent.membership_id, intent.principal_id,
+        receipt.previousMembershipVersion, receipt.membershipVersion,
+        receipt.previousAuthorizationEpoch, receipt.authorizationEpoch,
+        receipt.fencedLeaseCount, receipt.committedAt, finalizedAt,
+      );
+      const auditEventId = this.#appendAuditEvent(
+        sql,
+        { subject: "orchestrator-ledger", targetDigest: receipt.payloadDigest },
+        "finalizeMembershipRevocation",
+        tenantId,
+        null,
+        { transitionId, principalId: intent.principal_id, membershipId: intent.membership_id },
+        intent.next_membership_version,
+        intent.next_membership_version,
+        finalizedAt,
+        {
+          transitionId,
+          receiptId: receipt.receiptId,
+          payloadDigest: receipt.payloadDigest,
+          previousStatus: "suspended",
+          status: "revoked",
+          membershipVersion: receipt.membershipVersion,
+          authorizationEpoch: receipt.authorizationEpoch,
+          fencedLeaseCount: receipt.fencedLeaseCount,
+          ledgerCommittedAt: receipt.committedAt,
+        },
+      );
+      const persistedMembership = sql.exec(
+        "SELECT status,version,revoked_at FROM tenant_memberships WHERE tenant_id=? AND principal_id=? AND membership_id=?",
+        tenantId, intent.principal_id, intent.membership_id,
+      ).toArray()[0];
+      const persistedFinalization = sql.exec(
+        "SELECT receipt_id,payload_digest,membership_version,authorization_epoch FROM tenant_directory_membership_revocation_finalizations WHERE transition_id=?",
+        transitionId,
+      ).toArray()[0];
+      if (persistedMembership?.status !== "revoked" ||
+          persistedMembership.version !== receipt.membershipVersion ||
+          persistedMembership.revoked_at !== receipt.committedAt ||
+          persistedFinalization?.receipt_id !== receipt.receiptId ||
+          persistedFinalization.payload_digest !== receipt.payloadDigest ||
+          persistedFinalization.membership_version !== receipt.membershipVersion ||
+          persistedFinalization.authorization_epoch !== receipt.authorizationEpoch) {
+        throw fail("PERSISTENCE_VERIFICATION_FAILED", "Ledger receipt finalization failed read-back verification.");
+      }
+      return {
+        finalized: true,
+        replay: false,
+        transitionId,
+        receiptId: receipt.receiptId,
+        membershipVersion: receipt.membershipVersion,
+        authorizationEpoch: receipt.authorizationEpoch,
+        fencedLeaseCount: receipt.fencedLeaseCount,
+        finalizedAt,
+        auditEventId,
+      };
+    });
+  }
+
+  async reconcileMembershipRevocations(input) {
+    const tenantId = identifier(input?.tenantId, "tenantId");
+    const limit = input?.limit ?? 20;
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 50) {
+      throw fail("INVALID_TENANT_DIRECTORY_INPUT", "Reconciliation limit must be an integer from 1 to 50.");
+    }
+    const sql = this.ctx.storage.sql;
+    const pending = sql.exec(
+      "SELECT i.transition_id FROM tenant_directory_membership_revocation_intents i " +
+        "LEFT JOIN tenant_directory_membership_revocation_finalizations f ON f.transition_id=i.transition_id " +
+        "WHERE i.tenant_id=? AND f.transition_id IS NULL ORDER BY i.created_at,i.transition_id LIMIT ?",
+      tenantId, limit,
+    ).toArray();
+    const results = [];
+    let finalized = 0;
+    let waiting = 0;
+    let failed = 0;
+    for (const row of pending) {
+      try {
+        const result = await this.finalizeMembershipRevocation({
+          tenantId,
+          transitionId: row.transition_id,
+        });
+        if (result.finalized) finalized += 1;
+        else waiting += 1;
+        results.push({ transitionId: row.transition_id, status: result.finalized ? "FINALIZED" : "PENDING", reason: result.reason ?? null });
+      } catch (error) {
+        failed += 1;
+        results.push({
+          transitionId: row.transition_id,
+          status: "FAILED",
+          reason: typeof error?.code === "string" ? error.code : "REVOCATION_RECONCILIATION_FAILED",
+        });
+      }
+    }
+    return {
+      examined: pending.length,
+      finalized,
+      pending: waiting,
+      failed,
+      results,
+    };
+  }
+
   async upsertProjectPolicy(input) {
     const tenantId = identifier(input?.tenantId, "tenantId");
     const projectId = identifier(input?.projectId, "projectId");

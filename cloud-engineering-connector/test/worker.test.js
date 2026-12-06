@@ -1033,27 +1033,42 @@ function decodeBase64UrlForAdmissionTest(value) {
 
 test("task_submit authorizes the shared service principal and enqueues a canonical RECEIVED task through private HMAC intake",async()=>{
  const secret="test-platform-admission-intake-secret-0001";
- let capturedRequest;
- const scheduler={async fetch(request){capturedRequest=request;return Response.json({accepted:true,replayed:false,intentId:"queue-intent-001",status:"PENDING"},{status:202})}};
+ const capturedRequests=[];
+ const scheduler={async fetch(request){capturedRequests.push(request);return Response.json({accepted:true,replayed:false,intentId:"queue-intent-001",status:"PENDING"},{status:202})}};
  const directory={idFromName:name=>name,get:name=>({
   async getActiveMembership(input){assert.equal(input.principalId,"service:shared-mcp-bearer");assert.equal(input.tenantId,"tenant-test");return{tenantId:input.tenantId,principalId:input.principalId,membershipId:"test-membership",role:"service-operator",status:"active",version:1}},
   async authorizeProjectAction(input){assert.equal(input.principalId,"service:shared-mcp-bearer");assert.equal(input.action,"task.create");return{...input,membershipId:"test-membership",membershipVersion:input.expectedMembershipVersion,policyScopeEpoch:2,policyRuleVersion:3,effect:"allow",decisionId:"task-create-decision",policyVersion:"task-policy-v3"}}
  })};
  const args={tenant_id:"tenant-test",project_id:"project-test",task_id:"task-submit-001",title:"Atomic queued task",description:"A task is persisted for scheduled admission.",idempotency_key:"task-submit-idem-001"};
+ const firstNow=Date.now();
  const response=await worker.fetch(rpc("tools/call",{name:"task_submit",arguments:args}),{
   ...env,
   TENANT_DIRECTORY:directory,
   PLATFORM_ADMISSION_SCHEDULER:scheduler,
   PLATFORM_ADMISSION_INTAKE_SECRET:secret,
  });
+ const originalNow=Date.now;
+ Date.now=()=>firstNow+1000;
+ let retryResponse;
+ try {
+  retryResponse=await worker.fetch(rpc("tools/call",{name:"task_submit",arguments:args}),{
+   ...env,
+   TENANT_DIRECTORY:directory,
+   PLATFORM_ADMISSION_SCHEDULER:scheduler,
+   PLATFORM_ADMISSION_INTAKE_SECRET:secret,
+  });
+ } finally { Date.now=originalNow; }
  assert.equal(response.status,200);
+ assert.equal(retryResponse.status,200);
+ assert.equal(capturedRequests.length,2);
  const result=JSON.parse((await response.json()).result.content[0].text);
  assert.equal(result.status,"intent_accepted");
  assert.equal(result.intent_id,"queue-intent-001");
  assert.equal(result.task_created,false);
- assert.equal(capturedRequest.url,"https://platform-admission-scheduler.internal/internal/v1/intents");
- assert.equal(capturedRequest.method,"POST");
- const body=await capturedRequest.json();
+ assert.equal(capturedRequests[0].url,"https://platform-admission-scheduler.internal/internal/v1/intents");
+ assert.equal(capturedRequests[0].method,"POST");
+ const body=await capturedRequests[0].json();
+ const retryBody=await capturedRequests[1].json();
  assert.deepEqual(Object.keys(body),["intent"]);
  const intent=body.intent;
  assert.equal(intent.principalId,"service:shared-mcp-bearer");
@@ -1062,17 +1077,23 @@ test("task_submit authorizes the shared service principal and enqueues a canonic
  assert.equal(intent.task.state,"RECEIVED");
  assert.equal(intent.task.executorId,"unassigned");
  assert.equal(intent.task.taskId,"task-submit-001");
+ assert.notEqual(intent.task.createdAt,retryBody.intent.task.createdAt);
+ assert.equal(intent.inputHash,retryBody.intent.inputHash);
  assert.equal(intent.inputHash,await sha256ForAdmissionTest(canonicalForAdmissionTest({
   version:1,
   principalId:"service:shared-mcp-bearer",
   idempotencyKey:"task-submit-idem-001",
-  task:intent.task,
+  task:{
+   taskId:intent.task.taskId,tenantId:intent.task.tenantId,projectId:intent.task.projectId,
+   state:intent.task.state,version:intent.task.version,executorId:intent.task.executorId,
+   agentRound:intent.task.agentRound,title:intent.task.title,description:intent.task.description,
+  },
  })));
  assert.equal(intent.task.tenantId,intent.tenantId);
  assert.equal(intent.task.projectId,intent.projectId);
- const timestamp=capturedRequest.headers.get("x-platform-admission-intake-timestamp");
- const nonce=capturedRequest.headers.get("x-platform-admission-intake-nonce");
- const signature=capturedRequest.headers.get("x-platform-admission-intake-signature");
+ const timestamp=capturedRequests[0].headers.get("x-platform-admission-intake-timestamp");
+ const nonce=capturedRequests[0].headers.get("x-platform-admission-intake-nonce");
+ const signature=capturedRequests[0].headers.get("x-platform-admission-intake-signature");
  const digest=await sha256ForAdmissionTest(canonicalForAdmissionTest(intent));
  const message="POST\n/internal/v1/intents\n"+timestamp+"\n"+nonce+"\n"+digest;
  const key=await crypto.subtle.importKey("raw",new TextEncoder().encode(secret),{name:"HMAC",hash:"SHA-256"},false,["verify"]);

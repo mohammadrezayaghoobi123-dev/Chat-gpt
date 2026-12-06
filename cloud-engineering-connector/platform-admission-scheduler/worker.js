@@ -226,12 +226,21 @@ export class AdmissionIntentQueue extends DurableObject {
 
   async enqueueIntent(input) {
     validateIntent(input);
-    const taskDigest = await taskAdmissionDigest(input.task);
     const calculatedInputHash = await sha256Hex(canonicalJson({
       version: 1,
       principalId: input.principalId,
       idempotencyKey: input.idempotencyKey,
-      task: input.task,
+      task: {
+        taskId: input.task.taskId,
+        tenantId: input.task.tenantId,
+        projectId: input.task.projectId,
+        state: input.task.state,
+        version: input.task.version,
+        executorId: input.task.executorId,
+        agentRound: input.task.agentRound,
+        title: input.task.title,
+        description: input.task.description,
+      },
     }));
     if (calculatedInputHash !== input.inputHash) {
       return { accepted: false, conflict: true, reason: "INTENT_INPUT_DIGEST_MISMATCH" };
@@ -242,7 +251,6 @@ export class AdmissionIntentQueue extends DurableObject {
       tenantId: input.tenantId,
       projectId: input.projectId,
       taskId: input.task.taskId,
-      taskDigest,
       idempotencyKeyDigest: idempotencyDigest,
       inputHash: input.inputHash,
     });
@@ -713,9 +721,11 @@ async function processIntent(queue, intent, env) {
         const error = await directoryResponse.json().catch(() => null);
         const status = directoryResponse.status;
         if (status === 403 || status === 409) {
+          const code = error?.error?.code ?? "DIRECTORY_POLICY_DENIED";
+          const retryable = status === 409 && code === "TENANT_MEMBERSHIP_STALE";
           await queue.release(intent.intentId, intent.leaseToken, {
-            retryable: false,
-            code: error?.error?.code ?? "DIRECTORY_POLICY_DENIED",
+            retryable,
+            code,
             clearProofs: true,
           });
           return;

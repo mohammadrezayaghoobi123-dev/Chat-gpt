@@ -1231,4 +1231,170 @@ describe("persistent Tenant Directory", () => {
     });
   });
 
+
+  it("finalizes membership only from the immutable Ledger receipt and replays idempotently", async () => {
+    const tenantId = "tenant-revocation-finalization";
+    const principalId = "principal-revocation-finalization";
+    const membershipId = "membership-revocation-finalization";
+    const transitionId = "transition-revocation-finalization-000001";
+    const adapters = adaptersFor(tenantId);
+    const adminKeySet = JSON.stringify({ test: "a".repeat(64) });
+    const now = Date.now();
+    await configureDirectory(tenantId, adminKeySet);
+    const { registry } = await configureTransitionSigner(tenantId, "tenant-finalization-test-key");
+    const ledger = env.ORCHESTRATOR_LEDGER.get(env.ORCHESTRATOR_LEDGER.idFromName(tenantId));
+    await runInDurableObject(ledger, instance => {
+      instance.env.TENANT_AUTHORIZATION_TRANSITION_PUBLIC_KEYS = registry;
+    });
+
+    await adapters.provisioningStore.upsertMembership({
+      assertion: await adminAssertion(adminKeySet, "upsertMembership", tenantId, null, now, {
+        principalId, membershipId, role: "tenant-member", status: "active", expectedVersion: 0,
+      }),
+      tenantId, principalId, membershipId, role: "tenant-member",
+      status: "active", expectedVersion: 0, now,
+    });
+    const target = { principalId, expectedVersion: 1, transitionId };
+    const begun = await adapters.provisioningStore.beginMembershipRevocation({
+      assertion: await adminAssertion(adminKeySet, "beginMembershipRevocation", tenantId, null, now + 1, target),
+      tenantId, ...target, now: now + 1,
+    });
+    const beforeFence = await adapters.provisioningStore.finalizeMembershipRevocation({ tenantId, transitionId });
+    expect(beforeFence).toMatchObject({ finalized: false, pending: true, reason: "LEDGER_RECEIPT_NOT_FOUND" });
+    await expect(adapters.membershipStore.getActiveMembership({ tenantId, principalId })).resolves.toBeNull();
+
+    const applied = await runInDurableObject(ledger, instance => instance.applyMembershipRevocationFence({
+      transitionAssertion: begun.transitionAssertion,
+      now: Date.now(),
+    }));
+    expect(applied).toMatchObject({ applied: true, replay: false, transitionId });
+    const receiptLookup = await runInDurableObject(ledger, instance =>
+      instance.getMembershipRevocationReceipt({ transitionId }),
+    );
+    expect(receiptLookup).toMatchObject({
+      found: true,
+      receipt: {
+        transitionId,
+        tenantId,
+        membershipId,
+        principalId,
+        previousMembershipVersion: 1,
+        membershipVersion: 2,
+        previousAuthorizationEpoch: 0,
+        authorizationEpoch: 1,
+        receiptId: applied.receipt.receiptId,
+        payloadDigest: applied.receipt.payloadDigest,
+      },
+    });
+
+    const finalized = await adapters.provisioningStore.finalizeMembershipRevocation({ tenantId, transitionId });
+    expect(finalized).toMatchObject({
+      finalized: true,
+      replay: false,
+      transitionId,
+      receiptId: applied.receipt.receiptId,
+      membershipVersion: 2,
+      authorizationEpoch: 1,
+    });
+    const replay = await adapters.provisioningStore.finalizeMembershipRevocation({ tenantId, transitionId });
+    expect(replay).toMatchObject({ finalized: true, replay: true, transitionId, receiptId: applied.receipt.receiptId });
+
+    const stub = env.TENANT_DIRECTORY.get(env.TENANT_DIRECTORY.idFromName(tenantId));
+    const state = await runInDurableObject(stub, instance => {
+      const sql = instance.ctx.storage.sql;
+      return {
+        membership: sql.exec(
+          "SELECT status,version,revoked_at FROM tenant_memberships WHERE tenant_id=? AND principal_id=?",
+          tenantId, principalId,
+        ).one(),
+        finalizationCount: sql.exec(
+          "SELECT COUNT(*) AS count FROM tenant_directory_membership_revocation_finalizations WHERE transition_id=?",
+          transitionId,
+        ).one().count,
+      };
+    });
+    expect(state.membership).toMatchObject({ status: "revoked", version: 2, revoked_at: applied.receipt.committedAt });
+    expect(state.finalizationCount).toBe(1);
+    await runInDurableObject(stub, instance => {
+      const sql = instance.ctx.storage.sql;
+      expect(() => sql.exec(
+        "UPDATE tenant_directory_membership_revocation_finalizations SET receipt_id='forged' WHERE transition_id=?",
+        transitionId,
+      )).toThrow();
+      expect(() => sql.exec(
+        "DELETE FROM tenant_directory_membership_revocation_finalizations WHERE transition_id=?",
+        transitionId,
+      )).toThrow();
+      expect(() => sql.exec(
+        "INSERT OR REPLACE INTO tenant_directory_membership_revocation_finalizations " +
+          "SELECT * FROM tenant_directory_membership_revocation_finalizations WHERE transition_id=?",
+        transitionId,
+      )).toThrow();
+    });
+  });
+
+  it("recovers a crash after the Ledger commit and leaves a pre-commit intent pending", async () => {
+    const tenantId = "tenant-revocation-crash-recovery";
+    const principalId = "principal-revocation-crash-recovery";
+    const membershipId = "membership-revocation-crash-recovery";
+    const transitionId = "transition-revocation-crash-recovery-000001";
+    const adapters = adaptersFor(tenantId);
+    const adminKeySet = JSON.stringify({ test: "b".repeat(64) });
+    const now = Date.now();
+    await configureDirectory(tenantId, adminKeySet);
+    const { registry } = await configureTransitionSigner(tenantId, "tenant-crash-recovery-test-key");
+    const ledger = env.ORCHESTRATOR_LEDGER.get(env.ORCHESTRATOR_LEDGER.idFromName(tenantId));
+    await runInDurableObject(ledger, instance => {
+      instance.env.TENANT_AUTHORIZATION_TRANSITION_PUBLIC_KEYS = registry;
+    });
+    await adapters.provisioningStore.upsertMembership({
+      assertion: await adminAssertion(adminKeySet, "upsertMembership", tenantId, null, now, {
+        principalId, membershipId, role: "tenant-member", status: "active", expectedVersion: 0,
+      }),
+      tenantId, principalId, membershipId, role: "tenant-member",
+      status: "active", expectedVersion: 0, now,
+    });
+    const target = { principalId, expectedVersion: 1, transitionId };
+    const begun = await adapters.provisioningStore.beginMembershipRevocation({
+      assertion: await adminAssertion(adminKeySet, "beginMembershipRevocation", tenantId, null, now + 1, target),
+      tenantId, ...target, now: now + 1,
+    });
+    await runInDurableObject(ledger, instance => instance.applyMembershipRevocationFence({
+      transitionAssertion: begun.transitionAssertion,
+      now: Date.now(),
+    }));
+
+    const recovered = await adapters.provisioningStore.reconcileMembershipRevocations({ tenantId, limit: 10 });
+    expect(recovered).toMatchObject({ examined: 1, finalized: 1, pending: 0, failed: 0 });
+    await expect(adapters.membershipStore.getActiveMembership({ tenantId, principalId })).resolves.toBeNull();
+
+    const secondPrincipal = "principal-revocation-precommit";
+    const secondMembership = "membership-revocation-precommit";
+    const secondTransition = "transition-revocation-precommit-000001";
+    await adapters.provisioningStore.upsertMembership({
+      assertion: await adminAssertion(adminKeySet, "upsertMembership", tenantId, null, now + 10, {
+        principalId: secondPrincipal, membershipId: secondMembership,
+        role: "tenant-member", status: "active", expectedVersion: 0,
+      }),
+      tenantId, principalId: secondPrincipal, membershipId: secondMembership,
+      role: "tenant-member", status: "active", expectedVersion: 0, now: now + 10,
+    });
+    await adapters.provisioningStore.beginMembershipRevocation({
+      assertion: await adminAssertion(adminKeySet, "beginMembershipRevocation", tenantId, null, now + 11, {
+        principalId: secondPrincipal, expectedVersion: 1, transitionId: secondTransition,
+      }),
+      tenantId, principalId: secondPrincipal, expectedVersion: 1,
+      transitionId: secondTransition, now: now + 11,
+    });
+    const waiting = await adapters.provisioningStore.reconcileMembershipRevocations({ tenantId, limit: 10 });
+    expect(waiting).toMatchObject({ examined: 1, finalized: 0, pending: 1, failed: 0 });
+    const stub = env.TENANT_DIRECTORY.get(env.TENANT_DIRECTORY.idFromName(tenantId));
+    await runInDurableObject(stub, instance => {
+      expect(instance.ctx.storage.sql.exec(
+        "SELECT status FROM tenant_memberships WHERE tenant_id=? AND principal_id=?",
+        tenantId, secondPrincipal,
+      ).one().status).toBe("suspended");
+    });
+  });
+
 });

@@ -16,6 +16,9 @@
 | MB-REG-008 | Domain Islands | Backend agent/playbook assets | Existing templates do not establish requested general, industrial, economics/markets, accounting domain islands | HIGH | NOT_ESTABLISHED | Define domain ownership, contracts, evidence policy, specialist tools, evaluations and E2E journeys |
 | MB-REG-009 | Cross-session project continuity | All repositories / ChatGPT workflow | No complete canonical state/checkpoint/recovery protocol previously established in audited source | HIGH | NEW_REQUIREMENT_IMPLEMENTATION | Maintain versioned state, decision, evidence, capability, regression and checkpoint records; bootstrap every new chat from them |
 
+| MB-REG-010 | OpenClaw architecture and acceptance criteria | Chat-gpt PR #561 and PR #584 | PR #561 dashboard/tests explicitly assert no OpenClaw module, externalAgentRuntime="excluded", and "no external runtime"; PR #584 states OpenClaw removed from requirements and dependency graph | CRITICAL | DIRECT_CONTRADICTION_OF_OWNER_REQUIREMENT | Restore adapter compatibility in architecture/read-model/tests; keep Executor Gateway and Ledger as authority; obtain no new scope reduction |
+| MB-REG-011 | Historical OpenClaw contract material | Chat-gpt PR #561 | Dashboard evidence-refresh, hostile-review, identity/ownership, and OpenClaw lease-contract docs are rewritten with historical-only/superseded notices | HIGH | SCOPE_RECLASSIFICATION | Preserve historical provenance, but add a current owner-approved adapter contract; do not erase old evidence |
+
 ## Classification rules
 
 - CONFIRMED_REMOVAL means the exact diff removes a tracked file or code path; it does not prove a separate installed runtime has been deleted.

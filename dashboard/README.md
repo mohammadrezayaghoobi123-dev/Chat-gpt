@@ -75,17 +75,19 @@ Open `http://localhost:4173` in a browser. The preview is static and requires no
 
 GitHub Actions runs the same syntax and contract checks on changes to this dashboard. A passing CI run verifies the static dashboard contract only; it does not establish live service connectivity, staging acceptance, or production readiness. CI does not launch a real browser or perform screen-reader and cross-viewport acceptance; browser-level review remains a release-readiness gate.
 
-## Current owner decision — 2026-12-06
+## Current owner decision — 2026-12-07
 
-External agent runtimes are excluded from the current Master Brain architecture, integration requirements, acceptance criteria, and dependency graph. The executor boundary is the tenant-scoped Executor Gateway implemented inside Chat-gpt as a bounded OrchestratorLedger consumer. The Ledger remains the sole owner of Task state, Lease generation, and immutable Task Admission Receipts; external responses must not disclose private receipt or authorization fields.
+Owner decision **MB-DEC-009** preserves OpenClaw as an **optional, deferred runtime adapter**. No active OpenClaw runtime is established, and reliable access has not yet been demonstrated. The current deployment profile may therefore contain no active OpenClaw runtime, but the architecture must not permanently exclude the adapter. The core Master Brain must operate without it.
 
-The current contract is [Task Admission and Tenant-Scoped Executor Lease Contract Draft v1.0](../docs/architecture/MASTER_BRAIN_TASK_ADMISSION_EXECUTOR_LEASE_CONTRACT_DRAFT_V1.md). It is proposed and non-authorizing. PR #603 is the current branch-only implementation candidate; it remains Draft, open, unmerged, and undeployed. Exact-head tests, hostile review, security scans, and runtime-parity evidence remain required before any activation proposal. No independent human reviewer is a prerequisite.
+The platform authority boundary remains the tenant-scoped Executor Gateway inside Chat-gpt as a bounded OrchestratorLedger consumer. The Ledger remains the sole owner of Task state, Lease generation, admission receipts and settlement. Any optional runtime adapter must use the shared Task/Identity/Capability/Lease/Result/Audit contracts through the Gateway; it receives no Ledger authority and cannot create a second admission or completion authority.
 
-The prior [Task Admission and OpenClaw Lease Fencing Contract Draft v0.1](../docs/architecture/MASTER_BRAIN_TASK_ADMISSION_OPENCLAW_LEASE_CONTRACT_DRAFT_V0.md) is superseded and historical only. OpenClaw references in older evidence are provenance, not current requirements or blockers.
+The current contract is [Task Admission and Tenant-Scoped Executor Lease Contract Draft v1.0](../docs/architecture/MASTER_BRAIN_TASK_ADMISSION_EXECUTOR_LEASE_CONTRACT_DRAFT_V1.md). It is proposed and non-authorizing. PR #603 is the current branch-only implementation candidate; it remains Draft, open, unmerged, and undeployed. Exact-head tests, hostile review, security scans, a runtime worker client, artifact verification and runtime-parity evidence remain required before any activation proposal. No independent human reviewer is a prerequisite.
+
+The prior [Task Admission and OpenClaw Lease Fencing Contract Draft v0.1](../docs/architecture/MASTER_BRAIN_TASK_ADMISSION_OPENCLAW_LEASE_CONTRACT_DRAFT_V0.md) is superseded as the active contract but retained as historical design input for a future optional adapter. It does not authorize activation. Do not restore bootstrap, install, watchdog or device-specific assets automatically; assess each separately for platform need, security, credential lifecycle and tests.
 
 Do not connect live services until identity ownership and versioned contracts are approved. Run the recorded internal hostile-verification passes and attach exact source/test/runtime evidence. No independent human reviewer is assumed by this workflow. Production authorization remains NONE.
 
-Historical evidence inventory dated 2026-12-03/04 inspected an account repository named `openclaw` and several generic extensions. Those observations are retained only for audit provenance; the repository and its extensions are not components, dependencies, execution targets, or acceptance requirements of the current architecture.
+Historical evidence inventory dated 2026-12-03/04 inspected an account repository named `openclaw` and several generic extensions, but did not establish a working Master Brain adapter. That repository and its extensions remain unverified and are not active deployment dependencies; the optional adapter target remains preserved under MB-DEC-009.
 
 ### Evidence refresh — exact candidate heads verified 2026-12-03
 

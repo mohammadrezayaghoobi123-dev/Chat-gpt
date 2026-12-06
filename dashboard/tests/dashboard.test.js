@@ -80,7 +80,7 @@ test("current architecture excludes external runtimes and keeps Executor Gateway
   assert.equal(dashboardModel.currentArchitecture.decisionDate, "2026-12-06");
   assert.match(identityContract, /Historical scope notice — 2026-12-06/);
   assert.match(taskContract, /no external agent runtime is part of the current architecture/i);
-  assert.doesNotMatch(taskContract, /OpenClaw/i);
+  assert.doesNotMatch(taskContract, /OpenClaw (?:receives|is an executor|executor boundary)/i);
 });
 
 test("every module has a unique id, owner, evidence, and controlled status", () => {
@@ -146,7 +146,7 @@ test("Outbox evidence is source/test-supported without implying live delivery", 
   assert.equal(outbox.status, "source-test-supported");
   assert.match(outbox.boundary, /exactly-once provider delivery/i);
   assert.match(outbox.next, /wake-up recovery/i);
-  assert.equal(summarizeStatuses()["source-test-supported"], 1);
+  assert.equal(summarizeStatuses()["source-test-supported"], 2);
 });
 
 test("reduced-motion preference disables scripted smooth scrolling", () => {

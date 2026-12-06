@@ -58,15 +58,15 @@ def _deleted_paths_by_commit(repository: pathlib.Path) -> set[tuple[bytes, bytes
         marker = re.search(rb"COMMIT:([0-9a-f]{40}|[0-9a-f]{64})", token)
         if marker is not None:
             current_commit = marker.group(1)
-            token = token[marker.end():].lstrip(b"\\r\\n")
+            token = token[marker.end():].lstrip(b"\r\n")
             if not token:
                 continue
         else:
-            token = token.lstrip(b"\\r\\n")
+            token = token.lstrip(b"\r\n")
             if b"COMMIT:" in token:
                 raise CoverageError("Git returned an invalid deletion commit marker")
 
-        if token.startswith(b"D\\t"):
+        if token.startswith(b"D\t"):
             path = token[2:]
         elif token == b"D":
             if index >= len(tokens):

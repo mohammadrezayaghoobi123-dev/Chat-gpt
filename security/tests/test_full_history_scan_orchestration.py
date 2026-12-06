@@ -227,7 +227,7 @@ esac
         self.assertIn("UNKNOWN", result.stdout)
         self.assertEqual(self.calls(), ["validator-semantics", "gitleaks-baseline", "validator-coverage", "validator-baseline"])
         arguments = self.args_log.read_text(encoding="utf-8").splitlines()
-        self.assertEqual(arguments.count("--log-opts=--all --no-merges"), 1, arguments)
+        self.assertEqual(arguments.count("--log-opts=--all --no-merges --no-renames"), 1, arguments)
         self.assertNotIn("--necessity-report", arguments)
         self.assertNotIn("--necessity-config", arguments)
         self.assert_temp_workspace_cleaned()

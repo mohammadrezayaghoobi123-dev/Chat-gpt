@@ -1,5 +1,8 @@
 # Reviewer Workflow and Cross-Repository Evidence Refresh — 2026-12-04
 
+> **Historical evidence notice — 2026-12-06:** This document records an earlier repository and architecture snapshot. External agent-runtime references, including any OpenClaw executor scope or acceptance criteria, are historical provenance only and are superseded by the owner decision excluding external runtimes. They are not current components, dependencies, blockers, or authorization. The current bounded executor boundary is the tenant-scoped Executor Gateway inside Chat-gpt. Do not use this snapshot as current-state evidence without exact-head revalidation.
+
+
 ## Scope and evidence discipline
 
 This is a read-only evidence refresh for Dashboard PR #561. It does not activate a service, approve a draft contract, configure credentials, or grant merge/deployment authority. Exact source refs, workflow outcomes, and runtime state are separate evidence classes.

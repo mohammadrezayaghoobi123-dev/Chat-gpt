@@ -1545,7 +1545,7 @@ export class TenantDirectory extends DurableObject {
     const after = input?.after ?? null;
     if (after !== null &&
         (!after || typeof after !== "object" || Array.isArray(after) ||
-         Object.keys(after).sort().join(",") !== "createdAt,transitionId" ||
+         Object.keys(after).sort((left, right) => left.localeCompare(right)).join(",") !== "createdAt,transitionId" ||
          !Number.isSafeInteger(after.createdAt) || after.createdAt < 1 ||
          typeof after.transitionId !== "string" || !IDENTIFIER.test(after.transitionId))) {
       throw fail("INVALID_TENANT_DIRECTORY_INPUT", "Reconciliation cursor must contain a safe createdAt and exact transitionId.");

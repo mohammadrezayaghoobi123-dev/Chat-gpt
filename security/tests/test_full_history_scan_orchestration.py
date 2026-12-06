@@ -221,6 +221,12 @@ esac
         self.assertNotIn("--necessity-config", arguments)
         self.assert_temp_workspace_cleaned()
 
+    def test_coverage_parity_failure_stops_before_allowlist_validation(self):
+        result = self.run_orchestrator(COVERAGE_VALIDATOR_STATUS=1)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(self.calls(), ["gitleaks-baseline", "validator-coverage"])
+        self.assert_temp_workspace_cleaned()
+
     def test_successful_baseline_scan_does_not_claim_necessity_proof(self):
         result = self.run_orchestrator()
         self.assertEqual(result.returncode, 0, result.stderr)

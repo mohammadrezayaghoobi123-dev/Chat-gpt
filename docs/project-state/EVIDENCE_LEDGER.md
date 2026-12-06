@@ -15,6 +15,8 @@
 | MB-EV-007 | MCP Hub PR #58 | 76cce4d93e160a5c052b4a3106bc4616d10eb2e3 | Keyword/hybrid candidate path and Backend semantic-unavailable response | Semantic retrieval not established; contract mismatch remains disputed | DISPUTED |
 | MB-EV-008 | Chat-gpt PR chain #599/#600/#603/#561 | exact heads recorded in capability registry | Stacked dependency chain | Must validate exact base/head SHAs before integration | STACKED_DRAFTS |
 
+| MB-EV-009 | PR #606 branch checkpoint | 82427e74b634ee4f1ea23a2e31dcbce4a9f517bb | Eight documentation files read back; PR head/base and changed-file list verified | Documentation integrity only; Full History Secret Scan run 47714121976 was still in progress at checkpoint time | VERIFIED_READBACK / SCAN_PENDING |
+
 ## Evidence acceptance rules
 
 - Every CI result must include workflow run ID, exact tested SHA, job-level conclusion, and skipped jobs.

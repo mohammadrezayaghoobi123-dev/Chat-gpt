@@ -419,6 +419,29 @@ async function reviewSubmissionSnapshotWithDirectory(instance, context, jti) {
   };
 }
 
+
+function expectProvisionalOutcome(instance, context, result, taskState, requestStatus) {
+  expect(result.submitted).toBe(true);
+  expect(result.task.state).toBe(taskState);
+  expect(instance.ctx.storage.sql.exec(
+    "SELECT status FROM orchestrator_completion_review_requests WHERE review_request_id = ?",
+    context.reviewRequestId,
+  ).one().status).toBe(requestStatus);
+}
+
+function expectEvidenceIncomplete(instance, jti, result) {
+  expect(result).toEqual({ submitted: false, reason: "REVIEW_EVIDENCE_INCOMPLETE" });
+  expectJtiUnconsumed(instance, jti);
+}
+
+async function expectSubmissionRejectedWithoutMutation(instance, context, report, jti, reason) {
+  const snapshot = () => reviewSubmissionSnapshotWithDirectory(instance, context, jti);
+  const before = await snapshot();
+  const result = await submitReview(instance, context, report, jti);
+  expect(result).toEqual({ submitted: false, reason });
+  expect(await snapshot()).toEqual(before);
+}
+
 describe("OrchestratorLedger atomic completion review submission", () => {
   it("exposes a dedicated receiver-side submission boundary", async () => {
     const ledger = env.ORCHESTRATOR_LEDGER.get(
@@ -541,12 +564,7 @@ describe("OrchestratorLedger atomic completion review submission", () => {
       const report = { ...context.supportedReport, outcome: "PROVISIONALLY_SUPPORTED" };
       const jti = "review-submit-provisional-denied-0123456789";
       const result = await submitReview(instance, context, report, jti);
-      expect(result.submitted).toBe(true);
-      expect(result.task.state).toBe("REVIEW_PENDING");
-      expect(instance.ctx.storage.sql.exec(
-        "SELECT status FROM orchestrator_completion_review_requests WHERE review_request_id = ?",
-        context.reviewRequestId,
-      ).one().status).toBe("IN_PROGRESS");
+      expectProvisionalOutcome(instance, context, result, "REVIEW_PENDING", "IN_PROGRESS");
     });
   });
 
@@ -561,12 +579,7 @@ describe("OrchestratorLedger atomic completion review submission", () => {
       const report = { ...context.supportedReport, outcome: "PROVISIONALLY_SUPPORTED" };
       const jti = "review-submit-provisional-allowed-0123456789";
       const result = await submitReview(instance, context, report, jti);
-      expect(result.submitted).toBe(true);
-      expect(result.task.state).toBe("COMPLETED");
-      expect(instance.ctx.storage.sql.exec(
-        "SELECT status FROM orchestrator_completion_review_requests WHERE review_request_id = ?",
-        context.reviewRequestId,
-      ).one().status).toBe("ACCEPTED");
+      expectProvisionalOutcome(instance, context, result, "COMPLETED", "ACCEPTED");
     });
   });
 
@@ -803,11 +816,7 @@ describe("OrchestratorLedger atomic completion review submission", () => {
       const report = { ...context.supportedReport, counterEvidence: [] };
       const jti = "review-submit-evidence-required-0123456789";
       const result = await submitReview(instance, context, report, jti);
-      expect(result).toEqual({
-        submitted: false,
-        reason: "REVIEW_EVIDENCE_INCOMPLETE",
-      });
-      expectJtiUnconsumed(instance, jti);
+      expectEvidenceIncomplete(instance, jti, result);
     });
   });
 
@@ -883,11 +892,7 @@ describe("OrchestratorLedger atomic completion review submission", () => {
       const report = { ...context.supportedReport, counterEvidence: [{}] };
       const jti = "review-submit-empty-evidence-record-0123456789";
       const result = await submitReview(instance, context, report, jti);
-      expect(result).toEqual({
-        submitted: false,
-        reason: "REVIEW_EVIDENCE_INCOMPLETE",
-      });
-      expectJtiUnconsumed(instance, jti);
+      expectEvidenceIncomplete(instance, jti, result);
     });
   });
 
@@ -1102,16 +1107,7 @@ it("fails closed when the completion evidence public-key registry is absent with
     const context = await createReviewContext(instance, "missing-evidence-keyset");
     delete instance.env.COMPLETION_EVIDENCE_PUBLIC_KEYS;
     const jti = "review-submit-missing-evidence-keyset-0123456789";
-    const before = await reviewSubmissionSnapshotWithDirectory(instance, context, jti);
-    const result = await instance.submitCompletionReview({
-      reviewRequestId: context.reviewRequestId,
-      reviewerId: REVIEWER_ID,
-      reviewerAssertion: await submissionAssertion(context, context.supportedReport, jti),
-      reviewReport: context.supportedReport,
-      now: Date.now(),
-    });
-    expect(result).toEqual({ submitted: false, reason: "COMPLETION_EVIDENCE_AUTHORITY_NOT_CONFIGURED" });
-    expect(await reviewSubmissionSnapshotWithDirectory(instance, context, jti)).toEqual(before);
+    await expectSubmissionRejectedWithoutMutation(instance, context, context.supportedReport, jti, "COMPLETION_EVIDENCE_AUTHORITY_NOT_CONFIGURED");
   });
 });
 
@@ -1123,16 +1119,7 @@ it("fails closed when the trusted completion evidence issuer policy is absent wi
     const context = await createReviewContext(instance, "missing-evidence-issuers");
     delete instance.env.COMPLETION_EVIDENCE_TRUSTED_ISSUERS;
     const jti = "review-submit-missing-evidence-issuers-0123456789";
-    const before = await reviewSubmissionSnapshotWithDirectory(instance, context, jti);
-    const result = await instance.submitCompletionReview({
-      reviewRequestId: context.reviewRequestId,
-      reviewerId: REVIEWER_ID,
-      reviewerAssertion: await submissionAssertion(context, context.supportedReport, jti),
-      reviewReport: context.supportedReport,
-      now: Date.now(),
-    });
-    expect(result).toEqual({ submitted: false, reason: "COMPLETION_EVIDENCE_AUTHORITY_NOT_CONFIGURED" });
-    expect(await reviewSubmissionSnapshotWithDirectory(instance, context, jti)).toEqual(before);
+    await expectSubmissionRejectedWithoutMutation(instance, context, context.supportedReport, jti, "COMPLETION_EVIDENCE_AUTHORITY_NOT_CONFIGURED");
   });
 });
 
@@ -1144,17 +1131,7 @@ it("rejects completion submission without an evidence attestation before consumi
     const context = await createReviewContext(instance, "missing-attestation-no-mutation");
     const { evidenceAttestation: _evidenceAttestation, ...report } = context.supportedReport;
     const jti = "review-submit-evidence-required-0123456789";
-    const before = await reviewSubmissionSnapshotWithDirectory(instance, context, jti);
-    const reviewerAssertion = await submissionAssertion(context, report, jti);
-    const result = await instance.submitCompletionReview({
-      reviewRequestId: context.reviewRequestId,
-      reviewerId: REVIEWER_ID,
-      reviewerAssertion,
-      reviewReport: report,
-      now: Date.now(),
-    });
-    expect(result).toEqual({ submitted: false, reason: "COMPLETION_EVIDENCE_INVALID" });
-    expect(await reviewSubmissionSnapshotWithDirectory(instance, context, jti)).toEqual(before);
+    await expectSubmissionRejectedWithoutMutation(instance, context, report, jti, "COMPLETION_EVIDENCE_INVALID");
   });
 });
 
@@ -1183,18 +1160,6 @@ it("rejects a revoked Reviewer before any Ledger state or JTI mutation", async (
     const report = context.supportedReport;
     const jti = "review-submit-revoked-reviewer-0123456789";
     const reviewerAssertion = await submissionAssertion(context, report, jti);
-    const before = reviewSubmissionSnapshot(instance, context, jti, "submitted");
-    const result = await instance.submitCompletionReview({
-      reviewRequestId: context.reviewRequestId,
-      reviewerId: REVIEWER_ID,
-      reviewerAssertion,
-      reviewReport: report,
-      now: Date.now(),
-    });
-    const after = reviewSubmissionSnapshot(instance, context, jti, "submitted");
-    expect(result).toEqual({ submitted: false, reason: "REVIEWER_MEMBERSHIP_REQUIRED" });
-    expect(after).toEqual(before);
-    const directoryRows = await directoryReservationCount(jti);
-    expect(directoryRows).toBe(0);
+    await expectSubmissionRejectedWithoutMutation(instance, context, report, jti, "REVIEWER_MEMBERSHIP_REQUIRED");
   });
 });

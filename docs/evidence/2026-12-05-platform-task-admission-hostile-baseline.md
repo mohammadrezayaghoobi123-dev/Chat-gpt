@@ -1,5 +1,8 @@
 # Platform Task Admission — Hostile Baseline Evidence
 
+> **Historical evidence notice (2026-12-06):** This file records a prior source/PR snapshot. The owner has removed OpenClaw from the current architecture, integration requirements, acceptance criteria, and dependency graph. Any OpenClaw references below are retained only for historical audit provenance and are not current components, blockers, or authorization.
+
+
 - **Inspection date:** 2026-12-05
 - **Repository:** `mohammadrezayaghoobi123-dev/Chat-gpt`
 - **Disposition:** NOT READY — no canonical runtime candidate selected

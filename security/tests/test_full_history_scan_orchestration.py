@@ -409,5 +409,43 @@ class GitleaksCommitCoverageTests(unittest.TestCase):
         self.assertIn("reported zero commits scanned", result.stderr)
 
 
+    def test_history_enumeration_uses_a_bounded_number_of_git_processes(self):
+        wrapper_dir = self.root / "bin"
+        wrapper_dir.mkdir()
+        git_log = self.root / "git-calls.log"
+        real_git = shutil.which("git")
+        self.assertIsNotNone(real_git)
+        wrapper = wrapper_dir / "git"
+        wrapper.write_text(
+            "#!/bin/sh\\n"
+            'printf \'%s\\n\' "$*" >> "$GIT_CALL_LOG"\\n'
+            f'exec "{real_git}" "$@"\\n',
+            encoding="utf-8",
+        )
+        wrapper.chmod(0o755)
+        env = os.environ.copy()
+        env["PATH"] = str(wrapper_dir) + os.pathsep + env.get("PATH", "")
+        env["GIT_CALL_LOG"] = str(git_log)
+        self.scan_log.write_text("6 commits scanned.\\n", encoding="utf-8")
+        result = subprocess.run(
+            [
+                sys.executable,
+                str(ROOT / "security" / "verify_gitleaks_commit_coverage.py"),
+                "--repository",
+                str(self.repository),
+                "--scan-log",
+                str(self.scan_log),
+            ],
+            cwd=ROOT,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        git_calls = git_log.read_text(encoding="utf-8").splitlines()
+        self.assertLessEqual(len(git_calls), 2, git_calls)
+
+
 if __name__ == "__main__":
     unittest.main()

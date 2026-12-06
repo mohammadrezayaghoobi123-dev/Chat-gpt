@@ -7,6 +7,7 @@ import sys
 import tempfile
 import tomllib
 import unittest
+import zipfile
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "security" / "run_full_history_secret_scan.sh"
@@ -216,7 +217,7 @@ esac
         self.assertIn("UNKNOWN", result.stdout)
         self.assertEqual(self.calls(), ["gitleaks-baseline", "validator-coverage", "validator-baseline"])
         arguments = self.args_log.read_text(encoding="utf-8").splitlines()
-        self.assertEqual(arguments.count("--log-opts=--all"), 1, arguments)
+        self.assertEqual(arguments.count("--log-opts=--all --no-merges"), 1, arguments)
         self.assertNotIn("--necessity-report", arguments)
         self.assertNotIn("--necessity-config", arguments)
         self.assert_temp_workspace_cleaned()
@@ -320,9 +321,10 @@ class GitleaksCommitCoverageTests(unittest.TestCase):
         self.git("commit", "-qm", "mixed deletion and addition")
         (self.repository / "tracked.txt").write_text("root\nmain change\n", encoding="utf-8")
         self.git("commit", "-qam", "main change")
-        (self.repository / "binary.bin").write_bytes(b"\x00\x01\x02")
-        self.git("add", "binary.bin")
-        self.git("commit", "-qm", "binary-only change")
+        with zipfile.ZipFile(self.repository / "binary.zip", "w") as archive:
+            archive.writestr("payload.txt", "binary archive fixture")
+        self.git("add", "binary.zip")
+        self.git("commit", "-qm", "binary archive change")
         self.git("mv", "rename-source.txt", "rename-target.txt")
         with (self.repository / "rename-target.txt").open("a", encoding="utf-8") as handle:
             handle.write("after rename\n")

@@ -1,5 +1,8 @@
 # Task Admission and OpenClaw Lease Fencing — Internal Hostile Review
 
+> **Historical evidence notice — 2026-12-06:** This document records an earlier repository and architecture snapshot. External agent-runtime references, including any OpenClaw executor scope or acceptance criteria, are historical provenance only and are superseded by the owner decision excluding external runtimes. They are not current components, dependencies, blockers, or authorization. The current bounded executor boundary is the tenant-scoped Executor Gateway inside Chat-gpt. Do not use this snapshot as current-state evidence without exact-head revalidation.
+
+
 - **Review date:** 2026-12-03
 - **Review type:** Internal hostile architecture/documentation review
 - **Review status:** PARTIAL — DESIGN REVIEW ONLY

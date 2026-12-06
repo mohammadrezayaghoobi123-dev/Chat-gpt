@@ -78,7 +78,7 @@ Each registry row carries two states:
 | MB-CAP-008 | Tenant membership revocation, receipt finalization and crash recovery | Chat-gpt PR #605: TenantDirectory/Ledger changes and adversarial tests; exact-head Cloud Engineering Connector CI reports 38 files / 329 tests passed | SOURCE_TEST_SUPPORTED | NOT_ESTABLISHED | PR #605 itself lists unresolved execution-start permit, Task Lease, reservation and issued-receipt revocation; no Worker route automatically runs the full protocol; receipt authenticity is internal-storage-based, not independently signed; Staging smoke skipped. |
 | MB-CAP-009 | Logical Artifact Registry plus independent durable byte storage (AT-002 A+C) | Chat-gpt `docs/architecture/2026-12-06-at002-artifact-ownership-contract.md` and cross-system authority document | NOT_ESTABLISHED | NOT_ESTABLISHED | Architecture assigns logical manifest/policy authority to Backend and physical immutable bytes/read-back/digest verification to replaceable storage. Neither complete Backend registry runtime nor durable storage binding has been verified. Ledger must not complete a Task from a digest alone. |
 | MB-CAP-010 | Read-only Master Brain Dashboard | Chat-gpt PR #561: `dashboard/app.js`, `dashboard/index.html`, `dashboard/styles.css`, tests; exact-head Dashboard CI and secret scans pass | SOURCE_TEST_SUPPORTED | NOT_ESTABLISHED | Dashboard is a static, pinned evidence snapshot with five views. It has no live adapters, authentication, tenant isolation, real-time telemetry or operational controls. Browser/accessibility/cross-viewport acceptance remains pending. It cannot create Tasks, claim Leases, write memory, merge or deploy. |
-| MB-CAP-011 | OpenClaw local runtime and optional Executor adapter | Chat-gpt main contains `openclaw/OPENCLAW_ARCHITECTURE.md` and bootstrap assets; PR #603 changed files delete that architecture document. PR #561 tests assert no OpenClaw module and its current architecture excludes external runtimes. | DISPUTED | NOT_ESTABLISHED | This conflicts with the owner requirement to make OpenClaw usable and preserve it as a replaceable runtime adapter. Existing bootstrap files are not proof of a working Windows runtime or Gateway-to-Ledger adapter. Resolve the architecture decision before merging #561/#603 or deleting/reintroducing runtime scope. |
+| MB-CAP-011 | OpenClaw local/external runtime adapter (optional; deferred) | Chat-gpt main contains the architecture and bootstrap baseline; PR #603 deletes architecture/bootstrap assets and PR #561 contains runtime-exclusion assertions. Owner decision MB-DEC-009 confirms optional/deferred scope. | PRESERVED_OPTIONAL; PR CONFLICT REQUIRES RECONCILIATION | NOT_ESTABLISHED | OpenClaw is not on the critical path and is not a core dependency. Preserve a replaceable adapter boundary behind shared Task/Identity/Capability/Lease/Result/Audit contracts; no Ledger authority. Do not restore setup/watchdog assets without separate platform-specific need and tests. Future activation requires least-privilege identity, lease/fencing, cancellation, retry, crash recovery, result read-back, independent verification and audit tests. |
 | MB-CAP-012 | Strategic Intelligence / cognition layer: task decomposition, specialist routing, evidence selection and multi-model orchestration | User-defined product requirement; Cloud Agent currently identifies one model; no complete cross-model router or cognition service identified in audited source | NOT_ESTABLISHED | NOT_ESTABLISHED | Specify contracts for task decomposition, model selection, tool selection, budget, fallback, evidence provenance and refusal/unknown states; then implement and test the router. |
 | MB-CAP-013 | Domain islands: general, industrial, economics, markets, accounting and future domains | Backend contains limited agent/playbook assets (AMP, callcenter, recruiting, solar); no complete domain-island architecture or requested domain coverage established | NOT_ESTABLISHED | NOT_ESTABLISHED | Treat existing agent templates as isolated assets, not complete domain systems. Each domain needs an owner, capability schema, data/evidence policy, tools, evaluations and end-to-end workflow. |
 | MB-CAP-014 | Contradiction/refutation engine and proof lifecycle | Chat-gpt EGIS standards/formal model, hostile-review docs and Dashboard Proof & Audit read-model design | NOT_ESTABLISHED | NOT_ESTABLISHED | Evidence is architectural/formal documentation and a static dashboard read-model; no operational engine that ingests claims, runs discriminating tests, preserves provenance and reconciles outcomes is established. |
@@ -134,7 +134,7 @@ TenantDirectory -> Admission Scheduler/Signer -> Orchestrator Ledger
 
 MCP Hub is a Brain memory adapter; it is not the Ledger or Executor authority.
 Cloud Agent is a bounded, separate assistant; it is not the Task Executor.
-OpenClaw adapter is a disputed architecture decision and is not currently proven.
+OpenClaw is a preserved optional adapter deferred from the critical path; operational availability is NOT_ESTABLISHED and it is not currently proven.
 ```
 
 ### 5.1 Single-owner invariants
@@ -170,7 +170,7 @@ Backend PR #2 has passing runtime/build and quality checks. Its later Root CI ru
 
 PR #603 defines a runtime-neutral Executor Gateway and deletes the existing `openclaw/OPENCLAW_ARCHITECTURE.md`. PR #561's dashboard tests explicitly assert that the OpenClaw module is absent and that external runtimes are excluded. This conflicts with the owner requirement to preserve OpenClaw as a possible local runtime adapter.
 
-**Required decision:** do not merge these architecture changes as if the OpenClaw question were settled. A future adapter can use the shared Task/Identity/Capability/Lease/Result/Audit contracts without taking authority away from the Ledger, but that contract and implementation must be explicitly restored and tested if OpenClaw remains in scope.
+**Owner decision MB-DEC-009:** OpenClaw remains an optional adapter but is deferred from the critical path because reliable access has not been achieved. Current deployment profiles may state that no OpenClaw runtime is active; architecture-wide exclusion is not acceptable. The adapter must use shared Task/Identity/Capability/Lease/Result/Audit contracts and must not own Ledger state. Restoration of bootstrap/watchdog assets is not automatic. See `docs/project-state/OPENCLAW_OPTIONAL_RUNTIME_DECISION.md`.
 
 ## 7. Exact-head CI evidence snapshot
 
@@ -187,7 +187,7 @@ PR #603 defines a runtime-neutral Executor Gateway and deletes the existing `ope
 
 | Priority | Issue | Why it blocks integration | Required resolution |
 |---|---|---|---|
-| P0 | OpenClaw inclusion/exclusion conflict | User requirement and current PR architecture disagree | Owner decision; if included, define and test a least-privilege adapter to the shared Gateway contract |
+| P1 | OpenClaw optional adapter scope | Owner decision now preserves it as optional and defers it from the critical path; PR #603/#561 wording must distinguish no active runtime from permanent architecture exclusion | Scope reconciliation in candidate architecture/tests; later adapter contract and hostile-tested implementation before activation |
 | P0 | No complete end-to-end runtime journey | Source tests do not demonstrate usable product workflows | Define canonical journeys and verify them in Staging with real identities and persistent outputs |
 | P0 | Backend tenant identity and authorization | Shared Bearer auth is not end-user or tenant authorization | Approve identity issuer, tenant/project policy, isolation and key lifecycle; implement and adversarially test |
 | P0 | Executor worker credentials and runtime client | Gateway has no verified provisioned worker identity or operational client | Define secure enrollment/revocation, secret custody, lease controller and runtime adapter |
@@ -251,7 +251,7 @@ The broad capability rows above must not hide or collapse the following independ
 | MB-REQ-013 | Cost / Quota / Resource Controls | PARTIAL | Unify budgets, admission, reservation, settlement and fail-closed exhaustion behavior |
 | MB-REQ-014 | Recovery, Rollback and Continuity | PARTIAL | Preserve idempotency, crash recovery, migration rollback, checkpointing and cross-session continuity |
 | MB-REQ-015 | Runtime / Execution / Client Access | PARTIAL | Keep internal Executor and optional compatible runtime adapters; web/desktop/iOS/Android remain product targets |
-| MB-REQ-016 | OpenClaw local/external runtime adapter | DISPUTED in PR #603/#561 | Preserve optional adapter compatibility behind Task, Identity, Capability, Lease, Result and Audit contracts; do not grant it Ledger authority |
+| MB-REQ-016 | OpenClaw local/external runtime adapter (optional, deferred) | PRESERVED_OPTIONAL; operational state NOT_ESTABLISHED | Keep adapter compatibility behind Task, Identity, Capability, Lease, Result and Audit contracts; it is not a mandatory dependency and receives no Ledger authority |
 
 These requirements are owner-defined product scope, not claims of current implementation. Map each requirement to atomic capability IDs, code paths, contracts, tests, and operational proof. Any proposed exclusion must follow CAPABILITY_PRESERVATION_POLICY.md and receive explicit owner approval.
 
@@ -260,3 +260,8 @@ These requirements are owner-defined product scope, not claims of current implem
 | Version | Date | Change |
 |---|---|---|
 | 0.2.0-draft | 2026-12-07 | Added explicit owner-defined architecture requirements and capability-preservation rule; documented that absent implementation is not an approved scope removal |
+
+
+## 14. Owner decision refinement — MB-DEC-009
+
+OpenClaw is preserved as an optional local/external runtime adapter but deferred from the critical path because the owner has not yet been able to access and use it reliably. The core product must operate without OpenClaw. Operational state remains NOT_ESTABLISHED. This supersedes any interpretation that OpenClaw is mandatory for current delivery, but does not permit permanent architecture-wide exclusion. See `docs/project-state/OPENCLAW_OPTIONAL_RUNTIME_DECISION.md`.

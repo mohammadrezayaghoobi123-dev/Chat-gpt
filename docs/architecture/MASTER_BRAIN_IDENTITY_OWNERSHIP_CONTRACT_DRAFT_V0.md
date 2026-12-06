@@ -1,5 +1,8 @@
 # Master Brain Identity and Ownership Contract — Draft v0.1
 
+> **Historical scope notice — 2026-12-06:** This draft predates the owner decision excluding external agent runtimes. Any OpenClaw scope, identity, executor, or acceptance references below are historical design material only. They are not current architecture requirements, dependencies, blockers, or authorization. The current bounded executor boundary is the tenant-scoped Executor Gateway inside Chat-gpt, as described in [Task Admission and Tenant-Scoped Executor Lease Contract Draft v1.0](MASTER_BRAIN_TASK_ADMISSION_EXECUTOR_LEASE_CONTRACT_DRAFT_V1.md). This document remains proposed and non-authorizing.
+
+
 - **Status:** PROPOSED — NOT APPROVED
 - **Authority:** NONE; this document grants no runtime, data, signing, or deployment authority
 - **Version:** 0.1.0-draft

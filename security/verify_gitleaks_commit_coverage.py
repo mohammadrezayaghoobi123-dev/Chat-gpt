@@ -11,7 +11,7 @@ import sys
 
 
 _COMMIT_MARKER = re.compile(rb"COMMIT:(?:[0-9a-f]{40}|[0-9a-f]{64})\Z")
-_NUMSTAT = re.compile(rb"\n([0-9]+|-)\t([0-9]+|-)\t")
+_NUMSTAT = re.compile(rb"\n?([0-9]+|-)\t([0-9]+|-)\t")
 _SCANNED_COUNT = re.compile(r"([0-9]+) commits scanned\.", re.MULTILINE)
 
 

@@ -102,6 +102,68 @@ function startReceiptRows(instance, taskId) {
   ).toArray();
 }
 
+
+function updateTaskJson(instance, taskId, update) {
+  const row = instance.ctx.storage.sql.exec(
+    "SELECT task_json FROM orchestrator_tasks WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
+    taskId, TENANT_ID, PROJECT_ID,
+  ).toArray()[0];
+  const task = JSON.parse(row.task_json);
+  update(task);
+  instance.ctx.storage.sql.exec(
+    "UPDATE orchestrator_tasks SET task_json = ? WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
+    JSON.stringify(task), taskId, TENANT_ID, PROJECT_ID,
+  );
+}
+
+async function expectIntegrityClaimRejected(instance, taskId, now, operationName,
+  { expectNoStartAttempt = false } = {}) {
+  const claimNow = Math.max(now + 1, Date.now());
+  const claimOperationId = "claim-" + operationName + "-" + taskId;
+  const assertion = await agentAssertion("claimTask", taskId, claimNow, claimOperationId);
+  const result = await claim(instance, taskId, claimNow, assertion, 30_000, claimOperationId);
+  expect(result).toEqual({ claimed: false, reason: "LEDGER_INTEGRITY_ERROR" });
+  expect(leaseRow(instance, taskId)).toBeNull();
+  expect(startReceiptRows(instance, taskId)).toHaveLength(0);
+  if (expectNoStartAttempt) {
+    expect(instance.ctx.storage.sql.exec(
+      "SELECT start_reservation_id FROM orchestrator_execution_start_attempts WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
+      taskId, TENANT_ID, PROJECT_ID,
+    ).toArray()).toHaveLength(0);
+  }
+}
+
+function markTaskVerifying(instance, taskId, now) {
+  const row = instance.ctx.storage.sql.exec(
+    "SELECT task_json FROM orchestrator_tasks WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
+    taskId, TENANT_ID, PROJECT_ID,
+  ).toArray()[0];
+  const task = JSON.parse(row.task_json);
+  task.state = "VERIFYING";
+  task.version += 1;
+  task.updatedAt = now + 1;
+  instance.ctx.storage.sql.exec(
+    "UPDATE orchestrator_tasks SET state = ?, version = ?, task_json = ?, updated_at = ? WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
+    task.state, task.version, JSON.stringify(task), task.updatedAt,
+    taskId, TENANT_ID, PROJECT_ID,
+  );
+}
+
+function addClaimCandidate(instance, taskId, executorId, createdAt) {
+  instance.ctx.storage.sql.exec(
+    "INSERT INTO orchestrator_claim_candidates (task_id, executor_id, created_at, tenant_id, project_id) VALUES (?, ?, ?, ?, ?)",
+    taskId, executorId, createdAt, TENANT_ID, PROJECT_ID,
+  );
+}
+
+function completeClaimScanCursor(instance, runnableCreatedAt, runnableTaskId, updatedAt) {
+  const cursorKey = JSON.stringify([WORKER_ID, TENANT_ID, PROJECT_ID]);
+  instance.ctx.storage.sql.exec(
+    "INSERT INTO orchestrator_claim_scan_cursors (executor_id, last_created_at, last_task_id, scan_complete, updated_at, tenant_id, project_id) VALUES (?, ?, ?, 1, ?, ?, ?)",
+    cursorKey, runnableCreatedAt, runnableTaskId, updatedAt, TENANT_ID, PROJECT_ID,
+  );
+}
+
 async function revokeAdmissionMembership(receipt, now) {
   const adapters = createTenantDirectoryAdapters(env.TENANT_DIRECTORY, receipt.tenantId);
   const target = {
@@ -130,25 +192,10 @@ describe("OrchestratorLedger atomic execution-start reservation", () => {
 
     await runInDurableObject(ledger, async instance => {
       const { now } = await makeTask(instance, taskId);
-      const row = instance.ctx.storage.sql.exec(
-        "SELECT task_json FROM orchestrator_tasks WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
-        taskId, TENANT_ID, PROJECT_ID,
-      ).toArray()[0];
-      const mutated = JSON.parse(row.task_json);
-      mutated.commitSha = "c".repeat(40);
-      instance.ctx.storage.sql.exec(
-        "UPDATE orchestrator_tasks SET task_json = ? WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
-        JSON.stringify(mutated), taskId, TENANT_ID, PROJECT_ID,
-      );
-
-      const claimNow = Math.max(now + 1, Date.now());
-      const claimOperationId = "claim-admission-snapshot-drift-" + taskId;
-      const assertion = await agentAssertion("claimTask", taskId, claimNow, claimOperationId);
-      const result = await claim(instance, taskId, claimNow, assertion, 30_000, claimOperationId);
-
-      expect(result).toEqual({ claimed: false, reason: "LEDGER_INTEGRITY_ERROR" });
-      expect(leaseRow(instance, taskId)).toBeNull();
-      expect(startReceiptRows(instance, taskId)).toHaveLength(0);
+      updateTaskJson(instance, taskId, task => {
+        task.commitSha = "c".repeat(40);
+      });
+      await expectIntegrityClaimRejected(instance, taskId, now, "admission-snapshot-drift");
     });
   });
 
@@ -158,29 +205,12 @@ describe("OrchestratorLedger atomic execution-start reservation", () => {
 
     await runInDurableObject(ledger, async instance => {
       const { now } = await makeTask(instance, taskId);
-      const row = instance.ctx.storage.sql.exec(
-        "SELECT task_json FROM orchestrator_tasks WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
-        taskId, TENANT_ID, PROJECT_ID,
-      ).toArray()[0];
-      const mutated = JSON.parse(row.task_json);
-      mutated.executorId = "attacker-worker";
-      instance.ctx.storage.sql.exec(
-        "UPDATE orchestrator_tasks SET task_json = ? WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
-        JSON.stringify(mutated), taskId, TENANT_ID, PROJECT_ID,
-      );
-
-      const claimNow = Math.max(now + 1, Date.now());
-      const claimOperationId = "claim-assignment-snapshot-drift-" + taskId;
-      const assertion = await agentAssertion("claimTask", taskId, claimNow, claimOperationId);
-      const result = await claim(instance, taskId, claimNow, assertion, 30_000, claimOperationId);
-
-      expect(result).toEqual({ claimed: false, reason: "LEDGER_INTEGRITY_ERROR" });
-      expect(leaseRow(instance, taskId)).toBeNull();
-      expect(startReceiptRows(instance, taskId)).toHaveLength(0);
-      expect(instance.ctx.storage.sql.exec(
-        "SELECT start_reservation_id FROM orchestrator_execution_start_attempts WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
-        taskId, TENANT_ID, PROJECT_ID,
-      ).toArray()).toHaveLength(0);
+      updateTaskJson(instance, taskId, task => {
+        task.executorId = "attacker-worker";
+      });
+      await expectIntegrityClaimRejected(instance, taskId, now, "assignment-snapshot-drift", {
+        expectNoStartAttempt: true,
+      });
     });
   });
 
@@ -294,19 +324,10 @@ describe("OrchestratorLedger atomic execution-start reservation", () => {
 
     await runInDurableObject(ledger, async instance => {
       const { now } = await makeTask(instance, taskId);
-      instance.ctx.storage.sql.exec(
-        "UPDATE orchestrator_tasks SET task_json = json_set(task_json, '$.agentRound', 4) WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
-        taskId, TENANT_ID, PROJECT_ID,
-      );
-
-      const claimNow = Math.max(now + 1, Date.now());
-      const claimOperationId = "claim-agent-round-index-drift-" + taskId;
-      const assertion = await agentAssertion("claimTask", taskId, claimNow, claimOperationId);
-      const result = await claim(instance, taskId, claimNow, assertion, 30_000, claimOperationId);
-
-      expect(result).toEqual({ claimed: false, reason: "LEDGER_INTEGRITY_ERROR" });
-      expect(leaseRow(instance, taskId)).toBeNull();
-      expect(startReceiptRows(instance, taskId)).toHaveLength(0);
+      updateTaskJson(instance, taskId, task => {
+        task.agentRound = 4;
+      });
+      await expectIntegrityClaimRejected(instance, taskId, now, "agent-round-index-drift");
     });
   });
 
@@ -361,25 +382,10 @@ describe("OrchestratorLedger atomic execution-start reservation", () => {
 
     await runInDurableObject(ledger, async instance => {
       const { now } = await makeTask(instance, taskId);
-      const row = instance.ctx.storage.sql.exec(
-        "SELECT task_json FROM orchestrator_tasks WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
-        taskId, TENANT_ID, PROJECT_ID,
-      ).toArray()[0];
-      const mutated = JSON.parse(row.task_json);
-      mutated.agentRound = null;
-      instance.ctx.storage.sql.exec(
-        "UPDATE orchestrator_tasks SET task_json = ? WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
-        JSON.stringify(mutated), taskId, TENANT_ID, PROJECT_ID,
-      );
-
-      const claimNow = Math.max(now + 1, Date.now());
-      const claimOperationId = "claim-agent-round-explicit-null-" + taskId;
-      const assertion = await agentAssertion("claimTask", taskId, claimNow, claimOperationId);
-      const result = await claim(instance, taskId, claimNow, assertion, 30_000, claimOperationId);
-
-      expect(result).toEqual({ claimed: false, reason: "LEDGER_INTEGRITY_ERROR" });
-      expect(leaseRow(instance, taskId)).toBeNull();
-      expect(startReceiptRows(instance, taskId)).toHaveLength(0);
+      updateTaskJson(instance, taskId, task => {
+        task.agentRound = null;
+      });
+      await expectIntegrityClaimRejected(instance, taskId, now, "agent-round-explicit-null");
     });
   });
 
@@ -426,19 +432,7 @@ describe("OrchestratorLedger atomic execution-start reservation", () => {
 
     await runInDurableObject(ledger, async instance => {
       const { now: verifyingNow } = await makeTask(instance, verifyingTaskId);
-      const verifyingRow = instance.ctx.storage.sql.exec(
-        "SELECT task_json FROM orchestrator_tasks WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
-        verifyingTaskId, TENANT_ID, PROJECT_ID,
-      ).toArray()[0];
-      const verifyingTask = JSON.parse(verifyingRow.task_json);
-      verifyingTask.state = "VERIFYING";
-      verifyingTask.version += 1;
-      verifyingTask.updatedAt = verifyingNow + 1;
-      instance.ctx.storage.sql.exec(
-        "UPDATE orchestrator_tasks SET state = ?, version = ?, task_json = ?, updated_at = ? WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
-        verifyingTask.state, verifyingTask.version, JSON.stringify(verifyingTask), verifyingTask.updatedAt,
-        verifyingTaskId, TENANT_ID, PROJECT_ID,
-      );
+      markTaskVerifying(instance, verifyingTaskId, verifyingNow);
 
       const { now: runnableNow } = await makeTask(instance, runnableTaskId);
       const claimNow = Math.max(verifyingNow + 2, runnableNow + 2, Date.now());
@@ -462,19 +456,7 @@ describe("OrchestratorLedger atomic execution-start reservation", () => {
 
     await runInDurableObject(ledger, async instance => {
       const { now: verifyingNow } = await makeTask(instance, verifyingTaskId);
-      const verifyingRow = instance.ctx.storage.sql.exec(
-        "SELECT task_json FROM orchestrator_tasks WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
-        verifyingTaskId, TENANT_ID, PROJECT_ID,
-      ).toArray()[0];
-      const verifyingTask = JSON.parse(verifyingRow.task_json);
-      verifyingTask.state = "VERIFYING";
-      verifyingTask.version += 1;
-      verifyingTask.updatedAt = verifyingNow + 1;
-      instance.ctx.storage.sql.exec(
-        "UPDATE orchestrator_tasks SET state = ?, version = ?, task_json = ?, updated_at = ? WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
-        verifyingTask.state, verifyingTask.version, JSON.stringify(verifyingTask), verifyingTask.updatedAt,
-        verifyingTaskId, TENANT_ID, PROJECT_ID,
-      );
+      markTaskVerifying(instance, verifyingTaskId, verifyingNow);
 
       const { now: runnableNow } = await makeTask(instance, runnableTaskId);
       const claimNow = Math.max(verifyingNow + 2, runnableNow + 2, Date.now());
@@ -522,17 +504,10 @@ describe("OrchestratorLedger atomic execution-start reservation", () => {
       expect(staleClaim).toMatchObject({ claimed: true, task: { taskId: staleTaskId } });
       expect(leaseRow(instance, staleTaskId)).toMatchObject({ worker_id: WORKER_ID });
 
-      instance.ctx.storage.sql.exec(
-        "INSERT INTO orchestrator_claim_candidates (task_id, executor_id, created_at, tenant_id, project_id) VALUES (?, ?, ?, ?, ?)",
-        staleTaskId, WORKER_ID, staleCreated.now, TENANT_ID, PROJECT_ID,
-      );
+      addClaimCandidate(instance, staleTaskId, WORKER_ID, staleCreated.now);
       const runnableCreated = await makeTask(instance, runnableTaskId);
       const claimNow = Math.max(runnableCreated.now + 2, Date.now());
-      const cursorKey = JSON.stringify([WORKER_ID, TENANT_ID, PROJECT_ID]);
-      instance.ctx.storage.sql.exec(
-        "INSERT INTO orchestrator_claim_scan_cursors (executor_id, last_created_at, last_task_id, scan_complete, updated_at, tenant_id, project_id) VALUES (?, ?, ?, 1, ?, ?, ?)",
-        cursorKey, runnableCreated.now, runnableTaskId, claimNow, TENANT_ID, PROJECT_ID,
-      );
+      completeClaimScanCursor(instance, runnableCreated.now, runnableTaskId, claimNow);
 
       const claimOperationId = "claim-stale-leased-candidate-filter";
       const assertion = await agentAssertion("claimTask", null, claimNow, claimOperationId);
@@ -581,18 +556,11 @@ describe("OrchestratorLedger atomic execution-start reservation", () => {
         "DELETE FROM orchestrator_claim_candidates WHERE task_id = ?",
         staleTaskId,
       );
-      instance.ctx.storage.sql.exec(
-        "INSERT INTO orchestrator_claim_candidates (task_id, executor_id, created_at, tenant_id, project_id) VALUES (?, ?, ?, ?, ?)",
-        staleTaskId, WORKER_ID, staleNow, TENANT_ID, PROJECT_ID,
-      );
+      addClaimCandidate(instance, staleTaskId, WORKER_ID, staleNow);
 
       const runnableCreated = await makeTask(instance, runnableTaskId);
       const claimNow = Math.max(runnableCreated.now + 2, Date.now());
-      const cursorKey = JSON.stringify([WORKER_ID, TENANT_ID, PROJECT_ID]);
-      instance.ctx.storage.sql.exec(
-        "INSERT INTO orchestrator_claim_scan_cursors (executor_id, last_created_at, last_task_id, scan_complete, updated_at, tenant_id, project_id) VALUES (?, ?, ?, 1, ?, ?, ?)",
-        cursorKey, runnableCreated.now, runnableTaskId, claimNow, TENANT_ID, PROJECT_ID,
-      );
+      completeClaimScanCursor(instance, runnableCreated.now, runnableTaskId, claimNow);
 
       const claimOperationId = "claim-stale-executor-candidate-filter";
       const assertion = await agentAssertion("claimTask", null, claimNow, claimOperationId);

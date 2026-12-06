@@ -8,7 +8,7 @@ import {
 } from "../identity/tenant-context.js";
 import { createTenantDirectoryAdminAssertion, verifyTenantDirectoryAdminAssertion } from "../identity/tenant-directory-assertion.js";
 import { createTenantDirectoryAdapters } from "../identity/tenant-directory-adapter.js";
-import { canonicalJson } from "../orchestrator-protocol.js";
+import { configureMembershipRevocationTransitionSigner as configureTransitionSigner } from "./membership-revocation-test-helper.js";
 import { verifyTenantMembershipAssertion } from "../orchestrator-membership-identity.js";
 import { createAgentWorkerAssertion } from "../orchestrator-worker-identity.js";
 
@@ -21,35 +21,6 @@ async function configureDirectory(selectedTenantId, keySet) {
   await runInDurableObject(stub, instance => {
     instance.env.TENANT_DIRECTORY_ADMIN_ASSERTION_KEYS = keySet;
   });
-}
-
-async function configureTransitionSigner(selectedTenantId, keyId = "test-transition-key") {
-  const nowMs = Date.now();
-  const keyPair = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
-  const privateKeyBytes = new Uint8Array(await crypto.subtle.exportKey("pkcs8", keyPair.privateKey));
-  const encode = bytes => {
-    let binary = "";
-    for (const byte of bytes) binary += String.fromCharCode(byte);
-    return btoa(binary).replace(/=/g, "").replaceAll("+", "-").replaceAll("/", "_");
-  };
-  const publicKey = encode(new Uint8Array(await crypto.subtle.exportKey("raw", keyPair.publicKey)));
-  const privateKey = encode(privateKeyBytes);
-  const registry = canonicalJson({
-    [keyId]: {
-      notAfter: Math.floor(nowMs / 1000) + 3600,
-      notBefore: Math.floor(nowMs / 1000) - 60,
-      publicKey,
-      purpose: "tenant-authorization-transition",
-      status: "ACTIVE",
-    },
-  });
-  const stub = env.TENANT_DIRECTORY.get(env.TENANT_DIRECTORY.idFromName(selectedTenantId));
-  await runInDurableObject(stub, instance => {
-    instance.env.TENANT_AUTHORIZATION_TRANSITION_SIGNING_KEY_ID = keyId;
-    instance.env.TENANT_AUTHORIZATION_TRANSITION_SIGNING_PRIVATE_KEY_PKCS8_B64URL = privateKey;
-  });
-  privateKeyBytes.fill(0);
-  return { registry, keyPair, keyId };
 }
 
 async function adminAssertion(keySet, operation, tenantId, projectId, nowMs, target) {

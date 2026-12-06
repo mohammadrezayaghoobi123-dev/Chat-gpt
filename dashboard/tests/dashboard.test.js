@@ -237,7 +237,7 @@ test("Reviewer workflow dependency chain pins its actual parent PR heads", () =>
 test("owner-approved revocation policy keeps 30-second reservations and immediate revocation separate", () => {
   const snapshot = dashboardModel.snapshot.findings.join(" ");
   assert.match(snapshot, /preserve PRs #577\/#579 30-second immutable Reviewer reservations/);
-  assert.match(snapshot, /PR #604 rebases the revocation intent/);
+  assert.match(snapshot, /PR #604 rebases the durable intent/);
   const candidates = Object.fromEntries(dashboardModel.snapshot.candidates.map(item => [item.name, item]));
   assert.equal(candidates["Chat-gpt PR #575"].ref, "5525cd44979b67fc42a3a74575f8a8181c4cd954");
   assert.equal(candidates["Chat-gpt PR #578"].ref, "241be44d34dd8cb503e35a680ab0983f60719500");

@@ -74,7 +74,7 @@ test("current architecture excludes external runtimes and keeps Executor Gateway
   assert.ok(gateway);
   assert.equal(gateway.owner, "Chat-gpt");
   assert.equal(gateway.status, "source-test-supported");
-  assert.match(gateway.boundary, /Ledger-owned/i);
+  assert.match(gateway.boundary, /Ledger owns/i);
   assert.match(gateway.boundary, /no external runtime/i);
   assert.equal(dashboardModel.currentArchitecture.externalAgentRuntime, "excluded");
   assert.equal(dashboardModel.currentArchitecture.decisionDate, "2026-12-06");

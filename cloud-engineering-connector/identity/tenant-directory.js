@@ -712,7 +712,6 @@ export class TenantDirectory extends DurableObject {
         membershipRevocationGuards.length !== 6 || missingMembershipAuthorizationEpoch) {
       throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "Schema version 10 requires complete membership revocation intent storage and guards.");
     }
-  }
 
     // Schema v11 stores the independently verified Ledger receipt as a
     // separate append-only finalization record. The original intent remains

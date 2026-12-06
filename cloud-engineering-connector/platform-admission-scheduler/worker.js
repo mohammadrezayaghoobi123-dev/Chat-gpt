@@ -623,10 +623,13 @@ async function processIntent(queue, intent, env) {
   let grant = intent.grant;
 
   if (grant && (!Number.isSafeInteger(intent.grantExpiresAt) || intent.grantExpiresAt <= Math.floor(nowMs / 1000))) {
-    await queue.release(intent.intentId, intent.leaseToken, {
-      retryable: false,
-      code: "TASK_ADMISSION_RECONCILIATION_REQUIRED",
-    });
+    // An expired Grant does not prove that a previous Ledger request failed to commit.
+    // Quarantine the intent and reconcile against Ledger evidence before any retry.
+    await queue.markUnknown(
+      intent.intentId,
+      intent.leaseToken,
+      "TASK_ADMISSION_GRANT_EXPIRED_OUTCOME_UNCERTAIN",
+    );
     return;
   }
 

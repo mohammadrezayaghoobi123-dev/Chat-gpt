@@ -8,6 +8,11 @@
 
 **Tech Stack:** Cloudflare Durable Objects + SQLite, JavaScript ES modules, WebCrypto Ed25519, Workers Service Bindings, Vitest with cloudflare:test, GitHub Actions.
 
+## Superseding scope amendment — 2026-12-06
+
+OpenClaw and all external agent-runtime integration are excluded from this project's current architecture, dependency chain, acceptance criteria, and release gates. This plan covers only the repository's authenticated Executor Gateway, Orchestrator Ledger, TenantDirectory, and isolated signer boundaries. The earlier references to OpenClaw in this historical plan are superseded; no such integration is required or a blocker. Reintroduction requires a separate explicit architecture decision.
+
+
 ## Global Constraints
 
 - Owner-approved semantics: revocation before durable Start Reservation blocks execution; after reservation, no absolute external-side-effect cancellation is claimed.
@@ -156,7 +161,7 @@ Reviewed candidate HEAD: `6a92ac62828827d33654cbc25298694384d278ab`.
 4. Live Cloudflare inventory has no OrchestratorLedger/TenantDirectory namespaces and no Admission Signer Workers. Candidate Wrangler bindings are not live-runtime evidence.
 5. The Worker has no scheduled() entry point; Scheduler event provenance is not established.
 6. v15/v16 legacy data quarantine still requires a backup/restore and migration-recovery rehearsal before any live binding/namespace change.
-7. Staging acceptance and Production approval are absent. OpenClaw-to-Ledger executor/Lease integration is not established.
+7. Staging acceptance and Production approval are absent. No external agent runtime integration is part of the current project scope.
 
 The checked implementation/test tasks above are source/CI milestones only; none is a Staging or Production release approval.
 
@@ -226,7 +231,7 @@ There is one PREPARED attempt per tenant/project/task/Lease Generation and one l
 4. Retention/archival/cost controls for immutable attempts, reservation/fence records and audit events are not verified.
 5. The live Cloudflare account still lacks the source-declared Ledger/Directory namespaces and Admission Signer Workers/bindings. No live resources, Secrets, namespaces or bindings were changed.
 6. v15–v20 migration, legacy quarantine, backup/restore and rollback rehearsal have not been performed against live or isolated production-like storage.
-7. No Staging deployment/smoke or Production release is approved. OpenClaw executor-to-Ledger Lease integration remains unestablished.
+7. No Staging deployment/smoke or Production release is approved. The authenticated Executor Gateway is the only in-scope execution boundary.
 8. No independent formal review is recorded for PR #557.
 
 Keep PR #557 Open/Draft. Source-level intent/recovery tests and green CI are not Staging acceptance or Production authorization.

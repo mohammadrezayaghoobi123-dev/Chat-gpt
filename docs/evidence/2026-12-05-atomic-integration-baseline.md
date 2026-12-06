@@ -1,5 +1,8 @@
 # Atomic Integration v2 — Baseline Evidence Snapshot
 
+> **Historical evidence notice (2026-12-06):** This file records a prior source/PR snapshot. The owner has removed OpenClaw from the current architecture, integration requirements, acceptance criteria, and dependency graph. Any OpenClaw references below are retained only for historical audit provenance and are not current components, blockers, or authorization.
+
+
 - **Observation date:** 2026-12-05
 - **Purpose:** Pin the repository references and selected source artifacts used to draft the Atomic Integration v2 design.
 - **Method:** GitHub read-only API and file retrieval. No secrets, token values, private keys, or Cloudflare secret values were requested or read.

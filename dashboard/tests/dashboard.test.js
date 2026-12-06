@@ -243,7 +243,7 @@ test("owner-approved revocation policy keeps 30-second reservations and immediat
   assert.equal(candidates["Chat-gpt PR #578"].ref, "241be44d34dd8cb503e35a680ab0983f60719500");
   assert.equal(candidates["Chat-gpt PR #605"].ref, "971f5b0216756d11b21d512471659a5b764119fa");
   assert.equal(candidates["Chat-gpt PR #578"].status, "CLOSED / SUPERSEDED / UNMERGED");
-  assert.match(snapshot, /7 ahead \/ 0 behind/);
+  assert.match(candidates["Chat-gpt PR #605"].evidence, /7 ahead \/ 0 behind/);
   assert.match(snapshot, /329\/329 tests/);
   assert.match(snapshot, /Full History Secret Scan 47709673688 passes/);
   assert.match(snapshot, /execution-start permits, Task Leases, reservations, and issued receipts remain outside proven revocation scope/);

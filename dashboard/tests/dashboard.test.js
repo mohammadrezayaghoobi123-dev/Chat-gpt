@@ -236,7 +236,12 @@ test("owner-approved revocation policy keeps 30-second reservations and immediat
   const snapshot = dashboardModel.snapshot.findings.join(" ");
   assert.match(snapshot, /preserve PRs #577\/#579 30-second immutable Reviewer reservations/);
   assert.match(snapshot, /separate two-phase protocol in PRs #575\/#578/);
-  assert.match(snapshot, /8 Vitest failures/);
+  const candidates = Object.fromEntries(dashboardModel.snapshot.candidates.map(item => [item.name, item]));
+  assert.equal(candidates["Chat-gpt PR #575"].ref, "5525cd44979b67fc42a3a74575f8a8181c4cd954");
+  assert.equal(candidates["Chat-gpt PR #578"].ref, "241be44d34dd8cb503e35a680ab0983f60719500");
+  assert.match(snapshot, /24 ahead \/ 20 behind/);
+  assert.match(snapshot, /no exact-head CI or push runs/);
+  assert.match(snapshot, /no TenantDirectory finalization method/);
   assert.match(snapshot, /authenticated Ledger receipt verification/);
   assert.match(reviewerWorkflowEvidence, /Owner decision: bounded reservation plus independent immediate revocation/);
   assert.match(reviewerWorkflowEvidence, /complementary/);

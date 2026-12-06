@@ -1251,28 +1251,11 @@ describe("persistent Tenant Directory", () => {
     const principalId = "principal-revocation-finalization";
     const membershipId = "membership-revocation-finalization";
     const transitionId = "transition-revocation-finalization-000001";
-    const adapters = adaptersFor(tenantId);
     const adminKeySet = JSON.stringify({ test: "a".repeat(64) });
-    const now = Date.now();
-    await configureDirectory(tenantId, adminKeySet);
-    const { registry } = await configureTransitionSigner(tenantId, "tenant-finalization-test-key");
-    const ledger = env.ORCHESTRATOR_LEDGER.get(env.ORCHESTRATOR_LEDGER.idFromName(tenantId));
-    await runInDurableObject(ledger, instance => {
-      instance.env.TENANT_AUTHORIZATION_TRANSITION_PUBLIC_KEYS = registry;
-    });
-
-    await adapters.provisioningStore.upsertMembership({
-      assertion: await adminAssertion(adminKeySet, "upsertMembership", tenantId, null, now, {
-        principalId, membershipId, role: "tenant-member", status: "active", expectedVersion: 0,
-      }),
-      tenantId, principalId, membershipId, role: "tenant-member",
-      status: "active", expectedVersion: 0, now,
-    });
-    const target = { principalId, expectedVersion: 1, transitionId };
-    const begun = await adapters.provisioningStore.beginMembershipRevocation({
-      assertion: await adminAssertion(adminKeySet, "beginMembershipRevocation", tenantId, null, now + 1, target),
-      tenantId, ...target, now: now + 1,
-    });
+    const fixture = await prepareRevocationFixture(tenantId, adminKeySet, "tenant-finalization-test-key");
+    const { adapters, ledger, now } = fixture;
+    await provisionRevocationMembership(fixture, principalId, membershipId, now);
+    const begun = await beginRevocation(fixture, principalId, transitionId, now + 1);
     const beforeFence = await adapters.provisioningStore.finalizeMembershipRevocation({ tenantId, transitionId });
     expect(beforeFence).toMatchObject({ finalized: false, pending: true, reason: "LEDGER_RECEIPT_NOT_FOUND" });
     await expect(adapters.membershipStore.getActiveMembership({ tenantId, principalId })).resolves.toBeNull();
@@ -1352,27 +1335,11 @@ describe("persistent Tenant Directory", () => {
     const principalId = "principal-revocation-crash-recovery";
     const membershipId = "membership-revocation-crash-recovery";
     const transitionId = "transition-revocation-crash-recovery-000001";
-    const adapters = adaptersFor(tenantId);
     const adminKeySet = JSON.stringify({ test: "b".repeat(64) });
-    const now = Date.now();
-    await configureDirectory(tenantId, adminKeySet);
-    const { registry } = await configureTransitionSigner(tenantId, "tenant-crash-recovery-test-key");
-    const ledger = env.ORCHESTRATOR_LEDGER.get(env.ORCHESTRATOR_LEDGER.idFromName(tenantId));
-    await runInDurableObject(ledger, instance => {
-      instance.env.TENANT_AUTHORIZATION_TRANSITION_PUBLIC_KEYS = registry;
-    });
-    await adapters.provisioningStore.upsertMembership({
-      assertion: await adminAssertion(adminKeySet, "upsertMembership", tenantId, null, now, {
-        principalId, membershipId, role: "tenant-member", status: "active", expectedVersion: 0,
-      }),
-      tenantId, principalId, membershipId, role: "tenant-member",
-      status: "active", expectedVersion: 0, now,
-    });
-    const target = { principalId, expectedVersion: 1, transitionId };
-    const begun = await adapters.provisioningStore.beginMembershipRevocation({
-      assertion: await adminAssertion(adminKeySet, "beginMembershipRevocation", tenantId, null, now + 1, target),
-      tenantId, ...target, now: now + 1,
-    });
+    const fixture = await prepareRevocationFixture(tenantId, adminKeySet, "tenant-crash-recovery-test-key");
+    const { adapters, ledger, now } = fixture;
+    await provisionRevocationMembership(fixture, principalId, membershipId, now);
+    const begun = await beginRevocation(fixture, principalId, transitionId, now + 1);
     await runInDurableObject(ledger, instance => instance.applyMembershipRevocationFence({
       transitionAssertion: begun.transitionAssertion,
       now: Date.now(),
@@ -1415,29 +1382,12 @@ describe("persistent Tenant Directory", () => {
   it("pages past a stuck oldest intent so a newer committed receipt can finalize", async () => {
     const tenantId = "tenant-revocation-keyset-pagination";
     const adminKeySet = JSON.stringify({ test: "c".repeat(64) });
-    const adapters = adaptersFor(tenantId);
-    const baseNow = Date.now();
-    await configureDirectory(tenantId, adminKeySet);
-    const { registry } = await configureTransitionSigner(tenantId, "td-reconcile-page-key");
-    const ledger = env.ORCHESTRATOR_LEDGER.get(env.ORCHESTRATOR_LEDGER.idFromName(tenantId));
-    await runInDurableObject(ledger, instance => {
-      instance.env.TENANT_AUTHORIZATION_TRANSITION_PUBLIC_KEYS = registry;
-    });
+    const fixture = await prepareRevocationFixture(tenantId, adminKeySet, "td-reconcile-page-key");
+    const { adapters, ledger, now: baseNow } = fixture;
 
     const createPending = async ({ principalId, membershipId, transitionId, now }) => {
-      await adapters.provisioningStore.upsertMembership({
-        assertion: await adminAssertion(adminKeySet, "upsertMembership", tenantId, null, now, {
-          principalId, membershipId, role: "tenant-member", status: "active", expectedVersion: 0,
-        }),
-        tenantId, principalId, membershipId, role: "tenant-member",
-        status: "active", expectedVersion: 0, now,
-      });
-      return adapters.provisioningStore.beginMembershipRevocation({
-        assertion: await adminAssertion(adminKeySet, "beginMembershipRevocation", tenantId, null, now + 1, {
-          principalId, expectedVersion: 1, transitionId,
-        }),
-        tenantId, principalId, expectedVersion: 1, transitionId, now: now + 1,
-      });
+      await provisionRevocationMembership(fixture, principalId, membershipId, now);
+      return beginRevocation(fixture, principalId, transitionId, now + 1);
     };
 
     await createPending({

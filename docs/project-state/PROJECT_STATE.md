@@ -72,3 +72,8 @@ Stage 0 — cross-repository truth baseline, capability preservation, regression
 ## Update rule
 
 Update this file only when a material state transition is backed by evidence. Record the exact SHA, action, result, limitations, and next safe action in EXECUTION_CHECKPOINT.md and EVIDENCE_LEDGER.md.
+
+
+## Owner decision MB-DEC-009 — OpenClaw optional and deferred
+
+OpenClaw is preserved as an optional local/external runtime adapter, but it is removed from the critical path because reliable access and use have not yet been achieved. Master Brain core operation must not depend on OpenClaw. Operational state remains NOT_ESTABLISHED. Alternative compatible runtime adapters remain allowed. The internal Executor Gateway and Orchestrator Ledger retain all Task/Lease/admission/settlement authority. See `OPENCLAW_OPTIONAL_RUNTIME_DECISION.md`. This is a prioritization decision, not a cancellation of the capability and not an instruction to restore every deleted bootstrap/watchdog asset.

@@ -74,8 +74,8 @@ The inspected OpenClaw fork has no verified Master_Brain Task/Lease adapter. The
 
 PR #575 and PR #578 form a separate revocation-fence branch family from the Reviewer reservation path:
 
-- PR #575 head `a9e952a7e5d35bec822798dba658c65487f68ff3` implements the Ledger-side signed membership fence; CI `47393242621` and Full History Secret Scan `47393242721` pass. It explicitly lacks TenantDirectory durable `REVOCATION_PENDING` intent/finalization.
-- PR #578 head `a92a62590233d9b9b42f6340992a90929bb6e482` is test-only for that missing Directory protocol. CI `47395066691` fails with 3 assertion failures after 220 Node tests pass; one failure expects schema v9 while the observed schema is v10. Full History Secret Scan `47395066780` passes. No runtime implementation is present.
+- PR #575 current head `5525cd44979b67fc42a3a74575f8a8181c4cd954` implements the Ledger-side signed membership fence; Cloud Engineering Connector CI `47416102884` and Full History Secret Scan `47416102896` pass. TenantDirectory finalization and authenticated receipt verification remain absent.
+- PR #578 current head `241be44d34dd8cb503e35a680ab0983f60719500` is no longer test-only: it persists TenantDirectory revocation intent, suspends membership, emits a signed transition, and includes the Ledger fence/receipt path. It is diverged from the current PR #575 parent by 24 ahead / 20 behind with eight overlapping files; no exact-head PR or push workflow runs are recorded. It still lacks TenantDirectory finalization and independent Ledger-receipt verification. Results for older SHAs do not establish this HEAD.
 - PR #577/#579 use a distinct 30-second reservation model. PR #579 has no `applyMembershipRevocationFence` method or `orchestrator_membership_authorization_fences` table. Its semantics explicitly allow a valid reservation to survive later revocation until expiry.
 - Compare results show these branches diverge from common base `6be14d4210c0d4fc18a0b987b4ce4b259c813008`; do not merge/cherry-pick as a linear sequence. Owner decision required: bounded 30-second capability vs complete two-phase revocation fence.
 
@@ -129,9 +129,9 @@ The system owner approved both controls as complementary:
 - **Immediate membership revocation:** separate two-phase protocol, candidate PRs #575/#578. Phase 1 suspends membership, disables policy grants, advances the authorization epoch, and persists REVOCATION_PENDING. Phase 2 commits the signed Ledger fence, invalidates affected Reviewer Leases, and only then finalizes the TenantDirectory intent after authenticated receipt verification.
 
 Hostile boundary review:
-- PR #575 contains Ledger fence/receipt persistence and applyMembershipRevocationFence.
-- PR #578 contains TenantDirectory intent creation and suspension, but no finalization method and no Ledger receipt authentication.
-- Exact PR #578 CI run 47395066691 is RED: Node 220/220 pass; Vitest 312/320 pass, 8 failures across 4 test files. Failures include callers expecting the old direct revokeMembership behavior and stale TenantDirectory schema-v9 expectations. The earlier summary of 3 failures was incomplete; the actual run log reports 8.
-- PR #578 Full History Secret Scan 47395066780 passed. A green secret scan does not offset failing tests or missing protocol stages.
+- PR #575 current HEAD `5525cd44979b67fc42a3a74575f8a8181c4cd954` contains Ledger fence/receipt persistence and `applyMembershipRevocationFence`; exact-head CI `47416102884` and Full History Secret Scan `47416102896` pass.
+- PR #578 current HEAD `241be44d34dd8cb503e35a680ab0983f60719500` contains TenantDirectory intent creation/suspension and signed transition assertion emission, plus the Ledger fence/receipt path. It has no TenantDirectory finalization method and no independent Ledger receipt authentication.
+- The current #578 head is 24 commits ahead / 20 behind the current #575 parent and overlaps eight files. No exact-head PR-event or push workflow run is recorded. The prior CI result `47409607011` and Full History Secret Scan `47409607017` were for older head `f9bb9bb0310296833f890f9fb23008cef5359074`; they do not validate `241be44d34dd8cb503e35a680ab0983f60719500`.
+- A green secret scan on an older SHA does not offset missing protocol stages or absent exact-head CI.
 
 Decision consequence: retain #577/#579 reservation chain unchanged; continue #575/#578 as a separate branch family. No merge, deploy, Staging mutation, Production authorization, or live key provisioning. REVOCATION_PENDING must remain fail-closed through any uncertain cross-DO outcome. Finalization requires a Ledger receipt authenticity mechanism, not merely caller-supplied receipt fields.

@@ -1199,7 +1199,7 @@ describe("persistent Tenant Directory", () => {
       assertion: await adminAssertion(adminKeySet, "beginMembershipRevocation", tenantId, null, now + 1, target),
       tenantId, ...target, now: now + 1,
     });
-    expect(first.transitionAssertion).toEqual(expect.stringMatching(/^t1\\.tenant-transition-test-key\\./));
+    expect(first.transitionAssertion).toEqual(expect.stringMatching(/^t1\.tenant-transition-test-key\./));
     const { verifyMembershipRevocationTransition } = await import("../orchestrator-authorization-transition.js");
     const verifiedFirst = await verifyMembershipRevocationTransition(registry, first.transitionAssertion, Date.now());
     expect(verifiedFirst).toMatchObject({

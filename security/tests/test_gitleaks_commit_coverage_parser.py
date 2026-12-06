@@ -35,12 +35,12 @@ class GitleaksCommitCoverageParserTests(unittest.TestCase):
         repository = pathlib.Path("/synthetic/repository")
         commit_sha = b"c" * 64
         path = b"COMMIT:" + (b"b" * 64)
-        deletion_raw = b"COMMIT:" + commit_sha + b"\\nD\\t" + path + b"\\0"
+        deletion_raw = b"COMMIT:" + commit_sha + b"\nD\t" + path + b"\0"
         with patch.object(coverage, "_git_output", return_value=deletion_raw):
             deleted = coverage._deleted_paths_by_commit(repository)
         self.assertEqual(deleted, {(commit_sha, path)})
 
-        numstat_raw = b"COMMIT:" + commit_sha + b"\\0-\\t-\\0" + path + b"\\0"
+        numstat_raw = b"COMMIT:" + commit_sha + b"\\0-\\t-\\0" + path + b"\0"
         with patch.object(coverage, "_git_output", side_effect=[numstat_raw, b""]):
             count = coverage.expected_gitleaks_non_merge_commits(repository)
         self.assertEqual(count, 0)

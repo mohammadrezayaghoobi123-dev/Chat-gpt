@@ -41,7 +41,7 @@ def _deleted_paths_by_commit(repository: pathlib.Path) -> set[tuple[bytes, bytes
         repository, "log", "--all", "--no-merges", "--no-renames",
         "--diff-filter=D", "--format=COMMIT:%H", "--name-status", "-z",
     )
-    tokens = raw.split(b"\\0")
+    tokens = raw.split(b"\0")
     deleted_paths: set[tuple[bytes, bytes]] = set()
     current_commit: bytes | None = None
     index = 0

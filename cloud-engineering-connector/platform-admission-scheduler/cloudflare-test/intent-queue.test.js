@@ -54,7 +54,17 @@ async function intent(idempotencyKey = "scheduler-queue-idem-001", taskValue = t
       version: 1,
       principalId: input.principalId,
       idempotencyKey: input.idempotencyKey,
-      task: input.task,
+      task: {
+        taskId: input.task.taskId,
+        tenantId: input.task.tenantId,
+        projectId: input.task.projectId,
+        state: input.task.state,
+        version: input.task.version,
+        executorId: input.task.executorId,
+        agentRound: input.task.agentRound,
+        title: input.task.title,
+        description: input.task.description,
+      },
     })),
   };
 }
@@ -83,6 +93,36 @@ describe("Platform Admission durable intent queue", () => {
       instance.ctx.storage.sql.exec("SELECT COUNT(*) AS count FROM platform_admission_intents").one().count,
     );
     expect(Number(count)).toBe(1);
+  });
+
+  it("replays the same client intent when server-generated Task timestamps differ", async () => {
+    const queue = queueFor();
+    const firstTask = task();
+    const first = await intent("scheduler-queue-stable-retry", firstTask);
+    const accepted = await queue.enqueueIntent(first);
+    expect(accepted.accepted).toBe(true);
+
+    const retriedTask = {
+      ...firstTask,
+      createdAt: firstTask.createdAt + 1_000,
+      updatedAt: firstTask.updatedAt + 1_000,
+    };
+    const retry = await intent("scheduler-queue-stable-retry", retriedTask);
+    const replay = await queue.enqueueIntent(retry);
+
+    expect(replay).toMatchObject({
+      accepted: true,
+      replayed: true,
+      intentId: accepted.intentId,
+      status: "PENDING",
+    });
+    const persisted = await runInDurableObject(queue, instance =>
+      instance.ctx.storage.sql.exec(
+        "SELECT task_json FROM platform_admission_intents WHERE intent_id = ?",
+        accepted.intentId,
+      ).one().task_json,
+    );
+    expect(JSON.parse(persisted)).toEqual(firstTask);
   });
 
   it("rejects a conflicting payload under the same tenant/project idempotency key", async () => {

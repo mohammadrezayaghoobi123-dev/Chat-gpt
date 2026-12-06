@@ -283,3 +283,79 @@ class GitleaksNecessityContractTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class GitleaksCommitCoverageTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = pathlib.Path(self.temp.name)
+        self.repository = self.root / "repository"
+        self.repository.mkdir()
+        self.scan_log = self.root / "gitleaks.log"
+        self.git("init", "-q", "-b", "main")
+        self.git("config", "user.name", "Coverage Test")
+        self.git("config", "user.email", "coverage@example.invalid")
+        (self.repository / "tracked.txt").write_text("root\\n", encoding="utf-8")
+        self.git("add", "tracked.txt")
+        self.git("commit", "-qm", "root")
+        self.git("commit", "--allow-empty", "-qm", "empty commit")
+        (self.repository / "tracked.txt").write_text("root\\nmain change\\n", encoding="utf-8")
+        self.git("commit", "-qam", "main change")
+        self.git("branch", "feature")
+        self.git("checkout", "-q", "feature")
+        (self.repository / "feature.txt").write_text("feature\\n", encoding="utf-8")
+        self.git("add", "feature.txt")
+        self.git("commit", "-qm", "feature change")
+        self.git("checkout", "-q", "main")
+        self.git("merge", "--no-ff", "-qm", "merge feature", "feature")
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def git(self, *args):
+        return subprocess.run(
+            ["git", *args],
+            cwd=self.repository,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+
+    def run_verifier(self, log_text):
+        self.scan_log.write_text(log_text, encoding="utf-8")
+        return subprocess.run(
+            [
+                sys.executable,
+                str(ROOT / "security" / "verify_gitleaks_commit_coverage.py"),
+                "--repository",
+                str(self.repository),
+                "--scan-log",
+                str(self.scan_log),
+            ],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    def test_accepts_exact_changed_non_merge_commit_count(self):
+        result = self.run_verifier("INFO 3 commits scanned.\\nINFO no leaks found\\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("expected_changed_non_merge=3 observed=3", result.stdout)
+
+    def test_rejects_gitleaks_count_that_does_not_cover_changed_commits(self):
+        result = self.run_verifier("INFO 2 commits scanned.\\nINFO no leaks found\\n")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("expected 3 changed non-merge commits, observed 2", result.stderr)
+
+    def test_rejects_missing_or_ambiguous_scan_count(self):
+        for log_text in ("INFO no leaks found\\n", "1 commits scanned.\\n2 commits scanned.\\n"):
+            with self.subTest(log_text=log_text):
+                result = self.run_verifier(log_text)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("exactly one commit-scan count", result.stderr)
+
+    def test_rejects_zero_commits_scanned(self):
+        result = self.run_verifier("INFO 0 commits scanned.\\n")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("reported zero commits scanned", result.stderr)

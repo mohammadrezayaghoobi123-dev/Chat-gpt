@@ -41,10 +41,40 @@ jobs:
           "$RUNNER_TEMP/semgrep-venv/bin/python" -m pip install --no-cache-dir --disable-pip-version-check "semgrep==1.188.0"
           echo "$RUNNER_TEMP/semgrep-venv/bin" >> "$GITHUB_PATH"
 
+      - name: Fetch and verify pinned Semgrep CE ruleset
+        run: |
+          config="$RUNNER_TEMP/semgrep-security-audit.json"
+          curl --fail --silent --show-error --location \
+            --proto '=https' --proto-redir '=https' --tlsv1.2 \
+            --connect-timeout 10 --max-time 60 --max-filesize 1048576 \
+            https://semgrep.dev/c/p/security-audit \
+            --output "$config"
+          printf '%s  %s\\n' \
+            '4783ea9467af8baeb9d38cc9537dfe60bde84f4347f200e818011761dfe27b49' \
+            "$config" | sha256sum --check
+          python3 - "$config" <<'PY'
+          import json
+          import pathlib
+          import sys
+
+          payload = json.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
+          rules = payload.get("rules") if isinstance(payload, dict) else None
+          if not isinstance(rules, list) or not rules:
+              raise SystemExit("Pinned Semgrep ruleset must contain a non-empty rules array.")
+          rule_ids = []
+          for rule in rules:
+              if not isinstance(rule, dict) or not isinstance(rule.get("id"), str) or not rule["id"]:
+                  raise SystemExit("Pinned Semgrep ruleset contains a malformed rule identity.")
+              rule_ids.append(rule["id"])
+          if len(rule_ids) != len(set(rule_ids)):
+              raise SystemExit("Pinned Semgrep ruleset contains duplicate rule identities.")
+          print(f"Verified pinned Semgrep security-audit ruleset: {len(rule_ids)} unique rules.")
+          PY
+
       - name: Run Semgrep community security baseline
         run: |
           semgrep scan \
-            --config=p/security-audit \
+            --config="$RUNNER_TEMP/semgrep-security-audit.json" \
             --metrics=off \
             --json \
             --output="$RUNNER_TEMP/semgrep-results.json" \

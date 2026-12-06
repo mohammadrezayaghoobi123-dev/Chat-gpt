@@ -13,11 +13,11 @@ The authenticated Executor Gateway and Orchestrator Ledger in this repository de
 ### Semgrep Community Edition
 
 - Version: `1.188.0`, pinned in the workflow.
-- Rule pack: `p/security-audit`.
-- Execution: local CLI in GitHub Actions; no Semgrep account, API token, or payment card.
+- Rule pack: `p/security-audit`, fetched from the Semgrep Registry endpoint and verified against SHA-256 `4783ea9467af8baeb9d38cc9537dfe60bde84f4347f200e818011761dfe27b49`.
+- Execution: local CLI in GitHub Actions; the verified JSON snapshot is scanned as a local config. No Semgrep account, API token, or payment card is required.
 - Telemetry: disabled with `--metrics=off`.
 - Initial mode: findings are inventoried in CI logs for baseline triage; scanner execution errors still fail the job.
-- Rule-pack revision: `p/security-audit` is resolved from the Semgrep Registry at run time; the CLI is pinned but the rule-pack content is not. Keep this baseline non-blocking until the rule pack is pinned or vendored.
+- Rule-pack revision: the exact registry response bytes are pinned by SHA-256 before Semgrep runs. Any upstream content change fails closed until the digest is deliberately reviewed and updated.
 - Limitation: Community Edition is a supplemental static-analysis signal and does not provide complete cross-file/interprocedural data-flow analysis. A clean scan is not proof of security.
 
 ### OSV-Scanner

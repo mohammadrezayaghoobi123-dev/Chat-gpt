@@ -30,21 +30,40 @@
 - PR #561 dashboard test blob `e101a920003c1433d5e5559c7802919a168a8299` asserts OpenClaw search returns no module, no OpenClaw module exists, externalAgentRuntime is `excluded`, and the Executor Gateway boundary says no external runtime (test lines 59, 71–79, 83).
 - PR #561 rewrites earlier OpenClaw references in evidence/contract documents as historical-only or superseded.
 - PR #584 independently repeats the OpenClaw exclusion in its PR description and Atomic Integration v2 design.
-- These are explicit scope exclusions, not accidental missing files. They conflict with the preserved owner requirement; do not merge or treat these architecture decisions as accepted.
-- No application code has been changed to restore OpenClaw yet. The safe next action is a narrowly scoped adapter-compatibility repair proposal and tests, without transferring Ledger authority or altering protected API/data contracts.
+- These assertions must now be interpreted against owner decision MB-DEC-009: no active OpenClaw runtime is required in the current deployment profile, but permanent architecture-wide exclusion is not allowed.
+- PR #603 deletion of architecture/bootstrap/watchdog files is confirmed in its diff; this does not create an obligation to restore every setup asset. Asset restoration requires separate platform-specific need and tests.
+- OpenClaw remains optional and deferred from the critical path. Its operational state is NOT_ESTABLISHED. The internal Executor Gateway and Ledger remain authoritative.
+- No application code has been changed to implement or activate the OpenClaw adapter.
+
+## Exact-head security scan — 2026-12-07
+
+- Full History Secret Scan workflow run: `47714360396`, on commit `880522e7f9fb32794d6d853b7d0096924c61adda`.
+- Job: `Gitleaks PR diff and all fetched refs`, job ID `146287144926`.
+- Result: FAILED closed. Full-history baseline Gitleaks scanned 7,341 commits / approximately 22.25 MB and reported six findings at historical coordinates across two files.
+- Three findings are synthetic scheduler test identifiers in `cloud-engineering-connector/test/platform-admission-scheduler.test.js` at lines 118, 160, and 181; source context shows test idempotency identifiers, not credentials.
+- Three findings are generic-api-key pattern matches in `security/tests/test_gitleaks_allowlist_integrity.py` at lines 259–261; these are test-fixture/allowlist metadata and require exact secret-pattern triage.
+- Merge-resolution scan completed: 202 merges covered, 201 eligible, zero unscanned. This does not override the failed full-history baseline.
+- Do not claim the scan is clean. Do not suppress findings or modify allowlists until each match is independently classified and the scanner's exact matching values are confirmed safe.
+
+## Current authorized documentation changes
+
+- Added `docs/project-state/OPENCLAW_OPTIONAL_RUNTIME_DECISION.md`, decision MB-DEC-009.
+- Updated `docs/project-state/DECISION_LEDGER.md` to record MB-DEC-009.
+- These are documentation-only commits on the existing PR #606 branch. Main, Production, protected contracts, secrets, and deployments remain untouched.
+- Latest known commit after the decision-ledger update: `0580efd9680313e73342813afa238401fdcc007d`. Refresh branch head before any further write.
 
 ## Active workstream
 
-Stage 0 — capability preservation and cross-session continuity.
+Stage 0 — capability preservation, security finding triage, and cross-session continuity.
 
 ## Open blockers
 
-1. OpenClaw scope conflict in PR #603/#561 versus preserved owner architecture.
-2. Semantic-search contract/source mismatch in Backend and MCP Hub.
-3. Capability baseline requires decomposition beyond broad registry rows to include all named architecture elements and user journeys.
-4. Exact current workflow/job evidence and changed-file histories must be refreshed before integration decisions.
+1. Full-history Gitleaks baseline has six historical findings and is not clean.
+2. Capability registry and dashboard assertions need a precise optional-runtime/deferred interpretation.
+3. Semantic-search contract/source mismatch in Backend and MCP Hub remains unresolved.
+4. Capability baseline requires decomposition into atomic implementation and acceptance units.
 5. No complete end-to-end operational journey is established.
 
 ## Next safe action
 
-Extend the existing PR #606 documentation branch with continuity and capability-preservation artifacts, then refresh exact branch SHA and verify the resulting diff. Next inspect PR #603/#561 OpenClaw deletions and tests, then produce atomic restoration design. Do not merge or modify protected contracts.
+Refresh PR #606 head and verify the two documentation commits and changed-file list. Then update the canonical capability registry and regression register to reflect MB-DEC-009 without changing application code. Triage the six Gitleaks matches separately; do not merge until the security workflow is resolved and exact-head evidence is complete. Do not modify Main, Production, protected contracts, or deploy.

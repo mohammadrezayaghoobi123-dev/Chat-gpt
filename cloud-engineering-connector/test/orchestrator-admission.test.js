@@ -1,11 +1,25 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { createPlatformAdmissionProofFixture } from "./platform-admission-proof-fixture.js";
 
 const admission = await import("../orchestrator-admission.js").catch(() => ({}));
 
 function requireFunction(name) {
   assert.equal(typeof admission[name], "function", name + " must be exported");
   return admission[name];
+}
+
+async function makeTaskAdmissionGrant(keys, expected) {
+  const proofs = await createPlatformAdmissionProofFixture(expected, expected.nowMs ?? expected.issuedAt * 1000);
+  expected.requestDigest = proofs.requestDigest;
+  expected.schedulerAssertionDigest = proofs.schedulerAssertionDigest;
+  expected.directoryReceiptDigest = proofs.directoryReceiptDigest;
+  return requireFunction("createTaskAdmissionGrant")(
+    keys.privateKeys,
+    "test",
+    expected,
+    proofs,
+  );
 }
 
 async function makeKeyPair() {
@@ -21,6 +35,8 @@ function claims(nowMs = 1_800_000_000_000) {
   const issuedAt = Math.floor(nowMs / 1000);
   return {
     principalId: "principal-admission-01",
+    action: "task.create",
+    resourceDigest: "d".repeat(64),
     tenantId: "tenant-admission-01",
     projectId: "project-admission-01",
     taskId: "task-admission-01",
@@ -34,6 +50,7 @@ function claims(nowMs = 1_800_000_000_000) {
     policyRuleResourceDigest: "*",
     policyDecisionId: "policy-admission-01",
     admissionId: "admission-01",
+    signerKeysetVersion: 1,
     jti: "jti-admission-01",
     issuedAt,
     expiresAt: issuedAt + 300,
@@ -72,10 +89,12 @@ test("decodes admission claims as untrusted data without treating extraction as 
   const verifyTaskAdmissionGrant = requireFunction("verifyTaskAdmissionGrant");
   const keys = await makeKeyPair();
   const expected = claims();
-  const token = await createTaskAdmissionGrant(keys.privateKeys, "test", expected);
+  const token = await makeTaskAdmissionGrant(keys, expected);
   const decoded = decodeTaskAdmissionGrantClaims(token);
   assert.equal(decoded.keyId, "test");
   assert.equal(decoded.claims.sub, expected.principalId);
+  assert.equal(decoded.claims.action, expected.action);
+  assert.equal(decoded.claims.resourceDigest, expected.resourceDigest);
   assert.equal(decoded.claims.taskDigest, expected.taskDigest);
 
   const parts = token.split(".");
@@ -94,7 +113,7 @@ test("issues an Ed25519 admission grant and verifies the exact tenant, project, 
   const keys = await makeKeyPair();
   const nowMs = 1_800_000_000_000;
   const expected = claims(nowMs);
-  const token = await createTaskAdmissionGrant(keys.privateKeys, "test", expected);
+  const token = await makeTaskAdmissionGrant(keys, expected);
   const verified = await verifyTaskAdmissionGrant(keys.publicKeys, token, {
     ...expected,
     nowMs,
@@ -102,10 +121,12 @@ test("issues an Ed25519 admission grant and verifies the exact tenant, project, 
   assert.match(token, /^ad1\.test\./);
   assert.deepEqual(verified, {
     v: 1,
-    iss: "tenant-directory",
+    iss: "platform-admission-signer",
     aud: "orchestrator-ledger",
     sub: expected.principalId,
+    action: expected.action,
     tenantId: expected.tenantId,
+    resourceDigest: expected.resourceDigest,
     projectId: expected.projectId,
     taskId: expected.taskId,
     taskDigest: expected.taskDigest,
@@ -117,7 +138,11 @@ test("issues an Ed25519 admission grant and verifies the exact tenant, project, 
     policyRuleVersion: expected.policyRuleVersion,
     policyRuleResourceDigest: expected.policyRuleResourceDigest,
     policyDecisionId: expected.policyDecisionId,
+    signerKeysetVersion: expected.signerKeysetVersion,
     admissionId: expected.admissionId,
+    requestDigest: expected.requestDigest,
+    schedulerAssertionDigest: expected.schedulerAssertionDigest,
+    directoryReceiptDigest: expected.directoryReceiptDigest,
     jti: expected.jti,
     iat: expected.issuedAt,
     exp: expected.expiresAt,
@@ -130,7 +155,7 @@ test("digests a full-size admission grant without widening the general text dige
   const admissionGrantDigest = requireFunction("taskAdmissionGrantDigest");
   const admissionTextDigest = requireFunction("admissionTextDigest");
   const keys = await makeKeyPair();
-  const token = await createTaskAdmissionGrant(keys.privateKeys, "test", claims());
+  const token = await makeTaskAdmissionGrant(keys, claims());
 
   assert.ok(token.length > 512, "grant fixture must exceed the generic text digest limit");
   assert.match(await admissionGrantDigest(token), /^[a-f0-9]{64}$/);
@@ -149,7 +174,7 @@ test("rejects an admission grant whose Ed25519 signature has been modified", asy
   const verifyTaskAdmissionGrant = requireFunction("verifyTaskAdmissionGrant");
   const keys = await makeKeyPair();
   const expected = claims();
-  const token = await createTaskAdmissionGrant(keys.privateKeys, "test", expected);
+  const token = await makeTaskAdmissionGrant(keys, expected);
   const parts = token.split(".");
   parts[3] = (parts[3][0] === "A" ? "B" : "A") + parts[3].slice(1);
   await assert.rejects(
@@ -166,14 +191,17 @@ test("rejects scope, digest, idempotency, and input-hash substitution", async ()
   const verifyTaskAdmissionGrant = requireFunction("verifyTaskAdmissionGrant");
   const keys = await makeKeyPair();
   const expected = claims();
-  const token = await createTaskAdmissionGrant(keys.privateKeys, "test", expected);
+  const token = await makeTaskAdmissionGrant(keys, expected);
   for (const change of [
     { tenantId: "tenant-foreign" },
     { projectId: "project-foreign" },
     { taskId: "task-foreign" },
+    { action: "task.delete" },
+    { resourceDigest: "e".repeat(64) },
     { taskDigest: "d".repeat(64) },
     { idempotencyKeyDigest: "e".repeat(64) },
     { inputHash: "f".repeat(64) },
+    { requestDigest: "e".repeat(64) },
   ]) {
     await assert.rejects(
       verifyTaskAdmissionGrant(keys.publicKeys, token, {
@@ -191,7 +219,7 @@ test("rejects expired grants, unknown key IDs, malformed payloads, and private k
   const verifyTaskAdmissionGrant = requireFunction("verifyTaskAdmissionGrant");
   const keys = await makeKeyPair();
   const expected = claims();
-  const token = await createTaskAdmissionGrant(keys.privateKeys, "test", expected);
+  const token = await makeTaskAdmissionGrant(keys, expected);
   await assert.rejects(
     verifyTaskAdmissionGrant(keys.publicKeys, token, {
       ...expected,
@@ -230,7 +258,7 @@ test("rejects duplicated key IDs in raw JSON key-ring config", async () => {
   const verifyTaskAdmissionGrant = requireFunction("verifyTaskAdmissionGrant");
   const keys = await makeKeyPair();
   const expected = claims();
-  const token = await createTaskAdmissionGrant(keys.privateKeys, "test", expected);
+  const token = await makeTaskAdmissionGrant(keys, expected);
   const publicJwk = JSON.parse(keys.publicKeys).test;
   const duplicateKeyRing = `{"test":${JSON.stringify(publicJwk)},"test":${JSON.stringify(publicJwk)}}`;
 
@@ -248,7 +276,7 @@ test("rejects duplicated JWK member names after JSON escape decoding", async () 
   const verifyTaskAdmissionGrant = requireFunction("verifyTaskAdmissionGrant");
   const keys = await makeKeyPair();
   const expected = claims();
-  const token = await createTaskAdmissionGrant(keys.privateKeys, "test", expected);
+  const token = await makeTaskAdmissionGrant(keys, expected);
   const publicJwk = JSON.parse(keys.publicKeys).test;
   const jwkJson = JSON.stringify(publicJwk);
   const duplicateJwkJson = jwkJson.slice(0, -1) +
@@ -269,7 +297,7 @@ test("rejects unknown and inconsistent Ed25519 JWK metadata", async () => {
   const verifyTaskAdmissionGrant = requireFunction("verifyTaskAdmissionGrant");
   const keys = await makeKeyPair();
   const expected = claims();
-  const token = await createTaskAdmissionGrant(keys.privateKeys, "test", expected);
+  const token = await makeTaskAdmissionGrant(keys, expected);
   const publicJwk = JSON.parse(keys.publicKeys).test;
 
   for (const invalidJwk of [
@@ -287,4 +315,12 @@ test("rejects unknown and inconsistent Ed25519 JWK metadata", async () => {
       error => error.code === "TASK_ADMISSION_INVALID",
     );
   }
+});
+
+
+test("Platform Admission Grant cryptographically binds the Signer keyset version", async () => {
+  const keys = await makeKeyPair();
+  const token = await makeTaskAdmissionGrant(keys, claims());
+  const decoded = requireFunction("decodeTaskAdmissionGrantClaims")(token);
+  assert.equal(decoded.claims.signerKeysetVersion, 1);
 });

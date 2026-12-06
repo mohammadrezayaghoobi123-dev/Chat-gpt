@@ -419,6 +419,42 @@ describe("OrchestratorLedger atomic execution-start reservation", () => {
     });
   });
 
+  it("skips VERIFYING candidates during discovery so they cannot starve runnable Tasks", async () => {
+    const ledger = ledgerFor("execution-start-discovery-skips-verifying");
+    const verifyingTaskId = "a-verifying-discovery-task";
+    const runnableTaskId = "z-runnable-discovery-task";
+
+    await runInDurableObject(ledger, async instance => {
+      const { now: verifyingNow } = await makeTask(instance, verifyingTaskId);
+      const verifyingRow = instance.ctx.storage.sql.exec(
+        "SELECT task_json FROM orchestrator_tasks WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
+        verifyingTaskId, TENANT_ID, PROJECT_ID,
+      ).toArray()[0];
+      const verifyingTask = JSON.parse(verifyingRow.task_json);
+      verifyingTask.state = "VERIFYING";
+      verifyingTask.version += 1;
+      verifyingTask.updatedAt = verifyingNow + 1;
+      instance.ctx.storage.sql.exec(
+        "UPDATE orchestrator_tasks SET state = ?, version = ?, task_json = ?, updated_at = ? WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
+        verifyingTask.state, verifyingTask.version, JSON.stringify(verifyingTask), verifyingTask.updatedAt,
+        verifyingTaskId, TENANT_ID, PROJECT_ID,
+      );
+
+      const { now: runnableNow } = await makeTask(instance, runnableTaskId);
+      const claimNow = Math.max(verifyingNow + 2, runnableNow + 2, Date.now());
+      const claimOperationId = "claim-discovery-skips-verifying";
+      const assertion = await agentAssertion("claimTask", null, claimNow, claimOperationId);
+      const result = await claim(instance, undefined, claimNow, assertion, 30_000, claimOperationId);
+
+      expect(result).toMatchObject({
+        claimed: true,
+        task: { taskId: runnableTaskId },
+      });
+      expect(leaseRow(instance, verifyingTaskId)).toBeNull();
+      expect(leaseRow(instance, runnableTaskId)).toMatchObject({ worker_id: WORKER_ID });
+    });
+  });
+
   it("requires a signed Directory Start Permit and atomically records it with the first Lease generation", async () => {
     const ledger = ledgerFor("execution-start-valid-atomic");
     await runInDurableObject(ledger, async instance => {

@@ -11,7 +11,7 @@ import sys
 
 
 _COMMIT_MARKER = re.compile(rb"COMMIT:(?:[0-9a-f]{40}|[0-9a-f]{64})\Z")
-_SCANNED_COUNT = re.compile(r"(?:^|\s)([0-9]+) commits scanned\.", re.MULTILINE)
+_SCANNED_COUNT = re.compile(r"([0-9]+) commits scanned\.", re.MULTILINE)
 
 
 class CoverageError(RuntimeError):

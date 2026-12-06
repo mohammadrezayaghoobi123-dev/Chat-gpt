@@ -14,7 +14,7 @@ describe("OrchestratorLedger readiness and integrity diagnostics", () => {
       const result = instance.ping();
 
       expect(result.ok).toBe(true);
-      expect(result.schemaVersion).toBe(23);
+      expect(result.schemaVersion).toBe(24);
       expect(result.storage.requiredTables).toBe(true);
       expect(result.storage.requiredColumns).toBe(true);
       const migrations = instance.ctx.storage.sql.exec(

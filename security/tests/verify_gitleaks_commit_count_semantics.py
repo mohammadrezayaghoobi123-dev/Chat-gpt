@@ -98,7 +98,6 @@ def main() -> int:
         repository.mkdir()
         create_fixture(repository)
         report = root / "report.json"
-        scan_log = root / "gitleaks.log"
         scan = subprocess.run(
             [
                 args.gitleaks_bin,
@@ -116,9 +115,9 @@ def main() -> int:
             check=False,
             timeout=120,
         )
-        scan_log.write_bytes(scan.stdout + scan.stderr)
+        scan_log_text = (scan.stdout + scan.stderr).decode("utf-8", errors="replace")
         if scan.returncode != 0:
-            sys.stderr.write(scan_log.read_text(encoding="utf-8", errors="replace"))
+            sys.stderr.write(scan_log_text)
             print(f"GITLEAKS_SEMANTICS_FAIL: scanner exit={scan.returncode}", file=sys.stderr)
             return 1
         verified = subprocess.run(
@@ -126,9 +125,9 @@ def main() -> int:
                 sys.executable,
                 str(args.verifier.resolve()),
                 "--repository", str(repository),
-                "--scan-log", str(scan_log),
             ],
             cwd=pathlib.Path.cwd(),
+            input=scan_log_text,
             capture_output=True,
             text=True,
             check=False,

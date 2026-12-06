@@ -25,7 +25,7 @@ concurrency:
 jobs:
   semgrep-ce:
     name: Semgrep CE baseline (connector only)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       contents: read
@@ -41,10 +41,42 @@ jobs:
           "$RUNNER_TEMP/semgrep-venv/bin/python" -m pip install --no-cache-dir --disable-pip-version-check "semgrep==1.188.0"
           echo "$RUNNER_TEMP/semgrep-venv/bin" >> "$GITHUB_PATH"
 
+      - name: Fetch and verify pinned Semgrep CE ruleset
+        run: |
+          config="$RUNNER_TEMP/semgrep-security-audit.yaml"
+          curl --fail --silent --show-error --location \
+            --proto '=https' --proto-redir '=https' --tlsv1.2 \
+            --connect-timeout 10 --max-time 60 --max-filesize 1048576 \
+            https://semgrep.dev/c/p/security-audit \
+            --output "$config"
+          printf 'Computed Semgrep ruleset SHA-256: '
+          sha256sum "$config"
+          printf '%s  %s\n' \
+            '6d2f9a77b0372395072aa859ffd47f57b5851e1511da72a6c1b7ff9898ee1313' \
+            "$config" | sha256sum --check
+          python3 - "$config" <<'PY'
+          import pathlib
+          import sys
+          from ruamel.yaml import YAML
+
+          payload = YAML(typ="safe").load(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
+          rules = payload.get("rules") if isinstance(payload, dict) else None
+          if not isinstance(rules, list) or not rules:
+              raise SystemExit("Pinned Semgrep ruleset must contain a non-empty rules array.")
+          rule_ids = []
+          for rule in rules:
+              if not isinstance(rule, dict) or not isinstance(rule.get("id"), str) or not rule["id"]:
+                  raise SystemExit("Pinned Semgrep ruleset contains a malformed rule identity.")
+              rule_ids.append(rule["id"])
+          if len(rule_ids) != len(set(rule_ids)):
+              raise SystemExit("Pinned Semgrep ruleset contains duplicate rule identities.")
+          print(f"Verified pinned Semgrep security-audit ruleset: {len(rule_ids)} unique rules.")
+          PY
+
       - name: Run Semgrep community security baseline
         run: |
           semgrep scan \
-            --config=p/security-audit \
+            --config="$RUNNER_TEMP/semgrep-security-audit.yaml" \
             --metrics=off \
             --json \
             --output="$RUNNER_TEMP/semgrep-results.json" \

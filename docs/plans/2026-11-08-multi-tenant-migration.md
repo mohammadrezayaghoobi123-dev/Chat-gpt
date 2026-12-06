@@ -103,7 +103,7 @@ Observed on 2026-11-08:
 
 - [ ] **Step 3: Port the minimum dependency-closed source set**
   
-  Import only the files required by the tested vertical slice. Keep unrelated Python/CTP, OpenClaw, demo, and historical integration files out of this connector migration branch. Preserve the separate Durable Object classes and migrations.
+  Import only the files required by the tested vertical slice. Keep unrelated Python/CTP, demo, and historical integration files out of this connector migration branch. Preserve the separate Durable Object classes and migrations.
 
 - [ ] **Step 4: Verify the focused RED/GREEN sequence**
   

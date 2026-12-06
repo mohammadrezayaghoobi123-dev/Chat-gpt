@@ -7,11 +7,13 @@ import sys
 import tempfile
 import tomllib
 import unittest
+from unittest.mock import patch
 import zipfile
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "security" / "run_full_history_secret_scan.sh"
 sys.path.insert(0, str(ROOT / "security"))
+import verify_gitleaks_commit_coverage as coverage
 
 from validate_gitleaks_allowlists import (
     EXPECTED_LINE_EXCEPTIONS,
@@ -115,6 +117,7 @@ esac
                 "TMPDIR": str(self.tmpdir),
                 "GITLEAKS_BIN": str(self.gitleaks),
                 "PYTHON_BIN": str(self.python),
+                "PYTHON3_BIN": sys.executable,
                 "VALIDATOR_SCRIPT": "validator-under-test.py",
                 "BASELINE_STATUS": "0",
                 "NECESSITY_STATUS": "2",
@@ -310,7 +313,6 @@ class GitleaksCommitCoverageTests(unittest.TestCase):
         self.root = pathlib.Path(self.temp.name)
         self.repository = self.root / "repository"
         self.repository.mkdir()
-        self.scan_log = self.root / "gitleaks.log"
         self.git("init", "-q", "-b", "main")
         self.git("config", "user.name", "Coverage Test")
         self.git("config", "user.email", "coverage@example.invalid")
@@ -336,6 +338,7 @@ class GitleaksCommitCoverageTests(unittest.TestCase):
         self.git("commit", "-qam", "main change")
         os.chmod(self.repository / "tracked.txt", 0o755)
         self.git("add", "tracked.txt")
+        self.git("update-index", "--chmod=+x", "tracked.txt")
         self.git("commit", "-qm", "mode-only change")
         with zipfile.ZipFile(self.repository / "binary.zip", "w") as archive:
             archive.writestr("payload.txt", "binary archive fixture")
@@ -370,17 +373,15 @@ class GitleaksCommitCoverageTests(unittest.TestCase):
         )
 
     def run_verifier(self, log_text):
-        self.scan_log.write_text(log_text, encoding="utf-8")
         return subprocess.run(
             [
                 sys.executable,
                 str(ROOT / "security" / "verify_gitleaks_commit_coverage.py"),
                 "--repository",
                 str(self.repository),
-                "--scan-log",
-                str(self.scan_log),
             ],
             cwd=ROOT,
+            input=log_text,
             capture_output=True,
             text=True,
             check=False,
@@ -407,6 +408,20 @@ class GitleaksCommitCoverageTests(unittest.TestCase):
         result = self.run_verifier("INFO 0 commits scanned.\n")
         self.assertEqual(result.returncode, 1)
         self.assertIn("reported zero commits scanned", result.stderr)
+
+
+    def test_history_enumeration_uses_a_bounded_number_of_git_processes(self):
+        commit = b"a" * 40
+        numstat = b"COMMIT:" + commit + b"\0" + b"1\t0\ttracked.txt\0"
+        with patch.object(coverage, "_git_output", side_effect=[numstat, b""]) as git_output:
+            count = coverage.expected_gitleaks_non_merge_commits(self.repository)
+        self.assertEqual(count, 1)
+        self.assertEqual(git_output.call_count, 2)
+        commands = [call.args[1:] for call in git_output.call_args_list]
+        self.assertIn("--numstat", commands[0])
+        self.assertIn("--diff-filter=D", commands[1])
+        self.assertIn("--no-merges", commands[0])
+        self.assertIn("--no-renames", commands[0])
 
 
 if __name__ == "__main__":

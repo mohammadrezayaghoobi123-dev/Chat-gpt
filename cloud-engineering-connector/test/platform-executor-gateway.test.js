@@ -106,6 +106,60 @@ function makeEnv({ status = "active", rateLimit = async () => ({ success: true }
   return { env, calls };
 }
 
+
+function ledgerTaskProjection(input, { state, version, now, extra = {} }) {
+  return {
+    taskId: input.taskId,
+    tenantId: input.tenantId ?? TENANT_ID,
+    projectId: input.projectId ?? PROJECT_ID,
+    state,
+    version,
+    createdAt: now,
+    updatedAt: now,
+    executorId: WORKER_ID,
+    agentRound: 0,
+    ...extra,
+  };
+}
+
+function ledgerClaimProjection(input, { taskId = input.taskId, leaseUntil }) {
+  const now = Date.now();
+  return {
+    claimed: true,
+    workerId: input.workerId,
+    claimOperationId: input.claimOperationId,
+    task: ledgerTaskProjection(
+      { taskId, tenantId: TENANT_ID, projectId: PROJECT_ID },
+      { state: "SCHEDULED", version: 1, now },
+    ),
+    admissionReceipt: { receiptId: "receipt-001" },
+    leaseGeneration: 3,
+    leaseUntil,
+    startReservationId: "reservation-001",
+    executionPermitJti: "esp-test-001",
+    reconciliationRequired: false,
+  };
+}
+
+function transitionRequestBody(overrides = {}) {
+  return {
+    tenantId: TENANT_ID,
+    projectId: PROJECT_ID,
+    taskId: TASK_ID,
+    leaseGeneration: 3,
+    expectedVersion: 1,
+    expectedState: "SCHEDULED",
+    nextState: "RUNNING",
+    evidence: {},
+    ...overrides,
+  };
+}
+
+async function expectProjectionUnavailable(response) {
+  assert.equal(response.status, 503);
+  assert.deepEqual(await response.json(), { error: "EXECUTOR_TASK_PROJECTION_UNAVAILABLE" });
+}
+
 function request(path, body, authorization = "Bearer oec1.executor-kid." + SECRET) {
   return new Request("https://connector.example" + path, {
     method: "POST",
@@ -382,8 +436,7 @@ test("Executor state projection rejects unknown Ledger failure reasons", async (
   const response = await worker.fetch(request("/v1/executor/state", {
     tenantId: TENANT_ID, projectId: PROJECT_ID, taskId: TASK_ID,
   }), env);
-  assert.equal(response.status, 503);
-  assert.deepEqual(await response.json(), { error: "EXECUTOR_TASK_PROJECTION_UNAVAILABLE" });
+  await expectProjectionUnavailable(response);
 });
 
 test("Executor state failure responses do not forward Ledger-internal fields", async () => {
@@ -489,8 +542,7 @@ test("Executor state projection rejects unknown Task states", async () => {
   const response = await worker.fetch(request("/v1/executor/state", {
     tenantId: TENANT_ID, projectId: PROJECT_ID, taskId: TASK_ID,
   }), env);
-  assert.equal(response.status, 503);
-  assert.deepEqual(await response.json(), { error: "EXECUTOR_TASK_PROJECTION_UNAVAILABLE" });
+  await expectProjectionUnavailable(response);
 });
 
 test("Executor state projection rejects inherited and accessor-backed Task data", async () => {
@@ -634,14 +686,7 @@ test("revoked Executor credentials cannot read or mutate Ledger state", async ()
 test("Executor may start an assigned Task under its current Lease generation", async () => {
   const { env, calls } = makeEnv();
   const response = await worker.fetch(request("/v1/executor/transition", {
-    tenantId: TENANT_ID,
-    projectId: PROJECT_ID,
-    taskId: TASK_ID,
-    leaseGeneration: 3,
-    expectedVersion: 1,
-    expectedState: "SCHEDULED",
-    nextState: "RUNNING",
-    evidence: {},
+    ...transitionRequestBody(),
   }), env);
   assert.equal(response.status, 200);
   assert.equal(calls[0][0], "transitionTask");
@@ -656,37 +701,25 @@ test("Executor transition response exposes only the versioned Task projection", 
       async transitionTask(input) {
         return {
           updated: true,
-          task: {
-            taskId: input.taskId,
-            tenantId: TENANT_ID,
-            projectId: PROJECT_ID,
+          task: ledgerTaskProjection(input, {
             state: input.nextState,
             version: input.expectedVersion + 1,
-            createdAt: now,
-            updatedAt: now,
-            executorId: WORKER_ID,
-            agentRound: 0,
-            admissionReceipt: { principalId: "private-principal", membershipId: "private-membership" },
-            internalPolicyDecision: "ALLOW",
-            opaqueExecutionPayload: { secret: "must-not-leak" },
-          },
+            now,
+            extra: {
+              admissionReceipt: { principalId: "private-principal", membershipId: "private-membership" },
+              internalPolicyDecision: "ALLOW",
+              opaqueExecutionPayload: { secret: "must-not-leak" },
+            },
+          }),
           outbox: null,
         };
       },
     },
   });
   const response = await worker.fetch(request("/v1/executor/transition", {
-    tenantId: TENANT_ID,
-    projectId: PROJECT_ID,
-    taskId: TASK_ID,
-    leaseGeneration: 3,
-    expectedVersion: 1,
-    expectedState: "SCHEDULED",
-    nextState: "RUNNING",
-    evidence: {},
+    ...transitionRequestBody(),
   }), env);
-  assert.equal(response.status, 503);
-  assert.deepEqual(await response.json(), { error: "EXECUTOR_TASK_PROJECTION_UNAVAILABLE" });
+  await expectProjectionUnavailable(response);
 });
 
 test("Executor transition rejects unknown Ledger failure reason codes", async () => {
@@ -698,17 +731,9 @@ test("Executor transition rejects unknown Ledger failure reason codes", async ()
     },
   });
   const response = await worker.fetch(request("/v1/executor/transition", {
-    tenantId: TENANT_ID,
-    projectId: PROJECT_ID,
-    taskId: TASK_ID,
-    leaseGeneration: 3,
-    expectedVersion: 1,
-    expectedState: "SCHEDULED",
-    nextState: "RUNNING",
-    evidence: {},
+    ...transitionRequestBody(),
   }), env);
-  assert.equal(response.status, 503);
-  assert.deepEqual(await response.json(), { error: "EXECUTOR_TASK_PROJECTION_UNAVAILABLE" });
+  await expectProjectionUnavailable(response);
 });
 
 test("Executor state projection defaults a missing legacy agentRound to zero", async () => {
@@ -777,8 +802,7 @@ test("Executor state projection rejects explicit null agentRound", async () => {
     projectId: PROJECT_ID,
     taskId: TASK_ID,
   }), env);
-  assert.equal(response.status, 503);
-  assert.deepEqual(await response.json(), { error: "EXECUTOR_TASK_PROJECTION_UNAVAILABLE" });
+  await expectProjectionUnavailable(response);
 });
 
 test("Executor claim rejects unknown Ledger failure reason codes", async () => {
@@ -796,8 +820,7 @@ test("Executor claim rejects unknown Ledger failure reason codes", async () => {
     claimOperationId: CLAIM_OPERATION_ID,
     leaseMs: 30_000,
   }), env);
-  assert.equal(response.status, 503);
-  assert.deepEqual(await response.json(), { error: "EXECUTOR_TASK_PROJECTION_UNAVAILABLE" });
+  await expectProjectionUnavailable(response);
 });
 
 test("Executor lease renewal rejects unprojected Ledger fields", async () => {
@@ -820,8 +843,7 @@ test("Executor lease renewal rejects unprojected Ledger fields", async () => {
     leaseGeneration: 3,
     leaseMs: 30_000,
   }), env);
-  assert.equal(response.status, 503);
-  assert.deepEqual(await response.json(), { error: "EXECUTOR_TASK_PROJECTION_UNAVAILABLE" });
+  await expectProjectionUnavailable(response);
 });
 
 test("Executor lease release projects the exact Ledger success contract", async () => {
@@ -854,8 +876,7 @@ test("Executor lease release rejects unprojected Ledger fields", async () => {
     taskId: TASK_ID,
     leaseGeneration: 3,
   }), env);
-  assert.equal(response.status, 503);
-  assert.deepEqual(await response.json(), { error: "EXECUTOR_TASK_PROJECTION_UNAVAILABLE" });
+  await expectProjectionUnavailable(response);
 });
 
 test("Executor claim rejects a Ledger Task different from the requested Task", async () => {
@@ -864,26 +885,7 @@ test("Executor claim rejects a Ledger Task different from the requested Task", a
       async claimTask(input) {
         const now = Date.now();
         return {
-          claimed: true,
-          workerId: input.workerId,
-          claimOperationId: input.claimOperationId,
-          task: {
-            taskId: "task-other",
-            tenantId: TENANT_ID,
-            projectId: PROJECT_ID,
-            state: "SCHEDULED",
-            version: 1,
-            createdAt: now,
-            updatedAt: now,
-            executorId: WORKER_ID,
-            agentRound: 0,
-          },
-          admissionReceipt: { receiptId: "receipt-001" },
-          leaseGeneration: 3,
-          leaseUntil: now + 30_000,
-          startReservationId: "reservation-001",
-          executionPermitJti: "esp-test-001",
-          reconciliationRequired: false,
+          ...ledgerClaimProjection(input, { taskId: "task-other", leaseUntil: now + 30_000 }),
         };
       },
     },
@@ -895,8 +897,7 @@ test("Executor claim rejects a Ledger Task different from the requested Task", a
     claimOperationId: CLAIM_OPERATION_ID,
     leaseMs: 30_000,
   }), env);
-  assert.equal(response.status, 503);
-  assert.deepEqual(await response.json(), { error: "EXECUTOR_TASK_PROJECTION_UNAVAILABLE" });
+  await expectProjectionUnavailable(response);
 });
 
 test("Executor claim rejects an already expired Lease", async () => {
@@ -905,26 +906,7 @@ test("Executor claim rejects an already expired Lease", async () => {
       async claimTask(input) {
         const now = Date.now();
         return {
-          claimed: true,
-          workerId: input.workerId,
-          claimOperationId: input.claimOperationId,
-          task: {
-            taskId: TASK_ID,
-            tenantId: TENANT_ID,
-            projectId: PROJECT_ID,
-            state: "SCHEDULED",
-            version: 1,
-            createdAt: now,
-            updatedAt: now,
-            executorId: WORKER_ID,
-            agentRound: 0,
-          },
-          admissionReceipt: { receiptId: "receipt-001" },
-          leaseGeneration: 3,
-          leaseUntil: now - 1,
-          startReservationId: "reservation-001",
-          executionPermitJti: "esp-test-001",
-          reconciliationRequired: false,
+          ...ledgerClaimProjection(input, { leaseUntil: now - 1 }),
         };
       },
     },
@@ -936,8 +918,7 @@ test("Executor claim rejects an already expired Lease", async () => {
     claimOperationId: CLAIM_OPERATION_ID,
     leaseMs: 30_000,
   }), env);
-  assert.equal(response.status, 503);
-  assert.deepEqual(await response.json(), { error: "EXECUTOR_TASK_PROJECTION_UNAVAILABLE" });
+  await expectProjectionUnavailable(response);
 });
 
 test("Executor transition rejects a Ledger Task state or version that differs from the request", async () => {
@@ -948,33 +929,19 @@ test("Executor transition rejects a Ledger Task state or version that differs fr
         return {
           updated: true,
           outbox: null,
-          task: {
-            taskId: input.taskId,
-            tenantId: input.tenantId,
-            projectId: input.projectId,
+          task: ledgerTaskProjection(input, {
             state: "FAILED",
             version: input.expectedVersion + 7,
-            createdAt: now,
-            updatedAt: now,
-            executorId: WORKER_ID,
-            agentRound: 0,
-          },
+            now,
+          }),
         };
       },
     },
   });
   const response = await worker.fetch(request("/v1/executor/transition", {
-    tenantId: TENANT_ID,
-    projectId: PROJECT_ID,
-    taskId: TASK_ID,
-    leaseGeneration: 3,
-    expectedVersion: 1,
-    expectedState: "SCHEDULED",
-    nextState: "RUNNING",
-    evidence: {},
+    ...transitionRequestBody(),
   }), env);
-  assert.equal(response.status, 503);
-  assert.deepEqual(await response.json(), { error: "EXECUTOR_TASK_PROJECTION_UNAVAILABLE" });
+  await expectProjectionUnavailable(response);
 });
 
 test("Executor lease renewal rejects an expired Lease returned by Ledger", async () => {
@@ -996,6 +963,27 @@ test("Executor lease renewal rejects an expired Lease returned by Ledger", async
     leaseGeneration: 3,
     leaseMs: 30_000,
   }), env);
-  assert.equal(response.status, 503);
-  assert.deepEqual(await response.json(), { error: "EXECUTOR_TASK_PROJECTION_UNAVAILABLE" });
+  await expectProjectionUnavailable(response);
+});
+
+
+test("Executor credential configuration rejects missing and unknown fields", async () => {
+  for (const mutate of [
+    entry => { delete entry.workerId; },
+    entry => { entry.unexpected = "must-not-be-accepted"; },
+  ]) {
+    const { env, calls } = makeEnv();
+    const credentials = JSON.parse(env.EXECUTOR_CREDENTIALS);
+    mutate(credentials["executor-kid"]);
+    env.EXECUTOR_CREDENTIALS = canonicalJson(credentials);
+    const response = await worker.fetch(request("/v1/executor/claim", {
+      tenantId: TENANT_ID,
+      projectId: PROJECT_ID,
+      taskId: TASK_ID,
+      claimOperationId: CLAIM_OPERATION_ID,
+      leaseMs: 30_000,
+    }), env);
+    assert.equal(response.status, 503);
+    assert.equal(calls.length, 0);
+  }
 });

@@ -314,7 +314,7 @@ function syncClaimCandidateInTransaction(sql, taskId) {
            task.created_at
     FROM orchestrator_tasks AS task
     WHERE task.task_id = ?
-      AND task.state IN ('SCHEDULED','RUNNING','VERIFYING')
+      AND task.state IN ('SCHEDULED','RUNNING')
       AND COALESCE(json_extract(task.task_json, '$.executorId'), json_extract(task.task_json, '$.assignedAgentId')) IS NOT NULL
       AND EXISTS (
         SELECT 1 FROM orchestrator_task_admission_receipts AS admission
@@ -324,7 +324,10 @@ function syncClaimCandidateInTransaction(sql, taskId) {
       )
       AND NOT EXISTS (
         SELECT 1 FROM orchestrator_execution_leases AS lease
-        WHERE lease.task_id = task.task_id AND lease.worker_id IS NOT NULL
+        WHERE lease.task_id = task.task_id
+           AND lease.tenant_id = task.tenant_id
+           AND lease.project_id = task.project_id
+           AND (lease.worker_id IS NOT NULL OR lease.lease_until != 0)
       )
   `, taskId).toArray()[0];
 
@@ -1516,6 +1519,36 @@ export class OrchestratorLedger extends DurableObject {
     if (!taskColumnsV23.has("agent_round")) {
       throw fail("Schema version 23 requires an independent Task agent-round column.", "LEDGER_SCHEMA_CORRUPT");
     }
+    // Schema v24: purge persisted Claim Candidates whose Tasks are no longer claimable.
+    // The discovery query also filters state so stale rows cannot starve the queue
+    // if they are introduced after this one-time migration.
+    this.ctx.storage.transactionSync(() => {
+      const applied = sql.exec(
+        "SELECT version FROM orchestrator_schema_migrations WHERE version = 24",
+      ).toArray()[0];
+      if (applied) return;
+      sql.exec(
+        "DELETE FROM orchestrator_claim_candidates " +
+        "WHERE NOT EXISTS (" +
+          "SELECT 1 FROM orchestrator_tasks AS task " +
+          "WHERE task.task_id = orchestrator_claim_candidates.task_id " +
+          "AND task.tenant_id = orchestrator_claim_candidates.tenant_id " +
+          "AND task.project_id = orchestrator_claim_candidates.project_id " +
+          "AND task.state IN ('SCHEDULED','RUNNING') " +
+          "AND COALESCE(json_extract(task.task_json, '$.executorId'), json_extract(task.task_json, '$.assignedAgentId')) = orchestrator_claim_candidates.executor_id " +
+          "AND EXISTS (SELECT 1 FROM orchestrator_task_admission_receipts AS admission " +
+            "WHERE admission.task_id = task.task_id AND admission.tenant_id = task.tenant_id AND admission.project_id = task.project_id) " +
+          "AND NOT EXISTS (SELECT 1 FROM orchestrator_execution_leases AS lease " +
+            "WHERE lease.task_id = task.task_id AND lease.tenant_id = task.tenant_id AND lease.project_id = task.project_id " +
+            "AND (lease.worker_id IS NOT NULL OR lease.lease_until != 0))" +
+        ")",
+      );
+      sql.exec(
+        "INSERT INTO orchestrator_schema_migrations (version, applied_at, description) VALUES (24, ?, ?)",
+        Date.now(),
+        "Purge stale Claim Candidates outside state, assignment, and Lease eligibility",
+      );
+    });
   }
 
   ping() {
@@ -1547,7 +1580,7 @@ export class OrchestratorLedger extends DurableObject {
       taskColumns.has("agent_round");
     return {
       ok: Number(result.ok) === 1 && requiredTablesOk && requiredColumnsOk,
-      schemaVersion: 23,
+      schemaVersion: 24,
       storage: {
         requiredTables: requiredTablesOk,
         requiredColumns: requiredColumnsOk,
@@ -2522,7 +2555,12 @@ export class OrchestratorLedger extends DurableObject {
             "INNER JOIN orchestrator_tasks AS task ON task.task_id = candidate.task_id " +
             "INNER JOIN orchestrator_task_admission_receipts AS admission ON admission.task_id = task.task_id AND admission.tenant_id = task.tenant_id AND admission.project_id = task.project_id " +
             "WHERE candidate.executor_id = ? AND candidate.tenant_id = ? AND candidate.project_id = ? " +
-            "AND task.tenant_id = ? AND task.project_id = ? ORDER BY candidate.created_at, candidate.task_id LIMIT 1",
+            "AND task.tenant_id = ? AND task.project_id = ? AND task.state IN ('SCHEDULED','RUNNING') " +
+               "AND COALESCE(json_extract(task.task_json, '$.executorId'), json_extract(task.task_json, '$.assignedAgentId')) = candidate.executor_id " +
+               "AND NOT EXISTS (SELECT 1 FROM orchestrator_execution_leases AS lease " +
+                 "WHERE lease.task_id = task.task_id AND lease.tenant_id = task.tenant_id AND lease.project_id = task.project_id " +
+                 "AND (lease.worker_id IS NOT NULL OR lease.lease_until != 0)) " +
+               "ORDER BY candidate.created_at, candidate.task_id LIMIT 1",
           workerId, tenantId, projectId, tenantId, projectId,
         ).toArray()[0];
         let evidenceRow;

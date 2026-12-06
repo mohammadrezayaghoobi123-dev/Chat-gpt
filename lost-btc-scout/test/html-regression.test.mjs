@@ -23,7 +23,7 @@ for (const file of ["index.html", "multichain.html"]) {
 
 test("Bitcoin recent transactions are fetched once and reused", () => {
   const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
-  const script = [...html.matchAll(/<script>([\s\S]*?)<\/script>/gi)][0]?.[1] ?? "";
+  const script = [...html.matchAll(/<script(?:\s+type="module")?>([\s\S]*?)<\/script>/gi)][0]?.[1] ?? "";
   assert.equal((script.match(/fetchWithTimeout\(base\+'\/txs'/g) ?? []).length, 1);
 });
 
@@ -34,9 +34,21 @@ test("EVM balance rendering avoids floating-point conversion", () => {
 });
 
 
+test("multichain page imports its exact integer formatter as a browser module", () => {
+  const html = readFileSync(new URL("../multichain.html", import.meta.url), "utf8");
+  const scripts = [...html.matchAll(/<script(?:\s+type="module")?>([\s\S]*?)<\/script>/gi)];
+  assert.equal(scripts.length, 1, "expected exactly one inline module script");
+  assert.match(html, /<script type="module">/);
+  assert.match(
+    scripts[0][1],
+    /import\s+\{\s*formatUnits\s*\}\s+from\s+["']\.\/format-units\.js["'];/,
+    "the browser page must import the formatter it calls",
+  );
+});
+
 test("EVM JSON-RPC calls use the bounded timeout wrapper", async () => {
   const html = readFileSync(new URL("../multichain.html", import.meta.url), "utf8");
-    const script = [...html.matchAll(/<script>([\s\S]*?)<\/script>/gi)][0]?.[1] ?? "";
+    const script = [...html.matchAll(/<script(?:\s+type="module")?>([\s\S]*?)<\/script>/gi)][0]?.[1] ?? "";
   const helperStart = script.indexOf("async function fetchWithTimeout(");
   const metricStart = script.indexOf("function metric(", helperStart);
   const rpcStart = script.indexOf("function rpc(", metricStart);

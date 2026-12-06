@@ -12,7 +12,8 @@ import sys
 
 _COMMIT_MARKER = re.compile(rb"COMMIT:(?:[0-9a-f]{40}|[0-9a-f]{64})\Z")
 _NUMSTAT = re.compile(rb"\n?(-|[0-9]+)\t(-|[0-9]+)\t")
-_SCANNED_COUNT = re.compile(r"([0-9]+) commits scanned\.", re.MULTILINE)
+_MAX_SCAN_LOG_CHARACTERS = 1_048_576
+_SCAN_COUNT_MARKER = " commits scanned."
 
 
 class CoverageError(RuntimeError):
@@ -35,42 +36,51 @@ def _git_output(repository: pathlib.Path, *args: str, timeout: int = 120) -> byt
     return result.stdout
 
 
-def _git_path_exists(repository: pathlib.Path, commit: bytes, path: bytes) -> bool:
-    commit_text = commit.decode("ascii")
-    path_text = path.decode("utf-8", errors="surrogateescape")
-    spec = commit_text + ":" + path_text
-    current = subprocess.run(
-        ["git", "cat-file", "-e", spec],
-        cwd=repository,
-        capture_output=True,
-        check=False,
-        timeout=30,
+def _deleted_paths_by_commit(repository: pathlib.Path) -> set[tuple[bytes, bytes]]:
+    """Collect whole-file deletions in one NUL-delimited Git traversal."""
+    raw = _git_output(
+        repository, "log", "--all", "--no-merges", "--no-renames",
+        "--diff-filter=D", "--format=COMMIT:%H", "--name-status", "-z",
     )
-    if current.returncode == 0:
-        return True
+    tokens = raw.split(b"\0")
+    deleted_paths: set[tuple[bytes, bytes]] = set()
+    current_commit: bytes | None = None
+    index = 0
 
-    # Gitleaks skips deleted files. Confirm the missing path existed in the
-    # parent before classifying it as a deletion; unexpected lookup failures
-    # remain fail-closed.
-    parent = subprocess.run(
-        ["git", "rev-parse", "--verify", commit_text + "^"],
-        cwd=repository,
-        capture_output=True,
-        check=False,
-        timeout=30,
-    )
-    if parent.returncode == 0:
-        parent_sha = parent.stdout.decode("ascii").strip()
-        previous = subprocess.run(
-            ["git", "cat-file", "-e", parent_sha + ":" + path_text],
-            cwd=repository,
-            capture_output=True,
-            check=False,
-            timeout=30,
-        )
-        if previous.returncode == 0:
-            return False
-    raise CoverageError("Unable to resolve a binary Git path")
+    while index < len(tokens):
+        token = tokens[index]
+        index += 1
+        if not token:
+            continue
+
+        # Git may keep the pretty-format record separator as a newline while
+        # NUL-delimiting path records. Accept a commit header and its first
+        # status record in the same token, as well as separate tokens.
+        token = token.lstrip(b"\r\n")
+        marker = re.match(rb"COMMIT:([0-9a-f]{64}|[0-9a-f]{40})(?![0-9a-f])", token)
+        if marker is not None:
+            current_commit = marker.group(1)
+            token = token[marker.end():].lstrip(b"\r\n")
+            if not token:
+                continue
+        elif token.startswith(b"COMMIT:"):
+            raise CoverageError("Git returned an invalid deletion commit marker")
+
+        if token.startswith(b"D\t"):
+            path = token[2:]
+        elif token == b"D":
+            if index >= len(tokens):
+                raise CoverageError("Git returned a deletion record without a path")
+            path = tokens[index]
+            index += 1
+        else:
+            raise CoverageError("Git returned an invalid whole-file deletion inventory")
+
+        if current_commit is None or not path:
+            raise CoverageError("Git returned an invalid whole-file deletion path")
+        deleted_paths.add((current_commit, path))
+
+    return deleted_paths
 
 
 def expected_gitleaks_non_merge_commits(repository: pathlib.Path) -> int:
@@ -81,6 +91,7 @@ def expected_gitleaks_non_merge_commits(repository: pathlib.Path) -> int:
         repository, "log", "--all", "--no-merges", "--no-renames",
         "--format=COMMIT:%H", "--numstat", "-z",
     )
+    deleted_paths = _deleted_paths_by_commit(repository)
     tokens = raw.split(b"\0")
     current_commit: bytes | None = None
     current_has_fragment = False
@@ -117,7 +128,7 @@ def expected_gitleaks_non_merge_commits(repository: pathlib.Path) -> int:
                     raise CoverageError("Git returned a binary numstat record without a path")
                 path = tokens[index]
                 index += 1
-                if not path or _COMMIT_MARKER.fullmatch(path):
+                if not path:
                     raise CoverageError("Git returned an invalid binary numstat path")
             continue
 
@@ -127,7 +138,7 @@ def expected_gitleaks_non_merge_commits(repository: pathlib.Path) -> int:
             (additions.isdigit() and int(additions) > 0) or
             (deletions.isdigit() and int(deletions) > 0)
         )
-        if has_text_delta and _git_path_exists(repository, current_commit, path_field):
+        if has_text_delta and (current_commit, path_field) not in deleted_paths:
             # Gitleaks skips whole-file deletions but still yields modified
             # text files whose diff contains only removed lines.
             current_has_fragment = True
@@ -141,12 +152,29 @@ def expected_gitleaks_non_merge_commits(repository: pathlib.Path) -> int:
     return scannable_commits
 
 
-def verify_coverage(repository: pathlib.Path, scan_log: pathlib.Path) -> tuple[int, int]:
-    try:
-        log_text = scan_log.read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError) as exc:
-        raise CoverageError("Gitleaks scan log is unavailable or invalid") from exc
-    matches = _SCANNED_COUNT.findall(log_text)
+def _scanned_commit_counts(log_text: str) -> list[int]:
+    """Parse scan-count markers with a bounded, linear-time string scan."""
+    matches: list[int] = []
+    cursor = 0
+    while True:
+        marker_index = log_text.find(_SCAN_COUNT_MARKER, cursor)
+        if marker_index < 0:
+            return matches
+        start = marker_index
+        while start > 0 and "0" <= log_text[start - 1] <= "9":
+            start -= 1
+        if start < marker_index:
+            digits = log_text[start:marker_index]
+            if len(digits) > 10:
+                raise CoverageError("Gitleaks commit-scan count exceeds the supported range")
+            matches.append(int(digits))
+        cursor = marker_index + len(_SCAN_COUNT_MARKER)
+
+
+def verify_coverage(repository: pathlib.Path, scan_log_text: str) -> tuple[int, int]:
+    if not isinstance(scan_log_text, str) or len(scan_log_text) > _MAX_SCAN_LOG_CHARACTERS:
+        raise CoverageError("Gitleaks scan log is unavailable or exceeds the configured limit")
+    matches = _scanned_commit_counts(scan_log_text)
     if len(matches) != 1:
         raise CoverageError("Gitleaks log must contain exactly one commit-scan count")
     observed = int(matches[0])
@@ -163,10 +191,10 @@ def verify_coverage(repository: pathlib.Path, scan_log: pathlib.Path) -> tuple[i
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repository", type=pathlib.Path, required=True)
-    parser.add_argument("--scan-log", type=pathlib.Path, required=True)
     args = parser.parse_args()
     try:
-        expected, observed = verify_coverage(args.repository, args.scan_log)
+        scan_log_text = sys.stdin.read(_MAX_SCAN_LOG_CHARACTERS + 1)
+        expected, observed = verify_coverage(args.repository, scan_log_text)
     except CoverageError as exc:
         print(f"GITLEAKS_COVERAGE_FAIL: {exc}", file=sys.stderr)
         return 1

@@ -358,8 +358,8 @@ export class AdmissionIntentQueue extends DurableObject {
       const sql = this.ctx.storage.sql;
       const row = sql.exec(
         "SELECT tenant_id, project_id, task_id, idempotency_digest, input_hash " +
-        "FROM platform_admission_intents WHERE intent_id=? AND status='UNKNOWN' AND lease_token=?",
-        intentId, leaseToken,
+        "FROM platform_admission_intents WHERE intent_id=? AND status='UNKNOWN' AND lease_token=? AND lease_until_ms > ?",
+        intentId, leaseToken, now,
       ).toArray()[0];
       if (!row) return false;
       const receipt = evidence.receipt;
@@ -380,7 +380,7 @@ export class AdmissionIntentQueue extends DurableObject {
         "UPDATE platform_admission_intents SET status='COMPLETED', result_json=?, lease_token=NULL, " +
         "lease_until_ms=NULL, last_error_code=NULL, expected_json=NULL, scheduler_assertion=NULL, " +
         "directory_receipt=NULL, grant_token=NULL, grant_expires_at=NULL, updated_at=? " +
-        "WHERE intent_id=? AND status='UNKNOWN' AND lease_token=?",
+        "WHERE intent_id=? AND status='UNKNOWN' AND lease_token=? AND lease_until_ms > ?",
         canonicalJson({
           outcome: "COMMITTED",
           taskId: row.task_id,
@@ -388,7 +388,7 @@ export class AdmissionIntentQueue extends DurableObject {
           outboxEventId: evidence.outboxEventId,
           reconciledAt: now,
         }),
-        now, intentId, leaseToken,
+        now, intentId, leaseToken, now,
       );
       return Number(sql.exec("SELECT changes() AS count").one().count) === 1;
     });
@@ -403,8 +403,8 @@ export class AdmissionIntentQueue extends DurableObject {
       const sql = this.ctx.storage.sql;
       sql.exec(
         "UPDATE platform_admission_intents SET lease_token=NULL, lease_until_ms=NULL, " +
-        "last_error_code=?, updated_at=? WHERE intent_id=? AND status='UNKNOWN' AND lease_token=?",
-        code, now, intentId, leaseToken,
+        "last_error_code=?, updated_at=? WHERE intent_id=? AND status='UNKNOWN' AND lease_token=? AND lease_until_ms > ?",
+        code, now, intentId, leaseToken, now,
       );
       return Number(sql.exec("SELECT changes() AS count").one().count) === 1;
     });
@@ -418,6 +418,18 @@ export class AdmissionIntentQueue extends DurableObject {
     }
     return this.ctx.storage.transactionSync(() => {
       const sql = this.ctx.storage.sql;
+      // A persisted Grant may already have reached the Ledger before this
+      // worker lost its lease. Never replay that intent automatically.
+      const expiredGrantCode = "EXPIRED_PROCESSING_GRANT_OUTCOME_UNCERTAIN";
+      sql.exec(
+        "UPDATE platform_admission_intents SET status='UNKNOWN', lease_token=NULL, lease_until_ms=NULL, " +
+        "last_error_code=?, next_attempt_ms=0, grant_token=NULL, grant_expires_at=NULL, result_json=?, updated_at=? " +
+        "WHERE status='PROCESSING' AND lease_until_ms <= ? AND grant_token IS NOT NULL",
+        expiredGrantCode,
+        canonicalJson({ outcome: "UNKNOWN", code: expiredGrantCode, observedAt: nowMs }),
+        nowMs,
+        nowMs,
+      );
       const rows = sql.exec(
         "SELECT * FROM platform_admission_intents WHERE " +
         "(status='PENDING' AND next_attempt_ms <= ?) OR " +
@@ -467,8 +479,8 @@ export class AdmissionIntentQueue extends DurableObject {
       const result = sql.exec(
         "UPDATE platform_admission_intents SET admission_id=?, expected_json=?, scheduler_assertion=?, " +
         "directory_receipt=?, grant_token=NULL, grant_expires_at=NULL, updated_at=? " +
-        "WHERE intent_id=? AND status='PROCESSING' AND lease_token=?",
-        admissionId, canonicalJson(expected), schedulerAssertion, directoryReceipt, now, intentId, leaseToken,
+        "WHERE intent_id=? AND status='PROCESSING' AND lease_token=? AND lease_until_ms > ?",
+        admissionId, canonicalJson(expected), schedulerAssertion, directoryReceipt, now, intentId, leaseToken, now,
       );
       return Number(sql.exec("SELECT changes() AS count").one().count) === 1;
     });
@@ -485,8 +497,8 @@ export class AdmissionIntentQueue extends DurableObject {
       const sql = this.ctx.storage.sql;
       const result = sql.exec(
         "UPDATE platform_admission_intents SET grant_token=?, grant_expires_at=?, updated_at=? " +
-        "WHERE intent_id=? AND status='PROCESSING' AND lease_token=? AND directory_receipt IS NOT NULL",
-        grant, expiresAt, now, intentId, leaseToken,
+        "WHERE intent_id=? AND status='PROCESSING' AND lease_token=? AND lease_until_ms > ? AND directory_receipt IS NOT NULL",
+        grant, expiresAt, now, intentId, leaseToken, now,
       );
       return Number(sql.exec("SELECT changes() AS count").one().count) === 1;
     });
@@ -503,8 +515,8 @@ export class AdmissionIntentQueue extends DurableObject {
         "UPDATE platform_admission_intents SET status='COMPLETED', result_json=?, lease_token=NULL, " +
         "lease_until_ms=NULL, last_error_code=NULL, expected_json=NULL, scheduler_assertion=NULL, " +
         "directory_receipt=NULL, grant_token=NULL, grant_expires_at=NULL, updated_at=? " +
-        "WHERE intent_id=? AND status='PROCESSING' AND lease_token=?",
-        canonicalJson(result), now, intentId, leaseToken,
+        "WHERE intent_id=? AND status='PROCESSING' AND lease_token=? AND lease_until_ms > ?",
+        canonicalJson(result), now, intentId, leaseToken, now,
       );
       return Number(sql.exec("SELECT changes() AS count").one().count) === 1;
     });
@@ -521,10 +533,10 @@ export class AdmissionIntentQueue extends DurableObject {
         "UPDATE platform_admission_intents SET status='UNKNOWN', lease_token=NULL, " +
         "lease_until_ms=NULL, last_error_code=?, next_attempt_ms=0, grant_token=NULL, " +
         "grant_expires_at=NULL, result_json=?, updated_at=? " +
-        "WHERE intent_id=? AND status='PROCESSING' AND lease_token=?",
+        "WHERE intent_id=? AND status='PROCESSING' AND lease_token=? AND lease_until_ms > ?",
         code,
         canonicalJson({ outcome: "UNKNOWN", code, observedAt: now }),
-        now, intentId, leaseToken,
+        now, intentId, leaseToken, now,
       );
       return Number(sql.exec("SELECT changes() AS count").one().count) === 1;
     });
@@ -539,8 +551,8 @@ export class AdmissionIntentQueue extends DurableObject {
       const sql = this.ctx.storage.sql;
       const current = sql.exec(
         "SELECT attempt_count FROM platform_admission_intents " +
-        "WHERE intent_id=? AND status='PROCESSING' AND lease_token=?",
-        intentId, leaseToken,
+        "WHERE intent_id=? AND status='PROCESSING' AND lease_token=? AND lease_until_ms > ?",
+        intentId, leaseToken, now,
       ).toArray()[0];
       if (!current) return false;
       const shouldRetry = retryable && current.attempt_count < MAX_ATTEMPTS;
@@ -556,11 +568,11 @@ export class AdmissionIntentQueue extends DurableObject {
         "directory_receipt=CASE WHEN ? THEN NULL ELSE directory_receipt END, " +
         "grant_token=CASE WHEN ? THEN NULL ELSE grant_token END, " +
         "grant_expires_at=CASE WHEN ? THEN NULL ELSE grant_expires_at END, updated_at=? " +
-        "WHERE intent_id=? AND status='PROCESSING' AND lease_token=?",
+        "WHERE intent_id=? AND status='PROCESSING' AND lease_token=? AND lease_until_ms > ?",
         shouldRetry ? "PENDING" : "BLOCKED", code, nextAttemptMs,
         clearProofs ? 1 : 0, clearProofs ? 1 : 0, clearProofs ? 1 : 0,
         clearProofs ? 1 : 0, clearProofs ? 1 : 0, clearProofs ? 1 : 0,
-        now, intentId, leaseToken,
+        now, intentId, leaseToken, now,
       );
       return Number(sql.exec("SELECT changes() AS count").one().count) === 1;
     });
@@ -572,13 +584,39 @@ async function readJsonLimited(request) {
   if (length !== null) {
     const size = Number(length);
     if (!Number.isSafeInteger(size) || size < 0 || size > MAX_JSON_BYTES) {
+      try { await request.body?.cancel(); } catch {}
       throw Object.assign(new Error("Request too large."), { status: 413 });
     }
   }
-  const text = await request.text();
-  if (new TextEncoder().encode(text).byteLength > MAX_JSON_BYTES) {
-    throw Object.assign(new Error("Request too large."), { status: 413 });
+
+  const chunks = [];
+  let totalBytes = 0;
+  if (request.body) {
+    const reader = request.body.getReader();
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        const chunk = value instanceof Uint8Array ? value : new Uint8Array(value);
+        totalBytes += chunk.byteLength;
+        if (totalBytes > MAX_JSON_BYTES) {
+          try { await reader.cancel(); } catch {}
+          throw Object.assign(new Error("Request too large."), { status: 413 });
+        }
+        chunks.push(chunk);
+      }
+    } finally {
+      reader.releaseLock();
+    }
   }
+
+  const bytes = new Uint8Array(totalBytes);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  const text = new TextDecoder().decode(bytes);
   let body;
   try { body = JSON.parse(text); } catch { throw Object.assign(new Error("Invalid JSON."), { status: 400 }); }
   if (!isRecord(body)) throw Object.assign(new Error("Object required."), { status: 400 });
@@ -623,10 +661,13 @@ async function processIntent(queue, intent, env) {
   let grant = intent.grant;
 
   if (grant && (!Number.isSafeInteger(intent.grantExpiresAt) || intent.grantExpiresAt <= Math.floor(nowMs / 1000))) {
-    await queue.release(intent.intentId, intent.leaseToken, {
-      retryable: false,
-      code: "TASK_ADMISSION_RECONCILIATION_REQUIRED",
-    });
+    // An expired Grant does not prove that a previous Ledger request failed to commit.
+    // Quarantine the intent and reconcile against Ledger evidence before any retry.
+    await queue.markUnknown(
+      intent.intentId,
+      intent.leaseToken,
+      "TASK_ADMISSION_GRANT_EXPIRED_OUTCOME_UNCERTAIN",
+    );
     return;
   }
 

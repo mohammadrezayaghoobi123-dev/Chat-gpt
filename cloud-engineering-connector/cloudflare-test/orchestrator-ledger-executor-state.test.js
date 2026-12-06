@@ -43,6 +43,34 @@ async function claimAssertionFor(workerId, taskId, claimOperationId, now) {
   });
 }
 
+
+async function claimAndStartRunning(instance, taskId, claimOperationId) {
+  const claimNow = NOW + 1;
+  const claimAssertion = await claimAssertionFor(WORKER_ID, taskId, claimOperationId, claimNow);
+  const claimed = await instance.claimTask({
+    taskId, tenantId: TENANT_ID, projectId: PROJECT_ID,
+    workerId: WORKER_ID, workerAssertion: claimAssertion,
+    claimOperationId, leaseMs: 30_000, now: claimNow,
+  });
+  expect(claimed).toMatchObject({ claimed: true, leaseGeneration: 1 });
+
+  const runningNow = claimNow + 1;
+  const runningAssertion = await createAgentWorkerAssertion(KEY_SET, "test", {
+    subject: WORKER_ID, operation: "transitionTask", tenantId: TENANT_ID,
+    projectId: PROJECT_ID, taskId, nowMs: runningNow,
+  });
+  const running = await instance.transitionTask({
+    taskId, tenantId: TENANT_ID, projectId: PROJECT_ID,
+    workerId: WORKER_ID, workerAssertion: runningAssertion,
+    leaseGeneration: 1, expectedVersion: 1, expectedState: "SCHEDULED",
+    nextState: "RUNNING",
+    actor: { id: WORKER_ID, role: "agent", authenticated: true, identityVerified: true },
+    evidence: {}, now: runningNow,
+  });
+  expect(running).toMatchObject({ updated: true, task: { state: "RUNNING", version: 2 } });
+  return { claimNow, runningNow };
+}
+
 async function assertionFor(workerId, taskId, now) {
   return createAgentWorkerAssertion(KEY_SET, "test", {
     subject: workerId,
@@ -52,6 +80,33 @@ async function assertionFor(workerId, taskId, now) {
     taskId,
     nowMs: now,
   });
+}
+
+
+async function expectIntegrityReadRejected(instance, taskId, now) {
+  const workerAssertion = await assertionFor(WORKER_ID, taskId, now);
+  const result = await instance.readExecutionState({
+    taskId, tenantId: TENANT_ID, projectId: PROJECT_ID,
+    workerId: WORKER_ID, workerAssertion, now,
+  });
+  expect(result).toEqual({ read: false, reason: "LEDGER_INTEGRITY_ERROR" });
+}
+
+async function expectIntegrityClaimRejected(instance, taskId, claimOperationId, now) {
+  const workerAssertion = await claimAssertionFor(WORKER_ID, taskId, claimOperationId, now);
+  const result = await instance.claimTask({
+    taskId, tenantId: TENANT_ID, projectId: PROJECT_ID,
+    workerId: WORKER_ID, workerAssertion, claimOperationId, leaseMs: 30_000, now,
+  });
+  expect(result).toEqual({ claimed: false, reason: "LEDGER_INTEGRITY_ERROR" });
+  expect(instance.ctx.storage.sql.exec(
+    "SELECT task_id FROM orchestrator_execution_leases WHERE task_id = ?",
+    taskId,
+  ).toArray()).toHaveLength(0);
+  expect(instance.ctx.storage.sql.exec(
+    "SELECT COUNT(*) AS count FROM orchestrator_execution_start_attempts WHERE task_id = ?",
+    taskId,
+  ).one().count).toBe(0);
 }
 
 describe("OrchestratorLedger Executor state reconciliation", () => {
@@ -108,12 +163,7 @@ describe("OrchestratorLedger Executor state reconciliation", () => {
       );
 
       const now = NOW + 1;
-      const workerAssertion = await assertionFor(WORKER_ID, taskId, now);
-      const result = await instance.readExecutionState({
-        taskId, tenantId: TENANT_ID, projectId: PROJECT_ID,
-        workerId: WORKER_ID, workerAssertion, now,
-      });
-      expect(result).toEqual({ read: false, reason: "LEDGER_INTEGRITY_ERROR" });
+      await expectIntegrityReadRejected(instance, taskId, now);
     });
   });
 
@@ -128,12 +178,7 @@ describe("OrchestratorLedger Executor state reconciliation", () => {
       );
 
       const now = NOW + 1;
-      const workerAssertion = await assertionFor(WORKER_ID, taskId, now);
-      const result = await instance.readExecutionState({
-        taskId, tenantId: TENANT_ID, projectId: PROJECT_ID,
-        workerId: WORKER_ID, workerAssertion, now,
-      });
-      expect(result).toEqual({ read: false, reason: "LEDGER_INTEGRITY_ERROR" });
+      await expectIntegrityReadRejected(instance, taskId, now);
     });
   });
 
@@ -148,12 +193,7 @@ describe("OrchestratorLedger Executor state reconciliation", () => {
       );
 
       const now = NOW + 1;
-      const workerAssertion = await assertionFor(WORKER_ID, taskId, now);
-      const result = await instance.readExecutionState({
-        taskId, tenantId: TENANT_ID, projectId: PROJECT_ID,
-        workerId: WORKER_ID, workerAssertion, now,
-      });
-      expect(result).toEqual({ read: false, reason: "LEDGER_INTEGRITY_ERROR" });
+      await expectIntegrityReadRejected(instance, taskId, now);
     });
   });
 
@@ -298,33 +338,9 @@ it("fails closed at the Ledger boundary before handing a Task to independent ver
   await runInDurableObject(ledger, async instance => {
     const taskId = "executor-verification-handoff-task";
     await createAssignedTask(instance, taskId);
-    const claimNow = NOW + 1;
-    const claimOperationId = "claim-executor-verification-handoff";
-    const claimAssertion = await createAgentWorkerAssertion(KEY_SET, "test", {
-      subject: WORKER_ID, operation: "claimTask", tenantId: TENANT_ID,
-      projectId: PROJECT_ID, taskId, claimOperationId, nowMs: claimNow,
-    });
-    const claimed = await instance.claimTask({
-      taskId, tenantId: TENANT_ID, projectId: PROJECT_ID,
-      workerId: WORKER_ID, workerAssertion: claimAssertion,
-      claimOperationId, leaseMs: 30_000, now: claimNow,
-    });
-    expect(claimed).toMatchObject({ claimed: true, leaseGeneration: 1 });
-
-    const runningNow = claimNow + 1;
-    const runningAssertion = await createAgentWorkerAssertion(KEY_SET, "test", {
-      subject: WORKER_ID, operation: "transitionTask", tenantId: TENANT_ID,
-      projectId: PROJECT_ID, taskId, nowMs: runningNow,
-    });
-    const running = await instance.transitionTask({
-      taskId, tenantId: TENANT_ID, projectId: PROJECT_ID,
-      workerId: WORKER_ID, workerAssertion: runningAssertion,
-      leaseGeneration: 1, expectedVersion: 1, expectedState: "SCHEDULED",
-      nextState: "RUNNING",
-      actor: { id: WORKER_ID, role: "agent", authenticated: true, identityVerified: true },
-      evidence: {}, now: runningNow,
-    });
-    expect(running).toMatchObject({ updated: true, task: { state: "RUNNING", version: 2 } });
+    const { claimNow, runningNow } = await claimAndStartRunning(
+      instance, taskId, "claim-executor-verification-handoff",
+    );
 
     const verifyingNow = runningNow + 1;
     const verifyingAssertion = await createAgentWorkerAssertion(KEY_SET, "test", {
@@ -377,33 +393,7 @@ describe("OrchestratorLedger Executor outcome lease release", () => {
       await runInDurableObject(ledger, async instance => {
         const taskId = "executor-outcome-" + nextState.toLowerCase() + "-task";
         await createAssignedTask(instance, taskId);
-        const claimNow = NOW + 1;
-        const claimOperationId = "claim-" + taskId;
-        const claimAssertion = await createAgentWorkerAssertion(KEY_SET, "test", {
-          subject: WORKER_ID, operation: "claimTask", tenantId: TENANT_ID,
-          projectId: PROJECT_ID, taskId, claimOperationId, nowMs: claimNow,
-        });
-        const claimed = await instance.claimTask({
-          taskId, tenantId: TENANT_ID, projectId: PROJECT_ID,
-          workerId: WORKER_ID, workerAssertion: claimAssertion,
-          claimOperationId, leaseMs: 30_000, now: claimNow,
-        });
-        expect(claimed).toMatchObject({ claimed: true, leaseGeneration: 1 });
-
-        const runningNow = claimNow + 1;
-        const runningAssertion = await createAgentWorkerAssertion(KEY_SET, "test", {
-          subject: WORKER_ID, operation: "transitionTask", tenantId: TENANT_ID,
-          projectId: PROJECT_ID, taskId, nowMs: runningNow,
-        });
-        const running = await instance.transitionTask({
-          taskId, tenantId: TENANT_ID, projectId: PROJECT_ID,
-          workerId: WORKER_ID, workerAssertion: runningAssertion,
-          leaseGeneration: 1, expectedVersion: 1, expectedState: "SCHEDULED",
-          nextState: "RUNNING",
-          actor: { id: WORKER_ID, role: "agent", authenticated: true, identityVerified: true },
-          evidence: {}, now: runningNow,
-        });
-        expect(running).toMatchObject({ updated: true, task: { state: "RUNNING", version: 2 } });
+                const { runningNow } = await claimAndStartRunning(instance, taskId, "claim-" + taskId);
 
         const transitionNow = runningNow + 1;
         const transitionAssertion = await createAgentWorkerAssertion(KEY_SET, "test", {
@@ -443,20 +433,7 @@ describe("OrchestratorLedger claim admission-integrity boundary", () => {
       );
       const now = NOW + 1;
       const claimOperationId = "claim-integrity-input-hash-operation";
-      const workerAssertion = await claimAssertionFor(WORKER_ID, taskId, claimOperationId, now);
-      const result = await instance.claimTask({
-        taskId, tenantId: TENANT_ID, projectId: PROJECT_ID,
-        workerId: WORKER_ID, workerAssertion, claimOperationId, leaseMs: 30_000, now,
-      });
-      expect(result).toEqual({ claimed: false, reason: "LEDGER_INTEGRITY_ERROR" });
-      expect(instance.ctx.storage.sql.exec(
-        "SELECT task_id FROM orchestrator_execution_leases WHERE task_id = ?",
-        taskId,
-      ).toArray()).toHaveLength(0);
-      expect(instance.ctx.storage.sql.exec(
-        "SELECT COUNT(*) AS count FROM orchestrator_execution_start_attempts WHERE task_id = ?",
-        taskId,
-      ).one().count).toBe(0);
+      await expectIntegrityClaimRejected(instance, taskId, claimOperationId, now);
     });
   });
 
@@ -471,20 +448,7 @@ describe("OrchestratorLedger claim admission-integrity boundary", () => {
       );
       const now = NOW + 1;
       const claimOperationId = "claim-integrity-task-metadata-operation";
-      const workerAssertion = await claimAssertionFor(WORKER_ID, taskId, claimOperationId, now);
-      const result = await instance.claimTask({
-        taskId, tenantId: TENANT_ID, projectId: PROJECT_ID,
-        workerId: WORKER_ID, workerAssertion, claimOperationId, leaseMs: 30_000, now,
-      });
-      expect(result).toEqual({ claimed: false, reason: "LEDGER_INTEGRITY_ERROR" });
-      expect(instance.ctx.storage.sql.exec(
-        "SELECT task_id FROM orchestrator_execution_leases WHERE task_id = ?",
-        taskId,
-      ).toArray()).toHaveLength(0);
-      expect(instance.ctx.storage.sql.exec(
-        "SELECT COUNT(*) AS count FROM orchestrator_execution_start_attempts WHERE task_id = ?",
-        taskId,
-      ).one().count).toBe(0);
+      await expectIntegrityClaimRejected(instance, taskId, claimOperationId, now);
     });
   });
 

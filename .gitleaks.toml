@@ -313,6 +313,7 @@ paths = ['''^cloud-engineering-connector/staging-release-contract\.js$''']
 regexTarget = "line"
 regexes = ['''^\s*export const STAGING_OAUTH_KV_NAMESPACE_ID = "4a2b689d12f34f3e8348720c0637589d";$''']
 
+
 [[allowlists]]
 description = "Synthetic Scheduler idempotency fixture line 118 (da274eb8)."
 targetRules = ["generic-api-key"]

@@ -34,6 +34,47 @@ async function adminAssertion(keySet, operation, tenantId, projectId, nowMs, tar
   });
 }
 
+async function prepareRevocationFixture(tenantId, adminKeySet, keyId) {
+  await configureDirectory(tenantId, adminKeySet);
+  const signer = await configureTransitionSigner(tenantId, keyId);
+  return {
+    tenantId,
+    adminKeySet,
+    adapters: adaptersFor(tenantId),
+    ledger: env.ORCHESTRATOR_LEDGER.get(env.ORCHESTRATOR_LEDGER.idFromName(tenantId)),
+    registry: signer.registry,
+    now: Date.now(),
+  };
+}
+
+async function provisionRevocationMembership(fixture, principalId, membershipId, now) {
+  await fixture.adapters.provisioningStore.upsertMembership({
+    assertion: await adminAssertion(fixture.adminKeySet, "upsertMembership", fixture.tenantId, null, now, {
+      principalId, membershipId, role: "tenant-member", status: "active", expectedVersion: 0,
+    }),
+    tenantId: fixture.tenantId,
+    principalId,
+    membershipId,
+    role: "tenant-member",
+    status: "active",
+    expectedVersion: 0,
+    now,
+  });
+}
+
+async function beginRevocation(fixture, principalId, transitionId, now) {
+  return fixture.adapters.provisioningStore.beginMembershipRevocation({
+    assertion: await adminAssertion(fixture.adminKeySet, "beginMembershipRevocation", fixture.tenantId, null, now, {
+      principalId, expectedVersion: 1, transitionId,
+    }),
+    tenantId: fixture.tenantId,
+    principalId,
+    expectedVersion: 1,
+    transitionId,
+    now,
+  });
+}
+
 describe("Tenant Directory admin HMAC key policy", () => {
   const nowMs = Date.now();
   const expected = {

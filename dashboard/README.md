@@ -37,15 +37,16 @@ Reviewer workflow candidates in Chat-gpt are separate from runtime authority: PR
 
 Historical Dashboard evidence snapshot (2026-12-03/04), head `f0ebe4a495347c9ad9248f23a84e9e8e6eadc40f`: Dashboard CI `47404351192` passed 24/24 tests (0 failed, 0 skipped). Full History Secret Scan `47404351130` passed: Gitleaks scanned 6,628 commits and reported no leaks; merge-resolution coverage completed for 191 commits (190 eligible, zero unsupported, zero unscanned). This historical result is superseded by the live exact-head verification below. Allowlist-necessity proof remains UNKNOWN / NOT RUN because the independent full-coordinate oracle and reviewed 16-scan legacy allowlist matrix are not implemented. A successful baseline scan is not proof that every historical allowlist exception is necessary. See [Dashboard Evidence Refresh](../docs/architecture/2026-12-03-dashboard-evidence-refresh.md) and [Reviewer Workflow Evidence](../docs/architecture/2026-12-04-review-workflow-integration-evidence.md) for the dated historical evidence.
 
-### Live PR #561 verification — 2026-12-06
+### Verified PR #561 snapshot — 2026-12-06
 
-- Current HEAD: `ce0352fd8b318e48d9be4961613d25a243ff2244`; base PR #603 HEAD: `a74f12f7103406afead5cb3bde10dbcc791efc61`; compare 145 ahead / 0 behind.
+- Verified snapshot HEAD: `ce0352fd8b318e48d9be4961613d25a243ff2244`; base PR #603 HEAD at that snapshot: `a74f12f7103406afead5cb3bde10dbcc791efc61`; compare 145 ahead / 0 behind.
 - Dashboard CI `47675744041`: SUCCESS, 28/28 tests, 0 failures, 0 skipped.
 - Full History Secret Scan `47675744027`: SUCCESS; Gitleaks scanned 7,252 commits with no leaks; merge-resolution coverage 202/202 (201 eligible, 0 unsupported, 0 unscanned).
 - SonarQube Cloud Quality Gate: PASSED; 0 new issues, 0 new dependency risks, 0 security hotspots.
 - Gitar Code Review: APPROVED, medium risk, 4/4 findings closed; all four inline review threads are resolved.
 - Allowlist-necessity proof remains UNKNOWN / NOT RUN; browser, screen-reader, keyboard, and cross-viewport acceptance remain pending.
 - PR remains OPEN / DRAFT / unmerged. No main mutation, merge, Staging mutation, Production operation, key provisioning, or deployment occurred.
+- This section is a fixed evidence snapshot for the SHA above, not a live branch pointer. The PR #561 description carries the latest branch HEAD and subsequent exact-head CI/security results.
 
 ## Local preview and verification
 

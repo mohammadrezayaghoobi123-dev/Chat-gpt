@@ -334,6 +334,9 @@ class GitleaksCommitCoverageTests(unittest.TestCase):
         self.git("commit", "-qm", "mixed deletion and addition")
         (self.repository / "tracked.txt").write_text("root\nmain change\n", encoding="utf-8")
         self.git("commit", "-qam", "main change")
+        os.chmod(self.repository / "tracked.txt", 0o755)
+        self.git("add", "tracked.txt")
+        self.git("commit", "-qm", "mode-only change")
         with zipfile.ZipFile(self.repository / "binary.zip", "w") as archive:
             archive.writestr("payload.txt", "binary archive fixture")
         self.git("add", "binary.zip")
@@ -384,14 +387,14 @@ class GitleaksCommitCoverageTests(unittest.TestCase):
         )
 
     def test_accepts_exact_gitleaks_eligible_non_merge_commit_count(self):
-        result = self.run_verifier("\x1b[1m7 commits scanned.\x1b[0m\nINFO no leaks found\n")
+        result = self.run_verifier("\x1b[1m6 commits scanned.\x1b[0m\nINFO no leaks found\n")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("expected_scannable_non_merge=7 observed=7", result.stdout)
+        self.assertIn("expected_scannable_non_merge=6 observed=6", result.stdout)
 
     def test_rejects_gitleaks_count_that_omits_scannable_commits(self):
         result = self.run_verifier("INFO 2 commits scanned.\nINFO no leaks found\n")
         self.assertEqual(result.returncode, 1)
-        self.assertIn("expected 7 scannable non-merge commits, observed 2", result.stderr)
+        self.assertIn("expected 6 scannable non-merge commits, observed 2", result.stderr)
 
     def test_rejects_missing_or_ambiguous_scan_count(self):
         for log_text in ("INFO no leaks found\n", "1 commits scanned.\n2 commits scanned.\n"):

@@ -325,7 +325,7 @@ class GitleaksCommitCoverageTests(unittest.TestCase):
         self.git("commit", "-qm", "binary-only change")
         self.git("mv", "rename-source.txt", "rename-target.txt")
         with (self.repository / "rename-target.txt").open("a", encoding="utf-8") as handle:
-            handle.write("after rename\\n")
+            handle.write("after rename\n")
         self.git("add", "rename-target.txt")
         self.git("commit", "-qm", "renamed file with addition")
         self.git("branch", "feature")

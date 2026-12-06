@@ -53,13 +53,17 @@ Open `http://localhost:4173` in a browser. The preview is static and requires no
 
 GitHub Actions runs the same syntax and contract checks on changes to this dashboard. A passing CI run verifies the static dashboard contract only; it does not establish live service connectivity, staging acceptance, or production readiness. CI does not launch a real browser or perform screen-reader and cross-viewport acceptance; browser-level review remains a release-readiness gate.
 
-## Next integration gates
+## Current owner decision — 2026-12-06
 
-Do not connect live services until the versioned identity and ownership model is approved. The current design proposals are documented in [Identity and Ownership Contract Draft v0.1](../docs/architecture/MASTER_BRAIN_IDENTITY_OWNERSHIP_CONTRACT_DRAFT_V0.md) and [Task Admission and OpenClaw Lease Fencing Contract Draft v0.1](../docs/architecture/MASTER_BRAIN_TASK_ADMISSION_OPENCLAW_LEASE_CONTRACT_DRAFT_V0.md); both are explicitly not approved and grant no authority. Before any activation proposal, run the recorded internal hostile-verification passes and attach exact source/test/runtime evidence. No independent human reviewer is assumed by this workflow. Then define read-only, versioned adapters for each service boundary, add contract tests, and pin the evidence freshness and provenance for every displayed status.
+External agent runtimes are excluded from the current Master Brain architecture, integration requirements, acceptance criteria, and dependency graph. The executor boundary is the tenant-scoped Executor Gateway implemented inside Chat-gpt as a bounded OrchestratorLedger consumer. The Ledger remains the sole owner of Task state, Lease generation, and immutable Task Admission Receipts; external responses must not disclose private receipt or authorization fields.
 
-Production authorization remains NONE.
+The current contract is [Task Admission and Tenant-Scoped Executor Lease Contract Draft v1.0](../docs/architecture/MASTER_BRAIN_TASK_ADMISSION_EXECUTOR_LEASE_CONTRACT_DRAFT_V1.md). It is proposed and non-authorizing. PR #603 is the current branch-only implementation candidate; it remains Draft, open, unmerged, and undeployed. Exact-head tests, hostile review, security scans, and runtime-parity evidence remain required before any activation proposal. No independent human reviewer is a prerequisite.
 
-The evidence inventory also records the account's `openclaw` repository as a fork of upstream `openclaw/openclaw`. Its bundled `gbrain` extension connects to the separate `garrytan/gbrain` project, not this repository's `Master_Brain` Backend. The bundled `llm-task` tool is a generic JSON-only model task tool, and `openclaw-id-access` is the OpenClaw remote-access UI; none establishes Master_Brain tenant authorization, Task Admission, Lease Fencing, or a privileged executor binding.
+The prior [Task Admission and OpenClaw Lease Fencing Contract Draft v0.1](../docs/architecture/MASTER_BRAIN_TASK_ADMISSION_OPENCLAW_LEASE_CONTRACT_DRAFT_V0.md) is superseded and historical only. OpenClaw references in older evidence are provenance, not current requirements or blockers.
+
+Do not connect live services until identity ownership and versioned contracts are approved. Run the recorded internal hostile-verification passes and attach exact source/test/runtime evidence. No independent human reviewer is assumed by this workflow. Production authorization remains NONE.
+
+Historical evidence inventory dated 2026-12-03/04 inspected an account repository named `openclaw` and several generic extensions. Those observations are retained only for audit provenance; the repository and its extensions are not components, dependencies, execution targets, or acceptance requirements of the current architecture.
 
 ### Evidence refresh — exact candidate heads verified 2026-12-03
 

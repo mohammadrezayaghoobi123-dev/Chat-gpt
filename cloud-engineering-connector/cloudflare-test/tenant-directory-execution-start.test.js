@@ -129,6 +129,40 @@ async function makeReservationInput({
   return { stub, input: { ...input, assertion } };
 }
 
+
+async function makeProvisionedReservationScenario({
+  tenantId, projectId, principalId, taskId, resourceLabel, now = Date.now(),
+}) {
+  const action = "task.create";
+  const resourceDigest = await sha256(resourceLabel);
+  const { policy } = await provisionAllow(tenantId, projectId, principalId, action, resourceDigest, now);
+  const adapters = adaptersFor(tenantId);
+  const reservation = await makeReservationInput({
+    tenantId, projectId, principalId, taskId, action, resourceDigest, now: now + 2,
+    policyScopeEpoch: policy.policyScopeEpoch,
+    policyRuleVersion: policy.version,
+    policyDecisionId: policy.decisionId,
+    policyRuleResourceDigest: resourceDigest,
+  });
+  return { tenantId, projectId, principalId, taskId, action, resourceDigest, now, policy, adapters, reservation };
+}
+
+async function makeActiveReservationScenario({
+  tenantId, projectId, principalId, taskId, resourceLabel, now = Date.now(),
+}) {
+  const scenario = await makeProvisionedReservationScenario({
+    tenantId, projectId, principalId, taskId, resourceLabel, now,
+  });
+  const firstReservation = scenario.reservation;
+  const first = await scenario.adapters.executionStartStore.reserveExecutionStart(firstReservation.input);
+  expect(first).toMatchObject({
+    reserved: true,
+    permitIssued: true,
+    startPermitKey: { status: "active", algorithm: "Ed25519" },
+  });
+  return { ...scenario, firstReservation, first };
+}
+
 describe("TenantDirectory execution-start reservation authority", () => {
   it("reserves against current membership and exact policy scope, then replays one immutable reservation", async () => {
     const tenantId = "tenant-start-a";
@@ -232,22 +266,14 @@ describe("TenantDirectory execution-start reservation authority", () => {
   });
 
   it("retains one immutable reservation across signer outage and retries the same reservation after recovery", async () => {
-    const tenantId = "tenant-start-signer-outage";
-    const projectId = "project-start-signer-outage";
-    const principalId = "principal-start-signer-outage";
-    const taskId = "task-start-signer-outage";
-    const action = "task.create";
-    const resourceDigest = await sha256("resource-start-signer-outage");
-    const now = Date.now();
-    const { policy } = await provisionAllow(tenantId, projectId, principalId, action, resourceDigest, now);
-    const adapters = adaptersFor(tenantId);
-    const reservation = await makeReservationInput({
-      tenantId, projectId, principalId, taskId, action, resourceDigest, now: now + 2,
-      policyScopeEpoch: policy.policyScopeEpoch,
-      policyRuleVersion: policy.version,
-      policyDecisionId: policy.decisionId,
-      policyRuleResourceDigest: resourceDigest,
-    });
+    const { tenantId, projectId, taskId, adapters, reservation } =
+      await makeProvisionedReservationScenario({
+        tenantId: "tenant-start-signer-outage",
+        projectId: "project-start-signer-outage",
+        principalId: "principal-start-signer-outage",
+        taskId: "task-start-signer-outage",
+        resourceLabel: "resource-start-signer-outage",
+      });
 
     let originalSigner;
     await runInDurableObject(reservation.stub, instance => {
@@ -311,22 +337,14 @@ describe("TenantDirectory execution-start reservation authority", () => {
   });
 
   it("preserves a committed reservation when revocation happens afterward and replays the same reservation", async () => {
-    const tenantId = "tenant-start-reserve-first";
-    const projectId = "project-start-reserve-first";
-    const principalId = "principal-start-reserve-first";
-    const taskId = "task-start-reserve-first";
-    const action = "task.create";
-    const resourceDigest = await sha256("resource-start-reserve-first");
-    const now = Date.now();
-    const { policy } = await provisionAllow(tenantId, projectId, principalId, action, resourceDigest, now);
-    const adapters = adaptersFor(tenantId);
-    const reservation = await makeReservationInput({
-      tenantId, projectId, principalId, taskId, action, resourceDigest, now: now + 2,
-      policyScopeEpoch: policy.policyScopeEpoch,
-      policyRuleVersion: policy.version,
-      policyDecisionId: policy.decisionId,
-      policyRuleResourceDigest: resourceDigest,
-    });
+    const { tenantId, projectId, taskId, adapters, reservation } =
+      await makeProvisionedReservationScenario({
+        tenantId: "tenant-start-reserve-first",
+        projectId: "project-start-reserve-first",
+        principalId: "principal-start-reserve-first",
+        taskId: "task-start-reserve-first",
+        resourceLabel: "resource-start-reserve-first",
+      });
 
     // Deterministically commit the authorization boundary before revocation.
     const first = await adapters.executionStartStore.reserveExecutionStart(reservation.input);
@@ -379,33 +397,16 @@ describe("TenantDirectory execution-start reservation authority", () => {
   });
 
   it("fails closed after the tenant signing key is revoked instead of auto-provisioning a replacement", async () => {
-    const tenantId = "tenant-start-key-revoked";
-    const projectId = "project-start-key-revoked";
-    const principalId = "principal-start-key-revoked";
-    const action = "task.create";
-    const resourceDigest = await sha256("resource-start-key-revoked");
-    const now = Date.now();
-    const { policy } = await provisionAllow(tenantId, projectId, principalId, action, resourceDigest, now);
-    const adapters = adaptersFor(tenantId);
-    const firstReservation = await makeReservationInput({
-      tenantId,
-      projectId,
-      principalId,
+    const {
+      tenantId, projectId, resourceDigest, now, adapters, firstReservation, first,
+    } = await makeActiveReservationScenario({
+      tenantId: "tenant-start-key-revoked",
+      projectId: "project-start-key-revoked",
+      principalId: "principal-start-key-revoked",
       taskId: "task-start-key-revoked-first",
-      action,
-      resourceDigest,
-      now: now + 2,
-      policyScopeEpoch: policy.policyScopeEpoch,
-      policyRuleVersion: policy.version,
-      policyDecisionId: policy.decisionId,
-      policyRuleResourceDigest: resourceDigest,
+      resourceLabel: "resource-start-key-revoked",
     });
-    const first = await adapters.executionStartStore.reserveExecutionStart(firstReservation.input);
-    expect(first).toMatchObject({
-      reserved: true,
-      permitIssued: true,
-      startPermitKey: { status: "active", algorithm: "Ed25519" },
-    });
+    const action = "task.create";
 
     await runInDurableObject(firstReservation.stub, instance => {
       instance.ctx.storage.sql.exec(
@@ -459,32 +460,14 @@ describe("TenantDirectory execution-start reservation authority", () => {
   });
 
   it("does not return a permit when its signing key is revoked during the signer RPC", async () => {
-    const tenantId = "tenant-start-key-revoked-in-flight";
-    const projectId = "project-start-key-revoked-in-flight";
-    const principalId = "principal-start-key-revoked-in-flight";
-    const action = "task.create";
-    const resourceDigest = await sha256("resource-start-key-revoked-in-flight");
-    const now = Date.now();
-    const { policy } = await provisionAllow(tenantId, projectId, principalId, action, resourceDigest, now);
-    const adapters = adaptersFor(tenantId);
-    const firstReservation = await makeReservationInput({
-      tenantId,
-      projectId,
-      principalId,
+    const {
+      tenantId, projectId, resourceDigest, now, adapters, firstReservation, first,
+    } = await makeActiveReservationScenario({
+      tenantId: "tenant-start-key-revoked-in-flight",
+      projectId: "project-start-key-revoked-in-flight",
+      principalId: "principal-start-key-revoked-in-flight",
       taskId: "task-start-key-revoked-in-flight-first",
-      action,
-      resourceDigest,
-      now: now + 2,
-      policyScopeEpoch: policy.policyScopeEpoch,
-      policyRuleVersion: policy.version,
-      policyDecisionId: policy.decisionId,
-      policyRuleResourceDigest: resourceDigest,
-    });
-    const first = await adapters.executionStartStore.reserveExecutionStart(firstReservation.input);
-    expect(first).toMatchObject({
-      reserved: true,
-      permitIssued: true,
-      startPermitKey: { status: "active", algorithm: "Ed25519" },
+      resourceLabel: "resource-start-key-revoked-in-flight",
     });
 
     let signerCalls = 0;

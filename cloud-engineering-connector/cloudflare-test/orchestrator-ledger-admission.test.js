@@ -109,6 +109,13 @@ async function addActiveAdmissionKey(fixture, testStatus) {
   };
 }
 
+function configureAdmissionEnvironment(instance, fixture) {
+  instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
+  instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
+  instance.env.ORCHESTRATOR_LEDGER_ADMISSION_KEY_STATUS = fixture.keyStatus;
+  instance.env.ORCHESTRATOR_LEDGER_ADMISSION_KEYSET_VERSION = fixture.keysetVersion;
+}
+
 async function workerAssertion(now) {
   return createScheduledWorkerAssertion(WORKER_KEYS, "test", {
     subject: "orchestrator-scheduler",
@@ -164,10 +171,7 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
     const fixture = await makeAdmissionFixture();
     const ledger = ledgerFor("admission-required-" + crypto.randomUUID());
     await runInDurableObject(ledger, async instance => {
-      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
-      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
-      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_KEY_STATUS = fixture.keyStatus;
-      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_KEYSET_VERSION = fixture.keysetVersion;
+      configureAdmissionEnvironment(instance, fixture);
       const before = {
         tasks: tableCount(instance, "orchestrator_tasks"),
         receipts: tableCount(instance, "orchestrator_task_admission_receipts"),
@@ -210,10 +214,7 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
     const fixture = await makeAdmissionFixture();
     const ledger = ledgerFor("admission-substitution-" + crypto.randomUUID());
     await runInDurableObject(ledger, async instance => {
-      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
-      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
-      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_KEY_STATUS = fixture.keyStatus;
-      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_KEYSET_VERSION = fixture.keysetVersion;
+      configureAdmissionEnvironment(instance, fixture);
       const mutations = [
         { task: { ...fixture.task, tenantId: "tenant-foreign" } },
         { task: { ...fixture.task, projectId: "project-foreign" } },
@@ -239,10 +240,7 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
     const fixture = await makeAdmissionFixture();
     const ledger = ledgerFor("admission-valid-replay-" + crypto.randomUUID());
     await runInDurableObject(ledger, async instance => {
-      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
-      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
-      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_KEY_STATUS = fixture.keyStatus;
-      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_KEYSET_VERSION = fixture.keysetVersion;
+      configureAdmissionEnvironment(instance, fixture);
       const first = await createTask(instance, fixture);
       expect(first).toMatchObject({
         created: true,
@@ -299,10 +297,7 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
     const fixture = await makeAdmissionFixture({ action: "task.create" });
     const ledger = ledgerFor("admission-policy-scope-" + crypto.randomUUID());
     await runInDurableObject(ledger, async instance => {
-      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
-      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
-      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_KEY_STATUS = fixture.keyStatus;
-      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_KEYSET_VERSION = fixture.keysetVersion;
+      configureAdmissionEnvironment(instance, fixture);
 
       const result = await createTask(instance, fixture);
       expect(result).toMatchObject({
@@ -327,10 +322,7 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
     const fixture = await makeAdmissionFixture();
     const ledger = ledgerFor("admission-expiry-fence-" + crypto.randomUUID());
     await runInDurableObject(ledger, async instance => {
-      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
-      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
-      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_KEY_STATUS = fixture.keyStatus;
-      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_KEYSET_VERSION = fixture.keysetVersion;
+      configureAdmissionEnvironment(instance, fixture);
       const proof = await workerAssertion(fixture.now);
       const clock = vi.spyOn(Date, "now").mockReturnValueOnce((fixture.claims.expiresAt - 1) * 1000)
         .mockReturnValueOnce(fixture.claims.expiresAt * 1000);
@@ -355,10 +347,7 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
     const fixture = await makeAdmissionFixture();
     const ledger = ledgerFor("admission-atomic-rollback-" + crypto.randomUUID());
     await runInDurableObject(ledger, async instance => {
-      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
-      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
-      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_KEY_STATUS = fixture.keyStatus;
-      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_KEYSET_VERSION = fixture.keysetVersion;
+      configureAdmissionEnvironment(instance, fixture);
       instance.ctx.storage.sql.exec(`
         CREATE TABLE IF NOT EXISTS orchestrator_task_admission_receipts (
           admission_id TEXT PRIMARY KEY,
@@ -533,10 +522,7 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
     const fixture = await makeAdmissionFixture();
     const ledger = ledgerFor("admission-receipt-internal-projection-" + crypto.randomUUID());
     await runInDurableObject(ledger, async instance => {
-      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
-      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
-      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_KEY_STATUS = fixture.keyStatus;
-      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_KEYSET_VERSION = fixture.keysetVersion;
+      configureAdmissionEnvironment(instance, fixture);
       const sql = instance.ctx.storage.sql;
       const readReceipt = () => sql.exec(
         "SELECT * FROM orchestrator_task_admission_receipts WHERE tenant_id = ? AND project_id = ? AND task_id = ? AND principal_id = ? AND task_digest = ? AND idempotency_key_digest = ? AND input_hash = ?",

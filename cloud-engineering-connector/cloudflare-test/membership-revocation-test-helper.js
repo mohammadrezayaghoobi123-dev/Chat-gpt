@@ -5,7 +5,11 @@ import { canonicalJson } from "../orchestrator-protocol.js";
 export async function configureMembershipRevocationTransitionSigner(
   tenantId,
   keyId = "test-transition-key",
+  { configureLedger = true } = {},
 ) {
+  if (typeof keyId !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$/.test(keyId)) {
+    throw new TypeError("Transition test key ID is invalid.");
+  }
   const nowSeconds = Math.floor(Date.now() / 1000);
   const keyPair = await crypto.subtle.generateKey(
     { name: "Ed25519" },
@@ -36,10 +40,12 @@ export async function configureMembershipRevocationTransitionSigner(
     instance.env.TENANT_AUTHORIZATION_TRANSITION_SIGNING_KEY_ID = keyId;
     instance.env.TENANT_AUTHORIZATION_TRANSITION_SIGNING_PRIVATE_KEY_PKCS8_B64URL = privateKey;
   });
-  const ledger = env.ORCHESTRATOR_LEDGER.get(env.ORCHESTRATOR_LEDGER.idFromName(tenantId));
-  await runInDurableObject(ledger, instance => {
-    instance.env.TENANT_AUTHORIZATION_TRANSITION_PUBLIC_KEYS = registry;
-  });
+  if (configureLedger) {
+    const ledger = env.ORCHESTRATOR_LEDGER.get(env.ORCHESTRATOR_LEDGER.idFromName(tenantId));
+    await runInDurableObject(ledger, instance => {
+      instance.env.TENANT_AUTHORIZATION_TRANSITION_PUBLIC_KEYS = registry;
+    });
+  }
   privateKeyBytes.fill(0);
   return { registry, keyPair, keyId };
 }

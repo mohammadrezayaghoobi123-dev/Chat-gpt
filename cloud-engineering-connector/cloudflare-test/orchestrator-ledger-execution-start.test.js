@@ -1694,6 +1694,7 @@ describe("OrchestratorLedger atomic execution-start reservation", () => {
       const claimAssertion = await agentAssertion("claimTask", taskId, now + 1, claimOperationId);
       const claimed = await claim(instance, taskId, now + 1, claimAssertion, 30_000, claimOperationId);
       expect(claimed.claimed).toBe(true);
+      expect(claimed.admissionReceipt).toEqual(created.admissionReceipt);
 
       const readAssertion = await agentAssertion("readExecutionState", taskId, now + 2);
       const state = await instance.readExecutionState({

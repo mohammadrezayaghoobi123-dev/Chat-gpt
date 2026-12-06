@@ -35,15 +35,15 @@
 - OpenClaw remains optional and deferred from the critical path. Its operational state is NOT_ESTABLISHED. The internal Executor Gateway and Ledger remain authoritative.
 - No application code has been changed to implement or activate the OpenClaw adapter.
 
-## Exact-head security scan — 2026-12-07
+## Full-history security scan and hostile triage — 2026-12-07
 
-- Full History Secret Scan workflow run: `47714360396`, on commit `880522e7f9fb32794d6d853b7d0096924c61adda`.
-- Job: `Gitleaks PR diff and all fetched refs`, job ID `146287144926`.
-- Result: FAILED closed. Full-history baseline Gitleaks scanned 7,341 commits / approximately 22.25 MB and reported six findings at historical coordinates across two files.
-- Three findings are synthetic scheduler test identifiers in `cloud-engineering-connector/test/platform-admission-scheduler.test.js` at lines 118, 160, and 181; source context shows test idempotency identifiers, not credentials.
-- Three findings are generic-api-key pattern matches in `security/tests/test_gitleaks_allowlist_integrity.py` at lines 259–261; these are test-fixture/allowlist metadata and require exact secret-pattern triage.
+- Initial Full History Secret Scan run `47714360396` on commit `880522e7f9fb32794d6d853b7d0096924c61adda` failed closed with six historical findings.
+- Exact-head rescan run `47716544268`, job `146294073173`, on PR merge ref for head `5e8bf0bae676d2651ac78d9b63032aa04c7a03c4`: FAILED closed; 7,352 commits / approximately 22.27 MB scanned.
+- Three findings point to synthetic scheduler idempotency identifiers in `cloud-engineering-connector/test/platform-admission-scheduler.test.js` at lines 118, 160 and 181.
+- Three findings point to pinned historical commit-SHA/path metadata in `security/tests/test_gitleaks_allowlist_integrity.py` at lines 259–261.
+- The two source commits `da274eb8...` and `b5715086...` are ancestors of base main `c17d5385...` (GitHub compare shows main is respectively 319 and 481 commits ahead). Base main has the same 32-entry `.gitleaks.toml` and validator expectation; therefore the failed baseline predates PR #606 and is not introduced by its documentation changes.
+- The six findings are provisionally classified as non-credential test/metadata candidates from source context. The workflow intentionally redacts the exact matched token, so exact match identity is not independently proven. Do not call the scan clean, change allowlists, or weaken scanner policy without a separate exact-match proof and hostile review.
 - Merge-resolution scan completed: 202 merges covered, 201 eligible, zero unscanned. This does not override the failed full-history baseline.
-- Do not claim the scan is clean. Do not suppress findings or modify allowlists until each match is independently classified and the scanner's exact matching values are confirmed safe.
 
 ## Current authorized documentation changes
 
@@ -54,19 +54,19 @@
 
 ## Active workstream
 
-Stage 0 — capability preservation, security finding triage, and cross-session continuity.
+Stage 0 — capability preservation, cross-repository contract reconciliation, and cross-session continuity.
 
 ## Open blockers
 
-1. Full-history Gitleaks baseline has six historical findings and is not clean.
-2. Capability registry and dashboard assertions need a precise optional-runtime/deferred interpretation.
-3. Semantic-search contract/source mismatch in Backend and MCP Hub remains unresolved.
-4. Capability baseline requires decomposition into atomic implementation and acceptance units.
-5. No complete end-to-end operational journey is established.
+1. Full-history Gitleaks baseline has six inherited historical findings and remains FAILED_CLOSED; exact token identity is not yet independently proven.
+2. PR #561/#584 must be reconciled so the current deployment profile may omit OpenClaw without permanently excluding the optional adapter architecture.
+3. Semantic search is not implemented: Backend `semantic` returns 501; `hybrid` is lexical/full-text/tag matching. Hub PR #58 narrows only part of its client surface while README/API contract still advertise semantic.
+4. Backend `capabilities.yml` still defines only two repository capabilities and `PROJECT_STATE.md` remains a placeholder; neither is a full product registry.
+5. Capability baseline requires decomposition into atomic implementation and acceptance units; no complete end-to-end operational journey is established.
 
 ## Next safe action
 
-Next: triage the six Gitleaks matches and rerun the full-history scan on the final PR head after any safe remediation. Review the nine-file documentation diff hostilely. Keep PR #606 Draft/Open; do not merge until security evidence is clean or explicitly dispositioned under the repository's approved policy and all required checks are complete. Do not modify Main, Production, protected contracts, or deploy.
+Next: complete the three-repository capability and contract matrix, starting with semantic search and the Backend/Hub auth boundary. Keep PR #606 Draft/Open; do not merge or alter protected API/data contracts. Treat the inherited Gitleaks failure as a separately tracked baseline issue; do not suppress it or claim clean. Do not modify Main, Production, live resources, or deploy.
 
 
 ## Decision and continuity verification — 2026-12-07
@@ -77,3 +77,12 @@ Next: triage the six Gitleaks matches and rerun the full-history scan on the fin
 - Last verified PR head before this checkpoint commit: `c16e4f03982178b468f10c776acc5f7cdbc8e7e2`; nine changed files, all documentation. The continuity protocol canonical-record list now includes `OPENCLAW_OPTIONAL_RUNTIME_DECISION.md`.
 - No application code, protected contract, Main, Production, secret, or live resource was changed. The decision record, decision ledger, capability registry, regression register, project state, evidence ledger, and continuity protocol were read back from the PR branch.
 - Full-history Gitleaks remains FAILED_CLOSED with six historical findings on run `47714360396`; exact-head rescan and safe triage remain mandatory.
+
+
+## Cross-repository contract audit — 2026-12-07
+
+- Backend main `489d086d38f46165084c7c6b5bf918be83f9fa0a`: `capabilities.yml` contains only `policy_enforcement` and `template_provision`; `PROJECT_STATE.md` is an unfilled template. These are not a canonical Master Brain product capability registry.
+- Backend PR #2 head `fa99a5e662d8c6d903296af4ee670beb4131df6a` and PR #19 head `5befeb7d08cc9c268e8025b8ff49d2c649268453` remain OPEN / DRAFT / unmerged. PR #19 adds privacy-preserving failed-authentication and rate-limit audit events; it does not add end-user or tenant-scoped authentication. Backend protected routes still use one configured shared Bearer token.
+- Backend PR #19 `infra/src/index.js` lines 364–420: semantic mode returns HTTP 501; keyword uses ILIKE; hybrid combines ILIKE, PostgreSQL full-text `to_tsvector`/ `plainto_tsquery`, and tag substring matching. No embedding/vector semantic retrieval is established.
+- MCP Hub PR #58 head `76cce4d93e160a5c052b4a3106bc4616d10eb2e3` remains OPEN / DRAFT / unmerged. Its `brain_search` tool schema and SearchResult type expose keyword/hybrid, but BrainClient.search still accepts semantic; README and `CONTRACTS/api_contract.md` still advertise semantic. PR #55 records the owner-decision boundary. Do not merge or modify the protected contract without owner approval.
+- Hub PR #58's pinned Backend integration run demonstrates compatibility with the candidate Backend branch, not deployed connectivity or semantic retrieval.

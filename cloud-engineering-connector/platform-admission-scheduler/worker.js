@@ -418,6 +418,18 @@ export class AdmissionIntentQueue extends DurableObject {
     }
     return this.ctx.storage.transactionSync(() => {
       const sql = this.ctx.storage.sql;
+      // A persisted Grant may already have reached the Ledger before this
+      // worker lost its lease. Never replay that intent automatically.
+      const expiredGrantCode = "EXPIRED_PROCESSING_GRANT_OUTCOME_UNCERTAIN";
+      sql.exec(
+        "UPDATE platform_admission_intents SET status='UNKNOWN', lease_token=NULL, lease_until_ms=NULL, " +
+        "last_error_code=?, next_attempt_ms=0, grant_token=NULL, grant_expires_at=NULL, result_json=?, updated_at=? " +
+        "WHERE status='PROCESSING' AND lease_until_ms <= ? AND grant_token IS NOT NULL",
+        expiredGrantCode,
+        canonicalJson({ outcome: "UNKNOWN", code: expiredGrantCode, observedAt: nowMs }),
+        nowMs,
+        nowMs,
+      );
       const rows = sql.exec(
         "SELECT * FROM platform_admission_intents WHERE " +
         "(status='PENDING' AND next_attempt_ms <= ?) OR " +

@@ -37,7 +37,7 @@ describe("OrchestratorLedger tenant/project scope schema migration", () => {
         expect(columns.has("tenant_id"), `${table} must have tenant_id`).toBe(true);
         expect(columns.has("project_id"), `${table} must have project_id`).toBe(true);
       }
-      expect(instance.ping().schemaVersion).toBe(23);
+      expect(instance.ping().schemaVersion).toBe(24);
     });
   });
 
@@ -472,7 +472,7 @@ describe("OrchestratorLedger tenant/project scope schema migration", () => {
       expect(sql.exec(
         "SELECT version FROM orchestrator_schema_migrations WHERE version = 12",
       ).toArray()[0]?.version).toBe(12);
-      expect(instance.ping().schemaVersion).toBe(23);
+      expect(instance.ping().schemaVersion).toBe(24);
 
       const appliedAtBeforeRetry = sql.exec(
         "SELECT version, applied_at FROM orchestrator_schema_migrations WHERE version IN (10, 11, 12) ORDER BY version",
@@ -551,7 +551,7 @@ describe("OrchestratorLedger tenant/project scope schema migration", () => {
       expect(sql.exec(
         "SELECT version FROM orchestrator_schema_migrations WHERE version = 8",
       ).toArray()[0]?.version).toBe(8);
-      expect(instance.ping().schemaVersion).toBe(23);
+      expect(instance.ping().schemaVersion).toBe(24);
     });
   });
 
@@ -602,7 +602,7 @@ describe("OrchestratorLedger tenant/project scope schema migration", () => {
           version,
         ).toArray()[0]?.version).toBe(version);
       }
-      expect(instance.ping().schemaVersion).toBe(23);
+      expect(instance.ping().schemaVersion).toBe(24);
       expect(sql.exec(
         "SELECT name FROM sqlite_master WHERE type = 'index' AND name = ?",
         "orchestrator_tasks_by_tenant_project",
@@ -634,7 +634,7 @@ describe("OrchestratorLedger tenant/project scope schema migration", () => {
         "SELECT name FROM sqlite_master WHERE type = 'index' AND name = ?",
         "orchestrator_tasks_by_tenant_project",
       ).toArray()[0]).toBeUndefined();
-      expect(instance.ping().schemaVersion).toBe(23);
+      expect(instance.ping().schemaVersion).toBe(24);
     });
   });
 
@@ -658,7 +658,7 @@ describe("OrchestratorLedger tenant/project scope schema migration", () => {
         "SELECT name FROM sqlite_master WHERE type = 'index' AND name = ?",
         "orchestrator_tasks_by_tenant_project",
       ).toArray()[0]).toBeUndefined();
-      expect(instance.ping().schemaVersion).toBe(23);
+      expect(instance.ping().schemaVersion).toBe(24);
     });
   });
 
@@ -702,7 +702,7 @@ describe("OrchestratorLedger tenant/project scope schema migration", () => {
         "SELECT lease_generation FROM orchestrator_outbox_receipts WHERE event_id = ?",
         "legacy-v13-event",
       ).toArray()[0]?.lease_generation).toBe(0);
-      expect(instance.ping().schemaVersion).toBe(23);
+      expect(instance.ping().schemaVersion).toBe(24);
     });
   });
 
@@ -739,7 +739,7 @@ describe("OrchestratorLedger tenant/project scope schema migration", () => {
       expect(sql.exec(
         "SELECT version FROM orchestrator_schema_migrations WHERE version = 12",
       ).toArray()[0]?.version).toBe(12);
-      expect(instance.ping().schemaVersion).toBe(23);
+      expect(instance.ping().schemaVersion).toBe(24);
     });
   });
 

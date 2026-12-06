@@ -328,7 +328,7 @@ class GitleaksCommitCoverageTests(unittest.TestCase):
             archive.writestr("payload.txt", "binary archive fixture")
         self.git("add", "binary.zip")
         self.git("commit", "-qm", "binary archive change")
-        (self.repository / "image.png").write_bytes(b"\x89PNG\r\n\x1a\nnon-archive binary fixture")
+        (self.repository / "image.png").write_bytes(b"\x89PNG\r\n\x1a\n\x00non-archive binary fixture")
         self.git("add", "image.png")
         self.git("commit", "-qm", "non-archive binary change")
         self.git("mv", "rename-source.txt", "rename-target.txt")

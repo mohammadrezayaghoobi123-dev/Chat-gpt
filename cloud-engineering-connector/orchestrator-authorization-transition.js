@@ -85,6 +85,56 @@ function validateClaims(claims, nowSeconds) {
       claims.exp < nowSeconds - CLOCK_SKEW_SECONDS) throw reject();
 }
 
+
+/**
+ * Sign a short-lived revocation transition inside TenantDirectory.
+ * The private key is supplied only through the dedicated Worker secret binding;
+ * callers receive the signed assertion, never key material.
+ */
+export async function createMembershipRevocationTransitionAssertion({
+  keyId,
+  privateKeyPkcs8B64Url,
+  transition,
+  nowMs = Date.now(),
+} = {}) {
+  let privateKeyBytes;
+  try {
+    if (!KID.test(keyId ?? "") ||
+        typeof privateKeyPkcs8B64Url !== "string" || privateKeyPkcs8B64Url.length > 128 ||
+        !Number.isSafeInteger(nowMs) || nowMs < 1 ||
+        !transition || typeof transition !== "object" || Array.isArray(transition)) {
+      throw reject();
+    }
+    const issuedAt = Math.floor(nowMs / 1000);
+    const claims = {
+      ...transition,
+      iat: issuedAt,
+      exp: issuedAt + MAX_LIFETIME_SECONDS,
+      jti: "revocation-" + encodeBase64Url(crypto.getRandomValues(new Uint8Array(16))),
+    };
+    validateClaims(claims, issuedAt);
+    privateKeyBytes = decodeBase64Url(privateKeyPkcs8B64Url);
+    if (privateKeyBytes.byteLength !== 48) throw reject();
+    const privateKey = await crypto.subtle.importKey(
+      "pkcs8", privateKeyBytes, { name: "Ed25519" }, false, ["sign"],
+    );
+    privateKeyBytes.fill(0);
+    const payload = encodeBase64Url(new TextEncoder().encode(canonicalJson(claims)));
+    const signingInput = "t1." + keyId + "." + payload;
+    const signature = new Uint8Array(await crypto.subtle.sign(
+      { name: "Ed25519" }, privateKey, new TextEncoder().encode(signingInput),
+    ));
+    if (signature.byteLength !== 64) throw reject();
+    const token = signingInput + "." + encodeBase64Url(signature);
+    if (token.length > MAX_TOKEN_BYTES) throw reject();
+    return token;
+  } catch {
+    throw reject();
+  } finally {
+    privateKeyBytes?.fill(0);
+  }
+}
+
 export async function verifyMembershipRevocationTransition(registryText, token, nowMs) {
   try {
     if (!Number.isSafeInteger(nowMs) || nowMs < 1 ||

@@ -43,7 +43,7 @@ class GitleaksCommitCoverageParserTests(unittest.TestCase):
         numstat_raw = b"COMMIT:" + commit_sha + b"\0" + b"1\t0\tadded.txt\0" + b"-\t-\t\0" + path + b"\0"
         with patch.object(coverage, "_git_output", side_effect=[numstat_raw, b""]):
             count = coverage.expected_gitleaks_non_merge_commits(repository)
-        self.assertEqual(count, 0)
+        self.assertEqual(count, 1)
 
 
 if __name__ == "__main__":

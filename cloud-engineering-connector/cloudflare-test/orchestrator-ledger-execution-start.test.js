@@ -5,6 +5,7 @@ import { createAgentWorkerAssertion } from "../orchestrator-worker-identity.js";
 import { createTenantDirectoryAdminAssertion } from "../identity/tenant-directory-assertion.js";
 import { createTenantDirectoryAdapters } from "../identity/tenant-directory-adapter.js";
 import { createTaskWithAdmission } from "./task-admission-test-helper.js";
+import { configureMembershipRevocationTransitionSigner } from "./membership-revocation-test-helper.js";
 
 const KEY_SET = JSON.stringify({ test: "a".repeat(64) });
 const TENANT_ID = "tenant-execution-start";
@@ -102,6 +103,10 @@ function startReceiptRows(instance, taskId) {
 }
 
 async function revokeAdmissionMembership(receipt, now) {
+  await configureMembershipRevocationTransitionSigner(
+    receipt.tenantId,
+    "orchestrator-ledger-execution-start-test-key",
+  );
   const adapters = createTenantDirectoryAdapters(env.TENANT_DIRECTORY, receipt.tenantId);
   const target = {
     principalId: receipt.principalId,

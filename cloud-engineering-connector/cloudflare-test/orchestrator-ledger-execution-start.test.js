@@ -603,7 +603,7 @@ describe("OrchestratorLedger atomic execution-start reservation", () => {
         "SELECT task_id FROM orchestrator_claim_candidates WHERE task_id = ?",
         staleTaskId,
       ).toArray()).toHaveLength(1);
-      expect(leaseRow(instance, staleTaskId)).toMatchObject({ worker_id: null, lease_until: 0 });
+      expect(leaseRow(instance, staleTaskId)).toBeNull();
       expect(leaseRow(instance, runnableTaskId)).toMatchObject({ worker_id: WORKER_ID });
     });
   });

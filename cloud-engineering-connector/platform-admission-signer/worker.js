@@ -1,3 +1,4 @@
+import { compareCanonicalStrings } from "../orchestrator-protocol.js";
 import {
   createTaskAdmissionGrant,
   decodeTaskAdmissionGrantClaims,
@@ -63,8 +64,8 @@ function validateStatusEntry(entry, nowMs) {
 function validateProofKeyStatus(publicKeysRaw, statusRaw, nowMs) {
   const keys = parseRecord(publicKeysRaw, "SIGNER_NOT_CONFIGURED");
   const statuses = parseRecord(statusRaw, "SIGNER_NOT_CONFIGURED");
-  const keyIds = Object.keys(keys).sort();
-  const statusIds = Object.keys(statuses).sort();
+  const keyIds = Object.keys(keys).sort(compareCanonicalStrings);
+  const statusIds = Object.keys(statuses).sort(compareCanonicalStrings);
   if (keyIds.length === 0 || keyIds.length > 4 ||
       keyIds.length !== statusIds.length ||
       keyIds.some((keyId, index) => keyId !== statusIds[index])) {
@@ -159,7 +160,7 @@ async function digestText(value) {
 function canonicalize(value) {
   if (Array.isArray(value)) return value.map(canonicalize);
   if (isRecord(value)) {
-    return Object.fromEntries(Object.keys(value).sort().map(key => [key, canonicalize(value[key])]));
+    return Object.fromEntries(Object.keys(value).sort(compareCanonicalStrings).map(key => [key, canonicalize(value[key])]));
   }
   return value;
 }
@@ -248,10 +249,10 @@ export class AdmissionIssuanceRegistry {
       const expectedKeys = ["directory", "scheduler", "signer"];
       if (Object.keys(input).length !== 3 ||
           !isRecord(input.versions) ||
-          Object.keys(input.versions).sort().join(",") !== expectedKeys.join(",") ||
+          Object.keys(input.versions).sort(compareCanonicalStrings).join(",") !== expectedKeys.join(",") ||
           expectedKeys.some(key => !Number.isSafeInteger(input.versions[key]) || input.versions[key] < 1) ||
           !isRecord(input.fingerprints) ||
-          Object.keys(input.fingerprints).sort().join(",") !== expectedKeys.join(",") ||
+          Object.keys(input.fingerprints).sort(compareCanonicalStrings).join(",") !== expectedKeys.join(",") ||
           expectedKeys.some(key => typeof input.fingerprints[key] !== "string" || !SHA256.test(input.fingerprints[key]))) {
         return jsonError(400, "KEYSET_VERSION_INVALID", "The keyset version record is invalid.");
       }
@@ -302,10 +303,10 @@ export class AdmissionIssuanceRegistry {
         !Number.isSafeInteger(input.expiresAt) || input.expiresAt < 1 ||
         input.expiresAt > Math.floor(Date.now() / 1000) + MAX_GRANT_LIFETIME_SECONDS ||
         !isRecord(input.keysetVersions) ||
-        Object.keys(input.keysetVersions).sort().join(",") !== "directory,scheduler,signer" ||
+        Object.keys(input.keysetVersions).sort(compareCanonicalStrings).join(",") !== "directory,scheduler,signer" ||
         Object.values(input.keysetVersions).some(version => !Number.isSafeInteger(version) || version < 1) ||
         !isRecord(input.keysetFingerprints) ||
-        Object.keys(input.keysetFingerprints).sort().join(",") !== "directory,scheduler,signer" ||
+        Object.keys(input.keysetFingerprints).sort(compareCanonicalStrings).join(",") !== "directory,scheduler,signer" ||
         Object.values(input.keysetFingerprints).some(fingerprint => typeof fingerprint !== "string" || !SHA256.test(fingerprint))) {
       return jsonError(400, "REGISTRY_INPUT_INVALID", "The issuance registry input is invalid.");
     }

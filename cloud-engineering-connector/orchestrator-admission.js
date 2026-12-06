@@ -1,5 +1,5 @@
 import { TASK_STATES } from "./orchestrator-core.js";
-import { canonicalJson, sha256Canonical } from "./orchestrator-protocol.js";
+import { canonicalJson, compareCanonicalStrings, sha256Canonical } from "./orchestrator-protocol.js";
 
 const IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/;
 const KEY_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
@@ -338,8 +338,8 @@ function parseKeyStatusSet(publicKeySet, statusSet, nowMs) {
       (Object.getPrototypeOf(statuses) !== Object.prototype && Object.getPrototypeOf(statuses) !== null)) {
     throw reject();
   }
-  const keyIds = Object.keys(keyRing).sort();
-  const statusIds = Object.keys(statuses).sort();
+  const keyIds = Object.keys(keyRing).sort(compareCanonicalStrings);
+  const statusIds = Object.keys(statuses).sort(compareCanonicalStrings);
   if (keyIds.length !== statusIds.length ||
       keyIds.some((keyId, index) => keyId !== statusIds[index])) throw reject();
 
@@ -509,8 +509,8 @@ async function verifySignedAdmissionProof(publicKeySet, token, prefix, issuer, a
   const payloadText = new TextDecoder("utf-8", { fatal: true }).decode(payloadBytes);
   const claims = JSON.parse(payloadText);
   if (!isRecord(claims) || canonicalJson(claims) !== payloadText) throw reject();
-  const keys = Object.keys(claims).sort();
-  const expectedKeys = [...requiredKeys].sort();
+  const keys = Object.keys(claims).sort(compareCanonicalStrings);
+  const expectedKeys = [...requiredKeys].sort(compareCanonicalStrings);
   if (keys.length !== expectedKeys.length ||
       keys.some((key, index) => key !== expectedKeys[index])) throw reject();
   if (claims.v !== 1 || claims.iss !== issuer || claims.aud !== audience) throw reject();
@@ -708,7 +708,7 @@ export function decodeTaskAdmissionGrantClaims(token) {
     const payloadText = new TextDecoder("utf-8", { fatal: true }).decode(payloadBytes);
     const claims = JSON.parse(payloadText);
     if (!isRecord(claims) || canonicalJson(claims) !== payloadText) throw reject();
-    const keys = Object.keys(claims).sort();
+    const keys = Object.keys(claims).sort(compareCanonicalStrings);
     if (keys.length !== CLAIM_KEYS.length ||
         keys.some((key, index) => key !== CLAIM_KEYS[index]) ||
         claims.v !== 1 || claims.iss !== "platform-admission-signer" ||
@@ -780,7 +780,7 @@ export async function verifyTaskAdmissionGrant(publicKeySet, token, expected, ke
     const payloadText = new TextDecoder("utf-8", { fatal: true }).decode(payloadBytes);
     const claims = JSON.parse(payloadText);
     if (!isRecord(claims) || canonicalJson(claims) !== payloadText) throw reject();
-    const claimKeys = Object.keys(claims).sort();
+    const claimKeys = Object.keys(claims).sort(compareCanonicalStrings);
     if (claimKeys.length !== CLAIM_KEYS.length ||
         claimKeys.some((key, index) => key !== CLAIM_KEYS[index])) throw reject();
     if (claims.v !== 1 || claims.iss !== "platform-admission-signer" ||

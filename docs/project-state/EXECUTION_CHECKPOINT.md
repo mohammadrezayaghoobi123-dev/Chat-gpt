@@ -59,7 +59,7 @@
 - Importance analysis requires `ANTHROPIC_API_KEY`. SQLite dedup is durable; non-production can fall back to process-local memory with no cross-process/restart dedup. Production requires SQLite and an absolute DB path. Session counters and `auto_memory_config` are process-local.
 - Two-phase dedup includes UNKNOWN quarantine and operator resolution in source/tests, but no operational reconciliation has been demonstrated.
 - Hub `BrainClient.delete()` exists, but the MCP tool registry and handler switch do not expose `brain_delete`; Backend has a DELETE route. Record as adapter-surface gap pending product-scope confirmation, not as approved removal.
-- Backend PR #19 adds auth-failure and rate-limit audit events only. The Brain API still has a shared Bearer token; optional `source.user_id` is caller metadata. Search/recent/stats/delete routes do not enforce tenant-scoped filters. No end-user identity mapping, tenant isolation or production credential lifecycle is established.
+- Backend PR #19 adds auth-failure and rate-limit audit events only. The Brain API still has a shared Bearer token; optional `source.user_id` is caller metadata. Backend `infra/migrations/002_brain_entries_contract.sql` defines `brain_entries` without a `tenant_id` column; search/recent/stats/delete routes do not enforce tenant-scoped filters. No end-user identity mapping, tenant isolation or production credential lifecycle is established.
 - These are candidate source findings, not live deployment claims. Do not expose the Brain service as multi-tenant or production-safe until identity, authorization, tenant-filter, negative-isolation and key-lifecycle tests pass.
 
 
@@ -96,7 +96,7 @@ Next: complete the three-repository capability and contract matrix, starting wit
 - Owner decision MB-DEC-009 is committed in `OPENCLAW_OPTIONAL_RUNTIME_DECISION.md`, `DECISION_LEDGER.md`, `PROJECT_STATE.md`, the capability registry, and regression register.
 - `CHAT_CONTINUITY_PROTOCOL.md` now requires recovery of the OpenClaw optional-runtime decision record.
 - PR #606 remains OPEN / DRAFT / unmerged; base SHA is `c17d5385a62d2d1ea3be7ff7577b52be7ffafb8b`.
-- Last verified PR head before this checkpoint commit: `87ec2fea93d10f8d35f109acd8bebe5a2dd8b35f`; nine changed files, all documentation. The continuity protocol canonical-record list includes `OPENCLAW_OPTIONAL_RUNTIME_DECISION.md`.
+- Last verified PR head before this checkpoint commit: `3884bc9782d15e4a0a5fa627bfc6fc913f857147`; nine changed files, all documentation. The continuity protocol canonical-record list includes `OPENCLAW_OPTIONAL_RUNTIME_DECISION.md`.
 - No application code, protected contract, Main, Production, secret, or live resource was changed. The decision record, decision ledger, capability registry, regression register, project state, evidence ledger, and continuity protocol were read back from the PR branch.
 - Full-history Gitleaks remains FAILED_CLOSED with six inherited historical findings on exact-head rescan run `47716544268`; source-context triage is provisional because the matched token is redacted. No scanner suppression or allowlist change was made.
 

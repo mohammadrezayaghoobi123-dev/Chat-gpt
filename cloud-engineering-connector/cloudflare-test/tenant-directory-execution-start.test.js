@@ -398,7 +398,7 @@ describe("TenantDirectory execution-start reservation authority", () => {
 
   it("fails closed after the tenant signing key is revoked instead of auto-provisioning a replacement", async () => {
     const {
-      tenantId, projectId, principalId, resourceDigest, now, policy, adapters, firstReservation, first,
+      tenantId, projectId, principalId, action, resourceDigest, now, policy, adapters, firstReservation, first,
     } = await makeActiveReservationScenario({
       tenantId: "tenant-start-key-revoked",
       projectId: "project-start-key-revoked",
@@ -406,8 +406,6 @@ describe("TenantDirectory execution-start reservation authority", () => {
       taskId: "task-start-key-revoked-first",
       resourceLabel: "resource-start-key-revoked",
     });
-    const action = "task.create";
-
     await runInDurableObject(firstReservation.stub, instance => {
       instance.ctx.storage.sql.exec(
         "UPDATE tenant_directory_execution_signing_keys SET status = 'revoked', updated_at = ? WHERE tenant_id = ? AND key_id = ? AND status = 'active'",
@@ -461,7 +459,7 @@ describe("TenantDirectory execution-start reservation authority", () => {
 
   it("does not return a permit when its signing key is revoked during the signer RPC", async () => {
     const {
-      tenantId, projectId, principalId, resourceDigest, now, policy, adapters, firstReservation, first,
+      tenantId, projectId, principalId, action, resourceDigest, now, policy, adapters, firstReservation, first,
     } = await makeActiveReservationScenario({
       tenantId: "tenant-start-key-revoked-in-flight",
       projectId: "project-start-key-revoked-in-flight",

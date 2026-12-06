@@ -25,6 +25,14 @@
 - Full History Secret Scan run `47714121976` started on head `82427e74b634ee4f1ea23a2e31dcbce4a9f517bb`; at checkpoint time it was IN_PROGRESS. No PASS is claimed.
 - Documentation read-back is verified; no runtime tests or end-to-end operational verification are implied.
 
+## Subsequent hostile-review findings
+
+- PR #561 dashboard test blob `e101a920003c1433d5e5559c7802919a168a8299` asserts OpenClaw search returns no module, no OpenClaw module exists, externalAgentRuntime is `excluded`, and the Executor Gateway boundary says no external runtime (test lines 59, 71–79, 83).
+- PR #561 rewrites earlier OpenClaw references in evidence/contract documents as historical-only or superseded.
+- PR #584 independently repeats the OpenClaw exclusion in its PR description and Atomic Integration v2 design.
+- These are explicit scope exclusions, not accidental missing files. They conflict with the preserved owner requirement; do not merge or treat these architecture decisions as accepted.
+- No application code has been changed to restore OpenClaw yet. The safe next action is a narrowly scoped adapter-compatibility repair proposal and tests, without transferring Ledger authority or altering protected API/data contracts.
+
 ## Active workstream
 
 Stage 0 — capability preservation and cross-session continuity.

@@ -41,7 +41,7 @@ def _deleted_paths_by_commit(repository: pathlib.Path) -> set[tuple[bytes, bytes
         repository, "log", "--all", "--no-merges", "--no-renames",
         "--diff-filter=D", "--format=COMMIT:%H", "--name-status", "-z",
     )
-    tokens = raw.split(b"\0")
+    tokens = raw.split(b"\\0")
     deleted_paths: set[tuple[bytes, bytes]] = set()
     current_commit: bytes | None = None
     index = 0
@@ -51,14 +51,30 @@ def _deleted_paths_by_commit(repository: pathlib.Path) -> set[tuple[bytes, bytes
         index += 1
         if not token:
             continue
-        if _COMMIT_MARKER.fullmatch(token):
-            current_commit = token.removeprefix(b"COMMIT:")
-            continue
-        if token != b"D" or current_commit is None or index >= len(tokens):
+
+        # Git may keep the pretty-format record separator as a newline while
+        # NUL-delimiting path records. Accept a commit header and its first
+        # status record in the same token, as well as separate tokens.
+        if token.startswith(b"COMMIT:"):
+            header, separator, remainder = token.partition(b"\\n")
+            if not _COMMIT_MARKER.fullmatch(header):
+                raise CoverageError("Git returned an invalid deletion commit marker")
+            current_commit = header.removeprefix(b"COMMIT:")
+            token = remainder if separator else b""
+            if not token:
+                continue
+
+        if token.startswith(b"D\\t"):
+            path = token[2:]
+        elif token == b"D":
+            if index >= len(tokens):
+                raise CoverageError("Git returned a deletion record without a path")
+            path = tokens[index]
+            index += 1
+        else:
             raise CoverageError("Git returned an invalid whole-file deletion inventory")
-        path = tokens[index]
-        index += 1
-        if not path or _COMMIT_MARKER.fullmatch(path):
+
+        if current_commit is None or not path or _COMMIT_MARKER.fullmatch(path):
             raise CoverageError("Git returned an invalid whole-file deletion path")
         deleted_paths.add((current_commit, path))
 

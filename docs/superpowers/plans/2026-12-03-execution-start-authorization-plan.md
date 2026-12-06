@@ -12,6 +12,10 @@
 
 OpenClaw and all external agent-runtime integration are excluded from this project's current architecture, dependency chain, acceptance criteria, and release gates. This plan covers only the repository's authenticated Executor Gateway, Orchestrator Ledger, TenantDirectory, and isolated signer boundaries. The earlier references to OpenClaw in this historical plan are superseded; no such integration is required or a blocker. Reintroduction requires a separate explicit architecture decision.
 
+## Scheduler source update — 2026-12-06
+
+The earlier dated statements below that no scheduled() entry point exists are historical and superseded by PR #603. The current branch includes a separate platform-admission-scheduler Worker with a scheduled(controller, env) handler, a one-minute Wrangler Cron trigger, and an internal intake route that only enqueues intents. The scheduled processing path creates the scheduler assertion and calls Ledger admission/reconciliation through the internal Durable Object binding. This is source-level provenance evidence only; live Cron dispatch, service bindings, Ledger/TenantDirectory namespaces, and Staging acceptance remain UNKNOWN until separately approved runtime verification.
+
 
 ## Global Constraints
 

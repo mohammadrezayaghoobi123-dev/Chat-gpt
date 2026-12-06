@@ -106,11 +106,12 @@ async function revokeAdmissionMembership(receipt, now) {
   const target = {
     principalId: receipt.principalId,
     expectedVersion: receipt.membershipVersion,
+    transitionId: "execution-start-revocation-" + receipt.taskId,
   };
-  return adapters.provisioningStore.revokeMembership({
+  return adapters.provisioningStore.beginMembershipRevocation({
     assertion: await createTenantDirectoryAdminAssertion(KEY_SET, "test", {
       subject: "tenant-directory-provisioner",
-      operation: "revokeMembership",
+      operation: "beginMembershipRevocation",
       tenantId: receipt.tenantId,
       projectId: null,
       nowMs: now,

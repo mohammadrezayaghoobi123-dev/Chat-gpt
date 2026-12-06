@@ -1542,13 +1542,34 @@ export class TenantDirectory extends DurableObject {
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 50) {
       throw fail("INVALID_TENANT_DIRECTORY_INPUT", "Reconciliation limit must be an integer from 1 to 50.");
     }
+    const after = input?.after ?? null;
+    if (after !== null &&
+        (!after || typeof after !== "object" || Array.isArray(after) ||
+         Object.keys(after).sort().join(",") !== "createdAt,transitionId" ||
+         !Number.isSafeInteger(after.createdAt) || after.createdAt < 1 ||
+         typeof after.transitionId !== "string" || !IDENTIFIER.test(after.transitionId))) {
+      throw fail("INVALID_TENANT_DIRECTORY_INPUT", "Reconciliation cursor must contain a safe createdAt and exact transitionId.");
+    }
+
     const sql = this.ctx.storage.sql;
-    const pending = sql.exec(
-      "SELECT i.transition_id FROM tenant_directory_membership_revocation_intents i " +
-        "LEFT JOIN tenant_directory_membership_revocation_finalizations f ON f.transition_id=i.transition_id " +
-        "WHERE i.tenant_id=? AND f.transition_id IS NULL ORDER BY i.created_at,i.transition_id LIMIT ?",
-      tenantId, limit,
-    ).toArray();
+    const rows = after
+      ? sql.exec(
+          "SELECT i.transition_id,i.created_at FROM tenant_directory_membership_revocation_intents i " +
+            "LEFT JOIN tenant_directory_membership_revocation_finalizations f ON f.transition_id=i.transition_id " +
+            "WHERE i.tenant_id=? AND f.transition_id IS NULL AND " +
+            "(i.created_at>? OR (i.created_at=? AND i.transition_id>?)) " +
+            "ORDER BY i.created_at,i.transition_id LIMIT ?",
+          tenantId, after.createdAt, after.createdAt, after.transitionId, limit + 1,
+        ).toArray()
+      : sql.exec(
+          "SELECT i.transition_id,i.created_at FROM tenant_directory_membership_revocation_intents i " +
+            "LEFT JOIN tenant_directory_membership_revocation_finalizations f ON f.transition_id=i.transition_id " +
+            "WHERE i.tenant_id=? AND f.transition_id IS NULL " +
+            "ORDER BY i.created_at,i.transition_id LIMIT ?",
+          tenantId, limit + 1,
+        ).toArray();
+    const hasMore = rows.length > limit;
+    const pending = rows.slice(0, limit);
     const results = [];
     let finalized = 0;
     let waiting = 0;
@@ -1561,7 +1582,11 @@ export class TenantDirectory extends DurableObject {
         });
         if (result.finalized) finalized += 1;
         else waiting += 1;
-        results.push({ transitionId: row.transition_id, status: result.finalized ? "FINALIZED" : "PENDING", reason: result.reason ?? null });
+        results.push({
+          transitionId: row.transition_id,
+          status: result.finalized ? "FINALIZED" : "PENDING",
+          reason: result.reason ?? null,
+        });
       } catch (error) {
         failed += 1;
         results.push({
@@ -1571,11 +1596,16 @@ export class TenantDirectory extends DurableObject {
         });
       }
     }
+    const last = pending.at(-1);
     return {
       examined: pending.length,
       finalized,
       pending: waiting,
       failed,
+      hasMore,
+      nextCursor: hasMore && last
+        ? { createdAt: last.created_at, transitionId: last.transition_id }
+        : null,
       results,
     };
   }

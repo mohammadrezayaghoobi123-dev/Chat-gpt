@@ -35,20 +35,6 @@ def _git_output(repository: pathlib.Path, *args: str, timeout: int = 120) -> byt
     return result.stdout
 
 
-_ARCHIVE_SUFFIXES = (
-    b".7z", b".bz2", b".br", b".gz", b".lz4", b".lz", b".mz",
-    b".rar", b".sz", b".tar", b".xz", b".zz", b".zst", b".zip",
-)
-
-
-def _is_archive_path(path: bytes) -> bool:
-    # Gitleaks 8.30.1 calls mholt/archives Identify(path, nil), which is
-    # filename-based. Mirror the pinned mholt/archives v0.1.5 registered
-    # extensions rather than guessing from blob magic bytes.
-    basename = path.replace(b"\\", b"/").rsplit(b"/", 1)[-1].lower()
-    return any(basename.endswith(suffix) for suffix in _ARCHIVE_SUFFIXES)
-
-
 def _git_path_exists(repository: pathlib.Path, commit: bytes, path: bytes) -> bool:
     commit_text = commit.decode("ascii")
     path_text = path.decode("utf-8", errors="surrogateescape")
@@ -123,19 +109,27 @@ def expected_gitleaks_non_merge_commits(repository: pathlib.Path) -> int:
         path_field = token[match.end():]
 
         if additions == b"-" and deletions == b"-":
-            # With -z, Git emits the binary pathname as a separate NUL token.
-            if path_field:
-                path = path_field
-            else:
+            # Gitleaks 8.30.1 defaults max-archive-depth to zero. Binary
+            # fragments are therefore excluded, including archive files.
+            # With -z, consume the separate pathname token before continuing.
+            if not path_field:
                 if index >= len(tokens):
                     raise CoverageError("Git returned a binary numstat record without a path")
                 path = tokens[index]
                 index += 1
                 if not path or _COMMIT_MARKER.fullmatch(path):
                     raise CoverageError("Git returned an invalid binary numstat path")
-            if _is_archive_path(path) and _git_path_exists(repository, current_commit, path):
-                current_has_fragment = True
-        elif additions.isdigit() and int(additions) > 0:
+            continue
+
+        if not path_field:
+            raise CoverageError("Git returned a text numstat record without a path")
+        has_text_delta = (
+            (additions.isdigit() and int(additions) > 0) or
+            (deletions.isdigit() and int(deletions) > 0)
+        )
+        if has_text_delta and _git_path_exists(repository, current_commit, path_field):
+            # Gitleaks skips whole-file deletions but still yields modified
+            # text files whose diff contains only removed lines.
             current_has_fragment = True
 
     if current_commit is not None and current_has_fragment:

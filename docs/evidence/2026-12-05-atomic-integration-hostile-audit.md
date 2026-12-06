@@ -1,5 +1,8 @@
 # Atomic Integration v2 — Hostile PR Topology and Contract Audit
 
+> **Historical evidence notice (2026-12-06):** This file records a prior source/PR snapshot. The owner has removed OpenClaw from the current architecture, integration requirements, acceptance criteria, and dependency graph. Any OpenClaw references below are retained only for historical audit provenance and are not current components, blockers, or authorization.
+
+
 - Observation date: 2026-12-05
 - Audit branch: `integration/atomic-integration-v2-20261205`
 - Scope: read-only GitHub inspection of open PR metadata, selected PR bodies, dependency declarations, and exact refs.

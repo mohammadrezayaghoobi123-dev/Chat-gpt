@@ -249,10 +249,14 @@ test("owner-approved revocation policy keeps 30-second reservations and immediat
 
 test("Backend PR #2 and Hub PR #54 evidence pins are not conflated", () => {
   const backend = dashboardModel.snapshot.candidates.find((item) => item.name === "Master_Brain PR #2");
+  const backendAudit = dashboardModel.snapshot.candidates.find((item) => item.name === "Master_Brain PR #19");
   const hub = dashboardModel.snapshot.candidates.find((item) => item.name === "MCP Hub PR #54");
+  const semanticReview = dashboardModel.snapshot.candidates.find((item) => item.name === "MCP Hub PR #55");
   assert.equal(backend.ref, "fa99a5e662d8c6d903296af4ee670beb4131df6a");
-  assert.equal(hub.ref, "912a33471f044bc565e1b0d52d1dd687c2a2b611");
-  assert.match(hub.evidence, /6efbaa/);
+  assert.equal(backendAudit.ref, "5befeb7d08cc9c268e8025b8ff49d2c649268453");
+  assert.equal(hub.ref, "7ec71e1538de83d657a9ef645892ec45c33a55f2");
+  assert.equal(semanticReview.ref, "82d6c64aeccdf892e1d52b852bfdacf22c027f75");
+  assert.match(hub.evidence, /5befeb7d08cc9c268e8025b8ff49d2c649268453/);
   assert.match(hub.evidence, /BrainClient only/);
   assert.match(reviewerWorkflowEvidence, /does not prove tenant isolation/);
 });

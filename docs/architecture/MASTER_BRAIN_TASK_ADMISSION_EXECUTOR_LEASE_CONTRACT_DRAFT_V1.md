@@ -82,7 +82,7 @@ Transition to `VERIFYING` is unavailable until an artifact-manifest verifier is 
 
 ## 7. Internal hostile verification
 
-No independent human reviewer is a prerequisite. Before activation, record separate internal passes for:
+No independent human reviewer is assumed or required by this workflow. Before activation, record separate internal passes for:
 
 1. Contract consistency and field ownership.
 2. Adversarial falsification and counterexamples.

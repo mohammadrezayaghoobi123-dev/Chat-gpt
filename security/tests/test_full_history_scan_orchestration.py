@@ -286,9 +286,6 @@ class GitleaksNecessityContractTests(unittest.TestCase):
         self.assertTrue(verify_necessity_report(manifest, manifest[:-1]))
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class GitleaksCommitCoverageTests(unittest.TestCase):
     def setUp(self):
@@ -300,15 +297,15 @@ class GitleaksCommitCoverageTests(unittest.TestCase):
         self.git("init", "-q", "-b", "main")
         self.git("config", "user.name", "Coverage Test")
         self.git("config", "user.email", "coverage@example.invalid")
-        (self.repository / "tracked.txt").write_text("root\\n", encoding="utf-8")
+        (self.repository / "tracked.txt").write_text("root\n", encoding="utf-8")
         self.git("add", "tracked.txt")
         self.git("commit", "-qm", "root")
         self.git("commit", "--allow-empty", "-qm", "empty commit")
-        (self.repository / "tracked.txt").write_text("root\\nmain change\\n", encoding="utf-8")
+        (self.repository / "tracked.txt").write_text("root\nmain change\n", encoding="utf-8")
         self.git("commit", "-qam", "main change")
         self.git("branch", "feature")
         self.git("checkout", "-q", "feature")
-        (self.repository / "feature.txt").write_text("feature\\n", encoding="utf-8")
+        (self.repository / "feature.txt").write_text("feature\n", encoding="utf-8")
         self.git("add", "feature.txt")
         self.git("commit", "-qm", "feature change")
         self.git("checkout", "-q", "main")
@@ -344,23 +341,27 @@ class GitleaksCommitCoverageTests(unittest.TestCase):
         )
 
     def test_accepts_exact_changed_non_merge_commit_count(self):
-        result = self.run_verifier("INFO 3 commits scanned.\\nINFO no leaks found\\n")
+        result = self.run_verifier("INFO 3 commits scanned.\nINFO no leaks found\n")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("expected_changed_non_merge=3 observed=3", result.stdout)
 
     def test_rejects_gitleaks_count_that_does_not_cover_changed_commits(self):
-        result = self.run_verifier("INFO 2 commits scanned.\\nINFO no leaks found\\n")
+        result = self.run_verifier("INFO 2 commits scanned.\nINFO no leaks found\n")
         self.assertEqual(result.returncode, 1)
         self.assertIn("expected 3 changed non-merge commits, observed 2", result.stderr)
 
     def test_rejects_missing_or_ambiguous_scan_count(self):
-        for log_text in ("INFO no leaks found\\n", "1 commits scanned.\\n2 commits scanned.\\n"):
+        for log_text in ("INFO no leaks found\n", "1 commits scanned.\n2 commits scanned.\n"):
             with self.subTest(log_text=log_text):
                 result = self.run_verifier(log_text)
                 self.assertEqual(result.returncode, 1)
                 self.assertIn("exactly one commit-scan count", result.stderr)
 
     def test_rejects_zero_commits_scanned(self):
-        result = self.run_verifier("INFO 0 commits scanned.\\n")
+        result = self.run_verifier("INFO 0 commits scanned.\n")
         self.assertEqual(result.returncode, 1)
         self.assertIn("reported zero commits scanned", result.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

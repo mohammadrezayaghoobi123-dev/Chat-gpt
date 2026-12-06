@@ -241,7 +241,7 @@ test("owner-approved revocation policy keeps 30-second reservations and immediat
   assert.equal(candidates["Chat-gpt PR #578"].ref, "241be44d34dd8cb503e35a680ab0983f60719500");
   assert.match(snapshot, /24 ahead \/ 20 behind/);
   assert.match(snapshot, /no exact-head CI or push runs/);
-  assert.match(snapshot, /no TenantDirectory finalization method/);
+  assert.match(snapshot, /No TenantDirectory finalization method/);
   assert.match(snapshot, /authenticated Ledger receipt verification/);
   assert.match(reviewerWorkflowEvidence, /Owner decision: bounded reservation plus independent immediate revocation/);
   assert.match(reviewerWorkflowEvidence, /complementary/);

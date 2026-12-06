@@ -74,6 +74,6 @@ Next: triage the six Gitleaks matches and rerun the full-history scan on the fin
 - Owner decision MB-DEC-009 is committed in `OPENCLAW_OPTIONAL_RUNTIME_DECISION.md`, `DECISION_LEDGER.md`, `PROJECT_STATE.md`, the capability registry, and regression register.
 - `CHAT_CONTINUITY_PROTOCOL.md` now requires recovery of the OpenClaw optional-runtime decision record.
 - PR #606 remains OPEN / DRAFT / unmerged; base SHA is `c17d5385a62d2d1ea3be7ff7577b52be7ffafb8b`.
-- Last verified PR head before this checkpoint commit: `93ea43d7cba99331d9e4d64cf848acb202ee88d4`; nine changed files, all documentation.
-- No application code, protected contract, Main, Production, secret, or live resource was changed.
+- Last verified PR head before this checkpoint commit: `c16e4f03982178b468f10c776acc5f7cdbc8e7e2`; nine changed files, all documentation. The continuity protocol canonical-record list now includes `OPENCLAW_OPTIONAL_RUNTIME_DECISION.md`.
+- No application code, protected contract, Main, Production, secret, or live resource was changed. The decision record, decision ledger, capability registry, regression register, project state, evidence ledger, and continuity protocol were read back from the PR branch.
 - Full-history Gitleaks remains FAILED_CLOSED with six historical findings on run `47714360396`; exact-head rescan and safe triage remain mandatory.

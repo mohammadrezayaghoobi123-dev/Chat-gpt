@@ -751,6 +751,20 @@ export class TenantDirectory extends DurableObject {
         "WHERE transition_id=NEW.transition_id OR receipt_id=NEW.receipt_id) " +
         "BEGIN SELECT RAISE(ABORT, 'TENANT_DIRECTORY_REVOCATION_FINALIZATION_IMMUTABLE'); END",
       );
+      sql.exec(
+        "CREATE TRIGGER IF NOT EXISTS tenant_directory_membership_revocation_finalizations_insert_guard " +
+        "BEFORE INSERT ON tenant_directory_membership_revocation_finalizations " +
+        "WHEN NOT EXISTS (" +
+        "SELECT 1 FROM tenant_directory_membership_revocation_intents i " +
+        "JOIN tenant_memberships m ON m.tenant_id=i.tenant_id AND m.membership_id=i.membership_id AND m.principal_id=i.principal_id " +
+        "JOIN tenant_directory_membership_authorization_epochs e ON e.tenant_id=i.tenant_id AND e.membership_id=i.membership_id AND e.principal_id=i.principal_id " +
+        "WHERE i.transition_id=NEW.transition_id AND i.tenant_id=NEW.tenant_id AND i.membership_id=NEW.membership_id " +
+        "AND i.principal_id=NEW.principal_id AND i.previous_membership_version=NEW.previous_membership_version " +
+        "AND i.next_membership_version=NEW.membership_version AND i.previous_authorization_epoch=NEW.previous_authorization_epoch " +
+        "AND i.next_authorization_epoch=NEW.authorization_epoch AND m.status='revoked' AND m.version=NEW.membership_version " +
+        "AND e.authorization_epoch=NEW.authorization_epoch) " +
+        "BEGIN SELECT RAISE(ABORT, 'TENANT_DIRECTORY_REVOCATION_FINALIZATION_REJECTED'); END",
+      );
       if (!applied) {
         sql.exec(
           "INSERT INTO tenant_directory_schema_migrations(version, applied_at) VALUES(11, ?)",
@@ -765,9 +779,9 @@ export class TenantDirectory extends DurableObject {
       "SELECT name FROM sqlite_master WHERE type='trigger' AND name IN (" +
       "'tenant_directory_membership_revocation_finalizations_no_update'," +
       "'tenant_directory_membership_revocation_finalizations_no_delete'," +
-      "'tenant_directory_membership_revocation_finalizations_no_replace')",
+      "'tenant_directory_membership_revocation_finalizations_no_replace',\n      \'tenant_directory_membership_revocation_finalizations_insert_guard\')",
     ).toArray();
-    if (finalizationTable.length !== 1 || finalizationGuards.length !== 3) {
+    if (finalizationTable.length !== 1 || finalizationGuards.length !== 4) {
       throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "Schema version 11 requires immutable Ledger receipt finalization storage.");
     }
   }
@@ -826,7 +840,7 @@ export class TenantDirectory extends DurableObject {
       Boolean(membershipRevocationIntentTable) && membershipRevocationGuards.length === 6 &&
       !missingMembershipAuthorizationEpoch;
     const membershipRevocationFinalizationIntegrity = Boolean(finalizationTable) &&
-      finalizationGuards.length === 3;
+      finalizationGuards.length === 4;
     return {
       ok: Number(row.version) === 11 && Boolean(reservationTable) && Boolean(signingKeyTable) &&
         Boolean(rotationTable) && verifyGraceColumn && Boolean(rewrapTable) &&

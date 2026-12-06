@@ -158,6 +158,27 @@ test("Executor claim authenticates per-worker credential and mints a scope-bound
   assert.equal(verified.subject, WORKER_ID);
 });
 
+test("Executor discovery claim projects the Ledger-selected Task without a requested taskId", async () => {
+  const { env, calls } = makeEnv();
+  const response = await worker.fetch(request("/v1/executor/claim", {
+    tenantId: TENANT_ID,
+    projectId: PROJECT_ID,
+    claimOperationId: CLAIM_OPERATION_ID,
+    leaseMs: 30_000,
+  }), env);
+  assert.equal(response.status, 200, JSON.stringify(await response.clone().json()));
+  const body = await response.json();
+  assert.equal(body.claimed, true);
+  assert.equal(body.task.taskId, TASK_ID);
+  assert.equal(body.task.tenantId, TENANT_ID);
+  assert.equal(body.task.projectId, PROJECT_ID);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0][0], "claimTask");
+  assert.equal(Object.prototype.hasOwnProperty.call(calls[0][1], "taskId"), false);
+  assert.equal(calls[0][1].tenantId, TENANT_ID);
+  assert.equal(calls[0][1].projectId, PROJECT_ID);
+});
+
 test("Executor claim preserves the legacy zero default when Task JSON omits agentRound", async () => {
   const { env } = makeEnv({
     ledger: {

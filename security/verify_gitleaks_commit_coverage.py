@@ -98,6 +98,7 @@ def _binary_paths_by_commit(repository: pathlib.Path) -> set[tuple[bytes, bytes]
     current_commit: bytes | None = None
     rename_paths_remaining = 0
     rename_paths: list[bytes] = []
+    rename_is_binary = False
 
     for token in raw.split(b"\0"):
         if _COMMIT_MARKER.fullmatch(token):
@@ -112,8 +113,10 @@ def _binary_paths_by_commit(repository: pathlib.Path) -> set[tuple[bytes, bytes]
             rename_paths_remaining -= 1
             if rename_paths_remaining == 0:
                 assert current_commit is not None
-                binary_paths.add((current_commit, rename_paths[-1]))
+                if rename_is_binary:
+                    binary_paths.add((current_commit, rename_paths[-1]))
                 rename_paths = []
+                rename_is_binary = False
             continue
         if current_commit is None:
             raise CoverageError("Git returned numstat data outside a commit record")
@@ -122,12 +125,12 @@ def _binary_paths_by_commit(repository: pathlib.Path) -> set[tuple[bytes, bytes]
             raise CoverageError("Git returned an unrecognized numstat record")
         additions, deletions = match.group(1), match.group(2)
         path_field = token[match.end():]
-        if additions == b"-" and deletions == b"-":
-            if path_field:
-                binary_paths.add((current_commit, path_field))
-            else:
-                rename_paths_remaining = 2
-                rename_paths = []
+        if not path_field:
+            rename_paths_remaining = 2
+            rename_paths = []
+            rename_is_binary = additions == b"-" and deletions == b"-"
+        elif additions == b"-" and deletions == b"-":
+            binary_paths.add((current_commit, path_field))
 
     if rename_paths_remaining:
         raise CoverageError("Git returned an incomplete binary rename/copy record")

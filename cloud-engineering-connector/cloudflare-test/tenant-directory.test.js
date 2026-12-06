@@ -498,7 +498,7 @@ describe("persistent Tenant Directory", () => {
     });
 
     expect(migrated).toEqual({
-      schema: { ok: true, schemaVersion: 10, membershipRevocationIntegrity: true },
+      schema: { ok: true, schemaVersion: 11, membershipRevocationIntegrity: true, membershipRevocationFinalizationIntegrity: true },
       epochTablePresent: true,
       initialEpoch: 1,
       preservedEpoch: 7,
@@ -548,7 +548,7 @@ describe("persistent Tenant Directory", () => {
     expect(outcome).toEqual({
       errorCode: "TENANT_DIRECTORY_SCHEMA_CORRUPT",
       epochCount: 0,
-      schema: { ok: true, schemaVersion: 10, membershipRevocationIntegrity: true },
+      schema: { ok: true, schemaVersion: 11, membershipRevocationIntegrity: true, membershipRevocationFinalizationIntegrity: true },
     });
   });
 
@@ -602,7 +602,7 @@ describe("persistent Tenant Directory", () => {
     });
 
     const stub = env.TENANT_DIRECTORY.get(env.TENANT_DIRECTORY.idFromName(tenantId));
-    await expect(stub.ping()).resolves.toMatchObject({ ok: true, schemaVersion: 10 });
+    await expect(stub.ping()).resolves.toMatchObject({ ok: true, schemaVersion: 11, membershipRevocationFinalizationIntegrity: true });
   });
 
   it("advances each distinct policy scope once when membership is revoked", async () => {
@@ -902,7 +902,7 @@ describe("persistent Tenant Directory", () => {
         tenantId, "project-migration", principalId, "project.read",
       ).one().epoch),
     }));
-    expect(state.ping).toMatchObject({ ok: true, schemaVersion: 10, membershipRevocationIntegrity: true });
+    expect(state.ping).toMatchObject({ ok: true, schemaVersion: 11, membershipRevocationIntegrity: true, membershipRevocationFinalizationIntegrity: true });
     expect(state.epoch).toBe(1);
 
     await runInDurableObject(stub, instance => {
@@ -935,7 +935,7 @@ describe("persistent Tenant Directory", () => {
     const tenantId = "tenant-epoch-schema-corruption";
     const stub = env.TENANT_DIRECTORY.get(env.TENANT_DIRECTORY.idFromName(tenantId));
     await runInDurableObject(stub, instance => {
-      expect(instance.ping()).toMatchObject({ ok: true, schemaVersion: 10, membershipRevocationIntegrity: true });
+      expect(instance.ping()).toMatchObject({ ok: true, schemaVersion: 11, membershipRevocationIntegrity: true, membershipRevocationFinalizationIntegrity: true });
       instance.ctx.storage.sql.exec("DROP TABLE tenant_policy_scope_epochs");
     });
     await expect(runInDurableObject(stub, instance => instance.ensureSchema()))

@@ -3,13 +3,13 @@
 - **Status:** PROPOSED — NOT APPROVED
 - **Authority:** NONE; design and source/test reconciliation only
 - **Version:** 1.0.0-draft
-- **Date:** 2026-12-06
+- **Date:** 2026-12-07
 - **Scope:** Chat-gpt OrchestratorLedger and its tenant-scoped Executor Gateway
-- **Architecture decision:** No external agent runtime is part of the current architecture, integration requirements, acceptance criteria, or dependency graph. Reintroduction requires a new explicit owner decision.
+- **Architecture decision:** Owner decision MB-DEC-009 preserves OpenClaw as an optional, deferred runtime adapter. No external runtime is required or activated for this contract/release candidate. Any future adapter must consume this bounded Gateway contract and must not own Ledger Task/Lease/admission/settlement authority.
 
 ## 1. Purpose and non-goals
 
-Define the bounded contract between the Chat-gpt Executor Gateway and the OrchestratorLedger. The Gateway is an authenticated, tenant-scoped Ledger consumer implemented inside the Chat-gpt platform. It is not a second system of record, scheduler, admission authority, signer, reconciliation authority, general-purpose proxy, or external agent runtime.
+Define the bounded contract between the Chat-gpt Executor Gateway and the OrchestratorLedger. The Gateway is an authenticated, tenant-scoped Ledger consumer implemented inside the Chat-gpt platform. It is not a second system of record, scheduler, admission authority, signer, reconciliation authority, general-purpose proxy, or itself an execution runtime. Replaceable runtime adapters may consume its bounded claims without receiving Ledger authority.
 
 This draft does not authorize Task admission, key provisioning, live binding changes, Staging mutation, Production operations, or deployment. Branch-only source and CI do not prove deployed runtime behavior.
 
@@ -96,7 +96,7 @@ An unexecuted or failed pass remains UNKNOWN or DISPUTED. CI on one branch is no
 
 PR #603 is the current combined Executor Gateway/Ledger source candidate. Its branch-only source and exact-head tests support a bounded Gateway design, but the PR remains Draft, open, unmerged, and undeployed. Exact-head CI, security scans, and hostile review must be rerun after every new commit. No live Cloudflare namespace, credential provisioning, Staging acceptance, or Production authority is established.
 
-The previous `MASTER_BRAIN_TASK_ADMISSION_OPENCLAW_LEASE_CONTRACT_DRAFT_V0.md` is historical and superseded by this document. It must not be used as a current dependency or acceptance requirement.
+The previous `MASTER_BRAIN_TASK_ADMISSION_OPENCLAW_LEASE_CONTRACT_DRAFT_V0.md` is superseded as the active contract. Its adapter-specific controls remain historical design input for the optional/deferred runtime boundary under MB-DEC-009; they do not authorize activation or make OpenClaw a critical-path dependency.
 
 ## 9. Activation blockers
 

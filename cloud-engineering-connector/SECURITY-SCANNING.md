@@ -13,7 +13,7 @@ The authenticated Executor Gateway and Orchestrator Ledger in this repository de
 ### Semgrep Community Edition
 
 - Version: `1.188.0`, pinned in the workflow.
-- Rule pack: `p/security-audit`, fetched from the Semgrep Registry endpoint and verified against SHA-256 `4783ea9467af8baeb9d38cc9537dfe60bde84f4347f200e818011761dfe27b49`.
+- Rule pack: `p/security-audit`, fetched from the Semgrep Registry endpoint and verified against SHA-256 `6d2f9a77b0372395072aa859ffd47f57b5851e1511da72a6c1b7ff9898ee1313`.
 - Execution: local CLI in GitHub Actions; the verified JSON snapshot is scanned as a local config. No Semgrep account, API token, or payment card is required.
 - Telemetry: disabled with `--metrics=off`.
 - Initial mode: findings are inventoried in CI logs for baseline triage; scanner execution errors still fail the job.

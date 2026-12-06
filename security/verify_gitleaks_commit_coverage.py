@@ -70,10 +70,10 @@ def verify_coverage(repository: pathlib.Path, scan_log: pathlib.Path) -> tuple[i
     observed = int(matches[0])
     if observed < 1:
         raise CoverageError("Gitleaks reported zero commits scanned")
-    expected = expected_changed_non_merge_commits(repository)
+    expected = expected_added_non_merge_commits(repository)
     if observed != expected:
         raise CoverageError(
-            f"Gitleaks commit coverage mismatch: expected {expected} changed non-merge commits, observed {observed}"
+            f"Gitleaks commit coverage mismatch: expected {expected} non-merge commits with additions, observed {observed}"
         )
     return expected, observed
 

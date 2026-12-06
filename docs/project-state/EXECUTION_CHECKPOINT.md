@@ -52,6 +52,16 @@
 - These are documentation-only commits on the existing PR #606 branch. Main, Production, protected contracts, secrets, and deployments remain untouched.
 - Decision, continuity, search-capability reconciliation, OpenClaw scope reconciliation, and security-triage evidence were committed on the same PR #606 branch. The branch head before this checkpoint refresh was `9d2dfc56a8e43b126fa56892ce0a932efefe0133`, with base `c17d5385a62d2d1ea3be7ff7577b52be7ffafb8b`; the PR still changes nine documentation files only.
 
+
+## Auto-Memory and Brain authority audit — 2026-12-07
+
+- Hub PR #58 source exposes `brain_observe`, but ingestion is explicit: MCP stdio cannot passively observe conversation content; a caller/hook must provide request and response. No real client hook or live ingestion journey is proven.
+- Importance analysis requires `ANTHROPIC_API_KEY`. SQLite dedup is durable; non-production can fall back to process-local memory with no cross-process/restart dedup. Production requires SQLite and an absolute DB path. Session counters and `auto_memory_config` are process-local.
+- Two-phase dedup includes UNKNOWN quarantine and operator resolution in source/tests, but no operational reconciliation has been demonstrated.
+- Hub `BrainClient.delete()` exists, but the MCP tool registry and handler switch do not expose `brain_delete`; Backend has a DELETE route. Record as adapter-surface gap pending product-scope confirmation, not as approved removal.
+- Backend PR #19 adds auth-failure and rate-limit audit events only. The Brain API still has a shared Bearer token; optional `source.user_id` is caller metadata. Search/recent/stats/delete routes do not enforce tenant-scoped filters. No end-user identity mapping, tenant isolation or production credential lifecycle is established.
+- These are candidate source findings, not live deployment claims. Do not expose the Brain service as multi-tenant or production-safe until identity, authorization, tenant-filter, negative-isolation and key-lifecycle tests pass.
+
 ## Active workstream
 
 Stage 0 — capability preservation, cross-repository contract reconciliation, and cross-session continuity.
@@ -62,7 +72,9 @@ Stage 0 — capability preservation, cross-repository contract reconciliation, a
 2. PR #561/#584 must be reconciled so the current deployment profile may omit OpenClaw without permanently excluding the optional adapter architecture.
 3. Semantic search is not implemented: Backend `semantic` returns 501; `hybrid` is lexical/full-text/tag matching. Hub PR #58 narrows only part of its client surface while README/API contract still advertise semantic.
 4. Backend `capabilities.yml` still defines only two repository capabilities and `PROJECT_STATE.md` remains a placeholder; neither is a full product registry.
-5. Capability baseline requires decomposition into atomic implementation and acceptance units; no complete end-to-end operational journey is established.
+5. Auto-Memory requires explicit `brain_observe` invocation and Anthropic API credentials; durable dedup depends on SQLite, while development fallback and per-session counters are process-local.
+6. Backend Brain routes still use shared Bearer authentication with no authenticated user/tenant mapping or tenant-scoped query enforcement; Hub does not expose a `brain_delete` MCP tool.
+7. Capability baseline requires decomposition into atomic implementation and acceptance units; no complete end-to-end operational journey is established.
 
 ## Next safe action
 
@@ -74,7 +86,7 @@ Next: complete the three-repository capability and contract matrix, starting wit
 - Owner decision MB-DEC-009 is committed in `OPENCLAW_OPTIONAL_RUNTIME_DECISION.md`, `DECISION_LEDGER.md`, `PROJECT_STATE.md`, the capability registry, and regression register.
 - `CHAT_CONTINUITY_PROTOCOL.md` now requires recovery of the OpenClaw optional-runtime decision record.
 - PR #606 remains OPEN / DRAFT / unmerged; base SHA is `c17d5385a62d2d1ea3be7ff7577b52be7ffafb8b`.
-- Last verified PR head before this checkpoint commit: `9d2dfc56a8e43b126fa56892ce0a932efefe0133`; nine changed files, all documentation. The continuity protocol canonical-record list includes `OPENCLAW_OPTIONAL_RUNTIME_DECISION.md`.
+- Last verified PR head before this checkpoint commit: `a1e15d88ecb6a5b583ff4dc6f81d922835d3f93e`; nine changed files, all documentation. The continuity protocol canonical-record list includes `OPENCLAW_OPTIONAL_RUNTIME_DECISION.md`.
 - No application code, protected contract, Main, Production, secret, or live resource was changed. The decision record, decision ledger, capability registry, regression register, project state, evidence ledger, and continuity protocol were read back from the PR branch.
 - Full-history Gitleaks remains FAILED_CLOSED with six inherited historical findings on exact-head rescan run `47716544268`; source-context triage is provisional because the matched token is redacted. No scanner suppression or allowlist change was made.
 

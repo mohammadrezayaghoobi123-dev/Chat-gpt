@@ -455,6 +455,59 @@ describe("OrchestratorLedger atomic execution-start reservation", () => {
     });
   });
 
+  it("filters stale VERIFYING candidates when a completed discovery cursor prevents backfill", async () => {
+    const ledger = ledgerFor("execution-start-stale-verifying-candidate-complete-cursor");
+    const verifyingTaskId = "a-stale-verifying-discovery-task";
+    const runnableTaskId = "z-stale-runnable-discovery-task";
+
+    await runInDurableObject(ledger, async instance => {
+      const { now: verifyingNow } = await makeTask(instance, verifyingTaskId);
+      const verifyingRow = instance.ctx.storage.sql.exec(
+        "SELECT task_json FROM orchestrator_tasks WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
+        verifyingTaskId, TENANT_ID, PROJECT_ID,
+      ).toArray()[0];
+      const verifyingTask = JSON.parse(verifyingRow.task_json);
+      verifyingTask.state = "VERIFYING";
+      verifyingTask.version += 1;
+      verifyingTask.updatedAt = verifyingNow + 1;
+      instance.ctx.storage.sql.exec(
+        "UPDATE orchestrator_tasks SET state = ?, version = ?, task_json = ?, updated_at = ? WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
+        verifyingTask.state, verifyingTask.version, JSON.stringify(verifyingTask), verifyingTask.updatedAt,
+        verifyingTaskId, TENANT_ID, PROJECT_ID,
+      );
+
+      const { now: runnableNow } = await makeTask(instance, runnableTaskId);
+      const claimNow = Math.max(verifyingNow + 2, runnableNow + 2, Date.now());
+      const cursorKey = JSON.stringify([WORKER_ID, TENANT_ID, PROJECT_ID]);
+      instance.ctx.storage.sql.exec(
+        "INSERT INTO orchestrator_claim_scan_cursors (executor_id, last_created_at, last_task_id, scan_complete, updated_at, tenant_id, project_id) VALUES (?, ?, ?, 1, ?, ?, ?)",
+        cursorKey, runnableNow, runnableTaskId, claimNow, TENANT_ID, PROJECT_ID,
+      );
+
+      expect(instance.ctx.storage.sql.exec(
+        "SELECT task_id FROM orchestrator_claim_candidates WHERE task_id = ?",
+        verifyingTaskId,
+      ).toArray()).toHaveLength(1);
+
+      const claimOperationId = "claim-stale-verifying-complete-cursor";
+      const assertion = await agentAssertion("claimTask", null, claimNow, claimOperationId);
+      const result = await claim(instance, undefined, claimNow, assertion, 30_000, claimOperationId);
+
+      expect(result).toMatchObject({
+        claimed: true,
+        task: { taskId: runnableTaskId },
+      });
+      // The discovery query must be safe even before the one-time migration
+      // purges a stale row from a Durable Object created by an older schema.
+      expect(instance.ctx.storage.sql.exec(
+        "SELECT task_id FROM orchestrator_claim_candidates WHERE task_id = ?",
+        verifyingTaskId,
+      ).toArray()).toHaveLength(1);
+      expect(leaseRow(instance, verifyingTaskId)).toBeNull();
+      expect(leaseRow(instance, runnableTaskId)).toMatchObject({ worker_id: WORKER_ID });
+    });
+  });
+
   it("requires a signed Directory Start Permit and atomically records it with the first Lease generation", async () => {
     const ledger = ledgerFor("execution-start-valid-atomic");
     await runInDurableObject(ledger, async instance => {

@@ -266,7 +266,7 @@ describe("TenantDirectory execution-start reservation authority", () => {
   });
 
   it("retains one immutable reservation across signer outage and retries the same reservation after recovery", async () => {
-    const { tenantId, projectId, taskId, adapters, reservation } =
+    const { tenantId, projectId, principalId, taskId, now, adapters, reservation } =
       await makeProvisionedReservationScenario({
         tenantId: "tenant-start-signer-outage",
         projectId: "project-start-signer-outage",
@@ -337,7 +337,7 @@ describe("TenantDirectory execution-start reservation authority", () => {
   });
 
   it("preserves a committed reservation when revocation happens afterward and replays the same reservation", async () => {
-    const { tenantId, projectId, taskId, adapters, reservation } =
+    const { tenantId, projectId, principalId, taskId, now, adapters, reservation } =
       await makeProvisionedReservationScenario({
         tenantId: "tenant-start-reserve-first",
         projectId: "project-start-reserve-first",
@@ -398,7 +398,7 @@ describe("TenantDirectory execution-start reservation authority", () => {
 
   it("fails closed after the tenant signing key is revoked instead of auto-provisioning a replacement", async () => {
     const {
-      tenantId, projectId, resourceDigest, now, adapters, firstReservation, first,
+      tenantId, projectId, principalId, resourceDigest, now, policy, adapters, firstReservation, first,
     } = await makeActiveReservationScenario({
       tenantId: "tenant-start-key-revoked",
       projectId: "project-start-key-revoked",
@@ -461,7 +461,7 @@ describe("TenantDirectory execution-start reservation authority", () => {
 
   it("does not return a permit when its signing key is revoked during the signer RPC", async () => {
     const {
-      tenantId, projectId, resourceDigest, now, adapters, firstReservation, first,
+      tenantId, projectId, principalId, resourceDigest, now, policy, adapters, firstReservation, first,
     } = await makeActiveReservationScenario({
       tenantId: "tenant-start-key-revoked-in-flight",
       projectId: "project-start-key-revoked-in-flight",

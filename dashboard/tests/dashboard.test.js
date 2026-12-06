@@ -253,7 +253,7 @@ test("Backend PR #2 and Hub PR #54 evidence pins are not conflated", () => {
 });
 
 test("current architecture evidence pins the exact current Executor candidate", () => {
-  const currentHead = "15c298bb7b7ddeaf70dd7677595e9beb05b3e90b";
+  const currentHead = "a74f12f7103406afead5cb3bde10dbcc791efc61";
   assert.match(dashboardModel.currentArchitecture.evidence, new RegExp(currentHead));
   const gateway = dashboardModel.modules.find((item) => item.id === "executor-gateway");
   assert.ok(gateway);

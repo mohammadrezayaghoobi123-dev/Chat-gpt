@@ -779,7 +779,8 @@ export class TenantDirectory extends DurableObject {
       "SELECT name FROM sqlite_master WHERE type='trigger' AND name IN (" +
       "'tenant_directory_membership_revocation_finalizations_no_update'," +
       "'tenant_directory_membership_revocation_finalizations_no_delete'," +
-      "'tenant_directory_membership_revocation_finalizations_no_replace',\n      \'tenant_directory_membership_revocation_finalizations_insert_guard\')",
+      "'tenant_directory_membership_revocation_finalizations_no_replace'," +
+      "'tenant_directory_membership_revocation_finalizations_insert_guard')",
     ).toArray();
     if (finalizationTable.length !== 1 || finalizationGuards.length !== 4) {
       throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "Schema version 11 requires immutable Ledger receipt finalization storage.");
@@ -834,7 +835,8 @@ export class TenantDirectory extends DurableObject {
       "SELECT name FROM sqlite_master WHERE type='trigger' AND name IN (" +
       "'tenant_directory_membership_revocation_finalizations_no_update'," +
       "'tenant_directory_membership_revocation_finalizations_no_delete'," +
-      "'tenant_directory_membership_revocation_finalizations_no_replace')",
+      "'tenant_directory_membership_revocation_finalizations_no_replace'," +
+      "'tenant_directory_membership_revocation_finalizations_insert_guard')",
     ).toArray();
     const membershipRevocationIntegrity = Boolean(membershipAuthorizationEpochTable) &&
       Boolean(membershipRevocationIntentTable) && membershipRevocationGuards.length === 6 &&

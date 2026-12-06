@@ -77,7 +77,7 @@ GitHub Actions runs the same syntax and contract checks on changes to this dashb
 
 ## Current owner decision — 2026-12-07
 
-Owner decision **MB-DEC-009** preserves OpenClaw as an **optional, deferred runtime adapter**. No active OpenClaw runtime is established, and reliable access has not yet been demonstrated. The current deployment profile may therefore contain no active OpenClaw runtime, but the architecture must not permanently exclude the adapter. The core Master Brain must operate without it.
+Owner decision **MB-DEC-009** preserves OpenClaw as an **optional, deferred runtime adapter**. The decision record is pinned in the [capability-registry candidate](https://github.com/mohammadrezayaghoobi123-dev/Chat-gpt/blob/3f6b13774e70746af33ffac6b44e24909c0a5ef0/docs/project-state/OPENCLAW_OPTIONAL_RUNTIME_DECISION.md). No active OpenClaw runtime is established, and reliable access has not yet been demonstrated. The current deployment profile may therefore contain no active OpenClaw runtime, but the architecture must not permanently exclude the adapter. The core Master Brain must operate without it.
 
 The platform authority boundary remains the tenant-scoped Executor Gateway inside Chat-gpt as a bounded OrchestratorLedger consumer. The Ledger remains the sole owner of Task state, Lease generation, admission receipts and settlement. Any optional runtime adapter must use the shared Task/Identity/Capability/Lease/Result/Audit contracts through the Gateway; it receives no Ledger authority and cannot create a second admission or completion authority.
 

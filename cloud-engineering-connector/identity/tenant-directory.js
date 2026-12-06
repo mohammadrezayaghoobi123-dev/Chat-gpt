@@ -188,6 +188,24 @@ export class TenantDirectory extends DurableObject {
       );
     }
 
+    const finalizationTableBefore = sql.exec(
+      "SELECT name FROM sqlite_master WHERE type='table' AND name='tenant_directory_membership_revocation_finalizations'"
+    ).toArray()[0];
+    const finalizationGuardsBefore = sql.exec(
+      "SELECT name FROM sqlite_master WHERE type='trigger' AND name IN (" +
+      "'tenant_directory_membership_revocation_finalizations_no_update'," +
+      "'tenant_directory_membership_revocation_finalizations_no_delete'," +
+      "'tenant_directory_membership_revocation_finalizations_no_replace'," +
+      "'tenant_directory_membership_revocation_finalizations_insert_guard')"
+    ).toArray();
+    if (schemaVersionBefore >= 11 &&
+        (!finalizationTableBefore || finalizationGuardsBefore.length !== 4)) {
+      throw fail(
+        "TENANT_DIRECTORY_SCHEMA_CORRUPT",
+        "Schema version 11 requires immutable membership revocation finalization storage and all integrity guards."
+      );
+    }
+
     sql.exec(
       "CREATE TABLE IF NOT EXISTS tenant_memberships (" +
       "tenant_id TEXT NOT NULL, principal_id TEXT NOT NULL, membership_id TEXT NOT NULL, role TEXT NOT NULL, " +
@@ -1067,11 +1085,19 @@ export class TenantDirectory extends DurableObject {
         "SELECT transition_id FROM tenant_directory_membership_revocation_intents WHERE tenant_id=? AND membership_id=?",
         tenantId, membershipId,
       ).toArray()[0];
+      if (current?.status === "revoked") {
+        const finalizedRevocation = pendingRevocation && sql.exec(
+          "SELECT transition_id FROM tenant_directory_membership_revocation_finalizations " +
+            "WHERE transition_id=? AND tenant_id=? AND membership_id=? AND principal_id=?",
+          pendingRevocation.transition_id, tenantId, membershipId, principalId,
+        ).toArray()[0];
+        if (finalizedRevocation) {
+          throw fail("TENANT_DIRECTORY_MEMBERSHIP_REVOKED", "A finalized revoked membership is terminal and cannot be reactivated.");
+        }
+        throw fail("TENANT_DIRECTORY_REVOCATION_RECONCILIATION_REQUIRED", "Legacy revoked membership requires Ledger reconciliation before reactivation.");
+      }
       if (pendingRevocation) {
         throw fail("TENANT_DIRECTORY_REVOCATION_PENDING", "Membership cannot be changed while its Ledger revocation fence is pending.");
-      }
-      if (current?.status === "revoked") {
-        throw fail("TENANT_DIRECTORY_REVOCATION_RECONCILIATION_REQUIRED", "Legacy revoked membership requires Ledger reconciliation before reactivation.");
       }
       if (current) {
         const epochRow = sql.exec(
@@ -1160,9 +1186,47 @@ export class TenantDirectory extends DurableObject {
           tenantId, principalId, existingByTransition.membership_id,
         ).toArray()[0];
         const epoch = sql.exec(
-          "SELECT authorization_epoch FROM tenant_directory_membership_authorization_epochs WHERE tenant_id=? AND membership_id=?",
-          tenantId, existingByTransition.membership_id,
+          "SELECT authorization_epoch FROM tenant_directory_membership_authorization_epochs WHERE tenant_id=? AND membership_id=? AND principal_id=?",
+          tenantId, existingByTransition.membership_id, principalId,
         ).toArray()[0];
+        const finalization = sql.exec(
+          "SELECT * FROM tenant_directory_membership_revocation_finalizations WHERE transition_id=?",
+          transitionId,
+        ).toArray()[0];
+        if (finalization) {
+          if (membership?.status !== "revoked" ||
+              membership.version !== existingByTransition.next_membership_version ||
+              epoch?.authorization_epoch !== existingByTransition.next_authorization_epoch ||
+              finalization.tenant_id !== tenantId ||
+              finalization.membership_id !== existingByTransition.membership_id ||
+              finalization.principal_id !== principalId ||
+              finalization.previous_membership_version !== existingByTransition.previous_membership_version ||
+              finalization.membership_version !== existingByTransition.next_membership_version ||
+              finalization.previous_authorization_epoch !== existingByTransition.previous_authorization_epoch ||
+              finalization.authorization_epoch !== existingByTransition.next_authorization_epoch ||
+              typeof finalization.receipt_id !== "string" || !IDENTIFIER.test(finalization.receipt_id) ||
+              typeof finalization.transition_key_id !== "string" || !IDENTIFIER.test(finalization.transition_key_id) ||
+              typeof finalization.payload_digest !== "string" || !SHA256.test(finalization.payload_digest) ||
+              !Number.isSafeInteger(finalization.fenced_lease_count) || finalization.fenced_lease_count < 0 ||
+              !Number.isSafeInteger(finalization.committed_at) || finalization.committed_at < 1 ||
+              !Number.isSafeInteger(finalization.finalized_at) || finalization.finalized_at < 1) {
+            throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "Finalized revocation replay does not match its immutable Ledger receipt and membership state.");
+          }
+          return {
+            pending: false,
+            finalized: true,
+            replay: true,
+            tenantId,
+            principalId,
+            membershipId: existingByTransition.membership_id,
+            previousMembershipVersion: existingByTransition.previous_membership_version,
+            membershipVersion: finalization.membership_version,
+            authorizationEpoch: finalization.authorization_epoch,
+            transitionId,
+            receiptId: finalization.receipt_id,
+            finalizedAt: finalization.finalized_at,
+          };
+        }
         if (membership?.status !== "suspended" ||
             membership.version !== existingByTransition.next_membership_version ||
             epoch?.authorization_epoch !== existingByTransition.next_authorization_epoch) {
@@ -1307,6 +1371,7 @@ export class TenantDirectory extends DurableObject {
         affectedPolicyScopes,
       };
     });
+    if (pending.finalized) return pending;
     const transitionAssertion = await createMembershipRevocationTransitionAssertion({
       keyId: this.env?.TENANT_AUTHORIZATION_TRANSITION_SIGNING_KEY_ID,
       privateKeyPkcs8B64Url: this.env?.TENANT_AUTHORIZATION_TRANSITION_SIGNING_PRIVATE_KEY_PKCS8_B64URL,

@@ -8,12 +8,13 @@ VALIDATOR_SCRIPT="${VALIDATOR_SCRIPT:-security/validate_gitleaks_allowlists.py}"
 TEMP_ROOT="${TMPDIR:-${RUNNER_TEMP:-/tmp}}"
 workspace="$(mktemp -d "${TEMP_ROOT%/}/gitleaks-history.XXXXXXXX")"
 full_report="$workspace/full-history-redacted.json"
+scan_log="$workspace/full-history-gitleaks.log"
 # The previous one-scan/13-line diagnostic is not the reviewed 16-scan
 # legacy allowlist matrix and must not be reported as a necessity proof.
 trap 'rm -rf "$workspace"' EXIT
 
 if "$GITLEAKS_BIN" git --config .gitleaks.toml --redact --exit-code 2 \
-  --report-format json --report-path "$full_report" --log-opts="--all" .; then
+  --report-format json --report-path "$full_report" --log-opts="--all" . 2>&1 | tee "$scan_log"; then
   baseline_status=0
 else
   baseline_status=$?
@@ -100,6 +101,7 @@ if [ ! -s "$full_report" ]; then
   echo "Full-history baseline report is missing or empty" >&2
   exit 1
 fi
+"$PYTHON_BIN" security/verify_gitleaks_commit_coverage.py --repository . --scan-log "$scan_log"
 "$PYTHON_BIN" "$VALIDATOR_SCRIPT" --baseline-report "$full_report"
 
 echo "full-history baseline: PASS"

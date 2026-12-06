@@ -67,6 +67,10 @@ exit "$status"
 set -euo pipefail
 validator="$1"
 shift
+if [[ "$validator" == "security/verify_gitleaks_commit_coverage.py" ]]; then
+  echo validator-coverage >> "$CALL_LOG"
+  exit "${COVERAGE_VALIDATOR_STATUS:-0}"
+fi
 case "${1:-}" in
   --baseline-report)
     echo validator-baseline >> "$CALL_LOG"

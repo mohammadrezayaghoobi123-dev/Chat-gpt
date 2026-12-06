@@ -8,7 +8,7 @@ const appSource = await readFile(new URL("../app.js", import.meta.url), "utf8");
 const css = await readFile(new URL("../styles.css", import.meta.url), "utf8");
 const workflow = await readFile(new URL("../../.github/workflows/dashboard-ci.yml", import.meta.url), "utf8");
 const identityContract = await readFile(new URL("../../docs/architecture/MASTER_BRAIN_IDENTITY_OWNERSHIP_CONTRACT_DRAFT_V0.md", import.meta.url), "utf8");
-const taskContract = await readFile(new URL("../../docs/architecture/MASTER_BRAIN_TASK_ADMISSION_OPENCLAW_LEASE_CONTRACT_DRAFT_V0.md", import.meta.url), "utf8");
+const taskContract = await readFile(new URL("../../docs/architecture/MASTER_BRAIN_TASK_ADMISSION_EXECUTOR_LEASE_CONTRACT_DRAFT_V1.md", import.meta.url), "utf8");
 const reviewerWorkflowEvidence = await readFile(new URL("../../docs/architecture/2026-12-04-review-workflow-integration-evidence.md", import.meta.url), "utf8");
 
 test("snapshot is read-only and provenance-pinned", () => {
@@ -23,7 +23,7 @@ test("snapshot pins exact cross-repository revisions and preserves unresolved fi
   assert.equal(refs["Chat-gpt"], "c17d5385a62d2d1ea3be7ff7577b52be7ffafb8b");
   assert.equal(refs.Master_Brain, "489d086d38f46165084c7b6c5bf918be83f9fa0a");
   assert.equal(refs["Master-Brain-MCP-Hub"], "07c0a5c392a50fbd1b4adde93be033f406e76243");
-  assert.equal(refs.openclaw, "2f5bb506ef61ab6e327df88133bfc68d95e0c90a");
+  assert.deepEqual(Object.keys(refs).sort(), ["Chat-gpt", "Master-Brain-MCP-Hub", "Master_Brain"].sort());
   assert.ok(dashboardModel.snapshot.sourceRefs.includes("docs/architecture/2026-12-03-dashboard-evidence-refresh.md"));
   assert.match(dashboardModel.snapshot.findings.join(" "), /Idempotency-Key is optional/i);
   assert.match(dashboardModel.snapshot.findings.join(" "), /fa99a5e6/);
@@ -56,7 +56,8 @@ test("unknown states are never promoted to success", () => {
 
 test("filtering is case-insensitive and does not mutate source data", () => {
   const before = dashboardModel.modules.length;
-  assert.ok(filterModules("openclaw").some((item) => item.id === "openclaw"));
+  assert.equal(filterModules("openclaw").length, 0);
+  assert.ok(filterModules("executor gateway").some((item) => item.id === "executor-gateway"));
   assert.ok(filterModules("BRAIN").some((item) => item.id === "brain-api"));
   assert.equal(filterModules("no-such-module").length, 0);
   assert.equal(dashboardModel.modules.length, before);
@@ -65,6 +66,16 @@ test("filtering is case-insensitive and does not mutate source data", () => {
 test("status summary counts each module exactly once", () => {
   const summary = summarizeStatuses();
   assert.equal(Object.values(summary).reduce((sum, count) => sum + count, 0), dashboardModel.modules.length);
+});
+
+test("current architecture excludes external runtimes and keeps Executor Gateway inside Chat-gpt", () => {
+  assert.equal(dashboardModel.modules.some((item) => item.id === "openclaw"), false);
+  const gateway = dashboardModel.modules.find((item) => item.id === "executor-gateway");
+  assert.ok(gateway);
+  assert.equal(gateway.owner, "Chat-gpt");
+  assert.equal(gateway.status, "source-test-supported");
+  assert.match(gateway.boundary, /Ledger-owned/i);
+  assert.match(gateway.boundary, /no external runtime/i);
 });
 
 test("every module has a unique id, owner, evidence, and controlled status", () => {

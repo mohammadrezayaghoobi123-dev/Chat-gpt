@@ -17,6 +17,9 @@
 
 | MB-EV-009 | PR #606 branch checkpoint | 82427e74b634ee4f1ea23a2e31dcbce4a9f517bb | Eight documentation files read back; PR head/base and changed-file list verified | Documentation integrity only; Full History Secret Scan run 47714121976 was still in progress at checkpoint time | VERIFIED_READBACK / SCAN_PENDING |
 
+| MB-EV-010 | Chat-gpt PR #561 dashboard tests | feature/master-brain-atomic-dashboard-v1 @ bb1a29871af461e1e9e0042fad68083b79a60850; test blob e101a920003c1433d5e5559c7802919a168a8299 | Lines 59, 71–79, 83 assert OpenClaw filter is empty, no OpenClaw module, externalAgentRuntime="excluded", "no external runtime", and absence of OpenClaw executor wording | Direct test-level architecture exclusion; conflicts with owner baseline | CONFLICT_CONFIRMED |
+| MB-EV-011 | Chat-gpt PR #584 Atomic Integration v2 | integration/atomic-integration-v2-20261205 @ e3cbf9f3011aadb052df4570c84a2ec501351dce | PR body and design document state OpenClaw removed from architecture, integration requirements, acceptance criteria and dependency graph | Draft design candidate; no approval should be inferred from its existence | CONFLICT_CONFIRMED |
+
 ## Evidence acceptance rules
 
 - Every CI result must include workflow run ID, exact tested SHA, job-level conclusion, and skipped jobs.

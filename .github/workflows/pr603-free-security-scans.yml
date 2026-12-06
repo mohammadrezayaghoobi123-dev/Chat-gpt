@@ -43,7 +43,7 @@ jobs:
 
       - name: Fetch and verify pinned Semgrep CE ruleset
         run: |
-          config="$RUNNER_TEMP/semgrep-security-audit.json"
+          config="$RUNNER_TEMP/semgrep-security-audit.yaml"
           curl --fail --silent --show-error --location \
             --proto '=https' --proto-redir '=https' --tlsv1.2 \
             --connect-timeout 10 --max-time 60 --max-filesize 1048576 \
@@ -55,11 +55,11 @@ jobs:
             '6d2f9a77b0372395072aa859ffd47f57b5851e1511da72a6c1b7ff9898ee1313' \
             "$config" | sha256sum --check
           python3 - "$config" <<'PY'
-          import json
           import pathlib
           import sys
+          from ruamel.yaml import YAML
 
-          payload = json.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
+          payload = YAML(typ="safe").load(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
           rules = payload.get("rules") if isinstance(payload, dict) else None
           if not isinstance(rules, list) or not rules:
               raise SystemExit("Pinned Semgrep ruleset must contain a non-empty rules array.")
@@ -76,7 +76,7 @@ jobs:
       - name: Run Semgrep community security baseline
         run: |
           semgrep scan \
-            --config="$RUNNER_TEMP/semgrep-security-audit.json" \
+            --config="$RUNNER_TEMP/semgrep-security-audit.yaml" \
             --metrics=off \
             --json \
             --output="$RUNNER_TEMP/semgrep-results.json" \

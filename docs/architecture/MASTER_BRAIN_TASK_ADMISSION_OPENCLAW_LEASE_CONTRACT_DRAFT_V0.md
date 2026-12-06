@@ -1,5 +1,8 @@
 # Task Admission and OpenClaw Lease Fencing Contract — Draft v0.1
 
+> **SUPERSEDED — HISTORICAL ONLY (2026-12-06):** This OpenClaw-specific draft is no longer a current contract. External agent runtimes are excluded from the architecture and dependency graph. Do not use any OpenClaw executor behavior or acceptance criteria below as current requirements. The current bounded executor contract is [Task Admission and Tenant-Scoped Executor Lease Contract Draft v1.0](MASTER_BRAIN_TASK_ADMISSION_EXECUTOR_LEASE_CONTRACT_DRAFT_V1.md). This historical document grants no authority.
+
+
 - **Status:** PROPOSED — NOT APPROVED
 - **Authority:** NONE; design and test requirements only
 - **Version:** 0.1.0-draft

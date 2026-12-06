@@ -35,42 +35,34 @@ def _git_output(repository: pathlib.Path, *args: str, timeout: int = 120) -> byt
     return result.stdout
 
 
-def _git_path_exists(repository: pathlib.Path, commit: bytes, path: bytes) -> bool:
-    commit_text = commit.decode("ascii")
-    path_text = path.decode("utf-8", errors="surrogateescape")
-    spec = commit_text + ":" + path_text
-    current = subprocess.run(
-        ["git", "cat-file", "-e", spec],
-        cwd=repository,
-        capture_output=True,
-        check=False,
-        timeout=30,
+def _deleted_paths_by_commit(repository: pathlib.Path) -> set[tuple[bytes, bytes]]:
+    """Collect whole-file deletions in one NUL-delimited Git traversal."""
+    raw = _git_output(
+        repository, "log", "--all", "--no-merges", "--no-renames",
+        "--diff-filter=D", "--format=COMMIT:%H", "--name-status", "-z",
     )
-    if current.returncode == 0:
-        return True
+    tokens = raw.split(b"\\0")
+    deleted_paths: set[tuple[bytes, bytes]] = set()
+    current_commit: bytes | None = None
+    index = 0
 
-    # Gitleaks skips deleted files. Confirm the missing path existed in the
-    # parent before classifying it as a deletion; unexpected lookup failures
-    # remain fail-closed.
-    parent = subprocess.run(
-        ["git", "rev-parse", "--verify", commit_text + "^"],
-        cwd=repository,
-        capture_output=True,
-        check=False,
-        timeout=30,
-    )
-    if parent.returncode == 0:
-        parent_sha = parent.stdout.decode("ascii").strip()
-        previous = subprocess.run(
-            ["git", "cat-file", "-e", parent_sha + ":" + path_text],
-            cwd=repository,
-            capture_output=True,
-            check=False,
-            timeout=30,
-        )
-        if previous.returncode == 0:
-            return False
-    raise CoverageError("Unable to resolve a binary Git path")
+    while index < len(tokens):
+        token = tokens[index]
+        index += 1
+        if not token:
+            continue
+        if _COMMIT_MARKER.fullmatch(token):
+            current_commit = token.removeprefix(b"COMMIT:")
+            continue
+        if token != b"D" or current_commit is None or index >= len(tokens):
+            raise CoverageError("Git returned an invalid whole-file deletion inventory")
+        path = tokens[index]
+        index += 1
+        if not path or _COMMIT_MARKER.fullmatch(path):
+            raise CoverageError("Git returned an invalid whole-file deletion path")
+        deleted_paths.add((current_commit, path))
+
+    return deleted_paths
 
 
 def expected_gitleaks_non_merge_commits(repository: pathlib.Path) -> int:
@@ -81,6 +73,7 @@ def expected_gitleaks_non_merge_commits(repository: pathlib.Path) -> int:
         repository, "log", "--all", "--no-merges", "--no-renames",
         "--format=COMMIT:%H", "--numstat", "-z",
     )
+    deleted_paths = _deleted_paths_by_commit(repository)
     tokens = raw.split(b"\0")
     current_commit: bytes | None = None
     current_has_fragment = False
@@ -127,7 +120,7 @@ def expected_gitleaks_non_merge_commits(repository: pathlib.Path) -> int:
             (additions.isdigit() and int(additions) > 0) or
             (deletions.isdigit() and int(deletions) > 0)
         )
-        if has_text_delta and _git_path_exists(repository, current_commit, path_field):
+        if has_text_delta and (current_commit, path_field) not in deleted_paths:
             # Gitleaks skips whole-file deletions but still yields modified
             # text files whose diff contains only removed lines.
             current_has_fragment = True

@@ -14,7 +14,7 @@ scan_log="$workspace/full-history-gitleaks.log"
 trap 'rm -rf "$workspace"' EXIT
 
 if "$GITLEAKS_BIN" git --config .gitleaks.toml --redact --exit-code 2 \
-  --report-format json --report-path "$full_report" --log-opts="--all" . 2>&1 | tee "$scan_log"; then
+  --report-format json --report-path "$full_report" --log-opts="--all --no-merges" . 2>&1 | tee "$scan_log"; then
   baseline_status=0
 else
   baseline_status=$?

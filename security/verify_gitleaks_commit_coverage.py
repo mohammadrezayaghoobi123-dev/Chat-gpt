@@ -4,13 +4,10 @@
 from __future__ import annotations
 
 import argparse
-import io
 import pathlib
 import re
 import subprocess
 import sys
-import tarfile
-import zipfile
 
 
 _COMMIT_MARKER = re.compile(rb"COMMIT:(?:[0-9a-f]{40}|[0-9a-f]{64})\Z")
@@ -38,52 +35,37 @@ def _git_output(repository: pathlib.Path, *args: str, timeout: int = 120) -> byt
     return result.stdout
 
 
-def _is_archive(data: bytes) -> bool:
-    if zipfile.is_zipfile(io.BytesIO(data)):
-        return True
-    try:
-        with tarfile.open(fileobj=io.BytesIO(data), mode="r:*"):
-            return True
-    except (tarfile.TarError, OSError):
-        pass
-    signatures = (
-        b"\x1f\x8b",                 # gzip
-        b"BZh",                      # bzip2
-        b"\xfd7zXZ\x00",             # xz
-        b"\x28\xb5\x2f\xfd",         # zstd
-        b"7z\xbc\xaf\x27\x1c",       # 7-Zip
-        b"Rar!\x1a\x07",             # RAR
-        b"070701", b"070702", b"070707",  # cpio
-        b"!<arch>\n",                # ar (including Debian packages)
-        b"\x04\x22\x4d\x18",         # lz4
-        b"LZIP",                     # lzip
-        b"MSCF",                     # CAB
-        b"xar!",                     # XAR
-        b"MSWIM",                    # WIM
-        b"\xed\xab\xee\xdb",         # RPM
-    )
-    return any(data.startswith(signature) for signature in signatures)
+_ARCHIVE_SUFFIXES = (
+    b".7z", b".bz2", b".br", b".gz", b".lz4", b".lz", b".mz",
+    b".rar", b".sz", b".tar", b".xz", b".zz", b".zst", b".zip",
+)
 
 
-def _git_blob(repository: pathlib.Path, commit: bytes, path: bytes) -> bytes | None:
+def _is_archive_path(path: bytes) -> bool:
+    # Gitleaks 8.30.1 calls mholt/archives Identify(path, nil), which is
+    # filename-based. Mirror the pinned mholt/archives v0.1.5 registered
+    # extensions rather than guessing from blob magic bytes.
+    basename = path.replace(b"\\", b"/").rsplit(b"/", 1)[-1].lower()
+    return any(basename.endswith(suffix) for suffix in _ARCHIVE_SUFFIXES)
+
+
+def _git_path_exists(repository: pathlib.Path, commit: bytes, path: bytes) -> bool:
     commit_text = commit.decode("ascii")
     path_text = path.decode("utf-8", errors="surrogateescape")
     spec = commit_text + ":" + path_text
-    try:
-        result = subprocess.run(
-            ["git", "cat-file", "blob", spec],
-            cwd=repository,
-            capture_output=True,
-            check=False,
-            timeout=30,
-        )
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        raise CoverageError("Unable to inspect a binary Git blob") from exc
-    if result.returncode == 0:
-        return result.stdout
+    current = subprocess.run(
+        ["git", "cat-file", "-e", spec],
+        cwd=repository,
+        capture_output=True,
+        check=False,
+        timeout=30,
+    )
+    if current.returncode == 0:
+        return True
 
-    # A binary deletion has numstat -/- but no blob at the new commit. Confirm
-    # that the same path existed in its parent before classifying it as deletion.
+    # Gitleaks skips deleted files. Confirm the missing path existed in the
+    # parent before classifying it as a deletion; unexpected lookup failures
+    # remain fail-closed.
     parent = subprocess.run(
         ["git", "rev-parse", "--verify", commit_text + "^"],
         cwd=repository,
@@ -101,8 +83,8 @@ def _git_blob(repository: pathlib.Path, commit: bytes, path: bytes) -> bytes | N
             timeout=30,
         )
         if previous.returncode == 0:
-            return None
-    raise CoverageError("Unable to inspect a binary Git blob")
+            return False
+    raise CoverageError("Unable to resolve a binary Git path")
 
 
 def expected_gitleaks_non_merge_commits(repository: pathlib.Path) -> int:
@@ -151,8 +133,7 @@ def expected_gitleaks_non_merge_commits(repository: pathlib.Path) -> int:
                 index += 1
                 if not path or _COMMIT_MARKER.fullmatch(path):
                     raise CoverageError("Git returned an invalid binary numstat path")
-            blob = _git_blob(repository, current_commit, path)
-            if blob is not None and _is_archive(blob):
+            if _is_archive_path(path) and _git_path_exists(repository, current_commit, path):
                 current_has_fragment = True
         elif additions.isdigit() and int(additions) > 0:
             current_has_fragment = True

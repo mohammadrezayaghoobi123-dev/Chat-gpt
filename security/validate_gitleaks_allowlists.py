@@ -42,8 +42,11 @@ EXPECTED_LINE_EXCEPTIONS = {
     "Synthetic Scheduler idempotency test identifier line 118; not a credential.": ("da274eb8ed472c543465205384df0572f37f6c0f", "cloud-engineering-connector/test/platform-admission-scheduler.test.js", 118),
     "Synthetic Scheduler fetch idempotency test identifier line 160; not a credential.": ("da274eb8ed472c543465205384df0572f37f6c0f", "cloud-engineering-connector/test/platform-admission-scheduler.test.js", 160),
     "Synthetic Scheduler forged-intake idempotency test identifier line 181; not a credential.": ("da274eb8ed472c543465205384df0572f37f6c0f", "cloud-engineering-connector/test/platform-admission-scheduler.test.js", 181),
+    "Historical allowlist-manifest metadata line 259; synthetic test policy data, not a credential.": ("b571508615f5527871083100ec08c68d764e88fe", "security/tests/test_gitleaks_allowlist_integrity.py", 259),
+    "Historical allowlist-manifest metadata line 260; synthetic test policy data, not a credential.": ("b571508615f5527871083100ec08c68d764e88fe", "security/tests/test_gitleaks_allowlist_integrity.py", 260),
+    "Historical allowlist-manifest metadata line 261; synthetic test policy data, not a credential.": ("b571508615f5527871083100ec08c68d764e88fe", "security/tests/test_gitleaks_allowlist_integrity.py", 261),
 }
-EXPECTED_ALLOWLIST_COUNT = 35
+EXPECTED_ALLOWLIST_COUNT = 38
 TRUSTED_BASELINE_COMMIT = "919b19ca3d3887352cdef06b03c668ead04fbce7"
 
 

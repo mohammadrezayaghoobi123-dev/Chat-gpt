@@ -41,7 +41,7 @@ test("multichain page imports its exact integer formatter as a browser module", 
   assert.match(html, /<script type="module">/);
   assert.match(
     scripts[0][1],
-    /import\s+\{\s*formatUnits\s*\}\s+from\s+["']\.\/format-units\.js["'];/
+    /import\s+\{\s*formatUnits\s*\}\s+from\s+["']\.\/format-units\.js["'];/,
     "the browser page must import the formatter it calls",
   );
 });

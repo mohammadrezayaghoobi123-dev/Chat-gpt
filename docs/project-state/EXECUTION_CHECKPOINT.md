@@ -16,6 +16,15 @@
 - Confirmed Backend main PROJECT_STATE.md is a placeholder and capabilities.yml contains only two active capability definitions.
 - No repository write, merge, Main mutation, Production action, or deployment has been performed by this checkpoint.
 
+## Verification boundary — 2026-12-07
+
+- Registry branch snapshot before this checkpoint update: `82427e74b634ee4f1ea23a2e31dcbce4a9f517bb`.
+- PR #606 head/base verified through GitHub API: head `82427e74b634ee4f1ea23a2e31dcbce4a9f517bb`, base main `c17d5385a62d2d1ea3be7ff7577b52be7ffafb8b`.
+- PR changed-file API confirms exactly eight documentation files: one capability registry and seven project-state/continuity artifacts.
+- All eight files were fetched back from the PR branch and their contents verified.
+- Full History Secret Scan run `47714121976` started on head `82427e74b634ee4f1ea23a2e31dcbce4a9f517bb`; at checkpoint time it was IN_PROGRESS. No PASS is claimed.
+- Documentation read-back is verified; no runtime tests or end-to-end operational verification are implied.
+
 ## Active workstream
 
 Stage 0 — capability preservation and cross-session continuity.

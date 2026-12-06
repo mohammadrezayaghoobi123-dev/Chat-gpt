@@ -228,3 +228,35 @@ PR #603 defines a runtime-neutral Executor Gateway and deletes the existing `ope
 | Version | Date | Change |
 |---|---|---|
 | 0.1.0-draft | 2026-12-07 | First source-pinned capability inventory, dependency/authority graph, CI evidence and hostile findings across the three repositories |
+
+
+## 12. Preserved owner capability baseline — mandatory traceability
+
+The broad capability rows above must not hide or collapse the following independently required architecture elements. Each remains REQUIRED even when implementation or operational evidence is NOT_ESTABLISHED.
+
+| Requirement ID | Required capability | Current evidence classification | Preservation / acceptance rule |
+|---|---|---|---|
+| MB-REQ-001 | Supreme Command Core | NOT_ESTABLISHED as a complete operational core | Central policy, authority, memory, decision and coordination boundary; no dashboard mock may substitute |
+| MB-REQ-002 | Strategic Intelligence & Cognition | NOT_ESTABLISHED | Decompose goals, select specialist domains/models/tools, manage evidence, budgets, fallback and uncertainty |
+| MB-REQ-003 | Mission Orchestrator | PARTIAL / NOT_ESTABLISHED end-to-end | Coordinate missions across domain islands and execution adapters while respecting Ledger authority |
+| MB-REQ-004 | Proof & Falsification | NOT_ESTABLISHED operationally | Maintain hypotheses, counter-evidence, falsification conditions, discriminating tests and explicit unknown/disputed outcomes |
+| MB-REQ-005 | Independent Evaluation / Red Team | NOT_ESTABLISHED as a complete service | Adversarial evaluation is mandatory; independent human review is not a prerequisite |
+| MB-REQ-006 | Federated Domain Islands | NOT_ESTABLISHED | General, industrial, economics/markets, accounting and future domains remain in scope |
+| MB-REQ-007 | AI Models, Agents and Tools | PARTIAL | Multiple providers/specialists and tool adapters must remain routable; one bounded model agent is not equivalent |
+| MB-REQ-008 | Federated Memory & Knowledge | PARTIAL | Preserve BrainEntry/MCP memory while adding governed federation, provenance, namespaces and conflict resolution |
+| MB-REQ-009 | Evidence Ledger | PARTIAL | Pin claims to immutable source, test, workflow and runtime evidence |
+| MB-REQ-010 | Claim Graph | NOT_ESTABLISHED | Model claims, sources, dependencies, contradictions and state transitions as queryable entities |
+| MB-REQ-011 | Contradiction Engine | NOT_ESTABLISHED operationally | Detect conflicts and require counter-evidence and resolution logic; static proof views are insufficient |
+| MB-REQ-012 | Security, Governance and Audit | PARTIAL | Preserve tenant identity, authorization, audit integrity, policy and key lifecycle |
+| MB-REQ-013 | Cost / Quota / Resource Controls | PARTIAL | Unify budgets, admission, reservation, settlement and fail-closed exhaustion behavior |
+| MB-REQ-014 | Recovery, Rollback and Continuity | PARTIAL | Preserve idempotency, crash recovery, migration rollback, checkpointing and cross-session continuity |
+| MB-REQ-015 | Runtime / Execution / Client Access | PARTIAL | Keep internal Executor and optional compatible runtime adapters; web/desktop/iOS/Android remain product targets |
+| MB-REQ-016 | OpenClaw local/external runtime adapter | DISPUTED in PR #603/#561 | Preserve optional adapter compatibility behind Task, Identity, Capability, Lease, Result and Audit contracts; do not grant it Ledger authority |
+
+These requirements are owner-defined product scope, not claims of current implementation. Map each requirement to atomic capability IDs, code paths, contracts, tests, and operational proof. Any proposed exclusion must follow CAPABILITY_PRESERVATION_POLICY.md and receive explicit owner approval.
+
+## 13. Owner instruction and continuity change log
+
+| Version | Date | Change |
+|---|---|---|
+| 0.2.0-draft | 2026-12-07 | Added explicit owner-defined architecture requirements and capability-preservation rule; documented that absent implementation is not an approved scope removal |

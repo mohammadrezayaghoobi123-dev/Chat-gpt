@@ -508,6 +508,106 @@ describe("OrchestratorLedger atomic execution-start reservation", () => {
     });
   });
 
+  it("filters stale leased candidates when a completed discovery cursor prevents backfill", async () => {
+    const ledger = ledgerFor("execution-start-stale-leased-candidate-complete-cursor");
+    const staleTaskId = "a-stale-leased-discovery-task";
+    const runnableTaskId = "z-runnable-after-stale-lease";
+
+    await runInDurableObject(ledger, async instance => {
+      const staleCreated = await makeTask(instance, staleTaskId);
+      const staleClaimNow = staleCreated.now + 1;
+      const staleClaimOperationId = "claim-stale-lease-owner";
+      const staleAssertion = await agentAssertion("claimTask", staleTaskId, staleClaimNow, staleClaimOperationId);
+      const staleClaim = await claim(instance, staleTaskId, staleClaimNow, staleAssertion, 300_000, staleClaimOperationId);
+      expect(staleClaim).toMatchObject({ claimed: true, task: { taskId: staleTaskId } });
+      expect(leaseRow(instance, staleTaskId)).toMatchObject({ worker_id: WORKER_ID });
+
+      instance.ctx.storage.sql.exec(
+        "INSERT INTO orchestrator_claim_candidates (task_id, executor_id, created_at, tenant_id, project_id) VALUES (?, ?, ?, ?, ?)",
+        staleTaskId, WORKER_ID, staleCreated.now, TENANT_ID, PROJECT_ID,
+      );
+      const runnableCreated = await makeTask(instance, runnableTaskId);
+      const claimNow = Math.max(runnableCreated.now + 2, Date.now());
+      const cursorKey = JSON.stringify([WORKER_ID, TENANT_ID, PROJECT_ID]);
+      instance.ctx.storage.sql.exec(
+        "INSERT INTO orchestrator_claim_scan_cursors (executor_id, last_created_at, last_task_id, scan_complete, updated_at, tenant_id, project_id) VALUES (?, ?, ?, 1, ?, ?, ?)",
+        cursorKey, runnableCreated.now, runnableTaskId, claimNow, TENANT_ID, PROJECT_ID,
+      );
+
+      const claimOperationId = "claim-stale-leased-candidate-filter";
+      const assertion = await agentAssertion("claimTask", null, claimNow, claimOperationId);
+      const result = await claim(instance, undefined, claimNow, assertion, 30_000, claimOperationId);
+
+      expect(result).toMatchObject({ claimed: true, task: { taskId: runnableTaskId } });
+      expect(instance.ctx.storage.sql.exec(
+        "SELECT task_id FROM orchestrator_claim_candidates WHERE task_id = ?",
+        staleTaskId,
+      ).toArray()).toHaveLength(1);
+      expect(leaseRow(instance, staleTaskId)).toMatchObject({ worker_id: WORKER_ID });
+      expect(leaseRow(instance, runnableTaskId)).toMatchObject({ worker_id: WORKER_ID });
+    });
+  });
+
+  it("filters stale candidates whose executor no longer matches the admitted Task assignment", async () => {
+    const ledger = ledgerFor("execution-start-stale-executor-candidate-complete-cursor");
+    const staleTaskId = "a-stale-other-executor-candidate";
+    const runnableTaskId = "z-runnable-after-executor-mismatch";
+
+    await runInDurableObject(ledger, async instance => {
+      const staleNow = Date.now();
+      const staleTask = {
+        taskId: staleTaskId,
+        tenantId: TENANT_ID,
+        projectId: PROJECT_ID,
+        state: "SCHEDULED",
+        version: 1,
+        createdAt: staleNow,
+        updatedAt: staleNow,
+        executorId: "worker-other",
+        agentRound: 0,
+        commitSha: "a".repeat(40),
+      };
+      const created = await createTaskWithAdmission(instance, {
+        task: staleTask,
+        idempotencyKey: "idempotency-" + staleTaskId,
+        inputHash: "b".repeat(64),
+        now: staleNow,
+        workerKeySet: KEY_SET,
+        provisionExecutionStart: true,
+      });
+      expect(created).toMatchObject({ created: true, admissionReceipt: { taskId: staleTaskId } });
+
+      instance.ctx.storage.sql.exec(
+        "DELETE FROM orchestrator_claim_candidates WHERE task_id = ?",
+        staleTaskId,
+      );
+      instance.ctx.storage.sql.exec(
+        "INSERT INTO orchestrator_claim_candidates (task_id, executor_id, created_at, tenant_id, project_id) VALUES (?, ?, ?, ?, ?)",
+        staleTaskId, WORKER_ID, staleNow, TENANT_ID, PROJECT_ID,
+      );
+
+      const runnableCreated = await makeTask(instance, runnableTaskId);
+      const claimNow = Math.max(runnableCreated.now + 2, Date.now());
+      const cursorKey = JSON.stringify([WORKER_ID, TENANT_ID, PROJECT_ID]);
+      instance.ctx.storage.sql.exec(
+        "INSERT INTO orchestrator_claim_scan_cursors (executor_id, last_created_at, last_task_id, scan_complete, updated_at, tenant_id, project_id) VALUES (?, ?, ?, 1, ?, ?, ?)",
+        cursorKey, runnableCreated.now, runnableTaskId, claimNow, TENANT_ID, PROJECT_ID,
+      );
+
+      const claimOperationId = "claim-stale-executor-candidate-filter";
+      const assertion = await agentAssertion("claimTask", null, claimNow, claimOperationId);
+      const result = await claim(instance, undefined, claimNow, assertion, 30_000, claimOperationId);
+
+      expect(result).toMatchObject({ claimed: true, task: { taskId: runnableTaskId } });
+      expect(instance.ctx.storage.sql.exec(
+        "SELECT task_id FROM orchestrator_claim_candidates WHERE task_id = ?",
+        staleTaskId,
+      ).toArray()).toHaveLength(1);
+      expect(leaseRow(instance, staleTaskId)).toMatchObject({ worker_id: null, lease_until: 0 });
+      expect(leaseRow(instance, runnableTaskId)).toMatchObject({ worker_id: WORKER_ID });
+    });
+  });
+
   it("requires a signed Directory Start Permit and atomically records it with the first Lease generation", async () => {
     const ledger = ledgerFor("execution-start-valid-atomic");
     await runInDurableObject(ledger, async instance => {

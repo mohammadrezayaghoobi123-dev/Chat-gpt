@@ -50,18 +50,20 @@ describe("OrchestratorLedger tenant/project scope schema migration", () => {
       const executorId = "worker-migration-v24";
       const now = Date.now();
       const candidates = [
-        ["migration-verifying-candidate", "VERIFYING"],
-        ["migration-failed-candidate", "FAILED"],
-        ["migration-scheduled-candidate", "SCHEDULED"],
-        ["migration-running-candidate", "RUNNING"],
+        ["migration-verifying-candidate", "VERIFYING", executorId, executorId, false],
+        ["migration-failed-candidate", "FAILED", executorId, executorId, false],
+        ["migration-scheduled-candidate", "SCHEDULED", executorId, executorId, false],
+        ["migration-running-candidate", "RUNNING", executorId, executorId, false],
+        ["migration-leased-candidate", "SCHEDULED", executorId, executorId, true],
+        ["migration-mismatched-candidate", "SCHEDULED", "worker-other", executorId, false],
       ];
 
       for (let index = 0; index < candidates.length; index += 1) {
-        const [taskId, state] = candidates[index];
+        const [taskId, state, taskExecutorId, candidateExecutorId, hasActiveLease] = candidates[index];
         const createdAt = now + index;
         const task = {
           taskId, tenantId, projectId, state, version: 1,
-          createdAt, updatedAt: createdAt, executorId, agentRound: 0,
+          createdAt, updatedAt: createdAt, executorId: taskExecutorId, agentRound: 0,
         };
         sql.exec(
           "INSERT INTO orchestrator_tasks (task_id, idempotency_key, input_hash, state, version, task_json, created_at, updated_at, tenant_id, project_id, agent_round) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -70,8 +72,14 @@ describe("OrchestratorLedger tenant/project scope schema migration", () => {
         );
         sql.exec(
           "INSERT INTO orchestrator_claim_candidates (task_id, executor_id, created_at, tenant_id, project_id) VALUES (?, ?, ?, ?, ?)",
-          taskId, executorId, createdAt, tenantId, projectId,
+          taskId, candidateExecutorId, createdAt, tenantId, projectId,
         );
+        if (hasActiveLease) {
+          sql.exec(
+            "INSERT INTO orchestrator_execution_leases (task_id, worker_id, lease_generation, lease_until, updated_at, tenant_id, project_id) VALUES (?, ?, 1, ?, ?, ?, ?)",
+            taskId, "worker-old", now + 60_000, createdAt, tenantId, projectId,
+          );
+        }
       }
 
       const cursorKey = JSON.stringify([executorId, tenantId, projectId]);

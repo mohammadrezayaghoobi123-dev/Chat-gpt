@@ -8,7 +8,7 @@
 - **Implementation branch:** `integration/atomic-integration-v2-20261205`
 - **Production authorization:** NONE
 - **Deployment authorization:** NONE
-- **Scope:** Cross-repository contracts and safe integration sequence for Chat-gpt Worker/Orchestrator, Master_Brain Backend, Master-Brain-MCP-Hub, and OpenClaw.
+- **Scope:** Cross-repository contracts and safe integration sequence for Chat-gpt Worker/Orchestrator, Master_Brain Backend, and Master-Brain-MCP-Hub. No external agent runtime is a required component or dependency.
 
 ## 1. Decision summary
 
@@ -36,7 +36,7 @@ The following evidence was inspected at exact Chat-gpt main commit `c17d5385a62d
 | Secret history scan | `.github/workflows/secret-history-scan.yml` | Full-history scan is configured for PRs, main pushes, and scheduled runs |
 | Runtime parity | `docs/audits/2026-12-02-cloudflare-runtime-binding-parity.md` and 2026-12-03 boundary audit | Live Ledger/TenantDirectory binding parity and source-to-deployment provenance are not established |
 
-The exact external repository refs and selected Backend, MCP Hub, and OpenClaw source/documentation blobs are recorded in `docs/evidence/2026-12-05-atomic-integration-baseline.md`. The OpenClaw recursive tree response was truncated; its inspection is explicitly partial. The baseline is a source snapshot, not proof that all tests were run in this execution. The Cloudflare inventory in the dated audit is read-only historical evidence and must be refreshed before any staging decision.
+The exact external repository refs and selected Backend and MCP Hub source/documentation blobs are recorded in `docs/evidence/2026-12-05-atomic-integration-baseline.md`. That baseline is historical evidence only, not proof that all tests were run in this execution. Any historical executor-runtime observations are excluded from the current architecture and dependency graph. The Cloudflare inventory in the dated audit is read-only historical evidence and must be refreshed before any staging decision.
 
 ## 3. System boundaries and authorities
 
@@ -53,7 +53,7 @@ The exact external repository refs and selected Backend, MCP Hub, and OpenClaw s
 - Calls the Backend through a typed client contract.
 - Is not a second Brain database.
 - Does not passively observe all stdio conversation traffic. Durable observation requires explicit `brain_observe`, a verified hook, or an explicit client integration.
-- Must not receive Ledger signing keys, broad Backend database credentials, or OpenClaw Gateway credentials.
+- Must not receive Ledger signing keys or broad Backend database credentials.
 
 ### 3.3 Chat-gpt Worker/Orchestrator — connector and execution-state authority
 
@@ -64,18 +64,11 @@ The exact external repository refs and selected Backend, MCP Hub, and OpenClaw s
 - Scheduler-to-Task admission provenance and the independent signer boundary remain **NOT ESTABLISHED** in the dated cross-repository audit. A helper that signs caller-provided fields is not proof of a genuine scheduled-event origin.
 - The Worker must not expose a Scheduler signer or private reconciliation key through public HTTP/MCP paths.
 
-### 3.4 OpenClaw — agent execution authority
-
-- Remains a separate Gateway/runtime and execution environment.
-- Must use a narrow executor adapter with authenticated, task-bound scope, short-lived capability, Lease-generation fencing, bounded result submission, and explicit idempotent acknowledgement.
-- Must not receive a general Backend token, Ledger signing key, TRA private key, or broad Cloudflare credential.
-- No end-to-end binding from OpenClaw session identity to Backend principal, TenantDirectory membership, Task ID, Lease generation, or Outbox receipt is established in the inspected baseline.
-
-### 3.5 Independent proof/reconciliation authority
+### 3.4 Independent proof/reconciliation authority
 
 - A coordinator may gather evidence, schedule bounded checks, and report discrepancies.
 - It must not be able to self-issue the proof it evaluates or mutate Ledger state directly.
-- Any signing authority must be isolated from the public Worker, MCP Hub, Backend, and OpenClaw runtime.
+- Any signing authority must be isolated from the public Worker, MCP Hub, and Backend.
 - A valid signature proves origin/integrity under a key policy; it does not prove that evidence is factually true or independent.
 
 ## 4. Canonical contract graph
@@ -95,9 +88,9 @@ Human / Service / Agent Principal
       OrchestratorLedger
    Task + Lease generation + Outbox
             |
-     narrow Executor Adapter
+     tenant-scoped Executor Gateway
             |
-         OpenClaw
+     bounded execution capability
 
 MCP Hub  ---- typed BrainEntry API ----> Master_Brain Backend
   |                                           |
@@ -183,14 +176,14 @@ Unknown outcomes remain `UNKNOWN`; they are not coerced into success or failure.
 
 **Exit:** producer/consumer contract tests pass on exact refs in their own repositories; no passive-observation claim.
 
-### Wave 4 — OpenClaw executor boundary
+### Wave 4 — tenant-scoped Executor boundary
 
-- Define workload identity, task-bound capabilities, Lease generation, result digest, and acknowledgement.
-- Reject stale executor generations and cross-tenant/task substitution.
-- Keep Gateway credentials separate from Backend, Worker, and signing credentials.
-- Prove retry and ambiguous external-delivery behavior.
+- Define worker identity, task-bound capabilities, Lease generation, result digest, and acknowledgement.
+- Reject stale Executor generations and cross-tenant/task substitution.
+- Keep Executor credentials separate from Backend, Worker, and signing credentials.
+- Prove retry and ambiguous external-delivery behavior without introducing an external runtime dependency.
 
-**Exit:** executor contract and failure tests pass; no broad reverse proxy or shared credential.
+**Exit:** Executor contract and failure tests pass; no broad reverse proxy or shared credential.
 
 ### Wave 5 — staging parity and acceptance
 
@@ -253,8 +246,7 @@ These decisions materially affect the contract and must be approved before imple
 1. **Brain tenancy — RESOLVED by owner on 2026-12-05:** Multi-Tenant Backend with server-derived tenant isolation and database enforcement. See ADR-001 below. Implementation and security proof remain NOT ESTABLISHED until Wave 3 acceptance tests pass.
 2. **Task admission scope:** platform-global Scheduler authority, or tenant-scoped admission authority?
 3. **Signer custody:** which isolated component/operator owns the private signing key, and how is key rotation/revocation governed?
-4. **OpenClaw execution:** should OpenClaw be a first-class tenant-scoped executor, or a separately approved single-tenant local executor?
-5. **Observation semantics:** which clients must invoke `brain_observe`, and what constitutes an auditable coverage guarantee?
+4. **Observation semantics:** which clients must invoke `brain_observe`, and what constitutes an auditable coverage guarantee?
 
 No code path will silently decide these policy questions. Until decided, affected capabilities remain disabled or NOT ESTABLISHED.
 
@@ -269,7 +261,7 @@ No code path will silently decide these policy questions. Until decided, affecte
 
 ### Context and alternatives
 
-The Backend is the canonical BrainEntry authority and must support independent organizational ownership boundaries. A single-tenant Backend would leave organization separation to an unspecified external layer and would not establish a safe contract for the multi-system integration. The selected Multi-Tenant model makes tenant ownership explicit at the data authority while preserving the separate ownership of TenantDirectory, OrchestratorLedger, MCP Hub, and OpenClaw.
+The Backend is the canonical BrainEntry authority and must support independent organizational ownership boundaries. A single-tenant Backend would leave organization separation to an unspecified external layer and would not establish a safe contract for the multi-system integration. The selected Multi-Tenant model makes tenant ownership explicit at the data authority while preserving the separate ownership of TenantDirectory, OrchestratorLedger, and MCP Hub.
 
 ### Normative contract
 
@@ -309,7 +301,7 @@ The owner selected architecture B on 2026-12-05: a dedicated Platform Admission 
 
 The trust sequence is: (1) authenticated Platform Scheduler assertion bound to a canonical request digest; (2) TenantDirectory signed policy receipt proving the current membership and operation-scoped policy decision; (3) independent Signer verification of both proofs, key status, expiry, replay, and exact scope; (4) short-lived Platform Task Admission Grant; (5) Ledger verification and one-time JTI consumption inside the same SQLite transaction as Task, Admission Receipt, Claim Candidate, and Outbox writes.
 
-The Platform Admission key domain is independent of execution-start signing keys. No private key may be exposed to public Worker routes, MCP Hub, Backend, OpenClaw, repository content, CI logs, or ordinary application configuration. Scheduler provenance cannot be inferred from caller-supplied fields or from a helper's static policy alone. Service Binding is transport isolation, not by itself cryptographic proof of caller identity.
+The Platform Admission key domain is independent of execution-start signing keys. No private key may be exposed to public Worker routes, MCP Hub, Backend, repository content, CI logs, or ordinary application configuration. Scheduler provenance cannot be inferred from caller-supplied fields or from a helper's static policy alone. Service Binding is transport isolation, not by itself cryptographic proof of caller identity.
 
 Routine rotation is ACTIVE → VERIFY_ONLY → REVOKED. Emergency compromise revocation must fail closed under an explicitly measured propagation bound; keyset version rollback must be rejected. Issuance must be idempotent for the same admission identity and reject conflicting payload reuse. Cross-Durable-Object ACID and exactly-once external side effects are not claimed.
 
@@ -319,9 +311,9 @@ The design requires hostile tests for forged Scheduler identity, forged/stale Di
 
 ## Updated integration disposition
 
-The integration remains a multi-repository program, not a physical repository merge. Backend owns BrainEntry; TenantDirectory owns membership and project policy; OrchestratorLedger owns Task/Lease/Outbox; MCP Hub is a typed client; OpenClaw is an executor; independent authorities own their respective signatures. Each repository remains an independent release unit.
+The integration remains a multi-repository program, not a physical repository merge. Backend owns BrainEntry; TenantDirectory owns membership and project policy; OrchestratorLedger owns Task/Lease/Outbox; MCP Hub is a typed client; the tenant-scoped Executor Gateway is a bounded Ledger consumer; independent authorities own their respective signatures. Each repository remains an independent release unit.
 
-Open decisions continue to block only their dependent work: OpenClaw executor tenancy/identity and observation coverage; semantic-search product behavior while the Backend route is HTTP 501; and runtime observation/activation criteria. These must not be guessed or silently implemented.
+Open decisions continue to block only their dependent work: semantic-search product behavior while the Backend route is HTTP 501; and runtime observation/activation criteria. These must not be guessed or silently implemented.
 
 
 ## Scheduler provenance — required isolation refinement

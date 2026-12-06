@@ -7,9 +7,9 @@
 - **Method:** Exact-ref source inspection, PR history review, and read-only Cloudflare inventory
 - **Safety:** No secret values were read; no Cloudflare resource, binding, route, database, or deployment was changed
 
-## Superseding scope amendment — 2026-12-06
+## Superseding scope amendment — 2026-12-07
 
-**Decision:** OpenClaw is excluded from the current project architecture, integration requirements, acceptance criteria, release blockers, and dependency chain. The current execution boundary is the repository's authenticated Executor Gateway and Orchestrator Ledger. No OpenClaw repository/runtime, session identity, adapter, credential, or Lease integration is required or assumed. The earlier references in this dated audit are historical context only and are superseded by this amendment. Reintroduction requires a separate explicit architecture decision.
+**Owner decision MB-DEC-009:** OpenClaw is preserved as an OPTIONAL local/external runtime adapter but DEFERRED from the critical path because reliable access has not yet been established. The current deployment profile may have no active OpenClaw runtime, and this integration release does not require OpenClaw to operate. This is not an architecture-wide exclusion. Any future compatible runtime adapter must consume the shared Task/Identity/Capability/Lease/Result/Audit contracts through the bounded Executor Gateway and must not own Task, Lease, admission, or settlement authority. The Orchestrator Ledger remains authoritative. No OpenClaw credentials, runtime connection, or activation is authorized by this decision. Bootstrap, install, watchdog and device-specific assets are not automatically restored; each requires separate platform, security and test assessment. The owner decision record is pinned in the capability-registry candidate PR #606.
 
 The active integration scope contains three repositories: Chat-gpt, Master-Brain-MCP-Hub, and Master_Brain. Historical PR-census records remain archival evidence and do not create an active dependency.
 
@@ -74,9 +74,9 @@ The separate TRA v2 work addresses a different operation: reclaiming an expired 
 
 The merged schema-v14 Outbox work provides generation-bound receipts and atomic local receipt/settlement. The merged Consumer v2 assertion binds a receipt to a specific event and rejects cross-event substitution. Those controls are source/test-supported; no live Consumer runtime, external provider idempotency, or exactly-once external side-effect guarantee is established.
 
-### 3.4 External execution runtime — intentionally out of scope
+### 3.4 Optional execution runtime adapters — deferred from the critical path
 
-The current architecture does not require or depend on a separate agent Gateway/runtime. The authenticated Executor Gateway and Orchestrator Ledger in this repository define the execution boundary for this integration. No external runtime identity, session binding, adapter, credential bridge, or stale-executor acceptance test is part of the current dependency chain. Reintroduction of any external runtime requires a separate explicit architecture decision.
+The platform authority boundary remains the authenticated Executor Gateway and Orchestrator Ledger in this repository. No external runtime is required for this integration release, and no OpenClaw runtime, credential, session bridge or adapter is currently active or configured. However, MB-DEC-009 preserves OpenClaw as a possible optional adapter rather than excluding it from the target architecture. Any future adapter must consume only Ledger-authorized claims through the Gateway, bind identity and Lease generation to the execution context, and return bounded results/evidence through the approved contracts. It must not create a second admission, Lease or completion authority. Runtime-specific enrollment, credential custody, lease renewal, cancellation, retry, crash recovery, result read-back and audit acceptance remain future gates. No bootstrap/watchdog assets are restored automatically.
 
 ## 4. Authentication and identity are not federated
 

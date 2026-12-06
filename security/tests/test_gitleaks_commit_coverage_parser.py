@@ -21,5 +21,15 @@ class GitleaksCommitCoverageParserTests(unittest.TestCase):
                 self.assertEqual(deleted, {(commit_sha, b"deleted-file.txt")})
 
 
+    def test_commit_like_text_inside_a_deleted_path_is_not_a_header(self):
+        repository = pathlib.Path("/synthetic/repository")
+        commit_sha = b"c" * 64
+        path = b"prefix-COMMIT:" + (b"b" * 64) + b".txt"
+        raw = b"COMMIT:" + commit_sha + b"\\nD\\t" + path + b"\\0"
+        with patch.object(coverage, "_git_output", return_value=raw):
+            deleted = coverage._deleted_paths_by_commit(repository)
+        self.assertEqual(deleted, {(commit_sha, path)})
+
+
 if __name__ == "__main__":
     unittest.main()

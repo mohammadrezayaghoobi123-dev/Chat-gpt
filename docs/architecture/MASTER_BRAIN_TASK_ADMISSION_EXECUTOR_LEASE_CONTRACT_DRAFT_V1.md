@@ -43,7 +43,7 @@ Unknown operations, unknown fields, malformed identifiers, unsupported states, i
 
 ## 4. Claim and Lease invariants
 
-1. The Ledger alone chooses the Task and allocates Lease generation.
+1. The Ledger alone chooses the Task and allocates a monotonically increasing `lease_generation`.
 2. Every successful Claim response is bound to the authenticated worker, requested tenant/project, exact Task ID, claim operation ID, and a live Lease.
 3. Candidate discovery does not allow the caller to choose a Task outside the authorized tenant/project scope.
 4. Renewal and release require the current Lease generation; stale generations are rejected by the Ledger.
@@ -80,7 +80,7 @@ Transition to `VERIFYING` is unavailable until an artifact-manifest verifier is 
 | EG-14 | Gateway acknowledgement is lost after Ledger commit | Reconcile by canonical Ledger state and idempotency key |
 | EG-15 | Executor attempts arbitrary service/API access | No generic proxy or unrestricted access path |
 
-## 7. Internal hostile verification
+## 7. Internal hostile verification protocol
 
 No independent human reviewer is assumed or required by this workflow. Before activation, record separate internal passes for:
 

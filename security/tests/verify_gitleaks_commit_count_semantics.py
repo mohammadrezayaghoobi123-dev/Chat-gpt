@@ -58,6 +58,9 @@ def create_fixture(repository: pathlib.Path) -> None:
         archive.writestr("payload.txt", "archive fixture")
     git(repository, "add", "binary.zip")
     git(repository, "commit", "-qm", "binary archive change")
+    (repository / "binary.zip").unlink()
+    git(repository, "add", "-u", "binary.zip")
+    git(repository, "commit", "-qm", "binary archive deletion")
 
     (repository / "image.png").write_bytes(b"\x89PNG\r\n\x1a\n\x00non-archive binary fixture")
     git(repository, "add", "image.png")

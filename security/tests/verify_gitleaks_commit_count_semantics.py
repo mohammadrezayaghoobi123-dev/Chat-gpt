@@ -108,7 +108,7 @@ def main() -> int:
                 "--exit-code", "2",
                 "--report-format", "json",
                 "--report-path", str(report),
-                "--log-opts=--all --no-merges",
+                "--log-opts=--all --no-merges --no-renames",
                 ".",
             ],
             cwd=repository,

@@ -68,6 +68,10 @@ exit "$status"
 set -euo pipefail
 validator="$1"
 shift
+if [[ "$validator" == "security/tests/verify_gitleaks_commit_count_semantics.py" ]]; then
+  echo validator-semantics >> "$CALL_LOG"
+  exit "${SEMANTICS_VALIDATOR_STATUS:-0}"
+fi
 if [[ "$validator" == "security/verify_gitleaks_commit_coverage.py" ]]; then
   echo validator-coverage >> "$CALL_LOG"
   exit "${COVERAGE_VALIDATOR_STATUS:-0}"
@@ -135,7 +139,13 @@ esac
     def assert_baseline_findings_fail_closed(self, script=SCRIPT):
         result = self.run_orchestrator(BASELINE_STATUS=2)
         self.assertEqual(result.returncode, 2, result.stderr)
-        self.assertEqual(self.calls(), ["gitleaks-baseline"])
+        self.assertEqual(self.calls(), ["validator-semantics", "gitleaks-baseline"])
+        self.assert_temp_workspace_cleaned()
+
+    def test_gitleaks_semantics_preflight_failure_stops_before_history_scan(self):
+        result = self.run_orchestrator(SEMANTICS_VALIDATOR_STATUS=1)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(self.calls(), ["validator-semantics"])
         self.assert_temp_workspace_cleaned()
 
     def test_baseline_findings_stop_before_any_downstream_action(self):
@@ -183,7 +193,7 @@ esac
             "NEVER_PRINT_COMMIT_MESSAGE_SENTINEL",
         ):
             self.assertNotIn(sentinel, result.stdout + result.stderr)
-        self.assertEqual(self.calls(), ["gitleaks-baseline"])
+        self.assertEqual(self.calls(), ["validator-semantics", "gitleaks-baseline"])
         self.assert_temp_workspace_cleaned()
 
     def test_baseline_operational_errors_fail_closed(self):
@@ -192,7 +202,7 @@ esac
                 self.log.unlink(missing_ok=True)
                 result = self.run_orchestrator(BASELINE_STATUS=status)
                 self.assertEqual(result.returncode, status, result.stderr)
-                self.assertEqual(self.calls(), ["gitleaks-baseline"])
+                self.assertEqual(self.calls(), ["validator-semantics", "gitleaks-baseline"])
                 self.assert_temp_workspace_cleaned()
 
     def test_missing_or_empty_baseline_report_stops_before_downstream_action(self):
@@ -201,13 +211,13 @@ esac
                 self.log.unlink(missing_ok=True)
                 result = self.run_orchestrator(BASELINE_REPORT_MODE=mode)
                 self.assertEqual(result.returncode, 1, result.stderr)
-                self.assertEqual(self.calls(), ["gitleaks-baseline"])
+                self.assertEqual(self.calls(), ["validator-semantics", "gitleaks-baseline"])
                 self.assert_temp_workspace_cleaned()
 
     def test_baseline_report_validation_failure_stops_before_necessity(self):
         result = self.run_orchestrator(BASELINE_VALIDATOR_STATUS=1)
         self.assertEqual(result.returncode, 1, result.stderr)
-        self.assertEqual(self.calls(), ["gitleaks-baseline", "validator-coverage", "validator-baseline"])
+        self.assertEqual(self.calls(), ["validator-semantics", "gitleaks-baseline", "validator-coverage", "validator-baseline"])
         self.assert_temp_workspace_cleaned()
 
     def test_legacy_necessity_proof_is_explicitly_not_run_without_reviewed_manifest(self):
@@ -215,7 +225,7 @@ esac
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("NECESSITY_NOT_RUN", result.stdout)
         self.assertIn("UNKNOWN", result.stdout)
-        self.assertEqual(self.calls(), ["gitleaks-baseline", "validator-coverage", "validator-baseline"])
+        self.assertEqual(self.calls(), ["validator-semantics", "gitleaks-baseline", "validator-coverage", "validator-baseline"])
         arguments = self.args_log.read_text(encoding="utf-8").splitlines()
         self.assertEqual(arguments.count("--log-opts=--all --no-merges"), 1, arguments)
         self.assertNotIn("--necessity-report", arguments)
@@ -225,7 +235,7 @@ esac
     def test_coverage_parity_failure_stops_before_allowlist_validation(self):
         result = self.run_orchestrator(COVERAGE_VALIDATOR_STATUS=1)
         self.assertEqual(result.returncode, 1, result.stderr)
-        self.assertEqual(self.calls(), ["gitleaks-baseline", "validator-coverage"])
+        self.assertEqual(self.calls(), ["validator-semantics", "gitleaks-baseline", "validator-coverage"])
         self.assert_temp_workspace_cleaned()
 
     def test_successful_baseline_scan_does_not_claim_necessity_proof(self):
@@ -235,7 +245,7 @@ esac
         self.assertIn("NECESSITY_NOT_RUN", result.stdout)
         self.assertEqual(
             self.calls(),
-            ["gitleaks-baseline", "validator-coverage", "validator-baseline"],
+            ["validator-semantics", "gitleaks-baseline", "validator-coverage", "validator-baseline"],
         )
         self.assert_temp_workspace_cleaned()
 

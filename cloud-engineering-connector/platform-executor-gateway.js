@@ -389,11 +389,15 @@ function projectExecutorClaim(result, scope, workerId, claimOperationId) {
     throw taskProjectionUnavailable();
   }
   const taskId = result.task?.taskId;
-  if (!validIdentifier(taskId) || taskId !== scope.taskId ||
+  if (!validIdentifier(taskId) ||
+      (scope.taskId !== undefined && taskId !== scope.taskId) ||
       result.leaseUntil <= Date.now()) {
     throw taskProjectionUnavailable();
   }
-  const task = projectExecutorTask(result.task, scope, workerId);
+  // Candidate discovery intentionally omits taskId from the request. Bind the
+  // Ledger-selected Task into the projection scope only after validating the
+  // caller's tenant/project scope and any explicitly requested taskId.
+  const task = projectExecutorTask(result.task, { ...scope, taskId }, workerId);
   return {
     claimed: true,
     ...(result.replay === true ? { replay: true } : {}),

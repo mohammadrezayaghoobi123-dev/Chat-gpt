@@ -37,14 +37,15 @@ Reviewer workflow candidates in Chat-gpt are separate from runtime authority: PR
 
 Historical Dashboard evidence snapshot (2026-12-03/04), head `f0ebe4a495347c9ad9248f23a84e9e8e6eadc40f`: Dashboard CI `47404351192` passed 24/24 tests (0 failed, 0 skipped). Full History Secret Scan `47404351130` passed: Gitleaks scanned 6,628 commits and reported no leaks; merge-resolution coverage completed for 191 commits (190 eligible, zero unsupported, zero unscanned). This historical result is superseded by the live exact-head verification below. Allowlist-necessity proof remains UNKNOWN / NOT RUN because the independent full-coordinate oracle and reviewed 16-scan legacy allowlist matrix are not implemented. A successful baseline scan is not proof that every historical allowlist exception is necessary. See [Dashboard Evidence Refresh](../docs/architecture/2026-12-03-dashboard-evidence-refresh.md) and [Reviewer Workflow Evidence](../docs/architecture/2026-12-04-review-workflow-integration-evidence.md) for the dated historical evidence.
 
-### Live revocation integration — 2026-12-06
+### Live revocation integration — 2026-12-07
 
-- Replacement PR: [#604](https://github.com/mohammadrezayaghoobi123-dev/Chat-gpt/pull/604), head `97f464b2bbce7fbe72fd0300d913134fafb860c7`, based directly on PR #575 head `5525cd44979b67fc42a3a74575f8a8181c4cd954`; compare 19 ahead / 0 behind.
-- The previous parallel branch PR #578 (`241be44d34dd8cb503e35a680ab0983f60719500`) diverged from #575 and is superseded by #604; do not merge the stale branch.
-- PR #604 implements TenantDirectory schema v11, immutable Ledger receipt lookup, receipt-bound membership finalization, and bounded crash-recovery reconciliation. It preserves the original PENDING intent and records terminal state in a separate append-only finalization table.
-- Exact-head Cloud Engineering Connector CI `47679901879`: PASS, 38/38 files and 327/327 tests, 0 skipped; npm audit 0 vulnerabilities; syntax and Wrangler checks passed.
-- Full History Secret Scan `47679901899`: IN PROGRESS at last inspection. Do not treat as passed until terminal success and completed merge-resolution/ref coverage are confirmed.
-- Latest SonarQube/Gitar evidence must be refreshed against this exact head; earlier findings and quality-gate results are not carried forward.
+- Replacement PR: [#605](https://github.com/mohammadrezayaghoobi123-dev/Chat-gpt/pull/605), head 971f5b0216756d11b21d512471659a5b764119fa, based directly on PR #575 head 5525cd44979b67fc42a3a74575f8a8181c4cd954; compare **7 ahead / 0 behind**.
+- The previous parallel branch PR #578 and intermediate PR #604 were closed unmerged as superseded; do not merge either stale branch.
+- PR #605 implements TenantDirectory schema v11, immutable Ledger receipt lookup, receipt-bound membership finalization, and bounded crash-recovery reconciliation. It also makes finalized revocation replay terminal, prevents reactivation of finalized revoked memberships, and fails closed if v11 storage or any integrity guard is missing.
+- Exact-head Cloud Engineering Connector CI: **PASS**, 38 test files and 329/329 tests, 0 failures.
+- Gitleaks Allowlist Integrity: **PASS**; Full History Secret Scan 47709673688: **PASS**, 7,304 commits scanned with no leaks; merge-resolution coverage 202/202 (201 eligible, zero unsupported, zero unscanned).
+- SonarCloud Quality Gate: **PASS**; Gitar review: **PASS**, no open inline findings.
+- Allowlist necessity remains **UNKNOWN / NOT RUN**. Staging smoke remains skipped.
 - Revocation scope remains limited to completion-review leases in the Ledger fence. Execution-start permits, Task Leases, reservations, and issued execution receipts are not proven revoked. No Worker orchestration route, Staging verification, Production operation, key provisioning, or deployment is included.
 
 ### Verified PR #561 snapshot — 2026-12-06

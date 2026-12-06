@@ -50,7 +50,7 @@
 - Added `docs/project-state/OPENCLAW_OPTIONAL_RUNTIME_DECISION.md`, decision MB-DEC-009.
 - Updated `docs/project-state/DECISION_LEDGER.md` to record MB-DEC-009.
 - These are documentation-only commits on the existing PR #606 branch. Main, Production, protected contracts, secrets, and deployments remain untouched.
-- Decision and continuity documentation were subsequently committed on the same PR #606 branch. The branch head was refreshed and verified at `93ea43d7cba99331d9e4d64cf848acb202ee88d4`, with base `c17d5385a62d2d1ea3be7ff7577b52be7ffafb8b` and nine changed documentation files.
+- Decision, continuity, search-capability reconciliation, OpenClaw scope reconciliation, and security-triage evidence were committed on the same PR #606 branch. The branch head before this checkpoint refresh was `9d2dfc56a8e43b126fa56892ce0a932efefe0133`, with base `c17d5385a62d2d1ea3be7ff7577b52be7ffafb8b`; the PR still changes nine documentation files only.
 
 ## Active workstream
 
@@ -74,9 +74,9 @@ Next: complete the three-repository capability and contract matrix, starting wit
 - Owner decision MB-DEC-009 is committed in `OPENCLAW_OPTIONAL_RUNTIME_DECISION.md`, `DECISION_LEDGER.md`, `PROJECT_STATE.md`, the capability registry, and regression register.
 - `CHAT_CONTINUITY_PROTOCOL.md` now requires recovery of the OpenClaw optional-runtime decision record.
 - PR #606 remains OPEN / DRAFT / unmerged; base SHA is `c17d5385a62d2d1ea3be7ff7577b52be7ffafb8b`.
-- Last verified PR head before this checkpoint commit: `c16e4f03982178b468f10c776acc5f7cdbc8e7e2`; nine changed files, all documentation. The continuity protocol canonical-record list now includes `OPENCLAW_OPTIONAL_RUNTIME_DECISION.md`.
+- Last verified PR head before this checkpoint commit: `9d2dfc56a8e43b126fa56892ce0a932efefe0133`; nine changed files, all documentation. The continuity protocol canonical-record list includes `OPENCLAW_OPTIONAL_RUNTIME_DECISION.md`.
 - No application code, protected contract, Main, Production, secret, or live resource was changed. The decision record, decision ledger, capability registry, regression register, project state, evidence ledger, and continuity protocol were read back from the PR branch.
-- Full-history Gitleaks remains FAILED_CLOSED with six historical findings on run `47714360396`; exact-head rescan and safe triage remain mandatory.
+- Full-history Gitleaks remains FAILED_CLOSED with six inherited historical findings on exact-head rescan run `47716544268`; source-context triage is provisional because the matched token is redacted. No scanner suppression or allowlist change was made.
 
 
 ## Cross-repository contract audit — 2026-12-07

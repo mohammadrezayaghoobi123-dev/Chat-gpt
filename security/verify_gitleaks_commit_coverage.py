@@ -41,24 +41,38 @@ def expected_gitleaks_non_merge_commits(repository: pathlib.Path) -> int:
     current_has_scannable_diff = False
     scannable_commits = 0
     marker_count = 0
+    rename_paths_remaining = 0
     for token in tokens:
         if _COMMIT_MARKER.fullmatch(token):
+            if rename_paths_remaining:
+                raise CoverageError("Git returned an incomplete rename/copy numstat record")
             if current_commit and current_has_scannable_diff:
                 scannable_commits += 1
             current_commit = True
             current_has_scannable_diff = False
             marker_count += 1
         elif token:
+            if rename_paths_remaining:
+                rename_paths_remaining -= 1
+                continue
             if not current_commit:
                 raise CoverageError("Git returned numstat data outside a commit record")
             match = _NUMSTAT.match(token)
-            if match:
-                additions = match.group(1)
-                # Gitleaks counts text additions and binary diffs; deletion-only
-                # and empty commits have no added content to scan.
-                if additions == b"-" or int(additions) > 0:
-                    current_has_scannable_diff = True
+            if match is None:
+                raise CoverageError("Git returned an unrecognized numstat record")
+            path_field = token[match.end():]
+            if not path_field:
+                # With -z, Git emits the old and new names as separate tokens
+                # after an empty path field for rename/copy records.
+                rename_paths_remaining = 2
+            additions = match.group(1)
+            # Gitleaks counts text additions and binary diffs; deletion-only
+            # and empty commits have no added content to scan.
+            if additions == b"-" or int(additions) > 0:
+                current_has_scannable_diff = True
 
+    if rename_paths_remaining:
+        raise CoverageError("Git returned an incomplete rename/copy numstat record")
     if current_commit and current_has_scannable_diff:
         scannable_commits += 1
     if marker_count == 0:

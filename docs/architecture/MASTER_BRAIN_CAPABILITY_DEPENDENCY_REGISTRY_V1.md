@@ -8,6 +8,13 @@
 - **Production authorization:** NONE
 - **Scope:** Chat-gpt, Master_Brain Backend, Master-Brain-MCP-Hub, Cloud Agent, Dashboard, and the OpenClaw integration boundary
 
+## Snapshot summary — 2026-12-07
+
+- **20** atomic capability rows and **16** owner-defined architecture requirements are inventoried.
+- Source evidence: **12** capabilities are SOURCE_TEST_SUPPORTED, **7** are NOT_ESTABLISHED, and **1** is PRESERVED_OPTIONAL with adapter implementation NOT_ESTABLISHED.
+- Operational acceptance: **20/20 remain NOT_ESTABLISHED**. No capability in this snapshot has a fully verified end-to-end deployed operation with identity, authorization, dependencies, result read-back, and failure/recovery proof.
+- These are evidence classifications, not a percentage-complete score. A source/test-supported slice must not be reported as operational readiness.
+
 ## 1. Purpose and governing rules
 
 This registry is the first cross-repository inventory of Master Brain capabilities. It distinguishes user-defined product requirements from code that exists, tests that pass, and behavior that has been demonstrated in a deployed runtime.

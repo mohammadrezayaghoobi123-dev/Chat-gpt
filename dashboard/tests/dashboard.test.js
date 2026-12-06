@@ -100,10 +100,10 @@ test("candidate evidence pins exact Backend and Hub PR heads and exact-head CI",
   assert.match(candidates["Master_Brain PR #2"].evidence, /47393252644/);
   assert.match(candidates["Master_Brain PR #2"].evidence, /0\/120/);
   assert.equal(candidates["Master_Brain PR #19"].ref, "5befeb7d08cc9c268e8025b8ff49d2c649268453");
-  assert.equal(candidates["MCP Hub PR #54"].ref, "7ec71e1538de83d657a9ef645892ec45c33a55f2");
+  assert.equal(candidates["MCP Hub PR #58"].ref, "76cce4d93e160a5c052b4a3106bc4616d10eb2e3");
   assert.equal(candidates["MCP Hub PR #55"].ref, "82d6c64aeccdf892e1d52b852bfdacf22c027f75");
-  assert.match(candidates["MCP Hub PR #54"].evidence, /5befeb7d08cc9c268e8025b8ff49d2c649268453/);
-  assert.match(candidates["MCP Hub PR #54"].evidence, /47404379794/);
+  assert.match(candidates["MCP Hub PR #58"].evidence, /5befeb7d08cc9c268e8025b8ff49d2c649268453/);
+  assert.match(candidates["MCP Hub PR #58"].evidence, /47668996236/);
   assert.match(candidates["MCP Hub PR #54"].evidence, /BrainClient\/PostgreSQL 16/);
   assert.match(dashboardModel.snapshot.findings.join(" "), /SEMANTIC_SEARCH_UNAVAILABLE/);
 });
@@ -251,16 +251,19 @@ test("owner-approved revocation policy keeps 30-second reservations and immediat
   assert.match(reviewerWorkflowEvidence, /complementary/);
 });
 
-test("Backend PR #2 and Hub PR #54 evidence pins are not conflated", () => {
+test("Backend PR #2 and consolidated Hub PR #58 evidence pins are not conflated", () => {
   const backend = dashboardModel.snapshot.candidates.find((item) => item.name === "Master_Brain PR #2");
   const backendAudit = dashboardModel.snapshot.candidates.find((item) => item.name === "Master_Brain PR #19");
-  const hub = dashboardModel.snapshot.candidates.find((item) => item.name === "MCP Hub PR #54");
+  const hub = dashboardModel.snapshot.candidates.find((item) => item.name === "MCP Hub PR #58");
+  const supersededHub = dashboardModel.snapshot.candidates.find((item) => item.name === "MCP Hub PR #54");
   const semanticReview = dashboardModel.snapshot.candidates.find((item) => item.name === "MCP Hub PR #55");
   assert.equal(backend.ref, "fa99a5e662d8c6d903296af4ee670beb4131df6a");
   assert.equal(backendAudit.ref, "5befeb7d08cc9c268e8025b8ff49d2c649268453");
-  assert.equal(hub.ref, "7ec71e1538de83d657a9ef645892ec45c33a55f2");
+  assert.equal(hub.ref, "76cce4d93e160a5c052b4a3106bc4616d10eb2e3");
+  assert.equal(supersededHub.status, "CLOSED / SUPERSEDED / UNMERGED");
   assert.equal(semanticReview.ref, "82d6c64aeccdf892e1d52b852bfdacf22c027f75");
-  assert.match(hub.evidence, /5befeb7d08cc9c268e8025b8ff49d2c649268453/);
+  assert.match(hub.evidence, /BrainClient\/PostgreSQL 16/);
+  assert.match(hub.evidence, /8 ahead \/ 0 behind/);
   assert.match(hub.evidence, /BrainClient\/PostgreSQL 16/);
   assert.match(reviewerWorkflowEvidence, /does not prove tenant isolation/);
 });

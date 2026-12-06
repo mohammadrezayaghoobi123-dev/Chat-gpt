@@ -1536,6 +1536,8 @@ export class OrchestratorLedger extends DurableObject {
           "AND task.project_id = orchestrator_claim_candidates.project_id " +
           "AND task.state IN ('SCHEDULED','RUNNING') " +
           "AND COALESCE(json_extract(task.task_json, '$.executorId'), json_extract(task.task_json, '$.assignedAgentId')) = orchestrator_claim_candidates.executor_id " +
+          "AND EXISTS (SELECT 1 FROM orchestrator_task_admission_receipts AS admission " +
+            "WHERE admission.task_id = task.task_id AND admission.tenant_id = task.tenant_id AND admission.project_id = task.project_id) " +
           "AND NOT EXISTS (SELECT 1 FROM orchestrator_execution_leases AS lease " +
             "WHERE lease.task_id = task.task_id AND lease.tenant_id = task.tenant_id AND lease.project_id = task.project_id " +
             "AND (lease.worker_id IS NOT NULL OR lease.lease_until != 0))" +

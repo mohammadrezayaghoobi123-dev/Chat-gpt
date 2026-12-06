@@ -298,4 +298,257 @@ describe("Platform Admission durable intent queue", () => {
     expect(Number(count)).toBe(1);
   });
 
+
+  it("fails closed when a project reaches its active-intent quota without deleting retained rows", async () => {
+    const queue = queueFor();
+    await runInDurableObject(queue, instance => {
+      const sql = instance.ctx.storage.sql;
+      for (let index = 0; index < 200; index += 1) {
+        sql.exec(
+          "INSERT INTO platform_admission_intents (" +
+          "intent_id, tenant_id, project_id, task_id, principal_id, idempotency_digest, " +
+          "idempotency_key, input_hash, payload_digest, task_json, status, attempt_count, created_at, updated_at" +
+          ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING', 0, ?, ?)",
+          "seed-project-" + index, TENANT, PROJECT, "seed-task-" + index, PRINCIPAL,
+          "seed-digest-" + index, "seed-key-" + index, "a".repeat(64), "b".repeat(64),
+          "{}", Date.now(), Date.now(),
+        );
+      }
+    });
+    const before = await runInDurableObject(queue, instance =>
+      instance.ctx.storage.sql.exec("SELECT COUNT(*) AS count FROM platform_admission_intents").one().count,
+    );
+    const rejected = await queue.enqueueIntent(await intent(
+      "project-quota-overflow",
+      task("project-quota-overflow-task"),
+    ));
+    const after = await runInDurableObject(queue, instance =>
+      instance.ctx.storage.sql.exec("SELECT COUNT(*) AS count FROM platform_admission_intents").one().count,
+    );
+    expect(rejected).toEqual({
+      accepted: false,
+      busy: true,
+      reason: "INTENT_PROJECT_CAPACITY_REACHED",
+    });
+    expect(Number(after)).toBe(Number(before));
+  });
+
+
+  it("quarantines uncertain outcomes as UNKNOWN while preserving replay identity and reconciliation evidence", async () => {
+    const queue = queueFor();
+    const input = await intent("scheduler-unknown-outcome-001");
+    const accepted = await queue.enqueueIntent(input);
+    const claim = (await queue.claimBatch(Date.now(), 1, 5_000))[0];
+    expect(accepted.accepted).toBe(true);
+    expect(await queue.storeDirectoryProof(claim.intentId, claim.leaseToken, {
+      admissionId: "admission-unknown-001",
+      expected: { tenantId: TENANT, projectId: PROJECT, taskId: claim.taskId },
+      schedulerAssertion: "psa1.scheduler.payload.signature",
+      directoryReceipt: "pdr1.directory.payload.signature",
+    })).toBe(true);
+    expect(await queue.storeGrant(
+      claim.intentId, claim.leaseToken, "ad1.platform.payload.signature", 1_900_000_000,
+    )).toBe(true);
+    expect(await queue.markUnknown(
+      claim.intentId, claim.leaseToken, "LEDGER_OUTCOME_UNCERTAIN",
+    )).toBe(true);
+    expect(await queue.claimBatch(Date.now() + 86_400_000, 10, 60_000)).toHaveLength(0);
+    expect(await queue.enqueueIntent(input)).toMatchObject({
+      accepted: true,
+      replayed: true,
+      intentId: accepted.intentId,
+      status: "UNKNOWN",
+    });
+    const row = await runInDurableObject(queue, instance =>
+      instance.ctx.storage.sql.exec(
+        "SELECT status, lease_token, lease_until_ms, grant_token, grant_expires_at, " +
+        "scheduler_assertion, directory_receipt, expected_json, result_json " +
+        "FROM platform_admission_intents WHERE intent_id=?",
+        accepted.intentId,
+      ).one(),
+    );
+    expect(row.status).toBe("UNKNOWN");
+    expect(row.lease_token).toBeNull();
+    expect(row.lease_until_ms).toBeNull();
+    expect(row.grant_token).toBeNull();
+    expect(row.grant_expires_at).toBeNull();
+    expect(row.scheduler_assertion).toBe("psa1.scheduler.payload.signature");
+    expect(row.directory_receipt).toBe("pdr1.directory.payload.signature");
+    expect(JSON.parse(row.expected_json).taskId).toBe(claim.taskId);
+    expect(JSON.parse(row.result_json)).toMatchObject({
+      outcome: "UNKNOWN",
+      code: "LEDGER_OUTCOME_UNCERTAIN",
+    });
+  });
+
+
+  it("enforces the tenant active quota across multiple projects", async () => {
+    const queue = queueFor();
+    await runInDurableObject(queue, instance => {
+      const sql = instance.ctx.storage.sql;
+      for (let index = 0; index < 500; index += 1) {
+        const projectId = index % 3 === 0 ? PROJECT
+          : index % 3 === 1 ? "project-tenant-quota-a" : "project-tenant-quota-b";
+        sql.exec(
+          "INSERT INTO platform_admission_intents (" +
+          "intent_id, tenant_id, project_id, task_id, principal_id, idempotency_digest, " +
+          "idempotency_key, input_hash, payload_digest, task_json, status, attempt_count, created_at, updated_at" +
+          ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING', 0, ?, ?)",
+          "seed-tenant-" + index, TENANT, projectId, "seed-tenant-task-" + index, PRINCIPAL,
+          "seed-tenant-digest-" + index, "seed-tenant-key-" + index, "a".repeat(64), "b".repeat(64),
+          "{}", Date.now(), Date.now(),
+        );
+      }
+    });
+    const rejected = await queue.enqueueIntent(await intent(
+      "tenant-quota-overflow",
+      task("tenant-quota-overflow-task"),
+    ));
+    expect(rejected).toEqual({
+      accepted: false,
+      busy: true,
+      reason: "INTENT_TENANT_CAPACITY_REACHED",
+    });
+  });
+
+  it("fails closed at the retained-record limit without deleting terminal history", async () => {
+    const queue = queueFor();
+    await runInDurableObject(queue, instance => {
+      const sql = instance.ctx.storage.sql;
+      for (let batch = 0; batch < 25; batch += 1) {
+        sql.exec(
+          "WITH RECURSIVE seq(x) AS (" +
+          "SELECT 1 UNION ALL SELECT x + 1 FROM seq WHERE x < 1000" +
+          ") INSERT INTO platform_admission_intents (" +
+          "intent_id, tenant_id, project_id, task_id, principal_id, idempotency_digest, " +
+          "idempotency_key, input_hash, payload_digest, task_json, status, attempt_count, created_at, updated_at" +
+          ") SELECT printf('retained-%d-%d', ?, x), ?, ?, printf('retained-task-%d-%d', ?, x), ?, " +
+          "printf('retained-digest-%d-%d', ?, x), printf('retained-key-%d-%d', ?, x), ?, ?, '{}', " +
+          "'COMPLETED', 1, ?, ? FROM seq",
+          batch, TENANT, PROJECT, batch, PRINCIPAL, batch, batch,
+          "a".repeat(64), "b".repeat(64), Date.now(), Date.now(),
+        );
+      }
+    });
+    const rejected = await queue.enqueueIntent(await intent(
+      "retained-capacity-overflow",
+      task("retained-capacity-overflow-task"),
+    ));
+    const retained = await runInDurableObject(queue, instance =>
+      instance.ctx.storage.sql.exec("SELECT COUNT(*) AS count FROM platform_admission_intents").one().count,
+    );
+    expect(rejected).toEqual({
+      accepted: false,
+      busy: true,
+      reason: "INTENT_QUEUE_STORAGE_CAPACITY_REACHED",
+    });
+    expect(Number(retained)).toBe(25_000);
+  });
+
+
+  it("serializes concurrent admissions at the final project-capacity slot", async () => {
+    const queue = queueFor();
+    await runInDurableObject(queue, instance => {
+      const sql = instance.ctx.storage.sql;
+      for (let index = 0; index < 199; index += 1) {
+        sql.exec(
+          "INSERT INTO platform_admission_intents (" +
+          "intent_id, tenant_id, project_id, task_id, principal_id, idempotency_digest, " +
+          "idempotency_key, input_hash, payload_digest, task_json, status, attempt_count, created_at, updated_at" +
+          ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING', 0, ?, ?)",
+          "seed-race-" + index, TENANT, PROJECT, "seed-race-task-" + index, PRINCIPAL,
+          "seed-race-digest-" + index, "seed-race-key-" + index, "a".repeat(64), "b".repeat(64),
+          "{}", Date.now(), Date.now(),
+        );
+      }
+    });
+    const [left, right] = await Promise.all([
+      intent("project-race-left", task("project-race-left-task")),
+      intent("project-race-right", task("project-race-right-task")),
+    ].map(input => input));
+    const results = await Promise.all([
+      queue.enqueueIntent(left),
+      queue.enqueueIntent(right),
+    ]);
+    expect(results.filter(result => result.accepted)).toHaveLength(1);
+    expect(results.filter(result => result.reason === "INTENT_PROJECT_CAPACITY_REACHED")).toHaveLength(1);
+    const count = await runInDurableObject(queue, instance =>
+      instance.ctx.storage.sql.exec("SELECT COUNT(*) AS count FROM platform_admission_intents").one().count,
+    );
+    expect(Number(count)).toBe(200);
+  });
+
+
+  it("reconciles UNKNOWN only with lease-fenced, identity-matched positive Ledger evidence", async () => {
+    const queue = queueFor();
+    const input = await intent("scheduler-unknown-reconcile-001");
+    const accepted = await queue.enqueueIntent(input);
+    const processing = (await queue.claimBatch(Date.now(), 1, 5_000))[0];
+    expect(await queue.markUnknown(
+      processing.intentId, processing.leaseToken, "LEDGER_OUTCOME_UNCERTAIN",
+    )).toBe(true);
+
+    const claimed = (await queue.claimUnknownBatch(Date.now(), 1, 5_000))[0];
+    expect(claimed).toMatchObject({
+      intentId: accepted.intentId,
+      tenantId: TENANT,
+      projectId: PROJECT,
+      taskId: input.task.taskId,
+      idempotencyKey: input.idempotencyKey,
+      inputHash: input.inputHash,
+    });
+    const invalidEvidence = {
+      outcome: "COMMITTED",
+      task: { taskId: input.task.taskId, tenantId: TENANT, projectId: PROJECT },
+      receipt: {
+        taskId: input.task.taskId,
+        tenantId: TENANT,
+        projectId: PROJECT,
+        idempotencyKeyDigest: "0".repeat(64),
+        inputHash: input.inputHash,
+        grantDigest: "a".repeat(64),
+      },
+      outboxEventId: "task-admitted-test",
+    };
+    expect(await queue.resolveUnknownCommitted(
+      accepted.intentId, claimed.leaseToken, invalidEvidence,
+    )).toBe(false);
+    expect(await queue.releaseUnknownReconciliation(
+      accepted.intentId, claimed.leaseToken, "LEDGER_RECONCILIATION_CONFLICT",
+    )).toBe(true);
+
+    const secondClaim = (await queue.claimUnknownBatch(Date.now(), 1, 5_000))[0];
+    const validEvidence = {
+      ...invalidEvidence,
+      receipt: {
+        ...invalidEvidence.receipt,
+        idempotencyKeyDigest: await digest(input.idempotencyKey),
+      },
+    };
+    expect(await queue.resolveUnknownCommitted(
+      accepted.intentId, claimed.leaseToken, validEvidence,
+    )).toBe(false);
+    expect(await queue.resolveUnknownCommitted(
+      accepted.intentId, secondClaim.leaseToken, validEvidence,
+    )).toBe(true);
+    expect(await queue.claimBatch(Date.now() + 86_400_000, 10, 60_000)).toHaveLength(0);
+    const row = await runInDurableObject(queue, instance =>
+      instance.ctx.storage.sql.exec(
+        "SELECT status, lease_token, grant_token, scheduler_assertion, directory_receipt, result_json " +
+        "FROM platform_admission_intents WHERE intent_id=?",
+        accepted.intentId,
+      ).one(),
+    );
+    expect(row.status).toBe("COMPLETED");
+    expect(row.lease_token).toBeNull();
+    expect(row.grant_token).toBeNull();
+    expect(row.scheduler_assertion).toBeNull();
+    expect(row.directory_receipt).toBeNull();
+    expect(JSON.parse(row.result_json)).toMatchObject({
+      outcome: "COMMITTED",
+      taskId: input.task.taskId,
+      outboxEventId: "task-admitted-test",
+    });
+  });
+
 });

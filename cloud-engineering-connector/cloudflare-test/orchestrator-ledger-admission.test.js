@@ -913,4 +913,71 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
     });
   });
 
+
+  it("reconciles an uncertain admission only from a matching Task, immutable Receipt, and Outbox row", async () => {
+    const fixture = await makeAdmissionFixture();
+    const ledger = ledgerFor("admission-reconcile-committed-" + crypto.randomUUID());
+    await runInDurableObject(ledger, async instance => {
+      configureAdmissionEnvironment(instance, fixture);
+      expect(await instance.reconcileTaskAdmission({
+        taskId: fixture.task.taskId,
+        tenantId: fixture.task.tenantId,
+        projectId: fixture.task.projectId,
+        idempotencyKey: fixture.idempotencyKey,
+        inputHash: fixture.inputHash,
+      })).toEqual({ outcome: "NOT_FOUND" });
+
+      expect((await createTask(instance, fixture)).created).toBe(true);
+      const reconciled = await instance.reconcileTaskAdmission({
+        taskId: fixture.task.taskId,
+        tenantId: fixture.task.tenantId,
+        projectId: fixture.task.projectId,
+        idempotencyKey: fixture.idempotencyKey,
+        inputHash: fixture.inputHash,
+      });
+      expect(reconciled).toMatchObject({
+        outcome: "COMMITTED",
+        task: { taskId: fixture.task.taskId, tenantId: fixture.task.tenantId, projectId: fixture.task.projectId },
+        receipt: {
+          taskId: fixture.task.taskId,
+          tenantId: fixture.task.tenantId,
+          projectId: fixture.task.projectId,
+          idempotencyKeyDigest: fixture.claims.idempotencyKeyDigest,
+          inputHash: fixture.inputHash,
+          grantDigest: fixture.digest,
+        },
+      });
+      expect(typeof reconciled.outboxEventId).toBe("string");
+    });
+  });
+
+  it("never reports COMMITTED when the idempotency identity conflicts or the receipt/outbox is incomplete", async () => {
+    const fixture = await makeAdmissionFixture();
+    const ledger = ledgerFor("admission-reconcile-integrity-" + crypto.randomUUID());
+    await runInDurableObject(ledger, async instance => {
+      configureAdmissionEnvironment(instance, fixture);
+      await createTask(instance, fixture);
+
+      expect(await instance.reconcileTaskAdmission({
+        taskId: fixture.task.taskId,
+        tenantId: fixture.task.tenantId,
+        projectId: fixture.task.projectId,
+        idempotencyKey: fixture.idempotencyKey,
+        inputHash: "b".repeat(64),
+      })).toMatchObject({ outcome: "CONFLICT" });
+
+      instance.ctx.storage.sql.exec(
+        "DELETE FROM orchestrator_outbox_events WHERE task_id=?",
+        fixture.task.taskId,
+      );
+      expect(await instance.reconcileTaskAdmission({
+        taskId: fixture.task.taskId,
+        tenantId: fixture.task.tenantId,
+        projectId: fixture.task.projectId,
+        idempotencyKey: fixture.idempotencyKey,
+        inputHash: fixture.inputHash,
+      })).toEqual({ outcome: "INTEGRITY_ERROR", reason: "ADMISSION_OUTBOX_MISSING" });
+    });
+  });
+
 });

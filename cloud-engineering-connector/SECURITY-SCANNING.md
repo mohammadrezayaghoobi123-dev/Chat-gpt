@@ -6,7 +6,7 @@ This toolchain is initially scoped to PR #603 and the `cloud-engineering-connect
 
 ## Current project boundary
 
-The authenticated Executor Gateway and Orchestrator Ledger in this repository define the only in-scope execution boundary. No external agent runtime, local control-plane service, or external session-identity bridge is a current dependency or acceptance requirement. Semgrep and OSV remain scoped to this connector directory; Full History Gitleaks remains repository-wide.
+The authenticated Executor Gateway and Orchestrator Ledger in this repository define the platform authority boundary for this PR. No external agent runtime is required for this release candidate, and no external runtime connection or credential is in scope. Owner decision MB-DEC-009 nevertheless preserves OpenClaw as an optional, deferred adapter; it is not architecture-wide excluded and must not receive Ledger authority. Semgrep and OSV remain scoped to this connector directory; Full History Gitleaks remains repository-wide.
 
 ## Tools
 

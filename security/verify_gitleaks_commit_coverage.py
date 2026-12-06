@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify Gitleaks' reported history scan count against changed non-merge commits."""
+"""Verify Gitleaks' reported history scan count against non-merge commits with additions."""
 
 from __future__ import annotations
 
@@ -18,12 +18,12 @@ class CoverageError(RuntimeError):
     pass
 
 
-def expected_changed_non_merge_commits(repository: pathlib.Path) -> int:
+def expected_added_non_merge_commits(repository: pathlib.Path) -> int:
     try:
         result = subprocess.run(
             [
                 "git", "log", "--all", "--no-merges",
-                "--format=COMMIT:%H", "--name-only", "-z",
+                "--format=COMMIT:%H", "--numstat", "-z",
             ],
             cwd=repository,
             capture_output=True,
@@ -36,21 +36,23 @@ def expected_changed_non_merge_commits(repository: pathlib.Path) -> int:
         raise CoverageError("Git history enumeration returned a non-zero exit")
     tokens = result.stdout.split(b"\0")
     current_commit = False
-    current_has_paths = False
+    current_has_additions = False
     changed_commits = 0
     marker_count = 0
     for token in tokens:
         if _COMMIT_MARKER.fullmatch(token):
-            if current_commit and current_has_paths:
+            if current_commit and current_has_additions:
                 changed_commits += 1
             current_commit = True
-            current_has_paths = False
+            current_has_additions = False
             marker_count += 1
         elif token:
             if not current_commit:
-                raise CoverageError("Git returned a path outside a commit record")
-            current_has_paths = True
-    if current_commit and current_has_paths:
+                raise CoverageError("Git returned numstat data outside a commit record")
+            match = re.match(rb"\n([0-9]+)\t", token)
+            if match and int(match.group(1)) > 0:
+                current_has_additions = True
+    if current_commit and current_has_additions:
         changed_commits += 1
     if marker_count == 0:
         raise CoverageError("Git returned no reachable non-merge commits")
@@ -88,7 +90,7 @@ def main() -> int:
         return 1
     print(
         "GITLEAKS_COMMIT_COVERAGE "
-        f"status=complete expected_changed_non_merge={expected} observed={observed}"
+        f"status=complete expected_added_non_merge={expected} observed={observed}"
     )
     return 0
 

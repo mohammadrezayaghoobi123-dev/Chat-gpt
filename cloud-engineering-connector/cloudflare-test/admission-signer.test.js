@@ -367,25 +367,26 @@ describe("Admission Signer isolated Ed25519 service", () => {
       overlapPolicy,
     )).resolves.toMatchObject({ keyId: oldExpected.keyId });
 
+    const expiredExpected = { ...oldExpected, nowMs: Date.now() + 10_001 };
     const expiredPolicy = JSON.stringify({
       activeKeyId: nextKid,
-      verifyOnlyUntil: { [AUTH_KID]: Date.now() - 1 },
+      verifyOnlyUntil: { [AUTH_KID]: expiredExpected.nowMs - 1 },
     });
     await expect(verifyTenantDirectorySignerAssertion(
       overlapKeySet,
       oldAssertion,
-      oldExpected,
+      expiredExpected,
       expiredPolicy,
     )).rejects.toMatchObject({ code: "TENANT_DIRECTORY_SIGNER_ASSERTION_REJECTED" });
 
     const overlongPolicy = JSON.stringify({
       activeKeyId: nextKid,
-      verifyOnlyUntil: { [AUTH_KID]: Date.now() + 31 * 24 * 60 * 60 * 1000 },
+      verifyOnlyUntil: { [AUTH_KID]: expiredExpected.nowMs + 31 * 24 * 60 * 60 * 1000 },
     });
     await expect(verifyTenantDirectorySignerAssertion(
       overlapKeySet,
       oldAssertion,
-      oldExpected,
+      expiredExpected,
       overlongPolicy,
     )).rejects.toMatchObject({ code: "TENANT_DIRECTORY_SIGNER_ASSERTION_REJECTED" });
 

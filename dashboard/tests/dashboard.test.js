@@ -76,6 +76,11 @@ test("current architecture excludes external runtimes and keeps Executor Gateway
   assert.equal(gateway.status, "source-test-supported");
   assert.match(gateway.boundary, /Ledger-owned/i);
   assert.match(gateway.boundary, /no external runtime/i);
+  assert.equal(dashboardModel.currentArchitecture.externalAgentRuntime, "excluded");
+  assert.equal(dashboardModel.currentArchitecture.decisionDate, "2026-12-06");
+  assert.match(identityContract, /Historical scope notice — 2026-12-06/);
+  assert.match(taskContract, /no external agent runtime is part of the current architecture/i);
+  assert.doesNotMatch(taskContract, /OpenClaw/i);
 });
 
 test("every module has a unique id, owner, evidence, and controlled status", () => {

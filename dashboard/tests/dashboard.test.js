@@ -251,3 +251,11 @@ test("Backend PR #2 and Hub PR #54 evidence pins are not conflated", () => {
   assert.match(hub.evidence, /BrainClient only/);
   assert.match(reviewerWorkflowEvidence, /does not prove tenant isolation/);
 });
+
+test("current architecture evidence pins the exact current Executor candidate", () => {
+  const currentHead = "15c298bb7b7ddeaf70dd7677595e9beb05b3e90b";
+  assert.match(dashboardModel.currentArchitecture.evidence, new RegExp(currentHead));
+  const gateway = dashboardModel.modules.find((item) => item.id === "executor-gateway");
+  assert.ok(gateway);
+  assert.match(gateway.evidence, new RegExp(currentHead));
+});

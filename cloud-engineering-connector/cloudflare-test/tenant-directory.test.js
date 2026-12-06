@@ -1370,4 +1370,92 @@ describe("persistent Tenant Directory", () => {
     });
   });
 
+
+  it("pages past a stuck oldest intent so a newer committed receipt can finalize", async () => {
+    const tenantId = "tenant-revocation-keyset-pagination";
+    const adminKeySet = JSON.stringify({ test: "c".repeat(64) });
+    const adapters = adaptersFor(tenantId);
+    const baseNow = Date.now();
+    await configureDirectory(tenantId, adminKeySet);
+    const { registry } = await configureTransitionSigner(tenantId, "td-reconcile-page-key");
+    const ledger = env.ORCHESTRATOR_LEDGER.get(env.ORCHESTRATOR_LEDGER.idFromName(tenantId));
+    await runInDurableObject(ledger, instance => {
+      instance.env.TENANT_AUTHORIZATION_TRANSITION_PUBLIC_KEYS = registry;
+    });
+
+    const createPending = async ({ principalId, membershipId, transitionId, now }) => {
+      await adapters.provisioningStore.upsertMembership({
+        assertion: await adminAssertion(adminKeySet, "upsertMembership", tenantId, null, now, {
+          principalId, membershipId, role: "tenant-member", status: "active", expectedVersion: 0,
+        }),
+        tenantId, principalId, membershipId, role: "tenant-member",
+        status: "active", expectedVersion: 0, now,
+      });
+      return adapters.provisioningStore.beginMembershipRevocation({
+        assertion: await adminAssertion(adminKeySet, "beginMembershipRevocation", tenantId, null, now + 1, {
+          principalId, expectedVersion: 1, transitionId,
+        }),
+        tenantId, principalId, expectedVersion: 1, transitionId, now: now + 1,
+      });
+    };
+
+    await createPending({
+      principalId: "principal-reconcile-stuck",
+      membershipId: "membership-reconcile-stuck",
+      transitionId: "transition-reconcile-a-stuck",
+      now: baseNow,
+    });
+    const committed = await createPending({
+      principalId: "principal-reconcile-committed",
+      membershipId: "membership-reconcile-committed",
+      transitionId: "transition-reconcile-b-committed",
+      now: baseNow + 10,
+    });
+    await runInDurableObject(ledger, instance => instance.applyMembershipRevocationFence({
+      transitionAssertion: committed.transitionAssertion,
+      now: Date.now(),
+    }));
+
+    const firstPage = await adapters.provisioningStore.reconcileMembershipRevocations({
+      tenantId,
+      limit: 1,
+    });
+    expect(firstPage).toMatchObject({
+      examined: 1,
+      finalized: 0,
+      pending: 1,
+      failed: 0,
+      hasMore: true,
+      nextCursor: { transitionId: "transition-reconcile-a-stuck" },
+    });
+
+    const secondPage = await adapters.provisioningStore.reconcileMembershipRevocations({
+      tenantId,
+      limit: 1,
+      after: firstPage.nextCursor,
+    });
+    expect(secondPage).toMatchObject({
+      examined: 1,
+      finalized: 1,
+      pending: 0,
+      failed: 0,
+      hasMore: false,
+      nextCursor: null,
+      results: [{ transitionId: "transition-reconcile-b-committed", status: "FINALIZED" }],
+    });
+
+    const stub = env.TENANT_DIRECTORY.get(env.TENANT_DIRECTORY.idFromName(tenantId));
+    await runInDurableObject(stub, instance => {
+      const sql = instance.ctx.storage.sql;
+      expect(sql.exec(
+        "SELECT status FROM tenant_memberships WHERE tenant_id=? AND principal_id=?",
+        tenantId, "principal-reconcile-stuck",
+      ).one().status).toBe("suspended");
+      expect(sql.exec(
+        "SELECT status FROM tenant_memberships WHERE tenant_id=? AND principal_id=?",
+        tenantId, "principal-reconcile-committed",
+      ).one().status).toBe("revoked");
+    });
+  });
+
 });

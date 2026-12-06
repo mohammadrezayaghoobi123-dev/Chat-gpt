@@ -345,6 +345,24 @@ async function submissionAssertion(context, report, jti, leaseGeneration = 1, ov
   return signReviewer(context.keyPair.privateKey, claims);
 }
 
+
+function expectJtiUnconsumed(instance, jti) {
+  expect(instance.ctx.storage.sql.exec(
+    "SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions WHERE jti = ?",
+    jti,
+  ).one().count).toBe(0);
+}
+
+async function submitReview(instance, context, report, jti) {
+  return instance.submitCompletionReview({
+    reviewRequestId: context.reviewRequestId,
+    reviewerId: REVIEWER_ID,
+    reviewerAssertion: await submissionAssertion(context, report, jti),
+    reviewReport: report,
+    now: Date.now(),
+  });
+}
+
 describe("OrchestratorLedger atomic completion review submission", () => {
   it("exposes a dedicated receiver-side submission boundary", async () => {
     const ledger = env.ORCHESTRATOR_LEDGER.get(
@@ -438,13 +456,7 @@ describe("OrchestratorLedger atomic completion review submission", () => {
       const context = await createReviewContext(instance, outcome.toLowerCase());
       const report = { ...context.supportedReport, outcome };
       const jti = "review-submit-" + outcome.toLowerCase() + "-0123456789";
-      const result = await instance.submitCompletionReview({
-        reviewRequestId: context.reviewRequestId,
-        reviewerId: REVIEWER_ID,
-        reviewerAssertion: await submissionAssertion(context, report, jti),
-        reviewReport: report,
-        now: Date.now(),
-      });
+      const result = await submitReview(instance, context, report, jti);
       expect(result.submitted).toBe(true);
       expect(result.task.state).toBe(taskState);
       expect(result.task.state).not.toBe("COMPLETED");
@@ -572,10 +584,7 @@ describe("OrchestratorLedger atomic completion review submission", () => {
         submitted: false,
         reason: "REVIEWER_ASSERTION_SCOPE_MISMATCH",
       });
-      expect(instance.ctx.storage.sql.exec(
-        "SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions WHERE jti = ?",
-        jti,
-      ).one().count).toBe(0);
+      expectJtiUnconsumed(instance, jti);
     });
   });
 
@@ -739,10 +748,7 @@ describe("OrchestratorLedger atomic completion review submission", () => {
         submitted: false,
         reason: "REVIEWER_ASSERTION_SCOPE_MISMATCH",
       });
-      expect(instance.ctx.storage.sql.exec(
-        "SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions WHERE jti = ?",
-        jti,
-      ).one().count).toBe(0);
+      expectJtiUnconsumed(instance, jti);
     });
   });
 
@@ -754,21 +760,12 @@ describe("OrchestratorLedger atomic completion review submission", () => {
       const context = await createReviewContext(instance, "evidence-required");
       const report = { ...context.supportedReport, counterEvidence: [] };
       const jti = "review-submit-evidence-required-0123456789";
-      const result = await instance.submitCompletionReview({
-        reviewRequestId: context.reviewRequestId,
-        reviewerId: REVIEWER_ID,
-        reviewerAssertion: await submissionAssertion(context, report, jti),
-        reviewReport: report,
-        now: Date.now(),
-      });
+      const result = await submitReview(instance, context, report, jti);
       expect(result).toEqual({
         submitted: false,
         reason: "REVIEW_EVIDENCE_INCOMPLETE",
       });
-      expect(instance.ctx.storage.sql.exec(
-        "SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions WHERE jti = ?",
-        jti,
-      ).one().count).toBe(0);
+      expectJtiUnconsumed(instance, jti);
     });
   });
 
@@ -829,10 +826,7 @@ describe("OrchestratorLedger atomic completion review submission", () => {
         submitted: false,
         reason: "REVIEW_POLICY_VERSION_MISMATCH",
       });
-      expect(instance.ctx.storage.sql.exec(
-        "SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions WHERE jti = ?",
-        jti,
-      ).one().count).toBe(0);
+      expectJtiUnconsumed(instance, jti);
     });
   });
 
@@ -846,21 +840,12 @@ describe("OrchestratorLedger atomic completion review submission", () => {
       const context = await createReviewContext(instance, "empty-evidence-record");
       const report = { ...context.supportedReport, counterEvidence: [{}] };
       const jti = "review-submit-empty-evidence-record-0123456789";
-      const result = await instance.submitCompletionReview({
-        reviewRequestId: context.reviewRequestId,
-        reviewerId: REVIEWER_ID,
-        reviewerAssertion: await submissionAssertion(context, report, jti),
-        reviewReport: report,
-        now: Date.now(),
-      });
+      const result = await submitReview(instance, context, report, jti);
       expect(result).toEqual({
         submitted: false,
         reason: "REVIEW_EVIDENCE_INCOMPLETE",
       });
-      expect(instance.ctx.storage.sql.exec(
-        "SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions WHERE jti = ?",
-        jti,
-      ).one().count).toBe(0);
+      expectJtiUnconsumed(instance, jti);
     });
   });
 

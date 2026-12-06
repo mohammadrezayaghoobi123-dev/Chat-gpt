@@ -1,12 +1,49 @@
-import { LEASE_TEST_CONTEXT, ledgerFor, createScheduledTask as createScheduledTaskWithAdmission, createLeaseAssertion as assertionFor } from "./orchestrator-ledger-lease-fixture.js";
+import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  createAgentWorkerAssertion,
+} from "../orchestrator-worker-identity.js";
+import { createTaskWithAdmission } from "./task-admission-test-helper.js";
 
 let NOW;
 beforeEach(() => { NOW = Date.now(); });
-const { KEY_SET, TENANT_ID, PROJECT_ID, WORKER_ID, SCHEDULER_ID } = LEASE_TEST_CONTEXT;
-const createScheduledTask = (instance, taskId) =>
-  createScheduledTaskWithAdmission(instance, taskId, NOW, "d".repeat(64));
+const KEY_SET = JSON.stringify({ test: "a".repeat(64) });
+const TENANT_ID = "tenant-alpha";
+const PROJECT_ID = "project-red";
+const WORKER_ID = "worker-a";
+const SCHEDULER_ID = "orchestrator-scheduler";
+
+function ledgerFor(name) {
+  return env.ORCHESTRATOR_LEDGER.get(env.ORCHESTRATOR_LEDGER.idFromName(name));
+}
+
+async function createScheduledTask(instance, taskId) {
+  return createTaskWithAdmission(instance, {
+    task: {
+      taskId, tenantId: TENANT_ID, projectId: PROJECT_ID,
+      state: "SCHEDULED", version: 1, createdAt: NOW, updatedAt: NOW,
+      executorId: WORKER_ID, agentRound: 0,
+    },
+    idempotencyKey: "idempotency-" + taskId,
+    inputHash: "d".repeat(64),
+    now: NOW,
+    workerKeySet: KEY_SET,
+    provisionExecutionStart: true,
+  });
+}
+
+async function assertionFor(operation, taskId, now, claimOperationId = "claim-" + taskId + "-" + now) {
+  return createAgentWorkerAssertion(KEY_SET, "test", {
+    subject: WORKER_ID,
+    operation,
+    tenantId: TENANT_ID,
+    projectId: PROJECT_ID,
+    taskId,
+    ...(operation === "claimTask" ? { claimOperationId } : {}),
+    nowMs: now,
+  });
+}
 
 async function claim(instance, taskId, now) {
   const claimOperationId = "claim-" + taskId + "-" + now;
@@ -97,7 +134,7 @@ describe("OrchestratorLedger Lease renewal eligibility and fencing", () => {
         now: renewNow,
       });
 
-      expect(result).toMatchObject({ renewed: false, reason: "ASSIGNEE_MISMATCH" });
+      expect(result).toMatchObject({ renewed: false, reason: "LEDGER_INTEGRITY_ERROR" });
       expect(persistedLease(instance, taskId)).toEqual(before);
     });
   });
@@ -137,9 +174,8 @@ describe("OrchestratorLedger Lease renewal eligibility and fencing", () => {
         now: transitionNow,
       });
 
-      expect(result).toMatchObject({ updated: false, reason: "ASSIGNEE_MISMATCH" });
-      expect(instance.getTask({ taskId, tenantId: TENANT_ID, projectId: PROJECT_ID }))
-        .toMatchObject({ state: "SCHEDULED", version: 1, executorId: "worker-b" });
+      expect(result).toMatchObject({ updated: false, reason: "LEDGER_INTEGRITY_ERROR" });
+      expect(instance.getTask({ taskId, tenantId: TENANT_ID, projectId: PROJECT_ID })).toBeNull();
     });
   });
 
@@ -157,6 +193,10 @@ describe("OrchestratorLedger Lease renewal eligibility and fencing", () => {
         claimNow + 1, taskId, TENANT_ID, PROJECT_ID,
       );
       const before = persistedLease(instance, taskId);
+      const outboxBefore = instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_outbox_events WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
+        taskId, TENANT_ID, PROJECT_ID,
+      ).one().count;
 
       const renewNow = claimNow + 2;
       const renewAssertion = await assertionFor("renewLease", taskId, renewNow);
@@ -184,7 +224,77 @@ describe("OrchestratorLedger Lease renewal eligibility and fencing", () => {
         now: releaseNow,
       });
       expect(released).toMatchObject({ released: false, reason: "LEASE_FENCE_MISMATCH" });
+
+      const transitionNow = claimNow + 4;
+      const transitionAssertion = await assertionFor("transitionTask", taskId, transitionNow);
+      const transitioned = await instance.transitionTask({
+        taskId,
+        tenantId: TENANT_ID,
+        projectId: PROJECT_ID,
+        expectedVersion: 1,
+        expectedState: "SCHEDULED",
+        nextState: "RUNNING",
+        actor: {
+          id: WORKER_ID,
+          role: "agent",
+          authenticated: true,
+          identityVerified: true,
+        },
+        evidence: {},
+        workerId: WORKER_ID,
+        workerAssertion: transitionAssertion,
+        leaseGeneration: 1,
+        now: transitionNow,
+      });
+      expect(transitioned).toMatchObject({ updated: false, reason: "LEASE_FENCE_MISMATCH" });
+      expect(instance.getTask({ taskId, tenantId: TENANT_ID, projectId: PROJECT_ID }))
+        .toMatchObject({ state: "SCHEDULED", version: 1 });
+      expect(instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_outbox_events WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
+        taskId, TENANT_ID, PROJECT_ID,
+      ).one().count).toBe(outboxBefore);
       expect(persistedLease(instance, taskId)).toEqual(before);
+    });
+  });
+
+  it("rejects renewal and release at and after the exact Lease expiry boundary", async () => {
+    const ledger = ledgerFor("lease-expiry-exact-boundary");
+    await runInDurableObject(ledger, async instance => {
+      const taskId = "lease-expiry-boundary-task";
+      await createScheduledTask(instance, taskId);
+      const claimNow = NOW + 13;
+      const claimed = await claim(instance, taskId, claimNow);
+      expect(claimed).toMatchObject({ claimed: true, leaseGeneration: 1 });
+      expect(Number.isSafeInteger(claimed.leaseUntil)).toBe(true);
+      const before = persistedLease(instance, taskId);
+
+      for (const observedNow of [claimed.leaseUntil, claimed.leaseUntil + 1]) {
+        const renewAssertion = await assertionFor("renewLease", taskId, observedNow);
+        const renewed = await instance.renewLease({
+          taskId,
+          tenantId: TENANT_ID,
+          projectId: PROJECT_ID,
+          workerId: WORKER_ID,
+          workerAssertion: renewAssertion,
+          leaseGeneration: 1,
+          leaseMs: 5_000,
+          now: observedNow,
+        });
+        expect(renewed).toMatchObject({ renewed: false, reason: "LEASE_FENCE_MISMATCH" });
+
+        const releaseAssertion = await assertionFor("releaseLease", taskId, observedNow);
+        const released = await instance.releaseLease({
+          taskId,
+          tenantId: TENANT_ID,
+          projectId: PROJECT_ID,
+          workerId: WORKER_ID,
+          workerAssertion: releaseAssertion,
+          leaseGeneration: 1,
+          now: observedNow,
+        });
+        expect(released).toMatchObject({ released: false, reason: "LEASE_FENCE_MISMATCH" });
+        expect(persistedLease(instance, taskId)).toEqual(before);
+      }
     });
   });
 
@@ -214,7 +324,7 @@ describe("OrchestratorLedger Lease renewal eligibility and fencing", () => {
         now: releaseNow,
       });
 
-      expect(result).toMatchObject({ released: false, reason: "ASSIGNEE_MISMATCH" });
+      expect(result).toMatchObject({ released: false, reason: "LEDGER_INTEGRITY_ERROR" });
       expect(persistedLease(instance, taskId)).toEqual(before);
     });
   });

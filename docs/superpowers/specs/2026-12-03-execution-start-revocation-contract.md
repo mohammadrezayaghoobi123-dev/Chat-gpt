@@ -29,7 +29,7 @@ This decision does not approve any runtime activation, secret creation, Cloudfla
 - **TenantDirectory is the sole authority** for membership, policy state, policy-scope epochs, and the immutable decision to reserve an execution start.
 - **OrchestratorLedger is the sole authority** for Task, Lease, Lease Generation, and Ledger-side one-time permit consumption.
 - **The isolated Admission Signer** is the recommended cryptographic signing boundary for per-tenant Ed25519 Start Permits. It is not an HSM/KMS. Its master wrapping-key secret remains a trust root and must not be bound to the application Worker or TenantDirectory.
-- **OpenClaw or another executor** receives only the task and the resulting fenced Lease contract. It receives no TenantDirectory signing key, admission signer master key, or broad Backend credential.
+- **An approved Executor client** receives only the task and the resulting fenced Lease contract. It receives no TenantDirectory signing key, admission signer master key, or broad Backend credential.
 
 No second policy database, second Lease writer, or generic execution proxy is introduced.
 

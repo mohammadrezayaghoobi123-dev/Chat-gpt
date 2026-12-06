@@ -93,6 +93,14 @@ async function makeAdmissionFixture({ suffix = crypto.randomUUID(), taskId, tena
   };
 }
 
+
+function configureAdmissionEnvironment(instance, fixture) {
+  instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
+  instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
+  instance.env.ORCHESTRATOR_LEDGER_ADMISSION_KEY_STATUS = fixture.keyStatus;
+  instance.env.ORCHESTRATOR_LEDGER_ADMISSION_KEYSET_VERSION = fixture.keysetVersion;
+}
+
 async function addActiveAdmissionKey(fixture, testStatus) {
   const pair = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
   const publicJwk = await crypto.subtle.exportKey("jwk", pair.publicKey);
@@ -107,13 +115,6 @@ async function addActiveAdmissionKey(fixture, testStatus) {
       active: { status: "active" },
     }),
   };
-}
-
-function configureAdmissionEnvironment(instance, fixture) {
-  instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
-  instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
-  instance.env.ORCHESTRATOR_LEDGER_ADMISSION_KEY_STATUS = fixture.keyStatus;
-  instance.env.ORCHESTRATOR_LEDGER_ADMISSION_KEYSET_VERSION = fixture.keysetVersion;
 }
 
 async function workerAssertion(now) {
@@ -233,6 +234,42 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
       expect(tableCount(instance, "orchestrator_tasks")).toBe(0);
       expect(tableCount(instance, "orchestrator_task_admission_receipts")).toBe(0);
       expect(tableCount(instance, "orchestrator_outbox_events")).toBe(0);
+    });
+  });
+
+  it("fails closed on idempotent Admission replay after immutable Task fields drift", async () => {
+    const fixture = await makeAdmissionFixture();
+    const ledger = ledgerFor("admission-replay-snapshot-drift-" + crypto.randomUUID());
+    await runInDurableObject(ledger, async instance => {
+      configureAdmissionEnvironment(instance, fixture);
+      const first = await createTask(instance, fixture);
+      expect(first.created).toBe(true);
+
+      instance.ctx.storage.sql.exec(
+        "UPDATE orchestrator_tasks SET task_json = json_set(task_json, '$.executorId', ?) WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
+        "attacker-worker", fixture.task.taskId, fixture.task.tenantId, fixture.task.projectId,
+      );
+      const replay = await createTask(instance, fixture, { now: Date.now() });
+      expect(replay).toEqual({ created: false, reason: "LEDGER_INTEGRITY_ERROR" });
+      expect(instance.getTask({
+        taskId: fixture.task.taskId,
+        tenantId: fixture.task.tenantId,
+        projectId: fixture.task.projectId,
+      })).toBeNull();
+      const reconciliation = await instance.reconcileTaskAdmission({
+        taskId: fixture.task.taskId,
+        tenantId: fixture.task.tenantId,
+        projectId: fixture.task.projectId,
+        idempotencyKey: fixture.idempotencyKey,
+        inputHash: fixture.inputHash,
+      });
+      expect(reconciliation).toEqual({
+        outcome: "INTEGRITY_ERROR",
+        reason: "LEDGER_INTEGRITY_ERROR",
+      });
+      expect(tableCount(instance, "orchestrator_tasks")).toBe(1);
+      expect(tableCount(instance, "orchestrator_task_admission_receipts")).toBe(1);
+      expect(tableCount(instance, "orchestrator_outbox_events")).toBe(1);
     });
   });
 
@@ -906,7 +943,7 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
         taskId,
       ).one();
       expect(migrated).toEqual({ action: "", resource_digest: "" });
-      expect(instance.ping().schemaVersion).toBe(21);
+      expect(instance.ping().schemaVersion).toBe(24);
       expect(sql.exec(
         "SELECT COUNT(*) AS count FROM orchestrator_schema_migrations WHERE version = 16",
       ).one().count).toBe(1);

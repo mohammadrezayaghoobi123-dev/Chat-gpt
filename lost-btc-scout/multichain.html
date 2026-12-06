@@ -17,7 +17,8 @@
 <section class="card"><h2>ایمنی و محدودیت‌ها</h2><p class="muted">هرگز عبارت بازیابی یا کلید خصوصی را وارد نکن. موجودی بالا یا بی‌فعالیتی، نشانهٔ اثبات‌شدهٔ کیف‌پول بی‌صاحب نیست. از هیچ‌کدام از داده‌های این صفحه نمی‌توان مجوز برداشت دارایی دیگران را نتیجه گرفت. سرویس‌های عمومی ممکن است محدودیت درخواست یا قطعی داشته باشند.</p></section>
 <footer class="foot">Crypto Scout · نسخهٔ آزمایشی · داده‌های عمومی فقط‌خواندنی · مستقل از Master Brain</footer>
 </main>
-<script>
+<script type="module">
+import { formatUnits } from "./format-units.js";
 const $=id=>document.getElementById(id);
 const networks={
  btc:{name:'Bitcoin',symbol:'BTC',explorer:'https://mempool.space/address/',kind:'btc'},

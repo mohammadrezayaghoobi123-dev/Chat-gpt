@@ -37,7 +37,97 @@ describe("OrchestratorLedger tenant/project scope schema migration", () => {
         expect(columns.has("tenant_id"), `${table} must have tenant_id`).toBe(true);
         expect(columns.has("project_id"), `${table} must have project_id`).toBe(true);
       }
-      expect(instance.ping().schemaVersion).toBe(21);
+      expect(instance.ping().schemaVersion).toBe(24);
+    });
+  });
+
+  it("purges persisted non-claimable Candidates once during schema v24 migration", async () => {
+    const ledger = ledgerFor("claim-candidate-v24-stale-index-migration");
+    await runInDurableObject(ledger, async instance => {
+      const sql = instance.ctx.storage.sql;
+      const tenantId = "tenant-migration-v24";
+      const projectId = "project-migration-v24";
+      const executorId = "worker-migration-v24";
+      const now = Date.now();
+      const candidates = [
+        ["migration-verifying-candidate", "VERIFYING", executorId, executorId, false, true],
+        ["migration-failed-candidate", "FAILED", executorId, executorId, false, true],
+        ["migration-scheduled-candidate", "SCHEDULED", executorId, executorId, false, true],
+        ["migration-running-candidate", "RUNNING", executorId, executorId, false, true],
+        ["migration-leased-candidate", "SCHEDULED", executorId, executorId, true, true],
+        ["migration-mismatched-candidate", "SCHEDULED", "worker-other", executorId, false, true],
+        ["migration-unadmitted-candidate", "SCHEDULED", executorId, executorId, false, false],
+      ];
+
+      for (let index = 0; index < candidates.length; index += 1) {
+        const [taskId, state, taskExecutorId, candidateExecutorId, hasActiveLease, admitted] = candidates[index];
+        const createdAt = now + index;
+        const task = {
+          taskId, tenantId, projectId, state, version: 1,
+          createdAt, updatedAt: createdAt, executorId: taskExecutorId, agentRound: 0,
+        };
+        sql.exec(
+          "INSERT INTO orchestrator_tasks (task_id, idempotency_key, input_hash, state, version, task_json, created_at, updated_at, tenant_id, project_id, agent_round) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+          taskId, "idem-" + taskId, "a".repeat(64), state, 1,
+          JSON.stringify(task), createdAt, createdAt, tenantId, projectId, 0,
+        );
+        if (admitted) {
+          sql.exec(
+            "INSERT INTO orchestrator_task_admission_receipts (admission_id, jti, task_id, tenant_id, project_id, principal_id, task_digest, idempotency_key_digest, input_hash, membership_id, membership_version, policy_scope_epoch, policy_rule_version, policy_rule_resource_digest, policy_decision_id, issued_at, expires_at, key_id, grant_digest, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 0, 1, ?, ?, ?, ?, ?, ?, ?)",
+            "admission-" + taskId, "jti-" + taskId, taskId, tenantId, projectId,
+            "principal-" + taskId, "b".repeat(64), index.toString(16).padStart(64, "0"), "d".repeat(64),
+            "membership-" + taskId, "e".repeat(64), "decision-" + taskId,
+            createdAt, createdAt + 10_000, "test-key", "f".repeat(64), createdAt,
+          );
+        }
+        sql.exec(
+          "INSERT INTO orchestrator_claim_candidates (task_id, executor_id, created_at, tenant_id, project_id) VALUES (?, ?, ?, ?, ?)",
+          taskId, candidateExecutorId, createdAt, tenantId, projectId,
+        );
+        if (hasActiveLease) {
+          sql.exec(
+            "INSERT INTO orchestrator_execution_leases (task_id, worker_id, lease_generation, lease_until, updated_at, tenant_id, project_id) VALUES (?, ?, 1, ?, ?, ?, ?)",
+            taskId, "worker-old", now + 60_000, createdAt, tenantId, projectId,
+          );
+        }
+      }
+
+      const cursorKey = JSON.stringify([executorId, tenantId, projectId]);
+      sql.exec(
+        "INSERT INTO orchestrator_claim_scan_cursors (executor_id, last_created_at, last_task_id, scan_complete, updated_at, tenant_id, project_id) VALUES (?, ?, ?, 1, ?, ?, ?)",
+        cursorKey, now + 3, "migration-running-candidate", now + 4, tenantId, projectId,
+      );
+      sql.exec("DELETE FROM orchestrator_schema_migrations WHERE version = 24");
+
+      instance.ensureSchema();
+
+      const candidateIds = sql.exec(
+        "SELECT task_id FROM orchestrator_claim_candidates ORDER BY task_id",
+      ).toArray().map(row => row.task_id);
+      expect(candidateIds).toEqual([
+        "migration-running-candidate",
+        "migration-scheduled-candidate",
+      ]);
+      expect(candidateIds).not.toContain("migration-unadmitted-candidate");
+      expect(sql.exec(
+        "SELECT scan_complete FROM orchestrator_claim_scan_cursors WHERE executor_id = ?",
+        cursorKey,
+      ).toArray()[0]?.scan_complete).toBe(1);
+      expect(sql.exec(
+        "SELECT version FROM orchestrator_schema_migrations WHERE version = 24",
+      ).toArray()[0]?.version).toBe(24);
+      expect(instance.ping().schemaVersion).toBe(24);
+
+      // The cleanup is a one-time migration, not a recurring table sweep.
+      sql.exec(
+        "INSERT INTO orchestrator_claim_candidates (task_id, executor_id, created_at, tenant_id, project_id) VALUES (?, ?, ?, ?, ?)",
+        "migration-verifying-candidate", executorId, now, tenantId, projectId,
+      );
+      instance.ensureSchema();
+      expect(sql.exec(
+        "SELECT task_id FROM orchestrator_claim_candidates WHERE task_id = ?",
+        "migration-verifying-candidate",
+      ).toArray()).toHaveLength(1);
     });
   });
 
@@ -401,7 +491,7 @@ describe("OrchestratorLedger tenant/project scope schema migration", () => {
       expect(sql.exec(
         "SELECT version FROM orchestrator_schema_migrations WHERE version = 12",
       ).toArray()[0]?.version).toBe(12);
-      expect(instance.ping().schemaVersion).toBe(21);
+      expect(instance.ping().schemaVersion).toBe(24);
 
       const appliedAtBeforeRetry = sql.exec(
         "SELECT version, applied_at FROM orchestrator_schema_migrations WHERE version IN (10, 11, 12) ORDER BY version",
@@ -480,7 +570,7 @@ describe("OrchestratorLedger tenant/project scope schema migration", () => {
       expect(sql.exec(
         "SELECT version FROM orchestrator_schema_migrations WHERE version = 8",
       ).toArray()[0]?.version).toBe(8);
-      expect(instance.ping().schemaVersion).toBe(21);
+      expect(instance.ping().schemaVersion).toBe(24);
     });
   });
 
@@ -531,7 +621,7 @@ describe("OrchestratorLedger tenant/project scope schema migration", () => {
           version,
         ).toArray()[0]?.version).toBe(version);
       }
-      expect(instance.ping().schemaVersion).toBe(21);
+      expect(instance.ping().schemaVersion).toBe(24);
       expect(sql.exec(
         "SELECT name FROM sqlite_master WHERE type = 'index' AND name = ?",
         "orchestrator_tasks_by_tenant_project",
@@ -563,7 +653,7 @@ describe("OrchestratorLedger tenant/project scope schema migration", () => {
         "SELECT name FROM sqlite_master WHERE type = 'index' AND name = ?",
         "orchestrator_tasks_by_tenant_project",
       ).toArray()[0]).toBeUndefined();
-      expect(instance.ping().schemaVersion).toBe(21);
+      expect(instance.ping().schemaVersion).toBe(24);
     });
   });
 
@@ -587,7 +677,7 @@ describe("OrchestratorLedger tenant/project scope schema migration", () => {
         "SELECT name FROM sqlite_master WHERE type = 'index' AND name = ?",
         "orchestrator_tasks_by_tenant_project",
       ).toArray()[0]).toBeUndefined();
-      expect(instance.ping().schemaVersion).toBe(21);
+      expect(instance.ping().schemaVersion).toBe(24);
     });
   });
 
@@ -631,7 +721,7 @@ describe("OrchestratorLedger tenant/project scope schema migration", () => {
         "SELECT lease_generation FROM orchestrator_outbox_receipts WHERE event_id = ?",
         "legacy-v13-event",
       ).toArray()[0]?.lease_generation).toBe(0);
-      expect(instance.ping().schemaVersion).toBe(21);
+      expect(instance.ping().schemaVersion).toBe(24);
     });
   });
 
@@ -668,7 +758,7 @@ describe("OrchestratorLedger tenant/project scope schema migration", () => {
       expect(sql.exec(
         "SELECT version FROM orchestrator_schema_migrations WHERE version = 12",
       ).toArray()[0]?.version).toBe(12);
-      expect(instance.ping().schemaVersion).toBe(21);
+      expect(instance.ping().schemaVersion).toBe(24);
     });
   });
 

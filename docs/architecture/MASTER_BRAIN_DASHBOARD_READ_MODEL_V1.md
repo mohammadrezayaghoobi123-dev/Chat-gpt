@@ -1,5 +1,8 @@
 # Master Brain Dashboard Read Model v1
 
+> **Current scope decision — 2026-12-06:** External agent runtimes are excluded from the current architecture and dependency graph. Any such references in this earlier read-model draft are historical and superseded. The current execution boundary is the tenant-scoped Executor Gateway inside Chat-gpt, a bounded OrchestratorLedger consumer. See [Task Admission and Tenant-Scoped Executor Lease Contract Draft v1.0](MASTER_BRAIN_TASK_ADMISSION_EXECUTOR_LEASE_CONTRACT_DRAFT_V1.md). This remains a non-authorizing design/source candidate; Production authorization is NONE.
+
+
 - Status: isolated implementation candidate
 - Source snapshot: Chat-gpt@c17d5385a62d2d1ea3be7ff7577b52be7ffafb8b
 - Evidence date: 2026-12-03
@@ -10,7 +13,7 @@
 
 Provide one coherent read-only view over the Master Brain architecture without collapsing the independent service repositories or transferring system-of-record authority to the UI.
 
-The dashboard is a presentation/read-model client. It is not a second Backend, Ledger, MCP Hub, signer, Scheduler, or OpenClaw Gateway.
+The dashboard is a presentation/read-model client. It is not a second Backend, Ledger, MCP Hub, signer, Scheduler, or Executor Gateway.
 
 ## 2. Initial views
 
@@ -44,7 +47,7 @@ The initial view preserves these independent owners:
 - Master_Brain Backend: BrainEntry persistence and receiver-side idempotency.
 - Master-Brain-MCP-Hub: typed MCP adapter and explicit observation tool.
 - Chat-gpt Worker/Orchestrator: connector source and orchestration source; deployed Ledger/TenantDirectory authority is not established by the current inventory.
-- OpenClaw: separate agent Gateway/runtime.
+- Executor Gateway: tenant-scoped Chat-gpt boundary; bounded Ledger consumer, not a system of record.
 
 Credentials, tenant identity, persistence, task admission, lease authority, and external side effects remain owned by their respective services. The dashboard must not proxy broad credentials or duplicate their write models.
 

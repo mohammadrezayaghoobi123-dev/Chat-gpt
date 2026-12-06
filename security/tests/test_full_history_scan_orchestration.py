@@ -353,15 +353,15 @@ class GitleaksCommitCoverageTests(unittest.TestCase):
             check=False,
         )
 
-    def test_accepts_exact_changed_non_merge_commit_count(self):
+    def test_accepts_exact_gitleaks_eligible_non_merge_commit_count(self):
         result = self.run_verifier("\x1b[1m4 commits scanned.\x1b[0m\nINFO no leaks found\n")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("expected_changed_non_merge=4 observed=4", result.stdout)
+        self.assertIn("expected_scannable_non_merge=4 observed=4", result.stdout)
 
-    def test_rejects_gitleaks_count_that_does_not_cover_changed_commits(self):
+    def test_rejects_gitleaks_count_that_omits_scannable_commits(self):
         result = self.run_verifier("INFO 2 commits scanned.\nINFO no leaks found\n")
         self.assertEqual(result.returncode, 1)
-        self.assertIn("expected 4 changed non-merge commits, observed 2", result.stderr)
+        self.assertIn("expected 4 scannable non-merge commits, observed 2", result.stderr)
 
     def test_rejects_missing_or_ambiguous_scan_count(self):
         for log_text in ("INFO no leaks found\n", "1 commits scanned.\n2 commits scanned.\n"):

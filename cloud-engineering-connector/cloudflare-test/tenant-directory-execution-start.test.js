@@ -163,6 +163,28 @@ async function makeActiveReservationScenario({
   return { ...scenario, firstReservation, first };
 }
 
+
+async function expectStaleAuthorizationWithoutReservation({
+  adapters, tenantId, projectId, principalId, taskId, action, resourceDigest, now, policy,
+}) {
+  const reservation = await makeReservationInput({
+    tenantId, projectId, principalId, taskId, action, resourceDigest, now: now + 4,
+    ...(policy ? {
+      policyScopeEpoch: policy.policyScopeEpoch,
+      policyRuleVersion: policy.version,
+      policyDecisionId: policy.decisionId,
+      policyRuleResourceDigest: resourceDigest,
+    } : {}),
+  });
+  const result = await adapters.executionStartStore.reserveExecutionStart(reservation.input);
+  expect(result).toEqual({ reserved: false, reason: "EXECUTION_START_AUTHORIZATION_STALE" });
+  await runInDurableObject(reservation.stub, instance => {
+    expect(instance.ctx.storage.sql.exec(
+      "SELECT COUNT(*) AS count FROM tenant_directory_execution_start_reservations",
+    ).one().count).toBe(0);
+  });
+}
+
 describe("TenantDirectory execution-start reservation authority", () => {
   it("reserves against current membership and exact policy scope, then replays one immutable reservation", async () => {
     const tenantId = "tenant-start-a";
@@ -542,16 +564,8 @@ describe("TenantDirectory execution-start reservation authority", () => {
       ),
       tenantId, principalId, expectedVersion: 1, now: now + 3,
     });
-    const reservation = await makeReservationInput({
-      tenantId, projectId, principalId, taskId, action, resourceDigest, now: now + 4,
-    });
-
-    const result = await adapters.executionStartStore.reserveExecutionStart(reservation.input);
-    expect(result).toEqual({ reserved: false, reason: "EXECUTION_START_AUTHORIZATION_STALE" });
-    await runInDurableObject(reservation.stub, instance => {
-      expect(instance.ctx.storage.sql.exec(
-        "SELECT COUNT(*) AS count FROM tenant_directory_execution_start_reservations",
-      ).one().count).toBe(0);
+    await expectStaleAuthorizationWithoutReservation({
+      adapters, tenantId, projectId, principalId, taskId, action, resourceDigest, now,
     });
   });
 
@@ -575,19 +589,8 @@ describe("TenantDirectory execution-start reservation authority", () => {
       effect: "deny", policyVersion: "policy-v2", status: "active",
       expectedVersion: policy.version, now: now + 3,
     });
-    const reservation = await makeReservationInput({
-      tenantId, projectId, principalId, taskId, action, resourceDigest, now: now + 4,
-      policyScopeEpoch: policy.policyScopeEpoch,
-      policyRuleVersion: policy.version,
-      policyDecisionId: policy.decisionId,
-      policyRuleResourceDigest: resourceDigest,
-    });
-    const result = await adapters.executionStartStore.reserveExecutionStart(reservation.input);
-    expect(result).toEqual({ reserved: false, reason: "EXECUTION_START_AUTHORIZATION_STALE" });
-    await runInDurableObject(reservation.stub, instance => {
-      expect(instance.ctx.storage.sql.exec(
-        "SELECT COUNT(*) AS count FROM tenant_directory_execution_start_reservations",
-      ).one().count).toBe(0);
+    await expectStaleAuthorizationWithoutReservation({
+      adapters, tenantId, projectId, principalId, taskId, action, resourceDigest, now, policy,
     });
   });
 

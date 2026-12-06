@@ -105,7 +105,7 @@ function startReceiptRows(instance, taskId) {
 async function revokeAdmissionMembership(receipt, now) {
   await configureMembershipRevocationTransitionSigner(
     receipt.tenantId,
-    "orchestrator-ledger-execution-start-test-key",
+    "ledger-exec-start-key",
   );
   const adapters = createTenantDirectoryAdapters(env.TENANT_DIRECTORY, receipt.tenantId);
   const target = {

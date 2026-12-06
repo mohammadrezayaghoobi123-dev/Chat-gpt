@@ -12,7 +12,8 @@ import sys
 
 _COMMIT_MARKER = re.compile(rb"COMMIT:(?:[0-9a-f]{40}|[0-9a-f]{64})\Z")
 _NUMSTAT = re.compile(rb"\n?(-|[0-9]+)\t(-|[0-9]+)\t")
-_SCANNED_COUNT = re.compile(r"([0-9]+) commits scanned\.", re.MULTILINE)
+_MAX_SCAN_LOG_CHARACTERS = 1_048_576
+_SCAN_COUNT_MARKER = " commits scanned."
 
 
 class CoverageError(RuntimeError):
@@ -151,12 +152,29 @@ def expected_gitleaks_non_merge_commits(repository: pathlib.Path) -> int:
     return scannable_commits
 
 
-def verify_coverage(repository: pathlib.Path, scan_log: pathlib.Path) -> tuple[int, int]:
-    try:
-        log_text = scan_log.read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError) as exc:
-        raise CoverageError("Gitleaks scan log is unavailable or invalid") from exc
-    matches = _SCANNED_COUNT.findall(log_text)
+def _scanned_commit_counts(log_text: str) -> list[int]:
+    """Parse scan-count markers with a bounded, linear-time string scan."""
+    matches: list[int] = []
+    cursor = 0
+    while True:
+        marker_index = log_text.find(_SCAN_COUNT_MARKER, cursor)
+        if marker_index < 0:
+            return matches
+        start = marker_index
+        while start > 0 and "0" <= log_text[start - 1] <= "9":
+            start -= 1
+        if start < marker_index:
+            digits = log_text[start:marker_index]
+            if len(digits) > 10:
+                raise CoverageError("Gitleaks commit-scan count exceeds the supported range")
+            matches.append(int(digits))
+        cursor = marker_index + len(_SCAN_COUNT_MARKER)
+
+
+def verify_coverage(repository: pathlib.Path, scan_log_text: str) -> tuple[int, int]:
+    if not isinstance(scan_log_text, str) or len(scan_log_text) > _MAX_SCAN_LOG_CHARACTERS:
+        raise CoverageError("Gitleaks scan log is unavailable or exceeds the configured limit")
+    matches = _scanned_commit_counts(scan_log_text)
     if len(matches) != 1:
         raise CoverageError("Gitleaks log must contain exactly one commit-scan count")
     observed = int(matches[0])
@@ -173,10 +191,10 @@ def verify_coverage(repository: pathlib.Path, scan_log: pathlib.Path) -> tuple[i
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repository", type=pathlib.Path, required=True)
-    parser.add_argument("--scan-log", type=pathlib.Path, required=True)
     args = parser.parse_args()
     try:
-        expected, observed = verify_coverage(args.repository, args.scan_log)
+        scan_log_text = sys.stdin.read(_MAX_SCAN_LOG_CHARACTERS + 1)
+        expected, observed = verify_coverage(args.repository, scan_log_text)
     except CoverageError as exc:
         print(f"GITLEAKS_COVERAGE_FAIL: {exc}", file=sys.stderr)
         return 1

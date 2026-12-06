@@ -46,5 +46,46 @@ class GitleaksCommitCoverageParserTests(unittest.TestCase):
         self.assertEqual(count, 1)
 
 
+class GitleaksCoverageInputTests(unittest.TestCase):
+    def test_verify_coverage_accepts_log_text_without_a_filesystem_path(self):
+        repository = pathlib.Path("/synthetic/repository")
+        with patch.object(coverage, "expected_gitleaks_non_merge_commits", return_value=3):
+            self.assertEqual(
+                coverage.verify_coverage(repository, "INFO: 3 commits scanned.\n"),
+                (3, 3),
+            )
+
+    def test_verify_coverage_rejects_zero_or_ambiguous_scan_counts(self):
+        repository = pathlib.Path("/synthetic/repository")
+        with patch.object(coverage, "expected_gitleaks_non_merge_commits", return_value=1):
+            for log_text in (
+                "INFO: 0 commits scanned.\n",
+                "INFO: 1 commits scanned.\nINFO: 2 commits scanned.\n",
+                "Gitleaks completed without a count.\n",
+            ):
+                with self.subTest(log_text=log_text):
+                    with self.assertRaises(coverage.CoverageError):
+                        coverage.verify_coverage(repository, log_text)
+
+    def test_verify_coverage_rejects_path_objects_instead_of_reading_arbitrary_files(self):
+        repository = pathlib.Path("/synthetic/repository")
+        with self.assertRaises(coverage.CoverageError):
+            coverage.verify_coverage(repository, pathlib.Path("/outside/scan.log"))
+
+
+    def test_verify_coverage_rejects_oversized_scan_logs_before_parsing(self):
+        repository = pathlib.Path("/synthetic/repository")
+        with self.assertRaises(coverage.CoverageError):
+            coverage.verify_coverage(
+                repository,
+                "9" * (coverage._MAX_SCAN_LOG_CHARACTERS + 1),
+            )
+
+    def test_verify_coverage_rejects_pathological_decimal_count(self):
+        repository = pathlib.Path("/synthetic/repository")
+        with self.assertRaises(coverage.CoverageError):
+            coverage.verify_coverage(repository, "9" * 11 + " commits scanned.\n")
+
+
 if __name__ == "__main__":
     unittest.main()

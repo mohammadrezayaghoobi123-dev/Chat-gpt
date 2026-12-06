@@ -999,3 +999,25 @@ test("Executor lease renewal rejects an expired Lease returned by Ledger", async
   assert.equal(response.status, 503);
   assert.deepEqual(await response.json(), { error: "EXECUTOR_TASK_PROJECTION_UNAVAILABLE" });
 });
+
+
+test("Executor credential configuration rejects missing and unknown fields", async () => {
+  for (const mutate of [
+    entry => { delete entry.workerId; },
+    entry => { entry.unexpected = "must-not-be-accepted"; },
+  ]) {
+    const { env, calls } = makeEnv();
+    const credentials = JSON.parse(env.EXECUTOR_CREDENTIALS);
+    mutate(credentials["executor-kid"]);
+    env.EXECUTOR_CREDENTIALS = canonicalJson(credentials);
+    const response = await worker.fetch(request("/v1/executor/claim", {
+      tenantId: TENANT_ID,
+      projectId: PROJECT_ID,
+      taskId: TASK_ID,
+      claimOperationId: CLAIM_OPERATION_ID,
+      leaseMs: 30_000,
+    }), env);
+    assert.equal(response.status, 503);
+    assert.equal(calls.length, 0);
+  }
+});

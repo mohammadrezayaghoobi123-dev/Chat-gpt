@@ -39,9 +39,12 @@ function exactKeys(value, keys) {
   if (prototype !== Object.prototype && prototype !== null) return false;
   const ownKeys = Reflect.ownKeys(value);
   if (ownKeys.length !== keys.length || ownKeys.some(key => typeof key !== "string")) return false;
-  const actual = Object.keys(value).sort();
-  const expected = [...keys].sort();
-  return actual.length === expected.length && actual.every((key, index) => key === expected[index]);
+  const actual = Object.keys(value);
+  const expected = new Set(keys);
+  return expected.size === keys.length &&
+    actual.length === ownKeys.length &&
+    actual.length === expected.size &&
+    actual.every(key => expected.has(key));
 }
 
 function validIdentifier(value) {

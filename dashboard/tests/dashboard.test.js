@@ -99,10 +99,12 @@ test("candidate evidence pins exact Backend and Hub PR heads and exact-head CI",
   assert.equal(candidates["Master_Brain PR #2"].ref, "fa99a5e662d8c6d903296af4ee670beb4131df6a");
   assert.match(candidates["Master_Brain PR #2"].evidence, /47393252644/);
   assert.match(candidates["Master_Brain PR #2"].evidence, /0\/120/);
-  assert.equal(candidates["MCP Hub PR #54"].ref, "912a33471f044bc565e1b0d52d1dd687c2a2b611");
-  assert.match(candidates["MCP Hub PR #54"].evidence, /6efbaa/);
-  assert.match(candidates["MCP Hub PR #54"].evidence, /47398503280/);
-  assert.match(candidates["MCP Hub PR #54"].evidence, /BrainClient only/);
+  assert.equal(candidates["Master_Brain PR #19"].ref, "5befeb7d08cc9c268e8025b8ff49d2c649268453");
+  assert.equal(candidates["MCP Hub PR #54"].ref, "7ec71e1538de83d657a9ef645892ec45c33a55f2");
+  assert.equal(candidates["MCP Hub PR #55"].ref, "82d6c64aeccdf892e1d52b852bfdacf22c027f75");
+  assert.match(candidates["MCP Hub PR #54"].evidence, /5befeb7d08cc9c268e8025b8ff49d2c649268453/);
+  assert.match(candidates["MCP Hub PR #54"].evidence, /47404379794/);
+  assert.match(candidates["MCP Hub PR #54"].evidence, /BrainClient\/PostgreSQL 16/);
   assert.match(dashboardModel.snapshot.findings.join(" "), /SEMANTIC_SEARCH_UNAVAILABLE/);
 });
 
@@ -257,7 +259,7 @@ test("Backend PR #2 and Hub PR #54 evidence pins are not conflated", () => {
   assert.equal(hub.ref, "7ec71e1538de83d657a9ef645892ec45c33a55f2");
   assert.equal(semanticReview.ref, "82d6c64aeccdf892e1d52b852bfdacf22c027f75");
   assert.match(hub.evidence, /5befeb7d08cc9c268e8025b8ff49d2c649268453/);
-  assert.match(hub.evidence, /BrainClient only/);
+  assert.match(hub.evidence, /BrainClient\/PostgreSQL 16/);
   assert.match(reviewerWorkflowEvidence, /does not prove tenant isolation/);
 });
 

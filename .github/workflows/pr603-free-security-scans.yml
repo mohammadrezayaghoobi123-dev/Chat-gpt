@@ -49,7 +49,7 @@ jobs:
             --connect-timeout 10 --max-time 60 --max-filesize 1048576 \
             https://semgrep.dev/c/p/security-audit \
             --output "$config"
-          printf '%s  %s\\n' \
+          printf '%s  %s\n' \
             '4783ea9467af8baeb9d38cc9537dfe60bde84f4347f200e818011761dfe27b49' \
             "$config" | sha256sum --check
           python3 - "$config" <<'PY'

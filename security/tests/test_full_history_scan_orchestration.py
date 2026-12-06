@@ -305,12 +305,18 @@ class GitleaksCommitCoverageTests(unittest.TestCase):
         self.git("config", "user.email", "coverage@example.invalid")
         (self.repository / "tracked.txt").write_text("root\n", encoding="utf-8")
         (self.repository / "remove-me.txt").write_text("remove me\n", encoding="utf-8")
-        self.git("add", "tracked.txt", "remove-me.txt")
+        (self.repository / "a-delete.txt").write_text("delete me\n", encoding="utf-8")
+        self.git("add", "tracked.txt", "remove-me.txt", "a-delete.txt")
         self.git("commit", "-qm", "root")
         self.git("commit", "--allow-empty", "-qm", "empty commit")
         (self.repository / "remove-me.txt").unlink()
         self.git("add", "-u", "remove-me.txt")
         self.git("commit", "-qm", "deletion only")
+        (self.repository / "a-delete.txt").unlink()
+        (self.repository / "z-add.txt").write_text("added alongside deletion\n", encoding="utf-8")
+        self.git("add", "-u", "a-delete.txt")
+        self.git("add", "z-add.txt")
+        self.git("commit", "-qm", "mixed deletion and addition")
         (self.repository / "tracked.txt").write_text("root\nmain change\n", encoding="utf-8")
         self.git("commit", "-qam", "main change")
         (self.repository / "binary.bin").write_bytes(b"\x00\x01\x02")
@@ -354,14 +360,14 @@ class GitleaksCommitCoverageTests(unittest.TestCase):
         )
 
     def test_accepts_exact_gitleaks_eligible_non_merge_commit_count(self):
-        result = self.run_verifier("\x1b[1m4 commits scanned.\x1b[0m\nINFO no leaks found\n")
+        result = self.run_verifier("\x1b[1m5 commits scanned.\x1b[0m\nINFO no leaks found\n")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("expected_scannable_non_merge=4 observed=4", result.stdout)
+        self.assertIn("expected_scannable_non_merge=5 observed=5", result.stdout)
 
     def test_rejects_gitleaks_count_that_omits_scannable_commits(self):
         result = self.run_verifier("INFO 2 commits scanned.\nINFO no leaks found\n")
         self.assertEqual(result.returncode, 1)
-        self.assertIn("expected 4 scannable non-merge commits, observed 2", result.stderr)
+        self.assertIn("expected 5 scannable non-merge commits, observed 2", result.stderr)
 
     def test_rejects_missing_or_ambiguous_scan_count(self):
         for log_text in ("INFO no leaks found\n", "1 commits scanned.\n2 commits scanned.\n"):

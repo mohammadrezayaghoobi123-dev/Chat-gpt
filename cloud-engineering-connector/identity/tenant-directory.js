@@ -1338,11 +1338,31 @@ export class TenantDirectory extends DurableObject {
         "SELECT status,version FROM tenant_memberships WHERE tenant_id=? AND principal_id=? AND membership_id=?",
         tenantId, intent.principal_id, intent.membership_id,
       ).toArray()[0];
+      const epoch = sql.exec(
+        "SELECT authorization_epoch FROM tenant_directory_membership_authorization_epochs WHERE tenant_id=? AND membership_id=? AND principal_id=?",
+        tenantId, intent.membership_id, intent.principal_id,
+      ).toArray()[0];
       if (membership?.status !== "revoked" ||
           membership.version !== intent.next_membership_version ||
-          existingFinalization.receipt_id === "" ||
-          existingFinalization.payload_digest.length !== 64) {
-        throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "Finalization record does not match the revoked membership projection.");
+          epoch?.authorization_epoch !== intent.next_authorization_epoch ||
+          existingFinalization.tenant_id !== tenantId ||
+          existingFinalization.membership_id !== intent.membership_id ||
+          existingFinalization.principal_id !== intent.principal_id ||
+          existingFinalization.previous_membership_version !== intent.previous_membership_version ||
+          existingFinalization.membership_version !== intent.next_membership_version ||
+          existingFinalization.previous_authorization_epoch !== intent.previous_authorization_epoch ||
+          existingFinalization.authorization_epoch !== intent.next_authorization_epoch ||
+          typeof existingFinalization.receipt_id !== "string" ||
+          !IDENTIFIER.test(existingFinalization.receipt_id) ||
+          typeof existingFinalization.transition_key_id !== "string" ||
+          !IDENTIFIER.test(existingFinalization.transition_key_id) ||
+          typeof existingFinalization.payload_digest !== "string" ||
+          !SHA256.test(existingFinalization.payload_digest) ||
+          !Number.isSafeInteger(existingFinalization.committed_at) ||
+          existingFinalization.committed_at < 1 ||
+          !Number.isSafeInteger(existingFinalization.finalized_at) ||
+          existingFinalization.finalized_at < 1) {
+        throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "Finalization record does not match the immutable intent and revoked membership projection.");
       }
       return {
         finalized: true,

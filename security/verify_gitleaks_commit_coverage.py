@@ -75,7 +75,7 @@ def _deleted_paths_by_commit(repository: pathlib.Path) -> set[tuple[bytes, bytes
         else:
             raise CoverageError("Git returned an invalid whole-file deletion inventory")
 
-        if current_commit is None or not path or _COMMIT_MARKER.fullmatch(path):
+        if current_commit is None or not path:
             raise CoverageError("Git returned an invalid whole-file deletion path")
         deleted_paths.add((current_commit, path))
 
@@ -127,7 +127,7 @@ def expected_gitleaks_non_merge_commits(repository: pathlib.Path) -> int:
                     raise CoverageError("Git returned a binary numstat record without a path")
                 path = tokens[index]
                 index += 1
-                if not path or _COMMIT_MARKER.fullmatch(path):
+                if not path:
                     raise CoverageError("Git returned an invalid binary numstat path")
             continue
 

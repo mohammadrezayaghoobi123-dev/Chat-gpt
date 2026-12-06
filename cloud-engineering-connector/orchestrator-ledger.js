@@ -314,7 +314,7 @@ function syncClaimCandidateInTransaction(sql, taskId) {
            task.created_at
     FROM orchestrator_tasks AS task
     WHERE task.task_id = ?
-      AND task.state IN ('SCHEDULED','RUNNING','VERIFYING')
+      AND task.state IN ('SCHEDULED','RUNNING')
       AND COALESCE(json_extract(task.task_json, '$.executorId'), json_extract(task.task_json, '$.assignedAgentId')) IS NOT NULL
       AND EXISTS (
         SELECT 1 FROM orchestrator_task_admission_receipts AS admission

@@ -417,16 +417,16 @@ class GitleaksCommitCoverageTests(unittest.TestCase):
         self.assertIsNotNone(real_git)
         wrapper = wrapper_dir / "git"
         wrapper.write_text(
-            "#!/bin/sh\\n"
-            'printf \'%s\\n\' "$*" >> "$GIT_CALL_LOG"\\n'
-            f'exec "{real_git}" "$@"\\n',
+            "#!/bin/sh\n"
+            'printf \'%s\n\' "$*" >> "$GIT_CALL_LOG"\n'
+            f'exec "{real_git}" "$@"\n',
             encoding="utf-8",
         )
         wrapper.chmod(0o755)
         env = os.environ.copy()
         env["PATH"] = str(wrapper_dir) + os.pathsep + env.get("PATH", "")
         env["GIT_CALL_LOG"] = str(git_log)
-        self.scan_log.write_text("6 commits scanned.\\n", encoding="utf-8")
+        self.scan_log.write_text("6 commits scanned.\n", encoding="utf-8")
         result = subprocess.run(
             [
                 sys.executable,

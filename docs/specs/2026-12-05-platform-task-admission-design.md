@@ -9,7 +9,7 @@
 
 ## 1. Purpose and non-goals
 
-This specification defines a verifiable authorization chain for creating one exact Task. It does not grant the Scheduler unrestricted tenant data access, make OpenClaw an authority, merge repositories, create a distributed ACID transaction, or promise exactly-once external side effects.
+This specification defines a verifiable authorization chain for creating one exact Task. It does not grant the Scheduler unrestricted tenant data access, make the Executor Gateway an authority, merge repositories, create a distributed ACID transaction, or promise exactly-once external side effects.
 
 The existing Tenant Execution Start signer is a separate security domain. Its Worker, keys, bindings, claims, and protocol are not reused as the Platform Task Admission signer.
 
@@ -21,7 +21,7 @@ The existing Tenant Execution Start signer is a separate security domain. Its Wo
 | TenantDirectory | Evaluate current membership and project policy; issue a signed decision receipt | Issue platform-global Scheduler authority |
 | Platform Admission Signer | Verify Scheduler proof and Directory receipt; issue a short-lived Grant | Create Tasks, assign Leases, or decide membership |
 | OrchestratorLedger | Verify and consume Grant atomically with Task state | Mint grants or infer authorization from request metadata |
-| MCP Hub / OpenClaw | Typed client / constrained executor | Hold Admission private keys or self-assert Scheduler identity |
+| MCP Hub / Executor Gateway | Typed client / constrained Ledger consumer | Hold Admission private keys or self-assert Scheduler identity |
 
 Service Binding is transport isolation, not by itself cryptographic caller authentication. The Scheduler proof must be independently verifiable by the Signer and bound to the exact request digest.
 

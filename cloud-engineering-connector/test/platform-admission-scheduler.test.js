@@ -396,3 +396,28 @@ test("scheduler persists a valid Directory proof before Signer and Ledger failur
   assert.equal(queue.state.released.retryable, true);
   assert.equal(queue.state.released.code, "SCHEDULER_DEPENDENCY_UNAVAILABLE");
 });
+
+test("Scheduler cancels oversized streamed intake bodies before buffering", async () => {
+  let pulls = 0;
+  let cancelled = false;
+  const body = new ReadableStream({
+    pull(controller) {
+      pulls += 1;
+      controller.enqueue(new Uint8Array(8_193));
+      if (pulls === 3) controller.close();
+    },
+    cancel() {
+      cancelled = true;
+    },
+  }, { highWaterMark: 0 });
+  const request = new Request("https://scheduler.internal/internal/v1/intents", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body,
+    duplex: "half",
+  });
+
+  const response = await scheduler.fetch(request, {});
+  assert.equal(response.status, 413);
+  assert.equal(cancelled, true);
+});

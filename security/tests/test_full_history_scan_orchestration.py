@@ -351,7 +351,7 @@ class GitleaksCommitCoverageTests(unittest.TestCase):
         )
 
     def test_accepts_exact_changed_non_merge_commit_count(self):
-        result = self.run_verifier("\\x1b[1m3 commits scanned.\\x1b[0m\nINFO no leaks found\n")
+        result = self.run_verifier("\x1b[1m3 commits scanned.\x1b[0m\nINFO no leaks found\n")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("expected_added_non_merge=3 observed=3", result.stdout)
 

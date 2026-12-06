@@ -46,7 +46,7 @@ Unknown operations, unknown fields, malformed identifiers, unsupported states, i
 1. The Ledger alone chooses the Task and allocates a monotonically increasing `lease_generation`.
 2. Every successful Claim response is bound to the authenticated worker, requested tenant/project, exact Task ID, claim operation ID, and a live Lease.
 3. Candidate discovery does not allow the caller to choose a Task outside the authorized tenant/project scope.
-4. Renewal and release require the current Lease generation; stale generations are rejected by the Ledger.
+4. Renewal and release require the current Lease generation; stale generations, including an old lease generation, are rejected by the Ledger.
 5. A successful renewal must return the requested generation and a live expiry.
 6. A successful state transition must return the requested next state and exactly one expected version increment.
 7. Gateway responses are exact allowlisted projections. Unknown internal fields fail closed rather than being forwarded.

@@ -25,7 +25,7 @@ class GitleaksCommitCoverageParserTests(unittest.TestCase):
         repository = pathlib.Path("/synthetic/repository")
         commit_sha = b"c" * 64
         path = b"prefix-COMMIT:" + (b"b" * 64) + b".txt"
-        raw = b"COMMIT:" + commit_sha + b"\nD\t" + path + b"\\0"
+        raw = b"COMMIT:" + commit_sha + b"\nD\t" + path + b"\0"
         with patch.object(coverage, "_git_output", return_value=raw):
             deleted = coverage._deleted_paths_by_commit(repository)
         self.assertEqual(deleted, {(commit_sha, path)})

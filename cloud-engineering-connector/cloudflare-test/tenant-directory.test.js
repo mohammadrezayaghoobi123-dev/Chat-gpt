@@ -1296,6 +1296,25 @@ describe("persistent Tenant Directory", () => {
     const replay = await adapters.provisioningStore.finalizeMembershipRevocation({ tenantId, transitionId });
     expect(replay).toMatchObject({ finalized: true, replay: true, transitionId, receiptId: applied.receipt.receiptId });
 
+    const beginReplay = await beginRevocation(fixture, principalId, transitionId, now + 2);
+    expect(beginReplay).toMatchObject({
+      pending: false,
+      finalized: true,
+      replay: true,
+      transitionId,
+      membershipVersion: 2,
+      authorizationEpoch: 1,
+      receiptId: applied.receipt.receiptId,
+    });
+
+    await expect(adapters.provisioningStore.upsertMembership({
+      assertion: await adminAssertion(adminKeySet, "upsertMembership", tenantId, null, now + 3, {
+        principalId, membershipId, role: "tenant-member", status: "active", expectedVersion: 2,
+      }),
+      tenantId, principalId, membershipId, role: "tenant-member",
+      status: "active", expectedVersion: 2, now: now + 3,
+    })).rejects.toMatchObject({ code: "TENANT_DIRECTORY_MEMBERSHIP_REVOKED" });
+
     const stub = env.TENANT_DIRECTORY.get(env.TENANT_DIRECTORY.idFromName(tenantId));
     const state = await runInDurableObject(stub, instance => {
       const sql = instance.ctx.storage.sql;
@@ -1328,6 +1347,24 @@ describe("persistent Tenant Directory", () => {
         transitionId,
       )).toThrow();
     });
+  });
+
+  it("fails closed when v11 finalization storage or an integrity guard is missing", async () => {
+    const cases = [
+      { tenantId: "tenant-v11-missing-finalization-table", object: "table", name: "tenant_directory_membership_revocation_finalizations" },
+      { tenantId: "tenant-v11-missing-finalization-guard", object: "trigger", name: "tenant_directory_membership_revocation_finalizations_no_update" },
+    ];
+    for (const testCase of cases) {
+      const keySet = JSON.stringify({ test: "e".repeat(64) });
+      await configureDirectory(testCase.tenantId, keySet);
+      const stub = env.TENANT_DIRECTORY.get(env.TENANT_DIRECTORY.idFromName(testCase.tenantId));
+      await runInDurableObject(stub, instance => {
+        instance.ctx.storage.sql.exec(`DROP ${testCase.object.toUpperCase()} ${testCase.name}`);
+        expect(() => instance.ensureSchema()).toThrow(expect.objectContaining({
+          code: "TENANT_DIRECTORY_SCHEMA_CORRUPT",
+        }));
+      });
+    }
   });
 
   it("recovers a crash after the Ledger commit and leaves a pre-commit intent pending", async () => {

@@ -104,7 +104,7 @@ test("candidate evidence pins exact Backend and Hub PR heads and exact-head CI",
   assert.equal(candidates["MCP Hub PR #55"].ref, "82d6c64aeccdf892e1d52b852bfdacf22c027f75");
   assert.match(candidates["MCP Hub PR #58"].evidence, /5befeb7d08cc9c268e8025b8ff49d2c649268453/);
   assert.match(candidates["MCP Hub PR #58"].evidence, /47668996236/);
-  assert.match(candidates["MCP Hub PR #54"].evidence, /BrainClient\/PostgreSQL 16/);
+  assert.match(candidates["MCP Hub PR #58"].evidence, /BrainClient\/PostgreSQL 16/);
   assert.match(dashboardModel.snapshot.findings.join(" "), /SEMANTIC_SEARCH_UNAVAILABLE/);
 });
 
@@ -264,7 +264,6 @@ test("Backend PR #2 and consolidated Hub PR #58 evidence pins are not conflated"
   assert.equal(semanticReview.ref, "82d6c64aeccdf892e1d52b852bfdacf22c027f75");
   assert.match(hub.evidence, /BrainClient\/PostgreSQL 16/);
   assert.match(hub.evidence, /8 ahead \/ 0 behind/);
-  assert.match(hub.evidence, /BrainClient\/PostgreSQL 16/);
   assert.match(reviewerWorkflowEvidence, /does not prove tenant isolation/);
 });
 

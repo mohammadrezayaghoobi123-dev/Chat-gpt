@@ -1,6 +1,6 @@
 # Task Admission and OpenClaw Lease Fencing Contract — Draft v0.1
 
-> **SUPERSEDED — HISTORICAL ONLY (2026-12-06):** This OpenClaw-specific draft is no longer a current contract. External agent runtimes are excluded from the architecture and dependency graph. Do not use any OpenClaw executor behavior or acceptance criteria below as current requirements. The current bounded executor contract is [Task Admission and Tenant-Scoped Executor Lease Contract Draft v1.0](MASTER_BRAIN_TASK_ADMISSION_EXECUTOR_LEASE_CONTRACT_DRAFT_V1.md). This historical document grants no authority.
+> **SUPERSEDED AS ACTIVE CONTRACT — HISTORICAL DESIGN INPUT (2026-12-07):** Owner decision MB-DEC-009 preserves OpenClaw as an optional, deferred runtime adapter; it is not architecture-wide excluded and is not active or operationally established. This OpenClaw-specific draft is superseded by [Task Admission and Tenant-Scoped Executor Lease Contract Draft v1.0](MASTER_BRAIN_TASK_ADMISSION_EXECUTOR_LEASE_CONTRACT_DRAFT_V1.md) for the platform authority boundary. The adapter-specific identity, Lease-fencing and recovery requirements below may inform a future implementation, but they do not authorize runtime activation, credential issuance, bootstrap restoration, Staging or Production changes.
 
 
 - **Status:** PROPOSED — NOT APPROVED

@@ -276,6 +276,58 @@ describe("Platform Admission durable intent queue", () => {
     )).toBe(false);
   });
 
+  it("quarantines an expired processing intent with a persisted Grant before reclaim", async () => {
+    const queue = queueFor("expired-processing-grant-quarantine");
+    const input = await intent("expired-processing-grant-quarantine");
+    await queue.enqueueIntent(input);
+    const firstClaim = (await queue.claimBatch(Date.now(), 1, 5_000))[0];
+    expect(firstClaim).toBeTruthy();
+
+    expect(await queue.storeDirectoryProof(firstClaim.intentId, firstClaim.leaseToken, {
+      admissionId: "admission-expired-processing-grant",
+      expected: { tenantId: TENANT, projectId: PROJECT, taskId: input.task.taskId },
+      schedulerAssertion: "psa1.scheduler.payload.signature",
+      directoryReceipt: "pdr1.directory.payload.signature",
+    })).toBe(true);
+    expect(await queue.storeGrant(
+      firstClaim.intentId, firstClaim.leaseToken,
+      "ad1.platform.payload.signature", 1_900_000_000,
+    )).toBe(true);
+
+    await runInDurableObject(queue, instance => {
+      instance.ctx.storage.sql.exec(
+        "UPDATE platform_admission_intents SET lease_until_ms=? WHERE intent_id=? AND lease_token=?",
+        Date.now() - 1, firstClaim.intentId, firstClaim.leaseToken,
+      );
+    });
+
+    const normalClaims = await queue.claimBatch(Date.now(), 1, 5_000);
+    expect(normalClaims).toHaveLength(0);
+
+    const unknownClaims = await queue.claimUnknownBatch(Date.now(), 1, 5_000);
+    expect(unknownClaims).toHaveLength(1);
+    expect(unknownClaims[0]).toMatchObject({
+      intentId: firstClaim.intentId,
+      tenantId: TENANT,
+      projectId: PROJECT,
+      taskId: input.task.taskId,
+      idempotencyKey: input.idempotencyKey,
+      inputHash: input.inputHash,
+    });
+
+    const row = await runInDurableObject(queue, instance => instance.ctx.storage.sql.exec(
+      "SELECT status, lease_token, grant_token, grant_expires_at, last_error_code FROM platform_admission_intents WHERE intent_id = ?",
+      firstClaim.intentId,
+    ).toArray()[0]);
+    expect(row).toMatchObject({
+      status: "UNKNOWN",
+      lease_token: unknownClaims[0].leaseToken,
+      grant_token: null,
+      grant_expires_at: null,
+      last_error_code: "EXPIRED_PROCESSING_GRANT_OUTCOME_UNCERTAIN",
+    });
+  });
+
   it("does not allow a released terminal policy denial to be claimed again", async () => {
     const queue = queueFor();
     await queue.enqueueIntent(await intent());

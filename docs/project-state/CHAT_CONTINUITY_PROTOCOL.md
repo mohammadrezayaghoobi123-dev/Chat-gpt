@@ -16,9 +16,10 @@ Before starting new work, recover and reconcile these files:
 2. docs/architecture/MASTER_BRAIN_CAPABILITY_DEPENDENCY_REGISTRY_V1.md — capability owners, dependencies, source and operational states.
 3. docs/project-state/CAPABILITY_PRESERVATION_POLICY.md — non-removal rules.
 4. docs/project-state/DECISION_LEDGER.md — approved decisions and historical rationale.
-5. docs/project-state/EXECUTION_CHECKPOINT.md — last verified action and next safe action.
-6. docs/project-state/EVIDENCE_LEDGER.md — exact-SHA source, CI and runtime evidence.
-7. docs/project-state/REGRESSION_AND_REMOVAL_REGISTER.md — deleted, excluded, reduced, disputed and restored capabilities.
+5. docs/project-state/OPENCLAW_OPTIONAL_RUNTIME_DECISION.md — binding MB-DEC-009 scope, deferral, adapter constraints and activation criteria.
+6. docs/project-state/EXECUTION_CHECKPOINT.md — last verified action and next safe action.
+7. docs/project-state/EVIDENCE_LEDGER.md — exact-SHA source, CI and runtime evidence.
+8. docs/project-state/REGRESSION_AND_REMOVAL_REGISTER.md — deleted, excluded, reduced, disputed and restored capabilities.
 
 If an equivalent authoritative artifact exists in another repository, compare it and record ownership; do not create a competing source of truth.
 

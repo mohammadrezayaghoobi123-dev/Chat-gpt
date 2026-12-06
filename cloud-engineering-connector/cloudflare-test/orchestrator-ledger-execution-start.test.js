@@ -106,6 +106,7 @@ async function revokeAdmissionMembership(receipt, now) {
   await configureMembershipRevocationTransitionSigner(
     receipt.tenantId,
     "ledger-exec-start-key",
+    { configureLedger: false },
   );
   const adapters = createTenantDirectoryAdapters(env.TENANT_DIRECTORY, receipt.tenantId);
   const target = {

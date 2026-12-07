@@ -1282,25 +1282,24 @@ export class OrchestratorLedger extends DurableObject {
       const applied = sql.exec(
         "SELECT version FROM orchestrator_schema_migrations WHERE version = 20",
       ).toArray()[0];
-      sql.exec(
-        "CREATE TABLE IF NOT EXISTS orchestrator_execution_start_attempts (" +
-          "start_reservation_id TEXT PRIMARY KEY, " +
-          "request_digest TEXT NOT NULL CHECK(length(request_digest) = 64 AND request_digest NOT GLOB '*[^0-9a-f]*'), " +
-          "tenant_id TEXT NOT NULL, project_id TEXT NOT NULL, task_id TEXT NOT NULL, " +
-          "claim_operation_id TEXT NOT NULL, executor_id TEXT NOT NULL, " +
-          "lease_generation INTEGER NOT NULL CHECK(lease_generation > 0), " +
-          "task_digest TEXT NOT NULL CHECK(length(task_digest) = 64 AND task_digest NOT GLOB '*[^0-9a-f]*'), " +
-          "admission_receipt_digest TEXT NOT NULL CHECK(length(admission_receipt_digest) = 64 AND admission_receipt_digest NOT GLOB '*[^0-9a-f]*'), " +
-          "lease_digest TEXT NOT NULL CHECK(length(lease_digest) = 64 AND lease_digest NOT GLOB '*[^0-9a-f]*'), " +
-          "preflight_task_version INTEGER NOT NULL CHECK(preflight_task_version > 0), " +
-          "preflight_task_state TEXT NOT NULL CHECK(preflight_task_state IN ('SCHEDULED','RUNNING','VERIFYING')), " +
-          "preflight_task_updated_at INTEGER NOT NULL CHECK(preflight_task_updated_at > 0), " +
-          "preflight_lease_generation INTEGER NOT NULL CHECK(preflight_lease_generation >= 0), " +
-          "status TEXT NOT NULL CHECK(status IN ('PREPARED','COMMITTED','FENCED','REJECTED')), " +
-          "fence_reason TEXT CHECK(fence_reason IS NULL OR fence_reason IN ('TASK_SNAPSHOT_CHANGED','ADMISSION_RECEIPT_CHANGED','LEASE_SNAPSHOT_CHANGED','LEASE_GENERATION_CHANGED')), " +
-          "created_at INTEGER NOT NULL CHECK(created_at > 0), updated_at INTEGER NOT NULL CHECK(updated_at >= created_at), " +
-          "UNIQUE(tenant_id, project_id, claim_operation_id))"
-      );
+      sql.exec(`CREATE TABLE IF NOT EXISTS orchestrator_execution_start_attempts (
+        start_reservation_id TEXT PRIMARY KEY,
+        request_digest TEXT NOT NULL CHECK(length(request_digest) = 64 AND request_digest NOT GLOB '*[^0-9a-f]*'),
+        tenant_id TEXT NOT NULL, project_id TEXT NOT NULL, task_id TEXT NOT NULL,
+        claim_operation_id TEXT NOT NULL, executor_id TEXT NOT NULL,
+        lease_generation INTEGER NOT NULL CHECK(lease_generation > 0),
+        task_digest TEXT NOT NULL CHECK(length(task_digest) = 64 AND task_digest NOT GLOB '*[^0-9a-f]*'),
+        admission_receipt_digest TEXT NOT NULL CHECK(length(admission_receipt_digest) = 64 AND admission_receipt_digest NOT GLOB '*[^0-9a-f]*'),
+        lease_digest TEXT NOT NULL CHECK(length(lease_digest) = 64 AND lease_digest NOT GLOB '*[^0-9a-f]*'),
+        preflight_task_version INTEGER NOT NULL CHECK(preflight_task_version > 0),
+        preflight_task_state TEXT NOT NULL CHECK(preflight_task_state IN ('SCHEDULED','RUNNING','VERIFYING')),
+        preflight_task_updated_at INTEGER NOT NULL CHECK(preflight_task_updated_at > 0),
+        preflight_lease_generation INTEGER NOT NULL CHECK(preflight_lease_generation >= 0),
+        status TEXT NOT NULL CHECK(status IN ('PREPARED','COMMITTED','FENCED','REJECTED')),
+        fence_reason TEXT CHECK(fence_reason IS NULL OR fence_reason IN ('TASK_SNAPSHOT_CHANGED','ADMISSION_RECEIPT_CHANGED','LEASE_SNAPSHOT_CHANGED','LEASE_GENERATION_CHANGED')),
+        created_at INTEGER NOT NULL CHECK(created_at > 0), updated_at INTEGER NOT NULL CHECK(updated_at >= created_at),
+        UNIQUE(tenant_id, project_id, claim_operation_id)
+      )`);
       sql.exec(
         "CREATE UNIQUE INDEX IF NOT EXISTS orchestrator_execution_start_attempts_one_prepared_generation " +
           "ON orchestrator_execution_start_attempts(tenant_id, project_id, task_id, lease_generation) " +

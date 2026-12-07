@@ -224,11 +224,11 @@ jobs:
                   os.makedirs(temp_root, exist_ok=True)
                   document = dict(report)
                   document["report_delivery"] = dict(delivery)
-                  encoded = json.dumps(document, ensure_ascii=True, sort_keys=True, indent=2) + "\\n"
+                  encoded = json.dumps(document, ensure_ascii=True, sort_keys=True, indent=2) + "\n"
                   with tempfile.NamedTemporaryFile(
                       mode="w",
                       encoding="utf-8",
-                      newline="\\n",
+                      newline="\n",
                       dir=temp_root,
                       prefix=".unicode18-report-",
                       suffix=".tmp",
@@ -302,7 +302,7 @@ jobs:
               sinks_failed = delivery.get("stdout") != "EMITTED" and delivery.get("summary") != "EMITTED"
               file_failed = (delivery.get("report_file") or {}).get("status") != "WRITTEN"
               if sinks_failed and file_failed:
-                  raise RuntimeError("all report sinks and durable JSON report file failed")
+                  raise RuntimeError("all report sinks failed and durable JSON report file failed")
               return delivery
 
           def safe_member_name(raw):

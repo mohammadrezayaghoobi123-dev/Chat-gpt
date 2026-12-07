@@ -148,6 +148,21 @@ A bounded provider comparison was performed against official vendor pricing and 
 7. Replace MCP Hub's process-wide shared Backend key with an explicitly designed request-scoped identity handoff or a gateway-enforced equivalent. No direct Hub-to-Backend path may retain a multi-tenant bypass through the legacy shared token.
 8. Keep the existing MCP OAuth authorization-server wrapper as a distinct protocol boundary. Its `/authorize` handler currently returns 503 and `createOAuthProvider` is not wired into the Worker entrypoint. A custom upstream-Logto login/consent bridge, callback, token exchange and client-binding behavior must be implemented and adversarially tested; the Logto OIDC client integration alone does not make MCP OAuth operational.
 
+### Verified OAuth bridge capability and limitation
+
+A further source check confirms that the repository pins `@cloudflare/workers-oauth-provider` to version `1.4.0` in both `package.json` and `package-lock.json`. The library's official authorization-server documentation explicitly states that it is **not an identity provider**: the application's own `/authorize` handler must parse the MCP OAuth request, authenticate the user, present consent, and complete authorization. The v1.4.0 API includes `beginConsent()`, `approveConsent()`, `beginUpstream()`, and `finishUpstream()` helpers. The documented upstream flow binds consent and `state` to the browser, stores the pending request server-side, makes the transaction single-use with a ten-minute lifetime, and returns the original request at the callback.
+
+These helpers establish a practical bridge for redirecting an MCP client through Logto after consent, but **they do not establish or perform Logto OIDC ID-token verification**. The Worker application must still implement the upstream authorization-code exchange and independently validate the resulting OIDC ID token (trusted issuer, JWKS signature and algorithm, exact client audience, nonce, expiry/time bounds and key rotation) before treating the returned subject as authenticated. Do not copy the documentation's GitHub example's `user.id` trust pattern without an OIDC-specific verifier.
+
+Repository evidence:
+- `cloud-engineering-connector/package.json` pins `@cloudflare/workers-oauth-provider: 1.4.0`; package-lock resolves the same version.
+- `wrangler.toml` declares `OAUTH_KV` in Main and Staging configuration. This establishes a source binding declaration, not a live deployment binding or an active OAuth flow.
+- `identity/oauth-provider.js` still supplies `unavailableAuthorizationHandler()`, which returns 503 for `/authorize`.
+- The Worker entrypoint does not import or call `createOAuthProvider`.
+- Existing OAuth tests cover discovery metadata, missing/invalid MCP bearer rejection, and fail-closed behavior when KV is absent; they do not cover upstream OIDC, consent, callback, ID-token verification, refresh/revocation, or TenantDirectory mapping.
+
+Therefore the correct status is not “OAuth support absent from the dependency” and not “OIDC implemented.” The dependency contains the consent-bound upstream OAuth bridge primitives; the project has not implemented the application-owned OIDC verifier and bridge. This is a bounded implementation gap with explicit acceptance tests, not runtime proof.
+
 ### Hostile-review risks and acceptance gates
 
 - A valid OIDC ID token authenticates a principal; it does not prove TenantDirectory membership, tenant ownership, BrainEntry authorization or DB isolation.

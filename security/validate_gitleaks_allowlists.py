@@ -48,6 +48,7 @@ EXPECTED_LINE_EXCEPTIONS = {
     "Public Backend auth-middleware Git blob identifier in historical project-state audit line 112.": ("3694e1ada1f02acead5eba2e3343153489c00f60", "docs/project-state/LIVE_REVALIDATION_2026-12-07.md", 112),
     "Historical signer assertion code identifier line 222 (95910c4e); not a credential.": ("95910c4e8fce4906359eda2593573464c79f88ea", "cloud-engineering-connector/identity/tenant-directory-signer-assertion.js", 222),
 }
+    "Synthetic API-key-shaped value used only by the historical Gitleaks allowlist behavior test; exact commit, path, rule, and source line only.": ("61b8d4cbab25414695f51fc1569b9e7f2155f003", "security/tests/test_gitleaks_allowlist_behavior.sh", 11),
 RETIRED_LEGACY_ALLOWLISTS = {
     "Synthetic apiKey field value used only to assert sensitive-field rejection in one historical Durable Object test; exact commit, path, rule, and literal line only.": {
         "description": "Synthetic apiKey field value used only to assert sensitive-field rejection in one historical Durable Object test; exact commit, path, rule, and literal line only.",
@@ -59,7 +60,7 @@ RETIRED_LEGACY_ALLOWLISTS = {
         "regexes": [r"""apiKey\s*:\s*["']must-not-persist["']"""],
     },
 }
-EXPECTED_ALLOWLIST_COUNT = 39
+EXPECTED_ALLOWLIST_COUNT = 40
 TRUSTED_BASELINE_COMMIT = "919b19ca3d3887352cdef06b03c668ead04fbce7"
 
 

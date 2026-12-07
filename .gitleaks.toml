@@ -376,3 +376,12 @@ commits = ["95910c4e8fce4906359eda2593573464c79f88ea"]
 paths = ['''^cloud-engineering-connector/identity/tenant-directory-signer-assertion\.js$''']
 regexTarget = "line"
 regexes = ['''^\s*const claimKeys = version === 1 \? CLAIM_KEYS_V1 : CLAIM_KEYS_V2;$''']
+
+[[allowlists]]
+description = "Synthetic API-key-shaped value used only by the historical Gitleaks allowlist behavior test; exact commit, path, rule, and source line only."
+targetRules = ["generic-api-key"]
+condition = "AND"
+commits = ["61b8d4cbab25414695f51fc1569b9e7f2155f003"]
+paths = ['''^security/tests/test_gitleaks_allowlist_behavior\\.sh$''']
+regexTarget = "line"
+regexes = ['''^\s*SECRET="0123456789abcdef0123456789abcdef"$''']

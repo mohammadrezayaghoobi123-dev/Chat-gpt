@@ -494,7 +494,7 @@ def run_full_matrix(
     repo_root: pathlib.Path,
     work_dir: pathlib.Path,
 ) -> dict:
-    """Run one 23-line exception scan plus 15 single-legacy-entry removal scans."""
+    """Run one 24-line exception scan plus 15 single-legacy-entry removal scans."""
     reduced = build_necessity_config(config)
     line_config = work_dir / "line-exceptions-removed.toml"
     line_report_path = work_dir / "line-exceptions-report.json"

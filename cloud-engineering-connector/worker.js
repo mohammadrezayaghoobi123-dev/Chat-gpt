@@ -291,9 +291,9 @@ async function handleTenantDirectoryControl(request,env){
    if(revocation?.finalized===true&&revocation.tenantId===tenantId&&revocation.principalId===body.principalId&&revocation.transitionId===body.transitionId)return json({accepted:true,tenantId,revocation:{finalized:true,replay:revocation.replay===true,transitionId:revocation.transitionId,receiptId:revocation.receiptId,membershipVersion:revocation.membershipVersion,authorizationEpoch:revocation.authorizationEpoch,finalizedAt:revocation.finalizedAt}},200);
    return tenantControlError("tenant_directory_revocation_state_invalid",502);
   }
-  const ledger=ledgerBinding.get(ledgerBinding.idFromName(tenantId));
   let projection;
   try{
+   const ledger=ledgerBinding.get(ledgerBinding.idFromName(tenantId));
    projection=await ledger.applyMembershipRevocationFence({
     transitionAssertion:revocation.transitionAssertion,now:Date.now(),
    });

@@ -427,7 +427,7 @@ describe("OrchestratorLedger isolated reviewer lease schema", () => {
     });
   });
 
-  it("advertises schema v24 only when the dedicated review lease table exists", async () => {
+  it("advertises the current schema only when the dedicated review lease table exists", async () => {
     const ledger = env.ORCHESTRATOR_LEDGER.get(
       env.ORCHESTRATOR_LEDGER.idFromName("isolated-review-lease-schema"),
     );
@@ -437,7 +437,7 @@ describe("OrchestratorLedger isolated reviewer lease schema", () => {
         "SELECT name FROM sqlite_master WHERE type = 'table'",
       ).toArray().map(row => row.name);
       expect(status.ok).toBe(true);
-      expect(status.schemaVersion).toBe(25);
+      expect(status.schemaVersion).toBe(26);
       expect(status.storage.completionReviewLeases).toBe(true);
       expect(status.storage.completionReviewReceipts).toBe(true);
       expect(status.storage.completionReviewChallengeNonce).toBe(true);

@@ -8,10 +8,11 @@ import { verifyMembershipRevocationTransition } from "./orchestrator-authorizati
 import { verifyTenantMembershipAssertion } from "./orchestrator-membership-identity.js";
 import { createTenantDirectoryAdapters } from "./identity/tenant-directory-adapter.js";
 import { verifyExecutionStartPermit } from "./orchestrator-execution-permit.js";
+import { verifyCompletionEvidence } from "./orchestrator-completion-evidence.js";
 import { isReconciliationEvidenceTimeValidAt, verifyReconciliationEvidence } from "./orchestrator-reconciliation-evidence.js";
 import { isReconciliationBlocked } from "./orchestrator-reconciliation-probe.js";
 import { verifyOwnerAssertion } from "./orchestrator-owner-assertion.js";
-import { admissionTextDigest, decodeTaskAdmissionGrantClaims, normalizeTaskForAdmission, taskAdmissionDigest, taskAdmissionGrantDigest, verifyTaskAdmissionGrant } from "./orchestrator-admission.js";
+import { admissionTextDigest, decodeTaskAdmissionGrantClaims, normalizeTaskForAdmission, taskAdmissionDigest, taskAdmissionGrantDigest, taskAdmissionRequestDigest, taskAdmissionKeysetFingerprint, verifyTaskAdmissionGrant } from "./orchestrator-admission.js";
 
 const SHA256 = /^[a-f0-9]{64}$/;
 const IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/;
@@ -401,6 +402,17 @@ function completionReviewReceiptFromRow(row) {
   };
 }
 
+function persistAdmissionKeysetState(sql, version, fingerprint, updatedAt) {
+  sql.exec(
+    "INSERT INTO orchestrator_admission_keyset_state (singleton, version, fingerprint, updated_at) " +
+      "VALUES (1, ?, ?, ?) ON CONFLICT(singleton) DO UPDATE SET " +
+      "version = excluded.version, fingerprint = excluded.fingerprint, " +
+      "updated_at = MAX(orchestrator_admission_keyset_state.updated_at, excluded.updated_at) " +
+      "WHERE excluded.version > orchestrator_admission_keyset_state.version",
+    version, fingerprint, updatedAt,
+  );
+}
+
 function hasTaskAdmissionReceipt(sql, { taskId, tenantId, projectId }) {
   return Boolean(sql.exec(
     "SELECT 1 FROM orchestrator_task_admission_receipts WHERE task_id = ? AND tenant_id = ? AND project_id = ? LIMIT 1",
@@ -431,6 +443,7 @@ function taskAdmissionReceiptFromRow(row) {
     expiresAt: row.expires_at,
     keyId: row.key_id,
     grantDigest: row.grant_digest,
+    signerKeysetVersion: row.signer_keyset_version ?? null,
     createdAt: row.created_at,
   };
 }
@@ -1746,6 +1759,58 @@ export class OrchestratorLedger extends DurableObject {
       }
 
     });
+
+    // Schema v26 persists the monotonic Platform Admission signer keyset version
+    // and binds every immutable Task Admission Receipt to that exact keyset.
+    this.ctx.storage.transactionSync(() => {
+      const applied = sql.exec(
+        "SELECT version FROM orchestrator_schema_migrations WHERE version = 26",
+      ).toArray()[0];
+      sql.exec(
+        "CREATE TABLE IF NOT EXISTS orchestrator_admission_keyset_state (" +
+          "singleton INTEGER PRIMARY KEY CHECK(singleton = 1), " +
+          "version INTEGER NOT NULL CHECK(version > 0), " +
+          "fingerprint TEXT NOT NULL CHECK(length(fingerprint) = 64 AND fingerprint NOT GLOB '*[^0-9a-f]*'), " +
+          "updated_at INTEGER NOT NULL CHECK(updated_at > 0))"
+      );
+      const receiptColumns = new Set(
+        sql.exec("PRAGMA table_info(orchestrator_task_admission_receipts)").toArray().map(row => row.name),
+      );
+      if (!receiptColumns.has("signer_keyset_version")) {
+        sql.exec(
+          "ALTER TABLE orchestrator_task_admission_receipts ADD COLUMN signer_keyset_version INTEGER " +
+            "CHECK(signer_keyset_version IS NULL OR signer_keyset_version > 0)",
+        );
+      }
+      sql.exec(
+        "CREATE TRIGGER IF NOT EXISTS orchestrator_admission_keyset_state_no_delete " +
+          "BEFORE DELETE ON orchestrator_admission_keyset_state " +
+          "BEGIN SELECT RAISE(ABORT, 'ADMISSION_KEYSET_STATE_IMMUTABLE'); END"
+      );
+      sql.exec(
+        "CREATE TRIGGER IF NOT EXISTS orchestrator_admission_keyset_state_monotonic " +
+          "BEFORE UPDATE ON orchestrator_admission_keyset_state " +
+          "WHEN NEW.version < OLD.version OR " +
+          "(NEW.version = OLD.version AND NEW.fingerprint <> OLD.fingerprint) " +
+          "BEGIN SELECT RAISE(ABORT, 'ADMISSION_KEYSET_VERSION_ROLLBACK'); END"
+      );
+      if (!applied) {
+        sql.exec(
+          "INSERT INTO orchestrator_schema_migrations (version, applied_at, description) VALUES (26, ?, ?)",
+          Date.now(),
+          "Persist monotonic Platform Admission key trust state and signer keyset version in every Admission Receipt",
+        );
+      }
+    });
+    const admissionKeysetTable = sql.exec(
+      "SELECT name FROM sqlite_master WHERE type='table' AND name='orchestrator_admission_keyset_state'",
+    ).toArray();
+    const admissionReceiptColumns = new Set(
+      sql.exec("PRAGMA table_info(orchestrator_task_admission_receipts)").toArray().map(row => row.name),
+    );
+    if (admissionKeysetTable.length !== 1 || !admissionReceiptColumns.has("signer_keyset_version")) {
+      throw fail("Schema version 26 requires monotonic admission keyset state and versioned Receipts.", "LEDGER_SCHEMA_CORRUPT");
+    }
   }
 
   ping() {
@@ -1759,6 +1824,7 @@ export class OrchestratorLedger extends DurableObject {
       "orchestrator_outbox_events",
       "orchestrator_outbox_receipts",
       "orchestrator_task_admission_receipts",
+      "orchestrator_admission_keyset_state",
       "orchestrator_audit_events",
       "orchestrator_owner_command_receipts",
       "orchestrator_ledger_clock",
@@ -1791,10 +1857,36 @@ export class OrchestratorLedger extends DurableObject {
         .toArray().map(column => column.name),
     );
     const completionReviewChallengeNonce = reviewRequestColumns.has("challenge_nonce");
+    const admissionReceiptColumns = new Set(
+      sql.exec("PRAGMA table_info(orchestrator_task_admission_receipts)")
+        .toArray().map(column => column.name),
+    );
+    const admissionKeysetTriggers = sql.exec(
+      "SELECT name, sql FROM sqlite_master WHERE type='trigger' AND name IN (" +
+        "'orchestrator_admission_keyset_state_no_delete'," +
+        "'orchestrator_admission_keyset_state_monotonic')",
+    ).toArray();
+    const admissionKeysetTriggerSql = new Map(
+      admissionKeysetTriggers.map(row => [
+        row.name,
+        String(row.sql ?? "").toLowerCase().replace(/\s+/g, " ").trim(),
+      ]),
+    );
+    const noDeleteGuard = admissionKeysetTriggerSql.get("orchestrator_admission_keyset_state_no_delete") ?? "";
+    const monotonicGuard = admissionKeysetTriggerSql.get("orchestrator_admission_keyset_state_monotonic") ?? "";
+    const admissionKeysetIntegrity = tableNames.has("orchestrator_admission_keyset_state") &&
+      admissionReceiptColumns.has("signer_keyset_version") && admissionKeysetTriggers.length === 2 &&
+      noDeleteGuard.includes("before delete on orchestrator_admission_keyset_state") &&
+      noDeleteGuard.includes("raise(abort, 'admission_keyset_state_immutable')") &&
+      monotonicGuard.includes("before update on orchestrator_admission_keyset_state") &&
+      monotonicGuard.includes("new.version < old.version") &&
+      monotonicGuard.includes("new.version = old.version and new.fingerprint <> old.fingerprint") &&
+      monotonicGuard.includes("raise(abort, 'admission_keyset_version_rollback')");
     return {
       ok: Number(result.ok) === 1 && requiredTablesOk && reconciliationIndexOk &&
-        completionReviewChallengeNonce && completionReviewReceipts && membershipFenceIntegrity,
-      schemaVersion: 25,
+        completionReviewChallengeNonce && completionReviewReceipts && membershipFenceIntegrity &&
+        admissionKeysetIntegrity,
+      schemaVersion: 26,
       storage: {
         requiredTables: requiredTablesOk,
         completionReviewLeases,
@@ -1804,6 +1896,7 @@ export class OrchestratorLedger extends DurableObject {
         membershipFenceIntegrity,
         completionReviewChallengeNonce,
         reconciliationIndex: reconciliationIndexOk,
+        admissionKeysetIntegrity,
       },
     };
   }
@@ -2179,6 +2272,8 @@ export class OrchestratorLedger extends DurableObject {
     let taskDigest;
     let idempotencyKeyDigest;
     let admissionKeyId;
+    let admissionKeysetVersion;
+    let admissionKeysetFingerprint;
     let preflightNowMs;
     try {
       const decoded = decodeTaskAdmissionGrantClaims(admissionGrant);
@@ -2187,8 +2282,31 @@ export class OrchestratorLedger extends DurableObject {
       idempotencyKeyDigest = await admissionTextDigest(idempotencyKey);
       grantDigest = await taskAdmissionGrantDigest(admissionGrant);
       preflightNowMs = Date.now();
+      const keysetVersionText = this.env?.ORCHESTRATOR_LEDGER_ADMISSION_KEYSET_VERSION;
+      if (typeof keysetVersionText !== "string" || !/^[1-9][0-9]{0,14}$/.test(keysetVersionText)) {
+        throw new Error("Ledger Admission keyset version is not configured.");
+      }
+      admissionKeysetVersion = Number(keysetVersionText);
+      if (!Number.isSafeInteger(admissionKeysetVersion)) throw new Error("Ledger Admission keyset version is invalid.");
+      const admissionPublicKeys = this.env?.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS;
+      const admissionKeyStatus = this.env?.ORCHESTRATOR_LEDGER_ADMISSION_KEY_STATUS;
+      admissionKeysetFingerprint = await taskAdmissionKeysetFingerprint(
+        admissionPublicKeys, admissionKeyStatus, preflightNowMs,
+      );
+      const requestDigest = await taskAdmissionRequestDigest({
+        principalId: decoded.claims.sub,
+        tenantId: normalizedTask.tenantId,
+        projectId: normalizedTask.projectId,
+        taskId: normalizedTask.taskId,
+        taskDigest,
+        action: decoded.claims.action,
+        resourceDigest: decoded.claims.resourceDigest,
+        idempotencyKeyDigest,
+        inputHash,
+        admissionId: decoded.claims.admissionId,
+      });
       verifiedAdmission = await verifyTaskAdmissionGrant(
-        this.env?.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS,
+        admissionPublicKeys,
         admissionGrant,
         {
           principalId: decoded.claims.sub,
@@ -2196,6 +2314,7 @@ export class OrchestratorLedger extends DurableObject {
           projectId: normalizedTask.projectId,
           taskId: normalizedTask.taskId,
           taskDigest,
+          requestDigest,
           action: decoded.claims.action,
           resourceDigest: decoded.claims.resourceDigest,
           idempotencyKeyDigest,
@@ -2207,10 +2326,17 @@ export class OrchestratorLedger extends DurableObject {
           policyRuleResourceDigest: decoded.claims.policyRuleResourceDigest,
           policyDecisionId: decoded.claims.policyDecisionId,
           admissionId: decoded.claims.admissionId,
+          signerKeysetVersion: decoded.claims.signerKeysetVersion,
+          schedulerAssertionDigest: decoded.claims.schedulerAssertionDigest,
+          directoryReceiptDigest: decoded.claims.directoryReceiptDigest,
           jti: decoded.claims.jti,
           issuedAt: decoded.claims.iat,
           expiresAt: decoded.claims.exp,
           nowMs: preflightNowMs,
+        },
+        {
+          keysetVersion: admissionKeysetVersion,
+          keyStatusSet: admissionKeyStatus,
         },
       );
     } catch {
@@ -2255,6 +2381,16 @@ export class OrchestratorLedger extends DurableObject {
       if (verifiedAdmission.iat > effectiveNowSeconds + 30) {
         return { created: false, reason: "TASK_ADMISSION_INVALID" };
       }
+      const keysetState = sql.exec(
+        "SELECT version, fingerprint FROM orchestrator_admission_keyset_state WHERE singleton = 1",
+      ).toArray()[0];
+      if (keysetState && admissionKeysetVersion < keysetState.version) {
+        return { created: false, reason: "TASK_ADMISSION_KEYSET_ROLLBACK" };
+      }
+      if (keysetState && admissionKeysetVersion === keysetState.version &&
+          admissionKeysetFingerprint !== keysetState.fingerprint) {
+        return { created: false, reason: "TASK_ADMISSION_KEYSET_VERSION_REUSE" };
+      }
 
       // Consumption is in the same synchronous transaction as Task, Receipt,
       // Claim Candidate and Outbox persistence. SQL failures roll all of them back.
@@ -2288,7 +2424,8 @@ export class OrchestratorLedger extends DurableObject {
             receiptRow.idempotency_key_digest !== idempotencyKeyDigest ||
             receiptRow.input_hash !== inputHash ||
             receiptRow.admission_id !== verifiedAdmission.admissionId ||
-            receiptRow.jti !== verifiedAdmission.jti) {
+            receiptRow.jti !== verifiedAdmission.jti ||
+            receiptRow.signer_keyset_version !== verifiedAdmission.signerKeysetVersion) {
           return { created: false, conflict: true, reason: "TASK_ADMISSION_RECEIPT_MISMATCH" };
         }
         const outboxIdempotencyKey = tenantProjectIdempotencyKey(
@@ -2301,6 +2438,9 @@ export class OrchestratorLedger extends DurableObject {
         if (!outboxRow) {
           return { created: false, reason: "TASK_ADMISSION_OUTBOX_MISSING" };
         }
+        persistAdmissionKeysetState(
+          sql, admissionKeysetVersion, admissionKeysetFingerprint, consumedNowMs,
+        );
         return {
           created: false,
           replay: true,
@@ -2339,8 +2479,8 @@ export class OrchestratorLedger extends DurableObject {
           "admission_id, jti, task_id, tenant_id, project_id, principal_id, action, resource_digest, task_digest, " +
           "idempotency_key_digest, input_hash, membership_id, membership_version, " +
           "policy_scope_epoch, policy_rule_version, policy_rule_resource_digest, policy_decision_id, " +
-          "issued_at, expires_at, key_id, grant_digest, created_at" +
-        ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+          "issued_at, expires_at, key_id, signer_keyset_version, grant_digest, created_at" +
+        ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         verifiedAdmission.admissionId, verifiedAdmission.jti, normalizedTask.taskId,
         normalizedTask.tenantId, normalizedTask.projectId, verifiedAdmission.sub,
         verifiedAdmission.action, verifiedAdmission.resourceDigest, taskDigest,
@@ -2348,7 +2488,7 @@ export class OrchestratorLedger extends DurableObject {
         verifiedAdmission.membershipVersion, verifiedAdmission.policyScopeEpoch,
         verifiedAdmission.policyRuleVersion, verifiedAdmission.policyRuleResourceDigest,
         verifiedAdmission.policyDecisionId, verifiedAdmission.iat, verifiedAdmission.exp,
-        admissionKeyId, grantDigest, consumedNowMs,
+        admissionKeyId, verifiedAdmission.signerKeysetVersion, grantDigest, consumedNowMs,
       );
       // The task becomes claimable only after its immutable Receipt exists.
       syncClaimCandidateInTransaction(sql, normalizedTask.taskId);
@@ -2385,6 +2525,9 @@ export class OrchestratorLedger extends DurableObject {
       if (!outbox.enqueued) {
         throw fail("Task Admission Outbox event could not be committed.", "TASK_ADMISSION_OUTBOX_CONFLICT");
       }
+      persistAdmissionKeysetState(
+        sql, admissionKeysetVersion, admissionKeysetFingerprint, consumedNowMs,
+      );
 
       const receiptRow = sql.exec(
         "SELECT * FROM orchestrator_task_admission_receipts WHERE admission_id = ?",
@@ -2653,6 +2796,9 @@ export class OrchestratorLedger extends DurableObject {
     let reviewReportJson;
     try {
       reviewReportJson = serializeBounded(reviewReport, "completion review report");
+      // Verify and persist a private snapshot so asynchronous cryptographic checks
+      // cannot race mutation of the caller-owned report object.
+      reviewReport = JSON.parse(reviewReportJson);
     } catch (error) {
       return {
         submitted: false,
@@ -2661,6 +2807,9 @@ export class OrchestratorLedger extends DurableObject {
     }
     const reviewReportDigest = await sha256Canonical(reviewReport);
     const trustedNowMs = Date.now();
+
+    // Authenticate the reviewer and current tenant membership before looking up
+    // a review request or performing evidence-key parsing/cryptographic work.
     let verifiedReviewer;
     try {
       verifiedReviewer = await verifyReviewerAssertion(
@@ -2676,6 +2825,7 @@ export class OrchestratorLedger extends DurableObject {
         verifiedReviewer.reviewReportDigest !== reviewReportDigest) {
       return { submitted: false, reason: "REVIEWER_ASSERTION_SCOPE_MISMATCH" };
     }
+
     const membershipRegistry = this.env?.TENANT_MEMBERSHIP_AUTHORITY_PUBLIC_KEYS;
     if (typeof membershipRegistry !== "string" || membershipRegistry.length < 2) {
       return { submitted: false, reason: "TENANT_MEMBERSHIP_AUTHORITY_NOT_CONFIGURED" };
@@ -2691,13 +2841,57 @@ export class OrchestratorLedger extends DurableObject {
     } catch {
       return { submitted: false, reason: "TENANT_MEMBERSHIP_ASSERTION_REQUIRED" };
     }
+
+    const sql = this.ctx.storage.sql;
+    const preflightRequest = sql.exec(
+      "SELECT * FROM orchestrator_completion_review_requests WHERE review_request_id = ?",
+      reviewRequestId,
+    ).toArray()[0];
+    // Use one response for absent and foreign-scope requests so callers cannot
+    // distinguish another tenant's request IDs.
+    if (!preflightRequest ||
+        preflightRequest.tenant_id !== verifiedReviewer.tenantId ||
+        preflightRequest.project_id !== verifiedReviewer.projectId ||
+        preflightRequest.task_id !== verifiedReviewer.taskId ||
+        preflightRequest.task_version !== verifiedReviewer.taskVersion ||
+        preflightRequest.executor_id !== verifiedReviewer.executorId ||
+        preflightRequest.commit_sha !== verifiedReviewer.commitSha ||
+        preflightRequest.evidence_digest !== verifiedReviewer.evidenceDigest ||
+        preflightRequest.policy_version !== verifiedReviewer.policyVersion ||
+        preflightRequest.challenge_nonce !== verifiedReviewer.challengeNonce) {
+      return { submitted: false, reason: "REVIEW_REQUEST_NOT_AUTHORIZED" };
+    }
+
+    const evidenceKeySet = this.env?.COMPLETION_EVIDENCE_PUBLIC_KEYS;
+    const evidenceIssuers = this.env?.COMPLETION_EVIDENCE_ISSUERS;
+    if (typeof evidenceKeySet !== "string" || evidenceKeySet.length < 2 || evidenceKeySet.length > 4096 ||
+        typeof evidenceIssuers !== "string" || evidenceIssuers.length < 2 || evidenceIssuers.length > 4096) {
+      return { submitted: false, reason: "COMPLETION_EVIDENCE_AUTHORITY_NOT_CONFIGURED" };
+    }
+    const verifiedEvidence = await verifyCompletionEvidence(
+      evidenceKeySet,
+      evidenceIssuers,
+      reviewReport.evidenceAttestation,
+      {
+        tenantId: preflightRequest.tenant_id,
+        projectId: preflightRequest.project_id,
+        taskId: preflightRequest.task_id,
+        reviewRequestId: preflightRequest.review_request_id,
+        nowMs: trustedNowMs,
+      },
+    );
+    if (!verifiedEvidence) {
+      return { submitted: false, reason: "COMPLETION_EVIDENCE_INVALID" };
+    }
+    if (verifiedEvidence.source.contentDigest !== preflightRequest.evidence_digest) {
+      return { submitted: false, reason: "COMPLETION_EVIDENCE_DIGEST_MISMATCH" };
+    }
     const assertionDigest = await sha256Canonical({ assertion: reviewerAssertion });
 
     const receiptId = "review-receipt-" + await sha256Canonical({
       reviewRequestId,
       leaseGeneration: verifiedReviewer.leaseGeneration,
     });
-    const sql = this.ctx.storage.sql;
     return this.ctx.storage.transactionSync(() => {
       const effectiveNowMs = advanceLedgerClock(
         sql, trustedNowMs, "worker:reviewer:" + reviewerId,
@@ -2710,6 +2904,20 @@ export class OrchestratorLedger extends DurableObject {
         reviewRequestId,
       ).toArray()[0];
       if (!request) return { submitted: false, reason: "REVIEW_REQUEST_NOT_FOUND" };
+
+      const evidenceClaimsMatch =
+        request.tenant_id === verifiedEvidence.tenantId &&
+        request.project_id === verifiedEvidence.projectId &&
+        request.task_id === verifiedEvidence.taskId &&
+        request.review_request_id === verifiedEvidence.reviewRequestId &&
+        request.evidence_digest === verifiedEvidence.source.contentDigest &&
+        request.tenant_id === preflightRequest.tenant_id &&
+        request.project_id === preflightRequest.project_id &&
+        request.task_id === preflightRequest.task_id &&
+        request.evidence_digest === preflightRequest.evidence_digest;
+      if (!evidenceClaimsMatch) {
+        return { submitted: false, reason: "COMPLETION_EVIDENCE_SCOPE_MISMATCH" };
+      }
 
       const claimsMatch =
         request.tenant_id === verifiedReviewer.tenantId &&

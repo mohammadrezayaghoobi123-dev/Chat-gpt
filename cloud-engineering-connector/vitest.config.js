@@ -11,7 +11,6 @@ const signerEnvironment = {
     keys: { "vitest-kek-v1": signerMasterKey },
   }),
   TENANT_DIRECTORY_SIGNER_AUTH_KEYS: JSON.stringify({ test: signerAuthKey }),
-  TENANT_DIRECTORY_SIGNER_AUTH_KEY_POLICY: JSON.stringify({ activeKeyId: "test", verifyOnlyUntil: {} }),
 };
 
 export default defineConfig({
@@ -22,7 +21,6 @@ export default defineConfig({
         bindings: {
           TENANT_DIRECTORY_SIGNER_AUTH_KEYS: signerEnvironment.TENANT_DIRECTORY_SIGNER_AUTH_KEYS,
           TENANT_DIRECTORY_SIGNER_AUTH_ACTIVE_KID: "test",
-          TENANT_DIRECTORY_SIGNER_AUTH_KEY_POLICY: signerEnvironment.TENANT_DIRECTORY_SIGNER_AUTH_KEY_POLICY,
         },
         serviceBindings: {
           ADMISSION_SIGNER: request => admissionSigner.fetch(request, signerEnvironment),

@@ -66,6 +66,10 @@ exit "$status"
 set -euo pipefail
 validator="$1"
 shift
+if [[ "$validator" == *"gitleaks_necessity_matrix.py" ]]; then
+  echo necessity-matrix-discovery >> "$CALL_LOG"
+  exit "${NECESSITY_MATRIX_STATUS:-0}"
+fi
 case "${1:-}" in
   --baseline-report)
     echo validator-baseline >> "$CALL_LOG"
@@ -209,7 +213,10 @@ esac
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("NECESSITY_NOT_RUN", result.stdout)
         self.assertIn("UNKNOWN", result.stdout)
-        self.assertEqual(self.calls(), ["gitleaks-baseline", "validator-baseline"])
+        self.assertEqual(
+            self.calls(),
+            ["gitleaks-baseline", "validator-baseline", "necessity-matrix-discovery"],
+        )
         arguments = self.args_log.read_text(encoding="utf-8").splitlines()
         self.assertEqual(arguments.count("--log-opts=--all"), 1, arguments)
         self.assertNotIn("--necessity-report", arguments)
@@ -223,7 +230,7 @@ esac
         self.assertIn("NECESSITY_NOT_RUN", result.stdout)
         self.assertEqual(
             self.calls(),
-            ["gitleaks-baseline", "validator-baseline"],
+            ["gitleaks-baseline", "validator-baseline", "necessity-matrix-discovery"],
         )
         self.assert_temp_workspace_cleaned()
 

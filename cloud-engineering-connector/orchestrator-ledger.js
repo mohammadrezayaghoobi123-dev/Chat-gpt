@@ -4725,87 +4725,403 @@ export class OrchestratorLedger extends DurableObject {
     });
   }
 
-  async renewLease({ taskId, tenantId, projectId, workerId, workerAssertion, leaseGeneration, leaseMs, now }) {
+  async renewLease({
+    taskId, tenantId, projectId, workerId, workerAssertion, leaseGeneration,
+    leaseMs, renewalOperationId, now,
+  } = {}) {
     if (!hasTenantProjectScope(tenantId, projectId)) {
       return { renewed: false, reason: "TENANT_PROJECT_SCOPE_REQUIRED" };
     }
     identifier(taskId, "taskId");
     identifier(workerId, "workerId");
-    if (!Number.isSafeInteger(leaseGeneration) || leaseGeneration < 1) throw fail("leaseGeneration must be positive.");
+    if (!Number.isSafeInteger(leaseGeneration) || leaseGeneration < 1) {
+      throw fail("leaseGeneration must be positive.");
+    }
     validLeaseMs(leaseMs);
     timestamp(now);
+
+    const trustedNowMs = Date.now();
     let verifiedAssertion;
     try {
-      verifiedAssertion = await verifyWorkerAssertion(this.env?.LEDGER_WORKER_ASSERTION_KEYS, workerAssertion, {
-        subject: workerId, role: "agent", operation: "renewLease", tenantId, projectId, taskId, nowMs: now,
-      });
+      verifiedAssertion = await verifyWorkerAssertion(
+        this.env?.LEDGER_WORKER_ASSERTION_KEYS,
+        workerAssertion,
+        {
+          subject: workerId,
+          role: "agent",
+          operation: "renewLease",
+          tenantId,
+          projectId,
+          taskId,
+          nowMs: trustedNowMs,
+        },
+      );
     } catch {
       return { renewed: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
     }
-    return this.ctx.storage.transactionSync(() => {
-      const sql = this.ctx.storage.sql;
-      const effectiveNowMs = advanceLedgerClock(sql, now, "worker:" + workerId);
-      if (effectiveNowMs === null) return { renewed: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
-      now = effectiveNowMs;
+
+    // A caller-supplied logical operation ID makes retries stable across
+    // independently issued Worker assertions. The assertion digest is a
+    // bounded compatibility fallback and never becomes a Tenant identity.
+    const operationId = renewalOperationId === undefined
+      ? "renewal-" + await sha256Canonical({ workerAssertion })
+      : identifier(renewalOperationId, "renewalOperationId");
+
+    const resultFromReceipt = (row, replay) => ({
+      renewed: true,
+      replay,
+      taskId: row.task_id,
+      tenantId: row.tenant_id,
+      projectId: row.project_id,
+      workerId: row.worker_id,
+      leaseGeneration: row.lease_generation,
+      leaseUntil: row.renewed_lease_until,
+      renewalOperationId: row.renewal_operation_id,
+      leaseRenewalReservationId: row.lease_renewal_reservation_id,
+      permitJti: row.permit_jti,
+      requestDigest: row.request_digest,
+      permitExpiresAt: row.permit_expires_at,
+    });
+
+    const sql = this.ctx.storage.sql;
+
+    // Exact operation replay is authenticated but resolved before requiring
+    // the current Task/Lease snapshot. A lost response must return its original
+    // committed result, even if the Task later transitions or the Lease expires.
+    const priorReceipt = this.ctx.storage.transactionSync(() => sql.exec(
+      "SELECT * FROM orchestrator_lease_renewal_receipts " +
+        "WHERE tenant_id=? AND project_id=? AND renewal_operation_id=?",
+      tenantId, projectId, operationId,
+    ).toArray()[0] ?? null);
+    if (priorReceipt) {
+      if (priorReceipt.task_id !== taskId ||
+          priorReceipt.worker_id !== workerId ||
+          priorReceipt.lease_generation !== leaseGeneration ||
+          priorReceipt.lease_ms !== leaseMs) {
+        return { renewed: false, reason: "LEASE_RENEWAL_OPERATION_CONFLICT" };
+      }
+      return resultFromReceipt(priorReceipt, true);
+    }
+
+    // Phase A: read a stable Ledger Task/Admission Receipt/Lease snapshot.
+    // No Lease state is changed before Directory has authorized this exact
+    // immutable request and the Ed25519 Permit has been verified.
+    const preflight = this.ctx.storage.transactionSync(() => {
+      const confirmedNowMs = advanceLedgerClock(sql, Date.now(), "worker:" + workerId);
+      if (confirmedNowMs === null) {
+        return { ok: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
+      }
       const taskRow = sql.exec(
-        "SELECT * FROM orchestrator_tasks WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
+        "SELECT * FROM orchestrator_tasks WHERE task_id=? AND tenant_id=? AND project_id=?",
         taskId, tenantId, projectId,
       ).toArray()[0];
-      if (!taskRow) return { renewed: false, reason: "TASK_NOT_FOUND" };
-      if (!hasTaskAdmissionReceipt(sql, { taskId, tenantId, projectId })) {
-        return { renewed: false, reason: "TASK_ADMISSION_REQUIRED" };
-      }
+      if (!taskRow) return { ok: false, reason: "TASK_NOT_FOUND" };
+
       const admissionReceipt = sql.exec(
-        "SELECT principal_id, membership_id, membership_version FROM orchestrator_task_admission_receipts " +
-          "WHERE task_id=? AND tenant_id=? AND project_id=?",
+        "SELECT * FROM orchestrator_task_admission_receipts WHERE task_id=? AND tenant_id=? AND project_id=?",
         taskId, tenantId, projectId,
       ).toArray()[0];
-      if (!admissionReceipt) {
-        return { renewed: false, reason: "TASK_ADMISSION_REQUIRED" };
-      }
-      // A projected revocation fence is a local defense-in-depth barrier for
-      // renewal. Directory-serialized renewal authorization is still required
-      // to close the propagation window before this projection reaches Ledger.
-      const membershipFence = sql.exec(
-        "SELECT principal_id, membership_version FROM orchestrator_membership_authorization_fences " +
-          "WHERE tenant_id=? AND membership_id=?",
-        tenantId, admissionReceipt.membership_id,
-      ).toArray()[0];
-      if (membershipFence) {
-        if (membershipFence.principal_id !== admissionReceipt.principal_id) {
-          return { renewed: false, reason: "MEMBERSHIP_SCOPE_MISMATCH" };
-        }
-        if (membershipFence.membership_version >= admissionReceipt.membership_version) {
-          return { renewed: false, reason: "MEMBERSHIP_REVOKED" };
-        }
-      }
+      if (!admissionReceipt) return { ok: false, reason: "TASK_ADMISSION_REQUIRED" };
+
       const task = taskFromRow(taskRow);
-      if (!["SCHEDULED", "RUNNING", "VERIFYING"].includes(task.state)) {
-        return { renewed: false, reason: "TASK_NOT_LEASE_ELIGIBLE" };
+      if (!task || !["SCHEDULED", "RUNNING", "VERIFYING"].includes(task.state)) {
+        return { ok: false, reason: "TASK_NOT_LEASE_ELIGIBLE" };
       }
-      if (task) {
-        const assignedAgentId = task.executorId ?? task.assignedAgentId;
-        if (assignedAgentId !== workerId) {
-          return { renewed: false, reason: "ASSIGNEE_MISMATCH" };
-        }
+      const assignedAgentId = task.executorId ?? task.assignedAgentId;
+      if (assignedAgentId !== workerId) {
+        return { ok: false, reason: "ASSIGNEE_MISMATCH" };
       }
-      const lease = taskRow ? sql.exec(
-        "SELECT * FROM orchestrator_execution_leases WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
+
+      const lease = sql.exec(
+        "SELECT * FROM orchestrator_execution_leases WHERE task_id=? AND tenant_id=? AND project_id=?",
         taskId, tenantId, projectId,
-      ).toArray()[0] : null;
-      if (!lease || lease.worker_id !== workerId || lease.lease_generation !== leaseGeneration || lease.lease_until <= now) {
+      ).toArray()[0];
+      if (!lease || lease.worker_id !== workerId ||
+          lease.lease_generation !== leaseGeneration ||
+          lease.lease_until <= confirmedNowMs) {
+        return { ok: false, reason: "LEASE_FENCE_MISMATCH" };
+      }
+      if (!IDENTIFIER.test(admissionReceipt.principal_id ?? "") ||
+          !IDENTIFIER.test(admissionReceipt.membership_id ?? "") ||
+          !Number.isSafeInteger(admissionReceipt.membership_version) ||
+          admissionReceipt.membership_version < 1 ||
+          typeof admissionReceipt.action !== "string" ||
+          admissionReceipt.action.length < 1 ||
+          admissionReceipt.action.length > 128 ||
+          !SHA256.test(admissionReceipt.task_digest ?? "")) {
+        return { ok: false, reason: "TASK_ADMISSION_REQUIRED" };
+      }
+
+      return {
+        ok: true,
+        confirmedNowMs,
+        principalId: admissionReceipt.principal_id,
+        membershipId: admissionReceipt.membership_id,
+        membershipVersion: admissionReceipt.membership_version,
+        action: admissionReceipt.action,
+        taskDigest: admissionReceipt.task_digest,
+        taskVersion: task.version,
+        taskState: task.state,
+        leaseWorkerId: lease.worker_id,
+        observedLeaseUntil: lease.lease_until,
+      };
+    });
+    if (!preflight.ok) {
+      return { renewed: false, reason: preflight.reason };
+    }
+
+    const requestIdentity = {
+      tenantId,
+      projectId,
+      taskId,
+      principalId: preflight.principalId,
+      membershipId: preflight.membershipId,
+      membershipVersion: preflight.membershipVersion,
+      workerId,
+      action: preflight.action,
+      taskDigest: preflight.taskDigest,
+      taskVersion: preflight.taskVersion,
+      taskState: preflight.taskState,
+      leaseWorkerId: preflight.leaseWorkerId,
+      leaseGeneration,
+      leaseUntil: preflight.observedLeaseUntil,
+      leaseMs,
+      renewalOperationId: operationId,
+    };
+    const leaseRenewalReservationId = "lr-" + await sha256Canonical(requestIdentity);
+    const request = { ...requestIdentity, leaseRenewalReservationId };
+    const requestDigest = await sha256Canonical(request);
+
+    // Phase B: the Ledger signs a one-use, request-bound assertion for the
+    // Directory. The selected tenant is bound by the Durable Object namespace;
+    // a caller-supplied tenant ID alone never establishes identity.
+    let directoryResult;
+    try {
+      const directoryAssertion = await createAgentWorkerAssertion(
+        this.env?.LEDGER_WORKER_ASSERTION_KEYS,
+        this.env?.LEDGER_WORKER_ASSERTION_ACTIVE_KID,
+        {
+          subject: "orchestrator-ledger",
+          operation: "reserveLeaseRenewal",
+          tenantId,
+          projectId,
+          taskId,
+          requestDigest,
+          leaseRenewalReservationId,
+          nowMs: Date.now(),
+        },
+      );
+      const directoryAdapters = createTenantDirectoryAdapters(this.env?.TENANT_DIRECTORY, tenantId);
+      directoryResult = await directoryAdapters.leaseRenewalStore.reserveLeaseRenewal({
+        ...request,
+        assertion: directoryAssertion,
+        requestDigest,
+      });
+    } catch {
+      return { renewed: false, reason: "LEASE_RENEWAL_AUTHORITY_UNAVAILABLE" };
+    }
+    if (!directoryResult?.reserved) {
+      const reason = directoryResult?.reason === "LEASE_RENEWAL_AUTHORIZATION_STALE"
+        ? "MEMBERSHIP_REVOKED"
+        : (directoryResult?.reason ?? "LEASE_RENEWAL_AUTHORIZATION_STALE");
+      return { renewed: false, reason };
+    }
+
+    const responseFields = [
+      "tenantId", "projectId", "taskId", "principalId", "membershipId",
+      "membershipVersion", "workerId", "action", "taskDigest", "taskVersion",
+      "taskState", "leaseWorkerId", "leaseGeneration", "leaseUntil", "leaseMs",
+      "renewalOperationId", "leaseRenewalReservationId", "requestDigest",
+    ];
+    const mismatchedResponseFields = responseFields.filter(
+      field => directoryResult[field] !== request[field],
+    );
+    const key = directoryResult.leaseRenewalPermitKey;
+    if (mismatchedResponseFields.length > 0 ||
+        directoryResult.permitIssued !== true ||
+        typeof directoryResult.leaseRenewalPermit !== "string" ||
+        !key || key.algorithm !== "Ed25519" || key.status !== "active" ||
+        typeof key.keyId !== "string" || typeof key.publicKey !== "string" ||
+        typeof directoryResult.leaseRenewalPermitJti !== "string" ||
+        !Number.isSafeInteger(directoryResult.leaseRenewalPermitIssuedAt) ||
+        !Number.isSafeInteger(directoryResult.leaseRenewalPermitExpiresAt)) {
+      return {
+        renewed: false,
+        reason: directoryResult.permitIssued === false
+          ? "LEASE_RENEWAL_SIGNER_UNAVAILABLE"
+          : "LEASE_RENEWAL_PERMIT_INVALID",
+      };
+    }
+
+    // The key metadata is obtained through the internal TenantDirectory DO
+    // call above, not from caller input. Construct a tenant-bound, one-key
+    // verifier set and require an exact Ed25519 signature/claim match.
+    const publicKeySet = canonicalJson({
+      tenantId,
+      keys: {
+        [key.keyId]: {
+          algorithm: key.algorithm,
+          status: key.status,
+          publicKey: key.publicKey,
+        },
+      },
+    });
+    let verifiedPermit;
+    try {
+      verifiedPermit = await verifyLeaseRenewalPermit(
+        publicKeySet,
+        directoryResult.leaseRenewalPermit,
+        { ...request, nowMs: Date.now() },
+      );
+    } catch {
+      return { renewed: false, reason: "LEASE_RENEWAL_PERMIT_INVALID" };
+    }
+    if (verifiedPermit.jti !== directoryResult.leaseRenewalPermitJti ||
+        verifiedPermit.keyId !== key.keyId ||
+        verifiedPermit.expiresAt !== directoryResult.leaseRenewalPermitExpiresAt) {
+      return { renewed: false, reason: "LEASE_RENEWAL_PERMIT_INVALID" };
+    }
+    const permitDigest = await sha256Canonical({
+      permit: directoryResult.leaseRenewalPermit,
+    });
+
+    // Phase C: consume the Directory Permit, Worker assertion and Lease
+    // extension in one Ledger SQLite transaction. The Directory signature is
+    // the authorization linearization proof: a reservation committed before
+    // revocation remains valid, while a revoke-first reservation is denied.
+    return this.ctx.storage.transactionSync(() => {
+      const consumedClockMs = advanceLedgerClock(sql, Date.now(), "worker:" + workerId);
+      if (consumedClockMs === null) {
+        return { renewed: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
+      }
+      if (verifiedPermit.expiresAt <= Math.floor(consumedClockMs / 1000)) {
+        return { renewed: false, reason: "LEASE_RENEWAL_PERMIT_EXPIRED" };
+      }
+
+      const existing = sql.exec(
+        "SELECT * FROM orchestrator_lease_renewal_receipts WHERE lease_renewal_reservation_id=?",
+        leaseRenewalReservationId,
+      ).toArray()[0];
+      if (existing) {
+        if (existing.request_digest !== requestDigest ||
+            existing.permit_jti !== verifiedPermit.jti ||
+            existing.renewal_operation_id !== operationId) {
+          return { renewed: false, reason: "LEASE_RENEWAL_RESERVATION_CONFLICT" };
+        }
+        return resultFromReceipt(existing, true);
+      }
+      const operationReceipt = sql.exec(
+        "SELECT lease_renewal_reservation_id, request_digest FROM orchestrator_lease_renewal_receipts " +
+          "WHERE tenant_id=? AND project_id=? AND renewal_operation_id=?",
+        tenantId, projectId, operationId,
+      ).toArray()[0];
+      if (operationReceipt) {
+        return { renewed: false, reason: "LEASE_RENEWAL_OPERATION_CONFLICT" };
+      }
+      const usedPermit = sql.exec(
+        "SELECT lease_renewal_reservation_id FROM orchestrator_lease_renewal_receipts WHERE permit_jti=?",
+        verifiedPermit.jti,
+      ).toArray()[0];
+      if (usedPermit) {
+        return { renewed: false, reason: "LEASE_RENEWAL_PERMIT_REPLAY" };
+      }
+
+      const currentTaskRow = sql.exec(
+        "SELECT * FROM orchestrator_tasks WHERE task_id=? AND tenant_id=? AND project_id=?",
+        taskId, tenantId, projectId,
+      ).toArray()[0];
+      if (!currentTaskRow) return { renewed: false, reason: "TASK_NOT_FOUND" };
+      const currentAdmissionReceipt = sql.exec(
+        "SELECT * FROM orchestrator_task_admission_receipts WHERE task_id=? AND tenant_id=? AND project_id=?",
+        taskId, tenantId, projectId,
+      ).toArray()[0];
+      if (!currentAdmissionReceipt) return { renewed: false, reason: "TASK_ADMISSION_REQUIRED" };
+      const currentTask = taskFromRow(currentTaskRow);
+      if (!currentTask || currentTask.version !== request.taskVersion ||
+          currentTask.state !== request.taskState ||
+          !["SCHEDULED", "RUNNING", "VERIFYING"].includes(currentTask.state)) {
+        return { renewed: false, reason: "LEASE_RENEWAL_TASK_SNAPSHOT_STALE" };
+      }
+      const assignedAgentId = currentTask.executorId ?? currentTask.assignedAgentId;
+      if (assignedAgentId !== workerId) {
+        return { renewed: false, reason: "ASSIGNEE_MISMATCH" };
+      }
+      if (currentAdmissionReceipt.principal_id !== request.principalId ||
+          currentAdmissionReceipt.membership_id !== request.membershipId ||
+          currentAdmissionReceipt.membership_version !== request.membershipVersion ||
+          currentAdmissionReceipt.action !== request.action ||
+          currentAdmissionReceipt.task_digest !== request.taskDigest) {
+        return { renewed: false, reason: "LEASE_RENEWAL_ADMISSION_SNAPSHOT_STALE" };
+      }
+      const currentLease = sql.exec(
+        "SELECT * FROM orchestrator_execution_leases WHERE task_id=? AND tenant_id=? AND project_id=?",
+        taskId, tenantId, projectId,
+      ).toArray()[0];
+      if (!currentLease || currentLease.worker_id !== workerId ||
+          currentLease.lease_generation !== leaseGeneration ||
+          currentLease.lease_until !== request.leaseUntil ||
+          currentLease.lease_until <= consumedClockMs) {
         return { renewed: false, reason: "LEASE_FENCE_MISMATCH" };
       }
-      const consumedNowMs = consumeWorkerAssertion(sql, verifiedAssertion, now);
+      if (consumedClockMs > Number.MAX_SAFE_INTEGER - leaseMs) {
+        return { renewed: false, reason: "LEASE_RENEWAL_EXPIRY_OVERFLOW" };
+      }
+
+      const consumedNowMs = consumeWorkerAssertion(sql, verifiedAssertion, consumedClockMs);
       if (consumedNowMs === null) {
         return { renewed: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
       }
-      now = consumedNowMs;
+      if (verifiedPermit.expiresAt <= Math.floor(consumedNowMs / 1000) ||
+          currentLease.lease_until <= consumedNowMs) {
+        return { renewed: false, reason: "LEASE_RENEWAL_PERMIT_EXPIRED" };
+      }
+      const renewedLeaseUntil = consumedNowMs + leaseMs;
       sql.exec(
-        "UPDATE orchestrator_execution_leases SET lease_until = ?, updated_at = ? WHERE task_id = ? AND tenant_id = ? AND project_id = ? AND worker_id = ? AND lease_generation = ?",
-        now + leaseMs, now, taskId, tenantId, projectId, workerId, leaseGeneration,
+        "UPDATE orchestrator_execution_leases SET lease_until=?, updated_at=? " +
+          "WHERE task_id=? AND tenant_id=? AND project_id=? AND worker_id=? " +
+          "AND lease_generation=? AND lease_until=?",
+        renewedLeaseUntil, consumedNowMs, taskId, tenantId, projectId,
+        workerId, leaseGeneration, request.leaseUntil,
       );
-      return { renewed: true, leaseUntil: now + leaseMs, leaseGeneration };
+      const persistedLease = sql.exec(
+        "SELECT worker_id, lease_generation, lease_until, updated_at " +
+          "FROM orchestrator_execution_leases WHERE task_id=? AND tenant_id=? AND project_id=?",
+        taskId, tenantId, projectId,
+      ).toArray()[0];
+      if (!persistedLease || persistedLease.worker_id !== workerId ||
+          persistedLease.lease_generation !== leaseGeneration ||
+          persistedLease.lease_until !== renewedLeaseUntil ||
+          persistedLease.updated_at !== consumedNowMs) {
+        throw fail("Lease-renewal persistence verification failed; transaction rolled back.", "PERSISTENCE_VERIFICATION_FAILED");
+      }
+
+      sql.exec(
+        "INSERT INTO orchestrator_lease_renewal_receipts (" +
+          "lease_renewal_reservation_id,permit_jti,request_digest,permit_digest,tenant_id,project_id,task_id," +
+          "principal_id,membership_id,membership_version,worker_id,action,task_digest,task_version,task_state," +
+          "lease_generation,observed_lease_until,lease_ms,renewal_operation_id,renewed_lease_until," +
+          "permit_issued_at,permit_expires_at,consumed_at" +
+        ") VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        leaseRenewalReservationId, verifiedPermit.jti, requestDigest, permitDigest,
+        tenantId, projectId, taskId, request.principalId, request.membershipId,
+        request.membershipVersion, workerId, request.action, request.taskDigest,
+        request.taskVersion, request.taskState, leaseGeneration, request.leaseUntil,
+        leaseMs, operationId, renewedLeaseUntil, verifiedPermit.issuedAt,
+        verifiedPermit.expiresAt, consumedNowMs,
+      );
+      const persistedReceipt = sql.exec(
+        "SELECT * FROM orchestrator_lease_renewal_receipts WHERE lease_renewal_reservation_id=?",
+        leaseRenewalReservationId,
+      ).toArray()[0];
+      if (!persistedReceipt ||
+          persistedReceipt.permit_jti !== verifiedPermit.jti ||
+          persistedReceipt.request_digest !== requestDigest ||
+          persistedReceipt.permit_digest !== permitDigest ||
+          persistedReceipt.renewed_lease_until !== renewedLeaseUntil ||
+          persistedReceipt.consumed_at !== consumedNowMs) {
+        throw fail("Lease-renewal Receipt persistence verification failed; transaction rolled back.", "PERSISTENCE_VERIFICATION_FAILED");
+      }
+      return resultFromReceipt(persistedReceipt, false);
     });
   }
 

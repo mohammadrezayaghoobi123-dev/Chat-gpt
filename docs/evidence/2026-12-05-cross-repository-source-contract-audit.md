@@ -1,6 +1,6 @@
 # Cross-Repository Source and Contract Audit
 
-> **Historical evidence notice (2026-12-06):** This file records a prior source/PR snapshot. The owner has removed OpenClaw from the current architecture, integration requirements, acceptance criteria, and dependency graph. Any OpenClaw references below are retained only for historical audit provenance and are not current components, blockers, or authorization.
+> **Historical evidence notice (2026-12-07):** This file records a prior source/PR snapshot. Owner decision MB-DEC-009 preserves OpenClaw as an optional, deferred runtime adapter; no active runtime or reliable access is established. References below remain historical evidence and do not imply an active connection, critical-path dependency or authorization to activate.
 
 
 - **Date:** 2026-12-05
@@ -112,7 +112,7 @@ The Brain memory plane and execution plane remain separate. A common correlation
 1. Complete Platform Admission Signer issuance and Ledger consumer contract on the isolated Chat-gpt branch; preserve the existing Execution Start signer domain.
 2. Build Backend identity federation and tenant-enforced BrainEntry data isolation with tests covering create/read/search/stats/delete/idempotency and authorization races.
 3. Reconcile MCP Hub API schemas, capability negotiation, stable error mapping, and explicit observation semantics against the exact Backend contract.
-4. Verify OpenClaw upstream sync and update/migration compatibility before defining a task-bound executor adapter. Executor tenancy/identity remains an owner decision.
+4. Verify OpenClaw upstream sync and update/migration compatibility before any future task-bound adapter activation. MB-DEC-009 preserves optional/deferred scope; the detailed adapter identity/tenancy contract remains an implementation gate, not permission to activate.
 5. Pin all four repositories to immutable SHAs and run cross-repository contract tests. Any missing exact-SHA or runtime evidence remains UNKNOWN and blocks release.
 
 No merge, deployment, live migration, Cloudflare resource mutation, secret provisioning, or Production operation is authorized.

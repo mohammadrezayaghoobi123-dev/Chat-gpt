@@ -301,3 +301,24 @@ test("Tenant Directory control plane refuses browser-origin requests before stat
   assert.deepEqual(await response.json(), { error: "forbidden_origin" });
   assert.equal(directoryCalls, 0);
 });
+
+test("Tenant Directory control plane rejects malformed reconciliation cursors before Directory access", async () => {
+  let directoryCalls = 0;
+  const env = baseEnv({
+    TENANT_DIRECTORY: {
+      idFromName: value => value,
+      get: () => {
+        directoryCalls += 1;
+        throw new Error("Malformed cursor must be rejected at the HTTP boundary");
+      },
+    },
+  });
+  const response = await worker.fetch(request({
+    action: "reconcile",
+    tenantId,
+    after: { createdAt: "not-a-number", transitionId: "transition-control-3", injected: true },
+  }), env);
+  assert.equal(response.status, 400);
+  assert.deepEqual(await response.json(), { error: "invalid_reconciliation_cursor" });
+  assert.equal(directoryCalls, 0);
+});

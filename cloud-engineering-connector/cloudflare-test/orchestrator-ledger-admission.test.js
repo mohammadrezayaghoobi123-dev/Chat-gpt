@@ -1277,7 +1277,7 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
         // A second request advances the durable Ledger keyset state to v2.
         configureAdmissionEnvironment(instance, newerFixture);
         const newerResult = await createTask(instance, newerFixture);
-        expect(newerResult.created).toBe(true);
+        expect(newerResult, "newer admission result: " + JSON.stringify(newerResult)).toMatchObject({ created: true });
         expect(newerResult.admissionReceipt.signerKeysetVersion).toBe(2);
 
         const committedState = {

@@ -541,6 +541,7 @@ async function processIntent(queue, intent, env) {
     });
     return;
   }
+  if (reconciliation.reason) throw new Error("Ledger reconciliation authorization failed.");
   if (intent.reconciliationOnly) {
     await queue.release(intent.intentId, intent.leaseToken, { retryable: false, code: "SCHEDULER_ATTEMPTS_EXHAUSTED", clearProofs: true });
     return;

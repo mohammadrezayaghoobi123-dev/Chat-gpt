@@ -6,8 +6,11 @@ import {
   taskAdmissionDigest,
 } from "../orchestrator-admission.js";
 import { createScheduledWorkerAssertion } from "../orchestrator-worker-identity.js";
+import { createPlatformAdmissionProofFixture } from "../test/platform-admission-proof-fixture.js";
 import { createTenantDirectoryAdminAssertion } from "../identity/tenant-directory-assertion.js";
 import { createTenantDirectoryAdapters } from "../identity/tenant-directory-adapter.js";
+
+const admissionKeyPairs = new Map();
 
 async function provisionExecutionStartSnapshot({
   task, principalId, membershipId, workerKeySet, workerKid, now, action, resourceDigest,
@@ -117,7 +120,7 @@ async function provisionExecutionStartSnapshot({
 }
 
 /**
- * Test-only TenantDirectory grant fixture. It generates an ephemeral Ed25519
+ * Test-only Platform Admission Signer grant fixture. It generates an ephemeral Ed25519
  * issuer per call and publishes only the public verification JWK to the Ledger.
  * No private key is written to repository state or Ledger environment.
  */
@@ -169,18 +172,28 @@ export async function createTaskAdmissionProofs(instance, {
         policyDecisionId: "policy-decision-" + task.taskId,
       };
 
-  const pair = await crypto.subtle.generateKey(
-    { name: "Ed25519" }, true, ["sign", "verify"],
-  );
-  const privateJwk = await crypto.subtle.exportKey("jwk", pair.privateKey);
-  const publicJwk = await crypto.subtle.exportKey("jwk", pair.publicKey);
-  delete privateJwk.alg;
-  delete publicJwk.alg;
-  delete publicJwk.d;
+  let admissionKeyPair = admissionKeyPairs.get(workerKid);
+  if (!admissionKeyPair) {
+    admissionKeyPair = (async () => {
+      const pair = await crypto.subtle.generateKey(
+        { name: "Ed25519" }, true, ["sign", "verify"],
+      );
+      const privateJwk = await crypto.subtle.exportKey("jwk", pair.privateKey);
+      const publicJwk = await crypto.subtle.exportKey("jwk", pair.publicKey);
+      delete privateJwk.alg;
+      delete publicJwk.alg;
+      delete publicJwk.d;
+      return { privateJwk, publicJwk };
+    })();
+    admissionKeyPairs.set(workerKid, admissionKeyPair);
+  }
+  const { privateJwk, publicJwk } = await admissionKeyPair;
 
   const privateKeySet = JSON.stringify({ [workerKid]: privateJwk });
   const publicKeySet = JSON.stringify({ [workerKid]: publicJwk });
   instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = publicKeySet;
+  instance.env.ORCHESTRATOR_LEDGER_ADMISSION_KEY_STATUS = JSON.stringify({ [workerKid]: { status: "active" } });
+  instance.env.ORCHESTRATOR_LEDGER_ADMISSION_KEYSET_VERSION = "1";
 
   const issuedAt = Math.floor(Date.now() / 1000);
   const claims = {
@@ -200,11 +213,16 @@ export async function createTaskAdmissionProofs(instance, {
     policyRuleResourceDigest: authorization.policyRuleResourceDigest,
     policyDecisionId: authorization.policyDecisionId,
     admissionId: "admission-" + crypto.randomUUID(),
+    signerKeysetVersion: 1,
     jti: "admission-jti-" + crypto.randomUUID(),
     issuedAt,
     expiresAt: issuedAt + 300,
   };
-  const admissionGrant = await createTaskAdmissionGrant(privateKeySet, workerKid, claims);
+  const admissionProofs = await createPlatformAdmissionProofFixture(claims, Date.now());
+  claims.requestDigest = admissionProofs.requestDigest;
+  claims.schedulerAssertionDigest = admissionProofs.schedulerAssertionDigest;
+  claims.directoryReceiptDigest = admissionProofs.directoryReceiptDigest;
+  const admissionGrant = await createTaskAdmissionGrant(privateKeySet, workerKid, claims, admissionProofs);
   const workerAssertion = await createScheduledWorkerAssertion(workerKeySet, workerKid, {
     subject: "orchestrator-scheduler",
     role: "system",

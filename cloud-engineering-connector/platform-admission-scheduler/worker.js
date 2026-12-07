@@ -357,8 +357,8 @@ export class AdmissionIntentQueue extends DurableObject {
       const result = sql.exec(
         "UPDATE platform_admission_intents SET admission_id=?, expected_json=?, scheduler_assertion=?, " +
         "directory_receipt=?, grant_token=NULL, grant_expires_at=NULL, updated_at=? " +
-        "WHERE intent_id=? AND status='PROCESSING' AND lease_token=?",
-        admissionId, canonicalJson(expected), schedulerAssertion, directoryReceipt, now, intentId, leaseToken,
+        "WHERE intent_id=? AND status='PROCESSING' AND lease_token=? AND lease_until_ms>?",
+        admissionId, canonicalJson(expected), schedulerAssertion, directoryReceipt, now, intentId, leaseToken, now,
       );
       return Number(sql.exec("SELECT changes() AS count").one().count) === 1;
     });
@@ -375,8 +375,8 @@ export class AdmissionIntentQueue extends DurableObject {
       const sql = this.ctx.storage.sql;
       const result = sql.exec(
         "UPDATE platform_admission_intents SET grant_token=?, grant_expires_at=?, updated_at=? " +
-        "WHERE intent_id=? AND status='PROCESSING' AND lease_token=? AND directory_receipt IS NOT NULL",
-        grant, expiresAt, now, intentId, leaseToken,
+        "WHERE intent_id=? AND status='PROCESSING' AND lease_token=? AND lease_until_ms>? AND directory_receipt IS NOT NULL",
+        grant, expiresAt, now, intentId, leaseToken, now,
       );
       return Number(sql.exec("SELECT changes() AS count").one().count) === 1;
     });
@@ -398,8 +398,8 @@ export class AdmissionIntentQueue extends DurableObject {
         "lease_until_ms=NULL, last_error_code=NULL, admission_id=NULL, expected_json=NULL, " +
         "scheduler_assertion=NULL, directory_receipt=NULL, grant_token=NULL, grant_expires_at=NULL, " +
         "idempotency_key='', input_hash='', task_json='{}', updated_at=? " +
-        "WHERE intent_id=? AND status='PROCESSING' AND lease_token=?",
-        resultJson, now, intentId, leaseToken,
+        "WHERE intent_id=? AND status='PROCESSING' AND lease_token=? AND lease_until_ms>?",
+        resultJson, now, intentId, leaseToken, now,
       );
       return Number(sql.exec("SELECT changes() AS count").one().count) === 1;
     });
@@ -414,8 +414,8 @@ export class AdmissionIntentQueue extends DurableObject {
       const sql = this.ctx.storage.sql;
       const current = sql.exec(
         "SELECT attempt_count FROM platform_admission_intents " +
-        "WHERE intent_id=? AND status='PROCESSING' AND lease_token=?",
-        intentId, leaseToken,
+        "WHERE intent_id=? AND status='PROCESSING' AND lease_token=? AND lease_until_ms>?",
+        intentId, leaseToken, now,
       ).toArray()[0];
       if (!current) return false;
       const shouldRetry = retryable && current.attempt_count < MAX_ATTEMPTS;
@@ -436,12 +436,12 @@ export class AdmissionIntentQueue extends DurableObject {
         "idempotency_key=CASE WHEN ? THEN '' ELSE idempotency_key END, " +
         "input_hash=CASE WHEN ? THEN '' ELSE input_hash END, " +
         "task_json=CASE WHEN ? THEN '{}' ELSE task_json END, updated_at=? " +
-        "WHERE intent_id=? AND status='PROCESSING' AND lease_token=?",
+        "WHERE intent_id=? AND status='PROCESSING' AND lease_token=? AND lease_until_ms>?",
         shouldRetry ? "PENDING" : "BLOCKED", code, nextAttemptMs,
         clearProofMaterial ? 1 : 0, clearProofMaterial ? 1 : 0, clearProofMaterial ? 1 : 0,
         clearProofMaterial ? 1 : 0, clearProofMaterial ? 1 : 0, clearProofMaterial ? 1 : 0,
         clearTerminalPayload ? 1 : 0, clearTerminalPayload ? 1 : 0, clearTerminalPayload ? 1 : 0,
-        now, intentId, leaseToken,
+        now, intentId, leaseToken, now,
       );
       return Number(sql.exec("SELECT changes() AS count").one().count) === 1;
     });

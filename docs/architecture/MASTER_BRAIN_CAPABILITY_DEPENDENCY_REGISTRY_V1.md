@@ -239,6 +239,17 @@ The table above is a historical CI snapshot, not the latest integration verdict.
 - Backend PR #20 is design-only and based on the previous PR #19 code/test head; the intervening PR #19 commit changes only the production-checklist evidence matrix.
 - Hub PR #58 runtime types are keyword/hybrid only; README and API-contract documentation remain stale about semantic search.
 
+### 7.2 Latest parent and Lease-renewal contract revalidation — 2026-12-07
+
+Section 7.1 and A1/A2 report 01 remain a historical snapshot at the then-current #605 head `e1dca717...`; the later PR #605 head is `c2593ea5db8e5f8100f4efbe67eacdfbd51d7aff`. The current-parent source reconciliation and exact workflow evidence are in A1/A2 revalidation 02 and MB-EV-042–044.
+
+- PR #605 latest exact head `c2593ea5...`: signer-helper recursion fixed; Connector CI `47790269705`, Full History `47790269742`, Allowlist Integrity `47790269741` all SUCCESS; Staging smoke SKIPPED.
+- PR #608 remains at `a41ff5dd...`; recorded base `971f5b...` is stale. Direct current-parent comparison is 77 ahead / 56 behind, diverged; eight shared Ledger/test paths remain.
+- The current #605 parent implements Worker Assertion operation/claims for `reserveLeaseRenewal`, the TenantDirectory adapter API, immutable reservation persistence/guards/handler and tests. PR #608 candidate lacks all of these. Three assertion errors in the prior #608 Connector CI are directly attributable to the missing operation/claim contract; one transition rejection remains unresolved.
+- PR #606 exact head `626ff784...` Full History `47790494261` failed closed on eight historical coordinates. The newly surfaced `CLAIM_KEYS_V2` item was source-inspected as a code identifier, not a credential; scanner policy remains failed closed.
+
+`PR #608` disposition: keep Open/Draft; no mechanical rebase or merge. The repair target is a clean isolated candidate based on exact current #605 head, preserving its complete Lease-renewal and revocation contract while reapplying #608 completion-evidence/admission changes in atomic units.
+
 ## 8. High-priority unresolved decisions and blockers
 
 | Priority | Issue | Why it blocks integration | Required resolution |

@@ -71,7 +71,7 @@ Exact source artifacts:
 2. Select and implement a real upstream human-authentication authority and verification path. The current OAuth 2.1 wrapper does not implement OIDC authentication; its `/authorize` is unavailable. Until issuer/JWKS validation, consent, token lifecycle and Worker integration are implemented and tested, the only evidenced Worker principal remains `service:shared-mcp-bearer`.
 3. After trusted authentication, use `resolveTenantContext` and Directory policy checks to bind a request to one active principal, tenant, project/action and membership/policy versions. The caller-supplied tenant selector is never authority.
 4. The current TenantDirectory returns a plain structured policy-decision object (including principal/tenant/action/resource digest, membership version, policy epoch/rule version and decision ID); it does not sign that decision. Define a separate, short-lived, request-bound assertion from the trusted Worker/gateway to Backend. It must bind issuer, audience, principal, tenant, scopes/action, HTTP method, canonical path, body/request digest, membership ID/version, policy decision ID/version/epoch, issued-at, expiry and unique JTI. Backend verifies it before any BrainEntry operation and derives tenant only from the verified assertion.
-5. Prefer an asymmetric signing design (for example, Ed25519 with pinned algorithm and key ID) so Backend receives verification keys but cannot mint tenant grants. Key custody, rotation, revocation, issuer identity and replay semantics must be explicitly designed. Do not reuse the HMAC TenantDirectory admin-provisioning key set.
+5. Prefer an asymmetric signing design (Ed25519 is a viable candidate because Cloudflare Workers Web Crypto documents `sign`, `verify`, key generation and import/export support) so Backend receives verification keys but cannot mint tenant grants. The existing `tenant-directory-assertion.js` uses HMAC-SHA-256 and one shared key set for privileged Directory provisioning; it is narrowly scoped to `tenant-directory-admin` / `tenant-directory`, a fixed provisioner subject and three admin operations. It is not a Backend runtime grant and must not be reused or silently broadened. Define a separate key pair, issuer, audience and claim contract. Key custody, rotation, revocation, issuer identity, canonical serialization, cross-runtime signature interoperability and replay semantics must be explicitly designed and tested. A valid signature alone does not prevent replay: Backend must atomically consume a unique `jti` (or an equivalent request nonce) with bounded retention and fail closed on duplicate, expired, unknown-kid or revoked-key assertions.
 6. Replace the Hub's static process-wide Backend credential with a request-scoped trusted assertion handoff, or route Brain API operations through a gateway that enforces the same assertion. A process-wide shared API token cannot establish per-user isolation.
 7. Only after the trust bridge is proven, implement tenant-scoped DB persistence/query/RLS and legacy-data quarantine in Backend. TenantDirectory authorization does not by itself protect a directly reachable Backend API.
 8. Keep the existing BrainEntry body contract stable where possible; any Authorization semantics, new header, gateway route or token audience change requires explicit protected-contract review and additive migration/compatibility tests.
@@ -191,6 +191,54 @@ Sources (official vendor documentation reviewed 2026-12-07):
 - Keycloak project and protocol support: https://www.keycloak.org/ and https://github.com/keycloak/keycloak
 
 Status: CONDITIONAL_CANDIDATE_ONLY / LEADING_NO_CARD_EVALUATION_CANDIDATE / NOT_OWNER_APPROVED / NOT_CONFIGURED / NO_DEPLOYMENT_PROOF.
+
+## 2.6 Backend assertion signing boundary — source-grounded refinement
+
+The current platform's signing primitive must not be mistaken for the proposed Worker-to-Backend trust bridge.
+
+### Existing source facts
+
+- `cloud-engineering-connector/identity/tenant-directory-assertion.js` blob `a97a1504b6bed1d1a6fbc1548d5ba0462ee1bc3f` implements HMAC-SHA-256 with a shared key set, fixed issuer `tenant-directory-admin`, audience `tenant-directory`, subject `tenant-directory-provisioner`, a 60-second maximum lifetime, and only `upsertMembership`, `revokeMembership`, and `upsertProjectPolicy`. It binds a target digest and key ID. This is a privileged provisioning assertion, not an end-user identity token and not a Backend runtime authorization grant.
+- `cloud-engineering-connector/identity/tenant-context.js` blob `e37f6db402505f028f367f15294b72d4ccc876f9` derives a human principal identifier from the pair `issuer + subject`, then resolves an active membership and checks its version. The email address is excluded from the principal identifier, but the current OIDC-shaped adapter contract also rejects identities unless a syntactically valid email is present and `emailVerified === true`. This is a current admission constraint, not an OIDC protocol requirement.
+- `cloud-engineering-connector/identity/tenant-directory-adapter.js` blob `a0efff296235b6b52ab6fcd568f1f0858744b84b` binds a Durable Object stub to the selected tenant ID and rejects mismatched tenant arguments. The selector chooses the Directory instance; it does not prove membership.
+- `cloud-engineering-connector/worker.js` blob `8911b4fc7df279ecbea7689506e0f814b2414dff` currently maps the configured `MCP_AUTH_TOKEN` to `service:shared-mcp-bearer`. It calls Directory membership and project-policy checks only for the existing `create_change_pr` path. The current OAuth wrapper remains unwired and is not used to authenticate MCP requests.
+
+### Separate Worker-to-Backend assertion contract (candidate)
+
+Use a distinct signed envelope; do not extend the Directory admin assertion's audience or key set. Candidate protected claims:
+
+- `iss`: exact, configured Worker/gateway issuer identifier; never accepted from an untrusted request.
+- `aud`: exact Backend Brain API audience, not a generic service audience.
+- `sub`: opaque principal ID derived from trusted issuer + subject; never email or caller metadata.
+- `tenant_id`, `membership_id`, `membership_version`: resolved by TenantDirectory for this request.
+- `scope` / `action`: allowlisted Brain operation; no wildcard or caller-selected authority.
+- `policy_decision_id`, `policy_version`, `policy_scope_epoch`, `policy_rule_version`: exact decision provenance returned by the Directory.
+- `method`, canonical `path`, `body_sha256`: bind the grant to the exact HTTP operation and payload; reject method/path/body mismatch.
+- `iat`, `exp`: short validity window with explicit clock-skew policy.
+- `jti`: cryptographically random, unique request identifier consumed atomically by Backend.
+- `kid`, `alg`: key identifier and one pinned algorithm; reject algorithm substitution and unknown keys.
+
+The signature should cover a versioned canonical serialization with strict duplicate-key, type, size and encoding rules. Backend must verify signature, exact issuer/audience, expiry/not-before policy, route/action allowlist, body digest, and tenant/membership/policy claims before opening or executing a BrainEntry operation. It must atomically record/consume `jti` so replay cannot execute a second write. For retryable creates, use a tenant-scoped idempotency key distinct from the assertion `jti`; replaying the same HTTP request must not bypass idempotency or become a cross-tenant collision.
+
+Ed25519 is technically available in Cloudflare Workers' documented Web Crypto surface, including signing, verification, key generation and import/export. This is platform capability evidence only: no Worker runtime signing test, Backend verifier, public-key distribution, secret binding, or rotation protocol has been implemented. Validate interoperability using the exact Worker compatibility date and the Backend's actual runtime before selecting the algorithm. Source: https://developers.cloudflare.com/workers/runtime-apis/web-crypto/
+
+### Admission policy: email versus principal identity
+
+Keep `issuer + subject` as the immutable principal key. Do not make email the identity key and do not silently equate a changed email with a new or existing principal. Before implementation, explicitly decide whether verified email is required for account invitation/initial enrollment only, or required on every authentication. The safer default to evaluate is: OIDC signature/issuer/audience/nonce validation establishes identity; TenantDirectory membership and invitation policy establish access; verified email is optional profile data unless an owner-approved invitation/recovery workflow explicitly requires it. If email is required for enrollment, enforce it at enrollment and preserve the immutable issuer+subject binding afterward. Test missing email, unverified email, email change, duplicate email across issuers, subject stability and issuer migration.
+
+### Mandatory replay and key-lifecycle tests
+
+- duplicate `jti` sent concurrently to two Backend instances: exactly one accepted;
+- same signed assertion with changed method, path, body, tenant, scope or audience: rejected;
+- expired, future-issued, unknown-`kid`, revoked-key, malformed and oversized assertions: rejected;
+- old/new key overlap during rotation, then retirement of the old key;
+- Backend compromise cannot mint assertions because it has only public verification keys;
+- Hub cannot alter a Worker-signed assertion or substitute its own principal/tenant claims;
+- Directory membership revocation or version increment invalidates stale grants according to a bounded revocation-latency contract;
+- Backend direct access without a valid assertion fails closed, including legacy shared-token-only requests after the approved cutover;
+- replay protection storage outage fails closed for protected writes; no fallback to the shared API token.
+
+This section is a design refinement only. It does not approve an algorithm, owner identity policy, key provisioning, protected API change, source implementation, migration, or deployment.
 
 ## 3. Trust model — decision still required
 

@@ -154,6 +154,9 @@ Next: verify the next exact-head scan after this checkpoint; then finalize the t
 - PR #561 base metadata still reports historical SHA `a74f12f7103406afead5cb3bde10dbcc791efc61`; Git graph comparison of PR #603 current head `8e1776aa...` to PR #561 head `ff5645e6...` reports 191 ahead / 0 behind, confirming current #603 head is an ancestor. Keep the metadata discrepancy visible; do not treat it as a current-head base pin.
 - Added `docs/project-state/BACKEND_TENANT_ISOLATION_HOSTILE_AUDIT_2026-12-07.md`. Backend PR #19 remains one shared API token, with no server-derived tenant identity, no tenant_id/RLS in migration #002, and unscoped BrainEntry create/recent/search/stats/delete routes. Hub has a BrainClient delete method but no exported brain_delete tool.
 - Updated registry MB-CAP-002, MB-CAP-003, MB-CAP-015 to link the Backend isolation finding. This is a multi-tenant release blocker; no protected contract, Backend source, database, or migration was changed.
-- PR #606 currently carries 12 documentation files after the new hostile audit and registry/checkpoint updates. Its latest-head workflow/security status must be re-fetched; no PASS is claimed until an exact-head run exists.
+- PR #606 currently carries 11 documentation files after the new hostile audit and registry/checkpoint updates. Its latest-head workflow/security status must be re-fetched; no PASS is claimed until an exact-head run exists.
 - Main and Production remain unchanged. No merge, deployment, staging mutation, secret provisioning, or live database migration occurred.
 
+
+
+- Exact-head security revalidation observed before this checkpoint correction: Full History Secret Scan run `47760256363`, head `43c9fe4f12ea86353f9d5dc43caaf9f0ee8c01e2`, event `pull_request`, status `in_progress` at 2026-12-07 05:59 UTC. This is not a PASS and will not cover the new checkpoint commit; fetch the new head's workflow state after this write.

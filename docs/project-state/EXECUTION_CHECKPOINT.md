@@ -470,3 +470,12 @@ Primary docs reviewed: Cloudflare JWT validation, Workers Access context, identi
 - PR #606 latest head `eb12409...` Full History run `47792291277` failed closed on eight historic coordinates; PR-diff scan reported no leaks. No broad suppression is justified.
 - Detailed evidence: `docs/evidence/2026-12-07-architecture-overlap-a4-migration-and-runtime-audit.md`; MB-EV-049–052 and MB-REG-015–016.
 - No database, migration, runtime source, test, API contract, secret, Cloudflare resource, Main or Production was modified.
+
+
+## PR #606 latest Full History revalidation — 2026-12-07
+
+- Current PR #606 head: `fdce5e3067f09d9715f34d5098327d6aad6ac52b`.
+- Full History run `47794003064`, job `146543067986`: FAILURE; scanned 7,699 commits / about 23.26 MB; eight historical `generic-api-key` coordinates; malformed=0; truncated=0; exit code 2.
+- PR-diff scan in the same job reported `no leaks found` on about 91.14 KB. This is not a clean Full History result.
+- The eight coordinates match the previously classified source/test/Git metadata classes; no current live credential is established by the available source review.
+- Keep the scanner fail-closed. No broad allowlist, history rewrite, or baseline suppression was made.

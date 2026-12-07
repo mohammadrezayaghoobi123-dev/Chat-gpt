@@ -146,6 +146,32 @@ test("TenantRegistry assertion enforces key-policy activation and verify-only ex
     verifyTenantRegistryAssertion(keySet, token, base, null),
     error => error.code === "TENANT_REGISTRY_ASSERTION_REJECTED",
   );
+
+  const graceToken = await createTenantRegistryAssertion(keySet, "registryB", base);
+  const accepted = await verifyTenantRegistryAssertion(keySet, graceToken, base, activePolicy);
+  assert.equal(accepted.kid, "registryB");
+
+  const shortGracePolicy = {
+    activeKid: "registryA",
+    verifyOnlyUntil: { registryB: nowMs + 30_000 },
+  };
+  await verifyTenantRegistryAssertion(keySet, graceToken, base, shortGracePolicy);
+  await assert.rejects(
+    verifyTenantRegistryAssertion(
+      keySet,
+      graceToken,
+      { ...base, nowMs: nowMs + 31_000 },
+      shortGracePolicy,
+    ),
+    error => error.code === "TENANT_REGISTRY_ASSERTION_REJECTED",
+  );
+});
+
+test("TenantRegistry assertion rejects odd-length hexadecimal signing keys", async () => {
+  await assert.rejects(
+    createTenantRegistryAssertion({ registryA: "a".repeat(65) }, "registryA", base),
+    error => error.code === "TENANT_REGISTRY_ASSERTION_REJECTED",
+  );
 });
 
 test("TenantRegistry assertion rejects non-canonical or oversized target values", async () => {

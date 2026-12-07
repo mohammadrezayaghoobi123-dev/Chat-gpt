@@ -5,7 +5,7 @@ import sys
 import tomllib
 from pathlib import Path
 
-EXPECTED_ALLOWLIST_COUNT = 39
+EXPECTED_ALLOWLIST_COUNT = 40
 SHA40 = re.compile(r"[0-9a-f]{40}\Z")
 
 
@@ -41,16 +41,28 @@ def validate_document(document):
                     re.compile(value)
                 except re.error as exc:
                     errors.append(f"{prefix}.paths contains invalid regex: {exc}")
-        if target not in {"line", "secret"}:
-            errors.append(f"{prefix}.regexTarget must be line or secret")
-        if not isinstance(regexes, list) or not regexes or not all(isinstance(x, str) and x for x in regexes):
-            errors.append(f"{prefix}.regexes must be a non-empty string list")
+        if target is None:
+            # Commit+single-path exceptions are reserved for reviewed historical
+            # test-file revisions whose finding is caused by the fixture itself.
+            if not isinstance(commits, list) or len(commits) != 1:
+                errors.append(f"{prefix} commit-only exception must name exactly one commit")
+            if not isinstance(paths, list) or len(paths) != 1:
+                errors.append(f"{prefix} commit-only exception must name exactly one path")
+            if not isinstance(rules, list) or len(rules) != 1:
+                errors.append(f"{prefix} commit-only exception must name exactly one rule")
+            if regexes not in (None, []):
+                errors.append(f"{prefix} commit-only exception must not include regexes")
         else:
-            for value in regexes:
-                try:
-                    re.compile(value)
-                except re.error as exc:
-                    errors.append(f"{prefix}.regexes contains invalid regex: {exc}")
+            if target not in {"line", "secret"}:
+                errors.append(f"{prefix}.regexTarget must be line or secret")
+            if not isinstance(regexes, list) or not regexes or not all(isinstance(x, str) and x for x in regexes):
+                errors.append(f"{prefix}.regexes must be a non-empty string list")
+            else:
+                for value in regexes:
+                    try:
+                        re.compile(value)
+                    except re.error as exc:
+                        errors.append(f"{prefix}.regexes contains invalid regex: {exc}")
         # Descriptions are metadata, not part of the effective matching scope.
         identity = (
             tuple(sorted(rules)) if isinstance(rules, list) else rules,

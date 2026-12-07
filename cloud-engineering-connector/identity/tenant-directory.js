@@ -1782,7 +1782,13 @@ export class TenantDirectory extends DurableObject {
   }
 
   #executionSigningService() {
-    const { signer, authKeySet, authKid } = this.#executionSigningService();
+    const signer = this.env?.ADMISSION_SIGNER;
+    const authKeySet = this.env?.TENANT_DIRECTORY_SIGNER_AUTH_KEYS;
+    const authKid = this.env?.TENANT_DIRECTORY_SIGNER_AUTH_ACTIVE_KID;
+    if (!signer || typeof signer.fetch !== "function" ||
+        typeof authKeySet !== "string" || !authKid) {
+      throw fail("EXECUTION_START_SIGNER_UNAVAILABLE", "The tenant execution signer is not configured.");
+    }
     return { signer, authKeySet, authKid };
   }
 

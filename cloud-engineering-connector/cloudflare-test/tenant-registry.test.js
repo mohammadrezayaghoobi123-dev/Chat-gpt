@@ -278,4 +278,28 @@ describe("TenantRegistry atomic enrollment and audit", () => {
     })).rejects.toMatchObject({ code: "TENANT_REGISTRY_ASSERTION_REJECTED" });
     expect(await stub.getHealth()).toMatchObject({ tenantCount: 0, ready: true });
   });
+
+  it("uses the Durable Object clock and rejects an expired signed assertion", async () => {
+    const namespace = env.TENANT_REGISTRY;
+    const stub = namespace.get(namespace.idFromName("tenant-register-expired-assertion"));
+    await runInDurableObject(stub, instance => {
+      instance.env.TENANT_REGISTRY_ADMIN_ASSERTION_KEYS = JSON.stringify(registryAssertionKeys);
+      instance.env.TENANT_REGISTRY_ADMIN_ASSERTION_KEY_POLICY = JSON.stringify(registryAssertionPolicy);
+    });
+    const target = registryRegistrationTarget("change-register-expired");
+    const expiredAssertion = await makeRegistryRegistrationAssertion(
+      "tenant-register-expired",
+      target,
+      Date.now() - 120_000,
+    );
+
+    await expect(stub.registerTenant({
+      tenantId: "tenant-register-expired",
+      changeId: target.changeId,
+      policyVersion: target.policyVersion,
+      namespaceBindingDigest: target.namespaceBindingDigest,
+      assertion: expiredAssertion,
+    })).rejects.toMatchObject({ code: "TENANT_REGISTRY_ASSERTION_REJECTED" });
+    expect(await stub.getHealth()).toMatchObject({ tenantCount: 0, ready: true });
+  });
 });

@@ -1312,4 +1312,29 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
     }
   });
 
+
+  it("rolls back Task, Receipt, Claim Candidate, Outbox, assertion, and clock when keyset persistence fails late", async () => {
+    const fixture = await makeAdmissionFixture();
+    const ledger = ledgerFor("admission-keyset-late-persistence-failure-" + crypto.randomUUID());
+    await runInDurableObject(ledger, async instance => {
+      configureAdmissionEnvironment(instance, fixture);
+      instance.ctx.storage.sql.exec(
+        "CREATE TRIGGER reject_admission_keyset_state BEFORE INSERT ON orchestrator_admission_keyset_state " +
+        "BEGIN SELECT RAISE(ABORT, 'TEST_ADMISSION_KEYSET_PERSISTENCE_ABORT'); END",
+      );
+
+      await expect(createTask(instance, fixture)).rejects.toThrow();
+
+      expect(tableCount(instance, "orchestrator_tasks")).toBe(0);
+      expect(tableCount(instance, "orchestrator_task_admission_receipts")).toBe(0);
+      expect(tableCount(instance, "orchestrator_claim_candidates")).toBe(0);
+      expect(tableCount(instance, "orchestrator_outbox_events")).toBe(0);
+      expect(tableCount(instance, "orchestrator_consumed_assertions")).toBe(0);
+      expect(tableCount(instance, "orchestrator_admission_keyset_state")).toBe(0);
+      expect(tableCount(instance, "orchestrator_ledger_clock")).toBe(0);
+
+      instance.ctx.storage.sql.exec("DROP TRIGGER reject_admission_keyset_state");
+    });
+  });
+
 });

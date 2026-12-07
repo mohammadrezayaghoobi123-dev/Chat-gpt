@@ -2,14 +2,18 @@
 set -Eeuo pipefail
 umask 077
 
-GITLEAKS_BIN="${GITLEAKS_BIN:-/tmp/gitleaks-8.30.1/gitleaks}"
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+REPOSITORY_ROOT="$(cd -- "$SCRIPT_DIR/.." && pwd -P)"
+cd "$REPOSITORY_ROOT"
+GITLEAKS_BIN="${GITLEAKS_BIN:-$REPOSITORY_ROOT/.tools/gitleaks}"
 PYTHON_BIN="${PYTHON_BIN:-python3}"
-VALIDATOR_SCRIPT="${VALIDATOR_SCRIPT:-security/validate_gitleaks_allowlists.py}"
+VALIDATOR_SCRIPT="${VALIDATOR_SCRIPT:-$SCRIPT_DIR/validate_gitleaks_allowlists.py}"
+NECESSITY_MATRIX_SCRIPT="$SCRIPT_DIR/gitleaks_necessity_matrix.py"
 TEMP_ROOT="${TMPDIR:-${RUNNER_TEMP:-/tmp}}"
 workspace="$(mktemp -d "${TEMP_ROOT%/}/gitleaks-history.XXXXXXXX")"
 full_report="$workspace/full-history-redacted.json"
-# The previous one-scan/13-line diagnostic is not the reviewed 16-scan
-# legacy allowlist matrix and must not be reported as a necessity proof.
+# The baseline remains the full-history scan. After it passes, the 25-line
+# exception scan and 15 one-entry-at-a-time legacy scans must also pass.
 trap 'rm -rf "$workspace"' EXIT
 
 if "$GITLEAKS_BIN" git --config .gitleaks.toml --redact --exit-code 2 \
@@ -103,4 +107,4 @@ fi
 "$PYTHON_BIN" "$VALIDATOR_SCRIPT" --baseline-report "$full_report"
 
 echo "full-history baseline: PASS"
-echo "NECESSITY_NOT_RUN: UNKNOWN — independent full-coordinate oracle and the reviewed 16-scan legacy allowlist matrix are not implemented. No allowlist necessity PASS is claimed."
+"$PYTHON_BIN" "$NECESSITY_MATRIX_SCRIPT"

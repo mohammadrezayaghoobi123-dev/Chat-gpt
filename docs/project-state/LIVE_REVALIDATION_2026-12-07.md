@@ -139,3 +139,37 @@ Remediation boundary:
 - These runs support the current PR #561 source head, but do not establish browser/accessibility acceptance or live runtime activation.
 - No workflow run was returned for PR #606 latest head at the observation point; its latest-head security state remains NOT_VERIFIED/PENDING.
 
+## 9. Corrected Task Admission proof-chain audit and Backend tenant boundary — 2026-12-07
+
+### Task Admission source/config chain correction
+
+The earlier note that the exact `pdr1` Directory receipt producer could not be located was incomplete. A targeted follow-up found the dedicated producer and its service configurations:
+
+- Directory receipt producer: PR #603 `cloud-engineering-connector/platform-admission-directory-signer/worker.js`, blob `1d708daba2287e3620cf76b382dfb742f07cd801`. It verifies the Scheduler assertion, reads active TenantDirectory membership and project authorization, validates decision scope, and signs a `pdr1` Ed25519 receipt with issuer `tenant-directory`, audience `platform-admission-signer`, scoped principal/tenant/project/action/resource digests, membership/policy versions, JTI and expiry.
+- Scheduler caller: `cloud-engineering-connector/platform-admission-scheduler/worker.js`, at the Directory Signer call and subsequent Platform Admission Signer call. It stores the receipt under the current processing lease before calling the Platform Signer.
+- Scheduler Wrangler config blob `628ba21f03b3c77b411b7a3daa3f5209aca19a00` defines `DIRECTORY_POLICY_SIGNER` → `chat-gpt111-platform-admission-directory-signer` and `PLATFORM_ADMISSION_SIGNER` → `master-brain-platform-admission-signer`. Staging uses matching Staging service names.
+- Directory Signer Wrangler config blob `f62b583d94304fc22bf4ac9f4b8b104bf15e4b6e` and Platform Signer Wrangler config blob `1193dabead270338d064038503ba0a6bccd277f4` define the corresponding Worker names and shared TenantDirectory / issuance-registry boundaries.
+- Platform Signer verifies Scheduler and Directory proofs using configured trusted public-key sets before issuing a Task Admission Grant and atomically consuming the relevant JTIs in its issuance registry.
+
+**Revised conclusion:** the candidate source/config chain is traced from Scheduler → Directory Policy Signer → Platform Admission Signer → issuance registry. The earlier claim that the proof producer and service binding were not found is superseded. This is source/config evidence only; it does not prove that the Workers are deployed, secrets and public-key sets are correctly provisioned, Staging bindings are healthy, key rotation works live, Ledger commits a Task, or a worker executes it. No configuration or runtime was changed.
+
+### Backend tenant identity and BrainEntry isolation — exact PR #19 source
+
+Backend PR #19 remains OPEN / DRAFT / UNMERGED at `5befeb7d08cc9c268e8025b8ff49d2c649268453`.
+
+- `infra/src/auth.js` validates one configured shared `API_TOKEN` using timing-safe comparison. It does not derive an authenticated principal, tenant or project membership.
+- `infra/src/index.js` routes `POST /api/brain/entries`, `GET /api/brain/recent`, `GET /api/brain/search`, `GET /api/brain/stats` and `DELETE /api/brain/entries/:id` through the same shared auth middleware. Their SQL uses the global `brain_entries` table without a server-derived tenant predicate.
+- The hybrid search path is lexical: ILIKE substring, PostgreSQL simple-language full-text search and tag matching. `mode=semantic` explicitly returns HTTP 501 `SEMANTIC_SEARCH_UNAVAILABLE`.
+- PR #19's changed files are auth, index, security audit and auth tests. Its CI, organization-policy and quality-gate runs pass, but those tests do not establish TenantDirectory-to-Backend identity propagation or row-level tenant isolation.
+- Existing evidence remains that migration #002 lacks `tenant_id`, tenant ownership constraints and RLS; idempotency is not tenant-scoped. `source.user_id` is caller metadata and must not be trusted as identity.
+
+**Disposition:** confirmed multi-tenant authorization blocker. Preserve the existing TenantDirectory as the sole membership/policy authority; do not create a second Tenant registry, trust caller-supplied tenant identifiers, reuse the Task Admission Grant as a Backend credential, or change the protected Backend contract/migration without an approved additive design. Required future proof includes a distinct Backend assertion profile, strict issuer/audience/expiry/key rotation, tenant-scoped idempotency, transaction-local context, RLS or equivalent DB enforcement, connection reset/rollback tests, cross-tenant negative tests and Staging read/write/delete verification.
+
+### PR #606 latest security state
+
+- Exact scanned head: `cd32cbe762da88608c23562476a6d88545c1f1b9`.
+- Full History run `47769469685`, job `146462229647`: FAILURE after 7,502 commits scanned (~22.63 MB).
+- PR-diff scan, all pre-scan unit tests and merge-resolution scan passed. Merge coverage: 204 merges, 203 eligible, zero unsupported, zero unscanned.
+- Seven historical `generic-api-key` coordinates remain: six inherited Main-history fixtures/metadata and one earlier documentation commit containing the full Git blob SHA at this file's historical line 112. Current file uses abbreviated 12-character blob prefixes; changing the current version does not erase the earlier commit from history.
+- No matched token values were emitted. Source context classifies these as synthetic test identifiers and Git metadata, not confirmed credentials. The security workflow nevertheless remains FAILED_CLOSED. No allowlist or history rewrite was applied.
+

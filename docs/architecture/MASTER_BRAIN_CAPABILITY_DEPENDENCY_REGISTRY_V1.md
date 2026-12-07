@@ -250,6 +250,16 @@ Section 7.1 and A1/A2 report 01 remain a historical snapshot at the then-current
 
 `PR #608` disposition: keep Open/Draft; no mechanical rebase or merge. The repair target is a clean isolated candidate based on exact current #605 head, preserving its complete Lease-renewal and revocation contract while reapplying #608 completion-evidence/admission changes in atomic units.
 
+### 7.3 Admission, Completion Evidence and current Lease-renewal chain — 2026-12-07
+
+Latest parent PR #605 head is now `8cf79c8...`; latest direct comparison to PR #608 `a41ff5dd...` is 77 ahead / 62 behind, with eight shared Ledger/test paths. Full source and workflow evidence is in `docs/evidence/2026-12-07-architecture-overlap-a3-contract-audit.md` and MB-EV-045–047.
+
+- PR #605 Connector CI `47791611969` and Allowlist Integrity `47791612444` passed; Full History `47791612018` is IN_PROGRESS at this snapshot; Staging smoke skipped.
+- PR #608 lacks the current parent Lease-renewal chain across Worker assertion, TenantDirectory adapter, reservation schema/handler, Permit verifier, and Ledger schema-v26 immutable receipt/atomic consumption. Keep #608 Draft; no mechanical rebase/merge.
+- Platform Admission has source-level integration: independent Scheduler/Directory proof signatures and a distinct Ledger Grant are verified by the Ledger. This is not live runtime acceptance.
+- Completion Evidence has signed-attestation and digest-scope checks, but the reviewed path does not fetch the artifact locator or hash the actual bytes and has no independent verifier receipt. Artifact read-back/independent verification remains P0.
+- PR #606 audit head `8573ee6...` Full History `47791575239` remained IN_PROGRESS at the latest poll; previous exact-head `626ff784...` run failed closed on eight historical coordinates.
+
 ## 8. High-priority unresolved decisions and blockers
 
 | Priority | Issue | Why it blocks integration | Required resolution |

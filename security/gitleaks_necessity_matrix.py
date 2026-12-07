@@ -319,6 +319,40 @@ def _clean_git_environment() -> dict:
     return env
 
 
+def reachable_commit_ids(repo_root: pathlib.Path) -> set[str]:
+    """Return all commits reachable from refs fetched into the current checkout.
+
+    A missing object, shallow/incomplete observation, malformed object ID, or
+    Git operational failure is not interpreted as an empty/incomplete set:
+    it fails closed so an allowlist is never labelled obsolete on partial data.
+    """
+    try:
+        result = subprocess.run(
+            ["git", "rev-list", "--all"],
+            cwd=repo_root,
+            env=_clean_git_environment(),
+            capture_output=True,
+            text=True,
+            encoding="ascii",
+            errors="strict",
+            check=False,
+            timeout=90,
+        )
+    except (OSError, UnicodeDecodeError, subprocess.TimeoutExpired) as exc:
+        raise RuntimeError("Git ref reachability census could not be completed") from exc
+    if result.returncode != 0:
+        raise RuntimeError("Git ref reachability census failed")
+    commit_ids = set(result.stdout.splitlines())
+    if not commit_ids:
+        raise RuntimeError("Git ref reachability census returned no reachable commits")
+    lengths = {len(commit) for commit in commit_ids}
+    if len(lengths) != 1 or next(iter(lengths)) not in {40, 64}:
+        raise RuntimeError("Git ref reachability census returned malformed object IDs")
+    if any(re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", commit) is None for commit in commit_ids):
+        raise RuntimeError("Git ref reachability census returned malformed object IDs")
+    return commit_ids
+
+
 def run_gitleaks_scan(
     *,
     gitleaks_bin: str,
@@ -416,7 +450,10 @@ def run_full_matrix(
         raise RuntimeError("line-exception necessity verification failed: " + "; ".join(line_errors))
 
     cases = build_legacy_allowlist_matrix(config, repo_root)
+    reachable = reachable_commit_ids(repo_root)
     legacy_counts = []
+    redundant_candidates = []
+    executed_scans = 0
     for index, (description, variant) in enumerate(cases, start=1):
         variant_path = work_dir / f"legacy-{index:02d}.toml"
         report_path = work_dir / f"legacy-{index:02d}.json"
@@ -424,6 +461,17 @@ def run_full_matrix(
             item for item in config["allowlists"]
             if item.get("description") == description
         )
+        scoped_commits = entry.get("commits", [])
+        reachable_scope = sorted(set(scoped_commits) & reachable)
+        if not reachable_scope:
+            redundant_candidates.append({
+                "index": index,
+                "description": description,
+                "reason": "SCOPED_COMMITS_UNREACHABLE_FROM_FETCHED_REFS",
+                "scoped_commit_count": len(scoped_commits),
+            })
+            continue
+
         write_toml_config(variant, variant_path)
         report = run_gitleaks_scan(
             gitleaks_bin=gitleaks_bin,
@@ -432,11 +480,15 @@ def run_full_matrix(
             report_path=report_path,
             allow_clean=True,
         )
+        executed_scans += 1
         if not report:
-            raise RuntimeError(
-                f"legacy necessity scan {index:02d} is clean after removing entry "
-                f"{description!r}; that allowlist is redundant for currently fetched refs"
-            )
+            redundant_candidates.append({
+                "index": index,
+                "description": description,
+                "reason": "NO_FINDINGS_AFTER_REMOVAL",
+                "reachable_scoped_commit_count": len(reachable_scope),
+            })
+            continue
         errors = verify_legacy_allowlist_report(report, entry, repo_root)
         if errors:
             raise RuntimeError(
@@ -447,7 +499,10 @@ def run_full_matrix(
         "line_exception_findings": len(line_report),
         "legacy_allowlists_proven": len(legacy_counts),
         "legacy_scans": legacy_counts,
-        "total_necessity_scans": 1 + len(legacy_counts),
+        "redundant_candidates": redundant_candidates,
+        "legacy_entries_examined": len(cases),
+        "total_necessity_scans": 1 + executed_scans,
+        "reachable_commit_count": len(reachable),
     }
 
 
@@ -514,10 +569,31 @@ def main() -> int:
             except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError, RuntimeError) as exc:
                 print(f"NECESSITY_MATRIX_FAILED: {type(exc).__name__}: {exc}", file=sys.stderr)
                 return 1
+            if summary["redundant_candidates"]:
+                print(
+                    "NECESSITY_MATRIX_REVIEW_REQUIRED "
+                    f"line_exception_findings={summary['line_exception_findings']} "
+                    f"legacy_entries_examined={summary['legacy_entries_examined']} "
+                    f"necessary={summary['legacy_allowlists_proven']} "
+                    f"redundant_candidates={len(summary['redundant_candidates'])} "
+                    f"reachable_commits={summary['reachable_commit_count']} "
+                    f"total_scans={summary['total_necessity_scans']}"
+                )
+                for item in summary["redundant_candidates"]:
+                    print("REDUNDANT_ALLOWLIST_CANDIDATE " + json.dumps(
+                        item, sort_keys=True, separators=(",", ":")
+                    ))
+                for result in summary["legacy_scans"]:
+                    print(
+                        f"LEGACY_ALLOWLIST_SCAN_PASS index={result['index']} "
+                        f"findings={result['findings']}"
+                    )
+                return 3
             print(
                 "NECESSITY_MATRIX_PASS "
                 f"line_exception_findings={summary['line_exception_findings']} "
                 f"legacy_allowlists={summary['legacy_allowlists_proven']} "
+                f"reachable_commits={summary['reachable_commit_count']} "
                 f"total_scans={summary['total_necessity_scans']}"
             )
             for result in summary["legacy_scans"]:

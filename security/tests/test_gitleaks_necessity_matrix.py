@@ -11,6 +11,7 @@ sys.path.insert(0, str(ROOT / "security"))
 
 from gitleaks_necessity_matrix import (
     EXPECTED_LEGACY_ALLOWLISTS,
+    reachable_commit_ids,
     build_legacy_allowlist_matrix,
     build_line_exception_discovery,
     finding_matches_allowlist,
@@ -48,6 +49,27 @@ const token = "synthetic-token-123";
 
     def tearDown(self):
         self.temp.cleanup()
+
+    def test_reachability_census_observes_refs_and_excludes_deleted_orphan_refs(self):
+        reachable = reachable_commit_ids(self.repo_root)
+        self.assertIn(self.commit, reachable)
+
+        subprocess.run(["git", "checkout", "--orphan", "temporary-orphan"], cwd=self.repo_root, check=True, capture_output=True)
+        orphan_file = self.repo_root / "orphan.txt"
+        orphan_file.write_text("unreachable after branch deletion\\n", encoding="utf-8")
+        subprocess.run(["git", "add", "orphan.txt"], cwd=self.repo_root, check=True)
+        subprocess.run(["git", "commit", "-qm", "temporary orphan commit"], cwd=self.repo_root, check=True)
+        orphan_commit = subprocess.run(
+            ["git", "rev-parse", "HEAD"], cwd=self.repo_root,
+            text=True, capture_output=True, check=True,
+        ).stdout.strip()
+        self.assertIn(orphan_commit, reachable_commit_ids(self.repo_root))
+
+        subprocess.run(["git", "checkout", "-q", "main"], cwd=self.repo_root, check=True, capture_output=True)
+        subprocess.run(["git", "branch", "-D", "temporary-orphan"], cwd=self.repo_root, check=True, capture_output=True)
+        after_delete = reachable_commit_ids(self.repo_root)
+        self.assertIn(self.commit, after_delete)
+        self.assertNotIn(orphan_commit, after_delete)
 
     def test_matrix_has_fifteen_variants_removing_exactly_one_immutable_legacy_entry(self):
         cases = build_legacy_allowlist_matrix(self.config, ROOT)

@@ -173,11 +173,11 @@ Hub PR #58 narrows the MCP `brain_search` input schema and `SearchResult` type t
 
 Backend PR #2 has passing runtime/build and quality checks. Its later Root CI run `47394819857` is green, but the job details show Production Checklist and Production Gate were **skipped**. The earlier exact-head Root CI `47393252570` and Organization Policy `47393252340` failed closed with the Production checklist at 0 complete / 120 open. A green core CI with skipped production gates is not production approval.
 
-### 6.4 Executor and OpenClaw scope conflict
+### 6.4 Executor and optional runtime adapter status
 
-PR #603 defines a runtime-neutral Executor Gateway and deletes the existing `openclaw/OPENCLAW_ARCHITECTURE.md`. PR #561's dashboard tests explicitly assert that the OpenClaw module is absent and that external runtimes are excluded. This conflicts with the owner requirement to preserve OpenClaw as a possible local runtime adapter.
+PR #603 defines a runtime-neutral Executor Gateway and removes the historical `openclaw/OPENCLAW_ARCHITECTURE.md` plus bootstrap assets. That removal does not cancel the optional adapter capability. Owner decision MB-DEC-009 is now propagated through the candidate branches: PR #603 authority/security docs preserve optional/deferred scope; PR #561 dashboard shows an OpenClaw adapter card with status NOT_ESTABLISHED and profile `no-active-openclaw`, and its tests assert optional/deferred rather than excluded; PR #584 design/plan/evidence notices preserve the same scope. All three PRs remain open, Draft and unmerged. Exact-head Full History scans are green on PR #603, #561 and #584; no runtime is active or authorized. The old setup/bootstrap/watchdog assets remain deleted unless each is separately justified and tested.
 
-**Owner decision MB-DEC-009:** OpenClaw remains an optional adapter but is deferred from the critical path because reliable access has not been achieved. Current deployment profiles may state that no OpenClaw runtime is active; architecture-wide exclusion is not acceptable. The adapter must use shared Task/Identity/Capability/Lease/Result/Audit contracts and must not own Ledger state. Restoration of bootstrap/watchdog assets is not automatic. See `docs/project-state/OPENCLAW_OPTIONAL_RUNTIME_DECISION.md`.
+**Owner decision MB-DEC-009:** OpenClaw remains an optional adapter but is deferred from the critical path because reliable access has not been achieved. The core Master Brain must operate without it. Any future adapter must use shared Task/Identity/Capability/Lease/Result/Audit contracts through the Executor Gateway and must not own Ledger state, admission, Lease generation or settlement. The current candidate still lacks an actual runtime worker loop and configured artifact verifier; preserving architecture scope is not evidence of an operational adapter. See `docs/project-state/OPENCLAW_OPTIONAL_RUNTIME_DECISION.md`.
 
 
 ### 6.5 Auto-Memory and Brain API authority boundary

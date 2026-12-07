@@ -32,6 +32,20 @@ The inspected Backend PR #19 candidate has these relevant properties:
 
 These are candidate-source observations, not live deployment or database claims. See `BACKEND_TENANT_ISOLATION_HOSTILE_AUDIT_2026-12-07.md`.
 
+
+## 2.1 Cross-repository issuer feasibility check
+
+A bounded repository inventory was performed against the Backend PR #19 candidate tree and the MCP Hub PR #58 candidate tree:
+
+- Backend candidate tree contains 212 paths (recursive tree not truncated). The only path names matching tenant/identity/auth/membership/principal/directory are `infra/src/auth.js` and `infra/test/auth.test.js`. No TenantDirectory, tenant registry, identity issuer, membership resolver, JWT/JWKS verifier, or principal mapping module is present in that candidate tree.
+- Backend `infra/.env.example` exposes one `BRAIN_API_TOKEN`; `infra/README.md` documents it as the required API token. The inspected `auth.js` compares the supplied Bearer token against this one configured value and returns `next()` without attaching principal/tenant context.
+- MCP Hub candidate tree contains 57 paths (recursive tree not truncated) and no tenant/identity/auth/membership/principal/directory path. Its `.env.example` defines one `BRAIN_API_KEY` and explicitly says to use the same value as Backend API_TOKEN. `src/brain/client.ts` forwards that one configured value as `Authorization: Bearer ...`.
+- GitHub code search for `TenantDirectory` in the Master Brain integration repository and tenant identity/membership terms in Backend returned no matches. This is supporting search evidence only; the complete candidate tree inventories above are stronger bounded evidence.
+
+**Conclusion:** no trusted TenantDirectory or signed tenant assertion issuer is evidenced in the inspected Backend and MCP Hub candidate trees. The currently evidenced integration is a shared service credential, not per-principal/per-tenant identity. This does not prove that no external identity provider exists outside these repositories; any such provider must be identified by an exact repository/service, issuer contract, key lifecycle and deployment configuration before it can be accepted as authoritative.
+
+**Implementation consequence:** do not wire a speculative `TenantDirectory` interface or invent an issuer. T0 remains blocked until an existing external authority is evidenced or an explicit owner-approved identity issuer is designed and provisioned. The Hub must not derive tenant authority from tool arguments, source metadata or its own process-wide API key.
+
 ## 3. Trust model — decision still required
 
 ### 3.1 Invariants

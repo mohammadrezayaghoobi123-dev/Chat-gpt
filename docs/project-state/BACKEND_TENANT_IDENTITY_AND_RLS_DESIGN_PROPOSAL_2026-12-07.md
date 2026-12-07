@@ -99,7 +99,7 @@ Use one checked-out PostgreSQL client for each tenant-scoped request:
 5. execute every protected read/write/count/subquery on that same client;
 6. `COMMIT`;
 7. on every error, `ROLLBACK` before releasing the client;
-8. release the client in a `finally` block.
+8. release the client in a `finally` block; if rollback fails or protocol state is uncertain, destroy/discard the connection (for node-postgres, release it with the error) rather than returning a potentially contaminated session to the pool.
 
 The third `set_config` argument must be transaction-local. Session-level settings are prohibited because pooled connections can be reused by another tenant. Missing context must fail closed in both middleware and RLS policies.
 
@@ -174,6 +174,7 @@ Stop and leave the feature unavailable if any of the following is true:
 - A credential registry can become a central secret-verification bottleneck; cache TTL and revocation propagation must be bounded and measured.
 - RLS is not sufficient if the application role owns tables, has BYPASSRLS, or can set arbitrary tenant context outside a trusted transaction boundary.
 - A helper that uses `pool.query()` can silently bypass transaction-local settings even if most routes use a checked-out client.
+- A custom PostgreSQL GUC such as `app.tenant_id` is settable by the application DB role. RLS based on that GUC protects against omitted tenant predicates and ordinary application query mistakes, but it is not an independent security boundary against arbitrary SQL execution or compromise of the application process/DB credential. If that stronger adversary is in scope, use tenant-specific DB roles or a database-side identity assertion that the runtime role cannot forge; do not overstate GUC-based RLS.
 - Global table statistics such as physical table size can leak cross-tenant metadata.
 - Backfilling from caller-supplied metadata creates permanent ownership corruption.
 - Quarantine can become an unbounded data-retention risk; define retention, access and audit policy before implementation.

@@ -518,14 +518,12 @@ export default {
         expiresAt: Math.min(body.expected.expiresAt, nowSeconds + MAX_GRANT_LIFETIME_SECONDS),
         jti: "platform-admission-" + crypto.randomUUID(),
         signerKeysetVersion: signerConfig.keysetVersions.signer,
-        nowMs,
       };
       const proofs = {
         schedulerAssertion: body.schedulerAssertion,
         directoryReceipt: body.directoryReceipt,
         trustedSchedulerPublicKeys: env.PLATFORM_ADMISSION_SCHEDULER_PUBLIC_KEYS,
         trustedDirectoryPublicKeys: env.PLATFORM_ADMISSION_DIRECTORY_PUBLIC_KEYS,
-        nowMs,
       };
       const verified = await verifyPlatformAdmissionProofs(proofs, expected);
       const grant = await createTaskAdmissionGrant(

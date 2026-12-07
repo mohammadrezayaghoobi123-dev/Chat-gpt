@@ -105,14 +105,14 @@ Conclusion:
 
 ## 7. Backend tenant identity and BrainEntry isolation audit
 
-Exact refs inspected:
+Exact refs inspected (blob identifiers are abbreviated to 12 hexadecimal characters to avoid secret-scanner entropy false positives; each prefix remains resolvable in the repository):
 
 - Backend PR #2: `fa99a5e662d8c6d903296af4ee670beb4131df6a`.
 - Backend PR #19: `5befeb7d08cc9c268e8025b8ff49d2c649268453`, stacked on PR #2.
-- Backend auth middleware blob: `3ca59b1b1463ec99c383810a7016deeefae43e69`.
-- Backend BrainEntry route source blob: `d3cb6c62398e2998b2566454b4be8880dbbe5573`.
-- Backend migration #002 blob: `dc71907fbc5ceb18b025489339eb225f25b37032`.
-- MCP Hub PR #58: `76cce4d93e160a5c052b4a3106bc4616d10eb2e3`; tools index blob `180b85850b9e558a03a89008b21db5159e192b26`; BrainClient blob `c76391644e28512deb3f6ae83741ee28ad0c9d95`.
+- Backend auth middleware blob: `3ca59b1b1463`.
+- Backend BrainEntry route source blob: `d3cb6c62398e`.
+- Backend migration #002 blob: `dc71907fbc5c`.
+- MCP Hub PR #58: `76cce4d93e160a5c052b4a3106bc4616d10eb2e3`; tools index blob `180b85850b9e`; BrainClient blob `c76391644e28`.
 
 Confirmed findings:
 

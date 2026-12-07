@@ -14,10 +14,10 @@ Description: Synthetic apiKey field value used only to assert sensitive-field re
 
 Exact immutable-baseline object:
 - Commit: 916436f86dc076916bc5588a61b92e710a6680f9
-- File predicate: `^cloud-engineering-connector/cloudflare-test/orchestrator-ledger\\.test\\.js$`
+- File predicate: `^cloud-engineering-connector/cloudflare-test/orchestrator-ledger\.test\.js$`
 - Rule: `generic-api-key`
 - Regex target: `line`
-- Regex: `apiKey\\s*:\\s*["']must-not-persist["']`
+- Regex: `apiKey\s*:\s*["']must-not-persist["']`
 - Condition: `AND`
 
 The validator pins the complete object above against the trusted baseline and rejects reintroduction. The current configuration must equal the immutable baseline's 15 legacy entries minus this one exact object; the other 14 entries remain byte-for-byte/structure-for-structure identical.

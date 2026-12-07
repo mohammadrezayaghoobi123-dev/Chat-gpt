@@ -247,6 +247,34 @@ describe("OrchestratorLedger v26/v27 migration identity reconciliation", () => {
     });
   });
 
+  it("does not re-enter legacy v26 repair if the v27 marker is lost after repair", async () => {
+    const ledger = ledgerFor("migration-v26-v27-lost-canonical-marker");
+    await runInDurableObject(ledger, async instance => {
+      const sql = instance.ctx.storage.sql;
+      dropLeaseRenewalObjects(sql);
+      dropAdmissionKeysetObjects(sql);
+      createCandidateV26KeysetShape(sql);
+
+      instance.ensureSchema();
+
+      sql.exec("DELETE FROM orchestrator_schema_migrations WHERE version=27");
+      dropLeaseRenewalObjects(sql);
+
+      let error;
+      try {
+        instance.ensureSchema();
+      } catch (caught) {
+        error = caught;
+      }
+      expect(error).toBeInstanceOf(Error);
+      expect(error.code).toBe("LEDGER_SCHEMA_CORRUPT");
+      expect(tableExists(sql, "orchestrator_lease_renewal_receipts")).toBe(false);
+      expect(sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_schema_migrations WHERE version=27",
+      ).one().count).toBe(0);
+    });
+  });
+
   it("repeats initialization idempotently after both v26 and v27 are complete", async () => {
     const ledger = ledgerFor("migration-v26-v27-repeat");
     await runInDurableObject(ledger, async instance => {

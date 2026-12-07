@@ -22,6 +22,35 @@ class GitleaksAllowlistIntegrityTests(unittest.TestCase):
     def test_repository_allowlists_pass_integrity_validation(self):
         self.assertEqual(validate_config(self.config, ROOT), [])
 
+    def test_exact_redundant_api_key_allowlist_is_retired_against_immutable_baseline(self):
+        description = (
+            "Synthetic apiKey field value used only to assert sensitive-field rejection "
+            "in one historical Durable Object test; exact commit, path, rule, and literal line only."
+        )
+        baseline_commit = "919b19ca3d3887352cdef06b03c668ead04fbce7"
+        baseline_result = subprocess.run(
+            ["git", "show", f"{baseline_commit}:.gitleaks.toml"],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        baseline = tomllib.loads(baseline_result.stdout)["allowlists"]
+        baseline_entry = next(item for item in baseline if item.get("description") == description)
+        self.assertEqual(baseline_entry, {
+            "description": description,
+            "targetRules": ["generic-api-key"],
+            "condition": "AND",
+            "commits": ["916436f86dc076916bc5588a61b92e710a6680f9"],
+            "paths": [r"^cloud-engineering-connector/cloudflare-test/orchestrator-ledger\\.test\\.js$"],
+            "regexTarget": "line",
+            "regexes": [r"""apiKey\\s*:\\s*["']must-not-persist["']"""],
+        })
+        current_descriptions = {item.get("description") for item in self.config["allowlists"]}
+        self.assertNotIn(description, current_descriptions)
+        self.assertEqual(len(self.config["allowlists"]), 39)
+        self.assertEqual(validate_config(self.config, ROOT), [])
+
     def test_each_pinned_exception_is_required(self):
         for description in EXPECTED_FIXTURES:
             with self.subTest(description=description):

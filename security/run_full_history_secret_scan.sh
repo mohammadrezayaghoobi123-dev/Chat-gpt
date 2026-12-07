@@ -13,8 +13,8 @@ TEMP_ROOT="${TMPDIR:-${RUNNER_TEMP:-/tmp}}"
 workspace="$(mktemp -d "${TEMP_ROOT%/}/gitleaks-history.XXXXXXXX")"
 full_report="$workspace/full-history-redacted.json"
 # The previous one-scan/13-line diagnostic is not the reviewed necessity
-# matrix. This branch has 15 active legacy entries, so the complete workflow
-# is 17 scans: baseline + line-exception discovery + 15 legacy removals.
+# matrix. This branch has 14 active legacy entries after one exact, evidence-backed retirement.
+# The complete workflow is 16 scans: baseline + line-exception discovery + 14 legacy removals.
 trap 'rm -rf "$workspace"' EXIT
 
 if "$GITLEAKS_BIN" git --config .gitleaks.toml --redact --exit-code 2 \
@@ -113,5 +113,5 @@ if [[ -f "$NECESSITY_MANIFEST" ]]; then
 else
   "$PYTHON_BIN" security/gitleaks_necessity_matrix.py \
     --discover-line-exceptions
-  echo "NECESSITY_NOT_RUN: UNKNOWN — the independent full-coordinate manifest still requires source review; 15 legacy-removal scans plus one line-exception scan remain gated. With the baseline, the full workflow requires 17 scans."
+  echo "NECESSITY_NOT_RUN: UNKNOWN — the independent full-coordinate manifest still requires source review; 14 legacy-removal scans plus one line-exception scan remain gated. With the baseline, the full workflow requires 16 scans."
 fi

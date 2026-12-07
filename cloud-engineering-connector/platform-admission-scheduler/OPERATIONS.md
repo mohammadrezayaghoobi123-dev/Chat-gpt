@@ -3,6 +3,7 @@
 ## Trust boundaries
 
 - The Scheduler Worker accepts task intents only through its private service binding.
+- The only accepted intake principal is `service:shared-mcp-bearer`. The Scheduler independently validates this identity after HMAC verification and before queue persistence.
 - Intake authentication uses a timestamped HMAC over the canonical intent envelope. The HMAC secret is shared only by the authenticated MCP Worker and this Scheduler Worker.
 - The HTTP handler can enqueue intents but cannot mint Scheduler Assertions or Platform Admission Grants.
 - The Scheduler Assertion is minted only from the Cloudflare Scheduled Event handler using the Scheduler Worker's isolated Ed25519 private key.
@@ -12,6 +13,7 @@
 ## Queue invariants
 
 - An accepted intent is durable intent state, not a created Task and not permission to execute.
+- A replay returns the persisted queue state (`PENDING`, `PROCESSING`, `COMPLETED`, or `BLOCKED`). Root `task_submit` returns `queue_status` and sets `task_created=true` only when the persisted queue state is `COMPLETED`, which records a successful Ledger create/replay result.
 - Initial Task state is exactly `RECEIVED`; executor identity is exactly `unassigned`.
 - Idempotency is scoped by tenant, project, and the digest of the idempotency key. A second intent reusing a Task ID under a different idempotency key is rejected.
 - Claims are leased. Every proof write, Grant write, completion, and release is fenced by the current lease token.

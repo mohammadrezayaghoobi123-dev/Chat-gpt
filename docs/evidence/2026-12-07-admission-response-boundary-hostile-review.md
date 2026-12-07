@@ -5,13 +5,14 @@
 - Repository: `mohammadrezayaghoobi123-dev/Chat-gpt`
 - Integration PR: #610
 - Parent PR: #605
-- Exact audited source baseline: `d1ee95e74dce2fc314e34d355d44983432925b06`
+- Exact reviewed implementation snapshot: `5732f45bfb570ed7b9654041d5670a24bf99b620`
+- Clean source parent used for the rebuilt PR tail: `d1ee95e74dce2fc314e34d355d44983432925b06`
 - Exact base: `8cf79c819fac274dbcc10c9c0c3302b89032dd8f`
 - Status: **Admission response repairs and source-level Scheduler wiring verified on an isolated Draft head; live runtime and release readiness remain unproven**
 
 ## 1. Immutable snapshot and scope
 
-PR #610 is Open/Draft, unmerged, and mergeable. At this snapshot it is 81 commits ahead and zero commits behind its exact PR #605 base. No Main branch, parent PR, Production deployment, or Staging deployment was changed by this review.
+At the implementation-verification snapshot, PR #610 was Open/Draft, unmerged, and mergeable, 84 commits ahead and zero behind its exact PR #605 base. No Main branch, parent PR, Production deployment, or Staging deployment was changed by this review.
 
 This review extends, but does not rewrite, the earlier Ledger commit-boundary snapshot documented in `2026-12-07-admission-keyset-commit-boundary-hostile-review.md`. The current scope is the response boundary across Platform Admission Signer, Admission Issuance Registry, and Tenant Directory Signer.
 
@@ -105,17 +106,17 @@ The response-boundary code fixes described in Findings A–C were implemented at
 
 ### Current integration-head verification
 
-All controls below belong to the exact current PR #610 head:
+All code controls below belong to the exact implementation-verification commit on PR #610:
 
-`d1ee95e74dce2fc314e34d355d44983432925b06`
+`5732f45bfb570ed7b9654041d5670a24bf99b620`
 
 | Control | Result |
 |---|---:|
-| Node tests | 265/265 passed |
+| Node tests | 267/267 passed |
 | Vitest files | 42/42 passed |
 | Vitest tests | 383/383 passed |
 | Platform Admission Signer tests | 8/8 passed |
-| Scheduler Durable Object queue tests | 11/11 passed on the pre-rewrite test snapshot |
+| Scheduler Durable Object queue tests | 11/11 passed |
 | npm audit | 0 vulnerabilities |
 | JavaScript syntax checks | PASS |
 | Wrangler dry-run: Platform Admission Signer | PASS |
@@ -123,14 +124,14 @@ All controls below belong to the exact current PR #610 head:
 | Wrangler dry-run: Platform Admission Scheduler, Staging | PASS |
 | Wrangler dry-run: Tenant Directory Signer | PASS |
 | Wrangler dry-run: root default and Staging profiles | PASS |
-| Full History Secret Scan | PASS |
+| Full History Secret Scan | PASS — 7,819 commits scanned; no findings |
 | Staging smoke | SKIPPED — not executed |
 
 GitHub Actions:
-- Cloud Engineering Connector CI: run `47825176632` (success)
-- Full History Secret Scan: run `47825184071` (success)
+- Cloud Engineering Connector CI: run `47831620849` (success)
+- Full History Secret Scan: run `47831620860` (success)
 
-The integration test suite includes the real Root Worker → Scheduler HTTP handler HMAC contract, persisted SQLite queue row, and exact idempotent retry replay; the Scheduler-only scheduled execution path test; the crash-recovery lease exhaustion regression; and the Default/Staging Wrangler service-target parity test.
+The integration test suite includes the real Root Worker → Scheduler HTTP handler HMAC contract, persisted SQLite queue row, and exact idempotent retry replay; the Scheduler-only scheduled execution path test; the crash-recovery lease exhaustion regression; the non-shared Principal rejection test; the completed-queue-replay response test; and the Default/Staging Wrangler service-target parity test.
 
 The HMAC test material is generated at runtime from 32 random bytes; no credential-shaped static fixture or allowlist exception is used. The earlier high-entropy test-only string was removed from the branch's reachable history rather than allowlisted. Exact-head CI and Full History Secret Scan must both pass on the rebuilt branch before the branch is considered security-clean. The Wrangler dry-runs validate configuration/build output only; they do not prove that the Workers are deployed, that live service bindings and secrets resolve, or that a Scheduled Event actually runs in Cloudflare. Staging smoke was skipped.
 
@@ -142,7 +143,7 @@ The earlier snapshot at `b655c58` correctly identified that PR #610 then lacked 
 
 ### Current source-level call chain
 
-1. Root MCP Worker exposes `task_submit`. It accepts only the authenticated shared service principal, resolves current TenantDirectory membership and `task.create` policy, builds a canonical `RECEIVED` Task intent, and sends a timestamped HMAC-signed request through the private `PLATFORM_ADMISSION_SCHEDULER` Service Binding. Its response is `intent_accepted` with `task_created: false`; the Root Worker does not create a Task or mint Scheduler/Directory/Admission proofs.
+1. Root MCP Worker exposes `task_submit`. It accepts only the authenticated shared service principal, resolves current TenantDirectory membership and `task.create` policy, builds a canonical `RECEIVED` Task intent, and sends a timestamped HMAC-signed request through the private `PLATFORM_ADMISSION_SCHEDULER` Service Binding. The Scheduler independently rejects any principal other than `service:shared-mcp-bearer` before queue persistence. Root responses include `queue_status`; `task_created` is true only when the queue reports `COMPLETED`, otherwise the accepted intent is not represented as a created Task. The Root Worker does not create a Task or mint Scheduler/Directory/Admission proofs.
 2. Scheduler `fetch()` verifies the HMAC and canonical intent, then stores it in the SQLite-backed `AdmissionIntentQueue`. It does not mint proofs or Grants from its HTTP handler.
 3. Scheduler `scheduled()` claims intents using lease tokens. Only this scheduled path mints the Scheduler Assertion, calls the Directory Policy Signer, persists the Directory Receipt, calls the Platform Admission Signer, persists the Grant, then submits a signed worker assertion and Grant to `OrchestratorLedger.createTask()`.
 4. The Ledger remains the authority that atomically creates the Task and associated admission records.
@@ -153,6 +154,8 @@ The earlier snapshot at `b655c58` correctly identified that PR #610 then lacked 
 - Scheduler Wrangler declares separate Default and Staging Service Bindings for `DIRECTORY_POLICY_SIGNER` and `PLATFORM_ADMISSION_SIGNER`, and distinct Ledger Durable Object targets for `chat-gpt111` and `chat-gpt111-staging`.
 - Static Node test `default and Staging Service bindings resolve to declared Worker names` parses the repeated Wrangler Service blocks and verifies the targets against the actual Worker names and Ledger scripts.
 - Node test `task_submit interoperates with the real Scheduler HTTP intake handler` invokes the actual Scheduler Worker HTTP handler through a Service-Binding-equivalent test adapter and verifies the HMAC/intake contract.
+- Node test `Scheduler rejects a non-shared intake principal before enqueueing` proves a valid HMAC cannot be used to substitute another principal.
+- Node test `task_submit reports a completed idempotent replay accurately` proves a `COMPLETED` queue replay returns `queue_status: COMPLETED` and `task_created: true`.
 - Vitest test `Root MCP Task Submit durably persists through the real Scheduler and SQLite queue` invokes the real Root Worker and Scheduler Worker, verifies HMAC acceptance, reads the persisted SQLite row, then retries the same intent and requires the same intent ID with exactly one persisted row.
 - Scheduler Node tests verify that HTTP intake cannot mint proofs, only the scheduled handler mints PSA1 and calls Directory/Signer/Ledger, and retryable/terminal responses retain their distinct handling.
 - Durable Object Vitest tests verify idempotency, canonical input hash, task-ID conflicts, serialized claims, lease-token fencing, retry/backoff, and exhaustion after eight attempts even when a scheduled run crashes before calling `release()`.
@@ -161,10 +164,10 @@ These are source-level and in-process integration proofs. The Scheduler's schedu
 
 ### Exact-head verification
 
-At current PR #610 head `d1ee95e74dce2fc314e34d355d44983432925b06`:
-- Cloud Engineering Connector CI run `47825176632`: success.
-- Full History Secret Scan run `47825184071`: success.
-- Node 265/265, Vitest 42/42 files and 383/383 tests, Admission Signer 8/8, Scheduler Durable Object queue 10/10.
+At implementation-verification commit `5732f45bfb570ed7b9654041d5670a24bf99b620`:
+- Cloud Engineering Connector CI run `47831620849`: success.
+- Full History Secret Scan run `47831620860`: success; 7,819 commits scanned with no findings.
+- Node 267/267, Vitest 42/42 files and 383/383 tests, Admission Signer 8/8, Scheduler Durable Object queue 11/11.
 - All syntax checks and Wrangler dry-runs for Scheduler Default/Staging and the root Default/Staging profiles passed.
 - Staging smoke was skipped.
 

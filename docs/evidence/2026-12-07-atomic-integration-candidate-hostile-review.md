@@ -109,3 +109,20 @@ The separate Gitleaks Allowlist Integrity workflow was not observed on this cand
 The isolated candidate is **not merge-ready**. Source-level integration tests and Wrangler dry-runs are green, but full-history secret scanning fails on one unresolved historical finding, Gitleaks Allowlist Integrity is unverified, and live runtime parity remains unknown.
 
 Keep PR #608 in Draft. Do not merge, deploy, run live migrations, or claim Production readiness. The candidate may continue through source-level work while the historical finding and runtime-verification gates remain open.
+
+
+## 8. Parent synchronization and revalidation addendum — 2026-12-07
+
+The candidate was synchronized with the current PR #605 parent using merge commit `da03977abf9ee889ed4a321379ab3ab22e555456`.
+
+- First parent: `548ceebd8eaa0e60177f4b72d786597c76517d61`
+- Second parent: `b0c929ed2fa1b428d3e667fce6f5b89cb5ca9848`
+- The single overlapping source file, `cloud-engineering-connector/orchestrator-ledger.js`, was merged by applying all 20 candidate patch hunks to the current parent file. The patch engine required a unique exact context match for every hunk and aborted on ambiguity.
+- The resulting file was checked for both parent revocation/Lease-renewal behavior and candidate Completion Evidence / Admission-keyset behavior.
+- All 44 candidate PR paths were overlaid on the parent tree; no candidate path was missing and no candidate deletion/rename was present.
+- The resulting branch compares as 71 commits ahead and 0 behind the current PR #605 branch; 44 candidate files differ from that base.
+- PR #608 remains Draft / Open / Unmerged. No Main, Production, Staging, Cloudflare resource, or secret value was modified.
+
+Parent PR #605 was independently green on exact head `548ceeb...`: Cloud Engineering Connector CI SUCCESS, Gitleaks Allowlist Integrity SUCCESS, and Full History Secret Scan SUCCESS. The parent branch also gained a dedicated version-2 TenantDirectory signer assertion for `signLeaseRenewalPermit` and an operation-specific Ed25519 signing path. These parent changes were preserved in the merge tree.
+
+Candidate-specific Cloud Engineering Connector CI and Full History Secret Scan were queued/running on `da039...` at the time of this addendum. Until both finish successfully on the final candidate SHA, this synchronization is structurally verified but not yet CI-cleared.

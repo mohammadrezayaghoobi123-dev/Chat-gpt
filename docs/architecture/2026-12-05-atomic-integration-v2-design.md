@@ -8,7 +8,7 @@
 - **Implementation branch:** `integration/atomic-integration-v2-20261205`
 - **Production authorization:** NONE
 - **Deployment authorization:** NONE
-- **Scope:** Cross-repository contracts and safe integration sequence for Chat-gpt Worker/Orchestrator, Master_Brain Backend, and Master-Brain-MCP-Hub. No external agent runtime is a required component or dependency.
+- **Scope:** Cross-repository contracts and safe integration sequence for Chat-gpt Worker/Orchestrator, Master_Brain Backend, and Master-Brain-MCP-Hub. Owner decision MB-DEC-009 preserves OpenClaw as an optional, deferred runtime adapter; no external runtime is required or activated for this integration release.
 
 ## 1. Decision summary
 

@@ -36,6 +36,20 @@ export function inspectTenantRegistrySchemaObjects(objects) {
   return { missingTables, missingTriggers, invalidTriggers };
 }
 
+export function evaluateTenantRegistryIntegrity({
+  schemaObjects,
+  schemaVersion,
+  environment,
+  expectedEnvironment,
+}) {
+  const ready = schemaVersion === SCHEMA_VERSION &&
+    schemaObjects.missingTables.length === 0 &&
+    schemaObjects.missingTriggers.length === 0 &&
+    schemaObjects.invalidTriggers.length === 0 &&
+    environment === expectedEnvironment;
+  return { ready, environment, schemaVersion, ...schemaObjects };
+}
+
 export class TenantRegistry extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
@@ -146,6 +160,20 @@ export class TenantRegistry extends DurableObject {
       "SELECT type, name, sql FROM sqlite_master WHERE name GLOB 'tenant_registry_*' AND type IN ('table', 'trigger')",
     ).toArray();
     const schemaObjects = inspectTenantRegistrySchemaObjects(objects);
+
+    // Do not query tables whose existence has not already been established.
+    // Corruption is a not-ready state, not an exception or a partial health result.
+    if (schemaObjects.missingTables.length > 0 ||
+        schemaObjects.missingTriggers.length > 0 ||
+        schemaObjects.invalidTriggers.length > 0) {
+      return evaluateTenantRegistryIntegrity({
+        schemaObjects,
+        schemaVersion: null,
+        environment: null,
+        expectedEnvironment: this.env.TENANT_REGISTRY_ENVIRONMENT,
+      });
+    }
+
     const migration = sql.exec(
       "SELECT MAX(version) AS version FROM tenant_registry_schema_migrations",
     ).toArray()[0];
@@ -153,16 +181,12 @@ export class TenantRegistry extends DurableObject {
     const environment = sql.exec(
       "SELECT value FROM tenant_registry_metadata WHERE key = 'environment'",
     ).toArray()[0]?.value ?? null;
-    return {
-      ready: schemaVersion === SCHEMA_VERSION &&
-        schemaObjects.missingTables.length === 0 &&
-        schemaObjects.missingTriggers.length === 0 &&
-        schemaObjects.invalidTriggers.length === 0 &&
-        environment === this.env.TENANT_REGISTRY_ENVIRONMENT,
-      environment,
+    return evaluateTenantRegistryIntegrity({
+      schemaObjects,
       schemaVersion,
-      ...schemaObjects,
-    };
+      environment,
+      expectedEnvironment: this.env.TENANT_REGISTRY_ENVIRONMENT,
+    });
   }
 
   inspectIntegrity() {
@@ -171,11 +195,20 @@ export class TenantRegistry extends DurableObject {
 
   getHealth() {
     const integrity = this.inspectIntegritySync();
+    if (!integrity.ready) {
+      return {
+        ready: false,
+        environment: integrity.environment,
+        schemaVersion: integrity.schemaVersion,
+        tenantCount: null,
+        dispatchEnabled: false,
+      };
+    }
     const tenantCount = Number(this.ctx.storage.sql.exec(
       "SELECT COUNT(*) AS count FROM tenant_registry_tenants",
     ).one().count);
     return {
-      ready: integrity.ready,
+      ready: true,
       environment: integrity.environment,
       schemaVersion: integrity.schemaVersion,
       tenantCount,

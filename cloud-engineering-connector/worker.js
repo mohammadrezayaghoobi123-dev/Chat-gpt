@@ -251,12 +251,13 @@ async function handleTenantDirectoryControl(request,env){
  const directoryBinding=env.TENANT_DIRECTORY;
  if(!directoryBinding||typeof directoryBinding.idFromName!=="function"||typeof directoryBinding.get!=="function")
   return tenantControlError("tenant_directory_unavailable",503);
- const directory=createTenantDirectoryAdapters(directoryBinding,tenantId).provisioningStore;
  if(body.action==="reconcile"){
   if(Object.keys(body).some(key=>!["action","tenantId","limit","after"].includes(key)))return tenantControlError("invalid_request",400);
   const limit=body.limit??TENANT_CONTROL_DEFAULT_LIMIT;
   if(!Number.isSafeInteger(limit)||limit<1||limit>50)return tenantControlError("invalid_reconciliation_limit",400);
   if(body.after!==undefined&&!validTenantControlCursor(body.after))return tenantControlError("invalid_reconciliation_cursor",400);
+  let directory;
+  try{directory=createTenantDirectoryAdapters(directoryBinding,tenantId).provisioningStore}catch{return tenantControlError("tenant_directory_unavailable",503)}
   try{
    const reconciliation=await directory.reconcileMembershipRevocations({tenantId,limit,after:body.after??null});
    return json({accepted:true,tenantId,reconciliation},reconciliation.failed>0||reconciliation.pending>0||reconciliation.hasMore?202:200);
@@ -271,6 +272,8 @@ async function handleTenantDirectoryControl(request,env){
   const ledgerBinding=env.ORCHESTRATOR_LEDGER;
   if(!ledgerBinding||typeof ledgerBinding.idFromName!=="function"||typeof ledgerBinding.get!=="function")
    return tenantControlError("ledger_receipt_authority_unavailable",503);
+  let directory;
+  try{directory=createTenantDirectoryAdapters(directoryBinding,tenantId).provisioningStore}catch{return tenantControlError("tenant_directory_unavailable",503)}
   const keySet=env.TENANT_DIRECTORY_ADMIN_ASSERTION_KEYS;
   const activeKid=env.TENANT_DIRECTORY_ADMIN_ASSERTION_ACTIVE_KID;
   if(typeof keySet!=="string"||!keySet||typeof activeKid!=="string"||!/^[A-Za-z0-9_-]{1,32}$/.test(activeKid))

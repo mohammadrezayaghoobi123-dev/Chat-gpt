@@ -871,6 +871,26 @@ jobs:
                   self.assertIsNotNone(allowed)
                   self.assertEqual(allowed.full_url, request.full_url)
 
+              def test_content_type_allowlist_is_scoped_to_expected_source_kind(self):
+                  validator = globals().get("validate_content_type")
+                  self.assertIsNotNone(validator, "content type validator is not implemented")
+                  self.assertTrue(validator("zip", "application/zip"))
+                  self.assertTrue(validator("zip", "application/octet-stream"))
+                  self.assertTrue(validator("zip", "application/x-zip-compressed"))
+                  self.assertTrue(validator("text", "text/plain"))
+                  self.assertTrue(validator("text", "application/octet-stream"))
+                  for kind, value in (
+                      ("zip", "text/plain"),
+                      ("text", "application/zip"),
+                      ("text", "application/x-zip-compressed"),
+                      ("zip", "text/html"),
+                      ("text", "text/html"),
+                  ):
+                      with self.subTest(kind=kind, value=value), self.assertRaisesRegex(ValueError, "content type"):
+                          validator(kind, value)
+                  with self.assertRaisesRegex(ValueError, "source kind"):
+                      validator("unknown", "application/octet-stream")
+
               def test_content_length_requires_ascii_decimal_digits(self):
                   for value in ("+12", "-12", "12.0", "1e1", "١٢", ""):
                       with self.subTest(value=value), self.assertRaisesRegex(ValueError, "invalid Content-Length"):

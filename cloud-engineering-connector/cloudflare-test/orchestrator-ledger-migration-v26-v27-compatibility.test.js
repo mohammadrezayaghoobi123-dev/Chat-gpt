@@ -217,7 +217,14 @@ describe("OrchestratorLedger v26/v27 migration identity reconciliation", () => {
       createCandidateV26KeysetShape(sql);
       sql.exec("DROP TRIGGER orchestrator_admission_keyset_state_monotonic");
 
-      expect(() => instance.ensureSchema()).toThrow(/LEDGER_SCHEMA_CORRUPT/);
+      let error;
+      try {
+        instance.ensureSchema();
+      } catch (caught) {
+        error = caught;
+      }
+      expect(error).toBeInstanceOf(Error);
+      expect(error.code).toBe("LEDGER_SCHEMA_CORRUPT");
       expect(tableExists(sql, "orchestrator_lease_renewal_receipts")).toBe(false);
       expect(sql.exec(
         "SELECT COUNT(*) AS count FROM orchestrator_schema_migrations WHERE version=27",

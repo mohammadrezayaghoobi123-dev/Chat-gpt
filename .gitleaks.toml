@@ -377,6 +377,7 @@ paths = ['''^cloud-engineering-connector/identity/tenant-directory-signer-assert
 regexTarget = "line"
 regexes = ['''^\s*const claimKeys = version === 1 \? CLAIM_KEYS_V1 : CLAIM_KEYS_V2;$''']
 
+# Exact test-only fixture discovered on a newly fetched historical ref; no broader scope.
 [[allowlists]]
 description = "Synthetic API-key-shaped value used only by the historical Gitleaks allowlist behavior test; exact commit, path, rule, and source line only."
 targetRules = ["generic-api-key"]

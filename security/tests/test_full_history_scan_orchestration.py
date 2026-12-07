@@ -211,7 +211,7 @@ esac
         self.assertIn("UNKNOWN", result.stdout)
         self.assertEqual(self.calls(), ["gitleaks-baseline", "validator-baseline"])
         arguments = self.args_log.read_text(encoding="utf-8").splitlines()
-        self.assertEqual(arguments.count("--log-opts=--all"), 1, arguments)
+        self.assertEqual(arguments.count("--log-opts=--full-history --all --diff-filter=tuxdb"), 1, arguments)
         self.assertNotIn("--necessity-report", arguments)
         self.assertNotIn("--necessity-config", arguments)
         self.assert_temp_workspace_cleaned()
@@ -235,13 +235,13 @@ class GitleaksNecessityContractTests(unittest.TestCase):
         self.assertTrue(verify_baseline_report({}))
         self.assertTrue(verify_baseline_report(None))
 
-    def test_necessity_config_removes_only_the_exact_thirteen_line_exceptions(self):
+    def test_necessity_config_removes_only_the_exact_twenty_five_line_exceptions(self):
         with (ROOT / ".gitleaks.toml").open("rb") as handle:
             config = tomllib.load(handle)
         reduced = build_necessity_config(config)
         original = config["allowlists"]
         remaining = reduced["allowlists"]
-        self.assertEqual(len(original), 32)
+        self.assertEqual(len(original), 42)
         self.assertEqual(len(remaining), 17)
         removed = {
             entry["description"] for entry in original
@@ -255,7 +255,7 @@ class GitleaksNecessityContractTests(unittest.TestCase):
             reparsed = tomllib.loads(output.read_text(encoding="utf-8"))
             self.assertEqual(reparsed, reduced)
 
-    def test_necessity_report_requires_exactly_thirteen_unique_full_coordinate_findings(self):
+    def test_necessity_report_requires_exactly_twenty_five_unique_full_coordinate_findings(self):
         manifest = [
             {
                 "Commit": commit,

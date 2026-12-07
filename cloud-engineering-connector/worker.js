@@ -233,7 +233,8 @@ async function handleTenantDirectoryControl(request,env){
  if(request.headers.has("origin"))return tenantControlError("forbidden_origin",403);
  const configuredToken=env.TENANT_DIRECTORY_CONTROL_TOKEN;
  if(typeof configuredToken!=="string"||configuredToken.length<TENANT_CONTROL_TOKEN_MIN||
-    configuredToken.length>TENANT_CONTROL_TOKEN_MAX)return tenantControlError("tenant_directory_control_not_configured",503);
+    configuredToken.length>TENANT_CONTROL_TOKEN_MAX||
+    (typeof env.MCP_AUTH_TOKEN==="string"&&constantTimeEqual(configuredToken,env.MCP_AUTH_TOKEN)))return tenantControlError("tenant_directory_control_not_configured",503);
  const rateLimitResponse=await enforceRateLimit(request,env,"tenant-directory-control:");
  if(rateLimitResponse)return rateLimitResponse;
  if(!constantTimeEqual(request.headers.get("authorization")||"","Bearer "+configuredToken))

@@ -12,7 +12,7 @@ import { isReconciliationEvidenceTimeValidAt, verifyReconciliationEvidence } fro
 import { isReconciliationBlocked } from "./orchestrator-reconciliation-probe.js";
 import { verifyOwnerAssertion } from "./orchestrator-owner-assertion.js";
 import { applyIndexMigration, applyNullableUniqueColumnMigration } from "./sqlite-migration-helpers.js";
-import { admissionTextDigest, decodeTaskAdmissionGrantClaims, normalizeTaskForAdmission, taskAdmissionDigest, taskAdmissionGrantDigest, taskAdmissionKeysetFingerprint, taskAdmissionRequestDigest, verifyTaskAdmissionGrant } from "./orchestrator-admission.js";
+import { admissionTextDigest, decodeTaskAdmissionGrantClaims, isTaskAdmissionKeyUsableAt, normalizeTaskForAdmission, taskAdmissionDigest, taskAdmissionGrantDigest, taskAdmissionKeysetFingerprint, taskAdmissionRequestDigest, verifyTaskAdmissionGrant } from "./orchestrator-admission.js";
 
 const SHA256 = /^[a-f0-9]{64}$/;
 const IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/;
@@ -2567,6 +2567,14 @@ export class OrchestratorLedger extends DurableObject {
         return { created: false, reason: "TASK_ADMISSION_EXPIRED" };
       }
       if (verifiedAdmission.iat > effectiveNowSeconds + 30) {
+        return { created: false, reason: "TASK_ADMISSION_INVALID" };
+      }
+      if (!isTaskAdmissionKeyUsableAt(
+        this.env?.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS,
+        this.env?.ORCHESTRATOR_LEDGER_ADMISSION_KEY_STATUS,
+        admissionKeyId,
+        effectiveNowMs,
+      )) {
         return { created: false, reason: "TASK_ADMISSION_INVALID" };
       }
       const keysetState = sql.exec(

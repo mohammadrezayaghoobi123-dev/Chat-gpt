@@ -245,9 +245,9 @@ export class TenantRegistry extends DurableObject {
     policyVersion,
     namespaceBindingDigest,
     assertion,
-    nowMs,
   }) {
     const environment = this.env.TENANT_REGISTRY_ENVIRONMENT;
+    const nowMs = Date.now();
     if (typeof tenantId !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(tenantId) ||
         typeof changeId !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(changeId) ||
         typeof policyVersion !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(policyVersion) ||
@@ -282,6 +282,12 @@ export class TenantRegistry extends DurableObject {
     const sql = this.ctx.storage.sql;
     let result;
     this.ctx.storage.transactionSync(() => {
+      const integrity = this.inspectIntegritySync();
+      if (!integrity.ready) {
+        throw Object.assign(new Error("Tenant Registry schema is not ready."), {
+          code: "TENANT_REGISTRY_SCHEMA_CORRUPT",
+        });
+      }
       const storedEnvironment = sql.exec(
         "SELECT value FROM tenant_registry_metadata WHERE key = 'environment'",
       ).toArray()[0]?.value;

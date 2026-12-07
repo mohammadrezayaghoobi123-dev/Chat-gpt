@@ -203,6 +203,51 @@ test("rejects tenant identifiers longer than the TenantDirectory adapter limit b
   assert.deepEqual(fixture.getCalls(), { membershipReads: 0, policyReads: 0 });
 });
 
+test("rejects a Scheduler proof whose verify-only grace expires during Directory policy reads", async () => {
+  const fixture = await makeFixture();
+  const replacement = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
+  const replacementPublic = await crypto.subtle.exportKey("jwk", replacement.publicKey);
+  delete replacementPublic.alg;
+  delete replacementPublic.d;
+  const schedulerKeys = JSON.parse(fixture.env.PLATFORM_ADMISSION_SCHEDULER_PUBLIC_KEYS);
+  schedulerKeys.active = replacementPublic;
+  fixture.env.PLATFORM_ADMISSION_SCHEDULER_PUBLIC_KEYS = JSON.stringify(schedulerKeys);
+
+  const originalNow = Date.now;
+  const initialNowMs = originalNow();
+  const verifyOnlyUntil = initialNowMs + 5_000;
+  let currentNowMs = initialNowMs;
+  fixture.env.PLATFORM_ADMISSION_SCHEDULER_KEY_STATUS = JSON.stringify({
+    "scheduler-key-01": { status: "verify_only", verifyOnlyUntil },
+    active: { status: "active" },
+  });
+
+  const namespace = fixture.env.TENANT_DIRECTORY;
+  const originalGet = namespace.get.bind(namespace);
+  namespace.get = id => {
+    const stub = originalGet(id);
+    return {
+      getActiveMembership: input => stub.getActiveMembership(input),
+      async authorizeProjectAction(input) {
+        const decision = await stub.authorizeProjectAction(input);
+        // The assertion was valid when verified, but its proof-key grace
+        // expires while the Directory policy read is in flight.
+        currentNowMs = verifyOnlyUntil + 1;
+        return decision;
+      },
+    };
+  };
+
+  Date.now = () => currentNowMs;
+  try {
+    const response = await post(fixture.body, fixture.env);
+    assert.equal(response.status, 401);
+    assert.equal((await response.json()).error.code, "SCHEDULER_PROOF_KEY_UNUSABLE");
+  } finally {
+    Date.now = originalNow;
+  }
+});
+
 test("does not expose a public route or accept an alternate method", async () => {
   const fixture = await makeFixture();
   const notFound = await directorySigner.fetch(new Request("https://directory-signer.internal/"), fixture.env);

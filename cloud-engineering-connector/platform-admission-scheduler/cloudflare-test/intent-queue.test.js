@@ -3,6 +3,13 @@ import rootWorker from "../../worker.js";
 import schedulerWorker from "../worker.js";
 import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
+import { createPlatformAdmissionProofFixture } from "../../test/platform-admission-proof-fixture.js";
+import {
+  admissionTextDigest,
+  createTaskAdmissionGrant,
+  taskAdmissionDigest,
+} from "../../orchestrator-admission.js";
+import { createScheduledWorkerAssertion } from "../../orchestrator-worker-identity.js";
 
 const PRINCIPAL = "service:shared-mcp-bearer";
 const TENANT = "tenant-scheduler-queue";
@@ -669,6 +676,178 @@ describe("Platform Admission durable intent queue", () => {
       }
       if (operation === "complete") expect(row.result_json).toBeNull();
     }
+  });
+
+
+  it("replays one committed Ledger Task when the Scheduler lease is reclaimed before queue completion", async () => {
+    const now = Date.now();
+    const taskValue = task("task-cross-do-reconcile-" + crypto.randomUUID(), {
+      tenantId: "tenant-cross-do-reconcile",
+      projectId: "project-cross-do-reconcile",
+      title: "Cross Durable Object reconciliation",
+      description: "Prove idempotent Ledger replay after the queue loses its completion write",
+    });
+    const idempotencyKey = "idem-cross-do-reconcile-" + crypto.randomUUID();
+    const inputHash = await digest(canonical({
+      version: 1,
+      principalId: PRINCIPAL,
+      idempotencyKey,
+      task: {
+        taskId: taskValue.taskId,
+        tenantId: taskValue.tenantId,
+        projectId: taskValue.projectId,
+        state: taskValue.state,
+        version: taskValue.version,
+        executorId: taskValue.executorId,
+        agentRound: taskValue.agentRound,
+        title: taskValue.title,
+        description: taskValue.description,
+      },
+    }));
+    const taskDigest = await taskAdmissionDigest(taskValue);
+    const idempotencyKeyDigest = await admissionTextDigest(idempotencyKey);
+    const resourceDigest = await digest(canonical({
+      taskId: taskValue.taskId,
+      taskDigest,
+      inputHash,
+    }));
+    const keyPair = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
+    const privateJwk = await crypto.subtle.exportKey("jwk", keyPair.privateKey);
+    const publicJwk = await crypto.subtle.exportKey("jwk", keyPair.publicKey);
+    delete privateJwk.alg;
+    delete publicJwk.alg;
+    delete publicJwk.d;
+    const claims = {
+      principalId: PRINCIPAL,
+      tenantId: taskValue.tenantId,
+      projectId: taskValue.projectId,
+      taskId: taskValue.taskId,
+      taskDigest,
+      idempotencyKeyDigest,
+      inputHash,
+      membershipId: "membership-cross-do-reconcile",
+      membershipVersion: 1,
+      policyScopeEpoch: 1,
+      policyRuleVersion: 1,
+      policyRuleResourceDigest: "*",
+      policyDecisionId: "decision-cross-do-reconcile",
+      action: "task.create",
+      resourceDigest,
+      admissionId: "admission-cross-do-" + crypto.randomUUID(),
+      signerKeysetVersion: 1,
+      jti: "admission-jti-cross-do-" + crypto.randomUUID(),
+      issuedAt: Math.floor(now / 1000),
+      expiresAt: Math.floor(now / 1000) + 300,
+    };
+    const proofs = await createPlatformAdmissionProofFixture(claims, now);
+    claims.requestDigest = proofs.requestDigest;
+    claims.schedulerAssertionDigest = proofs.schedulerAssertionDigest;
+    claims.directoryReceiptDigest = proofs.directoryReceiptDigest;
+    const grant = await createTaskAdmissionGrant(
+      JSON.stringify({ test: privateJwk }), "test", claims, proofs,
+    );
+
+    const ledger = env.ORCHESTRATOR_LEDGER.get(
+      env.ORCHESTRATOR_LEDGER.idFromName("cross-do-ledger-" + crypto.randomUUID()),
+    );
+    const queue = queueFor("cross-do-queue-" + crypto.randomUUID());
+    const workerKeys = JSON.stringify({ test: "f".repeat(64) });
+    await runInDurableObject(ledger, instance => {
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = workerKeys;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = JSON.stringify({ test: publicJwk });
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_KEY_STATUS = JSON.stringify({ test: { status: "active" } });
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_KEYSET_VERSION = "1";
+    });
+
+    const accepted = await queue.enqueueIntent({
+      principalId: PRINCIPAL,
+      tenantId: taskValue.tenantId,
+      projectId: taskValue.projectId,
+      task: taskValue,
+      idempotencyKey,
+      inputHash,
+    });
+    expect(accepted).toMatchObject({ accepted: true, replayed: false, status: "PENDING" });
+    const firstClaim = (await queue.claimBatch(Date.now(), 1, 5_000))[0];
+    expect(firstClaim).toMatchObject({ intentId: accepted.intentId, attempt: 1 });
+    expect(await queue.storeDirectoryProof(firstClaim.intentId, firstClaim.leaseToken, {
+      admissionId: claims.admissionId,
+      expected: { tenantId: taskValue.tenantId, projectId: taskValue.projectId },
+      schedulerAssertion: "psa1.scheduler.payload.signature",
+      directoryReceipt: "pdr1.directory.payload.signature",
+    })).toBe(true);
+    expect(await queue.storeGrant(
+      firstClaim.intentId, firstClaim.leaseToken, grant, claims.expiresAt,
+    )).toBe(true);
+
+    const invokeLedger = () => runInDurableObject(ledger, async instance => {
+      const assertionNow = Date.now();
+      const workerAssertion = await createScheduledWorkerAssertion(workerKeys, "test", {
+        subject: "orchestrator-scheduler",
+        role: "system",
+        operation: "createTask",
+        nowMs: assertionNow,
+      });
+      return instance.createTask({
+        task: taskValue,
+        idempotencyKey,
+        inputHash,
+        now: assertionNow,
+        workerId: "orchestrator-scheduler",
+        workerAssertion,
+        admissionGrant: grant,
+      });
+    });
+
+    const first = await invokeLedger();
+    expect(first.created).toBe(true);
+    expect(await runInDurableObject(ledger, instance => ({
+      tasks: Number(instance.ctx.storage.sql.exec("SELECT COUNT(*) AS count FROM orchestrator_tasks").one().count),
+      receipts: Number(instance.ctx.storage.sql.exec("SELECT COUNT(*) AS count FROM orchestrator_task_admission_receipts").one().count),
+      outbox: Number(instance.ctx.storage.sql.exec("SELECT COUNT(*) AS count FROM orchestrator_outbox_events").one().count),
+      candidates: Number(instance.ctx.storage.sql.exec("SELECT COUNT(*) AS count FROM orchestrator_claim_candidates").one().count),
+    }))).toEqual({ tasks: 1, receipts: 1, outbox: 1, candidates: 1 });
+
+    // Simulate the next scheduled run observing an expired lease. Its claim
+    // replaces the old token; the old completion is now fenced out.
+    const secondClaim = (await queue.claimBatch(Date.now() + 5_001, 1, 5_000))[0];
+    expect(secondClaim).toMatchObject({
+      intentId: accepted.intentId,
+      attempt: 2,
+      grant,
+    });
+    expect(await queue.complete(firstClaim.intentId, firstClaim.leaseToken, {
+      taskId: taskValue.taskId,
+      created: true,
+    })).toBe(false);
+
+    const replay = await invokeLedger();
+    expect(replay).toMatchObject({ created: false, replay: true });
+    expect(await queue.complete(secondClaim.intentId, secondClaim.leaseToken, {
+      taskId: taskValue.taskId,
+      created: false,
+      replay: true,
+    })).toBe(true);
+
+    expect(await runInDurableObject(ledger, instance => ({
+      tasks: Number(instance.ctx.storage.sql.exec("SELECT COUNT(*) AS count FROM orchestrator_tasks").one().count),
+      receipts: Number(instance.ctx.storage.sql.exec("SELECT COUNT(*) AS count FROM orchestrator_task_admission_receipts").one().count),
+      outbox: Number(instance.ctx.storage.sql.exec("SELECT COUNT(*) AS count FROM orchestrator_outbox_events").one().count),
+      candidates: Number(instance.ctx.storage.sql.exec("SELECT COUNT(*) AS count FROM orchestrator_claim_candidates").one().count),
+      assertions: Number(instance.ctx.storage.sql.exec("SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions").one().count),
+    }))).toEqual({ tasks: 1, receipts: 1, outbox: 1, candidates: 1, assertions: 2 });
+    const terminal = await runInDurableObject(queue, instance =>
+      instance.ctx.storage.sql.exec(
+        "SELECT status, result_json FROM platform_admission_intents WHERE intent_id=?",
+        accepted.intentId,
+      ).one(),
+    );
+    expect(terminal.status).toBe("COMPLETED");
+    expect(JSON.parse(terminal.result_json)).toMatchObject({
+      taskId: taskValue.taskId,
+      created: false,
+      replay: true,
+    });
   });
 
 });

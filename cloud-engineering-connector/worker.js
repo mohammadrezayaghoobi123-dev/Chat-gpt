@@ -182,20 +182,29 @@ async function submitTask(args,env,principal){
  }
  let result;
  try{result=await response.json()}catch{throw new Error("TASK_INTAKE_UNAVAILABLE: the Scheduler returned an invalid response.")}
- if(!response.ok||result?.accepted!==true||typeof result.intentId!=="string")
+ if(!response.ok||result?.accepted!==true||typeof result.intentId!=="string"||
+    !["PENDING","PROCESSING","COMPLETED","BLOCKED"].includes(result.status))
   throw new Error(typeof result?.error==="string"?result.error:"TASK_INTAKE_REJECTED: the task intent was not accepted.");
+ const queueStatus=result.status;
+ const taskCreated=queueStatus==="COMPLETED";
+ const note=taskCreated
+  ?"The intent was previously processed by Platform Admission and the Task has been created; execution is not confirmed."
+  :queueStatus==="BLOCKED"
+   ?"The intent was accepted but Platform Admission is blocked; Task creation is not confirmed."
+   :"The intent is durably queued for scheduled Platform Admission. Task creation and execution are not yet confirmed.";
  return{
   status:"intent_accepted",
   intent_id:result.intentId,
   replayed:result.replayed===true,
-  task_created:false,
+  queue_status:queueStatus,
+  task_created:taskCreated,
   tenant_id:tenantContext.tenantId,
   project_id:args.project_id,
   task_id:task.taskId,
   idempotency_key:args.idempotency_key,
   authorization:{decision_id:authorization.decisionId,policy_version:authorization.policyVersion,resource_digest:authorization.resourceDigest},
   lifecycle:"RECEIVED",
-  note:"The intent is durably queued for scheduled Platform Admission. Task creation and execution are not yet confirmed.",
+  note,
  };
 }
 async function createChangePr(args,env,principal){

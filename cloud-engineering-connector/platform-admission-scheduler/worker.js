@@ -100,6 +100,9 @@ function validateIntent(input) {
       throw Object.assign(new Error("Intent identity is invalid."), { status: 400 });
     }
   }
+  if (input.principalId !== "service:shared-mcp-bearer") {
+    throw Object.assign(new Error("The Scheduler intake principal is not authorized."), { status: 400 });
+  }
   if (typeof input.idempotencyKey !== "string" || !IDENTIFIER.test(input.idempotencyKey) ||
       typeof input.inputHash !== "string" || !SHA256.test(input.inputHash) ||
       !isRecord(input.task) ||

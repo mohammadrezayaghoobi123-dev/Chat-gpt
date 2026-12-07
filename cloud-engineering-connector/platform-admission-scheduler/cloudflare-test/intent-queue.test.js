@@ -608,4 +608,67 @@ describe("Platform Admission durable intent queue", () => {
     expect(Number(count)).toBe(1);
   });
 
+
+  it("rejects every mutation from an expired lease before another claimant reclaims it", async () => {
+    const operations = ["storeDirectoryProof", "storeGrant", "complete", "release"];
+    for (const operation of operations) {
+      const queue = queueFor("expired-without-reclaim-" + operation);
+      const accepted = await queue.enqueueIntent(await intent(
+        "scheduler-expired-without-reclaim-" + operation,
+        task("task-expired-without-reclaim-" + operation),
+      ));
+      const claim = (await queue.claimBatch(Date.now(), 1, 5_000))[0];
+      expect(accepted.accepted).toBe(true);
+      expect(claim).toBeTruthy();
+
+      const proofState = {
+        admissionId: "admission-expired-lease-" + operation,
+        expected: { tenantId: TENANT, projectId: PROJECT },
+        schedulerAssertion: "psa1.scheduler.payload.signature",
+        directoryReceipt: "pdr1.directory.payload.signature",
+      };
+      if (operation !== "storeDirectoryProof") {
+        expect(await queue.storeDirectoryProof(claim.intentId, claim.leaseToken, proofState)).toBe(true);
+      }
+      await runInDurableObject(queue, instance => {
+        instance.ctx.storage.sql.exec(
+          "UPDATE platform_admission_intents SET lease_until_ms=? WHERE intent_id=? AND lease_token=?",
+          Date.now() - 1, claim.intentId, claim.leaseToken,
+        );
+      });
+
+      let result;
+      if (operation === "storeDirectoryProof") {
+        result = await queue.storeDirectoryProof(claim.intentId, claim.leaseToken, proofState);
+      } else if (operation === "storeGrant") {
+        result = await queue.storeGrant(
+          claim.intentId, claim.leaseToken, "ad1.platform.payload.signature", 1_900_000_000,
+        );
+      } else if (operation === "complete") {
+        result = await queue.complete(claim.intentId, claim.leaseToken, { created: true });
+      } else {
+        result = await queue.release(claim.intentId, claim.leaseToken, {
+          retryable: true,
+          code: "SCHEDULER_RETRY",
+        });
+      }
+      expect(result, operation).toBe(false);
+
+      const row = await runInDurableObject(queue, instance =>
+        instance.ctx.storage.sql.exec(
+          "SELECT status, lease_token, lease_until_ms, grant_token, result_json " +
+          "FROM platform_admission_intents WHERE intent_id=?",
+          claim.intentId,
+        ).one(),
+      );
+      expect(row.status, operation).toBe("PROCESSING");
+      expect(row.lease_token, operation).toBe(claim.leaseToken);
+      expect(row.lease_until_ms, operation).toBeLessThan(Date.now());
+      if (operation === "storeGrant" || operation === "complete" || operation === "release") {
+        expect(row.grant_token, operation).toBeNull();
+      }
+      if (operation === "complete") expect(row.result_json).toBeNull();
+    }
+  });
+
 });

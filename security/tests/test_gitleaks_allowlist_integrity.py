@@ -57,6 +57,30 @@ class GitleaksAllowlistIntegrityTests(unittest.TestCase):
         data["allowlists"][0]["commits"] = ["deadbeef"]
         self.assertTrue(any(".commits" in x for x in validate_document(data)))
 
+    def _commit_only_exception(self):
+        data = copy.deepcopy(self.document)
+        return next(entry for entry in data["allowlists"] if entry.get("regexTarget") is None), data
+
+    def test_commit_only_exception_requires_one_commit(self):
+        entry, data = self._commit_only_exception()
+        entry["commits"].append("0000000000000000000000000000000000000000")
+        self.assertTrue(any("exactly one commit" in x for x in validate_document(data)))
+
+    def test_commit_only_exception_requires_one_path(self):
+        entry, data = self._commit_only_exception()
+        entry["paths"].append("^another/test/path$")
+        self.assertTrue(any("exactly one path" in x for x in validate_document(data)))
+
+    def test_commit_only_exception_requires_one_rule(self):
+        entry, data = self._commit_only_exception()
+        entry["targetRules"].append("another-rule")
+        self.assertTrue(any("exactly one rule" in x for x in validate_document(data)))
+
+    def test_commit_only_exception_rejects_regex_scope_metadata(self):
+        entry, data = self._commit_only_exception()
+        entry["regexes"] = ["fixture-only"]
+        self.assertTrue(any("must not include regexes" in x for x in validate_document(data)))
+
 
 if __name__ == "__main__":
     unittest.main()

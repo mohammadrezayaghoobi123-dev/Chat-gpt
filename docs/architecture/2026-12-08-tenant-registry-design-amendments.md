@@ -111,7 +111,7 @@ Store consumed assertion JTIs with issuer/subject, operation, key ID, issued/exp
 ### 4.4 Snapshot tables
 
 Use a snapshot header plus normalized snapshot-item rows, not one unbounded JSON blob:
-- Header: snapshot_id, environment, catalog_revision, scope_digest, filter_version, page_size, item_count, ordered_members_digest, created_at, expires_at, state.
+- Header: snapshot_id, environment, catalog_revision, scope_digest, filter_version, page_size, item_count, ordered_members_digest, created_at, expires_at.
 - Item: snapshot_id, ordinal, tenant_id, tenant_revision_at_snapshot, lifecycle_state_at_snapshot, last_terminal_operation_at_snapshot.
 
 catalog_revision is a global monotonic sequence incremented for every catalog mutation. tenant_revision is a per-tenant sequence incremented only when that tenant's semantic state changes. A snapshot binds catalog_revision and records each member's tenant_revision. A permit binds tenant_revision, not catalog_revision. Operation identity excludes both revisions.
@@ -244,7 +244,7 @@ Permit issuance is serialized in the Registry transaction with tenant lifecycle 
 
 A separate, purpose-specific signer produces a short-lived signed permit outside the Registry transaction. The Registry first commits a permit reservation and outbox row with state reserved; signing and delivery occur only after commit. The signer deterministically signs the exact canonical claims for the same permit_id and key_id. The signed bearer capability is not persisted in Registry storage; a recovery worker regenerates it from the immutable claims.
 
-Key rotation has active, drain_only, verify_only, and revoked states. A drain_only key cannot authorize new permit reservations but may re-sign already reserved permits until their expiry plus bounded delivery grace. The private signing material is retained only for that bounded drain period and then removed. Emergency compromise moves affected undispatched/unknown operations to operator_hold and revokes the key immediately; no automatic replacement permit is minted for a potentially delivered operation.
+Key rotation has active, drain_only, verify_only, revocation_pending, and revoked states. A drain_only key cannot authorize new permit reservations but may re-sign already reserved permits until their expiry plus bounded delivery grace. The private signing material is retained only for that bounded drain period and then removed. Emergency compromise stops new Registry signing immediately, pauses all new dispatch, and moves affected undispatched/unknown operations to operator_hold. However, Registry-side revocation alone cannot invalidate a permit at TenantDirectory: the Directory verifier must acknowledge the new environment-specific permit-key policy revision before the key is considered revoked. Until that acknowledgement, a compromised key may still forge permits accepted by a stale verifier policy. The propagation mechanism and maximum propagation bound are mandatory pre-implementation gates; if they cannot be demonstrated, v1 permit signing must remain disabled. No automatic replacement permit is minted for a potentially delivered operation.
 
 Permit claims bind issuer, audience, environment, tenant, operation ID, permit ID, attempt number, tenant_revision, pause_epoch, request digest, policy version, issued/expiry times, and key ID. The permit lifetime is bounded (initial target: no more than 30 seconds) with a pinned clock-skew tolerance (initial target: 5 seconds).
 
@@ -254,6 +254,7 @@ TenantDirectory is the downstream acceptance authority for Registry-triggered re
 
 Acceptance validates:
 - signature, issuer, audience, key purpose, key status, and time bounds;
+- environment-specific permit-key policy revision and the verifier's acknowledged revision;
 - exact environment, tenant ID, and namespace binding;
 - operation ID, permit ID, attempt number, lifecycle revision, pause epoch, policy version;
 - request digest and allowed operation type.
@@ -266,7 +267,7 @@ Downstream uniqueness:
 - A new attempt row may be appended only after the prior attempt has an authoritative terminal no-side-effect receipt and the prior permit is beyond expiry plus clock-skew and delivery grace. The logical operation root is never replaced; attempt rows are never updated to conceal history.
 - Unknown, accepted, running, or partially applied attempts block a new attempt.
 
-TenantDirectory's acceptance record, append-only attempt row, and Directory-owned durable outbox row must be committed together before calling OrchestratorLedger or beginning reconciliation. The Directory outbox state machine is ready -> leased -> acknowledged, with leased -> unknown on ambiguous delivery and safe replay of the same stable operation/attempt after lease expiry. It has a monotonic claim generation and bounded retry ceiling. A Directory recovery worker resumes the same accepted parent operation and page cursor after eviction/crash; it never creates a second logical operation. The Directory operation is a durable parent workflow that may span multiple bounded reconciliation pages. Each page has an immutable child operation ID derived from the parent operation_id, page sequence, and cursor digest; the exact child ID is used as the Ledger idempotency/transition identity. Directory stores each page cursor and Ledger receipt before advancing to the next page. A duplicate page delivery returns the existing child receipt. Directory continues in bounded batches through a durable continuation mechanism (a reviewed Durable Object alarm or existing durable dispatcher); it never requires Cron enablement. The parent operation returns RUNNING while pages remain or any page is pending/unknown, and COMPLETED only after all pages are terminal with no pending/failed/more-page work. Directory state advances only from the corresponding immutable Ledger receipt. Directory outbox lease expiry is not proof of non-execution; recovery queries the Ledger receipt or replays the same idempotent transition.
+TenantDirectory's acceptance record, append-only attempt row, and Directory-owned durable outbox row must be committed together before calling OrchestratorLedger or beginning reconciliation. The Directory outbox state machine is ready -> leased -> acknowledged, with leased -> unknown on ambiguous delivery and safe replay of the same stable operation/attempt after lease expiry. It has a monotonic claim generation and a ceiling of 8 deliveries per page with bounded exponential backoff; exhaustion moves the parent operation to operator_hold. One parent operation processes at most 5 pages per continuation wake, with at most one page in flight per parent and the Registry-wide concurrency ceiling still enforced. A Directory recovery worker resumes the same accepted parent operation and page cursor after eviction/crash; it never creates a second logical operation. The Directory operation is a durable parent workflow that may span multiple bounded reconciliation pages. Each page has an immutable child operation ID derived from the parent operation_id, page sequence, and cursor digest; the exact child ID is used as the Ledger idempotency/transition identity. Directory stores each page cursor and Ledger receipt before advancing to the next page. A duplicate page delivery returns the existing child receipt. Directory continues in bounded batches through a durable continuation mechanism (a reviewed Durable Object alarm or existing durable dispatcher); it never requires Cron enablement. The parent operation returns RUNNING while pages remain or any page is pending/unknown, and COMPLETED only after all pages are terminal with no pending/failed/more-page work. Directory state advances only from the corresponding immutable Ledger receipt. Directory outbox lease expiry is not proof of non-execution; recovery queries the Ledger receipt or replays the same idempotent transition.
 
 This provides at-least-once delivery with deduplicated logical effects; it does not claim exactly-once network delivery. If TenantDirectory cannot provide this durable acceptance/outbox boundary, automatic Registry fan-out is not safe and remains disabled.
 
@@ -422,7 +423,7 @@ Tenant lifecycle:
 - retired is terminal; no reactivation or identity reuse.
 
 Run:
-- admitted -> running -> completed, where completed means every snapshot member has a durable terminal, skipped_ineligible, or deferred_budget disposition.
+- admitted -> running -> completed, where completed means every snapshot member has a durable terminal, skipped_ineligible, deferred_budget, or deferred_prior_operation disposition.
 - admitted/running -> snapshot_expired_incomplete or operator_hold.
 - No transition from completed back to running.
 
@@ -472,6 +473,7 @@ This design resolves protocol defaults but does not silently select business aut
 7. The evidence source and acceptance criteria for a terminal no-side-effect receipt from TenantDirectory.
 8. The measured SQLite storage budget, hard admission threshold, and retained diagnostic period; permanent compact operation tombstones and audit events remain mandatory.
 9. The maximum delivery grace after permit expiry; downstream not-accepted proof must wait for expiry + clock skew + this grace and advance the downstream high-water clock.
+10. The shared permit-key policy distribution/acknowledgement mechanism and its maximum propagation bound. Registry revocation is not effective at TenantDirectory until the verifier policy revision is acknowledged.
 
 ## 16. Acceptance sequence and non-authorization
 

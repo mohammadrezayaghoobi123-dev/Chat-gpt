@@ -16,6 +16,12 @@ Candidate source baseline: PR #599 HEAD `09466508d025ac3cc3ec6558e83f19872274cc3
 
 The Scheduler HTTP intake route cannot mint Scheduler Assertions. The Directory Signer must verify the Scheduler proof and independently query current shared TenantDirectory membership and policy. The Platform Signer verifies both proofs before issuing a Grant. The Ledger verifies the Grant, its exact request digest, both proof digests, expiry, replay state, and signer keyset version.
 
+## Identity and tenant-selection boundary
+
+The current MCP Worker authenticates requests as `service:shared-mcp-bearer`. This is a shared service principal, not a human identity. The caller-supplied tenant ID is only a selector: `resolveTenantContext` and the Directory Signer must verify that this service principal has current membership in the selected shared TenantDirectory tenant and that project policy permits the requested action.
+
+This design provides service-level tenant authorization, not per-human attribution. Do not describe the shared bearer as a human user or claim per-user audit. Per-human identity requires an upstream authenticated issuer/subject that is distinct per user and is carried through the TenantDirectory membership check.
+
 ## Key custody and configuration names
 
 | Trust domain | Private key configuration | Public key configuration | Status/version configuration |

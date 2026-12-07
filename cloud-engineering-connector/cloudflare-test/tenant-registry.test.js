@@ -60,7 +60,7 @@ describe("TenantRegistry SQLite integrity", () => {
     expect(integrity).toEqual({
       ready: true,
       environment: "staging",
-      schemaVersion: 1,
+      schemaVersion: 2,
       missingTables: [],
       missingTriggers: [],
       invalidTriggers: [],
@@ -176,7 +176,7 @@ describe("TenantRegistry fail-closed integrity evaluation", () => {
 
     expect(evaluateTenantRegistryIntegrity({
       schemaObjects,
-      schemaVersion: 2,
+      schemaVersion: 3,
       environment: "staging",
       expectedEnvironment: "staging",
     }).ready).toBe(false);

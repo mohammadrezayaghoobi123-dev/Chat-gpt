@@ -1718,10 +1718,10 @@ export class OrchestratorLedger extends DurableObject {
       // Keep that historical marker as provenance and give each capability a unique
       // canonical migration identity: v27 for Lease receipts and v28 for Admission.
       const legacyV26 = sql.exec(
-        "SELECT version, description FROM orchestrator_schema_migrations WHERE version=27",
+        "SELECT version, description FROM orchestrator_schema_migrations WHERE version=26",
       ).toArray()[0];
       const legacyLeaseDescription =
-        "Add canonical immutable Lease-renewal receipt storage and integrity guards";
+        "Consume Directory-signed Lease-renewal Permits atomically with Lease updates";
       const legacyKeysetDescription =
         "Persist monotonic Platform Admission key trust state and signer keyset version in every Admission Receipt";
       const legacyKeysetTable = sql.exec(
@@ -1988,7 +1988,7 @@ export class OrchestratorLedger extends DurableObject {
     const admissionKeysetTriggerSql = new Map(
       admissionKeysetTriggers.map(row => [
         row.name,
-        String(row.sql || "").toLowerCase().replace(/\\s+/g, " "),
+        String(row.sql || "").toLowerCase().replace(/\s+/g, " "),
       ]),
     );
     const admissionKeysetIntegrity =

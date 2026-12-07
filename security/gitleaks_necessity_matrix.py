@@ -144,6 +144,10 @@ def finding_matches_allowlist(finding: object, entry: dict) -> bool:
     """Check all four source coordinates and every active AND predicate in one entry."""
     if canonical_finding_identity(finding) is None:
         return False
+    # Stop-word semantics target the extracted Secret and are not independently
+    # modeled here. No pinned legacy entry uses stopwords; fail closed if one does.
+    if entry.get("stopwords") or entry.get("stopWords"):
+        return False
     if entry.get("condition") != "AND":
         return False
     if finding.get("RuleID") not in entry.get("targetRules", []):

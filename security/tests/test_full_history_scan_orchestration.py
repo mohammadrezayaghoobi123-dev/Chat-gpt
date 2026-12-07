@@ -67,7 +67,12 @@ set -euo pipefail
 validator="$1"
 shift
 if [[ "$validator" == *"gitleaks_necessity_matrix.py" ]]; then
-  echo necessity-matrix-discovery >> "$CALL_LOG"
+  if [[ "$*" == *"--manifest"* ]]; then
+    echo necessity-matrix-run >> "$CALL_LOG"
+    echo "NECESSITY_MATRIX_PASS test-double"
+  else
+    echo necessity-matrix-discovery >> "$CALL_LOG"
+  fi
   exit "${NECESSITY_MATRIX_STATUS:-0}"
 fi
 case "${1:-}" in
@@ -208,8 +213,20 @@ esac
         self.assertEqual(self.calls(), ["gitleaks-baseline", "validator-baseline"])
         self.assert_temp_workspace_cleaned()
 
-    def test_legacy_necessity_proof_is_explicitly_not_run_without_reviewed_manifest(self):
+    def test_reviewed_manifest_invokes_full_necessity_matrix_after_clean_baseline(self):
         result = self.run_orchestrator()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("full-history baseline: PASS", result.stdout)
+        self.assertIn("NECESSITY_MATRIX_PASS test-double", result.stdout)
+        self.assertNotIn("NECESSITY_NOT_RUN", result.stdout)
+        self.assertEqual(
+            self.calls(),
+            ["gitleaks-baseline", "validator-baseline", "necessity-matrix-run"],
+        )
+        self.assert_temp_workspace_cleaned()
+
+    def test_missing_manifest_runs_discovery_and_remains_unknown(self):
+        result = self.run_orchestrator(NECESSITY_MANIFEST="security/not-present-manifest.json")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("NECESSITY_NOT_RUN", result.stdout)
         self.assertIn("UNKNOWN", result.stdout)
@@ -217,20 +234,14 @@ esac
             self.calls(),
             ["gitleaks-baseline", "validator-baseline", "necessity-matrix-discovery"],
         )
-        arguments = self.args_log.read_text(encoding="utf-8").splitlines()
-        self.assertEqual(arguments.count("--log-opts=--all"), 1, arguments)
-        self.assertNotIn("--necessity-report", arguments)
-        self.assertNotIn("--necessity-config", arguments)
         self.assert_temp_workspace_cleaned()
 
-    def test_successful_baseline_scan_does_not_claim_necessity_proof(self):
-        result = self.run_orchestrator()
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("full-history baseline: PASS", result.stdout)
-        self.assertIn("NECESSITY_NOT_RUN", result.stdout)
+    def test_necessity_matrix_failure_stops_the_orchestrator(self):
+        result = self.run_orchestrator(NECESSITY_MATRIX_STATUS=7)
+        self.assertEqual(result.returncode, 7, result.stderr)
         self.assertEqual(
             self.calls(),
-            ["gitleaks-baseline", "validator-baseline", "necessity-matrix-discovery"],
+            ["gitleaks-baseline", "validator-baseline", "necessity-matrix-run"],
         )
         self.assert_temp_workspace_cleaned()
 

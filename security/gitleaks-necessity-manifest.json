@@ -1,0 +1,209 @@
+[
+  {
+    "Commit": "0222e99d941ded0910ae4252f66b9dfb1dd39025",
+    "File": "cloud-engineering-connector/cloudflare-test/orchestrator-owner-command.test.js",
+    "RuleID": "generic-api-key",
+    "StartLine": 1904,
+    "StartColumn": 12,
+    "EndLine": 1904,
+    "EndColumn": 58
+  },
+  {
+    "Commit": "04d76f8fd734eaf4053c86461e1204caf18d9c9c",
+    "File": "cloud-engineering-connector/cloudflare-test/orchestrator-owner-command.test.js",
+    "RuleID": "generic-api-key",
+    "StartLine": 1402,
+    "StartColumn": 4,
+    "EndLine": 1402,
+    "EndColumn": 47
+  },
+  {
+    "Commit": "1523614ee89cf99fc31a6731b57eeed6fbf25bc2",
+    "File": "cloud-engineering-connector/test/staging-release-contract.test.js",
+    "RuleID": "generic-api-key",
+    "StartLine": 147,
+    "StartColumn": 8,
+    "EndLine": 147,
+    "EndColumn": 63
+  },
+  {
+    "Commit": "167b676479f855a92d63b2aca575b8798128c143",
+    "File": "cloud-engineering-connector/cloudflare-test/orchestrator-owner-command.test.js",
+    "RuleID": "generic-api-key",
+    "StartLine": 397,
+    "StartColumn": 11,
+    "EndLine": 397,
+    "EndColumn": 69
+  },
+  {
+    "Commit": "2729a325991c989cbab182967135aa76f864ac29",
+    "File": "cloud-engineering-connector/worker.js",
+    "RuleID": "generic-api-key",
+    "StartLine": 277,
+    "StartColumn": 10,
+    "EndLine": 277,
+    "EndColumn": 43
+  },
+  {
+    "Commit": "3082b80fbaf71685827ba63de882c3d93083b96f",
+    "File": "docs/MASTER_BRAIN_GATE2P_R1U17_ICU79_SIGNING_IDENTITY_CANDIDATE_RECONCILIATION_2026-11-16.md",
+    "RuleID": "generic-api-key",
+    "StartLine": 32,
+    "StartColumn": 4,
+    "EndLine": 32,
+    "EndColumn": 58
+  },
+  {
+    "Commit": "3082b80fbaf71685827ba63de882c3d93083b96f",
+    "File": "docs/MASTER_BRAIN_GATE2P_R1U17_ICU79_SIGNING_IDENTITY_CANDIDATE_RECONCILIATION_2026-11-16.md",
+    "RuleID": "generic-api-key",
+    "StartLine": 70,
+    "StartColumn": 2,
+    "EndLine": 70,
+    "EndColumn": 58
+  },
+  {
+    "Commit": "3694e1ada1f02acead5eba2e3343153489c00f60",
+    "File": "docs/project-state/LIVE_REVALIDATION_2026-12-07.md",
+    "RuleID": "generic-api-key",
+    "StartLine": 112,
+    "StartColumn": 12,
+    "EndLine": 112,
+    "EndColumn": 75
+  },
+  {
+    "Commit": "5a750037bc1bec098184b7890f66b407582b94d8",
+    "File": "cloud-engineering-connector/cloudflare-test/orchestrator-owner-command.test.js",
+    "RuleID": "generic-api-key",
+    "StartLine": 397,
+    "StartColumn": 12,
+    "EndLine": 397,
+    "EndColumn": 67
+  },
+  {
+    "Commit": "5a750037bc1bec098184b7890f66b407582b94d8",
+    "File": "cloud-engineering-connector/cloudflare-test/orchestrator-owner-command.test.js",
+    "RuleID": "generic-api-key",
+    "StartLine": 516,
+    "StartColumn": 8,
+    "EndLine": 516,
+    "EndColumn": 56
+  },
+  {
+    "Commit": "75ca4409487e887279b45b66563c346015ce2342",
+    "File": "cloud-engineering-connector/cloudflare-test/orchestrator-owner-command.test.js",
+    "RuleID": "generic-api-key",
+    "StartLine": 1260,
+    "StartColumn": 12,
+    "EndLine": 1260,
+    "EndColumn": 62
+  },
+  {
+    "Commit": "93214555f5aa752a670c1c7c9a6d5f7b58f41cdf",
+    "File": "cloud-engineering-connector/cloudflare-test/orchestrator-owner-command.test.js",
+    "RuleID": "generic-api-key",
+    "StartLine": 516,
+    "StartColumn": 7,
+    "EndLine": 516,
+    "EndColumn": 50
+  },
+  {
+    "Commit": "95910c4e8fce4906359eda2593573464c79f88ea",
+    "File": "cloud-engineering-connector/identity/tenant-directory-signer-assertion.js",
+    "RuleID": "generic-api-key",
+    "StartLine": 222,
+    "StartColumn": 39,
+    "EndLine": 222,
+    "EndColumn": 68
+  },
+  {
+    "Commit": "a5f3a65dbe8e41d09c5d23131beca4eb73342fb2",
+    "File": "cloud-engineering-connector/cloudflare-test/orchestrator-owner-command.test.js",
+    "RuleID": "generic-api-key",
+    "StartLine": 516,
+    "StartColumn": 7,
+    "EndLine": 516,
+    "EndColumn": 50
+  },
+  {
+    "Commit": "ab525a63948822e195cc74f63c3a6b4340f705db",
+    "File": "tools/9router-review/review.test.mjs",
+    "RuleID": "generic-api-key",
+    "StartLine": 1805,
+    "StartColumn": 10,
+    "EndLine": 1805,
+    "EndColumn": 72
+  },
+  {
+    "Commit": "b12a3e068c8cba44039cf478f174814fc1d8f6b5",
+    "File": "cloud-engineering-connector/cloudflare-test/orchestrator-owner-command.test.js",
+    "RuleID": "generic-api-key",
+    "StartLine": 516,
+    "StartColumn": 8,
+    "EndLine": 516,
+    "EndColumn": 56
+  },
+  {
+    "Commit": "b571508615f5527871083100ec08c68d764e88fe",
+    "File": "security/tests/test_gitleaks_allowlist_integrity.py",
+    "RuleID": "generic-api-key",
+    "StartLine": 259,
+    "StartColumn": 90,
+    "EndLine": 259,
+    "EndColumn": 145
+  },
+  {
+    "Commit": "b571508615f5527871083100ec08c68d764e88fe",
+    "File": "security/tests/test_gitleaks_allowlist_integrity.py",
+    "RuleID": "generic-api-key",
+    "StartLine": 260,
+    "StartColumn": 97,
+    "EndLine": 260,
+    "EndColumn": 152
+  },
+  {
+    "Commit": "b571508615f5527871083100ec08c68d764e88fe",
+    "File": "security/tests/test_gitleaks_allowlist_integrity.py",
+    "RuleID": "generic-api-key",
+    "StartLine": 261,
+    "StartColumn": 105,
+    "EndLine": 261,
+    "EndColumn": 160
+  },
+  {
+    "Commit": "da274eb8ed472c543465205384df0572f37f6c0f",
+    "File": "cloud-engineering-connector/test/platform-admission-scheduler.test.js",
+    "RuleID": "generic-api-key",
+    "StartLine": 118,
+    "StartColumn": 10,
+    "EndLine": 118,
+    "EndColumn": 47
+  },
+  {
+    "Commit": "da274eb8ed472c543465205384df0572f37f6c0f",
+    "File": "cloud-engineering-connector/test/platform-admission-scheduler.test.js",
+    "RuleID": "generic-api-key",
+    "StartLine": 160,
+    "StartColumn": 10,
+    "EndLine": 160,
+    "EndColumn": 53
+  },
+  {
+    "Commit": "da274eb8ed472c543465205384df0572f37f6c0f",
+    "File": "cloud-engineering-connector/test/platform-admission-scheduler.test.js",
+    "RuleID": "generic-api-key",
+    "StartLine": 181,
+    "StartColumn": 10,
+    "EndLine": 181,
+    "EndColumn": 54
+  },
+  {
+    "Commit": "e06a5cc6de17c3538916b687939899aa3e0b7915",
+    "File": "cloud-engineering-connector/staging-release-contract.js",
+    "RuleID": "generic-api-key",
+    "StartLine": 192,
+    "StartColumn": 15,
+    "EndLine": 192,
+    "EndColumn": 80
+  }
+]

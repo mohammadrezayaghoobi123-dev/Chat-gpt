@@ -116,6 +116,8 @@ class GitleaksNecessityMatrixTests(unittest.TestCase):
             "Line": 'const token = "synthetic-token-123";',
         }
         self.assertTrue(finding_matches_allowlist(finding, entry))
+        with_stopwords = dict(entry, stopwords=["synthetic-token-123"])
+        self.assertFalse(finding_matches_allowlist(finding, with_stopwords))
         for field, value in (
             ("Commit", "b" * 40),
             ("File", "tests/other.js"),

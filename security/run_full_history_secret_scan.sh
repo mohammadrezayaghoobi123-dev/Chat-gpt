@@ -5,6 +5,7 @@ umask 077
 GITLEAKS_BIN="${GITLEAKS_BIN:-/tmp/gitleaks-8.30.1/gitleaks}"
 PYTHON_BIN="${PYTHON_BIN:-python3}"
 VALIDATOR_SCRIPT="${VALIDATOR_SCRIPT:-security/validate_gitleaks_allowlists.py}"
+NECESSITY_MANIFEST="${NECESSITY_MANIFEST:-security/gitleaks-necessity-manifest.json}"
 TEMP_ROOT="${TMPDIR:-${RUNNER_TEMP:-/tmp}}"
 workspace="$(mktemp -d "${TEMP_ROOT%/}/gitleaks-history.XXXXXXXX")"
 full_report="$workspace/full-history-redacted.json"
@@ -103,12 +104,12 @@ fi
 "$PYTHON_BIN" "$VALIDATOR_SCRIPT" --baseline-report "$full_report"
 
 echo "full-history baseline: PASS"
-if [ -f security/gitleaks-necessity-manifest.json ]; then
+if [ -f "$NECESSITY_MANIFEST" ]; then
   "$PYTHON_BIN" security/gitleaks_necessity_matrix.py \
     --config .gitleaks.toml \
     --repo-root . \
     --gitleaks-bin "$GITLEAKS_BIN" \
-    --manifest security/gitleaks-necessity-manifest.json
+    --manifest "$NECESSITY_MANIFEST"
 else
   "$PYTHON_BIN" security/gitleaks_necessity_matrix.py \
     --config .gitleaks.toml \

@@ -317,7 +317,7 @@ jobs:
               def test_emit_report_uses_valid_lf_newline_mode_for_summary(self):
                   output = StringIO()
                   def checked_open(path, mode, encoding, newline):
-                      if newline != "\\n":
+                      if newline != "\n":
                           raise ValueError("summary newline mode must be LF")
                       return StringIO()
                   with patch("builtins.open", side_effect=checked_open):

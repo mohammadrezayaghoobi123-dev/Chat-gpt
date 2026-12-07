@@ -43,6 +43,12 @@ export function createTenantDirectoryAdapters(namespace, selectedTenantId) {
         return stub.reserveExecutionStart(input);
       },
     }),
+    leaseRenewalStore: Object.freeze({
+      async reserveLeaseRenewal(input) {
+        assertTenant(input);
+        return stub.reserveLeaseRenewal(input);
+      },
+    }),
     provisioningStore: Object.freeze({
       async upsertMembership(input) {
         assertTenant(input);

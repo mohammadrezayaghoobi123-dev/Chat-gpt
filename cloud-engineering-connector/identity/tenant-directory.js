@@ -11,6 +11,8 @@ const POLICY_EFFECTS = new Set(["allow", "deny"]);
 const MEMBERSHIP_STATUSES = new Set(["active", "suspended"]);
 const POLICY_STATUSES = new Set(["active", "disabled"]);
 const START_PERMIT_LIFETIME_SECONDS = 30;
+const MAX_LEASE_RENEWAL_MS = 86_400_000;
+const LEASE_RENEWAL_RESERVATION_TTL_MS = 60_000;
 const MAX_EXECUTION_KEY_VERIFY_GRACE_MS = 30 * 24 * 60 * 60 * 1000;
 const EXECUTION_KEY_REVOCATION_REASONS = new Set(["grace_expired", "emergency_compromise", "operator_request"]);
 const START_PERMIT_ISSUER = "tenant-directory";
@@ -122,7 +124,7 @@ export class TenantDirectory extends DurableObject {
       "SELECT MAX(version) AS version FROM tenant_directory_schema_migrations"
     ).one();
     const schemaVersionBefore = Number(migrationRow.version ?? 0);
-    if (!Number.isSafeInteger(schemaVersionBefore) || schemaVersionBefore < 0 || schemaVersionBefore > 11) {
+    if (!Number.isSafeInteger(schemaVersionBefore) || schemaVersionBefore < 0 || schemaVersionBefore > 12) {
       throw fail("TENANT_DIRECTORY_SCHEMA_UNSUPPORTED", "Tenant Directory schema version is unsupported.");
     }
 
@@ -203,6 +205,23 @@ export class TenantDirectory extends DurableObject {
       throw fail(
         "TENANT_DIRECTORY_SCHEMA_CORRUPT",
         "Schema version 11 requires immutable membership revocation finalization storage and all integrity guards."
+      );
+    }
+    const leaseRenewalReservationTableBefore = sql.exec(
+      "SELECT name FROM sqlite_master WHERE type='table' AND name='tenant_directory_lease_renewal_reservations'"
+    ).toArray()[0];
+    const leaseRenewalReservationGuardsBefore = sql.exec(
+      "SELECT name FROM sqlite_master WHERE type='trigger' AND name IN (" +
+      "'tenant_directory_lease_renewal_reservations_no_update', " +
+      "'tenant_directory_lease_renewal_reservations_no_delete', " +
+      "'tenant_directory_lease_renewal_reservations_no_replace', " +
+      "'tenant_directory_lease_renewal_reservations_insert_guard')"
+    ).toArray();
+    if (schemaVersionBefore >= 12 &&
+        (!leaseRenewalReservationTableBefore || leaseRenewalReservationGuardsBefore.length !== 4)) {
+      throw fail(
+        "TENANT_DIRECTORY_SCHEMA_CORRUPT",
+        "Schema version 12 requires immutable Lease-renewal reservation storage and all integrity guards."
       );
     }
 
@@ -802,6 +821,78 @@ export class TenantDirectory extends DurableObject {
     if (finalizationTable.length !== 1 || finalizationGuards.length !== 4) {
       throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "Schema version 11 requires immutable Ledger receipt finalization storage.");
     }
+
+    // Schema v12 adds immutable Directory-serialized Lease-renewal reservations.
+    // The membership insert guard runs in the same DO transaction as revocation state changes.
+    this.ctx.storage.transactionSync(() => {
+      const applied = sql.exec(
+        "SELECT version FROM tenant_directory_schema_migrations WHERE version=12"
+      ).toArray()[0];
+      sql.exec(
+        "CREATE TABLE IF NOT EXISTS tenant_directory_lease_renewal_reservations (" +
+        "lease_renewal_reservation_id TEXT PRIMARY KEY, " +
+        "request_digest TEXT NOT NULL CHECK(length(request_digest)=64 AND request_digest NOT GLOB '*[^0-9a-f]*'), " +
+        "tenant_id TEXT NOT NULL, project_id TEXT NOT NULL, task_id TEXT NOT NULL, principal_id TEXT NOT NULL, " +
+        "membership_id TEXT NOT NULL, membership_version INTEGER NOT NULL CHECK(membership_version>0), " +
+        "worker_id TEXT NOT NULL, action TEXT NOT NULL CHECK(length(action) BETWEEN 1 AND 128), " +
+        "task_digest TEXT NOT NULL CHECK(length(task_digest)=64 AND task_digest NOT GLOB '*[^0-9a-f]*'), " +
+        "task_version INTEGER NOT NULL CHECK(task_version>0), task_state TEXT NOT NULL CHECK(task_state IN ('SCHEDULED','RUNNING','VERIFYING')), " +
+        "lease_worker_id TEXT NOT NULL, lease_generation INTEGER NOT NULL CHECK(lease_generation>0), " +
+        "lease_until INTEGER NOT NULL CHECK(lease_until>0), lease_ms INTEGER NOT NULL CHECK(lease_ms BETWEEN 1 AND 86400000), " +
+        "renewal_operation_id TEXT NOT NULL, created_at INTEGER NOT NULL CHECK(created_at>0), " +
+        "expires_at INTEGER NOT NULL CHECK(expires_at>created_at), audit_event_id TEXT NOT NULL UNIQUE, " +
+        "CHECK(worker_id=lease_worker_id), UNIQUE(tenant_id, project_id, renewal_operation_id))"
+      );
+      sql.exec(
+        "CREATE INDEX IF NOT EXISTS tenant_directory_lease_renewal_reservations_by_task " +
+        "ON tenant_directory_lease_renewal_reservations(tenant_id, project_id, task_id, created_at)"
+      );
+      sql.exec(
+        "CREATE TRIGGER IF NOT EXISTS tenant_directory_lease_renewal_reservations_no_update " +
+        "BEFORE UPDATE ON tenant_directory_lease_renewal_reservations " +
+        "BEGIN SELECT RAISE(ABORT, 'TENANT_DIRECTORY_LEASE_RENEWAL_RESERVATION_IMMUTABLE'); END"
+      );
+      sql.exec(
+        "CREATE TRIGGER IF NOT EXISTS tenant_directory_lease_renewal_reservations_no_delete " +
+        "BEFORE DELETE ON tenant_directory_lease_renewal_reservations " +
+        "BEGIN SELECT RAISE(ABORT, 'TENANT_DIRECTORY_LEASE_RENEWAL_RESERVATION_IMMUTABLE'); END"
+      );
+      sql.exec(
+        "CREATE TRIGGER IF NOT EXISTS tenant_directory_lease_renewal_reservations_no_replace " +
+        "BEFORE INSERT ON tenant_directory_lease_renewal_reservations " +
+        "WHEN EXISTS(SELECT 1 FROM tenant_directory_lease_renewal_reservations r " +
+        "WHERE r.lease_renewal_reservation_id=NEW.lease_renewal_reservation_id OR " +
+        "(r.tenant_id=NEW.tenant_id AND r.project_id=NEW.project_id AND r.renewal_operation_id=NEW.renewal_operation_id)) " +
+        "BEGIN SELECT RAISE(ABORT, 'TENANT_DIRECTORY_LEASE_RENEWAL_RESERVATION_CONFLICT'); END"
+      );
+      sql.exec(
+        "CREATE TRIGGER IF NOT EXISTS tenant_directory_lease_renewal_reservations_insert_guard " +
+        "BEFORE INSERT ON tenant_directory_lease_renewal_reservations " +
+        "WHEN NOT EXISTS(SELECT 1 FROM tenant_memberships m WHERE m.tenant_id=NEW.tenant_id " +
+        "AND m.principal_id=NEW.principal_id AND m.membership_id=NEW.membership_id " +
+        "AND m.version=NEW.membership_version AND m.status='active') " +
+        "BEGIN SELECT RAISE(ABORT, 'TENANT_DIRECTORY_LEASE_RENEWAL_AUTHORIZATION_STALE'); END"
+      );
+      if (!applied) {
+        sql.exec(
+          "INSERT INTO tenant_directory_schema_migrations(version, applied_at) VALUES(12, ?)",
+          Date.now(),
+        );
+      }
+    });
+    const leaseRenewalReservationTable = sql.exec(
+      "SELECT name FROM sqlite_master WHERE type='table' AND name='tenant_directory_lease_renewal_reservations'"
+    ).toArray();
+    const leaseRenewalReservationGuards = sql.exec(
+      "SELECT name FROM sqlite_master WHERE type='trigger' AND name IN (" +
+      "'tenant_directory_lease_renewal_reservations_no_update', " +
+      "'tenant_directory_lease_renewal_reservations_no_delete', " +
+      "'tenant_directory_lease_renewal_reservations_no_replace', " +
+      "'tenant_directory_lease_renewal_reservations_insert_guard')"
+    ).toArray();
+    if (leaseRenewalReservationTable.length !== 1 || leaseRenewalReservationGuards.length !== 4) {
+      throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "Schema version 12 requires immutable Lease-renewal reservation storage and all integrity guards.");
+    }
   }
 
   ping() {
@@ -855,18 +946,32 @@ export class TenantDirectory extends DurableObject {
       "'tenant_directory_membership_revocation_finalizations_no_replace'," +
       "'tenant_directory_membership_revocation_finalizations_insert_guard')",
     ).toArray();
+    const leaseRenewalReservationTable = sql.exec(
+      "SELECT 1 AS present FROM sqlite_master WHERE type='table' AND name='tenant_directory_lease_renewal_reservations'"
+    ).toArray()[0];
+    const leaseRenewalReservationGuards = sql.exec(
+      "SELECT name FROM sqlite_master WHERE type='trigger' AND name IN (" +
+      "'tenant_directory_lease_renewal_reservations_no_update', " +
+      "'tenant_directory_lease_renewal_reservations_no_delete', " +
+      "'tenant_directory_lease_renewal_reservations_no_replace', " +
+      "'tenant_directory_lease_renewal_reservations_insert_guard')",
+    ).toArray();
     const membershipRevocationIntegrity = Boolean(membershipAuthorizationEpochTable) &&
       Boolean(membershipRevocationIntentTable) && membershipRevocationGuards.length === 6 &&
       !missingMembershipAuthorizationEpoch;
     const membershipRevocationFinalizationIntegrity = Boolean(finalizationTable) &&
       finalizationGuards.length === 4;
+    const leaseRenewalReservationIntegrity = Boolean(leaseRenewalReservationTable) &&
+      leaseRenewalReservationGuards.length === 4;
     return {
-      ok: Number(row.version) === 11 && Boolean(reservationTable) && Boolean(signingKeyTable) &&
+      ok: Number(row.version) === 12 && Boolean(reservationTable) && Boolean(signingKeyTable) &&
         Boolean(rotationTable) && verifyGraceColumn && Boolean(rewrapTable) &&
-        Boolean(emergencyTable) && membershipRevocationIntegrity && membershipRevocationFinalizationIntegrity,
+        Boolean(emergencyTable) && membershipRevocationIntegrity &&
+        membershipRevocationFinalizationIntegrity && leaseRenewalReservationIntegrity,
       schemaVersion: Number(row.version ?? 0),
       membershipRevocationIntegrity,
       membershipRevocationFinalizationIntegrity,
+      leaseRenewalReservationIntegrity,
     };
   }
   async #verifyAdmin(assertion, operation, tenantId, projectId, target, now) {
@@ -2880,6 +2985,212 @@ export class TenantDirectory extends DurableObject {
           : (typeof error?.code === "string" ? error.code : "EXECUTION_START_SIGNER_UNAVAILABLE"),
       };
     }
+  }
+
+  async reserveLeaseRenewal(input) {
+    const tenantId = identifier(input?.tenantId, "tenantId");
+    const projectId = identifier(input?.projectId, "projectId");
+    const taskId = identifier(input?.taskId, "taskId");
+    const principalId = identifier(input?.principalId, "principalId");
+    const membershipId = identifier(input?.membershipId, "membershipId");
+    const workerId = identifier(input?.workerId, "workerId");
+    const leaseWorkerId = identifier(input?.leaseWorkerId, "leaseWorkerId");
+    const leaseRenewalReservationId = identifier(input?.leaseRenewalReservationId, "leaseRenewalReservationId");
+    const renewalOperationId = identifier(input?.renewalOperationId, "renewalOperationId");
+    const action = requiredString(input?.action, "action", 128);
+    const taskDigest = input?.taskDigest;
+    if (!SHA256.test(taskDigest ?? "")) {
+      throw fail("INVALID_TENANT_DIRECTORY_INPUT", "taskDigest must be a SHA-256 digest.");
+    }
+    const positive = (value, field) => {
+      if (!Number.isSafeInteger(value) || value < 1) {
+        throw fail("INVALID_TENANT_DIRECTORY_INPUT", field + " must be a positive safe integer.");
+      }
+      return value;
+    };
+    const membershipVersion = positive(input?.membershipVersion, "membershipVersion");
+    const taskVersion = positive(input?.taskVersion, "taskVersion");
+    const leaseGeneration = positive(input?.leaseGeneration, "leaseGeneration");
+    const leaseUntil = positive(input?.leaseUntil, "leaseUntil");
+    const leaseMs = positive(input?.leaseMs, "leaseMs");
+    if (leaseMs > MAX_LEASE_RENEWAL_MS) {
+      throw fail("INVALID_TENANT_DIRECTORY_INPUT", "leaseMs exceeds the configured maximum.");
+    }
+    const taskState = input?.taskState;
+    if (!["SCHEDULED", "RUNNING", "VERIFYING"].includes(taskState)) {
+      throw fail("INVALID_TENANT_DIRECTORY_INPUT", "Task state is not eligible for Lease renewal.");
+    }
+    if (workerId !== leaseWorkerId) {
+      return { reserved: false, reason: "LEASE_RENEWAL_SNAPSHOT_MISMATCH" };
+    }
+
+    const request = {
+      tenantId,
+      projectId,
+      taskId,
+      principalId,
+      membershipId,
+      membershipVersion,
+      workerId,
+      action,
+      taskDigest,
+      taskVersion,
+      taskState,
+      leaseWorkerId,
+      leaseGeneration,
+      leaseUntil,
+      leaseMs,
+      renewalOperationId,
+      leaseRenewalReservationId,
+    };
+    const expectedInputKeys = [...Object.keys(request), "assertion", "requestDigest"].sort();
+    const actualInputKeys = Object.keys(input ?? {}).sort();
+    if (actualInputKeys.length !== expectedInputKeys.length ||
+        actualInputKeys.some((key, index) => key !== expectedInputKeys[index])) {
+      throw fail("INVALID_TENANT_DIRECTORY_INPUT", "Lease-renewal reservation contains unknown or missing fields.");
+    }
+    const requestDigest = await sha256Canonical(request);
+    if (input.requestDigest !== requestDigest) {
+      return { reserved: false, reason: "LEASE_RENEWAL_REQUEST_DIGEST_MISMATCH" };
+    }
+
+    let verifiedAssertion;
+    try {
+      verifiedAssertion = await verifyWorkerAssertion(
+        this.env?.LEDGER_WORKER_ASSERTION_KEYS,
+        input.assertion,
+        {
+          subject: "orchestrator-ledger",
+          role: "agent",
+          operation: "reserveLeaseRenewal",
+          tenantId,
+          projectId,
+          taskId,
+          requestDigest,
+          leaseRenewalReservationId,
+          nowMs: Date.now(),
+        },
+      );
+    } catch {
+      return { reserved: false, reason: "AUTHENTICATED_LEDGER_REQUIRED" };
+    }
+
+    return this.ctx.storage.transactionSync(() => {
+      const sql = this.ctx.storage.sql;
+      const commitTime = Date.now();
+      if (verifiedAssertion.expiresAt <= Math.floor(commitTime / 1000)) {
+        return { reserved: false, reason: "AUTHENTICATED_LEDGER_REQUIRED" };
+      }
+
+      // Exact replay precedes the current membership read: a reservation that
+      // won the Directory transaction remains recoverable after later revocation.
+      const existing = sql.exec(
+        "SELECT * FROM tenant_directory_lease_renewal_reservations WHERE lease_renewal_reservation_id=?",
+        leaseRenewalReservationId,
+      ).toArray()[0];
+      if (existing) {
+        if (existing.request_digest !== requestDigest) {
+          return { reserved: false, conflict: true, reason: "LEASE_RENEWAL_RESERVATION_CONFLICT" };
+        }
+        if (existing.expires_at <= commitTime) {
+          return { reserved: false, replay: true, reason: "LEASE_RENEWAL_RESERVATION_EXPIRED" };
+        }
+        return {
+          reserved: true,
+          replay: true,
+          leaseRenewalReservationId: existing.lease_renewal_reservation_id,
+          renewalOperationId: existing.renewal_operation_id,
+          requestDigest: existing.request_digest,
+          tenantId: existing.tenant_id,
+          projectId: existing.project_id,
+          taskId: existing.task_id,
+          principalId: existing.principal_id,
+          membershipId: existing.membership_id,
+          membershipVersion: existing.membership_version,
+          workerId: existing.worker_id,
+          action: existing.action,
+          taskDigest: existing.task_digest,
+          taskVersion: existing.task_version,
+          taskState: existing.task_state,
+          leaseWorkerId: existing.lease_worker_id,
+          leaseGeneration: existing.lease_generation,
+          leaseUntil: existing.lease_until,
+          leaseMs: existing.lease_ms,
+          createdAt: existing.created_at,
+          expiresAt: existing.expires_at,
+          auditEventId: existing.audit_event_id,
+        };
+      }
+
+      const operationOwner = sql.exec(
+        "SELECT lease_renewal_reservation_id, request_digest FROM tenant_directory_lease_renewal_reservations " +
+        "WHERE tenant_id=? AND project_id=? AND renewal_operation_id=?",
+        tenantId,
+        projectId,
+        renewalOperationId,
+      ).toArray()[0];
+      if (operationOwner) {
+        return { reserved: false, conflict: true, reason: "LEASE_RENEWAL_OPERATION_CONFLICT" };
+      }
+
+      const membership = sql.exec(
+        "SELECT membership_id, status, version FROM tenant_memberships WHERE tenant_id=? AND principal_id=?",
+        tenantId,
+        principalId,
+      ).toArray()[0];
+      if (!membership || membership.status !== "active" ||
+          membership.membership_id !== membershipId ||
+          membership.version !== membershipVersion) {
+        return { reserved: false, reason: "LEASE_RENEWAL_AUTHORIZATION_STALE" };
+      }
+      if (leaseUntil <= commitTime || leaseUntil > commitTime + MAX_LEASE_RENEWAL_MS) {
+        return { reserved: false, reason: "LEASE_RENEWAL_SNAPSHOT_EXPIRED" };
+      }
+
+      const createdAt = commitTime;
+      const expiresAt = createdAt + LEASE_RENEWAL_RESERVATION_TTL_MS;
+      const auditTarget = {
+        leaseRenewalReservationId,
+        renewalOperationId,
+        taskId,
+        workerId,
+        leaseGeneration,
+        leaseUntil,
+        leaseMs,
+      };
+      const auditEventId = this.#appendAuditEvent(
+        sql,
+        { subject: "orchestrator-ledger", targetDigest: requestDigest },
+        "reserveLeaseRenewal",
+        tenantId,
+        projectId,
+        auditTarget,
+        membershipVersion,
+        membershipVersion,
+        createdAt,
+        { ...request, requestDigest, expiresAt },
+      );
+      sql.exec(
+        "INSERT INTO tenant_directory_lease_renewal_reservations (" +
+        "lease_renewal_reservation_id, request_digest, tenant_id, project_id, task_id, principal_id, " +
+        "membership_id, membership_version, worker_id, action, task_digest, task_version, task_state, " +
+        "lease_worker_id, lease_generation, lease_until, lease_ms, renewal_operation_id, " +
+        "created_at, expires_at, audit_event_id) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        leaseRenewalReservationId, requestDigest, tenantId, projectId, taskId, principalId,
+        membershipId, membershipVersion, workerId, action, taskDigest, taskVersion, taskState,
+        leaseWorkerId, leaseGeneration, leaseUntil, leaseMs, renewalOperationId,
+        createdAt, expiresAt, auditEventId,
+      );
+      return {
+        reserved: true,
+        replay: false,
+        ...request,
+        requestDigest,
+        createdAt,
+        expiresAt,
+        auditEventId,
+      };
+    });
   }
 
   authorizeProjectAction(input) {

@@ -176,6 +176,45 @@ def finding_matches_allowlist(finding: object, entry: dict) -> bool:
         return False
 
 
+def _safe_allowlist_diagnostic(finding: dict, entry: dict) -> dict:
+    """Return only finding coordinates and predicate booleans; never secret-bearing fields."""
+    identity = canonical_finding_identity(finding)
+    if identity is None:
+        return {"identity": "malformed"}
+    commit, path, rule, start_line, start_column, end_line, end_column = identity
+    path_match = isinstance(path, str) and any(
+        re.search(pattern, path) is not None
+        for pattern in entry.get("paths", [])
+    )
+    target_field = {"line": "Line", "match": "Match", "secret": "Secret"}.get(
+        entry.get("regexTarget")
+    )
+    target = finding.get(target_field) if target_field else None
+    regex_match = False
+    if isinstance(target, str) and target:
+        try:
+            regex_match = any(
+                re.search(pattern, target) is not None
+                for pattern in entry.get("regexes", [])
+            )
+        except re.error:
+            regex_match = False
+    return {
+        "commit": commit,
+        "path": path,
+        "rule": rule,
+        "start": f"{start_line}:{start_column}",
+        "end": f"{end_line}:{end_column}",
+        "rule_match": rule in entry.get("targetRules", []),
+        "commit_match": commit in entry.get("commits", []),
+        "path_match": path_match,
+        "regex_target": entry.get("regexTarget"),
+        "regex_match": regex_match,
+        "stopwords_present": bool(entry.get("stopwords") or entry.get("stopWords")),
+        "condition_is_and": entry.get("condition") == "AND",
+    }
+
+
 def verify_legacy_allowlist_report(report: object, entry: dict) -> list[str]:
     """A one-entry-removal scan must reveal only findings suppressed by that entry."""
     if not isinstance(report, list):
@@ -184,15 +223,22 @@ def verify_legacy_allowlist_report(report: object, entry: dict) -> list[str]:
         return ["removing a legacy allowlist revealed no finding; necessity is unproven"]
     identities = []
     errors = []
+    out_of_scope = []
     for finding in report:
         identity = canonical_finding_identity(finding)
         if identity is None:
             errors.append("legacy necessity report contains malformed full-coordinate findings")
             continue
         if not finding_matches_allowlist(finding, entry):
-            errors.append("legacy necessity finding falls outside the removed allowlist predicates")
+            if len(out_of_scope) < 10 and isinstance(finding, dict):
+                out_of_scope.append(_safe_allowlist_diagnostic(finding, entry))
             continue
         identities.append(identity)
+    if out_of_scope:
+        errors.append(
+            "legacy necessity findings fall outside the removed allowlist predicates: "
+            + json.dumps(out_of_scope, sort_keys=True, separators=(",", ":"))
+        )
     counts = Counter(identities)
     if any(count > 1 for count in counts.values()):
         errors.append("legacy necessity report contains duplicate full-coordinate findings")

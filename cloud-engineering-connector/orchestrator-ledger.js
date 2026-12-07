@@ -4637,6 +4637,30 @@ export class OrchestratorLedger extends DurableObject {
       if (!hasTaskAdmissionReceipt(sql, { taskId, tenantId, projectId })) {
         return { renewed: false, reason: "TASK_ADMISSION_REQUIRED" };
       }
+      const admissionReceipt = sql.exec(
+        "SELECT principal_id, membership_id, membership_version FROM orchestrator_task_admission_receipts " +
+          "WHERE task_id=? AND tenant_id=? AND project_id=?",
+        taskId, tenantId, projectId,
+      ).toArray()[0];
+      if (!admissionReceipt) {
+        return { renewed: false, reason: "TASK_ADMISSION_REQUIRED" };
+      }
+      // A projected revocation fence is a local defense-in-depth barrier for
+      // renewal. Directory-serialized renewal authorization is still required
+      // to close the propagation window before this projection reaches Ledger.
+      const membershipFence = sql.exec(
+        "SELECT principal_id, membership_version FROM orchestrator_membership_authorization_fences " +
+          "WHERE tenant_id=? AND membership_id=?",
+        tenantId, admissionReceipt.membership_id,
+      ).toArray()[0];
+      if (membershipFence) {
+        if (membershipFence.principal_id !== admissionReceipt.principal_id) {
+          return { renewed: false, reason: "MEMBERSHIP_SCOPE_MISMATCH" };
+        }
+        if (membershipFence.membership_version >= admissionReceipt.membership_version) {
+          return { renewed: false, reason: "MEMBERSHIP_REVOKED" };
+        }
+      }
       const task = taskFromRow(taskRow);
       if (!["SCHEDULED", "RUNNING", "VERIFYING"].includes(task.state)) {
         return { renewed: false, reason: "TASK_NOT_LEASE_ELIGIBLE" };

@@ -266,6 +266,17 @@ The #605 Full History run that was pending in Section 7.3 has now completed succ
 
 PR #606 audit head `e77d46f82f1d64eb3dc96245209dacb28490609b` Full History run `47792138301` remains IN_PROGRESS at this status update. The earlier failed run on `626ff784...` had eight historical coordinates; do not assume the new run will resolve them.
 
+### 7.5 A4 migration identity, tests and runtime authority — 2026-12-07
+
+The A4 source-pinned audit is `docs/evidence/2026-12-07-architecture-overlap-a4-migration-and-runtime-audit.md`; findings MB-EV-049–052 and MB-REG-015–016 record the details.
+
+- **P0 — duplicate migration identity:** current parent #605 and candidate #608 both assign `orchestrator_schema_migrations.version=26` to different schema features. Parent v26 is Lease-renewal receipts; candidate v26 is Admission keyset state. Parent fails closed if marker 26 exists but Lease table/four guards are absent. Result is prior-state/order-dependent; the audit did not execute a database. Integration requires compatibility-aware migration reconciliation and a five-shape SQLite/Durable Object matrix.
+- Test-delta review found no sampled deletion of test scenarios: idempotency remains 3 tests/16 expectations after helper extraction; Review Submission expands 18→22 tests and 79→90 expectations; Admission expands 13→18 tests and 86→105 expectations. This does not replace full review of every candidate-only test.
+- `task_submit` currently authenticates a shared `service:shared-mcp-bearer` principal, not an individual human. TenantDirectory membership and `task.create` policy are checked; the response is only `intent_accepted` and `task_created=false`.
+- Scheduler uses a global Queue Durable Object with a global cap of 5,000 PENDING/PROCESSING intents and a batch of at most 10 per cron invocation; main and Staging config use once-per-minute cron. Per-Tenant fairness/quota is not established.
+- The private HMAC intake binds timestamp/nonce/body digest, but no persisted one-time nonce-consumption registry was found. Queue-level Tenant/project idempotency provides business replay protection for identical keys/payloads.
+- PR #606 exact head `eb12409f8be10028c80eb75943c3b56d6ff86416` Full History run `47792291277` failed closed on eight historical coordinates; the PR-diff scan itself reported no leaks. The existing source review classifies coordinates as source/test/Git metadata, but the scanner remains FAILED_CLOSED and no broad suppression is authorized.
+
 ## 8. High-priority unresolved decisions and blockers
 
 | Priority | Issue | Why it blocks integration | Required resolution |

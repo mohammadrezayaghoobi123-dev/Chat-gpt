@@ -84,6 +84,53 @@ function validateProofKeyStatus(publicKeysRaw, statusRaw, nowMs) {
   return statuses;
 }
 
+function hasExactKeys(value, expected) {
+  const keys = Object.keys(value).sort(compareCanonicalStrings);
+  const expectedKeys = [...expected].sort(compareCanonicalStrings);
+  return keys.length === expectedKeys.length &&
+    keys.every((key, index) => key === expectedKeys[index]);
+}
+
+function validateRegistryProofKeyStatus(entry) {
+  if (!isRecord(entry) || !KEY_ID.test(entry.keyId ?? "") ||
+      typeof entry.status !== "string") return false;
+  if (entry.status === "active") return hasExactKeys(entry, ["keyId", "status"]);
+  if (entry.status === "verify_only") {
+    return hasExactKeys(entry, ["keyId", "status", "verifyOnlyUntil"]) &&
+      Number.isSafeInteger(entry.verifyOnlyUntil) && entry.verifyOnlyUntil > 0;
+  }
+  if (entry.status === "revoked") {
+    return hasExactKeys(entry, ["keyId", "status", "revokedAt"]) &&
+      Number.isSafeInteger(entry.revokedAt) && entry.revokedAt > 0;
+  }
+  return false;
+}
+
+function validateRegistryProofKeyStatuses(value) {
+  return isRecord(value) &&
+    hasExactKeys(value, ["scheduler", "directory"]) &&
+    validateRegistryProofKeyStatus(value.scheduler) &&
+    validateRegistryProofKeyStatus(value.directory);
+}
+
+function registryProofKeysUsableAt(proofKeyStatuses, nowMs) {
+  if (!Number.isSafeInteger(nowMs) || nowMs < 1 ||
+      !validateRegistryProofKeyStatuses(proofKeyStatuses)) return false;
+  return ["scheduler", "directory"].every(scope => {
+    const entry = proofKeyStatuses[scope];
+    return entry.status === "active" ||
+      (entry.status === "verify_only" &&
+       entry.verifyOnlyUntil > nowMs &&
+       entry.verifyOnlyUntil <= nowMs + MAX_KEY_GRACE_MS);
+  });
+}
+
+function abortIssuanceTransaction(registryCode) {
+  return Object.assign(new Error("Admission proof state changed before durable commit."), {
+    registryCode,
+  });
+}
+
 function parseKeysetVersions(env) {
   const raw = {
     signer: env?.PLATFORM_ADMISSION_SIGNER_KEYSET_VERSION,
@@ -290,7 +337,7 @@ export class AdmissionIssuanceRegistry {
     const allowedKeys = new Set([
       "idempotencyScope", "requestDigest", "grantJti", "schedulerJti",
       "directoryJti", "admissionId", "expiresAt", "token",
-      "keysetVersions", "keysetFingerprints",
+      "keysetVersions", "keysetFingerprints", "proofKeyStatuses",
     ]);
     if (Object.keys(input).some(key => !allowedKeys.has(key)) ||
         typeof input.idempotencyScope !== "string" || !SHA256.test(input.idempotencyScope) ||
@@ -307,7 +354,8 @@ export class AdmissionIssuanceRegistry {
         Object.values(input.keysetVersions).some(version => !Number.isSafeInteger(version) || version < 1) ||
         !isRecord(input.keysetFingerprints) ||
         Object.keys(input.keysetFingerprints).sort(compareCanonicalStrings).join(",") !== "directory,scheduler,signer" ||
-        Object.values(input.keysetFingerprints).some(fingerprint => typeof fingerprint !== "string" || !SHA256.test(fingerprint))) {
+        Object.values(input.keysetFingerprints).some(fingerprint => typeof fingerprint !== "string" || !SHA256.test(fingerprint)) ||
+        !validateRegistryProofKeyStatuses(input.proofKeyStatuses)) {
       return jsonError(400, "REGISTRY_INPUT_INVALID", "The issuance registry input is invalid.");
     }
 
@@ -321,6 +369,11 @@ export class AdmissionIssuanceRegistry {
             return { status: 409, code: "KEYSET_STATE_CHANGED" };
           }
         }
+        // The key status projection comes only from the Signer's parsed
+        // configuration and is checked alongside the exact observed keyset.
+        if (!registryProofKeysUsableAt(input.proofKeyStatuses, Date.now())) {
+          return { status: 409, code: "PROOF_KEY_UNUSABLE_AT_COMMIT" };
+        }
         const idempotencyKey = "idempotency:" + input.idempotencyScope;
         const existingJti = await transaction.get(idempotencyKey);
         if (existingJti) {
@@ -330,8 +383,12 @@ export class AdmissionIssuanceRegistry {
               existing.admissionId !== input.admissionId) {
             return { status: 409, code: "IDEMPOTENCY_CONFLICT" };
           }
-          if (existing.expiresAt <= Math.floor(Date.now() / 1000)) {
+          const replayNowMs = Date.now();
+          if (existing.expiresAt <= Math.floor(replayNowMs / 1000)) {
             return { status: 409, code: "IDEMPOTENCY_GRANT_EXPIRED" };
+          }
+          if (!registryProofKeysUsableAt(input.proofKeyStatuses, replayNowMs)) {
+            return { status: 409, code: "PROOF_KEY_UNUSABLE_AT_COMMIT" };
           }
           return { status: 200, replayed: true, record: existing };
         }
@@ -350,6 +407,16 @@ export class AdmissionIssuanceRegistry {
           if (await transaction.get(key)) return { status: 409, code: "PROOF_REPLAY_OR_ADMISSION_COLLISION" };
         }
 
+        // Re-sample after all asynchronous reads and immediately before the
+        // irreversible write set begins.
+        const preWriteNowMs = Date.now();
+        if (!registryProofKeysUsableAt(input.proofKeyStatuses, preWriteNowMs)) {
+          return { status: 409, code: "PROOF_KEY_UNUSABLE_AT_COMMIT" };
+        }
+        if (input.expiresAt <= Math.floor(preWriteNowMs / 1000)) {
+          return { status: 409, code: "ADMISSION_EXPIRY_INVALID" };
+        }
+
         const retentionExpiresAtMs = input.expiresAt * 1000 + REPLAY_RETENTION_MS;
         const record = {
           admissionId: input.admissionId,
@@ -359,6 +426,7 @@ export class AdmissionIssuanceRegistry {
           idempotencyScope: input.idempotencyScope,
           keysetFingerprints: input.keysetFingerprints,
           keysetVersions: input.keysetVersions,
+          proofKeyStatuses: input.proofKeyStatuses,
           requestDigest: input.requestDigest,
           retentionExpiresAtMs,
           schedulerJti: input.schedulerJti,
@@ -369,6 +437,17 @@ export class AdmissionIssuanceRegistry {
         for (const key of uniqueKeys) await transaction.put(key, input.grantJti);
         const expiryKey = "expiry:" + String(retentionExpiresAtMs).padStart(16, "0") + ":" + input.grantJti;
         await transaction.put(expiryKey, input.grantJti);
+
+        // A proof may expire while storage operations are awaiting. This final
+        // synchronous sample is the issuance linearization guard. Throwing
+        // aborts the Storage Transaction and rolls back every index and record.
+        const committedAtMs = Date.now();
+        if (!registryProofKeysUsableAt(input.proofKeyStatuses, committedAtMs)) {
+          throw abortIssuanceTransaction("PROOF_KEY_UNUSABLE_AT_COMMIT");
+        }
+        if (input.expiresAt <= Math.floor(committedAtMs / 1000)) {
+          throw abortIssuanceTransaction("ADMISSION_EXPIRY_INVALID_AT_COMMIT");
+        }
         return { status: 201, replayed: false, record };
       });
       if (result.status === 400 || result.status === 409 || result.status === 503) {
@@ -382,7 +461,13 @@ export class AdmissionIssuanceRegistry {
         grant: result.record.token,
         replayed: result.replayed,
       }, { status: result.status });
-    } catch {
+    } catch (error) {
+      if (error?.registryCode === "PROOF_KEY_UNUSABLE_AT_COMMIT") {
+        return jsonError(409, "PROOF_KEY_UNUSABLE_AT_COMMIT", "A proof key's verification grace expired before durable issuance commit.");
+      }
+      if (error?.registryCode === "ADMISSION_EXPIRY_INVALID_AT_COMMIT") {
+        return jsonError(409, "ADMISSION_EXPIRY_INVALID_AT_COMMIT", "The admission grant expired before durable issuance commit.");
+      }
       return jsonError(503, "ISSUANCE_REGISTRY_UNAVAILABLE", "The durable issuance registry is unavailable.");
     }
   }
@@ -548,6 +633,10 @@ export default {
           expiresAt: expected.expiresAt,
           keysetVersions: signerConfig.keysetVersions,
           keysetFingerprints,
+          proofKeyStatuses: {
+            scheduler: { keyId: schedulerKid, ...schedulerStatuses[schedulerKid] },
+            directory: { keyId: directoryKid, ...directoryStatuses[directoryKid] },
+          },
           token: grant,
         }),
       }));

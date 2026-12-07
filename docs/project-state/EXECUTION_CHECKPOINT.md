@@ -434,3 +434,15 @@ Primary docs reviewed: Cloudflare JWT validation, Workers Access context, identi
 - PR #606 exact audit head `626ff784daa57641fa6059a70fc0ddd61b1d550b` Full History scan `47790494261`, job `146531258781`, failed closed on eight historical coordinates. Direct inspection confirms the newly surfaced `CLAIM_KEYS_V2` item is a source identifier, not a credential. Other seven align with the prior metadata/test finding classes. Scanner remains FAILED_CLOSED; no broad allowlist.
 - Full source references, shared path table, failure attribution and repair sequence are in `docs/evidence/2026-12-07-architecture-overlap-revalidation-02.md`. Evidence entries MB-EV-042–044 supersede the time-sensitive current-parent values in the earlier A1/A2 snapshot.
 - No PR #605/#608 source or tests, Main, Production, API contract, database, migration, secret, Cloudflare resource, deployment or merge was changed.
+
+
+## Architecture overlap audit A3 — admission, completion evidence and Lease authority — 2026-12-07
+
+- Latest PR #605 head `8cf79c819fac274dbcc10c9c0c3302b89032dd8f`; Connector CI `47791611969` passed (test job passed; Staging smoke skipped), Gitleaks Allowlist Integrity `47791612444` passed, Full History `47791612018` was in progress at snapshot time.
+- PR #608 candidate `a41ff5ddc838ec29b89312198a7066c3091adc9e` vs current parent: 77 ahead / 62 behind, diverged; 8 shared changed paths remain.
+- Lease renewal contract is complete in current #605 across five source boundaries: Worker assertion with operation + reservation claims, TenantDirectory adapter, immutable reservation persistence/guards/handler, Directory-signed Permit verifier, and Ledger migration v26 plus immutable receipt and atomic consumption.
+- PR #608 lacks all five boundaries. Its Worker identity lacks `reserveLeaseRenewal`/reservation claims; adapter lacks `leaseRenewalStore`; TenantDirectory lacks reservation persistence/handler; execution-permit module lacks `verifyLeaseRenewalPermit`; Ledger lacks the schema-v26 receipt and verifier call.
+- Platform Admission source integration exists in #608: Scheduler and Directory signatures are checked with separate trusted key material; proofs bind scope, request digest, membership/policy facts and expiry; a distinct admission key signs the Grant; Ledger verifies the Grant during Task admission. This is source-level integration only; live runtime/Staging remains unproven.
+- Completion Evidence source integration exists in #608: signed issuer/key attestation and scope/time/digest are verified; reviewer assertion and Tenant membership are checked; Ledger binds the attested digest to the review request. However the inspected path does not fetch the artifact locator and recompute the digest from actual bytes; no independent verifier receipt is established. Mark artifact read-back/independent verification as P0 gap.
+- Detailed source references and falsification gates: `docs/evidence/2026-12-07-architecture-overlap-a3-contract-audit.md`.
+- No runtime source, tests, schema, API contract, PR #605/#608 branch, Main, Production or deployment changed.

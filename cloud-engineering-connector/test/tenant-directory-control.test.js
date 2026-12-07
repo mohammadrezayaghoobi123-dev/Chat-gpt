@@ -368,3 +368,13 @@ test("Tenant Directory control plane preserves a committed Ledger result when Di
   });
   assert.equal(ledgerApplied, 1);
 });
+
+test("Tenant Directory control plane refuses reuse of the shared MCP credential", async () => {
+  const response = await worker.fetch(request({ action: "reconcile", tenantId }), {
+    ...baseEnv(),
+    MCP_AUTH_TOKEN: token,
+    TENANT_DIRECTORY_CONTROL_TOKEN: token,
+  });
+  assert.equal(response.status, 503);
+  assert.deepEqual(await response.json(), { error: "tenant_directory_control_not_configured" });
+});

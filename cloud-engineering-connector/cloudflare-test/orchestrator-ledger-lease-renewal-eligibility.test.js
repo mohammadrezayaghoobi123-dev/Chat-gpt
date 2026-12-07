@@ -5,7 +5,9 @@ import {
   createAgentWorkerAssertion,
 } from "../orchestrator-worker-identity.js";
 import { createTaskWithAdmission } from "./task-admission-test-helper.js";
-import { canonicalJson } from "../orchestrator-protocol.js";
+import { createTenantDirectoryAdminAssertion } from "../identity/tenant-directory-assertion.js";
+import { createTenantDirectoryAdapters } from "../identity/tenant-directory-adapter.js";
+import { configureMembershipRevocationTransitionSigner } from "./membership-revocation-test-helper.js";
 
 let NOW;
 beforeEach(() => { NOW = Date.now(); });
@@ -74,21 +76,6 @@ function persistedLease(instance, taskId) {
 }
 
 
-function encodeBase64Url(bytes) {
-  let binary = "";
-  for (const byte of bytes) binary += String.fromCharCode(byte);
-  return btoa(binary).replace(/=/g, "").replaceAll("+", "-").replaceAll("/", "_");
-}
-
-async function signMembershipRevocation(keyPair, claims, keyId = "renewal-revocation-key") {
-  const payload = encodeBase64Url(new TextEncoder().encode(canonicalJson(claims)));
-  const signedInput = `t1.${keyId}.${payload}`;
-  const signature = new Uint8Array(await crypto.subtle.sign(
-    { name: "Ed25519" }, keyPair.privateKey, new TextEncoder().encode(signedInput),
-  ));
-  return `${signedInput}.${encodeBase64Url(signature)}`;
-}
-
 describe("OrchestratorLedger Lease renewal eligibility and fencing", () => {
 
   it("consumes a Directory-signed renewal Permit once and replays the persisted result without extending twice", async () => {
@@ -156,8 +143,13 @@ describe("OrchestratorLedger Lease renewal eligibility and fencing", () => {
     });
   });
 
-  it("rejects Lease renewal after the matching membership revocation fence is committed", async () => {
+  it("rejects Lease renewal after TenantDirectory commits membership revocation and Ledger applies its fence", async () => {
     const ledger = ledgerFor("lease-renewal-membership-revoked");
+    const { registry } = await configureMembershipRevocationTransitionSigner(
+      TENANT_ID,
+      "renewal-revocation-key",
+      { configureLedger: false },
+    );
     await runInDurableObject(ledger, async instance => {
       const taskId = "revoked-membership-renewal-task";
       await createScheduledTask(instance, taskId);
@@ -165,40 +157,48 @@ describe("OrchestratorLedger Lease renewal eligibility and fencing", () => {
       expect(await claim(instance, taskId, claimNow))
         .toMatchObject({ claimed: true, leaseGeneration: 1 });
 
-      const keyPair = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
-      const publicKey = encodeBase64Url(new Uint8Array(await crypto.subtle.exportKey("raw", keyPair.publicKey)));
-      const transitionNow = Math.floor(Date.now() / 1000);
-      const transition = {
-        aud: "orchestrator-ledger",
-        exp: transitionNow + 60,
-        iat: transitionNow,
-        iss: "tenant-directory-authorization",
-        jti: "renewal-revocation-jti-000001",
-        membershipId: "membership-admission-" + taskId,
-        nextAuthorizationEpoch: 1,
-        nextMembershipVersion: 2,
-        op: "revokeMembership",
-        previousAuthorizationEpoch: 0,
-        previousMembershipVersion: 1,
-        principalId: "principal-admission-" + taskId,
+      instance.env.TENANT_AUTHORIZATION_TRANSITION_PUBLIC_KEYS = registry;
+      const principalId = "principal-admission-" + taskId;
+      const transitionId = "renewal-revocation-transition-000001";
+      const transitionNow = Date.now();
+      const target = { principalId, expectedVersion: 1, transitionId };
+      const directory = createTenantDirectoryAdapters(env.TENANT_DIRECTORY, TENANT_ID);
+      const pending = await directory.provisioningStore.beginMembershipRevocation({
         tenantId: TENANT_ID,
-        transitionId: "renewal-revocation-transition-000001",
-        v: 1,
-      };
-      instance.env.TENANT_AUTHORIZATION_TRANSITION_PUBLIC_KEYS = canonicalJson({
-        "renewal-revocation-key": {
-          notAfter: transitionNow + 3600,
-          notBefore: transitionNow - 60,
-          publicKey,
-          purpose: "tenant-authorization-transition",
-          status: "ACTIVE",
-        },
+        ...target,
+        now: transitionNow,
+        assertion: await createTenantDirectoryAdminAssertion(KEY_SET, "test", {
+          subject: "tenant-directory-provisioner",
+          operation: "beginMembershipRevocation",
+          tenantId: TENANT_ID,
+          projectId: null,
+          nowMs: transitionNow,
+          target,
+        }),
       });
+      expect(pending).toMatchObject({
+        pending: true,
+        replay: false,
+        tenantId: TENANT_ID,
+        principalId,
+        membershipId: "membership-admission-" + taskId,
+        previousMembershipVersion: 1,
+        nextMembershipVersion: 2,
+        transitionId,
+      });
+      expect(typeof pending.transitionAssertion).toBe("string");
+
       const applied = await instance.applyMembershipRevocationFence({
-        transitionAssertion: await signMembershipRevocation(keyPair, transition),
+        transitionAssertion: pending.transitionAssertion,
         now: Date.now(),
       });
-      expect(applied).toMatchObject({ applied: true, replay: false });
+      expect(applied).toMatchObject({
+        applied: true,
+        replay: false,
+        transitionId,
+        membershipId: pending.membershipId,
+        principalId,
+      });
 
       const before = persistedLease(instance, taskId);
       const renewNow = claimNow + 2;
@@ -216,6 +216,15 @@ describe("OrchestratorLedger Lease renewal eligibility and fencing", () => {
 
       expect(result).toMatchObject({ renewed: false, reason: "MEMBERSHIP_REVOKED" });
       expect(persistedLease(instance, taskId)).toEqual(before);
+      const directoryMembership = await runInDurableObject(
+        env.TENANT_DIRECTORY.get(env.TENANT_DIRECTORY.idFromName(TENANT_ID)),
+        directoryInstance => directoryInstance.ctx.storage.sql.exec(
+          "SELECT status, version FROM tenant_memberships WHERE tenant_id=? AND principal_id=?",
+          TENANT_ID,
+          principalId,
+        ).toArray()[0],
+      );
+      expect(directoryMembership).toEqual({ status: "suspended", version: 2 });
     });
   });
 

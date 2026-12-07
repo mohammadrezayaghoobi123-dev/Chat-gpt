@@ -5,7 +5,7 @@ import sys
 import tomllib
 from pathlib import Path
 
-EXPECTED_ALLOWLIST_COUNT = 38
+EXPECTED_ALLOWLIST_COUNT = 40
 SHA40 = re.compile(r"[0-9a-f]{40}\Z")
 
 

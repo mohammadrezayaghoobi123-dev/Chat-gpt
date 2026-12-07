@@ -355,3 +355,11 @@ Primary docs reviewed: Cloudflare JWT validation, Workers Access context, identi
 - Evidence Ledger now records MB-EV-034 for this exact-head scan and PR #607 result. Its evidence rows have been restored to one contiguous Markdown table, with acceptance rules placed after the table.
 - Next engineering gate: do not change scanner policy until the seven coordinates receive a deliberate source-bound disposition. In parallel, continue the Backend identity design from the already source-traced TenantDirectory and signer contracts; keep the Backend API/schema and all runtime environments unchanged until issuer authority, assertion audience/scope, request binding, key custody, atomic replay handling and two-tenant database enforcement are specified and tested.
 - Scope unchanged: documentation-only branch updates; no application/runtime source, protected API/data contract, secret, Main, Production, live DB, migration, Cloudflare account/configuration, merge or deployment changed.
+
+## Connected Cloudflare runtime checkpoint — 2026-12-07
+
+- A read-only Cloudflare Workers API inventory with per_page=100 returned exactly three scripts in the connected account: chat-gpt111, chat-gpt111-staging and master-brain-cloud-agent.
+- Main chat-gpt111 has only secret bindings and a rate limiter; no Admission service binding, Orchestrator Ledger or TenantDirectory Durable Object was present. Staging has secrets, rate limiter and WRITE_CONTROL only; no Scheduler/Directory Signer/Platform Signer service bindings, Ledger or TenantDirectory. Cloud Agent has AgentBudget, AgentSession, rate limiter and AI only.
+- Therefore the PR #603 Task Admission chain is not deployed in the connected account snapshot. Source/config/test evidence must not be presented as live execution capability.
+- Secret values were not read. No Cloudflare resources, secrets, bindings, settings or deployments were changed. Evidence MB-EV-035 records the read-only snapshot.
+- Any future Staging deployment requires explicit authorization and a preflight inventory of secret names, key custody/rotation, Durable Object migrations, service bindings, rollback and no-card account constraints. No Production deployment is authorized.

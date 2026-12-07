@@ -173,3 +173,16 @@ Backend PR #19 remains OPEN / DRAFT / UNMERGED at `5befeb7d08cc9c268e8025b8ff49d
 - Seven historical `generic-api-key` coordinates remain: six inherited Main-history fixtures/metadata and one earlier documentation commit containing the full Git blob SHA at this file's historical line 112. Current file uses abbreviated 12-character blob prefixes; changing the current version does not erase the earlier commit from history.
 - No matched token values were emitted. Source context classifies these as synthetic test identifiers and Git metadata, not confirmed credentials. The security workflow nevertheless remains FAILED_CLOSED. No allowlist or history rewrite was applied.
 
+## 10. Connected Cloudflare account live runtime audit — read-only, 2026-12-07
+
+The connected Cloudflare account was inspected through read-only Workers API requests. The script list was requested with per_page=100 and returned exactly three Worker scripts:
+
+- chat-gpt111 — settings show secret bindings and a rate limiter only. No service binding or Durable Object binding for the Admission Scheduler, Directory Policy Signer, Platform Admission Signer, Orchestrator Ledger or TenantDirectory is present.
+- chat-gpt111-staging — settings show the corresponding secrets, a rate limiter and WRITE_CONTROL Durable Object only. No Admission service bindings, Orchestrator Ledger or TenantDirectory binding is present.
+- master-brain-cloud-agent — settings show AgentBudget and AgentSession Durable Objects, a rate limiter and AI binding; no Task Admission service binding is present.
+
+The main Worker was last modified 2026-11-03 and Staging 2026-11-02. None of the candidate Scheduler, Directory Policy Signer or Platform Admission Signer Workers appears in the connected account's script inventory.
+
+**Conclusion:** the Task Admission / Orchestrator Ledger chain is not deployed in the connected Cloudflare account snapshot. The live main Worker lacks the service and Ledger bindings required to submit intents into that chain. Staging has only the legacy WRITE_CONTROL Durable Object among the inspected stateful bindings. This conclusion is scoped to the connected account and the read-only snapshot. Secret values were not read. No Cloudflare resource, binding, secret, setting, deployment or runtime was changed.
+
+Evidence: MB-EV-035 in EVIDENCE_LEDGER.md.

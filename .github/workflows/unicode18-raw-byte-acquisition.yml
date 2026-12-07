@@ -1352,7 +1352,7 @@ jobs:
               PropList.txt
               DerivedCoreProperties.txt
               DerivedAge.txt
-              DerivedGeneralCategory.txt
+              extracted/DerivedGeneralCategory.txt
               DerivedNormalizationProps.txt
           );
           my $kind = $property_files{$path} ? "property_intervals"
@@ -1365,6 +1365,7 @@ jobs:
           pop @lines if length($data) && $data =~ /(?:\r\n|\r|\n)\z/;
 
           my %result = (
+              relative_path => $path,
               format_kind => $kind,
               physical_line_count => scalar(@lines),
               record_count => 0,

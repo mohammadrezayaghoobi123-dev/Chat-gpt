@@ -176,9 +176,9 @@ Backend candidate PR #2 accepts an optional `Idempotency-Key` for BrainEntry cre
 
 ### 6.2 Search-mode mismatch
 
-Hub PR #58 narrows the MCP `brain_search` input schema and `SearchResult` type to `keyword` and `hybrid`; however, `BrainClient.search()` still accepts `semantic`, and the Hub README plus `CONTRACTS/api_contract.md` still advertise semantic mode. Backend PR #2/#19 returns HTTP 501 `SEMANTIC_SEARCH_UNAVAILABLE` for semantic mode. Its `hybrid` implementation is lexical: `ILIKE` over content/summary, PostgreSQL `to_tsvector`/`plainto_tsquery`, and tag substring matching; no embedding/vector retrieval is established. See Backend `infra/src/index.js` at PR #19 head `5befeb7d08cc9c268e8025b8ff49d2c649268453`, lines 364–420, and Hub PR #58 head `76cce4d93e160a5c052b4a3106bc4616d10eb2e3`, `src/tools/search.ts`, `src/brain/client.ts`, `src/types/index.ts`, `README.md`, and `CONTRACTS/api_contract.md`.
+Hub PR #58 narrows the `brain_search` tool schema, `BrainClient.search()` option type, and `SearchResult.mode` type to `keyword` and `hybrid`. The current client/type union does **not** accept `semantic`. However, the Hub README and `CONTRACTS/api_contract.md` still advertise semantic mode. Backend PR #2/#19 returns HTTP 501 `SEMANTIC_SEARCH_UNAVAILABLE` for semantic mode. Its `hybrid` implementation is lexical: `ILIKE` over content/summary, PostgreSQL `to_tsvector`/`plainto_tsquery`, and tag substring matching; no embedding/vector retrieval is established. The Hub tools index also exports no `brain_delete` tool. See Backend `infra/src/index.js` at PR #19 code/test head `5befeb7d08cc9c268e8025b8ff49d2c649268453`, lines 364–420, and Hub PR #58 head `76cce4d93e160a5c052b4a3106bc4616d10eb2e3`, `src/tools/search.ts`, `src/brain/client.ts`, `src/types/index.ts`, `src/tools/index.ts`, `README.md`, and `CONTRACTS/api_contract.md`.
 
-**State: DISPUTED / NOT_ESTABLISHED.** PR #58 is not fully contract-aligned because only part of the Hub surface was narrowed. Do not merge PR #58 or edit the protected API contract without explicit owner approval. The product requirement is to make semantic retrieval real behind the existing contract if technically feasible; first assess an embedding model, vector storage/index, tenant isolation, ranking/evaluation, migration, fallback and cost controls. If that path is infeasible, present the evidence and request a narrowly scoped owner decision before changing the contract.
+**State: DISPUTED / NOT_ESTABLISHED.** The Hub runtime schema/client/types now match the Backend's currently supported keyword/hybrid modes, but its README/API-contract text remains contradictory and the requested semantic capability is not implemented. Do not treat this temporary runtime narrowing as cancellation of semantic search. Preserve the product requirement and complete the evidence-gated Path B assessment (shared Tenant identity, embedding model, vector storage/index, Tenant isolation, ranking/evaluation, migration, failure semantics, rollback and cost controls) before exposing semantic mode. Do not change the protected API contract or merge PR #58 until the full contract and capability-preservation review is reconciled.
 
 ### 6.3 Backend release gate
 
@@ -229,6 +229,15 @@ This is meaningful control-plane plumbing, but it is not yet a running agent exe
 | Chat-gpt PR #606 `cd32cbe762da88608c23562476a6d88545c1f1b9` | Full History `47769469685` FAILURE; seven historical generic-api-key coordinates; merge-resolution coverage complete 204/203/0 | Not security-clean; six inherited Main-history findings plus one branch-only historical documentation coordinate; no allowlist or Main change |
 | Backend PR #19 `5befeb7...` | CI `47403690974`, Organization Policy `47403690912`, Quality Gate `47403691013`: SUCCESS | Stacked on PR #2; does not override PR #2 production gate or prove live tenant identity |
 | Hub PR #58 `76cce4d...` | Hub CI and pinned Backend integration pass | Supports keyword/hybrid and BrainEntry integration only; not semantic search, Ledger integration or deployed runtime |
+
+### 7.1 Live architecture/overlap revalidation — 2026-12-07
+
+The table above is a historical CI snapshot, not the latest integration verdict. The latest exact-head A1/A2 evidence is recorded in `docs/evidence/2026-12-07-architecture-overlap-a1-a2-audit.md` and MB-EV-039–041:
+- PR #605 `e1dca717...`: Connector CI, Full History and Allowlist Integrity succeeded; Staging smoke skipped.
+- PR #608 `a41ff5dd...`: Connector CI failed four Lease-renewal reservation tests (345/349 Vitest passed); Full History succeeded; Staging smoke skipped. It is 77 ahead / 48 behind current PR #605 and overlaps eight Ledger/test paths.
+- PR #606 `b2648973...`: latest Full History run `47773670043` failed closed on seven historical generic-api-key coordinates.
+- Backend PR #20 is design-only and based on the previous PR #19 code/test head; the intervening PR #19 commit changes only the production-checklist evidence matrix.
+- Hub PR #58 runtime types are keyword/hybrid only; README and API-contract documentation remain stale about semantic search.
 
 ## 8. High-priority unresolved decisions and blockers
 

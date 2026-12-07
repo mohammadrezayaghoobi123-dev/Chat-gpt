@@ -510,7 +510,7 @@ describe("persistent Tenant Directory", () => {
     });
 
     expect(migrated).toEqual({
-      schema: { ok: true, schemaVersion: 12, membershipRevocationIntegrity: true, membershipRevocationFinalizationIntegrity: true },
+      schema: { ok: true, schemaVersion: 12, membershipRevocationIntegrity: true, membershipRevocationFinalizationIntegrity: true, leaseRenewalReservationIntegrity: true },
       epochTablePresent: true,
       initialEpoch: 1,
       preservedEpoch: 7,
@@ -560,7 +560,7 @@ describe("persistent Tenant Directory", () => {
     expect(outcome).toEqual({
       errorCode: "TENANT_DIRECTORY_SCHEMA_CORRUPT",
       epochCount: 0,
-      schema: { ok: true, schemaVersion: 12, membershipRevocationIntegrity: true, membershipRevocationFinalizationIntegrity: true },
+      schema: { ok: true, schemaVersion: 12, membershipRevocationIntegrity: true, membershipRevocationFinalizationIntegrity: true, leaseRenewalReservationIntegrity: true },
     });
   });
 

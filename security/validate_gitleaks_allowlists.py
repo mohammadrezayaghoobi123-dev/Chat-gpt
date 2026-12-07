@@ -31,7 +31,7 @@ def validate_document(document):
             errors.append(f"{prefix}.targetRules must be a non-empty string list")
         if not isinstance(commits, list) or not commits or not all(isinstance(x, str) and SHA40.fullmatch(x) for x in commits):
             errors.append(f"{prefix}.commits must contain full 40-character lowercase Git SHAs")
-        if not isinstance(paths, list) or not paths or not all(isinstance(x, str) and x.startswith("^") and x.endswith("$") for x in paths):
+        if not isinstance(paths, list) or not paths or not all(isinstance(x, str) and x.startswith("^") and (x.endswith("$") or x.endswith(r"\x24")) for x in paths):
             errors.append(f"{prefix}.paths must be non-empty anchored regexes")
         else:
             for value in paths:

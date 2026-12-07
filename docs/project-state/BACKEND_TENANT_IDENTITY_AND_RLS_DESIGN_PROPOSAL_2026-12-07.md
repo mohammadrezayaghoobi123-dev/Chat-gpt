@@ -46,6 +46,38 @@ A bounded repository inventory was performed against the Backend PR #19 candidat
 
 **Implementation consequence:** do not wire a speculative `TenantDirectory` interface or invent an issuer. T0 remains blocked until an existing external authority is evidenced or an explicit owner-approved identity issuer is designed and provisioned. The Hub must not derive tenant authority from tool arguments, source metadata or its own process-wide API key.
 
+
+## 2.2 Existing platform TenantDirectory and authentication integration
+
+A second source review against the PR #606 base Main commit `c17d5385a62d2d1ea3be7ff7577b52be7ffafb8b` found an existing TenantDirectory in the Cloud Engineering Connector. This materially changes the architecture recommendation: do not create a second tenant membership/policy authority.
+
+Exact source artifacts:
+
+- `cloud-engineering-connector/identity/tenant-directory.js` blob `2551e635a9189702dd5dfadabef62e783ee15571`: Durable Object with tenant memberships, active/suspended/revoked status, membership versions, project policy rules, policy scope epochs, default-deny decisions, and append-only audit events.
+- `cloud-engineering-connector/identity/tenant-context.js` blob `e37f6db402505f028f367f15294b72d4ccc876f9`: `resolvePrincipal` accepts only an injected trusted authenticator result; supports an OIDC issuer+subject-derived human principal shape and an explicitly separate service-principal adapter. `resolveTenantContext` checks active membership and version; `authorizeProjectAction` binds a policy decision to principal, tenant, project, action, resource digest and membership version.
+- `cloud-engineering-connector/identity/tenant-directory-adapter.js` blob `a0efff296235b6b52ab6fcd568f1f0858744b84b`: resolves a Durable Object stub by selected tenant and checks every call against the bound tenant.
+- `cloud-engineering-connector/identity/tenant-directory-assertion.js` blob `a97a1504b6bed1d1a6fbc1548d5ba0462ee1bc3f`: HMAC assertion is specifically for privileged TenantDirectory provisioning operations (`upsertMembership`, `revokeMembership`, `upsertProjectPolicy`), audience `tenant-directory`, subject `tenant-directory-provisioner`, with target digest and 60-second lifetime. It is **not** a user authentication token or a Backend runtime tenant grant and must not be repurposed as one.
+- `cloud-engineering-connector/worker.js` blob `8911b4fc7df279ecbea7689506e0f814b2414dff`: `create_change_pr` uses the Directory for the authenticated service principal, membership and exact project policy before the first GitHub API call. The tenant selector comes from tool arguments but is only a selector; the Directory remains authoritative for membership.
+- `cloud-engineering-connector/index.js` exports the TenantDirectory Durable Object; `wrangler.toml` blob `29017471a2589d8dfae43318df1dc39418c57d9a` declares TenantDirectory bindings in production and Staging config. This is source configuration, not proof of deployed bindings or live data.
+- `cloud-engineering-connector/identity/oauth-provider.js` blob `a05ae52df029e3d4e6644a4c21e1470086248ec7` is an OAuth provider scaffold. Its default `/authorize` handler returns HTTP 503 with “Interactive sign-in is not configured yet.” The inspected Worker entrypoint does not import or call `createOAuthProvider`; repository code search returned no call site.
+- The active Worker request path currently validates one `MCP_AUTH_TOKEN` and maps it to `service:shared-mcp-bearer`. It does not derive a human principal from OIDC. The OIDC-shaped branch in `resolvePrincipal` is a reusable contract, not evidence that an upstream OIDC verifier is wired.
+- The existing MCP Hub independently uses one process-wide `BRAIN_API_KEY` equal to Backend `BRAIN_API_TOKEN`; it does not propagate per-caller identity to Backend.
+
+**Refined conclusion:** TenantDirectory is an existing project membership/policy authority in the Cloud Engineering Connector and is already code-wired for one privileged project operation under a shared service principal. It is not currently an end-to-end human identity provider, nor is it integrated with Backend BrainEntry authorization or the MCP Hub's static Backend credential. The gap is therefore **identity authentication and assertion propagation across Worker → MCP Hub/Backend**, not absence of a TenantDirectory implementation.
+
+### 2.3 Refined target integration (proposal, not approved)
+
+1. Reuse the existing TenantDirectory as the canonical membership and project-policy authority; do not create a duplicate tenant registry in Backend or Hub.
+2. Complete and verify the existing OAuth/OIDC human authentication path first. Until the authorization handler, upstream issuer/JWKS validation, consent, token lifecycle and Worker integration are implemented and tested, the only evidenced Worker principal remains `service:shared-mcp-bearer`.
+3. After trusted authentication, use `resolveTenantContext` and Directory policy checks to bind a request to one active principal, tenant, project/action and membership/policy versions. The caller-supplied tenant selector is never authority.
+4. Define a separate, short-lived, request-bound assertion from the trusted Worker/gateway to Backend. It must bind issuer, audience, principal, tenant, scopes/action, HTTP method, canonical path, body/request digest, membership ID/version, policy decision ID/version/epoch, issued-at, expiry and unique JTI. Backend verifies it before any BrainEntry operation and derives tenant only from the verified assertion.
+5. Prefer an asymmetric signing design (for example, Ed25519 with pinned algorithm and key ID) so Backend receives verification keys but cannot mint tenant grants. Key custody, rotation, revocation, issuer identity and replay semantics must be explicitly designed. Do not reuse the HMAC TenantDirectory admin-provisioning key set.
+6. Replace the Hub's static process-wide Backend credential with a request-scoped trusted assertion handoff, or route Brain API operations through a gateway that enforces the same assertion. A process-wide shared API token cannot establish per-user isolation.
+7. Only after the trust bridge is proven, implement tenant-scoped DB persistence/query/RLS and legacy-data quarantine in Backend. TenantDirectory authorization does not by itself protect a directly reachable Backend API.
+8. Keep the existing BrainEntry body contract stable where possible; any Authorization semantics, new header, gateway route or token audience change requires explicit protected-contract review and additive migration/compatibility tests.
+
+This proposal does not claim that cross-Worker/Backend assertion signing, live OIDC, or a request-scoped Hub handoff currently exists.
+
 ## 3. Trust model — decision still required
 
 ### 3.1 Invariants
@@ -64,7 +96,7 @@ A bounded repository inventory was performed against the Backend PR #19 candidat
 | A. Tenant-bound credential registry | Keep the existing `Authorization: Bearer` header shape; resolve the presented opaque credential through a server-side registry to an immutable principal, tenant, scopes, expiry and revocation state. Store only a strong one-way verifier/hash of the secret. | Additive to the HTTP contract; no tenant field from the caller; simple migration path for service-to-service clients. | Requires credential issuance, secure storage, rotation, revocation, per-tenant lifecycle and a plan to retire the global shared token. |
 | B. Signed identity assertion | A trusted identity authority issues a short-lived signed assertion containing issuer, audience, subject, tenant, scopes, issued-at, expiry, token ID and key ID. Backend validates signature, algorithm allowlist, issuer, audience, time bounds, revocation policy and tenant membership. | Strong separation of identity from application data; short-lived credentials; central membership and key rotation. | Requires a proven issuer, signing-key lifecycle, JWKS/key distribution, clock-skew policy and revocation semantics. Existing platform TenantDirectory must not be assumed to issue such assertions until source evidence proves it. |
 
-**Recommendation:** preserve the existing Bearer header shape while evaluating mechanism A as a backwards-compatible bridge; prefer mechanism B as the strategic target only if a trusted issuer and key lifecycle are demonstrated. This is not an owner-approved selection. The legacy single global token must not silently remain a multi-tenant bypass.
+**Recommendation (refined):** reuse the existing platform TenantDirectory for membership and policy; do not duplicate it. First complete a trusted OIDC human-authentication path (currently scaffolded but not wired), then design a request-bound signed assertion from the trusted Worker/gateway to Backend and replace the Hub's process-wide shared Backend token with request-scoped identity propagation. Mechanism A (tenant-bound credentials) remains a possible service-client compatibility path only if independently approved. Mechanism B must be an actual verified OIDC issuer, not the current OAuth scaffold. No option is owner-approved. The legacy global token must not silently remain a multi-tenant bypass.
 
 ### 3.3 Required owner decisions before implementation
 

@@ -148,7 +148,7 @@ jobs:
                       max_line_number = line_number
 
               exceptional_line_offsets = []
-              terminator_matches = list(re.finditer(rb"\\r\\n|\\r|\\n", data))
+              terminator_matches = list(re.finditer(rb"\r\n|\r|\n", data))
               terminator_order = []
               for match in terminator_matches:
                   kind = match.group()
@@ -169,7 +169,7 @@ jobs:
                       reasons.append("non_dominant_line_ending")
                   if bom in line:
                       reasons.append("utf8_bom")
-                  if b"\\x00" in line:
+                  if b"\x00" in line:
                       reasons.append("nul_byte")
                   if reasons:
                       exceptional_line_offsets.append({
@@ -185,7 +185,7 @@ jobs:
                   final_line = data[line_start:]
                   if bom in final_line:
                       reasons.append("utf8_bom")
-                  if b"\\x00" in final_line:
+                  if b"\x00" in final_line:
                       reasons.append("nul_byte")
                   exceptional_line_offsets.append({
                       "line_number": line_number,

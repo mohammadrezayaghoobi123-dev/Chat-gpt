@@ -620,34 +620,57 @@ export default {
       const idempotencyScope = await digestText(JSON.stringify([
         expected.tenantId, expected.projectId, expected.taskId, expected.idempotencyKeyDigest,
       ]));
-      const registryResponse = await registry.fetch(new Request("https://issuance-registry.internal/v1/consume", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          idempotencyScope,
-          requestDigest: verified.requestDigest,
-          grantJti: expected.jti,
-          schedulerJti: decodeVerifiedProofJti(body.schedulerAssertion),
-          directoryJti: decodeVerifiedProofJti(body.directoryReceipt),
-          admissionId: expected.admissionId,
-          expiresAt: expected.expiresAt,
-          keysetVersions: signerConfig.keysetVersions,
-          keysetFingerprints,
-          proofKeyStatuses: {
-            scheduler: { keyId: schedulerKid, ...schedulerStatuses[schedulerKid] },
-            directory: { keyId: directoryKid, ...directoryStatuses[directoryKid] },
-          },
-          token: grant,
-        }),
-      }));
-      const registryResult = await registryResponse.json();
+      let registryResponse;
+      try {
+        registryResponse = await registry.fetch(new Request("https://issuance-registry.internal/v1/consume", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            idempotencyScope,
+            requestDigest: verified.requestDigest,
+            grantJti: expected.jti,
+            schedulerJti: decodeVerifiedProofJti(body.schedulerAssertion),
+            directoryJti: decodeVerifiedProofJti(body.directoryReceipt),
+            admissionId: expected.admissionId,
+            expiresAt: expected.expiresAt,
+            keysetVersions: signerConfig.keysetVersions,
+            keysetFingerprints,
+            proofKeyStatuses: {
+              scheduler: { keyId: schedulerKid, ...schedulerStatuses[schedulerKid] },
+              directory: { keyId: directoryKid, ...directoryStatuses[directoryKid] },
+            },
+            token: grant,
+          }),
+        }));
+      } catch {
+        return jsonError(503, "ISSUANCE_REGISTRY_UNAVAILABLE", "The durable issuance registry could not be reached.");
+      }
+
+      let registryResult;
+      try {
+        registryResult = await registryResponse.json();
+      } catch {
+        return jsonError(503, "ISSUANCE_REGISTRY_UNAVAILABLE", "The durable issuance registry returned an invalid response.");
+      }
       if (!registryResponse.ok) {
-        return jsonError(registryResponse.status, registryResult?.error?.code ?? "ISSUANCE_REJECTED",
-          "The admission could not be issued because its identity or proof was already consumed.");
+        const fallbackCode = registryResponse.status >= 500
+          ? "ISSUANCE_REGISTRY_UNAVAILABLE" : "ISSUANCE_REJECTED";
+        return jsonError(registryResponse.status, registryResult?.error?.code ?? fallbackCode,
+          "The admission could not be issued because its identity, proof, or registry state was rejected.");
+      }
+      if (!isRecord(registryResult) || typeof registryResult.grant !== "string" ||
+          typeof registryResult.replayed !== "boolean") {
+        return jsonError(503, "ISSUANCE_REGISTRY_UNAVAILABLE", "The durable issuance registry returned an invalid record.");
       }
       const returnedKeyId = registryResult.grant.split(".")[1];
-      const returnedClaims = decodeTaskAdmissionGrantClaims(registryResult.grant).claims;
-      const grantDigest = await taskAdmissionGrantDigest(registryResult.grant);
+      let returnedClaims;
+      let grantDigest;
+      try {
+        returnedClaims = decodeTaskAdmissionGrantClaims(registryResult.grant).claims;
+        grantDigest = await taskAdmissionGrantDigest(registryResult.grant);
+      } catch {
+        return jsonError(503, "ISSUANCE_REGISTRY_UNAVAILABLE", "The durable issuance registry returned an invalid Grant.");
+      }
 
       // The registry transaction may complete before proof or Signer grace
       // expires, while this response path is still awaiting storage/network

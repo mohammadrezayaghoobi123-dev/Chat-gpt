@@ -2,7 +2,7 @@
 set -Eeuo pipefail
 umask 077
 
-GITLEAKS_BIN="${GITLEAKS_BIN:-/tmp/gitleaks-8.30.1/gitleaks}"
+GITLEAKS_BIN="${GITLEAKS_BIN:-$PWD/.tools/gitleaks}"
 PYTHON_BIN="${PYTHON_BIN:-python3}"
 VALIDATOR_SCRIPT="${VALIDATOR_SCRIPT:-security/validate_gitleaks_allowlists.py}"
 NECESSITY_MANIFEST="${NECESSITY_MANIFEST:-security/gitleaks-necessity-manifest.json}"
@@ -23,8 +23,8 @@ fi
 # Baseline findings and operational errors are both hard stops.
 # Emit only redacted-safe source coordinates so an operator can adjudicate the
 # finding without ever printing Secret, Match, Line, author, or commit message.
-if [ "$baseline_status" -ne 0 ]; then
-  if [ -s "$full_report" ]; then
+if [[ "$baseline_status" -ne 0 ]]; then
+  if [[ -s "$full_report" ]]; then
     python3 - "$full_report" <<'PY'
 import json
 import pathlib
@@ -97,24 +97,22 @@ PY
   exit "$baseline_status"
 fi
 
-if [ ! -s "$full_report" ]; then
+if [[ ! -s "$full_report" ]]; then
   echo "Full-history baseline report is missing or empty" >&2
   exit 1
 fi
 "$PYTHON_BIN" "$VALIDATOR_SCRIPT" --baseline-report "$full_report"
 
 echo "full-history baseline: PASS"
-if [ -f "$NECESSITY_MANIFEST" ]; then
+if [[ -f "$NECESSITY_MANIFEST" ]]; then
   "$PYTHON_BIN" security/gitleaks_necessity_matrix.py \
     --config .gitleaks.toml \
     --repo-root . \
-    --gitleaks-bin "$GITLEAKS_BIN" \
     --manifest "$NECESSITY_MANIFEST"
 else
   "$PYTHON_BIN" security/gitleaks_necessity_matrix.py \
     --config .gitleaks.toml \
     --repo-root . \
-    --gitleaks-bin "$GITLEAKS_BIN" \
     --discover-line-exceptions
   echo "NECESSITY_NOT_RUN: UNKNOWN — the independent full-coordinate manifest still requires source review; the 15-scan legacy matrix is gated until that manifest is committed."
 fi

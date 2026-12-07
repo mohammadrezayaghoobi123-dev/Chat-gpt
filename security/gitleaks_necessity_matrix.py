@@ -6,6 +6,7 @@ import os
 import pathlib
 import re
 import subprocess
+import stat
 import sys
 import tempfile
 import tomllib
@@ -29,6 +30,59 @@ IDENTITY_FIELDS = (
 )
 EXPECTED_LEGACY_ALLOWLISTS = 14
 EXPECTED_LINE_FINDINGS = len(EXPECTED_LINE_EXCEPTIONS)
+
+REPOSITORY_ROOT = pathlib.Path(__file__).resolve().parents[1]
+GITLEAKS_BINARY = REPOSITORY_ROOT / ".tools" / "gitleaks"
+
+
+def validate_private_executable(path: pathlib.Path | str) -> pathlib.Path:
+    """Accept only a real executable in a current-user-owned, non-publicly-writable directory."""
+    candidate = pathlib.Path(path)
+    if not candidate.is_absolute():
+        raise RuntimeError("Gitleaks binary path must be absolute")
+    try:
+        resolved = candidate.resolve(strict=True)
+        if resolved != candidate:
+            raise RuntimeError("Gitleaks binary path must not traverse symlinks or parent aliases")
+        directory_stat = resolved.parent.stat()
+        executable_stat = resolved.stat()
+    except OSError as exc:
+        raise RuntimeError("Gitleaks binary is unavailable") from exc
+
+    if not stat.S_ISDIR(directory_stat.st_mode) or not stat.S_ISREG(executable_stat.st_mode):
+        raise RuntimeError("Gitleaks binary must be a regular file in a real directory")
+    writable_by_others = stat.S_IWGRP | stat.S_IWOTH
+    if directory_stat.st_mode & writable_by_others or executable_stat.st_mode & writable_by_others:
+        raise RuntimeError("Gitleaks binary directory and file must not be group/world writable")
+    get_uid = getattr(os, "getuid", None)
+    if get_uid is not None:
+        uid = get_uid()
+        if directory_stat.st_uid != uid or executable_stat.st_uid != uid:
+            raise RuntimeError("Gitleaks binary directory and file must be owned by the current user")
+    if not os.access(resolved, os.X_OK):
+        raise RuntimeError("Gitleaks binary is not executable")
+    return resolved
+
+
+def resolve_repository_file(value: str, repo_root: pathlib.Path, label: str) -> pathlib.Path:
+    """Resolve a regular repository file while rejecting symlinks and root escapes."""
+    root = pathlib.Path(repo_root).resolve(strict=True)
+    candidate = pathlib.Path(value)
+    if not candidate.is_absolute():
+        candidate = root / candidate
+    if candidate.is_symlink():
+        raise ValueError(f"{label} must not be a symlink")
+    try:
+        resolved = candidate.resolve(strict=True)
+    except OSError as exc:
+        raise ValueError(f"{label} is unavailable") from exc
+    try:
+        resolved.relative_to(root)
+    except ValueError as exc:
+        raise ValueError(f"{label} must remain inside repository root") from exc
+    if not resolved.is_file():
+        raise ValueError(f"{label} must be a regular file")
+    return resolved
 
 
 def _git_config(repo_root: pathlib.Path) -> dict:
@@ -383,15 +437,15 @@ def reachable_commit_ids(repo_root: pathlib.Path) -> set[str]:
 
 def run_gitleaks_scan(
     *,
-    gitleaks_bin: str,
     repo_root: pathlib.Path,
     config_path: pathlib.Path,
     report_path: pathlib.Path,
     allow_clean: bool = False,
 ) -> list[dict]:
-    """Run one private, unredacted scan; never return or print secret-bearing diagnostics."""
+    """Run one private, unredacted scan with the repository-pinned Gitleaks executable."""
+    gitleaks_binary = validate_private_executable(GITLEAKS_BINARY)
     command = [
-        gitleaks_bin, "git",
+        str(gitleaks_binary), "git",
         "--config", str(config_path),
         "--exit-code", "2",
         "--report-format", "json",
@@ -403,6 +457,7 @@ def run_gitleaks_scan(
         result = subprocess.run(
             command,
             cwd=repo_root,
+            shell=False,
             env=_clean_git_environment(),
             capture_output=True,
             text=True,
@@ -438,7 +493,6 @@ def run_discovery(
     *,
     config: dict,
     repo_root: pathlib.Path,
-    gitleaks_bin: str,
     work_dir: pathlib.Path,
 ) -> list[dict]:
     reduced = build_necessity_config(config)
@@ -446,7 +500,6 @@ def run_discovery(
     report_path = work_dir / "line-exceptions-report.json"
     write_toml_config(reduced, config_path)
     report = run_gitleaks_scan(
-        gitleaks_bin=gitleaks_bin,
         repo_root=repo_root,
         config_path=config_path,
         report_path=report_path,
@@ -459,7 +512,6 @@ def run_full_matrix(
     config: dict,
     manifest: object,
     repo_root: pathlib.Path,
-    gitleaks_bin: str,
     work_dir: pathlib.Path,
 ) -> dict:
     """Run one 23-line exception scan plus 15 single-legacy-entry removal scans."""
@@ -468,7 +520,6 @@ def run_full_matrix(
     line_report_path = work_dir / "line-exceptions-report.json"
     write_toml_config(reduced, line_config)
     line_report = run_gitleaks_scan(
-        gitleaks_bin=gitleaks_bin,
         repo_root=repo_root,
         config_path=line_config,
         report_path=line_report_path,
@@ -502,7 +553,6 @@ def run_full_matrix(
 
         write_toml_config(variant, variant_path)
         report = run_gitleaks_scan(
-            gitleaks_bin=gitleaks_bin,
             repo_root=repo_root,
             config_path=variant_path,
             report_path=report_path,
@@ -540,19 +590,16 @@ def main() -> int:
     )
     parser.add_argument("--config", default=".gitleaks.toml")
     parser.add_argument("--repo-root", default=".")
-    parser.add_argument("--gitleaks-bin", default=os.environ.get(
-        "GITLEAKS_BIN", "/tmp/gitleaks-8.30.1/gitleaks"
-    ))
     parser.add_argument("--manifest", default=None)
     parser.add_argument("--discover-line-exceptions", action="store_true")
     args = parser.parse_args()
 
-    repo_root = pathlib.Path(args.repo_root).resolve()
-    config_path = pathlib.Path(args.config).resolve()
+    repo_root = pathlib.Path(args.repo_root).resolve(strict=True)
     try:
+        config_path = resolve_repository_file(args.config, repo_root, "configuration")
         with config_path.open("rb") as handle:
             config = tomllib.load(handle)
-    except (OSError, tomllib.TOMLDecodeError) as exc:
+    except (OSError, ValueError, tomllib.TOMLDecodeError) as exc:
         print(f"Necessity configuration load failed: {type(exc).__name__}", file=sys.stderr)
         return 2
 
@@ -573,7 +620,6 @@ def main() -> int:
                 identities = run_discovery(
                     config=config,
                     repo_root=repo_root,
-                    gitleaks_bin=args.gitleaks_bin,
                     work_dir=work_dir,
                 )
                 print(
@@ -585,13 +631,13 @@ def main() -> int:
                 return 0
 
             try:
-                with pathlib.Path(args.manifest).open("r", encoding="utf-8") as handle:
+                manifest_path = resolve_repository_file(args.manifest, repo_root, "manifest")
+                with manifest_path.open("r", encoding="utf-8") as handle:
                     manifest = json.load(handle)
                 summary = run_full_matrix(
                     config=config,
                     manifest=manifest,
                     repo_root=repo_root,
-                    gitleaks_bin=args.gitleaks_bin,
                     work_dir=work_dir,
                 )
             except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError, RuntimeError) as exc:

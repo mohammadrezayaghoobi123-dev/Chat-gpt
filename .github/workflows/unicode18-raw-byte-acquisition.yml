@@ -818,6 +818,28 @@ jobs:
                   with self.assertRaisesRegex(ValueError, "invalid Content-Length"):
                       validate_content_length("unknown", 12)
 
+              def test_redirect_handler_rejects_untrusted_origins_before_following(self):
+                  handler_type = globals().get("PinnedUnicodeRedirectHandler")
+                  self.assertIsNotNone(handler_type, "pinned redirect handler is not implemented")
+                  handler = handler_type()
+                  request = urllib.request.Request(ROOT + "PropList.txt")
+
+                  for target in (
+                      "https://attacker.example/PropList.txt",
+                      "http://www.unicode.org/Public/18.0.0/ucd/PropList.txt",
+                      "https://www.unicode.org:8443/Public/18.0.0/ucd/PropList.txt",
+                      "https://www.unicode.org/Public/18.0.0/ucd/Other.txt",
+                      "https://www.unicode.org/Public/18.0.0/ucd/PropList.txt?mirror=1",
+                  ):
+                      with self.subTest(target=target), self.assertRaisesRegex(ValueError, "redirect"):
+                          handler.redirect_request(request, None, 302, "Found", {}, target)
+
+                  allowed = handler.redirect_request(
+                      request, None, 302, "Found", {}, ROOT + "PropList.txt"
+                  )
+                  self.assertIsNotNone(allowed)
+                  self.assertEqual(allowed.full_url, request.full_url)
+
               def test_tls_context_requires_certificate_and_hostname_verification(self):
                   self.assertEqual(TLS_CONTEXT.verify_mode, ssl.CERT_REQUIRED)
                   self.assertTrue(TLS_CONTEXT.check_hostname)

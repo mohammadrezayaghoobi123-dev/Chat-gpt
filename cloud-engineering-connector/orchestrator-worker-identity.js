@@ -148,7 +148,7 @@ export async function verifyWorkerAssertion(keySet, token, expected) {
     const isLeaseRenewalReservation = expected.role === "agent" && expected.operation === "reserveLeaseRenewal";
     const isClaimOperation = expected.role === "agent" && expected.operation === "claimTask";
     const isSchedulerReconciliation = expected.role === "system" && expected.subject === "orchestrator-scheduler" && expected.operation === "reconcileTaskAdmission";
-    if (isStartReservation || isLeaseRenewalReservation
+    if (isStartReservation || isLeaseRenewalReservation || isSchedulerReconciliation
       ? !REQUEST_DIGEST.test(expected.requestDigest ?? "")
       : expected.requestDigest !== undefined) throw reject();
     if (isLeaseRenewalReservation
@@ -266,6 +266,7 @@ export async function createScheduledWorkerAssertion(keySet, activeKid, expected
     const isOutboxReceipt = expected.role === "consumer" && expected.operation === "recordOutboxReceipt";
     const isSchedulerReconciliation = expected.role === "system" && expected.subject === "orchestrator-scheduler" && expected.operation === "reconcileTaskAdmission";
     const receiptScope = isOutboxReceipt ? outboxReceiptScope(expected) : {};
+    if (isSchedulerReconciliation ? !REQUEST_DIGEST.test(expected.requestDigest ?? "") : expected.requestDigest !== undefined) throw reject();
     const claims = {
       v: isOutboxReceipt ? 2 : 1,
       iss: ISSUER,

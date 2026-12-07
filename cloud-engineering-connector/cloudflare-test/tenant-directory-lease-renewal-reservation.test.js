@@ -34,6 +34,12 @@ async function adminAssertion(operation, tenantId, nowMs, target) {
   });
 }
 
+function decodeBase64Url(value) {
+  const normalized = value.replace(/-/g, "+").replace(/_/g, "/");
+  const binary = atob(normalized + "=".repeat((4 - normalized.length % 4) % 4));
+  return Uint8Array.from(binary, character => character.charCodeAt(0));
+}
+
 async function sha256(value) {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
   return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
@@ -164,6 +170,65 @@ describe("TenantDirectory serialized Lease-renewal reservations", () => {
       requestDigest: input.requestDigest,
     });
     expect(first.createdAt).toEqual(expect.any(Number));
+    expect(first).toMatchObject({
+      permitIssued: true,
+      leaseRenewalPermitKey: {
+        algorithm: "Ed25519",
+        status: "active",
+        keyId: expect.any(String),
+        publicKey: expect.any(String),
+      },
+      leaseRenewalPermitIssuedAt: expect.any(Number),
+      leaseRenewalPermitExpiresAt: expect.any(Number),
+      leaseRenewalPermitJti: expect.stringMatching(/^lrp-/),
+    });
+    expect(first.leaseRenewalPermit).toMatch(/^lrp1\\.[A-Za-z0-9._-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+$/);
+    const permitParts = first.leaseRenewalPermit.split(".");
+    const claimsText = new TextDecoder().decode(decodeBase64Url(permitParts[2]));
+    const claims = JSON.parse(claimsText);
+    expect(claims).toMatchObject({
+      v: 1,
+      iss: "tenant-directory",
+      aud: "orchestrator-ledger",
+      sub: principalId,
+      tenantId,
+      projectId,
+      taskId,
+      taskDigest: input.taskDigest,
+      membershipId,
+      membershipVersion: 1,
+      workerId: input.workerId,
+      action: input.action,
+      taskVersion: input.taskVersion,
+      taskState: input.taskState,
+      leaseWorkerId: input.leaseWorkerId,
+      leaseGeneration: input.leaseGeneration,
+      leaseUntil: input.leaseUntil,
+      leaseMs: input.leaseMs,
+      renewalOperationId: input.renewalOperationId,
+      leaseRenewalReservationId: input.leaseRenewalReservationId,
+      requestDigest: input.requestDigest,
+    });
+    expect(claims.jti).toBe(first.leaseRenewalPermitJti);
+    expect(claims.exp - claims.iat).toBeLessThanOrEqual(30);
+    expect(claims.exp * 1000).toBeLessThanOrEqual(first.expiresAt);
+    const publicKeyBytes = Uint8Array.from(
+      atob(first.leaseRenewalPermitKey.publicKey),
+      character => character.charCodeAt(0),
+    );
+    const publicKey = await crypto.subtle.importKey(
+      "raw", publicKeyBytes, { name: "Ed25519" }, false, ["verify"],
+    );
+    const signatureBytes = decodeBase64Url(permitParts[3]);
+    const validSignature = await crypto.subtle.verify(
+      { name: "Ed25519" },
+      publicKey,
+      signatureBytes,
+      new TextEncoder().encode(permitParts.slice(0, 3).join(".")),
+    );
+    expect(validSignature).toBe(true);
+    publicKeyBytes.fill(0);
+    signatureBytes.fill(0);
 
     const exactRetry = await makeRenewalInput({
       tenantId, projectId, taskId, principalId, membershipId,
@@ -179,7 +244,12 @@ describe("TenantDirectory serialized Lease-renewal reservations", () => {
       leaseRenewalReservationId: first.leaseRenewalReservationId,
       requestDigest: first.requestDigest,
       createdAt: first.createdAt,
+      permitIssued: true,
+      leaseRenewalPermitKey: { keyId: first.leaseRenewalPermitKey.keyId },
     });
+    expect(replay.leaseRenewalPermit).toMatch(/^lrp1\\./);
+    expect(replay.leaseRenewalPermit).not.toBe(first.leaseRenewalPermit);
+    expect(replay.leaseRenewalPermitJti).not.toBe(first.leaseRenewalPermitJti);
 
     await runInDurableObject(stub, instance => {
       const sql = instance.ctx.storage.sql;
@@ -206,6 +276,55 @@ describe("TenantDirectory serialized Lease-renewal reservations", () => {
         input.leaseRenewalReservationId,
       )).toThrow();
     });
+  });
+
+  it("recovers a committed renewal reservation after the Admission Signer becomes available", async () => {
+    const tenantId = "tenant-renew-signer-outage";
+    const projectId = "project-renew-signer-outage";
+    const taskId = "task-renew-signer-outage";
+    const principalId = "principal-renew-signer-outage";
+    const { adapters, stub, membershipId } = await provisionMembership(tenantId, principalId);
+    const input = await makeRenewalInput({
+      tenantId, projectId, taskId, principalId, membershipId,
+    });
+
+    let originalSigner;
+    await runInDurableObject(stub, instance => {
+      originalSigner = instance.env.ADMISSION_SIGNER;
+      expect(typeof originalSigner?.fetch).toBe("function");
+      instance.env.ADMISSION_SIGNER = {
+        fetch: async () => { throw new Error("synthetic renewal signer outage"); },
+      };
+    });
+
+    const unavailable = await adapters.leaseRenewalStore.reserveLeaseRenewal(input);
+    expect(unavailable).toMatchObject({
+      reserved: true,
+      replay: false,
+      leaseRenewalReservationId: input.leaseRenewalReservationId,
+      permitIssued: false,
+      leaseRenewalPermit: null,
+      permitErrorCode: "LEASE_RENEWAL_SIGNER_UNAVAILABLE",
+    });
+
+    await runInDurableObject(stub, instance => {
+      expect(instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM tenant_directory_lease_renewal_reservations WHERE lease_renewal_reservation_id=?",
+        input.leaseRenewalReservationId,
+      ).one().count).toBe(1);
+      instance.env.ADMISSION_SIGNER = originalSigner;
+    });
+
+    const recovered = await adapters.leaseRenewalStore.reserveLeaseRenewal(input);
+    expect(recovered).toMatchObject({
+      reserved: true,
+      replay: true,
+      leaseRenewalReservationId: input.leaseRenewalReservationId,
+      requestDigest: input.requestDigest,
+      permitIssued: true,
+      leaseRenewalPermitJti: expect.stringMatching(/^lrp-/),
+    });
+    expect(recovered.leaseRenewalPermit).toMatch(/^lrp1\\./);
   });
 
   it("denies a first reservation when membership revocation has already entered its serialized transition", async () => {

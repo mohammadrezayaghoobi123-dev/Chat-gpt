@@ -39,6 +39,11 @@ class GitleaksAllowlistIntegrityTests(unittest.TestCase):
         data["allowlists"][0]["paths"] = ["cloud-engineering-connector/.*"]
         self.assertTrue(any(".paths" in x for x in validate_document(data)))
 
+    def test_rejects_anchored_but_unbounded_path(self):
+        data = copy.deepcopy(self.document)
+        data["allowlists"][0]["paths"] = ["^cloud-engineering-connector/.*$"]
+        self.assertTrue(any("unbounded wildcard" in x for x in validate_document(data)))
+
     def test_rejects_duplicate_even_if_description_differs(self):
         data = copy.deepcopy(self.document)
         duplicate = copy.deepcopy(data["allowlists"][-1])

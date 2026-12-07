@@ -448,6 +448,7 @@ describe("Admission Signer isolated Ed25519 service", () => {
       expected,
       AUTH_KEY_POLICY,
     );
+    expect(assertion.startsWith("tds2.")).toBe(true);
     await expect(verifyTenantDirectorySignerAssertion(
       AUTH_KEY_SET,
       assertion,

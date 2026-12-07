@@ -1,6 +1,7 @@
 import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { sha256Canonical } from "../orchestrator-protocol.js";
 import {
   createAgentWorkerAssertion,
 } from "../orchestrator-worker-identity.js";
@@ -140,6 +141,157 @@ describe("OrchestratorLedger Lease renewal eligibility and fencing", () => {
         "SELECT COUNT(*) AS count FROM orchestrator_lease_renewal_receipts WHERE lease_renewal_reservation_id = ?",
         first.leaseRenewalReservationId,
       ).one().count).toBe(1);
+    });
+  });
+
+  it("consumes a reserve-first renewal Permit after revocation and Ledger fence projection", async () => {
+    const ledger = ledgerFor("lease-renewal-reserve-first-revocation");
+    const { registry } = await configureMembershipRevocationTransitionSigner(
+      TENANT_ID,
+      "renewal-reserve-first-key",
+      { configureLedger: false },
+    );
+    await runInDurableObject(ledger, async instance => {
+      const taskId = "reserve-first-revocation-task";
+      await createScheduledTask(instance, taskId);
+      const claimNow = NOW + 1;
+      expect(await claim(instance, taskId, claimNow))
+        .toMatchObject({ claimed: true, leaseGeneration: 1 });
+
+      instance.env.TENANT_AUTHORIZATION_TRANSITION_PUBLIC_KEYS = registry;
+      const renewalNow = Date.now() + 1_000;
+      const renewalClock = vi.spyOn(Date, "now").mockReturnValue(renewalNow);
+      try {
+        const task = instance.getTask({ taskId, tenantId: TENANT_ID, projectId: PROJECT_ID });
+        const admission = instance.ctx.storage.sql.exec(
+          "SELECT principal_id, membership_id, membership_version, action, task_digest " +
+            "FROM orchestrator_task_admission_receipts WHERE task_id=? AND tenant_id=? AND project_id=?",
+          taskId, TENANT_ID, PROJECT_ID,
+        ).one();
+        const lease = persistedLease(instance, taskId);
+        const leaseMs = 60_000;
+        const renewalOperationId = "renewal-operation-reserve-first-revocation-0001";
+        const requestIdentity = {
+          tenantId: TENANT_ID,
+          projectId: PROJECT_ID,
+          taskId,
+          principalId: admission.principal_id,
+          membershipId: admission.membership_id,
+          membershipVersion: admission.membership_version,
+          workerId: WORKER_ID,
+          action: admission.action,
+          taskDigest: admission.task_digest,
+          taskVersion: task.version,
+          taskState: task.state,
+          leaseWorkerId: lease.worker_id,
+          leaseGeneration: lease.lease_generation,
+          leaseUntil: lease.lease_until,
+          leaseMs,
+          renewalOperationId,
+        };
+        const leaseRenewalReservationId = "lr-" + await sha256Canonical(requestIdentity);
+        const request = { ...requestIdentity, leaseRenewalReservationId };
+        const requestDigest = await sha256Canonical(request);
+        const directoryAssertion = await createAgentWorkerAssertion(KEY_SET, "test", {
+          subject: "orchestrator-ledger",
+          operation: "reserveLeaseRenewal",
+          tenantId: TENANT_ID,
+          projectId: PROJECT_ID,
+          taskId,
+          requestDigest,
+          leaseRenewalReservationId,
+          nowMs: renewalNow,
+        });
+        const directory = createTenantDirectoryAdapters(env.TENANT_DIRECTORY, TENANT_ID);
+        const initialReservation = await directory.leaseRenewalStore.reserveLeaseRenewal({
+          ...request,
+          assertion: directoryAssertion,
+          requestDigest,
+        });
+        expect(initialReservation).toMatchObject({
+          reserved: true,
+          replay: false,
+          permitIssued: true,
+          leaseRenewalReservationId,
+          requestDigest,
+        });
+        expect(typeof initialReservation.leaseRenewalPermit).toBe("string");
+
+        // The Directory reservation is the authorization linearization point.
+        // Revoke only after it commits, then project the revocation to Ledger.
+        const transitionId = "renewal-reserve-first-transition-0001";
+        const target = {
+          principalId: admission.principal_id,
+          expectedVersion: admission.membership_version,
+          transitionId,
+        };
+        const pending = await directory.provisioningStore.beginMembershipRevocation({
+          tenantId: TENANT_ID,
+          ...target,
+          now: renewalNow,
+          assertion: await createTenantDirectoryAdminAssertion(KEY_SET, "test", {
+            subject: "tenant-directory-provisioner",
+            operation: "beginMembershipRevocation",
+            tenantId: TENANT_ID,
+            projectId: null,
+            nowMs: renewalNow,
+            target,
+          }),
+        });
+        expect(pending).toMatchObject({
+          pending: true,
+          replay: false,
+          principalId: admission.principal_id,
+          membershipId: admission.membership_id,
+          transitionId,
+        });
+        const applied = await instance.applyMembershipRevocationFence({
+          transitionAssertion: pending.transitionAssertion,
+          now: renewalNow,
+        });
+        expect(applied).toMatchObject({ applied: true, replay: false, transitionId });
+        expect(instance.ctx.storage.sql.exec(
+          "SELECT membership_version FROM orchestrator_membership_authorization_fences " +
+            "WHERE tenant_id=? AND membership_id=?",
+          TENANT_ID, admission.membership_id,
+        ).one().membership_version).toBe(admission.membership_version + 1);
+
+        // A retry must replay the immutable Directory reservation before
+        // checking current membership, then consume its Permit exactly once.
+        const workerAssertion = await assertionFor("renewLease", taskId, renewalNow);
+        const renewalInput = {
+          taskId,
+          tenantId: TENANT_ID,
+          projectId: PROJECT_ID,
+          workerId: WORKER_ID,
+          workerAssertion,
+          leaseGeneration: 1,
+          leaseMs,
+          renewalOperationId,
+          now: renewalNow,
+        };
+        const renewed = await instance.renewLease(renewalInput);
+        expect(renewed, JSON.stringify(renewed)).toMatchObject({
+          renewed: true,
+          replay: false,
+          leaseGeneration: 1,
+          leaseRenewalReservationId,
+          requestDigest,
+        });
+        expect(renewed.leaseUntil).toBeGreaterThan(lease.lease_until);
+        expect(persistedLease(instance, taskId).lease_until).toBe(renewed.leaseUntil);
+        expect(instance.ctx.storage.sql.exec(
+          "SELECT COUNT(*) AS count FROM orchestrator_lease_renewal_receipts " +
+            "WHERE lease_renewal_reservation_id=?",
+          leaseRenewalReservationId,
+        ).one().count).toBe(1);
+
+        const exactReplay = await instance.renewLease(renewalInput);
+        expect(exactReplay).toEqual({ ...renewed, replay: true });
+        expect(persistedLease(instance, taskId).lease_until).toBe(renewed.leaseUntil);
+      } finally {
+        renewalClock.mockRestore();
+      }
     });
   });
 

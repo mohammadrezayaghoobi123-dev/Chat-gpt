@@ -564,6 +564,18 @@ def run_full_matrix(
     }
 
 
+def format_necessity_pass_summary(summary: dict) -> str:
+    necessity_scans = summary["total_necessity_scans"]
+    return (
+        "NECESSITY_MATRIX_PASS "
+        f"line_exception_findings={summary['line_exception_findings']} "
+        f"legacy_allowlists={summary['legacy_allowlists_proven']} "
+        f"reachable_commits={summary['reachable_commit_count']} "
+        f"necessity_scans={necessity_scans} "
+        f"full_workflow_scans={1 + necessity_scans}"
+    )
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(
         description="Run independently reviewed, full-coordinate Gitleaks allowlist necessity scans."
@@ -637,13 +649,7 @@ def main() -> int:
                         f"findings={result['findings']}"
                     )
                 return 3
-            print(
-                "NECESSITY_MATRIX_PASS "
-                f"line_exception_findings={summary['line_exception_findings']} "
-                f"legacy_allowlists={summary['legacy_allowlists_proven']} "
-                f"reachable_commits={summary['reachable_commit_count']} "
-                f"total_scans={summary['total_necessity_scans']}"
-            )
+            print(format_necessity_pass_summary(summary))
             for result in summary["legacy_scans"]:
                 print(
                     f"LEGACY_ALLOWLIST_SCAN_PASS index={result['index']} "

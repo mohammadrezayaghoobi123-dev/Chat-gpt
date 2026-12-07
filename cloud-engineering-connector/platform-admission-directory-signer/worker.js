@@ -83,10 +83,15 @@ function validateExpected(expected) {
       Object.keys(expected).some(key => !EXPECTED_KEYS.includes(key))) {
     throw new TypeError("Invalid authorization scope.");
   }
-  for (const key of ["principalId", "tenantId", "projectId", "taskId", "action", "admissionId"]) {
+  for (const key of ["principalId", "projectId", "taskId", "action", "admissionId"]) {
     if (typeof expected[key] !== "string" || !IDENTIFIER.test(expected[key])) {
       throw new TypeError("Invalid authorization identifier.");
     }
+  }
+  if (typeof expected.tenantId !== "string" ||
+      expected.tenantId.length > 128 ||
+      !IDENTIFIER.test(expected.tenantId)) {
+    throw new TypeError("Invalid tenant identifier.");
   }
   for (const key of ["taskDigest", "resourceDigest", "idempotencyKeyDigest", "inputHash"]) {
     if (typeof expected[key] !== "string" || !SHA256.test(expected[key])) {
@@ -159,12 +164,20 @@ async function authorizeAndSign(body, env) {
     { keyStatusSet: env.PLATFORM_ADMISSION_SCHEDULER_KEY_STATUS },
   );
 
-  const namespace = env?.TENANT_DIRECTORY;
-  const directory = createTenantDirectoryAdapters(namespace, body.expected.tenantId);
-  const membership = await directory.membershipStore.getActiveMembership({
-    tenantId: body.expected.tenantId,
-    principalId: body.expected.principalId,
-  });
+  let directory;
+  let membership;
+  try {
+    directory = createTenantDirectoryAdapters(env?.TENANT_DIRECTORY, body.expected.tenantId);
+    membership = await directory.membershipStore.getActiveMembership({
+      tenantId: body.expected.tenantId,
+      principalId: body.expected.principalId,
+    });
+  } catch {
+    throw Object.assign(new Error("TenantDirectory membership lookup failed."), {
+      status: 503,
+      code: "TENANT_DIRECTORY_UNAVAILABLE",
+    });
+  }
   if (!membership || membership.status !== "active" ||
       membership.tenantId !== body.expected.tenantId ||
       membership.principalId !== body.expected.principalId ||

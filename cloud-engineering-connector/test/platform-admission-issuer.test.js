@@ -176,13 +176,38 @@ test("rejects cross-tenant request substitution and denied Directory policy rece
   );
 });
 
-test("rejects expired Scheduler and Directory proofs", async () => {
+test("rejects expired Scheduler and Directory proofs using the host clock", async () => {
   const grant = await makeSignedGrant("platform-admission-signer");
-  const proofs = await createPlatformAdmissionProofFixture(grant.expected, grant.expected.nowMs);
+  const expiredProofs = await createPlatformAdmissionProofFixture(
+    grant.expected,
+    Date.now() - 600_000,
+  );
+  await assert.rejects(
+    verifyPlatformAdmissionProofs(expiredProofs, grant.expected),
+    error => error?.code === "TASK_ADMISSION_INVALID",
+  );
+});
+
+test("rejects future-dated Scheduler and Directory proofs despite caller future-clock overrides", async () => {
+  const grant = await makeSignedGrant("platform-admission-signer");
+  const callerFutureNowMs = Date.now() + 120_000;
+  const futureProofs = await createPlatformAdmissionProofFixture(
+    grant.expected,
+    callerFutureNowMs,
+  );
+
   await assert.rejects(
     verifyPlatformAdmissionProofs(
-      { ...proofs, nowMs: (grant.expected.expiresAt + 1) * 1000 },
-      grant.expected,
+      futureProofs,
+      { ...grant.expected, nowMs: callerFutureNowMs },
+    ),
+    error => error?.code === "TASK_ADMISSION_INVALID",
+  );
+
+  await assert.rejects(
+    verifyPlatformAdmissionProofs(
+      { ...futureProofs, nowMs: callerFutureNowMs },
+      { ...grant.expected, nowMs: callerFutureNowMs },
     ),
     error => error?.code === "TASK_ADMISSION_INVALID",
   );

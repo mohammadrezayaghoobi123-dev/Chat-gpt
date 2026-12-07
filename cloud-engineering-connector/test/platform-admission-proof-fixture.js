@@ -79,6 +79,5 @@ export async function createPlatformAdmissionProofFixture(expected, nowMs = expe
     requestDigest,
     schedulerAssertionDigest: await taskAdmissionProofDigest(schedulerAssertion),
     directoryReceiptDigest: await taskAdmissionProofDigest(directoryReceipt),
-    nowMs,
   };
 }

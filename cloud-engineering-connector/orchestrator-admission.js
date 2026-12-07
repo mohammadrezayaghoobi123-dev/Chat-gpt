@@ -597,24 +597,24 @@ export async function verifyPlatformSchedulerAssertion(
 }
 
 
-export async function verifyPlatformAdmissionProofs(proofs, expected) {
+async function verifyPlatformAdmissionProofsAt(proofs, expected, trustedNowMs) {
   let proofStage = "proof-context";
   try {
     if (!isRecord(proofs) || !isRecord(expected)) throw reject();
     const proofKeys = Object.keys(proofs);
     const allowedProofKeys = new Set([
       "trustedDirectoryPublicKeys", "directoryReceipt", "directoryReceiptDigest",
-      "nowMs", "requestDigest", "schedulerAssertion",
-      "schedulerAssertionDigest", "trustedSchedulerPublicKeys",
+      "requestDigest", "schedulerAssertion", "schedulerAssertionDigest",
+      "trustedSchedulerPublicKeys",
     ]);
     const requiredProofKeys = [
-      "trustedDirectoryPublicKeys", "directoryReceipt", "nowMs",
+      "trustedDirectoryPublicKeys", "directoryReceipt",
       "schedulerAssertion", "trustedSchedulerPublicKeys",
     ];
     if (proofKeys.some(key => !allowedProofKeys.has(key)) ||
         requiredProofKeys.some(key => !Object.prototype.hasOwnProperty.call(proofs, key))) throw reject();
     proofStage = "keyset-validation";
-    const nowMs = proofs.nowMs ?? expected.nowMs;
+    const nowMs = trustedNowMs;
     if (!Number.isSafeInteger(nowMs) || nowMs < 1) throw reject();
     const schedulerRing = parseKeyRing(proofs.trustedSchedulerPublicKeys, false);
     const directoryRing = parseKeyRing(proofs.trustedDirectoryPublicKeys, false);
@@ -666,6 +666,13 @@ export async function verifyPlatformAdmissionProofs(proofs, expected) {
         d.policyDecisionId !== expected.policyDecisionId) throw reject();
     proofStage = "proof-expiry-binding";
     if (expected.expiresAt > s.exp || expected.expiresAt > d.exp) throw reject();
+    // Signature verification is asynchronous. Re-sample the host clock after
+    // both Ed25519 verifications so a proof that expires during crypto work
+    // cannot authorize Grant issuance.
+    const finalNowSeconds = Math.floor(Date.now() / 1000);
+    if (s.exp <= finalNowSeconds || d.exp <= finalNowSeconds ||
+        s.iat > finalNowSeconds + MAX_FUTURE_SKEW_SECONDS ||
+        d.iat > finalNowSeconds + MAX_FUTURE_SKEW_SECONDS) throw reject();
     return Object.freeze({
       requestDigest,
       schedulerAssertionDigest: scheduler.digest,
@@ -678,13 +685,18 @@ export async function verifyPlatformAdmissionProofs(proofs, expected) {
   }
 }
 
+export async function verifyPlatformAdmissionProofs(proofs, expected) {
+  return verifyPlatformAdmissionProofsAt(proofs, expected, Date.now());
+}
+
 export async function createTaskAdmissionGrant(privateKeySet, activeKid, expected, proofs) {
   try {
     if (typeof activeKid !== "string" || !KEY_ID.test(activeKid)) throw reject();
     const keyRing = parseKeyRing(privateKeySet, true);
     const keyJwk = Object.prototype.hasOwnProperty.call(keyRing, activeKid) ? keyRing[activeKid] : null;
     if (!keyJwk) throw reject();
-    const verifiedProofs = await verifyPlatformAdmissionProofs(proofs, expected);
+    const trustedNowMs = Date.now();
+    const verifiedProofs = await verifyPlatformAdmissionProofsAt(proofs, expected, trustedNowMs);
     const schedulerRing = parseKeyRing(proofs.trustedSchedulerPublicKeys, false);
     const directoryRing = parseKeyRing(proofs.trustedDirectoryPublicKeys, false);
     const proofKeyMaterial = new Set([
@@ -692,7 +704,11 @@ export async function createTaskAdmissionGrant(privateKeySet, activeKid, expecte
       ...Object.values(directoryRing).map(jwk => jwk.x),
     ]);
     if (proofKeyMaterial.has(keyJwk.x)) throw reject();
-    const claims = claimsForSigning({ ...expected, ...verifiedProofs });
+    const claims = claimsForSigning({
+      ...expected,
+      ...verifiedProofs,
+      nowMs: trustedNowMs,
+    });
     const payload = encodeBase64Url(new TextEncoder().encode(canonicalJson(claims)));
     const signingInput = "ad1." + activeKid + "." + payload;
     const key = await importPrivateKey(keyJwk);
@@ -701,6 +717,9 @@ export async function createTaskAdmissionGrant(privateKeySet, activeKid, expecte
     ));
     const token = signingInput + "." + encodeBase64Url(signature);
     if (token.length > MAX_GRANT_BYTES) throw reject();
+    const finalNowSeconds = Math.floor(Date.now() / 1000);
+    if (claims.exp <= finalNowSeconds ||
+        claims.iat > finalNowSeconds + MAX_FUTURE_SKEW_SECONDS) throw reject();
     return token;
   } catch {
     throw reject();

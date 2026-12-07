@@ -42,8 +42,10 @@ jobs:
           import urllib.request
           import ssl
           import zipfile
+          from contextlib import redirect_stdout
           from datetime import datetime, timezone
-          from io import BytesIO
+          from io import BytesIO, StringIO
+          from unittest.mock import patch
 
           VERSION = "18.0.0"
           ROOT = "https://www.unicode.org/Public/18.0.0/ucd/"
@@ -226,6 +228,28 @@ jobs:
               ).encode("ascii")
 
           class AcquisitionSafetyTests(unittest.TestCase):
+              def test_emit_report_summary_failure_is_reported_without_raising(self):
+                  output = StringIO()
+                  with patch("builtins.open", side_effect=OSError("summary disk full")):
+                      with patch.dict(os.environ, {"GITHUB_STEP_SUMMARY": "/unavailable/summary"}):
+                          with redirect_stdout(output):
+                              delivery = emit_report({"status": "BLOCKED"})
+                  self.assertEqual(delivery["stdout"], "EMITTED")
+                  self.assertEqual(delivery["summary"], "FAILED")
+                  self.assertIn("summary disk full", delivery["errors"][0]["message"])
+
+              def test_failure_report_does_not_mask_original_acquisition_exception(self):
+                  original = RuntimeError("original acquisition failure")
+                  report = {"status": "BLOCKED"}
+                  with patch("__main__.emit_report", side_effect=OSError("report sink failed")):
+                      with self.assertRaises(RuntimeError) as raised:
+                          try:
+                              raise original
+                          except Exception as exc:
+                              record_failure(report, "archive_acquisition", exc)
+                              raise
+                  self.assertIs(raised.exception, original)
+
               def test_accepts_expected_relative_file(self):
                   self.assertEqual(safe_member_name("extracted/DerivedGeneralCategory.txt"),
                                    ("extracted/DerivedGeneralCategory.txt", False))

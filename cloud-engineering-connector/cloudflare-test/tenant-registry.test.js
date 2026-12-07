@@ -3,6 +3,7 @@ import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import * as entrypoint from "../index.js";
 import { evaluateTenantRegistryIntegrity, inspectTenantRegistrySchemaObjects } from "../tenant-registry.js";
+import { createTenantRegistryAssertion } from "../identity/tenant-registry-assertion.js";
 
 
 const registryAssertionKeys = { registryA: "c".repeat(64) };
@@ -28,7 +29,8 @@ async function makeRegistryRegistrationAssertion(tenantId, target, nowMs = regis
     nowMs,
   });
 }
-\ndescribe("TenantRegistry Worker entrypoint", () => {
+
+describe("TenantRegistry Worker entrypoint", () => {
   it("exports the Durable Object class", () => {
     expect(typeof entrypoint.TenantRegistry).toBe("function");
   });

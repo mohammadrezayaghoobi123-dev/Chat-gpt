@@ -68,7 +68,7 @@ validator="$1"
 shift
 if [[ "$validator" == *"gitleaks_necessity_matrix.py" ]]; then
   echo necessity-matrix >> "$CALL_LOG"
-  echo "NECESSITY_MATRIX_PASS line_exception_findings=25 legacy_allowlists=15 necessity_scans=16 full_workflow_scans=17"
+  echo "NECESSITY_MATRIX_PASS line_exception_findings=25 legacy_allowlists=14 necessity_scans=15 full_workflow_scans=16"
   exit "${NECESSITY_MATRIX_STATUS:-0}"
 fi
 case "${1:-}" in
@@ -248,8 +248,8 @@ class GitleaksNecessityContractTests(unittest.TestCase):
         reduced = build_necessity_config(config)
         original = config["allowlists"]
         remaining = reduced["allowlists"]
-        self.assertEqual(len(original), 42)
-        self.assertEqual(len(remaining), 17)
+        self.assertEqual(len(original), 41)
+        self.assertEqual(len(remaining), 16)
         removed = {
             entry["description"] for entry in original
         } - {

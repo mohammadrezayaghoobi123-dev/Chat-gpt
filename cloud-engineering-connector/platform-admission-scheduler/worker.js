@@ -292,6 +292,15 @@ export class AdmissionIntentQueue extends DurableObject {
     }
     return this.ctx.storage.transactionSync(() => {
       const sql = this.ctx.storage.sql;
+      // A crashed scheduled run may never call release(). Expired leases must
+      // still consume the same bounded attempt budget as explicit retries.
+      sql.exec(
+        "UPDATE platform_admission_intents SET status='BLOCKED', lease_token=NULL, " +
+        "lease_until_ms=NULL, last_error_code='SCHEDULER_ATTEMPTS_EXHAUSTED', " +
+        "next_attempt_ms=0, updated_at=? WHERE status='PROCESSING' AND lease_until_ms <= ? " +
+        "AND attempt_count >= ?",
+        nowMs, nowMs, MAX_ATTEMPTS,
+      );
       const rows = sql.exec(
         "SELECT * FROM platform_admission_intents WHERE " +
         "(status='PENDING' AND next_attempt_ms <= ?) OR " +

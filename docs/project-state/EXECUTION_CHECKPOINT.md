@@ -38,7 +38,7 @@
 ## Full-history security scan and hostile triage — 2026-12-07
 
 - Initial Full History Secret Scan run `47714360396` on commit `880522e7f9fb32794d6d853b7d0096924c61adda` failed closed with six historical findings.
-- Exact-head rescan run `47716544268`, job `146294073173`, on PR merge ref for head `5e8bf0bae676d2651ac78d9b63032aa04c7a03c4`: FAILED closed; 7,352 commits / approximately 22.27 MB scanned.
+- Exact-head rescan run `47716544268`, job `146294073173`, on PR merge ref for head `5e8bf0bae676d2651ac78d9b63032aa04c7a03c4`: FAILED closed; 7,352 commits / approximately 22.27 MB scanned. A later exact-head PR #606 scan run `47718629249` on head `3f6b13774e70746af33ffac6b44e24909c0a5ef0` also failed closed after scanning 7,370 commits, with the same six inherited historical findings.
 - Three findings point to synthetic scheduler idempotency identifiers in `cloud-engineering-connector/test/platform-admission-scheduler.test.js` at lines 118, 160 and 181.
 - Three findings point to pinned historical commit-SHA/path metadata in `security/tests/test_gitleaks_allowlist_integrity.py` at lines 259–261.
 - The two source commits `da274eb8...` and `b5715086...` are ancestors of base main `c17d5385...` (GitHub compare shows main is respectively 319 and 481 commits ahead). Base main has the same 32-entry `.gitleaks.toml` and validator expectation; therefore the failed baseline predates PR #606 and is not introduced by its documentation changes.
@@ -81,6 +81,14 @@
 - The Gateway explicitly rejects `VERIFYING` with `ARTIFACT_VERIFICATION_UNAVAILABLE` until a manifest verifier is configured. Result artifact retrieval/read-back and independent verification are not established.
 - **Conclusion:** Task admission, Ledger authority and Gateway/Lease interfaces are source/test-supported; actual runtime Task execution and verified completion remain NOT_ESTABLISHED. No credentials were provisioned and no live environment was changed.
 
+
+## Optional runtime scope propagated across candidate PRs — 2026-12-07
+
+- **PR #603** head `6478307bb834cdd5ba3eeded0a782cd66db41984`: cross-repository boundary audit, cross-system authority document and security-scanning scope now preserve OpenClaw as optional/deferred; no active runtime, no bootstrap restoration and no Ledger authority. Connector CI `47718927663`, free security scans `47718927958`, and Gitleaks Allowlist Integrity `47718927759` passed; Full History `47718927639` failed on inherited findings.
+- **PR #561** head `77d9c4b47eeafbe8f5d61a34fc26da1598cc3d64`: dashboard now displays an optional/deferred OpenClaw adapter card with status NOT_ESTABLISHED and deployment profile `no-active-openclaw`; README, task contract, identity draft and tests were reconciled. Dashboard CI `47719810390` passed; Gitleaks Allowlist Integrity `47719810422` passed; Full History `47719810526` was still running at capture. PR branch is a merge descendant of updated PR #603 head; compare showed 0 behind.
+- **PR #584** head `f2d96a79f58dcabf8d7cd66293d2c781c840d85d`: design/plan/evidence notices now preserve MB-DEC-009. Gitleaks Allowlist Integrity passed; Full History `47719697008` scanned 7,388 commits and 203 merge resolutions (202 eligible, zero unscanned) but failed with three residual historical metadata findings. Its three exact Scheduler fixture exceptions reduced the prior six findings to three; do not add more suppressions without exact-token proof.
+- All three PRs remain OPEN/DRAFT/UNMERGED. No OpenClaw runtime, credentials, bootstrap/watchdog assets, Main, Production or live resources were changed. No activation or merge authorized.
+
 ## Active workstream
 
 Stage 0 — capability preservation, cross-repository contract reconciliation, and cross-session continuity.
@@ -99,7 +107,7 @@ Stage 0 — capability preservation, cross-repository contract reconciliation, a
 
 ## Next safe action
 
-Next: complete the three-repository capability and contract matrix, starting with semantic search and the Backend/Hub auth boundary. Keep PR #606 Draft/Open; do not merge or alter protected API/data contracts. Treat the inherited Gitleaks failure as a separately tracked baseline issue; do not suppress it or claim clean. Do not modify Main, Production, live resources, or deploy.
+Next: finish exact-head verification for PR #561's Full History scan; reconcile the remaining PR #584 metadata findings only after exact-token proof; then finalize the three-repository capability/dependency matrix and atomic implementation sequence. Keep PR #606 and all candidate PRs Draft/Open; do not merge or alter protected API/data contracts. Do not modify Main, Production, live resources, or deploy.
 
 
 ## Decision and continuity verification — 2026-12-07
@@ -107,7 +115,7 @@ Next: complete the three-repository capability and contract matrix, starting wit
 - Owner decision MB-DEC-009 is committed in `OPENCLAW_OPTIONAL_RUNTIME_DECISION.md`, `DECISION_LEDGER.md`, `PROJECT_STATE.md`, the capability registry, and regression register.
 - `CHAT_CONTINUITY_PROTOCOL.md` now requires recovery of the OpenClaw optional-runtime decision record.
 - PR #606 remains OPEN / DRAFT / unmerged; base SHA is `c17d5385a62d2d1ea3be7ff7577b52be7ffafb8b`.
-- Last verified PR head before this checkpoint commit: `fc98db583663b659a2c5947f203e8751cec326cb`; nine changed files, all documentation. The continuity protocol canonical-record list includes `OPENCLAW_OPTIONAL_RUNTIME_DECISION.md`.
+- Last verified PR head before this checkpoint commit: `20840181d4b26682b410c1fece88996b1475f79f`; nine changed files, all documentation. The continuity protocol canonical-record list includes `OPENCLAW_OPTIONAL_RUNTIME_DECISION.md`.
 - No application code, protected contract, Main, Production, secret, or live resource was changed. The decision record, decision ledger, capability registry, regression register, project state, evidence ledger, and continuity protocol were read back from the PR branch.
 - Full-history Gitleaks remains FAILED_CLOSED with six inherited historical findings on exact-head rescan run `47716544268`; source-context triage is provisional because the matched token is redacted. No scanner suppression or allowlist change was made.
 

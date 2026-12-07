@@ -206,6 +206,11 @@ jobs:
               except Exception as exc:
                   _record_delivery_error(delivery, "summary", exc)
 
+              try:
+                  print("UNICODE18_REPORT_DELIVERY " + json.dumps(delivery, sort_keys=True))
+              except Exception as exc:
+                  _record_delivery_error(delivery, "stdout_delivery_status", exc)
+
               return delivery
 
           def record_failure(report, stage, exc):
@@ -233,10 +238,6 @@ jobs:
                           "message": "failure reporting raised unexpectedly",
                       }],
                   }
-              try:
-                  print("UNICODE18_REPORT_DELIVERY " + json.dumps(delivery, sort_keys=True))
-              except Exception:
-                  pass
               return delivery
 
           def safe_member_name(raw):

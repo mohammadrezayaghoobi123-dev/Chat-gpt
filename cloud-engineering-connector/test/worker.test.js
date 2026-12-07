@@ -8,8 +8,13 @@ const tenantDirectory={idFromName:name=>name,get:name=>({
 const env={MCP_AUTH_TOKEN:"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",MCP_RATE_LIMITER:{limit:async()=>({success:true})},TENANT_DIRECTORY:tenantDirectory};
 const req=(path,options={})=>{const headers=new Headers(options.headers);if(path==="/mcp"&&!headers.has("cf-connecting-ip"))headers.set("cf-connecting-ip","203.0.113.10");return new Request("https://example.test"+path,{...options,headers})};
 const rpc=(method,params={},id=1)=>{
- const scopedParams=method==="tools/call"&&params?.name==="create_change_pr"
-  ?{...params,arguments:{tenant_id:"tenant-test",project_id:"project-test",base_branch:"feature/cloud-engineering-connector",...(params.arguments||{})}}
+ const scopedParams=method==="tools/call"&&["create_change_pr","task_submit"].includes(params?.name)
+  ?{...params,arguments:{
+    tenant_id:"tenant-test",
+    project_id:"project-test",
+    ...(params.name==="create_change_pr"?{base_branch:"feature/cloud-engineering-connector"}:{}),
+    ...(params.arguments||{})
+  }}
   :params;
  return req("/mcp",{method:"POST",headers:{authorization:"Bearer xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx","content-type":"application/json",accept:"application/json, text/event-stream", "cf-connecting-ip":"203.0.113.10"},body:JSON.stringify({jsonrpc:"2.0",id,method,params:scopedParams})});
 };
@@ -51,7 +56,8 @@ test("public read-only mode denies tools not on the allowlist by default",async(
 test("public mode never permits write tools without MCP_AUTH_TOKEN",async()=>{const r=await worker.fetch(rpc("tools/call",{name:"create_change_pr",arguments:{owner:"mohammadrezayaghoobi123-dev",repo:"Chat-gpt",title:"Example",summary:"Test",files:[{path:"README.md",content:"proposal"}]}},1,null),{PUBLIC_READ_ONLY:"true",MCP_RATE_LIMITER:{limit:async()=>({success:true})},GITHUB_TOKEN:"unused"});const b=await r.json();assert.equal(b.result.isError,true);assert.match(b.result.content[0].text,/not in the unauthenticated PUBLIC_READ_ONLY allowlist/)});
 test("MCP rejects missing bearer token",async()=>{const r=await worker.fetch(req("/mcp",{method:"POST",headers:{"content-type":"application/json","cf-connecting-ip":"203.0.113.10"},body:JSON.stringify({jsonrpc:"2.0",id:1,method:"initialize"})}),{...env,MCP_RATE_LIMITER:{limit:async()=>({success:true})}});assert.equal(r.status,401)});
 test("initialize advertises connector identity and tools capability",async()=>{const r=await worker.fetch(rpc("initialize",{protocolVersion:"2025-03-26",capabilities:{},clientInfo:{name:"test",version:"1"}}),env);const b=await r.json();assert.equal(b.result.serverInfo.name,"cloud-engineering-connector");assert.ok(b.result.capabilities.tools)});
-test("tools/list exposes all five declared tools",async()=>{const r=await worker.fetch(rpc("tools/list"),env);const b=await r.json();assert.deepEqual(b.result.tools.map(t=>t.name),["project_inspect","read_project_file","engineering_standards","architecture_review","create_change_pr"])});
+test("tools/list exposes all six declared tools",async()=>{const r=await worker.fetch(rpc("tools/list"),env);const b=await r.json();assert.deepEqual(b.result.tools.map(t=>t.name),["project_inspect","read_project_file","engineering_standards","architecture_review","task_submit","create_change_pr"])});
+test("tools/list declares strict tenant-scoped Task Submit schema",async()=>{const r=await worker.fetch(rpc("tools/list"),env);const b=await r.json();const tool=b.result.tools.find(t=>t.name==="task_submit");assert.ok(tool);assert.deepEqual(tool.inputSchema.required,["tenant_id","project_id","task_id","title","description","idempotency_key"]);assert.equal(tool.inputSchema.additionalProperties,false)});
 test("tools/list schema requires base_branch for create_change_pr",async()=>{const r=await worker.fetch(rpc("tools/list"),env);const b=await r.json();const tool=b.result.tools.find(t=>t.name==="create_change_pr");assert.ok(tool,"create_change_pr must be listed");assert.ok(Array.isArray(tool.inputSchema.required));assert.ok(tool.inputSchema.required.includes("base_branch"));assert.ok(tool.inputSchema.required.includes("tenant_id"));assert.ok(tool.inputSchema.required.includes("project_id"));assert.ok(Object.hasOwn(tool.inputSchema.properties,"base_branch"));assert.equal(tool.inputSchema.additionalProperties,false)});
 test("architecture review labels its output unverified",async()=>{const r=await worker.fetch(rpc("tools/call",{name:"architecture_review",arguments:{project_goal:"Example",proposed_change:"Add cache"}}),env);const b=await r.json();const result=JSON.parse(b.result.content[0].text);assert.equal(result.status,"review_framework_generated_not_independently_verified");assert.ok(result.mandatory_output_sections.includes("Verification status"))});
 test("write tool fails closed without GitHub token",async()=>{const r=await worker.fetch(rpc("tools/call",{name:"create_change_pr",arguments:{owner:"mohammadrezayaghoobi123-dev",repo:"Chat-gpt",title:"Example",summary:"Test",files:[{path:"README.md",content:"proposal"}]}}),env);const b=await r.json();assert.equal(b.result.isError,true);assert.match(b.result.content[0].text,/GITHUB_TOKEN/)});
@@ -1008,4 +1014,143 @@ test("create_change_pr records the verified shared-bearer service principal with
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+
+function canonicalForAdmissionTest(value) {
+ if(Array.isArray(value))return "["+value.map(canonicalForAdmissionTest).join(",")+"]";
+ if(value&&typeof value==="object")return "{"+Object.keys(value).sort().map(key=>JSON.stringify(key)+":"+canonicalForAdmissionTest(value[key])).join(",")+"}";
+ return JSON.stringify(value);
+}
+async function sha256ForAdmissionTest(value) {
+ const digest=new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(value)));
+ return Array.from(digest,byte=>byte.toString(16).padStart(2,"0")).join("");
+}
+function decodeBase64UrlForAdmissionTest(value) {
+ const normalized=value.replace(/-/g,"+").replace(/_/g,"/");
+ return Uint8Array.from(atob(normalized+"=".repeat((4-normalized.length%4)%4)),c=>c.charCodeAt(0));
+}
+
+test("task_submit authorizes the shared service principal and enqueues a canonical RECEIVED task through private HMAC intake",async()=>{
+ const secret="test-platform-admission-intake-secret-0001";
+ const capturedRequests=[];
+ const scheduler={async fetch(request){capturedRequests.push(request);return Response.json({accepted:true,replayed:false,intentId:"queue-intent-001",status:"PENDING"},{status:202})}};
+ const directory={idFromName:name=>name,get:name=>({
+  async getActiveMembership(input){assert.equal(input.principalId,"service:shared-mcp-bearer");assert.equal(input.tenantId,"tenant-test");return{tenantId:input.tenantId,principalId:input.principalId,membershipId:"test-membership",role:"service-operator",status:"active",version:1}},
+  async authorizeProjectAction(input){assert.equal(input.principalId,"service:shared-mcp-bearer");assert.equal(input.action,"task.create");return{...input,membershipId:"test-membership",membershipVersion:input.expectedMembershipVersion,policyScopeEpoch:2,policyRuleVersion:3,effect:"allow",decisionId:"task-create-decision",policyVersion:"task-policy-v3"}}
+ })};
+ const args={tenant_id:"tenant-test",project_id:"project-test",task_id:"task-submit-001",title:"Atomic queued task",description:"A task is persisted for scheduled admission.",idempotency_key:"task-submit-idem-001"};
+ const firstNow=Date.now();
+ const response=await worker.fetch(rpc("tools/call",{name:"task_submit",arguments:args}),{
+  ...env,
+  TENANT_DIRECTORY:directory,
+  PLATFORM_ADMISSION_SCHEDULER:scheduler,
+  PLATFORM_ADMISSION_INTAKE_SECRET:secret,
+ });
+ const originalNow=Date.now;
+ Date.now=()=>firstNow+1000;
+ let retryResponse;
+ try {
+  retryResponse=await worker.fetch(rpc("tools/call",{name:"task_submit",arguments:args}),{
+   ...env,
+   TENANT_DIRECTORY:directory,
+   PLATFORM_ADMISSION_SCHEDULER:scheduler,
+   PLATFORM_ADMISSION_INTAKE_SECRET:secret,
+  });
+ } finally { Date.now=originalNow; }
+ assert.equal(response.status,200);
+ assert.equal(retryResponse.status,200);
+ assert.equal(capturedRequests.length,2);
+ const result=JSON.parse((await response.json()).result.content[0].text);
+ assert.equal(result.status,"intent_accepted");
+ assert.equal(result.intent_id,"queue-intent-001");
+ assert.equal(result.task_created,false);
+ assert.equal(capturedRequests[0].url,"https://platform-admission-scheduler.internal/internal/v1/intents");
+ assert.equal(capturedRequests[0].method,"POST");
+ const body=await capturedRequests[0].json();
+ const retryBody=await capturedRequests[1].json();
+ assert.deepEqual(Object.keys(body),["intent"]);
+ const intent=body.intent;
+ assert.equal(intent.principalId,"service:shared-mcp-bearer");
+ assert.equal(intent.tenantId,"tenant-test");
+ assert.equal(intent.projectId,"project-test");
+ assert.equal(intent.task.state,"RECEIVED");
+ assert.equal(intent.task.executorId,"unassigned");
+ assert.equal(intent.task.taskId,"task-submit-001");
+ assert.notEqual(intent.task.createdAt,retryBody.intent.task.createdAt);
+ assert.equal(intent.inputHash,retryBody.intent.inputHash);
+ assert.equal(intent.inputHash,await sha256ForAdmissionTest(canonicalForAdmissionTest({
+  version:1,
+  principalId:"service:shared-mcp-bearer",
+  idempotencyKey:"task-submit-idem-001",
+  task:{
+   taskId:intent.task.taskId,tenantId:intent.task.tenantId,projectId:intent.task.projectId,
+   state:intent.task.state,version:intent.task.version,executorId:intent.task.executorId,
+   agentRound:intent.task.agentRound,title:intent.task.title,description:intent.task.description,
+  },
+ })));
+ assert.equal(intent.task.tenantId,intent.tenantId);
+ assert.equal(intent.task.projectId,intent.projectId);
+ const timestamp=capturedRequests[0].headers.get("x-platform-admission-intake-timestamp");
+ const nonce=capturedRequests[0].headers.get("x-platform-admission-intake-nonce");
+ const signature=capturedRequests[0].headers.get("x-platform-admission-intake-signature");
+ const digest=await sha256ForAdmissionTest(canonicalForAdmissionTest(intent));
+ const message="POST\n/internal/v1/intents\n"+timestamp+"\n"+nonce+"\n"+digest;
+ const key=await crypto.subtle.importKey("raw",new TextEncoder().encode(secret),{name:"HMAC",hash:"SHA-256"},false,["verify"]);
+ assert.equal(await crypto.subtle.verify("HMAC",key,decodeBase64UrlForAdmissionTest(signature),new TextEncoder().encode(message)),true);
+ assert.equal(intent.schedulerAssertion,undefined);
+ assert.equal(intent.directoryReceipt,undefined);
+});
+
+test("task_submit denies missing membership before calling the Scheduler binding",async()=>{
+ let schedulerCalls=0;
+ const directory={idFromName:name=>name,get:name=>({
+  async getActiveMembership(){return null},
+  async authorizeProjectAction(){throw new Error("Must not authorize without membership")}
+ })};
+ const response=await worker.fetch(rpc("tools/call",{name:"task_submit",arguments:{tenant_id:"tenant-test",project_id:"project-test",task_id:"task-submit-denied",title:"Denied",description:"No membership",idempotency_key:"task-submit-denied-001"}}),{
+  ...env,
+  TENANT_DIRECTORY:directory,
+  PLATFORM_ADMISSION_SCHEDULER:{async fetch(){schedulerCalls++;throw new Error("Must not call Scheduler")}},
+  PLATFORM_ADMISSION_INTAKE_SECRET:"test-platform-admission-intake-secret-0001",
+ });
+ const body=await response.json();
+ assert.equal(body.result.isError,true);
+ assert.match(body.result.content[0].text,/TENANT_MEMBERSHIP_REQUIRED/);
+ assert.equal(schedulerCalls,0);
+});
+
+test("task_submit denies project policy before calling the Scheduler binding",async()=>{
+ let schedulerCalls=0;
+ const directory={idFromName:name=>name,get:name=>({
+  async getActiveMembership(input){return{tenantId:input.tenantId,principalId:input.principalId,membershipId:"test-membership",role:"service-operator",status:"active",version:1}},
+  async authorizeProjectAction(input){return{...input,membershipId:"test-membership",membershipVersion:input.expectedMembershipVersion,policyScopeEpoch:1,policyRuleVersion:2,effect:"deny",decisionId:"deny-task",policyVersion:"deny-v1"}}
+ })};
+ const response=await worker.fetch(rpc("tools/call",{name:"task_submit",arguments:{tenant_id:"tenant-test",project_id:"project-test",task_id:"task-submit-denied-policy",title:"Denied",description:"Policy denied",idempotency_key:"task-submit-denied-policy-001"}}),{
+  ...env,
+  TENANT_DIRECTORY:directory,
+  PLATFORM_ADMISSION_SCHEDULER:{async fetch(){schedulerCalls++;throw new Error("Must not call Scheduler")}},
+  PLATFORM_ADMISSION_INTAKE_SECRET:"test-platform-admission-intake-secret-0001",
+ });
+ const body=await response.json();
+ assert.equal(body.result.isError,true);
+ assert.match(body.result.content[0].text,/PROJECT_ACCESS_DENIED/);
+ assert.equal(schedulerCalls,0);
+});
+
+test("task_submit is not exposed or callable in unauthenticated public read-only mode",async()=>{
+ const list=await worker.fetch(rpc("tools/list",{},1,null),{
+  PUBLIC_READ_ONLY:"true",
+  MCP_RATE_LIMITER:{limit:async()=>({success:true})},
+ });
+ assert.deepEqual((await list.json()).result.tools.map(tool=>tool.name),["project_inspect","read_project_file","engineering_standards","architecture_review"]);
+ const response=await worker.fetch(rpc("tools/call",{name:"task_submit",arguments:{tenant_id:"tenant-test",project_id:"project-test",task_id:"task-submit-public",title:"Denied",description:"Public must not submit",idempotency_key:"task-submit-public-001"}},1,null),{
+  PUBLIC_READ_ONLY:"true",
+  MCP_RATE_LIMITER:{limit:async()=>({success:true})},
+  TENANT_DIRECTORY:{},
+  PLATFORM_ADMISSION_SCHEDULER:{async fetch(){throw new Error("Must not be called")}},
+ });
+ const body=await response.json();
+ assert.equal(body.result.isError,true);
+ assert.match(body.result.content[0].text,/not in the unauthenticated PUBLIC_READ_ONLY allowlist/);
 });

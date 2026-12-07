@@ -1,0 +1,111 @@
+# Atomic Integration Candidate — Hostile Review and Verification Record
+
+- Review date: 2026-12-07
+- Repository: `mohammadrezayaghoobi123-dev/Chat-gpt`
+- Candidate branch: `integration/candidate-20261207`
+- Candidate head reviewed: `ff4041ab54aabb52b71dfff2d7362a140e43122a`
+- Last source/test change SHA: `bae5104b57673374523c15bf610c4fc377f1198e` (subsequent commits through `ff4041ab...` changed documentation only)
+- Validation PR: #608, Open / Draft / Unmerged
+- PR base: `feat/tenant-directory-revocation-final-20261206` at PR #605 HEAD `971f5b0216756d11b21d512471659a5b764119fa`
+- No `main` update, merge, deployment, live migration, Cloudflare resource mutation, or secret-value access was performed.
+
+## 1. Verification evidence
+
+Exact-head Cloud Engineering Connector CI:
+- Workflow run: `47771752697`
+- Head SHA: `ff4041ab54aabb52b71dfff2d7362a140e43122a`
+- Conclusion: SUCCESS
+- Node test runner: 259 passed, 0 failed.
+- Vitest: 38 files passed, 341 tests passed, 0 failed.
+- Platform Admission Signer Durable Object suite: 7 passed, 0 failed.
+- Platform Admission Scheduler Durable Object suite: 9 passed, 0 failed.
+- Platform Admission Signer Durable Object suite: 1 file, 7 tests passed.
+- Platform Admission Scheduler Durable Object suite: 1 file, 9 tests passed.
+- JavaScript syntax checks passed for the configured source/test files.
+- Wrangler dry-runs passed for:
+  - Platform Admission Directory Signer default configuration
+  - Platform Admission Scheduler default configuration
+  - Platform Admission Scheduler Staging configuration
+  - Platform Admission Signer default configuration
+  - Parent Worker default configuration
+  - Parent Worker Staging configuration
+
+The dry-runs validate configuration/build resolution only. They do not prove that live Cloudflare resources, secrets, namespaces, or deployed Worker versions exist or match. The staging post-deploy smoke job was skipped because no deployment was performed.
+
+## 2. Test-driven Completion Evidence findings
+
+The test-only candidate first produced the expected RED result:
+- Invalid evidence signature was accepted by the pre-integration Ledger path.
+- A validly signed evidence attestation with a content digest different from the immutable review request was accepted by the pre-integration path.
+
+After implementation, the exact-head CI suite passed:
+- Invalid signature is rejected before Reviewer JTI consumption and before Task, Receipt, Lease, or Outbox mutation.
+- Digest mismatch is rejected before JTI consumption and state mutation.
+- The report is serialized and parsed into a private snapshot before asynchronous verification.
+- A dedicated mutation-race test changes the caller-owned report while WebCrypto verification is suspended; the submitted receipt retains the original signed `SUPPORTED` snapshot and its original evidence digest.
+
+## 3. Platform Admission hostile checks
+
+Source-level tests and candidate CI cover:
+- Scheduler assertion is minted only from the scheduled-event path; intake HTTP cannot mint it.
+- Scheduler proof signature, issuer, audience, expiry, request binding, and replay constraints.
+- Directory Signer rejects forged Scheduler proof before TenantDirectory authorization.
+- Directory Signer checks current membership and project policy; membership-version changes fail closed.
+- Platform Signer rejects caller-supplied trust keysets and uses Worker-owned key configuration.
+- Platform Signer verifies Scheduler and Directory proofs independently.
+- Durable issuance registry makes idempotent retries return the exact persisted Grant and rejects concurrent duplicate issuance.
+- Revoked and verify-only keys obey status and grace-period rules.
+- Keyset rollback and same-version fingerprint substitution are rejected.
+- Ledger Grant verification binds principal, tenant, project, Task, task digest, request digest, action, resource digest, idempotency digest, input hash, admission ID, proof digests, expiry, and signer keyset version.
+- Ledger transaction rolls back Task, Admission Receipt, Outbox, Claim Candidate, one-time assertion, and keyset state on injected persistence failure.
+- Ledger v26 migration preserves v25 revocation state, is idempotent, and rolls back schema objects if the migration marker write fails.
+- Readiness fails closed if a keyset trigger is missing or its definition is weakened.
+
+## 4. Identity boundary
+
+The current MCP integration authenticates as `service:shared-mcp-bearer`. It is explicitly a shared service principal, not a human user identity. The caller-supplied tenant ID is only a selector; the Worker resolves the service principal's current membership in the shared TenantDirectory and checks project policy before creating the signed intent.
+
+**Limitation:** this establishes service-level tenant authorization, not per-human attribution. Per-human identity and audit require an upstream authenticated issuer/subject that is distinct per user; the current shared bearer does not provide that.
+
+## 5. Secret scanning and unresolved security blocker
+
+The full-history workflow run:
+- Run: `47771752709`
+- Conclusion: FAILURE
+- Pull-request change-range scan: no leaks found.
+- Merge-resolution diff scan: completed successfully.
+- Reachable-ref/full-history scan: one baseline finding.
+
+Safe finding coordinates:
+- Rule: `generic-api-key`
+- Commit: `3694e1ada1f02acead5eba2e3343153489c00f60`
+- File: `docs/project-state/LIVE_REVALIDATION_2026-12-07.md`
+- Range: line 112, columns 12–75
+
+No secret value was read, printed, copied, or included in this report. The finding has not been established as either a real credential or a false positive. It is therefore **UNKNOWN** and blocks full-history security clearance. Do not add a Gitleaks allowlist entry without evidence that the value is non-secret. If it is real, the owning credential must be revoked/rotated and the repository-history remediation handled through an explicit security process.
+
+The separate Gitleaks Allowlist Integrity workflow was not observed on this candidate head; its status is UNKNOWN.
+
+## 6. Findings by epistemic status
+
+| Finding | Status | Basis |
+|---|---|---|
+| Completion Evidence signature and digest enforcement | PROVISIONALLY SUPPORTED | RED→GREEN regression tests and exact-head CI |
+| Immutable review-report snapshot under asynchronous mutation | PROVISIONALLY SUPPORTED | Dedicated race test and exact-head CI |
+| Scheduler → Directory Signer → Platform Signer proof chain | PROVISIONALLY SUPPORTED | Worker tests, signer/scheduler Durable Object suites, Wrangler dry-runs |
+| Ledger admission keyset monotonicity and versioned receipts | PROVISIONALLY SUPPORTED | v26 migration, rollback, weakened-trigger, and keyset tests |
+| TenantDirectory v11 + Ledger v26 source migration compatibility | PROVISIONALLY SUPPORTED | Migration and full Worker/DO tests |
+| Shared service principal's tenant membership authorization | PROVISIONALLY SUPPORTED | Worker and Directory Signer tests |
+| Per-human identity and attribution | UNKNOWN / NOT PROVIDED | Shared bearer maps all callers to one service principal |
+| Historical generic-api-key finding | UNKNOWN | Gitleaks safe coordinates only; value not inspected |
+| Live Cloudflare secrets and bindings | UNKNOWN | No live configuration reads |
+| Durable Object namespace/migration parity in Cloudflare | UNKNOWN | No live resource inspection |
+| Deployed Worker SHA parity | UNKNOWN | No deployment or live version check |
+| Staging load, contention, crash, and recovery behavior | UNKNOWN | No staging deployment/load test |
+| Cross-repository Backend/MCP Hub/OpenClaw contract parity | UNKNOWN | Not validated in this candidate |
+
+## 7. Decision
+
+The isolated candidate is **not merge-ready**. Source-level integration tests and Wrangler dry-runs are green, but full-history secret scanning fails on one unresolved historical finding, Gitleaks Allowlist Integrity is unverified, and live runtime parity remains unknown.
+
+Keep PR #608 in Draft. Do not merge, deploy, run live migrations, or claim Production readiness. The candidate may continue through source-level work while the historical finding and runtime-verification gates remain open.

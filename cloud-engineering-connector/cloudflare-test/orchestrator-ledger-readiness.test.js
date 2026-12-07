@@ -14,7 +14,7 @@ describe("OrchestratorLedger readiness and integrity diagnostics", () => {
       const result = instance.ping();
 
       expect(result.ok).toBe(true);
-      expect(result.schemaVersion).toBe(25);
+      expect(result.schemaVersion).toBe(26);
       expect(result.storage.requiredTables).toBe(true);
       expect(result.storage.completionReviewChallengeNonce).toBe(true);
       expect(result.storage.completionReviewReceipts).toBe(true);
@@ -122,7 +122,7 @@ it("applies the v22 completion-review request migration idempotently and exposes
     expect(migrationRows).toHaveLength(1);
     expect(tableRows).toHaveLength(1);
     expect(triggerRows).toHaveLength(2);
-    expect(instance.ping().schemaVersion).toBe(25);
+    expect(instance.ping().schemaVersion).toBe(26);
     expect(instance.ping().storage.requiredTables).toBe(true);
     expect(instance.ping().storage.completionReviewReceipts).toBe(true);
   });
@@ -166,7 +166,7 @@ it("applies schema v24 immutable completion-review receipt migration idempotentl
     expect(triggerRows).toHaveLength(3);
     expect(instance.ping()).toMatchObject({
       ok: true,
-      schemaVersion: 25,
+      schemaVersion: 26,
       storage: {
         completionReviewReceipts: true,
         completionReviewLeases: true,
@@ -176,7 +176,97 @@ it("applies schema v24 immutable completion-review receipt migration idempotentl
 });
 
 
-it("initializes coordinated TenantDirectory v11 lifecycle beside Ledger v25", async () => {
+
+it("applies the v26 Admission keyset migration idempotently without rewriting v25 revocation state", async () => {
+  const ledger = ledgerFor("readiness-v26-admission-keyset-migration");
+  await runInDurableObject(ledger, async instance => {
+    const sql = instance.ctx.storage.sql;
+    sql.exec("DELETE FROM orchestrator_schema_migrations WHERE version = 26");
+    sql.exec("DROP TABLE orchestrator_admission_keyset_state");
+    instance.ensureSchema();
+    instance.ensureSchema();
+
+    const v25 = sql.exec(
+      "SELECT version FROM orchestrator_schema_migrations WHERE version = 25",
+    ).toArray();
+    const v26 = sql.exec(
+      "SELECT version FROM orchestrator_schema_migrations WHERE version = 26",
+    ).toArray();
+    const columns = new Set(
+      sql.exec("PRAGMA table_info(orchestrator_task_admission_receipts)")
+        .toArray().map(column => column.name),
+    );
+    expect(v25).toHaveLength(1);
+    expect(v26).toHaveLength(1);
+    expect(columns.has("signer_keyset_version")).toBe(true);
+    expect(instance.ping()).toMatchObject({
+      ok: true,
+      schemaVersion: 26,
+      storage: { admissionKeysetIntegrity: true },
+    });
+  });
+});
+
+it("fails readiness closed when the Admission keyset monotonicity trigger is missing", async () => {
+  const ledger = ledgerFor("readiness-v26-missing-keyset-trigger");
+  await runInDurableObject(ledger, async instance => {
+    instance.ctx.storage.sql.exec("DROP TRIGGER orchestrator_admission_keyset_state_monotonic");
+    expect(instance.ping()).toMatchObject({
+      ok: false,
+      schemaVersion: 26,
+      storage: { admissionKeysetIntegrity: false },
+    });
+  });
+});
+
+it("rejects a weakened Admission keyset trigger even when its expected name exists", async () => {
+  const ledger = ledgerFor("readiness-v26-weakened-keyset-trigger");
+  await runInDurableObject(ledger, async instance => {
+    const sql = instance.ctx.storage.sql;
+    sql.exec("DROP TRIGGER orchestrator_admission_keyset_state_monotonic");
+    sql.exec(
+      "CREATE TRIGGER orchestrator_admission_keyset_state_monotonic " +
+        "BEFORE UPDATE ON orchestrator_admission_keyset_state " +
+        "BEGIN SELECT 1; END",
+    );
+    expect(instance.ping()).toMatchObject({
+      ok: false,
+      schemaVersion: 26,
+      storage: { admissionKeysetIntegrity: false },
+    });
+  });
+});
+
+it("rolls back all v26 keyset schema objects when the migration marker write fails", async () => {
+  const ledger = ledgerFor("readiness-v26-keyset-migration-rollback");
+  await runInDurableObject(ledger, async instance => {
+    const sql = instance.ctx.storage.sql;
+    sql.exec("DELETE FROM orchestrator_schema_migrations WHERE version = 26");
+    sql.exec("DROP TABLE orchestrator_admission_keyset_state");
+    sql.exec(
+      "CREATE TRIGGER fail_v26_migration_marker BEFORE INSERT ON orchestrator_schema_migrations " +
+        "WHEN NEW.version = 26 BEGIN SELECT RAISE(ABORT, 'INJECTED_V26_MIGRATION_FAILURE'); END",
+    );
+
+    expect(() => instance.ensureSchema()).toThrow();
+    expect(sql.exec(
+      "SELECT name FROM sqlite_master WHERE type='table' AND name='orchestrator_admission_keyset_state'",
+    ).toArray()).toHaveLength(0);
+    expect(sql.exec(
+      "SELECT version FROM orchestrator_schema_migrations WHERE version = 26",
+    ).toArray()).toHaveLength(0);
+
+    sql.exec("DROP TRIGGER fail_v26_migration_marker");
+    instance.ensureSchema();
+    expect(instance.ping()).toMatchObject({
+      ok: true,
+      schemaVersion: 26,
+      storage: { admissionKeysetIntegrity: true },
+    });
+  });
+});
+
+it("initializes coordinated TenantDirectory v11 lifecycle beside Ledger v26", async () => {
   const tenantDirectory = env.TENANT_DIRECTORY.get(
     env.TENANT_DIRECTORY.idFromName("tenant-directory-v11-ledger-v25-integration"),
   );
@@ -195,6 +285,6 @@ it("initializes coordinated TenantDirectory v11 lifecycle beside Ledger v25", as
 
   const ledger = ledgerFor("tenant-directory-v11-ledger-v25-integration");
   await runInDurableObject(ledger, async instance => {
-    expect(instance.ping().schemaVersion).toBeGreaterThanOrEqual(24);
+    expect(instance.ping().schemaVersion).toBe(26);
   });
 });

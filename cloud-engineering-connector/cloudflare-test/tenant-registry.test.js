@@ -1,4 +1,5 @@
 import { env } from "cloudflare:workers";
+import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import * as entrypoint from "../index.js";
 import { evaluateTenantRegistryIntegrity, inspectTenantRegistrySchemaObjects } from "../tenant-registry.js";
@@ -93,6 +94,27 @@ describe("TenantRegistry hostile schema inspection", () => {
       missingTables: ["tenant_registry_tenants"],
       missingTriggers: ["tenant_registry_events_sequence_guard"],
       invalidTriggers: [],
+    });
+  });
+});
+
+describe("TenantRegistry fail-closed Durable Object corruption handling", () => {
+  it("reports not-ready health without querying missing schema objects", async () => {
+    const stub = env.TENANT_REGISTRY.get(env.TENANT_REGISTRY.idFromName("corrupt-schema-runtime"));
+    await runInDurableObject(stub, instance => {
+      instance.ctx.storage.sql.exec("DROP TABLE tenant_registry_metadata");
+      instance.ctx.storage.sql.exec("DROP TRIGGER tenant_registry_events_no_update");
+
+      const integrity = instance.inspectIntegrity();
+      expect(integrity.ready).toBe(false);
+      expect(integrity.missingTables).toContain("tenant_registry_metadata");
+      expect(integrity.missingTriggers).toContain("tenant_registry_events_no_update");
+
+      expect(instance.getHealth()).toMatchObject({
+        ready: false,
+        tenantCount: null,
+        dispatchEnabled: false,
+      });
     });
   });
 });

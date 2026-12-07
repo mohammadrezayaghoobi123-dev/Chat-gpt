@@ -191,6 +191,7 @@ jobs:
                   lines = []
 
               result = {
+                  "relative_path": path,
                   "format_kind": format_kind,
                   "physical_line_count": len(lines),
                   "record_count": 0,
@@ -783,6 +784,7 @@ jobs:
                       "PropList.txt",
                       b"# heading\n\n0041..005A ; Uppercase # comment\n0061 ; Lowercase\n",
                   )
+                  self.assertEqual(prop["relative_path"], "PropList.txt")
                   self.assertEqual(prop["record_count"], 2)
                   self.assertEqual(prop["blank_line_count"], 1)
                   self.assertEqual(prop["comment_only_line_count"], 1)

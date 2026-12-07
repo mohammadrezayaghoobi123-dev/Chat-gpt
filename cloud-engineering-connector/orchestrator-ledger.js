@@ -1211,29 +1211,14 @@ export class OrchestratorLedger extends DurableObject {
 
     // Schema v18 adds a durable idempotency identity for each logical claim.
     // Existing v17 receipts remain NULL; no historical operation ID is guessed.
-    this.ctx.storage.transactionSync(() => {
-      const applied = sql.exec(
-        "SELECT version FROM orchestrator_schema_migrations WHERE version = 18",
-      ).toArray()[0];
-      const columns = new Set(
-        sql.exec("PRAGMA table_info(orchestrator_execution_start_receipts)")
-          .toArray().map(row => row.name),
-      );
-      if (!columns.has("claim_operation_id")) {
-        sql.exec("ALTER TABLE orchestrator_execution_start_receipts ADD COLUMN claim_operation_id TEXT");
-      }
-      sql.exec(
-        "CREATE UNIQUE INDEX IF NOT EXISTS orchestrator_execution_start_claim_operation_unique " +
-        "ON orchestrator_execution_start_receipts(tenant_id, project_id, claim_operation_id) " +
-        "WHERE claim_operation_id IS NOT NULL",
-      );
-      if (!applied) {
-        sql.exec(
-          "INSERT INTO orchestrator_schema_migrations (version, applied_at, description) VALUES (18, ?, ?)",
-          Date.now(),
-          "Bind immutable Start Permit receipts to a caller-signed logical Claim Operation ID; preserve legacy rows as NULL",
-        );
-      }
+    applyNullableUniqueColumnMigration(this.ctx, {
+      migrationTable: "orchestrator_schema_migrations",
+      version: 18,
+      table: "orchestrator_execution_start_receipts",
+      column: "claim_operation_id",
+      index: "orchestrator_execution_start_claim_operation_unique",
+      indexColumns: ["tenant_id", "project_id", "claim_operation_id"],
+      description: "Bind immutable Start Permit receipts to a caller-signed logical Claim Operation ID; preserve legacy rows as NULL",
     });
     const claimOperationColumns = new Set(
       sql.exec("PRAGMA table_info(orchestrator_execution_start_receipts)")

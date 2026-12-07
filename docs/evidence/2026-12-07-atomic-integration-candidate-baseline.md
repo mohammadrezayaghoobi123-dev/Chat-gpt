@@ -101,3 +101,25 @@ This is per-branch evidence only. No combined candidate CI had run at baseline. 
 ## 8. Safety invariants
 
 No PR was merged. No default branch was updated. No source code was modified in this candidate baseline commit. No Cloudflare resources, secrets, environment variables, namespaces, Durable Objects, routes, or deployments were changed. No live database migration or tenant-data mutation was performed.
+
+
+## 9. Candidate test-first slice and execution blocker
+
+- Test-only commit: `9217865c984117b4677adac80d9dc9c3ee3dbad9`.
+- Changed test: `cloud-engineering-connector/cloudflare-test/orchestrator-ledger-review-submission.test.js`.
+- New cases:
+  - Invalid Completion Evidence signature must be rejected before Reviewer JTI consumption or Ledger mutation.
+  - Validly signed Completion Evidence with a content digest different from the immutable review request must be rejected without state mutation.
+- New test helper uses generated Ed25519 test keys and synthetic issuer `trusted-evidence-authority`; no production secret is present.
+- Draft validation PR: #608, head `integration/candidate-20261207`, base `feat/tenant-directory-revocation-final-20261206` at `971f5b0216756d11b21d512471659a5b764119fa`.
+- PR #608 is Open / Draft / Unmerged. It is not targeted at `main`.
+- Workflow lookup for test-only commit `9217865c984117b4677adac80d9dc9c3ee3dbad9` returned zero runs for both `push` and `pull_request`; combined commit status also returned no checks.
+- The GitHub connector can read and write repository content and PR metadata, but the available GitHub actions in this session expose no `workflow_dispatch` operation. The local execution container cannot resolve `github.com`, so a local clone and Node/Vitest run are unavailable.
+- Therefore the required RED result has **not** been observed. The two tests are committed as test-first candidates, but they are NOT yet proven failing. No Completion Evidence production code has been changed. TDD gate remains closed until a real test run is available.
+
+## 10. Current candidate status
+
+- Candidate branch HEAD at evidence update: the latest commit on `integration/candidate-20261207` (see PR #608 head SHA for the authoritative current value).
+- Completed: isolated branch creation, implementation plan, source baseline, and two test-first Completion Evidence cases.
+- Blocked: targeted RED run, Completion Evidence implementation, Platform Admission port, migration reconciliation, and candidate-wide CI/hostile acceptance.
+- Ruling: do not write Completion Evidence production code until the test-only candidate has an observed RED result — reason: the project TDD rule requires evidence that the regression test detects the missing behavior; cost if this ruling is wrong is delayed implementation, whereas proceeding without RED risks false-positive tests and unverified security behavior.

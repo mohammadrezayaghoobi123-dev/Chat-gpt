@@ -10,7 +10,7 @@ import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "security"))
-from validate_gitleaks_allowlists import EXPECTED_FIXTURES, EXPECTED_LINE_EXCEPTIONS, _source_fixture_line, validate_config
+from validate_gitleaks_allowlists import EXPECTED_FIXTURES, EXPECTED_LINE_EXCEPTIONS, _source_fixture_line, build_necessity_config, validate_config
 
 
 class GitleaksAllowlistIntegrityTests(unittest.TestCase):
@@ -21,6 +21,13 @@ class GitleaksAllowlistIntegrityTests(unittest.TestCase):
 
     def test_repository_allowlists_pass_integrity_validation(self):
         self.assertEqual(validate_config(self.config, ROOT), [])
+
+    def test_necessity_config_removes_only_pinned_line_exceptions(self):
+        reduced = build_necessity_config(self.config)
+        remaining = {entry.get("description") for entry in reduced["allowlists"]}
+        self.assertEqual(len(reduced["allowlists"]), 17)
+        self.assertFalse(remaining.intersection(EXPECTED_LINE_EXCEPTIONS))
+        self.assertEqual(len(self.config["allowlists"]), 42)
 
     def test_each_pinned_exception_is_required(self):
         for description in EXPECTED_FIXTURES:
@@ -256,9 +263,69 @@ class GitleaksAllowlistIntegrityTests(unittest.TestCase):
             ("Computed scheduler idempotency identifier line 277 (2729a325).", "2729a325991c989cbab182967135aa76f864ac29", "cloud-engineering-connector/worker.js", 277),
             ("Public Staging OAuth KV namespace ID in historical contract test line 147 (1523614e).", "1523614ee89cf99fc31a6731b57eeed6fbf25bc2", "cloud-engineering-connector/test/staging-release-contract.test.js", 147),
             ("Public Staging OAuth KV namespace ID in historical release contract line 192 (e06a5cc6).", "e06a5cc6de17c3538916b687939899aa3e0b7915", "cloud-engineering-connector/staging-release-contract.js", 192),
+            (
+                "Synthetic Gitleaks behavior marker line 11 (3c54bb9e).",
+                "3c54bb9e2c7e211c70dfaa1597ad7372e73186c1",
+                "security/tests/test_gitleaks_allowlist_behavior.sh",
+                11,
+            ),
+            (
+                "Synthetic Gitleaks behavior marker line 11 (61b8d4cb).",
+                "61b8d4cbab25414695f51fc1569b9e7f2155f003",
+                "security/tests/test_gitleaks_allowlist_behavior.sh",
+                11,
+            ),
+            (
+                "Tenant signer claim-key selector line 222 (95910c4e).",
+                "95910c4e8fce4906359eda2593573464c79f88ea",
+                "cloud-engineering-connector/identity/tenant-directory-signer-assertion.js",
+                222,
+            ),
+            (
+                "Backend auth middleware blob reference line 112 (3694e1ad).",
+                "3694e1ada1f02acead5eba2e3343153489c00f60",
+                "docs/project-state/LIVE_REVALIDATION_2026-12-07.md",
+                112,
+            ),
+            (
+                "Historical allowlist integrity manifest entry line 259 (b5715086).",
+                "b571508615f5527871083100ec08c68d764e88fe",
+                "security/tests/test_gitleaks_allowlist_integrity.py",
+                259,
+            ),
+            (
+                "Historical allowlist integrity manifest entry line 260 (b5715086).",
+                "b571508615f5527871083100ec08c68d764e88fe",
+                "security/tests/test_gitleaks_allowlist_integrity.py",
+                260,
+            ),
+            (
+                "Historical allowlist integrity manifest entry line 261 (b5715086).",
+                "b571508615f5527871083100ec08c68d764e88fe",
+                "security/tests/test_gitleaks_allowlist_integrity.py",
+                261,
+            ),
+            (
+                "Scheduler idempotency test value line 118 (da274eb8).",
+                "da274eb8ed472c543465205384df0572f37f6c0f",
+                "cloud-engineering-connector/test/platform-admission-scheduler.test.js",
+                118,
+            ),
+            (
+                "Scheduler fetch idempotency test value line 160 (da274eb8).",
+                "da274eb8ed472c543465205384df0572f37f6c0f",
+                "cloud-engineering-connector/test/platform-admission-scheduler.test.js",
+                160,
+            ),
+            (
+                "Scheduler forged-intake idempotency test value line 181 (da274eb8).",
+                "da274eb8ed472c543465205384df0572f37f6c0f",
+                "cloud-engineering-connector/test/platform-admission-scheduler.test.js",
+                181,
+            ),
         ]
         entries = {entry.get("description"): entry for entry in self.config.get("allowlists", [])}
-        self.assertEqual(len(self.config.get("allowlists", [])), 32)
+        self.assertEqual(len(self.config.get("allowlists", [])), 42)
         self.assertEqual(len(specs), len({description for description, *_ in specs}))
         for description, commit, path, line_number in specs:
             with self.subTest(description=description):

@@ -2571,6 +2571,116 @@ export class TenantDirectory extends DurableObject {
     return activeRecord;
   }
 
+  async #signTenantPermit({ reservation, keyRecord, claims, permitType }) {
+    const isRenewal = permitType === "lease-renewal";
+    if (!isRenewal && permitType !== "execution-start") {
+      throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "Unsupported execution Permit type.");
+    }
+    const failureCode = isRenewal
+      ? "LEASE_RENEWAL_SIGNER_UNAVAILABLE"
+      : "EXECUTION_START_SIGNER_UNAVAILABLE";
+    const permitName = isRenewal ? "Lease-renewal Permit" : "Start Permit";
+    const requestReservationScope = isRenewal
+      ? { leaseRenewalReservationId: reservation.leaseRenewalReservationId }
+      : { startReservationId: reservation.startReservationId };
+    const assertionReservationScope = isRenewal
+      ? { startReservationId: null, leaseRenewalReservationId: reservation.leaseRenewalReservationId }
+      : { startReservationId: reservation.startReservationId };
+    const requestDigest = reservation.requestDigest;
+    const signingInput = (isRenewal ? "lrp1." : "esp1.") + keyRecord.key_id + "." +
+      encodeBase64Url(new TextEncoder().encode(canonicalJson(claims)));
+    const messageBytes = new TextEncoder().encode(signingInput);
+    const messageDigest = await sha256Text(signingInput);
+
+    const authKeySet = this.env?.TENANT_DIRECTORY_SIGNER_AUTH_KEYS;
+    const authKid = this.env?.TENANT_DIRECTORY_SIGNER_AUTH_ACTIVE_KID;
+    const signer = this.env?.ADMISSION_SIGNER;
+    if (!signer || typeof signer.fetch !== "function" ||
+        typeof authKeySet !== "string" || !authKid) {
+      messageBytes.fill(0);
+      throw fail(failureCode, "The tenant execution signer is not configured.");
+    }
+
+    const assertion = await createTenantDirectorySignerAssertion(authKeySet, authKid, {
+      operation: isRenewal ? "signLeaseRenewalPermit" : "signExecutionPermit",
+      tenantId: reservation.tenantId,
+      keyId: keyRecord.key_id,
+      projectId: reservation.projectId,
+      taskId: reservation.taskId,
+      ...assertionReservationScope,
+      requestDigest,
+      messageDigest,
+      nowMs: Date.now(),
+    }, this.env?.TENANT_DIRECTORY_SIGNER_AUTH_KEY_POLICY);
+
+    let response;
+    try {
+      const envelope = JSON.parse(keyRecord.envelope_json);
+      response = await signer.fetch(new Request("https://admission-signer.internal/internal/v1/sign", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          ...envelope,
+          tenantId: reservation.tenantId,
+          projectId: reservation.projectId,
+          taskId: reservation.taskId,
+          ...requestReservationScope,
+          requestDigest,
+          message: bytesToBase64(messageBytes),
+          assertion,
+        }),
+      }));
+    } catch {
+      messageBytes.fill(0);
+      throw fail(failureCode, "The tenant execution signer could not sign the " + permitName + ".");
+    }
+    if (!response.ok) {
+      messageBytes.fill(0);
+      throw fail(failureCode, "The tenant execution signer rejected the " + permitName + ".");
+    }
+
+    let signed;
+    try {
+      signed = await response.json();
+    } catch {
+      messageBytes.fill(0);
+      throw fail(failureCode, "The tenant execution signer returned malformed permit data.");
+    }
+    messageBytes.fill(0);
+    if (signed?.keyId !== keyRecord.key_id || signed?.algorithm !== "Ed25519" ||
+        typeof signed?.signature !== "string") {
+      throw fail(failureCode, "The tenant execution signer returned an invalid signature record.");
+    }
+
+    const signatureBytes = base64ToBytes(signed.signature, 64, 128);
+    const signature = encodeBase64Url(signatureBytes);
+    const publicKeyBytes = base64ToBytes(keyRecord.public_key, 32, 32);
+    try {
+      const publicKey = await crypto.subtle.importKey("raw", publicKeyBytes, ED25519, false, ["verify"]);
+      const signatureValid = await crypto.subtle.verify(
+        ED25519, publicKey, signatureBytes, new TextEncoder().encode(signingInput),
+      );
+      if (!signatureValid) {
+        throw fail(failureCode, "The " + permitName + " signature does not match the tenant public key.");
+      }
+    } finally {
+      signatureBytes.fill(0);
+      publicKeyBytes.fill(0);
+    }
+
+    return {
+      token: signingInput + "." + signature,
+      keyId: keyRecord.key_id,
+      algorithm: "Ed25519",
+      status: keyRecord.status,
+      publicKey: keyRecord.public_key,
+      issuedAt: claims.iat,
+      expiresAt: claims.exp,
+      jti: claims.jti,
+      requestDigest,
+    };
+  }
+
   async #issueExecutionStartPermit(reservation) {
     const keyRecord = await this.#getOrProvisionExecutionSigningKey(reservation.tenantId);
     if (keyRecord.status !== "active" || keyRecord.tenant_id !== reservation.tenantId) {
@@ -2610,87 +2720,12 @@ export class TenantDirectory extends DurableObject {
       exp: expiresAt,
       jti,
     };
-    const payload = encodeBase64Url(new TextEncoder().encode(canonicalJson(claims)));
-    const signingInput = "esp1." + keyRecord.key_id + "." + payload;
-    const messageBytes = new TextEncoder().encode(signingInput);
-    const messageDigest = await sha256Text(signingInput);
-    const requestDigest = reservation.requestDigest;
-
-    const authKeySet = this.env?.TENANT_DIRECTORY_SIGNER_AUTH_KEYS;
-    const authKid = this.env?.TENANT_DIRECTORY_SIGNER_AUTH_ACTIVE_KID;
-    const signer = this.env?.ADMISSION_SIGNER;
-    if (!signer || typeof signer.fetch !== "function" ||
-        typeof authKeySet !== "string" || !authKid) {
-      messageBytes.fill(0);
-      throw fail("EXECUTION_START_SIGNER_UNAVAILABLE", "The tenant execution signer is not configured.");
-    }
-
-    const assertion = await createTenantDirectorySignerAssertion(authKeySet, authKid, {
-      operation: "signExecutionPermit",
-      tenantId: reservation.tenantId,
-      keyId: keyRecord.key_id,
-      projectId: reservation.projectId,
-      taskId: reservation.taskId,
-      startReservationId: reservation.startReservationId,
-      requestDigest,
-      messageDigest,
-      nowMs: Date.now(),
-    }, this.env?.TENANT_DIRECTORY_SIGNER_AUTH_KEY_POLICY);
-
-    let response;
-    try {
-      const envelope = JSON.parse(keyRecord.envelope_json);
-      response = await signer.fetch(new Request("https://admission-signer.internal/internal/v1/sign", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          ...envelope,
-          tenantId: reservation.tenantId,
-          projectId: reservation.projectId,
-          taskId: reservation.taskId,
-          startReservationId: reservation.startReservationId,
-          requestDigest,
-          message: bytesToBase64(messageBytes),
-          assertion,
-        }),
-      }));
-    } catch {
-      messageBytes.fill(0);
-      throw fail("EXECUTION_START_SIGNER_UNAVAILABLE", "The tenant execution signer could not sign the Start Permit.");
-    }
-    if (!response.ok) {
-      messageBytes.fill(0);
-      throw fail("EXECUTION_START_SIGNER_UNAVAILABLE", "The tenant execution signer rejected the Start Permit.");
-    }
-
-    let signed;
-    try {
-      signed = await response.json();
-    } catch {
-      messageBytes.fill(0);
-      throw fail("EXECUTION_START_SIGNER_UNAVAILABLE", "The tenant execution signer returned malformed permit data.");
-    }
-    messageBytes.fill(0);
-    if (signed?.keyId !== keyRecord.key_id || signed?.algorithm !== "Ed25519" ||
-        typeof signed?.signature !== "string") {
-      throw fail("EXECUTION_START_SIGNER_UNAVAILABLE", "The tenant execution signer returned an invalid signature record.");
-    }
-
-    const signatureBytes = base64ToBytes(signed.signature, 64, 128);
-    const signature = encodeBase64Url(signatureBytes);
-    const publicKeyBytes = base64ToBytes(keyRecord.public_key, 32, 32);
-    try {
-      const publicKey = await crypto.subtle.importKey("raw", publicKeyBytes, ED25519, false, ["verify"]);
-      const signatureValid = await crypto.subtle.verify(
-        ED25519, publicKey, signatureBytes, new TextEncoder().encode(signingInput),
-      );
-      if (!signatureValid) {
-        throw fail("EXECUTION_START_SIGNER_UNAVAILABLE", "The Start Permit signature does not match the tenant public key.");
-      }
-    } finally {
-      signatureBytes.fill(0);
-      publicKeyBytes.fill(0);
-    }
+    const signed = await this.#signTenantPermit({
+      reservation,
+      keyRecord,
+      claims,
+      permitType: "execution-start",
+    });
 
     // The signer RPC is an asynchronous boundary. A rotation or revocation
     // may commit while it is in flight, so never return a Permit using the
@@ -2717,17 +2752,7 @@ export class TenantDirectory extends DurableObject {
     if (Math.floor(Date.now() / 1000) >= expiresAt) {
       throw fail("EXECUTION_START_PERMIT_EXPIRED", "The Start Permit expired before it could be returned.");
     }
-    return {
-      token: signingInput + "." + signature,
-      keyId: keyRecord.key_id,
-      algorithm: "Ed25519",
-      status: keyRecord.status,
-      publicKey: keyRecord.public_key,
-      issuedAt,
-      expiresAt,
-      jti,
-      requestDigest,
-    };
+    return signed;
   }
 
   async #issueLeaseRenewalPermit(reservation) {
@@ -2787,88 +2812,12 @@ export class TenantDirectory extends DurableObject {
       exp: expiresAt,
       jti,
     };
-    const payload = encodeBase64Url(new TextEncoder().encode(canonicalJson(claims)));
-    const signingInput = "lrp1." + keyRecord.key_id + "." + payload;
-    const messageBytes = new TextEncoder().encode(signingInput);
-    const messageDigest = await sha256Text(signingInput);
-    const requestDigest = reservation.requestDigest;
-
-    const authKeySet = this.env?.TENANT_DIRECTORY_SIGNER_AUTH_KEYS;
-    const authKid = this.env?.TENANT_DIRECTORY_SIGNER_AUTH_ACTIVE_KID;
-    const signer = this.env?.ADMISSION_SIGNER;
-    if (!signer || typeof signer.fetch !== "function" ||
-        typeof authKeySet !== "string" || !authKid) {
-      messageBytes.fill(0);
-      throw fail("LEASE_RENEWAL_SIGNER_UNAVAILABLE", "The tenant execution signer is not configured.");
-    }
-
-    const assertion = await createTenantDirectorySignerAssertion(authKeySet, authKid, {
-      operation: "signLeaseRenewalPermit",
-      tenantId: reservation.tenantId,
-      keyId: keyRecord.key_id,
-      projectId: reservation.projectId,
-      taskId: reservation.taskId,
-      startReservationId: null,
-      leaseRenewalReservationId: reservation.leaseRenewalReservationId,
-      requestDigest,
-      messageDigest,
-      nowMs: Date.now(),
-    }, this.env?.TENANT_DIRECTORY_SIGNER_AUTH_KEY_POLICY);
-
-    let response;
-    try {
-      const envelope = JSON.parse(keyRecord.envelope_json);
-      response = await signer.fetch(new Request("https://admission-signer.internal/internal/v1/sign", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          ...envelope,
-          tenantId: reservation.tenantId,
-          projectId: reservation.projectId,
-          taskId: reservation.taskId,
-          leaseRenewalReservationId: reservation.leaseRenewalReservationId,
-          requestDigest,
-          message: bytesToBase64(messageBytes),
-          assertion,
-        }),
-      }));
-    } catch {
-      messageBytes.fill(0);
-      throw fail("LEASE_RENEWAL_SIGNER_UNAVAILABLE", "The tenant execution signer could not sign the Lease-renewal Permit.");
-    }
-    if (!response.ok) {
-      messageBytes.fill(0);
-      throw fail("LEASE_RENEWAL_SIGNER_UNAVAILABLE", "The tenant execution signer rejected the Lease-renewal Permit.");
-    }
-
-    let signed;
-    try {
-      signed = await response.json();
-    } catch {
-      messageBytes.fill(0);
-      throw fail("LEASE_RENEWAL_SIGNER_UNAVAILABLE", "The tenant execution signer returned malformed permit data.");
-    }
-    messageBytes.fill(0);
-    if (signed?.keyId !== keyRecord.key_id || signed?.algorithm !== "Ed25519" ||
-        typeof signed?.signature !== "string") {
-      throw fail("LEASE_RENEWAL_SIGNER_UNAVAILABLE", "The tenant execution signer returned an invalid signature record.");
-    }
-
-    const signatureBytes = base64ToBytes(signed.signature, 64, 128);
-    const signature = encodeBase64Url(signatureBytes);
-    const publicKeyBytes = base64ToBytes(keyRecord.public_key, 32, 32);
-    try {
-      const publicKey = await crypto.subtle.importKey("raw", publicKeyBytes, ED25519, false, ["verify"]);
-      const signatureValid = await crypto.subtle.verify(
-        ED25519, publicKey, signatureBytes, new TextEncoder().encode(signingInput),
-      );
-      if (!signatureValid) {
-        throw fail("LEASE_RENEWAL_SIGNER_UNAVAILABLE", "The Lease-renewal Permit signature does not match the tenant public key.");
-      }
-    } finally {
-      signatureBytes.fill(0);
-      publicKeyBytes.fill(0);
-    }
+    const signed = await this.#signTenantPermit({
+      reservation,
+      keyRecord,
+      claims,
+      permitType: "lease-renewal",
+    });
 
     // The signer RPC is an asynchronous boundary. Confirm both the key snapshot
     // and immutable reservation are still current, without re-reading membership:
@@ -2901,17 +2850,7 @@ export class TenantDirectory extends DurableObject {
     if (Math.floor(Date.now() / 1000) >= expiresAt) {
       throw fail("LEASE_RENEWAL_PERMIT_EXPIRED", "The Lease-renewal Permit expired before it could be returned.");
     }
-    return {
-      token: signingInput + "." + signature,
-      keyId: keyRecord.key_id,
-      algorithm: "Ed25519",
-      status: keyRecord.status,
-      publicKey: keyRecord.public_key,
-      issuedAt,
-      expiresAt,
-      jti,
-      requestDigest,
-    };
+    return signed;
   }
 
   async reserveExecutionStart(input) {

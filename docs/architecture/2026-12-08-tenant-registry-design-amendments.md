@@ -71,7 +71,7 @@ Initial hard bounds:
 - At most 500 logical operation roots created by one run (one per snapshot member).
 - At most 50 downstream tenant dispatches per run.
 - At most 5 concurrent downstream dispatches globally per environment.
-- At most one non-terminal operation per tenant, operation type, scheduler namespace, and scheduled window.
+- At most one non-terminal operation per tenant, operation type, and scheduler namespace across all scheduled windows.
 - All loops, cleanup batches, retries, and response bodies are explicitly bounded.
 
 Capacity exhaustion fails closed with a typed error. No silent truncation, automatic sharding, or fallback inventory source is permitted.
@@ -182,8 +182,8 @@ For scheduled work, run admission, snapshot creation, snapshot-item insertion, a
 4. Read catalog_revision and all tenant rows (maximum 500).
 5. Apply the versioned scope filter independent of lifecycle eligibility, then sort deterministically by tenant_id.
 6. Insert immutable snapshot header/items and compute the canonical membership digest and item count.
-7. Create at most 50 operation roots using stable operation identities.
-8. Commit run, snapshot, and operation roots together.
+7. Create one operation root for every snapshot member (maximum 500), using stable operation identities.
+8. Commit run, snapshot, and all operation roots together. Dispatch is a later bounded phase and remains capped at 50 tenants per run.
 
 No partial run/snapshot/operation set is visible. Any catalog overflow, duplicate ID, unknown state, malformed row, digest mismatch, capacity error, or storage failure aborts the whole admission transaction. If a separate administrative snapshot endpoint is ever added, it is not a scheduler run snapshot and has separate retention/accounting.
 
@@ -225,7 +225,7 @@ The scheduled_window_id must be canonical UTC and derived from a versioned sched
 
 Run admission is the atomic transaction specified in Section 6. Duplicate concurrent delivery converges on the same run, snapshot, and operation roots. Completed operations are never repeated in the same window. Catalog or tenant revision changes do not create new operation IDs.
 
-The run creates one logical operation root for each snapshot member (maximum 500), then dispatches no more than 50 tenants in that run. Dispatch selection is deterministic and fair: order snapshot members by last_terminal_operation_at_snapshot ascending (never-completed first), then tenant_id. The remaining members receive a terminal deferred_budget disposition for that window and are reconsidered in the next scheduled window. Ineligible members receive a terminal skipped_ineligible disposition. A run is complete only when every snapshot member has a durable disposition: completed/terminal, skipped_ineligible, or deferred_budget.
+The run creates one logical operation root for each snapshot member (maximum 500), then dispatches no more than 50 tenants in that run. Dispatch selection is deterministic and fair: order snapshot members by last_terminal_operation_at_snapshot ascending (never-completed first), then tenant_id. The remaining dispatch-eligible members receive a terminal deferred_budget disposition for that window and are reconsidered in the next scheduled window. A candidate blocked by an unresolved prior-window operation remains queued while the run is active; if the run closes before the fence clears, it receives a terminal deferred_prior_operation disposition. Ineligible members receive a terminal skipped_ineligible disposition. A blocked candidate does not consume one of the 50 dispatch slots; selection continues to the next eligible candidate. A run is complete only when every snapshot member has a durable disposition: completed/terminal, skipped_ineligible, or deferred_budget.
 
 Cross-window fence: before issuing a permit, Registry checks for any earlier non-terminal operation with the same tenant_id + operation_type + scheduler_namespace, regardless of scheduled_window. If one exists, the later-window operation remains queued/deferred and cannot receive a permit. The fence is released only by a validated terminal receipt or an auditable operator adjudication with explicit evidence. An unknown operation from W1 therefore blocks dispatch in W2 and later windows.
 
@@ -428,7 +428,7 @@ Run:
 
 Operation:
 - queued -> permit_reserved -> dispatching -> accepted -> running -> completed.
-- queued -> skipped_ineligible or deferred_budget are terminal no-dispatch dispositions for this window.
+- queued -> skipped_ineligible, deferred_budget, or deferred_prior_operation are terminal no-dispatch dispositions for this window. A prior-operation-blocked item may remain queued until the run closes or the earlier operation becomes terminal.
 - dispatching -> unknown on timeout, eviction, or lost response.
 - unknown -> accepted/running/completed only from validated downstream receipt.
 - accepted/running -> attempt_no_effect only from a validated FAILED_NO_EFFECT or CANCELLED_NO_EFFECT receipt after the prior permit expiry/skew/delivery-grace barrier.

@@ -217,7 +217,7 @@ function constantTimeEqual(left,right){if(typeof left!=="string"||typeof right!=
 const TENANT_CONTROL_TOKEN_MIN = 32;
 const TENANT_CONTROL_TOKEN_MAX = 512;
 const TENANT_CONTROL_DEFAULT_LIMIT = 20;
-function tenantControlError(error,status=400){return json({error},status)}
+function tenantControlError(error,status=400,headers={}){return json({error},status,headers)}
 function tenantControlScope(env,tenantId){
  let allowed;
  try{allowed=JSON.parse(env.TENANT_DIRECTORY_CONTROL_TENANTS||"")}catch{return null}
@@ -227,7 +227,7 @@ function tenantControlScope(env,tenantId){
  return allowed.includes(tenantId);
 }
 async function handleTenantDirectoryControl(request,env){
- if(request.method!=="POST")return tenantControlError("method_not_allowed",405);
+ if(request.method!=="POST")return tenantControlError("method_not_allowed",405,{"allow":"POST"});
  if(request.headers.has("origin"))return tenantControlError("forbidden_origin",403);
  const configuredToken=env.TENANT_DIRECTORY_CONTROL_TOKEN;
  if(typeof configuredToken!=="string"||configuredToken.length<TENANT_CONTROL_TOKEN_MIN||

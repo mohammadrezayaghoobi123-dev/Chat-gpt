@@ -1212,6 +1212,58 @@ membershipAssertion: context.membershipAssertion,
     });
   });
 
+  it("uses the immutable review snapshot when the caller mutates the report during asynchronous verification", async () => {
+    const ledger = env.ORCHESTRATOR_LEDGER.get(
+      env.ORCHESTRATOR_LEDGER.idFromName("completion-review-immutable-evidence-snapshot"),
+    );
+    await runInDurableObject(ledger, async instance => {
+      const context = await createReviewContext(instance, "immutable-evidence-snapshot");
+      const report = JSON.parse(JSON.stringify(context.supportedReport));
+      const jti = "review-submit-immutable-snapshot-0123456789";
+      const reviewerAssertion = await submissionAssertion(context, report, jti);
+      const originalVerify = crypto.subtle.verify.bind(crypto.subtle);
+      let signalVerifyStarted;
+      let releaseVerification;
+      const verifyStarted = new Promise(resolve => { signalVerifyStarted = resolve; });
+      const verificationGate = new Promise(resolve => { releaseVerification = resolve; });
+      const verifySpy = vi.spyOn(crypto.subtle, "verify").mockImplementation(async (...args) => {
+        signalVerifyStarted();
+        await verificationGate;
+        return originalVerify(...args);
+      });
+
+      try {
+        const submissionPromise = instance.submitCompletionReview({
+          reviewRequestId: context.reviewRequestId,
+          reviewerId: REVIEWER_ID,
+          reviewerAssertion,
+          membershipAssertion: context.membershipAssertion,
+          reviewReport: report,
+          now: Date.now(),
+        });
+        await verifyStarted;
+        report.outcome = "REJECTED";
+        report.evidenceAttestation.source.contentDigest = "0".repeat(64);
+        releaseVerification();
+
+        const result = await submissionPromise;
+        expect(result.submitted).toBe(true);
+        const stored = instance.ctx.storage.sql.exec(
+          "SELECT review_report_json FROM orchestrator_completion_review_receipts WHERE review_request_id = ?",
+          context.reviewRequestId,
+        ).one();
+        const persistedReport = JSON.parse(stored.review_report_json);
+        expect(persistedReport.outcome).toBe("SUPPORTED");
+        expect(persistedReport.evidenceAttestation.source.contentDigest)
+          .toBe(context.request.evidence_digest);
+      } finally {
+        releaseVerification?.();
+        verifySpy.mockRestore();
+      }
+    });
+  });
+
+
 
 
 });

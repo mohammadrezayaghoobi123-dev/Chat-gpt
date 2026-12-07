@@ -3227,8 +3227,9 @@ export class TenantDirectory extends DurableObject {
       renewalOperationId,
       leaseRenewalReservationId,
     };
-    const expectedInputKeys = [...Object.keys(request), "assertion", "requestDigest"].sort();
-    const actualInputKeys = Object.keys(input ?? {}).sort();
+    const compareInputKeys = (left, right) => left.localeCompare(right, "en");
+    const expectedInputKeys = [...Object.keys(request), "assertion", "requestDigest"].sort(compareInputKeys);
+    const actualInputKeys = Object.keys(input ?? {}).sort(compareInputKeys);
     if (actualInputKeys.length !== expectedInputKeys.length ||
         actualInputKeys.some((key, index) => key !== expectedInputKeys[index])) {
       throw fail("INVALID_TENANT_DIRECTORY_INPUT", "Lease-renewal reservation contains unknown or missing fields.");

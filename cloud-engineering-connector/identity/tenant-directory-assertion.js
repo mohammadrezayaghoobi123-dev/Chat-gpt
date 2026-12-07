@@ -5,7 +5,7 @@ const MAX_VERIFY_OVERLAP_MS = 30 * 24 * 60 * 60 * 1000;
 const IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const KID = /^[A-Za-z0-9_-]{1,32}$/;
 const HEX_KEY = /^[a-fA-F0-9]{64,128}$/;
-const OPERATIONS = new Set(["upsertMembership", "revokeMembership", "upsertProjectPolicy", "rotateExecutionSigningKey", "revokeExecutionSigningKey", "rewrapExecutionSigningKeys", "emergencyReplaceExecutionSigningKey"]);
+const OPERATIONS = new Set(["upsertMembership", "revokeMembership", "beginMembershipRevocation", "upsertProjectPolicy", "rotateExecutionSigningKey", "revokeExecutionSigningKey", "rewrapExecutionSigningKeys", "emergencyReplaceExecutionSigningKey"]);
 const CLAIM_KEYS = ["aud", "exp", "iat", "iss", "jti", "op", "projectId", "role", "sub", "targetDigest", "tenantId", "v"];
 
 function reject() {

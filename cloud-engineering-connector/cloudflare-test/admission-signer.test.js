@@ -63,6 +63,7 @@ async function mintAssertion({
   projectId = null,
   taskId = null,
   startReservationId = null,
+  leaseRenewalReservationId = null,
   requestDigest = null,
   messageDigest = null,
 }) {
@@ -73,6 +74,7 @@ async function mintAssertion({
     projectId,
     taskId,
     startReservationId,
+    leaseRenewalReservationId,
     requestDigest,
     messageDigest,
     nowMs: Date.now(),
@@ -121,6 +123,38 @@ async function signMessage({
     projectId,
     taskId,
     startReservationId,
+    requestDigest,
+    message: bytesToBase64(messageBytes),
+    assertion,
+  });
+}
+
+async function signLeaseRenewalMessage({
+  envelope,
+  tenantId = envelope.tenantId,
+  projectId = "project-renewal-alpha",
+  taskId = "task-renewal-alpha",
+  leaseRenewalReservationId = "lease-renewal-reservation-alpha",
+  requestDigest = "e".repeat(64),
+  message = "lrp1.test-key.canonical-renewal-payload",
+} = {}) {
+  const messageBytes = new TextEncoder().encode(message);
+  const messageDigest = await sha256Hex(messageBytes);
+  const assertion = await mintAssertion({
+    operation: "signLeaseRenewalPermit",
+    tenantId,
+    keyId: envelope.keyId,
+    projectId,
+    taskId,
+    leaseRenewalReservationId,
+    requestDigest,
+    messageDigest,
+  });
+  return post("/internal/v1/sign", {
+    ...envelope,
+    projectId,
+    taskId,
+    leaseRenewalReservationId,
     requestDigest,
     message: bytesToBase64(messageBytes),
     assertion,
@@ -426,5 +460,75 @@ describe("Admission Signer isolated Ed25519 service", () => {
       env,
     );
     expect(unknownPath.status).toBe(404);
+  });
+
+  it("binds the dedicated Lease-renewal signer assertion to its immutable reservation identity", async () => {
+    const expected = {
+      operation: "signLeaseRenewalPermit",
+      tenantId: "tenant-renewal-alpha",
+      keyId: "execution-key-renewal",
+      projectId: "project-renewal",
+      taskId: "task-renewal",
+      startReservationId: null,
+      leaseRenewalReservationId: "lease-renewal-reservation-001",
+      requestDigest: "c".repeat(64),
+      messageDigest: "d".repeat(64),
+      nowMs: Date.now(),
+    };
+
+    const assertion = await createTenantDirectorySignerAssertion(
+      AUTH_KEY_SET,
+      AUTH_KID,
+      expected,
+      AUTH_KEY_POLICY,
+    );
+    expect(assertion.startsWith("tds2.")).toBe(true);
+    await expect(verifyTenantDirectorySignerAssertion(
+      AUTH_KEY_SET,
+      assertion,
+      expected,
+      AUTH_KEY_POLICY,
+    )).resolves.toMatchObject({
+      operation: "signLeaseRenewalPermit",
+      leaseRenewalReservationId: expected.leaseRenewalReservationId,
+    });
+
+    await expect(verifyTenantDirectorySignerAssertion(
+      AUTH_KEY_SET,
+      assertion,
+      { ...expected, leaseRenewalReservationId: "lease-renewal-reservation-substituted" },
+      AUTH_KEY_POLICY,
+    )).rejects.toMatchObject({
+      code: "TENANT_DIRECTORY_SIGNER_ASSERTION_REJECTED",
+    });
+  });
+
+
+  it("signs a dedicated Lease-renewal permit bound to its reservation instead of a Start Reservation", async () => {
+    const { response: provisionResponse, envelope } = await provisionKey({
+      tenantId: "tenant-renewal-signer",
+      keyId: "execution-key-renewal-signer",
+    });
+    expect(provisionResponse.status).toBe(201);
+
+    const response = await signLeaseRenewalMessage({ envelope });
+    expect(response.status).toBe(200);
+    const signed = await response.json();
+    expect(signed).toMatchObject({ keyId: envelope.keyId, algorithm: "Ed25519" });
+
+    const publicKey = await crypto.subtle.importKey(
+      "raw",
+      base64ToBytes(envelope.publicKey),
+      { name: "Ed25519" },
+      false,
+      ["verify"],
+    );
+    const message = new TextEncoder().encode("lrp1.test-key.canonical-renewal-payload");
+    await expect(crypto.subtle.verify(
+      { name: "Ed25519" },
+      publicKey,
+      base64ToBytes(signed.signature),
+      message,
+    )).resolves.toBe(true);
   });
 });

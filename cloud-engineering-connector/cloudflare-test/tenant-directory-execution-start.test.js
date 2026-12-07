@@ -5,6 +5,7 @@ import { createAgentWorkerAssertion } from "../orchestrator-worker-identity.js";
 import { createTenantDirectoryAdminAssertion } from "../identity/tenant-directory-assertion.js";
 import { createTenantDirectoryAdapters } from "../identity/tenant-directory-adapter.js";
 import { sha256Canonical } from "../orchestrator-protocol.js";
+import { configureMembershipRevocationTransitionSigner } from "./membership-revocation-test-helper.js";
 
 const KEY_SET = JSON.stringify({ test: "e".repeat(64) });
 
@@ -18,6 +19,10 @@ async function configureDirectory(tenantId) {
     instance.env.TENANT_DIRECTORY_ADMIN_ASSERTION_KEYS = KEY_SET;
     instance.env.LEDGER_WORKER_ASSERTION_KEYS = KEY_SET;
   });
+  await configureMembershipRevocationTransitionSigner(
+    tenantId,
+    "td-exec-start-key",
+  );
 }
 
 async function adminAssertion(operation, tenantId, projectId, nowMs, target) {
@@ -340,14 +345,15 @@ describe("TenantDirectory execution-start reservation authority", () => {
     });
     expect(first.startPermit).toMatch(/^esp1\./);
 
-    const revoked = await adapters.provisioningStore.revokeMembership({
+    const revoked = await adapters.provisioningStore.beginMembershipRevocation({
       assertion: await adminAssertion(
-        "revokeMembership", tenantId, null, now + 3,
-        { principalId, expectedVersion: 1 },
+        "beginMembershipRevocation", tenantId, null, now + 3,
+        { principalId, expectedVersion: 1, transitionId: "transition-start-reserve-first" },
       ),
-      tenantId, principalId, expectedVersion: 1, now: now + 3,
+      tenantId, principalId, expectedVersion: 1,
+      transitionId: "transition-start-reserve-first", now: now + 3,
     });
-    expect(revoked).toMatchObject({ revoked: true });
+    expect(revoked).toMatchObject({ pending: true, replay: false });
 
     const replay = await adapters.executionStartStore.reserveExecutionStart(reservation.input);
     expect(replay).toMatchObject({
@@ -366,7 +372,7 @@ describe("TenantDirectory execution-start reservation authority", () => {
       expect(sql.exec(
         "SELECT status, version FROM tenant_memberships WHERE tenant_id = ? AND principal_id = ?",
         tenantId, principalId,
-      ).toArray()).toEqual([{ status: "revoked", version: 2 }]);
+      ).toArray()).toEqual([{ status: "suspended", version: 2 }]);
       expect(sql.exec(
         "SELECT start_reservation_id, request_digest, lease_generation FROM tenant_directory_execution_start_reservations WHERE tenant_id = ? AND project_id = ? AND task_id = ?",
         tenantId, projectId, taskId,
@@ -554,12 +560,13 @@ describe("TenantDirectory execution-start reservation authority", () => {
     await provisionAllow(tenantId, projectId, principalId, action, resourceDigest, now);
     await configureDirectory(tenantId);
     const adapters = adaptersFor(tenantId);
-    await adapters.provisioningStore.revokeMembership({
+    await adapters.provisioningStore.beginMembershipRevocation({
       assertion: await adminAssertion(
-        "revokeMembership", tenantId, null, now + 3,
-        { principalId, expectedVersion: 1 },
+        "beginMembershipRevocation", tenantId, null, now + 3,
+        { principalId, expectedVersion: 1, transitionId: "transition-start-revoked" },
       ),
-      tenantId, principalId, expectedVersion: 1, now: now + 3,
+      tenantId, principalId, expectedVersion: 1,
+      transitionId: "transition-start-revoked", now: now + 3,
     });
     const reservation = await makeReservationInput({
       tenantId, projectId, principalId, taskId, action, resourceDigest, now: now + 4,
@@ -690,6 +697,67 @@ describe("TenantDirectory execution-start reservation authority", () => {
     });
     const second = await adapters.executionStartStore.reserveExecutionStart(secondInput.input);
     expect(second).toMatchObject({ reserved: false, conflict: true, reason: "START_RESERVATION_CONFLICT" });
+  });
+
+  it("fails closed when the signer returns a malformed tenant execution key envelope", async () => {
+    const tenantId = "tenant-malformed-execution-key-envelope";
+    const projectId = "project-malformed-execution-key-envelope";
+    const principalId = "principal-malformed-execution-key-envelope";
+    const taskId = "task-malformed-execution-key-envelope";
+    const action = "task.create";
+    const resourceDigest = await sha256("resource-malformed-execution-key-envelope");
+    const now = Date.now();
+    const { policy } = await provisionAllow(tenantId, projectId, principalId, action, resourceDigest, now);
+    const adapters = adaptersFor(tenantId);
+    const reservation = await makeReservationInput({
+      tenantId, projectId, principalId, taskId, action, resourceDigest, now: now + 2,
+      policyScopeEpoch: policy.policyScopeEpoch,
+      policyRuleVersion: policy.version,
+      policyDecisionId: policy.decisionId,
+      policyRuleResourceDigest: resourceDigest,
+    });
+
+    let originalSigner;
+    await runInDurableObject(reservation.stub, instance => {
+      originalSigner = instance.env.ADMISSION_SIGNER;
+      instance.env.ADMISSION_SIGNER = {
+        fetch: async request => {
+          const body = await request.json();
+          return new Response(JSON.stringify({
+            version: 1,
+            tenantId: body.tenantId,
+            keyId: body.keyId,
+            wrappingKeyId: "wrap-test-key",
+            publicKey: "malformed-public-key",
+            kdfSalt: "malformed-salt",
+            iv: "malformed-iv",
+            wrappedPrivateKey: "malformed-envelope",
+          }), { status: 200, headers: { "content-type": "application/json" } });
+        },
+      };
+    });
+
+    try {
+      const result = await adapters.executionStartStore.reserveExecutionStart(reservation.input);
+      expect(result).toMatchObject({
+        reserved: true,
+        replay: false,
+        permitIssued: false,
+        startReservationId: reservation.input.startReservationId,
+        permitErrorCode: "EXECUTION_START_SIGNER_UNAVAILABLE",
+        startPermit: null,
+      });
+      await runInDurableObject(reservation.stub, instance => {
+        expect(instance.ctx.storage.sql.exec(
+          "SELECT status FROM tenant_directory_execution_signing_keys WHERE tenant_id=?",
+          tenantId,
+        ).toArray()).toEqual([{ status: "provisioning" }]);
+      });
+    } finally {
+      await runInDurableObject(reservation.stub, instance => {
+        instance.env.ADMISSION_SIGNER = originalSigner;
+      });
+    }
   });
 
   it("rotates the tenant Ed25519 signing key idempotently and retains the prior key for verification only", async () => {
@@ -961,18 +1029,19 @@ describe("TenantDirectory execution-start reservation authority", () => {
     });
     const revocation = {
       assertion: await adminAssertion(
-        "revokeMembership", tenantId, null, now + 2,
-        { principalId, expectedVersion: 1 },
+        "beginMembershipRevocation", tenantId, null, now + 2,
+        { principalId, expectedVersion: 1, transitionId: "transition-start-race" },
       ),
-      tenantId, principalId, expectedVersion: 1, now: now + 2,
+      tenantId, principalId, expectedVersion: 1,
+      transitionId: "transition-start-race", now: now + 2,
     };
 
     const [reserved, revoked] = await Promise.all([
       adapters.executionStartStore.reserveExecutionStart(reservation.input)
         .then(value => ({ ok: true, value }), error => ({ ok: false, code: error.code })),
-      adapters.provisioningStore.revokeMembership(revocation),
+      adapters.provisioningStore.beginMembershipRevocation(revocation),
     ]);
-    expect(revoked).toMatchObject({ revoked: true });
+    expect(revoked).toMatchObject({ pending: true, replay: false });
 
     await runInDurableObject(reservation.stub, instance => {
       const rows = instance.ctx.storage.sql.exec(

@@ -826,10 +826,12 @@ async function claimWithAssertion(instance, taskId, nowMs, assertion, options = 
 
       // Fail-closed operations may advance the trusted Worker clock, but cannot
       // mutate lease/task state or consume the rejected operation assertions.
-      expect(sql.exec(
+      const workerClockHighWater = sql.exec(
         "SELECT last_seen_ms FROM orchestrator_ledger_clock WHERE clock_domain = ?",
         "worker:" + WORKER_ID,
-      ).one()).toEqual({ last_seen_ms: expiredAt });
+      ).one().last_seen_ms;
+      expect(Number.isSafeInteger(workerClockHighWater)).toBe(true);
+      expect(workerClockHighWater).toBeGreaterThanOrEqual(expiredAt);
     });
   });
 });

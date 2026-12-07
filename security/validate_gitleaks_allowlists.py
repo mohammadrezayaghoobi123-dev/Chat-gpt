@@ -39,8 +39,16 @@ EXPECTED_LINE_EXCEPTIONS = {
     "Computed scheduler idempotency identifier line 277 (2729a325).": ("2729a325991c989cbab182967135aa76f864ac29", "cloud-engineering-connector/worker.js", 277),
     "Public Staging OAuth KV namespace ID in historical contract test line 147 (1523614e).": ("1523614ee89cf99fc31a6731b57eeed6fbf25bc2", "cloud-engineering-connector/test/staging-release-contract.test.js", 147),
     "Public Staging OAuth KV namespace ID in historical release contract line 192 (e06a5cc6).": ("e06a5cc6de17c3538916b687939899aa3e0b7915", "cloud-engineering-connector/staging-release-contract.js", 192),
+    "Synthetic Scheduler idempotency test identifier line 118; not a credential.": ("da274eb8ed472c543465205384df0572f37f6c0f", "cloud-engineering-connector/test/platform-admission-scheduler.test.js", 118),
+    "Synthetic Scheduler fetch idempotency test identifier line 160; not a credential.": ("da274eb8ed472c543465205384df0572f37f6c0f", "cloud-engineering-connector/test/platform-admission-scheduler.test.js", 160),
+    "Synthetic Scheduler forged-intake idempotency test identifier line 181; not a credential.": ("da274eb8ed472c543465205384df0572f37f6c0f", "cloud-engineering-connector/test/platform-admission-scheduler.test.js", 181),
+    "Historical allowlist-manifest metadata line 259; synthetic test policy data, not a credential.": ("b571508615f5527871083100ec08c68d764e88fe", "security/tests/test_gitleaks_allowlist_integrity.py", 259),
+    "Historical allowlist-manifest metadata line 260; synthetic test policy data, not a credential.": ("b571508615f5527871083100ec08c68d764e88fe", "security/tests/test_gitleaks_allowlist_integrity.py", 260),
+    "Historical allowlist-manifest metadata line 261; synthetic test policy data, not a credential.": ("b571508615f5527871083100ec08c68d764e88fe", "security/tests/test_gitleaks_allowlist_integrity.py", 261),
+    "Public Backend auth-middleware Git blob identifier in historical project-state audit line 112.": ("3694e1ada1f02acead5eba2e3343153489c00f60", "docs/project-state/LIVE_REVALIDATION_2026-12-07.md", 112),
+    "Historical signer assertion code identifier line 222 (95910c4e); not a credential.": ("95910c4e8fce4906359eda2593573464c79f88ea", "cloud-engineering-connector/identity/tenant-directory-signer-assertion.js", 222),
 }
-EXPECTED_ALLOWLIST_COUNT = 32
+EXPECTED_ALLOWLIST_COUNT = 40
 TRUSTED_BASELINE_COMMIT = "919b19ca3d3887352cdef06b03c668ead04fbce7"
 
 

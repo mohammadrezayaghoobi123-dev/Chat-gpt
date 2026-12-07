@@ -5,6 +5,7 @@ import { createAgentWorkerAssertion } from "../orchestrator-worker-identity.js";
 import { createTenantDirectoryAdminAssertion } from "../identity/tenant-directory-assertion.js";
 import { createTenantDirectoryAdapters } from "../identity/tenant-directory-adapter.js";
 import { createTaskWithAdmission } from "./task-admission-test-helper.js";
+import { configureMembershipRevocationTransitionSigner } from "./membership-revocation-test-helper.js";
 
 const KEY_SET = JSON.stringify({ test: "a".repeat(64) });
 const TENANT_ID = "tenant-execution-start";
@@ -102,15 +103,21 @@ function startReceiptRows(instance, taskId) {
 }
 
 async function revokeAdmissionMembership(receipt, now) {
+  await configureMembershipRevocationTransitionSigner(
+    receipt.tenantId,
+    "ledger-exec-start-key",
+    { configureLedger: false },
+  );
   const adapters = createTenantDirectoryAdapters(env.TENANT_DIRECTORY, receipt.tenantId);
   const target = {
     principalId: receipt.principalId,
     expectedVersion: receipt.membershipVersion,
+    transitionId: "execution-start-revocation-" + receipt.taskId,
   };
-  return adapters.provisioningStore.revokeMembership({
+  return adapters.provisioningStore.beginMembershipRevocation({
     assertion: await createTenantDirectoryAdminAssertion(KEY_SET, "test", {
       subject: "tenant-directory-provisioner",
-      operation: "revokeMembership",
+      operation: "beginMembershipRevocation",
       tenantId: receipt.tenantId,
       projectId: null,
       nowMs: now,
@@ -1244,7 +1251,7 @@ describe("OrchestratorLedger atomic execution-start reservation", () => {
         start_reservation_id: null,
         execution_permit_jti: null,
       });
-      expect(instance.ping()).toMatchObject({ ok: true, schemaVersion: 25 });
+      expect(instance.ping()).toMatchObject({ ok: true, schemaVersion: 26 });
 
       // The marker makes fencing a one-time migration effect.
       instance.ensureSchema();

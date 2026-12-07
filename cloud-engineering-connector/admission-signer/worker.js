@@ -466,29 +466,35 @@ async function signWithTenantKey(env, body) {
   const requestDigest = body.requestDigest;
   const projectId = body.projectId;
   const taskId = body.taskId;
-  const startReservationId = body.startReservationId;
+  const startReservationId = body.startReservationId ?? null;
+  const leaseRenewalReservationId = body.leaseRenewalReservationId ?? null;
+  const isLeaseRenewal = leaseRenewalReservationId !== null;
   if (!validIdentifier(projectId) || !validIdentifier(taskId) ||
-      !validIdentifier(startReservationId) || typeof requestDigest !== "string" ||
-      !/^[a-f0-9]{64}$/.test(requestDigest)) {
+      (isLeaseRenewal
+        ? (!validIdentifier(leaseRenewalReservationId) || startReservationId !== null)
+        : (!validIdentifier(startReservationId) || leaseRenewalReservationId !== null)) ||
+      typeof requestDigest !== "string" || !/^[a-f0-9]{64}$/.test(requestDigest)) {
     messageBytes.fill(0);
-    return jsonError(400, "SIGNING_SCOPE_INVALID", "The execution-start signing scope is invalid.");
+    return jsonError(400, "SIGNING_SCOPE_INVALID", "The signing scope must bind exactly one Start or Lease-renewal reservation.");
   }
   const messageHashBytes = new Uint8Array(
     await crypto.subtle.digest("SHA-256", messageBytes),
   );
   const messageDigest = Array.from(messageHashBytes, byte => byte.toString(16).padStart(2, "0")).join("");
   messageHashBytes.fill(0);
+  const signingOperation = isLeaseRenewal ? "signLeaseRenewalPermit" : "signExecutionPermit";
   try {
     await verifyTenantDirectorySignerAssertion(
       env?.TENANT_DIRECTORY_SIGNER_AUTH_KEYS,
       body.assertion,
       {
-        operation: "signExecutionPermit",
+        operation: signingOperation,
         tenantId: envelope.tenantId,
         keyId: envelope.keyId,
         projectId,
         taskId,
-        startReservationId,
+        startReservationId: isLeaseRenewal ? null : startReservationId,
+        leaseRenewalReservationId: isLeaseRenewal ? leaseRenewalReservationId : null,
         requestDigest,
         messageDigest,
         nowMs: Date.now(),
@@ -497,7 +503,7 @@ async function signWithTenantKey(env, body) {
     );
   } catch {
     messageBytes.fill(0);
-    return jsonError(401, "SIGNER_CALLER_UNAUTHENTICATED", "A valid TenantDirectory execution-start signing assertion is required.");
+    return jsonError(401, "SIGNER_CALLER_UNAUTHENTICATED", "A valid TenantDirectory signing assertion for the requested operation is required.");
   }
 
   const ring = parseMasterKeyRing(env);

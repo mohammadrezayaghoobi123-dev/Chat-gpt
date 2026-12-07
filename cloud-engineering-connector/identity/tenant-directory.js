@@ -3,6 +3,8 @@ import { verifyTenantDirectoryAdminAssertion } from "./tenant-directory-assertio
 import { verifyWorkerAssertion } from "../orchestrator-worker-identity.js";
 import { canonicalJson, sha256Canonical } from "../orchestrator-protocol.js";
 import { createTenantDirectorySignerAssertion } from "./tenant-directory-signer-assertion.js";
+import { createMembershipRevocationTransitionAssertion } from "../orchestrator-authorization-transition.js";
+import { applyNullableUniqueColumnMigration } from "../sqlite-migration-helpers.js";
 
 const IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const SHA256 = /^[a-f0-9]{64}$/;
@@ -10,6 +12,8 @@ const POLICY_EFFECTS = new Set(["allow", "deny"]);
 const MEMBERSHIP_STATUSES = new Set(["active", "suspended"]);
 const POLICY_STATUSES = new Set(["active", "disabled"]);
 const START_PERMIT_LIFETIME_SECONDS = 30;
+const MAX_LEASE_RENEWAL_MS = 86_400_000;
+const LEASE_RENEWAL_RESERVATION_TTL_MS = 60_000;
 const MAX_EXECUTION_KEY_VERIFY_GRACE_MS = 30 * 24 * 60 * 60 * 1000;
 const EXECUTION_KEY_REVOCATION_REASONS = new Set(["grace_expired", "emergency_compromise", "operator_request"]);
 const START_PERMIT_ISSUER = "tenant-directory";
@@ -64,6 +68,31 @@ function membershipRecord(row) {
   };
 }
 
+function hasCompleteMembershipRevocationIntegrity(sql) {
+  const membershipAuthorizationEpochTable = sql.exec(
+    "SELECT 1 AS present FROM sqlite_master WHERE type='table' AND name='tenant_directory_membership_authorization_epochs'",
+  ).toArray()[0];
+  const membershipRevocationIntentTable = sql.exec(
+    "SELECT 1 AS present FROM sqlite_master WHERE type='table' AND name='tenant_directory_membership_revocation_intents'",
+  ).toArray()[0];
+  const membershipRevocationGuards = sql.exec(
+    "SELECT name FROM sqlite_master WHERE type='trigger' AND name IN (" +
+    "'tenant_directory_membership_authorization_epochs_no_delete'," +
+    "'tenant_directory_membership_authorization_epochs_no_replace'," +
+    "'tenant_directory_membership_authorization_epochs_transition_guard'," +
+    "'tenant_directory_membership_revocation_intents_no_update'," +
+    "'tenant_directory_membership_revocation_intents_no_delete'," +
+    "'tenant_directory_membership_revocation_intents_no_replace')",
+  ).toArray();
+  const missingMembershipAuthorizationEpoch = sql.exec(
+    "SELECT 1 AS missing FROM tenant_memberships m LEFT JOIN tenant_directory_membership_authorization_epochs e " +
+    "ON e.tenant_id=m.tenant_id AND e.membership_id=m.membership_id AND e.principal_id=m.principal_id " +
+    "WHERE e.tenant_id IS NULL LIMIT 1",
+  ).toArray()[0];
+  return Boolean(membershipAuthorizationEpochTable && membershipRevocationIntentTable) &&
+    membershipRevocationGuards.length === 6 && !missingMembershipAuthorizationEpoch;
+}
+
 function bytesToBase64(bytes) {
   let binary = "";
   for (const byte of bytes) binary += String.fromCharCode(byte);
@@ -106,6 +135,24 @@ async function sha256Text(value) {
   return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
 }
 
+function applyTenantDirectorySchemaMigration(ctx, version, statements) {
+  const sql = ctx.storage.sql;
+  ctx.storage.transactionSync(() => {
+    const applied = sql.exec(
+      "SELECT version FROM tenant_directory_schema_migrations WHERE version=?",
+      version,
+    ).toArray()[0];
+    for (const statement of statements) sql.exec(statement);
+    if (!applied) {
+      sql.exec(
+        "INSERT INTO tenant_directory_schema_migrations(version, applied_at) VALUES(?, ?)",
+        version,
+        Date.now(),
+      );
+    }
+  });
+}
+
 export class TenantDirectory extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
@@ -121,7 +168,7 @@ export class TenantDirectory extends DurableObject {
       "SELECT MAX(version) AS version FROM tenant_directory_schema_migrations"
     ).one();
     const schemaVersionBefore = Number(migrationRow.version ?? 0);
-    if (!Number.isSafeInteger(schemaVersionBefore) || schemaVersionBefore < 0 || schemaVersionBefore > 9) {
+    if (!Number.isSafeInteger(schemaVersionBefore) || schemaVersionBefore < 0 || schemaVersionBefore > 12) {
       throw fail("TENANT_DIRECTORY_SCHEMA_UNSUPPORTED", "Tenant Directory schema version is unsupported.");
     }
 
@@ -161,6 +208,64 @@ export class TenantDirectory extends DurableObject {
       throw fail(
         "TENANT_DIRECTORY_SCHEMA_CORRUPT",
         "Schema version 9 requires the emergency key-replacement operation registry."
+      );
+    }
+    const membershipAuthorizationEpochTableBefore = sql.exec(
+      "SELECT name FROM sqlite_master WHERE type='table' AND name='tenant_directory_membership_authorization_epochs'"
+    ).toArray()[0];
+    const membershipRevocationIntentTableBefore = sql.exec(
+      "SELECT name FROM sqlite_master WHERE type='table' AND name='tenant_directory_membership_revocation_intents'"
+    ).toArray()[0];
+    const membershipRevocationTriggersBefore = sql.exec(
+      "SELECT name FROM sqlite_master WHERE type='trigger' AND name IN (" +
+      "'tenant_directory_membership_authorization_epochs_no_delete'," +
+      "'tenant_directory_membership_authorization_epochs_no_replace'," +
+      "'tenant_directory_membership_authorization_epochs_transition_guard'," +
+      "'tenant_directory_membership_revocation_intents_no_update'," +
+      "'tenant_directory_membership_revocation_intents_no_delete'," +
+      "'tenant_directory_membership_revocation_intents_no_replace')",
+    ).toArray();
+    if (schemaVersionBefore >= 10 &&
+        (!membershipAuthorizationEpochTableBefore || !membershipRevocationIntentTableBefore ||
+         membershipRevocationTriggersBefore.length !== 6)) {
+      throw fail(
+        "TENANT_DIRECTORY_SCHEMA_CORRUPT",
+        "Schema version 10 requires membership authorization epochs, revocation intents, and all integrity guards."
+      );
+    }
+
+    const finalizationTableBefore = sql.exec(
+      "SELECT name FROM sqlite_master WHERE type='table' AND name='tenant_directory_membership_revocation_finalizations'"
+    ).toArray()[0];
+    const finalizationGuardsBefore = sql.exec(
+      "SELECT name FROM sqlite_master WHERE type='trigger' AND name IN (" +
+      "'tenant_directory_membership_revocation_finalizations_no_update'," +
+      "'tenant_directory_membership_revocation_finalizations_no_delete'," +
+      "'tenant_directory_membership_revocation_finalizations_no_replace'," +
+      "'tenant_directory_membership_revocation_finalizations_insert_guard')"
+    ).toArray();
+    if (schemaVersionBefore >= 11 &&
+        (!finalizationTableBefore || finalizationGuardsBefore.length !== 4)) {
+      throw fail(
+        "TENANT_DIRECTORY_SCHEMA_CORRUPT",
+        "Schema version 11 requires immutable membership revocation finalization storage and all integrity guards."
+      );
+    }
+    const leaseRenewalReservationTableBefore = sql.exec(
+      "SELECT name FROM sqlite_master WHERE type='table' AND name='tenant_directory_lease_renewal_reservations'"
+    ).toArray()[0];
+    const leaseRenewalReservationGuardsBefore = sql.exec(
+      "SELECT name FROM sqlite_master WHERE type='trigger' AND name IN (" +
+      "'tenant_directory_lease_renewal_reservations_no_update', " +
+      "'tenant_directory_lease_renewal_reservations_no_delete', " +
+      "'tenant_directory_lease_renewal_reservations_no_replace', " +
+      "'tenant_directory_lease_renewal_reservations_insert_guard')"
+    ).toArray();
+    if (schemaVersionBefore >= 12 &&
+        (!leaseRenewalReservationTableBefore || leaseRenewalReservationGuardsBefore.length !== 4)) {
+      throw fail(
+        "TENANT_DIRECTORY_SCHEMA_CORRUPT",
+        "Schema version 12 requires immutable Lease-renewal reservation storage and all integrity guards."
       );
     }
 
@@ -285,47 +390,30 @@ export class TenantDirectory extends DurableObject {
 
     // Schema v4 stores only tenant-bound public keys and encrypted private-key envelopes.
     // Plaintext private signing material and the signer master key remain outside this Durable Object.
-    this.ctx.storage.transactionSync(() => {
-      const applied = sql.exec(
-        "SELECT version FROM tenant_directory_schema_migrations WHERE version=4"
-      ).toArray()[0];
-      sql.exec(
-        "CREATE TABLE IF NOT EXISTS tenant_directory_execution_signing_keys (" +
-        "key_id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, status TEXT NOT NULL " +
-        "CHECK(status IN ('provisioning','active','verify_only','revoked')), " +
-        "public_key TEXT, envelope_json TEXT, created_at INTEGER NOT NULL CHECK(created_at>0), " +
-        "updated_at INTEGER NOT NULL CHECK(updated_at>0), " +
-        "CHECK((status='provisioning' AND public_key IS NULL AND envelope_json IS NULL) OR " +
-        "(status IN ('active','verify_only','revoked') AND public_key IS NOT NULL AND envelope_json IS NOT NULL)), " +
-        "UNIQUE(tenant_id, key_id))"
-      );
-      sql.exec(
-        "CREATE UNIQUE INDEX IF NOT EXISTS tenant_directory_one_active_execution_key " +
-        "ON tenant_directory_execution_signing_keys(tenant_id) WHERE status='active'"
-      );
-      sql.exec(
-        "CREATE TRIGGER IF NOT EXISTS tenant_directory_execution_signing_keys_no_delete " +
-        "BEFORE DELETE ON tenant_directory_execution_signing_keys " +
-        "BEGIN SELECT RAISE(ABORT, 'TENANT_DIRECTORY_EXECUTION_KEY_IMMUTABLE'); END"
-      );
-      sql.exec(
-        "CREATE TRIGGER IF NOT EXISTS tenant_directory_execution_signing_keys_transition_guard " +
-        "BEFORE UPDATE ON tenant_directory_execution_signing_keys " +
-        "WHEN OLD.tenant_id <> NEW.tenant_id OR OLD.key_id <> NEW.key_id OR " +
-        "(OLD.status='provisioning' AND NEW.status NOT IN ('provisioning','active')) OR " +
-        "(OLD.status='active' AND NEW.status NOT IN ('active','verify_only','revoked')) OR " +
-        "(OLD.status='verify_only' AND NEW.status NOT IN ('verify_only','revoked')) OR " +
-        "(OLD.status='revoked' AND NEW.status <> 'revoked') OR " +
-        "(OLD.status<>'provisioning' AND (OLD.public_key <> NEW.public_key OR OLD.envelope_json <> NEW.envelope_json)) " +
-        "BEGIN SELECT RAISE(ABORT, 'TENANT_DIRECTORY_EXECUTION_KEY_IMMUTABLE'); END"
-      );
-      if (!applied) {
-        sql.exec(
-          "INSERT INTO tenant_directory_schema_migrations(version, applied_at) VALUES(4, ?)",
-          Date.now()
-        );
-      }
-    });
+    applyTenantDirectorySchemaMigration(this.ctx, 4, [
+      "CREATE TABLE IF NOT EXISTS tenant_directory_execution_signing_keys (" +
+      "key_id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, status TEXT NOT NULL " +
+      "CHECK(status IN ('provisioning','active','verify_only','revoked')), " +
+      "public_key TEXT, envelope_json TEXT, created_at INTEGER NOT NULL CHECK(created_at>0), " +
+      "updated_at INTEGER NOT NULL CHECK(updated_at>0), " +
+      "CHECK((status='provisioning' AND public_key IS NULL AND envelope_json IS NULL) OR " +
+      "(status IN ('active','verify_only','revoked') AND public_key IS NOT NULL AND envelope_json IS NOT NULL)), " +
+      "UNIQUE(tenant_id, key_id))",
+      "CREATE UNIQUE INDEX IF NOT EXISTS tenant_directory_one_active_execution_key " +
+      "ON tenant_directory_execution_signing_keys(tenant_id) WHERE status='active'",
+      "CREATE TRIGGER IF NOT EXISTS tenant_directory_execution_signing_keys_no_delete " +
+      "BEFORE DELETE ON tenant_directory_execution_signing_keys " +
+      "BEGIN SELECT RAISE(ABORT, 'TENANT_DIRECTORY_EXECUTION_KEY_IMMUTABLE'); END",
+      "CREATE TRIGGER IF NOT EXISTS tenant_directory_execution_signing_keys_transition_guard " +
+      "BEFORE UPDATE ON tenant_directory_execution_signing_keys " +
+      "WHEN OLD.tenant_id <> NEW.tenant_id OR OLD.key_id <> NEW.key_id OR " +
+      "(OLD.status='provisioning' AND NEW.status NOT IN ('provisioning','active')) OR " +
+      "(OLD.status='active' AND NEW.status NOT IN ('active','verify_only','revoked')) OR " +
+      "(OLD.status='verify_only' AND NEW.status NOT IN ('verify_only','revoked')) OR " +
+      "(OLD.status='revoked' AND NEW.status <> 'revoked') OR " +
+      "(OLD.status<>'provisioning' AND (OLD.public_key <> NEW.public_key OR OLD.envelope_json <> NEW.envelope_json)) " +
+      "BEGIN SELECT RAISE(ABORT, 'TENANT_DIRECTORY_EXECUTION_KEY_IMMUTABLE'); END",
+    ]);
 
     const signingKeySchema = sql.exec(
       "SELECT name FROM sqlite_master WHERE type='trigger' AND name IN (" +
@@ -339,28 +427,13 @@ export class TenantDirectory extends DurableObject {
     // Schema v5 binds a TenantDirectory reservation to one logical Ledger
     // claim operation. Legacy v3/v4 reservations remain NULL and are never
     // retroactively assigned an operation identity.
-    this.ctx.storage.transactionSync(() => {
-      const applied = sql.exec(
-        "SELECT version FROM tenant_directory_schema_migrations WHERE version=5",
-      ).toArray()[0];
-      const columns = new Set(
-        sql.exec("PRAGMA table_info(tenant_directory_execution_start_reservations)")
-          .toArray().map(row => row.name),
-      );
-      if (!columns.has("claim_operation_id")) {
-        sql.exec("ALTER TABLE tenant_directory_execution_start_reservations ADD COLUMN claim_operation_id TEXT");
-      }
-      sql.exec(
-        "CREATE UNIQUE INDEX IF NOT EXISTS tenant_directory_start_claim_operation_unique " +
-        "ON tenant_directory_execution_start_reservations(tenant_id, project_id, claim_operation_id) " +
-        "WHERE claim_operation_id IS NOT NULL",
-      );
-      if (!applied) {
-        sql.exec(
-          "INSERT INTO tenant_directory_schema_migrations(version, applied_at) VALUES(5, ?)",
-          Date.now(),
-        );
-      }
+    applyNullableUniqueColumnMigration(this.ctx, {
+      migrationTable: "tenant_directory_schema_migrations",
+      version: 5,
+      table: "tenant_directory_execution_start_reservations",
+      column: "claim_operation_id",
+      index: "tenant_directory_start_claim_operation_unique",
+      indexColumns: ["tenant_id", "project_id", "claim_operation_id"],
     });
     const claimOperationColumn = sql.exec(
       "PRAGMA table_info(tenant_directory_execution_start_reservations)",
@@ -584,6 +657,211 @@ export class TenantDirectory extends DurableObject {
     if (emergencyTable.length !== 1 || emergencyGuards.length !== 2) {
       throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "Schema version 9 requires the immutable emergency-replacement registry.");
     }
+
+    // Schema v10 records the Ledger-fencing intent before a membership can be
+    // reported as revoked. Legacy memberships begin at authorization epoch 0.
+    this.ctx.storage.transactionSync(() => {
+      const applied = sql.exec(
+        "SELECT version FROM tenant_directory_schema_migrations WHERE version=10",
+      ).toArray()[0];
+      sql.exec(
+        "CREATE TABLE IF NOT EXISTS tenant_directory_membership_authorization_epochs (" +
+        "tenant_id TEXT NOT NULL, membership_id TEXT NOT NULL, principal_id TEXT NOT NULL, " +
+        "authorization_epoch INTEGER NOT NULL CHECK(authorization_epoch>=0), " +
+        "updated_at INTEGER NOT NULL CHECK(updated_at>0), " +
+        "PRIMARY KEY(tenant_id,membership_id), UNIQUE(tenant_id,principal_id))",
+      );
+      sql.exec(
+        "CREATE TABLE IF NOT EXISTS tenant_directory_membership_revocation_intents (" +
+        "transition_id TEXT PRIMARY KEY NOT NULL, tenant_id TEXT NOT NULL, membership_id TEXT NOT NULL, " +
+        "principal_id TEXT NOT NULL, previous_membership_version INTEGER NOT NULL CHECK(previous_membership_version>0), " +
+        "next_membership_version INTEGER NOT NULL CHECK(next_membership_version=previous_membership_version+1), " +
+        "previous_authorization_epoch INTEGER NOT NULL CHECK(previous_authorization_epoch>=0), " +
+        "next_authorization_epoch INTEGER NOT NULL CHECK(next_authorization_epoch=previous_authorization_epoch+1), " +
+        "status TEXT NOT NULL CHECK(status='PENDING'), created_at INTEGER NOT NULL CHECK(created_at>0), " +
+        "updated_at INTEGER NOT NULL CHECK(updated_at>=created_at), UNIQUE(tenant_id,membership_id))",
+      );
+      sql.exec(
+        "CREATE INDEX IF NOT EXISTS tenant_directory_revocation_intents_by_tenant " +
+        "ON tenant_directory_membership_revocation_intents(tenant_id,status,created_at)",
+      );
+      sql.exec(
+        "CREATE TRIGGER IF NOT EXISTS tenant_directory_membership_authorization_epochs_no_delete " +
+        "BEFORE DELETE ON tenant_directory_membership_authorization_epochs " +
+        "BEGIN SELECT RAISE(ABORT, 'TENANT_DIRECTORY_MEMBERSHIP_AUTHORIZATION_EPOCH_IMMUTABLE'); END",
+      );
+      sql.exec(
+        "CREATE TRIGGER IF NOT EXISTS tenant_directory_membership_authorization_epochs_no_replace " +
+        "BEFORE INSERT ON tenant_directory_membership_authorization_epochs " +
+        "WHEN EXISTS (SELECT 1 FROM tenant_directory_membership_authorization_epochs " +
+        "WHERE tenant_id=NEW.tenant_id AND membership_id=NEW.membership_id) " +
+        "BEGIN SELECT RAISE(ABORT, 'TENANT_DIRECTORY_MEMBERSHIP_AUTHORIZATION_EPOCH_IMMUTABLE'); END",
+      );
+      sql.exec(
+        "CREATE TRIGGER IF NOT EXISTS tenant_directory_membership_authorization_epochs_transition_guard " +
+        "BEFORE UPDATE ON tenant_directory_membership_authorization_epochs " +
+        "WHEN OLD.tenant_id<>NEW.tenant_id OR OLD.membership_id<>NEW.membership_id OR " +
+        "OLD.principal_id<>NEW.principal_id OR NEW.authorization_epoch<>OLD.authorization_epoch+1 OR " +
+        "NEW.updated_at<=OLD.updated_at " +
+        "BEGIN SELECT RAISE(ABORT, 'TENANT_DIRECTORY_MEMBERSHIP_AUTHORIZATION_EPOCH_INVALID'); END",
+      );
+      sql.exec(
+        "CREATE TRIGGER IF NOT EXISTS tenant_directory_membership_revocation_intents_no_update " +
+        "BEFORE UPDATE ON tenant_directory_membership_revocation_intents " +
+        "BEGIN SELECT RAISE(ABORT, 'TENANT_DIRECTORY_REVOCATION_INTENT_IMMUTABLE'); END",
+      );
+      sql.exec(
+        "CREATE TRIGGER IF NOT EXISTS tenant_directory_membership_revocation_intents_no_delete " +
+        "BEFORE DELETE ON tenant_directory_membership_revocation_intents " +
+        "BEGIN SELECT RAISE(ABORT, 'TENANT_DIRECTORY_REVOCATION_INTENT_IMMUTABLE'); END",
+      );
+      sql.exec(
+        "CREATE TRIGGER IF NOT EXISTS tenant_directory_membership_revocation_intents_no_replace " +
+        "BEFORE INSERT ON tenant_directory_membership_revocation_intents " +
+        "WHEN EXISTS (SELECT 1 FROM tenant_directory_membership_revocation_intents " +
+        "WHERE transition_id=NEW.transition_id OR (tenant_id=NEW.tenant_id AND membership_id=NEW.membership_id)) " +
+        "BEGIN SELECT RAISE(ABORT, 'TENANT_DIRECTORY_REVOCATION_INTENT_IMMUTABLE'); END",
+      );
+      if (!applied) {
+        // This one-time backfill establishes epoch zero for legacy memberships.
+        // Once v10 is marked, a missing epoch row is corruption, never rebuilt.
+        sql.exec(
+          "INSERT OR IGNORE INTO tenant_directory_membership_authorization_epochs " +
+          "(tenant_id,membership_id,principal_id,authorization_epoch,updated_at) " +
+          "SELECT tenant_id,membership_id,principal_id,0,MAX(updated_at,1) FROM tenant_memberships",
+        );
+        sql.exec(
+          "INSERT INTO tenant_directory_schema_migrations(version, applied_at) VALUES(10, ?)",
+          Date.now(),
+        );
+      }
+    });
+    if (!hasCompleteMembershipRevocationIntegrity(sql)) {
+      throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "Schema version 10 requires complete membership revocation intent storage and guards.");
+    }
+
+    // Schema v11 stores the independently verified Ledger receipt as a
+    // separate append-only finalization record. The original intent remains
+    // immutable and PENDING; terminal state is derived from this receipt row.
+    this.ctx.storage.transactionSync(() => {
+      const applied = sql.exec(
+        "SELECT version FROM tenant_directory_schema_migrations WHERE version=11",
+      ).toArray()[0];
+      sql.exec(
+        "CREATE TABLE IF NOT EXISTS tenant_directory_membership_revocation_finalizations (" +
+        "transition_id TEXT PRIMARY KEY NOT NULL, receipt_id TEXT NOT NULL UNIQUE, " +
+        "transition_key_id TEXT NOT NULL, payload_digest TEXT NOT NULL " +
+        "CHECK(length(payload_digest)=64 AND payload_digest NOT GLOB '*[^0-9a-f]*'), " +
+        "tenant_id TEXT NOT NULL, membership_id TEXT NOT NULL, principal_id TEXT NOT NULL, " +
+        "previous_membership_version INTEGER NOT NULL CHECK(previous_membership_version>0), " +
+        "membership_version INTEGER NOT NULL CHECK(membership_version=previous_membership_version+1), " +
+        "previous_authorization_epoch INTEGER NOT NULL CHECK(previous_authorization_epoch>=0), " +
+        "authorization_epoch INTEGER NOT NULL CHECK(authorization_epoch=previous_authorization_epoch+1), " +
+        "fenced_lease_count INTEGER NOT NULL CHECK(fenced_lease_count>=0), " +
+        "committed_at INTEGER NOT NULL CHECK(committed_at>0), finalized_at INTEGER NOT NULL CHECK(finalized_at>0))",
+      );
+      sql.exec(
+        "CREATE TRIGGER IF NOT EXISTS tenant_directory_membership_revocation_finalizations_no_update " +
+        "BEFORE UPDATE ON tenant_directory_membership_revocation_finalizations " +
+        "BEGIN SELECT RAISE(ABORT, 'TENANT_DIRECTORY_REVOCATION_FINALIZATION_IMMUTABLE'); END",
+      );
+      sql.exec(
+        "CREATE TRIGGER IF NOT EXISTS tenant_directory_membership_revocation_finalizations_no_delete " +
+        "BEFORE DELETE ON tenant_directory_membership_revocation_finalizations " +
+        "BEGIN SELECT RAISE(ABORT, 'TENANT_DIRECTORY_REVOCATION_FINALIZATION_IMMUTABLE'); END",
+      );
+      sql.exec(
+        "CREATE TRIGGER IF NOT EXISTS tenant_directory_membership_revocation_finalizations_no_replace " +
+        "BEFORE INSERT ON tenant_directory_membership_revocation_finalizations " +
+        "WHEN EXISTS (SELECT 1 FROM tenant_directory_membership_revocation_finalizations " +
+        "WHERE transition_id=NEW.transition_id OR receipt_id=NEW.receipt_id) " +
+        "BEGIN SELECT RAISE(ABORT, 'TENANT_DIRECTORY_REVOCATION_FINALIZATION_IMMUTABLE'); END",
+      );
+      sql.exec(
+        "CREATE TRIGGER IF NOT EXISTS tenant_directory_membership_revocation_finalizations_insert_guard " +
+        "BEFORE INSERT ON tenant_directory_membership_revocation_finalizations " +
+        "WHEN NOT EXISTS (" +
+        "SELECT 1 FROM tenant_directory_membership_revocation_intents i " +
+        "JOIN tenant_memberships m ON m.tenant_id=i.tenant_id AND m.membership_id=i.membership_id AND m.principal_id=i.principal_id " +
+        "JOIN tenant_directory_membership_authorization_epochs e ON e.tenant_id=i.tenant_id AND e.membership_id=i.membership_id AND e.principal_id=i.principal_id " +
+        "WHERE i.transition_id=NEW.transition_id AND i.tenant_id=NEW.tenant_id AND i.membership_id=NEW.membership_id " +
+        "AND i.principal_id=NEW.principal_id AND i.previous_membership_version=NEW.previous_membership_version " +
+        "AND i.next_membership_version=NEW.membership_version AND i.previous_authorization_epoch=NEW.previous_authorization_epoch " +
+        "AND i.next_authorization_epoch=NEW.authorization_epoch AND m.status='revoked' AND m.version=NEW.membership_version " +
+        "AND e.authorization_epoch=NEW.authorization_epoch) " +
+        "BEGIN SELECT RAISE(ABORT, 'TENANT_DIRECTORY_REVOCATION_FINALIZATION_REJECTED'); END",
+      );
+      if (!applied) {
+        sql.exec(
+          "INSERT INTO tenant_directory_schema_migrations(version, applied_at) VALUES(11, ?)",
+          Date.now(),
+        );
+      }
+    });
+    const finalizationTable = sql.exec(
+      "SELECT name FROM sqlite_master WHERE type='table' AND name='tenant_directory_membership_revocation_finalizations'",
+    ).toArray();
+    const finalizationGuards = sql.exec(
+      "SELECT name FROM sqlite_master WHERE type='trigger' AND name IN (" +
+      "'tenant_directory_membership_revocation_finalizations_no_update'," +
+      "'tenant_directory_membership_revocation_finalizations_no_delete'," +
+      "'tenant_directory_membership_revocation_finalizations_no_replace'," +
+      "'tenant_directory_membership_revocation_finalizations_insert_guard')",
+    ).toArray();
+    if (finalizationTable.length !== 1 || finalizationGuards.length !== 4) {
+      throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "Schema version 11 requires immutable Ledger receipt finalization storage.");
+    }
+
+    // Schema v12 adds immutable Directory-serialized Lease-renewal reservations.
+    // The membership insert guard runs in the same DO transaction as revocation state changes.
+    applyTenantDirectorySchemaMigration(this.ctx, 12, [
+      "CREATE TABLE IF NOT EXISTS tenant_directory_lease_renewal_reservations (" +
+      "lease_renewal_reservation_id TEXT PRIMARY KEY, " +
+      "request_digest TEXT NOT NULL CHECK(length(request_digest)=64 AND request_digest NOT GLOB '*[^0-9a-f]*'), " +
+      "tenant_id TEXT NOT NULL, project_id TEXT NOT NULL, task_id TEXT NOT NULL, principal_id TEXT NOT NULL, " +
+      "membership_id TEXT NOT NULL, membership_version INTEGER NOT NULL CHECK(membership_version>0), " +
+      "worker_id TEXT NOT NULL, action TEXT NOT NULL CHECK(length(action) BETWEEN 1 AND 128), " +
+      "task_digest TEXT NOT NULL CHECK(length(task_digest)=64 AND task_digest NOT GLOB '*[^0-9a-f]*'), " +
+      "task_version INTEGER NOT NULL CHECK(task_version>0), task_state TEXT NOT NULL CHECK(task_state IN ('SCHEDULED','RUNNING','VERIFYING')), " +
+      "lease_worker_id TEXT NOT NULL, lease_generation INTEGER NOT NULL CHECK(lease_generation>0), " +
+      "lease_until INTEGER NOT NULL CHECK(lease_until>0), lease_ms INTEGER NOT NULL CHECK(lease_ms BETWEEN 1 AND 86400000), " +
+      "renewal_operation_id TEXT NOT NULL, created_at INTEGER NOT NULL CHECK(created_at>0), " +
+      "expires_at INTEGER NOT NULL CHECK(expires_at>created_at), audit_event_id TEXT NOT NULL UNIQUE, " +
+      "CHECK(worker_id=lease_worker_id), UNIQUE(tenant_id, project_id, renewal_operation_id))",
+      "CREATE INDEX IF NOT EXISTS tenant_directory_lease_renewal_reservations_by_task " +
+      "ON tenant_directory_lease_renewal_reservations(tenant_id, project_id, task_id, created_at)",
+      "CREATE TRIGGER IF NOT EXISTS tenant_directory_lease_renewal_reservations_no_update " +
+      "BEFORE UPDATE ON tenant_directory_lease_renewal_reservations " +
+      "BEGIN SELECT RAISE(ABORT, 'TENANT_DIRECTORY_LEASE_RENEWAL_RESERVATION_IMMUTABLE'); END",
+      "CREATE TRIGGER IF NOT EXISTS tenant_directory_lease_renewal_reservations_no_delete " +
+      "BEFORE DELETE ON tenant_directory_lease_renewal_reservations " +
+      "BEGIN SELECT RAISE(ABORT, 'TENANT_DIRECTORY_LEASE_RENEWAL_RESERVATION_IMMUTABLE'); END",
+      "CREATE TRIGGER IF NOT EXISTS tenant_directory_lease_renewal_reservations_no_replace " +
+      "BEFORE INSERT ON tenant_directory_lease_renewal_reservations " +
+      "WHEN EXISTS(SELECT 1 FROM tenant_directory_lease_renewal_reservations r " +
+      "WHERE r.lease_renewal_reservation_id=NEW.lease_renewal_reservation_id OR " +
+      "(r.tenant_id=NEW.tenant_id AND r.project_id=NEW.project_id AND r.renewal_operation_id=NEW.renewal_operation_id)) " +
+      "BEGIN SELECT RAISE(ABORT, 'TENANT_DIRECTORY_LEASE_RENEWAL_RESERVATION_CONFLICT'); END",
+      "CREATE TRIGGER IF NOT EXISTS tenant_directory_lease_renewal_reservations_insert_guard " +
+      "BEFORE INSERT ON tenant_directory_lease_renewal_reservations " +
+      "WHEN NOT EXISTS(SELECT 1 FROM tenant_memberships m WHERE m.tenant_id=NEW.tenant_id " +
+      "AND m.principal_id=NEW.principal_id AND m.membership_id=NEW.membership_id " +
+      "AND m.version=NEW.membership_version AND m.status='active') " +
+      "BEGIN SELECT RAISE(ABORT, 'TENANT_DIRECTORY_LEASE_RENEWAL_AUTHORIZATION_STALE'); END",
+    ]);
+    const leaseRenewalReservationTable = sql.exec(
+      "SELECT name FROM sqlite_master WHERE type='table' AND name='tenant_directory_lease_renewal_reservations'"
+    ).toArray();
+    const leaseRenewalReservationGuards = sql.exec(
+      "SELECT name FROM sqlite_master WHERE type='trigger' AND name IN (" +
+      "'tenant_directory_lease_renewal_reservations_no_update', " +
+      "'tenant_directory_lease_renewal_reservations_no_delete', " +
+      "'tenant_directory_lease_renewal_reservations_no_replace', " +
+      "'tenant_directory_lease_renewal_reservations_insert_guard')"
+    ).toArray();
+    if (leaseRenewalReservationTable.length !== 1 || leaseRenewalReservationGuards.length !== 4) {
+      throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "Schema version 12 requires immutable Lease-renewal reservation storage and all integrity guards.");
+    }
   }
 
   ping() {
@@ -604,11 +882,43 @@ export class TenantDirectory extends DurableObject {
     const rewrapTable = sql.exec(
       "SELECT 1 AS present FROM sqlite_master WHERE type='table' AND name='tenant_directory_execution_key_rewrap_operations'"
     ).toArray()[0];
+    const emergencyTable = sql.exec(
+      "SELECT 1 AS present FROM sqlite_master WHERE type='table' AND name='tenant_directory_emergency_key_replacements'"
+    ).toArray()[0];
+    const membershipRevocationIntegrity = hasCompleteMembershipRevocationIntegrity(sql);
+    const finalizationTable = sql.exec(
+      "SELECT 1 AS present FROM sqlite_master WHERE type='table' AND name='tenant_directory_membership_revocation_finalizations'"
+    ).toArray()[0];
+    const finalizationGuards = sql.exec(
+      "SELECT name FROM sqlite_master WHERE type='trigger' AND name IN (" +
+      "'tenant_directory_membership_revocation_finalizations_no_update'," +
+      "'tenant_directory_membership_revocation_finalizations_no_delete'," +
+      "'tenant_directory_membership_revocation_finalizations_no_replace'," +
+      "'tenant_directory_membership_revocation_finalizations_insert_guard')",
+    ).toArray();
+    const leaseRenewalReservationTable = sql.exec(
+      "SELECT 1 AS present FROM sqlite_master WHERE type='table' AND name='tenant_directory_lease_renewal_reservations'"
+    ).toArray()[0];
+    const leaseRenewalReservationGuards = sql.exec(
+      "SELECT name FROM sqlite_master WHERE type='trigger' AND name IN (" +
+      "'tenant_directory_lease_renewal_reservations_no_update', " +
+      "'tenant_directory_lease_renewal_reservations_no_delete', " +
+      "'tenant_directory_lease_renewal_reservations_no_replace', " +
+      "'tenant_directory_lease_renewal_reservations_insert_guard')",
+    ).toArray();
+    const membershipRevocationFinalizationIntegrity = Boolean(finalizationTable) &&
+      finalizationGuards.length === 4;
+    const leaseRenewalReservationIntegrity = Boolean(leaseRenewalReservationTable) &&
+      leaseRenewalReservationGuards.length === 4;
     return {
-      ok: Number(row.version) === 9 && Boolean(reservationTable) && Boolean(signingKeyTable) &&
+      ok: Number(row.version) === 12 && Boolean(reservationTable) && Boolean(signingKeyTable) &&
         Boolean(rotationTable) && verifyGraceColumn && Boolean(rewrapTable) &&
-        Boolean(sql.exec("SELECT 1 FROM sqlite_master WHERE type='table' AND name='tenant_directory_emergency_key_replacements'").toArray()[0]),
+        Boolean(emergencyTable) && membershipRevocationIntegrity &&
+        membershipRevocationFinalizationIntegrity && leaseRenewalReservationIntegrity,
       schemaVersion: Number(row.version ?? 0),
+      membershipRevocationIntegrity,
+      membershipRevocationFinalizationIntegrity,
+      leaseRenewalReservationIntegrity,
     };
   }
   async #verifyAdmin(assertion, operation, tenantId, projectId, target, now) {
@@ -820,9 +1130,34 @@ export class TenantDirectory extends DurableObject {
     return this.ctx.storage.transactionSync(() => {
       const sql = this.ctx.storage.sql;
       const current = sql.exec(
-        "SELECT membership_id, version, created_at FROM tenant_memberships WHERE tenant_id = ? AND principal_id = ?",
+        "SELECT membership_id, version, status, created_at FROM tenant_memberships WHERE tenant_id = ? AND principal_id = ?",
         tenantId, principalId
       ).toArray()[0];
+      const pendingRevocation = sql.exec(
+        "SELECT transition_id FROM tenant_directory_membership_revocation_intents WHERE tenant_id=? AND membership_id=?",
+        tenantId, membershipId,
+      ).toArray()[0];
+      if (current?.status === "revoked") {
+        const finalizedRevocation = pendingRevocation && sql.exec(
+          "SELECT transition_id FROM tenant_directory_membership_revocation_finalizations " +
+            "WHERE transition_id=? AND tenant_id=? AND membership_id=? AND principal_id=?",
+          pendingRevocation.transition_id, tenantId, membershipId, principalId,
+        ).toArray()[0];
+        if (finalizedRevocation) {
+          throw fail("TENANT_DIRECTORY_MEMBERSHIP_REVOKED", "A finalized revoked membership is terminal and cannot be reactivated.");
+        }
+        throw fail("TENANT_DIRECTORY_REVOCATION_RECONCILIATION_REQUIRED", "Legacy revoked membership requires Ledger reconciliation before reactivation.");
+      }
+      if (pendingRevocation) {
+        throw fail("TENANT_DIRECTORY_REVOCATION_PENDING", "Membership cannot be changed while its Ledger revocation fence is pending.");
+      }
+      if (current) {
+        const epochRow = sql.exec(
+          "SELECT authorization_epoch FROM tenant_directory_membership_authorization_epochs WHERE tenant_id=? AND membership_id=? AND principal_id=?",
+          tenantId, membershipId, principalId,
+        ).toArray()[0];
+        if (!epochRow) throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "Membership authorization epoch is missing.");
+      }
       if (!current && expectedVersion !== 0) throw fail("TENANT_DIRECTORY_VERSION_CONFLICT", "Membership does not exist at the expected version.");
       if (current && current.version !== expectedVersion) throw fail("TENANT_DIRECTORY_VERSION_CONFLICT", "Membership version changed.");
       if (current && current.membership_id !== membershipId) throw fail("TENANT_DIRECTORY_MEMBERSHIP_ID_IMMUTABLE", "Membership ID cannot be rebound.");
@@ -838,6 +1173,13 @@ export class TenantDirectory extends DurableObject {
         "role=excluded.role, status=excluded.status, version=excluded.version, updated_at=excluded.updated_at, revoked_at=NULL",
         tenantId, principalId, membershipId, role, status, nextMembershipVersion, current?.created_at ?? now, now
       );
+      if (!current) {
+        sql.exec(
+          "INSERT INTO tenant_directory_membership_authorization_epochs " +
+            "(tenant_id,membership_id,principal_id,authorization_epoch,updated_at) VALUES(?,?,?,0,?)",
+          tenantId, membershipId, principalId, now,
+        );
+      }
       const affectedPolicyScopes = status !== "active"
         ? this.#disableMembershipPolicies(sql, tenantId, principalId, now)
         : [];
@@ -862,28 +1204,527 @@ export class TenantDirectory extends DurableObject {
     const expectedVersion = version(input?.expectedVersion);
     const now = timestamp(input?.now);
     const target = { principalId, expectedVersion };
-    const verified = await this.#verifyAdmin(input?.assertion, "revokeMembership", tenantId, null, target, now);
-    return this.ctx.storage.transactionSync(() => {
+    await this.#verifyAdmin(input?.assertion, "revokeMembership", tenantId, null, target, now);
+    throw fail(
+      "TENANT_DIRECTORY_REVOCATION_FENCE_REQUIRED",
+      "Direct membership revocation is disabled. Begin a durable revocation intent and commit its Ledger fence first.",
+    );
+  }
+
+  async beginMembershipRevocation(input) {
+    const tenantId = identifier(input?.tenantId, "tenantId");
+    const principalId = identifier(input?.principalId, "principalId");
+    const transitionId = identifier(input?.transitionId, "transitionId");
+    const expectedVersion = version(input?.expectedVersion);
+    const now = timestamp(input?.now);
+    const target = { principalId, expectedVersion, transitionId };
+    const verified = await this.#verifyAdmin(
+      input?.assertion, "beginMembershipRevocation", tenantId, null, target, now,
+    );
+    const pending = this.ctx.storage.transactionSync(() => {
       const sql = this.ctx.storage.sql;
-      const current = sql.exec(
-        "SELECT membership_id, version, status FROM tenant_memberships WHERE tenant_id = ? AND principal_id = ?",
-        tenantId, principalId
+      const existingByTransition = sql.exec(
+        "SELECT * FROM tenant_directory_membership_revocation_intents WHERE transition_id=?",
+        transitionId,
       ).toArray()[0];
-      if (!current || current.version !== expectedVersion) throw fail("TENANT_DIRECTORY_VERSION_CONFLICT", "Membership is missing or its version changed.");
-      if (current.status === "revoked") return { revoked: true, tenantId, principalId, version: current.version };
+      if (existingByTransition) {
+        if (existingByTransition.tenant_id !== tenantId ||
+            existingByTransition.principal_id !== principalId ||
+            existingByTransition.previous_membership_version !== expectedVersion) {
+          throw fail("TENANT_DIRECTORY_TRANSITION_ID_CONFLICT", "The revocation transition ID is bound to another membership scope or version.");
+        }
+        const membership = sql.exec(
+          "SELECT status, version FROM tenant_memberships WHERE tenant_id=? AND principal_id=? AND membership_id=?",
+          tenantId, principalId, existingByTransition.membership_id,
+        ).toArray()[0];
+        const epoch = sql.exec(
+          "SELECT authorization_epoch FROM tenant_directory_membership_authorization_epochs WHERE tenant_id=? AND membership_id=? AND principal_id=?",
+          tenantId, existingByTransition.membership_id, principalId,
+        ).toArray()[0];
+        const finalization = sql.exec(
+          "SELECT * FROM tenant_directory_membership_revocation_finalizations WHERE transition_id=?",
+          transitionId,
+        ).toArray()[0];
+        if (finalization) {
+          if (membership?.status !== "revoked" ||
+              membership.version !== existingByTransition.next_membership_version ||
+              epoch?.authorization_epoch !== existingByTransition.next_authorization_epoch ||
+              finalization.tenant_id !== tenantId ||
+              finalization.membership_id !== existingByTransition.membership_id ||
+              finalization.principal_id !== principalId ||
+              finalization.previous_membership_version !== existingByTransition.previous_membership_version ||
+              finalization.membership_version !== existingByTransition.next_membership_version ||
+              finalization.previous_authorization_epoch !== existingByTransition.previous_authorization_epoch ||
+              finalization.authorization_epoch !== existingByTransition.next_authorization_epoch ||
+              typeof finalization.receipt_id !== "string" || !IDENTIFIER.test(finalization.receipt_id) ||
+              typeof finalization.transition_key_id !== "string" || !IDENTIFIER.test(finalization.transition_key_id) ||
+              typeof finalization.payload_digest !== "string" || !SHA256.test(finalization.payload_digest) ||
+              !Number.isSafeInteger(finalization.fenced_lease_count) || finalization.fenced_lease_count < 0 ||
+              !Number.isSafeInteger(finalization.committed_at) || finalization.committed_at < 1 ||
+              !Number.isSafeInteger(finalization.finalized_at) || finalization.finalized_at < 1) {
+            throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "Finalized revocation replay does not match its immutable Ledger receipt and membership state.");
+          }
+          return {
+            pending: false,
+            finalized: true,
+            replay: true,
+            tenantId,
+            principalId,
+            membershipId: existingByTransition.membership_id,
+            previousMembershipVersion: existingByTransition.previous_membership_version,
+            membershipVersion: finalization.membership_version,
+            authorizationEpoch: finalization.authorization_epoch,
+            transitionId,
+            receiptId: finalization.receipt_id,
+            finalizedAt: finalization.finalized_at,
+          };
+        }
+        if (membership?.status !== "suspended" ||
+            membership.version !== existingByTransition.next_membership_version ||
+            epoch?.authorization_epoch !== existingByTransition.next_authorization_epoch) {
+          throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "Persisted revocation intent does not match membership state.");
+        }
+        return {
+          pending: true,
+          replay: true,
+          tenantId,
+          principalId,
+          membershipId: existingByTransition.membership_id,
+          previousMembershipVersion: existingByTransition.previous_membership_version,
+          nextMembershipVersion: existingByTransition.next_membership_version,
+          previousAuthorizationEpoch: existingByTransition.previous_authorization_epoch,
+          nextAuthorizationEpoch: existingByTransition.next_authorization_epoch,
+          transitionId,
+          transition: {
+            v: 1,
+            iss: "tenant-directory-authorization",
+            aud: "orchestrator-ledger",
+            op: "revokeMembership",
+            tenantId,
+            principalId,
+            membershipId: existingByTransition.membership_id,
+            previousMembershipVersion: existingByTransition.previous_membership_version,
+            nextMembershipVersion: existingByTransition.next_membership_version,
+            previousAuthorizationEpoch: existingByTransition.previous_authorization_epoch,
+            nextAuthorizationEpoch: existingByTransition.next_authorization_epoch,
+            transitionId,
+          },
+        };
+      }
+
+      const current = sql.exec(
+        "SELECT membership_id, version, status FROM tenant_memberships WHERE tenant_id=? AND principal_id=?",
+        tenantId, principalId,
+      ).toArray()[0];
+      if (!current || current.version !== expectedVersion) {
+        throw fail("TENANT_DIRECTORY_VERSION_CONFLICT", "Membership is missing or its version changed.");
+      }
+      if (current.status === "revoked") {
+        throw fail("TENANT_DIRECTORY_REVOCATION_RECONCILIATION_REQUIRED", "Legacy revoked membership requires Ledger reconciliation.");
+      }
+      const pendingForMembership = sql.exec(
+        "SELECT transition_id FROM tenant_directory_membership_revocation_intents WHERE tenant_id=? AND membership_id=?",
+        tenantId, current.membership_id,
+      ).toArray()[0];
+      if (pendingForMembership) {
+        throw fail("TENANT_DIRECTORY_REVOCATION_PENDING", "A revocation intent already exists for this membership.");
+      }
+      const epochRow = sql.exec(
+        "SELECT authorization_epoch, updated_at FROM tenant_directory_membership_authorization_epochs " +
+          "WHERE tenant_id=? AND membership_id=? AND principal_id=?",
+        tenantId, current.membership_id, principalId,
+      ).toArray()[0];
+      if (!epochRow || !Number.isSafeInteger(epochRow.authorization_epoch) ||
+          epochRow.authorization_epoch < 0 || !Number.isSafeInteger(epochRow.updated_at) ||
+          epochRow.updated_at < 1) {
+        throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "Membership authorization epoch is missing or invalid.");
+      }
       const nextMembershipVersion = nextVersion(current.version, "Membership");
+      if (epochRow.authorization_epoch >= Number.MAX_SAFE_INTEGER) {
+        throw fail("TENANT_DIRECTORY_VERSION_EXHAUSTED", "Membership authorization epoch cannot be advanced safely.");
+      }
+      const nextAuthorizationEpoch = epochRow.authorization_epoch + 1;
+      const epochUpdatedAt = Math.max(now, epochRow.updated_at + 1);
+
       sql.exec(
-        "UPDATE tenant_memberships SET status='revoked', version=?, updated_at=?, revoked_at=? WHERE tenant_id=? AND principal_id=? AND version=?",
-        nextMembershipVersion, now, now, tenantId, principalId, expectedVersion
+        "UPDATE tenant_memberships SET status='suspended', version=?, updated_at=?, revoked_at=NULL " +
+          "WHERE tenant_id=? AND principal_id=? AND membership_id=? AND version=?",
+        nextMembershipVersion, now, tenantId, principalId, current.membership_id, expectedVersion,
       );
       const affectedPolicyScopes = this.#disableMembershipPolicies(sql, tenantId, principalId, now);
-      const auditDetails = { ...target, affectedPolicyScopes };
-      const auditEventId = this.#appendAuditEvent(
-        sql, verified, "revokeMembership", tenantId, null, target,
-        current.version, nextMembershipVersion, now, auditDetails
+      sql.exec(
+        "UPDATE tenant_directory_membership_authorization_epochs SET authorization_epoch=?, updated_at=? " +
+          "WHERE tenant_id=? AND membership_id=? AND principal_id=? AND authorization_epoch=?",
+        nextAuthorizationEpoch, epochUpdatedAt, tenantId, current.membership_id, principalId,
+        epochRow.authorization_epoch,
       );
-      return { revoked: true, tenantId, principalId, version: nextMembershipVersion, auditEventId, affectedPolicyScopes };
+      const persistedMembership = sql.exec(
+        "SELECT status, version FROM tenant_memberships WHERE tenant_id=? AND principal_id=?",
+        tenantId, principalId,
+      ).toArray()[0];
+      const persistedEpoch = sql.exec(
+        "SELECT authorization_epoch FROM tenant_directory_membership_authorization_epochs WHERE tenant_id=? AND membership_id=?",
+        tenantId, current.membership_id,
+      ).toArray()[0];
+      if (persistedMembership?.status !== "suspended" ||
+          persistedMembership.version !== nextMembershipVersion ||
+          persistedEpoch?.authorization_epoch !== nextAuthorizationEpoch) {
+        throw fail("PERSISTENCE_VERIFICATION_FAILED", "Revocation intent projection failed read-back verification.");
+      }
+      sql.exec(
+        "INSERT INTO tenant_directory_membership_revocation_intents (" +
+          "transition_id,tenant_id,membership_id,principal_id,previous_membership_version," +
+          "next_membership_version,previous_authorization_epoch,next_authorization_epoch,status,created_at,updated_at" +
+        ") VALUES (?,?,?,?,?,?,?,?, 'PENDING',?,?)",
+        transitionId, tenantId, current.membership_id, principalId,
+        current.version, nextMembershipVersion, epochRow.authorization_epoch,
+        nextAuthorizationEpoch, now, now,
+      );
+      const auditDetails = {
+        ...target,
+        membershipId: current.membership_id,
+        previousMembershipVersion: current.version,
+        nextMembershipVersion,
+        previousAuthorizationEpoch: epochRow.authorization_epoch,
+        nextAuthorizationEpoch,
+        status: "PENDING",
+        affectedPolicyScopes,
+      };
+      const auditEventId = this.#appendAuditEvent(
+        sql, verified, "beginMembershipRevocation", tenantId, null, target,
+        current.version, nextMembershipVersion, now, auditDetails,
+      );
+      return {
+        pending: true,
+        replay: false,
+        tenantId,
+        principalId,
+        membershipId: current.membership_id,
+        previousMembershipVersion: current.version,
+        nextMembershipVersion,
+        previousAuthorizationEpoch: epochRow.authorization_epoch,
+        nextAuthorizationEpoch,
+        transitionId,
+        transition: {
+          v: 1,
+          iss: "tenant-directory-authorization",
+          aud: "orchestrator-ledger",
+          op: "revokeMembership",
+          tenantId,
+          principalId,
+          membershipId: current.membership_id,
+          previousMembershipVersion: current.version,
+          nextMembershipVersion,
+          previousAuthorizationEpoch: epochRow.authorization_epoch,
+          nextAuthorizationEpoch,
+          transitionId,
+        },
+        auditEventId,
+        affectedPolicyScopes,
+      };
     });
+    if (pending.finalized) return pending;
+    const transitionAssertion = await createMembershipRevocationTransitionAssertion({
+      keyId: this.env?.TENANT_AUTHORIZATION_TRANSITION_SIGNING_KEY_ID,
+      privateKeyPkcs8B64Url: this.env?.TENANT_AUTHORIZATION_TRANSITION_SIGNING_PRIVATE_KEY_PKCS8_B64URL,
+      transition: pending.transition,
+      nowMs: Date.now(),
+    });
+    return { ...pending, transitionAssertion };
+  }
+
+  async finalizeMembershipRevocation(input) {
+    const tenantId = identifier(input?.tenantId, "tenantId");
+    const transitionId = identifier(input?.transitionId, "transitionId");
+    const sql = this.ctx.storage.sql;
+    const intent = sql.exec(
+      "SELECT * FROM tenant_directory_membership_revocation_intents WHERE tenant_id=? AND transition_id=?",
+      tenantId, transitionId,
+    ).toArray()[0];
+    if (!intent) {
+      throw fail("TENANT_DIRECTORY_REVOCATION_INTENT_NOT_FOUND", "No matching durable membership revocation intent exists.");
+    }
+
+    const existingFinalization = sql.exec(
+      "SELECT * FROM tenant_directory_membership_revocation_finalizations WHERE transition_id=?",
+      transitionId,
+    ).toArray()[0];
+    if (existingFinalization) {
+      const membership = sql.exec(
+        "SELECT status,version FROM tenant_memberships WHERE tenant_id=? AND principal_id=? AND membership_id=?",
+        tenantId, intent.principal_id, intent.membership_id,
+      ).toArray()[0];
+      const epoch = sql.exec(
+        "SELECT authorization_epoch FROM tenant_directory_membership_authorization_epochs WHERE tenant_id=? AND membership_id=? AND principal_id=?",
+        tenantId, intent.membership_id, intent.principal_id,
+      ).toArray()[0];
+      if (membership?.status !== "revoked" ||
+          membership.version !== intent.next_membership_version ||
+          epoch?.authorization_epoch !== intent.next_authorization_epoch ||
+          existingFinalization.tenant_id !== tenantId ||
+          existingFinalization.membership_id !== intent.membership_id ||
+          existingFinalization.principal_id !== intent.principal_id ||
+          existingFinalization.previous_membership_version !== intent.previous_membership_version ||
+          existingFinalization.membership_version !== intent.next_membership_version ||
+          existingFinalization.previous_authorization_epoch !== intent.previous_authorization_epoch ||
+          existingFinalization.authorization_epoch !== intent.next_authorization_epoch ||
+          typeof existingFinalization.receipt_id !== "string" ||
+          !IDENTIFIER.test(existingFinalization.receipt_id) ||
+          typeof existingFinalization.transition_key_id !== "string" ||
+          !IDENTIFIER.test(existingFinalization.transition_key_id) ||
+          typeof existingFinalization.payload_digest !== "string" ||
+          !SHA256.test(existingFinalization.payload_digest) ||
+          !Number.isSafeInteger(existingFinalization.committed_at) ||
+          existingFinalization.committed_at < 1 ||
+          !Number.isSafeInteger(existingFinalization.finalized_at) ||
+          existingFinalization.finalized_at < 1) {
+        throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "Finalization record does not match the immutable intent and revoked membership projection.");
+      }
+      return {
+        finalized: true,
+        replay: true,
+        transitionId,
+        receiptId: existingFinalization.receipt_id,
+        membershipVersion: existingFinalization.membership_version,
+        authorizationEpoch: existingFinalization.authorization_epoch,
+        finalizedAt: existingFinalization.finalized_at,
+      };
+    }
+
+    const ledgerNamespace = this.env?.ORCHESTRATOR_LEDGER;
+    if (!ledgerNamespace || typeof ledgerNamespace.idFromName !== "function" ||
+        typeof ledgerNamespace.get !== "function") {
+      throw fail("LEDGER_RECEIPT_AUTHORITY_UNAVAILABLE", "The trusted Ledger receipt authority is not bound to TenantDirectory.");
+    }
+    let lookup;
+    try {
+      const ledger = ledgerNamespace.get(ledgerNamespace.idFromName(tenantId));
+      lookup = await ledger.getMembershipRevocationReceipt({ transitionId });
+    } catch {
+      throw fail("LEDGER_RECEIPT_LOOKUP_FAILED", "The trusted Ledger receipt lookup did not complete.");
+    }
+    if (!lookup?.found) {
+      return {
+        finalized: false,
+        pending: true,
+        replay: false,
+        transitionId,
+        reason: lookup?.reason === "RECEIPT_NOT_FOUND" ? "LEDGER_RECEIPT_NOT_FOUND" : "LEDGER_RECEIPT_UNAVAILABLE",
+      };
+    }
+
+    const receipt = lookup.receipt;
+    if (!receipt || receipt.transitionId !== transitionId ||
+        receipt.tenantId !== tenantId ||
+        receipt.membershipId !== intent.membership_id ||
+        receipt.principalId !== intent.principal_id ||
+        receipt.previousMembershipVersion !== intent.previous_membership_version ||
+        receipt.membershipVersion !== intent.next_membership_version ||
+        receipt.previousAuthorizationEpoch !== intent.previous_authorization_epoch ||
+        receipt.authorizationEpoch !== intent.next_authorization_epoch ||
+        typeof receipt.receiptId !== "string" || !IDENTIFIER.test(receipt.receiptId) ||
+        typeof receipt.transitionKeyId !== "string" || !IDENTIFIER.test(receipt.transitionKeyId) ||
+        typeof receipt.payloadDigest !== "string" || !SHA256.test(receipt.payloadDigest) ||
+        !Number.isSafeInteger(receipt.fencedLeaseCount) || receipt.fencedLeaseCount < 0 ||
+        !Number.isSafeInteger(receipt.committedAt) || receipt.committedAt < 1) {
+      throw fail("LEDGER_RECEIPT_MISMATCH", "The trusted Ledger receipt does not match the immutable TenantDirectory intent.");
+    }
+
+    const finalizedAt = timestamp(Date.now());
+    return this.ctx.storage.transactionSync(() => {
+      const currentIntent = sql.exec(
+        "SELECT * FROM tenant_directory_membership_revocation_intents WHERE tenant_id=? AND transition_id=?",
+        tenantId, transitionId,
+      ).toArray()[0];
+      if (!currentIntent ||
+          currentIntent.membership_id !== intent.membership_id ||
+          currentIntent.principal_id !== intent.principal_id ||
+          currentIntent.previous_membership_version !== intent.previous_membership_version ||
+          currentIntent.next_membership_version !== intent.next_membership_version ||
+          currentIntent.previous_authorization_epoch !== intent.previous_authorization_epoch ||
+          currentIntent.next_authorization_epoch !== intent.next_authorization_epoch) {
+        throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "The durable revocation intent changed during receipt verification.");
+      }
+
+      const alreadyFinalized = sql.exec(
+        "SELECT receipt_id,payload_digest FROM tenant_directory_membership_revocation_finalizations WHERE transition_id=?",
+        transitionId,
+      ).toArray()[0];
+      if (alreadyFinalized) {
+        if (alreadyFinalized.receipt_id !== receipt.receiptId ||
+            alreadyFinalized.payload_digest !== receipt.payloadDigest) {
+          throw fail("TENANT_DIRECTORY_TRANSITION_ID_CONFLICT", "A different Ledger receipt is already finalized for this transition.");
+        }
+        return {
+          finalized: true,
+          replay: true,
+          transitionId,
+          receiptId: receipt.receiptId,
+          membershipVersion: receipt.membershipVersion,
+          authorizationEpoch: receipt.authorizationEpoch,
+        };
+      }
+
+      const membership = sql.exec(
+        "SELECT status,version,updated_at FROM tenant_memberships WHERE tenant_id=? AND principal_id=? AND membership_id=?",
+        tenantId, intent.principal_id, intent.membership_id,
+      ).toArray()[0];
+      const epoch = sql.exec(
+        "SELECT authorization_epoch FROM tenant_directory_membership_authorization_epochs WHERE tenant_id=? AND membership_id=? AND principal_id=?",
+        tenantId, intent.membership_id, intent.principal_id,
+      ).toArray()[0];
+      if (membership?.status !== "suspended" ||
+          membership.version !== intent.next_membership_version ||
+          epoch?.authorization_epoch !== intent.next_authorization_epoch ||
+          !Number.isSafeInteger(membership.updated_at) ||
+          membership.updated_at >= Number.MAX_SAFE_INTEGER) {
+        throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "The local membership projection is not in the exact pending state.");
+      }
+
+      const updatedAt = Math.max(finalizedAt, membership.updated_at + 1);
+      sql.exec(
+        "UPDATE tenant_memberships SET status='revoked', revoked_at=?, updated_at=? " +
+          "WHERE tenant_id=? AND principal_id=? AND membership_id=? AND status='suspended' AND version=?",
+        receipt.committedAt, updatedAt, tenantId, intent.principal_id, intent.membership_id,
+        intent.next_membership_version,
+      );
+      sql.exec(
+        "INSERT INTO tenant_directory_membership_revocation_finalizations (" +
+          "transition_id,receipt_id,transition_key_id,payload_digest,tenant_id,membership_id,principal_id," +
+          "previous_membership_version,membership_version,previous_authorization_epoch,authorization_epoch," +
+          "fenced_lease_count,committed_at,finalized_at" +
+        ") VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        transitionId, receipt.receiptId, receipt.transitionKeyId, receipt.payloadDigest,
+        tenantId, intent.membership_id, intent.principal_id,
+        receipt.previousMembershipVersion, receipt.membershipVersion,
+        receipt.previousAuthorizationEpoch, receipt.authorizationEpoch,
+        receipt.fencedLeaseCount, receipt.committedAt, finalizedAt,
+      );
+      const auditEventId = this.#appendAuditEvent(
+        sql,
+        { subject: "orchestrator-ledger", targetDigest: receipt.payloadDigest },
+        "finalizeMembershipRevocation",
+        tenantId,
+        null,
+        { transitionId, principalId: intent.principal_id, membershipId: intent.membership_id },
+        intent.next_membership_version,
+        intent.next_membership_version,
+        finalizedAt,
+        {
+          transitionId,
+          receiptId: receipt.receiptId,
+          payloadDigest: receipt.payloadDigest,
+          previousStatus: "suspended",
+          status: "revoked",
+          membershipVersion: receipt.membershipVersion,
+          authorizationEpoch: receipt.authorizationEpoch,
+          fencedLeaseCount: receipt.fencedLeaseCount,
+          ledgerCommittedAt: receipt.committedAt,
+        },
+      );
+      const persistedMembership = sql.exec(
+        "SELECT status,version,revoked_at FROM tenant_memberships WHERE tenant_id=? AND principal_id=? AND membership_id=?",
+        tenantId, intent.principal_id, intent.membership_id,
+      ).toArray()[0];
+      const persistedFinalization = sql.exec(
+        "SELECT receipt_id,payload_digest,membership_version,authorization_epoch FROM tenant_directory_membership_revocation_finalizations WHERE transition_id=?",
+        transitionId,
+      ).toArray()[0];
+      if (persistedMembership?.status !== "revoked" ||
+          persistedMembership.version !== receipt.membershipVersion ||
+          persistedMembership.revoked_at !== receipt.committedAt ||
+          persistedFinalization?.receipt_id !== receipt.receiptId ||
+          persistedFinalization.payload_digest !== receipt.payloadDigest ||
+          persistedFinalization.membership_version !== receipt.membershipVersion ||
+          persistedFinalization.authorization_epoch !== receipt.authorizationEpoch) {
+        throw fail("PERSISTENCE_VERIFICATION_FAILED", "Ledger receipt finalization failed read-back verification.");
+      }
+      return {
+        finalized: true,
+        replay: false,
+        transitionId,
+        receiptId: receipt.receiptId,
+        membershipVersion: receipt.membershipVersion,
+        authorizationEpoch: receipt.authorizationEpoch,
+        fencedLeaseCount: receipt.fencedLeaseCount,
+        finalizedAt,
+        auditEventId,
+      };
+    });
+  }
+
+  async reconcileMembershipRevocations(input) {
+    const tenantId = identifier(input?.tenantId, "tenantId");
+    const limit = input?.limit ?? 20;
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 50) {
+      throw fail("INVALID_TENANT_DIRECTORY_INPUT", "Reconciliation limit must be an integer from 1 to 50.");
+    }
+    const after = input?.after ?? null;
+    if (after !== null &&
+        (!after || typeof after !== "object" || Array.isArray(after) ||
+         Object.keys(after).sort((left, right) => left.localeCompare(right)).join(",") !== "createdAt,transitionId" ||
+         !Number.isSafeInteger(after.createdAt) || after.createdAt < 1 ||
+         typeof after.transitionId !== "string" || !IDENTIFIER.test(after.transitionId))) {
+      throw fail("INVALID_TENANT_DIRECTORY_INPUT", "Reconciliation cursor must contain a safe createdAt and exact transitionId.");
+    }
+
+    const sql = this.ctx.storage.sql;
+    const rows = after
+      ? sql.exec(
+          "SELECT i.transition_id,i.created_at FROM tenant_directory_membership_revocation_intents i " +
+            "LEFT JOIN tenant_directory_membership_revocation_finalizations f ON f.transition_id=i.transition_id " +
+            "WHERE i.tenant_id=? AND f.transition_id IS NULL AND " +
+            "(i.created_at>? OR (i.created_at=? AND i.transition_id>?)) " +
+            "ORDER BY i.created_at,i.transition_id LIMIT ?",
+          tenantId, after.createdAt, after.createdAt, after.transitionId, limit + 1,
+        ).toArray()
+      : sql.exec(
+          "SELECT i.transition_id,i.created_at FROM tenant_directory_membership_revocation_intents i " +
+            "LEFT JOIN tenant_directory_membership_revocation_finalizations f ON f.transition_id=i.transition_id " +
+            "WHERE i.tenant_id=? AND f.transition_id IS NULL " +
+            "ORDER BY i.created_at,i.transition_id LIMIT ?",
+          tenantId, limit + 1,
+        ).toArray();
+    const hasMore = rows.length > limit;
+    const pending = rows.slice(0, limit);
+    const results = [];
+    let finalized = 0;
+    let waiting = 0;
+    let failed = 0;
+    for (const row of pending) {
+      try {
+        const result = await this.finalizeMembershipRevocation({
+          tenantId,
+          transitionId: row.transition_id,
+        });
+        if (result.finalized) finalized += 1;
+        else waiting += 1;
+        results.push({
+          transitionId: row.transition_id,
+          status: result.finalized ? "FINALIZED" : "PENDING",
+          reason: result.reason ?? null,
+        });
+      } catch (error) {
+        failed += 1;
+        results.push({
+          transitionId: row.transition_id,
+          status: "FAILED",
+          reason: typeof error?.code === "string" ? error.code : "REVOCATION_RECONCILIATION_FAILED",
+        });
+      }
+    }
+    const last = pending.at(-1);
+    return {
+      examined: pending.length,
+      finalized,
+      pending: waiting,
+      failed,
+      hasMore,
+      nextCursor: hasMore && last
+        ? { createdAt: last.created_at, transitionId: last.transition_id }
+        : null,
+      results,
+    };
   }
 
   async upsertProjectPolicy(input) {
@@ -940,6 +1781,36 @@ export class TenantDirectory extends DurableObject {
     });
   }
 
+  #executionSigningService() {
+    const signer = this.env?.ADMISSION_SIGNER;
+    const authKeySet = this.env?.TENANT_DIRECTORY_SIGNER_AUTH_KEYS;
+    const authKid = this.env?.TENANT_DIRECTORY_SIGNER_AUTH_ACTIVE_KID;
+    if (!signer || typeof signer.fetch !== "function" ||
+        typeof authKeySet !== "string" || !authKid) {
+      throw fail("EXECUTION_START_SIGNER_UNAVAILABLE", "The tenant execution signer is not configured.");
+    }
+    return { signer, authKeySet, authKid };
+  }
+
+  async #parseExecutionKeyEnvelope(response, tenantId, keyId, invalidMessage) {
+    try {
+      const envelope = await response.json();
+      if (!envelope || envelope.version !== 1 || envelope.tenantId !== tenantId ||
+          envelope.keyId !== keyId || typeof envelope.wrappingKeyId !== "string" ||
+          typeof envelope.publicKey !== "string" || typeof envelope.kdfSalt !== "string" ||
+          typeof envelope.iv !== "string" || typeof envelope.wrappedPrivateKey !== "string") {
+        throw new TypeError("Invalid signing key envelope.");
+      }
+      base64ToBytes(envelope.publicKey, 32, 32).fill(0);
+      base64ToBytes(envelope.kdfSalt, 32, 32).fill(0);
+      base64ToBytes(envelope.iv, 12, 12).fill(0);
+      base64ToBytes(envelope.wrappedPrivateKey, null, 4096).fill(0);
+      return envelope;
+    } catch {
+      throw fail("EXECUTION_START_SIGNER_UNAVAILABLE", invalidMessage);
+    }
+  }
+
   async rotateExecutionSigningKey(input) {
     const tenantId = identifier(input?.tenantId, "tenantId");
     const expectedActiveKeyId = identifier(input?.expectedActiveKeyId, "expectedActiveKeyId");
@@ -960,13 +1831,7 @@ export class TenantDirectory extends DurableObject {
     const verified = await this.#verifyAdmin(
       input?.assertion, "rotateExecutionSigningKey", tenantId, null, target, now,
     );
-    const signer = this.env?.ADMISSION_SIGNER;
-    const authKeySet = this.env?.TENANT_DIRECTORY_SIGNER_AUTH_KEYS;
-    const authKid = this.env?.TENANT_DIRECTORY_SIGNER_AUTH_ACTIVE_KID;
-    if (!signer || typeof signer.fetch !== "function" ||
-        typeof authKeySet !== "string" || !authKid) {
-      throw fail("EXECUTION_START_SIGNER_UNAVAILABLE", "The tenant execution signer is not configured.");
-    }
+    const { signer, authKeySet, authKid } = this.#executionSigningService();
 
     const sql = this.ctx.storage.sql;
     const prepared = this.ctx.storage.transactionSync(() => {
@@ -1066,22 +1931,9 @@ export class TenantDirectory extends DurableObject {
       throw fail("EXECUTION_START_SIGNER_UNAVAILABLE", "The tenant execution signer rejected rotation key provisioning.");
     }
 
-    let envelope;
-    try {
-      envelope = await response.json();
-      if (!envelope || envelope.version !== 1 || envelope.tenantId !== tenantId ||
-          envelope.keyId !== newKeyId || typeof envelope.wrappingKeyId !== "string" ||
-          typeof envelope.publicKey !== "string" || typeof envelope.kdfSalt !== "string" ||
-          typeof envelope.iv !== "string" || typeof envelope.wrappedPrivateKey !== "string") {
-        throw new TypeError("Invalid signing key envelope.");
-      }
-      base64ToBytes(envelope.publicKey, 32, 32).fill(0);
-      base64ToBytes(envelope.kdfSalt, 32, 32).fill(0);
-      base64ToBytes(envelope.iv, 12, 12).fill(0);
-      base64ToBytes(envelope.wrappedPrivateKey, null, 4096).fill(0);
-    } catch {
-      throw fail("EXECUTION_START_SIGNER_UNAVAILABLE", "The tenant execution signer returned an invalid rotation envelope.");
-    }
+    const envelope = await this.#parseExecutionKeyEnvelope(
+      response, tenantId, newKeyId, "The tenant execution signer returned an invalid rotation envelope.",
+    );
 
     const envelopeJson = canonicalJson(envelope);
     return this.ctx.storage.transactionSync(() => {
@@ -1317,13 +2169,7 @@ export class TenantDirectory extends DurableObject {
     const verified = await this.#verifyAdmin(
       input?.assertion, "rewrapExecutionSigningKeys", tenantId, null, target, now,
     );
-    const signer = this.env?.ADMISSION_SIGNER;
-    const authKeySet = this.env?.TENANT_DIRECTORY_SIGNER_AUTH_KEYS;
-    const authKid = this.env?.TENANT_DIRECTORY_SIGNER_AUTH_ACTIVE_KID;
-    if (!signer || typeof signer.fetch !== "function" ||
-        typeof authKeySet !== "string" || !authKid) {
-      throw fail("EXECUTION_START_SIGNER_UNAVAILABLE", "The tenant execution signer is not configured.");
-    }
+    const { signer, authKeySet, authKid } = this.#executionSigningService();
 
     const sql = this.ctx.storage.sql;
     const prepared = this.ctx.storage.transactionSync(() => {
@@ -1535,13 +2381,7 @@ export class TenantDirectory extends DurableObject {
   }
 
   async #getOrProvisionExecutionSigningKey(tenantId) {
-    const signer = this.env?.ADMISSION_SIGNER;
-    const authKeySet = this.env?.TENANT_DIRECTORY_SIGNER_AUTH_KEYS;
-    const authKid = this.env?.TENANT_DIRECTORY_SIGNER_AUTH_ACTIVE_KID;
-    if (!signer || typeof signer.fetch !== "function" ||
-        typeof authKeySet !== "string" || !authKid) {
-      throw fail("EXECUTION_START_SIGNER_UNAVAILABLE", "The tenant execution signer is not configured.");
-    }
+    const { signer, authKeySet, authKid } = this.#executionSigningService();
 
     const sql = this.ctx.storage.sql;
     const candidateKeyId = "exec-" + crypto.randomUUID();
@@ -1630,22 +2470,9 @@ export class TenantDirectory extends DurableObject {
       throw fail("EXECUTION_START_SIGNER_UNAVAILABLE", "The tenant execution signer rejected key provisioning.");
     }
 
-    let envelope;
-    try {
-      envelope = await response.json();
-      if (!envelope || envelope.version !== 1 || envelope.tenantId !== tenantId ||
-          envelope.keyId !== keyId || typeof envelope.wrappingKeyId !== "string" ||
-          typeof envelope.publicKey !== "string" || typeof envelope.kdfSalt !== "string" ||
-          typeof envelope.iv !== "string" || typeof envelope.wrappedPrivateKey !== "string") {
-        throw new TypeError("Invalid signing key envelope.");
-      }
-      base64ToBytes(envelope.publicKey, 32, 32).fill(0);
-      base64ToBytes(envelope.kdfSalt, 32, 32).fill(0);
-      base64ToBytes(envelope.iv, 12, 12).fill(0);
-      base64ToBytes(envelope.wrappedPrivateKey, null, 4096).fill(0);
-    } catch {
-      throw fail("EXECUTION_START_SIGNER_UNAVAILABLE", "The tenant execution signer returned an invalid key envelope.");
-    }
+    const envelope = await this.#parseExecutionKeyEnvelope(
+      response, tenantId, keyId, "The tenant execution signer returned an invalid key envelope.",
+    );
 
     const envelopeJson = canonicalJson(envelope);
     const now = Date.now();
@@ -1675,6 +2502,116 @@ export class TenantDirectory extends DurableObject {
       throw fail("EXECUTION_START_SIGNER_UNAVAILABLE", "The execution signing key was not activated.");
     }
     return activeRecord;
+  }
+
+  async #signTenantPermit({ reservation, keyRecord, claims, permitType }) {
+    const isRenewal = permitType === "lease-renewal";
+    if (!isRenewal && permitType !== "execution-start") {
+      throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "Unsupported execution Permit type.");
+    }
+    const failureCode = isRenewal
+      ? "LEASE_RENEWAL_SIGNER_UNAVAILABLE"
+      : "EXECUTION_START_SIGNER_UNAVAILABLE";
+    const permitName = isRenewal ? "Lease-renewal Permit" : "Start Permit";
+    const requestReservationScope = isRenewal
+      ? { leaseRenewalReservationId: reservation.leaseRenewalReservationId }
+      : { startReservationId: reservation.startReservationId };
+    const assertionReservationScope = isRenewal
+      ? { startReservationId: null, leaseRenewalReservationId: reservation.leaseRenewalReservationId }
+      : { startReservationId: reservation.startReservationId };
+    const requestDigest = reservation.requestDigest;
+    const signingInput = (isRenewal ? "lrp1." : "esp1.") + keyRecord.key_id + "." +
+      encodeBase64Url(new TextEncoder().encode(canonicalJson(claims)));
+    const messageBytes = new TextEncoder().encode(signingInput);
+    const messageDigest = await sha256Text(signingInput);
+
+    const authKeySet = this.env?.TENANT_DIRECTORY_SIGNER_AUTH_KEYS;
+    const authKid = this.env?.TENANT_DIRECTORY_SIGNER_AUTH_ACTIVE_KID;
+    const signer = this.env?.ADMISSION_SIGNER;
+    if (!signer || typeof signer.fetch !== "function" ||
+        typeof authKeySet !== "string" || !authKid) {
+      messageBytes.fill(0);
+      throw fail(failureCode, "The tenant execution signer is not configured.");
+    }
+
+    const assertion = await createTenantDirectorySignerAssertion(authKeySet, authKid, {
+      operation: isRenewal ? "signLeaseRenewalPermit" : "signExecutionPermit",
+      tenantId: reservation.tenantId,
+      keyId: keyRecord.key_id,
+      projectId: reservation.projectId,
+      taskId: reservation.taskId,
+      ...assertionReservationScope,
+      requestDigest,
+      messageDigest,
+      nowMs: Date.now(),
+    }, this.env?.TENANT_DIRECTORY_SIGNER_AUTH_KEY_POLICY);
+
+    let response;
+    try {
+      const envelope = JSON.parse(keyRecord.envelope_json);
+      response = await signer.fetch(new Request("https://admission-signer.internal/internal/v1/sign", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          ...envelope,
+          tenantId: reservation.tenantId,
+          projectId: reservation.projectId,
+          taskId: reservation.taskId,
+          ...requestReservationScope,
+          requestDigest,
+          message: bytesToBase64(messageBytes),
+          assertion,
+        }),
+      }));
+    } catch {
+      messageBytes.fill(0);
+      throw fail(failureCode, "The tenant execution signer could not sign the " + permitName + ".");
+    }
+    if (!response.ok) {
+      messageBytes.fill(0);
+      throw fail(failureCode, "The tenant execution signer rejected the " + permitName + ".");
+    }
+
+    let signed;
+    try {
+      signed = await response.json();
+    } catch {
+      messageBytes.fill(0);
+      throw fail(failureCode, "The tenant execution signer returned malformed permit data.");
+    }
+    messageBytes.fill(0);
+    if (signed?.keyId !== keyRecord.key_id || signed?.algorithm !== "Ed25519" ||
+        typeof signed?.signature !== "string") {
+      throw fail(failureCode, "The tenant execution signer returned an invalid signature record.");
+    }
+
+    const signatureBytes = base64ToBytes(signed.signature, 64, 128);
+    const signature = encodeBase64Url(signatureBytes);
+    const publicKeyBytes = base64ToBytes(keyRecord.public_key, 32, 32);
+    try {
+      const publicKey = await crypto.subtle.importKey("raw", publicKeyBytes, ED25519, false, ["verify"]);
+      const signatureValid = await crypto.subtle.verify(
+        ED25519, publicKey, signatureBytes, new TextEncoder().encode(signingInput),
+      );
+      if (!signatureValid) {
+        throw fail(failureCode, "The " + permitName + " signature does not match the tenant public key.");
+      }
+    } finally {
+      signatureBytes.fill(0);
+      publicKeyBytes.fill(0);
+    }
+
+    return {
+      token: signingInput + "." + signature,
+      keyId: keyRecord.key_id,
+      algorithm: "Ed25519",
+      status: keyRecord.status,
+      publicKey: keyRecord.public_key,
+      issuedAt: claims.iat,
+      expiresAt: claims.exp,
+      jti: claims.jti,
+      requestDigest,
+    };
   }
 
   async #issueExecutionStartPermit(reservation) {
@@ -1716,87 +2653,12 @@ export class TenantDirectory extends DurableObject {
       exp: expiresAt,
       jti,
     };
-    const payload = encodeBase64Url(new TextEncoder().encode(canonicalJson(claims)));
-    const signingInput = "esp1." + keyRecord.key_id + "." + payload;
-    const messageBytes = new TextEncoder().encode(signingInput);
-    const messageDigest = await sha256Text(signingInput);
-    const requestDigest = reservation.requestDigest;
-
-    const authKeySet = this.env?.TENANT_DIRECTORY_SIGNER_AUTH_KEYS;
-    const authKid = this.env?.TENANT_DIRECTORY_SIGNER_AUTH_ACTIVE_KID;
-    const signer = this.env?.ADMISSION_SIGNER;
-    if (!signer || typeof signer.fetch !== "function" ||
-        typeof authKeySet !== "string" || !authKid) {
-      messageBytes.fill(0);
-      throw fail("EXECUTION_START_SIGNER_UNAVAILABLE", "The tenant execution signer is not configured.");
-    }
-
-    const assertion = await createTenantDirectorySignerAssertion(authKeySet, authKid, {
-      operation: "signExecutionPermit",
-      tenantId: reservation.tenantId,
-      keyId: keyRecord.key_id,
-      projectId: reservation.projectId,
-      taskId: reservation.taskId,
-      startReservationId: reservation.startReservationId,
-      requestDigest,
-      messageDigest,
-      nowMs: Date.now(),
-    }, this.env?.TENANT_DIRECTORY_SIGNER_AUTH_KEY_POLICY);
-
-    let response;
-    try {
-      const envelope = JSON.parse(keyRecord.envelope_json);
-      response = await signer.fetch(new Request("https://admission-signer.internal/internal/v1/sign", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          ...envelope,
-          tenantId: reservation.tenantId,
-          projectId: reservation.projectId,
-          taskId: reservation.taskId,
-          startReservationId: reservation.startReservationId,
-          requestDigest,
-          message: bytesToBase64(messageBytes),
-          assertion,
-        }),
-      }));
-    } catch {
-      messageBytes.fill(0);
-      throw fail("EXECUTION_START_SIGNER_UNAVAILABLE", "The tenant execution signer could not sign the Start Permit.");
-    }
-    if (!response.ok) {
-      messageBytes.fill(0);
-      throw fail("EXECUTION_START_SIGNER_UNAVAILABLE", "The tenant execution signer rejected the Start Permit.");
-    }
-
-    let signed;
-    try {
-      signed = await response.json();
-    } catch {
-      messageBytes.fill(0);
-      throw fail("EXECUTION_START_SIGNER_UNAVAILABLE", "The tenant execution signer returned malformed permit data.");
-    }
-    messageBytes.fill(0);
-    if (signed?.keyId !== keyRecord.key_id || signed?.algorithm !== "Ed25519" ||
-        typeof signed?.signature !== "string") {
-      throw fail("EXECUTION_START_SIGNER_UNAVAILABLE", "The tenant execution signer returned an invalid signature record.");
-    }
-
-    const signatureBytes = base64ToBytes(signed.signature, 64, 128);
-    const signature = encodeBase64Url(signatureBytes);
-    const publicKeyBytes = base64ToBytes(keyRecord.public_key, 32, 32);
-    try {
-      const publicKey = await crypto.subtle.importKey("raw", publicKeyBytes, ED25519, false, ["verify"]);
-      const signatureValid = await crypto.subtle.verify(
-        ED25519, publicKey, signatureBytes, new TextEncoder().encode(signingInput),
-      );
-      if (!signatureValid) {
-        throw fail("EXECUTION_START_SIGNER_UNAVAILABLE", "The Start Permit signature does not match the tenant public key.");
-      }
-    } finally {
-      signatureBytes.fill(0);
-      publicKeyBytes.fill(0);
-    }
+    const signed = await this.#signTenantPermit({
+      reservation,
+      keyRecord,
+      claims,
+      permitType: "execution-start",
+    });
 
     // The signer RPC is an asynchronous boundary. A rotation or revocation
     // may commit while it is in flight, so never return a Permit using the
@@ -1823,17 +2685,105 @@ export class TenantDirectory extends DurableObject {
     if (Math.floor(Date.now() / 1000) >= expiresAt) {
       throw fail("EXECUTION_START_PERMIT_EXPIRED", "The Start Permit expired before it could be returned.");
     }
-    return {
-      token: signingInput + "." + signature,
-      keyId: keyRecord.key_id,
-      algorithm: "Ed25519",
-      status: keyRecord.status,
-      publicKey: keyRecord.public_key,
-      issuedAt,
-      expiresAt,
+    return signed;
+  }
+
+  async #issueLeaseRenewalPermit(reservation) {
+    const initial = this.ctx.storage.transactionSync(() => this.ctx.storage.sql.exec(
+      "SELECT request_digest, expires_at FROM tenant_directory_lease_renewal_reservations " +
+      "WHERE lease_renewal_reservation_id=?",
+      reservation.leaseRenewalReservationId,
+    ).toArray()[0] ?? null);
+    if (!initial || initial.request_digest !== reservation.requestDigest ||
+        initial.expires_at <= Date.now()) {
+      throw fail("LEASE_RENEWAL_RESERVATION_EXPIRED", "The immutable Lease-renewal reservation is missing or expired.");
+    }
+
+    const keyRecord = await this.#getOrProvisionExecutionSigningKey(reservation.tenantId);
+    if (keyRecord.status !== "active" || keyRecord.tenant_id !== reservation.tenantId) {
+      throw fail("LEASE_RENEWAL_SIGNER_UNAVAILABLE", "No active tenant execution signing key is available.");
+    }
+
+    const issuedAt = Math.floor(Date.now() / 1000);
+    const expiresAt = Math.min(
+      issuedAt + START_PERMIT_LIFETIME_SECONDS,
+      Math.floor(reservation.expiresAt / 1000),
+    );
+    if (expiresAt <= issuedAt) {
+      throw fail("LEASE_RENEWAL_RESERVATION_EXPIRED", "The Lease-renewal reservation expired before permit issuance.");
+    }
+    // One immutable reservation has one stable one-time JTI. Re-signing the
+    // exact reservation after a lost response must not create another consumable
+    // permit identity for the same authorization decision.
+    const jti = "lrp-" + await sha256Canonical({
+      leaseRenewalReservationId: reservation.leaseRenewalReservationId,
+      requestDigest: reservation.requestDigest,
+    });
+    const claims = {
+      v: 1,
+      iss: START_PERMIT_ISSUER,
+      aud: START_PERMIT_AUDIENCE,
+      sub: reservation.principalId,
+      tenantId: reservation.tenantId,
+      projectId: reservation.projectId,
+      taskId: reservation.taskId,
+      taskDigest: reservation.taskDigest,
+      membershipId: reservation.membershipId,
+      membershipVersion: reservation.membershipVersion,
+      workerId: reservation.workerId,
+      action: reservation.action,
+      taskVersion: reservation.taskVersion,
+      taskState: reservation.taskState,
+      leaseWorkerId: reservation.leaseWorkerId,
+      leaseGeneration: reservation.leaseGeneration,
+      leaseUntil: reservation.leaseUntil,
+      leaseMs: reservation.leaseMs,
+      renewalOperationId: reservation.renewalOperationId,
+      leaseRenewalReservationId: reservation.leaseRenewalReservationId,
+      requestDigest: reservation.requestDigest,
+      iat: issuedAt,
+      exp: expiresAt,
       jti,
-      requestDigest,
     };
+    const signed = await this.#signTenantPermit({
+      reservation,
+      keyRecord,
+      claims,
+      permitType: "lease-renewal",
+    });
+
+    // The signer RPC is an asynchronous boundary. Confirm both the key snapshot
+    // and immutable reservation are still current, without re-reading membership:
+    // a reserve-first authorization survives a later revocation.
+    const stillCurrent = this.ctx.storage.transactionSync(() => {
+      const sql = this.ctx.storage.sql;
+      const currentKey = sql.exec(
+        "SELECT status, public_key, envelope_json FROM tenant_directory_execution_signing_keys WHERE tenant_id=? AND key_id=?",
+        reservation.tenantId, keyRecord.key_id,
+      ).toArray()[0];
+      const currentReservation = sql.exec(
+        "SELECT request_digest, expires_at FROM tenant_directory_lease_renewal_reservations " +
+        "WHERE lease_renewal_reservation_id=?",
+        reservation.leaseRenewalReservationId,
+      ).toArray()[0];
+      return Boolean(
+        currentKey &&
+        currentKey.status === "active" &&
+        currentKey.public_key === keyRecord.public_key &&
+        currentKey.envelope_json === keyRecord.envelope_json &&
+        currentReservation &&
+        currentReservation.request_digest === reservation.requestDigest &&
+        currentReservation.expires_at === reservation.expiresAt &&
+        currentReservation.expires_at > Date.now()
+      );
+    });
+    if (!stillCurrent) {
+      throw fail("LEASE_RENEWAL_RESERVATION_EXPIRED", "The Lease-renewal reservation or signing key changed while the permit was being signed.");
+    }
+    if (Math.floor(Date.now() / 1000) >= expiresAt) {
+      throw fail("LEASE_RENEWAL_PERMIT_EXPIRED", "The Lease-renewal Permit expired before it could be returned.");
+    }
+    return signed;
   }
 
   async reserveExecutionStart(input) {
@@ -2089,6 +3039,242 @@ export class TenantDirectory extends DurableObject {
         permitErrorCode: error?.code === "TENANT_DIRECTORY_SIGNER_ASSERTION_REJECTED"
           ? "EXECUTION_START_SIGNER_UNAVAILABLE"
           : (typeof error?.code === "string" ? error.code : "EXECUTION_START_SIGNER_UNAVAILABLE"),
+      };
+    }
+  }
+
+  async reserveLeaseRenewal(input) {
+    const tenantId = identifier(input?.tenantId, "tenantId");
+    const projectId = identifier(input?.projectId, "projectId");
+    const taskId = identifier(input?.taskId, "taskId");
+    const principalId = identifier(input?.principalId, "principalId");
+    const membershipId = identifier(input?.membershipId, "membershipId");
+    const workerId = identifier(input?.workerId, "workerId");
+    const leaseWorkerId = identifier(input?.leaseWorkerId, "leaseWorkerId");
+    const leaseRenewalReservationId = identifier(input?.leaseRenewalReservationId, "leaseRenewalReservationId");
+    const renewalOperationId = identifier(input?.renewalOperationId, "renewalOperationId");
+    const action = requiredString(input?.action, "action", 128);
+    const taskDigest = input?.taskDigest;
+    if (!SHA256.test(taskDigest ?? "")) {
+      throw fail("INVALID_TENANT_DIRECTORY_INPUT", "taskDigest must be a SHA-256 digest.");
+    }
+    const positive = (value, field) => {
+      if (!Number.isSafeInteger(value) || value < 1) {
+        throw fail("INVALID_TENANT_DIRECTORY_INPUT", field + " must be a positive safe integer.");
+      }
+      return value;
+    };
+    const membershipVersion = positive(input?.membershipVersion, "membershipVersion");
+    const taskVersion = positive(input?.taskVersion, "taskVersion");
+    const leaseGeneration = positive(input?.leaseGeneration, "leaseGeneration");
+    const leaseUntil = positive(input?.leaseUntil, "leaseUntil");
+    const leaseMs = positive(input?.leaseMs, "leaseMs");
+    if (leaseMs > MAX_LEASE_RENEWAL_MS) {
+      throw fail("INVALID_TENANT_DIRECTORY_INPUT", "leaseMs exceeds the configured maximum.");
+    }
+    const taskState = input?.taskState;
+    if (!["SCHEDULED", "RUNNING", "VERIFYING"].includes(taskState)) {
+      throw fail("INVALID_TENANT_DIRECTORY_INPUT", "Task state is not eligible for Lease renewal.");
+    }
+    if (workerId !== leaseWorkerId) {
+      return { reserved: false, reason: "LEASE_RENEWAL_SNAPSHOT_MISMATCH" };
+    }
+
+    const request = {
+      tenantId,
+      projectId,
+      taskId,
+      principalId,
+      membershipId,
+      membershipVersion,
+      workerId,
+      action,
+      taskDigest,
+      taskVersion,
+      taskState,
+      leaseWorkerId,
+      leaseGeneration,
+      leaseUntil,
+      leaseMs,
+      renewalOperationId,
+      leaseRenewalReservationId,
+    };
+    const compareInputKeys = (left, right) => left.localeCompare(right, "en");
+    const expectedInputKeys = [...Object.keys(request), "assertion", "requestDigest"].sort(compareInputKeys);
+    const actualInputKeys = Object.keys(input ?? {}).sort(compareInputKeys);
+    if (actualInputKeys.length !== expectedInputKeys.length ||
+        actualInputKeys.some((key, index) => key !== expectedInputKeys[index])) {
+      throw fail("INVALID_TENANT_DIRECTORY_INPUT", "Lease-renewal reservation contains unknown or missing fields.");
+    }
+    const requestDigest = await sha256Canonical(request);
+    if (input.requestDigest !== requestDigest) {
+      return { reserved: false, reason: "LEASE_RENEWAL_REQUEST_DIGEST_MISMATCH" };
+    }
+
+    let verifiedAssertion;
+    try {
+      verifiedAssertion = await verifyWorkerAssertion(
+        this.env?.LEDGER_WORKER_ASSERTION_KEYS,
+        input.assertion,
+        {
+          subject: "orchestrator-ledger",
+          role: "agent",
+          operation: "reserveLeaseRenewal",
+          tenantId,
+          projectId,
+          taskId,
+          requestDigest,
+          leaseRenewalReservationId,
+          nowMs: Date.now(),
+        },
+      );
+    } catch {
+      return { reserved: false, reason: "AUTHENTICATED_LEDGER_REQUIRED" };
+    }
+
+    const reservation = this.ctx.storage.transactionSync(() => {
+      const sql = this.ctx.storage.sql;
+      const commitTime = Date.now();
+      if (verifiedAssertion.expiresAt <= Math.floor(commitTime / 1000)) {
+        return { reserved: false, reason: "AUTHENTICATED_LEDGER_REQUIRED" };
+      }
+
+      // Exact replay precedes the current membership read: a reservation that
+      // won the Directory transaction remains recoverable after later revocation.
+      const existing = sql.exec(
+        "SELECT * FROM tenant_directory_lease_renewal_reservations WHERE lease_renewal_reservation_id=?",
+        leaseRenewalReservationId,
+      ).toArray()[0];
+      if (existing) {
+        if (existing.request_digest !== requestDigest) {
+          return { reserved: false, conflict: true, reason: "LEASE_RENEWAL_RESERVATION_CONFLICT" };
+        }
+        if (existing.expires_at <= commitTime) {
+          return { reserved: false, replay: true, reason: "LEASE_RENEWAL_RESERVATION_EXPIRED" };
+        }
+        return {
+          reserved: true,
+          replay: true,
+          leaseRenewalReservationId: existing.lease_renewal_reservation_id,
+          renewalOperationId: existing.renewal_operation_id,
+          requestDigest: existing.request_digest,
+          tenantId: existing.tenant_id,
+          projectId: existing.project_id,
+          taskId: existing.task_id,
+          principalId: existing.principal_id,
+          membershipId: existing.membership_id,
+          membershipVersion: existing.membership_version,
+          workerId: existing.worker_id,
+          action: existing.action,
+          taskDigest: existing.task_digest,
+          taskVersion: existing.task_version,
+          taskState: existing.task_state,
+          leaseWorkerId: existing.lease_worker_id,
+          leaseGeneration: existing.lease_generation,
+          leaseUntil: existing.lease_until,
+          leaseMs: existing.lease_ms,
+          createdAt: existing.created_at,
+          expiresAt: existing.expires_at,
+          auditEventId: existing.audit_event_id,
+        };
+      }
+
+      const operationOwner = sql.exec(
+        "SELECT lease_renewal_reservation_id, request_digest FROM tenant_directory_lease_renewal_reservations " +
+        "WHERE tenant_id=? AND project_id=? AND renewal_operation_id=?",
+        tenantId,
+        projectId,
+        renewalOperationId,
+      ).toArray()[0];
+      if (operationOwner) {
+        return { reserved: false, conflict: true, reason: "LEASE_RENEWAL_OPERATION_CONFLICT" };
+      }
+
+      const membership = sql.exec(
+        "SELECT membership_id, status, version FROM tenant_memberships WHERE tenant_id=? AND principal_id=?",
+        tenantId,
+        principalId,
+      ).toArray()[0];
+      if (!membership || membership.status !== "active" ||
+          membership.membership_id !== membershipId ||
+          membership.version !== membershipVersion) {
+        return { reserved: false, reason: "LEASE_RENEWAL_AUTHORIZATION_STALE" };
+      }
+      if (leaseUntil <= commitTime || leaseUntil > commitTime + MAX_LEASE_RENEWAL_MS) {
+        return { reserved: false, reason: "LEASE_RENEWAL_SNAPSHOT_EXPIRED" };
+      }
+
+      const createdAt = commitTime;
+      const expiresAt = createdAt + LEASE_RENEWAL_RESERVATION_TTL_MS;
+      const auditTarget = {
+        leaseRenewalReservationId,
+        renewalOperationId,
+        taskId,
+        workerId,
+        leaseGeneration,
+        leaseUntil,
+        leaseMs,
+      };
+      const auditEventId = this.#appendAuditEvent(
+        sql,
+        { subject: "orchestrator-ledger", targetDigest: requestDigest },
+        "reserveLeaseRenewal",
+        tenantId,
+        projectId,
+        auditTarget,
+        membershipVersion,
+        membershipVersion,
+        createdAt,
+        { ...request, requestDigest, expiresAt },
+      );
+      sql.exec(
+        "INSERT INTO tenant_directory_lease_renewal_reservations (" +
+        "lease_renewal_reservation_id, request_digest, tenant_id, project_id, task_id, principal_id, " +
+        "membership_id, membership_version, worker_id, action, task_digest, task_version, task_state, " +
+        "lease_worker_id, lease_generation, lease_until, lease_ms, renewal_operation_id, " +
+        "created_at, expires_at, audit_event_id) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        leaseRenewalReservationId, requestDigest, tenantId, projectId, taskId, principalId,
+        membershipId, membershipVersion, workerId, action, taskDigest, taskVersion, taskState,
+        leaseWorkerId, leaseGeneration, leaseUntil, leaseMs, renewalOperationId,
+        createdAt, expiresAt, auditEventId,
+      );
+      return {
+        reserved: true,
+        replay: false,
+        ...request,
+        requestDigest,
+        createdAt,
+        expiresAt,
+        auditEventId,
+      };
+    });
+    if (!reservation.reserved) return reservation;
+
+    try {
+      const permit = await this.#issueLeaseRenewalPermit(reservation);
+      return {
+        ...reservation,
+        permitIssued: true,
+        leaseRenewalPermit: permit.token,
+        leaseRenewalPermitKey: {
+          keyId: permit.keyId,
+          algorithm: permit.algorithm,
+          status: permit.status,
+          publicKey: permit.publicKey,
+        },
+        leaseRenewalPermitIssuedAt: permit.issuedAt,
+        leaseRenewalPermitExpiresAt: permit.expiresAt,
+        leaseRenewalPermitJti: permit.jti,
+      };
+    } catch (error) {
+      return {
+        ...reservation,
+        permitIssued: false,
+        leaseRenewalPermit: null,
+        permitErrorCode: error?.code === "LEASE_RENEWAL_RESERVATION_EXPIRED" ||
+          error?.code === "LEASE_RENEWAL_PERMIT_EXPIRED"
+          ? error.code
+          : "LEASE_RENEWAL_SIGNER_UNAVAILABLE",
       };
     }
   }

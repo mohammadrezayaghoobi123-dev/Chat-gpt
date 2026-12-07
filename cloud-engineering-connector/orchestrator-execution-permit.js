@@ -66,6 +66,54 @@ const CLAIM_KEYS = Object.freeze([
   "v",
 ]);
 
+const RENEWAL_EXPECTED_KEYS = Object.freeze([
+  "action",
+  "leaseGeneration",
+  "leaseMs",
+  "leaseRenewalReservationId",
+  "leaseUntil",
+  "leaseWorkerId",
+  "membershipId",
+  "membershipVersion",
+  "nowMs",
+  "principalId",
+  "projectId",
+  "renewalOperationId",
+  "requestDigest",
+  "taskDigest",
+  "taskId",
+  "taskState",
+  "taskVersion",
+  "tenantId",
+  "workerId",
+]);
+const RENEWAL_CLAIM_KEYS = Object.freeze([
+  "action",
+  "aud",
+  "exp",
+  "iat",
+  "iss",
+  "jti",
+  "leaseGeneration",
+  "leaseMs",
+  "leaseRenewalReservationId",
+  "leaseUntil",
+  "leaseWorkerId",
+  "membershipId",
+  "membershipVersion",
+  "projectId",
+  "renewalOperationId",
+  "requestDigest",
+  "sub",
+  "taskDigest",
+  "taskId",
+  "taskState",
+  "taskVersion",
+  "tenantId",
+  "v",
+  "workerId",
+]);
+
 function reject() {
   return Object.assign(new Error("Execution Start Permit rejected."), {
     code: "EXECUTION_START_PERMIT_INVALID",
@@ -368,6 +416,178 @@ export async function verifyExecutionStartPermit(publicKeySet, permit, expected)
       errorName: typeof error?.name === "string" ? error.name : null,
     }));
     throw reject();
+  } finally {
+    if (publicKeyBytes) publicKeyBytes.fill(0);
+    if (signatureBytes) signatureBytes.fill(0);
+    if (payloadBytes) payloadBytes.fill(0);
+  }
+}
+
+
+function rejectLeaseRenewal() {
+  return Object.assign(new Error("Execution Lease-renewal Permit rejected."), {
+    code: "EXECUTION_LEASE_RENEWAL_PERMIT_INVALID",
+  });
+}
+
+function validateLeaseRenewalExpected(expected) {
+  if (!hasExactKeys(expected, RENEWAL_EXPECTED_KEYS) ||
+      !validateIdentifier(expected.tenantId) ||
+      !validateIdentifier(expected.projectId) ||
+      !validateIdentifier(expected.principalId) ||
+      !validateIdentifier(expected.taskId) ||
+      !validateIdentifier(expected.membershipId) ||
+      !validateIdentifier(expected.workerId) ||
+      !validateIdentifier(expected.leaseWorkerId) ||
+      !validateIdentifier(expected.renewalOperationId) ||
+      !validateIdentifier(expected.leaseRenewalReservationId) ||
+      !SHA256.test(expected.taskDigest ?? "") ||
+      !SHA256.test(expected.requestDigest ?? "") ||
+      typeof expected.action !== "string" ||
+      expected.action.length < 1 ||
+      expected.action.length > 128 ||
+      expected.action.trim() !== expected.action ||
+      /[\u0000-\u001f\u007f]/.test(expected.action) ||
+      !Number.isSafeInteger(expected.membershipVersion) || expected.membershipVersion < 1 ||
+      !Number.isSafeInteger(expected.taskVersion) || expected.taskVersion < 1 ||
+      !Number.isSafeInteger(expected.leaseGeneration) || expected.leaseGeneration < 1 ||
+      !Number.isSafeInteger(expected.leaseUntil) || expected.leaseUntil < 1 ||
+      !Number.isSafeInteger(expected.leaseMs) || expected.leaseMs < 1 ||
+      expected.leaseMs > 86_400_000 ||
+      expected.workerId !== expected.leaseWorkerId ||
+      !["SCHEDULED", "RUNNING", "VERIFYING"].includes(expected.taskState) ||
+      !Number.isSafeInteger(expected.nowMs) || expected.nowMs < 1) {
+    throw rejectLeaseRenewal();
+  }
+}
+
+function validateLeaseRenewalClaims(claims, expected) {
+  if (!hasExactKeys(claims, RENEWAL_CLAIM_KEYS) ||
+      claims.v !== 1 ||
+      claims.iss !== "tenant-directory" ||
+      claims.aud !== "orchestrator-ledger" ||
+      claims.sub !== expected.principalId ||
+      claims.tenantId !== expected.tenantId ||
+      claims.projectId !== expected.projectId ||
+      claims.taskId !== expected.taskId ||
+      claims.taskDigest !== expected.taskDigest ||
+      claims.membershipId !== expected.membershipId ||
+      claims.membershipVersion !== expected.membershipVersion ||
+      claims.workerId !== expected.workerId ||
+      claims.action !== expected.action ||
+      claims.taskVersion !== expected.taskVersion ||
+      claims.taskState !== expected.taskState ||
+      claims.leaseWorkerId !== expected.leaseWorkerId ||
+      claims.leaseGeneration !== expected.leaseGeneration ||
+      claims.leaseUntil !== expected.leaseUntil ||
+      claims.leaseMs !== expected.leaseMs ||
+      claims.renewalOperationId !== expected.renewalOperationId ||
+      claims.leaseRenewalReservationId !== expected.leaseRenewalReservationId ||
+      claims.requestDigest !== expected.requestDigest ||
+      !validateIdentifier(claims.jti) ||
+      !claims.jti.startsWith("lrp-") ||
+      !Number.isSafeInteger(claims.iat) || claims.iat < 1 ||
+      !Number.isSafeInteger(claims.exp) || claims.exp <= claims.iat ||
+      claims.exp - claims.iat > MAX_PERMIT_LIFETIME_SECONDS) {
+    throw rejectLeaseRenewal();
+  }
+
+  const nowSeconds = Math.floor(expected.nowMs / 1000);
+  // A bounded future-issued allowance handles independent Durable Object clocks.
+  // Expiry remains strict so an expired permit cannot be replayed after its deadline.
+  if (claims.iat > nowSeconds + PERMIT_ISSUANCE_CLOCK_SKEW_SECONDS ||
+      claims.exp <= nowSeconds) {
+    throw rejectLeaseRenewal();
+  }
+}
+
+function verifiedLeaseRenewalResult(claims, keyId) {
+  return Object.freeze({
+    algorithm: "Ed25519",
+    keyId,
+    tenantId: claims.tenantId,
+    projectId: claims.projectId,
+    principalId: claims.sub,
+    taskId: claims.taskId,
+    taskDigest: claims.taskDigest,
+    membershipId: claims.membershipId,
+    membershipVersion: claims.membershipVersion,
+    workerId: claims.workerId,
+    action: claims.action,
+    taskVersion: claims.taskVersion,
+    taskState: claims.taskState,
+    leaseWorkerId: claims.leaseWorkerId,
+    leaseGeneration: claims.leaseGeneration,
+    leaseUntil: claims.leaseUntil,
+    leaseMs: claims.leaseMs,
+    renewalOperationId: claims.renewalOperationId,
+    leaseRenewalReservationId: claims.leaseRenewalReservationId,
+    requestDigest: claims.requestDigest,
+    jti: claims.jti,
+    issuedAt: claims.iat,
+    expiresAt: claims.exp,
+  });
+}
+
+/**
+ * Verify a Directory-signed Lease-renewal Permit against the exact
+ * membership, Task and Lease snapshot expected by the Ledger.
+ *
+ * This verifier is stateless. The Ledger must atomically consume the returned
+ * JTI and reservation ID with the Lease update in its own SQLite transaction.
+ */
+export async function verifyLeaseRenewalPermit(publicKeySet, permit, expected) {
+  let publicKeyBytes;
+  let signatureBytes;
+  let payloadBytes;
+  try {
+    validateLeaseRenewalExpected(expected);
+    if (typeof permit !== "string" || permit.length < 1 || permit.length > MAX_PERMIT_BYTES) {
+      throw rejectLeaseRenewal();
+    }
+
+    const parts = permit.split(".");
+    if (parts.length !== 4 || parts[0] !== "lrp1" || !KEY_ID.test(parts[1])) {
+      throw rejectLeaseRenewal();
+    }
+
+    publicKeyBytes = loadTrustedPublicKey(
+      publicKeySet, expected.tenantId, parts[1], expected.nowMs,
+    );
+    payloadBytes = decodeBase64Url(parts[2]);
+    if (payloadBytes.byteLength < 2 || payloadBytes.byteLength > MAX_CLAIMS_BYTES) {
+      throw rejectLeaseRenewal();
+    }
+
+    const payloadText = new TextDecoder("utf-8", { fatal: true }).decode(payloadBytes);
+    let claims;
+    try {
+      claims = JSON.parse(payloadText);
+    } catch {
+      throw rejectLeaseRenewal();
+    }
+    if (canonicalJson(claims) !== payloadText) throw rejectLeaseRenewal();
+    validateLeaseRenewalClaims(claims, expected);
+
+    signatureBytes = decodeBase64Url(parts[3], 64);
+    const publicKey = await crypto.subtle.importKey(
+      "raw",
+      publicKeyBytes,
+      { name: "Ed25519" },
+      false,
+      ["verify"],
+    );
+    const signatureValid = await crypto.subtle.verify(
+      { name: "Ed25519" },
+      publicKey,
+      signatureBytes,
+      new TextEncoder().encode(parts.slice(0, 3).join(".")),
+    );
+    if (!signatureValid) throw rejectLeaseRenewal();
+
+    return verifiedLeaseRenewalResult(claims, parts[1]);
+  } catch {
+    throw rejectLeaseRenewal();
   } finally {
     if (publicKeyBytes) publicKeyBytes.fill(0);
     if (signatureBytes) signatureBytes.fill(0);

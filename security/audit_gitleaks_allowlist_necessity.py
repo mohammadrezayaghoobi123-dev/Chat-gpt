@@ -40,7 +40,7 @@ def finding_matches_entry(finding, entry):
         return False
     if finding.get("Commit") not in commits:
         return False
-    file_path = finding.get("File", "").replace("\\\\", "/")
+    file_path = finding.get("File", "").replace("\\", "/")
     if not any(re.search(pattern, file_path) for pattern in paths):
         return False
     target = entry.get("regexTarget")

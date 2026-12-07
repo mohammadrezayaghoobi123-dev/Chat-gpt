@@ -5,12 +5,12 @@ const MAX_KEY_OVERLAP_MS = 30 * 24 * 60 * 60 * 1000;
 const IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const KEY_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const DIGEST = /^[a-f0-9]{64}$/;
-const CLAIM_KEYS_V1 = Object.freeze([
+const CLAIM_FIELDS_V1 = Object.freeze([
   "aud", "exp", "iat", "iss", "jti", "keyId", "messageDigest",
   "op", "projectId", "requestDigest", "startReservationId",
   "sub", "taskId", "tenantId", "v",
 ]);
-const CLAIM_KEYS_V2 = Object.freeze([
+const CLAIM_FIELDS_V2 = Object.freeze([
   "aud", "exp", "iat", "iss", "jti", "keyId", "leaseRenewalReservationId",
   "messageDigest", "op", "projectId", "requestDigest", "startReservationId",
   "sub", "taskId", "tenantId", "v",
@@ -219,8 +219,8 @@ export async function verifyTenantDirectorySignerAssertion(keySet, token, expect
     if (!claims || typeof claims !== "object" || Array.isArray(claims) ||
         canonicalJson(claims) !== payloadText) throw reject();
     const names = Object.keys(claims).sort();
-    const claimKeys = version === 1 ? CLAIM_KEYS_V1 : CLAIM_KEYS_V2;
-    if (names.length !== claimKeys.length || names.some((name, index) => name !== claimKeys[index])) throw reject();
+    const claimFields = version === 1 ? CLAIM_FIELDS_V1 : CLAIM_FIELDS_V2;
+    if (names.length !== claimFields.length || names.some((name, index) => name !== claimFields[index])) throw reject();
     const expectedFields = expectedClaims(expected, version);
     for (const [key, value] of Object.entries(expectedFields)) {
       if (claims[key] !== value) throw reject();

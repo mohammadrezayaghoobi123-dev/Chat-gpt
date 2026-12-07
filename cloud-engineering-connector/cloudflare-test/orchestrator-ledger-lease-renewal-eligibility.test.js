@@ -91,6 +91,71 @@ async function signMembershipRevocation(keyPair, claims, keyId = "renewal-revoca
 
 describe("OrchestratorLedger Lease renewal eligibility and fencing", () => {
 
+  it("consumes a Directory-signed renewal Permit once and replays the persisted result without extending twice", async () => {
+    const ledger = ledgerFor("lease-renewal-permit-consumption");
+    await runInDurableObject(ledger, async instance => {
+      const taskId = "permit-consumption-task";
+      await createScheduledTask(instance, taskId);
+      const claimNow = NOW + 1;
+      expect(await claim(instance, taskId, claimNow))
+        .toMatchObject({ claimed: true, leaseGeneration: 1 });
+
+      const before = persistedLease(instance, taskId);
+      const renewNow = claimNow + 2;
+      const workerAssertion = await assertionFor("renewLease", taskId, renewNow);
+      const renewalOperationId = "renewal-operation-permit-consumption-001";
+      const first = await instance.renewLease({
+        taskId,
+        tenantId: TENANT_ID,
+        projectId: PROJECT_ID,
+        workerId: WORKER_ID,
+        workerAssertion,
+        leaseGeneration: 1,
+        leaseMs: 60_000,
+        renewalOperationId,
+        now: renewNow,
+      });
+
+      expect(first).toMatchObject({
+        renewed: true,
+        replay: false,
+        leaseGeneration: 1,
+        renewalOperationId,
+      });
+      expect(first.leaseRenewalReservationId).toMatch(/^lr-/);
+      expect(first.permitJti).toMatch(/^lrp-/);
+      expect(first.leaseUntil).toBeGreaterThan(before.lease_until);
+      const committed = persistedLease(instance, taskId);
+      expect(committed.lease_until).toBe(first.leaseUntil);
+
+      const replay = await instance.renewLease({
+        taskId,
+        tenantId: TENANT_ID,
+        projectId: PROJECT_ID,
+        workerId: WORKER_ID,
+        workerAssertion,
+        leaseGeneration: 1,
+        leaseMs: 60_000,
+        renewalOperationId,
+        now: renewNow,
+      });
+      expect(replay).toMatchObject({
+        renewed: true,
+        replay: true,
+        leaseGeneration: 1,
+        renewalOperationId,
+        leaseRenewalReservationId: first.leaseRenewalReservationId,
+        permitJti: first.permitJti,
+        leaseUntil: first.leaseUntil,
+      });
+      expect(persistedLease(instance, taskId)).toEqual(committed);
+      expect(instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_lease_renewal_receipts WHERE lease_renewal_reservation_id = ?",
+        first.leaseRenewalReservationId,
+      ).one().count).toBe(1);
+    });
+  });
+
   it("rejects Lease renewal after the matching membership revocation fence is committed", async () => {
     const ledger = ledgerFor("lease-renewal-membership-revoked");
     await runInDurableObject(ledger, async instance => {

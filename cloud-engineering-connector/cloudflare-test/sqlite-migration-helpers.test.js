@@ -25,7 +25,7 @@ function makeStorage() {
         state.alterCount += 1;
         return { toArray: () => [] };
       }
-      if (statement.startsWith("CREATE UNIQUE INDEX ")) {
+      if (statement.startsWith("CREATE UNIQUE INDEX ") || statement.startsWith("CREATE INDEX ")) {
         state.indexStatements.push(statement);
         return { toArray: () => [] };
       }

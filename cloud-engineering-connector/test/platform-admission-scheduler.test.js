@@ -183,7 +183,7 @@ test("default and Staging Service bindings resolve to declared Worker names", ()
   const blocksFor = (source, header) => {
     const blocks = [];
     let current = null;
-    for (const line of source.split(/\\r?\\n/)) {
+    for (const line of source.split(/\r?\n/)) {
       if (line.startsWith("[")) {
         if (current) blocks.push(current);
         current = line === header ? [line] : null;

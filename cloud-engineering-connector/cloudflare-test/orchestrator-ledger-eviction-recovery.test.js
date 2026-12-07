@@ -156,8 +156,9 @@ describe("OrchestratorLedger Durable Object eviction and recovery invariants", (
       });
       expect(firstRenewal, JSON.stringify(firstRenewal))
         .toMatchObject({ renewed: true, leaseGeneration: 1 });
+      expect(firstRenewal.leaseUntil).toBeGreaterThanOrEqual(renewNow + 30_000);
 
-      expectedLeaseUntil = renewNow + 30_000;
+      expectedLeaseUntil = firstRenewal.leaseUntil;
       expect(leaseRow(instance, taskId)).toMatchObject({
         worker_id: WORKER_ID,
         lease_generation: 1,

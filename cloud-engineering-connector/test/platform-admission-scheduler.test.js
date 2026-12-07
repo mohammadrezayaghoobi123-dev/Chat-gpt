@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import scheduler, { AdmissionIntentQueue } from "../platform-admission-scheduler/worker.js";
 import { taskAdmissionDigest, verifyPlatformSchedulerAssertion } from "../orchestrator-admission.js";
 
@@ -165,6 +166,59 @@ async function schedulerSigningFixture() {
     inputHash,
   };
 }
+
+test("default and Staging Service bindings resolve to declared Worker names", () => {
+  const read = path => readFileSync(new URL(path, import.meta.url), "utf8");
+  const root = read("../wrangler.toml");
+  const scheduler = read("../platform-admission-scheduler/wrangler.toml");
+  const directory = read("../platform-admission-directory-signer/wrangler.toml");
+  const admission = read("../platform-admission-signer/wrangler.toml");
+
+  const defaultName = source => source.match(/^name = "([^"]+)"/m)?.[1];
+  const stagingName = source => {
+    const index = source.indexOf("[env.staging]");
+    assert.notEqual(index, -1, "Staging environment must be declared.");
+    return source.slice(index).match(/^name = "([^"]+)"/m)?.[1];
+  };
+  const bindingTarget = (source, section, binding) => {
+    const sectionStart = source.indexOf(section);
+    assert.notEqual(sectionStart, -1, "Missing Wrangler service section: " + section);
+    const rest = source.slice(sectionStart);
+    const nextSection = rest.slice(1).search(/\n\[/);
+    const block = nextSection === -1 ? rest : rest.slice(0, nextSection + 1);
+    const match = block.match(new RegExp('^binding = "' + binding + '"\\s*\\nservice = "([^"]+)"', "m"));
+    assert.ok(match, "Missing Service binding " + binding + " in " + section);
+    return match[1];
+  };
+  const durableObjectScript = (source, section, binding) => {
+    const sectionStart = source.indexOf(section);
+    assert.notEqual(sectionStart, -1, "Missing Durable Object binding section: " + section);
+    const rest = source.slice(sectionStart);
+    const nextSection = rest.slice(1).search(/\n\[/);
+    const block = nextSection === -1 ? rest : rest.slice(0, nextSection + 1);
+    const match = block.match(new RegExp('name = "' + binding + '"[\\s\\S]*?class_name = "OrchestratorLedger"[\\s\\S]*?script_name = "([^"]+)"'));
+    assert.ok(match, "Missing OrchestratorLedger binding " + binding);
+    return match[1];
+  };
+
+  const rootDefaultName = defaultName(root);
+  const rootStagingName = rootDefaultName + "-staging";
+  const schedulerDefaultName = defaultName(scheduler);
+  const schedulerStagingName = stagingName(scheduler);
+  const directoryDefaultName = defaultName(directory);
+  const directoryStagingName = stagingName(directory);
+  const admissionDefaultName = defaultName(admission);
+  const admissionStagingName = stagingName(admission);
+
+  assert.equal(bindingTarget(root, "[[services]]", "PLATFORM_ADMISSION_SCHEDULER"), schedulerDefaultName);
+  assert.equal(bindingTarget(root, "[[env.staging.services]]", "PLATFORM_ADMISSION_SCHEDULER"), schedulerStagingName);
+  assert.equal(bindingTarget(scheduler, "[[services]]", "DIRECTORY_POLICY_SIGNER"), directoryDefaultName);
+  assert.equal(bindingTarget(scheduler, "[[env.staging.services]]", "DIRECTORY_POLICY_SIGNER"), directoryStagingName);
+  assert.equal(bindingTarget(scheduler, "[[services]]", "PLATFORM_ADMISSION_SIGNER"), admissionDefaultName);
+  assert.equal(bindingTarget(scheduler, "[[env.staging.services]]", "PLATFORM_ADMISSION_SIGNER"), admissionStagingName);
+  assert.equal(durableObjectScript(scheduler, "[[durable_objects.bindings]]", "ORCHESTRATOR_LEDGER"), rootDefaultName);
+  assert.equal(durableObjectScript(scheduler, "[[env.staging.durable_objects.bindings]]", "ORCHESTRATOR_LEDGER"), rootStagingName);
+});
 
 test("Scheduler fetch accepts only a timestamped HMAC-authenticated intent and never issues proofs", async () => {
   const secret = "platform-admission-intake-test-secret-0001";

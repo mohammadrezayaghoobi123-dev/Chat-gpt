@@ -242,6 +242,52 @@ describe("Platform Admission durable intent queue", () => {
     });
   });
 
+  it("blocks an expired lease after eight crash-recovery claims without a release call", async () => {
+    const queue = queueFor();
+    await queue.enqueueIntent(await intent("scheduler-crash-loop-001"));
+    const baseTime = Date.now();
+    let claim = (await queue.claimBatch(baseTime, 1, 5_000))[0];
+    expect(claim.attempt).toBe(1);
+
+    for (let attempt = 2; attempt <= 8; attempt += 1) {
+      const nowMs = baseTime + (attempt - 1) * 5_001;
+      await runInDurableObject(queue, instance => {
+        instance.ctx.storage.sql.exec(
+          "UPDATE platform_admission_intents SET lease_until_ms=? WHERE intent_id=? AND lease_token=?",
+          nowMs - 1, claim.intentId, claim.leaseToken,
+        );
+      });
+      const reclaimed = await queue.claimBatch(nowMs, 1, 5_000);
+      expect(reclaimed).toHaveLength(1);
+      claim = reclaimed[0];
+      expect(claim.attempt).toBe(attempt);
+    }
+
+    const afterEighthCrash = baseTime + 8 * 5_001;
+    await runInDurableObject(queue, instance => {
+      instance.ctx.storage.sql.exec(
+        "UPDATE platform_admission_intents SET lease_until_ms=? WHERE intent_id=? AND lease_token=?",
+        afterEighthCrash - 1, claim.intentId, claim.leaseToken,
+      );
+    });
+    expect(await queue.claimBatch(afterEighthCrash, 1, 5_000)).toHaveLength(0);
+
+    const blocked = await runInDurableObject(queue, instance =>
+      instance.ctx.storage.sql.exec(
+        "SELECT status, attempt_count, lease_token, lease_until_ms, last_error_code " +
+        "FROM platform_admission_intents WHERE intent_id=?",
+        claim.intentId,
+      ).one(),
+    );
+    expect(blocked).toEqual({
+      status: "BLOCKED",
+      attempt_count: 8,
+      lease_token: null,
+      lease_until_ms: null,
+      last_error_code: "SCHEDULER_ATTEMPTS_EXHAUSTED",
+    });
+  });
+
   it("backs off retryable failures and blocks an intent after the bounded attempt budget", async () => {
     const queue = queueFor();
     await queue.enqueueIntent(await intent("scheduler-bounded-retry-001"));

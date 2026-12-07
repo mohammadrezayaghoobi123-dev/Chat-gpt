@@ -38,7 +38,7 @@ This list is a preservation baseline, not a claim that all capabilities are impl
 
 ## Current verified project position
 
-- Cross-repository capability registry and continuity records exist as draft artifacts on PR #606; they are evidence carriers, not runtime implementation. Latest audit head `626ff784...` Full History Secret Scan `47790494261` failed closed on eight historical coordinates; one is the source identifier `CLAIM_KEYS_V2`, not a credential. No broad scanner exception is authorized.
+- Cross-repository capability registry and continuity records exist as draft artifacts on PR #606; they are evidence carriers, not runtime implementation. Latest audit head is `eb12409f8be10028c80eb75943c3b56d6ff86416`; Full History run `47792291277` failed closed on eight historical coordinates. The PR-diff scan found no leaks; the historic findings remain source/test/Git metadata on current review, not verified live credentials. No broad scanner exception is authorized.
 - Chat-gpt PR #599 → #600 → #603 → #561 is an ancestry-aligned stacked candidate chain; #603 and #561 remain Open/Draft/unmerged.
 - OpenClaw scope is reconciled on candidate branches under MB-DEC-009: optional/deferred, no active runtime. Removed bootstrap/install/watchdog assets remain a separate item-by-item restoration assessment, not a cancellation of the adapter capability.
 - Chat-gpt PR #605 current exact head is `8cf79c819fac274dbcc10c9c0c3302b89032dd8f`. Latest change refactors the Lease-renewal receipt table declaration as a static SQL template without changing its schema constraints. Exact-head Connector CI `47791611969`, Gitleaks Allowlist Integrity `47791612444`, and Full History `47791612018` all pass. Staging smoke is skipped.
@@ -48,6 +48,9 @@ This list is a preservation baseline, not a claim that all capabilities are impl
 - MCP Hub PR #58 and #55 remain Open/Draft. Hub #58 runtime types/tools now support keyword/hybrid only, but README/API-contract documentation still advertises semantic; Backend semantic mode remains HTTP 501. Preserve semantic as a required capability, not a delivered one.
 - Backend BrainEntry still uses a shared service token without authenticated Tenant identity or database-enforced Tenant ownership/isolation.
 - Completion Evidence code verifies issuer signature, scope and digest equality against the preflight request, but the inspected path does not fetch `source.locator`, rehash artifact bytes or record an independent verifier receipt. Artifact read-back and independent verification remain P0 acceptance gaps.
+- PR #605 and #608 both use Ledger migration version 26 for different tables/guards: Lease-renewal receipts versus Admission keyset state. This is an order/prior-state-dependent P0 migration-identity collision; no migration has been run in this audit. A compatibility-aware reconciliation matrix is required.
+- The sampled #608 test deltas add security cases rather than deleting the three reviewed scenarios; full remaining path/test review is still open.
+- `task_submit` is authorized as shared service principal `service:shared-mcp-bearer`, not a verified per-human identity. It returns Intent acceptance only. Scheduler capacity is a single global queue capped at 5,000 active intents and at most 10 claims per minute; per-Tenant fairness is not established.
 - No complete end-to-end Master Brain workflow or Production readiness is established by this snapshot.
 
 ## Hard constraints

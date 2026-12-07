@@ -832,13 +832,13 @@ jobs:
               def test_raw_structure_metrics_records_max_line_number_and_exception_offsets(self):
                   scanner = raw_structure_metrics
 
-                  tied_max = scanner(b"long\\nx\\nlong\\n")
+                  tied_max = scanner(b"long\nx\nlong\n")
                   self.assertEqual(tied_max["max_line_byte_length"], 4)
                   self.assertEqual(tied_max["max_line_number"], 1)
                   self.assertEqual(tied_max["exceptional_line_count"], 0)
                   self.assertEqual(tied_max["exceptional_line_offsets"], [])
 
-                  mixed = scanner(b"a\\r\\nb\\nc\\r")
+                  mixed = scanner(b"a\r\nb\nc\r")
                   self.assertEqual(mixed["max_line_number"], 3)
                   self.assertEqual(
                       mixed["exceptional_line_offsets"],
@@ -848,20 +848,20 @@ jobs:
                       ],
                   )
 
-                  no_eof = scanner(b"alpha\\nbeta")
+                  no_eof = scanner(b"alpha\nbeta")
                   self.assertEqual(no_eof["max_line_number"], 1)
                   self.assertEqual(
                       no_eof["exceptional_line_offsets"],
                       [{"line_number": 2, "byte_offset": 6, "reasons": ["missing_final_terminator"]}],
                   )
 
-                  bom = scanner(b"\\xef\\xbb\\xbfA\\n")
+                  bom = scanner(b"\xef\xbb\xbfA\n")
                   self.assertEqual(
                       bom["exceptional_line_offsets"],
                       [{"line_number": 1, "byte_offset": 0, "reasons": ["utf8_bom"]}],
                   )
 
-                  nul = scanner(b"A\\x00B\\n")
+                  nul = scanner(b"A\x00B\n")
                   self.assertEqual(
                       nul["exceptional_line_offsets"],
                       [{"line_number": 1, "byte_offset": 0, "reasons": ["nul_byte"]}],

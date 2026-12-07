@@ -63,6 +63,7 @@ The Registry must not store bearer credentials, private keys, raw signed asserti
 
 Initial hard bounds:
 - 500 tenant records per environment.
+- A measured SQLite storage budget and hard admission threshold must be pinned before implementation; new runs fail closed at the threshold with reserved headroom for receipts, audit, and recovery. The numeric byte budget is an owner approval input, not guessed here.
 - 50 records maximum per page.
 - 8 unexpired snapshots maximum per environment.
 - 500 tenant IDs maximum per snapshot.
@@ -83,7 +84,7 @@ The schema is logical; exact SQL names and migration versions are implementation
 Required fields:
 - tenant_id: immutable primary key.
 - environment: immutable exact environment identifier.
-- lifecycle_state: pending, active, suspending, suspended, retiring, or retired.
+- lifecycle_state: pending, active, suspending, suspended, evidence_review, retiring, or retired.
 - tenant_revision: monotonically increasing positive integer, scoped to this tenant.
 - created_at and updated_at: validated integer timestamps.
 - last_change_id: stable semantic mutation identifier.
@@ -96,7 +97,7 @@ active means eligible for new permit issuance. pending and every other state are
 
 Every security-relevant aggregate transition creates exactly one append-only event in the same transaction as its state change. Aggregates include tenant lifecycle, global scheduler pause, run admission, operation state, permit issuance/revocation, outbox terminal transitions, downstream acceptance/receipt reconciliation, and operator adjudication.
 
-Each event contains event_id, aggregate_type, aggregate_id, tenant_id when applicable, environment, event_type, from_state, to_state, catalog_revision when applicable, tenant_revision when applicable, actor_or_service_identity, assertion_jti when applicable, reason_code, canonical request/receipt digest, policy_version, and created_at. Repeated delivery attempts that do not change aggregate state may be summarized in bounded diagnostics, but state transitions and adjudications are never omitted.
+Each event contains event_id, aggregate_type, aggregate_id, aggregate_revision, tenant_id when applicable, environment, event_type, from_state, to_state, catalog_revision when applicable, tenant_revision when applicable, actor_or_service_identity, assertion_jti when applicable, reason_code, canonical request/receipt digest, policy_version, and created_at. Unique aggregate_type + aggregate_id + aggregate_revision ordering prevents event gaps or duplicate state versions. Repeated delivery attempts that do not change aggregate state may be summarized in bounded diagnostics, but state transitions and adjudications are never omitted.
 
 The event table is append-only. UPDATE and DELETE are rejected. Duplicate event_id/aggregate sequence insertion, including INSERT OR REPLACE attempts, must abort rather than replace history. Integrity tests must exercise the actual SQLite trigger configuration and verify the original row remains byte-for-byte unchanged.
 
@@ -149,15 +150,17 @@ Compact terminal operation tombstones preserve operation_id, request_digest, ter
 Allowed transitions:
 - pending -> active: only with approved enrollment and valid provisioning attestation.
 - active -> suspending: atomically fences all new permits for that tenant.
-- suspending -> suspended: only after every pre-fence permit is terminal or authoritatively reconciled.
+- suspending -> suspended: only after every pre-fence operation is terminal with a validated receipt; accepted, running, unknown, or partially applied work blocks finalization. A terminal no-effect receipt is acceptable; a partial-effect result requires explicit operator adjudication before suspension can finalize.
 - suspended -> active: fresh authorized activation, current attestation, and no unresolved prior operation.
+- active or suspended -> evidence_review: triggered by verifier-key compromise or a policy-defined evidence-integrity incident; this state fences new permits.
+- evidence_review -> active or suspended: only after fresh evidence is verified and an authorized operator records the resolution.
 - active or suspended -> retiring: atomically fences new permits and starts retirement drain.
-- retiring -> retired: only after all permits and operations are terminal and retirement evidence is complete.
+- retiring -> retired: only after all pre-fence operations are terminal, no partial/unknown work remains, and retirement evidence is complete.
 - retired is terminal and permanent; no reactivation, ID reuse, namespace reassignment, or tombstone deletion.
 
 Invalid transition, stale expected revision, immutable identity change, or change-ID payload substitution fails without partial writes.
 
-A pre-fence permit may be accepted by TenantDirectory while the Registry state is suspending or retiring. This is intentional and explicit: the Registry cannot atomically cancel a permit across DO boundaries. The tenant is not reported suspended or retired until all such permits have a terminal, authoritative outcome. A local timeout or permit expiry is not a terminal outcome.
+A pre-fence permit may be accepted by TenantDirectory while the Registry state is suspending or retiring. This is intentional and explicit: the Registry cannot atomically cancel a permit across DO boundaries. Acceptance alone is not a drained outcome. The tenant is not reported suspended or retired until every pre-fence operation has a validated terminal outcome: completed, failed_no_effect, cancelled_no_effect, or operator_adjudicated_terminal. Accepted, running, unknown, and partial-effect outcomes block finalization. A local timeout or permit expiry is not a terminal outcome.
 
 ### 5.2 Global scheduler pause
 
@@ -165,9 +168,9 @@ Global scheduler state is running, pausing, or paused, with a monotonically incr
 - running -> pausing atomically blocks new permit issuance for every tenant.
 - pausing -> paused only after all pre-fence permits are terminal or authoritatively reconciled.
 - paused -> running requires a fresh authorized action and increments the pause_epoch.
-- Permits bind the pause_epoch at issuance. A permit issued before the pause fence may still be accepted while state is pausing; no permit is issued after the fence.
+- Permits bind the pause_epoch at issuance. TenantDirectory validates the signed epoch as provenance but does not perform an online Registry lookup; the Registry transaction is the linearization point for permit issuance versus pause. A permit issued before the pause fence may still be accepted while state is pausing; no permit is issued after the fence.
 
-A pause does not claim to cancel already accepted downstream work.
+paused means no new permits can be issued and every pre-fence permit has a durable accepted/rejected/expired disposition. It does not mean accepted operations have completed and does not claim to cancel already accepted downstream work.
 
 ## 6. Snapshot creation, pagination, and retention
 
@@ -260,13 +263,13 @@ Downstream uniqueness:
 - A new attempt row may be appended only after the prior attempt has an authoritative terminal no-side-effect receipt and the prior permit is beyond expiry plus clock-skew and delivery grace. The logical operation root is never replaced; attempt rows are never updated to conceal history.
 - Unknown, accepted, running, or partially applied attempts block a new attempt.
 
-TenantDirectory's acceptance record must be committed before calling OrchestratorLedger or beginning reconciliation. This provides at-least-once delivery with deduplicated logical effects; it does not claim exactly-once network delivery.
+TenantDirectory's acceptance record and a Directory-owned durable outbox row must be committed together before calling OrchestratorLedger or beginning reconciliation. The Directory outbox has bounded claim leases and a monotonic claim generation. A Directory recovery worker resumes the same accepted operation after eviction/crash; it never creates a second logical operation. The OrchestratorLedger call must itself use an existing stable transition/operation ID and return an immutable receipt. Directory state advances only from that receipt. Directory outbox lease expiry is not proof of non-execution; recovery queries the Ledger receipt or replays the same idempotent transition.
 
-If TenantDirectory cannot provide this durable acceptance/idempotency boundary, automatic Registry fan-out is not safe and remains disabled.
+This provides at-least-once delivery with deduplicated logical effects; it does not claim exactly-once network delivery. If TenantDirectory cannot provide this durable acceptance/outbox boundary, automatic Registry fan-out is not safe and remains disabled.
 
 ### 8.3 Receipt and recovery protocol
 
-TenantDirectory returns an authenticated receipt/status bound to operation_id, request_digest, tenant, environment, acceptance ID, attempt, and terminal state. The Registry verifies and persists the receipt.
+TenantDirectory returns an authenticated receipt/status bound to operation_id, request_digest, tenant, environment, acceptance ID, attempt, and terminal state. The receipt taxonomy is explicit: ACCEPTED, RUNNING, COMPLETED, FAILED_NO_EFFECT, FAILED_PARTIAL, CANCELLED_NO_EFFECT, and NOT_ACCEPTED. Only FAILED_NO_EFFECT, CANCELLED_NO_EFFECT, or a time-barrier-qualified NOT_ACCEPTED receipt permit a later attempt. FAILED_PARTIAL requires operator adjudication; ACCEPTED/RUNNING remain non-terminal. The Registry verifies and persists the receipt.
 
 After timeout, worker eviction, lost response, or outbox lease expiry:
 1. Mark the operation unknown; never infer failure from absence of a response.
@@ -313,13 +316,13 @@ The Registry verifies the signature against a dedicated per-environment trust po
 
 Attestation validity is required at enrollment and every transition into active. Expiry while active is governed by an explicit policy: v1 treats the accepted attestation as historical enrollment provenance and does not silently auto-suspend solely because its original expiry passes. If the verifier key is revoked for compromise, affected tenants enter an auditable evidence_review hold and receive no new permits until fresh evidence is verified. Whether ordinary attestation expiry should instead be a dispatch-time hard gate remains an owner approval decision.
 
-The attestation establishes who signed which claims; it does not prove an untrusted claim is true. The authoritative verifier must independently inspect the actual environment, binding, namespace, and provisioning evidence. The verifier must not be the same mutable trust principal that can unilaterally enroll the tenant. The exact verifier service, evidence source, and trust owner remain explicit approval decisions; no issuer is invented in this design.
+The attestation establishes who signed which claims; it does not prove an untrusted claim is true. The authoritative verifier must independently inspect the actual environment, binding, namespace, and provisioning evidence. The verifier must not be the same mutable trust principal that can unilaterally enroll the tenant. The exact verifier service, evidence source, and trust owner remain explicit approval decisions; no issuer is invented in this design. If a verifier key is compromised, affected tenants transition to the non-dispatchable evidence_review state through an auditable policy action. Ordinary attestation expiry while active does not auto-suspend under the v1 historical-provenance default; a fresh attestation is mandatory before activation/resume.
 
 Raw secrets, credentials, personal data, and raw provisioning artifacts are never stored in Registry state or audit rows. Only the digest, evidence ID, verifier identity, and immutable external evidence reference may be stored.
 
 ## 11. Retirement, tombstones, and separation from membership
 
-Retirement transitions to retiring and fences new permits in the same serialized authority as permit issuance. It drains all pre-fence permits and operations. Final retired commit requires a transactional proof that no active, pending, or unknown operation or permit remains and that required retirement evidence is present.
+Retirement transitions to retiring and fences new permits in the same serialized authority as permit issuance. It drains all pre-fence operations, not merely permit records. Final retired commit requires a transactional proof that no accepted, running, unknown, partial-effect, or otherwise non-terminal operation remains; every pre-fence operation must have a validated terminal receipt or auditable operator adjudication, and required retirement evidence must be present.
 
 A retired tenant ID is a permanent tombstone. No delete, reactivation, ID reuse, namespace reassignment, or history erasure is permitted.
 
@@ -407,6 +410,14 @@ Each RED test must be observed failing for the intended invariant before its cor
 
 ### 14.2 Normative aggregate state machines
 
+Tenant lifecycle:
+- pending -> active only after authorized enrollment and verified attestation.
+- active -> suspending -> suspended; the final transition waits for every pre-fence operation to be terminal, not merely permit-accepted.
+- suspended -> active only after fresh authorization, valid attestation, and no unresolved operation.
+- active/suspended -> evidence_review on verifier compromise; evidence_review -> active/suspended only after fresh verification and authorized resolution.
+- active/suspended -> retiring -> retired only after all pre-fence operations are terminal and retirement evidence is complete.
+- retired is terminal; no reactivation or identity reuse.
+
 Run:
 - created -> enumerating -> admitted -> running -> completed.
 - admitted/running -> snapshot_expired_incomplete or operator_hold.
@@ -420,6 +431,7 @@ Operation:
 - retryable_no_effect -> permit_reserved only when attempt budget remains; operation_id and request_digest remain unchanged.
 - accepted/running -> terminal_failure only from authoritative downstream terminal receipt.
 - unknown/partial/accepted/running never transition to a fresh operation or a new window dispatch.
+- The downstream receipt taxonomy is ACCEPTED, RUNNING, COMPLETED, FAILED_NO_EFFECT, FAILED_PARTIAL, CANCELLED_NO_EFFECT, and NOT_ACCEPTED. Only FAILED_NO_EFFECT, CANCELLED_NO_EFFECT, or barrier-qualified NOT_ACCEPTED are terminal no-effect outcomes.
 - Any unresolved state beyond policy deadline -> operator_hold; no automatic success/failure inference.
 
 Permit:
@@ -453,6 +465,8 @@ This design resolves protocol defaults but does not silently select business aut
 5. The policy for operator adjudication of an operation that remains unknown beyond the maximum recovery window. No automatic assumption of success or failure is allowed.
 6. Whether attestation expiry is historical provenance or a dispatch-time gate; the default is historical provenance, with key compromise forcing evidence_review.
 7. The evidence source and acceptance criteria for a terminal no-side-effect receipt from TenantDirectory.
+8. The measured SQLite storage budget, hard admission threshold, and retained diagnostic period; permanent compact operation tombstones and audit events remain mandatory.
+9. The maximum delivery grace after permit expiry; downstream not-accepted proof must wait for expiry + clock skew + this grace and advance the downstream high-water clock.
 
 ## 16. Acceptance sequence and non-authorization
 

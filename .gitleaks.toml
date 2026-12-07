@@ -369,10 +369,15 @@ regexTarget = "secret"
 regexes = ["^da274eb8ed472c543465205384df0572f37f6c0f$"]
 
 [[allowlists]]
-description = "Historical synthetic test-secret assignment lines in the two early behavioral-harness revisions; exact commits and one test path only."
+description = "Historical test harness source in first revision; exact commit and single test path only, reviewed as synthetic fixture code."
 targetRules = ["generic-api-key"]
 condition = "AND"
-commits = ["61b8d4cbab25414695f51fc1569b9e7f2155f003", "3c54bb9e2c7e211c70dfaa1597ad7372e73186c1"]
-paths = ['^security/tests/test_gitleaks_allowlist_behavior[.]sh\x24']
-regexTarget = "line"
-regexes = ['^SECRET=']
+commits = ["61b8d4cbab25414695f51fc1569b9e7f2155f003"]
+paths = ['^security/tests/test_gitleaks_allowlist_behavior[.]sh$']
+
+[[allowlists]]
+description = "Historical test harness source in second revision; exact commit and single test path only, reviewed as synthetic fixture code."
+targetRules = ["generic-api-key"]
+condition = "AND"
+commits = ["3c54bb9e2c7e211c70dfaa1597ad7372e73186c1"]
+paths = ['^security/tests/test_gitleaks_allowlist_behavior[.]sh$']

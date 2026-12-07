@@ -240,6 +240,11 @@ jobs:
                   }
               return delivery
 
+          def require_report_delivery(delivery):
+              if delivery.get("stdout") != "EMITTED" and delivery.get("summary") != "EMITTED":
+                  raise RuntimeError("all report sinks failed; acquisition evidence is not observable")
+              return delivery
+
           def safe_member_name(raw):
               if not isinstance(raw, str) or not raw or "\\" in raw:
                   raise ValueError("unsafe ZIP member path")
@@ -640,7 +645,11 @@ jobs:
                   record_failure(report, stage, exc)
                   raise
 
-              emit_report(report)
+              delivery = emit_report(report)
+              require_report_delivery(delivery)
+          except Exception as exc:
+              record_failure(report, "report_delivery", exc)
+              raise
 
 
           main()

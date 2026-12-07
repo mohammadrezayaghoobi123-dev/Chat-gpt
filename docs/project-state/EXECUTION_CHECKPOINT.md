@@ -456,3 +456,17 @@ Primary docs reviewed: Cloudflare JWT validation, Workers Access context, identi
 - All three candidate CI/security checks are now green on one immutable parent SHA. Do not equate this with Staging deployment, live signer bindings or end-to-end acceptance.
 - Audit branch PR #606 head `e77d46f82f1d64eb3dc96245209dacb28490609b` Full History run `47792138301` remained IN_PROGRESS at this update; earlier run `47790494261` on prior audit head failed closed on eight historical coordinates.
 
+
+
+## Architecture overlap audit A4 — migration identity, test delta and runtime authority — 2026-12-07
+
+- Revalidated PR #605 head `8cf79c819fac274dbcc10c9c0c3302b89032dd8f`, PR #608 head `a41ff5ddc838ec29b89312198a7066c3091adc9e`, and PR #606 audit head `eb12409f8be10028c80eb75943c3b56d6ff86416`.
+- PR #608 remains 77 ahead / 62 behind current #605 and diverged; it is Open/Draft and GitHub reports mergeable=false, dirty.
+- Critical finding: parent and candidate independently use `orchestrator_schema_migrations.version=26` for different schema features. Parent v26 creates Lease-renewal receipts/four guards and checks for them when the marker exists; candidate v26 creates Admission keyset state/column/two guards. A database carrying candidate-v26 marker without Lease objects makes current parent fail closed with `LEDGER_SCHEMA_CORRUPT`. Other orderings may create both objects but record only one shared marker. This is order/prior-state-dependent; no database was run or changed.
+- Required next migration work: one canonical monotonic sequence, compatibility recognition of parent-v26 and candidate-v26 shapes, missing-object-only additive creation, marker-after-invariants, no fabricated trust/receipt rows, and migration tests for pre-v26 / parent-v26 / candidate-v26 / partial / fully migrated states.
+- Test delta: idempotency scope file stays 3 tests/16 expects (fixture extraction only); Review Submission 18→22 tests / 79→90 expects; Admission 13→18 / 86→105. Added cases cover review anti-enumeration, evidence-before-JTI mutation, immutable digest, TOCTOU snapshot, signer revocation, key grace and keyset rollback.
+- Runtime identity: Worker maps MCP bearer to `service:shared-mcp-bearer`; TenantDirectory membership and project policy are checked; no human OIDC authenticator is wired in this path. `task_submit` reports `intent_accepted`, `task_created=false`.
+- Scheduler: global Queue Durable Object, 5,000 PENDING/PROCESSING capacity, up to 10 claims per run, once-per-minute cron in config; no per-Tenant quota/fairness evidence. HMAC signs timestamp/nonce/body digest; no consumed-nonce store was found; Queue idempotency controls exact duplicate intent.
+- PR #606 latest head `eb12409...` Full History run `47792291277` failed closed on eight historic coordinates; PR-diff scan reported no leaks. No broad suppression is justified.
+- Detailed evidence: `docs/evidence/2026-12-07-architecture-overlap-a4-migration-and-runtime-audit.md`; MB-EV-049–052 and MB-REG-015–016.
+- No database, migration, runtime source, test, API contract, secret, Cloudflare resource, Main or Production was modified.

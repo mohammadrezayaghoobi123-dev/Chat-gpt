@@ -132,7 +132,7 @@ Append-only operation-attempt rows:
 
 Permit record:
 - permit_id, operation_id, attempt_number, tenant_id, environment;
-- tenant_revision, global_pause_epoch, policy_version;
+- tenant_revision, global_pause_epoch, policy_version, permit_key_policy_revision;
 - request_digest, issued_at, expires_at, key_id, permit_state.
 
 Outbox record:
@@ -246,7 +246,7 @@ A separate, purpose-specific signer produces a short-lived signed permit outside
 
 Key rotation has active, drain_only, verify_only, revocation_pending, and revoked states. A drain_only key cannot authorize new permit reservations but may re-sign already reserved permits until their expiry plus bounded delivery grace. The private signing material is retained only for that bounded drain period and then removed. Emergency compromise stops new Registry signing immediately, pauses all new dispatch, and moves affected undispatched/unknown operations to operator_hold. However, Registry-side revocation alone cannot invalidate a permit at TenantDirectory: the Directory verifier must acknowledge the new environment-specific permit-key policy revision before the key is considered revoked. Until that acknowledgement, a compromised key may still forge permits accepted by a stale verifier policy. The propagation mechanism and maximum propagation bound are mandatory pre-implementation gates; if they cannot be demonstrated, v1 permit signing must remain disabled. No automatic replacement permit is minted for a potentially delivered operation.
 
-Permit claims bind issuer, audience, environment, tenant, operation ID, permit ID, attempt number, tenant_revision, pause_epoch, request digest, policy version, issued/expiry times, and key ID. The permit lifetime is bounded (initial target: no more than 30 seconds) with a pinned clock-skew tolerance (initial target: 5 seconds).
+Permit claims bind issuer, audience, environment, tenant, operation ID, permit ID, attempt number, tenant_revision, pause_epoch, policy version, permit_key_policy_revision, request digest, issued/expiry times, and key ID. The permit lifetime is bounded (initial target: no more than 30 seconds) with a pinned clock-skew tolerance (initial target: 5 seconds).
 
 ### 8.2 Downstream acceptance authority
 
@@ -259,15 +259,16 @@ Acceptance validates:
 - operation ID, permit ID, attempt number, lifecycle revision, pause epoch, policy version;
 - request digest and allowed operation type.
 
-Downstream uniqueness:
-- First valid acceptance inserts one immutable logical operation root keyed by stable operation_id and request_digest, plus an append-only attempt row.
-- Exact replay of the same attempt and permit returns the existing acceptance/receipt and never starts a second logical effect.
+Downstream uniqueness and transaction:
+- In one TenantDirectory SQLite transaction, consume the permit JTI, insert/find the immutable logical operation root keyed by stable operation_id + request_digest, append the attempt row, append the Directory outbox row, and append the acceptance event.
+- A unique constraint protects permit JTI. Exact replay of the same JTI + operation_id + request_digest returns the original immutable acceptance/receipt; the same JTI with any changed operation, tenant, environment, attempt, or digest conflicts.
+- Exact replay of the same attempt and permit never starts a second logical effect.
 - Same operation_id with a different digest conflicts.
-- A duplicate permit JTI cannot create a second attempt acceptance.
+- The acceptance transaction commits before any Ledger call or reconciliation side effect.
 - A new attempt row may be appended only after the prior attempt has an authoritative terminal no-side-effect receipt and the prior permit is beyond expiry plus clock-skew and delivery grace. The logical operation root is never replaced; attempt rows are never updated to conceal history.
 - Unknown, accepted, running, or partially applied attempts block a new attempt.
 
-TenantDirectory's acceptance record, append-only attempt row, and Directory-owned durable outbox row must be committed together before calling OrchestratorLedger or beginning reconciliation. The Directory outbox state machine is ready -> leased -> acknowledged, with leased -> unknown on ambiguous delivery and safe replay of the same stable operation/attempt after lease expiry. It has a monotonic claim generation and a ceiling of 8 deliveries per page with bounded exponential backoff; exhaustion moves the parent operation to operator_hold. One parent operation processes at most 5 pages per continuation wake, with at most one page in flight per parent and the Registry-wide concurrency ceiling still enforced. A Directory recovery worker resumes the same accepted parent operation and page cursor after eviction/crash; it never creates a second logical operation. The Directory operation is a durable parent workflow that may span multiple bounded reconciliation pages. Each page has an immutable child operation ID derived from the parent operation_id, parent permit-attempt number, page sequence, and cursor digest; the exact child ID is used as the Ledger idempotency/transition identity. A new parent permit attempt can therefore create new child IDs only after the previous parent attempt is authoritatively terminal with no side effects; unknown or partial parent attempts cannot be restarted. Directory stores each page cursor and Ledger receipt before advancing to the next page. A duplicate page delivery returns the existing child receipt. Directory continues in bounded batches through a durable continuation mechanism (a reviewed Durable Object alarm or existing durable dispatcher); it never requires Cron enablement. The parent operation returns RUNNING while pages remain or any page is pending/unknown, and COMPLETED only after all pages are terminal with no pending/failed/more-page work. It returns FAILED_NO_EFFECT only when no page produced a side effect and a validated terminal no-effect receipt exists; if any earlier page completed and a later page fails, it returns FAILED_PARTIAL and requires operator adjudication. A page-level no-effect failure is retried only through the bounded same-parent-attempt page retry policy; it cannot silently restart the entire parent workflow. Directory state advances only from the corresponding immutable Ledger receipt. Directory outbox lease expiry is not proof of non-execution; recovery queries the Ledger receipt or replays the same idempotent transition.
+TenantDirectory's acceptance record, consumed permit JTI, append-only attempt row, Directory-owned durable outbox row, and append-only Directory event must be committed together before calling OrchestratorLedger or beginning reconciliation. The Directory outbox state machine is ready -> leased -> acknowledged, with leased -> unknown on ambiguous delivery and safe replay of the same stable operation/attempt after lease expiry. It has a monotonic claim generation and a ceiling of 8 deliveries per page with bounded exponential backoff; exhaustion moves the parent operation to operator_hold. One parent operation processes at most 5 pages per continuation wake, with at most one page in flight per parent and the Registry-wide concurrency ceiling still enforced. A Directory recovery worker resumes the same accepted parent operation and page cursor after eviction/crash; it never creates a second logical operation. The Directory operation is a durable parent workflow that may span multiple bounded reconciliation pages. Each page has an immutable child operation ID derived from the parent operation_id, parent permit-attempt number, page sequence, and cursor digest; the exact child ID is used as the Ledger idempotency/transition identity. A new parent permit attempt can therefore create new child IDs only after the previous parent attempt is authoritatively terminal with no side effects; unknown or partial parent attempts cannot be restarted. Directory stores each page cursor and Ledger receipt before advancing to the next page. A duplicate page delivery returns the existing child receipt. Directory continues in bounded batches through a durable continuation mechanism (a reviewed Durable Object alarm or existing durable dispatcher); it never requires Cron enablement. The parent operation state machine is accepted -> running -> completed, with running -> unknown on ambiguous Ledger/page outcomes, running -> failed_no_effect only when no page has side effects and an authoritative terminal no-effect receipt exists, and running -> failed_partial/operator_hold when any earlier page completed before a later terminal failure. The parent operation returns RUNNING while pages remain or any page is pending/unknown, and COMPLETED only after all pages are terminal with no pending/failed/more-page work. It returns FAILED_NO_EFFECT only when no page produced a side effect and a validated terminal no-effect receipt exists; if any earlier page completed and a later page fails, it returns FAILED_PARTIAL and requires operator adjudication. A page-level no-effect failure is retried only through the bounded same-parent-attempt page retry policy; it cannot silently restart the entire parent workflow. Directory state advances only from the corresponding immutable Ledger receipt. Directory outbox lease expiry is not proof of non-execution; recovery queries the Ledger receipt or replays the same idempotent transition.
 
 This provides at-least-once delivery with deduplicated logical effects; it does not claim exactly-once network delivery. If TenantDirectory cannot provide this durable acceptance/outbox boundary, automatic Registry fan-out is not safe and remains disabled.
 
@@ -411,6 +412,12 @@ Each RED test must be observed failing for the intended invariant before its cor
 - REG-ROLE-01: scheduler, tenant operator, auditor, provisioning verifier, and permit signer privilege matrix is enforced.
 - REG-REV-01: catalog_revision and tenant_revision advance independently as specified.
 - REG-CAP-01: operation compaction preserves permanent deduplication tombstones and stops admission at the configured storage threshold.
+- REG-DIR-01: permit JTI consumption, Directory operation root, attempt, outbox, and acceptance event commit or roll back atomically.
+- REG-DIR-02: exact permit replay returns the original acceptance; JTI substitution across operation/tenant/environment conflicts.
+- REG-DIR-03: crash after Directory acceptance but before Ledger call resumes the same parent operation and outbox.
+- REG-DIR-04: page retry uses the same child operation ID for the same parent attempt/page/cursor; new parent attempt changes child IDs only after no-effect proof.
+- REG-DIR-05: multi-page parent returns COMPLETED only after all page receipts are terminal; partial effects produce FAILED_PARTIAL/operator_hold.
+- REG-KEY-01: permit-key revocation is not marked effective until the TenantDirectory verifier acknowledges the new policy revision; stale verifier policy fails closed or remains explicitly in revocation_pending.
 
 ### 14.2 Normative aggregate state machines
 
@@ -445,6 +452,11 @@ Permit:
 - reserved/dispatchable -> expired only after expiry and delivery grace, with downstream no-acceptance proof.
 - any non-terminal permit -> revoked only through an auditable emergency key-compromise action; affected operation becomes operator_hold/unknown.
 - accepted -> terminal only from validated downstream receipt.
+
+Directory parent/page workflow:
+- accepted -> running -> completed, failed_no_effect, failed_partial, unknown, or operator_hold based only on immutable page/Ledger receipts.
+- Each page child identity binds parent operation, parent attempt, page sequence, and cursor digest.
+- Page cursor advancement and page receipt persistence are atomic in TenantDirectory.
 
 Outbox:
 - ready -> leased -> delivered/acknowledged.

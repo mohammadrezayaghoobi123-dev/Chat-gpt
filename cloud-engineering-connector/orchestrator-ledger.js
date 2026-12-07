@@ -11,7 +11,7 @@ import { verifyExecutionStartPermit, verifyLeaseRenewalPermit } from "./orchestr
 import { isReconciliationEvidenceTimeValidAt, verifyReconciliationEvidence } from "./orchestrator-reconciliation-evidence.js";
 import { isReconciliationBlocked } from "./orchestrator-reconciliation-probe.js";
 import { verifyOwnerAssertion } from "./orchestrator-owner-assertion.js";
-import { applyNullableUniqueColumnMigration } from "./sqlite-migration-helpers.js";
+import { applyIndexMigration, applyNullableUniqueColumnMigration } from "./sqlite-migration-helpers.js";
 import { admissionTextDigest, decodeTaskAdmissionGrantClaims, normalizeTaskForAdmission, taskAdmissionDigest, taskAdmissionGrantDigest, verifyTaskAdmissionGrant } from "./orchestrator-admission.js";
 
 const SHA256 = /^[a-f0-9]{64}$/;
@@ -866,37 +866,21 @@ export class OrchestratorLedger extends DurableObject {
     // Schema v10: scope the bounded legacy-task discovery scan before executor
     // ordering. The v9 executor-only index can walk other tenants' rows before
     // satisfying the LIMIT when worker identifiers are shared across scopes.
-    this.ctx.storage.transactionSync(() => {
-      const applied = sql.exec(
-        "SELECT version FROM orchestrator_schema_migrations WHERE version = 10",
-      ).toArray()[0];
-      if (applied) return;
-      sql.exec(
-        "CREATE INDEX IF NOT EXISTS orchestrator_tasks_by_scope_executor_created ON orchestrator_tasks(tenant_id, project_id, COALESCE(json_extract(task_json, '$.executorId'), json_extract(task_json, '$.assignedAgentId')), created_at, task_id)",
-      );
-      sql.exec(
-        "INSERT INTO orchestrator_schema_migrations (version, applied_at, description) VALUES (10, ?, ?)",
-        Date.now(),
-        "Index bounded candidate backfill by tenant, project, executor and stable task order",
-      );
+    applyIndexMigration(this.ctx, {
+      migrationTable: "orchestrator_schema_migrations",
+      version: 10,
+      statement: "CREATE INDEX IF NOT EXISTS orchestrator_tasks_by_scope_executor_created ON orchestrator_tasks(tenant_id, project_id, COALESCE(json_extract(task_json, '$.executorId'), json_extract(task_json, '$.assignedAgentId')), created_at, task_id)",
+      description: "Index bounded candidate backfill by tenant, project, executor and stable task order",
     });
 
     // Schema v11: make claim failure diagnostics scope/state selective.
     // The v10 scope/executor index leaves state as a residual predicate for
     // existence probes; this index covers tenant, project, state and executor.
-    this.ctx.storage.transactionSync(() => {
-      const applied = sql.exec(
-        "SELECT version FROM orchestrator_schema_migrations WHERE version = 11",
-      ).toArray()[0];
-      if (applied) return;
-      sql.exec(
-        "CREATE INDEX IF NOT EXISTS orchestrator_tasks_by_scope_state_executor_created ON orchestrator_tasks(tenant_id, project_id, state, COALESCE(json_extract(task_json, '$.executorId'), json_extract(task_json, '$.assignedAgentId')), created_at, task_id)",
-      );
-      sql.exec(
-        "INSERT INTO orchestrator_schema_migrations (version, applied_at, description) VALUES (11, ?, ?)",
-        Date.now(),
-        "Scope claim diagnostic existence probes by tenant, project, state and executor",
-      );
+    applyIndexMigration(this.ctx, {
+      migrationTable: "orchestrator_schema_migrations",
+      version: 11,
+      statement: "CREATE INDEX IF NOT EXISTS orchestrator_tasks_by_scope_state_executor_created ON orchestrator_tasks(tenant_id, project_id, state, COALESCE(json_extract(task_json, '$.executorId'), json_extract(task_json, '$.assignedAgentId')), created_at, task_id)",
+      description: "Scope claim diagnostic existence probes by tenant, project, state and executor",
     });
 
     // Schema v12: remove the superseded task-only tenant/project index.

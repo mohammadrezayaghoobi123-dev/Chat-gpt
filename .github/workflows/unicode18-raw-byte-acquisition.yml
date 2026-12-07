@@ -591,6 +591,14 @@ jobs:
               def test_tls_context_requires_tls_12_or_newer(self):
                   self.assertEqual(TLS_CONTEXT.minimum_version, ssl.TLSVersion.TLSv1_2)
 
+              def test_artifact_upload_status_is_scoped_to_report_generation(self):
+                  telemetry = globals().get("artifact_upload_telemetry")
+                  self.assertIsNotNone(telemetry, "artifact upload telemetry helper is not implemented")
+                  self.assertEqual(
+                      telemetry(),
+                      {"artifact_upload_status_at_report_generation": "NOT_YET_ATTEMPTED"},
+                  )
+
               def test_raw_structure_metrics_reports_exact_byte_layout(self):
                   scanner = globals().get("raw_structure_metrics")
                   self.assertIsNotNone(scanner, "raw structure scanner is not implemented")

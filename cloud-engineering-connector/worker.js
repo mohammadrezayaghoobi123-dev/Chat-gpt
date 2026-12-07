@@ -286,7 +286,7 @@ async function handleTenantDirectoryControl(request,env){
    assertion=await createTenantDirectoryAdminAssertion(keySet,activeKid,{
     subject:"tenant-directory-provisioner",operation:"beginMembershipRevocation",
     tenantId,projectId:null,nowMs:now,target,
-   });
+   },env.TENANT_DIRECTORY_ADMIN_ASSERTION_KEY_POLICY);
   }catch{return tenantControlError("tenant_directory_admin_signer_failed",503)}
   let revocation;
   try{revocation=await directory.beginMembershipRevocation({...target,tenantId,now,assertion})}

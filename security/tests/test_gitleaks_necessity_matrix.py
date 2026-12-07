@@ -54,6 +54,30 @@ const token = "synthetic-token-123";
     def tearDown(self):
         self.temp.cleanup()
 
+    def test_shallow_repository_fails_closed_before_reachability_census(self):
+        second = self.repo_root / "second.txt"
+        second.write_text("second commit\\n", encoding="utf-8")
+        subprocess.run(["git", "add", "second.txt"], cwd=self.repo_root, check=True)
+        subprocess.run(["git", "commit", "-qm", "add second commit"], cwd=self.repo_root, check=True)
+
+        shallow_root = self.repo_root.parent / "shallow-clone"
+        subprocess.run(
+            ["git", "clone", "--quiet", "--depth=1", f"file://{self.repo_root}", str(shallow_root)],
+            check=True,
+            capture_output=True,
+        )
+        shallow = subprocess.run(
+            ["git", "rev-parse", "--is-shallow-repository"],
+            cwd=shallow_root,
+            text=True,
+            capture_output=True,
+            check=True,
+        )
+        self.assertEqual(shallow.stdout.strip(), "true")
+
+        with self.assertRaisesRegex(RuntimeError, "complete, non-shallow"):
+            reachable_commit_ids(shallow_root)
+
     def test_reachability_census_observes_refs_and_excludes_deleted_orphan_refs(self):
         reachable = reachable_commit_ids(self.repo_root)
         self.assertIn(self.commit, reachable)

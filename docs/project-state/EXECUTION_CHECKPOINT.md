@@ -38,7 +38,7 @@
 ## Full-history security scan and hostile triage — 2026-12-07
 
 - Initial Full History Secret Scan run `47714360396` on commit `880522e7f9fb32794d6d853b7d0096924c61adda` failed closed with six historical findings.
-- Exact-head PR #606 scan `47720311248` on head `6159f8bbf8c9397871f8708a34fbc0e5ba2e3f1c` failed closed with the same six inherited findings after 7,394 commits; its newer exact-head run `47722183978` on head `e7c11dc8475743ab02d9963dd4707f75fcd1d2e9` was still in progress at checkpoint capture. The merge-resolution scan had reached 203 merges, 202 eligible, zero unscanned on the prior run.
+- Exact-head PR #606 scan `47722772591`, job `146314122348`, on head `85d142c92fe43bb6ebadeec17322563704cfef11` failed closed with the same six inherited findings after 7,410 commits. Merge-resolution coverage completed: 204 merges, 203 eligible, zero unsupported/unscanned.
 - Three findings point to synthetic scheduler idempotency identifiers in `cloud-engineering-connector/test/platform-admission-scheduler.test.js` at lines 118, 160 and 181.
 - Three findings point to pinned historical commit-SHA/path metadata in `security/tests/test_gitleaks_allowlist_integrity.py` at lines 259–261.
 - The two source commits `da274eb8...` and `b5715086...` are ancestors of base main `c17d5385...` (GitHub compare shows main is respectively 319 and 481 commits ahead). Base main has the same 32-entry `.gitleaks.toml` and validator expectation; therefore the failed baseline predates PR #606 and is not introduced by its documentation changes.
@@ -87,7 +87,7 @@
 - **PR #603** head `8e1776aac0cf2fc9649f43b51614e304b355bfe2`: cross-repository authority/security docs preserve OpenClaw as optional/deferred; no active runtime, no bootstrap restoration and no Ledger authority. Connector CI `47720609105`, free security scans `47720609262`, Gitleaks Allowlist Integrity `47720609092`, CTP evidence `47720609008`, and Lost BTC `47720609027` passed. Full History `47720608998` passed: 7,395 commits, no leaks; 203 merges, 202 eligible, zero unscanned.
 - **PR #561** head `ff5645e6a5c313e4c3fa16fb50c2d9270a4aceab`: dashboard shows an optional/deferred OpenClaw adapter card with status NOT_ESTABLISHED and profile `no-active-openclaw`; README, task contract, identity draft and tests were reconciled. Dashboard CI `47721304107` passed. Full History `47721304079` passed: 7,400 commits, no leaks; 204 merges, 203 eligible, zero unscanned. It is a merge descendant of PR #603 head; compare showed zero behind.
 - **PR #584** head `606e0676466a033df4ca62a87e282c5a979b184e`: design/plan/evidence notices preserve MB-DEC-009. Gitleaks Allowlist Integrity `47721640282` and Full History `47721640167` passed: 7,400 commits, no leaks; 204 merges, 203 eligible, zero unscanned.
-- **PR #606** head `a901fbed178f280080c74f7436486b63d7dd610f`: remains documentation-only, open and Draft; latest Full History run `47722451601` failed six inherited Main-baseline findings after 7,408 commits; merge coverage 204/203/0.
+- **PR #606** head `85d142c92fe43bb6ebadeec17322563704cfef11`: remains documentation-only, open and Draft; latest Full History run `47722772591` failed six inherited Main-baseline findings after 7,410 commits; merge coverage 204/203/0.
 - Integration dependency snapshot: PR #599 (base Main) → PR #600 (base #599) → PR #603 (base #600) → PR #561 (base #603). PR #584 and PR #606 remain independent branches based on Main. All PRs remain OPEN/DRAFT/UNMERGED. No OpenClaw runtime, credentials, bootstrap/watchdog assets, Main, Production or live resources were changed. No activation or merge authorized.
 ## Active workstream
 
@@ -95,7 +95,7 @@ Stage 0 — capability preservation, cross-repository contract reconciliation, a
 
 ## Open blockers
 
-1. Main and PR #606 still carry the six inherited Gitleaks findings on the pre-repair 32-entry baseline; PR #603/#561/#584 candidate branches have exact-head full-history scans passing with the 38-entry policy. PR #606's latest exact-head scan failed on 7,408 commits; its next documentation checkpoint run must be treated as pending until complete.
+1. Main and PR #606 still carry the six inherited Gitleaks findings on the pre-repair 32-entry baseline; PR #603/#561/#584 candidate branches have exact-head full-history scans passing with the 38-entry policy. PR #606's latest exact-head scan failed on 7,410 commits; any subsequent documentation commit starts a new pending scan.
 2. OpenClaw remains operationally NOT_ESTABLISHED and deferred; optional adapter scope is now reconciled across PR #603/#561/#584. Do not activate until identity, Lease, result verification and recovery gates pass.
 3. Semantic search is not implemented: Backend `semantic` returns 501; `hybrid` is lexical/full-text/tag matching. Hub PR #58 narrows only part of its client surface while README/API contract still advertise semantic.
 4. Backend `capabilities.yml` still defines only two repository capabilities and `PROJECT_STATE.md` remains a placeholder; neither is a full product registry.
@@ -117,7 +117,7 @@ Next: verify the next exact-head scan after this checkpoint; then finalize the t
 - PR #606 remains OPEN / DRAFT / unmerged; base SHA is `c17d5385a62d2d1ea3be7ff7577b52be7ffafb8b`.
 - Last verified PR head before this checkpoint commit: `25b7e2ee18db306d86239e7d9e0672f1226d74e2`; nine changed files, all documentation. The continuity protocol canonical-record list includes `OPENCLAW_OPTIONAL_RUNTIME_DECISION.md`.
 - No application code, protected contract, Main, Production, secret, or live resource was changed. The decision record, decision ledger, capability registry, regression register, project state, evidence ledger, and continuity protocol were read back from the PR branch.
-- PR #606's latest exact-head Full History run `47722451601` failed six inherited Main-baseline findings; merge-resolution coverage was complete at 204/203/0. Candidate PRs #603/#561/#584 have exact-head full-history scans passing with no leaks and complete merge-resolution coverage. No allowlist change was made on PR #606 or Main.
+- PR #606's latest exact-head Full History run `47722772591` failed six inherited Main-baseline findings; merge-resolution coverage was complete at 204/203/0. Candidate PRs #603/#561/#584 have exact-head full-history scans passing with no leaks and complete merge-resolution coverage. No allowlist change was made on PR #606 or Main.
 
 
 ## Cross-repository contract audit — 2026-12-07

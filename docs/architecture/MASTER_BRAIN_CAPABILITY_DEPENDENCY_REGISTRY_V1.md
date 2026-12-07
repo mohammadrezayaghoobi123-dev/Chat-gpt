@@ -277,6 +277,15 @@ The A4 source-pinned audit is `docs/evidence/2026-12-07-architecture-overlap-a4-
 - The private HMAC intake binds timestamp/nonce/body digest, but no persisted one-time nonce-consumption registry was found. Queue-level Tenant/project idempotency provides business replay protection for identical keys/payloads.
 - PR #606 exact head `eb12409f8be10028c80eb75943c3b56d6ff86416` Full History run `47792291277` failed closed on eight historical coordinates; the PR-diff scan itself reported no leaks. The existing source review classifies coordinates as source/test/Git metadata, but the scanner remains FAILED_CLOSED and no broad suppression is authorized.
 
+### 7.6 Latest PR #606 Full History result — 2026-12-07
+
+The current audit branch head is `fdce5e3067f09d9715f34d5098327d6aad6ac52b`. Its Full History run `47794003064`, job `146543067986`, completed **FAILURE**:
+- PR-diff Gitleaks scan: `no leaks found` (about 91.14 KB).
+- Full-history scan: 7,699 commits / about 23.26 MB.
+- Historical baseline: 8 `generic-api-key` coordinates, 0 malformed, 0 truncated; process exits code 2.
+- The eight coordinates are unchanged from the prior audited set: historical `CLAIM_KEYS_V2` code identifier; one old audit document coordinate; three Gitleaks test metadata lines; three synthetic Scheduler test literals.
+- Current source review classifies them as source/test/Git metadata, not verified live credentials. The Full History gate nevertheless remains FAILED_CLOSED. Do not equate clean PR-diff scan with clean repository history; no broad allowlist or history rewrite is authorized.
+
 ## 8. High-priority unresolved decisions and blockers
 
 | Priority | Issue | Why it blocks integration | Required resolution |

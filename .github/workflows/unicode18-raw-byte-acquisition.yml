@@ -1378,6 +1378,7 @@ jobs:
           use strict;
           use warnings;
           use bytes;
+          use JSON::PP;
 
           my ($label, $file_path) = @ARGV;
           open my $handle, "<:raw", $file_path or die "cannot open structure input: $!";

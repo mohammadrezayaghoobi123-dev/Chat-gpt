@@ -540,15 +540,15 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
       const sql = instance.ctx.storage.sql;
       const originalExec = sql.exec.bind(sql);
       let delayed = false;
+      let clock;
       const exec = vi.spyOn(sql, "exec").mockImplementation((statement, ...bindings) => {
         if (!delayed && typeof statement === "string" &&
-            /^\\s*INSERT INTO orchestrator_tasks\\b/i.test(statement)) {
+            /^\s*INSERT INTO orchestrator_tasks\b/i.test(statement)) {
           delayed = true;
-          // Hold only this Durable Object's Task insert until the explicit
-          // verify-only deadline passes; no shared/global clock is replaced.
-          while (Date.now() < graceDeadline) {
-            // Synchronous wait is intentional: transactionSync cannot yield.
-          }
+          // Advance the clock only after entering the synchronous SQL write
+          // path. The spy is restored after createTask returns; no async work
+          // or unrelated cryptographic verification observes the new time.
+          clock = vi.spyOn(Date, "now").mockReturnValue(graceDeadline + 1);
         }
         return originalExec(statement, ...bindings);
       });
@@ -558,6 +558,7 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
         result = await createTask(instance, fixture);
       } finally {
         exec.mockRestore();
+        clock?.mockRestore();
       }
 
       expect(delayed).toBe(true);

@@ -41,7 +41,7 @@ for argument in "$@"; do
   if [[ "$previous" == "--report-path" ]]; then report_path="$argument"; fi
   previous="$argument"
 done
-if [[ "$*" == *".gitleaks.toml"* ]]; then
+if [[ "$*" == *"--config .gitleaks.toml"* ]]; then
   echo gitleaks-baseline >> "$CALL_LOG"
   status="${BASELINE_STATUS:-0}"
   content="${BASELINE_REPORT_CONTENT:-[]}"
@@ -222,6 +222,12 @@ esac
             self.calls(),
             ["gitleaks-baseline", "validator-baseline", "necessity-matrix-run"],
         )
+        arguments = self.args_log.read_text(encoding="utf-8").splitlines()
+        self.assertEqual(arguments.count("--log-opts=--all"), 1, arguments)
+        self.assertEqual(arguments.count("--config"), 1, arguments)
+        self.assertEqual(arguments[arguments.index("--config") + 1], ".gitleaks.toml")
+        self.assertNotIn("--necessity-report", arguments)
+        self.assertNotIn("--necessity-config", arguments)
         self.assert_temp_workspace_cleaned()
 
     def test_manifest_override_cannot_skip_the_committed_matrix(self):

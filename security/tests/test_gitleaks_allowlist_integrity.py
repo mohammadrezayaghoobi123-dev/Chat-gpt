@@ -54,6 +54,26 @@ class GitleaksAllowlistIntegrityTests(unittest.TestCase):
                 reintroduced["allowlists"].append(copy.deepcopy(expected_entry))
                 self.assertTrue(validate_config(reintroduced, ROOT))
 
+    def test_retired_entry_predicates_do_not_match_exact_historical_source(self):
+        retired = next(iter(RETIRED_LEGACY_ALLOWLISTS.values()))
+        commit = retired["commits"][0]
+        source_path = "cloud-engineering-connector/cloudflare-test/orchestrator-ledger.test.js"
+        result = subprocess.run(
+            ["git", "show", f"{commit}:{source_path}"],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        source_lines = result.stdout.splitlines()
+        source_line = source_lines[395]
+        self.assertEqual(
+            source_line,
+            '      apiKey: "must-not-be-inspected-before-authentication",',
+        )
+        self.assertIsNone(re.search(retired["paths"][0], source_path))
+        self.assertIsNone(re.search(retired["regexes"][0], source_line))
+
     def test_each_pinned_exception_is_required(self):
         for description in EXPECTED_FIXTURES:
             with self.subTest(description=description):

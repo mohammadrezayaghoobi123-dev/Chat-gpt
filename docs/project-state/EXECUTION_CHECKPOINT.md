@@ -421,3 +421,16 @@ Primary docs reviewed: Cloudflare JWT validation, Workers Access context, identi
 - PR #606 exact head `b264897351aa23d6d20fdb3434de446e2878ebc0` Full History run `47773670043` failed closed on seven historical coordinates. Existing review classifies them as test/source metadata, but the scanner remains failed closed.
 - The detailed graph, changed-path overlap, source blobs, counter-evidence and required repair sequence are in `docs/evidence/2026-12-07-architecture-overlap-a1-a2-audit.md`. Evidence entries MB-EV-039 through MB-EV-041 are appended.
 - No Main, Production, API contract, runtime source, tests, database, migration, secret, Cloudflare resource, deployment or merge was changed.
+
+
+## Architecture overlap revalidation 02 — latest parent and Lease-renewal contract — 2026-12-07
+
+- Rechecked Chat-gpt PR #605 latest head `c2593ea5db8e5f8100f4efbe67eacdfbd51d7aff`. Commit fixes recursive `#executionSigningService()` by reading the configured signer binding and auth key settings from the TenantDirectory environment, failing closed when unavailable.
+- Exact-head Connector CI `47790269705`, Full History `47790269742`, and Gitleaks Allowlist Integrity `47790269741` all succeeded. Connector `post-deploy-staging-smoke` was SKIPPED.
+- PR #608 remains at `a41ff5ddc838ec29b89312198a7066c3091adc9e`, recorded base `971f5b0216756d11b21d512471659a5b764119fa`. Direct compare to current PR #605 head c259: 77 ahead / 56 behind, diverged; merge base `548ceebd8eaa0e60177f4b72d786597c76517d61`.
+- Eight shared paths remain, including `orchestrator-ledger.js` and seven Ledger tests.
+- Source comparison isolated the main #608 incompatibility: candidate Worker Assertion omits `reserveLeaseRenewal`, the reservation-specific claim-key profile and reservation-ID validation; candidate TenantDirectory adapter omits `leaseRenewalStore.reserveLeaseRenewal`; candidate TenantDirectory omits the reservation schema/guards/handler. Current #605 parent implements all of these.
+- PR #608 Connector CI `47778452471`, job `146491310867`: Node 259/259, Vitest 345/349. Three of four failed tests are directly explained by the missing assertion operation/claims; the fourth reports `TENANT_AUTHORIZATION_TRANSITION_REJECTED` and remains separately unresolved. PR #608 Full History `47778452413` passed; Staging smoke was skipped.
+- PR #606 exact audit head `626ff784daa57641fa6059a70fc0ddd61b1d550b` Full History scan `47790494261`, job `146531258781`, failed closed on eight historical coordinates. Direct inspection confirms the newly surfaced `CLAIM_KEYS_V2` item is a source identifier, not a credential. Other seven align with the prior metadata/test finding classes. Scanner remains FAILED_CLOSED; no broad allowlist.
+- Full source references, shared path table, failure attribution and repair sequence are in `docs/evidence/2026-12-07-architecture-overlap-revalidation-02.md`. Evidence entries MB-EV-042–044 supersede the time-sensitive current-parent values in the earlier A1/A2 snapshot.
+- No PR #605/#608 source or tests, Main, Production, API contract, database, migration, secret, Cloudflare resource, deployment or merge was changed.

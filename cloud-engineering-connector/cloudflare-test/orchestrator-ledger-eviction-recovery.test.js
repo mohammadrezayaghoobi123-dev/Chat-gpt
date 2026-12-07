@@ -216,16 +216,21 @@ describe("OrchestratorLedger Durable Object eviction and recovery invariants", (
 
       const freshNow = expectedLeaseUntil - 29_997;
       const freshAssertion = await assertionFor("renewLease", taskId, freshNow);
-      expect(await instance.renewLease({
-        taskId,
-        tenantId: TENANT_ID,
-        projectId: PROJECT_ID,
-        workerId: WORKER_ID,
-        workerAssertion: freshAssertion,
-        leaseGeneration: 1,
-        leaseMs: 30_000,
-        now: freshNow,
-      })).toMatchObject({ renewed: true, leaseGeneration: 1 });
+      const freshRenewalClock = vi.spyOn(Date, "now").mockReturnValue(freshNow);
+      try {
+        expect(await instance.renewLease({
+          taskId,
+          tenantId: TENANT_ID,
+          projectId: PROJECT_ID,
+          workerId: WORKER_ID,
+          workerAssertion: freshAssertion,
+          leaseGeneration: 1,
+          leaseMs: 30_000,
+          now: freshNow,
+        })).toMatchObject({ renewed: true, leaseGeneration: 1 });
+      } finally {
+        freshRenewalClock.mockRestore();
+      }
     });
   });
 

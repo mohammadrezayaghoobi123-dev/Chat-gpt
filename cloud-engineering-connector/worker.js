@@ -218,6 +218,7 @@ const TENANT_CONTROL_TOKEN_MIN = 32;
 const TENANT_CONTROL_TOKEN_MAX = 512;
 const TENANT_CONTROL_DEFAULT_LIMIT = 20;
 function tenantControlError(error,status=400,headers={}){return json({error},status,headers)}
+function tenantRevocationConflict(error){return new Set(["TENANT_DIRECTORY_VERSION_CONFLICT","TENANT_DIRECTORY_TRANSITION_ID_CONFLICT","TENANT_DIRECTORY_REVOCATION_PENDING","TENANT_DIRECTORY_REVOCATION_RECONCILIATION_REQUIRED"]).has(error?.code)}
 function tenantControlScope(env,tenantId){
  let allowed;
  try{allowed=JSON.parse(env.TENANT_DIRECTORY_CONTROL_TENANTS||"")}catch{return null}
@@ -274,14 +275,16 @@ async function handleTenantDirectoryControl(request,env){
    return tenantControlError("tenant_directory_admin_signer_not_configured",503);
   const now=Date.now();
   const target={principalId:body.principalId,expectedVersion:body.expectedVersion,transitionId:body.transitionId};
-  let revocation;
+  let assertion;
   try{
-   const assertion=await createTenantDirectoryAdminAssertion(keySet,activeKid,{
+   assertion=await createTenantDirectoryAdminAssertion(keySet,activeKid,{
     subject:"tenant-directory-provisioner",operation:"beginMembershipRevocation",
     tenantId,projectId:null,nowMs:now,target,
    });
-   revocation=await directory.beginMembershipRevocation({...target,tenantId,now,assertion});
-  }catch{return tenantControlError("tenant_directory_revocation_rejected",409)}
+  }catch{return tenantControlError("tenant_directory_admin_signer_failed",503)}
+  let revocation;
+  try{revocation=await directory.beginMembershipRevocation({...target,tenantId,now,assertion})}
+  catch(error){return tenantControlError(tenantRevocationConflict(error)?"tenant_directory_revocation_conflict":"tenant_directory_revocation_failed",tenantRevocationConflict(error)?409:502)}
   if(revocation?.pending!==true){
    if(revocation?.finalized===true)return json({accepted:true,tenantId,revocation},200);
    return tenantControlError("tenant_directory_revocation_state_invalid",502);

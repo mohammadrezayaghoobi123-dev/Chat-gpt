@@ -213,7 +213,8 @@ test("rejects future-dated Scheduler and Directory proofs despite caller future-
       futureProofs,
       { ...futureExpected, nowMs: callerFutureNowMs },
     ),
-    error => error?.code === "TASK_ADMISSION_INVALID",
+    error => error?.code === "TASK_ADMISSION_INVALID" &&
+      error.proofStage === "scheduler-signature",
   );
 
   await assert.rejects(
@@ -221,7 +222,8 @@ test("rejects future-dated Scheduler and Directory proofs despite caller future-
       { ...futureProofs, nowMs: callerFutureNowMs },
       { ...futureExpected, nowMs: callerFutureNowMs },
     ),
-    error => error?.code === "TASK_ADMISSION_INVALID",
+    error => error?.code === "TASK_ADMISSION_INVALID" &&
+      error.proofStage === "proof-context",
   );
 
   const signerPair = await crypto.subtle.generateKey(

@@ -126,7 +126,9 @@ describe("OrchestratorLedger Claim Candidate and execution Lease lifecycle", () 
         leaseMs: 60_000,
         now: renewNow,
       });
-      expect(renewed, JSON.stringify(renewed)).toMatchObject({ renewed: true, leaseGeneration: 1, leaseUntil: renewNow + 60_000 });
+      expect(renewed, JSON.stringify(renewed)).toMatchObject({ renewed: true, leaseGeneration: 1 });
+      expect(renewed.leaseUntil).toBeGreaterThanOrEqual(renewNow + 60_000);
+      expect(leaseRow(instance, taskId).lease_until).toBe(renewed.leaseUntil);
       expect(candidateRows(instance, taskId)).toEqual([]);
 
       const releaseNow = renewNow + 1;

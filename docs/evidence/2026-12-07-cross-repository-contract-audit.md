@@ -57,6 +57,20 @@ MCP Hub PR #58 pins Backend source commit `5befeb7d08cc9c268e8025b8ff49d2c649268
 
 The current Backend PR #19 head is one documentation-only commit ahead of the pinned source; the runtime source files are unchanged in that delta. This does not invalidate the pinned source test, but the tested revision must remain explicit.
 
+### F6 — Lease-renewal authorization is only partially implemented
+
+PR #605 now includes a version-2 TenantDirectory signer assertion for `signLeaseRenewalPermit`, a distinct reservation-bound assertion contract, and an Admission Signer test proving that the Ed25519 signer can sign the renewal payload. The exact PR #605 head CI passed these tests.
+
+However, source inspection of that same head shows:
+
+- `identity/tenant-directory.js` contains no `reserveLeaseRenewal` operation or `leaseRenewalReservationId` handling.
+- `orchestrator-ledger.js` contains no `consumeLeaseRenewalPermit` operation or renewal reservation ID binding.
+- The seven tests in `orchestrator-ledger-lease-renewal-eligibility.test.js` cover eligibility and projected-fence behavior; they do not prove Directory reservation linearization, reserve-first completion after revocation, exact reservation replay, or atomic permit consumption.
+
+The current Ledger `renewLease` path still relies on the projected local membership fence. It is not yet the complete Directory-reserved, signer-authorized, Ledger-consumed protocol described in the new design document.
+
+**Disposition:** Lease renewal = PARTIALLY IMPLEMENTED. The signer assertion and Ed25519 signing seam are present; Directory reservation, immutable reservation persistence, Ledger permit verification/consumption, idempotent result recovery, and revoke-first/reserve-first race tests remain NOT IMPLEMENTED / NOT ESTABLISHED. Do not claim the design as an operationally complete lease-renewal security boundary.
+
 ### F5 — Backend governance gate remains closed
 
 Backend PR #2 has passing runtime and quality workflows, but its Root CI and organization policy workflows fail closed because the Production checklist remains 0/120 complete. These 120 items are readiness requirements, not 120 independently confirmed vulnerabilities. The release gate must not be bypassed by mass-checking or reclassifying checklist items without evidence.

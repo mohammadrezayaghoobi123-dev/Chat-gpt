@@ -20,6 +20,10 @@ function requestRecord(overrides = {}) {
     expiresAt: Math.floor(Date.now() / 1000) + 120,
     keysetVersions: { signer: 3, scheduler: 7, directory: 5 },
     keysetFingerprints: { signer: "a".repeat(64), scheduler: "b".repeat(64), directory: "c".repeat(64) },
+    proofKeyStatuses: {
+      scheduler: { keyId: "scheduler-key-test", status: "active" },
+      directory: { keyId: "directory-key-test", status: "active" },
+    },
     token: "ad1.platform-key-test.payload.signature",
     ...overrides,
   };
@@ -177,6 +181,39 @@ describe("Platform Admission durable issuance registry", () => {
     const response = await consume(registry, stale);
     expect(response.status).toBe(409);
     expect(await recordCount(registry)).toBe(before);
+  });
+
+  it("rejects a verify-only proof key that expires before issuance commit without partial writes", async () => {
+    const registry = registryFor(crypto.randomUUID());
+    const initialNowMs = Date.now();
+    const input = requestRecord({
+      proofKeyStatuses: {
+        scheduler: {
+          keyId: "scheduler-key-test",
+          status: "verify_only",
+          verifyOnlyUntil: initialNowMs + 1_000,
+        },
+        directory: {
+          keyId: "directory-key-test",
+          status: "active",
+        },
+      },
+    });
+    expect((await observeKeysets(registry, input.keysetVersions, input.keysetFingerprints)).status).toBe(200);
+    const before = await recordCount(registry);
+
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date(initialNowMs + 1_001));
+      const response = await consume(registry, input);
+      expect(response.status).toBe(409);
+      expect(await response.json()).toMatchObject({
+        error: { code: "PROOF_KEY_UNUSABLE_AT_COMMIT" },
+      });
+      expect(await recordCount(registry)).toBe(before);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("rejects malformed registry records without partial persistence", async () => {

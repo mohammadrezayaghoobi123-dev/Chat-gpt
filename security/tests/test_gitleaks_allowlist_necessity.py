@@ -14,7 +14,7 @@ class GitleaksAllowlistNecessityTests(unittest.TestCase):
             "commits": ["a" * 40],
             "paths": [r"^security/tests/fixture[.]py$"],
             "regexTarget": "line",
-            "regexes": [r"api_key\s*=\s*[\"']synthetic-value[\"']"],
+            "regexes": [r"api_key.*synthetic-value"],
         }
         self.finding = {
             "RuleID": "generic-api-key",

@@ -194,3 +194,16 @@ The original baseline above is historical. The candidate was subsequently synchr
 - Candidate CI and Full History Secret Scan on `da03977...` were still running at the time of this addendum. Post-deploy Staging smoke remains skipped because no deployment occurred.
 
 This synchronization changed only the candidate branch. It did not merge PR #608, update Main, deploy Workers, or mutate live resources.
+
+
+## Final exact-head verification — 2026-12-07
+
+- Final evidence head at this verification: `0c8dd03bd6c127e24321ead52c5272a16508c43c`.
+- Cloud Engineering Connector CI run `47777938037`: SUCCESS. Node test runner: 259 passed / 0 failed. Vitest: 38 files, 345 tests passed / 0 failed. Platform Admission Signer Durable Object: 7 passed; Scheduler Durable Object: 9 passed. Syntax checks and six Wrangler dry-runs passed.
+- Full History Secret Scan run `47777937318`: SUCCESS. PR change-range scan, exact allowlist binding tests, merge-resolution scanner tests, every two-parent merge-resolution diff, and every fetched ref/reachable commit scan all completed successfully.
+- Parent PR #605 head `548ceebd8eaa0e60177f4b72d786597c76517d61`: Cloud Engineering Connector CI, Gitleaks Allowlist Integrity, and Full History Secret Scan all SUCCESS.
+- Candidate and parent blobs for `.gitleaks.toml`, `security/validate_gitleaks_allowlists.py`, and `security/tests/test_gitleaks_allowlist_integrity.py` are identical; therefore the parent's exact-head Allowlist Integrity result applies to the unchanged policy/validator/test content in this candidate.
+- PR #608 remains Draft / Open / Unmerged; branch comparison against the current PR #605 base is 76 commits ahead, 0 behind, with 44 candidate-changed files.
+- Staging post-deploy smoke remains skipped; no deployment or live resource mutation occurred.
+
+This verification applies to the listed SHA only. The subsequent documentation-only evidence commit must receive its own exact-head CI and Full History Secret Scan before it can be called verified.

@@ -10,7 +10,7 @@ The owner-approved direction is **Semantic Search Path B with shared Tenant iden
 
 | Component | Exact candidate | Current state | Evidence boundary |
 |---|---|---|---|
-| Integration candidate | Chat-gpt PR #608, synchronized head `da03977abf9ee889ed4a321379ab3ab22e555456` | Draft / Open / Unmerged; mergeable true | 44 candidate paths; 71 commits ahead / 0 behind current PR #605 base; candidate CI and full-history scan pending at addendum time |
+| Integration candidate | Chat-gpt PR #608, verified head `0c8dd03bd6c127e24321ead52c5272a16508c43c` | Draft / Open / Unmerged; mergeable true | 44 candidate paths; 76 commits ahead / 0 behind current PR #605 base; exact-head CI and Full History Secret Scan SUCCESS |
 | TenantDirectory / Ledger revocation parent | Chat-gpt PR #605, `548ceebd8eaa0e60177f4b72d786597c76517d61` | Draft / Open / Unmerged | Exact-head Cloud Engineering Connector CI, Gitleaks Allowlist Integrity, and Full History Secret Scan all passed |\n| Backend governance/runtime | Master_Brain PR #2, `fa99a5e662d8c6d903296af4ee670beb4131df6a` | Draft / Open / Unmerged | Runtime Build and Contract CI passed; root CI and organization policy fail closed because Production checklist is 0/120 complete |
 | Backend security audit | Master_Brain PR #19, `029cafd87d3f25e7dcfe06d076059fde7d48bb5a` | Draft / Open / Unmerged; stacked on PR #2 | CI, Quality Gate, and organization policy passed on current head. The source-tested head was `5befeb7d08cc9c268e8025b8ff49d2c649268453`; comparison confirms the one-commit difference to current PR head changes only the evidence-matrix document |
 | Backend tenant contract | Master_Brain PR #17, `6e179cf74a8af601be78bcd42d6a84ef1aab6045` | Draft / Open / Unmerged | Documentation proposal only; not runtime implementation |
@@ -92,3 +92,6 @@ Backend PR #2 has passing runtime and quality workflows, but its Root CI and org
 - No Cloudflare secret values, bindings, or live Durable Object namespaces were read or changed.
 - No Main, Production, or live Staging resource was modified.
 - A green CI run on one repository does not establish whole-system readiness.
+
+
+**Final candidate verification (2026-12-07):** On `0c8dd03...`, Cloud Engineering Connector CI and Full History Secret Scan both passed. The full-history workflow completed its two-parent merge-resolution scan and all fetched-ref/reachable-commit scan. The three Gitleaks policy/validator/test blobs are identical to parent PR #605 head `548ce...`, where Gitleaks Allowlist Integrity passed. Semantic Search Path B, end-to-end shared Tenant identity, and the complete lease-renewal reservation/consumption protocol remain open implementation gates.

@@ -126,3 +126,10 @@ The candidate was synchronized with the current PR #605 parent using merge commi
 Parent PR #605 was independently green on exact head `548ceeb...`: Cloud Engineering Connector CI SUCCESS, Gitleaks Allowlist Integrity SUCCESS, and Full History Secret Scan SUCCESS. The parent branch also gained a dedicated version-2 TenantDirectory signer assertion for `signLeaseRenewalPermit` and an operation-specific Ed25519 signing path. These parent changes were preserved in the merge tree.
 
 Candidate-specific Cloud Engineering Connector CI and Full History Secret Scan were queued/running on `da039...` at the time of this addendum. Until both finish successfully on the final candidate SHA, this synchronization is structurally verified but not yet CI-cleared.
+
+
+## 9. Final exact-head verification — 2026-12-07
+
+The candidate was revalidated after parent synchronization. On head `0c8dd03bd6c127e24321ead52c5272a16508c43c`, Cloud Engineering Connector CI run `47777938037` and Full History Secret Scan run `47777937318` both completed SUCCESS. The Node runner passed 259/259; Vitest passed 345/345 across 38 files; Signer and Scheduler Durable Object suites passed 7/7 and 9/9; six Wrangler dry-runs passed. The full-history workflow also completed both merge-resolution diff coverage and fetched-ref/reachable-commit scanning. The exact policy/validator/test blobs match the parent PR #605 head whose Gitleaks Allowlist Integrity workflow passed. PR #608 remains Draft and unmerged. Staging smoke was skipped because no deployment occurred.
+
+The cross-repository findings remain open: Backend semantic search returns 501; shared Tenant identity is not yet a verified end-to-end runtime contract; and the lease-renewal Directory reservation/Ledger consumption protocol is incomplete. Green candidate CI does not close those architectural gates.

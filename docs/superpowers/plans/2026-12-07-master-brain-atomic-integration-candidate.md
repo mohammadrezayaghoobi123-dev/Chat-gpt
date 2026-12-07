@@ -190,10 +190,20 @@ The candidate is accepted for review only when all six tasks have evidence on on
 - [x] Overlay all 44 candidate paths onto the current parent tree, preserving all non-overlapping parent changes.
 - [x] Create a two-parent synchronization commit with PR #605 current head as first parent and the prior candidate head as second parent.
 - [x] Verify branch ancestry: 71 commits ahead, 0 behind, 44 changed files relative to the current PR #605 base.
-- [ ] Obtain Cloud Engineering Connector CI and Full History Secret Scan SUCCESS on the final candidate SHA after the evidence-document updates.
+- [x] Obtain Cloud Engineering Connector CI and Full History Secret Scan SUCCESS on exact candidate SHA `0c8dd03bd6c127e24321ead52c5272a16508c43c`.
 - [ ] Complete Backend/MCP Hub Semantic Search Path B and shared Tenant identity runtime integration; source design and current CI are not completion evidence.
 - [ ] Verify Dashboard and OpenClaw contract integration without claiming operational readiness.
 - [ ] Complete read-only Cloudflare binding/namespace/deployed-SHA parity checks.
 
 Synchronization commit: `da03977abf9ee889ed4a321379ab3ab22e555456`.
 Current PR #605 parent at synchronization: `548ceebd8eaa0e60177f4b72d786597c76517d61`.
+
+
+### Final verification record
+
+- [x] Candidate CI SUCCESS on `0c8dd03bd6c127e24321ead52c5272a16508c43c` (259 Node tests; 345 Vitest tests across 38 files; 7 Signer DO; 9 Scheduler DO; six Wrangler dry-runs).
+- [x] Full History Secret Scan SUCCESS on the same SHA, including two-parent merge-resolution diffs and all fetched refs/reachable commits.
+- [x] Gitleaks policy/validator/test blob parity with PR #605 exact head `548ce...`; that parent head's Allowlist Integrity run passed.
+- [ ] Re-run CI and Full History Secret Scan after this evidence-only documentation commit.
+- [ ] Implement Backend Semantic Search Path B and the verified shared Tenant identity contract across Backend/Hub/Dashboard/OpenClaw.
+- [ ] Complete Directory lease-renewal reservation and atomic Ledger permit consumption.

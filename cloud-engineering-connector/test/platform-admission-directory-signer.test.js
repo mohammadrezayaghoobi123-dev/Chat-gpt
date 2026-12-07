@@ -8,12 +8,12 @@ function encodeBase64Url(bytes) {
   return Buffer.from(bytes).toString("base64url");
 }
 
-async function makeFixture({ denied = false, stale = false } = {}) {
+async function makeFixture({ denied = false, stale = false, tenantId = "tenant-directory-signer" } = {}) {
   const nowMs = Date.now();
   const now = Math.floor(nowMs / 1000);
   const expected = {
     principalId: "service:shared-mcp-bearer",
-    tenantId: "tenant-directory-signer",
+    tenantId,
     projectId: "project-primary",
     taskId: "task-directory-signer-001",
     taskDigest: "1".repeat(64),
@@ -175,6 +175,32 @@ test("fails closed when the membership version changes before policy evaluation"
   const response = await post(fixture.body, fixture.env);
   assert.equal(response.status, 409);
   assert.deepEqual(fixture.getCalls(), { membershipReads: 1, policyReads: 1 });
+});
+
+test("maps TenantDirectory binding and membership RPC failures to retryable 503 responses", async () => {
+  const missingBinding = await makeFixture();
+  delete missingBinding.env.TENANT_DIRECTORY;
+  const missingResponse = await post(missingBinding.body, missingBinding.env);
+  assert.equal(missingResponse.status, 503);
+  assert.equal((await missingResponse.json()).error.code, "TENANT_DIRECTORY_UNAVAILABLE");
+
+  const failedMembershipRead = await makeFixture();
+  failedMembershipRead.env.TENANT_DIRECTORY.get = () => ({
+    async getActiveMembership() {
+      throw new Error("Durable Object RPC unavailable.");
+    },
+  });
+  const rpcResponse = await post(failedMembershipRead.body, failedMembershipRead.env);
+  assert.equal(rpcResponse.status, 503);
+  assert.equal((await rpcResponse.json()).error.code, "TENANT_DIRECTORY_UNAVAILABLE");
+});
+
+test("rejects tenant identifiers longer than the TenantDirectory adapter limit before lookup", async () => {
+  const fixture = await makeFixture({ tenantId: "t".repeat(129) });
+  const response = await post(fixture.body, fixture.env);
+  assert.equal(response.status, 400);
+  assert.equal((await response.json()).error.code, "INVALID_DIRECTORY_AUTHORIZATION_REQUEST");
+  assert.deepEqual(fixture.getCalls(), { membershipReads: 0, policyReads: 0 });
 });
 
 test("does not expose a public route or accept an alternate method", async () => {

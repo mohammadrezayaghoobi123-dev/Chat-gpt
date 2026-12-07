@@ -1928,7 +1928,7 @@ jobs:
               "$url")"
             finished="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
             stage="http_response_validation:$url"
-            IFS=
+            IFS=$'\t' read -r status content_type size effective verify_result <<< "$metadata"
             test "$status" = "200"
             test "$effective" = "$url"
             test "$verify_result" = "0"
@@ -1954,6 +1954,7 @@ jobs:
           }
 
           echo "INDEPENDENT_REPRODUCTION_BEGIN"
+          stage="archive_validation"
           stage="archive_acquisition"
           fetch_one "$base/UCD.zip" "$archive" 41943040 zip
           stage="archive_integrity_test"
@@ -1978,6 +1979,7 @@ jobs:
             stage="zip_member_extraction:$path"
             unzip -p "$archive" "$path" > "$tmp/member/$path"
             stage="zip_member_compare:$path"
+            stage="zip_member_compare:$path"
             cmp --silent "$tmp/direct/$path" "$tmp/member/$path"
             stage="structure_metrics:$path"
             measure_structure "$path" "$tmp/direct/$path" >> "$tmp/metrics.tsv"
@@ -1991,121 +1993,6 @@ jobs:
             test "$direct_size" = "$member_size"
             test "$direct_sha" = "$member_sha"
             stage="file_evidence_recording:$path"
-            printf 'FILE\t%s\t%s\t%s\t%s\tBYTE_EQUAL\n' "$path" "$direct_size" "$direct_sha" "$member_sha"
-            printf 'FILE\t%s\t%s\t%s\t%s\tBYTE_EQUAL\n' "$path" "$direct_size" "$direct_sha" "$member_sha" >> "$tmp/files.tsv"
-            printf -- "- %s: direct bytes equal ZIP member; SHA-256 reproduced: SUPPORTED\n" "$path" >> "$summary"
-          done
-          echo "FILES_VERIFIED=9"
-          echo "INDEPENDENT_REPRODUCTION_END"
-
-      - name: Validate independent-shell JSON evidence
-        if: always()
-        shell: bash
-        run: |
-          python3 - "${{ runner.temp }}/unicode18-shell-report.json" <<'PY'
-          import json
-          import sys
-
-          with open(sys.argv[1], "r", encoding="utf-8") as source:
-              report = json.load(source)
-          required = {
-              "schema_version", "unicode_version", "status", "exit_code",
-              "failed_stage", "execution_environment", "summary_append_status",
-              "transfer_records", "file_comparisons", "raw_structure_metrics",
-              "raw_record_metrics", "structural_scanner_tests", "summary_markdown", "finalizer",
-          }
-          missing = required.difference(report)
-          if missing:
-              raise SystemExit("shell evidence missing required fields: " + ",".join(sorted(missing)))
-          if report["unicode_version"] != "18.0.0" or report["status"] not in ("SUPPORTED", "BLOCKED"):
-              raise SystemExit("shell evidence has invalid version or status")
-          expected_execution_id = "unicode18:" + ":".join((
-              report["execution_environment"]["github_run_id"],
-              report["execution_environment"]["github_run_attempt"],
-              report["execution_environment"]["github_sha"],
-          ))
-          if report["execution_environment"].get("execution_id") != expected_execution_id:
-              raise SystemExit("shell evidence execution identity mismatch")
-          if report["status"] == "SUPPORTED":
-              if report["exit_code"] != 0 or len(report["file_comparisons"]) != 9:
-                  raise SystemExit("supported shell evidence requires exit 0 and nine file comparisons")
-              if report["structural_scanner_tests"] != "PASS" or len(report["raw_structure_metrics"]) != 9:
-                  raise SystemExit("supported shell evidence requires nine passing raw structure measurements")
-              comparison_paths = {record[1] for record in report["file_comparisons"] if len(record) == 6}
-              metric_paths = {record[1] for record in report["raw_structure_metrics"] if len(record) == 19 and record[0] == "STRUCTURE"}
-              if comparison_paths != metric_paths:
-                  raise SystemExit("shell structure measurements do not cover the same nine files")
-              record_metric_paths = {record.get("relative_path") for record in report["raw_record_metrics"]}
-              if len(report["raw_record_metrics"]) != 9 or comparison_paths != record_metric_paths:
-                  raise SystemExit("shell record metrics do not cover the same nine files")
-              if report["finalizer"].get("temporary_cleanup_status") != "REMOVED":
-                  raise SystemExit("supported shell evidence requires confirmed temporary cleanup")
-              if report["finalizer"].get("report_generation_status") != "WRITTEN":
-                  raise SystemExit("supported shell evidence requires a written JSON report")
-          PY
-
-      - name: Upload independent-shell JSON evidence
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: unicode18-shell-reproduction-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/unicode18-shell-report.json
-          if-no-files-found: error
-          retention-days: 30
-\t' read -r status content_type size effective verify_result <<< "$metadata"
-            test "$status" = "200"
-            test "$effective" = "$url"
-            test "$verify_result" = "0"
-            case "$expected:$content_type" in
-              zip:application/zip*|zip:application/octet-stream*|text:text/plain*|text:application/octet-stream*) ;;
-              *) echo "unexpected content type for $url: $content_type" >&2; exit 1 ;;
-            esac
-            actual="$(wc -c < "$destination" | tr -d ' ')"
-            test "$actual" = "$size"
-            test "$actual" -gt 0
-            declared_count="$(awk 'tolower($1) == "content-length:" { count++ } END { print count+0 }' "$headers")"
-            test "$declared_count" -le 1
-            declared="$(awk 'tolower($1) == "content-length:" { gsub("\r", "", $2); value=$2 } END { print value }' "$headers")"
-            if [ -z "$declared" ]; then
-              declared="NOT_SUPPLIED"
-            else
-              test "$declared" = "$actual"
-            fi
-            printf 'TRANSFER\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$url" "$status" "$actual" "$declared" "$content_type" "$verify_result" "$started/$finished"
-            printf 'TRANSFER\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$url" "$status" "$actual" "$declared" "$content_type" "$verify_result" "$started/$finished" >> "$tmp/transfers.tsv"
-            printf "| %s | %s | %s | %s | %s | %s | %s / %s |\n" "$url" "$status" "$actual" "$declared" "$content_type" "$verify_result" "$started" "$finished" >> "$summary"
-          }
-
-          echo "INDEPENDENT_REPRODUCTION_BEGIN"
-          stage="archive_validation"
-          fetch_one "$base/UCD.zip" "$archive" 41943040 zip
-          unzip -tqq "$archive"
-          archive_size="$(wc -c < "$archive" | tr -d ' ')"
-          archive_sha="$(sha256sum "$archive" | cut -d ' ' -f 1)"
-          printf 'ARCHIVE\t%s\t%s\n' "$archive_size" "$archive_sha"
-          printf 'ARCHIVE\t%s\t%s\n' "$archive_size" "$archive_sha" >> "$tmp/transfers.tsv"
-          printf -- "\n- UCD.zip exact byte length: %s\n- UCD.zip SHA-256: %s\n" "$archive_size" "$archive_sha" >> "$summary"
-
-          listing="$tmp/listing.txt"
-          unzip -Z1 "$archive" > "$listing"
-          for path in ReadMe.txt PropList.txt DerivedCoreProperties.txt DerivedAge.txt extracted/DerivedGeneralCategory.txt UnicodeData.txt CaseFolding.txt DerivedNormalizationProps.txt NormalizationTest.txt; do
-            count="$(grep -Fxc -- "$path" "$listing" || true)"
-            test "$count" = "1"
-            mkdir -p "$tmp/direct/$(dirname "$path")" "$tmp/member/$(dirname "$path")"
-            fetch_one "$base/$path" "$tmp/direct/$path" 26214400 text
-            unzip -p "$archive" "$path" > "$tmp/member/$path"
-            stage="zip_member_compare:$path"
-            cmp --silent "$tmp/direct/$path" "$tmp/member/$path"
-            stage="structure_metrics:$path"
-            measure_structure "$path" "$tmp/direct/$path" >> "$tmp/metrics.tsv"
-            stage="record_metrics:$path"
-            measure_records "$path" "$tmp/direct/$path" >> "$tmp/record-metrics.jsonl"
-            direct_size="$(wc -c < "$tmp/direct/$path" | tr -d ' ')"
-            direct_sha="$(sha256sum "$tmp/direct/$path" | cut -d ' ' -f 1)"
-            member_size="$(wc -c < "$tmp/member/$path" | tr -d ' ')"
-            member_sha="$(sha256sum "$tmp/member/$path" | cut -d ' ' -f 1)"
-            test "$direct_size" = "$member_size"
-            test "$direct_sha" = "$member_sha"
             printf 'FILE\t%s\t%s\t%s\t%s\tBYTE_EQUAL\n' "$path" "$direct_size" "$direct_sha" "$member_sha"
             printf 'FILE\t%s\t%s\t%s\t%s\tBYTE_EQUAL\n' "$path" "$direct_size" "$direct_sha" "$member_sha" >> "$tmp/files.tsv"
             printf -- "- %s: direct bytes equal ZIP member; SHA-256 reproduced: SUPPORTED\n" "$path" >> "$summary"

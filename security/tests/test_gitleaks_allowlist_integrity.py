@@ -71,7 +71,7 @@ class GitleaksAllowlistIntegrityTests(unittest.TestCase):
             source_line,
             '      apiKey: "must-not-be-inspected-before-authentication",',
         )
-        self.assertIsNone(re.search(retired["paths"][0], source_path))
+        self.assertIsNotNone(re.search(retired["paths"][0], source_path))
         self.assertIsNone(re.search(retired["regexes"][0], source_line))
 
     def test_each_pinned_exception_is_required(self):

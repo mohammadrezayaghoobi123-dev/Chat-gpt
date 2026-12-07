@@ -46,10 +46,10 @@
 - Base: PR #605 HEAD `971f5b0216756d11b21d512471659a5b764119fa`.
 - Candidate must retain the exact PR #605 parent history and record source PR/commit/blob provenance for every ported component.
 
-- [ ] Record the base SHA, PR states, exact source refs, and known file/blob SHAs.
-- [ ] Record the known divergence: #599 vs #605 and #573 vs #605; state explicitly that compare ahead/behind values are not Git conflict counts.
-- [ ] Record the no-production/no-main/no-secret constraints.
-- [ ] Verify the baseline document against the candidate branch head before starting code changes.
+- [x] Record the base SHA, PR states, exact source refs, and known file/blob SHAs.
+- [x] Record the known divergence: #599 vs #605 and #573 vs #605; state explicitly that compare ahead/behind values are not Git conflict counts.
+- [x] Record the no-production/no-main/no-secret constraints.
+- [x] Verify the baseline document against the candidate branch head before starting code changes.
 
 ### Task 2: Restore Completion Evidence as an atomic review boundary
 

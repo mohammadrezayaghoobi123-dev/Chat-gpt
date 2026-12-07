@@ -1227,4 +1227,89 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
     }
   });
 
+
+  it("rejects a stale Admission keyset when a newer keyset commits while Grant verification is suspended", async () => {
+    const olderFixture = await makeAdmissionFixture({ signerKeysetVersion: 1 });
+    const newerFixture = await makeAdmissionFixture({ signerKeysetVersion: 2 });
+    const ledger = ledgerFor("admission-keyset-concurrent-rollback-" + crypto.randomUUID());
+    const signaturePart = olderFixture.grant.split(".")[3];
+    const normalizedSignature = signaturePart.replace(/-/g, "+").replace(/_/g, "/");
+    const signatureBinary = atob(
+      normalizedSignature + "=".repeat((4 - normalizedSignature.length % 4) % 4),
+    );
+    const targetSignature = Uint8Array.from(
+      signatureBinary,
+      character => character.charCodeAt(0),
+    );
+    const originalVerify = crypto.subtle.verify.bind(crypto.subtle);
+    let signalVerificationReached;
+    let releaseVerification;
+    const verificationReached = new Promise(resolve => {
+      signalVerificationReached = resolve;
+    });
+    const verificationRelease = new Promise(resolve => {
+      releaseVerification = resolve;
+    });
+    let delayed = false;
+    const verify = vi.spyOn(crypto.subtle, "verify").mockImplementation(async (
+      algorithm, key, signature, data,
+    ) => {
+      const isOlderGrantSignature = signature instanceof Uint8Array &&
+        signature.length === targetSignature.length &&
+        signature.every((byte, index) => byte === targetSignature[index]);
+      const valid = await originalVerify(algorithm, key, signature, data);
+      if (isOlderGrantSignature && !delayed) {
+        delayed = true;
+        signalVerificationReached();
+        await verificationRelease;
+      }
+      return valid;
+    });
+
+    try {
+      await runInDurableObject(ledger, async instance => {
+        configureAdmissionEnvironment(instance, olderFixture);
+        const pendingOlderAdmission = createTask(instance, olderFixture);
+
+        // The v1 Grant signature is valid, but its transaction has not begun.
+        await verificationReached;
+
+        // A second request advances the durable Ledger keyset state to v2.
+        configureAdmissionEnvironment(instance, newerFixture);
+        const newerResult = await createTask(instance, newerFixture);
+        expect(newerResult.created).toBe(true);
+        expect(newerResult.admissionReceipt.signerKeysetVersion).toBe(2);
+
+        const committedState = {
+          tasks: tableCount(instance, "orchestrator_tasks"),
+          receipts: tableCount(instance, "orchestrator_task_admission_receipts"),
+          outbox: tableCount(instance, "orchestrator_outbox_events"),
+          assertions: tableCount(instance, "orchestrator_consumed_assertions"),
+          candidates: tableCount(instance, "orchestrator_claim_candidates"),
+          keyset: tableCount(instance, "orchestrator_admission_keyset_state"),
+        };
+
+        // Resume the stale v1 request after v2 is durably committed.
+        releaseVerification();
+        const olderResult = await pendingOlderAdmission;
+        expect(delayed).toBe(true);
+        expect(olderResult).toEqual({
+          created: false,
+          reason: "TASK_ADMISSION_KEYSET_ROLLBACK",
+        });
+        expect({
+          tasks: tableCount(instance, "orchestrator_tasks"),
+          receipts: tableCount(instance, "orchestrator_task_admission_receipts"),
+          outbox: tableCount(instance, "orchestrator_outbox_events"),
+          assertions: tableCount(instance, "orchestrator_consumed_assertions"),
+          candidates: tableCount(instance, "orchestrator_claim_candidates"),
+          keyset: tableCount(instance, "orchestrator_admission_keyset_state"),
+        }).toEqual(committedState);
+      });
+    } finally {
+      releaseVerification();
+      verify.mockRestore();
+    }
+  });
+
 });

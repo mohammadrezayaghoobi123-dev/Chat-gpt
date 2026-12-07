@@ -1,7 +1,7 @@
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import * as entrypoint from "../index.js";
-import { inspectTenantRegistrySchemaObjects } from "../tenant-registry.js";
+import { evaluateTenantRegistryIntegrity, inspectTenantRegistrySchemaObjects } from "../tenant-registry.js";
 
 describe("TenantRegistry Worker entrypoint", () => {
   it("exports the Durable Object class", () => {
@@ -82,5 +82,49 @@ describe("TenantRegistry hostile schema inspection", () => {
       missingTriggers: ["tenant_registry_events_sequence_guard"],
       invalidTriggers: [],
     });
+  });
+});
+
+describe("TenantRegistry fail-closed integrity evaluation", () => {
+  it("does not report readiness when a required table is missing", () => {
+    const schemaObjects = {
+      missingTables: ["tenant_registry_metadata"],
+      missingTriggers: [],
+      invalidTriggers: [],
+    };
+
+    expect(evaluateTenantRegistryIntegrity({
+      schemaObjects,
+      schemaVersion: null,
+      environment: null,
+      expectedEnvironment: "staging",
+    })).toEqual({
+      ready: false,
+      environment: null,
+      schemaVersion: null,
+      ...schemaObjects,
+    });
+  });
+
+  it("rejects unsupported schema versions and environment substitution", () => {
+    const schemaObjects = {
+      missingTables: [],
+      missingTriggers: [],
+      invalidTriggers: [],
+    };
+
+    expect(evaluateTenantRegistryIntegrity({
+      schemaObjects,
+      schemaVersion: 2,
+      environment: "staging",
+      expectedEnvironment: "staging",
+    }).ready).toBe(false);
+
+    expect(evaluateTenantRegistryIntegrity({
+      schemaObjects,
+      schemaVersion: 1,
+      environment: "production",
+      expectedEnvironment: "staging",
+    }).ready).toBe(false);
   });
 });

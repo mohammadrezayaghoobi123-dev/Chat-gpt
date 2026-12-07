@@ -382,6 +382,6 @@ description = "Synthetic API-key-shaped value used only by the historical Gitlea
 targetRules = ["generic-api-key"]
 condition = "AND"
 commits = ["61b8d4cbab25414695f51fc1569b9e7f2155f003"]
-paths = ['''^security/tests/test_gitleaks_allowlist_behavior\\.sh$''']
+paths = ['''^security/tests/test_gitleaks_allowlist_behavior\.sh$''']
 regexTarget = "line"
 regexes = ['''^\s*SECRET="0123456789abcdef0123456789abcdef"$''']

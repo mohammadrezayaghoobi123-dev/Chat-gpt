@@ -20,6 +20,55 @@ function encodeBase64Url(bytes) {
   return btoa(binary).replace(/=/g, "").replaceAll("+", "-").replaceAll("/", "_");
 }
 
+
+async function createCompletionEvidence(instance, request, overrides = {}) {
+  const keyPair = await crypto.subtle.generateKey(
+    { name: "Ed25519" }, true, ["sign", "verify"],
+  );
+  const publicKey = encodeBase64Url(
+    new Uint8Array(await crypto.subtle.exportKey("raw", keyPair.publicKey)),
+  );
+  instance.env.COMPLETION_EVIDENCE_PUBLIC_KEYS = canonicalJson({
+    "completion-key-1": {
+      issuer: "trusted-evidence-authority",
+      publicKey,
+    },
+  });
+  instance.env.COMPLETION_EVIDENCE_ISSUERS = JSON.stringify(["trusted-evidence-authority"]);
+  const issuedAt = Date.now() - 1_000;
+  const claims = {
+    purpose: "completion-evidence",
+    audience: "orchestrator-ledger-completion-review",
+    tenantId: request.tenant_id,
+    projectId: request.project_id,
+    taskId: request.task_id,
+    reviewRequestId: request.review_request_id,
+    evidenceId: "evidence-" + request.review_request_id,
+    source: {
+      locator: "sha256:" + request.evidence_digest,
+      contentDigest: request.evidence_digest,
+    },
+    issuer: "trusted-evidence-authority",
+    issuedAt,
+    expiresAt: issuedAt + 120_000,
+    ...overrides,
+  };
+  const payload = encodeBase64Url(
+    new TextEncoder().encode(canonicalJson({ v: 1, ...claims })),
+  );
+  const signingInput = "v1.completion-key-1." + payload;
+  const signature = new Uint8Array(await crypto.subtle.sign(
+    { name: "Ed25519" }, keyPair.privateKey, new TextEncoder().encode(signingInput),
+  ));
+  return {
+    keyPair,
+    attestation: {
+      ...claims,
+      signature: signingInput + "." + encodeBase64Url(signature),
+    },
+  };
+}
+
 async function signReviewer(privateKey, claims) {
   const payload = encodeBase64Url(new TextEncoder().encode(canonicalJson(claims)));
   const signedInput = `r1.reviewer-key-1.${payload}`;
@@ -1023,6 +1072,140 @@ membershipAssertion: context.membershipAssertion,
       ).one().status).toBe("IN_PROGRESS");
     });
   });
+
+  it("rejects invalid completion evidence before consuming Reviewer JTI or mutating Ledger state", async () => {
+    const ledger = env.ORCHESTRATOR_LEDGER.get(
+      env.ORCHESTRATOR_LEDGER.idFromName("completion-review-invalid-evidence-attestation"),
+    );
+    await runInDurableObject(ledger, async instance => {
+      const context = await createReviewContext(instance, "invalid-evidence-attestation");
+      const { attestation } = await createCompletionEvidence(instance, context.request);
+      const signature = attestation.signature;
+      const invalidSignature = signature.slice(0, -1) + (signature.endsWith("A") ? "B" : "A");
+      const report = {
+        ...supportedReport,
+        evidenceAttestation: { ...attestation, signature: invalidSignature },
+      };
+      const jti = "review-submit-invalid-evidence-0123456789";
+      const reviewerAssertion = await submissionAssertion(context, report, jti);
+      const sql = instance.ctx.storage.sql;
+      const snapshot = () => ({
+        task: sql.exec(
+          "SELECT state, version, task_json FROM orchestrator_tasks WHERE task_id = ?",
+          context.taskId,
+        ).one(),
+        request: sql.exec(
+          "SELECT status, updated_at FROM orchestrator_completion_review_requests WHERE review_request_id = ?",
+          context.reviewRequestId,
+        ).one(),
+        lease: sql.exec(
+          "SELECT reviewer_id, lease_generation, lease_until FROM orchestrator_completion_review_leases WHERE review_request_id = ?",
+          context.reviewRequestId,
+        ).one(),
+        receipts: sql.exec(
+          "SELECT COUNT(*) AS count FROM orchestrator_completion_review_receipts WHERE review_request_id = ?",
+          context.reviewRequestId,
+        ).one().count,
+        outbox: sql.exec(
+          "SELECT COUNT(*) AS count FROM orchestrator_outbox_events WHERE task_id = ? AND event_type = 'TASK_REVIEW_SUBMITTED'",
+          context.taskId,
+        ).one().count,
+        consumed: sql.exec(
+          "SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions WHERE jti = ?",
+          jti,
+        ).one().count,
+      });
+      const before = snapshot();
+      const result = await instance.submitCompletionReview({
+        reviewRequestId: context.reviewRequestId,
+        reviewerId: REVIEWER_ID,
+        reviewerAssertion,
+        membershipAssertion: context.membershipAssertion,
+        reviewReport: report,
+        now: Date.now(),
+      });
+      expect(result).toEqual({ submitted: false, reason: "COMPLETION_EVIDENCE_INVALID" });
+      expect(snapshot()).toEqual(before);
+    });
+  });
+
+  it("rejects a valid completion attestation whose content digest differs from the immutable review request", async () => {
+    const ledger = env.ORCHESTRATOR_LEDGER.get(
+      env.ORCHESTRATOR_LEDGER.idFromName("completion-review-evidence-digest-mismatch"),
+    );
+    await runInDurableObject(ledger, async instance => {
+      const context = await createReviewContext(instance, "evidence-digest-mismatch");
+      const wrongDigest = "c".repeat(64);
+      const { attestation } = await createCompletionEvidence(instance, context.request, {
+        source: {
+          locator: "sha256:" + wrongDigest,
+          contentDigest: wrongDigest,
+        },
+      });
+      const report = { ...supportedReport, evidenceAttestation: attestation };
+      const jti = "review-submit-evidence-digest-mismatch-0123456789";
+      const reviewerAssertion = await submissionAssertion(context, report, jti);
+      const sql = instance.ctx.storage.sql;
+      const before = {
+        task: sql.exec(
+          "SELECT state, version, task_json FROM orchestrator_tasks WHERE task_id = ?",
+          context.taskId,
+        ).one(),
+        request: sql.exec(
+          "SELECT status, updated_at FROM orchestrator_completion_review_requests WHERE review_request_id = ?",
+          context.reviewRequestId,
+        ).one(),
+        lease: sql.exec(
+          "SELECT reviewer_id, lease_generation, lease_until FROM orchestrator_completion_review_leases WHERE review_request_id = ?",
+          context.reviewRequestId,
+        ).one(),
+        receipts: sql.exec(
+          "SELECT COUNT(*) AS count FROM orchestrator_completion_review_receipts WHERE review_request_id = ?",
+          context.reviewRequestId,
+        ).one().count,
+        consumed: sql.exec(
+          "SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions WHERE jti = ?",
+          jti,
+        ).one().count,
+      };
+      const result = await instance.submitCompletionReview({
+        reviewRequestId: context.reviewRequestId,
+        reviewerId: REVIEWER_ID,
+        reviewerAssertion,
+        membershipAssertion: context.membershipAssertion,
+        reviewReport: report,
+        now: Date.now(),
+      });
+      const after = {
+        task: sql.exec(
+          "SELECT state, version, task_json FROM orchestrator_tasks WHERE task_id = ?",
+          context.taskId,
+        ).one(),
+        request: sql.exec(
+          "SELECT status, updated_at FROM orchestrator_completion_review_requests WHERE review_request_id = ?",
+          context.reviewRequestId,
+        ).one(),
+        lease: sql.exec(
+          "SELECT reviewer_id, lease_generation, lease_until FROM orchestrator_completion_review_leases WHERE review_request_id = ?",
+          context.reviewRequestId,
+        ).one(),
+        receipts: sql.exec(
+          "SELECT COUNT(*) AS count FROM orchestrator_completion_review_receipts WHERE review_request_id = ?",
+          context.reviewRequestId,
+        ).one().count,
+        consumed: sql.exec(
+          "SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions WHERE jti = ?",
+          jti,
+        ).one().count,
+      };
+      expect(result).toEqual({
+        submitted: false,
+        reason: "COMPLETION_EVIDENCE_DIGEST_MISMATCH",
+      });
+      expect(after).toEqual(before);
+    });
+  });
+
 
 
 });

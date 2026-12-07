@@ -109,6 +109,24 @@ async function sha256Text(value) {
   return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
 }
 
+function applyTenantDirectorySchemaMigration(ctx, version, statements) {
+  const sql = ctx.storage.sql;
+  ctx.storage.transactionSync(() => {
+    const applied = sql.exec(
+      "SELECT version FROM tenant_directory_schema_migrations WHERE version=?",
+      version,
+    ).toArray()[0];
+    for (const statement of statements) sql.exec(statement);
+    if (!applied) {
+      sql.exec(
+        "INSERT INTO tenant_directory_schema_migrations(version, applied_at) VALUES(?, ?)",
+        version,
+        Date.now(),
+      );
+    }
+  });
+}
+
 export class TenantDirectory extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
@@ -346,47 +364,30 @@ export class TenantDirectory extends DurableObject {
 
     // Schema v4 stores only tenant-bound public keys and encrypted private-key envelopes.
     // Plaintext private signing material and the signer master key remain outside this Durable Object.
-    this.ctx.storage.transactionSync(() => {
-      const applied = sql.exec(
-        "SELECT version FROM tenant_directory_schema_migrations WHERE version=4"
-      ).toArray()[0];
-      sql.exec(
-        "CREATE TABLE IF NOT EXISTS tenant_directory_execution_signing_keys (" +
-        "key_id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, status TEXT NOT NULL " +
-        "CHECK(status IN ('provisioning','active','verify_only','revoked')), " +
-        "public_key TEXT, envelope_json TEXT, created_at INTEGER NOT NULL CHECK(created_at>0), " +
-        "updated_at INTEGER NOT NULL CHECK(updated_at>0), " +
-        "CHECK((status='provisioning' AND public_key IS NULL AND envelope_json IS NULL) OR " +
-        "(status IN ('active','verify_only','revoked') AND public_key IS NOT NULL AND envelope_json IS NOT NULL)), " +
-        "UNIQUE(tenant_id, key_id))"
-      );
-      sql.exec(
-        "CREATE UNIQUE INDEX IF NOT EXISTS tenant_directory_one_active_execution_key " +
-        "ON tenant_directory_execution_signing_keys(tenant_id) WHERE status='active'"
-      );
-      sql.exec(
-        "CREATE TRIGGER IF NOT EXISTS tenant_directory_execution_signing_keys_no_delete " +
-        "BEFORE DELETE ON tenant_directory_execution_signing_keys " +
-        "BEGIN SELECT RAISE(ABORT, 'TENANT_DIRECTORY_EXECUTION_KEY_IMMUTABLE'); END"
-      );
-      sql.exec(
-        "CREATE TRIGGER IF NOT EXISTS tenant_directory_execution_signing_keys_transition_guard " +
-        "BEFORE UPDATE ON tenant_directory_execution_signing_keys " +
-        "WHEN OLD.tenant_id <> NEW.tenant_id OR OLD.key_id <> NEW.key_id OR " +
-        "(OLD.status='provisioning' AND NEW.status NOT IN ('provisioning','active')) OR " +
-        "(OLD.status='active' AND NEW.status NOT IN ('active','verify_only','revoked')) OR " +
-        "(OLD.status='verify_only' AND NEW.status NOT IN ('verify_only','revoked')) OR " +
-        "(OLD.status='revoked' AND NEW.status <> 'revoked') OR " +
-        "(OLD.status<>'provisioning' AND (OLD.public_key <> NEW.public_key OR OLD.envelope_json <> NEW.envelope_json)) " +
-        "BEGIN SELECT RAISE(ABORT, 'TENANT_DIRECTORY_EXECUTION_KEY_IMMUTABLE'); END"
-      );
-      if (!applied) {
-        sql.exec(
-          "INSERT INTO tenant_directory_schema_migrations(version, applied_at) VALUES(4, ?)",
-          Date.now()
-        );
-      }
-    });
+    applyTenantDirectorySchemaMigration(this.ctx, 4, [
+      "CREATE TABLE IF NOT EXISTS tenant_directory_execution_signing_keys (" +
+      "key_id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, status TEXT NOT NULL " +
+      "CHECK(status IN ('provisioning','active','verify_only','revoked')), " +
+      "public_key TEXT, envelope_json TEXT, created_at INTEGER NOT NULL CHECK(created_at>0), " +
+      "updated_at INTEGER NOT NULL CHECK(updated_at>0), " +
+      "CHECK((status='provisioning' AND public_key IS NULL AND envelope_json IS NULL) OR " +
+      "(status IN ('active','verify_only','revoked') AND public_key IS NOT NULL AND envelope_json IS NOT NULL)), " +
+      "UNIQUE(tenant_id, key_id))",
+      "CREATE UNIQUE INDEX IF NOT EXISTS tenant_directory_one_active_execution_key " +
+      "ON tenant_directory_execution_signing_keys(tenant_id) WHERE status='active'",
+      "CREATE TRIGGER IF NOT EXISTS tenant_directory_execution_signing_keys_no_delete " +
+      "BEFORE DELETE ON tenant_directory_execution_signing_keys " +
+      "BEGIN SELECT RAISE(ABORT, 'TENANT_DIRECTORY_EXECUTION_KEY_IMMUTABLE'); END",
+      "CREATE TRIGGER IF NOT EXISTS tenant_directory_execution_signing_keys_transition_guard " +
+      "BEFORE UPDATE ON tenant_directory_execution_signing_keys " +
+      "WHEN OLD.tenant_id <> NEW.tenant_id OR OLD.key_id <> NEW.key_id OR " +
+      "(OLD.status='provisioning' AND NEW.status NOT IN ('provisioning','active')) OR " +
+      "(OLD.status='active' AND NEW.status NOT IN ('active','verify_only','revoked')) OR " +
+      "(OLD.status='verify_only' AND NEW.status NOT IN ('verify_only','revoked')) OR " +
+      "(OLD.status='revoked' AND NEW.status <> 'revoked') OR " +
+      "(OLD.status<>'provisioning' AND (OLD.public_key <> NEW.public_key OR OLD.envelope_json <> NEW.envelope_json)) " +
+      "BEGIN SELECT RAISE(ABORT, 'TENANT_DIRECTORY_EXECUTION_KEY_IMMUTABLE'); END",
+    ]);
 
     const signingKeySchema = sql.exec(
       "SELECT name FROM sqlite_master WHERE type='trigger' AND name IN (" +
@@ -824,62 +825,41 @@ export class TenantDirectory extends DurableObject {
 
     // Schema v12 adds immutable Directory-serialized Lease-renewal reservations.
     // The membership insert guard runs in the same DO transaction as revocation state changes.
-    this.ctx.storage.transactionSync(() => {
-      const applied = sql.exec(
-        "SELECT version FROM tenant_directory_schema_migrations WHERE version=12"
-      ).toArray()[0];
-      sql.exec(
-        "CREATE TABLE IF NOT EXISTS tenant_directory_lease_renewal_reservations (" +
-        "lease_renewal_reservation_id TEXT PRIMARY KEY, " +
-        "request_digest TEXT NOT NULL CHECK(length(request_digest)=64 AND request_digest NOT GLOB '*[^0-9a-f]*'), " +
-        "tenant_id TEXT NOT NULL, project_id TEXT NOT NULL, task_id TEXT NOT NULL, principal_id TEXT NOT NULL, " +
-        "membership_id TEXT NOT NULL, membership_version INTEGER NOT NULL CHECK(membership_version>0), " +
-        "worker_id TEXT NOT NULL, action TEXT NOT NULL CHECK(length(action) BETWEEN 1 AND 128), " +
-        "task_digest TEXT NOT NULL CHECK(length(task_digest)=64 AND task_digest NOT GLOB '*[^0-9a-f]*'), " +
-        "task_version INTEGER NOT NULL CHECK(task_version>0), task_state TEXT NOT NULL CHECK(task_state IN ('SCHEDULED','RUNNING','VERIFYING')), " +
-        "lease_worker_id TEXT NOT NULL, lease_generation INTEGER NOT NULL CHECK(lease_generation>0), " +
-        "lease_until INTEGER NOT NULL CHECK(lease_until>0), lease_ms INTEGER NOT NULL CHECK(lease_ms BETWEEN 1 AND 86400000), " +
-        "renewal_operation_id TEXT NOT NULL, created_at INTEGER NOT NULL CHECK(created_at>0), " +
-        "expires_at INTEGER NOT NULL CHECK(expires_at>created_at), audit_event_id TEXT NOT NULL UNIQUE, " +
-        "CHECK(worker_id=lease_worker_id), UNIQUE(tenant_id, project_id, renewal_operation_id))"
-      );
-      sql.exec(
-        "CREATE INDEX IF NOT EXISTS tenant_directory_lease_renewal_reservations_by_task " +
-        "ON tenant_directory_lease_renewal_reservations(tenant_id, project_id, task_id, created_at)"
-      );
-      sql.exec(
-        "CREATE TRIGGER IF NOT EXISTS tenant_directory_lease_renewal_reservations_no_update " +
-        "BEFORE UPDATE ON tenant_directory_lease_renewal_reservations " +
-        "BEGIN SELECT RAISE(ABORT, 'TENANT_DIRECTORY_LEASE_RENEWAL_RESERVATION_IMMUTABLE'); END"
-      );
-      sql.exec(
-        "CREATE TRIGGER IF NOT EXISTS tenant_directory_lease_renewal_reservations_no_delete " +
-        "BEFORE DELETE ON tenant_directory_lease_renewal_reservations " +
-        "BEGIN SELECT RAISE(ABORT, 'TENANT_DIRECTORY_LEASE_RENEWAL_RESERVATION_IMMUTABLE'); END"
-      );
-      sql.exec(
-        "CREATE TRIGGER IF NOT EXISTS tenant_directory_lease_renewal_reservations_no_replace " +
-        "BEFORE INSERT ON tenant_directory_lease_renewal_reservations " +
-        "WHEN EXISTS(SELECT 1 FROM tenant_directory_lease_renewal_reservations r " +
-        "WHERE r.lease_renewal_reservation_id=NEW.lease_renewal_reservation_id OR " +
-        "(r.tenant_id=NEW.tenant_id AND r.project_id=NEW.project_id AND r.renewal_operation_id=NEW.renewal_operation_id)) " +
-        "BEGIN SELECT RAISE(ABORT, 'TENANT_DIRECTORY_LEASE_RENEWAL_RESERVATION_CONFLICT'); END"
-      );
-      sql.exec(
-        "CREATE TRIGGER IF NOT EXISTS tenant_directory_lease_renewal_reservations_insert_guard " +
-        "BEFORE INSERT ON tenant_directory_lease_renewal_reservations " +
-        "WHEN NOT EXISTS(SELECT 1 FROM tenant_memberships m WHERE m.tenant_id=NEW.tenant_id " +
-        "AND m.principal_id=NEW.principal_id AND m.membership_id=NEW.membership_id " +
-        "AND m.version=NEW.membership_version AND m.status='active') " +
-        "BEGIN SELECT RAISE(ABORT, 'TENANT_DIRECTORY_LEASE_RENEWAL_AUTHORIZATION_STALE'); END"
-      );
-      if (!applied) {
-        sql.exec(
-          "INSERT INTO tenant_directory_schema_migrations(version, applied_at) VALUES(12, ?)",
-          Date.now(),
-        );
-      }
-    });
+    applyTenantDirectorySchemaMigration(this.ctx, 12, [
+      "CREATE TABLE IF NOT EXISTS tenant_directory_lease_renewal_reservations (" +
+      "lease_renewal_reservation_id TEXT PRIMARY KEY, " +
+      "request_digest TEXT NOT NULL CHECK(length(request_digest)=64 AND request_digest NOT GLOB '*[^0-9a-f]*'), " +
+      "tenant_id TEXT NOT NULL, project_id TEXT NOT NULL, task_id TEXT NOT NULL, principal_id TEXT NOT NULL, " +
+      "membership_id TEXT NOT NULL, membership_version INTEGER NOT NULL CHECK(membership_version>0), " +
+      "worker_id TEXT NOT NULL, action TEXT NOT NULL CHECK(length(action) BETWEEN 1 AND 128), " +
+      "task_digest TEXT NOT NULL CHECK(length(task_digest)=64 AND task_digest NOT GLOB '*[^0-9a-f]*'), " +
+      "task_version INTEGER NOT NULL CHECK(task_version>0), task_state TEXT NOT NULL CHECK(task_state IN ('SCHEDULED','RUNNING','VERIFYING')), " +
+      "lease_worker_id TEXT NOT NULL, lease_generation INTEGER NOT NULL CHECK(lease_generation>0), " +
+      "lease_until INTEGER NOT NULL CHECK(lease_until>0), lease_ms INTEGER NOT NULL CHECK(lease_ms BETWEEN 1 AND 86400000), " +
+      "renewal_operation_id TEXT NOT NULL, created_at INTEGER NOT NULL CHECK(created_at>0), " +
+      "expires_at INTEGER NOT NULL CHECK(expires_at>created_at), audit_event_id TEXT NOT NULL UNIQUE, " +
+      "CHECK(worker_id=lease_worker_id), UNIQUE(tenant_id, project_id, renewal_operation_id))",
+      "CREATE INDEX IF NOT EXISTS tenant_directory_lease_renewal_reservations_by_task " +
+      "ON tenant_directory_lease_renewal_reservations(tenant_id, project_id, task_id, created_at)",
+      "CREATE TRIGGER IF NOT EXISTS tenant_directory_lease_renewal_reservations_no_update " +
+      "BEFORE UPDATE ON tenant_directory_lease_renewal_reservations " +
+      "BEGIN SELECT RAISE(ABORT, 'TENANT_DIRECTORY_LEASE_RENEWAL_RESERVATION_IMMUTABLE'); END",
+      "CREATE TRIGGER IF NOT EXISTS tenant_directory_lease_renewal_reservations_no_delete " +
+      "BEFORE DELETE ON tenant_directory_lease_renewal_reservations " +
+      "BEGIN SELECT RAISE(ABORT, 'TENANT_DIRECTORY_LEASE_RENEWAL_RESERVATION_IMMUTABLE'); END",
+      "CREATE TRIGGER IF NOT EXISTS tenant_directory_lease_renewal_reservations_no_replace " +
+      "BEFORE INSERT ON tenant_directory_lease_renewal_reservations " +
+      "WHEN EXISTS(SELECT 1 FROM tenant_directory_lease_renewal_reservations r " +
+      "WHERE r.lease_renewal_reservation_id=NEW.lease_renewal_reservation_id OR " +
+      "(r.tenant_id=NEW.tenant_id AND r.project_id=NEW.project_id AND r.renewal_operation_id=NEW.renewal_operation_id)) " +
+      "BEGIN SELECT RAISE(ABORT, 'TENANT_DIRECTORY_LEASE_RENEWAL_RESERVATION_CONFLICT'); END",
+      "CREATE TRIGGER IF NOT EXISTS tenant_directory_lease_renewal_reservations_insert_guard " +
+      "BEFORE INSERT ON tenant_directory_lease_renewal_reservations " +
+      "WHEN NOT EXISTS(SELECT 1 FROM tenant_memberships m WHERE m.tenant_id=NEW.tenant_id " +
+      "AND m.principal_id=NEW.principal_id AND m.membership_id=NEW.membership_id " +
+      "AND m.version=NEW.membership_version AND m.status='active') " +
+      "BEGIN SELECT RAISE(ABORT, 'TENANT_DIRECTORY_LEASE_RENEWAL_AUTHORIZATION_STALE'); END",
+    ]);
     const leaseRenewalReservationTable = sql.exec(
       "SELECT name FROM sqlite_master WHERE type='table' AND name='tenant_directory_lease_renewal_reservations'"
     ).toArray();

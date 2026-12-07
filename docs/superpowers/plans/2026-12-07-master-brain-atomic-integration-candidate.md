@@ -63,13 +63,13 @@
 - Evidence verifier must bind purpose, audience, tenant, project, task, review request, evidence ID, source, issuer, issue/expiry times, and signature.
 - Ledger submission must validate the immutable review-request digest before consuming Reviewer JTI or mutating Ledger state.
 
-- [ ] Add/port the failing tests for invalid evidence signature and mismatched content digest from PR #573.
-- [ ] Run the targeted test and record the expected RED result before implementation.
-- [ ] Port the verifier module and its bounded unique-JSON/keyset validation.
-- [ ] Integrate evidence verification into the PR #605 Ledger review-submission path without removing Reviewer Membership, Authorization Epoch, revocation, or lease-generation checks.
-- [ ] Restore an immutable serialized snapshot of the review report before any asynchronous boundary; verify all downstream digest checks use that snapshot.
-- [ ] Verify invalid evidence is rejected before JTI consumption and before any Task, Receipt, Lease, or Outbox mutation.
-- [ ] Run the targeted review-submission suite and the complete Worker/DO test suite.
+- [x] Add/port the failing tests for invalid evidence signature and mismatched content digest from PR #573.
+- [x] Run the targeted test and record the expected RED result before implementation.
+- [x] Port the verifier module and its bounded unique-JSON/keyset validation.
+- [x] Integrate evidence verification into the PR #605 Ledger review-submission path without removing Reviewer Membership, Authorization Epoch, revocation, or lease-generation checks.
+- [x] Restore an immutable serialized snapshot of the review report before any asynchronous boundary; verify all downstream digest checks use that snapshot.
+- [x] Verify invalid evidence is rejected before JTI consumption and before any Task, Receipt, Lease, or Outbox mutation.
+- [x] Run the targeted review-submission suite and the complete Worker/DO test suite.
 
 ### Task 3: Restore the independent Platform Task Admission trust chain
 

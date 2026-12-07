@@ -62,8 +62,9 @@ function seedCandidateV26KeysetShape(sql) {
     "INSERT INTO orchestrator_admission_keyset_state (singleton, version, fingerprint, updated_at) VALUES (1, 7, ?, 700)",
     "a".repeat(64),
   );
+  sql.exec("DELETE FROM orchestrator_schema_migrations WHERE version IN (26, 27, 28)");
   sql.exec(
-    "UPDATE orchestrator_schema_migrations SET description = ? WHERE version = 26",
+    "INSERT INTO orchestrator_schema_migrations (version, applied_at, description) VALUES (26, 600, ?)",
     CANDIDATE_V26_DESCRIPTION,
   );
 }
@@ -124,6 +125,15 @@ describe("OrchestratorLedger migration identity reconciliation", () => {
       const leaseReceiptCountBefore = sql.exec(
         "SELECT COUNT(*) AS count FROM orchestrator_lease_renewal_receipts",
       ).toArray()[0].count;
+      sql.exec("DROP TRIGGER IF EXISTS orchestrator_admission_keyset_state_no_delete");
+      sql.exec("DROP TRIGGER IF EXISTS orchestrator_admission_keyset_state_monotonic");
+      sql.exec("DROP TABLE IF EXISTS orchestrator_admission_keyset_state");
+      sql.exec("ALTER TABLE orchestrator_task_admission_receipts DROP COLUMN signer_keyset_version");
+      sql.exec("DELETE FROM orchestrator_schema_migrations WHERE version IN (26, 27, 28)");
+      sql.exec(
+        "INSERT INTO orchestrator_schema_migrations (version, applied_at, description) VALUES (26, 600, ?)",
+        "Consume Directory-signed Lease-renewal Permits atomically with Lease updates",
+      );
 
       expect(() => instance.ensureSchema()).not.toThrow();
 
@@ -168,6 +178,10 @@ describe("OrchestratorLedger migration identity reconciliation", () => {
       sql.exec("DROP TRIGGER IF EXISTS orchestrator_lease_renewal_receipts_insert_guard");
       sql.exec("DROP INDEX IF EXISTS orchestrator_lease_renewal_receipts_by_scope");
       sql.exec("DROP TABLE IF EXISTS orchestrator_lease_renewal_receipts");
+      sql.exec("DROP TRIGGER IF EXISTS orchestrator_admission_keyset_state_no_delete");
+      sql.exec("DROP TRIGGER IF EXISTS orchestrator_admission_keyset_state_monotonic");
+      sql.exec("DROP TABLE IF EXISTS orchestrator_admission_keyset_state");
+      sql.exec("ALTER TABLE orchestrator_task_admission_receipts DROP COLUMN signer_keyset_version");
       sql.exec("DELETE FROM orchestrator_schema_migrations WHERE version IN (26, 27, 28)");
 
       expect(() => instance.ensureSchema()).not.toThrow();

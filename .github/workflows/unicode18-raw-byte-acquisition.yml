@@ -92,6 +92,11 @@ jobs:
                   raise ValueError("Content-Length does not match received bytes")
               return True
 
+          def artifact_upload_telemetry():
+              return {
+                  "artifact_upload_status_at_report_generation": "NOT_YET_ATTEMPTED",
+              }
+
           def raw_structure_metrics(data):
               if not isinstance(data, bytes):
                   raise TypeError("raw structure input must be bytes")
@@ -268,7 +273,7 @@ jobs:
                       "- Direct-file versus official UCD.zip comparison: " + str(report.get("cross_representation_status", "NOT_COMPLETED")),
                       "- Independent publisher corroboration: NOT_ESTABLISHED",
                       "- Raw source contents logged: NO",
-                      "- Artifact upload status: PENDING (the upload step follows this acquisition step)",
+                      "- Artifact upload status at report generation: NOT_YET_ATTEMPTED (the upload step follows this acquisition step)",
                       "- Manifest/source lock modified: NO",
                       "- Stdout report delivery: " + delivery["stdout"],
                   ])
@@ -670,7 +675,7 @@ jobs:
                       "message": "pre-acquisition safety tests failed",
                   },
                   "raw_source_contents_logged": False,
-                  "artifact_upload_status": "PENDING",
+                  **artifact_upload_telemetry(),
               })
               raise SystemExit("pre-acquisition safety tests failed")
 
@@ -793,7 +798,7 @@ jobs:
                   "cross_representation_status": "NOT_COMPLETED",
                   "stable_manifest_sha256": None,
                   "raw_source_contents_logged": False,
-                  "artifact_upload_status": "PENDING",
+                  **artifact_upload_telemetry(),
                   "independent_publisher_corroboration": "NOT_ESTABLISHED",
                   "source_provenance_scope": "official Unicode direct files compared byte-for-byte with official Unicode UCD.zip; same publisher",
                   "independent_reproduction_scope": "separate curl/unzip job environment; same GitHub Actions control plane; cloud-provider independence NOT_ESTABLISHED",

@@ -265,8 +265,16 @@ export class TenantRegistry extends DurableObject {
       policyVersion,
       namespaceBindingDigest,
     };
+    const assertionKeys = this.env.TENANT_REGISTRY_ADMIN_ASSERTION_KEYS;
+    const assertionKeyPolicy = this.env.TENANT_REGISTRY_ADMIN_ASSERTION_KEY_POLICY;
+    if (typeof assertionKeys !== "string" || assertionKeys.length > 4096 ||
+        typeof assertionKeyPolicy !== "string" || assertionKeyPolicy.length > 4096) {
+      throw Object.assign(new Error("Tenant Registry assertion key policy is unavailable."), {
+        code: "TENANT_REGISTRY_ASSERTION_REJECTED",
+      });
+    }
     const verified = await verifyTenantRegistryAssertion(
-      this.env.TENANT_REGISTRY_ADMIN_ASSERTION_KEYS,
+      assertionKeys,
       assertion,
       {
         subject: "tenant-registry-provisioner",
@@ -276,7 +284,7 @@ export class TenantRegistry extends DurableObject {
         target,
         nowMs,
       },
-      this.env.TENANT_REGISTRY_ADMIN_ASSERTION_KEY_POLICY,
+      assertionKeyPolicy,
     );
 
     const sql = this.ctx.storage.sql;

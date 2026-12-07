@@ -250,6 +250,40 @@ describe("TenantRegistry atomic enrollment and audit", () => {
       lifecycle_state: "pending",
       tenant_revision: 1,
     });
+    const events = await stub.getAuditEvents("tenant-register-001");
+    expect(events).toHaveLength(1);
+    const assertionJti = events[0].assertion_jti;
+
+    await runInDurableObject(stub, instance => {
+      const sql = instance.ctx.storage.sql;
+      expect(() => sql.exec(
+        "UPDATE tenant_registry_assertion_jtis SET result_json = '{}' WHERE jti = ?",
+        assertionJti,
+      )).toThrow();
+      expect(() => sql.exec(
+        "DELETE FROM tenant_registry_assertion_jtis WHERE jti = ?",
+        assertionJti,
+      )).toThrow();
+      expect(() => sql.exec(
+        "INSERT OR REPLACE INTO tenant_registry_assertion_jtis " +
+        "SELECT * FROM tenant_registry_assertion_jtis WHERE jti = ?",
+        assertionJti,
+      )).toThrow();
+      expect(() => sql.exec(
+        "UPDATE tenant_registry_change_receipts SET result_json = '{}' WHERE change_id = ?",
+        target.changeId,
+      )).toThrow();
+      expect(() => sql.exec(
+        "DELETE FROM tenant_registry_change_receipts WHERE change_id = ?",
+        target.changeId,
+      )).toThrow();
+      expect(() => sql.exec(
+        "INSERT OR REPLACE INTO tenant_registry_change_receipts " +
+        "SELECT * FROM tenant_registry_change_receipts WHERE change_id = ?",
+        target.changeId,
+      )).toThrow();
+    });
+    expect(await stub.getHealth()).toMatchObject({ tenantCount: 1, ready: true });
     expect(await stub.getAuditEvents("tenant-register-001")).toHaveLength(1);
   });
 

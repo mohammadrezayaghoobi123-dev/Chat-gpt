@@ -1230,7 +1230,7 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
 
   it("rejects a stale Admission keyset when a newer keyset commits while Grant verification is suspended", async () => {
     const olderFixture = await makeAdmissionFixture({ signerKeysetVersion: 1 });
-    const newerFixture = await makeAdmissionFixture({ signerKeysetVersion: 2 });
+    const newerFixture = await makeAdmissionFixture();
     const ledger = ledgerFor("admission-keyset-concurrent-rollback-" + crypto.randomUUID());
     const signaturePart = olderFixture.grant.split(".")[3];
     const normalizedSignature = signaturePart.replace(/-/g, "+").replace(/_/g, "/");
@@ -1275,9 +1275,9 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
         await verificationReached;
 
         // A second request advances the durable Ledger keyset state to v2.
-        configureAdmissionEnvironment(instance, newerFixture);
+        configureAdmissionEnvironment(instance, { ...newerFixture, keysetVersion: "2" });
         const newerResult = await createTask(instance, newerFixture);
-        expect(newerResult, "newer admission result: " + JSON.stringify(newerResult)).toMatchObject({ created: true });
+        expect(newerResult.created).toBe(true);
         expect(newerResult.admissionReceipt.signerKeysetVersion).toBe(2);
 
         const committedState = {

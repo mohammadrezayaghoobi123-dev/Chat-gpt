@@ -116,6 +116,58 @@ Sources:
 
 Status: CONDITIONAL_CANDIDATE_ONLY / NOT_OWNER_APPROVED / NOT_CONFIGURED / NO_DEPLOYMENT_PROOF.
 
+## 2.5 Conditional upstream OIDC candidate: Logto Cloud Free
+
+A bounded provider comparison was performed against official vendor pricing and protocol documentation on 2026-12-07. **Logto Cloud Free is the leading no-card candidate for evaluation as a human OIDC issuer**, while the existing Cloud Engineering Connector TenantDirectory remains the canonical membership and project-policy authority. This is a candidate recommendation only; no Logto tenant, application, account, credential, or integration was created.
+
+### Provider comparison
+
+| Candidate | Verified free-tier facts | Fit to the current architecture | Decision status |
+|---|---|---|---|
+| Logto Cloud Free | Official pricing states $0, no credit card required, up to 50,000 MAU, 50,000 tokens, user authentication, up to three applications and one M2M application. | Suitable to evaluate as an upstream human OIDC issuer. Its Free tier excludes provider-side RBAC, Organizations/multi-tenancy, custom token claims and OIDC/OAuth third-party app connectors. Those are not required for the proposed authentication-only role because TenantDirectory already owns membership/policy and the Worker→Backend assertion is separately designed. | LEADING_CANDIDATE_FOR_EVALUATION / NOT_CONFIGURED |
+| ZITADEL Cloud Free | Official pricing states $0, unlimited users and organizations, service users/agents, all security features and 100 daily active users. Its detailed pricing table lists no payment method for Free, but does not explicitly state “no credit card required.” Free-tier audit history is one day and logs are retained for 30 minutes. | Strong technical alternative if provider-side organizations or service accounts become necessary. The no-card signup condition is not proven, and its 100-DAU limit is materially lower than Logto's published MAU allowance. | ALTERNATIVE / NO-CARD_STATUS_UNVERIFIED |
+| Keycloak self-hosted | Apache-2.0 open-source IAM; supports OIDC, OAuth 2.0 and SAML. | Avoids an identity-vendor subscription, but requires a separately available, durable, internet-reachable host, operational patching, backups, monitoring and key lifecycle. No qualifying free hosting resource is established in this audit. | SELF_HOSTED_FALLBACK / HOSTING_NOT_ESTABLISHED |
+| Cloudflare Access | Free Zero Trust plan is advertised for teams under 50 users, but onboarding documentation requests payment details even for Free. | Technically plausible at Worker ingress, but conflicts with the explicit no-card constraint unless an already-existing eligible Zero Trust organization is verified. | DEPRIORITIZED / ACCOUNT_ENTITLEMENT_UNKNOWN |
+
+### Why Logto is only an authentication candidate
+
+- Logto documents OIDC discovery at `/oidc/.well-known/openid-configuration` and publishes its JWKS URI and issuer there. Its token-validation guidance requires signature verification, exact issuer, API audience, expiration and scope checks. These are compatible with the provider-neutral OIDC principal contract in `tenant-context.js`.
+- The Free tier's lack of Organizations, RBAC and custom claims is not a reason to duplicate those features in Logto: the existing TenantDirectory already provides tenant membership, membership versions, project-policy decisions, default-deny behavior and append-only audit events.
+- Do not trust an `organization_id`, tenant selector, email address, user metadata, or custom claim as tenant authority. The Worker must derive the stable principal from the verified issuer+subject pair, then resolve exactly one active membership and operation policy through TenantDirectory.
+- Do not use the single included M2M application as a substitute for per-user identity or as a universal service credential. Autonomous workloads must remain distinct service principals.
+- Do not assume that Logto's 50K token allowance is equivalent to 50K users or unlimited token issuance. Monitor actual token consumption and stop before any paid upgrade or usage charge; no paid plan is authorized.
+
+### Required integration shape (proposal only)
+
+1. Register a confidential server-side OIDC application in Logto Free, if the live signup and application-registration flow confirms the published no-card terms.
+2. Implement the Worker as a relying party using Authorization Code + PKCE (S256), state and nonce. Discover issuer/JWKS from the fixed configured Logto tenant endpoint; never accept issuer or JWKS URLs from request parameters or token claims.
+3. Validate ID-token signature using an explicit algorithm allowlist, trusted `kid`, exact issuer, exact client audience, nonce, expiry and relevant time bounds. Refresh JWKS safely on unknown `kid`; test key rotation and provider outage behavior. Validate email only as optional profile data; principal identity is issuer+subject, not email.
+4. Reconcile the current `resolvePrincipal` contract before implementation: its OIDC branch currently requires a syntactically valid, verified email even though it derives the principal ID from issuer+subject. Decide whether verified email is a required product admission rule or merely optional profile data; do not silently make email a permanent identity key.
+5. Pass the resulting opaque authenticated principal to `resolveTenantContext`. The user-selected tenant is only a selector; TenantDirectory membership and project-policy checks remain authoritative and default-deny.
+6. Implement a separate request-bound asymmetric assertion from the trusted Worker/gateway to Backend. Bind issuer, Backend audience, principal, server-derived tenant, action/scopes, HTTP method, canonical path, request digest, membership/policy versions, `iat`, `exp`, `jti` and `kid`. Backend must verify it before any BrainEntry operation. Never reuse TenantDirectory's HMAC admin-provisioning key set or the Orchestrator Ledger's HMAC signer.
+7. Replace MCP Hub's process-wide shared Backend key with an explicitly designed request-scoped identity handoff or a gateway-enforced equivalent. No direct Hub-to-Backend path may retain a multi-tenant bypass through the legacy shared token.
+8. Keep the existing MCP OAuth authorization-server wrapper as a distinct protocol boundary. Its `/authorize` handler currently returns 503 and `createOAuthProvider` is not wired into the Worker entrypoint. A custom upstream-Logto login/consent bridge, callback, token exchange and client-binding behavior must be implemented and adversarially tested; the Logto OIDC client integration alone does not make MCP OAuth operational.
+
+### Hostile-review risks and acceptance gates
+
+- A valid OIDC ID token authenticates a principal; it does not prove TenantDirectory membership, tenant ownership, BrainEntry authorization or DB isolation.
+- Issuer+subject must be stable and issuer-specific. Never key users by email, username, display name or a client-supplied principal ID.
+- Verify state/nonce/PKCE binding, authorization-code replay, redirect URI exact-match, client-secret custody, issuer/audience confusion, multi-audience tokens, unknown/rotated `kid`, JWKS cache poisoning, clock skew, expired/revoked sessions, account suspension, provider outage and callback replay.
+- Define how logout and provider-side session revocation affect already-issued Worker/MCP tokens. A valid but stale downstream token must not silently outlive the accepted revocation window.
+- Test missing or unverified email separately from authentication validity; do not let an optional profile claim accidentally become the principal identifier.
+- Verify the live Logto Free signup flow without entering payment details, confirm tenant region/domain and application limits, and ensure the workload remains within free quotas. If a card is requested or the required protocol feature is paid, stop and do not upgrade.
+- Only after these gates pass may Logto move from candidate to selected issuer. This proposal does not authorize registration, secret creation, code changes, API contract changes, migration or deployment.
+
+Sources (official vendor documentation reviewed 2026-12-07):
+- Logto Free pricing and feature matrix: https://logto.io/pricing/
+- Logto OIDC/JWKS validation requirements: https://docs.logto.io/authorization/validate-access-tokens
+- Logto organization and add-on scope: https://docs.logto.io/organizations/understand-how-organizations-work
+- ZITADEL Free and detailed payment/usage limits: https://zitadel.com/pricing and https://zitadel.com/pricing/detail
+- ZITADEL OIDC authorization-code + PKCE and service-account guidance: https://zitadel.com/docs/guides/integrate/login/oidc/oauth-recommended-flows and https://zitadel.com/docs/guides/integrate/service-accounts/authenticate-service-accounts
+- Keycloak project and protocol support: https://www.keycloak.org/ and https://github.com/keycloak/keycloak
+
+Status: CONDITIONAL_CANDIDATE_ONLY / LEADING_NO_CARD_EVALUATION_CANDIDATE / NOT_OWNER_APPROVED / NOT_CONFIGURED / NO_DEPLOYMENT_PROOF.
+
 ## 3. Trust model — decision still required
 
 ### 3.1 Invariants

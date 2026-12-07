@@ -120,6 +120,19 @@ def main():
             if not isinstance(commits, list) or not commits:
                 failures.append(f"allowlists[{index}] has no commit targets")
                 continue
+            missing_commits = [
+                sha for sha in commits
+                if subprocess.run(
+                    ["git", "cat-file", "-e", f"{sha}^{{commit}}"],
+                    cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                    check=False,
+                ).returncode != 0
+            ]
+            if missing_commits:
+                failures.append(
+                    f"allowlists[{index}] references {len(missing_commits)} commit(s) absent from the checkout"
+                )
+                continue
             findings = run_scan(config_path, report_path, commits)
             if not findings:
                 failures.append(f"allowlists[{index}] is not proven necessary: removal produced no finding")

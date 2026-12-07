@@ -175,3 +175,22 @@ The root MCP Worker tests verify that the authenticated principal is `service:sh
 - Gitleaks Allowlist Integrity: UNKNOWN.
 - Live Cloudflare bindings, secrets, Durable Object namespace parity, deployed SHA parity, and staging load/recovery: UNKNOWN.
 - Main, Production, live Staging, and secrets remain unchanged.
+
+
+## 12. Parent synchronization addendum — 2026-12-07
+
+The original baseline above is historical. The candidate was subsequently synchronized with the then-current PR #605 parent using a two-parent merge commit.
+
+- Parent PR #605 head at synchronization: `548ceebd8eaa0e60177f4b72d786597c76517d61`
+- Candidate head before synchronization: `b0c929ed2fa1b428d3e667fce6f5b89cb5ca9848`
+- Synchronization merge commit: `da03977abf9ee889ed4a321379ab3ab22e555456`
+- Merge parents: PR #605 head first, candidate head second
+- Candidate-only changed paths applied: 44
+- Overlapping path: `cloud-engineering-connector/orchestrator-ledger.js`
+- Ledger merge: 20 patch hunks applied against the current parent file; parent revocation-receipt and Lease-renewal fence markers and candidate Completion Evidence / Admission-keyset markers were all rechecked.
+- Branch comparison after synchronization: 71 commits ahead, 0 behind, 44 changed files relative to the current PR #605 base branch.
+- PR #608 remains Draft / Open / Unmerged; GitHub reports mergeable true.
+- PR #605 exact-head CI: SUCCESS; Gitleaks Allowlist Integrity: SUCCESS; Full History Secret Scan: SUCCESS on `548ceeb...`.
+- Candidate CI and Full History Secret Scan on `da03977...` were still running at the time of this addendum. Post-deploy Staging smoke remains skipped because no deployment occurred.
+
+This synchronization changed only the candidate branch. It did not merge PR #608, update Main, deploy Workers, or mutate live resources.

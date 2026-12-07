@@ -1085,23 +1085,52 @@ membershipAssertion: context.membershipAssertion,
     );
     await runInDurableObject(ledger, async instance => {
       const context = await createReviewContext(instance, "auth-before-request-lookup");
+      const missingRequestId = context.reviewRequestId + "-missing";
       const invalidReviewerAssertion = "not-a-valid-reviewer-assertion";
-      const invoke = reviewRequestId => instance.submitCompletionReview({
-        reviewRequestId,
-        reviewerId: REVIEWER_ID,
-        reviewerAssertion: invalidReviewerAssertion,
-        membershipAssertion: context.membershipAssertion,
-        reviewReport: context.supportedReport,
-        now: Date.now(),
-      });
+      const invalidMembershipAssertion = "not-a-valid-membership-assertion";
+      const validExistingReviewerAssertion = await submissionAssertion(
+        context, context.supportedReport, "review-submit-auth-order-existing-012345",
+      );
+      const validMissingReviewerAssertion = await submissionAssertion(
+        context,
+        context.supportedReport,
+        "review-submit-auth-order-missing-012345",
+        1,
+        { reviewRequestId: missingRequestId },
+      );
+      const invoke = (reviewRequestId, reviewerAssertion, membershipAssertion) =>
+        instance.submitCompletionReview({
+          reviewRequestId,
+          reviewerId: REVIEWER_ID,
+          reviewerAssertion,
+          membershipAssertion,
+          reviewReport: context.supportedReport,
+          now: Date.now(),
+        });
 
-      const existingRequest = await invoke(context.reviewRequestId);
-      const missingRequest = await invoke(context.reviewRequestId + "-missing");
-      expect(existingRequest).toEqual({
+      const unauthenticatedExisting = await invoke(
+        context.reviewRequestId, invalidReviewerAssertion, context.membershipAssertion,
+      );
+      const unauthenticatedMissing = await invoke(
+        missingRequestId, invalidReviewerAssertion, context.membershipAssertion,
+      );
+      expect(unauthenticatedExisting).toEqual({
         submitted: false,
         reason: "AUTHENTICATED_REVIEWER_REQUIRED",
       });
-      expect(missingRequest).toEqual(existingRequest);
+      expect(unauthenticatedMissing).toEqual(unauthenticatedExisting);
+
+      const unauthorizedExisting = await invoke(
+        context.reviewRequestId, validExistingReviewerAssertion, invalidMembershipAssertion,
+      );
+      const unauthorizedMissing = await invoke(
+        missingRequestId, validMissingReviewerAssertion, invalidMembershipAssertion,
+      );
+      expect(unauthorizedExisting).toEqual({
+        submitted: false,
+        reason: "TENANT_MEMBERSHIP_ASSERTION_REQUIRED",
+      });
+      expect(unauthorizedMissing).toEqual(unauthorizedExisting);
     });
   });
 

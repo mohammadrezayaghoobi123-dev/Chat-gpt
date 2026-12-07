@@ -182,7 +182,7 @@ describe("TenantDirectory serialized Lease-renewal reservations", () => {
       leaseRenewalPermitExpiresAt: expect.any(Number),
       leaseRenewalPermitJti: expect.stringMatching(/^lrp-/),
     });
-    expect(first.leaseRenewalPermit).toMatch(/^lrp1\\.[A-Za-z0-9._-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+$/);
+    expect(first.leaseRenewalPermit).toMatch(/^lrp1\.[A-Za-z0-9._-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/);
     const permitParts = first.leaseRenewalPermit.split(".");
     const claimsText = new TextDecoder().decode(decodeBase64Url(permitParts[2]));
     const claims = JSON.parse(claimsText);
@@ -247,7 +247,7 @@ describe("TenantDirectory serialized Lease-renewal reservations", () => {
       permitIssued: true,
       leaseRenewalPermitKey: { keyId: first.leaseRenewalPermitKey.keyId },
     });
-    expect(replay.leaseRenewalPermit).toMatch(/^lrp1\\./);
+    expect(replay.leaseRenewalPermit).toMatch(/^lrp1\./);
     expect(replay.leaseRenewalPermit).not.toBe(first.leaseRenewalPermit);
     expect(replay.leaseRenewalPermitJti).not.toBe(first.leaseRenewalPermitJti);
 
@@ -324,7 +324,7 @@ describe("TenantDirectory serialized Lease-renewal reservations", () => {
       permitIssued: true,
       leaseRenewalPermitJti: expect.stringMatching(/^lrp-/),
     });
-    expect(recovered.leaseRenewalPermit).toMatch(/^lrp1\\./);
+    expect(recovered.leaseRenewalPermit).toMatch(/^lrp1\./);
   });
 
   it("denies a first reservation when membership revocation has already entered its serialized transition", async () => {

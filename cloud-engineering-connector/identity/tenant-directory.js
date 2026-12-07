@@ -2730,6 +2730,184 @@ export class TenantDirectory extends DurableObject {
     };
   }
 
+  async #issueLeaseRenewalPermit(reservation) {
+    const initial = this.ctx.storage.transactionSync(() => this.ctx.storage.sql.exec(
+      "SELECT request_digest, expires_at FROM tenant_directory_lease_renewal_reservations " +
+      "WHERE lease_renewal_reservation_id=?",
+      reservation.leaseRenewalReservationId,
+    ).toArray()[0] ?? null);
+    if (!initial || initial.request_digest !== reservation.requestDigest ||
+        initial.expires_at <= Date.now()) {
+      throw fail("LEASE_RENEWAL_RESERVATION_EXPIRED", "The immutable Lease-renewal reservation is missing or expired.");
+    }
+
+    const keyRecord = await this.#getOrProvisionExecutionSigningKey(reservation.tenantId);
+    if (keyRecord.status !== "active" || keyRecord.tenant_id !== reservation.tenantId) {
+      throw fail("LEASE_RENEWAL_SIGNER_UNAVAILABLE", "No active tenant execution signing key is available.");
+    }
+
+    const issuedAt = Math.floor(Date.now() / 1000);
+    const expiresAt = Math.min(
+      issuedAt + START_PERMIT_LIFETIME_SECONDS,
+      Math.floor(reservation.expiresAt / 1000),
+    );
+    if (expiresAt <= issuedAt) {
+      throw fail("LEASE_RENEWAL_RESERVATION_EXPIRED", "The Lease-renewal reservation expired before permit issuance.");
+    }
+    const jti = "lrp-" + crypto.randomUUID();
+    const claims = {
+      v: 1,
+      iss: START_PERMIT_ISSUER,
+      aud: START_PERMIT_AUDIENCE,
+      sub: reservation.principalId,
+      tenantId: reservation.tenantId,
+      projectId: reservation.projectId,
+      taskId: reservation.taskId,
+      taskDigest: reservation.taskDigest,
+      membershipId: reservation.membershipId,
+      membershipVersion: reservation.membershipVersion,
+      workerId: reservation.workerId,
+      action: reservation.action,
+      taskVersion: reservation.taskVersion,
+      taskState: reservation.taskState,
+      leaseWorkerId: reservation.leaseWorkerId,
+      leaseGeneration: reservation.leaseGeneration,
+      leaseUntil: reservation.leaseUntil,
+      leaseMs: reservation.leaseMs,
+      renewalOperationId: reservation.renewalOperationId,
+      leaseRenewalReservationId: reservation.leaseRenewalReservationId,
+      requestDigest: reservation.requestDigest,
+      iat: issuedAt,
+      exp: expiresAt,
+      jti,
+    };
+    const payload = encodeBase64Url(new TextEncoder().encode(canonicalJson(claims)));
+    const signingInput = "lrp1." + keyRecord.key_id + "." + payload;
+    const messageBytes = new TextEncoder().encode(signingInput);
+    const messageDigest = await sha256Text(signingInput);
+    const requestDigest = reservation.requestDigest;
+
+    const authKeySet = this.env?.TENANT_DIRECTORY_SIGNER_AUTH_KEYS;
+    const authKid = this.env?.TENANT_DIRECTORY_SIGNER_AUTH_ACTIVE_KID;
+    const signer = this.env?.ADMISSION_SIGNER;
+    if (!signer || typeof signer.fetch !== "function" ||
+        typeof authKeySet !== "string" || !authKid) {
+      messageBytes.fill(0);
+      throw fail("LEASE_RENEWAL_SIGNER_UNAVAILABLE", "The tenant execution signer is not configured.");
+    }
+
+    const assertion = await createTenantDirectorySignerAssertion(authKeySet, authKid, {
+      operation: "signLeaseRenewalPermit",
+      tenantId: reservation.tenantId,
+      keyId: keyRecord.key_id,
+      projectId: reservation.projectId,
+      taskId: reservation.taskId,
+      startReservationId: null,
+      leaseRenewalReservationId: reservation.leaseRenewalReservationId,
+      requestDigest,
+      messageDigest,
+      nowMs: Date.now(),
+    }, this.env?.TENANT_DIRECTORY_SIGNER_AUTH_KEY_POLICY);
+
+    let response;
+    try {
+      const envelope = JSON.parse(keyRecord.envelope_json);
+      response = await signer.fetch(new Request("https://admission-signer.internal/internal/v1/sign", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          ...envelope,
+          tenantId: reservation.tenantId,
+          projectId: reservation.projectId,
+          taskId: reservation.taskId,
+          leaseRenewalReservationId: reservation.leaseRenewalReservationId,
+          requestDigest,
+          message: bytesToBase64(messageBytes),
+          assertion,
+        }),
+      }));
+    } catch {
+      messageBytes.fill(0);
+      throw fail("LEASE_RENEWAL_SIGNER_UNAVAILABLE", "The tenant execution signer could not sign the Lease-renewal Permit.");
+    }
+    if (!response.ok) {
+      messageBytes.fill(0);
+      throw fail("LEASE_RENEWAL_SIGNER_UNAVAILABLE", "The tenant execution signer rejected the Lease-renewal Permit.");
+    }
+
+    let signed;
+    try {
+      signed = await response.json();
+    } catch {
+      messageBytes.fill(0);
+      throw fail("LEASE_RENEWAL_SIGNER_UNAVAILABLE", "The tenant execution signer returned malformed permit data.");
+    }
+    messageBytes.fill(0);
+    if (signed?.keyId !== keyRecord.key_id || signed?.algorithm !== "Ed25519" ||
+        typeof signed?.signature !== "string") {
+      throw fail("LEASE_RENEWAL_SIGNER_UNAVAILABLE", "The tenant execution signer returned an invalid signature record.");
+    }
+
+    const signatureBytes = base64ToBytes(signed.signature, 64, 128);
+    const signature = encodeBase64Url(signatureBytes);
+    const publicKeyBytes = base64ToBytes(keyRecord.public_key, 32, 32);
+    try {
+      const publicKey = await crypto.subtle.importKey("raw", publicKeyBytes, ED25519, false, ["verify"]);
+      const signatureValid = await crypto.subtle.verify(
+        ED25519, publicKey, signatureBytes, new TextEncoder().encode(signingInput),
+      );
+      if (!signatureValid) {
+        throw fail("LEASE_RENEWAL_SIGNER_UNAVAILABLE", "The Lease-renewal Permit signature does not match the tenant public key.");
+      }
+    } finally {
+      signatureBytes.fill(0);
+      publicKeyBytes.fill(0);
+    }
+
+    // The signer RPC is an asynchronous boundary. Confirm both the key snapshot
+    // and immutable reservation are still current, without re-reading membership:
+    // a reserve-first authorization survives a later revocation.
+    const stillCurrent = this.ctx.storage.transactionSync(() => {
+      const sql = this.ctx.storage.sql;
+      const currentKey = sql.exec(
+        "SELECT status, public_key, envelope_json FROM tenant_directory_execution_signing_keys WHERE tenant_id=? AND key_id=?",
+        reservation.tenantId, keyRecord.key_id,
+      ).toArray()[0];
+      const currentReservation = sql.exec(
+        "SELECT request_digest, expires_at FROM tenant_directory_lease_renewal_reservations " +
+        "WHERE lease_renewal_reservation_id=?",
+        reservation.leaseRenewalReservationId,
+      ).toArray()[0];
+      return Boolean(
+        currentKey &&
+        currentKey.status === "active" &&
+        currentKey.public_key === keyRecord.public_key &&
+        currentKey.envelope_json === keyRecord.envelope_json &&
+        currentReservation &&
+        currentReservation.request_digest === reservation.requestDigest &&
+        currentReservation.expires_at === reservation.expiresAt &&
+        currentReservation.expires_at > Date.now()
+      );
+    });
+    if (!stillCurrent) {
+      throw fail("LEASE_RENEWAL_RESERVATION_EXPIRED", "The Lease-renewal reservation or signing key changed while the permit was being signed.");
+    }
+    if (Math.floor(Date.now() / 1000) >= expiresAt) {
+      throw fail("LEASE_RENEWAL_PERMIT_EXPIRED", "The Lease-renewal Permit expired before it could be returned.");
+    }
+    return {
+      token: signingInput + "." + signature,
+      keyId: keyRecord.key_id,
+      algorithm: "Ed25519",
+      status: keyRecord.status,
+      publicKey: keyRecord.public_key,
+      issuedAt,
+      expiresAt,
+      jti,
+      requestDigest,
+    };
+  }
+
   async reserveExecutionStart(input) {
     const tenantId = identifier(input?.tenantId, "tenantId");
     const projectId = identifier(input?.projectId, "projectId");
@@ -3075,7 +3253,7 @@ export class TenantDirectory extends DurableObject {
       return { reserved: false, reason: "AUTHENTICATED_LEDGER_REQUIRED" };
     }
 
-    return this.ctx.storage.transactionSync(() => {
+    const reservation = this.ctx.storage.transactionSync(() => {
       const sql = this.ctx.storage.sql;
       const commitTime = Date.now();
       if (verifiedAssertion.expiresAt <= Math.floor(commitTime / 1000)) {
@@ -3191,6 +3369,35 @@ export class TenantDirectory extends DurableObject {
         auditEventId,
       };
     });
+    if (!reservation.reserved) return reservation;
+
+    try {
+      const permit = await this.#issueLeaseRenewalPermit(reservation);
+      return {
+        ...reservation,
+        permitIssued: true,
+        leaseRenewalPermit: permit.token,
+        leaseRenewalPermitKey: {
+          keyId: permit.keyId,
+          algorithm: permit.algorithm,
+          status: permit.status,
+          publicKey: permit.publicKey,
+        },
+        leaseRenewalPermitIssuedAt: permit.issuedAt,
+        leaseRenewalPermitExpiresAt: permit.expiresAt,
+        leaseRenewalPermitJti: permit.jti,
+      };
+    } catch (error) {
+      return {
+        ...reservation,
+        permitIssued: false,
+        leaseRenewalPermit: null,
+        permitErrorCode: error?.code === "LEASE_RENEWAL_RESERVATION_EXPIRED" ||
+          error?.code === "LEASE_RENEWAL_PERMIT_EXPIRED"
+          ? error.code
+          : "LEASE_RENEWAL_SIGNER_UNAVAILABLE",
+      };
+    }
   }
 
   authorizeProjectAction(input) {

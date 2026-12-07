@@ -247,7 +247,6 @@ describe("TenantRegistry atomic enrollment and audit", () => {
       policyVersion: firstTarget.policyVersion,
       namespaceBindingDigest: firstTarget.namespaceBindingDigest,
       assertion: firstAssertion,
-      nowMs: registryMutationNow,
     });
 
     const changedTarget = registryRegistrationTarget("change-register-conflict", "policy-v2");
@@ -258,7 +257,6 @@ describe("TenantRegistry atomic enrollment and audit", () => {
       policyVersion: changedTarget.policyVersion,
       namespaceBindingDigest: changedTarget.namespaceBindingDigest,
       assertion: changedAssertion,
-      nowMs: registryMutationNow,
     })).rejects.toMatchObject({ code: "TENANT_REGISTRY_CHANGE_CONFLICT" });
 
     expect(await stub.getHealth()).toMatchObject({ tenantCount: 1, ready: true });
@@ -277,7 +275,6 @@ describe("TenantRegistry atomic enrollment and audit", () => {
       policyVersion: target.policyVersion,
       namespaceBindingDigest: target.namespaceBindingDigest,
       assertion,
-      nowMs: registryMutationNow,
     })).rejects.toMatchObject({ code: "TENANT_REGISTRY_ASSERTION_REJECTED" });
     expect(await stub.getHealth()).toMatchObject({ tenantCount: 0, ready: true });
   });

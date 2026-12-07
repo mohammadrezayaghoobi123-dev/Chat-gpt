@@ -23,6 +23,8 @@ const LEDGER_CLOCK_BACKWARD_TOLERANCE_MS = 5_000;
 const OUTBOX_RETRY_BASE_MS = 1_000;
 const OUTBOX_RETRY_MAX_MS = 900_000;
 const SECRET_FIELD = /(?:secret|token|password|credential|api[_-]?key|private[_-]?key)/i;
+const LEGACY_ADMISSION_KEYSET_V26_DESCRIPTION =
+  "Persist monotonic Platform Admission key trust state and signer keyset version in every Admission Receipt";
 
 function fail(message, code = "INVALID_INPUT") {
   return Object.assign(new TypeError(message), { code });
@@ -1852,7 +1854,7 @@ export class OrchestratorLedger extends DurableObject {
       // same transaction as the Lease extension. This migration is deliberately
       // append-only: legacy active Leases are not granted synthetic renewals.
       const leaseRenewalMigrationBefore = sql.exec(
-        "SELECT version FROM orchestrator_schema_migrations WHERE version=26",
+        "SELECT version, description FROM orchestrator_schema_migrations WHERE version=26",
       ).toArray()[0];
       const leaseRenewalBefore = inspectLeaseRenewalReceiptState(sql);
       const leaseRenewalArtifactsBefore = leaseRenewalBefore.present;
@@ -1863,7 +1865,7 @@ export class OrchestratorLedger extends DurableObject {
       // only that exact complete object shape when no Lease-renewal objects
       // exist; ambiguous or partially-created states remain fail-closed.
       const legacyCandidateV26 = Boolean(
-        leaseRenewalMigrationBefore &&
+        leaseRenewalMigrationBefore?.description === LEGACY_ADMISSION_KEYSET_V26_DESCRIPTION &&
         !leaseRenewalArtifactsBefore &&
         admissionKeysetBefore.complete,
       );

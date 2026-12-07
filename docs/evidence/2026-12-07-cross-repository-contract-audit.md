@@ -47,13 +47,13 @@ The Path B design correctly leaves the exact shared issuer, subject, Tenant clai
 
 **Disposition:** B0 identity-authority discovery = OPEN. Do not treat `API_TOKEN`, a caller-supplied `tenant_id`, or the Ledger's reviewer assertion as a substitute for the authoritative shared user/Tenant identity contract.
 
-### F3 — Hub's pinned integration proof is narrower than the full-system claim
+### F4 — Hub's pinned integration proof is narrower than the full-system claim
 
 MCP Hub PR #58 pins Backend source commit `5befeb7d08cc9c268e8025b8ff49d2c649268453` and its integration workflow passed. This proves the tested Hub client against that immutable Backend candidate for the tested contract. It does not prove semantic retrieval, Tenant authorization, Dashboard propagation, OpenClaw execution, or production parity.
 
 The current Backend PR #19 head is one documentation-only commit ahead of the pinned source; the runtime source files are unchanged in that delta. This does not invalidate the pinned source test, but the tested revision must remain explicit.
 
-### F4 — Backend governance gate remains closed
+### F5 — Backend governance gate remains closed
 
 Backend PR #2 has passing runtime and quality workflows, but its Root CI and organization policy workflows fail closed because the Production checklist remains 0/120 complete. These 120 items are readiness requirements, not 120 independently confirmed vulnerabilities. The release gate must not be bypassed by mass-checking or reclassifying checklist items without evidence.
 

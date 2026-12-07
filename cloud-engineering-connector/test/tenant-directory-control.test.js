@@ -204,3 +204,41 @@ test("Tenant Directory control plane validates request shape and rate-limits ind
   assert.equal(response.status, 429);
   assert.equal(response.headers.get("retry-after"), "60");
 });
+
+test("Tenant Directory reconciliation reports incomplete work as accepted but not complete", async () => {
+  let received;
+  const env = baseEnv({
+    TENANT_DIRECTORY: {
+      idFromName: value => value,
+      get: () => ({
+        async reconcileMembershipRevocations(input) {
+          received = input;
+          return {
+            examined: 2, finalized: 1, pending: 1, failed: 0,
+            hasMore: true, nextCursor: { createdAt: 123, transitionId: "transition-control-2" },
+            results: [
+              { transitionId: "transition-control-1", status: "FINALIZED" },
+              { transitionId: "transition-control-2", status: "PENDING" },
+            ],
+          };
+        },
+      }),
+    },
+  });
+  const response = await worker.fetch(request({
+    action: "reconcile",
+    tenantId,
+    limit: 2,
+    after: { createdAt: 100, transitionId: "transition-control-0" },
+  }), env);
+  assert.equal(response.status, 202);
+  assert.deepEqual(received, {
+    tenantId,
+    limit: 2,
+    after: { createdAt: 100, transitionId: "transition-control-0" },
+  });
+  const body = await response.json();
+  assert.equal(body.accepted, true);
+  assert.equal(body.reconciliation.pending, 1);
+  assert.equal(body.reconciliation.hasMore, true);
+});

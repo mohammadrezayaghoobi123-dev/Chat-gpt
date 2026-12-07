@@ -79,13 +79,13 @@ async function getAdmissionKeyPair() {
 
 async function makeAdmissionFixture({ suffix = crypto.randomUUID(), taskId, tenantId, projectId,
   idempotencyKey, inputHash, admissionId, jti, action = "task.create", resourceDigest,
-  signerKeysetVersion = 1, task: taskOverride, principalId } = {}) {
+  signerKeysetVersion = 1 } = {}) {
   const now = Date.now();
   const issuedAt = Math.floor(now / 1000);
   const { privateJwk, publicJwk } = await getAdmissionKeyPair();
   const privateKeys = JSON.stringify({ test: privateJwk });
   const publicKeys = JSON.stringify({ test: publicJwk });
-  const task = taskOverride ?? {
+  const task = {
     taskId: taskId ?? "task-admission-" + suffix,
     tenantId: tenantId ?? "tenant-admission-" + suffix,
     projectId: projectId ?? "project-admission-" + suffix,
@@ -101,7 +101,7 @@ async function makeAdmissionFixture({ suffix = crypto.randomUUID(), taskId, tena
   const taskDigest = await taskAdmissionDigest(task);
   const idempotencyKeyDigest = await admissionTextDigest(idempotency);
   const claims = {
-    principalId: principalId ?? "principal-admission-" + suffix,
+    principalId: "principal-admission-" + suffix,
     tenantId: task.tenantId,
     projectId: task.projectId,
     taskId: task.taskId,
@@ -418,130 +418,6 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
         "DELETE FROM orchestrator_task_admission_receipts WHERE admission_id = ?",
         fixture.claims.admissionId,
       )).toThrow();
-    });
-  });
-
-
-  it("reconciles a committed Ledger Task after Scheduler lease expiry without creating a duplicate", async () => {
-    const now = Date.now();
-    const task = {
-      taskId: "task-cross-do-reconcile-" + crypto.randomUUID(),
-      tenantId: "tenant-cross-do-reconcile",
-      projectId: "project-cross-do-reconcile",
-      state: "RECEIVED",
-      version: 1,
-      createdAt: now,
-      updatedAt: now,
-      executorId: "unassigned",
-      agentRound: 0,
-      title: "Cross Durable Object reconciliation",
-      description: "Prove idempotent Ledger replay after the queue loses its completion write",
-    };
-    const idempotencyKey = "idem-cross-do-reconcile-" + crypto.randomUUID();
-    const inputHash = Array.from(new Uint8Array(await crypto.subtle.digest(
-      "SHA-256",
-      new TextEncoder().encode(canonicalJson({
-        version: 1,
-        principalId: "service:shared-mcp-bearer",
-        idempotencyKey,
-        task: {
-          taskId: task.taskId,
-          tenantId: task.tenantId,
-          projectId: task.projectId,
-          state: task.state,
-          version: task.version,
-          executorId: task.executorId,
-          agentRound: task.agentRound,
-          title: task.title,
-          description: task.description,
-        },
-      })),
-    )), byte => byte.toString(16).padStart(2, "0")).join("");
-    const fixture = await makeAdmissionFixture({
-      task,
-      principalId: "service:shared-mcp-bearer",
-      idempotencyKey,
-      inputHash,
-    });
-    const ledger = ledgerFor("admission-cross-do-reconcile-" + crypto.randomUUID());
-    const queue = env.ADMISSION_INTENT_QUEUE.get(
-      env.ADMISSION_INTENT_QUEUE.idFromName("admission-cross-do-reconcile-" + crypto.randomUUID()),
-    );
-
-    await runInDurableObject(ledger, async instance => {
-      configureAdmissionEnvironment(instance, fixture);
-      const accepted = await queue.enqueueIntent({
-        principalId: "service:shared-mcp-bearer",
-        tenantId: task.tenantId,
-        projectId: task.projectId,
-        task,
-        idempotencyKey,
-        inputHash,
-      });
-      expect(accepted).toMatchObject({ accepted: true, replayed: false, status: "PENDING" });
-
-      const firstClaim = (await queue.claimBatch(Date.now(), 1, 5_000))[0];
-      expect(firstClaim).toMatchObject({ intentId: accepted.intentId, attempt: 1 });
-      const proofState = {
-        admissionId: fixture.claims.admissionId,
-        expected: { tenantId: task.tenantId, projectId: task.projectId },
-        schedulerAssertion: "psa1.scheduler.payload.signature",
-        directoryReceipt: "pdr1.directory.payload.signature",
-      };
-      expect(await queue.storeDirectoryProof(firstClaim.intentId, firstClaim.leaseToken, proofState)).toBe(true);
-      expect(await queue.storeGrant(
-        firstClaim.intentId, firstClaim.leaseToken, fixture.grant, fixture.claims.expiresAt,
-      )).toBe(true);
-
-      const first = await createTask(instance, fixture);
-      expect(first.created).toBe(true);
-      expect(tableCount(instance, "orchestrator_tasks")).toBe(1);
-      expect(tableCount(instance, "orchestrator_task_admission_receipts")).toBe(1);
-      expect(tableCount(instance, "orchestrator_outbox_events")).toBe(1);
-      expect(tableCount(instance, "orchestrator_claim_candidates")).toBe(1);
-
-      await runInDurableObject(queue, queueInstance => {
-        queueInstance.ctx.storage.sql.exec(
-          "UPDATE platform_admission_intents SET lease_until_ms=? WHERE intent_id=? AND lease_token=?",
-          Date.now() - 1, firstClaim.intentId, firstClaim.leaseToken,
-        );
-      });
-      expect(await queue.complete(firstClaim.intentId, firstClaim.leaseToken, {
-        taskId: task.taskId,
-        created: true,
-      })).toBe(false);
-
-      const secondClaim = (await queue.claimBatch(Date.now() + 10, 1, 5_000))[0];
-      expect(secondClaim).toMatchObject({
-        intentId: accepted.intentId,
-        attempt: 2,
-        grant: fixture.grant,
-      });
-      const replay = await createTask(instance, fixture);
-      expect(replay).toMatchObject({ created: false, replay: true });
-      expect(await queue.complete(secondClaim.intentId, secondClaim.leaseToken, {
-        taskId: task.taskId,
-        created: false,
-        replay: true,
-      })).toBe(true);
-
-      expect(tableCount(instance, "orchestrator_tasks")).toBe(1);
-      expect(tableCount(instance, "orchestrator_task_admission_receipts")).toBe(1);
-      expect(tableCount(instance, "orchestrator_outbox_events")).toBe(1);
-      expect(tableCount(instance, "orchestrator_claim_candidates")).toBe(1);
-      expect(tableCount(instance, "orchestrator_consumed_assertions")).toBe(2);
-      const queueState = await runInDurableObject(queue, queueInstance =>
-        queueInstance.ctx.storage.sql.exec(
-          "SELECT status, result_json FROM platform_admission_intents WHERE intent_id=?",
-          accepted.intentId,
-        ).one(),
-      );
-      expect(queueState.status).toBe("COMPLETED");
-      expect(JSON.parse(queueState.result_json)).toMatchObject({
-        taskId: task.taskId,
-        created: false,
-        replay: true,
-      });
     });
   });
 

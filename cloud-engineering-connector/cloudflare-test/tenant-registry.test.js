@@ -24,6 +24,7 @@ describe("TenantRegistry durable foundation", () => {
   });
 });
 
+describe("TenantRegistry SQLite integrity", () => {
   it("reports all required SQLite integrity guards as present", async () => {
     const registry = env.TENANT_REGISTRY.get(env.TENANT_REGISTRY.idFromName("staging"));
     const integrity = await registry.inspectIntegrity();
@@ -36,3 +37,4 @@ describe("TenantRegistry durable foundation", () => {
       missingTriggers: [],
     });
   });
+});

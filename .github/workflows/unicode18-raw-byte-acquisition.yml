@@ -1338,6 +1338,53 @@ jobs:
             fi
           }
 
+          test_record_metrics() {
+            if ! declare -F measure_records >/dev/null 2>&1; then
+              echo "raw record metrics scanner is not implemented" >&2
+              return 1
+            fi
+            printf '# heading\n\n0041..005A ; Uppercase # comment\n0061 ; Lowercase\n' > "$tmp/test-prop-records"
+            printf '00A0;NO-BREAK SPACE;Zs;0;CS;<noBreak> 0020;;;;;N;;;;\n3400;<CJK Ideograph Extension A, First>;Lo;0;L;;;;;N;;;;;\n4DBF;<CJK Ideograph Extension A, Last>;Lo;0;L;;;;;N;;;;;\n' > "$tmp/test-unicode-records"
+            printf '# header\n\n0041; C; 0061; # common\n00DF; F; 0073 0073; # full\n0049; T; 0131; # Turkic\n' > "$tmp/test-fold-records"
+            printf '# header\n@Part0\n0041;0041;0041;0041;0041; # sample\n00C0;0041 0300;00C0;0041 0300;00C0;\n' > "$tmp/test-norm-records"
+            prop_metrics="$(measure_records PropList.txt "$tmp/test-prop-records")"
+            unicode_metrics="$(measure_records UnicodeData.txt "$tmp/test-unicode-records")"
+            folding_metrics="$(measure_records CaseFolding.txt "$tmp/test-fold-records")"
+            normalization_metrics="$(measure_records NormalizationTest.txt "$tmp/test-norm-records")"
+            python3 - "$prop_metrics" "$unicode_metrics" "$folding_metrics" "$normalization_metrics" <<'PY'
+          import json
+          import sys
+
+          prop, unicode_data, folding, normalization = [json.loads(value) for value in sys.argv[1:]]
+          assert prop["record_count"] == 2
+          assert prop["blank_line_count"] == 1
+          assert prop["comment_only_line_count"] == 1
+          assert prop["inline_comment_record_count"] == 1
+          assert prop["field_count_histogram"] == {"2": 2}
+          assert prop["range_record_count"] == 1
+          assert prop["property_value_counts"] == {"Lowercase": 1, "Uppercase": 1}
+
+          assert unicode_data["record_count"] == 3
+          assert unicode_data["field_count_histogram"] == {"15": 3}
+          assert unicode_data["first_marker_count"] == 1
+          assert unicode_data["last_marker_count"] == 1
+          assert unicode_data["decomposition_max_code_points"] == 1
+
+          assert folding["record_count"] == 3
+          assert folding["status_counts"] == {"C": 1, "F": 1, "T": 1}
+          assert folding["mapping_max_code_points_by_status"] == {"C": 1, "F": 2, "T": 1}
+          assert folding["mapping_max_bytes_by_status"] == {"C": 4, "F": 9, "T": 4}
+
+          assert normalization["record_count"] == 2
+          assert normalization["directive_line_count"] == 1
+          assert normalization["column_max_code_points"] == [1, 2, 1, 2, 1]
+          assert normalization["column_max_bytes"] == [4, 9, 4, 9, 4]
+          PY
+          }
+
+          stage="raw_record_metrics_tests"
+          test_record_metrics
+
           stage="structural_scanner_tests"
           printf 'alpha\nbeta\n' > "$tmp/test-lf"
           expected="$(printf 'STRUCTURE\ttest-lf\t11\t0\t0\t-\t0\t0\t2\t0\tLF\t2\t5\tLF\t0')"

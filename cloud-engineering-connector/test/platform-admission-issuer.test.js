@@ -178,12 +178,18 @@ test("rejects cross-tenant request substitution and denied Directory policy rece
 
 test("rejects expired Scheduler and Directory proofs using the host clock", async () => {
   const grant = await makeSignedGrant("platform-admission-signer");
+  const expiredIssuedAt = Math.floor(Date.now() / 1000) - 600;
+  const expiredExpected = {
+    ...grant.expected,
+    issuedAt: expiredIssuedAt,
+    expiresAt: expiredIssuedAt + 120,
+  };
   const expiredProofs = await createPlatformAdmissionProofFixture(
-    grant.expected,
-    Date.now() - 600_000,
+    expiredExpected,
+    expiredIssuedAt * 1000,
   );
   await assert.rejects(
-    verifyPlatformAdmissionProofs(expiredProofs, grant.expected),
+    verifyPlatformAdmissionProofs(expiredProofs, expiredExpected),
     error => error?.code === "TASK_ADMISSION_INVALID",
   );
 });
@@ -191,15 +197,21 @@ test("rejects expired Scheduler and Directory proofs using the host clock", asyn
 test("rejects future-dated Scheduler and Directory proofs despite caller future-clock overrides", async () => {
   const grant = await makeSignedGrant("platform-admission-signer");
   const callerFutureNowMs = Date.now() + 120_000;
+  const futureIssuedAt = Math.floor(callerFutureNowMs / 1000);
+  const futureExpected = {
+    ...grant.expected,
+    issuedAt: futureIssuedAt,
+    expiresAt: futureIssuedAt + 120,
+  };
   const futureProofs = await createPlatformAdmissionProofFixture(
-    grant.expected,
+    futureExpected,
     callerFutureNowMs,
   );
 
   await assert.rejects(
     verifyPlatformAdmissionProofs(
       futureProofs,
-      { ...grant.expected, nowMs: callerFutureNowMs },
+      { ...futureExpected, nowMs: callerFutureNowMs },
     ),
     error => error?.code === "TASK_ADMISSION_INVALID",
   );
@@ -207,7 +219,22 @@ test("rejects future-dated Scheduler and Directory proofs despite caller future-
   await assert.rejects(
     verifyPlatformAdmissionProofs(
       { ...futureProofs, nowMs: callerFutureNowMs },
-      { ...grant.expected, nowMs: callerFutureNowMs },
+      { ...futureExpected, nowMs: callerFutureNowMs },
+    ),
+    error => error?.code === "TASK_ADMISSION_INVALID",
+  );
+
+  const signerPair = await crypto.subtle.generateKey(
+    { name: "Ed25519" }, true, ["sign", "verify"],
+  );
+  const privateJwk = await crypto.subtle.exportKey("jwk", signerPair.privateKey);
+  delete privateJwk.alg;
+  await assert.rejects(
+    createTaskAdmissionGrant(
+      JSON.stringify({ "signer-key-01": privateJwk }),
+      "signer-key-01",
+      { ...futureExpected, nowMs: callerFutureNowMs },
+      futureProofs,
     ),
     error => error?.code === "TASK_ADMISSION_INVALID",
   );

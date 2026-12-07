@@ -31,7 +31,7 @@ async function makeKeyPair() {
   };
 }
 
-function claims(nowMs = 1_800_000_000_000) {
+function claims(nowMs = Date.now()) {
   const issuedAt = Math.floor(nowMs / 1000);
   return {
     principalId: "principal-admission-01",
@@ -102,7 +102,7 @@ test("decodes admission claims as untrusted data without treating extraction as 
   const tampered = parts.join(".");
   assert.equal(decodeTaskAdmissionGrantClaims(tampered).claims.sub, expected.principalId);
   await assert.rejects(
-    verifyTaskAdmissionGrant(keys.publicKeys, tampered, { ...expected, nowMs: 1_800_000_000_000 }),
+    verifyTaskAdmissionGrant(keys.publicKeys, tampered, { ...expected, nowMs: expected.issuedAt * 1000 }),
     error => error.code === "TASK_ADMISSION_INVALID",
   );
 });
@@ -111,7 +111,7 @@ test("issues an Ed25519 admission grant and verifies the exact tenant, project, 
   const createTaskAdmissionGrant = requireFunction("createTaskAdmissionGrant");
   const verifyTaskAdmissionGrant = requireFunction("verifyTaskAdmissionGrant");
   const keys = await makeKeyPair();
-  const nowMs = 1_800_000_000_000;
+  const nowMs = Date.now();
   const expected = claims(nowMs);
   const token = await makeTaskAdmissionGrant(keys, expected);
   const verified = await verifyTaskAdmissionGrant(keys.publicKeys, token, {
@@ -180,7 +180,7 @@ test("rejects an admission grant whose Ed25519 signature has been modified", asy
   await assert.rejects(
     verifyTaskAdmissionGrant(keys.publicKeys, parts.join("."), {
       ...expected,
-      nowMs: 1_800_000_000_000,
+      nowMs: expected.issuedAt * 1000,
     }),
     error => error.code === "TASK_ADMISSION_INVALID",
   );
@@ -207,7 +207,7 @@ test("rejects scope, digest, idempotency, and input-hash substitution", async ()
       verifyTaskAdmissionGrant(keys.publicKeys, token, {
         ...expected,
         ...change,
-        nowMs: 1_800_000_000_000,
+        nowMs: expected.issuedAt * 1000,
       }),
       error => error.code === "TASK_ADMISSION_INVALID",
     );
@@ -232,21 +232,21 @@ test("rejects expired grants, unknown key IDs, malformed payloads, and private k
   await assert.rejects(
     verifyTaskAdmissionGrant(keys.publicKeys, parts.join("."), {
       ...expected,
-      nowMs: 1_800_000_000_000,
+      nowMs: expected.issuedAt * 1000,
     }),
     error => error.code === "TASK_ADMISSION_INVALID",
   );
   await assert.rejects(
     verifyTaskAdmissionGrant(JSON.stringify({ test: keys.privateJwk }), token, {
       ...expected,
-      nowMs: 1_800_000_000_000,
+      nowMs: expected.issuedAt * 1000,
     }),
     error => error.code === "TASK_ADMISSION_INVALID",
   );
   await assert.rejects(
     verifyTaskAdmissionGrant(keys.publicKeys, "ad1.test.%%%bad", {
       ...expected,
-      nowMs: 1_800_000_000_000,
+      nowMs: expected.issuedAt * 1000,
     }),
     error => error.code === "TASK_ADMISSION_INVALID",
   );
@@ -265,7 +265,7 @@ test("rejects duplicated key IDs in raw JSON key-ring config", async () => {
   await assert.rejects(
     verifyTaskAdmissionGrant(duplicateKeyRing, token, {
       ...expected,
-      nowMs: 1_800_000_000_000,
+      nowMs: expected.issuedAt * 1000,
     }),
     error => error.code === "TASK_ADMISSION_INVALID",
   );
@@ -286,7 +286,7 @@ test("rejects duplicated JWK member names after JSON escape decoding", async () 
   await assert.rejects(
     verifyTaskAdmissionGrant(duplicateKeyRing, token, {
       ...expected,
-      nowMs: 1_800_000_000_000,
+      nowMs: expected.issuedAt * 1000,
     }),
     error => error.code === "TASK_ADMISSION_INVALID",
   );
@@ -310,7 +310,7 @@ test("rejects unknown and inconsistent Ed25519 JWK metadata", async () => {
     await assert.rejects(
       verifyTaskAdmissionGrant(JSON.stringify({ test: invalidJwk }), token, {
         ...expected,
-        nowMs: 1_800_000_000_000,
+        nowMs: expected.issuedAt * 1000,
       }),
       error => error.code === "TASK_ADMISSION_INVALID",
     );

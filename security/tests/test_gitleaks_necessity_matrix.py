@@ -260,6 +260,13 @@ const token = "synthetic-token-123";
 
 
 
+
+    def test_gitleaks_binary_is_pinned_to_private_repository_tools_directory(self):
+        self.assertEqual(
+            subject.GITLEAKS_BINARY,
+            subject.REPOSITORY_ROOT / ".tools" / "gitleaks",
+        )
+
     def test_private_gitleaks_executable_rejects_publicly_writable_directory(self):
         with tempfile.TemporaryDirectory() as root:
             tool_dir = pathlib.Path(root) / ".tools"

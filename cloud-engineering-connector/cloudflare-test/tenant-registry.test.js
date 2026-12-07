@@ -23,3 +23,16 @@ describe("TenantRegistry durable foundation", () => {
     });
   });
 });
+
+  it("reports all required SQLite integrity guards as present", async () => {
+    const registry = env.TENANT_REGISTRY.get(env.TENANT_REGISTRY.idFromName("staging"));
+    const integrity = await registry.inspectIntegrity();
+
+    expect(integrity).toEqual({
+      ready: true,
+      environment: "staging",
+      schemaVersion: 1,
+      missingTables: [],
+      missingTriggers: [],
+    });
+  });

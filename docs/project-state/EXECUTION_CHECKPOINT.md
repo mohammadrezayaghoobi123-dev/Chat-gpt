@@ -175,7 +175,7 @@ Next: verify the next exact-head scan after this checkpoint; then finalize the t
 
 ## Next safe action
 
-Reconcile the seven exact Gitleaks coordinates without broad suppressions: validate the six inherited findings against their source context and decide whether the new documentation SHA should be replaced by a durable GitHub permalink plus abbreviated display ref or retained under a line-scoped exception. Then rerun the full-history scan on the new exact head. Keep PR #606 Draft/Open and all protected surfaces unchanged. After the security baseline is understood, continue the Backend tenant-identity design proposal; do not implement tenant schema, auth, or RLS until the trusted identity issuer and legacy-row ownership policy are proven.
+Treat the latest exact-head Full History result as FAILED_CLOSED: run `47761534004` on head `8c51fa58a3592368a1b48a121414c9b319159a44` scanned 7,435 commits (~22.44 MB), found seven generic-api-key matches, and stopped at the baseline gate. The PR-diff scan and all 204 merge-resolution scans (203 eligible) completed successfully, but do not override the failed history baseline. Do not add broad suppressions or claim a clean scan. Continue identity feasibility work only as documentation; no tenant auth/schema/RLS implementation until a real issuer, tenant granularity and legacy ownership policy are evidenced and approved.
 
 
 ## Backend tenant identity and RLS design decomposition — 2026-12-07
@@ -190,3 +190,13 @@ Reconcile the seven exact Gitleaks coordinates without broad suppressions: valid
 - Registry MB-CAP-002 now links the design proposal. The PR change set is now expected to contain 12 documentation files; fetch live PR metadata for the exact head.
 - The last observed scan failure remains run `47760289906` on the prior head `31902cace86b09d53b7f7b73cb3994d7e7f9e47b` (seven findings). The latest design/registry/checkpoint commits require a fresh exact-head scan; do not carry the old result forward or claim PASS.
 - Next: verify current PR head and scan; continue with a separate hostile review of identity-issuer feasibility and the legacy-data inventory before any code changes.
+
+
+## Cross-repository tenant issuer feasibility — 2026-12-07
+
+- Backend PR #19 candidate tree inventory: 212 paths, recursive tree not truncated. No tenant directory, tenant registry, identity issuer, membership resolver, JWT/JWKS verifier or principal mapping module was present. The only paths matching tenant/identity/auth/membership/principal/directory were `infra/src/auth.js` and `infra/test/auth.test.js`.
+- Backend `infra/.env.example` contains one `BRAIN_API_TOKEN`; `infra/src/auth.js` validates that one configured Bearer token and does not create principal/tenant context.
+- MCP Hub PR #58 candidate tree inventory: 57 paths, recursive tree not truncated; no tenant/identity/auth/membership/principal/directory path was present. Hub `.env.example` defines one `BRAIN_API_KEY` and explicitly says it must equal Backend API_TOKEN; `src/brain/client.ts` forwards that process-wide key as Bearer authorization.
+- GitHub code search for `TenantDirectory` and tenant identity/membership terms returned no matches in the inspected repositories. This does not exclude an external identity provider outside these repositories.
+- Conclusion: no trusted tenant issuer is evidenced in the inspected Backend and MCP Hub trees. Current integration is one shared service credential. Do not invent a TenantDirectory adapter or infer identity from MCP tool arguments/source.user_id. T0 remains blocked pending exact external issuer evidence or an owner-approved issuer design.
+- Updated the tenant identity/RLS proposal with this bounded inventory and implementation consequence. It remains PROPOSAL ONLY; no Backend/HUB code, contract, migration, credential, Main, Staging or Production change.

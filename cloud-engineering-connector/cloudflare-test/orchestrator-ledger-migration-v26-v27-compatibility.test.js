@@ -167,6 +167,30 @@ describe("OrchestratorLedger v26/v27 migration identity reconciliation", () => {
     });
   });
 
+  it("fails closed when a Lease-v26 marker loses all Lease artifacts despite complete Admission keyset state", async () => {
+    const ledger = ledgerFor("migration-v26-v27-missing-lease-artifacts");
+    await runInDurableObject(ledger, async instance => {
+      const sql = instance.ctx.storage.sql;
+      dropLeaseRenewalObjects(sql);
+
+      expectMigration(sql, 26, "Lease-renewal");
+      expectAdmissionKeysetIntegrity(sql);
+
+      let error;
+      try {
+        instance.ensureSchema();
+      } catch (caught) {
+        error = caught;
+      }
+      expect(error).toBeInstanceOf(Error);
+      expect(error.code).toBe("LEDGER_SCHEMA_CORRUPT");
+      expect(tableExists(sql, "orchestrator_lease_renewal_receipts")).toBe(false);
+      expect(sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_schema_migrations WHERE version=26",
+      ).one().count).toBe(1);
+    });
+  });
+
   it("recognizes the legacy candidate-v26 keyset shape and adds Lease receipts without losing keyset state", async () => {
     const ledger = ledgerFor("migration-v26-v27-candidate-v26");
     await runInDurableObject(ledger, async instance => {

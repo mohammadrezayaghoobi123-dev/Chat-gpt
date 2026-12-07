@@ -327,6 +327,21 @@ def reachable_commit_ids(repo_root: pathlib.Path) -> set[str]:
     it fails closed so an allowlist is never labelled obsolete on partial data.
     """
     try:
+        shallow = subprocess.run(
+            ["git", "rev-parse", "--is-shallow-repository"],
+            cwd=repo_root,
+            env=_clean_git_environment(),
+            capture_output=True,
+            text=True,
+            encoding="ascii",
+            errors="strict",
+            check=False,
+            timeout=30,
+        )
+        if shallow.returncode != 0 or shallow.stdout.strip() != "false":
+            raise RuntimeError(
+                "Git ref reachability census requires a complete, non-shallow history"
+            )
         result = subprocess.run(
             ["git", "rev-list", "--all"],
             cwd=repo_root,

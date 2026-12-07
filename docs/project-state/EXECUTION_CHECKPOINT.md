@@ -131,7 +131,7 @@ Next: verify the next exact-head scan after this checkpoint; then finalize the t
 
 ## Live continuation checkpoint — 2026-12-07
 
-- Current PR #606 head after evidence-only revalidation updates: `92a563cb0792e129d0a33d2732d223ffa01f8b6b`.
+- PR #606 head immediately before this checkpoint refresh: `92a563cb0792e129d0a33d2732d223ffa01f8b6b`. This checkpoint update itself advances the branch; always fetch live PR metadata for the current head SHA.
 - PR #606 remains OPEN / DRAFT / UNMERGED, based on Main `c17d5385a62d2d1ea3be7ff7577b52be7ffafb8b`; changed-file count is now 10, all documentation.
 - Added and read back `docs/project-state/LIVE_REVALIDATION_2026-12-07.md` (blob `f62b060802053898a8f349529739150cd13ee53d`). It records live PR refs, OpenClaw source removals, stale PR metadata/body discrepancies, the exact-head Full History result on the preceding SHA, and the semantic-search cross-repository contract mismatch.
 - Full History Secret Scan run `47723117910` on prior exact head `a22e08e15ba2bcd922e14d0e4561574c2cdfda29` failed closed with six historical baseline findings after 7,411 commits. Merge-resolution coverage was complete (204 merges, 203 eligible, 0 unsupported, 0 unscanned). Findings are pinned to historical test/metadata coordinates; logs did not expose matched secret material.
@@ -141,3 +141,6 @@ Next: verify the next exact-head scan after this checkpoint; then finalize the t
 - No Main, Production, protected runtime contract, secret, live resource, deployment, or merge was changed or authorized.
 - Next: revalidate latest exact-head workflow evidence; reconcile PR #561/#584 descriptions and refs; refresh registry candidate SHAs; continue Backend/MCP Hub tenant isolation and missing-tool audit; then define atomic implementation units. Keep all PRs Draft/Open.
 
+
+
+- Workflow lookup for the pre-checkpoint head `92a563cb0792e129d0a33d2732d223ffa01f8b6b` returned no PR-triggered run at observation time. No exact-head scan result is claimed for the commit that writes this checkpoint; fetch live PR metadata and workflow runs before any security/readiness conclusion.

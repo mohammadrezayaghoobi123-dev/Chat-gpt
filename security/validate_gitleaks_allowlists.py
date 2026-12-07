@@ -47,8 +47,10 @@ EXPECTED_LINE_EXCEPTIONS = {
     "Historical allowlist-manifest metadata line 261; synthetic test policy data, not a credential.": ("b571508615f5527871083100ec08c68d764e88fe", "security/tests/test_gitleaks_allowlist_integrity.py", 261),
     "Public Backend auth-middleware Git blob identifier in historical project-state audit line 112.": ("3694e1ada1f02acead5eba2e3343153489c00f60", "docs/project-state/LIVE_REVALIDATION_2026-12-07.md", 112),
     "Historical signer assertion code identifier line 222 (95910c4e); not a credential.": ("95910c4e8fce4906359eda2593573464c79f88ea", "cloud-engineering-connector/identity/tenant-directory-signer-assertion.js", 222),
+    "Historical synthetic Gitleaks allowlist behavior fixture line 11 (61b8d4cb); deterministic test data, not a credential.": ("61b8d4cbab25414695f51fc1569b9e7f2155f003", "security/tests/test_gitleaks_allowlist_behavior.sh", 11),
+    "Historical synthetic Gitleaks allowlist behavior fixture line 11 (3c54bb9e); deterministic test data, not a credential.": ("3c54bb9e2c7e211c70dfaa1597ad7372e73186c1", "security/tests/test_gitleaks_allowlist_behavior.sh", 11),
 }
-EXPECTED_ALLOWLIST_COUNT = 40
+EXPECTED_ALLOWLIST_COUNT = 42
 TRUSTED_BASELINE_COMMIT = "919b19ca3d3887352cdef06b03c668ead04fbce7"
 
 

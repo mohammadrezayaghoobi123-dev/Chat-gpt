@@ -249,7 +249,7 @@ const token = "synthetic-token-123";
                 with self.assertRaises(SystemExit):
                     subject.main()
 
-    def test_cli_rejects_manifest_outside_repository_root(self):
+    def test_cli_rejects_manifest_path_override(self):
         argv = [
             "gitleaks_necessity_matrix.py",
             "--manifest", "/tmp/attacker-controlled-manifest.json",
@@ -290,7 +290,7 @@ const token = "synthetic-token-123";
 
 
     def test_cli_rejects_repository_and_config_path_overrides(self):
-        for option, value in (("--repo-root", "/tmp/attacker-repository"), ("--config", "/tmp/attacker-config.toml")):
+        for option, value in (("--repo-root", "/tmp"), ("--config", "/tmp/attacker-config.toml")):
             with self.subTest(option=option):
                 with mock.patch.object(sys, "argv", ["gitleaks_necessity_matrix.py", option, value]):
                     with self.assertRaises(SystemExit):

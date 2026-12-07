@@ -2,10 +2,10 @@
 set -Eeuo pipefail
 umask 077
 
-GITLEAKS_BIN="$PWD/.tools/gitleaks"
+GITLEAKS_BIN="${GITLEAKS_BIN:-$PWD/.tools/gitleaks}"
 PYTHON_BIN="${PYTHON_BIN:-python3}"
 VALIDATOR_SCRIPT="${VALIDATOR_SCRIPT:-security/validate_gitleaks_allowlists.py}"
-NECESSITY_MANIFEST="$PWD/security/gitleaks-necessity-manifest.json"
+NECESSITY_MANIFEST="${NECESSITY_MANIFEST:-$PWD/security/gitleaks-necessity-manifest.json}"
 TEMP_ROOT="${TMPDIR:-${RUNNER_TEMP:-/tmp}}"
 workspace="$(mktemp -d "${TEMP_ROOT%/}/gitleaks-history.XXXXXXXX")"
 full_report="$workspace/full-history-redacted.json"

@@ -67,11 +67,11 @@ set -euo pipefail
 validator="$1"
 shift
 if [[ "$validator" == *"gitleaks_necessity_matrix.py" ]]; then
-  if [[ "$*" == *"--manifest"* ]]; then
+  if [[ "$*" == *"--discover-line-exceptions"* ]]; then
+    echo necessity-matrix-discovery >> "$CALL_LOG"
+  else
     echo necessity-matrix-run >> "$CALL_LOG"
     echo "NECESSITY_MATRIX_PASS test-double"
-  else
-    echo necessity-matrix-discovery >> "$CALL_LOG"
   fi
   exit "${NECESSITY_MATRIX_STATUS:-0}"
 fi

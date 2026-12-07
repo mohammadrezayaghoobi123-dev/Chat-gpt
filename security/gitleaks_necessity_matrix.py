@@ -96,9 +96,6 @@ def build_legacy_allowlist_matrix(config: dict, repo_root: pathlib.Path) -> list
         item for item in baseline_entries
         if item.get("description") not in EXPECTED_FIXTURES
     ]
-    baseline_by_description = {
-        item.get("description"): item for item in baseline_legacy
-    }
     legacy = baseline_legacy
     if len(baseline_legacy) != EXPECTED_LEGACY_ALLOWLISTS or len(legacy) != EXPECTED_LEGACY_ALLOWLISTS:
         raise ValueError("trusted baseline must contain exactly 15 active legacy allowlists")
@@ -615,8 +612,8 @@ def main() -> int:
                     f"necessary={summary['legacy_allowlists_proven']} "
                     f"redundant_candidates={len(summary['redundant_candidates'])} "
                     f"reachable_commits={summary['reachable_commit_count']} "
-                    f"necessity_scans={summary['total_necessity_scans']} "
-                f"full_workflow_scans={1 + summary['total_necessity_scans']}"
+                        f"necessity_scans={summary['total_necessity_scans']} "
+                    f"full_workflow_scans={1 + summary['total_necessity_scans']}"
                 )
                 for item in summary["redundant_candidates"]:
                     print("REDUNDANT_ALLOWLIST_CANDIDATE " + json.dumps(

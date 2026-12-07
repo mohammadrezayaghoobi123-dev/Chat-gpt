@@ -378,12 +378,13 @@ describe("Platform Admission durable intent queue", () => {
     expect(status.grant_token).toBeNull();
     const retained = await runInDurableObject(queue, instance =>
       instance.ctx.storage.sql.exec(
-        "SELECT scheduler_assertion, directory_receipt, expected_json, result_json, " +
+        "SELECT admission_id, scheduler_assertion, directory_receipt, expected_json, result_json, " +
         "idempotency_key, input_hash, task_json " +
         "FROM platform_admission_intents WHERE intent_id=?",
         second.intentId,
       ).one(),
     );
+    expect(retained.admission_id).toBeNull();
     expect(retained.scheduler_assertion).toBeNull();
     expect(retained.directory_receipt).toBeNull();
     expect(retained.expected_json).toBeNull();

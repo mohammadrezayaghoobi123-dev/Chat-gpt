@@ -25,6 +25,7 @@ const TASK_KEYS = Object.freeze([
   "taskId", "tenantId", "title", "updatedAt", "version",
 ]);
 const MAX_PENDING_INTENTS = 5_000;
+const MAX_TERMINAL_RESULT_BYTES = 4_096;
 
 function jsonError(status, code, message) {
   return Response.json({ error: { code, message } }, {
@@ -300,7 +301,10 @@ export class AdmissionIntentQueue extends DurableObject {
       sql.exec(
         "UPDATE platform_admission_intents SET status='BLOCKED', lease_token=NULL, " +
         "lease_until_ms=NULL, last_error_code='SCHEDULER_ATTEMPTS_EXHAUSTED', " +
-        "next_attempt_ms=0, updated_at=? WHERE status='PROCESSING' AND lease_until_ms <= ? " +
+        "next_attempt_ms=0, admission_id=NULL, expected_json=NULL, scheduler_assertion=NULL, " +
+        "directory_receipt=NULL, grant_token=NULL, grant_expires_at=NULL, " +
+        "idempotency_key='', input_hash='', task_json='{}', updated_at=? " +
+        "WHERE status='PROCESSING' AND lease_until_ms <= ? " +
         "AND attempt_count >= ?",
         nowMs, nowMs, MAX_ATTEMPTS,
       );
@@ -382,15 +386,20 @@ export class AdmissionIntentQueue extends DurableObject {
     if (!IDENTIFIER.test(intentId) || !IDENTIFIER.test(leaseToken) || !isRecord(result)) {
       throw new TypeError("Invalid intent completion.");
     }
+    const resultJson = canonicalJson(result);
+    if (new TextEncoder().encode(resultJson).byteLength > MAX_TERMINAL_RESULT_BYTES) {
+      throw new TypeError("Intent completion result exceeds the terminal metadata limit.");
+    }
     const now = Date.now();
     return this.ctx.storage.transactionSync(() => {
       const sql = this.ctx.storage.sql;
       const update = sql.exec(
         "UPDATE platform_admission_intents SET status='COMPLETED', result_json=?, lease_token=NULL, " +
-        "lease_until_ms=NULL, last_error_code=NULL, expected_json=NULL, scheduler_assertion=NULL, " +
-        "directory_receipt=NULL, grant_token=NULL, grant_expires_at=NULL, updated_at=? " +
+        "lease_until_ms=NULL, last_error_code=NULL, admission_id=NULL, expected_json=NULL, " +
+        "scheduler_assertion=NULL, directory_receipt=NULL, grant_token=NULL, grant_expires_at=NULL, " +
+        "idempotency_key='', input_hash='', task_json='{}', updated_at=? " +
         "WHERE intent_id=? AND status='PROCESSING' AND lease_token=?",
-        canonicalJson(result), now, intentId, leaseToken,
+        resultJson, now, intentId, leaseToken,
       );
       return Number(sql.exec("SELECT changes() AS count").one().count) === 1;
     });
@@ -410,6 +419,8 @@ export class AdmissionIntentQueue extends DurableObject {
       ).toArray()[0];
       if (!current) return false;
       const shouldRetry = retryable && current.attempt_count < MAX_ATTEMPTS;
+      const clearProofMaterial = clearProofs || !shouldRetry;
+      const clearTerminalPayload = !shouldRetry;
       const nextAttemptMs = shouldRetry
         ? now + Math.min(MAX_RETRY_BACKOFF_MS, 1000 * (2 ** Math.max(0, current.attempt_count - 1)))
         : 0;
@@ -421,11 +432,15 @@ export class AdmissionIntentQueue extends DurableObject {
         "scheduler_assertion=CASE WHEN ? THEN NULL ELSE scheduler_assertion END, " +
         "directory_receipt=CASE WHEN ? THEN NULL ELSE directory_receipt END, " +
         "grant_token=CASE WHEN ? THEN NULL ELSE grant_token END, " +
-        "grant_expires_at=CASE WHEN ? THEN NULL ELSE grant_expires_at END, updated_at=? " +
+        "grant_expires_at=CASE WHEN ? THEN NULL ELSE grant_expires_at END, " +
+        "idempotency_key=CASE WHEN ? THEN '' ELSE idempotency_key END, " +
+        "input_hash=CASE WHEN ? THEN '' ELSE input_hash END, " +
+        "task_json=CASE WHEN ? THEN '{}' ELSE task_json END, updated_at=? " +
         "WHERE intent_id=? AND status='PROCESSING' AND lease_token=?",
         shouldRetry ? "PENDING" : "BLOCKED", code, nextAttemptMs,
-        clearProofs ? 1 : 0, clearProofs ? 1 : 0, clearProofs ? 1 : 0,
-        clearProofs ? 1 : 0, clearProofs ? 1 : 0, clearProofs ? 1 : 0,
+        clearProofMaterial ? 1 : 0, clearProofMaterial ? 1 : 0, clearProofMaterial ? 1 : 0,
+        clearProofMaterial ? 1 : 0, clearProofMaterial ? 1 : 0, clearProofMaterial ? 1 : 0,
+        clearTerminalPayload ? 1 : 0, clearTerminalPayload ? 1 : 0, clearTerminalPayload ? 1 : 0,
         now, intentId, leaseToken,
       );
       return Number(sql.exec("SELECT changes() AS count").one().count) === 1;

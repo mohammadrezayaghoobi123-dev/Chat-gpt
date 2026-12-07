@@ -18,9 +18,11 @@
 - Idempotency is scoped by tenant, project, and the digest of the idempotency key. A second intent reusing a Task ID under a different idempotency key is rejected.
 - Claims are leased. Every proof write, Grant write, completion, and release is fenced by the current lease token.
 - Retryable failures use exponential backoff and stop after eight attempts. Terminal failures transition to `BLOCKED`.
+- Proofs, Grants, expected claims, Task payload, raw idempotency key, and operational input hash are cleared whenever an intent reaches COMPLETED or BLOCKED, including crash-recovery exhaustion. A terminal row retains only the tenant/project/task scope, intent ID, idempotency and payload digests, status, bounded result metadata, and failure code needed for replay/conflict handling.
+- Terminal completion metadata is capped at 4 KiB. Oversized results are rejected before the state transition.
+- Terminal rows are retained as compact idempotency tombstones; no time-based deletion is configured. A tombstone TTL must not be added until the client idempotency contract and Ledger's own idempotency-record retention are explicitly aligned. Until then, total tombstone growth remains an operational capacity risk and is a Staging measurement/release gate.
 - Queue admission is bounded to 5,000 pending or processing intents.
-- Proofs and Grants are cleared when an intent completes. A terminal failure can clear proof material explicitly.
-- The queue is a single global Durable Object. Capacity, throughput, contention, and recovery characteristics require staging load tests before production use.
+- The queue is a single global Durable Object. Capacity, throughput, contention, tombstone growth, and recovery characteristics require staging load tests before production use.
 
 ## Required bindings and configuration names
 

@@ -218,6 +218,35 @@ describe("OrchestratorLedger v26/v27 migration identity reconciliation", () => {
     });
   });
 
+  it("fails closed if Lease artifacts disappear after the one-time legacy v26 repair", async () => {
+    const ledger = ledgerFor("migration-v26-v27-repaired-legacy-artifacts-missing");
+    await runInDurableObject(ledger, async instance => {
+      const sql = instance.ctx.storage.sql;
+      dropLeaseRenewalObjects(sql);
+      dropAdmissionKeysetObjects(sql);
+      createCandidateV26KeysetShape(sql);
+
+      instance.ensureSchema();
+
+      expectMigration(sql, 27, "Platform Admission key trust state");
+      expectLeaseRenewalIntegrity(sql);
+      dropLeaseRenewalObjects(sql);
+
+      let error;
+      try {
+        instance.ensureSchema();
+      } catch (caught) {
+        error = caught;
+      }
+      expect(error).toBeInstanceOf(Error);
+      expect(error.code).toBe("LEDGER_SCHEMA_CORRUPT");
+      expect(tableExists(sql, "orchestrator_lease_renewal_receipts")).toBe(false);
+      expect(sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_schema_migrations WHERE version=27",
+      ).one().count).toBe(1);
+    });
+  });
+
   it("repeats initialization idempotently after both v26 and v27 are complete", async () => {
     const ledger = ledgerFor("migration-v26-v27-repeat");
     await runInDurableObject(ledger, async instance => {

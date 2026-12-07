@@ -791,13 +791,15 @@ jobs:
 
                   unicode_data = scanner(
                       "UnicodeData.txt",
+                      b"00A0;NO-BREAK SPACE;Zs;0;CS;<noBreak> 0020;;;;;N;;;;\n"
                       b"3400;<CJK Ideograph Extension A, First>;Lo;0;L;;;;;N;;;;;\n"
                       b"4DBF;<CJK Ideograph Extension A, Last>;Lo;0;L;;;;;N;;;;;\n",
                   )
-                  self.assertEqual(unicode_data["record_count"], 2)
-                  self.assertEqual(unicode_data["field_count_histogram"], {"15": 2})
+                  self.assertEqual(unicode_data["record_count"], 3)
+                  self.assertEqual(unicode_data["field_count_histogram"], {"15": 3})
                   self.assertEqual(unicode_data["first_marker_count"], 1)
                   self.assertEqual(unicode_data["last_marker_count"], 1)
+                  self.assertEqual(unicode_data["decomposition_max_code_points"], 1)
 
                   folding = scanner(
                       "CaseFolding.txt",

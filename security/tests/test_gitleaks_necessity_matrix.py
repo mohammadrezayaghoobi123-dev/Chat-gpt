@@ -241,8 +241,6 @@ const token = "synthetic-token-123";
     def test_cli_rejects_untrusted_gitleaks_binary_override(self):
         argv = [
             "gitleaks_necessity_matrix.py",
-            "--repo-root", str(ROOT),
-            "--config", str(ROOT / ".gitleaks.toml"),
             "--discover-line-exceptions",
             "--gitleaks-bin", "/tmp/attacker-controlled-gitleaks",
         ]
@@ -252,30 +250,13 @@ const token = "synthetic-token-123";
                     subject.main()
 
     def test_cli_rejects_manifest_outside_repository_root(self):
-        with tempfile.TemporaryDirectory() as outside:
-            manifest_path = pathlib.Path(outside) / "manifest.json"
-            manifest_path.write_text("{}", encoding="utf-8")
-            argv = [
-                "gitleaks_necessity_matrix.py",
-                "--repo-root", str(ROOT),
-                "--config", str(ROOT / ".gitleaks.toml"),
-                "--manifest", str(manifest_path),
-            ]
-            with mock.patch.object(sys, "argv", argv):
-                with mock.patch.object(
-                    subject,
-                    "run_full_matrix",
-                    return_value={
-                        "redundant_candidates": [],
-                        "line_exception_findings": 23,
-                        "legacy_allowlists_proven": 14,
-                        "reachable_commit_count": 8189,
-                        "total_necessity_scans": 15,
-                        "legacy_scans": [],
-                    },
-                ) as run_matrix:
-                    self.assertEqual(subject.main(), 1)
-                    run_matrix.assert_not_called()
+        argv = [
+            "gitleaks_necessity_matrix.py",
+            "--manifest", "/tmp/attacker-controlled-manifest.json",
+        ]
+        with mock.patch.object(sys, "argv", argv):
+            with self.assertRaises(SystemExit):
+                subject.main()
 
 
 
@@ -305,6 +286,15 @@ const token = "synthetic-token-123";
             validator = getattr(subject, "validate_private_executable", None)
             self.assertTrue(callable(validator), "private executable validation is required")
             self.assertEqual(validator(executable), executable.resolve())
+
+
+
+    def test_cli_rejects_repository_and_config_path_overrides(self):
+        for option, value in (("--repo-root", "/tmp/attacker-repository"), ("--config", "/tmp/attacker-config.toml")):
+            with self.subTest(option=option):
+                with mock.patch.object(sys, "argv", ["gitleaks_necessity_matrix.py", option, value]):
+                    with self.assertRaises(SystemExit):
+                        subject.main()
 
 
 

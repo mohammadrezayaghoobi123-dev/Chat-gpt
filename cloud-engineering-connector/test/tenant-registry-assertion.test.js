@@ -81,7 +81,9 @@ test("TenantRegistry assertion rejects expired, future-issued, malformed, and ta
       error => error.code === "TENANT_REGISTRY_ASSERTION_REJECTED",
     );
   }
-  const tampered = token.slice(0, -1) + (token.endsWith("A") ? "B" : "A");
+  const tamperedParts = token.split(".");
+  tamperedParts[3] = (tamperedParts[3][0] === "A" ? "B" : "A") + tamperedParts[3].slice(1);
+  const tampered = tamperedParts.join(".");
   await assert.rejects(
     verifyTenantRegistryAssertion(keySet, tampered, base, activePolicy),
     error => error.code === "TENANT_REGISTRY_ASSERTION_REJECTED",

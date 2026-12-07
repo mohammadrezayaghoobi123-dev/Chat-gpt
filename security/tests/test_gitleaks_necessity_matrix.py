@@ -34,7 +34,9 @@ class GitleaksNecessityMatrixTests(unittest.TestCase):
         source = self.repo_root / "tests" / "example.js"
         source.parent.mkdir(parents=True)
         source.write_text(
-            '// immutable source fixture\\nconst token = "synthetic-token-123";\\n',
+            """// immutable source fixture
+const token = "synthetic-token-123";
+""",
             encoding="utf-8",
         )
         subprocess.run(["git", "add", "tests/example.js"], cwd=self.repo_root, check=True)
@@ -125,7 +127,7 @@ class GitleaksNecessityMatrixTests(unittest.TestCase):
             "condition": "AND",
             "targetRules": ["generic-api-key"],
             "commits": [self.commit],
-            "paths": [r"^tests/example\\.js$"],
+            "paths": [r"^tests/example\.js$"],
             "regexTarget": "line",
             "regexes": [r'^const token = "synthetic-token-123";$'],
         }

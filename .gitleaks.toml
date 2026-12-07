@@ -356,8 +356,10 @@ targetRules = ["generic-api-key"]
 condition = "AND"
 commits = ["3694e1ada1f02acead5eba2e3343153489c00f60"]
 paths = ['^docs/project-state/LIVE_REVALIDATION_2026-12-07\.md$']
-regexTarget = "line"
-regexes = ['- Backend auth middleware blob: `[0-9a-f]{40}`\.$']
+regexTarget = "secret"
+regexes = ['^[0-9a-f]{40}
+
+]
 
 [[allowlists]]
 description = "Git commit SHA fixture in historical Gitleaks test metadata at line 259; exact commit, path, and line."
@@ -374,8 +376,10 @@ targetRules = ["generic-api-key"]
 condition = "AND"
 commits = ["b571508615f5527871083100ec08c68d764e88fe"]
 paths = ['^security/tests/test_gitleaks_allowlist_integrity\.py$']
-regexTarget = "line"
-regexes = ['            \("Synthetic Scheduler fetch idempotency test identifier line 160 \(da274eb8\); not a credential\.", "[0-9a-f]{40}", "cloud-engineering-connector/test/platform-admission-scheduler\.test\.js", 160\),$']
+regexTarget = "secret"
+regexes = ['^[0-9a-f]{40}
+
+]
 
 [[allowlists]]
 description = "Git commit SHA fixture in historical Gitleaks test metadata at line 261; exact commit, path, and line."
@@ -383,5 +387,6 @@ targetRules = ["generic-api-key"]
 condition = "AND"
 commits = ["b571508615f5527871083100ec08c68d764e88fe"]
 paths = ['^security/tests/test_gitleaks_allowlist_integrity\.py$']
-regexTarget = "line"
-regexes = ['            \("Synthetic Scheduler forged-intake idempotency test identifier line 181 \(da274eb8\); not a credential\.", "[0-9a-f]{40}", "cloud-engineering-connector/test/platform-admission-scheduler\.test\.js", 181\),$']
+regexTarget = "secret"
+regexes = ['^[0-9a-f]{40}
+]

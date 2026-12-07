@@ -25,6 +25,8 @@ const OUTBOX_RETRY_MAX_MS = 900_000;
 const SECRET_FIELD = /(?:secret|token|password|credential|api[_-]?key|private[_-]?key)/i;
 const LEGACY_ADMISSION_KEYSET_V26_DESCRIPTION =
   "Persist monotonic Platform Admission key trust state and signer keyset version in every Admission Receipt";
+const LEASE_RENEWAL_V26_DESCRIPTION =
+  "Consume Directory-signed Lease-renewal Permits atomically with Lease updates";
 
 function fail(message, code = "INVALID_INPUT") {
   return Object.assign(new TypeError(message), { code });
@@ -1948,12 +1950,26 @@ export class OrchestratorLedger extends DurableObject {
         sql.exec(
           "INSERT INTO orchestrator_schema_migrations (version, applied_at, description) VALUES (26, ?, ?)",
           Date.now(),
-          "Consume Directory-signed Lease-renewal Permits atomically with Lease updates",
+          LEASE_RENEWAL_V26_DESCRIPTION,
         );
       }
       const leaseRenewalAfter = inspectLeaseRenewalReceiptState(sql);
       if (!leaseRenewalAfter.complete) {
         throw fail("Ledger schema version 26 requires the exact immutable Lease-renewal receipt table, scope index, and all four integrity guards.", "LEDGER_SCHEMA_CORRUPT");
+      }
+      if (legacyCandidateV26) {
+        sql.exec(
+          "UPDATE orchestrator_schema_migrations SET description = ? " +
+            "WHERE version = 26 AND description = ?",
+          LEASE_RENEWAL_V26_DESCRIPTION,
+          LEGACY_ADMISSION_KEYSET_V26_DESCRIPTION,
+        );
+        const canonicalLeaseMigration = sql.exec(
+          "SELECT description FROM orchestrator_schema_migrations WHERE version = 26",
+        ).toArray()[0];
+        if (canonicalLeaseMigration?.description !== LEASE_RENEWAL_V26_DESCRIPTION) {
+          throw fail("Legacy v26 repair did not persist the canonical Lease-renewal migration identity.", "LEDGER_SCHEMA_CORRUPT");
+        }
       }
 
     });

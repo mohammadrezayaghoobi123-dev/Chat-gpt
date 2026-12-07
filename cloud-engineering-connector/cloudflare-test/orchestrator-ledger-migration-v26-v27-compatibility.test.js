@@ -203,7 +203,7 @@ describe("OrchestratorLedger v26/v27 migration identity reconciliation", () => {
 
       expectLeaseRenewalIntegrity(sql);
       expectAdmissionKeysetIntegrity(sql);
-      expectMigration(sql, 26, "Platform Admission key trust state");
+      expectMigration(sql, 26, "Lease-renewal");
       expectMigration(sql, 27, "Platform Admission key trust state");
       expect(sql.exec(
         "SELECT singleton, version, fingerprint, updated_at FROM orchestrator_admission_keyset_state",

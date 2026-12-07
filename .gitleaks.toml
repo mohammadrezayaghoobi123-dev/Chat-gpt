@@ -312,3 +312,58 @@ commits = ["e06a5cc6de17c3538916b687939899aa3e0b7915"]
 paths = ['''^cloud-engineering-connector/staging-release-contract\.js$''']
 regexTarget = "line"
 regexes = ['''^\s*export const STAGING_OAUTH_KV_NAMESPACE_ID = "4a2b689d12f34f3e8348720c0637589d";$''']
+
+
+[[allowlists]]
+description = "Synthetic Scheduler idempotency fixture line 118 (da274eb8)."
+targetRules = ["generic-api-key"]
+condition = "AND"
+commits = ["da274eb8ed472c543465205384df0572f37f6c0f"]
+paths = ['''^cloud-engineering-connector/test/platform-admission-scheduler\.test\.js$''']
+regexTarget = "line"
+regexes = ['''^\s*const idempotencyKey = "scheduler-idem-0001";$''']
+
+[[allowlists]]
+description = "Synthetic Scheduler idempotency fixture line 160 (da274eb8)."
+targetRules = ["generic-api-key"]
+condition = "AND"
+commits = ["da274eb8ed472c543465205384df0572f37f6c0f"]
+paths = ['''^cloud-engineering-connector/test/platform-admission-scheduler\.test\.js$''']
+regexTarget = "line"
+regexes = ['''^\s*const idempotencyKey = "scheduler-fetch-idem-0001";$''']
+
+[[allowlists]]
+description = "Synthetic Scheduler idempotency fixture line 181 (da274eb8)."
+targetRules = ["generic-api-key"]
+condition = "AND"
+commits = ["da274eb8ed472c543465205384df0572f37f6c0f"]
+paths = ['''^cloud-engineering-connector/test/platform-admission-scheduler\.test\.js$''']
+regexTarget = "line"
+regexes = ['''^\s*const idempotencyKey = "scheduler-forged-idem-0001";$''']
+
+[[allowlists]]
+description = "Historical allowlist-manifest metadata line 259; synthetic test policy data, not a credential."
+targetRules = ["generic-api-key"]
+condition = "AND"
+commits = ["b571508615f5527871083100ec08c68d764e88fe"]
+paths = ['''^security/tests/test_gitleaks_allowlist_integrity\.py$''']
+regexTarget = "line"
+regexes = ['''^\s*\("Synthetic Scheduler idempotency test identifier line 118 \(da274eb8\); not a credential\.", "da274eb8ed472c543465205384df0572f37f6c0f", "cloud-engineering-connector/test/platform-admission-scheduler\.test\.js", 118\),$''']
+
+[[allowlists]]
+description = "Historical allowlist-manifest metadata line 260; synthetic test policy data, not a credential."
+targetRules = ["generic-api-key"]
+condition = "AND"
+commits = ["b571508615f5527871083100ec08c68d764e88fe"]
+paths = ['''^security/tests/test_gitleaks_allowlist_integrity\.py$''']
+regexTarget = "line"
+regexes = ['''^\s*\("Synthetic Scheduler fetch idempotency test identifier line 160 \(da274eb8\); not a credential\.", "da274eb8ed472c543465205384df0572f37f6c0f", "cloud-engineering-connector/test/platform-admission-scheduler\.test\.js", 160\),$''']
+
+[[allowlists]]
+description = "Historical allowlist-manifest metadata line 261; synthetic test policy data, not a credential."
+targetRules = ["generic-api-key"]
+condition = "AND"
+commits = ["b571508615f5527871083100ec08c68d764e88fe"]
+paths = ['''^security/tests/test_gitleaks_allowlist_integrity\.py$''']
+regexTarget = "line"
+regexes = ['''^\s*\("Synthetic Scheduler forged-intake idempotency test identifier line 181 \(da274eb8\); not a credential\.", "da274eb8ed472c543465205384df0572f37f6c0f", "cloud-engineering-connector/test/platform-admission-scheduler\.test\.js", 181\),$''']

@@ -5,9 +5,12 @@ import sys
 import tempfile
 import tomllib
 import unittest
+from unittest import mock
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "security"))
+
+import gitleaks_necessity_matrix as subject
 
 from gitleaks_necessity_matrix import (
     EXPECTED_LEGACY_ALLOWLISTS,
@@ -233,6 +236,36 @@ const token = "synthetic-token-123";
         self.assertTrue(verify_legacy_allowlist_report([finding, finding], entry, self.repo_root))
         outside = dict(finding, Commit="b" * 40)
         self.assertTrue(verify_legacy_allowlist_report([outside], entry, self.repo_root))
+
+
+    def test_cli_rejects_untrusted_gitleaks_binary_override(self):
+        argv = [
+            "gitleaks_necessity_matrix.py",
+            "--repo-root", str(ROOT),
+            "--config", str(ROOT / ".gitleaks.toml"),
+            "--discover-line-exceptions",
+            "--gitleaks-bin", "/tmp/attacker-controlled-gitleaks",
+        ]
+        with mock.patch.object(sys, "argv", argv):
+            with mock.patch.object(subject, "run_discovery", return_value=[]):
+                with self.assertRaises(SystemExit):
+                    subject.main()
+
+    def test_cli_rejects_manifest_outside_repository_root(self):
+        with tempfile.TemporaryDirectory() as outside:
+            manifest_path = pathlib.Path(outside) / "manifest.json"
+            manifest_path.write_text("{}", encoding="utf-8")
+            argv = [
+                "gitleaks_necessity_matrix.py",
+                "--repo-root", str(ROOT),
+                "--config", str(ROOT / ".gitleaks.toml"),
+                "--manifest", str(manifest_path),
+            ]
+            with mock.patch.object(sys, "argv", argv):
+                with mock.patch.object(subject, "run_full_matrix") as run_matrix:
+                    self.assertEqual(subject.main(), 1)
+                    run_matrix.assert_not_called()
+
 
 
 if __name__ == "__main__":

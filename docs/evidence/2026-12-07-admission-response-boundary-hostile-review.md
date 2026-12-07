@@ -124,7 +124,36 @@ GitHub Actions:
 
 The workflow's Staging smoke job was skipped. Dry-run validation does not establish deployed Worker, Durable Object, binding, or Staging runtime parity.
 
-## 6. Residual boundaries and open work
+## 6. Finding D — deployed service chain is not proven wired
+
+**Severity: High for any claim of an end-to-end integrated admission path. Status: OPEN / NOT PROVEN.**
+
+The current source and Wrangler manifests do not show one complete, internally authenticated invocation path from the primary Worker through Directory Signer and Admission Signer to the Ledger.
+
+Evidence at the audited source snapshot:
+
+- Root `wrangler.toml` declares `main = "index.js"`; `index.js` exports the root `worker.js` as the default Worker.
+- The root `worker.js` tool dispatcher contains repository inspection/read, engineering standards, architecture review, and draft-PR operations. It contains no call to `env.ADMISSION_SIGNER`, no Directory Signer invocation, and no Task Admission route.
+- Root Wrangler declares `ADMISSION_SIGNER` with service target `chat-gpt111-admission-signer` (and `chat-gpt111-admission-signer-staging` in Staging).
+- The child Platform Admission Signer Wrangler declares its Worker name as `master-brain-platform-admission-signer` (and `master-brain-platform-admission-signer-staging` in Staging). These names do not match the root service targets.
+- Platform Admission Signer declares its `ISSUANCE_REGISTRY` Durable Object binding, but no `DIRECTORY_SIGNER` service binding.
+- Directory Signer declares its own Worker name and `TENANT_DIRECTORY` Durable Object binding, but no incoming service binding or route is declared in its checked Wrangler manifest.
+- The Admission Signer request schema requires a caller-supplied `directoryReceipt`; its worker does not invoke Directory Signer.
+
+This proves that the checked source/manifests do not yet demonstrate the intended call chain. It does **not** prove that no account-level route or external caller exists outside the inspected repository; those remain UNKNOWN until independently evidenced. The `ADMISSION_SIGNER` service target may also refer to an older or separately deployed Worker, but it is not the name declared by the child Signer manifest.
+
+### Required integration proof
+
+1. Approve an explicit call topology and service ownership: Scheduler → Directory Signer → Admission Signer → Ledger, including exact request/response contracts and trust boundaries.
+2. Identify the authoritative deployed Worker names for default and Staging. Align Wrangler service targets with those names, or document why a different target is intentional.
+3. Add the required Directory Signer binding at the correct caller, or demonstrate the authorized external caller and its identity/transport contract.
+4. Implement the internal call sequence without exposing an unauthenticated public route or accepting caller-substituted Directory receipts.
+5. Add integration tests using Service Binding stubs that prove the Scheduler assertion, Directory Receipt digest, Admission Grant, and Ledger request are bound to the same tenant/project/task/admission identifiers.
+6. Verify default and Staging service-binding parity with executable configuration checks and a non-production end-to-end smoke test.
+
+No speculative service rename, new public route, or unverified caller was added in this review. A binding-only change would not repair the missing invocation path and could connect the system to the wrong Worker.
+
+## 7. Residual boundaries and open work
 
 1. **Response-time semantics:** the final time-dependent checks occur synchronously after the last asynchronous operation and immediately before response construction. No software check can guarantee that a key remains valid at the exact instant a remote client receives bytes after the response has left the Worker. This review does not claim an atomic lock on wall-clock time or network delivery.
 2. **Runtime parity:** no live Worker, Durable Object, secret, Cloudflare setting, database, or artifact object was accessed or changed. Staging smoke remains UNKNOWN because it was skipped.
@@ -132,7 +161,7 @@ The workflow's Staging smoke job was skipped. Dry-run validation does not establ
 4. **Acceptance policy:** the same prior audit records authoritative, versioned acceptance-criteria resolution and exact-set enforcement as OPEN.
 5. The current evidence proves the tested response/Directory boundaries; it does not prove that the entire Master Brain integration or end-to-end Task → execution → immutable artifact → independent verification → Ledger settlement chain is complete.
 
-## 7. Safety boundary
+## 8. Safety boundary
 
 - PR #610 remains Open/Draft and unmerged.
 - No Main update, merge, Production deployment, or Staging deployment was performed.

@@ -1869,7 +1869,7 @@ export class OrchestratorLedger extends DurableObject {
     const admissionKeysetTriggerSql = new Map(
       admissionKeysetTriggers.map(row => [
         row.name,
-        String(row.sql ?? "").toLowerCase().replace(/\\s+/g, " ").trim(),
+        String(row.sql ?? "").toLowerCase().replace(/\s+/g, " ").trim(),
       ]),
     );
     const noDeleteGuard = admissionKeysetTriggerSql.get("orchestrator_admission_keyset_state_no_delete") ?? "";

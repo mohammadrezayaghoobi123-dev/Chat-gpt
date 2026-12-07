@@ -42,6 +42,10 @@ const token = "synthetic-token-123";
         )
         subprocess.run(["git", "add", "tests/example.js"], cwd=self.repo_root, check=True)
         subprocess.run(["git", "commit", "-qm", "add synthetic source fixture"], cwd=self.repo_root, check=True)
+        self.initial_branch = subprocess.run(
+            ["git", "branch", "--show-current"], cwd=self.repo_root,
+            text=True, capture_output=True, check=True,
+        ).stdout.strip()
         self.commit = subprocess.run(
             ["git", "rev-parse", "HEAD"], cwd=self.repo_root,
             text=True, capture_output=True, check=True,
@@ -65,7 +69,7 @@ const token = "synthetic-token-123";
         ).stdout.strip()
         self.assertIn(orphan_commit, reachable_commit_ids(self.repo_root))
 
-        subprocess.run(["git", "checkout", "-q", "main"], cwd=self.repo_root, check=True, capture_output=True)
+        subprocess.run(["git", "checkout", "-q", self.initial_branch], cwd=self.repo_root, check=True, capture_output=True)
         subprocess.run(["git", "branch", "-D", "temporary-orphan"], cwd=self.repo_root, check=True, capture_output=True)
         after_delete = reachable_commit_ids(self.repo_root)
         self.assertIn(self.commit, after_delete)

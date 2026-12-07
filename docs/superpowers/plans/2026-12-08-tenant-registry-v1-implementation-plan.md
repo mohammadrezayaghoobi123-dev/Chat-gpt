@@ -107,7 +107,7 @@
 - Modify: `cloud-engineering-connector/cloudflare-test/tenant-registry.test.js`
 
 **Interfaces:**
-- `createSnapshot({environment, scope, filterVersion, pageSize, now})` creates a bounded immutable manifest.
+- `insertSnapshotManifestTx({environment, scope, filterVersion, pageSize, now})` is an internal transaction-only helper called by run admission; no standalone administrative snapshot endpoint is added.
 - `listSnapshotPage({snapshotId, cursor, environment, scope, filterVersion, pageSize, now})` validates all cursor claims before reading item rows.
 - Snapshot header and items are immutable; expiry is derived from timestamps, not a mutable snapshot state field.
 

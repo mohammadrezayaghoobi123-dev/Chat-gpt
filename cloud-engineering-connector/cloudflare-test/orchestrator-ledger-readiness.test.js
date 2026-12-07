@@ -237,6 +237,35 @@ it("rejects a weakened Admission keyset trigger even when its expected name exis
   });
 });
 
+it("rolls back all v26 keyset schema objects when the migration marker write fails", async () => {
+  const ledger = ledgerFor("readiness-v26-keyset-migration-rollback");
+  await runInDurableObject(ledger, async instance => {
+    const sql = instance.ctx.storage.sql;
+    sql.exec("DELETE FROM orchestrator_schema_migrations WHERE version = 26");
+    sql.exec("DROP TABLE orchestrator_admission_keyset_state");
+    sql.exec(
+      "CREATE TRIGGER fail_v26_migration_marker BEFORE INSERT ON orchestrator_schema_migrations " +
+        "WHEN NEW.version = 26 BEGIN SELECT RAISE(ABORT, 'INJECTED_V26_MIGRATION_FAILURE'); END",
+    );
+
+    expect(() => instance.ensureSchema()).toThrow();
+    expect(sql.exec(
+      "SELECT name FROM sqlite_master WHERE type='table' AND name='orchestrator_admission_keyset_state'",
+    ).toArray()).toHaveLength(0);
+    expect(sql.exec(
+      "SELECT version FROM orchestrator_schema_migrations WHERE version = 26",
+    ).toArray()).toHaveLength(0);
+
+    sql.exec("DROP TRIGGER fail_v26_migration_marker");
+    instance.ensureSchema();
+    expect(instance.ping()).toMatchObject({
+      ok: true,
+      schemaVersion: 26,
+      storage: { admissionKeysetIntegrity: true },
+    });
+  });
+});
+
 it("initializes coordinated TenantDirectory v11 lifecycle beside Ledger v26", async () => {
   const tenantDirectory = env.TENANT_DIRECTORY.get(
     env.TENANT_DIRECTORY.idFromName("tenant-directory-v11-ledger-v25-integration"),
@@ -256,6 +285,6 @@ it("initializes coordinated TenantDirectory v11 lifecycle beside Ledger v26", as
 
   const ledger = ledgerFor("tenant-directory-v11-ledger-v25-integration");
   await runInDurableObject(ledger, async instance => {
-    expect(instance.ping().schemaVersion).toBeGreaterThanOrEqual(24);
+    expect(instance.ping().schemaVersion).toBe(26);
   });
 });

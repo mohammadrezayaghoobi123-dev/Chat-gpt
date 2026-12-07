@@ -159,6 +159,175 @@ jobs:
                   "nul_byte_count": data.count(b"\x00"),
               }
 
+          def raw_text_record_metrics(path, data):
+              if not isinstance(data, bytes):
+                  raise TypeError("raw text record input must be bytes")
+              if path not in REQUIRED:
+                  raise ValueError("raw text record path is not in the source allowlist")
+
+              property_files = {
+                  "PropList.txt",
+                  "DerivedCoreProperties.txt",
+                  "DerivedAge.txt",
+                  "extracted/DerivedGeneralCategory.txt",
+                  "DerivedNormalizationProps.txt",
+              }
+              if path in property_files:
+                  format_kind = "property_intervals"
+              elif path == "UnicodeData.txt":
+                  format_kind = "unicode_data_records"
+              elif path == "CaseFolding.txt":
+                  format_kind = "case_folding_records"
+              elif path == "NormalizationTest.txt":
+                  format_kind = "normalization_test_records"
+              else:
+                  format_kind = "release_metadata"
+
+              if data:
+                  lines = re.split(rb"\r\n|\r|\n", data)
+                  if data.endswith((b"\n", b"\r")):
+                      lines.pop()
+              else:
+                  lines = []
+
+              result = {
+                  "format_kind": format_kind,
+                  "physical_line_count": len(lines),
+                  "record_count": 0,
+                  "blank_line_count": 0,
+                  "comment_only_line_count": 0,
+                  "directive_line_count": 0,
+                  "inline_comment_record_count": 0,
+                  "field_count_histogram": {},
+                  "range_record_count": 0,
+                  "max_record_byte_length": 0,
+              }
+              field_histogram = {}
+              property_counts = {}
+              status_counts = {}
+              mapping_max_code_points = {}
+              mapping_max_bytes = {}
+              column_max_code_points = [0, 0, 0, 0, 0]
+              column_max_bytes = [0, 0, 0, 0, 0]
+              first_marker_count = 0
+              last_marker_count = 0
+              decomposition_max_code_points = 0
+              decomposition_max_bytes = 0
+              incomplete_record_count = 0
+
+              def ascii_label(value):
+                  try:
+                      return value.decode("ascii")
+                  except UnicodeDecodeError:
+                      return "NON_ASCII"
+
+              for line in lines:
+                  stripped = line.strip()
+                  if not stripped:
+                      result["blank_line_count"] += 1
+                      continue
+                  if stripped.startswith(b"#"):
+                      result["comment_only_line_count"] += 1
+                      continue
+                  if path == "NormalizationTest.txt" and stripped.startswith(b"@"):
+                      result["directive_line_count"] += 1
+                      continue
+
+                  has_comment = b"#" in line
+                  payload = line.split(b"#", 1)[0].strip()
+                  if not payload:
+                      result["comment_only_line_count"] += 1
+                      continue
+                  if has_comment:
+                      result["inline_comment_record_count"] += 1
+
+                  result["record_count"] += 1
+                  result["max_record_byte_length"] = max(
+                      result["max_record_byte_length"], len(payload)
+                  )
+
+                  fields = [field.strip() for field in payload.split(b";")]
+                  if path == "CaseFolding.txt" and fields and fields[-1] == b"":
+                      fields.pop()
+                  if path == "NormalizationTest.txt" and fields and fields[-1] == b"":
+                      fields.pop()
+
+                  field_count = len(fields)
+                  field_histogram[str(field_count)] = field_histogram.get(str(field_count), 0) + 1
+
+                  if path in property_files:
+                      if fields and b".." in fields[0]:
+                          result["range_record_count"] += 1
+                      if len(fields) >= 2 and fields[1]:
+                          label = ascii_label(fields[1])
+                          property_counts[label] = property_counts.get(label, 0) + 1
+                      else:
+                          incomplete_record_count += 1
+
+                  elif path == "UnicodeData.txt":
+                      if field_count >= 2:
+                          if fields[1].endswith(b", First>"):
+                              first_marker_count += 1
+                          if fields[1].endswith(b", Last>"):
+                              last_marker_count += 1
+                      if field_count >= 6 and fields[5]:
+                          sequence = fields[5].split()
+                          decomposition_max_code_points = max(
+                              decomposition_max_code_points, len(sequence)
+                          )
+                          decomposition_max_bytes = max(
+                              decomposition_max_bytes, len(fields[5])
+                          )
+                      if field_count != 15:
+                          incomplete_record_count += 1
+
+                  elif path == "CaseFolding.txt":
+                      if field_count >= 3:
+                          status = ascii_label(fields[1])
+                          status_counts[status] = status_counts.get(status, 0) + 1
+                          mapping = fields[2]
+                          sequence_length = len(mapping.split())
+                          mapping_max_code_points[status] = max(
+                              mapping_max_code_points.get(status, 0), sequence_length
+                          )
+                          mapping_max_bytes[status] = max(
+                              mapping_max_bytes.get(status, 0), len(mapping)
+                          )
+                      else:
+                          incomplete_record_count += 1
+
+                  elif path == "NormalizationTest.txt":
+                      if field_count < 5:
+                          incomplete_record_count += 1
+                          continue
+                      for column_index, value in enumerate(fields[:5]):
+                          sequence_length = len(value.split())
+                          column_max_code_points[column_index] = max(
+                              column_max_code_points[column_index], sequence_length
+                          )
+                          column_max_bytes[column_index] = max(
+                              column_max_bytes[column_index], len(value)
+                          )
+
+              result["field_count_histogram"] = dict(sorted(field_histogram.items()))
+              result["incomplete_record_count"] = incomplete_record_count
+              if path in property_files:
+                  result["property_value_counts"] = dict(sorted(property_counts.items()))
+                  result["distinct_property_value_count"] = len(property_counts)
+              elif path == "UnicodeData.txt":
+                  result["first_marker_count"] = first_marker_count
+                  result["last_marker_count"] = last_marker_count
+                  result["decomposition_max_code_points"] = decomposition_max_code_points
+                  result["decomposition_max_bytes"] = decomposition_max_bytes
+              elif path == "CaseFolding.txt":
+                  result["status_counts"] = dict(sorted(status_counts.items()))
+                  result["mapping_max_code_points_by_status"] = dict(sorted(mapping_max_code_points.items()))
+                  result["mapping_max_bytes_by_status"] = dict(sorted(mapping_max_bytes.items()))
+              elif path == "NormalizationTest.txt":
+                  result["column_max_code_points"] = column_max_code_points
+                  result["column_max_bytes"] = column_max_bytes
+              return result
+
           def execution_id():
               return "unicode18:" + ":".join((
                   os.environ.get("GITHUB_RUN_ID", "UNKNOWN"),
@@ -870,11 +1039,13 @@ jobs:
                       if total > MAX_TOTAL:
                           raise ValueError("aggregate direct-source size limit exceeded")
                       raw_structure = raw_structure_metrics(body)
+                      record_metrics = raw_text_record_metrics(path, body)
                       header_result = validate_text_source(path, body)
                       direct[path] = body
                       meta["sha256"] = hashlib.sha256(body).hexdigest()
                       meta["header_validation"] = header_result
                       meta["raw_structure"] = raw_structure
+                      meta["raw_record_metrics"] = record_metrics
                       direct_meta[path] = meta
                       report["files"].append({
                           "relative_path": path,

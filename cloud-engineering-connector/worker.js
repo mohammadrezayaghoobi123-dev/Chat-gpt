@@ -256,7 +256,7 @@ async function handleTenantDirectoryControl(request,env){
   if(!Number.isSafeInteger(limit)||limit<1||limit>50)return tenantControlError("invalid_reconciliation_limit",400);
   try{
    const reconciliation=await directory.reconcileMembershipRevocations({tenantId,limit,after:body.after??null});
-   return json({accepted:true,tenantId,reconciliation},200);
+   return json({accepted:true,tenantId,reconciliation},reconciliation.failed>0||reconciliation.pending>0||reconciliation.hasMore?202:200);
   }catch{return tenantControlError("tenant_directory_reconciliation_failed",502)}
  }
  if(body.action==="revoke"){

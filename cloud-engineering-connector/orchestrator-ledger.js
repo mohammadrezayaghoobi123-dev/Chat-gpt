@@ -1837,7 +1837,7 @@ export class OrchestratorLedger extends DurableObject {
         sql.exec(
           "INSERT INTO orchestrator_schema_migrations (version, applied_at, description) VALUES (27, ?, ?)",
           Date.now(),
-          "Consume Directory-signed Lease-renewal Permits atomically with Lease updates",
+          "Add canonical immutable Lease-renewal receipt storage and integrity guards",
         );
       }
       const leaseRenewalTable = sql.exec(

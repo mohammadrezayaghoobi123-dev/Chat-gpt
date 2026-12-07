@@ -869,6 +869,11 @@ jobs:
                   self.assertIsNotNone(allowed)
                   self.assertEqual(allowed.full_url, request.full_url)
 
+              def test_content_length_requires_ascii_decimal_digits(self):
+                  for value in ("+12", "-12", "12.0", "1e1", "١٢", ""):
+                      with self.subTest(value=value), self.assertRaisesRegex(ValueError, "invalid Content-Length"):
+                          validate_content_length(value, 12)
+
               def test_tls_context_requires_certificate_and_hostname_verification(self):
                   self.assertEqual(TLS_CONTEXT.verify_mode, ssl.CERT_REQUIRED)
                   self.assertTrue(TLS_CONTEXT.check_hostname)

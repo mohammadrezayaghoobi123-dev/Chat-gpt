@@ -124,13 +124,9 @@ The parent-only Lease files comprise a single authority chain. Removing or repla
 - `docs/evidence/2026-12-07-cross-repository-contract-audit.md`
 - `docs/superpowers/plans/2026-12-07-master-brain-atomic-integration-candidate.md`
 
-**Security scan support (3):**
-- `.gitleaks.toml`
-- `security/tests/test_full_history_scan_orchestration.py`
-- `security/tests/test_gitleaks_allowlist_integrity.py`
-- `security/validate_gitleaks_allowlists.py`
+The repository-level Gitleaks policy, full-history orchestration tests, allowlist-integrity tests and validator are **not candidate-only paths** in this merge-base comparison; do not copy them as part of the 36-path port. Re-run the existing policy and scans on the integrated branch instead.
 
-These categories total 36 candidate-only paths when the exact merge-base path set is used. Documentation-only candidate records are historical evidence; they must not be copied as current status without revalidation.
+The exact groups above total 36 candidate-only paths. Documentation-only candidate records are historical evidence; they must not be copied as current status without revalidation.
 
 ## 4. Dependency-ordered integration sequence
 

@@ -10,7 +10,7 @@ import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "security"))
-from validate_gitleaks_allowlists import EXPECTED_FIXTURES, EXPECTED_LINE_EXCEPTIONS, _source_fixture_line, validate_config
+from validate_gitleaks_allowlists import EXPECTED_FIXTURES, EXPECTED_LINE_EXCEPTIONS, RETIRED_LEGACY_ALLOWLISTS, TRUSTED_BASELINE_COMMIT, _source_fixture_line, validate_config
 
 
 class GitleaksAllowlistIntegrityTests(unittest.TestCase):
@@ -53,6 +53,30 @@ class GitleaksAllowlistIntegrityTests(unittest.TestCase):
                     mutate(target)
                     self.assertTrue(validate_config(changed, ROOT), label)
 
+    def test_exact_redundant_legacy_allowlist_is_retired_and_cannot_be_reintroduced(self):
+        self.assertEqual(len(RETIRED_LEGACY_ALLOWLISTS), 1)
+        current_descriptions = {
+            entry.get("description") for entry in self.config.get("allowlists", [])
+        }
+        baseline_result = subprocess.run(
+            ["git", "show", f"{TRUSTED_BASELINE_COMMIT}:.gitleaks.toml"],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        baseline = tomllib.loads(baseline_result.stdout)
+        baseline_entries = {
+            entry.get("description"): entry
+            for entry in baseline.get("allowlists", [])
+        }
+        for description, expected_entry in RETIRED_LEGACY_ALLOWLISTS.items():
+            with self.subTest(description=description):
+                self.assertNotIn(description, current_descriptions)
+                self.assertEqual(baseline_entries.get(description), expected_entry)
+                reintroduced = copy.deepcopy(self.config)
+                reintroduced["allowlists"].append(copy.deepcopy(expected_entry))
+                self.assertTrue(validate_config(reintroduced, ROOT))
 
 
     def test_legacy_main_allowlists_cannot_be_widened(self):
@@ -245,7 +269,7 @@ class GitleaksAllowlistIntegrityTests(unittest.TestCase):
             for description, (commit, path, line_number) in EXPECTED_LINE_EXCEPTIONS.items()
         ]
         entries = {entry.get("description"): entry for entry in self.config.get("allowlists", [])}
-        self.assertEqual(len(self.config.get("allowlists", [])), 42)
+        self.assertEqual(len(self.config.get("allowlists", [])), 41)
         self.assertEqual(len(specs), len({description for description, *_ in specs}))
         for description, commit, path, line_number in specs:
             with self.subTest(description=description):
@@ -338,7 +362,7 @@ class GitleaksAllowlistIntegrityTests(unittest.TestCase):
 
 
     def test_trusted_baseline_is_an_immutable_main_commit(self):
-        from validate_gitleaks_allowlists import TRUSTED_BASELINE_COMMIT, EXPECTED_FIXTURES
+        from validate_gitleaks_allowlists import TRUSTED_BASELINE_COMMIT, EXPECTED_FIXTURES, RETIRED_LEGACY_ALLOWLISTS
 
         self.assertRegex(TRUSTED_BASELINE_COMMIT, r"^[0-9a-f]{40}$")
         result = subprocess.run(
@@ -356,6 +380,11 @@ class GitleaksAllowlistIntegrityTests(unittest.TestCase):
             if entry.get("description") not in EXPECTED_FIXTURES
         ]
         self.assertEqual(len(legacy_allowlists), 15)
+        for description, expected_entry in RETIRED_LEGACY_ALLOWLISTS.items():
+            self.assertIn(expected_entry, baseline_allowlists)
+            self.assertNotIn(description, {
+                entry.get("description") for entry in self.config.get("allowlists", [])
+            })
 
 if __name__ == "__main__":
     unittest.main()

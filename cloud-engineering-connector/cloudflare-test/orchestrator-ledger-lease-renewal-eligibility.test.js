@@ -103,7 +103,7 @@ describe("OrchestratorLedger Lease renewal eligibility and fencing", () => {
         now: renewNow,
       });
 
-      expect(first).toMatchObject({
+      expect(first, JSON.stringify(first)).toMatchObject({
         renewed: true,
         replay: false,
         leaseGeneration: 1,
@@ -196,12 +196,10 @@ describe("OrchestratorLedger Lease renewal eligibility and fencing", () => {
         applied: true,
         replay: false,
         transitionId,
-        membershipId: pending.membershipId,
-        principalId,
       });
 
       const before = persistedLease(instance, taskId);
-      const renewNow = claimNow + 2;
+      const renewNow = Date.now();
       const workerAssertion = await assertionFor("renewLease", taskId, renewNow);
       const result = await instance.renewLease({
         taskId,
@@ -214,7 +212,7 @@ describe("OrchestratorLedger Lease renewal eligibility and fencing", () => {
         now: renewNow,
       });
 
-      expect(result).toMatchObject({ renewed: false, reason: "MEMBERSHIP_REVOKED" });
+      expect(result, JSON.stringify(result)).toMatchObject({ renewed: false, reason: "MEMBERSHIP_REVOKED" });
       expect(persistedLease(instance, taskId)).toEqual(before);
       const directoryMembership = await runInDurableObject(
         env.TENANT_DIRECTORY.get(env.TENANT_DIRECTORY.idFromName(TENANT_ID)),

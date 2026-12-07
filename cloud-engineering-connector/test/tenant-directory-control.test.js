@@ -242,3 +242,62 @@ test("Tenant Directory reconciliation reports incomplete work as accepted but no
   assert.equal(body.reconciliation.pending, 1);
   assert.equal(body.reconciliation.hasMore, true);
 });
+
+test("Tenant Directory control plane returns pending unknown state after a Ledger outage", async () => {
+  let reconciliationCalls = 0;
+  const env = baseEnv({
+    ORCHESTRATOR_LEDGER: {
+      idFromName: value => value,
+      get: () => { throw new Error("synthetic Ledger outage"); },
+    },
+    TENANT_DIRECTORY: {
+      idFromName: value => value,
+      get: () => ({
+        async beginMembershipRevocation(input) {
+          return {
+            pending: true, replay: false, tenantId: input.tenantId,
+            principalId: input.principalId, transitionId: input.transitionId,
+            transitionAssertion: "signed-transition-assertion",
+          };
+        },
+        async reconcileMembershipRevocations() {
+          reconciliationCalls += 1;
+          throw new Error("reconciliation must wait for Ledger recovery");
+        },
+      }),
+    },
+  });
+  const response = await worker.fetch(request({
+    action: "revoke", tenantId, principalId: "principal-control-2",
+    expectedVersion: 2, transitionId: "transition-control-2",
+  }), env);
+  assert.equal(response.status, 202);
+  assert.deepEqual(await response.json(), {
+    accepted: true,
+    tenantId,
+    revocation: {
+      pending: true, replay: false, principalId: "principal-control-2",
+      transitionId: "transition-control-2",
+    },
+    ledger: { applied: "unknown" },
+    reconciliation: null,
+  });
+  assert.equal(reconciliationCalls, 0);
+});
+
+test("Tenant Directory control plane refuses browser-origin requests before state access", async () => {
+  let directoryCalls = 0;
+  const env = baseEnv({
+    TENANT_DIRECTORY: {
+      idFromName: value => value,
+      get: () => { directoryCalls += 1; throw new Error("must not access Directory"); },
+    },
+  });
+  const req = request({ action: "reconcile", tenantId });
+  const headers = new Headers(req.headers);
+  headers.set("origin", "https://attacker.example");
+  const response = await worker.fetch(new Request(req, { headers }), env);
+  assert.equal(response.status, 403);
+  assert.deepEqual(await response.json(), { error: "forbidden_origin" });
+  assert.equal(directoryCalls, 0);
+});

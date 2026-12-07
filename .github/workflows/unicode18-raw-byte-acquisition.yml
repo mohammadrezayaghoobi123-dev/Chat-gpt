@@ -34,6 +34,7 @@ jobs:
           import os
           import re
           import stat
+          import tempfile
           import sys
           import time
           import unittest
@@ -357,6 +358,26 @@ jobs:
                   self.assertIsInstance(failure, RuntimeError)
                   self.assertIn("all report sinks failed", str(failure))
                   require_report_delivery({"stdout": "EMITTED", "summary": "FAILED"})
+
+              def test_persist_report_file_writes_atomic_json_with_delivery_metadata(self):
+                  result = None
+                  error = None
+                  with tempfile.TemporaryDirectory() as root:
+                      with patch.dict(os.environ, {"RUNNER_TEMP": root}):
+                          try:
+                              result = persist_report_file(
+                                  {"status": "BLOCKED", "unicode_version": VERSION},
+                                  {"stdout": "EMITTED", "summary": "FAILED"},
+                              )
+                          except Exception as exc:
+                              error = exc
+                      self.assertIsNone(error, "report persistence raised unexpectedly")
+                      self.assertEqual(result["status"], "WRITTEN")
+                      with open(result["path"], "r", encoding="utf-8") as handle:
+                          stored = json.load(handle)
+                  self.assertEqual(stored["report_delivery"]["stdout"], "EMITTED")
+                  self.assertEqual(stored["report_delivery"]["summary"], "FAILED")
+                  self.assertEqual(stored["unicode_version"], VERSION)
 
               def test_failure_report_does_not_mask_original_acquisition_exception(self):
                   original = RuntimeError("original acquisition failure")

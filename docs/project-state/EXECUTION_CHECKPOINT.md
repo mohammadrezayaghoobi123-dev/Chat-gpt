@@ -228,3 +228,17 @@ Refined architecture conclusion:
 - Coordinate-level source review confirmed the three scheduler values in `da274eb8...` are synthetic idempotency test identifiers and the three references in `b5715086...` are test-manifest metadata for those identifiers. The seventh finding at `LIVE_REVALIDATION_2026-12-07.md:112` is a 40-character Git blob SHA embedded in descriptive source-reference text. These are currently classified as probable false positives/source metadata, not proven credential leaks; scanner baseline remains failed.
 - PR-diff scan passed and merge-resolution scan completed 204/204 (203 eligible; zero unsupported/unscanned). The six inherited matches have exact narrow allowlist entries in the separate PR #603 candidate's `.gitleaks.toml`, but those entries are not in PR #606's base/branch config (PR #606 base is Main `c17d5385...`). Do not copy/duplicate them or claim they apply to #606. PR #606 also contains the one documentation-line finding in its own history.
 - No allowlist change or history rewrite is authorized here. Resolve the security-policy dependency deliberately; keep PR #606 Draft/Open/Unmerged and do not claim clean history.
+
+
+## OAuth/OIDC claim correction — hostile review, 2026-12-07
+
+A hostile review found wording that could conflate the existing Cloudflare OAuth 2.1 provider wrapper with an OIDC identity verifier. Corrected the Backend tenant proposal.
+
+Pinned evidence at Chat-gpt Main `c17d5385a62d2d1ea3be7ff7577b52be7ffafb8b`:
+- `cloud-engineering-connector/identity/oauth-provider.js` blob `a05ae52df029e3d4e6644a4c21e1470086248ec7` constructs an OAuth 2.1 authorization-server wrapper using `@cloudflare/workers-oauth-provider`.
+- Its default `/authorize` handler returns HTTP 503; its source comment explicitly states that upstream OIDC sign-in is not implemented.
+- `cloud-engineering-connector/worker.js` does not import or call `createOAuthProvider`; no repository call site was found.
+- `tenant-context.js` supports an OIDC issuer+subject-shaped principal only when supplied by an injected trusted authenticator. This is a context contract, not an OIDC verifier.
+- Current Worker authentication remains one shared `MCP_AUTH_TOKEN` mapped to `service:shared-mcp-bearer`.
+
+Corrected architecture statement: an actual upstream identity authority and verifier must be selected and implemented; the existing OAuth wrapper is not that authority. Do not describe OIDC authentication as already scaffolded or present. No code, issuer, key, API contract, migration or deployment was changed.

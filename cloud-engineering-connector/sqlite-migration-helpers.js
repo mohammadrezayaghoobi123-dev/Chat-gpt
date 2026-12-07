@@ -7,6 +7,37 @@ function sqlIdentifier(value, field) {
   return value;
 }
 
+export function applyIndexMigration(ctx, {
+  migrationTable,
+  version,
+  statement,
+  description,
+}) {
+  const migrationTableName = sqlIdentifier(migrationTable, "migrationTable");
+  const indexMatch = typeof statement === "string" &&
+    statement.match(/^CREATE INDEX IF NOT EXISTS ([A-Za-z_][A-Za-z0-9_]*) ON /);
+  if (!Number.isSafeInteger(version) || version < 1 || !indexMatch ||
+      statement.includes(";") || typeof description !== "string" || description.length < 1) {
+    throw new TypeError("Invalid idempotent index migration definition.");
+  }
+
+  const sql = ctx.storage.sql;
+  ctx.storage.transactionSync(() => {
+    const applied = sql.exec(
+      "SELECT version FROM " + migrationTableName + " WHERE version=?",
+      version,
+    ).toArray()[0];
+    if (applied) return;
+    sql.exec(statement);
+    sql.exec(
+      "INSERT INTO " + migrationTableName + "(version, applied_at, description) VALUES(?, ?, ?)",
+      version,
+      Date.now(),
+      description,
+    );
+  });
+}
+
 export function applyNullableUniqueColumnMigration(ctx, {
   migrationTable,
   version,
@@ -22,7 +53,7 @@ export function applyNullableUniqueColumnMigration(ctx, {
   const indexName = sqlIdentifier(index, "index");
   if (!Number.isSafeInteger(version) || version < 1 ||
       !Array.isArray(indexColumns) || indexColumns.length < 1 ||
-      indexColumns.some(name => !SQL_IDENTIFIER.test(name)) ||
+      indexColumns.some(name => typeof name !== "string" || !SQL_IDENTIFIER.test(name)) ||
       !indexColumns.includes(columnName) ||
       (description !== null && (typeof description !== "string" || description.length < 1))) {
     throw new TypeError("Invalid nullable unique-column migration definition.");

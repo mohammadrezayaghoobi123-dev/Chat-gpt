@@ -373,6 +373,19 @@ function isAdmissionKeyUsable(status, nowMs) {
     (status?.status === "verify_only" && status.verifyOnlyUntil > nowMs);
 }
 
+// Synchronous commit-boundary check. Cryptographic proof verification is done
+// during preflight; time-dependent key status must be re-evaluated at commit.
+export function isTaskAdmissionKeyUsableAt(publicKeySet, statusSet, keyId, nowMs) {
+  try {
+    if (typeof keyId !== "string" || !KEY_ID.test(keyId) ||
+        !Number.isSafeInteger(nowMs) || nowMs < 1) return false;
+    const trusted = parseKeyStatusSet(publicKeySet, statusSet, nowMs);
+    return isAdmissionKeyUsable(trusted.statuses[keyId], nowMs);
+  } catch {
+    return false;
+  }
+}
+
 export async function taskAdmissionKeysetFingerprint(publicKeySet, statusSet, nowMs = Date.now()) {
   try {
     const policy = parseKeyStatusSet(publicKeySet, statusSet, nowMs);

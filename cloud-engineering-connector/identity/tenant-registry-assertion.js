@@ -6,7 +6,7 @@ const CLOCK_SKEW_SECONDS = 5;
 const MAX_VERIFY_OVERLAP_MS = 30 * 24 * 60 * 60 * 1000;
 const IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const KID = /^[A-Za-z0-9_-]{1,32}$/;
-const HEX_KEY = /^[a-fA-F0-9]{64,128}$/;
+const HEX_KEY = /^(?:[a-fA-F0-9]{2}){32,64}$/;
 const ENVIRONMENTS = new Set(["staging", "production"]);
 const OPERATIONS = new Set([
   "registerTenant",

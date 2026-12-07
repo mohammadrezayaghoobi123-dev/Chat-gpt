@@ -22,7 +22,7 @@ const REQUIRED_TRIGGER_SQL = {
 const REQUIRED_TABLES_SET = new Set(REQUIRED_TABLES);
 
 function normalizeSchemaSql(value) {
-  return String(value ?? "").replace(/\\s+/g, " ").trim().replace(/;$/, "").toLowerCase();
+  return String(value ?? "").replace(/\s+/g, " ").trim().replace(/;$/, "").toLowerCase();
 }
 
 export function inspectTenantRegistrySchemaObjects(objects) {

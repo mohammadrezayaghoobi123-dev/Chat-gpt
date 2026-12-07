@@ -1465,6 +1465,29 @@ jobs:
           }
           trap finalize_shell_report EXIT
 
+          validate_media_type() {
+            local expected="$1"
+            local actual="$2"
+            actual="${actual%%;*}"
+            actual="${actual,,}"
+            case "$expected:$actual" in
+              zip:application/zip|zip:application/octet-stream|zip:application/x-zip-compressed) return 0 ;;
+              text:text/plain|text:application/octet-stream) return 0 ;;
+              *) return 1 ;;
+            esac
+          }
+
+          validate_content_length() {
+            local declared="$1"
+            local received="$2"
+            case "$declared" in
+              ""|*[!0-9]*) return 1 ;;
+            esac
+            [ "${#declared}" -le 10 ] || return 1
+            local numeric=$((10#$declared))
+            [ "$numeric" -eq "$received" ]
+          }
+
           measure_structure() {
             local label="$1"
             local file_path="$2"
@@ -1863,6 +1886,27 @@ jobs:
           PY
           }
 
+          test_transfer_metadata() {
+            validate_media_type zip application/zip || return 1
+            validate_media_type zip application/octet-stream || return 1
+            validate_media_type zip application/x-zip-compressed || return 1
+            validate_media_type text text/plain || return 1
+            validate_media_type text application/octet-stream || return 1
+            if validate_media_type zip text/plain; then return 1; fi
+            if validate_media_type text application/zip; then return 1; fi
+            if validate_media_type text application/x-zip-compressed; then return 1; fi
+            if validate_media_type zip text/html; then return 1; fi
+            if validate_media_type unknown application/octet-stream; then return 1; fi
+            validate_content_length 729 729 || return 1
+            validate_content_length 000729 729 || return 1
+            if validate_content_length +729 729; then return 1; fi
+            if validate_content_length 729x 729; then return 1; fi
+            if validate_content_length 729 728; then return 1; fi
+          }
+
+          stage="transfer_metadata_tests"
+          test_transfer_metadata
+
           stage="raw_record_metrics_tests"
           test_record_metrics
 
@@ -1932,10 +1976,10 @@ jobs:
             test "$status" = "200"
             test "$effective" = "$url"
             test "$verify_result" = "0"
-            case "$expected:$content_type" in
-              zip:application/zip*|zip:application/octet-stream*|text:text/plain*|text:application/octet-stream*) ;;
-              *) echo "unexpected content type for $url: $content_type" >&2; exit 1 ;;
-            esac
+            validate_media_type "$expected" "$content_type" || {
+              echo "unexpected content type for $url: $content_type" >&2
+              exit 1
+            }
             actual="$(wc -c < "$destination" | tr -d ' ')"
             test "$actual" = "$size"
             test "$actual" -gt 0
@@ -1945,7 +1989,10 @@ jobs:
             if [ -z "$declared" ]; then
               declared="NOT_SUPPLIED"
             else
-              test "$declared" = "$actual"
+              validate_content_length "$declared" "$actual" || {
+                echo "invalid or mismatched Content-Length for $url" >&2
+                exit 1
+              }
             fi
             stage="transfer_evidence_recording:$url"
             printf 'TRANSFER\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$url" "$status" "$actual" "$declared" "$content_type" "$verify_result" "$started/$finished"

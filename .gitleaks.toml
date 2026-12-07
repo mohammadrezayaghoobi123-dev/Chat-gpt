@@ -357,9 +357,7 @@ condition = "AND"
 commits = ["3694e1ada1f02acead5eba2e3343153489c00f60"]
 paths = ['^docs/project-state/LIVE_REVALIDATION_2026-12-07\.md$']
 regexTarget = "secret"
-regexes = ['^[0-9a-f]{40}
-
-]
+regexes = ['^[0-9a-f]{40}$']
 
 [[allowlists]]
 description = "Git commit SHA fixture in historical Gitleaks test metadata at line 259; exact commit, path, and line."
@@ -377,9 +375,7 @@ condition = "AND"
 commits = ["b571508615f5527871083100ec08c68d764e88fe"]
 paths = ['^security/tests/test_gitleaks_allowlist_integrity\.py$']
 regexTarget = "secret"
-regexes = ['^[0-9a-f]{40}
-
-]
+regexes = ['^[0-9a-f]{40}$']
 
 [[allowlists]]
 description = "Git commit SHA fixture in historical Gitleaks test metadata at line 261; exact commit, path, and line."
@@ -388,5 +384,4 @@ condition = "AND"
 commits = ["b571508615f5527871083100ec08c68d764e88fe"]
 paths = ['^security/tests/test_gitleaks_allowlist_integrity\.py$']
 regexTarget = "secret"
-regexes = ['^[0-9a-f]{40}
-]
+regexes = ['^[0-9a-f]{40}$']

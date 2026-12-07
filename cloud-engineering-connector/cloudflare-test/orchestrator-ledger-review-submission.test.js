@@ -1,6 +1,6 @@
 import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { canonicalJson, sha256Canonical } from "../orchestrator-protocol.js";
 import { createAgentWorkerAssertion } from "../orchestrator-worker-identity.js";
 import { createTaskWithAdmission } from "./task-admission-test-helper.js";

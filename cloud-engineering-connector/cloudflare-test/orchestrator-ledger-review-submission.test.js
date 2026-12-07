@@ -1079,6 +1079,32 @@ membershipAssertion: context.membershipAssertion,
     });
   });
 
+  it("authenticates reviewer and membership before revealing whether a review request exists", async () => {
+    const ledger = env.ORCHESTRATOR_LEDGER.get(
+      env.ORCHESTRATOR_LEDGER.idFromName("completion-review-auth-before-request-lookup"),
+    );
+    await runInDurableObject(ledger, async instance => {
+      const context = await createReviewContext(instance, "auth-before-request-lookup");
+      const invalidReviewerAssertion = "not-a-valid-reviewer-assertion";
+      const invoke = reviewRequestId => instance.submitCompletionReview({
+        reviewRequestId,
+        reviewerId: REVIEWER_ID,
+        reviewerAssertion: invalidReviewerAssertion,
+        membershipAssertion: context.membershipAssertion,
+        reviewReport: context.supportedReport,
+        now: Date.now(),
+      });
+
+      const existingRequest = await invoke(context.reviewRequestId);
+      const missingRequest = await invoke(context.reviewRequestId + "-missing");
+      expect(existingRequest).toEqual({
+        submitted: false,
+        reason: "AUTHENTICATED_REVIEWER_REQUIRED",
+      });
+      expect(missingRequest).toEqual(existingRequest);
+    });
+  });
+
   it("rejects invalid completion evidence before consuming Reviewer JTI or mutating Ledger state", async () => {
     const ledger = env.ORCHESTRATOR_LEDGER.get(
       env.ORCHESTRATOR_LEDGER.idFromName("completion-review-invalid-evidence-attestation"),

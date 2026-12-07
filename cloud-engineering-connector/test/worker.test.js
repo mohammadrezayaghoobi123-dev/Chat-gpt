@@ -1126,11 +1126,16 @@ test("task_submit interoperates with the real Scheduler HTTP intake handler",asy
   description:"The actual Scheduler HTTP intake must verify the Root Worker HMAC contract.",
   idempotency_key:"cross-service-idem-001"
  };
+ const schedulerServiceBinding={
+  fetch:request=>scheduler.fetch(request,{
+   PLATFORM_ADMISSION_INTAKE_SECRET:secret,
+   ADMISSION_INTENT_QUEUE:queueBinding
+  })
+ };
  const response=await worker.fetch(rpc("tools/call",{name:"task_submit",arguments:args}),{
   ...env,
   PLATFORM_ADMISSION_INTAKE_SECRET:secret,
-  PLATFORM_ADMISSION_SCHEDULER:scheduler,
-  ADMISSION_INTENT_QUEUE:queueBinding
+  PLATFORM_ADMISSION_SCHEDULER:schedulerServiceBinding,
  });
  assert.equal(response.status,200);
  const rpcBody=await response.json();

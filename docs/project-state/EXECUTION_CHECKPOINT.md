@@ -176,3 +176,16 @@ Next: verify the next exact-head scan after this checkpoint; then finalize the t
 ## Next safe action
 
 Reconcile the seven exact Gitleaks coordinates without broad suppressions: validate the six inherited findings against their source context and decide whether the new documentation SHA should be replaced by a durable GitHub permalink plus abbreviated display ref or retained under a line-scoped exception. Then rerun the full-history scan on the new exact head. Keep PR #606 Draft/Open and all protected surfaces unchanged. After the security baseline is understood, continue the Backend tenant-identity design proposal; do not implement tenant schema, auth, or RLS until the trusted identity issuer and legacy-row ownership policy are proven.
+
+
+## Backend tenant identity and RLS design decomposition — 2026-12-07
+
+- Inspected Backend PR #19 candidate source: `infra/src/auth.js`, `infra/src/index.js`, and `infra/migrations/002_brain_entries_contract.sql`.
+- Confirmed the authentication middleware validates one shared Bearer token and does not resolve a principal or tenant. `source.user_id` remains caller-supplied metadata.
+- Confirmed the BrainEntry route layer mixes a transaction for create with direct `pool.query()` calls for recent/search/stats/delete. Search count/result and parallel stats queries would not share a transaction-local tenant context.
+- Confirmed migration #002 has no tenant ownership or RLS and the idempotency key is globally unique.
+- Added `docs/project-state/BACKEND_TENANT_IDENTITY_AND_RLS_DESIGN_PROPOSAL_2026-12-07.md` on this PR branch. It defines two candidate trusted identity mechanisms, explicit owner decisions, transaction-local context requirements, RLS/runtime-role constraints, legacy-row quarantine, tenant-scoped idempotency, route coverage, adversarial tests and stop conditions.
+- The design is PROPOSAL ONLY. No mechanism, tenant granularity, issuer, legacy-row disposition, API contract change, source implementation, migration, database operation, credential, MCP delete tool, Main, Staging or Production action is approved or performed.
+- Registry MB-CAP-002 now links the design proposal. The PR change set is now expected to contain 12 documentation files; fetch live PR metadata for the exact head.
+- The last observed scan failure remains run `47760289906` on the prior head `31902cace86b09d53b7f7b73cb3994d7e7f9e47b` (seven findings). The latest design/registry/checkpoint commits require a fresh exact-head scan; do not carry the old result forward or claim PASS.
+- Next: verify current PR head and scan; continue with a separate hostile review of identity-issuer feasibility and the legacy-data inventory before any code changes.

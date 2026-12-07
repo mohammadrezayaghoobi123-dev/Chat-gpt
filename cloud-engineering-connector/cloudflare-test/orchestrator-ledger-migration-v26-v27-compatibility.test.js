@@ -210,6 +210,49 @@ describe("OrchestratorLedger v26/v27 migration identity reconciliation", () => {
     });
   });
 
+  it("fails closed when the Lease-renewal scope index has the correct name but the wrong definition", async () => {
+    const ledger = ledgerFor("migration-v26-v27-wrong-lease-index");
+    await runInDurableObject(ledger, async instance => {
+      const sql = instance.ctx.storage.sql;
+      sql.exec("DROP INDEX orchestrator_lease_renewal_receipts_by_scope");
+      sql.exec(
+        "CREATE INDEX orchestrator_lease_renewal_receipts_by_scope " +
+          "ON orchestrator_lease_renewal_receipts(task_id)",
+      );
+
+      let error;
+      try {
+        instance.ensureSchema();
+      } catch (caught) {
+        error = caught;
+      }
+      expect(error).toBeInstanceOf(Error);
+      expect(error.code).toBe("LEDGER_SCHEMA_CORRUPT");
+    });
+  });
+
+  it("fails closed when a Lease-renewal immutability trigger keeps its name but loses its guard", async () => {
+    const ledger = ledgerFor("migration-v26-v27-wrong-lease-trigger");
+    await runInDurableObject(ledger, async instance => {
+      const sql = instance.ctx.storage.sql;
+      sql.exec("DROP TRIGGER orchestrator_lease_renewal_receipts_no_update");
+      sql.exec(
+        "CREATE TRIGGER orchestrator_lease_renewal_receipts_no_update " +
+          "BEFORE UPDATE ON orchestrator_lease_renewal_receipts " +
+          "BEGIN SELECT 1; END",
+      );
+
+      let error;
+      try {
+        instance.ensureSchema();
+      } catch (caught) {
+        error = caught;
+      }
+      expect(error).toBeInstanceOf(Error);
+      expect(error.code).toBe("LEDGER_SCHEMA_CORRUPT");
+    });
+  });
+
   it("fails closed when the legacy candidate-v26 marker exists but keyset guards are incomplete", async () => {
     const ledger = ledgerFor("migration-v26-v27-partial-candidate-v26");
     await runInDurableObject(ledger, async instance => {

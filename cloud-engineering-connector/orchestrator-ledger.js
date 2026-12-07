@@ -1877,10 +1877,13 @@ export class OrchestratorLedger extends DurableObject {
         admissionKeysetBefore.complete,
       );
       if (
-        (leaseRenewalMigrationBefore && !leaseRenewalCompleteBefore && !legacyCandidateV26) ||
+        (leaseRenewalMigrationBefore && !legacyCandidateV26 && (
+          !leaseRenewalCompleteBefore ||
+          leaseRenewalMigrationBefore.description !== LEASE_RENEWAL_V26_DESCRIPTION
+        )) ||
         (!leaseRenewalMigrationBefore && (leaseRenewalArtifactsBefore || admissionKeysetBefore.present))
       ) {
-        throw fail("Ledger schema version 26 has an ambiguous or incomplete migration shape.", "LEDGER_SCHEMA_CORRUPT");
+        throw fail("Ledger schema version 26 has an ambiguous migration identity or incomplete shape.", "LEDGER_SCHEMA_CORRUPT");
       }
       sql.exec(`CREATE TABLE IF NOT EXISTS orchestrator_lease_renewal_receipts (
         lease_renewal_reservation_id TEXT PRIMARY KEY NOT NULL,

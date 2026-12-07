@@ -1,0 +1,206 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import worker from "../worker.js";
+import { verifyTenantDirectoryAdminAssertion } from "../identity/tenant-directory-assertion.js";
+
+const token = "tenant-directory-control-token-".padEnd(48, "x");
+const keySet = JSON.stringify({ control: "a".repeat(64) });
+const tenantId = "tenant-control-test";
+const request = (body, authorization = "Bearer " + token) => new Request(
+  "https://example.test/admin/tenant-directory",
+  {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      ...(authorization ? { authorization } : {}),
+      "cf-connecting-ip": "203.0.113.20",
+    },
+    body: JSON.stringify(body),
+  },
+);
+function baseEnv(overrides = {}) {
+  return {
+    TENANT_DIRECTORY_CONTROL_TOKEN: token,
+    TENANT_DIRECTORY_CONTROL_TENANTS: JSON.stringify([tenantId]),
+    TENANT_DIRECTORY_ADMIN_ASSERTION_KEYS: keySet,
+    TENANT_DIRECTORY_ADMIN_ASSERTION_ACTIVE_KID: "control",
+    MCP_RATE_LIMITER: { limit: async () => ({ success: true }) },
+    TENANT_DIRECTORY: {
+      idFromName: value => value,
+      get: () => ({
+        async beginMembershipRevocation(input) {
+          return {
+            pending: true,
+            replay: false,
+            tenantId: input.tenantId,
+            principalId: input.principalId,
+            transitionId: input.transitionId,
+            transitionAssertion: "signed-transition-assertion",
+          };
+        },
+        async reconcileMembershipRevocations(input) {
+          return {
+            examined: 1, finalized: 1, pending: 0, failed: 0,
+            hasMore: false, nextCursor: null,
+            results: [{ transitionId: input.after?.transitionId ?? "transition-control-1", status: "FINALIZED" }],
+          };
+        },
+      }),
+    },
+    ORCHESTRATOR_LEDGER: {
+      idFromName: value => value,
+      get: () => ({
+        async applyMembershipRevocationFence(input) {
+          assert.equal(input.transitionAssertion, "signed-transition-assertion");
+          return { applied: true, replay: false, transitionId: "transition-control-1" };
+        },
+      }),
+    },
+    ...overrides,
+  };
+}
+
+test("Tenant Directory control plane fails closed when its dedicated credential is absent", async () => {
+  const response = await worker.fetch(request({ action: "reconcile", tenantId }), {
+    ...baseEnv(),
+    TENANT_DIRECTORY_CONTROL_TOKEN: undefined,
+  });
+  assert.equal(response.status, 503);
+  assert.deepEqual(await response.json(), { error: "tenant_directory_control_not_configured" });
+});
+
+test("Tenant Directory control plane rejects missing credentials before touching tenant state", async () => {
+  let directoryCalls = 0;
+  const env = baseEnv({
+    TENANT_DIRECTORY: {
+      idFromName: value => value,
+      get: () => {
+        directoryCalls += 1;
+        throw new Error("Directory must not be accessed before authentication");
+      },
+    },
+  });
+  const response = await worker.fetch(request({ action: "reconcile", tenantId }, null), env);
+  assert.equal(response.status, 401);
+  assert.deepEqual(await response.json(), { error: "unauthorized" });
+  assert.equal(directoryCalls, 0);
+});
+
+test("Tenant Directory control plane rejects tenants outside the explicit credential scope", async () => {
+  let directoryCalls = 0;
+  const env = baseEnv({
+    TENANT_DIRECTORY: {
+      idFromName: value => value,
+      get: () => {
+        directoryCalls += 1;
+        throw new Error("Out-of-scope tenant must not be accessed");
+      },
+    },
+  });
+  const response = await worker.fetch(request({ action: "reconcile", tenantId: "tenant-outside-scope" }), env);
+  assert.equal(response.status, 403);
+  assert.deepEqual(await response.json(), { error: "tenant_scope_denied" });
+  assert.equal(directoryCalls, 0);
+});
+
+test("Tenant Directory control plane signs and executes a revoke transition before reconciliation", async () => {
+  let applied = 0;
+  let reconciled = 0;
+  let verifiedAssertion;
+  const env = baseEnv({
+    TENANT_DIRECTORY: {
+      idFromName: value => value,
+      get: () => ({
+        async beginMembershipRevocation(input) {
+          verifiedAssertion = await verifyTenantDirectoryAdminAssertion(
+            keySet,
+            input.assertion,
+            {
+              subject: "tenant-directory-provisioner",
+              operation: "beginMembershipRevocation",
+              tenantId,
+              projectId: null,
+              nowMs: input.now,
+              target: {
+                principalId: "principal-control-1",
+                expectedVersion: 4,
+                transitionId: "transition-control-1",
+              },
+            },
+          );
+          return {
+            pending: true,
+            replay: false,
+            tenantId,
+            principalId: "principal-control-1",
+            transitionId: "transition-control-1",
+            transitionAssertion: "signed-transition-assertion",
+          };
+        },
+        async reconcileMembershipRevocations(input) {
+          reconciled += 1;
+          assert.equal(input.tenantId, tenantId);
+          assert.equal(input.limit, 20);
+          return {
+            examined: 1, finalized: 1, pending: 0, failed: 0,
+            hasMore: false, nextCursor: null,
+            results: [{ transitionId: "transition-control-1", status: "FINALIZED" }],
+          };
+        },
+      }),
+    },
+    ORCHESTRATOR_LEDGER: {
+      idFromName: value => value,
+      get: () => ({
+        async applyMembershipRevocationFence(input) {
+          applied += 1;
+          assert.equal(input.transitionAssertion, "signed-transition-assertion");
+          return { applied: true, replay: false, transitionId: "transition-control-1" };
+        },
+      }),
+    },
+  });
+  const response = await worker.fetch(request({
+    action: "revoke",
+    tenantId,
+    principalId: "principal-control-1",
+    expectedVersion: 4,
+    transitionId: "transition-control-1",
+  }), env);
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), {
+    accepted: true,
+    tenantId,
+    revocation: {
+      pending: true,
+      replay: false,
+      principalId: "principal-control-1",
+      transitionId: "transition-control-1",
+    },
+    ledger: { applied: true, replay: false, transitionId: "transition-control-1" },
+    reconciliation: {
+      examined: 1, finalized: 1, pending: 0, failed: 0,
+      hasMore: false, nextCursor: null,
+      results: [{ transitionId: "transition-control-1", status: "FINALIZED" }],
+    },
+  });
+  assert.equal(verifiedAssertion.operation, "beginMembershipRevocation");
+  assert.equal(applied, 1);
+  assert.equal(reconciled, 1);
+});
+
+test("Tenant Directory control plane validates request shape and rate-limits independently", async () => {
+  let rateLimitKey;
+  const env = baseEnv({
+    MCP_RATE_LIMITER: {
+      limit: async input => {
+        rateLimitKey = input.key;
+        return { success: false };
+      },
+    },
+  });
+  const response = await worker.fetch(request({ action: "reconcile", tenantId }), env);
+  assert.equal(rateLimitKey, "tenant-directory-control:203.0.113.20");
+  assert.equal(response.status, 429);
+  assert.equal(response.headers.get("retry-after"), "60");
+});

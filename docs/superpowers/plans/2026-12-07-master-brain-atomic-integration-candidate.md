@@ -14,7 +14,7 @@
 
 - Candidate base is PR #605 HEAD `971f5b0216756d11b21d512471659a5b764119fa`; `main` is not a write target.
 - Do not merge PRs #573, #599, or #605 wholesale; port only individually reviewed behavior and tests.
-- Preserve TenantDirectory migrations through v11 and OrchestratorLedger migrations through v25, including membership authorization fences and revocation receipts.
+- Preserve TenantDirectory migrations through v11 and OrchestratorLedger migrations through v26, including membership authorization fences, revocation receipts, and monotonic Admission keyset state.
 - Preserve PR #560 coordinated execution-key lifecycle behavior already present in the candidate ancestry; do not duplicate or downgrade it.
 - Preserve Completion Evidence signature verification, exact request/content digest binding, immutable review snapshot, and invalid-evidence-before-JTI/state-mutation ordering.
 - Preserve the approved platform-global Scheduler authority and independent Platform Admission Signer architecture.
@@ -106,16 +106,16 @@
 - Ledger verifies and atomically consumes Grant JTI while inserting Task, immutable Admission Receipt, Claim Candidate, and Outbox state.
 - Service names and bindings must match exactly across parent Worker and child Worker Wrangler configurations.
 
-- [ ] Add/port failing tests first for forged Scheduler proof, cross-tenant/request substitution, unauthorized Directory policy, revoked/verify-only keys, keyset rollback, issuance idempotency/recovery, and concurrent duplicate issuance.
-- [ ] Run the targeted Node and Vitest tests and record the expected RED results.
-- [ ] Port the Scheduler, Directory Policy Signer, Platform Admission Signer, and durable Issuance Registry source as separate components.
-- [ ] Port the canonical proof/Grant helpers while preserving the PR #605 membership/revocation checks at Ledger consumption.
-- [ ] Add parent Worker Service Binding `PLATFORM_ADMISSION_SCHEDULER` and preserve `ADMISSION_SIGNER`; validate service names against the child Wrangler `name` values.
-- [ ] Preserve independent Staging configuration blocks, but do not deploy or mutate any live Staging resources.
-- [ ] Add test scripts for the Platform Admission Signer and Scheduler suites to the package test command.
-- [ ] Verify there is no public arbitrary Scheduler route, no Signer private key in the parent Worker, and no caller-supplied trust keyset override.
-- [ ] Verify Grant JTI, Task, Admission Receipt, Claim Candidate, and Outbox writes roll back together on injected persistence failure.
-- [ ] Run all Platform Admission tests and the complete Worker/DO test suite.
+- [x] Add/port failing tests first for forged Scheduler proof, cross-tenant/request substitution, unauthorized Directory policy, revoked/verify-only keys, keyset rollback, issuance idempotency/recovery, and concurrent duplicate issuance.
+- [x] Run the targeted Node and Vitest tests and record the expected RED results.
+- [x] Port the Scheduler, Directory Policy Signer, Platform Admission Signer, and durable Issuance Registry source as separate components.
+- [x] Port the canonical proof/Grant helpers while preserving the PR #605 membership/revocation checks at Ledger consumption.
+- [x] Add parent Worker Service Binding `PLATFORM_ADMISSION_SCHEDULER` and preserve `ADMISSION_SIGNER`; validate service names against the child Wrangler `name` values.
+- [x] Preserve independent Staging configuration blocks, but do not deploy or mutate any live Staging resources.
+- [x] Add test scripts for the Platform Admission Signer and Scheduler suites to the package test command.
+- [x] Verify there is no public arbitrary Scheduler route, no Signer private key in the parent Worker, and no caller-supplied trust keyset override.
+- [x] Verify Grant JTI, Task, Admission Receipt, Claim Candidate, and Outbox writes roll back together on injected persistence failure.
+- [x] Run all Platform Admission tests and the complete Worker/DO test suite.
 
 ### Task 4: Reconcile Ledger and TenantDirectory migrations without downgrade
 
@@ -130,14 +130,14 @@
 
 **Interfaces:**
 - TenantDirectory target schema: v11.
-- OrchestratorLedger target schema: v25.
+- OrchestratorLedger target schema: v26 (v25 revocation state preserved; v26 adds monotonic Admission keyset state and versioned Receipts).
 - Existing migrations must remain monotonic, idempotent, transactional where required, and compatible with persisted v11/v25 state.
 
-- [ ] Add failing migration regression tests proving v11/v25 state is retained and no migration marker is skipped or downgraded.
-- [ ] Verify migration behavior from supported historical schemas and from already-current v11/v25 databases.
-- [ ] Reconcile overlapping SQL/table/trigger/index definitions introduced by the ported Admission and Evidence code.
-- [ ] Verify migration rollback behavior on injected SQL failure and confirm no partially committed migration marker or state.
-- [ ] Run all migration, membership-revocation, admission, and review-submission tests.
+- [x] Add failing migration regression tests proving v11/v25 state is retained and no migration marker is skipped or downgraded.
+- [x] Verify migration behavior from supported historical schemas and from already-current v11/v25 databases.
+- [x] Reconcile overlapping SQL/table/trigger/index definitions introduced by the ported Admission and Evidence code.
+- [x] Verify migration rollback behavior on injected SQL failure and confirm no partially committed migration marker or state.
+- [x] Run all migration, membership-revocation, admission, and review-submission tests.
 
 ### Task 5: Close identity and key-trust configuration contracts
 
@@ -151,10 +151,10 @@
 - Trust keysets are configured by authority and are never accepted from an untrusted request body.
 - Secret names may be documented; secret values must never be read or recorded.
 
-- [ ] Add failing tests for missing identity, untrusted tenant selector, revoked membership, stale authorization epoch, and caller-supplied keyset substitution.
-- [ ] Verify Scheduler, Directory, Platform Signer, Execution Signer, Reviewer, and Evidence keys remain separate trust domains.
-- [ ] Document expected secret/binding names, issuer/audience, keyset version, rotation, verify-only, revocation, and failure-closed semantics without secret values.
-- [ ] Verify all identity and key-policy tests pass.
+- [x] Add failing tests for missing identity, untrusted tenant selector, revoked membership, stale authorization epoch, and caller-supplied keyset substitution.
+- [x] Verify Scheduler, Directory, Platform Signer, Execution Signer, Reviewer, and Evidence keys remain separate trust domains.
+- [x] Document expected secret/binding names, issuer/audience, keyset version, rotation, verify-only, revocation, and failure-closed semantics without secret values.
+- [x] Verify all identity and key-policy tests pass.
 
 ### Task 6: Candidate-wide CI, hostile review, and evidence freeze
 
@@ -162,13 +162,14 @@
 - Modify only if necessary: `cloud-engineering-connector/package.json`, Wrangler test configs, relevant GitHub Actions workflow definitions.
 - Create: `docs/evidence/2026-12-07-atomic-integration-candidate-hostile-review.md`
 
-- [ ] Run `npm test` from `cloud-engineering-connector` on the exact candidate SHA.
-- [ ] Run `npm run check` and all Worker-specific Wrangler dry-runs for parent, Scheduler, Directory Signer, and Platform Signer in default and Staging configurations.
-- [ ] Run Full History Secret Scan and Gitleaks Allowlist Integrity on the exact candidate SHA.
-- [ ] Verify all workflow runs reference the candidate SHA, not a parent or earlier commit.
-- [ ] Perform hostile review against forged origin, proof substitution, replay, key rollback, key revocation, stale membership, concurrency, crash recovery, migration rollback, and partial-write failure.
-- [ ] Record each finding as REJECTED, DISPUTED, PROVISIONALLY SUPPORTED, or UNKNOWN with file, line, test, and SHA evidence.
-- [ ] Do not create a non-draft PR, merge, deploy, or claim Production readiness. A green candidate CI is necessary but not sufficient for acceptance.
+- [x] Run `npm test` from `cloud-engineering-connector` on the exact candidate SHA.
+- [x] Run `npm run check` and all Worker-specific Wrangler dry-runs for parent, Scheduler, Directory Signer, and Platform Signer in default and Staging configurations.
+- [x] Run Full History Secret Scan on the exact candidate SHA; the PR diff scan is clean, but the full-history scan fails on one unresolved historical `generic-api-key` finding recorded in the hostile-review evidence.
+- [ ] Run Gitleaks Allowlist Integrity on the candidate SHA; no workflow result was observed.
+- [x] Verify the Cloud Engineering Connector CI and Full History Secret Scan runs reference the reviewed code SHA; the full-history result is a failure, not a pass.
+- [x] Perform hostile review against forged origin, proof substitution, replay, key rollback, key revocation, stale membership, concurrency, crash recovery, migration rollback, and partial-write failure.
+- [x] Record each finding as REJECTED, DISPUTED, PROVISIONALLY SUPPORTED, or UNKNOWN with file, line, test, and SHA evidence.
+- [x] Do not create a non-draft PR, merge, deploy, or claim Production readiness. PR #608 remains Draft; full-history secret clearance and runtime parity remain blockers.
 
 ---
 

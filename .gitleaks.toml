@@ -394,7 +394,28 @@ condition = "AND"
 commits = ["61b8d4cbab25414695f51fc1569b9e7f2155f003"]
 paths = ['''^security/tests/test_gitleaks_allowlist_behavior\.sh$''']
 regexTarget = "line"
-regexes = ['''^SECRET="0123456789abcdef0123456789abcdef"$''']
+regexes = ['''^\\s*SECRET="0123456789abcdef0123456789abcdef"
+
+[[allowlists]]
+description = "Historical synthetic Gitleaks allowlist behavior fixture line 11 (3c54bb9e); deterministic test data, not a credential."
+targetRules = ["generic-api-key"]
+condition = "AND"
+commits = ["3c54bb9e2c7e211c70dfaa1597ad7372e73186c1"]
+paths = ['''^security/tests/test_gitleaks_allowlist_behavior\.sh$''']
+regexTarget = "line"
+regexes = ['''^\\s*SECRET="0123456789abcdef"
+'']
+
+[[allowlists]]
+description = "Historical synthetic Gitleaks allowlist behavior fixture line 11 (3c54bb9e); deterministic test data, not a credential."
+targetRules = ["generic-api-key"]
+condition = "AND"
+commits = ["3c54bb9e2c7e211c70dfaa1597ad7372e73186c1"]
+paths = ['''^security/tests/test_gitleaks_allowlist_behavior\.sh$''']
+regexTarget = "line"
+regexes = ['''^SECRET="0123456789abcdef"$''']
+'']
+'']
 
 [[allowlists]]
 description = "Historical synthetic Gitleaks allowlist behavior fixture line 11 (3c54bb9e); deterministic test data, not a credential."

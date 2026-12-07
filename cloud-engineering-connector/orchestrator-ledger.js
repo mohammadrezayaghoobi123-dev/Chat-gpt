@@ -1820,7 +1820,7 @@ export class OrchestratorLedger extends DurableObject {
           "WHERE t.task_id=NEW.task_id AND t.tenant_id=NEW.tenant_id AND t.project_id=NEW.project_id " +
             "AND t.version=NEW.task_version AND t.state=NEW.task_state " +
             "AND a.principal_id=NEW.principal_id AND a.membership_id=NEW.membership_id " +
-            "AND a.membership_version=NEW.membership_version AND a.action=NEW.action " +
+            "AND a.membership_version=NEW.membership_version " +
             "AND a.task_digest=NEW.task_digest " +
             "AND COALESCE(json_extract(t.task_json,'$.executorId'),json_extract(t.task_json,'$.assignedAgentId'))=NEW.worker_id " +
             "AND l.worker_id=NEW.worker_id AND l.lease_generation=NEW.lease_generation " +

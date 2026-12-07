@@ -4,7 +4,31 @@ import { describe, expect, it } from "vitest";
 import * as entrypoint from "../index.js";
 import { evaluateTenantRegistryIntegrity, inspectTenantRegistrySchemaObjects } from "../tenant-registry.js";
 
-describe("TenantRegistry Worker entrypoint", () => {
+
+const registryAssertionKeys = { registryA: "c".repeat(64) };
+const registryAssertionPolicy = { activeKid: "registryA", verifyOnlyUntil: {} };
+const registryMutationNow = 1_798_761_600_000;
+
+function registryRegistrationTarget(changeId, policyVersion = "policy-v1", namespaceBindingDigest = "d".repeat(64)) {
+  return {
+    changeId,
+    lifecycleState: "pending",
+    policyVersion,
+    namespaceBindingDigest,
+  };
+}
+
+async function makeRegistryRegistrationAssertion(tenantId, target, nowMs = registryMutationNow) {
+  return createTenantRegistryAssertion(registryAssertionKeys, "registryA", {
+    subject: "tenant-registry-provisioner",
+    operation: "registerTenant",
+    environment: "staging",
+    tenantId,
+    target,
+    nowMs,
+  });
+}
+\ndescribe("TenantRegistry Worker entrypoint", () => {
   it("exports the Durable Object class", () => {
     expect(typeof entrypoint.TenantRegistry).toBe("function");
   });
@@ -160,5 +184,101 @@ describe("TenantRegistry fail-closed integrity evaluation", () => {
       environment: "production",
       expectedEnvironment: "staging",
     }).ready).toBe(false);
+  });
+});
+
+describe("TenantRegistry atomic enrollment and audit", () => {
+  it("atomically registers a pending tenant, consumes its assertion, and appends one event", async () => {
+    const namespace = env.TENANT_REGISTRY;
+    const stub = namespace.get(namespace.idFromName("tenant-register-atomic"));
+    await runInDurableObject(stub, instance => {
+      instance.env.TENANT_REGISTRY_ADMIN_ASSERTION_KEYS = JSON.stringify(registryAssertionKeys);
+      instance.env.TENANT_REGISTRY_ADMIN_ASSERTION_KEY_POLICY = JSON.stringify(registryAssertionPolicy);
+    });
+
+    const target = registryRegistrationTarget("change-register-001");
+    const assertion = await makeRegistryRegistrationAssertion("tenant-register-001", target);
+    const input = {
+      tenantId: "tenant-register-001",
+      changeId: target.changeId,
+      policyVersion: target.policyVersion,
+      namespaceBindingDigest: target.namespaceBindingDigest,
+      assertion,
+      nowMs: registryMutationNow,
+    };
+    const first = await stub.registerTenant(input);
+    const exactReplay = await stub.registerTenant(input);
+    const secondAssertion = await makeRegistryRegistrationAssertion("tenant-register-001", target);
+    const semanticReplay = await stub.registerTenant({ ...input, assertion: secondAssertion });
+
+    expect(first).toEqual({
+      tenantId: "tenant-register-001",
+      environment: "staging",
+      lifecycleState: "pending",
+      tenantRevision: 1,
+      catalogRevision: 1,
+      eventId: expect.any(String),
+      replayed: false,
+    });
+    expect(exactReplay).toEqual({ ...first, replayed: true });
+    expect(semanticReplay).toEqual({ ...first, replayed: true });
+    expect(await stub.getHealth()).toMatchObject({ tenantCount: 1, ready: true });
+    expect(await stub.getTenant("tenant-register-001")).toMatchObject({
+      tenant_id: "tenant-register-001",
+      lifecycle_state: "pending",
+      tenant_revision: 1,
+    });
+    expect(await stub.getAuditEvents("tenant-register-001")).toHaveLength(1);
+  });
+
+  it("rejects a changed payload reusing a prior changeId without partial state", async () => {
+    const namespace = env.TENANT_REGISTRY;
+    const stub = namespace.get(namespace.idFromName("tenant-register-conflict"));
+    await runInDurableObject(stub, instance => {
+      instance.env.TENANT_REGISTRY_ADMIN_ASSERTION_KEYS = JSON.stringify(registryAssertionKeys);
+      instance.env.TENANT_REGISTRY_ADMIN_ASSERTION_KEY_POLICY = JSON.stringify(registryAssertionPolicy);
+    });
+
+    const firstTarget = registryRegistrationTarget("change-register-conflict");
+    const firstAssertion = await makeRegistryRegistrationAssertion("tenant-register-conflict", firstTarget);
+    await stub.registerTenant({
+      tenantId: "tenant-register-conflict",
+      changeId: firstTarget.changeId,
+      policyVersion: firstTarget.policyVersion,
+      namespaceBindingDigest: firstTarget.namespaceBindingDigest,
+      assertion: firstAssertion,
+      nowMs: registryMutationNow,
+    });
+
+    const changedTarget = registryRegistrationTarget("change-register-conflict", "policy-v2");
+    const changedAssertion = await makeRegistryRegistrationAssertion("tenant-register-conflict", changedTarget);
+    await expect(stub.registerTenant({
+      tenantId: "tenant-register-conflict",
+      changeId: changedTarget.changeId,
+      policyVersion: changedTarget.policyVersion,
+      namespaceBindingDigest: changedTarget.namespaceBindingDigest,
+      assertion: changedAssertion,
+      nowMs: registryMutationNow,
+    })).rejects.toMatchObject({ code: "TENANT_REGISTRY_CHANGE_CONFLICT" });
+
+    expect(await stub.getHealth()).toMatchObject({ tenantCount: 1, ready: true });
+    expect(await stub.getAuditEvents("tenant-register-conflict")).toHaveLength(1);
+  });
+
+  it("fails closed when the dedicated Registry assertion key policy is absent", async () => {
+    const namespace = env.TENANT_REGISTRY;
+    const stub = namespace.get(namespace.idFromName("tenant-register-no-key-policy"));
+    const target = registryRegistrationTarget("change-register-no-policy");
+    const assertion = await makeRegistryRegistrationAssertion("tenant-register-no-policy", target);
+
+    await expect(stub.registerTenant({
+      tenantId: "tenant-register-no-policy",
+      changeId: target.changeId,
+      policyVersion: target.policyVersion,
+      namespaceBindingDigest: target.namespaceBindingDigest,
+      assertion,
+      nowMs: registryMutationNow,
+    })).rejects.toMatchObject({ code: "TENANT_REGISTRY_ASSERTION_REJECTED" });
+    expect(await stub.getHealth()).toMatchObject({ tenantCount: 0, ready: true });
   });
 });

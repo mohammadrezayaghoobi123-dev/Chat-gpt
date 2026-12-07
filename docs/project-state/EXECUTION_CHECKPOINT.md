@@ -319,3 +319,8 @@ Primary docs reviewed: Cloudflare JWT validation, Workers Access context, identi
 - TenantDirectory source calls a separate `ADMISSION_SIGNER` service for tenant-specific execution Start Permits (`/internal/v1/tenant-keys`, `/internal/v1/sign`). This does not prove that the Directory issues the `pdr1` proof required by the Task Admission signer.
 - Revised conclusion: PR #603 contains an Ed25519 signer implementation and issuance registry as candidate code, but the complete TenantDirectory → signer → Ledger proof chain is not source-traced or runtime-proven. Reuse is a candidate only after identifying the exact proof issuer, caller, service binding, public-key distribution, private-key custody and exact-head integration tests. Do not treat it as an available identity issuer.
 - Proposal Section 2.6 and MB-EV-031 now record this blocker. No source, secret, service binding, API contract, Main, Production, database, migration or deployment changed.
+
+## Logto / MCP dual OAuth boundary — 2026-12-07
+
+- Clarified the two separate protocol relationships in proposal Section 2.5 and Evidence MB-EV-028: the Worker is a first-party OIDC client/relying party to Logto for human authentication; external MCP clients are OAuth clients of the Worker's own MCP authorization server. Logto's paid Third-party app add-on applies when Logto itself acts as IdP for an external partner app; it does not automatically apply to external MCP clients authenticating to the Worker.
+- The Worker must still implement its own MCP OAuth client metadata/registration, consent and token issuance through `@cloudflare/workers-oauth-provider`; Logto only authenticates the human upstream. No Logto console, app, account or credential has been created or inspected.

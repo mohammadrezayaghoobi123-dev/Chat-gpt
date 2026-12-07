@@ -53,6 +53,7 @@ storage = "sqlite"
 SERVICE_MODE = "cloud"
 OAUTH_ISSUER = "https://chat-gpt111-staging.mohammadrezayaghoobi123.workers.dev"
 MCP_RESOURCE_URL = "https://chat-gpt111-staging.mohammadrezayaghoobi123.workers.dev/mcp"
+TENANT_REGISTRY_ENVIRONMENT = "staging"
 
 [[env.staging.kv_namespaces]]
 binding = "OAUTH_KV"
@@ -80,6 +81,10 @@ class_name = "OrchestratorLedger"
 name = "TENANT_DIRECTORY"
 class_name = "TenantDirectory"
 
+[[env.staging.durable_objects.bindings]]
+name = "TENANT_REGISTRY"
+class_name = "TenantRegistry"
+
 [[env.staging.services]]
 binding = "ADMISSION_SIGNER"
 service = "chat-gpt111-admission-signer-staging"
@@ -97,6 +102,10 @@ type = "durable-object"
 storage = "sqlite"
 
 [env.staging.exports.TenantDirectory]
+type = "durable-object"
+storage = "sqlite"
+
+[env.staging.exports.TenantRegistry]
 type = "durable-object"
 storage = "sqlite"
 

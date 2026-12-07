@@ -67,6 +67,31 @@ function membershipRecord(row) {
   };
 }
 
+function hasCompleteMembershipRevocationIntegrity(sql) {
+  const membershipAuthorizationEpochTable = sql.exec(
+    "SELECT 1 AS present FROM sqlite_master WHERE type='table' AND name='tenant_directory_membership_authorization_epochs'",
+  ).toArray()[0];
+  const membershipRevocationIntentTable = sql.exec(
+    "SELECT 1 AS present FROM sqlite_master WHERE type='table' AND name='tenant_directory_membership_revocation_intents'",
+  ).toArray()[0];
+  const membershipRevocationGuards = sql.exec(
+    "SELECT name FROM sqlite_master WHERE type='trigger' AND name IN (" +
+    "'tenant_directory_membership_authorization_epochs_no_delete'," +
+    "'tenant_directory_membership_authorization_epochs_no_replace'," +
+    "'tenant_directory_membership_authorization_epochs_transition_guard'," +
+    "'tenant_directory_membership_revocation_intents_no_update'," +
+    "'tenant_directory_membership_revocation_intents_no_delete'," +
+    "'tenant_directory_membership_revocation_intents_no_replace')",
+  ).toArray();
+  const missingMembershipAuthorizationEpoch = sql.exec(
+    "SELECT 1 AS missing FROM tenant_memberships m LEFT JOIN tenant_directory_membership_authorization_epochs e " +
+    "ON e.tenant_id=m.tenant_id AND e.membership_id=m.membership_id AND e.principal_id=m.principal_id " +
+    "WHERE e.tenant_id IS NULL LIMIT 1",
+  ).toArray()[0];
+  return Boolean(membershipAuthorizationEpochTable && membershipRevocationIntentTable) &&
+    membershipRevocationGuards.length === 6 && !missingMembershipAuthorizationEpoch;
+}
+
 function bytesToBase64(bytes) {
   let binary = "";
   for (const byte of bytes) binary += String.fromCharCode(byte);
@@ -725,29 +750,7 @@ export class TenantDirectory extends DurableObject {
         );
       }
     });
-    const membershipAuthorizationEpochTable = sql.exec(
-      "SELECT name FROM sqlite_master WHERE type='table' AND name='tenant_directory_membership_authorization_epochs'",
-    ).toArray();
-    const membershipRevocationIntentTable = sql.exec(
-      "SELECT name FROM sqlite_master WHERE type='table' AND name='tenant_directory_membership_revocation_intents'",
-    ).toArray();
-    const membershipRevocationGuards = sql.exec(
-      "SELECT name FROM sqlite_master WHERE type='trigger' AND name IN (" +
-      "'tenant_directory_membership_authorization_epochs_no_delete'," +
-      "'tenant_directory_membership_authorization_epochs_no_replace'," +
-      "'tenant_directory_membership_authorization_epochs_transition_guard'," +
-      "'tenant_directory_membership_revocation_intents_no_update'," +
-      "'tenant_directory_membership_revocation_intents_no_delete'," +
-      "'tenant_directory_membership_revocation_intents_no_replace')",
-    ).toArray();
-    const missingMembershipAuthorizationEpoch = sql.exec(
-      "SELECT 1 AS missing FROM tenant_memberships m LEFT JOIN tenant_directory_membership_authorization_epochs e " +
-      "ON e.tenant_id=m.tenant_id AND e.membership_id=m.membership_id AND e.principal_id=m.principal_id " +
-      "WHERE e.tenant_id IS NULL LIMIT 1",
-    ).toArray()[0];
-    if (membershipAuthorizationEpochTable.length !== 1 ||
-        membershipRevocationIntentTable.length !== 1 ||
-        membershipRevocationGuards.length !== 6 || missingMembershipAuthorizationEpoch) {
+    if (!hasCompleteMembershipRevocationIntegrity(sql)) {
       throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "Schema version 10 requires complete membership revocation intent storage and guards.");
     }
 
@@ -896,26 +899,7 @@ export class TenantDirectory extends DurableObject {
     const emergencyTable = sql.exec(
       "SELECT 1 AS present FROM sqlite_master WHERE type='table' AND name='tenant_directory_emergency_key_replacements'"
     ).toArray()[0];
-    const membershipAuthorizationEpochTable = sql.exec(
-      "SELECT 1 AS present FROM sqlite_master WHERE type='table' AND name='tenant_directory_membership_authorization_epochs'"
-    ).toArray()[0];
-    const membershipRevocationIntentTable = sql.exec(
-      "SELECT 1 AS present FROM sqlite_master WHERE type='table' AND name='tenant_directory_membership_revocation_intents'"
-    ).toArray()[0];
-    const membershipRevocationGuards = sql.exec(
-      "SELECT name FROM sqlite_master WHERE type='trigger' AND name IN (" +
-      "'tenant_directory_membership_authorization_epochs_no_delete'," +
-      "'tenant_directory_membership_authorization_epochs_no_replace'," +
-      "'tenant_directory_membership_authorization_epochs_transition_guard'," +
-      "'tenant_directory_membership_revocation_intents_no_update'," +
-      "'tenant_directory_membership_revocation_intents_no_delete'," +
-      "'tenant_directory_membership_revocation_intents_no_replace')",
-    ).toArray();
-    const missingMembershipAuthorizationEpoch = sql.exec(
-      "SELECT 1 AS missing FROM tenant_memberships m LEFT JOIN tenant_directory_membership_authorization_epochs e " +
-      "ON e.tenant_id=m.tenant_id AND e.membership_id=m.membership_id AND e.principal_id=m.principal_id " +
-      "WHERE e.tenant_id IS NULL LIMIT 1",
-    ).toArray()[0];
+    const membershipRevocationIntegrity = hasCompleteMembershipRevocationIntegrity(sql);
     const finalizationTable = sql.exec(
       "SELECT 1 AS present FROM sqlite_master WHERE type='table' AND name='tenant_directory_membership_revocation_finalizations'"
     ).toArray()[0];
@@ -936,9 +920,6 @@ export class TenantDirectory extends DurableObject {
       "'tenant_directory_lease_renewal_reservations_no_replace', " +
       "'tenant_directory_lease_renewal_reservations_insert_guard')",
     ).toArray();
-    const membershipRevocationIntegrity = Boolean(membershipAuthorizationEpochTable) &&
-      Boolean(membershipRevocationIntentTable) && membershipRevocationGuards.length === 6 &&
-      !missingMembershipAuthorizationEpoch;
     const membershipRevocationFinalizationIntegrity = Boolean(finalizationTable) &&
       finalizationGuards.length === 4;
     const leaseRenewalReservationIntegrity = Boolean(leaseRenewalReservationTable) &&

@@ -197,7 +197,7 @@ jobs:
                       "- Direct-file versus official UCD.zip comparison: " + str(report.get("cross_representation_status", "NOT_COMPLETED")),
                       "- Independent publisher corroboration: NOT_ESTABLISHED",
                       "- Raw source contents logged: NO",
-                      "- Artifacts uploaded: NO",
+                      "- Artifact upload status: PENDING (the upload step follows this acquisition step)",
                       "- Manifest/source lock modified: NO",
                       "- Stdout report delivery: " + delivery["stdout"],
                   ])
@@ -519,7 +519,7 @@ jobs:
                       "message": "pre-acquisition safety tests failed",
                   },
                   "raw_source_contents_logged": False,
-                  "artifacts_uploaded": False,
+                  "artifact_upload_status": "PENDING",
               })
               raise SystemExit("pre-acquisition safety tests failed")
 

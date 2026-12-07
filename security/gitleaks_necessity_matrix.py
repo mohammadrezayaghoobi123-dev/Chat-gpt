@@ -15,6 +15,7 @@ from collections import Counter
 from validate_gitleaks_allowlists import (
     EXPECTED_FIXTURES,
     EXPECTED_LINE_EXCEPTIONS,
+    RETIRED_LEGACY_ALLOWLISTS,
     TRUSTED_BASELINE_COMMIT,
     build_necessity_config,
     canonical_finding_identity,
@@ -27,7 +28,7 @@ IDENTITY_FIELDS = (
     "Commit", "File", "RuleID", "StartLine",
     "StartColumn", "EndLine", "EndColumn",
 )
-EXPECTED_LEGACY_ALLOWLISTS = 15
+EXPECTED_LEGACY_ALLOWLISTS = 14
 EXPECTED_LINE_FINDINGS = len(EXPECTED_LINE_EXCEPTIONS)
 
 # Keep the executable anchored to the repository workspace; never accept a CLI or environment override.
@@ -83,7 +84,7 @@ def _git_config(repo_root: pathlib.Path) -> dict:
 
 
 def build_legacy_allowlist_matrix(config: dict, repo_root: pathlib.Path) -> list[tuple[str, dict]]:
-    """Build 15 variants, each removing exactly one immutable baseline legacy allowlist."""
+    """Build 14 variants, each removing exactly one retained baseline legacy allowlist."""
     errors = validate_config(config, repo_root)
     if errors:
         raise ValueError("current Gitleaks configuration failed integrity validation")
@@ -96,8 +97,18 @@ def build_legacy_allowlist_matrix(config: dict, repo_root: pathlib.Path) -> list
         item for item in baseline_entries
         if item.get("description") not in EXPECTED_FIXTURES
     ]
-    if len(baseline_legacy) != EXPECTED_LEGACY_ALLOWLISTS:
-        raise ValueError("trusted baseline must contain exactly 15 legacy allowlists")
+    baseline_by_description = {
+        item.get("description"): item for item in baseline_legacy
+    }
+    for description, expected_entry in RETIRED_LEGACY_ALLOWLISTS.items():
+        if baseline_by_description.get(description) != expected_entry:
+            raise ValueError("retired legacy allowlist does not match immutable baseline")
+    expected_current_legacy = [
+        item for item in baseline_legacy
+        if item.get("description") not in RETIRED_LEGACY_ALLOWLISTS
+    ]
+    if len(baseline_legacy) != 15 or len(expected_current_legacy) != EXPECTED_LEGACY_ALLOWLISTS:
+        raise ValueError("trusted baseline must contain 15 legacy entries and exactly one pinned retirement")
 
     current_entries = config.get("allowlists")
     if not isinstance(current_entries, list):
@@ -114,8 +125,8 @@ def build_legacy_allowlist_matrix(config: dict, repo_root: pathlib.Path) -> list
         if item.get("description") not in EXPECTED_FIXTURES
         and item.get("description") not in EXPECTED_LINE_EXCEPTIONS
     ]
-    if current_legacy != baseline_legacy:
-        raise ValueError("all 15 active legacy allowlists must match the immutable baseline exactly")
+    if current_legacy != expected_current_legacy:
+        raise ValueError("14 active legacy allowlists must match the immutable baseline except for the exact retired entry")
 
     cases = []
     for entry in current_legacy:
@@ -126,8 +137,8 @@ def build_legacy_allowlist_matrix(config: dict, repo_root: pathlib.Path) -> list
             item for item in before
             if item.get("description") != description
         ]
-        if len(before) != 42 or len(after) != 41 or len(before) - len(after) != 1:
-            raise ValueError("legacy matrix variant must remove exactly one of 42 active allowlists")
+        if len(before) != 41 or len(after) != 40 or len(before) - len(after) != 1:
+            raise ValueError("legacy matrix variant must remove exactly one of 41 active allowlists")
         removed = {
             item.get("description") for item in before
         } - {

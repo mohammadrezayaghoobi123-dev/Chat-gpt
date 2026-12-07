@@ -647,19 +647,31 @@ export default {
       }
       const returnedKeyId = registryResult.grant.split(".")[1];
       const returnedClaims = decodeTaskAdmissionGrantClaims(registryResult.grant).claims;
+      const grantDigest = await taskAdmissionGrantDigest(registryResult.grant);
+
+      // The registry transaction may complete before proof or Signer grace
+      // expires, while this response path is still awaiting storage/network
+      // work. Re-sample only after all async work and gate the returned Grant
+      // and both proof keys at the response boundary.
+      const responseNowMs = Date.now();
+      const responseNowSeconds = Math.floor(responseNowMs / 1000);
       if (returnedClaims.iss !== "platform-admission-signer" ||
           !Number.isSafeInteger(returnedClaims.exp) ||
-          returnedClaims.exp <= nowSeconds) {
+          returnedClaims.exp <= responseNowSeconds) {
         return jsonError(409, "IDEMPOTENCY_GRANT_EXPIRED", "The previously issued admission grant is no longer valid.");
       }
-      if (!isProofKeyUsable(signerConfig.statuses[returnedKeyId], nowMs)) {
+      if (!isProofKeyUsable(signerConfig.statuses[returnedKeyId], responseNowMs)) {
         return jsonError(409, "ISSUED_GRANT_KEY_REVOKED", "The previously issued grant key is no longer trusted.");
+      }
+      if (!isProofKeyUsable(schedulerStatuses[schedulerKid], responseNowMs) ||
+          !isProofKeyUsable(directoryStatuses[directoryKid], responseNowMs)) {
+        return jsonError(409, "PROOF_KEY_UNUSABLE_AT_RESPONSE", "A Scheduler or Directory proof key's verification grace expired before the Signer response.");
       }
       return Response.json({
         issuer: "platform-admission-signer",
         keyId: returnedKeyId,
         grant: registryResult.grant,
-        grantDigest: await taskAdmissionGrantDigest(registryResult.grant),
+        grantDigest,
         replayed: registryResult.replayed,
       }, { status: registryResponse.status });
     } catch {

@@ -326,6 +326,23 @@ jobs:
                               delivery = emit_report({"status": "SUPPORTED"})
                   self.assertEqual(delivery["summary"], "EMITTED")
 
+              def test_emit_report_attempts_summary_when_stdout_fails(self):
+                  with patch("builtins.print", side_effect=OSError("stdout closed")):
+                      with patch("builtins.open", side_effect=lambda *args, **kwargs: StringIO()):
+                          with patch.dict(os.environ, {"GITHUB_STEP_SUMMARY": "/summary"}):
+                              delivery = emit_report({"status": "BLOCKED"})
+                  self.assertEqual(delivery["stdout"], "FAILED")
+                  self.assertEqual(delivery["summary"], "EMITTED")
+
+              def test_emit_report_returns_both_sink_failures_without_raising(self):
+                  with patch("builtins.print", side_effect=OSError("stdout closed")):
+                      with patch("builtins.open", side_effect=OSError("summary unavailable")):
+                          with patch.dict(os.environ, {"GITHUB_STEP_SUMMARY": "/summary"}):
+                              delivery = emit_report({"status": "BLOCKED"})
+                  self.assertEqual(delivery["stdout"], "FAILED")
+                  self.assertEqual(delivery["summary"], "FAILED")
+                  self.assertGreaterEqual(len(delivery["errors"]), 2)
+
               def test_failure_report_does_not_mask_original_acquisition_exception(self):
                   original = RuntimeError("original acquisition failure")
                   report = {"status": "BLOCKED"}

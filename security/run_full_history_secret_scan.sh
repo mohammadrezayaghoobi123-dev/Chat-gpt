@@ -2,10 +2,10 @@
 set -Eeuo pipefail
 umask 077
 
-GITLEAKS_BIN="${GITLEAKS_BIN:-$PWD/.tools/gitleaks}"
+GITLEAKS_BIN="$PWD/.tools/gitleaks"
 PYTHON_BIN="${PYTHON_BIN:-python3}"
 VALIDATOR_SCRIPT="${VALIDATOR_SCRIPT:-security/validate_gitleaks_allowlists.py}"
-NECESSITY_MANIFEST="${NECESSITY_MANIFEST:-security/gitleaks-necessity-manifest.json}"
+NECESSITY_MANIFEST="$PWD/security/gitleaks-necessity-manifest.json"
 TEMP_ROOT="${TMPDIR:-${RUNNER_TEMP:-/tmp}}"
 workspace="$(mktemp -d "${TEMP_ROOT%/}/gitleaks-history.XXXXXXXX")"
 full_report="$workspace/full-history-redacted.json"
@@ -106,13 +106,8 @@ fi
 echo "full-history baseline: PASS"
 if [[ -f "$NECESSITY_MANIFEST" ]]; then
   "$PYTHON_BIN" security/gitleaks_necessity_matrix.py \
-    --config .gitleaks.toml \
-    --repo-root . \
-    --manifest "$NECESSITY_MANIFEST"
 else
   "$PYTHON_BIN" security/gitleaks_necessity_matrix.py \
-    --config .gitleaks.toml \
-    --repo-root . \
     --discover-line-exceptions
   echo "NECESSITY_NOT_RUN: UNKNOWN — the independent full-coordinate manifest still requires source review; the 15-scan legacy matrix is gated until that manifest is committed."
 fi

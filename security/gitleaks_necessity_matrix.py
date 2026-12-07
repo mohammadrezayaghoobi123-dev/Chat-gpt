@@ -64,27 +64,6 @@ def validate_private_executable(path: pathlib.Path | str) -> pathlib.Path:
     return resolved
 
 
-def resolve_repository_file(value: str, repo_root: pathlib.Path, label: str) -> pathlib.Path:
-    """Resolve a regular repository file while rejecting symlinks and root escapes."""
-    root = pathlib.Path(repo_root).resolve(strict=True)
-    candidate = pathlib.Path(value)
-    if not candidate.is_absolute():
-        candidate = root / candidate
-    if candidate.is_symlink():
-        raise ValueError(f"{label} must not be a symlink")
-    try:
-        resolved = candidate.resolve(strict=True)
-    except OSError as exc:
-        raise ValueError(f"{label} is unavailable") from exc
-    try:
-        resolved.relative_to(root)
-    except ValueError as exc:
-        raise ValueError(f"{label} must remain inside repository root") from exc
-    if not resolved.is_file():
-        raise ValueError(f"{label} must be a regular file")
-    return resolved
-
-
 def _git_config(repo_root: pathlib.Path) -> dict:
     result = subprocess.run(
         ["git", "show", f"{TRUSTED_BASELINE_COMMIT}:.gitleaks.toml"],
@@ -588,18 +567,15 @@ def main() -> int:
     parser = argparse.ArgumentParser(
         description="Run independently reviewed, full-coordinate Gitleaks allowlist necessity scans."
     )
-    parser.add_argument("--config", default=".gitleaks.toml")
-    parser.add_argument("--repo-root", default=".")
-    parser.add_argument("--manifest", default=None)
     parser.add_argument("--discover-line-exceptions", action="store_true")
     args = parser.parse_args()
 
-    repo_root = pathlib.Path(args.repo_root).resolve(strict=True)
+    repo_root = REPOSITORY_ROOT
+    config_path = REPOSITORY_ROOT / ".gitleaks.toml"
     try:
-        config_path = resolve_repository_file(args.config, repo_root, "configuration")
         with config_path.open("rb") as handle:
             config = tomllib.load(handle)
-    except (OSError, ValueError, tomllib.TOMLDecodeError) as exc:
+    except (OSError, tomllib.TOMLDecodeError) as exc:
         print(f"Necessity configuration load failed: {type(exc).__name__}", file=sys.stderr)
         return 2
 
@@ -607,10 +583,6 @@ def main() -> int:
     if errors:
         print("Necessity configuration integrity validation failed", file=sys.stderr)
         return 1
-    if bool(args.manifest) == bool(args.discover_line_exceptions):
-        print("Provide exactly one of --manifest or --discover-line-exceptions", file=sys.stderr)
-        return 2
-
     old_umask = os.umask(0o077)
     try:
         with tempfile.TemporaryDirectory(prefix="gitleaks-necessity-") as directory:
@@ -631,7 +603,7 @@ def main() -> int:
                 return 0
 
             try:
-                manifest_path = resolve_repository_file(args.manifest, repo_root, "manifest")
+                manifest_path = REPOSITORY_ROOT / "security" / "gitleaks-necessity-manifest.json"
                 with manifest_path.open("r", encoding="utf-8") as handle:
                     manifest = json.load(handle)
                 summary = run_full_matrix(

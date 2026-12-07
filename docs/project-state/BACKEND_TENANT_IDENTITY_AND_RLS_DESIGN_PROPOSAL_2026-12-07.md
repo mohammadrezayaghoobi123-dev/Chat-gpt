@@ -222,6 +222,27 @@ The signature should cover a versioned canonical serialization with strict dupli
 
 Ed25519 is technically available in Cloudflare Workers' documented Web Crypto surface, including signing, verification, key generation and import/export. This is platform capability evidence only: no Worker runtime signing test, Backend verifier, public-key distribution, secret binding, or rotation protocol has been implemented. Validate interoperability using the exact Worker compatibility date and the Backend's actual runtime before selecting the algorithm. Source: https://developers.cloudflare.com/workers/runtime-apis/web-crypto/
 
+### Existing Ed25519 admission-signing implementation in PR #603 candidate
+
+A further cross-branch source inspection found that the project already has a substantial Ed25519 signing implementation in the unmerged PR #603 candidate. This changes the preferred engineering approach: do not create a second generic signing stack before evaluating this existing one.
+
+Exact candidate-branch artifacts (PR #603 head `8e1776aac0cf2fc9649f43b51614e304b355bfe2`; PR remains OPEN / DRAFT / UNMERGED):
+
+- `cloud-engineering-connector/orchestrator-admission.js` blob `81c7abb2005225697ce649cb4f43f9535d43bcce`: creates and verifies Ed25519-signed Task Admission Grants. Its strict claims include issuer, audience, principal, tenant, project, task, action, resource digest, idempotency/input/task/request digests, membership ID/version, policy scope epoch, policy rule version/resource digest, policy decision ID, admission ID, keyset version, JTI and issued/expiry times. It enforces canonical JSON, fixed algorithm, key ID and public/private JWK shape.
+- `cloud-engineering-connector/platform-admission-signer/worker.js` blob `f0e28a28c9f49cd73ccc4862b8534b6622e9e3a5`: validates active signer key configuration and separate Scheduler/Directory proof-key status sets, verifies both proofs before issuing, caps grant lifetime at 300 seconds, tracks keyset versions/fingerprints, supports active/verify_only/revoked key states and a 30-day maximum key grace, and uses an issuance registry to atomically consume grant, scheduler and Directory JTIs.
+- `cloud-engineering-connector/orchestrator-worker-identity.js` blob `5d01fb66f876ed44940a5cad737775c0a8183b85`: a separate Worker→Ledger assertion format using HMAC-SHA-256, 60-second lifetime, strict operation/tenant/project/task claims and JTI. The Ledger has a transactionally consumed-JTI table for these worker assertions. This is not the Ed25519 Admission Grant and is not the proposed Backend assertion.
+- `cloud-engineering-connector/orchestrator-ledger.js` blob `47b94988bd86515ea5f1caf6bf4db6739a689078`: validates the Admission Grant against its own expected task, tenant, project, principal, membership/policy and request digests before task admission. This is a Task/Lease authority contract, not BrainEntry API authorization.
+
+### Reuse boundary and revised recommendation
+
+The PR #603 Ed25519 implementation is a strong implementation precedent for canonical claims, key rotation/status, issuer/audience separation, proof chaining and signing-key custody. Its current token must **not** be accepted by Backend or repurposed as a generic BrainEntry bearer: issuer `platform-admission-signer`, audience `orchestrator-ledger`, task-specific action/claims and issuance lifecycle are intentionally narrow. Its current JTI registry prevents duplicate admission-proof issuance; it does not by itself prove atomic one-time consumption of a separate HTTP assertion by Backend.
+
+Preferred next design step: compare two bounded approaches before any code:
+1. Extend the existing platform-admission-signer with a strictly separate Backend-assertion profile: separate issuer/audience, keyset or explicitly segregated key purpose, allowlisted BrainEntry operations, exact method/path/body digest, TenantDirectory membership/policy provenance, short lifetime, and a Backend-side atomic replay ledger. Existing Task Admission behavior and key trust must remain unchanged.
+2. Build a dedicated Backend assertion issuer/verifier using the same proven Ed25519/key-lifecycle patterns, if extending the signer would violate service ownership, blast radius or operational isolation.
+
+Do not choose between these until the PR #603 candidate's signer trust boundaries, deployed binding, private-key custody, and test coverage are reconciled against the Backend threat model. The candidate code is not in Main, is not deployed evidence, and no existing signer endpoint is authorized for BrainEntry requests.
+
 ### Admission policy: email versus principal identity
 
 Keep `issuer + subject` as the immutable principal key. Do not make email the identity key and do not silently equate a changed email with a new or existing principal. Before implementation, explicitly decide whether verified email is required for account invitation/initial enrollment only, or required on every authentication. The safer default to evaluate is: OIDC signature/issuer/audience/nonce validation establishes identity; TenantDirectory membership and invitation policy establish access; verified email is optional profile data unless an owner-approved invitation/recovery workflow explicitly requires it. If email is required for enrollment, enforce it at enrollment and preserve the immutable issuer+subject binding afterward. Test missing email, unverified email, email change, duplicate email across issuers, subject stability and issuer migration.

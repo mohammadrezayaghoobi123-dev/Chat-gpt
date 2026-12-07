@@ -248,7 +248,7 @@ describe("TenantDirectory serialized Lease-renewal reservations", () => {
       leaseRenewalPermitKey: { keyId: first.leaseRenewalPermitKey.keyId },
     });
     expect(replay.leaseRenewalPermit).toMatch(/^lrp1\./);
-    expect(replay.leaseRenewalPermit).not.toBe(first.leaseRenewalPermit);
+    expect(replay.leaseRenewalPermit).toBe(first.leaseRenewalPermit);
     expect(replay.leaseRenewalPermitJti).toBe(first.leaseRenewalPermitJti);
 
     await runInDurableObject(stub, instance => {

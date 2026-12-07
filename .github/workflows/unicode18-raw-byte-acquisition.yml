@@ -758,7 +758,85 @@ jobs:
           base="https://www.unicode.org/Public/18.0.0/ucd"
           tmp="$(mktemp -d)"
           summary="$GITHUB_STEP_SUMMARY"
-          trap 'rc=$?; if [ "$rc" -eq 0 ]; then result=SUPPORTED; else result=BLOCKED; fi; printf "\n- Final independent-shell status: **%s** (exit %s)\n" "$result" "$rc" >> "$summary"; rm -rf "$tmp"; exit "$rc"' EXIT
+          report_path="$RUNNER_TEMP/unicode18-shell-report.json"
+          stage="initialization"
+
+          finalize_shell_report() {
+            local rc=$?
+            set +e
+            if [ "$rc" -eq 0 ]; then result=SUPPORTED; else result=BLOCKED; fi
+            printf "\n- Final independent-shell status: **%s** (exit %s)\n" "$result" "$rc" >> "$summary"
+            summary_rc=$?
+            python3 - "$report_path" "$tmp/transfers.tsv" "$tmp/files.tsv" "$result" "$rc" "$stage" "$summary_rc" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$GITHUB_SHA" "$GITHUB_REF" "$summary" <<'PY'
+          import json
+          import os
+          import sys
+          import tempfile
+
+          output, transfers_path, files_path, status, exit_code, stage, summary_rc, run_id, attempt, sha, ref, summary_path = sys.argv[1:]
+
+          def read_tsv(path):
+              try:
+                  with open(path, "r", encoding="utf-8", newline="") as source:
+                      return [line.rstrip("\n").split("\t") for line in source if line.strip()]
+              except FileNotFoundError:
+                  return []
+
+          try:
+              with open(summary_path, "r", encoding="utf-8") as source:
+                  summary_text = source.read()
+          except OSError:
+              summary_text = None
+
+          document = {
+              "schema_version": 1,
+              "unicode_version": "18.0.0",
+              "status": status,
+              "exit_code": int(exit_code),
+              "failed_stage": stage if status == "BLOCKED" else None,
+              "execution_environment": {
+                  "github_run_id": run_id,
+                  "github_run_attempt": attempt,
+                  "github_sha": sha,
+                  "github_ref": ref,
+                  "runner_os": os.environ.get("RUNNER_OS", "UNKNOWN"),
+                  "runner_arch": os.environ.get("RUNNER_ARCH", "UNKNOWN"),
+              },
+              "summary_append_status": "EMITTED" if summary_rc == "0" else "FAILED",
+              "transfer_records": read_tsv(transfers_path),
+              "file_comparisons": read_tsv(files_path),
+              "summary_markdown": summary_text,
+          }
+          directory = os.path.dirname(output)
+          os.makedirs(directory, exist_ok=True)
+          temporary = None
+          try:
+              with tempfile.NamedTemporaryFile(
+                  mode="w", encoding="utf-8", newline="\n",
+                  dir=directory, prefix=".unicode18-shell-", suffix=".tmp",
+                  delete=False,
+              ) as target:
+                  temporary = target.name
+                  target.write(json.dumps(document, ensure_ascii=True, sort_keys=True, indent=2) + "\n")
+                  target.flush()
+                  os.fsync(target.fileno())
+              os.replace(temporary, output)
+          except Exception:
+              if temporary:
+                  try:
+                      os.unlink(temporary)
+                  except OSError:
+                      pass
+              raise
+          PY
+            report_rc=$?
+            rm -rf "$tmp"
+            cleanup_rc=$?
+            if [ "$rc" -eq 0 ] && [ "$report_rc" -ne 0 ]; then rc=1; fi
+            if [ "$rc" -eq 0 ] && [ "$cleanup_rc" -ne 0 ]; then rc=1; fi
+            exit "$rc"
+          }
+          trap finalize_shell_report EXIT
           mkdir -p "$tmp/direct" "$tmp/member"
           archive="$tmp/UCD.zip"
           {
@@ -778,6 +856,7 @@ jobs:
           fetch_one() {
             local url="$1" destination="$2" limit="$3" expected="$4"
             local metadata status content_type size effective verify_result actual headers declared declared_count started finished
+            stage="fetch:$url"
             headers="$destination.headers"
             started="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
             metadata="$(curl --proto '=https' --tlsv1.2 --fail --silent --show-error \
@@ -807,15 +886,18 @@ jobs:
               test "$declared" = "$actual"
             fi
             printf 'TRANSFER\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$url" "$status" "$actual" "$declared" "$content_type" "$verify_result" "$started/$finished"
+            printf 'TRANSFER\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$url" "$status" "$actual" "$declared" "$content_type" "$verify_result" "$started/$finished" >> "$tmp/transfers.tsv"
             printf "| %s | %s | %s | %s | %s | %s | %s / %s |\n" "$url" "$status" "$actual" "$declared" "$content_type" "$verify_result" "$started" "$finished" >> "$summary"
           }
 
           echo "INDEPENDENT_REPRODUCTION_BEGIN"
+          stage="archive_validation"
           fetch_one "$base/UCD.zip" "$archive" 41943040 zip
           unzip -tqq "$archive"
           archive_size="$(wc -c < "$archive" | tr -d ' ')"
           archive_sha="$(sha256sum "$archive" | cut -d ' ' -f 1)"
           printf 'ARCHIVE\t%s\t%s\n' "$archive_size" "$archive_sha"
+          printf 'ARCHIVE\t%s\t%s\n' "$archive_size" "$archive_sha" >> "$tmp/transfers.tsv"
           printf -- "\n- UCD.zip exact byte length: %s\n- UCD.zip SHA-256: %s\n" "$archive_size" "$archive_sha" >> "$summary"
 
           listing="$tmp/listing.txt"
@@ -834,7 +916,42 @@ jobs:
             test "$direct_size" = "$member_size"
             test "$direct_sha" = "$member_sha"
             printf 'FILE\t%s\t%s\t%s\t%s\tBYTE_EQUAL\n' "$path" "$direct_size" "$direct_sha" "$member_sha"
+            printf 'FILE\t%s\t%s\t%s\t%s\tBYTE_EQUAL\n' "$path" "$direct_size" "$direct_sha" "$member_sha" >> "$tmp/files.tsv"
             printf -- "- %s: direct bytes equal ZIP member; SHA-256 reproduced: SUPPORTED\n" "$path" >> "$summary"
           done
           echo "FILES_VERIFIED=9"
           echo "INDEPENDENT_REPRODUCTION_END"
+
+      - name: Validate independent-shell JSON evidence
+        if: always()
+        shell: bash
+        run: |
+          python3 - "\${{ runner.temp }}/unicode18-shell-report.json" <<'PY'
+          import json
+          import sys
+
+          with open(sys.argv[1], "r", encoding="utf-8") as source:
+              report = json.load(source)
+          required = {
+              "schema_version", "unicode_version", "status", "exit_code",
+              "failed_stage", "execution_environment", "summary_append_status",
+              "transfer_records", "file_comparisons", "summary_markdown",
+          }
+          missing = required.difference(report)
+          if missing:
+              raise SystemExit("shell evidence missing required fields: " + ",".join(sorted(missing)))
+          if report["unicode_version"] != "18.0.0" or report["status"] not in ("SUPPORTED", "BLOCKED"):
+              raise SystemExit("shell evidence has invalid version or status")
+          if report["status"] == "SUPPORTED":
+              if report["exit_code"] != 0 or len(report["file_comparisons"]) != 9:
+                  raise SystemExit("supported shell evidence requires exit 0 and nine file comparisons")
+          PY
+
+      - name: Upload independent-shell JSON evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: unicode18-shell-reproduction-\${{ github.run_id }}-\${{ github.run_attempt }}
+          path: \${{ runner.temp }}/unicode18-shell-report.json
+          if-no-files-found: error
+          retention-days: 30

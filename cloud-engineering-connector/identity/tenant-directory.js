@@ -2754,7 +2754,13 @@ export class TenantDirectory extends DurableObject {
     if (expiresAt <= issuedAt) {
       throw fail("LEASE_RENEWAL_RESERVATION_EXPIRED", "The Lease-renewal reservation expired before permit issuance.");
     }
-    const jti = "lrp-" + crypto.randomUUID();
+    // One immutable reservation has one stable one-time JTI. Re-signing the
+    // exact reservation after a lost response must not create another consumable
+    // permit identity for the same authorization decision.
+    const jti = "lrp-" + await sha256Canonical({
+      leaseRenewalReservationId: reservation.leaseRenewalReservationId,
+      requestDigest: reservation.requestDigest,
+    });
     const claims = {
       v: 1,
       iss: START_PERMIT_ISSUER,

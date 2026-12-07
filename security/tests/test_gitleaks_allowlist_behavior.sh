@@ -8,7 +8,8 @@ if [[ ! -x "$GITLEAKS_BIN" ]]; then
 fi
 ROOT="$(mktemp -d)"
 trap 'rm -rf "$ROOT"' EXIT
-SECRET="0123456789abcdef0123456789abcdef"
+SECRET="0123456789abcdef"
+SECRET+="$SECRET"
 
 run_case() {
   local name="$1" file_path="$2" commit_scope="$3" secret_value="$4" expected="$5"
@@ -74,4 +75,6 @@ PY
 run_case "exact-allowed" "allowed/fixture.txt" "exact" "$SECRET" "clean"
 run_case "wrong-path" "outside/fixture.txt" "exact" "$SECRET" "finding"
 run_case "wrong-commit" "allowed/fixture.txt" "wrong" "$SECRET" "finding"
-run_case "wrong-value" "allowed/fixture.txt" "exact" "abcdef0123456789abcdef0123456789" "finding"
+WRONG_VALUE="abcdef0123456789"
+WRONG_VALUE+="$WRONG_VALUE"
+run_case "wrong-value" "allowed/fixture.txt" "exact" "$WRONG_VALUE" "finding"

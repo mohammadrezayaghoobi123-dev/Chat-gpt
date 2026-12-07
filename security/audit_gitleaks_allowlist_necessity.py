@@ -32,7 +32,7 @@ def split_allowlist_blocks(source):
     return prefix, blocks
 
 
-def finding_matches_entry(finding, entry):
+def finding_matches_scope(finding, entry):
     rules = entry.get("targetRules", [])
     commits = entry.get("commits", [])
     paths = entry.get("paths", [])
@@ -41,15 +41,44 @@ def finding_matches_entry(finding, entry):
     if finding.get("Commit") not in commits:
         return False
     file_path = finding.get("File", "").replace("\\", "/")
-    if not any(re.search(pattern, file_path) for pattern in paths):
-        return False
+    return any(re.search(pattern, file_path) for pattern in paths)
+
+
+def finding_source_text(finding, cache):
+    commit = finding.get("Commit", "")
+    file_path = finding.get("File", "").replace("\\", "/")
+    if not re.fullmatch(r"[0-9a-f]{40}", commit):
+        raise RuntimeError("finding has an invalid commit SHA")
+    if not file_path or file_path.startswith("/") or ".." in Path(file_path).parts:
+        raise RuntimeError("finding has an unsafe repository-relative file path")
+    key = (commit, file_path)
+    if key not in cache:
+        result = subprocess.run(
+            ["git", "show", f"{commit}:{file_path}"],
+            cwd=ROOT,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        )
+        if result.returncode != 0:
+            raise RuntimeError("cannot retrieve finding source from its exact commit")
+        cache[key] = result.stdout.decode("utf-8", errors="replace").splitlines()
+    lines = cache[key]
+    start = finding.get("StartLine")
+    end = finding.get("EndLine", start)
+    if not isinstance(start, int) or not isinstance(end, int) or start < 1 or end < start or end > len(lines):
+        raise RuntimeError("finding has invalid source line coordinates")
+    return "\n".join(lines[start - 1:end])
+
+
+def matching_regex_indices(finding, entry, source_text=None):
     target = entry.get("regexTarget")
     if target is None:
-        return True
-    candidate = finding.get("Match" if target == "line" else "Secret", "")
+        return []
+    candidate = source_text if target == "line" else finding.get("Secret", "")
     if not isinstance(candidate, str) or not candidate:
-        return False
-    return any(re.search(pattern, candidate) for pattern in entry.get("regexes", []))
+        return []
+    return [index for index, pattern in enumerate(entry.get("regexes", [])) if re.search(pattern, candidate)]
 
 
 def run_scan(config_path, report_path, commits):
@@ -107,6 +136,7 @@ def main():
         return 2
 
     failures = []
+    source_cache = {}
     with tempfile.TemporaryDirectory(prefix="gitleaks-allowlist-audit-") as temp:
         temp_dir = Path(temp)
         for index, (entry, _) in enumerate(zip(entries, blocks)):
@@ -134,23 +164,62 @@ def main():
                 )
                 continue
             findings = run_scan(config_path, report_path, commits)
-            if not findings:
-                failures.append(f"allowlists[{index}] is not proven necessary: removal produced no finding")
-                continue
-            mismatches = [finding for finding in findings if not finding_matches_entry(finding, entry)]
-            if mismatches:
+            scoped = []
+            for finding in findings:
+                if not finding_matches_scope(finding, entry):
+                    continue
+                source_text = finding_source_text(finding, source_cache) if entry.get("regexTarget") == "line" else None
+                regex_hits = matching_regex_indices(finding, entry, source_text)
+                if entry.get("regexTarget") is None or regex_hits:
+                    scoped.append((finding, regex_hits))
+            if not scoped:
                 failures.append(
-                    f"allowlists[{index}] removal exposed {len(mismatches)} finding(s) outside its declared scope"
+                    f"allowlists[{index}] is not proven necessary: no finding matches its exact rule, commit, path, and regex scope"
                 )
                 continue
-            print(f"PASS: allowlists[{index}] is necessary; {len(findings)} finding(s) match its exact scope")
+
+            missing_commit_targets = [
+                sha for sha in commits
+                if not any(finding.get("Commit") == sha for finding, _ in scoped)
+            ]
+            if missing_commit_targets:
+                failures.append(
+                    f"allowlists[{index}] has {len(missing_commit_targets)} commit target(s) without a matching finding"
+                )
+                continue
+
+            regexes = entry.get("regexes", [])
+            unmatched_regexes = []
+            overlapping_regexes = []
+            for regex_index in range(len(regexes)):
+                if not any(regex_index in indices for _, indices in scoped):
+                    unmatched_regexes.append(regex_index)
+                elif not any(indices == [regex_index] for _, indices in scoped):
+                    overlapping_regexes.append(regex_index)
+            if unmatched_regexes or overlapping_regexes:
+                if unmatched_regexes:
+                    failures.append(
+                        f"allowlists[{index}] has {len(unmatched_regexes)} regex member(s) with no matching finding"
+                    )
+                if overlapping_regexes:
+                    failures.append(
+                        f"allowlists[{index}] has {len(overlapping_regexes)} regex member(s) with no exclusive finding (overlap/redundancy)"
+                    )
+                continue
+
+            unrelated = len(findings) - len(scoped)
+            print(
+                f"PASS: allowlists[{index}] is necessary; {len(scoped)} scoped finding(s), "
+                f"{len(commits)} commit target(s), {len(regexes)} independently matched regex member(s), "
+                f"{unrelated} unrelated finding(s) ignored"
+            )
 
     if failures:
         for failure in failures:
             print(f"FAIL: {failure}", file=sys.stderr)
         print(f"FAIL: {len(failures)} of {len(entries)} allowlists failed necessity review", file=sys.stderr)
         return 1
-    print(f"PASS: all {len(entries)} allowlists independently suppress necessary, exactly scoped findings")
+    print(f"PASS: all {len(entries)} allowlists and their individual commit/regex members are independently necessary")
     return 0
 
 

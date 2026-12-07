@@ -14,21 +14,13 @@ regexTarget = "line"
 regexes = ['''wrong-probe-token''']
 
 [[allowlists]]
-description = "Synthetic idempotency test values, restricted to exact literals in one historical test file and commit."
+description = "Synthetic idempotency test value, restricted to its exact literal in one historical test file and commit."
 targetRules = ["generic-api-key"]
 condition = "AND"
 commits = ["af1d557bd1de6b38856e931272130774130caca4"]
 paths = ['''^cloud-engineering-connector/test/worker\.test\.js$''']
 regexTarget = "line"
 regexes = [
-  '''idempotency_key\s*:\s*["']worker-test-key-["']''',
-  '''idempotency_key\s*:\s*["']case-normalization-key-0001["']''',
-  '''idempotency_key\s*:\s*["']worker-recovery-0001["']''',
-  '''idempotency_key\s*:\s*["']branch-recovery-422-key-001["']''',
-  '''idempotency_key\s*:\s*["']fixed-commit-date-test-0001["']''',
-  '''idempotency_key\s*:\s*["']unknown-commit-replay-0001["']''',
-  '''idempotency_key\s*:\s*["']unknown-tree-replay-0001["']''',
-  '''idempotency_key\s*:\s*["']unknown-treewritten-replay-01["']''',
   '''idempotency_key\s*:\s*["']missing-lease-generation-0001["']'''
 ]
 
@@ -128,14 +120,13 @@ paths = ['''^cloud-engineering-connector/test/orchestrator-outbox-publisher\.tes
 regexTarget = "secret"
 regexes = ['''^0123456789abcdef0123456789abcdef$''']
 [[allowlists]]
-description = "Synthetic Queue-consumer event and idempotency identifiers in one historical unit-test commit; exact commit, file, and literals only."
+description = "Synthetic Queue-consumer idempotency identifier in one historical unit-test commit; exact commit, file, and literal line only."
 targetRules = ["generic-api-key"]
 condition = "AND"
 commits = ["6dd3ef5270b89a8b76efaecf0f5c519d4dfe8eae"]
 paths = ['''^cloud-engineering-connector/test/worker\.test\.js$''']
 regexTarget = "line"
 regexes = [
-  '''eventId\s*:\s*["']evt-consumer-00000001["']''',
   '''idempotencyKey\s*:\s*["']idem-consumer-0001["']'''
 ]
 
@@ -148,15 +139,6 @@ paths = ['''^cloud-engineering-connector/cloudflare-test/orchestrator-ledger\.te
 regexTarget = "line"
 regexes = ['''idempotencyKey\s*:\s*["']idem-transition-sensitive-0001["']''']
 
-
-[[allowlists]]
-description = "Synthetic apiKey field value used only to assert sensitive-field rejection in one historical Durable Object test; exact commit, path, rule, and literal line only."
-targetRules = ["generic-api-key"]
-condition = "AND"
-commits = ["916436f86dc076916bc5588a61b92e710a6680f9"]
-paths = ['''^cloud-engineering-connector/cloudflare-test/orchestrator-ledger\.test\.js$''']
-regexTarget = "line"
-regexes = ['''apiKey\s*:\s*["']must-not-persist["']''']
 
 [[allowlists]]
 description = "Synthetic legacy idempotency identifier used only in the v7-to-v8 migration fixture; exact commit, file, literal, and rule only."

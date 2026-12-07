@@ -103,4 +103,17 @@ fi
 "$PYTHON_BIN" "$VALIDATOR_SCRIPT" --baseline-report "$full_report"
 
 echo "full-history baseline: PASS"
-echo "NECESSITY_NOT_RUN: UNKNOWN — independent full-coordinate oracle and the reviewed 16-scan legacy allowlist matrix are not implemented. No allowlist necessity PASS is claimed."
+if [ -f security/gitleaks-necessity-manifest.json ]; then
+  "$PYTHON_BIN" security/gitleaks_necessity_matrix.py \
+    --config .gitleaks.toml \
+    --repo-root . \
+    --gitleaks-bin "$GITLEAKS_BIN" \
+    --manifest security/gitleaks-necessity-manifest.json
+else
+  "$PYTHON_BIN" security/gitleaks_necessity_matrix.py \
+    --config .gitleaks.toml \
+    --repo-root . \
+    --gitleaks-bin "$GITLEAKS_BIN" \
+    --discover-line-exceptions
+  echo "NECESSITY_NOT_RUN: UNKNOWN — the independent full-coordinate manifest still requires source review; the 15-scan legacy matrix is gated until that manifest is committed."
+fi

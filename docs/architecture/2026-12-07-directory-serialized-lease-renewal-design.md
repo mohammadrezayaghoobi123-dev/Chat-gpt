@@ -6,10 +6,13 @@ Status: Design gate for PR #605; not an implementation or production authorizati
 ## Scope
 
 Close the revocation-propagation race in Lease renewal. The Ledger's projected
-membership fence remains defense in depth, but it is not the authority for
-renewal authorization. TenantDirectory is the membership authority and must
-serialize renewal authorization with membership revocation in its own Durable
-Object transaction.
+membership fence remains a defense for Ledger-local authorization operations,
+but it cannot veto an exact renewal reservation after TenantDirectory has
+serialized it. For Lease renewal, TenantDirectory is the membership authority
+and the sole authorization linearization point; it serializes new reservation
+creation against membership revocation in its own Durable Object transaction.
+An exact reservation committed first remains replayable after later revocation
+and Ledger fence projection; a revoke-first request receives no reservation.
 
 This design does not claim cross-Durable-Object ACID, does not cancel external
 work, and does not change Main or Production.
@@ -118,7 +121,12 @@ transaction. It must:
   permit so a retry after a lost response returns the same result;
 - never extend the Lease twice for the same permit/retry;
 - reject a different permit or digest reusing the same reservation ID;
-- keep the existing projected revocation fence as defense in depth.
+- do not re-check the projected Ledger revocation fence in the consuming
+  transaction or before Directory exact-replay resolution. Doing so would
+  incorrectly invalidate a reserve-first reservation after the revocation
+  projection arrives. The projection remains enforced by Ledger-local
+  authorization operations; TenantDirectory's serialized reservation decides
+  renewal authorization.
 
 A reserve-first permit is valid only for the exact immutable reservation and
 snapshot. It cannot resurrect a Lease that has expired or changed since the
@@ -163,6 +171,9 @@ transactions. No distributed atomic commit is claimed.
 18. Renewal duration at bounds and beyond bounds: enforce configured maximum.
 19. Lost Directory response and lost Ledger response: deterministic recovery.
 20. Schema migration from every supported prior version: idempotent and fail-closed.
+21. Exact reservation replay after Directory revocation and Ledger fence
+    projection remains consumable only for the original request digest and
+    snapshot; it must not extend the Lease twice.
 
 ## Implementation sequence
 

@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import worker from "../worker.js";
+import scheduler from "../platform-admission-scheduler/worker.js";
 const tenantDirectory={idFromName:name=>name,get:name=>({
  async getActiveMembership(input){return{tenantId:input.tenantId,principalId:input.principalId,membershipId:"test-membership",role:"service-operator",status:"active",version:1}},
  async authorizeProjectAction(input){return{...input,membershipId:"test-membership",membershipVersion:input.expectedMembershipVersion,policyScopeEpoch:1,policyRuleVersion:1,effect:"allow",decisionId:"test-decision",policyVersion:"test-policy-v1"}}
@@ -1099,6 +1100,53 @@ test("task_submit authorizes the shared service principal and enqueues a canonic
  assert.equal(await crypto.subtle.verify("HMAC",key,decodeBase64UrlForAdmissionTest(signature),new TextEncoder().encode(message)),true);
  assert.equal(intent.schedulerAssertion,undefined);
  assert.equal(intent.directoryReceipt,undefined);
+});
+
+test("task_submit interoperates with the real Scheduler HTTP intake handler",async()=>{
+ const secret="platform-admission-intake-secret-for-cross-service-test-0001";
+ const queued=[];
+ const queue={
+  async enqueueIntent(intent){
+   queued.push(intent);
+   return{accepted:true,replayed:false,intentId:"intent-cross-service-001",status:"PENDING"};
+  }
+ };
+ const queueBinding={
+  idFromName:name=>name,
+  get:name=>{
+   assert.equal(name,"platform-admission-intent-global-v1");
+   return queue;
+  }
+ };
+ const args={
+  tenant_id:"tenant-test",
+  project_id:"project-test",
+  task_id:"task-cross-service-001",
+  title:"Root to Scheduler contract",
+  description:"The actual Scheduler HTTP intake must verify the Root Worker HMAC contract.",
+  idempotency_key:"cross-service-idem-001"
+ };
+ const response=await worker.fetch(rpc("tools/call",{name:"task_submit",arguments:args}),{
+  ...env,
+  PLATFORM_ADMISSION_INTAKE_SECRET:secret,
+  PLATFORM_ADMISSION_SCHEDULER:scheduler,
+  ADMISSION_INTENT_QUEUE:queueBinding
+ });
+ assert.equal(response.status,200);
+ const rpcBody=await response.json();
+ const result=JSON.parse(rpcBody.result.content[0].text);
+ assert.equal(result.status,"intent_accepted");
+ assert.equal(result.intent_id,"intent-cross-service-001");
+ assert.equal(result.task_created,false);
+ assert.equal(queued.length,1);
+ assert.equal(queued[0].principalId,"service:shared-mcp-bearer");
+ assert.equal(queued[0].tenantId,"tenant-test");
+ assert.equal(queued[0].projectId,"project-test");
+ assert.equal(queued[0].task.taskId,"task-cross-service-001");
+ assert.equal(queued[0].task.state,"RECEIVED");
+ assert.equal(queued[0].task.executorId,"unassigned");
+ assert.equal(queued[0].idempotencyKey,"cross-service-idem-001");
+ assert.match(queued[0].inputHash,/^[a-f0-9]{64}$/);
 });
 
 test("task_submit denies missing membership before calling the Scheduler binding",async()=>{

@@ -272,6 +272,8 @@ jobs:
                               last_marker_count += 1
                       if field_count >= 6 and fields[5]:
                           sequence = fields[5].split()
+                          if sequence and sequence[0].startswith(b"<") and sequence[0].endswith(b">"):
+                              sequence = sequence[1:]
                           decomposition_max_code_points = max(
                               decomposition_max_code_points, len(sequence)
                           )

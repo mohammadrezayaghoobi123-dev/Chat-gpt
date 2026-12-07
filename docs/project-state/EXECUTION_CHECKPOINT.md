@@ -242,3 +242,16 @@ Pinned evidence at Chat-gpt Main `c17d5385a62d2d1ea3be7ff7577b52be7ffafb8b`:
 - Current Worker authentication remains one shared `MCP_AUTH_TOKEN` mapped to `service:shared-mcp-bearer`.
 
 Corrected architecture statement: an actual upstream identity authority and verifier must be selected and implemented; the existing OAuth wrapper is not that authority. Do not describe OIDC authentication as already scaffolded or present. No code, issuer, key, API contract, migration or deployment was changed.
+
+
+## Conditional Cloudflare Access identity candidate — 2026-12-07
+
+Source review identifies Cloudflare Access as a technically plausible but unselected edge identity candidate:
+- Cloudflare signs `Cf-Access-Jwt-Assertion` application JWTs and publishes JWKs at the account's `/cdn-cgi/access/certs`; validation must enforce fixed issuer, audience, expiry/not-before and trusted `kid` selection. Signing keys rotate every six weeks; the previous key remains valid for seven days.
+- Workers' `ctx.access` is available only on a directly Access-authenticated invocation and is not propagated through Service Binding HTTP or RPC. Repository search found no current Access JWT or `ctx.access` integration.
+- Cloudflare requires identity validation at the application boundary and separate application authorization. Service tokens should be per workload, not used as end-user identity. Managed OAuth for MCP clients is Beta.
+- Free Zero Trust is advertised for fewer than 50 users, but onboarding docs still require payment details even for Free. Given the project's no-card constraint, a new Zero Trust organization is not assumed feasible; an existing eligible organization must be verified before selecting this route.
+- Conditional architecture: Access-authenticated ingress → trusted gateway validates Access identity → map immutable issuer+subject to TenantDirectory → gateway signs short-lived request-bound asymmetric assertion → Backend verifies assertion and applies DB tenant isolation. Do not rely on `ctx.access` propagation across service bindings.
+- No Cloudflare account lookup, source implementation, Access policy, secret, API contract, migration, or deployment was performed. Candidate remains NOT_OWNER_APPROVED / NOT_CONFIGURED / NO_DEPLOYMENT_PROOF.
+
+Primary docs reviewed: Cloudflare JWT validation, Workers Access context, identity-gated edge guidance, secure MCP server docs, Zero Trust pricing and onboarding (links recorded in the tenant identity proposal).

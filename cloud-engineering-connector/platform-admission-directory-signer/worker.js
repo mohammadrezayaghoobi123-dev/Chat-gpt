@@ -77,6 +77,13 @@ async function readJsonLimited(request) {
   return body;
 }
 
+function isAdmissionProofKeyUsableAt(status, nowMs) {
+  return status?.status === "active" ||
+    (status?.status === "verify_only" &&
+      Number.isSafeInteger(status.verifyOnlyUntil) &&
+      status.verifyOnlyUntil > nowMs);
+}
+
 function validateExpected(expected) {
   if (!isRecord(expected) ||
       Object.keys(expected).length !== EXPECTED_KEYS.length ||
@@ -163,6 +170,8 @@ async function authorizeAndSign(body, env) {
     nowMs,
     { keyStatusSet: env.PLATFORM_ADMISSION_SCHEDULER_KEY_STATUS },
   );
+  const schedulerKid = body.schedulerAssertion.split(".")[1];
+  const schedulerKeyStatus = JSON.parse(env.PLATFORM_ADMISSION_SCHEDULER_KEY_STATUS)[schedulerKid];
 
   let directory;
   let membership;
@@ -251,6 +260,24 @@ async function authorizeAndSign(body, env) {
   };
   const directoryReceipt = await signReceipt(signingKey.privateJwk, signingKey.activeKid, claims);
   const directoryReceiptDigest = await taskAdmissionProofDigest(directoryReceipt);
+
+  // Directory lookups and Ed25519 signing are asynchronous. Recheck both the
+  // Scheduler proof expiry and its key grace after all async work so a stale
+  // verification cannot produce a receipt after the trust window closes.
+  const finalNowMs = Date.now();
+  const finalNowSeconds = Math.floor(finalNowMs / 1000);
+  if (scheduler.claims.exp <= finalNowSeconds || expiresAt <= finalNowSeconds) {
+    throw Object.assign(new Error("Scheduler proof expired before Directory receipt response."), {
+      status: 401,
+      code: "SCHEDULER_ASSERTION_EXPIRED",
+    });
+  }
+  if (!isAdmissionProofKeyUsableAt(schedulerKeyStatus, finalNowMs)) {
+    throw Object.assign(new Error("Scheduler proof key is no longer trusted."), {
+      status: 401,
+      code: "SCHEDULER_PROOF_KEY_UNUSABLE",
+    });
+  }
   return {
     issuer: "tenant-directory",
     keyId: signingKey.activeKid,
@@ -295,7 +322,7 @@ export default {
     } catch (error) {
       const status = Number.isInteger(error?.status) ? error.status : 401;
       const code = typeof error?.code === "string" ? error.code : "DIRECTORY_AUTHORIZATION_REJECTED";
-      const message = status === 401 ? "Scheduler proof is invalid or expired."
+      const message = status === 401 ? "Scheduler proof is invalid, expired, or its key is no longer trusted."
         : status === 403 ? "TenantDirectory denied the requested scope."
         : status === 409 ? "Tenant membership changed during authorization."
         : "Directory authorization service is unavailable.";

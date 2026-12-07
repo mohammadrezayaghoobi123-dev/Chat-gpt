@@ -408,6 +408,32 @@ test("keyset version rollback is rejected before proof replay processing", async
   assert.equal(response.status, 409);
 });
 
+
+test("maps issuance-registry consume transport failure to retryable service unavailability", async () => {
+  const fixture = await makeRequest();
+  const namespace = fixture.env.ISSUANCE_REGISTRY;
+  const originalGet = namespace.get.bind(namespace);
+  namespace.get = id => {
+    const registry = originalGet(id);
+    return {
+      fetch: async request => {
+        if (new URL(request.url).pathname === "/v1/consume") {
+          throw new Error("simulated issuance registry transport failure");
+        }
+        return registry.fetch(request);
+      },
+    };
+  };
+
+  const response = await post(fixture.body, fixture.env);
+  assert.equal(response.status, 503);
+  assert.equal((await response.json()).error.code, "ISSUANCE_REGISTRY_UNAVAILABLE");
+  const persistedRecords = [...namespace.storage.snapshot().keys()]
+    .filter(key => key.startsWith("record:"));
+  assert.equal(persistedRecords.length, 0);
+});
+
+
 test("concurrent idempotent issuance returns one persisted grant", async () => {
   const fixture = await makeRequest();
   const responses = await Promise.all(Array.from({ length: 6 }, () => post(fixture.body, fixture.env)));

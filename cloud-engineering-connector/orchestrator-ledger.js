@@ -2623,6 +2623,24 @@ export class OrchestratorLedger extends DurableObject {
           return { created: false, reason: admissionFence.reason };
         }
         const effectiveNowMs = admissionFence.effectiveNowMs;
+
+        // A signed Admission Grant is not sufficient after its membership has
+        // been revoked. Enforce the durable tenant-scoped fence before assertion
+        // consumption and before both the new-Task and idempotent-replay paths.
+        const membershipFence = sql.exec(
+          "SELECT principal_id FROM orchestrator_membership_authorization_fences " +
+            "WHERE tenant_id=? AND membership_id=?",
+          normalizedTask.tenantId, verifiedAdmission.membershipId,
+        ).toArray()[0];
+        if (membershipFence) {
+          return {
+            created: false,
+            reason: membershipFence.principal_id === verifiedAdmission.sub
+              ? "TASK_ADMISSION_MEMBERSHIP_REVOKED"
+              : "TASK_ADMISSION_MEMBERSHIP_SCOPE_MISMATCH",
+          };
+        }
+
         const keysetState = sql.exec(
           "SELECT version, fingerprint FROM orchestrator_admission_keyset_state WHERE singleton = 1",
         ).toArray()[0];

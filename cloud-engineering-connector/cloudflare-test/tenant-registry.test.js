@@ -253,13 +253,21 @@ describe("TenantRegistry atomic enrollment and audit", () => {
 
     const changedTarget = registryRegistrationTarget("change-register-conflict", "policy-v2");
     const changedAssertion = await makeRegistryRegistrationAssertion("tenant-register-conflict", changedTarget);
-    await expect(stub.registerTenant({
-      tenantId: "tenant-register-conflict",
-      changeId: changedTarget.changeId,
-      policyVersion: changedTarget.policyVersion,
-      namespaceBindingDigest: changedTarget.namespaceBindingDigest,
-      assertion: changedAssertion,
-    })).rejects.toMatchObject({ code: "TENANT_REGISTRY_CHANGE_CONFLICT" });
+    const conflictCode = await runInDurableObject(stub, async instance => {
+      try {
+        await instance.registerTenant({
+          tenantId: "tenant-register-conflict",
+          changeId: changedTarget.changeId,
+          policyVersion: changedTarget.policyVersion,
+          namespaceBindingDigest: changedTarget.namespaceBindingDigest,
+          assertion: changedAssertion,
+        });
+        return null;
+      } catch (error) {
+        return error.code ?? null;
+      }
+    });
+    expect(conflictCode).toBe("TENANT_REGISTRY_CHANGE_CONFLICT");
 
     expect(await stub.getHealth()).toMatchObject({ tenantCount: 1, ready: true });
     expect(await stub.getAuditEvents("tenant-register-conflict")).toHaveLength(1);
@@ -271,13 +279,21 @@ describe("TenantRegistry atomic enrollment and audit", () => {
     const target = registryRegistrationTarget("change-register-no-policy");
     const assertion = await makeRegistryRegistrationAssertion("tenant-register-no-policy", target);
 
-    await expect(stub.registerTenant({
-      tenantId: "tenant-register-no-policy",
-      changeId: target.changeId,
-      policyVersion: target.policyVersion,
-      namespaceBindingDigest: target.namespaceBindingDigest,
-      assertion,
-    })).rejects.toMatchObject({ code: "TENANT_REGISTRY_ASSERTION_REJECTED" });
+    const rejectionCode = await runInDurableObject(stub, async instance => {
+      try {
+        await instance.registerTenant({
+          tenantId: "tenant-register-no-policy",
+          changeId: target.changeId,
+          policyVersion: target.policyVersion,
+          namespaceBindingDigest: target.namespaceBindingDigest,
+          assertion,
+        });
+        return null;
+      } catch (error) {
+        return error.code ?? null;
+      }
+    });
+    expect(rejectionCode).toBe("TENANT_REGISTRY_ASSERTION_REJECTED");
     expect(await stub.getHealth()).toMatchObject({ tenantCount: 0, ready: true });
   });
 
@@ -295,13 +311,21 @@ describe("TenantRegistry atomic enrollment and audit", () => {
       Date.now() - 120_000,
     );
 
-    await expect(stub.registerTenant({
-      tenantId: "tenant-register-expired",
-      changeId: target.changeId,
-      policyVersion: target.policyVersion,
-      namespaceBindingDigest: target.namespaceBindingDigest,
-      assertion: expiredAssertion,
-    })).rejects.toMatchObject({ code: "TENANT_REGISTRY_ASSERTION_REJECTED" });
+    const rejectionCode = await runInDurableObject(stub, async instance => {
+      try {
+        await instance.registerTenant({
+          tenantId: "tenant-register-expired",
+          changeId: target.changeId,
+          policyVersion: target.policyVersion,
+          namespaceBindingDigest: target.namespaceBindingDigest,
+          assertion: expiredAssertion,
+        });
+        return null;
+      } catch (error) {
+        return error.code ?? null;
+      }
+    });
+    expect(rejectionCode).toBe("TENANT_REGISTRY_ASSERTION_REJECTED");
     expect(await stub.getHealth()).toMatchObject({ tenantCount: 0, ready: true });
   });
 });

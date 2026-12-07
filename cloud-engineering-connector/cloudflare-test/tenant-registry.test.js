@@ -36,6 +36,7 @@ describe("TenantRegistry SQLite integrity", () => {
       schemaVersion: 1,
       missingTables: [],
       missingTriggers: [],
+      invalidTriggers: [],
     });
   });
 });

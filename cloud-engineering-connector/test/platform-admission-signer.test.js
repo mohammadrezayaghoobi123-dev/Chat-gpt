@@ -275,22 +275,19 @@ test("rechecks verify-only Scheduler and Directory grace at the issuance-registr
     fixture.env[item.versionEnv] = "2";
 
     const namespace = fixture.env.ISSUANCE_REGISTRY;
-    fixture.env.ISSUANCE_REGISTRY = {
-      idFromName: name => namespace.idFromName(name),
-      get: name => {
-        const stub = namespace.get(name);
-        return {
-          fetch: request => {
-            if (new URL(request.url).pathname === "/v1/consume") {
-              // The proof and Grant have already passed async verification and
-              // signing. Advance time immediately before Registry consumption.
-              currentNowMs = verifyOnlyUntil + 1;
-            }
-            return stub.fetch(request);
-          },
-        };
-      },
-    };
+    const originalTransaction = namespace.storage.transaction.bind(namespace.storage);
+    namespace.storage.transaction = callback => originalTransaction(async transaction => {
+      const originalPut = transaction.put.bind(transaction);
+      transaction.put = async (key, value) => {
+        await originalPut(key, value);
+        if (typeof key === "string" && key.startsWith("record:")) {
+          // Simulate the grace deadline passing during the durable write set,
+          // after proof verification but before the transaction can commit.
+          currentNowMs = verifyOnlyUntil + 1;
+        }
+      };
+      return callback(transaction);
+    });
 
     Date.now = () => currentNowMs;
     try {

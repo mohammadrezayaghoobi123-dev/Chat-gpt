@@ -26,8 +26,13 @@ function reject() {
   });
 }
 
+function compareCanonicalKeys(left, right) {
+  // Canonical key names are restricted to ASCII identifiers; pin collation rather than using host locale.
+  return left.localeCompare(right, "en-US", { usage: "sort", sensitivity: "variant" });
+}
+
 function canonicalJson(value) {
-  const keys = Object.keys(value).sort();
+  const keys = Object.keys(value).sort(compareCanonicalKeys);
   return "{" + keys.map(key => JSON.stringify(key) + ":" + JSON.stringify(value[key])).join(",") + "}";
 }
 
@@ -64,7 +69,7 @@ function loadVerificationPolicy(keys, policyValue, nowMs) {
   let policy;
   try { policy = typeof policyValue === "string" ? JSON.parse(policyValue) : policyValue; } catch { throw reject(); }
   if (!policy || typeof policy !== "object" || Array.isArray(policy) ||
-      Object.keys(policy).sort().join(",") !== "activeKid,verifyOnlyUntil" ||
+      Object.keys(policy).sort(compareCanonicalKeys).join(",") !== "activeKid,verifyOnlyUntil" ||
       !KID.test(policy.activeKid ?? "") || !keys.has(policy.activeKid) ||
       !policy.verifyOnlyUntil || typeof policy.verifyOnlyUntil !== "object" ||
       Array.isArray(policy.verifyOnlyUntil)) throw reject();
@@ -168,7 +173,7 @@ export async function verifyTenantRegistryAssertion(keySet, token, expected, key
     const claims = JSON.parse(payloadText);
     if (!claims || typeof claims !== "object" || Array.isArray(claims) ||
         canonicalJson(claims) !== payloadText) throw reject();
-    const claimKeys = Object.keys(claims).sort();
+    const claimKeys = Object.keys(claims).sort(compareCanonicalKeys);
     if (claimKeys.length !== CLAIM_KEYS.length ||
         claimKeys.some((key, index) => key !== CLAIM_KEYS[index])) throw reject();
 

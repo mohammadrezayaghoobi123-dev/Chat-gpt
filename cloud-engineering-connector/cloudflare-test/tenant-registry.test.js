@@ -276,6 +276,10 @@ describe("TenantRegistry atomic enrollment and audit", () => {
   it("fails closed when the dedicated Registry assertion key policy is absent", async () => {
     const namespace = env.TENANT_REGISTRY;
     const stub = namespace.get(namespace.idFromName("tenant-register-no-key-policy"));
+    await runInDurableObject(stub, instance => {
+      instance.env.TENANT_REGISTRY_ADMIN_ASSERTION_KEYS = "";
+      instance.env.TENANT_REGISTRY_ADMIN_ASSERTION_KEY_POLICY = "";
+    });
     const target = registryRegistrationTarget("change-register-no-policy");
     const assertion = await makeRegistryRegistrationAssertion("tenant-register-no-policy", target);
 

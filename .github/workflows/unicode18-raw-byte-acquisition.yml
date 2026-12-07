@@ -92,6 +92,68 @@ jobs:
                   raise ValueError("Content-Length does not match received bytes")
               return True
 
+          def raw_structure_metrics(data):
+              if not isinstance(data, bytes):
+                  raise TypeError("raw structure input must be bytes")
+              crlf_count = data.count(b"\\r\\n")
+              lf_count = data.count(b"\\n") - crlf_count
+              cr_count = data.count(b"\\r") - crlf_count
+              if not data:
+                  profile = "EMPTY"
+              else:
+                  present = [
+                      name for name, count in (
+                          ("CRLF", crlf_count),
+                          ("LF", lf_count),
+                          ("CR", cr_count),
+                      ) if count
+                  ]
+                  profile = "MIXED" if len(present) > 1 else (present[0] if present else "NONE")
+              if data.endswith(b"\\r\\n"):
+                  final_terminator = "CRLF"
+              elif data.endswith(b"\\n"):
+                  final_terminator = "LF"
+              elif data.endswith(b"\\r"):
+                  final_terminator = "CR"
+              else:
+                  final_terminator = "NONE"
+              if data:
+                  line_segments = re.split(rb"\\r\\n|\\r|\\n", data)
+                  if final_terminator != "NONE":
+                      line_segments.pop()
+              else:
+                  line_segments = []
+              bom = b"\\xef\\xbb\\xbf"
+              bom_offsets = []
+              cursor = 0
+              bom_count = 0
+              while True:
+                  offset = data.find(bom, cursor)
+                  if offset < 0:
+                      break
+                  bom_count += 1
+                  if len(bom_offsets) < 16:
+                      bom_offsets.append(offset)
+                  cursor = offset + len(bom)
+              return {
+                  "byte_length": len(data),
+                  "leading_utf8_bom": data.startswith(bom),
+                  "utf8_bom_count": bom_count,
+                  "utf8_bom_offsets": bom_offsets,
+                  "utf8_bom_offsets_truncated": bom_count > len(bom_offsets),
+                  "line_ending_counts": {
+                      "crlf": crlf_count,
+                      "lf": lf_count,
+                      "cr": cr_count,
+                  },
+                  "line_ending_profile": profile,
+                  "physical_line_count": len(line_segments),
+                  "max_line_byte_length": max((len(line) for line in line_segments), default=0),
+                  "has_final_line_terminator": final_terminator != "NONE",
+                  "final_line_terminator": final_terminator,
+                  "nul_byte_count": data.count(b"\\x00"),
+              }
+
           def execution_id():
               return "unicode18:" + ":".join((
                   os.environ.get("GITHUB_RUN_ID", "UNKNOWN"),
@@ -744,10 +806,12 @@ jobs:
                       total += len(body)
                       if total > MAX_TOTAL:
                           raise ValueError("aggregate direct-source size limit exceeded")
+                      raw_structure = raw_structure_metrics(body)
                       header_result = validate_text_source(path, body)
                       direct[path] = body
                       meta["sha256"] = hashlib.sha256(body).hexdigest()
                       meta["header_validation"] = header_result
+                      meta["raw_structure"] = raw_structure
                       direct_meta[path] = meta
                       report["files"].append({
                           "relative_path": path,

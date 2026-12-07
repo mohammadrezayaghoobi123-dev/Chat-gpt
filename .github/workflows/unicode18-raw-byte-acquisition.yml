@@ -1120,7 +1120,7 @@ jobs:
           expected="$(printf 'STRUCTURE\ttest-empty\t0\t0\t0\t-\t0\t0\t0\t0\tEMPTY\t0\t0\tNONE\t0')"
           assert_structure test-empty "$tmp/test-empty" "$expected"
           printf '\357\273\277X\n' > "$tmp/test-leading-bom"
-          expected="$(printf 'STRUCTURE\ttest-leading-bom\t5\t1\t1\t0\t0\t0\t1\t0\tLF\t1\t1\tLF\t0')"
+          expected="$(printf 'STRUCTURE\ttest-leading-bom\t5\t1\t1\t0\t0\t0\t1\t0\tLF\t1\t4\tLF\t0')"
           assert_structure test-leading-bom "$tmp/test-leading-bom" "$expected"
           printf 'A\357\273\277B' > "$tmp/test-embedded-bom"
           expected="$(printf 'STRUCTURE\ttest-embedded-bom\t5\t1\t0\t1\t0\t0\t0\t0\tNONE\t1\t5\tNONE\t0')"

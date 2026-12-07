@@ -1,0 +1,103 @@
+# Atomic Integration Candidate — Source Baseline
+
+- Inspection date: 2026-12-07
+- Repository: `mohammadrezayaghoobi123-dev/Chat-gpt`
+- Candidate branch: `integration/candidate-20261207`
+- Candidate parent: PR #605 HEAD `971f5b0216756d11b21d512471659a5b764119fa`
+- Candidate plan commit: `aa5ae5995bc0426aa2f5f0899dfa0fd84a0fee6b`
+- Main baseline used by source PRs: `c17d5385a62d2d1ea3be7ff7577b52be7ffafb8b`
+- Production, deployment, live migration, and secret access authorization: NONE
+- Method: GitHub exact-ref PR metadata, changed-file inventories, source/blob reads, commit comparisons, and exact-head workflow lookup.
+- Secret handling: no secret values requested, read, copied, or printed.
+
+## 1. Candidate provenance
+
+The candidate branch was created from the exact PR #605 head:
+`971f5b0216756d11b21d512471659a5b764119fa`.
+
+The first candidate commit adds only the implementation plan:
+`aa5ae5995bc0426aa2f5f0899dfa0fd84a0fee6b`.
+
+No source code, Worker configuration, test, database, or runtime resource has been changed in the candidate at this baseline point.
+
+## 2. Source PR inventory
+
+| PR | Base branch | Base SHA | Head branch | Head SHA | State |
+|---|---|---|---|---|---|
+| #560 | `fix/ledger-task-admission-atomic-v15-20261203` | `b32a6f4a0385a75dc323265b1957dd6fb82b4559` | `feat/coordinated-key-lifecycle-v1` | `f13db7861fec78e19263ab2c0088b089d0944133` | Open / Draft |
+| #573 | `integration/acceptance-contract-current-parent-20261204` | `04c191731ccc414ba913bb5759c0dfb051e02858` | `feat/ledger-completion-evidence-attestation-20261204` | `521c09a6209f0ca7dc3298e23ad88eeae1ee7bd0` | Open / Draft |
+| #575 | `feat/atomic-review-submission-20261204` | `6be14d4210c0d4fc18a0b987b4ce4b259c813008` | `feat/atomic-membership-revocation-fence-20261204` | `5525cd44979b67fc42a3a74575f8a8181c4cd954` | Open / Draft |
+| #599 | `main` | `c17d5385a62d2d1ea3be7ff7577b52be7ffafb8b` | `feature/platform-admission-scheduler-worker-20261205` | `09466508d025ac3cc3ec6558e83f19872274cc3d` | Open / Draft |
+| #605 | `feat/atomic-membership-revocation-fence-20261204` | `5525cd44979b67fc42a3a74575f8a8181c4cd954` | `feat/tenant-directory-revocation-final-20261206` | `971f5b0216756d11b21d512471659a5b764119fa` | Open / Draft |
+
+All five PRs were reported mergeable by GitHub at inspection, but none was merged. Mergeable is metadata, not semantic compatibility.
+
+## 3. Exact source blob inventory
+
+### PR #605 candidate base
+
+| File | Blob SHA | Observed contract |
+|---|---|---|
+| `identity/tenant-directory.js` | `3eba10769c12b97c6067a4367be41263f39bae27` | TenantDirectory schema through v11; membership authorization epochs and revocation finalization |
+| `orchestrator-ledger.js` | `6658c817e8640bd689ccbaa3f9fc6d98957a74ca` | Ledger schema through v25; completion review v22-v24; membership authorization fences and revocation receipts v25 |
+| `identity/tenant-context.js` | `e37f6db402505f028f367f15294b72d4ccc876f9` | Principal resolution and tenant-context resolution entrypoints |
+| `wrangler.toml` | `5a5240f9293191552525ebb9aaae56372ff4b635` | Parent Worker bindings; no Platform Admission Scheduler Service Binding |
+| `package.json` | `ead09e7b9db1748ca6573c0e5506694d2ff745a7` | Node and Durable Object test scripts; no dedicated Platform Admission Scheduler/Signer test scripts |
+
+### PR #573 Completion Evidence source
+
+| File | Blob SHA | Observed contract |
+|---|---|---|
+| `orchestrator-completion-evidence.js` | `e1fddf387a6486943ab4eec3d32cbde20a855f0c` | Bounded unique-JSON parser; issuer/keyset policy; Ed25519 evidence verification; fixed audience |
+| `cloudflare-test/orchestrator-ledger-review-submission.test.js` | `c65d8ab7b360935c4a00f394cef184fe49350d21` | Invalid signature rejected before JTI/state mutation; content digest mismatch rejected |
+
+### PR #599 Platform Admission source
+
+| File | Blob SHA | Observed contract |
+|---|---|---|
+| `platform-admission-scheduler/worker.js` | `df7391e46888de595f4e15a69028b50e4fc1133a` | Durable intent queue; HMAC-authenticated intake; scheduled-only Scheduler assertion path |
+| `platform-admission-scheduler/wrangler.toml` | `628ba21f03b3c77b411b7a3daa3f5209aca19a00` | Cron trigger, Queue DO, Directory Signer, Platform Signer, Ledger bindings |
+| `platform-admission-directory-signer/worker.js` | `1d708daba2287e3620cf76b382dfb742f07cd801` | Scheduler proof verification and scoped Directory Policy Receipt |
+| `platform-admission-directory-signer/wrangler.toml` | `f62b583d94304fc22bf4ac9f4b8b104bf15e4b6e` | TenantDirectory service binding |
+| `platform-admission-signer/worker.js` | `f0e28a28c9f49cd73ccc4862b8534b6622e9e3a5` | Independent Grant signer; three keysets; durable issuance registry; rollback/fingerprint checks |
+| `platform-admission-signer/wrangler.toml` | `1193dabead270338d064038503ba0a6bccd277f4` | Issuance Registry Durable Object |
+| `wrangler.toml` | `651a01b89f65a86aa01fa93f37ea2953ff67c5e4` | Parent Worker binds `PLATFORM_ADMISSION_SCHEDULER` |
+| `package.json` | `b22e453d5e190b970b6d1d948d33d048ad48257d` | Dedicated Scheduler and Signer Vitest scripts included |
+
+## 4. Branch divergence evidence
+
+- PR #599 HEAD vs PR #605 HEAD: GitHub Compare reports `diverged`, 246 commits on the #605 side and 140 on the #599 side; 41 changed-file records were returned by the compare endpoint.
+- PR #573 HEAD vs PR #605 HEAD: GitHub Compare reports `diverged`, 53 commits on the #605 side and 18 on the #573 side.
+- These ahead/behind values describe commit ancestry only. They are not counts of textual conflicts or semantic conflicts.
+- Whole-branch merge or cherry-pick is not approved by this baseline.
+
+## 5. Exact-head workflow evidence
+
+At the time of inspection, PR #599 HEAD and PR #605 HEAD each had three completed successful workflows:
+- Cloud Engineering Connector CI
+- Full History Secret Scan
+- Gitleaks Allowlist Integrity
+
+This is per-branch evidence only. No combined candidate CI had run at baseline. It does not prove runtime bindings, key provisioning, deployed versions, or live Durable Object namespace parity.
+
+## 6. Known integration gaps
+
+1. PR #605 parent `wrangler.toml` lacks the `PLATFORM_ADMISSION_SCHEDULER` Service Binding present in PR #599.
+2. PR #605 lacks the three Platform Admission Worker directories and their dedicated Wrangler configurations.
+3. PR #605 package scripts do not run the dedicated Platform Admission Scheduler and Signer suites.
+4. PR #605 Ledger admission contract uses a simpler TenantDirectory-issued Grant model than the three-proof Platform Admission chain in PR #599.
+5. PR #605 does not contain the PR #573 Completion Evidence verifier module and its two evidence-specific negative tests.
+6. The #573 review tests and #605 membership/revocation changes overlap in `orchestrator-ledger.js` and review-submission tests; semantic reconciliation is required.
+7. Tenant identity and membership must be verified from trusted issuer/subject and current shared TenantDirectory state; client tenant selectors are not authorization facts.
+8. Cloudflare live resource/secret parity is UNKNOWN; no live platform reads or mutations were performed in this phase.
+
+## 7. Decision labels
+
+- **PROVISIONALLY SUPPORTED:** the exact source blobs above implement the described source-level behavior and the corresponding source PR CI was green at inspection.
+- **DISPUTED:** the #599 and #605 admission trust contracts differ and are not yet proven equivalent.
+- **UNKNOWN:** live bindings, secrets presence, namespace identity, deployment versions, and combined Candidate test results.
+- **REJECTED:** using either #599 or #605 as a complete substitute for the other without preserving the missing capabilities.
+
+## 8. Safety invariants
+
+No PR was merged. No default branch was updated. No source code was modified in this candidate baseline commit. No Cloudflare resources, secrets, environment variables, namespaces, Durable Objects, routes, or deployments were changed. No live database migration or tenant-data mutation was performed.

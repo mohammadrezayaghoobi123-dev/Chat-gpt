@@ -78,6 +78,44 @@ Exact source artifacts:
 
 This proposal does not claim that cross-Worker/Backend assertion signing, live OIDC, or a request-scoped Hub handoff currently exists.
 
+## 2.4 Conditional identity-provider candidate: Cloudflare Access
+
+Cloudflare Access is a technically plausible edge-authentication candidate for the existing Workers-based control plane, but it is NOT selected, configured, or proven in this project.
+
+Evidence from current Cloudflare documentation (reviewed 2026-12-07):
+- Access sends a signed application JWT in `Cf-Access-Jwt-Assertion`; its public JWKs are published at the account's `/cdn-cgi/access/certs` endpoint. Verification must enforce the configured issuer, application audience, expiry and not-before claims, and trusted key selection by `kid`. Cloudflare documents automatic signing-key rotation every six weeks and a seven-day overlap for the prior key. Do not trust an issuer/key URL supplied by the incoming token or treat decoded claims as authentication.
+- Cloudflare Workers can read `ctx.access` for a directly Access-authenticated Worker invocation. Cloudflare explicitly states that this context does not propagate through Service Binding HTTP requests or RPC. The current repository search found no `ctx.access`, `Cf-Access-Jwt-Assertion`, `TEAM_DOMAIN`, or `POLICY_AUD` integration in the project source.
+- Cloudflare's own identity-gated design requires the application boundary to validate identity and map the verified subject to application permissions; Access admission alone does not replace application authorization.
+- Cloudflare documents a Free Zero Trust plan for teams under 50 users, but its onboarding instructions still require payment details even when selecting Free. Given the project's no-card constraint, a new Zero Trust organization must not be assumed feasible. Account entitlement and an already-existing Zero Trust organization have not been checked.
+- Cloudflare Managed OAuth for MCP clients is documented as Beta. It must not become a core production dependency until beta suitability, client compatibility, token lifecycle and account availability are independently accepted.
+- Cloudflare recommends distinct credentials per workload and explicitly warns against using a service token to represent every end user. Keep service principals separate from human principals.
+
+Conditional target flow, only if an eligible existing Zero Trust organization is verified:
+1. Protect the actual Worker ingress with an explicit Access application and deny-by-default policies; separately verify that no alternate hostname/origin bypass reaches the Worker.
+2. At the trusted Worker boundary, verify Access identity (either trusted `ctx.access` on direct invocation or the signed JWT header with fixed issuer/audience/JWKS configuration). Do not trust arbitrary forwarded email or identity headers.
+3. Map the verified stable issuer+subject pair to the existing TenantDirectory principal. Resolve tenant membership and operation scope server-side; email is a mutable display/contact attribute, not the identity key.
+4. Because Access context does not cross Service Bindings, have the trusted gateway explicitly issue a short-lived asymmetric internal assertion for Backend, with fixed issuer, Backend audience, principal subject, server-derived tenant, minimal scopes, `iat`, `exp`, `jti`, and `kid`. Backend must verify signature, issuer, audience, lifetime, key status, scope and replay policy before opening the tenant-scoped DB transaction.
+5. Give autonomous workloads distinct service principals/credentials and explicit Directory policy; never map a shared service token to a human tenant.
+6. Keep Backend RLS and transaction-local tenant enforcement as the final data boundary; Access is not a substitute for DB isolation.
+
+Hard blockers / acceptance gates:
+- Verify whether the user's Cloudflare account already has an active Zero Trust organization and whether it can be used without new payment details. No account lookup or configuration change was performed in this audit.
+- Confirm the actual Worker ingress is protected, all alternate paths are closed, and JWT claims/issuer/audience match the intended application.
+- Prove key rotation, revoked sessions, missing/expired/forged tokens, IdP MFA and account recovery behavior.
+- Prove identity continuity through the actual Worker → MCP Hub → Backend path; do not rely on `ctx.access` propagation through Service Bindings.
+- Evaluate MCP client support without depending on Managed OAuth Beta unless explicitly accepted.
+- Complete two-tenant adversarial tests and DB RLS acceptance gates in Sections 5–7.
+
+Sources:
+- Cloudflare JWT validation: https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/authorization-cookie/validating-json/
+- Cloudflare Workers Access context and Service Binding limitation: https://developers.cloudflare.com/workers/configuration/cloudflare-access/
+- Cloudflare identity-gated edge guidance: https://developers.cloudflare.com/reference-architecture/design-guides/identity-gated-edge/
+- Cloudflare secure MCP server approaches and Managed OAuth Beta context: https://developers.cloudflare.com/cloudflare-one/access-controls/ai-controls/secure-mcp-servers/
+- Cloudflare Zero Trust pricing: https://www.cloudflare.com/plans/zero-trust-services/
+- Cloudflare Zero Trust onboarding/payment-details requirement: https://developers.cloudflare.com/cloudflare-one/setup/
+
+Status: CONDITIONAL_CANDIDATE_ONLY / NOT_OWNER_APPROVED / NOT_CONFIGURED / NO_DEPLOYMENT_PROOF.
+
 ## 3. Trust model — decision still required
 
 ### 3.1 Invariants

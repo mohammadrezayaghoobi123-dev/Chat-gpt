@@ -347,7 +347,8 @@ describe("Platform Admission durable intent queue", () => {
 
   it("reclaims an expired lease and fences every write from the old lease token", async () => {
     const queue = queueFor();
-    await queue.enqueueIntent(await intent());
+    const initialIntent = await intent();
+    const accepted = await queue.enqueueIntent(initialIntent);
     const first = (await queue.claimBatch(Date.now(), 1, 5_000))[0];
     const second = (await queue.claimBatch(Date.now() + 5_001, 1, 5_000))[0];
     expect(second.intentId).toBe(first.intentId);
@@ -377,7 +378,8 @@ describe("Platform Admission durable intent queue", () => {
     expect(status.grant_token).toBeNull();
     const retained = await runInDurableObject(queue, instance =>
       instance.ctx.storage.sql.exec(
-        "SELECT scheduler_assertion, directory_receipt, expected_json, result_json " +
+        "SELECT scheduler_assertion, directory_receipt, expected_json, result_json, " +
+        "idempotency_key, input_hash, task_json " +
         "FROM platform_admission_intents WHERE intent_id=?",
         second.intentId,
       ).one(),
@@ -385,22 +387,54 @@ describe("Platform Admission durable intent queue", () => {
     expect(retained.scheduler_assertion).toBeNull();
     expect(retained.directory_receipt).toBeNull();
     expect(retained.expected_json).toBeNull();
+    expect(retained.idempotency_key).toBe("");
+    expect(retained.input_hash).toBe("");
+    expect(retained.task_json).toBe("{}");
     expect(JSON.parse(retained.result_json).taskId).toBe(second.taskId);
+
+    const replay = await queue.enqueueIntent(initialIntent);
+    expect(replay).toMatchObject({
+      accepted: true,
+      replayed: true,
+      intentId: accepted.intentId,
+      status: "COMPLETED",
+    });
+    const conflictingIntent = await intent(initialIntent.idempotencyKey, {
+      ...initialIntent.task,
+      title: "Changed after terminal completion",
+    });
+    expect(await queue.enqueueIntent(conflictingIntent)).toEqual({
+      accepted: false,
+      conflict: true,
+      reason: "INTENT_IDEMPOTENCY_CONFLICT",
+    });
   });
 
-  it("does not allow a released terminal policy denial to be claimed again", async () => {
+  it("clears proof material and minimizes a terminal policy-denial tombstone", async () => {
     const queue = queueFor();
-    await queue.enqueueIntent(await intent());
+    const input = await intent();
+    await queue.enqueueIntent(input);
     const claim = (await queue.claimBatch(Date.now(), 1, 5_000))[0];
+    const proofState = {
+      admissionId: "admission-terminal-denial-001",
+      expected: { tenantId: TENANT, projectId: PROJECT },
+      schedulerAssertion: "psa1.scheduler.payload.signature",
+      directoryReceipt: "pdr1.directory.payload.signature",
+    };
+    expect(await queue.storeDirectoryProof(claim.intentId, claim.leaseToken, proofState)).toBe(true);
+    expect(await queue.storeGrant(
+      claim.intentId, claim.leaseToken, "ad1.platform.payload.signature", 1_900_000_000,
+    )).toBe(true);
     expect(await queue.release(claim.intentId, claim.leaseToken, {
       retryable: false,
       code: "PROJECT_ACCESS_DENIED",
-      clearProofs: true,
+      clearProofs: false,
     })).toBe(true);
     expect(await queue.claimBatch(Date.now() + 60_000, 10, 60_000)).toHaveLength(0);
     const row = await runInDurableObject(queue, instance =>
       instance.ctx.storage.sql.exec(
-        "SELECT status, last_error_code, scheduler_assertion, directory_receipt, grant_token " +
+        "SELECT status, last_error_code, scheduler_assertion, directory_receipt, grant_token, " +
+        "expected_json, admission_id, grant_expires_at, idempotency_key, input_hash, task_json " +
         "FROM platform_admission_intents WHERE intent_id=?",
         claim.intentId,
       ).one(),
@@ -411,6 +445,18 @@ describe("Platform Admission durable intent queue", () => {
       scheduler_assertion: null,
       directory_receipt: null,
       grant_token: null,
+      expected_json: null,
+      admission_id: null,
+      grant_expires_at: null,
+      idempotency_key: "",
+      input_hash: "",
+      task_json: "{}",
+    });
+    expect(await queue.enqueueIntent(input)).toMatchObject({
+      accepted: true,
+      replayed: true,
+      intentId: claim.intentId,
+      status: "BLOCKED",
     });
   });
 
@@ -435,6 +481,17 @@ describe("Platform Admission durable intent queue", () => {
       expect(claim.attempt).toBe(attempt);
     }
 
+    const proofState = {
+      admissionId: "admission-crash-exhaustion-001",
+      expected: { tenantId: TENANT, projectId: PROJECT },
+      schedulerAssertion: "psa1.scheduler.payload.signature",
+      directoryReceipt: "pdr1.directory.payload.signature",
+    };
+    expect(await queue.storeDirectoryProof(claim.intentId, claim.leaseToken, proofState)).toBe(true);
+    expect(await queue.storeGrant(
+      claim.intentId, claim.leaseToken, "ad1.platform.payload.signature", 1_900_000_000,
+    )).toBe(true);
+
     const afterEighthCrash = baseTime + 8 * 5_001;
     await runInDurableObject(queue, instance => {
       instance.ctx.storage.sql.exec(
@@ -446,7 +503,9 @@ describe("Platform Admission durable intent queue", () => {
 
     const blocked = await runInDurableObject(queue, instance =>
       instance.ctx.storage.sql.exec(
-        "SELECT status, attempt_count, lease_token, lease_until_ms, last_error_code " +
+        "SELECT status, attempt_count, lease_token, lease_until_ms, last_error_code, " +
+        "scheduler_assertion, directory_receipt, expected_json, grant_token, grant_expires_at, " +
+        "idempotency_key, input_hash, task_json " +
         "FROM platform_admission_intents WHERE intent_id=?",
         claim.intentId,
       ).one(),
@@ -457,6 +516,14 @@ describe("Platform Admission durable intent queue", () => {
       lease_token: null,
       lease_until_ms: null,
       last_error_code: "SCHEDULER_ATTEMPTS_EXHAUSTED",
+      scheduler_assertion: null,
+      directory_receipt: null,
+      expected_json: null,
+      grant_token: null,
+      grant_expires_at: null,
+      idempotency_key: "",
+      input_hash: "",
+      task_json: "{}",
     });
   });
 

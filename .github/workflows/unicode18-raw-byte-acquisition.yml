@@ -645,11 +645,12 @@ jobs:
                   record_failure(report, stage, exc)
                   raise
 
-              delivery = emit_report(report)
-              require_report_delivery(delivery)
-          except Exception as exc:
-              record_failure(report, "report_delivery", exc)
-              raise
+              try:
+                  delivery = emit_report(report)
+                  require_report_delivery(delivery)
+              except Exception as exc:
+                  record_failure(report, "report_delivery", exc)
+                  raise
 
 
           main()

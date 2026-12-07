@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-GITLEAKS_BIN="\${GITLEAKS_BIN:-/tmp/gitleaks-8.30.1/gitleaks}"
+GITLEAKS_BIN="${GITLEAKS_BIN:-/tmp/gitleaks-8.30.1/gitleaks}"
 if [[ ! -x "$GITLEAKS_BIN" ]]; then
   echo "FAIL: Gitleaks binary not found at $GITLEAKS_BIN" >&2
   exit 2

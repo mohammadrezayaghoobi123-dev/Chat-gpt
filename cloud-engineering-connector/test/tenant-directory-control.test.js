@@ -378,3 +378,79 @@ test("Tenant Directory control plane refuses reuse of the shared MCP credential"
   assert.equal(response.status, 503);
   assert.deepEqual(await response.json(), { error: "tenant_directory_control_not_configured" });
 });
+
+test("Tenant Directory control plane signs revocations during a governed two-key overlap", async () => {
+  const rotatedKeySet = JSON.stringify({
+    previous: "a".repeat(64),
+    current: "b".repeat(64),
+  });
+  const policyFor = now => ({
+    activeKid: "current",
+    verifyOnlyUntil: { previous: now + 60_000 },
+  });
+  let verified;
+  const env = baseEnv({
+    TENANT_DIRECTORY_ADMIN_ASSERTION_KEYS: rotatedKeySet,
+    TENANT_DIRECTORY_ADMIN_ASSERTION_ACTIVE_KID: "current",
+    TENANT_DIRECTORY_ADMIN_ASSERTION_KEY_POLICY: JSON.stringify({
+      activeKid: "current",
+      verifyOnlyUntil: { previous: Date.now() + 60_000 },
+    }),
+    TENANT_DIRECTORY: {
+      idFromName: value => value,
+      get: () => ({
+        async beginMembershipRevocation(input) {
+          const policy = policyFor(input.now);
+          verified = await verifyTenantDirectoryAdminAssertion(
+            rotatedKeySet,
+            input.assertion,
+            {
+              subject: "tenant-directory-provisioner",
+              operation: "beginMembershipRevocation",
+              tenantId,
+              projectId: null,
+              nowMs: input.now,
+              target: {
+                principalId: "principal-rotation-1",
+                expectedVersion: 3,
+                transitionId: "transition-rotation-1",
+              },
+            },
+            policy,
+          );
+          return {
+            pending: true, replay: false, tenantId,
+            principalId: "principal-rotation-1",
+            transitionId: "transition-rotation-1",
+            transitionAssertion: "signed-transition-assertion",
+          };
+        },
+        async reconcileMembershipRevocations() {
+          return {
+            examined: 1, finalized: 1, pending: 0, failed: 0,
+            hasMore: false, nextCursor: null,
+            results: [{ transitionId: "transition-rotation-1", status: "FINALIZED" }],
+          };
+        },
+      }),
+    },
+    ORCHESTRATOR_LEDGER: {
+      idFromName: value => value,
+      get: () => ({
+        async applyMembershipRevocationFence() {
+          return { applied: true, replay: false, transitionId: "transition-rotation-1" };
+        },
+      }),
+    },
+  });
+  const response = await worker.fetch(request({
+    action: "revoke",
+    tenantId,
+    principalId: "principal-rotation-1",
+    expectedVersion: 3,
+    transitionId: "transition-rotation-1",
+  }), env);
+  assert.equal(response.status, 200);
+  assert.equal(verified.operation, "beginMembershipRevocation");
+  assert.equal(verified.tenantId, tenantId);
+});

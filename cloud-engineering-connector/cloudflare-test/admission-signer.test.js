@@ -427,4 +427,45 @@ describe("Admission Signer isolated Ed25519 service", () => {
     );
     expect(unknownPath.status).toBe(404);
   });
+
+  it("binds the dedicated Lease-renewal signer assertion to its immutable reservation identity", async () => {
+    const expected = {
+      operation: "signLeaseRenewalPermit",
+      tenantId: "tenant-renewal-alpha",
+      keyId: "execution-key-renewal",
+      projectId: "project-renewal",
+      taskId: "task-renewal",
+      startReservationId: null,
+      leaseRenewalReservationId: "lease-renewal-reservation-001",
+      requestDigest: "c".repeat(64),
+      messageDigest: "d".repeat(64),
+      nowMs: Date.now(),
+    };
+
+    const assertion = await createTenantDirectorySignerAssertion(
+      AUTH_KEY_SET,
+      AUTH_KID,
+      expected,
+      AUTH_KEY_POLICY,
+    );
+    await expect(verifyTenantDirectorySignerAssertion(
+      AUTH_KEY_SET,
+      assertion,
+      expected,
+      AUTH_KEY_POLICY,
+    )).resolves.toMatchObject({
+      operation: "signLeaseRenewalPermit",
+      leaseRenewalReservationId: expected.leaseRenewalReservationId,
+    });
+
+    await expect(verifyTenantDirectorySignerAssertion(
+      AUTH_KEY_SET,
+      assertion,
+      { ...expected, leaseRenewalReservationId: "lease-renewal-reservation-substituted" },
+      AUTH_KEY_POLICY,
+    )).rejects.toMatchObject({
+      code: "TENANT_DIRECTORY_SIGNER_ASSERTION_REJECTED",
+    });
+  });
+
 });

@@ -105,7 +105,7 @@ fi
 
 echo "full-history baseline: PASS"
 if [[ -f "$NECESSITY_MANIFEST" ]]; then
-  "$PYTHON_BIN" security/gitleaks_necessity_matrix.py \
+  "$PYTHON_BIN" security/gitleaks_necessity_matrix.py
 else
   "$PYTHON_BIN" security/gitleaks_necessity_matrix.py \
     --discover-line-exceptions

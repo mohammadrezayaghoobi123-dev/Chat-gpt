@@ -1,5 +1,4 @@
 import { DurableObject } from "cloudflare:workers";
-export { OrchestratorLedger } from "../orchestrator-ledger.js";
 import { canonicalJson, sha256Canonical } from "../orchestrator-protocol.js";
 import {
   admissionTextDigest,

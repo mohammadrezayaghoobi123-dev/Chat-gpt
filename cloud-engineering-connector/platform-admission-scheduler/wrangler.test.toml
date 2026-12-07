@@ -1,5 +1,5 @@
 name = "platform-admission-scheduler-test"
-main = "worker.js"
+main = "cloudflare-test/test-worker.js"
 compatibility_date = "2026-12-04"
 workers_dev = false
 

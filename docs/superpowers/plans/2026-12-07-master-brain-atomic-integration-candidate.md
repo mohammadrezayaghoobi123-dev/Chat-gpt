@@ -12,7 +12,7 @@
 
 ## Global Constraints
 
-- Candidate base is PR #605 HEAD `971f5b0216756d11b21d512471659a5b764119fa`; `main` is not a write target.
+- Candidate base is PR #605 HEAD `548ceebd8eaa0e60177f4b72d786597c76517d61`; `main` is not a write target.
 - Do not merge PRs #573, #599, or #605 wholesale; port only individually reviewed behavior and tests.
 - Preserve TenantDirectory migrations through v11 and OrchestratorLedger migrations through v26, including membership authorization fences, revocation receipts, and monotonic Admission keyset state.
 - Preserve PR #560 coordinated execution-key lifecycle behavior already present in the candidate ancestry; do not duplicate or downgrade it.
@@ -43,7 +43,7 @@
 - Candidate branch: `integration/candidate-20261207`
 
 **Interfaces:**
-- Base: PR #605 HEAD `971f5b0216756d11b21d512471659a5b764119fa`.
+- Base: PR #605 HEAD `548ceebd8eaa0e60177f4b72d786597c76517d61`.
 - Candidate must retain the exact PR #605 parent history and record source PR/commit/blob provenance for every ported component.
 
 - [x] Record the base SHA, PR states, exact source refs, and known file/blob SHAs.
@@ -179,3 +179,21 @@ The candidate is accepted for review only when all six tasks have evidence on on
 
 
 **Verification correction (2026-12-07):** The prior checked RED/full-suite entries were not backed by a reproducible RED transcript for this exact revision. They are intentionally reopened. The earlier CI result applies only to its recorded SHA; the latest security fixes must pass fresh CI before these gates can be checked again.
+
+
+## Task 7: Synchronize the latest revocation parent without dropping candidate work
+
+- [x] Revalidate PR #605 exact head and its CI/security gates.
+- [x] Build a complete Git tree inventory for the current parent and candidate heads.
+- [x] Confirm the only overlapping source path is `cloud-engineering-connector/orchestrator-ledger.js`.
+- [x] Apply the 20 candidate patch hunks to the current parent Ledger file using unique exact context matching; abort on any ambiguous or missing hunk.
+- [x] Overlay all 44 candidate paths onto the current parent tree, preserving all non-overlapping parent changes.
+- [x] Create a two-parent synchronization commit with PR #605 current head as first parent and the prior candidate head as second parent.
+- [x] Verify branch ancestry: 71 commits ahead, 0 behind, 44 changed files relative to the current PR #605 base.
+- [ ] Obtain Cloud Engineering Connector CI and Full History Secret Scan SUCCESS on the final candidate SHA after the evidence-document updates.
+- [ ] Complete Backend/MCP Hub Semantic Search Path B and shared Tenant identity runtime integration; source design and current CI are not completion evidence.
+- [ ] Verify Dashboard and OpenClaw contract integration without claiming operational readiness.
+- [ ] Complete read-only Cloudflare binding/namespace/deployed-SHA parity checks.
+
+Synchronization commit: `da03977abf9ee889ed4a321379ab3ab22e555456`.
+Current PR #605 parent at synchronization: `548ceebd8eaa0e60177f4b72d786597c76517d61`.

@@ -6,7 +6,7 @@
 
 ## Owner scope decision — 2026-12-06
 
-No external agent runtime is part of the current architecture, integration requirements, acceptance criteria, or dependency graph. The tenant-scoped Executor Gateway is a bounded Ledger consumer; its runtime remains an internal platform concern. Reintroduction of any external runtime requires a new explicit owner decision. Historical evidence files may retain older observations for provenance, but those observations are not current requirements or blockers.
+Owner decision MB-DEC-009 preserves OpenClaw as an optional, deferred runtime adapter. No external runtime is required or activated for this integration release, and the core Master Brain must operate without it. The tenant-scoped Executor Gateway is the platform authority boundary and a bounded Ledger consumer; optional adapters must use its Task/Identity/Capability/Lease/Result/Audit contracts without Ledger authority. No bootstrap, install or watchdog assets are automatically restored. Historical evidence files retain provenance, not active-runtime or deployment claims.
 
 
 
@@ -612,7 +612,7 @@ Integration is not complete merely because files exist, PRs are mergeable, or in
 - [ ] Verify the Chat-gpt Executor Gateway against the Ledger claim, renew, release, state, and bounded transition contracts.
 - [ ] Preserve task-bound capability, Lease-generation fencing, bounded result digest, and idempotent acknowledgement.
 - [ ] Prove unauthorized tenant/project/task substitution and stale-generation requests fail without state mutation.
-- [ ] Keep runtime implementation bounded and platform-owned; no external agent runtime is part of this release candidate.
+- [ ] Keep runtime implementation bounded and platform-owned; no OpenClaw runtime is activated in this release candidate, while its optional adapter scope remains preserved.
 ### Wave F — Cross-repository proof and release candidate
 - [ ] Pin immutable candidate SHAs for Backend, Hub, and Chat-gpt; build a dependency DAG and verify each consumer against the exact producer SHA.
 - [ ] Run contract, security, integration, recovery, performance/cost, and secret-history checks on exact candidate SHAs.

@@ -411,6 +411,28 @@ describe("Platform Admission durable intent queue", () => {
     });
   });
 
+  it("rejects oversized completion metadata without losing the active lease", async () => {
+    const queue = queueFor();
+    await queue.enqueueIntent(await intent("scheduler-terminal-result-bound-001"));
+    const claim = (await queue.claimBatch(Date.now(), 1, 5_000))[0];
+
+    await expect(queue.complete(claim.intentId, claim.leaseToken, {
+      detail: "x".repeat(4_096),
+    })).rejects.toThrow("terminal metadata limit");
+
+    const row = await runInDurableObject(queue, instance =>
+      instance.ctx.storage.sql.exec(
+        "SELECT status, lease_token, result_json, task_json " +
+        "FROM platform_admission_intents WHERE intent_id=?",
+        claim.intentId,
+      ).one(),
+    );
+    expect(row.status).toBe("PROCESSING");
+    expect(row.lease_token).toBe(claim.leaseToken);
+    expect(row.result_json).toBeNull();
+    expect(JSON.parse(row.task_json).taskId).toBe(claim.taskId);
+  });
+
   it("clears proof material and minimizes a terminal policy-denial tombstone", async () => {
     const queue = queueFor();
     const input = await intent();

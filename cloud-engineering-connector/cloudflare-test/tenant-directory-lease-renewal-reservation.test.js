@@ -249,7 +249,7 @@ describe("TenantDirectory serialized Lease-renewal reservations", () => {
     });
     expect(replay.leaseRenewalPermit).toMatch(/^lrp1\./);
     expect(replay.leaseRenewalPermit).not.toBe(first.leaseRenewalPermit);
-    expect(replay.leaseRenewalPermitJti).not.toBe(first.leaseRenewalPermitJti);
+    expect(replay.leaseRenewalPermitJti).toBe(first.leaseRenewalPermitJti);
 
     await runInDurableObject(stub, instance => {
       const sql = instance.ctx.storage.sql;

@@ -35,6 +35,8 @@ def validate_document(document):
             errors.append(f"{prefix}.paths must be non-empty anchored regexes")
         else:
             for value in paths:
+                if ".*" in value or ".+" in value or "[^/]+" in value:
+                    errors.append(f"{prefix}.paths contains an unbounded wildcard")
                 try:
                     re.compile(value)
                 except re.error as exc:

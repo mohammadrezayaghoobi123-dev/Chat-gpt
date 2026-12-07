@@ -304,6 +304,24 @@ const token = "synthetic-token-123";
                         subject.main()
 
 
+    def test_committed_manifest_matches_exact_pinned_full_coordinate_records(self):
+        import json
+        from validate_gitleaks_allowlists import verify_necessity_report
+
+        manifest_path = ROOT / "security" / "gitleaks-necessity-manifest.json"
+        with manifest_path.open("r", encoding="utf-8") as handle:
+            manifest = json.load(handle)
+
+        self.assertEqual(len(manifest), len(EXPECTED_LINE_EXCEPTIONS))
+        self.assertEqual(verify_necessity_report(manifest, manifest), [])
+        required_fields = {
+            "Commit", "File", "RuleID", "StartLine",
+            "StartColumn", "EndLine", "EndColumn",
+        }
+        self.assertTrue(all(set(record) == required_fields for record in manifest))
+        identities = [tuple(record[field] for field in sorted(required_fields)) for record in manifest]
+        self.assertEqual(len(identities), len(set(identities)))
+
 
 if __name__ == "__main__":
     unittest.main()

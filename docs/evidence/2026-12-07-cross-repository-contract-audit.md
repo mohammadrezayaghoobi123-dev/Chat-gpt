@@ -35,6 +35,18 @@ The Chat-gpt candidate's shared service principal is scoped to the Ledger/MCP Wo
 
 **Disposition:** shared Tenant identity = OWNER-APPROVED DESIGN DIRECTION; end-to-end runtime enforcement = NOT ESTABLISHED. The service principal is not to be represented as a human identity.
 
+### F3 — B0 identity-authority discovery is not complete
+
+The source-level authentication seam is currently service-token based:
+
+- Backend `infra/src/auth.js` blob `3ca59b1b1463ec99c383810a7016deeefae43e69` validates one configured `API_TOKEN` as a Bearer credential. The middleware does not construct a verified Tenant principal or validate a signed Tenant assertion.
+- MCP Hub `src/brain/client.ts` blob `c76391644e28512deb3f6ae83741ee28ad0c9d95` sends its configured API key as the Backend Bearer credential. This is service authentication, not an end-user identity assertion.
+- Chat-gpt Ledger verifies signed reviewer membership assertions for its own operations. That internal verifier is not proof that the Backend's Brain API receives or verifies the same Tenant identity.
+
+The Path B design correctly leaves the exact shared issuer, subject, Tenant claim, audience, algorithm, JWKS/key-discovery source, and Hub token transport unresolved rather than inventing them.
+
+**Disposition:** B0 identity-authority discovery = OPEN. Do not treat `API_TOKEN`, a caller-supplied `tenant_id`, or the Ledger's reviewer assertion as a substitute for the authoritative shared user/Tenant identity contract.
+
 ### F3 — Hub's pinned integration proof is narrower than the full-system claim
 
 MCP Hub PR #58 pins Backend source commit `5befeb7d08cc9c268e8025b8ff49d2c649268453` and its integration workflow passed. This proves the tested Hub client against that immutable Backend candidate for the tested contract. It does not prove semantic retrieval, Tenant authorization, Dashboard propagation, OpenClaw execution, or production parity.

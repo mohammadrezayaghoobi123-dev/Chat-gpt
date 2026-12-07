@@ -125,6 +125,50 @@ async function post(body, env) {
   }), env);
 }
 
+
+async function expectReplayRejectedAfterVerifyOnlyGraceExpires(fixture, {
+  statusBinding,
+  keysetVersionBinding,
+  previousKeyId,
+  activeKeyId,
+  expectedCode,
+}) {
+  const originalNow = Date.now;
+  const initialNowMs = originalNow();
+  const verifyOnlyUntil = initialNowMs + 5_000;
+  let currentNowMs = initialNowMs;
+  fixture.env[statusBinding] = JSON.stringify({
+    [previousKeyId]: { status: "verify_only", verifyOnlyUntil },
+    [activeKeyId]: { status: "active" },
+  });
+  fixture.env[keysetVersionBinding] = "2";
+
+  const namespace = fixture.env.ISSUANCE_REGISTRY;
+  const originalGet = namespace.get.bind(namespace);
+  namespace.get = id => {
+    const registry = originalGet(id);
+    return {
+      fetch: async request => {
+        const response = await registry.fetch(request);
+        if (new URL(request.url).pathname === "/v1/consume") {
+          currentNowMs = verifyOnlyUntil + 1;
+        }
+        return response;
+      },
+    };
+  };
+
+  Date.now = () => currentNowMs;
+  try {
+    const retry = await post(fixture.body, fixture.env);
+    assert.equal(retry.status, 409);
+    assert.equal((await retry.json()).error.code, expectedCode);
+  } finally {
+    Date.now = originalNow;
+  }
+}
+
+
 test("independent Platform Admission Signer issues a verifiable grant from trusted proof keys and durable registry", async () => {
   const fixture = await makeRequest();
   const response = await post(fixture.body, fixture.env);
@@ -200,41 +244,13 @@ test("idempotent replay rejects a stored Grant after its Signer verify-only grac
   });
   fixture.env.PLATFORM_ADMISSION_SIGNER_ACTIVE_KID = "platform-key-next";
 
-  const originalNow = Date.now;
-  const initialNowMs = originalNow();
-  const verifyOnlyUntil = initialNowMs + 5_000;
-  let currentNowMs = initialNowMs;
-  fixture.env.PLATFORM_ADMISSION_SIGNER_KEY_STATUS = JSON.stringify({
-    "platform-key-test": { status: "verify_only", verifyOnlyUntil },
-    "platform-key-next": { status: "active" },
+  await expectReplayRejectedAfterVerifyOnlyGraceExpires(fixture, {
+    statusBinding: "PLATFORM_ADMISSION_SIGNER_KEY_STATUS",
+    keysetVersionBinding: "PLATFORM_ADMISSION_SIGNER_KEYSET_VERSION",
+    previousKeyId: "platform-key-test",
+    activeKeyId: "platform-key-next",
+    expectedCode: "ISSUED_GRANT_KEY_REVOKED",
   });
-  fixture.env.PLATFORM_ADMISSION_SIGNER_KEYSET_VERSION = "2";
-
-  const namespace = fixture.env.ISSUANCE_REGISTRY;
-  const originalGet = namespace.get.bind(namespace);
-  namespace.get = id => {
-    const registry = originalGet(id);
-    return {
-      fetch: async request => {
-        const response = await registry.fetch(request);
-        if (new URL(request.url).pathname === "/v1/consume") {
-          // The Registry accepts the replay inside grace; expire the old
-          // Signer key before the replay response is returned to the caller.
-          currentNowMs = verifyOnlyUntil + 1;
-        }
-        return response;
-      },
-    };
-  };
-
-  Date.now = () => currentNowMs;
-  try {
-    const retry = await post(fixture.body, fixture.env);
-    assert.equal(retry.status, 409);
-    assert.equal((await retry.json()).error.code, "ISSUED_GRANT_KEY_REVOKED");
-  } finally {
-    Date.now = originalNow;
-  }
 });
 
 test("idempotent replay rejects a Scheduler proof after its verify-only grace expires before response", async () => {
@@ -243,39 +259,13 @@ test("idempotent replay rejects a Scheduler proof after its verify-only grace ex
   assert.equal(first.status, 201);
   await addIndependentActiveSchedulerKey(fixture.env);
 
-  const originalNow = Date.now;
-  const initialNowMs = originalNow();
-  const verifyOnlyUntil = initialNowMs + 5_000;
-  let currentNowMs = initialNowMs;
-  fixture.env.PLATFORM_ADMISSION_SCHEDULER_KEY_STATUS = JSON.stringify({
-    test: { status: "verify_only", verifyOnlyUntil },
-    active: { status: "active" },
+  await expectReplayRejectedAfterVerifyOnlyGraceExpires(fixture, {
+    statusBinding: "PLATFORM_ADMISSION_SCHEDULER_KEY_STATUS",
+    keysetVersionBinding: "PLATFORM_ADMISSION_SCHEDULER_KEYSET_VERSION",
+    previousKeyId: "test",
+    activeKeyId: "active",
+    expectedCode: "PROOF_KEY_UNUSABLE_AT_RESPONSE",
   });
-  fixture.env.PLATFORM_ADMISSION_SCHEDULER_KEYSET_VERSION = "2";
-
-  const namespace = fixture.env.ISSUANCE_REGISTRY;
-  const originalGet = namespace.get.bind(namespace);
-  namespace.get = id => {
-    const registry = originalGet(id);
-    return {
-      fetch: async request => {
-        const response = await registry.fetch(request);
-        if (new URL(request.url).pathname === "/v1/consume") {
-          currentNowMs = verifyOnlyUntil + 1;
-        }
-        return response;
-      },
-    };
-  };
-
-  Date.now = () => currentNowMs;
-  try {
-    const retry = await post(fixture.body, fixture.env);
-    assert.equal(retry.status, 409);
-    assert.equal((await retry.json()).error.code, "PROOF_KEY_UNUSABLE_AT_RESPONSE");
-  } finally {
-    Date.now = originalNow;
-  }
 });
 
 test("idempotent replay rejects a Directory proof after its verify-only grace expires before response", async () => {
@@ -284,39 +274,13 @@ test("idempotent replay rejects a Directory proof after its verify-only grace ex
   assert.equal(first.status, 201);
   await addIndependentActiveDirectoryKey(fixture.env);
 
-  const originalNow = Date.now;
-  const initialNowMs = originalNow();
-  const verifyOnlyUntil = initialNowMs + 5_000;
-  let currentNowMs = initialNowMs;
-  fixture.env.PLATFORM_ADMISSION_DIRECTORY_KEY_STATUS = JSON.stringify({
-    test: { status: "verify_only", verifyOnlyUntil },
-    active: { status: "active" },
+  await expectReplayRejectedAfterVerifyOnlyGraceExpires(fixture, {
+    statusBinding: "PLATFORM_ADMISSION_DIRECTORY_KEY_STATUS",
+    keysetVersionBinding: "PLATFORM_ADMISSION_DIRECTORY_KEYSET_VERSION",
+    previousKeyId: "test",
+    activeKeyId: "active",
+    expectedCode: "PROOF_KEY_UNUSABLE_AT_RESPONSE",
   });
-  fixture.env.PLATFORM_ADMISSION_DIRECTORY_KEYSET_VERSION = "2";
-
-  const namespace = fixture.env.ISSUANCE_REGISTRY;
-  const originalGet = namespace.get.bind(namespace);
-  namespace.get = id => {
-    const registry = originalGet(id);
-    return {
-      fetch: async request => {
-        const response = await registry.fetch(request);
-        if (new URL(request.url).pathname === "/v1/consume") {
-          currentNowMs = verifyOnlyUntil + 1;
-        }
-        return response;
-      },
-    };
-  };
-
-  Date.now = () => currentNowMs;
-  try {
-    const retry = await post(fixture.body, fixture.env);
-    assert.equal(retry.status, 409);
-    assert.equal((await retry.json()).error.code, "PROOF_KEY_UNUSABLE_AT_RESPONSE");
-  } finally {
-    Date.now = originalNow;
-  }
 });
 
 test("forged Scheduler proof is rejected without consuming the valid proof or admission identity", async () => {

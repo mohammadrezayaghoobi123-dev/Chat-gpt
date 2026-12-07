@@ -397,7 +397,7 @@ test("only scheduled handler mints PSA1, obtains Directory Receipt, issues Grant
   assert.equal(queue.state.released, null);
 });
 
-test("retries a stale Tenant membership 409 with proofs cleared", async () => {
+async function assertDirectoryConflictRelease(responseCode, expectedRelease) {
   const fixture = await schedulerSigningFixture();
   const queue = makeQueueStub({ intent: fixture.admissionIntent });
   const env = {
@@ -407,14 +407,17 @@ test("retries a stale Tenant membership 409 with proofs cleared", async () => {
     PLATFORM_ADMISSION_SCHEDULER_KEY_STATUS: JSON.stringify({ "scheduler-key-test": { status: "active" } }),
     DIRECTORY_POLICY_SIGNER: {
       async fetch() {
-        return Response.json({ error: { code: "TENANT_MEMBERSHIP_STALE" } }, { status: 409 });
+        return Response.json({ error: { code: responseCode } }, { status: 409 });
       },
     },
   };
 
   await scheduler.scheduled({ type: "scheduled", scheduledTime: Date.now(), cron: "* * * * *" }, env);
+  assert.deepEqual(queue.state.released, expectedRelease);
+}
 
-  assert.deepEqual(queue.state.released, {
+test("retries a stale Tenant membership 409 with proofs cleared", async () => {
+  await assertDirectoryConflictRelease("TENANT_MEMBERSHIP_STALE", {
     retryable: true,
     code: "TENANT_MEMBERSHIP_STALE",
     clearProofs: true,
@@ -422,23 +425,7 @@ test("retries a stale Tenant membership 409 with proofs cleared", async () => {
 });
 
 test("keeps unrelated Directory 409 responses terminal", async () => {
-  const fixture = await schedulerSigningFixture();
-  const queue = makeQueueStub({ intent: fixture.admissionIntent });
-  const env = {
-    ADMISSION_INTENT_QUEUE: queueBinding(queue),
-    PLATFORM_ADMISSION_SCHEDULER_PRIVATE_KEYS: JSON.stringify({ "scheduler-key-test": fixture.schedulerPrivate }),
-    PLATFORM_ADMISSION_SCHEDULER_ACTIVE_KID: "scheduler-key-test",
-    PLATFORM_ADMISSION_SCHEDULER_KEY_STATUS: JSON.stringify({ "scheduler-key-test": { status: "active" } }),
-    DIRECTORY_POLICY_SIGNER: {
-      async fetch() {
-        return Response.json({ error: { code: "DIRECTORY_POLICY_CONFLICT" } }, { status: 409 });
-      },
-    },
-  };
-
-  await scheduler.scheduled({ type: "scheduled", scheduledTime: Date.now(), cron: "* * * * *" }, env);
-
-  assert.deepEqual(queue.state.released, {
+  await assertDirectoryConflictRelease("DIRECTORY_POLICY_CONFLICT", {
     retryable: false,
     code: "DIRECTORY_POLICY_CONFLICT",
     clearProofs: true,

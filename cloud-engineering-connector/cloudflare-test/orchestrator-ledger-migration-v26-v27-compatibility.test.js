@@ -126,6 +126,24 @@ function expectMigration(sql, version, descriptionIncludes) {
   if (descriptionIncludes) expect(rows[0].description).toContain(descriptionIncludes);
 }
 
+
+function expectLedgerCorruption(instance, sql, migrationVersion, expectedMarkerCount) {
+  let error;
+  try {
+    instance.ensureSchema();
+  } catch (caught) {
+    error = caught;
+  }
+  expect(error).toBeInstanceOf(Error);
+  expect(error.code).toBe("LEDGER_SCHEMA_CORRUPT");
+  expect(tableExists(sql, "orchestrator_lease_renewal_receipts")).toBe(false);
+  expect(sql.exec(
+    "SELECT COUNT(*) AS count FROM orchestrator_schema_migrations WHERE version=?",
+    migrationVersion,
+  ).one().count).toBe(expectedMarkerCount);
+}
+
+
 describe("OrchestratorLedger v26/v27 migration identity reconciliation", () => {
   it("upgrades a pre-v26 database to both capabilities without fabricating receipts or keyset rows", async () => {
     const ledger = ledgerFor("migration-v26-v27-pre-v26");
@@ -176,18 +194,7 @@ describe("OrchestratorLedger v26/v27 migration identity reconciliation", () => {
       expectMigration(sql, 26, "Lease-renewal");
       expectAdmissionKeysetIntegrity(sql);
 
-      let error;
-      try {
-        instance.ensureSchema();
-      } catch (caught) {
-        error = caught;
-      }
-      expect(error).toBeInstanceOf(Error);
-      expect(error.code).toBe("LEDGER_SCHEMA_CORRUPT");
-      expect(tableExists(sql, "orchestrator_lease_renewal_receipts")).toBe(false);
-      expect(sql.exec(
-        "SELECT COUNT(*) AS count FROM orchestrator_schema_migrations WHERE version=26",
-      ).one().count).toBe(1);
+      expectLedgerCorruption(instance, sql, 26, 1);
     });
   });
 
@@ -232,18 +239,7 @@ describe("OrchestratorLedger v26/v27 migration identity reconciliation", () => {
       expectLeaseRenewalIntegrity(sql);
       dropLeaseRenewalObjects(sql);
 
-      let error;
-      try {
-        instance.ensureSchema();
-      } catch (caught) {
-        error = caught;
-      }
-      expect(error).toBeInstanceOf(Error);
-      expect(error.code).toBe("LEDGER_SCHEMA_CORRUPT");
-      expect(tableExists(sql, "orchestrator_lease_renewal_receipts")).toBe(false);
-      expect(sql.exec(
-        "SELECT COUNT(*) AS count FROM orchestrator_schema_migrations WHERE version=27",
-      ).one().count).toBe(1);
+      expectLedgerCorruption(instance, sql, 27, 1);
     });
   });
 
@@ -260,18 +256,7 @@ describe("OrchestratorLedger v26/v27 migration identity reconciliation", () => {
       sql.exec("DELETE FROM orchestrator_schema_migrations WHERE version=27");
       dropLeaseRenewalObjects(sql);
 
-      let error;
-      try {
-        instance.ensureSchema();
-      } catch (caught) {
-        error = caught;
-      }
-      expect(error).toBeInstanceOf(Error);
-      expect(error.code).toBe("LEDGER_SCHEMA_CORRUPT");
-      expect(tableExists(sql, "orchestrator_lease_renewal_receipts")).toBe(false);
-      expect(sql.exec(
-        "SELECT COUNT(*) AS count FROM orchestrator_schema_migrations WHERE version=27",
-      ).one().count).toBe(0);
+      expectLedgerCorruption(instance, sql, 27, 0);
     });
   });
 

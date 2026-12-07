@@ -219,6 +219,7 @@ const TENANT_CONTROL_TOKEN_MAX = 512;
 const TENANT_CONTROL_DEFAULT_LIMIT = 20;
 function tenantControlError(error,status=400,headers={}){return json({error},status,headers)}
 function tenantRevocationConflict(error){return new Set(["TENANT_DIRECTORY_VERSION_CONFLICT","TENANT_DIRECTORY_TRANSITION_ID_CONFLICT","TENANT_DIRECTORY_REVOCATION_PENDING","TENANT_DIRECTORY_REVOCATION_RECONCILIATION_REQUIRED"]).has(error?.code)}
+function validTenantControlCursor(value){return value===null||(value!==undefined&&value!==null&&typeof value==="object"&&!Array.isArray(value)&&Object.keys(value).sort().join(",")==="createdAt,transitionId"&&Number.isSafeInteger(value.createdAt)&&value.createdAt>=1&&typeof value.transitionId==="string"&&/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(value.transitionId))}
 function tenantControlScope(env,tenantId){
  let allowed;
  try{allowed=JSON.parse(env.TENANT_DIRECTORY_CONTROL_TENANTS||"")}catch{return null}
@@ -255,6 +256,7 @@ async function handleTenantDirectoryControl(request,env){
   if(Object.keys(body).some(key=>!["action","tenantId","limit","after"].includes(key)))return tenantControlError("invalid_request",400);
   const limit=body.limit??TENANT_CONTROL_DEFAULT_LIMIT;
   if(!Number.isSafeInteger(limit)||limit<1||limit>50)return tenantControlError("invalid_reconciliation_limit",400);
+  if(body.after!==undefined&&!validTenantControlCursor(body.after))return tenantControlError("invalid_reconciliation_cursor",400);
   try{
    const reconciliation=await directory.reconcileMembershipRevocations({tenantId,limit,after:body.after??null});
    return json({accepted:true,tenantId,reconciliation},reconciliation.failed>0||reconciliation.pending>0||reconciliation.hasMore?202:200);
@@ -285,8 +287,8 @@ async function handleTenantDirectoryControl(request,env){
   let revocation;
   try{revocation=await directory.beginMembershipRevocation({...target,tenantId,now,assertion})}
   catch(error){return tenantControlError(tenantRevocationConflict(error)?"tenant_directory_revocation_conflict":"tenant_directory_revocation_failed",tenantRevocationConflict(error)?409:502)}
-  if(revocation?.pending!==true){
-   if(revocation?.finalized===true)return json({accepted:true,tenantId,revocation},200);
+  if(revocation?.pending!==true||revocation.tenantId!==tenantId||revocation.principalId!==body.principalId||revocation.transitionId!==body.transitionId||typeof revocation.transitionAssertion!=="string"||!revocation.transitionAssertion){
+   if(revocation?.finalized===true&&revocation.tenantId===tenantId&&revocation.principalId===body.principalId&&revocation.transitionId===body.transitionId)return json({accepted:true,tenantId,revocation:{finalized:true,replay:revocation.replay===true,transitionId:revocation.transitionId,receiptId:revocation.receiptId,membershipVersion:revocation.membershipVersion,authorizationEpoch:revocation.authorizationEpoch,finalizedAt:revocation.finalizedAt}},200);
    return tenantControlError("tenant_directory_revocation_state_invalid",502);
   }
   let ledger;
@@ -295,9 +297,9 @@ async function handleTenantDirectoryControl(request,env){
    const projection=await ledger.applyMembershipRevocationFence({
     transitionAssertion:revocation.transitionAssertion,now:Date.now(),
    });
-   if(!projection?.applied)return json({
-    accepted:true,tenantId,revocation,
-    ledger:{applied:false,reason:projection?.reason??"LEDGER_FENCE_NOT_APPLIED"},
+   if(projection?.applied!==true||projection.transitionId!==body.transitionId)return json({
+    accepted:true,tenantId,revocation:{pending:true,replay:revocation.replay===true,principalId:body.principalId,transitionId:body.transitionId},
+    ledger:{applied:false,reason:typeof projection?.reason==="string"?projection.reason:"LEDGER_FENCE_NOT_APPLIED"},
     reconciliation:null,
    },202);
    const reconciliation=await directory.reconcileMembershipRevocations({tenantId,limit:TENANT_CONTROL_DEFAULT_LIMIT});

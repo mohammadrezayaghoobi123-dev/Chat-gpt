@@ -1,0 +1,185 @@
+# Backend Tenant Identity and RLS Design Proposal
+
+- Document ID: MB-DESIGN-TENANT-001
+- Version: 0.1.0-proposal
+- Date: 2026-12-07
+- Status: PROPOSAL ONLY — no implementation or owner decision
+- Related decision: MB-DEC-009 is unrelated; tenant authority remains undecided
+- Scope: Backend BrainEntry API and MCP Hub access boundary
+- Production authorization: NONE
+
+## 1. Purpose and non-goals
+
+This proposal decomposes the confirmed Backend multi-tenant isolation gap into an implementable, testable design while preserving the existing BrainEntry HTTP request contract.
+
+It does not authorize:
+- changing the protected API/data contract;
+- accepting client-supplied tenant identifiers as authority;
+- adding a permissive fallback to the current shared API token;
+- executing a schema migration, data backfill, RLS policy, or live database operation;
+- exposing MCP deletion or enabling multi-tenant production use.
+
+## 2. Source facts and constraints
+
+The inspected Backend PR #19 candidate has these relevant properties:
+
+1. `infra/src/auth.js` validates one configured shared Bearer token and calls `next()`; it does not resolve an authenticated principal or tenant.
+2. `infra/src/index.js` creates a `pg.Pool`. BrainEntry creation already uses `pool.connect()` and an explicit transaction, but recent/search/stats/delete paths use `pool.query()`; search also issues separate count and result queries, and stats runs parallel pool queries.
+3. `infra/migrations/002_brain_entries_contract.sql` creates `brain_entries` and `brain_entry_idempotency` without tenant ownership columns, tenant foreign keys, or RLS.
+4. The idempotency key is globally unique rather than tenant-scoped.
+5. The optional `source.user_id` is part of caller-supplied source metadata. It is not authenticated identity and must not be used to assign ownership.
+6. The Hub's `BrainClient.delete()` exists, but the MCP tool registry does not expose a delete tool. Preserve this restriction until ownership enforcement is proven.
+
+These are candidate-source observations, not live deployment or database claims. See `BACKEND_TENANT_ISOLATION_HOSTILE_AUDIT_2026-12-07.md`.
+
+## 3. Trust model — decision still required
+
+### 3.1 Invariants
+
+- Tenant identity is derived exclusively from a trusted server-verified credential.
+- Principal identity and tenant membership are distinct: a principal may belong to one or more tenants, but each request resolves exactly one active tenant context.
+- Tenant membership, credential status, expiry, revocation and scopes are checked on every request.
+- Tenant context is immutable for the lifetime of a request and transaction.
+- Missing, malformed, expired, revoked, ambiguous, or unrecognized identity fails closed.
+- The backend never trusts `tenant_id`, `X-Tenant-ID`, `source.user_id`, or any body/query field as proof of tenant membership.
+
+### 3.2 Candidate identity mechanisms
+
+| Mechanism | Description | Advantages | Risks / prerequisites |
+|---|---|---|---|
+| A. Tenant-bound credential registry | Keep the existing `Authorization: Bearer` header shape; resolve the presented opaque credential through a server-side registry to an immutable principal, tenant, scopes, expiry and revocation state. Store only a strong one-way verifier/hash of the secret. | Additive to the HTTP contract; no tenant field from the caller; simple migration path for service-to-service clients. | Requires credential issuance, secure storage, rotation, revocation, per-tenant lifecycle and a plan to retire the global shared token. |
+| B. Signed identity assertion | A trusted identity authority issues a short-lived signed assertion containing issuer, audience, subject, tenant, scopes, issued-at, expiry, token ID and key ID. Backend validates signature, algorithm allowlist, issuer, audience, time bounds, revocation policy and tenant membership. | Strong separation of identity from application data; short-lived credentials; central membership and key rotation. | Requires a proven issuer, signing-key lifecycle, JWKS/key distribution, clock-skew policy and revocation semantics. Existing platform TenantDirectory must not be assumed to issue such assertions until source evidence proves it. |
+
+**Recommendation:** preserve the existing Bearer header shape while evaluating mechanism A as a backwards-compatible bridge; prefer mechanism B as the strategic target only if a trusted issuer and key lifecycle are demonstrated. This is not an owner-approved selection. The legacy single global token must not silently remain a multi-tenant bypass.
+
+### 3.3 Required owner decisions before implementation
+
+1. Tenant granularity: individual user, workspace/team, organization, or a formally defined hierarchy.
+2. Which service is the authoritative issuer and membership source.
+3. Whether mechanism A is transitional, permanent for service clients, or rejected in favor of mechanism B.
+4. Whether existing unowned BrainEntry records are quarantined indefinitely, assigned only through independently verifiable evidence, or exported under a separately authorized single-tenant recovery process.
+5. Which operators, if any, may use a separately audited break-glass path.
+
+## 4. Request authentication and tenant resolution
+
+The authentication middleware should produce a trusted immutable request context, conceptually:
+
+- `principal_id`: stable identity from verified credential;
+- `tenant_id`: server-resolved active tenant;
+- `scopes`: least-privilege permissions;
+- `credential_id` / `token_id`: non-secret audit reference;
+- `issuer`, `issued_at`, `expires_at`: verification provenance.
+
+The route handler must receive this context only after complete validation. Tenant selection must be explicit in the trusted identity mechanism; if one principal belongs to multiple tenants, the issuer or credential must bind the request to exactly one tenant. Do not accept an untrusted client header as the selector.
+
+The legacy global `API_TOKEN` must be disabled for tenant-scoped BrainEntry routes when multi-tenant mode is enabled. A single-tenant compatibility mode, if required, must be an explicit deployment profile with one configured tenant and a documented retirement gate — never an implicit fallback.
+
+## 5. Database ownership and row-level security
+
+### 5.1 Expand / quarantine / enforce migration sequence
+
+1. Inventory all existing BrainEntry and idempotency rows, constraints, indexes, roles, grants, table ownership, backup state and migration tooling.
+2. Create or identify a canonical tenant registry with immutable tenant IDs and lifecycle state.
+3. Add nullable `tenant_id` columns and supporting indexes first; do not immediately mark historical rows as belonging to any tenant.
+4. Backfill only where an independently verifiable ownership mapping exists. `source.user_id`, source tool, session ID, project name, timestamps, or request metadata alone are insufficient.
+5. Move rows with no proven owner into a restricted quarantine/recovery set or leave them inaccessible under a deliberately deny-by-default policy. Preserve bytes, original IDs, timestamps and provenance; do not silently delete or assign them to a default tenant.
+6. Require `tenant_id NOT NULL` only after a reconciled row-count and ownership report proves every live row has an authorized owner or has been quarantined.
+7. Add tenant-scoped uniqueness for idempotency: the logical key is `(tenant_id, idempotency_key)`, and request-hash conflict behavior remains unchanged within a tenant.
+8. Enable and FORCE RLS on both tenant-owned tables. The runtime role must not own these tables and must not have `BYPASSRLS`.
+9. Rehearse migration and rollback against a restored copy before any live deployment.
+
+### 5.2 Transaction-local context is mandatory
+
+Use one checked-out PostgreSQL client for each tenant-scoped request:
+
+1. authenticate and resolve trusted `tenant_id`;
+2. `client = await pool.connect()`;
+3. `BEGIN`;
+4. set transaction-local context using parameterized `SELECT set_config('app.tenant_id', $1, true)` (or equivalent `SET LOCAL`);
+5. execute every protected read/write/count/subquery on that same client;
+6. `COMMIT`;
+7. on every error, `ROLLBACK` before releasing the client;
+8. release the client in a `finally` block.
+
+The third `set_config` argument must be transaction-local. Session-level settings are prohibited because pooled connections can be reused by another tenant. Missing context must fail closed in both middleware and RLS policies.
+
+**Critical refactor requirement:** `pool.query()` must not be used for tenant-owned BrainEntry operations once RLS depends on transaction-local context. Convert recent/search/stats/delete to the same checked-out-client transaction pattern as create. Search count and result queries must share one transaction and tenant context. Stats subqueries must use the same client/context; `Promise.all(pool.query(...))` is not acceptable. Non-tenant health probes may remain separate only if they cannot read tenant rows or tenant-sensitive aggregates.
+
+### 5.3 RLS policy properties
+
+- `USING` and `WITH CHECK` both require the row tenant to equal the transaction tenant.
+- Empty/missing tenant context evaluates to deny; no default tenant.
+- Use `FORCE ROW LEVEL SECURITY` so table-owner bypass is not accidentally relied upon.
+- Runtime DB role is non-owner and lacks `BYPASSRLS`, superuser, schema-owner and migration privileges.
+- Migration/administrative roles are separate from runtime roles and never used by the application pool.
+- Test connection-pool reuse after both successful and failed transactions, including rollback failure and client discard behavior.
+
+## 6. Route-by-route enforcement matrix
+
+| Route / operation | Required enforcement |
+|---|---|
+| POST `/api/brain/entries` | Derive tenant from trusted context; insert tenant_id; tenant-scope idempotency claim/read/update; never trust source.user_id. |
+| GET `/api/brain/recent` | Tenant filter plus RLS; filters, ordering and limit operate only inside the tenant. |
+| GET `/api/brain/search` | Tenant filter plus RLS for both count and result query; tag subqueries and full-text matching remain tenant-scoped. |
+| GET `/api/brain/stats` | All counts and groupings are tenant-scoped. Table-level physical storage size is global metadata and must not be presented as tenant-specific; resolve whether to omit, label, or gate it without silently changing the protected response contract. |
+| DELETE `/api/brain/entries/:id` | Require delete scope and tenant ownership; cross-tenant IDs return the same externally observable result as nonexistent IDs. Keep MCP delete unexposed until this is proven. |
+| Health endpoints | May remain tenant-neutral only for bounded liveness/DB connectivity checks; no row content, tenant counts, or sensitive aggregates. |
+
+## 7. Adversarial acceptance suite
+
+At minimum, test two isolated tenants A and B with distinct principals and credentials:
+
+- A cannot read, search, count, infer, delete or overwrite B's records.
+- B cannot read, search, count, infer, delete or overwrite A's records.
+- A caller-supplied forged `source.user_id`, `tenant_id`, or `X-Tenant-ID` never changes the resolved tenant.
+- Missing, malformed, expired, revoked, wrong-audience, wrong-issuer, invalid-signature and insufficient-scope credentials fail closed.
+- A's idempotency key cannot replay or conflict with B's request; same-tenant replay semantics remain deterministic.
+- Search count, result rows, tags, subqueries, pagination and statistics are tenant-isolated.
+- A connection used by A is reused for B after commit, rollback, timeout, cancellation and database error without context leakage.
+- Concurrent revocation, token rotation, membership removal and request execution have a defined linearization point and fail-closed outcome.
+- Legacy rows without proven ownership are invisible to both tenants and ordinary runtime roles.
+- Runtime DB role cannot bypass RLS, disable policies, change tenant context outside the transaction, or access quarantine.
+- Delete tests cover guessed UUIDs and ensure no cross-tenant existence oracle.
+- Migration rehearsal validates row counts, tenant assignment, quarantine totals, indexes, constraints, backup/restore and rollback.
+
+## 8. Staged implementation plan (not authorized yet)
+
+| Stage | Atomic deliverable | Exit evidence |
+|---|---|---|
+| T0 | Confirm tenant granularity, trusted issuer, and legacy-data disposition | Owner decisions and issuer source evidence |
+| T1 | Identity resolver + negative auth tests, preserving Bearer header shape | Unit/integration tests for issuer, tenant, scope, expiry, revocation and rotation |
+| T2 | Expand schema with nullable tenant_id, tenant registry and quarantine mechanism | Migration dry-run, row inventory and rollback rehearsal |
+| T3 | Transaction wrapper and tenant context propagation | Tests proving every protected route uses one client/transaction and no pool.query bypass |
+| T4 | RLS policies, forced RLS, least-privilege runtime role | Catalog/grant inspection and DB-level two-tenant isolation tests |
+| T5 | Tenant-scoped idempotency and route-level negative tests | Replay/cross-tenant and route matrix suite |
+| T6 | Staging two-tenant E2E and recovery rehearsal | Request/result read-back, revocation, rollback and audit evidence |
+| T7 | MCP Hub integration and optional delete exposure review | Hub tests against verified tenant identity; delete remains disabled until owner/tenant checks pass |
+
+## 9. Stop conditions
+
+Stop and leave the feature unavailable if any of the following is true:
+
+- trusted issuer or tenant granularity is unresolved;
+- an authenticated request has no unique active tenant;
+- a runtime role can bypass RLS;
+- any BrainEntry query runs outside the transaction-local tenant context;
+- any row's ownership is guessed rather than proven;
+- a pooled connection can retain a previous tenant context;
+- cross-tenant reads, counts, search results, idempotency conflicts or deletion can be observed;
+- migration/rollback or backup restoration is not demonstrated.
+
+## 10. Hostile review — unresolved risks
+
+- A signed token can be valid but stale after membership revocation unless revocation/cache semantics are explicit.
+- A credential registry can become a central secret-verification bottleneck; cache TTL and revocation propagation must be bounded and measured.
+- RLS is not sufficient if the application role owns tables, has BYPASSRLS, or can set arbitrary tenant context outside a trusted transaction boundary.
+- A helper that uses `pool.query()` can silently bypass transaction-local settings even if most routes use a checked-out client.
+- Global table statistics such as physical table size can leak cross-tenant metadata.
+- Backfilling from caller-supplied metadata creates permanent ownership corruption.
+- Quarantine can become an unbounded data-retention risk; define retention, access and audit policy before implementation.
+- A tenant identifier in logs, cache keys, idempotency keys, metrics labels or object-storage paths must be consistently scoped and protected from spoofing.
+- Tests must include actual database roles and RLS, not only mocked SQL or application-level filters.
+
+## 11. Final status
+
+The design is sufficiently decomposed for owner review and future atomic implementation, but it is **not approved for implementation**. No API contract, Backend source, migration, database, credential, MCP tool surface, Main branch, Staging, or Production resource was changed. The multi-tenant BrainEntry capability remains NOT_ESTABLISHED and release-blocking.

@@ -187,6 +187,56 @@ test("idempotent retry never returns a grant signed by a key that has since been
   assert.equal((await retry.json()).error.code, "ISSUED_GRANT_KEY_REVOKED");
 });
 
+test("idempotent replay rejects a stored Grant after its Signer verify-only grace expires before response", async () => {
+  const fixture = await makeRequest();
+  const first = await post(fixture.body, fixture.env);
+  assert.equal(first.status, 201);
+
+  const replacement = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
+  const replacementPrivate = await crypto.subtle.exportKey("jwk", replacement.privateKey);
+  delete replacementPrivate.alg;
+  fixture.env.PLATFORM_ADMISSION_SIGNER_PRIVATE_KEYS = JSON.stringify({
+    "platform-key-next": replacementPrivate,
+  });
+  fixture.env.PLATFORM_ADMISSION_SIGNER_ACTIVE_KID = "platform-key-next";
+
+  const originalNow = Date.now;
+  const initialNowMs = originalNow();
+  const verifyOnlyUntil = initialNowMs + 5_000;
+  let currentNowMs = initialNowMs;
+  fixture.env.PLATFORM_ADMISSION_SIGNER_KEY_STATUS = JSON.stringify({
+    "platform-key-test": { status: "verify_only", verifyOnlyUntil },
+    "platform-key-next": { status: "active" },
+  });
+  fixture.env.PLATFORM_ADMISSION_SIGNER_KEYSET_VERSION = "2";
+
+  const namespace = fixture.env.ISSUANCE_REGISTRY;
+  const originalGet = namespace.get.bind(namespace);
+  namespace.get = id => {
+    const registry = originalGet(id);
+    return {
+      fetch: async request => {
+        const response = await registry.fetch(request);
+        if (new URL(request.url).pathname === "/v1/consume") {
+          // The Registry accepts the replay inside grace; expire the old
+          // Signer key before the replay response is returned to the caller.
+          currentNowMs = verifyOnlyUntil + 1;
+        }
+        return response;
+      },
+    };
+  };
+
+  Date.now = () => currentNowMs;
+  try {
+    const retry = await post(fixture.body, fixture.env);
+    assert.equal(retry.status, 409);
+    assert.equal((await retry.json()).error.code, "ISSUED_GRANT_KEY_REVOKED");
+  } finally {
+    Date.now = originalNow;
+  }
+});
+
 test("forged Scheduler proof is rejected without consuming the valid proof or admission identity", async () => {
   const fixture = await makeRequest();
   const last = fixture.body.schedulerAssertion.at(-1);

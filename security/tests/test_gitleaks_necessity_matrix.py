@@ -110,7 +110,7 @@ const token = "synthetic-token-123";
         for description, variant in cases:
             with self.subTest(description=description):
                 reduced = {entry["description"] for entry in variant["allowlists"]}
-                self.assertEqual(len(variant["allowlists"]), 38)
+                self.assertEqual(len(variant["allowlists"]), 39)
                 self.assertEqual(original - reduced, {description})
                 self.assertEqual(reduced - original, set())
 

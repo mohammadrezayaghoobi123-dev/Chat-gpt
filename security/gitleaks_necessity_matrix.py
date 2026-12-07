@@ -136,8 +136,8 @@ def build_legacy_allowlist_matrix(config: dict, repo_root: pathlib.Path) -> list
             item for item in before
             if item.get("description") != description
         ]
-        if len(before) != 39 or len(after) != 38 or len(before) - len(after) != 1:
-            raise ValueError("legacy matrix variant must remove exactly one of 39 active allowlists")
+        if len(before) != 40 or len(after) != 39 or len(before) - len(after) != 1:
+            raise ValueError("legacy matrix variant must remove exactly one of 40 active allowlists")
         removed = {
             item.get("description") for item in before
         } - {

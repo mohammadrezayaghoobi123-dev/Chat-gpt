@@ -95,9 +95,9 @@ jobs:
           def raw_structure_metrics(data):
               if not isinstance(data, bytes):
                   raise TypeError("raw structure input must be bytes")
-              crlf_count = data.count(b"\\r\\n")
-              lf_count = data.count(b"\\n") - crlf_count
-              cr_count = data.count(b"\\r") - crlf_count
+              crlf_count = data.count(b"\r\n")
+              lf_count = data.count(b"\n") - crlf_count
+              cr_count = data.count(b"\r") - crlf_count
               if not data:
                   profile = "EMPTY"
               else:
@@ -109,21 +109,21 @@ jobs:
                       ) if count
                   ]
                   profile = "MIXED" if len(present) > 1 else (present[0] if present else "NONE")
-              if data.endswith(b"\\r\\n"):
+              if data.endswith(b"\r\n"):
                   final_terminator = "CRLF"
-              elif data.endswith(b"\\n"):
+              elif data.endswith(b"\n"):
                   final_terminator = "LF"
-              elif data.endswith(b"\\r"):
+              elif data.endswith(b"\r"):
                   final_terminator = "CR"
               else:
                   final_terminator = "NONE"
               if data:
-                  line_segments = re.split(rb"\\r\\n|\\r|\\n", data)
+                  line_segments = re.split(rb"\r\n|\r|\n", data)
                   if final_terminator != "NONE":
                       line_segments.pop()
               else:
                   line_segments = []
-              bom = b"\\xef\\xbb\\xbf"
+              bom = b"\xef\xbb\xbf"
               bom_offsets = []
               cursor = 0
               bom_count = 0
@@ -151,7 +151,7 @@ jobs:
                   "max_line_byte_length": max((len(line) for line in line_segments), default=0),
                   "has_final_line_terminator": final_terminator != "NONE",
                   "final_line_terminator": final_terminator,
-                  "nul_byte_count": data.count(b"\\x00"),
+                  "nul_byte_count": data.count(b"\x00"),
               }
 
           def execution_id():

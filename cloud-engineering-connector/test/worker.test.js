@@ -1135,7 +1135,7 @@ test("task_submit interoperates with the real Scheduler HTTP intake handler",asy
  assert.equal(response.status,200);
  const rpcBody=await response.json();
  const result=JSON.parse(rpcBody.result.content[0].text);
- assert.equal(result.status,"intent_accepted");
+ assert.equal(result.status,"intent_accepted",JSON.stringify(rpcBody));
  assert.equal(result.intent_id,"intent-cross-service-001");
  assert.equal(result.task_created,false);
  assert.equal(queued.length,1);

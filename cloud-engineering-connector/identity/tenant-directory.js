@@ -4,6 +4,7 @@ import { verifyWorkerAssertion } from "../orchestrator-worker-identity.js";
 import { canonicalJson, sha256Canonical } from "../orchestrator-protocol.js";
 import { createTenantDirectorySignerAssertion } from "./tenant-directory-signer-assertion.js";
 import { createMembershipRevocationTransitionAssertion } from "../orchestrator-authorization-transition.js";
+import { applyNullableUniqueColumnMigration } from "../sqlite-migration-helpers.js";
 
 const IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const SHA256 = /^[a-f0-9]{64}$/;
@@ -426,28 +427,13 @@ export class TenantDirectory extends DurableObject {
     // Schema v5 binds a TenantDirectory reservation to one logical Ledger
     // claim operation. Legacy v3/v4 reservations remain NULL and are never
     // retroactively assigned an operation identity.
-    this.ctx.storage.transactionSync(() => {
-      const applied = sql.exec(
-        "SELECT version FROM tenant_directory_schema_migrations WHERE version=5",
-      ).toArray()[0];
-      const columns = new Set(
-        sql.exec("PRAGMA table_info(tenant_directory_execution_start_reservations)")
-          .toArray().map(row => row.name),
-      );
-      if (!columns.has("claim_operation_id")) {
-        sql.exec("ALTER TABLE tenant_directory_execution_start_reservations ADD COLUMN claim_operation_id TEXT");
-      }
-      sql.exec(
-        "CREATE UNIQUE INDEX IF NOT EXISTS tenant_directory_start_claim_operation_unique " +
-        "ON tenant_directory_execution_start_reservations(tenant_id, project_id, claim_operation_id) " +
-        "WHERE claim_operation_id IS NOT NULL",
-      );
-      if (!applied) {
-        sql.exec(
-          "INSERT INTO tenant_directory_schema_migrations(version, applied_at) VALUES(5, ?)",
-          Date.now(),
-        );
-      }
+    applyNullableUniqueColumnMigration(this.ctx, {
+      migrationTable: "tenant_directory_schema_migrations",
+      version: 5,
+      table: "tenant_directory_execution_start_reservations",
+      column: "claim_operation_id",
+      index: "tenant_directory_start_claim_operation_unique",
+      indexColumns: ["tenant_id", "project_id", "claim_operation_id"],
     });
     const claimOperationColumn = sql.exec(
       "PRAGMA table_info(tenant_directory_execution_start_reservations)",

@@ -1,4 +1,6 @@
 import { env } from "cloudflare:workers";
+import rootWorker from "../../worker.js";
+import schedulerWorker from "../worker.js";
 import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 
@@ -76,6 +78,176 @@ function queueFor(name = crypto.randomUUID()) {
 }
 
 describe("Platform Admission durable intent queue", () => {
+  it("Root MCP Task Submit durably persists through the real Scheduler and SQLite queue", async () => {
+    const testMaterial = Array.from(crypto.getRandomValues(new Uint8Array(32)), byte => byte.toString(16).padStart(2, "0")).join("");
+    const bearer = "root-worker-test-bearer-0000000000000001";
+    const tenantId = "tenant-root-scheduler-e2e";
+    const projectId = "project-root-scheduler-e2e";
+    const taskId = "task-root-scheduler-e2e-" + crypto.randomUUID();
+    const replayTag = "idem-root-scheduler-e2e-" + crypto.randomUUID();
+
+    const tenantDirectory = {
+      idFromName: name => name,
+      get: () => ({
+        async getActiveMembership(input) {
+          expect(input).toMatchObject({
+            tenantId,
+            principalId: PRINCIPAL,
+          });
+          return {
+            tenantId,
+            principalId: PRINCIPAL,
+            membershipId: "membership-root-scheduler-e2e",
+            role: "service-operator",
+            status: "active",
+            version: 1,
+          };
+        },
+        async authorizeProjectAction(input) {
+          expect(input).toMatchObject({
+            tenantId,
+            projectId,
+            principalId: PRINCIPAL,
+            action: "task.create",
+            expectedMembershipVersion: 1,
+          });
+          return {
+            ...input,
+            membershipId: "membership-root-scheduler-e2e",
+            membershipVersion: 1,
+            policyScopeEpoch: 1,
+            policyRuleVersion: 1,
+            effect: "allow",
+            decisionId: "decision-root-scheduler-e2e",
+            policyVersion: "policy-root-scheduler-e2e-v1",
+          };
+        },
+      }),
+    };
+
+    const schedulerBinding = {
+      async fetch(request) {
+        return schedulerWorker.fetch(request, {
+          PLATFORM_ADMISSION_INTAKE_SECRET: testMaterial,
+          ADMISSION_INTENT_QUEUE: env.ADMISSION_INTENT_QUEUE,
+        });
+      },
+    };
+
+    const rootEnv = {
+      MCP_AUTH_TOKEN: bearer,
+      MCP_RATE_LIMITER: { limit: async () => ({ success: true }) },
+      TENANT_DIRECTORY: tenantDirectory,
+      PLATFORM_ADMISSION_INTAKE_SECRET: testMaterial,
+      PLATFORM_ADMISSION_SCHEDULER: schedulerBinding,
+    };
+
+    const args = {
+      tenant_id: tenantId,
+      project_id: projectId,
+      task_id: taskId,
+      title: "Root to Scheduler to SQLite",
+      description: "Persist an authenticated task intent without creating or executing a Task.",
+      idempotency_key: replayTag,
+    };
+    const request = new Request("https://mcp.test/mcp", {
+      method: "POST",
+      headers: {
+        authorization: "Bearer " + bearer,
+        "content-type": "application/json",
+        accept: "application/json, text/event-stream",
+        "cf-connecting-ip": "203.0.113.42",
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: "task-submit-e2e",
+        method: "tools/call",
+        params: {
+          name: "task_submit",
+          arguments: args,
+        },
+      }),
+    });
+
+    const response = await rootWorker.fetch(request, rootEnv);
+    expect(response.status).toBe(200);
+    const rpc = await response.json();
+    expect(rpc.result.isError).toBeUndefined();
+    const result = JSON.parse(rpc.result.content[0].text);
+    expect(result).toMatchObject({
+      status: "intent_accepted",
+      task_created: false,
+      tenant_id: tenantId,
+      project_id: projectId,
+      task_id: taskId,
+      idempotency_key: replayTag,
+      lifecycle: "RECEIVED",
+    });
+
+    const retryRequest = new Request("https://mcp.test/mcp", {
+      method: "POST",
+      headers: {
+        authorization: "Bearer " + bearer,
+        "content-type": "application/json",
+        accept: "application/json, text/event-stream",
+        "cf-connecting-ip": "203.0.113.42",
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: "task-submit-e2e-retry",
+        method: "tools/call",
+        params: {
+          name: "task_submit",
+          arguments: args,
+        },
+      }),
+    });
+    const retryResponse = await rootWorker.fetch(retryRequest, rootEnv);
+    expect(retryResponse.status).toBe(200);
+    const retryRpc = await retryResponse.json();
+    const retryResult = JSON.parse(retryRpc.result.content[0].text);
+    expect(retryResult.replayed).toBe(true);
+    expect(retryResult.intent_id).toBe(result.intent_id);
+    expect(retryResult.task_created).toBe(false);
+
+    const globalQueue = env.ADMISSION_INTENT_QUEUE.get(
+      env.ADMISSION_INTENT_QUEUE.idFromName("platform-admission-intent-global-v1"),
+    );
+    const persisted = await runInDurableObject(globalQueue, instance =>
+      instance.ctx.storage.sql.exec(
+        "SELECT status, principal_id, tenant_id, project_id, task_id, idempotency_key, " +
+        "input_hash, task_json FROM platform_admission_intents WHERE task_id=?",
+        taskId,
+      ).one(),
+    );
+    const persistedTask = JSON.parse(persisted.task_json);
+    const rowCount = await runInDurableObject(globalQueue, instance =>
+      instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM platform_admission_intents WHERE task_id=?",
+        taskId,
+      ).one().count,
+    );
+    expect(Number(rowCount)).toBe(1);
+    expect(persisted).toMatchObject({
+      status: "PENDING",
+      principal_id: PRINCIPAL,
+      tenant_id: tenantId,
+      project_id: projectId,
+      task_id: taskId,
+      idempotency_key: replayTag,
+    });
+    expect(persisted.input_hash).toMatch(/^[a-f0-9]{64}$/);
+    expect(persistedTask).toMatchObject({
+      taskId,
+      tenantId,
+      projectId,
+      state: "RECEIVED",
+      version: 1,
+      executorId: "unassigned",
+      agentRound: 0,
+    });
+  });
+
   it("persists one intent and returns the same intent for an exact retry", async () => {
     const queue = queueFor();
     const input = await intent();

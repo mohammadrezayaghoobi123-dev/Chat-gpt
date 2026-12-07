@@ -5,13 +5,13 @@
 - Repository: `mohammadrezayaghoobi123-dev/Chat-gpt`
 - Integration PR: #610
 - Parent PR: #605
-- Exact audited head: `b655c58995499604c2f0033ad082aecec9684f9c`
+- Exact audited source baseline: `d1ee95e74dce2fc314e34d355d44983432925b06`
 - Exact base: `8cf79c819fac274dbcc10c9c0c3302b89032dd8f`
-- Status: **Source and regression-test repairs verified on an isolated Draft head; not a release or deployment approval**
+- Status: **Admission response repairs and source-level Scheduler wiring verified on an isolated Draft head; live runtime and release readiness remain unproven**
 
 ## 1. Immutable snapshot and scope
 
-PR #610 is Open/Draft, unmerged, and mergeable. At this snapshot it is 57 commits ahead and zero commits behind its exact PR #605 base. No Main branch, parent PR, Production deployment, or Staging deployment was changed by this review.
+PR #610 is Open/Draft, unmerged, and mergeable. At this snapshot it is 81 commits ahead and zero commits behind its exact PR #605 base. No Main branch, parent PR, Production deployment, or Staging deployment was changed by this review.
 
 This review extends, but does not rewrite, the earlier Ledger commit-boundary snapshot documented in `2026-12-07-admission-keyset-commit-boundary-hostile-review.md`. The current scope is the response boundary across Platform Admission Signer, Admission Issuance Registry, and Tenant Directory Signer.
 
@@ -99,59 +99,84 @@ The corresponding inline review comment was answered. At the final snapshot ther
 
 ## 5. Exact-head verification
 
-All evidence below belongs to the exact final PR #610 head:
+### Earlier response-boundary code snapshot
 
-`b655c58995499604c2f0033ad082aecec9684f9c`
+The response-boundary code fixes described in Findings A–C were implemented at `b655c58995499604c2f0033ad082aecec9684f9c`. At that exact head, the historical CI and Full History scan passed with Node 250/250, Vitest 42/42 files and 383/383 tests, Admission Signer 8/8, and the then-current Wrangler checks. This is retained as historical evidence, not substituted for the current integration-head verification.
+
+### Current integration-head verification
+
+All controls below belong to the exact current PR #610 head:
+
+`d1ee95e74dce2fc314e34d355d44983432925b06`
 
 | Control | Result |
 |---|---:|
-| Node tests | 250/250 passed |
+| Node tests | 265/265 passed |
 | Vitest files | 42/42 passed |
 | Vitest tests | 383/383 passed |
-| Platform Admission Signer Vitest file | 1/1 passed |
-| Platform Admission Signer Vitest tests | 8/8 passed |
+| Platform Admission Signer tests | 8/8 passed |
+| Scheduler Durable Object queue tests | 11/11 passed on the pre-rewrite test snapshot |
 | npm audit | 0 vulnerabilities |
 | JavaScript syntax checks | PASS |
 | Wrangler dry-run: Platform Admission Signer | PASS |
+| Wrangler dry-run: Platform Admission Scheduler, default | PASS |
+| Wrangler dry-run: Platform Admission Scheduler, Staging | PASS |
 | Wrangler dry-run: Tenant Directory Signer | PASS |
-| Wrangler dry-run: top-level default and Staging profiles | PASS |
+| Wrangler dry-run: root default and Staging profiles | PASS |
 | Full History Secret Scan | PASS |
 | Staging smoke | SKIPPED — not executed |
 
 GitHub Actions:
-- Cloud Engineering Connector CI: run `47818688237` (success)
-- Full History Secret Scan: run `47818688377` (success)
+- Cloud Engineering Connector CI: run `47825176632` (success)
+- Full History Secret Scan: run `47825184071` (success)
 
-The workflow's Staging smoke job was skipped. Dry-run validation does not establish deployed Worker, Durable Object, binding, or Staging runtime parity.
+The integration test suite includes the real Root Worker → Scheduler HTTP handler HMAC contract, persisted SQLite queue row, and exact idempotent retry replay; the Scheduler-only scheduled execution path test; the crash-recovery lease exhaustion regression; and the Default/Staging Wrangler service-target parity test.
 
-## 6. Finding D — deployed service chain is not proven wired
+The HMAC test material is generated at runtime from 32 random bytes; no credential-shaped static fixture or allowlist exception is used. The earlier high-entropy test-only string was removed from the branch's reachable history rather than allowlisted. Exact-head CI and Full History Secret Scan must both pass on the rebuilt branch before the branch is considered security-clean. The Wrangler dry-runs validate configuration/build output only; they do not prove that the Workers are deployed, that live service bindings and secrets resolve, or that a Scheduled Event actually runs in Cloudflare. Staging smoke was skipped.
 
-**Severity: High for any claim of an end-to-end integrated admission path. Status: OPEN / NOT PROVEN.**
+## 6. Finding D — source-level service chain is now wired; live runtime remains unproven
 
-The current source and Wrangler manifests do not show one complete, internally authenticated invocation path from the primary Worker through Directory Signer and Admission Signer to the Ledger.
+**Disposition: Source-level wiring and contract tests remediated. Live Cloudflare/Staging integration remains UNKNOWN and is a release gate.**
 
-Evidence at the audited source snapshot:
+The earlier snapshot at `b655c58` correctly identified that PR #610 then lacked the Scheduler intake path. That finding is superseded by the selective A3 transfer completed on the current head; it must not be interpreted as the present source state.
 
-- Root `wrangler.toml` declares `main = "index.js"`; `index.js` exports the root `worker.js` as the default Worker.
-- The root `worker.js` tool dispatcher contains repository inspection/read, engineering standards, architecture review, and draft-PR operations. It contains no call to `env.ADMISSION_SIGNER`, no Directory Signer invocation, and no Task Admission route.
-- Root Wrangler declares `ADMISSION_SIGNER` with service target `chat-gpt111-admission-signer` (and `chat-gpt111-admission-signer-staging` in Staging).
-- The child Platform Admission Signer Wrangler declares its Worker name as `master-brain-platform-admission-signer` (and `master-brain-platform-admission-signer-staging` in Staging). These names do not match the root service targets.
-- Platform Admission Signer declares its `ISSUANCE_REGISTRY` Durable Object binding, but no `DIRECTORY_SIGNER` service binding.
-- Directory Signer declares its own Worker name and `TENANT_DIRECTORY` Durable Object binding, but no incoming service binding or route is declared in its checked Wrangler manifest.
-- The Admission Signer request schema requires a caller-supplied `directoryReceipt`; its worker does not invoke Directory Signer.
+### Current source-level call chain
 
-This proves that the checked source/manifests do not yet demonstrate the intended call chain. It does **not** prove that no account-level route or external caller exists outside the inspected repository; those remain UNKNOWN until independently evidenced. The `ADMISSION_SIGNER` service target may also refer to an older or separately deployed Worker, but it is not the name declared by the child Signer manifest.
+1. Root MCP Worker exposes `task_submit`. It accepts only the authenticated shared service principal, resolves current TenantDirectory membership and `task.create` policy, builds a canonical `RECEIVED` Task intent, and sends a timestamped HMAC-signed request through the private `PLATFORM_ADMISSION_SCHEDULER` Service Binding. Its response is `intent_accepted` with `task_created: false`; the Root Worker does not create a Task or mint Scheduler/Directory/Admission proofs.
+2. Scheduler `fetch()` verifies the HMAC and canonical intent, then stores it in the SQLite-backed `AdmissionIntentQueue`. It does not mint proofs or Grants from its HTTP handler.
+3. Scheduler `scheduled()` claims intents using lease tokens. Only this scheduled path mints the Scheduler Assertion, calls the Directory Policy Signer, persists the Directory Receipt, calls the Platform Admission Signer, persists the Grant, then submits a signed worker assertion and Grant to `OrchestratorLedger.createTask()`.
+4. The Ledger remains the authority that atomically creates the Task and associated admission records.
 
-### Required integration proof
+### Source/configuration and test evidence
 
-1. Approve an explicit call topology and service ownership: Scheduler → Directory Signer → Admission Signer → Ledger, including exact request/response contracts and trust boundaries.
-2. Identify the authoritative deployed Worker names for default and Staging. Align Wrangler service targets with those names, or document why a different target is intentional.
-3. Add the required Directory Signer binding at the correct caller, or demonstrate the authorized external caller and its identity/transport contract.
-4. Implement the internal call sequence without exposing an unauthenticated public route or accepting caller-substituted Directory receipts.
-5. Add integration tests using Service Binding stubs that prove the Scheduler assertion, Directory Receipt digest, Admission Grant, and Ledger request are bound to the same tenant/project/task/admission identifiers.
-6. Verify default and Staging service-binding parity with executable configuration checks and a non-production end-to-end smoke test.
+- Root Wrangler declares `PLATFORM_ADMISSION_SCHEDULER` for Default and Staging and targets the names declared by the Scheduler Worker manifest.
+- Scheduler Wrangler declares separate Default and Staging Service Bindings for `DIRECTORY_POLICY_SIGNER` and `PLATFORM_ADMISSION_SIGNER`, and distinct Ledger Durable Object targets for `chat-gpt111` and `chat-gpt111-staging`.
+- Static Node test `default and Staging Service bindings resolve to declared Worker names` parses the repeated Wrangler Service blocks and verifies the targets against the actual Worker names and Ledger scripts.
+- Node test `task_submit interoperates with the real Scheduler HTTP intake handler` invokes the actual Scheduler Worker HTTP handler through a Service-Binding-equivalent test adapter and verifies the HMAC/intake contract.
+- Vitest test `Root MCP Task Submit durably persists through the real Scheduler and SQLite queue` invokes the real Root Worker and Scheduler Worker, verifies HMAC acceptance, reads the persisted SQLite row, then retries the same intent and requires the same intent ID with exactly one persisted row.
+- Scheduler Node tests verify that HTTP intake cannot mint proofs, only the scheduled handler mints PSA1 and calls Directory/Signer/Ledger, and retryable/terminal responses retain their distinct handling.
+- Durable Object Vitest tests verify idempotency, canonical input hash, task-ID conflicts, serialized claims, lease-token fencing, retry/backoff, and exhaustion after eight attempts even when a scheduled run crashes before calling `release()`.
 
-No speculative service rename, new public route, or unverified caller was added in this review. A binding-only change would not repair the missing invocation path and could connect the system to the wrong Worker.
+These are source-level and in-process integration proofs. The Scheduler's scheduled-path tests use controlled dependency stubs for Directory Signer, Platform Admission Signer, and Ledger; the test does not invoke all four separately deployed Cloudflare Workers in a live environment.
+
+### Exact-head verification
+
+At current PR #610 head `d1ee95e74dce2fc314e34d355d44983432925b06`:
+- Cloud Engineering Connector CI run `47825176632`: success.
+- Full History Secret Scan run `47825184071`: success.
+- Node 265/265, Vitest 42/42 files and 383/383 tests, Admission Signer 8/8, Scheduler Durable Object queue 10/10.
+- All syntax checks and Wrangler dry-runs for Scheduler Default/Staging and the root Default/Staging profiles passed.
+- Staging smoke was skipped.
+
+### Remaining release gate
+
+The source call chain is now wired and statically checked, so the former “missing source path” item is closed. However, the following remain UNKNOWN until a separately authorized non-production runtime exercise:
+1. Whether the named Workers are deployed in the target Cloudflare account with the exact current code.
+2. Whether each live Service Binding resolves to the intended Worker and each environment's secrets/public keysets are provisioned correctly.
+3. Whether the Scheduler Cron executes in Staging, the queue migration is applied, and the Scheduled Event drains a real test intent through Directory Signer → Admission Signer → Ledger.
+4. Whether retries, crash/restart recovery, cross-service error handling, and queue capacity perform as expected under live Staging conditions.
+
+Do not infer runtime success from Wrangler dry-run or in-process tests. No speculative service rename, public route, or live-secret change was made.
 
 ## 7. Residual boundaries and open work
 

@@ -784,13 +784,14 @@ describe("TenantDirectory execution-start reservation authority", () => {
       tenantId,
     ).one().key_id);
 
+    const rotationNow = Date.now();
     const rotation = {
       tenantId,
       expectedActiveKeyId: activeKeyId,
       newKeyId: "exec-rotation-" + crypto.randomUUID(),
       rotationId: "rotation-" + crypto.randomUUID(),
-      verifyOnlyUntil: now + 10_000,
-      now: now + 3,
+      verifyOnlyUntil: rotationNow + 10_000,
+      now: rotationNow,
     };
     const target = {
       rotationId: rotation.rotationId,
@@ -813,7 +814,14 @@ describe("TenantDirectory execution-start reservation authority", () => {
       activeKey: { keyId: rotation.newKeyId, status: "active", algorithm: "Ed25519" },
     });
 
-    const replay = await adapters.provisioningStore.rotateExecutionSigningKey(request);
+    // Idempotent replay preserves the immutable rotation target but needs a fresh server-time assertion.
+    const replayNow = Date.now();
+    const replayRequest = {
+      ...rotation,
+      now: replayNow,
+      assertion: await adminAssertion("rotateExecutionSigningKey", tenantId, null, replayNow, target),
+    };
+    const replay = await adapters.provisioningStore.rotateExecutionSigningKey(replayRequest);
     expect(replay).toMatchObject({ rotated: true, replay: true, rotationId: rotation.rotationId });
 
     const activeRevokeNow = Date.now();

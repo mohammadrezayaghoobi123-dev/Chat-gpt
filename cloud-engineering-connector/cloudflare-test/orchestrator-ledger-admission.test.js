@@ -457,6 +457,45 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
     });
   });
 
+  it("rechecks verify-only key grace at the transaction commit boundary", async () => {
+    const fixture = await makeAdmissionFixture();
+    const before = Date.now();
+    const graceDeadline = before + 1_000;
+    const rotated = await addActiveAdmissionKey(fixture, {
+      status: "verify_only",
+      verifyOnlyUntil: graceDeadline,
+    });
+    const ledger = ledgerFor("admission-verify-only-commit-expiry-" + crypto.randomUUID());
+
+    await runInDurableObject(ledger, async instance => {
+      configureAdmissionEnvironment(instance, {
+        ...fixture,
+        publicKeys: rotated.publicKeys,
+        keyStatus: rotated.keyStatus,
+        keysetVersion: "2",
+      });
+
+      let clockReads = 0;
+      const clock = vi.spyOn(Date, "now").mockImplementation(() => {
+        clockReads += 1;
+        return clockReads <= 2 ? before : graceDeadline + 1;
+      });
+      try {
+        const result = await createTask(instance, fixture);
+        expect(result).toEqual({ created: false, reason: "TASK_ADMISSION_INVALID" });
+        expect(clockReads).toBeGreaterThanOrEqual(3);
+        expect(tableCount(instance, "orchestrator_tasks")).toBe(0);
+        expect(tableCount(instance, "orchestrator_task_admission_receipts")).toBe(0);
+        expect(tableCount(instance, "orchestrator_outbox_events")).toBe(0);
+        expect(tableCount(instance, "orchestrator_claim_candidates")).toBe(0);
+        expect(tableCount(instance, "orchestrator_consumed_assertions")).toBe(0);
+        expect(tableCount(instance, "orchestrator_admission_keyset_state")).toBe(0);
+      } finally {
+        clock.mockRestore();
+      }
+    });
+  });
+
   it("rejects a grant signed under a keyset version newer than the Ledger trust configuration", async () => {
     const fixture = await makeAdmissionFixture({ signerKeysetVersion: 2 });
     const ledger = ledgerFor("admission-newer-grant-version-" + crypto.randomUUID());

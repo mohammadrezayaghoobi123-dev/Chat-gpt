@@ -369,7 +369,7 @@ regexTarget = "line"
 regexes = ['''^\s*\("Synthetic Scheduler forged-intake idempotency test identifier line 181 \(da274eb8\); not a credential\.", "da274eb8ed472c543465205384df0572f37f6c0f", "cloud-engineering-connector/test/platform-admission-scheduler\.test\.js", 181\),$''']
 
 [[allowlists]]
-description = "Public Backend auth-middleware Git blob identifier in historical project-state audit line 112; exact commit, path, rule, and full line only."
+description = "Public Backend auth-middleware Git blob identifier in historical project-state audit line 112."
 targetRules = ["generic-api-key"]
 condition = "AND"
 commits = ["3694e1ada1f02acead5eba2e3343153489c00f60"]

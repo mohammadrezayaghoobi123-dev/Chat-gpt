@@ -30,7 +30,7 @@ The immutable source file was fetched at commit `916436f86dc076916bc5588a61b92e7
       apiKey: "must-not-be-inspected-before-authentication",
 ```
 
-This does not match the retired entry's `must-not-persist` line regex. The historical path and line predicates are also stored with double-escaped backslashes in TOML literal strings; they do not match the actual path and source line. A regression test now fetches this exact commit/path and asserts both predicate non-matches.
+This does not match the retired entry's `must-not-persist` line regex. The anchored path predicate matches the exact historical file path. The line regex is syntactically valid but targets the different literal `must-not-persist`, so it does not match the source line at line 396. A regression test now fetches this exact commit/path and asserts that the path predicate matches while the line predicate does not.
 
 Important correction: an earlier PR #611 retirement note described the source literal as `must-not-persist`. That description does not match the immutable source line above and is not relied upon as evidence here. The exact source object and exact PR #616 run are the authoritative evidence for this retirement.
 

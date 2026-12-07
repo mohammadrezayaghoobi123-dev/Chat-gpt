@@ -219,6 +219,24 @@ it("fails readiness closed when the Admission keyset monotonicity trigger is mis
   });
 });
 
+it("rejects a weakened Admission keyset trigger even when its expected name exists", async () => {
+  const ledger = ledgerFor("readiness-v26-weakened-keyset-trigger");
+  await runInDurableObject(ledger, async instance => {
+    const sql = instance.ctx.storage.sql;
+    sql.exec("DROP TRIGGER orchestrator_admission_keyset_state_monotonic");
+    sql.exec(
+      "CREATE TRIGGER orchestrator_admission_keyset_state_monotonic " +
+        "BEFORE UPDATE ON orchestrator_admission_keyset_state " +
+        "BEGIN SELECT 1; END",
+    );
+    expect(instance.ping()).toMatchObject({
+      ok: false,
+      schemaVersion: 26,
+      storage: { admissionKeysetIntegrity: false },
+    });
+  });
+});
+
 it("initializes coordinated TenantDirectory v11 lifecycle beside Ledger v26", async () => {
   const tenantDirectory = env.TENANT_DIRECTORY.get(
     env.TENANT_DIRECTORY.idFromName("tenant-directory-v11-ledger-v25-integration"),

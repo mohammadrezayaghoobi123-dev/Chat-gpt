@@ -31,6 +31,7 @@ IDENTITY_FIELDS = (
 EXPECTED_LEGACY_ALLOWLISTS = 14
 EXPECTED_LINE_FINDINGS = len(EXPECTED_LINE_EXCEPTIONS)
 
+# Keep the executable anchored to the repository workspace; never accept a CLI or environment override.
 REPOSITORY_ROOT = pathlib.Path(__file__).resolve().parents[1]
 GITLEAKS_BINARY = REPOSITORY_ROOT / ".tools" / "gitleaks"
 

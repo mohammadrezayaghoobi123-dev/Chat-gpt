@@ -6,7 +6,7 @@ export const dashboardModel = Object.freeze({
     runtimeProfile: "no-active-openclaw",
     executorBoundary: "Tenant-scoped Executor Gateway inside Chat-gpt; bounded OrchestratorLedger consumer.",
     authority: "OrchestratorLedger owns Task state, Lease generation, and immutable Admission Receipt.",
-    evidence: "Owner decision MB-DEC-009 preserves OpenClaw as optional/deferred; no active runtime or activation is established. PR #603 remains branch-only, Draft, unmerged, undeployed."
+    evidence: "Owner decision MB-DEC-009 preserves OpenClaw as optional/deferred; no active runtime or activation is established. PR #603 exact candidate head 6478307bb834cdd5ba3eeded0a782cd66db41984 remains branch-only, Draft, unmerged, undeployed."
   },
   snapshot: {
     date: "2026-12-04",

@@ -1,9 +1,170 @@
 import { DurableObject } from "cloudflare:workers";
 
+const SCHEMA_VERSION = 1;
+const ENVIRONMENTS = new Set(["staging", "production"]);
+const REQUIRED_TABLES = [
+  "tenant_registry_schema_migrations",
+  "tenant_registry_metadata",
+  "tenant_registry_tenants",
+  "tenant_registry_events",
+  "tenant_registry_assertion_jtis",
+];
+const REQUIRED_TRIGGERS = [
+  "tenant_registry_events_no_update",
+  "tenant_registry_events_no_delete",
+  "tenant_registry_events_no_replace",
+  "tenant_registry_events_sequence_guard",
+];
+
+function names(sql, type) {
+  return new Set(sql.exec(
+    "SELECT name FROM sqlite_master WHERE type = ? AND name LIKE 'tenant_registry_%'",
+    type,
+  ).toArray().map(row => row.name));
+}
+
 export class TenantRegistry extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
     this.ctx = ctx;
     this.env = env;
+    this.ctx.blockConcurrencyWhile(async () => this.ensureSchema());
+  }
+
+  ensureSchema() {
+    const environment = this.env.TENANT_REGISTRY_ENVIRONMENT;
+    if (!ENVIRONMENTS.has(environment)) {
+      throw new Error("TENANT_REGISTRY_ENVIRONMENT must be an explicit supported environment.");
+    }
+
+    const sql = this.ctx.storage.sql;
+    this.ctx.storage.transactionSync(() => {
+      sql.exec(
+        "CREATE TABLE IF NOT EXISTS tenant_registry_schema_migrations (" +
+        "version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL)",
+      );
+      const row = sql.exec(
+        "SELECT MAX(version) AS version FROM tenant_registry_schema_migrations",
+      ).one();
+      const version = Number(row.version ?? 0);
+      if (!Number.isSafeInteger(version) || version < 0 || version > SCHEMA_VERSION) {
+        throw new Error("TENANT_REGISTRY_SCHEMA_UNSUPPORTED");
+      }
+
+      if (version === 0) {
+        sql.exec(
+          "CREATE TABLE tenant_registry_metadata (" +
+          "key TEXT PRIMARY KEY, value TEXT NOT NULL)",
+        );
+        sql.exec(
+          "CREATE TABLE tenant_registry_tenants (" +
+          "tenant_id TEXT PRIMARY KEY, environment TEXT NOT NULL, " +
+          "lifecycle_state TEXT NOT NULL CHECK (lifecycle_state IN " +
+          "('pending','active','suspending','suspended','evidence_review','retiring','retired')), " +
+          "tenant_revision INTEGER NOT NULL CHECK (tenant_revision > 0), " +
+          "created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, " +
+          "last_change_id TEXT NOT NULL, provisioning_attestation_id TEXT, " +
+          "provisioning_evidence_digest TEXT, policy_version TEXT NOT NULL, " +
+          "namespace_binding_digest TEXT NOT NULL)",
+        );
+        sql.exec(
+          "CREATE TABLE tenant_registry_events (" +
+          "event_id TEXT PRIMARY KEY, aggregate_type TEXT NOT NULL, " +
+          "aggregate_id TEXT NOT NULL, aggregate_revision INTEGER NOT NULL CHECK (aggregate_revision > 0), " +
+          "tenant_id TEXT, environment TEXT NOT NULL, event_type TEXT NOT NULL, " +
+          "from_state TEXT, to_state TEXT, catalog_revision INTEGER, tenant_revision INTEGER, " +
+          "actor_or_service_identity TEXT NOT NULL, assertion_jti TEXT, reason_code TEXT NOT NULL, " +
+          "request_digest TEXT NOT NULL, policy_version TEXT NOT NULL, created_at INTEGER NOT NULL, " +
+          "UNIQUE(aggregate_type, aggregate_id, aggregate_revision))",
+        );
+        sql.exec(
+          "CREATE TABLE tenant_registry_assertion_jtis (" +
+          "jti TEXT PRIMARY KEY, issuer TEXT NOT NULL, subject TEXT NOT NULL, " +
+          "operation TEXT NOT NULL, key_id TEXT NOT NULL, issued_at INTEGER NOT NULL, " +
+          "expires_at INTEGER NOT NULL, consumed_at INTEGER NOT NULL)",
+        );
+        sql.exec(
+          "CREATE TRIGGER tenant_registry_events_no_update BEFORE UPDATE ON tenant_registry_events " +
+          "BEGIN SELECT RAISE(ABORT, 'tenant registry events are append-only'); END",
+        );
+        sql.exec(
+          "CREATE TRIGGER tenant_registry_events_no_delete BEFORE DELETE ON tenant_registry_events " +
+          "BEGIN SELECT RAISE(ABORT, 'tenant registry events are append-only'); END",
+        );
+        sql.exec(
+          "CREATE TRIGGER tenant_registry_events_no_replace BEFORE INSERT ON tenant_registry_events " +
+          "WHEN EXISTS(SELECT 1 FROM tenant_registry_events WHERE event_id = NEW.event_id OR " +
+          "(aggregate_type = NEW.aggregate_type AND aggregate_id = NEW.aggregate_id AND " +
+          "aggregate_revision = NEW.aggregate_revision)) " +
+          "BEGIN SELECT RAISE(ABORT, 'tenant registry event replacement is forbidden'); END",
+        );
+        sql.exec(
+          "CREATE TRIGGER tenant_registry_events_sequence_guard BEFORE INSERT ON tenant_registry_events " +
+          "WHEN NEW.aggregate_revision != COALESCE((SELECT MAX(aggregate_revision) + 1 " +
+          "FROM tenant_registry_events WHERE aggregate_type = NEW.aggregate_type AND " +
+          "aggregate_id = NEW.aggregate_id), 1) " +
+          "BEGIN SELECT RAISE(ABORT, 'tenant registry event sequence is not contiguous'); END",
+        );
+        sql.exec(
+          "INSERT INTO tenant_registry_metadata(key, value) VALUES('environment', ?)",
+          environment,
+        );
+        sql.exec(
+          "INSERT INTO tenant_registry_schema_migrations(version, applied_at) VALUES(?, ?)",
+          SCHEMA_VERSION,
+          Date.now(),
+        );
+      } else {
+        const integrity = this.inspectIntegritySync();
+        if (!integrity.ready) throw new Error("TENANT_REGISTRY_SCHEMA_CORRUPT");
+        const storedEnvironment = sql.exec(
+          "SELECT value FROM tenant_registry_metadata WHERE key = 'environment'",
+        ).toArray()[0]?.value;
+        if (storedEnvironment !== environment) {
+          throw new Error("TENANT_REGISTRY_ENVIRONMENT_MISMATCH");
+        }
+      }
+    });
+  }
+
+  inspectIntegritySync() {
+    const sql = this.ctx.storage.sql;
+    const tableNames = names(sql, "table");
+    const triggerNames = names(sql, "trigger");
+    const migration = sql.exec(
+      "SELECT MAX(version) AS version FROM tenant_registry_schema_migrations",
+    ).toArray()[0];
+    const schemaVersion = Number(migration?.version ?? 0);
+    const missingTables = REQUIRED_TABLES.filter(name => !tableNames.has(name));
+    const missingTriggers = REQUIRED_TRIGGERS.filter(name => !triggerNames.has(name));
+    const environment = sql.exec(
+      "SELECT value FROM tenant_registry_metadata WHERE key = 'environment'",
+    ).toArray()[0]?.value ?? null;
+    return {
+      ready: schemaVersion === SCHEMA_VERSION && missingTables.length === 0 &&
+        missingTriggers.length === 0 && environment === this.env.TENANT_REGISTRY_ENVIRONMENT,
+      environment,
+      schemaVersion,
+      missingTables,
+      missingTriggers,
+    };
+  }
+
+  inspectIntegrity() {
+    return this.inspectIntegritySync();
+  }
+
+  getHealth() {
+    const integrity = this.inspectIntegritySync();
+    const tenantCount = Number(this.ctx.storage.sql.exec(
+      "SELECT COUNT(*) AS count FROM tenant_registry_tenants",
+    ).one().count);
+    return {
+      ready: integrity.ready,
+      environment: integrity.environment,
+      schemaVersion: integrity.schemaVersion,
+      tenantCount,
+      dispatchEnabled: false,
+    };
   }
 }

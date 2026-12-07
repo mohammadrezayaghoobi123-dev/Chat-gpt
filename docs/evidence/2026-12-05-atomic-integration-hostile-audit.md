@@ -1,6 +1,6 @@
 # Atomic Integration v2 — Hostile PR Topology and Contract Audit
 
-> **Historical evidence notice (2026-12-06):** This file records a prior source/PR snapshot. The owner has removed OpenClaw from the current architecture, integration requirements, acceptance criteria, and dependency graph. Any OpenClaw references below are retained only for historical audit provenance and are not current components, blockers, or authorization.
+> **Historical evidence notice (2026-12-07):** This file records a prior source/PR snapshot. Owner decision MB-DEC-009 preserves OpenClaw as an optional, deferred runtime adapter; no active runtime or reliable access is established. References below remain historical evidence and do not imply a critical-path dependency, active connection, credential, or activation authorization.
 
 
 - Observation date: 2026-12-05
@@ -124,7 +124,7 @@ The following are distinct decisions; ADR-001 only resolved Backend tenancy.
 
 1. Task Admission scope: tenant-scoped by default with a separately authorized platform-infrastructure principal, or platform-global Scheduler authority?
 2. Signer custody: which isolated component/operator owns the signing private key, and how are rotation, revocation, recovery, and blast radius governed?
-3. OpenClaw executor model: tenant-scoped first-class executor or separately approved single-tenant local executor?
+3. Optional OpenClaw adapter tenancy model: which identity and authorization boundary should it use? MB-DEC-009 preserves optional/deferred scope but does not approve activation.
 4. Observation semantics: which clients must invoke `brain_observe`, and what constitutes an auditable coverage guarantee?
 5. Semantic search: narrow the public contract, implement semantic retrieval, or explicitly disable/fail-fast until implemented?
 
@@ -219,7 +219,7 @@ The following metadata was refreshed; repositories other than Chat-gpt remain re
 - OpenClaw PR #4: OPEN / DRAFT, head `6a27c358fd6ccffdaa274b0760eb99085835b588`, base `main@2f5bb506ef61ab6e327df88133bfc68d95e0c90a`.
 - OpenClaw PR #5: OPEN / DRAFT, head `7043062c4542f13678d69e2a11ebf3d9bc5343a7`, base PR #4 head `6a27c358...`.
 
-No cross-repository merge candidate is independently releasable from these metadata alone. The Backend PR stack, Hub contract mismatch, and OpenClaw release-sync dependency remain separate gates.
+No cross-repository merge candidate is independently releasable from these metadata alone. The Backend PR stack and Hub contract mismatch remain separate critical gates; OpenClaw release-sync compatibility is a separate optional-adapter gate and is not on the critical path.
 
 ### Safe disposition
 

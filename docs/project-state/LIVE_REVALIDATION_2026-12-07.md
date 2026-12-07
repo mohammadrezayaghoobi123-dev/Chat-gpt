@@ -76,3 +76,28 @@ Conclusion: the optional capability is represented in the current Dashboard mode
 3. Refresh the capability registry's candidate snapshot and execution checkpoint with exact live refs, changed-file counts, and workflow run IDs.
 4. Continue semantic-search audit across Backend PR #19 and MCP Hub PR #58; preserve the advertised requirement and record the 501/lexical-hybrid gap without changing protected contracts.
 5. Keep PRs Draft/Open, do not merge, do not mutate Main/Production, and do not claim operational readiness.
+
+
+## 6. Semantic Search cross-repository contract audit
+
+Exact candidate refs inspected:
+
+- Backend PR #19: `Master_Brain@5befeb7d08cc9c268e8025b8ff49d2c649268453`, OPEN / DRAFT / UNMERGED.
+- MCP Hub PR #58: `Master-Brain-MCP-Hub@76cce4d93e160a5c052b4a3106bc4616d10eb2e3`, OPEN / DRAFT / UNMERGED.
+- MCP Hub PR #55: `Master-Brain-MCP-Hub@82d6c64aeccdf892e1d52b852bfdacf22c027f75`, OPEN / DRAFT / UNMERGED.
+
+Source observations:
+
+1. Backend PR #19 `infra/src/index.js` search route explicitly returns HTTP 501 with `SEMANTIC_SEARCH_UNAVAILABLE` when `mode=semantic`.
+2. Backend supports `keyword` and `hybrid`. The current hybrid implementation combines ILIKE substring matching, PostgreSQL simple-language full-text search, and tag substring matching. This is lexical/hybrid retrieval, not embedding/vector semantic retrieval.
+3. MCP Hub PR #58 `src/tools/search.ts` exposes only `keyword` and `hybrid`; its tests explicitly reject semantic mode and state that Backend returns HTTP 501.
+4. MCP Hub PR #58 does not change `CONTRACTS/api_contract.md` or `README.md`. The contract at blob `dc6013c1bd578cfd9a93aaac0c9664792c590377` still declares `semantic|keyword|hybrid` at line 81. The README at blob `ff87cd81242b0fb04db7fbee13b24c60721118ec` still describes `Hybrid / semantic / keyword search` for `brain_search` at line 75.
+5. The Hub BrainClient type now accepts only `keyword | hybrid`, while the public API contract and README still advertise semantic. PR #55 is a separate one-file hostile-review record for this mismatch.
+
+Conclusion:
+
+- Semantic Search is a preserved product requirement but NOT_ESTABLISHED in the Backend implementation.
+- The Hub PR #58 tool surface narrows the MCP schema to the currently implemented Backend modes, but leaves the API contract and README inconsistent. This is not a complete cross-repository contract reconciliation.
+- Do not merge PR #58 or modify the protected public contract as an implied consequence of the 501 response. A product/architecture decision must choose between implementing semantic retrieval behind the existing contract or explicitly approving a versioned contract change. The current evidence supports neither an implementation-complete claim nor silent requirement removal.
+- Next technical decomposition, if implementation is authorized: provider-agnostic embedding interface; model/provider selection and budget controls; embedding generation and versioning; vector storage/index lifecycle; tenant isolation; semantic ranking; hybrid fusion; deletion/update consistency; migration/backfill; negative authorization tests; quality evaluation on a labeled retrieval set; rollback and cost observability. No provider, model, vector store, or paid dependency is selected by this audit.
+

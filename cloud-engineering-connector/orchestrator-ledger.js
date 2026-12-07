@@ -1862,12 +1862,26 @@ export class OrchestratorLedger extends DurableObject {
         .toArray().map(column => column.name),
     );
     const admissionKeysetTriggers = sql.exec(
-      "SELECT name FROM sqlite_master WHERE type='trigger' AND name IN (" +
+      "SELECT name, sql FROM sqlite_master WHERE type='trigger' AND name IN (" +
         "'orchestrator_admission_keyset_state_no_delete'," +
         "'orchestrator_admission_keyset_state_monotonic')",
     ).toArray();
+    const admissionKeysetTriggerSql = new Map(
+      admissionKeysetTriggers.map(row => [
+        row.name,
+        String(row.sql ?? "").toLowerCase().replace(/\\s+/g, " ").trim(),
+      ]),
+    );
+    const noDeleteGuard = admissionKeysetTriggerSql.get("orchestrator_admission_keyset_state_no_delete") ?? "";
+    const monotonicGuard = admissionKeysetTriggerSql.get("orchestrator_admission_keyset_state_monotonic") ?? "";
     const admissionKeysetIntegrity = tableNames.has("orchestrator_admission_keyset_state") &&
-      admissionReceiptColumns.has("signer_keyset_version") && admissionKeysetTriggers.length === 2;
+      admissionReceiptColumns.has("signer_keyset_version") && admissionKeysetTriggers.length === 2 &&
+      noDeleteGuard.includes("before delete on orchestrator_admission_keyset_state") &&
+      noDeleteGuard.includes("raise(abort, 'admission_keyset_state_immutable')") &&
+      monotonicGuard.includes("before update on orchestrator_admission_keyset_state") &&
+      monotonicGuard.includes("new.version < old.version") &&
+      monotonicGuard.includes("new.version = old.version and new.fingerprint <> old.fingerprint") &&
+      monotonicGuard.includes("raise(abort, 'admission_keyset_version_rollback')");
     return {
       ok: Number(result.ok) === 1 && requiredTablesOk && reconciliationIndexOk &&
         completionReviewChallengeNonce && completionReviewReceipts && membershipFenceIntegrity &&

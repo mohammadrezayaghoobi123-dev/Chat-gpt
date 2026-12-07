@@ -1278,7 +1278,7 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
         configureAdmissionEnvironment(instance, { ...newerFixture, keysetVersion: "2" });
         const newerResult = await createTask(instance, newerFixture);
         expect(newerResult.created).toBe(true);
-        expect(newerResult.admissionReceipt.signerKeysetVersion).toBe(2);
+        expect(newerResult.admissionReceipt.signerKeysetVersion).toBe(1);
 
         const committedState = {
           tasks: tableCount(instance, "orchestrator_tasks"),

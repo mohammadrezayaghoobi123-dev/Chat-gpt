@@ -113,6 +113,8 @@ jobs:
           def validate_content_length(declared, received):
               if declared is None:
                   return None
+              if not isinstance(declared, str) or re.fullmatch(r"[0-9]+", declared) is None:
+                  raise ValueError("invalid Content-Length header")
               try:
                   expected = int(declared)
               except (TypeError, ValueError) as exc:

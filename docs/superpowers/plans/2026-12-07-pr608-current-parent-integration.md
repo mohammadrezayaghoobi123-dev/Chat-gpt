@@ -199,23 +199,37 @@ These remain required capabilities or explicit unknowns; they are not silently r
 
 ## 7. Execution status — 2026-12-07
 
-### Completed and verified on PR #610 head `b656271bd709d3762e1f91898b0cd2ab14c16c3e`
+### Exact current integration head
 
-- A0: exact parent/candidate provenance pinned; integration branch remains based on current PR #605 head.
-- A1: Ledger migration identity collision resolved. Parent Lease-receipt migration remains v26; Admission keyset migration is v27. Recognized legacy candidate-v26 shape is additive; ambiguous/partial states fail closed.
-- A1 hostile review: Lease receipt table, scope index and four triggers are checked by definition, not name/count alone. Named-but-malformed index and trigger regression tests pass.
-- A5.2: Admission keyset version/fingerprint anti-rollback and same-version fingerprint substitution checks are integrated.
-- A5.2 hostile review: verify-only grace is rechecked at the synchronous Ledger Commit boundary. The RED/GREEN evidence is recorded in `docs/evidence/2026-12-07-admission-keyset-commit-boundary-hostile-review.md`.
-- Exact-head tests: Vitest 382/382, Node 228/228, JavaScript syntax/Wrangler checks PASS, Full History Secret Scan PASS.
+- PR #610 head: `6670613c83dfce7fa6c00e0c0db62d62b7fa0a96`
+- Parent #605 base: `8cf79c819fac274dbcc10c9c0c3302b89032dd8f`
+- PR #610: Open / Draft / mergeable / not merged.
+- PR #608: separate candidate `a41ff5ddc838ec29b89312198a7066c3091adc9e`; its base remains stale. It is not an integrated runtime.
+
+### Completed and verified
+
+- A0: exact parent/candidate provenance remains pinned; PR #610 branch is based on the exact current PR #605 head.
+- A1: migration v26/v27 reconciliation is included in PR #610, with the parent Lease-renewal receipt chain retained at v26 and Admission keyset state at v27.
+- A2: parent Lease-renewal authority chain is preserved. Six critical files (Directory, adapter, worker identity, permit verifier, and two reservation/permit test suites) have identical blob SHAs to PR #605's base. The modified Ledger retains snapshot → Directory reservation/permit → atomic consumption/receipt phases. The exact-head CI suite passed.
+- A3 (partial): Admission proof verifier and issuer tests are present. Verification time is sampled from the host clock, caller-provided clock fields are rejected, and regression assertions distinguish `scheduler-signature` from `proof-context` rejection. Full child-service integration is still open.
+- A6 (current PR diff/history checks): Full History Secret Scan #9644 passed on the exact head. No candidate allowlist changes were copied into PR #610.
+- Exact-head CI #6092: 42/42 Vitest files, 229/229 Node tests, JavaScript syntax and Wrangler dry-run checks passed.
+- Review thread on the caller-clock test-quality issue was corrected and resolved.
 - Staging smoke: SKIPPED, not claimed as passed.
 
-### Still open
+### Still open / blocked
 
-- A2: continue adversarial preservation checks for the full Lease-renewal/TenantDirectory authority chain under subsequent porting.
-- A3: Scheduler, intent queue, Directory Policy Signer, Platform Admission Signer and their service-boundary/configuration tests.
-- A4: Completion Evidence read-back, byte verifier and Review Submission integration.
-- A5: root Worker routing, binding/profile reconciliation, package scripts, Vitest projects and Worker stubs.
-- A6: candidate security-policy changes require separate diff/allowlist review; the current full-history scan does not authorize copying policy changes.
-- A7: final exact-head hostile review and freeze.
+- A3: Scheduler, intent queue, Directory Policy Signer and Platform Admission Signer child source/config/tests are not yet all ported into PR #610. Root service bindings alone do not prove service code, deployed names, bindings or key material.
+- A4: Completion Evidence read-back and independent byte verifier remain unimplemented in PR #610. The separate PR #608 verifier only validates a signed claim about locator/digest; it does not retrieve bytes or recompute the digest.
+- A4 prerequisite: no authoritative artifact backend/read-back API was found in the inspected Chat-gpt, Master_Brain or Master-Brain-MCP-Hub application contracts. The Master_Brain PostgreSQL Backend stores BrainEntry text/JSON records, not binary artifact objects. A provider and immutable object-version contract must be identified before implementation; this is UNKNOWN, not permission to invent one.
+- A5: acceptance criteria are checked structurally (`passed === true`) but are not resolved against an authoritative versioned criterion set. The policy definition and exact required IDs remain open.
+- A5 runtime configuration: reconcile service source, root Worker routing, child Wrangler profiles, environment bindings, tests and stubs after A3 service porting.
+- A7: final hostile review and freeze remain open.
 
-The current candidate PR #608 lists 53 changed paths. A path-level comparison against PR #610 shows 15 represented in the integration diff and 38 not yet represented. These are review units, not an instruction to copy them wholesale.
+### Current candidate coverage
+
+PR #610 contains 20 changed paths. PR #608 contains 53 changed paths. Fifteen candidate paths are represented in the PR #610 diff; 38 are not yet represented. This is a porting inventory, not an instruction to copy the candidate wholesale. PR #608 remains separate and stale-base; its CI cannot substitute for exact-head integration evidence.
+
+### Change boundary
+
+All work remains confined to the isolated PR #610 branch. Main, PR #605, PR #608, Production, Staging, live databases, Durable Objects, secrets and Cloudflare settings remain outside the change boundary. No merge, live migration, deployment or release authority is granted.

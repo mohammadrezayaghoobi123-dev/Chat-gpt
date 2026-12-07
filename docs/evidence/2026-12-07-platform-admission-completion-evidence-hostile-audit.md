@@ -4,94 +4,145 @@
 - Snapshot: 2026-12-07
 - Repository: `mohammadrezayaghoobi123-dev/Chat-gpt`
 - PR: #610
-- Exact audited head: `3ca29a4fd70d7629361181d98d813ba23b7c8a4b`
-- Status: **Hostile findings recorded; remediation not yet implemented**
-- Safety: isolated Draft branch only; no Main update, merge, deployment, live migration, secrets, or Cloudflare mutation.
+- Exact audited head: `6670613c83dfce7fa6c00e0c0db62d62b7fa0a96`
+- Status: **Finding A remediated at source/test level; Findings B and C remain open; service/runtime parity remains unproven**
+- Safety: isolated Draft branch only; no Main update, merge, deployment, live migration, secret access, or Cloudflare mutation.
 
 ## 1. Scope and method
 
-Reviewed the exact-head source for:
-- `orchestrator-admission.js`: Scheduler Assertion + TenantDirectory Receipt verification and final Admission Grant construction.
-- `orchestrator-ledger.js`: Admission Grant verification, `beginCompletionReview`, `submitCompletionReview`, receipt persistence, Task transition and Outbox read-back.
-- `platform-admission-issuer.test.js`, `platform-admission-proof-fixture.js`, and `orchestrator-ledger-review-lease.test.js`.
+This audit pins one exact PR #610 head and compares it with its exact PR #605 parent and the separate PR #608 candidate.
 
-This is a source-level hostile audit. No live artifact backend or production signer runtime was accessed.
+Reviewed:
+- `orchestrator-admission.js` and `test/platform-admission-issuer.test.js`;
+- `orchestrator-ledger.js`, including Admission, Lease renewal, and Completion Review boundaries;
+- TenantDirectory reservation/permit code and its exact parent blobs;
+- the candidate-only `orchestrator-completion-evidence.js` and its review-submission tests at PR #608 head `a41ff5ddc838ec29b89312198a7066c3091adc9e`;
+- Worker/Wrangler bindings in the current branch and candidate;
+- the accessible `Master_Brain` PostgreSQL BrainEntry backend and `Master-Brain-MCP-Hub` client contracts.
+
+This is source-level evidence only. No live Cloudflare Worker, secret, bucket, database instance, artifact object, or production signer runtime was accessed.
 
 ## 2. Finding A — caller-controlled proof verification time
 
-**Severity: High until the production call boundary is proven trusted.**
+**Disposition: Remediated in current PR #610 source and regression tests; deployable signer runtime is still an integration gate.**
 
-In `verifyPlatformAdmissionProofs(proofs, expected)`, verification time is selected from `proofs.nowMs ?? expected.nowMs`. The proof envelope therefore carries its own clock input. The function verifies Scheduler and Directory signatures and their validity windows against that value.
+At the audited head:
+- `verifyPlatformAdmissionProofsAt(proofs, expected, trustedNowMs)` takes time only from its private trusted-time argument.
+- The public `verifyPlatformAdmissionProofs(proofs, expected)` samples the host clock internally.
+- `createTaskAdmissionGrant` samples the host clock internally before verifying Scheduler and Directory proofs and checks the resulting Grant against the host clock again.
+- Caller-provided `expected.nowMs` or `proofs.nowMs` cannot supply trusted verification time.
 
-The tests exercise expired proofs by advancing `proofs.nowMs`, but do not establish that the production Platform Admission Signer obtains time from a trusted host clock and refuses caller overrides.
+The regression test now distinguishes the two intended rejection paths:
+- Future-dated Scheduler/Directory proof with caller `expected.nowMs` fails at `scheduler-signature`, proving validity is checked against host time.
+- Injected `proofs.nowMs` fails at `proof-context`, proving the unsupported field is rejected before proof verification.
 
-A signer that accepts an untrusted future `nowMs` could evaluate a not-yet-valid Scheduler/Directory proof as valid. The final Ledger does enforce the Admission Grant's own `iat`/`exp`, and the Grant expiry is bounded by both proof expiries; this reduces replay exposure but does not prove that the underlying proof was valid at the real issuance time.
+The test suite and CI passed on this exact head. However, the child Scheduler, Directory Policy Signer, and Platform Admission Signer implementations/configurations from PR #608 are not all part of PR #610. Therefore, the source-level verifier repair does not prove a complete deployed invocation boundary or Staging runtime parity.
 
-**Required repair / proof:**
-1. Remove caller authority over verification time from the production API.
-2. Sample trusted signer host time internally (or accept an injected clock only through a non-production test seam).
-3. Ensure `expected.issuedAt` and proof validity are checked against that trusted time.
-4. Add a regression test where proofs are future-dated and the caller attempts to pass a future timestamp; issuance must fail.
-5. Demonstrate the production signer call site and its trust boundary. The PR's changed-file set contains the verifier and test fixture, but does not itself demonstrate a deployable signer runtime or authenticated invocation boundary.
+## 3. Finding B — Completion Evidence is not independently verified against artifact bytes
 
-## 3. Finding B — Completion Evidence Digest is not independently verified
+**Severity: Critical for any claim that COMPLETED means independently verified artifact evidence. Status: OPEN.**
 
-**Severity: Critical for any claim that COMPLETED means independently verified artifact evidence.**
+The current PR #610 changed-file set does not include `orchestrator-completion-evidence.js` or the candidate Completion Review submission test file. Those are present in the separate PR #608 candidate, not in the current PR #610 head.
 
-At `beginCompletionReview`, the Ledger accepts `evidenceDigest` as an input, validates its hash syntax, and persists it in the Review Request and Outbox. The reviewed method does not retrieve artifact bytes, verify object identity/version, or independently recompute the digest.
+The candidate verifier at PR #608 head `a41ff5ddc838ec29b89312198a7066c3091adc9e` verifies a signed envelope and binds:
+- tenant, project, task and review-request identifiers;
+- evidence ID, purpose, audience and issuer;
+- source locator and claimed content digest;
+- issue/expiry time and Ed25519 signature.
 
-At `submitCompletionReview`, the Ledger verifies that the Reviewer Assertion binds to the same `evidenceDigest`, and persists the digest in the immutable Completion Review Receipt. The persistence read-back confirms the stored digest equals the request digest. It does not confirm that the digest corresponds to bytes independently retrieved from an artifact store.
+It does **not** retrieve artifact bytes, verify an immutable object version, compare byte length, or recompute the digest from the stored bytes. The candidate test fixture signs a locator of the form `sha256:<request digest>`; it does not create an object and read it back.
 
-Thus, the current chain proves:
-- Worker supplied a syntactically valid digest;
-- Reviewer Assertion is scoped to that digest;
-- Request, receipt, task transition and Outbox agree on that digest.
+The current Ledger path also accepts `evidenceDigest` as a Worker input at review start. It later compares the signed claim to the stored request digest and reads persisted Ledger rows back. That verifies consistency of the digest string across records, not correspondence between the digest and artifact bytes.
 
-It does **not** prove:
-- the artifact exists;
-- the artifact was read back from an authoritative store;
-- the bytes hash to the supplied digest;
-- the artifact is immutable/version-pinned;
-- the artifact is bound to the exact commit and tenant/project scope at retrieval time.
+### Existing-backend investigation
 
-**Required repair / proof:**
-1. Define an immutable evidence manifest containing tenant, project, task, commit SHA, artifact locator, immutable object version, byte length, media type, digest algorithm, digest, and manifest version.
-2. Resolve and read back the artifact through an authoritative storage adapter; do not accept a worker-supplied digest as proof of content.
-3. Recompute digest over the retrieved bytes and compare exact byte length and immutable object version.
-4. Bind the verified manifest digest and read-back receipt into the Review Request, Reviewer Assertion, Completion Review Receipt, Task transition evidence and Outbox.
-5. Fail closed if storage adapter, object version, byte read-back, digest comparison, or tenant scope cannot be verified.
-6. Add adversarial tests for missing object, altered bytes, wrong object version, cross-tenant locator, oversized artifact, digest mismatch, and storage read failure.
+The accessible `Master_Brain` backend exposes BrainEntry JSON persistence over PostgreSQL:
+- `brain_entries.content` is text;
+- `source` and `metadata` are JSONB;
+- API routes create/read/search BrainEntry records;
+- no artifact byte upload, immutable object version, or binary read-back endpoint is defined in its inspected API, SQL schema, or runtime.
 
-## 4. Finding C — reviewer acceptance criteria are structurally checked, not policy-resolved
+The `Master-Brain-MCP-Hub` repository is a BrainEntry client and does not provide an artifact object store. The current Worker Wrangler profiles also do not declare an artifact bucket binding. The static CTP Evidence Lab explicitly does not fetch or independently verify sources and is not an operational artifact backend.
 
-The submission path requires non-empty `acceptance.criteria` entries and checks that every supplied entry has `passed === true`. The inspected code does not establish that each criterion identifier belongs to an authoritative, versioned acceptance policy or that the criteria set is complete for the task's policy version.
+**Conclusion:** No authoritative artifact byte-storage/read-back contract was found in the inspected application repositories. This is not a claim that no such service exists anywhere; it remains UNKNOWN until an authoritative provider and environment are identified.
 
-A reviewer-signed report is not, by itself, evidence that the required policy criteria were all evaluated.
+### Required repair / proof
 
-**Required repair / proof:** bind criteria to a canonical policy document/version and require exact required criterion IDs, no duplicates or unknown IDs, plus evidence references for each criterion. Unknown policy state must not authorize `COMPLETED`.
+1. Identify and authorize the authoritative artifact backend; do not invent a provider or treat a content-addressed locator as proof.
+2. Define a versioned immutable Evidence Manifest binding tenant, project, task, commit SHA, object locator, immutable object version, byte length, media type, digest algorithm and digest.
+3. Add a server-side storage adapter that retrieves the exact immutable object version and returns its bytes and trusted metadata.
+4. Recompute the digest from retrieved bytes and compare it with the manifest; reject missing, changed, cross-tenant, oversized, unversioned or unreadable objects.
+5. Bind the verified manifest and read-back receipt to the Review Request, Reviewer Assertion, immutable Completion Review Receipt, Task transition evidence and Outbox.
+6. Add RED-first negative tests for missing object, altered bytes, wrong version, cross-tenant locator, byte-length mismatch, digest mismatch and storage-read failure.
 
-## 5. Safe outcome interpretation
+## 4. Finding C — acceptance criteria are structurally checked, not resolved against an authoritative policy
 
-Until Finding B and Finding C are closed:
-- `COMPLETED` is a workflow state resulting from an authenticated Reviewer decision and a persisted digest binding.
-- It must not be described as independently verified artifact completion.
-- `PROVISIONALLY_SUPPORTED` must remain governed by the explicit provisional policy switch and must not silently upgrade evidence confidence.
-- `UNKNOWN`, `DISPUTED`, and `REJECTED` remain distinct outcomes.
+**Severity: High. Status: OPEN.**
 
-## 6. Required atomic work sequence
+The current Ledger submission validation requires non-empty acceptance criteria and checks that every supplied item has `passed === true`. The inspected path does not resolve criterion IDs against a canonical, versioned policy, require the exact complete set, reject duplicate/unknown IDs, or require evidence references per criterion.
 
-A1. Identify the authoritative artifact backend and its existing connector/adapter contract; do not invent a storage provider or locator scheme.
+A configured policy-version string is not itself the policy definition. A Reviewer-signed report containing arbitrary criterion IDs and `passed: true` therefore does not prove that every required policy criterion was evaluated.
 
-A2. Define the Evidence Manifest and trusted byte-read-back interface.
+**Required repair / proof:** identify the authoritative policy source; bind the exact policy version and required criterion IDs; require an exact, duplicate-free criterion set; bind each result to evidence; and fail closed when the policy definition or required evidence is unavailable.
 
-A3. Write RED-first tests for missing/altered/cross-tenant/version-mismatched artifacts and policy-criteria substitution.
+## 5. Finding D — parent Lease-renewal authority chain preserved
 
-A4. Implement a read-back verifier and immutable evidence receipt; bind it atomically to the review request and final receipt.
+**Disposition: Preserved and verified against the exact PR #605 parent.**
 
-A5. Re-run Completion Review, Tenant isolation, Lease fencing, Membership revocation, Outbox atomicity, Admission and migration suites on one exact SHA.
+The following current PR #610 blobs are byte-identical to the exact PR #605 base `8cf79c819fac274dbcc10c9c0c3302b89032dd8f`:
+- `orchestrator-execution-permit.js`;
+- `identity/tenant-directory.js`;
+- `identity/tenant-directory-adapter.js`;
+- `orchestrator-worker-identity.js`;
+- `cloudflare-test/orchestrator-lease-renewal-permit.test.js`;
+- `cloudflare-test/tenant-directory-lease-renewal-reservation.test.js`.
 
-A6. Re-run Full History Secret Scan and hostile review. Keep PR Draft; no Main, merge, deployment or live migration.
+The modified Ledger retains the three phases: exact Task/Admission/Lease snapshot; serialized TenantDirectory reservation with a signed, request-bound permit; then permit verification and atomic Lease extension, assertion consumption and immutable renewal receipt. The full relevant CI suite passed at the audited head.
 
-## 7. Explicit non-claims
+## 6. Integration inventory and runtime boundary
 
-No artifact backend was queried in this audit. No artifact byte-read-back is claimed. No production Platform Admission signer runtime was demonstrated by the PR's changed files. No live tenant identity propagation or Staging runtime parity is claimed.
+- PR #610 currently contains 20 changed paths.
+- PR #608 currently contains 53 changed paths.
+- A path-level comparison shows 15 candidate paths represented in the PR #610 diff and 38 not yet represented.
+
+The current PR contains the Admission verifier and issuer tests, but it does not yet contain the complete child Scheduler, Directory Policy Signer and Platform Admission Signer worker/configuration/test set from PR #608. Root service bindings alone do not prove child Worker source, deployed service names, environment bindings or matching key material.
+
+The PR #608 candidate is based on a stale parent and remains a separate source of candidate material; it is not evidence that these services are integrated on PR #610.
+
+## 7. Exact-head verification
+
+| Control | Exact-head result |
+|---|---|
+| PR #610 head | `6670613c83dfce7fa6c00e0c0db62d62b7fa0a96` |
+| Cloud Engineering Connector CI #6092 | SUCCESS |
+| Vitest files | 42/42 passed |
+| Node tests | 229/229 passed |
+| JavaScript syntax / Wrangler dry-run | PASS |
+| Full History Secret Scan #9644 | SUCCESS |
+| Staging smoke | SKIPPED — not claimed as passed |
+
+The future-clock regression test passed as Node test #33. The review thread about distinguishing host-clock rejection from unsupported-field rejection was corrected with explicit `proofStage` assertions and resolved.
+
+## 8. Required dependency-ordered work
+
+A1. Complete PR #610's exact-parent migration compatibility and retain the parent Lease chain.
+
+A2. Finish hostile Lease-renewal preservation checks on the final integrated SHA.
+
+A3. Port Scheduler, intent queue, Directory Policy Signer and Platform Admission Signer one service boundary at a time; reconcile code, tests, service names and Wrangler bindings.
+
+A4. Select/authorize the artifact backend, define immutable manifest/read-back contract, and implement independent byte verification only after the backend is known.
+
+A5. Define authoritative acceptance-policy storage and exact criterion-set validation.
+
+A6. Run exact-SHA functional suites, syntax/config checks, Full History Secret Scan and hostile review. Record Staging smoke separately.
+
+A7. Keep PR Draft until all gates pass. No Main update, merge, deployment, live migration, secrets or Cloudflare mutation is authorized.
+
+## 9. Explicit non-claims
+
+- No artifact bytes were retrieved or independently hashed.
+- No artifact storage backend has been authorized or provisioned.
+- No acceptance-policy registry has been verified.
+- No full deployed Platform Admission service chain or Staging runtime parity is proven.
+- CI success on PR #610 does not make the separate PR #608 candidate integrated.

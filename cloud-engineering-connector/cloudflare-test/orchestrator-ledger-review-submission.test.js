@@ -1087,7 +1087,14 @@ membershipAssertion: context.membershipAssertion,
       const context = await createReviewContext(instance, "invalid-evidence-attestation");
       const { attestation } = await createCompletionEvidence(instance, context.request);
       const signature = attestation.signature;
-      const invalidSignature = signature.slice(0, -1) + (signature.endsWith("A") ? "B" : "A");
+      const signatureSeparator = signature.lastIndexOf(".");
+      const signatureBytes = Uint8Array.from(
+        atob(signature.slice(signatureSeparator + 1).replace(/-/g, "+").replace(/_/g, "/") + "=="),
+        character => character.charCodeAt(0),
+      );
+      signatureBytes[0] ^= 0x01;
+      const invalidSignature = signature.slice(0, signatureSeparator + 1) +
+        encodeBase64Url(signatureBytes);
       const report = {
         ...context.supportedReport,
         evidenceAttestation: { ...attestation, signature: invalidSignature },

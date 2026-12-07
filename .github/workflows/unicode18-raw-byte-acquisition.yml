@@ -1405,10 +1405,90 @@ jobs:
           pop @lines if $final ne "NONE";
           my $line_count = scalar @lines;
           my $max_line = 0;
+          my $max_line_number = 0;
+          my $line_index = 0;
           for my $line (@lines) {
+              $line_index++;
               my $size = length($line);
-              $max_line = $size if $size > $max_line;
+              if ($line_index == 1 || $size > $max_line) {
+                  $max_line = $size;
+                  $max_line_number = $line_index;
+              }
           }
+
+          my @terminator_events = ();
+          while ($data =~ /(\r\n|\r|\n)/g) {
+              my $terminator = $1;
+              my $end_offset = pos($data);
+              push @terminator_events, {
+                  "kind" => $terminator,
+                  "start_offset" => $end_offset - length($terminator),
+                  "end_offset" => $end_offset,
+              };
+          }
+          my (@terminator_order, %terminator_counts);
+          for my $event (@terminator_events) {
+              my $kind = $event->{kind};
+              push @terminator_order, $kind unless exists $terminator_counts{$kind};
+              $terminator_counts{$kind}++;
+          }
+          my $dominant_terminator;
+          if ($profile eq "MIXED") {
+              my $max_count = 0;
+              for my $kind (@terminator_order) {
+                  $max_count = $terminator_counts{$kind}
+                      if $terminator_counts{$kind} > $max_count;
+              }
+              for my $kind (@terminator_order) {
+                  if ($terminator_counts{$kind} == $max_count) {
+                      $dominant_terminator = $kind;
+                      last;
+                  }
+              }
+          }
+
+          my @exceptional_line_offsets = ();
+          my $line_start = 0;
+          my $line_number = 1;
+          my $bom_signature = "\xEF\xBB\xBF";
+          for my $event (@terminator_events) {
+              my $line = substr($data, $line_start, $event->{start_offset} - $line_start);
+              my @reasons = ();
+              push @reasons, "non_dominant_line_ending"
+                  if $profile eq "MIXED" && $event->{kind} ne $dominant_terminator;
+              push @reasons, "utf8_bom" if index($line, $bom_signature) >= 0;
+              push @reasons, "nul_byte" if index($line, "\x00") >= 0;
+              if (@reasons) {
+                  push @exceptional_line_offsets, {
+                      "line_number" => $line_number,
+                      "byte_offset" => $line_start,
+                      "reasons" => \@reasons,
+                  };
+              }
+              $line_start = $event->{end_offset};
+              $line_number++;
+          }
+          if ($byte_length && $line_start < $byte_length) {
+              my $line = substr($data, $line_start);
+              my @reasons = ("missing_final_terminator");
+              push @reasons, "utf8_bom" if index($line, $bom_signature) >= 0;
+              push @reasons, "nul_byte" if index($line, "\x00") >= 0;
+              push @exceptional_line_offsets, {
+                  "line_number" => $line_number,
+                  "byte_offset" => $line_start,
+                  "reasons" => \@reasons,
+              };
+          }
+          my $exceptional_line_count = scalar @exceptional_line_offsets;
+          my @exceptional_line_offsets_display = ();
+          for my $entry (@exceptional_line_offsets) {
+              last if @exceptional_line_offsets_display >= 256;
+              push @exceptional_line_offsets_display, $entry;
+          }
+          my $exceptional_line_offsets_json =
+              JSON::PP->new->canonical->ascii->encode(\@exceptional_line_offsets_display);
+          my $exceptional_line_offsets_truncated =
+              $exceptional_line_count > scalar(@exceptional_line_offsets_display) ? 1 : 0;
 
           my $bom_count = () = $data =~ /\xEF\xBB\xBF/g;
           my @bom_offsets = ();
@@ -1424,7 +1504,9 @@ jobs:
           print join("\t",
               "STRUCTURE", $label, $byte_length, $bom_count, $leading_bom,
               $bom_text, $bom_truncated, $crlf, $lf, $cr, $profile,
-              $line_count, $max_line, $final, $nul_count
+              $line_count, $max_line, $max_line_number, $final, $nul_count,
+              $exceptional_line_count, $exceptional_line_offsets_json,
+              $exceptional_line_offsets_truncated
           ), "\n";
           PERL
           }
@@ -1691,31 +1773,31 @@ jobs:
 
           stage="structural_scanner_tests"
           printf 'alpha\nbeta\n' > "$tmp/test-lf"
-          expected="$(printf 'STRUCTURE\ttest-lf\t11\t0\t0\t-\t0\t0\t2\t0\tLF\t2\t5\tLF\t0')"
+          expected="$(printf 'STRUCTURE\ttest-lf\t11\t0\t0\t-\t0\t0\t2\t0\tLF\t2\t5\t1\tLF\t0\t0\t[]\t0')"
           assert_structure test-lf "$tmp/test-lf" "$expected"
           printf 'alpha\r\nbeta\r\n' > "$tmp/test-crlf"
-          expected="$(printf 'STRUCTURE\ttest-crlf\t13\t0\t0\t-\t0\t2\t0\t0\tCRLF\t2\t5\tCRLF\t0')"
+          expected="$(printf 'STRUCTURE\ttest-crlf\t13\t0\t0\t-\t0\t2\t0\t0\tCRLF\t2\t5\t1\tCRLF\t0\t0\t[]\t0')"
           assert_structure test-crlf "$tmp/test-crlf" "$expected"
           printf 'alpha\rbeta\r' > "$tmp/test-cr"
-          expected="$(printf 'STRUCTURE\ttest-cr\t11\t0\t0\t-\t0\t0\t0\t2\tCR\t2\t5\tCR\t0')"
+          expected="$(printf 'STRUCTURE\ttest-cr\t11\t0\t0\t-\t0\t0\t0\t2\tCR\t2\t5\t1\tCR\t0\t0\t[]\t0')"
           assert_structure test-cr "$tmp/test-cr" "$expected"
           printf 'a\r\nb\nc\r' > "$tmp/test-mixed"
-          expected="$(printf 'STRUCTURE\ttest-mixed\t7\t0\t0\t-\t0\t1\t1\t1\tMIXED\t3\t1\tCR\t0')"
+          expected="$(printf 'STRUCTURE\ttest-mixed\t7\t0\t0\t-\t0\t1\t1\t1\tMIXED\t3\t1\t1\tCR\t0\t2\t[{"byte_offset":3,"line_number":2,"reasons":["non_dominant_line_ending"]},{"byte_offset":5,"line_number":3,"reasons":["non_dominant_line_ending"]}]\t0')"
           assert_structure test-mixed "$tmp/test-mixed" "$expected"
           printf 'alpha\nbeta' > "$tmp/test-no-eof"
-          expected="$(printf 'STRUCTURE\ttest-no-eof\t10\t0\t0\t-\t0\t0\t1\t0\tLF\t2\t5\tNONE\t0')"
+          expected="$(printf 'STRUCTURE\ttest-no-eof\t10\t0\t0\t-\t0\t0\t1\t0\tLF\t2\t5\t1\tNONE\t0\t1\t[{"byte_offset":6,"line_number":2,"reasons":["missing_final_terminator"]}]\t0')"
           assert_structure test-no-eof "$tmp/test-no-eof" "$expected"
           : > "$tmp/test-empty"
-          expected="$(printf 'STRUCTURE\ttest-empty\t0\t0\t0\t-\t0\t0\t0\t0\tEMPTY\t0\t0\tNONE\t0')"
+          expected="$(printf 'STRUCTURE\ttest-empty\t0\t0\t0\t-\t0\t0\t0\t0\tEMPTY\t0\t0\t0\tNONE\t0\t0\t[]\t0')"
           assert_structure test-empty "$tmp/test-empty" "$expected"
           printf '\357\273\277X\n' > "$tmp/test-leading-bom"
-          expected="$(printf 'STRUCTURE\ttest-leading-bom\t5\t1\t1\t0\t0\t0\t1\t0\tLF\t1\t4\tLF\t0')"
+          expected="$(printf 'STRUCTURE\ttest-leading-bom\t5\t1\t1\t0\t0\t0\t1\t0\tLF\t1\t4\t1\tLF\t0\t1\t[{"byte_offset":0,"line_number":1,"reasons":["utf8_bom"]}]\t0')"
           assert_structure test-leading-bom "$tmp/test-leading-bom" "$expected"
           printf 'A\357\273\277B' > "$tmp/test-embedded-bom"
-          expected="$(printf 'STRUCTURE\ttest-embedded-bom\t5\t1\t0\t1\t0\t0\t0\t0\tNONE\t1\t5\tNONE\t0')"
+          expected="$(printf 'STRUCTURE\ttest-embedded-bom\t5\t1\t0\t1\t0\t0\t0\t0\tNONE\t1\t5\t1\tNONE\t0\t1\t[{"byte_offset":0,"line_number":1,"reasons":["missing_final_terminator","utf8_bom"]}]\t0')"
           assert_structure test-embedded-bom "$tmp/test-embedded-bom" "$expected"
           printf '\377\000\n' > "$tmp/test-invalid-utf8"
-          expected="$(printf 'STRUCTURE\ttest-invalid-utf8\t3\t0\t0\t-\t0\t0\t1\t0\tLF\t1\t2\tLF\t1')"
+          expected="$(printf 'STRUCTURE\ttest-invalid-utf8\t3\t0\t0\t-\t0\t0\t1\t0\tLF\t1\t2\t1\tLF\t1\t1\t[{"byte_offset":0,"line_number":1,"reasons":["nul_byte"]}]\t0')"
           assert_structure test-invalid-utf8 "$tmp/test-invalid-utf8" "$expected"
           structure_test_status="PASS"
 
@@ -1844,7 +1926,7 @@ jobs:
               if report["structural_scanner_tests"] != "PASS" or len(report["raw_structure_metrics"]) != 9:
                   raise SystemExit("supported shell evidence requires nine passing raw structure measurements")
               comparison_paths = {record[1] for record in report["file_comparisons"] if len(record) == 6}
-              metric_paths = {record[1] for record in report["raw_structure_metrics"] if len(record) == 15 and record[0] == "STRUCTURE"}
+              metric_paths = {record[1] for record in report["raw_structure_metrics"] if len(record) == 19 and record[0] == "STRUCTURE"}
               if comparison_paths != metric_paths:
                   raise SystemExit("shell structure measurements do not cover the same nine files")
               record_metric_paths = {record.get("relative_path") for record in report["raw_record_metrics"]}

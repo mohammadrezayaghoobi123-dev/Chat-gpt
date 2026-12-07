@@ -416,9 +416,11 @@ describe("Platform Admission durable intent queue", () => {
     await queue.enqueueIntent(await intent("scheduler-terminal-result-bound-001"));
     const claim = (await queue.claimBatch(Date.now(), 1, 5_000))[0];
 
-    await expect(queue.complete(claim.intentId, claim.leaseToken, {
-      detail: "x".repeat(4_096),
-    })).rejects.toThrow("terminal metadata limit");
+    await runInDurableObject(queue, instance => {
+      expect(() => instance.complete(claim.intentId, claim.leaseToken, {
+        detail: "x".repeat(4_096),
+      })).toThrow("terminal metadata limit");
+    });
 
     const row = await runInDurableObject(queue, instance =>
       instance.ctx.storage.sql.exec(

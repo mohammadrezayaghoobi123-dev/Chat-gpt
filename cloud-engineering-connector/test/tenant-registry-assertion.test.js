@@ -34,6 +34,27 @@ async function signedToken(overrides = {}, input = base) {
   });
 }
 
+function encodeBase64Url(bytes) {
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/=/g, "").replace(/\\+/g, "-").replace(/\\//g, "_");
+}
+
+async function reSignClaims(token, changes) {
+  const [, kid, encodedPayload] = token.split(".");
+  const payloadBytes = Uint8Array.from(atob(encodedPayload.replace(/-/g, "+").replace(/_/g, "/") +
+    "=".repeat((4 - encodedPayload.length % 4) % 4)), character => character.charCodeAt(0));
+  const claims = { ...JSON.parse(new TextDecoder().decode(payloadBytes)), ...changes };
+  const canonical = "{" + Object.keys(claims).sort().map(key =>
+    JSON.stringify(key) + ":" + JSON.stringify(claims[key])).join(",") + "}";
+  const payload = encodeBase64Url(new TextEncoder().encode(canonical));
+  const signingInput = "v1." + kid + "." + payload;
+  const rawKey = Uint8Array.from(keySet[kid].match(/.{2}/g), pair => Number.parseInt(pair, 16));
+  const key = await crypto.subtle.importKey("raw", rawKey, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const signature = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(signingInput)));
+  return signingInput + "." + encodeBase64Url(signature);
+}
+
 test("TenantRegistry assertion signs and verifies a purpose- and environment-bound mutation", async () => {
   const token = await signedToken();
   const verified = await verifyTenantRegistryAssertion(keySet, token, base, activePolicy);
@@ -45,6 +66,21 @@ test("TenantRegistry assertion signs and verifies a purpose- and environment-bou
   assert.equal(verified.targetDigest.length, 64);
   assert.match(verified.jti, /^tr-admin-[A-Za-z0-9_-]{20,64}$/);
   assert.equal(Object.isFrozen(verified), true);
+});
+
+test("TenantRegistry assertion rejects validly signed issuer, audience, and purpose substitution", async () => {
+  const token = await signedToken();
+  for (const changes of [
+    { iss: "tenant-directory-admin" },
+    { aud: "tenant-directory" },
+    { purpose: "tenant-directory-admin" },
+  ]) {
+    const substituted = await reSignClaims(token, changes);
+    await assert.rejects(
+      verifyTenantRegistryAssertion(keySet, substituted, base, activePolicy),
+      error => error.code === "TENANT_REGISTRY_ASSERTION_REJECTED",
+    );
+  }
 });
 
 test("TenantRegistry assertion rejects environment, subject, operation, tenant, and target substitution", async () => {

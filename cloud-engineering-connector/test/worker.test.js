@@ -1102,6 +1102,40 @@ test("task_submit authorizes the shared service principal and enqueues a canonic
  assert.equal(intent.directoryReceipt,undefined);
 });
 
+test("task_submit reports a completed idempotent replay accurately",async()=>{
+ const secret="test-platform-admission-intake-secret-0001";
+ const scheduler={async fetch(){return Response.json({
+  accepted:true,replayed:true,intentId:"queue-intent-completed-001",status:"COMPLETED"
+ },{status:200})}};
+ const directory={idFromName:name=>name,get:name=>({
+  async getActiveMembership(input){return{
+   tenantId:input.tenantId,principalId:input.principalId,membershipId:"completed-membership",
+   role:"service-operator",status:"active",version:1
+  }},
+  async authorizeProjectAction(input){return{
+   ...input,membershipId:"completed-membership",membershipVersion:1,
+   policyScopeEpoch:2,policyRuleVersion:3,effect:"allow",
+   decisionId:"completed-decision",policyVersion:"completed-policy-v1"
+  }}
+ })};
+ const args={
+  tenant_id:"tenant-test",project_id:"project-test",task_id:"task-submit-completed-001",
+  title:"Completed replay",description:"A retry must report the existing completed Task accurately.",
+  idempotency_key:"task-submit-completed-replay-001"
+ };
+ const response=await worker.fetch(rpc("tools/call",{name:"task_submit",arguments:args}),{
+  ...env,TENANT_DIRECTORY:directory,PLATFORM_ADMISSION_SCHEDULER:scheduler,
+  PLATFORM_ADMISSION_INTAKE_SECRET:secret
+ });
+ assert.equal(response.status,200);
+ const body=await response.json();
+ const result=JSON.parse(body.result.content[0].text);
+ assert.equal(result.replayed,true);
+ assert.equal(result.queue_status,"COMPLETED");
+ assert.equal(result.task_created,true);
+ assert.equal(result.task_id,args.task_id);
+});
+
 test("task_submit interoperates with the real Scheduler HTTP intake handler",async()=>{
  const secret="platform-admission-intake-secret-for-cross-service-test-0001";
  const queued=[];

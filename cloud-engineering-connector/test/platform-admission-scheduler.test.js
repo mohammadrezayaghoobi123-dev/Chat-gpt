@@ -275,6 +275,31 @@ test("Scheduler rejects a forged intake signature before enqueueing any state", 
   assert.equal(queue.state.calls.length, 0);
 });
 
+test("Scheduler rejects a non-shared intake principal before enqueueing", async () => {
+  const secret = "platform-admission-intake-test-secret-0001";
+  const queue = makeQueueStub();
+  const task = testTask();
+  const principalId = "service:unapproved-intake";
+  const replayTag = "non-shared-principal-replay-001";
+  const inputHash = await digest("non-shared-principal-test");
+  const intent = {
+    principalId,
+    tenantId: task.tenantId,
+    projectId: task.projectId,
+    task,
+    idempotencyKey: replayTag,
+    inputHash,
+  };
+  const request = await signedIntake(secret, intent);
+  const response = await scheduler.fetch(request, {
+    PLATFORM_ADMISSION_INTAKE_SECRET: secret,
+    ADMISSION_INTENT_QUEUE: queueBinding(queue),
+  });
+  assert.equal(response.status, 400);
+  assert.equal((await response.json()).error.code, "INVALID_ADMISSION_INTENT");
+  assert.equal(queue.state.calls.length, 0);
+});
+
 test("Scheduler exposes no public arbitrary route and does not sign from fetch", async () => {
   const queue = makeQueueStub();
   const response = await scheduler.fetch(new Request("https://scheduler.example/public/sign", {

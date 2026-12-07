@@ -72,6 +72,18 @@ describe("TenantRegistry hostile schema inspection", () => {
     ]);
   });
 
+  it("accepts semantically identical trigger SQL with different whitespace", () => {
+    const reformatted = validObjects.map(object => object.type === "trigger"
+      ? { ...object, sql: object.sql.replaceAll(" ", "  \\n  ") }
+      : object);
+
+    expect(inspectTenantRegistrySchemaObjects(reformatted)).toEqual({
+      missingTables: [],
+      missingTriggers: [],
+      invalidTriggers: [],
+    });
+  });
+
   it("rejects a missing table and a missing sequence guard", () => {
     const incomplete = validObjects.filter(object =>
       object.name !== "tenant_registry_tenants" &&

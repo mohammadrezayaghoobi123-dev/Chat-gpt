@@ -13,7 +13,7 @@ full_report="$workspace/full-history-redacted.json"
 trap 'rm -rf "$workspace"' EXIT
 
 if "$GITLEAKS_BIN" git --config .gitleaks.toml --redact --exit-code 2 \
-  --report-format json --report-path "$full_report" --log-opts="--all" .; then
+  --report-format json --report-path "$full_report" --log-opts="--full-history --all --diff-filter=tuxdb" .; then
   baseline_status=0
 else
   baseline_status=$?

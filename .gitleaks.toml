@@ -347,8 +347,8 @@ targetRules = ["generic-api-key"]
 condition = "AND"
 commits = ["95910c4e8fce4906359eda2593573464c79f88ea"]
 paths = ['^cloud-engineering-connector/identity/tenant-directory-signer-assertion\.js$']
-regexTarget = "secret"
-regexes = ["^claimKeys$"]
+regexTarget = "line"
+regexes = ["^    const claimKeys = version === 1 \\? CLAIM_KEYS_V1 : CLAIM_KEYS_V2;$"]
 
 [[allowlists]]
 description = "Public Git Blob SHA in live revalidation evidence; exact historical source line."

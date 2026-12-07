@@ -1,6 +1,8 @@
 import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { createAgentWorkerAssertion } from "../orchestrator-worker-identity.js";
+import { createTaskWithAdmission } from "./task-admission-test-helper.js";
 
 const LEASE_TRIGGERS = [
   "orchestrator_lease_renewal_receipts_no_update",
@@ -16,6 +18,11 @@ const KEYSET_TRIGGERS = [
 
 const KEYSET_V26_DESCRIPTION =
   "Persist monotonic Platform Admission key trust state and signer keyset version in every Admission Receipt";
+
+const KEY_SET = JSON.stringify({ test: "a".repeat(64) });
+const TENANT_ID = "tenant-alpha";
+const PROJECT_ID = "project-red";
+const WORKER_ID = "worker-a";
 
 function ledgerFor(name) {
   return env.ORCHESTRATOR_LEDGER.get(env.ORCHESTRATOR_LEDGER.idFromName(name));
@@ -161,6 +168,154 @@ describe("OrchestratorLedger v26/v27 migration identity reconciliation", () => {
       expectMigration(sql, 27, "Platform Admission key trust state");
       expect(sql.exec("SELECT COUNT(*) AS count FROM orchestrator_lease_renewal_receipts").one().count).toBe(0);
       expect(sql.exec("SELECT COUNT(*) AS count FROM orchestrator_admission_keyset_state").one().count).toBe(0);
+      expect(instance.ping()).toMatchObject({ ok: true, schemaVersion: 27 });
+    });
+  });
+
+  it("preserves every field of a consumed Lease-renewal receipt when upgrading a v26 Lease database to v27", async () => {
+    const ledger = ledgerFor("migration-v26-v27-preserve-consumed-lease-receipt");
+    await runInDurableObject(ledger, async instance => {
+      const sql = instance.ctx.storage.sql;
+      const taskId = "migration-preserve-lease-receipt-task";
+      const createdAt = Date.now();
+      await createTaskWithAdmission(instance, {
+        task: {
+          taskId,
+          tenantId: TENANT_ID,
+          projectId: PROJECT_ID,
+          state: "SCHEDULED",
+          version: 1,
+          createdAt,
+          updatedAt: createdAt,
+          executorId: WORKER_ID,
+          agentRound: 0,
+        },
+        idempotencyKey: "migration-preserve-" + taskId,
+        inputHash: "d".repeat(64),
+        now: createdAt,
+        workerKeySet: KEY_SET,
+        provisionExecutionStart: true,
+      });
+
+      const claimNow = createdAt + 100;
+      const claimOperationId = "claim-" + taskId;
+      const claimAssertion = await createAgentWorkerAssertion(KEY_SET, "test", {
+        subject: WORKER_ID,
+        operation: "claimTask",
+        tenantId: TENANT_ID,
+        projectId: PROJECT_ID,
+        taskId,
+        claimOperationId,
+        nowMs: claimNow,
+      });
+      const claimClock = vi.spyOn(Date, "now").mockReturnValue(claimNow);
+      let claimed;
+      try {
+        claimed = await instance.claimTask({
+          taskId,
+          tenantId: TENANT_ID,
+          projectId: PROJECT_ID,
+          workerId: WORKER_ID,
+          workerAssertion: claimAssertion,
+          claimOperationId,
+          leaseMs: 30_000,
+          now: claimNow,
+        });
+      } finally {
+        claimClock.mockRestore();
+      }
+      expect(claimed).toMatchObject({ claimed: true, leaseGeneration: 1 });
+
+      const renewNow = claimNow + 100;
+      const renewalOperationId = "renewal-operation-" + taskId;
+      const renewalAssertion = await createAgentWorkerAssertion(KEY_SET, "test", {
+        subject: WORKER_ID,
+        operation: "renewLease",
+        tenantId: TENANT_ID,
+        projectId: PROJECT_ID,
+        taskId,
+        nowMs: renewNow,
+      });
+      const renewalClock = vi.spyOn(Date, "now").mockReturnValue(renewNow);
+      let renewed;
+      try {
+        renewed = await instance.renewLease({
+          taskId,
+          tenantId: TENANT_ID,
+          projectId: PROJECT_ID,
+          workerId: WORKER_ID,
+          workerAssertion: renewalAssertion,
+          leaseGeneration: 1,
+          leaseMs: 60_000,
+          renewalOperationId,
+          now: renewNow,
+        });
+      } finally {
+        renewalClock.mockRestore();
+      }
+      expect(renewed, JSON.stringify(renewed)).toMatchObject({
+        renewed: true,
+        replay: false,
+        leaseGeneration: 1,
+        renewalOperationId,
+      });
+
+      const receiptColumns = [
+        "lease_renewal_reservation_id",
+        "permit_jti",
+        "request_digest",
+        "permit_digest",
+        "tenant_id",
+        "project_id",
+        "task_id",
+        "principal_id",
+        "membership_id",
+        "membership_version",
+        "worker_id",
+        "action",
+        "task_digest",
+        "task_version",
+        "task_state",
+        "lease_generation",
+        "observed_lease_until",
+        "lease_ms",
+        "renewal_operation_id",
+        "renewed_lease_until",
+        "permit_issued_at",
+        "permit_expires_at",
+        "consumed_at",
+      ];
+      const selectReceiptSnapshot = () => sql.exec(
+        "SELECT " + receiptColumns.join(", ") +
+          " FROM orchestrator_lease_renewal_receipts ORDER BY lease_renewal_reservation_id",
+      ).toArray();
+      const before = selectReceiptSnapshot();
+      expect(before).toHaveLength(1);
+      expect(before[0]).toMatchObject({
+        lease_renewal_reservation_id: renewed.leaseRenewalReservationId,
+        permit_jti: renewed.permitJti,
+        tenant_id: TENANT_ID,
+        project_id: PROJECT_ID,
+        task_id: taskId,
+        worker_id: WORKER_ID,
+        renewal_operation_id: renewalOperationId,
+      });
+
+      // Reconstruct the current-parent v26 shape: preserve the complete,
+      // consumed Lease history while removing only the v27 Admission objects.
+      expectMigration(sql, 26, "Lease-renewal");
+      dropAdmissionKeysetObjects(sql);
+      sql.exec("DELETE FROM orchestrator_schema_migrations WHERE version=27");
+      expectLeaseRenewalIntegrity(sql);
+      expect(sql.exec("SELECT COUNT(*) AS count FROM orchestrator_lease_renewal_receipts").one().count).toBe(1);
+
+      instance.ensureSchema();
+
+      expectLeaseRenewalIntegrity(sql);
+      expectAdmissionKeysetIntegrity(sql);
+      expectMigration(sql, 26, "Lease-renewal");
+      expectMigration(sql, 27, "Platform Admission key trust state");
+      expect(selectReceiptSnapshot()).toEqual(before);
       expect(instance.ping()).toMatchObject({ ok: true, schemaVersion: 27 });
     });
   });

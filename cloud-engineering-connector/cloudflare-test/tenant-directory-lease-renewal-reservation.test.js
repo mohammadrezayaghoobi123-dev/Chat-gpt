@@ -5,6 +5,7 @@ import { createAgentWorkerAssertion } from "../orchestrator-worker-identity.js";
 import { createTenantDirectoryAdminAssertion } from "../identity/tenant-directory-assertion.js";
 import { createTenantDirectoryAdapters } from "../identity/tenant-directory-adapter.js";
 import { sha256Canonical } from "../orchestrator-protocol.js";
+import { configureMembershipRevocationTransitionSigner } from "./membership-revocation-test-helper.js";
 
 const KEY_SET = JSON.stringify({ test: "e".repeat(64) });
 
@@ -18,6 +19,7 @@ async function configureDirectory(tenantId) {
     instance.env.TENANT_DIRECTORY_ADMIN_ASSERTION_KEYS = KEY_SET;
     instance.env.LEDGER_WORKER_ASSERTION_KEYS = KEY_SET;
   });
+  await configureMembershipRevocationTransitionSigner(tenantId, "td-lease-renewal-test-key");
   return stub;
 }
 
@@ -109,6 +111,7 @@ async function makeRenewalInput({
     projectId,
     taskId,
     requestDigest,
+    leaseRenewalReservationId,
     nowMs: Date.now(),
   });
   return { ...request, assertion, requestDigest };

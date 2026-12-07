@@ -457,7 +457,7 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
     });
   });
 
-  it("rechecks verify-only key grace at the transaction commit boundary", async () => {
+  it("rejects a verify-only Grant whose grace expires during asynchronous signature verification", async () => {
     const fixture = await makeAdmissionFixture();
     const rotated = await addActiveAdmissionKey(fixture, {
       status: "verify_only",
@@ -515,6 +515,61 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
     } finally {
       verify.mockRestore();
     }
+  });
+
+  it("rechecks verify-only key grace after transactional writes and rolls back before commit", async () => {
+    const fixture = await makeAdmissionFixture();
+    const rotated = await addActiveAdmissionKey(fixture, {
+      status: "verify_only",
+      verifyOnlyUntil: Date.now() + 60_000,
+    });
+    const graceDeadline = Date.now() + 2_500;
+    const statusSet = JSON.parse(rotated.keyStatus);
+    statusSet.test.verifyOnlyUntil = graceDeadline;
+    rotated.keyStatus = JSON.stringify(statusSet);
+    const ledger = ledgerFor("admission-verify-only-final-commit-expiry-" + crypto.randomUUID());
+
+    await runInDurableObject(ledger, async instance => {
+      configureAdmissionEnvironment(instance, {
+        ...fixture,
+        publicKeys: rotated.publicKeys,
+        keyStatus: rotated.keyStatus,
+        keysetVersion: "2",
+      });
+
+      const sql = instance.ctx.storage.sql;
+      const originalExec = sql.exec.bind(sql);
+      let delayed = false;
+      const exec = vi.spyOn(sql, "exec").mockImplementation((statement, ...bindings) => {
+        if (!delayed && typeof statement === "string" &&
+            /^\\s*INSERT INTO orchestrator_tasks\\b/i.test(statement)) {
+          delayed = true;
+          // Hold only this Durable Object's Task insert until the explicit
+          // verify-only deadline passes; no shared/global clock is replaced.
+          while (Date.now() < graceDeadline) {
+            // Synchronous wait is intentional: transactionSync cannot yield.
+          }
+        }
+        return originalExec(statement, ...bindings);
+      });
+
+      let result;
+      try {
+        result = await createTask(instance, fixture);
+      } finally {
+        exec.mockRestore();
+      }
+
+      expect(delayed).toBe(true);
+      expect(result).toEqual({ created: false, reason: "TASK_ADMISSION_INVALID" });
+      expect(tableCount(instance, "orchestrator_tasks")).toBe(0);
+      expect(tableCount(instance, "orchestrator_task_admission_receipts")).toBe(0);
+      expect(tableCount(instance, "orchestrator_outbox_events")).toBe(0);
+      expect(tableCount(instance, "orchestrator_claim_candidates")).toBe(0);
+      expect(tableCount(instance, "orchestrator_consumed_assertions")).toBe(0);
+      expect(tableCount(instance, "orchestrator_admission_keyset_state")).toBe(0);
+      expect(tableCount(instance, "orchestrator_ledger_clock")).toBe(0);
+    });
   });
 
   it("rejects a grant signed under a keyset version newer than the Ledger trust configuration", async () => {

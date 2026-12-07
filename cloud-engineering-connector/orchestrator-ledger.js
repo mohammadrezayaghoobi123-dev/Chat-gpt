@@ -2548,10 +2548,11 @@ export class OrchestratorLedger extends DurableObject {
     }
 
     const sql = this.ctx.storage.sql;
-    return this.ctx.storage.transactionSync(() => {
-      // Re-sample the Durable Object wall clock inside the commit boundary.
-      // The request timestamp and asynchronous crypto time cannot authorize a
-      // grant that expires before this transaction commits.
+    const admissionCommitAbort = Symbol("admissionCommitAbort");
+    const sampleAdmissionCommitFence = () => {
+      // Use the host clock and the per-issuer high-water mark at both the
+      // transaction entry and the final pre-commit fence. The second sample
+      // closes the synchronous SQL-work interval after the initial check.
       const commitTimeCandidateMs = Date.now();
       const previousClock = sql.exec(
         "SELECT last_seen_ms FROM orchestrator_ledger_clock WHERE clock_domain = ?",
@@ -2559,15 +2560,19 @@ export class OrchestratorLedger extends DurableObject {
       ).toArray()[0];
       if (previousClock &&
           previousClock.last_seen_ms > commitTimeCandidateMs + LEDGER_CLOCK_BACKWARD_TOLERANCE_MS) {
-        return { created: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
+        return { reason: "AUTHENTICATED_WORKER_REQUIRED" };
       }
       const effectiveNowMs = Math.max(commitTimeCandidateMs, previousClock?.last_seen_ms ?? commitTimeCandidateMs);
       const effectiveNowSeconds = Math.floor(effectiveNowMs / 1000);
+      if (verifiedAssertion.issuedAt > effectiveNowSeconds + 5 ||
+          verifiedAssertion.expiresAt < effectiveNowSeconds - 5) {
+        return { reason: "AUTHENTICATED_WORKER_REQUIRED" };
+      }
       if (verifiedAdmission.exp <= effectiveNowSeconds) {
-        return { created: false, reason: "TASK_ADMISSION_EXPIRED" };
+        return { reason: "TASK_ADMISSION_EXPIRED" };
       }
       if (verifiedAdmission.iat > effectiveNowSeconds + 30) {
-        return { created: false, reason: "TASK_ADMISSION_INVALID" };
+        return { reason: "TASK_ADMISSION_INVALID" };
       }
       if (!isTaskAdmissionKeyUsableAt(
         this.env?.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS,
@@ -2575,8 +2580,23 @@ export class OrchestratorLedger extends DurableObject {
         admissionKeyId,
         effectiveNowMs,
       )) {
-        return { created: false, reason: "TASK_ADMISSION_INVALID" };
+        return { reason: "TASK_ADMISSION_INVALID" };
       }
+      return { effectiveNowMs };
+    };
+    const throwAdmissionCommitAbort = reason => {
+      const error = new Error("Task Admission authorization expired before transaction commit.");
+      error[admissionCommitAbort] = reason;
+      throw error;
+    };
+
+    try {
+      return this.ctx.storage.transactionSync(() => {
+        const admissionFence = sampleAdmissionCommitFence();
+        if (admissionFence.reason) {
+          return { created: false, reason: admissionFence.reason };
+        }
+        const effectiveNowMs = admissionFence.effectiveNowMs;
       const keysetState = sql.exec(
         "SELECT version, fingerprint FROM orchestrator_admission_keyset_state WHERE singleton = 1",
       ).toArray()[0];
@@ -2637,13 +2657,18 @@ export class OrchestratorLedger extends DurableObject {
         persistAdmissionKeysetState(
           sql, admissionKeysetVersion, admissionKeysetFingerprint, consumedNowMs,
         );
-        return {
+        const replayResult = {
           created: false,
           replay: true,
           task: taskFromRow(existing),
           admissionReceipt: taskAdmissionReceiptFromRow(receiptRow),
           outbox: { enqueued: false, replay: true, event: outboxFromRow(outboxRow) },
         };
+        const finalAdmissionFence = sampleAdmissionCommitFence();
+        if (finalAdmissionFence.reason) {
+          throwAdmissionCommitAbort(finalAdmissionFence.reason);
+        }
+        return replayResult;
       }
 
       const taskIdExisting = sql.exec(
@@ -2729,13 +2754,28 @@ export class OrchestratorLedger extends DurableObject {
         "SELECT * FROM orchestrator_task_admission_receipts WHERE admission_id = ?",
         verifiedAdmission.admissionId,
       ).toArray()[0];
-      return {
+      const result = {
         created: true,
         task: normalizedTask,
         admissionReceipt: taskAdmissionReceiptFromRow(receiptRow),
         outbox,
       };
-    });
+      // Run the final time-dependent authorization check after all SQL writes.
+      // Throwing aborts transactionSync and rolls back Task, Receipt, Outbox,
+      // Claim Candidate, keyset state, and the consumed Scheduler assertion.
+      const finalAdmissionFence = sampleAdmissionCommitFence();
+      if (finalAdmissionFence.reason) {
+        throwAdmissionCommitAbort(finalAdmissionFence.reason);
+      }
+      return result;
+      });
+    } catch (error) {
+      const reason = error?.[admissionCommitAbort];
+      if (typeof reason === "string") {
+        return { created: false, reason };
+      }
+      throw error;
+    }
   }
 
   getTask({ taskId, tenantId, projectId } = {}) {

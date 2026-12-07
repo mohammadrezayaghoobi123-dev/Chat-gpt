@@ -699,6 +699,67 @@ describe("TenantDirectory execution-start reservation authority", () => {
     expect(second).toMatchObject({ reserved: false, conflict: true, reason: "START_RESERVATION_CONFLICT" });
   });
 
+  it("fails closed when the signer returns a malformed tenant execution key envelope", async () => {
+    const tenantId = "tenant-malformed-execution-key-envelope";
+    const projectId = "project-malformed-execution-key-envelope";
+    const principalId = "principal-malformed-execution-key-envelope";
+    const taskId = "task-malformed-execution-key-envelope";
+    const action = "task.create";
+    const resourceDigest = await sha256("resource-malformed-execution-key-envelope");
+    const now = Date.now();
+    const { policy } = await provisionAllow(tenantId, projectId, principalId, action, resourceDigest, now);
+    const adapters = adaptersFor(tenantId);
+    const reservation = await makeReservationInput({
+      tenantId, projectId, principalId, taskId, action, resourceDigest, now: now + 2,
+      policyScopeEpoch: policy.policyScopeEpoch,
+      policyRuleVersion: policy.version,
+      policyDecisionId: policy.decisionId,
+      policyRuleResourceDigest: resourceDigest,
+    });
+
+    let originalSigner;
+    await runInDurableObject(reservation.stub, instance => {
+      originalSigner = instance.env.ADMISSION_SIGNER;
+      instance.env.ADMISSION_SIGNER = {
+        fetch: async request => {
+          const body = await request.json();
+          return new Response(JSON.stringify({
+            version: 1,
+            tenantId: body.tenantId,
+            keyId: body.keyId,
+            wrappingKeyId: "wrap-test-key",
+            publicKey: "malformed-public-key",
+            kdfSalt: "malformed-salt",
+            iv: "malformed-iv",
+            wrappedPrivateKey: "malformed-envelope",
+          }), { status: 200, headers: { "content-type": "application/json" } });
+        },
+      };
+    });
+
+    try {
+      const result = await adapters.executionStartStore.reserveExecutionStart(reservation.input);
+      expect(result).toMatchObject({
+        reserved: true,
+        replay: false,
+        permitIssued: false,
+        startReservationId: reservation.input.startReservationId,
+        permitErrorCode: "EXECUTION_START_SIGNER_UNAVAILABLE",
+        startPermit: null,
+      });
+      await runInDurableObject(reservation.stub, instance => {
+        expect(instance.ctx.storage.sql.exec(
+          "SELECT status FROM tenant_directory_execution_signing_keys WHERE tenant_id=?",
+          tenantId,
+        ).toArray()).toEqual([{ status: "provisioning" }]);
+      });
+    } finally {
+      await runInDurableObject(reservation.stub, instance => {
+        instance.env.ADMISSION_SIGNER = originalSigner;
+      });
+    }
+  });
+
   it("rotates the tenant Ed25519 signing key idempotently and retains the prior key for verification only", async () => {
     const tenantId = "tenant-signing-key-rotation";
     const projectId = "project-signing-key-rotation";

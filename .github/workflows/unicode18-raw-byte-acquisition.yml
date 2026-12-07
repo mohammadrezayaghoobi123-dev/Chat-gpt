@@ -604,6 +604,56 @@ jobs:
                       {"artifact_upload_status_at_report_generation": "NOT_YET_ATTEMPTED"},
                   )
 
+              def test_raw_text_record_metrics_are_format_specific_and_byte_based(self):
+                  scanner = globals().get("raw_text_record_metrics")
+                  self.assertIsNotNone(scanner, "raw text record metrics scanner is not implemented")
+
+                  prop = scanner(
+                      "PropList.txt",
+                      b"# heading\\n\\n0041..005A ; Uppercase # comment\\n0061 ; Lowercase\\n",
+                  )
+                  self.assertEqual(prop["record_count"], 2)
+                  self.assertEqual(prop["blank_line_count"], 1)
+                  self.assertEqual(prop["comment_only_line_count"], 1)
+                  self.assertEqual(prop["inline_comment_record_count"], 1)
+                  self.assertEqual(prop["field_count_histogram"], {"2": 2})
+                  self.assertEqual(prop["range_record_count"], 1)
+                  self.assertEqual(prop["property_value_counts"], {"Lowercase": 1, "Uppercase": 1})
+
+                  unicode_data = scanner(
+                      "UnicodeData.txt",
+                      b"3400;<CJK Ideograph Extension A, First>;Lo;0;L;;;;;N;;;;;\\n"
+                      b"4DBF;<CJK Ideograph Extension A, Last>;Lo;0;L;;;;;N;;;;;\\n",
+                  )
+                  self.assertEqual(unicode_data["record_count"], 2)
+                  self.assertEqual(unicode_data["field_count_histogram"], {"15": 2})
+                  self.assertEqual(unicode_data["first_marker_count"], 1)
+                  self.assertEqual(unicode_data["last_marker_count"], 1)
+
+                  folding = scanner(
+                      "CaseFolding.txt",
+                      b"# header\\n\\n0041; C; 0061; # common\\n"
+                      b"00DF; F; 0073 0073; # full\\n"
+                      b"0049; T; 0131; # Turkic\\n",
+                  )
+                  self.assertEqual(folding["record_count"], 3)
+                  self.assertEqual(folding["status_counts"], {"C": 1, "F": 1, "T": 1})
+                  self.assertEqual(folding["mapping_max_code_points_by_status"], {"C": 1, "F": 2, "T": 1})
+                  self.assertEqual(folding["mapping_max_bytes_by_status"], {"C": 4, "F": 9, "T": 4})
+
+                  normalization = scanner(
+                      "NormalizationTest.txt",
+                      b"# header\\n@Part0\\n0041;0041;0041;0041;0041; # sample\\n"
+                      b"00C0;0041 0300;00C0;0041 0300;00C0;\\n",
+                  )
+                  self.assertEqual(normalization["record_count"], 2)
+                  self.assertEqual(normalization["directive_line_count"], 1)
+                  self.assertEqual(normalization["column_max_code_points"], [1, 2, 1, 2, 1])
+                  self.assertEqual(normalization["column_max_bytes"], [4, 9, 4, 9, 4])
+
+                  with self.assertRaises(TypeError):
+                      scanner("PropList.txt", "not bytes")
+
               def test_raw_structure_metrics_reports_exact_byte_layout(self):
                   scanner = globals().get("raw_structure_metrics")
                   self.assertIsNotNone(scanner, "raw structure scanner is not implemented")

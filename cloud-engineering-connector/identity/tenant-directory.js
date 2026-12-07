@@ -1781,6 +1781,30 @@ export class TenantDirectory extends DurableObject {
     });
   }
 
+  #executionSigningService() {
+    const { signer, authKeySet, authKid } = this.#executionSigningService();
+    return { signer, authKeySet, authKid };
+  }
+
+  async #parseExecutionKeyEnvelope(response, tenantId, keyId, invalidMessage) {
+    try {
+      const envelope = await response.json();
+      if (!envelope || envelope.version !== 1 || envelope.tenantId !== tenantId ||
+          envelope.keyId !== keyId || typeof envelope.wrappingKeyId !== "string" ||
+          typeof envelope.publicKey !== "string" || typeof envelope.kdfSalt !== "string" ||
+          typeof envelope.iv !== "string" || typeof envelope.wrappedPrivateKey !== "string") {
+        throw new TypeError("Invalid signing key envelope.");
+      }
+      base64ToBytes(envelope.publicKey, 32, 32).fill(0);
+      base64ToBytes(envelope.kdfSalt, 32, 32).fill(0);
+      base64ToBytes(envelope.iv, 12, 12).fill(0);
+      base64ToBytes(envelope.wrappedPrivateKey, null, 4096).fill(0);
+      return envelope;
+    } catch {
+      throw fail("EXECUTION_START_SIGNER_UNAVAILABLE", invalidMessage);
+    }
+  }
+
   async rotateExecutionSigningKey(input) {
     const tenantId = identifier(input?.tenantId, "tenantId");
     const expectedActiveKeyId = identifier(input?.expectedActiveKeyId, "expectedActiveKeyId");
@@ -1801,13 +1825,7 @@ export class TenantDirectory extends DurableObject {
     const verified = await this.#verifyAdmin(
       input?.assertion, "rotateExecutionSigningKey", tenantId, null, target, now,
     );
-    const signer = this.env?.ADMISSION_SIGNER;
-    const authKeySet = this.env?.TENANT_DIRECTORY_SIGNER_AUTH_KEYS;
-    const authKid = this.env?.TENANT_DIRECTORY_SIGNER_AUTH_ACTIVE_KID;
-    if (!signer || typeof signer.fetch !== "function" ||
-        typeof authKeySet !== "string" || !authKid) {
-      throw fail("EXECUTION_START_SIGNER_UNAVAILABLE", "The tenant execution signer is not configured.");
-    }
+    const { signer, authKeySet, authKid } = this.#executionSigningService();
 
     const sql = this.ctx.storage.sql;
     const prepared = this.ctx.storage.transactionSync(() => {
@@ -1907,22 +1925,9 @@ export class TenantDirectory extends DurableObject {
       throw fail("EXECUTION_START_SIGNER_UNAVAILABLE", "The tenant execution signer rejected rotation key provisioning.");
     }
 
-    let envelope;
-    try {
-      envelope = await response.json();
-      if (!envelope || envelope.version !== 1 || envelope.tenantId !== tenantId ||
-          envelope.keyId !== newKeyId || typeof envelope.wrappingKeyId !== "string" ||
-          typeof envelope.publicKey !== "string" || typeof envelope.kdfSalt !== "string" ||
-          typeof envelope.iv !== "string" || typeof envelope.wrappedPrivateKey !== "string") {
-        throw new TypeError("Invalid signing key envelope.");
-      }
-      base64ToBytes(envelope.publicKey, 32, 32).fill(0);
-      base64ToBytes(envelope.kdfSalt, 32, 32).fill(0);
-      base64ToBytes(envelope.iv, 12, 12).fill(0);
-      base64ToBytes(envelope.wrappedPrivateKey, null, 4096).fill(0);
-    } catch {
-      throw fail("EXECUTION_START_SIGNER_UNAVAILABLE", "The tenant execution signer returned an invalid rotation envelope.");
-    }
+    const envelope = await this.#parseExecutionKeyEnvelope(
+      response, tenantId, newKeyId, "The tenant execution signer returned an invalid rotation envelope.",
+    );
 
     const envelopeJson = canonicalJson(envelope);
     return this.ctx.storage.transactionSync(() => {
@@ -2158,13 +2163,7 @@ export class TenantDirectory extends DurableObject {
     const verified = await this.#verifyAdmin(
       input?.assertion, "rewrapExecutionSigningKeys", tenantId, null, target, now,
     );
-    const signer = this.env?.ADMISSION_SIGNER;
-    const authKeySet = this.env?.TENANT_DIRECTORY_SIGNER_AUTH_KEYS;
-    const authKid = this.env?.TENANT_DIRECTORY_SIGNER_AUTH_ACTIVE_KID;
-    if (!signer || typeof signer.fetch !== "function" ||
-        typeof authKeySet !== "string" || !authKid) {
-      throw fail("EXECUTION_START_SIGNER_UNAVAILABLE", "The tenant execution signer is not configured.");
-    }
+    const { signer, authKeySet, authKid } = this.#executionSigningService();
 
     const sql = this.ctx.storage.sql;
     const prepared = this.ctx.storage.transactionSync(() => {
@@ -2376,13 +2375,7 @@ export class TenantDirectory extends DurableObject {
   }
 
   async #getOrProvisionExecutionSigningKey(tenantId) {
-    const signer = this.env?.ADMISSION_SIGNER;
-    const authKeySet = this.env?.TENANT_DIRECTORY_SIGNER_AUTH_KEYS;
-    const authKid = this.env?.TENANT_DIRECTORY_SIGNER_AUTH_ACTIVE_KID;
-    if (!signer || typeof signer.fetch !== "function" ||
-        typeof authKeySet !== "string" || !authKid) {
-      throw fail("EXECUTION_START_SIGNER_UNAVAILABLE", "The tenant execution signer is not configured.");
-    }
+    const { signer, authKeySet, authKid } = this.#executionSigningService();
 
     const sql = this.ctx.storage.sql;
     const candidateKeyId = "exec-" + crypto.randomUUID();
@@ -2471,22 +2464,9 @@ export class TenantDirectory extends DurableObject {
       throw fail("EXECUTION_START_SIGNER_UNAVAILABLE", "The tenant execution signer rejected key provisioning.");
     }
 
-    let envelope;
-    try {
-      envelope = await response.json();
-      if (!envelope || envelope.version !== 1 || envelope.tenantId !== tenantId ||
-          envelope.keyId !== keyId || typeof envelope.wrappingKeyId !== "string" ||
-          typeof envelope.publicKey !== "string" || typeof envelope.kdfSalt !== "string" ||
-          typeof envelope.iv !== "string" || typeof envelope.wrappedPrivateKey !== "string") {
-        throw new TypeError("Invalid signing key envelope.");
-      }
-      base64ToBytes(envelope.publicKey, 32, 32).fill(0);
-      base64ToBytes(envelope.kdfSalt, 32, 32).fill(0);
-      base64ToBytes(envelope.iv, 12, 12).fill(0);
-      base64ToBytes(envelope.wrappedPrivateKey, null, 4096).fill(0);
-    } catch {
-      throw fail("EXECUTION_START_SIGNER_UNAVAILABLE", "The tenant execution signer returned an invalid key envelope.");
-    }
+    const envelope = await this.#parseExecutionKeyEnvelope(
+      response, tenantId, keyId, "The tenant execution signer returned an invalid key envelope.",
+    );
 
     const envelopeJson = canonicalJson(envelope);
     const now = Date.now();

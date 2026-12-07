@@ -137,6 +137,7 @@ describe("OrchestratorLedger Durable Object eviction and recovery invariants", (
     let originalInstance;
     let consumedRenewalAssertion;
     let expectedLeaseUntil;
+    let expectedRenewalResult;
 
     await runInDurableObject(ledger, async instance => {
       instance.env.LEDGER_WORKER_ASSERTION_KEYS = KEY_SET;
@@ -158,6 +159,7 @@ describe("OrchestratorLedger Durable Object eviction and recovery invariants", (
         .toMatchObject({ renewed: true, leaseGeneration: 1 });
       expect(firstRenewal.leaseUntil).toBeGreaterThanOrEqual(renewNow + 30_000);
 
+      expectedRenewalResult = firstRenewal;
       expectedLeaseUntil = firstRenewal.leaseUntil;
       expect(leaseRow(instance, taskId)).toMatchObject({
         worker_id: WORKER_ID,
@@ -196,9 +198,9 @@ describe("OrchestratorLedger Durable Object eviction and recovery invariants", (
         leaseMs: 30_000,
         now: expectedLeaseUntil - 29_998,
       });
-      expect(replay).toMatchObject({
-        renewed: false,
-        reason: "AUTHENTICATED_WORKER_REQUIRED",
+      expect(replay).toEqual({
+        ...expectedRenewalResult,
+        replay: true,
       });
       expect(leaseRow(instance, taskId)).toMatchObject({
         worker_id: WORKER_ID,

@@ -407,3 +407,17 @@ Primary docs reviewed: Cloudflare JWT validation, Workers Access context, identi
 - PR #19 Root CI `47403690974` and push CI `47773338869` passed their CI Gates, but Production Checklist and Production Gate were skipped. Organization Policy `47403690912` passed 46 Python guardrail tests but skipped production-readiness. These skips do not override PR #2's failed release gate.
 - The updated matrix keeps `REL-045` PARTIAL because IP capture is withheld pending privacy/retention and trusted-proxy authority; `REL-046` is PASS because rate-limit events are emitted with bounded fields. This is a verified incremental security improvement, not a production approval.
 - Evidence MB-EV-038 records the exact parser, matrix, runtime and gate boundaries. No checklist item was bulk-marked, no release scope waived, and no source, schema, DB, Main, Production or deployment was changed.
+
+
+## Architecture overlap audit A1/A2 — 2026-12-07
+
+- Revalidated exact Chat-gpt candidate refs: #605 `e1dca717f5568c76504167bc40fd6d6db39fe2bd`; #608 `a41ff5ddc838ec29b89312198a7066c3091adc9e`; #603 `8e1776aac0cf2fc9649f43b51614e304b355bfe2`; #561 `ff5645e6a5c313e4c3fa16fb50c2d9270a4aceab`.
+- Direct compare #605 current head → #608 candidate: 77 ahead / 48 behind, merge base `548ceebd8eaa0e60177f4b72d786597c76517d61`; eight shared changed paths, including `orchestrator-ledger.js` and seven Ledger tests.
+- #605 exact-head Connector CI `47787874007`, Full History `47787874002`, and Allowlist Integrity `47787874052` passed; Staging smoke skipped.
+- #608 exact-head Connector CI `47778452471` failed: Node 259/259; Vitest 345/349, with four Lease-renewal reservation test failures and worker/tenant-transition assertion errors. Full History `47778452413` passed; Staging smoke skipped. Root cause not yet isolated. #608 is not merge-ready.
+- Backend PR #19 code/test snapshot remains `5befeb7d08cc`; current docs head `029cafd87d3f` adds/edits only `docs/PRODUCTION_CHECKLIST_EVIDENCE_MATRIX.md`. PR #20 `fd7470d34f81` is documentation-only and based on the prior PR #19 code/test snapshot.
+- Hub #58 source schema/client/types are keyword/hybrid only, while README and API contract still advertise semantic. Backend semantic mode remains HTTP 501. The current registry text claiming the Hub client type still accepts semantic was corrected.
+- Backend BrainEntry routes/schema still lack authenticated Tenant principal and database-enforced Tenant ownership; the shared Bearer token is not Tenant identity.
+- PR #606 exact head `b264897351aa23d6d20fdb3434de446e2878ebc0` Full History run `47773670043` failed closed on seven historical coordinates. Existing review classifies them as test/source metadata, but the scanner remains failed closed.
+- The detailed graph, changed-path overlap, source blobs, counter-evidence and required repair sequence are in `docs/evidence/2026-12-07-architecture-overlap-a1-a2-audit.md`. Evidence entries MB-EV-039 through MB-EV-041 are appended.
+- No Main, Production, API contract, runtime source, tests, database, migration, secret, Cloudflare resource, deployment or merge was changed.

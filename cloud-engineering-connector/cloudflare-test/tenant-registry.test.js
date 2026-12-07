@@ -7,7 +7,7 @@ import { evaluateTenantRegistryIntegrity, inspectTenantRegistrySchemaObjects } f
 
 const registryAssertionKeys = { registryA: "c".repeat(64) };
 const registryAssertionPolicy = { activeKid: "registryA", verifyOnlyUntil: {} };
-const registryMutationNow = 1_798_761_600_000;
+const registryMutationNow = Date.now();
 
 function registryRegistrationTarget(changeId, policyVersion = "policy-v1", namespaceBindingDigest = "d".repeat(64)) {
   return {
@@ -205,7 +205,6 @@ describe("TenantRegistry atomic enrollment and audit", () => {
       policyVersion: target.policyVersion,
       namespaceBindingDigest: target.namespaceBindingDigest,
       assertion,
-      nowMs: registryMutationNow,
     };
     const first = await stub.registerTenant(input);
     const exactReplay = await stub.registerTenant(input);

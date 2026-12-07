@@ -214,6 +214,63 @@ jobs:
 
               return delivery
 
+          def persist_report_file(report, delivery):
+              temp_root = os.environ.get("RUNNER_TEMP")
+              if not temp_root:
+                  return {"status": "NOT_CONFIGURED", "path": None}
+              final_path = os.path.join(temp_root, "unicode18-acquisition-report.json")
+              temporary_path = None
+              try:
+                  os.makedirs(temp_root, exist_ok=True)
+                  document = dict(report)
+                  document["report_delivery"] = dict(delivery)
+                  encoded = json.dumps(document, ensure_ascii=True, sort_keys=True, indent=2) + "\\n"
+                  with tempfile.NamedTemporaryFile(
+                      mode="w",
+                      encoding="utf-8",
+                      newline="\\n",
+                      dir=temp_root,
+                      prefix=".unicode18-report-",
+                      suffix=".tmp",
+                      delete=False,
+                  ) as handle:
+                      temporary_path = handle.name
+                      handle.write(encoded)
+                      handle.flush()
+                      os.fsync(handle.fileno())
+                  os.replace(temporary_path, final_path)
+                  return {
+                      "status": "WRITTEN",
+                      "path": final_path,
+                      "byte_length": len(encoded.encode("utf-8")),
+                      "sha256": hashlib.sha256(encoded.encode("utf-8")).hexdigest(),
+                  }
+              except Exception as exc:
+                  if temporary_path:
+                      try:
+                          os.unlink(temporary_path)
+                      except OSError:
+                          pass
+                  try:
+                      message = str(exc)[:500]
+                  except Exception:
+                      message = "<exception message unavailable>"
+                  return {
+                      "status": "FAILED",
+                      "path": final_path,
+                      "type": type(exc).__name__,
+                      "message": message,
+                  }
+
+          def deliver_report(report):
+              delivery = emit_report(report)
+              delivery["report_file"] = persist_report_file(report, delivery)
+              try:
+                  print("UNICODE18_REPORT_ARTIFACT_DELIVERY " + json.dumps(delivery, sort_keys=True))
+              except Exception as exc:
+                  _record_delivery_error(delivery, "stdout_artifact_delivery_status", exc)
+              return delivery
+
           def record_failure(report, stage, exc):
               try:
                   report["status"] = "BLOCKED"
@@ -227,7 +284,7 @@ jobs:
                       "message": failure_message,
                   }
                   report["acquired_at_utc"] = datetime.now(timezone.utc).isoformat()
-                  delivery = emit_report(report)
+                  delivery = deliver_report(report)
               except Exception as report_exc:
                   delivery = {
                       "serialization": "UNKNOWN",
@@ -242,8 +299,10 @@ jobs:
               return delivery
 
           def require_report_delivery(delivery):
-              if delivery.get("stdout") != "EMITTED" and delivery.get("summary") != "EMITTED":
-                  raise RuntimeError("all report sinks failed; acquisition evidence is not observable")
+              sinks_failed = delivery.get("stdout") != "EMITTED" and delivery.get("summary") != "EMITTED"
+              file_failed = (delivery.get("report_file") or {}).get("status") != "WRITTEN"
+              if sinks_failed and file_failed:
+                  raise RuntimeError("all report sinks and durable JSON report file failed")
               return delivery
 
           def safe_member_name(raw):
@@ -449,7 +508,7 @@ jobs:
           suite = unittest.defaultTestLoader.loadTestsFromTestCase(AcquisitionSafetyTests)
           test_result = unittest.TextTestRunner(stream=sys.stdout, verbosity=2).run(suite)
           if not test_result.wasSuccessful():
-              emit_report({
+              deliver_report({
                   "status": "BLOCKED",
                   "unicode_version": VERSION,
                   "acquired_at_utc": datetime.now(timezone.utc).isoformat(),
@@ -667,7 +726,7 @@ jobs:
                   raise
 
               try:
-                  delivery = emit_report(report)
+                  delivery = deliver_report(report)
                   require_report_delivery(delivery)
               except Exception as exc:
                   record_failure(report, "report_delivery", exc)
@@ -676,6 +735,15 @@ jobs:
 
           main()
           PY
+
+      - name: Upload Python acquisition JSON evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: unicode18-python-acquisition-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/unicode18-acquisition-report.json
+          if-no-files-found: error
+          retention-days: 30
 
   independent-shell-reproduction:
     name: Independent curl and unzip reproduction

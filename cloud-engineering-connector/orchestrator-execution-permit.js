@@ -447,7 +447,7 @@ function validateLeaseRenewalExpected(expected) {
       expected.action.length < 1 ||
       expected.action.length > 128 ||
       expected.action.trim() !== expected.action ||
-      /[\\u0000-\\u001f\\u007f]/.test(expected.action) ||
+      /[\u0000-\u001f\u007f]/.test(expected.action) ||
       !Number.isSafeInteger(expected.membershipVersion) || expected.membershipVersion < 1 ||
       !Number.isSafeInteger(expected.taskVersion) || expected.taskVersion < 1 ||
       !Number.isSafeInteger(expected.leaseGeneration) || expected.leaseGeneration < 1 ||

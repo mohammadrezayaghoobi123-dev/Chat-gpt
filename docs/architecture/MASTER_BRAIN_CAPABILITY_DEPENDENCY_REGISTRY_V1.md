@@ -260,6 +260,12 @@ Latest parent PR #605 head is now `8cf79c8...`; latest direct comparison to PR #
 - Completion Evidence has signed-attestation and digest-scope checks, but the reviewed path does not fetch the artifact locator or hash the actual bytes and has no independent verifier receipt. Artifact read-back/independent verification remains P0.
 - PR #606 audit head `8573ee6...` Full History `47791575239` remained IN_PROGRESS at the latest poll; previous exact-head `626ff784...` run failed closed on eight historical coordinates.
 
+### 7.4 Exact-head Full History completion — 2026-12-07
+
+The #605 Full History run that was pending in Section 7.3 has now completed successfully on the same immutable head `8cf79c819fac274dbcc10c9c0c3302b89032dd8f`: run `47791612018` = SUCCESS. Connector CI `47791611969` and Allowlist Integrity `47791612444` are also SUCCESS. This makes all three required candidate CI/security workflows green on exact #605 head; it does not supply Staging evidence because `post-deploy-staging-smoke` is SKIPPED.
+
+PR #606 audit head `e77d46f82f1d64eb3dc96245209dacb28490609b` Full History run `47792138301` remains IN_PROGRESS at this status update. The earlier failed run on `626ff784...` had eight historical coordinates; do not assume the new run will resolve them.
+
 ## 8. High-priority unresolved decisions and blockers
 
 | Priority | Issue | Why it blocks integration | Required resolution |

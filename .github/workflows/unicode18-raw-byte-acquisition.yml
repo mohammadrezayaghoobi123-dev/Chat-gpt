@@ -92,8 +92,16 @@ jobs:
                   raise ValueError("Content-Length does not match received bytes")
               return True
 
+          def execution_id():
+              return "unicode18:" + ":".join((
+                  os.environ.get("GITHUB_RUN_ID", "UNKNOWN"),
+                  os.environ.get("GITHUB_RUN_ATTEMPT", "UNKNOWN"),
+                  os.environ.get("GITHUB_SHA", "UNKNOWN"),
+              ))
+
           def execution_environment():
               return {
+                  "execution_id": execution_id(),
                   "github_run_id": os.environ.get("GITHUB_RUN_ID", "UNKNOWN"),
                   "github_run_attempt": os.environ.get("GITHUB_RUN_ATTEMPT", "UNKNOWN"),
                   "github_sha": os.environ.get("GITHUB_SHA", "UNKNOWN"),
@@ -151,6 +159,7 @@ jobs:
                       "",
                       "- Status: **" + str(report.get("status", "UNKNOWN")) + "**",
                       "- Acquired at (UTC): " + str(report.get("acquired_at_utc", "NOT_COMPLETED")),
+                      "- Execution ID: " + str(environment.get("execution_id", "UNKNOWN")),
                       "- Run ID / attempt: " + str(environment.get("github_run_id", "UNKNOWN")) + " / " + str(environment.get("github_run_attempt", "UNKNOWN")),
                       "- Commit: " + str(environment.get("github_sha", "UNKNOWN")),
                       "- Ref: " + str(environment.get("github_ref", "UNKNOWN")),
@@ -810,6 +819,7 @@ jobs:
               "exit_code": int(exit_code),
               "failed_stage": stage if status == "BLOCKED" else None,
               "execution_environment": {
+                  "execution_id": "unicode18:" + run_id + ":" + attempt + ":" + sha,
                   "github_run_id": run_id,
                   "github_run_attempt": attempt,
                   "github_sha": sha,
@@ -857,6 +867,7 @@ jobs:
           {
             printf "## Unicode 18.0.0 independent curl/unzip reproduction\n\n"
             printf -- "- Status: **RUNNING**\n"
+            printf -- "- Execution ID: unicode18:%s:%s:%s\n" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$GITHUB_SHA"
             printf -- "- Run ID: %s / attempt %s\n" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
             printf -- "- Commit: %s\n" "$GITHUB_SHA"
             printf -- "- Ref: %s\n" "$GITHUB_REF"
@@ -957,6 +968,13 @@ jobs:
               raise SystemExit("shell evidence missing required fields: " + ",".join(sorted(missing)))
           if report["unicode_version"] != "18.0.0" or report["status"] not in ("SUPPORTED", "BLOCKED"):
               raise SystemExit("shell evidence has invalid version or status")
+          expected_execution_id = "unicode18:" + ":".join((
+              report["execution_environment"]["github_run_id"],
+              report["execution_environment"]["github_run_attempt"],
+              report["execution_environment"]["github_sha"],
+          ))
+          if report["execution_environment"].get("execution_id") != expected_execution_id:
+              raise SystemExit("shell evidence execution identity mismatch")
           if report["status"] == "SUPPORTED":
               if report["exit_code"] != 0 or len(report["file_comparisons"]) != 9:
                   raise SystemExit("supported shell evidence requires exit 0 and nine file comparisons")

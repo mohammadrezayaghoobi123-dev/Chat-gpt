@@ -7,7 +7,7 @@ import { verifyReviewerAssertion } from "./orchestrator-reviewer-identity.js";
 import { verifyMembershipRevocationTransition } from "./orchestrator-authorization-transition.js";
 import { verifyTenantMembershipAssertion } from "./orchestrator-membership-identity.js";
 import { createTenantDirectoryAdapters } from "./identity/tenant-directory-adapter.js";
-import { verifyExecutionStartPermit } from "./orchestrator-execution-permit.js";
+import { verifyExecutionStartPermit, verifyLeaseRenewalPermit } from "./orchestrator-execution-permit.js";
 import { isReconciliationEvidenceTimeValidAt, verifyReconciliationEvidence } from "./orchestrator-reconciliation-evidence.js";
 import { isReconciliationBlocked } from "./orchestrator-reconciliation-probe.js";
 import { verifyOwnerAssertion } from "./orchestrator-owner-assertion.js";
@@ -1745,6 +1745,112 @@ export class OrchestratorLedger extends DurableObject {
         );
       }
 
+      // Schema v26 consumes one Directory-signed Lease-renewal Permit in the
+      // same transaction as the Lease extension. This migration is deliberately
+      // append-only: legacy active Leases are not granted synthetic renewals.
+      const leaseRenewalMigrationBefore = sql.exec(
+        "SELECT version FROM orchestrator_schema_migrations WHERE version=26",
+      ).toArray()[0];
+      const leaseRenewalTableBefore = sql.exec(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name='orchestrator_lease_renewal_receipts'",
+      ).toArray()[0];
+      const leaseRenewalTriggersBefore = sql.exec(
+        "SELECT name FROM sqlite_master WHERE type='trigger' AND name IN (" +
+          "'orchestrator_lease_renewal_receipts_no_update'," +
+          "'orchestrator_lease_renewal_receipts_no_delete'," +
+          "'orchestrator_lease_renewal_receipts_no_replace'," +
+          "'orchestrator_lease_renewal_receipts_insert_guard')",
+      ).toArray();
+      if (leaseRenewalMigrationBefore &&
+          (!leaseRenewalTableBefore || leaseRenewalTriggersBefore.length !== 4)) {
+        throw fail("Ledger schema version 26 is missing required Lease-renewal receipt storage guards.", "LEDGER_SCHEMA_CORRUPT");
+      }
+      sql.exec(
+        "CREATE TABLE IF NOT EXISTS orchestrator_lease_renewal_receipts (" +
+          "lease_renewal_reservation_id TEXT PRIMARY KEY NOT NULL, " +
+          "permit_jti TEXT NOT NULL UNIQUE, " +
+          "request_digest TEXT NOT NULL CHECK(length(request_digest)=64 AND request_digest NOT GLOB '*[^0-9a-f]*'), " +
+          "permit_digest TEXT NOT NULL CHECK(length(permit_digest)=64 AND permit_digest NOT GLOB '*[^0-9a-f]*'), " +
+          "tenant_id TEXT NOT NULL, project_id TEXT NOT NULL, " +
+          "task_id TEXT NOT NULL REFERENCES orchestrator_tasks(task_id) ON DELETE RESTRICT, " +
+          "principal_id TEXT NOT NULL, membership_id TEXT NOT NULL, membership_version INTEGER NOT NULL CHECK(membership_version>0), " +
+          "worker_id TEXT NOT NULL, action TEXT NOT NULL CHECK(length(action) BETWEEN 1 AND 128), " +
+          "task_digest TEXT NOT NULL CHECK(length(task_digest)=64 AND task_digest NOT GLOB '*[^0-9a-f]*'), " +
+          "task_version INTEGER NOT NULL CHECK(task_version>0), task_state TEXT NOT NULL CHECK(task_state IN ('SCHEDULED','RUNNING','VERIFYING')), " +
+          "lease_generation INTEGER NOT NULL CHECK(lease_generation>0), observed_lease_until INTEGER NOT NULL CHECK(observed_lease_until>0), " +
+          "lease_ms INTEGER NOT NULL CHECK(lease_ms BETWEEN 1 AND 86400000), renewal_operation_id TEXT NOT NULL, " +
+          "renewed_lease_until INTEGER NOT NULL CHECK(renewed_lease_until>observed_lease_until), " +
+          "permit_issued_at INTEGER NOT NULL CHECK(permit_issued_at>0), permit_expires_at INTEGER NOT NULL CHECK(permit_expires_at>permit_issued_at), " +
+          "consumed_at INTEGER NOT NULL CHECK(consumed_at>0), " +
+          "UNIQUE(tenant_id,project_id,renewal_operation_id))",
+      );
+      sql.exec(
+        "CREATE INDEX IF NOT EXISTS orchestrator_lease_renewal_receipts_by_scope " +
+          "ON orchestrator_lease_renewal_receipts(tenant_id,project_id,task_id,consumed_at)",
+      );
+      sql.exec(
+        "CREATE TRIGGER IF NOT EXISTS orchestrator_lease_renewal_receipts_no_update " +
+          "BEFORE UPDATE ON orchestrator_lease_renewal_receipts " +
+          "BEGIN SELECT RAISE(ABORT, 'LEASE_RENEWAL_RECEIPT_IMMUTABLE'); END",
+      );
+      sql.exec(
+        "CREATE TRIGGER IF NOT EXISTS orchestrator_lease_renewal_receipts_no_delete " +
+          "BEFORE DELETE ON orchestrator_lease_renewal_receipts " +
+          "BEGIN SELECT RAISE(ABORT, 'LEASE_RENEWAL_RECEIPT_IMMUTABLE'); END",
+      );
+      sql.exec(
+        "CREATE TRIGGER IF NOT EXISTS orchestrator_lease_renewal_receipts_no_replace " +
+          "BEFORE INSERT ON orchestrator_lease_renewal_receipts " +
+          "WHEN EXISTS (" +
+            "SELECT 1 FROM orchestrator_lease_renewal_receipts " +
+            "WHERE lease_renewal_reservation_id=NEW.lease_renewal_reservation_id " +
+            "OR permit_jti=NEW.permit_jti " +
+            "OR (tenant_id=NEW.tenant_id AND project_id=NEW.project_id AND renewal_operation_id=NEW.renewal_operation_id)) " +
+          "BEGIN SELECT RAISE(ABORT, 'LEASE_RENEWAL_RECEIPT_IMMUTABLE'); END",
+      );
+      sql.exec(
+        "CREATE TRIGGER IF NOT EXISTS orchestrator_lease_renewal_receipts_insert_guard " +
+        "BEFORE INSERT ON orchestrator_lease_renewal_receipts " +
+        "WHEN NOT EXISTS (" +
+          "SELECT 1 FROM orchestrator_tasks t " +
+          "JOIN orchestrator_task_admission_receipts a ON a.task_id=t.task_id " +
+            "AND a.tenant_id=t.tenant_id AND a.project_id=t.project_id " +
+          "JOIN orchestrator_execution_leases l ON l.task_id=t.task_id " +
+            "AND l.tenant_id=t.tenant_id AND l.project_id=t.project_id " +
+          "WHERE t.task_id=NEW.task_id AND t.tenant_id=NEW.tenant_id AND t.project_id=NEW.project_id " +
+            "AND t.version=NEW.task_version AND t.state=NEW.task_state " +
+            "AND a.principal_id=NEW.principal_id AND a.membership_id=NEW.membership_id " +
+            "AND a.membership_version=NEW.membership_version AND a.action=NEW.action " +
+            "AND a.task_digest=NEW.task_digest " +
+            "AND COALESCE(json_extract(t.task_json,'$.executorId'),json_extract(t.task_json,'$.assignedAgentId'))=NEW.worker_id " +
+            "AND l.worker_id=NEW.worker_id AND l.lease_generation=NEW.lease_generation " +
+            "AND l.lease_until=NEW.renewed_lease_until) " +
+        "BEGIN SELECT RAISE(ABORT, 'LEASE_RENEWAL_RECEIPT_SCOPE_MISMATCH'); END",
+      );
+      const leaseRenewalMigration = sql.exec(
+        "SELECT version FROM orchestrator_schema_migrations WHERE version=26",
+      ).toArray()[0];
+      if (!leaseRenewalMigration) {
+        sql.exec(
+          "INSERT INTO orchestrator_schema_migrations (version, applied_at, description) VALUES (26, ?, ?)",
+          Date.now(),
+          "Consume Directory-signed Lease-renewal Permits atomically with Lease updates",
+        );
+      }
+      const leaseRenewalTable = sql.exec(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name='orchestrator_lease_renewal_receipts'",
+      ).toArray();
+      const leaseRenewalTriggers = sql.exec(
+        "SELECT name FROM sqlite_master WHERE type='trigger' AND name IN (" +
+          "'orchestrator_lease_renewal_receipts_no_update'," +
+          "'orchestrator_lease_renewal_receipts_no_delete'," +
+          "'orchestrator_lease_renewal_receipts_no_replace'," +
+          "'orchestrator_lease_renewal_receipts_insert_guard')",
+      ).toArray();
+      if (leaseRenewalTable.length !== 1 || leaseRenewalTriggers.length !== 4) {
+        throw fail("Ledger schema version 26 requires immutable Lease-renewal receipt storage and all integrity guards.", "LEDGER_SCHEMA_CORRUPT");
+      }
+
     });
   }
 
@@ -1770,6 +1876,7 @@ export class OrchestratorLedger extends DurableObject {
       "orchestrator_completion_review_receipts",
       "orchestrator_membership_authorization_fences",
       "orchestrator_membership_revocation_receipts",
+      "orchestrator_lease_renewal_receipts",
     ].every(name => tableNames.has(name));
     const reconciliationIndexOk = hasExpectedReconciliationIndex(this.ctx.storage.sql);
     const membershipFenceTriggers = sql.exec(
@@ -1784,6 +1891,14 @@ export class OrchestratorLedger extends DurableObject {
         "'orchestrator_membership_revocation_receipts_no_replace')",
     ).toArray();
     const membershipFenceIntegrity = membershipFenceTriggers.length === 8;
+    const leaseRenewalReceiptTriggers = sql.exec(
+      "SELECT name FROM sqlite_master WHERE type='trigger' AND name IN (" +
+        "'orchestrator_lease_renewal_receipts_no_update'," +
+        "'orchestrator_lease_renewal_receipts_no_delete'," +
+        "'orchestrator_lease_renewal_receipts_no_replace'," +
+        "'orchestrator_lease_renewal_receipts_insert_guard')",
+    ).toArray();
+    const leaseRenewalReceiptIntegrity = leaseRenewalReceiptTriggers.length === 4;
     const completionReviewLeases = tableNames.has("orchestrator_completion_review_leases");
     const completionReviewReceipts = tableNames.has("orchestrator_completion_review_receipts");
     const reviewRequestColumns = new Set(
@@ -1793,8 +1908,9 @@ export class OrchestratorLedger extends DurableObject {
     const completionReviewChallengeNonce = reviewRequestColumns.has("challenge_nonce");
     return {
       ok: Number(result.ok) === 1 && requiredTablesOk && reconciliationIndexOk &&
-        completionReviewChallengeNonce && completionReviewReceipts && membershipFenceIntegrity,
-      schemaVersion: 25,
+        completionReviewChallengeNonce && completionReviewReceipts && membershipFenceIntegrity &&
+        leaseRenewalReceiptIntegrity,
+      schemaVersion: 26,
       storage: {
         requiredTables: requiredTablesOk,
         completionReviewLeases,
@@ -1802,6 +1918,8 @@ export class OrchestratorLedger extends DurableObject {
         membershipAuthorizationFences: tableNames.has("orchestrator_membership_authorization_fences"),
         membershipRevocationReceipts: tableNames.has("orchestrator_membership_revocation_receipts"),
         membershipFenceIntegrity,
+        leaseRenewalReceipts: tableNames.has("orchestrator_lease_renewal_receipts"),
+        leaseRenewalReceiptIntegrity,
         completionReviewChallengeNonce,
         reconciliationIndex: reconciliationIndexOk,
       },

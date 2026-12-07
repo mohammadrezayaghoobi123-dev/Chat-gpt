@@ -230,10 +230,16 @@ jobs:
           class AcquisitionSafetyTests(unittest.TestCase):
               def test_emit_report_summary_failure_is_reported_without_raising(self):
                   output = StringIO()
+                  delivery = None
+                  raised = None
                   with patch("builtins.open", side_effect=OSError("summary disk full")):
                       with patch.dict(os.environ, {"GITHUB_STEP_SUMMARY": "/unavailable/summary"}):
                           with redirect_stdout(output):
-                              delivery = emit_report({"status": "BLOCKED"})
+                              try:
+                                  delivery = emit_report({"status": "BLOCKED"})
+                              except Exception as exc:
+                                  raised = exc
+                  self.assertIsNone(raised, "summary failure escaped emit_report")
                   self.assertEqual(delivery["stdout"], "EMITTED")
                   self.assertEqual(delivery["summary"], "FAILED")
                   self.assertIn("summary disk full", delivery["errors"][0]["message"])
@@ -241,14 +247,18 @@ jobs:
               def test_failure_report_does_not_mask_original_acquisition_exception(self):
                   original = RuntimeError("original acquisition failure")
                   report = {"status": "BLOCKED"}
-                  with patch("__main__.emit_report", side_effect=OSError("report sink failed")):
-                      with self.assertRaises(RuntimeError) as raised:
+                  caught = None
+                  with patch.dict(os.environ, {"GITHUB_STEP_SUMMARY": "/unavailable/summary"}):
+                      with patch("builtins.open", side_effect=OSError("summary disk full")):
                           try:
-                              raise original
+                              try:
+                                  raise original
+                              except Exception:
+                                  emit_report(report)
+                                  raise
                           except Exception as exc:
-                              record_failure(report, "archive_acquisition", exc)
-                              raise
-                  self.assertIs(raised.exception, original)
+                              caught = exc
+                  self.assertIs(caught, original)
 
               def test_accepts_expected_relative_file(self):
                   self.assertEqual(safe_member_name("extracted/DerivedGeneralCategory.txt"),

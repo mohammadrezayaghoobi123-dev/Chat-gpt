@@ -38,12 +38,15 @@ This list is a preservation baseline, not a claim that all capabilities are impl
 
 ## Current verified project position
 
-- Cross-repository capability registry exists as a draft in PR #606.
-- PR #599 → #600 → #603 → #561 is a stacked candidate chain, not four independent merge candidates.
-- PR #603 and #561 contain an OpenClaw/external-runtime exclusion conflict with the preserved architecture baseline.
-- Backend PR #2 and #19 remain open drafts; Backend main's PROJECT_STATE.md is a placeholder and capabilities.yml is not a full product inventory.
-- MCP Hub PR #58 and #55 remain open drafts. Semantic search is disputed/unavailable in the candidate backend path; do not silently narrow the intended capability.
-- PR #5 and #12–17 in MCP Hub remain read-only and outside the current write scope.
+- Cross-repository capability registry and continuity records exist as draft artifacts on PR #606; they are evidence carriers, not runtime implementation.
+- Chat-gpt PR #599 → #600 → #603 → #561 is an ancestry-aligned stacked candidate chain; #603 and #561 remain Open/Draft/unmerged.
+- OpenClaw scope is reconciled on candidate branches under MB-DEC-009: optional/deferred, no active runtime. Removed bootstrap/install/watchdog assets remain a separate item-by-item restoration assessment, not a cancellation of the adapter capability.
+- Chat-gpt PR #605 exact head is `e1dca717f5568c76504167bc40fd6d6db39fe2bd` and its Connector CI, Full History and Allowlist Integrity workflows pass; Staging smoke is skipped.
+- Chat-gpt PR #608 exact head is `a41ff5ddc838ec29b89312198a7066c3091adc9e`; against current #605 head it is 77 ahead / 48 behind, with eight overlapping Ledger/test paths. Its exact-head Connector CI fails four Lease-renewal reservation tests (345/349 Vitest passed); Staging smoke is skipped. Do not merge or mechanically rebase it.
+- Backend PR #2 and #19 remain Open/Draft; Backend main's PROJECT_STATE.md is a placeholder and capabilities.yml is not a full product inventory.
+- Backend PR #20 is a design-only semantic-search proposal, one commit ahead of its recorded PR #19 base; the intervening #19 change is documentation-only.
+- MCP Hub PR #58 and #55 remain Open/Draft. Hub #58 runtime types/tools now support keyword/hybrid only, but README/API-contract documentation still advertises semantic; Backend semantic mode remains HTTP 501. Preserve semantic as a required capability, not a delivered one.
+- Backend BrainEntry still uses a shared service token without authenticated Tenant identity or database-enforced Tenant ownership/isolation.
 - No complete end-to-end Master Brain workflow or Production readiness is established by this snapshot.
 
 ## Hard constraints

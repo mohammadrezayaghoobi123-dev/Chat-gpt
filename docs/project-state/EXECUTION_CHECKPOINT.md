@@ -127,3 +127,17 @@ Next: verify the next exact-head scan after this checkpoint; then finalize the t
 - Backend PR #19 `infra/src/index.js` lines 364–420: semantic mode returns HTTP 501; keyword uses ILIKE; hybrid combines ILIKE, PostgreSQL full-text `to_tsvector`/ `plainto_tsquery`, and tag substring matching. No embedding/vector semantic retrieval is established.
 - MCP Hub PR #58 head `76cce4d93e160a5c052b4a3106bc4616d10eb2e3` remains OPEN / DRAFT / unmerged. Its `brain_search` tool schema and SearchResult type expose keyword/hybrid, but BrainClient.search still accepts semantic; README and `CONTRACTS/api_contract.md` still advertise semantic. PR #55 records the owner-decision boundary. Do not merge or modify the protected contract without owner approval.
 - Hub PR #58's pinned Backend integration run demonstrates compatibility with the candidate Backend branch, not deployed connectivity or semantic retrieval.
+
+
+## Live continuation checkpoint — 2026-12-07
+
+- Current PR #606 head after evidence-only revalidation updates: `92a563cb0792e129d0a33d2732d223ffa01f8b6b`.
+- PR #606 remains OPEN / DRAFT / UNMERGED, based on Main `c17d5385a62d2d1ea3be7ff7577b52be7ffafb8b`; changed-file count is now 10, all documentation.
+- Added and read back `docs/project-state/LIVE_REVALIDATION_2026-12-07.md` (blob `f62b060802053898a8f349529739150cd13ee53d`). It records live PR refs, OpenClaw source removals, stale PR metadata/body discrepancies, the exact-head Full History result on the preceding SHA, and the semantic-search cross-repository contract mismatch.
+- Full History Secret Scan run `47723117910` on prior exact head `a22e08e15ba2bcd922e14d0e4561574c2cdfda29` failed closed with six historical baseline findings after 7,411 commits. Merge-resolution coverage was complete (204 merges, 203 eligible, 0 unsupported, 0 unscanned). Findings are pinned to historical test/metadata coordinates; logs did not expose matched secret material.
+- A Full History run `47759280958` was observed IN_PROGRESS on intermediate commit `d48efd4babc83f5a109878f6496f54a703f51b5b`. No workflow run was returned for the latest head `92a563cb0792e129d0a33d2732d223ffa01f8b6b` at the time of this checkpoint. Do not treat either as a PASS for the latest head.
+- Semantic Search remains PRESERVED / NOT_ESTABLISHED: Backend PR #19 returns 501 for semantic; Hub PR #58 exposes keyword/hybrid only while README and API contract still advertise semantic. No protected contract was changed.
+- OpenClaw remains PRESERVED_OPTIONAL / DEFERRED / NOT_ESTABLISHED. PR #603 removes 12 prior OpenClaw architecture/bootstrap/devcontainer files; PR #561 current dashboard model/tests preserve the optional adapter. Restoration is not automatic and requires an atomic, tested proposal.
+- No Main, Production, protected runtime contract, secret, live resource, deployment, or merge was changed or authorized.
+- Next: revalidate latest exact-head workflow evidence; reconcile PR #561/#584 descriptions and refs; refresh registry candidate SHAs; continue Backend/MCP Hub tenant isolation and missing-tool audit; then define atomic implementation units. Keep all PRs Draft/Open.
+

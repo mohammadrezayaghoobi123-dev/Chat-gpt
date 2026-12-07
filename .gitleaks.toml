@@ -357,7 +357,7 @@ condition = "AND"
 commits = ["3694e1ada1f02acead5eba2e3343153489c00f60"]
 paths = ['^docs/project-state/LIVE_REVALIDATION_2026-12-07\.md$']
 regexTarget = "secret"
-regexes = ['^3ca59b1b1463ec99c383810a7016deeefae43e69
+regexes = ['^3ca59b1b1463ec99c383810a7016deeefae43e69$']
 
 ]
 
@@ -377,7 +377,7 @@ condition = "AND"
 commits = ["b571508615f5527871083100ec08c68d764e88fe"]
 paths = ['^security/tests/test_gitleaks_allowlist_integrity\.py$']
 regexTarget = "secret"
-regexes = ['^da274eb8ed472c543465205384df0572f37f6c0f
+regexes = ['^da274eb8ed472c543465205384df0572f37f6c0f$']
 
 ]
 
@@ -388,5 +388,5 @@ condition = "AND"
 commits = ["b571508615f5527871083100ec08c68d764e88fe"]
 paths = ['^security/tests/test_gitleaks_allowlist_integrity\.py$']
 regexTarget = "secret"
-regexes = ['^da274eb8ed472c543465205384df0572f37f6c0f
+regexes = ['^da274eb8ed472c543465205384df0572f37f6c0f$']
 ]

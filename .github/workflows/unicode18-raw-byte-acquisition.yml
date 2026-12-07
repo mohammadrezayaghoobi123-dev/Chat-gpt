@@ -1151,18 +1151,25 @@ jobs:
             if [ "$rc" -eq 0 ]; then result=SUPPORTED; else result=BLOCKED; fi
             printf "\n- Final independent-shell status: **%s** (exit %s)\n" "$result" "$rc" >> "$summary"
             summary_rc=$?
-            python3 - "$report_path" "$tmp/transfers.tsv" "$tmp/files.tsv" "$tmp/metrics.tsv" "$structure_test_status" "$result" "$rc" "$stage" "$summary_rc" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$GITHUB_SHA" "$GITHUB_REF" "$summary" <<'PY'
+            python3 - "$report_path" "$tmp/transfers.tsv" "$tmp/files.tsv" "$tmp/metrics.tsv" "$tmp/record-metrics.jsonl" "$structure_test_status" "$result" "$rc" "$stage" "$summary_rc" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$GITHUB_SHA" "$GITHUB_REF" "$summary" <<'PY'
           import json
           import os
           import sys
           import tempfile
 
-          output, transfers_path, files_path, metrics_path, scanner_test_status, status, exit_code, stage, summary_rc, run_id, attempt, sha, ref, summary_path = sys.argv[1:]
+          output, transfers_path, files_path, metrics_path, record_metrics_path, scanner_test_status, status, exit_code, stage, summary_rc, run_id, attempt, sha, ref, summary_path = sys.argv[1:]
 
           def read_tsv(path):
               try:
                   with open(path, "r", encoding="utf-8", newline="") as source:
                       return [line.rstrip("\n").split("\t") for line in source if line.strip()]
+              except FileNotFoundError:
+                  return []
+
+          def read_jsonl(path):
+              try:
+                  with open(path, "r", encoding="utf-8") as source:
+                      return [json.loads(line) for line in source if line.strip()]
               except FileNotFoundError:
                   return []
 
@@ -1191,6 +1198,7 @@ jobs:
               "transfer_records": read_tsv(transfers_path),
               "file_comparisons": read_tsv(files_path),
               "raw_structure_metrics": read_tsv(metrics_path),
+              "raw_record_metrics": read_jsonl(record_metrics_path),
               "structural_scanner_tests": scanner_test_status,
               "summary_markdown": summary_text,
           }
@@ -1321,6 +1329,190 @@ jobs:
               $bom_text, $bom_truncated, $crlf, $lf, $cr, $profile,
               $line_count, $max_line, $final, $nul_count
           ), "\n";
+          PERL
+          }
+
+          measure_records() {
+            local label="$1"
+            local file_path="$2"
+            perl - "$label" "$file_path" <<'PERL'
+          use strict;
+          use warnings;
+          use bytes;
+          use JSON::PP;
+
+          my ($path, $file_path) = @ARGV;
+          open my $handle, "<:raw", $file_path or die "cannot open record metrics input: $!";
+          local $/;
+          my $data = <$handle>;
+          $data = "" unless defined $data;
+          close $handle or die "cannot close record metrics input: $!";
+
+          my %property_files = map { $_ => 1 } qw(
+              PropList.txt
+              DerivedCoreProperties.txt
+              DerivedAge.txt
+              DerivedGeneralCategory.txt
+              DerivedNormalizationProps.txt
+          );
+          my $kind = $property_files{$path} ? "property_intervals"
+                   : $path eq "UnicodeData.txt" ? "unicode_data_records"
+                   : $path eq "CaseFolding.txt" ? "case_folding_records"
+                   : $path eq "NormalizationTest.txt" ? "normalization_test_records"
+                   : "release_metadata";
+
+          my @lines = length($data) ? split(/\r\n|\r|\n/, $data, -1) : ();
+          pop @lines if length($data) && $data =~ /(?:\r\n|\r|\n)\z/;
+
+          my %result = (
+              format_kind => $kind,
+              physical_line_count => scalar(@lines),
+              record_count => 0,
+              blank_line_count => 0,
+              comment_only_line_count => 0,
+              directive_line_count => 0,
+              inline_comment_record_count => 0,
+              field_count_histogram => {},
+              range_record_count => 0,
+              max_record_byte_length => 0,
+              incomplete_record_count => 0,
+          );
+          my (%property_counts, %status_counts, %mapping_max_code_points, %mapping_max_bytes, %field_histogram);
+          my @column_max_code_points = (0, 0, 0, 0, 0);
+          my @column_max_bytes = (0, 0, 0, 0, 0);
+          my ($first_marker_count, $last_marker_count) = (0, 0);
+          my ($decomposition_max_code_points, $decomposition_max_bytes) = (0, 0);
+
+          sub trim_bytes {
+              my ($value) = @_;
+              $value =~ s/\A[ \t\f\v]+//;
+              $value =~ s/[ \t\f\v]+\z//;
+              return $value;
+          }
+
+          sub ascii_label {
+              my ($value) = @_;
+              return $value =~ /[^\x00-\x7F]/ ? "NON_ASCII" : $value;
+          }
+
+          for my $line (@lines) {
+              my $stripped = trim_bytes($line);
+              if ($stripped eq "") {
+                  $result{blank_line_count}++;
+                  next;
+              }
+              if (index($stripped, "#") == 0) {
+                  $result{comment_only_line_count}++;
+                  next;
+              }
+              if ($path eq "NormalizationTest.txt" && index($stripped, "@") == 0) {
+                  $result{directive_line_count}++;
+                  next;
+              }
+
+              my $has_comment = index($line, "#") >= 0;
+              my ($payload) = split(/#/, $line, 2);
+              $payload = trim_bytes($payload);
+              if ($payload eq "") {
+                  $result{comment_only_line_count}++;
+                  next;
+              }
+              $result{inline_comment_record_count}++ if $has_comment;
+              $result{record_count}++;
+              my $payload_length = length($payload);
+              $result{max_record_byte_length} = $payload_length
+                  if $payload_length > $result{max_record_byte_length};
+
+              my @fields = map { trim_bytes($_) } split(/;/, $payload, -1);
+              if (($path eq "CaseFolding.txt" || $path eq "NormalizationTest.txt")
+                  && @fields && $fields[-1] eq "") {
+                  pop @fields;
+              }
+              my $field_count = scalar(@fields);
+              $field_histogram{$field_count}++;
+
+              if ($property_files{$path}) {
+                  $result{range_record_count}++ if @fields && index($fields[0], "..") >= 0;
+                  if (@fields >= 2 && $fields[1] ne "") {
+                      my $property = ascii_label($fields[1]);
+                      $property_counts{$property}++;
+                  } else {
+                      $result{incomplete_record_count}++;
+                  }
+              }
+              elsif ($path eq "UnicodeData.txt") {
+                  if (@fields >= 2) {
+                      $first_marker_count++ if $fields[1] =~ /, First>\z/;
+                      $last_marker_count++ if $fields[1] =~ /, Last>\z/;
+                  }
+                  if (@fields >= 6 && $fields[5] ne "") {
+                      my @sequence = split(/\s+/, $fields[5]);
+                      if (@sequence && $sequence[0] =~ /\A<.*>\z/) {
+                          shift @sequence;
+                      }
+                      $decomposition_max_code_points = scalar(@sequence)
+                          if scalar(@sequence) > $decomposition_max_code_points;
+                      $decomposition_max_bytes = length($fields[5])
+                          if length($fields[5]) > $decomposition_max_bytes;
+                  }
+                  $result{incomplete_record_count}++ if $field_count != 15;
+              }
+              elsif ($path eq "CaseFolding.txt") {
+                  if (@fields >= 3) {
+                      my $status = ascii_label($fields[1]);
+                      $status_counts{$status}++;
+                      my @mapping = grep { $_ ne "" } split(/\s+/, $fields[2]);
+                      my $mapping_count = scalar(@mapping);
+                      $mapping_max_code_points{$status} = $mapping_count
+                          if !exists($mapping_max_code_points{$status})
+                          || $mapping_count > $mapping_max_code_points{$status};
+                      my $mapping_bytes = length($fields[2]);
+                      $mapping_max_bytes{$status} = $mapping_bytes
+                          if !exists($mapping_max_bytes{$status})
+                          || $mapping_bytes > $mapping_max_bytes{$status};
+                  } else {
+                      $result{incomplete_record_count}++;
+                  }
+              }
+              elsif ($path eq "NormalizationTest.txt") {
+                  if ($field_count < 5) {
+                      $result{incomplete_record_count}++;
+                      next;
+                  }
+                  for my $index (0..4) {
+                      my @sequence = grep { $_ ne "" } split(/\s+/, $fields[$index]);
+                      my $sequence_count = scalar(@sequence);
+                      $column_max_code_points[$index] = $sequence_count
+                          if $sequence_count > $column_max_code_points[$index];
+                      my $sequence_bytes = length($fields[$index]);
+                      $column_max_bytes[$index] = $sequence_bytes
+                          if $sequence_bytes > $column_max_bytes[$index];
+                  }
+              }
+          }
+
+          $result{field_count_histogram} = { map { "$_" => $field_histogram{$_} } sort { $a <=> $b } keys %field_histogram };
+          if ($property_files{$path}) {
+              $result{property_value_counts} = { map { $_ => $property_counts{$_} } sort keys %property_counts };
+              $result{distinct_property_value_count} = scalar(keys %property_counts);
+          }
+          elsif ($path eq "UnicodeData.txt") {
+              $result{first_marker_count} = $first_marker_count;
+              $result{last_marker_count} = $last_marker_count;
+              $result{decomposition_max_code_points} = $decomposition_max_code_points;
+              $result{decomposition_max_bytes} = $decomposition_max_bytes;
+          }
+          elsif ($path eq "CaseFolding.txt") {
+              $result{status_counts} = { map { $_ => $status_counts{$_} } sort keys %status_counts };
+              $result{mapping_max_code_points_by_status} = { map { $_ => $mapping_max_code_points{$_} } sort keys %mapping_max_code_points };
+              $result{mapping_max_bytes_by_status} = { map { $_ => $mapping_max_bytes{$_} } sort keys %mapping_max_bytes };
+          }
+          elsif ($path eq "NormalizationTest.txt") {
+              $result{column_max_code_points} = \@column_max_code_points;
+              $result{column_max_bytes} = \@column_max_bytes;
+          }
+
+          print JSON::PP->new->canonical->ascii->encode(\%result), "\n";
           PERL
           }
 
@@ -1491,6 +1683,8 @@ jobs:
             cmp --silent "$tmp/direct/$path" "$tmp/member/$path"
             stage="structure_metrics:$path"
             measure_structure "$path" "$tmp/direct/$path" >> "$tmp/metrics.tsv"
+            stage="record_metrics:$path"
+            measure_records "$path" "$tmp/direct/$path" >> "$tmp/record-metrics.jsonl"
             direct_size="$(wc -c < "$tmp/direct/$path" | tr -d ' ')"
             direct_sha="$(sha256sum "$tmp/direct/$path" | cut -d ' ' -f 1)"
             member_size="$(wc -c < "$tmp/member/$path" | tr -d ' ')"
@@ -1518,7 +1712,7 @@ jobs:
               "schema_version", "unicode_version", "status", "exit_code",
               "failed_stage", "execution_environment", "summary_append_status",
               "transfer_records", "file_comparisons", "raw_structure_metrics",
-              "structural_scanner_tests", "summary_markdown", "finalizer",
+              "raw_record_metrics", "structural_scanner_tests", "summary_markdown", "finalizer",
           }
           missing = required.difference(report)
           if missing:
@@ -1541,6 +1735,9 @@ jobs:
               metric_paths = {record[1] for record in report["raw_structure_metrics"] if len(record) == 15 and record[0] == "STRUCTURE"}
               if comparison_paths != metric_paths:
                   raise SystemExit("shell structure measurements do not cover the same nine files")
+              record_metric_paths = {record.get("relative_path") for record in report["raw_record_metrics"]}
+              if len(report["raw_record_metrics"]) != 9 or comparison_paths != record_metric_paths:
+                  raise SystemExit("shell record metrics do not cover the same nine files")
               if report["finalizer"].get("temporary_cleanup_status") != "REMOVED":
                   raise SystemExit("supported shell evidence requires confirmed temporary cleanup")
               if report["finalizer"].get("report_generation_status") != "WRITTEN":

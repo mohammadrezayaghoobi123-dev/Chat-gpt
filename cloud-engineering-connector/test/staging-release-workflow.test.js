@@ -10,22 +10,30 @@ const wrangler = readFileSync(new URL("../wrangler.toml", import.meta.url), "utf
 const worker = readFileSync(new URL("../worker.js", import.meta.url), "utf8");
 const contract = readFileSync(new URL("../staging-release-contract.js", import.meta.url), "utf8");
 
-test("Staging release is manual-only, main-only, and never deploys Production", () => {
+test("Staging release is manual-only, PR-candidate-only, and never deploys Production", () => {
   assert.match(workflow, /^on:\n  workflow_dispatch:/m);
   assert.doesNotMatch(workflow, /^  pull_request:/m);
   assert.doesNotMatch(workflow, /^  push:/m);
-  assert.match(workflow, /github\.ref == 'refs\/heads\/main'/);
+  assert.match(workflow, /github\.ref != 'refs\/heads\/main'/);
+  assert.match(workflow, /pull-requests: read/);
   assert.match(workflow, /wrangler deploy --env staging --config wrangler\.toml/);
   assert.doesNotMatch(workflow, /wrangler deploy --env production/i);
   assert.doesNotMatch(workflow, /wrangler deploy --config wrangler\.toml\s*$/m);
 });
 
-test("Staging requires exact main SHA and explicit positive confirmation", () => {
+test("Staging requires exact PR number, exact candidate SHA, and explicit positive confirmation", () => {
+  assert.match(workflow, /candidate_pr_number:/);
+  assert.match(workflow, /expected_candidate_sha:/);
   assert.match(workflow, /confirm_staging_only:/);
   assert.match(workflow, /default: false/);
   assert.match(workflow, /inputs\.confirm_staging_only == true/);
-  assert.match(workflow, /EXPECTED_MAIN_SHA/);
-  assert.match(workflow, /process\.env\.EXPECTED_MAIN_SHA, process\.env\.GITHUB_SHA/);
+  assert.match(workflow, /EXPECTED_CANDIDATE_SHA/);
+  assert.match(workflow, /process\.env\.EXPECTED_CANDIDATE_SHA, process\.env\.GITHUB_SHA/);
+  assert.match(workflow, /pull\.head\?\.sha, sha/);
+  assert.match(workflow, /pull\.head\?\.ref, process\.env\.GITHUB_REF_NAME/);
+  assert.match(workflow, /pull\.state, 'open'/);
+  assert.match(workflow, /pull\.merged, false/);
+  assert.match(workflow, /pull\.head\?\.repo\?\.full_name, process\.env\.GITHUB_REPOSITORY/);
 });
 
 test("Cloudflare credentials are step-scoped and absent from install, test, and audit steps", () => {

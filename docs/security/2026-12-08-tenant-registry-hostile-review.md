@@ -236,21 +236,11 @@ Required correction:
 
 Required tests: tenant activation after snapshot is deferred; suspension after snapshot is skipped; page sequence remains stable; run summary reports exact counts.
 
-## 3. Required design amendments before approval
+## 3. First hostile-review disposition
 
-The engineered design is materially stronger than the original proposal, but it is not yet internally complete. Resolve B9-HR-08 through B9-HR-21 in the design document, then run a second hostile review against the amended revision.
+The first hostile review found B9-HR-08 through B9-HR-21. Those findings were treated as blocking design defects, not implementation tasks. Their required corrections were incorporated into subsequent documentation-only commits and then re-reviewed against the final design SHA recorded in Section 6.
 
-The minimum blocking corrections are:
-1. Cross-window unresolved-operation fencing.
-2. Explicit operation-root/attempt-row model and terminal no-effect taxonomy.
-3. Permit signing recovery across key rotation.
-4. Atomic scheduler run + snapshot + operation admission.
-5. Separate catalog_revision and tenant_revision.
-6. Append-only audit coverage for every security-relevant aggregate transition.
-7. Explicit role/permission matrix.
-8. Delayed-delivery-safe not-accepted proof.
-9. Transactional key-policy revocation checks.
-10. Explicit run/operation/permit/outbox state machines and retry limits.
+The final review does not infer that the future runtime implements these controls. All controls remain design requirements and must be proven by RED tests and exact-head evidence after owner approval.
 
 ## 4. Expanded RED test inventory
 
@@ -274,10 +264,73 @@ The original 20 REG-* contracts remain mandatory. Add:
 
 Every test must be observed failing before the relevant implementation. None has been run as part of this design-only PR.
 
-## 5. Decision
+## 5. Superseded first-pass decision
 
-<badge>DESIGN_CHANGES_REQUIRED</badge>
+The first-pass DESIGN_CHANGES_REQUIRED status is superseded by the final re-review below. It remains correct that no runtime implementation or operational action is authorized.
 
-The engineered design is not approved for implementation. No runtime code, RED test implementation, secrets, bindings, tenant enrollment, Cron, Staging/Production mutation, merge, or deployment is authorized.
 
-Approval can be requested only after the blocking design corrections are incorporated and a second hostile review reports no unresolved critical/high design findings. Any remaining owner decisions must be shown explicitly rather than guessed.
+## 6. Second hostile review — final engineered revision
+
+Reviewed design SHA: 15fb4966291e2a373cc16deea4f742da44b7031b  
+Reviewed implementation baseline: 7ce3a019b1906d729fb6c335df83a1ec3cdbf53f  
+PR #612 head at review: 15fb4966291e2a373cc16deea4f742da44b7031b  
+Review scope: document-level adversarial review only; no runtime code or executable tests were added.
+
+### 6.1 Closure matrix
+
+| Finding | Final disposition | Evidence in design |
+|---|---|---|
+| B9-HR-08 Cross-window unknown operation | Resolved | Dispatch-active fence spans all scheduled windows; later operation cannot receive a permit while earlier operation is active |
+| B9-HR-09 Permit attempt / operation uniqueness | Resolved | Stable operation root plus append-only parent and page attempt identities; no-effect receipts and expiry barrier required |
+| B9-HR-10 Signer recovery and key rotation | Resolved as a protocol; rollout remains gated | Reserved permit claims, deterministic re-signing, drain_only key state, revocation_pending and downstream policy acknowledgement |
+| B9-HR-11 Atomic run/snapshot/operation admission | Resolved | One Registry transaction creates run, immutable snapshot, and up to 500 operation roots |
+| B9-HR-12 Catalog vs tenant revision | Resolved | catalog_revision is global; tenant_revision is per tenant; snapshot and permit bind the correct one |
+| B9-HR-13 Audit coverage | Resolved | Append-only events cover tenant, pause, run, operation, permit, outbox, receipt, and adjudication transitions |
+| B9-HR-14 Scheduler privilege separation | Resolved | Explicit tenant_operator, scheduler, auditor, provisioning_verifier, and permit_signer role matrix |
+| B9-HR-15 Delayed delivery / not-accepted race | Resolved | Not-accepted requires permit expiry + clock skew + delivery grace and downstream high-water advancement |
+| B9-HR-16 Retention and storage exhaustion | Resolved as fail-closed policy; capacity value remains an owner gate | Permanent compact operation tombstones and audit events; measured storage budget and admission threshold required |
+| B9-HR-17 Assertion key revocation race | Resolved | Durable key-policy metadata is revalidated in the same Registry transaction as JTI consumption and mutation |
+| B9-HR-18 Semantic replay and JTI semantics | Resolved | Fresh JTI exact replay is consumed and audited; previously consumed JTI always rejects |
+| B9-HR-19 Attestation expiry semantics | Resolved by explicit v1 default | Historical provenance while active; fresh attestation for activation/resume; verifier compromise enters evidence_review |
+| B9-HR-20 State machines and retry bounds | Resolved | Run, operation, permit, Registry outbox, Directory parent/page, and retry ceilings are explicit |
+| B9-HR-21 Snapshot scope and fairness | Resolved | Full approved scope snapshot; 500 operation roots, 50 dispatch cap, deterministic fairness and exact deferred/skipped dispositions |
+| B9-HR-22 Directory acceptance crash recovery and pagination | Resolved | Permit JTI + operation root + attempt + outbox + event are atomic; page child IDs bind parent attempt/page attempt/cursor; durable continuation |
+| B9-HR-23 Permit-key revocation propagation | **Open implementation gate** | Registry revocation is not claimed effective until TenantDirectory acknowledges the new verifier-policy revision; bounded propagation must be demonstrated |
+| B9-HR-24 Suspension/retirement drain | Resolved | Final suspended/retired state waits for operation terminal receipts, not merely permit acceptance |
+| B9-HR-25 Global pause semantics | Resolved | Pause blocks new permits; already accepted work continues and is not falsely reported cancelled |
+| B9-HR-26 Run capacity/fairness | Resolved | Snapshot contains up to 500; run creates bounded roots and dispatches at most 50 using deterministic fair ordering |
+| B9-HR-27 Event sequence integrity | Resolved | Aggregate revision ordering plus append-only UPDATE/DELETE/REPLACE rejection tests |
+| B9-HR-28 Snapshot immutability | Resolved | Snapshot header/items are immutable; expiry is derived from timestamps, not a mutable header state |
+| B9-HR-29 Page-level retry identity | Resolved | Child operation ID includes parent attempt, page sequence, page attempt, and cursor digest |
+
+### 6.2 Remaining mandatory owner/implementation gates
+
+These are not permission to start implementation. They must be resolved or evidenced before the corresponding runtime component can be enabled:
+
+1. Identify and approve the authoritative provisioning verifier, evidence source, and trust owner.
+2. Pin the scheduled-window cadence and scheduler namespace policy. Cron remains out of scope.
+3. Measure and approve the SQLite storage budget, hard admission threshold, and diagnostic retention; permanent tombstones and audit events remain retained.
+4. Bind real operator identities to the role matrix and decide whether retirement/adjudication requires dual control.
+5. Define evidence and authorization for operator adjudication of long-lived unknown/partial operations.
+6. Pin snapshot TTL, snapshot cap, permit lifetime, clock skew, delivery grace, concurrency, retry ceilings, and page continuation batch size using capacity and failure-injection evidence.
+7. Demonstrate a bounded, fail-closed permit-key policy propagation/acknowledgement mechanism across every TenantDirectory verifier. Until then, permit signing and Registry fan-out remain disabled.
+8. Select and test the Directory durable continuation mechanism (Durable Object alarm or existing durable dispatcher) without enabling Cron.
+
+### 6.3 Residual risk and evidence boundary
+
+The design deliberately does not claim:
+- cross-Durable-Object ACID transactions;
+- exactly-once network delivery;
+- instantaneous permit-key revocation before downstream verifier acknowledgement;
+- cancellation of work already accepted by TenantDirectory;
+- success based only on timeout, lease expiry, missing response, or a status label.
+
+No RED test has yet been implemented or executed. The 20 original REG-* tests and all added REG-* contracts are future requirements. The latest GitHub workflow observation for the design head showed Full History Secret Scan pending; no passing result is claimed here. The change is documentation-only.
+
+## 7. Final review decision
+
+<badge color="success">DESIGN_READY_FOR_OWNER_APPROVAL</badge>
+
+The second hostile review found no remaining unresolved critical/high design contradiction in the protocol itself. B9-HR-23 and the other items in Section 6.2 remain hard pre-implementation/enablement gates requiring concrete evidence and owner decisions.
+
+This is approval readiness for the design document only. It is not approval to create RED tests, implement TenantRegistry runtime, provision keys/secrets, add bindings, enroll tenants, enable Cron, mutate Staging/Production, merge, or deploy. Those actions remain blocked pending the user's explicit approval and the separately listed gates.

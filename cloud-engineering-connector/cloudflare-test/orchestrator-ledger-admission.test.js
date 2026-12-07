@@ -459,41 +459,62 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
 
   it("rechecks verify-only key grace at the transaction commit boundary", async () => {
     const fixture = await makeAdmissionFixture();
-    const before = Date.now();
-    const graceDeadline = before + 1_000;
     const rotated = await addActiveAdmissionKey(fixture, {
       status: "verify_only",
-      verifyOnlyUntil: graceDeadline,
+      verifyOnlyUntil: Date.now() + 60_000,
+    });
+    const graceDeadline = Date.now() + 750;
+    const statusSet = JSON.parse(rotated.keyStatus);
+    statusSet.test.verifyOnlyUntil = graceDeadline;
+    rotated.keyStatus = JSON.stringify(statusSet);
+    const signaturePart = fixture.grant.split(".")[3];
+    const normalizedSignature = signaturePart.replace(/-/g, "+").replace(/_/g, "/");
+    const signatureBinary = atob(
+      normalizedSignature + "=".repeat((4 - normalizedSignature.length % 4) % 4),
+    );
+    const targetSignature = Uint8Array.from(
+      signatureBinary,
+      character => character.charCodeAt(0),
+    );
+    const originalVerify = crypto.subtle.verify.bind(crypto.subtle);
+    let delayed = false;
+    const verify = vi.spyOn(crypto.subtle, "verify").mockImplementation(async (
+      algorithm, key, signature, data,
+    ) => {
+      const isAdmissionGrantSignature = signature instanceof Uint8Array &&
+        signature.length === targetSignature.length &&
+        signature.every((byte, index) => byte === targetSignature[index]);
+      const valid = await originalVerify(algorithm, key, signature, data);
+      if (isAdmissionGrantSignature && !delayed) {
+        delayed = true;
+        await new Promise(resolve => setTimeout(resolve, 1_000));
+      }
+      return valid;
     });
     const ledger = ledgerFor("admission-verify-only-commit-expiry-" + crypto.randomUUID());
 
-    await runInDurableObject(ledger, async instance => {
-      configureAdmissionEnvironment(instance, {
-        ...fixture,
-        publicKeys: rotated.publicKeys,
-        keyStatus: rotated.keyStatus,
-        keysetVersion: "2",
-      });
+    try {
+      await runInDurableObject(ledger, async instance => {
+        configureAdmissionEnvironment(instance, {
+          ...fixture,
+          publicKeys: rotated.publicKeys,
+          keyStatus: rotated.keyStatus,
+          keysetVersion: "2",
+        });
 
-      let clockReads = 0;
-      const clock = vi.spyOn(Date, "now").mockImplementation(() => {
-        clockReads += 1;
-        return clockReads <= 2 ? before : graceDeadline + 1;
-      });
-      try {
         const result = await createTask(instance, fixture);
+        expect(delayed).toBe(true);
         expect(result).toEqual({ created: false, reason: "TASK_ADMISSION_INVALID" });
-        expect(clockReads).toBeGreaterThanOrEqual(3);
         expect(tableCount(instance, "orchestrator_tasks")).toBe(0);
         expect(tableCount(instance, "orchestrator_task_admission_receipts")).toBe(0);
         expect(tableCount(instance, "orchestrator_outbox_events")).toBe(0);
         expect(tableCount(instance, "orchestrator_claim_candidates")).toBe(0);
         expect(tableCount(instance, "orchestrator_consumed_assertions")).toBe(0);
         expect(tableCount(instance, "orchestrator_admission_keyset_state")).toBe(0);
-      } finally {
-        clock.mockRestore();
-      }
-    });
+      });
+    } finally {
+      verify.mockRestore();
+    }
   });
 
   it("rejects a grant signed under a keyset version newer than the Ledger trust configuration", async () => {

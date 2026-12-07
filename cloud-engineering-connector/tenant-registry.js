@@ -20,6 +20,24 @@ const REQUIRED_TRIGGER_SQL = {
     "CREATE TRIGGER tenant_registry_events_no_replace BEFORE INSERT ON tenant_registry_events WHEN EXISTS(SELECT 1 FROM tenant_registry_events WHERE event_id = NEW.event_id OR (aggregate_type = NEW.aggregate_type AND aggregate_id = NEW.aggregate_id AND aggregate_revision = NEW.aggregate_revision)) BEGIN SELECT RAISE(ABORT, 'tenant registry event replacement is forbidden'); END",
   tenant_registry_events_sequence_guard:
     "CREATE TRIGGER tenant_registry_events_sequence_guard BEFORE INSERT ON tenant_registry_events WHEN NEW.aggregate_revision != COALESCE((SELECT MAX(aggregate_revision) + 1 FROM tenant_registry_events WHERE aggregate_type = NEW.aggregate_type AND aggregate_id = NEW.aggregate_id), 1) BEGIN SELECT RAISE(ABORT, 'tenant registry event sequence is not contiguous'); END",
+  tenant_registry_assertion_jtis_no_update:
+    "CREATE TRIGGER tenant_registry_assertion_jtis_no_update BEFORE UPDATE ON tenant_registry_assertion_jtis BEGIN SELECT RAISE(ABORT, 'tenant registry assertion JTIs are append-only'); END",
+  tenant_registry_assertion_jtis_no_delete:
+    "CREATE TRIGGER tenant_registry_assertion_jtis_no_delete BEFORE DELETE ON tenant_registry_assertion_jtis BEGIN SELECT RAISE(ABORT, 'tenant registry assertion JTIs are append-only'); END",
+  tenant_registry_assertion_jtis_no_replace:
+    "CREATE TRIGGER tenant_registry_assertion_jtis_no_replace BEFORE INSERT ON tenant_registry_assertion_jtis WHEN EXISTS(SELECT 1 FROM tenant_registry_assertion_jtis WHERE jti = NEW.jti) BEGIN SELECT RAISE(ABORT, 'tenant registry assertion JTI replacement is forbidden'); END",
+  tenant_registry_change_receipts_no_update:
+    "CREATE TRIGGER tenant_registry_change_receipts_no_update BEFORE UPDATE ON tenant_registry_change_receipts BEGIN SELECT RAISE(ABORT, 'tenant registry change receipts are append-only'); END",
+  tenant_registry_change_receipts_no_delete:
+    "CREATE TRIGGER tenant_registry_change_receipts_no_delete BEFORE DELETE ON tenant_registry_change_receipts BEGIN SELECT RAISE(ABORT, 'tenant registry change receipts are append-only'); END",
+  tenant_registry_change_receipts_no_replace:
+    "CREATE TRIGGER tenant_registry_change_receipts_no_replace BEFORE INSERT ON tenant_registry_change_receipts WHEN EXISTS(SELECT 1 FROM tenant_registry_change_receipts WHERE change_id = NEW.change_id) BEGIN SELECT RAISE(ABORT, 'tenant registry change receipt replacement is forbidden'); END",
+  tenant_registry_schema_migrations_no_update:
+    "CREATE TRIGGER tenant_registry_schema_migrations_no_update BEFORE UPDATE ON tenant_registry_schema_migrations BEGIN SELECT RAISE(ABORT, 'tenant registry migrations are append-only'); END",
+  tenant_registry_schema_migrations_no_delete:
+    "CREATE TRIGGER tenant_registry_schema_migrations_no_delete BEFORE DELETE ON tenant_registry_schema_migrations BEGIN SELECT RAISE(ABORT, 'tenant registry migrations are append-only'); END",
+  tenant_registry_schema_migrations_no_replace:
+    "CREATE TRIGGER tenant_registry_schema_migrations_no_replace BEFORE INSERT ON tenant_registry_schema_migrations WHEN EXISTS(SELECT 1 FROM tenant_registry_schema_migrations WHERE version = NEW.version) BEGIN SELECT RAISE(ABORT, 'tenant registry migration replacement is forbidden'); END",
 };
 const REQUIRED_TABLES_SET = new Set(REQUIRED_TABLES);
 
@@ -164,6 +182,13 @@ export class TenantRegistry extends DurableObject {
           Date.now(),
         );
         version = 2;
+        for (const [triggerName, triggerSql] of Object.entries(REQUIRED_TRIGGER_SQL)) {
+          if (triggerName.startsWith("tenant_registry_assertion_jtis_") ||
+              triggerName.startsWith("tenant_registry_change_receipts_") ||
+              triggerName.startsWith("tenant_registry_schema_migrations_")) {
+            sql.exec(triggerSql);
+          }
+        }
       }
 
       if (version !== SCHEMA_VERSION) throw new Error("TENANT_REGISTRY_SCHEMA_UNSUPPORTED");

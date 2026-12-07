@@ -146,6 +146,22 @@ Sources:
 - Logto definition of third-party apps as external services: https://docs.logto.io/integrate-logto/third-party-applications
 - Logto first-party Traditional Web application guide: https://docs.logto.io/quick-starts/traditional-web
 
+### Existing MCP client-discovery configuration and remaining gap
+
+Source inspection confirms the repository has already enabled the intended Client ID Metadata Document (CIMD) mechanism in the OAuth scaffold:
+
+- `identity/oauth-provider.js` blob `a05ae52df029e3d4e6644a4c21e1470086248ec7` sets `clientIdMetadataDocumentEnabled: true`.
+- `wrangler.toml` blob `29017471a2589d8dfae43318df1dc39418c57d9a` sets `compatibility_flags = ["global_fetch_strictly_public"]` and declares `OAUTH_KV` for Main and Staging source configuration.
+- `package.json` blob `cfe6270b65598c65080c9f05ea2c74e2a25e7e17` pins `@cloudflare/workers-oauth-provider@1.4.0`.
+- The scaffold does not set `clientRegistrationEndpoint`, so RFC 7591 Dynamic Client Registration (DCR) is not enabled. CIMD is the intended client-registration mechanism; DCR should be added only if compatibility with legacy MCP clients is an explicit requirement.
+
+The library requires `global_fetch_strictly_public` for CIMD URL fetches to protect against SSRF; the flag is already present in source. Its v1.4.0 default last-good CIMD metadata fallback can retain a validated client document for up to 24 hours during selected network/server failures. Define revocation behavior before activation: a client metadata host should return `410 Gone` to withdraw a document, or the fallback should be shortened/disabled if faster revocation is more important than availability. The current Worker does not import/call `createOAuthProvider`, its `/authorize` handler returns 503, and no CIMD, callback, OIDC validation or token-issuance flow has been exercised. Source configuration is not live binding evidence.
+
+Official references:
+- https://github.com/cloudflare/workers-oauth-provider/releases (v1.4.0 release)
+- https://github.com/cloudflare/workers-oauth-provider/blob/main/docs/authorization-server.md (CIMD, DCR and fallback behavior)
+- https://developers.cloudflare.com/agents/model-context-protocol/protocol/authorization/ (MCP OAuth authorization flow)
+
 ### Required integration shape (proposal only)
 
 1. Verify the no-card signup flow, then register the Worker as a first-party Traditional Web application (server-side confidential client) within the three included applications. Do not select Logto's separately billed Third-party app (OIDC/OAuth) application type; the Worker is owned and operated by this project.

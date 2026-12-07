@@ -101,3 +101,41 @@ Conclusion:
 - Do not merge PR #58 or modify the protected public contract as an implied consequence of the 501 response. A product/architecture decision must choose between implementing semantic retrieval behind the existing contract or explicitly approving a versioned contract change. The current evidence supports neither an implementation-complete claim nor silent requirement removal.
 - Next technical decomposition, if implementation is authorized: provider-agnostic embedding interface; model/provider selection and budget controls; embedding generation and versioning; vector storage/index lifecycle; tenant isolation; semantic ranking; hybrid fusion; deletion/update consistency; migration/backfill; negative authorization tests; quality evaluation on a labeled retrieval set; rollback and cost observability. No provider, model, vector store, or paid dependency is selected by this audit.
 
+
+
+## 7. Backend tenant identity and BrainEntry isolation audit
+
+Exact refs inspected:
+
+- Backend PR #2: `fa99a5e662d8c6d903296af4ee670beb4131df6a`.
+- Backend PR #19: `5befeb7d08cc9c268e8025b8ff49d2c649268453`, stacked on PR #2.
+- Backend auth middleware blob: `3ca59b1b1463ec99c383810a7016deeefae43e69`.
+- Backend BrainEntry route source blob: `d3cb6c62398e2998b2566454b4be8880dbbe5573`.
+- Backend migration #002 blob: `dc71907fbc5ceb18b025489339eb225f25b37032`.
+- MCP Hub PR #58: `76cce4d93e160a5c052b4a3106bc4616d10eb2e3`; tools index blob `180b85850b9e558a03a89008b21db5159e192b26`; BrainClient blob `c76391644e28512deb3f6ae83741ee28ad0c9d95`.
+
+Confirmed findings:
+
+1. Backend auth validates one shared `API_TOKEN`; it does not resolve a user/workload principal, tenant, project membership, or authorization decision. PR #19 adds auth-failure and rate-limit audit events, not tenant identity.
+2. Migration #002 creates `brain_entries` without `tenant_id`, owner principal, tenant FK, or RLS. The idempotency table uses a global idempotency-key primary key.
+3. POST create, GET recent, GET search, GET stats, and DELETE routes operate on the global table without tenant predicates or server-derived ownership.
+4. `source.user_id` is caller-supplied metadata, not authenticated identity.
+5. Hub PR #58 exports search/save/stats/recent/observe; it has no `brain_delete` MCP tool although its BrainClient has a delete method.
+6. This is a confirmed authorization-design gap for multi-tenant exposure. It does not prove unauthenticated external bypass of the shared token.
+
+A dedicated audit was created at `docs/project-state/BACKEND_TENANT_ISOLATION_HOSTILE_AUDIT_2026-12-07.md` and the capability registry rows MB-CAP-002, MB-CAP-003 and MB-CAP-015 now link the finding.
+
+Remediation boundary:
+
+- Do not change the protected API/data contract or accept caller-supplied tenant_id as authority.
+- Do not expose MCP deletion yet.
+- Require an additive/versioned principal-to-tenant design, immutable ownership, database-enforced isolation, tenant-scoped route coverage, tenant-scoped idempotency, pool-context reset tests, two-tenant adversarial tests, and Staging proof before multi-tenant exposure.
+- No Backend code, migration, contract, Main, Production, or live database was modified.
+
+## 8. Exact-head test evidence for PR #561
+
+- Dashboard CI run `47721304107`: SUCCESS; exact `head_sha=ff5645e6a5c313e4c3fa16fb50c2d9270a4aceab`.
+- Full History Secret Scan run `47721304079`: SUCCESS; exact same `head_sha=ff5645e6a5c313e4c3fa16fb50c2d9270a4aceab`.
+- These runs support the current PR #561 source head, but do not establish browser/accessibility acceptance or live runtime activation.
+- No workflow run was returned for PR #606 latest head at the observation point; its latest-head security state remains NOT_VERIFIED/PENDING.
+

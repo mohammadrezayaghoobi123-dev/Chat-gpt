@@ -343,6 +343,16 @@ jobs:
                   self.assertEqual(delivery["summary"], "FAILED")
                   self.assertGreaterEqual(len(delivery["errors"]), 2)
 
+              def test_report_delivery_gate_blocks_when_both_sinks_fail(self):
+                  failure = None
+                  try:
+                      require_report_delivery({"stdout": "FAILED", "summary": "FAILED"})
+                  except Exception as exc:
+                      failure = exc
+                  self.assertIsInstance(failure, RuntimeError)
+                  self.assertIn("all report sinks failed", str(failure))
+                  require_report_delivery({"stdout": "EMITTED", "summary": "FAILED"})
+
               def test_failure_report_does_not_mask_original_acquisition_exception(self):
                   original = RuntimeError("original acquisition failure")
                   report = {"status": "BLOCKED"}

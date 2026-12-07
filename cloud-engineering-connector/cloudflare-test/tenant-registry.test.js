@@ -80,6 +80,15 @@ describe("TenantRegistry hostile schema inspection", () => {
     { type: "trigger", name: "tenant_registry_events_no_delete", sql: "CREATE TRIGGER tenant_registry_events_no_delete BEFORE DELETE ON tenant_registry_events BEGIN SELECT RAISE(ABORT, 'tenant registry events are append-only'); END" },
     { type: "trigger", name: "tenant_registry_events_no_replace", sql: "CREATE TRIGGER tenant_registry_events_no_replace BEFORE INSERT ON tenant_registry_events WHEN EXISTS(SELECT 1 FROM tenant_registry_events WHERE event_id = NEW.event_id OR (aggregate_type = NEW.aggregate_type AND aggregate_id = NEW.aggregate_id AND aggregate_revision = NEW.aggregate_revision)) BEGIN SELECT RAISE(ABORT, 'tenant registry event replacement is forbidden'); END" },
     { type: "trigger", name: "tenant_registry_events_sequence_guard", sql: "CREATE TRIGGER tenant_registry_events_sequence_guard BEFORE INSERT ON tenant_registry_events WHEN NEW.aggregate_revision != COALESCE((SELECT MAX(aggregate_revision) + 1 FROM tenant_registry_events WHERE aggregate_type = NEW.aggregate_type AND aggregate_id = NEW.aggregate_id), 1) BEGIN SELECT RAISE(ABORT, 'tenant registry event sequence is not contiguous'); END" },
+    { type: "trigger", name: "tenant_registry_assertion_jtis_no_update", sql: "CREATE TRIGGER tenant_registry_assertion_jtis_no_update BEFORE UPDATE ON tenant_registry_assertion_jtis BEGIN SELECT RAISE(ABORT, 'tenant registry assertion JTIs are append-only'); END" },
+    { type: "trigger", name: "tenant_registry_assertion_jtis_no_delete", sql: "CREATE TRIGGER tenant_registry_assertion_jtis_no_delete BEFORE DELETE ON tenant_registry_assertion_jtis BEGIN SELECT RAISE(ABORT, 'tenant registry assertion JTIs are append-only'); END" },
+    { type: "trigger", name: "tenant_registry_assertion_jtis_no_replace", sql: "CREATE TRIGGER tenant_registry_assertion_jtis_no_replace BEFORE INSERT ON tenant_registry_assertion_jtis WHEN EXISTS(SELECT 1 FROM tenant_registry_assertion_jtis WHERE jti = NEW.jti) BEGIN SELECT RAISE(ABORT, 'tenant registry assertion JTI replacement is forbidden'); END" },
+    { type: "trigger", name: "tenant_registry_change_receipts_no_update", sql: "CREATE TRIGGER tenant_registry_change_receipts_no_update BEFORE UPDATE ON tenant_registry_change_receipts BEGIN SELECT RAISE(ABORT, 'tenant registry change receipts are append-only'); END" },
+    { type: "trigger", name: "tenant_registry_change_receipts_no_delete", sql: "CREATE TRIGGER tenant_registry_change_receipts_no_delete BEFORE DELETE ON tenant_registry_change_receipts BEGIN SELECT RAISE(ABORT, 'tenant registry change receipts are append-only'); END" },
+    { type: "trigger", name: "tenant_registry_change_receipts_no_replace", sql: "CREATE TRIGGER tenant_registry_change_receipts_no_replace BEFORE INSERT ON tenant_registry_change_receipts WHEN EXISTS(SELECT 1 FROM tenant_registry_change_receipts WHERE change_id = NEW.change_id) BEGIN SELECT RAISE(ABORT, 'tenant registry change receipt replacement is forbidden'); END" },
+    { type: "trigger", name: "tenant_registry_schema_migrations_no_update", sql: "CREATE TRIGGER tenant_registry_schema_migrations_no_update BEFORE UPDATE ON tenant_registry_schema_migrations BEGIN SELECT RAISE(ABORT, 'tenant registry migrations are append-only'); END" },
+    { type: "trigger", name: "tenant_registry_schema_migrations_no_delete", sql: "CREATE TRIGGER tenant_registry_schema_migrations_no_delete BEFORE DELETE ON tenant_registry_schema_migrations BEGIN SELECT RAISE(ABORT, 'tenant registry migrations are append-only'); END" },
+    { type: "trigger", name: "tenant_registry_schema_migrations_no_replace", sql: "CREATE TRIGGER tenant_registry_schema_migrations_no_replace BEFORE INSERT ON tenant_registry_schema_migrations WHEN EXISTS(SELECT 1 FROM tenant_registry_schema_migrations WHERE version = NEW.version) BEGIN SELECT RAISE(ABORT, 'tenant registry migration replacement is forbidden'); END" },
   ];
 
   it("accepts only exact append-only and sequence-guard trigger definitions", () => {
@@ -110,6 +119,17 @@ describe("TenantRegistry hostile schema inspection", () => {
       missingTriggers: [],
       invalidTriggers: [],
     });
+  });
+
+  it("requires append-only guards for JTI, change receipts, and migration history", () => {
+    const incomplete = validObjects.filter(object =>
+      object.name !== "tenant_registry_assertion_jtis_no_delete" &&
+      object.name !== "tenant_registry_change_receipts_no_update"
+    );
+    expect(inspectTenantRegistrySchemaObjects(incomplete).missingTriggers).toEqual([
+      "tenant_registry_assertion_jtis_no_delete",
+      "tenant_registry_change_receipts_no_update",
+    ]);
   });
 
   it("rejects a missing table and a missing sequence guard", () => {

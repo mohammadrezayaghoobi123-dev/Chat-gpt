@@ -291,29 +291,43 @@ async function handleTenantDirectoryControl(request,env){
    if(revocation?.finalized===true&&revocation.tenantId===tenantId&&revocation.principalId===body.principalId&&revocation.transitionId===body.transitionId)return json({accepted:true,tenantId,revocation:{finalized:true,replay:revocation.replay===true,transitionId:revocation.transitionId,receiptId:revocation.receiptId,membershipVersion:revocation.membershipVersion,authorizationEpoch:revocation.authorizationEpoch,finalizedAt:revocation.finalizedAt}},200);
    return tenantControlError("tenant_directory_revocation_state_invalid",502);
   }
-  let ledger;
+  const ledger=ledgerBinding.get(ledgerBinding.idFromName(tenantId));
+  let projection;
   try{
-   ledger=ledgerBinding.get(ledgerBinding.idFromName(tenantId));
-   const projection=await ledger.applyMembershipRevocationFence({
+   projection=await ledger.applyMembershipRevocationFence({
     transitionAssertion:revocation.transitionAssertion,now:Date.now(),
    });
-   if(projection?.applied!==true||projection.transitionId!==body.transitionId)return json({
-    accepted:true,tenantId,revocation:{pending:true,replay:revocation.replay===true,principalId:body.principalId,transitionId:body.transitionId},
-    ledger:{applied:false,reason:typeof projection?.reason==="string"?projection.reason:"LEDGER_FENCE_NOT_APPLIED"},
-    reconciliation:null,
-   },202);
-   const reconciliation=await directory.reconcileMembershipRevocations({tenantId,limit:TENANT_CONTROL_DEFAULT_LIMIT});
-   return json({accepted:true,tenantId,revocation:{
-    pending:revocation.pending,replay:revocation.replay,principalId:revocation.principalId,
-    transitionId:revocation.transitionId,
-   },ledger:{applied:true,replay:projection.replay===true,transitionId:projection.transitionId},
-   reconciliation},reconciliation.failed>0||reconciliation.pending>0||reconciliation.hasMore?202:200);
   }catch{
    return json({accepted:true,tenantId,revocation:{
-    pending:true,replay:revocation.replay===true,principalId:revocation.principalId,
-    transitionId:revocation.transitionId,
+    pending:true,replay:revocation.replay===true,principalId:body.principalId,
+    transitionId:body.transitionId,
    },ledger:{applied:"unknown"},reconciliation:null},202);
   }
+  if(projection?.applied!==true)return json({
+   accepted:true,tenantId,revocation:{pending:true,replay:revocation.replay===true,principalId:body.principalId,transitionId:body.transitionId},
+   ledger:{applied:false,reason:typeof projection?.reason==="string"?projection.reason:"LEDGER_FENCE_NOT_APPLIED"},
+   reconciliation:null,
+  },202);
+  if(projection.transitionId!==body.transitionId)return json({
+   accepted:true,tenantId,revocation:{pending:true,replay:revocation.replay===true,principalId:body.principalId,transitionId:body.transitionId},
+   ledger:{applied:"unknown",reason:"LEDGER_TRANSITION_ID_MISMATCH"},
+   reconciliation:null,
+  },202);
+  let reconciliation;
+  try{
+   reconciliation=await directory.reconcileMembershipRevocations({tenantId,limit:TENANT_CONTROL_DEFAULT_LIMIT});
+  }catch{
+   return json({accepted:true,tenantId,revocation:{
+    pending:true,replay:revocation.replay===true,principalId:body.principalId,
+    transitionId:body.transitionId,
+   },ledger:{applied:true,replay:projection.replay===true,transitionId:projection.transitionId},
+   reconciliation:{status:"unknown"}},202);
+  }
+  return json({accepted:true,tenantId,revocation:{
+   pending:revocation.pending,replay:revocation.replay,principalId:revocation.principalId,
+   transitionId:revocation.transitionId,
+  },ledger:{applied:true,replay:projection.replay===true,transitionId:projection.transitionId},
+  reconciliation},reconciliation.failed>0||reconciliation.pending>0||reconciliation.hasMore?202:200);
  }
  return tenantControlError("unsupported_action",400);
 }

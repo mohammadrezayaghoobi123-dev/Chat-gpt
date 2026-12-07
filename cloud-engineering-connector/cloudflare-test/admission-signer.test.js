@@ -63,6 +63,7 @@ async function mintAssertion({
   projectId = null,
   taskId = null,
   startReservationId = null,
+  leaseRenewalReservationId = null,
   requestDigest = null,
   messageDigest = null,
 }) {
@@ -73,6 +74,7 @@ async function mintAssertion({
     projectId,
     taskId,
     startReservationId,
+    leaseRenewalReservationId,
     requestDigest,
     messageDigest,
     nowMs: Date.now(),
@@ -121,6 +123,38 @@ async function signMessage({
     projectId,
     taskId,
     startReservationId,
+    requestDigest,
+    message: bytesToBase64(messageBytes),
+    assertion,
+  });
+}
+
+async function signLeaseRenewalMessage({
+  envelope,
+  tenantId = envelope.tenantId,
+  projectId = "project-renewal-alpha",
+  taskId = "task-renewal-alpha",
+  leaseRenewalReservationId = "lease-renewal-reservation-alpha",
+  requestDigest = "e".repeat(64),
+  message = "lrp1.test-key.canonical-renewal-payload",
+} = {}) {
+  const messageBytes = new TextEncoder().encode(message);
+  const messageDigest = await sha256Hex(messageBytes);
+  const assertion = await mintAssertion({
+    operation: "signLeaseRenewalPermit",
+    tenantId,
+    keyId: envelope.keyId,
+    projectId,
+    taskId,
+    leaseRenewalReservationId,
+    requestDigest,
+    messageDigest,
+  });
+  return post("/internal/v1/sign", {
+    ...envelope,
+    projectId,
+    taskId,
+    leaseRenewalReservationId,
     requestDigest,
     message: bytesToBase64(messageBytes),
     assertion,
@@ -469,4 +503,32 @@ describe("Admission Signer isolated Ed25519 service", () => {
     });
   });
 
+
+  it("signs a dedicated Lease-renewal permit bound to its reservation instead of a Start Reservation", async () => {
+    const { response: provisionResponse, envelope } = await provisionKey({
+      tenantId: "tenant-renewal-signer",
+      keyId: "execution-key-renewal-signer",
+    });
+    expect(provisionResponse.status).toBe(201);
+
+    const response = await signLeaseRenewalMessage({ envelope });
+    expect(response.status).toBe(200);
+    const signed = await response.json();
+    expect(signed).toMatchObject({ keyId: envelope.keyId, algorithm: "Ed25519" });
+
+    const publicKey = await crypto.subtle.importKey(
+      "raw",
+      base64ToBytes(envelope.publicKey),
+      { name: "Ed25519" },
+      false,
+      ["verify"],
+    );
+    const message = new TextEncoder().encode("lrp1.test-key.canonical-renewal-payload");
+    await expect(crypto.subtle.verify(
+      { name: "Ed25519" },
+      publicKey,
+      base64ToBytes(signed.signature),
+      message,
+    )).resolves.toBe(true);
+  });
 });

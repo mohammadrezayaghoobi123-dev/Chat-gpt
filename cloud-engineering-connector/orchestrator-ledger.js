@@ -1861,8 +1861,13 @@ export class OrchestratorLedger extends DurableObject {
       sql.exec("PRAGMA table_info(orchestrator_task_admission_receipts)")
         .toArray().map(column => column.name),
     );
+    const admissionKeysetTriggers = sql.exec(
+      "SELECT name FROM sqlite_master WHERE type='trigger' AND name IN (" +
+        "'orchestrator_admission_keyset_state_no_delete'," +
+        "'orchestrator_admission_keyset_state_monotonic')",
+    ).toArray();
     const admissionKeysetIntegrity = tableNames.has("orchestrator_admission_keyset_state") &&
-      admissionReceiptColumns.has("signer_keyset_version");
+      admissionReceiptColumns.has("signer_keyset_version") && admissionKeysetTriggers.length === 2;
     return {
       ok: Number(result.ok) === 1 && requiredTablesOk && reconciliationIndexOk &&
         completionReviewChallengeNonce && completionReviewReceipts && membershipFenceIntegrity &&

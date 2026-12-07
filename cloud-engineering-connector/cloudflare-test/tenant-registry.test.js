@@ -347,6 +347,8 @@ describe("TenantRegistry atomic enrollment and audit", () => {
     const target = registryRegistrationTarget("change-register-rollback");
     const assertion = await makeRegistryRegistrationAssertion("tenant-register-rollback", target);
     const failure = await runInDurableObject(stub, async instance => {
+      instance.env.TENANT_REGISTRY_ADMIN_ASSERTION_KEYS = JSON.stringify(registryAssertionKeys);
+      instance.env.TENANT_REGISTRY_ADMIN_ASSERTION_KEY_POLICY = JSON.stringify(registryAssertionPolicy);
       try {
         await instance.registerTenant({
           tenantId: "tenant-register-rollback",
@@ -404,6 +406,8 @@ describe("TenantRegistry atomic enrollment and audit", () => {
     const target = registryRegistrationTarget("change-register-501");
     const assertion = await makeRegistryRegistrationAssertion("tenant-capacity-501", target);
     const rejectionCode = await runInDurableObject(stub, async instance => {
+      instance.env.TENANT_REGISTRY_ADMIN_ASSERTION_KEYS = JSON.stringify(registryAssertionKeys);
+      instance.env.TENANT_REGISTRY_ADMIN_ASSERTION_KEY_POLICY = JSON.stringify(registryAssertionPolicy);
       try {
         await instance.registerTenant({
           tenantId: "tenant-capacity-501",

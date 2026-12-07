@@ -1,6 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
+import { verifyTenantRegistryAssertion } from "./identity/tenant-registry-assertion.js";
 
-const SCHEMA_VERSION = 1;
+const SCHEMA_VERSION = 2;
 const ENVIRONMENTS = new Set(["staging", "production"]);
 const REQUIRED_TABLES = [
   "tenant_registry_schema_migrations",
@@ -8,6 +9,7 @@ const REQUIRED_TABLES = [
   "tenant_registry_tenants",
   "tenant_registry_events",
   "tenant_registry_assertion_jtis",
+  "tenant_registry_change_receipts",
 ];
 const REQUIRED_TRIGGER_SQL = {
   tenant_registry_events_no_update:
@@ -70,10 +72,9 @@ export class TenantRegistry extends DurableObject {
         "CREATE TABLE IF NOT EXISTS tenant_registry_schema_migrations (" +
         "version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL)",
       );
-      const row = sql.exec(
+      let version = Number(sql.exec(
         "SELECT MAX(version) AS version FROM tenant_registry_schema_migrations",
-      ).one();
-      const version = Number(row.version ?? 0);
+      ).one().version ?? 0);
       if (!Number.isSafeInteger(version) || version < 0 || version > SCHEMA_VERSION) {
         throw new Error("TENANT_REGISTRY_SCHEMA_UNSUPPORTED");
       }
@@ -137,19 +138,42 @@ export class TenantRegistry extends DurableObject {
           environment,
         );
         sql.exec(
-          "INSERT INTO tenant_registry_schema_migrations(version, applied_at) VALUES(?, ?)",
-          SCHEMA_VERSION,
+          "INSERT INTO tenant_registry_schema_migrations(version, applied_at) VALUES(1, ?)",
           Date.now(),
         );
-      } else {
-        const integrity = this.inspectIntegritySync();
-        if (!integrity.ready) throw new Error("TENANT_REGISTRY_SCHEMA_CORRUPT");
-        const storedEnvironment = sql.exec(
-          "SELECT value FROM tenant_registry_metadata WHERE key = 'environment'",
-        ).toArray()[0]?.value;
-        if (storedEnvironment !== environment) {
-          throw new Error("TENANT_REGISTRY_ENVIRONMENT_MISMATCH");
-        }
+        version = 1;
+      }
+
+      if (version === 1) {
+        sql.exec("ALTER TABLE tenant_registry_assertion_jtis ADD COLUMN tenant_id TEXT");
+        sql.exec("ALTER TABLE tenant_registry_assertion_jtis ADD COLUMN change_id TEXT");
+        sql.exec("ALTER TABLE tenant_registry_assertion_jtis ADD COLUMN request_digest TEXT");
+        sql.exec("ALTER TABLE tenant_registry_assertion_jtis ADD COLUMN event_id TEXT");
+        sql.exec("ALTER TABLE tenant_registry_assertion_jtis ADD COLUMN result_json TEXT");
+        sql.exec(
+          "CREATE TABLE tenant_registry_change_receipts (" +
+          "change_id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, request_digest TEXT NOT NULL, " +
+          "event_id TEXT NOT NULL, result_json TEXT NOT NULL CHECK(json_valid(result_json)), " +
+          "created_at INTEGER NOT NULL)",
+        );
+        sql.exec(
+          "INSERT OR IGNORE INTO tenant_registry_metadata(key, value) VALUES('catalog_revision', '0')",
+        );
+        sql.exec(
+          "INSERT INTO tenant_registry_schema_migrations(version, applied_at) VALUES(2, ?)",
+          Date.now(),
+        );
+        version = 2;
+      }
+
+      if (version !== SCHEMA_VERSION) throw new Error("TENANT_REGISTRY_SCHEMA_UNSUPPORTED");
+      const integrity = this.inspectIntegritySync();
+      if (!integrity.ready) throw new Error("TENANT_REGISTRY_SCHEMA_CORRUPT");
+      const storedEnvironment = sql.exec(
+        "SELECT value FROM tenant_registry_metadata WHERE key = 'environment'",
+      ).toArray()[0]?.value;
+      if (storedEnvironment !== environment) {
+        throw new Error("TENANT_REGISTRY_ENVIRONMENT_MISMATCH");
       }
     });
   }

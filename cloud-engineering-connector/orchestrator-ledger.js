@@ -1734,25 +1734,24 @@ export class OrchestratorLedger extends DurableObject {
           (!leaseRenewalTableBefore || leaseRenewalTriggersBefore.length !== 4)) {
         throw fail("Ledger schema version 26 is missing required Lease-renewal receipt storage guards.", "LEDGER_SCHEMA_CORRUPT");
       }
-      sql.exec(
-        "CREATE TABLE IF NOT EXISTS orchestrator_lease_renewal_receipts (" +
-          "lease_renewal_reservation_id TEXT PRIMARY KEY NOT NULL, " +
-          "permit_jti TEXT NOT NULL UNIQUE, " +
-          "request_digest TEXT NOT NULL CHECK(length(request_digest)=64 AND request_digest NOT GLOB '*[^0-9a-f]*'), " +
-          "permit_digest TEXT NOT NULL CHECK(length(permit_digest)=64 AND permit_digest NOT GLOB '*[^0-9a-f]*'), " +
-          "tenant_id TEXT NOT NULL, project_id TEXT NOT NULL, " +
-          "task_id TEXT NOT NULL REFERENCES orchestrator_tasks(task_id) ON DELETE RESTRICT, " +
-          "principal_id TEXT NOT NULL, membership_id TEXT NOT NULL, membership_version INTEGER NOT NULL CHECK(membership_version>0), " +
-          "worker_id TEXT NOT NULL, action TEXT NOT NULL CHECK(length(action) BETWEEN 1 AND 128), " +
-          "task_digest TEXT NOT NULL CHECK(length(task_digest)=64 AND task_digest NOT GLOB '*[^0-9a-f]*'), " +
-          "task_version INTEGER NOT NULL CHECK(task_version>0), task_state TEXT NOT NULL CHECK(task_state IN ('SCHEDULED','RUNNING','VERIFYING')), " +
-          "lease_generation INTEGER NOT NULL CHECK(lease_generation>0), observed_lease_until INTEGER NOT NULL CHECK(observed_lease_until>0), " +
-          "lease_ms INTEGER NOT NULL CHECK(lease_ms BETWEEN 1 AND 86400000), renewal_operation_id TEXT NOT NULL, " +
-          "renewed_lease_until INTEGER NOT NULL CHECK(renewed_lease_until>observed_lease_until), " +
-          "permit_issued_at INTEGER NOT NULL CHECK(permit_issued_at>0), permit_expires_at INTEGER NOT NULL CHECK(permit_expires_at>permit_issued_at), " +
-          "consumed_at INTEGER NOT NULL CHECK(consumed_at>0), " +
-          "UNIQUE(tenant_id,project_id,renewal_operation_id))",
-      );
+      sql.exec(`CREATE TABLE IF NOT EXISTS orchestrator_lease_renewal_receipts (
+        lease_renewal_reservation_id TEXT PRIMARY KEY NOT NULL,
+        permit_jti TEXT NOT NULL UNIQUE,
+        request_digest TEXT NOT NULL CHECK(length(request_digest)=64 AND request_digest NOT GLOB '*[^0-9a-f]*'),
+        permit_digest TEXT NOT NULL CHECK(length(permit_digest)=64 AND permit_digest NOT GLOB '*[^0-9a-f]*'),
+        tenant_id TEXT NOT NULL, project_id TEXT NOT NULL,
+        task_id TEXT NOT NULL REFERENCES orchestrator_tasks(task_id) ON DELETE RESTRICT,
+        principal_id TEXT NOT NULL, membership_id TEXT NOT NULL, membership_version INTEGER NOT NULL CHECK(membership_version>0),
+        worker_id TEXT NOT NULL, action TEXT NOT NULL CHECK(length(action) BETWEEN 1 AND 128),
+        task_digest TEXT NOT NULL CHECK(length(task_digest)=64 AND task_digest NOT GLOB '*[^0-9a-f]*'),
+        task_version INTEGER NOT NULL CHECK(task_version>0), task_state TEXT NOT NULL CHECK(task_state IN ('SCHEDULED','RUNNING','VERIFYING')),
+        lease_generation INTEGER NOT NULL CHECK(lease_generation>0), observed_lease_until INTEGER NOT NULL CHECK(observed_lease_until>0),
+        lease_ms INTEGER NOT NULL CHECK(lease_ms BETWEEN 1 AND 86400000), renewal_operation_id TEXT NOT NULL,
+        renewed_lease_until INTEGER NOT NULL CHECK(renewed_lease_until>observed_lease_until),
+        permit_issued_at INTEGER NOT NULL CHECK(permit_issued_at>0), permit_expires_at INTEGER NOT NULL CHECK(permit_expires_at>permit_issued_at),
+        consumed_at INTEGER NOT NULL CHECK(consumed_at>0),
+        UNIQUE(tenant_id,project_id,renewal_operation_id)
+      )`);
       sql.exec(
         "CREATE INDEX IF NOT EXISTS orchestrator_lease_renewal_receipts_by_scope " +
           "ON orchestrator_lease_renewal_receipts(tenant_id,project_id,task_id,consumed_at)",

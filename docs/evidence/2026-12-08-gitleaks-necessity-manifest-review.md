@@ -48,3 +48,7 @@ No allowlist is automatically retired by this runner. Any redundant candidate re
 ## Non-authorization
 
 This evidence does not authorize merge, Main mutation, secret creation, Staging mutation, Production mutation, Cron, deployment, or tenant operation. The result remains pending the exact-head GitHub Actions execution.
+
+## Post-review retirement update
+
+The 42-entry / 15-legacy arithmetic above is the exact pre-retirement snapshot at source SHA 7ce3a019b1906d729fb6c335df83a1ec3cdbf53f. A subsequent PR #611-specific necessity run identified one exact redundant legacy entry; it has now been retired under the immutable-baseline validator. The current candidate configuration is 41 entries: 14 active legacy entries, 2 synthetic fixtures, and 25 exact line exceptions. The corresponding full workflow is 16 scans. See docs/evidence/2026-12-08-gitleaks-allowlist-retirement.md for the retirement evidence and exact-head rerun gate.

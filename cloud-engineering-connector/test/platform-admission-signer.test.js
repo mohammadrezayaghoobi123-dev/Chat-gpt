@@ -107,6 +107,16 @@ async function addIndependentActiveSchedulerKey(env) {
   env.PLATFORM_ADMISSION_SCHEDULER_PUBLIC_KEYS = JSON.stringify(keys);
 }
 
+async function addIndependentActiveDirectoryKey(env) {
+  const pair = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
+  const publicJwk = await crypto.subtle.exportKey("jwk", pair.publicKey);
+  delete publicJwk.alg;
+  delete publicJwk.d;
+  const keys = JSON.parse(env.PLATFORM_ADMISSION_DIRECTORY_PUBLIC_KEYS);
+  keys.active = publicJwk;
+  env.PLATFORM_ADMISSION_DIRECTORY_PUBLIC_KEYS = JSON.stringify(keys);
+}
+
 async function post(body, env) {
   return signer.fetch(new Request("https://platform-admission-signer.internal/internal/v1/issue", {
     method: "POST",
@@ -232,6 +242,68 @@ test("verify-only Scheduler key is accepted only before its explicit grace deadl
   });
   expired.env.PLATFORM_ADMISSION_SCHEDULER_KEYSET_VERSION = "2";
   assert.equal((await post(expired.body, expired.env)).status, 401);
+});
+
+test("rechecks verify-only Scheduler and Directory grace at the issuance-registry consume boundary", async () => {
+  const cases = [
+    {
+      label: "Scheduler",
+      addActiveKey: addIndependentActiveSchedulerKey,
+      statusEnv: "PLATFORM_ADMISSION_SCHEDULER_KEY_STATUS",
+      versionEnv: "PLATFORM_ADMISSION_SCHEDULER_KEYSET_VERSION",
+    },
+    {
+      label: "Directory",
+      addActiveKey: addIndependentActiveDirectoryKey,
+      statusEnv: "PLATFORM_ADMISSION_DIRECTORY_KEY_STATUS",
+      versionEnv: "PLATFORM_ADMISSION_DIRECTORY_KEYSET_VERSION",
+    },
+  ];
+
+  for (const item of cases) {
+    const fixture = await makeRequest();
+    await item.addActiveKey(fixture.env);
+    const originalNow = Date.now;
+    const initialNowMs = originalNow();
+    const verifyOnlyUntil = initialNowMs + 5_000;
+    let currentNowMs = initialNowMs;
+
+    fixture.env[item.statusEnv] = JSON.stringify({
+      test: { status: "verify_only", verifyOnlyUntil },
+      active: { status: "active" },
+    });
+    fixture.env[item.versionEnv] = "2";
+
+    const namespace = fixture.env.ISSUANCE_REGISTRY;
+    fixture.env.ISSUANCE_REGISTRY = {
+      idFromName: name => namespace.idFromName(name),
+      get: name => {
+        const stub = namespace.get(name);
+        return {
+          fetch: request => {
+            if (new URL(request.url).pathname === "/v1/consume") {
+              // The proof and Grant have already passed async verification and
+              // signing. Advance time immediately before Registry consumption.
+              currentNowMs = verifyOnlyUntil + 1;
+            }
+            return stub.fetch(request);
+          },
+        };
+      },
+    };
+
+    Date.now = () => currentNowMs;
+    try {
+      const response = await post(fixture.body, fixture.env);
+      assert.equal(response.status, 409, item.label + " proof grace must be rechecked at Registry consumption");
+      const result = await response.json();
+      assert.equal(result.error.code, "PROOF_KEY_UNUSABLE_AT_COMMIT");
+      const records = [...namespace.storage.snapshot().keys()].filter(key => key.startsWith("record:"));
+      assert.equal(records.length, 0, "expired proof grace must not persist a Grant record");
+    } finally {
+      Date.now = originalNow;
+    }
+  }
 });
 
 test("keyset version rollback is rejected before proof replay processing", async () => {

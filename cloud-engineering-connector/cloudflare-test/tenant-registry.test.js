@@ -327,6 +327,110 @@ describe("TenantRegistry atomic enrollment and audit", () => {
     expect(await stub.getAuditEvents("tenant-register-conflict")).toHaveLength(1);
   });
 
+  it("rolls back JTI, tenant, event, and change receipt together when audit append fails", async () => {
+    const stub = env.TENANT_REGISTRY.get(env.TENANT_REGISTRY.idFromName("tenant-register-atomic-rollback"));
+    await runInDurableObject(stub, instance => {
+      instance.env.TENANT_REGISTRY_ADMIN_ASSERTION_KEYS = JSON.stringify(registryAssertionKeys);
+      instance.env.TENANT_REGISTRY_ADMIN_ASSERTION_KEY_POLICY = JSON.stringify(registryAssertionPolicy);
+      instance.ctx.storage.sql.exec(
+        "INSERT INTO tenant_registry_events(" +
+        "event_id, aggregate_type, aggregate_id, aggregate_revision, tenant_id, environment, " +
+        "event_type, from_state, to_state, catalog_revision, tenant_revision, " +
+        "actor_or_service_identity, assertion_jti, reason_code, request_digest, policy_version, created_at) " +
+        "VALUES('seed-event', 'tenant', 'tenant-register-rollback', 1, 'tenant-register-rollback', " +
+        "'staging', 'test.seed', NULL, 'pending', 0, 1, 'test-seed', NULL, 'test_seed', ?, 'policy-v1', ?)",
+        "e".repeat(64),
+        Date.now(),
+      );
+    });
+
+    const target = registryRegistrationTarget("change-register-rollback");
+    const assertion = await makeRegistryRegistrationAssertion("tenant-register-rollback", target);
+    const failure = await runInDurableObject(stub, async instance => {
+      try {
+        await instance.registerTenant({
+          tenantId: "tenant-register-rollback",
+          changeId: target.changeId,
+          policyVersion: target.policyVersion,
+          namespaceBindingDigest: target.namespaceBindingDigest,
+          assertion,
+        });
+        return null;
+      } catch (error) {
+        return error.message;
+      }
+    });
+    expect(failure).toMatch(/sequence is not contiguous/);
+
+    const counts = await runInDurableObject(stub, instance => {
+      const sql = instance.ctx.storage.sql;
+      return {
+        tenants: Number(sql.exec("SELECT COUNT(*) AS count FROM tenant_registry_tenants").one().count),
+        jtis: Number(sql.exec("SELECT COUNT(*) AS count FROM tenant_registry_assertion_jtis").one().count),
+        receipts: Number(sql.exec("SELECT COUNT(*) AS count FROM tenant_registry_change_receipts").one().count),
+        events: Number(sql.exec("SELECT COUNT(*) AS count FROM tenant_registry_events").one().count),
+      };
+    });
+    expect(counts).toEqual({ tenants: 0, jtis: 0, receipts: 0, events: 1 });
+  });
+
+  it("enforces the 500-tenant catalog bound without partial admission", async () => {
+    const stub = env.TENANT_REGISTRY.get(env.TENANT_REGISTRY.idFromName("tenant-register-capacity"));
+    await runInDurableObject(stub, instance => {
+      const sql = instance.ctx.storage.sql;
+      instance.env.TENANT_REGISTRY_ADMIN_ASSERTION_KEYS = JSON.stringify(registryAssertionKeys);
+      instance.env.TENANT_REGISTRY_ADMIN_ASSERTION_KEY_POLICY = JSON.stringify(registryAssertionPolicy);
+      instance.ctx.storage.transactionSync(() => {
+        for (let index = 0; index < 500; index += 1) {
+          const tenantId = "tenant-capacity-" + String(index).padStart(3, "0");
+          sql.exec(
+            "INSERT INTO tenant_registry_tenants(" +
+            "tenant_id, environment, lifecycle_state, tenant_revision, created_at, updated_at, " +
+            "last_change_id, provisioning_attestation_id, provisioning_evidence_digest, " +
+            "policy_version, namespace_binding_digest) VALUES(?, 'staging', 'pending', 1, ?, ?, ?, NULL, NULL, 'policy-v1', ?)",
+            tenantId,
+            registryMutationNow,
+            registryMutationNow,
+            "seed-change-" + String(index).padStart(3, "0"),
+            "f".repeat(64),
+          );
+        }
+        sql.exec(
+          "UPDATE tenant_registry_metadata SET value = '500' WHERE key = 'catalog_revision'",
+        );
+      });
+    });
+
+    const target = registryRegistrationTarget("change-register-501");
+    const assertion = await makeRegistryRegistrationAssertion("tenant-capacity-501", target);
+    const rejectionCode = await runInDurableObject(stub, async instance => {
+      try {
+        await instance.registerTenant({
+          tenantId: "tenant-capacity-501",
+          changeId: target.changeId,
+          policyVersion: target.policyVersion,
+          namespaceBindingDigest: target.namespaceBindingDigest,
+          assertion,
+        });
+        return null;
+      } catch (error) {
+        return error.code ?? null;
+      }
+    });
+    expect(rejectionCode).toBe("TENANT_REGISTRY_CATALOG_CAPACITY");
+
+    const counts = await runInDurableObject(stub, instance => {
+      const sql = instance.ctx.storage.sql;
+      return {
+        tenants: Number(sql.exec("SELECT COUNT(*) AS count FROM tenant_registry_tenants").one().count),
+        jtis: Number(sql.exec("SELECT COUNT(*) AS count FROM tenant_registry_assertion_jtis").one().count),
+        receipts: Number(sql.exec("SELECT COUNT(*) AS count FROM tenant_registry_change_receipts").one().count),
+        events: Number(sql.exec("SELECT COUNT(*) AS count FROM tenant_registry_events").one().count),
+      };
+    });
+    expect(counts).toEqual({ tenants: 500, jtis: 0, receipts: 0, events: 0 });
+  });
+
   it("fails closed when the dedicated Registry assertion key policy is absent", async () => {
     const namespace = env.TENANT_REGISTRY;
     const stub = namespace.get(namespace.idFromName("tenant-register-no-key-policy"));

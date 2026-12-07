@@ -64,12 +64,12 @@
 - Ledger submission must validate the immutable review-request digest before consuming Reviewer JTI or mutating Ledger state.
 
 - [x] Add/port the failing tests for invalid evidence signature and mismatched content digest from PR #573.
-- [x] Run the targeted test and record the expected RED result before implementation.
+- [ ] Run the targeted test and record the expected RED result before implementation.
 - [x] Port the verifier module and its bounded unique-JSON/keyset validation.
 - [x] Integrate evidence verification into the PR #605 Ledger review-submission path without removing Reviewer Membership, Authorization Epoch, revocation, or lease-generation checks.
 - [x] Restore an immutable serialized snapshot of the review report before any asynchronous boundary; verify all downstream digest checks use that snapshot.
 - [x] Verify invalid evidence is rejected before JTI consumption and before any Task, Receipt, Lease, or Outbox mutation.
-- [x] Run the targeted review-submission suite and the complete Worker/DO test suite.
+- [ ] Run the targeted review-submission suite and the complete Worker/DO test suite after the latest security-ordering and signature-test corrections.
 
 ### Task 3: Restore the independent Platform Task Admission trust chain
 
@@ -176,3 +176,6 @@
 ## Candidate acceptance gate
 
 The candidate is accepted for review only when all six tasks have evidence on one exact SHA, all required tests pass, secret scans pass, and no Critical/Important hostile finding remains unresolved. Missing runtime resource parity, real secret presence, or deployment evidence remains UNKNOWN and blocks staging/production authorization. This plan grants no deployment, migration, or Production authority.
+
+
+**Verification correction (2026-12-07):** The prior checked RED/full-suite entries were not backed by a reproducible RED transcript for this exact revision. They are intentionally reopened. The earlier CI result applies only to its recorded SHA; the latest security fixes must pass fresh CI before these gates can be checked again.

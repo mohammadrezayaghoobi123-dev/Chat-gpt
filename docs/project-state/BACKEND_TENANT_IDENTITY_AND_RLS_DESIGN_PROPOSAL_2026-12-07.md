@@ -273,6 +273,11 @@ Preferred next design step: compare two bounded approaches before any code:
 Do not choose between these until the PR #603 candidate's signer trust boundaries, deployed binding, private-key custody, and test coverage are reconciled against the Backend threat model. The candidate code is not in Main, is not deployed evidence, and no existing signer endpoint is authorized for BrainEntry requests.
 
 
+
+### Live Cloudflare deployment reconciliation — connected account only
+
+A read-only Cloudflare API inventory was performed on 2026-12-07 and is recorded as MB-EV-035. The connected account returns exactly three Worker scripts: `chat-gpt111`, `chat-gpt111-staging`, and `master-brain-cloud-agent`. The two MCP Workers have no live Service Bindings, no `TENANT_DIRECTORY`, no `ORCHESTRATOR_LEDGER`, no `KNOWLEDGE_STORE`, and no live `OAUTH_KV`; Staging has only the separate `WRITE_CONTROL` Durable Object among those application state bindings. The source `cloud-engineering-connector/wrangler.toml` declares these Main/Staging bindings, so the connected account's deployed configuration is materially behind the source snapshot. No Scheduler, Directory Policy Signer or Platform Admission Signer Worker exists in this connected account inventory. Therefore the PR #603 Task Admission source/config/test chain is **not deployed in the connected account**; it remains candidate-branch evidence only. This finding is account-scoped and does not establish whether resources exist in another Cloudflare account. No secret values were read and no configuration or resource was changed.
+
 ### Backend assertion profile decision — source-grounded hostile comparison
 
 The exact Task Admission proof chain is now source/config traced, but the code is **not reusable as a BrainEntry authorization contract without a separate profile**. The following source facts constrain the design:

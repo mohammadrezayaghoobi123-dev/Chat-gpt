@@ -386,3 +386,12 @@ commits = ["61b8d4cbab25414695f51fc1569b9e7f2155f003"]
 paths = ['''^security/tests/test_gitleaks_allowlist_behavior\.sh$''']
 regexTarget = "line"
 regexes = ['''^\s*SECRET="0123456789abcdef0123456789abcdef"$''']
+
+[[allowlists]]
+description = "Synthetic 16-hex API-key-shaped fixture used only by historical Gitleaks allowlist behavior test; exact commit, path, rule, and source line only."
+targetRules = ["generic-api-key"]
+condition = "AND"
+commits = ["3c54bb9e2c7e211c70dfaa1597ad7372e73186c1"]
+paths = ['''^security/tests/test_gitleaks_allowlist_behavior\.sh$''']
+regexTarget = "line"
+regexes = ['''^\s*SECRET="0123456789abcdef"$''']

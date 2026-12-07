@@ -26,7 +26,7 @@ The complete-history necessity matrix examined 15 legacy entries over 8,179 reac
 
 The baseline secret scan itself passed with an empty report. The matrix failure was an explicit review gate for a redundant allowlist, not a detected secret.
 
-Decision: retire only the exact baseline entry above. Keep the immutable baseline commit unchanged; encode this single retirement in `RETIRED_LEGACY_ALLOWLISTS`, validate its full object against the trusted baseline, and reject reintroduction or any other baseline drift. The 14 remaining legacy allowlists and the original 23 line exceptions remain unchanged; a later newly reachable historical test fixture required one additional exact line exception, documented below.
+Decision: retire only the exact baseline entry above. Keep the immutable baseline commit unchanged; encode this single retirement in `RETIRED_LEGACY_ALLOWLISTS`, validate its full object against the trusted baseline, and reject reintroduction or any other baseline drift. The 14 remaining legacy allowlists and the original 23 line exceptions remain unchanged; a later newly reachable historical test fixture required two additional exact line exceptions, documented below.
 
 ## Acceptance checks
 
@@ -45,5 +45,8 @@ No Main baseline, secret, live environment, or deployment was changed.
 - Finding: `generic-api-key`, line 11, columns 2–42
 - Classification: a synthetic API-key-shaped test fixture used only by the historical Gitleaks allowlist behavior test; no production credential use was found in the test context.
 - Control: one new line-target allowlist bound to the exact commit, path, rule, and complete source line. No wildcard commit, broader path, or value-only exception was added.
-- The original 23 line exceptions are unchanged; the active exact line-exception set is now 24. The 14 active legacy allowlists are unchanged.
+- The original 23 line exceptions are unchanged; the active exact line-exception set is now 25. The 14 active legacy allowlists are unchanged.
 - Acceptance remains conditional on a clean Full History baseline and the 24-finding line-exception necessity verification on the updated Head.
+
+
+A second independently reachable historical version of the same behavioral test contained a distinct synthetic 16-hex fixture at commit `3c54bb9e2c7e211c70dfaa1597ad7372e73186c1`, line 11, columns 1–25. It received its own exact commit/path/rule/source-line exception; the first fixture exception was not broadened.

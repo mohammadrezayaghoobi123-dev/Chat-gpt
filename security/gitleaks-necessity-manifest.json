@@ -72,6 +72,15 @@
     "EndColumn": 75
   },
   {
+    "Commit": "3c54bb9e2c7e211c70dfaa1597ad7372e73186c1",
+    "File": "security/tests/test_gitleaks_allowlist_behavior.sh",
+    "RuleID": "generic-api-key",
+    "StartLine": 11,
+    "StartColumn": 1,
+    "EndLine": 11,
+    "EndColumn": 25
+  },
+  {
     "Commit": "5a750037bc1bec098184b7890f66b407582b94d8",
     "File": "cloud-engineering-connector/cloudflare-test/orchestrator-owner-command.test.js",
     "RuleID": "generic-api-key",

@@ -586,7 +586,8 @@ export async function verifyLeaseRenewalPermit(publicKeySet, permit, expected) {
     if (!signatureValid) throw rejectLeaseRenewal();
 
     return verifiedLeaseRenewalResult(claims, parts[1]);
-  } catch {
+  } catch (error) {
+    console.error("LEASE_RENEWAL_PERMIT_VERIFY_DIAGNOSTIC", error?.code ?? "NO_CODE", error?.message ?? "NO_MESSAGE");
     throw rejectLeaseRenewal();
   } finally {
     if (publicKeyBytes) publicKeyBytes.fill(0);

@@ -20,7 +20,7 @@ from gitleaks_necessity_matrix import (
     finding_matches_allowlist,
     verify_legacy_allowlist_report,
 )
-from validate_gitleaks_allowlists import EXPECTED_LINE_EXCEPTIONS
+from validate_gitleaks_allowlists import EXPECTED_LINE_EXCEPTIONS, RETIRED_LEGACY_ALLOWLISTS
 
 
 class GitleaksNecessityMatrixTests(unittest.TestCase):
@@ -102,7 +102,7 @@ const token = "synthetic-token-123";
         self.assertIn(self.commit, after_delete)
         self.assertNotIn(orphan_commit, after_delete)
 
-    def test_matrix_has_fifteen_variants_removing_exactly_one_legacy_entry(self):
+    def test_matrix_has_fourteen_variants_removing_exactly_one_non_retired_legacy_entry(self):
         cases = build_legacy_allowlist_matrix(self.config, ROOT)
         self.assertEqual(len(cases), EXPECTED_LEGACY_ALLOWLISTS)
         self.assertEqual(len({description for description, _ in cases}), EXPECTED_LEGACY_ALLOWLISTS)
@@ -110,9 +110,16 @@ const token = "synthetic-token-123";
         for description, variant in cases:
             with self.subTest(description=description):
                 reduced = {entry["description"] for entry in variant["allowlists"]}
-                self.assertEqual(len(variant["allowlists"]), 41)
+                self.assertEqual(len(variant["allowlists"]), 40)
                 self.assertEqual(original - reduced, {description})
                 self.assertEqual(reduced - original, set())
+    def test_retired_legacy_allowlist_cannot_be_reintroduced(self):
+        changed = copy.deepcopy(self.config)
+        retired_entry = next(iter(RETIRED_LEGACY_ALLOWLISTS.values()))
+        changed["allowlists"].append(copy.deepcopy(retired_entry))
+        with self.assertRaises(ValueError):
+            build_legacy_allowlist_matrix(changed, ROOT)
+
 
     def test_matrix_rejects_modified_legacy_allowlist(self):
         changed = copy.deepcopy(self.config)

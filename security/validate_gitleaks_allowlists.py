@@ -56,9 +56,9 @@ RETIRED_LEGACY_ALLOWLISTS = {
         "targetRules": ["generic-api-key"],
         "condition": "AND",
         "commits": ["916436f86dc076916bc5588a61b92e710a6680f9"],
-        "paths": [r"^cloud-engineering-connector/cloudflare-test/orchestrator-ledger\\.test\\.js$"],
+        "paths": [r"^cloud-engineering-connector/cloudflare-test/orchestrator-ledger\.test\.js$"],
         "regexTarget": "line",
-        "regexes": [r"""apiKey\\s*:\\s*["']must-not-persist["']"""],
+        "regexes": [r"""apiKey\s*:\s*["']must-not-persist["']"""],
     },
 }
 EXPECTED_ALLOWLIST_COUNT = 41

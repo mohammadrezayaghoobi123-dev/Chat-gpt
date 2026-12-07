@@ -219,7 +219,7 @@ const TENANT_CONTROL_TOKEN_MAX = 512;
 const TENANT_CONTROL_DEFAULT_LIMIT = 20;
 function tenantControlError(error,status=400,headers={}){return json({error},status,headers)}
 function tenantRevocationConflict(error){return new Set(["TENANT_DIRECTORY_VERSION_CONFLICT","TENANT_DIRECTORY_TRANSITION_ID_CONFLICT","TENANT_DIRECTORY_REVOCATION_PENDING","TENANT_DIRECTORY_REVOCATION_RECONCILIATION_REQUIRED"]).has(error?.code)}
-function validTenantControlCursor(value){return value===null||(value!==undefined&&value!==null&&typeof value==="object"&&!Array.isArray(value)&&Object.keys(value).sort().join(",")==="createdAt,transitionId"&&Number.isSafeInteger(value.createdAt)&&value.createdAt>=1&&typeof value.transitionId==="string"&&/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(value.transitionId))}
+function validTenantControlCursor(value){return value===null||(value!==undefined&&value!==null&&typeof value==="object"&&!Array.isArray(value)&&Object.keys(value).sort((left,right)=>left.localeCompare(right,"en")).join(",")==="createdAt,transitionId"&&Number.isSafeInteger(value.createdAt)&&value.createdAt>=1&&typeof value.transitionId==="string"&&/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(value.transitionId))}
 function tenantControlScope(env,tenantId){
  let allowed;
  try{allowed=JSON.parse(env.TENANT_DIRECTORY_CONTROL_TENANTS||"")}catch{return null}

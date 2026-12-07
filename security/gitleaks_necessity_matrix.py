@@ -325,6 +325,7 @@ def run_gitleaks_scan(
     repo_root: pathlib.Path,
     config_path: pathlib.Path,
     report_path: pathlib.Path,
+    allow_clean: bool = False,
 ) -> list[dict]:
     """Run one private, unredacted scan; never return or print secret-bearing diagnostics."""
     command = [
@@ -350,7 +351,7 @@ def run_gitleaks_scan(
         raise RuntimeError("Gitleaks necessity scan timed out") from exc
     except OSError as exc:
         raise RuntimeError("Gitleaks necessity scanner could not be executed") from exc
-    if result.returncode != 2:
+    if result.returncode not in ({0, 2} if allow_clean else {2}):
         # Never echo stdout/stderr: either can contain secret-bearing scan details.
         raise RuntimeError(f"Gitleaks necessity scan returned unexpected status {result.returncode}")
     try:
@@ -358,8 +359,16 @@ def run_gitleaks_scan(
             report = json.load(handle)
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise RuntimeError("Gitleaks necessity report is missing or invalid") from exc
-    if not isinstance(report, list) or not report:
-        raise RuntimeError("Gitleaks necessity scan did not produce findings")
+    if not isinstance(report, list):
+        raise RuntimeError("Gitleaks necessity report is not a JSON array")
+    if result.returncode == 0:
+        if report:
+            raise RuntimeError("Gitleaks returned clean status with a non-empty report")
+        if not allow_clean:
+            raise RuntimeError("Gitleaks necessity scan unexpectedly returned no findings")
+        return []
+    if not report:
+        raise RuntimeError("Gitleaks reported findings but the report array is empty")
     return report
 
 
@@ -421,7 +430,13 @@ def run_full_matrix(
             repo_root=repo_root,
             config_path=variant_path,
             report_path=report_path,
+            allow_clean=True,
         )
+        if not report:
+            raise RuntimeError(
+                f"legacy necessity scan {index:02d} is clean after removing entry "
+                f"{description!r}; that allowlist is redundant for currently fetched refs"
+            )
         errors = verify_legacy_allowlist_report(report, entry, repo_root)
         if errors:
             raise RuntimeError(

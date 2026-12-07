@@ -26,11 +26,15 @@ It requires all of the following:
 - `TENANT_DIRECTORY_CONTROL_TENANTS`: a JSON array of explicitly permitted
   tenant IDs. Wildcards are not supported. An absent, malformed, duplicated,
   or empty scope fails closed.
-- `TENANT_DIRECTORY_ADMIN_ASSERTION_KEYS` and
-  `TENANT_DIRECTORY_ADMIN_ASSERTION_ACTIVE_KID`: the HMAC assertion key ring
-  and active key identifier used to sign the existing
-  `beginMembershipRevocation` operation. The private key material remains in
-  Worker secrets and is never returned by the API.
+- `TENANT_DIRECTORY_ADMIN_ASSERTION_KEYS`,
+  `TENANT_DIRECTORY_ADMIN_ASSERTION_ACTIVE_KID`, and
+  `TENANT_DIRECTORY_ADMIN_ASSERTION_KEY_POLICY`: the HMAC assertion key ring,
+  active key identifier, and governed verification-overlap policy used to sign
+  the existing `beginMembershipRevocation` operation. The private key material
+  remains in Worker secrets and is never returned by the API. During rotation,
+  the active key ID must match the policy's `activeKid`; any previous key must
+  appear in `verifyOnlyUntil` with a bounded expiry. The route passes the same
+  policy into assertion creation that TenantDirectory uses for verification.
 - `MCP_RATE_LIMITER`: the existing Cloudflare rate-limit binding, used with
   the separate `tenant-directory-control:` namespace.
 

@@ -123,3 +123,55 @@ No PR was merged. No default branch was updated. No source code was modified in 
 - Completed: isolated branch creation, implementation plan, source baseline, and two test-first Completion Evidence cases.
 - Blocked: targeted RED run, Completion Evidence implementation, Platform Admission port, migration reconciliation, and candidate-wide CI/hostile acceptance.
 - Ruling: do not write Completion Evidence production code until the test-only candidate has an observed RED result — reason: the project TDD rule requires evidence that the regression test detects the missing behavior; cost if this ruling is wrong is delayed implementation, whereas proceeding without RED risks false-positive tests and unverified security behavior.
+
+
+## 11. Platform Admission, migration, and final CI evidence
+
+### Integrated source components
+
+The candidate now contains:
+- `orchestrator-admission.js` with Scheduler Assertion + Directory Policy Receipt verification, Platform Admission Grant issuance, request/proof digests, keyset status, and keyset fingerprint validation.
+- `platform-admission-scheduler/worker.js` and its Durable Object queue.
+- `platform-admission-directory-signer/worker.js`.
+- `platform-admission-signer/worker.js` and durable issuance registry.
+- Parent Worker routing through the private `PLATFORM_ADMISSION_SCHEDULER` service binding.
+- Parent/default and staging service bindings; child Wrangler configs for Scheduler, Directory Signer, and Platform Signer.
+- Ledger schema v26, preserving TenantDirectory v11 and Ledger v25 revocation state, and adding monotonic Admission keyset state plus `signer_keyset_version` on immutable Admission Receipts.
+- Operations and key-custody documentation with configuration names only; no secret values.
+
+### Final code/test SHA and CI
+
+- Last source/test SHA: `bae5104b57673374523c15bf610c4fc377f1198e`.
+- Documentation-only commits followed; no source or test files changed after that code/test SHA.
+- Exact-head CI run on documentation head `ff4041ab54aabb52b71dfff2d7362a140e43122a`: `47771752697`, SUCCESS.
+- Node tests: 259 passed, 0 failed.
+- Vitest: 38 files, 341 tests passed, 0 failed.
+- Platform Admission Signer Durable Object tests: 7 passed.
+- Platform Admission Scheduler Durable Object tests: 9 passed.
+- JavaScript syntax checks and six Wrangler dry-runs passed (Directory Signer, Scheduler default/staging, Platform Signer, parent default/staging).
+- Post-deploy Staging smoke was skipped because no deployment occurred.
+
+### Full-history secret scan
+
+- Exact candidate scan run: `47771752709`, on `ff4041ab54aabb52b71dfff2d7362a140e43122a`.
+- PR change-range Gitleaks scan: clean.
+- Two-parent merge-resolution diff scan: clean.
+- Reachable-ref/full-history scan: failed on one historical finding:
+  - Rule: `generic-api-key`
+  - Commit: `3694e1ada1f02acead5eba2e3343153489c00f60`
+  - File: `docs/project-state/LIVE_REVALIDATION_2026-12-07.md`
+  - Range: line 112, columns 12–75
+- The value was not read or reproduced. The finding remains UNKNOWN (real credential vs false positive). No allowlist entry was added.
+- The separate Gitleaks Allowlist Integrity workflow did not produce a result on this candidate; status UNKNOWN.
+
+### Identity limitation
+
+The root MCP Worker tests verify that the authenticated principal is `service:shared-mcp-bearer`, not a human user. The caller-supplied tenant ID is only a selector and is checked against the shared service principal's current TenantDirectory membership and project policy. This is service-level tenant authorization; it is not per-human attribution.
+
+### Acceptance state
+
+- Source-level integration and all candidate Node/Vitest/Worker/DO tests: PROVISIONALLY SUPPORTED.
+- Full-history secret clearance: BLOCKED by the UNKNOWN historical finding.
+- Gitleaks Allowlist Integrity: UNKNOWN.
+- Live Cloudflare bindings, secrets, Durable Object namespace parity, deployed SHA parity, and staging load/recovery: UNKNOWN.
+- Main, Production, live Staging, and secrets remain unchanged.

@@ -2,8 +2,8 @@
 """Prove each repository Gitleaks allowlist suppresses a real, exactly scoped finding.
 
 Each iteration removes exactly one allowlist from a temporary TOML copy and scans
-all fetched Git refs/history. Reports remain in a temporary directory and are never
-printed or uploaded because they can contain unredacted secret material.
+only that entry's exact commit(s), using Git's --no-walk option. The independent
+full-history scan remains a separate CI gate. Reports remain temporary and private.
 """
 import json
 import os
@@ -52,10 +52,16 @@ def finding_matches_entry(finding, entry):
     return any(re.search(pattern, candidate) for pattern in entry.get("regexes", []))
 
 
-def run_scan(config_path, report_path):
+def run_scan(config_path, report_path, commits):
+    # Gitleaks forwards --log-opts to `git log`. --no-walk makes this a
+    # targeted commit-diff audit instead of rescanning all ancestors/history.
+    if not commits or not all(re.fullmatch(r"[0-9a-f]{40}", sha) for sha in commits):
+        raise ValueError("allowlist commits must be non-empty full lowercase Git SHAs")
+    log_opts = "--no-walk " + " ".join(commits)
     result = subprocess.run(
         [
             str(BINARY), "git", "--config", str(config_path),
+            "--log-opts", log_opts,
             "--report-format", "json", "--report-path", str(report_path),
             "--exit-code", "2", "--no-banner", ".",
         ],
@@ -110,7 +116,11 @@ def main():
                 prefix + "".join(block for block_index, block in enumerate(blocks) if block_index != index),
                 encoding="utf-8",
             )
-            findings = run_scan(config_path, report_path)
+            commits = entry.get("commits")
+            if not isinstance(commits, list) or not commits:
+                failures.append(f"allowlists[{index}] has no commit targets")
+                continue
+            findings = run_scan(config_path, report_path, commits)
             if not findings:
                 failures.append(f"allowlists[{index}] is not proven necessary: removal produced no finding")
                 continue

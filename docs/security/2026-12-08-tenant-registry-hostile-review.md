@@ -1,161 +1,283 @@
-# Tenant Registry Hostile Review and RED Test Contract
+# Tenant Registry v1 — Hostile Review of Engineered Design
 
-Date: 2026-12-08
-Reviewed source: 7ce3a019b1906d729fb6c335df83a1ec3cdbf53f
-Related change: PR #611, feature/tenant-directory-control-plane-20261207
-Status: Review artifact only; no runtime implementation or deployment authorization.
+Date: 2026-12-08  
+Reviewed design: docs/architecture/2026-12-08-tenant-registry-design-amendments.md  
+Design commit: acfb08620d1187d88b8273cc7cbe221dedef72a2  
+Implementation baseline: 7ce3a019b1906d729fb6c335df83a1ec3cdbf53f  
+Status: DESIGN_CHANGES_REQUIRED. This is a design review only; no runtime implementation or deployment authorization.
 
-## 1. Scope and evidence boundary
+## 1. Review method and evidence boundary
 
-This review examines the proposed design in docs/architecture/2026-12-07-tenant-registry-design.md against the existing TenantDirectory and OrchestratorLedger implementation at the exact reviewed source SHA.
+This review treats the engineered design as untrusted and attempts to break its guarantees through concurrency, delayed delivery, replay, key rotation, crash recovery, clock faults, stale state, and privileged-operator misuse.
 
-The current implementation contains useful precedents that should be reused as patterns, not copied blindly:
+Repository evidence at the exact implementation baseline:
+- OrchestratorLedger uses transactionSync for local SQLite transaction boundaries, JTI consumption, semantic idempotency, and durable operation/outbox patterns.
+- TenantDirectory has immutable reservations and signed short-lived permits.
+- Those patterns do not establish cross-DO atomicity. TenantRegistry runtime and the proposed downstream Registry-operation acceptance protocol do not exist at this baseline.
 
-- TenantDirectory.reserveLeaseRenewal persists immutable reservations and returns the original result for an exact retry.
-- OrchestratorLedger.consumeWorkerAssertion records assertion JTI consumption transactionally and rejects a previously consumed JTI.
-- OrchestratorLedger.applyMembershipRevocationFence binds a stable transition ID to a semantic payload digest and returns the existing immutable receipt for an exact semantic replay, including when a fresh assertion is used.
-- TenantDirectory.beginMembershipRevocation rejects reuse of a transition ID for a different tenant, principal, or expected membership version.
-- Existing Ledger tests cover replay, payload substitution, concurrent lease transitions, and rollback of assertion consumption when the enclosing transaction aborts.
-
-These precedents correct an over-broad interpretation that the repository has no replay or idempotency patterns. The gap is narrower: the proposed TenantRegistry has not yet defined its own equivalent transactional mutation and dispatch protocols.
-
-No TenantRegistry runtime, Cron scheduler, registry binding, operator key, tenant inventory, or Staging operation exists in this change.
+No test in this document is represented as an executed test. All listed tests are future RED contracts.
 
 ## 2. Findings
 
-### B9-HR-01 — Suspension/retirement versus dispatch has no defined linearization protocol
+### B9-HR-08 — Unknown operation from an earlier window does not block a later window
 
-Severity: High architectural risk  
-Evidence: The design requires a current eligibility re-read immediately before dispatch, but Registry mutation and the external TenantDirectory call are separate operations and Durable Object transaction domains.
+Severity: Critical  
+Design evidence: Section 4.5 limits non-terminal uniqueness to tenant + operation type + scheduler namespace + scheduled window. Section 7 creates a new operation identity for each scheduled window.
 
-A re-read narrows the race window but does not close it. A tenant can be suspended after the re-read and before the remote request is accepted. A signed permit alone does not eliminate this race if the permit can be consumed after suspension.
+Attack/failure sequence:
+1. Window W1 dispatches to TenantDirectory.
+2. The response is lost after the downstream side effect begins.
+3. Registry correctly marks W1 unknown.
+4. Window W2 creates a different stable operation_id because its scheduled_window_id differs.
+5. W2 dispatches while W1 remains unknown.
 
-Required design decision:
+The same tenant can now receive overlapping logical work despite the stated one-operation-at-a-time intent.
 
-1. Introduce a Registry-owned dispatch-intent/permit record with a unique operation ID, tenant ID, lifecycle revision, policy version, issuance time, expiry, and one-time permit ID.
-2. Serialize permit issuance and the transition to suspending in the Registry authority.
-3. Suspending blocks new permit issuance. Already-issued permits are explicitly tracked as in-flight and must be acknowledged, completed, cancelled, or reconciled as unknown.
-4. Define when suspension becomes effective. Recommended semantics: it becomes suspended only after all permits issued before the suspension fence are terminal or explicitly reconciled. If product semantics require immediate suspension, document that already-issued work may still start and cannot be claimed cancelled.
-5. The downstream caller validates the permit immediately before the call and reports a durable operation receipt. A timeout is unknown, not proof that no call occurred.
+Required correction:
+- Enforce a tenant/type/namespace-level unresolved-operation fence across all windows, not only within one window.
+- A new window may create a queued record, but it cannot issue a permit while any earlier operation in that scope is accepted, running, unknown, or otherwise non-terminal.
+- Release the fence only after a validated terminal receipt or auditable operator adjudication with explicit evidence.
 
-A lease expiry alone is not proof that a remote call did not start. Do not silently release an unknown permit and issue a second logical operation.
+Required tests: unknown W1 blocks W2 permit; completed W1 allows W2; terminal no-effect W1 follows the approved retry policy.
 
-### B9-HR-02 — Snapshot pagination is underspecified
+### B9-HR-09 — Permit-attempt retry conflicts with downstream operation uniqueness
 
-Severity: High  
-Evidence: The design binds cursors to a snapshot_revision, but does not specify how historical record state is retained across pages while registry rows are concurrently updated.
+Severity: Critical  
+Design evidence: Section 8.2 says the first downstream acceptance is keyed by stable operation_id and exact replay returns the existing result. It also permits a new permit attempt after a terminal no-side-effect result.
 
-A revision number without as-of query semantics or a materialized snapshot does not provide a stable snapshot.
+These statements are incomplete together. If the downstream operation row is immutable and unique by operation_id, a later attempt cannot be accepted after the first attempt's terminal no-effect result without either replacing history or defining attempt rows.
 
-Required design decision: Select exactly one v1 strategy before implementation:
+Required correction:
+- Model one immutable logical operation root keyed by operation_id and request_digest.
+- Model append-only attempt rows keyed by operation_id + attempt_number + permit_id.
+- Permit attempt N+1 is accepted only after attempt N has a signed/validated terminal no-effect receipt and the prior permit is expired beyond the downstream clock-skew bound.
+- The operation root remains stable; attempt history is never overwritten.
+- Define which downstream result codes qualify as terminal no-effect. Unknown, partial, accepted, or running never qualify.
 
-- Versioned history: append-only tenant state versions keyed by tenant ID and registry revision; enumerate the latest version at or before the snapshot revision.
-- Materialized snapshot manifest: create a bounded, immutable manifest of eligible tenant IDs for one snapshot and paginate only that manifest.
+Required tests: attempt N+1 after valid no-effect receipt; attempt N+1 rejected after unknown/partial result; same operation ID with changed digest conflicts; attempt history cannot be rewritten.
 
-The manifest approach is simpler to reason about at the proposed 500-record ceiling, but requires atomic snapshot creation, capacity accounting, retention/expiry, cleanup, and crash recovery. The versioned-history approach has more query and migration complexity but supports audit and as-of reconstruction.
-
-The cursor must authenticate the snapshot identifier, last ordered tenant ID, page size, filter version, and tenant/environment scope. A cursor must never silently switch to a newer snapshot.
-
-### B9-HR-03 — Registry assertion replay and mutation atomicity need an explicit contract
-
-Severity: High  
-Evidence: Existing Ledger code already provides a strong local pattern: consume JTI inside the same transaction as the protected mutation, while semantic business retries are resolved by a stable operation ID and payload digest.
-
-Required design decision: TenantRegistry must atomically:
-- validate assertion issuer, audience, operation, actor, target tenant, expected revision, key ID, time bounds, and canonical request digest;
-- reject a previously consumed JTI;
-- persist the JTI consumption, mutation, and append-only event in one transaction;
-- bind a stable change_id to the canonical semantic payload digest;
-- return the prior mutation result only for an exact semantic retry; reject changed payload under the same change ID.
-
-Do not make an assertion single-use by storing its JTI in a separate non-transactional call. Do not treat a fresh signature as a new business operation when the semantic operation ID and digest are unchanged.
-
-### B9-HR-04 — Provisioning digest does not prove provisioning authority or truth
+### B9-HR-10 — Permit signer recovery and key rotation are not closed
 
 Severity: High  
-Evidence: The design requires a provisioning_evidence_digest, but a digest only commits to bytes; it does not authenticate who produced them or whether the underlying checks were authoritative.
+Design evidence: Section 8.1 commits permit/outbox state before signing and says signing failure is recoverable by exact retry, but does not define how the exact signed capability is regenerated after a process crash or key rotation. Raw signed assertions are excluded from Registry storage.
 
-Required design decision: Define a typed, environment-bound provisioning attestation. It must identify the issuer, audience, tenant ID, exact environment, namespace/binding identity, policy version, issue/expiry time, unique evidence ID, and digest of the evidence payload. The Registry verifies the attestation against a dedicated trust policy. A Staging attestation must be rejected by Production and vice versa. Raw secrets and personal data remain excluded.
+Attack/failure sequence:
+1. Registry commits permit claims and outbox row.
+2. Signer produces the permit, but the worker crashes before dispatch.
+3. Key rotates; old key becomes verify-only and private signing material is removed.
+4. Recovery cannot recreate the same permit, while issuing a new permit may conflict with unknown delivery.
 
-### B9-HR-05 — Idempotency identity is coupled too tightly to mutable registry revision
+Required correction:
+- Define permit states such as reserved, dispatchable, accepted, expired, revoked, and terminal.
+- Define deterministic re-signing of identical claims by permit_id while the key is in a bounded drain-only signing state, or define a separately protected short-lived encrypted capability store.
+- Key rotation must retain signing capability for pending pre-rotation permits until their expiry plus bounded delivery grace; emergency compromise revokes immediately and moves affected operations to operator_hold/unknown.
+- Never silently mint a different permit ID for a potentially delivered permit.
 
-Severity: High  
-Evidence: The proposed scheduler key is derived from registry revision, tenant ID, and scheduled window. A harmless registry revision change can therefore produce a second key for the same tenant/window logical operation.
+Required tests: crash before send + rotation; crash after send + rotation; drain-only signing; emergency key revocation; no duplicate effect.
 
-Required design decision: Use a stable operation identity independent of the current authorization revision, for example a deterministic key over environment, tenant ID, operation type, and scheduled window (plus a stable scheduler namespace). Bind the current registry revision separately into the dispatch permit as an authorization precondition. A retry reuses the same operation ID; a revision mismatch blocks dispatch but does not create a second logical operation.
-
-Define explicitly whether a completed or unknown operation may be retried in the same window and what authoritative receipt permits that retry.
-
-### B9-HR-06 — Run-state ownership and recovery protocol are not concrete
-
-Severity: High  
-Evidence: The design proposes states such as queued, running, completed, retryable_failure, and unknown, but does not identify the authoritative storage owner, uniqueness constraints, transaction boundary, or recovery procedure.
-
-Required design decision: The Registry owns the durable scheduler operation record and enforces uniqueness on the stable operation ID. The record stores the request digest, tenant ID, scheduled window, authorization revision, permit ID, attempt number, state, and evidence/receipt references. It must not store bearer tokens or signed assertions. State transitions are monotonic except for explicitly modelled retry transitions. Recovery must query authoritative downstream receipts before resubmitting an unknown operation.
-
-### B9-HR-07 — Retirement needs a drain/fence protocol
+### B9-HR-11 — Scheduled run, snapshot, and operation creation are not one atomic admission
 
 Severity: High  
-Evidence: The design says retirement waits until no registry-owned operation is pending/unknown, but does not define how an already-issued permit or a concurrently created operation is prevented from escaping the check.
+Design evidence: Section 6 defines snapshot creation as its own transaction. Section 7 later says run admission atomically binds a snapshot and creates operations.
 
-Required design decision: Retirement enters a non-dispatchable retiring state under the same serialized authority that issues permits. It then drains or reconciles every previously issued permit and operation. The final retired transition is allowed only after a transactional check confirms no non-terminal operation or active permit remains. Tombstone and identity immutability remain permanent.
+A crash between snapshot creation and run admission leaves orphan snapshots. More seriously, if a retry creates another snapshot before the run uniqueness row exists, it can bind a different catalog view to the same logical window.
 
-## 3. RED-before-implementation contract
+Required correction:
+- For scheduled runs, create the run row, snapshot header/items, and bounded operation rows in one Registry transaction.
+- If an independent administrative snapshot endpoint is retained, clearly separate it from scheduler run snapshots and give it independent retention/accounting.
+- The unique run key must be inserted before any external action and must make duplicate concurrent admissions converge on the same snapshot digest.
 
-The following tests are requirements, not claims that executable tests already exist. Each test must be added before its corresponding runtime implementation and observed failing for the intended reason.
+Required tests: crash/transaction abort at each insertion boundary leaves no partial run/snapshot/operation set; concurrent duplicate admission yields one immutable snapshot.
 
-| ID | Test | Required assertion |
-|---|---|---|
-| REG-DSP-01 | suspending_blocks_new_permit_issuance | After the suspension fence commits, no new permit can be issued. |
-| REG-DSP-02 | suspension_waits_for_pre_fence_permits | Registry cannot report suspended while a pre-fence permit remains active or unknown. |
-| REG-DSP-03 | expired_or_wrong_revision_permit_is_rejected | A permit for another environment, tenant, revision, operation, or expired window is rejected before remote access. |
-| REG-DSP-04 | unknown_dispatch_is_not_reissued_as_new_operation | Timeout after dispatch preserves the same operation ID and enters unknown/reconciliation; no second logical dispatch is created. |
-| REG-SNP-01 | snapshot_pages_are_stable_during_concurrent_registry_mutation | A page sequence returns exactly the snapshot's ordered members with no omissions or duplicates despite later mutations. |
-| REG-SNP-02 | cursor_rejects_snapshot_scope_page_size_and_filter_substitution | Any cursor binding substitution is rejected before enumeration. |
-| REG-SNP-03 | expired_snapshot_fails_closed_without_fallback_to_latest | Expired snapshot never silently resumes from current state. |
-| REG-AUTH-01 | registry_assertion_jti_is_consumed_atomically_with_mutation | A committed mutation consumes JTI; a rolled-back mutation consumes neither JTI nor event. |
-| REG-AUTH-02 | same_change_id_same_digest_returns_original_result | Exact semantic retry returns the original immutable result. |
-| REG-AUTH-03 | same_change_id_different_digest_conflicts | Payload substitution cannot reuse a change ID. |
-| REG-AUTH-04 | assertion_replay_and_wrong_audience_are_rejected | JTI replay, wrong issuer/audience/operation/actor/tenant, expired assertion, and revoked key fail closed. |
-| REG-EVD-01 | provisioning_attestation_is_bound_to_environment_and_tenant | Altered tenant, environment, namespace, policy, issuer, or evidence digest is rejected. |
-| REG-EVD-02 | staging_attestation_cannot_enroll_production_tenant | Cross-environment evidence is rejected. |
-| REG-IDM-01 | registry_revision_change_does_not_change_window_operation_identity | The same tenant/window maps to one stable operation ID across unrelated registry revisions. |
-| REG-IDM-02 | authorization_revision_is_revalidated_without_new_operation_identity | A stale revision blocks dispatch while preserving the original operation ID for reconciliation. |
-| REG-RUN-01 | duplicate_scheduler_delivery_creates_one_operation_record | Concurrent duplicate delivery creates one durable operation record and one permit lineage. |
-| REG-RUN-02 | crash_after_remote_success_recovers_from_receipt_before_retry | Recovery reads the authoritative receipt and does not repeat the side effect. |
-| REG-RET-01 | retirement_fences_new_permits_and_drains_existing_work | No permit after retirement fence; retired state waits for all pre-fence work to be terminal. |
-| REG-RET-02 | retired_tenant_identity_is_never_reusable | Re-enrollment or identity mutation fails permanently. |
-| REG-AUD-01 | registry_event_log_rejects_update_delete_and_replace | Audit history remains append-only under direct SQL mutation attempts. |
+### B9-HR-12 — Global catalog revision and per-tenant revision are ambiguous
 
-## 4. Atomic implementation sequence after design approval
+Severity: Medium  
+Design evidence: Section 4.1 calls the tenant field registry_revision, while snapshot sections also use registry_revision for the catalog snapshot. Permit authorization depends on tenant revision.
 
-1. Finalize the Registry state machine and dispatch/suspension semantics. No runtime code.
-2. Add schema contract tests and transaction/rollback tests; verify RED.
-3. Implement immutable Registry state/event storage and atomic assertion consumption.
-4. Implement snapshot strategy and cursor validation.
-5. Implement operation ledger, stable idempotency identity, and dispatch permit lifecycle.
-6. Implement suspension/retirement fences and recovery from unknown operations.
-7. Add provisioning attestation verification and environment-isolation tests.
-8. Run focused tests, complete Cloudflare Durable Object suite, static/security checks, and exact-head GitHub Actions.
-9. Conduct a hostile review against the threat model and test matrix.
-10. Only after separate approval: Staging-only synthetic enrollment, pause, pagination, dispatch, lost-response recovery, and retirement exercise. Cron enablement and deployment remain separate decisions.
+A reader cannot determine whether a tenant mutation increments a global revision, a tenant-local revision, or both. This can invalidate cursor digests and authorization checks inconsistently.
 
-Each numbered implementation unit requires its own test-first cycle and reviewable commit. Do not combine Registry runtime and scheduler fan-out into one change.
+Required correction:
+- Define catalog_revision as a global monotonic sequence incremented for every catalog mutation.
+- Define tenant_revision as a per-tenant monotonic sequence incremented only when that tenant's semantic state changes.
+- Snapshot binds catalog_revision and records tenant_revision for each member.
+- Permit binds tenant_revision; operation identity excludes both.
+- Event uniqueness and ordering include catalog_revision.
 
-## 5. Acceptance gates and non-goals
+Required tests: unrelated tenant mutation increments catalog_revision but not target tenant_revision; target mutation increments both; stale target tenant_revision blocks permit.
 
-This review does not authorize implementation, tenant enrollment, secret creation, bindings, Cron, Staging mutation, Production mutation, merge, or deployment.
+### B9-HR-13 — Audit coverage omits security-relevant operation and scheduler transitions
 
-B8 (Gitleaks allowlist necessity) is independent and remains UNKNOWN. This document does not modify Gitleaks configuration, its manifest, or its scan orchestration.
+Severity: High  
+Design evidence: Section 4.2 says each committed mutation creates one event, but fields and examples focus on tenant lifecycle mutations. Operation, permit, outbox, global pause, receipt reconciliation, and operator adjudication states are mutable elsewhere in the design.
 
-B9 remains DESIGN_CHANGES_REQUIRED until the seven findings above are resolved in the design. Runtime implementation remains blocked until the revised design and implementation plan are approved.
+A compromised scheduler or a recovery bug could alter operation state without an append-only explanation.
 
-## 6. Source evidence references
+Required correction:
+- Define append-only events for tenant lifecycle, global pause epoch, run admission, operation state transitions, permit issuance/revocation, outbox claims/terminal delivery, downstream acceptance/receipt reconciliation, and operator adjudication.
+- Event rows must bind aggregate ID, previous/new state, actor or service identity, request/receipt digest, policy version, and timestamp.
+- High-volume delivery attempts may be bounded summaries, but state-changing transitions and adjudications must never be omitted.
+- Define event/projection consistency checks for all aggregates, not only tenant rows.
 
-Reviewed at 7ce3a019b1906d729fb6c335df83a1ec3cdbf53f:
+Required tests: every legal state transition emits exactly one event; failed transactions emit none; direct update/delete/replace attempts fail; projection/event mismatch blocks dispatch.
 
-- cloud-engineering-connector/identity/tenant-directory.js: beginMembershipRevocation, reconcileMembershipRevocations, and reserveLeaseRenewal.
-- cloud-engineering-connector/orchestrator-ledger.js: consumeWorkerAssertion, applyMembershipRevocationFence, and getMembershipRevocationReceipt.
-- cloud-engineering-connector/cloudflare-test/orchestrator-ledger-membership-revocation.test.js: exact replay, semantic replay, transition-ID payload substitution, JTI reuse, and immutable receipt tests.
-- cloud-engineering-connector/cloudflare-test/tenant-directory-lease-renewal-reservation.test.js: immutable reservation, exact retry, permit binding, and mutation guard tests.
-- cloud-engineering-connector/cloudflare-test/orchestrator-ledger-lease-concurrency-recovery.test.js: lease races and transaction rollback evidence.
+### B9-HR-14 — Scheduler identity and privilege separation remain underspecified
+
+Severity: High  
+Design evidence: Sections 7 and 12 require an authenticated scheduler identity but do not define its permissions or prove it cannot mutate tenant lifecycle, choose arbitrary windows, or access operator/attestation signing authority.
+
+Required correction:
+- Define explicit roles and allowlisted operations: tenant_operator, scheduler, auditor, provisioning_verifier, and permit_signer.
+- Scheduler may admit a run, read bounded run state, and request delivery of already authorized outbox entries; it cannot enroll, activate, suspend, retire, change policy, or sign arbitrary permits.
+- Tenant operators cannot mint provisioning attestations.
+- Provisioning verifier cannot activate tenants.
+- Permit signer accepts only Registry-authenticated, transactionally committed permit claims and cannot create tenant or operation records.
+- Enforce role checks at the Registry boundary and bind role/audience/operation in every assertion.
+
+Required tests: cross-role privilege matrix; scheduler attempts lifecycle mutation; signer receives forged claims; operator attempts self-attestation.
+
+### B9-HR-15 — Downstream not-found can race with delayed original delivery
+
+Severity: High  
+Design evidence: Section 8.3 correctly says not-found is authoritative only if lookup is serialized with acceptance, but a lookup can still arrive before a delayed original request.
+
+A strongly consistent lookup returning no row does not prove that a request already in the network will not arrive later.
+
+Required correction:
+- A not-accepted result is authoritative only after the prior permit's exp time plus maximum clock-skew and a defined delivery grace, and only after TenantDirectory's monotonic clock has advanced beyond that bound.
+- TenantDirectory must reject all later arrivals carrying that expired permit.
+- A new attempt is permitted only after this authoritative no-acceptance proof and the attempt policy in B9-HR-09.
+- Before the expiry/grace barrier, not-found remains unknown.
+
+Required tests: delayed old request after not-found; not-found before expiry; not-found after expiry but before downstream high-water advancement; valid not-accepted proof after all barriers.
+
+### B9-HR-16 — Operation retention and cross-window deduplication are not bounded
+
+Severity: Medium  
+Design evidence: Sections 4.5 and 7 create durable operation records per tenant/window but do not define retention or compaction. Permanent deduplication is necessary, while unbounded full receipts and event payloads can exhaust DO storage.
+
+Required correction:
+- Preserve a permanent compact operation tombstone containing stable operation_id, request_digest, terminal state, and receipt digest.
+- Retain full non-secret diagnostic detail only for a policy-bounded period; do not delete the deduplication identity or append-only event history.
+- Define capacity alarms and a hard admission threshold that stops new runs before storage exhaustion.
+- Include cross-window unresolved-operation fencing from B9-HR-08.
+
+Required tests: compaction preserves deduplication; old completed window cannot replay; capacity threshold blocks admission without partial writes.
+
+### B9-HR-17 — Assertion key revocation can race signature verification and commit
+
+Severity: High  
+Design evidence: Section 9 verifies cryptographic signature before the Registry transaction and revalidates time/revision inside it, but does not bind key-policy state to the transaction.
+
+If key policy changes between verification and commit, a revoked key may authorize a mutation after revocation.
+
+Required correction:
+- Persist the accepted key-policy version and key status in Registry-owned durable policy state.
+- Verify signature outside the transaction, then re-check key ID, purpose, environment, policy version, and revocation status inside the same transaction that consumes JTI and mutates state.
+- Key rotation/revocation updates that durable policy state through the same serialized Registry authority.
+- Secret material remains outside storage; durable policy metadata is the transactional revocation authority.
+
+Required tests: revoke-before-commit race; policy-version mismatch; verify-only expiry; revoked key replay; rollback leaves no JTI/event.
+
+### B9-HR-18 — Assertion semantic replay and JTI consumption semantics are ambiguous
+
+Severity: Medium  
+Design evidence: Section 9 allows an exact change_id + digest replay but also says a consumed JTI is rejected. It does not say whether a fresh JTI used for an exact semantic replay is itself consumed and audited.
+
+If the fresh JTI is not consumed, the same signed assertion may be reused for a different request until expiry. If it is consumed without an audit record, the security ledger has an unexplained state change.
+
+Required correction:
+- A previously consumed JTI is always rejected, including when change_id matches.
+- A fresh valid JTI for an already committed exact change_id + digest is consumed transactionally and records an idempotent_replay audit event without incrementing tenant_revision.
+- Same change_id with a different digest conflicts and does not mutate tenant state.
+- A rolled-back transaction consumes neither JTI nor event.
+
+Required tests: fresh-JTI exact replay is consumed once and returns original result; replay of that JTI is rejected; changed digest conflicts; transaction abort rolls back both consumption and replay event.
+
+### B9-HR-19 — Provisioning attestation freshness after activation is undefined
+
+Severity: Medium  
+Design evidence: Section 5 requires current attestation on resume; Section 10 defines expiry, but no rule determines whether an already active tenant remains eligible after its attestation expires or its verifier key is revoked.
+
+Required correction:
+- Define attestation validity at enrollment and activation.
+- Define whether expiry is a hard dispatch gate, a renewal deadline, or historical provenance only.
+- Define key compromise response for previously accepted attestations and whether it forces affected tenants to suspended/unknown pending re-verification.
+- Do not silently auto-suspend based on an unreviewed wall-clock event; define a durable, auditable policy transition.
+
+Required tests: expired attestation before activation; expiry while active; verifier key revocation; renewal and reactivation; no dispatch while required evidence is unresolved.
+
+### B9-HR-20 — Operation and outbox state machines are not fully enumerated
+
+Severity: High  
+Design evidence: Sections 4.5 and 8 name state fields and describe recovery in prose, but do not enumerate all legal transitions, forbidden transitions, retry ceilings, or terminal result codes.
+
+This permits inconsistent implementations to interpret unknown, retryable_failure, accepted, and terminal differently.
+
+Required correction:
+- Publish explicit state-transition tables for run, operation, permit, and outbox aggregates.
+- Define exact terminal receipt taxonomy, attempt ceilings, backoff bounds, dead-letter/operator_hold behavior, and whether a terminal failure is retryable in the same window.
+- No transition from unknown to queued/permit_issued without the authoritative recovery proof required by B9-HR-09 and B9-HR-15.
+- Enforce transitions transactionally and emit audit events under B9-HR-13.
+
+Required tests: every allowed transition, every forbidden transition, attempt exhaustion, stale outbox claim generation, unknown-state recovery, and terminal receipt substitution.
+
+### B9-HR-21 — Snapshot/run filter semantics can silently omit newly eligible tenants
+
+Severity: Medium  
+Design evidence: Section 6 says the snapshot uses a deterministic filter, but does not specify whether lifecycle eligibility is part of that filter or whether it contains the full authorized tenant scope.
+
+If active-only filtering is used, a tenant activated after snapshot creation is omitted until a later window. That may be acceptable, but the behavior is not stated and can cause false completeness claims.
+
+Required correction:
+- Scheduler snapshot enumerates the full approved tenant scope for the scheduler namespace, independent of lifecycle state.
+- Permit issuance applies the current active-state check.
+- Run summary distinguishes snapshot members, dispatch-eligible members, skipped members, and members deferred to a later window.
+- A run never claims full catalog reconciliation if it only processed its immutable snapshot.
+
+Required tests: tenant activation after snapshot is deferred; suspension after snapshot is skipped; page sequence remains stable; run summary reports exact counts.
+
+## 3. Required design amendments before approval
+
+The engineered design is materially stronger than the original proposal, but it is not yet internally complete. Resolve B9-HR-08 through B9-HR-21 in the design document, then run a second hostile review against the amended revision.
+
+The minimum blocking corrections are:
+1. Cross-window unresolved-operation fencing.
+2. Explicit operation-root/attempt-row model and terminal no-effect taxonomy.
+3. Permit signing recovery across key rotation.
+4. Atomic scheduler run + snapshot + operation admission.
+5. Separate catalog_revision and tenant_revision.
+6. Append-only audit coverage for every security-relevant aggregate transition.
+7. Explicit role/permission matrix.
+8. Delayed-delivery-safe not-accepted proof.
+9. Transactional key-policy revocation checks.
+10. Explicit run/operation/permit/outbox state machines and retry limits.
+
+## 4. Expanded RED test inventory
+
+The original 20 REG-* contracts remain mandatory. Add:
+- REG-RUN-03: unresolved operation from prior window blocks new-window permit.
+- REG-RUN-04: operation tombstone survives compaction and prevents old-window replay.
+- REG-ATT-03: expiry/revocation policy for attestation after activation is enforced.
+- REG-AUTH-05: fresh-JTI exact semantic replay consumes JTI and appends replay event.
+- REG-AUTH-06: key revocation racing mutation commit is serialized and denied.
+- REG-PMT-01: permit signing recovery works after crash and bounded key rotation.
+- REG-PMT-02: emergency key revocation moves pending operations to operator_hold without replay.
+- REG-PMT-03: permit attempt N+1 requires authoritative terminal no-effect proof for attempt N.
+- REG-PMT-04: downstream operation root and append-only attempt rows prevent duplicate side effects.
+- REG-OUT-01: scheduler run, snapshot, and operation admission are all-or-nothing.
+- REG-OUT-02: stale outbox claim cannot change terminal operation state.
+- REG-REC-01: delayed delivery cannot be accepted after authoritative not-accepted barrier.
+- REG-AUD-02: all run/operation/permit/pause/receipt/adjudication transitions emit append-only events.
+- REG-ROLE-01: scheduler, tenant operator, auditor, verifier, and signer privilege matrix is enforced.
+- REG-SNP-04: activation/suspension during enumeration produces the defined deferred/skipped summary.
+- REG-REV-01: catalog_revision and tenant_revision advance independently as specified.
+
+Every test must be observed failing before the relevant implementation. None has been run as part of this design-only PR.
+
+## 5. Decision
+
+<badge>DESIGN_CHANGES_REQUIRED</badge>
+
+The engineered design is not approved for implementation. No runtime code, RED test implementation, secrets, bindings, tenant enrollment, Cron, Staging/Production mutation, merge, or deployment is authorized.
+
+Approval can be requested only after the blocking design corrections are incorporated and a second hostile review reports no unresolved critical/high design findings. Any remaining owner decisions must be shown explicitly rather than guessed.

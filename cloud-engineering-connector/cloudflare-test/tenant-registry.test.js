@@ -43,7 +43,7 @@ describe("TenantRegistry durable foundation", () => {
     expect(health).toEqual({
       ready: true,
       environment: "staging",
-      schemaVersion: 1,
+      schemaVersion: 2,
       tenantCount: 0,
       dispatchEnabled: false,
     });
@@ -73,6 +73,7 @@ describe("TenantRegistry hostile schema inspection", () => {
     { type: "table", name: "tenant_registry_tenants", sql: "CREATE TABLE tenant_registry_tenants (tenant_id TEXT PRIMARY KEY)" },
     { type: "table", name: "tenant_registry_events", sql: "CREATE TABLE tenant_registry_events (event_id TEXT PRIMARY KEY)" },
     { type: "table", name: "tenant_registry_assertion_jtis", sql: "CREATE TABLE tenant_registry_assertion_jtis (jti TEXT PRIMARY KEY)" },
+    { type: "table", name: "tenant_registry_change_receipts", sql: "CREATE TABLE tenant_registry_change_receipts (change_id TEXT PRIMARY KEY)" },
     { type: "trigger", name: "tenant_registry_events_no_update", sql: "CREATE TRIGGER tenant_registry_events_no_update BEFORE UPDATE ON tenant_registry_events BEGIN SELECT RAISE(ABORT, 'tenant registry events are append-only'); END" },
     { type: "trigger", name: "tenant_registry_events_no_delete", sql: "CREATE TRIGGER tenant_registry_events_no_delete BEFORE DELETE ON tenant_registry_events BEGIN SELECT RAISE(ABORT, 'tenant registry events are append-only'); END" },
     { type: "trigger", name: "tenant_registry_events_no_replace", sql: "CREATE TRIGGER tenant_registry_events_no_replace BEFORE INSERT ON tenant_registry_events WHEN EXISTS(SELECT 1 FROM tenant_registry_events WHERE event_id = NEW.event_id OR (aggregate_type = NEW.aggregate_type AND aggregate_id = NEW.aggregate_id AND aggregate_revision = NEW.aggregate_revision)) BEGIN SELECT RAISE(ABORT, 'tenant registry event replacement is forbidden'); END" },

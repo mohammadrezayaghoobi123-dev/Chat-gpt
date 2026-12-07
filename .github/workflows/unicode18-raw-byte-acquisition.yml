@@ -1491,9 +1491,17 @@ jobs:
               }
           }
 
-          $result{field_count_histogram} = { map { "$_" => $field_histogram{$_} } sort { $a <=> $b } keys %field_histogram };
+          my %field_histogram_json;
+          for my $key (keys %field_histogram) {
+              $field_histogram_json{"$key"} = $field_histogram{$key};
+          }
+          $result{field_count_histogram} = \%field_histogram_json;
           if ($property_files{$path}) {
-              $result{property_value_counts} = { map { $_ => $property_counts{$_} } sort keys %property_counts };
+              my %property_counts_json;
+              for my $key (keys %property_counts) {
+                  $property_counts_json{$key} = $property_counts{$key};
+              }
+              $result{property_value_counts} = \%property_counts_json;
               $result{distinct_property_value_count} = scalar(keys %property_counts);
           }
           elsif ($path eq "UnicodeData.txt") {
@@ -1503,9 +1511,19 @@ jobs:
               $result{decomposition_max_bytes} = $decomposition_max_bytes;
           }
           elsif ($path eq "CaseFolding.txt") {
-              $result{status_counts} = { map { $_ => $status_counts{$_} } sort keys %status_counts };
-              $result{mapping_max_code_points_by_status} = { map { $_ => $mapping_max_code_points{$_} } sort keys %mapping_max_code_points };
-              $result{mapping_max_bytes_by_status} = { map { $_ => $mapping_max_bytes{$_} } sort keys %mapping_max_bytes };
+              my (%status_counts_json, %mapping_code_points_json, %mapping_bytes_json);
+              for my $key (keys %status_counts) {
+                  $status_counts_json{$key} = $status_counts{$key};
+              }
+              for my $key (keys %mapping_max_code_points) {
+                  $mapping_code_points_json{$key} = $mapping_max_code_points{$key};
+              }
+              for my $key (keys %mapping_max_bytes) {
+                  $mapping_bytes_json{$key} = $mapping_max_bytes{$key};
+              }
+              $result{status_counts} = \%status_counts_json;
+              $result{mapping_max_code_points_by_status} = \%mapping_code_points_json;
+              $result{mapping_max_bytes_by_status} = \%mapping_bytes_json;
           }
           elsif ($path eq "NormalizationTest.txt") {
               $result{column_max_code_points} = \@column_max_code_points;

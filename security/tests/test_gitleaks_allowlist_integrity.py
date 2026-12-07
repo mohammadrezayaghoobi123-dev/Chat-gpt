@@ -1,8 +1,10 @@
 import copy
 import tomllib
 import unittest
+import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from validate_gitleaks_allowlists import EXPECTED_ALLOWLIST_COUNT, validate_document
 
 ROOT = Path(__file__).resolve().parents[2]

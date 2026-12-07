@@ -14,7 +14,7 @@
 - Confirmed PR #606 exists as a documentation-only draft capability registry branch.
 - PR #603, #561 and #584 candidate branches have been reconciled with MB-DEC-009: OpenClaw is optional/deferred, no active runtime is established, and the core path does not depend on it.
 - Confirmed Backend main PROJECT_STATE.md is a placeholder and capabilities.yml contains only two active capability definitions.
-- No repository write, merge, Main mutation, Production action, or deployment has been performed by this checkpoint.
+- Documentation-only commits have been made on the isolated PR #606 branch. No Main mutation, protected runtime/API contract change, secret/configuration change, Production action, live-resource change, merge, or deployment has been performed.
 
 ## Verification boundary — 2026-12-07
 
@@ -160,3 +160,19 @@ Next: verify the next exact-head scan after this checkpoint; then finalize the t
 
 
 - Exact-head security revalidation observed before this checkpoint correction: Full History Secret Scan run `47760256363`, head `43c9fe4f12ea86353f9d5dc43caaf9f0ee8c01e2`, event `pull_request`, status `in_progress` at 2026-12-07 05:59 UTC. This is not a PASS and will not cover the new checkpoint commit; fetch the new head's workflow state after this write.
+
+
+## Latest exact-head revalidation — 2026-12-07
+
+- PR #606 was revalidated at head `31902cace86b09d53b7f7b73cb3994d7e7f9e47b`, base Main `c17d5385a62d2d1ea3be7ff7577b52be7ffafb8b`; GitHub reports OPEN / DRAFT / UNMERGED and exactly 11 changed files, all documentation.
+- Full History Secret Scan run `47760289906`, job `146433042605`, tested this exact head and FAILED_CLOSED. Gitleaks scanned 7,421 commits (~22.41 MB) and reported seven generic-api-key matches.
+- Six findings are inherited historical matches: three scheduler-test identifiers at `cloud-engineering-connector/test/platform-admission-scheduler.test.js` lines 118, 160, 181 (commit `da274eb8ed472c543465205384df0572f37f6c0f`); three historical SHA/path metadata lines 259–261 in `security/tests/test_gitleaks_allowlist_integrity.py` (commit `b571508615f5527871083100ec08c68d764e88fe`).
+- One additional finding is introduced by this branch's documentation history: a 64-character source blob identifier in `docs/project-state/LIVE_REVALIDATION_2026-12-07.md` line 112, commit `3694e1ada1f02acead5eba2e3343153489c00f60`. It is source metadata, not evidence of a credential; nevertheless, it remains a scanner finding and must be handled through a narrow, exact, auditable exception or by preserving the immutable reference through a scanner-safe representation.
+- Merge-resolution scan completed: 204 merges, 203 eligible, zero unsupported and zero unscanned. This does not override the failed full-history baseline.
+- Workflow steps 1–11 completed successfully; step 12 (scan every fetched ref and reachable commit) failed due to the seven findings. The workflow's test steps passed; the overall security scan did not.
+- No secret material was exposed in the logs. The exact matches are represented only by commit/path/line coordinates. No security allowlist, Main, Production, protected contract, secret, live resource, or deployment was changed in this revalidation.
+- Read-back and PR metadata checks are evidence of documentation integrity only; they do not establish runtime capability or release readiness.
+
+## Next safe action
+
+Reconcile the seven exact Gitleaks coordinates without broad suppressions: validate the six inherited findings against their source context and decide whether the new documentation SHA should be replaced by a durable GitHub permalink plus abbreviated display ref or retained under a line-scoped exception. Then rerun the full-history scan on the new exact head. Keep PR #606 Draft/Open and all protected surfaces unchanged. After the security baseline is understood, continue the Backend tenant-identity design proposal; do not implement tenant schema, auth, or RLS until the trusted identity issuer and legacy-row ownership policy are proven.

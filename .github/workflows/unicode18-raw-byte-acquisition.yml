@@ -857,8 +857,49 @@ jobs:
             report_rc=$?
             rm -rf "$tmp"
             cleanup_rc=$?
-            if [ "$rc" -eq 0 ] && [ "$report_rc" -ne 0 ]; then rc=1; fi
-            if [ "$rc" -eq 0 ] && [ "$cleanup_rc" -ne 0 ]; then rc=1; fi
+            finalizer_rc=0
+            python3 - "$report_path" "$report_rc" "$cleanup_rc" <<'PY'
+          import json
+          import os
+          import sys
+          import tempfile
+
+          path, report_rc, cleanup_rc = sys.argv[1:]
+          with open(path, "r", encoding="utf-8") as source:
+              document = json.load(source)
+          document["finalizer"] = {
+              "report_generation_status": "WRITTEN" if report_rc == "0" else "FAILED",
+              "temporary_cleanup_status": "REMOVED" if cleanup_rc == "0" else "FAILED",
+              "report_generation_exit_code": int(report_rc),
+              "temporary_cleanup_exit_code": int(cleanup_rc),
+          }
+          if document.get("exit_code") == 0 and (report_rc != "0" or cleanup_rc != "0"):
+              document["status"] = "BLOCKED"
+              document["exit_code"] = 1
+              document["failed_stage"] = "report_generation" if report_rc != "0" else "temporary_cleanup"
+          directory = os.path.dirname(path)
+          temporary = None
+          try:
+              with tempfile.NamedTemporaryFile(
+                  mode="w", encoding="utf-8", newline="\n",
+                  dir=directory, prefix=".unicode18-shell-final-", suffix=".tmp",
+                  delete=False,
+              ) as target:
+                  temporary = target.name
+                  target.write(json.dumps(document, ensure_ascii=True, sort_keys=True, indent=2) + "\n")
+                  target.flush()
+                  os.fsync(target.fileno())
+              os.replace(temporary, path)
+          except Exception:
+              if temporary:
+                  try:
+                      os.unlink(temporary)
+                  except OSError:
+                      pass
+              raise
+          PY
+            finalizer_rc=$?
+            if [ "$rc" -eq 0 ] && { [ "$report_rc" -ne 0 ] || [ "$cleanup_rc" -ne 0 ] || [ "$finalizer_rc" -ne 0 ]; }; then rc=1; fi
             exit "$rc"
           }
           trap finalize_shell_report EXIT

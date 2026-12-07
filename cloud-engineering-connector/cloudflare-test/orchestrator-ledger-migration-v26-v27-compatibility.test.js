@@ -140,7 +140,7 @@ describe("OrchestratorLedger v26/v27 migration identity reconciliation", () => {
       expectLeaseRenewalIntegrity(sql);
       expectAdmissionKeysetIntegrity(sql);
       expectMigration(sql, 26, "Lease-renewal");
-      expectMigration(sql, 27, "Admission keyset");
+      expectMigration(sql, 27, "Platform Admission key trust state");
       expect(sql.exec("SELECT COUNT(*) AS count FROM orchestrator_lease_renewal_receipts").one().count).toBe(0);
       expect(sql.exec("SELECT COUNT(*) AS count FROM orchestrator_admission_keyset_state").one().count).toBe(0);
       expect(instance.ping()).toMatchObject({ ok: true, schemaVersion: 27 });
@@ -161,7 +161,7 @@ describe("OrchestratorLedger v26/v27 migration identity reconciliation", () => {
 
       expectLeaseRenewalIntegrity(sql);
       expectAdmissionKeysetIntegrity(sql);
-      expectMigration(sql, 27, "Admission keyset");
+      expectMigration(sql, 27, "Platform Admission key trust state");
       expect(sql.exec("SELECT COUNT(*) AS count FROM orchestrator_lease_renewal_receipts").one().count).toBe(0);
       expect(instance.ping()).toMatchObject({ ok: true, schemaVersion: 27 });
     });
@@ -172,6 +172,7 @@ describe("OrchestratorLedger v26/v27 migration identity reconciliation", () => {
     await runInDurableObject(ledger, async instance => {
       const sql = instance.ctx.storage.sql;
       dropLeaseRenewalObjects(sql);
+      dropAdmissionKeysetObjects(sql);
       createCandidateV26KeysetShape(sql);
 
       instance.ensureSchema();
@@ -179,7 +180,7 @@ describe("OrchestratorLedger v26/v27 migration identity reconciliation", () => {
       expectLeaseRenewalIntegrity(sql);
       expectAdmissionKeysetIntegrity(sql);
       expectMigration(sql, 26, "Platform Admission key trust state");
-      expectMigration(sql, 27, "Admission keyset");
+      expectMigration(sql, 27, "Platform Admission key trust state");
       expect(sql.exec(
         "SELECT singleton, version, fingerprint, updated_at FROM orchestrator_admission_keyset_state",
       ).toArray()).toEqual([{
@@ -214,6 +215,7 @@ describe("OrchestratorLedger v26/v27 migration identity reconciliation", () => {
     await runInDurableObject(ledger, async instance => {
       const sql = instance.ctx.storage.sql;
       dropLeaseRenewalObjects(sql);
+      dropAdmissionKeysetObjects(sql);
       createCandidateV26KeysetShape(sql);
       sql.exec("DROP TRIGGER orchestrator_admission_keyset_state_monotonic");
 

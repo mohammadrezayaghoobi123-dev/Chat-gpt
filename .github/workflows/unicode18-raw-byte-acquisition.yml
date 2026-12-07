@@ -200,8 +200,8 @@ jobs:
                       "- Manifest/source lock modified: NO",
                       "- Stdout report delivery: " + delivery["stdout"],
                   ])
-                  with open(summary_path, "a", encoding="utf-8", newline="\\n") as summary:
-                      summary.write("\\n".join(lines) + "\\n")
+                  with open(summary_path, "a", encoding="utf-8", newline="\n") as summary:
+                      summary.write("\n".join(lines) + "\n")
                   delivery["summary"] = "EMITTED"
               except Exception as exc:
                   _record_delivery_error(delivery, "summary", exc)

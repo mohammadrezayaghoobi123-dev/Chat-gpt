@@ -961,7 +961,7 @@ jobs:
           required = {
               "schema_version", "unicode_version", "status", "exit_code",
               "failed_stage", "execution_environment", "summary_append_status",
-              "transfer_records", "file_comparisons", "summary_markdown",
+              "transfer_records", "file_comparisons", "summary_markdown", "finalizer",
           }
           missing = required.difference(report)
           if missing:
@@ -978,6 +978,10 @@ jobs:
           if report["status"] == "SUPPORTED":
               if report["exit_code"] != 0 or len(report["file_comparisons"]) != 9:
                   raise SystemExit("supported shell evidence requires exit 0 and nine file comparisons")
+              if report["finalizer"].get("temporary_cleanup_status") != "REMOVED":
+                  raise SystemExit("supported shell evidence requires confirmed temporary cleanup")
+              if report["finalizer"].get("report_generation_status") != "WRITTEN":
+                  raise SystemExit("supported shell evidence requires a written JSON report")
           PY
 
       - name: Upload independent-shell JSON evidence

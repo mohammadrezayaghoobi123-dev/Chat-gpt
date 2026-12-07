@@ -58,7 +58,27 @@ No automatic retirement is permitted. A new exact-head run must prove all 14 act
 - Orchestration tests require the baseline scan to use the exact repository config and --log-opts=--all before any necessity scan.
 - Gitleaks reports remain private to a mode-0700 ephemeral workspace; only safe source coordinates and bounded summaries are emitted.
 
-The post-retirement exact-head workflow result is pending. This document records the evidence-backed retirement decision, not a final necessity PASS.
+## Exact post-retirement verification
+
+The final post-retirement run completed successfully on HEAD 63b06eecabc885d90dce931a02a0f63619c44a97.
+
+Workflow run: 47919931503.
+
+Observed exact-head result:
+- Full-history baseline: 8,019 commits scanned, approximately 24.19 MB, no leaks found.
+- Line-exception manifest: 25 findings matched exactly.
+- Legacy necessity: all 14 active entries produced in-scope findings when individually removed.
+- Reachable commit census: 8,317.
+- NECESSITY_MATRIX_PASS: necessity_scans=15, full_workflow_scans=16.
+- Matrix unit tests: 18 passed.
+- Gitleaks PR-diff and full-history workflow: success.
+- Allowlist integrity workflow: success.
+- SonarCloud Quality Gate: success.
+- Gitar review: Approved, zero open findings.
+
+The scan accounting is explicit: 15 necessity scans (one line-exception scan plus 14 legacy-removal scans) and one clean baseline scan, for 16 total.
+
+This establishes B8 necessity PASS for this exact source state. Any later change to .gitleaks.toml, the pinned manifest, scanner version, history refs, or orchestration invalidates this exact-head evidence and requires a fresh run.
 
 ## Safety boundary
 

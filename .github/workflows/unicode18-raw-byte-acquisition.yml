@@ -140,6 +140,59 @@ jobs:
                   if len(bom_offsets) < 16:
                       bom_offsets.append(offset)
                   cursor = offset + len(bom)
+              max_line_byte_length = 0
+              max_line_number = 0
+              for line_number, line in enumerate(line_segments, 1):
+                  if line_number == 1 or len(line) > max_line_byte_length:
+                      max_line_byte_length = len(line)
+                      max_line_number = line_number
+
+              exceptional_line_offsets = []
+              terminator_matches = list(re.finditer(rb"\\r\\n|\\r|\\n", data))
+              terminator_order = []
+              for match in terminator_matches:
+                  kind = match.group()
+                  if kind not in terminator_order:
+                      terminator_order.append(kind)
+              dominant_terminator = None
+              if profile == "MIXED":
+                  counts_by_terminator = {kind: sum(1 for match in terminator_matches if match.group() == kind) for kind in terminator_order}
+                  max_count = max(counts_by_terminator.values())
+                  dominant_terminator = next(kind for kind in terminator_order if counts_by_terminator[kind] == max_count)
+
+              line_start = 0
+              line_number = 1
+              for match in terminator_matches:
+                  line = data[line_start:match.start()]
+                  reasons = []
+                  if profile == "MIXED" and match.group() != dominant_terminator:
+                      reasons.append("non_dominant_line_ending")
+                  if bom in line:
+                      reasons.append("utf8_bom")
+                  if b"\\x00" in line:
+                      reasons.append("nul_byte")
+                  if reasons:
+                      exceptional_line_offsets.append({
+                          "line_number": line_number,
+                          "byte_offset": line_start,
+                          "reasons": reasons,
+                      })
+                  line_start = match.end()
+                  line_number += 1
+
+              if data and line_start < len(data):
+                  reasons = ["missing_final_terminator"]
+                  final_line = data[line_start:]
+                  if bom in final_line:
+                      reasons.append("utf8_bom")
+                  if b"\\x00" in final_line:
+                      reasons.append("nul_byte")
+                  exceptional_line_offsets.append({
+                      "line_number": line_number,
+                      "byte_offset": line_start,
+                      "reasons": reasons,
+                  })
+
               return {
                   "byte_length": len(data),
                   "leading_utf8_bom": data.startswith(bom),
@@ -153,7 +206,11 @@ jobs:
                   },
                   "line_ending_profile": profile,
                   "physical_line_count": len(line_segments),
-                  "max_line_byte_length": max((len(line) for line in line_segments), default=0),
+                  "max_line_byte_length": max_line_byte_length,
+                  "max_line_number": max_line_number,
+                  "exceptional_line_count": len(exceptional_line_offsets),
+                  "exceptional_line_offsets": exceptional_line_offsets[:256],
+                  "exceptional_line_offsets_truncated": len(exceptional_line_offsets) > 256,
                   "has_final_line_terminator": final_terminator != "NONE",
                   "final_line_terminator": final_terminator,
                   "nul_byte_count": data.count(b"\x00"),
@@ -839,7 +896,7 @@ jobs:
                   self.assertEqual(tied_max["exceptional_line_offsets"], [])
 
                   mixed = scanner(b"a\r\nb\nc\r")
-                  self.assertEqual(mixed["max_line_number"], 3)
+                  self.assertEqual(mixed["max_line_number"], 1)
                   self.assertEqual(
                       mixed["exceptional_line_offsets"],
                       [

@@ -3,6 +3,7 @@ import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it, vi } from "vitest";
 import { createAgentWorkerAssertion, createScheduledWorkerAssertion } from "../orchestrator-worker-identity.js";
 import { createPlatformAdmissionProofFixture } from "../test/platform-admission-proof-fixture.js";
+import { canonicalJson } from "../orchestrator-protocol.js";
 import {
   admissionTextDigest,
   taskAdmissionGrantDigest,
@@ -11,6 +12,52 @@ import {
 } from "../orchestrator-admission.js";
 
 const WORKER_KEYS = JSON.stringify({ test: "f".repeat(64) });
+
+function encodeBase64Url(bytes) {
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/=/g, "").replaceAll("+", "-").replaceAll("/", "_");
+}
+
+async function applyMembershipRevocation(instance, fixture, principalId = fixture.claims.principalId) {
+  const keyPair = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
+  const nowSeconds = Math.floor(Date.now() / 1000);
+  const publicKey = encodeBase64Url(new Uint8Array(await crypto.subtle.exportKey("raw", keyPair.publicKey)));
+  instance.env.TENANT_AUTHORIZATION_TRANSITION_PUBLIC_KEYS = canonicalJson({
+    "admission-revocation-test-key": {
+      notAfter: nowSeconds + 3600,
+      notBefore: nowSeconds - 60,
+      publicKey,
+      purpose: "tenant-authorization-transition",
+      status: "ACTIVE",
+    },
+  });
+  const transition = {
+    aud: "orchestrator-ledger",
+    exp: nowSeconds + 45,
+    iat: nowSeconds,
+    iss: "tenant-directory-authorization",
+    jti: "admission-revocation-jti-" + crypto.randomUUID(),
+    membershipId: fixture.claims.membershipId,
+    nextAuthorizationEpoch: 1,
+    nextMembershipVersion: fixture.claims.membershipVersion + 1,
+    op: "revokeMembership",
+    previousAuthorizationEpoch: 0,
+    previousMembershipVersion: fixture.claims.membershipVersion,
+    principalId,
+    tenantId: fixture.task.tenantId,
+    transitionId: "admission-revocation-" + crypto.randomUUID(),
+    v: 1,
+  };
+  const payload = encodeBase64Url(new TextEncoder().encode(canonicalJson(transition)));
+  const signedInput = `t1.admission-revocation-test-key.${payload}`;
+  const signature = new Uint8Array(await crypto.subtle.sign(
+    { name: "Ed25519" }, keyPair.privateKey, new TextEncoder().encode(signedInput),
+  ));
+  const transitionAssertion = `${signedInput}.${encodeBase64Url(signature)}`;
+  return instance.applyMembershipRevocationFence({ transitionAssertion, now: Date.now() });
+}
+
 let admissionKeyPairPromise;
 
 async function getAdmissionKeyPair() {
@@ -233,6 +280,87 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
       expect(tableCount(instance, "orchestrator_tasks")).toBe(0);
       expect(tableCount(instance, "orchestrator_task_admission_receipts")).toBe(0);
       expect(tableCount(instance, "orchestrator_outbox_events")).toBe(0);
+    });
+  });
+
+
+  it("rejects a revoked Membership Grant before consuming the Scheduler assertion or writing Task state", async () => {
+    const fixture = await makeAdmissionFixture();
+    const ledger = ledgerFor("admission-revoked-membership-new-task-" + crypto.randomUUID());
+    await runInDurableObject(ledger, async instance => {
+      configureAdmissionEnvironment(instance, fixture);
+      const revoked = await applyMembershipRevocation(instance, fixture);
+      expect(revoked).toMatchObject({ applied: true, replay: false });
+      const before = {
+        tasks: tableCount(instance, "orchestrator_tasks"),
+        receipts: tableCount(instance, "orchestrator_task_admission_receipts"),
+        outbox: tableCount(instance, "orchestrator_outbox_events"),
+        assertions: tableCount(instance, "orchestrator_consumed_assertions"),
+        candidates: tableCount(instance, "orchestrator_claim_candidates"),
+        keyset: tableCount(instance, "orchestrator_admission_keyset_state"),
+      };
+      const result = await createTask(instance, fixture);
+      expect(result).toEqual({ created: false, reason: "TASK_ADMISSION_MEMBERSHIP_REVOKED" });
+      expect({
+        tasks: tableCount(instance, "orchestrator_tasks"),
+        receipts: tableCount(instance, "orchestrator_task_admission_receipts"),
+        outbox: tableCount(instance, "orchestrator_outbox_events"),
+        assertions: tableCount(instance, "orchestrator_consumed_assertions"),
+        candidates: tableCount(instance, "orchestrator_claim_candidates"),
+        keyset: tableCount(instance, "orchestrator_admission_keyset_state"),
+      }).toEqual(before);
+    });
+  });
+
+  it("rejects an Admission Grant replay after its Membership is revoked", async () => {
+    const fixture = await makeAdmissionFixture();
+    const ledger = ledgerFor("admission-revoked-membership-replay-" + crypto.randomUUID());
+    await runInDurableObject(ledger, async instance => {
+      configureAdmissionEnvironment(instance, fixture);
+      expect((await createTask(instance, fixture)).created).toBe(true);
+      const revoked = await applyMembershipRevocation(instance, fixture);
+      expect(revoked.applied).toBe(true);
+      const before = {
+        tasks: tableCount(instance, "orchestrator_tasks"),
+        receipts: tableCount(instance, "orchestrator_task_admission_receipts"),
+        outbox: tableCount(instance, "orchestrator_outbox_events"),
+        assertions: tableCount(instance, "orchestrator_consumed_assertions"),
+        candidates: tableCount(instance, "orchestrator_claim_candidates"),
+        keyset: tableCount(instance, "orchestrator_admission_keyset_state"),
+      };
+      const replay = await createTask(instance, fixture);
+      expect(replay).toEqual({ created: false, reason: "TASK_ADMISSION_MEMBERSHIP_REVOKED" });
+      expect({
+        tasks: tableCount(instance, "orchestrator_tasks"),
+        receipts: tableCount(instance, "orchestrator_task_admission_receipts"),
+        outbox: tableCount(instance, "orchestrator_outbox_events"),
+        assertions: tableCount(instance, "orchestrator_consumed_assertions"),
+        candidates: tableCount(instance, "orchestrator_claim_candidates"),
+        keyset: tableCount(instance, "orchestrator_admission_keyset_state"),
+      }).toEqual(before);
+    });
+  });
+
+  it("rejects a Membership Fence whose principal does not match the Admission Grant", async () => {
+    const fixture = await makeAdmissionFixture();
+    const ledger = ledgerFor("admission-membership-principal-mismatch-" + crypto.randomUUID());
+    await runInDurableObject(ledger, async instance => {
+      configureAdmissionEnvironment(instance, fixture);
+      const revoked = await applyMembershipRevocation(
+        instance, fixture, "different-principal-" + crypto.randomUUID(),
+      );
+      expect(revoked.applied).toBe(true);
+      const beforeAssertions = tableCount(instance, "orchestrator_consumed_assertions");
+      const result = await createTask(instance, fixture);
+      expect(result).toEqual({
+        created: false,
+        reason: "TASK_ADMISSION_MEMBERSHIP_SCOPE_MISMATCH",
+      });
+      expect(tableCount(instance, "orchestrator_consumed_assertions")).toBe(beforeAssertions);
+      expect(tableCount(instance, "orchestrator_tasks")).toBe(0);
+      expect(tableCount(instance, "orchestrator_task_admission_receipts")).toBe(0);
+      expect(tableCount(instance, "orchestrator_outbox_events")).toBe(0);
+      expect(tableCount(instance, "orchestrator_claim_candidates")).toBe(0);
     });
   });
 

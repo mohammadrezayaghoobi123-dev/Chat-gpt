@@ -533,7 +533,7 @@ jobs:
                   scanner = globals().get("raw_structure_metrics")
                   self.assertIsNotNone(scanner, "raw structure scanner is not implemented")
 
-                  lf = scanner(b"alpha\\nbeta\\n")
+                  lf = scanner(b"alpha\nbeta\n")
                   self.assertEqual(lf["line_ending_counts"], {"crlf": 0, "lf": 2, "cr": 0})
                   self.assertEqual(lf["line_ending_profile"], "LF")
                   self.assertEqual(lf["physical_line_count"], 2)
@@ -541,27 +541,27 @@ jobs:
                   self.assertTrue(lf["has_final_line_terminator"])
                   self.assertEqual(lf["final_line_terminator"], "LF")
 
-                  crlf = scanner(b"alpha\\r\\nbeta\\r\\n")
+                  crlf = scanner(b"alpha\r\nbeta\r\n")
                   self.assertEqual(crlf["line_ending_counts"], {"crlf": 2, "lf": 0, "cr": 0})
                   self.assertEqual(crlf["line_ending_profile"], "CRLF")
                   self.assertEqual(crlf["physical_line_count"], 2)
                   self.assertEqual(crlf["max_line_byte_length"], 5)
                   self.assertEqual(crlf["final_line_terminator"], "CRLF")
 
-                  cr = scanner(b"alpha\\rbeta\\r")
+                  cr = scanner(b"alpha\rbeta\r")
                   self.assertEqual(cr["line_ending_counts"], {"crlf": 0, "lf": 0, "cr": 2})
                   self.assertEqual(cr["line_ending_profile"], "CR")
                   self.assertEqual(cr["physical_line_count"], 2)
                   self.assertEqual(cr["max_line_byte_length"], 5)
                   self.assertEqual(cr["final_line_terminator"], "CR")
 
-                  mixed = scanner(b"a\\r\\nb\\nc\\r")
+                  mixed = scanner(b"a\r\nb\nc\r")
                   self.assertEqual(mixed["line_ending_counts"], {"crlf": 1, "lf": 1, "cr": 1})
                   self.assertEqual(mixed["line_ending_profile"], "MIXED")
                   self.assertEqual(mixed["physical_line_count"], 3)
                   self.assertEqual(mixed["max_line_byte_length"], 1)
 
-                  no_eof = scanner(b"alpha\\nbeta")
+                  no_eof = scanner(b"alpha\nbeta")
                   self.assertEqual(no_eof["physical_line_count"], 2)
                   self.assertEqual(no_eof["max_line_byte_length"], 5)
                   self.assertFalse(no_eof["has_final_line_terminator"])
@@ -572,17 +572,17 @@ jobs:
                   self.assertEqual(empty["physical_line_count"], 0)
                   self.assertEqual(empty["max_line_byte_length"], 0)
 
-                  leading_bom = scanner(b"\\xef\\xbb\\xbfX\\n")
+                  leading_bom = scanner(b"\xef\xbb\xbfX\n")
                   self.assertTrue(leading_bom["leading_utf8_bom"])
                   self.assertEqual(leading_bom["utf8_bom_count"], 1)
                   self.assertEqual(leading_bom["utf8_bom_offsets"], [0])
 
-                  embedded_bom = scanner(b"A\\xef\\xbb\\xbfB")
+                  embedded_bom = scanner(b"A\xef\xbb\xbfB")
                   self.assertFalse(embedded_bom["leading_utf8_bom"])
                   self.assertEqual(embedded_bom["utf8_bom_count"], 1)
                   self.assertEqual(embedded_bom["utf8_bom_offsets"], [1])
 
-                  binary_edge = scanner(b"\\xff\\x00\\n")
+                  binary_edge = scanner(b"\xff\x00\n")
                   self.assertEqual(binary_edge["nul_byte_count"], 1)
                   self.assertEqual(binary_edge["physical_line_count"], 1)
 

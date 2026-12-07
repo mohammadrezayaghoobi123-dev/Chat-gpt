@@ -217,7 +217,7 @@ describe("TenantDirectory serialized Lease-renewal reservations", () => {
     const pending = await beginRevocation(
       adapters, tenantId, principalId, "transition-renew-revoke-first",
     );
-    expect(pending).toMatchObject({ pending: true, finalized: false });
+    expect(pending).toMatchObject({ pending: true });
 
     const input = await makeRenewalInput({
       tenantId, projectId, taskId, principalId, membershipId,

@@ -68,7 +68,8 @@ Initial hard bounds:
 - 8 unexpired snapshots maximum per environment.
 - 500 tenant IDs maximum per snapshot.
 - One active scheduler run per scheduler namespace and scheduled window.
-- At most 50 tenant operations created by one run.
+- At most 500 logical operation roots created by one run (one per snapshot member).
+- At most 50 downstream tenant dispatches per run.
 - At most 5 concurrent downstream dispatches globally per environment.
 - At most one non-terminal operation per tenant, operation type, scheduler namespace, and scheduled window.
 - All loops, cleanup batches, retries, and response bodies are explicitly bounded.
@@ -111,7 +112,7 @@ Store consumed assertion JTIs with issuer/subject, operation, key ID, issued/exp
 
 Use a snapshot header plus normalized snapshot-item rows, not one unbounded JSON blob:
 - Header: snapshot_id, environment, catalog_revision, scope_digest, filter_version, page_size, item_count, ordered_members_digest, created_at, expires_at, state.
-- Item: snapshot_id, ordinal, tenant_id, tenant_revision_at_snapshot, lifecycle_state_at_snapshot.
+- Item: snapshot_id, ordinal, tenant_id, tenant_revision_at_snapshot, lifecycle_state_at_snapshot, last_terminal_operation_at_snapshot.
 
 catalog_revision is a global monotonic sequence incremented for every catalog mutation. tenant_revision is a per-tenant sequence incremented only when that tenant's semantic state changes. A snapshot binds catalog_revision and records each member's tenant_revision. A permit binds tenant_revision, not catalog_revision. Operation identity excludes both revisions.
 
@@ -218,11 +219,13 @@ The stable operation identity is computed from versioned canonical fields:
 - scheduler_namespace;
 - scheduled_window_id.
 
-The identity excludes registry_revision, snapshot_id, permit_id, and attempt number. Use a domain-separated SHA-256 digest over canonical JSON, with a version prefix. The request_digest is computed separately over the complete allowlisted semantic request. Same operation ID with a different request digest is a conflict.
+The identity excludes catalog_revision, tenant_revision, snapshot_id, permit_id, and attempt number. Use a domain-separated SHA-256 digest over canonical JSON, with a version prefix. The request_digest is computed separately over the complete allowlisted semantic request. Same operation ID with a different request digest is a conflict.
 
 The scheduled_window_id must be canonical UTC and derived from a versioned schedule policy. The scheduler cannot choose arbitrary historical/future windows to bypass uniqueness. Exact cadence and allowed dispatch window are policy inputs that must be pinned before implementation; no Cron cadence is authorized here.
 
-Run admission is the atomic transaction specified in Section 6. Duplicate concurrent delivery converges on the same run, snapshot, and operation roots. Completed operations are never repeated in the same window. Registry or tenant revision changes do not create new operation IDs.
+Run admission is the atomic transaction specified in Section 6. Duplicate concurrent delivery converges on the same run, snapshot, and operation roots. Completed operations are never repeated in the same window. Catalog or tenant revision changes do not create new operation IDs.
+
+The run creates one logical operation root for each snapshot member (maximum 500), then dispatches no more than 50 tenants in that run. Dispatch selection is deterministic and fair: order snapshot members by last_terminal_operation_at_snapshot ascending (never-completed first), then tenant_id. The remaining members receive a terminal deferred_budget disposition for that window and are reconsidered in the next scheduled window. Ineligible members receive a terminal skipped_ineligible disposition. A run is complete only when every snapshot member has a durable disposition: completed/terminal, skipped_ineligible, or deferred_budget.
 
 Cross-window fence: before issuing a permit, Registry checks for any earlier non-terminal operation with the same tenant_id + operation_type + scheduler_namespace, regardless of scheduled_window. If one exists, the later-window operation remains queued/deferred and cannot receive a permit. The fence is released only by a validated terminal receipt or an auditable operator adjudication with explicit evidence. An unknown operation from W1 therefore blocks dispatch in W2 and later windows.
 
@@ -263,7 +266,7 @@ Downstream uniqueness:
 - A new attempt row may be appended only after the prior attempt has an authoritative terminal no-side-effect receipt and the prior permit is beyond expiry plus clock-skew and delivery grace. The logical operation root is never replaced; attempt rows are never updated to conceal history.
 - Unknown, accepted, running, or partially applied attempts block a new attempt.
 
-TenantDirectory's acceptance record and a Directory-owned durable outbox row must be committed together before calling OrchestratorLedger or beginning reconciliation. The Directory outbox has bounded claim leases and a monotonic claim generation. A Directory recovery worker resumes the same accepted operation after eviction/crash; it never creates a second logical operation. The OrchestratorLedger call must itself use an existing stable transition/operation ID and return an immutable receipt. Directory state advances only from that receipt. Directory outbox lease expiry is not proof of non-execution; recovery queries the Ledger receipt or replays the same idempotent transition.
+TenantDirectory's acceptance record, append-only attempt row, and Directory-owned durable outbox row must be committed together before calling OrchestratorLedger or beginning reconciliation. The Directory outbox state machine is ready -> leased -> acknowledged, with leased -> unknown on ambiguous delivery and safe replay of the same stable operation/attempt after lease expiry. It has a monotonic claim generation and bounded retry ceiling. A Directory recovery worker resumes the same accepted operation after eviction/crash; it never creates a second logical operation. The OrchestratorLedger call uses the stable Registry operation_id as its idempotency/transition identity (or a documented injective mapping) and returns an immutable receipt. Directory state advances only from that receipt. Directory outbox lease expiry is not proof of non-execution; recovery queries the Ledger receipt or replays the same idempotent transition.
 
 This provides at-least-once delivery with deduplicated logical effects; it does not claim exactly-once network delivery. If TenantDirectory cannot provide this durable acceptance/outbox boundary, automatic Registry fan-out is not safe and remains disabled.
 
@@ -419,17 +422,19 @@ Tenant lifecycle:
 - retired is terminal; no reactivation or identity reuse.
 
 Run:
-- created -> enumerating -> admitted -> running -> completed.
+- admitted -> running -> completed, where completed means every snapshot member has a durable terminal, skipped_ineligible, or deferred_budget disposition.
 - admitted/running -> snapshot_expired_incomplete or operator_hold.
 - No transition from completed back to running.
 
 Operation:
 - queued -> permit_reserved -> dispatching -> accepted -> running -> completed.
+- queued -> skipped_ineligible or deferred_budget are terminal no-dispatch dispositions for this window.
 - dispatching -> unknown on timeout, eviction, or lost response.
 - unknown -> accepted/running/completed only from validated downstream receipt.
-- unknown -> retryable_no_effect only from authoritative not-accepted proof after expiry/skew/delivery-grace barrier.
-- retryable_no_effect -> permit_reserved only when attempt budget remains; operation_id and request_digest remain unchanged.
-- accepted/running -> terminal_failure only from authoritative downstream terminal receipt.
+- accepted/running -> attempt_no_effect only from a validated FAILED_NO_EFFECT or CANCELLED_NO_EFFECT receipt after the prior permit expiry/skew/delivery-grace barrier.
+- unknown -> attempt_no_effect only from authoritative NOT_ACCEPTED proof after the same barrier.
+- attempt_no_effect -> permit_reserved only when attempt budget remains; operation_id and request_digest remain unchanged.
+- accepted/running -> terminal_failure only from authoritative downstream terminal receipt; FAILED_PARTIAL moves to operator_hold pending adjudication.
 - unknown/partial/accepted/running never transition to a fresh operation or a new window dispatch.
 - The downstream receipt taxonomy is ACCEPTED, RUNNING, COMPLETED, FAILED_NO_EFFECT, FAILED_PARTIAL, CANCELLED_NO_EFFECT, and NOT_ACCEPTED. Only FAILED_NO_EFFECT, CANCELLED_NO_EFFECT, or barrier-qualified NOT_ACCEPTED are terminal no-effect outcomes.
 - Any unresolved state beyond policy deadline -> operator_hold; no automatic success/failure inference.

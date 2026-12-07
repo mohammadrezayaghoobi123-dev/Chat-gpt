@@ -41,6 +41,55 @@ function hasExpectedReconciliationIndex(sql) {
     "where worker_id is not null";
 }
 
+function inspectAdmissionKeysetState(sql) {
+  const tableRows = sql.exec(
+    "SELECT sql FROM sqlite_master WHERE type='table' AND name='orchestrator_admission_keyset_state'",
+  ).toArray();
+  const tableColumns = new Set(
+    sql.exec("PRAGMA table_info(orchestrator_admission_keyset_state)").toArray()
+      .map(row => row.name),
+  );
+  const receiptColumns = new Set(
+    sql.exec("PRAGMA table_info(orchestrator_task_admission_receipts)").toArray()
+      .map(row => row.name),
+  );
+  const triggerRows = sql.exec(
+    "SELECT name, sql FROM sqlite_master WHERE type='trigger' AND name IN (" +
+      "'orchestrator_admission_keyset_state_no_delete'," +
+      "'orchestrator_admission_keyset_state_monotonic')",
+  ).toArray();
+  const triggerSql = new Map(
+    triggerRows.map(row => [
+      row.name,
+      String(row.sql ?? "").toLowerCase().replace(/\s+/g, " ").trim(),
+    ]),
+  );
+  const noDelete = triggerSql.get("orchestrator_admission_keyset_state_no_delete") ?? "";
+  const monotonic = triggerSql.get("orchestrator_admission_keyset_state_monotonic") ?? "";
+  const tableDefinition = typeof tableRows[0]?.sql === "string"
+    ? tableRows[0].sql.toLowerCase().replace(/\s+/g, " ").trim()
+    : "";
+  const tableIntegrity = tableRows.length === 1 &&
+    ["singleton", "version", "fingerprint", "updated_at"].every(name => tableColumns.has(name)) &&
+    tableDefinition.includes("singleton integer primary key check(singleton = 1)") &&
+    tableDefinition.includes("version integer not null check(version > 0)") &&
+    tableDefinition.includes("fingerprint text not null check(length(fingerprint) = 64") &&
+    tableDefinition.includes("updated_at integer not null check(updated_at > 0)");
+  const signerVersionIntegrity = receiptColumns.has("signer_keyset_version");
+  const triggerIntegrity = triggerRows.length === 2 &&
+    noDelete.includes("before delete on orchestrator_admission_keyset_state") &&
+    noDelete.includes("raise(abort, 'admission_keyset_state_immutable')") &&
+    monotonic.includes("before update on orchestrator_admission_keyset_state") &&
+    monotonic.includes("new.version < old.version") &&
+    monotonic.includes("new.version = old.version and new.fingerprint <> old.fingerprint") &&
+    monotonic.includes("raise(abort, 'admission_keyset_version_rollback')");
+  const present = tableRows.length > 0 || signerVersionIntegrity || triggerRows.length > 0;
+  return {
+    present,
+    complete: tableIntegrity && signerVersionIntegrity && triggerIntegrity,
+  };
+}
+
 function identifier(value, field) {
   if (typeof value !== "string" || !IDENTIFIER.test(value)) {
     throw fail(field + " must be a valid bounded identifier.");
@@ -1730,9 +1779,30 @@ export class OrchestratorLedger extends DurableObject {
           "'orchestrator_lease_renewal_receipts_no_replace'," +
           "'orchestrator_lease_renewal_receipts_insert_guard')",
       ).toArray();
-      if (leaseRenewalMigrationBefore &&
-          (!leaseRenewalTableBefore || leaseRenewalTriggersBefore.length !== 4)) {
-        throw fail("Ledger schema version 26 is missing required Lease-renewal receipt storage guards.", "LEDGER_SCHEMA_CORRUPT");
+      const leaseRenewalIndexBefore = sql.exec(
+        "SELECT name FROM sqlite_master WHERE type='index' AND name='orchestrator_lease_renewal_receipts_by_scope'",
+      ).toArray()[0];
+      const leaseRenewalArtifactsBefore = Boolean(
+        leaseRenewalTableBefore || leaseRenewalIndexBefore || leaseRenewalTriggersBefore.length,
+      );
+      const leaseRenewalCompleteBefore = Boolean(
+        leaseRenewalTableBefore && leaseRenewalIndexBefore && leaseRenewalTriggersBefore.length === 4,
+      );
+      const admissionKeysetBefore = inspectAdmissionKeysetState(sql);
+
+      // PR #608 historically used v26 for Admission keyset state. Recognize
+      // only that exact complete object shape when no Lease-renewal objects
+      // exist; ambiguous or partially-created states remain fail-closed.
+      const legacyCandidateV26 = Boolean(
+        leaseRenewalMigrationBefore &&
+        !leaseRenewalArtifactsBefore &&
+        admissionKeysetBefore.complete,
+      );
+      if (
+        (leaseRenewalMigrationBefore && !leaseRenewalCompleteBefore && !legacyCandidateV26) ||
+        (!leaseRenewalMigrationBefore && (leaseRenewalArtifactsBefore || admissionKeysetBefore.present))
+      ) {
+        throw fail("Ledger schema version 26 has an ambiguous or incomplete migration shape.", "LEDGER_SCHEMA_CORRUPT");
       }
       sql.exec(`CREATE TABLE IF NOT EXISTS orchestrator_lease_renewal_receipts (
         lease_renewal_reservation_id TEXT PRIMARY KEY NOT NULL,
@@ -1815,10 +1885,77 @@ export class OrchestratorLedger extends DurableObject {
           "'orchestrator_lease_renewal_receipts_no_replace'," +
           "'orchestrator_lease_renewal_receipts_insert_guard')",
       ).toArray();
-      if (leaseRenewalTable.length !== 1 || leaseRenewalTriggers.length !== 4) {
-        throw fail("Ledger schema version 26 requires immutable Lease-renewal receipt storage and all integrity guards.", "LEDGER_SCHEMA_CORRUPT");
+      const leaseRenewalIndex = sql.exec(
+        "SELECT name FROM sqlite_master WHERE type='index' AND name='orchestrator_lease_renewal_receipts_by_scope'",
+      ).toArray();
+      if (leaseRenewalTable.length !== 1 || leaseRenewalTriggers.length !== 4 ||
+          leaseRenewalIndex.length !== 1) {
+        throw fail("Ledger schema version 26 requires immutable Lease-renewal receipt storage, its scope index, and all integrity guards.", "LEDGER_SCHEMA_CORRUPT");
       }
 
+    });
+
+    // Schema v27 gives Admission keyset state its own canonical migration
+    // identity. A fully recognized legacy candidate-v26 shape is retained and
+    // receives this marker only after both v26 and v27 invariants are verified.
+    this.ctx.storage.transactionSync(() => {
+      const applied = sql.exec(
+        "SELECT version FROM orchestrator_schema_migrations WHERE version=27",
+      ).toArray()[0];
+      const before = inspectAdmissionKeysetState(sql);
+      if ((applied && !before.complete) || (!applied && before.present && !before.complete)) {
+        throw fail("Ledger schema version 27 is missing required Admission keyset state, columns, or integrity guards.", "LEDGER_SCHEMA_CORRUPT");
+      }
+
+      if (!before.present) {
+        sql.exec(
+          "CREATE TABLE orchestrator_admission_keyset_state (" +
+            "singleton INTEGER PRIMARY KEY CHECK(singleton = 1), " +
+            "version INTEGER NOT NULL CHECK(version > 0), " +
+            "fingerprint TEXT NOT NULL CHECK(length(fingerprint) = 64 AND fingerprint NOT GLOB '*[^0-9a-f]*'), " +
+            "updated_at INTEGER NOT NULL CHECK(updated_at > 0))",
+        );
+        const receiptColumns = new Set(
+          sql.exec("PRAGMA table_info(orchestrator_task_admission_receipts)").toArray()
+            .map(row => row.name),
+        );
+        if (!receiptColumns.has("signer_keyset_version")) {
+          sql.exec(
+            "ALTER TABLE orchestrator_task_admission_receipts ADD COLUMN signer_keyset_version INTEGER " +
+              "CHECK(signer_keyset_version IS NULL OR signer_keyset_version > 0)",
+          );
+        }
+        sql.exec(
+          "CREATE TRIGGER orchestrator_admission_keyset_state_no_delete " +
+            "BEFORE DELETE ON orchestrator_admission_keyset_state " +
+            "BEGIN SELECT RAISE(ABORT, 'ADMISSION_KEYSET_STATE_IMMUTABLE'); END",
+        );
+        sql.exec(
+          "CREATE TRIGGER orchestrator_admission_keyset_state_monotonic " +
+            "BEFORE UPDATE ON orchestrator_admission_keyset_state " +
+            "WHEN NEW.version < OLD.version OR " +
+            "(NEW.version = OLD.version AND NEW.fingerprint <> OLD.fingerprint) " +
+            "BEGIN SELECT RAISE(ABORT, 'ADMISSION_KEYSET_VERSION_ROLLBACK'); END",
+        );
+      }
+
+      const after = inspectAdmissionKeysetState(sql);
+      if (!after.complete) {
+        throw fail("Ledger schema version 27 requires monotonic Admission keyset state, Receipt binding, and both integrity guards.", "LEDGER_SCHEMA_CORRUPT");
+      }
+      if (!applied) {
+        sql.exec(
+          "INSERT INTO orchestrator_schema_migrations (version, applied_at, description) VALUES (27, ?, ?)",
+          Date.now(),
+          "Persist monotonic Platform Admission key trust state and signer keyset version in every Admission Receipt",
+        );
+      }
+      const recorded = sql.exec(
+        "SELECT version FROM orchestrator_schema_migrations WHERE version=27",
+      ).toArray()[0];
+      if (!recorded || !inspectAdmissionKeysetState(sql).complete) {
+        throw fail("Ledger schema version 27 migration marker requires complete Admission keyset integrity.", "LEDGER_SCHEMA_CORRUPT");
+      }
     });
   }
 
@@ -1845,6 +1982,7 @@ export class OrchestratorLedger extends DurableObject {
       "orchestrator_membership_authorization_fences",
       "orchestrator_membership_revocation_receipts",
       "orchestrator_lease_renewal_receipts",
+      "orchestrator_admission_keyset_state",
     ].every(name => tableNames.has(name));
     const reconciliationIndexOk = hasExpectedReconciliationIndex(this.ctx.storage.sql);
     const membershipFenceTriggers = sql.exec(
@@ -1867,6 +2005,10 @@ export class OrchestratorLedger extends DurableObject {
         "'orchestrator_lease_renewal_receipts_insert_guard')",
     ).toArray();
     const leaseRenewalReceiptIntegrity = leaseRenewalReceiptTriggers.length === 4;
+    const admissionKeysetIntegrity = inspectAdmissionKeysetState(sql).complete &&
+      sql.exec(
+        "SELECT version FROM orchestrator_schema_migrations WHERE version=27",
+      ).toArray().length === 1;
     const completionReviewLeases = tableNames.has("orchestrator_completion_review_leases");
     const completionReviewReceipts = tableNames.has("orchestrator_completion_review_receipts");
     const reviewRequestColumns = new Set(
@@ -1877,8 +2019,8 @@ export class OrchestratorLedger extends DurableObject {
     return {
       ok: Number(result.ok) === 1 && requiredTablesOk && reconciliationIndexOk &&
         completionReviewChallengeNonce && completionReviewReceipts && membershipFenceIntegrity &&
-        leaseRenewalReceiptIntegrity,
-      schemaVersion: 26,
+        leaseRenewalReceiptIntegrity && admissionKeysetIntegrity,
+      schemaVersion: 27,
       storage: {
         requiredTables: requiredTablesOk,
         completionReviewLeases,
@@ -1888,6 +2030,8 @@ export class OrchestratorLedger extends DurableObject {
         membershipFenceIntegrity,
         leaseRenewalReceipts: tableNames.has("orchestrator_lease_renewal_receipts"),
         leaseRenewalReceiptIntegrity,
+        admissionKeysetState: tableNames.has("orchestrator_admission_keyset_state"),
+        admissionKeysetIntegrity,
         completionReviewChallengeNonce,
         reconciliationIndex: reconciliationIndexOk,
       },

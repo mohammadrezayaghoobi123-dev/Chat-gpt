@@ -4971,7 +4971,7 @@ export class OrchestratorLedger extends DurableObject {
       verifiedPermit = await verifyLeaseRenewalPermit(
         publicKeySet,
         directoryResult.leaseRenewalPermit,
-        { ...request, nowMs: Date.now() },
+        { ...request, requestDigest, nowMs: Date.now() },
       );
     } catch {
       return { renewed: false, reason: "LEASE_RENEWAL_PERMIT_INVALID" };

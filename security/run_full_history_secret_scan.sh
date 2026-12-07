@@ -2,10 +2,12 @@
 set -Eeuo pipefail
 umask 077
 
-GITLEAKS_BIN="${GITLEAKS_BIN:-$PWD/.tools/gitleaks}"
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+REPOSITORY_ROOT="$(cd -- "$SCRIPT_DIR/.." && pwd -P)"
+GITLEAKS_BIN="${GITLEAKS_BIN:-$REPOSITORY_ROOT/.tools/gitleaks}"
 PYTHON_BIN="${PYTHON_BIN:-python3}"
-VALIDATOR_SCRIPT="${VALIDATOR_SCRIPT:-security/validate_gitleaks_allowlists.py}"
-NECESSITY_MANIFEST="${NECESSITY_MANIFEST:-$PWD/security/gitleaks-necessity-manifest.json}"
+VALIDATOR_SCRIPT="$SCRIPT_DIR/validate_gitleaks_allowlists.py"
+NECESSITY_MANIFEST="$SCRIPT_DIR/gitleaks-necessity-manifest.json"
 TEMP_ROOT="${TMPDIR:-${RUNNER_TEMP:-/tmp}}"
 workspace="$(mktemp -d "${TEMP_ROOT%/}/gitleaks-history.XXXXXXXX")"
 full_report="$workspace/full-history-redacted.json"
@@ -13,8 +15,8 @@ full_report="$workspace/full-history-redacted.json"
 # legacy allowlist matrix and must not be reported as a necessity proof.
 trap 'rm -rf "$workspace"' EXIT
 
-if "$GITLEAKS_BIN" git --config .gitleaks.toml --redact --exit-code 2 \
-  --report-format json --report-path "$full_report" --log-opts="--all" .; then
+if "$GITLEAKS_BIN" git --config "$REPOSITORY_ROOT/.gitleaks.toml" --redact --exit-code 2 \
+  --report-format json --report-path "$full_report" --log-opts="--all" "$REPOSITORY_ROOT"; then
   baseline_status=0
 else
   baseline_status=$?
@@ -105,7 +107,7 @@ fi
 
 echo "full-history baseline: PASS"
 if [[ -f "$NECESSITY_MANIFEST" ]]; then
-  "$PYTHON_BIN" security/gitleaks_necessity_matrix.py
+  "$PYTHON_BIN" "$SCRIPT_DIR/gitleaks_necessity_matrix.py"
 else
   "$PYTHON_BIN" security/gitleaks_necessity_matrix.py \
     --discover-line-exceptions

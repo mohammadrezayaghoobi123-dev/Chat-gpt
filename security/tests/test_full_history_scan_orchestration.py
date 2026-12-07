@@ -41,7 +41,7 @@ for argument in "$@"; do
   if [[ "$previous" == "--report-path" ]]; then report_path="$argument"; fi
   previous="$argument"
 done
-if [[ "$*" == *"--config .gitleaks.toml"* ]]; then
+if [[ "$*" == *".gitleaks.toml"* ]]; then
   echo gitleaks-baseline >> "$CALL_LOG"
   status="${BASELINE_STATUS:-0}"
   content="${BASELINE_REPORT_CONTENT:-[]}"
@@ -104,7 +104,7 @@ esac
     def tearDown(self):
         self.temp.cleanup()
 
-    def run_orchestrator(self, **overrides):
+    def run_orchestrator(self, script_path=SCRIPT, working_directory=ROOT, **overrides):
         self.assertIsNotNone(self.bash, "Bash is required to execute the workflow orchestrator")
         env = os.environ.copy()
         env.update(
@@ -114,15 +114,14 @@ esac
                 "TMPDIR": str(self.tmpdir),
                 "GITLEAKS_BIN": str(self.gitleaks),
                 "PYTHON_BIN": str(self.python),
-                "VALIDATOR_SCRIPT": "validator-under-test.py",
-                "BASELINE_STATUS": "0",
+                            "BASELINE_STATUS": "0",
                 "NECESSITY_STATUS": "2",
             }
         )
         env.update({key: str(value) for key, value in overrides.items()})
         return subprocess.run(
-            [self.bash, str(SCRIPT)],
-            cwd=ROOT,
+            [self.bash, str(script_path)],
+            cwd=working_directory,
             env=env,
             text=True,
             capture_output=True,
@@ -225,11 +224,30 @@ esac
         )
         self.assert_temp_workspace_cleaned()
 
-    def test_missing_manifest_runs_discovery_and_remains_unknown(self):
+    def test_manifest_override_cannot_skip_the_committed_matrix(self):
         result = self.run_orchestrator(NECESSITY_MANIFEST="security/not-present-manifest.json")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("NECESSITY_NOT_RUN", result.stdout)
-        self.assertIn("UNKNOWN", result.stdout)
+        self.assertIn("NECESSITY_MATRIX_PASS test-double", result.stdout)
+        self.assertEqual(
+            self.calls(),
+            ["gitleaks-baseline", "validator-baseline", "necessity-matrix-run"],
+        )
+        self.assert_temp_workspace_cleaned()
+
+    def test_missing_canonical_manifest_uses_discovery_even_if_override_exists(self):
+        isolated_root = self.temp_root / "missing-manifest-repository"
+        security_dir = isolated_root / "security"
+        security_dir.mkdir(parents=True)
+        isolated_script = security_dir / "run_full_history_secret_scan.sh"
+        shutil.copy2(SCRIPT, isolated_script)
+
+        result = self.run_orchestrator(
+            script_path=isolated_script,
+            working_directory=isolated_root,
+            NECESSITY_MANIFEST=str(ROOT / "security" / "gitleaks-necessity-manifest.json"),
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("NECESSITY_NOT_RUN: UNKNOWN", result.stdout)
         self.assertEqual(
             self.calls(),
             ["gitleaks-baseline", "validator-baseline", "necessity-matrix-discovery"],

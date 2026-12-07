@@ -1,0 +1,56 @@
+name = "chat-gpt111-platform-admission-scheduler"
+main = "worker.js"
+compatibility_date = "2026-12-05"
+workers_dev = false
+
+[triggers]
+crons = ["* * * * *"]
+
+[[durable_objects.bindings]]
+name = "ADMISSION_INTENT_QUEUE"
+class_name = "AdmissionIntentQueue"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["AdmissionIntentQueue"]
+
+[[services]]
+binding = "DIRECTORY_POLICY_SIGNER"
+service = "chat-gpt111-platform-admission-directory-signer"
+
+[[services]]
+binding = "PLATFORM_ADMISSION_SIGNER"
+service = "master-brain-platform-admission-signer"
+
+[[durable_objects.bindings]]
+name = "ORCHESTRATOR_LEDGER"
+class_name = "OrchestratorLedger"
+script_name = "chat-gpt111"
+
+[env.staging]
+name = "chat-gpt111-staging-platform-admission-scheduler"
+workers_dev = false
+
+[env.staging.triggers]
+crons = ["* * * * *"]
+
+[[env.staging.durable_objects.bindings]]
+name = "ADMISSION_INTENT_QUEUE"
+class_name = "AdmissionIntentQueue"
+
+[[env.staging.migrations]]
+tag = "v1"
+new_sqlite_classes = ["AdmissionIntentQueue"]
+
+[[env.staging.services]]
+binding = "DIRECTORY_POLICY_SIGNER"
+service = "chat-gpt111-staging-platform-admission-directory-signer"
+
+[[env.staging.services]]
+binding = "PLATFORM_ADMISSION_SIGNER"
+service = "master-brain-platform-admission-signer-staging"
+
+[[env.staging.durable_objects.bindings]]
+name = "ORCHESTRATOR_LEDGER"
+class_name = "OrchestratorLedger"
+script_name = "chat-gpt111-staging"

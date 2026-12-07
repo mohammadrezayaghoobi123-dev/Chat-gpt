@@ -117,4 +117,76 @@ describe("OrchestratorLedger migration identity reconciliation", () => {
       expect(instance.ping()).toMatchObject({ ok: true, schemaVersion: 28 });
     });
   });
+  it("reconciles a parent-v26 Lease database and adds Admission keyset state", async () => {
+    const ledger = ledgerFor("migration-identity-parent-v26-reconciliation");
+    await runInDurableObject(ledger, async instance => {
+      const sql = instance.ctx.storage.sql;
+      const leaseReceiptCountBefore = sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_lease_renewal_receipts",
+      ).toArray()[0].count;
+
+      expect(() => instance.ensureSchema()).not.toThrow();
+
+      const leaseTable = sql.exec(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name='orchestrator_lease_renewal_receipts'",
+      ).toArray();
+      const leaseTriggers = sql.exec(
+        "SELECT name FROM sqlite_master WHERE type='trigger' AND name IN (?, ?, ?, ?)",
+        ...LEASE_TRIGGER_NAMES,
+      ).toArray().map(row => row.name).sort();
+      const keyset = sql.exec(
+        "SELECT singleton, version, fingerprint, updated_at FROM orchestrator_admission_keyset_state WHERE singleton = 1",
+      ).toArray();
+      const keysetTriggers = sql.exec(
+        "SELECT name FROM sqlite_master WHERE type='trigger' AND name IN (?, ?)",
+        ...KEYSET_TRIGGER_NAMES,
+      ).toArray().map(row => row.name).sort();
+      const leaseReceiptCountAfter = sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_lease_renewal_receipts",
+      ).toArray()[0].count;
+      const canonicalMigrations = sql.exec(
+        "SELECT version FROM orchestrator_schema_migrations WHERE version IN (27, 28) ORDER BY version",
+      ).toArray().map(row => row.version);
+
+      expect(leaseTable).toHaveLength(1);
+      expect(leaseTriggers).toEqual([...LEASE_TRIGGER_NAMES].sort());
+      expect(keyset).toHaveLength(0);
+      expect(keysetTriggers).toEqual([...KEYSET_TRIGGER_NAMES].sort());
+      expect(leaseReceiptCountAfter).toBe(leaseReceiptCountBefore);
+      expect(canonicalMigrations).toEqual([27, 28]);
+      expect(instance.ping()).toMatchObject({ ok: true, schemaVersion: 28 });
+    });
+  });
+
+  it("upgrades a pre-v26 database to both canonical schema capabilities", async () => {
+    const ledger = ledgerFor("migration-identity-pre-v26-upgrade");
+    await runInDurableObject(ledger, async instance => {
+      const sql = instance.ctx.storage.sql;
+      sql.exec("DROP TRIGGER IF EXISTS orchestrator_lease_renewal_receipts_no_update");
+      sql.exec("DROP TRIGGER IF EXISTS orchestrator_lease_renewal_receipts_no_delete");
+      sql.exec("DROP TRIGGER IF EXISTS orchestrator_lease_renewal_receipts_no_replace");
+      sql.exec("DROP TRIGGER IF EXISTS orchestrator_lease_renewal_receipts_insert_guard");
+      sql.exec("DROP INDEX IF EXISTS orchestrator_lease_renewal_receipts_by_scope");
+      sql.exec("DROP TABLE IF EXISTS orchestrator_lease_renewal_receipts");
+      sql.exec("DELETE FROM orchestrator_schema_migrations WHERE version IN (26, 27, 28)");
+
+      expect(() => instance.ensureSchema()).not.toThrow();
+
+      const leaseTable = sql.exec(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name='orchestrator_lease_renewal_receipts'",
+      ).toArray();
+      const keysetTable = sql.exec(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name='orchestrator_admission_keyset_state'",
+      ).toArray();
+      const migrations = sql.exec(
+        "SELECT version FROM orchestrator_schema_migrations WHERE version IN (26, 27, 28) ORDER BY version",
+      ).toArray().map(row => row.version);
+
+      expect(leaseTable).toHaveLength(1);
+      expect(keysetTable).toHaveLength(1);
+      expect(migrations).toEqual([27, 28]);
+      expect(instance.ping()).toMatchObject({ ok: true, schemaVersion: 28 });
+    });
+  });
+
 });

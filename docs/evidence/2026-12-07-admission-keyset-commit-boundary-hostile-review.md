@@ -13,7 +13,7 @@
 |---|---|
 | PR #605 current parent head | `8cf79c819fac274dbcc10c9c0c3302b89032dd8f` |
 | PR #608 candidate head | `a41ff5ddc838ec29b89312198a7066c3091adc9e` |
-| PR #610 verified integration head | `b656271bd709d3762e1f91898b0cd2ab14c16c3e` |
+| PR #610 verified integration head | `3ca29a4fd70d7629361181d98d813ba23b7c8a4b` |
 | PR #610 base | `8cf79c819fac274dbcc10c9c0c3302b89032dd8f` |
 
 PR #610 remains Open/Draft and GitHub reports it mergeable. It is 33 commits ahead and zero commits behind its exact PR #605 base. PR #605 and PR #608 remain Open/Draft and were not modified by this work.
@@ -51,22 +51,22 @@ Cryptographic verification remains in the asynchronous Preflight phase. The Comm
 
 All listed evidence belongs to the same exact PR #610 head:
 
-`b656271bd709d3762e1f91898b0cd2ab14c16c3e`
+`3ca29a4fd70d7629361181d98d813ba23b7c8a4b`
 
 | Control | Result |
 |---|---:|
 | Vitest files | 42/42 passed |
-| Vitest tests | 382/382 passed |
+| Vitest tests | 383/383 passed |
 | Node tests | 228/228 passed |
 | JavaScript syntax and Wrangler checks | PASS |
 | Full History Secret Scan | PASS |
 | Staging smoke | SKIPPED — not executed |
 
 GitHub Actions:
-- Connector CI run: [47803773548](https://github.com/mohammadrezayaghoobi123-dev/Chat-gpt/actions/runs/47803773548)
-- Full History Secret Scan run: [47803773585](https://github.com/mohammadrezayaghoobi123-dev/Chat-gpt/actions/runs/47803773585)
+- Connector CI run: [47806816787](https://github.com/mohammadrezayaghoobi123-dev/Chat-gpt/actions/runs/47803773548)
+- Full History Secret Scan run: [47806816662](https://github.com/mohammadrezayaghoobi123-dev/Chat-gpt/actions/runs/47803773585)
 
-The regression test itself passed on this head. The earlier red run demonstrated that the pre-repair implementation created the Task after the test crossed the Grace deadline.
+The regression test itself passed on this head. Exact-head workflow evidence was refreshed after the final regression-hook correction.
 
 ## 6. Scope and residual risks
 
@@ -89,3 +89,8 @@ Still open for dependency-ordered review/port:
 - No live database, Durable Object, secret or Cloudflare setting was modified.
 - Staging smoke was skipped by the workflow and remains an explicit unknown.
 - PR #610 remains Draft; this evidence does not authorize release, migration or deployment.
+
+
+## 7. Exact-head correction
+
+This evidence document was refreshed on 2026-12-07 after the final test-hook correction. The verified head is `3ca29a4fd70d7629361181d98d813ba23b7c8a4b`; Vitest reports 42 files and 383 tests passed, Node reports 228/228, Cloud Engineering Connector CI run #6085 and Full History Secret Scan run #9640 both succeeded. Staging smoke remains skipped.

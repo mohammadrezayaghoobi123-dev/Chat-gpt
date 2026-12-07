@@ -311,6 +311,7 @@ jobs:
                   self.assertEqual(delivery["stdout"], "EMITTED")
                   self.assertEqual(delivery["summary"], "FAILED")
                   self.assertIn("summary disk full", delivery["errors"][0]["message"])
+                  self.assertIn("UNICODE18_REPORT_DELIVERY", output.getvalue())
 
               def test_failure_report_does_not_mask_original_acquisition_exception(self):
                   original = RuntimeError("original acquisition failure")

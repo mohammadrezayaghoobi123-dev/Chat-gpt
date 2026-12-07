@@ -10,7 +10,7 @@ import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "security"))
-from validate_gitleaks_allowlists import EXPECTED_FIXTURES, EXPECTED_LINE_EXCEPTIONS, _source_fixture_line, validate_config
+from validate_gitleaks_allowlists import EXPECTED_FIXTURES, EXPECTED_LINE_EXCEPTIONS, RETIRED_LEGACY_ALLOWLISTS, _source_fixture_line, validate_config
 
 
 class GitleaksAllowlistIntegrityTests(unittest.TestCase):
@@ -46,6 +46,7 @@ class GitleaksAllowlistIntegrityTests(unittest.TestCase):
             "regexTarget": "line",
             "regexes": [r"""apiKey\s*:\s*["']must-not-persist["']"""],
         })
+        self.assertEqual(RETIRED_LEGACY_ALLOWLISTS, {description: baseline_entry})
         current_descriptions = {item.get("description") for item in self.config["allowlists"]}
         self.assertNotIn(description, current_descriptions)
         self.assertEqual(len(self.config["allowlists"]), 39)
@@ -274,7 +275,7 @@ class GitleaksAllowlistIntegrityTests(unittest.TestCase):
             for description, (commit, path, line_number) in EXPECTED_LINE_EXCEPTIONS.items()
         ]
         entries = {entry.get("description"): entry for entry in self.config.get("allowlists", [])}
-        self.assertEqual(len(self.config.get("allowlists", [])), 40)
+        self.assertEqual(len(self.config.get("allowlists", [])), 39)
         self.assertEqual(len(specs), len({description for description, *_ in specs}))
         for description, commit, path, line_number in specs:
             with self.subTest(description=description):

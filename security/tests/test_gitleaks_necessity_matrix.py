@@ -279,5 +279,34 @@ const token = "synthetic-token-123";
 
 
 
+    def test_private_gitleaks_executable_rejects_publicly_writable_directory(self):
+        with tempfile.TemporaryDirectory() as root:
+            tool_dir = pathlib.Path(root) / ".tools"
+            tool_dir.mkdir()
+            executable = tool_dir / "gitleaks"
+            executable.write_text("#!/bin/sh\\nexit 0\\n", encoding="utf-8")
+            executable.chmod(0o700)
+            tool_dir.chmod(0o777)
+
+            validator = getattr(subject, "validate_private_executable", None)
+            self.assertTrue(callable(validator), "private executable validation is required")
+            with self.assertRaisesRegex(RuntimeError, "writable"):
+                validator(executable)
+
+    def test_private_gitleaks_executable_accepts_owned_non_writable_path(self):
+        with tempfile.TemporaryDirectory() as root:
+            tool_dir = pathlib.Path(root) / ".tools"
+            tool_dir.mkdir(mode=0o700)
+            executable = tool_dir / "gitleaks"
+            executable.write_text("#!/bin/sh\\nexit 0\\n", encoding="utf-8")
+            executable.chmod(0o700)
+            tool_dir.chmod(0o700)
+
+            validator = getattr(subject, "validate_private_executable", None)
+            self.assertTrue(callable(validator), "private executable validation is required")
+            self.assertEqual(validator(executable), executable.resolve())
+
+
+
 if __name__ == "__main__":
     unittest.main()

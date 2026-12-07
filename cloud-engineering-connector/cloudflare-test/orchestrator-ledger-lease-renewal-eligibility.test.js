@@ -5,6 +5,7 @@ import {
   createAgentWorkerAssertion,
 } from "../orchestrator-worker-identity.js";
 import { createTaskWithAdmission } from "./task-admission-test-helper.js";
+import { canonicalJson } from "../orchestrator-protocol.js";
 
 let NOW;
 beforeEach(() => { NOW = Date.now(); });
@@ -72,7 +73,88 @@ function persistedLease(instance, taskId) {
   ).toArray()[0] ?? null;
 }
 
+
+function encodeBase64Url(bytes) {
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/=/g, "").replaceAll("+", "-").replaceAll("/", "_");
+}
+
+async function signMembershipRevocation(keyPair, claims, keyId = "renewal-revocation-key") {
+  const payload = encodeBase64Url(new TextEncoder().encode(canonicalJson(claims)));
+  const signedInput = `t1.${keyId}.${payload}`;
+  const signature = new Uint8Array(await crypto.subtle.sign(
+    { name: "Ed25519" }, keyPair.privateKey, new TextEncoder().encode(signedInput),
+  ));
+  return `${signedInput}.${encodeBase64Url(signature)}`;
+}
+
 describe("OrchestratorLedger Lease renewal eligibility and fencing", () => {
+
+  it("rejects Lease renewal after the matching membership revocation fence is committed", async () => {
+    const ledger = ledgerFor("lease-renewal-membership-revoked");
+    await runInDurableObject(ledger, async instance => {
+      const taskId = "revoked-membership-renewal-task";
+      await createScheduledTask(instance, taskId);
+      const claimNow = NOW + 1;
+      expect(await claim(instance, taskId, claimNow))
+        .toMatchObject({ claimed: true, leaseGeneration: 1 });
+
+      const keyPair = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
+      const publicKey = encodeBase64Url(new Uint8Array(await crypto.subtle.exportKey("raw", keyPair.publicKey)));
+      const transitionNow = Math.floor(Date.now() / 1000);
+      const transition = {
+        aud: "orchestrator-ledger",
+        exp: transitionNow + 60,
+        iat: transitionNow,
+        iss: "tenant-directory-authorization",
+        jti: "renewal-revocation-jti-000001",
+        membershipId: "membership-admission-" + taskId,
+        nextAuthorizationEpoch: 1,
+        nextMembershipVersion: 2,
+        op: "revokeMembership",
+        previousAuthorizationEpoch: 0,
+        previousMembershipVersion: 1,
+        principalId: "principal-admission-" + taskId,
+        tenantId: TENANT_ID,
+        transitionId: "renewal-revocation-transition-000001",
+        v: 1,
+      };
+      instance.env.TENANT_AUTHORIZATION_TRANSITION_PUBLIC_KEYS = canonicalJson({
+        "renewal-revocation-key": {
+          notAfter: transitionNow + 3600,
+          notBefore: transitionNow - 60,
+          publicKey,
+          purpose: "tenant-authorization-transition",
+          status: "ACTIVE",
+        },
+      });
+      const applied = await instance.applyMembershipRevocationFence({
+        transitionAssertion: await signMembershipRevocation(keyPair, transition),
+        now: Date.now(),
+      });
+      expect(applied).toMatchObject({ applied: true, replay: false });
+
+      const before = persistedLease(instance, taskId);
+      const renewNow = claimNow + 2;
+      const workerAssertion = await assertionFor("renewLease", taskId, renewNow);
+      const result = await instance.renewLease({
+        taskId,
+        tenantId: TENANT_ID,
+        projectId: PROJECT_ID,
+        workerId: WORKER_ID,
+        workerAssertion,
+        leaseGeneration: 1,
+        leaseMs: 60_000,
+        now: renewNow,
+      });
+
+      expect(result).toMatchObject({ renewed: false, reason: "MEMBERSHIP_REVOKED" });
+      expect(persistedLease(instance, taskId)).toEqual(before);
+    });
+  });
+
+
   it("rejects renewal after the Task becomes terminal without extending its active Lease", async () => {
     const ledger = ledgerFor("lease-renewal-terminal-task");
     await runInDurableObject(ledger, async instance => {

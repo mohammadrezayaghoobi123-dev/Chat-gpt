@@ -322,10 +322,15 @@ test("only scheduled handler mints PSA1, obtains Directory Receipt, issues Grant
   const fixture = await schedulerSigningFixture();
   const queue = makeQueueStub({ intent: fixture.admissionIntent });
   const ledgerCalls = [];
+  const reconciliationCalls = [];
   let schedulerProof;
   let directoryExpected;
   let signerRequest;
   const ledger = {
+    async reconcileTaskAdmission(input) {
+      reconciliationCalls.push(input);
+      return { found: false };
+    },
     async createTask(input) {
       ledgerCalls.push(input);
       return { created: true, task: fixture.task };
@@ -380,6 +385,8 @@ test("only scheduled handler mints PSA1, obtains Directory Receipt, issues Grant
   assert.equal(directoryExpected.expected.membershipId, undefined);
   assert.equal(signerRequest.directoryReceipt, "pdr1.directory-key-test.payload.signature");
   assert.equal(signerRequest.expected.membershipId, "membership-scheduler-test");
+  assert.equal(reconciliationCalls.length, 1);
+  assert.equal(typeof reconciliationCalls[0].workerAssertion, "string");
   assert.equal(ledgerCalls.length, 1);
   assert.equal(ledgerCalls[0].workerId, "orchestrator-scheduler");
   assert.equal(typeof ledgerCalls[0].workerAssertion, "string");
@@ -409,6 +416,12 @@ async function assertDirectoryConflictRelease(responseCode, expectedRelease) {
       async fetch() {
         return Response.json({ error: { code: responseCode } }, { status: 409 });
       },
+    },
+    LEDGER_WORKER_ASSERTION_KEYS: JSON.stringify({ "ledger-worker-test": fixture.ledgerHmacKey }),
+    LEDGER_WORKER_ASSERTION_ACTIVE_KID: "ledger-worker-test",
+    ORCHESTRATOR_LEDGER: {
+      idFromName: name => name,
+      get: () => ({ async reconcileTaskAdmission() { return { found: false }; } }),
     },
   };
 
@@ -461,7 +474,10 @@ test("scheduler persists a valid Directory proof before Signer and Ledger failur
     PLATFORM_ADMISSION_SIGNER: { async fetch() { throw new Error("Signer transient failure"); } },
     LEDGER_WORKER_ASSERTION_KEYS: JSON.stringify({ "ledger-worker-test": fixture.ledgerHmacKey }),
     LEDGER_WORKER_ASSERTION_ACTIVE_KID: "ledger-worker-test",
-    ORCHESTRATOR_LEDGER: { idFromName: name => name, get: name => ({ async createTask() { ledgerCalls += 1; } }) },
+    ORCHESTRATOR_LEDGER: { idFromName: name => name, get: name => ({
+      async reconcileTaskAdmission() { return { found: false }; },
+      async createTask() { ledgerCalls += 1; },
+    }) },
   };
   await scheduler.scheduled({ type: "scheduled", scheduledTime: Date.now() }, env);
   assert.equal(directoryCalls, 1);

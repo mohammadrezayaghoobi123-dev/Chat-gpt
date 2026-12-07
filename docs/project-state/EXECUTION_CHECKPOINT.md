@@ -200,3 +200,31 @@ Treat the latest exact-head Full History result as FAILED_CLOSED: run `477615340
 - GitHub code search for `TenantDirectory` and tenant identity/membership terms returned no matches in the inspected repositories. This does not exclude an external identity provider outside these repositories.
 - Conclusion: no trusted tenant issuer is evidenced in the inspected Backend and MCP Hub trees. Current integration is one shared service credential. Do not invent a TenantDirectory adapter or infer identity from MCP tool arguments/source.user_id. T0 remains blocked pending exact external issuer evidence or an owner-approved issuer design.
 - Updated the tenant identity/RLS proposal with this bounded inventory and implementation consequence. It remains PROPOSAL ONLY; no Backend/HUB code, contract, migration, credential, Main, Staging or Production change.
+
+
+## Existing TenantDirectory integration refinement — 2026-12-07
+
+The prior Backend/MCP Hub inventory correctly found no tenant identity issuer or directory implementation inside those two repositories, but a broader scan of Chat-gpt Main revealed an existing platform TenantDirectory. This changes the preferred architecture: reuse it; do not create a duplicate tenant registry.
+
+Pinned source evidence at Chat-gpt Main `c17d5385a62d2d1ea3be7ff7577b52be7ffafb8b`:
+- TenantDirectory implementation blob `2551e635a9189702dd5dfadabef62e783ee15571`; membership records, status/version, project policy, policy scope epochs, default-deny and append-only audit.
+- Tenant context/authentication helper blob `e37f6db402505f028f367f15294b72d4ccc876f9`; it can derive an opaque human principal from trusted OIDC issuer+subject claims, but those claims must come from an injected trusted authenticator.
+- Worker blob `8911b4fc7df279ecbea7689506e0f814b2414dff`; current request path authenticates one `MCP_AUTH_TOKEN` and maps it to `service:shared-mcp-bearer`. `create_change_pr` then resolves membership and exact project policy in TenantDirectory before GitHub writes.
+- OAuth provider scaffold blob `a05ae52df029e3d4e6644a4c21e1470086248ec7`; `/authorize` default handler returns 503 ("Interactive sign-in is not configured yet"). The Worker entrypoint does not import/call `createOAuthProvider`; no call site was found by repository code search.
+- TenantDirectory admin assertion blob `a97a1504b6bed1d1a6fbc1548d5ba0462ee1bc3f` is a short-lived HMAC assertion only for privileged Directory provisioning; it is not a user identity or Backend runtime grant.
+- Wrangler source config blob `29017471a2589d8dfae43318df1dc39418c57d9a` declares TenantDirectory bindings in production and Staging config; this is not live deployment proof.
+- TenantDirectory policy decisions are plain structured objects, not signed grants. Backend PR #19 does not consume them. MCP Hub PR #58 continues to use one process-wide `BRAIN_API_KEY` equal to Backend `BRAIN_API_TOKEN`.
+
+Refined architecture conclusion:
+- TenantDirectory exists and is already used by the Cloud Engineering Connector for one project-write operation under a shared service principal.
+- It is not currently an end-to-end human identity provider and is not integrated into Backend BrainEntry authorization or MCP Hub request identity.
+- The missing capability is the authenticated identity and request-bound authorization bridge across Worker → Backend/Hub, not the tenant directory itself.
+- Preferred proposal: complete trusted OIDC authentication; reuse TenantDirectory membership/policy; have a trusted Worker/gateway issue a short-lived request-bound asymmetric assertion for Backend; propagate request-scoped identity through Hub/gateway; then enforce tenant scope in Backend DB. The Directory's HMAC admin-provisioning keys must not be reused.
+- No source code, API contract, migration, key, binding, deployment, Main, Staging or Production was changed. Proposal remains unapproved.
+
+## Latest security scan adjudication — 2026-12-07
+
+- Full History run `47761534004`, job `146436896388`, exact head `8c51fa58a3592368a1b48a121414c9b319159a44`: FAILED_CLOSED, 7 findings across 7,435 scanned commits (~22.44 MB).
+- Coordinate-level source review confirmed the three scheduler values in `da274eb8...` are synthetic idempotency test identifiers and the three references in `b5715086...` are test-manifest metadata for those identifiers. The seventh finding at `LIVE_REVALIDATION_2026-12-07.md:112` is a 40-character Git blob SHA embedded in descriptive source-reference text. These are currently classified as probable false positives/source metadata, not proven credential leaks; scanner baseline remains failed.
+- PR-diff scan passed and merge-resolution scan completed 204/204 (203 eligible; zero unsupported/unscanned). The six inherited matches have exact narrow allowlist entries in the separate PR #603 candidate's `.gitleaks.toml`, but those entries are not in PR #606's base/branch config (PR #606 base is Main `c17d5385...`). Do not copy/duplicate them or claim they apply to #606. PR #606 also contains the one documentation-line finding in its own history.
+- No allowlist change or history rewrite is authorized here. Resolve the security-policy dependency deliberately; keep PR #606 Draft/Open/Unmerged and do not claim clean history.

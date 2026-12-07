@@ -2807,12 +2807,60 @@ export class OrchestratorLedger extends DurableObject {
     }
     const reviewReportDigest = await sha256Canonical(reviewReport);
     const trustedNowMs = Date.now();
+
+    // Authenticate the reviewer and current tenant membership before looking up
+    // a review request or performing evidence-key parsing/cryptographic work.
+    let verifiedReviewer;
+    try {
+      verifiedReviewer = await verifyReviewerAssertion(
+        reviewerKeyRegistry,
+        reviewerAssertion,
+        { reviewerId, nowMs: trustedNowMs, operation: "submitCompletionReview" },
+      );
+    } catch {
+      return { submitted: false, reason: "AUTHENTICATED_REVIEWER_REQUIRED" };
+    }
+    if (verifiedReviewer.reviewRequestId !== reviewRequestId ||
+        verifiedReviewer.reviewOutcome !== reviewReport.outcome ||
+        verifiedReviewer.reviewReportDigest !== reviewReportDigest) {
+      return { submitted: false, reason: "REVIEWER_ASSERTION_SCOPE_MISMATCH" };
+    }
+
+    const membershipRegistry = this.env?.TENANT_MEMBERSHIP_AUTHORITY_PUBLIC_KEYS;
+    if (typeof membershipRegistry !== "string" || membershipRegistry.length < 2) {
+      return { submitted: false, reason: "TENANT_MEMBERSHIP_AUTHORITY_NOT_CONFIGURED" };
+    }
+    try {
+      await verifyTenantMembershipAssertion(membershipRegistry, membershipAssertion, {
+        tenantId: verifiedReviewer.tenantId,
+        principalId: reviewerId,
+        membershipId: verifiedReviewer.membershipId,
+        membershipVersion: verifiedReviewer.membershipVersion,
+        authorizationEpoch: verifiedReviewer.authorizationEpoch,
+      }, trustedNowMs);
+    } catch {
+      return { submitted: false, reason: "TENANT_MEMBERSHIP_ASSERTION_REQUIRED" };
+    }
+
     const sql = this.ctx.storage.sql;
     const preflightRequest = sql.exec(
       "SELECT * FROM orchestrator_completion_review_requests WHERE review_request_id = ?",
       reviewRequestId,
     ).toArray()[0];
-    if (!preflightRequest) return { submitted: false, reason: "REVIEW_REQUEST_NOT_FOUND" };
+    // Use one response for absent and foreign-scope requests so callers cannot
+    // distinguish another tenant's request IDs.
+    if (!preflightRequest ||
+        preflightRequest.tenant_id !== verifiedReviewer.tenantId ||
+        preflightRequest.project_id !== verifiedReviewer.projectId ||
+        preflightRequest.task_id !== verifiedReviewer.taskId ||
+        preflightRequest.task_version !== verifiedReviewer.taskVersion ||
+        preflightRequest.executor_id !== verifiedReviewer.executorId ||
+        preflightRequest.commit_sha !== verifiedReviewer.commitSha ||
+        preflightRequest.evidence_digest !== verifiedReviewer.evidenceDigest ||
+        preflightRequest.policy_version !== verifiedReviewer.policyVersion ||
+        preflightRequest.challenge_nonce !== verifiedReviewer.challengeNonce) {
+      return { submitted: false, reason: "REVIEW_REQUEST_NOT_AUTHORIZED" };
+    }
 
     const evidenceKeySet = this.env?.COMPLETION_EVIDENCE_PUBLIC_KEYS;
     const evidenceIssuers = this.env?.COMPLETION_EVIDENCE_ISSUERS;
@@ -2837,36 +2885,6 @@ export class OrchestratorLedger extends DurableObject {
     }
     if (verifiedEvidence.source.contentDigest !== preflightRequest.evidence_digest) {
       return { submitted: false, reason: "COMPLETION_EVIDENCE_DIGEST_MISMATCH" };
-    }
-    let verifiedReviewer;
-    try {
-      verifiedReviewer = await verifyReviewerAssertion(
-        reviewerKeyRegistry,
-        reviewerAssertion,
-        { reviewerId, nowMs: trustedNowMs, operation: "submitCompletionReview" },
-      );
-    } catch {
-      return { submitted: false, reason: "AUTHENTICATED_REVIEWER_REQUIRED" };
-    }
-    if (verifiedReviewer.reviewRequestId !== reviewRequestId ||
-        verifiedReviewer.reviewOutcome !== reviewReport.outcome ||
-        verifiedReviewer.reviewReportDigest !== reviewReportDigest) {
-      return { submitted: false, reason: "REVIEWER_ASSERTION_SCOPE_MISMATCH" };
-    }
-    const membershipRegistry = this.env?.TENANT_MEMBERSHIP_AUTHORITY_PUBLIC_KEYS;
-    if (typeof membershipRegistry !== "string" || membershipRegistry.length < 2) {
-      return { submitted: false, reason: "TENANT_MEMBERSHIP_AUTHORITY_NOT_CONFIGURED" };
-    }
-    try {
-      await verifyTenantMembershipAssertion(membershipRegistry, membershipAssertion, {
-        tenantId: verifiedReviewer.tenantId,
-        principalId: reviewerId,
-        membershipId: verifiedReviewer.membershipId,
-        membershipVersion: verifiedReviewer.membershipVersion,
-        authorizationEpoch: verifiedReviewer.authorizationEpoch,
-      }, trustedNowMs);
-    } catch {
-      return { submitted: false, reason: "TENANT_MEMBERSHIP_ASSERTION_REQUIRED" };
     }
     const assertionDigest = await sha256Canonical({ assertion: reviewerAssertion });
 

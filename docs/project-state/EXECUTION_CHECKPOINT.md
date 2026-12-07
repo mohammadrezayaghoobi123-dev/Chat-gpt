@@ -144,3 +144,16 @@ Next: verify the next exact-head scan after this checkpoint; then finalize the t
 
 
 - Workflow lookup for the pre-checkpoint head `92a563cb0792e129d0a33d2732d223ffa01f8b6b` returned no PR-triggered run at observation time. No exact-head scan result is claimed for the commit that writes this checkpoint; fetch live PR metadata and workflow runs before any security/readiness conclusion.
+
+
+## Atomic continuation update — 2026-12-07
+
+- PR #606 head immediately before this checkpoint update: `3694e1ada1f02acead5eba2e3343153489c00f60`. This checkpoint write advances the same audit branch; always fetch live PR metadata for the current head.
+- PR #561, #584 and #603 descriptions were reconciled with owner decision MB-DEC-009. Exact PR heads remain #561 `ff5645e6a5c313e4c3fa16fb50c2d9270a4aceab`, #584 `606e0676466a033df4ca62a87e282c5a979b184e`, and #603 `8e1776aac0cf2fc9649f43b51614e304b355bfe2`; all OPEN / DRAFT / UNMERGED.
+- PR #561 exact-head Dashboard CI `47721304107` and Full History Secret Scan `47721304079` both completed SUCCESS on exact head `ff5645e6a5c313e4c3fa16fb50c2d9270a4aceab`.
+- PR #561 base metadata still reports historical SHA `a74f12f7103406afead5cb3bde10dbcc791efc61`; Git graph comparison of PR #603 current head `8e1776aa...` to PR #561 head `ff5645e6...` reports 191 ahead / 0 behind, confirming current #603 head is an ancestor. Keep the metadata discrepancy visible; do not treat it as a current-head base pin.
+- Added `docs/project-state/BACKEND_TENANT_ISOLATION_HOSTILE_AUDIT_2026-12-07.md`. Backend PR #19 remains one shared API token, with no server-derived tenant identity, no tenant_id/RLS in migration #002, and unscoped BrainEntry create/recent/search/stats/delete routes. Hub has a BrainClient delete method but no exported brain_delete tool.
+- Updated registry MB-CAP-002, MB-CAP-003, MB-CAP-015 to link the Backend isolation finding. This is a multi-tenant release blocker; no protected contract, Backend source, database, or migration was changed.
+- PR #606 currently carries 12 documentation files after the new hostile audit and registry/checkpoint updates. Its latest-head workflow/security status must be re-fetched; no PASS is claimed until an exact-head run exists.
+- Main and Production remain unchanged. No merge, deployment, staging mutation, secret provisioning, or live database migration occurred.
+

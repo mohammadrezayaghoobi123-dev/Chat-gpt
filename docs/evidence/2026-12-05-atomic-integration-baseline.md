@@ -1,6 +1,6 @@
 # Atomic Integration v2 — Baseline Evidence Snapshot
 
-> **Historical evidence notice (2026-12-06):** This file records a prior source/PR snapshot. The owner has removed OpenClaw from the current architecture, integration requirements, acceptance criteria, and dependency graph. Any OpenClaw references below are retained only for historical audit provenance and are not current components, blockers, or authorization.
+> **Historical evidence notice (2026-12-07):** This file records a prior source/PR snapshot. Owner decision MB-DEC-009 preserves OpenClaw as an optional, deferred runtime adapter; no active runtime or reliable access is established. OpenClaw references below remain historical source evidence and do not imply an active connection, credential, dependency on the critical path, or authorization to activate.
 
 
 - **Observation date:** 2026-12-05

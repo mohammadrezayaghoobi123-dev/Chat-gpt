@@ -163,7 +163,7 @@ async function verifyMac(keyBytes, message, signature) {
 
 /**
  * Mint only inside TenantDirectory after it has verified and durably committed
- * the corresponding execution-start reservation.
+ * the operation-specific authorization reservation.
  */
 export async function createTenantDirectorySignerAssertion(keySet, activeKid, expected, keyPolicy) {
   try {

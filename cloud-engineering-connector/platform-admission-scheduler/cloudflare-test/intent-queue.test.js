@@ -216,6 +216,158 @@ describe("Platform Admission durable intent queue", () => {
     expect(JSON.parse(retained.result_json).taskId).toBe(second.taskId);
   });
 
+  it("rejects processing and reconciliation writes after lease expiry even before replacement", async () => {
+    const seedProcessing = async suffix => {
+      const queue = queueFor("expired-processing-" + suffix);
+      const input = await intent("expired-processing-" + suffix);
+      await queue.enqueueIntent(input);
+      const claim = (await queue.claimBatch(Date.now(), 1, 5_000))[0];
+      expect(claim).toBeTruthy();
+      return { queue, input, claim };
+    };
+    const expire = async (queue, claim) => {
+      await runInDurableObject(queue, instance => {
+        instance.ctx.storage.sql.exec(
+          "UPDATE platform_admission_intents SET lease_until_ms=? WHERE intent_id=? AND lease_token=?",
+          Date.now() - 1, claim.intentId, claim.leaseToken,
+        );
+      });
+    };
+    const proofFor = (claim, suffix) => ({
+      admissionId: "admission-expired-" + suffix,
+      expected: { tenantId: TENANT, projectId: PROJECT, taskId: claim.taskId },
+      schedulerAssertion: "psa1.scheduler.payload.signature",
+      directoryReceipt: "pdr1.directory.payload.signature",
+    });
+
+    const proofCase = await seedProcessing("proof");
+    expect(await proofCase.queue.storeDirectoryProof(
+      proofCase.claim.intentId, proofCase.claim.leaseToken, proofFor(proofCase.claim, "proof"),
+    )).toBe(true);
+    await expire(proofCase.queue, proofCase.claim);
+    expect(await proofCase.queue.storeDirectoryProof(
+      proofCase.claim.intentId, proofCase.claim.leaseToken, proofFor(proofCase.claim, "proof-late"),
+    )).toBe(false);
+
+    const grantCase = await seedProcessing("grant");
+    expect(await grantCase.queue.storeDirectoryProof(
+      grantCase.claim.intentId, grantCase.claim.leaseToken, proofFor(grantCase.claim, "grant"),
+    )).toBe(true);
+    await expire(grantCase.queue, grantCase.claim);
+    expect(await grantCase.queue.storeGrant(
+      grantCase.claim.intentId, grantCase.claim.leaseToken, "ad1.platform.payload.signature", 1_900_000_000,
+    )).toBe(false);
+
+    const completeCase = await seedProcessing("complete");
+    await expire(completeCase.queue, completeCase.claim);
+    expect(await completeCase.queue.complete(
+      completeCase.claim.intentId, completeCase.claim.leaseToken, { created: true },
+    )).toBe(false);
+
+    const unknownCase = await seedProcessing("unknown");
+    await expire(unknownCase.queue, unknownCase.claim);
+    expect(await unknownCase.queue.markUnknown(
+      unknownCase.claim.intentId, unknownCase.claim.leaseToken, "LEDGER_OUTCOME_UNCERTAIN",
+    )).toBe(false);
+
+    const releaseCase = await seedProcessing("release");
+    await expire(releaseCase.queue, releaseCase.claim);
+    expect(await releaseCase.queue.release(releaseCase.claim.intentId, releaseCase.claim.leaseToken, {
+      retryable: true,
+      code: "SCHEDULER_DEPENDENCY_UNAVAILABLE",
+    })).toBe(false);
+
+    const seedReconciliation = async suffix => {
+      const queue = queueFor("expired-reconciliation-" + suffix);
+      const input = await intent("expired-reconciliation-" + suffix);
+      await queue.enqueueIntent(input);
+      const processing = (await queue.claimBatch(Date.now(), 1, 5_000))[0];
+      expect(await queue.markUnknown(
+        processing.intentId, processing.leaseToken, "LEDGER_OUTCOME_UNCERTAIN",
+      )).toBe(true);
+      const claim = (await queue.claimUnknownBatch(Date.now(), 1, 5_000))[0];
+      expect(claim).toBeTruthy();
+      await expire(queue, claim);
+      return { queue, input, claim };
+    };
+
+    const resolveCase = await seedReconciliation("resolve");
+    const evidence = {
+      outcome: "COMMITTED",
+      task: { taskId: resolveCase.input.task.taskId, tenantId: TENANT, projectId: PROJECT },
+      receipt: {
+        taskId: resolveCase.input.task.taskId,
+        tenantId: TENANT,
+        projectId: PROJECT,
+        idempotencyKeyDigest: await digest(resolveCase.input.idempotencyKey),
+        inputHash: resolveCase.input.inputHash,
+        grantDigest: "a".repeat(64),
+      },
+      outboxEventId: "task-admitted-test",
+    };
+    expect(await resolveCase.queue.resolveUnknownCommitted(
+      resolveCase.claim.intentId, resolveCase.claim.leaseToken, evidence,
+    )).toBe(false);
+
+    const releaseUnknownCase = await seedReconciliation("release");
+    expect(await releaseUnknownCase.queue.releaseUnknownReconciliation(
+      releaseUnknownCase.claim.intentId, releaseUnknownCase.claim.leaseToken,
+      "LEDGER_RECONCILIATION_UNAVAILABLE",
+    )).toBe(false);
+  });
+
+  it("quarantines an expired processing intent with a persisted Grant before reclaim", async () => {
+    const queue = queueFor("expired-processing-grant-quarantine");
+    const input = await intent("expired-processing-grant-quarantine");
+    await queue.enqueueIntent(input);
+    const firstClaim = (await queue.claimBatch(Date.now(), 1, 5_000))[0];
+    expect(firstClaim).toBeTruthy();
+
+    expect(await queue.storeDirectoryProof(firstClaim.intentId, firstClaim.leaseToken, {
+      admissionId: "admission-expired-processing-grant",
+      expected: { tenantId: TENANT, projectId: PROJECT, taskId: input.task.taskId },
+      schedulerAssertion: "psa1.scheduler.payload.signature",
+      directoryReceipt: "pdr1.directory.payload.signature",
+    })).toBe(true);
+    expect(await queue.storeGrant(
+      firstClaim.intentId, firstClaim.leaseToken,
+      "ad1.platform.payload.signature", 1_900_000_000,
+    )).toBe(true);
+
+    await runInDurableObject(queue, instance => {
+      instance.ctx.storage.sql.exec(
+        "UPDATE platform_admission_intents SET lease_until_ms=? WHERE intent_id=? AND lease_token=?",
+        Date.now() - 1, firstClaim.intentId, firstClaim.leaseToken,
+      );
+    });
+
+    const normalClaims = await queue.claimBatch(Date.now(), 1, 5_000);
+    expect(normalClaims).toHaveLength(0);
+
+    const unknownClaims = await queue.claimUnknownBatch(Date.now(), 1, 5_000);
+    expect(unknownClaims).toHaveLength(1);
+    expect(unknownClaims[0]).toMatchObject({
+      intentId: firstClaim.intentId,
+      tenantId: TENANT,
+      projectId: PROJECT,
+      taskId: input.task.taskId,
+      idempotencyKey: input.idempotencyKey,
+      inputHash: input.inputHash,
+    });
+
+    const row = await runInDurableObject(queue, instance => instance.ctx.storage.sql.exec(
+      "SELECT status, lease_token, grant_token, grant_expires_at, last_error_code FROM platform_admission_intents WHERE intent_id = ?",
+      firstClaim.intentId,
+    ).toArray()[0]);
+    expect(row).toMatchObject({
+      status: "UNKNOWN",
+      lease_token: unknownClaims[0].leaseToken,
+      grant_token: null,
+      grant_expires_at: null,
+      last_error_code: "EXPIRED_PROCESSING_GRANT_OUTCOME_UNCERTAIN",
+    });
+  });
+
   it("does not allow a released terminal policy denial to be claimed again", async () => {
     const queue = queueFor();
     await queue.enqueueIntent(await intent());

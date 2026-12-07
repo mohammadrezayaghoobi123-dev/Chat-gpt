@@ -29,7 +29,7 @@ function encodeBase64Url(bytes) {
 }
 
 function makeQueueStub({ intent = null, unknownIntents = [] } = {}) {
-  const state = { intent, unknownIntents, calls: [], storedProof: null, storedGrant: null, completed: null, released: null };
+  const state = { intent, unknownIntents, calls: [], storedProof: null, storedGrant: null, completed: null, released: null, unknown: null, unknownClaimed: false, releasedUnknown: null };
   return {
     state,
     async enqueueIntent(value) {
@@ -42,14 +42,32 @@ function makeQueueStub({ intent = null, unknownIntents = [] } = {}) {
     },
     async claimUnknownBatch(nowMs, limit, leaseMs) {
       state.calls.push(["claim-unknown", nowMs, limit, leaseMs]);
-      return state.unknownIntents;
+      if (state.unknownIntents.length > 0) return state.unknownIntents;
+      if (!state.unknown || state.unknownClaimed) return [];
+      state.unknownClaimed = true;
+      return [{
+        intentId: state.intent.intentId,
+        tenantId: state.intent.tenantId,
+        projectId: state.intent.projectId,
+        taskId: state.intent.taskId,
+        idempotencyKey: state.intent.idempotencyKey,
+        inputHash: state.intent.inputHash,
+        leaseToken: "scheduler-unknown-reconcile-lease-0001",
+      }];
     },
     async resolveUnknownCommitted(id, lease, evidence) {
       state.calls.push(["resolve-unknown", id, lease, evidence]);
+      state.resolvedUnknown = { id, lease, evidence };
       return true;
     },
     async releaseUnknownReconciliation(id, lease, code) {
       state.calls.push(["release-unknown", id, lease, code]);
+      state.releasedUnknown = { id, lease, code };
+      return true;
+    },
+    async markUnknown(id, lease, code) {
+      state.calls.push(["mark-unknown", id, lease, code]);
+      state.unknown = { intentId: id, leaseToken: lease, code };
       return true;
     },
     async storeDirectoryProof(id, lease, proof) {
@@ -65,10 +83,6 @@ function makeQueueStub({ intent = null, unknownIntents = [] } = {}) {
     async complete(id, lease, result) {
       state.calls.push(["complete", id, lease, result]);
       state.completed = result;
-      return true;
-    },
-    async markUnknown(id, lease, code) {
-      state.calls.push(["mark-unknown", id, lease, code]);
       return true;
     },
     async release(id, lease, options) {
@@ -306,6 +320,44 @@ test("only scheduled handler mints PSA1, obtains Directory Receipt, issues Grant
   assert.equal(queue.state.released, null);
 });
 
+
+test("expired stored Grant enters UNKNOWN reconciliation instead of terminal BLOCKED", async () => {
+  const fixture = await schedulerSigningFixture();
+  const expiredIntent = {
+    ...fixture.admissionIntent,
+    grant: "ad1.platform-key-test.expired.signature",
+    grantExpiresAt: Math.floor(Date.now() / 1000) - 1,
+  };
+  const queue = makeQueueStub({ intent: expiredIntent });
+  const reconciliations = [];
+  const ledger = {
+    async reconcileTaskAdmission(input) {
+      reconciliations.push(input);
+      return { outcome: "NOT_FOUND" };
+    },
+  };
+  const env = {
+    ADMISSION_INTENT_QUEUE: queueBinding(queue),
+    ORCHESTRATOR_LEDGER: {
+      idFromName: name => name,
+      get: () => ledger,
+    },
+  };
+
+  await scheduler.scheduled({ scheduledTime: Date.now() }, env);
+
+  assert.equal(queue.state.unknown?.code, "TASK_ADMISSION_GRANT_EXPIRED_OUTCOME_UNCERTAIN");
+  assert.equal(queue.state.released, null);
+  assert.deepEqual(reconciliations, [{
+    taskId: fixture.admissionIntent.taskId,
+    tenantId: fixture.admissionIntent.tenantId,
+    projectId: fixture.admissionIntent.projectId,
+    idempotencyKey: fixture.admissionIntent.idempotencyKey,
+    inputHash: fixture.admissionIntent.inputHash,
+  }]);
+  assert.equal(queue.state.releasedUnknown?.code, "LEDGER_TASK_NOT_YET_OBSERVED");
+});
+
 test("retries a stale Tenant membership 409 with proofs cleared", async () => {
   const fixture = await schedulerSigningFixture();
   const queue = makeQueueStub({ intent: fixture.admissionIntent });
@@ -394,6 +446,30 @@ test("scheduler persists a valid Directory proof before Signer and Ledger failur
   assert.equal(queue.state.released.code, "SCHEDULER_DEPENDENCY_UNAVAILABLE");
 });
 
+test("Scheduler cancels oversized streamed intake bodies before buffering", async () => {
+  let pulls = 0;
+  let cancelled = false;
+  const body = new ReadableStream({
+    pull(controller) {
+      pulls += 1;
+      controller.enqueue(new Uint8Array(8_193));
+      if (pulls === 3) controller.close();
+    },
+    cancel() {
+      cancelled = true;
+    },
+  }, { highWaterMark: 0 });
+  const request = new Request("https://scheduler.internal/internal/v1/intents", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body,
+    duplex: "half",
+  });
+
+  const response = await scheduler.fetch(request, {});
+  assert.equal(response.status, 413);
+  assert.equal(cancelled, true);
+});
 
 function unknownAdmissionIntent() {
   return {

@@ -3,9 +3,16 @@
 - **Date:** 2026-12-03
 - **Status:** Evidence-backed integration contract proposal; owner decisions remain open where stated
 - **Production authorization:** NONE
-- **Scope:** Chat-gpt Worker/Orchestrator, Master Brain MCP Hub, Master_Brain Backend, and OpenClaw repository/runtime boundary
+- **Scope:** Chat-gpt Worker/Orchestrator, Master Brain MCP Hub, Master_Brain Backend, 
 - **Method:** Exact-ref source inspection, PR history review, and read-only Cloudflare inventory
 - **Safety:** No secret values were read; no Cloudflare resource, binding, route, database, or deployment was changed
+
+## Superseding scope amendment — 2026-12-07
+
+**Owner decision MB-DEC-009:** OpenClaw is preserved as an OPTIONAL local/external runtime adapter but DEFERRED from the critical path because reliable access has not yet been established. The current deployment profile may have no active OpenClaw runtime, and this integration release does not require OpenClaw to operate. This is not an architecture-wide exclusion. Any future compatible runtime adapter must consume the shared Task/Identity/Capability/Lease/Result/Audit contracts through the bounded Executor Gateway and must not own Task, Lease, admission, or settlement authority. The Orchestrator Ledger remains authoritative. No OpenClaw credentials, runtime connection, or activation is authorized by this decision. Bootstrap, install, watchdog and device-specific assets are not automatically restored; each requires separate platform, security and test assessment. The owner decision record is pinned in the capability-registry candidate PR #606.
+
+The active integration scope contains three repositories: Chat-gpt, Master-Brain-MCP-Hub, and Master_Brain. Historical PR-census records remain archival evidence and do not create an active dependency.
+
 
 ## 1. Executive decision
 
@@ -16,9 +23,8 @@ The evidence supports four distinct responsibilities:
 1. **Master_Brain Backend** is the current implementation of the canonical BrainEntry HTTP storage API. It owns BrainEntry persistence and receiver-side idempotency for that API.
 2. **Master-Brain-MCP-Hub** is the MCP adapter/client for that Backend. It is not the Brain database and cannot passively observe an entire stdio conversation; durable observation requires an explicit \`brain_observe\` call or hook.
 3. **Chat-gpt Worker/Orchestrator** contains GitHub/Cloudflare connector logic and source implementations for TenantDirectory, OrchestratorLedger, leases, and Outbox receipts. The latest connected Cloudflare inventory does not show the Ledger or TenantDirectory namespaces required by the tracked configuration. The orchestration implementation is therefore not an active, verified service in that account.
-4. **OpenClaw** is a separate agent Gateway/runtime. Its repository and local runtime are not automatically connected to the Brain API or Orchestrator Ledger by virtue of sharing a project name.
 
-These are complementary planes, not four copies of one service. The Backend must not become a second Lease writer; the MCP Hub must not become a second memory database; the Worker must not claim deployed authority from source exports; and OpenClaw must not receive broad Backend or Ledger credentials.
+These are complementary planes, not three copies of one service. The Backend must not become a second Lease writer; the MCP Hub must not become a second memory database; and the Worker must not claim deployed authority from source exports.
 
 **Immediate rule:** keep memory writes on the documented Brain API; keep Task/Lease/Outbox authority disabled until the Scheduler admission, tenant authorization, independent signer, and live runtime gaps below are closed.
 
@@ -31,7 +37,6 @@ The following refs were read during this audit:
 | \`Chat-gpt\` | \`381ffb0f0c17a620854045eb99a75053d3240b4b\` | Worker, Ledger, identity signer, Wrangler configuration, TRA v2 audit/spec, merged Outbox and reconciliation changes |
 | \`Master-Brain-MCP-Hub\` | \`0388e8d5a3860075ecac7a571c5233f73f1f0c12\` | README, API/data contracts, BrainClient, explicit observation tool |
 | \`Master_Brain\` | \`a2ac64f2b6d602059f7a3b2c9f31c7a4e6bc8104\` | Project Brief, Express/PostgreSQL runtime, auth middleware, SQL schema and release checklist |
-| \`openclaw\` | \`2f5bb506ef61ab6e327df88133bfc68d95e0c90a\` | Gateway/runtime repository README and documented local control-plane model |
 
 The Chat-gpt code findings below are pinned to the same current source blobs observed on \`main\`: \`worker.js\` = \`8911b4fc7df279ecbea7689506e0f814b2414dff\`, \`orchestrator-ledger.js\` = \`35662c3f39440e5bf3bcde0e7066100b5babc25d\`, and \`orchestrator-worker-identity.js\` = \`fc3adc086a0ae596a1df0c2c651ffe6a604b6743\`.
 
@@ -61,23 +66,17 @@ The documented protected-route credential is \`BRAIN_API_KEY\`, which must match
 
 The Worker source contains tenant-context and project-policy authorization for its GitHub change path. It also exports Durable Object classes for orchestration-related components through the repository entry point.
 
-However, current \`worker.js\` exposes a \`fetch\` handler only; the inspected production entry path does not invoke \`createTask\`, \`claimTask\`, or Ledger reconciliation. A class export and a Wrangler binding declaration do not establish a deployed caller.
+The root worker.js exposes the connector's fetch handler; it is not the Scheduler entry point. The current branch contains a separate platform-admission-scheduler/worker.js with an internal /internal/v1/intents intake route and a Cloudflare scheduled(controller, env) handler. The intake route authenticates and enqueues intents; the scheduled path claims bounded batches, invokes processIntent, creates the orchestrator-scheduler assertion, and calls Ledger createTask and reconcileTaskAdmission through the internal Durable Object binding.
 
-The current Ledger \`createTask\` method verifies an HMAC assertion for the fixed \`orchestrator-scheduler / system / createTask\` tuple. The Scheduler assertion helper accepts caller-provided identity/operation/time fields and signs them under the supplied key set; it does not receive or verify a Cloudflare ScheduledController or other independently authenticated event-origin proof. The assertion expected by \`createTask\` does not bind tenant, project, task ID, canonical task digest, or a policy-decision identifier. Tenant/project values are read from the Task payload and checked for syntax/scope, not independently authorized by this assertion.
-
-This is a material admission-authority gap, not a demonstrated remote exploit. The inspected Worker has no production call site and the current Cloudflare inventory has no Ledger namespace. Do not expose this helper to an HTTP/MCP path or enable a Scheduler caller until signer isolation, invocation provenance, request binding, and the intended global-versus-tenant-scoped admission policy are implemented and tested.
+This closes the earlier source-level absence of a Scheduler call site. It does not establish live Cron invocation, provisioned Ledger/TenantDirectory namespaces, or deployed service bindings. The assertion helper itself does not cryptographically verify a ScheduledController; its trust depends on keeping assertion creation confined to the Scheduler's platform-invoked scheduled path and keeping its HMAC key isolated from public Worker/MCP paths. Exact source and tests must continue to prove that the intake/fetch path cannot mint the assertion. Treat runtime provenance as UNKNOWN until a separately approved Staging Cron invocation is observed.
 
 The separate TRA v2 work addresses a different operation: reclaiming an expired Lease. The Ledger's Ed25519 verifier can verify bounded signed claims and atomically consume accepted evidence while advancing a Lease generation. It does not create the missing Scheduler/Task-admission authority, and a valid signature does not establish that the underlying evidence is factually true. The TRA signer, evidence provenance/policy, Coordinator, and runtime invocation path remain unimplemented or unverified as recorded in the current-main hostile audit.
 
 The merged schema-v14 Outbox work provides generation-bound receipts and atomic local receipt/settlement. The merged Consumer v2 assertion binds a receipt to a specific event and rejects cross-event substitution. Those controls are source/test-supported; no live Consumer runtime, external provider idempotency, or exactly-once external side-effect guarantee is established.
 
-### 3.4 Agent execution plane — OpenClaw
+### 3.4 Optional execution runtime adapters — deferred from the critical path
 
-OpenClaw documents its Gateway as a local control plane for sessions, tools, events, and channels. Its repository/runtime is a separate execution environment, not the canonical Brain database and not the Orchestrator Ledger.
-
-No verified contract in the inspected repositories currently binds an OpenClaw session/agent identity to a Backend principal, TenantDirectory membership, Task ID, Lease generation, or Outbox receipt. Do not infer this binding from a reachable Gateway URL or a shared project identifier. Do not reuse the Hub API key, Cloudflare MCP token, Ledger signing key, or Tailscale credentials as OpenClaw credentials.
-
-A future OpenClaw adapter must be a narrow executor boundary: authenticated task fetch/claim, immutable task scope, short-lived operation-bound proof, lease-generation fencing, bounded result submission, and explicit idempotent acknowledgement. It must not be a generic reverse proxy to local services or cloud APIs.
+The platform authority boundary remains the authenticated Executor Gateway and Orchestrator Ledger in this repository. No external runtime is required for this integration release, and no OpenClaw runtime, credential, session bridge or adapter is currently active or configured. However, MB-DEC-009 preserves OpenClaw as a possible optional adapter rather than excluding it from the target architecture. Any future adapter must consume only Ledger-authorized claims through the Gateway, bind identity and Lease generation to the execution context, and return bounded results/evidence through the approved contracts. It must not create a second admission, Lease or completion authority. Runtime-specific enrollment, credential custody, lease renewal, cancellation, retry, crash recovery, result read-back and audit acceptance remain future gates. No bootstrap/watchdog assets are restored automatically.
 
 ## 4. Authentication and identity are not federated
 
@@ -86,10 +85,9 @@ The inspected systems have distinct trust boundaries:
 | Boundary | Current credential/interface | What it proves | What it does not prove |
 |---|---|---|---|
 | Hub → Brain Backend | \`BRAIN_API_KEY\` = Backend \`API_TOKEN\` | Possession of the shared service token | End-user identity, Tenant membership, per-entry Tenant authorization |
-| Client → Cloudflare MCP Worker | \`MCP_AUTH_TOKEN\` and Worker policy/configuration | Worker-level client authentication when enabled | Backend identity or OpenClaw execution identity |
+| Client → Cloudflare MCP Worker | \`MCP_AUTH_TOKEN\` and Worker policy/configuration | Worker-level client authentication when enabled | Backend identity or tenant authorization |
 | Worker → Ledger | HMAC Worker assertions | Possession of the assertion-signing capability and the encoded operation scope | Genuine scheduled-event origin or authorization of the exact Task payload unless explicitly bound |
 | TRA → Ledger | Ed25519 verifier-only envelope v2 | Signature by a configured issuer over the v2 claims | Truth or independence of evidence, or authority to write Lease state outside the Ledger |
-| OpenClaw client → Gateway | Gateway's own local/remote authentication and transport | Access to that Gateway under its own policy | Brain API or Ledger authorization |
 
 No common OIDC issuer, principal mapping, tenant-claim contract, revocation protocol, or end-to-end correlation identity is established across these boundaries. Keep credentials distinct. A service token must not become a user's identity simply because the request passed through an MCP server.
 
@@ -106,24 +104,23 @@ In the Backend repository, PR #2 remains Open/Draft as last inspected. The produ
 The following cases are release blockers, not assumptions to be waived:
 
 1. **Cross-tenant Brain access:** two tenants attempt to read, update, delete, or replay one another's entries using the same Backend service token. The current schema/API has no proven tenant filter or database isolation control.
-2. **Forged Scheduler provenance:** a non-scheduled request path attempts to mint a \`createTask\` assertion. Current helper inputs do not establish event origin; no production caller exists to enforce an exclusive boundary.
+2. **Forged Scheduler provenance:** an HTTP/MCP path attempts to mint a createTask assertion. The current source confines assertion creation to processIntent, reached from the Scheduler's scheduled() handler; the public-facing intake route only authenticates and enqueues. Keep the HMAC key isolated and prove no other production call path can mint this assertion. Live Cron invocation remains UNKNOWN until Staging evidence exists.
 3. **Task substitution:** a valid Scheduler assertion is paired with another tenant/project/task payload or a modified canonical Task digest. The current assertion scope does not bind those fields.
 4. **Revocation race:** membership/policy revocation commits between admission authorization and actual execution start. A receipt that authorizes a start is not itself proof that execution began before revocation.
 5. **Outbox wake-up loss:** SQL commit succeeds but a Queue/alarm wake-up is lost, delayed, or retried. Recovery must rely on durable discovery/replay, not an assumed atomic transaction across SQLite and Cloudflare scheduling.
 6. **Ledger identity/partition mismatch:** two callers derive different Durable Object identities for the same tenant/task or collide on an unintended global identity. The canonical partition and ID derivation must be specified and tested.
-7. **OpenClaw stale executor:** an old process resumes after Lease reassignment and attempts to submit a result or external effect using a previous generation.
-8. **Ambiguous external delivery:** the provider accepts a request but acknowledgement is lost. The system must reconcile with provider idempotency or explicitly retain at-least-once semantics; a local SQLite transaction cannot guarantee exactly-once external effects.
-9. **Memory/API split-brain:** a writer uses legacy \`/memory/*\` while a reader uses \`/api/brain/*\`. No silent equivalence, automatic migration, or shared deduplication is allowed without a versioned migration and reconciliation proof.
-10. **Observation omission:** an MCP client does not call \`brain_observe\`. The system must report the gap rather than claim ambient memory capture.
+7. **Ambiguous external delivery:** the provider accepts a request but acknowledgement is lost. The system must reconcile with provider idempotency or explicitly retain at-least-once semantics; a local SQLite transaction cannot guarantee exactly-once external effects.
+8. **Memory/API split-brain:** a writer uses legacy \`/memory/*\` while a reader uses \`/api/brain/*\`. No silent equivalence, automatic migration, or shared deduplication is allowed without a versioned migration and reconciliation proof.
+9. **Observation omission:** an MCP client does not call \`brain_observe\`. The system must report the gap rather than claim ambient memory capture.
 
 ## 7. Atomic integration sequence
 
 ### Gate 0 — preserve the existing boundaries
 
-- Keep all four repositories separate.
+- Keep the three in-scope repositories separate.
 - Keep the existing BrainEntry API contract and legacy API separate.
 - Keep Task/Lease/Outbox writes inside the Ledger authority if and when that service is enabled.
-- Keep TRA private keys outside the public Worker, Ledger, Coordinator, MCP Hub, and OpenClaw.
+- Keep TRA private keys outside the public Worker, Ledger, Coordinator, and MCP Hub.
 - Keep all unproven runtime and identity states as \`UNKNOWN\` or \`NOT ESTABLISHED\`, not PASS.
 
 ### Gate 1 — approve the identity and ownership model
@@ -139,7 +136,6 @@ Publish separate contracts for:
 - Task Admission authorization (including tenant/project/task, canonical request digest, principal, policy version, expiry, revocation semantics, and correlation ID);
 - Lease claims/results and generation fencing;
 - Outbox event/receipt delivery;
-- OpenClaw executor identity and result acknowledgement.
 
 Do not silently add fields to existing BrainEntry v1 or reconciliation evidence v2. Use a new version and explicit compatibility tests.
 
@@ -150,11 +146,10 @@ Do not silently add fields to existing BrainEntry v1 or reconciliation evidence 
 - Worker exposes no Scheduler signer through public MCP/HTTP request paths.
 - A separately governed signer issues only narrowly scoped admission/reconciliation proofs.
 - Coordinator may gather evidence and retry but cannot mutate Ledger state or self-sign.
-- OpenClaw uses a narrow executor adapter; it never receives a general Backend token or TRA private key.
 
 ### Gate 4 — prove failure semantics in staging
 
-Required tests include cross-tenant negative tests, fake scheduled-event origin, tenant/task substitution, replay, revocation ordering, lost acknowledgement, Outbox wake-up recovery, duplicate provider delivery, stale OpenClaw generation, missing \`brain_observe\`, and legacy/canonical memory separation.
+Required tests include cross-tenant negative tests, scheduled-handler-only assertion issuance, rejection of non-scheduled intake as an assertion-minting path, tenant/task substitution, replay, revocation ordering, lost acknowledgement, Outbox wake-up recovery, duplicate provider delivery, missing brain_observe, and legacy/canonical memory separation.
 
 Staging must use the exact candidate artifact, actual provisioned namespaces and bindings, safe synthetic tenants, secret-presence-only checks, bounded negative probes, and a tested rollback. Dry-run tests are not deployment evidence.
 
@@ -179,9 +174,8 @@ Production remains a separate authorization. It requires an approved trust model
 | Backend multi-tenant isolation | NOT ESTABLISHED |
 | Explicit MCP Auto-Memory observation | IMPLEMENTED AS A TOOL; client hooks/coverage are not ambient or universally established |
 | Ledger Outbox receipt and event-scope checks | SOURCE/TEST-SUPPORTED |
-| Scheduler-to-Task admission authority | NOT ESTABLISHED; do not activate |
+| Scheduler-to-Task admission authority | SOURCE-IMPLEMENTED; live Cron invocation and DO/binding provisioning NOT VERIFIED; do not activate |
 | Independent TRA and evidence provenance | NOT ESTABLISHED; do not activate |
-| OpenClaw-to-Ledger executor contract | NOT ESTABLISHED |
 | Live Cloudflare Ledger/TenantDirectory runtime | NOT PRESENT IN THE RETURNED INVENTORY |
 | Staging acceptance and Production readiness | NOT APPROVED / UNKNOWN where evidence is absent |
 

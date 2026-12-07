@@ -3,7 +3,8 @@
 - Review date: 2026-12-07
 - Repository: `mohammadrezayaghoobi123-dev/Chat-gpt`
 - Candidate branch: `integration/candidate-20261207`
-- Candidate head reviewed: `bae5104b57673374523c15bf610c4fc377f1198e`
+- Candidate head reviewed: `ff4041ab54aabb52b71dfff2d7362a140e43122a`
+- Last source/test change SHA: `bae5104b57673374523c15bf610c4fc377f1198e` (subsequent commits through `ff4041ab...` changed documentation only)
 - Validation PR: #608, Open / Draft / Unmerged
 - PR base: `feat/tenant-directory-revocation-final-20261206` at PR #605 HEAD `971f5b0216756d11b21d512471659a5b764119fa`
 - No `main` update, merge, deployment, live migration, Cloudflare resource mutation, or secret-value access was performed.
@@ -11,11 +12,13 @@
 ## 1. Verification evidence
 
 Exact-head Cloud Engineering Connector CI:
-- Workflow run: `47771354228`
-- Head SHA: `bae5104b57673374523c15bf610c4fc377f1198e`
+- Workflow run: `47771752697`
+- Head SHA: `ff4041ab54aabb52b71dfff2d7362a140e43122a`
 - Conclusion: SUCCESS
 - Node test runner: 259 passed, 0 failed.
 - Vitest: 38 files passed, 341 tests passed, 0 failed.
+- Platform Admission Signer Durable Object suite: 7 passed, 0 failed.
+- Platform Admission Scheduler Durable Object suite: 9 passed, 0 failed.
 - Platform Admission Signer Durable Object suite: 1 file, 7 tests passed.
 - Platform Admission Scheduler Durable Object suite: 1 file, 9 tests passed.
 - JavaScript syntax checks passed for the configured source/test files.
@@ -27,7 +30,7 @@ Exact-head Cloud Engineering Connector CI:
   - Parent Worker default configuration
   - Parent Worker Staging configuration
 
-The dry-runs validate configuration/build resolution only. They do not prove that live Cloudflare resources, secrets, namespaces, or deployed Worker versions exist or match.
+The dry-runs validate configuration/build resolution only. They do not prove that live Cloudflare resources, secrets, namespaces, or deployed Worker versions exist or match. The staging post-deploy smoke job was skipped because no deployment was performed.
 
 ## 2. Test-driven Completion Evidence findings
 
@@ -67,10 +70,11 @@ The current MCP integration authenticates as `service:shared-mcp-bearer`. It is 
 ## 5. Secret scanning and unresolved security blocker
 
 The full-history workflow run:
-- Run: `47771354083`
+- Run: `47771752709`
 - Conclusion: FAILURE
 - Pull-request change-range scan: no leaks found.
-- Historical scan: one baseline finding.
+- Merge-resolution diff scan: completed successfully.
+- Reachable-ref/full-history scan: one baseline finding.
 
 Safe finding coordinates:
 - Rule: `generic-api-key`

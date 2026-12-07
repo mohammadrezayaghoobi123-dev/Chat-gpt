@@ -3,12 +3,8 @@ name: Cloud Engineering Connector — Staging Release
 on:
   workflow_dispatch:
     inputs:
-      candidate_pr_number:
-        description: "Open pull request number whose exact head revision is being validated"
-        required: true
-        type: string
-      expected_candidate_sha:
-        description: "Exact 40-character pull request head SHA to deploy to Staging"
+      expected_main_sha:
+        description: "Exact 40-character main commit SHA to deploy"
         required: true
         type: string
       confirm_staging_only:
@@ -19,7 +15,6 @@ on:
 
 permissions:
   contents: read
-  pull-requests: read
 
 concurrency:
   group: connector-staging-release
@@ -28,7 +23,7 @@ concurrency:
 jobs:
   deploy-staging:
     name: Validate, deploy, and smoke-test Staging only
-    if: github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main' && inputs.confirm_staging_only == true
+    if: github.ref == 'refs/heads/main' && inputs.confirm_staging_only == true
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     environment: cloudflare-staging
@@ -36,12 +31,11 @@ jobs:
       run:
         working-directory: cloud-engineering-connector
     env:
-      CANDIDATE_PR_NUMBER: ${{ inputs.candidate_pr_number }}
-      EXPECTED_CANDIDATE_SHA: ${{ inputs.expected_candidate_sha }}
+      EXPECTED_MAIN_SHA: ${{ inputs.expected_main_sha }}
       CONFIRM_STAGING_ONLY: ${{ inputs.confirm_staging_only }}
       STAGING_MCP_URL: https://chat-gpt111-staging.mohammadrezayaghoobi123.workers.dev
     steps:
-      - name: Checkout the selected pull request candidate revision
+      - name: Checkout the selected main revision
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
@@ -53,48 +47,18 @@ jobs:
           node-version: "22"
           package-manager-cache: false
 
-      - name: Validate exact PR candidate SHA and staging-only authorization
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
+      - name: Validate exact main SHA and staging-only authorization
         run: |
           node --input-type=module <<'NODE'
           import assert from 'node:assert/strict';
-          const sha = process.env.EXPECTED_CANDIDATE_SHA ?? '';
-          const prNumber = process.env.CANDIDATE_PR_NUMBER ?? '';
-          assert.match(sha, /^[0-9a-f]{40}$/);
-          assert.equal(sha, process.env.GITHUB_SHA, 'selected checkout must equal the explicitly supplied candidate SHA');
-          assert.equal(process.env.GITHUB_REF, 'refs/heads/' + process.env.GITHUB_REF_NAME);
-          assert.notEqual(process.env.GITHUB_REF, 'refs/heads/main', 'candidate validation must not deploy from Main');
+          assert.match(process.env.EXPECTED_MAIN_SHA ?? '', /^[0-9a-f]{40}$/);
+          assert.equal(process.env.EXPECTED_MAIN_SHA, process.env.GITHUB_SHA);
+          assert.equal(process.env.GITHUB_REF, 'refs/heads/main');
           assert.equal(process.env.CONFIRM_STAGING_ONLY, 'true');
-          assert.match(prNumber, /^[1-9][0-9]*$/, 'candidate PR number must be a positive integer');
-          assert.ok(process.env.GITHUB_TOKEN, 'read-only GitHub token is required to verify PR identity');
-
-          const response = await fetch(
-            'https://api.github.com/repos/' + process.env.GITHUB_REPOSITORY + '/pulls/' + prNumber,
-            {
-              headers: {
-                authorization: 'Bearer ' + process.env.GITHUB_TOKEN,
-                accept: 'application/vnd.github+json',
-                'x-github-api-version': '2022-11-28',
-              },
-              signal: AbortSignal.timeout(15000),
-            },
-          );
-          assert.equal(response.status, 200, 'GitHub could not verify the selected candidate PR');
-          const pull = await response.json();
-          assert.equal(pull.state, 'open', 'candidate PR must remain open');
-          assert.equal(pull.merged, false, 'candidate PR must not be merged');
-          assert.equal(pull.head?.sha, sha, 'candidate SHA must still be the current PR head');
-          assert.equal(pull.head?.ref, process.env.GITHUB_REF_NAME, 'selected workflow branch must be the PR head branch');
-          assert.equal(pull.head?.repo?.full_name, process.env.GITHUB_REPOSITORY,
-            'cross-repository candidate branches are not accepted by this release workflow');
-
           console.log(JSON.stringify({
             result: 'PASS',
             target: 'Staging only',
-            pullRequest: Number(prNumber),
-            candidateCommit: sha,
-            candidateHeadVerified: true,
+            commit: process.env.GITHUB_SHA,
             credentialValuesLogged: false,
           }));
           NODE

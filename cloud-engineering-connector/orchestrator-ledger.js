@@ -1860,12 +1860,17 @@ export class OrchestratorLedger extends DurableObject {
       const leaseRenewalArtifactsBefore = leaseRenewalBefore.present;
       const leaseRenewalCompleteBefore = leaseRenewalBefore.complete;
       const admissionKeysetBefore = inspectAdmissionKeysetState(sql);
+      const keysetMigrationBefore = sql.exec(
+        "SELECT version FROM orchestrator_schema_migrations WHERE version=27",
+      ).toArray()[0];
 
       // PR #608 historically used v26 for Admission keyset state. Recognize
-      // only that exact complete object shape when no Lease-renewal objects
-      // exist; ambiguous or partially-created states remain fail-closed.
+      // that legacy shape only during the one-time repair, before v27 records
+      // the canonical migration identity. After repair, missing Lease objects
+      // are corruption and must never be recreated as empty replay history.
       const legacyCandidateV26 = Boolean(
         leaseRenewalMigrationBefore?.description === LEGACY_ADMISSION_KEYSET_V26_DESCRIPTION &&
+        !keysetMigrationBefore &&
         !leaseRenewalArtifactsBefore &&
         admissionKeysetBefore.complete,
       );

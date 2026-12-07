@@ -3,6 +3,13 @@ import rootWorker from "../../worker.js";
 import schedulerWorker from "../worker.js";
 import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
+import { createPlatformAdmissionProofFixture } from "../../test/platform-admission-proof-fixture.js";
+import {
+  admissionTextDigest,
+  createTaskAdmissionGrant,
+  taskAdmissionDigest,
+} from "../../orchestrator-admission.js";
+import { createScheduledWorkerAssertion } from "../../orchestrator-worker-identity.js";
 
 const PRINCIPAL = "service:shared-mcp-bearer";
 const TENANT = "tenant-scheduler-queue";
@@ -669,6 +676,123 @@ describe("Platform Admission durable intent queue", () => {
       }
       if (operation === "complete") expect(row.result_json).toBeNull();
     }
+  });
+
+  it("reconciles a committed Task after Membership revocation, Grant expiry, and Scheduler attempt exhaustion", async () => {
+    const taskValue = task("task-cross-do-policy-" + crypto.randomUUID());
+    const idempotencyKey = "idem-cross-do-policy-" + crypto.randomUUID();
+    const queuedIntent = await intent(idempotencyKey, taskValue);
+    const now = Date.now();
+    const taskDigest = await taskAdmissionDigest(taskValue);
+    const idempotencyKeyDigest = await admissionTextDigest(idempotencyKey);
+    const resourceDigest = await digest(canonical({ taskId: taskValue.taskId, taskDigest, inputHash: queuedIntent.inputHash }));
+    const keyPair = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
+    const privateJwk = await crypto.subtle.exportKey("jwk", keyPair.privateKey);
+    const publicJwk = await crypto.subtle.exportKey("jwk", keyPair.publicKey);
+    delete privateJwk.alg; delete publicJwk.alg; delete publicJwk.d;
+    const claims = {
+      principalId: PRINCIPAL, tenantId: taskValue.tenantId, projectId: taskValue.projectId, taskId: taskValue.taskId,
+      taskDigest, idempotencyKeyDigest, inputHash: queuedIntent.inputHash,
+      membershipId: "membership-cross-do-policy", membershipVersion: 1, policyScopeEpoch: 1,
+      policyRuleVersion: 1, policyRuleResourceDigest: "*", policyDecisionId: "decision-cross-do-policy",
+      action: "task.create", resourceDigest, admissionId: "admission-cross-do-policy-" + crypto.randomUUID(),
+      signerKeysetVersion: 1, jti: "admission-jti-cross-do-policy-" + crypto.randomUUID(),
+      issuedAt: Math.floor(now / 1000), expiresAt: Math.floor(now / 1000) + 300,
+    };
+    const proofs = await createPlatformAdmissionProofFixture(claims, now);
+    claims.requestDigest = proofs.requestDigest;
+    claims.schedulerAssertionDigest = proofs.schedulerAssertionDigest;
+    claims.directoryReceiptDigest = proofs.directoryReceiptDigest;
+    const grant = await createTaskAdmissionGrant(JSON.stringify({ test: privateJwk }), "test", claims, proofs);
+    const ledger = env.ORCHESTRATOR_LEDGER.get(env.ORCHESTRATOR_LEDGER.idFromName("cross-do-policy-" + crypto.randomUUID()));
+    const queueName = "cross-do-policy-" + crypto.randomUUID();
+    const queueBinding = {
+      idFromName: () => env.ADMISSION_INTENT_QUEUE.idFromName("scheduler-intent-test-" + queueName),
+      get: id => env.ADMISSION_INTENT_QUEUE.get(id),
+    };
+    const queue = queueBinding.get(queueBinding.idFromName());
+    const workerKeys = JSON.stringify({ test: "f".repeat(64) });
+    await runInDurableObject(ledger, instance => {
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = workerKeys;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = JSON.stringify({ test: publicJwk });
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_KEY_STATUS = JSON.stringify({ test: { status: "active" } });
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_KEYSET_VERSION = "1";
+    });
+    const accepted = await queue.enqueueIntent(queuedIntent);
+    expect(accepted).toMatchObject({ accepted: true, replayed: false, status: "PENDING" });
+    const firstClaim = (await queue.claimBatch(Date.now(), 1, 60_000))[0];
+    expect(firstClaim).toMatchObject({ intentId: accepted.intentId, attempt: 1 });
+    expect(await queue.storeDirectoryProof(firstClaim.intentId, firstClaim.leaseToken, {
+      admissionId: claims.admissionId, expected: { tenantId: taskValue.tenantId, projectId: taskValue.projectId },
+      schedulerAssertion: "psa1.scheduler.payload.signature", directoryReceipt: "pdr1.directory.payload.signature",
+    })).toBe(true);
+    expect(await queue.storeGrant(firstClaim.intentId, firstClaim.leaseToken, grant, claims.expiresAt)).toBe(true);
+    const createAssertion = await createScheduledWorkerAssertion(workerKeys, "test", {
+      subject: "orchestrator-scheduler", role: "system", operation: "createTask", nowMs: Date.now(),
+    });
+    const created = await runInDurableObject(ledger, instance => instance.createTask({
+      task: taskValue, idempotencyKey, inputHash: queuedIntent.inputHash, now: Date.now(),
+      workerId: "orchestrator-scheduler", workerAssertion: createAssertion, admissionGrant: grant,
+    }));
+    expect(created.created).toBe(true);
+    await runInDurableObject(ledger, instance => instance.ctx.storage.sql.exec(
+      "INSERT INTO orchestrator_membership_authorization_fences " +
+      "(tenant_id, membership_id, principal_id, membership_version, authorization_epoch, transition_id, updated_at) " +
+      "VALUES (?, ?, ?, 1, 1, ?, ?)",
+      taskValue.tenantId, claims.membershipId, PRINCIPAL, "transition-cross-do-policy-" + crypto.randomUUID(), Date.now() + 1_000,
+    ));
+    const deniedAssertion = await createScheduledWorkerAssertion(workerKeys, "test", {
+      subject: "orchestrator-scheduler", role: "system", operation: "createTask", nowMs: Date.now(),
+    });
+    const deniedReplay = await runInDurableObject(ledger, instance => instance.createTask({
+      task: taskValue, idempotencyKey, inputHash: queuedIntent.inputHash, now: Date.now(),
+      workerId: "orchestrator-scheduler", workerAssertion: deniedAssertion, admissionGrant: grant,
+    }));
+    expect(deniedReplay).toEqual({ created: false, reason: "TASK_ADMISSION_MEMBERSHIP_REVOKED" });
+    await runInDurableObject(queue, instance => instance.ctx.storage.sql.exec(
+      "UPDATE platform_admission_intents SET attempt_count=8, grant_expires_at=?, lease_until_ms=? " +
+      "WHERE intent_id=? AND status='PROCESSING' AND lease_token=?",
+      Math.floor(Date.now() / 1000) - 1, Date.now() - 1, accepted.intentId, firstClaim.leaseToken,
+    ));
+    const schedulerEnv = {
+      ADMISSION_INTENT_QUEUE: queueBinding, ORCHESTRATOR_LEDGER: env.ORCHESTRATOR_LEDGER,
+      LEDGER_WORKER_ASSERTION_KEYS: workerKeys, LEDGER_WORKER_ASSERTION_ACTIVE_KID: "test",
+    };
+    await schedulerWorker.scheduled({ scheduledTime: Date.now(), cron: "* * * * *" }, schedulerEnv);
+    const terminal = await runInDurableObject(queue, instance => instance.ctx.storage.sql.exec(
+      "SELECT status, attempt_count, result_json, idempotency_key, input_hash, task_json " +
+      "FROM platform_admission_intents WHERE intent_id=?", accepted.intentId,
+    ).one());
+    expect(terminal.status).toBe("COMPLETED");
+    expect(terminal.attempt_count).toBe(8);
+    expect(terminal.idempotency_key).toBe("");
+    expect(terminal.input_hash).toBe("");
+    expect(JSON.parse(terminal.task_json)).toEqual({});
+    expect(JSON.parse(terminal.result_json)).toMatchObject({
+      taskId: taskValue.taskId, tenantId: taskValue.tenantId, projectId: taskValue.projectId,
+      created: false, replay: true, reconciled: true, admissionId: claims.admissionId,
+    });
+    const counts = await runInDurableObject(ledger, instance => ({
+      tasks: Number(instance.ctx.storage.sql.exec("SELECT COUNT(*) AS count FROM orchestrator_tasks").one().count),
+      receipts: Number(instance.ctx.storage.sql.exec("SELECT COUNT(*) AS count FROM orchestrator_task_admission_receipts").one().count),
+      outbox: Number(instance.ctx.storage.sql.exec("SELECT COUNT(*) AS count FROM orchestrator_outbox_events").one().count),
+      candidates: Number(instance.ctx.storage.sql.exec("SELECT COUNT(*) AS count FROM orchestrator_claim_candidates").one().count),
+      assertions: Number(instance.ctx.storage.sql.exec("SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions").one().count),
+    }));
+    expect(counts).toEqual({ tasks: 1, receipts: 1, outbox: 1, candidates: 0, assertions: 1 });
+    const mismatchIdentity = {
+      taskId: taskValue.taskId, tenantId: taskValue.tenantId, projectId: taskValue.projectId, principalId: PRINCIPAL,
+      idempotencyKeyDigest, inputHash: "0".repeat(64), taskDigest,
+    };
+    const mismatchRequestDigest = await digest(canonical(mismatchIdentity));
+    const mismatchAssertion = await createScheduledWorkerAssertion(workerKeys, "test", {
+      subject: "orchestrator-scheduler", role: "system", operation: "reconcileTaskAdmission",
+      requestDigest: mismatchRequestDigest, nowMs: Date.now(),
+    });
+    const mismatch = await runInDurableObject(ledger, instance => instance.reconcileTaskAdmission({
+      ...mismatchIdentity, workerId: "orchestrator-scheduler", workerAssertion: mismatchAssertion,
+    }));
+    expect(mismatch).toEqual({ found: false, conflict: true, reason: "TASK_ADMISSION_RECONCILIATION_IDENTITY_MISMATCH" });
   });
 
 });

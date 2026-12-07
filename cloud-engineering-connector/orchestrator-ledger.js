@@ -2822,6 +2822,57 @@ export class OrchestratorLedger extends DurableObject {
     }
   }
 
+  async reconcileTaskAdmission({
+    taskId, tenantId, projectId, principalId, idempotencyKeyDigest, inputHash, taskDigest, workerId, workerAssertion,
+  } = {}) {
+    try {
+      identifier(taskId, "taskId"); identifier(tenantId, "tenantId"); identifier(projectId, "projectId"); identifier(principalId, "principalId");
+      hash(idempotencyKeyDigest, "idempotencyKeyDigest"); hash(inputHash, "inputHash"); hash(taskDigest, "taskDigest");
+    } catch (error) {
+      return { found: false, conflict: true, reason: typeof error?.code === "string" ? error.code : "INVALID_INPUT" };
+    }
+    if (workerId !== "orchestrator-scheduler") return { found: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
+    const requestDigest = await sha256Canonical({ taskId, tenantId, projectId, principalId, idempotencyKeyDigest, inputHash, taskDigest });
+    const nowMs = Date.now();
+    try {
+      await verifyWorkerAssertion(this.env?.LEDGER_WORKER_ASSERTION_KEYS, workerAssertion, {
+        subject: "orchestrator-scheduler", role: "system", operation: "reconcileTaskAdmission", requestDigest, nowMs,
+      });
+    } catch {
+      return { found: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
+    }
+    // Evidence lookup only: no Grant renewal, Task mutation, assertion consumption,
+    // or Membership-fence bypass for any new admission is possible through this method.
+    return this.ctx.storage.transactionSync(() => {
+      const sql = this.ctx.storage.sql;
+      const taskRow = sql.exec("SELECT task_id, input_hash FROM orchestrator_tasks WHERE task_id=? AND tenant_id=? AND project_id=?", taskId, tenantId, projectId).toArray()[0];
+      if (!taskRow) return { found: false };
+      const receiptRow = sql.exec("SELECT * FROM orchestrator_task_admission_receipts WHERE task_id=? AND tenant_id=? AND project_id=?", taskId, tenantId, projectId).toArray()[0];
+      if (!receiptRow) return { found: false, conflict: true, reason: "TASK_ADMISSION_RECEIPT_MISSING" };
+      if (taskRow.input_hash !== inputHash || receiptRow.principal_id !== principalId || receiptRow.task_digest !== taskDigest ||
+          receiptRow.idempotency_key_digest !== idempotencyKeyDigest || receiptRow.input_hash !== inputHash) {
+        return { found: false, conflict: true, reason: "TASK_ADMISSION_RECONCILIATION_IDENTITY_MISMATCH" };
+      }
+      const membershipFence = sql.exec("SELECT principal_id, updated_at FROM orchestrator_membership_authorization_fences WHERE tenant_id=? AND membership_id=?", tenantId, receiptRow.membership_id).toArray()[0];
+      if (membershipFence && (membershipFence.principal_id !== principalId || receiptRow.created_at >= membershipFence.updated_at)) {
+        return { found: false, conflict: true, reason: "TASK_ADMISSION_REVOCATION_ORDER_UNPROVEN" };
+      }
+      const outboxIdempotencyKey = tenantProjectIdempotencyKey(tenantId, projectId, "task.admitted:" + receiptRow.grant_digest);
+      const outboxRow = sql.exec(
+        "SELECT event_id, task_id, event_type, payload_json FROM orchestrator_outbox_events " +
+          "WHERE idempotency_key=? AND tenant_id=? AND project_id=? AND task_id=? AND event_type=?",
+        outboxIdempotencyKey, tenantId, projectId, taskId, "task.admitted",
+      ).toArray()[0];
+      if (!outboxRow) return { found: false, conflict: true, reason: "TASK_ADMISSION_OUTBOX_MISSING" };
+      const payload = parseJson(outboxRow.payload_json, "admission outbox payload");
+      if (payload.admissionId !== receiptRow.admission_id || payload.principalId !== principalId || payload.taskId !== taskId ||
+          payload.tenantId !== tenantId || payload.projectId !== projectId || payload.taskDigest !== taskDigest ||
+          payload.idempotencyKeyDigest !== idempotencyKeyDigest || payload.inputHash !== inputHash || payload.grantDigest !== receiptRow.grant_digest) {
+        return { found: false, conflict: true, reason: "TASK_ADMISSION_OUTBOX_MISMATCH" };
+      }
+      return { found: true, taskId, tenantId, projectId, admissionId: receiptRow.admission_id, receiptCreatedAt: receiptRow.created_at };
+    });
+  }
   getTask({ taskId, tenantId, projectId } = {}) {
     try {
       identifier(taskId, "taskId");

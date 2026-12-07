@@ -1,4 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
+export { OrchestratorLedger } from "../orchestrator-ledger.js";
 import { canonicalJson, sha256Canonical } from "../orchestrator-protocol.js";
 import {
   admissionTextDigest,
@@ -269,7 +270,7 @@ export class AdmissionIntentQueue extends DurableObject {
         return { accepted: false, conflict: true, reason: "INTENT_TASK_ID_ALREADY_EXISTS" };
       }
       const pendingCount = Number(sql.exec(
-        "SELECT COUNT(*) AS count FROM platform_admission_intents WHERE status IN ('PENDING','PROCESSING')",
+        "SELECT COUNT(*) AS count FROM platform_admission_intents WHERE status IN ('PENDING','PROCESSING','RECONCILIATION_REQUIRED')",
       ).one().count);
       if (!Number.isSafeInteger(pendingCount) || pendingCount >= MAX_PENDING_INTENTS) {
         return { accepted: false, busy: true, reason: "INTENT_QUEUE_CAPACITY_REACHED" };
@@ -296,51 +297,44 @@ export class AdmissionIntentQueue extends DurableObject {
     }
     return this.ctx.storage.transactionSync(() => {
       const sql = this.ctx.storage.sql;
-      // A crashed scheduled run may never call release(). Expired leases must
-      // still consume the same bounded attempt budget as explicit retries.
+      // Keep intent identity when the attempt budget is exhausted. The next
+      // processor is allowed only to prove a prior Ledger commit.
       sql.exec(
-        "UPDATE platform_admission_intents SET status='BLOCKED', lease_token=NULL, " +
-        "lease_until_ms=NULL, last_error_code='SCHEDULER_ATTEMPTS_EXHAUSTED', " +
-        "next_attempt_ms=0, admission_id=NULL, expected_json=NULL, scheduler_assertion=NULL, " +
-        "directory_receipt=NULL, grant_token=NULL, grant_expires_at=NULL, " +
-        "idempotency_key='', input_hash='', task_json='{}', updated_at=? " +
-        "WHERE status='PROCESSING' AND lease_until_ms <= ? " +
-        "AND attempt_count >= ?",
-        nowMs, nowMs, MAX_ATTEMPTS,
+        "UPDATE platform_admission_intents SET status='RECONCILIATION_REQUIRED', " +
+        "lease_token=NULL, lease_until_ms=NULL, last_error_code='SCHEDULER_ATTEMPTS_EXHAUSTED', " +
+        "next_attempt_ms=?, admission_id=NULL, expected_json=NULL, scheduler_assertion=NULL, " +
+        "directory_receipt=NULL, grant_token=NULL, grant_expires_at=NULL, updated_at=? " +
+        "WHERE status='PROCESSING' AND lease_until_ms <= ? AND attempt_count >= ?",
+        nowMs, nowMs, nowMs, MAX_ATTEMPTS,
       );
       const rows = sql.exec(
         "SELECT * FROM platform_admission_intents WHERE " +
         "(status='PENDING' AND next_attempt_ms <= ?) OR " +
-        "(status='PROCESSING' AND lease_until_ms <= ?) ORDER BY created_at, intent_id LIMIT ?",
-        nowMs, nowMs, limit,
+        "(status='PROCESSING' AND lease_until_ms <= ?) OR " +
+        "(status='RECONCILIATION_REQUIRED' AND next_attempt_ms <= ?) " +
+        "ORDER BY created_at, intent_id LIMIT ?",
+        nowMs, nowMs, nowMs, limit,
       ).toArray();
       return rows.map(row => {
+        const reconciliationOnly = row.status === "RECONCILIATION_REQUIRED";
         const leaseToken = crypto.randomUUID();
         const leaseUntilMs = nowMs + leaseMs;
+        const attemptIncrement = reconciliationOnly ? 0 : 1;
         sql.exec(
-          "UPDATE platform_admission_intents SET status='PROCESSING', attempt_count=attempt_count+1, " +
+          "UPDATE platform_admission_intents SET status='PROCESSING', attempt_count=attempt_count+?, " +
           "lease_token=?, lease_until_ms=?, updated_at=? WHERE intent_id=?",
-          leaseToken, leaseUntilMs, nowMs, row.intent_id,
+          attemptIncrement, leaseToken, leaseUntilMs, nowMs, row.intent_id,
         );
         return {
-          intentId: row.intent_id,
-          tenantId: row.tenant_id,
-          projectId: row.project_id,
-          taskId: row.task_id,
-          principalId: row.principal_id,
-          idempotencyKey: row.idempotency_key,
-          inputHash: row.input_hash,
-          task: JSON.parse(row.task_json),
-          attempt: row.attempt_count + 1,
-          leaseToken,
-          admissionId: row.admission_id,
-          expected: row.expected_json ? JSON.parse(row.expected_json) : null,
-          schedulerAssertion: row.scheduler_assertion,
-          directoryReceipt: row.directory_receipt,
-          grant: row.grant_token,
-          grantExpiresAt: row.grant_expires_at,
-        };
-      });
+          intentId: row.intent_id, tenantId: row.tenant_id, projectId: row.project_id,
+          taskId: row.task_id, principalId: row.principal_id,
+          idempotencyKey: row.idempotency_key, idempotencyDigest: row.idempotency_digest,
+          inputHash: row.input_hash, task: JSON.parse(row.task_json),
+          attempt: row.attempt_count + attemptIncrement, reconciliationOnly, leaseToken,
+          admissionId: row.admission_id, expected: row.expected_json ? JSON.parse(row.expected_json) : null,
+          schedulerAssertion: row.scheduler_assertion, directoryReceipt: row.directory_receipt,
+          grant: row.grant_token, grantExpiresAt: row.grant_expires_at,
+        };      });
     });
   }
 
@@ -405,6 +399,22 @@ export class AdmissionIntentQueue extends DurableObject {
     });
   }
 
+  deferReconciliation(intentId, leaseToken, code = "LEDGER_RECONCILIATION_UNAVAILABLE") {
+    if (!IDENTIFIER.test(intentId) || !IDENTIFIER.test(leaseToken) || !IDENTIFIER.test(code)) throw new TypeError("Invalid reconciliation deferral.");
+    const now = Date.now();
+    return this.ctx.storage.transactionSync(() => {
+      const sql = this.ctx.storage.sql;
+      sql.exec(
+        "UPDATE platform_admission_intents SET status='RECONCILIATION_REQUIRED', " +
+        "lease_token=NULL, lease_until_ms=NULL, last_error_code=?, next_attempt_ms=?, " +
+        "admission_id=NULL, expected_json=NULL, scheduler_assertion=NULL, directory_receipt=NULL, " +
+        "grant_token=NULL, grant_expires_at=NULL, updated_at=? " +
+        "WHERE intent_id=? AND status='PROCESSING' AND lease_token=? AND lease_until_ms>?",
+        code, now + MAX_RETRY_BACKOFF_MS, now, intentId, leaseToken, now,
+      );
+      return Number(sql.exec("SELECT changes() AS count").one().count) === 1;
+    });
+  }
   release(intentId, leaseToken, { retryable = true, code = "SCHEDULER_RETRY", clearProofs = false } = {}) {
     if (!IDENTIFIER.test(intentId) || !IDENTIFIER.test(leaseToken) || !IDENTIFIER.test(code)) {
       throw new TypeError("Invalid intent release.");
@@ -419,11 +429,13 @@ export class AdmissionIntentQueue extends DurableObject {
       ).toArray()[0];
       if (!current) return false;
       const shouldRetry = retryable && current.attempt_count < MAX_ATTEMPTS;
+      const shouldReconcile = retryable && current.attempt_count >= MAX_ATTEMPTS;
+      const retainTaskIdentity = shouldRetry || shouldReconcile;
       const clearProofMaterial = clearProofs || !shouldRetry;
-      const clearTerminalPayload = !shouldRetry;
+      const clearTerminalPayload = !retainTaskIdentity;
       const nextAttemptMs = shouldRetry
         ? now + Math.min(MAX_RETRY_BACKOFF_MS, 1000 * (2 ** Math.max(0, current.attempt_count - 1)))
-        : 0;
+        : shouldReconcile ? now + MAX_RETRY_BACKOFF_MS : 0;
       const update = sql.exec(
         "UPDATE platform_admission_intents SET status=?, lease_token=NULL, lease_until_ms=NULL, " +
         "last_error_code=?, next_attempt_ms=?, " +
@@ -437,7 +449,7 @@ export class AdmissionIntentQueue extends DurableObject {
         "input_hash=CASE WHEN ? THEN '' ELSE input_hash END, " +
         "task_json=CASE WHEN ? THEN '{}' ELSE task_json END, updated_at=? " +
         "WHERE intent_id=? AND status='PROCESSING' AND lease_token=? AND lease_until_ms>?",
-        shouldRetry ? "PENDING" : "BLOCKED", code, nextAttemptMs,
+        shouldRetry ? "PENDING" : shouldReconcile ? "RECONCILIATION_REQUIRED" : "BLOCKED", code, nextAttemptMs,
         clearProofMaterial ? 1 : 0, clearProofMaterial ? 1 : 0, clearProofMaterial ? 1 : 0,
         clearProofMaterial ? 1 : 0, clearProofMaterial ? 1 : 0, clearProofMaterial ? 1 : 0,
         clearTerminalPayload ? 1 : 0, clearTerminalPayload ? 1 : 0, clearTerminalPayload ? 1 : 0,
@@ -497,6 +509,42 @@ function queueStub(env) {
 }
 
 async function processIntent(queue, intent, env) {
+  // Prove a prior Ledger commit before attempting any new admission.
+  // The signed request digest binds the read-only capability to this exact intent.
+  const ledgerBinding = env?.ORCHESTRATOR_LEDGER;
+  if (!ledgerBinding || typeof ledgerBinding.idFromName !== "function" || typeof ledgerBinding.get !== "function") throw new Error("OrchestratorLedger binding is unavailable.");
+  const ledger = ledgerBinding.get(ledgerBinding.idFromName("platform-task-admission-global-v1"));
+  const reconciliationIdentity = {
+    taskId: intent.taskId, tenantId: intent.tenantId, projectId: intent.projectId, principalId: intent.principalId,
+    idempotencyKeyDigest: intent.idempotencyDigest ?? await admissionTextDigest(intent.idempotencyKey),
+    inputHash: intent.inputHash, taskDigest: await taskAdmissionDigest(intent.task),
+  };
+  const reconciliationRequestDigest = await sha256Canonical(reconciliationIdentity);
+  const reconciliationAssertion = await createScheduledWorkerAssertion(
+    env?.LEDGER_WORKER_ASSERTION_KEYS, env?.LEDGER_WORKER_ASSERTION_ACTIVE_KID,
+    { subject: "orchestrator-scheduler", role: "system", operation: "reconcileTaskAdmission", requestDigest: reconciliationRequestDigest, nowMs: Date.now() },
+  );
+  const reconciliation = await ledger.reconcileTaskAdmission({
+    ...reconciliationIdentity, workerId: "orchestrator-scheduler", workerAssertion: reconciliationAssertion,
+  });
+  if (!reconciliation || typeof reconciliation.found !== "boolean") throw new Error("Ledger reconciliation response is invalid.");
+  if (reconciliation.found) {
+    await queue.complete(intent.intentId, intent.leaseToken, {
+      taskId: intent.taskId, tenantId: intent.tenantId, projectId: intent.projectId,
+      created: false, replay: true, reconciled: true, admissionId: reconciliation.admissionId,
+    });
+    return;
+  }
+  if (reconciliation.conflict) {
+    await queue.release(intent.intentId, intent.leaseToken, {
+      retryable: false, code: reconciliation.reason ?? "TASK_ADMISSION_RECONCILIATION_CONFLICT", clearProofs: true,
+    });
+    return;
+  }
+  if (intent.reconciliationOnly) {
+    await queue.release(intent.intentId, intent.leaseToken, { retryable: false, code: "SCHEDULER_ATTEMPTS_EXHAUSTED", clearProofs: true });
+    return;
+  }
   const nowMs = Date.now();
   let expected = intent.expected;
   let schedulerAssertion = intent.schedulerAssertion;
@@ -633,12 +681,6 @@ async function processIntent(queue, intent, env) {
       nowMs: Date.now(),
     },
   );
-  const ledgerBinding = env?.ORCHESTRATOR_LEDGER;
-  if (!ledgerBinding || typeof ledgerBinding.idFromName !== "function" ||
-      typeof ledgerBinding.get !== "function") {
-    throw new Error("OrchestratorLedger binding is unavailable.");
-  }
-  const ledger = ledgerBinding.get(ledgerBinding.idFromName("platform-task-admission-global-v1"));
   const result = await ledger.createTask({
     task: intent.task,
     idempotencyKey: intent.idempotencyKey,
@@ -720,10 +762,11 @@ export default {
       try {
         await processIntent(queue, intent, env);
       } catch {
-        await queue.release(intent.intentId, intent.leaseToken, {
-          retryable: true,
-          code: "SCHEDULER_DEPENDENCY_UNAVAILABLE",
-        });
+        if (intent.reconciliationOnly) {
+          await queue.deferReconciliation(intent.intentId, intent.leaseToken, "LEDGER_RECONCILIATION_UNAVAILABLE");
+        } else {
+          await queue.release(intent.intentId, intent.leaseToken, { retryable: true, code: "SCHEDULER_DEPENDENCY_UNAVAILABLE" });
+        }
       }
     }
   },

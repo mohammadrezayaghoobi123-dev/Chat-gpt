@@ -262,7 +262,18 @@ const token = "synthetic-token-123";
                 "--manifest", str(manifest_path),
             ]
             with mock.patch.object(sys, "argv", argv):
-                with mock.patch.object(subject, "run_full_matrix") as run_matrix:
+                with mock.patch.object(
+                    subject,
+                    "run_full_matrix",
+                    return_value={
+                        "redundant_candidates": [],
+                        "line_exception_findings": 23,
+                        "legacy_allowlists_proven": 14,
+                        "reachable_commit_count": 8189,
+                        "total_necessity_scans": 15,
+                        "legacy_scans": [],
+                    },
+                ) as run_matrix:
                     self.assertEqual(subject.main(), 1)
                     run_matrix.assert_not_called()
 

@@ -1157,4 +1157,74 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
     });
   });
 
+
+  it("rejects Task admission when Membership revocation commits after Grant verification but before the Ledger transaction", async () => {
+    const fixture = await makeAdmissionFixture();
+    const ledger = ledgerFor("admission-revocation-verification-interleave-" + crypto.randomUUID());
+    const signaturePart = fixture.grant.split(".")[3];
+    const normalizedSignature = signaturePart.replace(/-/g, "+").replace(/_/g, "/");
+    const signatureBinary = atob(
+      normalizedSignature + "=".repeat((4 - normalizedSignature.length % 4) % 4),
+    );
+    const targetSignature = Uint8Array.from(
+      signatureBinary,
+      character => character.charCodeAt(0),
+    );
+    const originalVerify = crypto.subtle.verify.bind(crypto.subtle);
+    let signalVerificationReached;
+    let releaseVerification;
+    const verificationReached = new Promise(resolve => {
+      signalVerificationReached = resolve;
+    });
+    const verificationRelease = new Promise(resolve => {
+      releaseVerification = resolve;
+    });
+    let delayed = false;
+    const verify = vi.spyOn(crypto.subtle, "verify").mockImplementation(async (
+      algorithm, key, signature, data,
+    ) => {
+      const isAdmissionGrantSignature = signature instanceof Uint8Array &&
+        signature.length === targetSignature.length &&
+        signature.every((byte, index) => byte === targetSignature[index]);
+      const valid = await originalVerify(algorithm, key, signature, data);
+      if (isAdmissionGrantSignature && !delayed) {
+        delayed = true;
+        signalVerificationReached();
+        await verificationRelease;
+      }
+      return valid;
+    });
+
+    try {
+      await runInDurableObject(ledger, async instance => {
+        configureAdmissionEnvironment(instance, fixture);
+        const pendingAdmission = createTask(instance, fixture);
+
+        // Hold the real, successful Grant verification before createTask can
+        // enter its synchronous Ledger transaction.
+        await verificationReached;
+        const revoked = await applyMembershipRevocation(instance, fixture);
+        expect(revoked).toMatchObject({ applied: true, replay: false });
+
+        // The transaction must observe the already-committed durable Fence.
+        releaseVerification();
+        const result = await pendingAdmission;
+        expect(delayed).toBe(true);
+        expect(result).toEqual({
+          created: false,
+          reason: "TASK_ADMISSION_MEMBERSHIP_REVOKED",
+        });
+        expect(tableCount(instance, "orchestrator_tasks")).toBe(0);
+        expect(tableCount(instance, "orchestrator_task_admission_receipts")).toBe(0);
+        expect(tableCount(instance, "orchestrator_outbox_events")).toBe(0);
+        expect(tableCount(instance, "orchestrator_claim_candidates")).toBe(0);
+        expect(tableCount(instance, "orchestrator_consumed_assertions")).toBe(0);
+        expect(tableCount(instance, "orchestrator_admission_keyset_state")).toBe(0);
+      });
+    } finally {
+      releaseVerification();
+      verify.mockRestore();
+    }
+  });
+
 });

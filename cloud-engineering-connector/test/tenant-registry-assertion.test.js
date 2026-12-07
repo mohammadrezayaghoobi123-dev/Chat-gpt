@@ -1,0 +1,126 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  createTenantRegistryAssertion,
+  verifyTenantRegistryAssertion,
+} from "../identity/tenant-registry-assertion.js";
+
+const nowMs = 1_798_761_600_000;
+const keySet = {
+  registryA: "a".repeat(64),
+  registryB: "b".repeat(64),
+};
+const activePolicy = {
+  activeKid: "registryA",
+  verifyOnlyUntil: {},
+};
+const base = {
+  subject: "tenant-registry-provisioner",
+  operation: "registerTenant",
+  environment: "staging",
+  tenantId: "tenant-001",
+  target: {
+    lifecycleState: "pending",
+    policyVersion: "policy-v1",
+    namespaceBindingDigest: "a".repeat(64),
+  },
+  nowMs,
+};
+
+async function signedToken(overrides = {}, input = base) {
+  return createTenantRegistryAssertion(keySet, "registryA", {
+    ...input,
+    ...overrides,
+  });
+}
+
+test("TenantRegistry assertion signs and verifies a purpose- and environment-bound mutation", async () => {
+  const token = await signedToken();
+  const verified = await verifyTenantRegistryAssertion(keySet, token, base, activePolicy);
+
+  assert.equal(verified.subject, base.subject);
+  assert.equal(verified.operation, base.operation);
+  assert.equal(verified.environment, base.environment);
+  assert.equal(verified.tenantId, base.tenantId);
+  assert.equal(verified.targetDigest.length, 64);
+  assert.match(verified.jti, /^tr-admin-[A-Za-z0-9_-]{20,64}$/);
+  assert.equal(Object.isFrozen(verified), true);
+});
+
+test("TenantRegistry assertion rejects environment, subject, operation, tenant, and target substitution", async () => {
+  const token = await signedToken();
+  const variants = [
+    { ...base, environment: "production" },
+    { ...base, subject: "another-service" },
+    { ...base, operation: "retireTenant" },
+    { ...base, tenantId: "tenant-002" },
+    { ...base, target: { ...base.target, lifecycleState: "active" } },
+  ];
+
+  for (const expected of variants) {
+    await assert.rejects(
+      verifyTenantRegistryAssertion(keySet, token, expected, activePolicy),
+      error => error.code === "TENANT_REGISTRY_ASSERTION_REJECTED",
+    );
+  }
+});
+
+test("TenantRegistry assertion rejects expired, future-issued, malformed, and tampered tokens", async () => {
+  const token = await signedToken();
+  await assert.rejects(
+    verifyTenantRegistryAssertion(keySet, token, { ...base, nowMs: nowMs + 120_000 }, activePolicy),
+    error => error.code === "TENANT_REGISTRY_ASSERTION_REJECTED",
+  );
+  await assert.rejects(
+    verifyTenantRegistryAssertion(keySet, token, { ...base, nowMs: nowMs - 120_000 }, activePolicy),
+    error => error.code === "TENANT_REGISTRY_ASSERTION_REJECTED",
+  );
+  for (const malformed of ["", "v1.registryA.!.x", "v1.registryA.a.b", token + ".extra"]) {
+    await assert.rejects(
+      verifyTenantRegistryAssertion(keySet, malformed, base, activePolicy),
+      error => error.code === "TENANT_REGISTRY_ASSERTION_REJECTED",
+    );
+  }
+  const tampered = token.slice(0, -1) + (token.endsWith("A") ? "B" : "A");
+  await assert.rejects(
+    verifyTenantRegistryAssertion(keySet, tampered, base, activePolicy),
+    error => error.code === "TENANT_REGISTRY_ASSERTION_REJECTED",
+  );
+});
+
+test("TenantRegistry assertion enforces key-policy activation and verify-only expiry", async () => {
+  const token = await signedToken();
+  await assert.rejects(
+    verifyTenantRegistryAssertion(keySet, token, base, {
+      activeKid: "registryB",
+      verifyOnlyUntil: {},
+    }),
+    error => error.code === "TENANT_REGISTRY_ASSERTION_REJECTED",
+  );
+  await assert.rejects(
+    verifyTenantRegistryAssertion(keySet, token, base, {
+      activeKid: "registryB",
+      verifyOnlyUntil: { registryA: nowMs },
+    }),
+    error => error.code === "TENANT_REGISTRY_ASSERTION_REJECTED",
+  );
+  await assert.rejects(
+    verifyTenantRegistryAssertion(keySet, token, base, null),
+    error => error.code === "TENANT_REGISTRY_ASSERTION_REJECTED",
+  );
+});
+
+test("TenantRegistry assertion rejects non-canonical or oversized target values", async () => {
+  await assert.rejects(
+    signedToken({ target: { nested: { forbidden: true } } }),
+    error => error.code === "TENANT_REGISTRY_ASSERTION_REJECTED",
+  );
+  await assert.rejects(
+    signedToken({ target: { value: Number.MAX_SAFE_INTEGER + 1 } }),
+    error => error.code === "TENANT_REGISTRY_ASSERTION_REJECTED",
+  );
+  await assert.rejects(
+    signedToken({ target: {} }),
+    error => error.code === "TENANT_REGISTRY_ASSERTION_REJECTED",
+  );
+});

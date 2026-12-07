@@ -790,7 +790,7 @@ describe("TenantDirectory execution-start reservation authority", () => {
       expectedActiveKeyId: activeKeyId,
       newKeyId: "exec-rotation-" + crypto.randomUUID(),
       rotationId: "rotation-" + crypto.randomUUID(),
-      verifyOnlyUntil: rotationNow + 10_000,
+      verifyOnlyUntil: rotationNow + 5_000,
       now: rotationNow,
     };
     const target = {

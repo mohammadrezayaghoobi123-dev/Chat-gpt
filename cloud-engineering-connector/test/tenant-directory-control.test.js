@@ -322,3 +322,49 @@ test("Tenant Directory control plane rejects malformed reconciliation cursors be
   assert.deepEqual(await response.json(), { error: "invalid_reconciliation_cursor" });
   assert.equal(directoryCalls, 0);
 });
+
+test("Tenant Directory control plane preserves a committed Ledger result when Directory finalization is unavailable", async () => {
+  let ledgerApplied = 0;
+  const env = baseEnv({
+    TENANT_DIRECTORY: {
+      idFromName: value => value,
+      get: () => ({
+        async beginMembershipRevocation(input) {
+          return {
+            pending: true, replay: false, tenantId: input.tenantId,
+            principalId: input.principalId, transitionId: input.transitionId,
+            transitionAssertion: "signed-transition-assertion",
+          };
+        },
+        async reconcileMembershipRevocations() {
+          throw new Error("synthetic Directory finalization outage");
+        },
+      }),
+    },
+    ORCHESTRATOR_LEDGER: {
+      idFromName: value => value,
+      get: () => ({
+        async applyMembershipRevocationFence() {
+          ledgerApplied += 1;
+          return { applied: true, replay: false, transitionId: "transition-control-4" };
+        },
+      }),
+    },
+  });
+  const response = await worker.fetch(request({
+    action: "revoke", tenantId, principalId: "principal-control-4",
+    expectedVersion: 2, transitionId: "transition-control-4",
+  }), env);
+  assert.equal(response.status, 202);
+  assert.deepEqual(await response.json(), {
+    accepted: true,
+    tenantId,
+    revocation: {
+      pending: true, replay: false, principalId: "principal-control-4",
+      transitionId: "transition-control-4",
+    },
+    ledger: { applied: true, replay: false, transitionId: "transition-control-4" },
+    reconciliation: { status: "unknown" },
+  });
+  assert.equal(ledgerApplied, 1);
+});

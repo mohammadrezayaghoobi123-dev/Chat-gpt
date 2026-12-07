@@ -9,18 +9,31 @@ const REQUIRED_TABLES = [
   "tenant_registry_events",
   "tenant_registry_assertion_jtis",
 ];
-const REQUIRED_TRIGGERS = [
-  "tenant_registry_events_no_update",
-  "tenant_registry_events_no_delete",
-  "tenant_registry_events_no_replace",
-  "tenant_registry_events_sequence_guard",
-];
+const REQUIRED_TRIGGER_SQL = {
+  tenant_registry_events_no_update:
+    "CREATE TRIGGER tenant_registry_events_no_update BEFORE UPDATE ON tenant_registry_events BEGIN SELECT RAISE(ABORT, 'tenant registry events are append-only'); END",
+  tenant_registry_events_no_delete:
+    "CREATE TRIGGER tenant_registry_events_no_delete BEFORE DELETE ON tenant_registry_events BEGIN SELECT RAISE(ABORT, 'tenant registry events are append-only'); END",
+  tenant_registry_events_no_replace:
+    "CREATE TRIGGER tenant_registry_events_no_replace BEFORE INSERT ON tenant_registry_events WHEN EXISTS(SELECT 1 FROM tenant_registry_events WHERE event_id = NEW.event_id OR (aggregate_type = NEW.aggregate_type AND aggregate_id = NEW.aggregate_id AND aggregate_revision = NEW.aggregate_revision)) BEGIN SELECT RAISE(ABORT, 'tenant registry event replacement is forbidden'); END",
+  tenant_registry_events_sequence_guard:
+    "CREATE TRIGGER tenant_registry_events_sequence_guard BEFORE INSERT ON tenant_registry_events WHEN NEW.aggregate_revision != COALESCE((SELECT MAX(aggregate_revision) + 1 FROM tenant_registry_events WHERE aggregate_type = NEW.aggregate_type AND aggregate_id = NEW.aggregate_id), 1) BEGIN SELECT RAISE(ABORT, 'tenant registry event sequence is not contiguous'); END",
+};
+const REQUIRED_TABLES_SET = new Set(REQUIRED_TABLES);
 
-function names(sql, type) {
-  return new Set(sql.exec(
-    "SELECT name FROM sqlite_master WHERE type = ? AND name LIKE 'tenant_registry_%'",
-    type,
-  ).toArray().map(row => row.name));
+function normalizeSchemaSql(value) {
+  return String(value ?? "").replace(/\\s+/g, " ").trim().replace(/;$/, "").toLowerCase();
+}
+
+export function inspectTenantRegistrySchemaObjects(objects) {
+  const byName = new Map(objects.map(object => [object.name, object]));
+  const missingTables = REQUIRED_TABLES.filter(name => byName.get(name)?.type !== "table");
+  const missingTriggers = Object.keys(REQUIRED_TRIGGER_SQL).filter(name => byName.get(name)?.type !== "trigger");
+  const invalidTriggers = Object.entries(REQUIRED_TRIGGER_SQL)
+    .filter(([name, expected]) => byName.get(name)?.type === "trigger" &&
+      normalizeSchemaSql(byName.get(name)?.sql) !== normalizeSchemaSql(expected))
+    .map(([name]) => name);
+  return { missingTables, missingTriggers, invalidTriggers };
 }
 
 export class TenantRegistry extends DurableObject {
@@ -129,24 +142,26 @@ export class TenantRegistry extends DurableObject {
 
   inspectIntegritySync() {
     const sql = this.ctx.storage.sql;
-    const tableNames = names(sql, "table");
-    const triggerNames = names(sql, "trigger");
+    const objects = sql.exec(
+      "SELECT type, name, sql FROM sqlite_master WHERE name GLOB 'tenant_registry_*' AND type IN ('table', 'trigger')",
+    ).toArray();
+    const schemaObjects = inspectTenantRegistrySchemaObjects(objects);
     const migration = sql.exec(
       "SELECT MAX(version) AS version FROM tenant_registry_schema_migrations",
     ).toArray()[0];
     const schemaVersion = Number(migration?.version ?? 0);
-    const missingTables = REQUIRED_TABLES.filter(name => !tableNames.has(name));
-    const missingTriggers = REQUIRED_TRIGGERS.filter(name => !triggerNames.has(name));
     const environment = sql.exec(
       "SELECT value FROM tenant_registry_metadata WHERE key = 'environment'",
     ).toArray()[0]?.value ?? null;
     return {
-      ready: schemaVersion === SCHEMA_VERSION && missingTables.length === 0 &&
-        missingTriggers.length === 0 && environment === this.env.TENANT_REGISTRY_ENVIRONMENT,
+      ready: schemaVersion === SCHEMA_VERSION &&
+        schemaObjects.missingTables.length === 0 &&
+        schemaObjects.missingTriggers.length === 0 &&
+        schemaObjects.invalidTriggers.length === 0 &&
+        environment === this.env.TENANT_REGISTRY_ENVIRONMENT,
       environment,
       schemaVersion,
-      missingTables,
-      missingTriggers,
+      ...schemaObjects,
     };
   }
 

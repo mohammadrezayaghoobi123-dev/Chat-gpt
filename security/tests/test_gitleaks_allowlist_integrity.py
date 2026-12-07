@@ -74,6 +74,13 @@ class GitleaksAllowlistIntegrityTests(unittest.TestCase):
         self.assertIsNotNone(re.search(retired["paths"][0], source_path))
         self.assertIsNone(re.search(retired["regexes"][0], source_line))
 
+    def test_retirement_evidence_regex_notation_matches_validator(self):
+        retired = next(iter(RETIRED_LEGACY_ALLOWLISTS.values()))
+        evidence_path = ROOT / "docs/evidence/2026-12-08-gitleaks-allowlist-retirement-pr616.md"
+        evidence = evidence_path.read_text(encoding="utf-8")
+        self.assertIn(f"- File predicate: `{retired['paths'][0]}`", evidence)
+        self.assertIn(f"- Regex: `{retired['regexes'][0]}`", evidence)
+
     def test_each_pinned_exception_is_required(self):
         for description in EXPECTED_FIXTURES:
             with self.subTest(description=description):

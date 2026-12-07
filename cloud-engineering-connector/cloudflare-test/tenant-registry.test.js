@@ -1,6 +1,7 @@
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import * as entrypoint from "../index.js";
+import { inspectTenantRegistrySchemaObjects } from "../tenant-registry.js";
 
 describe("TenantRegistry Worker entrypoint", () => {
   it("exports the Durable Object class", () => {
@@ -35,6 +36,50 @@ describe("TenantRegistry SQLite integrity", () => {
       schemaVersion: 1,
       missingTables: [],
       missingTriggers: [],
+    });
+  });
+});
+
+describe("TenantRegistry hostile schema inspection", () => {
+  const validObjects = [
+    { type: "table", name: "tenant_registry_schema_migrations", sql: "CREATE TABLE tenant_registry_schema_migrations (version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL)" },
+    { type: "table", name: "tenant_registry_metadata", sql: "CREATE TABLE tenant_registry_metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL)" },
+    { type: "table", name: "tenant_registry_tenants", sql: "CREATE TABLE tenant_registry_tenants (tenant_id TEXT PRIMARY KEY)" },
+    { type: "table", name: "tenant_registry_events", sql: "CREATE TABLE tenant_registry_events (event_id TEXT PRIMARY KEY)" },
+    { type: "table", name: "tenant_registry_assertion_jtis", sql: "CREATE TABLE tenant_registry_assertion_jtis (jti TEXT PRIMARY KEY)" },
+    { type: "trigger", name: "tenant_registry_events_no_update", sql: "CREATE TRIGGER tenant_registry_events_no_update BEFORE UPDATE ON tenant_registry_events BEGIN SELECT RAISE(ABORT, 'tenant registry events are append-only'); END" },
+    { type: "trigger", name: "tenant_registry_events_no_delete", sql: "CREATE TRIGGER tenant_registry_events_no_delete BEFORE DELETE ON tenant_registry_events BEGIN SELECT RAISE(ABORT, 'tenant registry events are append-only'); END" },
+    { type: "trigger", name: "tenant_registry_events_no_replace", sql: "CREATE TRIGGER tenant_registry_events_no_replace BEFORE INSERT ON tenant_registry_events WHEN EXISTS(SELECT 1 FROM tenant_registry_events WHERE event_id = NEW.event_id OR (aggregate_type = NEW.aggregate_type AND aggregate_id = NEW.aggregate_id AND aggregate_revision = NEW.aggregate_revision)) BEGIN SELECT RAISE(ABORT, 'tenant registry event replacement is forbidden'); END" },
+    { type: "trigger", name: "tenant_registry_events_sequence_guard", sql: "CREATE TRIGGER tenant_registry_events_sequence_guard BEFORE INSERT ON tenant_registry_events WHEN NEW.aggregate_revision != COALESCE((SELECT MAX(aggregate_revision) + 1 FROM tenant_registry_events WHERE aggregate_type = NEW.aggregate_type AND aggregate_id = NEW.aggregate_id), 1) BEGIN SELECT RAISE(ABORT, 'tenant registry event sequence is not contiguous'); END" },
+  ];
+
+  it("accepts only exact append-only and sequence-guard trigger definitions", () => {
+    expect(inspectTenantRegistrySchemaObjects(validObjects)).toEqual({
+      missingTables: [],
+      missingTriggers: [],
+      invalidTriggers: [],
+    });
+  });
+
+  it("rejects a same-name trigger weakened with a conditional bypass", () => {
+    const weakened = validObjects.map(object => object.name === "tenant_registry_events_no_update"
+      ? { ...object, sql: object.sql.replace("BEFORE UPDATE ON", "BEFORE UPDATE ON") .replace("BEGIN SELECT", "WHEN NEW.event_id = '' BEGIN SELECT") }
+      : object);
+
+    expect(inspectTenantRegistrySchemaObjects(weakened).invalidTriggers).toEqual([
+      "tenant_registry_events_no_update",
+    ]);
+  });
+
+  it("rejects a missing table and a missing sequence guard", () => {
+    const incomplete = validObjects.filter(object =>
+      object.name !== "tenant_registry_tenants" &&
+      object.name !== "tenant_registry_events_sequence_guard"
+    );
+    expect(inspectTenantRegistrySchemaObjects(incomplete)).toEqual({
+      missingTables: ["tenant_registry_tenants"],
+      missingTriggers: ["tenant_registry_events_sequence_guard"],
+      invalidTriggers: [],
     });
   });
 });

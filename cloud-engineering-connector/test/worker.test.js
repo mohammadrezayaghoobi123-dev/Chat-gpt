@@ -1062,7 +1062,7 @@ test("task_submit authorizes the shared service principal and enqueues a canonic
  assert.equal(retryResponse.status,200);
  assert.equal(capturedRequests.length,2);
  const result=JSON.parse((await response.json()).result.content[0].text);
- assert.equal(result.status,"intent_accepted");
+ assert.equal(result.status,"intent_accepted",JSON.stringify(rpcBody));
  assert.equal(result.intent_id,"queue-intent-001");
  assert.equal(result.task_created,false);
  assert.equal(capturedRequests[0].url,"https://platform-admission-scheduler.internal/internal/v1/intents");

@@ -5,9 +5,14 @@ const MAX_KEY_OVERLAP_MS = 30 * 24 * 60 * 60 * 1000;
 const IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const KEY_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const DIGEST = /^[a-f0-9]{64}$/;
-const CLAIM_KEYS = Object.freeze([
+const CLAIM_KEYS_V1 = Object.freeze([
   "aud", "exp", "iat", "iss", "jti", "keyId", "messageDigest",
   "op", "projectId", "requestDigest", "startReservationId",
+  "sub", "taskId", "tenantId", "v",
+]);
+const CLAIM_KEYS_V2 = Object.freeze([
+  "aud", "exp", "iat", "iss", "jti", "keyId", "leaseRenewalReservationId",
+  "messageDigest", "op", "projectId", "requestDigest", "startReservationId",
   "sub", "taskId", "tenantId", "v",
 ]);
 
@@ -99,27 +104,38 @@ function parseKeyPolicy(policyValue, keys, nowMs) {
 }
 
 function validateExpected(expected) {
-  if (!expected || !["provisionExecutionKey", "signExecutionPermit", "rewrapExecutionKey"].includes(expected.operation) ||
+  const operations = [
+    "provisionExecutionKey",
+    "signExecutionPermit",
+    "signLeaseRenewalPermit",
+    "rewrapExecutionKey",
+  ];
+  if (!expected || !operations.includes(expected.operation) ||
       !IDENTIFIER.test(expected.tenantId ?? "") || !KEY_ID.test(expected.keyId ?? "") ||
       !Number.isSafeInteger(expected.nowMs) || expected.nowMs < 1) throw reject();
 
+  const leaseRenewalReservationId = expected.leaseRenewalReservationId ?? null;
   if (expected.operation === "provisionExecutionKey") {
     if (expected.projectId !== null || expected.taskId !== null ||
-        expected.startReservationId !== null || expected.requestDigest !== null ||
-        expected.messageDigest !== null) throw reject();
+        expected.startReservationId !== null || leaseRenewalReservationId !== null ||
+        expected.requestDigest !== null || expected.messageDigest !== null) throw reject();
   } else if (expected.operation === "signExecutionPermit") {
     if (!IDENTIFIER.test(expected.projectId ?? "") || !IDENTIFIER.test(expected.taskId ?? "") ||
-        !IDENTIFIER.test(expected.startReservationId ?? "") ||
+        !IDENTIFIER.test(expected.startReservationId ?? "") || leaseRenewalReservationId !== null ||
+        !DIGEST.test(expected.requestDigest ?? "") || !DIGEST.test(expected.messageDigest ?? "")) throw reject();
+  } else if (expected.operation === "signLeaseRenewalPermit") {
+    if (!IDENTIFIER.test(expected.projectId ?? "") || !IDENTIFIER.test(expected.taskId ?? "") ||
+        expected.startReservationId !== null || !IDENTIFIER.test(leaseRenewalReservationId ?? "") ||
         !DIGEST.test(expected.requestDigest ?? "") || !DIGEST.test(expected.messageDigest ?? "")) throw reject();
   } else {
     if (expected.projectId !== null || expected.taskId !== null ||
-        expected.startReservationId !== null ||
+        expected.startReservationId !== null || leaseRenewalReservationId !== null ||
         !DIGEST.test(expected.requestDigest ?? "") || !DIGEST.test(expected.messageDigest ?? "")) throw reject();
   }
 }
 
-function expectedClaims(expected) {
-  return {
+function expectedClaims(expected, version) {
+  const claims = {
     tenantId: expected.tenantId,
     keyId: expected.keyId,
     op: expected.operation,
@@ -129,6 +145,10 @@ function expectedClaims(expected) {
     requestDigest: expected.requestDigest ?? null,
     messageDigest: expected.messageDigest ?? null,
   };
+  if (version === 2) {
+    claims.leaseRenewalReservationId = expected.leaseRenewalReservationId;
+  }
+  return claims;
 }
 
 async function signMac(keyBytes, message) {
@@ -151,9 +171,10 @@ export async function createTenantDirectorySignerAssertion(keySet, activeKid, ex
     const keys = parseKeyRing(keySet, activeKid);
     const policy = parseKeyPolicy(keyPolicy, keys, expected.nowMs);
     if (policy.activeKeyId !== activeKid) throw reject();
+    const version = expected.operation === "signLeaseRenewalPermit" ? 2 : 1;
     const issuedAt = Math.floor(expected.nowMs / 1000);
     const claims = {
-      v: 1,
+      v: version,
       iss: ISSUER,
       aud: AUDIENCE,
       sub: "tenant-directory",
@@ -169,8 +190,9 @@ export async function createTenantDirectorySignerAssertion(keySet, activeKid, ex
       exp: issuedAt + MAX_LIFETIME_SECONDS,
       jti: "tds-" + encodeBase64Url(crypto.getRandomValues(new Uint8Array(16))),
     };
+    if (version === 2) claims.leaseRenewalReservationId = expected.leaseRenewalReservationId;
     const payload = encodeBase64Url(new TextEncoder().encode(canonicalJson(claims)));
-    const signingInput = "tds1." + activeKid + "." + payload;
+    const signingInput = "tds" + version + "." + activeKid + "." + payload;
     const signature = await signMac(keys.get(activeKid), signingInput);
     return signingInput + "." + encodeBase64Url(signature);
   } catch {
@@ -184,7 +206,9 @@ export async function verifyTenantDirectorySignerAssertion(keySet, token, expect
     validateExpected(expected);
     if (typeof token !== "string" || token.length > 4096) throw reject();
     const parts = token.split(".");
-    if (parts.length !== 4 || parts[0] !== "tds1" || !KEY_ID.test(parts[1])) throw reject();
+    const version = parts[0] === "tds1" ? 1 : parts[0] === "tds2" ? 2 : null;
+    const expectedVersion = expected.operation === "signLeaseRenewalPermit" ? 2 : 1;
+    if (parts.length !== 4 || version !== expectedVersion || !KEY_ID.test(parts[1])) throw reject();
     const keys = parseKeyRing(keySet, parts[1]);
     const policy = parseKeyPolicy(keyPolicy, keys, expected.nowMs);
     if (!policy.accepts(parts[1])) throw reject();
@@ -195,12 +219,13 @@ export async function verifyTenantDirectorySignerAssertion(keySet, token, expect
     if (!claims || typeof claims !== "object" || Array.isArray(claims) ||
         canonicalJson(claims) !== payloadText) throw reject();
     const names = Object.keys(claims).sort();
-    if (names.length !== CLAIM_KEYS.length || names.some((name, index) => name !== CLAIM_KEYS[index])) throw reject();
-    const expectedFields = expectedClaims(expected);
+    const claimKeys = version === 1 ? CLAIM_KEYS_V1 : CLAIM_KEYS_V2;
+    if (names.length !== claimKeys.length || names.some((name, index) => name !== claimKeys[index])) throw reject();
+    const expectedFields = expectedClaims(expected, version);
     for (const [key, value] of Object.entries(expectedFields)) {
       if (claims[key] !== value) throw reject();
     }
-    if (claims.v !== 1 || claims.iss !== ISSUER || claims.aud !== AUDIENCE ||
+    if (claims.v !== version || claims.iss !== ISSUER || claims.aud !== AUDIENCE ||
         claims.sub !== "tenant-directory" ||
         typeof claims.jti !== "string" || !/^tds-[A-Za-z0-9_-]{20,64}$/.test(claims.jti) ||
         !Number.isSafeInteger(claims.iat) || !Number.isSafeInteger(claims.exp)) throw reject();

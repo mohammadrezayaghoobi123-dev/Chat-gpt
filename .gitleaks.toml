@@ -376,3 +376,12 @@ commits = ["3694e1ada1f02acead5eba2e3343153489c00f60"]
 paths = ['''^docs/project-state/LIVE_REVALIDATION_2026-12-07\.md$''']
 regexTarget = "line"
 regexes = ['''^\s*- Backend auth middleware blob: `3ca59b1b1463ec99c383810a7016deeefae43e69`\.$''']
+
+[[allowlists]]
+description = "Historical signer assertion code identifier line 222 (95910c4e); not a credential."
+targetRules = ["generic-api-key"]
+condition = "AND"
+commits = ["95910c4e8fce4906359eda2593573464c79f88ea"]
+paths = ['''^cloud-engineering-connector/identity/tenant-directory-signer-assertion\.js$''']
+regexTarget = "line"
+regexes = ['''^\s*const claimKeys = version === 1 \? CLAIM_KEYS_V1 : CLAIM_KEYS_V[2];$''']

@@ -1,6 +1,8 @@
 import copy
 import pathlib
+import subprocess
 import sys
+import tempfile
 import tomllib
 import unittest
 
@@ -22,6 +24,28 @@ class GitleaksNecessityMatrixTests(unittest.TestCase):
     def setUpClass(cls):
         with (ROOT / ".gitleaks.toml").open("rb") as handle:
             cls.config = tomllib.load(handle)
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.repo_root = pathlib.Path(self.temp.name)
+        subprocess.run(["git", "init", "-q"], cwd=self.repo_root, check=True)
+        subprocess.run(["git", "config", "user.name", "Necessity Test"], cwd=self.repo_root, check=True)
+        subprocess.run(["git", "config", "user.email", "necessity-test@example.invalid"], cwd=self.repo_root, check=True)
+        source = self.repo_root / "tests" / "example.js"
+        source.parent.mkdir(parents=True)
+        source.write_text(
+            '// immutable source fixture\\nconst token = "synthetic-token-123";\\n',
+            encoding="utf-8",
+        )
+        subprocess.run(["git", "add", "tests/example.js"], cwd=self.repo_root, check=True)
+        subprocess.run(["git", "commit", "-qm", "add synthetic source fixture"], cwd=self.repo_root, check=True)
+        self.commit = subprocess.run(
+            ["git", "rev-parse", "HEAD"], cwd=self.repo_root,
+            text=True, capture_output=True, check=True,
+        ).stdout.strip()
+
+    def tearDown(self):
+        self.temp.cleanup()
 
     def test_matrix_has_fifteen_variants_removing_exactly_one_immutable_legacy_entry(self):
         cases = build_legacy_allowlist_matrix(self.config, ROOT)
@@ -96,63 +120,67 @@ class GitleaksNecessityMatrixTests(unittest.TestCase):
         unrelated[0]["StartLine"] += 1
         self.assertRaises(ValueError, build_line_exception_discovery, unrelated)
 
-    def test_single_allowlist_finding_must_match_every_active_predicate(self):
+    def _entry_and_finding(self):
         entry = {
             "condition": "AND",
             "targetRules": ["generic-api-key"],
-            "commits": ["a" * 40],
-            "paths": [r"^tests/example\.js$"],
+            "commits": [self.commit],
+            "paths": [r"^tests/example\\.js$"],
             "regexTarget": "line",
             "regexes": [r'^const token = "synthetic-token-123";$'],
         }
+        # Real Gitleaks JSON omits Finding.Line; the source is recovered by commit/path/line.
         finding = {
-            "Commit": "a" * 40,
+            "Commit": self.commit,
             "File": "tests/example.js",
             "RuleID": "generic-api-key",
-            "StartLine": 4,
+            "StartLine": 2,
             "StartColumn": 14,
-            "EndLine": 4,
+            "EndLine": 2,
             "EndColumn": 34,
-            "Line": 'const token = "synthetic-token-123";',
         }
-        self.assertTrue(finding_matches_allowlist(finding, entry))
+        return entry, finding
+
+    def test_line_target_reconstructs_non_serialized_source_line_from_exact_commit(self):
+        entry, finding = self._entry_and_finding()
+        self.assertNotIn("Line", finding)
+        self.assertTrue(finding_matches_allowlist(finding, entry, self.repo_root))
+
+        # A caller-supplied Line property cannot override the immutable Git blob.
+        changed_report = dict(finding, Line='const token = "attacker-controlled";')
+        self.assertTrue(finding_matches_allowlist(changed_report, entry, self.repo_root))
+
+        wrong_line = dict(finding, StartLine=1, EndLine=1)
+        self.assertFalse(finding_matches_allowlist(wrong_line, entry, self.repo_root))
+
+    def test_line_target_fails_closed_for_invalid_path_and_multiline_coordinates(self):
+        entry, finding = self._entry_and_finding()
+        traversal = dict(finding, File="../outside.js")
+        self.assertFalse(finding_matches_allowlist(traversal, entry, self.repo_root))
+        multiline = dict(finding, EndLine=3)
+        self.assertFalse(finding_matches_allowlist(multiline, entry, self.repo_root))
+
+    def test_single_allowlist_finding_must_match_every_active_predicate(self):
+        entry, finding = self._entry_and_finding()
+        self.assertTrue(finding_matches_allowlist(finding, entry, self.repo_root))
         with_stopwords = dict(entry, stopwords=["synthetic-token-123"])
-        self.assertFalse(finding_matches_allowlist(finding, with_stopwords))
+        self.assertFalse(finding_matches_allowlist(finding, with_stopwords, self.repo_root))
         for field, value in (
             ("Commit", "b" * 40),
             ("File", "tests/other.js"),
             ("RuleID", "aws-access-token"),
-            ("Line", "const token = " + '"changed-token";'),
         ):
             changed = dict(finding)
             changed[field] = value
-            self.assertFalse(finding_matches_allowlist(changed, entry), field)
+            self.assertFalse(finding_matches_allowlist(changed, entry, self.repo_root), field)
 
     def test_legacy_report_must_be_nonempty_unique_and_in_scope(self):
-        entry = {
-            "condition": "AND",
-            "targetRules": ["generic-api-key"],
-            "commits": ["a" * 40],
-            "paths": [r"^tests/example\.js$"],
-            "regexTarget": "line",
-            "regexes": [r'^const token = "synthetic-token-123";$'],
-        }
-        finding = {
-            "Commit": "a" * 40,
-            "File": "tests/example.js",
-            "RuleID": "generic-api-key",
-            "StartLine": 4,
-            "StartColumn": 14,
-            "EndLine": 4,
-            "EndColumn": 34,
-            "Line": 'const token = "synthetic-token-123";',
-        }
-        self.assertEqual(verify_legacy_allowlist_report([finding], entry), [])
-        self.assertTrue(verify_legacy_allowlist_report([], entry))
-        self.assertTrue(verify_legacy_allowlist_report([finding, finding], entry))
-        outside = dict(finding)
-        outside["Commit"] = "b" * 40
-        self.assertTrue(verify_legacy_allowlist_report([outside], entry))
+        entry, finding = self._entry_and_finding()
+        self.assertEqual(verify_legacy_allowlist_report([finding], entry, self.repo_root), [])
+        self.assertTrue(verify_legacy_allowlist_report([], entry, self.repo_root))
+        self.assertTrue(verify_legacy_allowlist_report([finding, finding], entry, self.repo_root))
+        outside = dict(finding, Commit="b" * 40)
+        self.assertTrue(verify_legacy_allowlist_report([outside], entry, self.repo_root))
 
 
 if __name__ == "__main__":

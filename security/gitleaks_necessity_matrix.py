@@ -140,9 +140,55 @@ def build_line_exception_discovery(report: object) -> list[dict]:
     return identities
 
 
-def finding_matches_allowlist(finding: object, entry: dict) -> bool:
-    """Check all four source coordinates and every active AND predicate in one entry."""
-    if canonical_finding_identity(finding) is None:
+def _source_line_for_finding(repo_root: pathlib.Path, finding: dict) -> str | None:
+    """Rebuild Gitleaks' non-serialized Line field from its immutable Git coordinates."""
+    identity = canonical_finding_identity(finding)
+    if identity is None:
+        return None
+    commit, path, _rule, start_line, _start_column, end_line, _end_column = identity
+    if (
+        len(path) > 512
+        or path.startswith("/")
+        or "\\" in path
+        or any(ord(char) < 32 or ord(char) == 127 for char in path)
+        or any(part in {"", ".", ".."} for part in path.split("/"))
+    ):
+        return None
+    # Current pinned legacy line-target exceptions are single-line matches.
+    # Fail closed on multi-line matches rather than guessing how Gitleaks built
+    # Finding.Line for a multi-line or decoded segment.
+    if start_line != end_line:
+        return None
+    try:
+        result = subprocess.run(
+            ["git", "show", f"{commit}:{path}"],
+            cwd=repo_root,
+            env=_clean_git_environment(),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="strict",
+            check=False,
+            timeout=30,
+        )
+    except (OSError, UnicodeDecodeError, subprocess.TimeoutExpired):
+        return None
+    if result.returncode != 0:
+        return None
+    lines = result.stdout.splitlines()
+    if start_line < 1 or start_line > len(lines):
+        return None
+    return lines[start_line - 1]
+
+
+def finding_matches_allowlist(
+    finding: object,
+    entry: dict,
+    repo_root: pathlib.Path,
+) -> bool:
+    """Check source coordinates and every active AND predicate in one entry."""
+    identity = canonical_finding_identity(finding)
+    if identity is None:
         return False
     # Stop-word semantics target the extracted Secret and are not independently
     # modeled here. No pinned legacy entry uses stopwords; fail closed if one does.
@@ -161,10 +207,14 @@ def finding_matches_allowlist(finding: object, entry: dict) -> bool:
     ):
         return False
     regex_target = entry.get("regexTarget")
-    target_field = {"line": "Line", "match": "Match", "secret": "Secret"}.get(regex_target)
-    if target_field is None:
+    if regex_target == "line":
+        target = _source_line_for_finding(repo_root, finding)
+    elif regex_target == "match":
+        target = finding.get("Match")
+    elif regex_target == "secret":
+        target = finding.get("Secret")
+    else:
         return False
-    target = finding.get(target_field)
     if not isinstance(target, str) or not target:
         return False
     regexes = entry.get("regexes")
@@ -176,7 +226,11 @@ def finding_matches_allowlist(finding: object, entry: dict) -> bool:
         return False
 
 
-def _safe_allowlist_diagnostic(finding: dict, entry: dict) -> dict:
+def _safe_allowlist_diagnostic(
+    finding: dict,
+    entry: dict,
+    repo_root: pathlib.Path,
+) -> dict:
     """Return only finding coordinates and predicate booleans; never secret-bearing fields."""
     identity = canonical_finding_identity(finding)
     if identity is None:
@@ -186,10 +240,11 @@ def _safe_allowlist_diagnostic(finding: dict, entry: dict) -> dict:
         re.search(pattern, path) is not None
         for pattern in entry.get("paths", [])
     )
-    target_field = {"line": "Line", "match": "Match", "secret": "Secret"}.get(
-        entry.get("regexTarget")
-    )
-    target = finding.get(target_field) if target_field else None
+    if entry.get("regexTarget") == "line":
+        target = _source_line_for_finding(repo_root, finding)
+    else:
+        target_field = {"match": "Match", "secret": "Secret"}.get(entry.get("regexTarget"))
+        target = finding.get(target_field) if target_field else None
     regex_match = False
     if isinstance(target, str) and target:
         try:
@@ -209,13 +264,18 @@ def _safe_allowlist_diagnostic(finding: dict, entry: dict) -> dict:
         "commit_match": commit in entry.get("commits", []),
         "path_match": path_match,
         "regex_target": entry.get("regexTarget"),
+        "source_line_available": entry.get("regexTarget") != "line" or target is not None,
         "regex_match": regex_match,
         "stopwords_present": bool(entry.get("stopwords") or entry.get("stopWords")),
         "condition_is_and": entry.get("condition") == "AND",
     }
 
 
-def verify_legacy_allowlist_report(report: object, entry: dict) -> list[str]:
+def verify_legacy_allowlist_report(
+    report: object,
+    entry: dict,
+    repo_root: pathlib.Path,
+) -> list[str]:
     """A one-entry-removal scan must reveal only findings suppressed by that entry."""
     if not isinstance(report, list):
         return ["legacy necessity report must be a JSON array"]
@@ -229,9 +289,9 @@ def verify_legacy_allowlist_report(report: object, entry: dict) -> list[str]:
         if identity is None:
             errors.append("legacy necessity report contains malformed full-coordinate findings")
             continue
-        if not finding_matches_allowlist(finding, entry):
+        if not finding_matches_allowlist(finding, entry, repo_root):
             if len(out_of_scope) < 10 and isinstance(finding, dict):
-                out_of_scope.append(_safe_allowlist_diagnostic(finding, entry))
+                out_of_scope.append(_safe_allowlist_diagnostic(finding, entry, repo_root))
             continue
         identities.append(identity)
     if out_of_scope:
@@ -362,7 +422,7 @@ def run_full_matrix(
             config_path=variant_path,
             report_path=report_path,
         )
-        errors = verify_legacy_allowlist_report(report, entry)
+        errors = verify_legacy_allowlist_report(report, entry, repo_root)
         if errors:
             raise RuntimeError(
                 f"legacy necessity scan {index:02d} failed: " + "; ".join(errors)

@@ -180,25 +180,39 @@ test("default and Staging Service bindings resolve to declared Worker names", ()
     assert.notEqual(index, -1, "Staging environment must be declared.");
     return source.slice(index).match(/^name = "([^"]+)"/m)?.[1];
   };
+  const blocksFor = (source, header) => {
+    const blocks = [];
+    let current = null;
+    for (const line of source.split(/\\r?\\n/)) {
+      if (line.startsWith("[")) {
+        if (current) blocks.push(current);
+        current = line === header ? [line] : null;
+      } else if (current) {
+        current.push(line);
+      }
+    }
+    if (current) blocks.push(current);
+    return blocks;
+  };
+  const blockValue = (block, key) => {
+    const match = block.find(line => line.startsWith(key + " = "));
+    return match ? match.slice((key + " = ").length).replace(/^"|"$/g, "") : null;
+  };
   const bindingTarget = (source, section, binding) => {
-    const sectionStart = source.indexOf(section);
-    assert.notEqual(sectionStart, -1, "Missing Wrangler service section: " + section);
-    const rest = source.slice(sectionStart);
-    const nextSection = rest.slice(1).search(/\n\[/);
-    const block = nextSection === -1 ? rest : rest.slice(0, nextSection + 1);
-    const match = block.match(new RegExp('^binding = "' + binding + '"\\s*\\nservice = "([^"]+)"', "m"));
-    assert.ok(match, "Missing Service binding " + binding + " in " + section);
-    return match[1];
+    const block = blocksFor(source, section).find(lines => blockValue(lines, "binding") === binding);
+    assert.ok(block, "Missing Service binding " + binding + " in " + section);
+    const target = blockValue(block, "service");
+    assert.ok(target, "Service binding " + binding + " has no target.");
+    return target;
   };
   const durableObjectScript = (source, section, binding) => {
-    const sectionStart = source.indexOf(section);
-    assert.notEqual(sectionStart, -1, "Missing Durable Object binding section: " + section);
-    const rest = source.slice(sectionStart);
-    const nextSection = rest.slice(1).search(/\n\[/);
-    const block = nextSection === -1 ? rest : rest.slice(0, nextSection + 1);
-    const match = block.match(new RegExp('name = "' + binding + '"[\\s\\S]*?class_name = "OrchestratorLedger"[\\s\\S]*?script_name = "([^"]+)"'));
-    assert.ok(match, "Missing OrchestratorLedger binding " + binding);
-    return match[1];
+    const block = blocksFor(source, section).find(lines =>
+      blockValue(lines, "name") === binding &&
+      blockValue(lines, "class_name") === "OrchestratorLedger");
+    assert.ok(block, "Missing OrchestratorLedger binding " + binding);
+    const target = blockValue(block, "script_name");
+    assert.ok(target, "OrchestratorLedger binding " + binding + " has no script_name.");
+    return target;
   };
 
   const rootDefaultName = defaultName(root);

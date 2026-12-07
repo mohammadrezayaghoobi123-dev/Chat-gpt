@@ -4804,8 +4804,11 @@ export class OrchestratorLedger extends DurableObject {
     }
 
     // Phase A: read a stable Ledger Task/Admission Receipt/Lease snapshot.
-    // No Lease state is changed before Directory has authorized this exact
-    // immutable request and the Ed25519 Permit has been verified.
+    // Do not veto against a projected Ledger revocation fence here: an exact
+    // retry may be replaying a Directory reservation committed before revoke.
+    // TenantDirectory serializes new reservations against revocation and resolves
+    // exact reservation replay before its current-membership check. Its signed
+    // reservation is the sole authorization linearization point for renewal.
     const preflight = this.ctx.storage.transactionSync(() => {
       const confirmedNowMs = advanceLedgerClock(sql, Date.now(), "worker:" + workerId);
       if (confirmedNowMs === null) {
@@ -4822,29 +4825,6 @@ export class OrchestratorLedger extends DurableObject {
         taskId, tenantId, projectId,
       ).toArray()[0];
       if (!admissionReceipt) return { ok: false, reason: "TASK_ADMISSION_REQUIRED" };
-
-      // A revocation fence already projected to this Ledger must block a
-      // new renewal before the Directory reservation is requested. The
-      // Directory transaction remains the authoritative ordering point:
-      // a reservation committed first is still consumable if a fence arrives
-      // after this preflight (reserve-first semantics).
-      const membershipFence = sql.exec(
-        "SELECT principal_id, membership_version FROM orchestrator_membership_authorization_fences " +
-          "WHERE tenant_id=? AND membership_id=?",
-        tenantId, admissionReceipt.membership_id,
-      ).toArray()[0];
-      if (membershipFence) {
-        if (membershipFence.principal_id !== admissionReceipt.principal_id) {
-          return { ok: false, reason: "MEMBERSHIP_SCOPE_MISMATCH" };
-        }
-        if (!Number.isSafeInteger(membershipFence.membership_version) ||
-            membershipFence.membership_version < 1) {
-          return { ok: false, reason: "MEMBERSHIP_FENCE_CORRUPT" };
-        }
-        if (membershipFence.membership_version >= admissionReceipt.membership_version) {
-          return { ok: false, reason: "MEMBERSHIP_REVOKED" };
-        }
-      }
 
       const task = taskFromRow(taskRow);
       if (!task || !["SCHEDULED", "RUNNING", "VERIFYING"].includes(task.state)) {

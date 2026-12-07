@@ -418,6 +418,15 @@ jobs:
                   self.assertIn("all report sinks failed", str(failure))
                   require_report_delivery({"stdout": "EMITTED", "summary": "FAILED"})
 
+              def test_execution_id_binds_run_attempt_and_commit(self):
+                  with patch.dict(os.environ, {
+                      "GITHUB_RUN_ID": "12345",
+                      "GITHUB_RUN_ATTEMPT": "2",
+                      "GITHUB_SHA": "abcdef012345",
+                  }):
+                      actual = execution_id()
+                  self.assertEqual(actual, "unicode18:12345:2:abcdef012345")
+
               def test_persist_report_file_writes_atomic_json_with_delivery_metadata(self):
                   result = None
                   error = None

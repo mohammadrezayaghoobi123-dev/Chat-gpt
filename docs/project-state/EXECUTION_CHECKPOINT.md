@@ -446,3 +446,13 @@ Primary docs reviewed: Cloudflare JWT validation, Workers Access context, identi
 - Completion Evidence source integration exists in #608: signed issuer/key attestation and scope/time/digest are verified; reviewer assertion and Tenant membership are checked; Ledger binds the attested digest to the review request. However the inspected path does not fetch the artifact locator and recompute the digest from actual bytes; no independent verifier receipt is established. Mark artifact read-back/independent verification as P0 gap.
 - Detailed source references and falsification gates: `docs/evidence/2026-12-07-architecture-overlap-a3-contract-audit.md`.
 - No runtime source, tests, schema, API contract, PR #605/#608 branch, Main, Production or deployment changed.
+
+
+## PR #605 exact-head Full History completion — 2026-12-07
+
+- Confirmed run `47791612018` completed SUCCESS on exact head `8cf79c819fac274dbcc10c9c0c3302b89032dd8f`.
+- On the same SHA, Connector CI `47791611969` and Gitleaks Allowlist Integrity `47791612444` also completed SUCCESS.
+- The Connector CI `test` job passed; `post-deploy-staging-smoke` remained SKIPPED.
+- All three candidate CI/security checks are now green on one immutable parent SHA. Do not equate this with Staging deployment, live signer bindings or end-to-end acceptance.
+- Audit branch PR #606 head `e77d46f82f1d64eb3dc96245209dacb28490609b` Full History run `47792138301` remained IN_PROGRESS at this update; earlier run `47790494261` on prior audit head failed closed on eight historical coordinates.
+

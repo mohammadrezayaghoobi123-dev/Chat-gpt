@@ -12,7 +12,7 @@ const keySet = {
 };
 const activePolicy = {
   activeKid: "registryA",
-  verifyOnlyUntil: {},
+  verifyOnlyUntil: { registryB: nowMs + 86_400_000 },
 };
 const base = {
   subject: "tenant-registry-provisioner",

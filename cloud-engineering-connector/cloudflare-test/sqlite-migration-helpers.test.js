@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyNullableUniqueColumnMigration } from "../sqlite-migration-helpers.js";
+import { applyIndexMigration, applyNullableUniqueColumnMigration } from "../sqlite-migration-helpers.js";
 
 function makeStorage() {
   const state = {
@@ -50,6 +50,37 @@ function makeStorage() {
     },
   };
 }
+
+describe("applyIndexMigration", () => {
+  it("applies the declared index and schema version in one transaction, exactly once", () => {
+    const { ctx, state } = makeStorage();
+    const definition = {
+      migrationTable: "orchestrator_schema_migrations",
+      version: 10,
+      statement: "CREATE INDEX IF NOT EXISTS orchestrator_tasks_by_scope_executor_created ON orchestrator_tasks(tenant_id, project_id, executor_id, created_at)",
+      description: "Index bounded candidate backfill by tenant, project, executor and stable task order",
+    };
+
+    applyIndexMigration(ctx, definition);
+    applyIndexMigration(ctx, definition);
+
+    expect(state.indexStatements).toEqual([definition.statement]);
+    expect(state.migrationInsertCount).toBe(1);
+    expect(state.migrations.has(10)).toBe(true);
+    expect(state.transactionCount).toBe(2);
+  });
+
+  it("rejects a non-index statement before opening a transaction", () => {
+    const { ctx, state } = makeStorage();
+    expect(() => applyIndexMigration(ctx, {
+      migrationTable: "orchestrator_schema_migrations",
+      version: 10,
+      statement: "DROP TABLE orchestrator_tasks",
+      description: "Invalid migration",
+    })).toThrow("Invalid idempotent index migration definition");
+    expect(state.transactionCount).toBe(0);
+  });
+});
 
 describe("applyNullableUniqueColumnMigration", () => {
   it("adds the nullable identity and unique index atomically, recording the version once", () => {

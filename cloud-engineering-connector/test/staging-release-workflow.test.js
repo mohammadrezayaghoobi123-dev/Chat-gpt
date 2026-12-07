@@ -28,7 +28,8 @@ test("Staging requires exact PR number, exact candidate SHA, and explicit positi
   assert.match(workflow, /default: false/);
   assert.match(workflow, /inputs\.confirm_staging_only == true/);
   assert.match(workflow, /EXPECTED_CANDIDATE_SHA/);
-  assert.match(workflow, /process\.env\.EXPECTED_CANDIDATE_SHA, process\.env\.GITHUB_SHA/);
+  assert.match(workflow, /EXPECTED_CANDIDATE_SHA: \$\{\{ inputs\.expected_candidate_sha \}\}/);
+  assert.match(workflow, /assert\.equal\(sha, process\.env\.GITHUB_SHA/);
   assert.match(workflow, /pull\.head\?\.sha, sha/);
   assert.match(workflow, /pull\.head\?\.ref, process\.env\.GITHUB_REF_NAME/);
   assert.match(workflow, /pull\.state, 'open'/);

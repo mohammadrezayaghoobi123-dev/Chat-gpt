@@ -191,4 +191,31 @@ These remain required capabilities or explicit unknowns; they are not silently r
 
 ## 6. Change boundary
 
-This plan is documentation-only on an isolated branch from PR #605 current head. It makes no source/test/schema/API/secret/config/live-resource/Main/Production changes. It grants no merge, migration, deployment or release authority.
+- Source, regression-test and evidence changes are permitted only on the isolated PR #610 branch based on the exact current PR #605 head.
+- Main, PR #605, PR #608, Production, Staging, live databases, Durable Objects, secrets and Cloudflare settings remain outside the change boundary.
+- No merge, live migration, deployment or release authority is granted.
+- PR #610 must remain Draft until every dependency group is ported, reviewed and tested on one exact integrated SHA.
+
+
+## 7. Execution status — 2026-12-07
+
+### Completed and verified on PR #610 head `b656271bd709d3762e1f91898b0cd2ab14c16c3e`
+
+- A0: exact parent/candidate provenance pinned; integration branch remains based on current PR #605 head.
+- A1: Ledger migration identity collision resolved. Parent Lease-receipt migration remains v26; Admission keyset migration is v27. Recognized legacy candidate-v26 shape is additive; ambiguous/partial states fail closed.
+- A1 hostile review: Lease receipt table, scope index and four triggers are checked by definition, not name/count alone. Named-but-malformed index and trigger regression tests pass.
+- A5.2: Admission keyset version/fingerprint anti-rollback and same-version fingerprint substitution checks are integrated.
+- A5.2 hostile review: verify-only grace is rechecked at the synchronous Ledger Commit boundary. The RED/GREEN evidence is recorded in `docs/evidence/2026-12-07-admission-keyset-commit-boundary-hostile-review.md`.
+- Exact-head tests: Vitest 382/382, Node 228/228, JavaScript syntax/Wrangler checks PASS, Full History Secret Scan PASS.
+- Staging smoke: SKIPPED, not claimed as passed.
+
+### Still open
+
+- A2: continue adversarial preservation checks for the full Lease-renewal/TenantDirectory authority chain under subsequent porting.
+- A3: Scheduler, intent queue, Directory Policy Signer, Platform Admission Signer and their service-boundary/configuration tests.
+- A4: Completion Evidence read-back, byte verifier and Review Submission integration.
+- A5: root Worker routing, binding/profile reconciliation, package scripts, Vitest projects and Worker stubs.
+- A6: candidate security-policy changes require separate diff/allowlist review; the current full-history scan does not authorize copying policy changes.
+- A7: final exact-head hostile review and freeze.
+
+The current candidate PR #608 lists 53 changed paths. A path-level comparison against PR #610 shows 15 represented in the integration diff and 38 not yet represented. These are review units, not an instruction to copy them wholesale.

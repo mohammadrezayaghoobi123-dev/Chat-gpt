@@ -1,9 +1,9 @@
 # Orchestrator Ledger Migration v26/v27 Compatibility Contract
 
 - Document ID: MB-ARCH-MIGRATION-026-027
-- Version: 1.0.0-draft
+- Version: 1.1.0-draft
 - Snapshot date: 2026-12-07
-- Status: Design contract for test-first implementation; no database mutation authorized
+- Status: Implemented compatibility contract for PR #610; no live database mutation or deployment authorized
 
 ## 1. Problem statement
 
@@ -26,7 +26,7 @@ The integration target is:
 - v26: Lease-renewal immutable receipt, index, four guards and atomic permit-consumption contract (preserve current parent exactly).
 - v27: Admission keyset state, signer-keyset-version binding and two monotonicity/immutability guards (port candidate capability without reusing v26).
 
-`ping().schemaVersion` becomes 27 only after both v26 and v27 invariants are verified. No v25/v26 downgrade or rewrite is allowed.
+`ping().schemaVersion` becomes 27 only after both v26 and v27 invariants are verified. No v25/v26 downgrade or data rewrite is allowed. During a recognized S2 repair only, the v26 migration description is normalized from the exact legacy Admission-v26 description to the canonical Lease-v26 description after Lease objects pass validation; the migration version and `applied_at` remain unchanged. This makes legacy recognition one-time even if the v27 marker is later lost.
 
 ## 3. Compatibility rules
 
@@ -50,18 +50,18 @@ The initializer must inspect the migration marker and actual SQLite objects befo
 - v26 marker present, historically used for Admission keyset.
 - Admission keyset table, signer column and two guards complete.
 - Lease receipt table/four guards absent.
-- Expected result: recognize this exact known legacy shape; preserve all Admission keyset rows and guards; add Lease receipt table/index/four guards without fabricating any receipt; retain old v26 row as historical marker; record canonical v27 only after both capabilities verify.
+- Expected result: recognize this exact known legacy shape only when the exact legacy v26 description, complete Admission keyset state, absence of Lease artifacts, and absence of v27 marker all agree; preserve all Admission keyset rows and guards; add Lease receipt table/index/four guards without fabricating any receipt; after Lease invariants pass, normalize only the v26 description to the canonical Lease-v26 identity; record canonical v27 only after both capabilities verify.
 
 **S3 — both capabilities already present**
 - v26 marker present and Lease objects complete.
 - Admission keyset objects/column/guards complete.
 - v27 marker absent (or already present and correct).
-- Expected result: preserve all rows/guards; add v27 marker only if absent and only after full invariant checks; repeated initialization is idempotent.
+- Expected result: preserve all rows/guards; if v27 is absent, add it only after full invariant checks; the v26 description must already be canonical Lease-v26; repeated initialization is idempotent.
 
 ### 3.2 Invalid/partial shapes
 
 **S4 — ambiguous or malformed state**
-- v26 marker exists but neither complete S1 nor complete S2 is recognizable; or a table/column exists with missing/incorrect required triggers; or v27 marker exists without the complete Admission keyset objects; or object definitions do not match the canonical contract.
+- v26 marker exists but neither complete S1 nor complete S2 is recognizable; or a canonical Lease-v26 marker exists while Lease artifacts are missing/incomplete (even if v27 is absent); or a table/column exists with missing/incorrect required triggers; or v27 marker exists without the complete Admission keyset objects; or object definitions do not match the canonical contract.
 - Expected result: fail closed with `LEDGER_SCHEMA_CORRUPT`; do not silently repair a state that may reflect manual mutation or corruption; do not insert migration markers; do not fabricate trust state.
 
 The initializer must not infer the meaning of v26 from its free-form description alone. The migration version and actual object/trigger definitions are the authoritative compatibility evidence.
@@ -77,7 +77,7 @@ Required order:
 4. Classify state as exactly S0/S1/S2/S3 or S4.
 5. Apply only the additive objects needed by the recognized shape.
 6. Verify all columns/indexes/triggers and no unintended data change.
-7. Record v26/v27 only after their corresponding canonical invariants pass.
+7. For S2 only, normalize the v26 description to canonical Lease-v26 after Lease invariants pass, preserving the version and `applied_at`; then record v27 only after Admission keyset invariants pass.
 8. Return schemaVersion 27 only when both capabilities are complete.
 
 No synthetic Lease receipt, Admission receipt, keyset row, membership assertion or other trust history may be backfilled.
@@ -96,6 +96,7 @@ No synthetic Lease receipt, Admission receipt, keyset row, membership assertion 
 10. Verify Lease receipts are never synthesized for pre-existing active Leases.
 11. Verify Admission keyset state is never fabricated; existing version/fingerprint survive byte-for-byte.
 12. Verify `ping()` returns healthy schemaVersion 27 only on complete S3; corrupt states fail/return unhealthy according to the existing API contract.
+13. After S2 repair, delete the v27 marker and remove Lease artifacts; initialization must fail closed without recreating Lease receipts or rewriting migration markers.
 
 ## 6. Security constraints
 
@@ -106,4 +107,4 @@ No synthetic Lease receipt, Admission receipt, keyset row, membership assertion 
 
 ## 7. Change boundary
 
-This is a design specification only. No migration, DB, Durable Object, source, test, API, secret, configuration or live environment was changed.
+The compatibility implementation and regression tests are present on PR #610. Tests use isolated Durable Object/SQLite fixtures and synthetic identifiers. No live database, Staging environment, Production service, secret, or deployment was changed.

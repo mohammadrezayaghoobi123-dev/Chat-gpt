@@ -171,7 +171,7 @@ describe("TenantRegistry permit admission fence", () => {
 
     await expect(reserve(stub, {
       tenantId: "tenant-permit-003",
-      expectedTenantRevision: 0,
+      expectedTenantRevision: 2,
       operationId: "operation-003",
       permitJti: "esp-test-003",
     })).rejects.toMatchObject({ code: "TENANT_REGISTRY_REVISION_CONFLICT" });

@@ -962,7 +962,7 @@ export class TenantRegistry extends DurableObject {
       const assertReceiptAndEvent = (root, receipt, event, resultJson) => {
         if (!root || !receipt || !event ||
             receipt.tenant_id !== tenantId ||
-            receipt.request_digest !== requestDigest ||
+            receipt.request_digest !== verified.targetDigest ||
             receipt.event_id !== root.event_id ||
             receipt.result_json !== resultJson ||
             event.event_id !== root.event_id ||

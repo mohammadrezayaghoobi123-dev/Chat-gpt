@@ -395,6 +395,8 @@ function completionReviewReceiptFromRow(row) {
     policyVersion: row.policy_version,
     reviewerKeyId: row.reviewer_key_id,
     reviewerJti: row.reviewer_jti,
+    provisionalCompletionAuthorized: Number(row.provisional_completion_authorized) === 1,
+    provisionalCompletionPolicyVersion: row.provisional_completion_policy_version ?? "",
     taskStateBefore: row.task_state_before,
     taskStateAfter: row.task_state_after,
     requestStatusAfter: row.request_status_after,
@@ -1819,6 +1821,46 @@ export class OrchestratorLedger extends DurableObject {
         throw fail("Ledger schema version 26 requires immutable Lease-renewal receipt storage and all integrity guards.", "LEDGER_SCHEMA_CORRUPT");
       }
 
+      // Schema v27 records the exact policy authorization that allowed a
+      // PROVISIONALLY_SUPPORTED review to move a Task into COMPLETED. Legacy
+      // rows receive conservative false/empty defaults and are never inferred
+      // to have had provisional-completion authorization.
+      const completionReceiptColumns = new Set(
+        sql.exec("PRAGMA table_info(orchestrator_completion_review_receipts)")
+          .toArray().map(column => column.name),
+      );
+      if (!completionReceiptColumns.has("provisional_completion_authorized")) {
+        sql.exec(
+          "ALTER TABLE orchestrator_completion_review_receipts " +
+          "ADD COLUMN provisional_completion_authorized INTEGER NOT NULL DEFAULT 0 " +
+          "CHECK(provisional_completion_authorized IN (0,1))",
+        );
+      }
+      if (!completionReceiptColumns.has("provisional_completion_policy_version")) {
+        sql.exec(
+          "ALTER TABLE orchestrator_completion_review_receipts " +
+          "ADD COLUMN provisional_completion_policy_version TEXT NOT NULL DEFAULT ''",
+        );
+      }
+      const provisionalPolicyMigration = sql.exec(
+        "SELECT version FROM orchestrator_schema_migrations WHERE version=27",
+      ).toArray()[0];
+      if (!provisionalPolicyMigration) {
+        sql.exec(
+          "INSERT INTO orchestrator_schema_migrations (version, applied_at, description) VALUES (27, ?, ?)",
+          Date.now(),
+          "Persist explicit provisional-completion policy authorization in immutable review receipts",
+        );
+      }
+      const verifiedCompletionReceiptColumns = new Set(
+        sql.exec("PRAGMA table_info(orchestrator_completion_review_receipts)")
+          .toArray().map(column => column.name),
+      );
+      if (!verifiedCompletionReceiptColumns.has("provisional_completion_authorized") ||
+          !verifiedCompletionReceiptColumns.has("provisional_completion_policy_version")) {
+        throw fail("Ledger schema version 27 requires durable provisional-completion authorization fields.", "LEDGER_SCHEMA_CORRUPT");
+      }
+
     });
   }
 
@@ -1874,15 +1916,23 @@ export class OrchestratorLedger extends DurableObject {
         .toArray().map(column => column.name),
     );
     const completionReviewChallengeNonce = reviewRequestColumns.has("challenge_nonce");
+    const completionReceiptColumns = new Set(
+      sql.exec("PRAGMA table_info(orchestrator_completion_review_receipts)")
+        .toArray().map(column => column.name),
+    );
+    const provisionalCompletionAuthorizationIntegrity =
+      completionReceiptColumns.has("provisional_completion_authorized") &&
+      completionReceiptColumns.has("provisional_completion_policy_version");
     return {
       ok: Number(result.ok) === 1 && requiredTablesOk && reconciliationIndexOk &&
         completionReviewChallengeNonce && completionReviewReceipts && membershipFenceIntegrity &&
-        leaseRenewalReceiptIntegrity,
-      schemaVersion: 26,
+        leaseRenewalReceiptIntegrity && provisionalCompletionAuthorizationIntegrity,
+      schemaVersion: 27,
       storage: {
         requiredTables: requiredTablesOk,
         completionReviewLeases,
         completionReviewReceipts,
+        provisionalCompletionAuthorizationIntegrity,
         membershipAuthorizationFences: tableNames.has("orchestrator_membership_authorization_fences"),
         membershipRevocationReceipts: tableNames.has("orchestrator_membership_revocation_receipts"),
         membershipFenceIntegrity,
@@ -2616,9 +2666,11 @@ export class OrchestratorLedger extends DurableObject {
         reviewReceipt.requestStatusAfter === "ACCEPTED" &&
         ["SUPPORTED", "PROVISIONALLY_SUPPORTED"].includes(reviewReceipt.outcome) &&
         reviewReceipt.outcome === reviewReport?.outcome &&
-        (reviewReceipt.outcome !== "PROVISIONALLY_SUPPORTED" ||
-          (this.env?.COMPLETION_REVIEW_ALLOW_PROVISIONAL_COMPLETION === "true" &&
-           this.env?.COMPLETION_REVIEW_PROVISIONAL_POLICY_VERSION === reviewReceipt.policyVersion)) &&
+        reviewReceipt.provisionalCompletionAuthorized ===
+          (reviewReceipt.outcome === "PROVISIONALLY_SUPPORTED") &&
+        (reviewReceipt.outcome === "PROVISIONALLY_SUPPORTED"
+          ? reviewReceipt.provisionalCompletionPolicyVersion === reviewReceipt.policyVersion
+          : reviewReceipt.provisionalCompletionPolicyVersion === "") &&
         reviewReportDigest === reviewReceipt.reviewReportDigest &&
         reportEvidenceComplete &&
         acceptancePassed &&
@@ -2686,6 +2738,8 @@ export class OrchestratorLedger extends DurableObject {
         commitSha: reviewReceipt.commitSha,
         evidenceDigest: reviewReceipt.evidenceDigest,
         policyVersion: reviewReceipt.policyVersion,
+        provisionalCompletionAuthorized: reviewReceipt.provisionalCompletionAuthorized,
+        provisionalCompletionPolicyVersion: reviewReceipt.provisionalCompletionPolicyVersion,
         taskVersionBefore: reviewReceipt.taskVersion,
         taskVersionAfter: reviewReceipt.taskVersionAfter,
         reviewReceiptCreatedAt: reviewReceipt.createdAt,
@@ -3184,6 +3238,11 @@ export class OrchestratorLedger extends DurableObject {
       const provisionalCompletionAuthorized =
         this.env?.COMPLETION_REVIEW_ALLOW_PROVISIONAL_COMPLETION === "true" &&
         this.env?.COMPLETION_REVIEW_PROVISIONAL_POLICY_VERSION === request.policy_version;
+      const provisionalCompletionReceiptAuthorized =
+        reviewReport.outcome === "PROVISIONALLY_SUPPORTED" && provisionalCompletionAuthorized;
+      const provisionalCompletionPolicyVersion = provisionalCompletionReceiptAuthorized
+        ? request.policy_version
+        : "";
       let nextState = currentTask.state;
       let nextRequestStatus = "IN_PROGRESS";
       if (reviewReport.outcome === "SUPPORTED" ||
@@ -3293,9 +3352,10 @@ export class OrchestratorLedger extends DurableObject {
           "receipt_id, review_request_id, task_id, tenant_id, project_id, task_version, " +
           "task_version_after, reviewer_id, lease_generation, review_outcome, " +
           "review_report_digest, review_report_json, commit_sha, evidence_digest, policy_version, " +
+          "provisional_completion_authorized, provisional_completion_policy_version, " +
           "reviewer_key_id, reviewer_jti, assertion_digest, task_state_before, task_state_after, " +
           "request_status_after, created_at" +
-        ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         receiptId,
         reviewRequestId,
         request.task_id,
@@ -3311,6 +3371,8 @@ export class OrchestratorLedger extends DurableObject {
         request.commit_sha,
         request.evidence_digest,
         request.policy_version,
+        provisionalCompletionReceiptAuthorized ? 1 : 0,
+        provisionalCompletionPolicyVersion,
         verifiedReviewer.kid,
         verifiedReviewer.jti,
         assertionDigest,
@@ -3392,6 +3454,9 @@ export class OrchestratorLedger extends DurableObject {
           persistedReceipt.commit_sha !== request.commit_sha ||
           persistedReceipt.evidence_digest !== request.evidence_digest ||
           persistedReceipt.policy_version !== request.policy_version ||
+          Number(persistedReceipt.provisional_completion_authorized) !==
+            (provisionalCompletionReceiptAuthorized ? 1 : 0) ||
+          persistedReceipt.provisional_completion_policy_version !== provisionalCompletionPolicyVersion ||
           persistedReceipt.reviewer_id !== reviewerId ||
           persistedReceipt.reviewer_key_id !== verifiedReviewer.kid ||
           persistedReceipt.lease_generation !== lease.lease_generation ||

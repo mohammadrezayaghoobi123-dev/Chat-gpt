@@ -148,7 +148,7 @@ export async function verifyWorkerAssertion(keySet, token, expected) {
     const isLeaseRenewalReservation = expected.role === "agent" && expected.operation === "reserveLeaseRenewal";
     const isClaimOperation = expected.role === "agent" && expected.operation === "claimTask";
     const isSchedulerReconciliation = expected.role === "system" && expected.subject === "orchestrator-scheduler" && expected.operation === "reconcileTaskAdmission";
-    if (isStartReservation || isLeaseRenewalReservation
+    if (isStartReservation || isLeaseRenewalReservation || isSchedulerReconciliation
       ? !REQUEST_DIGEST.test(expected.requestDigest ?? "")
       : expected.requestDigest !== undefined) throw reject();
     if (isLeaseRenewalReservation

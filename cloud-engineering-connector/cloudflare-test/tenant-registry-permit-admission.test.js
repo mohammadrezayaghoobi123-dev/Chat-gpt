@@ -1,0 +1,194 @@
+import { env } from "cloudflare:workers";
+import { runInDurableObject } from "cloudflare:test";
+import { describe, expect, it } from "vitest";
+import { createTenantRegistryAssertion } from "../identity/tenant-registry-assertion.js";
+
+const keys = { registryA: "c".repeat(64) };
+const keyPolicy = { activeKid: "registryA", verifyOnlyUntil: {} };
+const requestDigest = "d".repeat(64);
+
+async function configure(stub) {
+  await runInDurableObject(stub, instance => {
+    instance.env.TENANT_REGISTRY_ADMIN_ASSERTION_KEYS = JSON.stringify(keys);
+    instance.env.TENANT_REGISTRY_ADMIN_ASSERTION_KEY_POLICY = JSON.stringify(keyPolicy);
+  });
+}
+
+async function registerTenant(stub, tenantId) {
+  const changeId = "register-" + tenantId;
+  const target = {
+    changeId,
+    lifecycleState: "pending",
+    policyVersion: "policy-v1",
+    namespaceBindingDigest: requestDigest,
+  };
+  const assertion = await createTenantRegistryAssertion(keys, "registryA", {
+    subject: "tenant-registry-provisioner",
+    operation: "registerTenant",
+    environment: "staging",
+    tenantId,
+    target,
+    nowMs: Date.now(),
+  });
+  await stub.registerTenant({
+    tenantId,
+    changeId,
+    policyVersion: target.policyVersion,
+    namespaceBindingDigest: requestDigest,
+    assertion,
+  });
+  await runInDurableObject(stub, instance => {
+    instance.ctx.storage.sql.exec(
+      "UPDATE tenant_registry_tenants SET lifecycle_state = 'active' WHERE tenant_id = ?",
+      tenantId,
+    );
+  });
+}
+
+async function reserve(stub, {
+  tenantId,
+  expectedTenantRevision = 1,
+  operationId = "operation-001",
+  attemptNumber = 1,
+  permitJti = "permit-jti-001",
+  pauseEpoch = 0,
+  policyVersion = "policy-v1",
+  permitKeyPolicyRevision = 1,
+  requestDigest: digest = requestDigest,
+} = {}) {
+  const target = {
+    expectedTenantRevision,
+    operationId,
+    attemptNumber,
+    permitJti,
+    pauseEpoch,
+    policyVersion,
+    permitKeyPolicyRevision,
+    requestDigest: digest,
+  };
+  const assertion = await createTenantRegistryAssertion(keys, "registryA", {
+    subject: "tenant-registry-permit-admitter",
+    operation: "reservePermitAdmission",
+    environment: "staging",
+    tenantId,
+    target,
+    nowMs: Date.now(),
+  });
+  return stub.reservePermitAdmission({
+    tenantId,
+    ...target,
+    assertion,
+  });
+}
+
+describe("TenantRegistry permit admission fence", () => {
+  it("creates one durable admission root for an active tenant at the expected revision", async () => {
+    const stub = env.TENANT_REGISTRY.get(env.TENANT_REGISTRY.idFromName("permit-active-admission"));
+    await configure(stub);
+    await registerTenant(stub, "tenant-permit-001");
+
+    const result = await reserve(stub, { tenantId: "tenant-permit-001" });
+
+    expect(result).toMatchObject({
+      accepted: true,
+      replayed: false,
+      tenantId: "tenant-permit-001",
+      operationId: "operation-001",
+      attemptNumber: 1,
+      tenantRevision: 1,
+      pauseEpoch: 0,
+      policyVersion: "policy-v1",
+      permitKeyPolicyRevision: 1,
+      requestDigest,
+    });
+    const roots = await runInDurableObject(stub, instance =>
+      instance.ctx.storage.sql.exec(
+        "SELECT tenant_id, operation_id, attempt_number, permit_jti, request_digest, tenant_revision " +
+        "FROM tenant_registry_permit_admissions WHERE tenant_id = ?",
+        "tenant-permit-001",
+      ).toArray(),
+    );
+    expect(roots).toHaveLength(1);
+    expect(roots[0]).toMatchObject({
+      tenant_id: "tenant-permit-001",
+      operation_id: "operation-001",
+      attempt_number: 1,
+      permit_jti: "permit-jti-001",
+      request_digest: requestDigest,
+      tenant_revision: 1,
+    });
+  });
+
+  it("rejects new permit admission after the tenant enters suspending", async () => {
+    const stub = env.TENANT_REGISTRY.get(env.TENANT_REGISTRY.idFromName("permit-suspending-denied"));
+    await configure(stub);
+    await registerTenant(stub, "tenant-permit-002");
+    await runInDurableObject(stub, instance => {
+      instance.ctx.storage.sql.exec(
+        "UPDATE tenant_registry_tenants SET lifecycle_state = 'suspending', tenant_revision = 2 WHERE tenant_id = ?",
+        "tenant-permit-002",
+      );
+    });
+
+    await expect(reserve(stub, {
+      tenantId: "tenant-permit-002",
+      expectedTenantRevision: 2,
+      operationId: "operation-002",
+      permitJti: "permit-jti-002",
+    })).rejects.toMatchObject({ code: "TENANT_REGISTRY_PERMIT_ADMISSION_CLOSED" });
+
+    const count = await runInDurableObject(stub, instance =>
+      instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM tenant_registry_permit_admissions WHERE tenant_id = ?",
+        "tenant-permit-002",
+      ).one().count,
+    );
+    expect(Number(count)).toBe(0);
+  });
+
+  it("rejects a stale tenant revision without creating an admission root", async () => {
+    const stub = env.TENANT_REGISTRY.get(env.TENANT_REGISTRY.idFromName("permit-stale-revision"));
+    await configure(stub);
+    await registerTenant(stub, "tenant-permit-003");
+
+    await expect(reserve(stub, {
+      tenantId: "tenant-permit-003",
+      expectedTenantRevision: 0,
+      operationId: "operation-003",
+      permitJti: "permit-jti-003",
+    })).rejects.toMatchObject({ code: "TENANT_REGISTRY_REVISION_CONFLICT" });
+
+    const count = await runInDurableObject(stub, instance =>
+      instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM tenant_registry_permit_admissions WHERE tenant_id = ?",
+        "tenant-permit-003",
+      ).one().count,
+    );
+    expect(Number(count)).toBe(0);
+  });
+
+  it("returns the original admission root for an exact operation replay and rejects substituted reuse", async () => {
+    const stub = env.TENANT_REGISTRY.get(env.TENANT_REGISTRY.idFromName("permit-idempotent-replay"));
+    await configure(stub);
+    await registerTenant(stub, "tenant-permit-004");
+
+    const first = await reserve(stub, { tenantId: "tenant-permit-004" });
+    const replay = await reserve(stub, { tenantId: "tenant-permit-004" });
+    expect(replay).toMatchObject({
+      accepted: true,
+      replayed: true,
+      operationId: first.operationId,
+      attemptNumber: first.attemptNumber,
+      permitJti: first.permitJti,
+      requestDigest: first.requestDigest,
+    });
+
+    await expect(reserve(stub, {
+      tenantId: "tenant-permit-004",
+      operationId: "operation-001",
+      attemptNumber: 1,
+      permitJti: "permit-jti-substituted",
+      requestDigest: "e".repeat(64),
+    })).rejects.toMatchObject({ code: "TENANT_REGISTRY_PERMIT_REPLAY_CONFLICT" });
+  });
+});

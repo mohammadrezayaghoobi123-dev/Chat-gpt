@@ -1084,11 +1084,6 @@ export class TenantRegistry extends DurableObject {
 
       if (existingRoot) {
         assertRootMatches(existingRoot);
-        const { receipt } = loadReceiptAndEvent(
-          existingRoot,
-          existingRoot.event_id,
-          priorJti?.result_json,
-        );
         const priorJti = sql.exec(
           "SELECT result_json FROM tenant_registry_assertion_jtis WHERE event_id = ? ORDER BY consumed_at LIMIT 1",
           existingRoot.event_id,
@@ -1098,6 +1093,11 @@ export class TenantRegistry extends DurableObject {
             code: "TENANT_REGISTRY_STATE_CORRUPT",
           });
         }
+        const { receipt } = loadReceiptAndEvent(
+          existingRoot,
+          existingRoot.event_id,
+          priorJti.result_json,
+        );
         assertReceiptAndEvent(existingRoot, receipt, event, priorJti.result_json);
         sql.exec(
           "INSERT INTO tenant_registry_assertion_jtis(" +

@@ -127,7 +127,11 @@ async function registryOperationCounts(stub, tenantId) {
       "(SELECT COUNT(*) FROM tenant_directory_registry_operations WHERE tenant_id = ?) AS roots, " +
       "(SELECT COUNT(*) FROM tenant_directory_registry_operation_attempts WHERE tenant_id = ?) AS attempts, " +
       "(SELECT COUNT(*) FROM tenant_directory_registry_operation_outbox WHERE tenant_id = ?) AS outbox, " +
-      "(SELECT COUNT(*) FROM tenant_directory_registry_operation_events WHERE tenant_id = ?) AS events",
+      "(SELECT COUNT(*) FROM tenant_directory_registry_operation_events WHERE tenant_id = ?) AS events, " +
+      "(SELECT COUNT(*) FROM tenant_directory_registry_permit_jtis WHERE tenant_id = ?) AS jtis, " +
+      "(SELECT COUNT(*) FROM tenant_directory_registry_operation_scope_locks WHERE tenant_id = ?) AS locks",
+      tenantId,
+      tenantId,
       tenantId,
       tenantId,
       tenantId,
@@ -138,6 +142,8 @@ async function registryOperationCounts(stub, tenantId) {
       attempts: Number(row.attempts),
       outbox: Number(row.outbox),
       events: Number(row.events),
+      jtis: Number(row.jtis),
+      locks: Number(row.locks),
     };
   });
 }
@@ -176,6 +182,8 @@ describe("TenantDirectory Registry operation acceptance", () => {
       attempts: 1,
       outbox: 1,
       events: 1,
+      jtis: 1,
+      locks: 1,
     });
     const durableRows = await runInDurableObject(stub, instance => ({
       root: instance.ctx.storage.sql.exec(
@@ -239,4 +247,148 @@ describe("TenantDirectory Registry operation acceptance", () => {
       request_digest: prepared.requestDigest,
     });
   });
+
+  it("returns the original accepted operation for an exact expired permit replay", async () => {
+    const tenantId = "tenant-registry-operation-expired-replay";
+    const { stub, keyPair } = await prepareDirectory(tenantId);
+    const nowMs = Date.now();
+    const prepared = await makeRegistryPermit({ keyPair, tenantId, nowMs });
+    const first = await stub.acceptRegistryOperation({
+      permit: prepared.permit,
+      operationPayload: prepared.operationPayload,
+    });
+
+    const replay = await runInDurableObject(stub, async instance => {
+      const originalNow = Date.now;
+      Date.now = () => nowMs + 40_000;
+      try {
+        return await instance.acceptRegistryOperation({
+          permit: prepared.permit,
+          operationPayload: prepared.operationPayload,
+        });
+      } finally {
+        Date.now = originalNow;
+      }
+    });
+
+    expect(replay).toMatchObject({
+      accepted: true,
+      replayed: true,
+      state: "ACCEPTED",
+      operationId: prepared.operationId,
+      acceptanceId: first.acceptanceId,
+      permitJti: prepared.permitJti,
+    });
+    expect(await registryOperationCounts(stub, tenantId)).toEqual({
+      roots: 1,
+      attempts: 1,
+      outbox: 1,
+      events: 1,
+      jtis: 1,
+      locks: 1,
+    });
+  });
+
+  it("rejects a consumed JTI substituted onto different operation content", async () => {
+    const tenantId = "tenant-registry-operation-jti-substitution";
+    const { stub, keyPair } = await prepareDirectory(tenantId);
+    const first = await makeRegistryPermit({ keyPair, tenantId });
+    await stub.acceptRegistryOperation({
+      permit: first.permit,
+      operationPayload: first.operationPayload,
+    });
+
+    const substituted = await makeRegistryPermit({
+      keyPair,
+      tenantId,
+      taskId: "task-registry-substituted",
+      permitId: first.permitId,
+      permitJti: first.permitJti,
+    });
+    expect(substituted.operationId).toBe(first.operationId);
+    expect(substituted.requestDigest).not.toBe(first.requestDigest);
+    await expect(stub.acceptRegistryOperation({
+      permit: substituted.permit,
+      operationPayload: substituted.operationPayload,
+    })).rejects.toMatchObject({
+      code: "TENANT_DIRECTORY_REGISTRY_PERMIT_REPLAY_CONFLICT",
+    });
+    expect(await registryOperationCounts(stub, tenantId)).toEqual({
+      roots: 1,
+      attempts: 1,
+      outbox: 1,
+      events: 1,
+      jtis: 1,
+      locks: 1,
+    });
+  });
+
+  it("blocks a later scheduled window while the prior tenant operation scope is unresolved", async () => {
+    const tenantId = "tenant-registry-operation-cross-window";
+    const { stub, keyPair } = await prepareDirectory(tenantId);
+    const first = await makeRegistryPermit({ keyPair, tenantId });
+    await stub.acceptRegistryOperation({
+      permit: first.permit,
+      operationPayload: first.operationPayload,
+    });
+
+    const laterWindow = await makeRegistryPermit({
+      keyPair,
+      tenantId,
+      scheduledWindow: "window-002",
+      permitId: "trp-permit-window-002",
+      permitJti: "trp-jti-window-002",
+    });
+    expect(laterWindow.operationId).not.toBe(first.operationId);
+    await expect(stub.acceptRegistryOperation({
+      permit: laterWindow.permit,
+      operationPayload: laterWindow.operationPayload,
+    })).rejects.toMatchObject({
+      code: "TENANT_DIRECTORY_REGISTRY_OPERATION_SCOPE_BUSY",
+    });
+    expect(await registryOperationCounts(stub, tenantId)).toEqual({
+      roots: 1,
+      attempts: 1,
+      outbox: 1,
+      events: 1,
+      jtis: 1,
+      locks: 1,
+    });
+  });
+
+  it("rolls back every acceptance record when the append-only event insert fails", async () => {
+    const tenantId = "tenant-registry-operation-rollback";
+    const { stub, keyPair } = await prepareDirectory(tenantId);
+    const prepared = await makeRegistryPermit({ keyPair, tenantId });
+    await runInDurableObject(stub, instance => {
+      instance.ctx.storage.sql.exec(
+        "CREATE TRIGGER test_registry_operation_event_abort " +
+        "BEFORE INSERT ON tenant_directory_registry_operation_events " +
+        "BEGIN SELECT RAISE(ABORT, 'TEST_REGISTRY_OPERATION_EVENT_ABORT'); END",
+      );
+    });
+
+    await expect(stub.acceptRegistryOperation({
+      permit: prepared.permit,
+      operationPayload: prepared.operationPayload,
+    })).rejects.toThrow();
+
+    expect(await registryOperationCounts(stub, tenantId)).toEqual({
+      roots: 0,
+      attempts: 0,
+      outbox: 0,
+      events: 0,
+      jtis: 0,
+      locks: 0,
+    });
+    const auditCount = await runInDurableObject(stub, instance => Number(
+      instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM tenant_directory_audit_events " +
+        "WHERE tenant_id=? AND operation='acceptRegistryOperation'",
+        tenantId,
+      ).one().count,
+    ));
+    expect(auditCount).toBe(0);
+  });
+
 });

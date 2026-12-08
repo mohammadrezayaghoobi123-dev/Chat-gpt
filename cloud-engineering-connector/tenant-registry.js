@@ -52,7 +52,7 @@ const REQUIRED_TRIGGER_SQL = {
   tenant_registry_operation_scope_locks_no_replace:
     "CREATE TRIGGER tenant_registry_operation_scope_locks_no_replace BEFORE INSERT ON tenant_registry_operation_scope_locks WHEN EXISTS(SELECT 1 FROM tenant_registry_operation_scope_locks WHERE (tenant_id = NEW.tenant_id AND operation_type = NEW.operation_type AND scheduler_namespace = NEW.scheduler_namespace) OR (tenant_id = NEW.tenant_id AND operation_id = NEW.operation_id)) BEGIN SELECT RAISE(ABORT, 'tenant registry operation scope lock replacement is forbidden'); END",
   tenant_registry_operation_scope_locks_release_guard:
-    "CREATE TRIGGER tenant_registry_operation_scope_locks_release_guard BEFORE DELETE ON tenant_registry_operation_scope_locks WHEN NOT EXISTS(SELECT 1 FROM tenant_registry_events e JOIN tenant_registry_change_receipts r ON r.event_id = e.event_id WHERE e.event_type = 'tenant.permit.admission.resolved' AND e.aggregate_type = 'permit_admission' AND e.aggregate_id = (OLD.tenant_id || ':' || OLD.operation_id) AND e.aggregate_revision = 2 AND e.tenant_id = OLD.tenant_id AND e.environment = OLD.environment AND e.to_state = 'COMPLETED' AND r.change_id = ('pr-' || substr(OLD.operation_id, 4)) AND r.tenant_id = OLD.tenant_id AND length(r.request_digest) = 64 AND r.request_digest NOT GLOB '*[^0-9a-f]*') BEGIN SELECT RAISE(ABORT, 'tenant registry operation scope lock requires an authoritative completion receipt'); END",
+    "CREATE TRIGGER tenant_registry_operation_scope_locks_release_guard BEFORE DELETE ON tenant_registry_operation_scope_locks WHEN NOT EXISTS(SELECT 1 FROM tenant_registry_events e JOIN tenant_registry_change_receipts r ON r.event_id = e.event_id WHERE e.event_type = 'tenant.permit.admission.resolved' AND e.aggregate_type = 'permit_admission' AND e.aggregate_id = (OLD.tenant_id || ':' || OLD.operation_id) AND e.aggregate_revision = 2 AND e.tenant_id = OLD.tenant_id AND e.environment = OLD.environment AND e.to_state = 'COMPLETED' AND e.request_digest = (SELECT request_digest FROM tenant_registry_permit_admissions WHERE tenant_id = OLD.tenant_id AND operation_id = OLD.operation_id) AND r.change_id = ('pr-' || substr(OLD.operation_id, 4)) AND r.tenant_id = OLD.tenant_id AND length(r.request_digest) = 64 AND r.request_digest NOT GLOB '*[^0-9a-f]*') BEGIN SELECT RAISE(ABORT, 'tenant registry operation scope lock requires an authoritative completion receipt'); END",
 };
 const REQUIRED_TABLES_SET = new Set(REQUIRED_TABLES);
 
@@ -1115,10 +1115,17 @@ export class TenantRegistry extends DurableObject {
           "event_type, to_state, request_digest FROM tenant_registry_events WHERE event_id = ?",
           resolutionEventId,
         ).toArray()[0];
+        let resolvedResult;
+        try {
+          resolvedResult = JSON.parse(receipt?.result_json ?? "");
+        } catch {
+          resolvedResult = null;
+        }
         if (!receipt || !event ||
             receipt.tenant_id !== tenantId ||
             receipt.event_id !== resolutionEventId ||
-            receipt.request_digest !== JSON.parse(receipt.result_json ?? "{}").receiptDigest ||
+            !resolvedResult ||
+            receipt.request_digest !== resolvedResult.receiptDigest ||
             event.event_id !== resolutionEventId ||
             event.aggregate_type !== "permit_admission" ||
             event.aggregate_id !== aggregateId ||
@@ -1126,7 +1133,8 @@ export class TenantRegistry extends DurableObject {
             event.tenant_id !== tenantId ||
             event.environment !== environment ||
             event.event_type !== "tenant.permit.admission.resolved" ||
-            event.to_state !== "COMPLETED") {
+            event.to_state !== "COMPLETED" ||
+            event.request_digest !== root.request_digest) {
           throw Object.assign(new Error("Tenant Registry scope lock is absent without a valid completion receipt."), {
             code: "TENANT_REGISTRY_STATE_CORRUPT",
           });
@@ -1447,6 +1455,7 @@ export class TenantRegistry extends DurableObject {
       return { resolved: false, replayed: false, reason: "TASK_NOT_FOUND" };
     }
     if (ledgerReceipt.valid !== true ||
+        ledgerReceipt.receiptVersion !== 1 ||
         ledgerReceipt.taskId !== root.task_id ||
         ledgerReceipt.tenantId !== tenantId ||
         ledgerReceipt.projectId !== root.project_id) {

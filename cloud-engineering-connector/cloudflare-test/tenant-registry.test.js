@@ -114,8 +114,8 @@ describe("TenantRegistry SQLite v4-to-v5 migration", () => {
         "pause_epoch INTEGER NOT NULL CHECK(pause_epoch >= 0), policy_version TEXT NOT NULL, " +
         "permit_key_policy_revision INTEGER NOT NULL CHECK(permit_key_policy_revision > 0), " +
         "event_id TEXT NOT NULL UNIQUE, created_at INTEGER NOT NULL, " +
-        "PRIMARY KEY(tenant_id, operation_id), operation_type TEXT NOT NULL, " +
-        "scheduler_namespace TEXT NOT NULL, scheduled_window TEXT NOT NULL)",
+        "operation_type TEXT NOT NULL, scheduler_namespace TEXT NOT NULL, scheduled_window TEXT NOT NULL, " +
+        "PRIMARY KEY(tenant_id, operation_id))",
       );
       sql.exec(
         "CREATE TRIGGER tenant_registry_permit_admissions_no_update BEFORE UPDATE ON tenant_registry_permit_admissions " +

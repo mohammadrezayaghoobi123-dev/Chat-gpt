@@ -1330,14 +1330,31 @@ export class TenantDirectory extends DurableObject {
           "SELECT * FROM tenant_directory_registry_operation_events WHERE operation_id=? AND aggregate_revision=1",
           verified.operationId,
         ).toArray()[0] ?? null;
+        const auditEvent = sql.exec(
+          "SELECT event_id, tenant_id, project_id, actor_id, operation, target_digest, " +
+          "before_version, after_version, details_json, created_at " +
+          "FROM tenant_directory_audit_events WHERE event_id=?",
+          root?.audit_event_id ?? "",
+        ).toArray()[0] ?? null;
         const scopeLock = sql.exec(
-          "SELECT operation_id FROM tenant_directory_registry_operation_scope_locks " +
+          "SELECT tenant_id, environment, operation_type, scheduler_namespace, operation_id, accepted_at " +
+          "FROM tenant_directory_registry_operation_scope_locks " +
           "WHERE tenant_id=? AND operation_type=? AND scheduler_namespace=?",
           verified.tenantId,
           verified.operationType,
           verified.schedulerNamespace,
         ).toArray()[0] ?? null;
-        if (!root || !attempt || !outbox || !event ||
+        const expectedAuditDetails = {
+          operationId: verified.operationId,
+          taskId: verified.taskId,
+          operationType: verified.operationType,
+          schedulerNamespace: verified.schedulerNamespace,
+          scheduledWindow: verified.scheduledWindow,
+          permitId: verified.permitId,
+          permitJti: verified.permitJti,
+          requestDigest: verified.requestDigest,
+        };
+        if (!root || !attempt || !outbox || !event || !auditEvent || !scopeLock ||
             root.tenant_id !== verified.tenantId ||
             root.environment !== verified.environment ||
             root.operation_type !== verified.operationType ||
@@ -1346,15 +1363,53 @@ export class TenantDirectory extends DurableObject {
             root.project_id !== verified.projectId ||
             root.task_id !== verified.taskId ||
             root.request_digest !== verified.requestDigest ||
-            root.acceptance_id !== event.acceptance_id ||
+            !root.acceptance_id ||
+            !root.audit_event_id ||
+            !Number.isSafeInteger(Number(root.created_at)) ||
+            attempt.tenant_id !== verified.tenantId ||
+            attempt.environment !== verified.environment ||
+            Number(attempt.attempt_number) !== verified.attemptNumber ||
             attempt.permit_id !== verified.permitId ||
             attempt.permit_jti !== verified.permitJti ||
             attempt.request_digest !== verified.requestDigest ||
+            Number(attempt.tenant_revision) !== verified.tenantRevision ||
+            Number(attempt.pause_epoch) !== verified.pauseEpoch ||
+            attempt.policy_version !== verified.policyVersion ||
+            Number(attempt.permit_key_policy_revision) !== verified.permitKeyPolicyRevision ||
+            attempt.signing_key_id !== verified.signingKeyId ||
+            Number(attempt.issued_at) !== verified.issuedAt ||
+            Number(attempt.expires_at) !== verified.expiresAt ||
+            outbox.tenant_id !== verified.tenantId ||
+            outbox.environment !== verified.environment ||
             outbox.outbox_id !== event.outbox_id ||
+            !["READY", "LEASED", "ACKNOWLEDGED", "UNKNOWN", "OPERATOR_HOLD"].includes(outbox.delivery_state) ||
             event.event_id !== root.acceptance_id ||
+            Number(event.aggregate_revision) !== 1 ||
+            event.tenant_id !== verified.tenantId ||
+            event.environment !== verified.environment ||
+            event.event_type !== "registry.operation.accepted" ||
+            event.from_state !== null ||
             event.to_state !== "ACCEPTED" ||
+            event.actor_id !== "tenant-registry" ||
             event.request_digest !== verified.requestDigest ||
-            scopeLock?.operation_id !== verified.operationId) {
+            event.acceptance_id !== root.acceptance_id ||
+            event.outbox_id !== outbox.outbox_id ||
+            auditEvent.event_id !== root.audit_event_id ||
+            auditEvent.tenant_id !== verified.tenantId ||
+            auditEvent.project_id !== verified.projectId ||
+            auditEvent.actor_id !== "tenant-registry" ||
+            auditEvent.operation !== "acceptRegistryOperation" ||
+            auditEvent.target_digest !== verified.requestDigest ||
+            auditEvent.before_version !== null ||
+            Number(auditEvent.after_version) !== 1 ||
+            auditEvent.details_json !== JSON.stringify(expectedAuditDetails) ||
+            Number(auditEvent.created_at) !== Number(root.created_at) ||
+            scopeLock.tenant_id !== verified.tenantId ||
+            scopeLock.environment !== verified.environment ||
+            scopeLock.operation_type !== verified.operationType ||
+            scopeLock.scheduler_namespace !== verified.schedulerNamespace ||
+            scopeLock.operation_id !== verified.operationId ||
+            Number(scopeLock.accepted_at) !== Number(root.created_at)) {
           throw fail("TENANT_DIRECTORY_REGISTRY_STATE_CORRUPT", "A replayed Registry operation has incomplete or inconsistent durable records.");
         }
         result = {

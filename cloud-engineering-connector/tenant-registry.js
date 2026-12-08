@@ -1,7 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { verifyTenantRegistryAssertion } from "./identity/tenant-registry-assertion.js";
 
-const SCHEMA_VERSION = 2;
+const SCHEMA_VERSION = 3;
 const ENVIRONMENTS = new Set(["staging", "production"]);
 const REQUIRED_TABLES = [
   "tenant_registry_schema_migrations",
@@ -10,6 +10,7 @@ const REQUIRED_TABLES = [
   "tenant_registry_events",
   "tenant_registry_assertion_jtis",
   "tenant_registry_change_receipts",
+  "tenant_registry_permit_admissions",
 ];
 const REQUIRED_TRIGGER_SQL = {
   tenant_registry_events_no_update:
@@ -38,6 +39,12 @@ const REQUIRED_TRIGGER_SQL = {
     "CREATE TRIGGER tenant_registry_schema_migrations_no_delete BEFORE DELETE ON tenant_registry_schema_migrations BEGIN SELECT RAISE(ABORT, 'tenant registry migrations are append-only'); END",
   tenant_registry_schema_migrations_no_replace:
     "CREATE TRIGGER tenant_registry_schema_migrations_no_replace BEFORE INSERT ON tenant_registry_schema_migrations WHEN EXISTS(SELECT 1 FROM tenant_registry_schema_migrations WHERE version = NEW.version) BEGIN SELECT RAISE(ABORT, 'tenant registry migration replacement is forbidden'); END",
+  tenant_registry_permit_admissions_no_update:
+    "CREATE TRIGGER tenant_registry_permit_admissions_no_update BEFORE UPDATE ON tenant_registry_permit_admissions BEGIN SELECT RAISE(ABORT, 'tenant registry permit admissions are append-only'); END",
+  tenant_registry_permit_admissions_no_delete:
+    "CREATE TRIGGER tenant_registry_permit_admissions_no_delete BEFORE DELETE ON tenant_registry_permit_admissions BEGIN SELECT RAISE(ABORT, 'tenant registry permit admissions are append-only'); END",
+  tenant_registry_permit_admissions_no_replace:
+    "CREATE TRIGGER tenant_registry_permit_admissions_no_replace BEFORE INSERT ON tenant_registry_permit_admissions WHEN EXISTS(SELECT 1 FROM tenant_registry_permit_admissions WHERE tenant_id = NEW.tenant_id AND operation_id = NEW.operation_id OR permit_jti = NEW.permit_jti) BEGIN SELECT RAISE(ABORT, 'tenant registry permit admission replacement is forbidden'); END",
 };
 const REQUIRED_TABLES_SET = new Set(REQUIRED_TABLES);
 
@@ -189,6 +196,38 @@ export class TenantRegistry extends DurableObject {
             sql.exec(triggerSql);
           }
         }
+      }
+
+      if (version === 2) {
+        sql.exec(
+          "CREATE TABLE tenant_registry_permit_admissions (" +
+          "tenant_id TEXT NOT NULL, environment TEXT NOT NULL, operation_id TEXT NOT NULL, " +
+          "attempt_number INTEGER NOT NULL CHECK(attempt_number BETWEEN 1 AND 8), " +
+          "permit_jti TEXT NOT NULL UNIQUE, request_digest TEXT NOT NULL, " +
+          "tenant_revision INTEGER NOT NULL CHECK(tenant_revision > 0), " +
+          "pause_epoch INTEGER NOT NULL CHECK(pause_epoch >= 0), policy_version TEXT NOT NULL, " +
+          "permit_key_policy_revision INTEGER NOT NULL CHECK(permit_key_policy_revision > 0), " +
+          "event_id TEXT NOT NULL UNIQUE, created_at INTEGER NOT NULL, " +
+          "PRIMARY KEY(tenant_id, operation_id))",
+        );
+        sql.exec(
+          "INSERT OR IGNORE INTO tenant_registry_metadata(key, value) VALUES('pause_epoch', '0')",
+        );
+        sql.exec(
+          "INSERT OR IGNORE INTO tenant_registry_metadata(key, value) VALUES('permit_key_policy_revision', '1')",
+        );
+        for (const name of [
+          "tenant_registry_permit_admissions_no_update",
+          "tenant_registry_permit_admissions_no_delete",
+          "tenant_registry_permit_admissions_no_replace",
+        ]) {
+          sql.exec(REQUIRED_TRIGGER_SQL[name]);
+        }
+        sql.exec(
+          "INSERT INTO tenant_registry_schema_migrations(version, applied_at) VALUES(3, ?)",
+          Date.now(),
+        );
+        version = 3;
       }
 
       if (version !== SCHEMA_VERSION) throw new Error("TENANT_REGISTRY_SCHEMA_UNSUPPORTED");
@@ -800,6 +839,330 @@ export class TenantRegistry extends DurableObject {
     return result;
   }
 
+
+
+  async reservePermitAdmission({
+    tenantId,
+    expectedTenantRevision,
+    operationId,
+    attemptNumber,
+    permitJti,
+    pauseEpoch,
+    policyVersion,
+    permitKeyPolicyRevision,
+    requestDigest,
+    assertion,
+  }) {
+    const environment = this.env.TENANT_REGISTRY_ENVIRONMENT;
+    const nowMs = Date.now();
+    const identifier = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
+    if (typeof tenantId !== "string" || !identifier.test(tenantId) ||
+        typeof operationId !== "string" || !identifier.test(operationId) ||
+        !Number.isSafeInteger(expectedTenantRevision) || expectedTenantRevision < 1 ||
+        !Number.isSafeInteger(attemptNumber) || attemptNumber < 1 || attemptNumber > 8 ||
+        typeof permitJti !== "string" || !/^esp-[A-Za-z0-9._:-]{1,124}$/.test(permitJti) ||
+        !Number.isSafeInteger(pauseEpoch) || pauseEpoch < 0 ||
+        typeof policyVersion !== "string" || !identifier.test(policyVersion) ||
+        !Number.isSafeInteger(permitKeyPolicyRevision) || permitKeyPolicyRevision < 1 ||
+        typeof requestDigest !== "string" || !/^[a-f0-9]{64}$/.test(requestDigest) ||
+        typeof assertion !== "string" || assertion.length > 4096 ||
+        !Number.isSafeInteger(nowMs) || nowMs < 1) {
+      throw Object.assign(new Error("Tenant Registry permit admission request rejected."), {
+        code: "TENANT_REGISTRY_REQUEST_REJECTED",
+      });
+    }
+
+    const target = {
+      expectedTenantRevision,
+      operationId,
+      attemptNumber,
+      permitJti,
+      pauseEpoch,
+      policyVersion,
+      permitKeyPolicyRevision,
+      requestDigest,
+    };
+    const assertionKeys = this.env.TENANT_REGISTRY_ADMIN_ASSERTION_KEYS;
+    const assertionKeyPolicy = this.env.TENANT_REGISTRY_ADMIN_ASSERTION_KEY_POLICY;
+    if (typeof assertionKeys !== "string" || assertionKeys.length > 4096 ||
+        typeof assertionKeyPolicy !== "string" || assertionKeyPolicy.length > 4096) {
+      throw Object.assign(new Error("Tenant Registry permit-admission assertion policy is unavailable."), {
+        code: "TENANT_REGISTRY_ASSERTION_REJECTED",
+      });
+    }
+    const verified = await verifyTenantRegistryAssertion(
+      assertionKeys,
+      assertion,
+      {
+        subject: "tenant-registry-permit-admitter",
+        operation: "reservePermitAdmission",
+        environment,
+        tenantId,
+        target,
+        nowMs,
+      },
+      assertionKeyPolicy,
+    );
+
+    const operationIdentity = JSON.stringify({ environment, tenantId, operationId });
+    const operationIdentityDigest = new Uint8Array(await crypto.subtle.digest(
+      "SHA-256",
+      new TextEncoder().encode(operationIdentity),
+    ));
+    const changeId = "pa-" + Array.from(operationIdentityDigest,
+      byte => byte.toString(16).padStart(2, "0")).join("");
+    operationIdentityDigest.fill(0);
+    const aggregateId = tenantId + ":" + operationId;
+    const eventId = "tr-event-" + verified.jti;
+    const sql = this.ctx.storage.sql;
+    let result;
+
+    this.ctx.storage.transactionSync(() => {
+      const integrity = this.inspectIntegritySync();
+      if (!integrity.ready) {
+        throw Object.assign(new Error("Tenant Registry schema is not ready."), {
+          code: "TENANT_REGISTRY_SCHEMA_CORRUPT",
+        });
+      }
+      const storedEnvironment = sql.exec(
+        "SELECT value FROM tenant_registry_metadata WHERE key = 'environment'",
+      ).toArray()[0]?.value;
+      if (storedEnvironment !== environment) {
+        throw Object.assign(new Error("Tenant Registry environment mismatch."), {
+          code: "TENANT_REGISTRY_ENVIRONMENT_MISMATCH",
+        });
+      }
+
+      const existingJti = sql.exec(
+        "SELECT tenant_id, change_id, request_digest, event_id, result_json, operation " +
+        "FROM tenant_registry_assertion_jtis WHERE jti = ?",
+        verified.jti,
+      ).toArray()[0];
+      const existingRoot = sql.exec(
+        "SELECT * FROM tenant_registry_permit_admissions WHERE tenant_id = ? AND operation_id = ?",
+        tenantId,
+        operationId,
+      ).toArray()[0] ?? null;
+
+      const assertRootMatches = root => {
+        if (!root || root.environment !== environment ||
+            root.operation_id !== operationId ||
+            Number(root.attempt_number) !== attemptNumber ||
+            root.permit_jti !== permitJti ||
+            root.request_digest !== requestDigest ||
+            Number(root.tenant_revision) !== expectedTenantRevision ||
+            Number(root.pause_epoch) !== pauseEpoch ||
+            root.policy_version !== policyVersion ||
+            Number(root.permit_key_policy_revision) !== permitKeyPolicyRevision) {
+          throw Object.assign(new Error("Tenant Registry permit operation identity was reused with different content."), {
+            code: "TENANT_REGISTRY_PERMIT_REPLAY_CONFLICT",
+          });
+        }
+      };
+      const assertReceiptAndEvent = (root, receipt, event, resultJson) => {
+        if (!root || !receipt || !event ||
+            receipt.tenant_id !== tenantId ||
+            receipt.request_digest !== requestDigest ||
+            receipt.event_id !== root.event_id ||
+            receipt.result_json !== resultJson ||
+            event.event_id !== root.event_id ||
+            event.tenant_id !== tenantId ||
+            event.environment !== environment ||
+            event.aggregate_type !== "permit_admission" ||
+            event.aggregate_id !== aggregateId ||
+            Number(event.aggregate_revision) !== 1 ||
+            Number(event.tenant_revision) !== expectedTenantRevision ||
+            event.to_state !== "RESERVED" ||
+            event.request_digest !== requestDigest) {
+          throw Object.assign(new Error("Tenant Registry permit admission receipt or event is inconsistent."), {
+            code: "TENANT_REGISTRY_STATE_CORRUPT",
+          });
+        }
+      };
+
+      if (existingJti) {
+        if (existingJti.tenant_id !== tenantId ||
+            existingJti.change_id !== changeId ||
+            existingJti.request_digest !== verified.targetDigest ||
+            existingJti.operation !== "reservePermitAdmission" ||
+            !existingJti.event_id || !existingJti.result_json) {
+          throw Object.assign(new Error("Tenant Registry permit assertion JTI replay conflict."), {
+            code: "TENANT_REGISTRY_JTI_REPLAY_CONFLICT",
+          });
+        }
+        assertRootMatches(existingRoot);
+        const receipt = sql.exec(
+          "SELECT tenant_id, request_digest, event_id, result_json FROM tenant_registry_change_receipts WHERE change_id = ?",
+          changeId,
+        ).toArray()[0];
+        const event = sql.exec(
+          "SELECT event_id, aggregate_type, aggregate_id, aggregate_revision, tenant_id, environment, " +
+          "tenant_revision, to_state, request_digest FROM tenant_registry_events WHERE event_id = ?",
+          existingJti.event_id,
+        ).toArray()[0];
+        assertReceiptAndEvent(existingRoot, receipt, event, existingJti.result_json);
+        if (existingJti.event_id !== existingRoot.event_id ||
+            existingJti.result_json !== receipt.result_json) {
+          throw Object.assign(new Error("Tenant Registry permit JTI result is inconsistent."), {
+            code: "TENANT_REGISTRY_STATE_CORRUPT",
+          });
+        }
+        result = { ...JSON.parse(existingJti.result_json), replayed: true };
+        return;
+      }
+
+      if (existingRoot) {
+        assertRootMatches(existingRoot);
+        const receipt = sql.exec(
+          "SELECT tenant_id, request_digest, event_id, result_json FROM tenant_registry_change_receipts WHERE change_id = ?",
+          changeId,
+        ).toArray()[0];
+        const event = sql.exec(
+          "SELECT event_id, aggregate_type, aggregate_id, aggregate_revision, tenant_id, environment, " +
+          "tenant_revision, to_state, request_digest FROM tenant_registry_events WHERE event_id = ?",
+          existingRoot.event_id,
+        ).toArray()[0];
+        const priorJti = sql.exec(
+          "SELECT result_json FROM tenant_registry_assertion_jtis WHERE event_id = ? ORDER BY consumed_at LIMIT 1",
+          existingRoot.event_id,
+        ).toArray()[0];
+        if (!priorJti?.result_json) {
+          throw Object.assign(new Error("Tenant Registry permit admission has no assertion receipt."), {
+            code: "TENANT_REGISTRY_STATE_CORRUPT",
+          });
+        }
+        assertReceiptAndEvent(existingRoot, receipt, event, priorJti.result_json);
+        sql.exec(
+          "INSERT INTO tenant_registry_assertion_jtis(" +
+          "jti, issuer, subject, operation, key_id, issued_at, expires_at, consumed_at, " +
+          "tenant_id, change_id, request_digest, event_id, result_json) " +
+          "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+          verified.jti, "tenant-registry-control-plane", verified.subject,
+          verified.operation, verified.kid, verified.issuedAt, verified.expiresAt,
+          nowMs, tenantId, changeId, verified.targetDigest, existingRoot.event_id,
+          priorJti.result_json,
+        );
+        result = { ...JSON.parse(priorJti.result_json), replayed: true };
+        return;
+      }
+
+      const tenant = sql.exec(
+        "SELECT lifecycle_state, tenant_revision, policy_version FROM tenant_registry_tenants " +
+        "WHERE tenant_id = ? AND environment = ?",
+        tenantId,
+        environment,
+      ).toArray()[0];
+      if (!tenant || tenant.lifecycle_state !== "active") {
+        throw Object.assign(new Error("Tenant Registry lifecycle fence denies new permit admission."), {
+          code: "TENANT_REGISTRY_PERMIT_ADMISSION_CLOSED",
+        });
+      }
+      const currentTenantRevision = Number(tenant.tenant_revision);
+      if (!Number.isSafeInteger(currentTenantRevision) || currentTenantRevision < 1) {
+        throw Object.assign(new Error("Tenant Registry tenant revision is corrupt."), {
+          code: "TENANT_REGISTRY_STATE_CORRUPT",
+        });
+      }
+      if (currentTenantRevision !== expectedTenantRevision) {
+        throw Object.assign(new Error("Tenant Registry permit admission tenant revision is stale."), {
+          code: "TENANT_REGISTRY_REVISION_CONFLICT",
+        });
+      }
+      if (tenant.policy_version !== policyVersion) {
+        throw Object.assign(new Error("Tenant Registry permit admission policy version is stale."), {
+          code: "TENANT_REGISTRY_POLICY_VERSION_CONFLICT",
+        });
+      }
+      const currentPauseEpoch = Number(sql.exec(
+        "SELECT value FROM tenant_registry_metadata WHERE key = 'pause_epoch'",
+      ).toArray()[0]?.value);
+      if (!Number.isSafeInteger(currentPauseEpoch) || currentPauseEpoch < 0) {
+        throw Object.assign(new Error("Tenant Registry pause epoch is corrupt."), {
+          code: "TENANT_REGISTRY_STATE_CORRUPT",
+        });
+      }
+      if (currentPauseEpoch !== pauseEpoch) {
+        throw Object.assign(new Error("Tenant Registry permit admission pause epoch is stale."), {
+          code: "TENANT_REGISTRY_PAUSE_EPOCH_CONFLICT",
+        });
+      }
+      const currentPermitKeyPolicyRevision = Number(sql.exec(
+        "SELECT value FROM tenant_registry_metadata WHERE key = 'permit_key_policy_revision'",
+      ).toArray()[0]?.value);
+      if (!Number.isSafeInteger(currentPermitKeyPolicyRevision) ||
+          currentPermitKeyPolicyRevision < 1) {
+        throw Object.assign(new Error("Tenant Registry permit-key policy revision is corrupt."), {
+          code: "TENANT_REGISTRY_STATE_CORRUPT",
+        });
+      }
+      if (currentPermitKeyPolicyRevision !== permitKeyPolicyRevision) {
+        throw Object.assign(new Error("Tenant Registry permit-key policy revision is stale."), {
+          code: "TENANT_REGISTRY_PERMIT_KEY_POLICY_CONFLICT",
+        });
+      }
+
+      const catalogRevision = Number(sql.exec(
+        "SELECT value FROM tenant_registry_metadata WHERE key = 'catalog_revision'",
+      ).toArray()[0]?.value);
+      if (!Number.isSafeInteger(catalogRevision) || catalogRevision < 0) {
+        throw Object.assign(new Error("Tenant Registry catalog revision is corrupt."), {
+          code: "TENANT_REGISTRY_STATE_CORRUPT",
+        });
+      }
+      const baseResult = {
+        accepted: true,
+        tenantId,
+        environment,
+        operationId,
+        attemptNumber,
+        permitJti,
+        requestDigest,
+        tenantRevision: currentTenantRevision,
+        pauseEpoch: currentPauseEpoch,
+        policyVersion,
+        permitKeyPolicyRevision,
+        admissionId: changeId,
+        eventId,
+      };
+      const resultJson = JSON.stringify(baseResult);
+      sql.exec(
+        "INSERT INTO tenant_registry_permit_admissions(" +
+        "tenant_id, environment, operation_id, attempt_number, permit_jti, request_digest, " +
+        "tenant_revision, pause_epoch, policy_version, permit_key_policy_revision, event_id, created_at) " +
+        "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        tenantId, environment, operationId, attemptNumber, permitJti, requestDigest,
+        currentTenantRevision, currentPauseEpoch, policyVersion, permitKeyPolicyRevision,
+        eventId, nowMs,
+      );
+      sql.exec(
+        "INSERT INTO tenant_registry_events(" +
+        "event_id, aggregate_type, aggregate_id, aggregate_revision, tenant_id, environment, " +
+        "event_type, from_state, to_state, catalog_revision, tenant_revision, " +
+        "actor_or_service_identity, assertion_jti, reason_code, request_digest, policy_version, created_at) " +
+        "VALUES(?, 'permit_admission', ?, 1, ?, ?, 'tenant.permit.admission.reserved', NULL, 'RESERVED', ?, ?, ?, ?, " +
+        "'permit_admission_reserved', ?, ?, ?)",
+        eventId, aggregateId, tenantId, environment, catalogRevision, currentTenantRevision,
+        verified.subject, verified.jti, requestDigest, policyVersion, nowMs,
+      );
+      sql.exec(
+        "INSERT INTO tenant_registry_change_receipts(" +
+        "change_id, tenant_id, request_digest, event_id, result_json, created_at) " +
+        "VALUES(?, ?, ?, ?, ?, ?)",
+        changeId, tenantId, verified.targetDigest, eventId, resultJson, nowMs,
+      );
+      sql.exec(
+        "INSERT INTO tenant_registry_assertion_jtis(" +
+        "jti, issuer, subject, operation, key_id, issued_at, expires_at, consumed_at, " +
+        "tenant_id, change_id, request_digest, event_id, result_json) " +
+        "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        verified.jti, "tenant-registry-control-plane", verified.subject,
+        verified.operation, verified.kid, verified.issuedAt, verified.expiresAt,
+        nowMs, tenantId, changeId, verified.targetDigest, eventId, resultJson,
+      );
+      result = { ...baseResult, replayed: false };
+    });
+    return result;
+  }
 
   getTenant(tenantId) {
     if (typeof tenantId !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(tenantId)) {

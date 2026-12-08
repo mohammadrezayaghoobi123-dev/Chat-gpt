@@ -243,6 +243,12 @@ export class TenantRegistry extends DurableObject {
       }
 
       if (version === 3) {
+        const legacyAdmissionCount = Number(sql.exec(
+          "SELECT COUNT(*) AS count FROM tenant_registry_permit_admissions",
+        ).one().count);
+        if (legacyAdmissionCount !== 0) {
+          throw new Error("TENANT_REGISTRY_SCHEMA_MIGRATION_REQUIRES_OPERATOR_RECONCILIATION");
+        }
         sql.exec(
           "ALTER TABLE tenant_registry_tenants ADD COLUMN pause_epoch INTEGER NOT NULL DEFAULT 0",
         );
@@ -286,7 +292,9 @@ export class TenantRegistry extends DurableObject {
     // Corruption is a not-ready state, not an exception or a partial health result.
     if (schemaObjects.missingTables.length > 0 ||
         schemaObjects.missingTriggers.length > 0 ||
-        schemaObjects.invalidTriggers.length > 0) {
+        schemaObjects.invalidTriggers.length > 0 ||
+        schemaObjects.missingIndexes.length > 0 ||
+        schemaObjects.invalidIndexes.length > 0) {
       return evaluateTenantRegistryIntegrity({
         schemaObjects,
         schemaVersion: null,

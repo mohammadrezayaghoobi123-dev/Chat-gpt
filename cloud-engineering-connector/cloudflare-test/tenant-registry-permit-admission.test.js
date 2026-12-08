@@ -45,6 +45,11 @@ async function registerTenant(stub, tenantId) {
   });
 }
 
+async function setupTenant(stub, tenantId) {
+  await configure(stub);
+  await registerTenant(stub, tenantId);
+}
+
 async function reserve(stub, {
   tenantId,
   expectedTenantRevision = 1,
@@ -108,8 +113,7 @@ async function admissionCounts(stub, tenantId) {
 describe("TenantRegistry permit admission fence", () => {
   it("creates one durable admission root for an active tenant at the expected revision", async () => {
     const stub = env.TENANT_REGISTRY.get(env.TENANT_REGISTRY.idFromName("permit-active-admission"));
-    await configure(stub);
-    await registerTenant(stub, "tenant-permit-001");
+    await setupTenant(stub, "tenant-permit-001");
 
     const result = await reserve(stub, { tenantId: "tenant-permit-001" });
 
@@ -153,8 +157,7 @@ describe("TenantRegistry permit admission fence", () => {
 
   it("rejects new permit admission after the tenant enters suspending", async () => {
     const stub = env.TENANT_REGISTRY.get(env.TENANT_REGISTRY.idFromName("permit-suspending-denied"));
-    await configure(stub);
-    await registerTenant(stub, "tenant-permit-002");
+    await setupTenant(stub, "tenant-permit-002");
     await runInDurableObject(stub, instance => {
       instance.ctx.storage.sql.exec(
         "UPDATE tenant_registry_tenants SET lifecycle_state = 'suspending', tenant_revision = 2 WHERE tenant_id = ?",
@@ -177,8 +180,7 @@ describe("TenantRegistry permit admission fence", () => {
 
   it("rejects a stale tenant revision without creating an admission root", async () => {
     const stub = env.TENANT_REGISTRY.get(env.TENANT_REGISTRY.idFromName("permit-stale-revision"));
-    await configure(stub);
-    await registerTenant(stub, "tenant-permit-003");
+    await setupTenant(stub, "tenant-permit-003");
 
     await expect(reserve(stub, {
       tenantId: "tenant-permit-003",
@@ -195,8 +197,7 @@ describe("TenantRegistry permit admission fence", () => {
 
   it("returns the original admission root for an exact operation replay and rejects substituted reuse", async () => {
     const stub = env.TENANT_REGISTRY.get(env.TENANT_REGISTRY.idFromName("permit-idempotent-replay"));
-    await configure(stub);
-    await registerTenant(stub, "tenant-permit-004");
+    await setupTenant(stub, "tenant-permit-004");
 
     const first = await reserve(stub, { tenantId: "tenant-permit-004" });
     const replay = await reserve(stub, { tenantId: "tenant-permit-004" });
@@ -227,8 +228,7 @@ describe("TenantRegistry permit admission fence", () => {
 
   it("holds one unresolved operation per tenant, type, and scheduler namespace across windows", async () => {
     const stub = env.TENANT_REGISTRY.get(env.TENANT_REGISTRY.idFromName("permit-scope-fence"));
-    await configure(stub);
-    await registerTenant(stub, "tenant-permit-scope");
+    await setupTenant(stub, "tenant-permit-scope");
 
     const first = await reserve(stub, {
       tenantId: "tenant-permit-scope",
@@ -252,8 +252,7 @@ describe("TenantRegistry permit admission fence", () => {
 
   it("serializes permit admission against the active-to-suspending lifecycle fence", async () => {
     const stub = env.TENANT_REGISTRY.get(env.TENANT_REGISTRY.idFromName("permit-lifecycle-race"));
-    await configure(stub);
-    await registerTenant(stub, "tenant-permit-race");
+    await setupTenant(stub, "tenant-permit-race");
 
     const permitTarget = {
       expectedTenantRevision: 1,

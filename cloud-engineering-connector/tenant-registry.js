@@ -60,6 +60,23 @@ function normalizeSchemaSql(value) {
   return String(value ?? "").replace(/\s+/g, " ").trim().replace(/;$/, "").toLowerCase();
 }
 
+async function deriveOperationId(environment, tenantId, operationType, schedulerNamespace, scheduledWindow) {
+  const identity = JSON.stringify({
+    environment,
+    tenantId,
+    operationType,
+    schedulerNamespace,
+    scheduledWindow,
+  });
+  const digest = new Uint8Array(await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(identity),
+  ));
+  const hex = Array.from(digest, byte => byte.toString(16).padStart(2, "0")).join("");
+  digest.fill(0);
+  return "op-" + hex;
+}
+
 export function inspectTenantRegistrySchemaObjects(objects) {
   const byName = new Map(objects.map(object => [object.name, object]));
   const missingTables = REQUIRED_TABLES.filter(name => byName.get(name)?.type !== "table");
@@ -905,6 +922,8 @@ export class TenantRegistry extends DurableObject {
 
   async reservePermitAdmission({
     tenantId,
+    projectId,
+    taskId,
     expectedTenantRevision,
     operationType,
     schedulerNamespace,
@@ -921,6 +940,8 @@ export class TenantRegistry extends DurableObject {
     const nowMs = Date.now();
     const identifier = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
     if (typeof tenantId !== "string" || !identifier.test(tenantId) ||
+        typeof projectId !== "string" || !identifier.test(projectId) ||
+        typeof taskId !== "string" || !identifier.test(taskId) ||
         typeof operationType !== "string" || !identifier.test(operationType) ||
         typeof schedulerNamespace !== "string" || !identifier.test(schedulerNamespace) ||
         typeof scheduledWindow !== "string" || !identifier.test(scheduledWindow) ||
@@ -940,6 +961,8 @@ export class TenantRegistry extends DurableObject {
 
     const target = {
       expectedTenantRevision,
+      projectId,
+      taskId,
       operationType,
       schedulerNamespace,
       scheduledWindow,
@@ -972,21 +995,10 @@ export class TenantRegistry extends DurableObject {
       assertionKeyPolicy,
     );
 
-    const operationIdentity = JSON.stringify({
-      environment,
-      tenantId,
-      operationType,
-      schedulerNamespace,
-      scheduledWindow,
-    });
-    const operationIdentityDigest = new Uint8Array(await crypto.subtle.digest(
-      "SHA-256",
-      new TextEncoder().encode(operationIdentity),
-    ));
-    const operationDigest = Array.from(operationIdentityDigest,
-      byte => byte.toString(16).padStart(2, "0")).join("");
-    operationIdentityDigest.fill(0);
-    const operationId = "op-" + operationDigest;
+    const operationId = await deriveOperationId(
+      environment, tenantId, operationType, schedulerNamespace, scheduledWindow,
+    );
+    const operationDigest = operationId.slice(3);
     const changeId = "pa-" + operationDigest;
     const aggregateId = tenantId + ":" + operationId;
     const eventId = "tr-event-" + verified.jti;
@@ -1031,6 +1043,8 @@ export class TenantRegistry extends DurableObject {
             root.operation_type !== operationType ||
             root.scheduler_namespace !== schedulerNamespace ||
             root.scheduled_window !== scheduledWindow ||
+            root.project_id !== projectId ||
+            root.task_id !== taskId ||
             Number(root.attempt_number) !== attemptNumber ||
             root.permit_jti !== permitJti ||
             root.request_digest !== requestDigest ||
@@ -1195,15 +1209,20 @@ export class TenantRegistry extends DurableObject {
         });
       }
       const scopeRoot = sql.exec(
-        "SELECT operation_id FROM tenant_registry_permit_admissions " +
+        "SELECT operation_id FROM tenant_registry_operation_scope_locks " +
         "WHERE tenant_id = ? AND operation_type = ? AND scheduler_namespace = ?",
         tenantId,
         operationType,
         schedulerNamespace,
       ).toArray()[0] ?? null;
-      if (scopeRoot && scopeRoot.operation_id !== operationId) {
-        throw Object.assign(new Error("Tenant Registry operation scope already has an unresolved admission root."), {
-          code: "TENANT_REGISTRY_OPERATION_SCOPE_BUSY",
+      if (scopeRoot) {
+        if (scopeRoot.operation_id !== operationId) {
+          throw Object.assign(new Error("Tenant Registry operation scope already has an unresolved admission root."), {
+            code: "TENANT_REGISTRY_OPERATION_SCOPE_BUSY",
+          });
+        }
+        throw Object.assign(new Error("Tenant Registry scope lock exists without its immutable admission root."), {
+          code: "TENANT_REGISTRY_STATE_CORRUPT",
         });
       }
 
@@ -1213,6 +1232,8 @@ export class TenantRegistry extends DurableObject {
         environment,
         operationId,
         operationType,
+        projectId,
+        taskId,
         schedulerNamespace,
         scheduledWindow,
         attemptNumber,
@@ -1231,12 +1252,12 @@ export class TenantRegistry extends DurableObject {
       sql.exec(
         "INSERT INTO tenant_registry_permit_admissions(" +
         "tenant_id, environment, operation_id, operation_type, scheduler_namespace, scheduled_window, " +
-        "attempt_number, permit_jti, request_digest, tenant_revision, pause_epoch, policy_version, " +
-        "permit_key_policy_revision, event_id, created_at) " +
-        "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "task_id, project_id, attempt_number, permit_jti, request_digest, tenant_revision, pause_epoch, " +
+        "policy_version, permit_key_policy_revision, event_id, created_at) " +
+        "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         tenantId, environment, operationId, operationType, schedulerNamespace, scheduledWindow,
-        attemptNumber, permitJti, requestDigest, currentTenantRevision, currentPauseEpoch,
-        policyVersion, permitKeyPolicyRevision, eventId, nowMs,
+        taskId, projectId, attemptNumber, permitJti, requestDigest, currentTenantRevision,
+        currentPauseEpoch, policyVersion, permitKeyPolicyRevision, eventId, nowMs,
       );
       sql.exec(
         "INSERT INTO tenant_registry_events(" +
@@ -1255,7 +1276,13 @@ export class TenantRegistry extends DurableObject {
         changeId, tenantId, verified.targetDigest, eventId, resultJson, nowMs,
       );
       consumeJti(eventId, resultJson);
-      result = { ...baseResult, replayed: false };
+      sql.exec(
+        "INSERT INTO tenant_registry_operation_scope_locks(" +
+        "tenant_id, environment, operation_type, scheduler_namespace, operation_id, created_at) " +
+        "VALUES(?, ?, ?, ?, ?, ?)",
+        tenantId, environment, operationType, schedulerNamespace, operationId, nowMs,
+      );
+      result = { ...baseResult, replayed: false, scopeLocked: true };
     });
     return result;
   }

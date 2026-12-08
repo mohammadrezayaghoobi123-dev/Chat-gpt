@@ -208,7 +208,7 @@ describe("OrchestratorLedger terminal task receipts", () => {
     const stub = env.ORCHESTRATOR_LEDGER.get(
       env.ORCHESTRATOR_LEDGER.idFromName("terminal-task-receipt"),
     );
-    await stub.getHealth();
+    // runInDurableObject below initializes the SQLite-backed Durable Object.
 
     const now = Date.now();
     const taskId = "task-terminal-receipt-001";

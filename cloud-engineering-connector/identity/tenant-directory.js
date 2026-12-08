@@ -1282,6 +1282,14 @@ export class TenantDirectory extends DurableObject {
       operationPayload,
       nowMs,
     );
+    const namespaceTenantId = this.ctx.id?.name;
+    if (typeof namespaceTenantId !== "string" ||
+        namespaceTenantId !== verified.tenantId) {
+      throw fail(
+        "TENANT_DIRECTORY_NAMESPACE_MISMATCH",
+        "Registry permit tenant does not match this named TenantDirectory Durable Object.",
+      );
+    }
     let result;
     this.ctx.storage.transactionSync(() => {
       const sql = this.ctx.storage.sql;

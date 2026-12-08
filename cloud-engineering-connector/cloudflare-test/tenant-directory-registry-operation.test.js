@@ -423,6 +423,11 @@ describe("TenantDirectory Registry operation acceptance", () => {
       keyPair,
       tenantId: permitTenantId,
     });
+    const actualNamespaceName = await runInDurableObject(
+      stub,
+      instance => instance.ctx.id?.name ?? null,
+    );
+    expect(actualNamespaceName).toBe(namespaceTenantId);
 
     const outcome = await runInDurableObject(stub, async instance => {
       try {

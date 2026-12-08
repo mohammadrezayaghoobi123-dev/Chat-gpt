@@ -1,0 +1,152 @@
+import { env } from "cloudflare:workers";
+import { runInDurableObject } from "cloudflare:test";
+import { describe, expect, it } from "vitest";
+import { createTenantRegistryAssertion } from "../identity/tenant-registry-assertion.js";
+
+const keys = { registryA: "c".repeat(64) };
+const keyPolicy = { activeKid: "registryA", verifyOnlyUntil: {} };
+const digest = "d".repeat(64);
+
+async function configure(stub) {
+  await runInDurableObject(stub, instance => {
+    instance.env.TENANT_REGISTRY_ADMIN_ASSERTION_KEYS = JSON.stringify(keys);
+    instance.env.TENANT_REGISTRY_ADMIN_ASSERTION_KEY_POLICY = JSON.stringify(keyPolicy);
+  });
+}
+
+async function assertion(operation, tenantId, target) {
+  return createTenantRegistryAssertion(keys, "registryA", {
+    subject: "tenant-registry-provisioner",
+    operation,
+    environment: "staging",
+    tenantId,
+    target,
+    nowMs: Date.now(),
+  });
+}
+
+async function registerActiveTenant(stub, tenantId) {
+  const changeId = "register-" + tenantId;
+  const target = {
+    changeId,
+    lifecycleState: "pending",
+    policyVersion: "policy-v1",
+    namespaceBindingDigest: digest,
+  };
+  await stub.registerTenant({
+    tenantId,
+    changeId,
+    policyVersion: target.policyVersion,
+    namespaceBindingDigest: digest,
+    assertion: await assertion("registerTenant", tenantId, target),
+  });
+  await runInDurableObject(stub, instance => {
+    instance.ctx.storage.sql.exec(
+      "UPDATE tenant_registry_tenants SET lifecycle_state = 'active' WHERE tenant_id = ?",
+      tenantId,
+    );
+  });
+}
+
+describe("TenantRegistry lifecycle fence", () => {
+  it("atomically moves active to suspending with revision, JTI, receipt, and audit", async () => {
+    const stub = env.TENANT_REGISTRY.get(env.TENANT_REGISTRY.idFromName("lifecycle-suspend-atomic"));
+    await configure(stub);
+    await registerActiveTenant(stub, "tenant-lifecycle-001");
+    const target = {
+      changeId: "suspend-tenant-001",
+      expectedTenantRevision: 1,
+      targetState: "suspending",
+      reasonCode: "owner_requested",
+    };
+    const token = await assertion("transitionTenant", "tenant-lifecycle-001", target);
+    const result = await stub.transitionTenant({
+      tenantId: "tenant-lifecycle-001",
+      expectedTenantRevision: 1,
+      changeId: target.changeId,
+      targetState: target.targetState,
+      reasonCode: target.reasonCode,
+      assertion: token,
+    });
+
+    expect(result).toMatchObject({
+      tenantId: "tenant-lifecycle-001",
+      lifecycleState: "suspending",
+      tenantRevision: 2,
+      catalogRevision: 2,
+      replayed: false,
+    });
+    expect(await stub.getTenant("tenant-lifecycle-001")).toMatchObject({
+      lifecycle_state: "suspending",
+      tenant_revision: 2,
+    });
+    expect(await stub.getAuditEvents("tenant-lifecycle-001")).toHaveLength(2);
+  });
+
+  it("rejects stale revisions without consuming the assertion or mutating state", async () => {
+    const stub = env.TENANT_REGISTRY.get(env.TENANT_REGISTRY.idFromName("lifecycle-stale-revision"));
+    await configure(stub);
+    await registerActiveTenant(stub, "tenant-lifecycle-002");
+    const target = {
+      changeId: "suspend-stale-002",
+      expectedTenantRevision: 0,
+      targetState: "suspending",
+      reasonCode: "owner_requested",
+    };
+    const token = await assertion("transitionTenant", "tenant-lifecycle-002", target);
+    const code = await runInDurableObject(stub, async instance => {
+      try {
+        await instance.transitionTenant({
+          tenantId: "tenant-lifecycle-002",
+          expectedTenantRevision: 0,
+          changeId: target.changeId,
+          targetState: target.targetState,
+          reasonCode: target.reasonCode,
+          assertion: token,
+        });
+        return null;
+      } catch (error) {
+        return error.code ?? null;
+      }
+    });
+    expect(code).toBe("TENANT_REGISTRY_REVISION_CONFLICT");
+    expect(await stub.getTenant("tenant-lifecycle-002")).toMatchObject({
+      lifecycle_state: "active",
+      tenant_revision: 1,
+    });
+    expect(await stub.getAuditEvents("tenant-lifecycle-002")).toHaveLength(1);
+  });
+
+  it("does not allow a direct active-to-suspended transition that bypasses the fence", async () => {
+    const stub = env.TENANT_REGISTRY.get(env.TENANT_REGISTRY.idFromName("lifecycle-no-bypass"));
+    await configure(stub);
+    await registerActiveTenant(stub, "tenant-lifecycle-003");
+    const target = {
+      changeId: "suspend-direct-003",
+      expectedTenantRevision: 1,
+      targetState: "suspended",
+      reasonCode: "owner_requested",
+    };
+    const token = await assertion("transitionTenant", "tenant-lifecycle-003", target);
+    const code = await runInDurableObject(stub, async instance => {
+      try {
+        await instance.transitionTenant({
+          tenantId: "tenant-lifecycle-003",
+          expectedTenantRevision: 1,
+          changeId: target.changeId,
+          targetState: target.targetState,
+          reasonCode: target.reasonCode,
+          assertion: token,
+        });
+        return null;
+      } catch (error) {
+        return error.code ?? null;
+      }
+    });
+    expect(code).toBe("TENANT_REGISTRY_TRANSITION_REJECTED");
+    expect(await stub.getTenant("tenant-lifecycle-003")).toMatchObject({
+      lifecycle_state: "active",
+      tenant_revision: 1,
+    });
+  });
+});

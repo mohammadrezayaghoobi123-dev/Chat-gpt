@@ -663,16 +663,16 @@ Each phase must be a separately reviewable change with a defined diff, test evid
 
 ## 18. Residual risks and explicit unknowns
 
-The following cannot be considered resolved until Stage 2 or implementation tests provide evidence:
+The following remain unresolved after the Stage 2 evidence recorded in Section 21:
 
-- GitHub's exact workflow-source behavior for the selected event and repository context.
-- Whether required checks can be bound to a specific trusted producer in this repository's effective rules.
-- Whether organization-level rules or bypass permissions affect the target branch.
-- Whether Merge Queue is available and what candidate semantics apply.
-- Exact token permissions and secret availability for all relevant event types.
-- Git and scanner resource limits appropriate for repository history.
-- Compatibility of the trusted validator with current PR policy and manifest formats.
-- Operational ownership and key lifecycle if Option B is selected.
+- Exact repository event-policy behavior for `pull_request_target` and whether that event is allowed for this public repository.
+- Whether a dedicated GitHub App can be registered/installed with the minimum required permissions and publish the independent required Check Run under its own App identity.
+- Whether the proposed independent App check can be made the effective required check through the current Branch Protection API and ruleset configuration, including a controlled same-name/different-producer test.
+- TOCTOU behavior when the PR head changes after a successful evaluation but before merge, plus stale-run, rerun, cancellation, and duplicate-delivery handling.
+- Fork-originated PR behavior and exact effective token/secret permissions for each event type; the current Gitleaks PR chain is same-repository.
+- Merge Queue availability and enablement. The inspected active ruleset has no merge-queue rule, and the two Gitleaks workflows do not subscribe to `merge_group`.
+- Git object acquisition, hostile repository parsing, scanner resource limits, and compatibility tests under the exact intended trusted runtime.
+- Operational ownership, App private-key custody, rotation, incident response, and cost for an independent evaluator.
 
 Residual risk of compromised protected Base, GitHub platform, or authorized maintainer credentials remains outside the PR-data isolation boundary and requires separate governance.
 
@@ -680,11 +680,11 @@ Residual risk of compromised protected Base, GitHub platform, or authorized main
 
 ### Current decision
 
-- Architecture A: OPEN; investigation candidate.
-- Architecture B: OPEN; investigation candidate.
-- Architecture C: OPEN; complementary candidate.
-- Final architecture selection: DEFERRED until Stage 2 evidence.
-- pull_request_target: possible event mechanism only; not pre-approved and not sufficient by itself.
+- Architecture A — trusted GitHub Actions orchestrator: viable only when anchored to the protected Base and when it publishes through an independent trusted App identity. A GitHub-Actions-only Check Run is not accepted as the sole merge-gate authority because PR-controlled workflows can also produce checks under the same GitHub Actions App identity.
+- Architecture B — independent GitHub App evaluator/publisher: leading primary candidate. It remains unselected pending least-privilege installation, exact-SHA evaluation, independent Check Run publication, and hostile cross-producer tests.
+- Architecture C — protected integration gate / Merge Queue: complementary candidate only. It is not a substitute for trusted evaluation and remains unverified for this repository.
+- Final architecture selection: DEFERRED until all P0 capability tests pass.
+- `pull_request_target`: possible event mechanism only; not pre-approved. It may be used only if the event policy allows it, the workflow source is trusted, PR content remains data-only, and no untrusted PR code or artifact is executed in the privileged context.
 - Implementation: NOT AUTHORIZED.
 - PR creation: NOT AUTHORIZED.
 - Repository rules mutation: NOT AUTHORIZED.
@@ -715,4 +715,85 @@ Residual risk of compromised protected Base, GitHub platform, or authorized main
 - [x] GitHub validation tasks have concrete outputs and stop conditions.
 - [x] Runtime limits are deferred until measurement rather than invented.
 - [x] Implementation and production actions remain unauthorized.
-- [x] No claim is made that branch protection, required-check identity, or Merge Queue behavior has been verified.
+- [x] Branch Protection and repository Ruleset settings were read through the authenticated Windows user session.
+- [x] The required-status-checks endpoint returned an explicit 404 stating that status checks are not enabled; the active Ruleset contains no required-status-check rule.
+- [x] Repository-level Actions permissions, default workflow permissions, fork approval policy, and SHA-pinning policy were read.
+- [x] Current PR #613, #616, and #617 states and exact head SHAs were refreshed; current check runs for PR #617 were queried on its exact head.
+- [ ] Independent App identity binding and same-name/different-producer behavior have not been configured or adversarially tested.
+- [ ] TOCTOU, fork-specific, stale-result, and merge-queue tests have not been run.
+- [ ] The exact `pull_request_target` event policy remains unknown.
+
+## 21. Stage 2 evidence record — 2026-12-08
+
+### Evidence method and scope
+
+- Repository: `mohammadrezayaghoobi123-dev/Chat-gpt` (public repository).
+- Target branch: `main`.
+- Read path: authenticated GitHub CLI in the interactive Windows user session `DESKTOP-28HGRFT\\Mohammad`; SentinelX runs as `SYSTEM` in Session 0 and does not share the user's GitHub CLI credential store.
+- All repository and settings calls in this record were GET/read-only. No branch protection, ruleset, Actions setting, workflow, secret, PR state, branch ref, or deployment was changed.
+- GitHub REST API results were cross-checked against the workflow files at the exact PR #617 head.
+
+### GHV-01 — Repository governance: VERIFIED
+
+- The repository default branch is `main`.
+- `GET /repos/{owner}/{repo}/rulesets?includes_parents=true` returned one applicable repository ruleset: ID `26740429`, name `main`, enforcement `active`, matching `refs/heads/main`.
+- Ruleset rules: `deletion`, `non_fast_forward`, and `pull_request`. Its pull-request parameters specify zero required approving reviews, stale-review dismissal on push, required review-thread resolution, and no bypass actors. The API reports `current_user_can_bypass: never`.
+- Branch Protection reports administrator enforcement enabled, force pushes disabled, branch deletion disabled, and required conversation resolution enabled.
+- The dedicated Branch Protection subresource `GET /branches/main/protection/required_status_checks` returned HTTP 404 with `Required status checks not enabled`. No required-status-check rule appears in ruleset ID `26740429`.
+- The dedicated Branch Protection subresource `GET /branches/main/protection/required_pull_request_reviews` returned `required_approving_review_count: 1`, `dismiss_stale_reviews: false`, `require_code_owner_reviews: false`, and `require_last_push_approval: false`. The aggregate protection response omitted this nested object; the dedicated subresource is retained as the evidence for its value.
+- Therefore, the observed governance requires a pull request, one Branch Protection approval, and conversation resolution, but does not require any status check to pass before merging. The zero-review Ruleset parameter and one-review Branch Protection subresource are recorded separately and are not treated as cancelling each other.
+
+### GHV-02 — Workflow provenance and event semantics: VERIFIED
+
+- At exact PR #617 head `9aaee5da026d3155ba857549fd9323db2412add4`, `.github/workflows/secret-history-scan.yml` has blob SHA `1540b07050822ab0f23edd565deb88d6a59ad048`; it subscribes to `pull_request`, `push` on `main`, and a weekly schedule.
+- The workflow uses the default checkout ref and then runs test modules and Python scripts from the checked-out repository tree. Its actions are pinned to full commit SHAs, but this does not change the provenance of the workflow file or the checked-out scripts.
+- GitHub documents that `pull_request` uses the PR merge branch for `GITHUB_REF` and the merge-branch commit for `GITHUB_SHA`. The actual PR #616 run `47923735040` executed the changed PR-controlled workflow revision, providing direct repository evidence of the self-modifying control boundary.
+- The workflow currently declares `permissions: contents: read`, passes `GITHUB_TOKEN` to Gitleaks, and disables Gitleaks comments and artifact upload. These facts do not make the workflow definition immutable.
+
+### GHV-03 — Check identity and merge enforcement: PARTIAL / BLOCKED
+
+- Main has no required status checks in the dedicated Branch Protection endpoint or the inspected active Ruleset. Current Gitleaks success is therefore evidence of execution on a SHA, not an enforced merge prerequisite.
+- PR #617 is currently open and Draft at head `9aaee5da026d3155ba857549fd9323db2412add4`. Its exact-head Check Runs include a successful `Gitleaks PR diff and all fetched refs` check and two successful `allowlist-integrity` runs. The two integrity runs correspond to the workflow's `push` and `pull_request` triggers.
+- The inspected Gitleaks checks are published by the GitHub Actions App. GitHub supports binding a required status check to an expected App ID, but binding to the shared GitHub Actions App alone does not distinguish a trusted Base workflow from another PR-controlled workflow that also runs under GitHub Actions.
+- No independent App has been registered or installed, no required check has been configured, and no controlled same-name/different-producer spoof test has been executed. GHV-03 is therefore not complete.
+
+### GHV-04 — Fork and permission semantics: PARTIAL
+
+- Repository Actions permissions: enabled; `allowed_actions: all`; `sha_pinning_required: false`.
+- Default workflow permissions: `read`; `can_approve_pull_request_reviews: false`.
+- Fork PR approval policy: `first_time_contributors`.
+- The two inspected Gitleaks workflow files declare `permissions: contents: read`; the full-history workflow passes `GITHUB_TOKEN` to Gitleaks. These are current workflow declarations, while the repository-level `read` value is a default and is not treated as a proven upper bound for all possible workflow declarations.
+- PRs #613, #616, and #617 are same-repository PRs. No fork-originated test was run. The repository event-policy behavior for `pull_request_target` was not exposed by the attempted repository API route and remains UNKNOWN.
+
+### GHV-05 — Event lifecycle and race behavior: PARTIAL
+
+- Refreshed PR metadata:
+  - #613: open, Draft, head `7e9f5d0db30dd32255bbe5afc58fb87548880ed3`, base `main`.
+  - #616: open, Draft, head `954ee26097d115cd079ffdfa2677a28d42035122`, base PR #613's branch.
+  - #617: open, Draft, head `9aaee5da026d3155ba857549fd9323db2412add4`, base PR #616's branch.
+- All three remain unmerged. PR #617's Gitleaks and allowlist-integrity checks were queried against its exact current head SHA and were successful.
+- No update-after-success/before-merge TOCTOU test, stale-result acceptance test, cancellation race, duplicate-delivery replay, or ambiguous-publication recovery test was run.
+
+### GHV-06 — Merge Queue capability: UNKNOWN / NOT OBSERVED
+
+- The inspected active Ruleset contains no merge-queue rule.
+- Neither `.github/workflows/secret-history-scan.yml` nor `.github/workflows/gitleaks-allowlist-integrity.yml` declares a `merge_group` trigger.
+- Merge Queue plan availability and any separate enablement state were not proven. If Merge Queue is later adopted as a gate, its candidate checks must be triggered and validated on `merge_group` SHAs.
+
+### GHV-07 — Preliminary architecture assessment: FINAL SELECTION DEFERRED
+
+| Option | Evidence-based assessment | Current disposition |
+|---|---|---|
+| A — trusted GitHub Actions orchestrator | PR-controlled `pull_request` workflow provenance is not a trust anchor. A Base-anchored workflow is viable for trusted orchestration, but the shared GitHub Actions App identity is insufficient as the sole independent Check publisher. | Conditional; not sufficient alone |
+| B — independent GitHub App evaluator/publisher | Can provide a distinct App identity and a separately bindable Check Run. The GitHub API supports expected-source/App binding, but App installation, least-privilege permissions, exact-SHA lifecycle, and spoof tests remain unverified. | Leading primary candidate; not selected |
+| C — protected integration gate / Merge Queue | Can revalidate the merge candidate and reduce integration races, but it does not establish evaluator trust by itself. Queue availability and merge-group behavior remain unverified. | Complementary candidate; not selected |
+
+The provisional direction is B as the independent merge-gate identity, with A available as a protected orchestration mechanism and C considered as a later integration layer. This is not a final architecture decision and does not authorize implementation.
+
+### Primary evidence and official references
+
+- Repository governance API: `GET /repos/{owner}/{repo}/rulesets?includes_parents=true`, `GET /repos/{owner}/{repo}/rulesets/26740429`, `GET /repos/{owner}/{repo}/branches/main/protection`, and its `required_status_checks` and `required_pull_request_reviews` subresources.
+- Actions settings API: `GET /repos/{owner}/{repo}/actions/permissions`, `.../actions/permissions/workflow`, and `.../actions/permissions/fork-pr-contributor-approval`.
+- PR metadata and current checks: `GET /repos/{owner}/{repo}/pulls/{613,616,617}` and `GET /repos/{owner}/{repo}/commits/9aaee5da026d3155ba857549fd9323db2412add4/check-runs`.
+- GitHub documentation: [Branch protection and required status checks](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches), [Branch-protection REST API](https://docs.github.com/en/rest/branches/branch-protection), [Actions permissions REST API](https://docs.github.com/en/rest/actions/permissions), [pull_request event semantics](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows), [secure use of pull_request_target](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target), and [Merge Queue / merge_group checks](https://docs.github.com/en/enterprise-cloud@latest/pull-requests/how-tos/merge-and-close-pull-requests/troubleshooting-required-status-checks).
+

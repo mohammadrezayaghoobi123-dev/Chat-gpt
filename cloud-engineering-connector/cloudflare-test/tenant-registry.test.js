@@ -64,8 +64,6 @@ describe("TenantRegistry SQLite integrity", () => {
       missingTables: [],
       missingTriggers: [],
       invalidTriggers: [],
-      missingIndexes: [],
-      invalidIndexes: [],
     });
   });
 });
@@ -79,7 +77,7 @@ describe("TenantRegistry hostile schema inspection", () => {
     { type: "table", name: "tenant_registry_assertion_jtis", sql: "CREATE TABLE tenant_registry_assertion_jtis (jti TEXT PRIMARY KEY)" },
     { type: "table", name: "tenant_registry_change_receipts", sql: "CREATE TABLE tenant_registry_change_receipts (change_id TEXT PRIMARY KEY)" },
     { type: "table", name: "tenant_registry_permit_admissions", sql: "CREATE TABLE tenant_registry_permit_admissions (tenant_id TEXT NOT NULL, environment TEXT NOT NULL, operation_id TEXT NOT NULL, attempt_number INTEGER NOT NULL CHECK(attempt_number BETWEEN 1 AND 8), permit_jti TEXT NOT NULL UNIQUE, request_digest TEXT NOT NULL, tenant_revision INTEGER NOT NULL CHECK(tenant_revision > 0), pause_epoch INTEGER NOT NULL CHECK(pause_epoch >= 0), policy_version TEXT NOT NULL, permit_key_policy_revision INTEGER NOT NULL CHECK(permit_key_policy_revision > 0), event_id TEXT NOT NULL UNIQUE, created_at INTEGER NOT NULL, PRIMARY KEY(tenant_id, operation_id), operation_type TEXT NOT NULL, scheduler_namespace TEXT NOT NULL, scheduled_window TEXT NOT NULL)" },
-    { type: "index", name: "tenant_registry_permit_admissions_by_scope", sql: "CREATE UNIQUE INDEX tenant_registry_permit_admissions_by_scope ON tenant_registry_permit_admissions(tenant_id, operation_type, scheduler_namespace)" },
+    { type: "table", name: "tenant_registry_operation_scope_locks", sql: "CREATE TABLE tenant_registry_operation_scope_locks (tenant_id TEXT NOT NULL, environment TEXT NOT NULL, operation_type TEXT NOT NULL, scheduler_namespace TEXT NOT NULL, operation_id TEXT NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY(tenant_id, operation_type, scheduler_namespace), UNIQUE(tenant_id, operation_id))" },
     { type: "trigger", name: "tenant_registry_events_no_update", sql: "CREATE TRIGGER tenant_registry_events_no_update BEFORE UPDATE ON tenant_registry_events BEGIN SELECT RAISE(ABORT, 'tenant registry events are append-only'); END" },
     { type: "trigger", name: "tenant_registry_events_no_delete", sql: "CREATE TRIGGER tenant_registry_events_no_delete BEFORE DELETE ON tenant_registry_events BEGIN SELECT RAISE(ABORT, 'tenant registry events are append-only'); END" },
     { type: "trigger", name: "tenant_registry_events_no_replace", sql: "CREATE TRIGGER tenant_registry_events_no_replace BEFORE INSERT ON tenant_registry_events WHEN EXISTS(SELECT 1 FROM tenant_registry_events WHERE event_id = NEW.event_id OR (aggregate_type = NEW.aggregate_type AND aggregate_id = NEW.aggregate_id AND aggregate_revision = NEW.aggregate_revision)) BEGIN SELECT RAISE(ABORT, 'tenant registry event replacement is forbidden'); END" },
@@ -96,6 +94,9 @@ describe("TenantRegistry hostile schema inspection", () => {
     { type: "trigger", name: "tenant_registry_permit_admissions_no_update", sql: "CREATE TRIGGER tenant_registry_permit_admissions_no_update BEFORE UPDATE ON tenant_registry_permit_admissions BEGIN SELECT RAISE(ABORT, 'tenant registry permit admissions are append-only'); END" },
     { type: "trigger", name: "tenant_registry_permit_admissions_no_delete", sql: "CREATE TRIGGER tenant_registry_permit_admissions_no_delete BEFORE DELETE ON tenant_registry_permit_admissions BEGIN SELECT RAISE(ABORT, 'tenant registry permit admissions are append-only'); END" },
     { type: "trigger", name: "tenant_registry_permit_admissions_no_replace", sql: "CREATE TRIGGER tenant_registry_permit_admissions_no_replace BEFORE INSERT ON tenant_registry_permit_admissions WHEN EXISTS(SELECT 1 FROM tenant_registry_permit_admissions WHERE tenant_id = NEW.tenant_id AND operation_id = NEW.operation_id OR permit_jti = NEW.permit_jti) BEGIN SELECT RAISE(ABORT, 'tenant registry permit admission replacement is forbidden'); END" },
+    { type: "trigger", name: "tenant_registry_operation_scope_locks_no_update", sql: "CREATE TRIGGER tenant_registry_operation_scope_locks_no_update BEFORE UPDATE ON tenant_registry_operation_scope_locks BEGIN SELECT RAISE(ABORT, 'tenant registry operation scope locks are immutable'); END" },
+    { type: "trigger", name: "tenant_registry_operation_scope_locks_no_replace", sql: "CREATE TRIGGER tenant_registry_operation_scope_locks_no_replace BEFORE INSERT ON tenant_registry_operation_scope_locks WHEN EXISTS(SELECT 1 FROM tenant_registry_operation_scope_locks WHERE (tenant_id = NEW.tenant_id AND operation_type = NEW.operation_type AND scheduler_namespace = NEW.scheduler_namespace) OR (tenant_id = NEW.tenant_id AND operation_id = NEW.operation_id)) BEGIN SELECT RAISE(ABORT, 'tenant registry operation scope lock replacement is forbidden'); END" },
+    { type: "trigger", name: "tenant_registry_operation_scope_locks_release_guard", sql: "CREATE TRIGGER tenant_registry_operation_scope_locks_release_guard BEFORE DELETE ON tenant_registry_operation_scope_locks WHEN NOT EXISTS(SELECT 1 FROM tenant_registry_events e JOIN tenant_registry_change_receipts r ON r.event_id = e.event_id WHERE e.event_type = 'tenant.permit.admission.resolved' AND e.aggregate_type = 'permit_admission' AND e.aggregate_id = (OLD.tenant_id || ':' || OLD.operation_id) AND e.aggregate_revision = 2 AND e.tenant_id = OLD.tenant_id AND e.environment = OLD.environment AND e.to_state = 'COMPLETED' AND r.change_id = ('pr-' || substr(OLD.operation_id, 4)) AND r.tenant_id = OLD.tenant_id AND length(r.request_digest) = 64 AND r.request_digest NOT GLOB '*[^0-9a-f]*') BEGIN SELECT RAISE(ABORT, 'tenant registry operation scope lock requires an authoritative completion receipt'); END" },
   ];
 
   it("accepts only exact append-only and sequence-guard trigger definitions", () => {
@@ -103,8 +104,6 @@ describe("TenantRegistry hostile schema inspection", () => {
       missingTables: [],
       missingTriggers: [],
       invalidTriggers: [],
-      missingIndexes: [],
-      invalidIndexes: [],
     });
   });
 
@@ -127,8 +126,6 @@ describe("TenantRegistry hostile schema inspection", () => {
       missingTables: [],
       missingTriggers: [],
       invalidTriggers: [],
-      missingIndexes: [],
-      invalidIndexes: [],
     });
   });
 
@@ -217,8 +214,6 @@ describe("TenantRegistry fail-closed integrity evaluation", () => {
       missingTables: ["tenant_registry_metadata"],
       missingTriggers: [],
       invalidTriggers: [],
-      missingIndexes: [],
-      invalidIndexes: [],
     };
 
     expect(evaluateTenantRegistryIntegrity({
@@ -239,8 +234,6 @@ describe("TenantRegistry fail-closed integrity evaluation", () => {
       missingTables: [],
       missingTriggers: [],
       invalidTriggers: [],
-      missingIndexes: [],
-      invalidIndexes: [],
     };
 
     expect(evaluateTenantRegistryIntegrity({

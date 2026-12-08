@@ -1154,6 +1154,7 @@ export class TenantDirectory extends DurableObject {
       "BEGIN SELECT RAISE(ABORT, 'TENANT_DIRECTORY_REGISTRY_ATTEMPT_CONFLICT'); END",
       "CREATE TABLE IF NOT EXISTS tenant_directory_registry_operation_outbox (" +
       "outbox_id TEXT PRIMARY KEY, operation_id TEXT NOT NULL, attempt_number INTEGER NOT NULL, " +
+      "tenant_id TEXT NOT NULL, environment TEXT NOT NULL, " +
       "delivery_state TEXT NOT NULL CHECK(delivery_state IN ('READY','LEASED','ACKNOWLEDGED','UNKNOWN','OPERATOR_HOLD')), " +
       "claim_generation INTEGER NOT NULL CHECK(claim_generation>=0), attempt_count INTEGER NOT NULL CHECK(attempt_count>=0), " +
       "next_attempt_at INTEGER NOT NULL, lease_until INTEGER, last_error_code TEXT, created_at INTEGER NOT NULL CHECK(created_at>0), " +
@@ -1465,12 +1466,14 @@ export class TenantDirectory extends DurableObject {
       );
       sql.exec(
         "INSERT INTO tenant_directory_registry_operation_outbox(" +
-        "outbox_id, operation_id, attempt_number, delivery_state, claim_generation, attempt_count, " +
+        "outbox_id, operation_id, attempt_number, tenant_id, environment, delivery_state, claim_generation, attempt_count, " +
         "next_attempt_at, lease_until, last_error_code, created_at, updated_at) " +
-        "VALUES(?, ?, ?, 'READY', 0, 0, ?, NULL, NULL, ?, ?)",
+        "VALUES(?, ?, ?, ?, ?, 'READY', 0, 0, ?, NULL, NULL, ?, ?)",
         outboxId,
         verified.operationId,
         verified.attemptNumber,
+        verified.tenantId,
+        verified.environment,
         nowMs,
         nowMs,
         nowMs,

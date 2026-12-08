@@ -27,8 +27,8 @@ function reject() {
 }
 
 function compareCanonicalKeys(left, right) {
-  // Canonical key names are restricted to ASCII identifiers; pin collation rather than using host locale.
-  return left.localeCompare(right, "en-US", { usage: "sort", sensitivity: "variant" });
+  // UTF-16 code-unit ordering is deterministic and matches the repository's JCS-style canonicalization.
+  return left < right ? -1 : left > right ? 1 : 0;
 }
 
 function canonicalJson(value) {

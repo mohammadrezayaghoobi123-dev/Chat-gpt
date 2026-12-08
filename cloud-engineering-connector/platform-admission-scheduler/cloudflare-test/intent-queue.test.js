@@ -820,7 +820,12 @@ describe("Platform Admission durable intent queue", () => {
         taskValue.taskId,
       ).toArray(),
     }));
-    expect(persistedAdmissionEvidence.task).toHaveLength(1);
+    expect(persistedAdmissionEvidence.task).toEqual([{
+      task_id: taskValue.taskId,
+      tenant_id: taskValue.tenantId,
+      project_id: taskValue.projectId,
+      input_hash: queuedIntent.inputHash,
+    }]);
     expect(persistedAdmissionEvidence.receipt).toHaveLength(1);
     expect(persistedAdmissionEvidence.outbox).toHaveLength(1);
     const reconciliationIdentity = {

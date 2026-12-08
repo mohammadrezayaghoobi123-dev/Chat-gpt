@@ -115,6 +115,21 @@ describe("TenantRegistry lifecycle fence", () => {
       tenant_revision: 1,
     });
     expect(await stub.getAuditEvents("tenant-lifecycle-002")).toHaveLength(1);
+    const counts = await runInDurableObject(stub, instance => ({
+      jtis: Number(instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM tenant_registry_assertion_jtis WHERE tenant_id = ?",
+        "tenant-lifecycle-002",
+      ).one().count),
+      receipts: Number(instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM tenant_registry_change_receipts WHERE tenant_id = ?",
+        "tenant-lifecycle-002",
+      ).one().count),
+      events: Number(instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM tenant_registry_events WHERE tenant_id = ?",
+        "tenant-lifecycle-002",
+      ).one().count),
+    }));
+    expect(counts).toEqual({ jtis: 1, receipts: 1, events: 1 });
   });
 
   it("does not allow a direct active-to-suspended transition that bypasses the fence", async () => {
@@ -148,6 +163,21 @@ describe("TenantRegistry lifecycle fence", () => {
       lifecycle_state: "active",
       tenant_revision: 1,
     });
+    const counts = await runInDurableObject(stub, instance => ({
+      jtis: Number(instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM tenant_registry_assertion_jtis WHERE tenant_id = ?",
+        "tenant-lifecycle-003",
+      ).one().count),
+      receipts: Number(instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM tenant_registry_change_receipts WHERE tenant_id = ?",
+        "tenant-lifecycle-003",
+      ).one().count),
+      events: Number(instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM tenant_registry_events WHERE tenant_id = ?",
+        "tenant-lifecycle-003",
+      ).one().count),
+    }));
+    expect(counts).toEqual({ jtis: 1, receipts: 1, events: 1 });
   });
   it("fails closed when suspension drain evidence is not implemented", async () => {
     const stub = env.TENANT_REGISTRY.get(env.TENANT_REGISTRY.idFromName("lifecycle-drain-gate"));

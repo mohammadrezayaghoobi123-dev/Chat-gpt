@@ -603,16 +603,38 @@ export class TenantRegistry extends DurableObject {
             code: "TENANT_REGISTRY_JTI_REPLAY_CONFLICT",
           });
         }
+        const receipt = sql.exec(
+          "SELECT tenant_id, request_digest, event_id, result_json " +
+          "FROM tenant_registry_change_receipts WHERE change_id = ?",
+          changeId,
+        ).toArray()[0];
         const event = sql.exec(
-          "SELECT event_id FROM tenant_registry_events WHERE event_id = ? AND tenant_id = ?",
+          "SELECT event_id, tenant_id, environment, aggregate_revision, tenant_revision, " +
+          "catalog_revision, to_state FROM tenant_registry_events WHERE event_id = ? AND tenant_id = ?",
           existingJti.event_id, tenantId,
         ).toArray()[0];
-        if (!event) {
-          throw Object.assign(new Error("Tenant Registry replay receipt is incomplete."), {
+        let storedResult;
+        try {
+          storedResult = JSON.parse(existingJti.result_json);
+        } catch {
+          throw Object.assign(new Error("Tenant Registry replay result is corrupt."), {
             code: "TENANT_REGISTRY_STATE_CORRUPT",
           });
         }
-        result = { ...JSON.parse(existingJti.result_json), replayed: true };
+        if (!receipt || receipt.tenant_id !== tenantId ||
+            receipt.request_digest !== verified.targetDigest ||
+            receipt.event_id !== existingJti.event_id ||
+            receipt.result_json !== existingJti.result_json ||
+            !event || event.environment !== environment ||
+            Number(event.aggregate_revision) !== storedResult.tenantRevision ||
+            Number(event.tenant_revision) !== storedResult.tenantRevision ||
+            Number(event.catalog_revision) !== storedResult.catalogRevision ||
+            event.to_state !== storedResult.lifecycleState) {
+          throw Object.assign(new Error("Tenant Registry replay receipt is incomplete or inconsistent."), {
+            code: "TENANT_REGISTRY_STATE_CORRUPT",
+          });
+        }
+        result = { ...storedResult, replayed: true };
         return;
       }
 

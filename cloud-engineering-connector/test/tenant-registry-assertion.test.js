@@ -188,3 +188,29 @@ test("TenantRegistry assertion rejects non-canonical or oversized target values"
     error => error.code === "TENANT_REGISTRY_ASSERTION_REJECTED",
   );
 });
+
+test("TenantRegistry target digest uses deterministic UTF-16 code-unit key ordering", async () => {
+  const target = {
+    Zone: "upper",
+    alpha: "lower",
+    a_b: "underscore",
+    aB: "mixed",
+    "a-b": "hyphen",
+    ab: "plain",
+  };
+  const token = await signedToken({ target });
+  const [, , encodedPayload] = token.split(".");
+  const payload = JSON.parse(new TextDecoder().decode(Uint8Array.from(
+    atob(encodedPayload.replace(/-/g, "+").replace(/_/g, "/") +
+      "=".repeat((4 - encodedPayload.length % 4) % 4)),
+    character => character.charCodeAt(0),
+  )));
+  const canonical = "{" + Object.keys(target).sort().map(key =>
+    JSON.stringify(key) + ":" + JSON.stringify(target[key])).join(",") + "}";
+  const digest = new Uint8Array(await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(canonical),
+  ));
+  const expectedDigest = Array.from(digest, byte => byte.toString(16).padStart(2, "0")).join("");
+  assert.equal(payload.targetDigest, expectedDigest);
+});

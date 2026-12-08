@@ -806,3 +806,91 @@ The provisional direction is B as the independent merge-gate identity, with A av
 - GitHub documentation: [Branch protection and required status checks](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches), [Branch-protection REST API](https://docs.github.com/en/rest/branches/branch-protection), [Actions permissions REST API](https://docs.github.com/en/rest/actions/permissions), [pull_request event semantics](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows), [compromised runner and same-repository secret exposure](https://docs.github.com/en/actions/concepts/security/compromised-runners), [secure use of pull_request_target](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target), [Checks API and GitHub App-only Check Run writes](https://docs.github.com/en/rest/checks/runs), and [Merge Queue / merge_group checks](https://docs.github.com/en/enterprise-cloud@latest/pull-requests/how-tos/merge-and-close-pull-requests/troubleshooting-required-status-checks).
 - Cloudflare documentation: [Workers Free and Paid pricing](https://developers.cloudflare.com/workers/platform/pricing/), [Workers limits](https://developers.cloudflare.com/workers/platform/limits/), and [Workers Secrets](https://developers.cloudflare.com/workers/configuration/secrets/).
 
+## 22. Hostile design refinement — independent App dispatch and trusted-runner boundary
+
+### 22.1 Candidate flow
+
+The leading candidate is a hybrid of B + a narrowly scoped, protected GitHub Actions runner. It is a design candidate only; it is not approved for implementation.
+
+1. **Receive the PR webhook at the independent App control plane.** Verify `X-Hub-Signature-256`, event type, installation identity, immutable repository ID, PR number, action, and delivery ID. Deduplicate deliveries and maintain monotonic per-PR evaluation state.
+2. **Create an App-owned Check Run on the exact PR head SHA.** The App creates a named pending/in-progress Check Run and stores its returned ID, expected `head_sha`, base SHA, PR number, delivery ID, and a high-entropy one-use evaluation ID. The Check is owned by the independent GitHub App, not by GitHub Actions.
+3. **Dispatch a trusted workflow on `main`.** The App invokes the `workflow_dispatch` endpoint with `ref=main` and only non-secret inputs: immutable repository ID, PR number, exact head SHA, base SHA, and evaluation ID. GitHub requires the workflow file to exist on the default branch; the dispatch API requires the App installation token to have `Actions: write`. The control plane records the returned workflow run ID and binds it to the evaluation record.
+4. **Acquire PR Git objects as data, not code.** The workflow runs from protected `main`, uses trusted scripts and pinned tools from that revision, and fetches only the exact requested PR objects into an isolated repository. It must not checkout the PR working tree for execution, run PR scripts, load its actions, execute its hooks/filters, resolve submodules, run LFS hooks, or trust PR-generated artifacts.
+5. **Keep the scanner runner unprivileged.** The scan job receives only the minimum read access needed to acquire the commit data. It receives no GitHub App private key, installation token, repository publisher secret, deployment credential, or OIDC `id-token: write` permission.
+6. **Separate result publication from scan execution.** The external App control plane validates the dispatch identity and exact run/PR/SHA binding before publishing the final App-owned Check Run. The OIDC token, if used, must be requested only by a protected publisher/attestation component that never parses PR Git objects and never executes scanner code.
+7. **Revalidate the live PR state immediately before publication.** Query GitHub for the current PR head and base, verify they still match the evaluation record, and reject or cancel stale results. A new synchronize/base-update event invalidates prior in-flight evaluations for the PR.
+
+### 22.2 Trust and credential contract
+
+- The GitHub App private key is held only by the independent control plane's encrypted secret store. It is never stored in repository Actions secrets and is never passed to any workflow job.
+- The App's installation token is minted just in time and held only in the control plane. Candidate minimum repository permissions are `Checks: write`, `Actions: write`, `Pull requests: read`, and `Contents: read`; actual minimum permissions must be reduced by endpoint-level testing before installation.
+- `Actions: write` is needed for the workflow-dispatch API. `Checks: write` is needed to create/update the independent Check Run. Both are privileged write permissions, so they must remain outside runner jobs and be scoped to this repository installation only.
+- The trusted workflow dispatch is pinned to `main`; it must reject any input `ref` or source ref other than the protected default branch. The workflow identity must be bound to the exact workflow path and trusted workflow SHA, not merely to a mutable workflow display name.
+- OIDC can establish the identity and run context of a workflow. Relevant GitHub claims include `repository_id`, `repository_owner_id`, `event_name`, `ref`, `workflow_ref`, `workflow_sha`, `run_id`, and `run_attempt`. The control plane must validate issuer, audience, signature, expiry, repository identity, event, ref, workflow path, approved workflow SHA, and the previously recorded run ID.
+- An OIDC token proves which workflow/job requested it; it does **not** prove that an arbitrary scan report is true, complete, or unmodified. It is not a scanner attestation by itself.
+- The scanner job must not receive `id-token: write`. A separate publisher job receiving OIDC must not accept a raw artifact or output from the scan job as authoritative without an independently verifiable integrity/attestation mechanism. An attacker who compromises the scanner runner could otherwise fabricate a PASS report for the publisher.
+- The result channel needs an explicit proof contract: bind one-use evaluation ID, repository ID, PR number, head SHA, base SHA, workflow run ID/attempt, scanner binary digest, policy/config digest, coverage counts, final result, and immutable evidence digest. Reject replay, duplicate completion, cross-PR substitution, and partial coverage.
+- No `PASS` is published when the scan is incomplete, the scan worker is untrusted, evidence is malformed, the PR state changes, the scanner or policy digest differs, or the attestation cannot be independently validated.
+
+### 22.3 Trigger alternatives
+
+| Trigger model | Benefits | Hostile-review disposition |
+|---|---|---|
+| App webhook → `workflow_dispatch` with `ref=main` | Direct App ownership of event receipt, exact PR snapshot, evaluation ID, dispatch run ID, and Check publication. It does not depend on an untrusted PR workflow finishing or supplying an artifact. | Preferred candidate for the next design proof; requires App `Actions: write` and OIDC/attestation proof. |
+| Unprivileged `pull_request` workflow → trusted `workflow_run` on default branch | GitHub runs the downstream workflow from the default branch, and it can access secrets/write tokens even when the upstream run cannot. It can use the upstream completion only as a signal. | Secondary candidate only. Never download or execute upstream artifacts, caches, scripts, or PR content in the privileged workflow. An upstream PR author may suppress or alter the signal; missing trusted Check must fail closed. |
+| `pull_request_target` | Workflow definition comes from the base context. | Not selected as a default pattern: it has elevated base-repository authority. Never checkout or execute PR-controlled content or artifacts in that privileged job. |
+| PR-controlled `pull_request` workflow publishes its own gate | Easy to implement and already present. | Rejected as the trusted authority because its workflow definition and orchestration are PR-controlled. |
+
+GitHub's event documentation states that `workflow_dispatch` runs only when the workflow file exists on the default branch; the dispatch API accepts an explicit ref and returns a workflow run ID. The `workflow_run` event likewise uses the default branch workflow revision, but grants the downstream workflow access to secrets and write tokens and warns against running untrusted code. These semantics must be tested on a disposable branch before any production change.
+
+### 22.4 Result-integrity blocker — mandatory P0
+
+The split between an unprivileged scanner job and an OIDC-enabled publisher job is necessary but not sufficient. A compromised scanner job may forge a success artifact or job output. A publisher that merely observes a green job or downloads a JSON report could therefore publish a false PASS.
+
+Before this architecture can be selected, one of the following must be demonstrated:
+
+- A hardened, independently isolated scan supervisor that runs the scanner against untrusted Git objects but controls the result channel and signs/attests the output without exposing the signing credential to the scanner process; or
+- An equivalent independent verification mechanism that allows the publisher to establish scanner execution, exact object coverage, and result integrity without trusting PR-controlled artifacts or unverified job outputs.
+
+The selected mechanism must be tested against a hostile scanner fixture that attempts to:
+- forge a PASS after an induced scanner failure;
+- alter the reported SHA, base, policy digest, or coverage counts;
+- inject output/artifact paths or overwrite result files;
+- obtain or exfiltrate OIDC or App credentials;
+- replay a previous successful result against a newer PR head;
+- report success after truncating Git history or skipping a required object range.
+
+Until these tests pass, the architecture remains BLOCKED at P0. A separate publisher job does not, by itself, solve compromised-scanner result authenticity.
+
+### 22.5 Cloudflare Worker feasibility gate
+
+Cloudflare Workers Free is a possible webhook/control-plane host, not a full-history scanner runtime. Current published Free limits include 100,000 requests/day and 10 ms CPU time per HTTP request. Cloudflare supports Worker Secrets bindings, but this does not prove that the complete webhook verification, GitHub App JWT signing/token minting, OIDC verification, durable replay state, and publication flow fits the Free CPU/request/storage envelope. Measure the exact implementation in a disposable account before selecting it; do not assume there is no payment-card or regional/onboarding restriction.
+
+The 10 ms CPU budget applies to CPU execution, not time waiting on network requests. Even so, cryptographic operations and JWT processing must be benchmarked with realistic key sizes and worst-case webhook payloads. If the free tier cannot meet the measured requirements without weakening validation, reject this hosting option rather than silently relaxing controls.
+
+### 22.6 New hostile and positive test requirements
+
+| Test ID | Test | Required outcome |
+|---|---|---|
+| AT-021 | Forged webhook signature | Reject; no dispatch and no Check PASS |
+| AT-022 | Duplicate webhook delivery ID | Idempotent; no duplicate evaluation or Check |
+| AT-023 | Wrong repository/installation ID | Reject before dispatch |
+| AT-024 | Dispatch ref is not `main` | Reject; no trusted evaluation |
+| AT-025 | Wrong workflow path, workflow SHA, event, audience, or run ID in OIDC token | Reject callback |
+| AT-026 | Scanner job attempts to request OIDC or read App key | Permission denied; no credential available |
+| AT-027 | Scanner forges a PASS artifact/output after failing | Publisher rejects; no PASS Check |
+| AT-028 | Scanner output substitutes PR number, head SHA, base SHA, or policy digest | Reject |
+| AT-029 | Old result returns after PR synchronize | Cancel/stale; never satisfies current head |
+| AT-030 | Duplicate or replayed final callback | Idempotent reject or return prior terminal result |
+| AT-031 | Partial Git-object inventory or missing reachable range | INCOMPLETE/UNKNOWN; never PASS |
+| AT-032 | Worker exceeds Free CPU/resource budget | Fail closed; do not bypass verification |
+| AT-033 | Positive exact-head scan with verified independent attestation | Publish App-owned PASS on that exact head SHA only |
+
+### 22.7 Updated disposition
+
+- Hybrid B + protected A is the leading architecture direction, not a final selection.
+- App webhook → `workflow_dispatch(ref=main)` is the preferred trigger candidate over `workflow_run`, subject to proof of exact workflow/ref binding and minimal App permissions.
+- `workflow_run` remains a viable alternative only as a trusted default-branch signal consumer that ignores all upstream artifacts and never executes PR content.
+- Independent Check publication must use a GitHub App identity. The repository currently has no Required Status Checks configured, so the App-owned Check is not yet a merge gate.
+- The P0 result-authenticity problem in Section 22.4 blocks architecture selection and implementation until resolved by a tested isolated attestation design.
+- No implementation, App registration, secret provisioning, ruleset modification, PR creation, merge, or deployment is authorized by this design refinement.

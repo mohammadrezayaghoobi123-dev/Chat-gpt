@@ -1206,7 +1206,7 @@ export class TenantRegistry extends DurableObject {
           tenantId, operationType, schedulerNamespace,
         ).toArray()[0] ?? null;
         const lockOwner = loadPermitAdmissionScopeLockOwner(sql, lock, scope);
-        const resolution = loadPermitAdmissionResolution(sql, root, scope);
+        const resolution = loadPermitAdmissionResolution(sql, existingRoot, scope);
         if (lock) {
           if (lock.operation_id === operationId) {
             if (resolution) {

@@ -1,7 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { verifyTenantRegistryAssertion } from "./identity/tenant-registry-assertion.js";
 
-const SCHEMA_VERSION = 3;
+const SCHEMA_VERSION = 4;
 const ENVIRONMENTS = new Set(["staging", "production"]);
 const REQUIRED_TABLES = [
   "tenant_registry_schema_migrations",
@@ -46,6 +46,10 @@ const REQUIRED_TRIGGER_SQL = {
   tenant_registry_permit_admissions_no_replace:
     "CREATE TRIGGER tenant_registry_permit_admissions_no_replace BEFORE INSERT ON tenant_registry_permit_admissions WHEN EXISTS(SELECT 1 FROM tenant_registry_permit_admissions WHERE tenant_id = NEW.tenant_id AND operation_id = NEW.operation_id OR permit_jti = NEW.permit_jti) BEGIN SELECT RAISE(ABORT, 'tenant registry permit admission replacement is forbidden'); END",
 };
+const REQUIRED_INDEX_SQL = {
+  tenant_registry_permit_admissions_by_scope:
+    "CREATE UNIQUE INDEX tenant_registry_permit_admissions_by_scope ON tenant_registry_permit_admissions(tenant_id, operation_type, scheduler_namespace)",
+};
 const REQUIRED_TABLES_SET = new Set(REQUIRED_TABLES);
 
 function normalizeSchemaSql(value) {
@@ -60,7 +64,13 @@ export function inspectTenantRegistrySchemaObjects(objects) {
     .filter(([name, expected]) => byName.get(name)?.type === "trigger" &&
       normalizeSchemaSql(byName.get(name)?.sql) !== normalizeSchemaSql(expected))
     .map(([name]) => name);
-  return { missingTables, missingTriggers, invalidTriggers };
+  const missingIndexes = Object.keys(REQUIRED_INDEX_SQL)
+    .filter(name => byName.get(name)?.type !== "index");
+  const invalidIndexes = Object.entries(REQUIRED_INDEX_SQL)
+    .filter(([name, expected]) => byName.get(name)?.type === "index" &&
+      normalizeSchemaSql(byName.get(name)?.sql) !== normalizeSchemaSql(expected))
+    .map(([name]) => name);
+  return { missingTables, missingTriggers, invalidTriggers, missingIndexes, invalidIndexes };
 }
 
 export function evaluateTenantRegistryIntegrity({
@@ -73,6 +83,8 @@ export function evaluateTenantRegistryIntegrity({
     schemaObjects.missingTables.length === 0 &&
     schemaObjects.missingTriggers.length === 0 &&
     schemaObjects.invalidTriggers.length === 0 &&
+    schemaObjects.missingIndexes.length === 0 &&
+    schemaObjects.invalidIndexes.length === 0 &&
     environment === expectedEnvironment;
   return { ready, environment, schemaVersion, ...schemaObjects };
 }
@@ -230,6 +242,27 @@ export class TenantRegistry extends DurableObject {
         version = 3;
       }
 
+      if (version === 3) {
+        sql.exec(
+          "ALTER TABLE tenant_registry_tenants ADD COLUMN pause_epoch INTEGER NOT NULL DEFAULT 0",
+        );
+        sql.exec(
+          "ALTER TABLE tenant_registry_permit_admissions ADD COLUMN operation_type TEXT NOT NULL DEFAULT 'legacy_unknown'",
+        );
+        sql.exec(
+          "ALTER TABLE tenant_registry_permit_admissions ADD COLUMN scheduler_namespace TEXT NOT NULL DEFAULT 'legacy_unknown'",
+        );
+        sql.exec(
+          "ALTER TABLE tenant_registry_permit_admissions ADD COLUMN scheduled_window TEXT NOT NULL DEFAULT 'legacy_unknown'",
+        );
+        sql.exec(REQUIRED_INDEX_SQL.tenant_registry_permit_admissions_by_scope);
+        sql.exec(
+          "INSERT INTO tenant_registry_schema_migrations(version, applied_at) VALUES(4, ?)",
+          Date.now(),
+        );
+        version = 4;
+      }
+
       if (version !== SCHEMA_VERSION) throw new Error("TENANT_REGISTRY_SCHEMA_UNSUPPORTED");
       const integrity = this.inspectIntegritySync();
       if (!integrity.ready) throw new Error("TENANT_REGISTRY_SCHEMA_CORRUPT");
@@ -245,7 +278,7 @@ export class TenantRegistry extends DurableObject {
   inspectIntegritySync() {
     const sql = this.ctx.storage.sql;
     const objects = sql.exec(
-      "SELECT type, name, sql FROM sqlite_master WHERE name GLOB 'tenant_registry_*' AND type IN ('table', 'trigger')",
+      "SELECT type, name, sql FROM sqlite_master WHERE name GLOB 'tenant_registry_*' AND type IN ('table', 'trigger', 'index')",
     ).toArray();
     const schemaObjects = inspectTenantRegistrySchemaObjects(objects);
 
@@ -844,7 +877,9 @@ export class TenantRegistry extends DurableObject {
   async reservePermitAdmission({
     tenantId,
     expectedTenantRevision,
-    operationId,
+    operationType,
+    schedulerNamespace,
+    scheduledWindow,
     attemptNumber,
     permitJti,
     pauseEpoch,
@@ -857,7 +892,9 @@ export class TenantRegistry extends DurableObject {
     const nowMs = Date.now();
     const identifier = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
     if (typeof tenantId !== "string" || !identifier.test(tenantId) ||
-        typeof operationId !== "string" || !identifier.test(operationId) ||
+        typeof operationType !== "string" || !identifier.test(operationType) ||
+        typeof schedulerNamespace !== "string" || !identifier.test(schedulerNamespace) ||
+        typeof scheduledWindow !== "string" || !identifier.test(scheduledWindow) ||
         !Number.isSafeInteger(expectedTenantRevision) || expectedTenantRevision < 1 ||
         !Number.isSafeInteger(attemptNumber) || attemptNumber < 1 || attemptNumber > 8 ||
         typeof permitJti !== "string" || !/^esp-[A-Za-z0-9._:-]{1,124}$/.test(permitJti) ||
@@ -874,7 +911,9 @@ export class TenantRegistry extends DurableObject {
 
     const target = {
       expectedTenantRevision,
-      operationId,
+      operationType,
+      schedulerNamespace,
+      scheduledWindow,
       attemptNumber,
       permitJti,
       pauseEpoch,
@@ -904,14 +943,22 @@ export class TenantRegistry extends DurableObject {
       assertionKeyPolicy,
     );
 
-    const operationIdentity = JSON.stringify({ environment, tenantId, operationId });
+    const operationIdentity = JSON.stringify({
+      environment,
+      tenantId,
+      operationType,
+      schedulerNamespace,
+      scheduledWindow,
+    });
     const operationIdentityDigest = new Uint8Array(await crypto.subtle.digest(
       "SHA-256",
       new TextEncoder().encode(operationIdentity),
     ));
-    const changeId = "pa-" + Array.from(operationIdentityDigest,
+    const operationDigest = Array.from(operationIdentityDigest,
       byte => byte.toString(16).padStart(2, "0")).join("");
     operationIdentityDigest.fill(0);
+    const operationId = "op-" + operationDigest;
+    const changeId = "pa-" + operationDigest;
     const aggregateId = tenantId + ":" + operationId;
     const eventId = "tr-event-" + verified.jti;
     const sql = this.ctx.storage.sql;
@@ -952,6 +999,9 @@ export class TenantRegistry extends DurableObject {
         }
         if (root.environment !== environment ||
             root.operation_id !== operationId ||
+            root.operation_type !== operationType ||
+            root.scheduler_namespace !== schedulerNamespace ||
+            root.scheduled_window !== scheduledWindow ||
             Number(root.attempt_number) !== attemptNumber ||
             root.permit_jti !== permitJti ||
             root.request_digest !== requestDigest ||
@@ -1052,7 +1102,7 @@ export class TenantRegistry extends DurableObject {
       }
 
       const tenant = sql.exec(
-        "SELECT lifecycle_state, tenant_revision, policy_version FROM tenant_registry_tenants " +
+        "SELECT lifecycle_state, tenant_revision, policy_version, pause_epoch FROM tenant_registry_tenants " +
         "WHERE tenant_id = ? AND environment = ?",
         tenantId,
         environment,
@@ -1078,9 +1128,7 @@ export class TenantRegistry extends DurableObject {
           code: "TENANT_REGISTRY_POLICY_VERSION_CONFLICT",
         });
       }
-      const currentPauseEpoch = Number(sql.exec(
-        "SELECT value FROM tenant_registry_metadata WHERE key = 'pause_epoch'",
-      ).toArray()[0]?.value);
+      const currentPauseEpoch = Number(tenant.pause_epoch);
       if (!Number.isSafeInteger(currentPauseEpoch) || currentPauseEpoch < 0) {
         throw Object.assign(new Error("Tenant Registry pause epoch is corrupt."), {
           code: "TENANT_REGISTRY_STATE_CORRUPT",
@@ -1114,11 +1162,27 @@ export class TenantRegistry extends DurableObject {
           code: "TENANT_REGISTRY_STATE_CORRUPT",
         });
       }
+      const scopeRoot = sql.exec(
+        "SELECT operation_id FROM tenant_registry_permit_admissions " +
+        "WHERE tenant_id = ? AND operation_type = ? AND scheduler_namespace = ?",
+        tenantId,
+        operationType,
+        schedulerNamespace,
+      ).toArray()[0] ?? null;
+      if (scopeRoot && scopeRoot.operation_id !== operationId) {
+        throw Object.assign(new Error("Tenant Registry operation scope already has an unresolved admission root."), {
+          code: "TENANT_REGISTRY_OPERATION_SCOPE_BUSY",
+        });
+      }
+
       const baseResult = {
         accepted: true,
         tenantId,
         environment,
         operationId,
+        operationType,
+        schedulerNamespace,
+        scheduledWindow,
         attemptNumber,
         permitJti,
         requestDigest,
@@ -1134,12 +1198,13 @@ export class TenantRegistry extends DurableObject {
       const resultJson = JSON.stringify(baseResult);
       sql.exec(
         "INSERT INTO tenant_registry_permit_admissions(" +
-        "tenant_id, environment, operation_id, attempt_number, permit_jti, request_digest, " +
-        "tenant_revision, pause_epoch, policy_version, permit_key_policy_revision, event_id, created_at) " +
-        "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        tenantId, environment, operationId, attemptNumber, permitJti, requestDigest,
-        currentTenantRevision, currentPauseEpoch, policyVersion, permitKeyPolicyRevision,
-        eventId, nowMs,
+        "tenant_id, environment, operation_id, operation_type, scheduler_namespace, scheduled_window, " +
+        "attempt_number, permit_jti, request_digest, tenant_revision, pause_epoch, policy_version, " +
+        "permit_key_policy_revision, event_id, created_at) " +
+        "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        tenantId, environment, operationId, operationType, schedulerNamespace, scheduledWindow,
+        attemptNumber, permitJti, requestDigest, currentTenantRevision, currentPauseEpoch,
+        policyVersion, permitKeyPolicyRevision, eventId, nowMs,
       );
       sql.exec(
         "INSERT INTO tenant_registry_events(" +

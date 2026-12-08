@@ -41,7 +41,7 @@ export async function configureMembershipRevocationTransitionSigner(
     instance.env.TENANT_AUTHORIZATION_TRANSITION_SIGNING_PRIVATE_KEY_PKCS8_B64URL = privateKey;
   });
   if (configureLedger) {
-    const ledger = env.ORCHESTRATOR_LEDGER.get(env.ORCHESTRATOR_LEDGER.idFromName(tenantId));
+    const ledger = env.ORCHESTRATOR_LEDGER.get(env.ORCHESTRATOR_LEDGER.idFromName("platform-task-admission-global-v1"));
     await runInDurableObject(ledger, instance => {
       instance.env.TENANT_AUTHORIZATION_TRANSITION_PUBLIC_KEYS = registry;
     });

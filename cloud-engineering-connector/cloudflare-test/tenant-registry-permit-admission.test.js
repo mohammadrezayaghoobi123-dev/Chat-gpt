@@ -120,6 +120,8 @@ describe("TenantRegistry permit admission fence", () => {
       policyVersion: "policy-v1",
       permitKeyPolicyRevision: 1,
       requestDigest,
+      permitSigningEnabled: false,
+      permitIssued: false,
     });
     const roots = await runInDurableObject(stub, instance =>
       instance.ctx.storage.sql.exec(
@@ -211,5 +213,97 @@ describe("TenantRegistry permit admission fence", () => {
       jtis: 2,
       receipts: 1,
     });
+  });
+
+  it("serializes permit admission against the active-to-suspending lifecycle fence", async () => {
+    const stub = env.TENANT_REGISTRY.get(env.TENANT_REGISTRY.idFromName("permit-lifecycle-race"));
+    await configure(stub);
+    await registerTenant(stub, "tenant-permit-race");
+
+    const permitTarget = {
+      expectedTenantRevision: 1,
+      operationId: "operation-race",
+      attemptNumber: 1,
+      permitJti: "esp-race-001",
+      pauseEpoch: 0,
+      policyVersion: "policy-v1",
+      permitKeyPolicyRevision: 1,
+      requestDigest,
+    };
+    const permitAssertion = await createTenantRegistryAssertion(keys, "registryA", {
+      subject: "tenant-registry-permit-admitter",
+      operation: "reservePermitAdmission",
+      environment: "staging",
+      tenantId: "tenant-permit-race",
+      target: permitTarget,
+      nowMs: Date.now(),
+    });
+    const transitionTarget = {
+      changeId: "suspend-permit-race",
+      expectedTenantRevision: 1,
+      targetState: "suspending",
+      reasonCode: "owner_requested",
+    };
+    const transitionAssertion = await createTenantRegistryAssertion(keys, "registryA", {
+      subject: "tenant-registry-provisioner",
+      operation: "transitionTenant",
+      environment: "staging",
+      tenantId: "tenant-permit-race",
+      target: transitionTarget,
+      nowMs: Date.now(),
+    });
+
+    const [admission, transition] = await Promise.allSettled([
+      stub.reservePermitAdmission({
+        tenantId: "tenant-permit-race",
+        ...permitTarget,
+        assertion: permitAssertion,
+      }),
+      stub.transitionTenant({
+        tenantId: "tenant-permit-race",
+        ...transitionTarget,
+        assertion: transitionAssertion,
+      }),
+    ]);
+
+    expect(transition.status).toBe("fulfilled");
+    expect(await stub.getTenant("tenant-permit-race")).toMatchObject({
+      lifecycle_state: "suspending",
+      tenant_revision: 2,
+    });
+    const events = await runInDurableObject(stub, instance =>
+      instance.ctx.storage.sql.exec(
+        "SELECT event_type, catalog_revision, tenant_revision FROM tenant_registry_events " +
+        "WHERE tenant_id = ? ORDER BY created_at, event_id",
+        "tenant-permit-race",
+      ).toArray(),
+    );
+    const admissionEvent = events.find(event => event.event_type === "tenant.permit.admission.reserved");
+    const transitionEvent = events.find(event => event.event_type === "tenant.lifecycle.transitioned");
+
+    if (admission.status === "fulfilled") {
+      expect(admission.value).toMatchObject({
+        accepted: true,
+        replayed: false,
+        tenantRevision: 1,
+        permitSigningEnabled: false,
+        permitIssued: false,
+      });
+      expect(admissionEvent).toBeDefined();
+      expect(transitionEvent).toBeDefined();
+      expect(Number(admissionEvent.catalog_revision)).toBeLessThan(
+        Number(transitionEvent.catalog_revision),
+      );
+    } else {
+      expect(admission.reason).toMatchObject({
+        code: "TENANT_REGISTRY_PERMIT_ADMISSION_CLOSED",
+      });
+      expect(admissionEvent).toBeUndefined();
+      expect(await admissionCounts(stub, "tenant-permit-race")).toEqual({
+        roots: 0,
+        jtis: 0,
+        receipts: 0,
+      });
+    }
   });
 });

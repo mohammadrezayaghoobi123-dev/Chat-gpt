@@ -836,6 +836,20 @@ describe("Platform Admission durable intent queue", () => {
     }]);
     expect(persistedAdmissionEvidence.receipt).toHaveLength(1);
     expect(persistedAdmissionEvidence.outbox).toHaveLength(1);
+    const persistedRevocationEvidence = await runInDurableObject(ledger, instance => ({
+      receipt: instance.getMembershipRevocationReceipt({ transitionId: transitionClaims.transitionId }),
+      fence: instance.ctx.storage.sql.exec(
+        "SELECT updated_at FROM orchestrator_membership_authorization_fences WHERE tenant_id=? AND membership_id=?",
+        taskValue.tenantId,
+        claims.membershipId,
+      ).one(),
+    }));
+    expect(persistedRevocationEvidence.receipt).toMatchObject({
+      found: true,
+      receipt: { committedAt: revocation.receipt.committedAt },
+    });
+    expect(revocation.receipt.committedAt).toBe(persistedRevocationEvidence.fence.updated_at);
+    expect(revocation.receipt.committedAt).toBeGreaterThan(persistedAdmissionEvidence.receipt[0].created_at);
     const reconciliationIdentity = {
       taskId: taskValue.taskId,
       tenantId: taskValue.tenantId,

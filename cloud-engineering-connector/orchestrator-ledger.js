@@ -2257,7 +2257,7 @@ export class OrchestratorLedger extends DurableObject {
         transition.previousAuthorizationEpoch,
         transition.nextAuthorizationEpoch,
         fencedLeaseCount,
-        trustedNowMs,
+        fenceUpdatedAt,
       );
 
       if (currentFence) {
@@ -2351,7 +2351,7 @@ export class OrchestratorLedger extends DurableObject {
           authorizationEpoch: transition.nextAuthorizationEpoch,
           payloadDigest,
           fencedLeaseCount,
-          committedAt: trustedNowMs,
+          committedAt: fenceUpdatedAt,
         },
       };
     });

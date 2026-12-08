@@ -334,10 +334,10 @@ async function verifyTenantRegistryOperationPermit(env, permit, operationPayload
     const nowSeconds = Math.floor(nowMs / 1000);
     if (claims.exp <= claims.iat ||
         claims.exp - claims.iat > REGISTRY_PERMIT_MAX_LIFETIME_SECONDS ||
-        claims.iat > nowSeconds + REGISTRY_PERMIT_CLOCK_SKEW_SECONDS ||
-        claims.exp < nowSeconds - REGISTRY_PERMIT_CLOCK_SKEW_SECONDS) {
-      throw fail("TENANT_DIRECTORY_REGISTRY_PERMIT_EXPIRED", "Registry permit is outside its allowed time window.");
+        claims.iat > nowSeconds + REGISTRY_PERMIT_CLOCK_SKEW_SECONDS) {
+      throw fail("TENANT_DIRECTORY_REGISTRY_PERMIT_INVALID", "Registry permit time claims are malformed or in the future.");
     }
+    const expired = claims.exp < nowSeconds - REGISTRY_PERMIT_CLOCK_SKEW_SECONDS;
 
     signatureBytes = decodeBase64Url(parts[3], 64);
     const publicKey = await crypto.subtle.importKey("raw", keyBytes, ED25519, false, ["verify"]);
@@ -370,6 +370,7 @@ async function verifyTenantRegistryOperationPermit(env, permit, operationPayload
       issuedAt: claims.iat,
       expiresAt: claims.exp,
       signingKeyId: parts[1],
+      expired,
     });
   } finally {
     if (payloadBytes) payloadBytes.fill(0);
@@ -1369,6 +1370,10 @@ export class TenantDirectory extends DurableObject {
           requestDigest: verified.requestDigest,
         };
         return;
+      }
+
+      if (verified.expired) {
+        throw fail("TENANT_DIRECTORY_REGISTRY_PERMIT_EXPIRED", "An expired Registry permit cannot create a new acceptance.");
       }
 
       const existingRoot = sql.exec(

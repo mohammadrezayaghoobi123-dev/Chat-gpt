@@ -31,6 +31,12 @@ async function digest(value) {
   return Array.from(raw, byte => byte.toString(16).padStart(2, "0")).join("");
 }
 
+function encodeBase64Url(bytes) {
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/=/g, "").replaceAll("+", "-").replaceAll("/", "_");
+}
+
 function task(taskId = "task-scheduler-queue-001", overrides = {}) {
   const now = Date.now();
   return {
@@ -492,7 +498,7 @@ describe("Platform Admission durable intent queue", () => {
     });
   });
 
-  it("blocks an expired lease after eight crash-recovery claims without a release call", async () => {
+  it("retains an exhausted intent for read-only reconciliation after eight crash-recovery claims", async () => {
     const queue = queueFor();
     await queue.enqueueIntent(await intent("scheduler-crash-loop-001"));
     const baseTime = Date.now();
@@ -531,7 +537,14 @@ describe("Platform Admission durable intent queue", () => {
         afterEighthCrash - 1, claim.intentId, claim.leaseToken,
       );
     });
-    expect(await queue.claimBatch(afterEighthCrash, 1, 5_000)).toHaveLength(0);
+    const reconciliationClaims = await queue.claimBatch(afterEighthCrash, 1, 5_000);
+    expect(reconciliationClaims).toHaveLength(1);
+    expect(reconciliationClaims[0]).toMatchObject({
+      intentId: claim.intentId,
+      attempt: 8,
+      reconciliationOnly: true,
+      idempotencyKey: "scheduler-crash-loop-001",
+    });
 
     const blocked = await runInDurableObject(queue, instance =>
       instance.ctx.storage.sql.exec(
@@ -542,24 +555,24 @@ describe("Platform Admission durable intent queue", () => {
         claim.intentId,
       ).one(),
     );
-    expect(blocked).toEqual({
-      status: "BLOCKED",
+    expect(blocked).toMatchObject({
+      status: "PROCESSING",
       attempt_count: 8,
-      lease_token: null,
-      lease_until_ms: null,
       last_error_code: "SCHEDULER_ATTEMPTS_EXHAUSTED",
       scheduler_assertion: null,
       directory_receipt: null,
       expected_json: null,
       grant_token: null,
       grant_expires_at: null,
-      idempotency_key: "",
-      input_hash: "",
-      task_json: "{}",
+      idempotency_key: "scheduler-crash-loop-001",
     });
+    expect(blocked.lease_token).toBe(reconciliationClaims[0].leaseToken);
+    expect(blocked.lease_until_ms).toBeGreaterThan(afterEighthCrash);
+    expect(blocked.input_hash).toMatch(/^[0-9a-f]{64}$/);
+    expect(JSON.parse(blocked.task_json)).toMatchObject({ taskId: "task-scheduler-queue-001" });
   });
 
-  it("backs off retryable failures and blocks an intent after the bounded attempt budget", async () => {
+  it("backs off retryable failures and preserves exhausted intent identity for reconciliation", async () => {
     const queue = queueFor();
     await queue.enqueueIntent(await intent("scheduler-bounded-retry-001"));
     let claim = (await queue.claimBatch(Date.now(), 1, 5_000))[0];
@@ -590,10 +603,17 @@ describe("Platform Admission durable intent queue", () => {
         claim.intentId,
       ).one(),
     );
-    expect(blocked.status).toBe("BLOCKED");
+    expect(blocked.status).toBe("RECONCILIATION_REQUIRED");
     expect(blocked.attempt_count).toBe(8);
     expect(blocked.last_error_code).toBe("SCHEDULER_DEPENDENCY_UNAVAILABLE");
-    expect(await queue.claimBatch(Date.now() + 86_400_000, 10, 60_000)).toHaveLength(0);
+    const reconciliationClaims = await queue.claimBatch(Date.now() + 86_400_000, 10, 60_000);
+    expect(reconciliationClaims).toHaveLength(1);
+    expect(reconciliationClaims[0]).toMatchObject({
+      intentId: claim.intentId,
+      attempt: 8,
+      reconciliationOnly: true,
+      idempotencyKey: "scheduler-bounded-retry-001",
+    });
   });
 
 
@@ -735,12 +755,56 @@ describe("Platform Admission durable intent queue", () => {
       workerId: "orchestrator-scheduler", workerAssertion: createAssertion, admissionGrant: grant,
     }));
     expect(created.created).toBe(true);
-    await runInDurableObject(ledger, instance => instance.ctx.storage.sql.exec(
-      "INSERT INTO orchestrator_membership_authorization_fences " +
-      "(tenant_id, membership_id, principal_id, membership_version, authorization_epoch, transition_id, updated_at) " +
-      "VALUES (?, ?, ?, 1, 1, ?, ?)",
-      taskValue.tenantId, claims.membershipId, PRINCIPAL, "transition-cross-do-policy-" + crypto.randomUUID(), Date.now() + 1_000,
+    const transitionKeyPair = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
+    const transitionPublicKey = encodeBase64Url(new Uint8Array(
+      await crypto.subtle.exportKey("raw", transitionKeyPair.publicKey),
     ));
+    const transitionNowSeconds = Math.floor(Date.now() / 1000);
+    await runInDurableObject(ledger, instance => {
+      instance.env.TENANT_AUTHORIZATION_TRANSITION_PUBLIC_KEYS = JSON.stringify({
+        "transition-key-1": {
+          notAfter: transitionNowSeconds + 3600,
+          notBefore: transitionNowSeconds - 60,
+          publicKey: transitionPublicKey,
+          purpose: "tenant-authorization-transition",
+          status: "ACTIVE",
+        },
+      });
+    });
+    const transitionClaims = {
+      aud: "orchestrator-ledger",
+      exp: transitionNowSeconds + 45,
+      iat: transitionNowSeconds,
+      iss: "tenant-directory-authorization",
+      jti: "revocation-transition-jti-" + crypto.randomUUID(),
+      membershipId: claims.membershipId,
+      nextAuthorizationEpoch: 1,
+      nextMembershipVersion: 2,
+      op: "revokeMembership",
+      previousAuthorizationEpoch: 0,
+      previousMembershipVersion: 1,
+      principalId: PRINCIPAL,
+      tenantId: taskValue.tenantId,
+      transitionId: "revocation-transition-" + crypto.randomUUID(),
+      v: 1,
+    };
+    const transitionPayload = encodeBase64Url(new TextEncoder().encode(canonical(transitionClaims)));
+    const transitionSigningInput = "t1.transition-key-1." + transitionPayload;
+    const transitionSignature = new Uint8Array(await crypto.subtle.sign(
+      { name: "Ed25519" },
+      transitionKeyPair.privateKey,
+      new TextEncoder().encode(transitionSigningInput),
+    ));
+    const transitionAssertion = transitionSigningInput + "." + encodeBase64Url(transitionSignature);
+    await new Promise(resolve => setTimeout(resolve, 5));
+    const revocation = await runInDurableObject(ledger, instance =>
+      instance.applyMembershipRevocationFence({ transitionAssertion, now: Date.now() }),
+    );
+    expect(revocation).toMatchObject({
+      applied: true,
+      replay: false,
+      transitionId: transitionClaims.transitionId,
+    });
     const deniedAssertion = await createScheduledWorkerAssertion(workerKeys, "test", {
       subject: "orchestrator-scheduler", role: "system", operation: "createTask", nowMs: Date.now(),
     });

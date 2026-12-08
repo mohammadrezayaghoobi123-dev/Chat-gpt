@@ -149,4 +149,44 @@ describe("TenantRegistry lifecycle fence", () => {
       tenant_revision: 1,
     });
   });
+  it("fails closed when suspension drain evidence is not implemented", async () => {
+    const stub = env.TENANT_REGISTRY.get(env.TENANT_REGISTRY.idFromName("lifecycle-drain-gate"));
+    await configure(stub);
+    await registerActiveTenant(stub, "tenant-lifecycle-004");
+    await runInDurableObject(stub, instance => {
+      instance.ctx.storage.sql.exec(
+        "UPDATE tenant_registry_tenants SET lifecycle_state = 'suspending' WHERE tenant_id = ?",
+        "tenant-lifecycle-004",
+      );
+    });
+    const target = {
+      changeId: "suspend-finalize-004",
+      expectedTenantRevision: 1,
+      targetState: "suspended",
+      reasonCode: "drain_requested",
+    };
+    const token = await assertion("transitionTenant", "tenant-lifecycle-004", target);
+    const code = await runInDurableObject(stub, async instance => {
+      try {
+        await instance.transitionTenant({
+          tenantId: "tenant-lifecycle-004",
+          expectedTenantRevision: 1,
+          changeId: target.changeId,
+          targetState: target.targetState,
+          reasonCode: target.reasonCode,
+          assertion: token,
+        });
+        return null;
+      } catch (error) {
+        return error.code ?? null;
+      }
+    });
+    expect(code).toBe("TENANT_REGISTRY_TRANSITION_GATE_CLOSED");
+    expect(await stub.getTenant("tenant-lifecycle-004")).toMatchObject({
+      lifecycle_state: "suspending",
+      tenant_revision: 1,
+    });
+    expect(await stub.getAuditEvents("tenant-lifecycle-004")).toHaveLength(1);
+  });
+
 });

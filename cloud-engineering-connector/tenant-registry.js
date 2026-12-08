@@ -2,7 +2,7 @@ import { DurableObject } from "cloudflare:workers";
 import { verifyTenantRegistryAssertion } from "./identity/tenant-registry-assertion.js";
 import { sha256Canonical } from "./orchestrator-protocol.js";
 
-const SCHEMA_VERSION = 4;
+const SCHEMA_VERSION = 5;
 const ENVIRONMENTS = new Set(["staging", "production"]);
 const REQUIRED_TABLES = [
   "tenant_registry_schema_migrations",
@@ -57,6 +57,9 @@ const REQUIRED_TRIGGER_SQL = {
     "CREATE TRIGGER tenant_registry_operation_scope_locks_release_guard BEFORE DELETE ON tenant_registry_operation_scope_locks WHEN NOT EXISTS(SELECT 1 FROM tenant_registry_events e JOIN tenant_registry_change_receipts r ON r.event_id = e.event_id WHERE e.event_type = 'tenant.permit.admission.resolved' AND e.aggregate_type = 'permit_admission' AND e.aggregate_id = (OLD.tenant_id || ':' || OLD.operation_id) AND e.aggregate_revision = 2 AND e.tenant_id = OLD.tenant_id AND e.environment = OLD.environment AND e.to_state = 'COMPLETED' AND e.request_digest = (SELECT request_digest FROM tenant_registry_permit_admissions WHERE tenant_id = OLD.tenant_id AND operation_id = OLD.operation_id) AND r.change_id = ('pr-' || substr(OLD.operation_id, 4)) AND r.tenant_id = OLD.tenant_id AND length(r.request_digest) = 64 AND r.request_digest NOT GLOB '*[^0-9a-f]*') BEGIN SELECT RAISE(ABORT, 'tenant registry operation scope lock requires an authoritative completion receipt'); END",
 };
 const REQUIRED_TABLES_SET = new Set(REQUIRED_TABLES);
+const V4_SCOPE_INDEX_SQL =
+  "CREATE UNIQUE INDEX tenant_registry_permit_admissions_by_scope " +
+  "ON tenant_registry_permit_admissions(tenant_id, operation_type, scheduler_namespace)";
 
 function normalizeSchemaSql(value) {
   return String(value ?? "").replace(/\s+/g, " ").trim().replace(/;$/, "").toLowerCase();
@@ -360,6 +363,8 @@ export class TenantRegistry extends DurableObject {
         version = 3;
       }
 
+      // Migration v4 is intentionally preserved as the original immutable
+      // schema contract: operation scope uniqueness is held by its index.
       if (version === 3) {
         const legacyAdmissionCount = Number(sql.exec(
           "SELECT COUNT(*) AS count FROM tenant_registry_permit_admissions",
@@ -379,12 +384,50 @@ export class TenantRegistry extends DurableObject {
         sql.exec(
           "ALTER TABLE tenant_registry_permit_admissions ADD COLUMN scheduled_window TEXT NOT NULL DEFAULT 'legacy_unknown'",
         );
+        sql.exec(V4_SCOPE_INDEX_SQL);
         sql.exec(
-          "ALTER TABLE tenant_registry_permit_admissions ADD COLUMN task_id TEXT NOT NULL DEFAULT 'legacy_unknown'",
+          "INSERT INTO tenant_registry_schema_migrations(version, applied_at) VALUES(4, ?)",
+          Date.now(),
         );
-        sql.exec(
-          "ALTER TABLE tenant_registry_permit_admissions ADD COLUMN project_id TEXT NOT NULL DEFAULT 'legacy_unknown'",
-        );
+        version = 4;
+      }
+
+      // Migration v5 moves active scope ownership into its own table without
+      // rewriting v4 history. Existing v4 admissions are conservatively
+      // backfilled as locked; their missing task identity remains legacy_unknown
+      // and therefore cannot be released by a fabricated terminal receipt.
+      if (version === 4) {
+        const admissionColumns = new Set(sql.exec(
+          "PRAGMA table_info(tenant_registry_permit_admissions)",
+        ).toArray().map(column => column.name));
+        for (const column of ["operation_type", "scheduler_namespace", "scheduled_window"]) {
+          if (!admissionColumns.has(column)) {
+            throw new Error("TENANT_REGISTRY_SCHEMA_V4_ADMISSION_SCOPE_INCOMPLETE");
+          }
+        }
+        if (!admissionColumns.has("task_id")) {
+          sql.exec(
+            "ALTER TABLE tenant_registry_permit_admissions ADD COLUMN task_id TEXT NOT NULL DEFAULT 'legacy_unknown'",
+          );
+        }
+        if (!admissionColumns.has("project_id")) {
+          sql.exec(
+            "ALTER TABLE tenant_registry_permit_admissions ADD COLUMN project_id TEXT NOT NULL DEFAULT 'legacy_unknown'",
+          );
+        }
+        const incompleteLegacyIdentity = Number(sql.exec(
+          "SELECT COUNT(*) AS count FROM tenant_registry_permit_admissions " +
+          "WHERE task_id IS NULL OR task_id = '' OR project_id IS NULL OR project_id = ''",
+        ).one().count);
+        if (incompleteLegacyIdentity !== 0) {
+          throw new Error("TENANT_REGISTRY_SCHEMA_V4_ADMISSION_IDENTITY_INVALID");
+        }
+
+        // Reinstall the corrected v5 predicate without changing the historical
+        // v4 migration record or silently accepting the earlier OR-precedence bug.
+        sql.exec("DROP TRIGGER IF EXISTS tenant_registry_permit_admissions_no_replace");
+        sql.exec(REQUIRED_TRIGGER_SQL.tenant_registry_permit_admissions_no_replace);
+
         sql.exec(
           "CREATE TABLE tenant_registry_operation_scope_locks (" +
           "tenant_id TEXT NOT NULL, environment TEXT NOT NULL, operation_type TEXT NOT NULL, " +
@@ -399,11 +442,22 @@ export class TenantRegistry extends DurableObject {
         ]) {
           sql.exec(REQUIRED_TRIGGER_SQL[name]);
         }
+
+        // Backfill every historical admission as unresolved. The unique lock
+        // constraints intentionally abort the whole migration on duplicate or
+        // ambiguous scope ownership instead of selecting a winner.
         sql.exec(
-          "INSERT INTO tenant_registry_schema_migrations(version, applied_at) VALUES(4, ?)",
+          "INSERT INTO tenant_registry_operation_scope_locks(" +
+          "tenant_id, environment, operation_type, scheduler_namespace, operation_id, created_at) " +
+          "SELECT tenant_id, environment, operation_type, scheduler_namespace, operation_id, created_at " +
+          "FROM tenant_registry_permit_admissions ORDER BY created_at, operation_id",
+        );
+        sql.exec("DROP INDEX IF EXISTS tenant_registry_permit_admissions_by_scope");
+        sql.exec(
+          "INSERT INTO tenant_registry_schema_migrations(version, applied_at) VALUES(5, ?)",
           Date.now(),
         );
-        version = 4;
+        version = 5;
       }
 
       if (version !== SCHEMA_VERSION) throw new Error("TENANT_REGISTRY_SCHEMA_UNSUPPORTED");

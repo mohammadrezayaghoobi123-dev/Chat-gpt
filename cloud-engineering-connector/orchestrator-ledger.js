@@ -2496,7 +2496,9 @@ export class OrchestratorLedger extends DurableObject {
 
     const sql = this.ctx.storage.sql;
     const row = sql.exec(
-      "SELECT * FROM orchestrator_tasks WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
+      "SELECT * FROM orchestrator_tasks WHERE task_id = ? " +
+      "AND json_extract(task_json, '$.tenantId') = ? " +
+      "AND json_extract(task_json, '$.projectId') = ?",
       taskId, tenantId, projectId,
     ).toArray()[0];
     if (!row) {
@@ -2515,6 +2517,8 @@ export class OrchestratorLedger extends DurableObject {
     const admissionReceipt = taskAdmissionReceiptFromRow(admissionRow);
     if (!task || !admissionReceipt ||
         task.taskId !== taskId ||
+        task.tenantId !== tenantId ||
+        task.projectId !== projectId ||
         task.state !== row.state ||
         Number(task.version) !== Number(row.version) ||
         Number(task.updatedAt) !== Number(row.updated_at) ||

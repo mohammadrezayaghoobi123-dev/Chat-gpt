@@ -214,3 +214,40 @@ test("TenantRegistry target digest uses deterministic UTF-16 code-unit key order
   const expectedDigest = Array.from(digest, byte => byte.toString(16).padStart(2, "0")).join("");
   assert.equal(payload.targetDigest, expectedDigest);
 });
+
+test("TenantRegistry permit-admission assertion is bound to its dedicated subject and operation", async () => {
+  const permitScope = {
+    ...base,
+    subject: "tenant-registry-permit-admitter",
+    operation: "reservePermitAdmission",
+    target: {
+      expectedTenantRevision: 1,
+      operationId: "operation-001",
+      attemptNumber: 1,
+      permitJti: "permit-jti-001",
+      pauseEpoch: 0,
+      policyVersion: "policy-v1",
+      permitKeyPolicyRevision: 1,
+      requestDigest: "d".repeat(64),
+    },
+  };
+  const token = await createTenantRegistryAssertion(keySet, "registryA", permitScope);
+  const verified = await verifyTenantRegistryAssertion(keySet, token, permitScope, activePolicy);
+  assert.equal(verified.subject, permitScope.subject);
+  assert.equal(verified.operation, permitScope.operation);
+
+  await assert.rejects(
+    verifyTenantRegistryAssertion(keySet, token, {
+      ...permitScope,
+      subject: "tenant-registry-provisioner",
+    }, activePolicy),
+    error => error.code === "TENANT_REGISTRY_ASSERTION_REJECTED",
+  );
+  await assert.rejects(
+    createTenantRegistryAssertion(keySet, "registryA", {
+      ...permitScope,
+      operation: "registerTenant",
+    }),
+    error => error.code === "TENANT_REGISTRY_ASSERTION_REJECTED",
+  );
+});

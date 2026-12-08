@@ -72,7 +72,7 @@ describe("TenantRegistry SQLite v4-to-v5 migration", () => {
   it("preserves v4 history and backfills every legacy admission as a locked unknown operation", async () => {
     const stub = env.TENANT_REGISTRY.get(env.TENANT_REGISTRY.idFromName("tenant-registry-v4-upgrade"));
     const initialHealth = await stub.getHealth();
-    expect(initialHealth).toMatchObject({ ready: true, schemaVersion: 4, dispatchEnabled: false });
+    expect(initialHealth).toMatchObject({ ready: true, dispatchEnabled: false });
 
     await runInDurableObject(stub, instance => {
       const sql = instance.ctx.storage.sql;
@@ -82,18 +82,29 @@ describe("TenantRegistry SQLite v4-to-v5 migration", () => {
         "tenant_registry_operation_scope_locks_admission_guard",
         "tenant_registry_operation_scope_locks_release_guard",
       ]) {
-        sql.exec("DROP TRIGGER " + name);
+        sql.exec("DROP TRIGGER IF EXISTS " + name);
       }
-      sql.exec("DROP TABLE tenant_registry_operation_scope_locks");
+      sql.exec("DROP TABLE IF EXISTS tenant_registry_operation_scope_locks");
 
       for (const name of [
         "tenant_registry_permit_admissions_no_update",
         "tenant_registry_permit_admissions_no_delete",
         "tenant_registry_permit_admissions_no_replace",
       ]) {
-        sql.exec("DROP TRIGGER " + name);
+        sql.exec("DROP TRIGGER IF EXISTS " + name);
       }
+      sql.exec("DROP INDEX IF EXISTS tenant_registry_permit_admissions_by_scope");
       sql.exec("DROP TABLE tenant_registry_permit_admissions");
+
+      const migrationTriggers = sql.exec(
+        "SELECT name, sql FROM sqlite_master WHERE type='trigger' " +
+        "AND name GLOB 'tenant_registry_schema_migrations_*' ORDER BY name",
+      ).toArray();
+      for (const trigger of migrationTriggers) {
+        sql.exec("DROP TRIGGER " + trigger.name);
+      }
+      sql.exec("DELETE FROM tenant_registry_schema_migrations WHERE version = 5");
+      for (const trigger of migrationTriggers) sql.exec(trigger.sql);
       sql.exec(
         "CREATE TABLE tenant_registry_permit_admissions (" +
         "tenant_id TEXT NOT NULL, environment TEXT NOT NULL, operation_id TEXT NOT NULL, " +

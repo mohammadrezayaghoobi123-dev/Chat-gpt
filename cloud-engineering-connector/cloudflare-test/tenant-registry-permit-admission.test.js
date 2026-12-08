@@ -505,12 +505,18 @@ describe("TenantRegistry permit admission fence", () => {
     });
     await installLedgerReceipt(stub, { ...receipt, receiptDigest: "0".repeat(64) });
 
-    await expect(stub.resolvePermitAdmission({
+    const result = await stub.resolvePermitAdmission({
       tenantId: "tenant-permit-forged",
       operationType: "execution_start",
       schedulerNamespace: "scheduler-default",
       scheduledWindow: "window-001",
-    })).rejects.toMatchObject({ code: "TENANT_REGISTRY_STATE_CORRUPT" });
+    });
+    expect(result).toMatchObject({
+      resolved: false,
+      replayed: false,
+      operatorHold: true,
+      reason: "LEDGER_RECEIPT_INVALID",
+    });
     expect(await admissionCounts(stub, "tenant-permit-forged")).toMatchObject({
       roots: 1,
       locks: 1,

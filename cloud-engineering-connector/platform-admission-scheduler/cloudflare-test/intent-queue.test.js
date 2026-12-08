@@ -805,6 +805,24 @@ describe("Platform Admission durable intent queue", () => {
       replay: false,
       transitionId: transitionClaims.transitionId,
     });
+    const persistedAdmissionEvidence = await runInDurableObject(ledger, instance => ({
+      task: instance.ctx.storage.sql.exec(
+        "SELECT task_id, tenant_id, project_id, input_hash FROM orchestrator_tasks WHERE task_id=?",
+        taskValue.taskId,
+      ).toArray(),
+      receipt: instance.ctx.storage.sql.exec(
+        "SELECT task_id, tenant_id, project_id, principal_id, task_digest, idempotency_key_digest, input_hash, created_at, grant_digest " +
+        "FROM orchestrator_task_admission_receipts WHERE task_id=?",
+        taskValue.taskId,
+      ).toArray(),
+      outbox: instance.ctx.storage.sql.exec(
+        "SELECT event_id, task_id, event_type, idempotency_key, payload_json FROM orchestrator_outbox_events WHERE task_id=?",
+        taskValue.taskId,
+      ).toArray(),
+    }));
+    expect(persistedAdmissionEvidence.task).toHaveLength(1);
+    expect(persistedAdmissionEvidence.receipt).toHaveLength(1);
+    expect(persistedAdmissionEvidence.outbox).toHaveLength(1);
     const reconciliationIdentity = {
       taskId: taskValue.taskId,
       tenantId: taskValue.tenantId,

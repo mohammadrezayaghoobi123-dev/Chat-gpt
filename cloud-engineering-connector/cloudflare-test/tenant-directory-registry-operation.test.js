@@ -455,4 +455,50 @@ describe("TenantDirectory Registry operation acceptance", () => {
     });
   });
 
+
+  it("fails closed on exact replay when its original Directory audit event is missing", async () => {
+    const tenantId = "tenant-registry-operation-audit-replay";
+    const { stub, keyPair } = await prepareDirectory(tenantId);
+    const prepared = await makeRegistryPermit({ keyPair, tenantId });
+    const first = await stub.acceptRegistryOperation({
+      permit: prepared.permit,
+      operationPayload: prepared.operationPayload,
+    });
+    expect(first.accepted).toBe(true);
+
+    await runInDurableObject(stub, instance => {
+      const sql = instance.ctx.storage.sql;
+      sql.exec("DROP TRIGGER tenant_directory_audit_no_delete");
+      sql.exec(
+        "DELETE FROM tenant_directory_audit_events WHERE event_id = " +
+        "(SELECT audit_event_id FROM tenant_directory_registry_operations WHERE operation_id = ?)",
+        prepared.operationId,
+      );
+    });
+
+    const replayOutcome = await runInDurableObject(stub, async instance => {
+      try {
+        await instance.acceptRegistryOperation({
+          permit: prepared.permit,
+          operationPayload: prepared.operationPayload,
+        });
+        return { rejected: false, code: null };
+      } catch (error) {
+        return { rejected: true, code: error?.code ?? null };
+      }
+    });
+    expect(replayOutcome).toEqual({
+      rejected: true,
+      code: "TENANT_DIRECTORY_REGISTRY_STATE_CORRUPT",
+    });
+    expect(await registryOperationCounts(stub, tenantId)).toEqual({
+      roots: 1,
+      attempts: 1,
+      outbox: 1,
+      events: 1,
+      jtis: 1,
+      locks: 1,
+    });
+  });
+
 });

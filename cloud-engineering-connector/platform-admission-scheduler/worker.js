@@ -512,7 +512,7 @@ async function processIntent(queue, intent, env) {
   // The signed request digest binds the read-only capability to this exact intent.
   const ledgerBinding = env?.ORCHESTRATOR_LEDGER;
   if (!ledgerBinding || typeof ledgerBinding.idFromName !== "function" || typeof ledgerBinding.get !== "function") throw new Error("OrchestratorLedger binding is unavailable.");
-  const ledger = ledgerBinding.get(ledgerBinding.idFromName("platform-task-admission-global-v1"));
+  // Task admission, revocation fences, and revocation receipts share the tenant-scoped Ledger DO.\n  const ledger = ledgerBinding.get(ledgerBinding.idFromName(intent.tenantId));
   const reconciliationIdentity = {
     taskId: intent.taskId, tenantId: intent.tenantId, projectId: intent.projectId, principalId: intent.principalId,
     idempotencyKeyDigest: intent.idempotencyDigest ?? await admissionTextDigest(intent.idempotencyKey),

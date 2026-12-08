@@ -720,7 +720,13 @@ export class TenantRegistry extends DurableObject {
         targetState, nextTenantRevision, nowMs, changeId, tenantId, environment,
         expectedTenantRevision, tenant.lifecycle_state,
       );
-      if (Number(update.changes ?? 0) !== 1) {
+      const updatedTenant = sql.exec(
+        "SELECT lifecycle_state, tenant_revision FROM tenant_registry_tenants " +
+        "WHERE tenant_id = ? AND environment = ?",
+        tenantId, environment,
+      ).toArray()[0];
+      if (!updatedTenant || updatedTenant.lifecycle_state !== targetState ||
+          Number(updatedTenant.tenant_revision) !== nextTenantRevision) {
         throw Object.assign(new Error("Tenant Registry lifecycle fence conflict."), {
           code: "TENANT_REGISTRY_REVISION_CONFLICT",
         });

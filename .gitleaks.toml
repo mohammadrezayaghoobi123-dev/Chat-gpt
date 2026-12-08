@@ -402,7 +402,7 @@ condition = "AND"
 commits = ["49fac6b519fcc69f4825d6a4c7cc2b8b6c3c0771"]
 paths = ['''^cloud-engineering-connector/platform-admission-scheduler/cloudflare-test/intent-queue\.test\.js$''']
 regexTarget = "line"
-regexes = ['''^\s*idempotencyKey:\s*"scheduler-crash-loop-001",$''']
+regexes = ['''^\s*idempotencyKey: "scheduler-crash-loop-001",$''']
 
 [[allowlists]]
 description = "Synthetic Scheduler crash-recovery persisted idempotency_key fixture line 567 (49fac6b5); not a credential."
@@ -411,4 +411,4 @@ condition = "AND"
 commits = ["49fac6b519fcc69f4825d6a4c7cc2b8b6c3c0771"]
 paths = ['''^cloud-engineering-connector/platform-admission-scheduler/cloudflare-test/intent-queue\.test\.js$''']
 regexTarget = "line"
-regexes = ['''^\s*idempotency_key:\s*"scheduler-crash-loop-001",$''']
+regexes = ['''^\s*idempotency_key: "scheduler-crash-loop-001",$''']

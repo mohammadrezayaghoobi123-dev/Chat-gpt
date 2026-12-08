@@ -2537,6 +2537,7 @@ export class OrchestratorLedger extends DurableObject {
       version: Number(row.version),
       updatedAt: Number(row.updated_at),
       admissionId: admissionReceipt.admissionId,
+      admissionJti: admissionReceipt.jti,
       taskDigest: admissionReceipt.taskDigest,
       grantDigest: admissionReceipt.grantDigest,
     };

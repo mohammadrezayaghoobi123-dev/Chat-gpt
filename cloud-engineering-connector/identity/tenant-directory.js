@@ -137,7 +137,7 @@ const REGISTRY_PERMIT_CLOCK_SKEW_SECONDS = 5;
 const REGISTRY_PERMIT_MAX_KEY_OVERLAP_MS = 30 * 24 * 60 * 60 * 1000;
 const REGISTRY_PERMIT_CLAIM_KEYS = [
   "attemptNumber", "aud", "env", "exp", "iat", "iss", "jti",
-  "operationId", "operationType", "pauseEpoch", "permitId",
+  "op", "operationId", "operationType", "pauseEpoch", "permitId",
   "permitKeyPolicyRevision", "policyVersion", "projectId", "purpose",
   "requestDigest", "scheduledWindow", "schedulerNamespace", "taskId",
   "tenantId", "tenantRevision", "v",

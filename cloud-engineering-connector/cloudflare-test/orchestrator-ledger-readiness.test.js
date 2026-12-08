@@ -178,7 +178,7 @@ it("applies schema v24 immutable completion-review receipt migration idempotentl
 
 it("initializes coordinated TenantDirectory v13 lifecycle beside Ledger v25", async () => {
   const tenantDirectory = env.TENANT_DIRECTORY.get(
-    env.TENANT_DIRECTORY.idFromName("tenant-directory-v12-ledger-v25-integration"),
+    env.TENANT_DIRECTORY.idFromName("tenant-directory-v13-ledger-v25-integration"),
   );
   await runInDurableObject(tenantDirectory, async instance => {
     instance.ensureSchema();

@@ -1233,15 +1233,7 @@ export class TenantRegistry extends DurableObject {
         "VALUES(?, ?, ?, ?, ?, ?)",
         changeId, tenantId, verified.targetDigest, eventId, resultJson, nowMs,
       );
-      sql.exec(
-        "INSERT INTO tenant_registry_assertion_jtis(" +
-        "jti, issuer, subject, operation, key_id, issued_at, expires_at, consumed_at, " +
-        "tenant_id, change_id, request_digest, event_id, result_json) " +
-        "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        verified.jti, "tenant-registry-control-plane", verified.subject,
-        verified.operation, verified.kid, verified.issuedAt, verified.expiresAt,
-        nowMs, tenantId, changeId, verified.targetDigest, eventId, resultJson,
-      );
+      consumeJti(eventId, resultJson);
       result = { ...baseResult, replayed: false };
     });
     return result;

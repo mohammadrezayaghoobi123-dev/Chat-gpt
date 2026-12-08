@@ -36,7 +36,13 @@ async function makeRegistryPermit({
     schedulerNamespace,
     scheduledWindow,
   };
-  const operationId = "op-" + await sha256Canonical(operationIdentity);
+  const identityDigest = new Uint8Array(await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(JSON.stringify(operationIdentity)),
+  ));
+  const operationId = "op-" + Array.from(identityDigest,
+    byte => byte.toString(16).padStart(2, "0")).join("");
+  identityDigest.fill(0);
   const operationPayload = {
     tenantId,
     projectId,

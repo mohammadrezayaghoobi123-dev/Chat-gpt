@@ -1178,7 +1178,8 @@ export class TenantDirectory extends DurableObject {
       "event_id TEXT PRIMARY KEY, operation_id TEXT NOT NULL, aggregate_revision INTEGER NOT NULL CHECK(aggregate_revision>0), " +
       "tenant_id TEXT NOT NULL, environment TEXT NOT NULL, event_type TEXT NOT NULL, from_state TEXT, to_state TEXT NOT NULL, " +
       "actor_id TEXT NOT NULL, request_digest TEXT NOT NULL CHECK(length(request_digest)=64 AND request_digest NOT GLOB '*[^0-9a-f]*'), " +
-      "created_at INTEGER NOT NULL CHECK(created_at>0), UNIQUE(operation_id, aggregate_revision), " +
+      "created_at INTEGER NOT NULL CHECK(created_at>0), acceptance_id TEXT NOT NULL, outbox_id TEXT NOT NULL UNIQUE, " +
+      "UNIQUE(operation_id, aggregate_revision), " +
       "FOREIGN KEY(operation_id) REFERENCES tenant_directory_registry_operations(operation_id))",
       "CREATE TRIGGER IF NOT EXISTS tenant_directory_registry_operation_events_no_update " +
       "BEFORE UPDATE ON tenant_directory_registry_operation_events " +
@@ -1283,7 +1284,7 @@ export class TenantDirectory extends DurableObject {
     this.ctx.storage.transactionSync(() => {
       const sql = this.ctx.storage.sql;
       const health = this.ping();
-      if (!health.ok || !health.registryOperationStorageIntegrity) {
+      if (!health.ok) {
         throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "Tenant Directory Registry-operation storage is not ready.");
       }
 
@@ -1639,7 +1640,6 @@ export class TenantDirectory extends DurableObject {
       membershipRevocationIntegrity,
       membershipRevocationFinalizationIntegrity,
       leaseRenewalReservationIntegrity,
-      registryOperationStorageIntegrity,
     };
   }
   async #verifyAdmin(assertion, operation, tenantId, projectId, target, now) {

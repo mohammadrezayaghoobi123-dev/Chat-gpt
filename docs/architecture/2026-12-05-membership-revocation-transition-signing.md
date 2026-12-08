@@ -12,7 +12,7 @@ This is not proof of global immediate revocation. Ledger currently fences comple
 - TenantDirectory commits the immutable `PENDING` intent before signing a transition assertion.
 - Ledger accepts a transition only after verifying an Ed25519 assertion against its configured public-key registry.
 - Ledger's fence transaction is the linearization point for Ledger-owned authorization writes and persists an immutable receipt.
-- TenantDirectory does not accept a receipt object from a caller. It retrieves the receipt from the tenant-scoped `ORCHESTRATOR_LEDGER` Durable Object binding using the exact transition ID.
+- TenantDirectory does not accept a receipt object from a caller. It retrieves the receipt from the canonical pooled `ORCHESTRATOR_LEDGER` Durable Object instance selected by `idFromName("platform-task-admission-global-v1")`, using the exact transition ID. Scheduler Task admission/reconciliation and membership fence/receipt operations must use this same pooled instance; tenant/project isolation is enforced by Ledger authorization checks and tenant-scoped records, not by per-tenant Durable Object IDs.
 - TenantDirectory verifies every receipt field against the durable intent before atomically recording an immutable finalization and changing the membership from `suspended` to `revoked`.
 
 TenantDirectory and Ledger are separate Durable Objects. There is no shared ACID transaction and no claim of distributed serializability. Receipt authenticity currently derives from the trusted internal Durable Object binding and Ledger-owned append-only storage, not from a separate cryptographic signature over the receipt.
@@ -42,7 +42,7 @@ The signed token has the form `t1.<kid>.<canonical-claims>.<signature>`. Claims 
 2. In one local storage transaction, it suspends the membership, advances its membership version and authorization epoch, disables applicable project policies, and persists the immutable `PENDING` intent.
 3. After the local transaction commits, TenantDirectory signs the exact transition claims.
 4. Ledger verifies the signed assertion and atomically persists the authorization fence, invalidates the Reviewer leases in its current revocation scope, and writes one immutable receipt.
-5. TenantDirectory retrieves that receipt through its bound Ledger namespace. It checks transition ID, tenant, principal, membership ID, prior and next membership versions, prior and next authorization epochs, receipt ID, key ID, digest, commit time, and fenced lease count against the durable intent.
+5. TenantDirectory retrieves that receipt through the same pooled Ledger namespace and canonical instance ID. It checks transition ID, tenant, principal, membership ID, prior and next membership versions, prior and next authorization epochs, receipt ID, key ID, digest, commit time, and fenced lease count against the durable intent.
 6. In one local transaction, TenantDirectory changes the membership projection to `revoked`, writes an immutable finalization record, appends an audit event, and reads back the persisted state.
 7. Repeating finalization returns the existing verified finalization. A bounded keyset-paged reconciler scans unfinalized intents (1–50 per call) and returns a `nextCursor`; callers can advance past permanently pending or failed rows so they cannot starve newer finalizable intents. An absent Ledger receipt leaves the membership suspended and pending; an exact receipt completes finalization; mismatches fail closed.
 

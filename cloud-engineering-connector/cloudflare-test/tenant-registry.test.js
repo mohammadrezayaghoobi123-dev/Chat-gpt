@@ -45,7 +45,7 @@ describe("TenantRegistry durable foundation", () => {
     expect(health).toEqual({
       ready: true,
       environment: "staging",
-      schemaVersion: 4,
+      schemaVersion: 5,
       tenantCount: 0,
       dispatchEnabled: false,
     });
@@ -60,7 +60,7 @@ describe("TenantRegistry SQLite integrity", () => {
     expect(integrity).toEqual({
       ready: true,
       environment: "staging",
-      schemaVersion: 4,
+      schemaVersion: 5,
       missingTables: [],
       missingTriggers: [],
       invalidTriggers: [],

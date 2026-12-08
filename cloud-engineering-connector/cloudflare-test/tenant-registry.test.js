@@ -45,7 +45,7 @@ describe("TenantRegistry durable foundation", () => {
     expect(health).toEqual({
       ready: true,
       environment: "staging",
-      schemaVersion: 3,
+      schemaVersion: 4,
       tenantCount: 0,
       dispatchEnabled: false,
     });
@@ -60,10 +60,12 @@ describe("TenantRegistry SQLite integrity", () => {
     expect(integrity).toEqual({
       ready: true,
       environment: "staging",
-      schemaVersion: 3,
+      schemaVersion: 4,
       missingTables: [],
       missingTriggers: [],
       invalidTriggers: [],
+      missingIndexes: [],
+      invalidIndexes: [],
     });
   });
 });
@@ -76,7 +78,8 @@ describe("TenantRegistry hostile schema inspection", () => {
     { type: "table", name: "tenant_registry_events", sql: "CREATE TABLE tenant_registry_events (event_id TEXT PRIMARY KEY)" },
     { type: "table", name: "tenant_registry_assertion_jtis", sql: "CREATE TABLE tenant_registry_assertion_jtis (jti TEXT PRIMARY KEY)" },
     { type: "table", name: "tenant_registry_change_receipts", sql: "CREATE TABLE tenant_registry_change_receipts (change_id TEXT PRIMARY KEY)" },
-    { type: "table", name: "tenant_registry_permit_admissions", sql: "CREATE TABLE tenant_registry_permit_admissions (tenant_id TEXT NOT NULL, environment TEXT NOT NULL, operation_id TEXT NOT NULL, attempt_number INTEGER NOT NULL CHECK(attempt_number BETWEEN 1 AND 8), permit_jti TEXT NOT NULL UNIQUE, request_digest TEXT NOT NULL, tenant_revision INTEGER NOT NULL CHECK(tenant_revision > 0), pause_epoch INTEGER NOT NULL CHECK(pause_epoch >= 0), policy_version TEXT NOT NULL, permit_key_policy_revision INTEGER NOT NULL CHECK(permit_key_policy_revision > 0), event_id TEXT NOT NULL UNIQUE, created_at INTEGER NOT NULL, PRIMARY KEY(tenant_id, operation_id))" },
+    { type: "table", name: "tenant_registry_permit_admissions", sql: "CREATE TABLE tenant_registry_permit_admissions (tenant_id TEXT NOT NULL, environment TEXT NOT NULL, operation_id TEXT NOT NULL, attempt_number INTEGER NOT NULL CHECK(attempt_number BETWEEN 1 AND 8), permit_jti TEXT NOT NULL UNIQUE, request_digest TEXT NOT NULL, tenant_revision INTEGER NOT NULL CHECK(tenant_revision > 0), pause_epoch INTEGER NOT NULL CHECK(pause_epoch >= 0), policy_version TEXT NOT NULL, permit_key_policy_revision INTEGER NOT NULL CHECK(permit_key_policy_revision > 0), event_id TEXT NOT NULL UNIQUE, created_at INTEGER NOT NULL, PRIMARY KEY(tenant_id, operation_id), operation_type TEXT NOT NULL, scheduler_namespace TEXT NOT NULL, scheduled_window TEXT NOT NULL)" },
+    { type: "index", name: "tenant_registry_permit_admissions_by_scope", sql: "CREATE UNIQUE INDEX tenant_registry_permit_admissions_by_scope ON tenant_registry_permit_admissions(tenant_id, operation_type, scheduler_namespace)" },
     { type: "trigger", name: "tenant_registry_events_no_update", sql: "CREATE TRIGGER tenant_registry_events_no_update BEFORE UPDATE ON tenant_registry_events BEGIN SELECT RAISE(ABORT, 'tenant registry events are append-only'); END" },
     { type: "trigger", name: "tenant_registry_events_no_delete", sql: "CREATE TRIGGER tenant_registry_events_no_delete BEFORE DELETE ON tenant_registry_events BEGIN SELECT RAISE(ABORT, 'tenant registry events are append-only'); END" },
     { type: "trigger", name: "tenant_registry_events_no_replace", sql: "CREATE TRIGGER tenant_registry_events_no_replace BEFORE INSERT ON tenant_registry_events WHEN EXISTS(SELECT 1 FROM tenant_registry_events WHERE event_id = NEW.event_id OR (aggregate_type = NEW.aggregate_type AND aggregate_id = NEW.aggregate_id AND aggregate_revision = NEW.aggregate_revision)) BEGIN SELECT RAISE(ABORT, 'tenant registry event replacement is forbidden'); END" },
@@ -100,6 +103,8 @@ describe("TenantRegistry hostile schema inspection", () => {
       missingTables: [],
       missingTriggers: [],
       invalidTriggers: [],
+      missingIndexes: [],
+      invalidIndexes: [],
     });
   });
 
@@ -114,7 +119,7 @@ describe("TenantRegistry hostile schema inspection", () => {
   });
 
   it("accepts semantically identical trigger SQL with different whitespace", () => {
-    const reformatted = validObjects.map(object => object.type === "trigger"
+    const reformatted = validObjects.map(object => object.type === "trigger" || object.type === "index"
       ? { ...object, sql: object.sql.replaceAll(" ", "  \n  ") }
       : object);
 
@@ -146,12 +151,15 @@ describe("TenantRegistry hostile schema inspection", () => {
     const incomplete = validObjects.filter(object =>
       object.name !== "tenant_registry_tenants" &&
       object.name !== "tenant_registry_permit_admissions" &&
+      object.name !== "tenant_registry_permit_admissions_by_scope" &&
       object.name !== "tenant_registry_events_sequence_guard"
     );
     expect(inspectTenantRegistrySchemaObjects(incomplete)).toEqual({
       missingTables: ["tenant_registry_tenants", "tenant_registry_permit_admissions"],
       missingTriggers: ["tenant_registry_events_sequence_guard"],
       invalidTriggers: [],
+      missingIndexes: ["tenant_registry_permit_admissions_by_scope"],
+      invalidIndexes: [],
     });
   });
 });
@@ -183,6 +191,8 @@ describe("TenantRegistry fail-closed integrity evaluation", () => {
       missingTables: ["tenant_registry_metadata"],
       missingTriggers: [],
       invalidTriggers: [],
+      missingIndexes: [],
+      invalidIndexes: [],
     };
 
     expect(evaluateTenantRegistryIntegrity({
@@ -203,6 +213,8 @@ describe("TenantRegistry fail-closed integrity evaluation", () => {
       missingTables: [],
       missingTriggers: [],
       invalidTriggers: [],
+      missingIndexes: [],
+      invalidIndexes: [],
     };
 
     expect(evaluateTenantRegistryIntegrity({

@@ -298,19 +298,11 @@ describe("OrchestratorLedger terminal task receipts", () => {
     const receipt = await stub.getTerminalTaskReceipt({ taskId, tenantId, projectId });
     expect(receipt).toMatchObject({
       found: true,
-      valid: true,
-      terminal: true,
-      receiptVersion: 1,
-      taskId,
-      tenantId,
-      projectId,
-      state: "COMPLETED",
-      version: 3,
-      admissionId: admission.admissionId,
-      taskDigest: admission.taskDigest,
-      grantDigest: admission.grantDigest,
+      valid: false,
+      terminal: false,
+      reason: "TASK_COMPLETION_REVIEW_RECEIPT_MISSING",
     });
-    expect(receipt.receiptDigest).toMatch(/^[a-f0-9]{64}$/);
+    expect(receipt).not.toHaveProperty("receiptDigest");
     await expect(stub.getTerminalTaskReceipt({
       taskId,
       tenantId: "tenant-substituted",

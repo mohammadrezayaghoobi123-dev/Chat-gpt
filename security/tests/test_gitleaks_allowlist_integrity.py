@@ -49,7 +49,7 @@ class GitleaksAllowlistIntegrityTests(unittest.TestCase):
         self.assertEqual(RETIRED_LEGACY_ALLOWLISTS, {description: baseline_entry})
         current_descriptions = {item.get("description") for item in self.config["allowlists"]}
         self.assertNotIn(description, current_descriptions)
-        self.assertEqual(len(self.config["allowlists"]), 41)
+        self.assertEqual(len(self.config["allowlists"]), 43)
         self.assertEqual(validate_config(self.config, ROOT), [])
 
     def test_each_pinned_exception_is_required(self):

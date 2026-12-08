@@ -81,6 +81,24 @@
     "EndColumn": 25
   },
   {
+    "Commit": "49fac6b519fcc69f4825d6a4c7cc2b8b6c3c0771",
+    "File": "cloud-engineering-connector/platform-admission-scheduler/cloudflare-test/intent-queue.test.js",
+    "RuleID": "generic-api-key",
+    "StartLine": 546,
+    "StartColumn": 8,
+    "EndLine": 546,
+    "EndColumn": 49
+  },
+  {
+    "Commit": "49fac6b519fcc69f4825d6a4c7cc2b8b6c3c0771",
+    "File": "cloud-engineering-connector/platform-admission-scheduler/cloudflare-test/intent-queue.test.js",
+    "RuleID": "generic-api-key",
+    "StartLine": 567,
+    "StartColumn": 7,
+    "EndLine": 567,
+    "EndColumn": 49
+  },
+  {
     "Commit": "5a750037bc1bec098184b7890f66b407582b94d8",
     "File": "cloud-engineering-connector/cloudflare-test/orchestrator-owner-command.test.js",
     "RuleID": "generic-api-key",

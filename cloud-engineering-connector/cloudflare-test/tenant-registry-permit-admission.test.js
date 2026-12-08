@@ -81,6 +81,26 @@ async function reserve(stub, {
   });
 }
 
+
+async function admissionCounts(stub, tenantId) {
+  return runInDurableObject(stub, instance => {
+    const row = instance.ctx.storage.sql.exec(
+      "SELECT " +
+      "(SELECT COUNT(*) FROM tenant_registry_permit_admissions WHERE tenant_id = ?) AS roots, " +
+      "(SELECT COUNT(*) FROM tenant_registry_assertion_jtis WHERE tenant_id = ? AND operation = 'reservePermitAdmission') AS jtis, " +
+      "(SELECT COUNT(*) FROM tenant_registry_change_receipts WHERE tenant_id = ? AND change_id LIKE 'pa-%') AS receipts",
+      tenantId,
+      tenantId,
+      tenantId,
+    ).one();
+    return {
+      roots: Number(row.roots),
+      jtis: Number(row.jtis),
+      receipts: Number(row.receipts),
+    };
+  });
+}
+
 describe("TenantRegistry permit admission fence", () => {
   it("creates one durable admission root for an active tenant at the expected revision", async () => {
     const stub = env.TENANT_REGISTRY.get(env.TENANT_REGISTRY.idFromName("permit-active-admission"));
@@ -137,13 +157,11 @@ describe("TenantRegistry permit admission fence", () => {
       permitJti: "esp-test-002",
     })).rejects.toMatchObject({ code: "TENANT_REGISTRY_PERMIT_ADMISSION_CLOSED" });
 
-    const count = await runInDurableObject(stub, instance =>
-      instance.ctx.storage.sql.exec(
-        "SELECT COUNT(*) AS count FROM tenant_registry_permit_admissions WHERE tenant_id = ?",
-        "tenant-permit-002",
-      ).one().count,
-    );
-    expect(Number(count)).toBe(0);
+    expect(await admissionCounts(stub, "tenant-permit-002")).toEqual({
+      roots: 0,
+      jtis: 0,
+      receipts: 0,
+    });
   });
 
   it("rejects a stale tenant revision without creating an admission root", async () => {
@@ -158,13 +176,11 @@ describe("TenantRegistry permit admission fence", () => {
       permitJti: "esp-test-003",
     })).rejects.toMatchObject({ code: "TENANT_REGISTRY_REVISION_CONFLICT" });
 
-    const count = await runInDurableObject(stub, instance =>
-      instance.ctx.storage.sql.exec(
-        "SELECT COUNT(*) AS count FROM tenant_registry_permit_admissions WHERE tenant_id = ?",
-        "tenant-permit-003",
-      ).one().count,
-    );
-    expect(Number(count)).toBe(0);
+    expect(await admissionCounts(stub, "tenant-permit-003")).toEqual({
+      roots: 0,
+      jtis: 0,
+      receipts: 0,
+    });
   });
 
   it("returns the original admission root for an exact operation replay and rejects substituted reuse", async () => {
@@ -190,5 +206,10 @@ describe("TenantRegistry permit admission fence", () => {
       permitJti: "esp-test-substituted",
       requestDigest: "e".repeat(64),
     })).rejects.toMatchObject({ code: "TENANT_REGISTRY_PERMIT_REPLAY_CONFLICT" });
+    expect(await admissionCounts(stub, "tenant-permit-004")).toEqual({
+      roots: 1,
+      jtis: 2,
+      receipts: 1,
+    });
   });
 });

@@ -108,6 +108,7 @@ async function makeLedgerReceipt({
   version = 3,
   updatedAt = 123456,
   admissionId = "admission-001",
+  admissionJti = "admission-jti-001",
   taskDigest = "a".repeat(64),
   grantDigest = "b".repeat(64),
 } = {}) {
@@ -120,6 +121,7 @@ async function makeLedgerReceipt({
     version,
     updatedAt,
     admissionId,
+    admissionJti,
     taskDigest,
     grantDigest,
   };
@@ -381,6 +383,33 @@ describe("TenantRegistry permit admission fence", () => {
     expect(await admissionCounts(stub, "tenant-permit-release")).toEqual({
       roots: 2,
       jtis: 2,
+      receipts: 2,
+      resolutionReceipts: 1,
+      locks: 1,
+    });
+
+    const firstWindowReplay = await reserve(stub, {
+      tenantId: "tenant-permit-release",
+      scheduledWindow: "window-001",
+      taskId: "task-release-001",
+      permitJti: "esp-release-001",
+    });
+    expect(firstWindowReplay).toMatchObject({
+      accepted: true,
+      replayed: true,
+      operationId: resolved.operationId,
+      scopeLocked: false,
+    });
+
+    const firstWindowResolutionReplay = await stub.resolvePermitAdmission(scope);
+    expect(firstWindowResolutionReplay).toMatchObject({
+      resolved: true,
+      replayed: true,
+      operationId: resolved.operationId,
+    });
+    expect(await admissionCounts(stub, "tenant-permit-release")).toEqual({
+      roots: 2,
+      jtis: 3,
       receipts: 2,
       resolutionReceipts: 1,
       locks: 1,

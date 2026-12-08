@@ -1527,9 +1527,12 @@ export class TenantRegistry extends DurableObject {
         ledgerReceipt.taskId !== root.task_id ||
         ledgerReceipt.tenantId !== tenantId ||
         ledgerReceipt.projectId !== root.project_id) {
-      throw Object.assign(new Error("Ledger terminal task receipt is invalid or out of scope."), {
-        code: "TENANT_REGISTRY_STATE_CORRUPT",
-      });
+      return {
+        resolved: false,
+        replayed: false,
+        operatorHold: true,
+        reason: "LEDGER_RECEIPT_INVALID",
+      };
     }
     const receiptPayload = {
       receiptVersion: 1,
@@ -1545,9 +1548,12 @@ export class TenantRegistry extends DurableObject {
       grantDigest: ledgerReceipt.grantDigest,
     };
     if (ledgerReceipt.receiptDigest !== await sha256Canonical(receiptPayload)) {
-      throw Object.assign(new Error("Ledger terminal task receipt digest mismatch."), {
-        code: "TENANT_REGISTRY_STATE_CORRUPT",
-      });
+      return {
+        resolved: false,
+        replayed: false,
+        operatorHold: true,
+        reason: "LEDGER_RECEIPT_INVALID",
+      };
     }
     if (ledgerReceipt.terminal !== true) {
       return { resolved: false, replayed: false, reason: "TASK_NOT_TERMINAL", state: ledgerReceipt.state };

@@ -654,6 +654,15 @@ export class TenantRegistry extends DurableObject {
     }, keyPolicy);
 
     const sql = this.ctx.storage.sql;
+    const consumeJti = (eventId, resultJson) => sql.exec(
+      "INSERT INTO tenant_registry_assertion_jtis(" +
+      "jti, issuer, subject, operation, key_id, issued_at, expires_at, consumed_at, " +
+      "tenant_id, change_id, request_digest, event_id, result_json) " +
+      "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      verified.jti, "tenant-registry-control-plane", verified.subject,
+      verified.operation, verified.kid, verified.issuedAt, verified.expiresAt,
+      nowMs, tenantId, changeId, verified.targetDigest, eventId, resultJson,
+    );
     let result;
     this.ctx.storage.transactionSync(() => {
       if (!this.inspectIntegritySync().ready) {
@@ -1102,7 +1111,7 @@ export class TenantRegistry extends DurableObject {
             code: "TENANT_REGISTRY_STATE_CORRUPT",
           });
         }
-        const { receipt } = loadReceiptAndEvent(
+        const { receipt, event } = loadReceiptAndEvent(
           existingRoot,
           existingRoot.event_id,
           priorJti.result_json,

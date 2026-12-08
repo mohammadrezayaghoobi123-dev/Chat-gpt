@@ -199,7 +199,7 @@ export async function createAgentWorkerAssertion(keySet, activeKid, expected) {
     const isStartReservation = expected.operation === "reserveExecutionStart";
     const isLeaseRenewalReservation = expected.operation === "reserveLeaseRenewal";
     const isClaimOperation = expected.operation === "claimTask";
-    if (isStartReservation || isLeaseRenewalReservation || isSchedulerReconciliation
+    if (isStartReservation || isLeaseRenewalReservation
       ? !REQUEST_DIGEST.test(expected.requestDigest ?? "")
       : expected.requestDigest !== undefined) throw reject();
     if (isLeaseRenewalReservation

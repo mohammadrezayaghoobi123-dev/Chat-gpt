@@ -536,11 +536,11 @@ export class TenantRegistry extends DurableObject {
     const environment = this.env.TENANT_REGISTRY_ENVIRONMENT;
     const nowMs = Date.now();
     const identifier = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
+    // Only the admission fence is implemented in this slice.
+    // Finalization and retirement stay closed until durable drain/retirement
+    // evidence and their authoritative reconciliation paths exist.
     const allowedTransitions = {
       active: new Set(["suspending"]),
-      suspending: new Set(["suspended"]),
-      suspended: new Set(["retiring"]),
-      retiring: new Set(["retired"]),
     };
 
     if (typeof tenantId !== "string" || !identifier.test(tenantId) ||
@@ -671,6 +671,12 @@ export class TenantRegistry extends DurableObject {
       if (currentRevision !== expectedTenantRevision) {
         throw Object.assign(new Error("Tenant Registry tenant revision conflict."), {
           code: "TENANT_REGISTRY_REVISION_CONFLICT",
+        });
+      }
+      if ((tenant.lifecycle_state === "suspending" && targetState === "suspended") ||
+          targetState === "retiring" || targetState === "retired") {
+        throw Object.assign(new Error("Tenant Registry lifecycle finalization is gated on authoritative evidence."), {
+          code: "TENANT_REGISTRY_TRANSITION_GATE_CLOSED",
         });
       }
       if (!allowedTransitions[tenant.lifecycle_state]?.has(targetState)) {

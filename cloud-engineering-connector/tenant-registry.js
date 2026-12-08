@@ -1400,7 +1400,7 @@ export class TenantRegistry extends DurableObject {
       ).toArray()[0];
       const event = sql.exec(
         "SELECT event_id, aggregate_type, aggregate_id, aggregate_revision, tenant_id, environment, " +
-        "event_type, to_state FROM tenant_registry_events WHERE event_id = ?",
+        "event_type, to_state, request_digest FROM tenant_registry_events WHERE event_id = ?",
         eventId,
       ).toArray()[0];
       if (!receipt || !event ||
@@ -1413,7 +1413,8 @@ export class TenantRegistry extends DurableObject {
           event.tenant_id !== tenantId ||
           event.environment !== environment ||
           event.event_type !== "tenant.permit.admission.resolved" ||
-          event.to_state !== "COMPLETED") {
+          event.to_state !== "COMPLETED" ||
+          event.request_digest !== root.request_digest) {
         throw Object.assign(new Error("Tenant Registry scope is unlocked without a valid resolution receipt."), {
           code: "TENANT_REGISTRY_STATE_CORRUPT",
         });
@@ -1539,17 +1540,37 @@ export class TenantRegistry extends DurableObject {
         ).toArray()[0];
         const event = sql.exec(
           "SELECT event_id, aggregate_type, aggregate_id, aggregate_revision, tenant_id, environment, " +
-          "event_type, to_state FROM tenant_registry_events WHERE event_id = ?",
+          "event_type, to_state, request_digest FROM tenant_registry_events WHERE event_id = ?",
           eventId,
         ).toArray()[0];
-        if (!receipt || !event || receipt.event_id !== eventId ||
-            event.aggregate_id !== aggregateId || Number(event.aggregate_revision) !== 2 ||
-            event.event_type !== "tenant.permit.admission.resolved" || event.to_state !== "COMPLETED") {
+        let concurrentResult;
+        try {
+          concurrentResult = JSON.parse(receipt?.result_json ?? "");
+        } catch {
+          concurrentResult = null;
+        }
+        if (!receipt || !event ||
+            receipt.tenant_id !== tenantId ||
+            receipt.event_id !== eventId ||
+            !concurrentResult ||
+            receipt.request_digest !== concurrentResult.receiptDigest ||
+            event.event_id !== eventId ||
+            event.aggregate_type !== "permit_admission" ||
+            event.aggregate_id !== aggregateId ||
+            Number(event.aggregate_revision) !== 2 ||
+            event.tenant_id !== tenantId ||
+            event.environment !== environment ||
+            event.event_type !== "tenant.permit.admission.resolved" ||
+            event.to_state !== "COMPLETED" ||
+            event.request_digest !== currentRoot.request_digest ||
+            concurrentResult.operationId !== operationId ||
+            concurrentResult.taskId !== currentRoot.task_id ||
+            concurrentResult.projectId !== currentRoot.project_id) {
           throw Object.assign(new Error("Concurrent Tenant Registry resolution is inconsistent."), {
             code: "TENANT_REGISTRY_STATE_CORRUPT",
           });
         }
-        result = { ...JSON.parse(receipt.result_json), replayed: true };
+        result = { ...concurrentResult, replayed: true };
         return;
       }
       if (currentLock.operation_id !== operationId || currentLock.environment !== environment) {

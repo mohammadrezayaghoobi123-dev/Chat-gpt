@@ -2,6 +2,7 @@ import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { createTenantRegistryAssertion } from "../identity/tenant-registry-assertion.js";
+import { sha256Canonical } from "../orchestrator-protocol.js";
 
 const keys = { registryA: "c".repeat(64) };
 const keyPolicy = { activeKid: "registryA", verifyOnlyUntil: {} };
@@ -52,6 +53,8 @@ async function setupTenant(stub, tenantId) {
 
 async function reserve(stub, {
   tenantId,
+  projectId = "project-001",
+  taskId = "task-001",
   expectedTenantRevision = 1,
   operationType = "execution_start",
   schedulerNamespace = "scheduler-default",
@@ -65,6 +68,8 @@ async function reserve(stub, {
 } = {}) {
   const target = {
     expectedTenantRevision,
+    projectId,
+    taskId,
     operationType,
     schedulerNamespace,
     scheduledWindow,
@@ -85,11 +90,65 @@ async function reserve(stub, {
   });
   return stub.reservePermitAdmission({
     tenantId,
+    projectId,
+    taskId,
     ...target,
     assertion,
   });
 }
 
+
+
+async function makeLedgerReceipt({
+  taskId = "task-001",
+  tenantId = "tenant-permit-001",
+  projectId = "project-001",
+  state = "COMPLETED",
+  terminal = true,
+  version = 3,
+  updatedAt = 123456,
+  admissionId = "admission-001",
+  taskDigest = "a".repeat(64),
+  grantDigest = "b".repeat(64),
+} = {}) {
+  const payload = {
+    receiptVersion: 1,
+    taskId,
+    tenantId,
+    projectId,
+    state,
+    version,
+    updatedAt,
+    admissionId,
+    taskDigest,
+    grantDigest,
+  };
+  return {
+    found: true,
+    valid: true,
+    terminal,
+    ...payload,
+    receiptDigest: await sha256Canonical(payload),
+  };
+}
+
+async function installLedgerReceipt(stub, receipt) {
+  await runInDurableObject(stub, instance => {
+    instance.env.ORCHESTRATOR_LEDGER = {
+      idFromName: tenantId => tenantId,
+      get: () => ({
+        getTerminalTaskReceipt: async request => {
+          expect(request).toEqual({
+            taskId: receipt.taskId,
+            tenantId: receipt.tenantId,
+            projectId: receipt.projectId,
+          });
+          return receipt;
+        },
+      }),
+    };
+  });
+}
 
 async function admissionCounts(stub, tenantId) {
   return runInDurableObject(stub, instance => {
@@ -97,7 +156,11 @@ async function admissionCounts(stub, tenantId) {
       "SELECT " +
       "(SELECT COUNT(*) FROM tenant_registry_permit_admissions WHERE tenant_id = ?) AS roots, " +
       "(SELECT COUNT(*) FROM tenant_registry_assertion_jtis WHERE tenant_id = ? AND operation = 'reservePermitAdmission') AS jtis, " +
-      "(SELECT COUNT(*) FROM tenant_registry_change_receipts WHERE tenant_id = ? AND change_id LIKE 'pa-%') AS receipts",
+      "(SELECT COUNT(*) FROM tenant_registry_change_receipts WHERE tenant_id = ? AND change_id LIKE 'pa-%') AS receipts, " +
+      "(SELECT COUNT(*) FROM tenant_registry_change_receipts WHERE tenant_id = ? AND change_id LIKE 'pr-%') AS resolutionReceipts, " +
+      "(SELECT COUNT(*) FROM tenant_registry_operation_scope_locks WHERE tenant_id = ?) AS locks",
+      tenantId,
+      tenantId,
       tenantId,
       tenantId,
       tenantId,
@@ -106,6 +169,8 @@ async function admissionCounts(stub, tenantId) {
       roots: Number(row.roots),
       jtis: Number(row.jtis),
       receipts: Number(row.receipts),
+      resolutionReceipts: Number(row.resolutionReceipts),
+      locks: Number(row.locks),
     };
   });
 }
@@ -121,7 +186,10 @@ describe("TenantRegistry permit admission fence", () => {
       accepted: true,
       replayed: false,
       tenantId: "tenant-permit-001",
+      projectId: "project-001",
+      taskId: "task-001",
       operationType: "execution_start",
+      scopeLocked: true,
       schedulerNamespace: "scheduler-default",
       scheduledWindow: "window-001",
       attemptNumber: 1,
@@ -136,7 +204,7 @@ describe("TenantRegistry permit admission fence", () => {
     const roots = await runInDurableObject(stub, instance =>
       instance.ctx.storage.sql.exec(
         "SELECT tenant_id, operation_id, operation_type, scheduler_namespace, scheduled_window, " +
-      "attempt_number, permit_jti, request_digest, tenant_revision " +
+        "task_id, project_id, attempt_number, permit_jti, request_digest, tenant_revision " +
         "FROM tenant_registry_permit_admissions WHERE tenant_id = ?",
         "tenant-permit-001",
       ).toArray(),
@@ -148,6 +216,8 @@ describe("TenantRegistry permit admission fence", () => {
       operation_type: "execution_start",
       scheduler_namespace: "scheduler-default",
       scheduled_window: "window-001",
+      task_id: "task-001",
+      project_id: "project-001",
       attempt_number: 1,
       permit_jti: "esp-test-001",
       request_digest: requestDigest,
@@ -175,6 +245,8 @@ describe("TenantRegistry permit admission fence", () => {
       roots: 0,
       jtis: 0,
       receipts: 0,
+      resolutionReceipts: 0,
+      locks: 0,
     });
   });
 
@@ -192,6 +264,8 @@ describe("TenantRegistry permit admission fence", () => {
       roots: 0,
       jtis: 0,
       receipts: 0,
+      resolutionReceipts: 0,
+      locks: 0,
     });
   });
 
@@ -205,6 +279,7 @@ describe("TenantRegistry permit admission fence", () => {
       accepted: true,
       replayed: true,
       operationId: first.operationId,
+      scopeLocked: true,
       attemptNumber: first.attemptNumber,
       permitJti: first.permitJti,
       requestDigest: first.requestDigest,
@@ -223,6 +298,8 @@ describe("TenantRegistry permit admission fence", () => {
       roots: 1,
       jtis: 2,
       receipts: 1,
+      resolutionReceipts: 0,
+      locks: 1,
     });
   });
 
@@ -247,6 +324,8 @@ describe("TenantRegistry permit admission fence", () => {
       roots: 1,
       jtis: 1,
       receipts: 1,
+      resolutionReceipts: 0,
+      locks: 1,
     });
   });
 
@@ -259,6 +338,8 @@ describe("TenantRegistry permit admission fence", () => {
       operationType: "execution_start",
       schedulerNamespace: "scheduler-default",
       scheduledWindow: "window-race",
+      projectId: "project-001",
+      taskId: "task-race-001",
       attemptNumber: 1,
       permitJti: "esp-race-001",
       pauseEpoch: 0,
@@ -292,6 +373,8 @@ describe("TenantRegistry permit admission fence", () => {
     const [admission, transition] = await Promise.allSettled([
       stub.reservePermitAdmission({
         tenantId: "tenant-permit-race",
+        projectId: "project-001",
+        taskId: "task-race-001",
         ...permitTarget,
         assertion: permitAssertion,
       }),
@@ -339,6 +422,8 @@ describe("TenantRegistry permit admission fence", () => {
         roots: 0,
         jtis: 0,
         receipts: 0,
+        resolutionReceipts: 0,
+        locks: 0,
       });
     }
   });

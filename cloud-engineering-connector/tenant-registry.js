@@ -1042,6 +1042,19 @@ export class TenantRegistry extends DurableObject {
           });
         }
       };
+      const loadReceiptAndEvent = (root, eventId, resultJson) => {
+        const receipt = sql.exec(
+          "SELECT tenant_id, request_digest, event_id, result_json FROM tenant_registry_change_receipts WHERE change_id = ?",
+          changeId,
+        ).toArray()[0];
+        const event = sql.exec(
+          "SELECT event_id, aggregate_type, aggregate_id, aggregate_revision, tenant_id, environment, " +
+          "tenant_revision, to_state, request_digest FROM tenant_registry_events WHERE event_id = ?",
+          eventId,
+        ).toArray()[0];
+        assertReceiptAndEvent(root, receipt, event, resultJson);
+        return { receipt, event };
+      };
 
       if (existingJti) {
         if (existingJti.tenant_id !== tenantId ||
@@ -1054,16 +1067,11 @@ export class TenantRegistry extends DurableObject {
           });
         }
         assertRootMatches(existingRoot);
-        const receipt = sql.exec(
-          "SELECT tenant_id, request_digest, event_id, result_json FROM tenant_registry_change_receipts WHERE change_id = ?",
-          changeId,
-        ).toArray()[0];
-        const event = sql.exec(
-          "SELECT event_id, aggregate_type, aggregate_id, aggregate_revision, tenant_id, environment, " +
-          "tenant_revision, to_state, request_digest FROM tenant_registry_events WHERE event_id = ?",
+        const { receipt } = loadReceiptAndEvent(
+          existingRoot,
           existingJti.event_id,
-        ).toArray()[0];
-        assertReceiptAndEvent(existingRoot, receipt, event, existingJti.result_json);
+          existingJti.result_json,
+        );
         if (existingJti.event_id !== existingRoot.event_id ||
             existingJti.result_json !== receipt.result_json) {
           throw Object.assign(new Error("Tenant Registry permit JTI result is inconsistent."), {
@@ -1076,15 +1084,11 @@ export class TenantRegistry extends DurableObject {
 
       if (existingRoot) {
         assertRootMatches(existingRoot);
-        const receipt = sql.exec(
-          "SELECT tenant_id, request_digest, event_id, result_json FROM tenant_registry_change_receipts WHERE change_id = ?",
-          changeId,
-        ).toArray()[0];
-        const event = sql.exec(
-          "SELECT event_id, aggregate_type, aggregate_id, aggregate_revision, tenant_id, environment, " +
-          "tenant_revision, to_state, request_digest FROM tenant_registry_events WHERE event_id = ?",
+        const { receipt } = loadReceiptAndEvent(
+          existingRoot,
           existingRoot.event_id,
-        ).toArray()[0];
+          priorJti?.result_json,
+        );
         const priorJti = sql.exec(
           "SELECT result_json FROM tenant_registry_assertion_jtis WHERE event_id = ? ORDER BY consumed_at LIMIT 1",
           existingRoot.event_id,

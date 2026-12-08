@@ -329,6 +329,166 @@ describe("TenantRegistry permit admission fence", () => {
     });
   });
 
+  it("releases the operation scope only after a valid Ledger completion receipt", async () => {
+    const stub = env.TENANT_REGISTRY.get(env.TENANT_REGISTRY.idFromName("permit-scope-release"));
+    await setupTenant(stub, "tenant-permit-release");
+    await reserve(stub, {
+      tenantId: "tenant-permit-release",
+      taskId: "task-release-001",
+      permitJti: "esp-release-001",
+    });
+    const receipt = await makeLedgerReceipt({
+      tenantId: "tenant-permit-release",
+      projectId: "project-001",
+      taskId: "task-release-001",
+    });
+    await installLedgerReceipt(stub, receipt);
+
+    const scope = {
+      tenantId: "tenant-permit-release",
+      operationType: "execution_start",
+      schedulerNamespace: "scheduler-default",
+      scheduledWindow: "window-001",
+    };
+    const resolved = await stub.resolvePermitAdmission(scope);
+    expect(resolved).toMatchObject({
+      resolved: true,
+      replayed: false,
+      tenantId: "tenant-permit-release",
+      taskId: "task-release-001",
+      projectId: "project-001",
+      terminalState: "COMPLETED",
+      receiptDigest: receipt.receiptDigest,
+    });
+    expect(await admissionCounts(stub, "tenant-permit-release")).toEqual({
+      roots: 1,
+      jtis: 1,
+      receipts: 1,
+      resolutionReceipts: 1,
+      locks: 0,
+    });
+
+    const replay = await stub.resolvePermitAdmission(scope);
+    expect(replay).toMatchObject({ resolved: true, replayed: true });
+
+    const nextWindow = await reserve(stub, {
+      tenantId: "tenant-permit-release",
+      scheduledWindow: "window-002",
+      taskId: "task-release-002",
+      permitJti: "esp-release-002",
+    });
+    expect(nextWindow).toMatchObject({ accepted: true, replayed: false, scopeLocked: true });
+    expect(await admissionCounts(stub, "tenant-permit-release")).toEqual({
+      roots: 2,
+      jtis: 2,
+      receipts: 2,
+      resolutionReceipts: 1,
+      locks: 1,
+    });
+  });
+
+  it("keeps the scope locked for terminal task states without a no-effect proof", async () => {
+    const stub = env.TENANT_REGISTRY.get(env.TENANT_REGISTRY.idFromName("permit-scope-operator-hold"));
+    await setupTenant(stub, "tenant-permit-hold");
+    await reserve(stub, {
+      tenantId: "tenant-permit-hold",
+      taskId: "task-hold-001",
+      permitJti: "esp-hold-001",
+    });
+    const receipt = await makeLedgerReceipt({
+      tenantId: "tenant-permit-hold",
+      taskId: "task-hold-001",
+      state: "FAILED",
+      terminal: true,
+    });
+    await installLedgerReceipt(stub, receipt);
+
+    const result = await stub.resolvePermitAdmission({
+      tenantId: "tenant-permit-hold",
+      operationType: "execution_start",
+      schedulerNamespace: "scheduler-default",
+      scheduledWindow: "window-001",
+    });
+    expect(result).toMatchObject({
+      resolved: false,
+      operatorHold: true,
+      reason: "TERMINAL_TASK_REQUIRES_ADJUDICATION",
+      state: "FAILED",
+    });
+    expect(await admissionCounts(stub, "tenant-permit-hold")).toMatchObject({
+      roots: 1,
+      locks: 1,
+      resolutionReceipts: 0,
+    });
+    await expect(reserve(stub, {
+      tenantId: "tenant-permit-hold",
+      scheduledWindow: "window-002",
+      taskId: "task-hold-002",
+      permitJti: "esp-hold-002",
+    })).rejects.toMatchObject({ code: "TENANT_REGISTRY_OPERATION_SCOPE_BUSY" });
+  });
+
+  it("does not release the scope for a non-terminal Ledger task", async () => {
+    const stub = env.TENANT_REGISTRY.get(env.TENANT_REGISTRY.idFromName("permit-scope-pending"));
+    await setupTenant(stub, "tenant-permit-pending");
+    await reserve(stub, {
+      tenantId: "tenant-permit-pending",
+      taskId: "task-pending-001",
+      permitJti: "esp-pending-001",
+    });
+    const receipt = await makeLedgerReceipt({
+      tenantId: "tenant-permit-pending",
+      taskId: "task-pending-001",
+      state: "RUNNING",
+      terminal: false,
+    });
+    await installLedgerReceipt(stub, receipt);
+
+    const result = await stub.resolvePermitAdmission({
+      tenantId: "tenant-permit-pending",
+      operationType: "execution_start",
+      schedulerNamespace: "scheduler-default",
+      scheduledWindow: "window-001",
+    });
+    expect(result).toMatchObject({
+      resolved: false,
+      reason: "TASK_NOT_TERMINAL",
+      state: "RUNNING",
+    });
+    expect(await admissionCounts(stub, "tenant-permit-pending")).toMatchObject({
+      roots: 1,
+      locks: 1,
+      resolutionReceipts: 0,
+    });
+  });
+
+  it("rejects a Ledger receipt with a substituted digest without releasing the scope", async () => {
+    const stub = env.TENANT_REGISTRY.get(env.TENANT_REGISTRY.idFromName("permit-scope-forged-receipt"));
+    await setupTenant(stub, "tenant-permit-forged");
+    await reserve(stub, {
+      tenantId: "tenant-permit-forged",
+      taskId: "task-forged-001",
+      permitJti: "esp-forged-001",
+    });
+    const receipt = await makeLedgerReceipt({
+      tenantId: "tenant-permit-forged",
+      taskId: "task-forged-001",
+    });
+    await installLedgerReceipt(stub, { ...receipt, receiptDigest: "0".repeat(64) });
+
+    await expect(stub.resolvePermitAdmission({
+      tenantId: "tenant-permit-forged",
+      operationType: "execution_start",
+      schedulerNamespace: "scheduler-default",
+      scheduledWindow: "window-001",
+    })).rejects.toMatchObject({ code: "TENANT_REGISTRY_STATE_CORRUPT" });
+    expect(await admissionCounts(stub, "tenant-permit-forged")).toMatchObject({
+      roots: 1,
+      locks: 1,
+      resolutionReceipts: 0,
+    });
+  });
+
   it("serializes permit admission against the active-to-suspending lifecycle fence", async () => {
     const stub = env.TENANT_REGISTRY.get(env.TENANT_REGISTRY.idFromName("permit-lifecycle-race"));
     await setupTenant(stub, "tenant-permit-race");

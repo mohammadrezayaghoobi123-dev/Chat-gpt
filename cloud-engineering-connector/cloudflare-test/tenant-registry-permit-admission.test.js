@@ -50,7 +50,7 @@ async function reserve(stub, {
   expectedTenantRevision = 1,
   operationId = "operation-001",
   attemptNumber = 1,
-  permitJti = "permit-jti-001",
+  permitJti = "esp-test-001",
   pauseEpoch = 0,
   policyVersion = "policy-v1",
   permitKeyPolicyRevision = 1,
@@ -113,7 +113,7 @@ describe("TenantRegistry permit admission fence", () => {
       tenant_id: "tenant-permit-001",
       operation_id: "operation-001",
       attempt_number: 1,
-      permit_jti: "permit-jti-001",
+      permit_jti: "esp-test-001",
       request_digest: requestDigest,
       tenant_revision: 1,
     });
@@ -134,7 +134,7 @@ describe("TenantRegistry permit admission fence", () => {
       tenantId: "tenant-permit-002",
       expectedTenantRevision: 2,
       operationId: "operation-002",
-      permitJti: "permit-jti-002",
+      permitJti: "esp-test-002",
     })).rejects.toMatchObject({ code: "TENANT_REGISTRY_PERMIT_ADMISSION_CLOSED" });
 
     const count = await runInDurableObject(stub, instance =>
@@ -155,7 +155,7 @@ describe("TenantRegistry permit admission fence", () => {
       tenantId: "tenant-permit-003",
       expectedTenantRevision: 0,
       operationId: "operation-003",
-      permitJti: "permit-jti-003",
+      permitJti: "esp-test-003",
     })).rejects.toMatchObject({ code: "TENANT_REGISTRY_REVISION_CONFLICT" });
 
     const count = await runInDurableObject(stub, instance =>
@@ -187,7 +187,7 @@ describe("TenantRegistry permit admission fence", () => {
       tenantId: "tenant-permit-004",
       operationId: "operation-001",
       attemptNumber: 1,
-      permitJti: "permit-jti-substituted",
+      permitJti: "esp-test-substituted",
       requestDigest: "e".repeat(64),
     })).rejects.toMatchObject({ code: "TENANT_REGISTRY_PERMIT_REPLAY_CONFLICT" });
   });

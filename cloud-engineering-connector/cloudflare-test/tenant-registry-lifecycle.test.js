@@ -243,4 +243,67 @@ describe("TenantRegistry lifecycle fence", () => {
     expect(await stub.getAuditEvents("tenant-lifecycle-005")).toHaveLength(2);
   });
 
+  it("rejects semantic change replay when the stored receipt result disagrees with its event", async () => {
+    const stub = env.TENANT_REGISTRY.get(env.TENANT_REGISTRY.idFromName("lifecycle-semantic-replay-corrupt"));
+    await configure(stub);
+    await registerActiveTenant(stub, "tenant-lifecycle-006");
+    const target = {
+      changeId: "suspend-semantic-006",
+      expectedTenantRevision: 1,
+      targetState: "suspending",
+      reasonCode: "owner_requested",
+    };
+    const firstToken = await assertion("transitionTenant", "tenant-lifecycle-006", target);
+    await stub.transitionTenant({
+      tenantId: "tenant-lifecycle-006",
+      expectedTenantRevision: 1,
+      changeId: target.changeId,
+      targetState: target.targetState,
+      reasonCode: target.reasonCode,
+      assertion: firstToken,
+    });
+    await runInDurableObject(stub, instance => {
+      instance.ctx.storage.sql.exec("DROP TRIGGER tenant_registry_change_receipts_no_update");
+      instance.ctx.storage.sql.exec(
+        "UPDATE tenant_registry_change_receipts SET result_json = ? WHERE change_id = ?",
+        JSON.stringify({
+          tenantId: "tenant-lifecycle-006",
+          environment: "staging",
+          lifecycleState: "active",
+          tenantRevision: 1,
+          catalogRevision: 1,
+          eventId: "forged-event",
+        }),
+        target.changeId,
+      );
+      instance.ctx.storage.sql.exec(
+        "CREATE TRIGGER tenant_registry_change_receipts_no_update " +
+        "BEFORE UPDATE ON tenant_registry_change_receipts BEGIN " +
+        "SELECT RAISE(ABORT, 'tenant registry change receipts are append-only'); END",
+      );
+    });
+    const secondToken = await assertion("transitionTenant", "tenant-lifecycle-006", target);
+    const code = await runInDurableObject(stub, async instance => {
+      try {
+        await instance.transitionTenant({
+          tenantId: "tenant-lifecycle-006",
+          expectedTenantRevision: 1,
+          changeId: target.changeId,
+          targetState: target.targetState,
+          reasonCode: target.reasonCode,
+          assertion: secondToken,
+        });
+        return null;
+      } catch (error) {
+        return error.code ?? null;
+      }
+    });
+    expect(code).toBe("TENANT_REGISTRY_STATE_CORRUPT");
+    expect(await stub.getTenant("tenant-lifecycle-006")).toMatchObject({
+      lifecycle_state: "suspending",
+      tenant_revision: 2,
+    });
+    expect(await stub.getAuditEvents("tenant-lifecycle-006")).toHaveLength(2);
+  });
+
 });

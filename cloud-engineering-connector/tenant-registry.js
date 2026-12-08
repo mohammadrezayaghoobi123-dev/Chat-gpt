@@ -652,11 +652,25 @@ export class TenantRegistry extends DurableObject {
           });
         }
         const event = sql.exec(
-          "SELECT event_id FROM tenant_registry_events WHERE event_id = ? AND tenant_id = ?",
+          "SELECT event_id, tenant_id, environment, aggregate_revision, tenant_revision, " +
+          "catalog_revision, to_state FROM tenant_registry_events WHERE event_id = ? AND tenant_id = ?",
           priorChange.event_id, tenantId,
         ).toArray()[0];
-        if (!event) {
-          throw Object.assign(new Error("Tenant Registry change receipt is corrupt."), {
+        let replayResult;
+        try {
+          replayResult = JSON.parse(priorChange.result_json);
+        } catch {
+          throw Object.assign(new Error("Tenant Registry change receipt result is corrupt."), {
+            code: "TENANT_REGISTRY_STATE_CORRUPT",
+          });
+        }
+        if (!event || event.environment !== environment ||
+            replayResult.tenantId !== tenantId || replayResult.environment !== environment ||
+            Number(event.aggregate_revision) !== replayResult.tenantRevision ||
+            Number(event.tenant_revision) !== replayResult.tenantRevision ||
+            Number(event.catalog_revision) !== replayResult.catalogRevision ||
+            event.to_state !== replayResult.lifecycleState) {
+          throw Object.assign(new Error("Tenant Registry change receipt and audit event are inconsistent."), {
             code: "TENANT_REGISTRY_STATE_CORRUPT",
           });
         }
@@ -670,7 +684,7 @@ export class TenantRegistry extends DurableObject {
           verified.operation, verified.kid, verified.issuedAt, verified.expiresAt,
           nowMs, tenantId, changeId, verified.targetDigest, priorChange.event_id, replayJson,
         );
-        result = { ...JSON.parse(replayJson), replayed: true };
+        result = { ...replayResult, replayed: true };
         return;
       }
 

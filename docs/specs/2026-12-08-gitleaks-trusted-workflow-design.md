@@ -682,12 +682,15 @@ Residual risk of compromised protected Base, GitHub platform, or authorized main
 
 ### Current decision
 
-- Architecture A — trusted GitHub Actions runner/orchestrator: viable only from the protected Base and without repository-held App credentials. A GHA-only Check Run is not accepted as the sole merge-gate authority because PR-controlled workflows can also produce checks under the same GitHub Actions App identity.
-- Architecture B — independent GitHub App evaluator/publisher: leading trust and Check-identity boundary. The App private key must remain outside repository Actions secrets because same-repository `pull_request` workflows can expose repository secrets. An external control plane may hold the key and publish the Check Run after verifying a trusted runner's exact-SHA result.
-- Architecture C — protected integration gate / Merge Queue: complementary candidate only. It is not a substitute for trusted evaluation and remains unverified for this repository.
-- Candidate hosting note: Cloudflare Workers Free is a possible webhook/credential control-plane candidate, not a full-history scanner runtime. Its published Free limits include 100,000 requests/day and 10 ms CPU per request; the account-specific payment/onboarding requirements and secure runner callback still require verification.
-- Final architecture selection: DEFERRED until all P0 capability tests pass.
-- `pull_request_target`: possible event mechanism only; not pre-approved. It may be used only if the event policy allows it, the workflow source is trusted, PR content remains data-only, and no untrusted PR code or artifact is executed in the privileged context.
+- Architecture A — protected GitHub Actions orchestration: viable only from a protected trusted branch and without publisher credentials in scanner jobs. Generic GitHub Actions Check identity is not accepted as the sole independent merge-gate authority.
+- Architecture B — independent GitHub App evaluator/publisher: remains the preferred trust and Check-identity boundary. The B2 variant is now the leading concrete design candidate: a separate Controller repository, scheduled poller, isolated scanner lanes and App-owned Check publisher. The App key is constrained to Controller poller/publisher only, subject to strict Controller writer-access verification.
+- Architecture C — protected integration gate / Merge Queue: complementary candidate only; it is not a substitute for trusted evaluation and remains unverified for this repository.
+- B2 must not assume fork-PR Check association. Fork-originated PRs remain UNSUPPORTED/UNKNOWN until an App-owned Check on the exact fork head is proven to appear on the intended PR and satisfy the expected-source gate in a disposable repository.
+- The Controller repository's write/admin membership is part of the credential trust boundary: users with write access can access repository Actions secrets. If all writers cannot be trusted, the App key must remain outside Actions secrets and B2 remains blocked.
+- Controller poller dispatch may use its own repository-scoped GITHUB_TOKEN with Actions write; workflow_dispatch is an explicit exception to the usual GITHUB_TOKEN workflow-trigger suppression. This must be verified in a disposable Controller repository.
+- Two scanner lanes and an independent object inventory reduce single-scanner compromise risk but do not prove semantic correctness or eliminate common-mode compromise. GitHub runner isolation and job-result reporting remain trusted assumptions.
+- Final architecture selection: DEFERRED until every P0 capability and hostile test passes.
+- `pull_request_target`: possible event mechanism only; not pre-approved. No privileged workflow may execute PR-controlled code or artifacts.
 - Implementation: NOT AUTHORIZED.
 - PR creation: NOT AUTHORIZED.
 - Repository rules mutation: NOT AUTHORIZED.
@@ -888,9 +891,46 @@ The 10 ms CPU budget applies to CPU execution, not time waiting on network reque
 
 ### 22.7 Updated disposition
 
-- Hybrid B + protected A is the leading architecture direction, not a final selection.
-- App webhook → `workflow_dispatch(ref=main)` is the preferred trigger candidate over `workflow_run`, subject to proof of exact workflow/ref binding and minimal App permissions.
-- `workflow_run` remains a viable alternative only as a trusted default-branch signal consumer that ignores all upstream artifacts and never executes PR content.
-- Independent Check publication must use a GitHub App identity. The repository currently has no Required Status Checks configured, so the App-owned Check is not yet a merge gate.
-- The P0 result-authenticity problem in Section 22.4 blocks architecture selection and implementation until resolved by a tested isolated attestation design.
-- No implementation, App registration, secret provisioning, ruleset modification, PR creation, merge, or deployment is authorized by this design refinement.
+- B2 — separate Controller repository + scheduled poller + isolated scanner lanes + independent App publisher — is the leading concrete variant of Architecture B, not a selected or authorized implementation.
+- A protected Actions workflow may orchestrate scanner jobs, but scanner jobs receive no App key, publisher token or OIDC permission.
+- The Controller poller may dispatch the scanner through workflow_dispatch using Controller-scoped GITHUB_TOKEN with Actions write. Record the returned run ID and verify this behavior in a disposable Controller repository.
+- App check publication uses checks:write. Expected-source selection in Rulesets separately requires statuses:write and a recent check associated with the required rule; validate both permissions and the producer binding in a disposable repository.
+- Controller write/admin membership and fork-head Check association are new P0 blockers. Do not expose the App key to untrusted Controller writers; do not assume an App Check on a fork head associates with the base PR.
+- B2 must treat fork PRs as UNSUPPORTED/UNKNOWN unless exact-head Check association and expected-source enforcement are proven. The current #613/#616/#617 stack is same-repository, so this does not change the recorded scope of those PRs.
+- Independent Scanner A/B plus the inventory verifier reduce one-lane compromise risk, but they do not prove semantic correctness or remove common-mode trust in GitHub runners and job-result reporting.
+- The source repository currently has no Required Status Checks configured. Any later required-check change remains a separately authorized governance action.
+- P0 result authenticity, expected-source binding, exact-SHA freshness and fork behavior block implementation.
+- No Controller repository, App, key, secret, source ruleset, PR, merge or deployment is authorized by this design refinement.
+
+## 23. B2 architecture decision addendum — 2026-12-08
+
+The detailed B2 specification is recorded separately at:
+`docs/specs/2026-12-08-gitleaks-controller-b2-atomic-design.md`.
+
+### 23.1 Confirmed platform assumptions
+
+- Standard GitHub-hosted runners are free for public repositories.
+- Scheduled workflows run on the default branch; the shortest supported interval is five minutes, not an SLA. Public schedules can be disabled after 60 days without repository activity.
+- workflow_dispatch requires Actions write and the workflow file must exist on the default branch. workflow_dispatch is an exception to GITHUB_TOKEN's ordinary workflow-trigger suppression.
+- Creating an App-owned Check Run requires Checks write. Ruleset expected-source guidance separately requires statuses write and a recent check associated with the required rule.
+- Users with write access to the Controller repository can access its Actions secrets.
+- GitHub Checks API fork association must not be assumed for a base-repository App publishing on a fork head.
+
+### 23.2 Mandatory B2 gates
+
+1. Restrict and inventory Controller write/admin access before placing the App key in Actions secrets.
+2. Keep the App key and installation token outside all scanner/inventory jobs.
+3. Prove Controller GITHUB_TOKEN dispatch, exact workflow run ID, attempt and job reconciliation in a disposable Controller repository.
+4. Prove App Check publication and expected-source enforcement, including same-name/different-App spoof rejection.
+5. Prove exact fork-head Check association; otherwise explicitly keep fork PRs unsupported and blocking.
+6. Demonstrate two materially different scanner engines, independent object coverage and forged-PASS resistance when one lane is compromised.
+7. Revalidate exact head/base and all digests immediately before terminal publication.
+
+### 23.3 Traceability and scope
+
+- B2 requirements: B2-INV-001 through B2-INV-012.
+- B2 hostile tests: B2-AT-001 through B2-AT-046.
+- The B2 design file is documentation only. Its creation does not create a Controller repository, App, credential, workflow or required Check.
+- The source repository remains unchanged; no workflow, Branch Protection, Ruleset, PR, merge or deployment action was performed.
+- Final architecture decision remains DEFERRED; implementation remains NOT AUTHORIZED.
+

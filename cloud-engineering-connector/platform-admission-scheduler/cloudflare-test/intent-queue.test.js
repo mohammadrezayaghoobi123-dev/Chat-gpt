@@ -724,7 +724,8 @@ describe("Platform Admission durable intent queue", () => {
     claims.schedulerAssertionDigest = proofs.schedulerAssertionDigest;
     claims.directoryReceiptDigest = proofs.directoryReceiptDigest;
     const grant = await createTaskAdmissionGrant(JSON.stringify({ test: privateJwk }), "test", claims, proofs);
-    const ledger = env.ORCHESTRATOR_LEDGER.get(env.ORCHESTRATOR_LEDGER.idFromName("platform-task-admission-global-v1"));
+    // Use the TenantDirectory revocation protocol's tenant-scoped Ledger identity.
+    const ledger = env.ORCHESTRATOR_LEDGER.get(env.ORCHESTRATOR_LEDGER.idFromName(taskValue.tenantId));
     const queueName = "cross-do-policy-" + crypto.randomUUID();
     const queueBinding = {
       idFromName: () => env.ADMISSION_INTENT_QUEUE.idFromName("scheduler-intent-test-" + queueName),

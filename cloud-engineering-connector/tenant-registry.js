@@ -825,15 +825,7 @@ export class TenantRegistry extends DurableObject {
       };
       const resultJson = JSON.stringify(baseResult);
 
-      sql.exec(
-        "INSERT INTO tenant_registry_assertion_jtis(" +
-        "jti, issuer, subject, operation, key_id, issued_at, expires_at, consumed_at, " +
-        "tenant_id, change_id, request_digest, event_id, result_json) " +
-        "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        verified.jti, "tenant-registry-control-plane", verified.subject,
-        verified.operation, verified.kid, verified.issuedAt, verified.expiresAt,
-        nowMs, tenantId, changeId, verified.targetDigest, eventId, resultJson,
-      );
+      consumeJti(eventId, resultJson);
 
       const update = sql.exec(
         "UPDATE tenant_registry_tenants SET lifecycle_state = ?, tenant_revision = ?, " +
@@ -1055,6 +1047,15 @@ export class TenantRegistry extends DurableObject {
         assertReceiptAndEvent(root, receipt, event, resultJson);
         return { receipt, event };
       };
+      const consumeJti = (eventId, resultJson) => sql.exec(
+        "INSERT INTO tenant_registry_assertion_jtis(" +
+        "jti, issuer, subject, operation, key_id, issued_at, expires_at, consumed_at, " +
+        "tenant_id, change_id, request_digest, event_id, result_json) " +
+        "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        verified.jti, "tenant-registry-control-plane", verified.subject,
+        verified.operation, verified.kid, verified.issuedAt, verified.expiresAt,
+        nowMs, tenantId, changeId, verified.targetDigest, eventId, resultJson,
+      );
 
       if (existingJti) {
         if (existingJti.tenant_id !== tenantId ||
@@ -1099,16 +1100,7 @@ export class TenantRegistry extends DurableObject {
           priorJti.result_json,
         );
         assertReceiptAndEvent(existingRoot, receipt, event, priorJti.result_json);
-        sql.exec(
-          "INSERT INTO tenant_registry_assertion_jtis(" +
-          "jti, issuer, subject, operation, key_id, issued_at, expires_at, consumed_at, " +
-          "tenant_id, change_id, request_digest, event_id, result_json) " +
-          "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-          verified.jti, "tenant-registry-control-plane", verified.subject,
-          verified.operation, verified.kid, verified.issuedAt, verified.expiresAt,
-          nowMs, tenantId, changeId, verified.targetDigest, existingRoot.event_id,
-          priorJti.result_json,
-        );
+        consumeJti(existingRoot.event_id, priorJti.result_json);
         result = { ...JSON.parse(priorJti.result_json), replayed: true };
         return;
       }

@@ -79,6 +79,109 @@ async function deriveOperationId(environment, tenantId, operationType, scheduler
   return "op-" + hex;
 }
 
+function loadPermitAdmissionResolution(sql, root, scope) {
+  const operationId = root?.operation_id;
+  if (typeof operationId !== "string" || !/^op-[a-f0-9]{64}$/.test(operationId)) {
+    throw Object.assign(new Error("Tenant Registry permit operation identity is corrupt."), {
+      code: "TENANT_REGISTRY_STATE_CORRUPT",
+    });
+  }
+  const operationDigest = operationId.slice(3);
+  const changeId = "pr-" + operationDigest;
+  const eventId = "tr-resolved-" + operationDigest;
+  const aggregateId = scope.tenantId + ":" + operationId;
+  const receipt = sql.exec(
+    "SELECT tenant_id, request_digest, event_id, result_json FROM tenant_registry_change_receipts WHERE change_id = ?",
+    changeId,
+  ).toArray()[0] ?? null;
+  const event = sql.exec(
+    "SELECT event_id, aggregate_type, aggregate_id, aggregate_revision, tenant_id, environment, " +
+    "event_type, from_state, to_state, tenant_revision, actor_or_service_identity, assertion_jti, reason_code, request_digest " +
+    "FROM tenant_registry_events WHERE event_id = ?",
+    eventId,
+  ).toArray()[0] ?? null;
+
+  if (!receipt && !event) return null;
+
+  let result;
+  try {
+    result = JSON.parse(receipt?.result_json ?? "");
+  } catch {
+    result = null;
+  }
+  const digest = receipt?.request_digest;
+  if (!receipt || !event ||
+      receipt.tenant_id !== scope.tenantId ||
+      receipt.event_id !== eventId ||
+      typeof digest !== "string" || !/^[a-f0-9]{64}$/.test(digest) ||
+      !result || typeof result !== "object" || Array.isArray(result) ||
+      result.resolved !== true ||
+      result.tenantId !== scope.tenantId ||
+      result.environment !== scope.environment ||
+      result.operationId !== operationId ||
+      result.operationType !== scope.operationType ||
+      result.schedulerNamespace !== scope.schedulerNamespace ||
+      result.scheduledWindow !== root.scheduled_window ||
+      result.taskId !== root.task_id ||
+      result.projectId !== root.project_id ||
+      result.terminalState !== "COMPLETED" ||
+      result.receiptDigest !== digest ||
+      result.resolutionEventId !== eventId ||
+      !Number.isSafeInteger(result.resolvedAt) || result.resolvedAt < 1 ||
+      event.event_id !== eventId ||
+      event.aggregate_type !== "permit_admission" ||
+      event.aggregate_id !== aggregateId ||
+      Number(event.aggregate_revision) !== 2 ||
+      event.tenant_id !== scope.tenantId ||
+      event.environment !== scope.environment ||
+      event.event_type !== "tenant.permit.admission.resolved" ||
+      event.from_state !== "RESERVED" ||
+      event.to_state !== "COMPLETED" ||
+      Number(event.tenant_revision) !== Number(root.tenant_revision) ||
+      event.actor_or_service_identity !== "orchestrator-ledger" ||
+      event.reason_code !== "ledger_task_completed" ||
+      event.request_digest !== root.request_digest ||
+      event.assertion_jti !== (result.admissionJti ?? null) ||
+      (result.admissionJti !== undefined &&
+        (typeof result.admissionJti !== "string" || result.admissionJti.length < 1)) ||
+      receipt.result_json !== JSON.stringify(result)) {
+    throw Object.assign(new Error("Tenant Registry permit resolution receipt or event is inconsistent."), {
+      code: "TENANT_REGISTRY_STATE_CORRUPT",
+    });
+  }
+  return result;
+}
+
+function loadPermitAdmissionScopeLockOwner(sql, lock, scope) {
+  if (!lock) return null;
+  if (lock.environment !== scope.environment ||
+      typeof lock.operation_id !== "string" ||
+      !/^op-[a-f0-9]{64}$/.test(lock.operation_id)) {
+    throw Object.assign(new Error("Tenant Registry operation scope lock identity is corrupt."), {
+      code: "TENANT_REGISTRY_STATE_CORRUPT",
+    });
+  }
+  const ownerRoot = sql.exec(
+    "SELECT * FROM tenant_registry_permit_admissions WHERE tenant_id = ? AND operation_id = ?",
+    scope.tenantId,
+    lock.operation_id,
+  ).toArray()[0] ?? null;
+  if (!ownerRoot ||
+      ownerRoot.environment !== scope.environment ||
+      ownerRoot.operation_type !== scope.operationType ||
+      ownerRoot.scheduler_namespace !== scope.schedulerNamespace) {
+    throw Object.assign(new Error("Tenant Registry operation scope lock has no matching admission root."), {
+      code: "TENANT_REGISTRY_STATE_CORRUPT",
+    });
+  }
+  if (loadPermitAdmissionResolution(sql, ownerRoot, scope)) {
+    throw Object.assign(new Error("Tenant Registry resolved operation still owns an active scope lock."), {
+      code: "TENANT_REGISTRY_STATE_CORRUPT",
+    });
+  }
+  return ownerRoot;
+}
+
 export function inspectTenantRegistrySchemaObjects(objects) {
   const byName = new Map(objects.map(object => [object.name, object]));
   const missingTables = REQUIRED_TABLES.filter(name => byName.get(name)?.type !== "table");
@@ -1096,48 +1199,31 @@ export class TenantRegistry extends DurableObject {
         return { receipt, event };
       };
       const scopeIsLocked = () => {
+        const scope = { tenantId, environment, operationType, schedulerNamespace };
         const lock = sql.exec(
           "SELECT operation_id, environment FROM tenant_registry_operation_scope_locks " +
           "WHERE tenant_id = ? AND operation_type = ? AND scheduler_namespace = ?",
           tenantId, operationType, schedulerNamespace,
         ).toArray()[0] ?? null;
+        const lockOwner = loadPermitAdmissionScopeLockOwner(sql, lock, scope);
+        const resolution = loadPermitAdmissionResolution(sql, root, scope);
         if (lock) {
-          if (lock.operation_id !== operationId || lock.environment !== environment) {
-            throw Object.assign(new Error("Tenant Registry operation scope lock is inconsistent."), {
+          if (lock.operation_id === operationId) {
+            if (resolution) {
+              throw Object.assign(new Error("Tenant Registry resolved admission still owns its scope lock."), {
+                code: "TENANT_REGISTRY_STATE_CORRUPT",
+              });
+            }
+            return true;
+          }
+          if (!resolution || !lockOwner) {
+            throw Object.assign(new Error("Tenant Registry unresolved admission lost its scope lock."), {
               code: "TENANT_REGISTRY_STATE_CORRUPT",
             });
           }
-          return true;
+          return false;
         }
-        const receipt = sql.exec(
-          "SELECT tenant_id, request_digest, event_id, result_json FROM tenant_registry_change_receipts WHERE change_id = ?",
-          resolutionChangeId,
-        ).toArray()[0];
-        const event = sql.exec(
-          "SELECT event_id, aggregate_type, aggregate_id, aggregate_revision, tenant_id, environment, " +
-          "event_type, to_state, request_digest FROM tenant_registry_events WHERE event_id = ?",
-          resolutionEventId,
-        ).toArray()[0];
-        let resolvedResult;
-        try {
-          resolvedResult = JSON.parse(receipt?.result_json ?? "");
-        } catch {
-          resolvedResult = null;
-        }
-        if (!receipt || !event ||
-            receipt.tenant_id !== tenantId ||
-            receipt.event_id !== resolutionEventId ||
-            !resolvedResult ||
-            receipt.request_digest !== resolvedResult.receiptDigest ||
-            event.event_id !== resolutionEventId ||
-            event.aggregate_type !== "permit_admission" ||
-            event.aggregate_id !== aggregateId ||
-            Number(event.aggregate_revision) !== 2 ||
-            event.tenant_id !== tenantId ||
-            event.environment !== environment ||
-            event.event_type !== "tenant.permit.admission.resolved" ||
-            event.to_state !== "COMPLETED" ||
-            event.request_digest !== root.request_digest) {
+        if (!resolution) {
           throw Object.assign(new Error("Tenant Registry scope lock is absent without a valid completion receipt."), {
             code: "TENANT_REGISTRY_STATE_CORRUPT",
           });
@@ -1391,50 +1477,28 @@ export class TenantRegistry extends DurableObject {
       });
     }
 
+    const scope = { tenantId, environment, operationType, schedulerNamespace };
     const existingLock = sql.exec(
       "SELECT operation_id, environment FROM tenant_registry_operation_scope_locks " +
       "WHERE tenant_id = ? AND operation_type = ? AND scheduler_namespace = ?",
       tenantId, operationType, schedulerNamespace,
     ).toArray()[0] ?? null;
-    if (!existingLock) {
-      const receipt = sql.exec(
-        "SELECT tenant_id, request_digest, event_id, result_json FROM tenant_registry_change_receipts WHERE change_id = ?",
-        changeId,
-      ).toArray()[0];
-      const event = sql.exec(
-        "SELECT event_id, aggregate_type, aggregate_id, aggregate_revision, tenant_id, environment, " +
-        "event_type, to_state, request_digest FROM tenant_registry_events WHERE event_id = ?",
-        eventId,
-      ).toArray()[0];
-      if (!receipt || !event ||
-          receipt.tenant_id !== tenantId ||
-          receipt.event_id !== eventId ||
-          event.event_id !== eventId ||
-          event.aggregate_type !== "permit_admission" ||
-          event.aggregate_id !== aggregateId ||
-          Number(event.aggregate_revision) !== 2 ||
-          event.tenant_id !== tenantId ||
-          event.environment !== environment ||
-          event.event_type !== "tenant.permit.admission.resolved" ||
-          event.to_state !== "COMPLETED" ||
-          event.request_digest !== root.request_digest) {
-        throw Object.assign(new Error("Tenant Registry scope is unlocked without a valid resolution receipt."), {
+    const lockOwner = loadPermitAdmissionScopeLockOwner(sql, existingLock, scope);
+    const priorResolution = loadPermitAdmissionResolution(sql, root, scope);
+    if (priorResolution) {
+      if (existingLock?.operation_id === operationId) {
+        throw Object.assign(new Error("Tenant Registry resolved admission still owns its scope lock."), {
           code: "TENANT_REGISTRY_STATE_CORRUPT",
         });
       }
-      const resultJson = JSON.parse(receipt.result_json);
-      if (resultJson.receiptDigest !== receipt.request_digest ||
-          resultJson.operationId !== operationId ||
-          resultJson.tenantId !== tenantId ||
-          resultJson.taskId !== root.task_id ||
-          resultJson.projectId !== root.project_id) {
-        throw Object.assign(new Error("Tenant Registry resolution receipt result is inconsistent."), {
-          code: "TENANT_REGISTRY_STATE_CORRUPT",
-        });
-      }
-      return { ...resultJson, replayed: true };
+      return { ...priorResolution, replayed: true };
     }
-    if (existingLock.operation_id !== operationId || existingLock.environment !== environment) {
+    if (!existingLock) {
+      throw Object.assign(new Error("Tenant Registry scope is unlocked without a valid resolution receipt."), {
+        code: "TENANT_REGISTRY_STATE_CORRUPT",
+      });
+    }
+    if (existingLock.operation_id !== operationId || !lockOwner) {
       throw Object.assign(new Error("Tenant Registry operation scope lock is inconsistent."), {
         code: "TENANT_REGISTRY_STATE_CORRUPT",
       });
@@ -1532,52 +1596,25 @@ export class TenantRegistry extends DurableObject {
       if (!currentRoot ||
           currentRoot.task_id !== root.task_id ||
           currentRoot.project_id !== root.project_id ||
-          currentRoot.event_id !== root.event_id) {
+          currentRoot.event_id !== root.event_id ||
+          currentRoot.request_digest !== root.request_digest ||
+          currentRoot.scheduled_window !== root.scheduled_window) {
         throw Object.assign(new Error("Tenant Registry permit root changed during resolution."), {
           code: "TENANT_REGISTRY_STATE_CORRUPT",
         });
       }
-      if (!currentLock) {
-        const receipt = sql.exec(
-          "SELECT tenant_id, request_digest, event_id, result_json FROM tenant_registry_change_receipts WHERE change_id = ?",
-          changeId,
-        ).toArray()[0];
-        const event = sql.exec(
-          "SELECT event_id, aggregate_type, aggregate_id, aggregate_revision, tenant_id, environment, " +
-          "event_type, to_state, request_digest FROM tenant_registry_events WHERE event_id = ?",
-          eventId,
-        ).toArray()[0];
-        let concurrentResult;
-        try {
-          concurrentResult = JSON.parse(receipt?.result_json ?? "");
-        } catch {
-          concurrentResult = null;
-        }
-        if (!receipt || !event ||
-            receipt.tenant_id !== tenantId ||
-            receipt.event_id !== eventId ||
-            !concurrentResult ||
-            receipt.request_digest !== concurrentResult.receiptDigest ||
-            event.event_id !== eventId ||
-            event.aggregate_type !== "permit_admission" ||
-            event.aggregate_id !== aggregateId ||
-            Number(event.aggregate_revision) !== 2 ||
-            event.tenant_id !== tenantId ||
-            event.environment !== environment ||
-            event.event_type !== "tenant.permit.admission.resolved" ||
-            event.to_state !== "COMPLETED" ||
-            event.request_digest !== currentRoot.request_digest ||
-            concurrentResult.operationId !== operationId ||
-            concurrentResult.taskId !== currentRoot.task_id ||
-            concurrentResult.projectId !== currentRoot.project_id) {
-          throw Object.assign(new Error("Concurrent Tenant Registry resolution is inconsistent."), {
+      const transactionLockOwner = loadPermitAdmissionScopeLockOwner(sql, currentLock, scope);
+      const concurrentResolution = loadPermitAdmissionResolution(sql, currentRoot, scope);
+      if (concurrentResolution) {
+        if (currentLock?.operation_id === operationId) {
+          throw Object.assign(new Error("Tenant Registry resolved admission still owns its scope lock."), {
             code: "TENANT_REGISTRY_STATE_CORRUPT",
           });
         }
-        result = { ...concurrentResult, replayed: true };
+        result = { ...concurrentResolution, replayed: true };
         return;
       }
-      if (currentLock.operation_id !== operationId || currentLock.environment !== environment) {
+      if (!currentLock || currentLock.operation_id !== operationId || !transactionLockOwner) {
         throw Object.assign(new Error("Tenant Registry operation scope lock changed during resolution."), {
           code: "TENANT_REGISTRY_STATE_CORRUPT",
         });
@@ -1602,6 +1639,8 @@ export class TenantRegistry extends DurableObject {
         taskId: root.task_id,
         projectId: root.project_id,
         terminalState: "COMPLETED",
+        admissionId: ledgerReceipt.admissionId,
+        admissionJti: ledgerReceipt.admissionJti,
         receiptDigest: ledgerReceipt.receiptDigest,
         resolutionEventId: eventId,
         resolvedAt: nowMs,

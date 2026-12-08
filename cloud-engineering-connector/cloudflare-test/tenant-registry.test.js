@@ -68,6 +68,133 @@ describe("TenantRegistry SQLite integrity", () => {
   });
 });
 
+describe("TenantRegistry SQLite v4-to-v5 migration", () => {
+  it("preserves v4 history and backfills every legacy admission as a locked unknown operation", async () => {
+    const stub = env.TENANT_REGISTRY.get(env.TENANT_REGISTRY.idFromName("tenant-registry-v4-upgrade"));
+    const initialHealth = await stub.getHealth();
+    expect(initialHealth).toMatchObject({ ready: true, schemaVersion: 4, dispatchEnabled: false });
+
+    await runInDurableObject(stub, instance => {
+      const sql = instance.ctx.storage.sql;
+      for (const name of [
+        "tenant_registry_operation_scope_locks_no_update",
+        "tenant_registry_operation_scope_locks_no_replace",
+        "tenant_registry_operation_scope_locks_admission_guard",
+        "tenant_registry_operation_scope_locks_release_guard",
+      ]) {
+        sql.exec("DROP TRIGGER " + name);
+      }
+      sql.exec("DROP TABLE tenant_registry_operation_scope_locks");
+
+      for (const name of [
+        "tenant_registry_permit_admissions_no_update",
+        "tenant_registry_permit_admissions_no_delete",
+        "tenant_registry_permit_admissions_no_replace",
+      ]) {
+        sql.exec("DROP TRIGGER " + name);
+      }
+      sql.exec("DROP TABLE tenant_registry_permit_admissions");
+      sql.exec(
+        "CREATE TABLE tenant_registry_permit_admissions (" +
+        "tenant_id TEXT NOT NULL, environment TEXT NOT NULL, operation_id TEXT NOT NULL, " +
+        "attempt_number INTEGER NOT NULL CHECK(attempt_number BETWEEN 1 AND 8), " +
+        "permit_jti TEXT NOT NULL UNIQUE, request_digest TEXT NOT NULL, " +
+        "tenant_revision INTEGER NOT NULL CHECK(tenant_revision > 0), " +
+        "pause_epoch INTEGER NOT NULL CHECK(pause_epoch >= 0), policy_version TEXT NOT NULL, " +
+        "permit_key_policy_revision INTEGER NOT NULL CHECK(permit_key_policy_revision > 0), " +
+        "event_id TEXT NOT NULL UNIQUE, created_at INTEGER NOT NULL, " +
+        "PRIMARY KEY(tenant_id, operation_id), operation_type TEXT NOT NULL, " +
+        "scheduler_namespace TEXT NOT NULL, scheduled_window TEXT NOT NULL)",
+      );
+      sql.exec(
+        "CREATE TRIGGER tenant_registry_permit_admissions_no_update BEFORE UPDATE ON tenant_registry_permit_admissions " +
+        "BEGIN SELECT RAISE(ABORT, 'tenant registry permit admissions are append-only'); END",
+      );
+      sql.exec(
+        "CREATE TRIGGER tenant_registry_permit_admissions_no_delete BEFORE DELETE ON tenant_registry_permit_admissions " +
+        "BEGIN SELECT RAISE(ABORT, 'tenant registry permit admissions are append-only'); END",
+      );
+      sql.exec(
+        "CREATE TRIGGER tenant_registry_permit_admissions_no_replace BEFORE INSERT ON tenant_registry_permit_admissions " +
+        "WHEN EXISTS(SELECT 1 FROM tenant_registry_permit_admissions WHERE tenant_id = NEW.tenant_id AND operation_id = NEW.operation_id OR permit_jti = NEW.permit_jti) " +
+        "BEGIN SELECT RAISE(ABORT, 'tenant registry permit admission replacement is forbidden'); END",
+      );
+      sql.exec(
+        "CREATE UNIQUE INDEX tenant_registry_permit_admissions_by_scope " +
+        "ON tenant_registry_permit_admissions(tenant_id, operation_type, scheduler_namespace)",
+      );
+      sql.exec(
+        "INSERT INTO tenant_registry_permit_admissions(" +
+        "tenant_id, environment, operation_id, operation_type, scheduler_namespace, scheduled_window, " +
+        "attempt_number, permit_jti, request_digest, tenant_revision, pause_epoch, policy_version, " +
+        "permit_key_policy_revision, event_id, created_at) " +
+        "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "tenant-v4-legacy",
+        "staging",
+        "op-" + "a".repeat(64),
+        "execution_start",
+        "scheduler-default",
+        "window-legacy",
+        1,
+        "esp-v4-legacy",
+        "d".repeat(64),
+        1,
+        0,
+        "policy-v1",
+        1,
+        "event-v4-legacy",
+        123456,
+      );
+      expect(Number(sql.exec(
+        "SELECT COUNT(*) AS count FROM tenant_registry_schema_migrations WHERE version=4",
+      ).one().count)).toBe(1);
+      expect(Number(sql.exec(
+        "SELECT COUNT(*) AS count FROM tenant_registry_schema_migrations WHERE version=5",
+      ).one().count)).toBe(0);
+    });
+
+    await runInDurableObject(stub, instance => instance.ensureSchema());
+
+    const upgradedHealth = await stub.getHealth();
+    expect(upgradedHealth).toMatchObject({
+      ready: true,
+      environment: "staging",
+      schemaVersion: 5,
+      dispatchEnabled: false,
+    });
+    const upgraded = await runInDurableObject(stub, instance => ({
+      migrations: instance.ctx.storage.sql.exec(
+        "SELECT version FROM tenant_registry_schema_migrations ORDER BY version",
+      ).toArray().map(row => Number(row.version)),
+      admission: instance.ctx.storage.sql.exec(
+        "SELECT task_id, project_id FROM tenant_registry_permit_admissions WHERE tenant_id = ?",
+        "tenant-v4-legacy",
+      ).one(),
+      lock: instance.ctx.storage.sql.exec(
+        "SELECT tenant_id, environment, operation_type, scheduler_namespace, operation_id " +
+        "FROM tenant_registry_operation_scope_locks WHERE tenant_id = ?",
+        "tenant-v4-legacy",
+      ).one(),
+      legacyIndex: instance.ctx.storage.sql.exec(
+        "SELECT name FROM sqlite_master WHERE type='index' AND name='tenant_registry_permit_admissions_by_scope'",
+      ).toArray(),
+    }));
+    expect(upgraded.migrations).toEqual([1, 2, 3, 4, 5]);
+    expect(upgraded.admission).toEqual({
+      task_id: "legacy_unknown",
+      project_id: "legacy_unknown",
+    });
+    expect(upgraded.lock).toEqual({
+      tenant_id: "tenant-v4-legacy",
+      environment: "staging",
+      operation_type: "execution_start",
+      scheduler_namespace: "scheduler-default",
+      operation_id: "op-" + "a".repeat(64),
+    });
+    expect(upgraded.legacyIndex).toEqual([]);
+  });
+});
+
 describe("TenantRegistry hostile schema inspection", () => {
   const validObjects = [
     { type: "table", name: "tenant_registry_schema_migrations", sql: "CREATE TABLE tenant_registry_schema_migrations (version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL)" },

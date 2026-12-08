@@ -414,4 +414,40 @@ describe("TenantDirectory Registry operation acceptance", () => {
     expect(auditCount).toBe(0);
   });
 
+
+  it("rejects a Registry permit whose tenant does not match the Durable Object namespace", async () => {
+    const namespaceTenantId = "tenant-registry-namespace-bound";
+    const permitTenantId = "tenant-registry-other-tenant";
+    const { stub, keyPair } = await prepareDirectory(namespaceTenantId);
+    const prepared = await makeRegistryPermit({
+      keyPair,
+      tenantId: permitTenantId,
+    });
+
+    const outcome = await runInDurableObject(stub, async instance => {
+      try {
+        await instance.acceptRegistryOperation({
+          permit: prepared.permit,
+          operationPayload: prepared.operationPayload,
+        });
+        return { rejected: false, code: null };
+      } catch (error) {
+        return { rejected: true, code: error?.code ?? null };
+      }
+    });
+
+    expect(outcome).toEqual({
+      rejected: true,
+      code: "TENANT_DIRECTORY_NAMESPACE_MISMATCH",
+    });
+    expect(await registryOperationCounts(stub, permitTenantId)).toEqual({
+      roots: 0,
+      attempts: 0,
+      outbox: 0,
+      events: 0,
+      jtis: 0,
+      locks: 0,
+    });
+  });
+
 });

@@ -805,6 +805,35 @@ describe("Platform Admission durable intent queue", () => {
       replay: false,
       transitionId: transitionClaims.transitionId,
     });
+    const reconciliationIdentity = {
+      taskId: taskValue.taskId,
+      tenantId: taskValue.tenantId,
+      projectId: taskValue.projectId,
+      principalId: PRINCIPAL,
+      idempotencyKeyDigest,
+      inputHash: queuedIntent.inputHash,
+      taskDigest,
+    };
+    const reconciliationRequestDigest = await digest(canonical(reconciliationIdentity));
+    const directReconciliationAssertion = await createScheduledWorkerAssertion(workerKeys, "test", {
+      subject: "orchestrator-scheduler",
+      role: "system",
+      operation: "reconcileTaskAdmission",
+      requestDigest: reconciliationRequestDigest,
+      nowMs: Date.now(),
+    });
+    const directReconciliation = await runInDurableObject(ledger, instance =>
+      instance.reconcileTaskAdmission({
+        ...reconciliationIdentity,
+        workerId: "orchestrator-scheduler",
+        workerAssertion: directReconciliationAssertion,
+      }),
+    );
+    expect(directReconciliation).toMatchObject({
+      found: true,
+      taskId: taskValue.taskId,
+      admissionId: claims.admissionId,
+    });
     const deniedAssertion = await createScheduledWorkerAssertion(workerKeys, "test", {
       subject: "orchestrator-scheduler", role: "system", operation: "createTask", nowMs: Date.now(),
     });

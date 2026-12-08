@@ -1,0 +1,236 @@
+import { env } from "cloudflare:workers";
+import { runInDurableObject } from "cloudflare:test";
+import { describe, expect, it } from "vitest";
+import { canonicalJson, sha256Canonical } from "../orchestrator-protocol.js";
+
+const keyId = "registryA";
+const policyRevision = 7;
+
+function encodeBase64Url(bytes) {
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/=/g, "").replace(/\\+/g, "-").replace(/\\//g, "_");
+}
+
+async function makeRegistryPermit({
+  keyPair,
+  tenantId,
+  projectId = "project-registry-001",
+  taskId = "task-registry-001",
+  operationType = "execution_start",
+  schedulerNamespace = "scheduler-default",
+  scheduledWindow = "window-001",
+  attemptNumber = 1,
+  permitId = "trp-permit-001",
+  permitJti = "trp-jti-001",
+  tenantRevision = 1,
+  pauseEpoch = 0,
+  policyVersion = "policy-v1",
+  nowMs = Date.now(),
+  permitKeyPolicyRevision = policyRevision,
+} = {}) {
+  const operationIdentity = {
+    environment: "staging",
+    tenantId,
+    operationType,
+    schedulerNamespace,
+    scheduledWindow,
+  };
+  const operationId = "op-" + await sha256Canonical(operationIdentity);
+  const operationPayload = {
+    tenantId,
+    projectId,
+    taskId,
+    operationType,
+    schedulerNamespace,
+    scheduledWindow,
+  };
+  const requestDigest = await sha256Canonical(operationPayload);
+  const issuedAt = Math.floor(nowMs / 1000);
+  const claims = {
+    v: 1,
+    iss: "tenant-registry",
+    aud: "tenant-directory",
+    purpose: "tenant-registry-operation",
+    op: "acceptRegistryOperation",
+    env: "staging",
+    tenantId,
+    projectId,
+    taskId,
+    operationType,
+    schedulerNamespace,
+    scheduledWindow,
+    operationId,
+    permitId,
+    attemptNumber,
+    tenantRevision,
+    pauseEpoch,
+    policyVersion,
+    permitKeyPolicyRevision,
+    requestDigest,
+    iat: issuedAt,
+    exp: issuedAt + 30,
+    jti: permitJti,
+  };
+  const payload = encodeBase64Url(new TextEncoder().encode(canonicalJson(claims)));
+  const signingInput = "trp1." + keyId + "." + payload;
+  const signature = new Uint8Array(await crypto.subtle.sign(
+    { name: "Ed25519" },
+    keyPair.privateKey,
+    new TextEncoder().encode(signingInput),
+  ));
+  return {
+    permit: signingInput + "." + encodeBase64Url(signature),
+    operationPayload,
+    operationId,
+    requestDigest,
+    permitId,
+    permitJti,
+    attemptNumber,
+    tenantId,
+    projectId,
+    taskId,
+  };
+}
+
+async function prepareDirectory(tenantId) {
+  const stub = env.TENANT_DIRECTORY.get(env.TENANT_DIRECTORY.idFromName(tenantId));
+  const keyPair = await crypto.subtle.generateKey(
+    { name: "Ed25519" },
+    true,
+    ["sign", "verify"],
+  );
+  const publicKey = new Uint8Array(await crypto.subtle.exportKey("raw", keyPair.publicKey));
+  const publicKeySet = JSON.stringify({ [keyId]: encodeBase64Url(publicKey) });
+  await runInDurableObject(stub, instance => {
+    instance.env.TENANT_DIRECTORY_ENVIRONMENT = "staging";
+    instance.env.TENANT_DIRECTORY_REGISTRY_PERMIT_PUBLIC_KEYS = publicKeySet;
+    instance.env.TENANT_DIRECTORY_REGISTRY_PERMIT_KEY_POLICY = JSON.stringify({
+      revision: policyRevision,
+      activeKid: keyId,
+      verifyOnlyUntil: {},
+    });
+  });
+  return { stub, keyPair };
+}
+
+async function registryOperationCounts(stub, tenantId) {
+  return runInDurableObject(stub, instance => {
+    const row = instance.ctx.storage.sql.exec(
+      "SELECT " +
+      "(SELECT COUNT(*) FROM tenant_directory_registry_operations WHERE tenant_id = ?) AS roots, " +
+      "(SELECT COUNT(*) FROM tenant_directory_registry_operation_attempts WHERE tenant_id = ?) AS attempts, " +
+      "(SELECT COUNT(*) FROM tenant_directory_registry_operation_outbox WHERE tenant_id = ?) AS outbox, " +
+      "(SELECT COUNT(*) FROM tenant_directory_registry_operation_events WHERE tenant_id = ?) AS events",
+      tenantId,
+      tenantId,
+      tenantId,
+      tenantId,
+    ).one();
+    return {
+      roots: Number(row.roots),
+      attempts: Number(row.attempts),
+      outbox: Number(row.outbox),
+      events: Number(row.events),
+    };
+  });
+}
+
+describe("TenantDirectory Registry operation acceptance", () => {
+  it("atomically persists the operation root, permit attempt, ready outbox, and acceptance event", async () => {
+    const tenantId = "tenant-registry-operation-accept";
+    const { stub, keyPair } = await prepareDirectory(tenantId);
+    const prepared = await makeRegistryPermit({ keyPair, tenantId });
+
+    const result = await stub.acceptRegistryOperation({
+      permit: prepared.permit,
+      operationPayload: prepared.operationPayload,
+      nowMs: Date.now(),
+    });
+
+    expect(result).toMatchObject({
+      accepted: true,
+      replayed: false,
+      state: "ACCEPTED",
+      tenantId,
+      environment: "staging",
+      operationId: prepared.operationId,
+      projectId: prepared.projectId,
+      taskId: prepared.taskId,
+      operationType: "execution_start",
+      schedulerNamespace: "scheduler-default",
+      scheduledWindow: "window-001",
+      attemptNumber: 1,
+      permitId: prepared.permitId,
+      permitJti: prepared.permitJti,
+      requestDigest: prepared.requestDigest,
+    });
+    expect(await registryOperationCounts(stub, tenantId)).toEqual({
+      roots: 1,
+      attempts: 1,
+      outbox: 1,
+      events: 1,
+    });
+    const durableRows = await runInDurableObject(stub, instance => ({
+      root: instance.ctx.storage.sql.exec(
+        "SELECT operation_id, tenant_id, environment, operation_type, scheduler_namespace, " +
+        "scheduled_window, project_id, task_id, request_digest, acceptance_id " +
+        "FROM tenant_directory_registry_operations WHERE operation_id = ?",
+        prepared.operationId,
+      ).toArray()[0],
+      attempt: instance.ctx.storage.sql.exec(
+        "SELECT operation_id, attempt_number, permit_id, permit_jti, request_digest, " +
+        "tenant_revision, pause_epoch, policy_version, permit_key_policy_revision " +
+        "FROM tenant_directory_registry_operation_attempts WHERE operation_id = ?",
+        prepared.operationId,
+      ).toArray()[0],
+      outbox: instance.ctx.storage.sql.exec(
+        "SELECT operation_id, attempt_number, delivery_state, claim_generation, attempt_count " +
+        "FROM tenant_directory_registry_operation_outbox WHERE operation_id = ?",
+        prepared.operationId,
+      ).toArray()[0],
+      event: instance.ctx.storage.sql.exec(
+        "SELECT operation_id, aggregate_revision, event_type, from_state, to_state, request_digest " +
+        "FROM tenant_directory_registry_operation_events WHERE operation_id = ?",
+        prepared.operationId,
+      ).toArray()[0],
+    }));
+    expect(durableRows.root).toMatchObject({
+      operation_id: prepared.operationId,
+      tenant_id: tenantId,
+      environment: "staging",
+      operation_type: "execution_start",
+      scheduler_namespace: "scheduler-default",
+      scheduled_window: "window-001",
+      project_id: prepared.projectId,
+      task_id: prepared.taskId,
+      request_digest: prepared.requestDigest,
+    });
+    expect(durableRows.attempt).toMatchObject({
+      operation_id: prepared.operationId,
+      attempt_number: 1,
+      permit_id: prepared.permitId,
+      permit_jti: prepared.permitJti,
+      request_digest: prepared.requestDigest,
+      tenant_revision: 1,
+      pause_epoch: 0,
+      policy_version: "policy-v1",
+      permit_key_policy_revision: policyRevision,
+    });
+    expect(durableRows.outbox).toMatchObject({
+      operation_id: prepared.operationId,
+      attempt_number: 1,
+      delivery_state: "READY",
+      claim_generation: 0,
+      attempt_count: 0,
+    });
+    expect(durableRows.event).toMatchObject({
+      operation_id: prepared.operationId,
+      aggregate_revision: 1,
+      event_type: "registry.operation.accepted",
+      from_state: null,
+      to_state: "ACCEPTED",
+      request_digest: prepared.requestDigest,
+    });
+  });
+});

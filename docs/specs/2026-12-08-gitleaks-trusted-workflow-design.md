@@ -672,6 +672,8 @@ The following remain unresolved after the Stage 2 evidence recorded in Section 2
 - Fork-originated PR behavior and exact effective token/secret permissions for each event type; the current Gitleaks PR chain is same-repository.
 - Merge Queue availability and enablement. The inspected active ruleset has no merge-queue rule, and the two Gitleaks workflows do not subscribe to `merge_group`.
 - Git object acquisition, hostile repository parsing, scanner resource limits, and compatibility tests under the exact intended trusted runtime.
+- A secure way for a trusted scanner runner to return an exact-SHA result to an out-of-repository App publisher without exposing a long-lived App credential to PR-controlled workflows (for example, an OIDC-validated callback or an equivalently strong channel).
+- Whether the current account and event policy can support the proposed webhook/control-plane and trusted-runner dispatch model.
 - Operational ownership, App private-key custody, rotation, incident response, and cost for an independent evaluator.
 
 Residual risk of compromised protected Base, GitHub platform, or authorized maintainer credentials remains outside the PR-data isolation boundary and requires separate governance.
@@ -680,9 +682,10 @@ Residual risk of compromised protected Base, GitHub platform, or authorized main
 
 ### Current decision
 
-- Architecture A — trusted GitHub Actions orchestrator: viable only when anchored to the protected Base and when it publishes through an independent trusted App identity. A GitHub-Actions-only Check Run is not accepted as the sole merge-gate authority because PR-controlled workflows can also produce checks under the same GitHub Actions App identity.
-- Architecture B — independent GitHub App evaluator/publisher: leading primary candidate. It remains unselected pending least-privilege installation, exact-SHA evaluation, independent Check Run publication, and hostile cross-producer tests.
+- Architecture A — trusted GitHub Actions runner/orchestrator: viable only from the protected Base and without repository-held App credentials. A GHA-only Check Run is not accepted as the sole merge-gate authority because PR-controlled workflows can also produce checks under the same GitHub Actions App identity.
+- Architecture B — independent GitHub App evaluator/publisher: leading trust and Check-identity boundary. The App private key must remain outside repository Actions secrets because same-repository `pull_request` workflows can expose repository secrets. An external control plane may hold the key and publish the Check Run after verifying a trusted runner's exact-SHA result.
 - Architecture C — protected integration gate / Merge Queue: complementary candidate only. It is not a substitute for trusted evaluation and remains unverified for this repository.
+- Candidate hosting note: Cloudflare Workers Free is a possible webhook/credential control-plane candidate, not a full-history scanner runtime. Its published Free limits include 100,000 requests/day and 10 ms CPU per request; the account-specific payment/onboarding requirements and secure runner callback still require verification.
 - Final architecture selection: DEFERRED until all P0 capability tests pass.
 - `pull_request_target`: possible event mechanism only; not pre-approved. It may be used only if the event policy allows it, the workflow source is trusted, PR content remains data-only, and no untrusted PR code or artifact is executed in the privileged context.
 - Implementation: NOT AUTHORIZED.
@@ -719,7 +722,9 @@ Residual risk of compromised protected Base, GitHub platform, or authorized main
 - [x] The required-status-checks endpoint returned an explicit 404 stating that status checks are not enabled; the active Ruleset contains no required-status-check rule.
 - [x] Repository-level Actions permissions, default workflow permissions, fork approval policy, and SHA-pinning policy were read.
 - [x] Current PR #613, #616, and #617 states and exact head SHAs were refreshed; current check runs for PR #617 were queried on its exact head.
+- [x] Same-repository PR secret-exposure risk was added as a hard credential-separation constraint.
 - [ ] Independent App identity binding and same-name/different-producer behavior have not been configured or adversarially tested.
+- [ ] A secretless trusted-runner callback to an out-of-repository App publisher has not been designed/tested end-to-end.
 - [ ] TOCTOU, fork-specific, stale-result, and merge-queue tests have not been run.
 - [ ] The exact `pull_request_target` event policy remains unknown.
 
@@ -764,6 +769,9 @@ Residual risk of compromised protected Base, GitHub platform, or authorized main
 - Fork PR approval policy: `first_time_contributors`.
 - The two inspected Gitleaks workflow files declare `permissions: contents: read`; the full-history workflow passes `GITHUB_TOKEN` to Gitleaks. These are current workflow declarations, while the repository-level `read` value is a default and is not treated as a proven upper bound for all possible workflow declarations.
 - PRs #613, #616, and #617 are same-repository PRs. No fork-originated test was run. The repository event-policy behavior for `pull_request_target` was not exposed by the attempted repository API route and remains UNKNOWN.
+- **Critical credential boundary:** GitHub documents that a `pull_request` workflow from a branch within the same repository can attempt to steal repository secrets or use the job's `GITHUB_TOKEN`. Therefore, a GitHub App private key or other long-lived publisher credential MUST NOT be stored as a repository Actions secret and made available to PR-controlled workflows. This is a prospective architecture constraint; no App private key is currently stored or exposed by the Gitleaks workflow reviewed here.
+- Any proposed App publisher must keep its private key outside the PR workflow trust boundary (for example, in a separately secured webhook/control-plane service). The scanner runner must not receive the App private key or a reusable publisher token.
+- Cloudflare Workers Free is a possible control-plane candidate: its published limits are 100,000 requests/day and 10 ms CPU per request, and Workers Secrets are intended for sensitive values. This makes it a possible webhook verifier/credential holder, not a demonstrated full-history scanning runtime. No Cloudflare account, payment, deployment, or card requirement was tested.
 
 ### GHV-05 — Event lifecycle and race behavior: PARTIAL
 
@@ -795,5 +803,6 @@ The provisional direction is B as the independent merge-gate identity, with A av
 - Repository governance API: `GET /repos/{owner}/{repo}/rulesets?includes_parents=true`, `GET /repos/{owner}/{repo}/rulesets/26740429`, `GET /repos/{owner}/{repo}/branches/main/protection`, and its `required_status_checks` and `required_pull_request_reviews` subresources.
 - Actions settings API: `GET /repos/{owner}/{repo}/actions/permissions`, `.../actions/permissions/workflow`, and `.../actions/permissions/fork-pr-contributor-approval`.
 - PR metadata and current checks: `GET /repos/{owner}/{repo}/pulls/{613,616,617}` and `GET /repos/{owner}/{repo}/commits/9aaee5da026d3155ba857549fd9323db2412add4/check-runs`.
-- GitHub documentation: [Branch protection and required status checks](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches), [Branch-protection REST API](https://docs.github.com/en/rest/branches/branch-protection), [Actions permissions REST API](https://docs.github.com/en/rest/actions/permissions), [pull_request event semantics](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows), [secure use of pull_request_target](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target), and [Merge Queue / merge_group checks](https://docs.github.com/en/enterprise-cloud@latest/pull-requests/how-tos/merge-and-close-pull-requests/troubleshooting-required-status-checks).
+- GitHub documentation: [Branch protection and required status checks](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches), [Branch-protection REST API](https://docs.github.com/en/rest/branches/branch-protection), [Actions permissions REST API](https://docs.github.com/en/rest/actions/permissions), [pull_request event semantics](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows), [compromised runner and same-repository secret exposure](https://docs.github.com/en/actions/concepts/security/compromised-runners), [secure use of pull_request_target](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target), [Checks API and GitHub App-only Check Run writes](https://docs.github.com/en/rest/checks/runs), and [Merge Queue / merge_group checks](https://docs.github.com/en/enterprise-cloud@latest/pull-requests/how-tos/merge-and-close-pull-requests/troubleshooting-required-status-checks).
+- Cloudflare documentation: [Workers Free and Paid pricing](https://developers.cloudflare.com/workers/platform/pricing/), [Workers limits](https://developers.cloudflare.com/workers/platform/limits/), and [Workers Secrets](https://developers.cloudflare.com/workers/configuration/secrets/).
 

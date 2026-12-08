@@ -1476,6 +1476,7 @@ export class TenantRegistry extends DurableObject {
       version: ledgerReceipt.version,
       updatedAt: ledgerReceipt.updatedAt,
       admissionId: ledgerReceipt.admissionId,
+      admissionJti: ledgerReceipt.admissionJti,
       taskDigest: ledgerReceipt.taskDigest,
       grantDigest: ledgerReceipt.grantDigest,
     };
@@ -1612,9 +1613,9 @@ export class TenantRegistry extends DurableObject {
         "event_type, from_state, to_state, catalog_revision, tenant_revision, " +
         "actor_or_service_identity, assertion_jti, reason_code, request_digest, policy_version, created_at) " +
         "VALUES(?, 'permit_admission', ?, 2, ?, ?, 'tenant.permit.admission.resolved', 'RESERVED', 'COMPLETED', ?, ?, " +
-        "'orchestrator-ledger', NULL, 'ledger_task_completed', ?, ?, ?)",
+        "'orchestrator-ledger', ?, 'ledger_task_completed', ?, ?, ?)",
         eventId, aggregateId, tenantId, environment, catalogRevision, currentRoot.tenant_revision,
-        currentRoot.request_digest, currentRoot.policy_version, nowMs,
+        ledgerReceipt.admissionJti, currentRoot.request_digest, currentRoot.policy_version, nowMs,
       );
       sql.exec(
         "INSERT INTO tenant_registry_change_receipts(" +

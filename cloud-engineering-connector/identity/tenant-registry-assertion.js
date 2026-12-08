@@ -8,13 +8,16 @@ const IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const KID = /^[A-Za-z0-9_-]{1,32}$/;
 const HEX_KEY = /^(?:[a-fA-F0-9]{2}){32,64}$/;
 const ENVIRONMENTS = new Set(["staging", "production"]);
-const OPERATIONS = new Set([
-  "registerTenant",
-  "transitionTenant",
-  "suspendTenant",
-  "resumeTenant",
-  "retireTenant",
-]);
+const SUBJECT_OPERATIONS = Object.freeze({
+  "tenant-registry-provisioner": new Set([
+    "registerTenant",
+    "transitionTenant",
+    "suspendTenant",
+    "resumeTenant",
+    "retireTenant",
+  ]),
+  "tenant-registry-permit-admitter": new Set(["reservePermitAdmission"]),
+});
 const CLAIM_KEYS = [
   "aud", "env", "exp", "iat", "iss", "jti", "op", "purpose",
   "sub", "targetDigest", "tenantId", "v",
@@ -86,11 +89,10 @@ function loadVerificationPolicy(keys, policyValue, nowMs) {
 
 function validateScope(value) {
   if (!value || typeof value !== "object" || Array.isArray(value) ||
-      value.subject !== "tenant-registry-provisioner" ||
-      !IDENTIFIER.test(value.subject) ||
+      !IDENTIFIER.test(value.subject ?? "") ||
+      !SUBJECT_OPERATIONS[value.subject]?.has(value.operation) ||
       !ENVIRONMENTS.has(value.environment) ||
       !IDENTIFIER.test(value.tenantId ?? "") ||
-      !OPERATIONS.has(value.operation) ||
       !Number.isSafeInteger(value.nowMs) || value.nowMs < 1) throw reject();
 }
 

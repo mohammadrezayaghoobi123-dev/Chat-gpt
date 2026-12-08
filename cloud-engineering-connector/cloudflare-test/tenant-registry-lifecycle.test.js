@@ -214,6 +214,11 @@ describe("TenantRegistry lifecycle fence", () => {
         "DELETE FROM tenant_registry_change_receipts WHERE change_id = ?",
         target.changeId,
       );
+      instance.ctx.storage.sql.exec(
+        "CREATE TRIGGER tenant_registry_change_receipts_no_delete " +
+        "BEFORE DELETE ON tenant_registry_change_receipts BEGIN " +
+        "SELECT RAISE(ABORT, 'tenant registry change receipts are append-only'); END",
+      );
     });
     const code = await runInDurableObject(stub, async instance => {
       try {

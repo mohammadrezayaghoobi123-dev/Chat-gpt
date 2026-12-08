@@ -307,10 +307,19 @@ describe("TenantDirectory Registry operation acceptance", () => {
     });
     expect(substituted.operationId).toBe(first.operationId);
     expect(substituted.requestDigest).not.toBe(first.requestDigest);
-    await expect(stub.acceptRegistryOperation({
-      permit: substituted.permit,
-      operationPayload: substituted.operationPayload,
-    })).rejects.toMatchObject({
+    const substitutedOutcome = await runInDurableObject(stub, async instance => {
+      try {
+        await instance.acceptRegistryOperation({
+          permit: substituted.permit,
+          operationPayload: substituted.operationPayload,
+        });
+        return { rejected: false };
+      } catch (error) {
+        return { rejected: true, code: error?.code ?? null };
+      }
+    });
+    expect(substitutedOutcome).toEqual({
+      rejected: true,
       code: "TENANT_DIRECTORY_REGISTRY_PERMIT_REPLAY_CONFLICT",
     });
     expect(await registryOperationCounts(stub, tenantId)).toEqual({
@@ -340,10 +349,19 @@ describe("TenantDirectory Registry operation acceptance", () => {
       permitJti: "trp-jti-window-002",
     });
     expect(laterWindow.operationId).not.toBe(first.operationId);
-    await expect(stub.acceptRegistryOperation({
-      permit: laterWindow.permit,
-      operationPayload: laterWindow.operationPayload,
-    })).rejects.toMatchObject({
+    const laterWindowOutcome = await runInDurableObject(stub, async instance => {
+      try {
+        await instance.acceptRegistryOperation({
+          permit: laterWindow.permit,
+          operationPayload: laterWindow.operationPayload,
+        });
+        return { rejected: false };
+      } catch (error) {
+        return { rejected: true, code: error?.code ?? null };
+      }
+    });
+    expect(laterWindowOutcome).toEqual({
+      rejected: true,
       code: "TENANT_DIRECTORY_REGISTRY_OPERATION_SCOPE_BUSY",
     });
     expect(await registryOperationCounts(stub, tenantId)).toEqual({
@@ -360,18 +378,23 @@ describe("TenantDirectory Registry operation acceptance", () => {
     const tenantId = "tenant-registry-operation-rollback";
     const { stub, keyPair } = await prepareDirectory(tenantId);
     const prepared = await makeRegistryPermit({ keyPair, tenantId });
-    await runInDurableObject(stub, instance => {
+    const rollbackOutcome = await runInDurableObject(stub, async instance => {
       instance.ctx.storage.sql.exec(
         "CREATE TRIGGER test_registry_operation_event_abort " +
         "BEFORE INSERT ON tenant_directory_registry_operation_events " +
         "BEGIN SELECT RAISE(ABORT, 'TEST_REGISTRY_OPERATION_EVENT_ABORT'); END",
       );
+      try {
+        await instance.acceptRegistryOperation({
+          permit: prepared.permit,
+          operationPayload: prepared.operationPayload,
+        });
+        return { rejected: false, code: null };
+      } catch (error) {
+        return { rejected: true, code: error?.code ?? null };
+      }
     });
-
-    await expect(stub.acceptRegistryOperation({
-      permit: prepared.permit,
-      operationPayload: prepared.operationPayload,
-    })).rejects.toThrow();
+    expect(rollbackOutcome.rejected).toBe(true);
 
     expect(await registryOperationCounts(stub, tenantId)).toEqual({
       roots: 0,

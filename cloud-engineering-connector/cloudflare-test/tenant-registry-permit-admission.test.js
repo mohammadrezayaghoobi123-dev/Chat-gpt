@@ -48,7 +48,9 @@ async function registerTenant(stub, tenantId) {
 async function reserve(stub, {
   tenantId,
   expectedTenantRevision = 1,
-  operationId = "operation-001",
+  operationType = "execution_start",
+  schedulerNamespace = "scheduler-default",
+  scheduledWindow = "window-001",
   attemptNumber = 1,
   permitJti = "esp-test-001",
   pauseEpoch = 0,
@@ -58,7 +60,9 @@ async function reserve(stub, {
 } = {}) {
   const target = {
     expectedTenantRevision,
-    operationId,
+    operationType,
+    schedulerNamespace,
+    scheduledWindow,
     attemptNumber,
     permitJti,
     pauseEpoch,
@@ -113,7 +117,9 @@ describe("TenantRegistry permit admission fence", () => {
       accepted: true,
       replayed: false,
       tenantId: "tenant-permit-001",
-      operationId: "operation-001",
+      operationType: "execution_start",
+      schedulerNamespace: "scheduler-default",
+      scheduledWindow: "window-001",
       attemptNumber: 1,
       tenantRevision: 1,
       pauseEpoch: 0,
@@ -125,15 +131,19 @@ describe("TenantRegistry permit admission fence", () => {
     });
     const roots = await runInDurableObject(stub, instance =>
       instance.ctx.storage.sql.exec(
-        "SELECT tenant_id, operation_id, attempt_number, permit_jti, request_digest, tenant_revision " +
+        "SELECT tenant_id, operation_id, operation_type, scheduler_namespace, scheduled_window, " +
+      "attempt_number, permit_jti, request_digest, tenant_revision " +
         "FROM tenant_registry_permit_admissions WHERE tenant_id = ?",
         "tenant-permit-001",
       ).toArray(),
     );
     expect(roots).toHaveLength(1);
+    expect(result.operationId).toMatch(/^op-[a-f0-9]{64}$/);
     expect(roots[0]).toMatchObject({
       tenant_id: "tenant-permit-001",
-      operation_id: "operation-001",
+      operation_type: "execution_start",
+      scheduler_namespace: "scheduler-default",
+      scheduled_window: "window-001",
       attempt_number: 1,
       permit_jti: "esp-test-001",
       request_digest: requestDigest,
@@ -155,7 +165,6 @@ describe("TenantRegistry permit admission fence", () => {
     await expect(reserve(stub, {
       tenantId: "tenant-permit-002",
       expectedTenantRevision: 2,
-      operationId: "operation-002",
       permitJti: "esp-test-002",
     })).rejects.toMatchObject({ code: "TENANT_REGISTRY_PERMIT_ADMISSION_CLOSED" });
 
@@ -174,7 +183,6 @@ describe("TenantRegistry permit admission fence", () => {
     await expect(reserve(stub, {
       tenantId: "tenant-permit-003",
       expectedTenantRevision: 2,
-      operationId: "operation-003",
       permitJti: "esp-test-003",
     })).rejects.toMatchObject({ code: "TENANT_REGISTRY_REVISION_CONFLICT" });
 
@@ -203,7 +211,9 @@ describe("TenantRegistry permit admission fence", () => {
 
     await expect(reserve(stub, {
       tenantId: "tenant-permit-004",
-      operationId: "operation-001",
+      operationType: "execution_start",
+      schedulerNamespace: "scheduler-default",
+      scheduledWindow: "window-001",
       attemptNumber: 1,
       permitJti: "esp-test-substituted",
       requestDigest: "e".repeat(64),
@@ -215,6 +225,31 @@ describe("TenantRegistry permit admission fence", () => {
     });
   });
 
+  it("holds one unresolved operation per tenant, type, and scheduler namespace across windows", async () => {
+    const stub = env.TENANT_REGISTRY.get(env.TENANT_REGISTRY.idFromName("permit-scope-fence"));
+    await configure(stub);
+    await registerTenant(stub, "tenant-permit-scope");
+
+    const first = await reserve(stub, {
+      tenantId: "tenant-permit-scope",
+      scheduledWindow: "window-001",
+      permitJti: "esp-scope-001",
+    });
+    expect(first.operationId).toMatch(/^op-[a-f0-9]{64}$/);
+
+    await expect(reserve(stub, {
+      tenantId: "tenant-permit-scope",
+      scheduledWindow: "window-002",
+      permitJti: "esp-scope-002",
+    })).rejects.toMatchObject({ code: "TENANT_REGISTRY_OPERATION_SCOPE_BUSY" });
+
+    expect(await admissionCounts(stub, "tenant-permit-scope")).toEqual({
+      roots: 1,
+      jtis: 1,
+      receipts: 1,
+    });
+  });
+
   it("serializes permit admission against the active-to-suspending lifecycle fence", async () => {
     const stub = env.TENANT_REGISTRY.get(env.TENANT_REGISTRY.idFromName("permit-lifecycle-race"));
     await configure(stub);
@@ -222,7 +257,9 @@ describe("TenantRegistry permit admission fence", () => {
 
     const permitTarget = {
       expectedTenantRevision: 1,
-      operationId: "operation-race",
+      operationType: "execution_start",
+      schedulerNamespace: "scheduler-default",
+      scheduledWindow: "window-race",
       attemptNumber: 1,
       permitJti: "esp-race-001",
       pauseEpoch: 0,

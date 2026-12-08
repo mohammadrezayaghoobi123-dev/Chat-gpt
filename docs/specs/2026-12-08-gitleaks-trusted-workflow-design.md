@@ -934,3 +934,34 @@ The detailed B2 specification is recorded separately at:
 - The source repository remains unchanged; no workflow, Branch Protection, Ruleset, PR, merge or deployment action was performed.
 - Final architecture decision remains DEFERRED; implementation remains NOT AUTHORIZED.
 
+## 24. Post-B2 exact-SHA refresh — 2026-12-08
+
+A read-only refresh was performed after the B2 specification was added. This section records the refreshed source state; it does not change or authorize source repository configuration.
+
+### 24.1 Main and PR metadata
+
+- Source main remains at SHA `c17d5385a62d2d1ea3be7ff7577b52be7ffafb8b`.
+- PR #613: open, Draft, unmerged; head `7e9f5d0db30dd32255bbe5afc58fb87548880ed3`; base `main`; mergeable true; mergeable_state `clean`.
+- PR #616: open, Draft, unmerged; head `954ee26097d115cd079ffdfa2677a28d42035122`; base PR #613 branch; mergeable true; mergeable_state `unstable`.
+- PR #617: open, Draft, unmerged; head `9aaee5da026d3155ba857549fd9323db2412add4`; base PR #616 branch; mergeable true; mergeable_state `clean`.
+
+### 24.2 Exact-head Check Runs
+
+| PR | Head SHA | Check Runs observed | Conclusions |
+|---|---|---:|---|
+| #613 | `7e9f5d0db30dd32255bbe5afc58fb87548880ed3` | 5 | 5 success |
+| #616 | `954ee26097d115cd079ffdfa2677a28d42035122` | 4 | Gitleaks failure; Gitar and both allowlist-integrity runs success |
+| #617 | `9aaee5da026d3155ba857549fd9323db2412add4` | 5 | 5 success |
+
+Every returned Check Run was bound to the exact PR head SHA queried.
+
+The two allowlist-integrity Check Runs on each head are separate completed runs under the same name. The current workflow file has both push and pull_request triggers, consistent with duplicate same-name entries; this does not create an independent publisher identity.
+
+### 24.3 Interpretation and stop conditions
+
+- PR #616's own Gitleaks Check remains failed on its own head SHA. PR #617's green checks are evidence for the descendant SHA only and must not be retroactively applied to #616's head.
+- PR #613, #616 and #617 remain Draft and unmerged. This read-only refresh does not recommend merging any member of the stack.
+- The active source Ruleset and Branch Protection still have no required status checks enabled, according to the prior live Stage 2 endpoint evidence. No setting was changed during this refresh.
+- The B2 Controller design does not alter this current state. Its App-owned Check is not implemented or configured as a required check.
+- Before any future merge/integration decision, refresh all three head/base SHAs and all relevant Check Runs again, inspect the complete cumulative diff, and resolve the #616 failure at the intended merge sequence.
+- No workflow, branch, PR, Ruleset, Branch Protection, Actions permission, secret, App, merge or deployment was modified by this refresh.

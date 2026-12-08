@@ -173,7 +173,11 @@ describe("TenantRegistry hostile schema inspection", () => {
       object.name !== "tenant_registry_events_sequence_guard"
     );
     expect(inspectTenantRegistrySchemaObjects(incomplete)).toEqual({
-      missingTables: ["tenant_registry_tenants", "tenant_registry_operation_scope_locks"],
+      missingTables: [
+        "tenant_registry_tenants",
+        "tenant_registry_permit_admissions",
+        "tenant_registry_operation_scope_locks",
+      ],
       missingTriggers: [
         "tenant_registry_events_sequence_guard",
         "tenant_registry_operation_scope_locks_release_guard",

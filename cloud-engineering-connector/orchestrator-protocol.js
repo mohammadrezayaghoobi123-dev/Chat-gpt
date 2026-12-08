@@ -33,6 +33,13 @@ function requiredIdentifier(value, field) {
   return value;
 }
 
+// RFC 8785 sorts property names by unsigned UTF-16 code units, independent of locale.
+export function compareCanonicalStrings(left, right) {
+  if (left < right) return -1;
+  if (left > right) return 1;
+  return 0;
+}
+
 function normalizeJson(value, seen = new Set()) {
   if (value === null || typeof value === "string" || typeof value === "boolean") return value;
   if (typeof value === "number") {

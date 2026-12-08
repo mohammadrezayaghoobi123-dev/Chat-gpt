@@ -41,7 +41,7 @@ async function prepareRevocationFixture(tenantId, adminKeySet, keyId) {
     tenantId,
     adminKeySet,
     adapters: adaptersFor(tenantId),
-    ledger: env.ORCHESTRATOR_LEDGER.get(env.ORCHESTRATOR_LEDGER.idFromName(tenantId)),
+    ledger: env.ORCHESTRATOR_LEDGER.get(env.ORCHESTRATOR_LEDGER.idFromName("platform-task-admission-global-v1")),
     registry: signer.registry,
     now: Date.now(),
   };

@@ -140,7 +140,7 @@ async function beginRevocation(adapters, tenantId, principalId, transitionId) {
 }
 
 describe("TenantDirectory serialized Lease-renewal reservations", () => {
-  it("persists one immutable reservation and returns the same snapshot on exact retry", async () => {
+  it("persists one immutable reservation and reissues the same one-time permit identity on exact retry", async () => {
     const tenantId = "tenant-renew-reservation-a";
     const projectId = "project-renew-reservation-a";
     const taskId = "task-renew-reservation-a";
@@ -248,8 +248,42 @@ describe("TenantDirectory serialized Lease-renewal reservations", () => {
       leaseRenewalPermitKey: { keyId: first.leaseRenewalPermitKey.keyId },
     });
     expect(replay.leaseRenewalPermit).toMatch(/^lrp1\./);
-    expect(replay.leaseRenewalPermit).toBe(first.leaseRenewalPermit);
     expect(replay.leaseRenewalPermitJti).toBe(first.leaseRenewalPermitJti);
+    expect(replay.leaseRenewalPermitKey).toMatchObject({
+      keyId: first.leaseRenewalPermitKey.keyId,
+      algorithm: "Ed25519",
+      status: "active",
+      publicKey: first.leaseRenewalPermitKey.publicKey,
+    });
+    const replayPermitParts = replay.leaseRenewalPermit.split(".");
+    const replayClaimsText = new TextDecoder().decode(decodeBase64Url(replayPermitParts[2]));
+    const replayClaims = JSON.parse(replayClaimsText);
+    const { iat: firstIssuedAt, exp: firstExpiresAt, ...stableClaims } = claims;
+    const { iat: replayIssuedAt, exp: replayExpiresAt, ...replayStableClaims } = replayClaims;
+    expect(replayStableClaims).toEqual(stableClaims);
+    expect(replayClaims.jti).toBe(first.leaseRenewalPermitJti);
+    expect(replayIssuedAt).toBeGreaterThanOrEqual(firstIssuedAt);
+    expect(replayExpiresAt - replayIssuedAt).toBeLessThanOrEqual(30);
+    expect(replayExpiresAt * 1000).toBeLessThanOrEqual(first.expiresAt);
+    expect(replay.leaseRenewalPermitIssuedAt).toBe(replayIssuedAt);
+    expect(replay.leaseRenewalPermitExpiresAt).toBe(replayExpiresAt);
+    const replayPublicKeyBytes = Uint8Array.from(
+      atob(replay.leaseRenewalPermitKey.publicKey),
+      character => character.charCodeAt(0),
+    );
+    const replayPublicKey = await crypto.subtle.importKey(
+      "raw", replayPublicKeyBytes, { name: "Ed25519" }, false, ["verify"],
+    );
+    const replaySignatureBytes = decodeBase64Url(replayPermitParts[3]);
+    const replayValidSignature = await crypto.subtle.verify(
+      { name: "Ed25519" },
+      replayPublicKey,
+      replaySignatureBytes,
+      new TextEncoder().encode(replayPermitParts.slice(0, 3).join(".")),
+    );
+    expect(replayValidSignature).toBe(true);
+    replayPublicKeyBytes.fill(0);
+    replaySignatureBytes.fill(0);
 
     await runInDurableObject(stub, instance => {
       const sql = instance.ctx.storage.sql;

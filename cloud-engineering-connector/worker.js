@@ -1,5 +1,7 @@
 import { authorizeProjectAction, resolvePrincipal, resolveTenantContext } from "./identity/tenant-context.js";
 import { createTenantDirectoryAdapters } from "./identity/tenant-directory-adapter.js";
+import { canonicalJson } from "./orchestrator-protocol.js";
+import { taskAdmissionDigest } from "./orchestrator-admission.js";
 const VERSION = "0.1.0";
 const MAX_FILES = 12;
 const MAX_FILE_BYTES = 100_000;
@@ -15,6 +17,7 @@ const TOOLS = [
 {name:"read_project_file",description:"Read a text file from a GitHub repository at a ref. Read-only.",inputSchema:{type:"object",properties:{owner:{type:"string"},repo:{type:"string"},path:{type:"string"},ref:{type:"string"}},required:["owner","repo","path"],additionalProperties:false}},
 {name:"engineering_standards",description:"Return mandatory operating standards for rigorous, evidence-aware software engineering assistance.",inputSchema:{type:"object",properties:{},additionalProperties:false}},
 {name:"architecture_review",description:"Return a strict architecture and engineering review rubric separating facts, assumptions, risks, evidence gaps, and required verification.",inputSchema:{type:"object",properties:{project_goal:{type:"string"},constraints:{type:"array",items:{type:"string"}},architecture_summary:{type:"string"},proposed_change:{type:"string"}},required:["project_goal","proposed_change"],additionalProperties:false}},
+{name:"task_submit",description:"Submit a task for authenticated, policy-checked asynchronous admission. The response confirms durable intent acceptance only, not Task creation or execution.",inputSchema:{type:"object",properties:{tenant_id:{type:"string",minLength:1,maxLength:128},project_id:{type:"string",minLength:1,maxLength:128},task_id:{type:"string",minLength:1,maxLength:128},title:{type:"string",minLength:1,maxLength:160},description:{type:"string",minLength:1,maxLength:10000},idempotency_key:{type:"string",minLength:1,maxLength:160}},required:["tenant_id","project_id","task_id","title","description","idempotency_key"],additionalProperties:false}},
 {name:"create_change_pr",description:"Create an assistant/* branch and open a draft pull request containing proposed file changes. Never writes to base branch or merges. Protected paths and oversized changes are rejected.",inputSchema:{type:"object",properties:{owner:{type:"string",minLength:1,maxLength:100},repo:{type:"string",minLength:1,maxLength:100},tenant_id:{type:"string",minLength:1,maxLength:128},project_id:{type:"string",minLength:1,maxLength:128},base_branch:{type:"string",minLength:1,maxLength:255},title:{type:"string",minLength:1,maxLength:200},summary:{type:"string",minLength:1,maxLength:8000},files:{type:"array",minItems:1,maxItems:MAX_FILES,items:{type:"object",properties:{path:{type:"string",minLength:1,maxLength:240},content:{type:"string"}},required:["path","content"],additionalProperties:false}}},required:["owner","repo","tenant_id","project_id","base_branch","title","summary","files"],additionalProperties:false}}
 ];
 const SECURITY_HEADERS={
@@ -81,6 +84,128 @@ function architectureReview(args){return{status:"review_framework_generated_not_
 async function sha256Hex(value) {
  const bytes=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(value));
  return Array.from(new Uint8Array(bytes),byte=>byte.toString(16).padStart(2,"0")).join("");
+}
+async function submitTask(args,env,principal){
+ if(!principal||principal.id!=="service:shared-mcp-bearer"||principal.type!=="service"||principal.authenticated!==true)
+  throw new Error("task_submit requires the authenticated shared-bearer service principal.");
+ for(const key of ["tenant_id","project_id","task_id","idempotency_key"]){
+  const value=args[key];
+  if(typeof value!=="string"||!value||value.length>160||value.trim()!==value||/[\u0000-\u001f\u007f]/.test(value))
+   throw new Error("Invalid task identity or idempotency field: "+key);
+ }
+ if(args.task_id.length>128||args.tenant_id.length>128||args.project_id.length>128||
+    typeof args.title!=="string"||!args.title.trim()||args.title.length>160||
+    typeof args.description!=="string"||!args.description.trim()||args.description.length>10000)
+  throw new Error("Task title, description, or scope is invalid.");
+ const intakeSecret=env.PLATFORM_ADMISSION_INTAKE_SECRET;
+ const scheduler=env.PLATFORM_ADMISSION_SCHEDULER;
+ if(typeof intakeSecret!=="string"||intakeSecret.length<32||intakeSecret.length>512||
+    !scheduler||typeof scheduler.fetch!=="function")
+  throw new Error("TASK_INTAKE_UNAVAILABLE: private Scheduler intake is not configured.");
+ const directory=createTenantDirectoryAdapters(env.TENANT_DIRECTORY,args.tenant_id);
+ const tenantContext=await resolveTenantContext({
+  principal,
+  tenantSelector:args.tenant_id,
+  membershipStore:directory.membershipStore,
+ });
+ const now=Date.now();
+ const task={
+  taskId:args.task_id,
+  tenantId:tenantContext.tenantId,
+  projectId:args.project_id,
+  state:"RECEIVED",
+  version:1,
+  createdAt:now,
+  updatedAt:now,
+  executorId:"unassigned",
+  agentRound:0,
+  title:args.title,
+  description:args.description,
+ };
+ const taskDigest=await taskAdmissionDigest(task);
+ const inputHash=await sha256Hex(canonicalJson({
+  version:1,
+  principalId:principal.id,
+  idempotencyKey:args.idempotency_key,
+  task:{
+   taskId:task.taskId,
+   tenantId:task.tenantId,
+   projectId:task.projectId,
+   state:task.state,
+   version:task.version,
+   executorId:task.executorId,
+   agentRound:task.agentRound,
+   title:task.title,
+   description:task.description,
+  },
+ }));
+ const authorization=await authorizeProjectAction({
+  principal,
+  tenantContext,
+  projectSelector:args.project_id,
+  action:"task.create",
+  resource:{taskId:task.taskId,taskDigest,inputHash},
+  authorizationStore:directory.authorizationStore,
+ });
+ const intent={
+  principalId:principal.id,
+  tenantId:tenantContext.tenantId,
+  projectId:args.project_id,
+  task,
+  idempotencyKey:args.idempotency_key,
+  inputHash,
+ };
+ const timestamp=String(Date.now());
+ const nonce=crypto.randomUUID();
+ const intentDigest=await sha256Hex(canonicalJson(intent));
+ const message="POST\n/internal/v1/intents\n"+timestamp+"\n"+nonce+"\n"+intentDigest;
+ const key=await crypto.subtle.importKey(
+  "raw",new TextEncoder().encode(intakeSecret),{name:"HMAC",hash:"SHA-256"},false,["sign"],
+ );
+ const signature=new Uint8Array(await crypto.subtle.sign("HMAC",key,new TextEncoder().encode(message)));
+ const signatureBase64Url=btoa(String.fromCharCode(...signature))
+  .replace(/=/g,"").replace(/\+/g,"-").replace(/\//g,"_");
+ let response;
+ try{
+  response=await scheduler.fetch(new Request("https://platform-admission-scheduler.internal/internal/v1/intents",{
+   method:"POST",
+   headers:{
+    "content-type":"application/json",
+    "x-platform-admission-intake-timestamp":timestamp,
+    "x-platform-admission-intake-nonce":nonce,
+    "x-platform-admission-intake-signature":signatureBase64Url,
+   },
+   body:JSON.stringify({intent}),
+  }));
+ }catch{
+  throw new Error("TASK_INTAKE_UNAVAILABLE: the private Scheduler service binding failed.");
+ }
+ let result;
+ try{result=await response.json()}catch{throw new Error("TASK_INTAKE_UNAVAILABLE: the Scheduler returned an invalid response.")}
+ if(!response.ok||result?.accepted!==true||typeof result.intentId!=="string"||
+    !["PENDING","PROCESSING","COMPLETED","BLOCKED"].includes(result.status))
+  throw new Error(typeof result?.error==="string"?result.error:"TASK_INTAKE_REJECTED: the task intent was not accepted.");
+ const queueStatus=result.status;
+ const taskCreated=queueStatus==="COMPLETED";
+ const note=taskCreated
+  ?"The intent was previously processed by Platform Admission and the Task has been created; execution is not confirmed."
+  :queueStatus==="BLOCKED"
+   ?"The intent was accepted but Platform Admission is blocked; Task creation is not confirmed."
+   :"The intent is durably queued for scheduled Platform Admission. Task creation and execution are not yet confirmed.";
+ return{
+  status:"intent_accepted",
+  intent_id:result.intentId,
+  replayed:result.replayed===true,
+  queue_status:queueStatus,
+  task_created:taskCreated,
+  tenant_id:tenantContext.tenantId,
+  project_id:args.project_id,
+  task_id:task.taskId,
+  idempotency_key:args.idempotency_key,
+  authorization:{decision_id:authorization.decisionId,policy_version:authorization.policyVersion,resource_digest:authorization.resourceDigest},
+  lifecycle:"RECEIVED",
+  note,
+ };
 }
 async function createChangePr(args,env,principal){
  if(!principal||principal.id!=="service:shared-mcp-bearer"||principal.type!=="service")throw new Error("create_change_pr requires the authenticated shared-bearer service principal.");
@@ -209,7 +334,7 @@ function validateToolArguments(value,schema,path="$"){
  if(schema.type==="null")return value===null?null:path+" must be null.";
  return null;
 }
-async function callTool(name,args,env,principal){switch(name){case"project_inspect":return projectInspect(args,env);case"read_project_file":return readProjectFile(args,env);case"architecture_review":return architectureReview(args);case"engineering_standards":return engineeringStandards();case"create_change_pr":return createChangePr(args,env,principal);default:throw new Error("Unknown tool: "+name)}}
+async function callTool(name,args,env,principal){switch(name){case"project_inspect":return projectInspect(args,env);case"read_project_file":return readProjectFile(args,env);case"architecture_review":return architectureReview(args);case"engineering_standards":return engineeringStandards();case"task_submit":return submitTask(args,env,principal);case"create_change_pr":return createChangePr(args,env,principal);default:throw new Error("Unknown tool: "+name)}}
 async function enforceRateLimit(request,env,keyPrefix){const limiter=env.MCP_RATE_LIMITER;if(!limiter||typeof limiter.limit!=="function")return json({error:"rate_limiter_unavailable"},503);const clientIp=request.headers.get("cf-connecting-ip");const clientKey=clientIp&&clientIp.length<=128?rateLimitClientKey(clientIp):null;if(!clientKey)return json({error:"client_identity_unavailable"},503);let limitResult;try{limitResult=await limiter.limit({key:keyPrefix+clientKey})}catch{return json({error:"rate_limiter_unavailable"},503)}if(!limitResult||typeof limitResult.success!=="boolean")return json({error:"rate_limiter_unavailable"},503);if(limitResult.success===false)return json({error:"rate_limited"},429,{"retry-after":"60"});return null}
 const MAX_AUTHORIZATION_LENGTH=519;
 function constantTimeEqual(left,right){if(typeof left!=="string"||typeof right!=="string"||left.length>MAX_AUTHORIZATION_LENGTH||right.length>MAX_AUTHORIZATION_LENGTH)return false;let difference=left.length^right.length;for(let i=0;i<MAX_AUTHORIZATION_LENGTH;i++)difference|=(left.charCodeAt(i)||0)^(right.charCodeAt(i)||0);return difference===0}

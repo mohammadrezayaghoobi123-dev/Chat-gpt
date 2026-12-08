@@ -10,7 +10,7 @@ import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "security"))
-from validate_gitleaks_allowlists import EXPECTED_FIXTURES, EXPECTED_LINE_EXCEPTIONS, _source_fixture_line, validate_config
+from validate_gitleaks_allowlists import EXPECTED_FIXTURES, EXPECTED_LINE_EXCEPTIONS, RETIRED_LEGACY_ALLOWLISTS, _source_fixture_line, validate_config
 
 
 class GitleaksAllowlistIntegrityTests(unittest.TestCase):
@@ -20,6 +20,36 @@ class GitleaksAllowlistIntegrityTests(unittest.TestCase):
             cls.config = tomllib.load(handle)
 
     def test_repository_allowlists_pass_integrity_validation(self):
+        self.assertEqual(validate_config(self.config, ROOT), [])
+
+    def test_exact_redundant_api_key_allowlist_is_retired_against_immutable_baseline(self):
+        description = (
+            "Synthetic apiKey field value used only to assert sensitive-field rejection "
+            "in one historical Durable Object test; exact commit, path, rule, and literal line only."
+        )
+        baseline_commit = "919b19ca3d3887352cdef06b03c668ead04fbce7"
+        baseline_result = subprocess.run(
+            ["git", "show", f"{baseline_commit}:.gitleaks.toml"],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        baseline = tomllib.loads(baseline_result.stdout)["allowlists"]
+        baseline_entry = next(item for item in baseline if item.get("description") == description)
+        self.assertEqual(baseline_entry, {
+            "description": description,
+            "targetRules": ["generic-api-key"],
+            "condition": "AND",
+            "commits": ["916436f86dc076916bc5588a61b92e710a6680f9"],
+            "paths": [r"^cloud-engineering-connector/cloudflare-test/orchestrator-ledger\.test\.js$"],
+            "regexTarget": "line",
+            "regexes": [r"""apiKey\s*:\s*["']must-not-persist["']"""],
+        })
+        self.assertEqual(RETIRED_LEGACY_ALLOWLISTS, {description: baseline_entry})
+        current_descriptions = {item.get("description") for item in self.config["allowlists"]}
+        self.assertNotIn(description, current_descriptions)
+        self.assertEqual(len(self.config["allowlists"]), 43)
         self.assertEqual(validate_config(self.config, ROOT), [])
 
     def test_each_pinned_exception_is_required(self):
@@ -245,7 +275,7 @@ class GitleaksAllowlistIntegrityTests(unittest.TestCase):
             for description, (commit, path, line_number) in EXPECTED_LINE_EXCEPTIONS.items()
         ]
         entries = {entry.get("description"): entry for entry in self.config.get("allowlists", [])}
-        self.assertEqual(len(self.config.get("allowlists", [])), 40)
+        self.assertEqual(len(self.config.get("allowlists", [])), 43)
         self.assertEqual(len(specs), len({description for description, *_ in specs}))
         for description, commit, path, line_number in specs:
             with self.subTest(description=description):

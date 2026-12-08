@@ -12,7 +12,7 @@ import { isReconciliationEvidenceTimeValidAt, verifyReconciliationEvidence } fro
 import { isReconciliationBlocked } from "./orchestrator-reconciliation-probe.js";
 import { verifyOwnerAssertion } from "./orchestrator-owner-assertion.js";
 import { applyIndexMigration, applyNullableUniqueColumnMigration } from "./sqlite-migration-helpers.js";
-import { admissionTextDigest, decodeTaskAdmissionGrantClaims, normalizeTaskForAdmission, taskAdmissionDigest, taskAdmissionGrantDigest, verifyTaskAdmissionGrant } from "./orchestrator-admission.js";
+import { admissionTextDigest, decodeTaskAdmissionGrantClaims, isTaskAdmissionKeyUsableAt, normalizeTaskForAdmission, taskAdmissionDigest, taskAdmissionGrantDigest, taskAdmissionKeysetFingerprint, taskAdmissionRequestDigest, verifyTaskAdmissionGrant } from "./orchestrator-admission.js";
 
 const SHA256 = /^[a-f0-9]{64}$/;
 const IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/;
@@ -23,6 +23,10 @@ const LEDGER_CLOCK_BACKWARD_TOLERANCE_MS = 5_000;
 const OUTBOX_RETRY_BASE_MS = 1_000;
 const OUTBOX_RETRY_MAX_MS = 900_000;
 const SECRET_FIELD = /(?:secret|token|password|credential|api[_-]?key|private[_-]?key)/i;
+const LEGACY_ADMISSION_KEYSET_V26_DESCRIPTION =
+  "Persist monotonic Platform Admission key trust state and signer keyset version in every Admission Receipt";
+const LEASE_RENEWAL_V26_DESCRIPTION =
+  "Consume Directory-signed Lease-renewal Permits atomically with Lease updates";
 
 function fail(message, code = "INVALID_INPUT") {
   return Object.assign(new TypeError(message), { code });
@@ -39,6 +43,127 @@ function hasExpectedReconciliationIndex(sql) {
     "create index orchestrator_execution_leases_by_scope_expiry_task " +
     "on orchestrator_execution_leases(tenant_id, project_id, lease_until, task_id) " +
     "where worker_id is not null";
+}
+
+function inspectAdmissionKeysetState(sql) {
+  const tableRows = sql.exec(
+    "SELECT sql FROM sqlite_master WHERE type='table' AND name='orchestrator_admission_keyset_state'",
+  ).toArray();
+  const tableColumns = new Set(
+    sql.exec("PRAGMA table_info(orchestrator_admission_keyset_state)").toArray()
+      .map(row => row.name),
+  );
+  const receiptColumns = new Set(
+    sql.exec("PRAGMA table_info(orchestrator_task_admission_receipts)").toArray()
+      .map(row => row.name),
+  );
+  const triggerRows = sql.exec(
+    "SELECT name, sql FROM sqlite_master WHERE type='trigger' AND name IN (" +
+      "'orchestrator_admission_keyset_state_no_delete'," +
+      "'orchestrator_admission_keyset_state_monotonic')",
+  ).toArray();
+  const triggerSql = new Map(
+    triggerRows.map(row => [
+      row.name,
+      String(row.sql ?? "").toLowerCase().replace(/\s+/g, " ").trim(),
+    ]),
+  );
+  const noDelete = triggerSql.get("orchestrator_admission_keyset_state_no_delete") ?? "";
+  const monotonic = triggerSql.get("orchestrator_admission_keyset_state_monotonic") ?? "";
+  const tableDefinition = typeof tableRows[0]?.sql === "string"
+    ? tableRows[0].sql.toLowerCase().replace(/\s+/g, " ").trim()
+    : "";
+  const tableIntegrity = tableRows.length === 1 &&
+    ["singleton", "version", "fingerprint", "updated_at"].every(name => tableColumns.has(name)) &&
+    tableDefinition.includes("singleton integer primary key check(singleton = 1)") &&
+    tableDefinition.includes("version integer not null check(version > 0)") &&
+    tableDefinition.includes("fingerprint text not null check(length(fingerprint) = 64") &&
+    tableDefinition.includes("updated_at integer not null check(updated_at > 0)");
+  const signerVersionIntegrity = receiptColumns.has("signer_keyset_version");
+  const triggerIntegrity = triggerRows.length === 2 &&
+    noDelete.includes("before delete on orchestrator_admission_keyset_state") &&
+    noDelete.includes("raise(abort, 'admission_keyset_state_immutable')") &&
+    monotonic.includes("before update on orchestrator_admission_keyset_state") &&
+    monotonic.includes("new.version < old.version") &&
+    monotonic.includes("new.version = old.version and new.fingerprint <> old.fingerprint") &&
+    monotonic.includes("raise(abort, 'admission_keyset_version_rollback')");
+  const present = tableRows.length > 0 || signerVersionIntegrity || triggerRows.length > 0;
+  return {
+    present,
+    complete: tableIntegrity && signerVersionIntegrity && triggerIntegrity,
+  };
+}
+
+function inspectLeaseRenewalReceiptState(sql) {
+  const tableRows = sql.exec(
+    "SELECT sql FROM sqlite_master WHERE type='table' AND name='orchestrator_lease_renewal_receipts'",
+  ).toArray();
+  const columns = new Set(
+    sql.exec("PRAGMA table_info(orchestrator_lease_renewal_receipts)").toArray()
+      .map(row => row.name),
+  );
+  const indexRows = sql.exec(
+    "SELECT sql FROM sqlite_master WHERE type='index' AND name='orchestrator_lease_renewal_receipts_by_scope'",
+  ).toArray();
+  const triggerRows = sql.exec(
+    "SELECT name, sql FROM sqlite_master WHERE type='trigger' AND name IN (" +
+      "'orchestrator_lease_renewal_receipts_no_update'," +
+      "'orchestrator_lease_renewal_receipts_no_delete'," +
+      "'orchestrator_lease_renewal_receipts_no_replace'," +
+      "'orchestrator_lease_renewal_receipts_insert_guard')",
+  ).toArray();
+  const normalize = value => String(value ?? "").toLowerCase().replace(/\s+/g, " ").trim();
+  const tableDefinition = normalize(tableRows[0]?.sql);
+  const indexDefinition = normalize(indexRows[0]?.sql);
+  const triggers = new Map(triggerRows.map(row => [row.name, normalize(row.sql)]));
+  const noUpdate = triggers.get("orchestrator_lease_renewal_receipts_no_update") ?? "";
+  const noDelete = triggers.get("orchestrator_lease_renewal_receipts_no_delete") ?? "";
+  const noReplace = triggers.get("orchestrator_lease_renewal_receipts_no_replace") ?? "";
+  const insertGuard = triggers.get("orchestrator_lease_renewal_receipts_insert_guard") ?? "";
+  const requiredColumns = [
+    "lease_renewal_reservation_id", "permit_jti", "request_digest", "permit_digest",
+    "tenant_id", "project_id", "task_id", "principal_id", "membership_id",
+    "membership_version", "worker_id", "action", "task_digest", "task_version",
+    "task_state", "lease_generation", "observed_lease_until", "lease_ms",
+    "renewal_operation_id", "renewed_lease_until", "permit_issued_at",
+    "permit_expires_at", "consumed_at",
+  ];
+  const tableIntegrity = tableRows.length === 1 &&
+    requiredColumns.every(name => columns.has(name)) &&
+    tableDefinition.includes("lease_renewal_reservation_id text primary key not null") &&
+    tableDefinition.includes("permit_jti text not null unique") &&
+    tableDefinition.includes("request_digest text not null check(length(request_digest)=64") &&
+    tableDefinition.includes("task_id text not null references orchestrator_tasks(task_id) on delete restrict") &&
+    tableDefinition.includes("membership_version integer not null check(membership_version>0)") &&
+    tableDefinition.includes("lease_generation integer not null check(lease_generation>0)") &&
+    tableDefinition.includes("lease_ms integer not null check(lease_ms between 1 and 86400000)") &&
+    tableDefinition.includes("renewed_lease_until integer not null check(renewed_lease_until>observed_lease_until)") &&
+    tableDefinition.includes("unique(tenant_id,project_id,renewal_operation_id)");
+  const indexIntegrity = indexRows.length === 1 &&
+    indexDefinition ===
+      "create index orchestrator_lease_renewal_receipts_by_scope " +
+      "on orchestrator_lease_renewal_receipts(tenant_id,project_id,task_id,consumed_at)";
+  const triggerIntegrity = triggerRows.length === 4 &&
+    noUpdate.includes("before update on orchestrator_lease_renewal_receipts") &&
+    noUpdate.includes("raise(abort, 'lease_renewal_receipt_immutable')") &&
+    noDelete.includes("before delete on orchestrator_lease_renewal_receipts") &&
+    noDelete.includes("raise(abort, 'lease_renewal_receipt_immutable')") &&
+    noReplace.includes("before insert on orchestrator_lease_renewal_receipts") &&
+    noReplace.includes("where lease_renewal_reservation_id=new.lease_renewal_reservation_id") &&
+    noReplace.includes("or permit_jti=new.permit_jti") &&
+    noReplace.includes("renewal_operation_id=new.renewal_operation_id") &&
+    noReplace.includes("raise(abort, 'lease_renewal_receipt_immutable')") &&
+    insertGuard.includes("before insert on orchestrator_lease_renewal_receipts") &&
+    insertGuard.includes("when not exists") &&
+    insertGuard.includes("join orchestrator_task_admission_receipts a") &&
+    insertGuard.includes("join orchestrator_execution_leases l") &&
+    insertGuard.includes("a.membership_version=new.membership_version") &&
+    insertGuard.includes("a.task_digest=new.task_digest") &&
+    insertGuard.includes("l.lease_generation=new.lease_generation") &&
+    insertGuard.includes("l.lease_until=new.renewed_lease_until") &&
+    insertGuard.includes("raise(abort, 'lease_renewal_receipt_scope_mismatch')");
+  const present = tableRows.length > 0 || indexRows.length > 0 || triggerRows.length > 0;
+  return { present, complete: tableIntegrity && indexIntegrity && triggerIntegrity, tableIntegrity, indexIntegrity, triggerIntegrity };
 }
 
 function identifier(value, field) {
@@ -408,6 +533,18 @@ function hasTaskAdmissionReceipt(sql, { taskId, tenantId, projectId }) {
     taskId, tenantId, projectId,
   ).toArray()[0]);
 }
+
+function persistAdmissionKeysetState(sql, version, fingerprint, updatedAt) {
+  sql.exec(
+    "INSERT INTO orchestrator_admission_keyset_state (singleton, version, fingerprint, updated_at) " +
+      "VALUES (1, ?, ?, ?) ON CONFLICT(singleton) DO UPDATE SET " +
+      "version = excluded.version, fingerprint = excluded.fingerprint, " +
+      "updated_at = MAX(orchestrator_admission_keyset_state.updated_at, excluded.updated_at) " +
+      "WHERE excluded.version > orchestrator_admission_keyset_state.version",
+    version, fingerprint, updatedAt,
+  );
+}
+
 function taskAdmissionReceiptFromRow(row) {
   if (!row) return null;
   return {
@@ -431,6 +568,7 @@ function taskAdmissionReceiptFromRow(row) {
     issuedAt: row.issued_at,
     expiresAt: row.expires_at,
     keyId: row.key_id,
+    signerKeysetVersion: row.signer_keyset_version ?? null,
     grantDigest: row.grant_digest,
     createdAt: row.created_at,
   };
@@ -1718,21 +1856,34 @@ export class OrchestratorLedger extends DurableObject {
       // same transaction as the Lease extension. This migration is deliberately
       // append-only: legacy active Leases are not granted synthetic renewals.
       const leaseRenewalMigrationBefore = sql.exec(
-        "SELECT version FROM orchestrator_schema_migrations WHERE version=26",
+        "SELECT version, description FROM orchestrator_schema_migrations WHERE version=26",
       ).toArray()[0];
-      const leaseRenewalTableBefore = sql.exec(
-        "SELECT name FROM sqlite_master WHERE type='table' AND name='orchestrator_lease_renewal_receipts'",
+      const leaseRenewalBefore = inspectLeaseRenewalReceiptState(sql);
+      const leaseRenewalArtifactsBefore = leaseRenewalBefore.present;
+      const leaseRenewalCompleteBefore = leaseRenewalBefore.complete;
+      const admissionKeysetBefore = inspectAdmissionKeysetState(sql);
+      const keysetMigrationBefore = sql.exec(
+        "SELECT version FROM orchestrator_schema_migrations WHERE version=27",
       ).toArray()[0];
-      const leaseRenewalTriggersBefore = sql.exec(
-        "SELECT name FROM sqlite_master WHERE type='trigger' AND name IN (" +
-          "'orchestrator_lease_renewal_receipts_no_update'," +
-          "'orchestrator_lease_renewal_receipts_no_delete'," +
-          "'orchestrator_lease_renewal_receipts_no_replace'," +
-          "'orchestrator_lease_renewal_receipts_insert_guard')",
-      ).toArray();
-      if (leaseRenewalMigrationBefore &&
-          (!leaseRenewalTableBefore || leaseRenewalTriggersBefore.length !== 4)) {
-        throw fail("Ledger schema version 26 is missing required Lease-renewal receipt storage guards.", "LEDGER_SCHEMA_CORRUPT");
+
+      // PR #608 historically used v26 for Admission keyset state. Recognize
+      // that legacy shape only during the one-time repair, before v27 records
+      // the canonical migration identity. After repair, missing Lease objects
+      // are corruption and must never be recreated as empty replay history.
+      const legacyCandidateV26 = Boolean(
+        leaseRenewalMigrationBefore?.description === LEGACY_ADMISSION_KEYSET_V26_DESCRIPTION &&
+        !keysetMigrationBefore &&
+        !leaseRenewalArtifactsBefore &&
+        admissionKeysetBefore.complete,
+      );
+      if (
+        (leaseRenewalMigrationBefore && !legacyCandidateV26 && (
+          !leaseRenewalCompleteBefore ||
+          leaseRenewalMigrationBefore.description !== LEASE_RENEWAL_V26_DESCRIPTION
+        )) ||
+        (!leaseRenewalMigrationBefore && (leaseRenewalArtifactsBefore || admissionKeysetBefore.present))
+      ) {
+        throw fail("Ledger schema version 26 has an ambiguous migration identity or incomplete shape.", "LEDGER_SCHEMA_CORRUPT");
       }
       sql.exec(`CREATE TABLE IF NOT EXISTS orchestrator_lease_renewal_receipts (
         lease_renewal_reservation_id TEXT PRIMARY KEY NOT NULL,
@@ -1802,23 +1953,91 @@ export class OrchestratorLedger extends DurableObject {
         sql.exec(
           "INSERT INTO orchestrator_schema_migrations (version, applied_at, description) VALUES (26, ?, ?)",
           Date.now(),
-          "Consume Directory-signed Lease-renewal Permits atomically with Lease updates",
+          LEASE_RENEWAL_V26_DESCRIPTION,
         );
       }
-      const leaseRenewalTable = sql.exec(
-        "SELECT name FROM sqlite_master WHERE type='table' AND name='orchestrator_lease_renewal_receipts'",
-      ).toArray();
-      const leaseRenewalTriggers = sql.exec(
-        "SELECT name FROM sqlite_master WHERE type='trigger' AND name IN (" +
-          "'orchestrator_lease_renewal_receipts_no_update'," +
-          "'orchestrator_lease_renewal_receipts_no_delete'," +
-          "'orchestrator_lease_renewal_receipts_no_replace'," +
-          "'orchestrator_lease_renewal_receipts_insert_guard')",
-      ).toArray();
-      if (leaseRenewalTable.length !== 1 || leaseRenewalTriggers.length !== 4) {
-        throw fail("Ledger schema version 26 requires immutable Lease-renewal receipt storage and all integrity guards.", "LEDGER_SCHEMA_CORRUPT");
+      const leaseRenewalAfter = inspectLeaseRenewalReceiptState(sql);
+      if (!leaseRenewalAfter.complete) {
+        throw fail("Ledger schema version 26 requires the exact immutable Lease-renewal receipt table, scope index, and all four integrity guards.", "LEDGER_SCHEMA_CORRUPT");
+      }
+      if (legacyCandidateV26) {
+        sql.exec(
+          "UPDATE orchestrator_schema_migrations SET description = ? " +
+            "WHERE version = 26 AND description = ?",
+          LEASE_RENEWAL_V26_DESCRIPTION,
+          LEGACY_ADMISSION_KEYSET_V26_DESCRIPTION,
+        );
+        const canonicalLeaseMigration = sql.exec(
+          "SELECT description FROM orchestrator_schema_migrations WHERE version = 26",
+        ).toArray()[0];
+        if (canonicalLeaseMigration?.description !== LEASE_RENEWAL_V26_DESCRIPTION) {
+          throw fail("Legacy v26 repair did not persist the canonical Lease-renewal migration identity.", "LEDGER_SCHEMA_CORRUPT");
+        }
       }
 
+    });
+
+    // Schema v27 gives Admission keyset state its own canonical migration
+    // identity. A fully recognized legacy candidate-v26 shape is retained and
+    // receives this marker only after both v26 and v27 invariants are verified.
+    this.ctx.storage.transactionSync(() => {
+      const applied = sql.exec(
+        "SELECT version FROM orchestrator_schema_migrations WHERE version=27",
+      ).toArray()[0];
+      const before = inspectAdmissionKeysetState(sql);
+      if ((applied && !before.complete) || (!applied && before.present && !before.complete)) {
+        throw fail("Ledger schema version 27 is missing required Admission keyset state, columns, or integrity guards.", "LEDGER_SCHEMA_CORRUPT");
+      }
+
+      if (!before.present) {
+        sql.exec(
+          "CREATE TABLE orchestrator_admission_keyset_state (" +
+            "singleton INTEGER PRIMARY KEY CHECK(singleton = 1), " +
+            "version INTEGER NOT NULL CHECK(version > 0), " +
+            "fingerprint TEXT NOT NULL CHECK(length(fingerprint) = 64 AND fingerprint NOT GLOB '*[^0-9a-f]*'), " +
+            "updated_at INTEGER NOT NULL CHECK(updated_at > 0))",
+        );
+        const receiptColumns = new Set(
+          sql.exec("PRAGMA table_info(orchestrator_task_admission_receipts)").toArray()
+            .map(row => row.name),
+        );
+        if (!receiptColumns.has("signer_keyset_version")) {
+          sql.exec(
+            "ALTER TABLE orchestrator_task_admission_receipts ADD COLUMN signer_keyset_version INTEGER " +
+              "CHECK(signer_keyset_version IS NULL OR signer_keyset_version > 0)",
+          );
+        }
+        sql.exec(
+          "CREATE TRIGGER orchestrator_admission_keyset_state_no_delete " +
+            "BEFORE DELETE ON orchestrator_admission_keyset_state " +
+            "BEGIN SELECT RAISE(ABORT, 'ADMISSION_KEYSET_STATE_IMMUTABLE'); END",
+        );
+        sql.exec(
+          "CREATE TRIGGER orchestrator_admission_keyset_state_monotonic " +
+            "BEFORE UPDATE ON orchestrator_admission_keyset_state " +
+            "WHEN NEW.version < OLD.version OR " +
+            "(NEW.version = OLD.version AND NEW.fingerprint <> OLD.fingerprint) " +
+            "BEGIN SELECT RAISE(ABORT, 'ADMISSION_KEYSET_VERSION_ROLLBACK'); END",
+        );
+      }
+
+      const after = inspectAdmissionKeysetState(sql);
+      if (!after.complete) {
+        throw fail("Ledger schema version 27 requires monotonic Admission keyset state, Receipt binding, and both integrity guards.", "LEDGER_SCHEMA_CORRUPT");
+      }
+      if (!applied) {
+        sql.exec(
+          "INSERT INTO orchestrator_schema_migrations (version, applied_at, description) VALUES (27, ?, ?)",
+          Date.now(),
+          "Persist monotonic Platform Admission key trust state and signer keyset version in every Admission Receipt",
+        );
+      }
+      const recorded = sql.exec(
+        "SELECT version FROM orchestrator_schema_migrations WHERE version=27",
+      ).toArray()[0];
+      if (!recorded || !inspectAdmissionKeysetState(sql).complete) {
+        throw fail("Ledger schema version 27 migration marker requires complete Admission keyset integrity.", "LEDGER_SCHEMA_CORRUPT");
+      }
     });
   }
 
@@ -1845,6 +2064,7 @@ export class OrchestratorLedger extends DurableObject {
       "orchestrator_membership_authorization_fences",
       "orchestrator_membership_revocation_receipts",
       "orchestrator_lease_renewal_receipts",
+      "orchestrator_admission_keyset_state",
     ].every(name => tableNames.has(name));
     const reconciliationIndexOk = hasExpectedReconciliationIndex(this.ctx.storage.sql);
     const membershipFenceTriggers = sql.exec(
@@ -1859,14 +2079,12 @@ export class OrchestratorLedger extends DurableObject {
         "'orchestrator_membership_revocation_receipts_no_replace')",
     ).toArray();
     const membershipFenceIntegrity = membershipFenceTriggers.length === 8;
-    const leaseRenewalReceiptTriggers = sql.exec(
-      "SELECT name FROM sqlite_master WHERE type='trigger' AND name IN (" +
-        "'orchestrator_lease_renewal_receipts_no_update'," +
-        "'orchestrator_lease_renewal_receipts_no_delete'," +
-        "'orchestrator_lease_renewal_receipts_no_replace'," +
-        "'orchestrator_lease_renewal_receipts_insert_guard')",
-    ).toArray();
-    const leaseRenewalReceiptIntegrity = leaseRenewalReceiptTriggers.length === 4;
+    const leaseRenewalReceiptState = inspectLeaseRenewalReceiptState(sql);
+    const leaseRenewalReceiptIntegrity = leaseRenewalReceiptState.complete;
+    const admissionKeysetIntegrity = inspectAdmissionKeysetState(sql).complete &&
+      sql.exec(
+        "SELECT version FROM orchestrator_schema_migrations WHERE version=27",
+      ).toArray().length === 1;
     const completionReviewLeases = tableNames.has("orchestrator_completion_review_leases");
     const completionReviewReceipts = tableNames.has("orchestrator_completion_review_receipts");
     const reviewRequestColumns = new Set(
@@ -1877,8 +2095,8 @@ export class OrchestratorLedger extends DurableObject {
     return {
       ok: Number(result.ok) === 1 && requiredTablesOk && reconciliationIndexOk &&
         completionReviewChallengeNonce && completionReviewReceipts && membershipFenceIntegrity &&
-        leaseRenewalReceiptIntegrity,
-      schemaVersion: 26,
+        leaseRenewalReceiptIntegrity && admissionKeysetIntegrity,
+      schemaVersion: 27,
       storage: {
         requiredTables: requiredTablesOk,
         completionReviewLeases,
@@ -1888,6 +2106,9 @@ export class OrchestratorLedger extends DurableObject {
         membershipFenceIntegrity,
         leaseRenewalReceipts: tableNames.has("orchestrator_lease_renewal_receipts"),
         leaseRenewalReceiptIntegrity,
+        leaseRenewalReceiptIndexIntegrity: leaseRenewalReceiptState.indexIntegrity,
+        admissionKeysetState: tableNames.has("orchestrator_admission_keyset_state"),
+        admissionKeysetIntegrity,
         completionReviewChallengeNonce,
         reconciliationIndex: reconciliationIndexOk,
       },
@@ -1977,9 +2198,28 @@ export class OrchestratorLedger extends DurableObject {
           currentFence.updated_at < 1 || currentFence.updated_at >= Number.MAX_SAFE_INTEGER)) {
         return { applied: false, replay: false, reason: "LEDGER_FENCE_STATE_CORRUPT" };
       }
-      const fenceUpdatedAt = currentFence
-        ? Math.max(trustedNowMs, currentFence.updated_at + 1)
-        : trustedNowMs;
+      // Admission Receipt timestamps are taken from the Scheduler issuer's
+      // monotonic Ledger high-water mark. Order the revocation fence after that
+      // same mark; wall-clock time alone can move backward within the accepted
+      // clock-skew tolerance and falsely make a committed Task appear post-revocation.
+      const schedulerAdmissionClock = sql.exec(
+        "SELECT last_seen_ms FROM orchestrator_ledger_clock WHERE clock_domain = ?",
+        "worker:orchestrator-scheduler",
+      ).toArray()[0];
+      if (schedulerAdmissionClock &&
+          (!Number.isSafeInteger(schedulerAdmissionClock.last_seen_ms) ||
+           schedulerAdmissionClock.last_seen_ms < 1 ||
+           schedulerAdmissionClock.last_seen_ms >= Number.MAX_SAFE_INTEGER - 1)) {
+        return { applied: false, replay: false, reason: "LEDGER_CLOCK_STATE_CORRUPT" };
+      }
+      const fenceUpdatedAt = Math.max(
+        trustedNowMs,
+        currentFence ? currentFence.updated_at + 1 : trustedNowMs,
+        schedulerAdmissionClock ? schedulerAdmissionClock.last_seen_ms + 1 : trustedNowMs,
+      );
+      if (!Number.isSafeInteger(fenceUpdatedAt) || fenceUpdatedAt >= Number.MAX_SAFE_INTEGER) {
+        return { applied: false, replay: false, reason: "LEDGER_FENCE_STATE_EXHAUSTED" };
+      }
 
       const leaseGenerationOverflow = sql.exec(
         "SELECT 1 AS overflow FROM orchestrator_completion_review_leases l " +
@@ -2017,7 +2257,7 @@ export class OrchestratorLedger extends DurableObject {
         transition.previousAuthorizationEpoch,
         transition.nextAuthorizationEpoch,
         fencedLeaseCount,
-        trustedNowMs,
+        fenceUpdatedAt,
       );
 
       if (currentFence) {
@@ -2111,7 +2351,7 @@ export class OrchestratorLedger extends DurableObject {
           authorizationEpoch: transition.nextAuthorizationEpoch,
           payloadDigest,
           fencedLeaseCount,
-          committedAt: trustedNowMs,
+          committedAt: fenceUpdatedAt,
         },
       };
     });
@@ -2265,6 +2505,8 @@ export class OrchestratorLedger extends DurableObject {
     let taskDigest;
     let idempotencyKeyDigest;
     let admissionKeyId;
+    let admissionKeysetVersion;
+    let admissionKeysetFingerprint;
     let preflightNowMs;
     try {
       const decoded = decodeTaskAdmissionGrantClaims(admissionGrant);
@@ -2273,8 +2515,31 @@ export class OrchestratorLedger extends DurableObject {
       idempotencyKeyDigest = await admissionTextDigest(idempotencyKey);
       grantDigest = await taskAdmissionGrantDigest(admissionGrant);
       preflightNowMs = Date.now();
+      const keysetVersionText = this.env?.ORCHESTRATOR_LEDGER_ADMISSION_KEYSET_VERSION;
+      if (typeof keysetVersionText !== "string" || !/^[1-9][0-9]{0,14}$/.test(keysetVersionText)) {
+        throw new Error("Ledger Admission keyset version is not configured.");
+      }
+      admissionKeysetVersion = Number(keysetVersionText);
+      if (!Number.isSafeInteger(admissionKeysetVersion)) throw new Error("Ledger Admission keyset version is invalid.");
+      const admissionPublicKeys = this.env?.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS;
+      const admissionKeyStatus = this.env?.ORCHESTRATOR_LEDGER_ADMISSION_KEY_STATUS;
+      admissionKeysetFingerprint = await taskAdmissionKeysetFingerprint(
+        admissionPublicKeys, admissionKeyStatus, preflightNowMs,
+      );
+      const requestDigest = await taskAdmissionRequestDigest({
+        principalId: decoded.claims.sub,
+        tenantId: normalizedTask.tenantId,
+        projectId: normalizedTask.projectId,
+        taskId: normalizedTask.taskId,
+        taskDigest,
+        action: decoded.claims.action,
+        resourceDigest: decoded.claims.resourceDigest,
+        idempotencyKeyDigest,
+        inputHash,
+        admissionId: decoded.claims.admissionId,
+      });
       verifiedAdmission = await verifyTaskAdmissionGrant(
-        this.env?.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS,
+        admissionPublicKeys,
         admissionGrant,
         {
           principalId: decoded.claims.sub,
@@ -2282,6 +2547,7 @@ export class OrchestratorLedger extends DurableObject {
           projectId: normalizedTask.projectId,
           taskId: normalizedTask.taskId,
           taskDigest,
+          requestDigest,
           action: decoded.claims.action,
           resourceDigest: decoded.claims.resourceDigest,
           idempotencyKeyDigest,
@@ -2293,10 +2559,17 @@ export class OrchestratorLedger extends DurableObject {
           policyRuleResourceDigest: decoded.claims.policyRuleResourceDigest,
           policyDecisionId: decoded.claims.policyDecisionId,
           admissionId: decoded.claims.admissionId,
+          signerKeysetVersion: decoded.claims.signerKeysetVersion,
+          schedulerAssertionDigest: decoded.claims.schedulerAssertionDigest,
+          directoryReceiptDigest: decoded.claims.directoryReceiptDigest,
           jti: decoded.claims.jti,
           issuedAt: decoded.claims.iat,
           expiresAt: decoded.claims.exp,
           nowMs: preflightNowMs,
+        },
+        {
+          keysetVersion: admissionKeysetVersion,
+          keyStatusSet: admissionKeyStatus,
         },
       );
     } catch {
@@ -2320,10 +2593,11 @@ export class OrchestratorLedger extends DurableObject {
     }
 
     const sql = this.ctx.storage.sql;
-    return this.ctx.storage.transactionSync(() => {
-      // Re-sample the Durable Object wall clock inside the commit boundary.
-      // The request timestamp and asynchronous crypto time cannot authorize a
-      // grant that expires before this transaction commits.
+    const admissionCommitAbort = Symbol("admissionCommitAbort");
+    const sampleAdmissionCommitFence = () => {
+      // Use the host clock and the per-issuer high-water mark at both the
+      // transaction entry and the final pre-commit fence. The second sample
+      // closes the synchronous SQL-work interval after the initial check.
       const commitTimeCandidateMs = Date.now();
       const previousClock = sql.exec(
         "SELECT last_seen_ms FROM orchestrator_ledger_clock WHERE clock_domain = ?",
@@ -2331,160 +2605,293 @@ export class OrchestratorLedger extends DurableObject {
       ).toArray()[0];
       if (previousClock &&
           previousClock.last_seen_ms > commitTimeCandidateMs + LEDGER_CLOCK_BACKWARD_TOLERANCE_MS) {
-        return { created: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
+        return { reason: "AUTHENTICATED_WORKER_REQUIRED" };
       }
       const effectiveNowMs = Math.max(commitTimeCandidateMs, previousClock?.last_seen_ms ?? commitTimeCandidateMs);
       const effectiveNowSeconds = Math.floor(effectiveNowMs / 1000);
+      if (verifiedAssertion.issuedAt > effectiveNowSeconds + 5 ||
+          verifiedAssertion.expiresAt < effectiveNowSeconds - 5) {
+        return { reason: "AUTHENTICATED_WORKER_REQUIRED" };
+      }
       if (verifiedAdmission.exp <= effectiveNowSeconds) {
-        return { created: false, reason: "TASK_ADMISSION_EXPIRED" };
+        return { reason: "TASK_ADMISSION_EXPIRED" };
       }
       if (verifiedAdmission.iat > effectiveNowSeconds + 30) {
-        return { created: false, reason: "TASK_ADMISSION_INVALID" };
+        return { reason: "TASK_ADMISSION_INVALID" };
       }
-
-      // Consumption is in the same synchronous transaction as Task, Receipt,
-      // Claim Candidate and Outbox persistence. SQL failures roll all of them back.
-      const consumedNowMs = consumeWorkerAssertion(sql, verifiedAssertion, effectiveNowMs);
-      if (consumedNowMs === null) {
-        return { created: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
+      if (!isTaskAdmissionKeyUsableAt(
+        this.env?.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS,
+        this.env?.ORCHESTRATOR_LEDGER_ADMISSION_KEY_STATUS,
+        admissionKeyId,
+        effectiveNowMs,
+      )) {
+        return { reason: "TASK_ADMISSION_INVALID" };
       }
+      return { effectiveNowMs };
+    };
+    const throwAdmissionCommitAbort = reason => {
+      const error = new Error("Task Admission authorization expired before transaction commit.");
+      error[admissionCommitAbort] = reason;
+      throw error;
+    };
 
-      const scopedIdempotencyKey = tenantProjectIdempotencyKey(
-        normalizedTask.tenantId, normalizedTask.projectId, idempotencyKey,
-      );
-      const existing = sql.exec(
-        "SELECT * FROM orchestrator_tasks WHERE idempotency_key = ? AND tenant_id = ? AND project_id = ?",
-        scopedIdempotencyKey, normalizedTask.tenantId, normalizedTask.projectId,
-      ).toArray()[0];
-      if (existing) {
-        if (existing.input_hash !== inputHash || existing.task_id !== normalizedTask.taskId) {
-          return { created: false, conflict: true, reason: "IDEMPOTENCY_CONFLICT" };
+    try {
+      return this.ctx.storage.transactionSync(() => {
+        const admissionFence = sampleAdmissionCommitFence();
+        if (admissionFence.reason) {
+          return { created: false, reason: admissionFence.reason };
         }
-        const receiptRow = sql.exec(
-          "SELECT * FROM orchestrator_task_admission_receipts WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
-          normalizedTask.taskId, normalizedTask.tenantId, normalizedTask.projectId,
+        const effectiveNowMs = admissionFence.effectiveNowMs;
+
+        // A signed Admission Grant is not sufficient after its membership has
+        // been revoked. Enforce the durable tenant-scoped fence before assertion
+        // consumption and before both the new-Task and idempotent-replay paths.
+        const membershipFence = sql.exec(
+          "SELECT principal_id FROM orchestrator_membership_authorization_fences " +
+            "WHERE tenant_id=? AND membership_id=?",
+          normalizedTask.tenantId, verifiedAdmission.membershipId,
         ).toArray()[0];
-        if (!receiptRow) {
-          return { created: false, reason: "TASK_ADMISSION_RECEIPT_MISSING" };
+        if (membershipFence) {
+          return {
+            created: false,
+            reason: membershipFence.principal_id === verifiedAdmission.sub
+              ? "TASK_ADMISSION_MEMBERSHIP_REVOKED"
+              : "TASK_ADMISSION_MEMBERSHIP_SCOPE_MISMATCH",
+          };
         }
-        if (receiptRow.grant_digest !== grantDigest ||
-            receiptRow.task_digest !== taskDigest ||
-            receiptRow.action !== verifiedAdmission.action ||
-            receiptRow.resource_digest !== verifiedAdmission.resourceDigest ||
-            receiptRow.idempotency_key_digest !== idempotencyKeyDigest ||
-            receiptRow.input_hash !== inputHash ||
-            receiptRow.admission_id !== verifiedAdmission.admissionId ||
-            receiptRow.jti !== verifiedAdmission.jti) {
-          return { created: false, conflict: true, reason: "TASK_ADMISSION_RECEIPT_MISMATCH" };
+
+        const keysetState = sql.exec(
+          "SELECT version, fingerprint FROM orchestrator_admission_keyset_state WHERE singleton = 1",
+        ).toArray()[0];
+        if (keysetState && admissionKeysetVersion < keysetState.version) {
+          return { created: false, reason: "TASK_ADMISSION_KEYSET_ROLLBACK" };
         }
-        const outboxIdempotencyKey = tenantProjectIdempotencyKey(
-          normalizedTask.tenantId, normalizedTask.projectId, "task.admitted:" + grantDigest,
+        if (keysetState && admissionKeysetVersion === keysetState.version &&
+            admissionKeysetFingerprint !== keysetState.fingerprint) {
+          return { created: false, reason: "TASK_ADMISSION_KEYSET_VERSION_REUSE" };
+        }
+
+        // Consumption is in the same synchronous transaction as Task, Receipt,
+        // Claim Candidate and Outbox persistence. SQL failures roll all of them back.
+        const consumedNowMs = consumeWorkerAssertion(sql, verifiedAssertion, effectiveNowMs);
+        if (consumedNowMs === null) {
+          return { created: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
+        }
+
+        const scopedIdempotencyKey = tenantProjectIdempotencyKey(
+          normalizedTask.tenantId, normalizedTask.projectId, idempotencyKey,
         );
-        const outboxRow = sql.exec(
-          "SELECT * FROM orchestrator_outbox_events WHERE idempotency_key = ? AND tenant_id = ? AND project_id = ? AND task_id = ? AND event_type = ?",
-          outboxIdempotencyKey, normalizedTask.tenantId, normalizedTask.projectId, normalizedTask.taskId, "task.admitted",
+        const existing = sql.exec(
+          "SELECT * FROM orchestrator_tasks WHERE idempotency_key = ? AND tenant_id = ? AND project_id = ?",
+          scopedIdempotencyKey, normalizedTask.tenantId, normalizedTask.projectId,
         ).toArray()[0];
-        if (!outboxRow) {
-          return { created: false, reason: "TASK_ADMISSION_OUTBOX_MISSING" };
+        if (existing) {
+          if (existing.input_hash !== inputHash || existing.task_id !== normalizedTask.taskId) {
+            return { created: false, conflict: true, reason: "IDEMPOTENCY_CONFLICT" };
+          }
+          const receiptRow = sql.exec(
+            "SELECT * FROM orchestrator_task_admission_receipts WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
+            normalizedTask.taskId, normalizedTask.tenantId, normalizedTask.projectId,
+          ).toArray()[0];
+          if (!receiptRow) {
+            return { created: false, reason: "TASK_ADMISSION_RECEIPT_MISSING" };
+          }
+          if (receiptRow.grant_digest !== grantDigest ||
+              receiptRow.task_digest !== taskDigest ||
+              receiptRow.action !== verifiedAdmission.action ||
+              receiptRow.resource_digest !== verifiedAdmission.resourceDigest ||
+              receiptRow.idempotency_key_digest !== idempotencyKeyDigest ||
+              receiptRow.input_hash !== inputHash ||
+              receiptRow.admission_id !== verifiedAdmission.admissionId ||
+              receiptRow.jti !== verifiedAdmission.jti ||
+              receiptRow.signer_keyset_version !== verifiedAdmission.signerKeysetVersion) {
+            return { created: false, conflict: true, reason: "TASK_ADMISSION_RECEIPT_MISMATCH" };
+          }
+          const outboxIdempotencyKey = tenantProjectIdempotencyKey(
+            normalizedTask.tenantId, normalizedTask.projectId, "task.admitted:" + grantDigest,
+          );
+          const outboxRow = sql.exec(
+            "SELECT * FROM orchestrator_outbox_events WHERE idempotency_key = ? AND tenant_id = ? AND project_id = ? AND task_id = ? AND event_type = ?",
+            outboxIdempotencyKey, normalizedTask.tenantId, normalizedTask.projectId, normalizedTask.taskId, "task.admitted",
+          ).toArray()[0];
+          if (!outboxRow) {
+            return { created: false, reason: "TASK_ADMISSION_OUTBOX_MISSING" };
+          }
+          persistAdmissionKeysetState(
+            sql, admissionKeysetVersion, admissionKeysetFingerprint, consumedNowMs,
+          );
+          const replayResult = {
+            created: false,
+            replay: true,
+            task: taskFromRow(existing),
+            admissionReceipt: taskAdmissionReceiptFromRow(receiptRow),
+            outbox: { enqueued: false, replay: true, event: outboxFromRow(outboxRow) },
+          };
+          const finalAdmissionFence = sampleAdmissionCommitFence();
+          if (finalAdmissionFence.reason) {
+            throwAdmissionCommitAbort(finalAdmissionFence.reason);
+          }
+          return replayResult;
         }
-        return {
-          created: false,
-          replay: true,
-          task: taskFromRow(existing),
-          admissionReceipt: taskAdmissionReceiptFromRow(receiptRow),
-          outbox: { enqueued: false, replay: true, event: outboxFromRow(outboxRow) },
-        };
-      }
 
-      const taskIdExisting = sql.exec(
-        "SELECT task_id FROM orchestrator_tasks WHERE task_id = ?",
-        normalizedTask.taskId,
-      ).toArray()[0];
-      if (taskIdExisting) {
-        return { created: false, conflict: true, reason: "TASK_ID_CONFLICT" };
-      }
+        const taskIdExisting = sql.exec(
+          "SELECT task_id FROM orchestrator_tasks WHERE task_id = ?",
+          normalizedTask.taskId,
+        ).toArray()[0];
+        if (taskIdExisting) {
+          return { created: false, conflict: true, reason: "TASK_ID_CONFLICT" };
+        }
 
-      const reusedGrant = sql.exec(
-        "SELECT admission_id, jti, task_id FROM orchestrator_task_admission_receipts " +
-          "WHERE admission_id = ? OR jti = ? OR task_id = ?",
-        verifiedAdmission.admissionId, verifiedAdmission.jti, normalizedTask.taskId,
-      ).toArray()[0];
-      if (reusedGrant) {
-        return { created: false, reason: "TASK_ADMISSION_INVALID" };
-      }
+        const reusedGrant = sql.exec(
+          "SELECT admission_id, jti, task_id FROM orchestrator_task_admission_receipts " +
+            "WHERE admission_id = ? OR jti = ? OR task_id = ?",
+          verifiedAdmission.admissionId, verifiedAdmission.jti, normalizedTask.taskId,
+        ).toArray()[0];
+        if (reusedGrant) {
+          return { created: false, reason: "TASK_ADMISSION_INVALID" };
+        }
 
-      sql.exec(
-        "INSERT INTO orchestrator_tasks (task_id, idempotency_key, input_hash, state, version, task_json, created_at, updated_at, tenant_id, project_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        normalizedTask.taskId, scopedIdempotencyKey, inputHash, normalizedTask.state,
-        normalizedTask.version, taskJson, normalizedTask.createdAt, normalizedTask.updatedAt,
-        normalizedTask.tenantId, normalizedTask.projectId,
-      );
+        sql.exec(
+          "INSERT INTO orchestrator_tasks (task_id, idempotency_key, input_hash, state, version, task_json, created_at, updated_at, tenant_id, project_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+          normalizedTask.taskId, scopedIdempotencyKey, inputHash, normalizedTask.state,
+          normalizedTask.version, taskJson, normalizedTask.createdAt, normalizedTask.updatedAt,
+          normalizedTask.tenantId, normalizedTask.projectId,
+        );
 
-      sql.exec(
-        "INSERT INTO orchestrator_task_admission_receipts (" +
-          "admission_id, jti, task_id, tenant_id, project_id, principal_id, action, resource_digest, task_digest, " +
-          "idempotency_key_digest, input_hash, membership_id, membership_version, " +
-          "policy_scope_epoch, policy_rule_version, policy_rule_resource_digest, policy_decision_id, " +
-          "issued_at, expires_at, key_id, grant_digest, created_at" +
-        ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        verifiedAdmission.admissionId, verifiedAdmission.jti, normalizedTask.taskId,
-        normalizedTask.tenantId, normalizedTask.projectId, verifiedAdmission.sub,
-        verifiedAdmission.action, verifiedAdmission.resourceDigest, taskDigest,
-        idempotencyKeyDigest, inputHash, verifiedAdmission.membershipId,
-        verifiedAdmission.membershipVersion, verifiedAdmission.policyScopeEpoch,
-        verifiedAdmission.policyRuleVersion, verifiedAdmission.policyRuleResourceDigest,
-        verifiedAdmission.policyDecisionId, verifiedAdmission.iat, verifiedAdmission.exp,
-        admissionKeyId, grantDigest, consumedNowMs,
-      );
-      // The task becomes claimable only after its immutable Receipt exists.
-      syncClaimCandidateInTransaction(sql, normalizedTask.taskId);
+        sql.exec(
+          "INSERT INTO orchestrator_task_admission_receipts (" +
+            "admission_id, jti, task_id, tenant_id, project_id, principal_id, action, resource_digest, task_digest, " +
+            "idempotency_key_digest, input_hash, membership_id, membership_version, " +
+            "policy_scope_epoch, policy_rule_version, policy_rule_resource_digest, policy_decision_id, " +
+            "issued_at, expires_at, key_id, signer_keyset_version, grant_digest, created_at" +
+          ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+          verifiedAdmission.admissionId, verifiedAdmission.jti, normalizedTask.taskId,
+          normalizedTask.tenantId, normalizedTask.projectId, verifiedAdmission.sub,
+          verifiedAdmission.action, verifiedAdmission.resourceDigest, taskDigest,
+          idempotencyKeyDigest, inputHash, verifiedAdmission.membershipId,
+          verifiedAdmission.membershipVersion, verifiedAdmission.policyScopeEpoch,
+          verifiedAdmission.policyRuleVersion, verifiedAdmission.policyRuleResourceDigest,
+          verifiedAdmission.policyDecisionId, verifiedAdmission.iat, verifiedAdmission.exp,
+          admissionKeyId, verifiedAdmission.signerKeysetVersion, grantDigest, consumedNowMs,
+        );
+        // The task becomes claimable only after its immutable Receipt exists.
+        syncClaimCandidateInTransaction(sql, normalizedTask.taskId);
 
-      const outboxInput = validateOutboxInput({
-        eventId: "task-admitted-" + grantDigest.slice(0, 40),
-        idempotencyKey: "task.admitted:" + grantDigest,
-        taskId: normalizedTask.taskId,
-        tenantId: normalizedTask.tenantId,
-        projectId: normalizedTask.projectId,
-        eventType: "task.admitted",
-        now: consumedNowMs,
-        payload: {
-          admissionId: verifiedAdmission.admissionId,
+        const outboxInput = validateOutboxInput({
+          eventId: "task-admitted-" + grantDigest.slice(0, 40),
+          idempotencyKey: "task.admitted:" + grantDigest,
+          taskId: normalizedTask.taskId,
           tenantId: normalizedTask.tenantId,
           projectId: normalizedTask.projectId,
-          taskId: normalizedTask.taskId,
-          principalId: verifiedAdmission.sub,
-          taskDigest,
-          action: verifiedAdmission.action,
-          resourceDigest: verifiedAdmission.resourceDigest,
-          idempotencyKeyDigest,
-          inputHash,
-          membershipId: verifiedAdmission.membershipId,
-          membershipVersion: verifiedAdmission.membershipVersion,
-          policyScopeEpoch: verifiedAdmission.policyScopeEpoch,
-          policyRuleVersion: verifiedAdmission.policyRuleVersion,
-          policyRuleResourceDigest: verifiedAdmission.policyRuleResourceDigest,
-          policyDecisionId: verifiedAdmission.policyDecisionId,
-          grantDigest,
-        },
-      });
-      const outbox = enqueueOutboxInTransaction(sql, outboxInput);
-      if (!outbox.enqueued) {
-        throw fail("Task Admission Outbox event could not be committed.", "TASK_ADMISSION_OUTBOX_CONFLICT");
-      }
+          eventType: "task.admitted",
+          now: consumedNowMs,
+          payload: {
+            admissionId: verifiedAdmission.admissionId,
+            tenantId: normalizedTask.tenantId,
+            projectId: normalizedTask.projectId,
+            taskId: normalizedTask.taskId,
+            principalId: verifiedAdmission.sub,
+            taskDigest,
+            action: verifiedAdmission.action,
+            resourceDigest: verifiedAdmission.resourceDigest,
+            idempotencyKeyDigest,
+            inputHash,
+            membershipId: verifiedAdmission.membershipId,
+            membershipVersion: verifiedAdmission.membershipVersion,
+            policyScopeEpoch: verifiedAdmission.policyScopeEpoch,
+            policyRuleVersion: verifiedAdmission.policyRuleVersion,
+            policyRuleResourceDigest: verifiedAdmission.policyRuleResourceDigest,
+            policyDecisionId: verifiedAdmission.policyDecisionId,
+            grantDigest,
+          },
+        });
+        const outbox = enqueueOutboxInTransaction(sql, outboxInput);
+        if (!outbox.enqueued) {
+          throw fail("Task Admission Outbox event could not be committed.", "TASK_ADMISSION_OUTBOX_CONFLICT");
+        }
+        persistAdmissionKeysetState(
+          sql, admissionKeysetVersion, admissionKeysetFingerprint, consumedNowMs,
+        );
 
-      const receiptRow = sql.exec(
-        "SELECT * FROM orchestrator_task_admission_receipts WHERE admission_id = ?",
-        verifiedAdmission.admissionId,
-      ).toArray()[0];
-      return {
-        created: true,
-        task: normalizedTask,
-        admissionReceipt: taskAdmissionReceiptFromRow(receiptRow),
-        outbox,
-      };
-    });
+        const receiptRow = sql.exec(
+          "SELECT * FROM orchestrator_task_admission_receipts WHERE admission_id = ?",
+          verifiedAdmission.admissionId,
+        ).toArray()[0];
+        const result = {
+          created: true,
+          task: normalizedTask,
+          admissionReceipt: taskAdmissionReceiptFromRow(receiptRow),
+          outbox,
+        };
+        // Run the final time-dependent authorization check after all SQL writes.
+        // Throwing aborts transactionSync and rolls back Task, Receipt, Outbox,
+        // Claim Candidate, keyset state, and the consumed Scheduler assertion.
+        const finalAdmissionFence = sampleAdmissionCommitFence();
+        if (finalAdmissionFence.reason) {
+          throwAdmissionCommitAbort(finalAdmissionFence.reason);
+        }
+        return result;
+      });
+    } catch (error) {
+      const reason = error?.[admissionCommitAbort];
+      if (typeof reason === "string") {
+        return { created: false, reason };
+      }
+      throw error;
+    }
   }
 
+  async reconcileTaskAdmission({
+    taskId, tenantId, projectId, principalId, idempotencyKeyDigest, inputHash, taskDigest, workerId, workerAssertion,
+  } = {}) {
+    try {
+      identifier(taskId, "taskId"); identifier(tenantId, "tenantId"); identifier(projectId, "projectId"); identifier(principalId, "principalId");
+      hash(idempotencyKeyDigest, "idempotencyKeyDigest"); hash(inputHash, "inputHash"); hash(taskDigest, "taskDigest");
+    } catch (error) {
+      return { found: false, conflict: true, reason: typeof error?.code === "string" ? error.code : "INVALID_INPUT" };
+    }
+    if (workerId !== "orchestrator-scheduler") return { found: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
+    const requestDigest = await sha256Canonical({ taskId, tenantId, projectId, principalId, idempotencyKeyDigest, inputHash, taskDigest });
+    const nowMs = Date.now();
+    try {
+      await verifyWorkerAssertion(this.env?.LEDGER_WORKER_ASSERTION_KEYS, workerAssertion, {
+        subject: "orchestrator-scheduler", role: "system", operation: "reconcileTaskAdmission", requestDigest, nowMs,
+      });
+    } catch {
+      return { found: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
+    }
+    // Evidence lookup only: no Grant renewal, Task mutation, assertion consumption,
+    // or Membership-fence bypass for any new admission is possible through this method.
+    return this.ctx.storage.transactionSync(() => {
+      const sql = this.ctx.storage.sql;
+      const taskRow = sql.exec("SELECT task_id, input_hash FROM orchestrator_tasks WHERE task_id=? AND tenant_id=? AND project_id=?", taskId, tenantId, projectId).toArray()[0];
+      if (!taskRow) return { found: false };
+      const receiptRow = sql.exec("SELECT * FROM orchestrator_task_admission_receipts WHERE task_id=? AND tenant_id=? AND project_id=?", taskId, tenantId, projectId).toArray()[0];
+      if (!receiptRow) return { found: false, conflict: true, reason: "TASK_ADMISSION_RECEIPT_MISSING" };
+      if (taskRow.input_hash !== inputHash || receiptRow.principal_id !== principalId || receiptRow.task_digest !== taskDigest ||
+          receiptRow.idempotency_key_digest !== idempotencyKeyDigest || receiptRow.input_hash !== inputHash) {
+        return { found: false, conflict: true, reason: "TASK_ADMISSION_RECONCILIATION_IDENTITY_MISMATCH" };
+      }
+      const membershipFence = sql.exec("SELECT principal_id, updated_at FROM orchestrator_membership_authorization_fences WHERE tenant_id=? AND membership_id=?", tenantId, receiptRow.membership_id).toArray()[0];
+      if (membershipFence && (membershipFence.principal_id !== principalId || receiptRow.created_at >= membershipFence.updated_at)) {
+        return { found: false, conflict: true, reason: "TASK_ADMISSION_REVOCATION_ORDER_UNPROVEN" };
+      }
+      const outboxIdempotencyKey = tenantProjectIdempotencyKey(tenantId, projectId, "task.admitted:" + receiptRow.grant_digest);
+      const outboxRow = sql.exec(
+        "SELECT event_id, task_id, event_type, payload_json FROM orchestrator_outbox_events " +
+          "WHERE idempotency_key=? AND tenant_id=? AND project_id=? AND task_id=? AND event_type=?",
+        outboxIdempotencyKey, tenantId, projectId, taskId, "task.admitted",
+      ).toArray()[0];
+      if (!outboxRow) return { found: false, conflict: true, reason: "TASK_ADMISSION_OUTBOX_MISSING" };
+      const payload = parseJson(outboxRow.payload_json, "admission outbox payload");
+      if (payload.admissionId !== receiptRow.admission_id || payload.principalId !== principalId || payload.taskId !== taskId ||
+          payload.tenantId !== tenantId || payload.projectId !== projectId || payload.taskDigest !== taskDigest ||
+          payload.idempotencyKeyDigest !== idempotencyKeyDigest || payload.inputHash !== inputHash || payload.grantDigest !== receiptRow.grant_digest) {
+        return { found: false, conflict: true, reason: "TASK_ADMISSION_OUTBOX_MISMATCH" };
+      }
+      return { found: true, taskId, tenantId, projectId, admissionId: receiptRow.admission_id, receiptCreatedAt: receiptRow.created_at };
+    });
+  }
   getTask({ taskId, tenantId, projectId } = {}) {
     try {
       identifier(taskId, "taskId");

@@ -8,6 +8,7 @@ const BASE_CLAIM_KEYS = ["aud", "exp", "iat", "iss", "jti", "op", "role", "sub",
 const compareClaimKeys = (left, right) => left.localeCompare(right, "en");
 const AGENT_CLAIM_KEYS = [...BASE_CLAIM_KEYS, "projectId", "taskId", "tenantId"].sort(compareClaimKeys);
 const RESERVATION_AGENT_CLAIM_KEYS = [...AGENT_CLAIM_KEYS, "requestDigest"].sort(compareClaimKeys);
+const SCHEDULER_RECONCILIATION_CLAIM_KEYS = [...BASE_CLAIM_KEYS, "requestDigest"].sort(compareClaimKeys);
 const LEASE_RENEWAL_RESERVATION_AGENT_CLAIM_KEYS = [...AGENT_CLAIM_KEYS, "leaseRenewalReservationId", "requestDigest"].sort(compareClaimKeys);
 const CLAIM_AGENT_CLAIM_KEYS = [...AGENT_CLAIM_KEYS, "claimOperationId"].sort(compareClaimKeys);
 const REQUEST_DIGEST = /^[a-f0-9]{64}$/;
@@ -78,6 +79,7 @@ function outboxReceiptScope(value) {
 function validClaims(claims, expected) {
   if (!claims || typeof claims !== "object" || Array.isArray(claims)) throw reject();
   const isOutboxReceipt = claims.role === "consumer" && claims.op === "recordOutboxReceipt";
+  const isSchedulerReconciliation = claims.role === "system" && claims.sub === "orchestrator-scheduler" && claims.op === "reconcileTaskAdmission";
   const isStartReservation = claims.role === "agent" && claims.op === "reserveExecutionStart";
   const isLeaseRenewalReservation = claims.role === "agent" && claims.op === "reserveLeaseRenewal";
   const keys = Object.keys(claims).sort(compareClaimKeys);
@@ -86,7 +88,8 @@ function validClaims(claims, expected) {
     ? (isStartReservation ? RESERVATION_AGENT_CLAIM_KEYS
       : isLeaseRenewalReservation ? LEASE_RENEWAL_RESERVATION_AGENT_CLAIM_KEYS
         : isClaimOperation ? CLAIM_AGENT_CLAIM_KEYS : AGENT_CLAIM_KEYS)
-    : isOutboxReceipt ? OUTBOX_RECEIPT_CLAIM_KEYS : BASE_CLAIM_KEYS;
+    : isOutboxReceipt ? OUTBOX_RECEIPT_CLAIM_KEYS
+      : isSchedulerReconciliation ? SCHEDULER_RECONCILIATION_CLAIM_KEYS : BASE_CLAIM_KEYS;
   if (keys.length !== requiredKeys.length || keys.some((key, index) => key !== requiredKeys[index])) throw reject();
   if (claims.v !== (claims.role === "agent" || isOutboxReceipt ? 2 : 1) ||
       claims.iss !== ISSUER || claims.aud !== AUDIENCE ||
@@ -115,6 +118,8 @@ function validClaims(claims, expected) {
     for (const [field, value] of Object.entries(actualScope)) {
       if (value !== expectedScope[field]) throw reject();
     }
+  } else if (isSchedulerReconciliation) {
+    if (!REQUEST_DIGEST.test(claims.requestDigest ?? "") || claims.requestDigest !== expected.requestDigest) throw reject();
   } else if (expected.tenantId !== undefined || expected.projectId !== undefined || expected.taskId !== undefined) {
     throw reject();
   }
@@ -142,7 +147,8 @@ export async function verifyWorkerAssertion(keySet, token, expected) {
     const isStartReservation = expected.role === "agent" && expected.operation === "reserveExecutionStart";
     const isLeaseRenewalReservation = expected.role === "agent" && expected.operation === "reserveLeaseRenewal";
     const isClaimOperation = expected.role === "agent" && expected.operation === "claimTask";
-    if (isStartReservation || isLeaseRenewalReservation
+    const isSchedulerReconciliation = expected.role === "system" && expected.subject === "orchestrator-scheduler" && expected.operation === "reconcileTaskAdmission";
+    if (isStartReservation || isLeaseRenewalReservation || isSchedulerReconciliation
       ? !REQUEST_DIGEST.test(expected.requestDigest ?? "")
       : expected.requestDigest !== undefined) throw reject();
     if (isLeaseRenewalReservation
@@ -224,7 +230,7 @@ export async function createAgentWorkerAssertion(keySet, activeKid, expected) {
 }
 
 const SCHEDULED_SIGNER_POLICY = Object.freeze({
-  "orchestrator-scheduler": Object.freeze({ system: Object.freeze(["createTask"]) }),
+  "orchestrator-scheduler": Object.freeze({ system: Object.freeze(["createTask", "reconcileTaskAdmission"]) }),
   "orchestrator-outbox-publisher": Object.freeze({
     publisher: Object.freeze(["claimOutbox", "failOutbox", "completeOutbox"]),
   }),
@@ -258,7 +264,9 @@ export async function createScheduledWorkerAssertion(keySet, activeKid, expected
     const keyBytes = loadKey(keySet, activeKid);
     const issuedAt = Math.floor(expected.nowMs / 1000);
     const isOutboxReceipt = expected.role === "consumer" && expected.operation === "recordOutboxReceipt";
+    const isSchedulerReconciliation = expected.role === "system" && expected.subject === "orchestrator-scheduler" && expected.operation === "reconcileTaskAdmission";
     const receiptScope = isOutboxReceipt ? outboxReceiptScope(expected) : {};
+    if (isSchedulerReconciliation ? !REQUEST_DIGEST.test(expected.requestDigest ?? "") : expected.requestDigest !== undefined) throw reject();
     const claims = {
       v: isOutboxReceipt ? 2 : 1,
       iss: ISSUER,
@@ -270,6 +278,7 @@ export async function createScheduledWorkerAssertion(keySet, activeKid, expected
       exp: issuedAt + MAX_LIFETIME_SECONDS,
       jti: "jti-" + encodeBase64Url(crypto.getRandomValues(new Uint8Array(16))),
       ...receiptScope,
+      ...(isSchedulerReconciliation ? { requestDigest: expected.requestDigest } : {}),
     };
     const payload = encodeBase64Url(new TextEncoder().encode(canonicalJson(claims)));
     const signingInput = "v" + claims.v + "." + activeKid + "." + payload;

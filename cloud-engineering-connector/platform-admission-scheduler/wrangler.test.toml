@@ -1,0 +1,20 @@
+name = "platform-admission-scheduler-test"
+main = "cloudflare-test/test-worker.js"
+compatibility_date = "2026-12-04"
+workers_dev = false
+
+[[durable_objects.bindings]]
+name = "ADMISSION_INTENT_QUEUE"
+class_name = "AdmissionIntentQueue"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["AdmissionIntentQueue"]
+
+[[durable_objects.bindings]]
+name = "ORCHESTRATOR_LEDGER"
+class_name = "OrchestratorLedger"
+
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["OrchestratorLedger"]

@@ -2,9 +2,12 @@
 set -Eeuo pipefail
 umask 077
 
-GITLEAKS_BIN="${GITLEAKS_BIN:-/tmp/gitleaks-8.30.1/gitleaks}"
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+REPOSITORY_ROOT="$(cd -- "$SCRIPT_DIR/.." && pwd -P)"
+GITLEAKS_BIN="${GITLEAKS_BIN:-$REPOSITORY_ROOT/.tools/gitleaks}"
 PYTHON_BIN="${PYTHON_BIN:-python3}"
-VALIDATOR_SCRIPT="${VALIDATOR_SCRIPT:-security/validate_gitleaks_allowlists.py}"
+VALIDATOR_SCRIPT="$SCRIPT_DIR/validate_gitleaks_allowlists.py"
+NECESSITY_MANIFEST="$SCRIPT_DIR/gitleaks-necessity-manifest.json"
 TEMP_ROOT="${TMPDIR:-${RUNNER_TEMP:-/tmp}}"
 workspace="$(mktemp -d "${TEMP_ROOT%/}/gitleaks-history.XXXXXXXX")"
 full_report="$workspace/full-history-redacted.json"
@@ -12,8 +15,8 @@ full_report="$workspace/full-history-redacted.json"
 # legacy allowlist matrix and must not be reported as a necessity proof.
 trap 'rm -rf "$workspace"' EXIT
 
-if "$GITLEAKS_BIN" git --config .gitleaks.toml --redact --exit-code 2 \
-  --report-format json --report-path "$full_report" --log-opts="--all" .; then
+if "$GITLEAKS_BIN" git --config "$REPOSITORY_ROOT/.gitleaks.toml" --redact --exit-code 2 \
+  --report-format json --report-path "$full_report" --log-opts="--all" "$REPOSITORY_ROOT"; then
   baseline_status=0
 else
   baseline_status=$?
@@ -22,8 +25,8 @@ fi
 # Baseline findings and operational errors are both hard stops.
 # Emit only redacted-safe source coordinates so an operator can adjudicate the
 # finding without ever printing Secret, Match, Line, author, or commit message.
-if [ "$baseline_status" -ne 0 ]; then
-  if [ -s "$full_report" ]; then
+if [[ "$baseline_status" -ne 0 ]]; then
+  if [[ -s "$full_report" ]]; then
     python3 - "$full_report" <<'PY'
 import json
 import pathlib
@@ -96,11 +99,17 @@ PY
   exit "$baseline_status"
 fi
 
-if [ ! -s "$full_report" ]; then
+if [[ ! -s "$full_report" ]]; then
   echo "Full-history baseline report is missing or empty" >&2
   exit 1
 fi
 "$PYTHON_BIN" "$VALIDATOR_SCRIPT" --baseline-report "$full_report"
 
 echo "full-history baseline: PASS"
-echo "NECESSITY_NOT_RUN: UNKNOWN — independent full-coordinate oracle and the reviewed 16-scan legacy allowlist matrix are not implemented. No allowlist necessity PASS is claimed."
+if [[ -f "$NECESSITY_MANIFEST" ]]; then
+  "$PYTHON_BIN" "$SCRIPT_DIR/gitleaks_necessity_matrix.py"
+else
+  "$PYTHON_BIN" security/gitleaks_necessity_matrix.py \
+    --discover-line-exceptions
+  echo "NECESSITY_NOT_RUN: UNKNOWN — the independent full-coordinate manifest still requires source review; the 15-scan legacy matrix is gated until that manifest is committed."
+fi

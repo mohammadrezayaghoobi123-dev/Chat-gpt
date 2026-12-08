@@ -1498,7 +1498,8 @@ export class TenantDirectory extends DurableObject {
     }
     let lookup;
     try {
-      const ledger = ledgerNamespace.get(ledgerNamespace.idFromName(tenantId));
+      // Task admission, revocation fences, and receipts share the pooled Ledger deployment cell.
+      const ledger = ledgerNamespace.get(ledgerNamespace.idFromName("platform-task-admission-global-v1"));
       lookup = await ledger.getMembershipRevocationReceipt({ transitionId });
     } catch {
       throw fail("LEDGER_RECEIPT_LOOKUP_FAILED", "The trusted Ledger receipt lookup did not complete.");

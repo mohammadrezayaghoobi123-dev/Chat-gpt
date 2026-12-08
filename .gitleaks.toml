@@ -150,15 +150,6 @@ regexes = ['''idempotencyKey\s*:\s*["']idem-transition-sensitive-0001["']''']
 
 
 [[allowlists]]
-description = "Synthetic apiKey field value used only to assert sensitive-field rejection in one historical Durable Object test; exact commit, path, rule, and literal line only."
-targetRules = ["generic-api-key"]
-condition = "AND"
-commits = ["916436f86dc076916bc5588a61b92e710a6680f9"]
-paths = ['''^cloud-engineering-connector/cloudflare-test/orchestrator-ledger\.test\.js$''']
-regexTarget = "line"
-regexes = ['''apiKey\s*:\s*["']must-not-persist["']''']
-
-[[allowlists]]
 description = "Synthetic legacy idempotency identifier used only in the v7-to-v8 migration fixture; exact commit, file, literal, and rule only."
 targetRules = ["generic-api-key"]
 condition = "AND"
@@ -385,3 +376,39 @@ commits = ["95910c4e8fce4906359eda2593573464c79f88ea"]
 paths = ['''^cloud-engineering-connector/identity/tenant-directory-signer-assertion\.js$''']
 regexTarget = "line"
 regexes = ['''^\s*const claimKeys = version === 1 \? CLAIM_KEYS_V1 : CLAIM_KEYS_V2;$''']
+
+# Exact test-only fixture discovered on a newly fetched historical ref; no broader scope.
+[[allowlists]]
+description = "Synthetic API-key-shaped value used only by the historical Gitleaks allowlist behavior test; exact commit, path, rule, and source line only."
+targetRules = ["generic-api-key"]
+condition = "AND"
+commits = ["61b8d4cbab25414695f51fc1569b9e7f2155f003"]
+paths = ['''^security/tests/test_gitleaks_allowlist_behavior\.sh$''']
+regexTarget = "line"
+regexes = ['''^\s*SECRET="0123456789abcdef0123456789abcdef"$''']
+
+[[allowlists]]
+description = "Synthetic 16-hex API-key-shaped fixture used only by historical Gitleaks allowlist behavior test; exact commit, path, rule, and source line only."
+targetRules = ["generic-api-key"]
+condition = "AND"
+commits = ["3c54bb9e2c7e211c70dfaa1597ad7372e73186c1"]
+paths = ['''^security/tests/test_gitleaks_allowlist_behavior\.sh$''']
+regexTarget = "line"
+regexes = ['''^\s*SECRET="0123456789abcdef"$''']
+[[allowlists]]
+description = "Synthetic Scheduler crash-recovery idempotencyKey fixture line 546 (49fac6b5); not a credential."
+targetRules = ["generic-api-key"]
+condition = "AND"
+commits = ["49fac6b519fcc69f4825d6a4c7cc2b8b6c3c0771"]
+paths = ['''^cloud-engineering-connector/platform-admission-scheduler/cloudflare-test/intent-queue\.test\.js$''']
+regexTarget = "line"
+regexes = ['''^\s*idempotencyKey: "scheduler-crash-loop-001",$''']
+
+[[allowlists]]
+description = "Synthetic Scheduler crash-recovery persisted idempotency_key fixture line 567 (49fac6b5); not a credential."
+targetRules = ["generic-api-key"]
+condition = "AND"
+commits = ["49fac6b519fcc69f4825d6a4c7cc2b8b6c3c0771"]
+paths = ['''^cloud-engineering-connector/platform-admission-scheduler/cloudflare-test/intent-queue\.test\.js$''']
+regexTarget = "line"
+regexes = ['''^\s*idempotency_key: "scheduler-crash-loop-001",$''']

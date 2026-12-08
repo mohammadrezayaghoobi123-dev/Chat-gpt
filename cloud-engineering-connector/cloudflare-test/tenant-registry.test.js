@@ -129,12 +129,12 @@ describe("TenantRegistry hostile schema inspection", () => {
     });
   });
 
-  it("rejects a same-name operation-scope index weakened from UNIQUE", () => {
-    const weakened = validObjects.map(object => object.name === "tenant_registry_permit_admissions_by_scope"
-      ? { ...object, sql: object.sql.replace("CREATE UNIQUE INDEX", "CREATE INDEX") }
+  it("rejects a weakened operation-scope release guard", () => {
+    const weakened = validObjects.map(object => object.name === "tenant_registry_operation_scope_locks_release_guard"
+      ? { ...object, sql: object.sql.replace("AND e.to_state = 'COMPLETED'", "AND e.to_state = 'RESERVED'") }
       : object);
-    expect(inspectTenantRegistrySchemaObjects(weakened).invalidIndexes).toEqual([
-      "tenant_registry_permit_admissions_by_scope",
+    expect(inspectTenantRegistrySchemaObjects(weakened).invalidTriggers).toEqual([
+      "tenant_registry_operation_scope_locks_release_guard",
     ]);
   });
 
@@ -144,7 +144,10 @@ describe("TenantRegistry hostile schema inspection", () => {
       object.name !== "tenant_registry_change_receipts_no_update" &&
       object.name !== "tenant_registry_permit_admissions_no_update" &&
       object.name !== "tenant_registry_permit_admissions_no_delete" &&
-      object.name !== "tenant_registry_permit_admissions_no_replace"
+      object.name !== "tenant_registry_permit_admissions_no_replace" &&
+      object.name !== "tenant_registry_operation_scope_locks_no_update" &&
+      object.name !== "tenant_registry_operation_scope_locks_no_replace" &&
+      object.name !== "tenant_registry_operation_scope_locks_release_guard"
     );
     expect(inspectTenantRegistrySchemaObjects(incomplete).missingTriggers).toEqual([
       "tenant_registry_assertion_jtis_no_delete",
@@ -152,6 +155,9 @@ describe("TenantRegistry hostile schema inspection", () => {
       "tenant_registry_permit_admissions_no_update",
       "tenant_registry_permit_admissions_no_delete",
       "tenant_registry_permit_admissions_no_replace",
+      "tenant_registry_operation_scope_locks_no_update",
+      "tenant_registry_operation_scope_locks_no_replace",
+      "tenant_registry_operation_scope_locks_release_guard",
     ]);
   });
 
@@ -159,27 +165,29 @@ describe("TenantRegistry hostile schema inspection", () => {
     const incomplete = validObjects.filter(object =>
       object.name !== "tenant_registry_tenants" &&
       object.name !== "tenant_registry_permit_admissions" &&
-      object.name !== "tenant_registry_permit_admissions_by_scope" &&
+      object.name !== "tenant_registry_operation_scope_locks" &&
+      object.name !== "tenant_registry_operation_scope_locks_release_guard" &&
       object.name !== "tenant_registry_events_sequence_guard"
     );
     expect(inspectTenantRegistrySchemaObjects(incomplete)).toEqual({
-      missingTables: ["tenant_registry_tenants", "tenant_registry_permit_admissions"],
-      missingTriggers: ["tenant_registry_events_sequence_guard"],
+      missingTables: ["tenant_registry_tenants", "tenant_registry_operation_scope_locks"],
+      missingTriggers: [
+        "tenant_registry_events_sequence_guard",
+        "tenant_registry_operation_scope_locks_release_guard",
+      ],
       invalidTriggers: [],
-      missingIndexes: ["tenant_registry_permit_admissions_by_scope"],
-      invalidIndexes: [],
     });
   });
 });
 
 describe("TenantRegistry fail-closed Durable Object corruption handling", () => {
-  it("reports not-ready health when the operation-scope unique index is missing", async () => {
-    const stub = env.TENANT_REGISTRY.get(env.TENANT_REGISTRY.idFromName("corrupt-scope-index-runtime"));
+  it("reports not-ready health when the scope-release receipt guard is missing", async () => {
+    const stub = env.TENANT_REGISTRY.get(env.TENANT_REGISTRY.idFromName("corrupt-scope-release-runtime"));
     await runInDurableObject(stub, instance => {
-      instance.ctx.storage.sql.exec("DROP INDEX tenant_registry_permit_admissions_by_scope");
+      instance.ctx.storage.sql.exec("DROP TRIGGER tenant_registry_operation_scope_locks_release_guard");
       const integrity = instance.inspectIntegrity();
       expect(integrity.ready).toBe(false);
-      expect(integrity.missingIndexes).toContain("tenant_registry_permit_admissions_by_scope");
+      expect(integrity.missingTriggers).toContain("tenant_registry_operation_scope_locks_release_guard");
       expect(instance.getHealth()).toMatchObject({
         ready: false,
         tenantCount: null,

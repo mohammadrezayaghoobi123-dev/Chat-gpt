@@ -189,4 +189,53 @@ describe("TenantRegistry lifecycle fence", () => {
     expect(await stub.getAuditEvents("tenant-lifecycle-004")).toHaveLength(1);
   });
 
+  it("rejects JTI replay when its durable change receipt is missing", async () => {
+    const stub = env.TENANT_REGISTRY.get(env.TENANT_REGISTRY.idFromName("lifecycle-replay-receipt-corrupt"));
+    await configure(stub);
+    await registerActiveTenant(stub, "tenant-lifecycle-005");
+    const target = {
+      changeId: "suspend-replay-005",
+      expectedTenantRevision: 1,
+      targetState: "suspending",
+      reasonCode: "owner_requested",
+    };
+    const token = await assertion("transitionTenant", "tenant-lifecycle-005", target);
+    await stub.transitionTenant({
+      tenantId: "tenant-lifecycle-005",
+      expectedTenantRevision: 1,
+      changeId: target.changeId,
+      targetState: target.targetState,
+      reasonCode: target.reasonCode,
+      assertion: token,
+    });
+    await runInDurableObject(stub, instance => {
+      instance.ctx.storage.sql.exec("DROP TRIGGER tenant_registry_change_receipts_no_delete");
+      instance.ctx.storage.sql.exec(
+        "DELETE FROM tenant_registry_change_receipts WHERE change_id = ?",
+        target.changeId,
+      );
+    });
+    const code = await runInDurableObject(stub, async instance => {
+      try {
+        await instance.transitionTenant({
+          tenantId: "tenant-lifecycle-005",
+          expectedTenantRevision: 1,
+          changeId: target.changeId,
+          targetState: target.targetState,
+          reasonCode: target.reasonCode,
+          assertion: token,
+        });
+        return null;
+      } catch (error) {
+        return error.code ?? null;
+      }
+    });
+    expect(code).toBe("TENANT_REGISTRY_STATE_CORRUPT");
+    expect(await stub.getTenant("tenant-lifecycle-005")).toMatchObject({
+      lifecycle_state: "suspending",
+      tenant_revision: 2,
+    });
+    expect(await stub.getAuditEvents("tenant-lifecycle-005")).toHaveLength(2);
+  });
+
 });

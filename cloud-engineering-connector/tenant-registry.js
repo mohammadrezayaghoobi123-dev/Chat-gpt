@@ -945,7 +945,12 @@ export class TenantRegistry extends DurableObject {
       ).toArray()[0] ?? null;
 
       const assertRootMatches = root => {
-        if (!root || root.environment !== environment ||
+        if (!root) {
+          throw Object.assign(new Error("Tenant Registry permit JTI has no durable admission root."), {
+            code: "TENANT_REGISTRY_STATE_CORRUPT",
+          });
+        }
+        if (root.environment !== environment ||
             root.operation_id !== operationId ||
             Number(root.attempt_number) !== attemptNumber ||
             root.permit_jti !== permitJti ||
@@ -1121,6 +1126,8 @@ export class TenantRegistry extends DurableObject {
         pauseEpoch: currentPauseEpoch,
         policyVersion,
         permitKeyPolicyRevision,
+        permitSigningEnabled: false,
+        permitIssued: false,
         admissionId: changeId,
         eventId,
       };

@@ -1,5 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import { verifyTenantRegistryAssertion } from "./identity/tenant-registry-assertion.js";
+import { sha256Canonical } from "./orchestrator-protocol.js";
 
 const SCHEMA_VERSION = 4;
 const ENVIRONMENTS = new Set(["staging", "production"]);
@@ -11,6 +12,7 @@ const REQUIRED_TABLES = [
   "tenant_registry_assertion_jtis",
   "tenant_registry_change_receipts",
   "tenant_registry_permit_admissions",
+  "tenant_registry_operation_scope_locks",
 ];
 const REQUIRED_TRIGGER_SQL = {
   tenant_registry_events_no_update:
@@ -44,11 +46,13 @@ const REQUIRED_TRIGGER_SQL = {
   tenant_registry_permit_admissions_no_delete:
     "CREATE TRIGGER tenant_registry_permit_admissions_no_delete BEFORE DELETE ON tenant_registry_permit_admissions BEGIN SELECT RAISE(ABORT, 'tenant registry permit admissions are append-only'); END",
   tenant_registry_permit_admissions_no_replace:
-    "CREATE TRIGGER tenant_registry_permit_admissions_no_replace BEFORE INSERT ON tenant_registry_permit_admissions WHEN EXISTS(SELECT 1 FROM tenant_registry_permit_admissions WHERE tenant_id = NEW.tenant_id AND operation_id = NEW.operation_id OR permit_jti = NEW.permit_jti) BEGIN SELECT RAISE(ABORT, 'tenant registry permit admission replacement is forbidden'); END",
-};
-const REQUIRED_INDEX_SQL = {
-  tenant_registry_permit_admissions_by_scope:
-    "CREATE UNIQUE INDEX tenant_registry_permit_admissions_by_scope ON tenant_registry_permit_admissions(tenant_id, operation_type, scheduler_namespace)",
+    "CREATE TRIGGER tenant_registry_permit_admissions_no_replace BEFORE INSERT ON tenant_registry_permit_admissions WHEN EXISTS(SELECT 1 FROM tenant_registry_permit_admissions WHERE (tenant_id = NEW.tenant_id AND operation_id = NEW.operation_id) OR permit_jti = NEW.permit_jti) BEGIN SELECT RAISE(ABORT, 'tenant registry permit admission replacement is forbidden'); END",
+  tenant_registry_operation_scope_locks_no_update:
+    "CREATE TRIGGER tenant_registry_operation_scope_locks_no_update BEFORE UPDATE ON tenant_registry_operation_scope_locks BEGIN SELECT RAISE(ABORT, 'tenant registry operation scope locks are immutable'); END",
+  tenant_registry_operation_scope_locks_no_replace:
+    "CREATE TRIGGER tenant_registry_operation_scope_locks_no_replace BEFORE INSERT ON tenant_registry_operation_scope_locks WHEN EXISTS(SELECT 1 FROM tenant_registry_operation_scope_locks WHERE (tenant_id = NEW.tenant_id AND operation_type = NEW.operation_type AND scheduler_namespace = NEW.scheduler_namespace) OR (tenant_id = NEW.tenant_id AND operation_id = NEW.operation_id)) BEGIN SELECT RAISE(ABORT, 'tenant registry operation scope lock replacement is forbidden'); END",
+  tenant_registry_operation_scope_locks_release_guard:
+    "CREATE TRIGGER tenant_registry_operation_scope_locks_release_guard BEFORE DELETE ON tenant_registry_operation_scope_locks WHEN NOT EXISTS(SELECT 1 FROM tenant_registry_events e JOIN tenant_registry_change_receipts r ON r.event_id = e.event_id WHERE e.event_type = 'tenant.permit.admission.resolved' AND e.aggregate_type = 'permit_admission' AND e.aggregate_id = (OLD.tenant_id || ':' || OLD.operation_id) AND e.aggregate_revision = 2 AND e.tenant_id = OLD.tenant_id AND e.environment = OLD.environment AND e.to_state = 'COMPLETED' AND r.change_id = ('pr-' || substr(OLD.operation_id, 4)) AND r.tenant_id = OLD.tenant_id AND length(r.request_digest) = 64 AND r.request_digest NOT GLOB '*[^0-9a-f]*') BEGIN SELECT RAISE(ABORT, 'tenant registry operation scope lock requires an authoritative completion receipt'); END",
 };
 const REQUIRED_TABLES_SET = new Set(REQUIRED_TABLES);
 
@@ -64,13 +68,7 @@ export function inspectTenantRegistrySchemaObjects(objects) {
     .filter(([name, expected]) => byName.get(name)?.type === "trigger" &&
       normalizeSchemaSql(byName.get(name)?.sql) !== normalizeSchemaSql(expected))
     .map(([name]) => name);
-  const missingIndexes = Object.keys(REQUIRED_INDEX_SQL)
-    .filter(name => byName.get(name)?.type !== "index");
-  const invalidIndexes = Object.entries(REQUIRED_INDEX_SQL)
-    .filter(([name, expected]) => byName.get(name)?.type === "index" &&
-      normalizeSchemaSql(byName.get(name)?.sql) !== normalizeSchemaSql(expected))
-    .map(([name]) => name);
-  return { missingTables, missingTriggers, invalidTriggers, missingIndexes, invalidIndexes };
+  return { missingTables, missingTriggers, invalidTriggers };
 }
 
 export function evaluateTenantRegistryIntegrity({
@@ -83,8 +81,6 @@ export function evaluateTenantRegistryIntegrity({
     schemaObjects.missingTables.length === 0 &&
     schemaObjects.missingTriggers.length === 0 &&
     schemaObjects.invalidTriggers.length === 0 &&
-    schemaObjects.missingIndexes.length === 0 &&
-    schemaObjects.invalidIndexes.length === 0 &&
     environment === expectedEnvironment;
   return { ready, environment, schemaVersion, ...schemaObjects };
 }
@@ -261,7 +257,25 @@ export class TenantRegistry extends DurableObject {
         sql.exec(
           "ALTER TABLE tenant_registry_permit_admissions ADD COLUMN scheduled_window TEXT NOT NULL DEFAULT 'legacy_unknown'",
         );
-        sql.exec(REQUIRED_INDEX_SQL.tenant_registry_permit_admissions_by_scope);
+        sql.exec(
+          "ALTER TABLE tenant_registry_permit_admissions ADD COLUMN task_id TEXT NOT NULL DEFAULT 'legacy_unknown'",
+        );
+        sql.exec(
+          "ALTER TABLE tenant_registry_permit_admissions ADD COLUMN project_id TEXT NOT NULL DEFAULT 'legacy_unknown'",
+        );
+        sql.exec(
+          "CREATE TABLE tenant_registry_operation_scope_locks (" +
+          "tenant_id TEXT NOT NULL, environment TEXT NOT NULL, operation_type TEXT NOT NULL, " +
+          "scheduler_namespace TEXT NOT NULL, operation_id TEXT NOT NULL, created_at INTEGER NOT NULL, " +
+          "PRIMARY KEY(tenant_id, operation_type, scheduler_namespace), UNIQUE(tenant_id, operation_id))",
+        );
+        for (const name of [
+          "tenant_registry_operation_scope_locks_no_update",
+          "tenant_registry_operation_scope_locks_no_replace",
+          "tenant_registry_operation_scope_locks_release_guard",
+        ]) {
+          sql.exec(REQUIRED_TRIGGER_SQL[name]);
+        }
         sql.exec(
           "INSERT INTO tenant_registry_schema_migrations(version, applied_at) VALUES(4, ?)",
           Date.now(),
@@ -284,7 +298,7 @@ export class TenantRegistry extends DurableObject {
   inspectIntegritySync() {
     const sql = this.ctx.storage.sql;
     const objects = sql.exec(
-      "SELECT type, name, sql FROM sqlite_master WHERE name GLOB 'tenant_registry_*' AND type IN ('table', 'trigger', 'index')",
+      "SELECT type, name, sql FROM sqlite_master WHERE name GLOB 'tenant_registry_*' AND type IN ('table', 'trigger')",
     ).toArray();
     const schemaObjects = inspectTenantRegistrySchemaObjects(objects);
 
@@ -292,9 +306,7 @@ export class TenantRegistry extends DurableObject {
     // Corruption is a not-ready state, not an exception or a partial health result.
     if (schemaObjects.missingTables.length > 0 ||
         schemaObjects.missingTriggers.length > 0 ||
-        schemaObjects.invalidTriggers.length > 0 ||
-        schemaObjects.missingIndexes.length > 0 ||
-        schemaObjects.invalidIndexes.length > 0) {
+        schemaObjects.invalidTriggers.length > 0) {
       return evaluateTenantRegistryIntegrity({
         schemaObjects,
         schemaVersion: null,

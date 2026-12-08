@@ -201,3 +201,120 @@ it("initializes coordinated TenantDirectory v12 lifecycle beside Ledger v25", as
     expect(instance.ping().schemaVersion).toBeGreaterThanOrEqual(24);
   });
 });
+
+
+describe("OrchestratorLedger terminal task receipts", () => {
+  it("returns a scoped immutable receipt only for a task with its admission receipt", async () => {
+    const stub = env.ORCHESTRATOR_LEDGER.get(
+      env.ORCHESTRATOR_LEDGER.idFromName("terminal-task-receipt"),
+    );
+    await stub.getHealth();
+
+    const now = Date.now();
+    const taskId = "task-terminal-receipt-001";
+    const tenantId = "tenant-terminal-receipt-001";
+    const projectId = "project-terminal-receipt-001";
+    const task = {
+      taskId,
+      tenantId,
+      projectId,
+      state: "COMPLETED",
+      version: 3,
+      createdAt: now - 1_000,
+      updatedAt: now,
+    };
+    const admission = {
+      admissionId: "admission-terminal-receipt-001",
+      jti: "jti-terminal-receipt-001",
+      taskId,
+      tenantId,
+      projectId,
+      principalId: "principal-terminal-receipt",
+      action: "task.create",
+      resourceDigest: "1".repeat(64),
+      taskDigest: "2".repeat(64),
+      idempotencyKeyDigest: "3".repeat(64),
+      inputHash: "4".repeat(64),
+      membershipId: "membership-terminal-receipt",
+      membershipVersion: 1,
+      policyScopeEpoch: 0,
+      policyRuleVersion: 1,
+      policyRuleResourceDigest: "5".repeat(64),
+      policyDecisionId: "decision-terminal-receipt",
+      issuedAt: now - 2_000,
+      expiresAt: now - 1_000,
+      keyId: "registry-test",
+      grantDigest: "6".repeat(64),
+      createdAt: now - 2_000,
+    };
+
+    await runInDurableObject(stub, instance => {
+      const sql = instance.ctx.storage.sql;
+      sql.exec(
+        "INSERT INTO orchestrator_tasks(" +
+        "task_id, idempotency_key, input_hash, state, version, task_json, created_at, updated_at) " +
+        "VALUES(?, ?, ?, ?, ?, ?, ?, ?)",
+        taskId,
+        "idempotency-terminal-receipt-001",
+        "4".repeat(64),
+        task.state,
+        task.version,
+        JSON.stringify(task),
+        task.createdAt,
+        task.updatedAt,
+      );
+      sql.exec(
+        "INSERT INTO orchestrator_task_admission_receipts(" +
+        "admission_id, jti, task_id, tenant_id, project_id, principal_id, action, resource_digest, " +
+        "task_digest, idempotency_key_digest, input_hash, membership_id, membership_version, " +
+        "policy_scope_epoch, policy_rule_version, policy_rule_resource_digest, policy_decision_id, " +
+        "issued_at, expires_at, key_id, grant_digest, created_at) " +
+        "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        admission.admissionId,
+        admission.jti,
+        admission.taskId,
+        admission.tenantId,
+        admission.projectId,
+        admission.principalId,
+        admission.action,
+        admission.resourceDigest,
+        admission.taskDigest,
+        admission.idempotencyKeyDigest,
+        admission.inputHash,
+        admission.membershipId,
+        admission.membershipVersion,
+        admission.policyScopeEpoch,
+        admission.policyRuleVersion,
+        admission.policyRuleResourceDigest,
+        admission.policyDecisionId,
+        admission.issuedAt,
+        admission.expiresAt,
+        admission.keyId,
+        admission.grantDigest,
+        admission.createdAt,
+      );
+    });
+
+    const receipt = await stub.getTerminalTaskReceipt({ taskId, tenantId, projectId });
+    expect(receipt).toMatchObject({
+      found: true,
+      valid: true,
+      terminal: true,
+      receiptVersion: 1,
+      taskId,
+      tenantId,
+      projectId,
+      state: "COMPLETED",
+      version: 3,
+      admissionId: admission.admissionId,
+      taskDigest: admission.taskDigest,
+      grantDigest: admission.grantDigest,
+    });
+    expect(receipt.receiptDigest).toMatch(/^[a-f0-9]{64}$/);
+    await expect(stub.getTerminalTaskReceipt({
+      taskId,
+      tenantId: "tenant-substituted",
+      projectId,
+    })).resolves.toMatchObject({ found: false, valid: false, terminal: false });
+  });
+});

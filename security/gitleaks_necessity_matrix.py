@@ -136,8 +136,8 @@ def build_legacy_allowlist_matrix(config: dict, repo_root: pathlib.Path) -> list
             item for item in before
             if item.get("description") != description
         ]
-        if len(before) != 41 or len(after) != 40 or len(before) - len(after) != 1:
-            raise ValueError("legacy matrix variant must remove exactly one of 41 active allowlists")
+        if len(before) != 43 or len(after) != 42 or len(before) - len(after) != 1:
+            raise ValueError("legacy matrix variant must remove exactly one of 43 active allowlists")
         removed = {
             item.get("description") for item in before
         } - {
@@ -494,7 +494,7 @@ def run_full_matrix(
     repo_root: pathlib.Path,
     work_dir: pathlib.Path,
 ) -> dict:
-    """Run one 25-line exception scan plus 15 single-legacy-entry removal scans."""
+    """Run one 27-line exception scan plus 15 single-legacy-entry removal scans."""
     reduced = build_necessity_config(config)
     line_config = work_dir / "line-exceptions-removed.toml"
     line_report_path = work_dir / "line-exceptions-report.json"

@@ -280,7 +280,95 @@ Each phase is an independent change with a diff, evidence, rollback and hostile 
 - Artifact Attestation and its limitations: https://docs.github.com/en/actions/concepts/security/artifact-attestations
 - Workflow runs/jobs API: https://docs.github.com/en/rest/actions/workflow-runs
 
-## 16. Final status
+
+## 16. Traceability matrix
+
+Each invariant must have at least one directly relevant hostile test or a separately recorded governance proof. A passing test is valid only for the exact controller workflow, toolchain, policy and source identity recorded in its evidence record.
+
+| Invariant | P0/P1 | Primary hostile tests | Additional required evidence |
+|---|---|---|---|
+| B2-INV-001 — trusted Controller source | P0 | AT-001, AT-002, AT-003, AT-023 | Workflow path, default-branch ref and exact workflow SHA |
+| B2-INV-002 — App key confined to poller/publisher | P0 | AT-004, AT-039, AT-041, AT-045 | Secret access inventory and Controller writer membership |
+| B2-INV-003 — scanners have no credentials/OIDC | P0 | AT-004, AT-005, AT-040 | Effective job permissions and runner environment inspection |
+| B2-INV-004 — PR data never executed | P0 | AT-006, AT-007, AT-008, AT-009, AT-037, AT-038 | Process execution trace and Git environment proof |
+| B2-INV-005 — trusted policy provenance | P0 | AT-006, AT-015, AT-039 | Policy digest and trusted Controller revision |
+| B2-INV-006 — immutable identity binding | P0 | AT-014, AT-015, AT-016, AT-017, AT-018, AT-021, AT-022, AT-044 | Exact repository ID, PR, head/base SHA and policy/toolchain digest |
+| B2-INV-007 — dual scanner plus inventory agreement | P0 | AT-010, AT-011, AT-012, AT-013, AT-024, AT-031 | Independent scanner digests and separately computed inventory digest |
+| B2-INV-008 — independent App Check publisher | P0 | AT-026, AT-027, AT-028, AT-042, AT-043 | Check Run ID, App ID, exact SHA, expected-source association |
+| B2-INV-009 — live PR revalidation before publication | P0 | AT-021, AT-022, AT-044 | Before/after PR metadata snapshots and publisher decision |
+| B2-INV-010 — fail-closed result semantics | P0 | AT-009, AT-012, AT-013, AT-020, AT-024, AT-029, AT-031, AT-032 | State transition and Check conclusion for every failure class |
+| B2-INV-011 — source repository remains unchanged | Governance | No source-write test is authorized in this phase | Before/after main SHA, source Ruleset/Branch Protection snapshots, and documented absence of mutating calls |
+| B2-INV-012 — no implementation without separate approval | Governance | Not a scanner test | Separate explicit approval record for each implementation/credential/settings/merge/deployment phase |
+
+### Coverage rules
+
+- Every B2-INV entry must have at least one primary test or governance proof.
+- Every B2-AT test must map back to at least one invariant; otherwise it is either redundant or an untracked requirement and must be justified.
+- A test that was not executed is NOT_RUN, not PASS.
+- Missing platform capability, unsupported fork association, missing permissions, or unavailable logs is UNKNOWN/BLOCKED, never PASS.
+- A test result applies only to the exact controller commit, workflow SHA, policy digest, toolchain digest, runner image and source SHA recorded in its evidence.
+- A change to any of these inputs invalidates the dependent evidence and requires targeted reruns.
+
+## 17. Atomic evidence record and test exit criteria
+
+Every test execution must produce a separate evidence record with at least:
+
+| Field | Requirement |
+|---|---|
+| evidence_id | Unique immutable identifier |
+| test_id | One B2-AT identifier or governance check |
+| controller_commit_sha | Exact trusted controller commit |
+| workflow_sha | Exact workflow definition SHA |
+| source_repository_id | Immutable repository ID |
+| pr_number | Numeric PR number where relevant |
+| head_sha / base_sha | Exact tested commit identities |
+| policy_digest / toolchain_digest | Digests of trusted policy and tools |
+| runner_image | Exact runner image/version |
+| run_id / run_attempt | Exact workflow run and attempt |
+| expected_result | Explicit attack-resistant expected outcome |
+| observed_result | Actual result, not a summary inferred from a green badge |
+| state | PASS, FAIL, UNKNOWN, BLOCKED, or NOT_RUN |
+| artifact_digest | SHA-256 of sanitized evidence artifact |
+| timestamp_utc | UTC timestamp of observation |
+| reviewer_note | Explanation of deviations and residual uncertainty |
+
+### State definitions
+
+- PASS: the full test procedure executed and every asserted result matched the expected result.
+- FAIL: the procedure executed and at least one asserted security property was violated.
+- UNKNOWN: evidence is insufficient, contradictory, malformed or unavailable.
+- BLOCKED: a prerequisite capability or authorization is absent; the test was not validly executed.
+- NOT_RUN: no execution was attempted.
+
+A job's conclusion alone is not the evidence record. The record must include exact identities, expected/observed values, artifact digest and the test's own exit criteria. All logs and artifacts must be scrubbed of secrets before evidence storage.
+
+### Atomic test protocol
+
+1. Freeze the exact Controller commit, workflow SHA, policy digest and toolchain digest.
+2. Create a disposable test fixture containing only the single scenario under test.
+3. Execute one hostile test; do not combine several independent fault conditions in a way that obscures causality.
+4. Capture expected/observed result, run ID/attempt, logs, digests and environment metadata.
+5. Re-run a positive control after a negative test to prove the harness still works.
+6. Have the hostile reviewer inspect the result and all side effects.
+7. Mark the test PASS/FAIL/UNKNOWN/BLOCKED/NOT_RUN with the exact evidence reference.
+8. Destroy or quarantine the disposable fixture and verify cleanup.
+9. Do not promote test artifacts or credentials into the source repository.
+10. Any failed or unknown P0 test blocks implementation.
+
+### Change-impact protocol
+
+| Changed element | Minimum invalidated evidence |
+|---|---|
+| Controller workflow | All workflow-provenance, permissions, OIDC, dispatch, run-binding and publication tests |
+| Scanner binary/version | Both scanner accuracy, coverage, differential and resource-budget tests |
+| Trusted policy/allowlist | All policy provenance, exception, history scan and exact-result tests |
+| Git acquisition logic | All Git-object, ref, protocol, coverage and malformed-object tests |
+| GitHub App permissions or installation | App Check, expected-source, fork association and token-scope tests |
+| Controller writer membership | Secret-custody and privileged-workflow trust tests |
+| Source PR head/base SHA | All evaluation results for the prior identity |
+| Runner image or Git version | Acquisition, scanner, resource and isolation tests |
+
+## 18. Final status
 
 B2 is the leading design candidate, not an approved implementation. P0 remains BLOCKED until every mandatory gate is backed by evidence.
 

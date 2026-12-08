@@ -747,6 +747,15 @@ describe("Platform Admission durable intent queue", () => {
       schedulerAssertion: "psa1.scheduler.payload.signature", directoryReceipt: "pdr1.directory.payload.signature",
     })).toBe(true);
     expect(await queue.storeGrant(firstClaim.intentId, firstClaim.leaseToken, grant, claims.expiresAt)).toBe(true);
+    // Model an accepted 4-second backward wall-clock shift: Task Admission
+    // has already advanced the issuer high-water mark within the 5-second
+    // tolerance, so revocation must order its fence after that same marker.
+    const simulatedAdmissionClock = Date.now() + 4_000;
+    await runInDurableObject(ledger, instance => instance.ctx.storage.sql.exec(
+      "INSERT INTO orchestrator_ledger_clock (clock_domain, last_seen_ms) VALUES (?, ?)",
+      "worker:orchestrator-scheduler",
+      simulatedAdmissionClock,
+    ));
     const createAssertion = await createScheduledWorkerAssertion(workerKeys, "test", {
       subject: "orchestrator-scheduler", role: "system", operation: "createTask", nowMs: Date.now(),
     });
@@ -796,7 +805,6 @@ describe("Platform Admission durable intent queue", () => {
       new TextEncoder().encode(transitionSigningInput),
     ));
     const transitionAssertion = transitionSigningInput + "." + encodeBase64Url(transitionSignature);
-    await new Promise(resolve => setTimeout(resolve, 5));
     const revocation = await runInDurableObject(ledger, instance =>
       instance.applyMembershipRevocationFence({ transitionAssertion, now: Date.now() }),
     );

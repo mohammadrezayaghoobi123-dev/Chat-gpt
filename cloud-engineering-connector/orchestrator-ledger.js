@@ -2198,9 +2198,28 @@ export class OrchestratorLedger extends DurableObject {
           currentFence.updated_at < 1 || currentFence.updated_at >= Number.MAX_SAFE_INTEGER)) {
         return { applied: false, replay: false, reason: "LEDGER_FENCE_STATE_CORRUPT" };
       }
-      const fenceUpdatedAt = currentFence
-        ? Math.max(trustedNowMs, currentFence.updated_at + 1)
-        : trustedNowMs;
+      // Admission Receipt timestamps are taken from the Scheduler issuer's
+      // monotonic Ledger high-water mark. Order the revocation fence after that
+      // same mark; wall-clock time alone can move backward within the accepted
+      // clock-skew tolerance and falsely make a committed Task appear post-revocation.
+      const schedulerAdmissionClock = sql.exec(
+        "SELECT last_seen_ms FROM orchestrator_ledger_clock WHERE clock_domain = ?",
+        "worker:orchestrator-scheduler",
+      ).toArray()[0];
+      if (schedulerAdmissionClock &&
+          (!Number.isSafeInteger(schedulerAdmissionClock.last_seen_ms) ||
+           schedulerAdmissionClock.last_seen_ms < 1 ||
+           schedulerAdmissionClock.last_seen_ms >= Number.MAX_SAFE_INTEGER - 1)) {
+        return { applied: false, replay: false, reason: "LEDGER_CLOCK_STATE_CORRUPT" };
+      }
+      const fenceUpdatedAt = Math.max(
+        trustedNowMs,
+        currentFence ? currentFence.updated_at + 1 : trustedNowMs,
+        schedulerAdmissionClock ? schedulerAdmissionClock.last_seen_ms + 1 : trustedNowMs,
+      );
+      if (!Number.isSafeInteger(fenceUpdatedAt) || fenceUpdatedAt >= Number.MAX_SAFE_INTEGER) {
+        return { applied: false, replay: false, reason: "LEDGER_FENCE_STATE_EXHAUSTED" };
+      }
 
       const leaseGenerationOverflow = sql.exec(
         "SELECT 1 AS overflow FROM orchestrator_completion_review_leases l " +

@@ -127,7 +127,18 @@ describe("TenantRegistry hostile schema inspection", () => {
       missingTables: [],
       missingTriggers: [],
       invalidTriggers: [],
+      missingIndexes: [],
+      invalidIndexes: [],
     });
+  });
+
+  it("rejects a same-name operation-scope index weakened from UNIQUE", () => {
+    const weakened = validObjects.map(object => object.name === "tenant_registry_permit_admissions_by_scope"
+      ? { ...object, sql: object.sql.replace("CREATE UNIQUE INDEX", "CREATE INDEX") }
+      : object);
+    expect(inspectTenantRegistrySchemaObjects(weakened).invalidIndexes).toEqual([
+      "tenant_registry_permit_admissions_by_scope",
+    ]);
   });
 
   it("requires append-only guards for JTI, change receipts, and migration history", () => {
@@ -165,6 +176,21 @@ describe("TenantRegistry hostile schema inspection", () => {
 });
 
 describe("TenantRegistry fail-closed Durable Object corruption handling", () => {
+  it("reports not-ready health when the operation-scope unique index is missing", async () => {
+    const stub = env.TENANT_REGISTRY.get(env.TENANT_REGISTRY.idFromName("corrupt-scope-index-runtime"));
+    await runInDurableObject(stub, instance => {
+      instance.ctx.storage.sql.exec("DROP INDEX tenant_registry_permit_admissions_by_scope");
+      const integrity = instance.inspectIntegrity();
+      expect(integrity.ready).toBe(false);
+      expect(integrity.missingIndexes).toContain("tenant_registry_permit_admissions_by_scope");
+      expect(instance.getHealth()).toMatchObject({
+        ready: false,
+        tenantCount: null,
+        dispatchEnabled: false,
+      });
+    });
+  });
+
   it("reports not-ready health without querying missing schema objects", async () => {
     const stub = env.TENANT_REGISTRY.get(env.TENANT_REGISTRY.idFromName("corrupt-schema-runtime"));
     await runInDurableObject(stub, instance => {

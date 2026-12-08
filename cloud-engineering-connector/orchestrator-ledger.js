@@ -2485,6 +2485,66 @@ export class OrchestratorLedger extends DurableObject {
     });
   }
 
+  async getTerminalTaskReceipt({ taskId, tenantId, projectId } = {}) {
+    try {
+      identifier(taskId, "taskId");
+      identifier(tenantId, "tenantId");
+      identifier(projectId, "projectId");
+    } catch {
+      return { found: false, valid: false, terminal: false, reason: "INVALID_TASK_SCOPE" };
+    }
+
+    const sql = this.ctx.storage.sql;
+    const row = sql.exec(
+      "SELECT * FROM orchestrator_tasks WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
+      taskId, tenantId, projectId,
+    ).toArray()[0];
+    if (!row) {
+      return { found: false, valid: false, terminal: false, reason: "TASK_NOT_FOUND" };
+    }
+    const admissionRow = sql.exec(
+      "SELECT * FROM orchestrator_task_admission_receipts " +
+      "WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
+      taskId, tenantId, projectId,
+    ).toArray()[0];
+    if (!admissionRow) {
+      return { found: true, valid: false, terminal: false, reason: "TASK_ADMISSION_RECEIPT_MISSING" };
+    }
+
+    const task = taskFromRow(row);
+    const admissionReceipt = taskAdmissionReceiptFromRow(admissionRow);
+    if (!task || !admissionReceipt ||
+        task.taskId !== taskId ||
+        task.state !== row.state ||
+        Number(task.version) !== Number(row.version) ||
+        Number(task.updatedAt) !== Number(row.updated_at) ||
+        admissionReceipt.taskId !== taskId ||
+        admissionReceipt.tenantId !== tenantId ||
+        admissionReceipt.projectId !== projectId) {
+      return { found: true, valid: false, terminal: false, reason: "TASK_TERMINAL_RECEIPT_INCONSISTENT" };
+    }
+
+    const payload = {
+      receiptVersion: 1,
+      taskId,
+      tenantId,
+      projectId,
+      state: row.state,
+      version: Number(row.version),
+      updatedAt: Number(row.updated_at),
+      admissionId: admissionReceipt.admissionId,
+      taskDigest: admissionReceipt.taskDigest,
+      grantDigest: admissionReceipt.grantDigest,
+    };
+    return {
+      found: true,
+      valid: true,
+      terminal: isTerminalTaskState(row.state),
+      ...payload,
+      receiptDigest: await sha256Canonical(payload),
+    };
+  }
+
   getTask({ taskId, tenantId, projectId } = {}) {
     try {
       identifier(taskId, "taskId");

@@ -524,6 +524,235 @@ export class TenantRegistry extends DurableObject {
     return result;
   }
 
+
+  async transitionTenant({
+    tenantId,
+    expectedTenantRevision,
+    changeId,
+    targetState,
+    reasonCode,
+    assertion,
+  }) {
+    const environment = this.env.TENANT_REGISTRY_ENVIRONMENT;
+    const nowMs = Date.now();
+    const identifier = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
+    const allowedTransitions = {
+      active: new Set(["suspending"]),
+      suspending: new Set(["suspended"]),
+      suspended: new Set(["retiring"]),
+      retiring: new Set(["retired"]),
+    };
+
+    if (typeof tenantId !== "string" || !identifier.test(tenantId) ||
+        typeof changeId !== "string" || !identifier.test(changeId) ||
+        !Number.isSafeInteger(expectedTenantRevision) || expectedTenantRevision < 0 ||
+        !["suspending", "suspended", "retiring", "retired"].includes(targetState) ||
+        typeof reasonCode !== "string" || !/^[a-z][a-z0-9_]{2,63}$/.test(reasonCode) ||
+        typeof assertion !== "string" || assertion.length > 4096 ||
+        !Number.isSafeInteger(nowMs) || nowMs < 1) {
+      throw Object.assign(new Error("Tenant Registry lifecycle request rejected."), {
+        code: "TENANT_REGISTRY_REQUEST_REJECTED",
+      });
+    }
+
+    const target = { changeId, expectedTenantRevision, targetState, reasonCode };
+    const keys = this.env.TENANT_REGISTRY_ADMIN_ASSERTION_KEYS;
+    const keyPolicy = this.env.TENANT_REGISTRY_ADMIN_ASSERTION_KEY_POLICY;
+    if (typeof keys !== "string" || keys.length > 4096 ||
+        typeof keyPolicy !== "string" || keyPolicy.length > 4096) {
+      throw Object.assign(new Error("Tenant Registry assertion policy is unavailable."), {
+        code: "TENANT_REGISTRY_ASSERTION_REJECTED",
+      });
+    }
+    const verified = await verifyTenantRegistryAssertion(keys, assertion, {
+      subject: "tenant-registry-provisioner",
+      operation: "transitionTenant",
+      environment,
+      tenantId,
+      target,
+      nowMs,
+    }, keyPolicy);
+
+    const sql = this.ctx.storage.sql;
+    let result;
+    this.ctx.storage.transactionSync(() => {
+      if (!this.inspectIntegritySync().ready) {
+        throw Object.assign(new Error("Tenant Registry integrity check failed."), {
+          code: "TENANT_REGISTRY_SCHEMA_CORRUPT",
+        });
+      }
+      const storedEnvironment = sql.exec(
+        "SELECT value FROM tenant_registry_metadata WHERE key = 'environment'",
+      ).toArray()[0]?.value;
+      if (storedEnvironment !== environment) {
+        throw Object.assign(new Error("Tenant Registry environment mismatch."), {
+          code: "TENANT_REGISTRY_ENVIRONMENT_MISMATCH",
+        });
+      }
+
+      const existingJti = sql.exec(
+        "SELECT tenant_id, change_id, request_digest, event_id, result_json " +
+        "FROM tenant_registry_assertion_jtis WHERE jti = ?",
+        verified.jti,
+      ).toArray()[0];
+      if (existingJti) {
+        if (existingJti.tenant_id !== tenantId || existingJti.change_id !== changeId ||
+            existingJti.request_digest !== verified.targetDigest ||
+            !existingJti.event_id || !existingJti.result_json) {
+          throw Object.assign(new Error("Tenant Registry assertion JTI replay conflict."), {
+            code: "TENANT_REGISTRY_JTI_REPLAY_CONFLICT",
+          });
+        }
+        const event = sql.exec(
+          "SELECT event_id FROM tenant_registry_events WHERE event_id = ? AND tenant_id = ?",
+          existingJti.event_id, tenantId,
+        ).toArray()[0];
+        if (!event) {
+          throw Object.assign(new Error("Tenant Registry replay receipt is incomplete."), {
+            code: "TENANT_REGISTRY_STATE_CORRUPT",
+          });
+        }
+        result = { ...JSON.parse(existingJti.result_json), replayed: true };
+        return;
+      }
+
+      const priorChange = sql.exec(
+        "SELECT tenant_id, request_digest, event_id, result_json " +
+        "FROM tenant_registry_change_receipts WHERE change_id = ?",
+        changeId,
+      ).toArray()[0];
+      if (priorChange) {
+        if (priorChange.tenant_id !== tenantId ||
+            priorChange.request_digest !== verified.targetDigest ||
+            !priorChange.event_id || !priorChange.result_json) {
+          throw Object.assign(new Error("Tenant Registry change ID conflict or incomplete receipt."), {
+            code: "TENANT_REGISTRY_CHANGE_CONFLICT",
+          });
+        }
+        const event = sql.exec(
+          "SELECT event_id FROM tenant_registry_events WHERE event_id = ? AND tenant_id = ?",
+          priorChange.event_id, tenantId,
+        ).toArray()[0];
+        if (!event) {
+          throw Object.assign(new Error("Tenant Registry change receipt is corrupt."), {
+            code: "TENANT_REGISTRY_STATE_CORRUPT",
+          });
+        }
+        const replayJson = priorChange.result_json;
+        sql.exec(
+          "INSERT INTO tenant_registry_assertion_jtis(" +
+          "jti, issuer, subject, operation, key_id, issued_at, expires_at, consumed_at, " +
+          "tenant_id, change_id, request_digest, event_id, result_json) " +
+          "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+          verified.jti, "tenant-registry-control-plane", verified.subject,
+          verified.operation, verified.kid, verified.issuedAt, verified.expiresAt,
+          nowMs, tenantId, changeId, verified.targetDigest, priorChange.event_id, replayJson,
+        );
+        result = { ...JSON.parse(replayJson), replayed: true };
+        return;
+      }
+
+      const tenant = sql.exec(
+        "SELECT lifecycle_state, tenant_revision, policy_version " +
+        "FROM tenant_registry_tenants WHERE tenant_id = ? AND environment = ?",
+        tenantId, environment,
+      ).toArray()[0];
+      if (!tenant) {
+        throw Object.assign(new Error("Tenant Registry tenant was not found."), {
+          code: "TENANT_REGISTRY_TENANT_NOT_FOUND",
+        });
+      }
+      const currentRevision = Number(tenant.tenant_revision);
+      if (!Number.isSafeInteger(currentRevision) || currentRevision < 1) {
+        throw Object.assign(new Error("Tenant Registry tenant revision is corrupt."), {
+          code: "TENANT_REGISTRY_STATE_CORRUPT",
+        });
+      }
+      if (currentRevision !== expectedTenantRevision) {
+        throw Object.assign(new Error("Tenant Registry tenant revision conflict."), {
+          code: "TENANT_REGISTRY_REVISION_CONFLICT",
+        });
+      }
+      if (!allowedTransitions[tenant.lifecycle_state]?.has(targetState)) {
+        throw Object.assign(new Error("Tenant Registry lifecycle transition is not permitted."), {
+          code: "TENANT_REGISTRY_TRANSITION_REJECTED",
+        });
+      }
+
+      const catalogRevision = Number(sql.exec(
+        "SELECT value FROM tenant_registry_metadata WHERE key = 'catalog_revision'",
+      ).toArray()[0]?.value);
+      if (!Number.isSafeInteger(catalogRevision) || catalogRevision < 0 ||
+          catalogRevision >= Number.MAX_SAFE_INTEGER ||
+          currentRevision >= Number.MAX_SAFE_INTEGER) {
+        throw Object.assign(new Error("Tenant Registry revision is corrupt or exhausted."), {
+          code: "TENANT_REGISTRY_STATE_CORRUPT",
+        });
+      }
+
+      const nextTenantRevision = currentRevision + 1;
+      const nextCatalogRevision = catalogRevision + 1;
+      const eventId = "tr-event-" + verified.jti;
+      const baseResult = {
+        tenantId,
+        environment,
+        lifecycleState: targetState,
+        tenantRevision: nextTenantRevision,
+        catalogRevision: nextCatalogRevision,
+        eventId,
+      };
+      const resultJson = JSON.stringify(baseResult);
+
+      sql.exec(
+        "INSERT INTO tenant_registry_assertion_jtis(" +
+        "jti, issuer, subject, operation, key_id, issued_at, expires_at, consumed_at, " +
+        "tenant_id, change_id, request_digest, event_id, result_json) " +
+        "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        verified.jti, "tenant-registry-control-plane", verified.subject,
+        verified.operation, verified.kid, verified.issuedAt, verified.expiresAt,
+        nowMs, tenantId, changeId, verified.targetDigest, eventId, resultJson,
+      );
+
+      const update = sql.exec(
+        "UPDATE tenant_registry_tenants SET lifecycle_state = ?, tenant_revision = ?, " +
+        "updated_at = ?, last_change_id = ? WHERE tenant_id = ? AND environment = ? " +
+        "AND tenant_revision = ? AND lifecycle_state = ?",
+        targetState, nextTenantRevision, nowMs, changeId, tenantId, environment,
+        expectedTenantRevision, tenant.lifecycle_state,
+      );
+      if (Number(update.changes ?? 0) !== 1) {
+        throw Object.assign(new Error("Tenant Registry lifecycle fence conflict."), {
+          code: "TENANT_REGISTRY_REVISION_CONFLICT",
+        });
+      }
+
+      sql.exec(
+        "INSERT INTO tenant_registry_events(" +
+        "event_id, aggregate_type, aggregate_id, aggregate_revision, tenant_id, environment, " +
+        "event_type, from_state, to_state, catalog_revision, tenant_revision, " +
+        "actor_or_service_identity, assertion_jti, reason_code, request_digest, policy_version, created_at) " +
+        "VALUES(?, 'tenant', ?, ?, ?, ?, 'tenant.lifecycle.transitioned', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        eventId, tenantId, nextTenantRevision, tenantId, environment,
+        tenant.lifecycle_state, targetState, nextCatalogRevision, nextTenantRevision,
+        verified.subject, verified.jti, reasonCode, verified.targetDigest,
+        tenant.policy_version, nowMs,
+      );
+      sql.exec(
+        "INSERT INTO tenant_registry_change_receipts(" +
+        "change_id, tenant_id, request_digest, event_id, result_json, created_at) " +
+        "VALUES(?, ?, ?, ?, ?, ?)",
+        changeId, tenantId, verified.targetDigest, eventId, resultJson, nowMs,
+      );
+      sql.exec(
+        "UPDATE tenant_registry_metadata SET value = ? WHERE key = 'catalog_revision'",
+        String(nextCatalogRevision),
+      );
+      result = { ...baseResult, replayed: false };
+    });
+    return result;
+  }
+
+
   getTenant(tenantId) {
     if (typeof tenantId !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(tenantId)) {
       throw Object.assign(new Error("Tenant Registry tenant lookup rejected."), {

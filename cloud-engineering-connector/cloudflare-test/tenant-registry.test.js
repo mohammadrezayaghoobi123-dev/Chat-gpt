@@ -76,6 +76,7 @@ describe("TenantRegistry hostile schema inspection", () => {
     { type: "table", name: "tenant_registry_events", sql: "CREATE TABLE tenant_registry_events (event_id TEXT PRIMARY KEY)" },
     { type: "table", name: "tenant_registry_assertion_jtis", sql: "CREATE TABLE tenant_registry_assertion_jtis (jti TEXT PRIMARY KEY)" },
     { type: "table", name: "tenant_registry_change_receipts", sql: "CREATE TABLE tenant_registry_change_receipts (change_id TEXT PRIMARY KEY)" },
+    { type: "table", name: "tenant_registry_permit_admissions", sql: "CREATE TABLE tenant_registry_permit_admissions (tenant_id TEXT NOT NULL, environment TEXT NOT NULL, operation_id TEXT NOT NULL, attempt_number INTEGER NOT NULL CHECK(attempt_number BETWEEN 1 AND 8), permit_jti TEXT NOT NULL UNIQUE, request_digest TEXT NOT NULL, tenant_revision INTEGER NOT NULL CHECK(tenant_revision > 0), pause_epoch INTEGER NOT NULL CHECK(pause_epoch >= 0), policy_version TEXT NOT NULL, permit_key_policy_revision INTEGER NOT NULL CHECK(permit_key_policy_revision > 0), event_id TEXT NOT NULL UNIQUE, created_at INTEGER NOT NULL, PRIMARY KEY(tenant_id, operation_id))" },
     { type: "trigger", name: "tenant_registry_events_no_update", sql: "CREATE TRIGGER tenant_registry_events_no_update BEFORE UPDATE ON tenant_registry_events BEGIN SELECT RAISE(ABORT, 'tenant registry events are append-only'); END" },
     { type: "trigger", name: "tenant_registry_events_no_delete", sql: "CREATE TRIGGER tenant_registry_events_no_delete BEFORE DELETE ON tenant_registry_events BEGIN SELECT RAISE(ABORT, 'tenant registry events are append-only'); END" },
     { type: "trigger", name: "tenant_registry_events_no_replace", sql: "CREATE TRIGGER tenant_registry_events_no_replace BEFORE INSERT ON tenant_registry_events WHEN EXISTS(SELECT 1 FROM tenant_registry_events WHERE event_id = NEW.event_id OR (aggregate_type = NEW.aggregate_type AND aggregate_id = NEW.aggregate_id AND aggregate_revision = NEW.aggregate_revision)) BEGIN SELECT RAISE(ABORT, 'tenant registry event replacement is forbidden'); END" },
@@ -89,6 +90,9 @@ describe("TenantRegistry hostile schema inspection", () => {
     { type: "trigger", name: "tenant_registry_schema_migrations_no_update", sql: "CREATE TRIGGER tenant_registry_schema_migrations_no_update BEFORE UPDATE ON tenant_registry_schema_migrations BEGIN SELECT RAISE(ABORT, 'tenant registry migrations are append-only'); END" },
     { type: "trigger", name: "tenant_registry_schema_migrations_no_delete", sql: "CREATE TRIGGER tenant_registry_schema_migrations_no_delete BEFORE DELETE ON tenant_registry_schema_migrations BEGIN SELECT RAISE(ABORT, 'tenant registry migrations are append-only'); END" },
     { type: "trigger", name: "tenant_registry_schema_migrations_no_replace", sql: "CREATE TRIGGER tenant_registry_schema_migrations_no_replace BEFORE INSERT ON tenant_registry_schema_migrations WHEN EXISTS(SELECT 1 FROM tenant_registry_schema_migrations WHERE version = NEW.version) BEGIN SELECT RAISE(ABORT, 'tenant registry migration replacement is forbidden'); END" },
+    { type: "trigger", name: "tenant_registry_permit_admissions_no_update", sql: "CREATE TRIGGER tenant_registry_permit_admissions_no_update BEFORE UPDATE ON tenant_registry_permit_admissions BEGIN SELECT RAISE(ABORT, 'tenant registry permit admissions are append-only'); END" },
+    { type: "trigger", name: "tenant_registry_permit_admissions_no_delete", sql: "CREATE TRIGGER tenant_registry_permit_admissions_no_delete BEFORE DELETE ON tenant_registry_permit_admissions BEGIN SELECT RAISE(ABORT, 'tenant registry permit admissions are append-only'); END" },
+    { type: "trigger", name: "tenant_registry_permit_admissions_no_replace", sql: "CREATE TRIGGER tenant_registry_permit_admissions_no_replace BEFORE INSERT ON tenant_registry_permit_admissions WHEN EXISTS(SELECT 1 FROM tenant_registry_permit_admissions WHERE tenant_id = NEW.tenant_id AND operation_id = NEW.operation_id OR permit_jti = NEW.permit_jti) BEGIN SELECT RAISE(ABORT, 'tenant registry permit admission replacement is forbidden'); END" },
   ];
 
   it("accepts only exact append-only and sequence-guard trigger definitions", () => {
@@ -124,21 +128,28 @@ describe("TenantRegistry hostile schema inspection", () => {
   it("requires append-only guards for JTI, change receipts, and migration history", () => {
     const incomplete = validObjects.filter(object =>
       object.name !== "tenant_registry_assertion_jtis_no_delete" &&
-      object.name !== "tenant_registry_change_receipts_no_update"
+      object.name !== "tenant_registry_change_receipts_no_update" &&
+      object.name !== "tenant_registry_permit_admissions_no_update" &&
+      object.name !== "tenant_registry_permit_admissions_no_delete" &&
+      object.name !== "tenant_registry_permit_admissions_no_replace"
     );
     expect(inspectTenantRegistrySchemaObjects(incomplete).missingTriggers).toEqual([
       "tenant_registry_assertion_jtis_no_delete",
       "tenant_registry_change_receipts_no_update",
+      "tenant_registry_permit_admissions_no_update",
+      "tenant_registry_permit_admissions_no_delete",
+      "tenant_registry_permit_admissions_no_replace",
     ]);
   });
 
   it("rejects a missing table and a missing sequence guard", () => {
     const incomplete = validObjects.filter(object =>
       object.name !== "tenant_registry_tenants" &&
+      object.name !== "tenant_registry_permit_admissions" &&
       object.name !== "tenant_registry_events_sequence_guard"
     );
     expect(inspectTenantRegistrySchemaObjects(incomplete)).toEqual({
-      missingTables: ["tenant_registry_tenants"],
+      missingTables: ["tenant_registry_tenants", "tenant_registry_permit_admissions"],
       missingTriggers: ["tenant_registry_events_sequence_guard"],
       invalidTriggers: [],
     });
@@ -196,7 +207,7 @@ describe("TenantRegistry fail-closed integrity evaluation", () => {
 
     expect(evaluateTenantRegistryIntegrity({
       schemaObjects,
-      schemaVersion: 3,
+      schemaVersion: 2,
       environment: "staging",
       expectedEnvironment: "staging",
     }).ready).toBe(false);

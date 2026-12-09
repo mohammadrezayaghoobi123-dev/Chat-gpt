@@ -189,6 +189,44 @@ describe("SecurityGateLedger admission and one-time claim", () => {
     });
   });
 
+  it("fails closed at the retained-row ceiling without evicting tombstones", async () => {
+    const ledger = ledgerFor("security-gate-retained-capacity");
+    await runInDurableObject(ledger, async instance => {
+      const sql = instance.ctx.storage.sql;
+      instance.ctx.storage.transactionSync(() => {
+        for (let index = 0; index < 10_000; index += 1) {
+          const suffix = String(index);
+          const nonce = index.toString(16).padStart(64, "0");
+          const correlationId = "retained-correlation-" + suffix;
+          sql.exec(
+            "INSERT INTO security_gate_requests (request_id, delivery_id, nonce, correlation_id, payload_digest, state, claimed_run_id, claimed_run_attempt, expires_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'STALE', NULL, NULL, 2, 1, 2)",
+            "retained-request-" + suffix,
+            "retained-delivery-" + suffix,
+            nonce,
+            correlationId,
+            "a".repeat(64),
+          );
+          sql.exec(
+            "INSERT INTO security_gate_outbox (event_id, correlation_id, envelope_digest, status, attempts, next_attempt_at, created_at, updated_at) VALUES (?, ?, ?, 'DEAD_LETTER', 0, 0, 1, 2)",
+            "retained-outbox-" + suffix,
+            correlationId,
+            "b".repeat(64),
+          );
+        }
+      });
+      const denied = instance.issueRequest(requestInput({
+        requestId: "retained-overflow-request",
+        deliveryId: "retained-overflow-delivery",
+        nonce: "f".repeat(64),
+        correlationId: "retained-overflow-correlation",
+        eventId: "retained-overflow-outbox",
+      }));
+      expect(denied).toEqual({ accepted: false, reason: "RETAINED_CAPACITY" });
+      expect(sql.exec("SELECT COUNT(*) AS count FROM security_gate_requests").toArray()[0].count).toBe(10_000);
+      expect(sql.exec("SELECT COUNT(*) AS count FROM security_gate_outbox").toArray()[0].count).toBe(10_000);
+    });
+  });
+
   it("allows exactly one competing workflow run to claim a nonce", async () => {
     const ledger = ledgerFor("security-gate-competing-claims");
     await ledger.issueRequest(requestInput());

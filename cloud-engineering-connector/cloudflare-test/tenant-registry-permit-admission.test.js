@@ -400,10 +400,10 @@ describe("TenantRegistry permit admission fence", () => {
     });
   });
 
-  it("releases the operation scope only after a valid Ledger completion receipt", async () => {
+  it("releases the operation scope only after a Directory terminal receipt bound to the Ledger completion", async () => {
     const stub = env.TENANT_REGISTRY.get(env.TENANT_REGISTRY.idFromName("permit-scope-release"));
     await setupTenant(stub, "tenant-permit-release");
-    await reserve(stub, {
+    const admission = await reserve(stub, {
       tenantId: "tenant-permit-release",
       taskId: "task-release-001",
       permitJti: "esp-release-001",
@@ -414,6 +414,21 @@ describe("TenantRegistry permit admission fence", () => {
       taskId: "task-release-001",
     });
     await installLedgerReceipt(stub, receipt);
+    await installDirectoryOperationReceipt(stub, {
+      found: true,
+      valid: true,
+      terminal: true,
+      environment: "staging",
+      tenantId: "tenant-permit-release",
+      operationId: admission.operationId,
+      requestDigest,
+      operationState: "COMPLETED",
+      outboxState: "ACKNOWLEDGED",
+      attemptNumber: 1,
+      eventId: "directory-terminal-event-002",
+      eventRevision: 2,
+      sourceLedgerReceiptDigest: receipt.receiptDigest,
+    });
 
     const scope = {
       tenantId: "tenant-permit-release",

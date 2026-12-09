@@ -1622,6 +1622,58 @@ export class TenantRegistry extends DurableObject {
       };
     }
 
+
+    const directoryNamespace = this.env.TENANT_DIRECTORY;
+    if (!directoryNamespace?.get || !directoryNamespace?.idFromName) {
+      return { resolved: false, replayed: false, reason: "DIRECTORY_BINDING_UNAVAILABLE" };
+    }
+    let directoryReceipt;
+    try {
+      const directory = directoryNamespace.get(directoryNamespace.idFromName(tenantId));
+      directoryReceipt = await directory.getRegistryOperationReceipt({
+        operationId: root.operation_id,
+        tenantId,
+        environment,
+        requestDigest: root.request_digest,
+      });
+    } catch {
+      return { resolved: false, replayed: false, reason: "DIRECTORY_RECEIPT_UNAVAILABLE" };
+    }
+    if (!directoryReceipt || directoryReceipt.found !== true) {
+      return { resolved: false, replayed: false, reason: "DIRECTORY_OPERATION_NOT_FOUND" };
+    }
+    if (directoryReceipt.valid !== true ||
+        directoryReceipt.environment !== environment ||
+        directoryReceipt.tenantId !== tenantId ||
+        directoryReceipt.operationId !== root.operation_id ||
+        directoryReceipt.requestDigest !== root.request_digest ||
+        !Number.isSafeInteger(directoryReceipt.attemptNumber) ||
+        directoryReceipt.attemptNumber !== Number(root.attempt_number) ||
+        typeof directoryReceipt.eventId !== "string" ||
+        directoryReceipt.eventId.length < 1 ||
+        !Number.isSafeInteger(directoryReceipt.eventRevision) ||
+        directoryReceipt.eventRevision < 1) {
+      return {
+        resolved: false,
+        replayed: false,
+        operatorHold: true,
+        reason: "DIRECTORY_RECEIPT_INVALID",
+      };
+    }
+    if (directoryReceipt.terminal !== true ||
+        directoryReceipt.operationState !== "COMPLETED" ||
+        directoryReceipt.outboxState !== "ACKNOWLEDGED" ||
+        directoryReceipt.eventRevision < 2 ||
+        directoryReceipt.sourceLedgerReceiptDigest !== ledgerReceipt.receiptDigest) {
+      return {
+        resolved: false,
+        replayed: false,
+        reason: "DIRECTORY_OPERATION_NOT_TERMINAL",
+        operationState: directoryReceipt.operationState,
+        outboxState: directoryReceipt.outboxState,
+      };
+    }
+
     const nowMs = Date.now();
     if (!Number.isSafeInteger(nowMs) || nowMs < 1) {
       throw Object.assign(new Error("Tenant Registry clock is invalid."), {

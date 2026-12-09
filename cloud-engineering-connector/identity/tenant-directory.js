@@ -1620,6 +1620,113 @@ export class TenantDirectory extends DurableObject {
     return result;
   }
 
+
+  getRegistryOperationReceipt({ operationId, tenantId, environment, requestDigest } = {}) {
+    identifier(operationId, "operationId");
+    identifier(tenantId, "tenantId");
+    if (!ENVIRONMENTS.has(environment) || !SHA256.test(requestDigest ?? "")) {
+      throw fail("INVALID_TENANT_DIRECTORY_INPUT", "Registry operation receipt scope is invalid.");
+    }
+    if (this.ctx.id?.name !== tenantId) {
+      throw fail("TENANT_DIRECTORY_NAMESPACE_MISMATCH", "Registry operation receipt tenant does not match this named TenantDirectory Durable Object.");
+    }
+
+    const sql = this.ctx.storage.sql;
+    const root = sql.exec(
+      "SELECT * FROM tenant_directory_registry_operations WHERE operation_id=? AND tenant_id=?",
+      operationId, tenantId,
+    ).toArray()[0] ?? null;
+    if (!root) return { found: false, valid: false, terminal: false, reason: "DIRECTORY_OPERATION_NOT_FOUND" };
+
+    const attempt = sql.exec(
+      "SELECT * FROM tenant_directory_registry_operation_attempts WHERE operation_id=? ORDER BY attempt_number DESC LIMIT 1",
+      operationId,
+    ).toArray()[0] ?? null;
+    const outbox = attempt ? sql.exec(
+      "SELECT * FROM tenant_directory_registry_operation_outbox WHERE operation_id=? AND attempt_number=?",
+      operationId, attempt.attempt_number,
+    ).toArray()[0] ?? null : null;
+    const event = sql.exec(
+      "SELECT * FROM tenant_directory_registry_operation_events WHERE operation_id=? ORDER BY aggregate_revision DESC LIMIT 1",
+      operationId,
+    ).toArray()[0] ?? null;
+    const scopeLock = sql.exec(
+      "SELECT operation_id FROM tenant_directory_registry_operation_scope_locks WHERE tenant_id=? AND operation_type=? AND scheduler_namespace=?",
+      tenantId, root.operation_type, root.scheduler_namespace,
+    ).toArray()[0] ?? null;
+    const auditEvent = sql.exec(
+      "SELECT event_id, tenant_id, project_id, actor_id, operation, target_digest, before_version, after_version, details_json, created_at FROM tenant_directory_audit_events WHERE event_id=?",
+      root.audit_event_id,
+    ).toArray()[0] ?? null;
+
+    const expectedAuditDetails = attempt ? {
+      operationId,
+      taskId: root.task_id,
+      operationType: root.operation_type,
+      schedulerNamespace: root.scheduler_namespace,
+      scheduledWindow: root.scheduled_window,
+      permitId: attempt.permit_id,
+      permitJti: attempt.permit_jti,
+      requestDigest,
+    } : null;
+    const valid = Boolean(
+      root.tenant_id === tenantId &&
+      root.environment === environment &&
+      root.request_digest === requestDigest &&
+      root.acceptance_id &&
+      root.audit_event_id &&
+      attempt &&
+      attempt.tenant_id === tenantId &&
+      attempt.environment === environment &&
+      attempt.request_digest === requestDigest &&
+      Number.isSafeInteger(Number(attempt.attempt_number)) &&
+      outbox &&
+      outbox.tenant_id === tenantId &&
+      outbox.environment === environment &&
+      outbox.operation_id === operationId &&
+      Number(outbox.attempt_number) === Number(attempt.attempt_number) &&
+      ["READY", "LEASED", "ACKNOWLEDGED", "UNKNOWN", "OPERATOR_HOLD"].includes(outbox.delivery_state) &&
+      event &&
+      event.operation_id === operationId &&
+      event.event_id === root.acceptance_id &&
+      Number(event.aggregate_revision) === 1 &&
+      event.tenant_id === tenantId &&
+      event.environment === environment &&
+      event.event_type === "registry.operation.accepted" &&
+      event.to_state === "ACCEPTED" &&
+      event.request_digest === requestDigest &&
+      event.acceptance_id === root.acceptance_id &&
+      event.outbox_id === outbox.outbox_id &&
+      auditEvent &&
+      auditEvent.event_id === root.audit_event_id &&
+      auditEvent.tenant_id === tenantId &&
+      auditEvent.project_id === root.project_id &&
+      auditEvent.actor_id === "tenant-registry" &&
+      auditEvent.operation === "acceptRegistryOperation" &&
+      auditEvent.target_digest === requestDigest &&
+      Number(auditEvent.after_version) === 1 &&
+      auditEvent.details_json === JSON.stringify(expectedAuditDetails) &&
+      Number(auditEvent.created_at) === Number(root.created_at) &&
+      scopeLock?.operation_id === operationId
+    );
+
+    return {
+      found: true,
+      valid,
+      terminal: false,
+      environment,
+      tenantId,
+      operationId,
+      requestDigest,
+      operationState: event?.to_state ?? "UNKNOWN",
+      outboxState: outbox?.delivery_state ?? "UNKNOWN",
+      attemptNumber: Number(attempt?.attempt_number ?? 0),
+      eventId: event?.event_id ?? null,
+      eventRevision: Number(event?.aggregate_revision ?? 0),
+      sourceLedgerReceiptDigest: null,
+    };
+  }
+
   ping() {
     const sql = this.ctx.storage.sql;
     const row = sql.exec("SELECT MAX(version) AS version FROM tenant_directory_schema_migrations").one();

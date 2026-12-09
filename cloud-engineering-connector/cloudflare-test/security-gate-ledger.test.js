@@ -110,6 +110,21 @@ describe("SecurityGateLedger admission and one-time claim", () => {
     });
   });
 
+  it("rejects non-canonical 32-byte base64url nonces before writing state", async () => {
+    const ledger = ledgerFor("security-gate-nonce-canonicality");
+    await expect(ledger.issueRequest(requestInput({
+      nonce: "A".repeat(42) + "B",
+    }))).rejects.toThrow(/nonce/i);
+    await runInDurableObject(ledger, async instance => {
+      expect(instance.ctx.storage.sql
+        .exec("SELECT COUNT(*) AS count FROM security_gate_requests")
+        .toArray()[0].count).toBe(0);
+      expect(instance.ctx.storage.sql
+        .exec("SELECT COUNT(*) AS count FROM security_gate_outbox")
+        .toArray()[0].count).toBe(0);
+    });
+  });
+
   it("allows exactly one competing workflow run to claim a nonce", async () => {
     const ledger = ledgerFor("security-gate-competing-claims");
     await ledger.issueRequest(requestInput());

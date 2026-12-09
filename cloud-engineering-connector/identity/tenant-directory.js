@@ -27,6 +27,10 @@ function identifier(value, field) {
   if (typeof value !== "string" || !IDENTIFIER.test(value)) throw fail("INVALID_TENANT_DIRECTORY_INPUT", field + " is invalid.");
   return value;
 }
+function compareCodeUnits(left, right) {
+  // Canonical key ordering must be runtime/ICU independent (UTF-16 code units).
+  return left < right ? -1 : left > right ? 1 : 0;
+}
 function requiredString(value, field, max = 128) {
   if (typeof value !== "string" || value.length < 1 || value.length > max || value.trim() !== value ||
       /[\u0000-\u001f\u007f]/.test(value)) throw fail("INVALID_TENANT_DIRECTORY_INPUT", field + " is invalid.");
@@ -141,7 +145,7 @@ const REGISTRY_PERMIT_CLAIM_KEYS = [
   "permitKeyPolicyRevision", "policyVersion", "projectId", "purpose",
   "requestDigest", "scheduledWindow", "schedulerNamespace", "taskId",
   "tenantId", "tenantRevision", "v",
-].sort();
+].sort(compareCodeUnits);
 
 function decodeRegistryPermitPayload(value) {
   if (typeof value !== "string" || !/^[A-Za-z0-9_-]+$/.test(value) ||
@@ -181,7 +185,7 @@ function parseRegistryPermitVerifierPolicy(env, nowMs) {
       Object.getPrototypeOf(parsedKeys) !== Object.prototype ||
       !policy || typeof policy !== "object" || Array.isArray(policy) ||
       Object.getPrototypeOf(policy) !== Object.prototype ||
-      Object.keys(policy).sort().join(",") !== "activeKid,revision,verifyOnlyUntil" ||
+      Object.keys(policy).sort(compareCodeUnits).join(",") !== "activeKid,revision,verifyOnlyUntil" ||
       !Number.isSafeInteger(policy.revision) || policy.revision < 1 ||
       typeof policy.activeKid !== "string" || !/^[A-Za-z0-9_-]{1,32}$/.test(policy.activeKid) ||
       !policy.verifyOnlyUntil || typeof policy.verifyOnlyUntil !== "object" ||
@@ -272,7 +276,7 @@ async function verifyTenantRegistryOperationPermit(env, permit, operationPayload
     if (!claims || typeof claims !== "object" || Array.isArray(claims) ||
         Object.getPrototypeOf(claims) !== Object.prototype ||
         canonicalJson(claims) !== payloadText ||
-        Object.keys(claims).sort().join(",") !== REGISTRY_PERMIT_CLAIM_KEYS.join(",")) {
+        Object.keys(claims).sort(compareCodeUnits).join(",") !== REGISTRY_PERMIT_CLAIM_KEYS.join(",")) {
       throw fail("TENANT_DIRECTORY_REGISTRY_PERMIT_INVALID", "Registry permit claims are not canonical or contain unexpected fields.");
     }
 
@@ -284,7 +288,7 @@ async function verifyTenantRegistryOperationPermit(env, permit, operationPayload
         Array.isArray(operationPayload) ||
         (Object.getPrototypeOf(operationPayload) !== Object.prototype &&
           Object.getPrototypeOf(operationPayload) !== null) ||
-        Object.keys(operationPayload).sort().join(",") !== expectedPayloadKeys.slice().sort().join(",")) {
+        Object.keys(operationPayload).sort().join(",") !== expectedPayloadKeys.slice().sort(compareCodeUnits).join(",")) {
       throw fail("TENANT_DIRECTORY_REGISTRY_PERMIT_INVALID", "Registry operation payload has an invalid shape.");
     }
     for (const key of expectedPayloadKeys) identifier(operationPayload[key], key);
@@ -2561,7 +2565,7 @@ export class TenantDirectory extends DurableObject {
     const after = input?.after ?? null;
     if (after !== null &&
         (!after || typeof after !== "object" || Array.isArray(after) ||
-         Object.keys(after).sort((left, right) => left.localeCompare(right)).join(",") !== "createdAt,transitionId" ||
+         Object.keys(after).sort(compareCodeUnits).join(",") !== "createdAt,transitionId" ||
          !Number.isSafeInteger(after.createdAt) || after.createdAt < 1 ||
          typeof after.transitionId !== "string" || !IDENTIFIER.test(after.transitionId))) {
       throw fail("INVALID_TENANT_DIRECTORY_INPUT", "Reconciliation cursor must contain a safe createdAt and exact transitionId.");
@@ -3998,9 +4002,8 @@ export class TenantDirectory extends DurableObject {
       renewalOperationId,
       leaseRenewalReservationId,
     };
-    const compareInputKeys = (left, right) => left.localeCompare(right, "en");
-    const expectedInputKeys = [...Object.keys(request), "assertion", "requestDigest"].sort(compareInputKeys);
-    const actualInputKeys = Object.keys(input ?? {}).sort(compareInputKeys);
+    const expectedInputKeys = [...Object.keys(request), "assertion", "requestDigest"].sort(compareCodeUnits);
+    const actualInputKeys = Object.keys(input ?? {}).sort(compareCodeUnits);
     if (actualInputKeys.length !== expectedInputKeys.length ||
         actualInputKeys.some((key, index) => key !== expectedInputKeys[index])) {
       throw fail("INVALID_TENANT_DIRECTORY_INPUT", "Lease-renewal reservation contains unknown or missing fields.");

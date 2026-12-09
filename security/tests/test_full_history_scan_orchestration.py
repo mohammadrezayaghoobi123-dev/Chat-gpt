@@ -212,32 +212,30 @@ esac
         self.assertEqual(self.calls(), ["gitleaks-baseline", "validator-baseline"])
         self.assert_temp_workspace_cleaned()
 
-    def test_missing_manifest_runs_discovery_only_after_clean_baseline(self):
+    def test_reviewed_manifest_invokes_full_necessity_matrix_after_clean_baseline(self):
         result = self.run_orchestrator()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("full-history baseline: PASS", result.stdout)
-        self.assertIn("NECESSITY_NOT_RUN: UNKNOWN", result.stdout)
-        self.assertNotIn("NECESSITY_MATRIX_PASS", result.stdout)
+        self.assertIn("NECESSITY_MATRIX_PASS test-double", result.stdout)
+        self.assertNotIn("NECESSITY_NOT_RUN", result.stdout)
         self.assertEqual(
             self.calls(),
-            ["gitleaks-baseline", "validator-baseline", "necessity-matrix-discovery"],
+            ["gitleaks-baseline", "validator-baseline", "necessity-matrix-run"],
         )
         arguments = self.args_log.read_text(encoding="utf-8").splitlines()
         self.assertEqual(arguments.count("--log-opts=--all"), 1, arguments)
         self.assertEqual(arguments.count("--config"), 1, arguments)
         self.assertEqual(arguments[arguments.index("--config") + 1], ".gitleaks.toml")
-        self.assertNotIn("--necessity-report", arguments)
-        self.assertNotIn("--necessity-config", arguments)
         self.assert_temp_workspace_cleaned()
 
-    def test_manifest_environment_override_cannot_forge_the_canonical_manifest(self):
+    def test_manifest_environment_override_cannot_bypass_the_canonical_manifest(self):
         result = self.run_orchestrator(NECESSITY_MANIFEST="security/not-present-manifest.json")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("NECESSITY_NOT_RUN: UNKNOWN", result.stdout)
-        self.assertNotIn("NECESSITY_MATRIX_PASS", result.stdout)
+        self.assertIn("NECESSITY_MATRIX_PASS test-double", result.stdout)
+        self.assertNotIn("NECESSITY_NOT_RUN", result.stdout)
         self.assertEqual(
             self.calls(),
-            ["gitleaks-baseline", "validator-baseline", "necessity-matrix-discovery"],
+            ["gitleaks-baseline", "validator-baseline", "necessity-matrix-run"],
         )
         self.assert_temp_workspace_cleaned()
 
@@ -266,7 +264,7 @@ esac
         self.assertEqual(result.returncode, 7, result.stderr)
         self.assertEqual(
             self.calls(),
-            ["gitleaks-baseline", "validator-baseline", "necessity-matrix-discovery"],
+            ["gitleaks-baseline", "validator-baseline", "necessity-matrix-run"],
         )
         self.assert_temp_workspace_cleaned()
 

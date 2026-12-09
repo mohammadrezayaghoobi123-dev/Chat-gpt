@@ -1041,6 +1041,17 @@ membershipAssertion: context.membershipAssertion,
       });
       expect(submitted).toMatchObject({ submitted: true, task: { state: "COMPLETED" } });
 
+      const provenance = instance.ctx.storage.sql.exec(
+        "SELECT reviewer_role, reviewer_operation, reviewer_issued_at, reviewer_expires_at, reviewer_consumed_at " +
+        "FROM orchestrator_completion_review_receipts WHERE reviewer_jti = ?",
+        jti,
+      ).one();
+      expect(provenance.reviewer_role).toBe("reviewer");
+      expect(provenance.reviewer_operation).toBe("submitCompletionReview");
+      expect(Number.isSafeInteger(provenance.reviewer_issued_at)).toBe(true);
+      expect(provenance.reviewer_expires_at).toBeGreaterThan(provenance.reviewer_issued_at);
+      expect(Number.isSafeInteger(provenance.reviewer_consumed_at)).toBe(true);
+
       const scope = {
         taskId: context.taskId,
         tenantId: TENANT_ID,

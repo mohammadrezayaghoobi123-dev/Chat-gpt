@@ -395,6 +395,11 @@ function completionReviewReceiptFromRow(row) {
     policyVersion: row.policy_version,
     reviewerKeyId: row.reviewer_key_id,
     reviewerJti: row.reviewer_jti,
+    reviewerRole: row.reviewer_role ?? null,
+    reviewerOperation: row.reviewer_operation ?? null,
+    reviewerIssuedAt: row.reviewer_issued_at ?? null,
+    reviewerExpiresAt: row.reviewer_expires_at ?? null,
+    reviewerConsumedAt: row.reviewer_consumed_at ?? null,
     provisionalCompletionAuthorized: Number(row.provisional_completion_authorized) === 1,
     provisionalCompletionPolicyVersion: row.provisional_completion_policy_version ?? "",
     taskStateBefore: row.task_state_before,
@@ -1861,6 +1866,47 @@ export class OrchestratorLedger extends DurableObject {
         throw fail("Ledger schema version 27 requires durable provisional-completion authorization fields.", "LEDGER_SCHEMA_CORRUPT");
       }
 
+      // Schema v28 makes Reviewer assertion provenance durable in the immutable
+      // completion receipt. Legacy rows remain NULL; no missing claims are synthesized.
+      const reviewerProvenanceColumns = new Set(
+        sql.exec("PRAGMA table_info(orchestrator_completion_review_receipts)")
+          .toArray().map(column => column.name),
+      );
+      for (const [column, definition] of [
+        ["reviewer_role", "TEXT"],
+        ["reviewer_operation", "TEXT"],
+        ["reviewer_issued_at", "INTEGER"],
+        ["reviewer_expires_at", "INTEGER"],
+        ["reviewer_consumed_at", "INTEGER"],
+      ]) {
+        if (!reviewerProvenanceColumns.has(column)) {
+          sql.exec(
+            "ALTER TABLE orchestrator_completion_review_receipts ADD COLUMN " +
+            column + " " + definition,
+          );
+        }
+      }
+      const reviewerProvenanceMigration = sql.exec(
+        "SELECT version FROM orchestrator_schema_migrations WHERE version=28",
+      ).toArray()[0];
+      if (!reviewerProvenanceMigration) {
+        sql.exec(
+          "INSERT INTO orchestrator_schema_migrations (version, applied_at, description) VALUES (28, ?, ?)",
+          Date.now(),
+          "Persist Reviewer assertion role, operation, issue/expiry, and consumption timestamps in immutable completion receipts",
+        );
+      }
+      const verifiedReviewerProvenanceColumns = new Set(
+        sql.exec("PRAGMA table_info(orchestrator_completion_review_receipts)")
+          .toArray().map(column => column.name),
+      );
+      if (![
+        "reviewer_role", "reviewer_operation", "reviewer_issued_at",
+        "reviewer_expires_at", "reviewer_consumed_at",
+      ].every(column => verifiedReviewerProvenanceColumns.has(column))) {
+        throw fail("Ledger schema version 28 requires durable Reviewer assertion provenance fields.", "LEDGER_SCHEMA_CORRUPT");
+      }
+
     });
   }
 
@@ -1923,16 +1969,22 @@ export class OrchestratorLedger extends DurableObject {
     const provisionalCompletionAuthorizationIntegrity =
       completionReceiptColumns.has("provisional_completion_authorized") &&
       completionReceiptColumns.has("provisional_completion_policy_version");
+    const reviewerProvenanceIntegrity = [
+      "reviewer_role", "reviewer_operation", "reviewer_issued_at",
+      "reviewer_expires_at", "reviewer_consumed_at",
+    ].every(column => completionReceiptColumns.has(column));
     return {
       ok: Number(result.ok) === 1 && requiredTablesOk && reconciliationIndexOk &&
         completionReviewChallengeNonce && completionReviewReceipts && membershipFenceIntegrity &&
-        leaseRenewalReceiptIntegrity && provisionalCompletionAuthorizationIntegrity,
-      schemaVersion: 27,
+        leaseRenewalReceiptIntegrity && provisionalCompletionAuthorizationIntegrity &&
+        reviewerProvenanceIntegrity,
+      schemaVersion: 28,
       storage: {
         requiredTables: requiredTablesOk,
         completionReviewLeases,
         completionReviewReceipts,
         provisionalCompletionAuthorizationIntegrity,
+        reviewerProvenanceIntegrity,
         membershipAuthorizationFences: tableNames.has("orchestrator_membership_authorization_fences"),
         membershipRevocationReceipts: tableNames.has("orchestrator_membership_revocation_receipts"),
         membershipFenceIntegrity,
@@ -2626,11 +2678,28 @@ export class OrchestratorLedger extends DurableObject {
       }
       const reviewReport = reviewReceipt?.reviewReport;
       const acceptance = reviewReport?.acceptance;
-      const reviewerAssertion = sql.exec(
-        "SELECT subject, role, operation, key_id, issued_at, expires_at, consumed_at " +
-        "FROM orchestrator_consumed_assertions WHERE jti = ?",
-        completionReceiptRow.reviewer_jti,
-      ).toArray()[0] ?? null;
+      const durableReviewerProvenance = [
+        completionReceiptRow.reviewer_role,
+        completionReceiptRow.reviewer_operation,
+        completionReceiptRow.reviewer_issued_at,
+        completionReceiptRow.reviewer_expires_at,
+        completionReceiptRow.reviewer_consumed_at,
+      ].every(value => value !== null && value !== undefined);
+      const reviewerAssertion = durableReviewerProvenance
+        ? {
+            subject: completionReceiptRow.reviewer_id,
+            role: completionReceiptRow.reviewer_role,
+            operation: completionReceiptRow.reviewer_operation,
+            key_id: completionReceiptRow.reviewer_key_id,
+            issued_at: completionReceiptRow.reviewer_issued_at,
+            expires_at: completionReceiptRow.reviewer_expires_at,
+            consumed_at: completionReceiptRow.reviewer_consumed_at,
+          }
+        : sql.exec(
+            "SELECT subject, role, operation, key_id, issued_at, expires_at, consumed_at " +
+            "FROM orchestrator_consumed_assertions WHERE jti = ?",
+            completionReceiptRow.reviewer_jti,
+          ).toArray()[0] ?? null;
       const evidenceSections = [
         "counterEvidence",
         "alternatives",
@@ -3353,9 +3422,10 @@ export class OrchestratorLedger extends DurableObject {
           "task_version_after, reviewer_id, lease_generation, review_outcome, " +
           "review_report_digest, review_report_json, commit_sha, evidence_digest, policy_version, " +
           "provisional_completion_authorized, provisional_completion_policy_version, " +
-          "reviewer_key_id, reviewer_jti, assertion_digest, task_state_before, task_state_after, " +
-          "request_status_after, created_at" +
-        ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+          "reviewer_key_id, reviewer_jti, assertion_digest, reviewer_role, reviewer_operation, " +
+          "reviewer_issued_at, reviewer_expires_at, reviewer_consumed_at, " +
+          "task_state_before, task_state_after, request_status_after, created_at" +
+        ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         receiptId,
         reviewRequestId,
         request.task_id,
@@ -3376,6 +3446,11 @@ export class OrchestratorLedger extends DurableObject {
         verifiedReviewer.kid,
         verifiedReviewer.jti,
         assertionDigest,
+        "reviewer",
+        "submitCompletionReview",
+        verifiedReviewer.iat,
+        verifiedReviewer.exp,
+        Math.floor(consumedNowMs / 1000),
         currentTask.state,
         nextTask.state,
         nextRequestStatus,

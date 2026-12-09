@@ -79,7 +79,7 @@ describe("SecurityGateLedger admission and one-time claim", () => {
     await expect(ledger.issueRequest(requestInput({
       requestId: "request-002",
       deliveryId: "delivery-001",
-      nonce: "B".repeat(43),
+      nonce: "B".repeat(42) + "A",
       correlationId: "correlation-002",
       eventId: "outbox-002",
     }))).resolves.toEqual({ accepted: false, reason: "DUPLICATE_DELIVERY" });
@@ -93,14 +93,14 @@ describe("SecurityGateLedger admission and one-time claim", () => {
     await expect(ledger.issueRequest(requestInput({
       requestId: "request-004",
       deliveryId: "delivery-004",
-      nonce: "C".repeat(43),
+      nonce: "C".repeat(42) + "E",
       correlationId: "correlation-001",
       eventId: "outbox-004",
     }))).resolves.toEqual({ accepted: false, reason: "DUPLICATE_CORRELATION" });
     await expect(ledger.issueRequest(requestInput({
       requestId: "request-005",
       deliveryId: "delivery-005",
-      nonce: "D".repeat(43),
+      nonce: "D".repeat(42) + "I",
       correlationId: "correlation-005",
       eventId: "outbox-001",
     }))).resolves.toEqual({ accepted: false, reason: "DUPLICATE_OUTBOX_EVENT" });

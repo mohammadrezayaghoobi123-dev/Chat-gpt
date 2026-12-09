@@ -1024,5 +1024,40 @@ membershipAssertion: context.membershipAssertion,
     });
   });
 
+  it("keeps terminal completion proof valid after the short-lived reviewer replay row is pruned", async () => {
+    const ledger = env.ORCHESTRATOR_LEDGER.get(
+      env.ORCHESTRATOR_LEDGER.idFromName("completion-review-terminal-proof-after-prune"),
+    );
+    await runInDurableObject(ledger, async instance => {
+      const context = await createReviewContext(instance, "terminal-proof-after-prune");
+      const jti = "review-submit-terminal-proof-after-prune-012345";
+      const submitted = await instance.submitCompletionReview({
+        reviewRequestId: context.reviewRequestId,
+        reviewerId: REVIEWER_ID,
+        reviewerAssertion: await submissionAssertion(context, supportedReport, jti),
+        membershipAssertion: context.membershipAssertion,
+        reviewReport: supportedReport,
+        now: Date.now(),
+      });
+      expect(submitted).toMatchObject({ submitted: true, task: { state: "COMPLETED" } });
+
+      const scope = {
+        taskId: context.taskId,
+        tenantId: TENANT_ID,
+        projectId: PROJECT_ID,
+      };
+      const beforePrune = await instance.getTerminalTaskReceipt(scope);
+      expect(beforePrune).toMatchObject({ found: true, valid: true, terminal: true });
+
+      instance.ctx.storage.sql.exec(
+        "DELETE FROM orchestrator_consumed_assertions WHERE jti = ?",
+        jti,
+      );
+      const afterPrune = await instance.getTerminalTaskReceipt(scope);
+      expect(afterPrune).toMatchObject({ found: true, valid: true, terminal: true });
+    });
+  });
+
+
 
 });

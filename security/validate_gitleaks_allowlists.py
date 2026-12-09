@@ -50,7 +50,18 @@ EXPECTED_LINE_EXCEPTIONS = {
     "Historical synthetic Gitleaks allowlist behavior fixture line 11 (61b8d4cb); deterministic test data, not a credential.": ("61b8d4cbab25414695f51fc1569b9e7f2155f003", "security/tests/test_gitleaks_allowlist_behavior.sh", 11),
     "Historical synthetic Gitleaks allowlist behavior fixture line 11 (3c54bb9e); deterministic test data, not a credential.": ("3c54bb9e2c7e211c70dfaa1597ad7372e73186c1", "security/tests/test_gitleaks_allowlist_behavior.sh", 11),
 }
-EXPECTED_ALLOWLIST_COUNT = 42
+RETIRED_LEGACY_ALLOWLISTS = {
+    "Synthetic apiKey field value used only to assert sensitive-field rejection in one historical Durable Object test; exact commit, path, rule, and literal line only.": {
+        "description": "Synthetic apiKey field value used only to assert sensitive-field rejection in one historical Durable Object test; exact commit, path, rule, and literal line only.",
+        "targetRules": ["generic-api-key"],
+        "condition": "AND",
+        "commits": ["916436f86dc076916bc5588a61b92e710a6680f9"],
+        "paths": [r"^cloud-engineering-connector/cloudflare-test/orchestrator-ledger\.test\.js$"],
+        "regexTarget": "line",
+        "regexes": [r"""apiKey\s*:\s*["']must-not-persist["']"""],
+    },
+}
+EXPECTED_ALLOWLIST_COUNT = 41
 TRUSTED_BASELINE_COMMIT = "919b19ca3d3887352cdef06b03c668ead04fbce7"
 
 
@@ -123,13 +134,28 @@ def validate_config(config: dict, repo_root: pathlib.Path) -> list[str]:
         entry for entry in baseline_allowlists
         if entry.get("description") not in EXPECTED_FIXTURES
     ]
+    baseline_legacy_by_description = {
+        entry.get("description"): entry for entry in baseline_legacy
+    }
+    for description, expected_entry in RETIRED_LEGACY_ALLOWLISTS.items():
+        if baseline_legacy_by_description.get(description) != expected_entry:
+            errors.append(f"{description}: retirement does not match the exact immutable baseline entry")
+            return errors
+    expected_current_legacy = [
+        entry for entry in baseline_legacy
+        if entry.get("description") not in RETIRED_LEGACY_ALLOWLISTS
+    ]
     current_legacy = [
         entry for entry in allowlists
         if entry.get("description") not in EXPECTED_FIXTURES
         and entry.get("description") not in EXPECTED_LINE_EXCEPTIONS
     ]
-    if len(baseline_legacy) != 15 or current_legacy != baseline_legacy:
-        errors.append("legacy main allowlists changed; baseline exceptions are immutable in this change")
+    if (
+        len(baseline_legacy) != 15
+        or len(expected_current_legacy) != 14
+        or current_legacy != expected_current_legacy
+    ):
+        errors.append("legacy allowlists must match the immutable baseline except for the one exact, evidence-backed retirement")
         return errors
 
     descriptions = [entry.get("description") for entry in allowlists]
@@ -377,8 +403,8 @@ def build_necessity_config(config: dict) -> dict:
     ]
     if len(reduced_allowlists) - len(reduced["allowlists"]) != len(expected):
         raise ValueError(f"necessity config must remove exactly {len(expected)} pinned line exceptions")
-    if len(reduced["allowlists"]) != 17:
-        raise ValueError("necessity config must retain 15 baseline entries and 2 synthetic fixtures")
+    if len(reduced["allowlists"]) != 16:
+        raise ValueError("necessity config must retain 14 active legacy entries and 2 synthetic fixtures")
     return reduced
 
 

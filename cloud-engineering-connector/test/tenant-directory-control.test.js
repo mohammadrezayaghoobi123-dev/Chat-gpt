@@ -42,7 +42,7 @@ function baseEnv(overrides = {}) {
           return {
             examined: 1, finalized: 1, pending: 0, failed: 0,
             hasMore: false, nextCursor: null,
-            results: [{ transitionId: input.after?.transitionId ?? "transition-control-1", status: "FINALIZED" }],
+            results: [{ transitionId: input.after?.transitionId ?? "transition-control-1", status: "FINALIZED", reason: null }],
           };
         },
       }),
@@ -144,7 +144,7 @@ test("Tenant Directory control plane signs and executes a revoke transition befo
           return {
             examined: 1, finalized: 1, pending: 0, failed: 0,
             hasMore: false, nextCursor: null,
-            results: [{ transitionId: "transition-control-1", status: "FINALIZED" }],
+            results: [{ transitionId: "transition-control-1", status: "FINALIZED", reason: null }],
           };
         },
       }),
@@ -181,7 +181,7 @@ test("Tenant Directory control plane signs and executes a revoke transition befo
     reconciliation: {
       examined: 1, finalized: 1, pending: 0, failed: 0,
       hasMore: false, nextCursor: null,
-      results: [{ transitionId: "transition-control-1", status: "FINALIZED" }],
+      results: [{ transitionId: "transition-control-1", status: "FINALIZED", reason: null }],
     },
   });
   assert.equal(verifiedAssertion.operation, "beginMembershipRevocation");
@@ -217,8 +217,8 @@ test("Tenant Directory reconciliation reports incomplete work as accepted but no
             examined: 2, finalized: 1, pending: 1, failed: 0,
             hasMore: true, nextCursor: { createdAt: 123, transitionId: "transition-control-2" },
             results: [
-              { transitionId: "transition-control-1", status: "FINALIZED" },
-              { transitionId: "transition-control-2", status: "PENDING" },
+              { transitionId: "transition-control-1", status: "FINALIZED", reason: null },
+              { transitionId: "transition-control-2", status: "PENDING", reason: null },
             ],
           };
         },
@@ -429,7 +429,7 @@ test("Tenant Directory control plane signs revocations during a governed two-key
           return {
             examined: 1, finalized: 1, pending: 0, failed: 0,
             hasMore: false, nextCursor: null,
-            results: [{ transitionId: "transition-rotation-1", status: "FINALIZED" }],
+            results: [{ transitionId: "transition-rotation-1", status: "FINALIZED", reason: null }],
           };
         },
       }),
@@ -453,4 +453,173 @@ test("Tenant Directory control plane signs revocations during a governed two-key
   assert.equal(response.status, 200);
   assert.equal(verified.operation, "beginMembershipRevocation");
   assert.equal(verified.tenantId, tenantId);
+});
+
+test("Tenant Directory control plane keeps malformed reconciliation summaries unknown", async () => {
+  let directoryCalls = 0;
+  const env = baseEnv({
+    TENANT_DIRECTORY: {
+      idFromName: value => value,
+      get: () => ({
+        async reconcileMembershipRevocations() {
+          directoryCalls += 1;
+          return {
+            examined: 1,
+            finalized: 0,
+            pending: 0,
+            failed: 0,
+            hasMore: false,
+            nextCursor: null,
+            results: [],
+          };
+        },
+      }),
+    },
+  });
+
+  const response = await worker.fetch(request({ action: "reconcile", tenantId }), env);
+  assert.equal(response.status, 202);
+  assert.deepEqual(await response.json(), {
+    accepted: true,
+    tenantId,
+    reconciliation: { status: "unknown" },
+  });
+  assert.equal(directoryCalls, 1);
+});
+test("Tenant Directory control plane keeps revoke reconciliation unknown when its summary is inconsistent", async () => {
+  const transitionId = "transition-malformed-revoke";
+  const env = baseEnv({
+    TENANT_DIRECTORY: {
+      idFromName: value => value,
+      get: () => ({
+        async beginMembershipRevocation(input) {
+          return {
+            pending: true,
+            replay: false,
+            tenantId: input.tenantId,
+            principalId: input.principalId,
+            transitionId: input.transitionId,
+            transitionAssertion: "signed-transition-assertion",
+          };
+        },
+        async reconcileMembershipRevocations() {
+          return {
+            examined: 1,
+            finalized: 1,
+            pending: 0,
+            failed: 0,
+            hasMore: false,
+            nextCursor: null,
+            results: [],
+          };
+        },
+      }),
+    },
+    ORCHESTRATOR_LEDGER: {
+      idFromName: value => value,
+      get: () => ({
+        async applyMembershipRevocationFence() {
+          return { applied: true, replay: false, transitionId };
+        },
+      }),
+    },
+  });
+
+  const response = await worker.fetch(request({
+    action: "revoke",
+    tenantId,
+    principalId: "principal-malformed-revoke",
+    expectedVersion: 4,
+    transitionId,
+  }), env);
+  assert.equal(response.status, 202);
+  assert.deepEqual(await response.json(), {
+    accepted: true,
+    tenantId,
+    revocation: {
+      pending: true,
+      replay: false,
+      principalId: "principal-malformed-revoke",
+      transitionId,
+    },
+    ledger: { applied: true, replay: false, transitionId },
+    reconciliation: { status: "unknown" },
+  });
+});
+test("Tenant Directory control plane rejects hostile reconciliation-summary mutations", async (t) => {
+  const scenarios = [
+    {
+      name: "duplicate transition IDs",
+      limit: 2,
+      summary: {
+        examined: 2,
+        finalized: 2,
+        pending: 0,
+        failed: 0,
+        hasMore: false,
+        nextCursor: null,
+        results: [
+          { transitionId: "duplicate-transition", status: "FINALIZED", reason: null },
+          { transitionId: "duplicate-transition", status: "FINALIZED", reason: null },
+        ],
+      },
+    },
+    {
+      name: "status counters disagree with result rows",
+      limit: 1,
+      summary: {
+        examined: 1,
+        finalized: 1,
+        pending: 0,
+        failed: 0,
+        hasMore: false,
+        nextCursor: null,
+        results: [
+          { transitionId: "status-mismatch-transition", status: "PENDING", reason: null },
+        ],
+      },
+    },
+    {
+      name: "pagination cursor is not bound to the final result",
+      limit: 1,
+      summary: {
+        examined: 1,
+        finalized: 1,
+        pending: 0,
+        failed: 0,
+        hasMore: true,
+        nextCursor: { createdAt: 123, transitionId: "different-transition" },
+        results: [
+          { transitionId: "actual-final-transition", status: "FINALIZED", reason: null },
+        ],
+      },
+    },
+  ];
+
+  for (const scenario of scenarios) {
+    await t.test(scenario.name, async () => {
+      const env = baseEnv({
+        TENANT_DIRECTORY: {
+          idFromName: value => value,
+          get: () => ({
+            async reconcileMembershipRevocations() {
+              return scenario.summary;
+            },
+          }),
+        },
+      });
+      const response = await worker.fetch(request({
+        action: "reconcile",
+        tenantId,
+        limit: scenario.limit,
+      }), env);
+
+      assert.equal(response.status, 202);
+      assert.deepEqual(await response.json(), {
+        accepted: true,
+        tenantId,
+        reconciliation: { status: "unknown" },
+      });
+    });
+  }
 });

@@ -395,8 +395,8 @@ export class SecurityGateLedger extends DurableObject {
 
     return this.ctx.storage.transactionSync(() => {
       const row = sql.exec(
-        "SELECT event_id, correlation_id, attempts FROM security_gate_outbox WHERE event_id = ? AND status = 'LEASED' AND lease_owner = ? AND lease_generation = ?",
-        eventId, leaseOwner, leaseGeneration,
+        "SELECT event_id, correlation_id, attempts FROM security_gate_outbox WHERE event_id = ? AND status = 'LEASED' AND lease_owner = ? AND lease_generation = ? AND lease_until > ?",
+        eventId, leaseOwner, leaseGeneration, now,
       ).toArray()[0];
       if (!row) return { recorded: false, reason: "LEASE_MISMATCH" };
 
@@ -436,8 +436,8 @@ export class SecurityGateLedger extends DurableObject {
       }
 
       const updated = sql.exec(
-        "UPDATE security_gate_outbox SET status = ?, lease_owner = NULL, lease_until = 0, next_attempt_at = ?, last_error_code = ?, updated_at = ? WHERE event_id = ? AND status = 'LEASED' AND lease_owner = ? AND lease_generation = ? RETURNING event_id",
-        status, nextAttemptAt, storedErrorCode, now, eventId, leaseOwner, leaseGeneration,
+        "UPDATE security_gate_outbox SET status = ?, lease_owner = NULL, lease_until = 0, next_attempt_at = ?, last_error_code = ?, updated_at = ? WHERE event_id = ? AND status = 'LEASED' AND lease_owner = ? AND lease_generation = ? AND lease_until > ? RETURNING event_id",
+        status, nextAttemptAt, storedErrorCode, now, eventId, leaseOwner, leaseGeneration, now,
       ).toArray();
       if (updated.length !== 1 || updated[0].event_id !== eventId) {
         return { recorded: false, reason: "LEASE_MISMATCH" };

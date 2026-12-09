@@ -1576,11 +1576,48 @@ export class TenantRegistry extends DurableObject {
     if (!ledgerReceipt || ledgerReceipt.found !== true) {
       return { resolved: false, replayed: false, reason: "TASK_NOT_FOUND" };
     }
+    const completionReview = ledgerReceipt.completionReview;
+    const completionReviewValid = ledgerReceipt.state !== "COMPLETED" || (
+      completionReview && typeof completionReview === "object" &&
+      !Array.isArray(completionReview) &&
+      typeof completionReview.reviewRequestId === "string" && completionReview.reviewRequestId.length > 0 &&
+      typeof completionReview.completionReviewReceiptId === "string" && completionReview.completionReviewReceiptId.length > 0 &&
+      ["SUPPORTED", "PROVISIONALLY_SUPPORTED"].includes(completionReview.reviewOutcome) &&
+      typeof completionReview.reviewReportDigest === "string" && /^[a-f0-9]{64}$/.test(completionReview.reviewReportDigest) &&
+      typeof completionReview.reviewerId === "string" && completionReview.reviewerId.length > 0 &&
+      typeof completionReview.reviewerJti === "string" && completionReview.reviewerJti.length > 0 &&
+      typeof completionReview.reviewerKeyId === "string" && completionReview.reviewerKeyId.length > 0 &&
+      completionReview.reviewerRole === "reviewer" &&
+      completionReview.reviewerOperation === "submitCompletionReview" &&
+      Number.isSafeInteger(completionReview.reviewerIssuedAt) &&
+      Number.isSafeInteger(completionReview.reviewerExpiresAt) &&
+      completionReview.reviewerExpiresAt > completionReview.reviewerIssuedAt &&
+      Number.isSafeInteger(completionReview.reviewerConsumedAt) &&
+      completionReview.reviewerConsumedAt >= completionReview.reviewerIssuedAt - 5 &&
+      completionReview.reviewerConsumedAt <= completionReview.reviewerExpiresAt + 5 &&
+      typeof completionReview.reviewerAssertionDigest === "string" && /^[a-f0-9]{64}$/.test(completionReview.reviewerAssertionDigest) &&
+      Number.isSafeInteger(completionReview.reviewerLeaseGeneration) && completionReview.reviewerLeaseGeneration > 0 &&
+      typeof completionReview.commitSha === "string" && /^[a-f0-9]{40}$/.test(completionReview.commitSha) &&
+      typeof completionReview.evidenceDigest === "string" && /^[a-f0-9]{64}$/.test(completionReview.evidenceDigest) &&
+      typeof completionReview.policyVersion === "string" && completionReview.policyVersion.length > 0 &&
+      (completionReview.reviewOutcome === "PROVISIONALLY_SUPPORTED"
+        ? completionReview.provisionalCompletionAuthorized === true &&
+          completionReview.provisionalCompletionPolicyVersion === completionReview.policyVersion
+        : completionReview.provisionalCompletionAuthorized === false &&
+          completionReview.provisionalCompletionPolicyVersion === "") &&
+      Number.isSafeInteger(completionReview.taskVersionBefore) &&
+      Number.isSafeInteger(completionReview.taskVersionAfter) &&
+      completionReview.taskVersionBefore > 0 &&
+      completionReview.taskVersionAfter === completionReview.taskVersionBefore + 1 &&
+      Number.isSafeInteger(completionReview.reviewReceiptCreatedAt) &&
+      completionReview.reviewReceiptCreatedAt > 0
+    );
     if (ledgerReceipt.valid !== true ||
-        ledgerReceipt.receiptVersion !== 1 ||
+        ledgerReceipt.receiptVersion !== 2 ||
         ledgerReceipt.taskId !== root.task_id ||
         ledgerReceipt.tenantId !== tenantId ||
-        ledgerReceipt.projectId !== root.project_id) {
+        ledgerReceipt.projectId !== root.project_id ||
+        !completionReviewValid) {
       return {
         resolved: false,
         replayed: false,
@@ -1589,7 +1626,7 @@ export class TenantRegistry extends DurableObject {
       };
     }
     const receiptPayload = {
-      receiptVersion: 1,
+      receiptVersion: 2,
       taskId: ledgerReceipt.taskId,
       tenantId: ledgerReceipt.tenantId,
       projectId: ledgerReceipt.projectId,
@@ -1600,6 +1637,7 @@ export class TenantRegistry extends DurableObject {
       admissionJti: ledgerReceipt.admissionJti,
       taskDigest: ledgerReceipt.taskDigest,
       grantDigest: ledgerReceipt.grantDigest,
+      completionReview,
     };
     if (ledgerReceipt.receiptDigest !== await sha256Canonical(receiptPayload)) {
       return {

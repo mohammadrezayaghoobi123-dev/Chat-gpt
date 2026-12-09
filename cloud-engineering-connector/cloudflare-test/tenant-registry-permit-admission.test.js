@@ -152,6 +152,26 @@ async function installLedgerReceipt(stub, receipt) {
   });
 }
 
+
+async function installDirectoryOperationReceipt(stub, receipt) {
+  await runInDurableObject(stub, instance => {
+    instance.env.TENANT_DIRECTORY = {
+      idFromName: tenantId => tenantId,
+      get: () => ({
+        getRegistryOperationReceipt: async request => {
+          expect(request).toEqual({
+            operationId: receipt.operationId,
+            tenantId: receipt.tenantId,
+            environment: receipt.environment,
+            requestDigest: receipt.requestDigest,
+          });
+          return receipt;
+        },
+      }),
+    };
+  });
+}
+
 async function admissionCounts(stub, tenantId) {
   return runInDurableObject(stub, instance => {
     const row = instance.ctx.storage.sql.exec(
@@ -328,6 +348,55 @@ describe("TenantRegistry permit admission fence", () => {
       receipts: 1,
       resolutionReceipts: 0,
       locks: 1,
+    });
+  });
+
+  it("does not release the scope from a Ledger completion while the Directory operation is non-terminal", async () => {
+    const stub = env.TENANT_REGISTRY.get(env.TENANT_REGISTRY.idFromName("permit-directory-not-terminal"));
+    await setupTenant(stub, "tenant-directory-not-terminal");
+    const admission = await reserve(stub, {
+      tenantId: "tenant-directory-not-terminal",
+      taskId: "task-directory-not-terminal",
+      permitJti: "esp-directory-not-terminal",
+    });
+    const ledgerReceipt = await makeLedgerReceipt({
+      tenantId: "tenant-directory-not-terminal",
+      taskId: "task-directory-not-terminal",
+    });
+    await installLedgerReceipt(stub, ledgerReceipt);
+    await installDirectoryOperationReceipt(stub, {
+      found: true,
+      valid: true,
+      terminal: false,
+      environment: "staging",
+      tenantId: "tenant-directory-not-terminal",
+      operationId: admission.operationId,
+      requestDigest,
+      operationState: "ACCEPTED",
+      outboxState: "READY",
+      attemptNumber: 1,
+      eventId: "directory-acceptance-event-001",
+      eventRevision: 1,
+    });
+
+    const result = await stub.resolvePermitAdmission({
+      tenantId: "tenant-directory-not-terminal",
+      operationType: "execution_start",
+      schedulerNamespace: "scheduler-default",
+      scheduledWindow: "window-001",
+    });
+
+    expect(result).toMatchObject({
+      resolved: false,
+      replayed: false,
+      reason: "DIRECTORY_OPERATION_NOT_TERMINAL",
+      operationState: "ACCEPTED",
+      outboxState: "READY",
+    });
+    expect(await admissionCounts(stub, "tenant-directory-not-terminal")).toMatchObject({
+      roots: 1,
+      locks: 1,
+      resolutionReceipts: 0,
     });
   });
 

@@ -255,6 +255,37 @@ class GitleaksNecessityContractTests(unittest.TestCase):
             reparsed = tomllib.loads(output.read_text(encoding="utf-8"))
             self.assertEqual(reparsed, reduced)
 
+    def test_canonical_finding_identity_rejects_unsafe_paths_and_rule_ids(self):
+        from validate_gitleaks_allowlists import canonical_finding_identity
+
+        valid = {
+            "Commit": "a" * 40,
+            "File": "security/tests/example_test.py",
+            "RuleID": "generic-api-key",
+            "StartLine": 1,
+            "StartColumn": 1,
+            "EndLine": 1,
+            "EndColumn": 2,
+        }
+        self.assertIsNotNone(canonical_finding_identity(valid))
+        for unsafe_path in (
+            "../outside.txt",
+            "security/../outside.txt",
+            "/absolute/path",
+            "security\\outside.txt",
+            "security/\x00outside.txt",
+            "security/\noutside.txt",
+            "security//empty-segment.txt",
+            "./relative.txt",
+        ):
+            with self.subTest(path=repr(unsafe_path)):
+                candidate = {**valid, "File": unsafe_path}
+                self.assertIsNone(canonical_finding_identity(candidate))
+        for unsafe_rule in ("", "generic/api-key", "generic api key", "x" * 129):
+            with self.subTest(rule=unsafe_rule):
+                candidate = {**valid, "RuleID": unsafe_rule}
+                self.assertIsNone(canonical_finding_identity(candidate))
+
     def test_necessity_report_requires_exactly_twenty_seven_unique_full_coordinate_findings(self):
         manifest = [
             {

@@ -2,7 +2,7 @@ import { DurableObject } from "cloudflare:workers";
 
 const SCHEMA_VERSION = 1;
 const IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/;
-const NONCE = /^[A-Za-z0-9_-]{43}$/;
+const NONCE = /^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/;
 const SHA256 = /^[a-f0-9]{64}$/;
 
 function requireIdentifier(value, field) {
@@ -129,14 +129,20 @@ export class SecurityGateLedger extends DurableObject {
         return { accepted: false, reason: "DUPLICATE_OUTBOX_EVENT" };
       }
 
-      sql.exec(
-        "INSERT INTO security_gate_requests (request_id, delivery_id, nonce, correlation_id, payload_digest, state, claimed_run_id, claimed_run_attempt, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'ISSUED', NULL, NULL, ?, ?)",
+      const insertedRequest = sql.exec(
+        "INSERT INTO security_gate_requests (request_id, delivery_id, nonce, correlation_id, payload_digest, state, claimed_run_id, claimed_run_attempt, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'ISSUED', NULL, NULL, ?, ?) RETURNING request_id",
         requestId, deliveryId, nonce, correlationId, payloadDigest, now, now,
-      );
-      sql.exec(
-        "INSERT INTO security_gate_outbox (event_id, correlation_id, envelope_digest, status, attempts, next_attempt_at, created_at, updated_at) VALUES (?, ?, ?, 'PENDING', 0, ?, ?, ?)",
+      ).toArray();
+      if (insertedRequest.length !== 1 || insertedRequest[0].request_id !== requestId) {
+        throw new Error("Security Gate request admission did not persist exactly one row.");
+      }
+      const insertedOutbox = sql.exec(
+        "INSERT INTO security_gate_outbox (event_id, correlation_id, envelope_digest, status, attempts, next_attempt_at, created_at, updated_at) VALUES (?, ?, ?, 'PENDING', 0, ?, ?, ?) RETURNING event_id",
         eventId, correlationId, envelopeDigest, now, now, now,
-      );
+      ).toArray();
+      if (insertedOutbox.length !== 1 || insertedOutbox[0].event_id !== eventId) {
+        throw new Error("Security Gate outbox admission did not persist exactly one row.");
+      }
 
       return {
         accepted: true,
@@ -180,10 +186,13 @@ export class SecurityGateLedger extends DurableObject {
       }
       if (row.state !== "ISSUED") return { claimed: false, reason: "UNKNOWN" };
 
-      sql.exec(
-        "UPDATE security_gate_requests SET state = 'CLAIMED', claimed_run_id = ?, claimed_run_attempt = ?, updated_at = ? WHERE nonce = ? AND correlation_id = ? AND state = 'ISSUED'",
+      const updated = sql.exec(
+        "UPDATE security_gate_requests SET state = 'CLAIMED', claimed_run_id = ?, claimed_run_attempt = ?, updated_at = ? WHERE nonce = ? AND correlation_id = ? AND state = 'ISSUED' RETURNING request_id",
         runId, runAttempt, now, nonce, correlationId,
-      );
+      ).toArray();
+      if (updated.length !== 1 || updated[0].request_id !== row.request_id) {
+        return { claimed: false, reason: "UNKNOWN" };
+      }
       const claimed = sql.exec(
         "SELECT request_id, state, claimed_run_id, claimed_run_attempt FROM security_gate_requests WHERE nonce = ?",
         nonce,

@@ -171,8 +171,8 @@ describe("SecurityGateLedger admission and one-time claim", () => {
         "a".repeat(64), old + 1, old, old,
       );
       sql.exec(
-        "INSERT INTO security_gate_outbox (event_id, correlation_id, envelope_digest, status, attempts, next_attempt_at, created_at, updated_at) VALUES (?, ?, ?, 'DEAD_LETTER', 0, 0, ?, ?)",
-        "old-stale-outbox", "old-stale-correlation", "b".repeat(64), old, old,
+        "INSERT INTO security_gate_outbox (event_id, correlation_id, envelope_digest, envelope, status, attempts, next_attempt_at, created_at, updated_at) VALUES (?, ?, ?, ?, 'DEAD_LETTER', 0, 0, ?, ?)",
+        "old-stale-outbox", "old-stale-correlation", "b".repeat(64), "mbtg1.test.payload.signature", old, old,
       );
       sql.exec(
         "INSERT INTO security_gate_requests (request_id, delivery_id, nonce, correlation_id, payload_digest, state, claimed_run_id, claimed_run_attempt, expires_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'CLAIMED', ?, 1, ?, ?, ?)",
@@ -180,8 +180,8 @@ describe("SecurityGateLedger admission and one-time claim", () => {
         "c".repeat(64), "run-preserve", old + 1, old, old,
       );
       sql.exec(
-        "INSERT INTO security_gate_outbox (event_id, correlation_id, envelope_digest, status, attempts, next_attempt_at, created_at, updated_at) VALUES (?, ?, ?, 'DISPATCHED', 1, 0, ?, ?)",
-        "old-claimed-outbox", "old-claimed-correlation", "d".repeat(64), old, old,
+        "INSERT INTO security_gate_outbox (event_id, correlation_id, envelope_digest, envelope, status, attempts, next_attempt_at, created_at, updated_at) VALUES (?, ?, ?, ?, 'DISPATCHED', 1, 0, ?, ?)",
+        "old-claimed-outbox", "old-claimed-correlation", "d".repeat(64), "mbtg1.test.payload.signature", old, old,
       );
       expect(instance.pruneStale()).toEqual({ pruned: 1 });
       expect(sql.exec("SELECT request_id FROM security_gate_requests ORDER BY request_id").toArray())
@@ -241,10 +241,11 @@ describe("SecurityGateLedger admission and one-time claim", () => {
             Date.now(),
           );
           sql.exec(
-            "INSERT INTO security_gate_outbox (event_id, correlation_id, envelope_digest, status, attempts, next_attempt_at, created_at, updated_at) VALUES (?, ?, ?, 'DEAD_LETTER', 0, 0, 1, ?)",
+            "INSERT INTO security_gate_outbox (event_id, correlation_id, envelope_digest, envelope, status, attempts, next_attempt_at, created_at, updated_at) VALUES (?, ?, ?, ?, 'DEAD_LETTER', 0, 0, 1, ?)",
             "retained-outbox-" + suffix,
             correlationId,
             "b".repeat(64),
+            "mbtg1.test.payload.signature",
             Date.now(),
           );
         }

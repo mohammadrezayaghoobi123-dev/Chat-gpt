@@ -7,6 +7,8 @@ const SHA256 = /^[a-f0-9]{64}$/;
 const MAX_UNRESOLVED_REQUESTS = 1_000;
 const MAX_RETAINED_REQUESTS = 10_000;
 const MAX_REQUEST_TTL_MS = 15 * 60 * 1000;
+const STALE_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
+const STALE_PRUNE_BATCH_SIZE = 100;
 
 function requireIdentifier(value, field) {
   if (typeof value !== "string" || !IDENTIFIER.test(value)) {
@@ -27,6 +29,38 @@ function requireDigest(value, field) {
     throw new TypeError(field + " must be a lowercase SHA-256 digest.");
   }
   return value;
+}
+
+function pruneStaleInTransaction(sql, now) {
+  const cutoff = now - STALE_RETENTION_MS;
+  if (cutoff < 1) return 0;
+
+  const staleRows = sql.exec(
+    "SELECT request_id, correlation_id FROM security_gate_requests WHERE state = 'STALE' AND updated_at <= ? ORDER BY updated_at, request_id LIMIT ?",
+    cutoff,
+    STALE_PRUNE_BATCH_SIZE,
+  ).toArray();
+
+  for (const row of staleRows) {
+    const deletedOutbox = sql.exec(
+      "DELETE FROM security_gate_outbox WHERE correlation_id = ? RETURNING event_id",
+      row.correlation_id,
+    ).toArray();
+    if (deletedOutbox.length > 1) {
+      throw new Error("Security Gate retention found multiple outbox rows for one request.");
+    }
+
+    const deletedRequest = sql.exec(
+      "DELETE FROM security_gate_requests WHERE request_id = ? AND state = 'STALE' AND updated_at <= ? RETURNING request_id",
+      row.request_id,
+      cutoff,
+    ).toArray();
+    if (deletedRequest.length !== 1 || deletedRequest[0].request_id !== row.request_id) {
+      throw new Error("Security Gate stale tombstone retention did not delete exactly one request.");
+    }
+  }
+
+  return staleRows.length;
 }
 
 export class SecurityGateLedger extends DurableObject {
@@ -121,6 +155,7 @@ export class SecurityGateLedger extends DurableObject {
     const sql = this.ctx.storage.sql;
 
     return this.ctx.storage.transactionSync(() => {
+      pruneStaleInTransaction(sql, now);
       if (sql.exec("SELECT 1 FROM security_gate_requests WHERE request_id = ?", requestId).toArray().length) {
         return { accepted: false, reason: "DUPLICATE_REQUEST" };
       }
@@ -244,6 +279,14 @@ export class SecurityGateLedger extends DurableObject {
       if (claimed?.state === "CLAIMED") return { claimed: false, reason: "REPLAY" };
       return { claimed: false, reason: "UNKNOWN" };
     });
+  }
+
+  pruneStale() {
+    const now = Date.now();
+    const sql = this.ctx.storage.sql;
+    return this.ctx.storage.transactionSync(() => ({
+      pruned: pruneStaleInTransaction(sql, now),
+    }));
   }
 
   ping() {

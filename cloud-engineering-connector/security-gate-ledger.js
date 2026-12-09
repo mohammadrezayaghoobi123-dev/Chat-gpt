@@ -9,6 +9,11 @@ const MAX_RETAINED_REQUESTS = 10_000;
 const MAX_REQUEST_TTL_MS = 15 * 60 * 1000;
 const STALE_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 const STALE_PRUNE_BATCH_SIZE = 100;
+const MAX_OUTBOX_ATTEMPTS = 8;
+const MAX_OUTBOX_LEASE_MS = 5 * 60 * 1000;
+const MAX_RETRY_DELAY_MS = 24 * 60 * 60 * 1000;
+const RETRY_BASE_DELAY_MS = 60 * 1000;
+const ERROR_CODE = /^[A-Z0-9_]{1,64}$/;
 
 function requireIdentifier(value, field) {
   if (typeof value !== "string" || !IDENTIFIER.test(value)) {
@@ -116,8 +121,12 @@ export class SecurityGateLedger extends DurableObject {
             event_id TEXT PRIMARY KEY,
             correlation_id TEXT NOT NULL UNIQUE REFERENCES security_gate_requests(correlation_id) ON DELETE RESTRICT,
             envelope_digest TEXT NOT NULL CHECK(length(envelope_digest) = 64),
-            status TEXT NOT NULL CHECK(status IN ('PENDING','RETRY_WAIT','DISPATCHED','DEAD_LETTER')),
-            attempts INTEGER NOT NULL DEFAULT 0 CHECK(attempts >= 0),
+            envelope TEXT NOT NULL CHECK(length(envelope) BETWEEN 1 AND 24576),
+            status TEXT NOT NULL CHECK(status IN ('PENDING','LEASED','RETRY_WAIT','DISPATCHED','DEAD_LETTER')),
+            attempts INTEGER NOT NULL DEFAULT 0 CHECK(attempts >= 0 AND attempts <= 8),
+            lease_owner TEXT,
+            lease_generation INTEGER NOT NULL DEFAULT 0 CHECK(lease_generation >= 0),
+            lease_until INTEGER NOT NULL DEFAULT 0 CHECK(lease_until >= 0),
             next_attempt_at INTEGER NOT NULL CHECK(next_attempt_at >= 0),
             created_at INTEGER NOT NULL CHECK(created_at > 0),
             updated_at INTEGER NOT NULL CHECK(updated_at > 0),
@@ -147,6 +156,11 @@ export class SecurityGateLedger extends DurableObject {
     const payloadDigest = requireDigest(input.payloadDigest, "payloadDigest");
     const eventId = requireIdentifier(input.eventId, "eventId");
     const envelopeDigest = requireDigest(input.envelopeDigest, "envelopeDigest");
+    if (typeof input.envelope !== "string" || input.envelope.length < 1 ||
+        new TextEncoder().encode(input.envelope).byteLength > 24 * 1024) {
+      throw new TypeError("envelope must be a non-empty bounded signed transport of at most 24 KiB.");
+    }
+    const envelope = input.envelope;
     const now = Date.now();
     const expiresAt = input.expiresAt;
     if (!Number.isSafeInteger(expiresAt) || expiresAt <= now || expiresAt > now + MAX_REQUEST_TTL_MS) {
@@ -192,8 +206,8 @@ export class SecurityGateLedger extends DurableObject {
         throw new Error("Security Gate request admission did not persist exactly one row.");
       }
       const insertedOutbox = sql.exec(
-        "INSERT INTO security_gate_outbox (event_id, correlation_id, envelope_digest, status, attempts, next_attempt_at, created_at, updated_at) VALUES (?, ?, ?, 'PENDING', 0, ?, ?, ?) RETURNING event_id",
-        eventId, correlationId, envelopeDigest, now, now, now,
+        "INSERT INTO security_gate_outbox (event_id, correlation_id, envelope_digest, envelope, status, attempts, lease_owner, lease_generation, lease_until, next_attempt_at, created_at, updated_at) VALUES (?, ?, ?, ?, 'PENDING', 0, NULL, 0, 0, ?, ?, ?) RETURNING event_id",
+        eventId, correlationId, envelopeDigest, envelope, now, now, now,
       ).toArray();
       if (insertedOutbox.length !== 1 || insertedOutbox[0].event_id !== eventId) {
         throw new Error("Security Gate outbox admission did not persist exactly one row.");
@@ -278,6 +292,145 @@ export class SecurityGateLedger extends DurableObject {
       }
       if (claimed?.state === "CLAIMED") return { claimed: false, reason: "REPLAY" };
       return { claimed: false, reason: "UNKNOWN" };
+    });
+  }
+
+  leaseOutbox(input) {
+    if (!input || typeof input !== "object" || Array.isArray(input)) {
+      throw new TypeError("outbox lease input must be an object.");
+    }
+    const workerId = requireIdentifier(input.workerId, "workerId");
+    const now = Date.now();
+    const sql = this.ctx.storage.sql;
+
+    return this.ctx.storage.transactionSync(() => {
+      const expiredRequests = sql.exec(
+        "UPDATE security_gate_requests SET state = 'STALE', updated_at = ? WHERE state = 'ISSUED' AND expires_at <= ? RETURNING correlation_id",
+        now, now,
+      ).toArray();
+      if (expiredRequests.length) {
+        sql.exec(
+          "UPDATE security_gate_outbox SET status = 'DEAD_LETTER', lease_owner = NULL, lease_until = 0, updated_at = ? WHERE status IN ('PENDING','LEASED','RETRY_WAIT') AND correlation_id IN (SELECT correlation_id FROM security_gate_requests WHERE state = 'STALE')",
+          now,
+        );
+      }
+
+      const candidate = sql.exec(
+        "SELECT outbox.event_id, outbox.correlation_id, outbox.envelope, outbox.envelope_digest, outbox.attempts, outbox.lease_generation, request.request_id, request.expires_at FROM security_gate_outbox AS outbox JOIN security_gate_requests AS request ON request.correlation_id = outbox.correlation_id WHERE request.state = 'ISSUED' AND request.expires_at > ? AND ((outbox.status IN ('PENDING','RETRY_WAIT') AND outbox.next_attempt_at <= ?) OR (outbox.status = 'LEASED' AND outbox.lease_until <= ?)) ORDER BY outbox.next_attempt_at, outbox.created_at, outbox.event_id LIMIT 1",
+        now, now, now,
+      ).toArray()[0];
+
+      if (!candidate) return { leased: false, reason: "NO_DUE_EVENT" };
+      if (candidate.attempts >= MAX_OUTBOX_ATTEMPTS) {
+        sql.exec(
+          "UPDATE security_gate_outbox SET status = 'DEAD_LETTER', lease_owner = NULL, lease_until = 0, updated_at = ? WHERE event_id = ? AND status IN ('PENDING','LEASED','RETRY_WAIT')",
+          now, candidate.event_id,
+        );
+        return { leased: false, reason: "MAX_ATTEMPTS" };
+      }
+
+      const leaseGeneration = candidate.lease_generation + 1;
+      const leaseUntil = Math.min(now + MAX_OUTBOX_LEASE_MS, candidate.expires_at);
+      const leased = sql.exec(
+        "UPDATE security_gate_outbox SET status = 'LEASED', attempts = attempts + 1, lease_owner = ?, lease_generation = ?, lease_until = ?, updated_at = ? WHERE event_id = ? AND ((status IN ('PENDING','RETRY_WAIT') AND next_attempt_at <= ?) OR (status = 'LEASED' AND lease_until <= ?)) AND EXISTS (SELECT 1 FROM security_gate_requests WHERE correlation_id = ? AND state = 'ISSUED' AND expires_at > ?) RETURNING event_id",
+        workerId, leaseGeneration, leaseUntil, now, candidate.event_id, now, now,
+        candidate.correlation_id, now,
+      ).toArray();
+      if (leased.length !== 1 || leased[0].event_id !== candidate.event_id) {
+        return { leased: false, reason: "UNKNOWN" };
+      }
+
+      return {
+        leased: true,
+        eventId: candidate.event_id,
+        correlationId: candidate.correlation_id,
+        requestId: candidate.request_id,
+        envelope: candidate.envelope,
+        envelopeDigest: candidate.envelope_digest,
+        attempts: candidate.attempts + 1,
+        leaseOwner: workerId,
+        leaseGeneration,
+        leaseUntil,
+      };
+    });
+  }
+
+  recordOutboxDispatchResult(input) {
+    if (!input || typeof input !== "object" || Array.isArray(input)) {
+      throw new TypeError("outbox result input must be an object.");
+    }
+    const eventId = requireIdentifier(input.eventId, "eventId");
+    const leaseOwner = requireIdentifier(input.leaseOwner, "leaseOwner");
+    if (!Number.isSafeInteger(input.leaseGeneration) || input.leaseGeneration < 1) {
+      throw new TypeError("leaseGeneration must be a positive safe integer.");
+    }
+    const leaseGeneration = input.leaseGeneration;
+    if (!["DISPATCHED", "TRANSIENT_FAILURE", "PERMANENT_FAILURE"].includes(input.outcome)) {
+      throw new TypeError("outcome must be a supported dispatch result.");
+    }
+    const outcome = input.outcome;
+    const errorCode = input.errorCode ?? null;
+    if (errorCode !== null && (typeof errorCode !== "string" || !ERROR_CODE.test(errorCode))) {
+      throw new TypeError("errorCode must be a bounded uppercase code.");
+    }
+    const now = Date.now();
+    const sql = this.ctx.storage.sql;
+
+    return this.ctx.storage.transactionSync(() => {
+      const row = sql.exec(
+        "SELECT event_id, correlation_id, attempts FROM security_gate_outbox WHERE event_id = ? AND status = 'LEASED' AND lease_owner = ? AND lease_generation = ?",
+        eventId, leaseOwner, leaseGeneration,
+      ).toArray()[0];
+      if (!row) return { recorded: false, reason: "LEASE_MISMATCH" };
+
+      const request = sql.exec(
+        "SELECT state, expires_at FROM security_gate_requests WHERE correlation_id = ?",
+        row.correlation_id,
+      ).toArray()[0];
+      if (!request || request.state !== "ISSUED" || request.expires_at <= now) {
+        if (request?.state === "ISSUED") {
+          sql.exec(
+            "UPDATE security_gate_requests SET state = 'STALE', updated_at = ? WHERE correlation_id = ? AND state = 'ISSUED' RETURNING request_id",
+            now, row.correlation_id,
+          ).toArray();
+        }
+        sql.exec(
+          "UPDATE security_gate_outbox SET status = 'DEAD_LETTER', lease_owner = NULL, lease_until = 0, updated_at = ? WHERE event_id = ? AND status = 'LEASED' AND lease_owner = ? AND lease_generation = ? RETURNING event_id",
+          now, eventId, leaseOwner, leaseGeneration,
+        ).toArray();
+        return { recorded: false, reason: "STALE" };
+      }
+
+      let status;
+      let nextAttemptAt = 0;
+      let storedErrorCode = errorCode;
+      if (outcome === "DISPATCHED") {
+        status = "DISPATCHED";
+        storedErrorCode = null;
+      } else if (outcome === "PERMANENT_FAILURE" || row.attempts >= MAX_OUTBOX_ATTEMPTS) {
+        status = "DEAD_LETTER";
+      } else {
+        status = "RETRY_WAIT";
+        const delay = Math.min(
+          RETRY_BASE_DELAY_MS * (2 ** Math.max(0, row.attempts - 1)),
+          MAX_RETRY_DELAY_MS,
+        );
+        nextAttemptAt = Math.min(now + delay, now + MAX_RETRY_DELAY_MS);
+      }
+
+      const updated = sql.exec(
+        "UPDATE security_gate_outbox SET status = ?, lease_owner = NULL, lease_until = 0, next_attempt_at = ?, last_error_code = ?, updated_at = ? WHERE event_id = ? AND status = 'LEASED' AND lease_owner = ? AND lease_generation = ? RETURNING event_id",
+        status, nextAttemptAt, storedErrorCode, now, eventId, leaseOwner, leaseGeneration,
+      ).toArray();
+      if (updated.length !== 1 || updated[0].event_id !== eventId) {
+        return { recorded: false, reason: "LEASE_MISMATCH" };
+      }
+      return {
+        recorded: true,
+        status,
+        attempts: row.attempts,
+        nextAttemptAt: status === "RETRY_WAIT" ? nextAttemptAt : null,
+      };
     });
   }
 

@@ -4,6 +4,9 @@ const SCHEMA_VERSION = 1;
 const IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/;
 const NONCE = /^[a-f0-9]{64}$/;
 const SHA256 = /^[a-f0-9]{64}$/;
+const MAX_UNRESOLVED_REQUESTS = 1_000;
+const MAX_RETAINED_REQUESTS = 10_000;
+const MAX_REQUEST_TTL_MS = 15 * 60 * 1000;
 
 function requireIdentifier(value, field) {
   if (typeof value !== "string" || !IDENTIFIER.test(value)) {
@@ -60,9 +63,10 @@ export class SecurityGateLedger extends DurableObject {
             nonce TEXT NOT NULL UNIQUE,
             correlation_id TEXT NOT NULL UNIQUE,
             payload_digest TEXT NOT NULL CHECK(length(payload_digest) = 64),
-            state TEXT NOT NULL CHECK(state IN ('ISSUED','CLAIMED','UNKNOWN','REJECTED')),
+            state TEXT NOT NULL CHECK(state IN ('ISSUED','CLAIMED','UNKNOWN','REJECTED','STALE')),
             claimed_run_id TEXT,
             claimed_run_attempt INTEGER,
+            expires_at INTEGER NOT NULL CHECK(expires_at > created_at),
             created_at INTEGER NOT NULL CHECK(created_at > 0),
             updated_at INTEGER NOT NULL CHECK(updated_at > 0),
             CHECK(
@@ -110,6 +114,10 @@ export class SecurityGateLedger extends DurableObject {
     const eventId = requireIdentifier(input.eventId, "eventId");
     const envelopeDigest = requireDigest(input.envelopeDigest, "envelopeDigest");
     const now = Date.now();
+    const expiresAt = input.expiresAt;
+    if (!Number.isSafeInteger(expiresAt) || expiresAt <= now || expiresAt > now + MAX_REQUEST_TTL_MS) {
+      throw new TypeError("expiresAt must be in the future and no more than 15 minutes after issuance.");
+    }
     const sql = this.ctx.storage.sql;
 
     return this.ctx.storage.transactionSync(() => {
@@ -128,10 +136,22 @@ export class SecurityGateLedger extends DurableObject {
       if (sql.exec("SELECT 1 FROM security_gate_outbox WHERE event_id = ?", eventId).toArray().length) {
         return { accepted: false, reason: "DUPLICATE_OUTBOX_EVENT" };
       }
+      const unresolvedCount = sql.exec(
+        "SELECT COUNT(*) AS count FROM security_gate_requests WHERE state IN ('ISSUED','CLAIMED','UNKNOWN')",
+      ).toArray()[0].count;
+      if (unresolvedCount >= MAX_UNRESOLVED_REQUESTS) {
+        return { accepted: false, reason: "UNRESOLVED_CAPACITY" };
+      }
+      const retainedCount = sql.exec(
+        "SELECT COUNT(*) AS count FROM security_gate_requests",
+      ).toArray()[0].count;
+      if (retainedCount >= MAX_RETAINED_REQUESTS) {
+        return { accepted: false, reason: "RETAINED_CAPACITY" };
+      }
 
       const insertedRequest = sql.exec(
-        "INSERT INTO security_gate_requests (request_id, delivery_id, nonce, correlation_id, payload_digest, state, claimed_run_id, claimed_run_attempt, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'ISSUED', NULL, NULL, ?, ?) RETURNING request_id",
-        requestId, deliveryId, nonce, correlationId, payloadDigest, now, now,
+        "INSERT INTO security_gate_requests (request_id, delivery_id, nonce, correlation_id, payload_digest, state, claimed_run_id, claimed_run_attempt, expires_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'ISSUED', NULL, NULL, ?, ?, ?) RETURNING request_id",
+        requestId, deliveryId, nonce, correlationId, payloadDigest, expiresAt, now, now,
       ).toArray();
       if (insertedRequest.length !== 1 || insertedRequest[0].request_id !== requestId) {
         throw new Error("Security Gate request admission did not persist exactly one row.");
@@ -170,13 +190,32 @@ export class SecurityGateLedger extends DurableObject {
 
     return this.ctx.storage.transactionSync(() => {
       const row = sql.exec(
-        "SELECT request_id, correlation_id, state, claimed_run_id, claimed_run_attempt FROM security_gate_requests WHERE nonce = ?",
+        "SELECT request_id, correlation_id, state, claimed_run_id, claimed_run_attempt, expires_at FROM security_gate_requests WHERE nonce = ?",
         nonce,
       ).toArray()[0];
 
       if (!row) return { claimed: false, reason: "UNKNOWN_REQUEST" };
       if (row.correlation_id !== correlationId) {
         return { claimed: false, reason: "CLAIM_BINDING_MISMATCH" };
+      }
+      if (row.expires_at <= now) {
+        if (row.state === "ISSUED") {
+          const stale = sql.exec(
+            "UPDATE security_gate_requests SET state = 'STALE', updated_at = ? WHERE nonce = ? AND correlation_id = ? AND state = 'ISSUED' AND expires_at <= ? RETURNING request_id",
+            now, nonce, correlationId, now,
+          ).toArray();
+          if (stale.length !== 1 || stale[0].request_id !== row.request_id) {
+            return { claimed: false, reason: "UNKNOWN" };
+          }
+          const deadLettered = sql.exec(
+            "UPDATE security_gate_outbox SET status = 'DEAD_LETTER', updated_at = ? WHERE correlation_id = ? AND status IN ('PENDING','RETRY_WAIT') RETURNING event_id",
+            now, correlationId,
+          ).toArray();
+          if (deadLettered.length > 1) {
+            throw new Error("Security Gate expiry affected more than one outbox event.");
+          }
+        }
+        return { claimed: false, reason: "STALE" };
       }
       if (row.state === "CLAIMED") {
         if (row.claimed_run_id === runId && row.claimed_run_attempt === runAttempt) {

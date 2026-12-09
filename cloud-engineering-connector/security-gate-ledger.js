@@ -1,6 +1,30 @@
 import { DurableObject } from "cloudflare:workers";
 
 const SCHEMA_VERSION = 1;
+const IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/;
+const NONCE = /^[A-Za-z0-9_-]{43}$/;
+const SHA256 = /^[a-f0-9]{64}$/;
+
+function requireIdentifier(value, field) {
+  if (typeof value !== "string" || !IDENTIFIER.test(value)) {
+    throw new TypeError(field + " must be a bounded identifier.");
+  }
+  return value;
+}
+
+function requireNonce(value) {
+  if (typeof value !== "string" || !NONCE.test(value)) {
+    throw new TypeError("nonce must be a 32-byte base64url value.");
+  }
+  return value;
+}
+
+function requireDigest(value, field) {
+  if (typeof value !== "string" || !SHA256.test(value)) {
+    throw new TypeError(field + " must be a lowercase SHA-256 digest.");
+  }
+  return value;
+}
 
 export class SecurityGateLedger extends DurableObject {
   constructor(ctx, env) {
@@ -72,6 +96,106 @@ export class SecurityGateLedger extends DurableObject {
     });
 
     return SCHEMA_VERSION;
+  }
+
+  issueRequest(input) {
+    if (!input || typeof input !== "object" || Array.isArray(input)) {
+      throw new TypeError("request input must be an object.");
+    }
+    const requestId = requireIdentifier(input.requestId, "requestId");
+    const deliveryId = requireIdentifier(input.deliveryId, "deliveryId");
+    const nonce = requireNonce(input.nonce);
+    const correlationId = requireIdentifier(input.correlationId, "correlationId");
+    const payloadDigest = requireDigest(input.payloadDigest, "payloadDigest");
+    const eventId = requireIdentifier(input.eventId, "eventId");
+    const envelopeDigest = requireDigest(input.envelopeDigest, "envelopeDigest");
+    const now = Date.now();
+    const sql = this.ctx.storage.sql;
+
+    return this.ctx.storage.transactionSync(() => {
+      if (sql.exec("SELECT 1 FROM security_gate_requests WHERE request_id = ?", requestId).toArray().length) {
+        return { accepted: false, reason: "DUPLICATE_REQUEST" };
+      }
+      if (sql.exec("SELECT 1 FROM security_gate_requests WHERE delivery_id = ?", deliveryId).toArray().length) {
+        return { accepted: false, reason: "DUPLICATE_DELIVERY" };
+      }
+      if (sql.exec("SELECT 1 FROM security_gate_requests WHERE nonce = ?", nonce).toArray().length) {
+        return { accepted: false, reason: "DUPLICATE_NONCE" };
+      }
+      if (sql.exec("SELECT 1 FROM security_gate_requests WHERE correlation_id = ?", correlationId).toArray().length) {
+        return { accepted: false, reason: "DUPLICATE_CORRELATION" };
+      }
+      if (sql.exec("SELECT 1 FROM security_gate_outbox WHERE event_id = ?", eventId).toArray().length) {
+        return { accepted: false, reason: "DUPLICATE_OUTBOX_EVENT" };
+      }
+
+      sql.exec(
+        "INSERT INTO security_gate_requests (request_id, delivery_id, nonce, correlation_id, payload_digest, state, claimed_run_id, claimed_run_attempt, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'ISSUED', NULL, NULL, ?, ?)",
+        requestId, deliveryId, nonce, correlationId, payloadDigest, now, now,
+      );
+      sql.exec(
+        "INSERT INTO security_gate_outbox (event_id, correlation_id, envelope_digest, status, attempts, next_attempt_at, created_at, updated_at) VALUES (?, ?, ?, 'PENDING', 0, ?, ?, ?)",
+        eventId, correlationId, envelopeDigest, now, now, now,
+      );
+
+      return {
+        accepted: true,
+        status: "ISSUED",
+        requestId,
+        correlationId,
+        outboxEventId: eventId,
+      };
+    });
+  }
+
+  claimRequest(input) {
+    if (!input || typeof input !== "object" || Array.isArray(input)) {
+      throw new TypeError("claim input must be an object.");
+    }
+    const nonce = requireNonce(input.nonce);
+    const correlationId = requireIdentifier(input.correlationId, "correlationId");
+    const runId = requireIdentifier(input.runId, "runId");
+    if (!Number.isSafeInteger(input.runAttempt) || input.runAttempt < 1 || input.runAttempt > 1000) {
+      throw new TypeError("runAttempt must be a positive bounded integer.");
+    }
+    const runAttempt = input.runAttempt;
+    const now = Date.now();
+    const sql = this.ctx.storage.sql;
+
+    return this.ctx.storage.transactionSync(() => {
+      const row = sql.exec(
+        "SELECT request_id, correlation_id, state, claimed_run_id, claimed_run_attempt FROM security_gate_requests WHERE nonce = ?",
+        nonce,
+      ).toArray()[0];
+
+      if (!row) return { claimed: false, reason: "UNKNOWN_REQUEST" };
+      if (row.correlation_id !== correlationId) {
+        return { claimed: false, reason: "CLAIM_BINDING_MISMATCH" };
+      }
+      if (row.state === "CLAIMED") {
+        if (row.claimed_run_id === runId && row.claimed_run_attempt === runAttempt) {
+          return { claimed: true, idempotent: true, requestId: row.request_id };
+        }
+        return { claimed: false, reason: "REPLAY" };
+      }
+      if (row.state !== "ISSUED") return { claimed: false, reason: "UNKNOWN" };
+
+      sql.exec(
+        "UPDATE security_gate_requests SET state = 'CLAIMED', claimed_run_id = ?, claimed_run_attempt = ?, updated_at = ? WHERE nonce = ? AND correlation_id = ? AND state = 'ISSUED'",
+        runId, runAttempt, now, nonce, correlationId,
+      );
+      const claimed = sql.exec(
+        "SELECT request_id, state, claimed_run_id, claimed_run_attempt FROM security_gate_requests WHERE nonce = ?",
+        nonce,
+      ).toArray()[0];
+      if (claimed?.state === "CLAIMED" &&
+          claimed.claimed_run_id === runId &&
+          claimed.claimed_run_attempt === runAttempt) {
+        return { claimed: true, idempotent: false, requestId: claimed.request_id };
+      }
+      if (claimed?.state === "CLAIMED") return { claimed: false, reason: "REPLAY" };
+      return { claimed: false, reason: "UNKNOWN" };
+    });
   }
 
   ping() {

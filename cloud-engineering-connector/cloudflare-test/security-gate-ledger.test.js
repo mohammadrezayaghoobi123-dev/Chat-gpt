@@ -130,9 +130,9 @@ describe("SecurityGateLedger admission and one-time claim", () => {
   it("rejects non-hex 32-byte nonces before writing state", async () => {
     const ledger = ledgerFor("security-gate-nonce-canonicality");
     await runInDurableObject(ledger, async instance => {
-      expect(() => instance.issueRequest(requestInput({
+      await expect(Promise.resolve().then(() => instance.issueRequest(requestInput({
         nonce: "g".repeat(64),
-      }))).toThrow(/nonce/i);
+      })))).rejects.toThrow(/nonce/i);
       expect(instance.ctx.storage.sql
         .exec("SELECT COUNT(*) AS count FROM security_gate_requests")
         .toArray()[0].count).toBe(0);
@@ -145,12 +145,12 @@ describe("SecurityGateLedger admission and one-time claim", () => {
   it("rejects expired or overlong signed-request validity windows", async () => {
     const ledger = ledgerFor("security-gate-expiry-admission");
     await runInDurableObject(ledger, async instance => {
-      expect(() => instance.issueRequest(requestInput({
+      await expect(Promise.resolve().then(() => instance.issueRequest(requestInput({
         expiresAt: Date.now() - 1,
-      }))).toThrow(/expiresAt/i);
-      expect(() => instance.issueRequest(requestInput({
+      })))).rejects.toThrow(/expiresAt/i);
+      await expect(Promise.resolve().then(() => instance.issueRequest(requestInput({
         expiresAt: Date.now() + 16 * 60 * 1000,
-      }))).toThrow(/expiresAt/i);
+      })))).rejects.toThrow(/expiresAt/i);
       expect(instance.ctx.storage.sql
         .exec("SELECT COUNT(*) AS count FROM security_gate_requests")
         .toArray()[0].count).toBe(0);
@@ -211,7 +211,7 @@ describe("SecurityGateLedger admission and one-time claim", () => {
     await runInDurableObject(ledger, async instance => {
       for (let index = 0; index < 1000; index += 1) {
         const suffix = String(index);
-        const result = instance.issueRequest(requestInput({
+        const result = await instance.issueRequest(requestInput({
           requestId: "capacity-request-" + suffix,
           deliveryId: "capacity-delivery-" + suffix,
           nonce: index.toString(16).padStart(64, "0"),
@@ -220,7 +220,7 @@ describe("SecurityGateLedger admission and one-time claim", () => {
         }));
         expect(result.accepted).toBe(true);
       }
-      const denied = instance.issueRequest(requestInput({
+      const denied = await instance.issueRequest(requestInput({
         requestId: "capacity-request-overflow",
         deliveryId: "capacity-delivery-overflow",
         nonce: "f".repeat(64),
@@ -265,7 +265,7 @@ describe("SecurityGateLedger admission and one-time claim", () => {
           );
         }
       });
-      const denied = instance.issueRequest(requestInput({
+      const denied = await instance.issueRequest(requestInput({
         requestId: "retained-overflow-request",
         deliveryId: "retained-overflow-delivery",
         nonce: "f".repeat(64),

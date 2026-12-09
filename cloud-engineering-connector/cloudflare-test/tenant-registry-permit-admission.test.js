@@ -754,4 +754,94 @@ describe("TenantRegistry permit admission fence", () => {
       });
     }
   });
+
+  it("accepts the Ledger v2 completion-review receipt contract before checking Directory terminality", async () => {
+    const stub = env.TENANT_REGISTRY.get(env.TENANT_REGISTRY.idFromName("permit-ledger-v2-contract"));
+    await setupTenant(stub, "tenant-ledger-v2-contract");
+    const admission = await reserve(stub, {
+      tenantId: "tenant-ledger-v2-contract",
+      taskId: "task-ledger-v2-contract",
+      permitJti: "esp-ledger-v2-contract",
+    });
+    const completionReview = {
+      reviewRequestId: "review-request-v2",
+      completionReviewReceiptId: "review-receipt-v2",
+      reviewOutcome: "SUPPORTED",
+      reviewReportDigest: "a".repeat(64),
+      reviewerId: "reviewer-v2",
+      reviewerJti: "review-jti-v2",
+      reviewerKeyId: "reviewer-key-v2",
+      reviewerRole: "reviewer",
+      reviewerOperation: "submitCompletionReview",
+      reviewerIssuedAt: 100,
+      reviewerExpiresAt: 145,
+      reviewerConsumedAt: 110,
+      reviewerAssertionDigest: "c".repeat(64),
+      reviewerLeaseGeneration: 1,
+      commitSha: "f".repeat(40),
+      evidenceDigest: "e".repeat(64),
+      policyVersion: "completion-policy-v1",
+      provisionalCompletionAuthorized: false,
+      provisionalCompletionPolicyVersion: "",
+      taskVersionBefore: 2,
+      taskVersionAfter: 3,
+      reviewReceiptCreatedAt: 123456,
+    };
+    const payload = {
+      receiptVersion: 2,
+      taskId: "task-ledger-v2-contract",
+      tenantId: "tenant-ledger-v2-contract",
+      projectId: "project-001",
+      state: "COMPLETED",
+      version: 3,
+      updatedAt: 123456,
+      admissionId: "admission-v2",
+      admissionJti: "admission-jti-v2",
+      taskDigest: "a".repeat(64),
+      grantDigest: "b".repeat(64),
+      completionReview,
+    };
+    const receipt = {
+      found: true,
+      valid: true,
+      terminal: true,
+      ...payload,
+      receiptDigest: await sha256Canonical(payload),
+    };
+    await installLedgerReceipt(stub, receipt);
+    await installDirectoryOperationReceipt(stub, {
+      found: true,
+      valid: true,
+      terminal: false,
+      environment: "staging",
+      tenantId: "tenant-ledger-v2-contract",
+      operationId: admission.operationId,
+      requestDigest,
+      operationState: "ACCEPTED",
+      outboxState: "READY",
+      attemptNumber: 1,
+      eventId: "directory-v2-acceptance-event",
+      eventRevision: 1,
+      sourceLedgerReceiptDigest: null,
+    });
+
+    const result = await stub.resolvePermitAdmission({
+      tenantId: "tenant-ledger-v2-contract",
+      operationType: "execution_start",
+      schedulerNamespace: "scheduler-default",
+      scheduledWindow: "window-001",
+    });
+    expect(result).toMatchObject({
+      resolved: false,
+      replayed: false,
+      reason: "DIRECTORY_OPERATION_NOT_TERMINAL",
+      operationState: "ACCEPTED",
+      outboxState: "READY",
+    });
+    expect(await admissionCounts(stub, "tenant-ledger-v2-contract")).toMatchObject({
+      roots: 1,
+      locks: 1,
+      resolutionReceipts: 0,
+    });
+  });
 });

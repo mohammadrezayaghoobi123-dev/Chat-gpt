@@ -248,6 +248,50 @@ describe("TenantDirectory Registry operation acceptance", () => {
     });
   });
 
+  it("exposes a tenant-bound, integrity-checked acceptance receipt without treating it as terminal", async () => {
+    const tenantId = "tenant-registry-operation-read-receipt";
+    const { stub, keyPair } = await prepareDirectory(tenantId);
+    const prepared = await makeRegistryPermit({ keyPair, tenantId });
+    await stub.acceptRegistryOperation({
+      permit: prepared.permit,
+      operationPayload: prepared.operationPayload,
+    });
+
+    const receipt = await stub.getRegistryOperationReceipt({
+      operationId: prepared.operationId,
+      tenantId,
+      environment: "staging",
+      requestDigest: prepared.requestDigest,
+    });
+    expect(receipt).toMatchObject({
+      found: true,
+      valid: true,
+      terminal: false,
+      environment: "staging",
+      tenantId,
+      operationId: prepared.operationId,
+      requestDigest: prepared.requestDigest,
+      operationState: "ACCEPTED",
+      outboxState: "READY",
+      attemptNumber: 1,
+      eventRevision: 1,
+      sourceLedgerReceiptDigest: null,
+    });
+    expect(receipt.eventId).toBeTruthy();
+
+    const substituted = await stub.getRegistryOperationReceipt({
+      operationId: prepared.operationId,
+      tenantId,
+      environment: "staging",
+      requestDigest: "f".repeat(64),
+    });
+    expect(substituted).toMatchObject({
+      found: true,
+      valid: false,
+      terminal: false,
+    });
+  });
+
   it("returns the original accepted operation for an exact expired permit replay", async () => {
     const tenantId = "tenant-registry-operation-expired-replay";
     const { stub, keyPair } = await prepareDirectory(tenantId);

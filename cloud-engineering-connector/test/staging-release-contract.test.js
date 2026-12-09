@@ -10,6 +10,7 @@ import {
 const TARGETS = [
   ["KNOWLEDGE_STORE", "KnowledgeStore"],
   ["ORCHESTRATOR_LEDGER", "OrchestratorLedger"],
+  ["SECURITY_GATE_LEDGER", "SecurityGateLedger"],
   ["TENANT_DIRECTORY", "TenantDirectory"],
 ];
 
@@ -67,8 +68,41 @@ test("accepts only the complete expected SQLite application Durable Object set",
   assert.deepEqual(result.classes.map(item => [item.name, item.className, item.storage]), [
     ["KNOWLEDGE_STORE", "KnowledgeStore", "sqlite"],
     ["ORCHESTRATOR_LEDGER", "OrchestratorLedger", "sqlite"],
+    ["SECURITY_GATE_LEDGER", "SecurityGateLedger", "sqlite"],
     ["TENANT_DIRECTORY", "TenantDirectory", "sqlite"],
   ]);
+});
+
+test("allows only the declared not-yet-deployed SecurityGateLedger during preflight", () => {
+  const bindings = targetBindings().filter(binding => binding.name !== "SECURITY_GATE_LEDGER");
+  const inventory = targetNamespaces(bindings);
+  const result = inspectStagingDurableObjectBindings(
+    bindings,
+    inventory,
+    STAGING_WORKER_NAME,
+    { allowMissing: ["SECURITY_GATE_LEDGER"], requireExisting: true },
+  );
+  assert.equal(result.state, "existing");
+  assert.equal(result.classes.length, 3);
+
+  assert.throws(() => inspectStagingDurableObjectBindings(
+    bindings.filter(binding => binding.name !== "TENANT_DIRECTORY"),
+    targetNamespaces(bindings.filter(binding => binding.name !== "TENANT_DIRECTORY")),
+    STAGING_WORKER_NAME,
+    { allowMissing: ["SECURITY_GATE_LEDGER"], requireExisting: true },
+  ));
+
+  assert.throws(() => inspectStagingDurableObjectBindings(
+    bindings,
+    [...inventory, {
+      id: "00000000000000000000000000000009",
+      script: STAGING_WORKER_NAME,
+      class: "SecurityGateLedger",
+      use_sqlite: true,
+    }],
+    STAGING_WORKER_NAME,
+    { allowMissing: ["SECURITY_GATE_LEDGER"], requireExisting: true },
+  ));
 });
 
 test("fails closed on partial, duplicate, or aliased application namespaces", () => {

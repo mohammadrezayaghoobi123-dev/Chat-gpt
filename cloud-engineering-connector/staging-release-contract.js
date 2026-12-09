@@ -1,6 +1,7 @@
 const TARGETS = Object.freeze([
   Object.freeze({ name: "KNOWLEDGE_STORE", className: "KnowledgeStore" }),
   Object.freeze({ name: "ORCHESTRATOR_LEDGER", className: "OrchestratorLedger" }),
+  Object.freeze({ name: "SECURITY_GATE_LEDGER", className: "SecurityGateLedger" }),
   Object.freeze({ name: "TENANT_DIRECTORY", className: "TenantDirectory" }),
 ]);
 
@@ -43,6 +44,7 @@ export function inspectStagingDurableObjectBindings(
   bindingsInput,
   namespaceInventoryInput,
   workerName = STAGING_WORKER_NAME,
+  options = {},
 ) {
   const bindings = requireArray(bindingsInput, "Worker bindings");
   const namespaceInventory = requireArray(namespaceInventoryInput, "Durable Object namespace inventory");
@@ -50,6 +52,20 @@ export function inspectStagingDurableObjectBindings(
   if (typeof workerName !== "string" || workerName.length === 0) {
     throw invalidContract("Worker name is required.");
   }
+  if (!options || typeof options !== "object" || Array.isArray(options)) {
+    throw invalidContract("inspection options must be an object.");
+  }
+  if (options.allowMissing !== undefined && !Array.isArray(options.allowMissing)) {
+    throw invalidContract("allowMissing must be an array.");
+  }
+  if (options.requireExisting !== undefined && typeof options.requireExisting !== "boolean") {
+    throw invalidContract("requireExisting must be a boolean.");
+  }
+  const allowedMissing = new Set(options.allowMissing ?? []);
+  for (const name of allowedMissing) {
+    if (!TARGET_NAMES.has(name)) throw invalidContract("allowMissing contains an unknown target binding.");
+  }
+  const requireExisting = options.requireExisting === true;
 
   const targetBindings = bindings.filter(binding =>
     binding && typeof binding.name === "string" && TARGET_NAMES.has(binding.name),
@@ -57,20 +73,36 @@ export function inspectStagingDurableObjectBindings(
   const targetNamespaces = namespacesForTargets(namespaceInventory, workerName);
 
   if (targetBindings.length === 0 && targetNamespaces.length === 0) {
+    if (requireExisting) throw invalidContract("the pre-deploy application namespace set is missing.");
     return Object.freeze({ state: "first-install", classes: Object.freeze([]) });
   }
-  if (targetBindings.length !== TARGETS.length) {
-    throw invalidContract("the complete target binding set must exist; partial provisioning is not safe.");
+
+  const presentTargets = [];
+  for (const target of TARGETS) {
+    const matches = bindingsForName(targetBindings, target.name);
+    if (matches.length === 0) {
+      if (!allowedMissing.has(target.name)) {
+        throw invalidContract("required binding " + target.name + " is missing.");
+      }
+      if (targetNamespaces.some(namespace => namespace.class === target.className)) {
+        throw invalidContract("namespace for planned binding " + target.name + " exists without its binding.");
+      }
+      continue;
+    }
+    if (matches.length !== 1) {
+      throw invalidContract("binding " + target.name + " must exist exactly once.");
+    }
+    presentTargets.push(target);
+  }
+  if (targetBindings.length !== presentTargets.length || targetNamespaces.length !== presentTargets.length) {
+    throw invalidContract("namespace inventory contains an incomplete or orphaned target class set.");
   }
 
   const resolved = [];
   const seenNamespaceIds = new Set();
 
-  for (const target of TARGETS) {
+  for (const target of presentTargets) {
     const matches = bindingsForName(targetBindings, target.name);
-    if (matches.length !== 1) {
-      throw invalidContract("binding " + target.name + " must exist exactly once.");
-    }
     const binding = matches[0];
     if (
       binding.type !== "durable_object_namespace" ||
@@ -111,9 +143,6 @@ export function inspectStagingDurableObjectBindings(
     }));
   }
 
-  if (targetNamespaces.length !== TARGETS.length) {
-    throw invalidContract("namespace inventory contains an incomplete or orphaned target class set.");
-  }
   for (const namespace of targetNamespaces) {
     if (!seenNamespaceIds.has(String(namespace.id).toLowerCase())) {
       throw invalidContract("namespace inventory contains an orphaned target class.");

@@ -59,12 +59,17 @@ function hasExport(section, prefix, className) {
 const productionContracts = [
   { binding: "KNOWLEDGE_STORE", className: "KnowledgeStore" },
   { binding: "ORCHESTRATOR_LEDGER", className: "OrchestratorLedger" },
+  { binding: "SECURITY_GATE_LEDGER", className: "SecurityGateLedger" },
   { binding: "TENANT_DIRECTORY", className: "TenantDirectory" },
 ];
 const stagingContracts = [
   ...productionContracts,
   { binding: "WRITE_CONTROL", className: "WriteControl" },
 ];
+
+test("Wrangler configuration remains pinned to the intended Worker name", () => {
+  assert.match(config, /^name\s*=\s*"chat-gpt111"$/m);
+});
 
 test("Staging declares its own Rate Limiting namespace", () => {
   assert.ok(staging, "missing Staging environment configuration");
@@ -95,7 +100,7 @@ test("Production and Staging declare isolated OAuth KV namespaces", () => {
   assert.notEqual("3cc3207de5754d7cb968be0df9604cac", "4a2b689d12f34f3e8348720c0637589d");
 });
 
-test("Production declares exactly the three application Durable Object bindings", () => {
+test("Production declares exactly the four application Durable Object bindings", () => {
   const bindings = arrayTableBlocks(production, "[[durable_objects.bindings]]");
   assert.equal(bindings.length, productionContracts.length);
   for (const contract of productionContracts) {

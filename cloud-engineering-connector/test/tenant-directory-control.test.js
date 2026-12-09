@@ -673,7 +673,7 @@ test("Tenant Directory reconciliation rejects control characters in failure reas
             results: [{
               transitionId: "transition-invalid-failure-reason",
               status: "FAILED",
-              reason: "INVALID\\nREASON",
+              reason: "INVALID\nREASON",
             }],
           };
         },

@@ -231,8 +231,9 @@ function validTenantDirectoryReconciliation(value,limit){
  const seen=new Set();
  for(const result of results){
   if(!result||typeof result!=="object"||Array.isArray(result)||
-     Object.keys(result).sort().join(",")!=="reason,status,transitionId"||
-     typeof result.transitionId!=="string"||
+     Object.keys(result).sort().join(",")!=="createdAt,reason,status,transitionId"||
+     !Number.isSafeInteger(result.createdAt)||result.createdAt<1||
+      typeof result.transitionId!=="string"||
      !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(result.transitionId)||
      seen.has(result.transitionId)||
      !Object.prototype.hasOwnProperty.call(counts,result.status)||
@@ -243,7 +244,8 @@ function validTenantDirectoryReconciliation(value,limit){
  }
  if(counts.FINALIZED!==finalized||counts.PENDING!==pending||counts.FAILED!==failed)return false;
  if(hasMore)return examined===limit&&nextCursor!==null&&validTenantControlCursor(nextCursor)&&
-   nextCursor.transitionId===results.at(-1)?.transitionId;
+   nextCursor.createdAt===results.at(-1)?.createdAt&&
+    nextCursor.transitionId===results.at(-1)?.transitionId;
  return nextCursor===null;
 }
 function tenantControlScope(env,tenantId){

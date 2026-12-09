@@ -99,19 +99,8 @@ async function reserve(stub, {
 
 
 
-async function makeLedgerReceipt({
-  taskId = "task-001",
-  tenantId = "tenant-permit-001",
-  projectId = "project-001",
-  state = "COMPLETED",
-  terminal = true,
-  version = 3,
-  updatedAt = 123456,
-  admissionId = "admission-001",
-  admissionJti = "admission-jti-001",
-  taskDigest = "a".repeat(64),
-  grantDigest = "b".repeat(64),
-  completionReview = state === "COMPLETED" ? {
+function makeCompletionReview(overrides = {}) {
+  return {
     reviewRequestId: "review-request-001",
     completionReviewReceiptId: "review-receipt-001",
     reviewOutcome: "SUPPORTED",
@@ -134,7 +123,23 @@ async function makeLedgerReceipt({
     taskVersionBefore: 2,
     taskVersionAfter: 3,
     reviewReceiptCreatedAt: 123456,
-  } : null,
+    ...overrides,
+  };
+}
+
+async function makeLedgerReceipt({
+  taskId = "task-001",
+  tenantId = "tenant-permit-001",
+  projectId = "project-001",
+  state = "COMPLETED",
+  terminal = true,
+  version = 3,
+  updatedAt = 123456,
+  admissionId = "admission-001",
+  admissionJti = "admission-jti-001",
+  taskDigest = "a".repeat(64),
+  grantDigest = "b".repeat(64),
+  completionReview = state === "COMPLETED" ? makeCompletionReview() : null,
 } = {}) {
   const payload = {
     receiptVersion: 2,
@@ -222,6 +227,37 @@ async function admissionCounts(stub, tenantId) {
   });
 }
 
+async function expectNoAdmission(stub, tenantId) {
+  expect(await admissionCounts(stub, tenantId)).toEqual({
+    roots: 0,
+    jtis: 0,
+    receipts: 0,
+    resolutionReceipts: 0,
+    locks: 0,
+  });
+}
+
+async function expectPermitScopeHeld(stub, tenantId, reason) {
+  const result = await stub.resolvePermitAdmission({
+    tenantId,
+    operationType: "execution_start",
+    schedulerNamespace: "scheduler-default",
+    scheduledWindow: "window-001",
+  });
+  expect(result).toMatchObject({
+    resolved: false,
+    replayed: false,
+    operatorHold: true,
+    reason,
+  });
+  expect(await admissionCounts(stub, tenantId)).toMatchObject({
+    roots: 1,
+    locks: 1,
+    resolutionReceipts: 0,
+  });
+  return result;
+}
+
 describe("TenantRegistry permit admission fence", () => {
   it("creates one durable admission root for an active tenant at the expected revision", async () => {
     const stub = env.TENANT_REGISTRY.get(env.TENANT_REGISTRY.idFromName("permit-active-admission"));
@@ -288,13 +324,7 @@ describe("TenantRegistry permit admission fence", () => {
       permitJti: "esp-test-002",
     })).rejects.toMatchObject({ code: "TENANT_REGISTRY_PERMIT_ADMISSION_CLOSED" });
 
-    expect(await admissionCounts(stub, "tenant-permit-002")).toEqual({
-      roots: 0,
-      jtis: 0,
-      receipts: 0,
-      resolutionReceipts: 0,
-      locks: 0,
-    });
+    await expectNoAdmission(stub, "tenant-permit-002");
   });
 
   it("rejects a stale tenant revision without creating an admission root", async () => {
@@ -307,13 +337,7 @@ describe("TenantRegistry permit admission fence", () => {
       permitJti: "esp-test-003",
     })).rejects.toMatchObject({ code: "TENANT_REGISTRY_REVISION_CONFLICT" });
 
-    expect(await admissionCounts(stub, "tenant-permit-003")).toEqual({
-      roots: 0,
-      jtis: 0,
-      receipts: 0,
-      resolutionReceipts: 0,
-      locks: 0,
-    });
+    await expectNoAdmission(stub, "tenant-permit-003");
   });
 
   it("returns the original admission root for an exact operation replay and rejects substituted reuse", async () => {
@@ -554,23 +578,7 @@ describe("TenantRegistry permit admission fence", () => {
       sourceLedgerReceiptDigest: "e".repeat(64),
     });
 
-    const result = await stub.resolvePermitAdmission({
-      tenantId: "tenant-directory-digest-mismatch",
-      operationType: "execution_start",
-      schedulerNamespace: "scheduler-default",
-      scheduledWindow: "window-001",
-    });
-    expect(result).toMatchObject({
-      resolved: false,
-      replayed: false,
-      operatorHold: true,
-      reason: "DIRECTORY_RECEIPT_INVALID",
-    });
-    expect(await admissionCounts(stub, "tenant-directory-digest-mismatch")).toMatchObject({
-      roots: 1,
-      locks: 1,
-      resolutionReceipts: 0,
-    });
+    await expectPermitScopeHeld(stub, "tenant-directory-digest-mismatch", "DIRECTORY_RECEIPT_INVALID");
   });
 
   it("keeps the scope locked for terminal task states without a no-effect proof", async () => {
@@ -662,23 +670,7 @@ describe("TenantRegistry permit admission fence", () => {
     });
     await installLedgerReceipt(stub, { ...receipt, receiptDigest: "0".repeat(64) });
 
-    const result = await stub.resolvePermitAdmission({
-      tenantId: "tenant-permit-forged",
-      operationType: "execution_start",
-      schedulerNamespace: "scheduler-default",
-      scheduledWindow: "window-001",
-    });
-    expect(result).toMatchObject({
-      resolved: false,
-      replayed: false,
-      operatorHold: true,
-      reason: "LEDGER_RECEIPT_INVALID",
-    });
-    expect(await admissionCounts(stub, "tenant-permit-forged")).toMatchObject({
-      roots: 1,
-      locks: 1,
-      resolutionReceipts: 0,
-    });
+    await expectPermitScopeHeld(stub, "tenant-permit-forged", "LEDGER_RECEIPT_INVALID");
   });
 
   it("serializes permit admission against the active-to-suspending lifecycle fence", async () => {
@@ -788,30 +780,15 @@ describe("TenantRegistry permit admission fence", () => {
       taskId: "task-ledger-v2-contract",
       permitJti: "esp-ledger-v2-contract",
     });
-    const completionReview = {
+    const completionReview = makeCompletionReview({
       reviewRequestId: "review-request-v2",
       completionReviewReceiptId: "review-receipt-v2",
-      reviewOutcome: "SUPPORTED",
       reviewReportDigest: "a".repeat(64),
       reviewerId: "reviewer-v2",
       reviewerJti: "review-jti-v2",
       reviewerKeyId: "reviewer-key-v2",
-      reviewerRole: "reviewer",
-      reviewerOperation: "submitCompletionReview",
-      reviewerIssuedAt: 100,
-      reviewerExpiresAt: 145,
-      reviewerConsumedAt: 110,
       reviewerAssertionDigest: "c".repeat(64),
-      reviewerLeaseGeneration: 1,
-      commitSha: "f".repeat(40),
-      evidenceDigest: "e".repeat(64),
-      policyVersion: "completion-policy-v1",
-      provisionalCompletionAuthorized: false,
-      provisionalCompletionPolicyVersion: "",
-      taskVersionBefore: 2,
-      taskVersionAfter: 3,
-      reviewReceiptCreatedAt: 123456,
-    };
+    });
     const payload = {
       receiptVersion: 2,
       taskId: "task-ledger-v2-contract",

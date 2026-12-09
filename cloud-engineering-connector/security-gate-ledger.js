@@ -144,6 +144,25 @@ export class SecurityGateLedger extends DurableObject {
       }
     });
 
+    const requiredTables = sql.exec(
+      "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN (?, ?, ?)",
+      "security_gate_schema_migrations",
+      "security_gate_requests",
+      "security_gate_outbox",
+    ).toArray();
+    if (requiredTables.length !== 3) {
+      throw new Error("Security Gate schema integrity check failed: required table missing.");
+    }
+    const migrationRows = sql.exec(
+      "SELECT version FROM security_gate_schema_migrations ORDER BY version",
+    ).toArray();
+    if (migrationRows.length !== SCHEMA_VERSION || migrationRows[0]?.version !== SCHEMA_VERSION) {
+      throw new Error("Security Gate schema integrity check failed: migration ledger mismatch.");
+    }
+    if (sql.exec("PRAGMA foreign_key_check").toArray().length !== 0) {
+      throw new Error("Security Gate schema integrity check failed: foreign-key violation.");
+    }
+
     return SCHEMA_VERSION;
   }
 
@@ -460,6 +479,7 @@ export class SecurityGateLedger extends DurableObject {
   }
 
   ping() {
+    this.ensureSchema();
     return { ok: true, schemaVersion: SCHEMA_VERSION };
   }
 }

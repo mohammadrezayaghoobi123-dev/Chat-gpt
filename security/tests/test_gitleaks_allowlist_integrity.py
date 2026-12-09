@@ -32,6 +32,28 @@ class GitleaksAllowlistIntegrityTests(unittest.TestCase):
                 ]
                 self.assertTrue(validate_config(mutated, ROOT))
 
+    def test_each_pinned_line_exception_is_required(self):
+        for description in EXPECTED_LINE_EXCEPTIONS:
+            with self.subTest(description=description):
+                mutated = copy.deepcopy(self.config)
+                mutated["allowlists"] = [
+                    entry for entry in mutated["allowlists"]
+                    if entry.get("description") != description
+                ]
+                self.assertTrue(validate_config(mutated, ROOT))
+
+    def test_pinned_line_exceptions_reject_mutated_source_patterns(self):
+        for description in EXPECTED_LINE_EXCEPTIONS:
+            with self.subTest(description=description):
+                changed = copy.deepcopy(self.config)
+                entry = next(
+                    item for item in changed["allowlists"]
+                    if item.get("description") == description
+                )
+                entry["regexes"] = [".*"]
+                self.assertTrue(validate_config(changed, ROOT))
+
+
     def test_adversarial_scope_mutations_are_rejected(self):
         mutations = {
             "target rule": lambda entry: entry.update(targetRules=["*"]),
@@ -245,7 +267,7 @@ class GitleaksAllowlistIntegrityTests(unittest.TestCase):
             for description, (commit, path, line_number) in EXPECTED_LINE_EXCEPTIONS.items()
         ]
         entries = {entry.get("description"): entry for entry in self.config.get("allowlists", [])}
-        self.assertEqual(len(self.config.get("allowlists", [])), 42)
+        self.assertEqual(len(self.config.get("allowlists", [])), 44)
         self.assertEqual(len(specs), len({description for description, *_ in specs}))
         for description, commit, path, line_number in specs:
             with self.subTest(description=description):

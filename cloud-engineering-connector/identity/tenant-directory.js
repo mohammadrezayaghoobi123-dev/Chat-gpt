@@ -288,7 +288,7 @@ async function verifyTenantRegistryOperationPermit(env, permit, operationPayload
         Array.isArray(operationPayload) ||
         (Object.getPrototypeOf(operationPayload) !== Object.prototype &&
           Object.getPrototypeOf(operationPayload) !== null) ||
-        Object.keys(operationPayload).sort().join(",") !== expectedPayloadKeys.slice().sort(compareCodeUnits).join(",")) {
+        Object.keys(operationPayload).sort(compareCodeUnits).join(",") !== expectedPayloadKeys.slice().sort(compareCodeUnits).join(",")) {
       throw fail("TENANT_DIRECTORY_REGISTRY_PERMIT_INVALID", "Registry operation payload has an invalid shape.");
     }
     for (const key of expectedPayloadKeys) identifier(operationPayload[key], key);

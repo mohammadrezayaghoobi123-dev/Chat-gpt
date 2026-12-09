@@ -1431,6 +1431,7 @@ describe("persistent Tenant Directory", () => {
     await beginRevocation(fixture, principalId, transitionId, now + 1);
 
     const stub = env.TENANT_DIRECTORY.get(env.TENANT_DIRECTORY.idFromName(tenantId));
+    const ledgerNamespace = env.ORCHESTRATOR_LEDGER;
     const createdAt = await runInDurableObject(stub, instance => {
       const row = instance.ctx.storage.sql.exec(
         "SELECT created_at FROM tenant_directory_membership_revocation_intents WHERE tenant_id=? AND transition_id=?",
@@ -1462,7 +1463,7 @@ describe("persistent Tenant Directory", () => {
       });
     } finally {
       await runInDurableObject(stub, instance => {
-        instance.env.ORCHESTRATOR_LEDGER = env.ORCHESTRATOR_LEDGER;
+        instance.env.ORCHESTRATOR_LEDGER = ledgerNamespace;
       });
     }
   });

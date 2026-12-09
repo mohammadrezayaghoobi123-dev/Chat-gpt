@@ -417,10 +417,13 @@ def canonical_finding_identity(finding: object) -> tuple[str, str, str, int, int
         or re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", commit) is None
         or not isinstance(path, str)
         or not path
+        or len(path) > 512
         or path.startswith("/")
-        or "\\x00" in path
+        or "\\\\" in path
+        or any(part in {"", ".", ".."} for part in path.split("/"))
+        or any(ord(char) < 32 or ord(char) == 127 for char in path)
         or not isinstance(rule, str)
-        or not rule
+        or re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", rule) is None
     ):
         return None
     if any(type(value) is not int or value < 1 for value in coordinates):

@@ -38,7 +38,7 @@ describe("SecurityGateLedger admission and one-time claim", () => {
     return {
       requestId: "request-001",
       deliveryId: "delivery-001",
-      nonce: "A".repeat(43),
+      nonce: "a".repeat(64),
       correlationId: "correlation-001",
       payloadDigest: "a".repeat(64),
       eventId: "outbox-001",
@@ -79,28 +79,28 @@ describe("SecurityGateLedger admission and one-time claim", () => {
     await expect(ledger.issueRequest(requestInput({
       requestId: "request-002",
       deliveryId: "delivery-001",
-      nonce: "B".repeat(42) + "A",
+      nonce: "b".repeat(64),
       correlationId: "correlation-002",
       eventId: "outbox-002",
     }))).resolves.toEqual({ accepted: false, reason: "DUPLICATE_DELIVERY" });
     await expect(ledger.issueRequest(requestInput({
       requestId: "request-003",
       deliveryId: "delivery-003",
-      nonce: "A".repeat(43),
+      nonce: "a".repeat(64),
       correlationId: "correlation-003",
       eventId: "outbox-003",
     }))).resolves.toEqual({ accepted: false, reason: "DUPLICATE_NONCE" });
     await expect(ledger.issueRequest(requestInput({
       requestId: "request-004",
       deliveryId: "delivery-004",
-      nonce: "C".repeat(42) + "E",
+      nonce: "c".repeat(64),
       correlationId: "correlation-001",
       eventId: "outbox-004",
     }))).resolves.toEqual({ accepted: false, reason: "DUPLICATE_CORRELATION" });
     await expect(ledger.issueRequest(requestInput({
       requestId: "request-005",
       deliveryId: "delivery-005",
-      nonce: "D".repeat(42) + "I",
+      nonce: "d".repeat(64),
       correlationId: "correlation-005",
       eventId: "outbox-001",
     }))).resolves.toEqual({ accepted: false, reason: "DUPLICATE_OUTBOX_EVENT" });
@@ -110,11 +110,11 @@ describe("SecurityGateLedger admission and one-time claim", () => {
     });
   });
 
-  it("rejects non-canonical 32-byte base64url nonces before writing state", async () => {
+  it("rejects non-hex 32-byte nonces before writing state", async () => {
     const ledger = ledgerFor("security-gate-nonce-canonicality");
     await runInDurableObject(ledger, async instance => {
       expect(() => instance.issueRequest(requestInput({
-        nonce: "A".repeat(42) + "B",
+        nonce: "g".repeat(64),
       }))).toThrow(/nonce/i);
       expect(instance.ctx.storage.sql
         .exec("SELECT COUNT(*) AS count FROM security_gate_requests")
@@ -129,8 +129,8 @@ describe("SecurityGateLedger admission and one-time claim", () => {
     const ledger = ledgerFor("security-gate-competing-claims");
     await ledger.issueRequest(requestInput());
     const results = await Promise.all([
-      ledger.claimRequest({ nonce: "A".repeat(43), correlationId: "correlation-001", runId: "run-100", runAttempt: 1 }),
-      ledger.claimRequest({ nonce: "A".repeat(43), correlationId: "correlation-001", runId: "run-200", runAttempt: 1 }),
+      ledger.claimRequest({ nonce: "a".repeat(64), correlationId: "correlation-001", runId: "run-100", runAttempt: 1 }),
+      ledger.claimRequest({ nonce: "a".repeat(64), correlationId: "correlation-001", runId: "run-200", runAttempt: 1 }),
     ]);
     expect(results.filter(result => result.claimed)).toHaveLength(1);
     expect(results.filter(result => result.reason === "REPLAY")).toHaveLength(1);
@@ -140,13 +140,13 @@ describe("SecurityGateLedger admission and one-time claim", () => {
     const ledger = ledgerFor("security-gate-claim-idempotency");
     await ledger.issueRequest(requestInput());
     const first = await ledger.claimRequest({
-      nonce: "A".repeat(43), correlationId: "correlation-001", runId: "run-300", runAttempt: 1,
+      nonce: "a".repeat(64), correlationId: "correlation-001", runId: "run-300", runAttempt: 1,
     });
     const retry = await ledger.claimRequest({
-      nonce: "A".repeat(43), correlationId: "correlation-001", runId: "run-300", runAttempt: 1,
+      nonce: "a".repeat(64), correlationId: "correlation-001", runId: "run-300", runAttempt: 1,
     });
     const changedAttempt = await ledger.claimRequest({
-      nonce: "A".repeat(43), correlationId: "correlation-001", runId: "run-300", runAttempt: 2,
+      nonce: "a".repeat(64), correlationId: "correlation-001", runId: "run-300", runAttempt: 2,
     });
     expect(first).toMatchObject({ claimed: true, idempotent: false });
     expect(retry).toMatchObject({ claimed: true, idempotent: true });
@@ -157,10 +157,10 @@ describe("SecurityGateLedger admission and one-time claim", () => {
     const ledger = ledgerFor("security-gate-claim-binding");
     await ledger.issueRequest(requestInput());
     await expect(ledger.claimRequest({
-      nonce: "A".repeat(43), correlationId: "correlation-other", runId: "run-400", runAttempt: 1,
+      nonce: "a".repeat(64), correlationId: "correlation-other", runId: "run-400", runAttempt: 1,
     })).resolves.toEqual({ claimed: false, reason: "CLAIM_BINDING_MISMATCH" });
     await expect(ledger.claimRequest({
-      nonce: "A".repeat(43), correlationId: "correlation-001", runId: "run-400", runAttempt: 1,
+      nonce: "a".repeat(64), correlationId: "correlation-001", runId: "run-400", runAttempt: 1,
     })).resolves.toMatchObject({ claimed: true, idempotent: false });
   });
 });

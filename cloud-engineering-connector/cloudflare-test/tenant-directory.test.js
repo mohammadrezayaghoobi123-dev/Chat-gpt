@@ -1458,6 +1458,8 @@ describe("persistent Tenant Directory", () => {
       hasMore: true,
       nextCursor: { transitionId: "transition-reconcile-a-stuck" },
     });
+    expect(firstPage.results[0].createdAt).toBe(firstPage.nextCursor.createdAt);
+    expect(firstPage.results[0].transitionId).toBe(firstPage.nextCursor.transitionId);
 
     const secondPage = await adapters.provisioningStore.reconcileMembershipRevocations({
       tenantId,

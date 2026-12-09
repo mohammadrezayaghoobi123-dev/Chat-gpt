@@ -64,6 +64,14 @@ describe("SecurityGateLedger admission and one-time claim", () => {
     });
   });
 
+  it("fails closed when a versioned schema is missing a required table", async () => {
+    const ledger = ledgerFor("security-gate-schema-corruption");
+    await runInDurableObject(ledger, async instance => {
+      instance.ctx.storage.sql.exec("DROP TABLE security_gate_outbox");
+      expect(() => instance.ensureSchema()).toThrow(/schema integrity/i);
+    });
+  });
+
   it("atomically persists one issued request and its outbox event", async () => {
     const ledger = ledgerFor("security-gate-atomic-admission");
     const result = await ledger.issueRequest(requestInput());

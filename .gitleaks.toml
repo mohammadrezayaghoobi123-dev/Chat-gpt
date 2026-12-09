@@ -421,22 +421,4 @@ condition = "AND"
 commits = ["49fac6b519fcc69f4825d6a4c7cc2b8b6c3c0771"]
 paths = ['''^cloud-engineering-connector/platform-admission-scheduler/cloudflare-test/intent-queue\.test\.js$''']
 regexTarget = "line"
-regexes = ['''^\s*idempotencyKey: "scheduler-crash-loop-001",$''']
-
-[[allowlists]]
-description = "Historical Scheduler crash-loop idempotency fixture line 546 (49fac6b5); deterministic test data, not a credential."
-targetRules = ["generic-api-key"]
-condition = "AND"
-commits = ["49fac6b519fcc69f4825d6a4c7cc2b8b6c3c0771"]
-paths = ['''^cloud-engineering-connector/platform-admission-scheduler/cloudflare-test/intent-queue\.test\.js$''']
-regexTarget = "line"
-regexes = ['''^\s*idempotencyKey: "scheduler-crash-loop-001",$''']
-
-[[allowlists]]
-description = "Historical Scheduler crash-loop idempotency fixture line 567 (49fac6b5); deterministic test data, not a credential."
-targetRules = ["generic-api-key"]
-condition = "AND"
-commits = ["49fac6b519fcc69f4825d6a4c7cc2b8b6c3c0771"]
-paths = ['''^cloud-engineering-connector/platform-admission-scheduler/cloudflare-test/intent-queue\.test\.js$''']
-regexTarget = "line"
 regexes = ['''^\s*idempotency_key: "scheduler-crash-loop-001",$''']

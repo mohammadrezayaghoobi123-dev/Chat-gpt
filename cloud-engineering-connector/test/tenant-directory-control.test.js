@@ -669,6 +669,38 @@ test("Tenant Directory control plane rejects hostile reconciliation-summary muta
         ],
       },
     },
+    {
+      name: "result rows must be ordered by createdAt",
+      limit: 2,
+      summary: {
+        examined: 2,
+        finalized: 2,
+        pending: 0,
+        failed: 0,
+        hasMore: true,
+        nextCursor: { createdAt: 123, transitionId: "earlier-transition" },
+        results: [
+          { createdAt: 124, transitionId: "later-transition", status: "FINALIZED", reason: null },
+          { createdAt: 123, transitionId: "earlier-transition", status: "FINALIZED", reason: null },
+        ],
+      },
+    },
+    {
+      name: "equal timestamps must be ordered by transitionId",
+      limit: 2,
+      summary: {
+        examined: 2,
+        finalized: 2,
+        pending: 0,
+        failed: 0,
+        hasMore: true,
+        nextCursor: { createdAt: 123, transitionId: "a-transition" },
+        results: [
+          { createdAt: 123, transitionId: "z-transition", status: "FINALIZED", reason: null },
+          { createdAt: 123, transitionId: "a-transition", status: "FINALIZED", reason: null },
+        ],
+      },
+    },
   ];
 
   for (const scenario of scenarios) {

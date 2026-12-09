@@ -98,10 +98,11 @@ Request:
 response. Omit it for the first page.
 
 Each reconciliation result includes the intent's `createdAt` and
-`transitionId`. A `FINALIZED` result has `reason: null`; `PENDING` and
-`FAILED` results carry a non-empty reason code. When `hasMore` is true,
-`nextCursor` must match both keyset fields of the final result; the Worker
-rejects summaries that violate either invariant.
+`transitionId`. Results are strictly ordered by that keyset tuple. A
+`FINALIZED` result has `reason: null`; `PENDING` and `FAILED` results
+carry a non-empty reason code. When `hasMore` is true, `nextCursor` must
+match both keyset fields of the final result; the Worker rejects summaries
+that violate these invariants.
 
 ## Response and retry semantics
 

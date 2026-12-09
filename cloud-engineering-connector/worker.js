@@ -229,6 +229,7 @@ function validTenantDirectoryReconciliation(value,limit){
     typeof hasMore!=="boolean"||!Array.isArray(results)||results.length!==examined)return false;
  const counts={FINALIZED:0,PENDING:0,FAILED:0};
  const seen=new Set();
+ let previous=null;
  for(const result of results){
   if(!result||typeof result!=="object"||Array.isArray(result)||
      Object.keys(result).sort().join(",")!=="createdAt,reason,status,transitionId"||
@@ -240,7 +241,10 @@ function validTenantDirectoryReconciliation(value,limit){
      (result.reason!==null&&(typeof result.reason!=="string"||result.reason.length<1||
        result.reason.length>128||/[\u0000-\u001f\u007f]/.test(result.reason)))||
      (result.status==="FINALIZED" ? result.reason!==null :
-       typeof result.reason!=="string"||result.reason.length<1))return false;
+       typeof result.reason!=="string"||result.reason.length<1)||
+     (previous&&(result.createdAt<previous.createdAt||
+       (result.createdAt===previous.createdAt&&result.transitionId<=previous.transitionId))))return false;
+  previous=result;
   seen.add(result.transitionId);
   counts[result.status]+=1;
  }

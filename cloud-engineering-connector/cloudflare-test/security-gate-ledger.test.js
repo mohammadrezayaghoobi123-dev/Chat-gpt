@@ -365,6 +365,27 @@ describe("SecurityGateLedger admission and one-time claim", () => {
     })).resolves.toMatchObject({ recorded: true, status: "DISPATCHED" });
   });
 
+  it("dead-letters transient dispatch failures at the eighth attempt", async () => {
+    const ledger = ledgerFor("security-gate-outbox-attempt-ceiling");
+    await ledger.issueRequest(requestInput());
+    const lease = await ledger.leaseOutbox({ workerId: "dispatcher-attempt-ceiling" });
+    await runInDurableObject(ledger, async instance => {
+      instance.ctx.storage.sql.exec(
+        "UPDATE security_gate_outbox SET attempts = 8 WHERE event_id = ?",
+        "outbox-001",
+      );
+    });
+    await expect(ledger.recordOutboxDispatchResult({
+      eventId: "outbox-001",
+      leaseOwner: "dispatcher-attempt-ceiling",
+      leaseGeneration: lease.leaseGeneration,
+      outcome: "TRANSIENT_FAILURE",
+      errorCode: "GITHUB_TIMEOUT",
+    })).resolves.toMatchObject({ recorded: true, status: "DEAD_LETTER", attempts: 8 });
+    await expect(ledger.leaseOutbox({ workerId: "dispatcher-final" }))
+      .resolves.toEqual({ leased: false, reason: "NO_DUE_EVENT" });
+  });
+
   it("dead-letters permanent dispatch failures without retrying", async () => {
     const ledger = ledgerFor("security-gate-outbox-permanent-failure");
     await ledger.issueRequest(requestInput());

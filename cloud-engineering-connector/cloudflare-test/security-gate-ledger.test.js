@@ -328,6 +328,12 @@ describe("SecurityGateLedger admission and one-time claim", () => {
         "outbox-001",
       );
     });
+    await expect(ledger.recordOutboxDispatchResult({
+      eventId: "outbox-001",
+      leaseOwner: "dispatcher-old",
+      leaseGeneration: first.leaseGeneration,
+      outcome: "DISPATCHED",
+    })).resolves.toEqual({ recorded: false, reason: "LEASE_MISMATCH" });
     const second = await ledger.leaseOutbox({ workerId: "dispatcher-new" });
     expect(second).toMatchObject({
       leased: true,

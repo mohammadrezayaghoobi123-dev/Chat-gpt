@@ -14,6 +14,8 @@ const MAX_OUTBOX_LEASE_MS = 5 * 60 * 1000;
 const MAX_RETRY_DELAY_MS = 24 * 60 * 60 * 1000;
 const RETRY_BASE_DELAY_MS = 60 * 1000;
 const ERROR_CODE = /^[A-Z0-9_]{1,64}$/;
+const KEY_ID = /^[a-z0-9][a-z0-9_-]{0,63}$/;
+const BASE64URL_SEGMENT = /^[A-Za-z0-9_-]+$/;
 
 function requireIdentifier(value, field) {
   if (typeof value !== "string" || !IDENTIFIER.test(value)) {
@@ -145,7 +147,7 @@ export class SecurityGateLedger extends DurableObject {
     return SCHEMA_VERSION;
   }
 
-  issueRequest(input) {
+  async issueRequest(input) {
     if (!input || typeof input !== "object" || Array.isArray(input)) {
       throw new TypeError("request input must be an object.");
     }
@@ -156,11 +158,26 @@ export class SecurityGateLedger extends DurableObject {
     const payloadDigest = requireDigest(input.payloadDigest, "payloadDigest");
     const eventId = requireIdentifier(input.eventId, "eventId");
     const envelopeDigest = requireDigest(input.envelopeDigest, "envelopeDigest");
-    if (typeof input.envelope !== "string" || input.envelope.length < 1 ||
-        new TextEncoder().encode(input.envelope).byteLength > 24 * 1024) {
-      throw new TypeError("envelope must be a non-empty bounded signed transport of at most 24 KiB.");
+    if (typeof input.envelope !== "string" || input.envelope.length < 1) {
+      throw new TypeError("envelope must be a non-empty signed transport.");
     }
     const envelope = input.envelope;
+    const envelopeBytes = new TextEncoder().encode(envelope);
+    if (envelopeBytes.byteLength > 24 * 1024) {
+      throw new TypeError("envelope must not exceed 24 KiB.");
+    }
+    const segments = envelope.split(".");
+    if (segments.length !== 4 || segments[0] !== "mbtg1" ||
+        !KEY_ID.test(segments[1]) ||
+        !BASE64URL_SEGMENT.test(segments[2]) ||
+        !BASE64URL_SEGMENT.test(segments[3])) {
+      throw new TypeError("envelope must use the four-segment mbtg1 transport format.");
+    }
+    const envelopeHash = new Uint8Array(await crypto.subtle.digest("SHA-256", envelopeBytes));
+    const actualEnvelopeDigest = Array.from(envelopeHash, byte => byte.toString(16).padStart(2, "0")).join("");
+    if (actualEnvelopeDigest !== envelopeDigest) {
+      throw new TypeError("envelopeDigest does not match the exact signed envelope bytes.");
+    }
     const now = Date.now();
     const expiresAt = input.expiresAt;
     if (!Number.isSafeInteger(expiresAt) || expiresAt <= now || expiresAt > now + MAX_REQUEST_TTL_MS) {

@@ -2,7 +2,7 @@
 
 - Review date: 2026-12-09
 - Reviewed branch: `security/security-gate-ledger-b02-20261209`
-- Reviewed head: `03e06c1eb057e7140ba951cebd296188a65e5954`
+- Reviewed code/config head: `96a4d98040526e97b33e40fa7b0652790edfd799`
 - Target baseline: `main`
 - Review type: adversarial implementation review; staging-only test configuration
 - Disposition: ledger core implemented and CI-tested; B-02 integration remains incomplete
@@ -17,7 +17,8 @@
 6. **Capacity/expiry:** 1,000 unresolved-request ceiling, 10,000 retained-row ceiling, expired unclaimed requests transition to `STALE`, and their pending/retryable outbox rows become `DEAD_LETTER`.
 7. **Retention:** stale tombstones are pruned in bounded batches only after 30 days; `CLAIMED` and `UNKNOWN` records are not automatically pruned.
 8. **Outbox lifecycle primitives:** exact signed envelope is persisted; leases are capped at five minutes; lease generation fences stale workers; retries are bounded to eight attempts with bounded backoff; permanent/exhausted failures dead-letter; dispatch results from expired leases are rejected.
-9. **Test coverage:** 220 Node tests and 210 Cloudflare Durable Object tests passed; Wrangler syntax/configuration checks passed.
+9. **Test coverage:** 221 Node tests and 210 Cloudflare Durable Object tests passed; Wrangler syntax/configuration checks passed.
+10. **Staging release integration:** pre-deploy inspection now allows only the not-yet-deployed `SECURITY_GATE_LEDGER` binding while requiring the existing three namespaces; post-deploy inspection requires all four. `WRITE_CONTROL` remains pinned and unchanged. Production Wrangler bindings remain unchanged.
 
 ## Hostile findings corrected during this increment
 
@@ -49,3 +50,11 @@
 - A green test suite proves the tested ledger behaviors only; it does not prove webhook authenticity, OIDC identity, dispatch delivery, scan safety, or Check publication.
 - Production binding and all external credentials remain absent.
 - Keep the PR Draft. Do not merge or deploy until the residual blockers have independent atomic increments and hostile review.
+
+
+## 2026-12-10 integration revalidation
+
+- The staging release contract mismatch discovered during cross-PR review was corrected in the same Draft PR. The staging preflight accepts exactly one planned missing binding (`SECURITY_GATE_LEDGER`) and still requires the other existing application namespaces; post-deploy verification requires all four application classes.
+- CI for head `96a4d98040526e97b33e40fa7b0652790edfd799`: Cloud Engineering Connector CI passed (221 Node tests, 210 Durable Object tests, syntax checks, and Wrangler dry-run for Production and Staging configs).
+- Full-history secret scan remains failed closed. PR diff scan found no leaks; all 205 merge resolutions were covered (204 eligible, 0 unscanned); the full-history baseline step reported 12 historical `generic-api-key` findings at existing commit/path/line coordinates. These are not treated as false positives or newly introduced by this PR without independent adjudication. The findings remain a repository-level release blocker and were not broadly allowlisted or suppressed here.
+- No production binding, secrets, deployment, workflow dispatch, scan, attestation, authoritative Check, merge, or runtime integration was performed.

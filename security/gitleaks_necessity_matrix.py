@@ -516,7 +516,7 @@ def run_full_matrix(
                 "index": index,
                 "description": description,
                 "reason": "NO_FINDINGS_AFTER_REMOVAL",
-                "reachable_scoped_commit_count": len(reachable_scope),
+                "reachable_scoped_commit_count": len(entry.get("commits", [])),
             })
             continue
         errors = verify_legacy_allowlist_report(report, entry, repo_root)

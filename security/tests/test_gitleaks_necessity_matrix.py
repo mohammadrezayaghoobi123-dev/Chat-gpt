@@ -20,6 +20,7 @@ from gitleaks_necessity_matrix import (
     finding_matches_allowlist,
     verify_legacy_allowlist_report,
     verify_allowlist_scope_reachable,
+    run_full_matrix,
 )
 from validate_gitleaks_allowlists import EXPECTED_LINE_EXCEPTIONS
 
@@ -119,6 +120,49 @@ const token = "synthetic-token-123";
         with self.assertRaisesRegex(RuntimeError, "unreachable scoped commits"):
             verify_allowlist_scope_reachable(entry, {"a" * 40})
         verify_allowlist_scope_reachable(entry, {"a" * 40, "b" * 40})
+
+    def test_full_matrix_records_no_finding_removals_as_review_required_candidates(self):
+        manifest = [
+            {
+                "Commit": commit,
+                "File": path,
+                "RuleID": "generic-api-key",
+                "StartLine": line,
+                "StartColumn": index,
+                "EndLine": line,
+                "EndColumn": index + 12,
+            }
+            for index, (commit, path, line) in enumerate(
+                EXPECTED_LINE_EXCEPTIONS.values(), start=1
+            )
+        ]
+        reachable = {
+            commit
+            for entry in self.config["allowlists"]
+            for commit in entry.get("commits", [])
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            with mock.patch.object(
+                subject,
+                "run_gitleaks_scan",
+                side_effect=[manifest] + [[] for _ in range(EXPECTED_LEGACY_ALLOWLISTS)],
+            ), mock.patch.object(subject, "reachable_commit_ids", return_value=reachable):
+                summary = run_full_matrix(
+                    config=self.config,
+                    manifest=manifest,
+                    repo_root=ROOT,
+                    work_dir=pathlib.Path(directory),
+                )
+        self.assertEqual(summary["line_exception_findings"], len(EXPECTED_LINE_EXCEPTIONS))
+        self.assertEqual(summary["legacy_entries_examined"], 15)
+        self.assertEqual(summary["legacy_allowlists_proven"], 0)
+        self.assertEqual(summary["total_necessity_scans"], 16)
+        self.assertEqual(len(summary["redundant_candidates"]), 15)
+        self.assertTrue(all(
+            candidate["reason"] == "NO_FINDINGS_AFTER_REMOVAL"
+            and candidate["reachable_scoped_commit_count"] > 0
+            for candidate in summary["redundant_candidates"]
+        ))
 
     def test_matrix_rejects_modified_legacy_allowlist(self):
         changed = copy.deepcopy(self.config)

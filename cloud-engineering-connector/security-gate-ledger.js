@@ -2,7 +2,7 @@ import { DurableObject } from "cloudflare:workers";
 
 const SCHEMA_VERSION = 1;
 const IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/;
-const NONCE = /^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/;
+const NONCE = /^[a-f0-9]{64}$/;
 const SHA256 = /^[a-f0-9]{64}$/;
 
 function requireIdentifier(value, field) {
@@ -14,7 +14,7 @@ function requireIdentifier(value, field) {
 
 function requireNonce(value) {
   if (typeof value !== "string" || !NONCE.test(value)) {
-    throw new TypeError("nonce must be a 32-byte base64url value.");
+    throw new TypeError("nonce must be 32 random bytes encoded as 64 lowercase hexadecimal characters.");
   }
   return value;
 }

@@ -97,6 +97,13 @@ Request:
 1–50. `after` is the exact opaque cursor returned by a prior reconciliation
 response. Omit it for the first page.
 
+Each reconciliation result includes the intent's `createdAt` and
+`transitionId`. Results are strictly ordered by that keyset tuple. A
+`FINALIZED` result has `reason: null`; `PENDING` and `FAILED` results
+carry a non-empty reason code. When `hasMore` is true, `nextCursor` must
+match both keyset fields of the final result; the Worker rejects summaries
+that violate these invariants.
+
 ## Response and retry semantics
 
 - `200`: the requested revocation/reconciliation operation completed without

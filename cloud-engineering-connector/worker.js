@@ -229,20 +229,28 @@ function validTenantDirectoryReconciliation(value,limit){
     typeof hasMore!=="boolean"||!Array.isArray(results)||results.length!==examined)return false;
  const counts={FINALIZED:0,PENDING:0,FAILED:0};
  const seen=new Set();
+ let previous=null;
  for(const result of results){
   if(!result||typeof result!=="object"||Array.isArray(result)||
-     Object.keys(result).sort().join(",")!=="reason,status,transitionId"||
+     Object.keys(result).sort().join(",")!=="createdAt,reason,status,transitionId"||
+     !Number.isSafeInteger(result.createdAt)||result.createdAt<1||
      typeof result.transitionId!=="string"||
      !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(result.transitionId)||
      seen.has(result.transitionId)||
      !Object.prototype.hasOwnProperty.call(counts,result.status)||
      (result.reason!==null&&(typeof result.reason!=="string"||result.reason.length<1||
-       result.reason.length>128||/[\u0000-\u001f\u007f]/.test(result.reason))))return false;
+       result.reason.length>128||/[\u0000-\u001f\u007f]/.test(result.reason)))||
+     (result.status==="FINALIZED" ? result.reason!==null :
+       typeof result.reason!=="string"||result.reason.length<1)||
+     (previous&&(result.createdAt<previous.createdAt||
+       (result.createdAt===previous.createdAt&&result.transitionId<=previous.transitionId))))return false;
+  previous=result;
   seen.add(result.transitionId);
   counts[result.status]+=1;
  }
  if(counts.FINALIZED!==finalized||counts.PENDING!==pending||counts.FAILED!==failed)return false;
  if(hasMore)return examined===limit&&nextCursor!==null&&validTenantControlCursor(nextCursor)&&
+   nextCursor.createdAt===results.at(-1)?.createdAt&&
    nextCursor.transitionId===results.at(-1)?.transitionId;
  return nextCursor===null;
 }

@@ -1418,6 +1418,56 @@ describe("persistent Tenant Directory", () => {
   });
 
 
+  it("preserves source timestamps and reason codes for failed reconciliation rows", async () => {
+    const tenantId = "tenant-revocation-failed-row";
+    const adminKeySet = JSON.stringify({ test: "f".repeat(64) });
+    const fixture = await prepareRevocationFixture(tenantId, adminKeySet, "td-reconcile-failed-key");
+    const { adapters, now } = fixture;
+    const principalId = "principal-reconcile-failed";
+    const membershipId = "membership-reconcile-failed";
+    const transitionId = "transition-reconcile-failed";
+
+    await provisionRevocationMembership(fixture, principalId, membershipId, now);
+    await beginRevocation(fixture, principalId, transitionId, now + 1);
+
+    const stub = env.TENANT_DIRECTORY.get(env.TENANT_DIRECTORY.idFromName(tenantId));
+    const ledgerNamespace = env.ORCHESTRATOR_LEDGER;
+    const createdAt = await runInDurableObject(stub, instance => {
+      const row = instance.ctx.storage.sql.exec(
+        "SELECT created_at FROM tenant_directory_membership_revocation_intents WHERE tenant_id=? AND transition_id=?",
+        tenantId,
+        transitionId,
+      ).one();
+      instance.env.ORCHESTRATOR_LEDGER = undefined;
+      return row.created_at;
+    });
+
+    try {
+      const summary = await adapters.provisioningStore.reconcileMembershipRevocations({
+        tenantId,
+        limit: 10,
+      });
+      expect(summary).toMatchObject({
+        examined: 1,
+        finalized: 0,
+        pending: 0,
+        failed: 1,
+        hasMore: false,
+        nextCursor: null,
+        results: [{
+          createdAt,
+          transitionId,
+          status: "FAILED",
+          reason: "LEDGER_RECEIPT_AUTHORITY_UNAVAILABLE",
+        }],
+      });
+    } finally {
+      await runInDurableObject(stub, instance => {
+        instance.env.ORCHESTRATOR_LEDGER = ledgerNamespace;
+      });
+    }
+  });
+
   it("pages past a stuck oldest intent so a newer committed receipt can finalize", async () => {
     const tenantId = "tenant-revocation-keyset-pagination";
     const adminKeySet = JSON.stringify({ test: "c".repeat(64) });
@@ -1456,8 +1506,14 @@ describe("persistent Tenant Directory", () => {
       pending: 1,
       failed: 0,
       hasMore: true,
-      nextCursor: { transitionId: "transition-reconcile-a-stuck" },
+      nextCursor: {
+        createdAt: expect.any(Number),
+        transitionId: "transition-reconcile-a-stuck",
+      },
     });
+    expect(firstPage.results[0].createdAt).toBe(firstPage.nextCursor.createdAt);
+    expect(firstPage.results[0].transitionId).toBe(firstPage.nextCursor.transitionId);
+    expect(firstPage.results[0].reason).toBe("LEDGER_RECEIPT_NOT_FOUND");
 
     const secondPage = await adapters.provisioningStore.reconcileMembershipRevocations({
       tenantId,
@@ -1471,7 +1527,11 @@ describe("persistent Tenant Directory", () => {
       failed: 0,
       hasMore: false,
       nextCursor: null,
-      results: [{ transitionId: "transition-reconcile-b-committed", status: "FINALIZED" }],
+      results: [{
+        createdAt: expect.any(Number),
+        transitionId: "transition-reconcile-b-committed",
+        status: "FINALIZED",
+      }],
     });
 
     const stub = env.TENANT_DIRECTORY.get(env.TENANT_DIRECTORY.idFromName(tenantId));

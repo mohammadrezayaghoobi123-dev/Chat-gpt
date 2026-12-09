@@ -50,6 +50,21 @@ function nextVersion(currentVersion, subject) {
   }
   return currentVersion + 1;
 }
+function immutableDeleteTrigger(tableName, errorCode) {
+  return `CREATE TRIGGER IF NOT EXISTS ${tableName}_no_delete BEFORE DELETE ON ${tableName} BEGIN SELECT RAISE(ABORT, '${errorCode}'); END`;
+}
+
+function appendOnlyTableTriggers(tableName, errorCode) {
+  return [
+    `CREATE TRIGGER IF NOT EXISTS ${tableName}_no_update BEFORE UPDATE ON ${tableName} BEGIN SELECT RAISE(ABORT, '${errorCode}'); END`,
+    immutableDeleteTrigger(tableName, errorCode),
+  ];
+}
+
+function uniqueInsertTrigger(tableName, alias, predicate, errorCode) {
+  return `CREATE TRIGGER IF NOT EXISTS ${tableName}_no_replace BEFORE INSERT ON ${tableName} WHEN EXISTS(SELECT 1 FROM ${tableName} ${alias} WHERE ${predicate}) BEGIN SELECT RAISE(ABORT, '${errorCode}'); END`;
+}
+
 function defaultDeny({
   principalId, tenantId, projectId, action, resourceDigest,
   membershipId = null, membershipVersion = null, policyScopeEpoch = 0,
@@ -1128,16 +1143,13 @@ export class TenantDirectory extends DurableObject {
       "project_id TEXT NOT NULL, task_id TEXT NOT NULL, request_digest TEXT NOT NULL CHECK(length(request_digest)=64 AND request_digest NOT GLOB '*[^0-9a-f]*'), " +
       "acceptance_id TEXT NOT NULL UNIQUE, audit_event_id TEXT NOT NULL UNIQUE, created_at INTEGER NOT NULL CHECK(created_at>0), " +
       "UNIQUE(tenant_id, operation_type, scheduler_namespace, scheduled_window))",
-      "CREATE TRIGGER IF NOT EXISTS tenant_directory_registry_operations_no_update " +
-      "BEFORE UPDATE ON tenant_directory_registry_operations " +
-      "BEGIN SELECT RAISE(ABORT, 'TENANT_DIRECTORY_REGISTRY_OPERATION_IMMUTABLE'); END",
-      "CREATE TRIGGER IF NOT EXISTS tenant_directory_registry_operations_no_delete " +
-      "BEFORE DELETE ON tenant_directory_registry_operations " +
-      "BEGIN SELECT RAISE(ABORT, 'TENANT_DIRECTORY_REGISTRY_OPERATION_IMMUTABLE'); END",
-      "CREATE TRIGGER IF NOT EXISTS tenant_directory_registry_operations_no_replace " +
-      "BEFORE INSERT ON tenant_directory_registry_operations " +
-      "WHEN EXISTS(SELECT 1 FROM tenant_directory_registry_operations r WHERE r.operation_id=NEW.operation_id OR r.acceptance_id=NEW.acceptance_id OR (r.tenant_id=NEW.tenant_id AND r.operation_type=NEW.operation_type AND r.scheduler_namespace=NEW.scheduler_namespace AND r.scheduled_window=NEW.scheduled_window)) " +
-      "BEGIN SELECT RAISE(ABORT, 'TENANT_DIRECTORY_REGISTRY_OPERATION_CONFLICT'); END",
+      ...appendOnlyTableTriggers("tenant_directory_registry_operations", "TENANT_DIRECTORY_REGISTRY_OPERATION_IMMUTABLE"),
+      uniqueInsertTrigger(
+        "tenant_directory_registry_operations",
+        "r",
+        "r.operation_id=NEW.operation_id OR r.acceptance_id=NEW.acceptance_id OR (r.tenant_id=NEW.tenant_id AND r.operation_type=NEW.operation_type AND r.scheduler_namespace=NEW.scheduler_namespace AND r.scheduled_window=NEW.scheduled_window)",
+        "TENANT_DIRECTORY_REGISTRY_OPERATION_CONFLICT",
+      ),
       "CREATE TABLE IF NOT EXISTS tenant_directory_registry_operation_attempts (" +
       "operation_id TEXT NOT NULL, attempt_number INTEGER NOT NULL CHECK(attempt_number BETWEEN 1 AND 8), " +
       "tenant_id TEXT NOT NULL, environment TEXT NOT NULL, permit_id TEXT NOT NULL UNIQUE, permit_jti TEXT NOT NULL UNIQUE, " +
@@ -1147,16 +1159,13 @@ export class TenantDirectory extends DurableObject {
       "signing_key_id TEXT NOT NULL, issued_at INTEGER NOT NULL, expires_at INTEGER NOT NULL CHECK(expires_at>issued_at), " +
       "created_at INTEGER NOT NULL CHECK(created_at>0), PRIMARY KEY(operation_id, attempt_number), " +
       "FOREIGN KEY(operation_id) REFERENCES tenant_directory_registry_operations(operation_id))",
-      "CREATE TRIGGER IF NOT EXISTS tenant_directory_registry_operation_attempts_no_update " +
-      "BEFORE UPDATE ON tenant_directory_registry_operation_attempts " +
-      "BEGIN SELECT RAISE(ABORT, 'TENANT_DIRECTORY_REGISTRY_ATTEMPT_IMMUTABLE'); END",
-      "CREATE TRIGGER IF NOT EXISTS tenant_directory_registry_operation_attempts_no_delete " +
-      "BEFORE DELETE ON tenant_directory_registry_operation_attempts " +
-      "BEGIN SELECT RAISE(ABORT, 'TENANT_DIRECTORY_REGISTRY_ATTEMPT_IMMUTABLE'); END",
-      "CREATE TRIGGER IF NOT EXISTS tenant_directory_registry_operation_attempts_no_replace " +
-      "BEFORE INSERT ON tenant_directory_registry_operation_attempts " +
-      "WHEN EXISTS(SELECT 1 FROM tenant_directory_registry_operation_attempts a WHERE a.operation_id=NEW.operation_id AND a.attempt_number=NEW.attempt_number OR a.permit_id=NEW.permit_id OR a.permit_jti=NEW.permit_jti) " +
-      "BEGIN SELECT RAISE(ABORT, 'TENANT_DIRECTORY_REGISTRY_ATTEMPT_CONFLICT'); END",
+      ...appendOnlyTableTriggers("tenant_directory_registry_operation_attempts", "TENANT_DIRECTORY_REGISTRY_ATTEMPT_IMMUTABLE"),
+      uniqueInsertTrigger(
+        "tenant_directory_registry_operation_attempts",
+        "a",
+        "a.operation_id=NEW.operation_id AND a.attempt_number=NEW.attempt_number OR a.permit_id=NEW.permit_id OR a.permit_jti=NEW.permit_jti",
+        "TENANT_DIRECTORY_REGISTRY_ATTEMPT_CONFLICT",
+      ),
       "CREATE TABLE IF NOT EXISTS tenant_directory_registry_operation_outbox (" +
       "outbox_id TEXT PRIMARY KEY, operation_id TEXT NOT NULL, attempt_number INTEGER NOT NULL, " +
       "tenant_id TEXT NOT NULL, environment TEXT NOT NULL, " +
@@ -1165,13 +1174,13 @@ export class TenantDirectory extends DurableObject {
       "next_attempt_at INTEGER NOT NULL, lease_until INTEGER, last_error_code TEXT, created_at INTEGER NOT NULL CHECK(created_at>0), " +
       "updated_at INTEGER NOT NULL CHECK(updated_at>0), UNIQUE(operation_id, attempt_number), " +
       "FOREIGN KEY(operation_id, attempt_number) REFERENCES tenant_directory_registry_operation_attempts(operation_id, attempt_number))",
-      "CREATE TRIGGER IF NOT EXISTS tenant_directory_registry_operation_outbox_no_delete " +
-      "BEFORE DELETE ON tenant_directory_registry_operation_outbox " +
-      "BEGIN SELECT RAISE(ABORT, 'TENANT_DIRECTORY_REGISTRY_OUTBOX_IMMUTABLE'); END",
-      "CREATE TRIGGER IF NOT EXISTS tenant_directory_registry_operation_outbox_no_replace " +
-      "BEFORE INSERT ON tenant_directory_registry_operation_outbox " +
-      "WHEN EXISTS(SELECT 1 FROM tenant_directory_registry_operation_outbox o WHERE o.outbox_id=NEW.outbox_id OR (o.operation_id=NEW.operation_id AND o.attempt_number=NEW.attempt_number)) " +
-      "BEGIN SELECT RAISE(ABORT, 'TENANT_DIRECTORY_REGISTRY_OUTBOX_CONFLICT'); END",
+      immutableDeleteTrigger("tenant_directory_registry_operation_outbox", "TENANT_DIRECTORY_REGISTRY_OUTBOX_IMMUTABLE"),
+      uniqueInsertTrigger(
+        "tenant_directory_registry_operation_outbox",
+        "o",
+        "o.outbox_id=NEW.outbox_id OR (o.operation_id=NEW.operation_id AND o.attempt_number=NEW.attempt_number)",
+        "TENANT_DIRECTORY_REGISTRY_OUTBOX_CONFLICT",
+      ),
       "CREATE TRIGGER IF NOT EXISTS tenant_directory_registry_operation_outbox_update_guard " +
       "BEFORE UPDATE ON tenant_directory_registry_operation_outbox " +
       "WHEN OLD.outbox_id<>NEW.outbox_id OR OLD.operation_id<>NEW.operation_id OR OLD.attempt_number<>NEW.attempt_number OR OLD.created_at<>NEW.created_at OR " +
@@ -1187,16 +1196,13 @@ export class TenantDirectory extends DurableObject {
       "created_at INTEGER NOT NULL CHECK(created_at>0), acceptance_id TEXT NOT NULL, outbox_id TEXT NOT NULL UNIQUE, " +
       "UNIQUE(operation_id, aggregate_revision), " +
       "FOREIGN KEY(operation_id) REFERENCES tenant_directory_registry_operations(operation_id))",
-      "CREATE TRIGGER IF NOT EXISTS tenant_directory_registry_operation_events_no_update " +
-      "BEFORE UPDATE ON tenant_directory_registry_operation_events " +
-      "BEGIN SELECT RAISE(ABORT, 'TENANT_DIRECTORY_REGISTRY_EVENT_APPEND_ONLY'); END",
-      "CREATE TRIGGER IF NOT EXISTS tenant_directory_registry_operation_events_no_delete " +
-      "BEFORE DELETE ON tenant_directory_registry_operation_events " +
-      "BEGIN SELECT RAISE(ABORT, 'TENANT_DIRECTORY_REGISTRY_EVENT_APPEND_ONLY'); END",
-      "CREATE TRIGGER IF NOT EXISTS tenant_directory_registry_operation_events_no_replace " +
-      "BEFORE INSERT ON tenant_directory_registry_operation_events " +
-      "WHEN EXISTS(SELECT 1 FROM tenant_directory_registry_operation_events e WHERE e.event_id=NEW.event_id OR (e.operation_id=NEW.operation_id AND e.aggregate_revision=NEW.aggregate_revision)) " +
-      "BEGIN SELECT RAISE(ABORT, 'TENANT_DIRECTORY_REGISTRY_EVENT_REPLACEMENT'); END",
+      ...appendOnlyTableTriggers("tenant_directory_registry_operation_events", "TENANT_DIRECTORY_REGISTRY_EVENT_APPEND_ONLY"),
+      uniqueInsertTrigger(
+        "tenant_directory_registry_operation_events",
+        "e",
+        "e.event_id=NEW.event_id OR (e.operation_id=NEW.operation_id AND e.aggregate_revision=NEW.aggregate_revision)",
+        "TENANT_DIRECTORY_REGISTRY_EVENT_REPLACEMENT",
+      ),
       "CREATE TRIGGER IF NOT EXISTS tenant_directory_registry_operation_events_sequence_guard " +
       "BEFORE INSERT ON tenant_directory_registry_operation_events " +
       "WHEN NEW.aggregate_revision<>COALESCE((SELECT MAX(aggregate_revision)+1 FROM tenant_directory_registry_operation_events WHERE operation_id=NEW.operation_id),1) " +
@@ -1205,31 +1211,25 @@ export class TenantDirectory extends DurableObject {
       "permit_jti TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, environment TEXT NOT NULL, operation_id TEXT NOT NULL, " +
       "permit_id TEXT NOT NULL, attempt_number INTEGER NOT NULL, request_digest TEXT NOT NULL CHECK(length(request_digest)=64 AND request_digest NOT GLOB '*[^0-9a-f]*'), " +
       "consumed_at INTEGER NOT NULL CHECK(consumed_at>0), FOREIGN KEY(operation_id) REFERENCES tenant_directory_registry_operations(operation_id))",
-      "CREATE TRIGGER IF NOT EXISTS tenant_directory_registry_permit_jtis_no_update " +
-      "BEFORE UPDATE ON tenant_directory_registry_permit_jtis " +
-      "BEGIN SELECT RAISE(ABORT, 'TENANT_DIRECTORY_REGISTRY_PERMIT_JTI_APPEND_ONLY'); END",
-      "CREATE TRIGGER IF NOT EXISTS tenant_directory_registry_permit_jtis_no_delete " +
-      "BEFORE DELETE ON tenant_directory_registry_permit_jtis " +
-      "BEGIN SELECT RAISE(ABORT, 'TENANT_DIRECTORY_REGISTRY_PERMIT_JTI_APPEND_ONLY'); END",
-      "CREATE TRIGGER IF NOT EXISTS tenant_directory_registry_permit_jtis_no_replace " +
-      "BEFORE INSERT ON tenant_directory_registry_permit_jtis " +
-      "WHEN EXISTS(SELECT 1 FROM tenant_directory_registry_permit_jtis j WHERE j.permit_jti=NEW.permit_jti) " +
-      "BEGIN SELECT RAISE(ABORT, 'TENANT_DIRECTORY_REGISTRY_PERMIT_JTI_REPLAY'); END",
+      ...appendOnlyTableTriggers("tenant_directory_registry_permit_jtis", "TENANT_DIRECTORY_REGISTRY_PERMIT_JTI_APPEND_ONLY"),
+      uniqueInsertTrigger(
+        "tenant_directory_registry_permit_jtis",
+        "j",
+        "j.permit_jti=NEW.permit_jti",
+        "TENANT_DIRECTORY_REGISTRY_PERMIT_JTI_REPLAY",
+      ),
       "CREATE TABLE IF NOT EXISTS tenant_directory_registry_operation_scope_locks (" +
       "tenant_id TEXT NOT NULL, environment TEXT NOT NULL, operation_type TEXT NOT NULL, scheduler_namespace TEXT NOT NULL, " +
       "operation_id TEXT NOT NULL UNIQUE, accepted_at INTEGER NOT NULL CHECK(accepted_at>0), " +
       "PRIMARY KEY(tenant_id, operation_type, scheduler_namespace), " +
       "FOREIGN KEY(operation_id) REFERENCES tenant_directory_registry_operations(operation_id))",
-      "CREATE TRIGGER IF NOT EXISTS tenant_directory_registry_operation_scope_locks_no_update " +
-      "BEFORE UPDATE ON tenant_directory_registry_operation_scope_locks " +
-      "BEGIN SELECT RAISE(ABORT, 'TENANT_DIRECTORY_REGISTRY_SCOPE_LOCK_IMMUTABLE'); END",
-      "CREATE TRIGGER IF NOT EXISTS tenant_directory_registry_operation_scope_locks_no_delete " +
-      "BEFORE DELETE ON tenant_directory_registry_operation_scope_locks " +
-      "BEGIN SELECT RAISE(ABORT, 'TENANT_DIRECTORY_REGISTRY_SCOPE_LOCK_IMMUTABLE'); END",
-      "CREATE TRIGGER IF NOT EXISTS tenant_directory_registry_operation_scope_locks_no_replace " +
-      "BEFORE INSERT ON tenant_directory_registry_operation_scope_locks " +
-      "WHEN EXISTS(SELECT 1 FROM tenant_directory_registry_operation_scope_locks l WHERE l.tenant_id=NEW.tenant_id AND l.operation_type=NEW.operation_type AND l.scheduler_namespace=NEW.scheduler_namespace OR l.operation_id=NEW.operation_id) " +
-      "BEGIN SELECT RAISE(ABORT, 'TENANT_DIRECTORY_REGISTRY_SCOPE_LOCK_CONFLICT'); END",
+      ...appendOnlyTableTriggers("tenant_directory_registry_operation_scope_locks", "TENANT_DIRECTORY_REGISTRY_SCOPE_LOCK_IMMUTABLE"),
+      uniqueInsertTrigger(
+        "tenant_directory_registry_operation_scope_locks",
+        "l",
+        "l.tenant_id=NEW.tenant_id AND l.operation_type=NEW.operation_type AND l.scheduler_namespace=NEW.scheduler_namespace OR l.operation_id=NEW.operation_id",
+        "TENANT_DIRECTORY_REGISTRY_SCOPE_LOCK_CONFLICT",
+      ),
       "CREATE TRIGGER IF NOT EXISTS tenant_directory_registry_operation_scope_locks_insert_guard " +
       "BEFORE INSERT ON tenant_directory_registry_operation_scope_locks " +
       "WHEN NOT EXISTS(SELECT 1 FROM tenant_directory_registry_operations r WHERE r.operation_id=NEW.operation_id AND r.tenant_id=NEW.tenant_id AND r.environment=NEW.environment AND r.operation_type=NEW.operation_type AND r.scheduler_namespace=NEW.scheduler_namespace) " +

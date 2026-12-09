@@ -97,6 +97,11 @@ Request:
 1–50. `after` is the exact opaque cursor returned by a prior reconciliation
 response. Omit it for the first page.
 
+Each reconciliation result includes the intent's `createdAt` and
+`transitionId`. When `hasMore` is true, `nextCursor` must match both fields
+of the final result; the Worker rejects a summary whose keyset cursor is not
+bound to that row.
+
 ## Response and retry semantics
 
 - `200`: the requested revocation/reconciliation operation completed without

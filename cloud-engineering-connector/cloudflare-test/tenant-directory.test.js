@@ -1456,8 +1456,13 @@ describe("persistent Tenant Directory", () => {
       pending: 1,
       failed: 0,
       hasMore: true,
-      nextCursor: { transitionId: "transition-reconcile-a-stuck" },
+      nextCursor: {
+        createdAt: expect.any(Number),
+        transitionId: "transition-reconcile-a-stuck",
+      },
     });
+    expect(firstPage.results[0].createdAt).toBe(firstPage.nextCursor.createdAt);
+    expect(firstPage.results[0].transitionId).toBe(firstPage.nextCursor.transitionId);
 
     const secondPage = await adapters.provisioningStore.reconcileMembershipRevocations({
       tenantId,
@@ -1471,7 +1476,11 @@ describe("persistent Tenant Directory", () => {
       failed: 0,
       hasMore: false,
       nextCursor: null,
-      results: [{ transitionId: "transition-reconcile-b-committed", status: "FINALIZED" }],
+      results: [{
+        createdAt: expect.any(Number),
+        transitionId: "transition-reconcile-b-committed",
+        status: "FINALIZED",
+      }],
     });
 
     const stub = env.TENANT_DIRECTORY.get(env.TENANT_DIRECTORY.idFromName(tenantId));

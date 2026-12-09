@@ -51,10 +51,10 @@ describe("SecurityGateLedger admission and one-time claim", () => {
 
   it("rejects an envelope digest that does not match the persisted signed bytes", async () => {
     const ledger = ledgerFor("security-gate-envelope-digest");
-    await expect(ledger.issueRequest(requestInput({
-      envelopeDigest: "b".repeat(64),
-    }))).rejects.toThrow(/envelopeDigest/i);
     await runInDurableObject(ledger, async instance => {
+      await expect(Promise.resolve().then(() => instance.issueRequest(requestInput({
+        envelopeDigest: "b".repeat(64),
+      })))).rejects.toThrow(/envelopeDigest/i);
       expect(instance.ctx.storage.sql
         .exec("SELECT COUNT(*) AS count FROM security_gate_requests")
         .toArray()[0].count).toBe(0);

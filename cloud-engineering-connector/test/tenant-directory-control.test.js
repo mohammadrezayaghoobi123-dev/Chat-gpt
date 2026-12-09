@@ -623,3 +623,69 @@ test("Tenant Directory control plane rejects hostile reconciliation-summary muta
     });
   }
 });
+
+
+test("Tenant Directory reconciliation accepts valid failure reason codes", async () => {
+  const env = baseEnv({
+    TENANT_DIRECTORY: {
+      idFromName: value => value,
+      get: () => ({
+        async reconcileMembershipRevocations() {
+          return {
+            examined: 1,
+            finalized: 0,
+            pending: 0,
+            failed: 1,
+            hasMore: false,
+            nextCursor: null,
+            results: [{
+              transitionId: "transition-valid-failure-reason",
+              status: "FAILED",
+              reason: "REVOCATION_RECONCILIATION_FAILED",
+            }],
+          };
+        },
+      }),
+    },
+  });
+
+  const response = await worker.fetch(request({ action: "reconcile", tenantId }), env);
+  assert.equal(response.status, 202);
+  const body = await response.json();
+  assert.equal(body.reconciliation.status, undefined);
+  assert.equal(body.reconciliation.failed, 1);
+  assert.equal(body.reconciliation.results[0].reason, "REVOCATION_RECONCILIATION_FAILED");
+});
+
+test("Tenant Directory reconciliation rejects control characters in failure reasons", async () => {
+  const env = baseEnv({
+    TENANT_DIRECTORY: {
+      idFromName: value => value,
+      get: () => ({
+        async reconcileMembershipRevocations() {
+          return {
+            examined: 1,
+            finalized: 0,
+            pending: 0,
+            failed: 1,
+            hasMore: false,
+            nextCursor: null,
+            results: [{
+              transitionId: "transition-invalid-failure-reason",
+              status: "FAILED",
+              reason: "INVALID\nREASON",
+            }],
+          };
+        },
+      }),
+    },
+  });
+
+  const response = await worker.fetch(request({ action: "reconcile", tenantId }), env);
+  assert.equal(response.status, 202);
+  assert.deepEqual(await response.json(), {
+    accepted: true,
+    tenantId,
+    reconciliation: { status: "unknown" },
+  });
+});

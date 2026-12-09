@@ -49,8 +49,10 @@ EXPECTED_LINE_EXCEPTIONS = {
     "Historical signer assertion code identifier line 222 (95910c4e); not a credential.": ("95910c4e8fce4906359eda2593573464c79f88ea", "cloud-engineering-connector/identity/tenant-directory-signer-assertion.js", 222),
     "Historical synthetic Gitleaks allowlist behavior fixture line 11 (61b8d4cb); deterministic test data, not a credential.": ("61b8d4cbab25414695f51fc1569b9e7f2155f003", "security/tests/test_gitleaks_allowlist_behavior.sh", 11),
     "Historical synthetic Gitleaks allowlist behavior fixture line 11 (3c54bb9e); deterministic test data, not a credential.": ("3c54bb9e2c7e211c70dfaa1597ad7372e73186c1", "security/tests/test_gitleaks_allowlist_behavior.sh", 11),
+    "Historical synthetic Scheduler crash-loop idempotency test identifier line 546 (49fac6b5); not a credential.": ("49fac6b519fcc69f4825d6a4c7cc2b8b6c3c0771", "cloud-engineering-connector/platform-admission-scheduler/cloudflare-test/intent-queue.test.js", 546),
+    "Historical synthetic Scheduler crash-loop idempotency test identifier line 567 (49fac6b5); not a credential.": ("49fac6b519fcc69f4825d6a4c7cc2b8b6c3c0771", "cloud-engineering-connector/platform-admission-scheduler/cloudflare-test/intent-queue.test.js", 567),
 }
-EXPECTED_ALLOWLIST_COUNT = 42
+EXPECTED_ALLOWLIST_COUNT = 44
 TRUSTED_BASELINE_COMMIT = "919b19ca3d3887352cdef06b03c668ead04fbce7"
 
 

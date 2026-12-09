@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 const workflow = readFileSync(
   new URL("../../.github/workflows/connector-staging-release.yml", import.meta.url),
   "utf8",
-);
+).replace(/\r\n?/g, "\n");
 const wrangler = readFileSync(new URL("../wrangler.toml", import.meta.url), "utf8");
 const worker = readFileSync(new URL("../worker.js", import.meta.url), "utf8");
 const contract = readFileSync(new URL("../staging-release-contract.js", import.meta.url), "utf8");
@@ -67,6 +67,7 @@ test("Preflight verifies authentication, rate limiting, full namespace inventory
   assert.match(workflow, /prior_deployment_id/);
   assert.match(workflow, /prior_version_id/);
   assert.match(workflow, /manual rollback target/);
+  assert.match(workflow, /allowMissing:\s*\['SECURITY_GATE_LEDGER'\]/);
 });
 
 test("WriteControl must remain attached to its exact SQLite namespace", () => {
@@ -108,7 +109,8 @@ test("Post-deploy verification proves all SQLite classes and unchanged WriteCont
   const deploy = workflow.indexOf("name: Deploy the explicitly named Staging environment");
   const verify = workflow.indexOf("name: Verify live Staging Durable Object bindings after deploy");
   assert.ok(verify > deploy);
-  assert.match(workflow, /assert\.equal\(plan\.state, 'existing'/);
+  assert.match(workflow, /assert\.equal\(plan\.state, 'existing', 'all four application Durable Object classes must be live after deployment'\)/);
+  assert.match(workflow, /SECURITY_GATE_LEDGER \/ SecurityGateLedger/);
   assert.match(workflow, /New deployment ID/);
   assert.match(workflow, /assertStagingWriteControlPreserved/);
   assert.match(workflow, /Active version ID:/);

@@ -90,6 +90,20 @@ describe("SecurityGateLedger admission and one-time claim", () => {
       correlationId: "correlation-003",
       eventId: "outbox-003",
     }))).resolves.toEqual({ accepted: false, reason: "DUPLICATE_NONCE" });
+    await expect(ledger.issueRequest(requestInput({
+      requestId: "request-004",
+      deliveryId: "delivery-004",
+      nonce: "C".repeat(43),
+      correlationId: "correlation-001",
+      eventId: "outbox-004",
+    }))).resolves.toEqual({ accepted: false, reason: "DUPLICATE_CORRELATION" });
+    await expect(ledger.issueRequest(requestInput({
+      requestId: "request-005",
+      deliveryId: "delivery-005",
+      nonce: "D".repeat(43),
+      correlationId: "correlation-005",
+      eventId: "outbox-001",
+    }))).resolves.toEqual({ accepted: false, reason: "DUPLICATE_OUTBOX_EVENT" });
     await runInDurableObject(ledger, async instance => {
       expect(instance.ctx.storage.sql.exec("SELECT COUNT(*) AS count FROM security_gate_requests").toArray()[0].count).toBe(1);
       expect(instance.ctx.storage.sql.exec("SELECT COUNT(*) AS count FROM security_gate_outbox").toArray()[0].count).toBe(1);

@@ -2773,6 +2773,8 @@ export class OrchestratorLedger extends DurableObject {
         Number.isSafeInteger(Number(reviewerAssertion.expires_at)) &&
         Number(reviewerAssertion.expires_at) > Number(reviewerAssertion.issued_at) &&
         Number.isSafeInteger(Number(reviewerAssertion.consumed_at)) &&
+        Number(reviewerAssertion.consumed_at) >= Number(reviewerAssertion.issued_at) - 5 &&
+        Number(reviewerAssertion.consumed_at) <= Number(reviewerAssertion.expires_at) + 5 &&
         transition?.from === "REVIEW_PENDING" &&
         transition?.to === "COMPLETED" &&
         transition?.actorId === reviewReceipt.reviewerId &&
@@ -2803,6 +2805,12 @@ export class OrchestratorLedger extends DurableObject {
         reviewerId: reviewReceipt.reviewerId,
         reviewerJti: reviewReceipt.reviewerJti,
         reviewerKeyId: reviewReceipt.reviewerKeyId,
+        reviewerRole: reviewerAssertion.role,
+        reviewerOperation: reviewerAssertion.operation,
+        reviewerIssuedAt: Number(reviewerAssertion.issued_at),
+        reviewerExpiresAt: Number(reviewerAssertion.expires_at),
+        reviewerConsumedAt: Number(reviewerAssertion.consumed_at),
+        reviewerAssertionDigest: completionReceiptRow.assertion_digest,
         reviewerLeaseGeneration: reviewReceipt.leaseGeneration,
         commitSha: reviewReceipt.commitSha,
         evidenceDigest: reviewReceipt.evidenceDigest,

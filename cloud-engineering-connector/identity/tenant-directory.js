@@ -1624,7 +1624,7 @@ export class TenantDirectory extends DurableObject {
   getRegistryOperationReceipt({ operationId, tenantId, environment, requestDigest } = {}) {
     identifier(operationId, "operationId");
     identifier(tenantId, "tenantId");
-    if (!ENVIRONMENTS.has(environment) || !SHA256.test(requestDigest ?? "")) {
+    if (!(environment === "staging" || environment === "production") || !SHA256.test(requestDigest ?? "")) {
       throw fail("INVALID_TENANT_DIRECTORY_INPUT", "Registry operation receipt scope is invalid.");
     }
     if (this.ctx.id?.name !== tenantId) {

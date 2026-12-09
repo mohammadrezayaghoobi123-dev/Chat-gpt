@@ -43,6 +43,7 @@ describe("SecurityGateLedger admission and one-time claim", () => {
       payloadDigest: "a".repeat(64),
       eventId: "outbox-001",
       envelopeDigest: "b".repeat(64),
+      expiresAt: Date.now() + 5 * 60 * 1000,
       ...overrides,
     };
   }
@@ -122,6 +123,69 @@ describe("SecurityGateLedger admission and one-time claim", () => {
       expect(instance.ctx.storage.sql
         .exec("SELECT COUNT(*) AS count FROM security_gate_outbox")
         .toArray()[0].count).toBe(0);
+    });
+  });
+
+  it("rejects expired or overlong signed-request validity windows", async () => {
+    const ledger = ledgerFor("security-gate-expiry-admission");
+    await runInDurableObject(ledger, async instance => {
+      expect(() => instance.issueRequest(requestInput({
+        expiresAt: Date.now() - 1,
+      }))).toThrow(/expiresAt/i);
+      expect(() => instance.issueRequest(requestInput({
+        expiresAt: Date.now() + 16 * 60 * 1000,
+      }))).toThrow(/expiresAt/i);
+      expect(instance.ctx.storage.sql
+        .exec("SELECT COUNT(*) AS count FROM security_gate_requests")
+        .toArray()[0].count).toBe(0);
+    });
+  });
+
+  it("marks expired unclaimed requests STALE and dead-letters their pending outbox atomically", async () => {
+    const ledger = ledgerFor("security-gate-expired-claim");
+    await ledger.issueRequest(requestInput({ expiresAt: Date.now() + 100 }));
+    await new Promise(resolve => setTimeout(resolve, 150));
+    await expect(ledger.claimRequest({
+      nonce: "a".repeat(64), correlationId: "correlation-001", runId: "run-expired", runAttempt: 1,
+    })).resolves.toEqual({ claimed: false, reason: "STALE" });
+    await runInDurableObject(ledger, async instance => {
+      expect(instance.ctx.storage.sql
+        .exec("SELECT state FROM security_gate_requests")
+        .toArray()).toEqual([{ state: "STALE" }]);
+      expect(instance.ctx.storage.sql
+        .exec("SELECT status FROM security_gate_outbox")
+        .toArray()).toEqual([{ status: "DEAD_LETTER" }]);
+    });
+  });
+
+  it("fails closed at the unresolved-request ceiling without partial writes", async () => {
+    const ledger = ledgerFor("security-gate-unresolved-capacity");
+    await runInDurableObject(ledger, async instance => {
+      for (let index = 0; index < 1000; index += 1) {
+        const suffix = String(index);
+        const result = instance.issueRequest(requestInput({
+          requestId: "capacity-request-" + suffix,
+          deliveryId: "capacity-delivery-" + suffix,
+          nonce: index.toString(16).padStart(64, "0"),
+          correlationId: "capacity-correlation-" + suffix,
+          eventId: "capacity-outbox-" + suffix,
+        }));
+        expect(result.accepted).toBe(true);
+      }
+      const denied = instance.issueRequest(requestInput({
+        requestId: "capacity-request-overflow",
+        deliveryId: "capacity-delivery-overflow",
+        nonce: "f".repeat(64),
+        correlationId: "capacity-correlation-overflow",
+        eventId: "capacity-outbox-overflow",
+      }));
+      expect(denied).toEqual({ accepted: false, reason: "UNRESOLVED_CAPACITY" });
+      expect(instance.ctx.storage.sql
+        .exec("SELECT COUNT(*) AS count FROM security_gate_requests")
+        .toArray()[0].count).toBe(1000);
+      expect(instance.ctx.storage.sql
+        .exec("SELECT COUNT(*) AS count FROM security_gate_outbox")
+        .toArray()[0].count).toBe(1000);
     });
   });
 

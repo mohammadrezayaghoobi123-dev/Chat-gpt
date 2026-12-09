@@ -218,7 +218,7 @@ test("Tenant Directory reconciliation reports incomplete work as accepted but no
             hasMore: true, nextCursor: { createdAt: 123, transitionId: "transition-control-2" },
             results: [
               { createdAt: 122, transitionId: "transition-control-1", status: "FINALIZED", reason: null },
-              { createdAt: 123, transitionId: "transition-control-2", status: "PENDING", reason: null },
+              { createdAt: 123, transitionId: "transition-control-2", status: "PENDING", reason: "LEDGER_RECEIPT_NOT_FOUND" },
             ],
           };
         },
@@ -575,7 +575,7 @@ test("Tenant Directory control plane rejects hostile reconciliation-summary muta
         hasMore: false,
         nextCursor: null,
         results: [
-          { createdAt: 1, transitionId: "status-mismatch-transition", status: "PENDING", reason: null },
+          { createdAt: 1, transitionId: "status-mismatch-transition", status: "PENDING", reason: "LEDGER_RECEIPT_NOT_FOUND" },
         ],
       },
     },
@@ -621,6 +621,51 @@ test("Tenant Directory control plane rejects hostile reconciliation-summary muta
         nextCursor: null,
         results: [
           { createdAt: "123", transitionId: "invalid-result-timestamp", status: "FINALIZED", reason: null },
+        ],
+      },
+    },
+    {
+      name: "pending result requires a reason code",
+      limit: 1,
+      summary: {
+        examined: 1,
+        finalized: 0,
+        pending: 1,
+        failed: 0,
+        hasMore: false,
+        nextCursor: null,
+        results: [
+          { createdAt: 1, transitionId: "pending-without-reason", status: "PENDING", reason: null },
+        ],
+      },
+    },
+    {
+      name: "failed result requires a reason code",
+      limit: 1,
+      summary: {
+        examined: 1,
+        finalized: 0,
+        pending: 0,
+        failed: 1,
+        hasMore: false,
+        nextCursor: null,
+        results: [
+          { createdAt: 1, transitionId: "failed-without-reason", status: "FAILED", reason: null },
+        ],
+      },
+    },
+    {
+      name: "finalized result must not carry a failure reason",
+      limit: 1,
+      summary: {
+        examined: 1,
+        finalized: 1,
+        pending: 0,
+        failed: 0,
+        hasMore: false,
+        nextCursor: null,
+        results: [
+          { createdAt: 1, transitionId: "finalized-with-reason", status: "FINALIZED", reason: "UNEXPECTED_REASON" },
         ],
       },
     },

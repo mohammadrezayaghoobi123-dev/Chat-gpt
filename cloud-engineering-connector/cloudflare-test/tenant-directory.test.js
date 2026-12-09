@@ -1463,6 +1463,7 @@ describe("persistent Tenant Directory", () => {
     });
     expect(firstPage.results[0].createdAt).toBe(firstPage.nextCursor.createdAt);
     expect(firstPage.results[0].transitionId).toBe(firstPage.nextCursor.transitionId);
+    expect(firstPage.results[0].reason).toBe("LEDGER_RECEIPT_NOT_FOUND");
 
     const secondPage = await adapters.provisioningStore.reconcileMembershipRevocations({
       tenantId,

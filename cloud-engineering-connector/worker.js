@@ -238,7 +238,9 @@ function validTenantDirectoryReconciliation(value,limit){
      seen.has(result.transitionId)||
      !Object.prototype.hasOwnProperty.call(counts,result.status)||
      (result.reason!==null&&(typeof result.reason!=="string"||result.reason.length<1||
-       result.reason.length>128||/[\u0000-\u001f\u007f]/.test(result.reason))))return false;
+       result.reason.length>128||/[\u0000-\u001f\u007f]/.test(result.reason)))||
+     (result.status==="FINALIZED" ? result.reason!==null :
+       typeof result.reason!=="string"||result.reason.length<1))return false;
   seen.add(result.transitionId);
   counts[result.status]+=1;
  }

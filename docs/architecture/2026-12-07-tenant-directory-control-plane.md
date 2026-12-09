@@ -98,9 +98,10 @@ Request:
 response. Omit it for the first page.
 
 Each reconciliation result includes the intent's `createdAt` and
-`transitionId`. When `hasMore` is true, `nextCursor` must match both fields
-of the final result; the Worker rejects a summary whose keyset cursor is not
-bound to that row.
+`transitionId`. A `FINALIZED` result has `reason: null`; `PENDING` and
+`FAILED` results carry a non-empty reason code. When `hasMore` is true,
+`nextCursor` must match both keyset fields of the final result; the Worker
+rejects summaries that violate either invariant.
 
 ## Response and retry semantics
 

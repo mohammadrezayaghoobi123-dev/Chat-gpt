@@ -1660,11 +1660,19 @@ export class TenantRegistry extends DurableObject {
         reason: "DIRECTORY_RECEIPT_INVALID",
       };
     }
+    if (directoryReceipt.terminal === true &&
+        directoryReceipt.sourceLedgerReceiptDigest !== ledgerReceipt.receiptDigest) {
+      return {
+        resolved: false,
+        replayed: false,
+        operatorHold: true,
+        reason: "DIRECTORY_RECEIPT_INVALID",
+      };
+    }
     if (directoryReceipt.terminal !== true ||
         directoryReceipt.operationState !== "COMPLETED" ||
         directoryReceipt.outboxState !== "ACKNOWLEDGED" ||
-        directoryReceipt.eventRevision < 2 ||
-        directoryReceipt.sourceLedgerReceiptDigest !== ledgerReceipt.receiptDigest) {
+        directoryReceipt.eventRevision < 2) {
       return {
         resolved: false,
         replayed: false,

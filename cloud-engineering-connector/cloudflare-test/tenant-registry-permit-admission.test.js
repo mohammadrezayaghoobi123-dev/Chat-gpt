@@ -500,6 +500,54 @@ describe("TenantRegistry permit admission fence", () => {
     });
   });
 
+  it("holds the scope when a Directory terminal receipt is bound to a different Ledger digest", async () => {
+    const stub = env.TENANT_REGISTRY.get(env.TENANT_REGISTRY.idFromName("permit-directory-digest-mismatch"));
+    await setupTenant(stub, "tenant-directory-digest-mismatch");
+    const admission = await reserve(stub, {
+      tenantId: "tenant-directory-digest-mismatch",
+      taskId: "task-directory-digest-mismatch",
+      permitJti: "esp-directory-digest-mismatch",
+    });
+    const receipt = await makeLedgerReceipt({
+      tenantId: "tenant-directory-digest-mismatch",
+      taskId: "task-directory-digest-mismatch",
+    });
+    await installLedgerReceipt(stub, receipt);
+    await installDirectoryOperationReceipt(stub, {
+      found: true,
+      valid: true,
+      terminal: true,
+      environment: "staging",
+      tenantId: "tenant-directory-digest-mismatch",
+      operationId: admission.operationId,
+      requestDigest,
+      operationState: "COMPLETED",
+      outboxState: "ACKNOWLEDGED",
+      attemptNumber: 1,
+      eventId: "directory-terminal-event-mismatch",
+      eventRevision: 2,
+      sourceLedgerReceiptDigest: "e".repeat(64),
+    });
+
+    const result = await stub.resolvePermitAdmission({
+      tenantId: "tenant-directory-digest-mismatch",
+      operationType: "execution_start",
+      schedulerNamespace: "scheduler-default",
+      scheduledWindow: "window-001",
+    });
+    expect(result).toMatchObject({
+      resolved: false,
+      replayed: false,
+      operatorHold: true,
+      reason: "DIRECTORY_RECEIPT_INVALID",
+    });
+    expect(await admissionCounts(stub, "tenant-directory-digest-mismatch")).toMatchObject({
+      roots: 1,
+      locks: 1,
+      resolutionReceipts: 0,
+    });
+  });
+
   it("keeps the scope locked for terminal task states without a no-effect proof", async () => {
     const stub = env.TENANT_REGISTRY.get(env.TENANT_REGISTRY.idFromName("permit-scope-operator-hold"));
     await setupTenant(stub, "tenant-permit-hold");

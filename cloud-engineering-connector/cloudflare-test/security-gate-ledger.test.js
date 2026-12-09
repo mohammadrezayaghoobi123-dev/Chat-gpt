@@ -43,6 +43,7 @@ describe("SecurityGateLedger admission and one-time claim", () => {
       payloadDigest: "a".repeat(64),
       eventId: "outbox-001",
       envelopeDigest: "b".repeat(64),
+      envelope: "mbtg1.test.payload.signature",
       expiresAt: Date.now() + 5 * 60 * 1000,
       ...overrides,
     };
@@ -259,6 +260,92 @@ describe("SecurityGateLedger admission and one-time claim", () => {
       expect(sql.exec("SELECT COUNT(*) AS count FROM security_gate_requests").toArray()[0].count).toBe(10_000);
       expect(sql.exec("SELECT COUNT(*) AS count FROM security_gate_outbox").toArray()[0].count).toBe(10_000);
     });
+  });
+
+  it("leases the exact signed envelope and persists bounded transient retry state", async () => {
+    const ledger = ledgerFor("security-gate-outbox-retry");
+    const input = requestInput();
+    await ledger.issueRequest(input);
+    const lease = await ledger.leaseOutbox({ workerId: "dispatcher-a" });
+    expect(lease).toMatchObject({
+      leased: true,
+      eventId: "outbox-001",
+      correlationId: "correlation-001",
+      envelope: input.envelope,
+      attempts: 1,
+      leaseOwner: "dispatcher-a",
+      leaseGeneration: 1,
+    });
+    expect(lease.leaseUntil - Date.now()).toBeGreaterThan(0);
+    expect(lease.leaseUntil - Date.now()).toBeLessThanOrEqual(5 * 60 * 1000);
+    const recorded = await ledger.recordOutboxDispatchResult({
+      eventId: "outbox-001",
+      leaseOwner: "dispatcher-a",
+      leaseGeneration: lease.leaseGeneration,
+      outcome: "TRANSIENT_FAILURE",
+      errorCode: "GITHUB_503",
+    });
+    expect(recorded).toMatchObject({ recorded: true, status: "RETRY_WAIT", attempts: 1 });
+    await runInDurableObject(ledger, async instance => {
+      const row = instance.ctx.storage.sql
+        .exec("SELECT status, attempts, next_attempt_at, envelope, lease_owner FROM security_gate_outbox")
+        .toArray()[0];
+      expect(row.status).toBe("RETRY_WAIT");
+      expect(row.attempts).toBe(1);
+      expect(row.next_attempt_at).toBeGreaterThan(Date.now());
+      expect(row.next_attempt_at).toBeLessThanOrEqual(Date.now() + 24 * 60 * 60 * 1000);
+      expect(row.envelope).toBe(input.envelope);
+      expect(row.lease_owner).toBeNull();
+    });
+    await expect(ledger.leaseOutbox({ workerId: "dispatcher-b" }))
+      .resolves.toEqual({ leased: false, reason: "NO_DUE_EVENT" });
+  });
+
+  it("rejects stale lease owners after a lease expires and is reclaimed", async () => {
+    const ledger = ledgerFor("security-gate-outbox-lease-fencing");
+    await ledger.issueRequest(requestInput());
+    const first = await ledger.leaseOutbox({ workerId: "dispatcher-old" });
+    await runInDurableObject(ledger, async instance => {
+      instance.ctx.storage.sql.exec(
+        "UPDATE security_gate_outbox SET lease_until = ? WHERE event_id = ?",
+        Date.now() - 1,
+        "outbox-001",
+      );
+    });
+    const second = await ledger.leaseOutbox({ workerId: "dispatcher-new" });
+    expect(second).toMatchObject({
+      leased: true,
+      eventId: "outbox-001",
+      attempts: 2,
+      leaseOwner: "dispatcher-new",
+      leaseGeneration: first.leaseGeneration + 1,
+      envelope: "mbtg1.test.payload.signature",
+    });
+    await expect(ledger.recordOutboxDispatchResult({
+      eventId: "outbox-001",
+      leaseOwner: "dispatcher-old",
+      leaseGeneration: first.leaseGeneration,
+      outcome: "DISPATCHED",
+    })).resolves.toEqual({ recorded: false, reason: "LEASE_MISMATCH" });
+    await expect(ledger.recordOutboxDispatchResult({
+      eventId: "outbox-001",
+      leaseOwner: "dispatcher-new",
+      leaseGeneration: second.leaseGeneration,
+      outcome: "DISPATCHED",
+    })).resolves.toMatchObject({ recorded: true, status: "DISPATCHED" });
+  });
+
+  it("dead-letters permanent dispatch failures without retrying", async () => {
+    const ledger = ledgerFor("security-gate-outbox-permanent-failure");
+    await ledger.issueRequest(requestInput());
+    const lease = await ledger.leaseOutbox({ workerId: "dispatcher-permanent" });
+    await expect(ledger.recordOutboxDispatchResult({
+      eventId: "outbox-001",
+      leaseOwner: "dispatcher-permanent",
+      leaseGeneration: lease.leaseGeneration,
+      outcome: "PERMANENT_FAILURE",
+      errorCode: "APP_PERMISSION_DENIED",
+    })).resolves.toMatchObject({ recorded: true, status: "DEAD_LETTER" });
   });
 
   it("allows exactly one competing workflow run to claim a nonce", async () => {

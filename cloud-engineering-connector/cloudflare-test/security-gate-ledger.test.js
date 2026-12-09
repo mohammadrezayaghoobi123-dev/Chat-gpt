@@ -42,12 +42,27 @@ describe("SecurityGateLedger admission and one-time claim", () => {
       correlationId: "correlation-001",
       payloadDigest: "a".repeat(64),
       eventId: "outbox-001",
-      envelopeDigest: "b".repeat(64),
+      envelopeDigest: "7796dd656809e8388cfcd0d37fdb7ff84c97ca1f90b94f8f54c7b798eafdb681",
       envelope: "mbtg1.test.payload.signature",
       expiresAt: Date.now() + 5 * 60 * 1000,
       ...overrides,
     };
   }
+
+  it("rejects an envelope digest that does not match the persisted signed bytes", async () => {
+    const ledger = ledgerFor("security-gate-envelope-digest");
+    await expect(ledger.issueRequest(requestInput({
+      envelopeDigest: "b".repeat(64),
+    }))).rejects.toThrow(/envelopeDigest/i);
+    await runInDurableObject(ledger, async instance => {
+      expect(instance.ctx.storage.sql
+        .exec("SELECT COUNT(*) AS count FROM security_gate_requests")
+        .toArray()[0].count).toBe(0);
+      expect(instance.ctx.storage.sql
+        .exec("SELECT COUNT(*) AS count FROM security_gate_outbox")
+        .toArray()[0].count).toBe(0);
+    });
+  });
 
   it("atomically persists one issued request and its outbox event", async () => {
     const ledger = ledgerFor("security-gate-atomic-admission");

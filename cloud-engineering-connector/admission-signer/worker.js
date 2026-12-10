@@ -7,6 +7,8 @@ const TENANT_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const KEY_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const TASK_ADMISSION_KEY_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const TASK_ADMISSION_KEYSET_MAX_BYTES = 16_384;
+const TASK_ADMISSION_MAX_LIFETIME_SECONDS = 300;
+const TASK_ADMISSION_MAX_FUTURE_SKEW_SECONDS = 30;
 const ENVELOPE_VERSION = 1;
 const ED25519 = Object.freeze({ name: "Ed25519" });
 const textEncoder = new TextEncoder();
@@ -288,6 +290,15 @@ async function signTaskAdmissionGrant(env, body) {
   if (decoded.keyId !== keyId || claims.tenantId !== tenantId ||
       claims.projectId !== projectId || claims.taskId !== taskId) {
     return jsonError(400, "TASK_ADMISSION_SCOPE_MISMATCH", "The signing input does not match the requested tenant, project, task, and key.");
+  }
+
+  const nowSeconds = Math.floor(Date.now() / 1000);
+  if (!Number.isSafeInteger(claims.iat) || !Number.isSafeInteger(claims.exp) ||
+      claims.iat < 1 || claims.exp <= nowSeconds ||
+      claims.iat > nowSeconds + TASK_ADMISSION_MAX_FUTURE_SKEW_SECONDS ||
+      claims.exp <= claims.iat ||
+      claims.exp - claims.iat > TASK_ADMISSION_MAX_LIFETIME_SECONDS) {
+    return jsonError(400, "TASK_ADMISSION_TIME_INVALID", "The Task Admission grant is expired or outside the permitted issuance window.");
   }
 
   let actualRequestDigest;

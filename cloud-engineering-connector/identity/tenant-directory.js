@@ -792,7 +792,7 @@ export class TenantDirectory extends DurableObject {
       "SELECT MAX(version) AS version FROM tenant_directory_schema_migrations"
     ).one();
     const schemaVersionBefore = Number(migrationRow.version ?? 0);
-    if (!Number.isSafeInteger(schemaVersionBefore) || schemaVersionBefore < 0 || schemaVersionBefore > 15) {
+    if (!Number.isSafeInteger(schemaVersionBefore) || schemaVersionBefore < 0 || schemaVersionBefore > 16) {
       throw fail("TENANT_DIRECTORY_SCHEMA_UNSUPPORTED", "Tenant Directory schema version is unsupported.");
     }
 
@@ -2455,6 +2455,7 @@ export class TenantDirectory extends DurableObject {
       "tenant_directory_registry_permit_jtis",
       "tenant_directory_registry_operation_scope_locks",
       "tenant_directory_registry_operation_claim_events",
+      "tenant_directory_registry_claim_migration_quarantine",
     ];
     const registryOperationTriggers = [
       "tenant_directory_registry_operations_no_update",
@@ -2481,6 +2482,9 @@ export class TenantDirectory extends DurableObject {
       "tenant_directory_registry_operation_claim_events_no_delete",
       "tenant_directory_registry_operation_claim_events_no_replace",
       "tenant_directory_registry_operation_claim_events_insert_guard",
+      "tenant_directory_registry_claim_migration_quarantine_no_update",
+      "tenant_directory_registry_claim_migration_quarantine_no_delete",
+      "tenant_directory_registry_claim_migration_quarantine_no_replace",
     ];
     const registryOperationStorageIntegrity =
       sql.exec("PRAGMA table_info(tenant_directory_registry_operation_outbox)").toArray().some(column => column.name === "claim_request_id") &&
@@ -2489,13 +2493,14 @@ export class TenantDirectory extends DurableObject {
       sql.exec("PRAGMA table_info(tenant_directory_registry_operation_outbox)").toArray().some(column => column.name === "claim_assertion_jti") &&
       sql.exec("PRAGMA table_info(tenant_directory_registry_operation_claim_events)").toArray().some(column => column.name === "request_digest") &&
       sql.exec("PRAGMA table_info(tenant_directory_registry_operation_claim_events)").toArray().some(column => column.name === "claim_assertion_jti") &&
-      Number(sql.exec("SELECT COUNT(*) AS count FROM tenant_directory_registry_operation_claim_events WHERE request_digest IS NULL OR length(request_digest)<>64 OR request_digest GLOB '*[^0-9a-f]*'").one().count) === 0 &&
+      sql.exec("PRAGMA table_info(tenant_directory_registry_operation_claim_events)").toArray().some(column => column.name === "provenance_status") &&
+      Number(sql.exec("SELECT COUNT(*) AS count FROM tenant_directory_registry_operation_claim_events WHERE request_digest IS NULL OR length(request_digest)<>64 OR request_digest GLOB '*[^0-9a-f]*' OR provenance_status NOT IN ('LEGACY_UNVERIFIED','VERIFIED_V16') OR provenance_status IS NULL").one().count) === 0 &&
       registryOperationTables.every(name =>
         sql.exec("SELECT 1 AS present FROM sqlite_master WHERE type='table' AND name=?", name).toArray().length === 1) &&
       registryOperationTriggers.every(name =>
         sql.exec("SELECT 1 AS present FROM sqlite_master WHERE type='trigger' AND name=?", name).toArray().length === 1);
     return {
-      ok: Number(row.version) === 15 && Boolean(reservationTable) && Boolean(signingKeyTable) &&
+      ok: Number(row.version) === 16 && Boolean(reservationTable) && Boolean(signingKeyTable) &&
         Boolean(rotationTable) && verifyGraceColumn && Boolean(rewrapTable) &&
         Boolean(emergencyTable) && membershipRevocationIntegrity &&
         membershipRevocationFinalizationIntegrity && leaseRenewalReservationIntegrity &&

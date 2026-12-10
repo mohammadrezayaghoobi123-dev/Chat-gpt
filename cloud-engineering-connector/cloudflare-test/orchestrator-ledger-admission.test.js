@@ -1091,4 +1091,42 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
     });
   });
 
+
+  it("keeps the durable admission keyset high-water row immutable except for a strictly higher version", async () => {
+    const ledger = ledgerFor("admission-keyset-direct-storage-guards-" + crypto.randomUUID());
+    await runInDurableObject(ledger, async instance => {
+      const sql = instance.ctx.storage.sql;
+      const originalFingerprint = "a".repeat(64);
+      const nextFingerprint = "b".repeat(64);
+      sql.exec(
+        "INSERT INTO orchestrator_admission_keyset_high_water (singleton_id, keyset_version, keyset_fingerprint, observed_at) VALUES (1, 1, ?, 1)",
+        originalFingerprint,
+      );
+
+      expect(() => sql.exec(
+        "UPDATE orchestrator_admission_keyset_high_water SET keyset_version=1, keyset_fingerprint=?, observed_at=2 WHERE singleton_id=1",
+        nextFingerprint,
+      )).toThrow();
+      expect(() => sql.exec(
+        "UPDATE orchestrator_admission_keyset_high_water SET keyset_version=0, keyset_fingerprint=?, observed_at=2 WHERE singleton_id=1",
+        originalFingerprint,
+      )).toThrow();
+      expect(() => sql.exec(
+        "DELETE FROM orchestrator_admission_keyset_high_water WHERE singleton_id=1",
+      )).toThrow();
+
+      expect(sql.exec(
+        "SELECT keyset_version, keyset_fingerprint FROM orchestrator_admission_keyset_high_water WHERE singleton_id=1",
+      ).one()).toEqual({ keyset_version: 1, keyset_fingerprint: originalFingerprint });
+
+      sql.exec(
+        "UPDATE orchestrator_admission_keyset_high_water SET keyset_version=2, keyset_fingerprint=?, observed_at=3 WHERE singleton_id=1",
+        nextFingerprint,
+      );
+      expect(sql.exec(
+        "SELECT keyset_version, keyset_fingerprint FROM orchestrator_admission_keyset_high_water WHERE singleton_id=1",
+      ).one()).toEqual({ keyset_version: 2, keyset_fingerprint: nextFingerprint });
+    });
+  });
+
 });

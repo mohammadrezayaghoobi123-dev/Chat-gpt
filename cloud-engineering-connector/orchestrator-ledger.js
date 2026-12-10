@@ -2500,7 +2500,9 @@ export class OrchestratorLedger extends DurableObject {
       }
       if (!admissionKeysetPolicy || typeof admissionKeysetPolicy !== "object" ||
           Array.isArray(admissionKeysetPolicy) ||
-          Object.keys(admissionKeysetPolicy).sort((left, right) => left.localeCompare(right, "en")).join(",") !== "keyStatusSet,keysetVersion" ||
+          Object.keys(admissionKeysetPolicy).length !== 2 ||
+          !Object.prototype.hasOwnProperty.call(admissionKeysetPolicy, "keyStatusSet") ||
+          !Object.prototype.hasOwnProperty.call(admissionKeysetPolicy, "keysetVersion") ||
           !Number.isSafeInteger(admissionKeysetPolicy.keysetVersion) ||
           admissionKeysetPolicy.keysetVersion < 1 ||
           !admissionKeysetPolicy.keyStatusSet ||

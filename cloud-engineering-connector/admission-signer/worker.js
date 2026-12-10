@@ -247,7 +247,10 @@ async function taskAdmissionPublicKeys(env) {
     return jsonError(503, "SIGNER_NOT_CONFIGURED", "Task Admission public verification keys are unavailable.");
   }
   return Response.json(keyset.publicKeys, {
-    headers: { "cache-control": "no-store" },
+    headers: {
+      "cache-control": "no-store",
+      "x-task-admission-active-kid": keyset.activeKeyId,
+    },
   });
 }
 
@@ -351,7 +354,7 @@ async function signTaskAdmissionGrant(env, body) {
     return Response.json({
       keyId,
       algorithm: "Ed25519",
-      signature: bytesToBase64(signatureBytes),
+      signature: encodeBase64Url(signatureBytes),
     }, {
       headers: { "cache-control": "no-store" },
     });

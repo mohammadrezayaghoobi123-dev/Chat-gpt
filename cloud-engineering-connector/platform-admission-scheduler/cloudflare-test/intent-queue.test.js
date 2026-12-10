@@ -197,7 +197,7 @@ describe("Platform Admission durable intent queue", () => {
       admissionId: "admission-scheduler-queue-001", created: true, replay: false,
       evidenceVersion: 1, admissionReceiptDigest: "a".repeat(64), outboxEventDigest: "b".repeat(64),
     };
-    expect(() => queue.complete(first.intentId, first.leaseToken, { created: true })).toThrow(/immutable Ledger evidence/);
+    await expect(queue.complete(first.intentId, first.leaseToken, { created: true })).rejects.toThrow(/immutable Ledger evidence/);
     expect(await queue.complete(first.intentId, first.leaseToken, completion)).toBe(false);
     expect(await queue.complete(second.intentId, second.leaseToken, completion)).toBe(true);
     const status = await runInDurableObject(queue, instance =>

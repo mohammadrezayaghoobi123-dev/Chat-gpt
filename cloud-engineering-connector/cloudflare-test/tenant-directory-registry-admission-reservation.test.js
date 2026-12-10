@@ -204,7 +204,8 @@ describe("TenantDirectory Registry admission reservation", () => {
     const outcome = await runInDurableObject(stub, instance => {
       try {
         instance.ctx.storage.sql.exec(
-          "UPDATE tenant_directory_registry_operation_outbox SET delivery_state='UNKNOWN', updated_at=updated_at+1 WHERE outbox_id=?",
+          "UPDATE tenant_directory_registry_operation_outbox SET delivery_state='UNKNOWN', updated_at=? WHERE outbox_id=?",
+          claim.claimLeaseUntil + 1,
           claim.outboxId,
         );
         return { blocked: false };

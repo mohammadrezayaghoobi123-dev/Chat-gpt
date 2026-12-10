@@ -11,6 +11,7 @@ const IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/;
 const SHA256 = /^[a-f0-9]{64}$/;
 const KEY_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const ED25519 = Object.freeze({ name: "Ed25519" });
+const MAX_KEY_GRACE_MS = 30 * 24 * 60 * 60 * 1000;
 const EXPECTED_KEYS = Object.freeze([
   "action", "admissionId", "idempotencyKeyDigest", "inputHash", "principalId",
   "projectId", "resourceDigest", "taskDigest", "taskId", "tenantId",
@@ -41,7 +42,7 @@ function loadDirectorySigningKey(env, nowMs) {
     privateKeys = JSON.parse(env?.PLATFORM_ADMISSION_DIRECTORY_PRIVATE_KEYS);
     statuses = JSON.parse(env?.PLATFORM_ADMISSION_DIRECTORY_KEY_STATUS);
   } catch {
-    throw new Error("Directory signing configuration is unavailable.");
+    throw Object.assign(new Error("Directory signing configuration is unavailable."), { status: 503, code: "DIRECTORY_SIGNER_NOT_CONFIGURED" });
   }
   const activeKid = env?.PLATFORM_ADMISSION_DIRECTORY_ACTIVE_KID;
   if (!isRecord(privateKeys) || !isRecord(statuses) ||
@@ -60,19 +61,19 @@ function loadDirectorySigningKey(env, nowMs) {
           (Object.keys(entry).length !== 2 ||
            !Number.isSafeInteger(entry.verifyOnlyUntil) ||
            entry.verifyOnlyUntil <= 0 ||
-           entry.verifyOnlyUntil > nowMs + 30 * 24 * 60 * 60 * 1000)) ||
+           entry.verifyOnlyUntil > nowMs + MAX_KEY_GRACE_MS)) ||
         !["active", "verify_only", "revoked"].includes(entry.status))) {
-    throw new Error("Directory signing key policy is invalid.");
+    throw Object.assign(new Error("Directory signing key policy is invalid."), { status: 503, code: "DIRECTORY_SIGNER_NOT_CONFIGURED" });
   }
   if (typeof env?.PLATFORM_ADMISSION_DIRECTORY_KEYSET_VERSION !== "string" ||
       !/^[1-9][0-9]{0,14}$/.test(env.PLATFORM_ADMISSION_DIRECTORY_KEYSET_VERSION)) {
-    throw new Error("Directory keyset version is invalid.");
+    throw Object.assign(new Error("Directory keyset version is invalid."), { status: 503, code: "DIRECTORY_SIGNER_NOT_CONFIGURED" });
   }
   const privateJwk = privateKeys[activeKid];
   if (!isRecord(privateJwk) || privateJwk.kty !== "OKP" ||
       privateJwk.crv !== "Ed25519" ||
       typeof privateJwk.x !== "string" || typeof privateJwk.d !== "string") {
-    throw new Error("Directory signing key material is invalid.");
+    throw Object.assign(new Error("Directory signing key material is invalid."), { status: 503, code: "DIRECTORY_SIGNER_NOT_CONFIGURED" });
   }
   return { activeKid, privateJwk, keysetVersion: Number(env.PLATFORM_ADMISSION_DIRECTORY_KEYSET_VERSION) };
 }

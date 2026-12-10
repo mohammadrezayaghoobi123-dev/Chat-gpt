@@ -1065,7 +1065,7 @@ function registryAdmissionReservationGuardStatements() {
 
 function registryAdmissionReservationTriggersValid(sql) {
   return registryAdmissionReservationGuardStatements().every(statement => {
-    const name = statement.match(/^CREATE TRIGGER(?: IF NOT EXISTS)?\\s+([A-Za-z0-9_]+)/i)?.[1];
+    const name = statement.match(/^CREATE TRIGGER(?: IF NOT EXISTS)?\s+([A-Za-z0-9_]+)/i)?.[1];
     if (!name) return false;
     const stored = sql.exec(
       "SELECT sql FROM sqlite_master WHERE type='trigger' AND name=?",

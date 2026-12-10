@@ -312,3 +312,112 @@ commits = ["e06a5cc6de17c3538916b687939899aa3e0b7915"]
 paths = ['''^cloud-engineering-connector/staging-release-contract\.js$''']
 regexTarget = "line"
 regexes = ['''^\s*export const STAGING_OAUTH_KV_NAMESPACE_ID = "4a2b689d12f34f3e8348720c0637589d";$''']
+
+# Exact, commit-pinned historical false positives; source lines are verified by the integrity validator.
+[[allowlists]]
+description = "Synthetic Scheduler crash-loop idempotency fixture line 546 (49fac6b5)."
+targetRules = ["generic-api-key"]
+condition = "AND"
+commits = ["49fac6b519fcc69f4825d6a4c7cc2b8b6c3c0771"]
+paths = ['''^cloud-engineering-connector/platform-admission-scheduler/cloudflare-test/intent-queue\.test\.js$''']
+regexTarget = "line"
+regexes = ['''^\s*idempotencyKey: "scheduler-crash-loop-001",$''']
+
+[[allowlists]]
+description = "Synthetic Scheduler crash-loop idempotency fixture line 567 (49fac6b5)."
+targetRules = ["generic-api-key"]
+condition = "AND"
+commits = ["49fac6b519fcc69f4825d6a4c7cc2b8b6c3c0771"]
+paths = ['''^cloud-engineering-connector/platform-admission-scheduler/cloudflare-test/intent-queue\.test\.js$''']
+regexTarget = "line"
+regexes = ['''^\s*idempotency_key: "scheduler-crash-loop-001",$''']
+
+[[allowlists]]
+description = "Synthetic Gitleaks test marker line 11 (61b8d4cb)."
+targetRules = ["generic-api-key"]
+condition = "AND"
+commits = ["61b8d4cbab25414695f51fc1569b9e7f2155f003"]
+paths = ['''^security/tests/test_gitleaks_allowlist_behavior\.sh$''']
+regexTarget = "line"
+regexes = ['''^\s*SECRET="0123456789abcdef0123456789abcdef"$''']
+
+[[allowlists]]
+description = "Synthetic Gitleaks test marker line 11 (3c54bb9e)."
+targetRules = ["generic-api-key"]
+condition = "AND"
+commits = ["3c54bb9e2c7e211c70dfaa1597ad7372e73186c1"]
+paths = ['''^security/tests/test_gitleaks_allowlist_behavior\.sh$''']
+regexTarget = "line"
+regexes = ['''^\s*SECRET="0123456789abcdef"$''']
+
+[[allowlists]]
+description = "Public Git commit identifier in revalidation evidence line 112 (3694e1ad)."
+targetRules = ["generic-api-key"]
+condition = "AND"
+commits = ["3694e1ada1f02acead5eba2e3343153489c00f60"]
+paths = ['''^docs/project-state/LIVE_REVALIDATION_2026-12-07\.md$''']
+regexTarget = "line"
+regexes = ['''^\s*- Backend auth middleware blob: `3ca59b1b1463ec99c383810a7016deeefae43e69`\.$''']
+
+[[allowlists]]
+description = "Synthetic Scheduler idempotency test inventory line 259 (b5715086)."
+targetRules = ["generic-api-key"]
+condition = "AND"
+commits = ["b571508615f5527871083100ec08c68d764e88fe"]
+paths = ['''^security/tests/test_gitleaks_allowlist_integrity\.py$''']
+regexTarget = "line"
+regexes = ['''^\s*\("Synthetic Scheduler idempotency test identifier line 118 \(da274eb8\); not a credential\.", "da274eb8ed472c543465205384df0572f37f6c0f", "cloud-engineering-connector/test/platform-admission-scheduler\.test\.js", 118\),$''']
+
+[[allowlists]]
+description = "Synthetic Scheduler idempotency test inventory line 260 (b5715086)."
+targetRules = ["generic-api-key"]
+condition = "AND"
+commits = ["b571508615f5527871083100ec08c68d764e88fe"]
+paths = ['''^security/tests/test_gitleaks_allowlist_integrity\.py$''']
+regexTarget = "line"
+regexes = ['''^\s*\("Synthetic Scheduler fetch idempotency test identifier line 160 \(da274eb8\); not a credential\.", "da274eb8ed472c543465205384df0572f37f6c0f", "cloud-engineering-connector/test/platform-admission-scheduler\.test\.js", 160\),$''']
+
+[[allowlists]]
+description = "Synthetic Scheduler forged-intake test inventory line 261 (b5715086)."
+targetRules = ["generic-api-key"]
+condition = "AND"
+commits = ["b571508615f5527871083100ec08c68d764e88fe"]
+paths = ['''^security/tests/test_gitleaks_allowlist_integrity\.py$''']
+regexTarget = "line"
+regexes = ['''^\s*\("Synthetic Scheduler forged-intake idempotency test identifier line 181 \(da274eb8\); not a credential\.", "da274eb8ed472c543465205384df0572f37f6c0f", "cloud-engineering-connector/test/platform-admission-scheduler\.test\.js", 181\),$''']
+
+[[allowlists]]
+description = "Synthetic Scheduler idempotency test value line 118 (da274eb8)."
+targetRules = ["generic-api-key"]
+condition = "AND"
+commits = ["da274eb8ed472c543465205384df0572f37f6c0f"]
+paths = ['''^cloud-engineering-connector/test/platform-admission-scheduler\.test\.js$''']
+regexTarget = "line"
+regexes = ['''^\s*const idempotencyKey = "scheduler-idem-0001";$''']
+
+[[allowlists]]
+description = "Synthetic Scheduler fetch idempotency test value line 160 (da274eb8)."
+targetRules = ["generic-api-key"]
+condition = "AND"
+commits = ["da274eb8ed472c543465205384df0572f37f6c0f"]
+paths = ['''^cloud-engineering-connector/test/platform-admission-scheduler\.test\.js$''']
+regexTarget = "line"
+regexes = ['''^\s*const idempotencyKey = "scheduler-fetch-idem-0001";$''']
+
+[[allowlists]]
+description = "Synthetic Scheduler forged-intake idempotency test value line 181 (da274eb8)."
+targetRules = ["generic-api-key"]
+condition = "AND"
+commits = ["da274eb8ed472c543465205384df0572f37f6c0f"]
+paths = ['''^cloud-engineering-connector/test/platform-admission-scheduler\.test\.js$''']
+regexTarget = "line"
+regexes = ['''^\s*const idempotencyKey = "scheduler-forged-idem-0001";$''']
+
+[[allowlists]]
+description = "Non-secret claim-key selector code line 222 (95910c4e)."
+targetRules = ["generic-api-key"]
+condition = "AND"
+commits = ["95910c4e8fce4906359eda2593573464c79f88ea"]
+paths = ['''^cloud-engineering-connector/identity/tenant-directory-signer-assertion\.js$''']
+regexTarget = "line"
+regexes = ['''^\s*const claimKeys = version === 1 \? CLAIM_KEYS_V1 : CLAIM_KEYS_V2;$''']

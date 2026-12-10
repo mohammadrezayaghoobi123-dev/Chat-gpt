@@ -59,6 +59,30 @@ describe("TenantDirectory schema v15 reconciliation", () => {
     expect(afterRestart).toEqual(afterFirstBoot);
   });
 
+  it("rejects v15 startup when an append-only claim-event guard is missing", async () => {
+    const stub = await directoryFor("tenant-v15-missing-startup-guard");
+    await runInDurableObject(stub, instance => {
+      instance.ctx.storage.sql.exec(
+        "DROP TRIGGER tenant_directory_registry_operation_claim_events_no_update",
+      );
+    });
+    await expect(
+      runInDurableObject(stub, instance => instance.ensureSchema()),
+    ).rejects.toMatchObject({ code: "TENANT_DIRECTORY_SCHEMA_CORRUPT" });
+  });
+
+  it("rejects v15 startup when a claim JTI uniqueness index is missing", async () => {
+    const stub = await directoryFor("tenant-v15-missing-startup-index");
+    await runInDurableObject(stub, instance => {
+      instance.ctx.storage.sql.exec(
+        "DROP INDEX tenant_directory_registry_claim_events_by_jti",
+      );
+    });
+    await expect(
+      runInDurableObject(stub, instance => instance.ensureSchema()),
+    ).rejects.toMatchObject({ code: "TENANT_DIRECTORY_SCHEMA_CORRUPT" });
+  });
+
   it("normalizes the PR #631 v14 shape without inventing claim provenance", async () => {
     const stub = await directoryFor("tenant-v15-631-shape");
     await runInDurableObject(stub, instance => {

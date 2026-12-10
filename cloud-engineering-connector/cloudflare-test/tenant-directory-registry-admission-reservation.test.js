@@ -90,11 +90,15 @@ async function prepareClaim(stub, tenantId) {
     outboxId: accepted.outboxId, claimRequestId, requestDigest, leaseMs, assertion,
   });
   expect(claim.claimed).toBe(true);
+  const claimAssertionJti = await runInDurableObject(stub, instance => instance.ctx.storage.sql.exec(
+    "SELECT claim_assertion_jti FROM tenant_directory_registry_operation_outbox WHERE outbox_id=?",
+    accepted.outboxId,
+  ).toArray()[0].claim_assertion_jti);
   return {
     tenantId, projectId: operationPayload.projectId, taskId: operationPayload.taskId,
     operationId, outboxId: accepted.outboxId, attemptNumber: 1, requestDigest,
     claimRequestId, claimPrincipal: "orchestrator-ledger", claimGeneration: claim.claimGeneration,
-    claimAssertionJti: "jti-placeholder", claimLeaseUntil: claim.leaseUntil,
+    claimAssertionJti, claimLeaseUntil: claim.leaseUntil,
   };
 }
 

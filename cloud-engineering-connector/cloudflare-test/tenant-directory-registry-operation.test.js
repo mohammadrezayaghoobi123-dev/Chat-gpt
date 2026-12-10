@@ -685,7 +685,7 @@ describe("TenantDirectory Registry Outbox service-owned claim contract", () => {
         accepted.outboxId,
       ).toArray()[0],
       events: instance.ctx.storage.sql.exec(
-        "SELECT claim_generation, claim_request_id, request_digest, claim_assertion_jti FROM tenant_directory_registry_operation_claim_events WHERE outbox_id=? ORDER BY claim_generation",
+        "SELECT claim_generation, claim_request_id, request_digest, claim_assertion_jti, provenance_status FROM tenant_directory_registry_operation_claim_events WHERE outbox_id=? ORDER BY claim_generation",
         accepted.outboxId,
       ).toArray(),
     }));
@@ -704,6 +704,7 @@ describe("TenantDirectory Registry Outbox service-owned claim contract", () => {
       claim_request_id: firstInput.claimRequestId,
       request_digest: prepared.requestDigest,
       claim_assertion_jti: finalState.row.claim_assertion_jti,
+      provenance_status: "VERIFIED_V16",
     });
   });
 

@@ -184,3 +184,15 @@ test("does not expose a public route or accept an alternate method", async () =>
   const wrongMethod = await directorySigner.fetch(new Request("https://directory-signer.internal/internal/v1/authorize"), fixture.env);
   assert.equal(wrongMethod.status, 405);
 });
+
+
+test("fails closed on a malformed revoked Directory signing-key status", async () => {
+  const fixture = await makeFixture();
+  fixture.env.PLATFORM_ADMISSION_DIRECTORY_KEY_STATUS = JSON.stringify({
+    "directory-key-01": { status: "active" },
+    "directory-key-retired": { status: "revoked", revokedAt: "not-a-timestamp" },
+  });
+  const response = await post(fixture.body, fixture.env);
+  assert.equal(response.status, 503);
+  assert.deepEqual(fixture.getCalls(), { membershipReads: 0, policyReads: 0 });
+});

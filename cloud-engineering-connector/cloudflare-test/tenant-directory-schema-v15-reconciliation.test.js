@@ -454,6 +454,7 @@ describe("TenantDirectory schema v15 reconciliation", () => {
     // The v15 event table and quarantine evidence must roll back together.
     expect(rolledBack.claimEvents).toBe(0);
     expect(rolledBack.quarantineSnapshots).toBe(0);
+    throw new Error("V15_ROLLBACK_ROW=" + JSON.stringify(rolledBack.row));
     expect(rolledBack.row.delivery_state).toBe("LEASED");
     expect(rolledBack.row.claim_request_id).toBe("claim-request-legacy-631");
     expect(rolledBack.row.claim_request_digest).toBe("b".repeat(64));

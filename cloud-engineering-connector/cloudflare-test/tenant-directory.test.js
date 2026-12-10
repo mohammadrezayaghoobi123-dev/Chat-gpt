@@ -510,7 +510,7 @@ describe("persistent Tenant Directory", () => {
     });
 
     expect(migrated).toEqual({
-      schema: { ok: true, schemaVersion: 13, membershipRevocationIntegrity: true, membershipRevocationFinalizationIntegrity: true, leaseRenewalReservationIntegrity: true },
+      schema: { ok: true, schemaVersion: 14, membershipRevocationIntegrity: true, membershipRevocationFinalizationIntegrity: true, leaseRenewalReservationIntegrity: true, outboxClaimIntegrity: true },
       epochTablePresent: true,
       initialEpoch: 1,
       preservedEpoch: 7,
@@ -560,7 +560,7 @@ describe("persistent Tenant Directory", () => {
     expect(outcome).toEqual({
       errorCode: "TENANT_DIRECTORY_SCHEMA_CORRUPT",
       epochCount: 0,
-      schema: { ok: true, schemaVersion: 13, membershipRevocationIntegrity: true, membershipRevocationFinalizationIntegrity: true, leaseRenewalReservationIntegrity: true },
+      schema: { ok: true, schemaVersion: 14, membershipRevocationIntegrity: true, membershipRevocationFinalizationIntegrity: true, leaseRenewalReservationIntegrity: true, outboxClaimIntegrity: true },
     });
   });
 
@@ -614,7 +614,7 @@ describe("persistent Tenant Directory", () => {
     });
 
     const stub = env.TENANT_DIRECTORY.get(env.TENANT_DIRECTORY.idFromName(tenantId));
-    await expect(stub.ping()).resolves.toMatchObject({ ok: true, schemaVersion: 13, membershipRevocationFinalizationIntegrity: true });
+    await expect(stub.ping()).resolves.toMatchObject({ ok: true, schemaVersion: 14, membershipRevocationFinalizationIntegrity: true, outboxClaimIntegrity: true });
   });
 
   it("advances each distinct policy scope once when membership is revoked", async () => {
@@ -896,6 +896,7 @@ describe("persistent Tenant Directory", () => {
       instance.ctx.storage.sql.exec("DROP TABLE tenant_directory_membership_revocation_finalizations");
       instance.ctx.storage.sql.exec("DROP TABLE tenant_directory_membership_revocation_intents");
       instance.ctx.storage.sql.exec("DROP TABLE tenant_directory_membership_authorization_epochs");
+      instance.ctx.storage.sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version=14");
       instance.ctx.storage.sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version=13");
       instance.ctx.storage.sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version=12");
       instance.ctx.storage.sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version=11");
@@ -919,7 +920,7 @@ describe("persistent Tenant Directory", () => {
         tenantId, "project-migration", principalId, "project.read",
       ).one().epoch),
     }));
-    expect(state.ping).toMatchObject({ ok: true, schemaVersion: 13, membershipRevocationIntegrity: true, membershipRevocationFinalizationIntegrity: true, leaseRenewalReservationIntegrity: true });
+    expect(state.ping).toMatchObject({ ok: true, schemaVersion: 14, membershipRevocationIntegrity: true, membershipRevocationFinalizationIntegrity: true, leaseRenewalReservationIntegrity: true, outboxClaimIntegrity: true });
     expect(state.epoch).toBe(1);
 
     await runInDurableObject(stub, instance => {
@@ -952,7 +953,7 @@ describe("persistent Tenant Directory", () => {
     const tenantId = "tenant-epoch-schema-corruption";
     const stub = env.TENANT_DIRECTORY.get(env.TENANT_DIRECTORY.idFromName(tenantId));
     await runInDurableObject(stub, instance => {
-      expect(instance.ping()).toMatchObject({ ok: true, schemaVersion: 13, membershipRevocationIntegrity: true, membershipRevocationFinalizationIntegrity: true });
+      expect(instance.ping()).toMatchObject({ ok: true, schemaVersion: 14, membershipRevocationIntegrity: true, membershipRevocationFinalizationIntegrity: true, outboxClaimIntegrity: true });
       instance.ctx.storage.sql.exec("DROP TABLE tenant_policy_scope_epochs");
     });
     await expect(runInDurableObject(stub, instance => instance.ensureSchema()))

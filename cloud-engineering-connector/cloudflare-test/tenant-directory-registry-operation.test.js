@@ -2,9 +2,11 @@ import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { canonicalJson, sha256Canonical } from "../orchestrator-protocol.js";
+import { createAgentWorkerAssertion } from "../orchestrator-worker-identity.js";
 
 const keyId = "registryA";
 const policyRevision = 7;
+const WORKER_KEY_SET = JSON.stringify({ test: "e".repeat(64) });
 
 function encodeBase64Url(bytes) {
   let binary = "";
@@ -116,6 +118,7 @@ async function prepareDirectory(tenantId) {
       activeKid: keyId,
       verifyOnlyUntil: {},
     });
+    instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEY_SET;
   });
   return { stub, keyPair };
 }
@@ -545,4 +548,223 @@ describe("TenantDirectory Registry operation acceptance", () => {
     });
   });
 
+});
+
+
+async function makeRegistryOutboxClaim({
+  tenantId,
+  projectId,
+  taskId,
+  operationId,
+  outboxId,
+  claimRequestId,
+  leaseMs = 60_000,
+  nowMs = Date.now(),
+} = {}) {
+  const environment = "staging";
+  const requestDigest = await sha256Canonical({
+    environment, tenantId, projectId, taskId, operationId, outboxId, claimRequestId, leaseMs,
+  });
+  const assertion = await createAgentWorkerAssertion(WORKER_KEY_SET, "test", {
+    subject: "orchestrator-ledger",
+    operation: "claimRegistryOperationOutbox",
+    tenantId,
+    projectId,
+    taskId,
+    operationId,
+    outboxId,
+    claimRequestId,
+    requestDigest,
+    leaseMs,
+    nowMs,
+  });
+  return {
+    environment, tenantId, projectId, taskId, operationId, outboxId,
+    claimRequestId, requestDigest, leaseMs, assertion, nowMs,
+  };
+}
+
+describe("TenantDirectory Registry outbox claim fencing", () => {
+  it("atomically claims one READY outbox row and replays the exact claim without advancing its generation", async () => {
+    const tenantId = "tenant-registry-outbox-claim";
+    const { stub, keyPair } = await prepareDirectory(tenantId);
+    const prepared = await makeRegistryPermit({ keyPair, tenantId });
+    await stub.acceptRegistryOperation({
+      permit: prepared.permit,
+      operationPayload: prepared.operationPayload,
+    });
+    const outboxId = await runInDurableObject(stub, instance =>
+      instance.ctx.storage.sql.exec(
+        "SELECT outbox_id FROM tenant_directory_registry_operation_outbox WHERE operation_id=?",
+        prepared.operationId,
+      ).one().outbox_id);
+    const claim = await makeRegistryOutboxClaim({
+      tenantId,
+      projectId: prepared.projectId,
+      taskId: prepared.taskId,
+      operationId: prepared.operationId,
+      outboxId,
+      claimRequestId: "registry-claim-request-001",
+    });
+
+    const first = await stub.claimRegistryOperationOutbox(claim);
+    expect(first).toMatchObject({
+      claimed: true,
+      replayed: false,
+      tenantId,
+      projectId: prepared.projectId,
+      taskId: prepared.taskId,
+      operationId: prepared.operationId,
+      outboxId,
+      claimRequestId: claim.claimRequestId,
+      requestDigest: claim.requestDigest,
+      claimGeneration: 1,
+      attemptCount: 1,
+    });
+    expect(first.leaseUntil).toBeGreaterThan(claim.nowMs);
+
+    const replay = await stub.claimRegistryOperationOutbox(claim);
+    expect(replay).toMatchObject({
+      claimed: true,
+      replayed: true,
+      claimGeneration: first.claimGeneration,
+      leaseUntil: first.leaseUntil,
+      requestDigest: claim.requestDigest,
+    });
+    const receipt = await stub.getRegistryOperationReceipt({
+      operationId: prepared.operationId,
+      tenantId,
+      environment: "staging",
+      requestDigest: prepared.requestDigest,
+    });
+    expect(receipt).toMatchObject({
+      found: true,
+      valid: true,
+      terminal: false,
+      outboxState: "LEASED",
+      eventRevision: 1,
+    });
+
+    const competitor = await makeRegistryOutboxClaim({
+      tenantId,
+      projectId: prepared.projectId,
+      taskId: prepared.taskId,
+      operationId: prepared.operationId,
+      outboxId,
+      claimRequestId: "registry-claim-request-competitor",
+    });
+    expect(await stub.claimRegistryOperationOutbox(competitor)).toMatchObject({
+      claimed: false,
+      replayed: false,
+      reason: "OUTBOX_ALREADY_LEASED",
+    });
+
+    const row = await runInDurableObject(stub, instance =>
+      instance.ctx.storage.sql.exec(
+        "SELECT delivery_state, claim_generation, attempt_count, lease_until " +
+        "FROM tenant_directory_registry_operation_outbox WHERE outbox_id=?",
+        outboxId,
+      ).one());
+    expect(row).toMatchObject({
+      delivery_state: "LEASED",
+      claim_generation: 1,
+      attempt_count: 1,
+      lease_until: first.leaseUntil,
+    });
+  });
+
+
+
+  it("does not automatically reclaim an expired ambiguous delivery lease", async () => {
+    const tenantId = "tenant-registry-outbox-expired-lease";
+    const { stub, keyPair } = await prepareDirectory(tenantId);
+    const prepared = await makeRegistryPermit({ keyPair, tenantId });
+    await stub.acceptRegistryOperation({
+      permit: prepared.permit,
+      operationPayload: prepared.operationPayload,
+    });
+    const outboxId = await runInDurableObject(stub, instance =>
+      instance.ctx.storage.sql.exec(
+        "SELECT outbox_id FROM tenant_directory_registry_operation_outbox WHERE operation_id=?",
+        prepared.operationId,
+      ).one().outbox_id);
+    const claim = await makeRegistryOutboxClaim({
+      tenantId,
+      projectId: prepared.projectId,
+      taskId: prepared.taskId,
+      operationId: prepared.operationId,
+      outboxId,
+      claimRequestId: "registry-claim-expiring-001",
+      leaseMs: 1000,
+    });
+    const first = await stub.claimRegistryOperationOutbox(claim);
+    expect(first).toMatchObject({ claimed: true, claimGeneration: 1, attemptCount: 1 });
+
+    await new Promise(resolve => setTimeout(resolve, 1100));
+    const afterExpiry = await stub.claimRegistryOperationOutbox(claim);
+    expect(afterExpiry).toMatchObject({
+      claimed: false,
+      replayed: false,
+      reason: "OUTBOX_CLAIM_EXPIRED_REQUIRES_RECONCILIATION",
+    });
+    const row = await runInDurableObject(stub, instance =>
+      instance.ctx.storage.sql.exec(
+        "SELECT delivery_state, claim_generation, attempt_count, lease_until " +
+        "FROM tenant_directory_registry_operation_outbox WHERE outbox_id=?",
+        outboxId,
+      ).one());
+    expect(row).toMatchObject({
+      delivery_state: "LEASED",
+      claim_generation: 1,
+      attempt_count: 1,
+      lease_until: first.leaseUntil,
+    });
+  });
+
+  it("rejects a claim assertion substituted across operation scope without mutating the outbox", async () => {
+    const tenantId = "tenant-registry-outbox-substitution";
+    const { stub, keyPair } = await prepareDirectory(tenantId);
+    const prepared = await makeRegistryPermit({ keyPair, tenantId });
+    await stub.acceptRegistryOperation({
+      permit: prepared.permit,
+      operationPayload: prepared.operationPayload,
+    });
+    const outboxId = await runInDurableObject(stub, instance =>
+      instance.ctx.storage.sql.exec(
+        "SELECT outbox_id FROM tenant_directory_registry_operation_outbox WHERE operation_id=?",
+        prepared.operationId,
+      ).one().outbox_id);
+    const substituted = await makeRegistryOutboxClaim({
+      tenantId,
+      projectId: prepared.projectId,
+      taskId: prepared.taskId,
+      operationId: "op-substituted-operation",
+      outboxId,
+      claimRequestId: "registry-claim-request-substituted",
+    });
+
+    const outcome = await runInDurableObject(stub, async instance => {
+      try {
+        await instance.claimRegistryOperationOutbox(substituted);
+        return { rejected: false, code: null };
+      } catch (error) {
+        return { rejected: true, code: error?.code ?? null };
+      }
+    });
+    expect(outcome).toEqual({
+      rejected: true,
+      code: "TENANT_DIRECTORY_REGISTRY_OUTBOX_SCOPE_MISMATCH",
+    });
+    const row = await runInDurableObject(stub, instance =>
+      instance.ctx.storage.sql.exec(
+        "SELECT delivery_state, claim_generation, attempt_count " +
+        "FROM tenant_directory_registry_operation_outbox WHERE outbox_id=?",
+        outboxId,
+      ).one());
+    expect(row).toMatchObject({
+      delivery_state: "READY",
+      claim_generation: 0,
+      attempt_count: 0,
+    });
+  });
 });

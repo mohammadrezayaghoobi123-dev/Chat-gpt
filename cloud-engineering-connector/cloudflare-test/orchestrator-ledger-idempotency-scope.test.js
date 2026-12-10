@@ -230,10 +230,13 @@ describe("OrchestratorLedger tenant/project idempotency isolation", () => {
           operation: "createTask",
           nowMs: now,
         });
-        const admissionGrant = await makeAdmissionGrant(authority, task, idempotencyKey, inputHash);
+        const admission = await makeAdmissionGrant(authority, task, idempotencyKey, inputHash);
         return instance.createTask({
           task, idempotencyKey, inputHash, now,
-          workerId: "orchestrator-scheduler", workerAssertion, admissionGrant,
+          workerId: "orchestrator-scheduler", workerAssertion,
+          schedulerAssertion: admission.proofs.schedulerAssertion,
+          directoryReceipt: admission.proofs.directoryReceipt,
+          admissionGrant: admission.admissionGrant,
         });
       };
 

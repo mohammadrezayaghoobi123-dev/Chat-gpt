@@ -18,11 +18,11 @@ async function verifyGitHubWebhookSignature({
 }) // Promise<boolean>
 ```
 
-The function returns `true` only when the header has the canonical `sha256=` prefix followed by exactly 64 lowercase hexadecimal characters and Web Crypto verifies the HMAC-SHA256 against the supplied byte view. Invalid input, malformed header, empty secret, signature mismatch, or cryptographic failure returns `false`.
+The function returns `true` only when the header has the canonical `sha256=` prefix followed by exactly 64 lowercase hexadecimal characters and Web Crypto verifies the HMAC-SHA256 against an immediate snapshot of the supplied byte view. Invalid input, malformed header, empty secret, signature mismatch, or cryptographic failure returns `false`.
 
 ## Byte-preservation invariant
 
-The verifier consumes a `Uint8Array` and passes that exact view to `crypto.subtle.verify`. It does not decode, parse, normalize, clone through JSON, or re-serialize the body. Differences in JSON key order, whitespace, UTF-8 bytes, or trailing newline therefore produce a different MAC and must fail verification. A non-zero-offset `Uint8Array` view is verified using its selected `byteOffset` and `byteLength`, not unrelated bytes in its backing buffer.
+The verifier synchronously copies the selected `Uint8Array` bytes into a fresh snapshot before its first asynchronous Web Crypto operation, then verifies that snapshot. This closes a time-of-check/time-of-use window in which a caller could mutate the original array while key import is pending. The copy contains only the selected view bytes, including for a non-zero-offset view; unrelated bytes in its backing buffer are excluded. The verifier does not decode, parse, normalize, clone through JSON, or re-serialize the body. Differences in JSON key order, whitespace, UTF-8 bytes, or trailing newline therefore produce a different MAC and must fail verification.
 
 ## Cryptographic handling
 

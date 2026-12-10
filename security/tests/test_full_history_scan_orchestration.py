@@ -235,7 +235,7 @@ class GitleaksNecessityContractTests(unittest.TestCase):
         self.assertTrue(verify_baseline_report({}))
         self.assertTrue(verify_baseline_report(None))
 
-    def test_necessity_config_removes_only_the_exact_thirteen_line_exceptions(self):
+    def test_necessity_config_removes_only_the_exact_twenty_seven_line_exceptions(self):
         with (ROOT / ".gitleaks.toml").open("rb") as handle:
             config = tomllib.load(handle)
         reduced = build_necessity_config(config)
@@ -248,6 +248,7 @@ class GitleaksNecessityContractTests(unittest.TestCase):
         } - {
             entry["description"] for entry in remaining
         }
+        self.assertEqual(len(removed), 27)
         self.assertEqual(removed, set(EXPECTED_LINE_EXCEPTIONS))
         with tempfile.TemporaryDirectory() as directory:
             output = pathlib.Path(directory) / "necessity.toml"
@@ -255,7 +256,7 @@ class GitleaksNecessityContractTests(unittest.TestCase):
             reparsed = tomllib.loads(output.read_text(encoding="utf-8"))
             self.assertEqual(reparsed, reduced)
 
-    def test_necessity_report_requires_exactly_thirteen_unique_full_coordinate_findings(self):
+    def test_necessity_report_requires_exactly_twenty_seven_unique_full_coordinate_findings(self):
         manifest = [
             {
                 "Commit": commit,
@@ -270,6 +271,7 @@ class GitleaksNecessityContractTests(unittest.TestCase):
                 EXPECTED_LINE_EXCEPTIONS.values(), start=1
             )
         ]
+        self.assertEqual(len(manifest), 27)
         self.assertEqual(verify_necessity_report(manifest, manifest), [])
         self.assertTrue(verify_necessity_report(manifest[:-1], manifest))
         duplicate_report = manifest + [manifest[0]]

@@ -85,8 +85,9 @@ class GitleaksNecessityIdentityTests(unittest.TestCase):
         changed["EndColumn"] = changed["StartColumn"]
         self.assertIsNone(canonical_finding_identity(changed))
 
-    def test_manifest_must_bind_all_thirteen_pinned_source_records(self):
+    def test_manifest_must_bind_all_twenty_seven_pinned_source_records(self):
         manifest = self.manifest()
+        self.assertEqual(len(manifest), 27)
         self.assertEqual(verify_necessity_report(manifest, manifest), [])
         self.assertTrue(verify_necessity_report(manifest[:-1], manifest))
         changed = copy.deepcopy(manifest)

@@ -66,11 +66,11 @@ TenantRegistry's current resolution flow reads a Task-level Ledger terminal rece
 
 The current Task-level Ledger receipt does not include the complete Registry tuple:
 
-- `operationId`, `outboxId`, environment, Registry `attemptNumber`, Registry `requestDigest`;
+- `operationId`, `outboxId`, environment, Registry `attemptNumber`, `registryOperationDigest`;
 - `claimRequestId`, fixed `claimPrincipal`, Registry `claimGeneration`;
 - claim assertion JTI and lease identity.
 
-The Directory receipt's `sourceLedgerReceiptDigest` binds to a Ledger receipt digest, but cannot prove that the Task was admitted under this exact Registry operation and exact active claim generation when that Registry linkage is absent from authoritative Ledger admission evidence.
+The Directory receipt's `sourceLedgerReceiptDigest` binds to a Ledger receipt digest, but cannot prove that the Task was admitted under this exact Registry operation and exact pinned claim generation when that Registry linkage is absent from authoritative Ledger admission evidence.
 
 **Finding:** Registry-to-Ledger linkage and Registry-specific terminal receipt are NOT IMPLEMENTED / NOT ACCEPTED. Do not describe the existing Task-level receipt as proving them.
 
@@ -82,10 +82,10 @@ Required fields:
 
 - `tenantId`, `projectId`, `taskId`, `environment`;
 - stable `admissionId`, `operationId`, `outboxId`, Registry `attemptNumber`;
-- Registry `requestDigest` and `registryAcceptanceReceiptDigest`;
+- `registryOperationDigest` (the current v15 storage/API field `requestDigest` is a legacy alias only) and `registryAcceptanceReceiptDigest`;
 - active `claimRequestId`, `claimPrincipal`, Registry `claimGeneration`, `claimAssertionJti`, server-derived `claimLeaseUntil`.
 
-Compute a canonical linkage digest using the repository's existing canonicalization primitive; do not introduce a second serializer. Current v15 `claim_request_digest` semantics mean the Registry operation/attempt payload digest, not a hash of the complete claim RPC envelope.
+Compute a canonical linkage digest using the repository's existing canonicalization primitive; do not introduce a second serializer. Current v15 `claim_request_digest` semantics mean the Registry operation/attempt payload digest, not a hash of the complete claim RPC envelope. The canonical wire name is `registryOperationDigest`; an adapter may read/write the legacy source field `requestDigest`, but must map it explicitly and never treat it as `taskAdmissionRequestDigest`.
 
 **Generation domains are distinct:** Registry `claimGeneration` is not Ledger Task execution/review `leaseGeneration`. Never alias or compare them as one counter.
 
@@ -95,15 +95,24 @@ Compute a canonical linkage digest using the repository's existing canonicalizat
 
 1. TenantRegistry creates/loads one immutable admission root for exact tenant/project/task/environment/operation and retains Scope Lock while unresolved.
 2. TenantDirectory owns the per-tenant Registry outbox and append-only claim-generation evidence.
-3. Build the linkage object only from those committed records. Missing, ambiguous or stale identity stops before signing.
-4. Scheduler queue holds bounded retry/transport state referencing the canonical admission ID and linkage digest; it is not another authorization root.
+3. Before issuing the Directory Policy Decision Receipt, TenantDirectory atomically creates a durable admission reservation that pins the exact operation/outbox/attempt and claim tuple (`claimRequestId`, principal, `claimGeneration`, assertion JTI and lease identity). The reservation is idempotent for the same admission ID and linkage digest; a different digest conflicts.
+4. Build the linkage object only from those committed records and the pinned reservation. Missing, ambiguous or stale identity stops before signing.
+5. Scheduler queue holds bounded retry/transport state referencing the canonical admission ID and linkage digest; it is not another authorization root.
 
 ### B. ADR-003 proofs and Grant
 
 5. Scheduler signs the exact request/linkage digest using the approved Scheduler Assertion contract (`platform-scheduler` → `platform-admission-signer`).
 6. TenantDirectory independently evaluates current membership/project policy and signs an allow-only Policy Decision Receipt for the same request/linkage digest (`tenant-directory` → `platform-admission-signer`).
 7. Independent Platform Admission Signer verifies both proofs, key status, exact scope, expiry, replay and idempotency. Final Grant issuer is `platform-admission-signer`, audience `orchestrator-ledger`; it binds both proof digests, Registry linkage digest, claim identity/generation and signer keyset version.
-8. Durable issuance registry enforces same-ID/same-digest retry, rejects same-ID/different-digest, reused proof JTIs, expired replay and keyset rollback. Each JTI has one authoritative consumer; no double-consumption split across services.
+8. Durable issuance registry enforces same-ID/same-digest retry, rejects same-ID/different-digest, reused proof JTIs, expired replay and keyset rollback. JTI ownership is explicit and singular:
+
+| Token | Sole replay consumer | Durable replay record | Replay invariant |
+|---|---|---|---|
+| Scheduler Assertion JTI | Platform Admission Signer | Signer issuance registry | Same admission and digest returns the original issuance; different admission/digest is rejected |
+| TenantDirectory Policy Decision Receipt JTI | Platform Admission Signer | Signer issuance registry | Same admission and digest returns the original issuance; different admission/digest is rejected |
+| Final Platform Admission Grant JTI | OrchestratorLedger | Ledger Task Admission Receipt/JTI record in the Task-admission SQLite transaction | Exactly one Task admission commit; changed linkage or replay is rejected |
+
+The Signer consumes only the two input-proof JTIs; Ledger consumes only the final Grant JTI. Neither proof JTI is consumed again by Ledger, and the Grant JTI is not consumed by the Signer. The Signer durably binds both proof JTIs to its issuance record before returning the Grant.
 
 ### C. Ledger atomic admission
 
@@ -121,22 +130,25 @@ Compute a canonical linkage digest using the repository's existing canonicalizat
 
 ### E. Exact ACK and Scope Lock release
 
-17. TenantDirectory validates Registry-specific terminal receipt against current operation, outbox, attempt and active claim event in one transaction. Require exact equality of operation/outbox/attempt/digest/claim request/principal/generation/JTI and tenant/project/environment.
-18. That transaction alone may transition outbox to `ACKNOWLEDGED` and append exact terminal ACK evidence. Exact receipt replay is idempotent; conflicting replay fails; stale generation cannot ACK.
-19. TenantRegistry validates both Ledger Registry terminal receipt and persisted Directory ACK receipt/event against current root, then appends resolution and releases Scope Lock in one local transaction.
-20. No cross-DO ACID is assumed. Durable idempotent saga handles crash after Ledger commit, receipt read, Directory ACK and before TenantRegistry unlock. No retry mints a new admission/claim generation or unlocks on uncertain evidence.
+17. Once an admission reservation exists, TenantDirectory must not reclaim or advance the claim generation for that operation/outbox/attempt while the admission or Task is unresolved. The pin remains durable beyond the original claim lease; it is not silently renewed or replaced by a later claim. Cancellation/release is permitted only through an explicit fail-closed recovery transition proving that no Ledger admission can exist and that any issued Grant is expired or otherwise unusable. UNKNOWN keeps the reservation and Scope Lock.
+18. TenantDirectory validates the Registry-specific terminal receipt against the immutable pinned claim event and admission reservation in one transaction. Require exact equality of operation/outbox/attempt/`registryOperationDigest`/claim request/principal/pinned generation/JTI and tenant/project/environment; do not compare against a mutable latest-claim row.
+19. That transaction alone may transition outbox to `ACKNOWLEDGED` and append exact terminal ACK evidence. Exact receipt replay is idempotent; conflicting replay fails; any generation other than the pinned admitted generation is rejected.
+20. TenantRegistry validates both Ledger Registry terminal receipt and persisted Directory ACK receipt/event against current root, then appends resolution and releases Scope Lock in one local transaction.
+21. No cross-DO ACID is assumed. Durable idempotent saga handles crash after claim reservation, Signer issuance, Ledger commit, receipt read, Directory ACK and before TenantRegistry unlock. No retry mints a new admission/claim generation after reservation or unlocks on uncertain evidence.
 
 ## 8. Logical changes required (design only)
 
 **Ledger**
-- Immutable Registry Admission Link keyed by stable admission identity and uniquely bound to operation/outbox/attempt/claim generation.
+- Immutable Registry Admission Link keyed by stable admission identity and uniquely bound to operation/outbox/attempt/claim generation and admission reservation ID.
 - Persist full linkage and digest atomically with Task Admission Receipt and Task.
 - Exact-link replay verification; distinct Registry terminal receipt API.
 
 **TenantDirectory**
 - Active claim/outbox identity remains append-only.
-- Atomic ACK operation consumes Registry-specific terminal receipt and validates current claim row/event.
+- Persist an idempotent admission reservation that pins the exact claim tuple; after reservation, block claim-generation advance/reclaim until terminal ACK or explicit fail-closed cancellation.
+- Atomic ACK operation consumes Registry-specific terminal receipt and validates the pinned claim event/reservation in the same transaction.
 - Persist ACK receipt/event bound to linkage and Ledger terminal receipt digests.
+- Map legacy `requestDigest` storage/API values to canonical `registryOperationDigest` explicitly.
 
 **TenantRegistry**
 - Retain admission root and Scope Lock while any stage is UNKNOWN.
@@ -159,9 +171,9 @@ Compute a canonical linkage digest using the repository's existing canonicalizat
 | RL-04 | Wrong operation/outbox | Reject; no Task-ID inference |
 | RL-05 | Wrong attempt/digest/acceptance receipt | Reject |
 | RL-06 | Wrong claim request/principal/JTI | Reject |
-| RL-07 | Stale claim generation | Reject; no ACK |
+| RL-07 | Claim generation differs from immutable admission-reservation pin | Reject; no ACK; a mutable later claim cannot replace the pinned generation |
 | RL-08 | Registry generation confused with Task lease generation | Reject |
-| RL-09 | Reused Grant/Scheduler/Directory JTI | Reject at single authoritative consumer |
+| RL-09 | Reused Grant/Scheduler/Directory JTI | Signer rejects Scheduler/Directory proof-JTI replay; Ledger rejects Grant-JTI replay in its atomic admission transaction |
 | RL-10 | Exact Task/link replay | Return original receipt; no duplicate |
 | RL-11 | Same idempotency identity, changed linkage | Conflict |
 | RL-12 | Task without immutable Registry link | No Registry terminal receipt |
@@ -170,7 +182,7 @@ Compute a canonical linkage digest using the repository's existing canonicalizat
 | RL-15 | Wrong receipt attempt/generation | Directory rejects ACK |
 | RL-16 | Exact ACK replay | Idempotent, one ACK event |
 | RL-17 | Conflicting ACK replay | Conflict; existing ACK unchanged |
-| RL-18 | Concurrent ACK vs claim/reclaim | Only current generation can ACK |
+| RL-18 | Concurrent admission reservation vs claim/reclaim | Reservation pins one generation atomically; reclaim is blocked until terminal ACK or an explicit fail-closed cancellation/recovery transition |
 | RL-19 | Crash after Ledger commit before queue completion | Read-only reconciliation, no duplicate Task |
 | RL-20 | Crash after Directory ACK before unlock | Verify durable ACK then release same lock |
 | RL-21 | Crash before Directory ACK | Keep Scope Lock; retry same receipt |

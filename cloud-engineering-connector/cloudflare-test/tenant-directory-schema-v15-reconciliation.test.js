@@ -73,6 +73,34 @@ describe("TenantDirectory schema v15 reconciliation", () => {
         "BEFORE UPDATE ON tenant_directory_registry_operation_outbox " +
         "BEGIN SELECT RAISE(ABORT, 'TENANT_DIRECTORY_REGISTRY_OUTBOX_TRANSITION_INVALID'); END",
       );
+
+      // Seed a real legacy claim row. PR #631 has request digest and assertion
+      // JTI, but no persisted principal or append-only per-generation evidence.
+      sql.exec(
+        "INSERT INTO tenant_directory_registry_operations(" +
+        "operation_id, tenant_id, environment, operation_type, scheduler_namespace, scheduled_window, " +
+        "project_id, task_id, request_digest, acceptance_id, audit_event_id, created_at) " +
+        "VALUES(?, ?, 'staging', 'scheduled_job', 'scheduler-v1', 'window-legacy-1', ?, ?, ?, ?, ?, ?)",
+        "op-v15-legacy-631", "tenant-v15-631-shape", "project-legacy", "task-legacy",
+        "a".repeat(64), "acceptance-legacy-631", "audit-legacy-631", 1000,
+      );
+      sql.exec(
+        "INSERT INTO tenant_directory_registry_operation_attempts(" +
+        "operation_id, attempt_number, tenant_id, environment, permit_id, permit_jti, request_digest, " +
+        "tenant_revision, pause_epoch, policy_version, permit_key_policy_revision, signing_key_id, issued_at, expires_at, created_at) " +
+        "VALUES(?, 1, ?, 'staging', ?, ?, ?, 1, 0, 'policy-v1', 1, 'key-legacy', 1000, 2000, 1000)",
+        "op-v15-legacy-631", "tenant-v15-631-shape", "permit-legacy-631", "jti-legacy-631",
+        "a".repeat(64),
+      );
+      sql.exec(
+        "INSERT INTO tenant_directory_registry_operation_outbox(" +
+        "outbox_id, operation_id, attempt_number, tenant_id, environment, delivery_state, " +
+        "claim_generation, attempt_count, next_attempt_at, lease_until, last_error_code, created_at, updated_at, " +
+        "claim_request_id, claim_request_digest, claim_assertion_jti) " +
+        "VALUES(?, ?, 1, ?, 'staging', 'LEASED', 1, 1, 1000, 5000, NULL, 1000, 1000, ?, ?, ?)",
+        "outbox-legacy-631", "op-v15-legacy-631", "tenant-v15-631-shape",
+        "claim-request-legacy-631", "b".repeat(64), "claim-jti-legacy-631",
+      );
     });
 
     await runInDurableObject(stub, instance => instance.ensureSchema());
@@ -85,5 +113,26 @@ describe("TenantDirectory schema v15 reconciliation", () => {
       "claim_principal",
     ]));
     expect(normalized.claimEvents).toBe(1);
+    const legacyClaim = await runInDurableObject(stub, instance => ({
+      row: instance.ctx.storage.sql.exec(
+        "SELECT delivery_state, claim_request_id, claim_request_digest, claim_assertion_jti, claim_principal, lease_until, last_error_code " +
+        "FROM tenant_directory_registry_operation_outbox WHERE outbox_id=?",
+        "outbox-legacy-631",
+      ).one(),
+      events: Number(instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM tenant_directory_registry_operation_claim_events WHERE outbox_id=?",
+        "outbox-legacy-631",
+      ).one().count),
+    }));
+    expect(legacyClaim.row).toMatchObject({
+      delivery_state: "OPERATOR_HOLD",
+      claim_request_id: "claim-request-legacy-631",
+      claim_request_digest: "b".repeat(64),
+      claim_assertion_jti: "claim-jti-legacy-631",
+      claim_principal: null,
+      lease_until: null,
+      last_error_code: "CLAIM_OWNER_UNVERIFIED",
+    });
+    expect(legacyClaim.events).toBe(0);
   });
 });

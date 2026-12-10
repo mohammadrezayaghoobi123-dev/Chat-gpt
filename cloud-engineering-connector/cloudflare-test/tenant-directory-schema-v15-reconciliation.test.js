@@ -136,6 +136,18 @@ describe("TenantDirectory schema v15 reconciliation", () => {
     ).rejects.toMatchObject({ code: "TENANT_DIRECTORY_SCHEMA_CORRUPT" });
   });
 
+  it("rejects v16 startup when an immutable quarantine snapshot guard is missing", async () => {
+    const stub = await directoryFor("tenant-v16-missing-quarantine-guard");
+    await runInDurableObject(stub, instance => {
+      instance.ctx.storage.sql.exec(
+        "DROP TRIGGER tenant_directory_registry_claim_migration_quarantine_no_delete",
+      );
+    });
+    await expect(
+      runInDurableObject(stub, instance => instance.ensureSchema()),
+    ).rejects.toMatchObject({ code: "TENANT_DIRECTORY_SCHEMA_CORRUPT" });
+  });
+
   it("normalizes the PR #631 v14 shape without inventing claim provenance and records its quarantine snapshot", async () => {
     const stub = await directoryFor("tenant-v15-631-shape");
     await runInDurableObject(stub, instance => {

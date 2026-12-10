@@ -89,6 +89,7 @@ async function makeAdmissionFixture({ suffix = crypto.randomUUID(), taskId, tena
     keysetVersion: "1",
     grant,
     claims,
+    proofs: admissionProofs,
     digest: await taskAdmissionGrantDigest(grant),
   };
 }
@@ -138,6 +139,8 @@ async function createTask(instance, fixture, overrides = {}) {
     now,
     workerId: "orchestrator-scheduler",
     workerAssertion: overrides.workerAssertion ?? await workerAssertion(now),
+    schedulerAssertion: overrides.schedulerAssertion ?? fixture.proofs.schedulerAssertion,
+    directoryReceipt: overrides.directoryReceipt ?? fixture.proofs.directoryReceipt,
     ...(overrides.withoutGrant ? {} : { admissionGrant: overrides.grant ?? fixture.grant }),
   });
 }
@@ -233,6 +236,25 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
       expect(tableCount(instance, "orchestrator_tasks")).toBe(0);
       expect(tableCount(instance, "orchestrator_task_admission_receipts")).toBe(0);
       expect(tableCount(instance, "orchestrator_outbox_events")).toBe(0);
+    });
+  });
+
+  it("rejects proof substitution at the Ledger boundary before any state is consumed", async () => {
+    const fixture = await makeAdmissionFixture();
+    const unrelated = await createPlatformAdmissionProofFixture(fixture.claims, fixture.now);
+    const ledger = ledgerFor("admission-proof-handoff-mismatch-" + crypto.randomUUID());
+    await runInDurableObject(ledger, async instance => {
+      configureAdmissionEnvironment(instance, fixture);
+      const result = await createTask(instance, fixture, {
+        schedulerAssertion: unrelated.schedulerAssertion,
+        directoryReceipt: unrelated.directoryReceipt,
+      });
+      expect(result).toEqual({ created: false, reason: "TASK_ADMISSION_INVALID" });
+      expect(tableCount(instance, "orchestrator_tasks")).toBe(0);
+      expect(tableCount(instance, "orchestrator_task_admission_receipts")).toBe(0);
+      expect(tableCount(instance, "orchestrator_outbox_events")).toBe(0);
+      expect(tableCount(instance, "orchestrator_claim_candidates")).toBe(0);
+      expect(tableCount(instance, "orchestrator_consumed_assertions")).toBe(0);
     });
   });
 

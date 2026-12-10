@@ -1159,4 +1159,27 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
       ).one()).toEqual({ keyset_version: 3, keyset_fingerprint: nextFingerprint });
     });
   });
+
+  it("rejects Task Admission without an authoritative Registry linkage", async () => {
+    const fixture = await makeAdmissionFixture();
+    const ledger = ledgerFor("admission-registry-linkage-required-" + crypto.randomUUID());
+    await runInDurableObject(ledger, async instance => {
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_KEYSET_POLICY = JSON.stringify(fixture.keyPolicy);
+
+      const result = await createTask(instance, fixture);
+
+      expect(result).toEqual({
+        created: false,
+        reason: "TASK_REGISTRY_LINKAGE_REQUIRED",
+      });
+      expect(tableCount(instance, "orchestrator_tasks")).toBe(0);
+      expect(tableCount(instance, "orchestrator_task_admission_receipts")).toBe(0);
+      expect(tableCount(instance, "orchestrator_outbox_events")).toBe(0);
+      expect(tableCount(instance, "orchestrator_claim_candidates")).toBe(0);
+      expect(tableCount(instance, "orchestrator_consumed_assertions")).toBe(0);
+    });
+  });
+
 });

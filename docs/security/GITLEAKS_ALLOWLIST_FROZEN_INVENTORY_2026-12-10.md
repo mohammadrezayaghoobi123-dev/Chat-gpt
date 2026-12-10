@@ -108,6 +108,22 @@ The 27 historical entries share the same top-level predicate shape and each is p
 7. **Historical reachability:** verify every commit object exists in the repository's fetched object database and is included in the exact scan range.
 8. **Current source drift:** verify the source blob and line digest at each historical commit; current working-tree line numbers are not a substitute.
 
+
+### 4.3 Pinned Gitleaks 8.30.1 runtime semantics
+
+The upstream source at tag `v8.30.1` was inspected directly. The relevant behavior is:
+
+- `condition = "AND"` requires all configured non-empty predicates to pass: commit, path, regex, and/or stop-word checks. This is not a commit/path-only conjunction.
+- The regex list is evaluated with `anyRegexMatch`; multiple regex patterns are alternatives within that predicate. They are not an implicit AND across all patterns.
+- `regexTarget = "secret"` is explicitly accepted and normalized to the empty/default target. The default target is the detected secret value. It is not a configuration error.
+- `regexTarget = "line"` evaluates the entire current source line. `regexTarget = "match"` evaluates the rule match.
+- The finding's `StartColumn` and `EndColumn` are calculated from the match byte offsets, not necessarily from the extracted secret when a rule uses a capture group. The implementation uses a one-based start column and an end offset corresponding to the inclusive final byte column for a single-line match. Line numbers are offset by the fragment's starting line.
+- The pinned repository workflow sets `GITLEAKS_VERSION = "8.30.1"`; the full-history script uses the corresponding `gitleaks-8.30.1` binary path.
+
+This source inspection resolves the `secret` alias hypothesis and establishes the semantics that the oracle and fixture matrix must model. It does not replace execution tests against the pinned binary. The existing synthetic HMAC test validates exact fixture extraction and a one-character negative mutation, but a separate scanner integration test is still required to prove the actual Gitleaks allowlist behavior.
+
+**Coordinate caution:** the current 27-entry historical map pins commit/path/line only. It does not contain real Gitleaks `StartColumn`/`EndColumn` values. Existing tests that construct sample full-coordinate records are contract tests, not evidence that those coordinates were observed from the historical scanner. The independent oracle must obtain and verify actual coordinates from redacted Gitleaks output before any full-coordinate claim is accepted.
+
 ## 5. Overlap and interaction candidates
 
 These candidates require targeted investigation before the experiment matrix is finalized:

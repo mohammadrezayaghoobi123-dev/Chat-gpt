@@ -135,6 +135,7 @@ Observed on the TenantRegistry implementation branch:
 The current PR #603 Scheduler is a separate admission pipeline, not a consumer of the TenantDirectory Registry Outbox:
 
 - Inspected PR #603 head: `8e1776aac0cf2fc9649f43b51614e304b355bfe2`.
+- The canonical Ledger Durable Object name is aligned on the inspected PR #603 and PR #618 sources: `platform-task-admission-global-v1`. `tenant-registry.js` uses this same constant for its terminal Task receipt read. The earlier global-versus-tenant namespace mismatch finding is superseded and is not an active blocker.
 - `cloud-engineering-connector/platform-admission-scheduler/wrangler.toml` binds `ADMISSION_INTENT_QUEUE`, `DIRECTORY_POLICY_SIGNER`, `PLATFORM_ADMISSION_SIGNER`, and `ORCHESTRATOR_LEDGER`. It does not bind `TENANT_DIRECTORY`.
 - `cloud-engineering-connector/platform-admission-scheduler/worker.js` scheduled handler claims `AdmissionIntentQueue.claimBatch(...)`, then processes those intents. Its UNKNOWN reconciliation path calls `OrchestratorLedger.reconcileTaskAdmission(...)`.
 - The processing path creates a signed `orchestrator-scheduler` assertion and calls `OrchestratorLedger.createTask(...)`. The inspected Scheduler source does not call `TenantDirectory.claimRegistryOperationOutbox(...)`, nor does it pass a Registry operation/outbox/attempt/claim fence into Ledger admission.

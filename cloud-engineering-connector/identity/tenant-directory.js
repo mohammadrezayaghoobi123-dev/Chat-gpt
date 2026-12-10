@@ -1512,7 +1512,7 @@ export class TenantDirectory extends DurableObject {
             outbox.tenant_id !== verified.tenantId ||
             outbox.environment !== verified.environment ||
             outbox.outbox_id !== event.outbox_id ||
-            !["READY", "LEASED", "ACKNOWLEDGED", "UNKNOWN", "OPERATOR_HOLD"].includes(outbox.delivery_state) ||
+            !validRegistryOperationOutboxState(outbox) ||
             event.event_id !== root.acceptance_id ||
             Number(event.aggregate_revision) !== 1 ||
             event.tenant_id !== verified.tenantId ||

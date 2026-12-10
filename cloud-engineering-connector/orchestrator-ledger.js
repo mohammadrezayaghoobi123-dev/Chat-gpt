@@ -2407,6 +2407,24 @@ export class OrchestratorLedger extends DurableObject {
         "Task Admission request digest does not match the canonical Ledger request.",
         "TASK_ADMISSION_INVALID",
       );
+      const admissionKeysetPolicyText = this.env?.ORCHESTRATOR_LEDGER_ADMISSION_KEYSET_POLICY;
+      if (typeof admissionKeysetPolicyText !== "string" ||
+          admissionKeysetPolicyText.length < 2 ||
+          admissionKeysetPolicyText.length > 8192) {
+        throw fail(
+          "Trusted Platform Admission keyset policy is required at the Ledger boundary.",
+          "TASK_ADMISSION_INVALID",
+        );
+      }
+      let admissionKeysetPolicy;
+      try {
+        admissionKeysetPolicy = JSON.parse(admissionKeysetPolicyText);
+      } catch {
+        throw fail(
+          "Trusted Platform Admission keyset policy is malformed.",
+          "TASK_ADMISSION_INVALID",
+        );
+      }
       verifiedAdmission = await verifyTaskAdmissionGrant(
         this.env?.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS,
         admissionGrant,
@@ -2436,6 +2454,7 @@ export class OrchestratorLedger extends DurableObject {
           expiresAt: decoded.claims.exp,
           nowMs: preflightNowMs,
         },
+        admissionKeysetPolicy,
       );
     } catch {
       return { created: false, reason: "TASK_ADMISSION_INVALID" };

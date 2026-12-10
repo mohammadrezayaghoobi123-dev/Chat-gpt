@@ -1,6 +1,6 @@
 # TenantDirectory Registry Claim Schema v15 Reconciliation Contract
 
-**Status:** TenantDirectory v15/v16 implementation is present on PR #634. Exact code-head CI is green at 46/46 test files and 431/431 tests; Gitar review is approved with High risk and no open findings. Full History Secret Scan for the current code head is still running; allowlist-necessity proof remains `UNKNOWN / NOT RUN`. SonarQube Cloud is `RED` at 3.9% duplicated lines on new code (threshold <=3%). Migration interruption/restart coverage remains incomplete; INT-01A is **NOT ACCEPTED**.  
+**Status:** TenantDirectory v15/v16 implementation is present on PR #634. Exact code-head CI is green at 46/46 test files and 431/431 tests; Gitar review is approved with High risk and no open findings. Full History Secret Scan for the exact code head passed with no leaks across the PR diff, all merge-resolution diffs, and all fetched refs; allowlist-necessity proof remains `UNKNOWN / NOT RUN`. SonarQube Cloud is `RED` at 3.9% duplicated lines on new code (threshold <=3%). Migration interruption/restart coverage remains incomplete; INT-01A is **NOT ACCEPTED**.  
 **Date:** 2026-12-10  
 **Scope:** TenantDirectory Registry Outbox claim evidence and forward-only reconciliation from the incompatible v14 candidates in PR #618 and PR #631  
 **Safety:** Source-code, tests, and documentation only. No live Durable Object migration, staging smoke, merge, deployment, or production mutation has been performed or is authorized by this document.
@@ -175,8 +175,8 @@ Implemented in the current source snapshot:
 
 1. Cloud Engineering Connector CI run `48525789828`: **SUCCESS**. Test job passed **46/46 test files and 431/431 tests**. The v15 reconciliation test file passed all 7 tests, including the v13-to-v16 lease/digestless-evidence fixture and mixed-v14 fail-closed fixture. JavaScript syntax checks and Wrangler dry-run checks for the default and staging configurations passed.
 2. Staging smoke was skipped. No live Durable Object migration, staging smoke, deployment, merge, or production mutation was performed.
-3. Full History Secret Scan run `48525796578` for this exact code HEAD: **IN PROGRESS** at the time of this snapshot. Earlier completed scans on other heads are not substituted for this exact-head result.
-4. **Allowlist-necessity proof is not established.** The scan workflow previously reported `NECESSITY_NOT_RUN: UNKNOWN` because the independent full-coordinate oracle and reviewed 16-scan legacy allowlist matrix are not implemented. A successful baseline scan is not evidence that every legacy allowlist exception is necessary.
+3. Full History Secret Scan run `48525796578` for this exact code HEAD: **SUCCESS**. Gitleaks reported `no leaks found`; the PR change-range scan, all two-parent merge-resolution diffs, every fetched ref/reachable commit, and checkout-local reachable objects were scanned. The redacted baseline report and exact-line synthetic allowlist-binding checks passed.
+4. **Allowlist-necessity proof is not established.** The exact-head scan log reports `NECESSITY_NOT_RUN: UNKNOWN` because the independent full-coordinate oracle and reviewed 16-scan legacy allowlist matrix are not implemented. A successful baseline scan is not evidence that every legacy allowlist exception is necessary.
 5. Fresh Gitar review: `Approved`, risk `High`, four prior findings closed, no open findings in that review. This is a review result, not a substitute for runtime or integration acceptance.
 6. SonarQube Cloud Quality Gate: **RED**, with 3.9% duplicated lines on new code against a maximum of 3%. The duplication gate is unresolved.
 

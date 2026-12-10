@@ -118,6 +118,10 @@ describe("TenantDirectory schema v15 reconciliation", () => {
     expect(preQuarantine.snapshot_json).toContain('"claim_assertion_jti":null');
     expect(preQuarantine.snapshot_json).toContain('"claim_event_id":"event-legacy-618"');
     expect(preQuarantine.snapshot_json).toContain('"request_digest":"' + "c".repeat(64) + '"');
+    await expect(runInDurableObject(stub, instance => instance.ctx.storage.sql.exec(
+      "UPDATE tenant_directory_registry_claim_migration_quarantine SET snapshot_json='{}' " +
+      "WHERE outbox_id='outbox-legacy-618' AND source_schema_version=14",
+    ))).rejects.toThrow("TENANT_DIRECTORY_REGISTRY_CLAIM_QUARANTINE_IMMUTABLE");
     expect(afterFirstBoot.quarantineSnapshots).toBe(1);
 
     await runInDurableObject(stub, instance => instance.ensureSchema());

@@ -23,8 +23,9 @@ No source implementation, protected API/data contract, Main branch, Cloudflare r
 | #600 Atomic queue capacity | `30f67e0d8fc0e48d398fa46fbc3b6a5e70e78b27` | `09466508d025ac3cc3ec6558e83f19872274cc3d` | OPEN / DRAFT | Current parent of #603 |
 | #603 Executor integration | `8e1776aac0cf2fc9649f43b51614e304b355bfe2` | `30f67e0d8fc0e48d398fa46fbc3b6a5e70e78b27` | OPEN / DRAFT | 53 files; 5,122 additions / 533 deletions; mergeable metadata is not integration proof |
 | #618 TenantRegistry v1 | `ea6b39dc62f1ee79d7e1428440a2b6dd4296fcd5` | `398dd25f2f609c55efeaca84e623608cc9b1a009` | OPEN / DRAFT | 32 files; 6,757 additions / 48 deletions; stacked on TenantRegistry design |
+| #631 TenantDirectory outbox claim INT-01A | `d4d2e4e05c677edfc99714447d3d2d51ddb257ed` | `ea6b39dc62f1ee79d7e1428440a2b6dd4296fcd5` | OPEN / DRAFT | 4 files; schema v14 + authenticated claim/lease fencing; exact-head CI green (45 files / 421 tests); not merged |
 | #629 Security Gate B-02a | `88a26e405047ed541c4dec84cc9a6a7129216f1d` | `c17d5385a62d2d1ea3be7ff7577b52be7ffafb8b` | OPEN / DRAFT | Isolated SecurityGateLedger/outbox increment; not webhook admission or dispatch integration |
-| #630 Security Gate B-02b | `9a08325ffa9afc8c9328ce395683f00a24b9c53d` | `88a26e405047ed541c4dec84cc9a6a7129216f1d` | OPEN / DRAFT | Depends on #629; raw-body HMAC verifier increment; no route, allowlist, re-fetch, policy, or dispatch integration |
+| #630 Security Gate B-02b | `1d6698b326273f0b3b14a56de3fc208901f13ee5` | `88a26e405047ed541c4dec84cc9a6a7129216f1d` | OPEN / DRAFT | Depends on #629; raw-body HMAC verifier increment; no route, allowlist, re-fetch, policy, or dispatch integration |
 | #584 Atomic Integration v2 | `606e0676466a033df4ca62a87e282c5a979b184e` | `c17d5385a62d2d1ea3be7ff7577b52be7ffafb8b` | OPEN / DRAFT | Design/plan carrier, not operational integration evidence |
 | #606 Capability Registry | `53b0c602f951ef28948a47e948b11978b72bc453` | `c17d5385a62d2d1ea3be7ff7577b52be7ffafb8b` | OPEN / DRAFT | Canonical architecture/evidence audit carrier |
 
@@ -52,13 +53,14 @@ PR #618 contains a narrowly scoped `claimRegistryOperationOutbox` worker asserti
 
 PR #603 therefore is not integrated with Registry permit admission or Directory outbox delivery. The Scheduler path does not consume Registry outbox claims/ACKs or the Registry permit admission protocol.
 
+**INT-01A implementation progress:** PR #631 is an isolated child of the exact PR #618 head. Its current head is `d4d2e4e05c677edfc99714447d3d2d51ddb257ed`. It adds schema v14 claim identity, a task/outbox-scoped Ledger assertion, server-controlled lease time, monotonically fenced claim generation, idempotent active-claim replay, append-only audit evidence, and fail-closed handling of expired ambiguous delivery. Exact-head CI run `48444499841` (run 6662) passed: 45/45 test files, 421/421 tests, npm audit with zero vulnerabilities, JavaScript syntax checks, and Staging/Production Wrangler configuration checks. The deployment smoke was skipped because no deployment was performed. PR #631 remains OPEN / DRAFT and unmerged. This completes only the claim increment; it does not establish ACK, terminal completion, lock release, or Scheduler integration.
+
 Required order, with no bypass:
-1. Implement TenantDirectory atomic outbox claim with worker assertion, request digest, claim request ID, and monotonically fenced lease generation.
-2. Implement separate idempotent ACK/terminal-receipt acceptance; ambiguous delivery remains UNKNOWN and the Registry scope lock remains held.
-3. Validate terminal Task proof against the established OrchestratorLedger authority and preserve the canonical global Ledger object identity already used by Scheduler/Executor. Do not introduce a tenant-sharded Ledger identity in only one consumer.
-4. Persist the Directory terminal receipt and ACK atomically in Directory.
-5. Verify the signed/authorized terminal receipt in TenantRegistry and release the Registry scope lock only for an explicitly permitted terminal outcome.
-6. Only then connect Scheduler/Executor consumption behind a versioned binding and contract; prove replay, cross-tenant/project/task/outbox/digest substitution, stale-generation, crash-after-delivery, retry, and UNKNOWN recovery.
+1. **INT-01A — Claim/lease fencing:** completed on PR #631; keep it Draft/unmerged pending hostile review and downstream compatibility.
+2. **INT-01B — Delivery ACK:** add a distinct idempotent ACK operation bound to the exact claim request and generation; persist its delivery event. ACK means delivery was received, not that the Task completed.
+3. **INT-01C — Terminal receipt:** independently accept and persist the OrchestratorLedger terminal Task receipt, including the canonical Ledger receipt digest; do not infer completion from ACK or timeout.
+4. **INT-01D — Registry resolution:** verify the Directory terminal receipt against the Ledger proof and release the Registry scope lock only for an explicitly permitted terminal outcome.
+5. **INT-01E — Scheduler/Executor integration:** only then connect Scheduler/Executor consumption behind a versioned binding and contract; prove replay, cross-tenant/project/task/outbox/digest substitution, stale-generation, crash-after-delivery, retry, and UNKNOWN recovery.
 
 Do not release scope on timeout, expiry, missing evidence, not-found, or ambiguous delivery. Do not add a second admission path while this contract is incomplete.
 
@@ -97,10 +99,11 @@ Keep B-02 separate from the Task Admission/Scheduler path until its own webhook 
 
 | Priority | Atomic work item | Entry condition | Exit evidence |
 |---|---|---|---|
-| P0 | INT-01A: TenantDirectory outbox claim/lease-fencing contract and test-first implementation | Exact #618 HEAD and current source/test inventory frozen; confirm no competing branch edit | RED evidence; atomic claim implementation; negative substitution/stale-generation tests; exact-head CI |
-| P0 | INT-01B: Directory ACK and terminal receipt acceptance | INT-01A passes; Ledger terminal-proof schema/authority pinned | Atomic ACK/receipt persistence; duplicate/replay and ambiguous delivery tests |
-| P0 | INT-01C: Registry receipt verification and scope-lock release | INT-01B passes; permitted terminal outcome taxonomy approved in source contract | Fail-closed receipt validation; only valid terminal receipt releases lock; no timeout release |
-| P0 | INT-01D: Scheduler/Executor integration adapter | INT-01A–C complete; global Ledger identity and binding contract verified | Cross-PR contract tests on one exact candidate SHA; no second admission path |
+| P0 | INT-01A: TenantDirectory outbox claim/lease-fencing | PR #631 exact-head CI passes; hostile review remains | Schema v14, signed claim scope, monotonic generation, idempotent replay, expiry fail-closed |
+| P0 | INT-01B: Directory delivery ACK | INT-01A contract pinned; consumer identity and claim-generation semantics frozen | Atomic ACK with idempotent replay, stale-generation rejection, append-only delivery event; ACK is not completion |
+| P0 | INT-01C: Directory terminal receipt acceptance | INT-01B passes; Ledger terminal-proof schema/authority pinned | Exact task/tenant/project/digest verification; durable terminal receipt; ACK alone cannot terminalize |
+| P0 | INT-01D: Registry receipt verification and scope-lock release | INT-01C passes; permitted terminal outcome taxonomy approved in source contract | Fail-closed receipt validation; only valid terminal receipt releases lock; no timeout release |
+| P0 | INT-01E: Scheduler/Executor integration adapter | INT-01A–D complete; global Ledger identity and binding contract verified | Cross-PR contract tests on one exact candidate SHA; no second admission path |
 | P1 | INT-02A: Backend principal/tenant identity and BrainEntry ownership contract | Current Backend source and approved ADR revalidated | Server-derived tenant scope and database isolation design/test gates |
 | P1 | INT-02B: MCP Hub exact Backend pin and truthful search contract | INT-02A contract stable | Exact producer/consumer refs and negative tenant/search-mode compatibility tests |
 | P1 | INT-03A: Security Gate B-02 webhook/dispatch completion | #629/#630 exact-head hostile findings resolved | End-to-end signed webhook → policy → durable outbox → dispatch → reconciliation proof |
@@ -121,4 +124,4 @@ Keep B-02 separate from the Task Admission/Scheduler path until its own webhook 
 
 ## 7. Next atomic action
 
-Start INT-01A only: inspect the exact current #618 source and tests for TenantDirectory Registry outbox state, write the failing tests first, and implement only the narrowly scoped claim/lease-fencing operation on an isolated branch based on the exact current #618 head. Do not yet implement ACK, terminal receipt, Registry scope release, Scheduler wiring, merge, or deployment in the same change.
+Start INT-01B only: design and test a separate idempotent Directory ACK bound to the persisted claim request ID and claim generation. ACK must be delivery acknowledgment only; it must not set the operation terminal, release the Registry scope lock, or imply Task completion. Add append-only delivery evidence and stale-generation/replay/crash-path tests on an isolated branch based on the exact PR #631 head. Do not implement terminal receipt acceptance, Registry scope release, Scheduler wiring, merge, or deployment in the same change.

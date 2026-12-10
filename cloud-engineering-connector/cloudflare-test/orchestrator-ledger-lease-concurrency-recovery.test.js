@@ -1,62 +1,14 @@
-import { env } from "cloudflare:workers";
+import { LEASE_TEST_CONTEXT, ledgerFor, createScheduledTask as createScheduledTaskWithAdmission, createLeaseAssertion as assertionFor } from "./orchestrator-ledger-lease-fixture.js";
 import { runInDurableObject } from "cloudflare:test";
-import { describe, expect, it, vi } from "vitest";
-import {
-  createAgentWorkerAssertion,
-  createScheduledWorkerAssertion,
-} from "../orchestrator-worker-identity.js";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const NOW = Date.now();
-const KEY_SET = JSON.stringify({ test: "a".repeat(64) });
-const TENANT_ID = "tenant-alpha";
-const PROJECT_ID = "project-red";
-const WORKER_ID = "worker-a";
-const SCHEDULER_ID = "orchestrator-scheduler";
+let NOW;
+beforeEach(() => { NOW = Date.now(); });
+const { KEY_SET, TENANT_ID, PROJECT_ID, WORKER_ID, SCHEDULER_ID } = LEASE_TEST_CONTEXT;
+const createScheduledTask = (instance, taskId) =>
+  createScheduledTaskWithAdmission(instance, taskId, NOW, "e".repeat(64));
 
-function ledgerFor(name) {
-  return env.ORCHESTRATOR_LEDGER.get(env.ORCHESTRATOR_LEDGER.idFromName(name));
-}
-
-async function createScheduledTask(instance, taskId) {
-  instance.env.LEDGER_WORKER_ASSERTION_KEYS = KEY_SET;
-  const workerAssertion = await createScheduledWorkerAssertion(KEY_SET, "test", {
-    subject: SCHEDULER_ID,
-    role: "system",
-    operation: "createTask",
-    nowMs: NOW,
-  });
-  return instance.createTask({
-    task: {
-      taskId,
-      tenantId: TENANT_ID,
-      projectId: PROJECT_ID,
-      state: "SCHEDULED",
-      version: 1,
-      createdAt: NOW,
-      updatedAt: NOW,
-      executorId: WORKER_ID,
-      agentRound: 0,
-    },
-    idempotencyKey: "idempotency-" + taskId,
-    inputHash: "e".repeat(64),
-    now: NOW,
-    workerId: SCHEDULER_ID,
-    workerAssertion,
-  });
-}
-
-async function assertionFor(operation, taskId, now) {
-  return createAgentWorkerAssertion(KEY_SET, "test", {
-    subject: WORKER_ID,
-    operation,
-    tenantId: TENANT_ID,
-    projectId: PROJECT_ID,
-    taskId,
-    nowMs: now,
-  });
-}
-
-async function claimTask(instance, taskId, now, workerAssertion) {
+async function claimTask(instance, taskId, now, workerAssertion, claimOperationId = "claim-" + (taskId ?? "candidate") + "-" + now) {
   const wallClock = vi.spyOn(Date, "now").mockReturnValue(now);
   try {
     return await instance.claimTask({
@@ -64,6 +16,7 @@ async function claimTask(instance, taskId, now, workerAssertion) {
       projectId: PROJECT_ID,
       workerId: WORKER_ID,
       workerAssertion,
+      claimOperationId,
       leaseMs: 30_000,
       now,
       ...(taskId === null ? {} : { taskId }),

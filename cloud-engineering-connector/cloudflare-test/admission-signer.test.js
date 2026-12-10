@@ -1,0 +1,227 @@
+import { describe, expect, it } from "vitest";
+import admissionSigner from "../admission-signer/worker.js";
+import { createTenantDirectorySignerAssertion } from "../identity/tenant-directory-signer-assertion.js";
+
+const AUTH_KID = "test-auth-v1";
+const AUTH_KEY = "a".repeat(64);
+const AUTH_KEY_SET = JSON.stringify({ [AUTH_KID]: AUTH_KEY });
+const MASTER_BYTES = Uint8Array.from({ length: 32 }, (_, index) => index + 1);
+
+function bytesToBase64(bytes) {
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary);
+}
+
+function base64ToBytes(value) {
+  return Uint8Array.from(atob(value), character => character.charCodeAt(0));
+}
+
+function bytesToHex(bytes) {
+  return Array.from(bytes, byte => byte.toString(16).padStart(2, "0")).join("");
+}
+
+async function sha256Hex(bytes) {
+  return bytesToHex(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)));
+}
+
+function makeEnvironment() {
+  return {
+    ADMISSION_SIGNER_MASTER_KEYS: JSON.stringify({
+      activeKeyId: "test-wrapping-v1",
+      keys: { "test-wrapping-v1": bytesToBase64(MASTER_BYTES) },
+    }),
+    TENANT_DIRECTORY_SIGNER_AUTH_KEYS: AUTH_KEY_SET,
+  };
+}
+
+function post(path, body) {
+  return admissionSigner.fetch(
+    new Request("https://admission-signer.internal" + path, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+    makeEnvironment(),
+  );
+}
+
+async function mintAssertion({
+  operation,
+  tenantId,
+  keyId,
+  projectId = null,
+  taskId = null,
+  startReservationId = null,
+  requestDigest = null,
+  messageDigest = null,
+}) {
+  return createTenantDirectorySignerAssertion(AUTH_KEY_SET, AUTH_KID, {
+    operation,
+    tenantId,
+    keyId,
+    projectId,
+    taskId,
+    startReservationId,
+    requestDigest,
+    messageDigest,
+    nowMs: Date.now(),
+  });
+}
+
+async function provisionKey({ tenantId = "tenant-signer-alpha", keyId = "exec-signer-alpha" } = {}) {
+  const assertion = await mintAssertion({
+    operation: "provisionExecutionKey",
+    tenantId,
+    keyId,
+  });
+  const response = await post("/internal/v1/tenant-keys", { tenantId, keyId, assertion });
+  return { response, envelope: await response.json(), tenantId, keyId };
+}
+
+async function signMessage({
+  envelope,
+  tenantId = envelope.tenantId,
+  projectId = "project-signer-alpha",
+  taskId = "task-signer-alpha",
+  startReservationId = "reservation-signer-alpha",
+  requestDigest = "b".repeat(64),
+  message = "esp1.test-key.canonical-permit-payload",
+  assertionTenantId = tenantId,
+  assertionMessage = message,
+} = {}) {
+  const messageBytes = new TextEncoder().encode(message);
+  const assertionMessageDigest = await sha256Hex(new TextEncoder().encode(assertionMessage));
+  const assertion = await mintAssertion({
+    operation: "signExecutionPermit",
+    tenantId: assertionTenantId,
+    keyId: envelope.keyId,
+    projectId,
+    taskId,
+    startReservationId,
+    requestDigest,
+    messageDigest: assertionMessageDigest,
+  });
+  return post("/internal/v1/sign", {
+    ...envelope,
+    projectId,
+    taskId,
+    startReservationId,
+    requestDigest,
+    message: bytesToBase64(messageBytes),
+    assertion,
+  });
+}
+
+describe("Admission Signer isolated Ed25519 service", () => {
+  it("provisions a tenant-bound encrypted key envelope and signs only the asserted message", async () => {
+    const provisioned = await provisionKey();
+    expect(provisioned.response.status).toBe(201);
+    expect(provisioned.envelope).toMatchObject({
+      version: 1,
+      tenantId: provisioned.tenantId,
+      keyId: provisioned.keyId,
+      wrappingKeyId: "test-wrapping-v1",
+    });
+    expect(provisioned.envelope.publicKey).toBeTypeOf("string");
+    expect(provisioned.envelope.wrappedPrivateKey).toBeTypeOf("string");
+    expect(provisioned.envelope).not.toHaveProperty("privateKey");
+
+    const message = "esp1.test-key.canonical-permit-payload";
+    const response = await signMessage({ envelope: provisioned.envelope, message });
+    expect(response.status).toBe(200);
+    const signed = await response.json();
+    expect(signed).toMatchObject({ keyId: provisioned.keyId, algorithm: "Ed25519" });
+
+    const publicKey = await crypto.subtle.importKey(
+      "raw",
+      base64ToBytes(provisioned.envelope.publicKey),
+      { name: "Ed25519" },
+      false,
+      ["verify"],
+    );
+    const verified = await crypto.subtle.verify(
+      { name: "Ed25519" },
+      publicKey,
+      base64ToBytes(signed.signature),
+      new TextEncoder().encode(message),
+    );
+    expect(verified).toBe(true);
+  });
+
+  it("rejects a signer assertion bound to a different tenant", async () => {
+    const { response: provisionResponse, envelope } = await provisionKey();
+    expect(provisionResponse.status).toBe(201);
+
+    const response = await signMessage({
+      envelope,
+      assertionTenantId: "tenant-signer-foreign",
+    });
+    expect(response.status).toBe(401);
+    expect(await response.json()).toMatchObject({
+      error: { code: "SIGNER_CALLER_UNAUTHENTICATED" },
+    });
+  });
+
+  it("rejects message substitution after the Directory assertion is minted", async () => {
+    const { response: provisionResponse, envelope } = await provisionKey();
+    expect(provisionResponse.status).toBe(201);
+
+    const response = await signMessage({
+      envelope,
+      message: "esp1.test-key.attacker-substitution",
+      assertionMessage: "esp1.test-key.original-message",
+    });
+    expect(response.status).toBe(401);
+    expect(await response.json()).toMatchObject({
+      error: { code: "SIGNER_CALLER_UNAUTHENTICATED" },
+    });
+  });
+
+  it("rejects an envelope whose authenticated public-key metadata was altered", async () => {
+    const { response: provisionResponse, envelope } = await provisionKey();
+    expect(provisionResponse.status).toBe(201);
+    const alteredPublicKey = base64ToBytes(envelope.publicKey);
+    alteredPublicKey[0] ^= 1;
+    const alteredEnvelope = {
+      ...envelope,
+      publicKey: bytesToBase64(alteredPublicKey),
+    };
+    alteredPublicKey.fill(0);
+
+    const response = await signMessage({ envelope: alteredEnvelope });
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({
+      error: { code: "SIGNING_KEY_INVALID" },
+    });
+  });
+
+  it("fails closed for missing caller proof, unsupported methods and unknown paths", async () => {
+    const env = makeEnvironment();
+    const noAssertion = await admissionSigner.fetch(
+      new Request("https://admission-signer.internal/internal/v1/tenant-keys", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ tenantId: "tenant-signer-alpha", keyId: "exec-signer-alpha" }),
+      }),
+      env,
+    );
+    expect(noAssertion.status).toBe(401);
+
+    const wrongMethod = await admissionSigner.fetch(
+      new Request("https://admission-signer.internal/internal/v1/sign", { method: "GET" }),
+      env,
+    );
+    expect(wrongMethod.status).toBe(405);
+
+    const unknownPath = await admissionSigner.fetch(
+      new Request("https://admission-signer.internal/public/sign", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: "{}",
+      }),
+      env,
+    );
+    expect(unknownPath.status).toBe(404);
+  });
+});

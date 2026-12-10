@@ -1,17 +1,20 @@
-import { canonicalJson } from "./orchestrator-protocol.js";
+import { canonicalJson, compareCanonicalStrings } from "./orchestrator-protocol.js";
 
 const ISSUER = "chat-gpt111-worker";
 const AUDIENCE = "orchestrator-ledger";
 const MAX_LIFETIME_SECONDS = 60;
 const CLOCK_SKEW_SECONDS = 5;
 const BASE_CLAIM_KEYS = ["aud", "exp", "iat", "iss", "jti", "op", "role", "sub", "v"];
-const AGENT_CLAIM_KEYS = [...BASE_CLAIM_KEYS, "projectId", "taskId", "tenantId"].sort();
+const AGENT_CLAIM_KEYS = [...BASE_CLAIM_KEYS, "projectId", "taskId", "tenantId"].sort(compareCanonicalStrings);
+const RESERVATION_AGENT_CLAIM_KEYS = [...AGENT_CLAIM_KEYS, "requestDigest"].sort(compareCanonicalStrings);
+const CLAIM_AGENT_CLAIM_KEYS = [...AGENT_CLAIM_KEYS, "claimOperationId"].sort(compareCanonicalStrings);
+const REQUEST_DIGEST = /^[a-f0-9]{64}$/;
 const OUTBOX_RECEIPT_CLAIM_KEYS = [
   ...BASE_CLAIM_KEYS,
   "createdAt", "envelopeSha256", "eventId", "eventType", "idempotencyKey",
   "leaseGeneration", "projectId", "schemaVersion", "taskId", "tenantId",
-].sort();
-const AGENT_OPERATIONS = Object.freeze(["transitionTask", "recordMessage", "claimTask", "advanceAgentRound", "renewLease", "releaseLease", "enqueueOutbox", "appendAuditEvent"]);
+].sort(compareCanonicalStrings);
+const AGENT_OPERATIONS = Object.freeze(["transitionTask", "recordMessage", "claimTask", "reserveExecutionStart", "advanceAgentRound", "renewLease", "releaseLease", "enqueueOutbox", "appendAuditEvent"]);
 const ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/;
 const KID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$/;
 const BASE64URL = /^[A-Za-z0-9_-]+$/;
@@ -73,9 +76,12 @@ function outboxReceiptScope(value) {
 function validClaims(claims, expected) {
   if (!claims || typeof claims !== "object" || Array.isArray(claims)) throw reject();
   const isOutboxReceipt = claims.role === "consumer" && claims.op === "recordOutboxReceipt";
-  const keys = Object.keys(claims).sort();
+  const isStartReservation = claims.role === "agent" && claims.op === "reserveExecutionStart";
+  const keys = Object.keys(claims).sort(compareCanonicalStrings);
+  const isClaimOperation = claims.role === "agent" && claims.op === "claimTask";
   const requiredKeys = claims.role === "agent"
-    ? AGENT_CLAIM_KEYS
+    ? (isStartReservation ? RESERVATION_AGENT_CLAIM_KEYS
+      : isClaimOperation ? CLAIM_AGENT_CLAIM_KEYS : AGENT_CLAIM_KEYS)
     : isOutboxReceipt ? OUTBOX_RECEIPT_CLAIM_KEYS : BASE_CLAIM_KEYS;
   if (keys.length !== requiredKeys.length || keys.some((key, index) => key !== requiredKeys[index])) throw reject();
   if (claims.v !== (claims.role === "agent" || isOutboxReceipt ? 2 : 1) ||
@@ -89,6 +95,12 @@ function validClaims(claims, expected) {
         !(claims.taskId === null || (typeof claims.taskId === "string" && ID.test(claims.taskId))) ||
         claims.tenantId !== expected.tenantId || claims.projectId !== expected.projectId ||
         claims.taskId !== expected.taskId) throw reject();
+    if (isClaimOperation
+      ? (!ID.test(claims.claimOperationId ?? "") || claims.claimOperationId !== expected.claimOperationId)
+      : expected.claimOperationId !== undefined) throw reject();
+    if (isStartReservation &&
+        (!REQUEST_DIGEST.test(claims.requestDigest ?? "") ||
+         claims.requestDigest !== expected.requestDigest)) throw reject();
   } else if (isOutboxReceipt) {
     const actualScope = outboxReceiptScope(claims);
     const expectedScope = outboxReceiptScope(expected);
@@ -119,6 +131,14 @@ export async function verifyWorkerAssertion(keySet, token, expected) {
     if (expected.role === "agent" &&
         (!ID.test(expected.tenantId) || !ID.test(expected.projectId) ||
          !(expected.taskId === null || (typeof expected.taskId === "string" && ID.test(expected.taskId))))) throw reject();
+    const isStartReservation = expected.role === "agent" && expected.operation === "reserveExecutionStart";
+    const isClaimOperation = expected.role === "agent" && expected.operation === "claimTask";
+    if (isStartReservation
+      ? !REQUEST_DIGEST.test(expected.requestDigest ?? "")
+      : expected.requestDigest !== undefined) throw reject();
+    if (isClaimOperation
+      ? !ID.test(expected.claimOperationId ?? "")
+      : expected.claimOperationId !== undefined) throw reject();
     const isOutboxReceipt = expected.role === "consumer" && expected.operation === "recordOutboxReceipt";
     if (isOutboxReceipt) outboxReceiptScope(expected);
     const expectedVersion = expected.role === "agent" || isOutboxReceipt ? "v2" : "v1";
@@ -137,6 +157,8 @@ export async function verifyWorkerAssertion(keySet, token, expected) {
       jti: claims.jti, subject: claims.sub, role: claims.role, operation: claims.op,
       kid: parts[1], issuedAt: claims.iat, expiresAt: claims.exp,
       ...(claims.role === "agent" ? { tenantId: claims.tenantId, projectId: claims.projectId, taskId: claims.taskId } : {}),
+      ...(claims.role === "agent" && claims.op === "reserveExecutionStart" ? { requestDigest: claims.requestDigest } : {}),
+      ...(claims.role === "agent" && claims.op === "claimTask" ? { claimOperationId: claims.claimOperationId } : {}),
       ...(isOutboxReceipt ? outboxReceiptScope(claims) : {}),
     });
   } catch {
@@ -156,6 +178,14 @@ export async function createAgentWorkerAssertion(keySet, activeKid, expected) {
     const taskId = expected.taskId ?? null;
     if (!(taskId === null || (typeof taskId === "string" && ID.test(taskId))) ||
         (taskId === null && expected.operation !== "claimTask")) throw reject();
+    const isStartReservation = expected.operation === "reserveExecutionStart";
+    const isClaimOperation = expected.operation === "claimTask";
+    if (isStartReservation
+      ? !REQUEST_DIGEST.test(expected.requestDigest ?? "")
+      : expected.requestDigest !== undefined) throw reject();
+    if (isClaimOperation
+      ? !ID.test(expected.claimOperationId ?? "")
+      : expected.claimOperationId !== undefined) throw reject();
     const keyBytes = loadKey(keySet, activeKid);
     const issuedAt = Math.floor(expected.nowMs / 1000);
     const claims = {
@@ -163,6 +193,8 @@ export async function createAgentWorkerAssertion(keySet, activeKid, expected) {
       op: expected.operation, iat: issuedAt, exp: issuedAt + MAX_LIFETIME_SECONDS,
       jti: "jti-" + encodeBase64Url(crypto.getRandomValues(new Uint8Array(16))),
       tenantId: expected.tenantId, projectId: expected.projectId, taskId,
+      ...(isStartReservation ? { requestDigest: expected.requestDigest } : {}),
+      ...(isClaimOperation ? { claimOperationId: expected.claimOperationId } : {}),
     };
     const payload = encodeBase64Url(new TextEncoder().encode(canonicalJson(claims)));
     const signingInput = "v2." + activeKid + "." + payload;

@@ -1,14 +1,15 @@
 import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   createAgentWorkerAssertion,
-  createScheduledWorkerAssertion,
 } from "../orchestrator-worker-identity.js";
+import { createTaskWithAdmission } from "./task-admission-test-helper.js";
 import { canonicalJson } from "../orchestrator-protocol.js";
 import { validateReconciliationEvidenceConfig } from "../orchestrator-reconciliation-evidence.js";
 
-const NOW = 1_800_000_000_000;
+let NOW;
+beforeEach(() => { NOW = Date.now(); });
 const TENANT_ID = "tenant-reconciliation";
 const PROJECT_ID = "project-reconciliation";
 const WORKER_ID = "worker-reconciliation";
@@ -82,53 +83,51 @@ async function makeEvidence({
   };
 }
 
-async function workerAssertion(operation, nowMs, taskId) {
+async function workerAssertion(operation, nowMs, taskId, claimOperationId = "claim-" + (taskId ?? "candidate") + "-" + nowMs) {
   return createAgentWorkerAssertion(WORKER_KEYS, "worker", {
     subject: WORKER_ID,
     operation,
     tenantId: TENANT_ID,
     projectId: PROJECT_ID,
     taskId,
+    ...(operation === "claimTask" ? { claimOperationId } : {}),
     nowMs,
   });
 }
 
 async function createScheduledTask(instance, taskId) {
   const { keySet } = await evidenceKeyMaterial();
-  instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
   instance.env.LEDGER_RECONCILIATION_EVIDENCE_KEYS = keySet;
   instance.env.LEDGER_RECONCILIATION_EVIDENCE_ISSUERS = ALLOWED_ISSUERS;
-  const assertion = await createScheduledWorkerAssertion(WORKER_KEYS, "worker", {
-    subject: "orchestrator-scheduler",
-    role: "system",
-    operation: "createTask",
-    nowMs: NOW,
-  });
-  const result = await instance.createTask({
-    task: {
-      taskId,
-      tenantId: TENANT_ID,
-      projectId: PROJECT_ID,
-      executorId: WORKER_ID,
-      state: "SCHEDULED",
-      version: 1,
-      createdAt: NOW,
-      updatedAt: NOW,
-      agentRound: 0,
-    },
+  const task = {
+    taskId,
+    tenantId: TENANT_ID,
+    projectId: PROJECT_ID,
+    executorId: WORKER_ID,
+    state: "SCHEDULED",
+    version: 1,
+    createdAt: NOW,
+    updatedAt: NOW,
+    agentRound: 0,
+  };
+  const result = await createTaskWithAdmission(instance, {
+    task,
     idempotencyKey: "create-" + taskId,
     inputHash: "c".repeat(64),
     now: NOW,
-    workerId: "orchestrator-scheduler",
-    workerAssertion: assertion,
+    workerKeySet: WORKER_KEYS,
+    workerKid: "worker",
+    provisionExecutionStart: true,
   });
   expect(result).toMatchObject({ created: true });
 }
 
 async function invokeClaim(instance, taskId, nowMs, options = {}) {
+  const claimOperationId = options.claimOperationId ?? "claim-" + (taskId ?? "candidate") + "-" + nowMs;
   return instance.claimTask({
     workerId: WORKER_ID,
-    workerAssertion: await workerAssertion("claimTask", nowMs, taskId),
+    workerAssertion: await workerAssertion("claimTask", nowMs, taskId, claimOperationId),
+    claimOperationId,
     leaseMs: options.leaseMs ?? 100,
     now: nowMs,
     taskId,
@@ -248,6 +247,11 @@ describe("OrchestratorLedger trusted reconciliation evidence", () => {
     const ledger = ledgerFor("trusted-reconciliation-caller-clock-injection");
     await runInDurableObject(ledger, async instance => {
       await createScheduledTask(instance, taskId);
+      instance.ctx.storage.sql.exec(
+        "INSERT INTO orchestrator_ledger_clock (clock_domain, last_seen_ms) VALUES (?, ?)",
+        "worker:" + WORKER_ID,
+        NOW,
+      );
       const wallClock = vi.spyOn(Date, "now").mockReturnValue(NOW);
       try {
         const futureNow = NOW + 60_000;
@@ -256,10 +260,12 @@ describe("OrchestratorLedger trusted reconciliation evidence", () => {
           claimed: false,
           reason: "AUTHENTICATED_WORKER_REQUIRED",
         });
-        expect(instance.ctx.storage.sql.exec(
+        const clockBefore = [];
+        const clockAfter = instance.ctx.storage.sql.exec(
           "SELECT last_seen_ms FROM orchestrator_ledger_clock WHERE clock_domain = ?",
           "worker:" + WORKER_ID,
-        ).one()).toEqual({ last_seen_ms: NOW });
+        ).toArray();
+        expect(clockAfter).toEqual([{ last_seen_ms: NOW }]);
 
         const validClaim = await invokeClaim(instance, taskId, NOW, { leaseMs: 100 });
         expect(validClaim).toMatchObject({
@@ -267,6 +273,15 @@ describe("OrchestratorLedger trusted reconciliation evidence", () => {
           workerId: WORKER_ID,
           leaseGeneration: 1,
         });
+
+        const directory = env.TENANT_DIRECTORY.get(env.TENANT_DIRECTORY.idFromName(TENANT_ID));
+        const reservations = await runInDurableObject(directory, directoryInstance => (
+          directoryInstance.ctx.storage.sql.exec(
+            "SELECT start_reservation_id FROM tenant_directory_execution_start_reservations WHERE tenant_id = ? AND project_id = ? AND task_id = ?",
+            TENANT_ID, PROJECT_ID, taskId,
+          ).toArray()
+        ));
+        expect(reservations).toHaveLength(1);
       } finally {
         wallClock.mockRestore();
       }
@@ -638,12 +653,20 @@ function assertionJti(token) {
   return JSON.parse(binary).jti;
 }
 
+function claimOperationIdFromAssertion(token) {
+  const payload = token.split(".")[2];
+  const normalized = payload.replace(/-/g, "+").replace(/_/g, "/");
+  const binary = atob(normalized + "=".repeat((4 - normalized.length % 4) % 4));
+  return JSON.parse(binary).claimOperationId;
+}
+
 async function claimWithAssertion(instance, taskId, nowMs, assertion, options = {}) {
   const wallClock = vi.spyOn(Date, "now").mockReturnValue(nowMs);
   try {
     return await instance.claimTask({
       workerId: WORKER_ID,
       workerAssertion: assertion,
+      claimOperationId: options.claimOperationId ?? claimOperationIdFromAssertion(assertion),
       leaseMs: options.leaseMs ?? 100,
       now: nowMs,
       taskId,

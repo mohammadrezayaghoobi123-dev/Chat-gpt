@@ -423,8 +423,11 @@ export class SecurityGateLedger extends DurableObject {
         "SELECT state, expires_at FROM security_gate_requests WHERE correlation_id = ?",
         row.correlation_id,
       ).toArray()[0];
-      if (!request || request.state !== "ISSUED" || request.expires_at <= now) {
-        if (request?.state === "ISSUED") {
+      const requestStateAllowsOutcome = request?.state === "ISSUED" ||
+        (request?.state === "CLAIMED" && outcome === "DISPATCHED");
+      const expiredIssuedRequest = request?.state === "ISSUED" && request.expires_at <= now;
+      if (!requestStateAllowsOutcome || expiredIssuedRequest) {
+        if (request?.state === "ISSUED" && expiredIssuedRequest) {
           sql.exec(
             "UPDATE security_gate_requests SET state = 'STALE', updated_at = ? WHERE correlation_id = ? AND state = 'ISSUED' RETURNING request_id",
             now, row.correlation_id,

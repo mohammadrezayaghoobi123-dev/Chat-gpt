@@ -286,6 +286,37 @@ describe("SecurityGateLedger admission and one-time claim", () => {
     });
   });
 
+  it("records successful dispatch when the workflow claims before the dispatcher result is persisted", async () => {
+    const ledger = ledgerFor("security-gate-claim-before-dispatch-result");
+    const input = requestInput();
+    await ledger.issueRequest(input);
+    const lease = await ledger.leaseOutbox({ workerId: "dispatcher-claim-race" });
+    expect(lease).toMatchObject({ leased: true, leaseGeneration: 1 });
+
+    await expect(ledger.claimRequest({
+      nonce: input.nonce,
+      correlationId: input.correlationId,
+      runId: "run-claim-race",
+      runAttempt: 1,
+    })).resolves.toMatchObject({ claimed: true, idempotent: false });
+
+    await expect(ledger.recordOutboxDispatchResult({
+      eventId: lease.eventId,
+      leaseOwner: lease.leaseOwner,
+      leaseGeneration: lease.leaseGeneration,
+      outcome: "DISPATCHED",
+    })).resolves.toMatchObject({ recorded: true, status: "DISPATCHED" });
+
+    await runInDurableObject(ledger, async instance => {
+      expect(instance.ctx.storage.sql
+        .exec("SELECT state FROM security_gate_requests WHERE correlation_id = ?", input.correlationId)
+        .toArray()).toEqual([{ state: "CLAIMED" }]);
+      expect(instance.ctx.storage.sql
+        .exec("SELECT status, lease_owner, lease_until FROM security_gate_outbox WHERE event_id = ?", lease.eventId)
+        .toArray()).toEqual([{ status: "DISPATCHED", lease_owner: null, lease_until: 0 }]);
+    });
+  });
+
   it("leases the exact signed envelope and persists bounded transient retry state", async () => {
     const ledger = ledgerFor("security-gate-outbox-retry");
     const input = requestInput();

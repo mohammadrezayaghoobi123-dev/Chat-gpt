@@ -2,6 +2,7 @@ import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it, vi } from "vitest";
 import { createAgentWorkerAssertion, createScheduledWorkerAssertion } from "../orchestrator-worker-identity.js";
+import { createPlatformAdmissionProofFixture } from "./platform-admission-proof-fixture.js";
 import {
   admissionTextDigest,
   taskAdmissionGrantDigest,
@@ -65,7 +66,8 @@ async function makeAdmissionFixture({ suffix = crypto.randomUUID(), taskId, tena
     issuedAt,
     expiresAt: issuedAt + 60,
   };
-  const grant = await createTaskAdmissionGrant(privateKeys, "test", claims);
+  const proofs = await createPlatformAdmissionProofFixture(claims, now);
+  const grant = await createTaskAdmissionGrant(privateKeys, "test", claims, proofs);
   return {
     now,
     task,
@@ -75,6 +77,7 @@ async function makeAdmissionFixture({ suffix = crypto.randomUUID(), taskId, tena
     privateKeys,
     grant,
     claims,
+    proofs,
     digest: await taskAdmissionGrantDigest(grant),
   };
 }

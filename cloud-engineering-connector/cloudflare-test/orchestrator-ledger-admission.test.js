@@ -965,4 +965,24 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
     });
   });
 
+
+  it("rejects SQLite REPLACE from overwriting the durable admission keyset high-water row", async () => {
+    const ledger = ledgerFor("admission-keyset-replace-guard-" + crypto.randomUUID());
+    await runInDurableObject(ledger, async instance => {
+      const sql = instance.ctx.storage.sql;
+      const originalFingerprint = "a".repeat(64);
+      sql.exec(
+        "INSERT INTO orchestrator_admission_keyset_high_water (singleton_id, keyset_version, keyset_fingerprint, observed_at) VALUES (1, 1, ?, 1)",
+        originalFingerprint,
+      );
+      expect(() => sql.exec(
+        "INSERT OR REPLACE INTO orchestrator_admission_keyset_high_water (singleton_id, keyset_version, keyset_fingerprint, observed_at) VALUES (1, 2, ?, 2)",
+        "b".repeat(64),
+      )).toThrow();
+      expect(sql.exec(
+        "SELECT keyset_version, keyset_fingerprint FROM orchestrator_admission_keyset_high_water WHERE singleton_id = 1",
+      ).one()).toEqual({ keyset_version: 1, keyset_fingerprint: originalFingerprint });
+    });
+  });
+
 });

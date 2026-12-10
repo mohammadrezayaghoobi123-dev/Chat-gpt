@@ -988,6 +988,52 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
   });
 
 
+  it("fails Ledger readiness when the named admission keyset table loses its durable constraints", async () => {
+    const ledger = ledgerFor("admission-keyset-forged-table-schema-" + crypto.randomUUID());
+    await runInDurableObject(ledger, async instance => {
+      const sql = instance.ctx.storage.sql;
+      sql.exec("DROP TRIGGER orchestrator_admission_keyset_high_water_monotonic");
+      sql.exec("DROP TRIGGER orchestrator_admission_keyset_high_water_no_delete");
+      sql.exec("DROP TRIGGER orchestrator_admission_keyset_high_water_no_replace");
+      sql.exec("DROP TABLE orchestrator_admission_keyset_high_water");
+      sql.exec(`
+        CREATE TABLE orchestrator_admission_keyset_high_water (
+          singleton_id INTEGER,
+          keyset_version INTEGER NOT NULL,
+          keyset_fingerprint TEXT NOT NULL,
+          observed_at INTEGER NOT NULL
+        )
+      `);
+      sql.exec(`
+        CREATE TRIGGER orchestrator_admission_keyset_high_water_monotonic
+        BEFORE UPDATE ON orchestrator_admission_keyset_high_water
+        WHEN NEW.singleton_id != OLD.singleton_id OR NEW.keyset_version <= OLD.keyset_version
+        BEGIN
+          SELECT RAISE(ABORT, 'admission keyset high-water version must increase');
+        END
+      `);
+      sql.exec(`
+        CREATE TRIGGER orchestrator_admission_keyset_high_water_no_delete
+        BEFORE DELETE ON orchestrator_admission_keyset_high_water
+        BEGIN
+          SELECT RAISE(ABORT, 'admission keyset high-water is immutable');
+        END
+      `);
+      sql.exec(`
+        CREATE TRIGGER orchestrator_admission_keyset_high_water_no_replace
+        BEFORE INSERT ON orchestrator_admission_keyset_high_water
+        WHEN EXISTS (
+          SELECT 1 FROM orchestrator_admission_keyset_high_water
+          WHERE singleton_id = NEW.singleton_id
+        )
+        BEGIN
+          SELECT RAISE(ABORT, 'admission keyset high-water cannot be replaced');
+        END
+      `);
+      expect(instance.ping().ok).toBe(false);
+    });
+  });
+
   it("rejects SQLite REPLACE from overwriting the durable admission keyset high-water row", async () => {
     const ledger = ledgerFor("admission-keyset-replace-guard-" + crypto.randomUUID());
     await runInDurableObject(ledger, async instance => {

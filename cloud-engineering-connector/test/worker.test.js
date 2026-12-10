@@ -9,7 +9,7 @@ const env={MCP_AUTH_TOKEN:"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",MCP_RATE_LIMITER:{l
 const req=(path,options={})=>{const headers=new Headers(options.headers);if(path==="/mcp"&&!headers.has("cf-connecting-ip"))headers.set("cf-connecting-ip","203.0.113.10");return new Request("https://example.test"+path,{...options,headers})};
 const rpc=(method,params={},id=1)=>{
  const scopedParams=method==="tools/call"&&["create_change_pr","task_submit"].includes(params?.name)
-  ?{...params,arguments:{tenant_id:"tenant-test",project_id:"project-test",base_branch:"feature/cloud-engineering-connector",...(params.arguments||{})}}
+  ?{...params,arguments:{tenant_id:"tenant-test",project_id:"project-test",...(params.name==="create_change_pr"?{base_branch:"feature/cloud-engineering-connector"}:{}),...(params.arguments||{})}}
   :params;
  return req("/mcp",{method:"POST",headers:{authorization:"Bearer xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx","content-type":"application/json",accept:"application/json, text/event-stream", "cf-connecting-ip":"203.0.113.10"},body:JSON.stringify({jsonrpc:"2.0",id,method,params:scopedParams})});
 };

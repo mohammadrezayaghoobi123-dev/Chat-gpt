@@ -119,7 +119,11 @@ esac
                 "NECESSITY_STATUS": "2",
             }
         )
-        env.update({key: str(value) for key, value in overrides.items()})
+        for key, value in overrides.items():
+            if value is None:
+                env.pop(key, None)
+            else:
+                env[key] = str(value)
         return subprocess.run(
             [self.bash, str(SCRIPT)],
             cwd=ROOT,
@@ -139,6 +143,13 @@ esac
         result = self.run_orchestrator(BASELINE_STATUS=2)
         self.assertEqual(result.returncode, 2, result.stderr)
         self.assertEqual(self.calls(), ["gitleaks-baseline"])
+        self.assert_temp_workspace_cleaned()
+
+    def test_missing_private_gitleaks_binary_stops_before_any_scan(self):
+        result = self.run_orchestrator(GITLEAKS_BIN=None)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("GITLEAKS_BIN must reference a privately installed", result.stderr)
+        self.assertEqual(self.calls(), [])
         self.assert_temp_workspace_cleaned()
 
     def test_baseline_findings_stop_before_any_downstream_action(self):
@@ -233,12 +244,20 @@ esac
             ["gitleaks-baseline", "validator-baseline", "proof-runner"],
         )
         proof_args = (self.temp_root / "proof-args.log").read_text(encoding="utf-8").splitlines()
-        workspace_arg = proof_args[proof_args.index("--workspace") + 1]
         scanner_args = self.args_log.read_text(encoding="utf-8").splitlines()
         baseline_report = pathlib.PurePosixPath(
             scanner_args[scanner_args.index("--report-path") + 1]
         )
-        self.assertEqual(workspace_arg, str(baseline_report.parent))
+        self.assertEqual(
+            proof_args,
+            [
+                "--repo", ".",
+                "--manifest", "security/evidence/gitleaks-historical-findings.v1.json",
+                "--baseline-report", str(baseline_report),
+                "--gitleaks-bin", str(self.gitleaks),
+            ],
+        )
+        self.assertNotIn("--workspace", proof_args)
         self.assertTrue(baseline_report.parent.name.startswith("gitleaks-history."))
         self.assert_temp_workspace_cleaned()
 

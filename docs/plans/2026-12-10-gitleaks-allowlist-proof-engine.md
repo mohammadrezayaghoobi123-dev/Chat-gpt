@@ -231,12 +231,14 @@ git commit -m "feat: model allowlist necessity counterfactuals"
 
 **Files:**
 - Modify: `security/run_full_history_secret_scan.sh`
+- Modify: `security/run_gitleaks_necessity_proof.py`
 - Modify: `security/tests/test_full_history_scan_orchestration.py`
+- Modify: `security/tests/test_gitleaks_necessity_runner.py`
 
 **Interfaces:**
 - Consumes: clean baseline report, temporary scan configs, scan-plan records, Gitleaks process results, independent oracle manifest.
 - Produces: redacted evidence bundle and one explicit necessity decision.
-- All temporary artifacts remain under the existing ephemeral workspace and are deleted on exit.
+- The clean-baseline report remains in the shell-owned ephemeral workspace; counterfactual configs/reports live in a Runner-created private TemporaryDirectory, and both are removed on exit. The proof runner accepts no caller-controlled workspace path.
 
 - [ ] **Step 1: Add focused failing tests**
 
@@ -250,7 +252,7 @@ Expected: tests fail because the current script stops after the clean baseline a
 
 - [ ] **Step 3: Implement the minimum behavior**
 
-Keep the current baseline scan as the first gate. On clean baseline only, generate the necessity configuration, run the 27-exception-removed scan, invoke the independent oracle, then run C0, each Ci, and Cfull. Preserve scanner exit codes and distinguish scanner failure from findings. Emit only counts, identity digests, classifications, and decision state. A partial matrix, timeout, malformed output, or cleanup failure cannot yield PROVEN.
+Keep the current baseline scan as the first gate. On clean baseline only, generate the necessity configuration, run the 27-exception-removed scan, invoke the independent oracle, then run C0, each Ci, and Cfull. Preserve scanner exit codes and distinguish scanner failure from findings. Emit only counts, identity digests, classifications, and decision state. A partial matrix, timeout, malformed output, or cleanup failure cannot yield PROVEN. The proof runner requires a caller-supplied Gitleaks binary located in a mode-restricted private directory, reads policy only from the fixed checked-out `.gitleaks.toml` path whose digest is checked against the manifest, and creates its own mode-0700 TemporaryDirectory; no CLI-controlled workspace path is accepted.
 
 - [ ] **Step 4: Verify the focused pass**
 
@@ -293,7 +295,7 @@ Expected: new workflow contract assertions fail until the proof steps are wired 
 
 - [ ] **Step 3: Implement the minimum behavior**
 
-Add focused test steps and the proof pipeline to the existing full-history workflow. Keep `contents: read`, `persist-credentials: false`, the pinned Gitleaks binary, the current 20-minute job timeout, and no artifact upload. The workflow must fail unless the proof decision is PROVEN; UNKNOWN, DISPROVEN, and CONTRADICTED are nonzero gate outcomes.
+Add focused test steps and the proof pipeline to the existing full-history workflow. Keep `contents: read`, `persist-credentials: false`, the pinned Gitleaks binary, the current 20-minute job timeout, and no artifact upload. After the pinned scanner action, copy the binary into a freshly created mode-0700 directory under `RUNNER_TEMP` and export only that path through `GITHUB_ENV`. Run the full-history and merge-resolution scans before any repository-controlled tests. Mark the scan steps `continue-on-error` so diagnostic tests still execute, then use an `if: always()` enforcement step to require both recorded outcomes to be successful. The workflow must fail unless every legacy entry is NECESSARY and the proof decision is PROVEN; UNKNOWN, DISPROVEN, and CONTRADICTED are nonzero gate outcomes.
 
 - [ ] **Step 4: Verify the focused pass**
 

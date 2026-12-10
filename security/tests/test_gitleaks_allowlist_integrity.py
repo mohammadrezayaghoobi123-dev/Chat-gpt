@@ -364,6 +364,30 @@ class GitleaksAllowlistIntegrityTests(unittest.TestCase):
         ):
             self.assertIn(module, workflow)
 
+    def test_secret_history_workflow_moves_scanner_into_private_temp_before_pr_tests(self):
+        workflow = (ROOT / ".github" / "workflows" / "secret-history-scan.yml").read_text(
+            encoding="utf-8"
+        )
+        action_index = workflow.index("Scan pull request change range")
+        private_copy_index = workflow.index("Copy pinned Gitleaks binary into a private runner directory")
+        proof_index = workflow.index("Scan every fetched Git ref and reachable commit")
+        merge_scan_index = workflow.index("Scan every two-parent merge resolution diff")
+        first_scanner_test_index = workflow.index("Characterize Gitleaks merge-resolution diff behavior")
+        enforce_gate_index = workflow.index("Enforce security scan outcomes")
+        self.assertLess(action_index, private_copy_index)
+        self.assertLess(private_copy_index, proof_index)
+        self.assertLess(proof_index, merge_scan_index)
+        self.assertLess(merge_scan_index, first_scanner_test_index)
+        self.assertGreater(enforce_gate_index, first_scanner_test_index)
+        self.assertIn("id: full-history-proof", workflow)
+        self.assertIn("id: merge-resolution-scan", workflow)
+        self.assertIn("continue-on-error: true", workflow)
+        self.assertIn("steps.full-history-proof.outcome", workflow)
+        self.assertIn('mktemp -d "${RUNNER_TEMP%/}/gitleaks-private.XXXXXXXX"', workflow)
+        self.assertIn('chmod 700 "$private_dir"', workflow)
+        self.assertIn("GITHUB_ENV", workflow)
+        self.assertNotIn("GITLEAKS_BIN: /tmp/gitleaks-8.30.1/gitleaks", workflow)
+
     def test_allowlist_integrity_workflow_pins_every_action_to_full_commit_sha(self):
         workflow = (ROOT / ".github" / "workflows" / "gitleaks-allowlist-integrity.yml").read_text(
             encoding="utf-8"

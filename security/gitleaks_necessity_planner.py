@@ -249,8 +249,19 @@ def evaluate_legacy_matrix(
         }
         for description in descriptions
     ]
+    all_entries_necessary = all(
+        classification == "NECESSARY"
+        for classification in classifications.values()
+    )
+    decision = "PROVEN" if all_entries_necessary else "DISPROVEN"
+    decision_reason = (
+        "ALL_LEGACY_ENTRIES_NECESSARY"
+        if all_entries_necessary
+        else "NON_NECESSARY_LEGACY_ENTRIES_PRESENT"
+    )
     return {
-        "decision": "PROVEN",
+        "decision": decision,
+        "decision_reason": decision_reason,
         "errors": [],
         "c0_finding_count": len(c0_identities),
         "minimal_cover_count": len(minimal_masks),

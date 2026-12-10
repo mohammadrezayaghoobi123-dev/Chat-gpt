@@ -152,5 +152,81 @@ class GitleaksNecessityRunnerTests(unittest.TestCase):
                     self.assertEqual(exit_code, status)
 
 
+    def test_policy_loader_reads_fixed_head_blob_and_ignores_worktree_line_endings(self):
+        runner = self.runner()
+        loader = getattr(runner, "_load_policy_from_git_head", None)
+        self.assertIsNotNone(loader, "fixed-HEAD policy object loader is not implemented")
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            (root / ".gitleaks.toml").write_bytes(b"working-tree CRLF fixture")
+            policy_bytes = b"[[allowlists]]" + bytes([10]) + b'description = "fixture"' + bytes([10])
+            completed = subprocess.CompletedProcess(
+                args=["git"], returncode=0, stdout=policy_bytes, stderr=b""
+            )
+            with patch.object(runner.subprocess, "run", return_value=completed) as git:
+                policy, observed = loader(root)
+            self.assertEqual(git.call_args.args[0], [
+                "git", "-C", str(root.resolve()), "show", "HEAD:.gitleaks.toml"
+            ])
+        self.assertEqual(observed, policy_bytes)
+        self.assertEqual(policy["allowlists"][0]["description"], "fixture")
+
+    def test_policy_loader_rejects_non_regular_checkout_config(self):
+        runner = self.runner()
+        loader = getattr(runner, "_load_policy_from_git_head", None)
+        self.assertIsNotNone(loader, "fixed-HEAD policy object loader is not implemented")
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            (root / ".gitleaks.toml").mkdir()
+            with self.assertRaisesRegex(RuntimeError, "regular file"):
+                loader(root)
+
+    def test_private_gitleaks_binary_accepts_a_regular_file_in_private_directory(self):
+        runner = self.runner()
+        resolver = getattr(runner, "_resolve_private_gitleaks_binary", None)
+        self.assertIsNotNone(resolver, "private Gitleaks binary validator is not implemented")
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            binary = root / "gitleaks"
+            binary.write_bytes(b"test-binary")
+            if runner.os.name == "posix":
+                root.chmod(0o700)
+                binary.chmod(0o700)
+            self.assertEqual(resolver(binary), binary.resolve())
+
+    @unittest.skipUnless(__import__("os").name == "posix", "POSIX directory permissions are required")
+    def test_private_gitleaks_binary_rejects_publicly_writable_parent(self):
+        runner = self.runner()
+        resolver = getattr(runner, "_resolve_private_gitleaks_binary", None)
+        self.assertIsNotNone(resolver, "private Gitleaks binary validator is not implemented")
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            public_dir = root / "public"
+            public_dir.mkdir()
+            binary = public_dir / "gitleaks"
+            binary.write_bytes(b"test-binary")
+            public_dir.chmod(0o777)
+            binary.chmod(0o700)
+            with self.assertRaisesRegex(RuntimeError, "private directory"):
+                resolver(binary)
+
+    def test_cli_requires_explicit_binary_and_has_no_workspace_override(self):
+        runner = self.runner()
+        from contextlib import redirect_stderr
+        import io
+        with redirect_stderr(io.StringIO()):
+            with self.assertRaises(SystemExit) as missing_binary:
+                runner.main(["--baseline-report", "baseline.json"])
+        self.assertEqual(missing_binary.exception.code, 2)
+        with redirect_stderr(io.StringIO()):
+            with self.assertRaises(SystemExit) as workspace_override:
+                runner.main([
+                    "--baseline-report", "baseline.json",
+                    "--gitleaks-bin", "gitleaks",
+                    "--workspace", "untrusted-workspace",
+                ])
+        self.assertEqual(workspace_override.exception.code, 2)
+
+
 if __name__ == "__main__":
     unittest.main()

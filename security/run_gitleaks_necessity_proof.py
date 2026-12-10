@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import re
+import stat
 import subprocess
 import sys
 import tempfile
@@ -132,10 +133,14 @@ def _load_json_array(path: Path) -> list[dict]:
     return value
 
 
-def _load_policy_from_git(repository: Path, scan_head: str) -> tuple[dict, bytes]:
+def _load_policy_from_git_head(repository: Path) -> tuple[dict, bytes]:
+    policy_path = repository / ".gitleaks.toml"
     try:
+        metadata = policy_path.lstat()
+        if not stat.S_ISREG(metadata.st_mode):
+            raise RuntimeError("checked-out Gitleaks policy must be a regular file")
         result = subprocess.run(
-            ["git", "-C", str(repository), "show", f"{scan_head}:.gitleaks.toml"],
+            ["git", "-C", str(repository), "show", "HEAD:.gitleaks.toml"],
             capture_output=True,
             timeout=15,
             env=_git_environment(),
@@ -144,10 +149,29 @@ def _load_policy_from_git(repository: Path, scan_head: str) -> tuple[dict, bytes
         policy_bytes = result.stdout
         policy = tomllib.loads(policy_bytes.decode("utf-8"))
     except (OSError, subprocess.SubprocessError, UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
-        raise RuntimeError("pinned Gitleaks policy config could not be loaded") from exc
+        raise RuntimeError("fixed-HEAD Gitleaks policy object could not be loaded") from exc
     if not isinstance(policy, dict) or not isinstance(policy.get("allowlists"), list):
-        raise RuntimeError("pinned Gitleaks policy config has an invalid schema")
+        raise RuntimeError("fixed-HEAD Gitleaks policy config has an invalid schema")
     return policy, policy_bytes
+
+
+def _resolve_private_gitleaks_binary(binary: Path) -> Path:
+    try:
+        if binary.is_symlink():
+            raise RuntimeError("pinned Gitleaks binary must not be a symbolic link")
+        resolved = binary.resolve(strict=True)
+        metadata = resolved.stat()
+        parent_metadata = resolved.parent.stat()
+    except (OSError, RuntimeError) as exc:
+        raise RuntimeError("pinned Gitleaks binary is unavailable or unsafe") from exc
+    if not stat.S_ISREG(metadata.st_mode):
+        raise RuntimeError("pinned Gitleaks binary must be a regular file")
+    if os.name == "posix":
+        if parent_metadata.st_mode & 0o077:
+            raise RuntimeError("pinned Gitleaks binary must reside in a private directory")
+        if metadata.st_mode & 0o077:
+            raise RuntimeError("pinned Gitleaks binary permissions must be private")
+    return resolved
 
 
 def run_proof(
@@ -155,15 +179,13 @@ def run_proof(
     manifest_path: Path,
     baseline_report_path: Path,
     gitleaks_binary: Path,
-    workspace: Path,
 ) -> dict[str, Any]:
-    """Run all historical and legacy counterfactual scans in an ephemeral workspace."""
+    """Run all historical and legacy counterfactual scans in a private ephemeral workspace."""
     started = time.perf_counter()
-    repository = repository.resolve()
-    manifest_path = manifest_path.resolve()
-    baseline_report_path = baseline_report_path.resolve()
-    gitleaks_binary = gitleaks_binary.resolve()
-    workspace.mkdir(parents=True, exist_ok=True)
+    repository = repository.resolve(strict=True)
+    manifest_path = manifest_path.resolve(strict=True)
+    baseline_report_path = baseline_report_path.resolve(strict=True)
+    gitleaks_binary = _resolve_private_gitleaks_binary(gitleaks_binary)
 
     security_dir = Path(__file__).resolve().parent
     if str(security_dir) not in sys.path:
@@ -209,7 +231,7 @@ def run_proof(
     if validator.verify_baseline_report(baseline_report):
         raise RuntimeError("Cfull current-policy baseline report is not clean")
 
-    policy, policy_bytes = _load_policy_from_git(repository, manifest["scan_head_sha"])
+    policy, policy_bytes = _load_policy_from_git_head(repository)
     if hashlib.sha256(policy_bytes).hexdigest() != manifest["policy_config_sha256"]:
         raise RuntimeError("pinned policy config digest differs from the evidence manifest")
 
@@ -219,12 +241,8 @@ def run_proof(
     if len(historical_descriptions) != 27:
         raise RuntimeError("historical exception manifest is not a one-to-one 27-entry set")
 
-    with tempfile.TemporaryDirectory(prefix="gitleaks-necessity-proof-", dir=workspace) as raw_workspace:
+    with tempfile.TemporaryDirectory(prefix="gitleaks-necessity-proof-") as raw_workspace:
         proof_workspace = Path(raw_workspace)
-        try:
-            os.chmod(proof_workspace, 0o700)
-        except OSError:
-            pass
 
         necessity_config = validator.build_necessity_config(policy)
         necessity_config_path = proof_workspace / "historical-all-removed.toml"
@@ -325,17 +343,25 @@ def run_proof(
             frozen_full_report,
             expected_descriptions=legacy_plan["legacy_descriptions"],
         )
-        if legacy_evaluation.get("decision") != "PROVEN":
-            raise RuntimeError("legacy allowlist matrix did not produce a complete proof")
+        decision = legacy_evaluation.get("decision")
+        if decision not in {"PROVEN", "DISPROVEN", "CONTRADICTED", "UNKNOWN"}:
+            raise RuntimeError("legacy allowlist matrix returned an invalid decision")
 
         classifications = {
-            "necessary": len(legacy_evaluation["necessary_entries"]),
-            "interchangeable": len(legacy_evaluation["interchangeable_entries"]),
-            "redundant": len(legacy_evaluation["redundant_entries"]),
-            "ineffective": len(legacy_evaluation["ineffective_entries"]),
+            "necessary": len(legacy_evaluation.get("necessary_entries", [])),
+            "interchangeable": len(legacy_evaluation.get("interchangeable_entries", [])),
+            "redundant": len(legacy_evaluation.get("redundant_entries", [])),
+            "ineffective": len(legacy_evaluation.get("ineffective_entries", [])),
         }
+        decision_reason = legacy_evaluation.get("decision_reason")
+        if not decision_reason:
+            decision_reason = {
+                "CONTRADICTED": "LEGACY_FINDING_RECONCILIATION_CONFLICT",
+                "UNKNOWN": "LEGACY_EVIDENCE_INCOMPLETE_OR_INVALID",
+            }.get(decision, "LEGACY_DECISION_UNSPECIFIED")
         return {
-            "decision": "PROVEN",
+            "decision": decision,
+            "decision_reason": decision_reason,
             "scanner_version": _EXPECTED_GITLEAKS_VERSION,
             "frozen_ref_count": len(manifest["scan_refs"]),
             "unique_frozen_root_count": frozen_root_count,
@@ -368,16 +394,7 @@ def main(argv: list[str] | None = None) -> int:
         default=Path("security/evidence/gitleaks-historical-findings.v1.json"),
     )
     parser.add_argument("--baseline-report", type=Path, required=True)
-    parser.add_argument(
-        "--gitleaks-bin",
-        type=Path,
-        default=Path(os.environ.get("GITLEAKS_BIN", "/tmp/gitleaks-8.30.1/gitleaks")),
-    )
-    parser.add_argument(
-        "--workspace",
-        type=Path,
-        default=Path(os.environ.get("RUNNER_TEMP", tempfile.gettempdir())),
-    )
+    parser.add_argument("--gitleaks-bin", type=Path, required=True)
     args = parser.parse_args(argv)
     try:
         result = run_proof(
@@ -385,7 +402,6 @@ def main(argv: list[str] | None = None) -> int:
             args.manifest,
             args.baseline_report,
             args.gitleaks_bin,
-            args.workspace,
         )
     except Exception as exc:
         print(json.dumps({

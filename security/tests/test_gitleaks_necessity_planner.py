@@ -103,17 +103,35 @@ class GitleaksNecessityPlannerTests(unittest.TestCase):
             {
                 "legacy-a": [b],
                 "legacy-b": [a],
-                "legacy-c": [a, b],
             },
             [],
         )
         self.assertEqual(result["decision"], "PROVEN")
+        self.assertEqual(result["decision_reason"], "ALL_LEGACY_ENTRIES_NECESSARY")
         self.assertEqual(result["minimal_cover_count"], 1)
         classes = {item["description"]: item["classification"] for item in result["entries"]}
         self.assertEqual(classes, {
             "legacy-a": "NECESSARY",
             "legacy-b": "NECESSARY",
-            "legacy-c": "INEFFECTIVE",
+        })
+
+    def test_ineffective_entry_disproves_all_entries_necessity_gate(self):
+        planner = self.planner()
+        a = finding(20)
+        result = planner.evaluate_legacy_matrix(
+            [a],
+            {
+                "legacy-required": [],
+                "legacy-ineffective": [a],
+            },
+            [],
+        )
+        self.assertEqual(result["decision"], "DISPROVEN")
+        self.assertEqual(result["decision_reason"], "NON_NECESSARY_LEGACY_ENTRIES_PRESENT")
+        classes = {item["description"]: item["classification"] for item in result["entries"]}
+        self.assertEqual(classes, {
+            "legacy-required": "NECESSARY",
+            "legacy-ineffective": "INEFFECTIVE",
         })
 
     def test_classifies_equivalent_suppressors_as_interchangeable(self):
@@ -124,7 +142,8 @@ class GitleaksNecessityPlannerTests(unittest.TestCase):
             {"legacy-a": [], "legacy-b": [], "legacy-c": [a]},
             [],
         )
-        self.assertEqual(result["decision"], "PROVEN")
+        self.assertEqual(result["decision"], "DISPROVEN")
+        self.assertEqual(result["decision_reason"], "NON_NECESSARY_LEGACY_ENTRIES_PRESENT")
         self.assertEqual(result["minimal_cover_count"], 2)
         classes = {item["description"]: item["classification"] for item in result["entries"]}
         self.assertEqual(classes["legacy-a"], "INTERCHANGEABLE")
@@ -139,7 +158,8 @@ class GitleaksNecessityPlannerTests(unittest.TestCase):
             {"legacy-a": [b], "legacy-b": [], "legacy-c": [a, b]},
             [],
         )
-        self.assertEqual(result["decision"], "PROVEN")
+        self.assertEqual(result["decision"], "DISPROVEN")
+        self.assertEqual(result["decision_reason"], "NON_NECESSARY_LEGACY_ENTRIES_PRESENT")
         classes = {item["description"]: item["classification"] for item in result["entries"]}
         self.assertEqual(classes["legacy-a"], "REDUNDANT")
         self.assertEqual(classes["legacy-b"], "NECESSARY")

@@ -2,7 +2,7 @@
 set -Eeuo pipefail
 umask 077
 
-GITLEAKS_BIN="${GITLEAKS_BIN:-/tmp/gitleaks-8.30.1/gitleaks}"
+: "${GITLEAKS_BIN:?GITLEAKS_BIN must reference a privately installed Gitleaks 8.30.1 binary}"
 PYTHON_BIN="${PYTHON_BIN:-python3}"
 VALIDATOR_SCRIPT="${VALIDATOR_SCRIPT:-security/validate_gitleaks_allowlists.py}"
 TEMP_ROOT="${TMPDIR:-${RUNNER_TEMP:-/tmp}}"
@@ -103,5 +103,9 @@ fi
 "$PYTHON_BIN" "$VALIDATOR_SCRIPT" --baseline-report "$full_report"
 
 echo "full-history baseline: PASS"
-"$PYTHON_BIN" security/run_gitleaks_necessity_proof.py   --repo .   --manifest security/evidence/gitleaks-historical-findings.v1.json   --baseline-report "$full_report"   --gitleaks-bin "$GITLEAKS_BIN"   --workspace "$workspace"
+"$PYTHON_BIN" security/run_gitleaks_necessity_proof.py \
+  --repo . \
+  --manifest security/evidence/gitleaks-historical-findings.v1.json \
+  --baseline-report "$full_report" \
+  --gitleaks-bin "${GITLEAKS_BIN_NATIVE:-$GITLEAKS_BIN}"
 echo "Gitleaks necessity proof: PROVEN"

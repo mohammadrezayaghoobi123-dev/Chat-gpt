@@ -287,6 +287,48 @@ describe("TenantDirectory schema v15 reconciliation", () => {
     const before = await schemaState(stub);
     expect(before.version).toBe(14);
 
+    // Failure injection at the exact-match legacy digest-backfill statement.
+    // The trigger blocks only the outbox row with the matching historical
+    // request ID; no v15 column, event JTI, quarantine row, or marker may leak.
+    await runInDurableObject(stub, instance => {
+      instance.ctx.storage.sql.exec(
+        "CREATE TRIGGER tenant_directory_test_block_v15_digest_backfill " +
+        "BEFORE UPDATE ON tenant_directory_registry_operation_outbox " +
+        "WHEN OLD.outbox_id='outbox-legacy-618' AND OLD.delivery_state='LEASED' " +
+        "AND NEW.delivery_state='LEASED' AND NEW.claim_request_id=OLD.claim_request_id " +
+        "BEGIN SELECT RAISE(ABORT, 'TEST_FORCE_V15_DIGEST_BACKFILL'); END",
+      );
+    });
+    await expect(
+      runInDurableObject(stub, instance => instance.ensureSchema()),
+    ).rejects.toThrow("TEST_FORCE_V15_DIGEST_BACKFILL");
+    expect(await schemaState(stub)).toEqual(before);
+    const digestBackfillRollback = await runInDurableObject(stub, instance => ({
+      row: instance.ctx.storage.sql.exec(
+        "SELECT delivery_state, claim_request_id, claim_principal, lease_until, last_error_code " +
+        "FROM tenant_directory_registry_operation_outbox WHERE outbox_id='outbox-legacy-618'",
+      ).one(),
+      event: instance.ctx.storage.sql.exec(
+        "SELECT request_digest, claim_request_id, claim_principal FROM tenant_directory_registry_operation_claim_events " +
+        "WHERE claim_event_id='event-legacy-618'",
+      ).one(),
+    }));
+    expect(digestBackfillRollback.row).toMatchObject({
+      delivery_state: "LEASED",
+      claim_request_id: "claim-request-legacy-618",
+      claim_principal: "orchestrator-ledger",
+      lease_until: 5000,
+      last_error_code: null,
+    });
+    expect(digestBackfillRollback.event).toMatchObject({
+      request_digest: "c".repeat(64),
+      claim_request_id: "claim-request-legacy-618",
+      claim_principal: "orchestrator-ledger",
+    });
+    await runInDurableObject(stub, instance => {
+      instance.ctx.storage.sql.exec("DROP TRIGGER tenant_directory_test_block_v15_digest_backfill");
+    });
+
     await runInDurableObject(stub, instance => instance.ensureSchema());
     const afterFirstBoot = await schemaState(stub);
     expect(afterFirstBoot.version).toBe(16);
@@ -560,6 +602,37 @@ describe("TenantDirectory schema v15 reconciliation", () => {
     expect(quarantineInsertRollback.row).toEqual(originalV14State.row);
     await runInDurableObject(stub, instance => {
       instance.ctx.storage.sql.exec("DROP VIEW tenant_directory_registry_claim_migration_quarantine");
+    });
+    expect(await readPr631RollbackState(stub)).toEqual(originalV14State);
+
+    // Integrity failpoint: preserve the expected index name but forge its
+    // column definition. IF NOT EXISTS cannot repair it, so v15 must reject
+    // the in-transaction schema validation and roll back all preceding work.
+    await runInDurableObject(stub, instance => {
+      const sql = instance.ctx.storage.sql;
+      sql.exec("DROP INDEX tenant_directory_registry_outbox_claim_request_unique");
+      sql.exec(
+        "CREATE UNIQUE INDEX tenant_directory_registry_outbox_claim_request_unique " +
+        "ON tenant_directory_registry_operation_outbox(outbox_id)",
+      );
+    });
+    await expect(
+      runInDurableObject(stub, instance => instance.ensureSchema()),
+    ).rejects.toThrow("Registry schema v15 claim index definitions are malformed.");
+    expect(await readPr631RollbackState(stub)).toEqual(originalV14State);
+    const forgedIndex = await runInDurableObject(stub, instance => instance.ctx.storage.sql.exec(
+      "SELECT sql FROM sqlite_master WHERE type='index' " +
+      "AND name='tenant_directory_registry_outbox_claim_request_unique'",
+    ).one().sql);
+    expect(forgedIndex).toContain("(outbox_id)");
+    await runInDurableObject(stub, instance => {
+      const sql = instance.ctx.storage.sql;
+      sql.exec("DROP INDEX tenant_directory_registry_outbox_claim_request_unique");
+      sql.exec(
+        "CREATE UNIQUE INDEX tenant_directory_registry_outbox_claim_request_unique " +
+        "ON tenant_directory_registry_operation_outbox(tenant_id, claim_request_id) " +
+        "WHERE claim_request_id IS NOT NULL",
+      );
     });
     expect(await readPr631RollbackState(stub)).toEqual(originalV14State);
 

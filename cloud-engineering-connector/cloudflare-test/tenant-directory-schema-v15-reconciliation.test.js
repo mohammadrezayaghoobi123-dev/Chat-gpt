@@ -23,7 +23,7 @@ async function schemaState(stub) {
 }
 
 describe("TenantDirectory schema v15 reconciliation", () => {
-  it("upgrades the PR #618 v14 shape to v15 and remains restart-safe", async () => {
+  it("upgrades the PR #618 v14 shape through v15/v16 and remains restart-safe", async () => {
     const stub = await directoryFor("tenant-v15-618-shape");
     // Durable Object construction applies the current schema first. Reconstruct
     // the audited PR #618 v14 layout explicitly, then remove only the v15 marker.
@@ -38,14 +38,14 @@ describe("TenantDirectory schema v15 reconciliation", () => {
       sql.exec("ALTER TABLE tenant_directory_registry_operation_outbox DROP COLUMN claim_request_digest");
       sql.exec("ALTER TABLE tenant_directory_registry_operation_outbox DROP COLUMN claim_assertion_jti");
       sql.exec("ALTER TABLE tenant_directory_registry_operation_claim_events DROP COLUMN claim_assertion_jti");
-      sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version=15");
+      sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version IN (15, 16)");
     });
     const before = await schemaState(stub);
     expect(before.version).toBe(14);
 
     await runInDurableObject(stub, instance => instance.ensureSchema());
     const afterFirstBoot = await schemaState(stub);
-    expect(afterFirstBoot.version).toBe(15);
+    expect(afterFirstBoot.version).toBe(16);
     expect(afterFirstBoot.outboxColumns).toEqual(expect.arrayContaining([
       "claim_request_id",
       "claim_request_digest",
@@ -83,7 +83,7 @@ describe("TenantDirectory schema v15 reconciliation", () => {
     ).rejects.toMatchObject({ code: "TENANT_DIRECTORY_SCHEMA_CORRUPT" });
   });
 
-  it("normalizes the PR #631 v14 shape without inventing claim provenance", async () => {
+  it("normalizes the PR #631 v14 shape without inventing claim provenance and records its quarantine snapshot", async () => {
     const stub = await directoryFor("tenant-v15-631-shape");
     await runInDurableObject(stub, instance => {
       const sql = instance.ctx.storage.sql;
@@ -99,7 +99,7 @@ describe("TenantDirectory schema v15 reconciliation", () => {
       sql.exec("DROP INDEX IF EXISTS tenant_directory_registry_outbox_claim_jti_unique");
       sql.exec("DROP TABLE tenant_directory_registry_operation_claim_events");
       sql.exec("ALTER TABLE tenant_directory_registry_operation_outbox DROP COLUMN claim_principal");
-      sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version=15");
+      sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version IN (15, 16)");
       sql.exec(
         "CREATE UNIQUE INDEX tenant_directory_registry_outbox_claim_request_unique " +
         "ON tenant_directory_registry_operation_outbox(tenant_id, claim_request_id) WHERE claim_request_id IS NOT NULL",
@@ -145,7 +145,7 @@ describe("TenantDirectory schema v15 reconciliation", () => {
 
     await runInDurableObject(stub, instance => instance.ensureSchema());
     const normalized = await schemaState(stub);
-    expect(normalized.version).toBe(15);
+    expect(normalized.version).toBe(16);
     expect(normalized.outboxColumns).toEqual(expect.arrayContaining([
       "claim_request_id",
       "claim_request_digest",
@@ -163,6 +163,14 @@ describe("TenantDirectory schema v15 reconciliation", () => {
         "SELECT COUNT(*) AS count FROM tenant_directory_registry_operation_claim_events WHERE outbox_id=?",
         "outbox-legacy-631",
       ).one().count),
+      eventColumns: instance.ctx.storage.sql.exec(
+        "PRAGMA table_info(tenant_directory_registry_operation_claim_events)",
+      ).toArray().map(row => row.name),
+      snapshot: instance.ctx.storage.sql.exec(
+        "SELECT source_schema_version, snapshot_fidelity, observed_state, snapshot_json " +
+        "FROM tenant_directory_registry_claim_migration_quarantine WHERE outbox_id=?",
+        "outbox-legacy-631",
+      ).toArray()[0] ?? null,
     }));
     expect(legacyClaim.row).toMatchObject({
       delivery_state: "OPERATOR_HOLD",
@@ -174,5 +182,13 @@ describe("TenantDirectory schema v15 reconciliation", () => {
       last_error_code: "CLAIM_OWNER_UNVERIFIED",
     });
     expect(legacyClaim.events).toBe(0);
+    expect(legacyClaim.eventColumns).toContain("provenance_status");
+    expect(legacyClaim.snapshot).toMatchObject({
+      source_schema_version: 15,
+      snapshot_fidelity: "POST_QUARANTINE_OBSERVATION",
+      observed_state: "OPERATOR_HOLD",
+    });
+    expect(legacyClaim.snapshot.snapshot_json).toContain('"claim_principal":null');
+    expect(legacyClaim.snapshot.snapshot_json).toContain('"claim_assertion_jti":"claim-jti-legacy-631"');
   });
 });

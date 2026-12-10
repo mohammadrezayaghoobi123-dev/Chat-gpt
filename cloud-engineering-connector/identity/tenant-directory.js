@@ -1969,6 +1969,37 @@ export class TenantDirectory extends DurableObject {
         throw fail("TENANT_DIRECTORY_REGISTRY_OUTBOX_STATE_CORRUPT", "Registry outbox claim counters or schedule are invalid.");
       }
 
+      const claimIdentityParts = [
+        outbox.claim_request_id !== null,
+        outbox.claim_request_digest !== null,
+        outbox.claim_assertion_jti !== null,
+      ];
+      const claimIdentityCount = claimIdentityParts.filter(Boolean).length;
+      if (claimIdentityCount !== 0 && claimIdentityCount !== 3) {
+        throw fail("TENANT_DIRECTORY_REGISTRY_OUTBOX_STATE_CORRUPT", "Registry outbox claim identity is only partially persisted.");
+      }
+      if (outbox.delivery_state === "READY" &&
+          (claimIdentityCount !== 0 || outbox.lease_until !== null ||
+           claimGeneration !== 0 || attemptCount !== 0)) {
+        throw fail("TENANT_DIRECTORY_REGISTRY_OUTBOX_STATE_CORRUPT", "READY Registry outbox row has unexpected claim state.");
+      }
+      if (outbox.delivery_state !== "READY" &&
+          (claimIdentityCount !== 3 || !SHA256.test(outbox.claim_request_digest ?? "") ||
+           !IDENTIFIER.test(outbox.claim_request_id ?? "") ||
+           !IDENTIFIER.test(outbox.claim_assertion_jti ?? "") ||
+           claimGeneration < 1 || attemptCount < 1)) {
+        throw fail("TENANT_DIRECTORY_REGISTRY_OUTBOX_STATE_CORRUPT", "Claimed Registry outbox row lacks complete claim identity.");
+      }
+      if (outbox.delivery_state === "LEASED" &&
+          (!Number.isSafeInteger(Number(outbox.lease_until)) ||
+           Number(outbox.lease_until) <= Number(outbox.updated_at))) {
+        throw fail("TENANT_DIRECTORY_REGISTRY_OUTBOX_STATE_CORRUPT", "Leased Registry outbox row has an invalid lease interval.");
+      }
+      if (outbox.delivery_state !== "LEASED" && outbox.delivery_state !== "READY" &&
+          outbox.lease_until !== null) {
+        throw fail("TENANT_DIRECTORY_REGISTRY_OUTBOX_STATE_CORRUPT", "Resolved Registry outbox row retains an active lease.");
+      }
+
       if (outbox.claim_request_id !== null) {
         const sameRequest = outbox.claim_request_id === claimRequestId &&
           outbox.claim_request_digest === requestDigest;

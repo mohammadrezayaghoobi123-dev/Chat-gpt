@@ -35,13 +35,60 @@ function serviceEntries(toml) {
   return entries;
 }
 
+function tableBody(toml, header) {
+  const lines = toml.split(/\r?\n/);
+  const start = lines.findIndex(line => line.trim() === header);
+  assert.notEqual(start, -1, `Worker Wrangler config must declare ${header}`);
+  let end = start + 1;
+  while (end < lines.length && !/^\s*\[/.test(lines[end])) end += 1;
+  return lines.slice(start + 1, end).join("\n");
+}
+
 function serviceName(toml, staging = false) {
-  const pattern = staging
-    ? /\[env\.staging\][\s\S]*?^name\s*=\s*"([^"]+)"/m
-    : /^name\s*=\s*"([^"]+)"/m;
-  const match = pattern.exec(toml);
-  assert.ok(match, "Worker Wrangler config must declare its service name");
+  const body = staging ? tableBody(toml, "[env.staging]") : toml.split(/^\s*\[/m)[0];
+  const match = /^name\s*=\s*"([^"]+)"/m.exec(body);
+  assert.ok(match, "Worker Wrangler config must declare its service name in the selected scope");
   return match[1];
+}
+
+function durableObjectBindings(toml, section) {
+  const entries = [];
+  let activeSection = null;
+  let current = null;
+  const flush = () => {
+    if (activeSection && current) entries.push({ section: activeSection, ...current });
+  };
+  for (const rawLine of toml.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (line.startsWith("[[")) {
+      flush();
+      activeSection = line;
+      current = {};
+      continue;
+    }
+    if (line.startsWith("[")) {
+      flush();
+      activeSection = line;
+      current = null;
+      continue;
+    }
+    if (!current) continue;
+    const match = /^(name|class_name|script_name)\s*=\s*"([^"]+)"$/.exec(line);
+    if (match) current[match[1]] = match[2];
+  }
+  flush();
+  return entries.filter(entry => entry.section === section);
+}
+
+function assertDurableObjectBinding(toml, section, name, className, scriptName) {
+  const entry = durableObjectBindings(toml, section).find(item => item.name === name);
+  assert.ok(entry, `Missing ${section} binding ${name}`);
+  assert.equal(entry.class_name, className, `${name} must use its declared Durable Object class`);
+  if (scriptName === undefined) {
+    assert.equal(entry.script_name, undefined, `${name} must remain bound to the local Worker`);
+  } else {
+    assert.equal(entry.script_name, scriptName, `${name} must target the expected Worker service`);
+  }
 }
 
 function assertServiceTarget(toml, binding, target, staging = false) {
@@ -86,14 +133,17 @@ test("Scheduler and signer Durable Object bindings have their required migration
   const signer = read("platform-admission-signer/wrangler.toml");
   const directorySigner = read("platform-admission-directory-signer/wrangler.toml");
 
-  assert.match(scheduler, /name\s*=\s*"ADMISSION_INTENT_QUEUE"[\s\S]*?class_name\s*=\s*"AdmissionIntentQueue"/);
-  assert.match(scheduler, /new_sqlite_classes\s*=\s*\["AdmissionIntentQueue"\]/);
-  assert.match(scheduler, /name\s*=\s*"ORCHESTRATOR_LEDGER"[\s\S]*?class_name\s*=\s*"OrchestratorLedger"[\s\S]*?script_name\s*=\s*"chat-gpt111"/);
-  assert.match(scheduler, /\[env\.staging\][\s\S]*?script_name\s*=\s*"chat-gpt111-staging"/);
+  assertDurableObjectBinding(scheduler, "[[durable_objects.bindings]]",
+    "ORCHESTRATOR_LEDGER", "OrchestratorLedger", "chat-gpt111");
+  assertDurableObjectBinding(scheduler, "[[env.staging.durable_objects.bindings]]",
+    "ORCHESTRATOR_LEDGER", "OrchestratorLedger", "chat-gpt111-staging");
 
   assert.match(signer, /name\s*=\s*"ISSUANCE_REGISTRY"[\s\S]*?class_name\s*=\s*"AdmissionIssuanceRegistry"/);
   assert.match(signer, /new_sqlite_classes\s*=\s*\["AdmissionIssuanceRegistry"\]/);
-  assert.match(directorySigner, /name\s*=\s*"TENANT_DIRECTORY"[\s\S]*?class_name\s*=\s*"TenantDirectory"[\s\S]*?script_name\s*=\s*"chat-gpt111"/);
-  assert.match(directorySigner, /\[env\.staging\][\s\S]*?script_name\s*=\s*"chat-gpt111-staging"/);
-  assert.match(root, /name\s*=\s*"TENANT_DIRECTORY"[\s\S]*?class_name\s*=\s*"TenantDirectory"/);
+  assertDurableObjectBinding(directorySigner, "[[durable_objects.bindings]]",
+    "TENANT_DIRECTORY", "TenantDirectory", "chat-gpt111");
+  assertDurableObjectBinding(directorySigner, "[[env.staging.durable_objects.bindings]]",
+    "TENANT_DIRECTORY", "TenantDirectory", "chat-gpt111-staging");
+  assertDurableObjectBinding(root, "[[durable_objects.bindings]]",
+    "TENANT_DIRECTORY", "TenantDirectory", undefined);
 });

@@ -53,8 +53,9 @@ Cover:
 7. An empty secret returns `false`.
 8. A multi-byte UTF-8 payload verifies only when the original encoded bytes are supplied.
 9. A non-zero-offset `Uint8Array.subarray()` verifies the selected view bytes, not the entire backing buffer.
-11. Mutating the caller's original array immediately after invoking the verifier does not change the snapshot being authenticated.
-10. The result is a boolean and does not contain the body, secret, or signature material.
+12. Mutating the caller's original array immediately after invoking the verifier does not change the snapshot being authenticated.
+10. Absent, null, array, and primitive argument containers return `false`.
+11. The result is a boolean and does not contain the body, secret, or signature material.
 
 - [ ] **Step 2: Verify the relevant failure**
 
@@ -69,7 +70,7 @@ Expected: the test process fails because `security-gate-webhook-hmac.js` and its
 - [ ] **Step 3: Implement the minimum behavior**
 
 Implement only `verifyGitHubWebhookSignature`:
-- Reject non-`Uint8Array` bodies, non-string headers/secrets, and empty secrets with `false`.
+- Reject absent, null, array, or primitive argument containers before destructuring; reject non-`Uint8Array` bodies, non-string headers/secrets, and empty secrets with `false`.
 - Require the exact regular expression `^sha256=[0-9a-f]{64}$`.
 - Snapshot the selected body view synchronously with a fresh `Uint8Array` copy before the first `await`; verify only that immutable-by-ownership snapshot.
 - Import the UTF-8 encoded secret as a non-exportable HMAC key with SHA-256 using `crypto.subtle.importKey`.

@@ -718,7 +718,7 @@ describe("TenantDirectory Registry outbox claim fencing", () => {
     });
 
     await expect(stub.claimRegistryOperationOutbox(substituted)).rejects.toMatchObject({
-      code: "AUTHENTICATED_WORKER_REQUIRED",
+      code: "TENANT_DIRECTORY_REGISTRY_OUTBOX_SCOPE_MISMATCH",
     });
     const row = await runInDurableObject(stub, instance =>
       instance.ctx.storage.sql.exec(

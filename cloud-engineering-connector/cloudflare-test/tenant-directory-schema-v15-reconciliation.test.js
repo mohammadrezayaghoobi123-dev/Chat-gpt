@@ -506,9 +506,14 @@ describe("TenantDirectory schema v15 reconciliation", () => {
       claimEvents: Number(instance.ctx.storage.sql.exec(
         "SELECT COUNT(*) AS count FROM sqlite_master WHERE type='table' AND name='tenant_directory_registry_operation_claim_events'",
       ).one().count),
-      claimEventRows: Number(instance.ctx.storage.sql.exec(
-        "SELECT COUNT(*) AS count FROM tenant_directory_registry_operation_claim_events",
-      ).one().count),
+      claimEventRows: (() => {
+        const exists = Number(instance.ctx.storage.sql.exec(
+          "SELECT COUNT(*) AS count FROM sqlite_master WHERE type='table' AND name='tenant_directory_registry_operation_claim_events'",
+        ).one().count) === 1;
+        return exists ? Number(instance.ctx.storage.sql.exec(
+          "SELECT COUNT(*) AS count FROM tenant_directory_registry_operation_claim_events",
+        ).one().count) : 0;
+      })(),
       quarantineSnapshots: Number(instance.ctx.storage.sql.exec(
         "SELECT COUNT(*) AS count FROM sqlite_master WHERE type='table' AND name='tenant_directory_registry_claim_migration_quarantine'",
       ).one().count),

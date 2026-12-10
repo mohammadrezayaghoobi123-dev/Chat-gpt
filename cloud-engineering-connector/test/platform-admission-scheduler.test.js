@@ -28,8 +28,8 @@ function encodeBase64Url(bytes) {
   return Buffer.from(bytes).toString("base64url");
 }
 
-function makeQueueStub({ intent = null } = {}) {
-  const state = { intent, calls: [], storedProof: null, storedGrant: null, completed: null, released: null };
+function makeQueueStub({ intent = null, completeError = null } = {}) {
+  const state = { intent, completeError, calls: [], storedProof: null, storedGrant: null, completed: null, released: null };
   return {
     state,
     async enqueueIntent(value) {
@@ -52,6 +52,7 @@ function makeQueueStub({ intent = null } = {}) {
     },
     async complete(id, lease, result) {
       state.calls.push(["complete", id, lease, result]);
+      if (state.completeError) throw state.completeError;
       state.completed = result;
       return true;
     },
@@ -330,6 +331,18 @@ test("only scheduled handler mints PSA1, obtains Directory Receipt, issues Grant
     outboxEventDigest: expectedOutboxDigest,
   });
   assert.equal(queue.state.released, null);
+
+  const transientQueue = makeQueueStub({
+    intent: fixture.admissionIntent,
+    completeError: new Error("Transient Durable Object completion RPC failure"),
+  });
+  await scheduler.scheduled({ type: "scheduled", scheduledTime: Date.now(), cron: "* * * * *" }, {
+    ...env,
+    ADMISSION_INTENT_QUEUE: queueBinding(transientQueue),
+  });
+  assert.equal(transientQueue.state.completed, null);
+  assert.equal(transientQueue.state.released.retryable, true);
+  assert.equal(transientQueue.state.released.code, "SCHEDULER_DEPENDENCY_UNAVAILABLE");
 });
 
 

@@ -45,6 +45,40 @@ describe("TenantDirectory schema v15 reconciliation", () => {
       sql.exec("ALTER TABLE tenant_directory_registry_operation_outbox DROP COLUMN claim_assertion_jti");
       sql.exec("ALTER TABLE tenant_directory_registry_operation_claim_events DROP COLUMN claim_assertion_jti");
       sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version IN (15, 16)");
+
+      // Seed one historical PR #618 claim event. Its principal and digest are
+      // preserved, but its missing JTI must remain explicitly unverified.
+      sql.exec(
+        "INSERT INTO tenant_directory_registry_operations(" +
+        "operation_id, tenant_id, environment, operation_type, scheduler_namespace, scheduled_window, " +
+        "project_id, task_id, request_digest, acceptance_id, audit_event_id, created_at) " +
+        "VALUES(?, ?, 'staging', 'scheduled_job', 'scheduler-v1', 'window-legacy-618', ?, ?, ?, ?, ?, ?)",
+        "op-v15-legacy-618", "tenant-v15-618-shape", "project-legacy-618", "task-legacy-618",
+        "c".repeat(64), "acceptance-legacy-618", "audit-legacy-618", 1000,
+      );
+      sql.exec(
+        "INSERT INTO tenant_directory_registry_operation_attempts(" +
+        "operation_id, attempt_number, tenant_id, environment, permit_id, permit_jti, request_digest, " +
+        "tenant_revision, pause_epoch, policy_version, permit_key_policy_revision, signing_key_id, issued_at, expires_at, created_at) " +
+        "VALUES(?, 1, ?, 'staging', ?, ?, ?, 1, 0, 'policy-v1', 1, 'key-legacy', 1000, 2000, 1000)",
+        "op-v15-legacy-618", "tenant-v15-618-shape", "permit-legacy-618", "jti-legacy-618", "c".repeat(64),
+      );
+      sql.exec(
+        "INSERT INTO tenant_directory_registry_operation_outbox(" +
+        "outbox_id, operation_id, attempt_number, tenant_id, environment, delivery_state, " +
+        "claim_generation, attempt_count, next_attempt_at, lease_until, last_error_code, created_at, updated_at, " +
+        "claim_request_id, claim_principal) " +
+        "VALUES(?, ?, 1, ?, 'staging', 'LEASED', 1, 1, 1000, 5000, NULL, 1000, 1000, ?, 'orchestrator-ledger')",
+        "outbox-legacy-618", "op-v15-legacy-618", "tenant-v15-618-shape", "claim-request-legacy-618",
+      );
+      sql.exec(
+        "INSERT INTO tenant_directory_registry_operation_claim_events(" +
+        "claim_event_id, outbox_id, operation_id, attempt_number, tenant_id, environment, request_digest, " +
+        "claim_request_id, claim_principal, claim_generation, lease_until, event_type, created_at) " +
+        "VALUES(?, ?, ?, 1, ?, 'staging', ?, ?, 'orchestrator-ledger', 1, 5000, 'registry.outbox.claimed', 1000)",
+        "event-legacy-618", "outbox-legacy-618", "op-v15-legacy-618", "tenant-v15-618-shape",
+        "c".repeat(64), "claim-request-legacy-618",
+      );
     });
     const before = await schemaState(stub);
     expect(before.version).toBe(14);
@@ -60,6 +94,16 @@ describe("TenantDirectory schema v15 reconciliation", () => {
     ]));
     expect(afterFirstBoot.claimEvents).toBe(1);
     expect(afterFirstBoot.eventColumns).toContain("provenance_status");
+    const historicalEvent = await runInDurableObject(stub, instance => instance.ctx.storage.sql.exec(
+      "SELECT request_digest, claim_principal, claim_assertion_jti, provenance_status " +
+      "FROM tenant_directory_registry_operation_claim_events WHERE claim_event_id='event-legacy-618'",
+    ).toArray()[0]);
+    expect(historicalEvent).toMatchObject({
+      request_digest: "c".repeat(64),
+      claim_principal: "orchestrator-ledger",
+      claim_assertion_jti: null,
+      provenance_status: "LEGACY_UNVERIFIED",
+    });
     expect(afterFirstBoot.quarantineSnapshots).toBe(1);
 
     await runInDurableObject(stub, instance => instance.ensureSchema());

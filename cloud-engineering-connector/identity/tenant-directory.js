@@ -2566,45 +2566,8 @@ export class TenantDirectory extends DurableObject {
       finalizationGuards.length === 4;
     const leaseRenewalReservationIntegrity = Boolean(leaseRenewalReservationTable) &&
       leaseRenewalReservationGuards.length === 4;
-    const registryOperationTables = [
-      "tenant_directory_registry_operations",
-      "tenant_directory_registry_operation_attempts",
-      "tenant_directory_registry_operation_outbox",
-      "tenant_directory_registry_operation_events",
-      "tenant_directory_registry_permit_jtis",
-      "tenant_directory_registry_operation_scope_locks",
-      "tenant_directory_registry_operation_claim_events",
-      "tenant_directory_registry_claim_migration_quarantine",
-    ];
-    const registryOperationTriggers = [
-      "tenant_directory_registry_operations_no_update",
-      "tenant_directory_registry_operations_no_delete",
-      "tenant_directory_registry_operations_no_replace",
-      "tenant_directory_registry_operation_attempts_no_update",
-      "tenant_directory_registry_operation_attempts_no_delete",
-      "tenant_directory_registry_operation_attempts_no_replace",
-      "tenant_directory_registry_operation_outbox_no_delete",
-      "tenant_directory_registry_operation_outbox_no_replace",
-      "tenant_directory_registry_operation_outbox_update_guard",
-      "tenant_directory_registry_operation_events_no_update",
-      "tenant_directory_registry_operation_events_no_delete",
-      "tenant_directory_registry_operation_events_no_replace",
-      "tenant_directory_registry_operation_events_sequence_guard",
-      "tenant_directory_registry_permit_jtis_no_update",
-      "tenant_directory_registry_permit_jtis_no_delete",
-      "tenant_directory_registry_permit_jtis_no_replace",
-      "tenant_directory_registry_operation_scope_locks_no_update",
-      "tenant_directory_registry_operation_scope_locks_no_delete",
-      "tenant_directory_registry_operation_scope_locks_no_replace",
-      "tenant_directory_registry_operation_scope_locks_insert_guard",
-      "tenant_directory_registry_operation_claim_events_no_update",
-      "tenant_directory_registry_operation_claim_events_no_delete",
-      "tenant_directory_registry_operation_claim_events_no_replace",
-      "tenant_directory_registry_operation_claim_events_insert_guard",
-      "tenant_directory_registry_claim_migration_quarantine_no_update",
-      "tenant_directory_registry_claim_migration_quarantine_no_delete",
-      "tenant_directory_registry_claim_migration_quarantine_no_replace",
-    ];
+    const registryOperationTables = TENANT_DIRECTORY_REGISTRY_TABLES;
+    const registryOperationTriggers = TENANT_DIRECTORY_REGISTRY_TRIGGERS;
     const registryOperationStorageIntegrity =
       sql.exec("PRAGMA table_info(tenant_directory_registry_operation_outbox)").toArray().some(column => column.name === "claim_request_id") &&
       sql.exec("PRAGMA table_info(tenant_directory_registry_operation_outbox)").toArray().some(column => column.name === "claim_principal") &&

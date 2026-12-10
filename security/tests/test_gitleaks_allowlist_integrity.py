@@ -270,7 +270,7 @@ class GitleaksAllowlistIntegrityTests(unittest.TestCase):
             ("Non-secret claim-key selector code line 222 (95910c4e).", "95910c4e8fce4906359eda2593573464c79f88ea", "cloud-engineering-connector/identity/tenant-directory-signer-assertion.js", 222),
         ]
         entries = {entry.get("description"): entry for entry in self.config.get("allowlists", [])}
-        self.assertEqual(len(self.config.get("allowlists", [])), 44)
+        self.assertEqual(len(self.config.get("allowlists", [])), 30)
         self.assertEqual(len(specs), len({description for description, *_ in specs}))
         for description, commit, path, line_number in specs:
             with self.subTest(description=description):
@@ -351,6 +351,38 @@ class GitleaksAllowlistIntegrityTests(unittest.TestCase):
 
 
 
+    def test_secret_history_workflow_runs_independent_proof_engine_tests(self):
+        workflow = (ROOT / ".github" / "workflows" / "secret-history-scan.yml").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("Test independent Gitleaks proof engine", workflow)
+        for module in (
+            "security.tests.test_gitleaks_evidence_oracle",
+            "security.tests.test_gitleaks_necessity_planner",
+            "security.tests.test_gitleaks_necessity_runner",
+            "security.tests.test_gitleaks_necessity_identity",
+        ):
+            self.assertIn(module, workflow)
+
+    def test_secret_history_workflow_moves_scanner_into_private_temp_before_pr_tests(self):
+        workflow = (ROOT / ".github" / "workflows" / "secret-history-scan.yml").read_text(
+            encoding="utf-8"
+        )
+        action_index = workflow.index("Scan pull request change range")
+        private_copy_index = workflow.index("Copy pinned Gitleaks binary into a private runner directory")
+        proof_tests_index = workflow.index("Test independent Gitleaks proof engine")
+        first_scanner_test_index = workflow.index("Characterize Gitleaks merge-resolution diff behavior")
+        proof_index = workflow.index("Scan every fetched Git ref and reachable commit")
+        self.assertLess(action_index, private_copy_index)
+        self.assertLess(private_copy_index, proof_tests_index)
+        self.assertLess(proof_tests_index, first_scanner_test_index)
+        self.assertLess(private_copy_index, first_scanner_test_index)
+        self.assertLess(private_copy_index, proof_index)
+        self.assertIn("gitleaks-private.XXXXXXXX", workflow)
+        self.assertIn("chmod 700", workflow)
+        self.assertIn("install -m 700", workflow)
+        self.assertIn("GITHUB_ENV", workflow)
+        self.assertNotIn("GITLEAKS_BIN: /tmp/gitleaks-8.30.1/gitleaks", workflow)
     def test_allowlist_integrity_workflow_pins_every_action_to_full_commit_sha(self):
         workflow = (ROOT / ".github" / "workflows" / "gitleaks-allowlist-integrity.yml").read_text(
             encoding="utf-8"
@@ -363,7 +395,11 @@ class GitleaksAllowlistIntegrityTests(unittest.TestCase):
 
 
     def test_trusted_baseline_is_an_immutable_main_commit(self):
-        from validate_gitleaks_allowlists import TRUSTED_BASELINE_COMMIT, EXPECTED_FIXTURES
+        from validate_gitleaks_allowlists import (
+            TRUSTED_BASELINE_COMMIT,
+            EXPECTED_FIXTURES,
+            EXPECTED_NECESSARY_LEGACY_DESCRIPTION,
+        )
 
         self.assertRegex(TRUSTED_BASELINE_COMMIT, r"^[0-9a-f]{40}$")
         result = subprocess.run(
@@ -381,6 +417,16 @@ class GitleaksAllowlistIntegrityTests(unittest.TestCase):
             if entry.get("description") not in EXPECTED_FIXTURES
         ]
         self.assertEqual(len(legacy_allowlists), 15)
+        current_legacy = [
+            entry for entry in self.config.get("allowlists", [])
+            if entry.get("description") not in EXPECTED_FIXTURES
+            and entry.get("description") not in EXPECTED_LINE_EXCEPTIONS
+        ]
+        self.assertEqual(len(current_legacy), 1)
+        self.assertEqual(current_legacy[0], next(
+            entry for entry in legacy_allowlists
+            if entry.get("description") == EXPECTED_NECESSARY_LEGACY_DESCRIPTION
+        ))
 
 if __name__ == "__main__":
     unittest.main()

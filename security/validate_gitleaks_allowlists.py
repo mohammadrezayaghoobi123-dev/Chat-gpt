@@ -52,8 +52,9 @@ EXPECTED_LINE_EXCEPTIONS = {
     "Synthetic Scheduler forged-intake idempotency test value line 181 (da274eb8).": ("da274eb8ed472c543465205384df0572f37f6c0f", "cloud-engineering-connector/test/platform-admission-scheduler.test.js", 181),
     "Non-secret claim-key selector code line 222 (95910c4e).": ("95910c4e8fce4906359eda2593573464c79f88ea", "cloud-engineering-connector/identity/tenant-directory-signer-assertion.js", 222),
 }
-EXPECTED_ALLOWLIST_COUNT = 44
+EXPECTED_ALLOWLIST_COUNT = 30
 TRUSTED_BASELINE_COMMIT = "919b19ca3d3887352cdef06b03c668ead04fbce7"
+EXPECTED_NECESSARY_LEGACY_DESCRIPTION = "Synthetic legacy idempotency identifier used only in the v7-to-v8 migration fixture; exact commit, file, literal, and rule only."
 
 
 def _invalid_regex(pattern: str) -> bool:
@@ -130,8 +131,16 @@ def validate_config(config: dict, repo_root: pathlib.Path) -> list[str]:
         if entry.get("description") not in EXPECTED_FIXTURES
         and entry.get("description") not in EXPECTED_LINE_EXCEPTIONS
     ]
-    if len(baseline_legacy) != 15 or current_legacy != baseline_legacy:
-        errors.append("legacy main allowlists changed; baseline exceptions are immutable in this change")
+    necessary_baseline_entries = [
+        entry for entry in baseline_legacy
+        if entry.get("description") == EXPECTED_NECESSARY_LEGACY_DESCRIPTION
+    ]
+    if (
+        len(baseline_legacy) != 15
+        or len(necessary_baseline_entries) != 1
+        or current_legacy != necessary_baseline_entries
+    ):
+        errors.append("current policy must retain only the single independently proven necessary legacy allowlist")
         return errors
 
     descriptions = [entry.get("description") for entry in allowlists]
@@ -379,8 +388,52 @@ def build_necessity_config(config: dict) -> dict:
     ]
     if len(reduced_allowlists) - len(reduced["allowlists"]) != len(expected):
         raise ValueError(f"necessity config must remove exactly {len(expected)} pinned line exceptions")
-    if len(reduced["allowlists"]) != 17:
-        raise ValueError("necessity config must retain 15 baseline entries and 2 synthetic fixtures")
+    if len(reduced["allowlists"]) != 3:
+        raise ValueError("necessity config must retain one proven legacy entry and two synthetic fixtures")
+    return reduced
+
+
+def build_historical_exception_counterfactual_config(
+    config: dict,
+    removed_description: str,
+) -> dict:
+    """Remove exactly one pinned historical line exception for a necessity scan.
+
+    Every other allowlist, including the other 26 historical exceptions, the
+    one proven legacy entry, and the two synthetic fixtures, remains byte-semantically
+    unchanged in the returned model. The source config is never mutated.
+    """
+    if not isinstance(config, dict):
+        raise ValueError("counterfactual config must be a TOML table")
+    allowlists = config.get("allowlists")
+    if not isinstance(allowlists, list) or any(not isinstance(item, dict) for item in allowlists):
+        raise ValueError("counterfactual config allowlists must be an array of tables")
+    descriptions = [item.get("description") for item in allowlists]
+    if len(descriptions) != len(set(descriptions)):
+        raise ValueError("counterfactual config contains duplicate allowlist descriptions")
+    expected = set(EXPECTED_LINE_EXCEPTIONS)
+    observed = {description for description in descriptions if description in expected}
+    if observed != expected:
+        raise ValueError("counterfactual config must contain all 27 pinned historical exceptions")
+    if removed_description not in expected:
+        raise ValueError("counterfactual target is not a pinned historical exception")
+
+    reduced = copy.deepcopy(config)
+    reduced["allowlists"] = [
+        item for item in reduced["allowlists"]
+        if item.get("description") != removed_description
+    ]
+    if len(reduced["allowlists"]) != len(allowlists) - 1:
+        raise ValueError("counterfactual config did not remove exactly one allowlist")
+    remaining_historical = {
+        item.get("description")
+        for item in reduced["allowlists"]
+        if item.get("description") in expected
+    }
+    if len(remaining_historical) != 26:
+        raise ValueError("counterfactual config must retain exactly 26 historical exceptions")
+    if len(reduced["allowlists"]) != 29:
+        raise ValueError("counterfactual config must retain exactly 29 total allowlists")
     return reduced
 
 
@@ -418,7 +471,11 @@ def canonical_finding_identity(finding: object) -> tuple[str, str, str, int, int
         or not isinstance(path, str)
         or not path
         or path.startswith("/")
-        or "\\x00" in path
+        or "\\" in path
+        or any(ord(character) < 32 or ord(character) == 127 for character in path)
+        or re.match(r"^[A-Za-z]:", path) is not None
+        or any(part in {"", ".", ".."} for part in path.split("/"))
+        or "\x00" in path
         or not isinstance(rule, str)
         or not rule
     ):
@@ -895,7 +952,7 @@ def main() -> int:
         except (OSError, ValueError) as exc:
             print(f"Necessity config generation failed: {type(exc).__name__}")
             return 2
-        print(f"PASS: diagnostic config preserves 15 baseline entries and 2 fixtures; removes exactly {len(EXPECTED_LINE_EXCEPTIONS)} pinned exceptions.")
+        print(f"PASS: diagnostic config preserves one proven legacy entry and 2 fixtures; removes exactly {len(EXPECTED_LINE_EXCEPTIONS)} pinned exceptions.")
     if args.necessity_report or args.necessity_manifest:
         if not args.necessity_report or not args.necessity_manifest:
             print("Necessity verification requires both --necessity-report and --necessity-manifest.")

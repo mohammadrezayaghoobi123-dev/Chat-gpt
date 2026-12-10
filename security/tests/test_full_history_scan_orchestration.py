@@ -65,24 +65,32 @@ exit "$status"
         self.python.write_text(
             """#!/usr/bin/env bash
 set -euo pipefail
-validator="$1"
+script="$1"
 shift
-case "${1:-}" in
-  --baseline-report)
-    echo validator-baseline >> "$CALL_LOG"
-    exit "${BASELINE_VALIDATOR_STATUS:-0}"
+case "$script" in
+  -)
+    exec python - "$@"
     ;;
-  --necessity-config)
-    echo validator-config >> "$CALL_LOG"
-    mkdir -p "$(dirname "$2")"
-    printf 'test config\\n' > "$2"
+  validator-under-test.py)
+    case "${1:-}" in
+      --baseline-report)
+        echo validator-baseline >> "$CALL_LOG"
+        exit "${BASELINE_VALIDATOR_STATUS:-0}"
+        ;;
+      *)
+        echo "unexpected validator arguments" >&2
+        exit 90
+        ;;
+    esac
     ;;
-  --necessity-report)
-    echo validator-necessity >> "$CALL_LOG"
-    exit "${NECESSITY_VALIDATOR_STATUS:-0}"
+  security/run_gitleaks_necessity_proof.py)
+    echo proof-runner >> "$CALL_LOG"
+    printf '%s
+' "$@" > "$PROOF_ARGS_LOG"
+    exit "${NECESSITY_PROOF_STATUS:-0}"
     ;;
   *)
-    echo "unexpected validator arguments" >&2
+    echo "unexpected Python script: $script" >&2
     exit 90
     ;;
 esac
@@ -103,6 +111,7 @@ esac
             {
                 "CALL_LOG": str(self.log),
                 "ARGS_LOG": str(self.args_log),
+                "PROOF_ARGS_LOG": str(self.temp_root / "proof-args.log"),
                 "TMPDIR": str(self.tmpdir),
                 "GITLEAKS_BIN": str(self.gitleaks),
                 "PYTHON_BIN": str(self.python),
@@ -111,7 +120,11 @@ esac
                 "NECESSITY_STATUS": "2",
             }
         )
-        env.update({key: str(value) for key, value in overrides.items()})
+        for key, value in overrides.items():
+            if value is None:
+                env.pop(key, None)
+            else:
+                env[key] = str(value)
         return subprocess.run(
             [self.bash, str(SCRIPT)],
             cwd=ROOT,
@@ -133,6 +146,12 @@ esac
         self.assertEqual(self.calls(), ["gitleaks-baseline"])
         self.assert_temp_workspace_cleaned()
 
+    def test_missing_private_gitleaks_binary_stops_before_any_scan(self):
+        result = self.run_orchestrator(GITLEAKS_BIN=None)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("GITLEAKS_BIN must reference a privately installed", result.stderr)
+        self.assertEqual(self.calls(), [])
+        self.assert_temp_workspace_cleaned()
 
     def test_workflow_fetches_full_history_only_for_in_scope_refs(self):
         workflow = WORKFLOW.read_text(encoding="utf-8")
@@ -222,27 +241,41 @@ esac
         self.assertEqual(self.calls(), ["gitleaks-baseline", "validator-baseline"])
         self.assert_temp_workspace_cleaned()
 
-    def test_legacy_necessity_proof_is_explicitly_not_run_without_reviewed_manifest(self):
-        result = self.run_orchestrator()
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("NECESSITY_NOT_RUN", result.stdout)
-        self.assertIn("UNKNOWN", result.stdout)
-        self.assertEqual(self.calls(), ["gitleaks-baseline", "validator-baseline"])
-        arguments = self.args_log.read_text(encoding="utf-8").splitlines()
-        self.assertEqual(arguments.count("--log-opts=--all"), 1, arguments)
-        self.assertNotIn("--necessity-report", arguments)
-        self.assertNotIn("--necessity-config", arguments)
+    def test_necessity_runner_failure_fails_closed_after_clean_baseline(self):
+        result = self.run_orchestrator(NECESSITY_PROOF_STATUS=1)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(
+            self.calls(),
+            ["gitleaks-baseline", "validator-baseline", "proof-runner"],
+        )
         self.assert_temp_workspace_cleaned()
 
-    def test_successful_baseline_scan_does_not_claim_necessity_proof(self):
+    def test_successful_baseline_runs_independent_necessity_proof(self):
         result = self.run_orchestrator()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("full-history baseline: PASS", result.stdout)
-        self.assertIn("NECESSITY_NOT_RUN", result.stdout)
+        self.assertIn("Gitleaks necessity proof: PROVEN", result.stdout)
+        self.assertNotIn("NECESSITY_NOT_RUN", result.stdout)
         self.assertEqual(
             self.calls(),
-            ["gitleaks-baseline", "validator-baseline"],
+            ["gitleaks-baseline", "validator-baseline", "proof-runner"],
         )
+        proof_args = (self.temp_root / "proof-args.log").read_text(encoding="utf-8").splitlines()
+        scanner_args = self.args_log.read_text(encoding="utf-8").splitlines()
+        baseline_report = pathlib.PurePosixPath(
+            scanner_args[scanner_args.index("--report-path") + 1]
+        )
+        self.assertEqual(
+            proof_args,
+            [
+                "--repo", ".",
+                "--manifest", "security/evidence/gitleaks-historical-findings.v1.json",
+                "--baseline-report", str(baseline_report),
+                "--gitleaks-bin", str(self.gitleaks),
+            ],
+        )
+        self.assertNotIn("--workspace", proof_args)
+        self.assertTrue(baseline_report.parent.name.startswith("gitleaks-history."))
         self.assert_temp_workspace_cleaned()
 
 
@@ -259,8 +292,8 @@ class GitleaksNecessityContractTests(unittest.TestCase):
         reduced = build_necessity_config(config)
         original = config["allowlists"]
         remaining = reduced["allowlists"]
-        self.assertEqual(len(original), 44)
-        self.assertEqual(len(remaining), 17)
+        self.assertEqual(len(original), 30)
+        self.assertEqual(len(remaining), 3)
         removed = {
             entry["description"] for entry in original
         } - {

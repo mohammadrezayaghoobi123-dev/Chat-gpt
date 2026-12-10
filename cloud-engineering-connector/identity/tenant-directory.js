@@ -580,11 +580,7 @@ function applyTenantDirectoryRegistrySchemaMigrationV15(ctx) {
       "NEW.claim_request_id IS NOT NULL AND length(NEW.claim_request_id) BETWEEN 1 AND 128 AND NEW.claim_principal='orchestrator-ledger' AND " +
       "length(NEW.claim_request_digest)=64 AND NEW.claim_request_digest NOT GLOB '*[^0-9a-f]*' AND " +
       "NEW.claim_assertion_jti IS NOT NULL AND length(NEW.claim_assertion_jti) BETWEEN 1 AND 128 AND NEW.lease_until>NEW.updated_at AND NEW.next_attempt_at<=NEW.updated_at) OR " +
-      "(OLD.delivery_state='LEASED' AND NEW.delivery_state='LEASED' AND OLD.lease_until IS NOT NULL AND OLD.lease_until<=NEW.updated_at AND " +
-      "NEW.claim_generation=OLD.claim_generation+1 AND NEW.attempt_count=OLD.attempt_count+1 AND NEW.claim_request_id IS NOT NULL AND " +
-      "NEW.claim_request_id<>OLD.claim_request_id AND NEW.claim_principal='orchestrator-ledger' AND " +
-      "length(NEW.claim_request_digest)=64 AND NEW.claim_request_digest NOT GLOB '*[^0-9a-f]*' AND " +
-      "NEW.claim_assertion_jti IS NOT NULL AND length(NEW.claim_assertion_jti) BETWEEN 1 AND 128 AND NEW.lease_until>NEW.updated_at) OR " +
+
       "(OLD.delivery_state='LEASED' AND NEW.delivery_state IN ('ACKNOWLEDGED','UNKNOWN','OPERATOR_HOLD') AND " +
       "NEW.claim_generation=OLD.claim_generation AND NEW.attempt_count=OLD.attempt_count AND " +
       "NEW.claim_request_id=OLD.claim_request_id AND NEW.claim_principal=OLD.claim_principal AND " +
@@ -2074,9 +2070,9 @@ export class TenantDirectory extends DurableObject {
         return;
       }
       if (currentOutbox.delivery_state === "LEASED" &&
-          currentOutbox.claim_request_id === claimRequestId) {
+          Number(currentOutbox.lease_until) <= nowMs) {
         result = {
-          claimed: false, reason: "REGISTRY_OUTBOX_LEASE_EXPIRED",
+          claimed: false, reason: "REGISTRY_OUTBOX_RECONCILIATION_REQUIRED",
           claimGeneration: Number(currentOutbox.claim_generation),
         };
         return;
@@ -2097,9 +2093,7 @@ export class TenantDirectory extends DurableObject {
         return;
       }
       const isInitialClaim = currentOutbox.delivery_state === "READY";
-      const isExpiredReclaim = currentOutbox.delivery_state === "LEASED" &&
-        currentOutbox.lease_until !== null && Number(currentOutbox.lease_until) <= nowMs;
-      if (!isInitialClaim && !isExpiredReclaim) {
+      if (!isInitialClaim) {
         result = {
           claimed: false, reason: "REGISTRY_OUTBOX_NOT_CLAIMABLE",
           deliveryState: currentOutbox.delivery_state,
@@ -2159,7 +2153,7 @@ export class TenantDirectory extends DurableObject {
         "td-registry-claim-event-" + crypto.randomUUID(), outboxId, operationId,
         currentOutbox.attempt_number, tenantId, input.environment, input.requestDigest, claimRequestId,
         verifiedAssertion.jti, previousGeneration + 1, leaseUntil,
-        isInitialClaim ? "registry.outbox.claimed" : "registry.outbox.reclaimed",
+        "registry.outbox.claimed",
         nowMs,
       );
       const claimEvent = sql.exec(

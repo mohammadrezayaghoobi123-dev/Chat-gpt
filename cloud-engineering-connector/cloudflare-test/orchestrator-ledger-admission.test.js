@@ -211,11 +211,9 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
 
   it("does not advance the durable keyset high-water mark for an invalid Grant", async () => {
     const fixture = await makeAdmissionFixture();
-    const claims = { ...fixture.claims, signerKeysetVersion: 2 };
-    const signed = await createTaskAdmissionGrant(
-      fixture.privateKeys, "test", claims, fixture.proofs,
-    );
-    const invalidGrant = signed.slice(0, -1) + (signed.endsWith("A") ? "B" : "A");
+    const grantParts = fixture.grant.split(".");
+    grantParts[3] = (grantParts[3][0] === "A" ? "B" : "A") + grantParts[3].slice(1);
+    const invalidGrant = grantParts.join(".");
     const ledger = ledgerFor("admission-keyset-invalid-grant-no-advance-" + crypto.randomUUID());
     await runInDurableObject(ledger, async instance => {
       instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;

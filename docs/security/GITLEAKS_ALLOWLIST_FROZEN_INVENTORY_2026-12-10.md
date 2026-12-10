@@ -51,37 +51,37 @@ All 17 entries use `condition = "AND"`, one or more exact commit IDs, path regex
 
 All 27 entries are configured for `generic-api-key`, `condition = "AND"`, `regexTarget = "line"`, and exact commit/path scope. The line numbers below are the source coordinates pinned in the validator's historical exception map.
 
-| ID | Configured description | Commit | Path | Line |
+| ID | Configured description | Commit | Path | Line | Git blob SHA | Static line check |
 |---|---|---|---|---:|
-| HIST-01 | Owner command idempotency fixture | `167b676479f855a92d63b2aca575b8798128c143` | `cloud-engineering-connector/cloudflare-test/orchestrator-owner-command.test.js` | 397 |
-| HIST-02 | Owner command idempotency fixture | `a5f3a65dbe8e41d09c5d23131beca4eb73342fb2` | `cloud-engineering-connector/cloudflare-test/orchestrator-owner-command.test.js` | 516 |
-| HIST-03 | Owner command idempotency fixture | `93214555f5aa752a670c1c7c9a6d5f7b58f41cdf` | `cloud-engineering-connector/cloudflare-test/orchestrator-owner-command.test.js` | 516 |
-| HIST-04 | Owner command idempotency fixture | `5a750037bc1bec098184b7890f66b407582b94d8` | `cloud-engineering-connector/cloudflare-test/orchestrator-owner-command.test.js` | 397 |
-| HIST-05 | Owner command idempotency fixture | `5a750037bc1bec098184b7890f66b407582b94d8` | `cloud-engineering-connector/cloudflare-test/orchestrator-owner-command.test.js` | 516 |
-| HIST-06 | Owner command idempotency fixture | `b12a3e068c8cba44039cf478f174814fc1d8f6b5` | `cloud-engineering-connector/cloudflare-test/orchestrator-owner-command.test.js` | 516 |
-| HIST-07 | Router previous-marker test key | `ab525a63948822e195cc74f63c3a6b4340f705db` | `tools/9router-review/review.test.mjs` | 1805 |
-| HIST-08 | Public ICU signing metadata | `3082b80fbaf71685827ba63de882c3d93083b96f` | `docs/MASTER_BRAIN_GATE2P_R1U17_ICU79_SIGNING_IDENTITY_CANDIDATE_RECONCILIATION_2026-11-16.md` | 32 |
-| HIST-09 | Public ICU signing metadata | `3082b80fbaf71685827ba63de882c3d93083b96f` | `docs/MASTER_BRAIN_GATE2P_R1U17_ICU79_SIGNING_IDENTITY_CANDIDATE_RECONCILIATION_2026-11-16.md` | 70 |
-| HIST-10 | Owner command idempotency fixture | `0222e99d941ded0910ae4252f66b9dfb1dd39025` | `cloud-engineering-connector/cloudflare-test/orchestrator-owner-command.test.js` | 1904 |
-| HIST-11 | Owner command idempotency fixture | `75ca4409487e887279b45b66563c346015ce2342` | `cloud-engineering-connector/cloudflare-test/orchestrator-owner-command.test.js` | 1260 |
-| HIST-12 | API_KEY placeholder comment | `04d76f8fd734eaf4053c86461e1204caf18d9c9c` | `cloud-engineering-connector/cloudflare-test/orchestrator-owner-command.test.js` | 1402 |
-| HIST-13 | Computed scheduler idempotency identifier | `2729a325991c989cbab182967135aa76f864ac29` | `cloud-engineering-connector/worker.js` | 277 |
-| HIST-14 | Public Staging OAuth KV namespace ID | `1523614ee89cf99fc31a6731b57eeed6fbf25bc2` | `cloud-engineering-connector/test/staging-release-contract.test.js` | 147 |
-| HIST-15 | Public Staging OAuth KV namespace ID | `e06a5cc6de17c3538916b687939899aa3e0b7915` | `cloud-engineering-connector/staging-release-contract.js` | 192 |
-| HIST-16 | Scheduler crash-loop idempotency fixture | `49fac6b519fcc69f4825d6a4c7cc2b8b6c3c0771` | `cloud-engineering-connector/platform-admission-scheduler/cloudflare-test/intent-queue.test.js` | 546 |
-| HIST-17 | Scheduler crash-loop idempotency fixture | `49fac6b519fcc69f4825d6a4c7cc2b8b6c3c0771` | `cloud-engineering-connector/platform-admission-scheduler/cloudflare-test/intent-queue.test.js` | 567 |
-| HIST-18 | Gitleaks test marker | `61b8d4cbab25414695f51fc1569b9e7f2155f003` | `security/tests/test_gitleaks_allowlist_behavior.sh` | 11 |
-| HIST-19 | Gitleaks test marker | `3c54bb9e2c7e211c70dfaa1597ad7372e73186c1` | `security/tests/test_gitleaks_allowlist_behavior.sh` | 11 |
-| HIST-20 | Public Git commit identifier in revalidation evidence | `3694e1ada1f02acead5eba2e3343153489c00f60` | `docs/project-state/LIVE_REVALIDATION_2026-12-07.md` | 112 |
-| HIST-21 | Scheduler idempotency test inventory | `b571508615f5527871083100ec08c68d764e88fe` | `security/tests/test_gitleaks_allowlist_integrity.py` | 259 |
-| HIST-22 | Scheduler idempotency test inventory | `b571508615f5527871083100ec08c68d764e88fe` | `security/tests/test_gitleaks_allowlist_integrity.py` | 260 |
-| HIST-23 | Scheduler forged-intake test inventory | `b571508615f5527871083100ec08c68d764e88fe` | `security/tests/test_gitleaks_allowlist_integrity.py` | 261 |
-| HIST-24 | Scheduler idempotency test value | `da274eb8ed472c543465205384df0572f37f6c0f` | `cloud-engineering-connector/test/platform-admission-scheduler.test.js` | 118 |
-| HIST-25 | Scheduler fetch idempotency test value | `da274eb8ed472c543465205384df0572f37f6c0f` | `cloud-engineering-connector/test/platform-admission-scheduler.test.js` | 160 |
-| HIST-26 | Scheduler forged-intake idempotency test value | `da274eb8ed472c543465205384df0572f37f6c0f` | `cloud-engineering-connector/test/platform-admission-scheduler.test.js` | 181 |
-| HIST-27 | Non-secret claim-key selector code | `95910c4e8fce4906359eda2593573464c79f88ea` | `cloud-engineering-connector/identity/tenant-directory-signer-assertion.js` | 222 |
+| HIST-01 | Owner command idempotency fixture | `167b676479f855a92d63b2aca575b8798128c143` | `cloud-engineering-connector/cloudflare-test/orchestrator-owner-command.test.js` | 397 | `27fad33369ff076a7b402d1f0b0587571fb4e075` | MATCH |
+| HIST-02 | Owner command idempotency fixture | `a5f3a65dbe8e41d09c5d23131beca4eb73342fb2` | `cloud-engineering-connector/cloudflare-test/orchestrator-owner-command.test.js` | 516 | `a0ade422cdbd17919653f788855de1315004bc77` | MATCH |
+| HIST-03 | Owner command idempotency fixture | `93214555f5aa752a670c1c7c9a6d5f7b58f41cdf` | `cloud-engineering-connector/cloudflare-test/orchestrator-owner-command.test.js` | 516 | `a0ade422cdbd17919653f788855de1315004bc77` | MATCH |
+| HIST-04 | Owner command idempotency fixture | `5a750037bc1bec098184b7890f66b407582b94d8` | `cloud-engineering-connector/cloudflare-test/orchestrator-owner-command.test.js` | 397 | `298cde7a8995f6abd531923d749c2cf86dd07917` | MATCH |
+| HIST-05 | Owner command idempotency fixture | `5a750037bc1bec098184b7890f66b407582b94d8` | `cloud-engineering-connector/cloudflare-test/orchestrator-owner-command.test.js` | 516 | `298cde7a8995f6abd531923d749c2cf86dd07917` | MATCH |
+| HIST-06 | Owner command idempotency fixture | `b12a3e068c8cba44039cf478f174814fc1d8f6b5` | `cloud-engineering-connector/cloudflare-test/orchestrator-owner-command.test.js` | 516 | `d69820bbdb5162d950bdc1c63d13a71f577eca9f` | MATCH |
+| HIST-07 | Router previous-marker test key | `ab525a63948822e195cc74f63c3a6b4340f705db` | `tools/9router-review/review.test.mjs` | 1805 | `d7d4e84aede569566da7442a0343bc1b3758bb13` | MATCH |
+| HIST-08 | Public ICU signing metadata | `3082b80fbaf71685827ba63de882c3d93083b96f` | `docs/MASTER_BRAIN_GATE2P_R1U17_ICU79_SIGNING_IDENTITY_CANDIDATE_RECONCILIATION_2026-11-16.md` | 32 | `8cb7f01d2a435383389224087683dc6f7e365c6c` | MATCH |
+| HIST-09 | Public ICU signing metadata | `3082b80fbaf71685827ba63de882c3d93083b96f` | `docs/MASTER_BRAIN_GATE2P_R1U17_ICU79_SIGNING_IDENTITY_CANDIDATE_RECONCILIATION_2026-11-16.md` | 70 | `8cb7f01d2a435383389224087683dc6f7e365c6c` | MATCH |
+| HIST-10 | Owner command idempotency fixture | `0222e99d941ded0910ae4252f66b9dfb1dd39025` | `cloud-engineering-connector/cloudflare-test/orchestrator-owner-command.test.js` | 1904 | `bbfb394fd2f3864eb93af889d65f6f12012b01d0` | MATCH |
+| HIST-11 | Owner command idempotency fixture | `75ca4409487e887279b45b66563c346015ce2342` | `cloud-engineering-connector/cloudflare-test/orchestrator-owner-command.test.js` | 1260 | `64229c8e655d6e2141941400935c7294f521198d` | MATCH |
+| HIST-12 | API_KEY placeholder comment | `04d76f8fd734eaf4053c86461e1204caf18d9c9c` | `cloud-engineering-connector/cloudflare-test/orchestrator-owner-command.test.js` | 1402 | `2557dab30f2ac3a0001a91caf4b10eb5a313ad8a` | MATCH |
+| HIST-13 | Computed scheduler idempotency identifier | `2729a325991c989cbab182967135aa76f864ac29` | `cloud-engineering-connector/worker.js` | 277 | `8f30e2066883218bd9a46f86df1dacbbb3cfe528` | MATCH |
+| HIST-14 | Public Staging OAuth KV namespace ID | `1523614ee89cf99fc31a6731b57eeed6fbf25bc2` | `cloud-engineering-connector/test/staging-release-contract.test.js` | 147 | `0e0699a72ba0288e7929d33cbd1a1f6f7f1c762e` | MATCH |
+| HIST-15 | Public Staging OAuth KV namespace ID | `e06a5cc6de17c3538916b687939899aa3e0b7915` | `cloud-engineering-connector/staging-release-contract.js` | 192 | `8a8be274d9380f47196c158e6b109cbb48a0eba6` | MATCH |
+| HIST-16 | Scheduler crash-loop idempotency fixture | `49fac6b519fcc69f4825d6a4c7cc2b8b6c3c0771` | `cloud-engineering-connector/platform-admission-scheduler/cloudflare-test/intent-queue.test.js` | 546 | `a86b997320f9d9865d8f56a8de55943f7fcc4acb` | MATCH |
+| HIST-17 | Scheduler crash-loop idempotency fixture | `49fac6b519fcc69f4825d6a4c7cc2b8b6c3c0771` | `cloud-engineering-connector/platform-admission-scheduler/cloudflare-test/intent-queue.test.js` | 567 | `a86b997320f9d9865d8f56a8de55943f7fcc4acb` | MATCH |
+| HIST-18 | Gitleaks test marker | `61b8d4cbab25414695f51fc1569b9e7f2155f003` | `security/tests/test_gitleaks_allowlist_behavior.sh` | 11 | `40aa7967324607ecb7fe1a0a48e0bdcfb96b39e3` | MATCH |
+| HIST-19 | Gitleaks test marker | `3c54bb9e2c7e211c70dfaa1597ad7372e73186c1` | `security/tests/test_gitleaks_allowlist_behavior.sh` | 11 | `7464127017b91d3f131dd93e52c51a784cc17658` | MATCH |
+| HIST-20 | Public Git commit identifier in revalidation evidence | `3694e1ada1f02acead5eba2e3343153489c00f60` | `docs/project-state/LIVE_REVALIDATION_2026-12-07.md` | 112 | `c39525bea309324a15d1b0eb060298c86b6a12f4` | MATCH |
+| HIST-21 | Scheduler idempotency test inventory | `b571508615f5527871083100ec08c68d764e88fe` | `security/tests/test_gitleaks_allowlist_integrity.py` | 259 | `781c6bd0dca7b0cd4d4911ea94bfa34084923c62` | MATCH |
+| HIST-22 | Scheduler idempotency test inventory | `b571508615f5527871083100ec08c68d764e88fe` | `security/tests/test_gitleaks_allowlist_integrity.py` | 260 | `781c6bd0dca7b0cd4d4911ea94bfa34084923c62` | MATCH |
+| HIST-23 | Scheduler forged-intake test inventory | `b571508615f5527871083100ec08c68d764e88fe` | `security/tests/test_gitleaks_allowlist_integrity.py` | 261 | `781c6bd0dca7b0cd4d4911ea94bfa34084923c62` | MATCH |
+| HIST-24 | Scheduler idempotency test value | `da274eb8ed472c543465205384df0572f37f6c0f` | `cloud-engineering-connector/test/platform-admission-scheduler.test.js` | 118 | `396f88989023405f636700ee134d5b887e46c022` | MATCH |
+| HIST-25 | Scheduler fetch idempotency test value | `da274eb8ed472c543465205384df0572f37f6c0f` | `cloud-engineering-connector/test/platform-admission-scheduler.test.js` | 160 | `396f88989023405f636700ee134d5b887e46c022` | MATCH |
+| HIST-26 | Scheduler forged-intake idempotency test value | `da274eb8ed472c543465205384df0572f37f6c0f` | `cloud-engineering-connector/test/platform-admission-scheduler.test.js` | 181 | `396f88989023405f636700ee134d5b887e46c022` | MATCH |
+| HIST-27 | Non-secret claim-key selector code | `95910c4e8fce4906359eda2593573464c79f88ea` | `cloud-engineering-connector/identity/tenant-directory-signer-assertion.js` | 222 | `b92ddc0dd16930e849d5e97310980509040a092b` | MATCH |
 
-This table mirrors the current pinned coordinate inventory. It does not yet verify that the commit objects are present, that the path resolves to the stated blob, or that the exact source line and Gitleaks coordinates match. Those checks belong to the independent oracle.
+All 27 rows were fetched at their exact commit and path. The returned Git blob SHA is recorded above, and the configured line regex matched the stated source line in every case (27/27). This establishes static commit/path/line/config consistency only. A Git blob SHA is an object identifier, not the required SHA-256 line-range digest; it does not prove necessity, scanner behavior, or benign classification.
 
 ## 4. Predicate-level observations
 

@@ -6,6 +6,14 @@ async function directoryFor(tenantId) {
   return env.TENANT_DIRECTORY.get(env.TENANT_DIRECTORY.idFromName(tenantId));
 }
 
+async function expectSchemaCorruptAfterMutation(tenantId, mutation) {
+  const stub = await directoryFor(tenantId);
+  await runInDurableObject(stub, instance => mutation(instance.ctx.storage.sql));
+  await expect(
+    runInDurableObject(stub, instance => instance.ensureSchema()),
+  ).rejects.toMatchObject({ code: "TENANT_DIRECTORY_SCHEMA_CORRUPT" });
+}
+
 async function schemaState(stub) {
   return runInDurableObject(stub, instance => {
     const sql = instance.ctx.storage.sql;
@@ -346,69 +354,41 @@ describe("TenantDirectory schema v15 reconciliation", () => {
   });
 
   it("rejects v15 startup when an append-only claim-event guard is missing", async () => {
-    const stub = await directoryFor("tenant-v15-missing-startup-guard");
-    await runInDurableObject(stub, instance => {
-      instance.ctx.storage.sql.exec(
-        "DROP TRIGGER tenant_directory_registry_operation_claim_events_no_update",
-      );
+    await expectSchemaCorruptAfterMutation("tenant-v15-missing-startup-guard", sql => {
+      sql.exec("DROP TRIGGER tenant_directory_registry_operation_claim_events_no_update");
     });
-    await expect(
-      runInDurableObject(stub, instance => instance.ensureSchema()),
-    ).rejects.toMatchObject({ code: "TENANT_DIRECTORY_SCHEMA_CORRUPT" });
   });
 
   it("rejects v15 startup when a claim JTI uniqueness index is missing", async () => {
-    const stub = await directoryFor("tenant-v15-missing-startup-index");
-    await runInDurableObject(stub, instance => {
-      instance.ctx.storage.sql.exec(
-        "DROP INDEX tenant_directory_registry_claim_events_by_jti",
-      );
+    await expectSchemaCorruptAfterMutation("tenant-v15-missing-startup-index", sql => {
+      sql.exec("DROP INDEX tenant_directory_registry_claim_events_by_jti");
     });
-    await expect(
-      runInDurableObject(stub, instance => instance.ensureSchema()),
-    ).rejects.toMatchObject({ code: "TENANT_DIRECTORY_SCHEMA_CORRUPT" });
   });
 
   it("rejects startup when a required claim index name has the wrong definition", async () => {
-    const stub = await directoryFor("tenant-v16-wrong-claim-index-definition");
-    await runInDurableObject(stub, instance => {
-      const sql = instance.ctx.storage.sql;
+    await expectSchemaCorruptAfterMutation("tenant-v16-wrong-claim-index-definition", sql => {
       sql.exec("DROP INDEX tenant_directory_registry_claim_events_by_jti");
       sql.exec(
         "CREATE INDEX tenant_directory_registry_claim_events_by_jti " +
         "ON tenant_directory_registry_operation_claim_events(outbox_id)",
       );
     });
-    await expect(
-      runInDurableObject(stub, instance => instance.ensureSchema()),
-    ).rejects.toMatchObject({ code: "TENANT_DIRECTORY_SCHEMA_CORRUPT" });
   });
 
   it("rejects startup when an append-only trigger name has the wrong definition", async () => {
-    const stub = await directoryFor("tenant-v16-wrong-claim-trigger-definition");
-    await runInDurableObject(stub, instance => {
-      const sql = instance.ctx.storage.sql;
+    await expectSchemaCorruptAfterMutation("tenant-v16-wrong-claim-trigger-definition", sql => {
       sql.exec("DROP TRIGGER tenant_directory_registry_operation_claim_events_no_update");
       sql.exec(
         "CREATE TRIGGER tenant_directory_registry_operation_claim_events_no_update " +
         "BEFORE UPDATE ON tenant_directory_registry_operation_claim_events BEGIN SELECT 1; END",
       );
     });
-    await expect(
-      runInDurableObject(stub, instance => instance.ensureSchema()),
-    ).rejects.toMatchObject({ code: "TENANT_DIRECTORY_SCHEMA_CORRUPT" });
   });
 
   it("rejects v16 startup when an immutable quarantine snapshot guard is missing", async () => {
-    const stub = await directoryFor("tenant-v16-missing-quarantine-guard");
-    await runInDurableObject(stub, instance => {
-      instance.ctx.storage.sql.exec(
-        "DROP TRIGGER tenant_directory_registry_claim_migration_quarantine_no_delete",
-      );
+    await expectSchemaCorruptAfterMutation("tenant-v16-missing-quarantine-guard", sql => {
+      sql.exec("DROP TRIGGER tenant_directory_registry_claim_migration_quarantine_no_delete");
     });
-    await expect(
-      runInDurableObject(stub, instance => instance.ensureSchema()),
-    ).rejects.toMatchObject({ code: "TENANT_DIRECTORY_SCHEMA_CORRUPT" });
   });
 
   it("rejects a mixed v14 claim layout without advancing the schema marker", async () => {

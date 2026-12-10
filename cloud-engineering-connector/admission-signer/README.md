@@ -35,13 +35,13 @@ The request contains exactly:
 - `messageDigest`: SHA-256 of the exact UTF-8 `signingInput`
 - `assertion`: a short-lived TenantDirectory HMAC assertion for the distinct `signTaskAdmissionGrant` operation
 
-The Signer parses the claims before signing and requires their tenant, project, task, and key ID to match the request. It independently recomputes both digests, verifies the TenantDirectory assertion against the same immutable scope, and signs only with the active Task Admission private key. The returned signature is Ed25519; the caller assembles the final four-segment `ad1` token.
+The Signer parses the claims before signing and requires their tenant, project, task, and key ID to match the request. It independently recomputes both digests, verifies the TenantDirectory assertion against the same immutable scope, and signs only with the active Task Admission private key. The returned signature is Ed25519 encoded as unpadded base64url (the same encoding used by the final token). The caller appends the returned signature as the fourth segment of the `ad1` token.
 
 ### Obtain public verification keys
 
 `GET /internal/v1/task-admission/keys`
 
-Returns a map of public JWKs in the exact shape accepted by `verifyTaskAdmissionGrant`. Private `d` material is never included. The response sets `Cache-Control: no-store`. This route is intended for the existing Cloudflare Service Binding; the signer Worker has `workers_dev = false`.
+Returns a map of public JWKs in the exact shape accepted by `verifyTaskAdmissionGrant`. Private `d` material is never included. The response sets `Cache-Control: no-store` and exposes the active key ID through the non-secret `x-task-admission-active-kid` response header. This lets TenantDirectory discover the key ID from the same immutable keyset response instead of duplicating configuration. This route is intended for the existing Cloudflare Service Binding; the signer Worker has `workers_dev = false`.
 
 ## Rotation and retirement
 

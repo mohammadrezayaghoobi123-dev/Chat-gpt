@@ -1841,6 +1841,196 @@ export class TenantRegistry extends DurableObject {
     return result;
   }
 
+  async getPermitAdmissionAcceptanceReceipt({ tenantId, operationId, requestDigest } = {}) {
+    const environment = this.env.TENANT_REGISTRY_ENVIRONMENT;
+    const identifier = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
+    if (typeof tenantId !== "string" || !identifier.test(tenantId) ||
+        typeof operationId !== "string" || !/^op-[a-f0-9]{64}$/.test(operationId) ||
+        typeof requestDigest !== "string" || !/^[a-f0-9]{64}$/.test(requestDigest) ||
+        !ENVIRONMENTS.has(environment)) {
+      throw Object.assign(new Error("Tenant Registry acceptance receipt lookup rejected."), {
+        code: "TENANT_REGISTRY_REQUEST_REJECTED",
+      });
+    }
+
+    const integrity = this.inspectIntegritySync();
+    if (!integrity.ready) {
+      throw Object.assign(new Error("Tenant Registry schema is not ready."), {
+        code: "TENANT_REGISTRY_SCHEMA_CORRUPT",
+      });
+    }
+    const sql = this.ctx.storage.sql;
+    const storedEnvironment = sql.exec(
+      "SELECT value FROM tenant_registry_metadata WHERE key = 'environment'",
+    ).toArray()[0]?.value;
+    if (storedEnvironment !== environment) {
+      throw Object.assign(new Error("Tenant Registry environment mismatch."), {
+        code: "TENANT_REGISTRY_ENVIRONMENT_MISMATCH",
+      });
+    }
+
+    const root = sql.exec(
+      "SELECT * FROM tenant_registry_permit_admissions WHERE tenant_id=? AND operation_id=?",
+      tenantId, operationId,
+    ).toArray()[0] ?? null;
+    if (!root) return { found: false, valid: false, reason: "TENANT_REGISTRY_ADMISSION_NOT_FOUND" };
+
+    const changeId = "pa-" + operationId.slice(3);
+    const aggregateId = tenantId + ":" + operationId;
+    const receipt = sql.exec(
+      "SELECT change_id, tenant_id, request_digest, event_id, result_json, created_at " +
+      "FROM tenant_registry_change_receipts WHERE change_id=?",
+      changeId,
+    ).toArray()[0] ?? null;
+    const event = sql.exec(
+      "SELECT event_id, aggregate_type, aggregate_id, aggregate_revision, tenant_id, environment, " +
+      "event_type, from_state, to_state, catalog_revision, tenant_revision, actor_or_service_identity, " +
+      "assertion_jti, reason_code, request_digest, policy_version, created_at " +
+      "FROM tenant_registry_events WHERE event_id=?",
+      root.event_id,
+    ).toArray()[0] ?? null;
+    const assertion = event ? sql.exec(
+      "SELECT jti, issuer, subject, operation, key_id, issued_at, expires_at, consumed_at, " +
+      "tenant_id, change_id, request_digest, event_id, result_json " +
+      "FROM tenant_registry_assertion_jtis WHERE event_id=? AND operation='reservePermitAdmission' " +
+      "ORDER BY consumed_at LIMIT 1",
+      event.event_id,
+    ).toArray()[0] ?? null : null;
+    const lock = sql.exec(
+      "SELECT operation_id, environment FROM tenant_registry_operation_scope_locks " +
+      "WHERE tenant_id=? AND operation_type=? AND scheduler_namespace=?",
+      tenantId, root.operation_type,
+      root.scheduler_namespace,
+    ).toArray()[0] ?? null;
+
+    let storedResult = null;
+    try {
+      storedResult = JSON.parse(receipt?.result_json ?? "");
+    } catch {
+      storedResult = null;
+    }
+    const expectedResult = {
+      accepted: true,
+      tenantId,
+      environment,
+      operationId,
+      operationType: root.operation_type,
+      projectId: root.project_id,
+      taskId: root.task_id,
+      schedulerNamespace: root.scheduler_namespace,
+      scheduledWindow: root.scheduled_window,
+      attemptNumber: Number(root.attempt_number),
+      permitJti: root.permit_jti,
+      requestDigest: root.request_digest,
+      tenantRevision: Number(root.tenant_revision),
+      pauseEpoch: Number(root.pause_epoch),
+      policyVersion: root.policy_version,
+      permitKeyPolicyRevision: Number(root.permit_key_policy_revision),
+      permitSigningEnabled: false,
+      permitIssued: false,
+      scopeLocked: true,
+      admissionId: changeId,
+      eventId: root.event_id,
+    };
+    const valid = Boolean(
+      root.environment === environment &&
+      root.request_digest === requestDigest &&
+      Number.isSafeInteger(Number(root.attempt_number)) &&
+      Number(root.attempt_number) >= 1 &&
+      Number(root.attempt_number) <= 8 &&
+      Number.isSafeInteger(Number(root.tenant_revision)) &&
+      Number(root.tenant_revision) > 0 &&
+      Number.isSafeInteger(Number(root.pause_epoch)) &&
+      Number(root.pause_epoch) >= 0 &&
+      Number.isSafeInteger(Number(root.permit_key_policy_revision)) &&
+      Number(root.permit_key_policy_revision) > 0 &&
+      receipt && receipt.change_id === changeId &&
+      receipt.tenant_id === tenantId &&
+      /^[a-f0-9]{64}$/.test(receipt.request_digest ?? "") &&
+      receipt.event_id === root.event_id &&
+      receipt.result_json === JSON.stringify(expectedResult) &&
+      storedResult && canonicalJson(storedResult) === canonicalJson(expectedResult) &&
+      assertion && assertion.issuer === "tenant-registry-control-plane" &&
+      assertion.subject === "tenant-registry-permit-admitter" &&
+      assertion.operation === "reservePermitAdmission" &&
+      assertion.tenant_id === tenantId &&
+      assertion.change_id === changeId &&
+      assertion.request_digest === receipt.request_digest &&
+      assertion.event_id === root.event_id &&
+      assertion.result_json === receipt.result_json &&
+      assertion.jti === event.assertion_jti &&
+      event.event_id === root.event_id &&
+      event.aggregate_type === "permit_admission" &&
+      event.aggregate_id === aggregateId &&
+      Number(event.aggregate_revision) === 1 &&
+      event.tenant_id === tenantId &&
+      event.environment === environment &&
+      event.event_type === "tenant.permit.admission.reserved" &&
+      event.from_state === null &&
+      event.to_state === "RESERVED" &&
+      event.actor_or_service_identity === "tenant-registry-permit-admitter" &&
+      event.reason_code === "permit_admission_reserved" &&
+      event.request_digest === requestDigest &&
+      event.policy_version === root.policy_version &&
+      Number(event.tenant_revision) === Number(root.tenant_revision) &&
+      Number(event.created_at) === Number(root.created_at) &&
+      Number(receipt.created_at) === Number(root.created_at) &&
+      lock?.operation_id === operationId &&
+      lock.environment === environment
+    );
+    if (!valid) {
+      return { found: true, valid: false, reason: "TENANT_REGISTRY_ACCEPTANCE_RECEIPT_INVALID" };
+    }
+
+    const receiptPayload = {
+      v: 1,
+      type: "tenant-registry.permit-admission.acceptance",
+      admissionId: changeId,
+      tenantId,
+      environment,
+      operationId,
+      operationType: root.operation_type,
+      projectId: root.project_id,
+      taskId: root.task_id,
+      schedulerNamespace: root.scheduler_namespace,
+      scheduledWindow: root.scheduled_window,
+      attemptNumber: Number(root.attempt_number),
+      permitJti: root.permit_jti,
+      registryOperationDigest: root.request_digest,
+      tenantRevision: Number(root.tenant_revision),
+      pauseEpoch: Number(root.pause_epoch),
+      policyVersion: root.policy_version,
+      permitKeyPolicyRevision: Number(root.permit_key_policy_revision),
+      acceptanceEvent: {
+        eventId: event.event_id,
+        aggregateId: event.aggregate_id,
+        aggregateRevision: Number(event.aggregate_revision),
+        eventType: event.event_type,
+        fromState: event.from_state,
+        toState: event.to_state,
+        actorOrServiceIdentity: event.actor_or_service_identity,
+        assertionJti: event.assertion_jti,
+        reasonCode: event.reason_code,
+        requestDigest: event.request_digest,
+        createdAt: Number(event.created_at),
+      },
+      changeReceipt: {
+        changeId: receipt.change_id,
+        requestDigest: receipt.request_digest,
+        eventId: receipt.event_id,
+        result: storedResult,
+        createdAt: Number(receipt.created_at),
+      },
+    };
+    const acceptanceReceiptDigest = await sha256Canonical(receiptPayload);
+    return {
+      found: true,
+      valid: true,
+      ...receiptPayload,
+      acceptanceReceiptDigest,
+    };
+  }
+
   getTenant(tenantId) {
     if (typeof tenantId !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(tenantId)) {
       throw Object.assign(new Error("Tenant Registry tenant lookup rejected."), {

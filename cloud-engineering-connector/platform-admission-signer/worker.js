@@ -280,7 +280,9 @@ export class AdmissionIssuanceRegistry {
           const existing = await transaction.get("record:" + existingJti);
           if (!existing) return { status: 503, code: "REGISTRY_INDEX_INCONSISTENT" };
           if (existing.requestDigest !== input.requestDigest ||
-              existing.admissionId !== input.admissionId) {
+              existing.admissionId !== input.admissionId ||
+              existing.schedulerJti !== input.schedulerJti ||
+              existing.directoryJti !== input.directoryJti) {
             return { status: 409, code: "IDEMPOTENCY_CONFLICT" };
           }
           if (existing.expiresAt <= Math.floor(Date.now() / 1000)) {

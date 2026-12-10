@@ -592,6 +592,62 @@ function applyTenantDirectoryRegistrySchemaMigrationV15(ctx) {
       }
     }
 
+    sql.exec(
+      "CREATE TABLE IF NOT EXISTS tenant_directory_registry_claim_migration_quarantine (" +
+      "snapshot_id TEXT PRIMARY KEY, outbox_id TEXT NOT NULL, operation_id TEXT NOT NULL, " +
+      "source_schema_version INTEGER NOT NULL CHECK(source_schema_version IN (14,15)), captured_at INTEGER NOT NULL CHECK(captured_at>0), " +
+      "snapshot_fidelity TEXT NOT NULL CHECK(snapshot_fidelity IN ('PRE_QUARANTINE','POST_QUARANTINE_OBSERVATION')), " +
+      "observed_state TEXT NOT NULL CHECK(observed_state IN ('LEASED','OPERATOR_HOLD')), snapshot_json TEXT NOT NULL, " +
+      "UNIQUE(outbox_id, source_schema_version))",
+    );
+    const preQuarantineRows = sql.exec(
+      "SELECT o.outbox_id, o.operation_id, o.attempt_number, o.tenant_id, o.environment, o.delivery_state, " +
+      "o.claim_generation, o.attempt_count, o.next_attempt_at, o.lease_until, o.last_error_code, o.created_at, o.updated_at, " +
+      "o.claim_request_id, o.claim_request_digest, o.claim_assertion_jti, o.claim_principal " +
+      "FROM tenant_directory_registry_operation_outbox o WHERE o.delivery_state='LEASED' AND (" +
+      "o.claim_principal IS NOT 'orchestrator-ledger' OR o.claim_request_digest IS NULL OR o.claim_assertion_jti IS NULL OR NOT EXISTS(" +
+      "SELECT 1 FROM tenant_directory_registry_operation_claim_events e WHERE e.outbox_id=o.outbox_id " +
+      "AND e.operation_id=o.operation_id AND e.attempt_number=o.attempt_number AND e.claim_generation=o.claim_generation " +
+      "AND e.claim_request_id=o.claim_request_id AND e.claim_principal=o.claim_principal " +
+      "AND e.request_digest=o.claim_request_digest AND e.claim_assertion_jti=o.claim_assertion_jti)) ORDER BY o.outbox_id",
+    ).toArray();
+    for (const row of preQuarantineRows) {
+      const snapshotJson = JSON.stringify({
+        source_columns: outboxColumnsBefore,
+        outbox_id: row.outbox_id, operation_id: row.operation_id, attempt_number: row.attempt_number,
+        tenant_id: row.tenant_id, environment: row.environment, delivery_state: row.delivery_state,
+        claim_generation: row.claim_generation, attempt_count: row.attempt_count,
+        next_attempt_at: row.next_attempt_at, lease_until: row.lease_until,
+        last_error_code: row.last_error_code, created_at: row.created_at, updated_at: row.updated_at,
+        claim_request_id: row.claim_request_id, claim_request_digest: row.claim_request_digest,
+        claim_assertion_jti: row.claim_assertion_jti, claim_principal: row.claim_principal,
+      });
+      const existing = sql.exec(
+        "SELECT snapshot_json FROM tenant_directory_registry_claim_migration_quarantine WHERE outbox_id=? AND source_schema_version=14",
+        row.outbox_id,
+      ).toArray()[0];
+      if (existing && existing.snapshot_json !== snapshotJson) {
+        throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "Existing pre-quarantine Registry snapshot conflicts with the source v14 row.");
+      }
+      if (!existing) {
+        sql.exec(
+          "INSERT INTO tenant_directory_registry_claim_migration_quarantine(" +
+          "snapshot_id, outbox_id, operation_id, source_schema_version, captured_at, snapshot_fidelity, observed_state, snapshot_json) " +
+          "VALUES(?, ?, ?, 14, ?, 'PRE_QUARANTINE', 'LEASED', ?)",
+          "td-claim-quarantine-v15-" + row.outbox_id, row.outbox_id, row.operation_id, Date.now(), snapshotJson,
+        );
+      }
+    }
+    for (const statement of appendOnlyTableTriggers(
+      "tenant_directory_registry_claim_migration_quarantine",
+      "TENANT_DIRECTORY_REGISTRY_CLAIM_QUARANTINE_IMMUTABLE",
+    )) sql.exec(statement);
+    sql.exec(uniqueInsertTrigger(
+      "tenant_directory_registry_claim_migration_quarantine", "q",
+      "q.snapshot_id=NEW.snapshot_id OR (q.outbox_id=NEW.outbox_id AND q.source_schema_version=NEW.source_schema_version)",
+      "TENANT_DIRECTORY_REGISTRY_CLAIM_QUARANTINE_CONFLICT",
+    ));
+
     sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_operation_outbox_update_guard");
     sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_operation_claim_events_no_update");
     sql.exec(
@@ -714,9 +770,9 @@ function applyTenantDirectoryRegistrySchemaMigrationV16(ctx) {
     sql.exec(
       "CREATE TABLE IF NOT EXISTS tenant_directory_registry_claim_migration_quarantine (" +
       "snapshot_id TEXT PRIMARY KEY, outbox_id TEXT NOT NULL, operation_id TEXT NOT NULL, " +
-      "source_schema_version INTEGER NOT NULL CHECK(source_schema_version=15), captured_at INTEGER NOT NULL CHECK(captured_at>0), " +
-      "snapshot_fidelity TEXT NOT NULL CHECK(snapshot_fidelity='POST_QUARANTINE_OBSERVATION'), " +
-      "observed_state TEXT NOT NULL CHECK(observed_state='OPERATOR_HOLD'), snapshot_json TEXT NOT NULL, " +
+      "source_schema_version INTEGER NOT NULL CHECK(source_schema_version IN (14,15)), captured_at INTEGER NOT NULL CHECK(captured_at>0), " +
+      "snapshot_fidelity TEXT NOT NULL CHECK(snapshot_fidelity IN ('PRE_QUARANTINE','POST_QUARANTINE_OBSERVATION')), " +
+      "observed_state TEXT NOT NULL CHECK(observed_state IN ('LEASED','OPERATOR_HOLD')), snapshot_json TEXT NOT NULL, " +
       "UNIQUE(outbox_id, source_schema_version))",
     );
     const quarantinedRows = sql.exec(

@@ -612,8 +612,14 @@ function applyTenantDirectoryRegistrySchemaMigrationV15(ctx) {
       "AND e.request_digest=o.claim_request_digest AND e.claim_assertion_jti=o.claim_assertion_jti)) ORDER BY o.outbox_id",
     ).toArray();
     for (const row of preQuarantineRows) {
+      const sourceClaimEvents = sql.exec(
+        "SELECT * FROM tenant_directory_registry_operation_claim_events WHERE outbox_id=? ORDER BY claim_generation",
+        row.outbox_id,
+      ).toArray();
       const snapshotJson = JSON.stringify({
         source_columns: outboxColumnsBefore,
+        source_event_columns: eventColumnsBefore,
+        claim_events: sourceClaimEvents,
         outbox_id: row.outbox_id, operation_id: row.operation_id, attempt_number: row.attempt_number,
         tenant_id: row.tenant_id, environment: row.environment, delivery_state: row.delivery_state,
         claim_generation: row.claim_generation, attempt_count: row.attempt_count,

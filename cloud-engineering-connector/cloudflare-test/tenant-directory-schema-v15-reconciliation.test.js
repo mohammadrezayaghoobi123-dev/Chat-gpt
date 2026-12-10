@@ -496,32 +496,37 @@ describe("TenantDirectory schema v15 reconciliation", () => {
       runInDurableObject(stub, instance => instance.ensureSchema()),
     ).rejects.toThrow("TEST_FORCE_V15_MIGRATION_ROLLBACK");
 
-    const rolledBack = await runInDurableObject(stub, instance => ({
-      version: Number(instance.ctx.storage.sql.exec(
-        "SELECT MAX(version) AS version FROM tenant_directory_schema_migrations",
-      ).one().version ?? 0),
-      outboxColumns: instance.ctx.storage.sql.exec(
-        "PRAGMA table_info(tenant_directory_registry_operation_outbox)",
-      ).toArray().map(row => row.name),
-      claimEvents: Number(instance.ctx.storage.sql.exec(
+    const rolledBack = await runInDurableObject(stub, instance => {
+      const sql = instance.ctx.storage.sql;
+      const claimEvents = Number(sql.exec(
         "SELECT COUNT(*) AS count FROM sqlite_master WHERE type='table' AND name='tenant_directory_registry_operation_claim_events'",
-      ).one().count),
-      claimEventRows: Number(instance.ctx.storage.sql.exec(
-        "SELECT COUNT(*) AS count FROM tenant_directory_registry_operation_claim_events",
-      ).one().count),
-      quarantineSnapshots: Number(instance.ctx.storage.sql.exec(
-        "SELECT COUNT(*) AS count FROM sqlite_master WHERE type='table' AND name='tenant_directory_registry_claim_migration_quarantine'",
-      ).one().count),
-      row: instance.ctx.storage.sql.exec(
-        "SELECT delivery_state, claim_request_id, claim_request_digest, claim_assertion_jti, lease_until, last_error_code " +
-        "FROM tenant_directory_registry_operation_outbox WHERE outbox_id='outbox-legacy-631'",
-      ).one(),
-    }));
+      ).one().count);
+      const claimEventRows = claimEvents === 1
+        ? Number(sql.exec("SELECT COUNT(*) AS count FROM tenant_directory_registry_operation_claim_events").one().count)
+        : 0;
+      return {
+        version: Number(sql.exec(
+          "SELECT MAX(version) AS version FROM tenant_directory_schema_migrations",
+        ).one().version ?? 0),
+        outboxColumns: sql.exec(
+          "PRAGMA table_info(tenant_directory_registry_operation_outbox)",
+        ).toArray().map(row => row.name),
+        claimEvents,
+        claimEventRows,
+        quarantineSnapshots: Number(sql.exec(
+          "SELECT COUNT(*) AS count FROM sqlite_master WHERE type='table' AND name='tenant_directory_registry_claim_migration_quarantine'",
+        ).one().count),
+        row: sql.exec(
+          "SELECT delivery_state, claim_request_id, claim_request_digest, claim_assertion_jti, lease_until, last_error_code " +
+          "FROM tenant_directory_registry_operation_outbox WHERE outbox_id='outbox-legacy-631'",
+        ).one(),
+      };
+    });
     expect(rolledBack.version).toBe(14);
     expect(rolledBack.outboxColumns).not.toContain("claim_principal");
-    // The committed v14 migration owns the empty event table; the failed v15
-    // transaction must leave it empty and must not persist quarantine evidence.
-    expect(rolledBack.claimEvents).toBe(1);
+    // The PR #631 v14 shape has no claim-event table. A failed v15 migration
+    // must roll back its table creation and quarantine evidence completely.
+    expect(rolledBack.claimEvents).toBe(0);
     expect(rolledBack.claimEventRows).toBe(0);
     expect(rolledBack.quarantineSnapshots).toBe(0);
     expect(rolledBack.row.delivery_state).toBe("LEASED");

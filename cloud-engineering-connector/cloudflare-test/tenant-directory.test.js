@@ -889,6 +889,9 @@ describe("persistent Tenant Directory", () => {
     await runInDurableObject(stub, instance => {
       instance.ctx.storage.sql.exec("DROP TABLE tenant_directory_registry_operation_claim_events");
       instance.ctx.storage.sql.exec("DROP TRIGGER tenant_directory_registry_operation_outbox_update_guard");
+      instance.ctx.storage.sql.exec("DROP INDEX IF EXISTS tenant_directory_registry_outbox_claim_request_unique");
+      instance.ctx.storage.sql.exec("DROP INDEX IF EXISTS tenant_directory_registry_outbox_claim_jti_unique");
+      instance.ctx.storage.sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version=15");
       instance.ctx.storage.sql.exec("ALTER TABLE tenant_directory_registry_operation_outbox DROP COLUMN claim_principal");
       instance.ctx.storage.sql.exec("ALTER TABLE tenant_directory_registry_operation_outbox DROP COLUMN claim_request_id");
       instance.ctx.storage.sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version=14");

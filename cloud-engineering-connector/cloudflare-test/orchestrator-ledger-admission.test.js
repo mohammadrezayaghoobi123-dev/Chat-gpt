@@ -1,5 +1,5 @@
 import { env } from "cloudflare:workers";
-import { runInDurableObject } from "cloudflare:test";
+import { evictDurableObject, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it, vi } from "vitest";
 import { createAgentWorkerAssertion, createScheduledWorkerAssertion } from "../orchestrator-worker-identity.js";
 import { createPlatformAdmissionProofFixture } from "./platform-admission-proof-fixture.js";
@@ -184,6 +184,44 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
       expect(rejected).toEqual({ created: false, reason: "TASK_ADMISSION_INVALID" });
       expect(tableCount(instance, "orchestrator_tasks")).toBe(1);
       expect(tableCount(instance, "orchestrator_task_admission_receipts")).toBe(1);
+    });
+  });
+
+  it("retains the admission keyset high-water mark across Durable Object eviction and reconstruction", async () => {
+    const newer = await makeAdmissionFixture();
+    const newerClaims = { ...newer.claims, signerKeysetVersion: 2 };
+    const newerGrant = await createTaskAdmissionGrant(
+      newer.privateKeys, "test", newerClaims, newer.proofs,
+    );
+    const older = await makeAdmissionFixture();
+    const ledger = ledgerFor("admission-keyset-high-water-eviction-" + crypto.randomUUID());
+
+    await runInDurableObject(ledger, async instance => {
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = newer.publicKeys;
+      const accepted = await createTask(instance, newer, {
+        grant: newerGrant,
+        keyPolicy: { keysetVersion: 2, keyStatusSet: { test: { status: "active" } } },
+      });
+      expect(accepted.created).toBe(true);
+      expect(instance.ctx.storage.sql.exec(
+        "SELECT keyset_version FROM orchestrator_admission_keyset_high_water WHERE singleton_id = 1",
+      ).one().keyset_version).toBe(2);
+    });
+
+    await evictDurableObject(ledger);
+
+    await runInDurableObject(ledger, async instance => {
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = older.publicKeys;
+      const rejected = await createTask(instance, older, {
+        keyPolicy: { keysetVersion: 1, keyStatusSet: { test: { status: "active" } } },
+      });
+      expect(rejected).toEqual({ created: false, reason: "TASK_ADMISSION_INVALID" });
+      expect(instance.ctx.storage.sql.exec(
+        "SELECT keyset_version FROM orchestrator_admission_keyset_high_water WHERE singleton_id = 1",
+      ).one().keyset_version).toBe(2);
+      expect(tableCount(instance, "orchestrator_tasks")).toBe(1);
     });
   });
 

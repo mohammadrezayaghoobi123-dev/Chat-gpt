@@ -3,6 +3,7 @@ import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { createScheduledWorkerAssertion } from "../orchestrator-worker-identity.js";
 import { admissionTextDigest, createTaskAdmissionGrant, taskAdmissionDigest } from "../orchestrator-admission.js";
+import { createPlatformAdmissionProofFixture } from "./platform-admission-proof-fixture.js";
 
 function ledgerFor(name) {
   return env.ORCHESTRATOR_LEDGER.get(env.ORCHESTRATOR_LEDGER.idFromName(name));
@@ -40,11 +41,16 @@ async function makeAdmissionGrant(authority, task, idempotencyKey, inputHash) {
     policyRuleResourceDigest: "*",
     policyDecisionId: "policy-decision-" + task.taskId,
     admissionId: "admission-" + crypto.randomUUID(),
+    signerKeysetVersion: 1,
     jti: "admission-jti-" + crypto.randomUUID(),
     issuedAt: nowSeconds,
     expiresAt: nowSeconds + 60,
   };
-  return createTaskAdmissionGrant(authority.privateKeys, "test", claims);
+  const proofs = await createPlatformAdmissionProofFixture(claims, Date.now());
+  return {
+    admissionGrant: await createTaskAdmissionGrant(authority.privateKeys, "test", claims, proofs),
+    proofs,
+  };
 }
 
 describe("OrchestratorLedger tenant/project idempotency isolation", () => {
@@ -68,10 +74,13 @@ describe("OrchestratorLedger tenant/project idempotency isolation", () => {
           operation: "createTask",
           nowMs: now,
         });
-        const admissionGrant = await makeAdmissionGrant(authority, task, idempotencyKey, inputHash);
+        const admission = await makeAdmissionGrant(authority, task, idempotencyKey, inputHash);
         return instance.createTask({
           task, idempotencyKey, inputHash, now,
-          workerId: "orchestrator-scheduler", workerAssertion, admissionGrant,
+          workerId: "orchestrator-scheduler", workerAssertion,
+          schedulerAssertion: admission.proofs.schedulerAssertion,
+          directoryReceipt: admission.proofs.directoryReceipt,
+          admissionGrant: admission.admissionGrant,
         });
       };
 

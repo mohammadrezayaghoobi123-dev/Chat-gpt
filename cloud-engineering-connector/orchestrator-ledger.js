@@ -1982,6 +1982,18 @@ export class OrchestratorLedger extends DurableObject {
     // version and its canonical fingerprint. A version cannot move backward,
     // and a fingerprint cannot change without a version increase.
     this.ctx.storage.transactionSync(() => {
+      const highWaterMigrationApplied = sql.exec(
+        "SELECT 1 FROM orchestrator_schema_migrations WHERE version = 29",
+      ).toArray().length > 0;
+      const highWaterTableExists = sql.exec(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='orchestrator_admission_keyset_high_water'",
+      ).toArray().length > 0;
+      if (highWaterMigrationApplied && !highWaterTableExists) {
+        throw fail(
+          "Ledger schema version 29 is recorded but its durable Admission keyset high-water table is missing.",
+          "LEDGER_SCHEMA_CORRUPT",
+        );
+      }
       sql.exec(`
         CREATE TABLE IF NOT EXISTS orchestrator_admission_keyset_high_water (
           singleton_id INTEGER PRIMARY KEY CHECK(singleton_id = 1),

@@ -38,7 +38,7 @@ async function prepareDirectory(tenantId) {
   return { stub, privateJwk };
 }
 
-async function prepareClaim(stub, tenantId) {
+async function prepareClaim(stub, tenantId, leaseMs = 120_000) {
   const permitKeys = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
   const publicRaw = new Uint8Array(await crypto.subtle.exportKey("raw", permitKeys.publicKey));
   const publicKeySet = JSON.stringify({ registryA: encodeBase64Url(publicRaw) });
@@ -84,7 +84,6 @@ async function prepareClaim(stub, tenantId) {
     operationPayload,
   });
   const claimRequestId = "claim-reservation-001";
-  const leaseMs = 120_000;
   const scope = {
     subject: "orchestrator-ledger", operation: "claimRegistryOperationOutbox",
     tenantId, projectId: operationPayload.projectId, taskId: operationPayload.taskId,
@@ -148,6 +147,25 @@ async function reserve(stub, assertion, claim) {
   });
 }
 
+async function makeFollowUpClaimAssertion(claim, claimRequestId, leaseMs) {
+  const nowMs = Date.now();
+  return createAgentWorkerAssertion(workerKeys, workerKeyId, {
+    subject: "orchestrator-ledger",
+    operation: "claimRegistryOperationOutbox",
+    tenantId: claim.tenantId,
+    projectId: claim.projectId,
+    taskId: claim.taskId,
+    operationId: claim.operationId,
+    outboxId: claim.outboxId,
+    attemptNumber: claim.attemptNumber,
+    environment: "staging",
+    claimRequestId,
+    requestDigest: claim.requestDigest,
+    leaseMs,
+    nowMs,
+  });
+}
+
 describe("TenantDirectory Registry admission reservation", () => {
   it("pins the exact claim tuple and makes identical reservation replay idempotent", async () => {
     const tenantId = "tenant-registry-admission-reservation";
@@ -195,12 +213,31 @@ describe("TenantDirectory Registry admission reservation", () => {
     expect(row.registry_linkage_digest).toBe("b".repeat(64));
   });
 
-  it("rejects outbox state changes after reservation, regardless of lease expiry", async () => {
+  it("holds a reserved Outbox in LEASED and requires reconciliation after lease expiry", async () => {
     const tenantId = "tenant-registry-admission-fence";
     const { stub, privateJwk } = await prepareDirectory(tenantId);
-    const claim = await prepareClaim(stub, tenantId);
+    const claim = await prepareClaim(stub, tenantId, 1000);
     const assertion = await makeReservationAssertion(privateJwk, claim);
     await reserve(stub, assertion, claim);
+    await new Promise(resolve => setTimeout(resolve, 1100));
+    const followUpClaimRequestId = "claim-reservation-after-expiry";
+    const followUpAssertion = await makeFollowUpClaimAssertion(claim, followUpClaimRequestId, 1000);
+    const followUp = await stub.claimRegistryOperationOutbox({
+      tenantId: claim.tenantId,
+      environment: "staging",
+      operationId: claim.operationId,
+      attemptNumber: claim.attemptNumber,
+      outboxId: claim.outboxId,
+      claimRequestId: followUpClaimRequestId,
+      requestDigest: claim.requestDigest,
+      leaseMs: 1000,
+      assertion: followUpAssertion,
+    });
+    expect(followUp).toMatchObject({
+      claimed: false,
+      reason: "REGISTRY_OUTBOX_RECONCILIATION_REQUIRED",
+      claimGeneration: 1,
+    });
     const outcome = await runInDurableObject(stub, instance => {
       try {
         instance.ctx.storage.sql.exec(

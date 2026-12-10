@@ -166,10 +166,10 @@ export async function verifyWorkerAssertion(keySet, token, expected) {
       ? !ID.test(expected.claimOperationId ?? "")
       : expected.claimOperationId !== undefined) throw reject();
     if (isRegistryOutboxClaim
-      ? (!ID.test(expected.operationId ?? "") || !ID.test(expected.outboxId ?? "") ||
+      ? (!ID.test(expected.operationId ?? "") || !Number.isSafeInteger(expected.attemptNumber) || expected.attemptNumber < 1 || expected.attemptNumber > 8 || !["staging", "production"].includes(expected.environment) || !ID.test(expected.outboxId ?? "") ||
          !ID.test(expected.claimRequestId ?? "") || !REQUEST_DIGEST.test(expected.requestDigest ?? "") ||
          !Number.isSafeInteger(expected.leaseMs) || expected.leaseMs < 1000 || expected.leaseMs > 300000)
-      : (expected.operationId !== undefined || expected.outboxId !== undefined ||
+      : (expected.operationId !== undefined || expected.outboxId !== undefined || expected.attemptNumber !== undefined || expected.environment !== undefined ||
          expected.claimRequestId !== undefined || expected.leaseMs !== undefined ||
          (expected.role === "agent" && expected.operation !== "reserveExecutionStart" &&
           expected.operation !== "reserveLeaseRenewal" && expected.requestDigest !== undefined))) throw reject();
@@ -230,10 +230,12 @@ export async function createAgentWorkerAssertion(keySet, activeKid, expected) {
       : expected.claimOperationId !== undefined) throw reject();
     if (isRegistryOutboxClaim
       ? (typeof expected.operationId !== "string" || !ID.test(expected.operationId) ||
+         !Number.isSafeInteger(expected.attemptNumber) || expected.attemptNumber < 1 || expected.attemptNumber > 8 ||
+         !["staging", "production"].includes(expected.environment) ||
          typeof expected.outboxId !== "string" || !ID.test(expected.outboxId) ||
          typeof expected.claimRequestId !== "string" || !ID.test(expected.claimRequestId) ||
          !Number.isSafeInteger(expected.leaseMs) || expected.leaseMs < 1000 || expected.leaseMs > 300000)
-      : (expected.operationId !== undefined || expected.outboxId !== undefined ||
+      : (expected.operationId !== undefined || expected.attemptNumber !== undefined || expected.environment !== undefined || expected.outboxId !== undefined ||
          expected.claimRequestId !== undefined || expected.leaseMs !== undefined)) throw reject();
     const keyBytes = loadKey(keySet, activeKid);
     const issuedAt = Math.floor(expected.nowMs / 1000);

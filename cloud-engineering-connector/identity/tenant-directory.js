@@ -1686,7 +1686,7 @@ export class TenantDirectory extends DurableObject {
 
   async claimRegistryOperationOutbox(input = {}) {
     const expectedKeys = [
-      "assertion", "claimRequestId", "environment", "leaseMs",
+      "assertion", "attemptNumber", "claimRequestId", "environment", "leaseMs",
       "operationId", "outboxId", "requestDigest", "tenantId",
     ].sort(compareCodeUnits);
     const actualKeys = Object.keys(input ?? {}).sort(compareCodeUnits);
@@ -1698,6 +1698,9 @@ export class TenantDirectory extends DurableObject {
     const tenantId = identifier(input.tenantId, "tenantId");
     const operationId = identifier(input.operationId, "operationId");
     const outboxId = identifier(input.outboxId, "outboxId");
+    if (!Number.isSafeInteger(input.attemptNumber) || input.attemptNumber < 1 || input.attemptNumber > 8) {
+      throw fail("INVALID_TENANT_DIRECTORY_INPUT", "attemptNumber is invalid.");
+    }
     const claimRequestId = identifier(input.claimRequestId, "claimRequestId");
     if (!(input.environment === "staging" || input.environment === "production") ||
         !SHA256.test(input.requestDigest ?? "") ||
@@ -1719,6 +1722,7 @@ export class TenantDirectory extends DurableObject {
       outboxId, operationId, tenantId, input.environment,
     ).toArray()[0] ?? null;
     if (!initialRoot || !initialOutbox ||
+        Number(initialOutbox.attempt_number) !== input.attemptNumber ||
         initialRoot.environment !== input.environment ||
         initialRoot.request_digest !== input.requestDigest ||
         initialOutbox.operation_id !== operationId) {
@@ -1749,6 +1753,8 @@ export class TenantDirectory extends DurableObject {
           taskId: initialRoot.task_id,
           operationId,
           outboxId,
+          attemptNumber: input.attemptNumber,
+          environment: input.environment,
           claimRequestId,
           requestDigest: input.requestDigest,
           leaseMs: input.leaseMs,
@@ -1779,6 +1785,7 @@ export class TenantDirectory extends DurableObject {
         outboxId, operationId, tenantId, input.environment,
       ).toArray()[0] ?? null;
       if (!currentRoot || !currentOutbox ||
+          Number(currentOutbox.attempt_number) !== input.attemptNumber ||
           currentRoot.environment !== input.environment ||
           currentRoot.request_digest !== input.requestDigest ||
           currentRoot.project_id !== initialRoot.project_id ||

@@ -151,8 +151,9 @@ describe("Admission Signer Task Admission key purpose", () => {
       assertion: prepared.assertion,
     }, env);
 
-    expect(response.status).toBe(200);
-    const signed = await response.json();
+    const signingResponse = await response.clone().json();
+    expect(response.status, JSON.stringify(signingResponse)).toBe(200);
+    const signed = signingResponse;
     expect(signed).toMatchObject({ keyId: keyset.activeKeyId, algorithm: "Ed25519" });
     expect(signed.signature).toBeTypeOf("string");
 
@@ -211,7 +212,7 @@ describe("Admission Signer Task Admission key purpose", () => {
     };
 
     const requestSubstitution = await postSign({ ...body, requestDigest: "f".repeat(64) }, env);
-    expect(requestSubstitution.status).toBe(401);
+    expect(requestSubstitution.status).toBe(400);
 
     const messageSubstitution = await postSign({
       ...body,

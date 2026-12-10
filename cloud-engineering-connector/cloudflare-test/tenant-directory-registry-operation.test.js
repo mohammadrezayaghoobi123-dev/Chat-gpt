@@ -613,10 +613,12 @@ describe("TenantDirectory Registry Outbox service-owned claim contract", () => {
     const row = await runInDurableObject(stub, instance => instance.ctx.storage.sql.exec(
       "SELECT delivery_state, claim_generation, attempt_count, claim_request_id, claim_principal, lease_until FROM tenant_directory_registry_operation_outbox WHERE outbox_id=?",
       input.outboxId,
+      input.outboxId,
     ).toArray()[0]);
     expect(row).toMatchObject({
       delivery_state: "LEASED", claim_generation: 1, attempt_count: 1,
       claim_request_id: input.claimRequestId, claim_principal: "orchestrator-ledger", lease_until: first.leaseUntil,
+      claim_events: 1,
     });
   });
 
@@ -701,9 +703,11 @@ describe("TenantDirectory Registry Outbox service-owned claim contract", () => {
       expect(outcome.rejected).toBe(true);
     }
     const row = await runInDurableObject(stub, instance => instance.ctx.storage.sql.exec(
-      "SELECT delivery_state, claim_generation, attempt_count FROM tenant_directory_registry_operation_outbox WHERE outbox_id=?",
-      valid.outboxId,
+      "SELECT delivery_state, claim_generation, attempt_count, " +
+      "(SELECT COUNT(*) FROM tenant_directory_registry_operation_claim_events WHERE outbox_id=?) AS claim_events " +
+      "FROM tenant_directory_registry_operation_outbox WHERE outbox_id=?",
+      valid.outboxId, valid.outboxId,
     ).toArray()[0]);
-    expect(row).toMatchObject({ delivery_state: "READY", claim_generation: 0, attempt_count: 0 });
+    expect(row).toMatchObject({ delivery_state: "READY", claim_generation: 0, attempt_count: 0, claim_events: 0 });
   });
 });

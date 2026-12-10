@@ -1685,6 +1685,9 @@ export class TenantDirectory extends DurableObject {
 
 
   async claimRegistryOperationOutbox(input = {}) {
+    if (!this.ping().ok) {
+      throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "Tenant Directory Registry Outbox claim storage is not ready.");
+    }
     const expectedKeys = [
       "assertion", "attemptNumber", "claimRequestId", "environment", "leaseMs",
       "operationId", "outboxId", "requestDigest", "tenantId",
@@ -1765,7 +1768,12 @@ export class TenantDirectory extends DurableObject {
       throw fail("AUTHENTICATED_WORKER_REQUIRED", "Registry Outbox claim assertion is invalid.");
     }
     if (verifiedAssertion.subject !== "orchestrator-ledger" ||
-        verifiedAssertion.operation !== "claimRegistryOperationOutbox") {
+        verifiedAssertion.operation !== "claimRegistryOperationOutbox" ||
+        verifiedAssertion.tenantId !== tenantId || verifiedAssertion.projectId !== initialRoot.project_id ||
+        verifiedAssertion.taskId !== initialRoot.task_id || verifiedAssertion.operationId !== operationId ||
+        verifiedAssertion.outboxId !== outboxId || verifiedAssertion.attemptNumber !== input.attemptNumber ||
+        verifiedAssertion.environment !== input.environment || verifiedAssertion.claimRequestId !== claimRequestId ||
+        verifiedAssertion.requestDigest !== input.requestDigest || verifiedAssertion.leaseMs !== input.leaseMs) {
       throw fail("AUTHENTICATED_WORKER_REQUIRED", "Registry Outbox claim assertion principal is invalid.");
     }
 

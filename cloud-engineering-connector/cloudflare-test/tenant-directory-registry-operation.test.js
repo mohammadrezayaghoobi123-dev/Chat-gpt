@@ -737,6 +737,25 @@ describe("TenantDirectory Registry Outbox service-owned claim contract", () => {
       claim_request_id: claimInput.claimRequestId,
     });
 
+    // Failure injection at the provenance-promotion UPDATE, before the
+    // v16 migration marker. DDL, VERIFIED_V16 backfill, and append-only trigger
+    // replacement must all roll back to the exact v15 state.
+    await runInDurableObject(stub, instance => {
+      instance.ctx.storage.sql.exec(
+        "CREATE TRIGGER tenant_directory_test_block_v16_provenance_promotion " +
+        "BEFORE UPDATE ON tenant_directory_registry_operation_claim_events " +
+        "WHEN NEW.provenance_status='VERIFIED_V16' " +
+        "BEGIN SELECT RAISE(ABORT, 'TEST_FORCE_V16_PROVENANCE_PROMOTION'); END",
+      );
+    });
+    await expect(
+      runInDurableObject(stub, instance => instance.ensureSchema()),
+    ).rejects.toThrow("TEST_FORCE_V16_PROVENANCE_PROMOTION");
+    expect(await readV15State()).toEqual(before);
+    await runInDurableObject(stub, instance => {
+      instance.ctx.storage.sql.exec("DROP TRIGGER tenant_directory_test_block_v16_provenance_promotion");
+    });
+
     await expect(
       runInDurableObject(stub, instance => instance.ensureSchema()),
     ).rejects.toThrow("TEST_FORCE_V16_MARKER_ROLLBACK");

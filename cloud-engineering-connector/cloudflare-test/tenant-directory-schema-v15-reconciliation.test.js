@@ -32,12 +32,13 @@ describe("TenantDirectory schema v15 reconciliation", () => {
   it("upgrades the PR #618 v14 shape through v15/v16 and remains restart-safe", async () => {
     const stub = await directoryFor("tenant-v15-618-shape");
     // Durable Object construction applies the current schema first. Reconstruct
-    // the audited PR #618 v14 layout explicitly, then remove only the v15 marker.
+    // the audited PR #618 v14 layout explicitly, then remove the v15/v16 markers.
     await runInDurableObject(stub, instance => {
       const sql = instance.ctx.storage.sql;
       sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_operation_outbox_update_guard");
       sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_operation_claim_events_insert_guard");
       sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_operation_claim_events_no_replace");
+      sql.exec("ALTER TABLE tenant_directory_registry_operation_claim_events DROP COLUMN provenance_status");
       sql.exec("DROP INDEX IF EXISTS tenant_directory_registry_outbox_claim_request_unique");
       sql.exec("DROP INDEX IF EXISTS tenant_directory_registry_outbox_claim_jti_unique");
       sql.exec("DROP INDEX IF EXISTS tenant_directory_registry_claim_events_by_jti");

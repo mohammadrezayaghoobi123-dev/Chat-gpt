@@ -864,11 +864,19 @@ function applyTenantDirectoryRegistrySchemaMigrationV15(ctx) {
       "'tenant_directory_registry_operation_claim_events_no_replace'," +
       "'tenant_directory_registry_operation_claim_events_insert_guard')",
     ).toArray();
+    const claimIndexesValid = registryClaimIndexesValid(sql);
+    const claimTriggerDefinitionsValid = registryClaimTriggerDefinitionsValid(sql, {
+      requireV16Provenance: false,
+    });
+    if (!claimIndexesValid) {
+      throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "Registry schema v15 claim index definitions are malformed.");
+    }
+    if (!claimTriggerDefinitionsValid) {
+      throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "Registry schema v15 claim trigger definitions are malformed.");
+    }
     if (!requiredOutboxColumns.every(name => actualOutboxColumns.has(name)) ||
         !requiredEventColumns.every(name => actualEventColumns.has(name)) ||
-        invalidEventDigests !== 0 || invalidActiveClaims !== 0 || eventTriggers.length !== 4 ||
-        !registryClaimIndexesValid(sql) ||
-        !registryClaimTriggerDefinitionsValid(sql, { requireV16Provenance: false })) {
+        invalidEventDigests !== 0 || invalidActiveClaims !== 0 || eventTriggers.length !== 4) {
       throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "Registry schema v15 failed its in-transaction integrity verification.");
     }
     sql.exec(

@@ -922,4 +922,47 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
     });
   });
 
+
+  it("fails Ledger readiness when the named admission keyset monotonic trigger is weakened", async () => {
+    const ledger = ledgerFor("admission-keyset-forged-monotonic-trigger-" + crypto.randomUUID());
+    await runInDurableObject(ledger, async instance => {
+      const sql = instance.ctx.storage.sql;
+      sql.exec(
+        "INSERT INTO orchestrator_admission_keyset_high_water (singleton_id, keyset_version, keyset_fingerprint, observed_at) VALUES (1, 1, ?, 1)",
+        "a".repeat(64),
+      );
+      sql.exec("DROP TRIGGER orchestrator_admission_keyset_high_water_monotonic");
+      sql.exec(`
+        CREATE TRIGGER orchestrator_admission_keyset_high_water_monotonic
+        BEFORE UPDATE ON orchestrator_admission_keyset_high_water
+        WHEN NEW.keyset_version < OLD.keyset_version
+        BEGIN
+          SELECT RAISE(ABORT, 'weak monotonic trigger');
+        END
+      `);
+      expect(instance.ping().ok).toBe(false);
+    });
+  });
+
+  it("fails Ledger readiness when the named admission keyset no-delete trigger is weakened", async () => {
+    const ledger = ledgerFor("admission-keyset-forged-no-delete-trigger-" + crypto.randomUUID());
+    await runInDurableObject(ledger, async instance => {
+      const sql = instance.ctx.storage.sql;
+      sql.exec(
+        "INSERT INTO orchestrator_admission_keyset_high_water (singleton_id, keyset_version, keyset_fingerprint, observed_at) VALUES (1, 1, ?, 1)",
+        "a".repeat(64),
+      );
+      sql.exec("DROP TRIGGER orchestrator_admission_keyset_high_water_no_delete");
+      sql.exec(`
+        CREATE TRIGGER orchestrator_admission_keyset_high_water_no_delete
+        BEFORE DELETE ON orchestrator_admission_keyset_high_water
+        WHEN OLD.singleton_id != 1
+        BEGIN
+          SELECT RAISE(ABORT, 'weak no-delete trigger');
+        END
+      `);
+      expect(instance.ping().ok).toBe(false);
+    });
+  });
+
 });

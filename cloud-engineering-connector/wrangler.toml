@@ -37,6 +37,10 @@ class_name = "TenantDirectory"
 binding = "ADMISSION_SIGNER"
 service = "chat-gpt111-admission-signer"
 
+[[services]]
+binding = "PLATFORM_ADMISSION_SCHEDULER"
+service = "chat-gpt111-platform-admission-scheduler"
+
 [exports.KnowledgeStore]
 type = "durable-object"
 storage = "sqlite"
@@ -88,6 +92,10 @@ class_name = "TenantRegistry"
 [[env.staging.services]]
 binding = "ADMISSION_SIGNER"
 service = "chat-gpt111-admission-signer-staging"
+
+[[env.staging.services]]
+binding = "PLATFORM_ADMISSION_SCHEDULER"
+service = "chat-gpt111-staging-platform-admission-scheduler"
 
 [[env.staging.durable_objects.bindings]]
 name = "WRITE_CONTROL"

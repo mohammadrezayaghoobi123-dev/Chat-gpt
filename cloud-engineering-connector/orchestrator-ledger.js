@@ -12,7 +12,7 @@ import { isReconciliationEvidenceTimeValidAt, verifyReconciliationEvidence } fro
 import { isReconciliationBlocked } from "./orchestrator-reconciliation-probe.js";
 import { verifyOwnerAssertion } from "./orchestrator-owner-assertion.js";
 import { applyIndexMigration, applyNullableUniqueColumnMigration } from "./sqlite-migration-helpers.js";
-import { admissionTextDigest, decodeTaskAdmissionGrantClaims, normalizeTaskForAdmission, taskAdmissionDigest, taskAdmissionGrantDigest, verifyTaskAdmissionGrant } from "./orchestrator-admission.js";
+import { admissionTextDigest, decodeTaskAdmissionGrantClaims, normalizeTaskForAdmission, taskAdmissionDigest, taskAdmissionGrantDigest, taskAdmissionProofDigest, taskAdmissionRequestDigest, taskAdmissionKeysetFingerprint, verifyTaskAdmissionGrant } from "./orchestrator-admission.js";
 
 const SHA256 = /^[a-f0-9]{64}$/;
 const IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/;
@@ -26,6 +26,75 @@ const SECRET_FIELD = /(?:secret|token|password|credential|api[_-]?key|private[_-
 
 function fail(message, code = "INVALID_INPUT") {
   return Object.assign(new TypeError(message), { code });
+}
+
+function observeAdmissionKeysetHighWater(sql, keysetVersion, keysetFingerprint, observedAt) {
+  const current = sql.exec(
+    "SELECT keyset_version, keyset_fingerprint FROM orchestrator_admission_keyset_high_water WHERE singleton_id = 1",
+  ).toArray()[0];
+  if (!current) {
+    sql.exec(
+      "INSERT INTO orchestrator_admission_keyset_high_water (singleton_id, keyset_version, keyset_fingerprint, observed_at) VALUES (1, ?, ?, ?)",
+      keysetVersion, keysetFingerprint, observedAt,
+    );
+    return true;
+  }
+  if (keysetVersion < current.keyset_version) return false;
+  if (keysetVersion === current.keyset_version) {
+    return keysetFingerprint === current.keyset_fingerprint;
+  }
+  sql.exec(
+    "UPDATE orchestrator_admission_keyset_high_water SET keyset_version = ?, keyset_fingerprint = ?, observed_at = ? WHERE singleton_id = 1 AND keyset_version < ?",
+    keysetVersion, keysetFingerprint, observedAt, keysetVersion,
+  );
+  const advanced = sql.exec(
+    "SELECT keyset_version, keyset_fingerprint FROM orchestrator_admission_keyset_high_water WHERE singleton_id = 1",
+  ).toArray()[0];
+  return advanced?.keyset_version === keysetVersion &&
+    advanced?.keyset_fingerprint === keysetFingerprint;
+}
+
+
+function hasExpectedAdmissionKeysetTable(sql) {
+  const row = sql.exec(
+    "SELECT sql FROM sqlite_master WHERE type='table' AND name='orchestrator_admission_keyset_high_water'",
+  ).toArray()[0];
+  const definition = typeof row?.sql === "string"
+    ? row.sql.replace(/\s+/g, " ").trim().toLowerCase()
+    : "";
+  return definition ===
+    "create table orchestrator_admission_keyset_high_water (" +
+    " singleton_id integer primary key check(singleton_id = 1)," +
+    " keyset_version integer not null check(keyset_version > 0)," +
+    " keyset_fingerprint text not null check(length(keyset_fingerprint) = 64 and keyset_fingerprint not glob '*[^0-9a-f]*')," +
+    " observed_at integer not null check(observed_at > 0)" +
+    " )";
+}
+
+function hasExpectedAdmissionKeysetTriggers(sql) {
+  const expected = new Map([
+    ["orchestrator_admission_keyset_high_water_monotonic",
+      "create trigger orchestrator_admission_keyset_high_water_monotonic before update on orchestrator_admission_keyset_high_water when new.singleton_id != old.singleton_id or new.keyset_version <= old.keyset_version begin select raise(abort, 'admission keyset high-water version must increase'); end"],
+    ["orchestrator_admission_keyset_high_water_no_delete",
+      "create trigger orchestrator_admission_keyset_high_water_no_delete before delete on orchestrator_admission_keyset_high_water begin select raise(abort, 'admission keyset high-water is immutable'); end"],
+    ["orchestrator_admission_keyset_high_water_no_replace",
+      "create trigger orchestrator_admission_keyset_high_water_no_replace before insert on orchestrator_admission_keyset_high_water when exists ( select 1 from orchestrator_admission_keyset_high_water where singleton_id = new.singleton_id ) begin select raise(abort, 'admission keyset high-water cannot be replaced'); end"],
+  ]);
+  const rows = sql.exec(
+    "SELECT name, sql FROM sqlite_master WHERE type='trigger' AND name IN (" +
+      "'orchestrator_admission_keyset_high_water_monotonic'," +
+      "'orchestrator_admission_keyset_high_water_no_delete'," +
+      "'orchestrator_admission_keyset_high_water_no_replace')",
+  ).toArray();
+  if (rows.length !== expected.size) return false;
+  for (const row of rows) {
+    const expectedSql = expected.get(row.name);
+    const actualSql = typeof row.sql === "string"
+      ? row.sql.replace(/\s+/g, " ").trim().toLowerCase()
+      : "";
+    if (!expectedSql || actualSql !== expectedSql) return false;
+  }
+  return true;
 }
 
 function hasExpectedReconciliationIndex(sql) {
@@ -1908,6 +1977,72 @@ export class OrchestratorLedger extends DurableObject {
       }
 
     });
+
+    // Schema v29: persist the highest trusted Platform Admission keyset
+    // version and its canonical fingerprint. A version cannot move backward,
+    // and a fingerprint cannot change without a version increase.
+    this.ctx.storage.transactionSync(() => {
+      const highWaterMigrationApplied = sql.exec(
+        "SELECT 1 FROM orchestrator_schema_migrations WHERE version = 29",
+      ).toArray().length > 0;
+      const highWaterTableExists = sql.exec(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='orchestrator_admission_keyset_high_water'",
+      ).toArray().length > 0;
+      if (highWaterMigrationApplied && !highWaterTableExists) {
+        throw fail(
+          "Ledger schema version 29 is recorded but its durable Admission keyset high-water table is missing.",
+          "LEDGER_SCHEMA_CORRUPT",
+        );
+      }
+      sql.exec(`
+        CREATE TABLE IF NOT EXISTS orchestrator_admission_keyset_high_water (
+          singleton_id INTEGER PRIMARY KEY CHECK(singleton_id = 1),
+          keyset_version INTEGER NOT NULL CHECK(keyset_version > 0),
+          keyset_fingerprint TEXT NOT NULL CHECK(length(keyset_fingerprint) = 64 AND keyset_fingerprint NOT GLOB '*[^0-9a-f]*'),
+          observed_at INTEGER NOT NULL CHECK(observed_at > 0)
+        )
+      `);
+      sql.exec(`
+        CREATE TRIGGER IF NOT EXISTS orchestrator_admission_keyset_high_water_monotonic
+        BEFORE UPDATE ON orchestrator_admission_keyset_high_water
+        WHEN NEW.singleton_id != OLD.singleton_id OR NEW.keyset_version <= OLD.keyset_version
+        BEGIN
+          SELECT RAISE(ABORT, 'admission keyset high-water version must increase');
+        END
+      `);
+      sql.exec(`
+        CREATE TRIGGER IF NOT EXISTS orchestrator_admission_keyset_high_water_no_delete
+        BEFORE DELETE ON orchestrator_admission_keyset_high_water
+        BEGIN
+          SELECT RAISE(ABORT, 'admission keyset high-water is immutable');
+        END
+      `);
+      sql.exec(`
+        CREATE TRIGGER IF NOT EXISTS orchestrator_admission_keyset_high_water_no_replace
+        BEFORE INSERT ON orchestrator_admission_keyset_high_water
+        WHEN EXISTS (
+          SELECT 1 FROM orchestrator_admission_keyset_high_water
+          WHERE singleton_id = NEW.singleton_id
+        )
+        BEGIN
+          SELECT RAISE(ABORT, 'admission keyset high-water cannot be replaced');
+        END
+      `);
+      sql.exec(
+        "INSERT OR IGNORE INTO orchestrator_schema_migrations (version, applied_at, description) VALUES (29, ?, ?)",
+        Date.now(),
+        "Persist monotonic Platform Admission keyset version and canonical keyset fingerprint",
+      );
+      const highWaterColumns = new Set(
+        sql.exec("PRAGMA table_info(orchestrator_admission_keyset_high_water)")
+          .toArray().map(column => column.name),
+      );
+      if (!["singleton_id", "keyset_version", "keyset_fingerprint", "observed_at"]
+        .every(column => highWaterColumns.has(column)) ||
+          !hasExpectedAdmissionKeysetTable(sql) || !hasExpectedAdmissionKeysetTriggers(sql)) {
+        throw fail("Ledger schema version 29 requires durable monotonic Admission keyset controls.", "LEDGER_SCHEMA_CORRUPT");
+      }
+    });
   }
 
   ping() {
@@ -1933,8 +2068,11 @@ export class OrchestratorLedger extends DurableObject {
       "orchestrator_membership_authorization_fences",
       "orchestrator_membership_revocation_receipts",
       "orchestrator_lease_renewal_receipts",
+      "orchestrator_admission_keyset_high_water",
     ].every(name => tableNames.has(name));
     const reconciliationIndexOk = hasExpectedReconciliationIndex(this.ctx.storage.sql);
+    const admissionKeysetIntegrity =
+      hasExpectedAdmissionKeysetTable(sql) && hasExpectedAdmissionKeysetTriggers(sql);
     const membershipFenceTriggers = sql.exec(
       "SELECT name FROM sqlite_master WHERE type='trigger' AND name IN (" +
         "'orchestrator_membership_authorization_fences_no_delete'," +
@@ -1975,10 +2113,10 @@ export class OrchestratorLedger extends DurableObject {
     ].every(column => completionReceiptColumns.has(column));
     return {
       ok: Number(result.ok) === 1 && requiredTablesOk && reconciliationIndexOk &&
-        completionReviewChallengeNonce && completionReviewReceipts && membershipFenceIntegrity &&
-        leaseRenewalReceiptIntegrity && provisionalCompletionAuthorizationIntegrity &&
-        reviewerProvenanceIntegrity,
-      schemaVersion: 28,
+        admissionKeysetIntegrity && completionReviewChallengeNonce && completionReviewReceipts &&
+        membershipFenceIntegrity && leaseRenewalReceiptIntegrity &&
+        provisionalCompletionAuthorizationIntegrity && reviewerProvenanceIntegrity,
+      schemaVersion: 29,
       storage: {
         requiredTables: requiredTablesOk,
         completionReviewLeases,
@@ -1992,6 +2130,7 @@ export class OrchestratorLedger extends DurableObject {
         leaseRenewalReceiptIntegrity,
         completionReviewChallengeNonce,
         reconciliationIndex: reconciliationIndexOk,
+        admissionKeysetIntegrity,
       },
     };
   }
@@ -2332,7 +2471,8 @@ export class OrchestratorLedger extends DurableObject {
   }
 
   async createTask({
-    task, idempotencyKey, inputHash, now, workerId, workerAssertion, admissionGrant,
+    task, idempotencyKey, inputHash, now, workerId, workerAssertion,
+    schedulerAssertion, directoryReceipt, admissionGrant,
   } = {}) {
     if (!task || !hasTenantProjectScope(task.tenantId, task.projectId)) {
       return { created: false, reason: "TENANT_PROJECT_SCOPE_REQUIRED" };
@@ -2371,12 +2511,82 @@ export class OrchestratorLedger extends DurableObject {
     try {
       const decoded = decodeTaskAdmissionGrantClaims(admissionGrant);
       admissionKeyId = decoded.keyId;
+      if (typeof schedulerAssertion !== "string" || typeof directoryReceipt !== "string") {
+        throw fail(
+          "Scheduler Assertion and TenantDirectory Policy Receipt are required at the Ledger boundary.",
+          "TASK_ADMISSION_INVALID",
+        );
+      }
+      const schedulerAssertionDigest = await taskAdmissionProofDigest(schedulerAssertion);
+      const directoryReceiptDigest = await taskAdmissionProofDigest(directoryReceipt);
+      if (schedulerAssertionDigest !== decoded.claims.schedulerAssertionDigest ||
+          directoryReceiptDigest !== decoded.claims.directoryReceiptDigest) {
+        throw fail(
+          "Presented admission proof bytes do not match the Platform Grant proof digests.",
+          "TASK_ADMISSION_INVALID",
+        );
+      }
       taskDigest = await taskAdmissionDigest(normalizedTask);
       idempotencyKeyDigest = await admissionTextDigest(idempotencyKey);
       grantDigest = await taskAdmissionGrantDigest(admissionGrant);
       preflightNowMs = Date.now();
+      const requestDigest = await taskAdmissionRequestDigest({
+        principalId: decoded.claims.sub,
+        tenantId: normalizedTask.tenantId,
+        projectId: normalizedTask.projectId,
+        taskId: normalizedTask.taskId,
+        taskDigest,
+        action: decoded.claims.action,
+        resourceDigest: decoded.claims.resourceDigest,
+        idempotencyKeyDigest,
+        inputHash,
+        admissionId: decoded.claims.admissionId,
+      });
+      if (requestDigest !== decoded.claims.requestDigest) throw fail(
+        "Task Admission request digest does not match the canonical Ledger request.",
+        "TASK_ADMISSION_INVALID",
+      );
+      const admissionKeysetPolicyText = this.env?.ORCHESTRATOR_LEDGER_ADMISSION_KEYSET_POLICY;
+      if (typeof admissionKeysetPolicyText !== "string" ||
+          admissionKeysetPolicyText.length < 2 ||
+          admissionKeysetPolicyText.length > 8192) {
+        throw fail(
+          "Trusted Platform Admission keyset policy is required at the Ledger boundary.",
+          "TASK_ADMISSION_INVALID",
+        );
+      }
+      let admissionKeysetPolicy;
+      try {
+        admissionKeysetPolicy = JSON.parse(admissionKeysetPolicyText);
+      } catch {
+        throw fail(
+          "Trusted Platform Admission keyset policy is malformed.",
+          "TASK_ADMISSION_INVALID",
+        );
+      }
+      if (!admissionKeysetPolicy || typeof admissionKeysetPolicy !== "object" ||
+          Array.isArray(admissionKeysetPolicy) ||
+          Object.keys(admissionKeysetPolicy).length !== 2 ||
+          !Object.prototype.hasOwnProperty.call(admissionKeysetPolicy, "keyStatusSet") ||
+          !Object.prototype.hasOwnProperty.call(admissionKeysetPolicy, "keysetVersion") ||
+          !Number.isSafeInteger(admissionKeysetPolicy.keysetVersion) ||
+          admissionKeysetPolicy.keysetVersion < 1 ||
+          !admissionKeysetPolicy.keyStatusSet ||
+          typeof admissionKeysetPolicy.keyStatusSet !== "object" ||
+          Array.isArray(admissionKeysetPolicy.keyStatusSet)) {
+        throw fail(
+          "Trusted Platform Admission keyset policy is incomplete.",
+          "TASK_ADMISSION_INVALID",
+        );
+      }
+      const admissionPublicKeySet = this.env?.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS;
+      const admissionKeysetFingerprint = await taskAdmissionKeysetFingerprint(
+        admissionPublicKeySet,
+        admissionKeysetPolicy.keyStatusSet,
+        preflightNowMs,
+      );
       verifiedAdmission = await verifyTaskAdmissionGrant(
-        this.env?.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS,
+        admissionPublicKeySet,
         admissionGrant,
         {
           principalId: decoded.claims.sub,
@@ -2395,12 +2605,34 @@ export class OrchestratorLedger extends DurableObject {
           policyRuleResourceDigest: decoded.claims.policyRuleResourceDigest,
           policyDecisionId: decoded.claims.policyDecisionId,
           admissionId: decoded.claims.admissionId,
+          requestDigest,
+          schedulerAssertionDigest,
+          directoryReceiptDigest,
+          signerKeysetVersion: decoded.claims.signerKeysetVersion,
           jti: decoded.claims.jti,
           issuedAt: decoded.claims.iat,
           expiresAt: decoded.claims.exp,
           nowMs: preflightNowMs,
         },
+        admissionKeysetPolicy,
       );
+      // Advance durable trust state only after the Grant's signature and all
+      // caller-bound claims have been verified. Invalid bearer material must
+      // never mutate the trusted keyset high-water mark.
+      const keysetObserved = this.ctx.storage.transactionSync(() =>
+        observeAdmissionKeysetHighWater(
+          this.ctx.storage.sql,
+          admissionKeysetPolicy.keysetVersion,
+          admissionKeysetFingerprint,
+          preflightNowMs,
+        ),
+      );
+      if (!keysetObserved) {
+        throw fail(
+          "Trusted Platform Admission keyset version rollback or same-version fingerprint change detected.",
+          "TASK_ADMISSION_INVALID",
+        );
+      }
     } catch {
       return { created: false, reason: "TASK_ADMISSION_INVALID" };
     }

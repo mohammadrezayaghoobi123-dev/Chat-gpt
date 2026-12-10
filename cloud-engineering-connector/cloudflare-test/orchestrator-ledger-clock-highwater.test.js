@@ -69,7 +69,7 @@ describe("OrchestratorLedger monotonic assertion clock", () => {
   it("reports the current schema version and persists the issuer clock table", async () => {
     const ledger = ledgerFor("clock-highwater-schema");
     await runInDurableObject(ledger, async instance => {
-      expect(instance.ping()).toMatchObject({ ok: true, schemaVersion: 28 });
+      expect(instance.ping()).toMatchObject({ ok: true, schemaVersion: 29 });
       const tables = instance.ctx.storage.sql
         .exec("SELECT name FROM sqlite_master WHERE type = 'table'")
         .toArray().map(row => row.name);
@@ -100,6 +100,8 @@ describe("OrchestratorLedger monotonic assertion clock", () => {
         now,
         workerId: "orchestrator-scheduler",
         workerAssertion: originalAssertion,
+        schedulerAssertion: firstProof.proofs.schedulerAssertion,
+        directoryReceipt: firstProof.proofs.directoryReceipt,
         admissionGrant: firstProof.admissionGrant,
       });
       expect(first.created).toBe(true);
@@ -130,6 +132,8 @@ describe("OrchestratorLedger monotonic assertion clock", () => {
         now: rolledBackNow,
         workerId: "orchestrator-scheduler",
         workerAssertion: originalAssertion,
+        schedulerAssertion: replayProof.proofs.schedulerAssertion,
+        directoryReceipt: replayProof.proofs.directoryReceipt,
         admissionGrant: replayProof.admissionGrant,
       });
       expect(replay).toMatchObject({
@@ -368,6 +372,8 @@ describe("OrchestratorLedger signed worker clock-skew boundaries", () => {
           now: requestNow,
           workerId: "orchestrator-scheduler",
           workerAssertion: proofs.workerAssertion,
+          schedulerAssertion: proofs.proofs.schedulerAssertion,
+          directoryReceipt: proofs.proofs.directoryReceipt,
           admissionGrant: proofs.admissionGrant,
         });
 

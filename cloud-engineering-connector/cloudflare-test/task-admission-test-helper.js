@@ -8,6 +8,31 @@ import {
 import { createScheduledWorkerAssertion } from "../orchestrator-worker-identity.js";
 import { createTenantDirectoryAdminAssertion } from "../identity/tenant-directory-assertion.js";
 import { createTenantDirectoryAdapters } from "../identity/tenant-directory-adapter.js";
+import { createPlatformAdmissionProofFixture } from "./platform-admission-proof-fixture.js";
+
+const admissionTestKeyMaterialByKid = new Map();
+
+async function admissionTestKeyMaterial(kid) {
+  let pending = admissionTestKeyMaterialByKid.get(kid);
+  if (!pending) {
+    pending = (async () => {
+      const pair = await crypto.subtle.generateKey(
+        { name: "Ed25519" }, true, ["sign", "verify"],
+      );
+      const privateJwk = await crypto.subtle.exportKey("jwk", pair.privateKey);
+      const publicJwk = await crypto.subtle.exportKey("jwk", pair.publicKey);
+      delete privateJwk.alg;
+      delete publicJwk.alg;
+      delete publicJwk.d;
+      return {
+        privateKeySet: JSON.stringify({ [kid]: privateJwk }),
+        publicKeySet: JSON.stringify({ [kid]: publicJwk }),
+      };
+    })();
+    admissionTestKeyMaterialByKid.set(kid, pending);
+  }
+  return pending;
+}
 
 async function provisionExecutionStartSnapshot({
   task, principalId, membershipId, workerKeySet, workerKid, now, action, resourceDigest,
@@ -117,9 +142,9 @@ async function provisionExecutionStartSnapshot({
 }
 
 /**
- * Test-only TenantDirectory grant fixture. It generates an ephemeral Ed25519
- * issuer per call and publishes only the public verification JWK to the Ledger.
- * No private key is written to repository state or Ledger environment.
+ * Test-only TenantDirectory grant fixture. It reuses one ephemeral Ed25519
+ * issuer per worker isolate so one Durable Object sees a stable trusted keyset.
+ * Only the public verification JWK is published to the Ledger environment.
  */
 export async function createTaskAdmissionProofs(instance, {
   task,
@@ -169,20 +194,14 @@ export async function createTaskAdmissionProofs(instance, {
         policyDecisionId: "policy-decision-" + task.taskId,
       };
 
-  const pair = await crypto.subtle.generateKey(
-    { name: "Ed25519" }, true, ["sign", "verify"],
-  );
-  const privateJwk = await crypto.subtle.exportKey("jwk", pair.privateKey);
-  const publicJwk = await crypto.subtle.exportKey("jwk", pair.publicKey);
-  delete privateJwk.alg;
-  delete publicJwk.alg;
-  delete publicJwk.d;
-
-  const privateKeySet = JSON.stringify({ [workerKid]: privateJwk });
-  const publicKeySet = JSON.stringify({ [workerKid]: publicJwk });
+  const { privateKeySet, publicKeySet } = await admissionTestKeyMaterial(workerKid);
   instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = publicKeySet;
+  instance.env.ORCHESTRATOR_LEDGER_ADMISSION_KEYSET_POLICY = JSON.stringify({
+    keysetVersion: 1,
+    keyStatusSet: { [workerKid]: { status: "active" } },
+  });
 
-  const issuedAt = Math.floor(Date.now() / 1000);
+  const issuedAt = Math.floor(now / 1000);
   const claims = {
     principalId: effectivePrincipalId,
     tenantId: task.tenantId,
@@ -200,19 +219,21 @@ export async function createTaskAdmissionProofs(instance, {
     policyRuleResourceDigest: authorization.policyRuleResourceDigest,
     policyDecisionId: authorization.policyDecisionId,
     admissionId: "admission-" + crypto.randomUUID(),
+    signerKeysetVersion: 1,
     jti: "admission-jti-" + crypto.randomUUID(),
     issuedAt,
     expiresAt: issuedAt + 300,
   };
-  const admissionGrant = await createTaskAdmissionGrant(privateKeySet, workerKid, claims);
+  const proofs = await createPlatformAdmissionProofFixture(claims, now);
+  const admissionGrant = await createTaskAdmissionGrant(privateKeySet, workerKid, claims, proofs);
   const workerAssertion = await createScheduledWorkerAssertion(workerKeySet, workerKid, {
     subject: "orchestrator-scheduler",
     role: "system",
     operation: "createTask",
-    nowMs: Date.now(),
+    nowMs: now,
   });
 
-  return { admissionGrant, workerAssertion, claims };
+  return { admissionGrant, workerAssertion, claims, proofs };
 }
 
 export async function createTaskWithAdmission(instance, options = {}) {
@@ -227,32 +248,48 @@ export async function createTaskWithAdmission(instance, options = {}) {
     membershipId,
     admissionGrant: suppliedGrant,
     workerAssertion: suppliedAssertion,
+    schedulerAssertion: suppliedSchedulerAssertion,
+    directoryReceipt: suppliedDirectoryReceipt,
     provisionExecutionStart = false,
   } = options;
-  const effectivePrincipalId = principalId ??
-    (provisionExecutionStart ? "principal-admission-" + task.taskId : "principal-admission-test");
-  const effectiveMembershipId = membershipId ??
-    (provisionExecutionStart ? "membership-admission-" + task.taskId : "membership-admission-test");
-  const proofs = suppliedGrant && suppliedAssertion
-    ? { admissionGrant: suppliedGrant, workerAssertion: suppliedAssertion }
-    : await createTaskAdmissionProofs(instance, {
-        task,
-        idempotencyKey,
-        inputHash,
-        now,
-        workerKeySet,
-        workerKid,
-        principalId: effectivePrincipalId,
-        membershipId: effectiveMembershipId,
-        provisionExecutionStart,
-      });
-  return instance.createTask({
-    task,
-    idempotencyKey,
-    inputHash,
-    now,
-    workerId: "orchestrator-scheduler",
-    workerAssertion: suppliedAssertion ?? proofs.workerAssertion,
-    admissionGrant: suppliedGrant ?? proofs.admissionGrant,
-  });
+
+  const originalDateNow = Date.now;
+  Date.now = () => now;
+  try {
+    const effectivePrincipalId = principalId ??
+      (provisionExecutionStart ? "principal-admission-" + task.taskId : "principal-admission-test");
+    const effectiveMembershipId = membershipId ??
+      (provisionExecutionStart ? "membership-admission-" + task.taskId : "membership-admission-test");
+    const generated = suppliedGrant && suppliedAssertion
+      ? null
+      : await createTaskAdmissionProofs(instance, {
+          task,
+          idempotencyKey,
+          inputHash,
+          now,
+          workerKeySet,
+          workerKid,
+          principalId: effectivePrincipalId,
+          membershipId: effectiveMembershipId,
+          provisionExecutionStart,
+        });
+    const schedulerAssertion = suppliedSchedulerAssertion ?? generated?.proofs.schedulerAssertion;
+    const directoryReceipt = suppliedDirectoryReceipt ?? generated?.proofs.directoryReceipt;
+    if (typeof schedulerAssertion !== "string" || typeof directoryReceipt !== "string") {
+      throw new TypeError("Both Scheduler Assertion and Directory Receipt proof bytes are required by this fixture.");
+    }
+    return await instance.createTask({
+      task,
+      idempotencyKey,
+      inputHash,
+      now,
+      workerId: "orchestrator-scheduler",
+      workerAssertion: suppliedAssertion ?? generated.workerAssertion,
+      schedulerAssertion,
+      directoryReceipt,
+      admissionGrant: suppliedGrant ?? generated.admissionGrant,
+    });
+  } finally {
+    Date.now = originalDateNow;
+  }
 }

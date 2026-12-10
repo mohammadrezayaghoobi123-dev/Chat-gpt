@@ -62,6 +62,7 @@ async function makeAdmissionFixture({ suffix = crypto.randomUUID(), taskId, tena
     policyDecisionId: "policy-decision-" + suffix,
     ...(action ? { action, resourceDigest: resourceDigest ?? taskDigest } : {}),
     admissionId: admissionId ?? "admission-" + suffix,
+    signerKeysetVersion: 1,
     jti: jti ?? "admission-jti-" + crypto.randomUUID(),
     issuedAt,
     expiresAt: issuedAt + 60,
@@ -104,6 +105,8 @@ async function createTask(instance, fixture, overrides = {}) {
     now,
     workerId: "orchestrator-scheduler",
     workerAssertion: overrides.workerAssertion ?? await workerAssertion(now),
+    schedulerAssertion: overrides.schedulerAssertion ?? fixture.proofs.schedulerAssertion,
+    directoryReceipt: overrides.directoryReceipt ?? fixture.proofs.directoryReceipt,
     ...(overrides.withoutGrant ? {} : { admissionGrant: overrides.grant ?? fixture.grant }),
   });
 }
@@ -133,6 +136,26 @@ function tableCount(instance, table) {
 }
 
 describe("OrchestratorLedger atomic Task Admission boundary", () => {
+  it("rejects a signed Grant when its proof digests do not match the Scheduler and Directory proofs presented to Ledger", async () => {
+    const fixture = await makeAdmissionFixture();
+    const unrelatedProofs = await createPlatformAdmissionProofFixture(fixture.claims, fixture.now);
+    const mismatchedGrant = await createTaskAdmissionGrant(
+      fixture.privateKeys, "test", fixture.claims, unrelatedProofs,
+    );
+    const ledger = ledgerFor("admission-proof-digest-mismatch-" + crypto.randomUUID());
+    await runInDurableObject(ledger, async instance => {
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
+      const result = await createTask(instance, fixture, { grant: mismatchedGrant });
+      expect(result).toEqual({ created: false, reason: "TASK_ADMISSION_INVALID" });
+      expect(tableCount(instance, "orchestrator_tasks")).toBe(0);
+      expect(tableCount(instance, "orchestrator_task_admission_receipts")).toBe(0);
+      expect(tableCount(instance, "orchestrator_outbox_events")).toBe(0);
+      expect(tableCount(instance, "orchestrator_claim_candidates")).toBe(0);
+      expect(tableCount(instance, "orchestrator_consumed_assertions")).toBe(0);
+    });
+  });
+
   it("requires both Scheduler Assertion and TenantDirectory Policy Receipt before signing the final Platform Grant", async () => {
     const fixture = await makeAdmissionFixture();
     const incompleteProofSets = [

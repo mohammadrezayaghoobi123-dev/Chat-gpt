@@ -52,8 +52,9 @@ EXPECTED_LINE_EXCEPTIONS = {
     "Synthetic Scheduler forged-intake idempotency test value line 181 (da274eb8).": ("da274eb8ed472c543465205384df0572f37f6c0f", "cloud-engineering-connector/test/platform-admission-scheduler.test.js", 181),
     "Non-secret claim-key selector code line 222 (95910c4e).": ("95910c4e8fce4906359eda2593573464c79f88ea", "cloud-engineering-connector/identity/tenant-directory-signer-assertion.js", 222),
 }
-EXPECTED_ALLOWLIST_COUNT = 44
+EXPECTED_ALLOWLIST_COUNT = 30
 TRUSTED_BASELINE_COMMIT = "919b19ca3d3887352cdef06b03c668ead04fbce7"
+EXPECTED_NECESSARY_LEGACY_DESCRIPTION = "Synthetic legacy idempotency identifier used only in the v7-to-v8 migration fixture; exact commit, file, literal, and rule only."
 
 
 def _invalid_regex(pattern: str) -> bool:
@@ -130,8 +131,16 @@ def validate_config(config: dict, repo_root: pathlib.Path) -> list[str]:
         if entry.get("description") not in EXPECTED_FIXTURES
         and entry.get("description") not in EXPECTED_LINE_EXCEPTIONS
     ]
-    if len(baseline_legacy) != 15 or current_legacy != baseline_legacy:
-        errors.append("legacy main allowlists changed; baseline exceptions are immutable in this change")
+    necessary_baseline_entries = [
+        entry for entry in baseline_legacy
+        if entry.get("description") == EXPECTED_NECESSARY_LEGACY_DESCRIPTION
+    ]
+    if (
+        len(baseline_legacy) != 15
+        or len(necessary_baseline_entries) != 1
+        or current_legacy != necessary_baseline_entries
+    ):
+        errors.append("current policy must retain only the single independently proven necessary legacy allowlist")
         return errors
 
     descriptions = [entry.get("description") for entry in allowlists]
@@ -379,8 +388,8 @@ def build_necessity_config(config: dict) -> dict:
     ]
     if len(reduced_allowlists) - len(reduced["allowlists"]) != len(expected):
         raise ValueError(f"necessity config must remove exactly {len(expected)} pinned line exceptions")
-    if len(reduced["allowlists"]) != 17:
-        raise ValueError("necessity config must retain 15 baseline entries and 2 synthetic fixtures")
+    if len(reduced["allowlists"]) != 3:
+        raise ValueError("necessity config must retain one proven legacy entry and two synthetic fixtures")
     return reduced
 
 
@@ -391,7 +400,7 @@ def build_historical_exception_counterfactual_config(
     """Remove exactly one pinned historical line exception for a necessity scan.
 
     Every other allowlist, including the other 26 historical exceptions, the
-    15 legacy entries, and the two synthetic fixtures, remains byte-semantically
+    one proven legacy entry, and the two synthetic fixtures, remains byte-semantically
     unchanged in the returned model. The source config is never mutated.
     """
     if not isinstance(config, dict):
@@ -943,7 +952,7 @@ def main() -> int:
         except (OSError, ValueError) as exc:
             print(f"Necessity config generation failed: {type(exc).__name__}")
             return 2
-        print(f"PASS: diagnostic config preserves 15 baseline entries and 2 fixtures; removes exactly {len(EXPECTED_LINE_EXCEPTIONS)} pinned exceptions.")
+        print(f"PASS: diagnostic config preserves one proven legacy entry and 2 fixtures; removes exactly {len(EXPECTED_LINE_EXCEPTIONS)} pinned exceptions.")
     if args.necessity_report or args.necessity_manifest:
         if not args.necessity_report or not args.necessity_manifest:
             print("Necessity verification requires both --necessity-report and --necessity-manifest.")

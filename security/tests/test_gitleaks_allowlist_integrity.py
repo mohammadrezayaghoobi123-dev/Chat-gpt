@@ -270,7 +270,7 @@ class GitleaksAllowlistIntegrityTests(unittest.TestCase):
             ("Non-secret claim-key selector code line 222 (95910c4e).", "95910c4e8fce4906359eda2593573464c79f88ea", "cloud-engineering-connector/identity/tenant-directory-signer-assertion.js", 222),
         ]
         entries = {entry.get("description"): entry for entry in self.config.get("allowlists", [])}
-        self.assertEqual(len(self.config.get("allowlists", [])), 44)
+        self.assertEqual(len(self.config.get("allowlists", [])), 30)
         self.assertEqual(len(specs), len({description for description, *_ in specs}))
         for description, commit, path, line_number in specs:
             with self.subTest(description=description):
@@ -395,7 +395,11 @@ class GitleaksAllowlistIntegrityTests(unittest.TestCase):
 
 
     def test_trusted_baseline_is_an_immutable_main_commit(self):
-        from validate_gitleaks_allowlists import TRUSTED_BASELINE_COMMIT, EXPECTED_FIXTURES
+        from validate_gitleaks_allowlists import (
+            TRUSTED_BASELINE_COMMIT,
+            EXPECTED_FIXTURES,
+            EXPECTED_NECESSARY_LEGACY_DESCRIPTION,
+        )
 
         self.assertRegex(TRUSTED_BASELINE_COMMIT, r"^[0-9a-f]{40}$")
         result = subprocess.run(
@@ -413,6 +417,16 @@ class GitleaksAllowlistIntegrityTests(unittest.TestCase):
             if entry.get("description") not in EXPECTED_FIXTURES
         ]
         self.assertEqual(len(legacy_allowlists), 15)
+        current_legacy = [
+            entry for entry in self.config.get("allowlists", [])
+            if entry.get("description") not in EXPECTED_FIXTURES
+            and entry.get("description") not in EXPECTED_LINE_EXCEPTIONS
+        ]
+        self.assertEqual(len(current_legacy), 1)
+        self.assertEqual(current_legacy[0], next(
+            entry for entry in legacy_allowlists
+            if entry.get("description") == EXPECTED_NECESSARY_LEGACY_DESCRIPTION
+        ))
 
 if __name__ == "__main__":
     unittest.main()

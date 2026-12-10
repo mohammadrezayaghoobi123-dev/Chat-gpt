@@ -619,8 +619,8 @@ async function processIntent(queue, intent, env) {
     now: Date.now(),
     workerId: "orchestrator-scheduler",
     workerAssertion,
-    schedulerAssertion: intent.schedulerAssertion,
-    directoryReceipt: intent.directoryReceipt,
+    schedulerAssertion,
+    directoryReceipt,
     admissionGrant: grant,
   });
   if (result?.created === true || result?.replay === true) {

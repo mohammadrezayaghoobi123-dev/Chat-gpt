@@ -99,6 +99,11 @@ function ledgerFor(name) {
 
 async function createTask(instance, fixture, overrides = {}) {
   const now = overrides.now ?? Date.now();
+  if (!overrides.withoutKeyPolicy) {
+    instance.env.ORCHESTRATOR_LEDGER_ADMISSION_KEYSET_POLICY = JSON.stringify(
+      overrides.keyPolicy ?? fixture.keyPolicy,
+    );
+  }
   return instance.createTask({
     task: overrides.task ?? fixture.task,
     idempotencyKey: overrides.idempotencyKey ?? fixture.idempotencyKey,
@@ -179,7 +184,7 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
       instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
       instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
       instance.env.ORCHESTRATOR_LEDGER_ADMISSION_KEYSET_POLICY = undefined;
-      const result = await createTask(instance, fixture);
+      const result = await createTask(instance, fixture, { withoutKeyPolicy: true });
       expect(result).toEqual({ created: false, reason: "TASK_ADMISSION_INVALID" });
       expect(tableCount(instance, "orchestrator_tasks")).toBe(0);
       expect(tableCount(instance, "orchestrator_task_admission_receipts")).toBe(0);

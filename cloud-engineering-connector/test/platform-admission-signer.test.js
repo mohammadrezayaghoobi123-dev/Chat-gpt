@@ -190,6 +190,28 @@ test("forged Scheduler proof is rejected without consuming the valid proof or ad
   assert.equal(valid.status, 201);
 });
 
+test("invalid proof cannot advance the durable keyset high-water mark", async () => {
+  const fixture = await makeRequest();
+  fixture.env.PLATFORM_ADMISSION_SIGNER_KEYSET_VERSION = "2";
+  const last = fixture.body.schedulerAssertion.at(-1);
+  const forged = {
+    ...fixture.body,
+    schedulerAssertion: fixture.body.schedulerAssertion.slice(0, -1) + (last === "A" ? "B" : "A"),
+  };
+
+  const rejected = await post(forged, fixture.env);
+  assert.equal(rejected.status, 401);
+  let snapshot = fixture.env.ISSUANCE_REGISTRY.storage.snapshot();
+  assert.equal(snapshot.has("keyset-version:signer"), false);
+  assert.equal(snapshot.has("keyset-version:scheduler"), false);
+  assert.equal(snapshot.has("keyset-version:directory"), false);
+
+  const accepted = await post(fixture.body, fixture.env);
+  assert.equal(accepted.status, 201);
+  snapshot = fixture.env.ISSUANCE_REGISTRY.storage.snapshot();
+  assert.equal(snapshot.get("keyset-version:signer"), 2);
+});
+
 test("caller-supplied trust keysets are rejected instead of overriding Signer-owned configuration", async () => {
   const fixture = await makeRequest();
   const response = await post({

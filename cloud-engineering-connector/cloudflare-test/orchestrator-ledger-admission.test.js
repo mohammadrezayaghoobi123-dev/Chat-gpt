@@ -156,6 +156,59 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
     });
   });
 
+  it("persists the admission keyset high-water mark and rejects a lower version after observing a newer keyset", async () => {
+    const newer = await makeAdmissionFixture();
+    const newerClaims = { ...newer.claims, signerKeysetVersion: 2 };
+    const newerGrant = await createTaskAdmissionGrant(
+      newer.privateKeys, "test", newerClaims, newer.proofs,
+    );
+    const older = await makeAdmissionFixture();
+    const ledger = ledgerFor("admission-keyset-high-water-rollback-" + crypto.randomUUID());
+    await runInDurableObject(ledger, async instance => {
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = newer.publicKeys;
+      const accepted = await createTask(instance, newer, {
+        grant: newerGrant,
+        keyPolicy: { keysetVersion: 2, keyStatusSet: { test: { status: "active" } } },
+      });
+      expect(accepted.created).toBe(true);
+      expect(instance.ctx.storage.sql.exec(
+        "SELECT keyset_version, keyset_fingerprint FROM orchestrator_admission_keyset_high_water WHERE singleton_id = 1",
+      ).one()).toMatchObject({ keyset_version: 2 });
+      expect(instance.ctx.storage.sql.exec(
+        "SELECT keyset_fingerprint FROM orchestrator_admission_keyset_high_water WHERE singleton_id = 1",
+      ).one().keyset_fingerprint).toMatch(/^[a-f0-9]{64}$/);
+
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = older.publicKeys;
+      const rejected = await createTask(instance, older);
+      expect(rejected).toEqual({ created: false, reason: "TASK_ADMISSION_INVALID" });
+      expect(tableCount(instance, "orchestrator_tasks")).toBe(1);
+      expect(tableCount(instance, "orchestrator_task_admission_receipts")).toBe(1);
+    });
+  });
+
+  it("rejects a changed admission keyset fingerprint at the same persisted version", async () => {
+    const first = await makeAdmissionFixture();
+    const second = await makeAdmissionFixture();
+    const ledger = ledgerFor("admission-keyset-high-water-fingerprint-" + crypto.randomUUID());
+    await runInDurableObject(ledger, async instance => {
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = first.publicKeys;
+      const accepted = await createTask(instance, first);
+      expect(accepted.created).toBe(true);
+
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = second.publicKeys;
+      const rejected = await createTask(instance, second, {
+        keyPolicy: { keysetVersion: 1, keyStatusSet: { test: { status: "active" } } },
+      });
+      expect(rejected).toEqual({ created: false, reason: "TASK_ADMISSION_INVALID" });
+      expect(tableCount(instance, "orchestrator_tasks")).toBe(1);
+      expect(instance.ctx.storage.sql.exec(
+        "SELECT keyset_version FROM orchestrator_admission_keyset_high_water WHERE singleton_id = 1",
+      ).one().keyset_version).toBe(1);
+    });
+  });
+
   it("rejects a Grant whose signer keyset version exceeds the trusted Ledger key policy", async () => {
     const fixture = await makeAdmissionFixture();
     const futureClaims = { ...fixture.claims, signerKeysetVersion: 2 };

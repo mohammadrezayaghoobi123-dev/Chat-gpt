@@ -7,7 +7,7 @@ import { createTenantDirectoryAdapters } from "./identity/tenant-directory-adapt
 import { verifyExecutionStartPermit } from "./orchestrator-execution-permit.js";
 import { isReconciliationEvidenceTimeValidAt, verifyReconciliationEvidence } from "./orchestrator-reconciliation-evidence.js";
 import { verifyOwnerAssertion } from "./orchestrator-owner-assertion.js";
-import { admissionTextDigest, decodeTaskAdmissionGrantClaims, normalizeTaskForAdmission, taskAdmissionDigest, taskAdmissionGrantDigest, taskAdmissionRequestDigest, taskAdmissionKeysetFingerprint, verifyTaskAdmissionGrant } from "./orchestrator-admission.js";
+import { admissionTextDigest, decodeTaskAdmissionGrantClaims, normalizeTaskForAdmission, taskAdmissionDigest, taskAdmissionGrantDigest, taskAdmissionProofDigest, taskAdmissionRequestDigest, taskAdmissionKeysetFingerprint, verifyTaskAdmissionGrant } from "./orchestrator-admission.js";
 
 const SHA256 = /^[a-f0-9]{64}$/;
 const IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/;
@@ -1492,7 +1492,8 @@ export class OrchestratorLedger extends DurableObject {
   }
 
   async createTask({
-    task, idempotencyKey, inputHash, now, workerId, workerAssertion, admissionGrant,
+    task, idempotencyKey, inputHash, now, workerId, workerAssertion,
+    schedulerAssertion, directoryReceipt, admissionGrant,
   } = {}) {
     if (!task || !hasTenantProjectScope(task.tenantId, task.projectId)) {
       return { created: false, reason: "TENANT_PROJECT_SCOPE_REQUIRED" };
@@ -1533,6 +1534,21 @@ export class OrchestratorLedger extends DurableObject {
     try {
       const decoded = decodeTaskAdmissionGrantClaims(admissionGrant);
       admissionKeyId = decoded.keyId;
+      if (typeof schedulerAssertion !== "string" || typeof directoryReceipt !== "string") {
+        throw fail(
+          "Scheduler Assertion and TenantDirectory Policy Receipt are required at the Ledger boundary.",
+          "TASK_ADMISSION_INVALID",
+        );
+      }
+      const schedulerAssertionDigest = await taskAdmissionProofDigest(schedulerAssertion);
+      const directoryReceiptDigest = await taskAdmissionProofDigest(directoryReceipt);
+      if (schedulerAssertionDigest !== decoded.claims.schedulerAssertionDigest ||
+          directoryReceiptDigest !== decoded.claims.directoryReceiptDigest) {
+        throw fail(
+          "Presented admission proof bytes do not match the Platform Grant proof digests.",
+          "TASK_ADMISSION_INVALID",
+        );
+      }
       const rawAdmissionKeysetVersion = this.env?.ORCHESTRATOR_LEDGER_ADMISSION_KEYSET_VERSION;
       if (typeof rawAdmissionKeysetVersion !== "string" || !/^[1-9][0-9]{0,14}$/.test(rawAdmissionKeysetVersion)) {
         throw fail("Ledger admission keyset version is not configured.", "TASK_ADMISSION_INVALID");
@@ -1579,6 +1595,8 @@ export class OrchestratorLedger extends DurableObject {
           policyRuleResourceDigest: decoded.claims.policyRuleResourceDigest,
           policyDecisionId: decoded.claims.policyDecisionId,
           admissionId: decoded.claims.admissionId,
+          schedulerAssertionDigest,
+          directoryReceiptDigest,
           signerKeysetVersion: decoded.claims.signerKeysetVersion,
           jti: decoded.claims.jti,
           issuedAt: decoded.claims.iat,

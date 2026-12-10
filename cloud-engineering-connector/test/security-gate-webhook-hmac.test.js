@@ -167,6 +167,12 @@ test("snapshots the supplied body bytes before awaiting Web Crypto", async () =>
   assert.equal(await verification, true);
 });
 
+test("returns false for absent, null, array, and primitive argument containers", async () => {
+  for (const input of [undefined, null, [], "invalid"]) {
+    assert.equal(await verify(input), false);
+  }
+});
+
 test("returns only booleans and rejects unsupported input types without disclosure", async () => {
   const secret = "never-return-this-secret";
   const rawBody = encoder.encode("private-body-content");

@@ -425,22 +425,22 @@ function applyTenantDirectorySchemaMigration(ctx, version, statements) {
 
 
 function registryClaimEventProvenanceInvalidSql(alias = "e") {
-  return alias + ".request_digest IS NULL OR length(" + alias + ".request_digest)<>64 OR " +
-    alias + ".request_digest GLOB '*[^0-9a-f]*' OR " +
-    alias + ".provenance_status NOT IN ('LEGACY_UNVERIFIED','VERIFIED_V16') OR " +
-    alias + ".provenance_status IS NULL OR (" +
+  const completeProof =
     alias + ".claim_principal='orchestrator-ledger' AND " +
     alias + ".claim_assertion_jti IS NOT NULL AND length(" + alias + ".claim_assertion_jti) BETWEEN 1 AND 128 AND " +
-    alias + ".request_digest IS NOT NULL AND length(" + alias + ".request_digest)=64 AND " +
-    alias + ".request_digest NOT GLOB '*[^0-9a-f]*' AND " +
     "EXISTS(SELECT 1 FROM tenant_directory_registry_operations r " +
     "JOIN tenant_directory_registry_operation_attempts a ON a.operation_id=r.operation_id " +
     "AND a.attempt_number=" + alias + ".attempt_number " +
     "WHERE r.operation_id=" + alias + ".operation_id AND r.tenant_id=" + alias + ".tenant_id " +
     "AND r.environment=" + alias + ".environment AND r.request_digest=" + alias + ".request_digest " +
     "AND a.tenant_id=" + alias + ".tenant_id AND a.environment=" + alias + ".environment " +
-    "AND a.request_digest=" + alias + ".request_digest) AND " +
-    alias + ".provenance_status<>'VERIFIED_V16')";
+    "AND a.request_digest=" + alias + ".request_digest)";
+  return alias + ".request_digest IS NULL OR length(" + alias + ".request_digest)<>64 OR " +
+    alias + ".request_digest GLOB '*[^0-9a-f]*' OR " +
+    alias + ".provenance_status NOT IN ('LEGACY_UNVERIFIED','VERIFIED_V16') OR " +
+    alias + ".provenance_status IS NULL OR " +
+    "((" + completeProof + ") AND " + alias + ".provenance_status<>'VERIFIED_V16') OR " +
+    "(" + alias + ".provenance_status='VERIFIED_V16' AND NOT (" + completeProof + "))";
 }
 
 function registryClaimEventsTableSql({ includeJti }) {

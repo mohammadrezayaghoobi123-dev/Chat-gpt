@@ -215,13 +215,55 @@ test("only scheduled handler mints PSA1, obtains Directory Receipt, issues Grant
   const fixture = await schedulerSigningFixture();
   const queue = makeQueueStub({ intent: fixture.admissionIntent });
   const ledgerCalls = [];
+  let expectedReceiptDigest;
+  let expectedOutboxDigest;
   let schedulerProof;
   let directoryExpected;
   let signerRequest;
   const ledger = {
     async createTask(input) {
       ledgerCalls.push(input);
-      return { created: true, task: fixture.task };
+      const grantDigest = await digest(input.admissionGrant);
+      const taskDigest = await taskAdmissionDigest(input.task);
+      const idempotencyKeyDigest = await digest(input.idempotencyKey);
+      const expected = signerRequest.expected;
+      const issuedAt = Math.floor(Date.now() / 1000);
+      const admissionReceipt = {
+        admissionId: expected.admissionId, jti: "admission-jti-scheduler-test",
+        taskId: input.task.taskId, tenantId: input.task.tenantId, projectId: input.task.projectId,
+        principalId: expected.principalId, action: expected.action, resourceDigest: expected.resourceDigest,
+        taskDigest, idempotencyKeyDigest, inputHash: input.inputHash,
+        membershipId: expected.membershipId, membershipVersion: expected.membershipVersion,
+        policyScopeEpoch: expected.policyScopeEpoch, policyRuleVersion: expected.policyRuleVersion,
+        policyRuleResourceDigest: expected.policyRuleResourceDigest,
+        policyDecisionId: expected.policyDecisionId, issuedAt, expiresAt: issuedAt + 90,
+        keyId: "platform-key-test", grantDigest, createdAt: Date.now(),
+      };
+      const outboxPayload = {
+        admissionId: expected.admissionId, tenantId: input.task.tenantId,
+        projectId: input.task.projectId, taskId: input.task.taskId,
+        principalId: expected.principalId, taskDigest, action: expected.action,
+        resourceDigest: expected.resourceDigest, idempotencyKeyDigest, inputHash: input.inputHash,
+        membershipId: expected.membershipId, membershipVersion: expected.membershipVersion,
+        policyScopeEpoch: expected.policyScopeEpoch, policyRuleVersion: expected.policyRuleVersion,
+        policyRuleResourceDigest: expected.policyRuleResourceDigest,
+        policyDecisionId: expected.policyDecisionId, grantDigest,
+      };
+      const key = "task.admitted:" + grantDigest;
+      const outboxKey = "tp1:" + input.task.tenantId.length + ":" + input.task.tenantId +
+        ":" + input.task.projectId.length + ":" + input.task.projectId + ":" + key.length + ":" + key;
+      const event = {
+        eventId: "task-admitted-" + grantDigest.slice(0, 40), idempotencyKey: outboxKey,
+        taskId: input.task.taskId, tenantId: input.task.tenantId, projectId: input.task.projectId,
+        eventType: "task.admitted", payload: outboxPayload, status: "PENDING", attempts: 0,
+        leaseWorkerId: null, leaseGeneration: 0, leaseUntil: 0, createdAt: Date.now(),
+        updatedAt: Date.now(), retryState: "READY", nextAttemptAt: 0,
+        lastErrorCode: null, deadLetteredAt: null,
+      };
+      expectedReceiptDigest = await digest(canonical(admissionReceipt));
+      expectedOutboxDigest = await digest(canonical(event));
+      return { created: true, replay: false, task: fixture.task, admissionReceipt,
+        outbox: { enqueued: true, event } };
     },
   };
   const env = {
@@ -282,14 +324,47 @@ test("only scheduled handler mints PSA1, obtains Directory Receipt, issues Grant
   assert.equal(ledgerCalls[0].directoryReceipt, signerRequest.directoryReceipt);
   assert.equal(ledgerCalls[0].admissionGrant.startsWith("ad1."), true);
   assert.deepEqual(queue.state.completed, {
-    taskId: fixture.task.taskId,
-    tenantId: fixture.task.tenantId,
-    projectId: fixture.task.projectId,
-    created: true,
-    replay: false,
-    admissionId: signerRequest.expected.admissionId,
+    taskId: fixture.task.taskId, tenantId: fixture.task.tenantId, projectId: fixture.task.projectId,
+    created: true, replay: false, admissionId: signerRequest.expected.admissionId,
+    evidenceVersion: 1, admissionReceiptDigest: expectedReceiptDigest,
+    outboxEventDigest: expectedOutboxDigest,
   });
   assert.equal(queue.state.released, null);
+});
+
+
+test("Scheduler blocks a successful Ledger response when its immutable Admission Receipt is absent", async () => {
+  const fixture = await schedulerSigningFixture();
+  const queue = makeQueueStub({ intent: fixture.admissionIntent });
+  const nowSeconds = Math.floor(Date.now() / 1000);
+  const proof = prefix => prefix + ".key." + encodeBase64Url(Buffer.from(JSON.stringify({ exp: nowSeconds + 120 }))) + ".signature";
+  fixture.admissionIntent.expected = {
+    principalId: fixture.admissionIntent.principalId, tenantId: fixture.task.tenantId,
+    projectId: fixture.task.projectId, taskId: fixture.task.taskId,
+    taskDigest: await taskAdmissionDigest(fixture.task), action: "task.create",
+    resourceDigest: "1".repeat(64), idempotencyKeyDigest: await digest(fixture.admissionIntent.idempotencyKey),
+    inputHash: fixture.inputHash, admissionId: "admission-scheduler-test",
+    membershipId: "membership-scheduler-test", membershipVersion: 1,
+    policyScopeEpoch: 1, policyRuleVersion: 1, policyRuleResourceDigest: "*",
+    policyDecisionId: "policy-scheduler-test",
+  };
+  fixture.admissionIntent.schedulerAssertion = proof("psa1");
+  fixture.admissionIntent.directoryReceipt = proof("pdr1");
+  fixture.admissionIntent.grant = "ad1.platform-key-test.e30.signature";
+  fixture.admissionIntent.grantExpiresAt = nowSeconds + 90;
+  const env = {
+    ADMISSION_INTENT_QUEUE: queueBinding(queue),
+    LEDGER_WORKER_ASSERTION_KEYS: JSON.stringify({ "ledger-worker-test": fixture.ledgerHmacKey }),
+    LEDGER_WORKER_ASSERTION_ACTIVE_KID: "ledger-worker-test",
+    ORCHESTRATOR_LEDGER: { idFromName: name => name, get: name => ({
+      async createTask() { return { created: true, replay: false, task: fixture.task }; },
+    }) },
+  };
+  await scheduler.scheduled({ scheduledTime: Date.now(), cron: "* * * * *" }, env);
+  assert.equal(queue.state.completed, null);
+  assert.deepEqual(queue.state.released, {
+    retryable: false, code: "TASK_ADMISSION_EVIDENCE_INVALID", clearProofs: true,
+  });
 });
 
 test("retries a stale Tenant membership 409 with proofs cleared", async () => {

@@ -5,6 +5,7 @@ import {
   admissionTextDigest,
   decodeTaskAdmissionGrantClaims,
   taskAdmissionDigest,
+  taskAdmissionGrantDigest,
   taskAdmissionRequestDigest,
 } from "../orchestrator-admission.js";
 import { createScheduledWorkerAssertion } from "../orchestrator-worker-identity.js";
@@ -176,9 +177,22 @@ export class AdmissionIntentQueue extends DurableObject {
       "task_json TEXT NOT NULL, status TEXT NOT NULL, attempt_count INTEGER NOT NULL DEFAULT 0, " +
       "lease_token TEXT, lease_until_ms INTEGER, admission_id TEXT, expected_json TEXT, " +
       "scheduler_assertion TEXT, directory_receipt TEXT, grant_token TEXT, grant_expires_at INTEGER, " +
-      "result_json TEXT, last_error_code TEXT, next_attempt_ms INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, " +
+      "result_json TEXT, admission_receipt_digest TEXT, outbox_event_digest TEXT, " +
+      "last_error_code TEXT, next_attempt_ms INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, " +
       "UNIQUE(tenant_id, project_id, idempotency_digest), UNIQUE(tenant_id, project_id, task_id))",
     );
+    const intentColumns = new Set(sql.exec("PRAGMA table_info(platform_admission_intents)").toArray().map(row => row.name));
+    if (!intentColumns.has("admission_receipt_digest")) sql.exec("ALTER TABLE platform_admission_intents ADD COLUMN admission_receipt_digest TEXT");
+    if (!intentColumns.has("outbox_event_digest")) sql.exec("ALTER TABLE platform_admission_intents ADD COLUMN outbox_event_digest TEXT");
+    sql.exec("CREATE TRIGGER IF NOT EXISTS platform_admission_completed_evidence_no_update " +
+      "BEFORE UPDATE OF result_json, admission_receipt_digest, outbox_event_digest ON platform_admission_intents " +
+      "WHEN OLD.status='COMPLETED' AND (NEW.result_json IS NOT OLD.result_json OR " +
+      "NEW.admission_receipt_digest IS NOT OLD.admission_receipt_digest OR " +
+      "NEW.outbox_event_digest IS NOT OLD.outbox_event_digest) " +
+      "BEGIN SELECT RAISE(ABORT, 'PLATFORM_ADMISSION_COMPLETION_EVIDENCE_IMMUTABLE'); END");
+    sql.exec("CREATE TRIGGER IF NOT EXISTS platform_admission_completed_evidence_no_delete " +
+      "BEFORE DELETE ON platform_admission_intents WHEN OLD.status='COMPLETED' " +
+      "BEGIN SELECT RAISE(ABORT, 'PLATFORM_ADMISSION_COMPLETION_EVIDENCE_IMMUTABLE'); END");
     sql.exec(
       "CREATE INDEX IF NOT EXISTS idx_platform_admission_intents_claim " +
       "ON platform_admission_intents(status, lease_until_ms, created_at)",
@@ -348,18 +362,27 @@ export class AdmissionIntentQueue extends DurableObject {
   }
 
   complete(intentId, leaseToken, result) {
-    if (!IDENTIFIER.test(intentId) || !IDENTIFIER.test(leaseToken) || !isRecord(result)) {
-      throw new TypeError("Invalid intent completion.");
+    if (!IDENTIFIER.test(intentId) || !IDENTIFIER.test(leaseToken) || !isRecord(result) ||
+        result.evidenceVersion !== 1 ||
+        !IDENTIFIER.test(result.taskId ?? "") || !IDENTIFIER.test(result.tenantId ?? "") ||
+        !IDENTIFIER.test(result.projectId ?? "") || !IDENTIFIER.test(result.admissionId ?? "") ||
+        !SHA256.test(result.admissionReceiptDigest ?? "") ||
+        !SHA256.test(result.outboxEventDigest ?? "") ||
+        typeof result.created !== "boolean" || typeof result.replay !== "boolean" ||
+        result.created === result.replay) {
+      throw new TypeError("Intent completion requires validated immutable Ledger evidence.");
     }
     const now = Date.now();
     return this.ctx.storage.transactionSync(() => {
       const sql = this.ctx.storage.sql;
-      const update = sql.exec(
-        "UPDATE platform_admission_intents SET status='COMPLETED', result_json=?, lease_token=NULL, " +
+      sql.exec(
+        "UPDATE platform_admission_intents SET status='COMPLETED', result_json=?, " +
+        "admission_receipt_digest=?, outbox_event_digest=?, lease_token=NULL, " +
         "lease_until_ms=NULL, last_error_code=NULL, expected_json=NULL, scheduler_assertion=NULL, " +
         "directory_receipt=NULL, grant_token=NULL, grant_expires_at=NULL, updated_at=? " +
-        "WHERE intent_id=? AND status='PROCESSING' AND lease_token=?",
-        canonicalJson(result), now, intentId, leaseToken,
+        "WHERE intent_id=? AND status='PROCESSING' AND lease_token=? AND lease_until_ms>?",
+        canonicalJson(result), result.admissionReceiptDigest, result.outboxEventDigest,
+        now, intentId, leaseToken, now,
       );
       return Number(sql.exec("SELECT changes() AS count").one().count) === 1;
     });
@@ -430,6 +453,73 @@ function queueStub(env) {
   return env.ADMISSION_INTENT_QUEUE.get(
     env.ADMISSION_INTENT_QUEUE.idFromName("platform-admission-intent-global-v1"),
   );
+}
+
+async function validateLedgerAdmissionResult(result, intent, expected, grant) {
+  if (!isRecord(result) || typeof result.created !== "boolean" ||
+      typeof result.replay !== "boolean" || result.created === result.replay ||
+      !isRecord(result.task) || canonicalJson(result.task) !== canonicalJson(intent.task)) {
+    throw new Error("Ledger Task result is incomplete or inconsistent.");
+  }
+  const receipt = result.admissionReceipt;
+  const outbox = result.outbox;
+  if (!isRecord(receipt) || !isRecord(outbox) || !isRecord(outbox.event)) {
+    throw new Error("Ledger Admission Receipt or Outbox Event is missing.");
+  }
+  const grantDigest = await taskAdmissionGrantDigest(grant);
+  const taskDigest = await taskAdmissionDigest(intent.task);
+  const idempotencyKeyDigest = await admissionTextDigest(intent.idempotencyKey);
+  const receiptBindings = {
+    admissionId: expected.admissionId, taskId: intent.taskId,
+    tenantId: intent.tenantId, projectId: intent.projectId,
+    principalId: intent.principalId, action: expected.action,
+    resourceDigest: expected.resourceDigest, taskDigest,
+    idempotencyKeyDigest, inputHash: intent.inputHash,
+    membershipId: expected.membershipId, membershipVersion: expected.membershipVersion,
+    policyScopeEpoch: expected.policyScopeEpoch, policyRuleVersion: expected.policyRuleVersion,
+    policyRuleResourceDigest: expected.policyRuleResourceDigest,
+    policyDecisionId: expected.policyDecisionId, grantDigest,
+  };
+  for (const [key, value] of Object.entries(receiptBindings)) {
+    if (receipt[key] !== value) throw new Error("Ledger Admission Receipt binding mismatch: " + key);
+  }
+  if (!IDENTIFIER.test(receipt.jti ?? "") || !KEY_ID.test(receipt.keyId ?? "") ||
+      !Number.isSafeInteger(receipt.issuedAt) || receipt.issuedAt < 1 ||
+      !Number.isSafeInteger(receipt.expiresAt) || receipt.expiresAt <= receipt.issuedAt ||
+      !Number.isSafeInteger(receipt.createdAt) || receipt.createdAt < 1) {
+    throw new Error("Ledger Admission Receipt metadata is invalid.");
+  }
+  if ((result.created && (outbox.enqueued !== true || outbox.replay === true)) ||
+      (result.replay && (outbox.replay !== true || outbox.enqueued === true))) {
+    throw new Error("Ledger Outbox persistence mode does not match Task creation/replay.");
+  }
+  const event = outbox.event;
+  const outboxIdempotency = "task.admitted:" + grantDigest;
+  const expectedOutboxKey = "tp1:" + intent.tenantId.length + ":" + intent.tenantId +
+    ":" + intent.projectId.length + ":" + intent.projectId +
+    ":" + outboxIdempotency.length + ":" + outboxIdempotency;
+  const expectedPayload = {
+    admissionId: expected.admissionId, tenantId: intent.tenantId,
+    projectId: intent.projectId, taskId: intent.taskId,
+    principalId: intent.principalId, taskDigest,
+    action: expected.action, resourceDigest: expected.resourceDigest,
+    idempotencyKeyDigest, inputHash: intent.inputHash,
+    membershipId: expected.membershipId, membershipVersion: expected.membershipVersion,
+    policyScopeEpoch: expected.policyScopeEpoch, policyRuleVersion: expected.policyRuleVersion,
+    policyRuleResourceDigest: expected.policyRuleResourceDigest,
+    policyDecisionId: expected.policyDecisionId, grantDigest,
+  };
+  if (event.eventId !== "task-admitted-" + grantDigest.slice(0, 40) ||
+      event.idempotencyKey !== expectedOutboxKey || event.taskId !== intent.taskId ||
+      event.tenantId !== intent.tenantId || event.projectId !== intent.projectId ||
+      event.eventType !== "task.admitted" ||
+      canonicalJson(event.payload) !== canonicalJson(expectedPayload)) {
+    throw new Error("Ledger Outbox Event binding mismatch.");
+  }
+  return {
+    admissionReceiptDigest: await sha256Hex(canonicalJson(receipt)),
+    outboxEventDigest: await sha256Hex(canonicalJson(event)),
+  };
 }
 
 async function processIntent(queue, intent, env) {
@@ -587,14 +677,18 @@ async function processIntent(queue, intent, env) {
     admissionGrant: grant,
   });
   if (result?.created === true || result?.replay === true) {
-    await queue.complete(intent.intentId, intent.leaseToken, {
-      taskId: intent.taskId,
-      tenantId: intent.tenantId,
-      projectId: intent.projectId,
-      created: result.created === true,
-      replay: result.replay === true,
-      admissionId: expected.admissionId,
-    });
+    try {
+      const evidence = await validateLedgerAdmissionResult(result, intent, expected, grant);
+      await queue.complete(intent.intentId, intent.leaseToken, {
+        taskId: intent.taskId, tenantId: intent.tenantId, projectId: intent.projectId,
+        created: result.created === true, replay: result.replay === true,
+        admissionId: expected.admissionId, evidenceVersion: 1, ...evidence,
+      });
+    } catch {
+      await queue.release(intent.intentId, intent.leaseToken, {
+        retryable: false, code: "TASK_ADMISSION_EVIDENCE_INVALID", clearProofs: true,
+      });
+    }
     return;
   }
   const reason = typeof result?.reason === "string" ? result.reason : "TASK_ADMISSION_FAILED";

@@ -192,17 +192,34 @@ describe("Platform Admission durable intent queue", () => {
     expect(await queue.storeDirectoryProof(second.intentId, second.leaseToken, proofState)).toBe(true);
     expect(await queue.storeGrant(first.intentId, first.leaseToken, "ad1.platform.payload.signature", 1_900_000_000)).toBe(false);
     expect(await queue.storeGrant(second.intentId, second.leaseToken, "ad1.platform.payload.signature", 1_900_000_000)).toBe(true);
-    expect(await queue.complete(first.intentId, first.leaseToken, { created: true })).toBe(false);
-    expect(await queue.complete(second.intentId, second.leaseToken, { created: true, taskId: second.taskId })).toBe(true);
+    const completion = {
+      taskId: second.taskId, tenantId: second.tenantId, projectId: second.projectId,
+      admissionId: "admission-scheduler-queue-001", created: true, replay: false,
+      evidenceVersion: 1, admissionReceiptDigest: "a".repeat(64), outboxEventDigest: "b".repeat(64),
+    };
+    expect(() => queue.complete(first.intentId, first.leaseToken, { created: true })).toThrow(/immutable Ledger evidence/);
+    expect(await queue.complete(first.intentId, first.leaseToken, completion)).toBe(false);
+    expect(await queue.complete(second.intentId, second.leaseToken, completion)).toBe(true);
     const status = await runInDurableObject(queue, instance =>
       instance.ctx.storage.sql.exec(
-        "SELECT status, lease_token, grant_token FROM platform_admission_intents WHERE intent_id=?",
+        "SELECT status, lease_token, grant_token, admission_receipt_digest, outbox_event_digest FROM platform_admission_intents WHERE intent_id=?",
         second.intentId,
       ).one(),
     );
     expect(status.status).toBe("COMPLETED");
     expect(status.lease_token).toBeNull();
     expect(status.grant_token).toBeNull();
+    expect(status.admission_receipt_digest).toBe("a".repeat(64));
+    expect(status.outbox_event_digest).toBe("b".repeat(64));
+    await runInDurableObject(queue, instance => {
+      expect(() => instance.ctx.storage.sql.exec(
+        "UPDATE platform_admission_intents SET admission_receipt_digest=? WHERE intent_id=?",
+        "c".repeat(64), second.intentId,
+      )).toThrow(/EVIDENCE_IMMUTABLE/);
+      expect(() => instance.ctx.storage.sql.exec(
+        "DELETE FROM platform_admission_intents WHERE intent_id=?", second.intentId,
+      )).toThrow(/EVIDENCE_IMMUTABLE/);
+    });
     const retained = await runInDurableObject(queue, instance =>
       instance.ctx.storage.sql.exec(
         "SELECT scheduler_assertion, directory_receipt, expected_json, result_json " +

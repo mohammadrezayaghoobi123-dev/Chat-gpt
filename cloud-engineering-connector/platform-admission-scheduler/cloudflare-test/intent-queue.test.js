@@ -190,7 +190,7 @@ describe("Platform Admission durable intent queue", () => {
       evidenceVersion: 1, admissionReceiptDigest: "a".repeat(64), outboxEventDigest: "b".repeat(64),
     };
     expect(() => validateAdmissionCompletionEvidence({ created: true })).toThrow(/immutable Ledger evidence/);
-    await runInDurableObject(queue, async instance => {
+    await runInDurableObject(queue, instance => {
       expect(() => instance.complete(second.intentId, second.leaseToken, { created: true }))
         .toThrow(/immutable Ledger evidence/);
     });

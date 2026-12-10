@@ -105,6 +105,17 @@ describe("TenantDirectory schema v15 reconciliation", () => {
       claim_assertion_jti: null,
       provenance_status: "LEGACY_UNVERIFIED",
     });
+    const preQuarantine = await runInDurableObject(stub, instance => instance.ctx.storage.sql.exec(
+      "SELECT source_schema_version, snapshot_fidelity, observed_state, snapshot_json " +
+      "FROM tenant_directory_registry_claim_migration_quarantine WHERE outbox_id='outbox-legacy-618' AND source_schema_version=14",
+    ).toArray()[0]);
+    expect(preQuarantine).toMatchObject({
+      source_schema_version: 14,
+      snapshot_fidelity: "PRE_QUARANTINE",
+      observed_state: "LEASED",
+    });
+    expect(preQuarantine.snapshot_json).toContain('"lease_until":5000');
+    expect(preQuarantine.snapshot_json).toContain('"claim_assertion_jti":null');
     expect(afterFirstBoot.quarantineSnapshots).toBe(1);
 
     await runInDurableObject(stub, instance => instance.ensureSchema());
@@ -231,11 +242,11 @@ describe("TenantDirectory schema v15 reconciliation", () => {
       eventColumns: instance.ctx.storage.sql.exec(
         "PRAGMA table_info(tenant_directory_registry_operation_claim_events)",
       ).toArray().map(row => row.name),
-      snapshot: instance.ctx.storage.sql.exec(
+      snapshots: instance.ctx.storage.sql.exec(
         "SELECT source_schema_version, snapshot_fidelity, observed_state, snapshot_json " +
-        "FROM tenant_directory_registry_claim_migration_quarantine WHERE outbox_id=?",
+        "FROM tenant_directory_registry_claim_migration_quarantine WHERE outbox_id=? ORDER BY source_schema_version",
         "outbox-legacy-631",
-      ).toArray()[0] ?? null,
+      ).toArray(),
     }));
     expect(legacyClaim.row).toMatchObject({
       delivery_state: "OPERATOR_HOLD",
@@ -248,12 +259,20 @@ describe("TenantDirectory schema v15 reconciliation", () => {
     });
     expect(legacyClaim.events).toBe(0);
     expect(legacyClaim.eventColumns).toContain("provenance_status");
-    expect(legacyClaim.snapshot).toMatchObject({
+    expect(legacyClaim.snapshots).toHaveLength(2);
+    expect(legacyClaim.snapshots[0]).toMatchObject({
+      source_schema_version: 14,
+      snapshot_fidelity: "PRE_QUARANTINE",
+      observed_state: "LEASED",
+    });
+    expect(legacyClaim.snapshots[0].snapshot_json).toContain('"lease_until":5000');
+    expect(legacyClaim.snapshots[0].snapshot_json).toContain('"claim_principal":null');
+    expect(legacyClaim.snapshots[1]).toMatchObject({
       source_schema_version: 15,
       snapshot_fidelity: "POST_QUARANTINE_OBSERVATION",
       observed_state: "OPERATOR_HOLD",
     });
-    expect(legacyClaim.snapshot.snapshot_json).toContain('"claim_principal":null');
-    expect(legacyClaim.snapshot.snapshot_json).toContain('"claim_assertion_jti":"claim-jti-legacy-631"');
+    expect(legacyClaim.snapshots[1].snapshot_json).toContain('"lease_until":null');
+    expect(legacyClaim.snapshots[1].snapshot_json).toContain('"claim_assertion_jti":"claim-jti-legacy-631"');
   });
 });

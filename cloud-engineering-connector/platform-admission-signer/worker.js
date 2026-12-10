@@ -1,4 +1,5 @@
-import { compareCanonicalStrings } from "../orchestrator-protocol.js";
+import { jsonError, isRecord, readJsonLimited, sha256Hex as digestText } from "../platform-admission-common.js";
+import { canonicalJson, compareCanonicalStrings } from "../orchestrator-protocol.js";
 import {
   createTaskAdmissionGrant,
   decodeTaskAdmissionGrantClaims,
@@ -19,14 +20,6 @@ const EXPECTED_KEYS = new Set([
   "membershipVersion", "policyScopeEpoch", "policyRuleVersion",
   "policyRuleResourceDigest", "policyDecisionId", "admissionId", "expiresAt",
 ]);
-
-function jsonError(status, code, message) {
-  return Response.json({ error: { code, message } }, { status });
-}
-
-function isRecord(value) {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
 
 function parseRecord(raw, code) {
   if (typeof raw !== "string" || raw.length < 2 || raw.length > 16_384) {
@@ -149,46 +142,6 @@ function decodeVerifiedProofJti(token) {
     throw new TypeError("Invalid verified proof.");
   }
   return claims.jti;
-}
-
-async function digestText(value) {
-  const bytes = new TextEncoder().encode(value);
-  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
-  return Array.from(digest, byte => byte.toString(16).padStart(2, "0")).join("");
-}
-
-function canonicalize(value) {
-  if (Array.isArray(value)) return value.map(canonicalize);
-  if (isRecord(value)) {
-    return Object.fromEntries(Object.keys(value).sort(compareCanonicalStrings).map(key => [key, canonicalize(value[key])]));
-  }
-  return value;
-}
-
-function canonicalJson(value) {
-  return JSON.stringify(canonicalize(value));
-}
-
-async function readJsonLimited(request) {
-  const contentLength = request.headers.get("content-length");
-  if (contentLength !== null) {
-    const size = Number(contentLength);
-    if (!Number.isSafeInteger(size) || size < 0 || size > MAX_JSON_BYTES) {
-      throw Object.assign(new Error("Request too large."), { status: 413 });
-    }
-  }
-  const text = await request.text();
-  if (new TextEncoder().encode(text).byteLength > MAX_JSON_BYTES) {
-    throw Object.assign(new Error("Request too large."), { status: 413 });
-  }
-  let body;
-  try {
-    body = JSON.parse(text);
-  } catch {
-    throw Object.assign(new Error("Invalid JSON."), { status: 400 });
-  }
-  if (!isRecord(body)) throw Object.assign(new Error("A JSON object is required."), { status: 400 });
-  return body;
 }
 
 function validateRequestBody(body) {
@@ -427,7 +380,7 @@ export default {
 
     let body;
     try {
-      body = await readJsonLimited(request);
+      body = await readJsonLimited(request, MAX_JSON_BYTES);
       validateRequestBody(body);
     } catch (error) {
       const status = Number.isInteger(error?.status) ? error.status : 400;

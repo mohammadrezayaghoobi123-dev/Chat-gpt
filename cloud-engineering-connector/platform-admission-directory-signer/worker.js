@@ -1,4 +1,5 @@
-import { compareCanonicalStrings } from "../orchestrator-protocol.js";
+import { jsonError, isRecord, decodeBase64Url, encodeBase64Url, readJsonLimited } from "../platform-admission-common.js";
+import { canonicalJson, compareCanonicalStrings } from "../orchestrator-protocol.js";
 import { createTenantDirectoryAdapters } from "../identity/tenant-directory-adapter.js";
 import {
   taskAdmissionProofDigest,
@@ -14,68 +15,6 @@ const EXPECTED_KEYS = Object.freeze([
   "action", "admissionId", "idempotencyKeyDigest", "inputHash", "principalId",
   "projectId", "resourceDigest", "taskDigest", "taskId", "tenantId",
 ]);
-
-function jsonError(status, code, message) {
-  return Response.json({ error: { code, message } }, {
-    status,
-    headers: { "cache-control": "no-store", "x-content-type-options": "nosniff" },
-  });
-}
-
-function isRecord(value) {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-
-function decodeBase64Url(value, expectedLength = null) {
-  if (typeof value !== "string" || !/^[A-Za-z0-9_-]+$/.test(value) || value.length % 4 === 1) {
-    throw new TypeError("Invalid base64url.");
-  }
-  const normalized = value.replace(/-/g, "+").replace(/_/g, "/");
-  const bytes = Uint8Array.from(
-    atob(normalized + "=".repeat((4 - normalized.length % 4) % 4)),
-    character => character.charCodeAt(0),
-  );
-  if (expectedLength !== null && bytes.byteLength !== expectedLength) {
-    bytes.fill(0);
-    throw new TypeError("Invalid decoded length.");
-  }
-  return bytes;
-}
-
-function encodeBase64Url(bytes) {
-  let binary = "";
-  for (const byte of bytes) binary += String.fromCharCode(byte);
-  return btoa(binary).replace(/=/g, "").replace(/\+/g, "-").replace(/\//g, "_");
-}
-
-function canonicalJson(value) {
-  if (Array.isArray(value)) return "[" + value.map(canonicalJson).join(",") + "]";
-  if (isRecord(value)) {
-    return "{" + Object.keys(value).sort(compareCanonicalStrings).map(key =>
-      JSON.stringify(key) + ":" + canonicalJson(value[key]),
-    ).join(",") + "}";
-  }
-  if (typeof value === "number" && !Number.isFinite(value)) throw new TypeError("Invalid number.");
-  return JSON.stringify(value);
-}
-
-async function readJsonLimited(request) {
-  const contentLength = request.headers.get("content-length");
-  if (contentLength !== null) {
-    const size = Number(contentLength);
-    if (!Number.isSafeInteger(size) || size < 0 || size > MAX_JSON_BYTES) {
-      throw Object.assign(new Error("Request too large."), { status: 413 });
-    }
-  }
-  const raw = await request.text();
-  if (new TextEncoder().encode(raw).byteLength > MAX_JSON_BYTES) {
-    throw Object.assign(new Error("Request too large."), { status: 413 });
-  }
-  let body;
-  try { body = JSON.parse(raw); } catch { throw Object.assign(new Error("Invalid JSON."), { status: 400 }); }
-  if (!isRecord(body)) throw Object.assign(new Error("Object required."), { status: 400 });
-  return body;
-}
 
 function validateExpected(expected) {
   if (!isRecord(expected) ||
@@ -264,7 +203,7 @@ export default {
     }
     let body;
     try {
-      body = await readJsonLimited(request);
+      body = await readJsonLimited(request, MAX_JSON_BYTES);
       if (Object.keys(body).length !== 2 ||
           Object.keys(body).some(key => !["expected", "schedulerAssertion"].includes(key)) ||
           typeof body.schedulerAssertion !== "string") throw new TypeError("Invalid request.");

@@ -1,4 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
+import { jsonError, isRecord, decodeBase64Url, encodeBase64Url, readJsonLimited, sha256Hex } from "../platform-admission-common.js";
 import { canonicalJson, sha256Canonical } from "../orchestrator-protocol.js";
 import {
   admissionTextDigest,
@@ -25,47 +26,6 @@ const TASK_KEYS = Object.freeze([
   "taskId", "tenantId", "title", "updatedAt", "version",
 ]);
 const MAX_PENDING_INTENTS = 5_000;
-
-function jsonError(status, code, message) {
-  return Response.json({ error: { code, message } }, {
-    status,
-    headers: { "cache-control": "no-store", "x-content-type-options": "nosniff" },
-  });
-}
-
-function isRecord(value) {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-
-function decodeBase64Url(value, expectedLength = null) {
-  if (typeof value !== "string" || !/^[A-Za-z0-9_-]+$/.test(value) || value.length % 4 === 1) {
-    throw new TypeError("Invalid base64url.");
-  }
-  const normalized = value.replace(/-/g, "+").replace(/_/g, "/");
-  const bytes = Uint8Array.from(
-    atob(normalized + "=".repeat((4 - normalized.length % 4) % 4)),
-    character => character.charCodeAt(0),
-  );
-  if (expectedLength !== null && bytes.byteLength !== expectedLength) {
-    bytes.fill(0);
-    throw new TypeError("Invalid decoded length.");
-  }
-  return bytes;
-}
-
-function encodeBase64Url(bytes) {
-  let binary = "";
-  for (const byte of bytes) binary += String.fromCharCode(byte);
-  return btoa(binary).replace(/=/g, "").replace(/\+/g, "-").replace(/\//g, "_");
-}
-
-async function sha256Hex(value) {
-  const digest = new Uint8Array(await crypto.subtle.digest(
-    "SHA-256",
-    typeof value === "string" ? new TextEncoder().encode(value) : value,
-  ));
-  return Array.from(digest, byte => byte.toString(16).padStart(2, "0")).join("");
-}
 
 function parseGrantClaims(token) {
   const parts = typeof token === "string" ? token.split(".") : [];
@@ -421,24 +381,6 @@ export class AdmissionIntentQueue extends DurableObject {
   }
 }
 
-async function readJsonLimited(request) {
-  const length = request.headers.get("content-length");
-  if (length !== null) {
-    const size = Number(length);
-    if (!Number.isSafeInteger(size) || size < 0 || size > MAX_JSON_BYTES) {
-      throw Object.assign(new Error("Request too large."), { status: 413 });
-    }
-  }
-  const text = await request.text();
-  if (new TextEncoder().encode(text).byteLength > MAX_JSON_BYTES) {
-    throw Object.assign(new Error("Request too large."), { status: 413 });
-  }
-  let body;
-  try { body = JSON.parse(text); } catch { throw Object.assign(new Error("Invalid JSON."), { status: 400 }); }
-  if (!isRecord(body)) throw Object.assign(new Error("Object required."), { status: 400 });
-  return body;
-}
-
 async function verifyIntake(request, body, env) {
   const secret = env?.PLATFORM_ADMISSION_INTAKE_SECRET;
   const timestamp = request.headers.get("x-platform-admission-intake-timestamp");
@@ -654,7 +596,7 @@ export default {
     }
     let body;
     try {
-      body = await readJsonLimited(request);
+      body = await readJsonLimited(request, MAX_JSON_BYTES);
       if (Object.keys(body).length !== 1 || !Object.prototype.hasOwnProperty.call(body, "intent")) {
         throw Object.assign(new Error("Invalid intent envelope."), { status: 400 });
       }

@@ -1,5 +1,5 @@
 import { TASK_STATES } from "./orchestrator-core.js";
-import { canonicalJson, compareCanonicalStrings, sha256Canonical } from "./orchestrator-protocol.js";
+import { canonicalJson, sha256Canonical } from "./orchestrator-protocol.js";
 
 const IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/;
 const KEY_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
@@ -33,6 +33,13 @@ const DIRECTORY_PROOF_KEYS = Object.freeze([
   "principalId", "projectId",
   "requestDigest", "resourceDigest", "taskDigest", "tenantId", "v",
 ]);
+
+// Match Array.prototype.sort()'s default UTF-16 code-unit ordering so
+// canonical key ordering stays byte-compatible with canonicalJson().
+function compareCanonicalStrings(left, right) {
+  if (typeof left !== "string" || typeof right !== "string") throw reject();
+  return left < right ? -1 : left > right ? 1 : 0;
+}
 
 function reject() {
   return Object.assign(new Error("Task admission grant rejected."), {

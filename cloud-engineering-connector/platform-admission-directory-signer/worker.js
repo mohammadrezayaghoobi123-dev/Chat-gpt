@@ -56,7 +56,9 @@ function loadDirectorySigningKey(env, nowMs) {
       Object.entries(statuses).some(([key, entry]) =>
         !isRecord(entry) ||
         (entry.status === "active" && Object.keys(entry).length !== 1) ||
-        (entry.status === "revoked" && Object.keys(entry).length !== 2) ||
+        (entry.status === "revoked" &&
+          (Object.keys(entry).length !== 2 ||
+           !Number.isSafeInteger(entry.revokedAt) || entry.revokedAt <= 0)) ||
         (entry.status === "verify_only" &&
           (Object.keys(entry).length !== 2 ||
            !Number.isSafeInteger(entry.verifyOnlyUntil) ||

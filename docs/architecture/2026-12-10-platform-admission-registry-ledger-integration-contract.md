@@ -142,7 +142,7 @@ The canonical request and all subsequent receipts must carry this immutable link
 | `operationId` | TenantRegistry / TenantDirectory immutable operation | One operation; no remapping |
 | `outboxId` | TenantDirectory Registry outbox | One outbox row |
 | `attemptNumber` | Immutable Registry operation attempt | Exact attempt, not Task retry count |
-| `requestDigest` | Immutable Registry operation/attempt payload digest | 64 lowercase-hex digest under current v15 semantics |
+| `registryOperationDigest` | Immutable Registry operation/attempt payload digest (`input.requestDigest` under current v15 code) | 64 lowercase-hex digest; never aliases the Platform Task Admission request digest |
 | `registryAcceptanceReceiptDigest` | TenantRegistry authoritative admission receipt/change receipt | Binds accepted operation root |
 | `claimRequestId` | Active TenantDirectory claim | Exact current claim request |
 | `claimPrincipal` | Verified fixed service principal | Must equal `orchestrator-ledger` under current policy |
@@ -151,6 +151,22 @@ The canonical request and all subsequent receipts must carry this immutable link
 | `claimLeaseUntil` | TenantDirectory server-derived active claim | Exact bounded lease evidence |
 
 A canonical linkage digest is computed from the versioned, canonical encoding of this full object. Reuse the repository's existing canonicalization primitive; no second JSON canonicalizer is introduced.
+
+### 4.1 Digest domains are distinct and never interchangeable
+
+The current source uses the generic field name `requestDigest` in more than one bounded context. The integrated contract MUST give these digest domains explicit, non-aliasing names:
+
+| Canonical field | What it hashes | Owner |
+|---|---|---|
+| `registryOperationDigest` | TenantDirectory Registry operation/attempt payload; current v15 runtime value is `input.requestDigest` | TenantDirectory Registry |
+| `taskAdmissionRequestDigest` | Full ADR-003 canonical Task Admission request (principal, tenant, project, task, action, resource digest, Task digest, input hash, idempotency digest, admission identity, and Registry linkage digest) | Platform Admission contract |
+| `taskDigest` | Canonical Task payload excluding transport-only fields | Scheduler / Ledger canonical Task contract |
+| `registryLinkageDigest` | Versioned canonical full Registry linkage object, including `registryOperationDigest` and active claim identity | Registry integration contract |
+| `grantDigest` | Exact signed final Platform Admission Grant bytes | OrchestratorLedger |
+
+The generic `requestDigest` in the existing TenantDirectory API maps only to `registryOperationDigest`. The generic `requestDigest` in the earlier ADR-003 prose maps to `taskAdmissionRequestDigest`. The integrated wire format must serialize the explicit field names above and version the contract; it must never copy one value into another field or silently compare digests from different domains.
+
+The TenantDirectory Policy Receipt binds both `registryOperationDigest` and `registryLinkageDigest`, and the same canonical task-admission request is independently bound by `taskAdmissionRequestDigest`. The final Platform Admission Grant signs all digest fields and both proof digests. Ledger recomputes each digest from its owning immutable object before consuming the Grant. Registry terminal receipts and ACK receipts carry the same explicit names, so a valid Task digest cannot substitute for a Registry operation digest or vice versa.
 
 **Generation domains remain separate:** Registry `claimGeneration` is not OrchestratorLedger Task execution or review `leaseGeneration`. The two fields cannot be aliased, copied, or compared as if they shared one counter.
 
@@ -165,9 +181,9 @@ A canonical linkage digest is computed from the versioned, canonical encoding of
 
 ### Phase B — Approved Architecture B proofs and final Grant
 
-5. Platform Scheduler creates an Ed25519 Scheduler Assertion for the exact canonical request + Registry linkage digest. Issuer/audience/operation remain the ADR-003 contract (`platform-scheduler` → `platform-admission-signer`, `issueTaskAdmission`).
-6. TenantDirectory independently evaluates current membership/project policy and signs an allow-only Policy Decision Receipt for the exact same request/linkage digest (`tenant-directory` → `platform-admission-signer`). The receipt binds membership version, policy scope epoch, rule version, decision ID and relevant task/resource digests.
-7. The **independent Platform Admission Signer** verifies both proofs, key status, exact scope equality, expiry, replay and issuance idempotency. It returns a short-lived Grant with issuer `platform-admission-signer`, audience `orchestrator-ledger`, both proof digests, Registry linkage digest, claim identity/generation and signer keyset version.
+5. Platform Scheduler creates an Ed25519 Scheduler Assertion for the exact canonical request, explicitly binding `taskAdmissionRequestDigest`, `registryOperationDigest`, `taskDigest`, and `registryLinkageDigest`. Issuer/audience/operation remain the ADR-003 contract (`platform-scheduler` → `platform-admission-signer`, `issueTaskAdmission`).
+6. TenantDirectory independently evaluates current membership/project policy and signs an allow-only Policy Decision Receipt for the exact same request/linkage digest, explicitly binding `registryOperationDigest`, `taskAdmissionRequestDigest`, `taskDigest`, and `registryLinkageDigest` (`tenant-directory` → `platform-admission-signer`). The receipt binds membership version, policy scope epoch, rule version, decision ID and relevant task/resource digests.
+7. The **independent Platform Admission Signer** verifies both proofs, key status, exact scope equality, expiry, replay and issuance idempotency. It returns a short-lived Grant with issuer `platform-admission-signer`, audience `orchestrator-ledger`, both proof digests, `registryOperationDigest`, `taskAdmissionRequestDigest`, `taskDigest`, `registryLinkageDigest`, claim identity/generation and signer keyset version.
 8. The Signer issuance registry provides deterministic same-ID/same-digest retry and rejects same-ID/different-digest, reused proof JTI, expired grant replay and keyset rollback. Ownership of Scheduler/Directory proof JTI consumption and Grant JTI consumption is singular per token; there must be no double consumption across separate authorities.
 
 ### Phase C — Ledger atomic admission

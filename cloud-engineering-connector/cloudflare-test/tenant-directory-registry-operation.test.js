@@ -612,8 +612,10 @@ describe("TenantDirectory Registry Outbox service-owned claim contract", () => {
     });
     const row = await runInDurableObject(stub, instance => instance.ctx.storage.sql.exec(
       "SELECT delivery_state, claim_generation, attempt_count, claim_request_id, claim_principal, lease_until, " +
-      "(SELECT COUNT(*) FROM tenant_directory_registry_operation_claim_events WHERE outbox_id=?) AS claim_events " +
+      "(SELECT COUNT(*) FROM tenant_directory_registry_operation_claim_events WHERE outbox_id=?) AS claim_events, " +
+      "(SELECT request_digest FROM tenant_directory_registry_operation_claim_events WHERE outbox_id=? ORDER BY claim_generation DESC LIMIT 1) AS claim_event_digest " +
       "FROM tenant_directory_registry_operation_outbox WHERE outbox_id=?",
+      input.outboxId,
       input.outboxId,
       input.outboxId,
     ).toArray()[0]);
@@ -621,6 +623,7 @@ describe("TenantDirectory Registry Outbox service-owned claim contract", () => {
       delivery_state: "LEASED", claim_generation: 1, attempt_count: 1,
       claim_request_id: input.claimRequestId, claim_principal: "orchestrator-ledger", lease_until: first.leaseUntil,
       claim_events: 1,
+      claim_event_digest: prepared.requestDigest,
     });
   });
 
@@ -681,6 +684,34 @@ describe("TenantDirectory Registry Outbox service-owned claim contract", () => {
       claim_request_id: secondInput.claimRequestId, claim_principal: "orchestrator-ledger",
       claim_generation: 2, attempt_count: 2, lease_until: second.leaseUntil,
     });
+
+    const staleNow = second.leaseUntil + 1;
+    const staleReplay = await runInDurableObject(stub, async instance => {
+      const originalNow = Date.now; Date.now = () => staleNow;
+      try { return await instance.claimRegistryOperationOutbox(firstInput); }
+      finally { Date.now = originalNow; }
+    });
+    expect(staleReplay).toMatchObject({
+      claimed: false,
+      reason: "REGISTRY_OUTBOX_CLAIM_REQUEST_REUSED",
+      claimGeneration: 2,
+    });
+    const finalState = await runInDurableObject(stub, instance => ({
+      row: instance.ctx.storage.sql.exec(
+        "SELECT claim_request_id, claim_generation, attempt_count FROM tenant_directory_registry_operation_outbox WHERE outbox_id=?",
+        secondInput.outboxId,
+      ).toArray()[0],
+      events: instance.ctx.storage.sql.exec(
+        "SELECT claim_generation, claim_request_id, request_digest FROM tenant_directory_registry_operation_claim_events WHERE outbox_id=? ORDER BY claim_generation",
+        secondInput.outboxId,
+      ).toArray(),
+    }));
+    expect(finalState.row).toMatchObject({
+      claim_request_id: secondInput.claimRequestId, claim_generation: 2, attempt_count: 2,
+    });
+    expect(finalState.events).toHaveLength(2);
+    expect(finalState.events.map(event => Number(event.claim_generation))).toEqual([1, 2]);
+    expect(finalState.events.every(event => event.request_digest === prepared.requestDigest)).toBe(true);
   });
 
   it("fails closed on tenant, digest, operation, outbox, claim-request, and assertion substitution", async () => {
@@ -712,4 +743,36 @@ describe("TenantDirectory Registry Outbox service-owned claim contract", () => {
     ).toArray()[0]);
     expect(row).toMatchObject({ delivery_state: "READY", claim_generation: 0, attempt_count: 0, claim_events: 0 });
   });
+
+  it("serializes concurrent competing claim requests to exactly one active generation", async () => {
+    const tenantId = "tenant-registry-outbox-concurrent";
+    const { stub, keyPair } = await prepareDirectory(tenantId);
+    const prepared = await makeRegistryPermit({ keyPair, tenantId });
+    const accepted = await stub.acceptRegistryOperation({ permit: prepared.permit, operationPayload: prepared.operationPayload });
+    const firstInput = await makeRegistryOutboxClaim(prepared, {
+      outboxId: accepted.outboxId, claimRequestId: "claim-request-concurrent-a",
+    });
+    const secondInput = await makeRegistryOutboxClaim(prepared, {
+      outboxId: accepted.outboxId, claimRequestId: "claim-request-concurrent-b",
+    });
+    const results = await Promise.all([
+      stub.claimRegistryOperationOutbox(firstInput),
+      stub.claimRegistryOperationOutbox(secondInput),
+    ]);
+    expect(results.filter(result => result.claimed === true)).toHaveLength(1);
+    expect(results.filter(result => result.claimed === false)).toHaveLength(1);
+    const state = await runInDurableObject(stub, instance => ({
+      row: instance.ctx.storage.sql.exec(
+        "SELECT delivery_state, claim_generation, attempt_count FROM tenant_directory_registry_operation_outbox WHERE outbox_id=?",
+        accepted.outboxId,
+      ).toArray()[0],
+      events: Number(instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM tenant_directory_registry_operation_claim_events WHERE outbox_id=?",
+        accepted.outboxId,
+      ).one().count),
+    }));
+    expect(state.row).toMatchObject({ delivery_state: "LEASED", claim_generation: 1, attempt_count: 1 });
+    expect(state.events).toBe(1);
+  });
+
 });

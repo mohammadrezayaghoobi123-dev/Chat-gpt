@@ -1718,7 +1718,8 @@ export class TenantDirectory extends DurableObject {
       ...(!registryOutboxColumnsBeforeV14.includes("claim_principal")
         ? ["ALTER TABLE tenant_directory_registry_operation_outbox ADD COLUMN claim_principal TEXT"] : []),
       "DROP TRIGGER IF EXISTS tenant_directory_registry_operation_outbox_update_guard",
-      "UPDATE tenant_directory_registry_operation_outbox SET delivery_state='OPERATOR_HOLD', lease_until=NULL, last_error_code='CLAIM_OWNER_UNVERIFIED', updated_at=MAX(updated_at, created_at) WHERE delivery_state='LEASED'",
+      // Leave legacy LEASED rows untouched here. Schema v15 owns their atomic
+      // PRE_QUARANTINE snapshot and quarantine transition; v14 must not erase the lease first.
       registryClaimEventsTableSql({ includeJti: false }).replace("CREATE TABLE ", "CREATE TABLE IF NOT EXISTS "),
       ...(!registryClaimEventTableBeforeV14 || registryClaimEventColumnsBeforeV14.includes("request_digest")
         ? [] : ["ALTER TABLE tenant_directory_registry_operation_claim_events ADD COLUMN request_digest TEXT"]),

@@ -445,6 +445,9 @@ describe("TenantDirectory schema v15 reconciliation", () => {
       claimEvents: Number(instance.ctx.storage.sql.exec(
         "SELECT COUNT(*) AS count FROM sqlite_master WHERE type='table' AND name='tenant_directory_registry_operation_claim_events'",
       ).one().count),
+      claimEventRows: Number(instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM tenant_directory_registry_operation_claim_events",
+      ).one().count),
       quarantineSnapshots: Number(instance.ctx.storage.sql.exec(
         "SELECT COUNT(*) AS count FROM sqlite_master WHERE type='table' AND name='tenant_directory_registry_claim_migration_quarantine'",
       ).one().count),
@@ -455,8 +458,10 @@ describe("TenantDirectory schema v15 reconciliation", () => {
     }));
     expect(rolledBack.version).toBe(14);
     expect(rolledBack.outboxColumns).not.toContain("claim_principal");
-    // The v15 event table and quarantine evidence must roll back together.
-    expect(rolledBack.claimEvents).toBe(0);
+    // The committed v14 migration owns the empty event table; the failed v15
+    // transaction must leave it empty and must not persist quarantine evidence.
+    expect(rolledBack.claimEvents).toBe(1);
+    expect(rolledBack.claimEventRows).toBe(0);
     expect(rolledBack.quarantineSnapshots).toBe(0);
     expect(rolledBack.row.delivery_state).toBe("LEASED");
     expect(rolledBack.row.claim_request_id).toBe("claim-request-legacy-631");

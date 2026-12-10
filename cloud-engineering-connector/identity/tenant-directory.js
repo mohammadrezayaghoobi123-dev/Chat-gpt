@@ -425,9 +425,13 @@ function applyTenantDirectorySchemaMigration(ctx, version, statements) {
 
 
 function registryClaimEventProvenanceInvalidSql(alias = "e") {
+  const validDigest =
+    alias + ".request_digest IS NOT NULL AND length(" + alias + ".request_digest)=64 AND " +
+    alias + ".request_digest NOT GLOB '*[^0-9a-f]*'";
   const completeProof =
     alias + ".claim_principal='orchestrator-ledger' AND " +
     alias + ".claim_assertion_jti IS NOT NULL AND length(" + alias + ".claim_assertion_jti) BETWEEN 1 AND 128 AND " +
+    validDigest + " AND " +
     "EXISTS(SELECT 1 FROM tenant_directory_registry_operations r " +
     "JOIN tenant_directory_registry_operation_attempts a ON a.operation_id=r.operation_id " +
     "AND a.attempt_number=" + alias + ".attempt_number " +
@@ -435,8 +439,10 @@ function registryClaimEventProvenanceInvalidSql(alias = "e") {
     "AND r.environment=" + alias + ".environment AND r.request_digest=" + alias + ".request_digest " +
     "AND a.tenant_id=" + alias + ".tenant_id AND a.environment=" + alias + ".environment " +
     "AND a.request_digest=" + alias + ".request_digest)";
-  return alias + ".request_digest IS NULL OR length(" + alias + ".request_digest)<>64 OR " +
-    alias + ".request_digest GLOB '*[^0-9a-f]*' OR " +
+  const malformedPresentDigest =
+    "(" + alias + ".request_digest IS NOT NULL AND (length(" + alias + ".request_digest)<>64 OR " +
+    alias + ".request_digest GLOB '*[^0-9a-f]*'))";
+  return malformedPresentDigest + " OR " +
     alias + ".provenance_status NOT IN ('LEGACY_UNVERIFIED','VERIFIED_V16') OR " +
     alias + ".provenance_status IS NULL OR " +
     "((" + completeProof + ") AND " + alias + ".provenance_status<>'VERIFIED_V16') OR " +
@@ -761,7 +767,7 @@ function applyTenantDirectoryRegistrySchemaMigrationV15(ctx) {
     const requiredEventColumns = ["request_digest", "claim_assertion_jti", "claim_principal", "claim_generation"];
     const invalidEventDigests = Number(sql.exec(
       "SELECT COUNT(*) AS count FROM tenant_directory_registry_operation_claim_events " +
-      "WHERE request_digest IS NULL OR length(request_digest)<>64 OR request_digest GLOB '*[^0-9a-f]*'",
+      "WHERE request_digest IS NOT NULL AND (length(request_digest)<>64 OR request_digest GLOB '*[^0-9a-f]*')",
     ).one().count);
     const invalidActiveClaims = Number(sql.exec(
       "SELECT COUNT(*) AS count FROM tenant_directory_registry_operation_outbox " +
@@ -1724,7 +1730,6 @@ export class TenantDirectory extends DurableObject {
       ...(!registryClaimEventTableBeforeV14 || registryClaimEventColumnsBeforeV14.includes("request_digest")
         ? [] : ["ALTER TABLE tenant_directory_registry_operation_claim_events ADD COLUMN request_digest TEXT"]),
       "DROP TRIGGER IF EXISTS tenant_directory_registry_operation_claim_events_no_update",
-      "UPDATE tenant_directory_registry_operation_claim_events SET request_digest=(SELECT request_digest FROM tenant_directory_registry_operations r WHERE r.operation_id=tenant_directory_registry_operation_claim_events.operation_id) WHERE request_digest IS NULL",
       "CREATE UNIQUE INDEX IF NOT EXISTS tenant_directory_registry_claim_events_by_request ON tenant_directory_registry_operation_claim_events(outbox_id, claim_request_id)",
       ...appendOnlyTableTriggers("tenant_directory_registry_operation_claim_events", "TENANT_DIRECTORY_REGISTRY_CLAIM_EVENT_APPEND_ONLY"),
       uniqueInsertTrigger(
@@ -1776,7 +1781,7 @@ export class TenantDirectory extends DurableObject {
     const invalidRegistryClaimEvents = hasClaimEventTable && registryClaimEventColumns.includes("request_digest")
       ? Number(sql.exec(
           "SELECT COUNT(*) AS count FROM tenant_directory_registry_operation_claim_events " +
-          "WHERE request_digest IS NULL OR length(request_digest)<>64 OR request_digest GLOB '*[^0-9a-f]*'"
+          "WHERE request_digest IS NOT NULL AND (length(request_digest)<>64 OR request_digest GLOB '*[^0-9a-f]*')"
         ).one().count)
       : 1;
     const invalidRegistryClaimProvenance = hasClaimEventTable && registryClaimEventColumns.includes("provenance_status")

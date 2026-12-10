@@ -314,6 +314,55 @@ describe("TenantRegistry permit admission fence", () => {
     });
   });
 
+  it("returns a canonical digest for the authoritative immutable admission receipt", async () => {
+    const stub = env.TENANT_REGISTRY.get(env.TENANT_REGISTRY.idFromName("permit-acceptance-receipt"));
+    await setupTenant(stub, "tenant-permit-receipt-001");
+    const accepted = await reserve(stub, { tenantId: "tenant-permit-receipt-001" });
+
+    const receipt = await stub.getPermitAdmissionAcceptanceReceipt({
+      tenantId: "tenant-permit-receipt-001",
+      operationId: accepted.operationId,
+      requestDigest,
+    });
+    expect(receipt).toMatchObject({
+      found: true,
+      valid: true,
+      type: "tenant-registry.permit-admission.acceptance",
+      admissionId: "pa-" + accepted.operationId.slice(3),
+      tenantId: "tenant-permit-receipt-001",
+      environment: "staging",
+      operationId: accepted.operationId,
+      projectId: "project-001",
+      taskId: "task-001",
+      attemptNumber: 1,
+      registryOperationDigest: requestDigest,
+    });
+    expect(receipt.acceptanceReceiptDigest).toMatch(/^[a-f0-9]{64}$/);
+
+    const replay = await stub.getPermitAdmissionAcceptanceReceipt({
+      tenantId: "tenant-permit-receipt-001",
+      operationId: accepted.operationId,
+      requestDigest,
+    });
+    expect(replay.acceptanceReceiptDigest).toBe(receipt.acceptanceReceiptDigest);
+
+    const substituted = await stub.getPermitAdmissionAcceptanceReceipt({
+      tenantId: "tenant-permit-receipt-001",
+      operationId: accepted.operationId,
+      requestDigest: "e".repeat(64),
+    });
+    expect(substituted).toMatchObject({
+      found: true,
+      valid: false,
+      reason: "TENANT_REGISTRY_ACCEPTANCE_RECEIPT_INVALID",
+    });
+    expect(await admissionCounts(stub, "tenant-permit-receipt-001")).toMatchObject({
+      roots: 1,
+      receipts: 1,
+      locks: 1,
+    });
+  });
+
   it("rejects new permit admission after the tenant enters suspending", async () => {
     const stub = env.TENANT_REGISTRY.get(env.TENANT_REGISTRY.idFromName("permit-suspending-denied"));
     await setupTenant(stub, "tenant-permit-002");

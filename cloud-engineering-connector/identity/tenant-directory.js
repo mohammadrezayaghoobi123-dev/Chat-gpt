@@ -424,6 +424,23 @@ function applyTenantDirectorySchemaMigration(ctx, version, statements) {
 
 
 
+function registryClaimEventProvenanceInvalidSql(alias = "e") {
+  return alias + ".provenance_status NOT IN ('LEGACY_UNVERIFIED','VERIFIED_V16') OR " +
+    alias + ".provenance_status IS NULL OR (" +
+    alias + ".claim_principal='orchestrator-ledger' AND " +
+    alias + ".claim_assertion_jti IS NOT NULL AND length(" + alias + ".claim_assertion_jti) BETWEEN 1 AND 128 AND " +
+    alias + ".request_digest IS NOT NULL AND length(" + alias + ".request_digest)=64 AND " +
+    alias + ".request_digest NOT GLOB '*[^0-9a-f]*' AND " +
+    "EXISTS(SELECT 1 FROM tenant_directory_registry_operations r " +
+    "JOIN tenant_directory_registry_operation_attempts a ON a.operation_id=r.operation_id " +
+    "AND a.attempt_number=" + alias + ".attempt_number " +
+    "WHERE r.operation_id=" + alias + ".operation_id AND r.tenant_id=" + alias + ".tenant_id " +
+    "AND r.environment=" + alias + ".environment AND r.request_digest=" + alias + ".request_digest " +
+    "AND a.tenant_id=" + alias + ".tenant_id AND a.environment=" + alias + ".environment " +
+    "AND a.request_digest=" + alias + ".request_digest) AND " +
+    alias + ".provenance_status<>'VERIFIED_V16')";
+}
+
 function registryClaimEventsTableSql({ includeJti }) {
   return "CREATE TABLE tenant_directory_registry_operation_claim_events (" +
     "claim_event_id TEXT PRIMARY KEY, outbox_id TEXT NOT NULL, operation_id TEXT NOT NULL, attempt_number INTEGER NOT NULL, " +
@@ -854,8 +871,8 @@ function applyTenantDirectoryRegistrySchemaMigrationV16(ctx) {
       "TENANT_DIRECTORY_REGISTRY_CLAIM_QUARANTINE_CONFLICT",
     ));
     const invalidProvenance = Number(sql.exec(
-      "SELECT COUNT(*) AS count FROM tenant_directory_registry_operation_claim_events " +
-      "WHERE provenance_status NOT IN ('LEGACY_UNVERIFIED','VERIFIED_V16') OR provenance_status IS NULL",
+      "SELECT COUNT(*) AS count FROM tenant_directory_registry_operation_claim_events e WHERE " +
+      registryClaimEventProvenanceInvalidSql("e"),
     ).one().count);
     const quarantineTriggers = sql.exec(
       "SELECT name FROM sqlite_master WHERE type='trigger' AND name IN (" +
@@ -1764,8 +1781,8 @@ export class TenantDirectory extends DurableObject {
       : 1;
     const invalidRegistryClaimProvenance = hasClaimEventTable && registryClaimEventColumns.includes("provenance_status")
       ? Number(sql.exec(
-          "SELECT COUNT(*) AS count FROM tenant_directory_registry_operation_claim_events " +
-          "WHERE provenance_status NOT IN ('LEGACY_UNVERIFIED','VERIFIED_V16') OR provenance_status IS NULL"
+          "SELECT COUNT(*) AS count FROM tenant_directory_registry_operation_claim_events e WHERE " +
+          registryClaimEventProvenanceInvalidSql("e")
         ).one().count)
       : 1;
     const invalidActiveRegistryClaims = hasRequiredV15OutboxColumns && hasRequiredV15EventColumns && hasClaimEventTable
@@ -2594,7 +2611,8 @@ export class TenantDirectory extends DurableObject {
       sql.exec("PRAGMA table_info(tenant_directory_registry_operation_claim_events)").toArray().some(column => column.name === "request_digest") &&
       sql.exec("PRAGMA table_info(tenant_directory_registry_operation_claim_events)").toArray().some(column => column.name === "claim_assertion_jti") &&
       sql.exec("PRAGMA table_info(tenant_directory_registry_operation_claim_events)").toArray().some(column => column.name === "provenance_status") &&
-      Number(sql.exec("SELECT COUNT(*) AS count FROM tenant_directory_registry_operation_claim_events WHERE request_digest IS NULL OR length(request_digest)<>64 OR request_digest GLOB '*[^0-9a-f]*' OR provenance_status NOT IN ('LEGACY_UNVERIFIED','VERIFIED_V16') OR provenance_status IS NULL").one().count) === 0 &&
+      Number(sql.exec("SELECT COUNT(*) AS count FROM tenant_directory_registry_operation_claim_events e WHERE " +
+        registryClaimEventProvenanceInvalidSql("e")).one().count) === 0 &&
       registryOperationTables.every(name =>
         sql.exec("SELECT 1 AS present FROM sqlite_master WHERE type='table' AND name=?", name).toArray().length === 1) &&
       registryOperationTriggers.every(name =>

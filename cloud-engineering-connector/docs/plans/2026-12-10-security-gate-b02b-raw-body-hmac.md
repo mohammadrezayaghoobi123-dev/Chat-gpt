@@ -33,8 +33,8 @@
 - Existing test loader: `cloud-engineering-connector/test/cloudflare-workers-loader.js`
 
 **Interfaces:**
-- Export: `async function verifyGitHubWebhookSignature({ rawBody, signatureHeader, secret })`
-- Inputs: `rawBody` is a `Uint8Array` of the exact request-body bytes; `signatureHeader` is the unmodified header string; `secret` is the configured shared-secret string.
+- Export: `async function verifyGitHubWebhookSignature(input)`
+- Input: a non-array object with `rawBody` (`Uint8Array` of the exact request-body bytes), `signatureHeader` (the unmodified header string), and `secret` (the configured shared-secret string).
 - Output: `true` only when the header is canonical and Web Crypto verifies the HMAC-SHA256; otherwise `false`.
 - Consumes: the Workers-compatible global `crypto.subtle`; no repository state or network access.
 - No caller is added in this task.
@@ -53,9 +53,10 @@ Cover:
 7. An empty secret returns `false`.
 8. A multi-byte UTF-8 payload verifies only when the original encoded bytes are supplied.
 9. A non-zero-offset `Uint8Array.subarray()` verifies the selected view bytes, not the entire backing buffer.
-12. Mutating the caller's original array immediately after invoking the verifier does not change the snapshot being authenticated.
 10. Absent, null, array, and primitive argument containers return `false`.
-11. The result is a boolean and does not contain the body, secret, or signature material.
+11. An argument object with a throwing property getter returns `false` without leaking the thrown message.
+12. Mutating the caller's original array immediately after invoking the verifier does not change the snapshot being authenticated.
+13. The result is a boolean and does not contain the body, secret, or signature material.
 
 - [ ] **Step 2: Verify the relevant failure**
 

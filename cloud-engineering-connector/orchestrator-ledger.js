@@ -57,11 +57,11 @@ function observeAdmissionKeysetHighWater(sql, keysetVersion, keysetFingerprint, 
 
 function hasExpectedAdmissionKeysetTriggers(sql) {
   const expected = new Map([
-    ["orchestrator_admission_keyset_monotonic",
+    ["orchestrator_admission_keyset_high_water_monotonic",
       "create trigger orchestrator_admission_keyset_high_water_monotonic before update on orchestrator_admission_keyset_high_water when new.singleton_id != old.singleton_id or new.keyset_version <= old.keyset_version begin select raise(abort, 'admission keyset high-water version must increase'); end"],
-    ["orchestrator_admission_keyset_no_delete",
+    ["orchestrator_admission_keyset_high_water_no_delete",
       "create trigger orchestrator_admission_keyset_high_water_no_delete before delete on orchestrator_admission_keyset_high_water begin select raise(abort, 'admission keyset high-water is immutable'); end"],
-    ["orchestrator_admission_keyset_no_replace",
+    ["orchestrator_admission_keyset_high_water_no_replace",
       "create trigger orchestrator_admission_keyset_high_water_no_replace before insert on orchestrator_admission_keyset_high_water when exists (select 1 from orchestrator_admission_keyset_high_water where singleton_id = new.singleton_id) begin select raise(abort, 'admission keyset high-water cannot be replaced'); end"],
   ]);
   const rows = sql.exec(

@@ -247,6 +247,33 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
     });
   });
 
+  it("serializes concurrent identical admissions into one Task, Receipt, Claim Candidate, and Outbox event", async () => {
+    const fixture = await makeAdmissionFixture();
+    const ledger = ledgerFor("admission-keyset-concurrent-identical-" + crypto.randomUUID());
+    await runInDurableObject(ledger, async instance => {
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
+
+      const results = await Promise.all([
+        createTask(instance, fixture),
+        createTask(instance, fixture),
+      ]);
+
+      expect(results.filter(result => result.created === true)).toHaveLength(1);
+      expect(results.filter(result => result.replay === true)).toHaveLength(1);
+      expect(tableCount(instance, "orchestrator_tasks")).toBe(1);
+      expect(tableCount(instance, "orchestrator_task_admission_receipts")).toBe(1);
+      expect(tableCount(instance, "orchestrator_claim_candidates")).toBe(1);
+      expect(Number(instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_outbox_events WHERE event_type = 'task.admitted'",
+      ).one().count)).toBe(1);
+      expect(tableCount(instance, "orchestrator_admission_keyset_high_water")).toBe(1);
+      expect(instance.ctx.storage.sql.exec(
+        "SELECT keyset_version FROM orchestrator_admission_keyset_high_water WHERE singleton_id = 1",
+      ).one().keyset_version).toBe(1);
+    });
+  });
+
   it("does not advance the durable keyset high-water mark for an invalid Grant", async () => {
     const fixture = await makeAdmissionFixture();
     const grantParts = fixture.grant.split(".");

@@ -165,6 +165,43 @@ describe("TenantDirectory schema v15 reconciliation", () => {
     ).rejects.toMatchObject({ code: "TENANT_DIRECTORY_SCHEMA_CORRUPT" });
   });
 
+  it("rejects a mixed v14 claim layout without advancing the schema marker", async () => {
+    const stub = await directoryFor("tenant-v15-unknown-mixed-shape");
+    await runInDurableObject(stub, instance => {
+      const sql = instance.ctx.storage.sql;
+      // This hybrid combines PR #618's persisted principal with PR #631's
+      // outbox digest/JTI, but has no append-only event table. It matches
+      // neither audited v14 contract and must fail closed before DDL.
+      sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_claim_migration_quarantine_no_update");
+      sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_claim_migration_quarantine_no_delete");
+      sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_claim_migration_quarantine_no_replace");
+      sql.exec("DROP TABLE tenant_directory_registry_claim_migration_quarantine");
+      sql.exec("DROP TABLE tenant_directory_registry_operation_claim_events");
+      sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version IN (15, 16)");
+    });
+
+    const before = await schemaState(stub);
+    expect(before.version).toBe(14);
+    expect(before.outboxColumns).toEqual(expect.arrayContaining([
+      "claim_request_id",
+      "claim_request_digest",
+      "claim_assertion_jti",
+      "claim_principal",
+    ]));
+    expect(before.claimEvents).toBe(0);
+    expect(before.quarantineSnapshots).toBe(0);
+
+    await expect(
+      runInDurableObject(stub, instance => instance.ensureSchema()),
+    ).rejects.toMatchObject({ code: "TENANT_DIRECTORY_SCHEMA_CORRUPT" });
+
+    const after = await schemaState(stub);
+    expect(after.version).toBe(14);
+    expect(after.claimEvents).toBe(0);
+    expect(after.quarantineSnapshots).toBe(0);
+    expect(after.outboxColumns).toEqual(before.outboxColumns);
+  });
+
   it("normalizes the PR #631 v14 shape without inventing claim provenance and records its quarantine snapshot", async () => {
     const stub = await directoryFor("tenant-v15-631-shape");
     await runInDurableObject(stub, instance => {

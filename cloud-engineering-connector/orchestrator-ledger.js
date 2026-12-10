@@ -54,6 +54,33 @@ function observeAdmissionKeysetHighWater(sql, keysetVersion, keysetFingerprint, 
     advanced?.keyset_fingerprint === keysetFingerprint;
 }
 
+
+function hasExpectedAdmissionKeysetTriggers(sql) {
+  const expected = new Map([
+    ["orchestrator_admission_keyset_monotonic",
+      "create trigger orchestrator_admission_keyset_high_water_monotonic before update on orchestrator_admission_keyset_high_water when new.singleton_id != old.singleton_id or new.keyset_version <= old.keyset_version begin select raise(abort, 'admission keyset high-water version must increase'); end"],
+    ["orchestrator_admission_keyset_no_delete",
+      "create trigger orchestrator_admission_keyset_high_water_no_delete before delete on orchestrator_admission_keyset_high_water begin select raise(abort, 'admission keyset high-water is immutable'); end"],
+    ["orchestrator_admission_keyset_no_replace",
+      "create trigger orchestrator_admission_keyset_high_water_no_replace before insert on orchestrator_admission_keyset_high_water when exists (select 1 from orchestrator_admission_keyset_high_water where singleton_id = new.singleton_id) begin select raise(abort, 'admission keyset high-water cannot be replaced'); end"],
+  ]);
+  const rows = sql.exec(
+    "SELECT name, sql FROM sqlite_master WHERE type='trigger' AND name IN (" +
+      "'orchestrator_admission_keyset_high_water_monotonic'," +
+      "'orchestrator_admission_keyset_high_water_no_delete'," +
+      "'orchestrator_admission_keyset_high_water_no_replace')",
+  ).toArray();
+  if (rows.length !== expected.size) return false;
+  for (const row of rows) {
+    const expectedSql = expected.get(row.name);
+    const actualSql = typeof row.sql === "string"
+      ? row.sql.replace(/\\s+/g, " ").trim().toLowerCase()
+      : "";
+    if (!expectedSql || actualSql !== expectedSql) return false;
+  }
+  return true;
+}
+
 function hasExpectedReconciliationIndex(sql) {
   const row = sql.exec(
     "SELECT sql FROM sqlite_master WHERE type='index' AND name='orchestrator_execution_leases_by_scope_expiry_task'",
@@ -1962,6 +1989,17 @@ export class OrchestratorLedger extends DurableObject {
           SELECT RAISE(ABORT, 'admission keyset high-water is immutable');
         END
       `);
+      sql.exec(`
+        CREATE TRIGGER IF NOT EXISTS orchestrator_admission_keyset_high_water_no_replace
+        BEFORE INSERT ON orchestrator_admission_keyset_high_water
+        WHEN EXISTS (
+          SELECT 1 FROM orchestrator_admission_keyset_high_water
+          WHERE singleton_id = NEW.singleton_id
+        )
+        BEGIN
+          SELECT RAISE(ABORT, 'admission keyset high-water cannot be replaced');
+        END
+      `);
       sql.exec(
         "INSERT OR IGNORE INTO orchestrator_schema_migrations (version, applied_at, description) VALUES (29, ?, ?)",
         Date.now(),
@@ -1971,12 +2009,8 @@ export class OrchestratorLedger extends DurableObject {
         sql.exec("PRAGMA table_info(orchestrator_admission_keyset_high_water)")
           .toArray().map(column => column.name),
       );
-      const highWaterTriggers = new Set(
-        sql.exec("SELECT name FROM sqlite_master WHERE type='trigger' AND name IN ('orchestrator_admission_keyset_high_water_monotonic', 'orchestrator_admission_keyset_high_water_no_delete')")
-          .toArray().map(row => row.name),
-      );
       if (!["singleton_id", "keyset_version", "keyset_fingerprint", "observed_at"]
-        .every(column => highWaterColumns.has(column)) || highWaterTriggers.size !== 2) {
+        .every(column => highWaterColumns.has(column)) || !hasExpectedAdmissionKeysetTriggers(sql)) {
         throw fail("Ledger schema version 29 requires durable monotonic Admission keyset controls.", "LEDGER_SCHEMA_CORRUPT");
       }
     });
@@ -2008,6 +2042,7 @@ export class OrchestratorLedger extends DurableObject {
       "orchestrator_admission_keyset_high_water",
     ].every(name => tableNames.has(name));
     const reconciliationIndexOk = hasExpectedReconciliationIndex(this.ctx.storage.sql);
+    const admissionKeysetIntegrity = hasExpectedAdmissionKeysetTriggers(sql);
     const membershipFenceTriggers = sql.exec(
       "SELECT name FROM sqlite_master WHERE type='trigger' AND name IN (" +
         "'orchestrator_membership_authorization_fences_no_delete'," +
@@ -2048,9 +2083,9 @@ export class OrchestratorLedger extends DurableObject {
     ].every(column => completionReceiptColumns.has(column));
     return {
       ok: Number(result.ok) === 1 && requiredTablesOk && reconciliationIndexOk &&
-        completionReviewChallengeNonce && completionReviewReceipts && membershipFenceIntegrity &&
-        leaseRenewalReceiptIntegrity && provisionalCompletionAuthorizationIntegrity &&
-        reviewerProvenanceIntegrity,
+        admissionKeysetIntegrity && completionReviewChallengeNonce && completionReviewReceipts &&
+        membershipFenceIntegrity && leaseRenewalReceiptIntegrity &&
+        provisionalCompletionAuthorizationIntegrity && reviewerProvenanceIntegrity,
       schemaVersion: 29,
       storage: {
         requiredTables: requiredTablesOk,
@@ -2065,6 +2100,7 @@ export class OrchestratorLedger extends DurableObject {
         leaseRenewalReceiptIntegrity,
         completionReviewChallengeNonce,
         reconciliationIndex: reconciliationIndexOk,
+        admissionKeysetIntegrity,
       },
     };
   }

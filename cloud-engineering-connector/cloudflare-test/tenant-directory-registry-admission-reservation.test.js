@@ -18,10 +18,15 @@ function encodeBase64Url(bytes) {
 async function prepareDirectory(tenantId) {
   const stub = env.TENANT_DIRECTORY.get(env.TENANT_DIRECTORY.idFromName(tenantId));
   const registryKeys = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
-  const directoryKeys = await crypto.subtle.exportKey("jwk", registryKeys.publicKey);
-  const privateJwk = await crypto.subtle.exportKey("jwk", registryKeys.privateKey);
-  delete directoryKeys.alg;
-  delete privateJwk.alg;
+  const exportedPublicJwk = await crypto.subtle.exportKey("jwk", registryKeys.publicKey);
+  const exportedPrivateJwk = await crypto.subtle.exportKey("jwk", registryKeys.privateKey);
+  const directoryKeys = {
+    kty: "OKP", crv: "Ed25519", x: exportedPublicJwk.x, ext: true, key_ops: ["verify"],
+  };
+  const privateJwk = {
+    kty: "OKP", crv: "Ed25519", x: exportedPrivateJwk.x, d: exportedPrivateJwk.d,
+    ext: true, key_ops: ["sign"],
+  };
   await runInDurableObject(stub, instance => {
     instance.env.TENANT_DIRECTORY_ENVIRONMENT = "staging";
     instance.env.LEDGER_WORKER_ASSERTION_KEYS = workerKeys;

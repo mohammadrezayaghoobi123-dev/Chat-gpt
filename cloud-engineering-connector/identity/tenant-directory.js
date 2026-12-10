@@ -1929,13 +1929,22 @@ export class TenantDirectory extends DurableObject {
       if (outbox.claim_request_id !== null) {
         const sameRequest = outbox.claim_request_id === claimRequestId &&
           outbox.claim_request_digest === requestDigest;
-        if (!sameRequest) {
-          result = { claimed: false, replayed: false, reason: "OUTBOX_ALREADY_CLAIMED" };
-          return;
-        }
-        if (outbox.delivery_state === "LEASED" &&
-            Number.isSafeInteger(Number(outbox.lease_until)) &&
-            Number(outbox.lease_until) > nowMs) {
+        if (outbox.delivery_state === "LEASED") {
+          if (!Number.isSafeInteger(Number(outbox.lease_until))) {
+            throw fail("TENANT_DIRECTORY_REGISTRY_OUTBOX_STATE_CORRUPT", "Leased Registry outbox row has an invalid lease expiry.");
+          }
+          if (Number(outbox.lease_until) <= nowMs) {
+            result = {
+              claimed: false,
+              replayed: false,
+              reason: "OUTBOX_CLAIM_EXPIRED_REQUIRES_RECONCILIATION",
+            };
+            return;
+          }
+          if (!sameRequest) {
+            result = { claimed: false, replayed: false, reason: "OUTBOX_ALREADY_LEASED" };
+            return;
+          }
           result = {
             claimed: true,
             replayed: true,
@@ -1952,11 +1961,7 @@ export class TenantDirectory extends DurableObject {
           };
           return;
         }
-        result = {
-          claimed: false,
-          replayed: false,
-          reason: "OUTBOX_CLAIM_EXPIRED_REQUIRES_RECONCILIATION",
-        };
+        result = { claimed: false, replayed: false, reason: "OUTBOX_ALREADY_RESOLVED" };
         return;
       }
 

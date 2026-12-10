@@ -146,7 +146,7 @@ describe("Admission Signer Task Admission key purpose", () => {
     expect(response.status, JSON.stringify(signingResponse)).toBe(200);
     const signed = signingResponse;
     expect(signed).toMatchObject({ keyId: keyset.activeKeyId, algorithm: "Ed25519" });
-    expect(signed.signature).toMatch(/^[A-Za-z0-9_-]{80,90}$/);
+    expect(signed.signature).toMatch(/^[A-Za-z0-9_-]{86}$/);
     expect(response.headers.get("cache-control")).toBe("no-store");
 
     const keyResponse = await admissionSigner.fetch(new Request(

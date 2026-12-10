@@ -244,7 +244,12 @@ describe("Admission Signer Task Admission key purpose", () => {
       exp: nowSeconds + 301,
     });
 
-    for (const prepared of [expired, future, overlong]) {
+    const cases = [
+      [expired, "TASK_ADMISSION_TIME_INVALID"],
+      [future, "TASK_ADMISSION_TIME_INVALID"],
+      [overlong, "TASK_ADMISSION_REQUEST_INVALID"],
+    ];
+    for (const [prepared, expectedCode] of cases) {
       const response = await postSign({
         tenantId: prepared.claims.tenantId,
         projectId: prepared.claims.projectId,
@@ -257,7 +262,7 @@ describe("Admission Signer Task Admission key purpose", () => {
       }, env);
       expect(response.status).toBe(400);
       expect(await response.json()).toMatchObject({
-        error: { code: "TASK_ADMISSION_TIME_INVALID" },
+        error: { code: expectedCode },
       });
     }
   });

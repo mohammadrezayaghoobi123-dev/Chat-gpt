@@ -14,7 +14,7 @@
 - Do not merge to `main`, deploy, change production bindings, rewrite Git history, or rotate credentials.
 - Do not change the 44-entry `.gitleaks.toml` policy during proof-engine implementation. Any later policy change requires a separate reviewed change.
 - Never print, persist, upload, or include in artifacts Gitleaks `Secret`, `Match`, `Line`, author, or commit-message fields. Raw reports remain inside an ephemeral runner directory with restrictive permissions and are deleted on exit.
-- Every scan uses the pinned Gitleaks 8.30.1 binary, a complete Git history, a fixed commit snapshot, explicit configuration, and a recorded exit code. Missing reports, malformed reports, timeouts, partial Git inventories, or ambiguous identities fail closed.
+- Every scan uses the pinned Gitleaks 8.30.1 binary, the complete history of its explicitly declared in-scope refs, a fixed commit snapshot, explicit configuration, and a recorded exit code. The workflow fetches main, the PR base, and the PR head/merge refs; immutable allowlist source commits are fetched into FETCH_HEAD only for git-show provenance checks and do not become refs or widen --all. Missing reports, malformed reports, timeouts, partial Git inventories, or ambiguous identities fail closed.
 - The 27 historical line exceptions, 15 legacy allowlists, and two synthetic fixtures are separate proof populations. A pass in one population cannot establish necessity in another.
 - CI success is evidence for the tested commit only; it is not permission to merge or deploy.
 - The final decision vocabulary is `PROVEN`, `DISPROVEN`, `CONTRADICTED`, and `UNKNOWN`. Only `PROVEN` may satisfy the necessity gate. Incomplete evidence is `UNKNOWN`, never success.
@@ -79,7 +79,7 @@ Let (N) be the number of legacy entries extracted from the trusted baseline afte
 Generate:
 - **C0 (legacy-free control):** preserve the 27 historical exceptions and two fixtures; remove all (N) legacy entries.
 - **Ci (isolated effect):** C0 plus exactly legacy entry (i), for each of the (N) entries.
-- **Cfull (production-policy control):** the exact current 44-entry configuration scanned over the immutable commit roots in the reviewed `scan_refs` snapshot; its report must be clean. This is intentionally a separate scan from the preceding baseline gate: that gate uses `--all` (the repository's currently fetched refs), whereas Cfull must be evaluated over the frozen, manifest-pinned roots. Do not reuse the `--all` report as Cfull evidence unless the exact root set and policy digest are independently proven identical.
+- **Cfull (production-policy control):** the exact current 44-entry configuration scanned over the immutable commit roots in the reviewed `scan_refs` snapshot; its report must be clean. This is intentionally a separate scan from the preceding baseline gate: that gate uses --all over the workflow's explicitly fetched in-scope refs (main, PR base, PR head/merge), whereas Cfull must be evaluated over the frozen, manifest-pinned roots. Pinned allowlist source commits are fetched only into FETCH_HEAD for provenance validation and are not part of the --all ref set. Do not reuse the --all report as Cfull evidence unless the exact root set and policy digest are independently proven identical.
 
 For each finding identity, compare C0 with each Ci. The difference identifies findings suppressed by that single allowlist. Construct a bipartite graph of legacy entries and findings. Validate that the union of the isolated suppression sets accounts for every finding exposed by C0 and that Cfull suppresses exactly that union without unexpected differences.
 
@@ -101,6 +101,19 @@ Keep the two fixture allowlists outside the legacy necessity classification. Pre
 - A changed commit, path, value, or unrelated line is not suppressed.
 - The fixture cannot satisfy a legacy entry's necessity claim.
 - Fixture findings never enter the 27-record historical manifest.
+
+## 2.4 Ref-scope and historical source-object availability
+
+The full-history workflow must not fetch every remote branch and then treat every fetched branch as part of the baseline scan. That made unrelated stale branches capable of changing the baseline result without changing the PR's integration boundary.
+
+The checkout contract is:
+- Fetch complete history for main, the current PR base, and the current PR head/merge refs only.
+- Read every pinned commit listed in .gitleaks.toml and fetch those commit objects by SHA into FETCH_HEAD for immutable source-line verification.
+- Do not create refs for the pinned source commits. They must be available to git show, but they must not expand the refs consumed by gitleaks git --log-opts=--all.
+- On scheduled or main-push runs, fetch complete history for main only.
+- Fail closed if a required pinned source commit cannot be fetched or verified.
+
+This preserves the distinction between the C0 baseline over relevant fetched refs and Cfull over the frozen manifest roots. It also keeps the 44-entry policy and the 27-entry necessity population unchanged.
 
 ## 3. Proposed file responsibilities
 

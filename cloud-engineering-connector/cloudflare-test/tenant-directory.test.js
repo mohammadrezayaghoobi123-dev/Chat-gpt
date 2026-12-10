@@ -1500,3 +1500,14 @@ describe("persistent Tenant Directory", () => {
   });
 
 });
+
+describe("TenantDirectory Task Admission issuer", () => {
+  it("requires an authenticated Ledger assertion before issuing a Task Admission grant", async () => {
+    const tenantId = "tenant-task-admission-auth";
+    const stub = env.TENANT_DIRECTORY.get(env.TENANT_DIRECTORY.idFromName(tenantId));
+    await runInDurableObject(stub, async instance => {
+      await expect(instance.issueTaskAdmissionGrant({ tenantId }))
+        .rejects.toMatchObject({ code: "AUTHENTICATED_LEDGER_REQUIRED" });
+    });
+  });
+});

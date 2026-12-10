@@ -1238,9 +1238,14 @@ export class TenantDirectory extends DurableObject {
 
     // Schema v14 adds durable service-owned claim identity and append-only claim events.
     // Existing LEASED rows without authenticated claim provenance are quarantined, never adopted.
-    if (schemaVersionBefore < 14) applyTenantDirectorySchemaMigration(this.ctx, 14, [
-      "ALTER TABLE tenant_directory_registry_operation_outbox ADD COLUMN claim_request_id TEXT",
-      "ALTER TABLE tenant_directory_registry_operation_outbox ADD COLUMN claim_principal TEXT",
+    const registryOutboxColumnsBeforeV14 = sql.exec(
+      "PRAGMA table_info(tenant_directory_registry_operation_outbox)"
+    ).toArray().map(column => column.name);
+    const registryV14MigrationStatements = [
+      ...(!registryOutboxColumnsBeforeV14.includes("claim_request_id")
+        ? ["ALTER TABLE tenant_directory_registry_operation_outbox ADD COLUMN claim_request_id TEXT"] : []),
+      ...(!registryOutboxColumnsBeforeV14.includes("claim_principal")
+        ? ["ALTER TABLE tenant_directory_registry_operation_outbox ADD COLUMN claim_principal TEXT"] : []),
       "DROP TRIGGER IF EXISTS tenant_directory_registry_operation_outbox_update_guard",
       "UPDATE tenant_directory_registry_operation_outbox SET delivery_state='OPERATOR_HOLD', lease_until=NULL, last_error_code='CLAIM_OWNER_UNVERIFIED', updated_at=MAX(updated_at, created_at) WHERE delivery_state='LEASED'",
       "CREATE TABLE IF NOT EXISTS tenant_directory_registry_operation_claim_events (" +
@@ -1271,7 +1276,8 @@ export class TenantDirectory extends DurableObject {
       "NEW.claim_generation=OLD.claim_generation AND NEW.attempt_count=OLD.attempt_count AND " +
       "NEW.claim_request_id=OLD.claim_request_id AND NEW.claim_principal=OLD.claim_principal AND NEW.lease_until=OLD.lease_until)" +
       ") BEGIN SELECT RAISE(ABORT, 'TENANT_DIRECTORY_REGISTRY_OUTBOX_TRANSITION_INVALID'); END",
-    ]);
+    ];
+    if (schemaVersionBefore < 14) applyTenantDirectorySchemaMigration(this.ctx, 14, registryV14MigrationStatements);
 
     const registryOutboxColumns = sql.exec(
       "PRAGMA table_info(tenant_directory_registry_operation_outbox)"

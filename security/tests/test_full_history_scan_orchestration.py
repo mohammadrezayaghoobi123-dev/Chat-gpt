@@ -10,6 +10,7 @@ import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "security" / "run_full_history_secret_scan.sh"
+WORKFLOW = ROOT / ".github" / "workflows" / "secret-history-scan.yml"
 sys.path.insert(0, str(ROOT / "security"))
 
 from validate_gitleaks_allowlists import (
@@ -151,6 +152,22 @@ esac
         self.assertIn("GITLEAKS_BIN must reference a privately installed", result.stderr)
         self.assertEqual(self.calls(), [])
         self.assert_temp_workspace_cleaned()
+
+    def test_workflow_fetches_full_history_only_for_in_scope_refs(self):
+        workflow = WORKFLOW.read_text(encoding="utf-8")
+        self.assertIn("fetch-depth: 1", workflow)
+        self.assertIn("persist-credentials: false", workflow)
+        self.assertIn("git fetch --no-tags --unshallow origin", workflow)
+        self.assertIn('git fetch --no-tags origin "$sha"', workflow)
+        self.assertIn('for commit in entry.get("commits", [])', workflow)
+        self.assertIn('pinned-allowlist-source-commits.txt', workflow)
+        self.assertIn('"+refs/heads/main:refs/remotes/origin/main"', workflow)
+        self.assertIn('"+refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}"', workflow)
+        self.assertIn('"+refs/pull/${PR_NUMBER}/head:refs/remotes/origin/pr/${PR_NUMBER}/head"', workflow)
+        self.assertIn('"+refs/pull/${PR_NUMBER}/merge:refs/remotes/origin/pr/${PR_NUMBER}/merge"', workflow)
+        self.assertNotIn("fetch-depth: 0", workflow)
+        self.assertNotIn("refs/heads/*", workflow)
+        self.assertNotIn("refs/tags/*", workflow)
 
     def test_baseline_findings_stop_before_any_downstream_action(self):
         self.assert_baseline_findings_fail_closed()

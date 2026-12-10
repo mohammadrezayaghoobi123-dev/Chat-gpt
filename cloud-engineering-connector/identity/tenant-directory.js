@@ -449,6 +449,21 @@ function registryClaimEventProvenanceInvalidSql(alias = "e") {
     "(" + alias + ".provenance_status='VERIFIED_V16' AND NOT (" + completeProof + "))";
 }
 
+function registryOutboxActiveClaimInvalidSql(alias = "o") {
+  return alias + ".claim_principal IS NOT 'orchestrator-ledger' OR " +
+    alias + ".claim_request_digest IS NULL OR length(" + alias + ".claim_request_digest)<>64 OR " +
+    alias + ".claim_request_digest GLOB '*[^0-9a-f]*' OR " +
+    alias + ".claim_assertion_jti IS NULL OR length(" + alias + ".claim_assertion_jti) NOT BETWEEN 1 AND 128 OR " +
+    alias + ".lease_until IS NULL OR " + alias + ".lease_until<=0 OR NOT EXISTS(" +
+    "SELECT 1 FROM tenant_directory_registry_operation_claim_events e " +
+    "WHERE e.outbox_id=" + alias + ".outbox_id AND e.operation_id=" + alias + ".operation_id " +
+    "AND e.attempt_number=" + alias + ".attempt_number AND e.claim_generation=" + alias + ".claim_generation " +
+    "AND e.tenant_id=" + alias + ".tenant_id AND e.environment=" + alias + ".environment " +
+    "AND e.claim_request_id=" + alias + ".claim_request_id AND e.claim_principal=" + alias + ".claim_principal " +
+    "AND e.request_digest=" + alias + ".claim_request_digest " +
+    "AND e.claim_assertion_jti=" + alias + ".claim_assertion_jti AND e.lease_until=" + alias + ".lease_until)";
+}
+
 function registryClaimEventsTableSql({ includeJti }) {
   return "CREATE TABLE tenant_directory_registry_operation_claim_events (" +
     "claim_event_id TEXT PRIMARY KEY, outbox_id TEXT NOT NULL, operation_id TEXT NOT NULL, attempt_number INTEGER NOT NULL, " +
@@ -649,14 +664,7 @@ function applyTenantDirectoryRegistrySchemaMigrationV15(ctx) {
       "o.claim_generation, o.attempt_count, o.next_attempt_at, o.lease_until, o.last_error_code, o.created_at, o.updated_at, " +
       "o.claim_request_id, o.claim_request_digest, o.claim_assertion_jti, o.claim_principal " +
       "FROM tenant_directory_registry_operation_outbox o WHERE o.delivery_state='LEASED' AND (" +
-      "o.claim_principal IS NOT 'orchestrator-ledger' OR o.claim_request_digest IS NULL OR length(o.claim_request_digest)<>64 OR o.claim_request_digest GLOB '*[^0-9a-f]*' OR " +
-      "o.claim_assertion_jti IS NULL OR length(o.claim_assertion_jti) NOT BETWEEN 1 AND 128 OR o.lease_until IS NULL OR o.lease_until<=0 OR NOT EXISTS(" +
-      "SELECT 1 FROM tenant_directory_registry_operation_claim_events e WHERE e.outbox_id=o.outbox_id " +
-      "AND e.operation_id=o.operation_id AND e.attempt_number=o.attempt_number AND e.claim_generation=o.claim_generation " +
-      "AND e.tenant_id=o.tenant_id AND e.environment=o.environment " +
-      "AND e.claim_request_id=o.claim_request_id AND e.claim_principal=o.claim_principal " +
-      "AND e.request_digest=o.claim_request_digest AND e.claim_assertion_jti=o.claim_assertion_jti " +
-      "AND e.lease_until=o.lease_until)) ORDER BY o.outbox_id",
+      registryOutboxActiveClaimInvalidSql("o") + ") ORDER BY o.outbox_id",
     ).toArray();
     for (const row of preQuarantineRows) {
       const sourceClaimEvents = sql.exec(
@@ -707,20 +715,7 @@ function applyTenantDirectoryRegistrySchemaMigrationV15(ctx) {
       "UPDATE tenant_directory_registry_operation_outbox SET delivery_state='OPERATOR_HOLD', lease_until=NULL, " +
       "last_error_code='CLAIM_OWNER_UNVERIFIED', updated_at=MAX(updated_at, created_at) " +
       "WHERE delivery_state='LEASED' AND (" +
-      "claim_principal IS NOT 'orchestrator-ledger' OR claim_request_digest IS NULL OR length(claim_request_digest)<>64 OR claim_request_digest GLOB '*[^0-9a-f]*' OR " +
-      "claim_assertion_jti IS NULL OR length(claim_assertion_jti) NOT BETWEEN 1 AND 128 OR lease_until IS NULL OR lease_until<=0 OR NOT EXISTS(" +
-      "SELECT 1 FROM tenant_directory_registry_operation_claim_events e " +
-      "WHERE e.outbox_id=tenant_directory_registry_operation_outbox.outbox_id " +
-      "AND e.operation_id=tenant_directory_registry_operation_outbox.operation_id " +
-      "AND e.attempt_number=tenant_directory_registry_operation_outbox.attempt_number " +
-      "AND e.claim_generation=tenant_directory_registry_operation_outbox.claim_generation " +
-      "AND e.tenant_id=tenant_directory_registry_operation_outbox.tenant_id " +
-      "AND e.environment=tenant_directory_registry_operation_outbox.environment " +
-      "AND e.claim_request_id=tenant_directory_registry_operation_outbox.claim_request_id " +
-      "AND e.claim_principal=tenant_directory_registry_operation_outbox.claim_principal " +
-      "AND e.request_digest=tenant_directory_registry_operation_outbox.claim_request_digest " +
-      "AND e.claim_assertion_jti=tenant_directory_registry_operation_outbox.claim_assertion_jti " +
-      "AND e.lease_until=tenant_directory_registry_operation_outbox.lease_until))",
+      registryOutboxActiveClaimInvalidSql("tenant_directory_registry_operation_outbox") + ")",
     );
 
     sql.exec(
@@ -770,10 +765,8 @@ function applyTenantDirectoryRegistrySchemaMigrationV15(ctx) {
       "WHERE request_digest IS NOT NULL AND (length(request_digest)<>64 OR request_digest GLOB '*[^0-9a-f]*')",
     ).one().count);
     const invalidActiveClaims = Number(sql.exec(
-      "SELECT COUNT(*) AS count FROM tenant_directory_registry_operation_outbox " +
-      "WHERE delivery_state='LEASED' AND (claim_principal IS NOT 'orchestrator-ledger' OR " +
-      "claim_request_digest IS NULL OR length(claim_request_digest)<>64 OR claim_request_digest GLOB '*[^0-9a-f]*' OR " +
-      "claim_assertion_jti IS NULL OR length(claim_assertion_jti) NOT BETWEEN 1 AND 128 OR lease_until IS NULL OR lease_until<=0)",
+      "SELECT COUNT(*) AS count FROM tenant_directory_registry_operation_outbox o " +
+      "WHERE o.delivery_state='LEASED' AND (" + registryOutboxActiveClaimInvalidSql("o") + ")",
     ).one().count);
     const eventTriggers = sql.exec(
       "SELECT name FROM sqlite_master WHERE type='trigger' AND name IN (" +
@@ -1793,16 +1786,7 @@ export class TenantDirectory extends DurableObject {
     const invalidActiveRegistryClaims = hasRequiredV15OutboxColumns && hasRequiredV15EventColumns && hasClaimEventTable
       ? Number(sql.exec(
           "SELECT COUNT(*) AS count FROM tenant_directory_registry_operation_outbox o " +
-          "WHERE o.delivery_state='LEASED' AND (" +
-          "o.claim_principal IS NOT 'orchestrator-ledger' OR " +
-          "o.claim_request_digest IS NULL OR length(o.claim_request_digest)<>64 OR o.claim_request_digest GLOB '*[^0-9a-f]*' OR " +
-          "o.claim_assertion_jti IS NULL OR length(o.claim_assertion_jti) NOT BETWEEN 1 AND 128 OR o.lease_until IS NULL OR o.lease_until<=0 OR NOT EXISTS(" +
-          "SELECT 1 FROM tenant_directory_registry_operation_claim_events e " +
-          "WHERE e.outbox_id=o.outbox_id AND e.operation_id=o.operation_id AND e.attempt_number=o.attempt_number " +
-          "AND e.tenant_id=o.tenant_id AND e.environment=o.environment AND e.claim_generation=o.claim_generation " +
-          "AND e.claim_request_id=o.claim_request_id AND e.claim_principal=o.claim_principal " +
-          "AND e.request_digest=o.claim_request_digest AND e.claim_assertion_jti=o.claim_assertion_jti " +
-          "AND e.lease_until=o.lease_until))"
+          "WHERE o.delivery_state='LEASED' AND (" + registryOutboxActiveClaimInvalidSql("o") + ")"
         ).one().count)
       : 1;
     if (schemaVersionAfterRegistryMigration !== 16 ||

@@ -441,7 +441,10 @@ function applyTenantDirectoryRegistrySchemaMigrationV15(ctx) {
   const eventColumnsBefore = eventTableBefore
     ? sql.exec("PRAGMA table_info(tenant_directory_registry_operation_claim_events)").toArray().map(column => column.name)
     : [];
-  const isPr618Shape = outboxColumnsBefore.includes("claim_principal") && eventTableBefore;
+  const isPr618Shape = outboxColumnsBefore.includes("claim_principal") && eventTableBefore &&
+    !outboxColumnsBefore.includes("claim_request_digest") &&
+    !outboxColumnsBefore.includes("claim_assertion_jti") &&
+    !eventColumnsBefore.includes("claim_assertion_jti");
   const isPr631Shape = !outboxColumnsBefore.includes("claim_principal") && !eventTableBefore &&
     outboxColumnsBefore.includes("claim_request_digest") && outboxColumnsBefore.includes("claim_assertion_jti");
   if (!isPr618Shape && !isPr631Shape) {
@@ -499,12 +502,6 @@ function applyTenantDirectoryRegistrySchemaMigrationV15(ctx) {
       "WHERE e.outbox_id=tenant_directory_registry_operation_outbox.outbox_id " +
       "AND e.claim_generation=tenant_directory_registry_operation_outbox.claim_generation LIMIT 1) " +
       "WHERE claim_request_digest IS NULL AND claim_request_id IS NOT NULL",
-    );
-    sql.exec(
-      "UPDATE tenant_directory_registry_operation_claim_events SET request_digest=(" +
-      "SELECT r.request_digest FROM tenant_directory_registry_operations r " +
-      "WHERE r.operation_id=tenant_directory_registry_operation_claim_events.operation_id) " +
-      "WHERE request_digest IS NULL",
     );
     sql.exec(
       "UPDATE tenant_directory_registry_operation_outbox SET delivery_state='OPERATOR_HOLD', lease_until=NULL, " +

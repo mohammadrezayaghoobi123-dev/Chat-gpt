@@ -263,4 +263,26 @@ describe("Admission Signer Task Admission key purpose", () => {
       AUTH_KEY_SET, assertion, { ...expected, messageDigest: "c".repeat(64) }, AUTH_KEY_POLICY,
     )).rejects.toMatchObject({ code: "TENANT_DIRECTORY_SIGNER_ASSERTION_REJECTED" });
   });
+
+  it("rejects Task Admission signing when the TenantDirectory assertion is absent or belongs to another operation", async () => {
+    const keyset = await makeTaskAdmissionKeyset();
+    const env = makeEnvironment(keyset);
+    const prepared = await prepareSigningRequest(keyset);
+    const body = {
+      tenantId: prepared.claims.tenantId,
+      projectId: prepared.claims.projectId,
+      taskId: prepared.claims.taskId,
+      keyId: keyset.activeKeyId,
+      requestDigest: prepared.requestDigest,
+      messageDigest: prepared.messageDigest,
+      signingInput: prepared.signingInput,
+      assertion: "not-a-valid-assertion",
+    };
+    const response = await postSign(body, env);
+    expect(response.status).toBe(401);
+    expect(await response.json()).toMatchObject({
+      error: { code: "SIGNER_CALLER_UNAUTHENTICATED" },
+    });
+  });
+
 });

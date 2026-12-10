@@ -88,17 +88,17 @@ function makeClaims(nowSeconds, overrides = {}) {
   };
 }
 
-async function prepareSigningRequest(keyset, claimOverrides = {}) {
+async function prepareSigningRequest(keyset, claimOverrides = {}, requestedKeyId = keyset.activeKeyId) {
   const nowMs = Date.now();
   const claims = makeClaims(Math.floor(nowMs / 1000), claimOverrides);
-  const signingInput = "ad1." + keyset.activeKeyId + "." +
+  const signingInput = "ad1." + requestedKeyId + "." +
     toBase64Url(encoder.encode(canonicalJson(claims)));
   const requestDigest = await sha256Hex(encoder.encode(canonicalJson(claims)));
   const messageDigest = await sha256Hex(encoder.encode(signingInput));
   const assertionExpected = {
     operation: "signTaskAdmissionGrant",
     tenantId: claims.tenantId,
-    keyId: keyset.activeKeyId,
+    keyId: requestedKeyId,
     projectId: claims.projectId,
     taskId: claims.taskId,
     startReservationId: null,
@@ -224,6 +224,93 @@ describe("Admission Signer Task Admission key purpose", () => {
     expect(response.status).toBe(503);
     expect(await response.json()).toMatchObject({
       error: { code: "SIGNER_NOT_CONFIGURED" },
+    });
+  });
+
+  it("fails closed for malformed or unsafe Task Admission keysets", async () => {
+    const keyset = await makeTaskAdmissionKeyset();
+    const secondPair = await makeTaskAdmissionKeyset();
+    const invalidKeysets = [
+      ["malformed JSON", "not-json"],
+      ["extra top-level field", JSON.stringify({ ...keyset, unexpected: true })],
+      ["extra public JWK field", JSON.stringify({
+        ...keyset,
+        publicKeys: {
+          ...keyset.publicKeys,
+          [keyset.activeKeyId]: { ...keyset.publicKeys[keyset.activeKeyId], d: "private" },
+        },
+      })],
+      ["extra private JWK field", JSON.stringify({
+        ...keyset,
+        privateKey: { ...keyset.privateKey, key_ops: ["sign"] },
+      })],
+      ["more than four public keys", JSON.stringify({
+        ...keyset,
+        publicKeys: {
+          ...keyset.publicKeys,
+          "retired-key-2": keyset.publicKeys[keyset.activeKeyId],
+          "retired-key-3": keyset.publicKeys[keyset.activeKeyId],
+          "retired-key-4": keyset.publicKeys[keyset.activeKeyId],
+          "retired-key-5": keyset.publicKeys[keyset.activeKeyId],
+        },
+      })],
+      ["active key missing from public ring", JSON.stringify({
+        ...keyset,
+        publicKeys: { "other-key": keyset.publicKeys[keyset.activeKeyId] },
+      })],
+      ["active private and public keys mismatch", JSON.stringify({
+        ...keyset,
+        publicKeys: { [keyset.activeKeyId]: secondPair.publicKeys[secondPair.activeKeyId] },
+      })],
+    ];
+
+    for (const [description, raw] of invalidKeysets) {
+      const env = {
+        ...makeEnvironment(keyset),
+        ADMISSION_SIGNER_TASK_ADMISSION_KEYSET: raw,
+      };
+      const response = await admissionSigner.fetch(new Request(
+        "https://admission-signer.internal/internal/v1/task-admission/keys",
+        { method: "GET" },
+      ), env);
+      expect(response.status, description).toBe(503);
+      expect(await response.json()).toMatchObject({
+        error: { code: "SIGNER_NOT_CONFIGURED" },
+      });
+    }
+  });
+
+  it("rejects non-GET methods on the public Task Admission key route", async () => {
+    const keyset = await makeTaskAdmissionKeyset();
+    const response = await admissionSigner.fetch(new Request(
+      "https://admission-signer.internal/internal/v1/task-admission/keys",
+      { method: "POST" },
+    ), makeEnvironment(keyset));
+    expect(response.status).toBe(405);
+    expect(await response.json()).toMatchObject({
+      error: { code: "METHOD_NOT_ALLOWED" },
+    });
+  });
+
+  it("rejects signing requests that name a retired but still verifiable key", async () => {
+    const keyset = await makeTaskAdmissionKeyset();
+    const retiredPair = await makeTaskAdmissionKeyset();
+    keyset.publicKeys["retired-key"] = retiredPair.publicKeys[retiredPair.activeKeyId];
+    const env = makeEnvironment(keyset);
+    const prepared = await prepareSigningRequest(keyset, {}, "retired-key");
+    const response = await postSign({
+      tenantId: prepared.claims.tenantId,
+      projectId: prepared.claims.projectId,
+      taskId: prepared.claims.taskId,
+      keyId: "retired-key",
+      requestDigest: prepared.requestDigest,
+      messageDigest: prepared.messageDigest,
+      signingInput: prepared.signingInput,
+      assertion: prepared.assertion,
+    }, env);
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({
+      error: { code: "TASK_ADMISSION_KEY_NOT_ACTIVE" },
     });
   });
 

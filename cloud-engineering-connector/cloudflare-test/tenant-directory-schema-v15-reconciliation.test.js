@@ -116,6 +116,8 @@ describe("TenantDirectory schema v15 reconciliation", () => {
     });
     expect(preQuarantine.snapshot_json).toContain('"lease_until":5000');
     expect(preQuarantine.snapshot_json).toContain('"claim_assertion_jti":null');
+    expect(preQuarantine.snapshot_json).toContain('"claim_event_id":"event-legacy-618"');
+    expect(preQuarantine.snapshot_json).toContain('"request_digest":"' + "c".repeat(64) + '"');
     expect(afterFirstBoot.quarantineSnapshots).toBe(1);
 
     await runInDurableObject(stub, instance => instance.ensureSchema());

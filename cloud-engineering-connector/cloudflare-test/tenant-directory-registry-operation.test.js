@@ -627,6 +627,38 @@ describe("TenantDirectory Registry Outbox service-owned claim contract", () => {
     });
   });
 
+  it("preserves VERIFIED provenance for complete v15 claim events during the v16 upgrade", async () => {
+    const tenantId = "tenant-registry-v16-preserve-v15-proof";
+    const { stub, keyPair } = await prepareDirectory(tenantId);
+    const prepared = await makeRegistryPermit({ keyPair, tenantId });
+    const accepted = await stub.acceptRegistryOperation({ permit: prepared.permit, operationPayload: prepared.operationPayload });
+    const input = await makeRegistryOutboxClaim(prepared, { outboxId: accepted.outboxId });
+    const claimed = await stub.claimRegistryOperationOutbox(input);
+    expect(claimed.claimed).toBe(true);
+
+    await runInDurableObject(stub, instance => {
+      const sql = instance.ctx.storage.sql;
+      // Reconstruct a v15 database with a complete immutable claim event.
+      sql.exec("DROP TRIGGER tenant_directory_registry_operation_claim_events_insert_guard");
+      sql.exec("DROP TRIGGER tenant_directory_registry_operation_claim_events_no_update");
+      sql.exec("ALTER TABLE tenant_directory_registry_operation_claim_events DROP COLUMN provenance_status");
+      sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version=16");
+      instance.ensureSchema();
+    });
+
+    const event = await runInDurableObject(stub, instance => instance.ctx.storage.sql.exec(
+      "SELECT request_digest, claim_principal, claim_assertion_jti, provenance_status " +
+      "FROM tenant_directory_registry_operation_claim_events WHERE outbox_id=? AND claim_generation=1",
+      accepted.outboxId,
+    ).toArray()[0]);
+    expect(event).toMatchObject({
+      request_digest: prepared.requestDigest,
+      claim_principal: "orchestrator-ledger",
+      claim_assertion_jti: expect.any(String),
+      provenance_status: "VERIFIED_V16",
+    });
+  });
+
   it("does not allow a different claim request to take over an unexpired service lease", async () => {
     const tenantId = "tenant-registry-outbox-active-owner";
     const { stub, keyPair } = await prepareDirectory(tenantId);

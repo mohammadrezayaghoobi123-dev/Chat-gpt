@@ -4,6 +4,7 @@ import { sha256Canonical } from "./orchestrator-protocol.js";
 
 const SCHEMA_VERSION = 5;
 const ENVIRONMENTS = new Set(["staging", "production"]);
+const ORCHESTRATOR_LEDGER_OBJECT_NAME = "platform-task-admission-global-v1";
 const REQUIRED_TABLES = [
   "tenant_registry_schema_migrations",
   "tenant_registry_metadata",
@@ -1564,7 +1565,7 @@ export class TenantRegistry extends DurableObject {
     }
     let ledgerReceipt;
     try {
-      const ledger = ledgerNamespace.get(ledgerNamespace.idFromName(tenantId));
+      const ledger = ledgerNamespace.get(ledgerNamespace.idFromName(ORCHESTRATOR_LEDGER_OBJECT_NAME));
       ledgerReceipt = await ledger.getTerminalTaskReceipt({
         taskId: root.task_id,
         tenantId,

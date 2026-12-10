@@ -167,8 +167,13 @@ async function makeLedgerReceipt({
 async function installLedgerReceipt(stub, receipt) {
   await runInDurableObject(stub, instance => {
     instance.env.ORCHESTRATOR_LEDGER = {
-      idFromName: tenantId => tenantId,
-      get: () => ({
+      idFromName: name => {
+        expect(name).toBe("platform-task-admission-global-v1");
+        return name;
+      },
+      get: name => {
+        expect(name).toBe("platform-task-admission-global-v1");
+        return ({
         getTerminalTaskReceipt: async request => {
           expect(request).toEqual({
             taskId: receipt.taskId,
@@ -177,7 +182,8 @@ async function installLedgerReceipt(stub, receipt) {
           });
           return receipt;
         },
-      }),
+      });
+      },
     };
   });
 }

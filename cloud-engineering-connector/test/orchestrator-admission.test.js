@@ -110,7 +110,11 @@ test("decodes admission claims as untrusted data without treating extraction as 
   const tampered = parts.join(".");
   assert.equal(decodeTaskAdmissionGrantClaims(tampered).claims.sub, expected.principalId);
   await assert.rejects(
-    verifyTaskAdmissionGrant(keys.publicKeys, tampered, { ...expected, nowMs: 1_800_000_000_000 }),
+    verifyTaskAdmissionGrant(keys.publicKeys, tampered, {
+      ...expected,
+      ...proofScope,
+      nowMs: 1_800_000_000_000,
+    }),
     error => error.code === "TASK_ADMISSION_INVALID",
   );
 });
@@ -326,6 +330,7 @@ test("rejects unknown and inconsistent Ed25519 JWK metadata", async () => {
     await assert.rejects(
       verifyTaskAdmissionGrant(JSON.stringify({ test: invalidJwk }), token, {
         ...expected,
+        ...proofScope,
         nowMs: 1_800_000_000_000,
       }),
       error => error.code === "TASK_ADMISSION_INVALID",

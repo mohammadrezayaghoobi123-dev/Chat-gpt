@@ -423,6 +423,74 @@ function applyTenantDirectorySchemaMigration(ctx, version, statements) {
 
 
 
+
+function registryClaimEventsTableSql({ includeJti }) {
+  return "CREATE TABLE tenant_directory_registry_operation_claim_events (" +
+    "claim_event_id TEXT PRIMARY KEY, outbox_id TEXT NOT NULL, operation_id TEXT NOT NULL, attempt_number INTEGER NOT NULL, " +
+    "tenant_id TEXT NOT NULL, environment TEXT NOT NULL, request_digest TEXT NOT NULL CHECK(length(request_digest)=64 AND request_digest NOT GLOB '*[^0-9a-f]*'), " +
+    "claim_request_id TEXT NOT NULL, claim_principal TEXT NOT NULL CHECK(claim_principal='orchestrator-ledger'), " +
+    (includeJti ? "claim_assertion_jti TEXT, " : "") +
+    "claim_generation INTEGER NOT NULL CHECK(claim_generation>0), lease_until INTEGER NOT NULL CHECK(lease_until>0), " +
+    "event_type TEXT NOT NULL CHECK(event_type IN ('registry.outbox.claimed','registry.outbox.reclaimed')), " +
+    "created_at INTEGER NOT NULL CHECK(created_at>0), UNIQUE(outbox_id, claim_generation), UNIQUE(outbox_id, claim_request_id), " +
+    "FOREIGN KEY(outbox_id) REFERENCES tenant_directory_registry_operation_outbox(outbox_id))";
+}
+
+function registryClaimEventInsertGuardSql({ requireV15ClaimProof }) {
+  const proofBinding = requireV15ClaimProof
+    ? "AND o.claim_request_digest=NEW.request_digest AND o.claim_assertion_jti=NEW.claim_assertion_jti "
+    : "";
+  return "CREATE TRIGGER tenant_directory_registry_operation_claim_events_insert_guard " +
+    "BEFORE INSERT ON tenant_directory_registry_operation_claim_events " +
+    "WHEN NOT EXISTS(SELECT 1 FROM tenant_directory_registry_operation_outbox o " +
+    "JOIN tenant_directory_registry_operations r ON r.operation_id=o.operation_id " +
+    "JOIN tenant_directory_registry_operation_attempts a ON a.operation_id=o.operation_id AND a.attempt_number=o.attempt_number " +
+    "WHERE o.outbox_id=NEW.outbox_id AND o.operation_id=NEW.operation_id AND o.attempt_number=NEW.attempt_number " +
+    "AND o.tenant_id=NEW.tenant_id AND o.environment=NEW.environment AND r.tenant_id=NEW.tenant_id " +
+    "AND r.environment=NEW.environment AND r.request_digest=NEW.request_digest AND a.request_digest=NEW.request_digest " +
+    "AND length(NEW.request_digest)=64 AND NEW.request_digest NOT GLOB '*[^0-9a-f]*' " +
+    "AND o.delivery_state='LEASED' AND o.claim_request_id=NEW.claim_request_id " +
+    "AND o.claim_principal=NEW.claim_principal AND o.claim_generation=NEW.claim_generation " +
+    proofBinding + "AND o.lease_until=NEW.lease_until) " +
+    "BEGIN SELECT RAISE(ABORT, 'TENANT_DIRECTORY_REGISTRY_CLAIM_EVENT_SCOPE_MISMATCH'); END";
+}
+
+const TENANT_DIRECTORY_REGISTRY_TABLES = Object.freeze([
+  "tenant_directory_registry_operations",
+  "tenant_directory_registry_operation_attempts",
+  "tenant_directory_registry_operation_outbox",
+  "tenant_directory_registry_operation_events",
+  "tenant_directory_registry_permit_jtis",
+  "tenant_directory_registry_operation_scope_locks",
+  "tenant_directory_registry_operation_claim_events",
+]);
+const TENANT_DIRECTORY_REGISTRY_TRIGGERS = Object.freeze([
+  "tenant_directory_registry_operations_no_update",
+  "tenant_directory_registry_operations_no_delete",
+  "tenant_directory_registry_operations_no_replace",
+  "tenant_directory_registry_operation_attempts_no_update",
+  "tenant_directory_registry_operation_attempts_no_delete",
+  "tenant_directory_registry_operation_attempts_no_replace",
+  "tenant_directory_registry_operation_outbox_no_delete",
+  "tenant_directory_registry_operation_outbox_no_replace",
+  "tenant_directory_registry_operation_outbox_update_guard",
+  "tenant_directory_registry_operation_events_no_update",
+  "tenant_directory_registry_operation_events_no_delete",
+  "tenant_directory_registry_operation_events_no_replace",
+  "tenant_directory_registry_operation_events_sequence_guard",
+  "tenant_directory_registry_permit_jtis_no_update",
+  "tenant_directory_registry_permit_jtis_no_delete",
+  "tenant_directory_registry_permit_jtis_no_replace",
+  "tenant_directory_registry_operation_scope_locks_no_update",
+  "tenant_directory_registry_operation_scope_locks_no_delete",
+  "tenant_directory_registry_operation_scope_locks_no_replace",
+  "tenant_directory_registry_operation_scope_locks_insert_guard",
+  "tenant_directory_registry_operation_claim_events_no_update",
+  "tenant_directory_registry_operation_claim_events_no_delete",
+  "tenant_directory_registry_operation_claim_events_no_replace",
+  "tenant_directory_registry_operation_claim_events_insert_guard",
+]);
+
 function registryOutboxUpdateGuardSql({ requireV15ClaimProof, allowExpiredReclaim }) {
   const claimProof = requireV15ClaimProof
     ? "length(NEW.claim_request_digest)=64 AND NEW.claim_request_digest NOT GLOB '*[^0-9a-f]*' AND " +
@@ -506,16 +574,7 @@ function applyTenantDirectoryRegistrySchemaMigrationV15(ctx) {
     }
 
     if (!eventTableBefore) {
-      sql.exec(
-        "CREATE TABLE tenant_directory_registry_operation_claim_events (" +
-        "claim_event_id TEXT PRIMARY KEY, outbox_id TEXT NOT NULL, operation_id TEXT NOT NULL, attempt_number INTEGER NOT NULL, " +
-        "tenant_id TEXT NOT NULL, environment TEXT NOT NULL, request_digest TEXT NOT NULL CHECK(length(request_digest)=64 AND request_digest NOT GLOB '*[^0-9a-f]*'), " +
-        "claim_request_id TEXT NOT NULL, claim_principal TEXT NOT NULL CHECK(claim_principal='orchestrator-ledger'), " +
-        "claim_assertion_jti TEXT, claim_generation INTEGER NOT NULL CHECK(claim_generation>0), lease_until INTEGER NOT NULL CHECK(lease_until>0), " +
-        "event_type TEXT NOT NULL CHECK(event_type IN ('registry.outbox.claimed','registry.outbox.reclaimed')), " +
-        "created_at INTEGER NOT NULL CHECK(created_at>0), UNIQUE(outbox_id, claim_generation), UNIQUE(outbox_id, claim_request_id), " +
-        "FOREIGN KEY(outbox_id) REFERENCES tenant_directory_registry_operation_outbox(outbox_id))",
-      );
+      sql.exec(registryClaimEventsTableSql({ includeJti: true }));
     } else {
       const eventColumns = new Set(sql.exec(
         "PRAGMA table_info(tenant_directory_registry_operation_claim_events)",
@@ -585,22 +644,7 @@ function applyTenantDirectoryRegistrySchemaMigrationV15(ctx) {
       "BEGIN SELECT RAISE(ABORT, 'TENANT_DIRECTORY_REGISTRY_CLAIM_EVENT_CONFLICT'); END",
     );
     sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_operation_claim_events_insert_guard");
-    sql.exec(
-      "CREATE TRIGGER tenant_directory_registry_operation_claim_events_insert_guard " +
-      "BEFORE INSERT ON tenant_directory_registry_operation_claim_events " +
-      "WHEN NOT EXISTS(SELECT 1 FROM tenant_directory_registry_operation_outbox o " +
-      "JOIN tenant_directory_registry_operations r ON r.operation_id=o.operation_id " +
-      "JOIN tenant_directory_registry_operation_attempts a ON a.operation_id=o.operation_id AND a.attempt_number=o.attempt_number " +
-      "WHERE o.outbox_id=NEW.outbox_id AND o.operation_id=NEW.operation_id AND o.attempt_number=NEW.attempt_number " +
-      "AND o.tenant_id=NEW.tenant_id AND o.environment=NEW.environment AND r.tenant_id=NEW.tenant_id " +
-      "AND r.environment=NEW.environment AND r.request_digest=NEW.request_digest AND a.request_digest=NEW.request_digest " +
-      "AND length(NEW.request_digest)=64 AND NEW.request_digest NOT GLOB '*[^0-9a-f]*' " +
-      "AND o.delivery_state='LEASED' AND o.claim_request_id=NEW.claim_request_id " +
-      "AND o.claim_principal=NEW.claim_principal AND o.claim_generation=NEW.claim_generation " +
-      "AND o.claim_request_digest=NEW.request_digest AND o.claim_assertion_jti=NEW.claim_assertion_jti " +
-      "AND o.lease_until=NEW.lease_until) " +
-      "BEGIN SELECT RAISE(ABORT, 'TENANT_DIRECTORY_REGISTRY_CLAIM_EVENT_SCOPE_MISMATCH'); END",
-    );
+    sql.exec(registryClaimEventInsertGuardSql({ requireV15ClaimProof: true }));
     sql.exec(registryOutboxUpdateGuardSql({ requireV15ClaimProof: true, allowExpiredReclaim: false }));
 
     const requiredOutboxColumns = ["claim_request_id", "claim_principal", "claim_request_digest", "claim_assertion_jti"];
@@ -1472,14 +1516,7 @@ export class TenantDirectory extends DurableObject {
         ? ["ALTER TABLE tenant_directory_registry_operation_outbox ADD COLUMN claim_principal TEXT"] : []),
       "DROP TRIGGER IF EXISTS tenant_directory_registry_operation_outbox_update_guard",
       "UPDATE tenant_directory_registry_operation_outbox SET delivery_state='OPERATOR_HOLD', lease_until=NULL, last_error_code='CLAIM_OWNER_UNVERIFIED', updated_at=MAX(updated_at, created_at) WHERE delivery_state='LEASED'",
-      "CREATE TABLE IF NOT EXISTS tenant_directory_registry_operation_claim_events (" +
-      "claim_event_id TEXT PRIMARY KEY, outbox_id TEXT NOT NULL, operation_id TEXT NOT NULL, attempt_number INTEGER NOT NULL, " +
-      "tenant_id TEXT NOT NULL, environment TEXT NOT NULL, request_digest TEXT NOT NULL CHECK(length(request_digest)=64 AND request_digest NOT GLOB '*[^0-9a-f]*'), " +
-      "claim_request_id TEXT NOT NULL, claim_principal TEXT NOT NULL CHECK(claim_principal='orchestrator-ledger'), " +
-      "claim_generation INTEGER NOT NULL CHECK(claim_generation>0), lease_until INTEGER NOT NULL CHECK(lease_until>0), " +
-      "event_type TEXT NOT NULL CHECK(event_type IN ('registry.outbox.claimed','registry.outbox.reclaimed')), " +
-      "created_at INTEGER NOT NULL CHECK(created_at>0), UNIQUE(outbox_id, claim_generation), UNIQUE(outbox_id, claim_request_id), " +
-      "FOREIGN KEY(outbox_id) REFERENCES tenant_directory_registry_operation_outbox(outbox_id))",
+      registryClaimEventsTableSql({ includeJti: false }).replace("CREATE TABLE ", "CREATE TABLE IF NOT EXISTS "),
       ...(!registryClaimEventTableBeforeV14 || registryClaimEventColumnsBeforeV14.includes("request_digest")
         ? [] : ["ALTER TABLE tenant_directory_registry_operation_claim_events ADD COLUMN request_digest TEXT"]),
       "DROP TRIGGER IF EXISTS tenant_directory_registry_operation_claim_events_no_update",
@@ -1493,18 +1530,7 @@ export class TenantDirectory extends DurableObject {
         "TENANT_DIRECTORY_REGISTRY_CLAIM_EVENT_CONFLICT",
       ),
       "DROP TRIGGER IF EXISTS tenant_directory_registry_operation_claim_events_insert_guard",
-      "CREATE TRIGGER tenant_directory_registry_operation_claim_events_insert_guard " +
-      "BEFORE INSERT ON tenant_directory_registry_operation_claim_events " +
-      "WHEN NOT EXISTS(SELECT 1 FROM tenant_directory_registry_operation_outbox o " +
-      "INNER JOIN tenant_directory_registry_operations r ON r.operation_id=o.operation_id " +
-      "INNER JOIN tenant_directory_registry_operation_attempts a ON a.operation_id=o.operation_id AND a.attempt_number=o.attempt_number " +
-      "WHERE o.outbox_id=NEW.outbox_id AND o.operation_id=NEW.operation_id AND o.attempt_number=NEW.attempt_number " +
-      "AND o.tenant_id=NEW.tenant_id AND o.environment=NEW.environment AND r.tenant_id=NEW.tenant_id " +
-      "AND r.environment=NEW.environment AND r.request_digest=NEW.request_digest AND a.request_digest=NEW.request_digest " +
-      "AND length(NEW.request_digest)=64 AND NEW.request_digest NOT GLOB '*[^0-9a-f]*' " +
-      "AND o.delivery_state='LEASED' AND o.claim_request_id=NEW.claim_request_id " +
-      "AND o.claim_principal=NEW.claim_principal AND o.claim_generation=NEW.claim_generation AND o.lease_until=NEW.lease_until) " +
-      "BEGIN SELECT RAISE(ABORT, 'TENANT_DIRECTORY_REGISTRY_CLAIM_EVENT_SCOPE_MISMATCH'); END",
+      registryClaimEventInsertGuardSql({ requireV15ClaimProof: false }),
       registryOutboxUpdateGuardSql({ requireV15ClaimProof: false, allowExpiredReclaim: true }),
     ];
     if (schemaVersionBefore < 14) applyTenantDirectorySchemaMigration(this.ctx, 14, registryV14MigrationStatements);
@@ -1570,41 +1596,8 @@ export class TenantDirectory extends DurableObject {
       throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "Schema version 15 requires complete durable Registry claim identity, append-only events, unique indexes, and verified active claims.");
     }
 
-    const registryOperationTables = [
-      "tenant_directory_registry_operations",
-      "tenant_directory_registry_operation_attempts",
-      "tenant_directory_registry_operation_outbox",
-      "tenant_directory_registry_operation_events",
-      "tenant_directory_registry_permit_jtis",
-      "tenant_directory_registry_operation_scope_locks",
-      "tenant_directory_registry_operation_claim_events",
-    ];
-    const registryOperationTriggers = [
-      "tenant_directory_registry_operations_no_update",
-      "tenant_directory_registry_operations_no_delete",
-      "tenant_directory_registry_operations_no_replace",
-      "tenant_directory_registry_operation_attempts_no_update",
-      "tenant_directory_registry_operation_attempts_no_delete",
-      "tenant_directory_registry_operation_attempts_no_replace",
-      "tenant_directory_registry_operation_outbox_no_delete",
-      "tenant_directory_registry_operation_outbox_no_replace",
-      "tenant_directory_registry_operation_outbox_update_guard",
-      "tenant_directory_registry_operation_events_no_update",
-      "tenant_directory_registry_operation_events_no_delete",
-      "tenant_directory_registry_operation_events_no_replace",
-      "tenant_directory_registry_operation_events_sequence_guard",
-      "tenant_directory_registry_permit_jtis_no_update",
-      "tenant_directory_registry_permit_jtis_no_delete",
-      "tenant_directory_registry_permit_jtis_no_replace",
-      "tenant_directory_registry_operation_scope_locks_no_update",
-      "tenant_directory_registry_operation_scope_locks_no_delete",
-      "tenant_directory_registry_operation_scope_locks_no_replace",
-      "tenant_directory_registry_operation_scope_locks_insert_guard",
-      "tenant_directory_registry_operation_claim_events_no_update",
-      "tenant_directory_registry_operation_claim_events_no_delete",
-      "tenant_directory_registry_operation_claim_events_no_replace",
-      "tenant_directory_registry_operation_claim_events_insert_guard",
-    ];
+    const registryOperationTables = TENANT_DIRECTORY_REGISTRY_TABLES;
+    const registryOperationTriggers = TENANT_DIRECTORY_REGISTRY_TRIGGERS;
     const registryTablesPresent = registryOperationTables.every(name =>
       sql.exec("SELECT 1 AS present FROM sqlite_master WHERE type='table' AND name=?", name).toArray().length === 1);
     const registryTriggersPresent = registryOperationTriggers.every(name =>

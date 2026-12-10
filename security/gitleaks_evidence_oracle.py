@@ -23,6 +23,7 @@ _ROOT_FIELDS = {
     "scanner_version",
     "scan_head_sha",
     "scan_refs",
+    "evidence_commits",
     "policy_config_sha256",
     "config_sha256",
     "findings",
@@ -176,6 +177,19 @@ def verify_manifest(repository: str | Path, manifest: object) -> list[str]:
             return [f"scan_refs[{index}] has an invalid commit object ID"]
         normalized_refs.append((ref_name, ref_commit))
 
+    evidence_commits = manifest.get("evidence_commits")
+    if (
+        not isinstance(evidence_commits, list)
+        or not evidence_commits
+        or any(not isinstance(commit, str) or not _OBJECT_ID.fullmatch(commit) for commit in evidence_commits)
+        or evidence_commits != sorted(set(evidence_commits))
+    ):
+        return ["evidence manifest historical commits must be unique, sorted full object IDs"]
+    evidence_commit_set = set(evidence_commits)
+    for index, commit in enumerate(evidence_commits):
+        if _run_git(repo, ["cat-file", "-e", f"{commit}^{{commit}}"]) is None:
+            return [f"evidence_commits[{index}] is not a readable Git commit object"]
+
     declared_ref_names = [ref_name for ref_name, _ in normalized_refs]
     if declared_ref_names != sorted(set(declared_ref_names)):
         return ["evidence manifest scan refs must be unique and sorted"]
@@ -316,8 +330,8 @@ def verify_manifest(repository: str | Path, manifest: object) -> list[str]:
         ):
             errors.append(f"{label} policy entry scope does not match the finding identity")
             continue
-        if commit not in reachable_commits:
-            errors.append(f"{label} commit is not reachable from declared scan refs")
+        if commit not in evidence_commit_set:
+            errors.append(f"{label} commit is not declared as a historical evidence commit")
             continue
         resolved_blob = _run_git(repo, ["rev-parse", "--verify", f"{commit}:{path}"])
         if resolved_blob is None or resolved_blob.decode("ascii", "ignore").strip() != blob_oid:

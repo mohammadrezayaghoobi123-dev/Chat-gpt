@@ -77,6 +77,7 @@ class GitleaksEvidenceOracleTests(unittest.TestCase):
             "scanner_version": "8.30.1",
             "scan_head_sha": self.scan_head,
             "scan_refs": [{"ref": self.ref_name, "commit": self.scan_head}],
+            "evidence_commits": [self.commit],
             "policy_config_sha256": hashlib.sha256(config_bytes).hexdigest(),
             "config_sha256": "a" * 64,
             "findings": [{
@@ -158,7 +159,7 @@ class GitleaksEvidenceOracleTests(unittest.TestCase):
         )
         self.assertEqual(oracle.verify_manifest(self.repo, self.manifest), [])
 
-    def test_manifest_rejects_findings_outside_the_declared_scan_refs(self):
+    def test_manifest_rejects_findings_outside_the_declared_evidence_commits(self):
         oracle = load_oracle()
         self.assertIsNotNone(oracle)
         subprocess.run(
@@ -223,7 +224,7 @@ class GitleaksEvidenceOracleTests(unittest.TestCase):
             "rationale": rogue_entry["description"],
         })
         errors = oracle.verify_manifest(self.repo, changed)
-        self.assertTrue(any("not reachable from declared scan refs" in error for error in errors))
+        self.assertTrue(any("not declared as a historical evidence commit" in error for error in errors))
 
     def test_manifest_rejects_worktree_policy_drift(self):
         oracle = load_oracle()

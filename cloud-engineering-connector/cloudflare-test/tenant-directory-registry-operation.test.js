@@ -611,7 +611,9 @@ describe("TenantDirectory Registry Outbox service-owned claim contract", () => {
       leaseUntil: first.leaseUntil, deliveryState: "LEASED",
     });
     const row = await runInDurableObject(stub, instance => instance.ctx.storage.sql.exec(
-      "SELECT delivery_state, claim_generation, attempt_count, claim_request_id, claim_principal, lease_until FROM tenant_directory_registry_operation_outbox WHERE outbox_id=?",
+      "SELECT delivery_state, claim_generation, attempt_count, claim_request_id, claim_principal, lease_until, " +
+      "(SELECT COUNT(*) FROM tenant_directory_registry_operation_claim_events WHERE outbox_id=?) AS claim_events " +
+      "FROM tenant_directory_registry_operation_outbox WHERE outbox_id=?",
       input.outboxId,
       input.outboxId,
     ).toArray()[0]);

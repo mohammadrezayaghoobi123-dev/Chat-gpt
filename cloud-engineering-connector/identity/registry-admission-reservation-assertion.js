@@ -73,10 +73,14 @@ function validateClaims(claims, nowSeconds, expected = null) {
 }
 
 function validateJwk(jwk, privateRequired) {
-  const expectedKeys = privateRequired ? ["crv", "d", "kty", "x"] : ["crv", "kty", "x"];
+  const allowedKeys = privateRequired
+    ? ["crv", "d", "ext", "key_ops", "kty", "x"]
+    : ["crv", "ext", "key_ops", "kty", "x"];
+  const expectedOperation = privateRequired ? "sign" : "verify";
   if (!jwk || typeof jwk !== "object" || Array.isArray(jwk) ||
-      Object.keys(jwk).sort().join(",") !== expectedKeys.join(",") ||
-      jwk.kty !== "OKP" || jwk.crv !== "Ed25519" ||
+      Object.keys(jwk).sort().join(",") !== allowedKeys.join(",") ||
+      jwk.kty !== "OKP" || jwk.crv !== "Ed25519" || jwk.ext !== true ||
+      !Array.isArray(jwk.key_ops) || jwk.key_ops.length !== 1 || jwk.key_ops[0] !== expectedOperation ||
       typeof jwk.x !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(jwk.x) ||
       (privateRequired && (typeof jwk.d !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(jwk.d)))) {
     throw reject("REGISTRY_ADMISSION_RESERVATION_KEY_INVALID");

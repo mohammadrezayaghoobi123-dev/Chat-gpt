@@ -1,6 +1,7 @@
 import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
+import { validateAdmissionCompletionEvidence } from "../worker.js";
 
 const PRINCIPAL = "service:shared-mcp-bearer";
 const TENANT = "tenant-scheduler-queue";
@@ -197,7 +198,7 @@ describe("Platform Admission durable intent queue", () => {
       admissionId: "admission-scheduler-queue-001", created: true, replay: false,
       evidenceVersion: 1, admissionReceiptDigest: "a".repeat(64), outboxEventDigest: "b".repeat(64),
     };
-    await expect(queue.complete(first.intentId, first.leaseToken, { created: true })).rejects.toThrow(/immutable Ledger evidence/);
+    expect(() => validateAdmissionCompletionEvidence({ created: true })).toThrow(/immutable Ledger evidence/);
     expect(await queue.complete(first.intentId, first.leaseToken, completion)).toBe(false);
     expect(await queue.complete(second.intentId, second.leaseToken, completion)).toBe(true);
     const status = await runInDurableObject(queue, instance =>

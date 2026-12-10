@@ -79,7 +79,7 @@ Let (N) be the number of legacy entries extracted from the trusted baseline afte
 Generate:
 - **C0 (legacy-free control):** preserve the 27 historical exceptions and two fixtures; remove all (N) legacy entries.
 - **Ci (isolated effect):** C0 plus exactly legacy entry (i), for each of the (N) entries.
-- **Cfull (production-policy control):** the exact current 44-entry configuration; its full-history scan must be clean.
+- **Cfull (production-policy control):** the exact current 44-entry configuration scanned over the immutable commit roots in the reviewed `scan_refs` snapshot; its report must be clean. This is intentionally a separate scan from the preceding baseline gate: that gate uses `--all` (the repository's currently fetched refs), whereas Cfull must be evaluated over the frozen, manifest-pinned roots. Do not reuse the `--all` report as Cfull evidence unless the exact root set and policy digest are independently proven identical.
 
 For each finding identity, compare C0 with each Ci. The difference identifies findings suppressed by that single allowlist. Construct a bipartite graph of legacy entries and findings. Validate that the union of the isolated suppression sets accounts for every finding exposed by C0 and that Cfull suppresses exactly that union without unexpected differences.
 
@@ -89,6 +89,8 @@ Compute all inclusion-minimal allowlist subsets that cover the exposed finding s
 - `REDUNDANT`: absent from every minimal sufficient subset.
 - `INEFFECTIVE`: suppresses no finding in the isolated scan.
 - `UNKNOWN`: the scan/evaluation evidence is incomplete or semantics cannot be established.
+
+**Decision aggregation (legacy population):** `PROVEN` iff every legacy entry is `NECESSARY` and C0/Ci/Cfull identities reconcile exactly. `DISPROVEN` if any legacy entry is `REDUNDANT`, `INEFFECTIVE`, or `INTERCHANGEABLE`. `CONTRADICTED` if the evidence is internally inconsistent (including unexpected findings or uncovered C0 identities). `UNKNOWN` if any required scan or identity evidence is incomplete or invalid. `INEFFECTIVE` takes precedence over `REDUNDANT`, because an entry that suppresses no finding is classified as `INEFFECTIVE`. Every outcome except `PROVEN` fails the CI enforcement gate; a `DISPROVEN` result requires a separate reviewed policy migration, not a silent allowlist edit.
 
 A finding suppressed by multiple entries is an interaction, not proof that each entry is individually necessary. The minimal-set analysis must expose this overlap instead of granting all overlapping entries a necessity pass. The evaluator may enumerate subsets in memory (at most the 15-entry reviewed baseline population); it must not launch an unbounded scan per subset. If the scan budget is exceeded or the suppression graph cannot be reconciled, the result is `UNKNOWN`.
 
@@ -277,7 +279,8 @@ git commit -m "feat: execute fail-closed gitleaks necessity proofs"
 
 **Files:**
 - Modify: `.github/workflows/secret-history-scan.yml`
-- Modify: `security/tests/test_full_history_scan_orchestration.py` only if a workflow contract test requires it.
+- Modify: `security/tests/test_gitleaks_allowlist_integrity.py` for workflow-contract assertions.
+- Modify: `security/tests/test_full_history_scan_orchestration.py` only if a workflow contract assertion requires an additional orchestration-specific check.
 
 **Interfaces:**
 - Consumes: the complete proof pipeline and its redacted decision summary.

@@ -48,6 +48,27 @@ class GitleaksNecessityRunnerTests(unittest.TestCase):
         self.assertEqual(args[3], roots)
         self.assertEqual(args[4], pathlib.Path("cfull-frozen.json"))
 
+    def test_historical_evidence_log_options_are_built_only_from_declared_evidence_commits(self):
+        runner = self.runner()
+        manifest = {"evidence_commits": ["1" * 40, "2" * 40]}
+        self.assertEqual(
+            runner.build_historical_evidence_log_opts(manifest),
+            "--no-walk " + "1" * 40 + " " + "2" * 40,
+        )
+        self.assertNotIn("--all", runner.build_historical_evidence_log_opts(manifest))
+
+    def test_historical_evidence_log_options_reject_missing_duplicate_or_unsorted_roots(self):
+        runner = self.runner()
+        for manifest in (
+            {},
+            {"evidence_commits": []},
+            {"evidence_commits": ["1" * 40, "1" * 40]},
+            {"evidence_commits": ["2" * 40, "1" * 40]},
+            {"evidence_commits": ["invalid"]},
+        ):
+            with self.subTest(manifest=manifest), self.assertRaises(ValueError):
+                runner.build_historical_evidence_log_opts(manifest)
+
     def test_scan_log_options_are_built_only_from_frozen_snapshot_roots(self):
         runner = self.runner()
         manifest = {

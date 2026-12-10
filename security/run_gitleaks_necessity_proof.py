@@ -41,6 +41,20 @@ def build_frozen_ref_log_opts(manifest: object) -> str:
     return " ".join(sorted(commits))
 
 
+def build_historical_evidence_log_opts(manifest: object) -> str:
+    """Return only the immutable commit roots declared for historical evidence replay."""
+    if not isinstance(manifest, dict):
+        raise ValueError("evidence manifest must be an object")
+    commits = manifest.get("evidence_commits")
+    if (
+        not isinstance(commits, list)
+        or not commits
+        or any(not isinstance(commit, str) or not _OBJECT_ID.fullmatch(commit) for commit in commits)
+        or commits != sorted(set(commits))
+    ):
+        raise ValueError("evidence manifest has invalid historical evidence commits")
+    return "--no-walk " + " ".join(commits)
+
 def _git_environment() -> dict[str, str]:
     environment = os.environ.copy()
     for key in tuple(environment):
@@ -237,6 +251,10 @@ def run_proof(
 
     frozen_log_options = build_frozen_ref_log_opts(manifest)
     frozen_root_count = len(set(frozen_log_options.split()))
+    historical_commits = sorted({item["commit"] for item in manifest["findings"]})
+    historical_log_options = build_historical_evidence_log_opts(manifest)
+    if historical_commits != manifest["evidence_commits"]:
+        raise RuntimeError("historical evidence commit roots do not exactly cover manifest findings")
     historical_descriptions = {item["rationale"] for item in manifest["findings"]}
     if len(historical_descriptions) != 27:
         raise RuntimeError("historical exception manifest is not a one-to-one 27-entry set")
@@ -255,7 +273,7 @@ def run_proof(
             gitleaks_binary,
             repository,
             necessity_config_path,
-            frozen_log_options,
+            historical_log_options,
             proof_workspace / "historical-full.json",
         )
         if full_history_exit != 2:

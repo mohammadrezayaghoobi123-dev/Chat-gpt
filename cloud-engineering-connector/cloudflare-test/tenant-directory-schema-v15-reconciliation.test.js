@@ -28,6 +28,35 @@ async function schemaState(stub) {
   });
 }
 
+async function readPr631RollbackState(stub) {
+  return runInDurableObject(stub, instance => {
+    const sql = instance.ctx.storage.sql;
+    const claimEvents = Number(sql.exec(
+      "SELECT COUNT(*) AS count FROM sqlite_master WHERE type='table' AND name='tenant_directory_registry_operation_claim_events'",
+    ).one().count);
+    const claimEventRows = claimEvents === 1
+      ? Number(sql.exec("SELECT COUNT(*) AS count FROM tenant_directory_registry_operation_claim_events").one().count)
+      : 0;
+    return {
+      version: Number(sql.exec(
+        "SELECT MAX(version) AS version FROM tenant_directory_schema_migrations",
+      ).one().version ?? 0),
+      outboxColumns: sql.exec(
+        "PRAGMA table_info(tenant_directory_registry_operation_outbox)",
+      ).toArray().map(row => row.name),
+      claimEvents,
+      claimEventRows,
+      quarantineSnapshots: Number(sql.exec(
+        "SELECT COUNT(*) AS count FROM sqlite_master WHERE type='table' AND name='tenant_directory_registry_claim_migration_quarantine'",
+      ).one().count),
+      row: sql.exec(
+        "SELECT delivery_state, claim_request_id, claim_request_digest, claim_assertion_jti, lease_until, last_error_code " +
+        "FROM tenant_directory_registry_operation_outbox WHERE outbox_id='outbox-legacy-631'",
+      ).one(),
+    };
+  });
+}
+
 describe("TenantDirectory schema v15 reconciliation", () => {
   it("preserves v13 lease and digestless legacy claim evidence through v16", async () => {
     const stub = await directoryFor("tenant-v13-lease-prequarantine-snapshot");
@@ -496,32 +525,7 @@ describe("TenantDirectory schema v15 reconciliation", () => {
       runInDurableObject(stub, instance => instance.ensureSchema()),
     ).rejects.toThrow("TEST_FORCE_V15_MIGRATION_ROLLBACK");
 
-    const rolledBack = await runInDurableObject(stub, instance => {
-      const sql = instance.ctx.storage.sql;
-      const claimEvents = Number(sql.exec(
-        "SELECT COUNT(*) AS count FROM sqlite_master WHERE type='table' AND name='tenant_directory_registry_operation_claim_events'",
-      ).one().count);
-      const claimEventRows = claimEvents === 1
-        ? Number(sql.exec("SELECT COUNT(*) AS count FROM tenant_directory_registry_operation_claim_events").one().count)
-        : 0;
-      return {
-        version: Number(sql.exec(
-          "SELECT MAX(version) AS version FROM tenant_directory_schema_migrations",
-        ).one().version ?? 0),
-        outboxColumns: sql.exec(
-          "PRAGMA table_info(tenant_directory_registry_operation_outbox)",
-        ).toArray().map(row => row.name),
-        claimEvents,
-        claimEventRows,
-        quarantineSnapshots: Number(sql.exec(
-          "SELECT COUNT(*) AS count FROM sqlite_master WHERE type='table' AND name='tenant_directory_registry_claim_migration_quarantine'",
-        ).one().count),
-        row: sql.exec(
-          "SELECT delivery_state, claim_request_id, claim_request_digest, claim_assertion_jti, lease_until, last_error_code " +
-          "FROM tenant_directory_registry_operation_outbox WHERE outbox_id='outbox-legacy-631'",
-        ).one(),
-      };
-    });
+    const rolledBack = await readPr631RollbackState(stub);
     expect(rolledBack.version).toBe(14);
     expect(rolledBack.outboxColumns).not.toContain("claim_principal");
     // The PR #631 v14 shape has no claim-event table. A failed v15 migration
@@ -536,8 +540,24 @@ describe("TenantDirectory schema v15 reconciliation", () => {
     expect(rolledBack.row.lease_until).toBe(5000);
     expect(rolledBack.row.last_error_code).toBeNull();
 
+    // Exercise the final v15 transaction boundary as well: fail while writing
+    // the v15 migration marker, after all schema, snapshot and outbox changes.
     await runInDurableObject(stub, instance => {
-      instance.ctx.storage.sql.exec("DROP TRIGGER tenant_directory_test_block_v15_quarantine");
+      const sql = instance.ctx.storage.sql;
+      sql.exec("DROP TRIGGER tenant_directory_test_block_v15_quarantine");
+      sql.exec(
+        "CREATE TRIGGER tenant_directory_test_block_v15_marker " +
+        "BEFORE INSERT ON tenant_directory_schema_migrations WHEN NEW.version=15 " +
+        "BEGIN SELECT RAISE(ABORT, 'TEST_FORCE_V15_MARKER_ROLLBACK'); END",
+      );
+    });
+    await expect(
+      runInDurableObject(stub, instance => instance.ensureSchema()),
+    ).rejects.toThrow("TEST_FORCE_V15_MARKER_ROLLBACK");
+    expect(await readPr631RollbackState(stub)).toEqual(rolledBack);
+
+    await runInDurableObject(stub, instance => {
+      instance.ctx.storage.sql.exec("DROP TRIGGER tenant_directory_test_block_v15_marker");
     });
     await runInDurableObject(stub, instance => instance.ensureSchema());
     const normalized = await schemaState(stub);

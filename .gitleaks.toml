@@ -412,3 +412,12 @@ commits = ["da274eb8ed472c543465205384df0572f37f6c0f"]
 paths = ['''^cloud-engineering-connector/test/platform-admission-scheduler\.test\.js$''']
 regexTarget = "line"
 regexes = ['''^\s*const idempotencyKey = "scheduler-forged-idem-0001";$''']
+
+[[allowlists]]
+description = "Non-secret claim-key selector code line 222 (95910c4e)."
+targetRules = ["generic-api-key"]
+condition = "AND"
+commits = ["95910c4e8fce4906359eda2593573464c79f88ea"]
+paths = ['''^cloud-engineering-connector/identity/tenant-directory-signer-assertion\.js$''']
+regexTarget = "line"
+regexes = ['''^\s*const claimKeys = version === 1 \? CLAIM_KEYS_V1 : CLAIM_KEYS_V2;$''']

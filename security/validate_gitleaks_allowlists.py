@@ -50,8 +50,9 @@ EXPECTED_LINE_EXCEPTIONS = {
     "Synthetic Scheduler idempotency test value line 118 (da274eb8).": ("da274eb8ed472c543465205384df0572f37f6c0f", "cloud-engineering-connector/test/platform-admission-scheduler.test.js", 118),
     "Synthetic Scheduler fetch idempotency test value line 160 (da274eb8).": ("da274eb8ed472c543465205384df0572f37f6c0f", "cloud-engineering-connector/test/platform-admission-scheduler.test.js", 160),
     "Synthetic Scheduler forged-intake idempotency test value line 181 (da274eb8).": ("da274eb8ed472c543465205384df0572f37f6c0f", "cloud-engineering-connector/test/platform-admission-scheduler.test.js", 181),
+    "Non-secret claim-key selector code line 222 (95910c4e).": ("95910c4e8fce4906359eda2593573464c79f88ea", "cloud-engineering-connector/identity/tenant-directory-signer-assertion.js", 222),
 }
-EXPECTED_ALLOWLIST_COUNT = 43
+EXPECTED_ALLOWLIST_COUNT = 44
 TRUSTED_BASELINE_COMMIT = "919b19ca3d3887352cdef06b03c668ead04fbce7"
 
 

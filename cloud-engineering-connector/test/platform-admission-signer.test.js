@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import signer, { AdmissionIssuanceRegistry } from "../platform-admission-signer/worker.js";
-import { createPlatformAdmissionProofFixture } from "./platform-admission-proof-fixture.js";
+import { createPlatformAdmissionProofFixture } from "../cloudflare-test/platform-admission-proof-fixture.js";
 import { decodeTaskAdmissionGrantClaims, taskAdmissionGrantDigest, verifyTaskAdmissionGrant } from "../orchestrator-admission.js";
 
 function createMemoryStorage() {

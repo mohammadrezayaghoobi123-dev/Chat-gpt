@@ -2,16 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import scheduler, { AdmissionIntentQueue } from "../platform-admission-scheduler/worker.js";
 import { taskAdmissionDigest, verifyPlatformSchedulerAssertion } from "../orchestrator-admission.js";
-
-function canonical(value) {
-  if (Array.isArray(value)) return "[" + value.map(canonical).join(",") + "]";
-  if (value && typeof value === "object") {
-    return "{" + Object.keys(value).sort().map(key =>
-      JSON.stringify(key) + ":" + canonical(value[key]),
-    ).join(",") + "}";
-  }
-  return JSON.stringify(value);
-}
+import { canonicalJson } from "../orchestrator-protocol.js";
 
 async function digest(value) {
   const bytes = typeof value === "string" ? new TextEncoder().encode(value) : value;
@@ -88,7 +79,7 @@ function testTask() {
 async function signedIntake(secret, intent) {
   const timestamp = String(Date.now());
   const nonce = crypto.randomUUID();
-  const intentDigest = await digest(canonical(intent));
+  const intentDigest = await digest(canonicalJson(intent));
   const message = "POST\n/internal/v1/intents\n" + timestamp + "\n" + nonce + "\n" + intentDigest;
   const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), {
     name: "HMAC", hash: "SHA-256",
@@ -117,7 +108,7 @@ async function schedulerSigningFixture() {
   const task = testTask();
   const principalId = "service:shared-mcp-bearer";
   const idempotencyKey = "sched-idem-1";
-  const inputHash = await digest(canonical({
+  const inputHash = await digest(canonicalJson({
     version: 1,
     principalId,
     idempotencyKey,
@@ -159,7 +150,7 @@ test("Scheduler fetch accepts only a timestamped HMAC-authenticated intent and n
   const task = testTask();
   const principalId = "service:shared-mcp-bearer";
   const idempotencyKey = "sched-fetch-1";
-  const inputHash = await digest(canonical({ version: 1, principalId, idempotencyKey, task }));
+  const inputHash = await digest(canonicalJson({ version: 1, principalId, idempotencyKey, task }));
   const intent = { principalId, tenantId: task.tenantId, projectId: task.projectId, task, idempotencyKey, inputHash };
   const request = await signedIntake(secret, intent);
   const response = await scheduler.fetch(request, {
@@ -180,7 +171,7 @@ test("Scheduler rejects a forged intake signature before enqueueing any state", 
   const task = testTask();
   const principalId = "service:shared-mcp-bearer";
   const idempotencyKey = "sched-forged-1";
-  const inputHash = await digest(canonical({ version: 1, principalId, idempotencyKey, task }));
+  const inputHash = await digest(canonicalJson({ version: 1, principalId, idempotencyKey, task }));
   const intent = { principalId, tenantId: task.tenantId, projectId: task.projectId, task, idempotencyKey, inputHash };
   const valid = await signedIntake(secret, intent);
   const headers = new Headers(valid.headers);
@@ -262,8 +253,8 @@ test("only scheduled handler mints PSA1, obtains Directory Receipt, issues Grant
         updatedAt: Date.now(), retryState: "READY", nextAttemptAt: 0,
         lastErrorCode: null, deadLetteredAt: null,
       };
-      expectedReceiptDigest = await digest(canonical(admissionReceipt));
-      expectedOutboxDigest = await digest(canonical(event));
+      expectedReceiptDigest = await digest(canonicalJson(admissionReceipt));
+      expectedOutboxDigest = await digest(canonicalJson(event));
       return { created: true, replay: false, task: fixture.task, admissionReceipt,
         outbox: { enqueued: true, event } };
     },

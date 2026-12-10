@@ -1,8 +1,18 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { verifyGitHubWebhookSignature } from "../security-gate-webhook-hmac.js";
 
+const verifierModule = await import("../security-gate-webhook-hmac.js").catch(() => null);
+const verifyFunction = verifierModule?.verifyGitHubWebhookSignature;
 const encoder = new TextEncoder();
+
+async function verify(input) {
+  assert.equal(
+    typeof verifyFunction,
+    "function",
+    "production module must export verifyGitHubWebhookSignature",
+  );
+  return verifyFunction(input);
+}
 
 async function signatureFor(rawBody, secret) {
   const key = await crypto.subtle.importKey(
@@ -21,7 +31,7 @@ test("accepts a valid HMAC-SHA256 signature for the exact raw body bytes", async
   const secret = "test-webhook-secret";
   const signatureHeader = await signatureFor(rawBody, secret);
 
-  assert.equal(await verifyGitHubWebhookSignature({ rawBody, signatureHeader, secret }), true);
+  assert.equal(await verify({ rawBody, signatureHeader, secret }), true);
 });
 
 test("rejects a body whose bytes were modified after signing", async () => {
@@ -30,7 +40,7 @@ test("rejects a body whose bytes were modified after signing", async () => {
   const signatureHeader = await signatureFor(rawBody, secret);
   const changedBody = encoder.encode('{"action":"closed","number":42}');
 
-  assert.equal(await verifyGitHubWebhookSignature({
+  assert.equal(await verify({
     rawBody: changedBody,
     signatureHeader,
     secret,
@@ -43,7 +53,7 @@ test("rejects JSON key reordering instead of authenticating parsed JSON equivale
   const secret = "test-webhook-secret";
   const signatureHeader = await signatureFor(original, secret);
 
-  assert.equal(await verifyGitHubWebhookSignature({
+  assert.equal(await verify({
     rawBody: reordered,
     signatureHeader,
     secret,
@@ -60,7 +70,7 @@ test("rejects whitespace changes and trailing newlines", async () => {
     encoder.encode('{"action":"opened", "number":42}'),
     encoder.encode('{"action":"opened","number":42}\n'),
   ]) {
-    assert.equal(await verifyGitHubWebhookSignature({
+    assert.equal(await verify({
       rawBody: changed,
       signatureHeader,
       secret,
@@ -72,7 +82,7 @@ test("rejects a signature produced with a different secret", async () => {
   const rawBody = encoder.encode('{"action":"opened"}');
   const signatureHeader = await signatureFor(rawBody, "correct-secret");
 
-  assert.equal(await verifyGitHubWebhookSignature({
+  assert.equal(await verify({
     rawBody,
     signatureHeader,
     secret: "incorrect-secret",
@@ -98,7 +108,7 @@ test("rejects missing and non-canonical signature headers", async () => {
     " sha256=" + digest,
     "sha256=" + digest + " ",
   ]) {
-    assert.equal(await verifyGitHubWebhookSignature({
+    assert.equal(await verify({
       rawBody,
       signatureHeader,
       secret,
@@ -110,7 +120,7 @@ test("rejects an empty secret", async () => {
   const rawBody = encoder.encode('{"action":"opened"}');
   const signatureHeader = await signatureFor(rawBody, "non-empty-secret");
 
-  assert.equal(await verifyGitHubWebhookSignature({
+  assert.equal(await verify({
     rawBody,
     signatureHeader,
     secret: "",
@@ -122,8 +132,8 @@ test("verifies multi-byte UTF-8 payloads using the original encoded bytes", asyn
   const secret = "test-webhook-secret";
   const signatureHeader = await signatureFor(rawBody, secret);
 
-  assert.equal(await verifyGitHubWebhookSignature({ rawBody, signatureHeader, secret }), true);
-  assert.equal(await verifyGitHubWebhookSignature({
+  assert.equal(await verify({ rawBody, signatureHeader, secret }), true);
+  assert.equal(await verify({
     rawBody: encoder.encode('{"message":"سلام","action":"opened"}'),
     signatureHeader,
     secret,
@@ -140,7 +150,7 @@ test("verifies only the selected bytes of a non-zero-offset Uint8Array view", as
   const signatureHeader = await signatureFor(rawBody, secret);
 
   assert.equal(view.byteOffset > 0, true);
-  assert.equal(await verifyGitHubWebhookSignature({
+  assert.equal(await verify({
     rawBody: view,
     signatureHeader,
     secret,
@@ -151,16 +161,16 @@ test("returns only booleans and rejects unsupported input types without disclosu
   const secret = "never-return-this-secret";
   const rawBody = encoder.encode("private-body-content");
   const signatureHeader = await signatureFor(rawBody, secret);
-  const result = await verifyGitHubWebhookSignature({ rawBody, signatureHeader, secret });
+  const result = await verify({ rawBody, signatureHeader, secret });
 
   assert.equal(typeof result, "boolean");
   assert.equal(result, true);
-  assert.equal(await verifyGitHubWebhookSignature({
+  assert.equal(await verify({
     rawBody: "private-body-content",
     signatureHeader,
     secret,
   }), false);
-  assert.equal(await verifyGitHubWebhookSignature({
+  assert.equal(await verify({
     rawBody,
     signatureHeader,
     secret: null,

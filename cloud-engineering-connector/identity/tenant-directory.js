@@ -573,6 +573,20 @@ function registryClaimMigrationQuarantineTableSql() {
     "UNIQUE(outbox_id, source_schema_version))";
 }
 
+function registryClaimMigrationQuarantineGuardStatements() {
+  return [
+    ...appendOnlyTableTriggers(
+      "tenant_directory_registry_claim_migration_quarantine",
+      "TENANT_DIRECTORY_REGISTRY_CLAIM_QUARANTINE_IMMUTABLE",
+    ),
+    uniqueInsertTrigger(
+      "tenant_directory_registry_claim_migration_quarantine", "q",
+      "q.snapshot_id=NEW.snapshot_id OR (q.outbox_id=NEW.outbox_id AND q.source_schema_version=NEW.source_schema_version)",
+      "TENANT_DIRECTORY_REGISTRY_CLAIM_QUARANTINE_CONFLICT",
+    ),
+  ];
+}
+
 function registryClaimMigrationSnapshotJson(row, evidence = {}) {
   const snapshot = {};
   if (evidence.sourceColumns !== undefined) snapshot.source_columns = evidence.sourceColumns;
@@ -692,15 +706,9 @@ function applyTenantDirectoryRegistrySchemaMigrationV15(ctx) {
         );
       }
     }
-    for (const statement of appendOnlyTableTriggers(
-      "tenant_directory_registry_claim_migration_quarantine",
-      "TENANT_DIRECTORY_REGISTRY_CLAIM_QUARANTINE_IMMUTABLE",
-    )) sql.exec(statement);
-    sql.exec(uniqueInsertTrigger(
-      "tenant_directory_registry_claim_migration_quarantine", "q",
-      "q.snapshot_id=NEW.snapshot_id OR (q.outbox_id=NEW.outbox_id AND q.source_schema_version=NEW.source_schema_version)",
-      "TENANT_DIRECTORY_REGISTRY_CLAIM_QUARANTINE_CONFLICT",
-    ));
+    for (const statement of registryClaimMigrationQuarantineGuardStatements()) {
+      sql.exec(statement);
+    }
 
     sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_operation_outbox_update_guard");
     sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_operation_claim_events_no_update");
@@ -859,15 +867,9 @@ function applyTenantDirectoryRegistrySchemaMigrationV16(ctx) {
         throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "Existing Registry quarantine snapshot conflicts with the observed v15 row.");
       }
     }
-    for (const statement of appendOnlyTableTriggers(
-      "tenant_directory_registry_claim_migration_quarantine",
-      "TENANT_DIRECTORY_REGISTRY_CLAIM_QUARANTINE_IMMUTABLE",
-    )) sql.exec(statement);
-    sql.exec(uniqueInsertTrigger(
-      "tenant_directory_registry_claim_migration_quarantine", "q",
-      "q.snapshot_id=NEW.snapshot_id OR (q.outbox_id=NEW.outbox_id AND q.source_schema_version=NEW.source_schema_version)",
-      "TENANT_DIRECTORY_REGISTRY_CLAIM_QUARANTINE_CONFLICT",
-    ));
+    for (const statement of registryClaimMigrationQuarantineGuardStatements()) {
+      sql.exec(statement);
+    }
     const invalidProvenance = Number(sql.exec(
       "SELECT COUNT(*) AS count FROM tenant_directory_registry_operation_claim_events e WHERE " +
       registryClaimEventProvenanceInvalidSql("e"),

@@ -1127,14 +1127,15 @@ test("task_submit denies project policy before calling the Scheduler binding",as
 });
 
 test("task_submit is not exposed or callable in unauthenticated public read-only mode",async()=>{
- const list=await worker.fetch(rpc("tools/list",{},1,null),{
-  PUBLIC_READ_ONLY:"true",MCP_RATE_LIMITER:{limit:async()=>({success:true})},
- });
+ const env={PUBLIC_READ_ONLY:"true",MCP_RATE_LIMITER:{limit:async()=>({success:true})},TENANT_DIRECTORY:{},
+  PLATFORM_ADMISSION_SCHEDULER:{async fetch(){throw new Error("Must not be called");}}};
+ const list=await worker.fetch(publicReadOnlyRequestWithIp("203.0.113.10"),env);
  assert.deepEqual((await list.json()).result.tools.map(tool=>tool.name),["project_inspect","read_project_file","engineering_standards","architecture_review"]);
- const response=await worker.fetch(rpc("tools/call",{name:"task_submit",arguments:{tenant_id:"tenant-test",project_id:"project-test",task_id:"task-submit-public",title:"Denied",description:"Public must not submit",idempotency_key:"task-submit-public-001"}},1,null),{
-  PUBLIC_READ_ONLY:"true",MCP_RATE_LIMITER:{limit:async()=>({success:true})},TENANT_DIRECTORY:{},
-  PLATFORM_ADMISSION_SCHEDULER:{async fetch(){throw new Error("Must not be called");}},
- });
+ const callRequest=publicReadOnlyRequestWithIp("203.0.113.10");
+ const callHeaders=new Headers(callRequest.headers);
+ callHeaders.set("content-type","application/json");
+ const callBody={jsonrpc:"2.0",id:1,method:"tools/call",params:{name:"task_submit",arguments:{tenant_id:"tenant-test",project_id:"project-test",task_id:"task-submit-public",title:"Denied",description:"Public must not submit",idempotency_key:"task-submit-public-001"}}};
+ const response=await worker.fetch(new Request("https://example.test/mcp",{method:"POST",headers:callHeaders,body:JSON.stringify(callBody)}),env);
  const body=await response.json();
  assert.equal(body.result.isError,true);
  assert.match(body.result.content[0].text,/not in the unauthenticated PUBLIC_READ_ONLY allowlist/);

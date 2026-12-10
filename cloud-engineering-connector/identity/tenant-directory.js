@@ -459,7 +459,14 @@ function registryClaimEventMatchesOutboxSql(outboxAlias = "o", eventAlias = "e")
     eventAlias + ".claim_principal=" + outboxAlias + ".claim_principal AND " +
     eventAlias + ".claim_generation=" + outboxAlias + ".claim_generation AND " +
     eventAlias + ".claim_assertion_jti IS " + outboxAlias + ".claim_assertion_jti AND " +
-    eventAlias + ".lease_until=" + outboxAlias + ".lease_until";
+    eventAlias + ".lease_until=" + outboxAlias + ".lease_until AND EXISTS(" +
+    "SELECT 1 FROM tenant_directory_registry_operations r " +
+    "JOIN tenant_directory_registry_operation_attempts a ON a.operation_id=r.operation_id " +
+    "AND a.attempt_number=" + eventAlias + ".attempt_number " +
+    "WHERE r.operation_id=" + eventAlias + ".operation_id AND r.tenant_id=" + eventAlias + ".tenant_id " +
+    "AND r.environment=" + eventAlias + ".environment AND r.request_digest=" + eventAlias + ".request_digest " +
+    "AND a.tenant_id=" + eventAlias + ".tenant_id AND a.environment=" + eventAlias + ".environment " +
+    "AND a.request_digest=" + eventAlias + ".request_digest)";
 }
 
 function registryOutboxActiveClaimInvalidSql(alias = "o") {

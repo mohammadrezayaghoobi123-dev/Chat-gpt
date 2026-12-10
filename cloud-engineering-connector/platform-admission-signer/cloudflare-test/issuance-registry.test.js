@@ -81,6 +81,30 @@ describe("Platform Admission durable issuance registry", () => {
     expect(await recordCount(registry)).toBe(beforeConflict);
   });
 
+  it("rejects reuse of each proof JTI and admission ID across idempotency scopes", async () => {
+    for (const [field, scope] of [
+      ["grantJti", "5".repeat(64)],
+      ["schedulerJti", "6".repeat(64)],
+      ["directoryJti", "7".repeat(64)],
+      ["admissionId", "8".repeat(64)],
+    ]) {
+      const registry = registryFor(field + "-" + crypto.randomUUID());
+      const original = requestRecord();
+      expect((await observeKeysets(
+        registry, original.keysetVersions, original.keysetFingerprints,
+      )).status).toBe(200);
+      expect((await consume(registry, original)).status).toBe(201);
+
+      const beforeReplay = await recordCount(registry);
+      const replay = await consume(registry, requestRecord({
+        idempotencyScope: scope,
+        [field]: original[field],
+      }));
+      expect(replay.status, field).toBe(409);
+      expect(await recordCount(registry)).toBe(beforeReplay);
+    }
+  });
+
   it("linearizes concurrent duplicate issuance into one durable grant", async () => {
     const registry = registryFor(crypto.randomUUID());
     const input = requestRecord();

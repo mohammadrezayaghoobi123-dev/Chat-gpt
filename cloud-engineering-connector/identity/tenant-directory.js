@@ -447,7 +447,12 @@ function applyTenantDirectoryRegistrySchemaMigrationV15(ctx) {
     !eventColumnsBefore.includes("claim_assertion_jti");
   const isPr631Shape = !outboxColumnsBefore.includes("claim_principal") && !eventTableBefore &&
     outboxColumnsBefore.includes("claim_request_digest") && outboxColumnsBefore.includes("claim_assertion_jti");
-  if (!isPr618Shape && !isPr631Shape) {
+  const isCanonicalV15WithStaleMarker = outboxColumnsBefore.includes("claim_principal") &&
+    outboxColumnsBefore.includes("claim_request_digest") &&
+    outboxColumnsBefore.includes("claim_assertion_jti") && eventTableBefore &&
+    eventColumnsBefore.includes("claim_assertion_jti") &&
+    ["request_digest", "claim_request_id", "claim_principal", "claim_generation"].every(name => eventColumnsBefore.includes(name));
+  if (!isPr618Shape && !isPr631Shape && !isCanonicalV15WithStaleMarker) {
     throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "Schema v14 Registry claim storage does not match either audited predecessor contract.");
   }
   if (!outboxColumnsBefore.includes("claim_request_id") ||

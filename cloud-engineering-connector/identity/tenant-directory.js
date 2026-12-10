@@ -40,6 +40,30 @@ function timestamp(value) {
   if (!Number.isSafeInteger(value) || value < 1) throw fail("INVALID_TENANT_DIRECTORY_INPUT", "now must be a positive safe integer.");
   return value;
 }
+function validRegistryOperationOutboxState(outbox) {
+  if (!outbox || !validRegistryOperationOutboxState(outbox)) {
+    return false;
+  }
+  const generation = Number(outbox.claim_generation);
+  const attempts = Number(outbox.attempt_count);
+  const updatedAt = Number(outbox.updated_at);
+  if (!Number.isSafeInteger(generation) || generation < 0 ||
+      !Number.isSafeInteger(attempts) || attempts < 0 || attempts !== generation ||
+      !Number.isSafeInteger(updatedAt) || updatedAt < 1) return false;
+  const claimIdentityEmpty = outbox.claim_request_id === null &&
+    outbox.claim_request_digest === null && outbox.claim_assertion_jti === null;
+  if (outbox.delivery_state === "READY") {
+    return claimIdentityEmpty && generation === 0 && attempts === 0 && outbox.lease_until === null;
+  }
+  if (generation < 1 || !IDENTIFIER.test(outbox.claim_request_id ?? "") ||
+      !SHA256.test(outbox.claim_request_digest ?? "") ||
+      !IDENTIFIER.test(outbox.claim_assertion_jti ?? "")) return false;
+  if (outbox.delivery_state === "LEASED") {
+    const leaseUntil = Number(outbox.lease_until);
+    return Number.isSafeInteger(leaseUntil) && leaseUntil > updatedAt;
+  }
+  return outbox.lease_until === null;
+}
 function version(value) {
   if (!Number.isSafeInteger(value) || value < 0) throw fail("INVALID_TENANT_DIRECTORY_INPUT", "expectedVersion must be a non-negative safe integer.");
   return value;

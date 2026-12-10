@@ -81,6 +81,28 @@ describe("Platform Admission durable issuance registry", () => {
     expect(await recordCount(registry)).toBe(beforeConflict);
   });
 
+  it("rejects an idempotency retry when either authorization proof identity changes", async () => {
+    for (const field of ["schedulerJti", "directoryJti"]) {
+      const registry = registryFor("idempotency-proof-" + field + "-" + crypto.randomUUID());
+      const original = requestRecord();
+      expect((await observeKeysets(
+        registry, original.keysetVersions, original.keysetFingerprints,
+      )).status).toBe(200);
+      expect((await consume(registry, original)).status).toBe(201);
+
+      const beforeConflict = await recordCount(registry);
+      const changedProofIdentity = await consume(registry, {
+        ...original,
+        [field]: field + "-different-" + crypto.randomUUID(),
+      });
+      expect(changedProofIdentity.status, field).toBe(409);
+      expect(await changedProofIdentity.json()).toMatchObject({
+        error: { code: "IDEMPOTENCY_CONFLICT" },
+      });
+      expect(await recordCount(registry)).toBe(beforeConflict);
+    }
+  });
+
   it("rejects reuse of each proof JTI and admission ID across idempotency scopes", async () => {
     for (const [field, scope] of [
       ["grantJti", "5".repeat(64)],

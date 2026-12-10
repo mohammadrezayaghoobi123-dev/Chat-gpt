@@ -112,6 +112,7 @@ async function prepareDirectory(tenantId) {
   const publicKeySet = JSON.stringify({ [keyId]: encodeBase64Url(publicKey) });
   await runInDurableObject(stub, instance => {
     instance.env.TENANT_DIRECTORY_ENVIRONMENT = "staging";
+    instance.env.TENANT_DIRECTORY_ENVIRONMENT = "staging";
     instance.env.TENANT_DIRECTORY_REGISTRY_PERMIT_PUBLIC_KEYS = publicKeySet;
     instance.env.TENANT_DIRECTORY_REGISTRY_PERMIT_KEY_POLICY = JSON.stringify({
       revision: policyRevision,
@@ -561,8 +562,9 @@ async function makeRegistryOutboxClaim({
   leaseMs = 60_000,
   nowMs = Date.now(),
 } = {}) {
+  const environment = "staging";
   const requestDigest = await sha256Canonical({
-    tenantId, projectId, taskId, operationId, outboxId, claimRequestId, leaseMs,
+    environment, tenantId, projectId, taskId, operationId, outboxId, claimRequestId, leaseMs,
   });
   const assertion = await createAgentWorkerAssertion(WORKER_KEY_SET, "test", {
     subject: "orchestrator-ledger",
@@ -578,7 +580,7 @@ async function makeRegistryOutboxClaim({
     nowMs,
   });
   return {
-    tenantId, projectId, taskId, operationId, outboxId,
+    environment, tenantId, projectId, taskId, operationId, outboxId,
     claimRequestId, requestDigest, leaseMs, assertion, nowMs,
   };
 }
@@ -629,6 +631,56 @@ describe("TenantDirectory Registry outbox claim fencing", () => {
       claimGeneration: first.claimGeneration,
       leaseUntil: first.leaseUntil,
       requestDigest: claim.requestDigest,
+    });
+    const row = await runInDurableObject(stub, instance =>
+      instance.ctx.storage.sql.exec(
+        "SELECT delivery_state, claim_generation, attempt_count, lease_until " +
+        "FROM tenant_directory_registry_operation_outbox WHERE outbox_id=?",
+        outboxId,
+      ).one());
+    expect(row).toMatchObject({
+      delivery_state: "LEASED",
+      claim_generation: 1,
+      attempt_count: 1,
+      lease_until: first.leaseUntil,
+    });
+  });
+
+
+
+  it("does not automatically reclaim an expired ambiguous delivery lease", async () => {
+    const tenantId = "tenant-registry-outbox-expired-lease";
+    const { stub, keyPair } = await prepareDirectory(tenantId);
+    const prepared = await makeRegistryPermit({ keyPair, tenantId });
+    await stub.acceptRegistryOperation({
+      permit: prepared.permit,
+      operationPayload: prepared.operationPayload,
+    });
+    const outboxId = await runInDurableObject(stub, instance =>
+      instance.ctx.storage.sql.exec(
+        "SELECT outbox_id FROM tenant_directory_registry_operation_outbox WHERE operation_id=?",
+        prepared.operationId,
+      ).one().outbox_id);
+    const claim = await makeRegistryOutboxClaim({
+      tenantId,
+      projectId: prepared.projectId,
+      taskId: prepared.taskId,
+      operationId: prepared.operationId,
+      outboxId,
+      claimRequestId: "registry-claim-expiring-001",
+      leaseMs: 1000,
+    });
+    const first = await stub.claimRegistryOperationOutbox(claim);
+    expect(first).toMatchObject({ claimed: true, claimGeneration: 1, attemptCount: 1 });
+
+    const afterExpiry = await stub.claimRegistryOperationOutbox({
+      ...claim,
+      nowMs: claim.nowMs + 1001,
+    });
+    expect(afterExpiry).toMatchObject({
+      claimed: false,
+      replayed: false,
+      reason: "OUTBOX_CLAIM_EXPIRED_REQUIRES_RECONCILIATION",
     });
     const row = await runInDurableObject(stub, instance =>
       instance.ctx.storage.sql.exec(

@@ -18,7 +18,13 @@ async function schemaState(stub) {
     const claimEvents = Number(sql.exec(
       "SELECT COUNT(*) AS count FROM sqlite_master WHERE type='table' AND name='tenant_directory_registry_operation_claim_events'",
     ).one().count);
-    return { version, outboxColumns, claimEvents };
+    const eventColumns = sql.exec(
+      "PRAGMA table_info(tenant_directory_registry_operation_claim_events)",
+    ).toArray().map(row => row.name);
+    const quarantineSnapshots = Number(sql.exec(
+      "SELECT COUNT(*) AS count FROM sqlite_master WHERE type='table' AND name='tenant_directory_registry_claim_migration_quarantine'",
+    ).one().count);
+    return { version, outboxColumns, claimEvents, eventColumns, quarantineSnapshots };
   });
 }
 
@@ -53,6 +59,8 @@ describe("TenantDirectory schema v15 reconciliation", () => {
       "claim_principal",
     ]));
     expect(afterFirstBoot.claimEvents).toBe(1);
+    expect(afterFirstBoot.eventColumns).toContain("provenance_status");
+    expect(afterFirstBoot.quarantineSnapshots).toBe(1);
 
     await runInDurableObject(stub, instance => instance.ensureSchema());
     const afterRestart = await schemaState(stub);

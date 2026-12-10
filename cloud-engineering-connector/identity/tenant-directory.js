@@ -1533,33 +1533,39 @@ export class TenantDirectory extends DurableObject {
       "'tenant_directory_registry_claim_events_by_jti'," +
       "'tenant_directory_registry_claim_events_by_request')"
     ).toArray();
-    const invalidRegistryClaimEvents = Number(sql.exec(
-      "SELECT COUNT(*) AS count FROM tenant_directory_registry_operation_claim_events " +
-      "WHERE request_digest IS NULL OR length(request_digest)<>64 OR request_digest GLOB '*[^0-9a-f]*'"
-    ).one().count);
-    const invalidActiveRegistryClaims = Number(sql.exec(
-      "SELECT COUNT(*) AS count FROM tenant_directory_registry_operation_outbox o " +
-      "WHERE o.delivery_state='LEASED' AND (" +
-      "o.claim_principal IS NOT 'orchestrator-ledger' OR " +
-      "o.claim_request_digest IS NULL OR length(o.claim_request_digest)<>64 OR o.claim_request_digest GLOB '*[^0-9a-f]*' OR " +
-      "o.claim_assertion_jti IS NULL OR o.lease_until IS NULL OR NOT EXISTS(" +
-      "SELECT 1 FROM tenant_directory_registry_operation_claim_events e " +
-      "WHERE e.outbox_id=o.outbox_id AND e.operation_id=o.operation_id AND e.attempt_number=o.attempt_number " +
-      "AND e.tenant_id=o.tenant_id AND e.environment=o.environment AND e.claim_generation=o.claim_generation " +
-      "AND e.claim_request_id=o.claim_request_id AND e.claim_principal=o.claim_principal " +
-      "AND e.request_digest=o.claim_request_digest AND e.claim_assertion_jti=o.claim_assertion_jti))"
-    ).one().count);
     const requiredV15OutboxColumns = [
       "claim_request_id", "claim_principal", "claim_request_digest", "claim_assertion_jti",
     ];
     const requiredV15EventColumns = [
       "request_digest", "claim_assertion_jti", "claim_request_id", "claim_principal", "claim_generation",
     ];
+    const hasRequiredV15OutboxColumns = requiredV15OutboxColumns.every(name => registryOutboxColumns.includes(name));
+    const hasRequiredV15EventColumns = requiredV15EventColumns.every(name => registryClaimEventColumns.includes(name));
+    const hasClaimEventTable = registryClaimEventTable.length === 1;
+    const invalidRegistryClaimEvents = hasClaimEventTable && registryClaimEventColumns.includes("request_digest")
+      ? Number(sql.exec(
+          "SELECT COUNT(*) AS count FROM tenant_directory_registry_operation_claim_events " +
+          "WHERE request_digest IS NULL OR length(request_digest)<>64 OR request_digest GLOB '*[^0-9a-f]*'"
+        ).one().count)
+      : 1;
+    const invalidActiveRegistryClaims = hasRequiredV15OutboxColumns && hasRequiredV15EventColumns && hasClaimEventTable
+      ? Number(sql.exec(
+          "SELECT COUNT(*) AS count FROM tenant_directory_registry_operation_outbox o " +
+          "WHERE o.delivery_state='LEASED' AND (" +
+          "o.claim_principal IS NOT 'orchestrator-ledger' OR " +
+          "o.claim_request_digest IS NULL OR length(o.claim_request_digest)<>64 OR o.claim_request_digest GLOB '*[^0-9a-f]*' OR " +
+          "o.claim_assertion_jti IS NULL OR o.lease_until IS NULL OR NOT EXISTS(" +
+          "SELECT 1 FROM tenant_directory_registry_operation_claim_events e " +
+          "WHERE e.outbox_id=o.outbox_id AND e.operation_id=o.operation_id AND e.attempt_number=o.attempt_number " +
+          "AND e.tenant_id=o.tenant_id AND e.environment=o.environment AND e.claim_generation=o.claim_generation " +
+          "AND e.claim_request_id=o.claim_request_id AND e.claim_principal=o.claim_principal " +
+          "AND e.request_digest=o.claim_request_digest AND e.claim_assertion_jti=o.claim_assertion_jti))"
+        ).one().count)
+      : 1;
     if (schemaVersionAfterRegistryMigration !== 15 ||
-        !requiredV15OutboxColumns.every(name => registryOutboxColumns.includes(name)) ||
-        !requiredV15EventColumns.every(name => registryClaimEventColumns.includes(name)) ||
+        !hasRequiredV15OutboxColumns || !hasRequiredV15EventColumns ||
         invalidRegistryClaimEvents !== 0 || invalidActiveRegistryClaims !== 0 ||
-        registryClaimEventTable.length !== 1 || registryClaimEventTriggers.length !== 4 ||
+        !hasClaimEventTable || registryClaimEventTriggers.length !== 4 ||
         registryClaimIndexes.length !== 4) {
       throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "Schema version 15 requires complete durable Registry claim identity, append-only events, unique indexes, and verified active claims.");
     }

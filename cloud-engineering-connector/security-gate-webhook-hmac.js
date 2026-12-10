@@ -1,6 +1,11 @@
 const SIGNATURE_PATTERN = /^sha256=([0-9a-f]{64})$/;
 
-export async function verifyGitHubWebhookSignature({ rawBody, signatureHeader, secret }) {
+export async function verifyGitHubWebhookSignature(input) {
+  if (input === null || typeof input !== "object" || Array.isArray(input)) {
+    return false;
+  }
+
+  const { rawBody, signatureHeader, secret } = input;
   if (
     !(rawBody instanceof Uint8Array)
     || typeof signatureHeader !== "string"

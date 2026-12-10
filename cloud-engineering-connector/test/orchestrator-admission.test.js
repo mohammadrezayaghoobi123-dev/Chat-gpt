@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createPlatformAdmissionProofFixture } from "./platform-admission-proof-fixture.js";
+import { createPlatformAdmissionProofFixture } from "../cloudflare-test/platform-admission-proof-fixture.js";
 
 const admission = await import("../orchestrator-admission.js");
 

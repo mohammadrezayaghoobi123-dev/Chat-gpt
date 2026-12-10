@@ -436,10 +436,11 @@ function registryClaimEventsTableSql({ includeJti }) {
     "FOREIGN KEY(outbox_id) REFERENCES tenant_directory_registry_operation_outbox(outbox_id))";
 }
 
-function registryClaimEventInsertGuardSql({ requireV15ClaimProof }) {
+function registryClaimEventInsertGuardSql({ requireV15ClaimProof, requireV16Provenance = false }) {
   const proofBinding = requireV15ClaimProof
     ? "AND o.claim_request_digest=NEW.request_digest AND o.claim_assertion_jti=NEW.claim_assertion_jti "
     : "";
+  const provenanceBinding = requireV16Provenance ? "AND NEW.provenance_status='VERIFIED_V16' " : "";
   return "CREATE TRIGGER tenant_directory_registry_operation_claim_events_insert_guard " +
     "BEFORE INSERT ON tenant_directory_registry_operation_claim_events " +
     "WHEN NOT EXISTS(SELECT 1 FROM tenant_directory_registry_operation_outbox o " +
@@ -451,7 +452,7 @@ function registryClaimEventInsertGuardSql({ requireV15ClaimProof }) {
     "AND length(NEW.request_digest)=64 AND NEW.request_digest NOT GLOB '*[^0-9a-f]*' " +
     "AND o.delivery_state='LEASED' AND o.claim_request_id=NEW.claim_request_id " +
     "AND o.claim_principal=NEW.claim_principal AND o.claim_generation=NEW.claim_generation " +
-    proofBinding + "AND o.lease_until=NEW.lease_until) " +
+    proofBinding + provenanceBinding + "AND o.lease_until=NEW.lease_until) " +
     "BEGIN SELECT RAISE(ABORT, 'TENANT_DIRECTORY_REGISTRY_CLAIM_EVENT_SCOPE_MISMATCH'); END";
 }
 
@@ -708,6 +709,8 @@ function applyTenantDirectoryRegistrySchemaMigrationV16(ctx) {
         "DEFAULT 'LEGACY_UNVERIFIED' CHECK(provenance_status IN ('LEGACY_UNVERIFIED','VERIFIED_V16'))",
       );
     }
+    sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_operation_claim_events_insert_guard");
+    sql.exec(registryClaimEventInsertGuardSql({ requireV15ClaimProof: true, requireV16Provenance: true }));
     sql.exec(
       "CREATE TABLE IF NOT EXISTS tenant_directory_registry_claim_migration_quarantine (" +
       "snapshot_id TEXT PRIMARY KEY, outbox_id TEXT NOT NULL, operation_id TEXT NOT NULL, " +

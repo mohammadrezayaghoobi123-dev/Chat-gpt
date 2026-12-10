@@ -74,7 +74,7 @@ function hasExpectedAdmissionKeysetTriggers(sql) {
   for (const row of rows) {
     const expectedSql = expected.get(row.name);
     const actualSql = typeof row.sql === "string"
-      ? row.sql.replace(/\\s+/g, " ").trim().toLowerCase()
+      ? row.sql.replace(/\s+/g, " ").trim().toLowerCase()
       : "";
     if (!expectedSql || actualSql !== expectedSql) return false;
   }

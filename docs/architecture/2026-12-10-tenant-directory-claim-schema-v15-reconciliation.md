@@ -1,9 +1,9 @@
 # TenantDirectory Registry Claim Schema v15 Reconciliation Contract
 
-**Status:** Accepted integration contract for the PR #618 workstream; implementation not yet applied  
+**Status:** Accepted integration contract; initial schema-v15 implementation is on PR #634, with exact-head CI and hostile verification pending  
 **Date:** 2026-12-10  
 **Scope:** TenantDirectory Registry Outbox claim evidence and forward-only reconciliation from the incompatible v14 candidates in PR #618 and PR #631  
-**Safety:** Documentation/contract decision only. No database migration, live Durable Object mutation, merge, deployment, or staging execution is authorized by this document.
+**Safety:** Source-code and test changes only. No live Durable Object migration, merge, deployment, or staging execution is authorized by this document.
 
 ## 1. Decision
 
@@ -153,6 +153,26 @@ No binding-only fix, cron-only claim call, cherry-pick, branch stacking, or migr
 5. Only after v15 migration is verified, reconcile the claim runtime policy and its callers.
 6. Keep PRs Draft and unmerged until cross-component admission and receipt contracts are proven.
 7. Do not execute migration against live Durable Objects, enable Cron, provision secrets, enroll real tenants, sign/activate permits, deploy, or mutate Main/Production as part of this work.
+
+## 10. Implementation snapshot (2026-12-10)
+
+PR #634 currently contains an initial implementation on isolated branch `integration/tenant-registry-v15-reconciliation-20261210` (head `68e177cd0172ab418667944ae5ca35ecf5b6c84f`):
+
+- Adds a forward-only v15 migration from the audited PR #618 and PR #631 v14 layouts; exact-shape recognition is fail-closed.
+- Runs migration DDL, data normalization, active-lease quarantine, integrity checks, and schema marker insertion inside `transactionSync`.
+- Preserves historical claim events and does not synthesize missing principal, assertion JTI, or per-generation events.
+- Adds outbox claim digest/JTI persistence and binds the same values into newly appended claim events.
+- Blocks expiry-only reclaim with `REGISTRY_OUTBOX_RECONCILIATION_REQUIRED`.
+- Adds migration, provenance, restart, and runtime tests; legacy schema fixtures and expected-version assertions were updated after the first implementation run exposed failures.
+
+**Known implementation gaps — do not treat INT-01A as accepted yet:**
+
+1. The current quarantine is represented by the preserved outbox row transitioned to `OPERATOR_HOLD`; the separate immutable migration/quarantine snapshot record required by §4.2 is not yet implemented.
+2. The exact-head CI run for this snapshot has not yet returned a result. Prior exact-head CI exposed five failures; subsequent commits corrected the affected tests, but no GREEN result is established.
+3. Full migration interruption/restart-at-each-step testing and unknown/partial-schema hostile fixtures remain to be demonstrated.
+4. Registry-to-Ledger immutable admission linkage, Registry-specific terminal receipt, exact ACK transaction, and Scope Lock release protocol remain unimplemented and blocked under INT-01B through INT-01E.
+
+This snapshot is an implementation-in-progress record, not a production-readiness declaration.
 
 ## 9. Acceptance criteria
 

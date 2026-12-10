@@ -84,7 +84,7 @@ describe("TenantDirectory task-admission signing assertion", () => {
     }
   });
 
-  it("rejects a token after its 30-second signer assertion lifetime", async () => {
+  it("rejects a token after its 30-second lifetime and five-second clock-skew tolerance", async () => {
     const issuedAt = Date.now();
     const input = expected(issuedAt);
     const token = await createTenantDirectorySignerAssertion(
@@ -93,7 +93,7 @@ describe("TenantDirectory task-admission signing assertion", () => {
 
     await assert.rejects(
       verifyTenantDirectorySignerAssertion(
-        KEY_SET, token, expected(issuedAt + 31_000), KEY_POLICY,
+        KEY_SET, token, expected(issuedAt + 36_000), KEY_POLICY,
       ),
     );
   });

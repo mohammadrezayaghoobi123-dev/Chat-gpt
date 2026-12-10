@@ -156,7 +156,7 @@ No binding-only fix, cron-only claim call, cherry-pick, branch stacking, or migr
 
 ## 10. Implementation snapshot (2026-12-10)
 
-PR #634 contains v15/v16 implementation work on isolated branch integration/tenant-registry-v15-reconciliation-20261210 (latest source/test commit before this documentation update: 103c2f312a08882a789656e158de428bf5a116f7):
+PR #634 contains v15/v16 implementation work on isolated branch integration/tenant-registry-v15-reconciliation-20261210 (latest implementation head at this snapshot: 9064142c5878376df39db1c795f22a6e1f172c16):
 
 - Adds a forward-only v15 migration from the audited PR #618 and PR #631 v14 layouts; exact-shape recognition is fail-closed.
 - Runs migration DDL, data normalization, active-lease quarantine, integrity checks, and schema marker insertion inside `transactionSync`.
@@ -168,7 +168,7 @@ PR #634 contains v15/v16 implementation work on isolated branch integration/tena
 **Known implementation gaps — do not treat INT-01A as accepted yet:**
 
 1. Schema v16 adds an immutable snapshot table for v15-quarantined rows, but the fidelity is explicitly post-quarantine observation. It does not preserve the original lease value or pre-quarantine row image. A future transition that quarantines a new active row must write a pre-transition snapshot atomically before mutation.
-2. Exact-head CI for 9a79eb5f56d0a7951d6733a60a51af030f580446 is GREEN: 46/46 test files and 427/427 tests passed; JavaScript syntax and Wrangler dry-run checks for default and staging configurations passed. The Full History Secret Scan also passed. Staging smoke was skipped. SonarQube Cloud Quality Gate remains RED at 5.3% duplicated lines on new code (threshold <=3%). Subsequent v16 implementation commits require fresh exact-head CI and Sonar analysis.
+2. Exact-head CI for 9a79eb5f56d0a7951d6733a60a51af030f580446 is GREEN: 46/46 test files and 427/427 tests passed; JavaScript syntax and Wrangler dry-run checks for default and staging configurations passed. The Full History Secret Scan also passed. Staging smoke was skipped. SonarQube Cloud Quality Gate remains RED at 4.3% duplicated lines on new code (threshold <=3%). Subsequent v16 implementation commits require fresh exact-head CI and Sonar analysis.
 3. Full migration interruption/restart-at-each-step testing and unknown/partial-schema hostile fixtures remain to be demonstrated. Historical v15 events are defaulted to LEGACY_UNVERIFIED; no synthetic evidence is created. The post-quarantine snapshot fidelity limitation is explicit.
 4. Registry-to-Ledger immutable admission linkage, Registry-specific terminal receipt, exact ACK transaction, and Scope Lock release protocol remain unimplemented and blocked under INT-01B through INT-01E.
 

@@ -280,6 +280,58 @@ describe("Platform Admission durable intent queue", () => {
   });
 
 
+  it("blocks an expired lease at the attempt budget and clears stale admission proofs", async () => {
+    const queue = queueFor();
+    await queue.enqueueIntent(await intent("scheduler-expired-lease-budget-001"));
+    let now = Date.now();
+    let claim = (await queue.claimBatch(now, 1, 5_000))[0];
+    expect(claim.attempt).toBe(1);
+
+    for (let attempt = 2; attempt <= 8; attempt += 1) {
+      now += 5_001;
+      claim = (await queue.claimBatch(now, 1, 5_000))[0];
+      expect(claim).toBeDefined();
+      expect(claim.attempt).toBe(attempt);
+    }
+
+    const proofState = {
+      admissionId: "admission-expired-lease-budget-001",
+      expected: { tenantId: TENANT, projectId: PROJECT },
+      schedulerAssertion: "psa1.scheduler.payload.signature",
+      directoryReceipt: "pdr1.directory.payload.signature",
+    };
+    expect(await queue.storeDirectoryProof(claim.intentId, claim.leaseToken, proofState)).toBe(true);
+    expect(await queue.storeGrant(
+      claim.intentId, claim.leaseToken, "ad1.platform.payload.signature", 1_900_000_000,
+    )).toBe(true);
+
+    now += 5_001;
+    expect(await queue.claimBatch(now, 1, 5_000)).toHaveLength(0);
+    expect(await queue.claimBatch(now + 86_400_000, 1, 5_000)).toHaveLength(0);
+
+    const row = await runInDurableObject(queue, instance =>
+      instance.ctx.storage.sql.exec(
+        "SELECT status, attempt_count, last_error_code, lease_token, lease_until_ms, admission_id, " +
+        "expected_json, scheduler_assertion, directory_receipt, grant_token, grant_expires_at " +
+        "FROM platform_admission_intents WHERE intent_id=?",
+        claim.intentId,
+      ).one(),
+    );
+    expect(row).toEqual({
+      status: "BLOCKED",
+      attempt_count: 8,
+      last_error_code: "SCHEDULER_ATTEMPTS_EXHAUSTED",
+      lease_token: null,
+      lease_until_ms: null,
+      admission_id: null,
+      expected_json: null,
+      scheduler_assertion: null,
+      directory_receipt: null,
+      grant_token: null,
+      grant_expires_at: null,
+    });
+  });
+
   it("rejects a second intent that reuses a Task ID with another idempotency key", async () => {
     const queue = queueFor();
     const first = await intent("scheduler-task-id-first-001");

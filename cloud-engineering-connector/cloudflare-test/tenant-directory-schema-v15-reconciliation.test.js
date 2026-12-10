@@ -418,6 +418,54 @@ describe("TenantDirectory schema v15 reconciliation", () => {
       );
     });
 
+    await runInDurableObject(stub, instance => {
+      instance.ctx.storage.sql.exec(
+        "CREATE TRIGGER tenant_directory_test_block_v15_quarantine " +
+        "BEFORE UPDATE OF delivery_state ON tenant_directory_registry_operation_outbox " +
+        "WHEN NEW.delivery_state='OPERATOR_HOLD' " +
+        "BEGIN SELECT RAISE(ABORT, 'TEST_FORCE_V15_MIGRATION_ROLLBACK'); END",
+      );
+    });
+
+    await expect(
+      runInDurableObject(stub, instance => instance.ensureSchema()),
+    ).rejects.toThrow("TEST_FORCE_V15_MIGRATION_ROLLBACK");
+
+    const rolledBack = await runInDurableObject(stub, instance => ({
+      version: Number(instance.ctx.storage.sql.exec(
+        "SELECT MAX(version) AS version FROM tenant_directory_schema_migrations",
+      ).one().version ?? 0),
+      outboxColumns: instance.ctx.storage.sql.exec(
+        "PRAGMA table_info(tenant_directory_registry_operation_outbox)",
+      ).toArray().map(row => row.name),
+      claimEvents: Number(instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM sqlite_master WHERE type='table' AND name='tenant_directory_registry_operation_claim_events'",
+      ).one().count),
+      quarantineSnapshots: Number(instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM sqlite_master WHERE type='table' AND name='tenant_directory_registry_claim_migration_quarantine'",
+      ).one().count),
+      row: instance.ctx.storage.sql.exec(
+        "SELECT delivery_state, claim_request_id, claim_request_digest, claim_assertion_jti, claim_principal, lease_until, last_error_code " +
+        "FROM tenant_directory_registry_operation_outbox WHERE outbox_id='outbox-legacy-631'",
+      ).one(),
+    }));
+    expect(rolledBack.version).toBe(14);
+    expect(rolledBack.outboxColumns).not.toContain("claim_principal");
+    expect(rolledBack.claimEvents).toBe(0);
+    expect(rolledBack.quarantineSnapshots).toBe(0);
+    expect(rolledBack.row).toMatchObject({
+      delivery_state: "LEASED",
+      claim_request_id: "claim-request-legacy-631",
+      claim_request_digest: "b".repeat(64),
+      claim_assertion_jti: "claim-jti-legacy-631",
+      claim_principal: undefined,
+      lease_until: 5000,
+      last_error_code: null,
+    });
+
+    await runInDurableObject(stub, instance => {
+      instance.ctx.storage.sql.exec("DROP TRIGGER tenant_directory_test_block_v15_quarantine");
+    });
     await runInDurableObject(stub, instance => instance.ensureSchema());
     const normalized = await schemaState(stub);
     expect(normalized.version).toBe(16);

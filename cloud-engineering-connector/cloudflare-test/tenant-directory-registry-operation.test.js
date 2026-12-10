@@ -659,6 +659,115 @@ describe("TenantDirectory Registry Outbox service-owned claim contract", () => {
     });
   });
 
+  it("rolls back v16 provenance DDL and promotion when the v16 marker write fails", async () => {
+    const tenantId = "tenant-registry-v16-marker-rollback";
+    const { stub, keyPair } = await prepareDirectory(tenantId);
+    const prepared = await makeRegistryPermit({ keyPair, tenantId });
+    const accepted = await stub.acceptRegistryOperation({
+      permit: prepared.permit,
+      operationPayload: prepared.operationPayload,
+    });
+    const claimInput = await makeRegistryOutboxClaim(prepared, { outboxId: accepted.outboxId });
+    const claimed = await stub.claimRegistryOperationOutbox(claimInput);
+    expect(claimed.claimed).toBe(true);
+
+    const v15GuardSql = await runInDurableObject(stub, instance => {
+      const sql = instance.ctx.storage.sql;
+      const guardSql = sql.exec(
+        "SELECT sql FROM sqlite_master WHERE type='trigger' " +
+        "AND name='tenant_directory_registry_operation_claim_events_insert_guard'",
+      ).one().sql;
+      const provenanceClause = "AND NEW.provenance_status='VERIFIED_V16' ";
+      if (typeof guardSql !== "string" || !guardSql.includes(provenanceClause)) {
+        throw new Error("Expected the canonical v16 provenance insert guard.");
+      }
+      const v15Guard = guardSql.replace(provenanceClause, "");
+      const noUpdateSql = sql.exec(
+        "SELECT sql FROM sqlite_master WHERE type='trigger' " +
+        "AND name='tenant_directory_registry_operation_claim_events_no_update'",
+      ).one().sql;
+      sql.exec("DROP TRIGGER tenant_directory_registry_operation_claim_events_insert_guard");
+      sql.exec("DROP TRIGGER tenant_directory_registry_operation_claim_events_no_update");
+      sql.exec("ALTER TABLE tenant_directory_registry_operation_claim_events DROP COLUMN provenance_status");
+      sql.exec(v15Guard);
+      sql.exec(noUpdateSql);
+      sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version=16");
+      sql.exec(
+        "CREATE TRIGGER tenant_directory_test_block_v16_marker " +
+        "BEFORE INSERT ON tenant_directory_schema_migrations WHEN NEW.version=16 " +
+        "BEGIN SELECT RAISE(ABORT, 'TEST_FORCE_V16_MARKER_ROLLBACK'); END",
+      );
+      return v15Guard;
+    });
+
+    const readV15State = async () => runInDurableObject(stub, instance => {
+      const sql = instance.ctx.storage.sql;
+      return {
+        version: Number(sql.exec(
+          "SELECT MAX(version) AS version FROM tenant_directory_schema_migrations",
+        ).one().version ?? 0),
+        eventColumns: sql.exec(
+          "PRAGMA table_info(tenant_directory_registry_operation_claim_events)",
+        ).toArray().map(row => row.name),
+        event: sql.exec(
+          "SELECT request_digest, claim_principal, claim_assertion_jti, claim_generation, claim_request_id " +
+          "FROM tenant_directory_registry_operation_claim_events WHERE outbox_id=? AND claim_generation=1",
+          accepted.outboxId,
+        ).one(),
+        insertGuard: sql.exec(
+          "SELECT sql FROM sqlite_master WHERE type='trigger' " +
+          "AND name='tenant_directory_registry_operation_claim_events_insert_guard'",
+        ).one().sql,
+        noUpdateGuard: sql.exec(
+          "SELECT sql FROM sqlite_master WHERE type='trigger' " +
+          "AND name='tenant_directory_registry_operation_claim_events_no_update'",
+        ).one().sql,
+      };
+    });
+
+    const before = await readV15State();
+    expect(before.version).toBe(15);
+    expect(before.eventColumns).not.toContain("provenance_status");
+    expect(before.insertGuard).toBe(v15GuardSql);
+    expect(before.event).toMatchObject({
+      request_digest: prepared.requestDigest,
+      claim_principal: "orchestrator-ledger",
+      claim_assertion_jti: expect.any(String),
+      claim_generation: 1,
+      claim_request_id: claimInput.claimRequestId,
+    });
+
+    await expect(
+      runInDurableObject(stub, instance => instance.ensureSchema()),
+    ).rejects.toThrow("TEST_FORCE_V16_MARKER_ROLLBACK");
+
+    const afterRollback = await readV15State();
+    expect(afterRollback).toEqual(before);
+
+    await runInDurableObject(stub, instance => {
+      instance.ctx.storage.sql.exec("DROP TRIGGER tenant_directory_test_block_v16_marker");
+    });
+    await runInDurableObject(stub, instance => instance.ensureSchema());
+
+    const upgraded = await runInDurableObject(stub, instance => ({
+      version: Number(instance.ctx.storage.sql.exec(
+        "SELECT MAX(version) AS version FROM tenant_directory_schema_migrations",
+      ).one().version ?? 0),
+      event: instance.ctx.storage.sql.exec(
+        "SELECT request_digest, claim_principal, claim_assertion_jti, provenance_status " +
+        "FROM tenant_directory_registry_operation_claim_events WHERE outbox_id=? AND claim_generation=1",
+        accepted.outboxId,
+      ).one(),
+    }));
+    expect(upgraded.version).toBe(16);
+    expect(upgraded.event).toMatchObject({
+      request_digest: prepared.requestDigest,
+      claim_principal: "orchestrator-ledger",
+      claim_assertion_jti: expect.any(String),
+      provenance_status: "VERIFIED_V16",
+    });
+  });
+
   it("does not allow a different claim request to take over an unexpired service lease", async () => {
     const tenantId = "tenant-registry-outbox-active-owner";
     const { stub, keyPair } = await prepareDirectory(tenantId);

@@ -832,6 +832,14 @@ function applyTenantDirectoryRegistrySchemaMigrationV15(ctx) {
       "CREATE UNIQUE INDEX IF NOT EXISTS tenant_directory_registry_claim_events_by_request " +
       "ON tenant_directory_registry_operation_claim_events(outbox_id, claim_request_id)",
     );
+    for (const triggerName of [
+      "tenant_directory_registry_operation_claim_events_no_update",
+      "tenant_directory_registry_operation_claim_events_no_delete",
+      "tenant_directory_registry_operation_claim_events_no_replace",
+      "tenant_directory_registry_operation_claim_events_insert_guard",
+    ]) {
+      sql.exec("DROP TRIGGER IF EXISTS " + triggerName);
+    }
     for (const statement of appendOnlyTableTriggers(
       "tenant_directory_registry_operation_claim_events",
       "TENANT_DIRECTORY_REGISTRY_CLAIM_EVENT_APPEND_ONLY",

@@ -27,15 +27,6 @@ function toBase64Url(bytes) {
   return toBase64(bytes).replace(/=/g, "").replace(/\+/g, "-").replace(/\//g, "_");
 }
 
-function fromBase64(value) {
-  return Uint8Array.from(atob(value), character => character.charCodeAt(0));
-}
-
-function fromBase64Url(value) {
-  const normalized = value.replace(/-/g, "+").replace(/_/g, "/");
-  return fromBase64(normalized + "=".repeat((4 - normalized.length % 4) % 4));
-}
-
 async function sha256Hex(bytes) {
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
   return Array.from(digest, byte => byte.toString(16).padStart(2, "0")).join("");
@@ -155,7 +146,8 @@ describe("Admission Signer Task Admission key purpose", () => {
     expect(response.status, JSON.stringify(signingResponse)).toBe(200);
     const signed = signingResponse;
     expect(signed).toMatchObject({ keyId: keyset.activeKeyId, algorithm: "Ed25519" });
-    expect(signed.signature).toBeTypeOf("string");
+    expect(signed.signature).toMatch(/^[A-Za-z0-9_-]{80,90}$/);
+    expect(response.headers.get("cache-control")).toBe("no-store");
 
     const keyResponse = await admissionSigner.fetch(new Request(
       "https://admission-signer.internal/internal/v1/task-admission/keys",
@@ -163,6 +155,7 @@ describe("Admission Signer Task Admission key purpose", () => {
     ), env);
     expect(keyResponse.status).toBe(200);
     expect(keyResponse.headers.get("cache-control")).toBe("no-store");
+    expect(keyResponse.headers.get("x-task-admission-active-kid")).toBe(keyset.activeKeyId);
     const publicKeys = await keyResponse.json();
     expect(publicKeys[keyset.activeKeyId]).toMatchObject({
       kty: "OKP",
@@ -171,7 +164,7 @@ describe("Admission Signer Task Admission key purpose", () => {
     });
     expect(publicKeys[keyset.activeKeyId]).not.toHaveProperty("d");
 
-    const token = prepared.signingInput + "." + toBase64Url(fromBase64(signed.signature));
+    const token = prepared.signingInput + "." + signed.signature;
     await expect(verifyTaskAdmissionGrant(JSON.stringify(publicKeys), token, {
       principalId: prepared.claims.sub,
       action: prepared.claims.action,

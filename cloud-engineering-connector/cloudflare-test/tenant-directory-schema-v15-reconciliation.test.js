@@ -25,6 +25,21 @@ async function schemaState(stub) {
 describe("TenantDirectory schema v15 reconciliation", () => {
   it("upgrades the PR #618 v14 shape to v15 and remains restart-safe", async () => {
     const stub = await directoryFor("tenant-v15-618-shape");
+    // Durable Object construction applies the current schema first. Reconstruct
+    // the audited PR #618 v14 layout explicitly, then remove only the v15 marker.
+    await runInDurableObject(stub, instance => {
+      const sql = instance.ctx.storage.sql;
+      sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_operation_outbox_update_guard");
+      sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_operation_claim_events_insert_guard");
+      sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_operation_claim_events_no_replace");
+      sql.exec("DROP INDEX IF EXISTS tenant_directory_registry_outbox_claim_request_unique");
+      sql.exec("DROP INDEX IF EXISTS tenant_directory_registry_outbox_claim_jti_unique");
+      sql.exec("DROP INDEX IF EXISTS tenant_directory_registry_claim_events_by_jti");
+      sql.exec("ALTER TABLE tenant_directory_registry_operation_outbox DROP COLUMN claim_request_digest");
+      sql.exec("ALTER TABLE tenant_directory_registry_operation_outbox DROP COLUMN claim_assertion_jti");
+      sql.exec("ALTER TABLE tenant_directory_registry_operation_claim_events DROP COLUMN claim_assertion_jti");
+      sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version=15");
+    });
     const before = await schemaState(stub);
     expect(before.version).toBe(14);
 
@@ -56,10 +71,11 @@ describe("TenantDirectory schema v15 reconciliation", () => {
       sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_operation_claim_events_no_delete");
       sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_operation_claim_events_no_replace");
       sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_operation_claim_events_insert_guard");
+      sql.exec("DROP INDEX IF EXISTS tenant_directory_registry_outbox_claim_request_unique");
+      sql.exec("DROP INDEX IF EXISTS tenant_directory_registry_outbox_claim_jti_unique");
       sql.exec("DROP TABLE tenant_directory_registry_operation_claim_events");
       sql.exec("ALTER TABLE tenant_directory_registry_operation_outbox DROP COLUMN claim_principal");
-      sql.exec("ALTER TABLE tenant_directory_registry_operation_outbox ADD COLUMN claim_request_digest TEXT");
-      sql.exec("ALTER TABLE tenant_directory_registry_operation_outbox ADD COLUMN claim_assertion_jti TEXT");
+      sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version=15");
       sql.exec(
         "CREATE UNIQUE INDEX tenant_directory_registry_outbox_claim_request_unique " +
         "ON tenant_directory_registry_operation_outbox(tenant_id, claim_request_id) WHERE claim_request_id IS NOT NULL",

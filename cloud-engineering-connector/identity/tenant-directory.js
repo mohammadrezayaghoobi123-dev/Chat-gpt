@@ -2813,8 +2813,16 @@ export class TenantDirectory extends DurableObject {
           verified.claimRequestId, verified.claimPrincipal, verified.claimGeneration, verified.claimAssertionJti,
           verified.claimLeaseUntil, verified.jti, verified.keyId, input.assertion, nowMs,
         );
-      } catch {
-        throw fail("TENANT_DIRECTORY_REGISTRY_ADMISSION_RESERVATION_CONFLICT", "Registry admission reservation conflicts with an existing durable reservation.");
+      } catch (error) {
+        const message = String(error?.message ?? error);
+        if (message.includes("TENANT_DIRECTORY_REGISTRY_ADMISSION_RESERVATION_SCOPE_MISMATCH")) {
+          throw fail("TENANT_DIRECTORY_REGISTRY_ADMISSION_RESERVATION_SCOPE_MISMATCH", "Registry admission reservation does not match a live, verified Registry claim.");
+        }
+        if (message.includes("TENANT_DIRECTORY_REGISTRY_ADMISSION_RESERVATION_CONFLICT") ||
+            message.includes("UNIQUE constraint failed")) {
+          throw fail("TENANT_DIRECTORY_REGISTRY_ADMISSION_RESERVATION_CONFLICT", "Registry admission reservation conflicts with an existing durable reservation.");
+        }
+        throw error;
       }
       const stored = sql.exec(
         "SELECT * FROM tenant_directory_registry_admission_reservations WHERE admission_id=?",

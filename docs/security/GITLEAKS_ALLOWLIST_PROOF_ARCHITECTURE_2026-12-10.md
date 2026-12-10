@@ -75,7 +75,7 @@ The redacted historical adjudication manifest must contain, at minimum:
 - `scanner_version` and `rule_config_sha256`;
 - `classification`, `rationale`, `evidence_refs`, and `adjudication_status`.
 
-The manifest must not contain secret material or a copy of the matched line. The byte-range convention must specify line-ending handling and column indexing explicitly. The oracle must reject ambiguous Unicode/byte coordinate conversions rather than guess.
+The manifest must not contain secret material or a copy of the matched line. The inventory's current line digest convention is SHA-256 over the exact UTF-8 bytes of one source line including its line terminator (all 27 historical lines currently resolve to LF-terminated lines). For Gitleaks v8.30.1, the source implementation calculates columns from byte offsets: StartColumn is one-based, and for a single-line match EndColumn corresponds to the inclusive final byte column. The reported columns describe the rule match, not necessarily the extracted secret when a capture group is used. The oracle must preserve raw Git blob bytes, reproduce these semantics, and reject ambiguous or unsupported Unicode/line-ending conversions rather than guess.
 
 ### 4.3 Oracle algorithm
 

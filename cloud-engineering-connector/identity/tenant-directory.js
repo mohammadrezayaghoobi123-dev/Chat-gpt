@@ -1056,6 +1056,8 @@ function registryAdmissionReservationGuardStatements() {
     "AND e.lease_until=NEW.claim_lease_until AND e.event_type='registry.outbox.claimed' " +
     "AND e.provenance_status='VERIFIED_V16' AND NEW.reserved_at>0) " +
     "BEGIN SELECT RAISE(ABORT, 'TENANT_DIRECTORY_REGISTRY_ADMISSION_RESERVATION_SCOPE_MISMATCH'); END",
+    // v17 deliberately freezes a reserved Outbox in LEASED. Lease expiry is not a release authority;
+    // a later signed Registry terminal receipt / Directory ACK migration must define the only exit.
     "CREATE TRIGGER IF NOT EXISTS tenant_directory_registry_admission_reservations_outbox_fence " +
     "BEFORE UPDATE ON tenant_directory_registry_operation_outbox " +
     "WHEN EXISTS(SELECT 1 FROM tenant_directory_registry_admission_reservations r WHERE r.outbox_id=OLD.outbox_id) " +

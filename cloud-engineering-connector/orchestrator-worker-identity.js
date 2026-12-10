@@ -226,9 +226,10 @@ export async function createAgentWorkerAssertion(keySet, activeKid, expected) {
       ? !ID.test(expected.claimOperationId ?? "")
       : expected.claimOperationId !== undefined) throw reject();
     if (isRegistryOutboxClaim
-      ? (!ID.test(expected.operationId ?? "") || !ID.test(expected.outboxId ?? "") ||
-         !ID.test(expected.claimRequestId ?? "") || !Number.isSafeInteger(expected.leaseMs) ||
-         expected.leaseMs < 1000 || expected.leaseMs > 300000)
+      ? (typeof expected.operationId !== "string" || !ID.test(expected.operationId) ||
+         typeof expected.outboxId !== "string" || !ID.test(expected.outboxId) ||
+         typeof expected.claimRequestId !== "string" || !ID.test(expected.claimRequestId) ||
+         !Number.isSafeInteger(expected.leaseMs) || expected.leaseMs < 1000 || expected.leaseMs > 300000)
       : (expected.operationId !== undefined || expected.outboxId !== undefined ||
          expected.claimRequestId !== undefined || expected.leaseMs !== undefined)) throw reject();
     const keyBytes = loadKey(keySet, activeKid);

@@ -124,6 +124,20 @@ No new third-party Python dependency is required.
 
 ## 4. Implementation tasks
 
+### Task 0: Canonical Finding path validation — completed
+
+**Files:**
+- Modify: `security/validate_gitleaks_allowlists.py::canonical_finding_identity`
+- Test: `security/tests/test_gitleaks_necessity_identity.py`
+
+- [x] Add a behavioral test for traversal segments, empty path segments, dot segments, drive-qualified paths, backslashes, control characters, and NUL.
+- [x] Observe RED: the focused test failed on all eight hostile path cases because the prior validator accepted them; the previous NUL check matched the literal four-character sequence ` ` rather than an actual NUL.
+- [x] Implement canonical repository-relative path validation: reject absolute paths, backslashes, drive prefixes, control characters, NUL, and empty/`.`/`..` path segments.
+- [x] Observe GREEN: focused path test passed (1/1); identity plus allowlist-integrity suites passed (28/28); orchestration suite passed (10/10) when run with a temporary `python3` shim for the Windows host.
+- [x] Commit: `37a5a85a986ef7896b5f4e1d0e41bda4a25e6451` — `fix: reject noncanonical finding paths`.
+
+### Task 1: Independent historical adjudication manifest and Git-object oracle
+
 ### Task 1: Independent historical adjudication manifest and Git-object oracle
 
 **Files:**

@@ -647,7 +647,7 @@ describe("TenantDirectory Registry Outbox service-owned claim contract", () => {
     expect(row).toMatchObject({ claim_request_id: firstInput.claimRequestId, claim_generation: 1, attempt_count: 1 });
   });
 
-  it("reclaims only an expired lease and advances the generation fence exactly once", async () => {
+  it("does not reclaim an expired lease without authoritative reconciliation", async () => {
     const tenantId = "tenant-registry-outbox-reclaim";
     const { stub, keyPair } = await prepareDirectory(tenantId);
     const prepared = await makeRegistryPermit({ keyPair, tenantId });
@@ -662,56 +662,49 @@ describe("TenantDirectory Registry Outbox service-owned claim contract", () => {
       finally { Date.now = originalNow; }
     });
     expect(first).toMatchObject({ claimed: true, claimGeneration: 1 });
-    const reclaimNow = first.leaseUntil + 1;
+
+    const expiredNow = first.leaseUntil + 1;
     const secondInput = await makeRegistryOutboxClaim(prepared, {
-      outboxId: accepted.outboxId, claimRequestId: "claim-request-after-expiry", leaseMs: 5_000, nowMs: reclaimNow,
+      outboxId: accepted.outboxId, claimRequestId: "claim-request-after-expiry", leaseMs: 5_000, nowMs: expiredNow,
     });
-    const second = await runInDurableObject(stub, async instance => {
-      const originalNow = Date.now; Date.now = () => reclaimNow;
+    const blocked = await runInDurableObject(stub, async instance => {
+      const originalNow = Date.now; Date.now = () => expiredNow;
       try { return await instance.claimRegistryOperationOutbox(secondInput); }
       finally { Date.now = originalNow; }
     });
-    expect(second).toMatchObject({
-      claimed: true, replay: false, claimRequestId: secondInput.claimRequestId,
-      claimPrincipal: "orchestrator-ledger", claimGeneration: 2, deliveryState: "LEASED",
-    });
-    expect(second.leaseUntil).toBeGreaterThan(reclaimNow);
-    const row = await runInDurableObject(stub, instance => instance.ctx.storage.sql.exec(
-      "SELECT claim_request_id, claim_principal, claim_generation, attempt_count, lease_until FROM tenant_directory_registry_operation_outbox WHERE outbox_id=?",
-      secondInput.outboxId,
-    ).toArray()[0]);
-    expect(row).toMatchObject({
-      claim_request_id: secondInput.claimRequestId, claim_principal: "orchestrator-ledger",
-      claim_generation: 2, attempt_count: 2, lease_until: second.leaseUntil,
+    expect(blocked).toMatchObject({
+      claimed: false,
+      reason: "REGISTRY_OUTBOX_RECONCILIATION_REQUIRED",
+      claimGeneration: 1,
     });
 
-    const staleNow = second.leaseUntil + 1;
-    const staleReplay = await runInDurableObject(stub, async instance => {
-      const originalNow = Date.now; Date.now = () => staleNow;
-      try { return await instance.claimRegistryOperationOutbox(firstInput); }
-      finally { Date.now = originalNow; }
-    });
-    expect(staleReplay).toMatchObject({
-      claimed: false,
-      reason: "REGISTRY_OUTBOX_CLAIM_REQUEST_REUSED",
-      claimGeneration: 2,
-    });
     const finalState = await runInDurableObject(stub, instance => ({
       row: instance.ctx.storage.sql.exec(
-        "SELECT claim_request_id, claim_generation, attempt_count FROM tenant_directory_registry_operation_outbox WHERE outbox_id=?",
-        secondInput.outboxId,
+        "SELECT claim_request_id, claim_principal, claim_generation, attempt_count, claim_request_digest, claim_assertion_jti, lease_until " +
+        "FROM tenant_directory_registry_operation_outbox WHERE outbox_id=?",
+        accepted.outboxId,
       ).toArray()[0],
       events: instance.ctx.storage.sql.exec(
-        "SELECT claim_generation, claim_request_id, request_digest FROM tenant_directory_registry_operation_claim_events WHERE outbox_id=? ORDER BY claim_generation",
-        secondInput.outboxId,
+        "SELECT claim_generation, claim_request_id, request_digest, claim_assertion_jti FROM tenant_directory_registry_operation_claim_events WHERE outbox_id=? ORDER BY claim_generation",
+        accepted.outboxId,
       ).toArray(),
     }));
     expect(finalState.row).toMatchObject({
-      claim_request_id: secondInput.claimRequestId, claim_generation: 2, attempt_count: 2,
+      claim_request_id: firstInput.claimRequestId,
+      claim_principal: "orchestrator-ledger",
+      claim_generation: 1,
+      attempt_count: 1,
+      claim_request_digest: prepared.requestDigest,
+      lease_until: first.leaseUntil,
     });
-    expect(finalState.events).toHaveLength(2);
-    expect(finalState.events.map(event => Number(event.claim_generation))).toEqual([1, 2]);
-    expect(finalState.events.every(event => event.request_digest === prepared.requestDigest)).toBe(true);
+    expect(finalState.row.claim_assertion_jti).toMatch(/^jti-/);
+    expect(finalState.events).toHaveLength(1);
+    expect(finalState.events[0]).toMatchObject({
+      claim_generation: 1,
+      claim_request_id: firstInput.claimRequestId,
+      request_digest: prepared.requestDigest,
+      claim_assertion_jti: finalState.row.claim_assertion_jti,
+    });
   });
 
   it("fails closed on tenant, digest, operation, outbox, claim-request, and assertion substitution", async () => {

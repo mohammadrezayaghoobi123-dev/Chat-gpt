@@ -524,9 +524,9 @@ describe("TenantDirectory schema v15 reconciliation", () => {
     }));
     expect(rolledBack.version).toBe(14);
     expect(rolledBack.outboxColumns).not.toContain("claim_principal");
-    // The committed v14 migration owns the empty event table; the failed v15
-    // transaction must leave it empty and must not persist quarantine evidence.
-    expect(rolledBack.claimEvents).toBe(1);
+    // The PR #631 v14 fixture has no claim-event table. The failed v15
+    // transaction must roll back its creation and must not persist quarantine evidence.
+    expect(rolledBack.claimEvents).toBe(0);
     expect(rolledBack.claimEventRows).toBe(0);
     expect(rolledBack.quarantineSnapshots).toBe(0);
     expect(rolledBack.row.delivery_state).toBe("LEASED");

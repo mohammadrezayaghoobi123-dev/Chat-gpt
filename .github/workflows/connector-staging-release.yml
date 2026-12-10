@@ -123,7 +123,10 @@ jobs:
           assert.ok(Array.isArray(settings.bindings), 'Worker settings must include a bindings array');
           const bindings = settings.bindings;
           const namespaceInventory = await listNamespaces();
-          const doPlan = inspectStagingDurableObjectBindings(bindings, namespaceInventory, worker);
+          const doPlan = inspectStagingDurableObjectBindings(bindings, namespaceInventory, worker, {
+            allowMissing: ['SECURITY_GATE_LEDGER'],
+            requireExisting: true,
+          });
           const writeControl = assertStagingWriteControlPreserved(
             bindings, bindings, namespaceInventory, worker, LEGACY_WRITE_CONTROL_NAMESPACE,
           );
@@ -296,7 +299,7 @@ jobs:
           assert.ok(Array.isArray(settings.bindings), 'Worker settings must include a bindings array');
           const bindings = settings.bindings;
           const plan = inspectStagingDurableObjectBindings(bindings, namespaceInventory, worker);
-          assert.equal(plan.state, 'existing', 'all three application Durable Object classes must be live after deployment');
+          assert.equal(plan.state, 'existing', 'all four application Durable Object classes must be live after deployment');
 
           const priorBinding = [{
             name: 'WRITE_CONTROL',
@@ -325,7 +328,7 @@ jobs:
           appendFileSync(process.env.GITHUB_STEP_SUMMARY, [
             '### Staging post-deploy Durable Object evidence',
             ' - Worker: ' + worker,
-            ' - Live application classes: KNOWLEDGE_STORE / KnowledgeStore, ORCHESTRATOR_LEDGER / OrchestratorLedger, TENANT_DIRECTORY / TenantDirectory',
+            ' - Live application classes: KNOWLEDGE_STORE / KnowledgeStore, ORCHESTRATOR_LEDGER / OrchestratorLedger, SECURITY_GATE_LEDGER / SecurityGateLedger, TENANT_DIRECTORY / TenantDirectory',
             ' - Namespace inventory and SQLite ownership verified: true',
             ' - Legacy WRITE_CONTROL namespace retained: ' + writeControl.namespaceId,
             ' - Legacy WRITE_CONTROL binding remains attached to the same namespace.',

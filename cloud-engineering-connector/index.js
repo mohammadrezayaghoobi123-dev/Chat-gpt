@@ -3,4 +3,5 @@ export { KnowledgeStore } from "./knowledge-store.js";
 export { OrchestratorLedger } from "./orchestrator-ledger.js";
 export { TenantDirectory } from "./identity/tenant-directory.js";
 export { WriteControl } from "./write-control.js";
+export { SecurityGateLedger } from "./security-gate-ledger.js";
 export default worker;

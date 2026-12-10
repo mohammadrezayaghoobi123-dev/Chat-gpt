@@ -80,6 +80,11 @@ class_name = "TenantDirectory"
 name = "WRITE_CONTROL"
 class_name = "WriteControl"
 
+# Dedicated, isolated Security Gate persistence; staging-only in this increment.
+[[env.staging.durable_objects.bindings]]
+name = "SECURITY_GATE_LEDGER"
+class_name = "SecurityGateLedger"
+
 [env.staging.exports.KnowledgeStore]
 type = "durable-object"
 storage = "sqlite"
@@ -93,5 +98,9 @@ type = "durable-object"
 storage = "sqlite"
 
 [env.staging.exports.WriteControl]
+type = "durable-object"
+storage = "sqlite"
+
+[env.staging.exports.SecurityGateLedger]
 type = "durable-object"
 storage = "sqlite"

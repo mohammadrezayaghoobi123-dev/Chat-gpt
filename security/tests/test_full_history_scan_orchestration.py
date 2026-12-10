@@ -10,6 +10,7 @@ import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "security" / "run_full_history_secret_scan.sh"
+WORKFLOW = ROOT / ".github" / "workflows" / "secret-history-scan.yml"
 sys.path.insert(0, str(ROOT / "security"))
 
 from validate_gitleaks_allowlists import (
@@ -132,6 +133,23 @@ esac
         self.assertEqual(self.calls(), ["gitleaks-baseline"])
         self.assert_temp_workspace_cleaned()
 
+
+    def test_workflow_fetches_full_history_only_for_in_scope_refs(self):
+        workflow = WORKFLOW.read_text(encoding="utf-8")
+        self.assertIn("fetch-depth: 1", workflow)
+        self.assertIn("persist-credentials: false", workflow)
+        self.assertIn("git fetch --no-tags --unshallow origin", workflow)
+        self.assertIn('git fetch --no-tags origin "$sha"', workflow)
+        self.assertIn('for commit in entry.get("commits", [])', workflow)
+        self.assertIn('pinned-allowlist-source-commits.txt', workflow)
+        self.assertIn('"+refs/heads/main:refs/remotes/origin/main"', workflow)
+        self.assertIn('"+refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}"', workflow)
+        self.assertIn('"+refs/pull/${PR_NUMBER}/head:refs/remotes/origin/pr/${PR_NUMBER}/head"', workflow)
+        self.assertIn('"+refs/pull/${PR_NUMBER}/merge:refs/remotes/origin/pr/${PR_NUMBER}/merge"', workflow)
+        self.assertNotIn("fetch-depth: 0", workflow)
+        self.assertNotIn("refs/heads/*", workflow)
+        self.assertNotIn("refs/tags/*", workflow)
+
     def test_baseline_findings_stop_before_any_downstream_action(self):
         self.assert_baseline_findings_fail_closed()
 
@@ -235,19 +253,20 @@ class GitleaksNecessityContractTests(unittest.TestCase):
         self.assertTrue(verify_baseline_report({}))
         self.assertTrue(verify_baseline_report(None))
 
-    def test_necessity_config_removes_only_the_exact_thirteen_line_exceptions(self):
+    def test_necessity_config_removes_only_the_exact_twenty_seven_line_exceptions(self):
         with (ROOT / ".gitleaks.toml").open("rb") as handle:
             config = tomllib.load(handle)
         reduced = build_necessity_config(config)
         original = config["allowlists"]
         remaining = reduced["allowlists"]
-        self.assertEqual(len(original), 32)
+        self.assertEqual(len(original), 44)
         self.assertEqual(len(remaining), 17)
         removed = {
             entry["description"] for entry in original
         } - {
             entry["description"] for entry in remaining
         }
+        self.assertEqual(len(removed), 27)
         self.assertEqual(removed, set(EXPECTED_LINE_EXCEPTIONS))
         with tempfile.TemporaryDirectory() as directory:
             output = pathlib.Path(directory) / "necessity.toml"
@@ -255,7 +274,7 @@ class GitleaksNecessityContractTests(unittest.TestCase):
             reparsed = tomllib.loads(output.read_text(encoding="utf-8"))
             self.assertEqual(reparsed, reduced)
 
-    def test_necessity_report_requires_exactly_thirteen_unique_full_coordinate_findings(self):
+    def test_necessity_report_requires_exactly_twenty_seven_unique_full_coordinate_findings(self):
         manifest = [
             {
                 "Commit": commit,
@@ -270,6 +289,7 @@ class GitleaksNecessityContractTests(unittest.TestCase):
                 EXPECTED_LINE_EXCEPTIONS.values(), start=1
             )
         ]
+        self.assertEqual(len(manifest), 27)
         self.assertEqual(verify_necessity_report(manifest, manifest), [])
         self.assertTrue(verify_necessity_report(manifest[:-1], manifest))
         duplicate_report = manifest + [manifest[0]]

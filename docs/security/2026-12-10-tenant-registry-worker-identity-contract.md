@@ -3,7 +3,7 @@
 **Status:** Implemented service-ownership contract; terminal protocol remains gated  
 **Date:** 2026-12-10  
 **Applies to:** PR #618, TenantDirectory Registry operation outbox  
-**Implementation source reviewed:** `1fb494a810be51a6d5fb42d4470e9d2875b3df81`
+**Implementation source reviewed:** `3a5e81fedfb5eab73ac731a292fbf05a336d97d0`
 
 ## 1. Engineering decision
 
@@ -68,7 +68,7 @@ The Cloudflare Durable Object suite covers:
 
 The worker-assertion unit tests also verify environment and attempt-number binding and reject substituted or missing scope.
 
-At implementation source SHA `1fb494a810be51a6d5fb42d4470e9d2875b3df81`, Cloud Engineering Connector CI passed 45 test files / 422 tests, JavaScript syntax checks, and Wrangler configuration checks. Gitleaks Allowlist Integrity passed. The Full History Secret Scan was still running when this source revision was reviewed; no pass is claimed here for that scan.
+At implementation source SHA `3a5e81fedfb5eab73ac731a292fbf05a336d97d0`, Cloud Engineering Connector CI passed 45 test files / 423 tests, JavaScript syntax checks, and Wrangler configuration checks. Gitleaks Allowlist Integrity passed. The Full History Secret Scan was still running when this source revision was reviewed; no pass is claimed here for that scan.
 
 ## 6. Deferred Model A requirements
 

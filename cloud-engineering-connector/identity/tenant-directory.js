@@ -425,7 +425,9 @@ function applyTenantDirectorySchemaMigration(ctx, version, statements) {
 
 
 function registryClaimEventProvenanceInvalidSql(alias = "e") {
-  return alias + ".provenance_status NOT IN ('LEGACY_UNVERIFIED','VERIFIED_V16') OR " +
+  return alias + ".request_digest IS NULL OR length(" + alias + ".request_digest)<>64 OR " +
+    alias + ".request_digest GLOB '*[^0-9a-f]*' OR " +
+    alias + ".provenance_status NOT IN ('LEGACY_UNVERIFIED','VERIFIED_V16') OR " +
     alias + ".provenance_status IS NULL OR (" +
     alias + ".claim_principal='orchestrator-ledger' AND " +
     alias + ".claim_assertion_jti IS NOT NULL AND length(" + alias + ".claim_assertion_jti) BETWEEN 1 AND 128 AND " +

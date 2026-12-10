@@ -278,6 +278,8 @@ test("only scheduled handler mints PSA1, obtains Directory Receipt, issues Grant
   assert.equal(typeof ledgerCalls[0].workerAssertion, "string");
   assert.equal(ledgerCalls[0].workerAssertion.startsWith("v1."), true);
   assert.equal(ledgerCalls[0].task.taskId, fixture.task.taskId);
+  assert.equal(ledgerCalls[0].schedulerAssertion, schedulerProof);
+  assert.equal(ledgerCalls[0].directoryReceipt, signerRequest.directoryReceipt);
   assert.equal(ledgerCalls[0].admissionGrant.startsWith("ad1."), true);
   assert.deepEqual(queue.state.completed, {
     taskId: fixture.task.taskId,

@@ -1,5 +1,5 @@
 {
-  "config_sha256": "51fb5c4071decd0885ae20af60fdba2b65c370c0f66d40c9f27d7ff1ca81eaf1",
+  "config_sha256": "700bd7c3b4fea5453cf75506999cd795cb3046e3834ce391be6a6b6c89551e3f",
   "evidence_set_id": "gitleaks-historical-27-v1",
   "findings": [
     {
@@ -408,7 +408,7 @@
       "allowlist_entry_sha256": "2cb7300552e96f08e95d46c58aa5747a7a6eb8b479ef1a4dbdd2f4e1b9004c0d"
     }
   ],
-  "scan_head_sha": "d723d9de9e8fbcb52fa1bc9774e4380bcef01b0a",
+  "scan_head_sha": "4f5e4b3a9cdbe356590e8e905a7b0fa863c82ce0",
   "scanner_version": "8.30.1",
   "schema_version": 1,
   "scan_refs": [
@@ -418,14 +418,14 @@
     },
     {
       "ref": "refs/remotes/origin/pr/632/head",
-      "commit": "d723d9de9e8fbcb52fa1bc9774e4380bcef01b0a"
+      "commit": "4f5e4b3a9cdbe356590e8e905a7b0fa863c82ce0"
     },
     {
       "ref": "refs/remotes/origin/security/security-gate-ledger-b02-20261209",
       "commit": "37dbcd4cbc4bef42067abfe4ef5d3066fc71e259"
     }
   ],
-  "policy_config_sha256": "25627a1e532d5c9d889387a79d626dfb6e272d3a971e31c7e468a7e462c75c0a",
+  "policy_config_sha256": "533833d10a754e10b54beeb80044898ac0e94828c6271885d60453e012911af8",
   "evidence_commits": [
     "0222e99d941ded0910ae4252f66b9dfb1dd39025",
     "04d76f8fd734eaf4053c86461e1204caf18d9c9c",

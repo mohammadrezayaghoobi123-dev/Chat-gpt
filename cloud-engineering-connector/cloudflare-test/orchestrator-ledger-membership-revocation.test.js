@@ -140,7 +140,7 @@ describe("OrchestratorLedger atomic membership revocation fence", () => {
       ).one().count).toBe(1);
       expect(instance.ping()).toMatchObject({
         ok: true,
-        schemaVersion: 26,
+        schemaVersion: 28,
         storage: { membershipFenceIntegrity: true },
       });
     });
@@ -261,7 +261,7 @@ describe("OrchestratorLedger atomic membership revocation fence", () => {
       expect(() => instance.ensureSchema()).toThrow();
       expect(instance.ping()).toMatchObject({
         ok: false,
-        schemaVersion: 26,
+        schemaVersion: 28,
         storage: { membershipFenceIntegrity: false },
       });
     });

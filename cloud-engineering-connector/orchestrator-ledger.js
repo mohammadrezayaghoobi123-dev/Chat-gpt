@@ -395,6 +395,13 @@ function completionReviewReceiptFromRow(row) {
     policyVersion: row.policy_version,
     reviewerKeyId: row.reviewer_key_id,
     reviewerJti: row.reviewer_jti,
+    reviewerRole: row.reviewer_role ?? null,
+    reviewerOperation: row.reviewer_operation ?? null,
+    reviewerIssuedAt: row.reviewer_issued_at ?? null,
+    reviewerExpiresAt: row.reviewer_expires_at ?? null,
+    reviewerConsumedAt: row.reviewer_consumed_at ?? null,
+    provisionalCompletionAuthorized: Number(row.provisional_completion_authorized) === 1,
+    provisionalCompletionPolicyVersion: row.provisional_completion_policy_version ?? "",
     taskStateBefore: row.task_state_before,
     taskStateAfter: row.task_state_after,
     requestStatusAfter: row.request_status_after,
@@ -1819,6 +1826,87 @@ export class OrchestratorLedger extends DurableObject {
         throw fail("Ledger schema version 26 requires immutable Lease-renewal receipt storage and all integrity guards.", "LEDGER_SCHEMA_CORRUPT");
       }
 
+      // Schema v27 records the exact policy authorization that allowed a
+      // PROVISIONALLY_SUPPORTED review to move a Task into COMPLETED. Legacy
+      // rows receive conservative false/empty defaults and are never inferred
+      // to have had provisional-completion authorization.
+      const completionReceiptColumns = new Set(
+        sql.exec("PRAGMA table_info(orchestrator_completion_review_receipts)")
+          .toArray().map(column => column.name),
+      );
+      if (!completionReceiptColumns.has("provisional_completion_authorized")) {
+        sql.exec(
+          "ALTER TABLE orchestrator_completion_review_receipts " +
+          "ADD COLUMN provisional_completion_authorized INTEGER NOT NULL DEFAULT 0 " +
+          "CHECK(provisional_completion_authorized IN (0,1))",
+        );
+      }
+      if (!completionReceiptColumns.has("provisional_completion_policy_version")) {
+        sql.exec(
+          "ALTER TABLE orchestrator_completion_review_receipts " +
+          "ADD COLUMN provisional_completion_policy_version TEXT NOT NULL DEFAULT ''",
+        );
+      }
+      const provisionalPolicyMigration = sql.exec(
+        "SELECT version FROM orchestrator_schema_migrations WHERE version=27",
+      ).toArray()[0];
+      if (!provisionalPolicyMigration) {
+        sql.exec(
+          "INSERT INTO orchestrator_schema_migrations (version, applied_at, description) VALUES (27, ?, ?)",
+          Date.now(),
+          "Persist explicit provisional-completion policy authorization in immutable review receipts",
+        );
+      }
+      const verifiedCompletionReceiptColumns = new Set(
+        sql.exec("PRAGMA table_info(orchestrator_completion_review_receipts)")
+          .toArray().map(column => column.name),
+      );
+      if (!verifiedCompletionReceiptColumns.has("provisional_completion_authorized") ||
+          !verifiedCompletionReceiptColumns.has("provisional_completion_policy_version")) {
+        throw fail("Ledger schema version 27 requires durable provisional-completion authorization fields.", "LEDGER_SCHEMA_CORRUPT");
+      }
+
+      // Schema v28 makes Reviewer assertion provenance durable in the immutable
+      // completion receipt. Legacy rows remain NULL; no missing claims are synthesized.
+      const reviewerProvenanceColumns = new Set(
+        sql.exec("PRAGMA table_info(orchestrator_completion_review_receipts)")
+          .toArray().map(column => column.name),
+      );
+      for (const [column, definition] of [
+        ["reviewer_role", "TEXT"],
+        ["reviewer_operation", "TEXT"],
+        ["reviewer_issued_at", "INTEGER"],
+        ["reviewer_expires_at", "INTEGER"],
+        ["reviewer_consumed_at", "INTEGER"],
+      ]) {
+        if (!reviewerProvenanceColumns.has(column)) {
+          sql.exec(
+            "ALTER TABLE orchestrator_completion_review_receipts ADD COLUMN " +
+            column + " " + definition,
+          );
+        }
+      }
+      const reviewerProvenanceMigration = sql.exec(
+        "SELECT version FROM orchestrator_schema_migrations WHERE version=28",
+      ).toArray()[0];
+      if (!reviewerProvenanceMigration) {
+        sql.exec(
+          "INSERT INTO orchestrator_schema_migrations (version, applied_at, description) VALUES (28, ?, ?)",
+          Date.now(),
+          "Persist Reviewer assertion role, operation, issue/expiry, and consumption timestamps in immutable completion receipts",
+        );
+      }
+      const verifiedReviewerProvenanceColumns = new Set(
+        sql.exec("PRAGMA table_info(orchestrator_completion_review_receipts)")
+          .toArray().map(column => column.name),
+      );
+      if (![
+        "reviewer_role", "reviewer_operation", "reviewer_issued_at",
+        "reviewer_expires_at", "reviewer_consumed_at",
+      ].every(column => verifiedReviewerProvenanceColumns.has(column))) {
+        throw fail("Ledger schema version 28 requires durable Reviewer assertion provenance fields.", "LEDGER_SCHEMA_CORRUPT");
+      }
+
     });
   }
 
@@ -1874,15 +1962,29 @@ export class OrchestratorLedger extends DurableObject {
         .toArray().map(column => column.name),
     );
     const completionReviewChallengeNonce = reviewRequestColumns.has("challenge_nonce");
+    const completionReceiptColumns = new Set(
+      sql.exec("PRAGMA table_info(orchestrator_completion_review_receipts)")
+        .toArray().map(column => column.name),
+    );
+    const provisionalCompletionAuthorizationIntegrity =
+      completionReceiptColumns.has("provisional_completion_authorized") &&
+      completionReceiptColumns.has("provisional_completion_policy_version");
+    const reviewerProvenanceIntegrity = [
+      "reviewer_role", "reviewer_operation", "reviewer_issued_at",
+      "reviewer_expires_at", "reviewer_consumed_at",
+    ].every(column => completionReceiptColumns.has(column));
     return {
       ok: Number(result.ok) === 1 && requiredTablesOk && reconciliationIndexOk &&
         completionReviewChallengeNonce && completionReviewReceipts && membershipFenceIntegrity &&
-        leaseRenewalReceiptIntegrity,
-      schemaVersion: 26,
+        leaseRenewalReceiptIntegrity && provisionalCompletionAuthorizationIntegrity &&
+        reviewerProvenanceIntegrity,
+      schemaVersion: 28,
       storage: {
         requiredTables: requiredTablesOk,
         completionReviewLeases,
         completionReviewReceipts,
+        provisionalCompletionAuthorizationIntegrity,
+        reviewerProvenanceIntegrity,
         membershipAuthorizationFences: tableNames.has("orchestrator_membership_authorization_fences"),
         membershipRevocationReceipts: tableNames.has("orchestrator_membership_revocation_receipts"),
         membershipFenceIntegrity,
@@ -2485,6 +2587,265 @@ export class OrchestratorLedger extends DurableObject {
     });
   }
 
+  async getTerminalTaskReceipt({ taskId, tenantId, projectId } = {}) {
+    try {
+      identifier(taskId, "taskId");
+      identifier(tenantId, "tenantId");
+      identifier(projectId, "projectId");
+    } catch {
+      return { found: false, valid: false, terminal: false, reason: "INVALID_TASK_SCOPE" };
+    }
+
+    const sql = this.ctx.storage.sql;
+    const row = sql.exec(
+      "SELECT * FROM orchestrator_tasks WHERE task_id = ? " +
+      "AND json_extract(task_json, '$.tenantId') = ? " +
+      "AND json_extract(task_json, '$.projectId') = ?",
+      taskId, tenantId, projectId,
+    ).toArray()[0];
+    if (!row) {
+      return { found: false, valid: false, terminal: false, reason: "TASK_NOT_FOUND" };
+    }
+    const admissionRow = sql.exec(
+      "SELECT * FROM orchestrator_task_admission_receipts " +
+      "WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
+      taskId, tenantId, projectId,
+    ).toArray()[0];
+    if (!admissionRow) {
+      return { found: true, valid: false, terminal: false, reason: "TASK_ADMISSION_RECEIPT_MISSING" };
+    }
+
+    const task = taskFromRow(row);
+    const admissionReceipt = taskAdmissionReceiptFromRow(admissionRow);
+    if (!task || !admissionReceipt ||
+        task.taskId !== taskId ||
+        task.tenantId !== tenantId ||
+        task.projectId !== projectId ||
+        task.state !== row.state ||
+        Number(task.version) !== Number(row.version) ||
+        Number(task.updatedAt) !== Number(row.updated_at) ||
+        admissionReceipt.taskId !== taskId ||
+        admissionReceipt.tenantId !== tenantId ||
+        admissionReceipt.projectId !== projectId) {
+      return { found: true, valid: false, terminal: false, reason: "TASK_TERMINAL_RECEIPT_INCONSISTENT" };
+    }
+
+    let completionReviewProof = null;
+    if (row.state === "COMPLETED") {
+      const transition = task.lastTransition;
+      const evidence = transition?.evidence;
+      const reviewRequestId = evidence?.reviewRequestId;
+      const completionReceiptId = evidence?.reviewReceiptId;
+      if (typeof reviewRequestId !== "string" || !IDENTIFIER.test(reviewRequestId) ||
+          typeof completionReceiptId !== "string" || !IDENTIFIER.test(completionReceiptId)) {
+        return {
+          found: true,
+          valid: false,
+          terminal: false,
+          reason: "TASK_COMPLETION_REVIEW_RECEIPT_MISSING",
+        };
+      }
+
+      const reviewRequestRow = sql.exec(
+        "SELECT * FROM orchestrator_completion_review_requests " +
+        "WHERE review_request_id = ? AND task_id = ? AND tenant_id = ? AND project_id = ?",
+        reviewRequestId, taskId, tenantId, projectId,
+      ).toArray()[0] ?? null;
+      const completionReceiptRow = sql.exec(
+        "SELECT * FROM orchestrator_completion_review_receipts " +
+        "WHERE receipt_id = ? AND review_request_id = ? AND task_id = ? AND tenant_id = ? AND project_id = ?",
+        completionReceiptId, reviewRequestId, taskId, tenantId, projectId,
+      ).toArray()[0] ?? null;
+      if (!reviewRequestRow || !completionReceiptRow) {
+        return {
+          found: true,
+          valid: false,
+          terminal: false,
+          reason: "TASK_COMPLETION_REVIEW_RECEIPT_MISSING",
+        };
+      }
+
+      let reviewReceipt;
+      try {
+        reviewReceipt = completionReviewReceiptFromRow(completionReceiptRow);
+      } catch {
+        return {
+          found: true,
+          valid: false,
+          terminal: false,
+          reason: "TASK_COMPLETION_REVIEW_RECEIPT_INCONSISTENT",
+        };
+      }
+      const reviewReport = reviewReceipt?.reviewReport;
+      const acceptance = reviewReport?.acceptance;
+      const durableReviewerProvenance = [
+        completionReceiptRow.reviewer_role,
+        completionReceiptRow.reviewer_operation,
+        completionReceiptRow.reviewer_issued_at,
+        completionReceiptRow.reviewer_expires_at,
+        completionReceiptRow.reviewer_consumed_at,
+      ].every(value => value !== null && value !== undefined);
+      const reviewerAssertion = durableReviewerProvenance
+        ? {
+            subject: completionReceiptRow.reviewer_id,
+            role: completionReceiptRow.reviewer_role,
+            operation: completionReceiptRow.reviewer_operation,
+            key_id: completionReceiptRow.reviewer_key_id,
+            issued_at: completionReceiptRow.reviewer_issued_at,
+            expires_at: completionReceiptRow.reviewer_expires_at,
+            consumed_at: completionReceiptRow.reviewer_consumed_at,
+          }
+        : sql.exec(
+            "SELECT subject, role, operation, key_id, issued_at, expires_at, consumed_at " +
+            "FROM orchestrator_consumed_assertions WHERE jti = ?",
+            completionReceiptRow.reviewer_jti,
+          ).toArray()[0] ?? null;
+      const evidenceSections = [
+        "counterEvidence",
+        "alternatives",
+        "falsificationConditions",
+        "distinguishingTests",
+      ];
+      const reportEvidenceComplete = reviewReport && typeof reviewReport === "object" &&
+        !Array.isArray(reviewReport) &&
+        evidenceSections.every(section =>
+          Array.isArray(reviewReport[section]) &&
+          reviewReport[section].length > 0 &&
+          reviewReport[section].every(item =>
+            item && typeof item === "object" && !Array.isArray(item) && Object.keys(item).length > 0));
+      const acceptancePassed = acceptance && typeof acceptance === "object" &&
+        !Array.isArray(acceptance) &&
+        acceptance.passed === true &&
+        Array.isArray(acceptance.criteria) &&
+        acceptance.criteria.length > 0 &&
+        acceptance.criteria.every(item =>
+          item && typeof item === "object" && !Array.isArray(item) && item.passed === true);
+      const reviewReportDigest = reportEvidenceComplete
+        ? await sha256Canonical(reviewReport)
+        : null;
+      const approval = evidence?.approval;
+      const receiptConsistent =
+        reviewReceipt.receiptId === completionReceiptId &&
+        reviewReceipt.reviewRequestId === reviewRequestId &&
+        reviewReceipt.taskId === taskId &&
+        reviewReceipt.tenantId === tenantId &&
+        reviewReceipt.projectId === projectId &&
+        reviewReceipt.taskStateBefore === "REVIEW_PENDING" &&
+        reviewReceipt.taskStateAfter === "COMPLETED" &&
+        reviewReceipt.requestStatusAfter === "ACCEPTED" &&
+        ["SUPPORTED", "PROVISIONALLY_SUPPORTED"].includes(reviewReceipt.outcome) &&
+        reviewReceipt.outcome === reviewReport?.outcome &&
+        reviewReceipt.provisionalCompletionAuthorized ===
+          (reviewReceipt.outcome === "PROVISIONALLY_SUPPORTED") &&
+        (reviewReceipt.outcome === "PROVISIONALLY_SUPPORTED"
+          ? reviewReceipt.provisionalCompletionPolicyVersion === reviewReceipt.policyVersion
+          : reviewReceipt.provisionalCompletionPolicyVersion === "") &&
+        reviewReportDigest === reviewReceipt.reviewReportDigest &&
+        reportEvidenceComplete &&
+        acceptancePassed &&
+        reviewRequestRow.status === "ACCEPTED" &&
+        reviewRequestRow.task_id === taskId &&
+        reviewRequestRow.tenant_id === tenantId &&
+        reviewRequestRow.project_id === projectId &&
+        Number(reviewRequestRow.task_version) === Number(reviewReceipt.taskVersion) &&
+        Number(reviewReceipt.taskVersionAfter) === Number(row.version) &&
+        Number(reviewReceipt.taskVersionAfter) === Number(reviewReceipt.taskVersion) + 1 &&
+        reviewRequestRow.executor_id === task.executorId &&
+        reviewRequestRow.commit_sha === reviewReceipt.commitSha &&
+        reviewRequestRow.commit_sha === task.commitSha &&
+        reviewRequestRow.evidence_digest === reviewReceipt.evidenceDigest &&
+        reviewRequestRow.policy_version === reviewReceipt.policyVersion &&
+        Number(reviewReceipt.leaseGeneration) > 0 &&
+        typeof reviewReceipt.reviewerId === "string" &&
+        reviewReceipt.reviewerId.length > 0 &&
+        reviewReceipt.reviewerId !== reviewRequestRow.executor_id &&
+        typeof reviewReceipt.reviewerKeyId === "string" &&
+        reviewReceipt.reviewerKeyId.length > 0 &&
+        typeof reviewReceipt.reviewerJti === "string" &&
+        reviewReceipt.reviewerJti === completionReceiptRow.reviewer_jti &&
+        typeof completionReceiptRow.assertion_digest === "string" &&
+        SHA256.test(completionReceiptRow.assertion_digest) &&
+        reviewerAssertion?.subject === reviewReceipt.reviewerId &&
+        reviewerAssertion?.role === "reviewer" &&
+        reviewerAssertion?.operation === "submitCompletionReview" &&
+        reviewerAssertion?.key_id === reviewReceipt.reviewerKeyId &&
+        Number.isSafeInteger(Number(reviewerAssertion.issued_at)) &&
+        Number.isSafeInteger(Number(reviewerAssertion.expires_at)) &&
+        Number(reviewerAssertion.expires_at) > Number(reviewerAssertion.issued_at) &&
+        Number.isSafeInteger(Number(reviewerAssertion.consumed_at)) &&
+        Number(reviewerAssertion.consumed_at) >= Number(reviewerAssertion.issued_at) - 5 &&
+        Number(reviewerAssertion.consumed_at) <= Number(reviewerAssertion.expires_at) + 5 &&
+        transition?.from === "REVIEW_PENDING" &&
+        transition?.to === "COMPLETED" &&
+        transition?.actorId === reviewReceipt.reviewerId &&
+        evidence.reviewRequestId === reviewRequestId &&
+        evidence.reviewReceiptId === completionReceiptId &&
+        evidence.reviewOutcome === reviewReceipt.outcome &&
+        evidence.reviewReportDigest === reviewReceipt.reviewReportDigest &&
+        evidence.evidenceDigest === reviewReceipt.evidenceDigest &&
+        evidence.policyVersion === reviewReceipt.policyVersion &&
+        evidence.commitSha === reviewReceipt.commitSha &&
+        approval?.reviewerId === reviewReceipt.reviewerId &&
+        approval?.executorId === reviewRequestRow.executor_id &&
+        approval?.independent === true &&
+        approval?.commitSha === reviewReceipt.commitSha;
+      if (!receiptConsistent) {
+        return {
+          found: true,
+          valid: false,
+          terminal: false,
+          reason: "TASK_COMPLETION_REVIEW_RECEIPT_INCONSISTENT",
+        };
+      }
+      completionReviewProof = {
+        reviewRequestId,
+        completionReviewReceiptId: completionReceiptId,
+        reviewOutcome: reviewReceipt.outcome,
+        reviewReportDigest: reviewReceipt.reviewReportDigest,
+        reviewerId: reviewReceipt.reviewerId,
+        reviewerJti: reviewReceipt.reviewerJti,
+        reviewerKeyId: reviewReceipt.reviewerKeyId,
+        reviewerRole: reviewerAssertion.role,
+        reviewerOperation: reviewerAssertion.operation,
+        reviewerIssuedAt: Number(reviewerAssertion.issued_at),
+        reviewerExpiresAt: Number(reviewerAssertion.expires_at),
+        reviewerConsumedAt: Number(reviewerAssertion.consumed_at),
+        reviewerAssertionDigest: completionReceiptRow.assertion_digest,
+        reviewerLeaseGeneration: reviewReceipt.leaseGeneration,
+        commitSha: reviewReceipt.commitSha,
+        evidenceDigest: reviewReceipt.evidenceDigest,
+        policyVersion: reviewReceipt.policyVersion,
+        provisionalCompletionAuthorized: reviewReceipt.provisionalCompletionAuthorized,
+        provisionalCompletionPolicyVersion: reviewReceipt.provisionalCompletionPolicyVersion,
+        taskVersionBefore: reviewReceipt.taskVersion,
+        taskVersionAfter: reviewReceipt.taskVersionAfter,
+        reviewReceiptCreatedAt: reviewReceipt.createdAt,
+      };
+    }
+
+    const payload = {
+      receiptVersion: 2,
+      taskId,
+      tenantId,
+      projectId,
+      state: row.state,
+      version: Number(row.version),
+      updatedAt: Number(row.updated_at),
+      admissionId: admissionReceipt.admissionId,
+      admissionJti: admissionReceipt.jti,
+      taskDigest: admissionReceipt.taskDigest,
+      grantDigest: admissionReceipt.grantDigest,
+      completionReview: completionReviewProof,
+    };
+    return {
+      found: true,
+      valid: true,
+      terminal: isTerminalTaskState(row.state),
+      ...payload,
+      receiptDigest: await sha256Canonical(payload),
+    };
+  }
+
   getTask({ taskId, tenantId, projectId } = {}) {
     try {
       identifier(taskId, "taskId");
@@ -2954,6 +3315,11 @@ export class OrchestratorLedger extends DurableObject {
       const provisionalCompletionAuthorized =
         this.env?.COMPLETION_REVIEW_ALLOW_PROVISIONAL_COMPLETION === "true" &&
         this.env?.COMPLETION_REVIEW_PROVISIONAL_POLICY_VERSION === request.policy_version;
+      const provisionalCompletionReceiptAuthorized =
+        reviewReport.outcome === "PROVISIONALLY_SUPPORTED" && provisionalCompletionAuthorized;
+      const provisionalCompletionPolicyVersion = provisionalCompletionReceiptAuthorized
+        ? request.policy_version
+        : "";
       let nextState = currentTask.state;
       let nextRequestStatus = "IN_PROGRESS";
       if (reviewReport.outcome === "SUPPORTED" ||
@@ -3063,9 +3429,11 @@ export class OrchestratorLedger extends DurableObject {
           "receipt_id, review_request_id, task_id, tenant_id, project_id, task_version, " +
           "task_version_after, reviewer_id, lease_generation, review_outcome, " +
           "review_report_digest, review_report_json, commit_sha, evidence_digest, policy_version, " +
-          "reviewer_key_id, reviewer_jti, assertion_digest, task_state_before, task_state_after, " +
-          "request_status_after, created_at" +
-        ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+          "provisional_completion_authorized, provisional_completion_policy_version, " +
+          "reviewer_key_id, reviewer_jti, assertion_digest, reviewer_role, reviewer_operation, " +
+          "reviewer_issued_at, reviewer_expires_at, reviewer_consumed_at, " +
+          "task_state_before, task_state_after, request_status_after, created_at" +
+        ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         receiptId,
         reviewRequestId,
         request.task_id,
@@ -3081,9 +3449,16 @@ export class OrchestratorLedger extends DurableObject {
         request.commit_sha,
         request.evidence_digest,
         request.policy_version,
+        provisionalCompletionReceiptAuthorized ? 1 : 0,
+        provisionalCompletionPolicyVersion,
         verifiedReviewer.kid,
         verifiedReviewer.jti,
         assertionDigest,
+        "reviewer",
+        "submitCompletionReview",
+        verifiedReviewer.iat,
+        verifiedReviewer.exp,
+        Math.floor(consumedNowMs / 1000),
         currentTask.state,
         nextTask.state,
         nextRequestStatus,
@@ -3162,6 +3537,9 @@ export class OrchestratorLedger extends DurableObject {
           persistedReceipt.commit_sha !== request.commit_sha ||
           persistedReceipt.evidence_digest !== request.evidence_digest ||
           persistedReceipt.policy_version !== request.policy_version ||
+          Number(persistedReceipt.provisional_completion_authorized) !==
+            (provisionalCompletionReceiptAuthorized ? 1 : 0) ||
+          persistedReceipt.provisional_completion_policy_version !== provisionalCompletionPolicyVersion ||
           persistedReceipt.reviewer_id !== reviewerId ||
           persistedReceipt.reviewer_key_id !== verifiedReviewer.kid ||
           persistedReceipt.lease_generation !== lease.lease_generation ||

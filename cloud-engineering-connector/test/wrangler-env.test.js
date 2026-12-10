@@ -64,6 +64,7 @@ const productionContracts = [
 const stagingContracts = [
   ...productionContracts,
   { binding: "WRITE_CONTROL", className: "WriteControl" },
+  { binding: "TENANT_REGISTRY", className: "TenantRegistry" },
 ];
 
 test("Staging declares its own Rate Limiting namespace", () => {

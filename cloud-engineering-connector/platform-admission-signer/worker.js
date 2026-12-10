@@ -478,21 +478,6 @@ export default {
       registry = env.ISSUANCE_REGISTRY.get(
         env.ISSUANCE_REGISTRY.idFromName("platform-task-admission-global-v1"),
       );
-      const observedVersions = await registry.fetch(new Request("https://issuance-registry.internal/v1/observe-keysets", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          action: "observe-keysets",
-          versions: signerConfig.keysetVersions,
-          fingerprints: keysetFingerprints,
-        }),
-      }));
-      if (!observedVersions.ok) {
-        const observedResult = await observedVersions.json().catch(() => null);
-        const status = observedVersions.status === 409 ? 409 : 503;
-        return jsonError(status, observedResult?.error?.code ?? "ISSUANCE_REGISTRY_UNAVAILABLE",
-          "The trusted keyset state could not be accepted.");
-      }
     } catch {
       return jsonError(503, "ISSUANCE_REGISTRY_UNAVAILABLE", "The trusted keyset registry is unavailable.");
     }
@@ -534,6 +519,25 @@ export default {
         expected,
         proofs,
       );
+      try {
+        const observedVersions = await registry.fetch(new Request("https://issuance-registry.internal/v1/observe-keysets", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            action: "observe-keysets",
+            versions: signerConfig.keysetVersions,
+            fingerprints: keysetFingerprints,
+          }),
+        }));
+        if (!observedVersions.ok) {
+          const observedResult = await observedVersions.json().catch(() => null);
+          const status = observedVersions.status === 409 ? 409 : 503;
+          return jsonError(status, observedResult?.error?.code ?? "ISSUANCE_REGISTRY_UNAVAILABLE",
+            "The trusted keyset state could not be accepted.");
+        }
+      } catch {
+        return jsonError(503, "ISSUANCE_REGISTRY_UNAVAILABLE", "The trusted keyset registry is unavailable.");
+      }
       const idempotencyScope = await digestText(JSON.stringify([
         expected.tenantId, expected.projectId, expected.taskId, expected.idempotencyKeyDigest,
       ]));

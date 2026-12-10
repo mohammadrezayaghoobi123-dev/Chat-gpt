@@ -137,6 +137,20 @@ function tableCount(instance, table) {
 }
 
 describe("OrchestratorLedger atomic Task Admission boundary", () => {
+  it("accepts a Grant at the trusted Ledger keyset version before testing a future version", async () => {
+    const fixture = await makeAdmissionFixture();
+    const ledger = ledgerFor("admission-keyset-version-current-" + crypto.randomUUID());
+    await runInDurableObject(ledger, async instance => {
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_KEYSET_POLICY = JSON.stringify(fixture.keyPolicy);
+      const result = await createTask(instance, fixture);
+      expect(result.created).toBe(true);
+      expect(tableCount(instance, "orchestrator_tasks")).toBe(1);
+      expect(tableCount(instance, "orchestrator_task_admission_receipts")).toBe(1);
+    });
+  });
+
   it("rejects a Grant whose signer keyset version exceeds the trusted Ledger key policy", async () => {
     const fixture = await makeAdmissionFixture();
     const futureClaims = { ...fixture.claims, signerKeysetVersion: 2 };
@@ -155,6 +169,20 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
       expect(result).toEqual({ created: false, reason: "TASK_ADMISSION_INVALID" });
       expect(tableCount(instance, "orchestrator_tasks")).toBe(0);
       expect(tableCount(instance, "orchestrator_task_admission_receipts")).toBe(0);
+    });
+  });
+
+  it("fails closed when the Ledger has no trusted admission keyset policy", async () => {
+    const fixture = await makeAdmissionFixture();
+    const ledger = ledgerFor("admission-keyset-policy-missing-" + crypto.randomUUID());
+    await runInDurableObject(ledger, async instance => {
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
+      const result = await createTask(instance, fixture);
+      expect(result).toEqual({ created: false, reason: "TASK_ADMISSION_INVALID" });
+      expect(tableCount(instance, "orchestrator_tasks")).toBe(0);
+      expect(tableCount(instance, "orchestrator_task_admission_receipts")).toBe(0);
+      expect(tableCount(instance, "orchestrator_outbox_events")).toBe(0);
     });
   });
 

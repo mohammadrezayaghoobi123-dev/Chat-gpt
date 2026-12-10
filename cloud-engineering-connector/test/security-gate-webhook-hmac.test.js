@@ -157,6 +157,16 @@ test("verifies only the selected bytes of a non-zero-offset Uint8Array view", as
   }), true);
 });
 
+test("snapshots the supplied body bytes before awaiting Web Crypto", async () => {
+  const rawBody = encoder.encode('{"action":"opened","number":42}');
+  const secret = "test-webhook-secret";
+  const signatureHeader = await signatureFor(rawBody, secret);
+  const verification = verify({ rawBody, signatureHeader, secret });
+
+  rawBody.fill(0);
+  assert.equal(await verification, true);
+});
+
 test("returns only booleans and rejects unsupported input types without disclosure", async () => {
   const secret = "never-return-this-secret";
   const rawBody = encoder.encode("private-body-content");

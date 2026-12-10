@@ -53,6 +53,44 @@ Both designs use an `ad1.<kid>.<payload>.<signature>` token shape, but token syn
 
 Therefore, PR #638 cannot be combined with PR #599/#603 by reusing the `ad1` prefix or key material. Any useful low-level Ed25519/JWK validation code may be evaluated and ported only after it is adapted to the independent Platform Admission Signer boundary, approved issuer/audience, and both proof verifications. No Task Admission key or signer private material is reused from the execution-start signer.
 
+### 2.2 The current PR #634 source branch also carries the alternate Grant verifier
+
+The incompatibility is not confined to PR #638's added Worker route.
+
+At PR #634 branch head `37b838bb2b7c6f821e02ff2c2190968568c5c0b5`:
+
+- `cloud-engineering-connector/orchestrator-admission.js` is blob `c2a1231cd15e71f8e3bd651806da19939ec4204f`. It builds and verifies Grant claims with `iss: "tenant-directory"` and `aud: "orchestrator-ledger"`.
+- That blob is **identical** to the same file at PR #638 head `ea49c5939e525eb876f422150836c4c1ae870c21`.
+- `cloud-engineering-connector/orchestrator-ledger.js` is blob `68b6474a01f5246e09c0b5a50778d362606a47ea`; its `createTask` path verifies this direct TenantDirectory Grant through `ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS`. It does not invoke the PR #599 `verifyPlatformAdmissionProofs` chain.
+- `cloud-engineering-connector/identity/tenant-directory.js` is blob `6810d3f640bb4ccc316e18e687afb0cbb50caadb`. The current source uses TenantDirectory signer assertions for other signing operations, but the public `issueTaskAdmissionGrant` issuer expected by PR #637 is not implemented in this snapshot.
+
+Accordingly, PR #634 is validated **schema/migration evidence**, not an accepted Architecture-B Task Admission implementation or final integration base by itself. Any candidate that uses its current direct issuer verifier as the final Grant violates ADR-003 until the verifier and producer contract are reconciled.
+
+### 2.3 The Architecture-B candidate stack and the selective-port requirement
+
+The reviewed Platform Admission candidate chain is:
+
+- PR #599 head `09466508d025ac3cc3ec6558e83f19872274cc3d`, based on `main` at `c17d5385a62d2d1ea3be7ff7577b52be7ffafb8b`.
+- PR #600 head `30f67e0d8fc0e48d398fa46fbc3b6a5e70e78b27`, based on PR #599 head `09466508d025ac3cc3ec6558e83f19872274cc3d`.
+- PR #603 head `8e1776aac0cf2fc9649f43b51614e304b355bfe2`, based on PR #600 head `30f67e0d8fc0e48d398fa46fbc3b6a5e70e78b27`.
+
+Blob comparison confirms that PR #599 and PR #603 share the same exact blobs for:
+- TenantDirectory source: `1f4f4ed3b8c646c4d149d7a2aba6ec8bb9e52bf4`;
+- `orchestrator-admission.js`: `81c7abb2005225697ce649cb4f43f9535d43bcce`;
+- independent `platform-admission-signer/worker.js`: `f0e28a28c9f49cd73ccc4862b8534b6622e9e3a5`.
+
+They do **not** have identical:
+- `orchestrator-ledger.js` (PR #599 blob `f7836d6b38540d32d255af03111cc80a55794c74`; PR #603 blob `47b94988bd86515ea5f1caf6bf4db6739a689078`);
+- `platform-admission-scheduler/worker.js` (PR #599 blob `df7391e46888de595f4e15a69028b50e4fc1133a`; PR #603 blob `a7450221bebc22707f9b1d86877bf06663f9859f`).
+
+PR #634 is a different source lineage:
+- TenantDirectory source blob `6810d3f640bb4ccc316e18e687afb0cbb50caadb`;
+- `orchestrator-admission.js` blob `c2a1231cd15e71f8e3bd651806da19939ec4204f`;
+- OrchestratorLedger blob `68b6474a01f5246e09c0b5a50778d362606a47ea`;
+- no Platform Admission Signer or Scheduler Worker exists on that branch.
+
+This proves that neither whole-branch cherry-pick nor blind merge is safe. The next implementation candidate must preserve the newer TenantDirectory v15/v16 and Ledger source contracts while **selectively porting** ADR-003's Scheduler / Directory receipt / independent Signer proof chain, the more advanced PR #603 Scheduler/Executor changes, and the Registry-linkage contract. Each ported hunk needs exact parent/blob evidence and tests; no replacement of the full TenantDirectory or Ledger file from an older branch is accepted.
+
 ### 2.2 Scheduler and Registry currently have separate protocols
 
 At PR #603 source HEAD `8e1776a`, the Scheduler:
@@ -242,6 +280,20 @@ Tests must use real Durable Object seams where practical and inject failures aft
 8. **Cross-DO test harness:** exercise actual TenantRegistry + TenantDirectory + Scheduler queue + Platform Signer + Ledger bindings at one immutable SHA, including crash/retry/race tests.
 9. **Exact-head verification:** run full CI, secret-history scan, Sonar, and hostile review. No staging smoke/live migration without separate authorization.
 10. Keep each implementation unit in its own Draft PR and base chain; do not merge/cherry-pick PR #599/#603/#635/#637/#638 wholesale.
+
+## 9. Atomic source integration strategy
+
+The implementation candidate is to be created from the latest verified TenantDirectory v15/v16 branch head (or its subsequent exact-head evidence-only descendant), not by merging the PR #599/#600/#603 stack wholesale.
+
+1. Preserve PR #634's exact schema migration, claim-provenance, quarantine, and readiness behavior as an isolated source unit.
+2. Keep PR #634's direct `tenant-directory` Grant verifier out of the selected final trust path. Replace only the admission-proof contract in a test-first change so Ledger expects the ADR-003 final `platform-admission-signer` Grant and both signed proof digests, while preserving the newer Ledger keyset anti-rollback and Task/Completion/Outbox behavior.
+3. Port the independent `platform-admission-signer` Worker and durable issuance registry from the reviewed ADR-003 implementation as a distinct Worker/key domain. Do not copy PR #638's Task Admission routes into the existing Execution Start signer Worker.
+4. Port the latest bounded Scheduler/Executor path from PR #603 as individually reviewed modules/hunks; keep the capacity predecessor #600 and reconciliation policy #610 in the dependency analysis. Do not downgrade current TenantDirectory/OrchestratorLedger source to PR #599 blobs.
+5. Implement a Directory Policy Decision Receipt producer in the current TenantDirectory source. It must authorize current membership/policy and sign the exact canonical request + Registry linkage for the independent Platform Admission Signer; a TenantDirectory HMAC caller assertion alone is not the Directory Policy Receipt.
+6. Implement Registry linkage, Ledger Registry terminal receipt, Directory exact ACK and TenantRegistry Scope Lock gate in separate atomic PRs in the order INT-01B through INT-01E.
+7. For every port, record the original source SHA/blob, target parent SHA, changed-file overlap, behavior preserved, removed behavior (if any), and exact-head test evidence. A full-file replacement of `identity/tenant-directory.js` or `orchestrator-ledger.js` from an older branch is prohibited without line-by-line hostile reconciliation and explicit evidence.
+
+The direct Grant model from PR #638/#634 remains a superseded/incompatible candidate until reworked to Architecture B. PR #635's signer-assertion operation and PR #637's unauthenticated-issuer test may be reused only after their precise role is mapped to the Directory receipt API and the agreed caller-authentication boundary.
 
 ## 9. Stop conditions
 

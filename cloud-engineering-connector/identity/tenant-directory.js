@@ -1669,6 +1669,12 @@ export class TenantDirectory extends DurableObject {
           "WHERE request_digest IS NULL OR length(request_digest)<>64 OR request_digest GLOB '*[^0-9a-f]*'"
         ).one().count)
       : 1;
+    const invalidRegistryClaimProvenance = hasClaimEventTable && registryClaimEventColumns.includes("provenance_status")
+      ? Number(sql.exec(
+          "SELECT COUNT(*) AS count FROM tenant_directory_registry_operation_claim_events " +
+          "WHERE provenance_status NOT IN ('LEGACY_UNVERIFIED','VERIFIED_V16') OR provenance_status IS NULL"
+        ).one().count)
+      : 1;
     const invalidActiveRegistryClaims = hasRequiredV15OutboxColumns && hasRequiredV15EventColumns && hasClaimEventTable
       ? Number(sql.exec(
           "SELECT COUNT(*) AS count FROM tenant_directory_registry_operation_outbox o " +
@@ -1685,7 +1691,7 @@ export class TenantDirectory extends DurableObject {
       : 1;
     if (schemaVersionAfterRegistryMigration !== 16 ||
         !hasRequiredV15OutboxColumns || !hasRequiredV15EventColumns ||
-        invalidRegistryClaimEvents !== 0 || invalidActiveRegistryClaims !== 0 ||
+        invalidRegistryClaimEvents !== 0 || invalidRegistryClaimProvenance !== 0 || invalidActiveRegistryClaims !== 0 ||
         !hasClaimEventTable || registryClaimEventTriggers.length !== 4 ||
         registryClaimIndexes.length !== 4 || sql.exec("SELECT name FROM sqlite_master WHERE type='table' AND name='tenant_directory_registry_claim_migration_quarantine'").toArray().length !== 1) {
       throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "Schema version 15 requires complete durable Registry claim identity, append-only events, unique indexes, and verified active claims.");

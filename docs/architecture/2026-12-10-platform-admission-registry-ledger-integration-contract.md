@@ -101,10 +101,10 @@ Compute a canonical linkage digest using the repository's existing canonicalizat
 
 ### B. ADR-003 proofs and Grant
 
-5. Scheduler signs the exact request/linkage digest using the approved Scheduler Assertion contract (`platform-scheduler` → `platform-admission-signer`).
-6. TenantDirectory independently evaluates current membership/project policy and signs an allow-only Policy Decision Receipt for the same request/linkage digest (`tenant-directory` → `platform-admission-signer`).
-7. Independent Platform Admission Signer verifies both proofs, key status, exact scope, expiry, replay and idempotency. Final Grant issuer is `platform-admission-signer`, audience `orchestrator-ledger`; it binds both proof digests, Registry linkage digest, claim identity/generation and signer keyset version.
-8. Durable issuance registry enforces same-ID/same-digest retry, rejects same-ID/different-digest, reused proof JTIs, expired replay and keyset rollback. JTI ownership is explicit and singular:
+6. Scheduler signs the exact request/linkage digest using the approved Scheduler Assertion contract (`platform-scheduler` → `platform-admission-signer`).
+7. TenantDirectory independently evaluates current membership/project policy and signs an allow-only Policy Decision Receipt for the same request/linkage digest (`tenant-directory` → `platform-admission-signer`).
+8. Independent Platform Admission Signer verifies both proofs, key status, exact scope, expiry, replay and idempotency. Final Grant issuer is `platform-admission-signer`, audience `orchestrator-ledger`; it binds both proof digests, Registry linkage digest, claim identity/generation and signer keyset version.
+9. Durable issuance registry enforces same-ID/same-digest retry, rejects same-ID/different-digest, reused proof JTIs, expired replay and keyset rollback. JTI ownership is explicit and singular:
 
 | Token | Sole replay consumer | Durable replay record | Replay invariant |
 |---|---|---|---|
@@ -116,25 +116,25 @@ The Signer consumes only the two input-proof JTIs; Ledger consumes only the fina
 
 ### C. Ledger atomic admission
 
-9. Ledger verifies final Grant against trusted Platform Admission public-key ring, keyset version/status and exact Registry fields.
-10. In one Ledger-local SQLite transaction, consume Grant JTI and persist Task creation/exact replay, immutable Task Admission Receipt, immutable Registry linkage, initial Task Outbox/Claim Candidate and monotonic keyset state as assigned by the approved contract.
-11. A Task without exact Registry linkage is not an admitted Registry Task. Exact replay requires identical linkage digest; same idempotency identity with changed linkage is conflict.
-12. Failure after any individual write rolls back Task, receipt, linkage, outbox/candidate, JTI consumption and keyset state together.
+10. Ledger verifies final Grant against trusted Platform Admission public-key ring, keyset version/status and exact Registry fields.
+11. In one Ledger-local SQLite transaction, consume Grant JTI and persist Task creation/exact replay, immutable Task Admission Receipt, immutable Registry linkage, initial Task Outbox/Claim Candidate and monotonic keyset state as assigned by the approved contract.
+12. A Task without exact Registry linkage is not an admitted Registry Task. Exact replay requires identical linkage digest; same idempotency identity with changed linkage is conflict.
+13. Failure after any individual write rolls back Task, receipt, linkage, outbox/candidate, JTI consumption and keyset state together.
 
 ### D. Registry-specific terminal receipt
 
-13. At terminal Task state, Ledger validates immutable Completion Review receipt and reviewer provenance.
-14. Add a separate Registry-specific terminal receipt query (e.g. `getRegistryTerminalReceipt`) derived only from authoritative Ledger Task + Task Admission Receipt + Registry linkage + completion review. Keep Task-level receipt semantics intact.
-15. Bind exact tenant/project/task/environment, admission/operation/outbox/attempt/digest/acceptance receipt, claim request/principal/generation/JTI/lease, Task terminal state/version, Task Admission Receipt digest, Completion Review receipt ID/digest/outcome/reviewer provenance, receipt version and canonical digest.
-16. Task-level terminal receipt without Registry linkage is insufficient. UNKNOWN, NOT_FOUND, timeout, nonterminal, invalid completion proof, stale claim generation or tuple mismatch never authorizes ACK.
+14. At terminal Task state, Ledger validates immutable Completion Review receipt and reviewer provenance.
+15. Add a separate Registry-specific terminal receipt query (e.g. `getRegistryTerminalReceipt`) derived only from authoritative Ledger Task + Task Admission Receipt + Registry linkage + completion review. Keep Task-level receipt semantics intact.
+16. Bind exact tenant/project/task/environment, admission/operation/outbox/attempt/digest/acceptance receipt, claim request/principal/generation/JTI/lease, Task terminal state/version, Task Admission Receipt digest, Completion Review receipt ID/digest/outcome/reviewer provenance, receipt version and canonical digest.
+17. Task-level terminal receipt without Registry linkage is insufficient. UNKNOWN, NOT_FOUND, timeout, nonterminal, invalid completion proof, stale claim generation or tuple mismatch never authorizes ACK.
 
 ### E. Exact ACK and Scope Lock release
 
-17. Once an admission reservation exists, TenantDirectory must not reclaim or advance the claim generation for that operation/outbox/attempt while the admission or Task is unresolved. The pin remains durable beyond the original claim lease; it is not silently renewed or replaced by a later claim. Cancellation/release is permitted only through an explicit fail-closed recovery transition proving that no Ledger admission can exist and that any issued Grant is expired or otherwise unusable. UNKNOWN keeps the reservation and Scope Lock.
-18. TenantDirectory validates the Registry-specific terminal receipt against the immutable pinned claim event and admission reservation in one transaction. Require exact equality of operation/outbox/attempt/`registryOperationDigest`/claim request/principal/pinned generation/JTI and tenant/project/environment; do not compare against a mutable latest-claim row.
-19. That transaction alone may transition outbox to `ACKNOWLEDGED` and append exact terminal ACK evidence. Exact receipt replay is idempotent; conflicting replay fails; any generation other than the pinned admitted generation is rejected.
-20. TenantRegistry validates both Ledger Registry terminal receipt and persisted Directory ACK receipt/event against current root, then appends resolution and releases Scope Lock in one local transaction.
-21. No cross-DO ACID is assumed. Durable idempotent saga handles crash after claim reservation, Signer issuance, Ledger commit, receipt read, Directory ACK and before TenantRegistry unlock. No retry mints a new admission/claim generation after reservation or unlocks on uncertain evidence.
+18. Once an admission reservation exists, TenantDirectory must not reclaim or advance the claim generation for that operation/outbox/attempt while the admission or Task is unresolved. The pin remains durable beyond the original claim lease; it is not silently renewed or replaced by a later claim. Cancellation/release is permitted only through an explicit fail-closed recovery transition proving that no Ledger admission can exist and that any issued Grant is expired or otherwise unusable. UNKNOWN keeps the reservation and Scope Lock.
+19. TenantDirectory validates the Registry-specific terminal receipt against the immutable pinned claim event and admission reservation in one transaction. Require exact equality of operation/outbox/attempt/`registryOperationDigest`/claim request/principal/pinned generation/JTI and tenant/project/environment; do not compare against a mutable latest-claim row.
+20. That transaction alone may transition outbox to `ACKNOWLEDGED` and append exact terminal ACK evidence. Exact receipt replay is idempotent; conflicting replay fails; any generation other than the pinned admitted generation is rejected.
+21. TenantRegistry validates both Ledger Registry terminal receipt and persisted Directory ACK receipt/event against current root, then appends resolution and releases Scope Lock in one local transaction.
+22. No cross-DO ACID is assumed. Durable idempotent saga handles crash after claim reservation, Signer issuance, Ledger commit, receipt read, Directory ACK and before TenantRegistry unlock. No retry mints a new admission/claim generation after reservation or unlocks on uncertain evidence.
 
 ## 8. Logical changes required (design only)
 
@@ -182,7 +182,11 @@ The Signer consumes only the two input-proof JTIs; Ledger consumes only the fina
 | RL-15 | Wrong receipt attempt/generation | Directory rejects ACK |
 | RL-16 | Exact ACK replay | Idempotent, one ACK event |
 | RL-17 | Conflicting ACK replay | Conflict; existing ACK unchanged |
-| RL-18 | Concurrent admission reservation vs claim/reclaim | Reservation pins one generation atomically; reclaim is blocked until terminal ACK or an explicit fail-closed cancellation/recovery transition |
+| RL-18 | Concurrent admission reservation vs claim/reclaim | Reservation pins one generation atomically; reclaim is blocked until terminal ACK or explicit fail-closed cancellation/recovery |
+| RL-19 | Same reservation ID with same linkage digest | Idempotent; returns the same pinned claim tuple |
+| RL-20 | Same reservation ID with changed linkage digest | Conflict; existing reservation and Scope Lock remain unchanged |
+| RL-21 | Crash after reservation but before Signer/Grant/Ledger | Retry resumes the same reservation; UNKNOWN does not permit reclaim |
+| RL-22 | Reservation cancellation while Ledger admission outcome is UNKNOWN | Reject cancellation; keep reservation and Scope Lock |
 | RL-19 | Crash after Ledger commit before queue completion | Read-only reconciliation, no duplicate Task |
 | RL-20 | Crash after Directory ACK before unlock | Verify durable ACK then release same lock |
 | RL-21 | Crash before Directory ACK | Keep Scope Lock; retry same receipt |

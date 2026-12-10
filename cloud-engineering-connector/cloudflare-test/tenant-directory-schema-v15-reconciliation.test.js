@@ -78,6 +78,13 @@ describe("TenantDirectory schema v15 reconciliation", () => {
     const stub = await directoryFor("tenant-v13-lease-prequarantine-snapshot");
     await runInDurableObject(stub, instance => {
       const sql = instance.ctx.storage.sql;
+      sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_admission_reservations_insert_guard");
+      sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_admission_reservations_no_update");
+      sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_admission_reservations_no_delete");
+      sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_admission_reservations_no_replace");
+      sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_admission_reservations_outbox_fence");
+      sql.exec("DROP TABLE IF EXISTS tenant_directory_registry_admission_reservations");
+      sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version=17");
       sql.exec(
         "INSERT INTO tenant_directory_registry_operations(" +
         "operation_id, tenant_id, environment, operation_type, scheduler_namespace, scheduled_window, " +
@@ -134,7 +141,7 @@ describe("TenantDirectory schema v15 reconciliation", () => {
       sql.exec("ALTER TABLE tenant_directory_registry_operation_outbox DROP COLUMN claim_assertion_jti");
       sql.exec("ALTER TABLE tenant_directory_registry_operation_outbox DROP COLUMN claim_principal");
       sql.exec("ALTER TABLE tenant_directory_registry_operation_outbox DROP COLUMN claim_request_id");
-      sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version IN (14, 15, 16)");
+      sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version IN (14, 15, 16, 17)");
     });
 
     const before = await schemaState(stub);
@@ -206,6 +213,13 @@ describe("TenantDirectory schema v15 reconciliation", () => {
     // the audited PR #618 v14 layout explicitly, then remove the v15/v16 markers.
     await runInDurableObject(stub, instance => {
       const sql = instance.ctx.storage.sql;
+      sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_admission_reservations_insert_guard");
+      sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_admission_reservations_no_update");
+      sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_admission_reservations_no_delete");
+      sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_admission_reservations_no_replace");
+      sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_admission_reservations_outbox_fence");
+      sql.exec("DROP TABLE IF EXISTS tenant_directory_registry_admission_reservations");
+      sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version=17");
       sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_operation_outbox_update_guard");
       sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_operation_claim_events_insert_guard");
       sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_operation_claim_events_no_replace");
@@ -216,7 +230,7 @@ describe("TenantDirectory schema v15 reconciliation", () => {
       sql.exec("ALTER TABLE tenant_directory_registry_operation_outbox DROP COLUMN claim_request_digest");
       sql.exec("ALTER TABLE tenant_directory_registry_operation_outbox DROP COLUMN claim_assertion_jti");
       sql.exec("ALTER TABLE tenant_directory_registry_operation_claim_events DROP COLUMN claim_assertion_jti");
-      sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version IN (15, 16)");
+      sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version IN (15, 16, 17)");
 
       // Seed one historical PR #618 claim event. Its principal and digest are
       // preserved, but its missing JTI must remain explicitly unverified.
@@ -445,6 +459,13 @@ describe("TenantDirectory schema v15 reconciliation", () => {
     const stub = await directoryFor("tenant-v15-unknown-mixed-shape");
     await runInDurableObject(stub, instance => {
       const sql = instance.ctx.storage.sql;
+      sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_admission_reservations_insert_guard");
+      sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_admission_reservations_no_update");
+      sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_admission_reservations_no_delete");
+      sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_admission_reservations_no_replace");
+      sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_admission_reservations_outbox_fence");
+      sql.exec("DROP TABLE IF EXISTS tenant_directory_registry_admission_reservations");
+      sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version=17");
       // This hybrid combines PR #618's persisted principal with PR #631's
       // outbox digest/JTI, but has no append-only event table. It matches
       // neither audited v14 contract and must fail closed before DDL.
@@ -453,7 +474,7 @@ describe("TenantDirectory schema v15 reconciliation", () => {
       sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_claim_migration_quarantine_no_replace");
       sql.exec("DROP TABLE tenant_directory_registry_claim_migration_quarantine");
       sql.exec("DROP TABLE tenant_directory_registry_operation_claim_events");
-      sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version IN (15, 16)");
+      sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version IN (15, 16, 17)");
     });
 
     const before = await schemaState(stub);
@@ -482,6 +503,13 @@ describe("TenantDirectory schema v15 reconciliation", () => {
     const stub = await directoryFor("tenant-v15-631-shape");
     await runInDurableObject(stub, instance => {
       const sql = instance.ctx.storage.sql;
+      sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_admission_reservations_insert_guard");
+      sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_admission_reservations_no_update");
+      sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_admission_reservations_no_delete");
+      sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_admission_reservations_no_replace");
+      sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_admission_reservations_outbox_fence");
+      sql.exec("DROP TABLE IF EXISTS tenant_directory_registry_admission_reservations");
+      sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version=17");
       // Reconstruct the materially different PR #631 v14 schema contract:
       // request digest and assertion JTI exist on the outbox, while the
       // principal column and dedicated append-only claim-event table do not.
@@ -498,7 +526,7 @@ describe("TenantDirectory schema v15 reconciliation", () => {
       sql.exec("DROP INDEX IF EXISTS tenant_directory_registry_outbox_claim_jti_unique");
       sql.exec("DROP TABLE tenant_directory_registry_operation_claim_events");
       sql.exec("ALTER TABLE tenant_directory_registry_operation_outbox DROP COLUMN claim_principal");
-      sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version IN (15, 16)");
+      sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version IN (15, 16, 17)");
       sql.exec(
         "CREATE UNIQUE INDEX tenant_directory_registry_outbox_claim_request_unique " +
         "ON tenant_directory_registry_operation_outbox(tenant_id, claim_request_id) WHERE claim_request_id IS NOT NULL",

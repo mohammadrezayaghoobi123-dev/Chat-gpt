@@ -29,6 +29,100 @@ async function schemaState(stub) {
 }
 
 describe("TenantDirectory schema v15 reconciliation", () => {
+  it("captures the original lease before quarantine during a v13 to v16 upgrade", async () => {
+    const stub = await directoryFor("tenant-v13-lease-prequarantine-snapshot");
+    await runInDurableObject(stub, instance => {
+      const sql = instance.ctx.storage.sql;
+      sql.exec(
+        "INSERT INTO tenant_directory_registry_operations(" +
+        "operation_id, tenant_id, environment, operation_type, scheduler_namespace, scheduled_window, " +
+        "project_id, task_id, request_digest, acceptance_id, audit_event_id, created_at) " +
+        "VALUES(?, ?, 'staging', 'scheduled_job', 'scheduler-v1', 'window-v13-lease', ?, ?, ?, ?, ?, ?)",
+        "op-v13-lease", "tenant-v13-lease-prequarantine-snapshot", "project-v13", "task-v13",
+        "d".repeat(64), "acceptance-v13-lease", "audit-v13-lease", 1000,
+      );
+      sql.exec(
+        "INSERT INTO tenant_directory_registry_operation_attempts(" +
+        "operation_id, attempt_number, tenant_id, environment, permit_id, permit_jti, request_digest, " +
+        "tenant_revision, pause_epoch, policy_version, permit_key_policy_revision, signing_key_id, issued_at, expires_at, created_at) " +
+        "VALUES(?, 1, ?, 'staging', ?, ?, ?, 1, 0, 'policy-v1', 1, 'key-v13', 1000, 9000, 1000)",
+        "op-v13-lease", "tenant-v13-lease-prequarantine-snapshot", "permit-v13-lease", "jti-v13-lease", "d".repeat(64),
+      );
+      sql.exec(
+        "INSERT INTO tenant_directory_registry_operation_outbox(" +
+        "outbox_id, operation_id, attempt_number, tenant_id, environment, delivery_state, " +
+        "claim_generation, attempt_count, next_attempt_at, lease_until, last_error_code, created_at, updated_at) " +
+        "VALUES(?, ?, 1, ?, 'staging', 'LEASED', 1, 1, 1000, 5000, NULL, 1000, 1000)",
+        "outbox-v13-lease", "op-v13-lease", "tenant-v13-lease-prequarantine-snapshot",
+      );
+
+      // Reconstruct the v13 layout: Registry claim identity and dedicated
+      // claim-event/quarantine storage are introduced by later migrations.
+      sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_operation_outbox_update_guard");
+      sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_claim_migration_quarantine_no_update");
+      sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_claim_migration_quarantine_no_delete");
+      sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_claim_migration_quarantine_no_replace");
+      sql.exec("DROP TABLE tenant_directory_registry_claim_migration_quarantine");
+      sql.exec("DROP TABLE tenant_directory_registry_operation_claim_events");
+      sql.exec("DROP INDEX IF EXISTS tenant_directory_registry_outbox_claim_request_unique");
+      sql.exec("DROP INDEX IF EXISTS tenant_directory_registry_outbox_claim_jti_unique");
+      sql.exec("ALTER TABLE tenant_directory_registry_operation_outbox DROP COLUMN claim_request_digest");
+      sql.exec("ALTER TABLE tenant_directory_registry_operation_outbox DROP COLUMN claim_assertion_jti");
+      sql.exec("ALTER TABLE tenant_directory_registry_operation_outbox DROP COLUMN claim_principal");
+      sql.exec("ALTER TABLE tenant_directory_registry_operation_outbox DROP COLUMN claim_request_id");
+      sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version IN (14, 15, 16)");
+    });
+
+    const before = await schemaState(stub);
+    expect(before.version).toBe(13);
+    expect(before.outboxColumns).not.toEqual(expect.arrayContaining([
+      "claim_request_id",
+      "claim_principal",
+      "claim_request_digest",
+      "claim_assertion_jti",
+    ]));
+    expect(before.claimEvents).toBe(0);
+    expect(before.quarantineSnapshots).toBe(0);
+
+    await runInDurableObject(stub, instance => instance.ensureSchema());
+
+    const after = await schemaState(stub);
+    expect(after.version).toBe(16);
+    const migrated = await runInDurableObject(stub, instance => ({
+      row: instance.ctx.storage.sql.exec(
+        "SELECT delivery_state, claim_generation, attempt_count, lease_until, last_error_code " +
+        "FROM tenant_directory_registry_operation_outbox WHERE outbox_id='outbox-v13-lease'",
+      ).one(),
+      snapshots: instance.ctx.storage.sql.exec(
+        "SELECT source_schema_version, snapshot_fidelity, observed_state, snapshot_json " +
+        "FROM tenant_directory_registry_claim_migration_quarantine WHERE outbox_id='outbox-v13-lease' ORDER BY source_schema_version",
+      ).toArray(),
+      claimEvents: Number(instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM tenant_directory_registry_operation_claim_events WHERE outbox_id='outbox-v13-lease'",
+      ).one().count),
+    }));
+    expect(migrated.row).toMatchObject({
+      delivery_state: "OPERATOR_HOLD",
+      claim_generation: 1,
+      attempt_count: 1,
+      lease_until: null,
+      last_error_code: "CLAIM_OWNER_UNVERIFIED",
+    });
+    expect(migrated.claimEvents).toBe(0);
+    expect(migrated.snapshots).toHaveLength(2);
+    expect(migrated.snapshots[0]).toMatchObject({
+      source_schema_version: 14,
+      snapshot_fidelity: "PRE_QUARANTINE",
+      observed_state: "LEASED",
+    });
+    expect(migrated.snapshots[0].snapshot_json).toContain('"lease_until":5000');
+    expect(migrated.snapshots[1]).toMatchObject({
+      source_schema_version: 15,
+      snapshot_fidelity: "POST_QUARANTINE_OBSERVATION",
+      observed_state: "OPERATOR_HOLD",
+    });
+  });
+
   it("upgrades the PR #618 v14 shape through v15/v16 and remains restart-safe", async () => {
     const stub = await directoryFor("tenant-v15-618-shape");
     // Durable Object construction applies the current schema first. Reconstruct

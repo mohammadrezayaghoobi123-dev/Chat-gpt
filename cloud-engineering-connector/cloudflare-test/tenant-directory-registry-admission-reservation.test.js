@@ -130,19 +130,30 @@ async function makeReservationAssertion(privateJwk, claim, overrides = {}) {
   return createRegistryAdmissionReservationAssertion(privateJwk, keyId, claims);
 }
 
+async function reserve(stub, assertion, claim) {
+  return stub.reserveRegistryAdmission({
+    admissionId: "admission-reservation-001",
+    assertion,
+    attemptNumber: claim.attemptNumber,
+    operationId: claim.operationId,
+    outboxId: claim.outboxId,
+    tenantId: claim.tenantId,
+  });
+}
+
 describe("TenantDirectory Registry admission reservation", () => {
   it("pins the exact claim tuple and makes identical reservation replay idempotent", async () => {
     const tenantId = "tenant-registry-admission-reservation";
     const { stub, privateJwk } = await prepareDirectory(tenantId);
     const claim = await prepareClaim(stub, tenantId);
     const assertion = await makeReservationAssertion(privateJwk, claim);
-    const first = await stub.reserveRegistryAdmission({ assertion });
+    const first = await reserve(stub, assertion, claim);
     expect(first).toMatchObject({
       reserved: true, replay: false, admissionId: "admission-reservation-001",
       operationId: claim.operationId, outboxId: claim.outboxId,
       claimRequestId: claim.claimRequestId, claimGeneration: 1,
     });
-    const replay = await stub.reserveRegistryAdmission({ assertion });
+    const replay = await reserve(stub, assertion, claim);
     expect(replay).toMatchObject({
       reserved: true, replay: true, admissionId: "admission-reservation-001",
       registryLinkageDigest: "b".repeat(64),
@@ -163,12 +174,12 @@ describe("TenantDirectory Registry admission reservation", () => {
     const { stub, privateJwk } = await prepareDirectory(tenantId);
     const claim = await prepareClaim(stub, tenantId);
     const original = await makeReservationAssertion(privateJwk, claim);
-    await stub.reserveRegistryAdmission({ assertion: original });
+    await reserve(stub, original, claim);
     const conflicting = await makeReservationAssertion(privateJwk, claim, {
       registryLinkageDigest: "c".repeat(64),
       jti: "reservation-jti-conflict",
     });
-    await expect(stub.reserveRegistryAdmission({ assertion: conflicting }))
+    await expect(reserve(stub, conflicting, claim))
       .rejects.toMatchObject({ code: "TENANT_DIRECTORY_REGISTRY_ADMISSION_RESERVATION_CONFLICT" });
     const row = await runInDurableObject(stub, instance => instance.ctx.storage.sql.exec(
       "SELECT registry_linkage_digest FROM tenant_directory_registry_admission_reservations WHERE admission_id=?",
@@ -182,7 +193,7 @@ describe("TenantDirectory Registry admission reservation", () => {
     const { stub, privateJwk } = await prepareDirectory(tenantId);
     const claim = await prepareClaim(stub, tenantId);
     const assertion = await makeReservationAssertion(privateJwk, claim);
-    await stub.reserveRegistryAdmission({ assertion });
+    await reserve(stub, assertion, claim);
     const outcome = await runInDurableObject(stub, instance => {
       try {
         instance.ctx.storage.sql.exec(

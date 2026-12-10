@@ -1864,7 +1864,8 @@ export class TenantDirectory extends DurableObject {
     const operationId = identifier(input?.operationId, "operationId");
     const outboxId = identifier(input?.outboxId, "outboxId");
     const claimRequestId = identifier(input?.claimRequestId, "claimRequestId");
-    const nowMs = input?.nowMs ?? Date.now();
+    // Lease time is server-controlled; never trust a caller-supplied clock.
+    const nowMs = Date.now();
     timestamp(nowMs);
     const leaseMs = input?.leaseMs;
     if (!Number.isSafeInteger(leaseMs) || leaseMs < 1000 || leaseMs > 300000 ||

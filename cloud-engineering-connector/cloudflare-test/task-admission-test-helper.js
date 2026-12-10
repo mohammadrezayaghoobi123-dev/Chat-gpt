@@ -206,7 +206,7 @@ export async function createTaskAdmissionProofs(instance, {
     issuedAt,
     expiresAt: issuedAt + 300,
   };
-  const proofs = await createPlatformAdmissionProofFixture(claims, now);
+  const proofs = await createPlatformAdmissionProofFixture(claims, Date.now());
   const admissionGrant = await createTaskAdmissionGrant(privateKeySet, workerKid, claims, proofs);
   const workerAssertion = await createScheduledWorkerAssertion(workerKeySet, workerKid, {
     subject: "orchestrator-scheduler",

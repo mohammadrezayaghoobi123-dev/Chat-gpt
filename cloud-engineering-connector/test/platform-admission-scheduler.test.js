@@ -228,16 +228,17 @@ test("only scheduled handler mints PSA1, obtains Directory Receipt, issues Grant
       const taskDigest = await taskAdmissionDigest(input.task);
       const idempotencyKeyDigest = await digest(input.idempotencyKey);
       const expected = signerRequest.expected;
-      const issuedAt = Math.floor(Date.now() / 1000);
+      const grantClaims = JSON.parse(Buffer.from(input.admissionGrant.split(".")[2], "base64url").toString("utf8"));
+      const issuedAt = grantClaims.iat;
       const admissionReceipt = {
-        admissionId: expected.admissionId, jti: "admission-jti-scheduler-test",
+        admissionId: expected.admissionId, jti: grantClaims.jti,
         taskId: input.task.taskId, tenantId: input.task.tenantId, projectId: input.task.projectId,
         principalId: expected.principalId, action: expected.action, resourceDigest: expected.resourceDigest,
         taskDigest, idempotencyKeyDigest, inputHash: input.inputHash,
         membershipId: expected.membershipId, membershipVersion: expected.membershipVersion,
         policyScopeEpoch: expected.policyScopeEpoch, policyRuleVersion: expected.policyRuleVersion,
         policyRuleResourceDigest: expected.policyRuleResourceDigest,
-        policyDecisionId: expected.policyDecisionId, issuedAt, expiresAt: issuedAt + 90,
+        policyDecisionId: expected.policyDecisionId, issuedAt, expiresAt: grantClaims.exp,
         keyId: "platform-key-test", grantDigest, createdAt: Date.now(),
       };
       const outboxPayload = {
@@ -301,7 +302,10 @@ test("only scheduled handler mints PSA1, obtains Directory Receipt, issues Grant
       async fetch(request) {
         signerRequest = await request.json();
         const now = Math.floor(Date.now() / 1000);
-        const claims = { iss: "platform-admission-signer", exp: now + 90 };
+        const claims = {
+          iss: "platform-admission-signer", iat: now, exp: now + 90,
+          jti: "admission-jti-scheduler-test",
+        };
         const token = "ad1.platform-key-test." + encodeBase64Url(Buffer.from(JSON.stringify(claims))) + ".signature";
         return Response.json({ grant: token, grantDigest: "2".repeat(64) }, { status: 201 });
       },

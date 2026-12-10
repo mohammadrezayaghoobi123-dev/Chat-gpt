@@ -380,9 +380,10 @@ export class AdmissionIntentQueue extends DurableObject {
         "admission_receipt_digest=?, outbox_event_digest=?, lease_token=NULL, " +
         "lease_until_ms=NULL, last_error_code=NULL, expected_json=NULL, scheduler_assertion=NULL, " +
         "directory_receipt=NULL, grant_token=NULL, grant_expires_at=NULL, updated_at=? " +
-        "WHERE intent_id=? AND status='PROCESSING' AND lease_token=? AND lease_until_ms>?",
+        "WHERE intent_id=? AND status='PROCESSING' AND lease_token=? AND lease_until_ms>? " +
+        "AND task_id=? AND tenant_id=? AND project_id=? AND admission_id=?",
         canonicalJson(result), result.admissionReceiptDigest, result.outboxEventDigest,
-        now, intentId, leaseToken, now,
+        now, intentId, leaseToken, now, result.taskId, result.tenantId, result.projectId, result.admissionId,
       );
       return Number(sql.exec("SELECT changes() AS count").one().count) === 1;
     });
@@ -483,10 +484,14 @@ async function validateLedgerAdmissionResult(result, intent, expected, grant) {
   for (const [key, value] of Object.entries(receiptBindings)) {
     if (receipt[key] !== value) throw new Error("Ledger Admission Receipt binding mismatch: " + key);
   }
+  const grantClaims = parseGrantClaims(grant);
+  const grantKeyId = grant.split(".")[1];
   if (!IDENTIFIER.test(receipt.jti ?? "") || !KEY_ID.test(receipt.keyId ?? "") ||
       !Number.isSafeInteger(receipt.issuedAt) || receipt.issuedAt < 1 ||
       !Number.isSafeInteger(receipt.expiresAt) || receipt.expiresAt <= receipt.issuedAt ||
-      !Number.isSafeInteger(receipt.createdAt) || receipt.createdAt < 1) {
+      !Number.isSafeInteger(receipt.createdAt) || receipt.createdAt < 1 ||
+      receipt.jti !== grantClaims.jti || receipt.issuedAt !== grantClaims.iat ||
+      receipt.expiresAt !== grantClaims.exp || receipt.keyId !== grantKeyId) {
     throw new Error("Ledger Admission Receipt metadata is invalid.");
   }
   if ((result.created && (outbox.enqueued !== true || outbox.replay === true)) ||

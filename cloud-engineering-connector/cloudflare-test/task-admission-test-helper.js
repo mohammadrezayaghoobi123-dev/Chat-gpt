@@ -230,7 +230,7 @@ export async function createTaskAdmissionProofs(instance, {
     nowMs: Date.now(),
   });
 
-  return { admissionGrant, workerAssertion, claims };
+  return { admissionGrant, workerAssertion, claims, proofs: admissionProofs };
 }
 
 export async function createTaskWithAdmission(instance, options = {}) {
@@ -245,14 +245,21 @@ export async function createTaskWithAdmission(instance, options = {}) {
     membershipId,
     admissionGrant: suppliedGrant,
     workerAssertion: suppliedAssertion,
+    schedulerAssertion: suppliedSchedulerAssertion,
+    directoryReceipt: suppliedDirectoryReceipt,
     provisionExecutionStart = false,
   } = options;
   const effectivePrincipalId = principalId ??
     (provisionExecutionStart ? "principal-admission-" + task.taskId : "principal-admission-test");
   const effectiveMembershipId = membershipId ??
     (provisionExecutionStart ? "membership-admission-" + task.taskId : "membership-admission-test");
-  const proofs = suppliedGrant && suppliedAssertion
-    ? { admissionGrant: suppliedGrant, workerAssertion: suppliedAssertion }
+  const proofs = suppliedGrant && suppliedAssertion && suppliedSchedulerAssertion && suppliedDirectoryReceipt
+    ? {
+        admissionGrant: suppliedGrant,
+        workerAssertion: suppliedAssertion,
+        schedulerAssertion: suppliedSchedulerAssertion,
+        directoryReceipt: suppliedDirectoryReceipt,
+      }
     : await createTaskAdmissionProofs(instance, {
         task,
         idempotencyKey,
@@ -271,6 +278,8 @@ export async function createTaskWithAdmission(instance, options = {}) {
     now,
     workerId: "orchestrator-scheduler",
     workerAssertion: suppliedAssertion ?? proofs.workerAssertion,
+    schedulerAssertion: suppliedSchedulerAssertion ?? proofs.proofs.schedulerAssertion,
+    directoryReceipt: suppliedDirectoryReceipt ?? proofs.proofs.directoryReceipt,
     admissionGrant: suppliedGrant ?? proofs.admissionGrant,
   });
 }

@@ -543,6 +543,32 @@ function registryOutboxUpdateGuardSql({ requireV15ClaimProof, allowExpiredReclai
     ") BEGIN SELECT RAISE(ABORT, 'TENANT_DIRECTORY_REGISTRY_OUTBOX_TRANSITION_INVALID'); END";
 }
 
+function registryClaimMigrationQuarantineTableSql() {
+  return "CREATE TABLE IF NOT EXISTS tenant_directory_registry_claim_migration_quarantine (" +
+    "snapshot_id TEXT PRIMARY KEY, outbox_id TEXT NOT NULL, operation_id TEXT NOT NULL, " +
+    "source_schema_version INTEGER NOT NULL CHECK(source_schema_version IN (14,15)), captured_at INTEGER NOT NULL CHECK(captured_at>0), " +
+    "snapshot_fidelity TEXT NOT NULL CHECK(snapshot_fidelity IN ('PRE_QUARANTINE','POST_QUARANTINE_OBSERVATION')), " +
+    "observed_state TEXT NOT NULL CHECK(observed_state IN ('LEASED','OPERATOR_HOLD')), snapshot_json TEXT NOT NULL, " +
+    "UNIQUE(outbox_id, source_schema_version))";
+}
+
+function registryClaimMigrationSnapshotJson(row, evidence = {}) {
+  const snapshot = {};
+  if (evidence.sourceColumns !== undefined) snapshot.source_columns = evidence.sourceColumns;
+  if (evidence.sourceEventColumns !== undefined) snapshot.source_event_columns = evidence.sourceEventColumns;
+  if (evidence.claimEvents !== undefined) snapshot.claim_events = evidence.claimEvents;
+  Object.assign(snapshot, {
+    outbox_id: row.outbox_id, operation_id: row.operation_id, attempt_number: row.attempt_number,
+    tenant_id: row.tenant_id, environment: row.environment, delivery_state: row.delivery_state,
+    claim_generation: row.claim_generation, attempt_count: row.attempt_count,
+    next_attempt_at: row.next_attempt_at, lease_until: row.lease_until,
+    last_error_code: row.last_error_code, created_at: row.created_at, updated_at: row.updated_at,
+    claim_request_id: row.claim_request_id, claim_request_digest: row.claim_request_digest,
+    claim_assertion_jti: row.claim_assertion_jti, claim_principal: row.claim_principal,
+  });
+  return JSON.stringify(snapshot);
+}
+
 function applyTenantDirectoryRegistrySchemaMigrationV15(ctx) {
   const sql = ctx.storage.sql;
   const currentVersion = Number(sql.exec(
@@ -611,14 +637,7 @@ function applyTenantDirectoryRegistrySchemaMigrationV15(ctx) {
       }
     }
 
-    sql.exec(
-      "CREATE TABLE IF NOT EXISTS tenant_directory_registry_claim_migration_quarantine (" +
-      "snapshot_id TEXT PRIMARY KEY, outbox_id TEXT NOT NULL, operation_id TEXT NOT NULL, " +
-      "source_schema_version INTEGER NOT NULL CHECK(source_schema_version IN (14,15)), captured_at INTEGER NOT NULL CHECK(captured_at>0), " +
-      "snapshot_fidelity TEXT NOT NULL CHECK(snapshot_fidelity IN ('PRE_QUARANTINE','POST_QUARANTINE_OBSERVATION')), " +
-      "observed_state TEXT NOT NULL CHECK(observed_state IN ('LEASED','OPERATOR_HOLD')), snapshot_json TEXT NOT NULL, " +
-      "UNIQUE(outbox_id, source_schema_version))",
-    );
+    sql.exec(registryClaimMigrationQuarantineTableSql());
     const preQuarantineRows = sql.exec(
       "SELECT o.outbox_id, o.operation_id, o.attempt_number, o.tenant_id, o.environment, o.delivery_state, " +
       "o.claim_generation, o.attempt_count, o.next_attempt_at, o.lease_until, o.last_error_code, o.created_at, o.updated_at, " +
@@ -638,17 +657,10 @@ function applyTenantDirectoryRegistrySchemaMigrationV15(ctx) {
         "SELECT * FROM tenant_directory_registry_operation_claim_events WHERE outbox_id=? ORDER BY claim_generation",
         row.outbox_id,
       ).toArray();
-      const snapshotJson = JSON.stringify({
-        source_columns: outboxColumnsBefore,
-        source_event_columns: eventColumnsBefore,
-        claim_events: sourceClaimEvents,
-        outbox_id: row.outbox_id, operation_id: row.operation_id, attempt_number: row.attempt_number,
-        tenant_id: row.tenant_id, environment: row.environment, delivery_state: row.delivery_state,
-        claim_generation: row.claim_generation, attempt_count: row.attempt_count,
-        next_attempt_at: row.next_attempt_at, lease_until: row.lease_until,
-        last_error_code: row.last_error_code, created_at: row.created_at, updated_at: row.updated_at,
-        claim_request_id: row.claim_request_id, claim_request_digest: row.claim_request_digest,
-        claim_assertion_jti: row.claim_assertion_jti, claim_principal: row.claim_principal,
+      const snapshotJson = registryClaimMigrationSnapshotJson(row, {
+        sourceColumns: outboxColumnsBefore,
+        sourceEventColumns: eventColumnsBefore,
+        claimEvents: sourceClaimEvents,
       });
       const existing = sql.exec(
         "SELECT snapshot_json FROM tenant_directory_registry_claim_migration_quarantine WHERE outbox_id=? AND source_schema_version=14",
@@ -823,14 +835,7 @@ function applyTenantDirectoryRegistrySchemaMigrationV16(ctx) {
     )) sql.exec(statement);
     sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_operation_claim_events_insert_guard");
     sql.exec(registryClaimEventInsertGuardSql({ requireV15ClaimProof: true, requireV16Provenance: true }));
-    sql.exec(
-      "CREATE TABLE IF NOT EXISTS tenant_directory_registry_claim_migration_quarantine (" +
-      "snapshot_id TEXT PRIMARY KEY, outbox_id TEXT NOT NULL, operation_id TEXT NOT NULL, " +
-      "source_schema_version INTEGER NOT NULL CHECK(source_schema_version IN (14,15)), captured_at INTEGER NOT NULL CHECK(captured_at>0), " +
-      "snapshot_fidelity TEXT NOT NULL CHECK(snapshot_fidelity IN ('PRE_QUARANTINE','POST_QUARANTINE_OBSERVATION')), " +
-      "observed_state TEXT NOT NULL CHECK(observed_state IN ('LEASED','OPERATOR_HOLD')), snapshot_json TEXT NOT NULL, " +
-      "UNIQUE(outbox_id, source_schema_version))",
-    );
+    sql.exec(registryClaimMigrationQuarantineTableSql());
     const quarantinedRows = sql.exec(
       "SELECT outbox_id, operation_id, attempt_number, tenant_id, environment, delivery_state, " +
       "claim_generation, attempt_count, next_attempt_at, lease_until, last_error_code, created_at, updated_at, " +
@@ -839,15 +844,7 @@ function applyTenantDirectoryRegistrySchemaMigrationV16(ctx) {
       "WHERE delivery_state='OPERATOR_HOLD' AND last_error_code='CLAIM_OWNER_UNVERIFIED' ORDER BY outbox_id",
     ).toArray();
     for (const row of quarantinedRows) {
-      const snapshotJson = JSON.stringify({
-        outbox_id: row.outbox_id, operation_id: row.operation_id, attempt_number: row.attempt_number,
-        tenant_id: row.tenant_id, environment: row.environment, delivery_state: row.delivery_state,
-        claim_generation: row.claim_generation, attempt_count: row.attempt_count,
-        next_attempt_at: row.next_attempt_at, lease_until: row.lease_until,
-        last_error_code: row.last_error_code, created_at: row.created_at, updated_at: row.updated_at,
-        claim_request_id: row.claim_request_id, claim_request_digest: row.claim_request_digest,
-        claim_assertion_jti: row.claim_assertion_jti, claim_principal: row.claim_principal,
-      });
+      const snapshotJson = registryClaimMigrationSnapshotJson(row);
       sql.exec(
         "INSERT INTO tenant_directory_registry_claim_migration_quarantine(" +
         "snapshot_id, outbox_id, operation_id, source_schema_version, captured_at, snapshot_fidelity, observed_state, snapshot_json) " +

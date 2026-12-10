@@ -95,7 +95,7 @@ The 17 residual entries share these structural predicates:
 - a regex list is explicit;
 - target is either `line` (15 entries) or `secret` (two HMAC fixtures).
 
-The 27 historical entries share the same top-level predicate shape and each is pinned to one commit and one path. Their regexes are intended to match an exact line pattern. These are configuration-level observations; the actual Gitleaks matching semantics still need to be verified against the pinned Gitleaks 8.30.1 implementation and controlled fixtures.
+The 27 historical entries share the same top-level predicate shape and each is pinned to one commit and one path. Their regexes are intended to match an exact line pattern. These are configuration-level observations. The repository workflow pins Gitleaks `8.30.1` through `GITLEAKS_VERSION`, and the full-history script expects a `gitleaks-8.30.1` binary. The exact coordinate semantics and actual scanner matching semantics still need verification against that pinned implementation and controlled fixtures.
 
 ### 4.2 Risks to test
 

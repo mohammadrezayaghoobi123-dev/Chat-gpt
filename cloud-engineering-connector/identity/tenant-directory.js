@@ -449,19 +449,27 @@ function registryClaimEventProvenanceInvalidSql(alias = "e") {
     "(" + alias + ".provenance_status='VERIFIED_V16' AND NOT (" + completeProof + "))";
 }
 
+function registryClaimEventMatchesOutboxSql(outboxAlias = "o", eventAlias = "e") {
+  return eventAlias + ".outbox_id=" + outboxAlias + ".outbox_id AND " +
+    eventAlias + ".operation_id=" + outboxAlias + ".operation_id AND " +
+    eventAlias + ".attempt_number=" + outboxAlias + ".attempt_number AND " +
+    eventAlias + ".tenant_id=" + outboxAlias + ".tenant_id AND " +
+    eventAlias + ".environment=" + outboxAlias + ".environment AND " +
+    eventAlias + ".claim_request_id=" + outboxAlias + ".claim_request_id AND " +
+    eventAlias + ".claim_principal=" + outboxAlias + ".claim_principal AND " +
+    eventAlias + ".claim_generation=" + outboxAlias + ".claim_generation AND " +
+    eventAlias + ".claim_assertion_jti IS " + outboxAlias + ".claim_assertion_jti AND " +
+    eventAlias + ".lease_until=" + outboxAlias + ".lease_until";
+}
+
 function registryOutboxActiveClaimInvalidSql(alias = "o") {
   return alias + ".claim_principal IS NOT 'orchestrator-ledger' OR " +
     alias + ".claim_request_digest IS NULL OR length(" + alias + ".claim_request_digest)<>64 OR " +
     alias + ".claim_request_digest GLOB '*[^0-9a-f]*' OR " +
     alias + ".claim_assertion_jti IS NULL OR length(" + alias + ".claim_assertion_jti) NOT BETWEEN 1 AND 128 OR " +
     alias + ".lease_until IS NULL OR " + alias + ".lease_until<=0 OR NOT EXISTS(" +
-    "SELECT 1 FROM tenant_directory_registry_operation_claim_events e " +
-    "WHERE e.outbox_id=" + alias + ".outbox_id AND e.operation_id=" + alias + ".operation_id " +
-    "AND e.attempt_number=" + alias + ".attempt_number AND e.claim_generation=" + alias + ".claim_generation " +
-    "AND e.tenant_id=" + alias + ".tenant_id AND e.environment=" + alias + ".environment " +
-    "AND e.claim_request_id=" + alias + ".claim_request_id AND e.claim_principal=" + alias + ".claim_principal " +
-    "AND e.request_digest=" + alias + ".claim_request_digest " +
-    "AND e.claim_assertion_jti=" + alias + ".claim_assertion_jti AND e.lease_until=" + alias + ".lease_until)";
+    "SELECT 1 FROM tenant_directory_registry_operation_claim_events e WHERE " +
+    registryClaimEventMatchesOutboxSql(alias, "e") + " AND e.request_digest=" + alias + ".claim_request_digest)";
 }
 
 function registryClaimEventsTableSql({ includeJti }) {
@@ -810,12 +818,18 @@ function applyTenantDirectoryRegistrySchemaMigrationV15(ctx) {
 
     sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_operation_outbox_update_guard");
     sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_operation_claim_events_no_update");
+    const outboxEventScope = registryClaimEventMatchesOutboxSql("o", "e");
+    const usableEventDigest =
+      "e.request_digest IS NOT NULL AND length(e.request_digest)=64 AND e.request_digest NOT GLOB '*[^0-9a-f]*'";
     sql.exec(
-      "UPDATE tenant_directory_registry_operation_outbox SET claim_request_digest=(" +
-      "SELECT e.request_digest FROM tenant_directory_registry_operation_claim_events e " +
-      "WHERE e.outbox_id=tenant_directory_registry_operation_outbox.outbox_id " +
-      "AND e.claim_generation=tenant_directory_registry_operation_outbox.claim_generation LIMIT 1) " +
-      "WHERE claim_request_digest IS NULL AND claim_request_id IS NOT NULL",
+      "UPDATE tenant_directory_registry_operation_outbox AS o SET claim_request_digest=(" +
+      "SELECT e.request_digest FROM tenant_directory_registry_operation_claim_events e WHERE " +
+      outboxEventScope + " AND " + usableEventDigest + ") " +
+      "WHERE o.claim_request_digest IS NULL AND o.claim_request_id IS NOT NULL AND " +
+      "(SELECT COUNT(*) FROM tenant_directory_registry_operation_claim_events e WHERE " +
+      outboxEventScope + ")=1 AND EXISTS(" +
+      "SELECT 1 FROM tenant_directory_registry_operation_claim_events e WHERE " +
+      outboxEventScope + " AND " + usableEventDigest + ")",
     );
     sql.exec(
       "UPDATE tenant_directory_registry_operation_outbox SET delivery_state='OPERATOR_HOLD', lease_until=NULL, " +

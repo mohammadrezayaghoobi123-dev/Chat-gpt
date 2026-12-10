@@ -894,6 +894,8 @@ describe("persistent Tenant Directory", () => {
       instance.ctx.storage.sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version=15");
       instance.ctx.storage.sql.exec("ALTER TABLE tenant_directory_registry_operation_outbox DROP COLUMN claim_principal");
       instance.ctx.storage.sql.exec("ALTER TABLE tenant_directory_registry_operation_outbox DROP COLUMN claim_request_id");
+      instance.ctx.storage.sql.exec("ALTER TABLE tenant_directory_registry_operation_outbox DROP COLUMN claim_request_digest");
+      instance.ctx.storage.sql.exec("ALTER TABLE tenant_directory_registry_operation_outbox DROP COLUMN claim_assertion_jti");
       instance.ctx.storage.sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version=14");
       instance.ctx.storage.sql.exec("DROP TABLE tenant_directory_lease_renewal_reservations");
       instance.ctx.storage.sql.exec("DROP TABLE tenant_directory_execution_start_reservations");

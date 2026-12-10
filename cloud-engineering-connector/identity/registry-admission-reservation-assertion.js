@@ -73,9 +73,14 @@ function validateClaims(claims, nowSeconds, expected = null) {
 }
 
 function validateJwk(jwk, privateRequired) {
+  const expectedKeys = privateRequired ? ["crv", "d", "kty", "x"] : ["crv", "kty", "x"];
   if (!jwk || typeof jwk !== "object" || Array.isArray(jwk) ||
+      Object.keys(jwk).sort().join(",") !== expectedKeys.join(",") ||
       jwk.kty !== "OKP" || jwk.crv !== "Ed25519" ||
-      typeof jwk.x !== "string" || (privateRequired && typeof jwk.d !== "string")) throw reject("REGISTRY_ADMISSION_RESERVATION_KEY_INVALID");
+      typeof jwk.x !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(jwk.x) ||
+      (privateRequired && (typeof jwk.d !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(jwk.d)))) {
+    throw reject("REGISTRY_ADMISSION_RESERVATION_KEY_INVALID");
+  }
 }
 
 export async function createRegistryAdmissionReservationAssertion(privateJwk, kid, claims) {
@@ -83,6 +88,7 @@ export async function createRegistryAdmissionReservationAssertion(privateJwk, ki
   validateJwk(privateJwk, true);
   const nowSeconds = Math.floor(Date.now() / 1000);
   validateClaims(claims, nowSeconds);
+  if (claims.exp <= nowSeconds || claims.iat < nowSeconds - CLOCK_SKEW_SECONDS) throw reject();
   const key = await crypto.subtle.importKey("jwk", privateJwk, { name: "Ed25519" }, false, ["sign"]);
   const payload = encodeBase64Url(new TextEncoder().encode(canonicalJson(claims)));
   const signingInput = "tdra1." + kid + "." + payload;

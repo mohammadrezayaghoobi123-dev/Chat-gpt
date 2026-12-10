@@ -173,6 +173,16 @@ test("returns false for absent, null, array, and primitive argument containers",
   }
 });
 
+test("fails closed when reading verifier arguments throws", async () => {
+  const hostileInput = new Proxy({}, {
+    get() {
+      throw new Error("sensitive accessor failure");
+    },
+  });
+
+  assert.equal(await verify(hostileInput), false);
+});
+
 test("returns only booleans and rejects unsupported input types without disclosure", async () => {
   const secret = "never-return-this-secret";
   const rawBody = encoder.encode("private-body-content");

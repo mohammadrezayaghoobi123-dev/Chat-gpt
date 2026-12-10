@@ -677,18 +677,22 @@ async function processIntent(queue, intent, env) {
     admissionGrant: grant,
   });
   if (result?.created === true || result?.replay === true) {
+    let evidence;
     try {
-      const evidence = await validateLedgerAdmissionResult(result, intent, expected, grant);
-      await queue.complete(intent.intentId, intent.leaseToken, {
-        taskId: intent.taskId, tenantId: intent.tenantId, projectId: intent.projectId,
-        created: result.created === true, replay: result.replay === true,
-        admissionId: expected.admissionId, evidenceVersion: 1, ...evidence,
-      });
+      evidence = await validateLedgerAdmissionResult(result, intent, expected, grant);
     } catch {
       await queue.release(intent.intentId, intent.leaseToken, {
         retryable: false, code: "TASK_ADMISSION_EVIDENCE_INVALID", clearProofs: true,
       });
+      return;
     }
+    // Keep completion RPC failures on the bounded retry path. The Ledger's
+    // idempotent replay returns the same immutable Receipt and Outbox Event.
+    await queue.complete(intent.intentId, intent.leaseToken, {
+      taskId: intent.taskId, tenantId: intent.tenantId, projectId: intent.projectId,
+      created: result.created === true, replay: result.replay === true,
+      admissionId: expected.admissionId, evidenceVersion: 1, ...evidence,
+    });
     return;
   }
   const reason = typeof result?.reason === "string" ? result.reason : "TASK_ADMISSION_FAILED";

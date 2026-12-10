@@ -214,6 +214,7 @@ describe("TenantDirectory Registry admission reservation", () => {
       }
     });
     expect(outcome.blocked).toBe(true);
+    expect(outcome.message).toContain("TENANT_DIRECTORY_REGISTRY_ADMISSION_RESERVED");
     const row = await runInDurableObject(stub, instance => instance.ctx.storage.sql.exec(
       "SELECT delivery_state, claim_generation FROM tenant_directory_registry_operation_outbox WHERE outbox_id=?",
       claim.outboxId,

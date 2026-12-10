@@ -134,5 +134,24 @@ class GitleaksNecessityIdentityTests(unittest.TestCase):
         self.assertTrue(any("malformed full-coordinate records" in error for error in errors))
 
 
+    def test_identity_rejects_noncanonical_repository_paths(self):
+        valid = self.manifest()[0]
+        invalid_paths = (
+            "../outside",
+            "security/../outside",
+            "security//file.py",
+            "security/./file.py",
+            "C:/outside.py",
+            r"security\outside.py",
+            "security/file.py" + chr(10) + "forged",
+            "security/file.py" + chr(0) + "bad",
+        )
+        for path in invalid_paths:
+            with self.subTest(path=path):
+                changed = copy.deepcopy(valid)
+                changed["File"] = path
+                self.assertIsNone(canonical_finding_identity(changed))
+
+
 if __name__ == "__main__":
     unittest.main()

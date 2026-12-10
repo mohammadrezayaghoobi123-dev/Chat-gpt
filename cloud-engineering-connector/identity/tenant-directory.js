@@ -1916,14 +1916,18 @@ export class TenantDirectory extends DurableObject {
         "WHERE tenant_id=? AND operation_type=? AND scheduler_namespace=?",
         tenantId, root?.operation_type ?? "", root?.scheduler_namespace ?? "",
       ).toArray()[0] ?? null;
-      if (!root || !attempt || !outbox || !acceptanceEvent || !scopeLock ||
-          root.tenant_id !== tenantId || root.environment !== environment ||
-          root.operation_type !== "execution_start" || root.project_id !== projectId ||
-          root.task_id !== taskId || root.request_digest !== attempt.request_digest ||
+      if (!root || !outbox || root.tenant_id !== tenantId ||
+          root.environment !== environment || root.project_id !== projectId ||
+          root.task_id !== taskId || root.operation_type !== "execution_start" ||
+          outbox.tenant_id !== tenantId || outbox.operation_id !== operationId ||
+          outbox.outbox_id !== outboxId) {
+        throw fail("TENANT_DIRECTORY_REGISTRY_OUTBOX_SCOPE_MISMATCH", "Registry outbox claim target is not available in the authenticated tenant/project/task scope.");
+      }
+      if (!attempt || !acceptanceEvent || !scopeLock ||
+          root.request_digest !== attempt.request_digest ||
           attempt.tenant_id !== tenantId || attempt.environment !== environment ||
           attempt.operation_id !== operationId || Number(attempt.attempt_number) !== 1 ||
-          outbox.tenant_id !== tenantId || outbox.environment !== environment ||
-          outbox.operation_id !== operationId ||
+          outbox.environment !== environment ||
           Number(outbox.attempt_number) !== Number(attempt.attempt_number) ||
           acceptanceEvent.event_id !== root.acceptance_id ||
           acceptanceEvent.tenant_id !== tenantId || acceptanceEvent.environment !== environment ||

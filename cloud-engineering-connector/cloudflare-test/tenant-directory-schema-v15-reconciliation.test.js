@@ -45,6 +45,12 @@ async function readPr631RollbackState(stub) {
     const claimEventRows = claimEvents === 1
       ? Number(sql.exec("SELECT COUNT(*) AS count FROM tenant_directory_registry_operation_claim_events").one().count)
       : 0;
+    const claimEventViews = Number(sql.exec(
+      "SELECT COUNT(*) AS count FROM sqlite_master WHERE type='view' AND name='tenant_directory_registry_operation_claim_events'",
+    ).one().count);
+    const quarantineSnapshotViews = Number(sql.exec(
+      "SELECT COUNT(*) AS count FROM sqlite_master WHERE type='view' AND name='tenant_directory_registry_claim_migration_quarantine'",
+    ).one().count);
     return {
       version: Number(sql.exec(
         "SELECT MAX(version) AS version FROM tenant_directory_schema_migrations",
@@ -54,6 +60,8 @@ async function readPr631RollbackState(stub) {
       ).toArray().map(row => row.name),
       claimEvents,
       claimEventRows,
+      claimEventViews,
+      quarantineSnapshotViews,
       quarantineSnapshots: Number(sql.exec(
         "SELECT COUNT(*) AS count FROM sqlite_master WHERE type='table' AND name='tenant_directory_registry_claim_migration_quarantine'",
       ).one().count),
@@ -491,6 +499,69 @@ describe("TenantDirectory schema v15 reconciliation", () => {
         "claim-request-legacy-631", "b".repeat(64), "claim-jti-legacy-631",
       );
     });
+
+    const originalV14State = await readPr631RollbackState(stub);
+
+    // DDL failpoint 1: a same-name view makes CREATE TABLE IF NOT EXISTS a
+    // no-op. Later v15 schema/index validation must fail and roll back every
+    // preceding column/table mutation without losing the source lease.
+    await runInDurableObject(stub, instance => {
+      instance.ctx.storage.sql.exec(
+        "CREATE VIEW tenant_directory_registry_operation_claim_events AS " +
+        "SELECT NULL AS claim_event_id, NULL AS outbox_id, NULL AS operation_id, " +
+        "NULL AS attempt_number, NULL AS tenant_id, NULL AS environment, NULL AS request_digest, " +
+        "NULL AS claim_request_id, NULL AS claim_principal, NULL AS claim_generation, " +
+        "NULL AS lease_until, NULL AS event_type, NULL AS created_at, NULL AS claim_assertion_jti " +
+        "WHERE 0",
+      );
+    });
+    await expect(
+      runInDurableObject(stub, instance => instance.ensureSchema()),
+    ).rejects.toThrow();
+    const eventTableDdlRollback = await readPr631RollbackState(stub);
+    expect(eventTableDdlRollback).toMatchObject({
+      version: 14,
+      claimEvents: 0,
+      claimEventRows: 0,
+      claimEventViews: 1,
+      quarantineSnapshots: 0,
+    });
+    expect(eventTableDdlRollback.outboxColumns).toEqual(originalV14State.outboxColumns);
+    expect(eventTableDdlRollback.row).toEqual(originalV14State.row);
+    await runInDurableObject(stub, instance => {
+      instance.ctx.storage.sql.exec("DROP VIEW tenant_directory_registry_operation_claim_events");
+    });
+    expect(await readPr631RollbackState(stub)).toEqual(originalV14State);
+
+    // DDL/DML failpoint 2: the quarantine object name resolves to a view.
+    // The v15 snapshot INSERT must fail after its earlier schema work, and the
+    // enclosing transaction must restore the exact v14 outbox/event shape.
+    await runInDurableObject(stub, instance => {
+      instance.ctx.storage.sql.exec(
+        "CREATE VIEW tenant_directory_registry_claim_migration_quarantine AS " +
+        "SELECT NULL AS snapshot_id, NULL AS outbox_id, NULL AS operation_id, " +
+        "NULL AS source_schema_version, NULL AS captured_at, NULL AS snapshot_fidelity, " +
+        "NULL AS observed_state, NULL AS snapshot_json WHERE 0",
+      );
+    });
+    await expect(
+      runInDurableObject(stub, instance => instance.ensureSchema()),
+    ).rejects.toThrow();
+    const quarantineInsertRollback = await readPr631RollbackState(stub);
+    expect(quarantineInsertRollback).toMatchObject({
+      version: 14,
+      claimEvents: 0,
+      claimEventRows: 0,
+      claimEventViews: 0,
+      quarantineSnapshots: 0,
+      quarantineSnapshotViews: 1,
+    });
+    expect(quarantineInsertRollback.outboxColumns).toEqual(originalV14State.outboxColumns);
+    expect(quarantineInsertRollback.row).toEqual(originalV14State.row);
+    await runInDurableObject(stub, instance => {
+      instance.ctx.storage.sql.exec("DROP VIEW tenant_directory_registry_claim_migration_quarantine");
+    });
+    expect(await readPr631RollbackState(stub)).toEqual(originalV14State);
 
     await runInDurableObject(stub, instance => {
       instance.ctx.storage.sql.exec(

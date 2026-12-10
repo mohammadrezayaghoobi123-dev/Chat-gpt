@@ -600,6 +600,14 @@ const TENANT_DIRECTORY_REGISTRY_CLAIM_INDEXES = Object.freeze([
   },
 ]);
 
+function registryClaimIndexStatements() {
+  return TENANT_DIRECTORY_REGISTRY_CLAIM_INDEXES.map(index =>
+    "CREATE UNIQUE INDEX IF NOT EXISTS " + index.name + " ON " + index.table +
+    "(" + index.columns.join(", ") + ")" +
+    (index.where ? " WHERE " + index.where : ""),
+  );
+}
+
 function normalizeRegistrySqlDefinition(value) {
   return typeof value === "string"
     ? value.replace(/\bIF\s+NOT\s+EXISTS\b/gi, "").replace(/\s+/g, " ").trim().replace(/;$/, "").toLowerCase()
@@ -816,22 +824,7 @@ function applyTenantDirectoryRegistrySchemaMigrationV15(ctx) {
       registryOutboxActiveClaimInvalidSql("tenant_directory_registry_operation_outbox") + ")",
     );
 
-    sql.exec(
-      "CREATE UNIQUE INDEX IF NOT EXISTS tenant_directory_registry_outbox_claim_request_unique " +
-      "ON tenant_directory_registry_operation_outbox(tenant_id, claim_request_id) WHERE claim_request_id IS NOT NULL",
-    );
-    sql.exec(
-      "CREATE UNIQUE INDEX IF NOT EXISTS tenant_directory_registry_outbox_claim_jti_unique " +
-      "ON tenant_directory_registry_operation_outbox(claim_assertion_jti) WHERE claim_assertion_jti IS NOT NULL",
-    );
-    sql.exec(
-      "CREATE UNIQUE INDEX IF NOT EXISTS tenant_directory_registry_claim_events_by_jti " +
-      "ON tenant_directory_registry_operation_claim_events(claim_assertion_jti) WHERE claim_assertion_jti IS NOT NULL",
-    );
-    sql.exec(
-      "CREATE UNIQUE INDEX IF NOT EXISTS tenant_directory_registry_claim_events_by_request " +
-      "ON tenant_directory_registry_operation_claim_events(outbox_id, claim_request_id)",
-    );
+    for (const statement of registryClaimIndexStatements()) sql.exec(statement);
     for (const triggerName of [
       "tenant_directory_registry_operation_claim_events_no_update",
       "tenant_directory_registry_operation_claim_events_no_delete",

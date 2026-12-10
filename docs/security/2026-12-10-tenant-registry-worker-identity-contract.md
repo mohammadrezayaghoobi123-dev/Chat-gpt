@@ -153,3 +153,41 @@ The current PR #603 Scheduler is a separate admission pipeline, not a consumer o
 4. Only after the contract is selected, add RED tests at the public Scheduler, Ledger, and TenantDirectory seams, then implement the smallest atomic source slice. No queue consumption, ACK, or Scope Lock release should be enabled by configuration alone.
 
 The PR #603 source inspection is architectural evidence only; it is not an end-to-end execution test. No Scheduler, Ledger, or TenantDirectory runtime state was mutated.
+
+
+## 10. PR #631 INT-01A compatibility audit — schema-v14 collision (2026-12-10)
+
+A source-pinned comparison of PR #618 and PR #631 found that PR #631 is not a drop-in implementation of the PR #618 claim contract, despite its description stating that it is based on the exact PR #618 head.
+
+**Inspected immutable source references:**
+
+- PR #618 branch: `feature/tenant-registry-v1-core-20261208`; TenantDirectory file blob `62c38ab966d17392fdbdd259864644ce9ca584de`; branch HEAD at audit start `fef9096570304c0f8ce08f8ec0d0e71fed4636f4`.
+- PR #631 implementation: commit `d4d2e4e05c677edfc99714447d3d2d51ddb257ed`; TenantDirectory file blob `fab52812f628d3f1fc0f277dceb8f50a2cd3ae4c`.
+
+**The schema-v14 contracts differ materially:**
+
+| Concern | PR #618 | PR #631 |
+|---|---|---|
+| Outbox claim columns | `claim_request_id`, `claim_principal` | `claim_request_id`, `claim_request_digest`, `claim_assertion_jti` |
+| Claim audit | `tenant_directory_registry_operation_claim_events` append-only table, request digest, principal and generation | No equivalent claim-event table in the inspected implementation; claim evidence is written to the general Directory audit log |
+| Claim principal | Fixed persisted `orchestrator-ledger` principal | Verified assertion subject is checked, but no matching `claim_principal` outbox column is persisted |
+| Expired lease | Allows a new request to reclaim with generation/attempt increment under its current claim contract | Explicitly returns `OUTBOX_CLAIM_EXPIRED_REQUIRES_RECONCILIATION`; no automatic reclaim |
+| Request provenance | Request digest is bound into immutable claim-event evidence | Request digest and assertion JTI are stored on the outbox row |
+
+Both implementations use migration version **14** for incompatible storage and transition-guard assumptions. They cannot safely be combined by cherry-pick, merge, or branch stacking without a deliberate schema reconciliation. A database already marked version 14 by one implementation may be incorrectly treated as complete by the other, while required columns, triggers, indexes, or audit tables are absent. This is a migration compatibility blocker, not a cosmetic naming difference.
+
+**Decision / containment:**
+
+1. Treat PR #631 as a separate candidate implementation of INT-01A, not as integrated or already compatible with PR #618.
+2. Do not merge/cherry-pick PR #631 into PR #618, and do not deploy either v14 migration, until one canonical v14 contract is selected.
+3. Reconcile the schema once, with an explicit forward-only migration strategy that detects both possible v14 shapes, preserves existing claim evidence, rejects partial/corrupt states, and never silently downgrades or adopts an unverified lease.
+4. Preserve the stronger required invariants from both candidates: exact request digest, assertion JTI replay protection, fixed service principal, append-only per-generation evidence, exact active replay, competing-claim exclusion, stale-generation fencing, and fail-closed ambiguous expiry. Whether expiry is reclaimable must be one explicit policy, not branch-dependent behavior.
+5. Add migration tests for: fresh install; v13→canonical v14; existing PR #618-v14 shape→canonical shape; existing PR #631-v14 shape→canonical shape; interrupted migration/restart; malformed/partial v14; duplicate claim request/JTI; and legacy LEASED rows without verifiable ownership. Add behavioral tests for concurrent claim, exact replay, expiry policy, and immutable audit evidence.
+
+**Verification status at this audit:**
+
+- PR #618 exact inspected HEAD `fef9096570304c0f8ce08f8ec0d0e71fed4636f4`: Cloud Engineering Connector CI, Gitleaks Allowlist Integrity, and Full History Secret Scan all returned `success` for that commit.
+- PR #631 implementation HEAD `d4d2e4e05c677edfc99714447d3d2d51ddb257ed`: Cloud Engineering Connector CI and Full History Secret Scan returned `success`; the PR body reports 45/45 test files and 421/421 tests. Its success does not prove compatibility with PR #618 or establish that the two schema-v14 implementations can coexist.
+- These are branch-local checks only. They do not authorize merge, migration execution, staging, or deployment.
+
+**Gate:** do not begin INT-01B ACK implementation on top of either divergent v14 shape. First converge INT-01A on one canonical schema and run the cross-shape migration/hostile test matrix. ACK remains a delivery-state transition only; it must not imply Task completion or release the Registry Scope Lock.

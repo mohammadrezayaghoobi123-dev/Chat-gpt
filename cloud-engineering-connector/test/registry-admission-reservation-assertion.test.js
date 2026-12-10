@@ -39,7 +39,7 @@ async function fixture() {
   const expected = Object.fromEntries(Object.entries(claims).filter(([key]) =>
     !["v", "iss", "aud", "sub", "operation", "iat", "exp", "jti"].includes(key)));
   const assertion = await createRegistryAdmissionReservationAssertion(privateJwk, "reservation-key-01", claims);
-  return { assertion, publicJwk, claims, expected };
+  return { assertion, privateJwk, publicJwk, claims, expected };
 }
 
 test("verifies an independent Ed25519 Reservation identity and exact Registry linkage", async () => {
@@ -84,5 +84,26 @@ test("rejects revoked or malformed key status", async () => {
       value.assertion, { "reservation-key-01": value.publicJwk },
       { "reservation-key-01": { status: "revoked", revokedAt: Date.now() } }, value.expected,
     ),
+  );
+});
+
+test("rejects private key material at the verifier boundary", async () => {
+  const value = await fixture();
+  await assert.rejects(
+    verifyRegistryAdmissionReservationAssertion(
+      value.assertion, { "reservation-key-01": value.privateJwk },
+      { "reservation-key-01": { status: "active" } }, value.expected,
+    ),
+    error => error.code === "REGISTRY_ADMISSION_RESERVATION_KEY_INVALID",
+  );
+});
+
+test("rejects extension claims rather than signing an ambiguous protocol version", async () => {
+  const value = await fixture();
+  await assert.rejects(
+    createRegistryAdmissionReservationAssertion(value.privateJwk, "reservation-key-01", {
+      ...value.claims,
+      unrecognizedAuthority: true,
+    }),
   );
 });

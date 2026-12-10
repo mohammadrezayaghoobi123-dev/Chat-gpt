@@ -28,39 +28,33 @@ async function schemaState(stub) {
   });
 }
 
-function insertFixtureRow(sql, table, columns, values) {
-  const safeIdentifier = /^[a-z_][a-z0-9_]*$/;
-  if (!safeIdentifier.test(table) || columns.length !== values.length ||
-      !columns.every(column => safeIdentifier.test(column))) {
-    throw new Error("Invalid TenantDirectory SQL fixture row.");
-  }
-  sql.exec(
-    "INSERT INTO " + table + " (" + columns.join(", ") + ") VALUES (" +
-    columns.map(() => "?").join(", ") + ")",
-    ...values,
-  );
-}
-
 describe("TenantDirectory schema v15 reconciliation", () => {
   it("preserves v13 lease and digestless legacy claim evidence through v16", async () => {
     const stub = await directoryFor("tenant-v13-lease-prequarantine-snapshot");
     await runInDurableObject(stub, instance => {
       const sql = instance.ctx.storage.sql;
-      insertFixtureRow(sql, "tenant_directory_registry_operations",
-        ["operation_id", "tenant_id", "environment", "operation_type", "scheduler_namespace", "scheduled_window",
-          "project_id", "task_id", "request_digest", "acceptance_id", "audit_event_id", "created_at"],
-        ["op-v13-lease", "tenant-v13-lease-prequarantine-snapshot", "staging", "scheduled_job", "scheduler-v1",
-          "window-v13-lease", "project-v13", "task-v13", "d".repeat(64), "acceptance-v13-lease", "audit-v13-lease", 1000]);
-      insertFixtureRow(sql, "tenant_directory_registry_operation_attempts",
-        ["operation_id", "attempt_number", "tenant_id", "environment", "permit_id", "permit_jti", "request_digest",
-          "tenant_revision", "pause_epoch", "policy_version", "permit_key_policy_revision", "signing_key_id", "issued_at", "expires_at", "created_at"],
-        ["op-v13-lease", 1, "tenant-v13-lease-prequarantine-snapshot", "staging", "permit-v13-lease", "jti-v13-lease",
-          "d".repeat(64), 1, 0, "policy-v1", 1, "key-v13", 1000, 9000, 1000]);
-      insertFixtureRow(sql, "tenant_directory_registry_operation_outbox",
-        ["outbox_id", "operation_id", "attempt_number", "tenant_id", "environment", "delivery_state",
-          "claim_generation", "attempt_count", "next_attempt_at", "lease_until", "last_error_code", "created_at", "updated_at"],
-        ["outbox-v13-lease", "op-v13-lease", 1, "tenant-v13-lease-prequarantine-snapshot", "staging", "LEASED",
-          1, 1, 1000, 5000, null, 1000, 1000]);
+      sql.exec(
+        "INSERT INTO tenant_directory_registry_operations(" +
+        "operation_id, tenant_id, environment, operation_type, scheduler_namespace, scheduled_window, " +
+        "project_id, task_id, request_digest, acceptance_id, audit_event_id, created_at) " +
+        "VALUES(?, ?, 'staging', 'scheduled_job', 'scheduler-v1', 'window-v13-lease', ?, ?, ?, ?, ?, ?)",
+        "op-v13-lease", "tenant-v13-lease-prequarantine-snapshot", "project-v13", "task-v13",
+        "d".repeat(64), "acceptance-v13-lease", "audit-v13-lease", 1000,
+      );
+      sql.exec(
+        "INSERT INTO tenant_directory_registry_operation_attempts(" +
+        "operation_id, attempt_number, tenant_id, environment, permit_id, permit_jti, request_digest, " +
+        "tenant_revision, pause_epoch, policy_version, permit_key_policy_revision, signing_key_id, issued_at, expires_at, created_at) " +
+        "VALUES(?, 1, ?, 'staging', ?, ?, ?, 1, 0, 'policy-v1', 1, 'key-v13', 1000, 9000, 1000)",
+        "op-v13-lease", "tenant-v13-lease-prequarantine-snapshot", "permit-v13-lease", "jti-v13-lease", "d".repeat(64),
+      );
+      sql.exec(
+        "INSERT INTO tenant_directory_registry_operation_outbox(" +
+        "outbox_id, operation_id, attempt_number, tenant_id, environment, delivery_state, " +
+        "claim_generation, attempt_count, next_attempt_at, lease_until, last_error_code, created_at, updated_at) " +
+        "VALUES(?, ?, 1, ?, 'staging', 'LEASED', 1, 1, 1000, 5000, NULL, 1000, 1000)",
+        "outbox-v13-lease", "op-v13-lease", "tenant-v13-lease-prequarantine-snapshot",
+      );
 
       // Reconstruct the v13 layout: Registry claim identity and dedicated
       // claim-event/quarantine storage are introduced by later migrations.
@@ -81,12 +75,14 @@ describe("TenantDirectory schema v15 reconciliation", () => {
         "claim_generation INTEGER NOT NULL, lease_until INTEGER NOT NULL, " +
         "event_type TEXT NOT NULL, created_at INTEGER NOT NULL)",
       );
-      insertFixtureRow(sql, "tenant_directory_registry_operation_claim_events",
-        ["claim_event_id", "outbox_id", "operation_id", "attempt_number", "tenant_id", "environment",
-          "claim_request_id", "claim_principal", "claim_generation", "lease_until", "event_type", "created_at"],
-        ["event-v13-legacy-no-digest", "outbox-v13-lease", "op-v13-lease", 1,
-          "tenant-v13-lease-prequarantine-snapshot", "staging", "claim-v13-legacy", "orchestrator-ledger",
-          1, 5000, "registry.outbox.claimed", 900]);
+      sql.exec(
+        "INSERT INTO tenant_directory_registry_operation_claim_events(" +
+        "claim_event_id, outbox_id, operation_id, attempt_number, tenant_id, environment, " +
+        "claim_request_id, claim_principal, claim_generation, lease_until, event_type, created_at) " +
+        "VALUES(?, ?, ?, 1, ?, 'staging', ?, 'orchestrator-ledger', 1, 5000, 'registry.outbox.claimed', 900)",
+        "event-v13-legacy-no-digest", "outbox-v13-lease", "op-v13-lease",
+        "tenant-v13-lease-prequarantine-snapshot", "claim-v13-legacy",
+      );
       sql.exec("DROP INDEX IF EXISTS tenant_directory_registry_outbox_claim_request_unique");
       sql.exec("DROP INDEX IF EXISTS tenant_directory_registry_outbox_claim_jti_unique");
       sql.exec("ALTER TABLE tenant_directory_registry_operation_outbox DROP COLUMN claim_request_digest");
@@ -179,51 +175,69 @@ describe("TenantDirectory schema v15 reconciliation", () => {
 
       // Seed one historical PR #618 claim event. Its principal and digest are
       // preserved, but its missing JTI must remain explicitly unverified.
-      insertFixtureRow(sql, "tenant_directory_registry_operations",
-        ["operation_id", "tenant_id", "environment", "operation_type", "scheduler_namespace", "scheduled_window",
-          "project_id", "task_id", "request_digest", "acceptance_id", "audit_event_id", "created_at"],
-        ["op-v15-legacy-618", "tenant-v15-618-shape", "staging", "scheduled_job", "scheduler-v1",
-          "window-legacy-618", "project-legacy-618", "task-legacy-618", "c".repeat(64),
-          "acceptance-legacy-618", "audit-legacy-618", 1000]);
-      insertFixtureRow(sql, "tenant_directory_registry_operation_attempts",
-        ["operation_id", "attempt_number", "tenant_id", "environment", "permit_id", "permit_jti", "request_digest",
-          "tenant_revision", "pause_epoch", "policy_version", "permit_key_policy_revision", "signing_key_id", "issued_at", "expires_at", "created_at"],
-        ["op-v15-legacy-618", 1, "tenant-v15-618-shape", "staging", "permit-legacy-618", "jti-legacy-618",
-          "c".repeat(64), 1, 0, "policy-v1", 1, "key-legacy", 1000, 2000, 1000]);
-      insertFixtureRow(sql, "tenant_directory_registry_operation_outbox",
-        ["outbox_id", "operation_id", "attempt_number", "tenant_id", "environment", "delivery_state",
-          "claim_generation", "attempt_count", "next_attempt_at", "lease_until", "last_error_code", "created_at",
-          "updated_at", "claim_request_id", "claim_principal"],
-        ["outbox-legacy-618", "op-v15-legacy-618", 1, "tenant-v15-618-shape", "staging", "LEASED",
-          1, 1, 1000, 5000, null, 1000, 1000, "claim-request-legacy-618", "orchestrator-ledger"]);
-      insertFixtureRow(sql, "tenant_directory_registry_operation_claim_events",
-        ["claim_event_id", "outbox_id", "operation_id", "attempt_number", "tenant_id", "environment", "request_digest",
-          "claim_request_id", "claim_principal", "claim_generation", "lease_until", "event_type", "created_at"],
-        ["event-legacy-618", "outbox-legacy-618", "op-v15-legacy-618", 1, "tenant-v15-618-shape", "staging",
-          "c".repeat(64), "claim-request-legacy-618", "orchestrator-ledger", 1, 5000, "registry.outbox.claimed", 1000]);
-      insertFixtureRow(sql, "tenant_directory_registry_operations",
-        ["operation_id", "tenant_id", "environment", "operation_type", "scheduler_namespace", "scheduled_window",
-          "project_id", "task_id", "request_digest", "acceptance_id", "audit_event_id", "created_at"],
-        ["op-v15-legacy-618-mismatch", "tenant-v15-618-shape", "staging", "scheduled_job", "scheduler-v1",
-          "window-legacy-618-mismatch", "project-legacy-618-mismatch", "task-legacy-618-mismatch", "d".repeat(64),
-          "acceptance-legacy-618-mismatch", "audit-legacy-618-mismatch", 1001]);
-      insertFixtureRow(sql, "tenant_directory_registry_operation_attempts",
-        ["operation_id", "attempt_number", "tenant_id", "environment", "permit_id", "permit_jti", "request_digest",
-          "tenant_revision", "pause_epoch", "policy_version", "permit_key_policy_revision", "signing_key_id", "issued_at", "expires_at", "created_at"],
-        ["op-v15-legacy-618-mismatch", 1, "tenant-v15-618-shape", "staging", "permit-legacy-618-mismatch",
-          "jti-legacy-618-mismatch", "d".repeat(64), 1, 0, "policy-v1", 1, "key-legacy", 1001, 2001, 1001]);
-      insertFixtureRow(sql, "tenant_directory_registry_operation_outbox",
-        ["outbox_id", "operation_id", "attempt_number", "tenant_id", "environment", "delivery_state",
-          "claim_generation", "attempt_count", "next_attempt_at", "lease_until", "last_error_code", "created_at",
-          "updated_at", "claim_request_id", "claim_principal"],
-        ["outbox-legacy-618-mismatch", "op-v15-legacy-618-mismatch", 1, "tenant-v15-618-shape", "staging", "LEASED",
-          1, 1, 1000, 5000, null, 1001, 1001, "claim-request-outbox-618-mismatch", "orchestrator-ledger"]);
-      insertFixtureRow(sql, "tenant_directory_registry_operation_claim_events",
-        ["claim_event_id", "outbox_id", "operation_id", "attempt_number", "tenant_id", "environment", "request_digest",
-          "claim_request_id", "claim_principal", "claim_generation", "lease_until", "event_type", "created_at"],
-        ["event-legacy-618-mismatch", "outbox-legacy-618-mismatch", "op-v15-legacy-618-mismatch", 1,
-          "tenant-v15-618-shape", "staging", "d".repeat(64), "claim-request-event-618-wrong",
-          "orchestrator-ledger", 1, 5000, "registry.outbox.claimed", 1001]);
+      sql.exec(
+        "INSERT INTO tenant_directory_registry_operations(" +
+        "operation_id, tenant_id, environment, operation_type, scheduler_namespace, scheduled_window, " +
+        "project_id, task_id, request_digest, acceptance_id, audit_event_id, created_at) " +
+        "VALUES(?, ?, 'staging', 'scheduled_job', 'scheduler-v1', 'window-legacy-618', ?, ?, ?, ?, ?, ?)",
+        "op-v15-legacy-618", "tenant-v15-618-shape", "project-legacy-618", "task-legacy-618",
+        "c".repeat(64), "acceptance-legacy-618", "audit-legacy-618", 1000,
+      );
+      sql.exec(
+        "INSERT INTO tenant_directory_registry_operation_attempts(" +
+        "operation_id, attempt_number, tenant_id, environment, permit_id, permit_jti, request_digest, " +
+        "tenant_revision, pause_epoch, policy_version, permit_key_policy_revision, signing_key_id, issued_at, expires_at, created_at) " +
+        "VALUES(?, 1, ?, 'staging', ?, ?, ?, 1, 0, 'policy-v1', 1, 'key-legacy', 1000, 2000, 1000)",
+        "op-v15-legacy-618", "tenant-v15-618-shape", "permit-legacy-618", "jti-legacy-618", "c".repeat(64),
+      );
+      sql.exec(
+        "INSERT INTO tenant_directory_registry_operation_outbox(" +
+        "outbox_id, operation_id, attempt_number, tenant_id, environment, delivery_state, " +
+        "claim_generation, attempt_count, next_attempt_at, lease_until, last_error_code, created_at, updated_at, " +
+        "claim_request_id, claim_principal) " +
+        "VALUES(?, ?, 1, ?, 'staging', 'LEASED', 1, 1, 1000, 5000, NULL, 1000, 1000, ?, 'orchestrator-ledger')",
+        "outbox-legacy-618", "op-v15-legacy-618", "tenant-v15-618-shape", "claim-request-legacy-618",
+      );
+      sql.exec(
+        "INSERT INTO tenant_directory_registry_operation_claim_events(" +
+        "claim_event_id, outbox_id, operation_id, attempt_number, tenant_id, environment, request_digest, " +
+        "claim_request_id, claim_principal, claim_generation, lease_until, event_type, created_at) " +
+        "VALUES(?, ?, ?, 1, ?, 'staging', ?, ?, 'orchestrator-ledger', 1, 5000, 'registry.outbox.claimed', 1000)",
+        "event-legacy-618", "outbox-legacy-618", "op-v15-legacy-618", "tenant-v15-618-shape",
+        "c".repeat(64), "claim-request-legacy-618",
+      );
+      sql.exec(
+        "INSERT INTO tenant_directory_registry_operations(" +
+        "operation_id, tenant_id, environment, operation_type, scheduler_namespace, scheduled_window, " +
+        "project_id, task_id, request_digest, acceptance_id, audit_event_id, created_at) " +
+        "VALUES(?, ?, 'staging', 'scheduled_job', 'scheduler-v1', 'window-legacy-618-mismatch', ?, ?, ?, ?, ?, ?)",
+        "op-v15-legacy-618-mismatch", "tenant-v15-618-shape", "project-legacy-618-mismatch", "task-legacy-618-mismatch",
+        "d".repeat(64), "acceptance-legacy-618-mismatch", "audit-legacy-618-mismatch", 1001,
+      );
+      sql.exec(
+        "INSERT INTO tenant_directory_registry_operation_attempts(" +
+        "operation_id, attempt_number, tenant_id, environment, permit_id, permit_jti, request_digest, " +
+        "tenant_revision, pause_epoch, policy_version, permit_key_policy_revision, signing_key_id, issued_at, expires_at, created_at) " +
+        "VALUES(?, 1, ?, 'staging', ?, ?, ?, 1, 0, 'policy-v1', 1, 'key-legacy', 1001, 2001, 1001)",
+        "op-v15-legacy-618-mismatch", "tenant-v15-618-shape", "permit-legacy-618-mismatch", "jti-legacy-618-mismatch", "d".repeat(64),
+      );
+      sql.exec(
+        "INSERT INTO tenant_directory_registry_operation_outbox(" +
+        "outbox_id, operation_id, attempt_number, tenant_id, environment, delivery_state, " +
+        "claim_generation, attempt_count, next_attempt_at, lease_until, last_error_code, created_at, updated_at, " +
+        "claim_request_id, claim_principal) " +
+        "VALUES(?, ?, 1, ?, 'staging', 'LEASED', 1, 1, 1000, 5000, NULL, 1001, 1001, ?, 'orchestrator-ledger')",
+        "outbox-legacy-618-mismatch", "op-v15-legacy-618-mismatch", "tenant-v15-618-shape",
+        "claim-request-outbox-618-mismatch",
+      );
+      sql.exec(
+        "INSERT INTO tenant_directory_registry_operation_claim_events(" +
+        "claim_event_id, outbox_id, operation_id, attempt_number, tenant_id, environment, request_digest, " +
+        "claim_request_id, claim_principal, claim_generation, lease_until, event_type, created_at) " +
+        "VALUES(?, ?, ?, 1, ?, 'staging', ?, ?, 'orchestrator-ledger', 1, 5000, 'registry.outbox.claimed', 1001)",
+        "event-legacy-618-mismatch", "outbox-legacy-618-mismatch", "op-v15-legacy-618-mismatch", "tenant-v15-618-shape",
+        "d".repeat(64), "claim-request-event-618-wrong",
+      );
     });
     const before = await schemaState(stub);
     expect(before.version).toBe(14);
@@ -442,22 +456,31 @@ describe("TenantDirectory schema v15 reconciliation", () => {
 
       // Seed a real legacy claim row. PR #631 has request digest and assertion
       // JTI, but no persisted principal or append-only per-generation evidence.
-      insertFixtureRow(sql, "tenant_directory_registry_operations",
-        ["operation_id", "tenant_id", "environment", "operation_type", "scheduler_namespace", "scheduled_window",
-          "project_id", "task_id", "request_digest", "acceptance_id", "audit_event_id", "created_at"],
-        ["op-v15-legacy-631", "tenant-v15-631-shape", "staging", "scheduled_job", "scheduler-v1", "window-legacy-1",
-          "project-legacy", "task-legacy", "a".repeat(64), "acceptance-legacy-631", "audit-legacy-631", 1000]);
-      insertFixtureRow(sql, "tenant_directory_registry_operation_attempts",
-        ["operation_id", "attempt_number", "tenant_id", "environment", "permit_id", "permit_jti", "request_digest",
-          "tenant_revision", "pause_epoch", "policy_version", "permit_key_policy_revision", "signing_key_id", "issued_at", "expires_at", "created_at"],
-        ["op-v15-legacy-631", 1, "tenant-v15-631-shape", "staging", "permit-legacy-631", "jti-legacy-631",
-          "a".repeat(64), 1, 0, "policy-v1", 1, "key-legacy", 1000, 2000, 1000]);
-      insertFixtureRow(sql, "tenant_directory_registry_operation_outbox",
-        ["outbox_id", "operation_id", "attempt_number", "tenant_id", "environment", "delivery_state",
-          "claim_generation", "attempt_count", "next_attempt_at", "lease_until", "last_error_code", "created_at",
-          "updated_at", "claim_request_id", "claim_request_digest", "claim_assertion_jti"],
-        ["outbox-legacy-631", "op-v15-legacy-631", 1, "tenant-v15-631-shape", "staging", "LEASED",
-          1, 1, 1000, 5000, null, 1000, 1000, "claim-request-legacy-631", "b".repeat(64), "claim-jti-legacy-631"]);
+      sql.exec(
+        "INSERT INTO tenant_directory_registry_operations(" +
+        "operation_id, tenant_id, environment, operation_type, scheduler_namespace, scheduled_window, " +
+        "project_id, task_id, request_digest, acceptance_id, audit_event_id, created_at) " +
+        "VALUES(?, ?, 'staging', 'scheduled_job', 'scheduler-v1', 'window-legacy-1', ?, ?, ?, ?, ?, ?)",
+        "op-v15-legacy-631", "tenant-v15-631-shape", "project-legacy", "task-legacy",
+        "a".repeat(64), "acceptance-legacy-631", "audit-legacy-631", 1000,
+      );
+      sql.exec(
+        "INSERT INTO tenant_directory_registry_operation_attempts(" +
+        "operation_id, attempt_number, tenant_id, environment, permit_id, permit_jti, request_digest, " +
+        "tenant_revision, pause_epoch, policy_version, permit_key_policy_revision, signing_key_id, issued_at, expires_at, created_at) " +
+        "VALUES(?, 1, ?, 'staging', ?, ?, ?, 1, 0, 'policy-v1', 1, 'key-legacy', 1000, 2000, 1000)",
+        "op-v15-legacy-631", "tenant-v15-631-shape", "permit-legacy-631", "jti-legacy-631",
+        "a".repeat(64),
+      );
+      sql.exec(
+        "INSERT INTO tenant_directory_registry_operation_outbox(" +
+        "outbox_id, operation_id, attempt_number, tenant_id, environment, delivery_state, " +
+        "claim_generation, attempt_count, next_attempt_at, lease_until, last_error_code, created_at, updated_at, " +
+        "claim_request_id, claim_request_digest, claim_assertion_jti) " +
+        "VALUES(?, ?, 1, ?, 'staging', 'LEASED', 1, 1, 1000, 5000, NULL, 1000, 1000, ?, ?, ?)",
+        "outbox-legacy-631", "op-v15-legacy-631", "tenant-v15-631-shape",
+        "claim-request-legacy-631", "b".repeat(64), "claim-jti-legacy-631",
+      );
     });
 
     await runInDurableObject(stub, instance => {

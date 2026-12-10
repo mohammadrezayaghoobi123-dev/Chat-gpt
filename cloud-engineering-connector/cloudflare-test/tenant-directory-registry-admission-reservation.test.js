@@ -20,6 +20,8 @@ async function prepareDirectory(tenantId) {
   const registryKeys = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
   const directoryKeys = await crypto.subtle.exportKey("jwk", registryKeys.publicKey);
   const privateJwk = await crypto.subtle.exportKey("jwk", registryKeys.privateKey);
+  delete directoryKeys.alg;
+  delete privateJwk.alg;
   await runInDurableObject(stub, instance => {
     instance.env.TENANT_DIRECTORY_ENVIRONMENT = "staging";
     instance.env.LEDGER_WORKER_ASSERTION_KEYS = workerKeys;

@@ -201,7 +201,7 @@ export async function createTaskAdmissionProofs(instance, {
     keyStatusSet: { [workerKid]: { status: "active" } },
   });
 
-  const issuedAt = Math.floor(Date.now() / 1000);
+  const issuedAt = Math.floor(now / 1000);
   const claims = {
     principalId: effectivePrincipalId,
     tenantId: task.tenantId,
@@ -224,13 +224,13 @@ export async function createTaskAdmissionProofs(instance, {
     issuedAt,
     expiresAt: issuedAt + 300,
   };
-  const proofs = await createPlatformAdmissionProofFixture(claims, Date.now());
+  const proofs = await createPlatformAdmissionProofFixture(claims, now);
   const admissionGrant = await createTaskAdmissionGrant(privateKeySet, workerKid, claims, proofs);
   const workerAssertion = await createScheduledWorkerAssertion(workerKeySet, workerKid, {
     subject: "orchestrator-scheduler",
     role: "system",
     operation: "createTask",
-    nowMs: Date.now(),
+    nowMs: now,
   });
 
   return { admissionGrant, workerAssertion, claims, proofs };
@@ -252,32 +252,44 @@ export async function createTaskWithAdmission(instance, options = {}) {
     directoryReceipt: suppliedDirectoryReceipt,
     provisionExecutionStart = false,
   } = options;
-  const effectivePrincipalId = principalId ??
-    (provisionExecutionStart ? "principal-admission-" + task.taskId : "principal-admission-test");
-  const effectiveMembershipId = membershipId ??
-    (provisionExecutionStart ? "membership-admission-" + task.taskId : "membership-admission-test");
-  const generated = suppliedGrant && suppliedAssertion
-    ? null
-    : await createTaskAdmissionProofs(instance, {
-        task,
-        idempotencyKey,
-        inputHash,
-        now,
-        workerKeySet,
-        workerKid,
-        principalId: effectivePrincipalId,
-        membershipId: effectiveMembershipId,
-        provisionExecutionStart,
-      });
-  return instance.createTask({
-    task,
-    idempotencyKey,
-    inputHash,
-    now,
-    workerId: "orchestrator-scheduler",
-    workerAssertion: suppliedAssertion ?? generated.workerAssertion,
-    schedulerAssertion: suppliedSchedulerAssertion ?? generated?.proofs.schedulerAssertion,
-    directoryReceipt: suppliedDirectoryReceipt ?? generated?.proofs.directoryReceipt,
-    admissionGrant: suppliedGrant ?? generated.admissionGrant,
-  });
+
+  const originalDateNow = Date.now;
+  Date.now = () => now;
+  try {
+    const effectivePrincipalId = principalId ??
+      (provisionExecutionStart ? "principal-admission-" + task.taskId : "principal-admission-test");
+    const effectiveMembershipId = membershipId ??
+      (provisionExecutionStart ? "membership-admission-" + task.taskId : "membership-admission-test");
+    const generated = suppliedGrant && suppliedAssertion
+      ? null
+      : await createTaskAdmissionProofs(instance, {
+          task,
+          idempotencyKey,
+          inputHash,
+          now,
+          workerKeySet,
+          workerKid,
+          principalId: effectivePrincipalId,
+          membershipId: effectiveMembershipId,
+          provisionExecutionStart,
+        });
+    const schedulerAssertion = suppliedSchedulerAssertion ?? generated?.proofs.schedulerAssertion;
+    const directoryReceipt = suppliedDirectoryReceipt ?? generated?.proofs.directoryReceipt;
+    if (typeof schedulerAssertion !== "string" || typeof directoryReceipt !== "string") {
+      throw new TypeError("Both Scheduler Assertion and Directory Receipt proof bytes are required by this fixture.");
+    }
+    return await instance.createTask({
+      task,
+      idempotencyKey,
+      inputHash,
+      now,
+      workerId: "orchestrator-scheduler",
+      workerAssertion: suppliedAssertion ?? generated.workerAssertion,
+      schedulerAssertion,
+      directoryReceipt,
+      admissionGrant: suppliedGrant ?? generated.admissionGrant,
+    });
+  } finally {
+    Date.now = originalDateNow;
+  }
 }

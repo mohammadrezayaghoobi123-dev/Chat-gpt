@@ -28,9 +28,10 @@ The verifier synchronously copies the selected `Uint8Array` bytes into a fresh s
 
 - **HR-01 — mutable-buffer TOCTOU:** The initial implementation awaited key import before consuming the caller-owned byte view. A deterministic test mutated the input immediately after invocation and reproduced a false verification result. The verifier now snapshots only the selected bytes synchronously before its first `await`; the test was observed failing before and passing after the fix.
 - **HR-02 — invalid argument container:** The initial destructured parameter rejected `undefined`/`null` before reaching fail-closed validation. A focused test reproduced the rejected Promise. The function now validates the argument container before destructuring; absent, null, array, and primitive inputs return `false`.
-- **HR-03 — representation confusion:** JSON key reordering, whitespace, UTF-8 changes, and trailing newlines are tested against the original signature and fail because no JSON parsing or re-serialization occurs.
-- **HR-04 — signature parsing and comparison:** A fixed HMAC-SHA256 algorithm and canonical 32-byte lowercase-hex header are enforced; comparison uses `crypto.subtle.verify`, not string equality.
-- **HR-05 — secret and payload disclosure:** The imported key is non-exportable and verify-only; the function emits no logs and returns only a boolean, including on cryptographic exceptions.
+- **HR-03 — hostile argument accessors:** A proxy with a throwing property getter caused the async function to reject while destructuring arguments. The full verification path is now guarded and returns `false` on accessor or cryptographic exceptions.
+- **HR-04 — representation confusion:** JSON key reordering, whitespace, UTF-8 changes, and trailing newlines are tested against the original signature and fail because no JSON parsing or re-serialization occurs.
+- **HR-05 — signature parsing and comparison:** A fixed HMAC-SHA256 algorithm and canonical 32-byte lowercase-hex header are enforced; comparison uses `crypto.subtle.verify`, not string equality.
+- **HR-06 — secret and payload disclosure:** The imported key is non-exportable and verify-only; the function emits no logs and returns only a boolean, including on cryptographic exceptions.
 
 ## Cryptographic handling
 

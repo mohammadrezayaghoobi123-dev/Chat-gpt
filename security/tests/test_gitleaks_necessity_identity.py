@@ -1,11 +1,13 @@
 import copy
 import pathlib
 import sys
+import tomllib
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "security"))
 
+import validate_gitleaks_allowlists as validator
 from validate_gitleaks_allowlists import (
     EXPECTED_LINE_EXCEPTIONS,
     canonical_finding_identity,
@@ -29,6 +31,35 @@ class GitleaksNecessityIdentityTests(unittest.TestCase):
                 "EndColumn": start_column + 12,
             })
         return records
+
+    def test_counterfactual_config_removes_exactly_one_historical_exception(self):
+        builder = getattr(validator, "build_historical_exception_counterfactual_config", None)
+        self.assertIsNotNone(builder, "single-exception counterfactual config builder is not implemented")
+        with (ROOT / ".gitleaks.toml").open("rb") as handle:
+            original = tomllib.load(handle)
+        removed_description = next(iter(EXPECTED_LINE_EXCEPTIONS))
+        transformed = builder(original, removed_description)
+        original_descriptions = [item.get("description") for item in original["allowlists"]]
+        transformed_descriptions = [item.get("description") for item in transformed["allowlists"]]
+        self.assertEqual(len(original_descriptions), 44)
+        self.assertEqual(len(transformed_descriptions), 43)
+        self.assertEqual(
+            [value for value in original_descriptions if value not in transformed_descriptions],
+            [removed_description],
+        )
+        self.assertEqual(
+            sum(value in EXPECTED_LINE_EXCEPTIONS for value in transformed_descriptions),
+            26,
+        )
+        self.assertEqual(len(original["allowlists"]), 44)
+
+    def test_counterfactual_config_rejects_an_unpinned_exception_description(self):
+        builder = getattr(validator, "build_historical_exception_counterfactual_config", None)
+        self.assertIsNotNone(builder, "single-exception counterfactual config builder is not implemented")
+        with (ROOT / ".gitleaks.toml").open("rb") as handle:
+            original = tomllib.load(handle)
+        with self.assertRaises(ValueError):
+            builder(original, "not a pinned historical exception")
 
     def test_identity_contains_all_seven_canonical_fields(self):
         record = self.manifest()[0]

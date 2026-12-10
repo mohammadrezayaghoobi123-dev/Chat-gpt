@@ -1,0 +1,3233 @@
+{
+  "config_sha256": "51fb5c4071decd0885ae20af60fdba2b65c370c0f66d40c9f27d7ff1ca81eaf1",
+  "evidence_set_id": "gitleaks-historical-27-v1",
+  "findings": [
+    {
+      "blob_oid": "bbfb394fd2f3864eb93af889d65f6f12012b01d0",
+      "blob_sha256": "167e21e3335e9d9f8bb9f996264f26697bbf3f42e627b4c161b735e786e08ee4",
+      "category": "deterministic_test_identifier",
+      "commit": "0222e99d941ded0910ae4252f66b9dfb1dd39025",
+      "end_column": 58,
+      "end_line": 1904,
+      "line_sha256": "706f7ba397ff08f1ad6cd0c5497ef6f3db11d2e0175b7dfabe667000b7362e00",
+      "path": "cloud-engineering-connector/cloudflare-test/orchestrator-owner-command.test.js",
+      "rationale": "Historical Owner command idempotency fixture line 1904 (0222e99d).",
+      "rule_id": "generic-api-key",
+      "start_column": 12,
+      "start_line": 1904,
+      "allowlist_entry_sha256": "c1d4a67db31067bf3f8bbcf6b0c777a49fe9b8119cb2d223d0abdf6cf09931ce"
+    },
+    {
+      "blob_oid": "2557dab30f2ac3a0001a91caf4b10eb5a313ad8a",
+      "blob_sha256": "98862d5f00153174fa4989165d06c247fbb145bdc2b5aa846027b40bab0651e6",
+      "category": "synthetic_or_test_metadata",
+      "commit": "04d76f8fd734eaf4053c86461e1204caf18d9c9c",
+      "end_column": 47,
+      "end_line": 1402,
+      "line_sha256": "6a1450f2e9057363867ffeb3c56b48a6a4a4d5d9bfc912d95df8d5a88e64af71",
+      "path": "cloud-engineering-connector/cloudflare-test/orchestrator-owner-command.test.js",
+      "rationale": "Synthetic API_KEY placeholder comment line 1402 (04d76f8f).",
+      "rule_id": "generic-api-key",
+      "start_column": 4,
+      "start_line": 1402,
+      "allowlist_entry_sha256": "994b467e4568e311da1fcda08faf8e67a8fb4568abc3863d9ca26329a381be22"
+    },
+    {
+      "blob_oid": "0e0699a72ba0288e7929d33cbd1a1f6f7f1c762e",
+      "blob_sha256": "12c25b685bc6c920668914577d803d257ec9dab289946a8d415bacfdc095b693",
+      "category": "public_metadata",
+      "commit": "1523614ee89cf99fc31a6731b57eeed6fbf25bc2",
+      "end_column": 63,
+      "end_line": 147,
+      "line_sha256": "e462a4c2c086382c39134cd466a75da4db569aefc334cf7448854034ba8261ea",
+      "path": "cloud-engineering-connector/test/staging-release-contract.test.js",
+      "rationale": "Public Staging OAuth KV namespace ID in historical contract test line 147 (1523614e).",
+      "rule_id": "generic-api-key",
+      "start_column": 8,
+      "start_line": 147,
+      "allowlist_entry_sha256": "19a0c9e06eabd5e12a0e75b00a6d97f4b62b70d9ef62bd6bb13038a47bd779ed"
+    },
+    {
+      "blob_oid": "27fad33369ff076a7b402d1f0b0587571fb4e075",
+      "blob_sha256": "dfd4b58b46ac8ba842ced9d03806818a6fd02f96a4235249e7717e0b4d529c30",
+      "category": "deterministic_test_identifier",
+      "commit": "167b676479f855a92d63b2aca575b8798128c143",
+      "end_column": 69,
+      "end_line": 397,
+      "line_sha256": "a7c202969da68f31652f2017f39752a7ece610d4dc57df2dc3047290733a5f3d",
+      "path": "cloud-engineering-connector/cloudflare-test/orchestrator-owner-command.test.js",
+      "rationale": "Historical Owner command idempotency fixture line 397 (167b6764).",
+      "rule_id": "generic-api-key",
+      "start_column": 11,
+      "start_line": 397,
+      "allowlist_entry_sha256": "1352ddbe9bbef714a904f75806e6e4f5eb32d499a62f4b9f223c83f26b394df2"
+    },
+    {
+      "blob_oid": "8f30e2066883218bd9a46f86df1dacbbb3cfe528",
+      "blob_sha256": "7db33f94cf8f1bc818e0109e76684139e3d8143529877ceb15a024e4de5f6641",
+      "category": "code_metadata",
+      "commit": "2729a325991c989cbab182967135aa76f864ac29",
+      "end_column": 43,
+      "end_line": 277,
+      "line_sha256": "5d74ba51f30af3ff34e3925dd0522b043d86013f4c5fec8e852487bd31c8892d",
+      "path": "cloud-engineering-connector/worker.js",
+      "rationale": "Computed scheduler idempotency identifier line 277 (2729a325).",
+      "rule_id": "generic-api-key",
+      "start_column": 10,
+      "start_line": 277,
+      "allowlist_entry_sha256": "424c23e109ec85ebec821f8de6469c8ee5ea6ced219f7b9e8a273766cc263435"
+    },
+    {
+      "blob_oid": "8cb7f01d2a435383389224087683dc6f7e365c6c",
+      "blob_sha256": "a138e37fdfb1cf2a9ac7db83600764985332acec6b8046b3bbd891901188a347",
+      "category": "public_metadata",
+      "commit": "3082b80fbaf71685827ba63de882c3d93083b96f",
+      "end_column": 58,
+      "end_line": 32,
+      "line_sha256": "385d4681f86d7cdcb954556889e24a93f67733cbc4ee82a962eb096546634ef4",
+      "path": "docs/MASTER_BRAIN_GATE2P_R1U17_ICU79_SIGNING_IDENTITY_CANDIDATE_RECONCILIATION_2026-11-16.md",
+      "rationale": "Public ICU signing metadata line 32 (3082b80f).",
+      "rule_id": "generic-api-key",
+      "start_column": 4,
+      "start_line": 32,
+      "allowlist_entry_sha256": "88ea6d542cfa86cd6443d51f1805642c58c2af8649e82e32c69f5ef8c44cc153"
+    },
+    {
+      "blob_oid": "8cb7f01d2a435383389224087683dc6f7e365c6c",
+      "blob_sha256": "a138e37fdfb1cf2a9ac7db83600764985332acec6b8046b3bbd891901188a347",
+      "category": "public_metadata",
+      "commit": "3082b80fbaf71685827ba63de882c3d93083b96f",
+      "end_column": 58,
+      "end_line": 70,
+      "line_sha256": "62d2cdd0572322b0492328c5acd07be1942aae87f8c2b7c420ad7597cf0961f1",
+      "path": "docs/MASTER_BRAIN_GATE2P_R1U17_ICU79_SIGNING_IDENTITY_CANDIDATE_RECONCILIATION_2026-11-16.md",
+      "rationale": "Public ICU signing metadata line 70 (3082b80f).",
+      "rule_id": "generic-api-key",
+      "start_column": 2,
+      "start_line": 70,
+      "allowlist_entry_sha256": "ce9a16aa45b8a8d95b5f6463ffb78baf03bd6acb6560ef1a912341e939f9c0e4"
+    },
+    {
+      "blob_oid": "c39525bea309324a15d1b0eb060298c86b6a12f4",
+      "blob_sha256": "c8f7fc762727d9c0c9f1164eaf29086f30a4cd8ed5dec6c61f87054ad94d9e64",
+      "category": "public_metadata",
+      "commit": "3694e1ada1f02acead5eba2e3343153489c00f60",
+      "end_column": 75,
+      "end_line": 112,
+      "line_sha256": "4a1e9b86e57c0793e3843f416c33e2f970d93ad3bb1aa4cfc11a16a59b63ef3d",
+      "path": "docs/project-state/LIVE_REVALIDATION_2026-12-07.md",
+      "rationale": "Public Git commit identifier in revalidation evidence line 112 (3694e1ad).",
+      "rule_id": "generic-api-key",
+      "start_column": 12,
+      "start_line": 112,
+      "allowlist_entry_sha256": "061d459f2fd0ac9779e7cd7beb5f8722ce0e14cdc7738f9f8d969eca84107721"
+    },
+    {
+      "blob_oid": "7464127017b91d3f131dd93e52c51a784cc17658",
+      "blob_sha256": "7555f688d6b89fdc697d3347ca18dd4a443ed30f1e5cefb83c0c964937e29eb1",
+      "category": "synthetic_or_test_metadata",
+      "commit": "3c54bb9e2c7e211c70dfaa1597ad7372e73186c1",
+      "end_column": 25,
+      "end_line": 11,
+      "line_sha256": "737acc3cbe5f877a886aad976cf6601b26e5da2a29de3c4fb27f30a2d83e4c56",
+      "path": "security/tests/test_gitleaks_allowlist_behavior.sh",
+      "rationale": "Synthetic Gitleaks test marker line 11 (3c54bb9e).",
+      "rule_id": "generic-api-key",
+      "start_column": 1,
+      "start_line": 11,
+      "allowlist_entry_sha256": "ff2b461f0a87f03ecc267151415979bfc4b63f22d8e98e65ce2e16f4837e4696"
+    },
+    {
+      "blob_oid": "a86b997320f9d9865d8f56a8de55943f7fcc4acb",
+      "blob_sha256": "d833d2e546118e557fcc26364c4adc1200995cb3979666fae6f481428839b774",
+      "category": "synthetic_or_test_metadata",
+      "commit": "49fac6b519fcc69f4825d6a4c7cc2b8b6c3c0771",
+      "end_column": 49,
+      "end_line": 546,
+      "line_sha256": "676f9a2c4de713d94e25fc73334afdb026b037bdf8ef5140efaf65215e9b3561",
+      "path": "cloud-engineering-connector/platform-admission-scheduler/cloudflare-test/intent-queue.test.js",
+      "rationale": "Synthetic Scheduler crash-loop idempotency fixture line 546 (49fac6b5).",
+      "rule_id": "generic-api-key",
+      "start_column": 8,
+      "start_line": 546,
+      "allowlist_entry_sha256": "a4f5bcc462aec4e23f8086316150dd08520a771d76147fca427541802e499a2f"
+    },
+    {
+      "blob_oid": "a86b997320f9d9865d8f56a8de55943f7fcc4acb",
+      "blob_sha256": "d833d2e546118e557fcc26364c4adc1200995cb3979666fae6f481428839b774",
+      "category": "synthetic_or_test_metadata",
+      "commit": "49fac6b519fcc69f4825d6a4c7cc2b8b6c3c0771",
+      "end_column": 49,
+      "end_line": 567,
+      "line_sha256": "60ccb19100e0aa40de4e9bc35f572af56f249ffc6dbc1cb1c331de94666f647f",
+      "path": "cloud-engineering-connector/platform-admission-scheduler/cloudflare-test/intent-queue.test.js",
+      "rationale": "Synthetic Scheduler crash-loop idempotency fixture line 567 (49fac6b5).",
+      "rule_id": "generic-api-key",
+      "start_column": 7,
+      "start_line": 567,
+      "allowlist_entry_sha256": "85a6c95e3ba792814fef74ed69f4a807357ef19a699c49b56156be0d41441583"
+    },
+    {
+      "blob_oid": "298cde7a8995f6abd531923d749c2cf86dd07917",
+      "blob_sha256": "1f297d7d1953d618cb61af2a45438f3c9bce6415014ced764e5ce41173ed8a3e",
+      "category": "deterministic_test_identifier",
+      "commit": "5a750037bc1bec098184b7890f66b407582b94d8",
+      "end_column": 67,
+      "end_line": 397,
+      "line_sha256": "d55f6be15a425a3379120fe2c6a0f306de08a1d80c1bfbd4f32ffc7f7a32b3bf",
+      "path": "cloud-engineering-connector/cloudflare-test/orchestrator-owner-command.test.js",
+      "rationale": "Historical Owner command idempotency fixture line 397 (5a750037).",
+      "rule_id": "generic-api-key",
+      "start_column": 12,
+      "start_line": 397,
+      "allowlist_entry_sha256": "f84004a48e14aaeea566bfe3db16e4861657690abbdfd5d15193582e517b784f"
+    },
+    {
+      "blob_oid": "298cde7a8995f6abd531923d749c2cf86dd07917",
+      "blob_sha256": "1f297d7d1953d618cb61af2a45438f3c9bce6415014ced764e5ce41173ed8a3e",
+      "category": "deterministic_test_identifier",
+      "commit": "5a750037bc1bec098184b7890f66b407582b94d8",
+      "end_column": 56,
+      "end_line": 516,
+      "line_sha256": "e119e38f24f0568d938ba32207c85c72e7ff0e784ba3a9d8d8eb4011ff859287",
+      "path": "cloud-engineering-connector/cloudflare-test/orchestrator-owner-command.test.js",
+      "rationale": "Historical Owner command idempotency fixture line 516 (5a750037).",
+      "rule_id": "generic-api-key",
+      "start_column": 8,
+      "start_line": 516,
+      "allowlist_entry_sha256": "b7ca361ac2e4d3ad9948f978616ec5282cbdfb647a5526fe1eba3458ec87d1aa"
+    },
+    {
+      "blob_oid": "40aa7967324607ecb7fe1a0a48e0bdcfb96b39e3",
+      "blob_sha256": "e5b20c6e11dcb911014e128237c961991f8bd8e57fed37b013c1401d1e28b013",
+      "category": "synthetic_or_test_metadata",
+      "commit": "61b8d4cbab25414695f51fc1569b9e7f2155f003",
+      "end_column": 42,
+      "end_line": 11,
+      "line_sha256": "ddcb1b69e6c650da335379d7786429a4ecd696ab2dc2cce91a2e12849fec7a07",
+      "path": "security/tests/test_gitleaks_allowlist_behavior.sh",
+      "rationale": "Synthetic Gitleaks test marker line 11 (61b8d4cb).",
+      "rule_id": "generic-api-key",
+      "start_column": 2,
+      "start_line": 11,
+      "allowlist_entry_sha256": "36a7d22255d3f6bcf48b7f1bf0fdf490d68ee544bca2a13d7b5b12e1418347f9"
+    },
+    {
+      "blob_oid": "64229c8e655d6e2141941400935c7294f521198d",
+      "blob_sha256": "3a603caeed400833a85740cca40aeb75d9a350045d67b2b9cdb90755f0e65055",
+      "category": "deterministic_test_identifier",
+      "commit": "75ca4409487e887279b45b66563c346015ce2342",
+      "end_column": 62,
+      "end_line": 1260,
+      "line_sha256": "be3bdfdaecaec107b255e33c526169f6b4bc1cc07cd4657130d5c19bee219211",
+      "path": "cloud-engineering-connector/cloudflare-test/orchestrator-owner-command.test.js",
+      "rationale": "Historical Owner command idempotency fixture line 1260 (75ca4409).",
+      "rule_id": "generic-api-key",
+      "start_column": 12,
+      "start_line": 1260,
+      "allowlist_entry_sha256": "84c47cc8c6ec3e182f8ca65a191e7be0b272cfa1340bc70cdd78ce832e7cb65f"
+    },
+    {
+      "blob_oid": "a0ade422cdbd17919653f788855de1315004bc77",
+      "blob_sha256": "25014707f948fbbb0fcb4956e393e11de30f7f2ad31fb7f8b4ddd94e07fab204",
+      "category": "deterministic_test_identifier",
+      "commit": "93214555f5aa752a670c1c7c9a6d5f7b58f41cdf",
+      "end_column": 50,
+      "end_line": 516,
+      "line_sha256": "0a12173e9eb5a77634b03cb02bf5a64ef15d2bca4eeafc2f3aa9887dad835682",
+      "path": "cloud-engineering-connector/cloudflare-test/orchestrator-owner-command.test.js",
+      "rationale": "Historical Owner command idempotency fixture line 516 (93214555).",
+      "rule_id": "generic-api-key",
+      "start_column": 7,
+      "start_line": 516,
+      "allowlist_entry_sha256": "f49087260e073aeeef1fd78634eeb89bf54710ef198a7e54ede7821b51c82e70"
+    },
+    {
+      "blob_oid": "b92ddc0dd16930e849d5e97310980509040a092b",
+      "blob_sha256": "380163c665fd057c0d46168347bec58526c640c28fb766719d19fd04521ae449",
+      "category": "code_metadata",
+      "commit": "95910c4e8fce4906359eda2593573464c79f88ea",
+      "end_column": 68,
+      "end_line": 222,
+      "line_sha256": "bb086c8e9c56233bcf0cea127421d169583a3a11e3409a02d24356e0aa3a62fa",
+      "path": "cloud-engineering-connector/identity/tenant-directory-signer-assertion.js",
+      "rationale": "Non-secret claim-key selector code line 222 (95910c4e).",
+      "rule_id": "generic-api-key",
+      "start_column": 39,
+      "start_line": 222,
+      "allowlist_entry_sha256": "65ac830300c898662d2f7fc6faf624b44f3cb56fcf153c14abeabcba09993c52"
+    },
+    {
+      "blob_oid": "a0ade422cdbd17919653f788855de1315004bc77",
+      "blob_sha256": "25014707f948fbbb0fcb4956e393e11de30f7f2ad31fb7f8b4ddd94e07fab204",
+      "category": "deterministic_test_identifier",
+      "commit": "a5f3a65dbe8e41d09c5d23131beca4eb73342fb2",
+      "end_column": 50,
+      "end_line": 516,
+      "line_sha256": "0a12173e9eb5a77634b03cb02bf5a64ef15d2bca4eeafc2f3aa9887dad835682",
+      "path": "cloud-engineering-connector/cloudflare-test/orchestrator-owner-command.test.js",
+      "rationale": "Historical Owner command idempotency fixture line 516 (a5f3a65d).",
+      "rule_id": "generic-api-key",
+      "start_column": 7,
+      "start_line": 516,
+      "allowlist_entry_sha256": "58d4b3516fc42e47889c5b60046dc7f909b93e325de603c09a917e27736ef165"
+    },
+    {
+      "blob_oid": "d7d4e84aede569566da7442a0343bc1b3758bb13",
+      "blob_sha256": "695a1e0139c1853872e99347f59e291e9e698c50246b4b0589b9696edc399ddc",
+      "category": "synthetic_or_test_metadata",
+      "commit": "ab525a63948822e195cc74f63c3a6b4340f705db",
+      "end_column": 72,
+      "end_line": 1805,
+      "line_sha256": "fa119713995623454f01c125dd33078486732be20f145fe1a03cc317a3bace2e",
+      "path": "tools/9router-review/review.test.mjs",
+      "rationale": "Synthetic Router previous-marker key in historical rotation test line 1805 (ab525a63).",
+      "rule_id": "generic-api-key",
+      "start_column": 10,
+      "start_line": 1805,
+      "allowlist_entry_sha256": "2e3ce330a569f4ed885b3985186b4f8c0d0e27f0d8febfd08bf0a424b3466acd"
+    },
+    {
+      "blob_oid": "d69820bbdb5162d950bdc1c63d13a71f577eca9f",
+      "blob_sha256": "f32c25b3a8408ed4119d0a0ee8750da2823ce7b2f7b320d28ddd47643b4d7697",
+      "category": "deterministic_test_identifier",
+      "commit": "b12a3e068c8cba44039cf478f174814fc1d8f6b5",
+      "end_column": 56,
+      "end_line": 516,
+      "line_sha256": "e119e38f24f0568d938ba32207c85c72e7ff0e784ba3a9d8d8eb4011ff859287",
+      "path": "cloud-engineering-connector/cloudflare-test/orchestrator-owner-command.test.js",
+      "rationale": "Historical Owner command idempotency fixture line 516 (b12a3e06).",
+      "rule_id": "generic-api-key",
+      "start_column": 8,
+      "start_line": 516,
+      "allowlist_entry_sha256": "e7ea6e1ac3ae540f3aa0bc3951b5f12722207adccbcf02eb9a53f31a8599b31c"
+    },
+    {
+      "blob_oid": "781c6bd0dca7b0cd4d4911ea94bfa34084923c62",
+      "blob_sha256": "8b7e7ab0eaf5517b756b7ac7d31af13141e4abe1f9cf1928a84753a78b38e5dc",
+      "category": "synthetic_or_test_metadata",
+      "commit": "b571508615f5527871083100ec08c68d764e88fe",
+      "end_column": 145,
+      "end_line": 259,
+      "line_sha256": "70738bf228ca3c9f68e772f60afed089c9c1281e799da1e8a7fecafc237c6fe1",
+      "path": "security/tests/test_gitleaks_allowlist_integrity.py",
+      "rationale": "Synthetic Scheduler idempotency test inventory line 259 (b5715086).",
+      "rule_id": "generic-api-key",
+      "start_column": 90,
+      "start_line": 259,
+      "allowlist_entry_sha256": "7458d017befc8d6a7af88e9da0bab128ed61769cc9b9092f7e8814a9f4cd85fc"
+    },
+    {
+      "blob_oid": "781c6bd0dca7b0cd4d4911ea94bfa34084923c62",
+      "blob_sha256": "8b7e7ab0eaf5517b756b7ac7d31af13141e4abe1f9cf1928a84753a78b38e5dc",
+      "category": "synthetic_or_test_metadata",
+      "commit": "b571508615f5527871083100ec08c68d764e88fe",
+      "end_column": 152,
+      "end_line": 260,
+      "line_sha256": "d99d079963ab63b855e11de303036b7c09a8c18768cadde37e4fe4576f5e1bdc",
+      "path": "security/tests/test_gitleaks_allowlist_integrity.py",
+      "rationale": "Synthetic Scheduler idempotency test inventory line 260 (b5715086).",
+      "rule_id": "generic-api-key",
+      "start_column": 97,
+      "start_line": 260,
+      "allowlist_entry_sha256": "37fe4c6ee64a0ea61acac5e4a50daec8505e945941e979e2a719967b4f1e4ea1"
+    },
+    {
+      "blob_oid": "781c6bd0dca7b0cd4d4911ea94bfa34084923c62",
+      "blob_sha256": "8b7e7ab0eaf5517b756b7ac7d31af13141e4abe1f9cf1928a84753a78b38e5dc",
+      "category": "synthetic_or_test_metadata",
+      "commit": "b571508615f5527871083100ec08c68d764e88fe",
+      "end_column": 160,
+      "end_line": 261,
+      "line_sha256": "34eb3f75cefcceffc2a53a71e545ed77f5e6e98fb6ceb5b0662e55c5991ceee9",
+      "path": "security/tests/test_gitleaks_allowlist_integrity.py",
+      "rationale": "Synthetic Scheduler forged-intake test inventory line 261 (b5715086).",
+      "rule_id": "generic-api-key",
+      "start_column": 105,
+      "start_line": 261,
+      "allowlist_entry_sha256": "227665a4c0b16e9bd70a42d07d5a43aa5f0bf780dffaf7cbaeebd14eeb6fcbe6"
+    },
+    {
+      "blob_oid": "396f88989023405f636700ee134d5b887e46c022",
+      "blob_sha256": "0b9d4940b29f03cd969a5fa66e1e7b9dd126e22c0a88ec8dac4ed2be847636fe",
+      "category": "synthetic_or_test_metadata",
+      "commit": "da274eb8ed472c543465205384df0572f37f6c0f",
+      "end_column": 47,
+      "end_line": 118,
+      "line_sha256": "e293ca40760370559ab3ce8d73664bb6582d3178fd92d71d5209d186c281cadf",
+      "path": "cloud-engineering-connector/test/platform-admission-scheduler.test.js",
+      "rationale": "Synthetic Scheduler idempotency test value line 118 (da274eb8).",
+      "rule_id": "generic-api-key",
+      "start_column": 10,
+      "start_line": 118,
+      "allowlist_entry_sha256": "fff88f5c26de376829371e7001f5d8090f55f106203f2632657061022d477966"
+    },
+    {
+      "blob_oid": "396f88989023405f636700ee134d5b887e46c022",
+      "blob_sha256": "0b9d4940b29f03cd969a5fa66e1e7b9dd126e22c0a88ec8dac4ed2be847636fe",
+      "category": "synthetic_or_test_metadata",
+      "commit": "da274eb8ed472c543465205384df0572f37f6c0f",
+      "end_column": 53,
+      "end_line": 160,
+      "line_sha256": "be3bd71ecf15b36014425281f104375d28b0f404a46d16fcd86ee32c72f0fd38",
+      "path": "cloud-engineering-connector/test/platform-admission-scheduler.test.js",
+      "rationale": "Synthetic Scheduler fetch idempotency test value line 160 (da274eb8).",
+      "rule_id": "generic-api-key",
+      "start_column": 10,
+      "start_line": 160,
+      "allowlist_entry_sha256": "1afc25dfd61996c6af6dabd068f5e64df20f1fbe0ac0f4722b5d496b1e338c34"
+    },
+    {
+      "blob_oid": "396f88989023405f636700ee134d5b887e46c022",
+      "blob_sha256": "0b9d4940b29f03cd969a5fa66e1e7b9dd126e22c0a88ec8dac4ed2be847636fe",
+      "category": "synthetic_or_test_metadata",
+      "commit": "da274eb8ed472c543465205384df0572f37f6c0f",
+      "end_column": 54,
+      "end_line": 181,
+      "line_sha256": "a5c895d6bfe86068fd0950c52d45750a5188392ab8c146ba97f7e7d2dfebc266",
+      "path": "cloud-engineering-connector/test/platform-admission-scheduler.test.js",
+      "rationale": "Synthetic Scheduler forged-intake idempotency test value line 181 (da274eb8).",
+      "rule_id": "generic-api-key",
+      "start_column": 10,
+      "start_line": 181,
+      "allowlist_entry_sha256": "74c8c2c9fb307caea408268f601e82389efbf3620ec25963b2a9a5f96304b8d9"
+    },
+    {
+      "blob_oid": "8a8be274d9380f47196c158e6b109cbb48a0eba6",
+      "blob_sha256": "a4acd90a90e3624b953607d958dff364701483f9140bb8743a477b05811c85c2",
+      "category": "public_metadata",
+      "commit": "e06a5cc6de17c3538916b687939899aa3e0b7915",
+      "end_column": 80,
+      "end_line": 192,
+      "line_sha256": "baaa4d249c9d3df7d1d49192e5d7b80d8bd7ceadf6eca5dc8a66346bcffaeaca",
+      "path": "cloud-engineering-connector/staging-release-contract.js",
+      "rationale": "Public Staging OAuth KV namespace ID in historical release contract line 192 (e06a5cc6).",
+      "rule_id": "generic-api-key",
+      "start_column": 15,
+      "start_line": 192,
+      "allowlist_entry_sha256": "2cb7300552e96f08e95d46c58aa5747a7a6eb8b479ef1a4dbdd2f4e1b9004c0d"
+    }
+  ],
+  "scan_head_sha": "d723d9de9e8fbcb52fa1bc9774e4380bcef01b0a",
+  "scanner_version": "8.30.1",
+  "schema_version": 1,
+  "scan_refs": [
+    {
+      "ref": "refs/heads/security/gitleaks-historical-adjudication-20261210",
+      "commit": "37dbcd4cbc4bef42067abfe4ef5d3066fc71e259"
+    },
+    {
+      "ref": "refs/heads/security/gitleaks-proof-engine-20261210",
+      "commit": "d723d9de9e8fbcb52fa1bc9774e4380bcef01b0a"
+    },
+    {
+      "ref": "refs/heads/security/security-gate-b02b-hmac-20261210",
+      "commit": "0f4d23d2bf3bf11d586b26c9828c6d55b4e6d7fe"
+    },
+    {
+      "ref": "refs/remotes/origin/architecture/multi-tenant-reference-architecture-v1-2026-11-08",
+      "commit": "401df223a28d5e6e623599db41f5e956f5892dda"
+    },
+    {
+      "ref": "refs/remotes/origin/assistant/2026-10-29-public-readonly-rate-limit",
+      "commit": "721e0243ec979be12efd672907e026569ac98850"
+    },
+    {
+      "ref": "refs/remotes/origin/assistant/acknowledge-modern-http-notifications-2026-10-28",
+      "commit": "45ee07a45da70dda8dd8629feb6f315f45ce31b6"
+    },
+    {
+      "ref": "refs/remotes/origin/assistant/add-origin-safe-mcp-cors-2026-10-28",
+      "commit": "9941f8c7c4b6eb045fd8fd04f47188c2c443f0d6"
+    },
+    {
+      "ref": "refs/remotes/origin/assistant/allow-unknown-subscription-extension-filters-2026-10-28",
+      "commit": "da1dc204013f574ab8f2d7ac970e99c7162c677b"
+    },
+    {
+      "ref": "refs/remotes/origin/assistant/architecture-analyzer-on-durable-write-control-2026-11-02",
+      "commit": "c4f3429bf0843e5118e3d308d78592fddec50aad"
+    },
+    {
+      "ref": "refs/remotes/origin/assistant/base-branch-guard-2026-10-27",
+      "commit": "ec8e157057fd69e00823e9b65ef9a68ba6bde6cf"
+    },
+    {
+      "ref": "refs/remotes/origin/assistant/bound-all-github-api-responses-2026-10-28",
+      "commit": "9835f8b1c25d43efdf81afa0caf40629d28946f1"
+    },
+    {
+      "ref": "refs/remotes/origin/assistant/bound-all-github-api-responses-v2-2026-10-28",
+      "commit": "153ce4ff7c25db667c5c842a43df5a027dc2397f"
+    },
+    {
+      "ref": "refs/remotes/origin/assistant/close-empty-modern-subscriptions-2026-10-29",
+      "commit": "5913bcd4944bd65036ad89e6d3e606d7621518d9"
+    },
+    {
+      "ref": "refs/remotes/origin/assistant/discover-all-supported-versions-2026-10-28",
+      "commit": "eafee6500d43cc9cd22c120e24f670b3096db26b"
+    },
+    {
+      "ref": "refs/remotes/origin/assistant/docs-protocol-scope-2026-10-28",
+      "commit": "ae17f0fc61c8eb5499541ec593e4601a3dff5696"
+    },
+    {
+      "ref": "refs/remotes/origin/assistant/durable-write-control-2026-10-30",
+      "commit": "3e1bfb9b52857b23798b9d464567dd434a9357a4"
+    },
+    {
+      "ref": "refs/remotes/origin/assistant/enforce-mcp-request-id-rules-all-eras-2026-10-28",
+      "commit": "d40a68f0df8b0f1a3d0eb0084a5a857fa484ee07"
+    },
+    {
+      "ref": "refs/remotes/origin/assistant/evidence-architecture-analyzer-2026-10-31",
+      "commit": "e9e2205f9fe18d0ac51ac67405ba3056788c84dd"
+    },
+    {
+      "ref": "refs/remotes/origin/assistant/explicit-public-readonly-2026-10-27",
+      "commit": "7b72d676aafc68824ef84012f42436428e0e3047"
+    },
+    {
+      "ref": "refs/remotes/origin/assistant/fix-github-token-diagnostic-2026-10-28",
+      "commit": "989ab85e3d4f851d4c1d0c2d550891ab47ca2b86"
+    },
+    {
+      "ref": "refs/remotes/origin/assistant/fix-integrated-mcp-regressions-2026-10-28",
+      "commit": "1d1a8a86dbe6f1a9785bd2bb4fc18f61df1a463d"
+    },
+    {
+      "ref": "refs/remotes/origin/assistant/fix-malformed-modern-version-fallback-2026-10-28",
+      "commit": "4ec51923066fca462bff0908b0e7ae69eeff6563"
+    },
+    {
+      "ref": "refs/remotes/origin/assistant/fix-modern-notification-validation-2026-10-28",
+      "commit": "a5b38ccb8a9bc86aa1e12856ff5628191fe72381"
+    },
+    {
+      "ref": "refs/remotes/origin/assistant/fix-notification-version-routing-2026-10-28",
+      "commit": "65c389051a3bc4fc54bc2a675ef0e1f1e1dadd48"
+    },
+    {
+      "ref": "refs/remotes/origin/assistant/fix-readonly-mcp-2026-10-27",
+      "commit": "c2d6c729f36ce12b000d2cf86aa1f4496e53758b"
+    },
+    {
+      "ref": "refs/remotes/origin/assistant/fix-unsupported-task-routing-headers-2026-10-28",
+      "commit": "3a5da20742ef1b17eeb93b0641ea2f811f472add"
+    },
+    {
+      "ref": "refs/remotes/origin/assistant/hardening-base-and-body-2026-10-27",
+      "commit": "fe83d16b40d71244d39dc9efeec46aa3742a958b"
+    },
+    {
+      "ref": "refs/remotes/origin/assistant/integrate-credential-matrix-tests-2026-10-28",
+      "commit": "3bdbae635d5c69bce17ee8aa34f394ad99f75eef"
+    },
+    {
+      "ref": "refs/remotes/origin/assistant/integrate-modern-protocol-and-upstream-bounds-2026-10-28",
+      "commit": "89f4be0e921bf6a03ec8af8ae18ffb25e4bd614b"
+    },
+    {
+      "ref": "refs/remotes/origin/assistant/integrate-response-bounds-into-modern-mcp-2026-10-28",
+      "commit": "e3ed3d2a9577a35dd529d2d5a8d7faf9a7e3e6c6"
+    },
+    {
+      "ref": "refs/remotes/origin/assistant/invalid-modern-meta-error-code-2026-10-28",
+      "commit": "abc6426ac3b9e89faa3b1084376110c64d8cd4f5"
+    },
+    {
+      "ref": "refs/remotes/origin/assistant/legacy-2025-11-25-compat-2026-10-28",
+      "commit": "c56c67d81f449ac9f51d281608c74b1fd5a54464"
+    },
+    {
+      "ref": "refs/remotes/origin/assistant/legacy-http-header-compliance-2026-10-28",
+      "commit": "b1a2301b45a345b18ea2627b97019dd954cb94a3"
+    },
+    {
+      "ref": "refs/remotes/origin/assistant/mcp-console-vertical-slice-2026-10-31",
+      "commit": "62f472888442a7e2482b85ed87313f4cd166305c"
+    },
+    {
+      "ref": "refs/remotes/origin/assistant/mcp-endpoint-method-status-2026-10-28",
+      "commit": "a554624e30e74961d746213d18365864a575f3c3"
+    },
+    {
+      "ref": "refs/remotes/origin/assistant/mcp-notification-response-2026-10-28",
+      "commit": "8abaf69ddb1f0c0632aa8688e41f61eae447e78e"
+    },
+    {
+      "ref": "refs/remotes/origin/assistant/mcp-origin-validation-2026-10-28",
+      "commit": "816af3053e43bfef8ed63b3b32705542f8ee77c2"
+    },
+    {
+      "ref": "refs/remotes/origin/assistant/mcp-readonly-console-2026-10-31",
+      "commit": "86f9e0fc72e0795a7fbe11a485d196ea19c02df0"
+    },
+    {
+      "ref": "refs/remotes/origin/assistant/modern-mcp-era-2026-10-28",
+      "commit": "a7978a5bd40f049ec200b9f42037a601f8cc1e44"
+    },
+    {
+      "ref": "refs/remotes/origin/assistant/modern-subscriptions-listen-2026-10-28",
+      "commit": "9d7e385e3890ba97c99e74f52d4a98f638d56548"
+    },
+    {
+      "ref": "refs/remotes/origin/assistant/modern-task-routing-headers-2026-10-28",
+      "commit": "469978e09ab8057cb37048a36ecb21d0f8db1fe3"
+    },
+    {
+      "ref": "refs/remotes/origin/assistant/normalize-jsonrpc-invalid-params-http-status-2026-10-28",
+      "commit": "e5edf65818c0fc7ef08114c34c5c3352c1e790af"
+    },
+    {
+      "ref": "refs/remotes/origin/assistant/omit-id-in-notification-errors-2026-10-28",
+      "commit": "396fc0a8b7bc6ed4464ad9c0de84e01b9e0d174d"
+    },
+    {
+      "ref": "refs/remotes/origin/assistant/port-architecture-analyzer-to-write-control-2026-11-02",
+      "commit": "647cf07f50d5a770f87706f6cf7df887047631e9"
+    },
+    {
+      "ref": "refs/remotes/origin/assistant/rate-limit-rebased-2026-10-29",
+      "commit": "401a81a01a14bd3e3254e56869f8beb6d33c0f70"
+    },
+    {
+      "ref": "refs/remotes/origin/assistant/reject-conflicting-modern-notification-version-2026-10-28",
+      "commit": "115fb11dd5a2d25eeac63011ff83809db5460a20"
+    },
+    {
+      "ref": "refs/remotes/origin/assistant/reject-invalid-modern-request-ids-2026-10-28",
+      "commit": "08d6f0de5755f44f86bc612a6d1cb4fedc4cf579"
+    },
+    {
+      "ref": "refs/remotes/origin/assistant/reject-malformed-accept-q-parameters-2026-10-28",
+      "commit": "9e3ac3e0d56e2513312029900a65cd66b8de0751"
+    },
+    {
+      "ref": "refs/remotes/origin/assistant/reject-modern-http-cancellation-notifications-2026-10-28",
+      "commit": "b4bf3eca6d394c54dca4ce602f6016547f88e980"
+    },
+    {
+      "ref": "refs/remotes/origin/assistant/reject-modern-http-notifications-2026-10-28",
+      "commit": "f4eb7d9b11ef1252097893b0710b03a95299b2f8"
+    },
+    {
+      "ref": "refs/remotes/origin/assistant/reject-unsafe-jsonrpc-numeric-ids-2026-10-28",
+      "commit": "b7018c022cd5e19a239c6c9c9444674363e991d8"
+    },
+    {
+      "ref": "refs/remotes/origin/assistant/repository-allowlist-2026-10-27",
+      "commit": "c71033e2007c57e2373ca44e76ee117bf31344b0"
+    },
+    {
+      "ref": "refs/remotes/origin/assistant/require-modern-client-capabilities-2026-10-28",
+      "commit": "f314a1f09a222f96345e38d03b8146cb313e7043"
+    },
+    {
+      "ref": "refs/remotes/origin/assistant/return-tool-schema-errors-as-tool-results-2026-10-28",
+      "commit": "140b055c5c8519c85b410f49a26df7839b6a8a50"
+    },
+    {
+      "ref": "refs/remotes/origin/assistant/security-credential-path-guards-2026-10-28",
+      "commit": "a7d97df3aac65b673fe45970c35d7f07209a0121"
+    },
+    {
+      "ref": "refs/remotes/origin/assistant/security-integrated-2026-10-28",
+      "commit": "3dbc11d1e5f53d981e1912966f0365156764190b"
+    },
+    {
+      "ref": "refs/remotes/origin/assistant/security-path-guard-2026-10-27",
+      "commit": "7e7e8e4d961350626897e25780fd0deaae8c9296"
+    },
+    {
+      "ref": "refs/remotes/origin/assistant/security-read-file-bounds-2026-10-28",
+      "commit": "6f63f410686d124b1b422a3c8666c419864c029f"
+    },
+    {
+      "ref": "refs/remotes/origin/assistant/subscription-ack-server-identity-2026-10-28",
+      "commit": "9333611310d6433eb6cda92ec437b587e7eaeaad"
+    },
+    {
+      "ref": "refs/remotes/origin/assistant/tdd-pr168-oversized-envelope-2026-11-07",
+      "commit": "47260207422d39c934c2b5559df467a9172d767a"
+    },
+    {
+      "ref": "refs/remotes/origin/assistant/unified-product-release-candidate-2026-11-02",
+      "commit": "a3d36b90a49b35c51712f0e25d5f7d302175c3cc"
+    },
+    {
+      "ref": "refs/remotes/origin/assistant/validate-accept-quality-values-2026-10-28",
+      "commit": "7d9537ac3db5a8a8830a7f616172e369a944b2b8"
+    },
+    {
+      "ref": "refs/remotes/origin/assistant/validate-mcp-name-safe-header-encoding-2026-10-28",
+      "commit": "4d89247517d2df8769fd8ba02cbeaf065140e88d"
+    },
+    {
+      "ref": "refs/remotes/origin/assistant/validate-modern-id-before-dispatch-2026-10-28",
+      "commit": "a0bf69f989dbafb3f983ec4383138e0b299f80d7"
+    },
+    {
+      "ref": "refs/remotes/origin/assistant/validate-origin-before-method-dispatch-2026-10-28",
+      "commit": "8b0f7b0ce26a33052783f69a92b7a74b6e8754c9"
+    },
+    {
+      "ref": "refs/remotes/origin/assistant/validate-subscription-resource-uris-2026-10-28",
+      "commit": "62544cfab410eb575c58585cfa2c16f6c2eda469"
+    },
+    {
+      "ref": "refs/remotes/origin/audit/cloud-mcp-credential-matrix-2026-10-27",
+      "commit": "78c5696a8e96398d17e68e9e0e55f32cbdcffb00"
+    },
+    {
+      "ref": "refs/remotes/origin/audit/cloudflare-runtime-binding-parity-current-main-2026-12-02",
+      "commit": "6ad7096962238112d8b75700b98f1f6be09362f9"
+    },
+    {
+      "ref": "refs/remotes/origin/audit/cloudflare-runtime-parity-2026-11-24",
+      "commit": "4a0f50c153790ca78066de2da4bcfda4d0afcb37"
+    },
+    {
+      "ref": "refs/remotes/origin/audit/hybrid-admission-hostile-review-2026-11-24",
+      "commit": "4009cdd4929dce6d65ec090630247f3ab24cbdc6"
+    },
+    {
+      "ref": "refs/remotes/origin/audit/master-brain-capability-registry-v1-20261207",
+      "commit": "a178c41863933aec59607d9e4889553adde84662"
+    },
+    {
+      "ref": "refs/remotes/origin/audit/open-pr-lifecycle-census-2026-11-26",
+      "commit": "0d3b78c6e0dd273222433c8704bdf9b65ca5b6d2"
+    },
+    {
+      "ref": "refs/remotes/origin/audit/scheduled-assertion-provenance-2026-11-24",
+      "commit": "9d6317f4fee5c747d801d5f8b1f7d4ed1abc1458"
+    },
+    {
+      "ref": "refs/remotes/origin/audit/scheduler-runtime-reachability-2026-11-24",
+      "commit": "fe90531bdcfa3194101c5e297d9535e1b829436f"
+    },
+    {
+      "ref": "refs/remotes/origin/audit/tenant-directory-ledger-admission-gap-2026-11-24",
+      "commit": "d1e4c8a303716c82fba8ad63a63ddf9f21ee3fa6"
+    },
+    {
+      "ref": "refs/remotes/origin/audit/tenant-registry-hostile-review-20261208",
+      "commit": "398dd25f2f609c55efeaca84e623608cc9b1a009"
+    },
+    {
+      "ref": "refs/remotes/origin/build/deps/connector-vitest5-oauth-wrangler-20261202",
+      "commit": "47a0abc196be1a8cde2ed3d4bb92a6fbe35a10dd"
+    },
+    {
+      "ref": "refs/remotes/origin/ci/ctp-evidence-lab-main-trigger-2026-12-02",
+      "commit": "a432490ba0a21f6d4e9b35171797e8091d3026f6"
+    },
+    {
+      "ref": "refs/remotes/origin/ci/enforce-global-pr-quality-gate-2026-11-09",
+      "commit": "1df0eda9517aa95e11c73eef2f0200597b462173"
+    },
+    {
+      "ref": "refs/remotes/origin/ci/enforce-global-pr-quality-gate-2026-11-09-rebased",
+      "commit": "1a2bc8512b562e35b6cf416cad092b63d6300ed6"
+    },
+    {
+      "ref": "refs/remotes/origin/ci/flake-stress-2026-10-28",
+      "commit": "8cc07dd60e00e77f4584bffbf404c4e4accf48ac"
+    },
+    {
+      "ref": "refs/remotes/origin/codespace-studious-cod-54vg7rg6jj9c4p77",
+      "commit": "6e8f91c8a05c7e0f70921c78e99ad083f0d57742"
+    },
+    {
+      "ref": "refs/remotes/origin/dependabot/github_actions/actions/checkout-7",
+      "commit": "d3f87dbcb07b3312b7ca7d229f667ae0b1b13c9a"
+    },
+    {
+      "ref": "refs/remotes/origin/dependabot/github_actions/actions/configure-pages-6",
+      "commit": "00093db7726ced1b66a0245ae7c9ab8135c00c80"
+    },
+    {
+      "ref": "refs/remotes/origin/dependabot/github_actions/actions/setup-node-7.2.0",
+      "commit": "92f82f017f78ab3085837f923efc8ffa8224e59a"
+    },
+    {
+      "ref": "refs/remotes/origin/dependabot/github_actions/actions/upload-pages-artifact-5",
+      "commit": "f2afef18fcc218323ce1bb40209982a405bd87b8"
+    },
+    {
+      "ref": "refs/remotes/origin/dependabot/npm_and_yarn/cloud-agent/cloud-agent-dependencies-f6a08b1d63",
+      "commit": "835fd2692997296ee1e402ec3327fdeb6a14e3a6"
+    },
+    {
+      "ref": "refs/remotes/origin/dependabot/npm_and_yarn/cloud-engineering-connector/connector-dependencies-10b2b40fab",
+      "commit": "7b67772893f80cd29a897622d5a2d5e29907ddc8"
+    },
+    {
+      "ref": "refs/remotes/origin/design/automated-project-orchestrator-2026-11-04",
+      "commit": "031fb5061ea9e852cf04bb01a8b79a5444ff8ca0"
+    },
+    {
+      "ref": "refs/remotes/origin/design/hybrid-admission-authorization-2026-11-24",
+      "commit": "a72c38dc51c1cf64b8dbf9376a30e2c794a19269"
+    },
+    {
+      "ref": "refs/remotes/origin/design/orchestrator-executor-ab-2026-11-23",
+      "commit": "1ae5cdb8fe96aa7fd1b84185a7bd80eb4d51672b"
+    },
+    {
+      "ref": "refs/remotes/origin/design/outbox-lease-queue-webhook-2026-11-24",
+      "commit": "bd5e7a9f8915c61668cec09d86c49596b2ab7ca2"
+    },
+    {
+      "ref": "refs/remotes/origin/design/owner-github-webhook-control-plane-2026-11-07",
+      "commit": "0b6282fcc1979c8f530115e0a94140170819561c"
+    },
+    {
+      "ref": "refs/remotes/origin/diag/cgroup-delegation-2026-10-31",
+      "commit": "04ee37866898a9634d2cdf4aca10d51232be5944"
+    },
+    {
+      "ref": "refs/remotes/origin/docs/9router-finding-67-implementation-plan",
+      "commit": "260c452ebb0b646af6d52895c8bb71c0638e5ba6"
+    },
+    {
+      "ref": "refs/remotes/origin/docs/9router-finding-67-reconciler-design",
+      "commit": "315908583892527f007409a8cc8064ebafd6ebfc"
+    },
+    {
+      "ref": "refs/remotes/origin/docs/9router-local-bridge-preflight-2026-11-25",
+      "commit": "e07ff3ee1187994b535ffa46126228800097c1bf"
+    },
+    {
+      "ref": "refs/remotes/origin/docs/ai-engineering-handoff-protocol-2026-11-03",
+      "commit": "7ee1dbbc8476a941c0c5959608e00fd33bd1f95a"
+    },
+    {
+      "ref": "refs/remotes/origin/docs/ai-handoff-claude-review-2026-11-04",
+      "commit": "1d09ee8bc0a786c57cfcfd1cc211cb6cae01b02e"
+    },
+    {
+      "ref": "refs/remotes/origin/docs/claim-engine-a-b-c-plan-2026-11-08",
+      "commit": "2ad1b19d5b15f59f5fc56339f934c7b9e0798fb3"
+    },
+    {
+      "ref": "refs/remotes/origin/docs/cloudflare-worker-reconciliation-do-lifecycle-2026-11-17",
+      "commit": "092a00b5533e949c577cf5772cf54c3e7fb6cfb4"
+    },
+    {
+      "ref": "refs/remotes/origin/docs/connector-security-posture",
+      "commit": "0b7ea56fce6543692237baa69b1443df66d077e7"
+    },
+    {
+      "ref": "refs/remotes/origin/docs/correct-orchestrator-queue-activation-boundary-2026-11-07",
+      "commit": "aea78988696d2cac1c6a4947761be928c795f5e6"
+    },
+    {
+      "ref": "refs/remotes/origin/docs/cross-repository-integration-boundary-2026-12-03",
+      "commit": "ca7637fc09becb930cfb9063ec075e4acfdbdfc8"
+    },
+    {
+      "ref": "refs/remotes/origin/docs/egis-001-baseline-2026-12-02",
+      "commit": "877220959fecb8266f7d4f134121a165fc99d582"
+    },
+    {
+      "ref": "refs/remotes/origin/docs/egis-integrated-v1.0.2-adversarial-2026-11-25",
+      "commit": "01b2305c816b91f4fc274cc966281a1f427a4a2b"
+    },
+    {
+      "ref": "refs/remotes/origin/docs/egis-unified-integrity-standard-v1.0.1-2026-11-25",
+      "commit": "2200a2cd5e26e928cf7bb5af5289a4ee8b2c47a7"
+    },
+    {
+      "ref": "refs/remotes/origin/docs/gate2p-contract-v2-draft-2026-11-15",
+      "commit": "cab29063d2700f97a73f1761f4afc0b3534cc61a"
+    },
+    {
+      "ref": "refs/remotes/origin/docs/gitleaks-trusted-workflow-design-20261208",
+      "commit": "2ce74572b4f732af671326df935bbd74399ae7b2"
+    },
+    {
+      "ref": "refs/remotes/origin/docs/keep-vars-consistency-2026-11-07",
+      "commit": "7081d27a3affecfcce4b24de30854faa93c7b02c"
+    },
+    {
+      "ref": "refs/remotes/origin/docs/master-engineering-governance-2026-11-03",
+      "commit": "5a583359e1a2ed6ddb3a4626722ef6674ced6821"
+    },
+    {
+      "ref": "refs/remotes/origin/docs/mcp-release-readiness-audit",
+      "commit": "02bb9ae2e695666c582c1b84acfeecb2d4d0e875"
+    },
+    {
+      "ref": "refs/remotes/origin/docs/reconciliation-clock-contract-main-20261202",
+      "commit": "4cf34b31c90f46b841538aa05e4940657cb1bc4c"
+    },
+    {
+      "ref": "refs/remotes/origin/docs/reconciliation-current-main-audit-refresh-20261203",
+      "commit": "5b964d5e696f6b60dfd1f39a66f4c25f226213f7"
+    },
+    {
+      "ref": "refs/remotes/origin/docs/reconciliation-ed25519-clock-contract-current-main-20261202",
+      "commit": "0604bb9765345fbf8f1788bc02ddb36a76471f9d"
+    },
+    {
+      "ref": "refs/remotes/origin/docs/reconciliation-ed25519-clock-contract-post-merge-20261202",
+      "commit": "2d64ad6a9a4d0499b073bfa4adec957250c142af"
+    },
+    {
+      "ref": "refs/remotes/origin/docs/supply-chain-closeout-2026-11-03",
+      "commit": "9964b655699f9e3125dc5703c4473a9ebafc3613"
+    },
+    {
+      "ref": "refs/remotes/origin/docs/task-completion-review-contract-20261204",
+      "commit": "4581d486e469558abb8b2dbc24c0435cef4f5e53"
+    },
+    {
+      "ref": "refs/remotes/origin/docs/tenant-ledger-admission-gap-current-main-2026-12-02",
+      "commit": "92b919b5b734c0962222bebc3b86c5f035eeb49d"
+    },
+    {
+      "ref": "refs/remotes/origin/docs/tra-current-main-hostile-audit-20261203",
+      "commit": "45e1dfd31150bb12244a79a1e5440c2086876613"
+    },
+    {
+      "ref": "refs/remotes/origin/docs/tra-current-main-hostile-audit-20261203-r2",
+      "commit": "2fedfe7002c22c5608b39c746bf3179bf719a679"
+    },
+    {
+      "ref": "refs/remotes/origin/docs/tra-outbox-audit-current-main-20261203",
+      "commit": "a70c4d84e61303a9ffb7336c9f1799f5d2448a71"
+    },
+    {
+      "ref": "refs/remotes/origin/docs/trusted-reconciliation-authority-design-2026-11-26",
+      "commit": "565514e35b2defd726bf8413b0025a86c9f47efa"
+    },
+    {
+      "ref": "refs/remotes/origin/docs/trusted-security-gate-ab-design-20261209",
+      "commit": "b095fcb53e90f1f63b574ff4b50049310380a823"
+    },
+    {
+      "ref": "refs/remotes/origin/docs/v9-staging-recovery-validation-plan-2026-11-17",
+      "commit": "34b69f336425dd62a5d59d4cac40ba1353360808"
+    },
+    {
+      "ref": "refs/remotes/origin/docs/verdict-update-2026-11-03",
+      "commit": "33b43d2b52a6e54892687227f83cde111c8ae6a4"
+    },
+    {
+      "ref": "refs/remotes/origin/engineering/hardening-v0.2.0",
+      "commit": "29fc4324ee4209b1c8423b8a5d7ae01a05a7c0df"
+    },
+    {
+      "ref": "refs/remotes/origin/experiment/mutant-owner-outbox-publisher-fence-2026-11-23",
+      "commit": "5c2a25801b830dc61fb40e1da2abc0b9ac7cf7b3"
+    },
+    {
+      "ref": "refs/remotes/origin/experiment/orchestrator-receipt-version-fence-mutant-2026-11-23",
+      "commit": "d9960fdeea1059a1565a52b4e0fa512326b42451"
+    },
+    {
+      "ref": "refs/remotes/origin/experiment/release-validation-scheduler-authority-mutant-2026-11-23",
+      "commit": "18dca56b50327a567b6f72b01685fa8845c83dff"
+    },
+    {
+      "ref": "refs/remotes/origin/feat/9router-trusted-manual-bootstrap-2026-11-24",
+      "commit": "59c84265b18fa121350a412902acd769900ceb1c"
+    },
+    {
+      "ref": "refs/remotes/origin/feat/acceptance-evidence-integrated-20261204",
+      "commit": "99bfa267be2cd8f4bfa869d92fe4021095bfc70f"
+    },
+    {
+      "ref": "refs/remotes/origin/feat/atomic-completion-review-request-20261204",
+      "commit": "be7260aab3140e5ecfc9216a7f2d57fa111cf50c"
+    },
+    {
+      "ref": "refs/remotes/origin/feat/atomic-lease-reconciliation-index-20261205",
+      "commit": "f3f9378a13aca31e8117509e47975823b3321752"
+    },
+    {
+      "ref": "refs/remotes/origin/feat/atomic-membership-revocation-fence-20261204",
+      "commit": "5525cd44979b67fc42a3a74575f8a8181c4cd954"
+    },
+    {
+      "ref": "refs/remotes/origin/feat/atomic-review-submission-20261204",
+      "commit": "6be14d4210c0d4fc18a0b987b4ce4b259c813008"
+    },
+    {
+      "ref": "refs/remotes/origin/feat/claim-engine-a-b-c-implementation-2026-11-08",
+      "commit": "904ecfa8e95caf18f5849549246a9ab6a83308b5"
+    },
+    {
+      "ref": "refs/remotes/origin/feat/completion-evidence-verifier-20261204",
+      "commit": "873add1734677fbfe0239f39ad08c5e87d4f5b00"
+    },
+    {
+      "ref": "refs/remotes/origin/feat/coordinated-key-lifecycle-v1",
+      "commit": "f13db7861fec78e19263ab2c0088b089d0944133"
+    },
+    {
+      "ref": "refs/remotes/origin/feat/isolated-review-lease-claim-20261204",
+      "commit": "61c16dc7770aa2dbf1538dfb551a3b799a5ff56f"
+    },
+    {
+      "ref": "refs/remotes/origin/feat/ledger-completion-evidence-attestation-20261204",
+      "commit": "521c09a6209f0ca7dc3298e23ad88eeae1ee7bd0"
+    },
+    {
+      "ref": "refs/remotes/origin/feat/ledger-completion-evidence-enforcement-20261204",
+      "commit": "81ea44aed33d57ceb0dca90541329db204e1270b"
+    },
+    {
+      "ref": "refs/remotes/origin/feat/ledger-completion-evidence-enforcement-rebased-20261204",
+      "commit": "2cd500d647f8dfb38543538cc68e70d76cd8357d"
+    },
+    {
+      "ref": "refs/remotes/origin/feat/ledger-consume-review-auth-reservations-20261204",
+      "commit": "4f057d0274c15d90cec13b654d63b4654aebe0a3"
+    },
+    {
+      "ref": "refs/remotes/origin/feat/mcp-review-workflow-tools-20261204",
+      "commit": "d473bec41e32dad24c18182de6a909c0aabed167"
+    },
+    {
+      "ref": "refs/remotes/origin/feat/mcp-review-workflow-tools-rebased-20261204",
+      "commit": "ed578fae7290bccdfe5da70a66a82c6025583c9d"
+    },
+    {
+      "ref": "refs/remotes/origin/feat/release-deployment-identity-contract-2026-11-09",
+      "commit": "b5b85b734b8cad3881e42d7914071a3fd8329edd"
+    },
+    {
+      "ref": "refs/remotes/origin/feat/tenant-directory-epochs-current-main-20261202",
+      "commit": "55693c112c71e3fdc8b6389a667fc808edb1ce75"
+    },
+    {
+      "ref": "refs/remotes/origin/feat/tenant-directory-review-auth-reservations-20261204",
+      "commit": "a6aa8ae3a923ea64bfea5ad3e1c7cc4d25208d17"
+    },
+    {
+      "ref": "refs/remotes/origin/feat/tenant-directory-revocation-final-20261206",
+      "commit": "8cf79c819fac274dbcc10c9c0c3302b89032dd8f"
+    },
+    {
+      "ref": "refs/remotes/origin/feat/tenant-directory-revocation-intent-20261204",
+      "commit": "241be44d34dd8cb503e35a680ab0983f60719500"
+    },
+    {
+      "ref": "refs/remotes/origin/feat/tenant-directory-revocation-reconciled-20261206",
+      "commit": "5b4fdcf2b6a6efe5bce67f241de1730886e11da0"
+    },
+    {
+      "ref": "refs/remotes/origin/feat/tenant-review-authorization-reservations-20261204",
+      "commit": "4ff0c0d455f2941acb34c9b0b6afbe9eef64496a"
+    },
+    {
+      "ref": "refs/remotes/origin/feat/wire-release-deployment-identity-2026-11-09",
+      "commit": "8e90b62c0a03019a2492d44ccdcf1382c9663b12"
+    },
+    {
+      "ref": "refs/remotes/origin/feature/9router-abc-provenance",
+      "commit": "813d4b6556e58aa9d8fd5fdfcfb87bc2df908a68"
+    },
+    {
+      "ref": "refs/remotes/origin/feature/admission-queue-capacity-atomic-20261205",
+      "commit": "30f67e0d8fc0e48d398fa46fbc3b6a5e70e78b27"
+    },
+    {
+      "ref": "refs/remotes/origin/feature/audit-record-validation",
+      "commit": "d2699c7fa78c1982c003c1bf31871db61cb7cd79"
+    },
+    {
+      "ref": "refs/remotes/origin/feature/claim-engine-a-b-c-2026-11-08",
+      "commit": "5e0c651003b1b376983cfe1d6b07b420921f8eb6"
+    },
+    {
+      "ref": "refs/remotes/origin/feature/cloud-engineering-connector",
+      "commit": "656ad2278ae6e7ebfa16fd184cf88e81d2f253d7"
+    },
+    {
+      "ref": "refs/remotes/origin/feature/connector-staging-release-20261202",
+      "commit": "e8445f9103a5a9765fb7859e08890f1982d467e3"
+    },
+    {
+      "ref": "refs/remotes/origin/feature/connector-staging-release-current-main-20261202",
+      "commit": "be1e46f24151fd43dcc0b3fc8ffe32b8da06fbc6"
+    },
+    {
+      "ref": "refs/remotes/origin/feature/connector-staging-release-v2-20261202",
+      "commit": "f4e8f1c77143a2b62a1c1d4f29c599f74df29a0c"
+    },
+    {
+      "ref": "refs/remotes/origin/feature/connector-staging-release-v3-20261202",
+      "commit": "f92d030b0044eac30313c74eb9796c734d51ff63"
+    },
+    {
+      "ref": "refs/remotes/origin/feature/connector-staging-release-v4-20261202",
+      "commit": "4af04d5cac1c00043778be3777bf61deb9cc7ada"
+    },
+    {
+      "ref": "refs/remotes/origin/feature/ctp-evidence-demo-current-main",
+      "commit": "781215d8a227ca2db479177dee43b528b9772be7"
+    },
+    {
+      "ref": "refs/remotes/origin/feature/ctp-evidence-demo-public",
+      "commit": "1f4566ca6fbc21eb0b2f9fddb87bee59c92c5e82"
+    },
+    {
+      "ref": "refs/remotes/origin/feature/ctp-execution-provenance",
+      "commit": "dfa0a67086a2ad4f53485c21587c68643a343dc8"
+    },
+    {
+      "ref": "refs/remotes/origin/feature/ctp-high-importance-claims",
+      "commit": "6a680e20abfdcebe8993acd9d13bde2e516a0676"
+    },
+    {
+      "ref": "refs/remotes/origin/feature/evidence-independence-gate",
+      "commit": "51537c23a02599f67172dc67a6cf3c895db41611"
+    },
+    {
+      "ref": "refs/remotes/origin/feature/independent-9router-pr-review",
+      "commit": "d28641c374615c56d85d07ddb8f487ff3f4798f1"
+    },
+    {
+      "ref": "refs/remotes/origin/feature/independent-cloud-agent",
+      "commit": "4867bec7a0d4d7779b98f8e6535dc2d858fca5c1"
+    },
+    {
+      "ref": "refs/remotes/origin/feature/knowledge-hybrid-k1",
+      "commit": "b3ee5bac72f50f819187fa783f5d86c795dc7cfc"
+    },
+    {
+      "ref": "refs/remotes/origin/feature/langfuse-tracing",
+      "commit": "5b94deab1c72a53765f24b2566df1d50b1fafac7"
+    },
+    {
+      "ref": "refs/remotes/origin/feature/ledger-admission-receipt-projection-2026-11-24",
+      "commit": "e8e0b02cbd45dbcb1ec2a04bb011deaad8324cad"
+    },
+    {
+      "ref": "refs/remotes/origin/feature/ledger-claim-admission-receipt-context-20261205",
+      "commit": "fe21e020765eea9b0ae09e5944c82a256ae32211"
+    },
+    {
+      "ref": "refs/remotes/origin/feature/lost-btc-scout",
+      "commit": "be23933724f976ccb63e083e6403b573ac2930d6"
+    },
+    {
+      "ref": "refs/remotes/origin/feature/lost-btc-scout-current-main",
+      "commit": "7588e798a5c3a550249a2d254582c489ff83ef1e"
+    },
+    {
+      "ref": "refs/remotes/origin/feature/master-brain-atomic-dashboard-v1",
+      "commit": "ff5645e6a5c313e4c3fa16fb50c2d9270a4aceab"
+    },
+    {
+      "ref": "refs/remotes/origin/feature/master-brain-cloud-mcp",
+      "commit": "94891f07869ed9037712a764214f341d6fde0397"
+    },
+    {
+      "ref": "refs/remotes/origin/feature/master-brain-hardening",
+      "commit": "d544d59902d5d48cae947c66db7ba25b956facfb"
+    },
+    {
+      "ref": "refs/remotes/origin/feature/option-c-knowledge-store-foundation",
+      "commit": "28dcc39db1ff08aac394ddf7d46e794efd84ad17"
+    },
+    {
+      "ref": "refs/remotes/origin/feature/orchestrator-ed25519-assertion-isolation-2026-11-23",
+      "commit": "f1252255ea6ac84a44ce536fa0f895153a8a72a6"
+    },
+    {
+      "ref": "refs/remotes/origin/feature/orchestrator-fixed-executor-identity-2026-11-23",
+      "commit": "f1252255ea6ac84a44ce536fa0f895153a8a72a6"
+    },
+    {
+      "ref": "refs/remotes/origin/feature/orchestrator-p1-core-2026-11-04",
+      "commit": "460794ed97dcce1c38af9e873733d7ca70c172bd"
+    },
+    {
+      "ref": "refs/remotes/origin/feature/owner-github-webhook-control-plane-2026-11-07",
+      "commit": "15b33ddb9665ac9001fb22f4004da64c49d01661"
+    },
+    {
+      "ref": "refs/remotes/origin/feature/platform-admission-executor-integrated-20261205",
+      "commit": "8e1776aac0cf2fc9649f43b51614e304b355bfe2"
+    },
+    {
+      "ref": "refs/remotes/origin/feature/platform-admission-proof-debug-20261205",
+      "commit": "9f7260f54c5fcf31125fa5da991191ba65064059"
+    },
+    {
+      "ref": "refs/remotes/origin/feature/platform-admission-proof-final-20261205",
+      "commit": "245dec150412c76e3d806e049a2bb2026ca7d2d6"
+    },
+    {
+      "ref": "refs/remotes/origin/feature/platform-admission-proof-final2-20261205",
+      "commit": "9a792869bb039944626b476188b482a7982c4682"
+    },
+    {
+      "ref": "refs/remotes/origin/feature/platform-admission-proof-final3-20261205",
+      "commit": "7b0b138f9df879787a3848d57b0feedd67fa335e"
+    },
+    {
+      "ref": "refs/remotes/origin/feature/platform-admission-proof-green-20261205",
+      "commit": "669fb03c3d7808506978c6fe4b298a83f7fa1e41"
+    },
+    {
+      "ref": "refs/remotes/origin/feature/platform-admission-proof-green2-20261205",
+      "commit": "9b456c2928da51bdb9cac6699baa9d487e5e5bc9"
+    },
+    {
+      "ref": "refs/remotes/origin/feature/platform-admission-proof-tdd-20261205",
+      "commit": "9a792869bb039944626b476188b482a7982c4682"
+    },
+    {
+      "ref": "refs/remotes/origin/feature/platform-admission-proof-verified-20261205",
+      "commit": "245dec150412c76e3d806e049a2bb2026ca7d2d6"
+    },
+    {
+      "ref": "refs/remotes/origin/feature/platform-admission-scheduler-worker-20261205",
+      "commit": "09466508d025ac3cc3ec6558e83f19872274cc3d"
+    },
+    {
+      "ref": "refs/remotes/origin/feature/platform-admission-signer-v1-20261205",
+      "commit": "59436d916c6824fd2e62ee1d1fbefbcf31e37734"
+    },
+    {
+      "ref": "refs/remotes/origin/feature/platform-admission-signer-v1-ci-20261205",
+      "commit": "ca0266e7298ab477503a0c85ddcdbe7158f5d989"
+    },
+    {
+      "ref": "refs/remotes/origin/feature/platform-admission-signer-v1-ci2-20261205",
+      "commit": "ca0266e7298ab477503a0c85ddcdbe7158f5d989"
+    },
+    {
+      "ref": "refs/remotes/origin/feature/platform-openclaw-executor-contract-20261205",
+      "commit": "d109e495e2a8ae3138e254aa9ea6c25677ee4827"
+    },
+    {
+      "ref": "refs/remotes/origin/feature/proof-plane-ctp-planning",
+      "commit": "5ad94cb82a1ef7d819e1002120acc546f5180358"
+    },
+    {
+      "ref": "refs/remotes/origin/feature/reconciliation-probe-port-v21-20261203",
+      "commit": "7ded31e56c88f3a1c6f3b9814b58987d2dfe306a"
+    },
+    {
+      "ref": "refs/remotes/origin/feature/runtime-audit-events",
+      "commit": "1c331041ac32fe9f04ad0950abb7dded3464a206"
+    },
+    {
+      "ref": "refs/remotes/origin/feature/task-admission-grant-current-main-20261202",
+      "commit": "85f4bbcc8d91f920d9d25b35c245557946d69191"
+    },
+    {
+      "ref": "refs/remotes/origin/feature/task-admission-grant-post-reconciliation-20261202",
+      "commit": "0167753be1c834099503beaebac77a42a836af76"
+    },
+    {
+      "ref": "refs/remotes/origin/feature/task-admission-grant-primitive-20261202",
+      "commit": "0f6c32792adf2d92d07fe21eec44b908046355d5"
+    },
+    {
+      "ref": "refs/remotes/origin/feature/tenant-directory-control-plane-20261207",
+      "commit": "c953b6ba5b47048927cd7dc8eb5112607bca5fcb"
+    },
+    {
+      "ref": "refs/remotes/origin/feature/tenant-directory-versioned-authorization-2026-11-24",
+      "commit": "295720ff03b4c9b0818c382871f2fd82117853aa"
+    },
+    {
+      "ref": "refs/remotes/origin/feature/tenant-registry-v1-core-20261208",
+      "commit": "ea6b39dc62f1ee79d7e1428440a2b6dd4296fcd5"
+    },
+    {
+      "ref": "refs/remotes/origin/feature/tenant-scoped-executor-api-20261205",
+      "commit": "4a756d80b529554930c538518bc467ca28b9f065"
+    },
+    {
+      "ref": "refs/remotes/origin/feature/worker-observability-readiness-2026-11-08",
+      "commit": "7642097367ceeec18a488f6188358acbbe27a52a"
+    },
+    {
+      "ref": "refs/remotes/origin/fix/9router-reject-redirects-2026-11-24",
+      "commit": "59c71d9451b04fe13f53c6cb9283039cfe456f60"
+    },
+    {
+      "ref": "refs/remotes/origin/fix/agent-claim-starvation-2026-11-08",
+      "commit": "ac95a7d153b31c95ebec5a4ea28247265ebf66df"
+    },
+    {
+      "ref": "refs/remotes/origin/fix/agent-task-rpc-lease-fencing-2026-11-07",
+      "commit": "65653c357fcd6622179f2421d79a761e5114b073"
+    },
+    {
+      "ref": "refs/remotes/origin/fix/ci-integration-branch-coverage",
+      "commit": "e71dd4d2e46fe797b657e37b1d67ae4ef6e1126e"
+    },
+    {
+      "ref": "refs/remotes/origin/fix/ci-on-release-production",
+      "commit": "8b2f0a2b984844ac163b3e6a03987f869ec10d1a"
+    },
+    {
+      "ref": "refs/remotes/origin/fix/claim-skip-unreconciled-lease-2026-11-07",
+      "commit": "11b28aad22b358ac0afdf1b261bdc41a0b1cb31b"
+    },
+    {
+      "ref": "refs/remotes/origin/fix/cloud-agent-config-observability-2026-11-08",
+      "commit": "be17fe5223b9b8ad78494624a72330d595c4304b"
+    },
+    {
+      "ref": "refs/remotes/origin/fix/cloud-agent-pr103-identity-docs-2026-11-02",
+      "commit": "fcb573577e0b1c50e46e8850afcc6fa35f6c3e42"
+    },
+    {
+      "ref": "refs/remotes/origin/fix/cloud-agent-principal-session-binding-2026-11-02",
+      "commit": "ee2941f86255db5463b682686a182506706831fd"
+    },
+    {
+      "ref": "refs/remotes/origin/fix/cloud-agent-verification-provenance-2026-11-02",
+      "commit": "99529cfc46e52aa38cd721a9086c543b30863814"
+    },
+    {
+      "ref": "refs/remotes/origin/fix/cloud-mcp-missing-github-token-error-2026-10-27",
+      "commit": "5d35d49e3efb7e72b9e545d5157a95b7b981abf5"
+    },
+    {
+      "ref": "refs/remotes/origin/fix/cloudflare-declarative-do-lifecycle-20261202",
+      "commit": "f13c93cadc93b3ce3ce9a81bb9136dbb7f97da0b"
+    },
+    {
+      "ref": "refs/remotes/origin/fix/cloudflare-do-env-binding-contract-20261202",
+      "commit": "e90adee627af9fb2a5397edde21ef2cff070a806"
+    },
+    {
+      "ref": "refs/remotes/origin/fix/consolidate-connector-ci",
+      "commit": "9dc19aacc00bcfb4b3f7a52aa87650eb6ebf4144"
+    },
+    {
+      "ref": "refs/remotes/origin/fix/ctp-runner-test-unique-host-marker-2026-10-28",
+      "commit": "d9babde00061838fa05752687da13a912b3f7237"
+    },
+    {
+      "ref": "refs/remotes/origin/fix/ctp-sandbox-limitations-provenance-2026-11-20",
+      "commit": "9e72b3ebf5859c6d117ebe448500b48e3905f802"
+    },
+    {
+      "ref": "refs/remotes/origin/fix/disk-post-run-check-2026-10-31",
+      "commit": "be262b32f354e63ea62c4b2883911b0e256985c5"
+    },
+    {
+      "ref": "refs/remotes/origin/fix/dlq-controlled-sensitive-rejection-2026-11-07",
+      "commit": "177056afa87ae4c1e2bea449fe3cd9a507d681db"
+    },
+    {
+      "ref": "refs/remotes/origin/fix/durable-operation-retention-117",
+      "commit": "ed08c5d669cb27564a0b19f94d750c88fc85c9fa"
+    },
+    {
+      "ref": "refs/remotes/origin/fix/expired-lease-single-use-assertions-2026-11-07",
+      "commit": "11b28aad22b358ac0afdf1b261bdc41a0b1cb31b"
+    },
+    {
+      "ref": "refs/remotes/origin/fix/fail-closed-expired-lease-reconciliation-2026-11-07",
+      "commit": "2f3131e027d5bcaffcceaf40bb8b5a0368da6260"
+    },
+    {
+      "ref": "refs/remotes/origin/fix/gitleaks-allowlist-168a509-2026-11-09",
+      "commit": "3fb45d9ae943081cc4e8af08d8c3d54145f92c4b"
+    },
+    {
+      "ref": "refs/remotes/origin/fix/gitleaks-finding-path-identity-validation-20261209",
+      "commit": "aa65c6c75a2c1bc62a09104f04c26cc943cba4f1"
+    },
+    {
+      "ref": "refs/remotes/origin/fix/gitleaks-full-coordinate-necessity-20261202",
+      "commit": "43dc53666910b7df20d9320c654d3ba624bb3e2a"
+    },
+    {
+      "ref": "refs/remotes/origin/fix/gitleaks-integration-branch-allowlist-2026-11-07",
+      "commit": "7e9c79652c8e2cf128c5aa708a6db9b58be9d376"
+    },
+    {
+      "ref": "refs/remotes/origin/fix/gitleaks-ledger-fixture-api-key-allowlist-2026-11-07",
+      "commit": "fe10d2d469c8984d481eacc95a31bafedb43c819"
+    },
+    {
+      "ref": "refs/remotes/origin/fix/gitleaks-lossless-toml-serialization-20261202",
+      "commit": "f4782788303e8ff0b90c831d990a34c2c529748e"
+    },
+    {
+      "ref": "refs/remotes/origin/fix/gitleaks-lossless-toml-serialization-v2-20261202",
+      "commit": "acecd0dc2781f497267e4c011eeaf05822aef6a1"
+    },
+    {
+      "ref": "refs/remotes/origin/fix/ledger-task-admission-atomic-v15-20261203",
+      "commit": "b32a6f4a0385a75dc323265b1957dd6fb82b4559"
+    },
+    {
+      "ref": "refs/remotes/origin/fix/lost-btc-scout-decimal-default-2026-11-09",
+      "commit": "1268a9c085f25188fb2f9d034fcfbbc375909fb7"
+    },
+    {
+      "ref": "refs/remotes/origin/fix/master-brain-mcp-lockfile-zod-2026-11-03",
+      "commit": "d8ffb754dbd5742ff410734804e98e5279545f5e"
+    },
+    {
+      "ref": "refs/remotes/origin/fix/mcp-ci-least-privilege-2026-11-03",
+      "commit": "9d9849975ab0a9edc79ffc247395036b8a9caf13"
+    },
+    {
+      "ref": "refs/remotes/origin/fix/mcp-upstream-error-redaction-2026-10-29",
+      "commit": "49e295f92ab1455b5c45aedff9f2ea951b9b2e36"
+    },
+    {
+      "ref": "refs/remotes/origin/fix/mcp-upstream-error-redaction-v2-2026-10-29",
+      "commit": "32e059b52b8bdc644dd1e1114659f5690307a8fa"
+    },
+    {
+      "ref": "refs/remotes/origin/fix/mcp-write-path-and-text-hardening-2026-10-29",
+      "commit": "62248ed65a83fe26f064600b8f2c41da102ac442"
+    },
+    {
+      "ref": "refs/remotes/origin/fix/nonhuman-reviewer-assertion-boundary-20261204",
+      "commit": "2cd9312d5398e0c19a33d6161a974a0cd8259d31"
+    },
+    {
+      "ref": "refs/remotes/origin/fix/orchestrator-effective-worker-timestamps-2026-11-28",
+      "commit": "3edcdaca00844754d7827ee394088dadd8bad195"
+    },
+    {
+      "ref": "refs/remotes/origin/fix/orchestrator-lease-reconciliation-fail-closed-2026-11-07",
+      "commit": "379ce9a9e9de2963c188efcebc3d10f8cdf94905"
+    },
+    {
+      "ref": "refs/remotes/origin/fix/orchestrator-ledger-assertion-consumption-clean-2026-11-07",
+      "commit": "6640857498856007ca5623e233e09648094816c7"
+    },
+    {
+      "ref": "refs/remotes/origin/fix/orchestrator-ledger-assertion-consumption-v2-2026-11-07",
+      "commit": "09e58904fe08eb5ccee227ac7358246b1b7cb412"
+    },
+    {
+      "ref": "refs/remotes/origin/fix/orchestrator-ledger-clock-highwater-20261202",
+      "commit": "809b4987799bdf1d74fa5f47e8b7aa9a2d7d9879"
+    },
+    {
+      "ref": "refs/remotes/origin/fix/orchestrator-ledger-one-time-assertions-2026-11-07",
+      "commit": "6640857498856007ca5623e233e09648094816c7"
+    },
+    {
+      "ref": "refs/remotes/origin/fix/orchestrator-ledger-receipt-jti-consumption-2026-11-07",
+      "commit": "6640857498856007ca5623e233e09648094816c7"
+    },
+    {
+      "ref": "refs/remotes/origin/fix/orchestrator-reconciliation-probe-bounded-v1",
+      "commit": "cfb0ad8af6994e5d1fa13698cc6c1cddbef33325"
+    },
+    {
+      "ref": "refs/remotes/origin/fix/orchestrator-terminal-candidate-claim-2026-11-26",
+      "commit": "c61bccb1d4ec03a1087c5c4a57123b14f1c53799"
+    },
+    {
+      "ref": "refs/remotes/origin/fix/outbox-receipt-atomic-settlement-20261203",
+      "commit": "1ad25b5b08977bee1d6e30a9b306032aa88ac69b"
+    },
+    {
+      "ref": "refs/remotes/origin/fix/owner-webhook-delayed-replay-2026-11-08",
+      "commit": "3a82f49825d329b720041fbffe88d76738a3f74c"
+    },
+    {
+      "ref": "refs/remotes/origin/fix/pages-explicit-site-only-20261202",
+      "commit": "4a4e3439d44ba6836e633f03a69de1b941f2b475"
+    },
+    {
+      "ref": "refs/remotes/origin/fix/pin-actions-to-shas-2026-11-03",
+      "commit": "b4a27c4e795e64d71c810bc017bb37467d779cee"
+    },
+    {
+      "ref": "refs/remotes/origin/fix/pr619-gitleaks-test-fixture-allowlist-20261209",
+      "commit": "01a9013687eca714eef1fca9e8547c641f13b1ba"
+    },
+    {
+      "ref": "refs/remotes/origin/fix/pr96-prototype-safe-principal-rate-limit",
+      "commit": "1d910ec5ab62342703fee82d6afcb83739b53d4e"
+    },
+    {
+      "ref": "refs/remotes/origin/fix/preflight-dlq-auto-provision-2026-11-07",
+      "commit": "233bf99d341c45976a71c8fa58d3191e05a71400"
+    },
+    {
+      "ref": "refs/remotes/origin/fix/production-readonly-preflight-guard-2026-11-07",
+      "commit": "233bf99d341c45976a71c8fa58d3191e05a71400"
+    },
+    {
+      "ref": "refs/remotes/origin/fix/rate-limit-ipv6-prefix-2026-10-30",
+      "commit": "6147c608ac5a95ff6292a7dfe9b7d02d5a0d15db"
+    },
+    {
+      "ref": "refs/remotes/origin/fix/readyz-rate-limit-2026-11-03",
+      "commit": "a5f2c6af8f53694051d9cad7f60ed313ccf9b89b"
+    },
+    {
+      "ref": "refs/remotes/origin/fix/receipt-auth-before-payload-inspection-2026-11-07",
+      "commit": "4f0f8a3be0e4206848d1cfbaf14bc2ccc716eed4"
+    },
+    {
+      "ref": "refs/remotes/origin/fix/receipt-auth-before-payload-inspection-chatgpt-2026-11-07",
+      "commit": "6e73db165936f7f0022e32b20569ab64240815db"
+    },
+    {
+      "ref": "refs/remotes/origin/fix/registry-lock-test-deterministic-2026-10-29",
+      "commit": "b117626c742f61111695d37ddcb4a35751a20158"
+    },
+    {
+      "ref": "refs/remotes/origin/fix/reject-idless-mcp-requests",
+      "commit": "f8ebc92501624ff768e728c35841358210d36205"
+    },
+    {
+      "ref": "refs/remotes/origin/fix/release-check-identity-2026-11-09",
+      "commit": "90a3b6acda1e42fafe571de1de8eda2e6a63a9c2"
+    },
+    {
+      "ref": "refs/remotes/origin/fix/release-gate-exact-check-run-identity-2026-11-09",
+      "commit": "4c80d5a3dce4ab79cfcbe6805c4155260f6ee9c9"
+    },
+    {
+      "ref": "refs/remotes/origin/fix/release-gate-ignore-own-check-2026-11-09",
+      "commit": "c4eb21536d0cda0e6acb148826a4486d904ec680"
+    },
+    {
+      "ref": "refs/remotes/origin/fix/remove-redundant-gitleaks-fixture-allowlist-2026-11-07",
+      "commit": "2fbfc536f13af34adbc33b5efc2a7a55a0d850ed"
+    },
+    {
+      "ref": "refs/remotes/origin/fix/rollback-on-ambiguous-deploy-2026-11-09",
+      "commit": "cde610d0e7e96d3d095e6405df54522b5683f5a4"
+    },
+    {
+      "ref": "refs/remotes/origin/fix/security-merge-resolution-diagnostics-20261202",
+      "commit": "051a4d0ad14381a824c6c8b39c742bc94f64a811"
+    },
+    {
+      "ref": "refs/remotes/origin/fix/security-safe-full-history-finding-diagnostics-20261203",
+      "commit": "16a47731065c3f9513b0bd5ff5f4bdb5059b3fb9"
+    },
+    {
+      "ref": "refs/remotes/origin/fix/sqlite-reservation-concurrency",
+      "commit": "94e4c89e911fab8f81e55cffa702a103a9dd1429"
+    },
+    {
+      "ref": "refs/remotes/origin/fix/staging-exports-lifecycle-preserve-write-control-2026-11-17",
+      "commit": "4b1c03c6fe1eb693e5a7a8a1df87f5b5108309d8"
+    },
+    {
+      "ref": "refs/remotes/origin/fix/staging-merged-commit-approval-2026-11-09",
+      "commit": "3b5d29276a7e3e19fa83c9d0216054ed2dde7077"
+    },
+    {
+      "ref": "refs/remotes/origin/fix/staging-release-declarative-contract-20261202",
+      "commit": "0bc31f7546a82224b32c88c728f7307d6626a5e1"
+    },
+    {
+      "ref": "refs/remotes/origin/fix/tenant-directory-cursor-createdat-contract-20261209",
+      "commit": "9e74463b33e93e9750450ac1ed2a49afc9df9d43"
+    },
+    {
+      "ref": "refs/remotes/origin/fix/tenant-directory-cursor-createdat-contract-20261209-v2",
+      "commit": "131e74bece3ec2993603ba7ff3ac97a3983f05cc"
+    },
+    {
+      "ref": "refs/remotes/origin/fix/tenant-directory-persistence-2026-11-08",
+      "commit": "a3662719b27830bf3fda2931d06eb68027b981ea"
+    },
+    {
+      "ref": "refs/remotes/origin/fix/tenant-directory-reconciliation-cursor-binding-20261209",
+      "commit": "d5efdc8383f4d25047c7299c31fdfcbe3beb43c7"
+    },
+    {
+      "ref": "refs/remotes/origin/fix/tenant-directory-reconciliation-reason-validation-20261209",
+      "commit": "490e2d55eaa11a3af4b857dbce332b215868da58"
+    },
+    {
+      "ref": "refs/remotes/origin/fix/tenant-scoped-claim-backfill-index-2026-11-09",
+      "commit": "e429197b28b4d9067a456957827bf8a3bc2ebcbc"
+    },
+    {
+      "ref": "refs/remotes/origin/fix/trusted-reconciliation-evidence-envelope-20261202",
+      "commit": "56f3a9fada24690e5010daa6c5c62b12449bca74"
+    },
+    {
+      "ref": "refs/remotes/origin/fix/v8-tenant-scope-migration-idempotency-2026-11-10",
+      "commit": "d83b75f80fa225cfbd5f6ecfef4ce136012683c5"
+    },
+    {
+      "ref": "refs/remotes/origin/fix/v9-migration-sql-staging-memory-bound-2026-11-17",
+      "commit": "c4e98608e2b83fd4ad65ea3fdd0213c20fedd5a9"
+    },
+    {
+      "ref": "refs/remotes/origin/fix/v9-reserved-staging-namespace-2026-11-22",
+      "commit": "a48f4fc1162753a1e9dd47eb65812fa5f802be18"
+    },
+    {
+      "ref": "refs/remotes/origin/hardening/audit-require-anchor-2026-10-31",
+      "commit": "df0182a8bcddfba7ee17fca1b827c5e25b4008ed"
+    },
+    {
+      "ref": "refs/remotes/origin/hardening/cloud-production-readiness-2026-11-07",
+      "commit": "0047635ff1bbe89ae7781f1fd412c1a8d5c76092"
+    },
+    {
+      "ref": "refs/remotes/origin/hardening/ctp-min-independent-runs-2026-11-01",
+      "commit": "983c2f020d5536d233aa0c9a2d1970d669227ecb"
+    },
+    {
+      "ref": "refs/remotes/origin/hardening/ctp-min-verifications-2026-11-01",
+      "commit": "c21326ea568ca22f54b7a9c6b254eff0b7becd86"
+    },
+    {
+      "ref": "refs/remotes/origin/hardening/ctp-runner-kernel-enforcement-2026-10-30",
+      "commit": "fbc3015c14c8fb815adbc5bd62818c9164303c32"
+    },
+    {
+      "ref": "refs/remotes/origin/hardening/ctp-runner-resource-watchdog-2026-10-30",
+      "commit": "0dfb7dfd7d4135b89d92df508b3dcea123f0719d"
+    },
+    {
+      "ref": "refs/remotes/origin/hardening/daily-neuron-budget",
+      "commit": "c0f3be179a62985aa9abf67dec8e10b39ba72518"
+    },
+    {
+      "ref": "refs/remotes/origin/hardening/principal-identity-and-rate-limits",
+      "commit": "bacc5fe45a0119acaeb5da1edf857c64dee09847"
+    },
+    {
+      "ref": "refs/remotes/origin/hardening/security-log-require-anchor-2026-11-01",
+      "commit": "04329709e5146d6a1c83dc496202d09e880fb127"
+    },
+    {
+      "ref": "refs/remotes/origin/hardening/session-capability-isolation",
+      "commit": "73c53f0702fa478580c009a343bc95f9b3920cc8"
+    },
+    {
+      "ref": "refs/remotes/origin/implementation/outbox-lease-queue-webhook-2026-11-24",
+      "commit": "f17687c35b444ca25998ca55e263bf688136319e"
+    },
+    {
+      "ref": "refs/remotes/origin/integration/acceptance-contract-current-parent-20261204",
+      "commit": "04c191731ccc414ba913bb5759c0dfb051e02858"
+    },
+    {
+      "ref": "refs/remotes/origin/integration/atomic-integration-v2-20261205",
+      "commit": "606e0676466a033df4ca62a87e282c5a979b184e"
+    },
+    {
+      "ref": "refs/remotes/origin/integration/atomic-reconciliation-from-pr605-20261207",
+      "commit": "69c7464b4bba5a1697ac0f4e409a3b1b9da64530"
+    },
+    {
+      "ref": "refs/remotes/origin/integration/candidate-20261207",
+      "commit": "a41ff5ddc838ec29b89312198a7066c3091adc9e"
+    },
+    {
+      "ref": "refs/remotes/origin/integration/chat-gpt-225-473-20261202",
+      "commit": "21e30c95147dcf47a4f7db1d5250c5757964af32"
+    },
+    {
+      "ref": "refs/remotes/origin/integration/claim-engine-bounded-scan-red-2026-11-09",
+      "commit": "c0356525d383895cec4480df7552d38f90fb8a7a"
+    },
+    {
+      "ref": "refs/remotes/origin/integration/claim-engine-observability-owner-webhook-2026-11-08",
+      "commit": "184faa73ba20d85b97724eafcc7e25adaa10d630"
+    },
+    {
+      "ref": "refs/remotes/origin/integration/claim-engine-red-proof-2026-11-09",
+      "commit": "23b96a1a9905d6f9bae1246b3ea82d35ae956680"
+    },
+    {
+      "ref": "refs/remotes/origin/integration/crypto-scout-current-main-2026-12-02",
+      "commit": "1ada6c3c3036806713b44eb854dc47f91015d03d"
+    },
+    {
+      "ref": "refs/remotes/origin/integration/ctp-evidence-lab-current-main-2026-12-02",
+      "commit": "2ef0f9bf7a40caafbc0cf313a3324afc91a313c4"
+    },
+    {
+      "ref": "refs/remotes/origin/integration/durable-write-control-port",
+      "commit": "da19b50659d4718d81eac9d30a66aa67bcf15408"
+    },
+    {
+      "ref": "refs/remotes/origin/integration/durable-write-control-release",
+      "commit": "5402af7deb2574046f99e1381cd14de571aa3cdb"
+    },
+    {
+      "ref": "refs/remotes/origin/integration/evidence-architecture-analyzer-port",
+      "commit": "843c51b81915840d6d321cc90766da30ad32ae57"
+    },
+    {
+      "ref": "refs/remotes/origin/integration/fix-release-gate-exact-check-run-identity-2026-11-09",
+      "commit": "cddf6fb37befe551f10e9af748a158c28da76bcf"
+    },
+    {
+      "ref": "refs/remotes/origin/integration/master-brain-unification-2026-11-15",
+      "commit": "593ad492ddb350165aa2342b2fdfda66e33ece3c"
+    },
+    {
+      "ref": "refs/remotes/origin/integration/mcp-readonly-console-port",
+      "commit": "f2d33e716959139b39f72e5b44760d919c96ed35"
+    },
+    {
+      "ref": "refs/remotes/origin/integration/merge-claim-engine-2026-11-09",
+      "commit": "51887d85d36ae982c8b82dcd9613446c014ae675"
+    },
+    {
+      "ref": "refs/remotes/origin/integration/merge-delayed-replay-186-2026-11-09",
+      "commit": "4e1b3e4c8bdd28d98444c6d53887689d64ce1665"
+    },
+    {
+      "ref": "refs/remotes/origin/integration/merge-observability-188-2026-11-09",
+      "commit": "42ad13d416ffb8d941d2b12d2c2af4c81074a4d1"
+    },
+    {
+      "ref": "refs/remotes/origin/integration/multi-tenant-migration-2026-11-08",
+      "commit": "08fa3780ae5cdb1e585d217df4df065b132e08b1"
+    },
+    {
+      "ref": "refs/remotes/origin/integration/orchestrator-p0-preflight-2026-11-04",
+      "commit": "6d27509111f99b540fc6bc847c7994f1df3d94ac"
+    },
+    {
+      "ref": "refs/remotes/origin/integration/orchestrator-p1-contracts-2026-11-04",
+      "commit": "409c3321820c4ada9bcc8ffd305704f37852d07d"
+    },
+    {
+      "ref": "refs/remotes/origin/integration/orchestrator-p1-ledger-2026-11-04",
+      "commit": "7dc4896b38dbe2be2539b3173bcb915d9fb9ed25"
+    },
+    {
+      "ref": "refs/remotes/origin/integration/orchestrator-p2-core-2026-11-04",
+      "commit": "33e958c7dbe7f9405b3596e6036d41107f00687b"
+    },
+    {
+      "ref": "refs/remotes/origin/integration/platform-admission-reconciliation-20261207",
+      "commit": "85e6726a075938ee1ae2e32259f0530be615e9c3"
+    },
+    {
+      "ref": "refs/remotes/origin/integration/remaining-prs-2026-11-03",
+      "commit": "3586b9241c696ee021dbc0179dadedee0b59affa"
+    },
+    {
+      "ref": "refs/remotes/origin/integration/security-hardening-stack",
+      "commit": "2dd5b408a20f0f2a79c0fdecfc0e8108a06c527a"
+    },
+    {
+      "ref": "refs/remotes/origin/integration/staging-deploy-pr126-1145b29",
+      "commit": "1ce8eb7fc62432b287004a13c766c8afa170f634"
+    },
+    {
+      "ref": "refs/remotes/origin/integration/staging-durable-object-contract-20261202",
+      "commit": "5ad961face5e02b7f27ba75c7731adff3d00d2a8"
+    },
+    {
+      "ref": "refs/remotes/origin/integration/staging-postdeploy-acceptance-2026-11-02",
+      "commit": "957c583dd8e560a67d72edb5072c21ab3b856fc7"
+    },
+    {
+      "ref": "refs/remotes/origin/integration/staging-postdeploy-acceptance-2026-11-02-2",
+      "commit": "87cf16fd1019a22c43303b36e51676b75c952a2a"
+    },
+    {
+      "ref": "refs/remotes/origin/integration/staging-postdeploy-acceptance-issue-117",
+      "commit": "3f724e7544967c7c5040a736a3cdabe5af876b37"
+    },
+    {
+      "ref": "refs/remotes/origin/integration/staging-postdeploy-acceptance-issue-117-final",
+      "commit": "72b7cd085e3da1cdcc3b37d1dbaa55c00cb41156"
+    },
+    {
+      "ref": "refs/remotes/origin/integration/staging-postdeploy-acceptance-issue-117-final-682f",
+      "commit": "f3b3abab1136a7ade89f27e51e01026a1d3c7689"
+    },
+    {
+      "ref": "refs/remotes/origin/integration/staging-postdeploy-acceptance-issue-117-final-pr120",
+      "commit": "e8fdb99d1a67a76b4b82acb58b3cc1465e22b5a3"
+    },
+    {
+      "ref": "refs/remotes/origin/integration/staging-postdeploy-acceptance-issue-117-final2",
+      "commit": "cd9b571def0cded6f373fc397b5ae38bb2f818a7"
+    },
+    {
+      "ref": "refs/remotes/origin/integration/staging-postdeploy-acceptance-issue-117-pr120",
+      "commit": "c0d2b90aa4817c04ae69fbb2d0a6e1e3d1dc729f"
+    },
+    {
+      "ref": "refs/remotes/origin/integration/staging-postdeploy-acceptance-issue-117-rerun",
+      "commit": "78ab229294784cce8738711ee1d3068fcc409b4d"
+    },
+    {
+      "ref": "refs/remotes/origin/integration/staging-postdeploy-acceptance-issue-117-utf8-pr120",
+      "commit": "213b31afa9593d20ef6bbb625ccdbcf7a6012ace"
+    },
+    {
+      "ref": "refs/remotes/origin/integration/staging-postdeploy-acceptance-issue117-20261102",
+      "commit": "9c14c6aff52ea1e373b774825a35d9d7b1ffd92d"
+    },
+    {
+      "ref": "refs/remotes/origin/integration/staging-postdeploy-acceptance-pr126-2026-11-02",
+      "commit": "72f09cd0dc71d4b69c1c5eae578bc99e986ab667"
+    },
+    {
+      "ref": "refs/remotes/origin/integration/staging-postdeploy-acceptance-pr126-c0bfc33",
+      "commit": "f344995441b3c34cfd9e71a0d52db76ec3a5ec58"
+    },
+    {
+      "ref": "refs/remotes/origin/integration/staging-postdeploy-acceptance-pr126-f9d2c1d",
+      "commit": "9ce5101fa1b3b3250516e6dec99b3a3bdc9645d9"
+    },
+    {
+      "ref": "refs/remotes/origin/integration/staging-postdeploy-acceptance-rebased-2026-11-02",
+      "commit": "1784a1f7247906e260333f945fdd3c3f3afa4bcf"
+    },
+    {
+      "ref": "refs/remotes/origin/integration/staging-release-3f956da7a6b37391b2c7881c6a45d6f72f6e2372",
+      "commit": "3f956da7a6b37391b2c7881c6a45d6f72f6e2372"
+    },
+    {
+      "ref": "refs/remotes/origin/integration/staging-release-42554030315def3541300ec5dcdfd577e71bc56c",
+      "commit": "42554030315def3541300ec5dcdfd577e71bc56c"
+    },
+    {
+      "ref": "refs/remotes/origin/integration/staging-release-8c81d88f4e8958411bd89fae2320f53b66f39fa1",
+      "commit": "8c81d88f4e8958411bd89fae2320f53b66f39fa1"
+    },
+    {
+      "ref": "refs/remotes/origin/integration/staging-release-8fcb434af5def0b5d41529aaeb2f6bcd37fd8e13",
+      "commit": "8fcb434af5def0b5d41529aaeb2f6bcd37fd8e13"
+    },
+    {
+      "ref": "refs/remotes/origin/integration/staging-release-declarative-do-contract-20261202",
+      "commit": "cd312539e024a5e7bf601629a81fcbb830d65a5b"
+    },
+    {
+      "ref": "refs/remotes/origin/integration/tenant-directory-reason-and-gitleaks-baseline-20261209",
+      "commit": "01a9013687eca714eef1fca9e8547c641f13b1ba"
+    },
+    {
+      "ref": "refs/remotes/origin/integration/tenant-directory-registry-outbox-claim-20261210",
+      "commit": "d4d2e4e05c677edfc99714447d3d2d51ddb257ed"
+    },
+    {
+      "ref": "refs/remotes/origin/integration/test-release-gate-same-name-check-2026-11-09",
+      "commit": "fea4a939597e97c0cc8a58ef88e696e4f11bd467"
+    },
+    {
+      "ref": "refs/remotes/origin/integration/unify-main-and-integrated-2026-11-02",
+      "commit": "b312c061c1acc6f43f5dd884f0139b889962de7c"
+    },
+    {
+      "ref": "refs/remotes/origin/main",
+      "commit": "c17d5385a62d2d1ea3be7ff7577b52be7ffafb8b"
+    },
+    {
+      "ref": "refs/remotes/origin/master-brain/integrated",
+      "commit": "a583093dec6119d6d1b4db9a3bf5c2feffdf5d13"
+    },
+    {
+      "ref": "refs/remotes/origin/master-brain/integrated-mvp",
+      "commit": "02d6ced137f75d16f1b063aa8d821f82d2ed0e3d"
+    },
+    {
+      "ref": "refs/remotes/origin/master-brain/planning-baseline",
+      "commit": "b1de3c4d3f83181795b4d9291716f83fbb1f1fe5"
+    },
+    {
+      "ref": "refs/remotes/origin/master-brain/proof-protocol-v0",
+      "commit": "f11ce044664ce464b8742e55053a0a18a4122b97"
+    },
+    {
+      "ref": "refs/remotes/origin/master-brain/review-pr7-pr8-trial",
+      "commit": "806dc61cf86cb87a7c79acfdefee2d607ff686ff"
+    },
+    {
+      "ref": "refs/remotes/origin/mutation/claim-candidate-executor-filter-2026-11-24",
+      "commit": "1027ee7507a0b671b60d9bd22904a8c636aeed95"
+    },
+    {
+      "ref": "refs/remotes/origin/mutation/claim-candidate-state-filter-2026-11-24",
+      "commit": "caf13c11d60758985888c72dc958334b74212de2"
+    },
+    {
+      "ref": "refs/remotes/origin/mutation/claim-candidate-sync-bypass-2026-11-24",
+      "commit": "f4d47febaa31cfba968e8774a0298c892813a319"
+    },
+    {
+      "ref": "refs/remotes/origin/mutation/create-task-agent-round-validation-bypass-2026-11-24",
+      "commit": "10cbb94cb45e0a9e7c37860b65b9128c3793b95a"
+    },
+    {
+      "ref": "refs/remotes/origin/mutation/create-task-assertion-consume-outside-tx-2026-11-24",
+      "commit": "4219ebca3a22387f9a15615b7e40fff47595ca32"
+    },
+    {
+      "ref": "refs/remotes/origin/mutation/create-task-caller-clock-jti-replay-2026-11-24",
+      "commit": "0da498da0e2d91662071d96d52da5922b4b4884e"
+    },
+    {
+      "ref": "refs/remotes/origin/mutation/create-task-global-id-collision-guard-bypass-2026-11-24",
+      "commit": "cf265b0efed08bb2cf650e6d4bd6a4e1e6300b63"
+    },
+    {
+      "ref": "refs/remotes/origin/mutation/create-task-inverted-timestamp-guard-bypass-2026-11-24",
+      "commit": "e17e31d97a77fba6f5fe26e23b05e7a74651461b"
+    },
+    {
+      "ref": "refs/remotes/origin/mutation/create-task-state-domain-guard-bypass-2026-11-24",
+      "commit": "167576daf16b563bdbbca52f52c2214a6504e683"
+    },
+    {
+      "ref": "refs/remotes/origin/mutation/create-task-state-domain-guard-bypass-r2-2026-11-24",
+      "commit": "a84dd52005f05fc8b63c1d6e0e5b868352637ee3"
+    },
+    {
+      "ref": "refs/remotes/origin/mutation/create-task-version-validation-bypass-2026-11-24",
+      "commit": "26bcaaf3fa778aed8ff77ee328b767423ca46f6d"
+    },
+    {
+      "ref": "refs/remotes/origin/mutation/expose-scheduler-create-task-tool-2026-11-24",
+      "commit": "5dd38a619274ab78da997f1c9118030a663266f4"
+    },
+    {
+      "ref": "refs/remotes/origin/mutation/lease-assignee-renewal-guard-2026-11-24",
+      "commit": "df30989b855674ff9f014d9ed8e3bd46630448af"
+    },
+    {
+      "ref": "refs/remotes/origin/mutation/lease-candidate-active-lease-filter-bypass-2026-11-24",
+      "commit": "5155304985c9e9fe10af934fdcc42f2be6e6b9bd"
+    },
+    {
+      "ref": "refs/remotes/origin/mutation/lease-claim-candidate-sync-bypass-2026-11-24",
+      "commit": "3733abc385bbaeee9b3d31ed5f98827583abdce4"
+    },
+    {
+      "ref": "refs/remotes/origin/mutation/lease-release-assignee-guard-2026-11-24",
+      "commit": "5884e739f9722eef2483a512a7cd730b56c5029c"
+    },
+    {
+      "ref": "refs/remotes/origin/mutation/lease-release-candidate-sync-bypass-2026-11-24",
+      "commit": "91e019777271619767593e9fa0b1fbda6fec6639"
+    },
+    {
+      "ref": "refs/remotes/origin/mutation/lease-terminal-renewal-guard-2026-11-24",
+      "commit": "b4cfcbf927a9f0624824e1a56f173d184fec56da"
+    },
+    {
+      "ref": "refs/remotes/origin/mutation/lease-terminalization-atomicity-guard-2026-11-24",
+      "commit": "0935e477307745269ec21a6e92236d935ce33b1e"
+    },
+    {
+      "ref": "refs/remotes/origin/mutation/lease-terminalization-concurrency-guard-2026-11-24",
+      "commit": "5c12989def92208c271704a0409927c9b103318c"
+    },
+    {
+      "ref": "refs/remotes/origin/mutation/lease-transition-assignee-guard-2026-11-24",
+      "commit": "0a44a4930e9a86c73d396cd02bfe885bb6889948"
+    },
+    {
+      "ref": "refs/remotes/origin/mutation/ledger-assertion-eviction-loss-2026-11-24",
+      "commit": "ab820abcf18f0ceb4abacce1fa3775f3d759e65f"
+    },
+    {
+      "ref": "refs/remotes/origin/mutation/ledger-candidate-eviction-loss-2026-11-24",
+      "commit": "3d6872103fd4477dd0aac48b73d05c1cc31f71fb"
+    },
+    {
+      "ref": "refs/remotes/origin/mutation/ledger-eviction-data-loss-2026-11-24",
+      "commit": "e742fc3d3896e1671156bd7d8683fb0edbb7daec"
+    },
+    {
+      "ref": "refs/remotes/origin/mutation/ledger-high-water-return-wall-clock-2026-11-24",
+      "commit": "3ccfe8de0f0a8759c7fb52af53b2609630634f4b"
+    },
+    {
+      "ref": "refs/remotes/origin/mutation/ledger-outbox-eviction-loss-2026-11-24",
+      "commit": "9e656a698ed40023b96072c436f0f9bad0d26012"
+    },
+    {
+      "ref": "refs/remotes/origin/mutation/outbox-receipt-generation-fence-2026-11-24",
+      "commit": "f0a26f19aaf354092d5a94ceaa2304d4b6d820f1"
+    },
+    {
+      "ref": "refs/remotes/origin/mutation/owner-audit-head-guard-bypass-2026-11-24",
+      "commit": "38dcc8d6f4efe9f0d9238db9ba7ac60b18b6d7d5"
+    },
+    {
+      "ref": "refs/remotes/origin/mutation/owner-audit-post-hash-freshness-2026-11-24",
+      "commit": "0e10a927d6a87f33ea04251785f30597c0f4062f"
+    },
+    {
+      "ref": "refs/remotes/origin/mutation/owner-command-receipt-replay-conflict-2026-11-24",
+      "commit": "c203d5b70d18957c509303be4814b11bc0291a63"
+    },
+    {
+      "ref": "refs/remotes/origin/mutation/owner-jti-delivery-scoped-replay-2026-11-24",
+      "commit": "5fccb541eb976c691d54066fd36f8ac3a5c70992"
+    },
+    {
+      "ref": "refs/remotes/origin/mutation/owner-jti-retention-batch-size-2026-11-24",
+      "commit": "99e816971f3d10d352ddc8a47f4c7ec360a3fed1"
+    },
+    {
+      "ref": "refs/remotes/origin/mutation/owner-jti-retention-inclusive-boundary-2026-11-24",
+      "commit": "edd2df6fb23b01c7d25d6e6fa6dae3a82e95e9c2"
+    },
+    {
+      "ref": "refs/remotes/origin/mutation/owner-webhook-body-binding-bypass-2026-11-24",
+      "commit": "af96f9a9fbf1833d1ea2212c43d0c8a33d8e3237"
+    },
+    {
+      "ref": "refs/remotes/origin/mutation/owner-webhook-redelivery-cap-bypass-2026-11-24",
+      "commit": "d64ab57d43bc035603f38e55747ed6a37df6e382"
+    },
+    {
+      "ref": "refs/remotes/origin/mutation/scheduler-claimtask-overgrant-2026-11-24",
+      "commit": "3e626dd8e3b90ebc3b149223e8d1f8e2760ee3a6"
+    },
+    {
+      "ref": "refs/remotes/origin/mutation/scheduler-runtime-callsite-overreach-2026-11-24",
+      "commit": "0707220d2926d955e3a9428d78763888199de288"
+    },
+    {
+      "ref": "refs/remotes/origin/mutation/staging-release-environment-binding-overwrite-2026-11-24",
+      "commit": "77ade022cb11ca869d851b30f74251b3a2e5a018"
+    },
+    {
+      "ref": "refs/remotes/origin/mutation/task-create-idempotency-input-hash-bypass-2026-11-24",
+      "commit": "62c43f3b83b2e35e7d8179e6184cc951b16834d8"
+    },
+    {
+      "ref": "refs/remotes/origin/mutation/task-create-transaction-boundary-bypass-2026-11-24",
+      "commit": "836486716c4ecac46272e8c9493eec1287dda738"
+    },
+    {
+      "ref": "refs/remotes/origin/mutation/task-idempotency-task-id-binding-bypass-2026-11-24",
+      "commit": "40a8da471c74f30b28ba3c0c0882559b79433293"
+    },
+    {
+      "ref": "refs/remotes/origin/mutation/tenant-scoped-task-id-idempotency-bypass-2026-11-24",
+      "commit": "1523f80930037ec999026413fadd4cc395d7fecd"
+    },
+    {
+      "ref": "refs/remotes/origin/ops/centralized-office-workflow-2026-11-04",
+      "commit": "9edcb05e603feebf39063f05cc35a70c12274bd3"
+    },
+    {
+      "ref": "refs/remotes/origin/ops/free-github-monitor-2026-11-03",
+      "commit": "68eb91d9e5a20a8af78372f9d3dddb13cf8badcd"
+    },
+    {
+      "ref": "refs/remotes/origin/perf/orchestrator-claim-single-candidate-2026-11-08",
+      "commit": "27ecf073c7f069b9405e45f29d675759998b5dc6"
+    },
+    {
+      "ref": "refs/remotes/origin/plan/orchestrator-p1-core-2026-11-04",
+      "commit": "0fe33528a91fe99a74c6b198631a06a48f9b5968"
+    },
+    {
+      "ref": "refs/remotes/origin/plan/orchestrator-p1-deterministic-core-2026-11-04",
+      "commit": "afdf2b10f15e3ded46eba7fa2cd35cefca4d9a25"
+    },
+    {
+      "ref": "refs/remotes/origin/plan/orchestrator-p2-github-intake-2026-11-04",
+      "commit": "854509278e3ca557e9c79ff71e1ffaee1c9d30e4"
+    },
+    {
+      "ref": "refs/remotes/origin/plan/orchestrator-p2-github-readonly-intake-2026-11-04",
+      "commit": "460794ed97dcce1c38af9e873733d7ca70c172bd"
+    },
+    {
+      "ref": "refs/remotes/origin/plan/orchestrator-p2b-write-gate-2026-11-04",
+      "commit": "c3ebca27fab8b14147580f4866ce9354dfe94cb2"
+    },
+    {
+      "ref": "refs/remotes/origin/release-candidate/staging-2026-11-04-c3ebca27",
+      "commit": "830df8eec76fbbb53aa7fcf9e3e822b55ab1aabe"
+    },
+    {
+      "ref": "refs/remotes/origin/release-candidate/staging-release-2026-11-04-c3ebca27",
+      "commit": "6d1e9812e37b690c85ced31a524198bfbaa3cf9a"
+    },
+    {
+      "ref": "refs/remotes/origin/release/production",
+      "commit": "656ad2278ae6e7ebfa16fd184cf88e81d2f253d7"
+    },
+    {
+      "ref": "refs/remotes/origin/release/staging-candidate-2-2026-11-09",
+      "commit": "f6d9378ca4ff664b961a39d35c8835110897e907"
+    },
+    {
+      "ref": "refs/remotes/origin/release/staging-candidate-2026-11-03",
+      "commit": "6c2fc77f86f8ee63a9ecf55225103242aa9da713"
+    },
+    {
+      "ref": "refs/remotes/origin/release/staging-candidate-2026-11-03-f3a60d",
+      "commit": "07b82ca8d8fe410002b469f307461d5810ffa774"
+    },
+    {
+      "ref": "refs/remotes/origin/release/staging-candidate-2026-11-09",
+      "commit": "8c81d88f4e8958411bd89fae2320f53b66f39fa1"
+    },
+    {
+      "ref": "refs/remotes/origin/remediation/orchestrator-production-hardening",
+      "commit": "752b3f77c43783d4e455d5deb913ae40bb38f8cb"
+    },
+    {
+      "ref": "refs/remotes/origin/remediation/outbox-full-jitter-2026-11-11",
+      "commit": "e4ef3aa595da39a9f5d2bd4a8201aca86365381d"
+    },
+    {
+      "ref": "refs/remotes/origin/remediation/production-readiness-2026-11-06",
+      "commit": "bf56f7a6a5681e6e227efd022314c29a4a7cb9be"
+    },
+    {
+      "ref": "refs/remotes/origin/remediation/r1-u7-c-source-lock-tests",
+      "commit": "44812693e8217a5caa3655b9c766d14dbc5560b9"
+    },
+    {
+      "ref": "refs/remotes/origin/review/claim-candidate-query-plan-prefix-2026-11-17",
+      "commit": "8dbc86ad55b4531650b321a3c7cb3dac2ff2e8f4"
+    },
+    {
+      "ref": "refs/remotes/origin/review/gate2p-v21-r2-audit-2026-11-15",
+      "commit": "c753e72789dec9edbc880bfef2bc0cb8217b437d"
+    },
+    {
+      "ref": "refs/remotes/origin/review/staging-candidate-2026-11-03",
+      "commit": "bc747dd84fb1fbcb8c8311412825779c4f66052f"
+    },
+    {
+      "ref": "refs/remotes/origin/security/agent-clock-jump-claim-reconciliation-generation-2026-11-24",
+      "commit": "4fd1623945a2afe99f3200c385bfc5a8eb3b94eb"
+    },
+    {
+      "ref": "refs/remotes/origin/security/agent-lease-claim-forward-clock-2026-11-26",
+      "commit": "6bbc2779b55fb582a907dfc25b22f9f13413cf82"
+    },
+    {
+      "ref": "refs/remotes/origin/security/agent-lease-forward-clock-jump-2026-11-24",
+      "commit": "371abb41e47bdd795fc5eeb3607f0e24b7f0ce75"
+    },
+    {
+      "ref": "refs/remotes/origin/security/agent-lease-renewal-clock-rollback-2026-11-24",
+      "commit": "3988e2fbefe1bbdea2c087a33daad2c888b8df7e"
+    },
+    {
+      "ref": "refs/remotes/origin/security/align-durable-object-exports-lifecycle-2026-11-24",
+      "commit": "3de7e15a531ed3dfed52156b774872092aad437a"
+    },
+    {
+      "ref": "refs/remotes/origin/security/allowlist-exact-memory-sync-and-tenant-fixtures-2026-11-09",
+      "commit": "211ce39fb39c5ce58a007c99caec5413f26dcff2"
+    },
+    {
+      "ref": "refs/remotes/origin/security/allowlist-historical-public-signing-metadata-2026-11-17",
+      "commit": "eb26cf450952ca300dee1772961bc24e8ef7eef1"
+    },
+    {
+      "ref": "refs/remotes/origin/security/allowlist-historical-scheduler-test-identifiers-20261209",
+      "commit": "147b93bb239e7740d970bb8f72b05e0608b3b885"
+    },
+    {
+      "ref": "refs/remotes/origin/security/allowlist-public-icu-signing-metadata-main-2026-11-17",
+      "commit": "b8f3454a486dfdc773c56c0f26d6c06847510f83"
+    },
+    {
+      "ref": "refs/remotes/origin/security/b02-dedicated-ledger-red-20261209",
+      "commit": "41cdacde1c0b56ab84edb8180d89fe4f0d0463b7"
+    },
+    {
+      "ref": "refs/remotes/origin/security/co-locate-final-release-gate-and-deploy-2026-11-24",
+      "commit": "60d832106ca7c28088c5e178dbc1f873cbb589d3"
+    },
+    {
+      "ref": "refs/remotes/origin/security/completion-reviewer-authorization-reachability-2026-11-24",
+      "commit": "bd88aa3d0a37fb2d582f9eee4ec7487610fbd3f6"
+    },
+    {
+      "ref": "refs/remotes/origin/security/connector-auth-rate-limit",
+      "commit": "de2131bb8862bacffb1c5d33c06bbdc979c58b89"
+    },
+    {
+      "ref": "refs/remotes/origin/security/consumer-jti-clock-rollback-replay-2026-11-24",
+      "commit": "2c5f42c5c6525e908cf101844883015fc1caeaf8"
+    },
+    {
+      "ref": "refs/remotes/origin/security/consumer-jti-cross-domain-collision-2026-11-24",
+      "commit": "8cce0da34f5f4d322cc5fe304bc8d002adc32f00"
+    },
+    {
+      "ref": "refs/remotes/origin/security/consumer-jti-pretransaction-cancel-fence-2026-11-24",
+      "commit": "c2bd99974848c782692405fd45852e925fc069e0"
+    },
+    {
+      "ref": "refs/remotes/origin/security/consumer-jti-pretransaction-cancel-fence-clean-2026-11-24",
+      "commit": "7654070ef67435120bff1c1cb182eb15e6465d4c"
+    },
+    {
+      "ref": "refs/remotes/origin/security/consumer-jti-retention-boundary-2026-11-24",
+      "commit": "b3106299483e0c80c9a8f4d7ba2463dc1c118eda"
+    },
+    {
+      "ref": "refs/remotes/origin/security/consumer-same-jti-concurrent-replay-2026-11-24",
+      "commit": "c154f85514b0a69acd192767c08c04f55f308ec1"
+    },
+    {
+      "ref": "refs/remotes/origin/security/create-task-assertion-rollback-replay-2026-11-24",
+      "commit": "43ba374fa1d7c26855a1343da53e3cedcf29afb2"
+    },
+    {
+      "ref": "refs/remotes/origin/security/create-task-state-domain-contract-2026-11-24",
+      "commit": "ab9f70048e6f6c4645a45d1dbddf5b35bd370cb0"
+    },
+    {
+      "ref": "refs/remotes/origin/security/create-task-state-domain-contract-base-2026-11-24",
+      "commit": "ab9f70048e6f6c4645a45d1dbddf5b35bd370cb0"
+    },
+    {
+      "ref": "refs/remotes/origin/security/create-task-timestamp-order-contract-2026-11-24",
+      "commit": "36120202848fb29c6d4079d342c069a7f5b1afed"
+    },
+    {
+      "ref": "refs/remotes/origin/security/create-task-version-agent-round-contract-2026-11-24",
+      "commit": "efa7560fb9b188ee1c77ba16efa7e396e209cc81"
+    },
+    {
+      "ref": "refs/remotes/origin/security/deployment-review-actor-correlation-2026-11-24",
+      "commit": "e5fb073db72e1ef038b000259fac36d9e56742e9"
+    },
+    {
+      "ref": "refs/remotes/origin/security/devcontainer-least-privilege",
+      "commit": "e17f7fcff3c215bc602c70c98373281e907dd48d"
+    },
+    {
+      "ref": "refs/remotes/origin/security/devcontainer-unprivileged-integration",
+      "commit": "c46e2dacc9ab246fb9aaa2d432718c7ab46e8ea7"
+    },
+    {
+      "ref": "refs/remotes/origin/security/enforce-release-reviewer-id-allowlist-2026-11-24",
+      "commit": "3a076ff247a98b92989a451823e315cae41dd0a5"
+    },
+    {
+      "ref": "refs/remotes/origin/security/environment-branch-policy-state-disambiguation-2026-11-24",
+      "commit": "9b7b1e77b299c284435cc29c09e2958a4bcd5bd8"
+    },
+    {
+      "ref": "refs/remotes/origin/security/environment-full-posture-census-2026-11-24",
+      "commit": "e9796ebf65731aee1092be4a504560812f34d0b5"
+    },
+    {
+      "ref": "refs/remotes/origin/security/environment-read-only-preflight-2026-11-24",
+      "commit": "afea72c896ec4021360b7251b71c80575b04b1fb"
+    },
+    {
+      "ref": "refs/remotes/origin/security/environment-reviewer-identity-binding-2026-11-24",
+      "commit": "2b9747ec1326d48a0c97ef699954530a08963d99"
+    },
+    {
+      "ref": "refs/remotes/origin/security/experiment-bypass-consumer-jti-concurrent-mutant-2026-11-24",
+      "commit": "b566e62fc79e0b6d7a8651fd49e8ac212b6274fc"
+    },
+    {
+      "ref": "refs/remotes/origin/security/experiment-clock-skew-4s-mutant-2026-11-24",
+      "commit": "bcef23c0860ad322496181b8464f36e5edf1df2f"
+    },
+    {
+      "ref": "refs/remotes/origin/security/experiment-consumed-jti-retention-599s-mutant-2026-11-24",
+      "commit": "24701844b8055d1b9f04f1d4105fc2325c26f163"
+    },
+    {
+      "ref": "refs/remotes/origin/security/experiment-consumer-version-fence-mutant-2026-11-23",
+      "commit": "38575e44b5524883b3e60fd858309c032a7d87c8"
+    },
+    {
+      "ref": "refs/remotes/origin/security/experiment-deterministic-cancel-first-no-task-fence-2026-11-24",
+      "commit": "df555e8b5425a86ec8550626d13ac7a719c6a336"
+    },
+    {
+      "ref": "refs/remotes/origin/security/experiment-deterministic-cancel-first-no-task-fence-mutant-2026-11-24",
+      "commit": "0a6c1fedcbe61bb22f661fae1d860916df4cf986"
+    },
+    {
+      "ref": "refs/remotes/origin/security/experiment-deterministic-receipt-first-ack-mutant-2026-11-24",
+      "commit": "03315f34854bb23c70a9117d1b1461596ed7f34a"
+    },
+    {
+      "ref": "refs/remotes/origin/security/experiment-executor-transaction-expiry-fence-mutant-2026-11-23",
+      "commit": "30913c02ef251b63f3ef44974a0ecf88ecafb8b1"
+    },
+    {
+      "ref": "refs/remotes/origin/security/experiment-fresh-assertion-lease-fence-mutant-2026-11-23",
+      "commit": "7881998f71a47f3b35443c0e43ca1441e159aa52"
+    },
+    {
+      "ref": "refs/remotes/origin/security/experiment-gitleaks-allowlist-canary-pr293-2026-11-23",
+      "commit": "04d76f8fd734eaf4053c86461e1204caf18d9c9c"
+    },
+    {
+      "ref": "refs/remotes/origin/security/experiment-late-publish-completion-fence-mutant-2026-11-24",
+      "commit": "c40a05f46a1b6d6402091ec3f6872b316759ad74"
+    },
+    {
+      "ref": "refs/remotes/origin/security/experiment-ledger-clock-authority-mutant-2026-11-24",
+      "commit": "00379e955547f6957ee7fb552348b17c3c59d3f7"
+    },
+    {
+      "ref": "refs/remotes/origin/security/experiment-outbox-complete-lease-fence-mutant-2026-11-23",
+      "commit": "aa0d2c315cdde60df2c1f80c5448aa5808c036f8"
+    },
+    {
+      "ref": "refs/remotes/origin/security/experiment-outbox-fail-lease-fence-mutant-2026-11-23",
+      "commit": "65097023faf0fbc422142957df2e8e0f65595696"
+    },
+    {
+      "ref": "refs/remotes/origin/security/experiment-outbox-late-ack-lease-fence-mutant-2026-11-23",
+      "commit": "d94656d36e0a5ea9471463d1648803cb16dfa9af"
+    },
+    {
+      "ref": "refs/remotes/origin/security/experiment-outbox-publisher-fence-mutant-2026-11-23",
+      "commit": "d516cf03ac4bb030b847e60b7fc09ccc8226be44"
+    },
+    {
+      "ref": "refs/remotes/origin/security/experiment-owner-cancel-cas-recheck-mutant-2026-11-23",
+      "commit": "1f029aa91e7e29b66fceb7901ad4e8f7cc9093c1"
+    },
+    {
+      "ref": "refs/remotes/origin/security/experiment-owner-cancel-snapshot-cas-mutant-2026-11-23",
+      "commit": "65a255c8cbe812b96b1ea24f01d7c0cf31d48c57"
+    },
+    {
+      "ref": "refs/remotes/origin/security/experiment-owner-outbox-invalidation-mutant-2026-11-23",
+      "commit": "9d683d07b59ebe35bad0222710a55c325ee60fb5"
+    },
+    {
+      "ref": "refs/remotes/origin/security/experiment-owner-snapshot-cas-mutant-2026-11-23",
+      "commit": "8124591f3edb44cde9004c4bb21b08c668484e78"
+    },
+    {
+      "ref": "refs/remotes/origin/security/experiment-owner-snapshot-cas-mutant-semantic-gate-2026-11-23",
+      "commit": "73c4c770ad8691d72729016628c8948a89564174"
+    },
+    {
+      "ref": "refs/remotes/origin/security/experiment-owner-task-cas-mutant-2026-11-23",
+      "commit": "e3c40023f10a70452b0ceea833fb3bea7fc958ff"
+    },
+    {
+      "ref": "refs/remotes/origin/security/experiment-owner-transition-cas-mutant-2026-11-23",
+      "commit": "c93991d9c35ea84399397a5a716c999e1f33a8ec"
+    },
+    {
+      "ref": "refs/remotes/origin/security/experiment-owner-transition-cas-mutant-final-2026-11-23",
+      "commit": "6275b170da7e54466430b869ee697dee6a688ece"
+    },
+    {
+      "ref": "refs/remotes/origin/security/experiment-owner-transition-cas-mutant-v2-2026-11-23",
+      "commit": "9061dd180465a48913078c43550bd2a90fce6617"
+    },
+    {
+      "ref": "refs/remotes/origin/security/experiment-owner-transition-cas-mutant-v3-2026-11-23",
+      "commit": "2205fc28faef1de2375039dd7b99952deba1519a"
+    },
+    {
+      "ref": "refs/remotes/origin/security/experiment-owner-transition-cas-mutant-v4-2026-11-23",
+      "commit": "6fea63024bf56dfa760dc3fefb6160f395fc5faa"
+    },
+    {
+      "ref": "refs/remotes/origin/security/experiment-owner-transition-cas-mutant-v5-2026-11-23",
+      "commit": "93d25e65bac4537af52d7dc4dc8bef2938a4fd3f"
+    },
+    {
+      "ref": "refs/remotes/origin/security/experiment-receipt-digest-equality-mutant-2026-11-24",
+      "commit": "2b37a97fe5314f80b5ba03f3fcff34c29d0018e9"
+    },
+    {
+      "ref": "refs/remotes/origin/security/experiment-receipt-jti-consumption-after-fence-mutant-2026-11-24",
+      "commit": "77b21b7c4f2d4e7a208f7c81208893935e69e911"
+    },
+    {
+      "ref": "refs/remotes/origin/security/experiment-receipt-replay-fence-mutant-2026-11-24",
+      "commit": "a0a64da3a5f46bf439fcddcad3c51e92cfa8853c"
+    },
+    {
+      "ref": "refs/remotes/origin/security/experiment-receipt-task-version-fence-mutant-2026-11-24",
+      "commit": "d03c84071a90a07df736890eb4e633464a3d1e51"
+    },
+    {
+      "ref": "refs/remotes/origin/security/experiment-receipt-version-fence-mutant-2026-11-23",
+      "commit": "e40395b60e120b769b942fab71e2a734b4481258"
+    },
+    {
+      "ref": "refs/remotes/origin/security/experiment-release-validation-scheduler-authority-mutant-2026-11-23",
+      "commit": "bd3667feff34247bb87b768aac3ae188220d29ad"
+    },
+    {
+      "ref": "refs/remotes/origin/security/experiment-renew-only-fresh-assertion-fence-mutant-2026-11-23",
+      "commit": "85fbe089ecace536acd2770fc67e2459eeaa3031"
+    },
+    {
+      "ref": "refs/remotes/origin/security/experiment-scope-jti-to-identity-tuple-mutant-2026-11-24",
+      "commit": "85e9f9c7b4216a9105746d8f570a4cc51afa2c18"
+    },
+    {
+      "ref": "refs/remotes/origin/security/experiment-validating-claimable-state-mutant-2026-11-23",
+      "commit": "5c086e2da1dc2707ad278262cc987dfb80199a66"
+    },
+    {
+      "ref": "refs/remotes/origin/security/experiment-vault-proposal-immutability-mutant-2026-11-23",
+      "commit": "bd91d6b5adde6333a6b3d57d66a40a9766d6bf47"
+    },
+    {
+      "ref": "refs/remotes/origin/security/experiment-worker-clock-floor-rounding-mutant-2026-11-24",
+      "commit": "e508b0bc6b15c0295b228be94975efca4d840ca4"
+    },
+    {
+      "ref": "refs/remotes/origin/security/experiment-worker-clock-skew-six-second-mutant-2026-11-24",
+      "commit": "e9a04faae0221002b91f2d56506cafc61598e310"
+    },
+    {
+      "ref": "refs/remotes/origin/security/experiment-worker-clock-skew-six-second-mutant-rebased-2026-11-24",
+      "commit": "a7066be8096f52df83265ecdf92ed1f8f0bfcfb0"
+    },
+    {
+      "ref": "refs/remotes/origin/security/experiment-worker-clock-skew-six-second-mutant-v2-2026-11-24",
+      "commit": "e3106afd208d9edee10dac378666cbabf795b6ef"
+    },
+    {
+      "ref": "refs/remotes/origin/security/experiment-worker-lease-renewal-fence-mutant-2026-11-23",
+      "commit": "ad491ad6e6f56e79cfc23eb6d5bf71902b1b98ad"
+    },
+    {
+      "ref": "refs/remotes/origin/security/expired-lease-reconciliation-fencing-2026-11-26",
+      "commit": "4ff372d7c51b1e334ec93011dc0f11134a506022"
+    },
+    {
+      "ref": "refs/remotes/origin/security/full-history-allowlist-necessity-20261202",
+      "commit": "f8a545ec93b56c98a5dea7c586602902a43e8f01"
+    },
+    {
+      "ref": "refs/remotes/origin/security/full-history-orchestration-fail-closed-2026-11-26",
+      "commit": "26aba34d06e6ee4b1897228048855c05239de7a2"
+    },
+    {
+      "ref": "refs/remotes/origin/security/full-history-secret-scan",
+      "commit": "aee286ae03dfb4e99b3f0ea9b925bd6034db70ec"
+    },
+    {
+      "ref": "refs/remotes/origin/security/github-environment-protection-runtime-guard-2026-11-24",
+      "commit": "6074aac06d0dc0215a7e54a16b561b6e4eafc138"
+    },
+    {
+      "ref": "refs/remotes/origin/security/gitleaks-allowlist-integrity-2026-11-25",
+      "commit": "be561ac7b6786aea4c9102cbe00d9d4779d7cd45"
+    },
+    {
+      "ref": "refs/remotes/origin/security/gitleaks-allowlist-integrity-atomic-2026-11-25",
+      "commit": "893d0badcb6befe7b694d7dca094d32bbc39b54d"
+    },
+    {
+      "ref": "refs/remotes/origin/security/gitleaks-allowlist-necessity-proof-2026-11-25",
+      "commit": "030845d3128b93b54c5733e73d9fff438cb56151"
+    },
+    {
+      "ref": "refs/remotes/origin/security/gitleaks-allowlist-necessity-proof-integrated-2026-11-25",
+      "commit": "1725ad8453c7d6db05bd1db22016dbb5634e1716"
+    },
+    {
+      "ref": "refs/remotes/origin/security/gitleaks-baseline-findings-20261208",
+      "commit": "25a0be9740dce9efa446c96cde36fee9b5938022"
+    },
+    {
+      "ref": "refs/remotes/origin/security/gitleaks-exact-historical-finding-allowlist-2026-11-23",
+      "commit": "d3d25baa6ef1df8e0d5a2b8417790ea92f2c75a8"
+    },
+    {
+      "ref": "refs/remotes/origin/security/gitleaks-fixture-allowlist-2026-11-07",
+      "commit": "dfd2de7a4f5091f3fa654d367bdeaa9f540b5e2b"
+    },
+    {
+      "ref": "refs/remotes/origin/security/gitleaks-full-history-argv-contract-20261208",
+      "commit": "7e9f5d0db30dd32255bbe5afc58fb87548880ed3"
+    },
+    {
+      "ref": "refs/remotes/origin/security/gitleaks-memory-sync-fixture-allowlist-2026-11-09",
+      "commit": "62c4a0daab1e472895a2372685cd6527339e6758"
+    },
+    {
+      "ref": "refs/remotes/origin/security/gitleaks-merge-resolution-characterization-20261202",
+      "commit": "ac20921ff6835f5f8fef7e9d43015d4ca2aab85a"
+    },
+    {
+      "ref": "refs/remotes/origin/security/gitleaks-necessity-matrix-pr611-20261208",
+      "commit": "a3785d4e3b03fd5deef63e6d4e930590def8664a"
+    },
+    {
+      "ref": "refs/remotes/origin/security/gitleaks-necessity-matrix-pr613-20261208",
+      "commit": "954ee26097d115cd079ffdfa2677a28d42035122"
+    },
+    {
+      "ref": "refs/remotes/origin/security/gitleaks-necessity-matrix-pr619-20261209",
+      "commit": "da24576e3d25c1d3999a2b0d1fd74ad55da5fb5a"
+    },
+    {
+      "ref": "refs/remotes/origin/security/gitleaks-oss-cli-no-license-20261207",
+      "commit": "fb22845871521ef7972dd5b4e32ac7459291e0f7"
+    },
+    {
+      "ref": "refs/remotes/origin/security/gitleaks-proof-engine-20261210",
+      "commit": "d8d9f5263df8e2ea261214af9bd9f2b49ada2b9c"
+    },
+    {
+      "ref": "refs/remotes/origin/security/gitleaks-retire-proven-redundant-pr616-20261208",
+      "commit": "9aaee5da026d3155ba857549fd9323db2412add4"
+    },
+    {
+      "ref": "refs/remotes/origin/security/gitleaks-retire-proven-redundant-pr619-20261209",
+      "commit": "a50d179be10e9b146921fbe982b0ed6478aa5409"
+    },
+    {
+      "ref": "refs/remotes/origin/security/gitleaks-vault-fixture-allowlist-2026-11-03",
+      "commit": "84ec3564d1b320a461876a286547c61c7e402f51"
+    },
+    {
+      "ref": "refs/remotes/origin/security/initial-task-state-received-only-2026-11-24",
+      "commit": "f93eece1ff7921be092c5bcc6d28725dd1813dbc"
+    },
+    {
+      "ref": "refs/remotes/origin/security/knowledge-vault-proposal-hash-preflight-atomicity-2026-11-23",
+      "commit": "11f3237c228b2a6c94f515c9c684c2e3a25f1237"
+    },
+    {
+      "ref": "refs/remotes/origin/security/ledger-monotonic-assertion-clock-2026-11-24",
+      "commit": "11b22e62f936545299d343afbca794923fa0068c"
+    },
+    {
+      "ref": "refs/remotes/origin/security/ledger-readiness-runtime-red-2026-11-24",
+      "commit": "4ec480b7c85a41dd1da297c091ce7393defccb15"
+    },
+    {
+      "ref": "refs/remotes/origin/security/ledger-schema-audit-recovery-2026-11-24",
+      "commit": "eca3fc7fe80de367366930fb3d3f14de3da6526a"
+    },
+    {
+      "ref": "refs/remotes/origin/security/ledger-task-admission-gate-20261203",
+      "commit": "9a13c89238a0549b4e2df55dabd76c2584a5a55f"
+    },
+    {
+      "ref": "refs/remotes/origin/security/ledger-task-admission-gate-20261203-r1",
+      "commit": "4120713c73aa141b2f1e53a2cfc5b96807d36a6a"
+    },
+    {
+      "ref": "refs/remotes/origin/security/mat050-merge-diff-red-2026-11-26",
+      "commit": "2ddfd9cb301c55550dbfa7a619f7f31da1cb21fc"
+    },
+    {
+      "ref": "refs/remotes/origin/security/mat051-merge-coverage-inventory-2026-11-26",
+      "commit": "b026f4afbfcc5dabd790815b71fb16936372062c"
+    },
+    {
+      "ref": "refs/remotes/origin/security/mat052-readonly-git-observer-2026-11-26",
+      "commit": "747a5edd155397de45915dbfc78b6b795d940fde"
+    },
+    {
+      "ref": "refs/remotes/origin/security/mat053-git-object-integrity-2026-11-26",
+      "commit": "ba2c67d62c61aec74866dd7bcfb5329440e90b98"
+    },
+    {
+      "ref": "refs/remotes/origin/security/mat054-fsck-adversarial-tests-2026-11-26",
+      "commit": "b5315bd24dd4688f0350c3bce13707c045ec20d6"
+    },
+    {
+      "ref": "refs/remotes/origin/security/mutant-agent-forward-clock-clamp-2026-11-24",
+      "commit": "ac73e746e40f0e745461678768b4cf4492d70185"
+    },
+    {
+      "ref": "refs/remotes/origin/security/mutant-agent-lease-renewal-trusted-clock-2026-11-24",
+      "commit": "c3cfbe0a3834f7cd9ff0dbf8554f15ed2a0f6e66"
+    },
+    {
+      "ref": "refs/remotes/origin/security/mutant-bypass-expired-lease-reconciliation-2026-11-24",
+      "commit": "34513886d3980898b4bce7f9803f15d28fcc1630"
+    },
+    {
+      "ref": "refs/remotes/origin/security/mutant-validator-transition-without-lease-2026-11-24",
+      "commit": "bc8daf26885d15fad525b498b234032664e1177d"
+    },
+    {
+      "ref": "refs/remotes/origin/security/mutation-clock-skew-expiry-guard-2026-11-28",
+      "commit": "ffaace44907c5441e3d3c07a5f3c0cdf91be31cb"
+    },
+    {
+      "ref": "refs/remotes/origin/security/mutation-clock-skew-future-guard-2026-11-28",
+      "commit": "9421d55ec87ed456af8cc7fddedc04d8736c1249"
+    },
+    {
+      "ref": "refs/remotes/origin/security/mutation-effective-worker-timestamps-2026-11-28",
+      "commit": "652610f725a0bea1b8a4ec144c925ccaf93afd53"
+    },
+    {
+      "ref": "refs/remotes/origin/security/mutation-jti-cross-principal-retention-2026-11-28",
+      "commit": "7431a0e5ff9cf26acf46bbd3f04a6bc8b85003fb"
+    },
+    {
+      "ref": "refs/remotes/origin/security/mutation-ledger-clock-rollback-guard-2026-11-28",
+      "commit": "e191a1844ab6a6e63c8127973ccda28cbef33942"
+    },
+    {
+      "ref": "refs/remotes/origin/security/orchestrator-assertion-expiry-counterfactual-red-2026-11-23",
+      "commit": "f125da72e2845856211c85164b592a71a3711142"
+    },
+    {
+      "ref": "refs/remotes/origin/security/orchestrator-assertion-expiry-toctou-test-2026-11-23",
+      "commit": "d8e34e24dbfe20b370a8da33d73da791cad1d16b"
+    },
+    {
+      "ref": "refs/remotes/origin/security/orchestrator-cursor-digest-failure-atomicity-2026-11-23",
+      "commit": "9811a6866ec03e0be9c3331381e6586baa49c9d9"
+    },
+    {
+      "ref": "refs/remotes/origin/security/orchestrator-cursor-hash-expiry-counterfactual-red-2026-11-23",
+      "commit": "604b58f8a13dfcbb6e6d0a8a4105dabf1870ac6a"
+    },
+    {
+      "ref": "refs/remotes/origin/security/orchestrator-cursor-hash-expiry-verified-time-2026-11-23",
+      "commit": "80503558be5025032b7ad2a5b6877d7eb6fabf21"
+    },
+    {
+      "ref": "refs/remotes/origin/security/orchestrator-ed25519-assertion-isolation-2026-11-23",
+      "commit": "f1252255ea6ac84a44ce536fa0f895153a8a72a6"
+    },
+    {
+      "ref": "refs/remotes/origin/security/orchestrator-ed25519-assertion-isolation-clean-2026-11-23",
+      "commit": "b6a20c7ec37c7509d90817637ee30b55c1e010ba"
+    },
+    {
+      "ref": "refs/remotes/origin/security/orchestrator-executor-lease-clock-red-2026-11-23",
+      "commit": "9bb7802a308b56523f82b079b3817d1b63c1d785"
+    },
+    {
+      "ref": "refs/remotes/origin/security/orchestrator-executor-lease-clock-red-release-2026-11-23",
+      "commit": "4f6e2d16064af907bcbecb66e15f47dd042d5a87"
+    },
+    {
+      "ref": "refs/remotes/origin/security/orchestrator-executor-lease-lifecycle-2026-11-23",
+      "commit": "eb545282da1618aef75056eb50be91ad8403609a"
+    },
+    {
+      "ref": "refs/remotes/origin/security/orchestrator-executor-lease-lifecycle-ci-2026-11-23",
+      "commit": "0207297d7a6c5718d7dc8aea47958a103dde212c"
+    },
+    {
+      "ref": "refs/remotes/origin/security/orchestrator-executor-lease-lifecycle-final-2026-11-23",
+      "commit": "6b666684d429ff0a029859e51a10072c8d465fa5"
+    },
+    {
+      "ref": "refs/remotes/origin/security/orchestrator-executor-lease-lifecycle-final-clock-2026-11-23",
+      "commit": "c3d164f54218823650038b91417a157217656120"
+    },
+    {
+      "ref": "refs/remotes/origin/security/orchestrator-executor-lease-lifecycle-verified-2026-11-23",
+      "commit": "da5ac069670e8a0f8e74d65560b3f0d399b5ef6d"
+    },
+    {
+      "ref": "refs/remotes/origin/security/orchestrator-executor-lease-lifecycle-verified-clock-2026-11-23",
+      "commit": "f158140f1f9b1f50b668b7a7c199ae4a3f1c05ac"
+    },
+    {
+      "ref": "refs/remotes/origin/security/orchestrator-executor-post-crypto-clock-red-2026-11-23",
+      "commit": "bc190569aa1b1eaa606d1c5597bdd324e28f0b4f"
+    },
+    {
+      "ref": "refs/remotes/origin/security/orchestrator-executor-verified-clock-supplemental-tests-2026-11-23",
+      "commit": "7b9ac6b7fed52bebb3b963dfd640476a5ff8f100"
+    },
+    {
+      "ref": "refs/remotes/origin/security/orchestrator-jti-concurrency-regression-2026-11-23",
+      "commit": "02c56b861ac0844e8c4702be70eea92ad127e87b"
+    },
+    {
+      "ref": "refs/remotes/origin/security/orchestrator-lease-clock-toctou-red-2026-11-23",
+      "commit": "2e8da1be0b43d685a7fd1388e3f8d521fc278645"
+    },
+    {
+      "ref": "refs/remotes/origin/security/orchestrator-multi-actor-outbox-linearizability-2026-11-23",
+      "commit": "733f953e425c53a5e4d23a73c9875fade72b5ac4"
+    },
+    {
+      "ref": "refs/remotes/origin/security/orchestrator-outbox-ack-race-atomicity-2026-11-23",
+      "commit": "561a17491c4908d22b9bd6deeec6f5071a70ce83"
+    },
+    {
+      "ref": "refs/remotes/origin/security/orchestrator-outbox-late-publish-owner-cancel-fence-2026-11-24",
+      "commit": "d6638a73ed34cce144bf3038429732d402786f15"
+    },
+    {
+      "ref": "refs/remotes/origin/security/orchestrator-owner-cancel-transition-linearizability-2026-11-23",
+      "commit": "61bb67c2adae4b9d3eccbbbd2190e89b35abd4ba"
+    },
+    {
+      "ref": "refs/remotes/origin/security/orchestrator-owner-cancel-transition-linearizability-rebased-2026-11-23",
+      "commit": "ab5cbaed3302a145091e7df147fc8aa5af72cbff"
+    },
+    {
+      "ref": "refs/remotes/origin/security/orchestrator-owner-lease-revocation-fencing-2026-11-23",
+      "commit": "4839c12eff2f9c0dafb1247cf8b83c4f01c68166"
+    },
+    {
+      "ref": "refs/remotes/origin/security/orchestrator-owner-outbox-publisher-failure-race-2026-11-23",
+      "commit": "ac6f2157679284912061327159d8af5303d1684d"
+    },
+    {
+      "ref": "refs/remotes/origin/security/orchestrator-owner-receipt-cancel-race-2026-11-23",
+      "commit": "c3e86f791ea5c0593095785a10d988289afb5d19"
+    },
+    {
+      "ref": "refs/remotes/origin/security/orchestrator-owner-transition-linearization-race-2026-11-23",
+      "commit": "39719922c7a3b660c007c6efb9797c548f7ddfd5"
+    },
+    {
+      "ref": "refs/remotes/origin/security/orchestrator-owner-webhook-hash-failure-atomicity-2026-11-23",
+      "commit": "7451e3045494fac8577bd7d99271c7a9d84826b5"
+    },
+    {
+      "ref": "refs/remotes/origin/security/orchestrator-post-release-fresh-assertion-lease-fence-2026-11-23",
+      "commit": "8cbbfdbf4d898d1779797d6f610239870edf26da"
+    },
+    {
+      "ref": "refs/remotes/origin/security/orchestrator-receipt-cancel-deterministic-orders-2026-11-24",
+      "commit": "c8ed3cf1e2b85a3391c712fbd77e9b2c1e21b1db"
+    },
+    {
+      "ref": "refs/remotes/origin/security/orchestrator-receipt-cancel-serialization-2026-11-24",
+      "commit": "3a8093fe6a061ffbf035f5fb4f9cfa792ef34db9"
+    },
+    {
+      "ref": "refs/remotes/origin/security/orchestrator-receipt-replay-after-owner-cancel-2026-11-24",
+      "commit": "2eb24e3dfceafb45f3bd98d6e06fbdb018f8ca7a"
+    },
+    {
+      "ref": "refs/remotes/origin/security/orchestrator-release-validation-authority-gap-2026-11-23",
+      "commit": "9e5108a096b050d73edfcb675539b1bb42129f8d"
+    },
+    {
+      "ref": "refs/remotes/origin/security/orchestrator-stale-delivery-rebind-2026-11-23",
+      "commit": "0538d3ec7c7e921b00e475cf600cc192884082f8"
+    },
+    {
+      "ref": "refs/remotes/origin/security/orchestrator-stale-outbox-after-release-2026-11-23",
+      "commit": "7781f979916c1e3a58e6a8a8042b352f6df7ce7a"
+    },
+    {
+      "ref": "refs/remotes/origin/security/orchestrator-trusted-reconciliation-evidence-20261202",
+      "commit": "4706321ece86ca3873407e4e7a3743b57aaabfda"
+    },
+    {
+      "ref": "refs/remotes/origin/security/orchestrator-worker-clock-skew-boundaries-2026-11-28",
+      "commit": "3dda3cae12e3f20b35ad45c78fb53cd0e93473a3"
+    },
+    {
+      "ref": "refs/remotes/origin/security/orchestrator-worker-digest-error-sanitization-2026-11-23",
+      "commit": "70edc922dca984618a51aebf78f8c33108c92cdf"
+    },
+    {
+      "ref": "refs/remotes/origin/security/outbox-consumer-assertion-scope-v2-20261203",
+      "commit": "058bf0e21bdeb2797ebd279fd3434cbadaee2d4c"
+    },
+    {
+      "ref": "refs/remotes/origin/security/outbox-consumer-typed-scope-20261203",
+      "commit": "59677f2b067f3fcbcfc9c47f3c7f1c51305950ed"
+    },
+    {
+      "ref": "refs/remotes/origin/security/outbox-receipt-assertion-scope-20261203",
+      "commit": "ec466c0e7ec02c7ca3c52ff0bcf988852cfd7fa1"
+    },
+    {
+      "ref": "refs/remotes/origin/security/owner-assertion-ledger-clock-authority-2026-11-24",
+      "commit": "a3ea100a5b9da3b0a32d5bbbe623410ff3f4fe46"
+    },
+    {
+      "ref": "refs/remotes/origin/security/owner-audit-chain-nway-bounded-retry-2026-11-24",
+      "commit": "7cc00d7cb77bda1c108f5d5f92a5a360ef7d8afd"
+    },
+    {
+      "ref": "refs/remotes/origin/security/owner-command-concurrent-jti-linearization-2026-11-24",
+      "commit": "bf9c7ff611f2b5ceeac6b7efdd107d874a8dcfa6"
+    },
+    {
+      "ref": "refs/remotes/origin/security/owner-jti-bounded-retention-2026-11-24",
+      "commit": "285632dd94e558222e20652c495e3802638e0a09"
+    },
+    {
+      "ref": "refs/remotes/origin/security/owner-webhook-bounded-redelivery-2026-11-24",
+      "commit": "5c0a680aa42e42bec9bfb351ab98f6aa9b6cc480"
+    },
+    {
+      "ref": "refs/remotes/origin/security/picomatch-bash-windows-capture-contract-2026-11-17",
+      "commit": "a46096cc0798e4cdd8743011d7db06b4a67ae1e6"
+    },
+    {
+      "ref": "refs/remotes/origin/security/picomatch-capture-and-option-support-boundary-2026-11-17",
+      "commit": "c8d6b7205c1898fefee8aa1c89992080a29bc99c"
+    },
+    {
+      "ref": "refs/remotes/origin/security/picomatch-nested-grammar-fuzz-2026-11-17",
+      "commit": "d68120739f0b9ab91e6102949987cd233823e5ae"
+    },
+    {
+      "ref": "refs/remotes/origin/security/picomatch-noextglob-option-coverage-2026-11-17",
+      "commit": "4eee97a6fdf0da3ee63ce4cab3856be7a7db3b53"
+    },
+    {
+      "ref": "refs/remotes/origin/security/picomatch-option-alias-parity-2026-11-17",
+      "commit": "c28223a4c1aca5c520d2807d3ea82f298f6a64fd"
+    },
+    {
+      "ref": "refs/remotes/origin/security/picomatch-pr237-bounded-redos-matrix-2026-11-17",
+      "commit": "d17f2827f62d884e022d3ecd02fa1f5663dcdb7a"
+    },
+    {
+      "ref": "refs/remotes/origin/security/picomatch-pr237-escaped-separator-regression-2026-11-17",
+      "commit": "7d35af8695f3f8658e0733e82e74554508be0882"
+    },
+    {
+      "ref": "refs/remotes/origin/security/picomatch-shrinker-fix-invariant-2026-11-17",
+      "commit": "20cc6f9338dcd4cb2652709c9a700b612a69669a"
+    },
+    {
+      "ref": "refs/remotes/origin/security/picomatch-unc-drive-format-audit-2026-11-17",
+      "commit": "8176f8225c9a50a2d4e4f067a1da9d25680e6534"
+    },
+    {
+      "ref": "refs/remotes/origin/security/project-security-hardening",
+      "commit": "3a1c24f94d463451071020b60978a83ec9b5bc72"
+    },
+    {
+      "ref": "refs/remotes/origin/security/read-only-git-integrity-audit-20261202",
+      "commit": "6b34dc2fa311de0265653a359af7cc5d37162e85"
+    },
+    {
+      "ref": "refs/remotes/origin/security/reconciliation-ed25519-current-main-20261202",
+      "commit": "fed9bfa64b89da2a48d525a925b6bc6555295258"
+    },
+    {
+      "ref": "refs/remotes/origin/security/reconciliation-ed25519-public-key-only-20261202",
+      "commit": "522f7826650f28b81928e76b1b6bca9102fe33ee"
+    },
+    {
+      "ref": "refs/remotes/origin/security/reconciliation-ed25519-public-key-only-clean-20261202",
+      "commit": "b2110074abb75acf4633f4f93d72f4b1f3255f45"
+    },
+    {
+      "ref": "refs/remotes/origin/security/reconciliation-issuer-key-binding-20261202",
+      "commit": "a18eb4ba134fb564a8e917ea505a7dfa5965fd8f"
+    },
+    {
+      "ref": "refs/remotes/origin/security/release-reviewer-authorization-boundary-2026-11-24",
+      "commit": "7d70c696f929fc08f38eacbd3c06077f16c1afa6"
+    },
+    {
+      "ref": "refs/remotes/origin/security/release-reviewer-write-authority-2026-11-24",
+      "commit": "7e608c8e53e7b7179243d87f9af2fdcf14804717"
+    },
+    {
+      "ref": "refs/remotes/origin/security/revalidate-live-reviewer-permission-2026-11-24",
+      "commit": "f82b8aebde9fd2999b1a376e22c9db3733676f28"
+    },
+    {
+      "ref": "refs/remotes/origin/security/scan-merge-resolution-diffs-20261202",
+      "commit": "f21e86cd2dca787c04f6372fc0f94a29be3c5040"
+    },
+    {
+      "ref": "refs/remotes/origin/security/scheduler-assertion-request-binding-audit-2026-11-24",
+      "commit": "1d9d889a66a5e35d747143ed64f41af8f72a1db2"
+    },
+    {
+      "ref": "refs/remotes/origin/security/scheduler-intake-runtime-deny-contract-2026-11-24",
+      "commit": "ced7988b54e51d7e811ede40ece2923480744350"
+    },
+    {
+      "ref": "refs/remotes/origin/security/scheduler-signer-ledger-authority-contract-2026-11-24",
+      "commit": "97ba7b66b4c227b2dedaee9ab42a8e9973f1220d"
+    },
+    {
+      "ref": "refs/remotes/origin/security/scheduler-signer-runtime-callsites-guard-2026-11-24",
+      "commit": "aedf5101460bd4d1631efb78a51daa1a62d4f2c6"
+    },
+    {
+      "ref": "refs/remotes/origin/security/security-gate-b02b-hmac-20261210",
+      "commit": "0f4d23d2bf3bf11d586b26c9828c6d55b4e6d7fe"
+    },
+    {
+      "ref": "refs/remotes/origin/security/security-gate-ledger-b02-20261209",
+      "commit": "37dbcd4cbc4bef42067abfe4ef5d3066fc71e259"
+    },
+    {
+      "ref": "refs/remotes/origin/security/staging-kv-runtime-contract-20261203",
+      "commit": "a91dddc74905ebe653ded8bad6722581ab679a57"
+    },
+    {
+      "ref": "refs/remotes/origin/security/staging-ledger-namespace-preflight-guard-2026-11-24",
+      "commit": "b49fe4452844d1614e3c07b2eb7a61f1eef19505"
+    },
+    {
+      "ref": "refs/remotes/origin/security/staging-production-metadata-token-boundary-2026-11-24",
+      "commit": "3043d290d87de12b579c7cc22265e4920c1f6670"
+    },
+    {
+      "ref": "refs/remotes/origin/security/staging-release-environment-trust-gate-guard-2026-11-24",
+      "commit": "93764c1097a93526ad4f02f8134454223acbe037"
+    },
+    {
+      "ref": "refs/remotes/origin/security/stale-task-version-evidence-replay-2026-11-24",
+      "commit": "0d6be0d9bcd6b9ac2846671c8603d53a1f91f774"
+    },
+    {
+      "ref": "refs/remotes/origin/security/task-create-crash-boundary-characterization-2026-11-24",
+      "commit": "ecb0e9d8745406e373cb868693b619a4279ce4fd"
+    },
+    {
+      "ref": "refs/remotes/origin/security/task-scoped-validation-evidence-provenance-2026-11-24",
+      "commit": "a223d7021776a1c33e695a85459f3e71950f9f9f"
+    },
+    {
+      "ref": "refs/remotes/origin/security/tenant-admission-version-fence-2026-11-24",
+      "commit": "7763485ade7818ce747e7438d7a9d685a043da55"
+    },
+    {
+      "ref": "refs/remotes/origin/security/validation-evidence-commit-provenance-2026-11-24",
+      "commit": "6764834819576d36766d0709107e5cb42864463a"
+    },
+    {
+      "ref": "refs/remotes/origin/security/validation-evidence-issuer-authenticity-2026-11-24",
+      "commit": "3c5fb87b18968a723bed7bd101644157041460d0"
+    },
+    {
+      "ref": "refs/remotes/origin/security/validator-principal-assertion-lease-fence-2026-11-24",
+      "commit": "dc5915996365b7cf8c8bb0cf6f75fd1e7c384e90"
+    },
+    {
+      "ref": "refs/remotes/origin/security/vault-proposal-concurrency-atomicity-2026-11-23",
+      "commit": "0163432c2349a958cdd374177821826e10e9a91a"
+    },
+    {
+      "ref": "refs/remotes/origin/security/vault-proposal-hash-matrix-outbox-retry-2026-11-23",
+      "commit": "6b26ea366b0a5926cca8be5c309fe0ee2aa7da52"
+    },
+    {
+      "ref": "refs/remotes/origin/security/vault-proposal-hash-preflight-atomicity-2026-11-23",
+      "commit": "931d8f4c48442356bc58e2e7250dda17b0a39fe3"
+    },
+    {
+      "ref": "refs/remotes/origin/security/vault-proposal-record-retry-atomicity-2026-11-23",
+      "commit": "c94ac2724939eca5c6accee452efda2943a10353"
+    },
+    {
+      "ref": "refs/remotes/origin/security/whole-project-audit",
+      "commit": "8da81cba3ae7ad02689d8c9497551f8565720c5d"
+    },
+    {
+      "ref": "refs/remotes/origin/security/worker-assertion-clock-rollback-2026-11-24",
+      "commit": "2a080472686b0363ea60cdc3901fe82e4b886ced"
+    },
+    {
+      "ref": "refs/remotes/origin/security/worker-assertion-clock-skew-boundaries-2026-11-24",
+      "commit": "54ae8e982a46120d8e37cb1a4bd4c18772612d6c"
+    },
+    {
+      "ref": "refs/remotes/origin/security/worker-assertion-clock-skew-boundaries-2026-11-24-r1",
+      "commit": "c3654579e766d3accf6a9b9f212f1dde8806818b"
+    },
+    {
+      "ref": "refs/remotes/origin/security/worker-assertion-clock-skew-subsecond-quantization-2026-11-24",
+      "commit": "3fabd0b6a9cb38e07b2fcbf1d6ffd13514438258"
+    },
+    {
+      "ref": "refs/remotes/origin/security/worker-assertion-clock-skew-subsecond-quantization-rebased-2026-11-24",
+      "commit": "adc1ef3be6f4a0f70c47c290232d595d0d95d038"
+    },
+    {
+      "ref": "refs/remotes/origin/security/worker-assertion-jti-retention-clock-rollback-2026-11-24",
+      "commit": "17a996166e464a9df78b97fbc29c88424e771790"
+    },
+    {
+      "ref": "refs/remotes/origin/security/worker-clock-rollback-jti-replay-2026-11-28",
+      "commit": "0f392b5f70719359937627496980f119160682d5"
+    },
+    {
+      "ref": "refs/remotes/origin/test/atomic-claim-candidate-adversarial-20261202",
+      "commit": "57c5d351f6aa4a0070cc3d97d67266f64da26ec0"
+    },
+    {
+      "ref": "refs/remotes/origin/test/atomic-worker-assertion-clock-skew-boundaries-20261202",
+      "commit": "cdcd87b735c15e3323ec8b163e881ba8896006cc"
+    },
+    {
+      "ref": "refs/remotes/origin/test/claim-candidate-eligibility-matrix-2026-11-24",
+      "commit": "4c4de731d65175f71de2569c6599fd1ed7483b68"
+    },
+    {
+      "ref": "refs/remotes/origin/test/claim-candidate-lease-lifecycle-2026-11-24",
+      "commit": "633c2c5ab1c017bab582513f3903c92bceceb553"
+    },
+    {
+      "ref": "refs/remotes/origin/test/claim-candidate-scope-query-plan-assertion-2026-11-22",
+      "commit": "92b5dc6aaccd8b574a24d9e8bd2a3d10eb7a34aa"
+    },
+    {
+      "ref": "refs/remotes/origin/test/claim-engine-bounded-cursor-red-2026-11-09",
+      "commit": "8fd1735b1d98ccac77472ec275121682cfd4a235"
+    },
+    {
+      "ref": "refs/remotes/origin/test/claim-engine-bounded-cursor-red-v2-2026-11-09",
+      "commit": "9ce5f298ecf517b04251fd48d5973854a1fe9188"
+    },
+    {
+      "ref": "refs/remotes/origin/test/claim-engine-concurrent-claims-2026-11-09",
+      "commit": "8e3a49bea3ba1aced99d669aeaa080894a7c731c"
+    },
+    {
+      "ref": "refs/remotes/origin/test/claim-engine-concurrent-claims-fixed-2026-11-09",
+      "commit": "6ec635b9f8cb29603c16a471804d51712fc80498"
+    },
+    {
+      "ref": "refs/remotes/origin/test/claim-engine-fallback-cursor-red-2026-11-09",
+      "commit": "3330a3afde5f88e5c5c0c09bb01d1b5922402f35"
+    },
+    {
+      "ref": "refs/remotes/origin/test/completion-evidence-authority-fail-closed-20261204",
+      "commit": "e3b6bad31271f11c44a77af84beb1fc1e9b6565f"
+    },
+    {
+      "ref": "refs/remotes/origin/test/create-task-global-id-collision-2026-11-24",
+      "commit": "e4a40a00c3302e9bb6ae16bbe8d595e3979c2315"
+    },
+    {
+      "ref": "refs/remotes/origin/test/create-task-global-id-collision-r1-2026-11-24",
+      "commit": "cf47fd2482b6af72c130ee53401571e2799a0256"
+    },
+    {
+      "ref": "refs/remotes/origin/test/create-task-global-id-collision-r2-2026-11-24",
+      "commit": "a1ca992ce4af8308e3ddf84bdab28f4bdff50571"
+    },
+    {
+      "ref": "refs/remotes/origin/test/fix-isolated-ledger-fixture-outbox-race-2026-11-23",
+      "commit": "aaa61a5a2786a63d0dba19691fa8bab9ec20308c"
+    },
+    {
+      "ref": "refs/remotes/origin/test/hmac-assertion-expiry-after-verification-2026-11-24",
+      "commit": "7d97aabc15527b100d825e13ddfbb26395d04469"
+    },
+    {
+      "ref": "refs/remotes/origin/test/immutable-acceptance-contract-red-20261204",
+      "commit": "2c6728681c766a7ca796e375fbae2fdeeec99230"
+    },
+    {
+      "ref": "refs/remotes/origin/test/lease-concurrency-recovery-2026-11-24",
+      "commit": "cd70adf114cce72885a23823d21748cfd88c5845"
+    },
+    {
+      "ref": "refs/remotes/origin/test/lease-lifecycle-current-main-20261203",
+      "commit": "88eb8153e31cea148a8c806f118bf743b5bdc535"
+    },
+    {
+      "ref": "refs/remotes/origin/test/lease-release-terminalization-atomicity-2026-11-24",
+      "commit": "932dab323c83ae2f6754ec56c9370cfb7b001813"
+    },
+    {
+      "ref": "refs/remotes/origin/test/lease-renewal-eligibility-fencing-2026-11-24",
+      "commit": "e622eca7edd8a25cb449e60661a27b42c2987b0e"
+    },
+    {
+      "ref": "refs/remotes/origin/test/lease-renewal-revocation-red-20261207",
+      "commit": "fa426cf081832d10d902a45a92d32ddc1eed04e9"
+    },
+    {
+      "ref": "refs/remotes/origin/test/ledger-eviction-recovery-2026-11-24",
+      "commit": "5dc4d02a9ed7feefd9a202273faf3e39e7068246"
+    },
+    {
+      "ref": "refs/remotes/origin/test/orchestrator-trusted-reconciliation-evidence-20261202",
+      "commit": "7c346e373bb1bf47def3b0763c90ade8577507aa"
+    },
+    {
+      "ref": "refs/remotes/origin/test/outbox-receipt-atomicity-2026-11-24",
+      "commit": "2449e079792e0579632127b2ba6ff81643bf90f8"
+    },
+    {
+      "ref": "refs/remotes/origin/test/outbox-receipt-atomicity-current-main-20261203",
+      "commit": "c17d5385a62d2d1ea3be7ff7577b52be7ffafb8b"
+    },
+    {
+      "ref": "refs/remotes/origin/test/outbox-receipt-gate-v14-main-20261203-0131",
+      "commit": "c17d5385a62d2d1ea3be7ff7577b52be7ffafb8b"
+    },
+    {
+      "ref": "refs/remotes/origin/test/outbox-receipt-settlement-current-main-20261203",
+      "commit": "77801decd01ef22425812f7e580eb41135e1f23c"
+    },
+    {
+      "ref": "refs/remotes/origin/test/public-readonly-anonymous-github",
+      "commit": "ce4a88a39aa6a5b723640c5d046c4c9c4685f930"
+    },
+    {
+      "ref": "refs/remotes/origin/test/query-plan-row-binding-red-2026-11-22",
+      "commit": "19fc21e831ef2110cc30bfa7620bee41206c6277"
+    },
+    {
+      "ref": "refs/remotes/origin/test/receipt-assertion-consumption-replay-2026-11-07",
+      "commit": "25c1858ed2285af97ce9037d85a2e81e814786cf"
+    },
+    {
+      "ref": "refs/remotes/origin/test/reconciliation-caller-evidence-lease-fencing-20261202",
+      "commit": "8047f185c5a4fa6d403e2ea02dcd8f9eaa4ea59d"
+    },
+    {
+      "ref": "refs/remotes/origin/test/reconciliation-caller-evidence-lease-fencing-current-main-20261202",
+      "commit": "15898d2bc9034f317b75b43b6b7c609138cd6f39"
+    },
+    {
+      "ref": "refs/remotes/origin/test/reviewer-handoff-must-use-ledger-boundary-20261204",
+      "commit": "29187393f3680e0b8f4bc48027bac7bf66bee01f"
+    },
+    {
+      "ref": "refs/remotes/origin/test/schema-marker-table-loss-guard-2026-11-17",
+      "commit": "4befec24a377a326eac0fbcd9b32fcb9e4015a0a"
+    },
+    {
+      "ref": "refs/remotes/origin/test/schema-migration-marker-gap-guard-2026-11-17",
+      "commit": "302e9dacb043c1bf6c48e2cd5082b895d28f6dc6"
+    },
+    {
+      "ref": "refs/remotes/origin/test/schema-v8-invalid-scope-fallback-2026-11-17",
+      "commit": "4dc4bf3ef7e859e97306c1d5e080bc4138738986"
+    },
+    {
+      "ref": "refs/remotes/origin/test/task-idempotency-key-task-binding-2026-11-24",
+      "commit": "478f58284f7238b25567371277d696a91f4f3b38"
+    },
+    {
+      "ref": "refs/remotes/origin/test/tenant-scoped-task-id-idempotency-binding-2026-11-24",
+      "commit": "9709570016c12eee77f0960269c3a3944a66a707"
+    },
+    {
+      "ref": "refs/remotes/origin/test/tenant-task-id-idempotency-current-main-2026-12-02",
+      "commit": "2c6aa7c0be5a7343fdec5b971e13cce66eccff88"
+    },
+    {
+      "ref": "refs/remotes/origin/test/v9-cursor-capability-spike-2026-11-17",
+      "commit": "2a9b8cd364a5b92d80c119c4178b8f65e92a4aad"
+    },
+    {
+      "ref": "refs/remotes/origin/test/v9-cursor-staging-capability-2026-11-17",
+      "commit": "51c5b0bde25f8eb275ef611ef9a0f3b60d936124"
+    },
+    {
+      "ref": "refs/remotes/origin/test/v9-failure-schema-boundary-assertions-2026-11-22",
+      "commit": "27644ca17d8125074158f70d9f30d702ebc118e0"
+    },
+    {
+      "ref": "refs/remotes/origin/test/v9-idempotency-key-migration-collision-2026-11-17",
+      "commit": "3d82432cb785b5d2ec683c09de51f4341e62116b"
+    },
+    {
+      "ref": "refs/remotes/origin/test/v9-migration-eviction-recovery-2026-11-17",
+      "commit": "f19d14b9703d25564bdab27446f66cd0848913e8"
+    },
+    {
+      "ref": "refs/remotes/origin/test/v9-migration-fault-recovery-2026-11-17",
+      "commit": "8bd6c8fa6b6a516b2a9475616f7f79ff5f2791e8"
+    },
+    {
+      "ref": "refs/remotes/origin/test/v9-migration-stress-resource-bound-2026-11-17",
+      "commit": "efa132b3bc38786c5671f36e84e6b02e280317ad"
+    },
+    {
+      "ref": "refs/remotes/origin/test/v9-raw-cursor-materialization-guard-2026-11-22",
+      "commit": "739e0e1e405aecda12b829d12a386677ccbeb525"
+    },
+    {
+      "ref": "refs/remotes/origin/verification/egis-atomic-operation-model-v1.0.3-2026-11-25",
+      "commit": "97e4dda5f1f2f5b3ded69e648be4f017601c134c"
+    },
+    {
+      "ref": "refs/remotes/origin/verification/egis-atomic-recovery-model-v1.0.4-2026-11-25",
+      "commit": "9a517c73b7a79f57aa74badf20e584cf35f93d2b"
+    },
+    {
+      "ref": "refs/remotes/origin/verification/egis-operation-composition-v1.1.0-2026-11-25",
+      "commit": "49c278f8edd5350fae9fe327b81f2c25f68b13dc"
+    },
+    {
+      "ref": "refs/remotes/origin/verification/egis-verification-gate-v1.1.1-2026-11-25",
+      "commit": "a03bf91fc6be47b08e1c92e2a61002efedc220bf"
+    },
+    {
+      "ref": "refs/remotes/origin/verify/9router-concurrency-red-2026-11-24",
+      "commit": "1f04aacde97fbd342e491b7db4f6c75f2d8f63b9"
+    },
+    {
+      "ref": "refs/remotes/origin/verify/9router-reservation-boundary-audit-2026-11-25",
+      "commit": "912a13570a7ebe3fe0da824ba18235f85fd4e650"
+    },
+    {
+      "ref": "refs/remotes/origin/verify/9router-reservation-conformance-2026-11-25",
+      "commit": "e28b32ea6b18de0df65c3a343bac3ec1dffd4ef6"
+    },
+    {
+      "ref": "refs/remotes/origin/verify/9router-reservation-conformance-run2-2026-11-25",
+      "commit": "8bebe832b3bdeb877dff9797a2118230b7f6ee9d"
+    },
+    {
+      "ref": "refs/remotes/origin/verify/9router-reservation-conformance-run3-2026-11-25",
+      "commit": "a99adbd79191c4ff59a222807b447274f464040f"
+    },
+    {
+      "ref": "refs/remotes/origin/verify/9router-reservation-conformance-run4-2026-11-25",
+      "commit": "63b52a33b50b18c3f0b7e70f04d920e1899443d8"
+    },
+    {
+      "ref": "refs/remotes/origin/verify/9router-reservation-conformance-run5-2026-11-25",
+      "commit": "c032ef7fec5f176bc7bb83543e9fa5d7abca3254"
+    },
+    {
+      "ref": "refs/remotes/origin/verify/9router-reservation-conformance-run6-2026-11-25",
+      "commit": "b789c345f604a98293cb4b118ebd6373b1082504"
+    },
+    {
+      "ref": "refs/remotes/origin/verify/9router-reservation-conformance-run7-2026-11-25",
+      "commit": "52ed4d3df7b5856a1c5e26de80ee16097e21188f"
+    },
+    {
+      "ref": "refs/remotes/origin/verify/9router-reservation-conformance-run8-2026-11-25",
+      "commit": "ff8cec3c5327164163b1ceb4fe2dc543ea6cf40a"
+    },
+    {
+      "ref": "refs/remotes/origin/verify/9router-reservation-conformance-run9-2026-11-25",
+      "commit": "99c2fdc41d1098e5e0fffd7b69e9d34bc9df9a32"
+    },
+    {
+      "ref": "refs/remotes/origin/work/r1u12b-raw-structure-metrics-2026-11-23",
+      "commit": "3be99da005a5e9b11fe15e099d9fe8bccfcccd3f"
+    },
+    {
+      "ref": "refs/remotes/origin/work/r1u12c-lexical-structure-2026-11-23",
+      "commit": "605df5c8f2f3b4c04f02068714121c5292044584"
+    },
+    {
+      "ref": "refs/remotes/origin/work/r1u12d1-unicodedata-semantic-2026-11-23",
+      "commit": "52b70a684e8c26443721f15cf5b3fe3d9509c1b0"
+    }
+  ],
+  "policy_config_sha256": "25627a1e532d5c9d889387a79d626dfb6e272d3a971e31c7e468a7e462c75c0a"
+}

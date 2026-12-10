@@ -351,6 +351,19 @@ class GitleaksAllowlistIntegrityTests(unittest.TestCase):
 
 
 
+    def test_secret_history_workflow_runs_independent_proof_engine_tests(self):
+        workflow = (ROOT / ".github" / "workflows" / "secret-history-scan.yml").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("Test independent Gitleaks proof engine", workflow)
+        for module in (
+            "security.tests.test_gitleaks_evidence_oracle",
+            "security.tests.test_gitleaks_necessity_planner",
+            "security.tests.test_gitleaks_necessity_runner",
+            "security.tests.test_gitleaks_necessity_identity",
+        ):
+            self.assertIn(module, workflow)
+
     def test_allowlist_integrity_workflow_pins_every_action_to_full_commit_sha(self):
         workflow = (ROOT / ".github" / "workflows" / "gitleaks-allowlist-integrity.yml").read_text(
             encoding="utf-8"

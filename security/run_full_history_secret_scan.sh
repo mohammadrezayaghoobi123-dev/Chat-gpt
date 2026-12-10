@@ -24,7 +24,7 @@ fi
 # finding without ever printing Secret, Match, Line, author, or commit message.
 if [ "$baseline_status" -ne 0 ]; then
   if [ -s "$full_report" ]; then
-    python3 - "$full_report" <<'PY'
+    "$PYTHON_BIN" - "$full_report" <<'PY'
 import json
 import pathlib
 import re
@@ -103,4 +103,5 @@ fi
 "$PYTHON_BIN" "$VALIDATOR_SCRIPT" --baseline-report "$full_report"
 
 echo "full-history baseline: PASS"
-echo "NECESSITY_NOT_RUN: UNKNOWN — independent full-coordinate oracle and the reviewed 16-scan legacy allowlist matrix are not implemented. No allowlist necessity PASS is claimed."
+"$PYTHON_BIN" security/run_gitleaks_necessity_proof.py   --repo .   --manifest security/evidence/gitleaks-historical-findings.v1.json   --baseline-report "$full_report"   --gitleaks-bin "$GITLEAKS_BIN"   --workspace "$workspace"
+echo "Gitleaks necessity proof: PROVEN"

@@ -384,6 +384,50 @@ def build_necessity_config(config: dict) -> dict:
     return reduced
 
 
+def build_historical_exception_counterfactual_config(
+    config: dict,
+    removed_description: str,
+) -> dict:
+    """Remove exactly one pinned historical line exception for a necessity scan.
+
+    Every other allowlist, including the other 26 historical exceptions, the
+    15 legacy entries, and the two synthetic fixtures, remains byte-semantically
+    unchanged in the returned model. The source config is never mutated.
+    """
+    if not isinstance(config, dict):
+        raise ValueError("counterfactual config must be a TOML table")
+    allowlists = config.get("allowlists")
+    if not isinstance(allowlists, list) or any(not isinstance(item, dict) for item in allowlists):
+        raise ValueError("counterfactual config allowlists must be an array of tables")
+    descriptions = [item.get("description") for item in allowlists]
+    if len(descriptions) != len(set(descriptions)):
+        raise ValueError("counterfactual config contains duplicate allowlist descriptions")
+    expected = set(EXPECTED_LINE_EXCEPTIONS)
+    observed = {description for description in descriptions if description in expected}
+    if observed != expected:
+        raise ValueError("counterfactual config must contain all 27 pinned historical exceptions")
+    if removed_description not in expected:
+        raise ValueError("counterfactual target is not a pinned historical exception")
+
+    reduced = copy.deepcopy(config)
+    reduced["allowlists"] = [
+        item for item in reduced["allowlists"]
+        if item.get("description") != removed_description
+    ]
+    if len(reduced["allowlists"]) != len(allowlists) - 1:
+        raise ValueError("counterfactual config did not remove exactly one allowlist")
+    remaining_historical = {
+        item.get("description")
+        for item in reduced["allowlists"]
+        if item.get("description") in expected
+    }
+    if len(remaining_historical) != 26:
+        raise ValueError("counterfactual config must retain exactly 26 historical exceptions")
+    if len(reduced["allowlists"]) != 43:
+        raise ValueError("counterfactual config must retain exactly 43 total allowlists")
+    return reduced
+
+
 def verify_baseline_report(report: object) -> list[str]:
     """Require a valid, empty Gitleaks JSON array before downstream diagnostics."""
     if not isinstance(report, list):

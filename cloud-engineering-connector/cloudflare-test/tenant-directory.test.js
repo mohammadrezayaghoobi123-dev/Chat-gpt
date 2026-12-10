@@ -510,7 +510,7 @@ describe("persistent Tenant Directory", () => {
     });
 
     expect(migrated).toEqual({
-      schema: { ok: true, schemaVersion: 14, membershipRevocationIntegrity: true, membershipRevocationFinalizationIntegrity: true, leaseRenewalReservationIntegrity: true, outboxClaimIntegrity: true, outboxClaimIntegrity: true },
+      schema: { ok: true, schemaVersion: 14, membershipRevocationIntegrity: true, membershipRevocationFinalizationIntegrity: true, leaseRenewalReservationIntegrity: true, outboxClaimIntegrity: true },
       epochTablePresent: true,
       initialEpoch: 1,
       preservedEpoch: 7,
@@ -919,7 +919,7 @@ describe("persistent Tenant Directory", () => {
         tenantId, "project-migration", principalId, "project.read",
       ).one().epoch),
     }));
-    expect(state.ping).toMatchObject({ ok: true, schemaVersion: 14, membershipRevocationIntegrity: true, membershipRevocationFinalizationIntegrity: true, leaseRenewalReservationIntegrity: true });
+    expect(state.ping).toMatchObject({ ok: true, schemaVersion: 14, membershipRevocationIntegrity: true, membershipRevocationFinalizationIntegrity: true, leaseRenewalReservationIntegrity: true, outboxClaimIntegrity: true });
     expect(state.epoch).toBe(1);
 
     await runInDurableObject(stub, instance => {
@@ -952,7 +952,7 @@ describe("persistent Tenant Directory", () => {
     const tenantId = "tenant-epoch-schema-corruption";
     const stub = env.TENANT_DIRECTORY.get(env.TENANT_DIRECTORY.idFromName(tenantId));
     await runInDurableObject(stub, instance => {
-      expect(instance.ping()).toMatchObject({ ok: true, schemaVersion: 14, membershipRevocationIntegrity: true, membershipRevocationFinalizationIntegrity: true });
+      expect(instance.ping()).toMatchObject({ ok: true, schemaVersion: 14, membershipRevocationIntegrity: true, membershipRevocationFinalizationIntegrity: true, outboxClaimIntegrity: true });
       instance.ctx.storage.sql.exec("DROP TABLE tenant_policy_scope_epochs");
     });
     await expect(runInDurableObject(stub, instance => instance.ensureSchema()))

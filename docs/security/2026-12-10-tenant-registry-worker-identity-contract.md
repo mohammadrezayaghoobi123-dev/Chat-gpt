@@ -68,7 +68,7 @@ The Cloudflare Durable Object suite covers:
 
 The worker-assertion unit tests also verify environment and attempt-number binding and reject substituted or missing scope.
 
-At implementation source SHA `3a5e81fedfb5eab73ac731a292fbf05a336d97d0`, Cloud Engineering Connector CI passed 45 test files / 423 tests, JavaScript syntax checks, and Wrangler configuration checks. Gitleaks Allowlist Integrity passed. The Full History Secret Scan was still running when this source revision was reviewed; no pass is claimed here for that scan.
+At implementation source SHA `3a5e81fedfb5eab73ac731a292fbf05a336d97d0`, Cloud Engineering Connector CI passed 45 test files / 423 tests, JavaScript syntax checks, and Wrangler configuration checks. Gitleaks Allowlist Integrity passed. The Full History Secret Scan passed on implementation source SHA `3a5e81f`. The exact documentation-only branch HEAD `5938b669c4851acee9c1ee4214d77818a7f1d6e8` was subsequently verified to have Cloud Engineering Connector CI, Gitleaks Allowlist Integrity, and Full History Secret Scan all completed successfully. The implementation test evidence remains 45/45 test files and 423/423 tests on source SHA `3a5e81f`; the latest HEAD changes documentation only. Gitleaks allowlist necessity review remains `UNKNOWN / NOT RUN`.
 
 ## 6. Deferred Model A requirements
 
@@ -94,3 +94,37 @@ This implementation does not authorize:
 - staging execution, merge, or production deployment.
 
 PR #618 remains Draft until cross-component contracts are reconciled with PR #603 and the Registry permit, outbox, terminal receipt, and Scheduler/Executor paths form one verified end-to-end protocol.
+
+
+## 8. Ledger terminal-receipt integration gap (hostile review, 2026-12-10)
+
+The current Ledger API is not a Registry terminal-receipt authority.
+
+Observed on the TenantRegistry implementation branch:
+
+- `OrchestratorLedger.getTerminalTaskReceipt({ taskId, tenantId, projectId })` accepts only Task scope. Its durable Task admission receipt is keyed by admission/task/tenant/project and does not persist the Registry `operationId`, Registry `outboxId`, Registry `attemptNumber`, Registry `requestDigest`, `claimRequestId`, `claimPrincipal`, or Registry `claimGeneration`.
+- Its task lease/review `leaseGeneration` is a different fencing domain and must not be reinterpreted as the Registry Outbox claim generation.
+- `TenantDirectory.getRegistryOperationReceipt({ operationId, tenantId, environment, requestDigest })` currently returns `terminal: false` and `sourceLedgerReceiptDigest: null`. This is the correct fail-closed behavior while the cross-system binding is absent.
+- The Registry root does bind a `taskId`, but a shared task ID alone is insufficient to prove that a Ledger terminal state belongs to the exact Registry outbox attempt and active claim generation.
+
+**Required next contract (not yet implemented):**
+
+1. At the single canonical admission boundary, persist an immutable Registry-to-Ledger linkage containing tenant, project, task, environment, operation ID, outbox ID, attempt number, request digest, and the Registry acceptance/admission receipt digest. The mapping must be created atomically with the authoritative Ledger admission record; it must not be inferred later from caller input.
+2. When a Registry outbox claim is made, the claim fence must be made visible to the Ledger through an authenticated, exact-scope request. The Ledger must durably bind claim request ID, fixed claim principal, and claim generation to that same linkage. Reclaim must supersede the prior generation without allowing an older generation to produce a terminal receipt.
+3. A Registry-specific terminal receipt must be generated from the Ledger's authoritative terminal Task state and immutable completion-review evidence, and bind every linkage and claim field above. The receipt must have a canonical digest and an immutable unique identity.
+4. TenantDirectory must verify the receipt against its current operation, outbox, attempt, and active claim row inside one transaction before transitioning to ACKNOWLEDGED. Duplicate exact receipt replay may be idempotent; any mismatch, stale generation, UNKNOWN, timeout, NOT_FOUND, nonterminal state, or incomplete completion proof must leave the row non-ACKNOWLEDGED and the Scope Lock held.
+5. The receipt must distinguish Task execution/review lease generations from Registry claim generations by field name and validation domain. No implicit field aliasing is permitted.
+
+**Required RED→GREEN hostile test matrix before implementation is accepted:**
+
+- exact operation/outbox/attempt/digest/claim request/principal/generation match;
+- wrong operation ID, outbox ID, tenant, project, environment, attempt, or request digest;
+- stale claim generation after successful reclaim;
+- reused claim request ID and duplicate receipt identity;
+- Task terminal state without valid immutable admission linkage;
+- COMPLETED Task with missing, inconsistent, or non-independent completion-review proof;
+- nonterminal Task, UNKNOWN, timeout, and NOT_FOUND;
+- exact receipt replay versus conflicting receipt replay;
+- concurrent ACK attempts and concurrent reclaim/receipt races.
+
+**Gate:** do not add ACK, terminal persistence, or Scope Lock release until the canonical admission mapping and claim-fence handoff are implemented and the complete matrix passes. The existing Task-level terminal receipt is not sufficient evidence.

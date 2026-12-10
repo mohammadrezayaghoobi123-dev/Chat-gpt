@@ -299,7 +299,7 @@ describe("Admission Signer Task Admission key purpose", () => {
     )).rejects.toMatchObject({ code: "TENANT_DIRECTORY_SIGNER_ASSERTION_REJECTED" });
   });
 
-  it("rejects Task Admission signing when the TenantDirectory assertion is absent or belongs to another operation", async () => {
+  it("rejects missing and validly signed cross-operation TenantDirectory assertions", async () => {
     const keyset = await makeTaskAdmissionKeyset();
     const env = makeEnvironment(keyset);
     const prepared = await prepareSigningRequest(keyset);
@@ -313,9 +313,29 @@ describe("Admission Signer Task Admission key purpose", () => {
       signingInput: prepared.signingInput,
       assertion: "not-a-valid-assertion",
     };
-    const response = await postSign(body, env);
-    expect(response.status).toBe(401);
-    expect(await response.json()).toMatchObject({
+
+    const missingAssertion = await postSign(body, env);
+    expect(missingAssertion.status).toBe(401);
+    expect(await missingAssertion.json()).toMatchObject({
+      error: { code: "SIGNER_CALLER_UNAUTHENTICATED" },
+    });
+
+    const otherOperationAssertion = await createTenantDirectorySignerAssertion(
+      AUTH_KEY_SET,
+      AUTH_KID,
+      {
+        ...prepared.assertionExpected,
+        operation: "signExecutionPermit",
+        startReservationId: "start-reservation-other-operation",
+      },
+      AUTH_KEY_POLICY,
+    );
+    const crossOperation = await postSign({
+      ...body,
+      assertion: otherOperationAssertion,
+    }, env);
+    expect(crossOperation.status).toBe(401);
+    expect(await crossOperation.json()).toMatchObject({
       error: { code: "SIGNER_CALLER_UNAUTHENTICATED" },
     });
   });

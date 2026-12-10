@@ -1,9 +1,9 @@
 # TenantDirectory Registry Claim Schema v15 Reconciliation Contract
 
-**Status:** Schema v15 reconciliation is implemented on PR #634; additive schema v16 records explicit claim-event provenance and immutable post-quarantine observation snapshots. INT-01A remains unaccepted pending exact-head CI, Sonar, and migration hostile-matrix closure  
+**Status:** Schema v15/v16 implementation is present on PR #634, but INT-01A remains **NOT ACCEPTED**: exact-head CI and the Gitleaks baseline pass; allowlist-necessity proof is `UNKNOWN / NOT RUN`; SonarQube Cloud is `RED` at 4.5% duplicated lines on new code (threshold <=3%); migration interruption/restart coverage is incomplete.  
 **Date:** 2026-12-10  
 **Scope:** TenantDirectory Registry Outbox claim evidence and forward-only reconciliation from the incompatible v14 candidates in PR #618 and PR #631  
-**Safety:** Source-code and test changes only. No live Durable Object migration, merge, deployment, or staging execution is authorized by this document.
+**Safety:** Source-code, tests, and documentation only. No live Durable Object migration, staging smoke, merge, deployment, or production mutation has been performed or is authorized by this document.
 
 ## 1. Decision
 
@@ -78,11 +78,12 @@ The implementation must execute schema inspection and migration under one suppor
 3. Preserve all existing claim rows and audit events. Do not drop or rewrite historical evidence.
 4. Normalize the outbox to all v15 fields and create/normalize the dedicated append-only event table and its unique indexes/guards.
 5. For PR #618 historical events, preserve existing principal and request-digest evidence; set missing JTI/provenance metadata to an explicit legacy-unverified value, never synthesize it.
-6. For PR #631 rows, preserve request digest and JTI. Since persisted principal and append-only per-generation evidence are absent, do not assert that a historical row is fully verified. Preserve the source audit linkage and mark the imported evidence legacy/unverified.
-Schema v15 quarantines every pre-v15 LEASED row whose full v15 provenance cannot be proven. Before mutation, it persists an immutable PRE_QUARANTINE snapshot containing the observed source columns, outbox row values, and linked historical claim-event evidence in the same transaction. Schema v16 adds a POST_QUARANTINE_OBSERVATION snapshot for v15-quarantined rows whose original pre-transition state was already cleared before v16 existed. The fidelity distinction is explicit; a post-quarantine observation is never presented as the original lease image.
-8. Rebuild/replace transition guards only within the migration transaction; install the complete v15 guards before committing the v15 migration marker.
-9. Re-read the schema, indexes, triggers, event evidence, migration ledger, and quarantined-row invariants before committing. Any mismatch aborts the transaction.
-10. On restart, recognize a fully completed v15 shape and return idempotently; reject a partial migration rather than attempting an unsafe best-effort repair.
+6. For PR #631 rows, preserve request digest and JTI. Since persisted principal and append-only per-generation evidence are absent, do not assert that a historical row is fully verified. Preserve the source audit linkage; imported evidence remains unverified.
+7. For every pre-v15 LEASED row whose full v15 provenance cannot be proven, capture an immutable PRE_QUARANTINE snapshot before changing the row. The snapshot records the observed source columns, outbox values, and linked historical claim-event rows within the same transaction.
+8. Quarantine those unverifiable leases to non-dispatchable `OPERATOR_HOLD`, clear the active lease, and preserve the original claim counters and evidence. Schema v16 may add a `POST_QUARANTINE_OBSERVATION` for rows already quarantined by earlier v15 revisions; this is never represented as the original pre-quarantine image.
+9. Rebuild/replace transition guards only within the migration transaction; install the complete v15/v16 guards before committing the corresponding migration marker.
+10. Re-read schema objects, indexes, triggers, event evidence, migration markers, and quarantined-row invariants before commit. Any mismatch aborts the transaction.
+11. On restart, recognize a fully completed schema and return idempotently; reject partial or contradictory states rather than attempting unsafe best-effort repair.
 
 The exact SQLite/Durable Object transaction primitive and DDL ordering must be proven against the actual Cloudflare SQLite runtime before implementation. If the required migration cannot be made atomic in that runtime, stop and split the migration into explicit resumable phases with a durable migration journal and fail-closed admission gate; do not claim atomicity based on local assumptions.
 
@@ -154,29 +155,37 @@ No binding-only fix, cron-only claim call, cherry-pick, branch stacking, or migr
 6. Keep PRs Draft and unmerged until cross-component admission and receipt contracts are proven.
 7. Do not execute migration against live Durable Objects, enable Cron, provision secrets, enroll real tenants, sign/activate permits, deploy, or mutate Main/Production as part of this work.
 
-## 10. Implementation snapshot (2026-12-10)
+## 9. Implementation and verification snapshot (2026-12-10)
 
-PR #634 contains v15/v16 implementation work on isolated branch integration/tenant-registry-v15-reconciliation-20261210 (latest code head at this snapshot: 88a5e8e5d7e57f321f506a8ba5b7df5029b9da39):
+PR #634 contains the v15/v16 implementation on isolated branch `integration/tenant-registry-v15-reconciliation-20261210`. The implementation source snapshot verified by the current CI run is commit `c129ef96fb354102ea32c50b49b10b82f7b3a3fb`; this document update is evidence-only.
 
-- Adds a forward-only v15 migration from the audited PR #618 and PR #631 v14 layouts; exact-shape recognition is fail-closed.
-- Runs migration DDL, data normalization, active-lease quarantine, integrity checks, and schema marker insertion inside `transactionSync`.
-- Preserves historical claim events and does not synthesize missing principal, assertion JTI, or per-generation events.
-- Adds outbox claim digest/JTI persistence and binds the same values into newly appended claim events.
-- Blocks expiry-only reclaim with `REGISTRY_OUTBOX_RECONCILIATION_REQUIRED`.
-- Adds migration, provenance, restart, and runtime tests; legacy schema fixtures and expected-version assertions were updated after the first implementation run exposed failures.
+Implemented in the current source snapshot:
 
-**Known implementation gaps — do not treat INT-01A as accepted yet:**
+- Forward-only v15 migration recognizes the two audited v14 layouts and rejects unsupported/partial shapes.
+- The migration writes PRE_QUARANTINE snapshots before quarantining unverifiable active claims; v16 adds explicit provenance classification and post-quarantine observations where only post-transition state remains.
+- Historical evidence is preserved without synthesizing missing principal, assertion JTI, or per-generation claim events.
+- Complete v15 claim events are promoted to `VERIFIED_V16` only after the principal, JTI, digest, and immutable operation/attempt scope checks; incomplete events remain `LEGACY_UNVERIFIED`.
+- Startup/readiness validation checks digest shape for every event and enforces both directions of the provenance classification.
+- Expiry alone cannot authorize a new claim generation; the runtime returns `REGISTRY_OUTBOX_RECONCILIATION_REQUIRED`.
 
-1. Schema v15 now writes a pre-quarantine snapshot atomically before transitioning unverifiable LEASED rows to OPERATOR_HOLD. Schema v16 additionally captures post-quarantine observations for legacy rows already quarantined by earlier v15 revisions; those observations cannot reconstruct the original lease value or pre-quarantine row image.
-2. Exact-head CI for 9a79eb5f56d0a7951d6733a60a51af030f580446 is GREEN: 46/46 test files and 427/427 tests passed; JavaScript syntax and Wrangler dry-run checks for default and staging configurations passed. The Full History Secret Scan also passed. Staging smoke was skipped. SonarQube Cloud Quality Gate remains RED at 5.6% duplicated lines on new code (threshold <=3%). Subsequent v16 implementation commits require fresh exact-head CI and Sonar analysis.
-3. Full migration interruption/restart-at-each-step testing and unknown/partial-schema hostile fixtures remain to be demonstrated. Historical v15 events are defaulted to LEGACY_UNVERIFIED; no synthetic evidence is created. The post-quarantine snapshot fidelity limitation is explicit.
-4. Registry-to-Ledger immutable admission linkage, Registry-specific terminal receipt, exact ACK transaction, and Scope Lock release protocol remain unimplemented and blocked under INT-01B through INT-01E.
+**Exact-head verification evidence for implementation source commit `c129ef96fb354102ea32c50b49b10b82f7b3a3fb`:**
 
-4. Runtime `claim_request_digest` currently represents the verified Registry operation payload digest (`input.requestDigest`), not a digest of the complete claim RPC envelope. Event rows also do not directly persist `project_id`/`task_id`; those are reached through `operation_id`.
+1. Cloud Engineering Connector CI run `48517661667`: successful. Test job passed **46/46 test files and 429/429 tests**. JavaScript syntax checks and Wrangler dry-run checks for the default and staging configurations passed.
+2. Full History Secret Scan run `48517661709`: successful. Gitleaks reported `no leaks found`; the redacted baseline report and exact-line synthetic allowlist-binding checks passed.
+3. **Allowlist-necessity proof is not established.** The scan log explicitly reports `NECESSITY_NOT_RUN: UNKNOWN` because the independent full-coordinate oracle and reviewed 16-scan legacy allowlist matrix are not implemented. A successful baseline scan is not evidence that every legacy allowlist exception is necessary.
+4. Fresh Gitar review: `Approved`, risk `High`, four prior findings closed, no open findings in that review. This is a code-review result, not a substitute for runtime or integration acceptance.
+5. SonarQube Cloud Quality Gate: **RED**, with 4.5% duplicated lines on new code against a maximum of 3%. The duplication gate is unresolved.
+6. Staging smoke was skipped. No live Durable Object migration, staging smoke, deployment, merge, or production mutation was performed.
 
-This snapshot is an implementation-in-progress record, not a production-readiness declaration.
+**INT-01A remains NOT ACCEPTED.** The outstanding evidence includes migration interruption/restart testing at each migration boundary, broader hostile fixtures for unknown/partial schema states, and a passing Sonar duplication gate. The exact-head CI pass does not close these gaps.
 
-## 9. Acceptance criteria
+**Cross-component blockers remain open under INT-01B through INT-01E:** authoritative Registry-to-Ledger admission linkage, Registry-specific terminal receipt, exact transactional ACK, and Scope Lock release only after verified receipt and ACK. No binding-only or cron-only handoff is accepted as a substitute.
+
+**Semantic boundary:** `claim_request_digest` currently represents the verified Registry operation payload digest (`input.requestDigest`), not a digest of the complete claim RPC envelope. Claim-event rows do not directly persist `project_id`/`task_id`; those are reached through immutable `operation_id`.
+
+This snapshot is an implementation-in-progress record, not a cross-component integration or production-readiness declaration.
+
+## 10. Acceptance criteria
 
 This contract is implemented only when:
 - both known v14 shapes converge to the same v15 schema without evidence loss;

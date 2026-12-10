@@ -153,7 +153,8 @@ export async function verifyWorkerAssertion(keySet, token, expected) {
     const isStartReservation = expected.role === "agent" && expected.operation === "reserveExecutionStart";
     const isLeaseRenewalReservation = expected.role === "agent" && expected.operation === "reserveLeaseRenewal";
     const isClaimOperation = expected.role === "agent" && expected.operation === "claimTask";
-    if (isStartReservation || isLeaseRenewalReservation
+    const isRegistryOutboxClaim = expected.role === "agent" && expected.operation === "claimRegistryOperationOutbox";
+    if (isStartReservation || isLeaseRenewalReservation || isRegistryOutboxClaim
       ? !REQUEST_DIGEST.test(expected.requestDigest ?? "")
       : expected.requestDigest !== undefined) throw reject();
     if (isLeaseRenewalReservation
@@ -162,7 +163,6 @@ export async function verifyWorkerAssertion(keySet, token, expected) {
     if (isClaimOperation
       ? !ID.test(expected.claimOperationId ?? "")
       : expected.claimOperationId !== undefined) throw reject();
-    const isRegistryOutboxClaim = expected.role === "agent" && expected.operation === "claimRegistryOperationOutbox";
     if (isRegistryOutboxClaim
       ? (!ID.test(expected.operationId ?? "") || !ID.test(expected.outboxId ?? "") ||
          !ID.test(expected.claimRequestId ?? "") || !REQUEST_DIGEST.test(expected.requestDigest ?? "") ||

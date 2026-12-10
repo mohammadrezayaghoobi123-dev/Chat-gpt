@@ -1026,6 +1026,29 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
   });
 
 
+  it("does not recreate a deleted admission keyset high-water table after schema v29 was committed", async () => {
+    const ledger = ledgerFor("admission-keyset-dropped-table-after-v29-" + crypto.randomUUID());
+    await runInDurableObject(ledger, async instance => {
+      const sql = instance.ctx.storage.sql;
+      expect(sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_schema_migrations WHERE version = 29",
+      ).one().count).toBe(1);
+      sql.exec("DROP TRIGGER orchestrator_admission_keyset_high_water_monotonic");
+      sql.exec("DROP TRIGGER orchestrator_admission_keyset_high_water_no_delete");
+      sql.exec("DROP TRIGGER orchestrator_admission_keyset_high_water_no_replace");
+      sql.exec("DROP TABLE orchestrator_admission_keyset_high_water");
+
+      expect(() => instance.ensureSchema()).toThrow(/durable Admission keyset high-water table is missing/);
+      expect(sql.exec(
+        "SELECT COUNT(*) AS count FROM sqlite_master WHERE type='table' AND name='orchestrator_admission_keyset_high_water'",
+      ).one().count).toBe(0);
+      expect(instance.ping().ok).toBe(false);
+      expect(sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_schema_migrations WHERE version = 29",
+      ).one().count).toBe(1);
+    });
+  });
+
   it("fails Ledger readiness when the named admission keyset table loses its durable constraints", async () => {
     const ledger = ledgerFor("admission-keyset-forged-table-schema-" + crypto.randomUUID());
     await runInDurableObject(ledger, async instance => {

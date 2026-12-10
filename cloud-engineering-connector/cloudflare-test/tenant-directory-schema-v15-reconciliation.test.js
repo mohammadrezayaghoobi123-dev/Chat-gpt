@@ -29,7 +29,7 @@ async function schemaState(stub) {
 }
 
 describe("TenantDirectory schema v15 reconciliation", () => {
-  it("captures the original lease before quarantine during a v13 to v16 upgrade", async () => {
+  it("preserves v13 lease and digestless legacy claim evidence through v16", async () => {
     const stub = await directoryFor("tenant-v13-lease-prequarantine-snapshot");
     await runInDurableObject(stub, instance => {
       const sql = instance.ctx.storage.sql;
@@ -64,6 +64,25 @@ describe("TenantDirectory schema v15 reconciliation", () => {
       sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_claim_migration_quarantine_no_replace");
       sql.exec("DROP TABLE tenant_directory_registry_claim_migration_quarantine");
       sql.exec("DROP TABLE tenant_directory_registry_operation_claim_events");
+      // Reconstruct an older intermediate v13 event table whose rows predate
+      // request_digest. The v14 migration must add the column without deriving
+      // claim evidence from the immutable operation root.
+      sql.exec(
+        "CREATE TABLE tenant_directory_registry_operation_claim_events (" +
+        "claim_event_id TEXT PRIMARY KEY, outbox_id TEXT NOT NULL, operation_id TEXT NOT NULL, " +
+        "attempt_number INTEGER NOT NULL, tenant_id TEXT NOT NULL, environment TEXT NOT NULL, " +
+        "claim_request_id TEXT NOT NULL, claim_principal TEXT NOT NULL CHECK(claim_principal='orchestrator-ledger'), " +
+        "claim_generation INTEGER NOT NULL, lease_until INTEGER NOT NULL, " +
+        "event_type TEXT NOT NULL, created_at INTEGER NOT NULL)",
+      );
+      sql.exec(
+        "INSERT INTO tenant_directory_registry_operation_claim_events(" +
+        "claim_event_id, outbox_id, operation_id, attempt_number, tenant_id, environment, " +
+        "claim_request_id, claim_principal, claim_generation, lease_until, event_type, created_at) " +
+        "VALUES(?, ?, ?, 1, ?, 'staging', ?, 'orchestrator-ledger', 1, 5000, 'registry.outbox.claimed', 900)",
+        "event-v13-legacy-no-digest", "outbox-v13-lease", "op-v13-lease",
+        "tenant-v13-lease-prequarantine-snapshot", "claim-v13-legacy",
+      );
       sql.exec("DROP INDEX IF EXISTS tenant_directory_registry_outbox_claim_request_unique");
       sql.exec("DROP INDEX IF EXISTS tenant_directory_registry_outbox_claim_jti_unique");
       sql.exec("ALTER TABLE tenant_directory_registry_operation_outbox DROP COLUMN claim_request_digest");
@@ -81,7 +100,8 @@ describe("TenantDirectory schema v15 reconciliation", () => {
       "claim_request_digest",
       "claim_assertion_jti",
     ]));
-    expect(before.claimEvents).toBe(0);
+    expect(before.claimEvents).toBe(1);
+    expect(before.eventColumns).not.toContain("request_digest");
     expect(before.quarantineSnapshots).toBe(0);
 
     await runInDurableObject(stub, instance => instance.ensureSchema());
@@ -100,6 +120,10 @@ describe("TenantDirectory schema v15 reconciliation", () => {
       claimEvents: Number(instance.ctx.storage.sql.exec(
         "SELECT COUNT(*) AS count FROM tenant_directory_registry_operation_claim_events WHERE outbox_id='outbox-v13-lease'",
       ).one().count),
+      legacyEvent: instance.ctx.storage.sql.exec(
+        "SELECT request_digest, claim_principal, claim_assertion_jti, provenance_status " +
+        "FROM tenant_directory_registry_operation_claim_events WHERE claim_event_id='event-v13-legacy-no-digest'",
+      ).one(),
     }));
     expect(migrated.row).toMatchObject({
       delivery_state: "OPERATOR_HOLD",
@@ -108,7 +132,13 @@ describe("TenantDirectory schema v15 reconciliation", () => {
       lease_until: null,
       last_error_code: "CLAIM_OWNER_UNVERIFIED",
     });
-    expect(migrated.claimEvents).toBe(0);
+    expect(migrated.claimEvents).toBe(1);
+    expect(migrated.legacyEvent).toMatchObject({
+      request_digest: null,
+      claim_principal: "orchestrator-ledger",
+      claim_assertion_jti: null,
+      provenance_status: "LEGACY_UNVERIFIED",
+    });
     expect(migrated.snapshots).toHaveLength(2);
     expect(migrated.snapshots[0]).toMatchObject({
       source_schema_version: 14,
@@ -116,6 +146,8 @@ describe("TenantDirectory schema v15 reconciliation", () => {
       observed_state: "LEASED",
     });
     expect(migrated.snapshots[0].snapshot_json).toContain('"lease_until":5000');
+    expect(migrated.snapshots[0].snapshot_json).toContain('"claim_event_id":"event-v13-legacy-no-digest"');
+    expect(migrated.snapshots[0].snapshot_json).toContain('"request_digest":null');
     expect(migrated.snapshots[1]).toMatchObject({
       source_schema_version: 15,
       snapshot_fidelity: "POST_QUARANTINE_OBSERVATION",

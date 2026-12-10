@@ -178,6 +178,7 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
     await runInDurableObject(ledger, async instance => {
       instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
       instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_KEYSET_POLICY = undefined;
       const result = await createTask(instance, fixture);
       expect(result).toEqual({ created: false, reason: "TASK_ADMISSION_INVALID" });
       expect(tableCount(instance, "orchestrator_tasks")).toBe(0);

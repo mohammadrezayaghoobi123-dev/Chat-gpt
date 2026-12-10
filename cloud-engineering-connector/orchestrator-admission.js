@@ -752,11 +752,7 @@ export function decodeTaskAdmissionGrantClaims(token) {
 }
 
 function verifyExpectedClaims(claims, expected) {
-  const expectedClaims = claimsForSigning({
-    ...expected,
-    schedulerAssertionDigest: claims.schedulerAssertionDigest,
-    directoryReceiptDigest: claims.directoryReceiptDigest,
-  });
+  const expectedClaims = claimsForSigning(expected);
   for (const key of CLAIM_KEYS) {
     if (claims[key] !== expectedClaims[key]) throw reject();
   }

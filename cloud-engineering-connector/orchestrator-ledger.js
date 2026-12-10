@@ -60,7 +60,7 @@ function hasExpectedAdmissionKeysetTable(sql) {
     "SELECT sql FROM sqlite_master WHERE type='table' AND name='orchestrator_admission_keyset_high_water'",
   ).toArray()[0];
   const definition = typeof row?.sql === "string"
-    ? row.sql.replace(/\\s+/g, " ").trim().toLowerCase()
+    ? row.sql.replace(/\s+/g, " ").trim().toLowerCase()
     : "";
   return definition ===
     "create table orchestrator_admission_keyset_high_water (" +

@@ -2,20 +2,11 @@ import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { validateAdmissionCompletionEvidence } from "../worker.js";
+import { canonicalJson } from "../../orchestrator-protocol.js";
 
 const PRINCIPAL = "service:shared-mcp-bearer";
 const TENANT = "tenant-scheduler-queue";
 const PROJECT = "project-scheduler-queue";
-
-function canonical(value) {
-  if (Array.isArray(value)) return "[" + value.map(canonical).join(",") + "]";
-  if (value && typeof value === "object") {
-    return "{" + Object.keys(value).sort().map(key =>
-      JSON.stringify(key) + ":" + canonical(value[key]),
-    ).join(",") + "}";
-  }
-  return JSON.stringify(value);
-}
 
 async function digest(value) {
   const bytes = typeof value === "string" ? new TextEncoder().encode(value) : value;
@@ -51,7 +42,7 @@ async function intent(idempotencyKey = "scheduler-queue-idem-001", taskValue = t
   };
   return {
     ...input,
-    inputHash: await digest(canonical({
+    inputHash: await digest(canonicalJson({
       version: 1,
       principalId: input.principalId,
       idempotencyKey: input.idempotencyKey,

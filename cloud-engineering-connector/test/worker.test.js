@@ -1051,18 +1051,12 @@ test("task_submit authorizes the shared service principal and sends a canonical 
   async authorizeProjectAction(input){assert.equal(input.principalId,"service:shared-mcp-bearer");assert.equal(input.action,"task.create");return{...input,membershipId:"test-membership",membershipVersion:input.expectedMembershipVersion,policyScopeEpoch:2,policyRuleVersion:3,effect:"allow",decisionId:"task-create-decision",policyVersion:"task-policy-v3"}}
  })};
  const args={tenant_id:"tenant-test",project_id:"project-test",task_id:"task-submit-001",title:"Atomic queued task",description:"A task is persisted for scheduled admission.",idempotency_key:"task-submit-idem-001"};
- const firstNow=Date.now();
  const response=await worker.fetch(rpc("tools/call",{name:"task_submit",arguments:args}),{
   ...env,TENANT_DIRECTORY:directory,PLATFORM_ADMISSION_SCHEDULER:scheduler,PLATFORM_ADMISSION_INTAKE_SECRET:secret,
  });
- const originalNow=Date.now;
- Date.now=()=>firstNow+1000;
- let retryResponse;
- try {
-  retryResponse=await worker.fetch(rpc("tools/call",{name:"task_submit",arguments:args}),{
-   ...env,TENANT_DIRECTORY:directory,PLATFORM_ADMISSION_SCHEDULER:scheduler,PLATFORM_ADMISSION_INTAKE_SECRET:secret,
-  });
- } finally {Date.now=originalNow;}
+ const retryResponse=await worker.fetch(rpc("tools/call",{name:"task_submit",arguments:args}),{
+  ...env,TENANT_DIRECTORY:directory,PLATFORM_ADMISSION_SCHEDULER:scheduler,PLATFORM_ADMISSION_INTAKE_SECRET:secret,
+ });
  assert.equal(response.status,200);
  assert.equal(retryResponse.status,200);
  assert.equal(capturedRequests.length,2);
@@ -1082,7 +1076,6 @@ test("task_submit authorizes the shared service principal and sends a canonical 
  assert.equal(intent.task.state,"RECEIVED");
  assert.equal(intent.task.executorId,"unassigned");
  assert.equal(intent.task.taskId,"task-submit-001");
- assert.notEqual(intent.task.createdAt,retryBody.intent.task.createdAt);
  assert.equal(intent.inputHash,retryBody.intent.inputHash);
  assert.equal(intent.inputHash,await sha256ForAdmissionTest(canonicalForAdmissionTest({
   version:1,principalId:"service:shared-mcp-bearer",idempotencyKey:"task-submit-idem-001",

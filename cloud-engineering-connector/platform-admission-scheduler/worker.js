@@ -252,11 +252,20 @@ export class AdmissionIntentQueue extends DurableObject {
     }
     return this.ctx.storage.transactionSync(() => {
       const sql = this.ctx.storage.sql;
+      sql.exec(
+        "UPDATE platform_admission_intents SET status='BLOCKED', lease_token=NULL, lease_until_ms=NULL, " +
+        "last_error_code='SCHEDULER_ATTEMPTS_EXHAUSTED', next_attempt_ms=0, admission_id=NULL, " +
+        "expected_json=NULL, scheduler_assertion=NULL, directory_receipt=NULL, grant_token=NULL, " +
+        "grant_expires_at=NULL, updated_at=? " +
+        "WHERE status='PROCESSING' AND lease_until_ms <= ? AND attempt_count >= ?",
+        nowMs, nowMs, MAX_ATTEMPTS,
+      );
       const rows = sql.exec(
         "SELECT * FROM platform_admission_intents WHERE " +
         "(status='PENDING' AND next_attempt_ms <= ?) OR " +
-        "(status='PROCESSING' AND lease_until_ms <= ?) ORDER BY created_at, intent_id LIMIT ?",
-        nowMs, nowMs, limit,
+        "(status='PROCESSING' AND lease_until_ms <= ? AND attempt_count < ?) " +
+        "ORDER BY created_at, intent_id LIMIT ?",
+        nowMs, nowMs, MAX_ATTEMPTS, limit,
       ).toArray();
       return rows.map(row => {
         const leaseToken = crypto.randomUUID();

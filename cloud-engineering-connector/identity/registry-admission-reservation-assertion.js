@@ -64,10 +64,10 @@ function validateClaims(claims, nowSeconds, expected = null) {
       !IDENTIFIER.test(claims.jti ?? "")) throw reject();
 
   if (expected) {
-    for (const key of CLAIM_KEYS) {
-      if (key === "iat" || key === "exp" || key === "jti" || key === "iss" ||
-          key === "aud" || key === "sub" || key === "operation" || key === "v") continue;
-      if (expected[key] !== claims[key]) throw reject("REGISTRY_ADMISSION_RESERVATION_SCOPE_MISMATCH");
+    const metadataKeys = new Set(["iat", "exp", "jti", "iss", "aud", "sub", "operation", "v"]);
+    for (const [key, value] of Object.entries(expected)) {
+      if (!CLAIM_KEYS.includes(key) || metadataKeys.has(key)) throw reject();
+      if (value !== claims[key]) throw reject("REGISTRY_ADMISSION_RESERVATION_SCOPE_MISMATCH");
     }
   }
 }
@@ -104,7 +104,10 @@ export async function createRegistryAdmissionReservationAssertion(privateJwk, ki
 
 export async function verifyRegistryAdmissionReservationAssertion(assertion, publicKeys, keyStatus, expected, nowMs = Date.now()) {
   try {
-    if (typeof assertion !== "string" || assertion.length > 8192 ||
+    if (!expected || typeof expected !== "object" || Array.isArray(expected) ||
+        Object.keys(expected).length === 0 ||
+        Object.getPrototypeOf(expected) !== Object.prototype ||
+        typeof assertion !== "string" || assertion.length > 8192 ||
         !publicKeys || typeof publicKeys !== "object" || Array.isArray(publicKeys) ||
         !keyStatus || typeof keyStatus !== "object" || Array.isArray(keyStatus) ||
         !Number.isSafeInteger(nowMs) || nowMs < 1) throw reject();

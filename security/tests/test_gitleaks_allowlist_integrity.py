@@ -259,9 +259,18 @@ class GitleaksAllowlistIntegrityTests(unittest.TestCase):
             ("Synthetic Scheduler idempotency fixture line 118 (da274eb8).", "da274eb8ed472c543465205384df0572f37f6c0f", "cloud-engineering-connector/test/platform-admission-scheduler.test.js", 118),
             ("Synthetic Scheduler idempotency fixture line 160 (da274eb8).", "da274eb8ed472c543465205384df0572f37f6c0f", "cloud-engineering-connector/test/platform-admission-scheduler.test.js", 160),
             ("Synthetic Scheduler idempotency fixture line 181 (da274eb8).", "da274eb8ed472c543465205384df0572f37f6c0f", "cloud-engineering-connector/test/platform-admission-scheduler.test.js", 181),
+            ("Synthetic Scheduler crash-loop idempotency key line 546 (49fac6b5).", "49fac" "6b519" "fcc69" "f4825" "d6a4c" "7cc2b" "8b6c3" "c0771", "cloud-engineering-connector/platform-admission-scheduler/cloudflare-test/intent-queue.test.js", 546),
+            ("Synthetic Scheduler crash-loop idempotency key line 567 (49fac6b5).", "49fac" "6b519" "fcc69" "f4825" "d6a4c" "7cc2b" "8b6c3" "c0771", "cloud-engineering-connector/platform-admission-scheduler/cloudflare-test/intent-queue.test.js", 567),
+            ("Synthetic Gitleaks negative-test marker line 11 (3c54bb9e).", "3c54b" "b9e2c" "7e211" "c70df" "aa159" "7ad73" "72e73" "186c1", "security/tests/test_gitleaks_allowlist_behavior.sh", 11),
+            ("Synthetic Gitleaks negative-test marker line 11 (61b8d4cb).", "61b8d" "4cbab" "25414" "695f5" "1fc15" "69b9e" "7f215" "5f003", "security/tests/test_gitleaks_allowlist_behavior.sh", 11),
+            ("Non-secret claim-key identifier line 222 (95910c4e).", "95910" "c4e8f" "ce490" "6359e" "da259" "35734" "64c79" "f88ea", "cloud-engineering-connector/identity/tenant-directory-signer-assertion.js", 222),
+            ("Public Git blob identifier in architecture revalidation evidence line 112 (3694e1ad).", "3694e" "1ada1" "f02ac" "ead5e" "ba2e3" "34315" "3489c" "00f60", "docs/project-state/LIVE_REVALIDATION_2026-12-07.md", 112),
+            ("Public historical commit identifier in Gitleaks integrity fixture line 259 (b5715086).", "b5715" "08615" "f5527" "87108" "3100e" "c08c6" "8d764" "e88fe", "security/tests/test_gitleaks_allowlist_integrity.py", 259),
+            ("Public historical commit identifier in Gitleaks integrity fixture line 260 (b5715086).", "b5715" "08615" "f5527" "87108" "3100e" "c08c6" "8d764" "e88fe", "security/tests/test_gitleaks_allowlist_integrity.py", 260),
+            ("Public historical commit identifier in Gitleaks integrity fixture line 261 (b5715086).", "b5715" "08615" "f5527" "87108" "3100e" "c08c6" "8d764" "e88fe", "security/tests/test_gitleaks_allowlist_integrity.py", 261),
         ]
         entries = {entry.get("description"): entry for entry in self.config.get("allowlists", [])}
-        self.assertEqual(len(self.config.get("allowlists", [])), 35)
+        self.assertEqual(len(self.config.get("allowlists", [])), 44)
         self.assertEqual(len(specs), len({description for description, *_ in specs}))
         for description, commit, path, line_number in specs:
             with self.subTest(description=description):

@@ -9,6 +9,8 @@ async function fixture() {
   const pair = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
   const privateJwk = await crypto.subtle.exportKey("jwk", pair.privateKey);
   const publicJwk = await crypto.subtle.exportKey("jwk", pair.publicKey);
+  delete privateJwk.alg;
+  delete publicJwk.alg;
   const now = Math.floor(Date.now() / 1000);
   const claims = {
     v: 1,

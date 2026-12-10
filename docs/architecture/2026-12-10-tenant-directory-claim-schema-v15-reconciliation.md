@@ -79,7 +79,7 @@ The implementation must execute schema inspection and migration under one suppor
 4. Normalize the outbox to all v15 fields and create/normalize the dedicated append-only event table and its unique indexes/guards.
 5. For PR #618 historical events, preserve existing principal and request-digest evidence; set missing JTI/provenance metadata to an explicit legacy-unverified value, never synthesize it.
 6. For PR #631 rows, preserve request digest and JTI. Since persisted principal and append-only per-generation evidence are absent, do not assert that a historical row is fully verified. Preserve the source audit linkage and mark the imported evidence legacy/unverified.
-Schema v15 quarantines every pre-v15 LEASED row whose full v15 provenance cannot be proven. Before mutation, it persists an immutable PRE_QUARANTINE snapshot containing the observed source columns and row values in the same transaction. Schema v16 adds a POST_QUARANTINE_OBSERVATION snapshot for v15-quarantined rows whose original pre-transition state was already cleared before v16 existed. The fidelity distinction is explicit; a post-quarantine observation is never presented as the original lease image.
+Schema v15 quarantines every pre-v15 LEASED row whose full v15 provenance cannot be proven. Before mutation, it persists an immutable PRE_QUARANTINE snapshot containing the observed source columns, outbox row values, and linked historical claim-event evidence in the same transaction. Schema v16 adds a POST_QUARANTINE_OBSERVATION snapshot for v15-quarantined rows whose original pre-transition state was already cleared before v16 existed. The fidelity distinction is explicit; a post-quarantine observation is never presented as the original lease image.
 8. Rebuild/replace transition guards only within the migration transaction; install the complete v15 guards before committing the v15 migration marker.
 9. Re-read the schema, indexes, triggers, event evidence, migration ledger, and quarantined-row invariants before committing. Any mismatch aborts the transaction.
 10. On restart, recognize a fully completed v15 shape and return idempotently; reject a partial migration rather than attempting an unsafe best-effort repair.
@@ -156,7 +156,7 @@ No binding-only fix, cron-only claim call, cherry-pick, branch stacking, or migr
 
 ## 10. Implementation snapshot (2026-12-10)
 
-PR #634 contains v15/v16 implementation work on isolated branch integration/tenant-registry-v15-reconciliation-20261210 (latest implementation head at this snapshot: d433b3c782c3457c595872d13677e57af5239f32):
+PR #634 contains v15/v16 implementation work on isolated branch integration/tenant-registry-v15-reconciliation-20261210 (latest code head at this snapshot: c34221a3283c30f098dc809409160c7f9ace71e1):
 
 - Adds a forward-only v15 migration from the audited PR #618 and PR #631 v14 layouts; exact-shape recognition is fail-closed.
 - Runs migration DDL, data normalization, active-lease quarantine, integrity checks, and schema marker insertion inside `transactionSync`.

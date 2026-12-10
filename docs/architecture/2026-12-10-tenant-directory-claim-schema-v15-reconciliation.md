@@ -9,7 +9,7 @@
 
 Schema v14 is not a stable integration boundary. PR #618 and PR #631 both use migration version 14 while persisting materially different claim contracts. The canonical integration target is therefore **Schema v15**, not a cherry-pick or merge of either v14 implementation.
 
-Schema v15 is additive/forward-only and must explicitly recognize both known v14 shapes. Schema v16 is a separate additive evidence-hardening migration that adds provenance_status and immutable post-quarantine observation snapshots. Neither version may infer compatibility from the migration ledger alone.
+Schema v15 also records a PRE_QUARANTINE snapshot in the same migration transaction before clearing an unverifiable lease. Schema v16 is a separate additive evidence-hardening migration that adds provenance_status and post-quarantine observation snapshots for legacy v15-quarantined rows that have no recoverable pre-transition image. Neither version may infer compatibility from the migration ledger alone.
 
 The canonical claim policy is **fail closed on lease expiry**. Expiry is an ambiguous delivery outcome, not proof that the prior worker did nothing. A new generation may be issued only after authoritative reconciliation proves the previous generation cannot still deliver or mutate the admitted Task. Until that proof exists, the outbox remains non-dispatchable in `UNKNOWN` or `OPERATOR_HOLD`. This intentionally selects PR #631's conservative expiry posture over PR #618's automatic expired-lease reclaim.
 
@@ -79,7 +79,7 @@ The implementation must execute schema inspection and migration under one suppor
 4. Normalize the outbox to all v15 fields and create/normalize the dedicated append-only event table and its unique indexes/guards.
 5. For PR #618 historical events, preserve existing principal and request-digest evidence; set missing JTI/provenance metadata to an explicit legacy-unverified value, never synthesize it.
 6. For PR #631 rows, preserve request digest and JTI. Since persisted principal and append-only per-generation evidence are absent, do not assert that a historical row is fully verified. Preserve the source audit linkage and mark the imported evidence legacy/unverified.
-7. Schema v15 quarantines every pre-v15 LEASED row whose full v15 provenance cannot be proven. It clears the active lease and makes the row non-dispatchable while preserving available fields. Schema v16 records an immutable POST_QUARANTINE_OBSERVATION snapshot of the resulting row. This is not a pre-quarantine snapshot: the original lease value and pre-quarantine state were already cleared by v15 and cannot be reconstructed. Future quarantine transitions must persist a pre-transition snapshot in the same transaction before changing the outbox row.
+Schema v15 quarantines every pre-v15 LEASED row whose full v15 provenance cannot be proven. Before mutation, it persists an immutable PRE_QUARANTINE snapshot containing the observed source columns and row values in the same transaction. Schema v16 adds a POST_QUARANTINE_OBSERVATION snapshot for v15-quarantined rows whose original pre-transition state was already cleared before v16 existed. The fidelity distinction is explicit; a post-quarantine observation is never presented as the original lease image.
 8. Rebuild/replace transition guards only within the migration transaction; install the complete v15 guards before committing the v15 migration marker.
 9. Re-read the schema, indexes, triggers, event evidence, migration ledger, and quarantined-row invariants before committing. Any mismatch aborts the transaction.
 10. On restart, recognize a fully completed v15 shape and return idempotently; reject a partial migration rather than attempting an unsafe best-effort repair.
@@ -156,7 +156,7 @@ No binding-only fix, cron-only claim call, cherry-pick, branch stacking, or migr
 
 ## 10. Implementation snapshot (2026-12-10)
 
-PR #634 contains v15/v16 implementation work on isolated branch integration/tenant-registry-v15-reconciliation-20261210 (latest implementation head at this snapshot: 9064142c5878376df39db1c795f22a6e1f172c16):
+PR #634 contains v15/v16 implementation work on isolated branch integration/tenant-registry-v15-reconciliation-20261210 (latest implementation head at this snapshot: d433b3c782c3457c595872d13677e57af5239f32):
 
 - Adds a forward-only v15 migration from the audited PR #618 and PR #631 v14 layouts; exact-shape recognition is fail-closed.
 - Runs migration DDL, data normalization, active-lease quarantine, integrity checks, and schema marker insertion inside `transactionSync`.
@@ -167,7 +167,7 @@ PR #634 contains v15/v16 implementation work on isolated branch integration/tena
 
 **Known implementation gaps — do not treat INT-01A as accepted yet:**
 
-1. Schema v16 adds an immutable snapshot table for v15-quarantined rows, but the fidelity is explicitly post-quarantine observation. It does not preserve the original lease value or pre-quarantine row image. A future transition that quarantines a new active row must write a pre-transition snapshot atomically before mutation.
+1. Schema v15 now writes a pre-quarantine snapshot atomically before transitioning unverifiable LEASED rows to OPERATOR_HOLD. Schema v16 additionally captures post-quarantine observations for legacy rows already quarantined by earlier v15 revisions; those observations cannot reconstruct the original lease value or pre-quarantine row image.
 2. Exact-head CI for 9a79eb5f56d0a7951d6733a60a51af030f580446 is GREEN: 46/46 test files and 427/427 tests passed; JavaScript syntax and Wrangler dry-run checks for default and staging configurations passed. The Full History Secret Scan also passed. Staging smoke was skipped. SonarQube Cloud Quality Gate remains RED at 5.6% duplicated lines on new code (threshold <=3%). Subsequent v16 implementation commits require fresh exact-head CI and Sonar analysis.
 3. Full migration interruption/restart-at-each-step testing and unknown/partial-schema hostile fixtures remain to be demonstrated. Historical v15 events are defaulted to LEGACY_UNVERIFIED; no synthetic evidence is created. The post-quarantine snapshot fidelity limitation is explicit.
 4. Registry-to-Ledger immutable admission linkage, Registry-specific terminal receipt, exact ACK transaction, and Scope Lock release protocol remain unimplemented and blocked under INT-01B through INT-01E.

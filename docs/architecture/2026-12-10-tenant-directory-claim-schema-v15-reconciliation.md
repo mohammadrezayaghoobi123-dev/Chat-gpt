@@ -1,6 +1,6 @@
 # TenantDirectory Registry Claim Schema v15 Reconciliation Contract
 
-**Status:** Accepted integration contract; initial schema-v15 implementation is on PR #634, with exact-head CI and hostile verification pending  
+**Status:** Accepted integration contract; initial schema-v15 implementation is on PR #634. Exact-head CI is GREEN; INT-01A remains unaccepted pending migration provenance and hostile-matrix closure  
 **Date:** 2026-12-10  
 **Scope:** TenantDirectory Registry Outbox claim evidence and forward-only reconciliation from the incompatible v14 candidates in PR #618 and PR #631  
 **Safety:** Source-code and test changes only. No live Durable Object migration, merge, deployment, or staging execution is authorized by this document.
@@ -37,7 +37,7 @@ The two v14 shapes cannot be treated as interchangeable. Reusing migration numbe
 The outbox row must persist:
 
 - `claim_request_id`: stable idempotency key for one claim generation.
-- `claim_request_digest`: SHA-256 digest of the complete canonical claim request.
+- `claim_request_digest`: SHA-256 digest currently supplied as `input.requestDigest` and bound to the verified Registry operation payload/permit. It is **not** a digest of the complete claim RPC envelope. Do not describe or consume it as the latter until a separate canonical claim-envelope digest is specified, computed, signed, and verified end-to-end.
 - `claim_assertion_jti`: unique assertion identifier; never reusable across outboxes or generations.
 - `claim_principal`: exact verified service principal; current allowed service principal is `orchestrator-ledger`.
 - `claim_generation`: monotonic generation, incremented exactly once for a newly authorized claim.
@@ -50,14 +50,14 @@ The signed claim scope must bind tenant, project, task, environment, operation I
 
 A dedicated append-only event records, at minimum:
 
-- event ID, outbox ID, operation ID, tenant ID, project ID, task ID, environment;
+- event ID, outbox ID, operation ID, tenant ID, environment. Project/task scope is currently reachable through the immutable operation row; dedicated `project_id`/`task_id` columns are not present in the current event table implementation and must not be claimed as directly persisted there;
 - attempt number, request digest, claim request ID, assertion JTI, verified principal;
 - claim generation, lease expiry, event type, creation time;
 - evidence provenance/version for migrated historical records.
 
 New v15 claim events require complete provenance. Database triggers must reject updates and deletes, enforce uniqueness by `(outbox_id, claim_generation)`, `(outbox_id, claim_request_id)`, and assertion JTI, and verify that the inserted event exactly matches the current LEASED outbox row and immutable operation/attempt records.
 
-Historical rows whose provenance is incomplete must remain explicitly marked legacy/unverified. Migration must not invent a principal, JTI, digest, or signed assertion.
+Historical rows whose provenance is incomplete must remain explicitly marked legacy/unverified. Migration must not invent a principal, JTI, digest, or signed assertion. The current implementation does not yet persist a dedicated `provenance_status` field; null/missing evidence and `OPERATOR_HOLD` are not equivalent to an explicit durable provenance classification. Add that classification before claiming this criterion is met.
 
 ## 4. Forward-only migration from known v14 shapes
 
@@ -156,7 +156,7 @@ No binding-only fix, cron-only claim call, cherry-pick, branch stacking, or migr
 
 ## 10. Implementation snapshot (2026-12-10)
 
-PR #634 currently contains an initial implementation on isolated branch `integration/tenant-registry-v15-reconciliation-20261210` (head `68e177cd0172ab418667944ae5ca35ecf5b6c84f`):
+PR #634 currently contains an initial implementation on isolated branch `integration/tenant-registry-v15-reconciliation-20261210` (verified head `0873c1860ad1c9d76549e118d84512f7a46ac98c` at this snapshot):
 
 - Adds a forward-only v15 migration from the audited PR #618 and PR #631 v14 layouts; exact-shape recognition is fail-closed.
 - Runs migration DDL, data normalization, active-lease quarantine, integrity checks, and schema marker insertion inside `transactionSync`.
@@ -168,9 +168,11 @@ PR #634 currently contains an initial implementation on isolated branch `integra
 **Known implementation gaps — do not treat INT-01A as accepted yet:**
 
 1. The current quarantine is represented by the preserved outbox row transitioned to `OPERATOR_HOLD`; the separate immutable migration/quarantine snapshot record required by §4.2 is not yet implemented.
-2. The exact-head CI run for this snapshot has not yet returned a result. Prior exact-head CI exposed five failures; subsequent commits corrected the affected tests, but no GREEN result is established.
-3. Full migration interruption/restart-at-each-step testing and unknown/partial-schema hostile fixtures remain to be demonstrated.
+2. Exact-head CI for `0873c1860ad1c9d76549e118d84512f7a46ac98c` is GREEN: 46/46 test files and 427/427 tests passed; JavaScript syntax and Wrangler dry-run checks for default and staging configurations passed. The Full History Secret Scan also passed. Staging smoke was skipped. SonarQube Cloud Quality Gate remains RED at 5.3% duplicated lines on new code (threshold ≤3%).
+3. Full migration interruption/restart-at-each-step testing and unknown/partial-schema hostile fixtures remain to be demonstrated. The current migration/quarantine implementation still lacks the separate immutable snapshot record and explicit historical `provenance_status` described above.
 4. Registry-to-Ledger immutable admission linkage, Registry-specific terminal receipt, exact ACK transaction, and Scope Lock release protocol remain unimplemented and blocked under INT-01B through INT-01E.
+
+4. Runtime `claim_request_digest` currently represents the verified Registry operation payload digest (`input.requestDigest`), not a digest of the complete claim RPC envelope. Event rows also do not directly persist `project_id`/`task_id`; those are reached through `operation_id`.
 
 This snapshot is an implementation-in-progress record, not a production-readiness declaration.
 

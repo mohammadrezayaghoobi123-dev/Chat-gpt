@@ -1092,7 +1092,7 @@ test("task_submit authorizes the shared service principal and sends a canonical 
  const nonce=capturedRequests[0].headers.get("x-platform-admission-intake-nonce");
  const signature=capturedRequests[0].headers.get("x-platform-admission-intake-signature");
  const digest=await sha256ForAdmissionTest(canonicalForAdmissionTest(intent));
- const message="POST\\n/internal/v1/intents\\n"+timestamp+"\\n"+nonce+"\\n"+digest;
+ const message="POST\n/internal/v1/intents\n"+timestamp+"\n"+nonce+"\n"+digest;
  const key=await crypto.subtle.importKey("raw",new TextEncoder().encode(secret),{name:"HMAC",hash:"SHA-256"},false,["verify"]);
  assert.equal(await crypto.subtle.verify("HMAC",key,decodeBase64UrlForAdmissionTest(signature),new TextEncoder().encode(message)),true);
  assert.equal(intent.schedulerAssertion,undefined);

@@ -41,7 +41,7 @@ function timestamp(value) {
   return value;
 }
 function validRegistryOperationOutboxState(outbox) {
-  if (!outbox || !validRegistryOperationOutboxState(outbox)) {
+  if (!outbox || !["READY", "LEASED", "ACKNOWLEDGED", "UNKNOWN", "OPERATOR_HOLD"].includes(outbox.delivery_state)) {
     return false;
   }
   const generation = Number(outbox.claim_generation);

@@ -445,7 +445,7 @@ describe("TenantDirectory schema v15 reconciliation", () => {
         "SELECT COUNT(*) AS count FROM sqlite_master WHERE type='table' AND name='tenant_directory_registry_claim_migration_quarantine'",
       ).one().count),
       row: instance.ctx.storage.sql.exec(
-        "SELECT delivery_state, claim_request_id, claim_request_digest, claim_assertion_jti, claim_principal, lease_until, last_error_code " +
+        "SELECT delivery_state, claim_request_id, claim_request_digest, claim_assertion_jti, lease_until, last_error_code " +
         "FROM tenant_directory_registry_operation_outbox WHERE outbox_id='outbox-legacy-631'",
       ).one(),
     }));
@@ -458,7 +458,6 @@ describe("TenantDirectory schema v15 reconciliation", () => {
       claim_request_id: "claim-request-legacy-631",
       claim_request_digest: "b".repeat(64),
       claim_assertion_jti: "claim-jti-legacy-631",
-      claim_principal: undefined,
       lease_until: 5000,
       last_error_code: null,
     });

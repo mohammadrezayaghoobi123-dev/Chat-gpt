@@ -479,3 +479,14 @@ Primary docs reviewed: Cloudflare JWT validation, Workers Access context, identi
 - PR-diff scan in the same job reported `no leaks found` on about 91.14 KB. This is not a clean Full History result.
 - The eight coordinates match the previously classified source/test/Git metadata classes; no current live credential is established by the available source review.
 - Keep the scanner fail-closed. No broad allowlist, history rewrite, or baseline suppression was made.
+
+
+## Cross-project integration revalidation — 2026-12-10
+
+- Revalidated live GitHub metadata across Chat-gpt, Master_Brain Backend, and Master-Brain-MCP-Hub. Exact refs, PR states, dependency edges, and confirmed blockers are recorded in `docs/evidence/2026-12-10-cross-project-integration-revalidation.md`.
+- Current critical integration gap: Chat-gpt PR #603 (Scheduler/Executor/Ledger) is not connected to PR #618 TenantRegistry/TenantDirectory outbox. The latest #618 hostile review confirms the narrow `claimRegistryOperationOutbox` assertion exists, but TenantDirectory has no consuming claim/lease/ACK runtime lifecycle; Registry receipt remains non-terminal.
+- PR #603 current head: `8e1776aac0cf2fc9649f43b51614e304b355bfe2`; PR #618 current head: `ea6b39dc62f1ee79d7e1428440a2b6dd4296fcd5`. Both remain OPEN / DRAFT. Do not treat their separate CI evidence as cross-PR integration proof.
+- Backend PR #19 current head `029cafd87d3f25e7dcfe06d076059fde7d48bb5a`; MCP Hub PR #58 pins older Backend source `5befeb7d08cc9c268e8025b8ff49d2c649268453`. Backend tenant identity/isolation and semantic-search implementation remain unestablished; Hub contract pin and documentation require reconciliation.
+- Security Gate B-02 PR #629 (ledger/outbox) and dependent PR #630 (raw-body HMAC verifier) remain isolated, incomplete Draft increments. They do not yet constitute webhook-to-policy-to-dispatch-to-independent-result reconciliation.
+- The next authorized atomic work item is INT-01A only: inspect exact #618 source/tests, establish a RED test for missing TenantDirectory outbox claim/lease fencing, then implement that narrow operation on an isolated branch. ACK, terminal receipt, Registry scope release, Scheduler wiring, merge, and deployment remain separate gated tasks.
+- No Main, Production, protected API/data contract, secret, Cloudflare resource, migration, deployment, or live tenant state was changed.

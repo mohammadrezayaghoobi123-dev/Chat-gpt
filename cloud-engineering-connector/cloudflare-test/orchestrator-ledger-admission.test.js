@@ -141,6 +141,38 @@ function tableCount(instance, table) {
   return Number(instance.ctx.storage.sql.exec("SELECT COUNT(*) AS count FROM " + table).one().count);
 }
 
+async function acceptVersionTwoGrant(ledger, newer, newerGrant) {
+  return runInDurableObject(ledger, async instance => {
+    instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
+    instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = newer.publicKeys;
+    const accepted = await createTask(instance, newer, {
+      grant: newerGrant,
+      keyPolicy: { keysetVersion: 2, keyStatusSet: { test: { status: "active" } } },
+    });
+    expect(accepted.created).toBe(true);
+    const highWater = instance.ctx.storage.sql.exec(
+      "SELECT keyset_version, keyset_fingerprint FROM orchestrator_admission_keyset_high_water WHERE singleton_id = 1",
+    ).one();
+    expect(highWater.keyset_version).toBe(2);
+    expect(highWater.keyset_fingerprint).toMatch(/^[a-f0-9]{64}$/);
+    return highWater;
+  });
+}
+
+async function expectWeakAdmissionKeysetTriggerRejected(triggerName, replacementSql) {
+  const ledger = ledgerFor("admission-keyset-forged-" + triggerName + "-" + crypto.randomUUID());
+  await runInDurableObject(ledger, async instance => {
+    const sql = instance.ctx.storage.sql;
+    sql.exec(
+      "INSERT INTO orchestrator_admission_keyset_high_water (singleton_id, keyset_version, keyset_fingerprint, observed_at) VALUES (1, 1, ?, 1)",
+      "a".repeat(64),
+    );
+    sql.exec("DROP TRIGGER " + triggerName);
+    sql.exec(replacementSql);
+    expect(instance.ping().ok).toBe(false);
+  });
+}
+
 describe("OrchestratorLedger atomic Task Admission boundary", () => {
   it("accepts a Grant at the trusted Ledger keyset version before testing a future version", async () => {
     const fixture = await makeAdmissionFixture();
@@ -164,20 +196,8 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
     );
     const older = await makeAdmissionFixture();
     const ledger = ledgerFor("admission-keyset-high-water-rollback-" + crypto.randomUUID());
-    await runInDurableObject(ledger, async instance => {
-      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
-      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = newer.publicKeys;
-      const accepted = await createTask(instance, newer, {
-        grant: newerGrant,
-        keyPolicy: { keysetVersion: 2, keyStatusSet: { test: { status: "active" } } },
-      });
-      expect(accepted.created).toBe(true);
-      expect(instance.ctx.storage.sql.exec(
-        "SELECT keyset_version, keyset_fingerprint FROM orchestrator_admission_keyset_high_water WHERE singleton_id = 1",
-      ).one()).toMatchObject({ keyset_version: 2 });
-      expect(instance.ctx.storage.sql.exec(
-        "SELECT keyset_fingerprint FROM orchestrator_admission_keyset_high_water WHERE singleton_id = 1",
-      ).one().keyset_fingerprint).toMatch(/^[a-f0-9]{64}$/);
+    const acceptedHighWater = await acceptVersionTwoGrant(ledger, newer, newerGrant);
+    expect(acceptedHighWater.keyset_version).toBe(2);
 
       instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = older.publicKeys;
       const rejected = await createTask(instance, older);
@@ -196,18 +216,7 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
     const older = await makeAdmissionFixture();
     const ledger = ledgerFor("admission-keyset-high-water-eviction-" + crypto.randomUUID());
 
-    await runInDurableObject(ledger, async instance => {
-      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
-      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = newer.publicKeys;
-      const accepted = await createTask(instance, newer, {
-        grant: newerGrant,
-        keyPolicy: { keysetVersion: 2, keyStatusSet: { test: { status: "active" } } },
-      });
-      expect(accepted.created).toBe(true);
-      expect(instance.ctx.storage.sql.exec(
-        "SELECT keyset_version FROM orchestrator_admission_keyset_high_water WHERE singleton_id = 1",
-      ).one().keyset_version).toBe(2);
-    });
+    await acceptVersionTwoGrant(ledger, newer, newerGrant);
 
     await evictDurableObject(ledger);
 
@@ -989,67 +998,37 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
 
 
   it("fails Ledger readiness when the named admission keyset monotonic trigger is weakened", async () => {
-    const ledger = ledgerFor("admission-keyset-forged-monotonic-trigger-" + crypto.randomUUID());
-    await runInDurableObject(ledger, async instance => {
-      const sql = instance.ctx.storage.sql;
-      sql.exec(
-        "INSERT INTO orchestrator_admission_keyset_high_water (singleton_id, keyset_version, keyset_fingerprint, observed_at) VALUES (1, 1, ?, 1)",
-        "a".repeat(64),
-      );
-      sql.exec("DROP TRIGGER orchestrator_admission_keyset_high_water_monotonic");
-      sql.exec(`
-        CREATE TRIGGER orchestrator_admission_keyset_high_water_monotonic
-        BEFORE UPDATE ON orchestrator_admission_keyset_high_water
-        WHEN NEW.keyset_version < OLD.keyset_version
-        BEGIN
-          SELECT RAISE(ABORT, 'weak monotonic trigger');
-        END
-      `);
-      expect(instance.ping().ok).toBe(false);
-    });
+    await expectWeakAdmissionKeysetTriggerRejected("orchestrator_admission_keyset_high_water_monotonic", `
+      CREATE TRIGGER orchestrator_admission_keyset_high_water_monotonic
+      BEFORE UPDATE ON orchestrator_admission_keyset_high_water
+      WHEN NEW.keyset_version < OLD.keyset_version
+      BEGIN
+        SELECT RAISE(ABORT, 'weak monotonic trigger');
+      END
+    `);
   });
 
   it("fails Ledger readiness when the named admission keyset no-delete trigger is weakened", async () => {
-    const ledger = ledgerFor("admission-keyset-forged-no-delete-trigger-" + crypto.randomUUID());
-    await runInDurableObject(ledger, async instance => {
-      const sql = instance.ctx.storage.sql;
-      sql.exec(
-        "INSERT INTO orchestrator_admission_keyset_high_water (singleton_id, keyset_version, keyset_fingerprint, observed_at) VALUES (1, 1, ?, 1)",
-        "a".repeat(64),
-      );
-      sql.exec("DROP TRIGGER orchestrator_admission_keyset_high_water_no_delete");
-      sql.exec(`
-        CREATE TRIGGER orchestrator_admission_keyset_high_water_no_delete
-        BEFORE DELETE ON orchestrator_admission_keyset_high_water
-        WHEN OLD.singleton_id != 1
-        BEGIN
-          SELECT RAISE(ABORT, 'weak no-delete trigger');
-        END
-      `);
-      expect(instance.ping().ok).toBe(false);
-    });
+    await expectWeakAdmissionKeysetTriggerRejected("orchestrator_admission_keyset_high_water_no_delete", `
+      CREATE TRIGGER orchestrator_admission_keyset_high_water_no_delete
+      BEFORE DELETE ON orchestrator_admission_keyset_high_water
+      WHEN OLD.singleton_id != 1
+      BEGIN
+        SELECT RAISE(ABORT, 'weak no-delete trigger');
+      END
+    `);
   });
 
 
   it("fails Ledger readiness when the named admission keyset no-replace trigger is weakened", async () => {
-    const ledger = ledgerFor("admission-keyset-forged-no-replace-trigger-" + crypto.randomUUID());
-    await runInDurableObject(ledger, async instance => {
-      const sql = instance.ctx.storage.sql;
-      sql.exec(
-        "INSERT INTO orchestrator_admission_keyset_high_water (singleton_id, keyset_version, keyset_fingerprint, observed_at) VALUES (1, 1, ?, 1)",
-        "a".repeat(64),
-      );
-      sql.exec("DROP TRIGGER orchestrator_admission_keyset_high_water_no_replace");
-      sql.exec(`
-        CREATE TRIGGER orchestrator_admission_keyset_high_water_no_replace
-        BEFORE INSERT ON orchestrator_admission_keyset_high_water
-        WHEN NEW.singleton_id != 1
-        BEGIN
-          SELECT RAISE(ABORT, 'weak no-replace trigger');
-        END
-      `);
-      expect(instance.ping().ok).toBe(false);
-    });
+    await expectWeakAdmissionKeysetTriggerRejected("orchestrator_admission_keyset_high_water_no_replace", `
+      CREATE TRIGGER orchestrator_admission_keyset_high_water_no_replace
+      BEFORE INSERT ON orchestrator_admission_keyset_high_water
+      WHEN NEW.singleton_id != 1
+      BEGIN
+        SELECT RAISE(ABORT, 'weak no-replace trigger');
+      END
+    `);
   });
 
 

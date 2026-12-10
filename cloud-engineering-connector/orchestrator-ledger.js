@@ -2517,20 +2517,6 @@ export class OrchestratorLedger extends DurableObject {
         admissionKeysetPolicy.keyStatusSet,
         preflightNowMs,
       );
-      const keysetObserved = this.ctx.storage.transactionSync(() =>
-        observeAdmissionKeysetHighWater(
-          this.ctx.storage.sql,
-          admissionKeysetPolicy.keysetVersion,
-          admissionKeysetFingerprint,
-          preflightNowMs,
-        ),
-      );
-      if (!keysetObserved) {
-        throw fail(
-          "Trusted Platform Admission keyset version rollback or same-version fingerprint change detected.",
-          "TASK_ADMISSION_INVALID",
-        );
-      }
       verifiedAdmission = await verifyTaskAdmissionGrant(
         admissionPublicKeySet,
         admissionGrant,
@@ -2562,6 +2548,23 @@ export class OrchestratorLedger extends DurableObject {
         },
         admissionKeysetPolicy,
       );
+      // Advance durable trust state only after the Grant's signature and all
+      // caller-bound claims have been verified. Invalid bearer material must
+      // never mutate the trusted keyset high-water mark.
+      const keysetObserved = this.ctx.storage.transactionSync(() =>
+        observeAdmissionKeysetHighWater(
+          this.ctx.storage.sql,
+          admissionKeysetPolicy.keysetVersion,
+          admissionKeysetFingerprint,
+          preflightNowMs,
+        ),
+      );
+      if (!keysetObserved) {
+        throw fail(
+          "Trusted Platform Admission keyset version rollback or same-version fingerprint change detected.",
+          "TASK_ADMISSION_INVALID",
+        );
+      }
     } catch {
       return { created: false, reason: "TASK_ADMISSION_INVALID" };
     }

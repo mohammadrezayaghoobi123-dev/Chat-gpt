@@ -176,7 +176,7 @@ it("applies schema v24 immutable completion-review receipt migration idempotentl
 });
 
 
-it("initializes coordinated TenantDirectory v14 lifecycle beside Ledger v25", async () => {
+it("initializes coordinated TenantDirectory v15 lifecycle beside Ledger v25", async () => {
   const tenantDirectory = env.TENANT_DIRECTORY.get(
     env.TENANT_DIRECTORY.idFromName("tenant-directory-v13-ledger-v25-integration"),
   );
@@ -184,7 +184,7 @@ it("initializes coordinated TenantDirectory v14 lifecycle beside Ledger v25", as
     instance.ensureSchema();
     const status = instance.ping();
     const sql = instance.ctx.storage.sql;
-    expect(status).toMatchObject({ ok: true, schemaVersion: 14, membershipRevocationFinalizationIntegrity: true, leaseRenewalReservationIntegrity: true });
+    expect(status).toMatchObject({ ok: true, schemaVersion: 15, membershipRevocationFinalizationIntegrity: true, leaseRenewalReservationIntegrity: true });
     expect(sql.exec(
       "SELECT name FROM sqlite_master WHERE type='table' AND name='tenant_directory_execution_key_rotations'",
     ).toArray()).toHaveLength(1);

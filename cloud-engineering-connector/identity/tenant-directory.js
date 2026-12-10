@@ -463,6 +463,7 @@ const TENANT_DIRECTORY_REGISTRY_TABLES = Object.freeze([
   "tenant_directory_registry_permit_jtis",
   "tenant_directory_registry_operation_scope_locks",
   "tenant_directory_registry_operation_claim_events",
+  "tenant_directory_registry_claim_migration_quarantine",
 ]);
 const TENANT_DIRECTORY_REGISTRY_TRIGGERS = Object.freeze([
   "tenant_directory_registry_operations_no_update",
@@ -489,6 +490,9 @@ const TENANT_DIRECTORY_REGISTRY_TRIGGERS = Object.freeze([
   "tenant_directory_registry_operation_claim_events_no_delete",
   "tenant_directory_registry_operation_claim_events_no_replace",
   "tenant_directory_registry_operation_claim_events_insert_guard",
+  "tenant_directory_registry_claim_migration_quarantine_no_update",
+  "tenant_directory_registry_claim_migration_quarantine_no_delete",
+  "tenant_directory_registry_claim_migration_quarantine_no_replace",
 ]);
 
 function registryOutboxUpdateGuardSql({ requireV15ClaimProof, allowExpiredReclaim }) {
@@ -680,6 +684,93 @@ function applyTenantDirectoryRegistrySchemaMigrationV15(ctx) {
       "INSERT INTO tenant_directory_schema_migrations(version, applied_at) VALUES(15, ?)",
       Date.now(),
     );
+  });
+}
+
+
+function applyTenantDirectoryRegistrySchemaMigrationV16(ctx) {
+  const sql = ctx.storage.sql;
+  const currentVersion = Number(sql.exec(
+    "SELECT MAX(version) AS version FROM tenant_directory_schema_migrations",
+  ).one().version ?? 0);
+  if (currentVersion >= 16) return;
+  if (currentVersion !== 15) {
+    throw fail("TENANT_DIRECTORY_SCHEMA_UNSUPPORTED", "Registry schema v16 requires a verified schema v15 predecessor.");
+  }
+
+  ctx.storage.transactionSync(() => {
+    const eventColumns = new Set(sql.exec(
+      "PRAGMA table_info(tenant_directory_registry_operation_claim_events)",
+    ).toArray().map(column => column.name));
+    if (!eventColumns.has("provenance_status")) {
+      sql.exec(
+        "ALTER TABLE tenant_directory_registry_operation_claim_events ADD COLUMN provenance_status TEXT NOT NULL " +
+        "DEFAULT 'LEGACY_UNVERIFIED' CHECK(provenance_status IN ('LEGACY_UNVERIFIED','VERIFIED_V16'))",
+      );
+    }
+    sql.exec(
+      "CREATE TABLE IF NOT EXISTS tenant_directory_registry_claim_migration_quarantine (" +
+      "snapshot_id TEXT PRIMARY KEY, outbox_id TEXT NOT NULL, operation_id TEXT NOT NULL, " +
+      "source_schema_version INTEGER NOT NULL CHECK(source_schema_version=15), captured_at INTEGER NOT NULL CHECK(captured_at>0), " +
+      "snapshot_fidelity TEXT NOT NULL CHECK(snapshot_fidelity='POST_QUARANTINE_OBSERVATION'), " +
+      "observed_state TEXT NOT NULL CHECK(observed_state='OPERATOR_HOLD'), snapshot_json TEXT NOT NULL, " +
+      "UNIQUE(outbox_id, source_schema_version))",
+    );
+    const quarantinedRows = sql.exec(
+      "SELECT outbox_id, operation_id, attempt_number, tenant_id, environment, delivery_state, " +
+      "claim_generation, attempt_count, next_attempt_at, lease_until, last_error_code, created_at, updated_at, " +
+      "claim_request_id, claim_request_digest, claim_assertion_jti, claim_principal " +
+      "FROM tenant_directory_registry_operation_outbox " +
+      "WHERE delivery_state='OPERATOR_HOLD' AND last_error_code='CLAIM_OWNER_UNVERIFIED' ORDER BY outbox_id",
+    ).toArray();
+    for (const row of quarantinedRows) {
+      const snapshotJson = JSON.stringify({
+        outbox_id: row.outbox_id, operation_id: row.operation_id, attempt_number: row.attempt_number,
+        tenant_id: row.tenant_id, environment: row.environment, delivery_state: row.delivery_state,
+        claim_generation: row.claim_generation, attempt_count: row.attempt_count,
+        next_attempt_at: row.next_attempt_at, lease_until: row.lease_until,
+        last_error_code: row.last_error_code, created_at: row.created_at, updated_at: row.updated_at,
+        claim_request_id: row.claim_request_id, claim_request_digest: row.claim_request_digest,
+        claim_assertion_jti: row.claim_assertion_jti, claim_principal: row.claim_principal,
+      });
+      sql.exec(
+        "INSERT INTO tenant_directory_registry_claim_migration_quarantine(" +
+        "snapshot_id, outbox_id, operation_id, source_schema_version, captured_at, snapshot_fidelity, observed_state, snapshot_json) " +
+        "VALUES(?, ?, ?, 15, ?, 'POST_QUARANTINE_OBSERVATION', 'OPERATOR_HOLD', ?) " +
+        "ON CONFLICT(outbox_id, source_schema_version) DO NOTHING",
+        "td-claim-quarantine-v16-" + row.outbox_id, row.outbox_id, row.operation_id, Date.now(), snapshotJson,
+      );
+      const stored = sql.exec(
+        "SELECT snapshot_json FROM tenant_directory_registry_claim_migration_quarantine WHERE outbox_id=? AND source_schema_version=15",
+        row.outbox_id,
+      ).toArray()[0];
+      if (!stored || stored.snapshot_json !== snapshotJson) {
+        throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "Existing Registry quarantine snapshot conflicts with the observed v15 row.");
+      }
+    }
+    for (const statement of appendOnlyTableTriggers(
+      "tenant_directory_registry_claim_migration_quarantine",
+      "TENANT_DIRECTORY_REGISTRY_CLAIM_QUARANTINE_IMMUTABLE",
+    )) sql.exec(statement);
+    sql.exec(uniqueInsertTrigger(
+      "tenant_directory_registry_claim_migration_quarantine", "q",
+      "q.snapshot_id=NEW.snapshot_id OR (q.outbox_id=NEW.outbox_id AND q.source_schema_version=NEW.source_schema_version)",
+      "TENANT_DIRECTORY_REGISTRY_CLAIM_QUARANTINE_CONFLICT",
+    ));
+    const invalidProvenance = Number(sql.exec(
+      "SELECT COUNT(*) AS count FROM tenant_directory_registry_operation_claim_events " +
+      "WHERE provenance_status NOT IN ('LEGACY_UNVERIFIED','VERIFIED_V16') OR provenance_status IS NULL",
+    ).one().count);
+    const quarantineTriggers = sql.exec(
+      "SELECT name FROM sqlite_master WHERE type='trigger' AND name IN (" +
+      "'tenant_directory_registry_claim_migration_quarantine_no_update'," +
+      "'tenant_directory_registry_claim_migration_quarantine_no_delete'," +
+      "'tenant_directory_registry_claim_migration_quarantine_no_replace')",
+    ).toArray();
+    if (invalidProvenance !== 0 || quarantineTriggers.length !== 3) {
+      throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "Registry v16 provenance or quarantine snapshot integrity verification failed.");
+    }
+    sql.exec("INSERT INTO tenant_directory_schema_migrations(version, applied_at) VALUES(16, ?)", Date.now());
   });
 }
 
@@ -1535,6 +1626,7 @@ export class TenantDirectory extends DurableObject {
     ];
     if (schemaVersionBefore < 14) applyTenantDirectorySchemaMigration(this.ctx, 14, registryV14MigrationStatements);
     applyTenantDirectoryRegistrySchemaMigrationV15(this.ctx);
+    applyTenantDirectoryRegistrySchemaMigrationV16(this.ctx);
 
     const schemaVersionAfterRegistryMigration = Number(sql.exec("SELECT MAX(version) AS version FROM tenant_directory_schema_migrations").one().version ?? 0);
     const registryOutboxColumns = sql.exec(
@@ -1563,7 +1655,7 @@ export class TenantDirectory extends DurableObject {
       "claim_request_id", "claim_principal", "claim_request_digest", "claim_assertion_jti",
     ];
     const requiredV15EventColumns = [
-      "request_digest", "claim_assertion_jti", "claim_request_id", "claim_principal", "claim_generation",
+      "request_digest", "claim_assertion_jti", "claim_request_id", "claim_principal", "claim_generation", "provenance_status",
     ];
     const hasRequiredV15OutboxColumns = requiredV15OutboxColumns.every(name => registryOutboxColumns.includes(name));
     const hasRequiredV15EventColumns = requiredV15EventColumns.every(name => registryClaimEventColumns.includes(name));
@@ -1588,11 +1680,11 @@ export class TenantDirectory extends DurableObject {
           "AND e.request_digest=o.claim_request_digest AND e.claim_assertion_jti=o.claim_assertion_jti))"
         ).one().count)
       : 1;
-    if (schemaVersionAfterRegistryMigration !== 15 ||
+    if (schemaVersionAfterRegistryMigration !== 16 ||
         !hasRequiredV15OutboxColumns || !hasRequiredV15EventColumns ||
         invalidRegistryClaimEvents !== 0 || invalidActiveRegistryClaims !== 0 ||
         !hasClaimEventTable || registryClaimEventTriggers.length !== 4 ||
-        registryClaimIndexes.length !== 4) {
+        registryClaimIndexes.length !== 4 || sql.exec("SELECT name FROM sqlite_master WHERE type='table' AND name='tenant_directory_registry_claim_migration_quarantine'").toArray().length !== 1) {
       throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "Schema version 15 requires complete durable Registry claim identity, append-only events, unique indexes, and verified active claims.");
     }
 
@@ -2175,8 +2267,8 @@ export class TenantDirectory extends DurableObject {
       sql.exec(
         "INSERT INTO tenant_directory_registry_operation_claim_events(" +
         "claim_event_id, outbox_id, operation_id, attempt_number, tenant_id, environment, request_digest, claim_request_id, " +
-        "claim_principal, claim_assertion_jti, claim_generation, lease_until, event_type, created_at) " +
-        "VALUES(?, ?, ?, ?, ?, ?, ?, ?, 'orchestrator-ledger', ?, ?, ?, ?, ?)",
+        "claim_principal, claim_assertion_jti, claim_generation, lease_until, event_type, created_at, provenance_status) " +
+        "VALUES(?, ?, ?, ?, ?, ?, ?, ?, 'orchestrator-ledger', ?, ?, ?, ?, ?, 'VERIFIED_V16')",
         "td-registry-claim-event-" + crypto.randomUUID(), outboxId, operationId,
         currentOutbox.attempt_number, tenantId, input.environment, input.requestDigest, claimRequestId,
         verifiedAssertion.jti, previousGeneration + 1, leaseUntil,

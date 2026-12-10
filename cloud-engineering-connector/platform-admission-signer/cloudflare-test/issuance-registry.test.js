@@ -127,6 +127,33 @@ describe("Platform Admission durable issuance registry", () => {
     }
   });
 
+  it("linearizes concurrent cross-scope reuse of every proof JTI and admission ID", async () => {
+    for (const field of ["grantJti", "schedulerJti", "directoryJti", "admissionId"]) {
+      const registry = registryFor("concurrent-replay-" + field + "-" + crypto.randomUUID());
+      const original = requestRecord();
+      expect((await observeKeysets(
+        registry, original.keysetVersions, original.keysetFingerprints,
+      )).status).toBe(200);
+      const before = await recordCount(registry);
+      const contender = requestRecord({
+        idempotencyScope: crypto.randomUUID().replace(/-/g, "").padEnd(64, "a").slice(0, 64),
+        [field]: original[field],
+      });
+
+      const responses = await Promise.all([
+        consume(registry, original),
+        consume(registry, contender),
+      ]);
+      expect(responses.map(response => response.status).sort((a, b) => a - b), field)
+        .toEqual([201, 409]);
+      const rejected = responses.find(response => response.status === 409);
+      expect(await rejected.json()).toMatchObject({
+        error: { code: "PROOF_REPLAY_OR_ADMISSION_COLLISION" },
+      });
+      expect(await recordCount(registry)).toBe(before + 7);
+    }
+  });
+
   it("linearizes concurrent duplicate issuance into one durable grant", async () => {
     const registry = registryFor(crypto.randomUUID());
     const input = requestRecord();

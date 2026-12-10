@@ -778,6 +778,30 @@ function applyTenantDirectoryRegistrySchemaMigrationV16(ctx) {
         "DEFAULT 'LEGACY_UNVERIFIED' CHECK(provenance_status IN ('LEGACY_UNVERIFIED','VERIFIED_V16'))",
       );
     }
+    // A v15 event with a complete verified claim identity was inserted only
+    // through the v15 exact-scope guard. Preserve that proof during v16 upgrade;
+    // incomplete v14-era evidence remains LEGACY_UNVERIFIED.
+    sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_operation_claim_events_no_update");
+    sql.exec(
+      "UPDATE tenant_directory_registry_operation_claim_events SET provenance_status='VERIFIED_V16' " +
+      "WHERE claim_principal='orchestrator-ledger' AND claim_assertion_jti IS NOT NULL " +
+      "AND length(claim_assertion_jti) BETWEEN 1 AND 128 " +
+      "AND request_digest IS NOT NULL AND length(request_digest)=64 AND request_digest NOT GLOB '*[^0-9a-f]*' " +
+      "AND EXISTS(SELECT 1 FROM tenant_directory_registry_operations r " +
+      "JOIN tenant_directory_registry_operation_attempts a ON a.operation_id=r.operation_id " +
+      "AND a.attempt_number=tenant_directory_registry_operation_claim_events.attempt_number " +
+      "WHERE r.operation_id=tenant_directory_registry_operation_claim_events.operation_id " +
+      "AND r.tenant_id=tenant_directory_registry_operation_claim_events.tenant_id " +
+      "AND r.environment=tenant_directory_registry_operation_claim_events.environment " +
+      "AND r.request_digest=tenant_directory_registry_operation_claim_events.request_digest " +
+      "AND a.tenant_id=tenant_directory_registry_operation_claim_events.tenant_id " +
+      "AND a.environment=tenant_directory_registry_operation_claim_events.environment " +
+      "AND a.request_digest=tenant_directory_registry_operation_claim_events.request_digest)",
+    );
+    for (const statement of appendOnlyTableTriggers(
+      "tenant_directory_registry_operation_claim_events",
+      "TENANT_DIRECTORY_REGISTRY_CLAIM_EVENT_APPEND_ONLY",
+    )) sql.exec(statement);
     sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_operation_claim_events_insert_guard");
     sql.exec(registryClaimEventInsertGuardSql({ requireV15ClaimProof: true, requireV16Provenance: true }));
     sql.exec(

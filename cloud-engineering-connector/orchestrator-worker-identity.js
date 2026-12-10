@@ -10,7 +10,7 @@ const AGENT_CLAIM_KEYS = [...BASE_CLAIM_KEYS, "projectId", "taskId", "tenantId"]
 const RESERVATION_AGENT_CLAIM_KEYS = [...AGENT_CLAIM_KEYS, "requestDigest"].sort(compareClaimKeys);
 const LEASE_RENEWAL_RESERVATION_AGENT_CLAIM_KEYS = [...AGENT_CLAIM_KEYS, "leaseRenewalReservationId", "requestDigest"].sort(compareClaimKeys);
 const CLAIM_AGENT_CLAIM_KEYS = [...AGENT_CLAIM_KEYS, "claimOperationId"].sort(compareClaimKeys);
-const REGISTRY_OUTBOX_CLAIM_KEYS = [...AGENT_CLAIM_KEYS, "claimRequestId", "operationId", "outboxId", "requestDigest", "leaseMs"].sort(compareClaimKeys);
+const REGISTRY_OUTBOX_CLAIM_KEYS = [...AGENT_CLAIM_KEYS, "attemptNumber", "claimRequestId", "environment", "operationId", "outboxId", "requestDigest", "leaseMs"].sort(compareClaimKeys);
 const REQUEST_DIGEST = /^[a-f0-9]{64}$/;
 const OUTBOX_RECEIPT_CLAIM_KEYS = [
   ...BASE_CLAIM_KEYS,
@@ -114,6 +114,8 @@ function validClaims(claims, expected) {
       : expected.leaseRenewalReservationId !== undefined) throw reject();
     if (isRegistryOutboxClaim) {
       if (!ID.test(claims.operationId ?? "") || claims.operationId !== expected.operationId ||
+          !Number.isSafeInteger(claims.attemptNumber) || claims.attemptNumber < 1 || claims.attemptNumber > 8 || claims.attemptNumber !== expected.attemptNumber ||
+          !["staging", "production"].includes(claims.environment) || claims.environment !== expected.environment ||
           !ID.test(claims.outboxId ?? "") || claims.outboxId !== expected.outboxId ||
           !ID.test(claims.claimRequestId ?? "") || claims.claimRequestId !== expected.claimRequestId ||
           !REQUEST_DIGEST.test(claims.requestDigest ?? "") || claims.requestDigest !== expected.requestDigest ||
@@ -192,6 +194,7 @@ export async function verifyWorkerAssertion(keySet, token, expected) {
       ...(claims.role === "agent" && claims.op === "reserveExecutionStart" ? { requestDigest: claims.requestDigest } : {}),
       ...(claims.role === "agent" && claims.op === "claimTask" ? { claimOperationId: claims.claimOperationId } : {}),
       ...(isRegistryOutboxClaim ? { operationId: claims.operationId, outboxId: claims.outboxId,
+        attemptNumber: claims.attemptNumber, environment: claims.environment,
         claimRequestId: claims.claimRequestId, requestDigest: claims.requestDigest, leaseMs: claims.leaseMs } : {}),
       ...(isOutboxReceipt ? outboxReceiptScope(claims) : {}),
     });
@@ -243,6 +246,7 @@ export async function createAgentWorkerAssertion(keySet, activeKid, expected) {
       ...(isLeaseRenewalReservation ? { leaseRenewalReservationId: expected.leaseRenewalReservationId } : {}),
       ...(isClaimOperation ? { claimOperationId: expected.claimOperationId } : {}),
       ...(isRegistryOutboxClaim ? { operationId: expected.operationId, outboxId: expected.outboxId,
+        attemptNumber: expected.attemptNumber, environment: expected.environment,
         claimRequestId: expected.claimRequestId, requestDigest: expected.requestDigest, leaseMs: expected.leaseMs } : {}),
     };
     const payload = encodeBase64Url(new TextEncoder().encode(canonicalJson(claims)));

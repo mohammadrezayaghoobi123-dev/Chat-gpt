@@ -128,3 +128,27 @@ Observed on the TenantRegistry implementation branch:
 - concurrent ACK attempts and concurrent reclaim/receipt races.
 
 **Gate:** do not add ACK, terminal persistence, or Scope Lock release until the canonical admission mapping and claim-fence handoff are implemented and the complete matrix passes. The existing Task-level terminal receipt is not sufficient evidence.
+
+
+## 9. Scheduler/Executor admission-path reconciliation (PR #603, exact inspected head)
+
+The current PR #603 Scheduler is a separate admission pipeline, not a consumer of the TenantDirectory Registry Outbox:
+
+- Inspected PR #603 head: `8e1776aac0cf2fc9649f43b51614e304b355bfe2`.
+- `cloud-engineering-connector/platform-admission-scheduler/wrangler.toml` binds `ADMISSION_INTENT_QUEUE`, `DIRECTORY_POLICY_SIGNER`, `PLATFORM_ADMISSION_SIGNER`, and `ORCHESTRATOR_LEDGER`. It does not bind `TENANT_DIRECTORY`.
+- `cloud-engineering-connector/platform-admission-scheduler/worker.js` scheduled handler claims `AdmissionIntentQueue.claimBatch(...)`, then processes those intents. Its UNKNOWN reconciliation path calls `OrchestratorLedger.reconcileTaskAdmission(...)`.
+- The processing path creates a signed `orchestrator-scheduler` assertion and calls `OrchestratorLedger.createTask(...)`. The inspected Scheduler source does not call `TenantDirectory.claimRegistryOperationOutbox(...)`, nor does it pass a Registry operation/outbox/attempt/claim fence into Ledger admission.
+- TenantDirectory's Registry acceptance path independently persists `tenant_directory_registry_operations` and `tenant_directory_registry_operation_outbox` records. A shared `taskId` does not establish that the Scheduler-created Ledger Task is the Task authorized by a specific Registry operation.
+
+**Conclusion:** PR #603's Platform Admission Intent Queue and PR #618's TenantDirectory Registry Outbox remain two separate delivery/admission protocols. The fact that both eventually refer to an OrchestratorLedger Task does not prove a single canonical flow, exactly-once handoff, or terminal-receipt attribution.
+
+**Do not fix this by merely adding a `TENANT_DIRECTORY` binding or calling the claim method from the cron loop.** That would create a second, non-atomic handoff unless the admission root, Registry acceptance receipt, operation/outbox identity, and Ledger admission receipt are bound together at one authoritative transaction boundary.
+
+**Required integration decision before source changes:**
+
+1. Select one canonical admission authority and identify which existing queue/outbox is authoritative; explicitly classify the other as an adapter, projection, or deprecated path.
+2. Define an immutable cross-system linkage schema and the exact signed claims used to create it. At minimum bind tenant, project, task, environment, operation ID, acceptance/admission receipt digest, outbox ID, attempt number, and request digest.
+3. Define crash recovery for every boundary: Registry accepted / Ledger not admitted; Ledger admitted / Scheduler did not persist outcome; Registry claim expired / Ledger still processing; claim reclaimed / old worker returns; duplicate intent or operation replay.
+4. Only after the contract is selected, add RED tests at the public Scheduler, Ledger, and TenantDirectory seams, then implement the smallest atomic source slice. No queue consumption, ACK, or Scope Lock release should be enabled by configuration alone.
+
+The PR #603 source inspection is architectural evidence only; it is not an end-to-end execution test. No Scheduler, Ledger, or TenantDirectory runtime state was mutated.

@@ -59,7 +59,7 @@ function makeEnvironment(taskAdmissionKeyset) {
   };
 }
 
-function makeClaims(nowSeconds) {
+function makeClaims(nowSeconds, overrides = {}) {
   const resourceDigest = "1".repeat(64);
   return {
     v: 1,
@@ -84,12 +84,13 @@ function makeClaims(nowSeconds) {
     jti: "admission-jti-00000001",
     iat: nowSeconds,
     exp: nowSeconds + 120,
+    ...overrides,
   };
 }
 
-async function prepareSigningRequest(keyset) {
+async function prepareSigningRequest(keyset, claimOverrides = {}) {
   const nowMs = Date.now();
-  const claims = makeClaims(Math.floor(nowMs / 1000));
+  const claims = makeClaims(Math.floor(nowMs / 1000), claimOverrides);
   const signingInput = "ad1." + keyset.activeKeyId + "." +
     toBase64Url(encoder.encode(canonicalJson(claims)));
   const requestDigest = await sha256Hex(encoder.encode(canonicalJson(claims)));
@@ -224,6 +225,41 @@ describe("Admission Signer Task Admission key purpose", () => {
     expect(await response.json()).toMatchObject({
       error: { code: "SIGNER_NOT_CONFIGURED" },
     });
+  });
+
+  it("rejects expired, excessively future-dated, and overlong Task Admission grants", async () => {
+    const keyset = await makeTaskAdmissionKeyset();
+    const env = makeEnvironment(keyset);
+    const nowSeconds = Math.floor(Date.now() / 1000);
+    const expired = await prepareSigningRequest(keyset, {
+      iat: nowSeconds - 180,
+      exp: nowSeconds - 1,
+    });
+    const future = await prepareSigningRequest(keyset, {
+      iat: nowSeconds + 31,
+      exp: nowSeconds + 151,
+    });
+    const overlong = await prepareSigningRequest(keyset, {
+      iat: nowSeconds,
+      exp: nowSeconds + 301,
+    });
+
+    for (const prepared of [expired, future, overlong]) {
+      const response = await postSign({
+        tenantId: prepared.claims.tenantId,
+        projectId: prepared.claims.projectId,
+        taskId: prepared.claims.taskId,
+        keyId: keyset.activeKeyId,
+        requestDigest: prepared.requestDigest,
+        messageDigest: prepared.messageDigest,
+        signingInput: prepared.signingInput,
+        assertion: prepared.assertion,
+      }, env);
+      expect(response.status).toBe(400);
+      expect(await response.json()).toMatchObject({
+        error: { code: "TASK_ADMISSION_TIME_INVALID" },
+      });
+    }
   });
 
   it("binds Task Admission signer assertions to the exact tenant, key, task, and digests", async () => {

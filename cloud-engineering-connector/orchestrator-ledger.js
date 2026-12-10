@@ -55,6 +55,22 @@ function observeAdmissionKeysetHighWater(sql, keysetVersion, keysetFingerprint, 
 }
 
 
+function hasExpectedAdmissionKeysetTable(sql) {
+  const row = sql.exec(
+    "SELECT sql FROM sqlite_master WHERE type='table' AND name='orchestrator_admission_keyset_high_water'",
+  ).toArray()[0];
+  const definition = typeof row?.sql === "string"
+    ? row.sql.replace(/\\s+/g, " ").trim().toLowerCase()
+    : "";
+  return definition ===
+    "create table orchestrator_admission_keyset_high_water (" +
+    " singleton_id integer primary key check(singleton_id = 1)," +
+    " keyset_version integer not null check(keyset_version > 0)," +
+    " keyset_fingerprint text not null check(length(keyset_fingerprint) = 64 and keyset_fingerprint not glob '*[^0-9a-f]*')," +
+    " observed_at integer not null check(observed_at > 0)" +
+    " )";
+}
+
 function hasExpectedAdmissionKeysetTriggers(sql) {
   const expected = new Map([
     ["orchestrator_admission_keyset_high_water_monotonic",
@@ -2010,7 +2026,8 @@ export class OrchestratorLedger extends DurableObject {
           .toArray().map(column => column.name),
       );
       if (!["singleton_id", "keyset_version", "keyset_fingerprint", "observed_at"]
-        .every(column => highWaterColumns.has(column)) || !hasExpectedAdmissionKeysetTriggers(sql)) {
+        .every(column => highWaterColumns.has(column)) ||
+          !hasExpectedAdmissionKeysetTable(sql) || !hasExpectedAdmissionKeysetTriggers(sql)) {
         throw fail("Ledger schema version 29 requires durable monotonic Admission keyset controls.", "LEDGER_SCHEMA_CORRUPT");
       }
     });
@@ -2042,7 +2059,8 @@ export class OrchestratorLedger extends DurableObject {
       "orchestrator_admission_keyset_high_water",
     ].every(name => tableNames.has(name));
     const reconciliationIndexOk = hasExpectedReconciliationIndex(this.ctx.storage.sql);
-    const admissionKeysetIntegrity = hasExpectedAdmissionKeysetTriggers(sql);
+    const admissionKeysetIntegrity =
+      hasExpectedAdmissionKeysetTable(sql) && hasExpectedAdmissionKeysetTriggers(sql);
     const membershipFenceTriggers = sql.exec(
       "SELECT name FROM sqlite_master WHERE type='trigger' AND name IN (" +
         "'orchestrator_membership_authorization_fences_no_delete'," +

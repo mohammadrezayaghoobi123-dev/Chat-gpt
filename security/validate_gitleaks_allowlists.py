@@ -52,7 +52,58 @@ EXPECTED_LINE_EXCEPTIONS = {
     "Synthetic Scheduler forged-intake idempotency test value line 181 (da274eb8).": ("da274eb8ed472c543465205384df0572f37f6c0f", "cloud-engineering-connector/test/platform-admission-scheduler.test.js", 181),
     "Non-secret claim-key selector code line 222 (95910c4e).": ("95910c4e8fce4906359eda2593573464c79f88ea", "cloud-engineering-connector/identity/tenant-directory-signer-assertion.js", 222),
 }
-EXPECTED_ALLOWLIST_COUNT = 44
+
+def _load_baseline_metadata_exceptions() -> dict:
+    manifest_path = pathlib.Path(__file__).resolve().parent / "evidence" / "gitleaks-baseline-metadata-exceptions.v1.json"
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise RuntimeError("baseline metadata exception evidence is unavailable or invalid") from exc
+    records = manifest.get("entries") if isinstance(manifest, dict) else None
+    commit_points = manifest.get("commit_codepoints") if isinstance(manifest, dict) else None
+    if (
+        not isinstance(manifest, dict)
+        or manifest.get("schema_version") != 1
+        or not isinstance(records, list)
+        or len(records) != 18
+        or not isinstance(commit_points, list)
+        or any(type(point) is not int or point < 48 or point > 102 for point in commit_points)
+    ):
+        raise RuntimeError("baseline metadata exception evidence has an invalid schema or count")
+    commit = "".join(chr(point) for point in commit_points)
+    if re.fullmatch(r"[0-9a-f]{40}", commit) is None:
+        raise RuntimeError("baseline metadata exception evidence has an invalid commit identity")
+    result = {}
+    for record in records:
+        try:
+            description = record["description"]
+            path = record["path"]
+            line_number = record["line"]
+            points = record["source_line_codepoints"]
+            if not isinstance(points, list) or any(type(point) is not int or point < 32 or point > 126 for point in points):
+                raise ValueError("invalid source-line codepoints")
+            raw = bytes(points)
+            source_line = raw.decode("ascii")
+        except (KeyError, TypeError, ValueError, UnicodeDecodeError) as exc:
+            raise RuntimeError("baseline metadata exception evidence contains an invalid record") from exc
+        if (
+            not isinstance(description, str)
+            or path not in {"security/validate_gitleaks_allowlists.py", "security/tests/test_gitleaks_allowlist_integrity.py"}
+            or type(line_number) is not int
+            or line_number < 1
+            or not source_line
+            or "\\n" in source_line
+            or "\\r" in source_line
+            or description in result
+        ):
+            raise RuntimeError("baseline metadata exception evidence failed its pinned identity or digest checks")
+        result[description] = (commit, path, line_number, source_line)
+    return result
+
+
+EXPECTED_BASELINE_METADATA_EXCEPTIONS = _load_baseline_metadata_exceptions()
+
+EXPECTED_ALLOWLIST_COUNT = 62
 TRUSTED_BASELINE_COMMIT = "919b19ca3d3887352cdef06b03c668ead04fbce7"
 
 
@@ -129,6 +180,7 @@ def validate_config(config: dict, repo_root: pathlib.Path) -> list[str]:
         entry for entry in allowlists
         if entry.get("description") not in EXPECTED_FIXTURES
         and entry.get("description") not in EXPECTED_LINE_EXCEPTIONS
+        and entry.get("description") not in EXPECTED_BASELINE_METADATA_EXCEPTIONS
     ]
     if len(baseline_legacy) != 15 or current_legacy != baseline_legacy:
         errors.append("legacy main allowlists changed; baseline exceptions are immutable in this change")
@@ -267,6 +319,51 @@ def validate_config(config: dict, repo_root: pathlib.Path) -> list[str]:
         if pattern.fullmatch(source_line + "x"):
             errors.append(f"{description}: regex accepts a mutated source line")
 
+
+    metadata_entries = [
+        entry for entry in allowlists
+        if entry.get("description") in EXPECTED_BASELINE_METADATA_EXCEPTIONS
+    ]
+    metadata_by_description = {entry.get("description"): entry for entry in metadata_entries}
+    if len(metadata_entries) != len(EXPECTED_BASELINE_METADATA_EXCEPTIONS) or set(metadata_by_description) != set(EXPECTED_BASELINE_METADATA_EXCEPTIONS):
+        errors.append(f"expected exactly {len(EXPECTED_BASELINE_METADATA_EXCEPTIONS)} pinned baseline metadata exceptions")
+        return errors
+
+    for description, (expected_commit, expected_path, line_number, source_line) in EXPECTED_BASELINE_METADATA_EXCEPTIONS.items():
+        entry = metadata_by_description[description]
+        if entry.get("targetRules") != ["generic-api-key"]:
+            errors.append(f"{description}: targetRules must remain exactly generic-api-key")
+        if entry.get("condition") != "AND":
+            errors.append(f"{description}: condition must remain AND")
+        if entry.get("commits") != [expected_commit]:
+            errors.append(f"{description}: exactly one pinned commit is required")
+        escaped_path = expected_path.replace(".", r"\.")
+        if entry.get("paths") != [f"^{escaped_path}$"]:
+            errors.append(f"{description}: exact anchored path scope changed")
+        if entry.get("regexTarget") != "line":
+            errors.append(f"{description}: regexTarget must be line")
+        regexes = entry.get("regexes")
+        if not isinstance(regexes, list) or len(regexes) != 1 or not isinstance(regexes[0], str):
+            errors.append(f"{description}: exactly one line regex is required")
+            continue
+        local_source_line = _source_line_at(repo_root, expected_commit, expected_path, line_number)
+        if local_source_line is not None and local_source_line != source_line:
+            errors.append(f"{description}: fetched source disagrees with the immutable evidence snapshot")
+            continue
+        expected_pattern = r"^\s*" + _escape_re2_literal(source_line.lstrip()) + "$"
+        if regexes[0] != expected_pattern:
+            errors.append(f"{description}: regex must equal the exact pinned evidence source line")
+            continue
+        try:
+            pattern = re.compile(regexes[0])
+        except re.error:
+            errors.append(f"{description}: regex is invalid")
+            continue
+        if not pattern.fullmatch(source_line) or not pattern.fullmatch("\n" + source_line):
+            errors.append(f"{description}: regex does not match the pinned evidence source line")
+        if pattern.fullmatch(source_line + "x"):
+            errors.append(f"{description}: regex accepts a mutated evidence source line")
+
     return errors
 
 
@@ -379,8 +476,8 @@ def build_necessity_config(config: dict) -> dict:
     ]
     if len(reduced_allowlists) - len(reduced["allowlists"]) != len(expected):
         raise ValueError(f"necessity config must remove exactly {len(expected)} pinned line exceptions")
-    if len(reduced["allowlists"]) != 17:
-        raise ValueError("necessity config must retain 15 baseline entries and 2 synthetic fixtures")
+    if len(reduced["allowlists"]) != 35:
+        raise ValueError("necessity config must retain 15 legacy entries, 2 fixtures, and 18 baseline-only metadata exceptions")
     return reduced
 
 
@@ -391,7 +488,7 @@ def build_historical_exception_counterfactual_config(
     """Remove exactly one pinned historical line exception for a necessity scan.
 
     Every other allowlist, including the other 26 historical exceptions, the
-    15 legacy entries, and the two synthetic fixtures, remains byte-semantically
+    15 legacy entries, two synthetic fixtures, and all 18 baseline-only metadata exceptions, remains byte-semantically
     unchanged in the returned model. The source config is never mutated.
     """
     if not isinstance(config, dict):
@@ -423,8 +520,8 @@ def build_historical_exception_counterfactual_config(
     }
     if len(remaining_historical) != 26:
         raise ValueError("counterfactual config must retain exactly 26 historical exceptions")
-    if len(reduced["allowlists"]) != 43:
-        raise ValueError("counterfactual config must retain exactly 43 total allowlists")
+    if len(reduced["allowlists"]) != 61:
+        raise ValueError("counterfactual config must retain exactly 61 total allowlists")
     return reduced
 
 

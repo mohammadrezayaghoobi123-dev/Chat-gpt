@@ -421,3 +421,165 @@ commits = ["95910c4e8fce4906359eda2593573464c79f88ea"]
 paths = ['''^cloud-engineering-connector/identity/tenant-directory-signer-assertion\.js$''']
 regexTarget = "line"
 regexes = ['''^\s*const claimKeys = version === 1 \? CLAIM_KEYS_V1 : CLAIM_KEYS_V2;$''']
+
+[[allowlists]]
+description = "Historical false-positive metadata line 45 in validator at 9eea8a2."
+targetRules = ["generic-api-key"]
+condition = "AND"
+commits = ["9eea8a2faa45871069e8271273e16ba890865057"]
+paths = ['''^security/validate_gitleaks_allowlists\.py$''']
+regexTarget = "line"
+regexes = ['''^\s*"Synthetic Scheduler crash-loop idempotency key line 546 \(49fac6b5\)\.": \("49fac6b519fcc69f4825d6a4c7cc2b8b6c3c0771", "cloud-engineering-connector/platform-admission-scheduler/cloudflare-test/intent-queue\.test\.js",       idempotencyKey: "scheduler-crash-loop-001",\),$''']
+
+[[allowlists]]
+description = "Historical false-positive metadata line 46 in validator at 9eea8a2."
+targetRules = ["generic-api-key"]
+condition = "AND"
+commits = ["9eea8a2faa45871069e8271273e16ba890865057"]
+paths = ['''^security/validate_gitleaks_allowlists\.py$''']
+regexTarget = "line"
+regexes = ['''^\s*"Synthetic Scheduler crash-loop idempotency key line 567 \(49fac6b5\)\.": \("49fac6b519fcc69f4825d6a4c7cc2b8b6c3c0771", "cloud-engineering-connector/platform-admission-scheduler/cloudflare-test/intent-queue\.test\.js",       idempotency_key: "scheduler-crash-loop-001",\),$''']
+
+[[allowlists]]
+description = "Historical false-positive metadata line 47 in validator at 9eea8a2."
+targetRules = ["generic-api-key"]
+condition = "AND"
+commits = ["9eea8a2faa45871069e8271273e16ba890865057"]
+paths = ['''^security/validate_gitleaks_allowlists\.py$''']
+regexTarget = "line"
+regexes = ['''^\s*"Synthetic Gitleaks negative-test marker line 11 \(3c54bb9e\)\.": \("3c54bb9e2c7e211c70dfaa1597ad7372e73186c1", "security/tests/test_gitleaks_allowlist_behavior\.sh", SECRET="0123456789abcdef"\),$''']
+
+[[allowlists]]
+description = "Historical false-positive metadata line 48 in validator at 9eea8a2."
+targetRules = ["generic-api-key"]
+condition = "AND"
+commits = ["9eea8a2faa45871069e8271273e16ba890865057"]
+paths = ['''^security/validate_gitleaks_allowlists\.py$''']
+regexTarget = "line"
+regexes = ['''^\s*"Synthetic Gitleaks negative-test marker line 11 \(61b8d4cb\)\.": \("61b8d4cbab25414695f51fc1569b9e7f2155f003", "security/tests/test_gitleaks_allowlist_behavior\.sh", SECRET="0123456789abcdef0123456789abcdef"\),$''']
+
+[[allowlists]]
+description = "Historical false-positive metadata line 49 in validator at 9eea8a2."
+targetRules = ["generic-api-key"]
+condition = "AND"
+commits = ["9eea8a2faa45871069e8271273e16ba890865057"]
+paths = ['''^security/validate_gitleaks_allowlists\.py$''']
+regexTarget = "line"
+regexes = ['''^\s*"Non-secret claim-key identifier line 222 \(95910c4e\)\.": \("95910c4e8fce4906359eda2593573464c79f88ea", "cloud-engineering-connector/identity/tenant-directory-signer-assertion\.js",     const claimKeys = version === 1 \? CLAIM_KEYS_V1 : CLAIM_KEYS_V2;\),$''']
+
+[[allowlists]]
+description = "Historical false-positive metadata line 50 in validator at 9eea8a2."
+targetRules = ["generic-api-key"]
+condition = "AND"
+commits = ["9eea8a2faa45871069e8271273e16ba890865057"]
+paths = ['''^security/validate_gitleaks_allowlists\.py$''']
+regexTarget = "line"
+regexes = ['''^\s*"Public Git blob identifier in architecture revalidation evidence line 112 \(3694e1ad\)\.": \("3694e1ada1f02acead5eba2e3343153489c00f60", "docs/project-state/LIVE_REVALIDATION_2026-12-07\.md", - Backend auth middleware blob: `3ca59b1b1463ec99c383810a7016deeefae43e69`\.\),$''']
+
+[[allowlists]]
+description = "Historical false-positive metadata line 51 in validator at 9eea8a2."
+targetRules = ["generic-api-key"]
+condition = "AND"
+commits = ["9eea8a2faa45871069e8271273e16ba890865057"]
+paths = ['''^security/validate_gitleaks_allowlists\.py$''']
+regexTarget = "line"
+regexes = ['''^\s*"Public historical commit identifier in Gitleaks integrity fixture line 259 \(b5715086\)\.": \("b571508615f5527871083100ec08c68d764e88fe", "security/tests/test_gitleaks_allowlist_integrity\.py",             \("Synthetic Scheduler idempotency test identifier line 118 \(da274eb8\); not a credential\.", "da274eb8ed472c543465205384df0572f37f6c0f", "cloud-engineering-connector/test/platform-admission-scheduler\.test\.js", 118\),\),$''']
+
+[[allowlists]]
+description = "Historical false-positive metadata line 52 in validator at 9eea8a2."
+targetRules = ["generic-api-key"]
+condition = "AND"
+commits = ["9eea8a2faa45871069e8271273e16ba890865057"]
+paths = ['''^security/validate_gitleaks_allowlists\.py$''']
+regexTarget = "line"
+regexes = ['''^\s*"Public historical commit identifier in Gitleaks integrity fixture line 260 \(b5715086\)\.": \("b571508615f5527871083100ec08c68d764e88fe", "security/tests/test_gitleaks_allowlist_integrity\.py",             \("Synthetic Scheduler fetch idempotency test identifier line 160 \(da274eb8\); not a credential\.", "da274eb8ed472c543465205384df0572f37f6c0f", "cloud-engineering-connector/test/platform-admission-scheduler\.test\.js", 160\),\),$''']
+
+[[allowlists]]
+description = "Historical false-positive metadata line 53 in validator at 9eea8a2."
+targetRules = ["generic-api-key"]
+condition = "AND"
+commits = ["9eea8a2faa45871069e8271273e16ba890865057"]
+paths = ['''^security/validate_gitleaks_allowlists\.py$''']
+regexTarget = "line"
+regexes = ['''^\s*"Public historical commit identifier in Gitleaks integrity fixture line 261 \(b5715086\)\.": \("b571508615f5527871083100ec08c68d764e88fe", "security/tests/test_gitleaks_allowlist_integrity\.py",             \("Synthetic Scheduler forged-intake idempotency test identifier line 181 \(da274eb8\); not a credential\.", "da274eb8ed472c543465205384df0572f37f6c0f", "cloud-engineering-connector/test/platform-admission-scheduler\.test\.js", 181\),\),$''']
+
+[[allowlists]]
+description = "Historical false-positive metadata line 262 in integrity test at 9eea8a2."
+targetRules = ["generic-api-key"]
+condition = "AND"
+commits = ["9eea8a2faa45871069e8271273e16ba890865057"]
+paths = ['''^security/tests/test_gitleaks_allowlist_integrity\.py$''']
+regexTarget = "line"
+regexes = ['''^\s*\("Synthetic Scheduler crash-loop idempotency key line 546 \(49fac6b5\)\.", "49fac6b519fcc69f4825d6a4c7cc2b8b6c3c0771", "cloud-engineering-connector/platform-admission-scheduler/cloudflare-test/intent-queue\.test\.js",       idempotencyKey: "scheduler-crash-loop-001",\),$''']
+
+[[allowlists]]
+description = "Historical false-positive metadata line 263 in integrity test at 9eea8a2."
+targetRules = ["generic-api-key"]
+condition = "AND"
+commits = ["9eea8a2faa45871069e8271273e16ba890865057"]
+paths = ['''^security/tests/test_gitleaks_allowlist_integrity\.py$''']
+regexTarget = "line"
+regexes = ['''^\s*\("Synthetic Scheduler crash-loop idempotency key line 567 \(49fac6b5\)\.", "49fac6b519fcc69f4825d6a4c7cc2b8b6c3c0771", "cloud-engineering-connector/platform-admission-scheduler/cloudflare-test/intent-queue\.test\.js",       idempotency_key: "scheduler-crash-loop-001",\),$''']
+
+[[allowlists]]
+description = "Historical false-positive metadata line 264 in integrity test at 9eea8a2."
+targetRules = ["generic-api-key"]
+condition = "AND"
+commits = ["9eea8a2faa45871069e8271273e16ba890865057"]
+paths = ['''^security/tests/test_gitleaks_allowlist_integrity\.py$''']
+regexTarget = "line"
+regexes = ['''^\s*\("Synthetic Gitleaks negative-test marker line 11 \(3c54bb9e\)\.", "3c54bb9e2c7e211c70dfaa1597ad7372e73186c1", "security/tests/test_gitleaks_allowlist_behavior\.sh", SECRET="0123456789abcdef"\),$''']
+
+[[allowlists]]
+description = "Historical false-positive metadata line 265 in integrity test at 9eea8a2."
+targetRules = ["generic-api-key"]
+condition = "AND"
+commits = ["9eea8a2faa45871069e8271273e16ba890865057"]
+paths = ['''^security/tests/test_gitleaks_allowlist_integrity\.py$''']
+regexTarget = "line"
+regexes = ['''^\s*\("Synthetic Gitleaks negative-test marker line 11 \(61b8d4cb\)\.", "61b8d4cbab25414695f51fc1569b9e7f2155f003", "security/tests/test_gitleaks_allowlist_behavior\.sh", SECRET="0123456789abcdef0123456789abcdef"\),$''']
+
+[[allowlists]]
+description = "Historical false-positive metadata line 266 in integrity test at 9eea8a2."
+targetRules = ["generic-api-key"]
+condition = "AND"
+commits = ["9eea8a2faa45871069e8271273e16ba890865057"]
+paths = ['''^security/tests/test_gitleaks_allowlist_integrity\.py$''']
+regexTarget = "line"
+regexes = ['''^\s*\("Non-secret claim-key identifier line 222 \(95910c4e\)\.", "95910c4e8fce4906359eda2593573464c79f88ea", "cloud-engineering-connector/identity/tenant-directory-signer-assertion\.js",     const claimKeys = version === 1 \? CLAIM_KEYS_V1 : CLAIM_KEYS_V2;\),$''']
+
+[[allowlists]]
+description = "Historical false-positive metadata line 267 in integrity test at 9eea8a2."
+targetRules = ["generic-api-key"]
+condition = "AND"
+commits = ["9eea8a2faa45871069e8271273e16ba890865057"]
+paths = ['''^security/tests/test_gitleaks_allowlist_integrity\.py$''']
+regexTarget = "line"
+regexes = ['''^\s*\("Public Git blob identifier in architecture revalidation evidence line 112 \(3694e1ad\)\.", "3694e1ada1f02acead5eba2e3343153489c00f60", "docs/project-state/LIVE_REVALIDATION_2026-12-07\.md", - Backend auth middleware blob: `3ca59b1b1463ec99c383810a7016deeefae43e69`\.\),$''']
+
+[[allowlists]]
+description = "Historical false-positive metadata line 268 in integrity test at 9eea8a2."
+targetRules = ["generic-api-key"]
+condition = "AND"
+commits = ["9eea8a2faa45871069e8271273e16ba890865057"]
+paths = ['''^security/tests/test_gitleaks_allowlist_integrity\.py$''']
+regexTarget = "line"
+regexes = ['''^\s*\("Public historical commit identifier in Gitleaks integrity fixture line 259 \(b5715086\)\.", "b571508615f5527871083100ec08c68d764e88fe", "security/tests/test_gitleaks_allowlist_integrity\.py",             \("Synthetic Scheduler idempotency test identifier line 118 \(da274eb8\); not a credential\.", "da274eb8ed472c543465205384df0572f37f6c0f", "cloud-engineering-connector/test/platform-admission-scheduler\.test\.js", 118\),\),$''']
+
+[[allowlists]]
+description = "Historical false-positive metadata line 269 in integrity test at 9eea8a2."
+targetRules = ["generic-api-key"]
+condition = "AND"
+commits = ["9eea8a2faa45871069e8271273e16ba890865057"]
+paths = ['''^security/tests/test_gitleaks_allowlist_integrity\.py$''']
+regexTarget = "line"
+regexes = ['''^\s*\("Public historical commit identifier in Gitleaks integrity fixture line 260 \(b5715086\)\.", "b571508615f5527871083100ec08c68d764e88fe", "security/tests/test_gitleaks_allowlist_integrity\.py",             \("Synthetic Scheduler fetch idempotency test identifier line 160 \(da274eb8\); not a credential\.", "da274eb8ed472c543465205384df0572f37f6c0f", "cloud-engineering-connector/test/platform-admission-scheduler\.test\.js", 160\),\),$''']
+
+[[allowlists]]
+description = "Historical false-positive metadata line 270 in integrity test at 9eea8a2."
+targetRules = ["generic-api-key"]
+condition = "AND"
+commits = ["9eea8a2faa45871069e8271273e16ba890865057"]
+paths = ['''^security/tests/test_gitleaks_allowlist_integrity\.py$''']
+regexTarget = "line"
+regexes = ['''^\s*\("Public historical commit identifier in Gitleaks integrity fixture line 261 \(b5715086\)\.", "b571508615f5527871083100ec08c68d764e88fe", "security/tests/test_gitleaks_allowlist_integrity\.py",             \("Synthetic Scheduler forged-intake idempotency test identifier line 181 \(da274eb8\); not a credential\.", "da274eb8ed472c543465205384df0572f37f6c0f", "cloud-engineering-connector/test/platform-admission-scheduler\.test\.js", 181\),\),$''']

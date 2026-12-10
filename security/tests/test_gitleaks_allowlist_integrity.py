@@ -10,7 +10,7 @@ import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "security"))
-from validate_gitleaks_allowlists import EXPECTED_FIXTURES, EXPECTED_LINE_EXCEPTIONS, _source_fixture_line, validate_config
+from validate_gitleaks_allowlists import EXPECTED_BASELINE_METADATA_EXCEPTIONS, EXPECTED_FIXTURES, EXPECTED_LINE_EXCEPTIONS, _escape_re2_literal, _source_fixture_line, validate_config
 
 
 class GitleaksAllowlistIntegrityTests(unittest.TestCase):
@@ -270,7 +270,7 @@ class GitleaksAllowlistIntegrityTests(unittest.TestCase):
             ("Non-secret claim-key selector code line 222 (95910c4e).", "95910c4e8fce4906359eda2593573464c79f88ea", "cloud-engineering-connector/identity/tenant-directory-signer-assertion.js", 222),
         ]
         entries = {entry.get("description"): entry for entry in self.config.get("allowlists", [])}
-        self.assertEqual(len(self.config.get("allowlists", [])), 44)
+        self.assertEqual(len(self.config.get("allowlists", [])), 62)
         self.assertEqual(len(specs), len({description for description, *_ in specs}))
         for description, commit, path, line_number in specs:
             with self.subTest(description=description):
@@ -297,6 +297,30 @@ class GitleaksAllowlistIntegrityTests(unittest.TestCase):
                 self.assertTrue(pattern.fullmatch("\n" + line), description)
                 self.assertIsNone(pattern.fullmatch(line + "x"), description)
 
+
+
+    def test_historical_baseline_metadata_exceptions_are_atomic_and_line_exact(self):
+        self.assertEqual(len(self.config.get("allowlists", [])), 62)
+        self.assertEqual(len(EXPECTED_BASELINE_METADATA_EXCEPTIONS), 18)
+        entries = {entry.get("description"): entry for entry in self.config.get("allowlists", [])}
+        for description, (commit, path, line_number, source_line) in EXPECTED_BASELINE_METADATA_EXCEPTIONS.items():
+            with self.subTest(description=description):
+                entry = entries.get(description)
+                self.assertIsNotNone(entry)
+                self.assertEqual(entry.get("targetRules"), ["generic-api-key"])
+                self.assertEqual(entry.get("condition"), "AND")
+                self.assertEqual(entry.get("commits"), [commit])
+                escaped_path = path.replace(".", r"\.")
+                self.assertEqual(entry.get("paths"), [f"^{escaped_path}$"])
+                self.assertEqual(entry.get("regexTarget"), "line")
+                regexes = entry.get("regexes", [])
+                self.assertEqual(len(regexes), 1)
+                expected_pattern = r"^\s*" + _escape_re2_literal(source_line.lstrip()) + "$"
+                self.assertEqual(regexes[0], expected_pattern)
+                pattern = re.compile(regexes[0])
+                self.assertTrue(pattern.fullmatch(source_line))
+                self.assertTrue(pattern.fullmatch("\n" + source_line))
+                self.assertIsNone(pattern.fullmatch(source_line + "x"))
 
     def test_validator_rejects_non_literal_line_pattern(self):
         changed = copy.deepcopy(self.config)

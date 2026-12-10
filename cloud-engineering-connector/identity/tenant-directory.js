@@ -1907,15 +1907,6 @@ export class TenantDirectory extends DurableObject {
         "SELECT * FROM tenant_directory_registry_operation_outbox WHERE outbox_id=? AND operation_id=? AND tenant_id=?",
         outboxId, operationId, tenantId,
       ).toArray()[0] ?? null;
-      const acceptanceEvent = sql.exec(
-        "SELECT * FROM tenant_directory_registry_operation_events WHERE operation_id=? AND aggregate_revision=1",
-        operationId,
-      ).toArray()[0] ?? null;
-      const scopeLock = sql.exec(
-        "SELECT operation_id, environment FROM tenant_directory_registry_operation_scope_locks " +
-        "WHERE tenant_id=? AND operation_type=? AND scheduler_namespace=?",
-        tenantId, root?.operation_type ?? "", root?.scheduler_namespace ?? "",
-      ).toArray()[0] ?? null;
       if (!root || !outbox || root.tenant_id !== tenantId ||
           root.environment !== environment || root.project_id !== projectId ||
           root.task_id !== taskId || root.operation_type !== "execution_start" ||
@@ -1923,7 +1914,30 @@ export class TenantDirectory extends DurableObject {
           outbox.outbox_id !== outboxId) {
         throw fail("TENANT_DIRECTORY_REGISTRY_OUTBOX_SCOPE_MISMATCH", "Registry outbox claim target is not available in the authenticated tenant/project/task scope.");
       }
-      if (!attempt || !acceptanceEvent || !scopeLock ||
+      const sourceReceipt = this.getRegistryOperationReceipt({
+        operationId,
+        tenantId,
+        environment,
+        requestDigest: root.request_digest,
+      });
+      const acceptanceEvent = sql.exec(
+        "SELECT * FROM tenant_directory_registry_operation_events WHERE operation_id=? AND aggregate_revision=1",
+        operationId,
+      ).toArray()[0] ?? null;
+      const scopeLock = sql.exec(
+        "SELECT operation_id, environment FROM tenant_directory_registry_operation_scope_locks " +
+        "WHERE tenant_id=? AND operation_type=? AND scheduler_namespace=?",
+        tenantId, root.operation_type, root.scheduler_namespace,
+      ).toArray()[0] ?? null;
+      const permitJti = attempt ? sql.exec(
+        "SELECT tenant_id, environment, operation_id, permit_id, attempt_number, request_digest " +
+        "FROM tenant_directory_registry_permit_jtis WHERE permit_jti=?",
+        attempt.permit_jti,
+      ).toArray()[0] ?? null : null;
+      if (!attempt || !acceptanceEvent || !scopeLock || !permitJti ||
+          !sourceReceipt?.found || sourceReceipt.valid !== true ||
+          sourceReceipt.eventId !== root.acceptance_id ||
+          sourceReceipt.outboxState !== outbox.delivery_state ||
           root.request_digest !== attempt.request_digest ||
           attempt.tenant_id !== tenantId || attempt.environment !== environment ||
           attempt.operation_id !== operationId || Number(attempt.attempt_number) !== 1 ||
@@ -1936,7 +1950,11 @@ export class TenantDirectory extends DurableObject {
           acceptanceEvent.event_type !== "registry.operation.accepted" ||
           acceptanceEvent.from_state !== null || acceptanceEvent.to_state !== "ACCEPTED" ||
           acceptanceEvent.actor_id !== "tenant-registry" ||
-          scopeLock.operation_id !== operationId || scopeLock.environment !== environment) {
+          scopeLock.operation_id !== operationId || scopeLock.environment !== environment ||
+          permitJti.tenant_id !== tenantId || permitJti.environment !== environment ||
+          permitJti.operation_id !== operationId || permitJti.permit_id !== attempt.permit_id ||
+          Number(permitJti.attempt_number) !== Number(attempt.attempt_number) ||
+          permitJti.request_digest !== root.request_digest) {
         throw fail("TENANT_DIRECTORY_REGISTRY_OUTBOX_STATE_CORRUPT", "Registry outbox claim source records are missing or inconsistent.");
       }
 
@@ -1944,6 +1962,9 @@ export class TenantDirectory extends DurableObject {
       const attemptCount = Number(outbox.attempt_count);
       if (!Number.isSafeInteger(claimGeneration) || claimGeneration < 0 ||
           !Number.isSafeInteger(attemptCount) || attemptCount < 0 ||
+          attemptCount !== claimGeneration ||
+          !Number.isSafeInteger(claimGeneration + 1) ||
+          !Number.isSafeInteger(attemptCount + 1) ||
           !Number.isSafeInteger(Number(outbox.next_attempt_at))) {
         throw fail("TENANT_DIRECTORY_REGISTRY_OUTBOX_STATE_CORRUPT", "Registry outbox claim counters or schedule are invalid.");
       }
@@ -1998,6 +2019,22 @@ export class TenantDirectory extends DurableObject {
       if (outbox.lease_until !== null || outbox.claim_request_digest !== null ||
           outbox.claim_assertion_jti !== null) {
         throw fail("TENANT_DIRECTORY_REGISTRY_OUTBOX_STATE_CORRUPT", "READY Registry outbox row has partial claim state.");
+      }
+      const claimRequestOwner = sql.exec(
+        "SELECT outbox_id FROM tenant_directory_registry_operation_outbox " +
+        "WHERE tenant_id=? AND claim_request_id=?",
+        tenantId, claimRequestId,
+      ).toArray()[0] ?? null;
+      if (claimRequestOwner && claimRequestOwner.outbox_id !== outboxId) {
+        result = { claimed: false, replayed: false, reason: "CLAIM_REQUEST_ID_REUSED" };
+        return;
+      }
+      const assertionOwner = sql.exec(
+        "SELECT outbox_id FROM tenant_directory_registry_operation_outbox WHERE claim_assertion_jti=?",
+        verified.jti,
+      ).toArray()[0] ?? null;
+      if (assertionOwner && assertionOwner.outbox_id !== outboxId) {
+        throw fail("AUTHENTICATED_WORKER_REQUIRED", "Ledger worker assertion JTI has already been consumed by another outbox claim.");
       }
       if (attemptCount >= 8) {
         result = { claimed: false, replayed: false, reason: "OUTBOX_ATTEMPT_LIMIT_REACHED" };

@@ -1238,7 +1238,7 @@ export class TenantDirectory extends DurableObject {
 
     // Schema v14 adds durable service-owned claim identity and append-only claim events.
     // Existing LEASED rows without authenticated claim provenance are quarantined, never adopted.
-    applyTenantDirectorySchemaMigration(this.ctx, 14, [
+    if (schemaVersionBefore < 14) applyTenantDirectorySchemaMigration(this.ctx, 14, [
       "ALTER TABLE tenant_directory_registry_operation_outbox ADD COLUMN claim_request_id TEXT",
       "ALTER TABLE tenant_directory_registry_operation_outbox ADD COLUMN claim_principal TEXT",
       "DROP TRIGGER IF EXISTS tenant_directory_registry_operation_outbox_update_guard",
@@ -1330,7 +1330,7 @@ export class TenantDirectory extends DurableObject {
     const registryTriggersPresent = registryOperationTriggers.every(name =>
       sql.exec("SELECT 1 AS present FROM sqlite_master WHERE type='trigger' AND name=?", name).toArray().length === 1);
     if (!registryTablesPresent || !registryTriggersPresent) {
-      throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "Schema version 13 requires complete immutable Registry-operation acceptance storage.");
+      throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "Schema version 14 requires complete immutable Registry-operation claim storage.");
     }
 
   }
@@ -2057,6 +2057,7 @@ export class TenantDirectory extends DurableObject {
       "tenant_directory_registry_operation_events",
       "tenant_directory_registry_permit_jtis",
       "tenant_directory_registry_operation_scope_locks",
+      "tenant_directory_registry_operation_claim_events",
     ];
     const registryOperationTriggers = [
       "tenant_directory_registry_operations_no_update",
@@ -2084,6 +2085,8 @@ export class TenantDirectory extends DurableObject {
       "tenant_directory_registry_operation_claim_events_no_replace",
     ];
     const registryOperationStorageIntegrity =
+      sql.exec("PRAGMA table_info(tenant_directory_registry_operation_outbox)").toArray().some(column => column.name === "claim_request_id") &&
+      sql.exec("PRAGMA table_info(tenant_directory_registry_operation_outbox)").toArray().some(column => column.name === "claim_principal") &&
       registryOperationTables.every(name =>
         sql.exec("SELECT 1 AS present FROM sqlite_master WHERE type='table' AND name=?", name).toArray().length === 1) &&
       registryOperationTriggers.every(name =>

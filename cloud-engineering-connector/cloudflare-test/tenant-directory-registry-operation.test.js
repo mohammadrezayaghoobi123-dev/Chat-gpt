@@ -631,6 +631,34 @@ describe("TenantDirectory Registry outbox claim fencing", () => {
       leaseUntil: first.leaseUntil,
       requestDigest: claim.requestDigest,
     });
+    const receipt = await stub.getRegistryOperationReceipt({
+      operationId: prepared.operationId,
+      tenantId,
+      environment: "staging",
+      requestDigest: prepared.requestDigest,
+    });
+    expect(receipt).toMatchObject({
+      found: true,
+      valid: true,
+      terminal: false,
+      outboxState: "LEASED",
+      eventRevision: 1,
+    });
+
+    const competitor = await makeRegistryOutboxClaim({
+      tenantId,
+      projectId: prepared.projectId,
+      taskId: prepared.taskId,
+      operationId: prepared.operationId,
+      outboxId,
+      claimRequestId: "registry-claim-request-competitor",
+    });
+    expect(await stub.claimRegistryOperationOutbox(competitor)).toMatchObject({
+      claimed: false,
+      replayed: false,
+      reason: "OUTBOX_ALREADY_LEASED",
+    });
+
     const row = await runInDurableObject(stub, instance =>
       instance.ctx.storage.sql.exec(
         "SELECT delivery_state, claim_generation, attempt_count, lease_until " +

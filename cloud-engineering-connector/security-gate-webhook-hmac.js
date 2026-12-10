@@ -20,6 +20,9 @@ export async function verifyGitHubWebhookSignature({ rawBody, signatureHeader, s
   }
 
   try {
+    const bodySnapshot = new Uint8Array(rawBody.byteLength);
+    bodySnapshot.set(rawBody);
+
     const key = await crypto.subtle.importKey(
       "raw",
       new TextEncoder().encode(secret),
@@ -27,7 +30,7 @@ export async function verifyGitHubWebhookSignature({ rawBody, signatureHeader, s
       false,
       ["verify"],
     );
-    return await crypto.subtle.verify("HMAC", key, suppliedDigest, rawBody);
+    return await crypto.subtle.verify("HMAC", key, suppliedDigest, bodySnapshot);
   } catch {
     return false;
   }

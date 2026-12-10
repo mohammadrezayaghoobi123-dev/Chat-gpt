@@ -159,6 +159,20 @@ function validateQueueBinding(binding) {
     typeof binding.get === "function";
 }
 
+export function validateAdmissionCompletionEvidence(result) {
+  if (!isRecord(result) ||
+      result.evidenceVersion !== 1 ||
+      !IDENTIFIER.test(result.taskId ?? "") || !IDENTIFIER.test(result.tenantId ?? "") ||
+      !IDENTIFIER.test(result.projectId ?? "") || !IDENTIFIER.test(result.admissionId ?? "") ||
+      !SHA256.test(result.admissionReceiptDigest ?? "") ||
+      !SHA256.test(result.outboxEventDigest ?? "") ||
+      typeof result.created !== "boolean" || typeof result.replay !== "boolean" ||
+      result.created === result.replay) {
+    throw new TypeError("Intent completion requires validated immutable Ledger evidence.");
+  }
+  return result;
+}
+
 export class AdmissionIntentQueue extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
@@ -362,16 +376,10 @@ export class AdmissionIntentQueue extends DurableObject {
   }
 
   complete(intentId, leaseToken, result) {
-    if (!IDENTIFIER.test(intentId) || !IDENTIFIER.test(leaseToken) || !isRecord(result) ||
-        result.evidenceVersion !== 1 ||
-        !IDENTIFIER.test(result.taskId ?? "") || !IDENTIFIER.test(result.tenantId ?? "") ||
-        !IDENTIFIER.test(result.projectId ?? "") || !IDENTIFIER.test(result.admissionId ?? "") ||
-        !SHA256.test(result.admissionReceiptDigest ?? "") ||
-        !SHA256.test(result.outboxEventDigest ?? "") ||
-        typeof result.created !== "boolean" || typeof result.replay !== "boolean" ||
-        result.created === result.replay) {
-      throw new TypeError("Intent completion requires validated immutable Ledger evidence.");
+    if (!IDENTIFIER.test(intentId) || !IDENTIFIER.test(leaseToken)) {
+      throw new TypeError("Invalid intent completion identity.");
     }
+    validateAdmissionCompletionEvidence(result);
     const now = Date.now();
     return this.ctx.storage.transactionSync(() => {
       const sql = this.ctx.storage.sql;

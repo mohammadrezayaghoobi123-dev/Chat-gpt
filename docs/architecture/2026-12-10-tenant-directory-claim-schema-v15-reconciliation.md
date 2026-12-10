@@ -1,6 +1,6 @@
 # TenantDirectory Registry Claim Schema v15 Reconciliation Contract
 
-**Status:** TenantDirectory v15/v16 implementation is present on PR #634. Exact-head Cloud Engineering Connector CI is **SUCCESS** at 46/46 test files and 434/434 tests; the 9-test v15 reconciliation suite, 15-test Registry operation suite, JavaScript checks, and both Wrangler dry-runs passed. Exact-head Full History Secret Scan is **SUCCESS** with no Gitleaks findings across the PR range, merge-resolution diffs, fetched refs, and reachable objects. Gitar review is **Approved / High risk / 5 closed / 0 open**. SonarQube Cloud remains **RED at 5.2% duplication** (threshold <=3%). Allowlist-necessity proof is `UNKNOWN / NOT RUN`; migration rollback is covered at mid-v15, final-v15-marker, and final-v16-marker boundaries, but not every individual DDL boundary. INT-01A remains **NOT ACCEPTED**.  
+**Status:** TenantDirectory v15/v16 implementation is present on PR #634. Exact-head Cloud Engineering Connector CI is **SUCCESS** at 46/46 test files and 434/434 tests; the 9-test v15 reconciliation suite, 15-test Registry operation suite, JavaScript checks, and both Wrangler dry-runs passed. Exact-head Full History Secret Scan is **SUCCESS** with no Gitleaks findings across the PR range, merge-resolution diffs, fetched refs, and reachable objects. SonarQube Cloud Quality Gate is **PASSED** with **0 new duplicated lines / 0.0% duplication** and 0 new issues. Gitar review on the preceding executable/test revision is **Approved / High risk / 5 closed / 0 open**. Allowlist-necessity proof remains `UNKNOWN / NOT RUN`; exhaustive failure injection after every individual DDL/data statement remains incomplete. INT-01A is **NOT ACCEPTED**.  
 **Date:** 2026-12-10  
 **Scope:** TenantDirectory Registry Outbox claim evidence and forward-only reconciliation from the incompatible v14 candidates in PR #618 and PR #631  
 **Safety:** Source-code, tests, and documentation only. No live Durable Object migration, staging smoke, merge, deployment, or production mutation has been performed or is authorized by this document.
@@ -158,7 +158,7 @@ No binding-only fix, cron-only claim call, cherry-pick, branch stacking, or migr
 
 ## 9. Implementation and verification snapshot (2026-12-10)
 
-PR #634 executable source/test verification target: `93dd958c73e0a6dde240791df93883746b15c168`. The current TenantDirectory source includes the exact-scope legacy digest-backfill change from `b52a9423ed81eb09495a5654a0f2a3cd6dcb5c2e`; the latest test change adds a v16 final-marker failure/retry fixture.
+PR #634 current executable/test HEAD: `7c98951b150b8443afd81e86de9ecd9ce51c9f62`. This latest commit changes only the test harness in `tenant-directory-schema-v15-reconciliation.test.js`; no runtime migration or claim logic changed in the Sonar-focused refactor. The executable TenantDirectory source includes the exact-scope legacy digest-backfill change from `b52a9423ed81eb09495a5654a0f2a3cd6dcb5c2e`.
 
 Implemented in the current executable snapshot:
 
@@ -173,29 +173,29 @@ Implemented in the current executable snapshot:
 **Hostile migration-boundary tests:**
 
 1. PR #631 v14 is forced to fail during the v15 quarantine transition. The test verifies v14 marker and original LEASED claim fields remain, v15-created DDL/snapshots roll back, and retry succeeds.
-2. The same PR #631 fixture is then forced to fail at the final v15 migration-marker insert, after v15 schema, snapshot and outbox changes have executed. The post-failure database state must be byte-for-byte identical to the earlier v14 rollback readback; retry then succeeds.
-3. A real complete v15 claim event is upgraded through v16 with an injected failure at the final v16 marker insert. The test verifies the v15 marker, event data, v15 insert guard, and absence of `provenance_status` are restored after rollback; retry then promotes the event to `VERIFIED_V16`.
+2. The same PR #631 fixture is forced to fail at the final v15 migration-marker insert after v15 schema, snapshot and outbox changes have executed. Post-failure state must equal the earlier v14 rollback readback; retry succeeds.
+3. A real complete v15 claim event is upgraded through v16 with an injected failure at the final v16 marker insert. The test verifies the v15 marker, event data, v15 insert guard, and absence of `provenance_status` are restored after rollback; retry promotes the event to `VERIFIED_V16`.
 
 These cover important mid-transaction and final-marker boundaries. They do **not** yet inject a failure after every individual DDL/data statement; exhaustive boundary enumeration remains an acceptance gap.
 
-**Exact-head Cloud Engineering Connector CI for `93dd958c73e0a6dde240791df93883746b15c168`:**
+**Exact-head Cloud Engineering Connector CI for `7c98951b150b8443afd81e86de9ecd9ce51c9f62`:**
 
-1. Run `48535656302`: **SUCCESS**. **46/46 test files and 434/434 tests passed**. The v15 reconciliation file passed all 9 tests; the TenantDirectory Registry operation file passed all 15 tests, including the v16 marker rollback/retry case. JavaScript syntax validation and Wrangler dry-run checks for the default and staging configurations passed.
-2. Run `48535659228`: **SUCCESS**, second CI run for the same exact HEAD.
+1. Run `48536675177`: **SUCCESS**. **46/46 test files and 434/434 tests passed**. The v15 reconciliation file passed all 9 tests; the TenantDirectory Registry operation file passed all 15 tests, including the v16 marker rollback/retry case. JavaScript syntax validation and Wrangler dry-run checks for the default and staging configurations passed.
+2. Run `48536669762`: **SUCCESS**, second CI run for the same exact HEAD.
 3. Staging smoke was skipped. No staging execution or live Durable Object migration occurred.
 
 **Exact-head Full History Secret Scan:**
 
-1. Run `48535658705`: **SUCCESS**. Gitleaks reported `no leaks found` for the PR change range; every two-parent merge-resolution diff and every fetched ref/reachable commit was scanned; checkout-local reachable objects were audited. The redacted baseline report and exact-line synthetic allowlist-binding checks passed.
+1. Run `48536675194`: **SUCCESS**. Gitleaks reported `no leaks found` for the PR change range; every two-parent merge-resolution diff and every fetched ref/reachable commit was scanned; checkout-local reachable objects were audited. The redacted baseline report and exact-line synthetic allowlist-binding checks passed.
 2. **Allowlist-necessity proof remains UNKNOWN / NOT RUN.** The scan explicitly reports `NECESSITY_NOT_RUN: UNKNOWN` because the independent full-coordinate oracle and reviewed 16-scan legacy allowlist matrix are not implemented. A clean baseline scan does not prove that every legacy allowlist exception is necessary.
 
 **Independent review and quality gates:**
 
-- Fresh Gitar review on executable/test HEAD `93dd958`: **Approved**, risk **High**, five findings closed, no open findings. This is a review result, not a substitute for runtime or integration acceptance.
-- SonarQube Cloud Quality Gate: **RED at 5.2% duplicated lines on new code**, against a maximum of 3%. The gate remains unresolved. A generalized fixture-row helper refactor was tried and reverted after it did not reduce duplication; the latest metric improved with the subsequent migration-boundary test but still fails the threshold.
+- Fresh Gitar review on the preceding executable/test revision: **Approved**, risk **High**, five findings closed, no open findings. The current HEAD changes only the test harness refactor and has green exact-head CI; a new Gitar result on `7c98951` has not yet been returned.
+- SonarQube Cloud Quality Gate on PR #634 after the targeted test-harness refactor: **PASSED**. The previous report identified all 76 duplicated lines within `tenant-directory-schema-v15-reconciliation.test.js`; the refactor consolidates the shared schema-corruption test harness while keeping each hostile SQL mutation distinct. Current measures: `new_duplicated_lines=0`, `new_duplicated_lines_density=0.0%`, `new_lines_to_cover=0`, `new_uncovered_lines=0`, and 0 new issues. No new executable coverage is claimed from those zero-lines-to-cover measures.
 - Full-history baseline secret scan is green; allowlist necessity remains a separate UNKNOWN result.
 
-**INT-01A remains NOT ACCEPTED.** The blockers are the Sonar duplication gate, the UNKNOWN allowlist-necessity proof, and the lack of exhaustive failure injection at every individual migration/DDL boundary. The exact-head CI, Gitleaks scan, and approved code review do not close these gaps.
+**INT-01A remains NOT ACCEPTED.** The remaining blockers are the UNKNOWN allowlist-necessity proof and the lack of exhaustive failure injection at every individual migration/DDL boundary. The exact-head CI, Gitleaks scan, Sonar Quality Gate, and approved code review do not close these gaps.
 
 **Cross-component blockers remain open under INT-01B through INT-01E:** authoritative Registry-to-Ledger admission linkage, Registry-specific terminal receipt, exact transactional ACK, and Scope Lock release only after verified receipt and ACK. No binding-only or cron-only handoff is accepted as a substitute.
 

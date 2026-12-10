@@ -59,6 +59,21 @@ function queueBinding(queue) {
   return { idFromName: name => name, get: name => queue };
 }
 
+async function runDirectoryConflict(fixture, queue, errorCode) {
+  const env = {
+    ADMISSION_INTENT_QUEUE: queueBinding(queue),
+    PLATFORM_ADMISSION_SCHEDULER_PRIVATE_KEYS: JSON.stringify({ "scheduler-key-test": fixture.schedulerPrivate }),
+    PLATFORM_ADMISSION_SCHEDULER_ACTIVE_KID: "scheduler-key-test",
+    PLATFORM_ADMISSION_SCHEDULER_KEY_STATUS: JSON.stringify({ "scheduler-key-test": { status: "active" } }),
+    DIRECTORY_POLICY_SIGNER: {
+      async fetch() {
+        return Response.json({ error: { code: errorCode } }, { status: 409 });
+      },
+    },
+  };
+  await scheduler.scheduled({ type: "scheduled", scheduledTime: Date.now(), cron: "* * * * *" }, env);
+}
+
 function testTask() {
   const now = Date.now();
   return {
@@ -378,20 +393,7 @@ test("Scheduler blocks a successful Ledger response when its immutable Admission
 test("retries a stale Tenant membership 409 with proofs cleared", async () => {
   const fixture = await schedulerSigningFixture();
   const queue = makeQueueStub({ intent: fixture.admissionIntent });
-  const env = {
-    ADMISSION_INTENT_QUEUE: queueBinding(queue),
-    PLATFORM_ADMISSION_SCHEDULER_PRIVATE_KEYS: JSON.stringify({ "scheduler-key-test": fixture.schedulerPrivate }),
-    PLATFORM_ADMISSION_SCHEDULER_ACTIVE_KID: "scheduler-key-test",
-    PLATFORM_ADMISSION_SCHEDULER_KEY_STATUS: JSON.stringify({ "scheduler-key-test": { status: "active" } }),
-    DIRECTORY_POLICY_SIGNER: {
-      async fetch() {
-        return Response.json({ error: { code: "TENANT_MEMBERSHIP_STALE" } }, { status: 409 });
-      },
-    },
-  };
-
-  await scheduler.scheduled({ type: "scheduled", scheduledTime: Date.now(), cron: "* * * * *" }, env);
-
+  await runDirectoryConflict(fixture, queue, "TENANT_MEMBERSHIP_STALE");
   assert.deepEqual(queue.state.released, {
     retryable: true,
     code: "TENANT_MEMBERSHIP_STALE",
@@ -402,20 +404,7 @@ test("retries a stale Tenant membership 409 with proofs cleared", async () => {
 test("keeps unrelated Directory 409 responses terminal", async () => {
   const fixture = await schedulerSigningFixture();
   const queue = makeQueueStub({ intent: fixture.admissionIntent });
-  const env = {
-    ADMISSION_INTENT_QUEUE: queueBinding(queue),
-    PLATFORM_ADMISSION_SCHEDULER_PRIVATE_KEYS: JSON.stringify({ "scheduler-key-test": fixture.schedulerPrivate }),
-    PLATFORM_ADMISSION_SCHEDULER_ACTIVE_KID: "scheduler-key-test",
-    PLATFORM_ADMISSION_SCHEDULER_KEY_STATUS: JSON.stringify({ "scheduler-key-test": { status: "active" } }),
-    DIRECTORY_POLICY_SIGNER: {
-      async fetch() {
-        return Response.json({ error: { code: "DIRECTORY_POLICY_CONFLICT" } }, { status: 409 });
-      },
-    },
-  };
-
-  await scheduler.scheduled({ type: "scheduled", scheduledTime: Date.now(), cron: "* * * * *" }, env);
-
+  await runDirectoryConflict(fixture, queue, "DIRECTORY_POLICY_CONFLICT");
   assert.deepEqual(queue.state.released, {
     retryable: false,
     code: "DIRECTORY_POLICY_CONFLICT",

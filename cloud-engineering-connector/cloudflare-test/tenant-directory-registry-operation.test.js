@@ -625,7 +625,7 @@ describe("TenantDirectory Registry Outbox service-owned claim contract", () => {
     const firstInput = await makeRegistryOutboxClaim(prepared, { outboxId: accepted.outboxId, claimRequestId: "claim-request-first" });
     const first = await stub.claimRegistryOperationOutbox(firstInput);
     expect(first.claimed).toBe(true);
-    const competingInput = await makeRegistryOutboxClaim(prepared, { claimRequestId: "claim-request-competing" });
+    const competingInput = await makeRegistryOutboxClaim(prepared, { outboxId: accepted.outboxId, claimRequestId: "claim-request-competing" });
     const competing = await stub.claimRegistryOperationOutbox(competingInput);
     expect(competing).toMatchObject({
       claimed: false, reason: "REGISTRY_OUTBOX_LEASE_ACTIVE", claimGeneration: first.claimGeneration,
@@ -654,7 +654,7 @@ describe("TenantDirectory Registry Outbox service-owned claim contract", () => {
     expect(first).toMatchObject({ claimed: true, claimGeneration: 1 });
     const reclaimNow = first.leaseUntil + 1;
     const secondInput = await makeRegistryOutboxClaim(prepared, {
-      claimRequestId: "claim-request-after-expiry", leaseMs: 5_000, nowMs: reclaimNow,
+      outboxId: accepted.outboxId, claimRequestId: "claim-request-after-expiry", leaseMs: 5_000, nowMs: reclaimNow,
     });
     const second = await runInDurableObject(stub, async instance => {
       const originalNow = Date.now; Date.now = () => reclaimNow;

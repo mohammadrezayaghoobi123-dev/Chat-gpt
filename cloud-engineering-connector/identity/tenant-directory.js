@@ -1241,6 +1241,12 @@ export class TenantDirectory extends DurableObject {
     const registryOutboxColumnsBeforeV14 = sql.exec(
       "PRAGMA table_info(tenant_directory_registry_operation_outbox)"
     ).toArray().map(column => column.name);
+    const registryClaimEventTableBeforeV14 = sql.exec(
+      "SELECT name FROM sqlite_master WHERE type='table' AND name='tenant_directory_registry_operation_claim_events'"
+    ).toArray().length === 1;
+    const registryClaimEventColumnsBeforeV14 = registryClaimEventTableBeforeV14
+      ? sql.exec("PRAGMA table_info(tenant_directory_registry_operation_claim_events)").toArray().map(column => column.name)
+      : [];
     const registryV14MigrationStatements = [
       ...(!registryOutboxColumnsBeforeV14.includes("claim_request_id")
         ? ["ALTER TABLE tenant_directory_registry_operation_outbox ADD COLUMN claim_request_id TEXT"] : []),
@@ -1256,6 +1262,10 @@ export class TenantDirectory extends DurableObject {
       "event_type TEXT NOT NULL CHECK(event_type IN ('registry.outbox.claimed','registry.outbox.reclaimed')), " +
       "created_at INTEGER NOT NULL CHECK(created_at>0), UNIQUE(outbox_id, claim_generation), UNIQUE(outbox_id, claim_request_id), " +
       "FOREIGN KEY(outbox_id) REFERENCES tenant_directory_registry_operation_outbox(outbox_id))",
+      ...(!registryClaimEventTableBeforeV14 || registryClaimEventColumnsBeforeV14.includes("request_digest")
+        ? [] : ["ALTER TABLE tenant_directory_registry_operation_claim_events ADD COLUMN request_digest TEXT"]),
+      "UPDATE tenant_directory_registry_operation_claim_events SET request_digest=(SELECT request_digest FROM tenant_directory_registry_operations r WHERE r.operation_id=tenant_directory_registry_operation_claim_events.operation_id) WHERE request_digest IS NULL",
+      "CREATE UNIQUE INDEX IF NOT EXISTS tenant_directory_registry_claim_events_by_request ON tenant_directory_registry_operation_claim_events(outbox_id, claim_request_id)",
       ...appendOnlyTableTriggers("tenant_directory_registry_operation_claim_events", "TENANT_DIRECTORY_REGISTRY_CLAIM_EVENT_APPEND_ONLY"),
       uniqueInsertTrigger(
         "tenant_directory_registry_operation_claim_events",
@@ -1263,6 +1273,7 @@ export class TenantDirectory extends DurableObject {
         "c.claim_event_id=NEW.claim_event_id OR (c.outbox_id=NEW.outbox_id AND c.claim_generation=NEW.claim_generation)",
         "TENANT_DIRECTORY_REGISTRY_CLAIM_EVENT_CONFLICT",
       ),
+      "DROP TRIGGER IF EXISTS tenant_directory_registry_operation_claim_events_insert_guard",
       "CREATE TRIGGER tenant_directory_registry_operation_claim_events_insert_guard " +
       "BEFORE INSERT ON tenant_directory_registry_operation_claim_events " +
       "WHEN NOT EXISTS(SELECT 1 FROM tenant_directory_registry_operation_outbox o " +
@@ -1271,6 +1282,7 @@ export class TenantDirectory extends DurableObject {
       "WHERE o.outbox_id=NEW.outbox_id AND o.operation_id=NEW.operation_id AND o.attempt_number=NEW.attempt_number " +
       "AND o.tenant_id=NEW.tenant_id AND o.environment=NEW.environment AND r.tenant_id=NEW.tenant_id " +
       "AND r.environment=NEW.environment AND r.request_digest=NEW.request_digest AND a.request_digest=NEW.request_digest " +
+      "AND length(NEW.request_digest)=64 AND NEW.request_digest NOT GLOB '*[^0-9a-f]*' " +
       "AND o.delivery_state='LEASED' AND o.claim_request_id=NEW.claim_request_id " +
       "AND o.claim_principal=NEW.claim_principal AND o.claim_generation=NEW.claim_generation AND o.lease_until=NEW.lease_until) " +
       "BEGIN SELECT RAISE(ABORT, 'TENANT_DIRECTORY_REGISTRY_CLAIM_EVENT_SCOPE_MISMATCH'); END",
@@ -1303,8 +1315,12 @@ export class TenantDirectory extends DurableObject {
       "'tenant_directory_registry_operation_claim_events_no_delete'," +
       "'tenant_directory_registry_operation_claim_events_no_replace','tenant_directory_registry_operation_claim_events_insert_guard')"
     ).toArray();
+    const registryClaimEventColumns = sql.exec(
+      "PRAGMA table_info(tenant_directory_registry_operation_claim_events)"
+    ).toArray().map(column => column.name);
     if (!registryOutboxColumns.includes("claim_request_id") ||
         !registryOutboxColumns.includes("claim_principal") ||
+        !registryClaimEventColumns.includes("request_digest") ||
         registryClaimEventTable.length !== 1 || registryClaimEventTriggers.length !== 4) {
       throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "Schema version 14 requires durable service claim identity and immutable claim events.");
     }
@@ -2133,6 +2149,7 @@ export class TenantDirectory extends DurableObject {
     const registryOperationStorageIntegrity =
       sql.exec("PRAGMA table_info(tenant_directory_registry_operation_outbox)").toArray().some(column => column.name === "claim_request_id") &&
       sql.exec("PRAGMA table_info(tenant_directory_registry_operation_outbox)").toArray().some(column => column.name === "claim_principal") &&
+      sql.exec("PRAGMA table_info(tenant_directory_registry_operation_claim_events)").toArray().some(column => column.name === "request_digest") &&
       registryOperationTables.every(name =>
         sql.exec("SELECT 1 AS present FROM sqlite_master WHERE type='table' AND name=?", name).toArray().length === 1) &&
       registryOperationTriggers.every(name =>

@@ -441,9 +441,6 @@ describe("TenantDirectory schema v15 reconciliation", () => {
       claimEvents: Number(instance.ctx.storage.sql.exec(
         "SELECT COUNT(*) AS count FROM sqlite_master WHERE type='table' AND name='tenant_directory_registry_operation_claim_events'",
       ).one().count),
-      claimEventRows: Number(instance.ctx.storage.sql.exec(
-        "SELECT COUNT(*) AS count FROM tenant_directory_registry_operation_claim_events",
-      ).one().count),
       quarantineSnapshots: Number(instance.ctx.storage.sql.exec(
         "SELECT COUNT(*) AS count FROM sqlite_master WHERE type='table' AND name='tenant_directory_registry_claim_migration_quarantine'",
       ).one().count),
@@ -454,11 +451,10 @@ describe("TenantDirectory schema v15 reconciliation", () => {
     }));
     expect(rolledBack.version).toBe(14);
     expect(rolledBack.outboxColumns).not.toContain("claim_principal");
-    // The v14 preparatory step may create the empty canonical event table;
-    // v15 must not leave synthetic rows or quarantine state after rollback.
-    expect(rolledBack.claimEvents).toBe(1);
-    expect(rolledBack.claimEventRows).toBe(0);
+    // The v15 event table and quarantine evidence must roll back together.
+    expect(rolledBack.claimEvents).toBe(0);
     expect(rolledBack.quarantineSnapshots).toBe(0);
+    console.log("V15_ROLLBACK_STATE", JSON.stringify(rolledBack));
     expect(rolledBack.row).toMatchObject({
       delivery_state: "LEASED",
       claim_request_id: "claim-request-legacy-631",

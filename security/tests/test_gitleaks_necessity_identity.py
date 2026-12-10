@@ -41,8 +41,8 @@ class GitleaksNecessityIdentityTests(unittest.TestCase):
         transformed = builder(original, removed_description)
         original_descriptions = [item.get("description") for item in original["allowlists"]]
         transformed_descriptions = [item.get("description") for item in transformed["allowlists"]]
-        self.assertEqual(len(original_descriptions), 44)
-        self.assertEqual(len(transformed_descriptions), 43)
+        self.assertEqual(len(original_descriptions), 30)
+        self.assertEqual(len(transformed_descriptions), 29)
         self.assertEqual(
             [value for value in original_descriptions if value not in transformed_descriptions],
             [removed_description],
@@ -51,7 +51,7 @@ class GitleaksNecessityIdentityTests(unittest.TestCase):
             sum(value in EXPECTED_LINE_EXCEPTIONS for value in transformed_descriptions),
             26,
         )
-        self.assertEqual(len(original["allowlists"]), 44)
+        self.assertEqual(len(original["allowlists"]), 30)
 
     def test_counterfactual_config_rejects_an_unpinned_exception_description(self):
         builder = getattr(validator, "build_historical_exception_counterfactual_config", None)

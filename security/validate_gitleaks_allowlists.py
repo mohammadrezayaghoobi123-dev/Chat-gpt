@@ -432,8 +432,8 @@ def build_historical_exception_counterfactual_config(
     }
     if len(remaining_historical) != 26:
         raise ValueError("counterfactual config must retain exactly 26 historical exceptions")
-    if len(reduced["allowlists"]) != 43:
-        raise ValueError("counterfactual config must retain exactly 43 total allowlists")
+    if len(reduced["allowlists"]) != 29:
+        raise ValueError("counterfactual config must retain exactly 29 total allowlists")
     return reduced
 
 

@@ -52,7 +52,10 @@ async function makeAdmissionGrant(authority, task, idempotencyKey, inputHash) {
   claims.requestDigest = proofs.requestDigest;
   claims.schedulerAssertionDigest = proofs.schedulerAssertionDigest;
   claims.directoryReceiptDigest = proofs.directoryReceiptDigest;
-  return createTaskAdmissionGrant(authority.privateKeys, "test", claims, proofs);
+  return {
+    admissionGrant: await createTaskAdmissionGrant(authority.privateKeys, "test", claims, proofs),
+    proofs,
+  };
 }
 
 describe("OrchestratorLedger tenant/project idempotency isolation", () => {
@@ -78,10 +81,13 @@ describe("OrchestratorLedger tenant/project idempotency isolation", () => {
           operation: "createTask",
           nowMs: now,
         });
-        const admissionGrant = await makeAdmissionGrant(authority, task, idempotencyKey, inputHash);
+        const admission = await makeAdmissionGrant(authority, task, idempotencyKey, inputHash);
         return instance.createTask({
           task, idempotencyKey, inputHash, now,
-          workerId: "orchestrator-scheduler", workerAssertion, admissionGrant,
+          workerId: "orchestrator-scheduler", workerAssertion,
+          schedulerAssertion: admission.proofs.schedulerAssertion,
+          directoryReceipt: admission.proofs.directoryReceipt,
+          admissionGrant: admission.admissionGrant,
         });
       };
 

@@ -59,7 +59,7 @@ async function prepareClaim(stub, tenantId) {
     schedulerNamespace: operationPayload.schedulerNamespace, scheduledWindow: operationPayload.scheduledWindow,
     operationId, permitId: "permit-reservation-001", attemptNumber: 1, tenantRevision: 1,
     pauseEpoch: 0, policyVersion: "policy-v1", permitKeyPolicyRevision: 1,
-    requestDigest, iat: issuedAt, exp: issuedAt + 30, jti: "permit-jti-reservation-001",
+    requestDigest, iat: issuedAt, exp: issuedAt + 30, jti: "trp-jti-reservation-001",
   };
   const payload = encodeBase64Url(new TextEncoder().encode(canonicalJson(claims)));
   const signingInput = "trp1.registryA." + payload;

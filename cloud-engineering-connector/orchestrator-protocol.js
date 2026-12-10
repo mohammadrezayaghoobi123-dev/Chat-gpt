@@ -57,7 +57,7 @@ function normalizeJson(value, seen = new Set()) {
       throw fail("INVALID_JSON_VALUE", "Canonical JSON requires plain objects.");
     }
     normalized = Object.create(null);
-    for (const key of Object.keys(value).sort()) {
+    for (const key of Object.keys(value).sort(compareCanonicalStrings)) {
       normalized[key] = normalizeJson(value[key], seen);
     }
   }

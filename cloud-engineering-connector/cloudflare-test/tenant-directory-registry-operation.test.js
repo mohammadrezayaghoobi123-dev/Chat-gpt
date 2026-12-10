@@ -112,7 +112,6 @@ async function prepareDirectory(tenantId) {
   const publicKeySet = JSON.stringify({ [keyId]: encodeBase64Url(publicKey) });
   await runInDurableObject(stub, instance => {
     instance.env.TENANT_DIRECTORY_ENVIRONMENT = "staging";
-    instance.env.TENANT_DIRECTORY_ENVIRONMENT = "staging";
     instance.env.TENANT_DIRECTORY_REGISTRY_PERMIT_PUBLIC_KEYS = publicKeySet;
     instance.env.TENANT_DIRECTORY_REGISTRY_PERMIT_KEY_POLICY = JSON.stringify({
       revision: policyRevision,

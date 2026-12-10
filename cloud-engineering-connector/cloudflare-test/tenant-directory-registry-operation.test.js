@@ -717,7 +717,16 @@ describe("TenantDirectory Registry outbox claim fencing", () => {
       claimRequestId: "registry-claim-request-substituted",
     });
 
-    await expect(stub.claimRegistryOperationOutbox(substituted)).rejects.toMatchObject({
+    const outcome = await runInDurableObject(stub, async instance => {
+      try {
+        await instance.claimRegistryOperationOutbox(substituted);
+        return { rejected: false, code: null };
+      } catch (error) {
+        return { rejected: true, code: error?.code ?? null };
+      }
+    });
+    expect(outcome).toEqual({
+      rejected: true,
       code: "TENANT_DIRECTORY_REGISTRY_OUTBOX_SCOPE_MISMATCH",
     });
     const row = await runInDurableObject(stub, instance =>

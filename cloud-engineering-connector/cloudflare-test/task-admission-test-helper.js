@@ -182,6 +182,10 @@ export async function createTaskAdmissionProofs(instance, {
   const privateKeySet = JSON.stringify({ [workerKid]: privateJwk });
   const publicKeySet = JSON.stringify({ [workerKid]: publicJwk });
   instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = publicKeySet;
+  instance.env.ORCHESTRATOR_LEDGER_ADMISSION_KEYSET_POLICY = JSON.stringify({
+    keysetVersion: 1,
+    keyStatusSet: { [workerKid]: { status: "active" } },
+  });
 
   const issuedAt = Math.floor(Date.now() / 1000);
   const claims = {

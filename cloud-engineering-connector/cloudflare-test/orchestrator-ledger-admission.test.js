@@ -76,6 +76,7 @@ async function makeAdmissionFixture({ suffix = crypto.randomUUID(), taskId, tena
     inputHash: hash,
     publicKeys,
     privateKeys,
+    keyPolicy: { keysetVersion: 1, keyStatusSet: { test: { status: "active" } } },
     grant,
     claims,
     proofs,
@@ -136,6 +137,27 @@ function tableCount(instance, table) {
 }
 
 describe("OrchestratorLedger atomic Task Admission boundary", () => {
+  it("rejects a Grant whose signer keyset version exceeds the trusted Ledger key policy", async () => {
+    const fixture = await makeAdmissionFixture();
+    const futureClaims = { ...fixture.claims, signerKeysetVersion: 2 };
+    const futureGrant = await createTaskAdmissionGrant(
+      fixture.privateKeys, "test", futureClaims, fixture.proofs,
+    );
+    const ledger = ledgerFor("admission-keyset-version-mismatch-" + crypto.randomUUID());
+    await runInDurableObject(ledger, async instance => {
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_KEYSET_POLICY = JSON.stringify({
+        keysetVersion: 1,
+        keyStatusSet: { test: { status: "active" } },
+      });
+      const result = await createTask(instance, fixture, { grant: futureGrant });
+      expect(result).toEqual({ created: false, reason: "TASK_ADMISSION_INVALID" });
+      expect(tableCount(instance, "orchestrator_tasks")).toBe(0);
+      expect(tableCount(instance, "orchestrator_task_admission_receipts")).toBe(0);
+    });
+  });
+
   it("rejects a signed Grant when its proof digests do not match the Scheduler and Directory proofs presented to Ledger", async () => {
     const fixture = await makeAdmissionFixture();
     const unrelatedProofs = await createPlatformAdmissionProofFixture(fixture.claims, fixture.now);
@@ -146,6 +168,7 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
     await runInDurableObject(ledger, async instance => {
       instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
       instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_KEYSET_POLICY = JSON.stringify(fixture.keyPolicy);
       const result = await createTask(instance, fixture, { grant: mismatchedGrant });
       expect(result).toEqual({ created: false, reason: "TASK_ADMISSION_INVALID" });
       expect(tableCount(instance, "orchestrator_tasks")).toBe(0);

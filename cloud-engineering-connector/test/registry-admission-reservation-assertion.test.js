@@ -90,6 +90,7 @@ test("rejects revoked or malformed key status", async () => {
       value.assertion, { "reservation-key-01": value.publicJwk },
       { "reservation-key-01": { status: "revoked", revokedAt: Date.now() } }, value.expected,
     ),
+    error => error.code === "REGISTRY_ADMISSION_RESERVATION_ASSERTION_REJECTED",
   );
 });
 
@@ -111,5 +112,6 @@ test("rejects extension claims rather than signing an ambiguous protocol version
       ...value.claims,
       unrecognizedAuthority: true,
     }),
+    error => error.code === "REGISTRY_ADMISSION_RESERVATION_ASSERTION_REJECTED",
   );
 });

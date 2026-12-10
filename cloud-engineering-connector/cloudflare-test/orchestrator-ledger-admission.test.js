@@ -97,8 +97,7 @@ async function makeAdmissionFixture({ suffix = crypto.randomUUID(), taskId, tena
 async function addActiveAdmissionKey(fixture, testStatus) {
   const pair = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
   const publicJwk = await crypto.subtle.exportKey("jwk", pair.publicKey);
-  delete publicJwk.alg;
-  delete publicJwk.d;
+  delete publicJwk.alg;  delete publicJwk.d;
   const keys = JSON.parse(fixture.publicKeys);
   keys.active = publicJwk;
   return {
@@ -197,8 +196,7 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
 
   it("fails closed when the Admission public-key ring is absent without consuming the Scheduler assertion", async () => {
     const fixture = await makeAdmissionFixture();
-    const ledger = ledgerFor("admission-public-key-missing-" + crypto.randomUUID());
-    await runInDurableObject(ledger, async instance => {
+    const ledger = ledgerFor("admission-public-key-missing-" + crypto.randomUUID());    await runInDurableObject(ledger, async instance => {
       instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
       instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = "";
       instance.env.ORCHESTRATOR_LEDGER_ADMISSION_KEY_STATUS = "";
@@ -258,14 +256,33 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
     });
   });
 
-  it("rejects Scheduler or Directory proof substitution before consuming any Ledger state", async () => {
+  it("rejects a substituted Scheduler Assertion while preserving the matching Directory receipt", async () => {
     const fixture = await makeAdmissionFixture();
     const unrelated = await createPlatformAdmissionProofFixture(fixture.claims, fixture.now);
-    const ledger = ledgerFor("admission-proof-handoff-mismatch-" + crypto.randomUUID());
+    const ledger = ledgerFor("admission-scheduler-proof-mismatch-" + crypto.randomUUID());
     await runInDurableObject(ledger, async instance => {
       configureAdmissionEnvironment(instance, fixture);
       const result = await createTask(instance, fixture, {
         schedulerAssertion: unrelated.schedulerAssertion,
+        directoryReceipt: fixture.proofs.directoryReceipt,
+      });
+      expect(result).toEqual({ created: false, reason: "TASK_ADMISSION_INVALID" });
+      expect(tableCount(instance, "orchestrator_tasks")).toBe(0);
+      expect(tableCount(instance, "orchestrator_task_admission_receipts")).toBe(0);
+      expect(tableCount(instance, "orchestrator_outbox_events")).toBe(0);
+      expect(tableCount(instance, "orchestrator_claim_candidates")).toBe(0);
+      expect(tableCount(instance, "orchestrator_consumed_assertions")).toBe(0);
+    });
+  });
+
+  it("rejects a substituted Directory receipt while preserving the matching Scheduler Assertion", async () => {
+    const fixture = await makeAdmissionFixture();
+    const unrelated = await createPlatformAdmissionProofFixture(fixture.claims, fixture.now);
+    const ledger = ledgerFor("admission-directory-proof-mismatch-" + crypto.randomUUID());
+    await runInDurableObject(ledger, async instance => {
+      configureAdmissionEnvironment(instance, fixture);
+      const result = await createTask(instance, fixture, {
+        schedulerAssertion: fixture.proofs.schedulerAssertion,
         directoryReceipt: unrelated.directoryReceipt,
       });
       expect(result).toEqual({ created: false, reason: "TASK_ADMISSION_INVALID" });
@@ -297,8 +314,7 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
       });
       const replay = await createTask(instance, fixture, { now: Date.now() });
       expect(replay).toMatchObject({
-        created: false,
-        replay: true,
+        created: false,        replay: true,
         admissionReceipt: {
           admissionId: fixture.claims.admissionId,
           jti: fixture.claims.jti,
@@ -397,8 +413,7 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
           tenant_id TEXT NOT NULL,
           project_id TEXT NOT NULL,
           principal_id TEXT NOT NULL,
-          task_digest TEXT NOT NULL,
-          idempotency_key_digest TEXT NOT NULL,
+          task_digest TEXT NOT NULL,          idempotency_key_digest TEXT NOT NULL,
           input_hash TEXT NOT NULL,
           membership_id TEXT NOT NULL,
           membership_version INTEGER NOT NULL,
@@ -497,7 +512,6 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
       expect(tableCount(instance, "orchestrator_consumed_assertions")).toBe(0);
     });
   });
-
   it("rejects a grant signed under a keyset version newer than the Ledger trust configuration", async () => {
     const fixture = await makeAdmissionFixture({ signerKeysetVersion: 2 });
     const ledger = ledgerFor("admission-newer-grant-version-" + crypto.randomUUID());
@@ -597,8 +611,7 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
       expect(sql.exec(
         "SELECT * FROM orchestrator_task_admission_receipts WHERE tenant_id = ? AND project_id = ? AND task_id = ? AND principal_id = ? AND task_digest = ? AND idempotency_key_digest = ? AND input_hash = ?",
         fixture.task.tenantId,
-        fixture.task.projectId,
-        fixture.task.taskId,
+        fixture.task.projectId,        fixture.task.taskId,
         fixture.claims.principalId,
         fixture.claims.taskDigest,
         fixture.claims.idempotencyKeyDigest,
@@ -697,8 +710,7 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
 
       const renewed = await instance.renewLease({
         taskId, tenantId, projectId, workerId, workerAssertion: await assertion("renewLease"),
-        leaseGeneration, leaseMs: 30_000, now,
-      });
+        leaseGeneration, leaseMs: 30_000, now,      });
       expect(renewed).toEqual({ renewed: false, reason: "TASK_ADMISSION_REQUIRED" });
 
       const released = await instance.releaseLease({
@@ -797,8 +809,7 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
         now: Date.now(),
       });
       expect(claim).toEqual({ claimed: false, reason: "NO_OUTBOX_AVAILABLE" });
-    });
-  });
+    });  });
 
 
   it("does not repeat the one-time v15 quarantine after the migration marker is committed", async () => {
@@ -897,7 +908,6 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
       expect(outboxClaim).toEqual({ claimed: false, reason: "NO_OUTBOX_AVAILABLE" });
     });
   });
-
   it("adds action/resource columns to legacy v15 receipts without fabricating policy scope", async () => {
     const suffix = crypto.randomUUID();
     const tenantId = "tenant-v15-receipt-" + suffix;

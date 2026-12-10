@@ -370,6 +370,10 @@ describe("TenantDirectory schema v15 reconciliation", () => {
       sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_operation_claim_events_no_delete");
       sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_operation_claim_events_no_replace");
       sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_operation_claim_events_insert_guard");
+      sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_claim_migration_quarantine_no_update");
+      sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_claim_migration_quarantine_no_delete");
+      sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_claim_migration_quarantine_no_replace");
+      sql.exec("DROP TABLE IF EXISTS tenant_directory_registry_claim_migration_quarantine");
       sql.exec("DROP INDEX IF EXISTS tenant_directory_registry_outbox_claim_request_unique");
       sql.exec("DROP INDEX IF EXISTS tenant_directory_registry_outbox_claim_jti_unique");
       sql.exec("DROP TABLE tenant_directory_registry_operation_claim_events");

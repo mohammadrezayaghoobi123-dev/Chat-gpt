@@ -379,3 +379,34 @@ test("scheduler persists a valid Directory proof before Signer and Ledger failur
   assert.equal(queue.state.released.retryable, true);
   assert.equal(queue.state.released.code, "SCHEDULER_DEPENDENCY_UNAVAILABLE");
 });
+
+
+test("fails closed on malformed Scheduler verify-only and revoked key metadata", async () => {
+  for (const invalidStatus of [
+    { status: "verify_only", verifyOnlyUntil: "not-a-timestamp" },
+    { status: "revoked", revokedAt: "not-a-timestamp" },
+  ]) {
+    const fixture = await schedulerSigningFixture();
+    const queue = makeQueueStub({ intent: fixture.admissionIntent });
+    let directoryCalls = 0;
+    const env = {
+      ADMISSION_INTENT_QUEUE: queueBinding(queue),
+      PLATFORM_ADMISSION_SCHEDULER_PRIVATE_KEYS: JSON.stringify({ "scheduler-key-test": fixture.schedulerPrivate }),
+      PLATFORM_ADMISSION_SCHEDULER_ACTIVE_KID: "scheduler-key-test",
+      PLATFORM_ADMISSION_SCHEDULER_KEY_STATUS: JSON.stringify({
+        "scheduler-key-test": { status: "active" },
+        "scheduler-key-retired": invalidStatus,
+      }),
+      DIRECTORY_POLICY_SIGNER: {
+        async fetch() {
+          directoryCalls += 1;
+          return Response.json({ error: { code: "SHOULD_NOT_BE_CALLED" } }, { status: 500 });
+        },
+      },
+    };
+    await scheduler.scheduled({ scheduledTime: Date.now(), cron: "* * * * *" }, env);
+    assert.equal(directoryCalls, 0);
+    assert.equal(queue.state.released?.retryable, true);
+    assert.equal(queue.state.released?.code, "SCHEDULER_DEPENDENCY_UNAVAILABLE");
+  }
+});

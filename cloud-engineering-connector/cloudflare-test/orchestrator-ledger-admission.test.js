@@ -72,6 +72,7 @@ async function makeAdmissionFixture({ suffix = crypto.randomUUID(), taskId, tena
     idempotencyKey: idempotency,
     inputHash: hash,
     publicKeys,
+    privateKeys,
     grant,
     claims,
     digest: await taskAdmissionGrantDigest(grant),
@@ -129,6 +130,21 @@ function tableCount(instance, table) {
 }
 
 describe("OrchestratorLedger atomic Task Admission boundary", () => {
+  it("requires both Scheduler Assertion and TenantDirectory Policy Receipt before signing the final Platform Grant", async () => {
+    const fixture = await makeAdmissionFixture();
+    const incompleteProofSets = [
+      undefined,
+      {},
+      { schedulerAssertion: "unverified-scheduler-proof" },
+      { directoryReceipt: "unverified-directory-receipt" },
+    ];
+    for (const proofs of incompleteProofSets) {
+      await expect(
+        createTaskAdmissionGrant(fixture.privateKeys, "test", fixture.claims, proofs),
+      ).rejects.toMatchObject({ code: "TASK_ADMISSION_INVALID" });
+    }
+  });
+
   it("rejects legacy scheduler Task creation without an Admission Grant before consuming the assertion or writing state", async () => {
     const fixture = await makeAdmissionFixture();
     const ledger = ledgerFor("admission-required-" + crypto.randomUUID());

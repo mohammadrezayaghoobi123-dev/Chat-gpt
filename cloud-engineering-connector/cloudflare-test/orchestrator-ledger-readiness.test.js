@@ -184,7 +184,7 @@ it("initializes coordinated TenantDirectory v15 lifecycle beside Ledger v25", as
     instance.ensureSchema();
     const status = instance.ping();
     const sql = instance.ctx.storage.sql;
-    expect(status).toMatchObject({ ok: true, schemaVersion: 16, membershipRevocationFinalizationIntegrity: true, leaseRenewalReservationIntegrity: true });
+    expect(status).toMatchObject({ ok: true, schemaVersion: 17, membershipRevocationFinalizationIntegrity: true, leaseRenewalReservationIntegrity: true });
     expect(sql.exec(
       "SELECT name FROM sqlite_master WHERE type='table' AND name='tenant_directory_execution_key_rotations'",
     ).toArray()).toHaveLength(1);

@@ -57,7 +57,7 @@ A dedicated append-only event records, at minimum:
 
 New v15 claim events require complete provenance. Database triggers must reject updates and deletes, enforce uniqueness by `(outbox_id, claim_generation)`, `(outbox_id, claim_request_id)`, and assertion JTI, and verify that the inserted event exactly matches the current LEASED outbox row and immutable operation/attempt records.
 
-Historical rows whose provenance is incomplete are marked LEGACY_UNVERIFIED by schema v16. New claim events written after v16 are marked VERIFIED_V16, and the v16 insert guard rejects any new event lacking that classification. Migration must not invent a principal, JTI, digest, or signed assertion.
+Historical rows whose provenance is incomplete are marked LEGACY_UNVERIFIED by schema v16. Existing v15 events are promoted to VERIFIED_V16 only when the persisted principal, JTI, request digest, and immutable operation/attempt scope all validate; events that fail any condition remain LEGACY_UNVERIFIED. New claim events written after v16 are marked VERIFIED_V16, and the v16 insert guard rejects any new event lacking that classification. Migration must not invent a principal, JTI, digest, or signed assertion.
 
 ## 4. Forward-only migration from known v14 shapes
 
@@ -156,7 +156,7 @@ No binding-only fix, cron-only claim call, cherry-pick, branch stacking, or migr
 
 ## 10. Implementation snapshot (2026-12-10)
 
-PR #634 contains v15/v16 implementation work on isolated branch integration/tenant-registry-v15-reconciliation-20261210 (latest code head at this snapshot: c34221a3283c30f098dc809409160c7f9ace71e1):
+PR #634 contains v15/v16 implementation work on isolated branch integration/tenant-registry-v15-reconciliation-20261210 (latest code head at this snapshot: 88a5e8e5d7e57f321f506a8ba5b7df5029b9da39):
 
 - Adds a forward-only v15 migration from the audited PR #618 and PR #631 v14 layouts; exact-shape recognition is fail-closed.
 - Runs migration DDL, data normalization, active-lease quarantine, integrity checks, and schema marker insertion inside `transactionSync`.

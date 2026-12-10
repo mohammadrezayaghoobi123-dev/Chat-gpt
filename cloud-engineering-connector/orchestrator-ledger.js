@@ -12,7 +12,7 @@ import { isReconciliationEvidenceTimeValidAt, verifyReconciliationEvidence } fro
 import { isReconciliationBlocked } from "./orchestrator-reconciliation-probe.js";
 import { verifyOwnerAssertion } from "./orchestrator-owner-assertion.js";
 import { applyIndexMigration, applyNullableUniqueColumnMigration } from "./sqlite-migration-helpers.js";
-import { admissionTextDigest, decodeTaskAdmissionGrantClaims, normalizeTaskForAdmission, taskAdmissionDigest, taskAdmissionGrantDigest, taskAdmissionRequestDigest, verifyTaskAdmissionGrant } from "./orchestrator-admission.js";
+import { admissionTextDigest, decodeTaskAdmissionGrantClaims, normalizeTaskForAdmission, taskAdmissionDigest, taskAdmissionGrantDigest, taskAdmissionProofDigest, taskAdmissionRequestDigest, verifyTaskAdmissionGrant } from "./orchestrator-admission.js";
 
 const SHA256 = /^[a-f0-9]{64}$/;
 const IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/;
@@ -2332,7 +2332,8 @@ export class OrchestratorLedger extends DurableObject {
   }
 
   async createTask({
-    task, idempotencyKey, inputHash, now, workerId, workerAssertion, admissionGrant,
+    task, idempotencyKey, inputHash, now, workerId, workerAssertion,
+    schedulerAssertion, directoryReceipt, admissionGrant,
   } = {}) {
     if (!task || !hasTenantProjectScope(task.tenantId, task.projectId)) {
       return { created: false, reason: "TENANT_PROJECT_SCOPE_REQUIRED" };
@@ -2371,6 +2372,21 @@ export class OrchestratorLedger extends DurableObject {
     try {
       const decoded = decodeTaskAdmissionGrantClaims(admissionGrant);
       admissionKeyId = decoded.keyId;
+      if (typeof schedulerAssertion !== "string" || typeof directoryReceipt !== "string") {
+        throw fail(
+          "Scheduler Assertion and TenantDirectory Policy Receipt are required at the Ledger boundary.",
+          "TASK_ADMISSION_INVALID",
+        );
+      }
+      const schedulerAssertionDigest = await taskAdmissionProofDigest(schedulerAssertion);
+      const directoryReceiptDigest = await taskAdmissionProofDigest(directoryReceipt);
+      if (schedulerAssertionDigest !== decoded.claims.schedulerAssertionDigest ||
+          directoryReceiptDigest !== decoded.claims.directoryReceiptDigest) {
+        throw fail(
+          "Presented admission proof bytes do not match the Platform Grant proof digests.",
+          "TASK_ADMISSION_INVALID",
+        );
+      }
       taskDigest = await taskAdmissionDigest(normalizedTask);
       idempotencyKeyDigest = await admissionTextDigest(idempotencyKey);
       grantDigest = await taskAdmissionGrantDigest(admissionGrant);
@@ -2412,8 +2428,8 @@ export class OrchestratorLedger extends DurableObject {
           policyDecisionId: decoded.claims.policyDecisionId,
           admissionId: decoded.claims.admissionId,
           requestDigest,
-          schedulerAssertionDigest: decoded.claims.schedulerAssertionDigest,
-          directoryReceiptDigest: decoded.claims.directoryReceiptDigest,
+          schedulerAssertionDigest,
+          directoryReceiptDigest,
           signerKeysetVersion: decoded.claims.signerKeysetVersion,
           jti: decoded.claims.jti,
           issuedAt: decoded.claims.iat,

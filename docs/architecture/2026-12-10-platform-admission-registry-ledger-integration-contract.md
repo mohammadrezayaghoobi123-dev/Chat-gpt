@@ -187,15 +187,15 @@ The Signer consumes only the two input-proof JTIs; Ledger consumes only the fina
 | RL-20 | Same reservation ID with changed linkage digest | Conflict; existing reservation and Scope Lock remain unchanged |
 | RL-21 | Crash after reservation but before Signer/Grant/Ledger | Retry resumes the same reservation; UNKNOWN does not permit reclaim |
 | RL-22 | Reservation cancellation while Ledger admission outcome is UNKNOWN | Reject cancellation; keep reservation and Scope Lock |
-| RL-19 | Crash after Ledger commit before queue completion | Read-only reconciliation, no duplicate Task |
-| RL-20 | Crash after Directory ACK before unlock | Verify durable ACK then release same lock |
-| RL-21 | Crash before Directory ACK | Keep Scope Lock; retry same receipt |
-| RL-22 | Concurrent Scope Lock resolution | One resolution event/unlock |
-| RL-23 | Queue item conflicts with root/link | Quarantine queue item; no Registry/Ledger mutation |
-| RL-24 | Signer/Ledger unavailable | Fail closed; unresolved claim retained |
-| RL-25 | Key rotation/revocation during issue/replay | Explicit fenced outcome; no stale Grant |
-| RL-26 | Failure after every local persistence write | Full local rollback; deterministic retry |
-| RL-27 | Altered receipt digest or substituted reviewer proof | Reject; no ACK/unlock |
+| RL-23 | Crash after Ledger commit before queue completion | Read-only reconciliation, no duplicate Task |
+| RL-24 | Crash after Directory ACK before unlock | Verify durable ACK then release same lock |
+| RL-25 | Crash before Directory ACK | Keep Scope Lock; retry same receipt |
+| RL-26 | Concurrent Scope Lock resolution | One resolution event/unlock |
+| RL-27 | Queue item conflicts with root/link | Quarantine queue item; no Registry/Ledger mutation |
+| RL-28 | Signer/Ledger unavailable | Fail closed; unresolved claim retained |
+| RL-29 | Key rotation/revocation during issue/replay | Explicit fenced outcome; no stale Grant |
+| RL-30 | Failure after every local persistence write | Full local rollback; deterministic retry |
+| RL-31 | Altered receipt digest or substituted reviewer proof | Reject; no ACK/unlock |
 
 Use real Durable Object seams where practical. Mocking a terminal receipt or sharing only `taskId` is not sufficient cross-component evidence.
 

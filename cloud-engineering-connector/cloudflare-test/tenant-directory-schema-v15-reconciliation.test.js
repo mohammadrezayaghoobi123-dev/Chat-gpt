@@ -206,6 +206,38 @@ describe("TenantDirectory schema v15 reconciliation", () => {
         "event-legacy-618", "outbox-legacy-618", "op-v15-legacy-618", "tenant-v15-618-shape",
         "c".repeat(64), "claim-request-legacy-618",
       );
+      sql.exec(
+        "INSERT INTO tenant_directory_registry_operations(" +
+        "operation_id, tenant_id, environment, operation_type, scheduler_namespace, scheduled_window, " +
+        "project_id, task_id, request_digest, acceptance_id, audit_event_id, created_at) " +
+        "VALUES(?, ?, 'staging', 'scheduled_job', 'scheduler-v1', 'window-legacy-618-mismatch', ?, ?, ?, ?, ?, ?)",
+        "op-v15-legacy-618-mismatch", "tenant-v15-618-shape", "project-legacy-618-mismatch", "task-legacy-618-mismatch",
+        "d".repeat(64), "acceptance-legacy-618-mismatch", "audit-legacy-618-mismatch", 1001,
+      );
+      sql.exec(
+        "INSERT INTO tenant_directory_registry_operation_attempts(" +
+        "operation_id, attempt_number, tenant_id, environment, permit_id, permit_jti, request_digest, " +
+        "tenant_revision, pause_epoch, policy_version, permit_key_policy_revision, signing_key_id, issued_at, expires_at, created_at) " +
+        "VALUES(?, 1, ?, 'staging', ?, ?, ?, 1, 0, 'policy-v1', 1, 'key-legacy', 1001, 2001, 1001)",
+        "op-v15-legacy-618-mismatch", "tenant-v15-618-shape", "permit-legacy-618-mismatch", "jti-legacy-618-mismatch", "d".repeat(64),
+      );
+      sql.exec(
+        "INSERT INTO tenant_directory_registry_operation_outbox(" +
+        "outbox_id, operation_id, attempt_number, tenant_id, environment, delivery_state, " +
+        "claim_generation, attempt_count, next_attempt_at, lease_until, last_error_code, created_at, updated_at, " +
+        "claim_request_id, claim_principal) " +
+        "VALUES(?, ?, 1, ?, 'staging', 'LEASED', 1, 1, 1000, 5000, NULL, 1001, 1001, ?, 'orchestrator-ledger')",
+        "outbox-legacy-618-mismatch", "op-v15-legacy-618-mismatch", "tenant-v15-618-shape",
+        "claim-request-outbox-618-mismatch",
+      );
+      sql.exec(
+        "INSERT INTO tenant_directory_registry_operation_claim_events(" +
+        "claim_event_id, outbox_id, operation_id, attempt_number, tenant_id, environment, request_digest, " +
+        "claim_request_id, claim_principal, claim_generation, lease_until, event_type, created_at) " +
+        "VALUES(?, ?, ?, 1, ?, 'staging', ?, ?, 'orchestrator-ledger', 1, 5000, 'registry.outbox.claimed', 1001)",
+        "event-legacy-618-mismatch", "outbox-legacy-618-mismatch", "op-v15-legacy-618-mismatch", "tenant-v15-618-shape",
+        "d".repeat(64), "claim-request-event-618-wrong",
+      );
     });
     const before = await schemaState(stub);
     expect(before.version).toBe(14);
@@ -231,6 +263,35 @@ describe("TenantDirectory schema v15 reconciliation", () => {
       claim_assertion_jti: null,
       provenance_status: "LEGACY_UNVERIFIED",
     });
+    const exactDigestBackfill = await runInDurableObject(stub, instance => instance.ctx.storage.sql.exec(
+      "SELECT claim_request_digest FROM tenant_directory_registry_operation_outbox WHERE outbox_id='outbox-legacy-618'",
+    ).one());
+    expect(exactDigestBackfill.claim_request_digest).toBe("c".repeat(64));
+    const mismatchedDigestBackfill = await runInDurableObject(stub, instance => ({
+      row: instance.ctx.storage.sql.exec(
+        "SELECT delivery_state, claim_request_digest, last_error_code FROM tenant_directory_registry_operation_outbox " +
+        "WHERE outbox_id='outbox-legacy-618-mismatch'",
+      ).one(),
+      event: instance.ctx.storage.sql.exec(
+        "SELECT claim_request_id, request_digest FROM tenant_directory_registry_operation_claim_events " +
+        "WHERE claim_event_id='event-legacy-618-mismatch'",
+      ).one(),
+      snapshot: instance.ctx.storage.sql.exec(
+        "SELECT snapshot_json FROM tenant_directory_registry_claim_migration_quarantine " +
+        "WHERE outbox_id='outbox-legacy-618-mismatch' AND source_schema_version=14",
+      ).one(),
+    }));
+    expect(mismatchedDigestBackfill.row).toMatchObject({
+      delivery_state: "OPERATOR_HOLD",
+      claim_request_digest: null,
+      last_error_code: "CLAIM_OWNER_UNVERIFIED",
+    });
+    expect(mismatchedDigestBackfill.event).toMatchObject({
+      claim_request_id: "claim-request-event-618-wrong",
+      request_digest: "d".repeat(64),
+    });
+    expect(mismatchedDigestBackfill.snapshot.snapshot_json).toContain('"claim_request_digest":null');
+    expect(mismatchedDigestBackfill.snapshot.snapshot_json).toContain('"claim_request_id":"claim-request-event-618-wrong"');
     const preQuarantine = await runInDurableObject(stub, instance => instance.ctx.storage.sql.exec(
       "SELECT source_schema_version, snapshot_fidelity, observed_state, snapshot_json " +
       "FROM tenant_directory_registry_claim_migration_quarantine WHERE outbox_id='outbox-legacy-618' AND source_schema_version=14",

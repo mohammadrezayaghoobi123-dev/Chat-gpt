@@ -966,6 +966,28 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
   });
 
 
+  it("fails Ledger readiness when the named admission keyset no-replace trigger is weakened", async () => {
+    const ledger = ledgerFor("admission-keyset-forged-no-replace-trigger-" + crypto.randomUUID());
+    await runInDurableObject(ledger, async instance => {
+      const sql = instance.ctx.storage.sql;
+      sql.exec(
+        "INSERT INTO orchestrator_admission_keyset_high_water (singleton_id, keyset_version, keyset_fingerprint, observed_at) VALUES (1, 1, ?, 1)",
+        "a".repeat(64),
+      );
+      sql.exec("DROP TRIGGER orchestrator_admission_keyset_high_water_no_replace");
+      sql.exec(`
+        CREATE TRIGGER orchestrator_admission_keyset_high_water_no_replace
+        BEFORE INSERT ON orchestrator_admission_keyset_high_water
+        WHEN NEW.singleton_id != 1
+        BEGIN
+          SELECT RAISE(ABORT, 'weak no-replace trigger');
+        END
+      `);
+      expect(instance.ping().ok).toBe(false);
+    });
+  });
+
+
   it("rejects SQLite REPLACE from overwriting the durable admission keyset high-water row", async () => {
     const ledger = ledgerFor("admission-keyset-replace-guard-" + crypto.randomUUID());
     await runInDurableObject(ledger, async instance => {

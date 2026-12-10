@@ -4,7 +4,7 @@
 
 **Goal:** Add an isolated, dependency-free GitHub webhook HMAC-SHA256 verifier that authenticates the exact raw request bytes without exposing a webhook route or connecting to the Security Gate ledger.
 
-**Architecture:** Implement a pure asynchronous verifier using the Workers-compatible Web Crypto API. It accepts a `Uint8Array` containing the exact request-body bytes, the `X-Hub-Signature-256` header value, and a shared secret; it returns a boolean and does not parse or normalize the body. The verifier remains unconnected to `worker.js`, public routes, event admission, PR lookup, policy resolution, dispatch, and `SecurityGateLedger`.
+**Architecture:** Implement a pure asynchronous verifier using the Workers-compatible Web Crypto API. It accepts a `Uint8Array` containing the exact request-body bytes, snapshots the selected bytes synchronously before any asynchronous cryptographic operation, and returns a boolean without parsing or normalizing the body. The verifier remains unconnected to `worker.js`, public routes, event admission, PR lookup, policy resolution, dispatch, and `SecurityGateLedger`.
 
 **Tech Stack:** JavaScript ES modules, Cloudflare Workers Web Crypto (`crypto.subtle`), Node.js `node:test`, existing Cloudflare Workers test loader, npm scripts.
 
@@ -53,6 +53,7 @@ Cover:
 7. An empty secret returns `false`.
 8. A multi-byte UTF-8 payload verifies only when the original encoded bytes are supplied.
 9. A non-zero-offset `Uint8Array.subarray()` verifies the selected view bytes, not the entire backing buffer.
+11. Mutating the caller's original array immediately after invoking the verifier does not change the snapshot being authenticated.
 10. The result is a boolean and does not contain the body, secret, or signature material.
 
 - [ ] **Step 2: Verify the relevant failure**
@@ -70,9 +71,9 @@ Expected: the test process fails because `security-gate-webhook-hmac.js` and its
 Implement only `verifyGitHubWebhookSignature`:
 - Reject non-`Uint8Array` bodies, non-string headers/secrets, and empty secrets with `false`.
 - Require the exact regular expression `^sha256=[0-9a-f]{64}$`.
-- Decode the 32-byte hex digest without changing the body bytes.
+- Snapshot the selected body view synchronously with a fresh `Uint8Array` copy before the first `await`; verify only that immutable-by-ownership snapshot.
 - Import the UTF-8 encoded secret as a non-exportable HMAC key with SHA-256 using `crypto.subtle.importKey`.
-- Use `crypto.subtle.verify("HMAC", key, suppliedDigest, rawBody)` so the platform performs the MAC comparison; do not use ordinary string equality for signature comparison.
+- Use `crypto.subtle.verify("HMAC", key, suppliedDigest, bodySnapshot)` so the platform performs the MAC comparison; do not use ordinary string equality for signature comparison.
 - Return only a boolean. Do not include secret, body, signature, or cryptographic exception details in results or logs.
 - Do not add route handling, body parsing, event filtering, ledger calls, or other integration code.
 

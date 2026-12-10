@@ -100,6 +100,8 @@ describe("OrchestratorLedger monotonic assertion clock", () => {
         now,
         workerId: "orchestrator-scheduler",
         workerAssertion: originalAssertion,
+        schedulerAssertion: firstProof.proofs.schedulerAssertion,
+        directoryReceipt: firstProof.proofs.directoryReceipt,
         admissionGrant: firstProof.admissionGrant,
       });
       expect(first.created).toBe(true);
@@ -130,6 +132,8 @@ describe("OrchestratorLedger monotonic assertion clock", () => {
         now: rolledBackNow,
         workerId: "orchestrator-scheduler",
         workerAssertion: originalAssertion,
+        schedulerAssertion: replayProof.proofs.schedulerAssertion,
+        directoryReceipt: replayProof.proofs.directoryReceipt,
         admissionGrant: replayProof.admissionGrant,
       });
       expect(replay).toMatchObject({
@@ -368,6 +372,8 @@ describe("OrchestratorLedger signed worker clock-skew boundaries", () => {
           now: requestNow,
           workerId: "orchestrator-scheduler",
           workerAssertion: proofs.workerAssertion,
+          schedulerAssertion: proofs.proofs.schedulerAssertion,
+          directoryReceipt: proofs.proofs.directoryReceipt,
           admissionGrant: proofs.admissionGrant,
         });
 

@@ -26,6 +26,7 @@ const TASK_KEYS = Object.freeze([
   "taskId", "tenantId", "title", "updatedAt", "version",
 ]);
 const MAX_PENDING_INTENTS = 5_000;
+const MAX_KEY_GRACE_MS = 30 * 24 * 60 * 60 * 1000;
 
 function parseGrantClaims(token) {
   const parts = typeof token === "string" ? token.split(".") : [];
@@ -78,7 +79,7 @@ function validateIntent(input) {
   }
 }
 
-function validateSchedulerSigningConfig(env) {
+function validateSchedulerSigningConfig(env, nowMs = Date.now()) {
   let privateKeys;
   let statuses;
   try {
@@ -95,9 +96,20 @@ function validateSchedulerSigningConfig(env) {
       Object.keys(privateKeys)[0] !== activeKid ||
       statuses[activeKid]?.status !== "active" ||
       Object.keys(statuses).filter(kid => statuses[kid]?.status === "active").length !== 1 ||
-      Object.keys(statuses).some(kid => !KEY_ID.test(kid) ||
-        !isRecord(statuses[kid]) ||
-        !["active", "verify_only", "revoked"].includes(statuses[kid].status))) {
+      Object.entries(statuses).some(([kid, status]) =>
+        !KEY_ID.test(kid) ||
+        !isRecord(status) ||
+        (status.status === "active" && Object.keys(status).length !== 1) ||
+        (status.status === "verify_only" &&
+          (Object.keys(status).length !== 2 ||
+           !Number.isSafeInteger(status.verifyOnlyUntil) ||
+           status.verifyOnlyUntil <= 0 ||
+           status.verifyOnlyUntil > nowMs + MAX_KEY_GRACE_MS)) ||
+        (status.status === "revoked" &&
+          (Object.keys(status).length !== 2 ||
+           !Number.isSafeInteger(status.revokedAt) ||
+           status.revokedAt <= 0)) ||
+        !["active", "verify_only", "revoked"].includes(status.status))) {
     throw new Error("Scheduler signing key policy is invalid.");
   }
   const privateJwk = privateKeys[activeKid];
@@ -114,7 +126,7 @@ function validateSchedulerSigningConfig(env) {
  * It is intentionally not called by fetch() or exported as an HTTP action.
  */
 async function createPlatformSchedulerAssertion(env, expected, nowMs) {
-  const { activeKid, privateJwk } = validateSchedulerSigningConfig(env);
+  const { activeKid, privateJwk } = validateSchedulerSigningConfig(env, nowMs);
   const requestDigest = await taskAdmissionRequestDigest(expected);
   const issuedAt = Math.floor(nowMs / 1000);
   const claims = {

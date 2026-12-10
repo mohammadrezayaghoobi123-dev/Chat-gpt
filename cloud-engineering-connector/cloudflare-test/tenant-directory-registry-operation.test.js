@@ -700,10 +700,8 @@ describe("TenantDirectory Registry outbox claim fencing", () => {
     const first = await stub.claimRegistryOperationOutbox(claim);
     expect(first).toMatchObject({ claimed: true, claimGeneration: 1, attemptCount: 1 });
 
-    const afterExpiry = await stub.claimRegistryOperationOutbox({
-      ...claim,
-      nowMs: claim.nowMs + 1001,
-    });
+    await new Promise(resolve => setTimeout(resolve, 1100));
+    const afterExpiry = await stub.claimRegistryOperationOutbox(claim);
     expect(afterExpiry).toMatchObject({
       claimed: false,
       replayed: false,

@@ -1,9 +1,12 @@
 import { verifyTenantDirectorySignerAssertion } from "../identity/tenant-directory-signer-assertion.js";
+import { decodeTaskAdmissionGrantClaims } from "../orchestrator-admission.js";
 
 const MAX_JSON_BYTES = 65_536;
 const MAX_MESSAGE_BYTES = 32_768;
 const TENANT_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const KEY_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
+const TASK_ADMISSION_KEY_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+const TASK_ADMISSION_KEYSET_MAX_BYTES = 16_384;
 const ENVELOPE_VERSION = 1;
 const ED25519 = Object.freeze({ name: "Ed25519" });
 const textEncoder = new TextEncoder();
@@ -139,6 +142,224 @@ function canonicalJson(value) {
 async function digestHex(bytes) {
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
   return Array.from(digest, byte => byte.toString(16).padStart(2, "0")).join("");
+}
+
+function encodeBase64Url(bytes) {
+  return bytesToBase64(bytes).replace(/=/g, "").replace(/\\+/g, "-").replace(/\\//g, "_");
+}
+
+function decodeBase64Url(value, expectedLength) {
+  if (typeof value !== "string" || !/^[A-Za-z0-9_-]+$/.test(value) || value.length % 4 === 1) {
+    throw new TypeError("Invalid base64url key material.");
+  }
+  const normalized = value.replace(/-/g, "+").replace(/_/g, "/");
+  const binary = atob(normalized + "=".repeat((4 - normalized.length % 4) % 4));
+  const bytes = Uint8Array.from(binary, character => character.charCodeAt(0));
+  if (encodeBase64Url(bytes) !== value ||
+      (expectedLength !== undefined && bytes.byteLength !== expectedLength)) {
+    bytes.fill(0);
+    throw new TypeError("Invalid base64url key length.");
+  }
+  return bytes;
+}
+
+function parseTaskAdmissionKeyset(env) {
+  const raw = env?.ADMISSION_SIGNER_TASK_ADMISSION_KEYSET;
+  if (typeof raw !== "string" || raw.length === 0 || raw.length > TASK_ADMISSION_KEYSET_MAX_BYTES) {
+    throw Object.assign(new Error("Task Admission signing keys are unavailable."), {
+      code: "SIGNER_NOT_CONFIGURED",
+    });
+  }
+
+  let parsed;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw Object.assign(new Error("Task Admission signing keyset is malformed."), {
+      code: "SIGNER_NOT_CONFIGURED",
+    });
+  }
+
+  if (!isRecord(parsed) ||
+      Object.keys(parsed).sort().join(",") !== "activeKeyId,privateKey,publicKeys" ||
+      !TASK_ADMISSION_KEY_ID_PATTERN.test(parsed.activeKeyId ?? "") ||
+      !isRecord(parsed.privateKey) || !isRecord(parsed.publicKeys)) {
+    throw Object.assign(new Error("Task Admission signing keyset is malformed."), {
+      code: "SIGNER_NOT_CONFIGURED",
+    });
+  }
+
+  const publicEntries = Object.entries(parsed.publicKeys);
+  if (publicEntries.length < 1 || publicEntries.length > 4 ||
+      !Object.prototype.hasOwnProperty.call(parsed.publicKeys, parsed.activeKeyId)) {
+    throw Object.assign(new Error("Task Admission public key ring is malformed."), {
+      code: "SIGNER_NOT_CONFIGURED",
+    });
+  }
+
+  for (const [keyId, jwk] of publicEntries) {
+    if (!TASK_ADMISSION_KEY_ID_PATTERN.test(keyId) || !isRecord(jwk) ||
+        Object.keys(jwk).sort().join(",") !== "crv,kty,x" ||
+        jwk.kty !== "OKP" || jwk.crv !== "Ed25519") {
+      throw Object.assign(new Error("Task Admission public key is malformed."), {
+        code: "SIGNER_NOT_CONFIGURED",
+      });
+    }
+    decodeBase64Url(jwk.x, 32).fill(0);
+  }
+
+  const privateJwk = parsed.privateKey;
+  if (Object.keys(privateJwk).sort().join(",") !== "crv,d,kty,x" ||
+      privateJwk.kty !== "OKP" || privateJwk.crv !== "Ed25519") {
+    throw Object.assign(new Error("Task Admission private key is malformed."), {
+      code: "SIGNER_NOT_CONFIGURED",
+    });
+  }
+  decodeBase64Url(privateJwk.x, 32).fill(0);
+  decodeBase64Url(privateJwk.d, 32).fill(0);
+  if (privateJwk.x !== parsed.publicKeys[parsed.activeKeyId].x) {
+    throw Object.assign(new Error("Task Admission active public and private keys do not match."), {
+      code: "SIGNER_NOT_CONFIGURED",
+    });
+  }
+
+  return {
+    activeKeyId: parsed.activeKeyId,
+    privateKey: { kty: "OKP", crv: "Ed25519", x: privateJwk.x, d: privateJwk.d },
+    publicKeys: Object.fromEntries(publicEntries.map(([keyId, jwk]) => [
+      keyId,
+      { kty: "OKP", crv: "Ed25519", x: jwk.x },
+    ])),
+  };
+}
+
+async function taskAdmissionPublicKeys(env) {
+  let keyset;
+  try {
+    keyset = parseTaskAdmissionKeyset(env);
+    for (const [keyId, jwk] of Object.entries(keyset.publicKeys)) {
+      const publicKey = await crypto.subtle.importKey(
+        "jwk", { ...jwk, ext: false, key_ops: ["verify"] }, ED25519, false, ["verify"],
+      );
+      if (!publicKey) throw new TypeError("Task Admission public key import failed.");
+    }
+  } catch {
+    return jsonError(503, "SIGNER_NOT_CONFIGURED", "Task Admission public verification keys are unavailable.");
+  }
+  return Response.json(keyset.publicKeys, {
+    headers: { "cache-control": "no-store" },
+  });
+}
+
+async function signTaskAdmissionGrant(env, body) {
+  const allowedFields = [
+    "assertion", "keyId", "messageDigest", "projectId", "requestDigest",
+    "signingInput", "taskId", "tenantId",
+  ];
+  if (!isRecord(body) ||
+      Object.keys(body).sort().join(",") !== allowedFields.join(",")) {
+    return jsonError(400, "TASK_ADMISSION_REQUEST_INVALID", "The Task Admission signing request fields are invalid.");
+  }
+
+  const { tenantId, projectId, taskId, keyId, requestDigest, messageDigest, signingInput } = body;
+  if (!validIdentifier(tenantId) || !validIdentifier(projectId) || !validIdentifier(taskId) ||
+      !TASK_ADMISSION_KEY_ID_PATTERN.test(keyId ?? "") ||
+      typeof signingInput !== "string" || signingInput.length > MAX_MESSAGE_BYTES ||
+      typeof requestDigest !== "string" || !/^[a-f0-9]{64}$/.test(requestDigest) ||
+      typeof messageDigest !== "string" || !/^[a-f0-9]{64}$/.test(messageDigest)) {
+    return jsonError(400, "TASK_ADMISSION_REQUEST_INVALID", "The Task Admission signing request scope is invalid.");
+  }
+
+  const segments = signingInput.split(".");
+  if (segments.length !== 3 || segments[0] !== "ad1" || segments[1] !== keyId) {
+    return jsonError(400, "TASK_ADMISSION_REQUEST_INVALID", "The signing input is not a canonical Task Admission message.");
+  }
+
+  let decoded;
+  try {
+    decoded = decodeTaskAdmissionGrantClaims(signingInput + ".AA");
+  } catch {
+    return jsonError(400, "TASK_ADMISSION_REQUEST_INVALID", "The Task Admission claims are invalid.");
+  }
+  const claims = decoded.claims;
+  if (decoded.keyId !== keyId || claims.tenantId !== tenantId ||
+      claims.projectId !== projectId || claims.taskId !== taskId) {
+    return jsonError(400, "TASK_ADMISSION_SCOPE_MISMATCH", "The signing input does not match the requested tenant, project, task, and key.");
+  }
+
+  let actualRequestDigest;
+  let actualMessageDigest;
+  try {
+    actualRequestDigest = await digestHex(textEncoder.encode(canonicalJson(claims)));
+    actualMessageDigest = await digestHex(textEncoder.encode(signingInput));
+  } catch {
+    return jsonError(400, "TASK_ADMISSION_REQUEST_INVALID", "The Task Admission digests could not be calculated.");
+  }
+  if (actualRequestDigest !== requestDigest || actualMessageDigest !== messageDigest) {
+    return jsonError(400, "TASK_ADMISSION_DIGEST_MISMATCH", "The Task Admission claims or signing message digest does not match.");
+  }
+
+  try {
+    await verifyTenantDirectorySignerAssertion(
+      env?.TENANT_DIRECTORY_SIGNER_AUTH_KEYS,
+      body.assertion,
+      {
+        operation: "signTaskAdmissionGrant",
+        tenantId,
+        keyId,
+        projectId,
+        taskId,
+        startReservationId: null,
+        leaseRenewalReservationId: null,
+        requestDigest,
+        messageDigest,
+        nowMs: Date.now(),
+      },
+      env?.TENANT_DIRECTORY_SIGNER_AUTH_KEY_POLICY,
+    );
+  } catch {
+    return jsonError(401, "SIGNER_CALLER_UNAUTHENTICATED", "A valid TenantDirectory Task Admission signing assertion is required.");
+  }
+
+  let keyset;
+  try {
+    keyset = parseTaskAdmissionKeyset(env);
+  } catch {
+    return jsonError(503, "SIGNER_NOT_CONFIGURED", "Task Admission signing keys are unavailable.");
+  }
+  if (keyset.activeKeyId !== keyId) {
+    return jsonError(409, "TASK_ADMISSION_KEY_NOT_ACTIVE", "The requested Task Admission key is not the active signing key.");
+  }
+
+  let signatureBytes;
+  try {
+    const privateKey = await crypto.subtle.importKey(
+      "jwk", { ...keyset.privateKey, ext: false, key_ops: ["sign"] },
+      ED25519, false, ["sign"],
+    );
+    signatureBytes = new Uint8Array(await crypto.subtle.sign(
+      ED25519, privateKey, textEncoder.encode(signingInput),
+    ));
+    const publicKey = await crypto.subtle.importKey(
+      "jwk", { ...keyset.publicKeys[keyId], ext: false, key_ops: ["verify"] },
+      ED25519, false, ["verify"],
+    );
+    const matched = await crypto.subtle.verify(
+      ED25519, publicKey, signatureBytes, textEncoder.encode(signingInput),
+    );
+    if (!matched) throw new TypeError("Task Admission signing key pair mismatch.");
+    return Response.json({
+      keyId,
+      algorithm: "Ed25519",
+      signature: bytesToBase64(signatureBytes),
+    }, {
+      headers: { "cache-control": "no-store" },
+    });
+  } catch {
+    return jsonError(503, "SIGNER_UNAVAILABLE", "Task Admission signing could not be completed safely.");
+  } finally {
+    signatureBytes?.fill(0);
+  }
 }
 
 function envelopeAssociatedData(envelope) {
@@ -561,11 +782,23 @@ async function signWithTenantKey(env, body) {
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
-    const recognizedPath =
+    const taskAdmissionKeysPath = url.pathname === "/internal/v1/task-admission/keys";
+    const taskAdmissionSignPath = url.pathname === "/internal/v1/task-admission/sign";
+    const executionPath =
       url.pathname === "/internal/v1/tenant-keys" ||
       url.pathname === "/internal/v1/sign" ||
       url.pathname === "/internal/v1/rewrap";
-    if (!recognizedPath) return jsonError(404, "NOT_FOUND", "The requested route does not exist.");
+    if (!taskAdmissionKeysPath && !taskAdmissionSignPath && !executionPath) {
+      return jsonError(404, "NOT_FOUND", "The requested route does not exist.");
+    }
+
+    if (taskAdmissionKeysPath) {
+      if (request.method !== "GET") {
+        return jsonError(405, "METHOD_NOT_ALLOWED", "Only GET is supported for the public verification-key projection.");
+      }
+      return taskAdmissionPublicKeys(env);
+    }
+
     if (request.method !== "POST") {
       return jsonError(405, "METHOD_NOT_ALLOWED", "Only POST is supported for this route.");
     }
@@ -579,6 +812,10 @@ export default {
     } catch (error) {
       const status = Number.isInteger(error?.status) ? error.status : 400;
       return jsonError(status, status === 413 ? "REQUEST_TOO_LARGE" : "INVALID_JSON", error.message);
+    }
+
+    if (taskAdmissionSignPath) {
+      return signTaskAdmissionGrant(env, body);
     }
 
     let ring;

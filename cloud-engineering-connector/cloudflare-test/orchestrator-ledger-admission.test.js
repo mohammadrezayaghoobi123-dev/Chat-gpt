@@ -258,6 +258,25 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
     });
   });
 
+  it("rejects Scheduler or Directory proof substitution before consuming any Ledger state", async () => {
+    const fixture = await makeAdmissionFixture();
+    const unrelated = await createPlatformAdmissionProofFixture(fixture.claims, fixture.now);
+    const ledger = ledgerFor("admission-proof-handoff-mismatch-" + crypto.randomUUID());
+    await runInDurableObject(ledger, async instance => {
+      configureAdmissionEnvironment(instance, fixture);
+      const result = await createTask(instance, fixture, {
+        schedulerAssertion: unrelated.schedulerAssertion,
+        directoryReceipt: unrelated.directoryReceipt,
+      });
+      expect(result).toEqual({ created: false, reason: "TASK_ADMISSION_INVALID" });
+      expect(tableCount(instance, "orchestrator_tasks")).toBe(0);
+      expect(tableCount(instance, "orchestrator_task_admission_receipts")).toBe(0);
+      expect(tableCount(instance, "orchestrator_outbox_events")).toBe(0);
+      expect(tableCount(instance, "orchestrator_claim_candidates")).toBe(0);
+      expect(tableCount(instance, "orchestrator_consumed_assertions")).toBe(0);
+    });
+  });
+
   it("stores an immutable one-time Admission Receipt with the Task and returns only a verified replay", async () => {
     const fixture = await makeAdmissionFixture();
     const ledger = ledgerFor("admission-valid-replay-" + crypto.randomUUID());

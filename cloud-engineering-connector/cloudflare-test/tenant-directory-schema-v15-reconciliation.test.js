@@ -454,15 +454,12 @@ describe("TenantDirectory schema v15 reconciliation", () => {
     // The v15 event table and quarantine evidence must roll back together.
     expect(rolledBack.claimEvents).toBe(0);
     expect(rolledBack.quarantineSnapshots).toBe(0);
-    console.log("V15_ROLLBACK_STATE", JSON.stringify(rolledBack));
-    expect(rolledBack.row).toMatchObject({
-      delivery_state: "LEASED",
-      claim_request_id: "claim-request-legacy-631",
-      claim_request_digest: "b".repeat(64),
-      claim_assertion_jti: "claim-jti-legacy-631",
-      lease_until: 5000,
-      last_error_code: null,
-    });
+    expect(rolledBack.row.delivery_state).toBe("LEASED");
+    expect(rolledBack.row.claim_request_id).toBe("claim-request-legacy-631");
+    expect(rolledBack.row.claim_request_digest).toBe("b".repeat(64));
+    expect(rolledBack.row.claim_assertion_jti).toBe("claim-jti-legacy-631");
+    expect(rolledBack.row.lease_until).toBe(5000);
+    expect(rolledBack.row.last_error_code).toBeNull();
 
     await runInDurableObject(stub, instance => {
       instance.ctx.storage.sql.exec("DROP TRIGGER tenant_directory_test_block_v15_quarantine");

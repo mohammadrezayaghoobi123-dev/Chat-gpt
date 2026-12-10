@@ -132,6 +132,24 @@ test("issues an Ed25519 admission grant and verifies the exact tenant, project, 
     nowMs,
   });
   assert.match(token, /^ad1\.test\./);
+  await assert.rejects(
+    verifyTaskAdmissionGrant(keys.publicKeys, token, {
+      ...expected,
+      ...proofScope,
+      schedulerAssertionDigest: "f".repeat(64),
+      nowMs,
+    }),
+    error => error.code === "TASK_ADMISSION_INVALID",
+  );
+  await assert.rejects(
+    verifyTaskAdmissionGrant(keys.publicKeys, token, {
+      ...expected,
+      ...proofScope,
+      directoryReceiptDigest: "e".repeat(64),
+      nowMs,
+    }),
+    error => error.code === "TASK_ADMISSION_INVALID",
+  );
   assert.deepEqual(verified, {
     v: 1,
     iss: "platform-admission-signer",

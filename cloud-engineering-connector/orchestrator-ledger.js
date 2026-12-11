@@ -165,14 +165,12 @@ function hasExpectedAdmissionKeysetTriggers(sql) {
   return true;
 }
 
-function hasExpectedRegistryClaimTriggers(sql) {
-  const normalize = value => value.replace(/\s+/g, " ").trim().toLowerCase()
+function hasExpectedTriggerDefinitions(sql, definitions) {
+  const normalize = value => value.replace(/\\s+/g, " ").trim().toLowerCase()
     .replace("create trigger if not exists ", "create trigger ");
-  const expected = new Map(Object.entries(REGISTRY_CLAIM_TRIGGER_DEFINITIONS).map(
-    ([name, definition]) => [name, normalize(definition)],
-  ));
-  const names = Object.keys(REGISTRY_CLAIM_TRIGGER_DEFINITIONS)
-    .map(name => "'" + name + "'").join(",");
+  const entries = Object.entries(definitions);
+  const expected = new Map(entries.map(([name, definition]) => [name, normalize(definition)]));
+  const names = entries.map(([name]) => "'" + name + "'").join(",");
   const rows = sql.exec(
     "SELECT name, sql FROM sqlite_master WHERE type='trigger' AND name IN (" + names + ")",
   ).toArray();
@@ -185,24 +183,12 @@ function hasExpectedRegistryClaimTriggers(sql) {
   return true;
 }
 
+function hasExpectedRegistryClaimTriggers(sql) {
+  return hasExpectedTriggerDefinitions(sql, REGISTRY_CLAIM_TRIGGER_DEFINITIONS);
+}
+
 function hasExpectedTaskAdmissionReceiptTriggers(sql) {
-  const normalize = value => value.replace(/\s+/g, " ").trim().toLowerCase()
-    .replace("create trigger if not exists ", "create trigger ");
-  const expected = new Map(Object.entries(TASK_ADMISSION_RECEIPT_TRIGGER_DEFINITIONS).map(
-    ([name, definition]) => [name, normalize(definition)],
-  ));
-  const names = Object.keys(TASK_ADMISSION_RECEIPT_TRIGGER_DEFINITIONS)
-    .map(name => "'" + name + "'").join(",");
-  const rows = sql.exec(
-    "SELECT name, sql FROM sqlite_master WHERE type='trigger' AND name IN (" + names + ")",
-  ).toArray();
-  if (rows.length !== expected.size) return false;
-  for (const row of rows) {
-    const expectedSql = expected.get(row.name);
-    const actualSql = typeof row.sql === "string" ? normalize(row.sql) : "";
-    if (!expectedSql || actualSql !== expectedSql) return false;
-  }
-  return true;
+  return hasExpectedTriggerDefinitions(sql, TASK_ADMISSION_RECEIPT_TRIGGER_DEFINITIONS);
 }
 
 function hasExpectedReconciliationIndex(sql) {

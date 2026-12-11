@@ -2487,7 +2487,7 @@ export class OrchestratorLedger extends DurableObject {
       const columns = new Set(
         sql.exec("PRAGMA table_info(orchestrator_task_registry_linkages)").toArray().map(row => row.name),
       );
-      const admissionReceiptColumns = new Set(
+      const verifiedAdmissionReceiptColumns = new Set(
         sql.exec("PRAGMA table_info(orchestrator_task_admission_receipts)").toArray().map(row => row.name),
       );
       const required = [
@@ -2503,7 +2503,7 @@ export class OrchestratorLedger extends DurableObject {
           "'orchestrator_task_admission_receipts_registry_linkage_guard')",
       ).toArray();
       if (!required.every(column => columns.has(column)) ||
-          !admissionReceiptColumns.has("registry_linkage_digest") || triggers.length !== 4) {
+          !verifiedAdmissionReceiptColumns.has("registry_linkage_digest") || triggers.length !== 4) {
         throw fail("Ledger schema version 32 requires complete immutable Task Registry linkage storage.", "LEDGER_SCHEMA_CORRUPT");
       }
       const applied = sql.exec(
@@ -3550,19 +3550,6 @@ export class OrchestratorLedger extends DurableObject {
     try {
       const decoded = decodeTaskAdmissionGrantClaims(admissionGrant);
       admissionKeyId = decoded.keyId;
-      if (decoded.claims.registryLinkageDigest !== undefined) {
-        if (!SHA256.test(decoded.claims.registryLinkageDigest)) {
-          throw fail("Signed Registry linkage digest is invalid.", "TASK_REGISTRY_LINKAGE_INVALID");
-        }
-        verifiedRegistryLinkageDigest = decoded.claims.registryLinkageDigest;
-        verifiedRegistryLinkage = await verifyPersistedRegistryClaimLinkage(this.ctx.storage.sql, {
-          admissionId: decoded.claims.admissionId,
-          tenantId: normalizedTask.tenantId,
-          projectId: normalizedTask.projectId,
-          taskId: normalizedTask.taskId,
-          registryLinkageDigest: verifiedRegistryLinkageDigest,
-        });
-      }
       if (typeof schedulerAssertion !== "string" || typeof directoryReceipt !== "string") {
         throw fail(
           "Scheduler Assertion and TenantDirectory Policy Receipt are required at the Ledger boundary.",
@@ -3674,6 +3661,19 @@ export class OrchestratorLedger extends DurableObject {
         },
         admissionKeysetPolicy,
       );
+      if (verifiedAdmission.registryLinkageDigest !== undefined) {
+        if (!SHA256.test(verifiedAdmission.registryLinkageDigest)) {
+          throw fail("Verified Registry linkage digest is invalid.", "TASK_REGISTRY_LINKAGE_INVALID");
+        }
+        verifiedRegistryLinkageDigest = verifiedAdmission.registryLinkageDigest;
+        verifiedRegistryLinkage = await verifyPersistedRegistryClaimLinkage(this.ctx.storage.sql, {
+          admissionId: verifiedAdmission.admissionId,
+          tenantId: normalizedTask.tenantId,
+          projectId: normalizedTask.projectId,
+          taskId: normalizedTask.taskId,
+          registryLinkageDigest: verifiedRegistryLinkageDigest,
+        });
+      }
       // Advance durable trust state only after the Grant's signature and all
       // caller-bound claims have been verified. Invalid bearer material must
       // never mutate the trusted keyset high-water mark.

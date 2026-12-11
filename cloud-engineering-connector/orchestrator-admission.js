@@ -17,21 +17,21 @@ const CLAIM_KEYS = Object.freeze([
   "action", "admissionId", "aud", "directoryReceiptDigest", "exp", "iat",
   "idempotencyKeyDigest", "inputHash", "iss", "jti", "membershipId",
   "membershipVersion", "policyDecisionId", "policyRuleResourceDigest",
-  "policyRuleVersion", "policyScopeEpoch", "projectId", "requestDigest",
+  "policyRuleVersion", "policyScopeEpoch", "projectId", "registryLinkageDigest", "requestDigest",
   "resourceDigest", "schedulerAssertionDigest", "signerKeysetVersion", "sub", "taskDigest",
   "taskId", "tenantId", "v",
 ]);
 
 const SCHEDULER_PROOF_KEYS = Object.freeze([
   "admissionId", "aud", "exp", "iat", "iss", "jti", "operation",
-  "projectId", "requestDigest", "sub", "taskId", "tenantId", "v",
+  "projectId", "registryLinkageDigest", "requestDigest", "sub", "taskId", "tenantId", "v",
 ]);
 const DIRECTORY_PROOF_KEYS = Object.freeze([
   "action", "aud", "decision", "exp", "iat", "iss", "jti",
   "membershipId", "membershipVersion", "policyDecisionId",
   "policyRuleResourceDigest", "policyRuleVersion", "policyScopeEpoch",
   "principalId", "projectId",
-  "requestDigest", "resourceDigest", "taskDigest", "tenantId", "v",
+  "registryLinkageDigest", "requestDigest", "resourceDigest", "taskDigest", "tenantId", "v",
 ]);
 
 // Match Array.prototype.sort()'s default UTF-16 code-unit ordering so
@@ -153,6 +153,31 @@ export async function taskAdmissionDigest(task) {
   return sha256Canonical(normalized);
 }
 
+const REGISTRY_LINKAGE_KEYS = Object.freeze([
+  "admissionId", "attemptNumber", "claimAssertionJti", "claimGeneration",
+  "claimLeaseUntil", "claimPrincipal", "claimRequestId", "environment",
+  "linkageVersion", "operationId", "outboxId", "projectId",
+  "registryAcceptanceReceiptDigest", "registryOperationDigest", "taskId", "tenantId",
+]);
+
+export async function taskRegistryLinkageDigest(value) {
+  try {
+    if (!isRecord(value) ||
+        Object.keys(value).sort(compareCanonicalStrings).join(",") !==
+          [...REGISTRY_LINKAGE_KEYS].sort(compareCanonicalStrings).join(",") ||
+        value.linkageVersion !== 1 || value.claimPrincipal !== "orchestrator-ledger" ||
+        !Number.isSafeInteger(value.attemptNumber) || value.attemptNumber < 1 ||
+        !Number.isSafeInteger(value.claimGeneration) || value.claimGeneration < 1 ||
+        !Number.isSafeInteger(value.claimLeaseUntil) || value.claimLeaseUntil < 1) throw reject();
+    for (const key of ["admissionId", "claimAssertionJti", "claimRequestId", "environment", "operationId", "outboxId", "projectId", "taskId", "tenantId"]) requireIdentifier(value[key]);
+    requireDigest(value.registryAcceptanceReceiptDigest);
+    requireDigest(value.registryOperationDigest);
+    return await sha256Canonical(value);
+  } catch {
+    throw Object.assign(new TypeError("Registry linkage is invalid."), { code: "TASK_REGISTRY_LINKAGE_INVALID" });
+  }
+}
+
 export async function taskAdmissionRequestDigest(expected) {
   try {
     if (!isRecord(expected)) throw reject();
@@ -168,6 +193,7 @@ export async function taskAdmissionRequestDigest(expected) {
       idempotencyKeyDigest: requireDigest(expected.idempotencyKeyDigest),
       inputHash: requireDigest(expected.inputHash),
       admissionId: requireIdentifier(expected.admissionId),
+      ...(expected.registryLinkageDigest !== undefined ? { registryLinkageDigest: requireDigest(expected.registryLinkageDigest) } : {}),
     });
   } catch {
     throw reject();
@@ -435,6 +461,7 @@ function validateClaimsInput(expected) {
   requireDigest(expected.requestDigest);
   requireDigest(expected.schedulerAssertionDigest);
   requireDigest(expected.directoryReceiptDigest);
+  if (expected.registryLinkageDigest !== undefined) requireDigest(expected.registryLinkageDigest);
   if (typeof expected.jti !== "string" || !IDENTIFIER.test(expected.jti) || expected.jti.length < 16) {
     throw reject();
   }
@@ -479,6 +506,7 @@ function claimsForSigning(expected) {
     schedulerAssertionDigest: expected.schedulerAssertionDigest,
     signerKeysetVersion: expected.signerKeysetVersion,
     directoryReceiptDigest: expected.directoryReceiptDigest,
+    ...(expected.registryLinkageDigest !== undefined ? { registryLinkageDigest: expected.registryLinkageDigest } : {}),
     jti: expected.jti,
     iat: expected.issuedAt,
     exp: expected.expiresAt,
@@ -620,12 +648,14 @@ export async function verifyPlatformAdmissionProofs(proofs, expected) {
     proofStage = "scheduler-signature";
     const scheduler = await verifySignedAdmissionProof(
       proofs.trustedSchedulerPublicKeys, proofs.schedulerAssertion, "psa1",
-      "platform-scheduler", "platform-admission-signer", SCHEDULER_PROOF_KEYS, nowMs,
+      "platform-scheduler", "platform-admission-signer",
+      expected.registryLinkageDigest !== undefined ? [...SCHEDULER_PROOF_KEYS, "registryLinkageDigest"] : SCHEDULER_PROOF_KEYS, nowMs,
     );
     proofStage = "directory-signature";
     const directory = await verifySignedAdmissionProof(
       proofs.trustedDirectoryPublicKeys, proofs.directoryReceipt, "pdr1",
-      "tenant-directory", "platform-admission-signer", DIRECTORY_PROOF_KEYS, nowMs,
+      "tenant-directory", "platform-admission-signer",
+      expected.registryLinkageDigest !== undefined ? [...DIRECTORY_PROOF_KEYS, "registryLinkageDigest"] : DIRECTORY_PROOF_KEYS, nowMs,
     );
     proofStage = "proof-digest-binding";
     if ((proofs.requestDigest !== undefined && proofs.requestDigest !== requestDigest) ||
@@ -641,8 +671,8 @@ export async function verifyPlatformAdmissionProofs(proofs, expected) {
         s.tenantId !== expected.tenantId ||
         s.projectId !== expected.projectId ||
         s.taskId !== expected.taskId ||
-        s.admissionId !== expected.admissionId ||
-        s.requestDigest !== requestDigest) throw reject();
+        s.admissionId !== expected.admissionId || s.requestDigest !== requestDigest ||
+        (expected.registryLinkageDigest !== undefined && s.registryLinkageDigest !== expected.registryLinkageDigest)) throw reject();
     proofStage = "directory-policy-binding";
     if (d.decision !== "allow" ||
         d.principalId !== expected.principalId ||
@@ -657,13 +687,15 @@ export async function verifyPlatformAdmissionProofs(proofs, expected) {
         d.policyScopeEpoch !== expected.policyScopeEpoch ||
         d.policyRuleVersion !== expected.policyRuleVersion ||
         d.policyRuleResourceDigest !== expected.policyRuleResourceDigest ||
-        d.policyDecisionId !== expected.policyDecisionId) throw reject();
+        d.policyDecisionId !== expected.policyDecisionId ||
+        (expected.registryLinkageDigest !== undefined && d.registryLinkageDigest !== expected.registryLinkageDigest)) throw reject();
     proofStage = "proof-expiry-binding";
     if (expected.expiresAt > s.exp || expected.expiresAt > d.exp) throw reject();
     return Object.freeze({
       requestDigest,
       schedulerAssertionDigest: scheduler.digest,
       directoryReceiptDigest: directory.digest,
+      ...(expected.registryLinkageDigest !== undefined ? { registryLinkageDigest: expected.registryLinkageDigest } : {}),
     });
   } catch {
     const error = reject();
@@ -716,8 +748,8 @@ export function decodeTaskAdmissionGrantClaims(token) {
     const claims = JSON.parse(payloadText);
     if (!isRecord(claims) || canonicalJson(claims) !== payloadText) throw reject();
     const keys = Object.keys(claims).sort(compareCanonicalStrings);
-    if (keys.length !== CLAIM_KEYS.length ||
-        keys.some((key, index) => key !== CLAIM_KEYS[index]) ||
+    const expectedKeys = claims.registryLinkageDigest === undefined ? CLAIM_KEYS : [...CLAIM_KEYS, "registryLinkageDigest"].sort(compareCanonicalStrings);
+    if (keys.length !== expectedKeys.length || keys.some((key, index) => key !== expectedKeys[index]) ||
         claims.v !== 1 || claims.iss !== "platform-admission-signer" ||
         claims.aud !== "orchestrator-ledger") throw reject();
     validateClaimsInput({
@@ -741,6 +773,7 @@ export function decodeTaskAdmissionGrantClaims(token) {
       requestDigest: claims.requestDigest,
       schedulerAssertionDigest: claims.schedulerAssertionDigest,
       directoryReceiptDigest: claims.directoryReceiptDigest,
+      ...(claims.registryLinkageDigest !== undefined ? { registryLinkageDigest: claims.registryLinkageDigest } : {}),
       jti: claims.jti,
       issuedAt: claims.iat,
       expiresAt: claims.exp,
@@ -753,9 +786,8 @@ export function decodeTaskAdmissionGrantClaims(token) {
 
 function verifyExpectedClaims(claims, expected) {
   const expectedClaims = claimsForSigning(expected);
-  for (const key of CLAIM_KEYS) {
-    if (claims[key] !== expectedClaims[key]) throw reject();
-  }
+  for (const key of Object.keys(expectedClaims)) if (claims[key] !== expectedClaims[key]) throw reject();
+  if (Object.prototype.hasOwnProperty.call(claims, "registryLinkageDigest") !== Object.prototype.hasOwnProperty.call(expectedClaims, "registryLinkageDigest")) throw reject();
 }
 
 export async function verifyTaskAdmissionGrant(publicKeySet, token, expected, keyPolicy) {
@@ -784,8 +816,8 @@ export async function verifyTaskAdmissionGrant(publicKeySet, token, expected, ke
     const claims = JSON.parse(payloadText);
     if (!isRecord(claims) || canonicalJson(claims) !== payloadText) throw reject();
     const claimKeys = Object.keys(claims).sort(compareCanonicalStrings);
-    if (claimKeys.length !== CLAIM_KEYS.length ||
-        claimKeys.some((key, index) => key !== CLAIM_KEYS[index])) throw reject();
+    const expectedClaimKeys = claims.registryLinkageDigest === undefined ? CLAIM_KEYS : [...CLAIM_KEYS, "registryLinkageDigest"].sort(compareCanonicalStrings);
+    if (claimKeys.length !== expectedClaimKeys.length || claimKeys.some((key, index) => key !== expectedClaimKeys[index])) throw reject();
     if (claims.v !== 1 || claims.iss !== "platform-admission-signer" ||
         claims.aud !== "orchestrator-ledger") throw reject();
     requirePositiveInteger(claims.signerKeysetVersion);

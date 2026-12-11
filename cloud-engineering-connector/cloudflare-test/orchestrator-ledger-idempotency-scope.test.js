@@ -2,7 +2,7 @@ import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { createScheduledWorkerAssertion } from "../orchestrator-worker-identity.js";
-import { admissionTextDigest, createTaskAdmissionGrant, taskAdmissionDigest } from "../orchestrator-admission.js";
+import { admissionTextDigest, createTaskAdmissionGrant, taskAdmissionDigest, taskRegistryLinkageDigest } from "../orchestrator-admission.js";
 import { createPlatformAdmissionProofFixture } from "./platform-admission-proof-fixture.js";
 
 function ledgerFor(name) {
@@ -23,7 +23,28 @@ async function admissionAuthority() {
 }
 
 async function makeAdmissionGrant(authority, task, idempotencyKey, inputHash) {
-  const nowSeconds = Math.floor(Date.now() / 1000);
+  const nowMs = Date.now();
+  const nowSeconds = Math.floor(nowMs / 1000);
+  const admissionId = "admission-" + crypto.randomUUID();
+  const registryLinkage = {
+    linkageVersion: 1,
+    tenantId: task.tenantId,
+    projectId: task.projectId,
+    taskId: task.taskId,
+    environment: "staging",
+    admissionId,
+    operationId: "registry-operation-" + crypto.randomUUID(),
+    outboxId: "registry-outbox-" + crypto.randomUUID(),
+    attemptNumber: 1,
+    registryOperationDigest: "b".repeat(64),
+    registryAcceptanceReceiptDigest: "c".repeat(64),
+    claimRequestId: "registry-claim-request-" + crypto.randomUUID(),
+    claimPrincipal: "orchestrator-ledger",
+    claimGeneration: 1,
+    claimAssertionJti: "registry-claim-jti-" + crypto.randomUUID(),
+    claimLeaseUntil: nowMs + 60_000,
+  };
+  const registryLinkageDigest = await taskRegistryLinkageDigest(registryLinkage);
   const claims = {
     principalId: "principal-idempotency-test",
     tenantId: task.tenantId,
@@ -40,7 +61,8 @@ async function makeAdmissionGrant(authority, task, idempotencyKey, inputHash) {
     policyRuleVersion: 1,
     policyRuleResourceDigest: "*",
     policyDecisionId: "policy-decision-" + task.taskId,
-    admissionId: "admission-" + crypto.randomUUID(),
+    admissionId,
+    registryLinkageDigest,
     signerKeysetVersion: 1,
     jti: "admission-jti-" + crypto.randomUUID(),
     issuedAt: nowSeconds,
@@ -50,6 +72,7 @@ async function makeAdmissionGrant(authority, task, idempotencyKey, inputHash) {
   return {
     admissionGrant: await createTaskAdmissionGrant(authority.privateKeys, "test", claims, proofs),
     proofs,
+    registryLinkage,
   };
 }
 
@@ -85,6 +108,7 @@ describe("OrchestratorLedger tenant/project idempotency isolation", () => {
           schedulerAssertion: admission.proofs.schedulerAssertion,
           directoryReceipt: admission.proofs.directoryReceipt,
           admissionGrant: admission.admissionGrant,
+          registryLinkage: admission.registryLinkage,
         });
       };
 

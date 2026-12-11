@@ -2665,6 +2665,13 @@ export class OrchestratorLedger extends DurableObject {
     const admissionKeysetIntegrity =
       hasExpectedAdmissionKeysetTable(sql) && hasExpectedAdmissionKeysetTriggers(sql);
     const registryClaimIntegrity = hasExpectedRegistryClaimTriggers(sql);
+    const registryClaimReceiptColumns = new Set(
+      sql.exec("PRAGMA table_info(orchestrator_registry_claim_receipts)")
+        .toArray().map(column => column.name),
+    );
+    const registryClaimAuditIntegrity = [
+      "audit_event_id", "audit_event_hash", "linkage_json", "linkage_digest",
+    ].every(column => registryClaimReceiptColumns.has(column));
     const membershipFenceTriggers = sql.exec(
       "SELECT name FROM sqlite_master WHERE type='trigger' AND name IN (" +
         "'orchestrator_membership_authorization_fences_no_delete'," +
@@ -2708,7 +2715,7 @@ export class OrchestratorLedger extends DurableObject {
         admissionKeysetIntegrity && completionReviewChallengeNonce && completionReviewReceipts &&
         membershipFenceIntegrity && leaseRenewalReceiptIntegrity &&
         provisionalCompletionAuthorizationIntegrity && reviewerProvenanceIntegrity &&
-        registryClaimIntegrity,
+        registryClaimIntegrity && registryClaimAuditIntegrity,
       schemaVersion: 30,
       storage: {
         requiredTables: requiredTablesOk,
@@ -2725,6 +2732,7 @@ export class OrchestratorLedger extends DurableObject {
         reconciliationIndex: reconciliationIndexOk,
         admissionKeysetIntegrity,
         registryClaimIntegrity,
+        registryClaimAuditIntegrity,
       },
     };
   }

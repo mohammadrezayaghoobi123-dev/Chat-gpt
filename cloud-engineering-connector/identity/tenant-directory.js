@@ -2665,6 +2665,17 @@ export class TenantDirectory extends DurableObject {
       operationId, tenantId,
     ).toArray()[0] ?? null;
     if (!root) return { found: false, valid: false, reason: "DIRECTORY_OPERATION_NOT_FOUND" };
+    const acceptance = this.getRegistryOperationReceipt({
+      operationId,
+      tenantId,
+      environment: input.environment,
+      requestDigest: input.requestDigest,
+    });
+    if (!acceptance.found || !acceptance.valid ||
+        acceptance.attemptNumber !== input.attemptNumber ||
+        acceptance.outboxState !== "LEASED") {
+      return { found: true, valid: false, reason: "DIRECTORY_REGISTRY_ACCEPTANCE_INVALID" };
+    }
     const outbox = sql.exec(
       "SELECT * FROM tenant_directory_registry_operation_outbox WHERE outbox_id=? AND operation_id=? AND tenant_id=?",
       outboxId, operationId, tenantId,

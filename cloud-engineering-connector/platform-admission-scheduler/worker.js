@@ -642,13 +642,20 @@ async function processIntent(queue, intent, env) {
           !Array.isArray(registryClaim.admissions)) {
         const reason = isRecord(registryClaim) && typeof registryClaim.reason === "string"
           ? registryClaim.reason : "REGISTRY_CLAIM_RESULT_INVALID";
-        if (/UNAVAILABLE|OUTCOME_UNKNOWN|TIMEOUT/.test(reason)) {
-          throw new Error("Registry Claim bridge is temporarily unavailable.");
+        const terminalReasons = new Set([
+          "INVALID_REGISTRY_CLAIM_REQUEST",
+          "REGISTRY_TASK_SCOPE_AMBIGUOUS",
+          "REGISTRY_DISCOVERY_INVALID",
+        ]);
+        if (registryClaim?.found === false && terminalReasons.has(reason)) {
+          await queue.release(intent.intentId, intent.leaseToken, {
+            retryable: false, code: reason, clearProofs: true,
+          });
+          return;
         }
-        await queue.release(intent.intentId, intent.leaseToken, {
-          retryable: false, code: reason, clearProofs: true,
-        });
-        return;
+        // Unknown, malformed, or unrecognized Ledger outcomes are never treated
+        // as an empty Registry result. Retry them through the bounded queue policy.
+        throw new Error("Registry Claim result is unavailable or malformed; retrying.");
       }
       if (registryClaim.rejected !== 0 ||
           registryClaim.claimed > 1 ||
@@ -715,7 +722,7 @@ async function processIntent(queue, intent, env) {
             reservation.operationId !== registryAdmission.operationId ||
             reservation.outboxId !== registryAdmission.outboxId ||
             reservation.attemptNumber !== registryAdmission.attemptNumber ||
-            reservation.registryOperationDigest !== undefined && reservation.registryOperationDigest !== registryAdmission.requestDigest ||
+            reservation.registryOperationDigest !== registryAdmission.requestDigest ||
             reservation.registryLinkageDigest !== expected.registryLinkageDigest ||
             reservation.registryAcceptanceReceiptDigest !== registryAcceptanceReceiptDigest ||
             reservation.claimGeneration !== registryClaimGeneration ||

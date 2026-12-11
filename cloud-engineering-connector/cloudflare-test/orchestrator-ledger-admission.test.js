@@ -150,6 +150,23 @@ function tableCount(instance, table) {
   return Number(instance.ctx.storage.sql.exec("SELECT COUNT(*) AS count FROM " + table).one().count);
 }
 
+function configureAdmissionLedger(instance, fixture) {
+  instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
+  instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
+  instance.env.ORCHESTRATOR_LEDGER_ADMISSION_KEYSET_POLICY = JSON.stringify(fixture.keyPolicy);
+}
+
+function expectNoAdmissionWrites(instance) {
+  for (const table of [
+    "orchestrator_tasks",
+    "orchestrator_task_admission_receipts",
+    "orchestrator_task_registry_linkages",
+    "orchestrator_outbox_events",
+    "orchestrator_claim_candidates",
+    "orchestrator_consumed_assertions",
+  ]) expect(tableCount(instance, table)).toBe(0);
+}
+
 async function acceptVersionTwoGrant(ledger, newer, newerGrant) {
   return runInDurableObject(ledger, async instance => {
     instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
@@ -187,9 +204,7 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
     const fixture = await makeAdmissionFixture();
     const ledger = ledgerFor("admission-keyset-version-current-" + crypto.randomUUID());
     await runInDurableObject(ledger, async instance => {
-      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
-      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
-      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_KEYSET_POLICY = JSON.stringify(fixture.keyPolicy);
+      configureAdmissionLedger(instance, fixture);
       const result = await createTask(instance, fixture);
       expect(result.created).toBe(true);
       expect(tableCount(instance, "orchestrator_tasks")).toBe(1);
@@ -357,16 +372,10 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
     );
     const ledger = ledgerFor("admission-proof-digest-mismatch-" + crypto.randomUUID());
     await runInDurableObject(ledger, async instance => {
-      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
-      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
-      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_KEYSET_POLICY = JSON.stringify(fixture.keyPolicy);
+      configureAdmissionLedger(instance, fixture);
       const result = await createTask(instance, fixture, { grant: mismatchedGrant });
       expect(result).toEqual({ created: false, reason: "TASK_ADMISSION_INVALID" });
-      expect(tableCount(instance, "orchestrator_tasks")).toBe(0);
-      expect(tableCount(instance, "orchestrator_task_admission_receipts")).toBe(0);
-      expect(tableCount(instance, "orchestrator_outbox_events")).toBe(0);
-      expect(tableCount(instance, "orchestrator_claim_candidates")).toBe(0);
-      expect(tableCount(instance, "orchestrator_consumed_assertions")).toBe(0);
+      expectNoAdmissionWrites(instance);
     });
   });
 
@@ -1173,17 +1182,10 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
     const fixture = await makeAdmissionFixture();
     const ledger = ledgerFor("admission-registry-linkage-required-" + crypto.randomUUID());
     await runInDurableObject(ledger, async instance => {
-      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
-      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
-      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_KEYSET_POLICY = JSON.stringify(fixture.keyPolicy);
+      configureAdmissionLedger(instance, fixture);
       const result = await createTask(instance, fixture, { withoutRegistryLinkage: true });
       expect(result).toEqual({ created: false, reason: "TASK_REGISTRY_LINKAGE_REQUIRED" });
-      expect(tableCount(instance, "orchestrator_tasks")).toBe(0);
-      expect(tableCount(instance, "orchestrator_task_admission_receipts")).toBe(0);
-      expect(tableCount(instance, "orchestrator_task_registry_linkages")).toBe(0);
-      expect(tableCount(instance, "orchestrator_outbox_events")).toBe(0);
-      expect(tableCount(instance, "orchestrator_claim_candidates")).toBe(0);
-      expect(tableCount(instance, "orchestrator_consumed_assertions")).toBe(0);
+      expectNoAdmissionWrites(instance);
     });
   });
 
@@ -1191,9 +1193,7 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
     const fixture = await makeAdmissionFixture();
     const ledger = ledgerFor("admission-registry-linkage-atomic-" + crypto.randomUUID());
     await runInDurableObject(ledger, async instance => {
-      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
-      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
-      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_KEYSET_POLICY = JSON.stringify(fixture.keyPolicy);
+      configureAdmissionLedger(instance, fixture);
 
       const created = await createTask(instance, fixture);
       expect(created.created).toBe(true);
@@ -1237,9 +1237,7 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
       claimLeaseUntil: Date.now() + 30_000,
     };
     await runInDurableObject(ledger, async instance => {
-      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
-      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
-      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_KEYSET_POLICY = JSON.stringify(fixture.keyPolicy);
+      configureAdmissionLedger(instance, fixture);
 
       const result = await createTask(instance, fixture, { registryLinkage });
 

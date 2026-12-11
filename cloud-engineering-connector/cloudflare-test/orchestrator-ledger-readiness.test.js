@@ -342,3 +342,19 @@ it("applies schema v30 Registry Claim intent and receipt storage idempotently wi
     });
   });
 });
+
+it("fails readiness when a Registry Claim scope trigger is replaced by a weaker same-name trigger", async () => {
+  const ledger = ledgerFor("readiness-v30-registry-claim-weak-trigger");
+  await runInDurableObject(ledger, async instance => {
+    const sql = instance.ctx.storage.sql;
+    sql.exec("DROP TRIGGER orchestrator_registry_claim_intents_insert_guard");
+    sql.exec(
+      "CREATE TRIGGER orchestrator_registry_claim_intents_insert_guard " +
+      "BEFORE INSERT ON orchestrator_registry_claim_intents " +
+      "BEGIN SELECT RAISE(ABORT, 'REGISTRY_CLAIM_INTENT_REQUIRES_ADMITTED_TASK'); END",
+    );
+    const status = instance.ping();
+    expect(status.ok).toBe(false);
+    expect(status.storage.registryClaimIntegrity).toBe(false);
+  });
+});

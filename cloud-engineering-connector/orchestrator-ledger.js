@@ -244,6 +244,28 @@ function serializeBounded(value, field) {
   return serialized;
 }
 
+function registryClaimAuditDetails({
+  admissionId, attemptNumber, leaseMs, claimAssertionJti, claimEventId,
+  claimGeneration, claimLeaseUntil, claimRequestId, environment, operationId,
+  outboxId, registryAcceptanceReceiptDigest, registryLinkageDigest,
+  registryOperationDigest, tenantId, projectId, taskId,
+}) {
+  return {
+    admissionId, attemptNumber, leaseMs, claimAssertionJti, claimEventId,
+    claimGeneration, claimLeaseUntil, claimPrincipal: "orchestrator-ledger",
+    claimRequestId, environment, operationId, outboxId,
+    registryAcceptanceReceiptDigest, registryLinkageDigest, registryOperationDigest,
+    tenantId, projectId, taskId,
+  };
+}
+
+function registryClaimAuditHashPayload({ eventId, taskId, eventType, details, occurredAt, previousHash }) {
+  return {
+    eventId, taskId, actorId: "orchestrator-ledger", actorRole: "agent",
+    eventType, details, occurredAt, previousHash,
+  };
+}
+
 function parseJson(value, field) {
   try {
     return JSON.parse(value);
@@ -2439,41 +2461,40 @@ export class OrchestratorLedger extends DurableObject {
             validIdentifier(persistedReceipt.claim_event_id) &&
             persistedReceipt.linkage_digest === await taskRegistryLinkageDigest(persistedLinkage)
           );
-          const expectedAuditDetails = linkageMatches && receiptMatches ? {
-            admissionId: candidate.admissionId,
-            attemptNumber: candidate.attemptNumber,
-            leaseMs: intent.leaseMs,
-            claimAssertionJti: persistedLinkage.claimAssertionJti,
-            claimEventId: persistedReceipt.claim_event_id,
-            claimGeneration: persistedLinkage.claimGeneration,
-            claimLeaseUntil: persistedLinkage.claimLeaseUntil,
-            claimPrincipal: "orchestrator-ledger",
-            claimRequestId,
-            environment,
-            operationId: candidate.operationId,
-            outboxId,
-            registryAcceptanceReceiptDigest: candidate.acceptanceReceiptDigest,
-            registryLinkageDigest: persistedReceipt.linkage_digest,
-            registryOperationDigest: candidate.requestDigest,
-            tenantId: candidate.tenantId,
-            projectId: candidate.projectId,
-            taskId: candidate.taskId,
-          } : null;
+          const expectedAuditDetails = linkageMatches && receiptMatches
+            ? registryClaimAuditDetails({
+              admissionId: candidate.admissionId,
+              attemptNumber: candidate.attemptNumber,
+              leaseMs: intent.leaseMs,
+              claimAssertionJti: persistedLinkage.claimAssertionJti,
+              claimEventId: persistedReceipt.claim_event_id,
+              claimGeneration: persistedLinkage.claimGeneration,
+              claimLeaseUntil: persistedLinkage.claimLeaseUntil,
+              claimRequestId,
+              environment,
+              operationId: candidate.operationId,
+              outboxId,
+              registryAcceptanceReceiptDigest: candidate.acceptanceReceiptDigest,
+              registryLinkageDigest: persistedReceipt.linkage_digest,
+              registryOperationDigest: candidate.requestDigest,
+              tenantId: candidate.tenantId,
+              projectId: candidate.projectId,
+              taskId: candidate.taskId,
+            })
+            : null;
           let auditHashMatches = false;
           if (persistedAudit && persistedAuditDetails && expectedAuditDetails) {
             const expectedDetailsJson = serializeBounded(expectedAuditDetails, "Registry Claim audit details");
             const persistedAuditCreatedAt = Number(persistedAudit.created_at);
             if (Number.isSafeInteger(persistedAuditCreatedAt) && persistedAuditCreatedAt > 0) {
-              const computedAuditHash = await sha256Canonical({
+              const computedAuditHash = await sha256Canonical(registryClaimAuditHashPayload({
                 eventId: persistedAudit.event_id,
                 taskId: persistedAudit.task_id,
-                actorId: persistedAudit.actor_id,
-                actorRole: persistedAudit.actor_role,
                 eventType: persistedAudit.event_type,
                 details: persistedAuditDetails,
                 occurredAt: persistedAuditCreatedAt,
                 previousHash: persistedAudit.previous_hash,
-              });
+              }));
               auditHashMatches =
                 persistedAudit.event_id === persistedReceipt.audit_event_id &&
                 persistedAudit.task_id === candidate.taskId &&
@@ -2605,7 +2626,7 @@ export class OrchestratorLedger extends DurableObject {
           version: 1,
         });
         const auditEventType = "REGISTRY_OUTBOX_CLAIMED";
-        const auditDetails = {
+        const auditDetails = registryClaimAuditDetails({
           admissionId: candidate.admissionId,
           attemptNumber: candidate.attemptNumber,
           leaseMs,
@@ -2613,7 +2634,6 @@ export class OrchestratorLedger extends DurableObject {
           claimEventId: context.claimEventId,
           claimGeneration: context.claimGeneration,
           claimLeaseUntil: context.claimLeaseUntil,
-          claimPrincipal: "orchestrator-ledger",
           claimRequestId,
           environment,
           operationId: candidate.operationId,
@@ -2624,7 +2644,7 @@ export class OrchestratorLedger extends DurableObject {
           tenantId: candidate.tenantId,
           projectId: candidate.projectId,
           taskId: candidate.taskId,
-        };
+        });
         const auditDetailsJson = serializeBounded(auditDetails, "Registry Claim audit details");
         let persistenceResult = "retry";
         for (let auditAttempt = 0; auditAttempt < 5; auditAttempt += 1) {
@@ -2633,16 +2653,14 @@ export class OrchestratorLedger extends DurableObject {
             candidate.tenantId, candidate.projectId,
           ).toArray()[0] ?? null;
           const previousHash = previousAudit?.event_hash ?? null;
-          const auditEventHash = await sha256Canonical({
+          const auditEventHash = await sha256Canonical(registryClaimAuditHashPayload({
             eventId: auditEventId,
             taskId: candidate.taskId,
-            actorId: "orchestrator-ledger",
-            actorRole: "agent",
             eventType: auditEventType,
             details: auditDetails,
             occurredAt: claimedAt,
             previousHash,
-          });
+          }));
           persistenceResult = this.ctx.storage.transactionSync(() => {
             if (context.claimLeaseUntil <= Date.now()) {
               throw fail("Directory Registry Claim lease expired before Ledger commit.", "DIRECTORY_CLAIM_LEASE_EXPIRED");

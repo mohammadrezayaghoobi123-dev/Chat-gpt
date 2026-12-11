@@ -47,9 +47,8 @@ function getLedger(env) {
     throw new Error("OrchestratorLedger binding is unavailable.");
   }
   const ledger = binding.get(binding.idFromName("platform-task-admission-global-v1"));
-  if (!ledger || typeof ledger.createTask !== "function" ||
-      typeof ledger.claimPendingRegistryAdmissions !== "function") {
-    throw new Error("OrchestratorLedger admission or Registry Claim API is unavailable.");
+  if (!ledger || typeof ledger.createTask !== "function") {
+    throw new Error("OrchestratorLedger admission API is unavailable.");
   }
   return ledger;
 }
@@ -624,6 +623,9 @@ async function processIntent(queue, intent, env) {
         admissionId,
       };
       const ledger = getLedger(env);
+      if (typeof ledger.claimPendingRegistryAdmissions !== "function") {
+        throw new Error("OrchestratorLedger Registry Claim API is unavailable.");
+      }
       const taskScope = {
         tenantId: intent.tenantId,
         projectId: intent.projectId,

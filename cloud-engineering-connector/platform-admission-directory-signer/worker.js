@@ -18,17 +18,27 @@ const EXPECTED_KEYS = Object.freeze([
   "action", "admissionId", "idempotencyKeyDigest", "inputHash", "principalId",
   "projectId", "resourceDigest", "taskDigest", "taskId", "tenantId",
 ]);
+const REGISTRY_POLICY_RESERVATION_KEYS = Object.freeze([
+  "admissionId", "attemptNumber", "claimAssertionJti", "claimGeneration", "claimLeaseUntil",
+  "claimPrincipal", "claimRequestId", "environment", "found", "linkageVersion",
+  "operationId", "outboxId", "projectId", "registryAcceptanceReceiptDigest",
+  "registryLinkageDigest", "registryOperationDigest", "reservationKeyId", "reservedAt", "taskId", "tenantId", "valid",
+]);
 
 function validateExpected(expected) {
+  const keys = isRecord(expected) ? Object.keys(expected) : [];
   if (!isRecord(expected) ||
-      Object.keys(expected).length !== EXPECTED_KEYS.length ||
-      Object.keys(expected).some(key => !EXPECTED_KEYS.includes(key))) {
+      keys.some(key => !EXPECTED_KEYS.includes(key) && key !== "registryLinkageDigest") ||
+      EXPECTED_KEYS.some(key => !Object.prototype.hasOwnProperty.call(expected, key))) {
     throw new TypeError("Invalid authorization scope.");
   }
   for (const key of ["principalId", "tenantId", "projectId", "taskId", "action", "admissionId"]) {
     if (typeof expected[key] !== "string" || !IDENTIFIER.test(expected[key])) {
       throw new TypeError("Invalid authorization identifier.");
     }
+  }
+  if (expected.registryLinkageDigest !== undefined && !SHA256.test(expected.registryLinkageDigest ?? "")) {
+    throw new TypeError("Invalid Registry linkage digest.");
   }
   for (const key of ["taskDigest", "resourceDigest", "idempotencyKeyDigest", "inputHash"]) {
     if (typeof expected[key] !== "string" || !SHA256.test(expected[key])) {
@@ -137,6 +147,33 @@ async function authorizeAndSign(body, env) {
   if (!decision || decision.effect !== "allow") {
     throw Object.assign(new Error("TenantDirectory denied task creation."), { status: 403, code: "PROJECT_ACCESS_DENIED" });
   }
+
+  if (body.expected.registryLinkageDigest !== undefined) {
+    let reservation;
+    try {
+      reservation = await directory.registryAdmissionStore.getReservation({
+        admissionId: body.expected.admissionId,
+        tenantId: body.expected.tenantId,
+      });
+    } catch {
+      throw Object.assign(new Error("TenantDirectory Registry reservation could not be read."), {
+        status: 503, code: "TENANT_DIRECTORY_RESERVATION_UNAVAILABLE",
+      });
+    }
+    if (!hasExactKeys(reservation, REGISTRY_POLICY_RESERVATION_KEYS) ||
+        reservation.found !== true || reservation.valid !== true ||
+        reservation.admissionId !== body.expected.admissionId ||
+        reservation.tenantId !== body.expected.tenantId ||
+        reservation.projectId !== body.expected.projectId ||
+        reservation.taskId !== body.expected.taskId ||
+        reservation.environment !== env.TENANT_REGISTRY_ENVIRONMENT ||
+        reservation.registryLinkageDigest !== body.expected.registryLinkageDigest) {
+      throw Object.assign(new Error("A matching durable Registry reservation is required before Directory policy issuance."), {
+        status: 409, code: "REGISTRY_ADMISSION_RESERVATION_REQUIRED",
+      });
+    }
+  }
+
   if (decision.principalId !== body.expected.principalId ||
       decision.tenantId !== body.expected.tenantId ||
       decision.projectId !== body.expected.projectId ||
@@ -176,6 +213,9 @@ async function authorizeAndSign(body, env) {
     policyRuleVersion: decision.policyRuleVersion,
     policyRuleResourceDigest: decision.policyRuleResourceDigest,
     policyDecisionId: decision.decisionId,
+    ...(body.expected.registryLinkageDigest !== undefined
+      ? { registryLinkageDigest: body.expected.registryLinkageDigest }
+      : {}),
     jti: "directory-proof-" + crypto.randomUUID(),
     iat: issuedAt,
     exp: expiresAt,
@@ -194,6 +234,9 @@ async function authorizeAndSign(body, env) {
     policyScopeEpoch: decision.policyScopeEpoch,
     policyRuleVersion: decision.policyRuleVersion,
     policyRuleResourceDigest: decision.policyRuleResourceDigest,
+    ...(body.expected.registryLinkageDigest !== undefined
+      ? { registryLinkageDigest: body.expected.registryLinkageDigest }
+      : {}),
     expiresAt,
   };
 }
@@ -375,12 +418,58 @@ async function reserveRegistryAdmission(body, env) {
   if (!(environment === "staging" || environment === "production")) {
     throw registryFailure(503, "TENANT_REGISTRY_ENVIRONMENT_UNAVAILABLE", "TenantRegistry environment is not explicitly configured.");
   }
-  const signingKey = loadRegistryReservationSigningKey(env, nowMs);
   const expected = body.expected;
   const requested = body.registryAdmission;
+  const directory = createTenantDirectoryAdapters(env?.TENANT_DIRECTORY, expected.tenantId);
+  let scheduler;
+  try {
+    scheduler = await verifyPlatformSchedulerAssertion(
+      body.schedulerAssertion, expected, env.PLATFORM_ADMISSION_SCHEDULER_PUBLIC_KEYS,
+      nowMs, { keyStatusSet: env.PLATFORM_ADMISSION_SCHEDULER_KEY_STATUS },
+    );
+  } catch {
+    throw registryFailure(401, "SCHEDULER_ASSERTION_REJECTED", "Scheduler assertion does not bind the Registry reservation scope.");
+  }
+
+  let existingReservation;
+  try {
+    existingReservation = await directory.registryAdmissionStore.getReservation({
+      admissionId: expected.admissionId,
+      tenantId: expected.tenantId,
+    });
+  } catch {
+    throw registryFailure(503, "TENANT_DIRECTORY_RESERVATION_UNAVAILABLE", "TenantDirectory durable reservation could not be read.");
+  }
+  if (existingReservation?.found === true) {
+    if (!hasExactKeys(existingReservation, REGISTRY_POLICY_RESERVATION_KEYS) ||
+        existingReservation.valid !== true ||
+        existingReservation.admissionId !== expected.admissionId ||
+        existingReservation.tenantId !== expected.tenantId ||
+        existingReservation.projectId !== expected.projectId ||
+        existingReservation.taskId !== expected.taskId ||
+        existingReservation.environment !== environment ||
+        existingReservation.operationId !== requested.operationId ||
+        existingReservation.outboxId !== requested.outboxId ||
+        existingReservation.attemptNumber !== requested.attemptNumber ||
+        existingReservation.registryOperationDigest !== requested.requestDigest ||
+        existingReservation.registryLinkageDigest !== expected.registryLinkageDigest) {
+      throw registryFailure(409, "REGISTRY_ADMISSION_RESERVATION_CONFLICT", "An existing durable Registry reservation does not match this exact task admission.");
+    }
+    return {
+      reserved: true, replay: true, admissionId: expected.admissionId,
+      tenantId: existingReservation.tenantId, operationId: existingReservation.operationId,
+      outboxId: existingReservation.outboxId, attemptNumber: existingReservation.attemptNumber,
+      registryAcceptanceReceiptDigest: existingReservation.registryAcceptanceReceiptDigest,
+      registryOperationDigest: existingReservation.registryOperationDigest,
+      registryLinkageDigest: existingReservation.registryLinkageDigest,
+      claimGeneration: existingReservation.claimGeneration,
+      keyId: existingReservation.reservationKeyId,
+    };
+  }
+
+  const signingKey = loadRegistryReservationSigningKey(env, nowMs);
   let context;
   try {
-    const directory = createTenantDirectoryAdapters(env?.TENANT_DIRECTORY, expected.tenantId);
     context = await directory.registryAdmissionStore.getReservationContext({
       attemptNumber: requested.attemptNumber, environment, operationId: requested.operationId,
       outboxId: requested.outboxId, requestDigest: requested.requestDigest, tenantId: expected.tenantId,
@@ -437,15 +526,6 @@ async function reserveRegistryAdmission(body, env) {
   if (registryLinkageDigest !== expected.registryLinkageDigest) {
     throw registryFailure(409, "REGISTRY_LINKAGE_DIGEST_MISMATCH", "Scheduler task scope does not bind the verified Registry linkage.");
   }
-  let scheduler;
-  try {
-    scheduler = await verifyPlatformSchedulerAssertion(
-      body.schedulerAssertion, expected, env.PLATFORM_ADMISSION_SCHEDULER_PUBLIC_KEYS,
-      nowMs, { keyStatusSet: env.PLATFORM_ADMISSION_SCHEDULER_KEY_STATUS },
-    );
-  } catch {
-    throw registryFailure(401, "SCHEDULER_ASSERTION_REJECTED", "Scheduler assertion does not bind the verified Registry linkage.");
-  }
   const issuedAt = Math.floor(Date.now() / 1000);
   const expiresAt = Math.min(issuedAt + 20, Math.floor(context.claimLeaseUntil / 1000));
   if (expiresAt <= issuedAt || scheduler.claims.exp <= issuedAt) {
@@ -487,6 +567,7 @@ async function reserveRegistryAdmission(body, env) {
     reserved: true, replay: reserved.replay === true, admissionId: expected.admissionId,
     tenantId: context.tenantId, operationId: context.operationId, outboxId: context.outboxId,
     attemptNumber: context.attemptNumber, registryAcceptanceReceiptDigest: acceptanceReceiptDigest,
+    registryOperationDigest: context.registryOperationDigest,
     registryLinkageDigest, claimGeneration: context.claimGeneration,
     keyId: signingKey.activeKid, keysetVersion: signingKey.keysetVersion,
   };

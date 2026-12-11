@@ -3081,6 +3081,44 @@ export class TenantDirectory extends DurableObject {
     if (!valid) {
       return { found: true, valid: false, reason: "DIRECTORY_REGISTRY_ADMISSION_RESERVATION_INVALID" };
     }
+    let publicKeys;
+    let keyStatus;
+    let verifiedAssertion;
+    try {
+      publicKeys = JSON.parse(this.env?.TENANT_DIRECTORY_REGISTRY_ADMISSION_RESERVATION_PUBLIC_KEYS ?? "");
+      keyStatus = JSON.parse(this.env?.TENANT_DIRECTORY_REGISTRY_ADMISSION_RESERVATION_KEY_STATUS ?? "");
+      verifiedAssertion = await verifyRegistryAdmissionReservationAssertion(
+        row.reservation_assertion,
+        publicKeys,
+        keyStatus,
+        {
+          admissionId: row.admission_id,
+          tenantId,
+          projectId: row.project_id,
+          taskId: row.task_id,
+          environment: row.environment,
+          operationId: row.operation_id,
+          outboxId: row.outbox_id,
+          attemptNumber: Number(row.attempt_number),
+          registryOperationDigest: row.registry_operation_digest,
+          registryAcceptanceReceiptDigest: row.registry_acceptance_receipt_digest,
+          registryLinkageDigest: linkageDigest,
+          claimRequestId: row.claim_request_id,
+          claimPrincipal: row.claim_principal,
+          claimGeneration: Number(row.claim_generation),
+          claimAssertionJti: row.claim_assertion_jti,
+          claimLeaseUntil: Number(row.claim_lease_until),
+        },
+        Number(row.reserved_at),
+      );
+    } catch {
+      return { found: true, valid: false, reason: "DIRECTORY_REGISTRY_ADMISSION_ASSERTION_INVALID" };
+    }
+    if (verifiedAssertion.jti !== row.reservation_assertion_jti ||
+        verifiedAssertion.keyId !== row.reservation_key_id) {
+      return { found: true, valid: false, reason: "DIRECTORY_REGISTRY_ADMISSION_ASSERTION_INVALID" };
+    }
+
     const acceptance = this.getRegistryOperationReceipt({
       operationId: row.operation_id,
       tenantId,

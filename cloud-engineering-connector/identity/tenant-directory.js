@@ -2841,31 +2841,6 @@ export class TenantDirectory extends DurableObject {
     const registryLinkageDigest = await sha256Canonical(registryLinkage);
     const linkageJson = canonicalJson(registryLinkage);
     const nowMs = timestamp(Date.now());
-    if (registryLinkage.claimLeaseUntil <= nowMs) {
-      throw fail("REGISTRY_ADMISSION_CLAIM_EXPIRED", "The Registry Outbox claim must still be active when it is pinned.");
-    }
-
-    const receipt = await this.getRegistryOperationReceipt({
-      operationId: registryLinkage.operationId,
-      tenantId: registryLinkage.tenantId,
-      environment: registryLinkage.environment,
-      requestDigest: registryLinkage.registryOperationDigest,
-    });
-    if (!receipt.valid ||
-        receipt.projectId !== registryLinkage.projectId ||
-        receipt.taskId !== registryLinkage.taskId ||
-        receipt.outboxId !== registryLinkage.outboxId ||
-        receipt.attemptNumber !== registryLinkage.attemptNumber ||
-        receipt.acceptanceReceiptDigest !== registryLinkage.registryAcceptanceReceiptDigest ||
-        !receipt.claim ||
-        receipt.claim.claimRequestId !== registryLinkage.claimRequestId ||
-        receipt.claim.claimPrincipal !== registryLinkage.claimPrincipal ||
-        receipt.claim.claimAssertionJti !== registryLinkage.claimAssertionJti ||
-        receipt.claim.claimGeneration !== registryLinkage.claimGeneration ||
-        receipt.claim.claimLeaseUntil !== registryLinkage.claimLeaseUntil ||
-        receipt.claim.provenanceStatus !== "VERIFIED_V16") {
-      throw fail("REGISTRY_ADMISSION_CLAIM_MISMATCH", "Registry admission linkage does not match the current immutable accepted operation and active claim.");
-    }
 
     try {
       await verifyWorkerAssertion(
@@ -2895,6 +2870,66 @@ export class TenantDirectory extends DurableObject {
     } catch {
       throw fail("AUTHENTICATED_WORKER_REQUIRED", "Registry admission reservation assertion is invalid.");
     }
+
+    const sql = this.ctx.storage.sql;
+    const existingBeforeTransaction = sql.exec(
+      "SELECT * FROM tenant_directory_registry_admission_reservations WHERE admission_id=?",
+      registryLinkage.admissionId,
+    ).toArray()[0] ?? null;
+    if (existingBeforeTransaction) {
+      if (existingBeforeTransaction.registry_linkage_digest !== registryLinkageDigest ||
+          existingBeforeTransaction.linkage_json !== linkageJson ||
+          existingBeforeTransaction.outbox_id !== registryLinkage.outboxId ||
+          Number(existingBeforeTransaction.claim_generation) !== registryLinkage.claimGeneration) {
+        return { reserved: false, conflict: true, reason: "REGISTRY_ADMISSION_RESERVATION_CONFLICT" };
+      }
+      const existingClaimEvent = sql.exec(
+        "SELECT claim_event_id FROM tenant_directory_registry_operation_claim_events WHERE outbox_id=? AND claim_generation=?",
+        registryLinkage.outboxId, registryLinkage.claimGeneration,
+      ).toArray()[0] ?? null;
+      return {
+        reserved: true, replay: true, admissionId: registryLinkage.admissionId,
+        registryLinkageDigest, claimGeneration: registryLinkage.claimGeneration,
+        claimEventId: existingClaimEvent?.claim_event_id ?? null,
+      };
+    }
+    const pinnedBeforeTransaction = sql.exec(
+      "SELECT admission_id FROM tenant_directory_registry_admission_reservations WHERE outbox_id=? OR claim_assertion_jti=?",
+      registryLinkage.outboxId, registryLinkage.claimAssertionJti,
+    ).toArray()[0] ?? null;
+    if (pinnedBeforeTransaction) {
+      return {
+        reserved: false, conflict: true, reason: "REGISTRY_ADMISSION_RESERVATION_PINNED",
+        admissionId: pinnedBeforeTransaction.admission_id,
+      };
+    }
+    if (registryLinkage.claimLeaseUntil <= nowMs) {
+      throw fail("REGISTRY_ADMISSION_CLAIM_EXPIRED", "The Registry Outbox claim must still be active when it is pinned.");
+    }
+
+    const receipt = await this.getRegistryOperationReceipt({
+      operationId: registryLinkage.operationId,
+      tenantId: registryLinkage.tenantId,
+      environment: registryLinkage.environment,
+      requestDigest: registryLinkage.registryOperationDigest,
+    });
+    if (!receipt.valid ||
+        receipt.projectId !== registryLinkage.projectId ||
+        receipt.taskId !== registryLinkage.taskId ||
+        receipt.outboxId !== registryLinkage.outboxId ||
+        receipt.attemptNumber !== registryLinkage.attemptNumber ||
+        receipt.acceptanceReceiptDigest !== registryLinkage.registryAcceptanceReceiptDigest ||
+        !receipt.claim ||
+        receipt.claim.claimRequestId !== registryLinkage.claimRequestId ||
+        receipt.claim.claimPrincipal !== registryLinkage.claimPrincipal ||
+        receipt.claim.claimAssertionJti !== registryLinkage.claimAssertionJti ||
+        receipt.claim.claimGeneration !== registryLinkage.claimGeneration ||
+        receipt.claim.claimLeaseUntil !== registryLinkage.claimLeaseUntil ||
+        receipt.claim.provenanceStatus !== "VERIFIED_V16") {
+      throw fail("REGISTRY_ADMISSION_CLAIM_MISMATCH", "Registry admission linkage does not match the current immutable accepted operation and active claim.");
+    }
+
+
 
     const sql = this.ctx.storage.sql;
     let result;

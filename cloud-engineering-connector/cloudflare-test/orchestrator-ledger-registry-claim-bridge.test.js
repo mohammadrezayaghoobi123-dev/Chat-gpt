@@ -146,8 +146,25 @@ async function setupLedger(name, candidate = candidateBase, options = {}) {
       },
       get: () => ({
         listPendingPermitAdmissions: async request => {
-          expect(request).toEqual({ limit: 10 });
-          return { found: true, environment: "staging", admissions: [candidate], nextCursor: null };
+          expect(request.limit).toBe(10);
+          if (request.taskScope !== undefined) {
+            expect(request.taskScope).toEqual({
+              tenantId: candidate.tenantId,
+              projectId: candidate.projectId,
+              taskId: request.taskScope.taskId,
+            });
+          } else {
+            expect(request).toEqual({ limit: 10 });
+          }
+          const matchesScope = !request.taskScope ||
+            (candidate.tenantId === request.taskScope.tenantId &&
+             candidate.projectId === request.taskScope.projectId &&
+             candidate.taskId === request.taskScope.taskId);
+          return {
+            found: true, environment: "staging",
+            admissions: matchesScope ? [candidate] : [],
+            nextCursor: null,
+          };
         },
       }),
     };
@@ -361,10 +378,47 @@ describe("OrchestratorLedger Registry Claim bridge", () => {
     expect(persisted).toEqual({ claims: 1, audits: 1 });
   });
 
+  it("claims only the Registry admission selected by exact Scheduler task scope", async () => {
+    const { ledger, harness } = await setupLedger("registry-claim-bridge-task-scope");
+    const result = await ledger.claimPendingRegistryAdmissions({
+      limit: 10,
+      leaseMs: 120000,
+      taskScope: {
+        tenantId: candidateBase.tenantId,
+        projectId: candidateBase.projectId,
+        taskId: candidateBase.taskId,
+      },
+    });
+    expect(result).toMatchObject({ found: true, claimed: 1, rejected: 0 });
+    expect(result.admissions).toHaveLength(1);
+    expect(result.admissions[0].taskId).toBe(candidateBase.taskId);
+    expect(harness.claimCalls).toBe(1);
+  });
+
+  it("does not claim a different task when the Scheduler task selector does not match", async () => {
+    const { ledger, harness } = await setupLedger("registry-claim-bridge-task-scope-mismatch");
+    const result = await ledger.claimPendingRegistryAdmissions({
+      limit: 10,
+      leaseMs: 120000,
+      taskScope: {
+        tenantId: candidateBase.tenantId,
+        projectId: candidateBase.projectId,
+        taskId: "task-not-the-candidate",
+      },
+    });
+    expect(result).toMatchObject({ found: true, claimed: 0, rejected: 0, admissions: [] });
+    expect(harness.claimCalls).toBe(0);
+  });
+
   it("rejects malformed input before contacting either external boundary", async () => {
     const { ledger, harness } = await setupLedger("registry-claim-bridge-invalid-input");
     const result = await ledger.claimPendingRegistryAdmissions({ limit: 101, leaseMs: 120000 });
     expect(result).toMatchObject({ found: false, reason: "INVALID_REGISTRY_CLAIM_REQUEST" });
+    const invalidScope = await ledger.claimPendingRegistryAdmissions({
+      limit: 10, leaseMs: 120000,
+      taskScope: { tenantId: candidateBase.tenantId, projectId: candidateBase.projectId },
+    });
+    expect(invalidScope).toMatchObject({ found: false, reason: "INVALID_REGISTRY_CLAIM_REQUEST" });
     expect(harness.claimCalls).toBe(0);
   });
   it("rejects a Directory receipt with substituted project scope before acquiring a Claim", async () => {

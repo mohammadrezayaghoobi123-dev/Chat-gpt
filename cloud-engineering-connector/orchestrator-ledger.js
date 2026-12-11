@@ -2255,7 +2255,7 @@ export class OrchestratorLedger extends DurableObject {
   }
 
   async claimPendingRegistryAdmissions(input = {}) {
-    const allowedKeys = new Set(["cursor", "leaseMs", "limit"]);
+    const allowedKeys = new Set(["cursor", "leaseMs", "limit", "taskScope"]);
     if (!input || typeof input !== "object" || Array.isArray(input) ||
         Object.keys(input).some(key => !allowedKeys.has(key))) {
       return { found: false, reason: "INVALID_REGISTRY_CLAIM_REQUEST" };
@@ -2263,7 +2263,19 @@ export class OrchestratorLedger extends DurableObject {
     const limit = input.limit ?? 25;
     const leaseMs = input.leaseMs ?? 120000;
     const cursor = input.cursor ?? null;
-    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100 ||
+    const taskScope = input.taskScope ?? null;
+    const validScopeIdentifier = value => typeof value === "string" && IDENTIFIER.test(value);
+    const taskScopeValid = taskScope === null || (
+      taskScope && typeof taskScope === "object" && !Array.isArray(taskScope) &&
+      Object.keys(taskScope).length === 3 &&
+      ["tenantId", "projectId", "taskId"].every(key => Object.prototype.hasOwnProperty.call(taskScope, key)) &&
+      Object.keys(taskScope).every(key => ["tenantId", "projectId", "taskId"].includes(key)) &&
+      validScopeIdentifier(taskScope.tenantId) &&
+      validScopeIdentifier(taskScope.projectId) &&
+      validScopeIdentifier(taskScope.taskId)
+    );
+    if (!taskScopeValid ||
+        !Number.isSafeInteger(limit) || limit < 1 || limit > 100 ||
         !Number.isSafeInteger(leaseMs) || leaseMs < 1000 || leaseMs > 300000 ||
         (cursor !== null && (
           !cursor || typeof cursor !== "object" || Array.isArray(cursor) ||
@@ -2288,7 +2300,11 @@ export class OrchestratorLedger extends DurableObject {
     let page;
     try {
       const registry = registryNamespace.get(registryNamespace.idFromName(environment));
-      page = await registry.listPendingPermitAdmissions({ limit, ...(cursor ? { cursor } : {}) });
+      page = await registry.listPendingPermitAdmissions({
+        limit,
+        ...(cursor ? { cursor } : {}),
+        ...(taskScope ? { taskScope } : {}),
+      });
     } catch {
       return { found: false, reason: "REGISTRY_DISCOVERY_UNAVAILABLE" };
     }
@@ -2313,6 +2329,8 @@ export class OrchestratorLedger extends DurableObject {
             !validIdentifier(candidate.taskId) || !validIdentifier(candidate.operationType) ||
             !validIdentifier(candidate.schedulerNamespace) || !validIdentifier(candidate.scheduledWindow) ||
             candidate.environment !== environment ||
+            (taskScope && (candidate.tenantId !== taskScope.tenantId ||
+              candidate.projectId !== taskScope.projectId || candidate.taskId !== taskScope.taskId)) ||
             typeof candidate.operationId !== "string" || !/^op-[a-f0-9]{64}$/.test(candidate.operationId) ||
             candidate.admissionId !== "pa-" + candidate.operationId.slice(3) ||
             !Number.isSafeInteger(candidate.attemptNumber) || candidate.attemptNumber < 1 || candidate.attemptNumber > 8 ||

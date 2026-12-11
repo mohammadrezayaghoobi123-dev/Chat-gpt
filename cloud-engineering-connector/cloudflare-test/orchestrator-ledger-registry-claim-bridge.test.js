@@ -380,6 +380,39 @@ describe("OrchestratorLedger Registry Claim bridge", () => {
     });
   });
 
+  it("persists the Registry Claim Bridge cursor only after a successful batch", async () => {
+    const { ledger } = await setupLedger("registry-bridge-cursor-success");
+    const first = await ledger.runRegistryClaimBridgeBatch({ limit: 10, leaseMs: 120000 });
+    expect(first).toMatchObject({
+      found: true, claimed: 1, rejected: 0,
+      cursorAdvanced: true, cursorPersisted: true,
+    });
+    const cursor = await runInDurableObject(ledger, instance =>
+      instance.ctx.storage.get("registry-claim-bridge-cursor-v1:staging"));
+    expect(cursor).toEqual({
+      createdAt: 1700000000000,
+      operationId: candidateBase.operationId,
+    });
+
+    const second = await ledger.runRegistryClaimBridgeBatch({ limit: 10, leaseMs: 120000 });
+    expect(second).toMatchObject({
+      found: true, claimed: 0, rejected: 0, cursorAdvanced: false,
+    });
+  });
+
+  it("does not advance the Registry Claim Bridge cursor when a claim is rejected", async () => {
+    const { ledger } = await setupLedger(
+      "registry-bridge-cursor-rejected",
+      candidateBase,
+      { contextMode: "substituted" },
+    );
+    const result = await ledger.runRegistryClaimBridgeBatch({ limit: 10, leaseMs: 120000 });
+    expect(result).toMatchObject({ found: true, claimed: 0, rejected: 1, cursorAdvanced: false });
+    const cursor = await runInDurableObject(ledger, instance =>
+      instance.ctx.storage.get("registry-claim-bridge-cursor-v1:staging"));
+    expect(cursor).toBeUndefined();
+  });
+
   it("admits a Registry-bound Task only when its signed digest matches the immutable Ledger Claim receipt", async () => {
     const { ledger } = await setupLedger("registry-claim-task-admission-valid");
     const fixture = await makeClaimBoundAdmissionFixture(ledger);

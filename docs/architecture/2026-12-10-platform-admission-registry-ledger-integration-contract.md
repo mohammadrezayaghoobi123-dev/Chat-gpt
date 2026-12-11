@@ -326,7 +326,19 @@ The implementation candidate is to be created from the latest verified TenantDir
 
 The direct Grant model from PR #638/#634 remains a superseded/incompatible candidate until reworked to Architecture B. PR #635's signer-assertion operation and PR #637's unauthenticated-issuer test may be reused only after their precise role is mapped to the Directory receipt API and the agreed caller-authentication boundary.
 
-## 10. Stop conditions
+## 10. Current v17 Reservation hold semantics (draft-only)
+
+TenantDirectory schema v17 now persists an append-only Registry Admission Reservation and fences its Outbox row. This has an intentionally fail-closed consequence:
+
+- Once a reservation is committed, the Outbox remains `LEASED`; the v17 Outbox fence rejects every subsequent row update.
+- Lease expiry does not release the reservation. A later claim attempt returns `REGISTRY_OUTBOX_RECONCILIATION_REQUIRED`; it does not advance the claim generation or reclaim the row.
+- There is no release, terminal-ACK, or recovery transition in v17. This is a documented draft limitation, not a completed operational lifecycle.
+- The Reservation API is not yet wired into the Directory Signer or Scheduler, and no production caller or live Durable Object migration is authorized. It must remain unused in production until the next atomic work package supplies and verifies the signed terminal/ACK path.
+- Only a later, separately reviewed transition backed by the Registry terminal receipt, Ledger evidence, exact Directory ACK, and Scope Lock completion gate may release or finalize this reservation. Lease timeout, retry, UNKNOWN, or operator convenience must never bypass that proof.
+
+The v17 regression suite explicitly exercises the expired-lease outcome and verifies that the Outbox remains fenced. This is accepted fail-closed behavior for the draft primitive; it is not evidence that end-to-end Registry/Admission execution is operational.
+
+## 11. Stop conditions
 
 - Do not use PR #638's direct `tenant-directory` issuer contract as the final Ledger Grant while ADR-003 is in force.
 - Do not extend the existing Tenant Execution Start signer as the Platform Admission Signer; preserve separate Worker, key domain, protocol and trust configuration.
@@ -335,4 +347,4 @@ The direct Grant model from PR #638/#634 remains a superseded/incompatible candi
 - Do not ACK or release Scope Lock on timeout, expiry, UNKNOWN, NOT_FOUND, nonterminal Task, missing completion proof, stale claim generation or any tuple mismatch.
 - Do not equate any source/test/PR status with runtime deployment, production readiness or complete Master Brain integration.
 
-**Current disposition:** Architecture B is selected; PR #634 schema work is verified on its latest exact branch head; Registry-to-Ledger linkage, Registry-specific terminal receipt, exact ACK and Scope Lock release remain **NOT IMPLEMENTED / NOT ACCEPTED**. This document is a design/contract gate, not evidence that the full path is operational.
+**Current disposition:** Architecture B is selected. TenantDirectory schema v17 and the durable Registry Admission Reservation primitive are implemented in PR #646 as a draft-only, fail-closed boundary. The Directory Signer/Scheduler wiring, Ledger Registry-link persistence, Registry-specific terminal receipt, exact Directory ACK and Scope Lock completion gate remain **NOT IMPLEMENTED / NOT ACCEPTED**. This document is a design/contract gate, not evidence that the full path is operational.

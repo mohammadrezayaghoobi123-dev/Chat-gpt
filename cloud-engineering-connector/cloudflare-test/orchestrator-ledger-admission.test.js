@@ -13,7 +13,8 @@ import {
 const WORKER_KEYS = JSON.stringify({ test: "f".repeat(64) });
 
 async function makeAdmissionFixture({ suffix = crypto.randomUUID(), taskId, tenantId, projectId,
-  idempotencyKey, inputHash, admissionId, jti, action = "task.create", resourceDigest } = {}) {
+  idempotencyKey, inputHash, admissionId, jti, action = "task.create", resourceDigest,
+  registryLinkageDigest } = {}) {
   const now = Date.now();
   const issuedAt = Math.floor(now / 1000);
   const privateKeyPair = await crypto.subtle.generateKey(
@@ -62,6 +63,7 @@ async function makeAdmissionFixture({ suffix = crypto.randomUUID(), taskId, tena
     policyDecisionId: "policy-decision-" + suffix,
     ...(action ? { action, resourceDigest: resourceDigest ?? taskDigest } : {}),
     admissionId: admissionId ?? "admission-" + suffix,
+    ...(registryLinkageDigest !== undefined ? { registryLinkageDigest } : {}),
     signerKeysetVersion: 1,
     jti: jti ?? "admission-jti-" + crypto.randomUUID(),
     issuedAt,
@@ -174,6 +176,43 @@ async function expectWeakAdmissionKeysetTriggerRejected(triggerName, replacement
 }
 
 describe("OrchestratorLedger atomic Task Admission boundary", () => {
+  it("persists Registry linkage in the immutable Task Admission Receipt and admitted Outbox payload", async () => {
+    const registryLinkageDigest = "c".repeat(64);
+    const fixture = await makeAdmissionFixture({ registryLinkageDigest });
+    const ledger = ledgerFor("admission-registry-linkage-" + crypto.randomUUID());
+
+    await runInDurableObject(ledger, async instance => {
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
+      const created = await createTask(instance, fixture);
+      expect(created.created).toBe(true);
+      expect(created.admissionReceipt.registryLinkageDigest).toBe(registryLinkageDigest);
+      expect(instance.ping().schemaVersion).toBe(32);
+      expect(instance.ping().storage.taskAdmissionRegistryLinkageIntegrity).toBe(true);
+
+      const receipt = instance.ctx.storage.sql.exec(
+        "SELECT registry_linkage_digest FROM orchestrator_task_admission_receipts WHERE admission_id = ?",
+        fixture.claims.admissionId,
+      ).one();
+      expect(receipt.registry_linkage_digest).toBe(registryLinkageDigest);
+
+      const outbox = instance.ctx.storage.sql.exec(
+        "SELECT payload_json FROM orchestrator_outbox_events WHERE task_id = ? AND event_type = 'task.admitted'",
+        fixture.task.taskId,
+      ).one();
+      expect(JSON.parse(outbox.payload_json).registryLinkageDigest).toBe(registryLinkageDigest);
+
+      expect(() => instance.ctx.storage.sql.exec(
+        "UPDATE orchestrator_task_admission_receipts SET registry_linkage_digest = ? WHERE admission_id = ?",
+        "f".repeat(64), fixture.claims.admissionId,
+      )).toThrow();
+
+      const replay = await createTask(instance, fixture);
+      expect(replay.replay).toBe(true);
+      expect(replay.admissionReceipt.registryLinkageDigest).toBe(registryLinkageDigest);
+    });
+  });
+
   it("accepts a Grant at the trusted Ledger keyset version before testing a future version", async () => {
     const fixture = await makeAdmissionFixture();
     const ledger = ledgerFor("admission-keyset-version-current-" + crypto.randomUUID());

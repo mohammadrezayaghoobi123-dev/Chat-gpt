@@ -123,6 +123,9 @@ function makeDirectoryHarness(candidate, { contextMode = "valid", claimResult = 
         claimLeaseUntil: Date.now() + 120000,
         claimEventId: "td-registry-claim-event-bridge",
       };
+      if (claimResult === "commit_then_throw") {
+        throw new Error("simulated response loss after Directory committed the Claim");
+      }
       return { claimed: true, replay: false, claimRequestId, outboxId };
     },
     getRegistryAdmissionReservationContext: async request => {
@@ -386,6 +389,42 @@ describe("OrchestratorLedger Registry Claim bridge", () => {
       ).one().count),
     );
     expect(count).toBe(0);
+  });
+
+  it("recovers when the Directory Claim RPC commits but its response is lost", async () => {
+    const { ledger, harness } = await setupLedger(
+      "registry-claim-bridge-lost-claim-response",
+      candidateBase,
+      { claimResult: "commit_then_throw" },
+    );
+    const result = await ledger.claimPendingRegistryAdmissions({ limit: 10, leaseMs: 120000 });
+    expect(result).toMatchObject({ found: true, claimed: 1, rejected: 0 });
+    expect(result.rejectedAdmissions).toEqual([]);
+    expect(harness.claimCalls).toBe(1);
+    const persisted = await runInDurableObject(ledger, instance => ({
+      claims: Number(instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_registry_claim_receipts",
+      ).one().count),
+      audit: Number(instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_audit_events WHERE tenant_id=? AND project_id=?",
+        candidateBase.tenantId, candidateBase.projectId,
+      ).one().count),
+    }));
+    expect(persisted).toEqual({ claims: 1, audit: 1 });
+
+    const retry = await ledger.claimPendingRegistryAdmissions({ limit: 10, leaseMs: 120000 });
+    expect(retry).toMatchObject({ found: true, claimed: 1, rejected: 0 });
+    expect(harness.claimCalls).toBe(1);
+    const countsAfterRetry = await runInDurableObject(ledger, instance => ({
+      claims: Number(instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_registry_claim_receipts",
+      ).one().count),
+      audit: Number(instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_audit_events WHERE tenant_id=? AND project_id=?",
+        candidateBase.tenantId, candidateBase.projectId,
+      ).one().count),
+    }));
+    expect(countsAfterRetry).toEqual(persisted);
   });
 
 });

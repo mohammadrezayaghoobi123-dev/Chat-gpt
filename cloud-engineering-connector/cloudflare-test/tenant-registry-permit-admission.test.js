@@ -975,16 +975,18 @@ describe("TenantRegistry permit admission fence", () => {
 
   it("rejects malformed discovery limits, cursors and unknown request fields", async () => {
     const stub = env.TENANT_REGISTRY.get(env.TENANT_REGISTRY.idFromName("pending-discovery-invalid"));
-    await expect(stub.listPendingPermitAdmissions({ limit: 0 }))
-      .rejects.toMatchObject({ code: "TENANT_REGISTRY_REQUEST_REJECTED" });
-    await expect(stub.listPendingPermitAdmissions({ limit: 101 }))
-      .rejects.toMatchObject({ code: "TENANT_REGISTRY_REQUEST_REJECTED" });
-    await expect(stub.listPendingPermitAdmissions({
-      limit: 1,
-      cursor: { createdAt: 1, operationId: "not-an-operation" },
-    })).rejects.toMatchObject({ code: "TENANT_REGISTRY_REQUEST_REJECTED" });
-    await expect(stub.listPendingPermitAdmissions({ limit: 1, includeResolved: true }))
-      .rejects.toMatchObject({ code: "TENANT_REGISTRY_REQUEST_REJECTED" });
+    for (const input of [
+      { limit: 0 },
+      { limit: 101 },
+      { limit: 1, cursor: { createdAt: 1, operationId: "not-an-operation" } },
+      { limit: 1, includeResolved: true },
+    ]) {
+      await expect(stub.listPendingPermitAdmissions(input)).resolves.toMatchObject({
+        found: false,
+        valid: false,
+        reason: "INVALID_DISCOVERY_REQUEST",
+      });
+    }
   });
 
   it("fails closed when an unresolved root has a corrupted acceptance receipt", async () => {
@@ -999,15 +1001,16 @@ describe("TenantRegistry permit admission fence", () => {
       permitJti: "esp-discovery-corrupt",
     });
     await runInDurableObject(stub, instance => {
-      instance.ctx.storage.sql.exec("DROP TRIGGER tenant_registry_change_receipts_no_update");
-      instance.ctx.storage.sql.exec(
+      const sql = instance.ctx.storage.sql;
+      const triggerSql = sql.exec(
+        "SELECT sql FROM sqlite_master WHERE type='trigger' AND name='tenant_registry_change_receipts_no_update'",
+      ).one().sql;
+      sql.exec("DROP TRIGGER tenant_registry_change_receipts_no_update");
+      sql.exec(
         "UPDATE tenant_registry_change_receipts SET result_json='{}' WHERE change_id=?",
         "pa-" + admission.operationId.slice(3),
       );
-      instance.ctx.storage.sql.exec(
-        "CREATE TRIGGER tenant_registry_change_receipts_no_update BEFORE UPDATE ON tenant_registry_change_receipts " +
-        "BEGIN SELECT RAISE(ABORT, 'tenant registry change receipts are append-only'); END",
-      );
+      sql.exec(triggerSql);
     });
     await expect(stub.listPendingPermitAdmissions({ limit: 10 }))
       .rejects.toMatchObject({ code: "TENANT_REGISTRY_STATE_CORRUPT" });

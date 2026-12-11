@@ -160,7 +160,9 @@ async function setupLedger(name, candidate = candidateBase, options = {}) {
   const claimRequestId = "tdrc-" + await sha256Canonical({
     version: 1, admissionId: candidate.admissionId, tenantId: candidate.tenantId,
     environment: candidate.environment, operationId: candidate.operationId, outboxId,
-    attemptNumber: candidate.attemptNumber, requestDigest: candidate.requestDigest,
+    attemptNumber: candidate.attemptNumber, projectId: candidate.projectId,
+    taskId: candidate.taskId, requestDigest: candidate.requestDigest,
+    acceptanceReceiptDigest: candidate.acceptanceReceiptDigest, leaseMs: 120000,
   });
   const harness = makeDirectoryHarness(candidate, options, claimRequestId);
   await runInDurableObject(ledger, instance => {

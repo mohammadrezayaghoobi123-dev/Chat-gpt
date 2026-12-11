@@ -2637,6 +2637,9 @@ export class TenantDirectory extends DurableObject {
 
 
   getRegistryAdmissionReservationContext(input = {}) {
+    if (!this.ping().ok) {
+      throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "Tenant Directory Registry admission context storage is not ready.");
+    }
     const expectedKeys = ["attemptNumber", "environment", "operationId", "outboxId", "requestDigest", "tenantId"]
       .sort(compareCodeUnits);
     const actualKeys = Object.keys(input ?? {}).sort(compareCodeUnits);
@@ -2686,6 +2689,7 @@ export class TenantDirectory extends DurableObject {
       Number(outbox.attempt_number) === input.attemptNumber &&
       outbox.delivery_state === "LEASED" &&
       outbox.claim_principal === "orchestrator-ledger" &&
+      outbox.claim_request_digest === root.request_digest &&
       typeof outbox.claim_request_id === "string" && outbox.claim_request_id.length > 0 &&
       typeof outbox.claim_assertion_jti === "string" && outbox.claim_assertion_jti.length > 0 &&
       Number.isSafeInteger(Number(outbox.claim_generation)) && Number(outbox.claim_generation) >= 1 &&

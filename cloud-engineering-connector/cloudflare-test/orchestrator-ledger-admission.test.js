@@ -3,10 +3,10 @@ import { evictDurableObject, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it, vi } from "vitest";
 import { createAgentWorkerAssertion, createScheduledWorkerAssertion } from "../orchestrator-worker-identity.js";
 import { createPlatformAdmissionProofFixture } from "./platform-admission-proof-fixture.js";
+import { createTestRegistryLinkage } from "./task-admission-test-helper.js";
 import {
   admissionTextDigest,
   taskAdmissionGrantDigest,
-  taskRegistryLinkageDigest,
   createTaskAdmissionGrant,
   taskAdmissionDigest,
 } from "../orchestrator-admission.js";
@@ -47,25 +47,8 @@ async function makeAdmissionFixture({ suffix = crypto.randomUUID(), taskId, tena
   const hash = inputHash ?? "a".repeat(64);
   const taskDigest = await taskAdmissionDigest(task);
   const idempotencyKeyDigest = await admissionTextDigest(idempotency);
-  const registryLinkage = {
-    linkageVersion: 1,
-    tenantId: task.tenantId,
-    projectId: task.projectId,
-    taskId: task.taskId,
-    environment: "staging",
-    admissionId: admissionId ?? "admission-" + suffix,
-    operationId: "registry-operation-" + suffix,
-    outboxId: "registry-outbox-" + suffix,
-    attemptNumber: 1,
-    registryOperationDigest: "b".repeat(64),
-    registryAcceptanceReceiptDigest: "c".repeat(64),
-    claimRequestId: "registry-claim-request-" + suffix,
-    claimPrincipal: "orchestrator-ledger",
-    claimGeneration: 1,
-    claimAssertionJti: "registry-claim-jti-" + suffix,
-    claimLeaseUntil: now + 30_000,
-  };
-  const registryLinkageDigest = await taskRegistryLinkageDigest(registryLinkage);
+  const effectiveAdmissionId = admissionId ?? "admission-" + suffix;
+  const { registryLinkage, registryLinkageDigest } = await createTestRegistryLinkage(task, effectiveAdmissionId, now);
   const claims = {
     principalId: "principal-admission-" + suffix,
     tenantId: task.tenantId,
@@ -82,7 +65,7 @@ async function makeAdmissionFixture({ suffix = crypto.randomUUID(), taskId, tena
     policyRuleResourceDigest: "*",
     policyDecisionId: "policy-decision-" + suffix,
     ...(action ? { action, resourceDigest: resourceDigest ?? taskDigest } : {}),
-    admissionId: admissionId ?? "admission-" + suffix,
+    admissionId: effectiveAdmissionId,
     signerKeysetVersion: 1,
     jti: jti ?? "admission-jti-" + crypto.randomUUID(),
     issuedAt,

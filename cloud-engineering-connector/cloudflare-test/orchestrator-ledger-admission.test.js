@@ -13,7 +13,8 @@ import {
 const WORKER_KEYS = JSON.stringify({ test: "f".repeat(64) });
 
 async function makeAdmissionFixture({ suffix = crypto.randomUUID(), taskId, tenantId, projectId,
-  idempotencyKey, inputHash, admissionId, jti, action = "task.create", resourceDigest } = {}) {
+  idempotencyKey, inputHash, admissionId, jti, action = "task.create", resourceDigest,
+  registryLinkageDigest } = {})
   const now = Date.now();
   const issuedAt = Math.floor(now / 1000);
   const privateKeyPair = await crypto.subtle.generateKey(
@@ -62,6 +63,7 @@ async function makeAdmissionFixture({ suffix = crypto.randomUUID(), taskId, tena
     policyDecisionId: "policy-decision-" + suffix,
     ...(action ? { action, resourceDigest: resourceDigest ?? taskDigest } : {}),
     admissionId: admissionId ?? "admission-" + suffix,
+    ...(registryLinkageDigest !== undefined ? { registryLinkageDigest } : {}),
     signerKeysetVersion: 1,
     jti: jti ?? "admission-jti-" + crypto.randomUUID(),
     issuedAt,
@@ -174,6 +176,22 @@ async function expectWeakAdmissionKeysetTriggerRejected(triggerName, replacement
 }
 
 describe("OrchestratorLedger atomic Task Admission boundary", () => {
+  it("rejects a Registry-bound Grant unless an immutable Ledger Registry Claim receipt exists", async () => {
+    const fixture = await makeAdmissionFixture({
+      registryLinkageDigest: "d".repeat(64),
+    });
+    const ledger = ledgerFor("admission-registry-claim-required-" + crypto.randomUUID());
+    await runInDurableObject(ledger, async instance => {
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_KEYSET_POLICY = JSON.stringify(fixture.keyPolicy);
+      const result = await createTask(instance, fixture);
+      expect(result).toMatchObject({ created: false, reason: "TASK_ADMISSION_INVALID" });
+      expect(tableCount(instance, "orchestrator_tasks")).toBe(0);
+      expect(tableCount(instance, "orchestrator_task_admission_receipts")).toBe(0);
+    });
+  });
+
   it("accepts a Grant at the trusted Ledger keyset version before testing a future version", async () => {
     const fixture = await makeAdmissionFixture();
     const ledger = ledgerFor("admission-keyset-version-current-" + crypto.randomUUID());

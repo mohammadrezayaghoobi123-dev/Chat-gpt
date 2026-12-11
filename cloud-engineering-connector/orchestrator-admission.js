@@ -31,6 +31,11 @@ const SCHEDULER_PROOF_KEYS = Object.freeze([
   "admissionId", "aud", "exp", "iat", "iss", "jti", "operation",
   "projectId", "requestDigest", "sub", "taskId", "tenantId", "v",
 ]);
+function schedulerProofKeysFor(expected) {
+  return expected.registryLinkageDigest === undefined
+    ? SCHEDULER_PROOF_KEYS
+    : [...SCHEDULER_PROOF_KEYS, "registryLinkageDigest"];
+}
 const DIRECTORY_PROOF_KEYS = Object.freeze([
   "action", "aud", "decision", "exp", "iat", "iss", "jti",
   "membershipId", "membershipVersion", "policyDecisionId",
@@ -607,7 +612,7 @@ export async function verifyPlatformSchedulerAssertion(
       "psa1",
       "platform-scheduler",
       "platform-admission-signer",
-      SCHEDULER_PROOF_KEYS,
+      schedulerProofKeysFor(expected),
       nowMs,
     );
     const claims = verified.claims;
@@ -617,7 +622,9 @@ export async function verifyPlatformSchedulerAssertion(
         claims.projectId !== expected.projectId ||
         claims.taskId !== expected.taskId ||
         claims.admissionId !== expected.admissionId ||
-        claims.requestDigest !== requestDigest) throw reject();
+        claims.requestDigest !== requestDigest ||
+        (expected.registryLinkageDigest !== undefined &&
+          claims.registryLinkageDigest !== expected.registryLinkageDigest)) throw reject();
     return Object.freeze({
       claims,
       requestDigest,
@@ -658,7 +665,7 @@ export async function verifyPlatformAdmissionProofs(proofs, expected) {
     proofStage = "scheduler-signature";
     const scheduler = await verifySignedAdmissionProof(
       proofs.trustedSchedulerPublicKeys, proofs.schedulerAssertion, "psa1",
-      "platform-scheduler", "platform-admission-signer", SCHEDULER_PROOF_KEYS, nowMs,
+      "platform-scheduler", "platform-admission-signer", schedulerProofKeysFor(expected), nowMs,
     );
     proofStage = "directory-signature";
     const directoryProofKeys = expected.registryLinkageDigest === undefined
@@ -683,7 +690,9 @@ export async function verifyPlatformAdmissionProofs(proofs, expected) {
         s.projectId !== expected.projectId ||
         s.taskId !== expected.taskId ||
         s.admissionId !== expected.admissionId ||
-        s.requestDigest !== requestDigest) throw reject();
+        s.requestDigest !== requestDigest ||
+        (expected.registryLinkageDigest !== undefined &&
+          s.registryLinkageDigest !== expected.registryLinkageDigest)) throw reject();
     proofStage = "directory-policy-binding";
     if (d.decision !== "allow" ||
         d.principalId !== expected.principalId ||

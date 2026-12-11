@@ -521,6 +521,9 @@ async function validateLedgerAdmissionResult(result, intent, expected, grant) {
     policyScopeEpoch: expected.policyScopeEpoch, policyRuleVersion: expected.policyRuleVersion,
     policyRuleResourceDigest: expected.policyRuleResourceDigest,
     policyDecisionId: expected.policyDecisionId, grantDigest,
+    ...(expected.registryLinkageDigest !== undefined
+      ? { registryLinkageDigest: expected.registryLinkageDigest }
+      : {}),
   };
   if (event.eventId !== "task-admitted-" + grantDigest.slice(0, 40) ||
       event.idempotencyKey !== expectedOutboxKey || event.taskId !== intent.taskId ||

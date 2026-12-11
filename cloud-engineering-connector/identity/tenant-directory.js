@@ -2930,8 +2930,6 @@ export class TenantDirectory extends DurableObject {
     }
 
 
-
-    const sql = this.ctx.storage.sql;
     let result;
     this.ctx.storage.transactionSync(() => {
       const existing = sql.exec(

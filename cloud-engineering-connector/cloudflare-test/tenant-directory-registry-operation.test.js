@@ -553,6 +553,28 @@ describe("TenantDirectory Registry operation acceptance", () => {
 const workerAssertionKeyId = "workerA";
 const workerAssertionKeySet = JSON.stringify({ [workerAssertionKeyId]: "a".repeat(64) });
 
+async function makeRegistryAdmissionReservationAssertion(registryLinkage, registryLinkageDigest, nowMs = Date.now()) {
+  return createAgentWorkerAssertion(workerAssertionKeySet, workerAssertionKeyId, {
+    subject: "orchestrator-ledger",
+    role: "agent",
+    operation: "reserveRegistryAdmission",
+    tenantId: registryLinkage.tenantId,
+    projectId: registryLinkage.projectId,
+    taskId: registryLinkage.taskId,
+    environment: registryLinkage.environment,
+    operationId: registryLinkage.operationId,
+    outboxId: registryLinkage.outboxId,
+    attemptNumber: registryLinkage.attemptNumber,
+    admissionId: registryLinkage.admissionId,
+    claimRequestId: registryLinkage.claimRequestId,
+    claimGeneration: registryLinkage.claimGeneration,
+    claimAssertionJti: registryLinkage.claimAssertionJti,
+    claimLeaseUntil: registryLinkage.claimLeaseUntil,
+    registryLinkageDigest,
+    nowMs,
+  });
+}
+
 async function makeRegistryOutboxClaim(prepared, {
   claimRequestId = "claim-request-registry-001",
   leaseMs = 30_000,
@@ -979,25 +1001,7 @@ describe("TenantDirectory immutable Registry admission reservation", () => {
       claimLeaseUntil: claim.leaseUntil,
     };
     const registryLinkageDigest = await sha256Canonical(registryLinkage);
-    const reservationAssertion = await createAgentWorkerAssertion(workerAssertionKeySet, workerAssertionKeyId, {
-      subject: "orchestrator-ledger",
-      role: "agent",
-      operation: "reserveRegistryAdmission",
-      tenantId,
-      projectId: prepared.projectId,
-      taskId: prepared.taskId,
-      environment: "staging",
-      operationId: prepared.operationId,
-      outboxId: accepted.outboxId,
-      attemptNumber: prepared.attemptNumber,
-      admissionId: registryLinkage.admissionId,
-      claimRequestId: claimInput.claimRequestId,
-      claimGeneration: claim.claimGeneration,
-      claimAssertionJti: claimRow.claim_assertion_jti,
-      claimLeaseUntil: claim.leaseUntil,
-      registryLinkageDigest,
-      nowMs: Date.now(),
-    });
+    const reservationAssertion = await makeRegistryAdmissionReservationAssertion(registryLinkage, registryLinkageDigest);
 
     const first = await stub.reserveRegistryAdmission({
       assertion: reservationAssertion,
@@ -1027,25 +1031,7 @@ describe("TenantDirectory immutable Registry admission reservation", () => {
       admissionId: "admission-registry-competing-" + crypto.randomUUID(),
     };
     const competingDigest = await sha256Canonical(competingLinkage);
-    const competingAssertion = await createAgentWorkerAssertion(workerAssertionKeySet, workerAssertionKeyId, {
-      subject: "orchestrator-ledger",
-      role: "agent",
-      operation: "reserveRegistryAdmission",
-      tenantId,
-      projectId: prepared.projectId,
-      taskId: prepared.taskId,
-      environment: "staging",
-      operationId: prepared.operationId,
-      outboxId: accepted.outboxId,
-      attemptNumber: prepared.attemptNumber,
-      admissionId: competingLinkage.admissionId,
-      claimRequestId: claimInput.claimRequestId,
-      claimGeneration: claim.claimGeneration,
-      claimAssertionJti: claimRow.claim_assertion_jti,
-      claimLeaseUntil: claim.leaseUntil,
-      registryLinkageDigest: competingDigest,
-      nowMs: Date.now(),
-    });
+    const competingAssertion = await makeRegistryAdmissionReservationAssertion(competingLinkage, competingDigest);
     const competing = await stub.reserveRegistryAdmission({
       assertion: competingAssertion,
       registryLinkage: competingLinkage,

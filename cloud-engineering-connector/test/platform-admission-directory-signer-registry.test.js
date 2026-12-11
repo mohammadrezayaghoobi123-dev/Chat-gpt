@@ -333,6 +333,7 @@ test("retrieves both authoritative records, verifies the linkage and reserves wi
     outboxId: OUTBOX_ID,
     attemptNumber: 1,
     registryAcceptanceReceiptDigest: fixture.acceptanceReceiptDigest,
+    registryOperationDigest: REGISTRY_OPERATION_DIGEST,
     registryLinkageDigest: fixture.registryLinkageDigest,
     claimGeneration: 3,
     keyId: "reservation-key-01",
@@ -360,6 +361,7 @@ test("replays an existing durable reservation after the original claim lease exp
   assert.equal(replay.status, 201);
   const replayBody = await replay.json();
   assert.equal(replayBody.replay, true);
+  assert.equal(replayBody.registryOperationDigest, REGISTRY_OPERATION_DIGEST);
   assert.equal(replayBody.registryLinkageDigest, fixture.registryLinkageDigest);
   assert.equal(replayBody.keyId, "reservation-key-01");
   assert.equal(Object.hasOwn(replayBody, "keysetVersion"), false);

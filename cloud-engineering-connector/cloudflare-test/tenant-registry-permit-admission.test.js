@@ -1045,7 +1045,7 @@ describe("TenantRegistry permit admission fence", () => {
     });
     expect(resolved).toMatchObject({ resolved: true, replayed: false });
 
-    const page = await stub.listPendingPermitAdmissions({ limit: 10 });
+    const page = await stub.listPendingPermitAdmissions({ limit: 100 });
     expect(page.admissions.some(candidate => candidate.operationId === admission.operationId)).toBe(false);
     expect(page.nextCursor).toBeNull();
   });

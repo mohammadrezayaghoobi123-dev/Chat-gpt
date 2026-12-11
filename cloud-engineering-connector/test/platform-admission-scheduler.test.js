@@ -443,7 +443,7 @@ test("Scheduler claims the exact Registry task, reserves it before policy issuan
             attemptNumber: body.registryAdmission.attemptNumber,
             registryAcceptanceReceiptDigest: linkage.registryAcceptanceReceiptDigest,
             registryLinkageDigest: linkage.registryLinkageDigest,
-            claimGeneration: linkage.claimGeneration,
+            claimGeneration: reserveAttempt === 2 ? linkage.claimGeneration + 1 : linkage.claimGeneration,
             keyId: "reservation-key-01",
           }, { status: 201 });
         }
@@ -465,7 +465,13 @@ test("Scheduler claims the exact Registry task, reserves it before policy issuan
 
   fixture.admissionIntent.attempt = 2;
   await scheduler.scheduled({ scheduledTime: Date.now(), cron: "* * * * *" }, env);
-  assert.equal(claimRequests.length, 2);
+  assert.equal(queue.state.released.retryable, true);
+  assert.equal(queue.state.released.code, "SCHEDULER_DEPENDENCY_UNAVAILABLE");
+  assert.equal(authorizeRequests.length, 0);
+
+  fixture.admissionIntent.attempt = 3;
+  await scheduler.scheduled({ scheduledTime: Date.now(), cron: "* * * * *" }, env);
+  assert.equal(claimRequests.length, 3);
   assert.deepEqual(claimRequests[0], {
     limit: 10,
     leaseMs: 120000,
@@ -475,10 +481,12 @@ test("Scheduler claims the exact Registry task, reserves it before policy issuan
       taskId: fixture.task.taskId,
     },
   });
-  assert.equal(reserveRequests.length, 2);
+  assert.equal(reserveRequests.length, 3);
   assert.equal(reserveRequests[0].expected.admissionId, reserveRequests[1].expected.admissionId);
+  assert.equal(reserveRequests[1].expected.admissionId, reserveRequests[2].expected.admissionId);
   assert.equal(reserveRequests[0].expected.registryLinkageDigest, linkage.registryLinkageDigest);
   assert.equal(reserveRequests[1].expected.registryLinkageDigest, linkage.registryLinkageDigest);
+  assert.equal(reserveRequests[2].expected.registryLinkageDigest, linkage.registryLinkageDigest);
   assert.equal(authorizeRequests.length, 1);
   assert.equal(authorizeRequests[0].expected.registryLinkageDigest, linkage.registryLinkageDigest);
   assert.equal(taskAdmissionCalls, 0);

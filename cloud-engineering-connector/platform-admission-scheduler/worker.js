@@ -660,6 +660,8 @@ async function processIntent(queue, intent, env) {
       }
 
       let registryAdmission = null;
+      let registryAcceptanceReceiptDigest = null;
+      let registryClaimGeneration = null;
       if (registryClaim.claimed === 1) {
         const linkage = registryClaim.admissions[0];
         if (!validateRegistryLinkage(linkage, intent, admissionId)) {
@@ -669,6 +671,8 @@ async function processIntent(queue, intent, env) {
           return;
         }
         expected = { ...expected, registryLinkageDigest: linkage.registryLinkageDigest };
+        registryAcceptanceReceiptDigest = linkage.registryAcceptanceReceiptDigest;
+        registryClaimGeneration = linkage.claimGeneration;
         registryAdmission = {
           operationId: linkage.operationId,
           outboxId: linkage.outboxId,
@@ -713,8 +717,9 @@ async function processIntent(queue, intent, env) {
             reservation.attemptNumber !== registryAdmission.attemptNumber ||
             reservation.registryOperationDigest !== undefined && reservation.registryOperationDigest !== registryAdmission.requestDigest ||
             reservation.registryLinkageDigest !== expected.registryLinkageDigest ||
-            !SHA256.test(reservation.registryAcceptanceReceiptDigest ?? "") ||
-            !Number.isSafeInteger(reservation.claimGeneration) || reservation.claimGeneration < 1) {
+            reservation.registryAcceptanceReceiptDigest !== registryAcceptanceReceiptDigest ||
+            reservation.claimGeneration !== registryClaimGeneration ||
+            typeof reservation.keyId !== "string" || !IDENTIFIER.test(reservation.keyId)) {
           throw new Error("Directory Registry Reservation response is invalid.");
         }
       }

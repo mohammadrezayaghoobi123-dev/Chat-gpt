@@ -973,12 +973,52 @@ describe("TenantRegistry permit admission fence", () => {
   });
 
 
+  it("filters pending admission discovery by exact tenant, project and task scope", async () => {
+    const stub = env.TENANT_REGISTRY.get(env.TENANT_REGISTRY.idFromName("pending-discovery-task-scope"));
+    const tenantId = "tenant-pending-discovery-scope";
+    await setupTenant(stub, tenantId);
+    await reserve(stub, {
+      tenantId, operationType: "execution_start",
+      schedulerNamespace: "scheduler-discovery-scope-a",
+      scheduledWindow: "window-discovery-scope-a",
+      taskId: "task-discovery-scope-a",
+      permitJti: "esp-discovery-scope-a",
+    });
+    await reserve(stub, {
+      tenantId, operationType: "execution_start",
+      schedulerNamespace: "scheduler-discovery-scope-b",
+      scheduledWindow: "window-discovery-scope-b",
+      taskId: "task-discovery-scope-b",
+      permitJti: "esp-discovery-scope-b",
+    });
+
+    const selected = await stub.listPendingPermitAdmissions({
+      limit: 10,
+      taskScope: {
+        tenantId,
+        projectId: "project-001",
+        taskId: "task-discovery-scope-b",
+      },
+    });
+    expect(selected).toMatchObject({
+      found: true,
+      environment: "staging",
+      admissions: [{ tenantId, projectId: "project-001", taskId: "task-discovery-scope-b" }],
+      nextCursor: null,
+    });
+    expect(selected.admissions).toHaveLength(1);
+    expect(selected.admissions[0].admissionId).toBe("pa-" + selected.admissions[0].operationId.slice(3));
+  });
+
   it("rejects malformed discovery limits, cursors and unknown request fields", async () => {
     const stub = env.TENANT_REGISTRY.get(env.TENANT_REGISTRY.idFromName("pending-discovery-invalid"));
     for (const input of [
       { limit: 0 },
       { limit: 101 },
       { limit: 1, cursor: { createdAt: 1, operationId: "not-an-operation" } },
+      { limit: 1, taskScope: { tenantId: "tenant-only" } },
+      { limit: 1, taskScope: { tenantId: "tenant-a", projectId: "project-a", taskId: "task-a", admissionId: "pa-forged" } },
+      { limit: 1, taskScope: { tenantId: "tenant-a", projectId: "project-a", taskId: "t".repeat(129) } },
       { limit: 1, includeResolved: true },
     ]) {
       await expect(stub.listPendingPermitAdmissions(input)).resolves.toMatchObject({

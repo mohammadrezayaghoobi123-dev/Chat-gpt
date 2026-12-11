@@ -1,6 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import { verifyTenantRegistryAssertion } from "./identity/tenant-registry-assertion.js";
-import { sha256Canonical } from "./orchestrator-protocol.js";
+import { isValidRegistryTaskScope, sha256Canonical } from "./orchestrator-protocol.js";
 
 const SCHEMA_VERSION = 5;
 const ENVIRONMENTS = new Set(["staging", "production"]);
@@ -1842,7 +1842,7 @@ export class TenantRegistry extends DurableObject {
   }
 
   async listPendingPermitAdmissions(input = {}) {
-    const allowedKeys = new Set(["cursor", "limit"]);
+    const allowedKeys = new Set(["cursor", "limit", "taskScope"]);
     const actualKeys = Object.keys(input ?? {});
     if (!input || typeof input !== "object" || Array.isArray(input) ||
         actualKeys.some(key => !allowedKeys.has(key))) {
@@ -1851,7 +1851,9 @@ export class TenantRegistry extends DurableObject {
     const environment = this.env.TENANT_REGISTRY_ENVIRONMENT;
     const limit = input.limit ?? 25;
     const cursor = input.cursor ?? null;
-    if (!ENVIRONMENTS.has(environment) ||
+    const taskScope = input.taskScope ?? null;
+    const taskScopeValid = taskScope === null || isValidRegistryTaskScope(taskScope);
+    if (!ENVIRONMENTS.has(environment) || !taskScopeValid ||
         !Number.isSafeInteger(limit) || limit < 1 || limit > 100 ||
         (cursor !== null && (
           !cursor || typeof cursor !== "object" || Array.isArray(cursor) ||
@@ -1880,18 +1882,22 @@ export class TenantRegistry extends DurableObject {
       });
     }
 
-    const rows = cursor
-      ? sql.exec(
-        "SELECT * FROM tenant_registry_permit_admissions WHERE environment=? AND " +
-        "(created_at>? OR (created_at=? AND operation_id>?)) " +
-        "ORDER BY created_at, operation_id LIMIT ?",
-        environment, cursor.createdAt, cursor.createdAt, cursor.operationId, limit + 1,
-      ).toArray()
-      : sql.exec(
-        "SELECT * FROM tenant_registry_permit_admissions WHERE environment=? " +
-        "ORDER BY created_at, operation_id LIMIT ?",
-        environment, limit + 1,
-      ).toArray();
+    const predicates = ["environment=?"];
+    const queryParams = [environment];
+    if (taskScope) {
+      predicates.push("tenant_id=?", "project_id=?", "task_id=?");
+      queryParams.push(taskScope.tenantId, taskScope.projectId, taskScope.taskId);
+    }
+    if (cursor) {
+      predicates.push("(created_at>? OR (created_at=? AND operation_id>?))");
+      queryParams.push(cursor.createdAt, cursor.createdAt, cursor.operationId);
+    }
+    queryParams.push(limit + 1);
+    const rows = sql.exec(
+      "SELECT * FROM tenant_registry_permit_admissions WHERE " + predicates.join(" AND ") +
+      " ORDER BY created_at, operation_id LIMIT ?",
+      ...queryParams,
+    ).toArray();
     const pageRows = rows.slice(0, limit);
     const admissions = [];
 

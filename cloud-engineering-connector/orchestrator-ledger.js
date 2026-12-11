@@ -2490,7 +2490,6 @@ export class OrchestratorLedger extends DurableObject {
         const linkage = {
           admissionId: candidate.admissionId,
           attemptNumber: candidate.attemptNumber,
-          leaseMs,
           claimAssertionJti: context.claimAssertionJti,
           claimGeneration: context.claimGeneration,
           claimLeaseUntil: context.claimLeaseUntil,

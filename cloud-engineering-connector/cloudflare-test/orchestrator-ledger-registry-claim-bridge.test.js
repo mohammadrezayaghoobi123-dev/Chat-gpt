@@ -2,8 +2,14 @@ import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { sha256Canonical } from "../orchestrator-protocol.js";
-import { taskRegistryLinkageDigest } from "../orchestrator-admission.js";
-import { verifyWorkerAssertion } from "../orchestrator-worker-identity.js";
+import {
+  admissionTextDigest, createTaskAdmissionGrant, taskAdmissionDigest,
+  taskRegistryLinkageDigest,
+} from "../orchestrator-admission.js";
+import { createPlatformAdmissionProofFixture } from "./platform-admission-proof-fixture.js";
+import {
+  createScheduledWorkerAssertion, verifyWorkerAssertion,
+} from "../orchestrator-worker-identity.js";
 
 const WORKER_KEYS = JSON.stringify({ workerA: "a".repeat(64) });
 const candidateBase = {
@@ -178,6 +184,93 @@ async function setupLedger(name, candidate = candidateBase, options = {}) {
     };
   });
   return { ledger, harness };
+}
+
+async function makeRegistryTaskAdmission({
+  registryLinkageDigest, admissionId, includeRegistryDigest = true,
+}) {
+  const now = Date.now();
+  const issuedAt = Math.floor(now / 1000);
+  const task = {
+    taskId: candidateBase.taskId,
+    tenantId: candidateBase.tenantId,
+    projectId: candidateBase.projectId,
+    state: "RECEIVED",
+    version: 1,
+    createdAt: now,
+    updatedAt: now,
+    executorId: "unassigned",
+    agentRound: 0,
+    title: "Registry-linked task admission",
+    description: "Task Admission must bind the Ledger-owned Registry Claim.",
+  };
+  const principalId = "service:shared-mcp-bearer";
+  const idempotencyKey = "registry-task-admission-" + crypto.randomUUID();
+  const inputHash = await sha256Canonical({ version: 1, principalId, idempotencyKey, task });
+  const taskDigest = await taskAdmissionDigest(task);
+  const idempotencyKeyDigest = await admissionTextDigest(idempotencyKey);
+  const resourceDigest = await sha256Canonical({ taskId: task.taskId, taskDigest, inputHash });
+  const claims = {
+    principalId,
+    tenantId: task.tenantId,
+    projectId: task.projectId,
+    taskId: task.taskId,
+    taskDigest,
+    action: "task.create",
+    resourceDigest,
+    idempotencyKeyDigest,
+    inputHash,
+    membershipId: "membership-registry-bridge",
+    membershipVersion: 1,
+    policyScopeEpoch: 1,
+    policyRuleVersion: 1,
+    policyRuleResourceDigest: "*",
+    policyDecisionId: "policy-registry-bridge",
+    admissionId,
+    ...(includeRegistryDigest ? { registryLinkageDigest } : {}),
+    signerKeysetVersion: 1,
+    jti: "admission-jti-" + crypto.randomUUID(),
+    issuedAt,
+    expiresAt: issuedAt + 120,
+  };
+  const pair = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
+  const privateJwk = await crypto.subtle.exportKey("jwk", pair.privateKey);
+  const publicJwk = await crypto.subtle.exportKey("jwk", pair.publicKey);
+  delete privateJwk.alg;
+  delete publicJwk.alg;
+  delete publicJwk.d;
+  const privateKeys = JSON.stringify({ admissionTest: privateJwk });
+  const publicKeys = JSON.stringify({ admissionTest: publicJwk });
+  const proofs = await createPlatformAdmissionProofFixture(claims, now);
+  const grant = await createTaskAdmissionGrant(privateKeys, "admissionTest", claims, proofs);
+  const workerAssertion = await createScheduledWorkerAssertion(WORKER_KEYS, "workerA", {
+    subject: "orchestrator-scheduler",
+    role: "system",
+    operation: "createTask",
+    nowMs: now,
+  });
+  return { task, idempotencyKey, inputHash, publicKeys, grant, proofs, workerAssertion };
+}
+
+async function createRegistryLinkedTask(ledger, fixture) {
+  return runInDurableObject(ledger, async instance => {
+    instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
+    instance.env.ORCHESTRATOR_LEDGER_ADMISSION_KEYSET_POLICY = JSON.stringify({
+      keysetVersion: 1,
+      keyStatusSet: { admissionTest: { status: "active" } },
+    });
+    return instance.createTask({
+      task: fixture.task,
+      idempotencyKey: fixture.idempotencyKey,
+      inputHash: fixture.inputHash,
+      now: Date.now(),
+      workerId: "orchestrator-scheduler",
+      workerAssertion: fixture.workerAssertion,
+      schedulerAssertion: fixture.proofs.schedulerAssertion,
+      directoryReceipt: fixture.proofs.directoryReceipt,
+      admissionGrant: fixture.grant,
+    });
+  });
 }
 
 async function tamperPersistedEvidence(ledger, tableName, updateSql, ...params) {
@@ -612,4 +705,75 @@ describe("OrchestratorLedger Registry Claim bridge", () => {
     expect(harness.claimCalls).toBe(1);
     expect(harness.contextCalls).toBe(contextReads);
   });
+  it("persists the exact Ledger Registry Claim digest in the immutable Task Admission Receipt and Outbox event", async () => {
+    const { ledger } = await setupLedger("registry-claim-task-admission-positive");
+    const claim = await ledger.claimPendingRegistryAdmissions({
+      limit: 10, leaseMs: 120000,
+      taskScope: { tenantId: candidateBase.tenantId, projectId: candidateBase.projectId, taskId: candidateBase.taskId },
+    });
+    expect(claim).toMatchObject({ found: true, claimed: 1, rejected: 0 });
+    const linked = claim.admissions[0];
+    const fixture = await makeRegistryTaskAdmission({
+      admissionId: linked.admissionId,
+      registryLinkageDigest: linked.registryLinkageDigest,
+    });
+    const result = await createRegistryLinkedTask(ledger, fixture);
+    expect(result.created).toBe(true);
+    expect(result.admissionReceipt.registryLinkageDigest).toBe(linked.registryLinkageDigest);
+    expect(result.outbox.event.payload.registryLinkageDigest).toBe(linked.registryLinkageDigest);
+    const persisted = await runInDurableObject(ledger, instance =>
+      instance.ctx.storage.sql.exec(
+        "SELECT registry_linkage_digest FROM orchestrator_task_admission_receipts WHERE admission_id=?",
+        linked.admissionId,
+      ).one().registry_linkage_digest,
+    );
+    expect(persisted).toBe(linked.registryLinkageDigest);
+
+    const replayFixture = await makeRegistryTaskAdmission({
+      admissionId: linked.admissionId,
+      registryLinkageDigest: "d".repeat(64),
+    });
+    const replay = await createRegistryLinkedTask(ledger, replayFixture);
+    expect(replay).toMatchObject({ created: false, reason: "TASK_ADMISSION_INVALID" });
+  });
+
+  it("rejects a Registry-linked Grant whose digest differs from the immutable Ledger Claim receipt", async () => {
+    const { ledger } = await setupLedger("registry-claim-task-admission-digest-mismatch");
+    const claim = await ledger.claimPendingRegistryAdmissions({ limit: 10, leaseMs: 120000 });
+    expect(claim).toMatchObject({ found: true, claimed: 1, rejected: 0 });
+    const fixture = await makeRegistryTaskAdmission({
+      admissionId: claim.admissions[0].admissionId,
+      registryLinkageDigest: "e".repeat(64),
+    });
+    const result = await createRegistryLinkedTask(ledger, fixture);
+    expect(result).toMatchObject({ created: false, reason: "TASK_ADMISSION_INVALID" });
+    const taskCount = await runInDurableObject(ledger, instance =>
+      Number(instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_tasks WHERE task_id=?",
+        candidateBase.taskId,
+      ).one().count),
+    );
+    expect(taskCount).toBe(0);
+  });
+
+  it("rejects a Grant that omits the Registry digest when an immutable Claim receipt exists", async () => {
+    const { ledger } = await setupLedger("registry-claim-task-admission-digest-omitted");
+    const claim = await ledger.claimPendingRegistryAdmissions({ limit: 10, leaseMs: 120000 });
+    expect(claim).toMatchObject({ found: true, claimed: 1, rejected: 0 });
+    const fixture = await makeRegistryTaskAdmission({
+      admissionId: claim.admissions[0].admissionId,
+      registryLinkageDigest: claim.admissions[0].registryLinkageDigest,
+      includeRegistryDigest: false,
+    });
+    const result = await createRegistryLinkedTask(ledger, fixture);
+    expect(result).toMatchObject({ created: false, reason: "TASK_ADMISSION_INVALID" });
+    const taskCount = await runInDurableObject(ledger, instance =>
+      Number(instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_tasks WHERE task_id=?",
+        candidateBase.taskId,
+      ).one().count),
+    );
+    expect(taskCount).toBe(0);
+  });
+
 });

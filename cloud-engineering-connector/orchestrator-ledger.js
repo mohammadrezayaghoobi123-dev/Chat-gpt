@@ -3496,6 +3496,22 @@ export class OrchestratorLedger extends DurableObject {
 
     const sql = this.ctx.storage.sql;
     return this.ctx.storage.transactionSync(() => {
+      // Recheck the immutable Registry Claim projection inside the same
+      // synchronous transaction that commits the Task and its Admission
+      // Receipt. This closes the async preflight/commit interleaving window.
+      const commitRegistryClaims = sql.exec(
+        "SELECT admission_id, linkage_digest FROM orchestrator_registry_claim_receipts WHERE tenant_id=? AND project_id=? AND task_id=?",
+        normalizedTask.tenantId, normalizedTask.projectId, normalizedTask.taskId,
+      ).toArray();
+      if (commitRegistryClaims.length > 1 ||
+          (verifiedAdmission.registryLinkageDigest === undefined && commitRegistryClaims.length !== 0) ||
+          (verifiedAdmission.registryLinkageDigest !== undefined &&
+            (commitRegistryClaims.length !== 1 ||
+             commitRegistryClaims[0].admission_id !== verifiedAdmission.admissionId ||
+             commitRegistryClaims[0].linkage_digest !== verifiedAdmission.registryLinkageDigest))) {
+        return { created: false, reason: "TASK_ADMISSION_INVALID" };
+      }
+
       // Re-sample the Durable Object wall clock inside the commit boundary.
       // The request timestamp and asynchronous crypto time cannot authorize a
       // grant that expires before this transaction commits.

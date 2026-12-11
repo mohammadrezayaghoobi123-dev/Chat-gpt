@@ -749,7 +749,29 @@ async function processIntent(queue, intent, env) {
     if (typeof signerResult.grant !== "string" || !SHA256.test(signerResult.grantDigest ?? "")) {
       throw new Error("Platform Admission Signer response is invalid.");
     }
-    const grantClaims = parseGrantClaims(signerResult.grant);
+    let grantClaims;
+    try {
+      grantClaims = parseGrantClaims(signerResult.grant);
+    } catch {
+      await queue.release(intent.intentId, intent.leaseToken, {
+        retryable: false,
+        code: "PLATFORM_ADMISSION_GRANT_INVALID",
+        clearProofs: true,
+      });
+      return;
+    }
+    const grantRegistryDigest = Object.prototype.hasOwnProperty.call(grantClaims, "registryLinkageDigest")
+      ? grantClaims.registryLinkageDigest
+      : undefined;
+    if (grantClaims.admissionId !== expected.admissionId ||
+        grantRegistryDigest !== registryLinkageDigest) {
+      await queue.release(intent.intentId, intent.leaseToken, {
+        retryable: false,
+        code: "PLATFORM_ADMISSION_GRANT_BINDING_INVALID",
+        clearProofs: true,
+      });
+      return;
+    }
     if (!await queue.storeGrant(intent.intentId, intent.leaseToken, signerResult.grant, grantClaims.exp)) return;
     grant = signerResult.grant;
   }

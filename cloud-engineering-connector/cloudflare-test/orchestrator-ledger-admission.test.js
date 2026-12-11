@@ -203,6 +203,11 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
       expect(result.created).toBe(true);
       expect(tableCount(instance, "orchestrator_tasks")).toBe(1);
       expect(tableCount(instance, "orchestrator_task_admission_receipts")).toBe(1);
+      const receipt = instance.ctx.storage.sql.exec(
+        "SELECT registry_linkage_digest FROM orchestrator_task_admission_receipts WHERE task_id=?",
+        fixture.task.taskId,
+      ).one();
+      expect(receipt.registry_linkage_digest).toBe("");
     });
   });
 

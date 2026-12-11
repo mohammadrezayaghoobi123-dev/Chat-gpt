@@ -114,7 +114,7 @@ function hasExpectedRegistryClaimTriggers(sql) {
     ["orchestrator_registry_claim_receipts_no_replace",
       "create trigger orchestrator_registry_claim_receipts_no_replace before insert on orchestrator_registry_claim_receipts when exists ( select 1 from orchestrator_registry_claim_receipts where admission_id=new.admission_id or operation_id=new.operation_id or outbox_id=new.outbox_id or claim_request_id=new.claim_request_id or claim_assertion_jti=new.claim_assertion_jti or claim_event_id=new.claim_event_id ) begin select raise(abort, 'registry_claim_receipt_conflict'); end"],
     ["orchestrator_registry_claim_receipts_insert_guard",
-      "create trigger orchestrator_registry_claim_receipts_insert_guard before insert on orchestrator_registry_claim_receipts when not exists ( select 1 from orchestrator_registry_claim_intents i where i.admission_id=new.admission_id and i.tenant_id=new.tenant_id and i.environment=new.environment and i.operation_id=new.operation_id and i.outbox_id=new.outbox_id and i.attempt_number=new.attempt_number and i.project_id=new.project_id and i.task_id=new.task_id and i.request_digest=new.request_digest and i.acceptance_receipt_digest=new.acceptance_receipt_digest and i.claim_request_id=new.claim_request_id ) begin select raise(abort, 'registry_claim_receipt_requires_matching_intent'); end"],
+      "create trigger orchestrator_registry_claim_receipts_insert_guard before insert on orchestrator_registry_claim_receipts when not exists ( select 1 from orchestrator_registry_claim_intents i where i.admission_id=new.admission_id and i.tenant_id=new.tenant_id and i.environment=new.environment and i.operation_id=new.operation_id and i.outbox_id=new.outbox_id and i.attempt_number=new.attempt_number and i.project_id=new.project_id and i.task_id=new.task_id and i.request_digest=new.request_digest and i.acceptance_receipt_digest=new.acceptance_receipt_digest and i.claim_request_id=new.claim_request_id ) or not exists ( select 1 from orchestrator_audit_events a where a.event_id=new.audit_event_id and a.event_hash=new.audit_event_hash and a.task_id=new.task_id and a.tenant_id=new.tenant_id and a.project_id=new.project_id and a.actor_id='orchestrator-ledger' and a.actor_role='agent' and a.event_type='registry_outbox_claimed' ) begin select raise(abort, 'registry_claim_receipt_requires_matching_intent_and_audit'); end"],
   ]);
   const rows = sql.exec(
     "SELECT name, sql FROM sqlite_master WHERE type='trigger' AND name IN (" +
@@ -2207,8 +2207,14 @@ export class OrchestratorLedger extends DurableObject {
                 i.request_digest=NEW.request_digest AND
                 i.acceptance_receipt_digest=NEW.acceptance_receipt_digest AND
                 i.claim_request_id=NEW.claim_request_id
+        ) OR NOT EXISTS (
+          SELECT 1 FROM orchestrator_audit_events a
+          WHERE a.event_id=NEW.audit_event_id AND a.event_hash=NEW.audit_event_hash AND
+                a.task_id=NEW.task_id AND a.tenant_id=NEW.tenant_id AND
+                a.project_id=NEW.project_id AND a.actor_id='orchestrator-ledger' AND
+                a.actor_role='agent' AND a.event_type='REGISTRY_OUTBOX_CLAIMED'
         )
-        BEGIN SELECT RAISE(ABORT, 'REGISTRY_CLAIM_RECEIPT_REQUIRES_MATCHING_INTENT'); END
+        BEGIN SELECT RAISE(ABORT, 'REGISTRY_CLAIM_RECEIPT_REQUIRES_MATCHING_INTENT_AND_AUDIT'); END
       `);
       const requiredIntentColumns = [
         "admission_id","tenant_id","environment","operation_id","outbox_id","attempt_number",

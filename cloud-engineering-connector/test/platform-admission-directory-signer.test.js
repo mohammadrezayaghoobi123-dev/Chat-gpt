@@ -63,6 +63,9 @@ async function makeFixture({ denied = false, stale = false, registryScoped = fal
     taskId: expected.taskId,
     admissionId: expected.admissionId,
     requestDigest,
+    ...(expected.registryLinkageDigest !== undefined
+      ? { registryLinkageDigest: expected.registryLinkageDigest }
+      : {}),
     jti: "scheduler-proof-directory-0001",
     iat: now,
     exp: now + 120,

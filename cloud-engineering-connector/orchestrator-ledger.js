@@ -186,7 +186,7 @@ function hasExpectedRegistryClaimTriggers(sql) {
 }
 
 function hasExpectedTaskAdmissionReceiptTriggers(sql) {
-  const normalize = value => value.replace(/\\s+/g, " ").trim().toLowerCase()
+  const normalize = value => value.replace(/\s+/g, " ").trim().toLowerCase()
     .replace("create trigger if not exists ", "create trigger ");
   const expected = new Map(Object.entries(TASK_ADMISSION_RECEIPT_TRIGGER_DEFINITIONS).map(
     ([name, definition]) => [name, normalize(definition)],

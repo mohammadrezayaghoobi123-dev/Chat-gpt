@@ -442,6 +442,7 @@ test("Scheduler claims the exact Registry task, reserves it before policy issuan
             outboxId: body.registryAdmission.outboxId,
             attemptNumber: body.registryAdmission.attemptNumber,
             registryAcceptanceReceiptDigest: linkage.registryAcceptanceReceiptDigest,
+            registryOperationDigest: linkage.registryOperationDigest,
             registryLinkageDigest: linkage.registryLinkageDigest,
             claimGeneration: reserveAttempt === 2 ? linkage.claimGeneration + 1 : linkage.claimGeneration,
             keyId: "reservation-key-01",
@@ -492,6 +493,33 @@ test("Scheduler claims the exact Registry task, reserves it before policy issuan
   assert.equal(taskAdmissionCalls, 0);
   assert.deepEqual(queue.state.released, {
     retryable: false, code: "DIRECTORY_POLICY_CONFLICT", clearProofs: true,
+  });
+});
+
+test("Scheduler retries an unknown or malformed Ledger found-false result instead of treating it as no Registry admission", async () => {
+  const fixture = await schedulerSigningFixture();
+  const queue = makeQueueStub({ intent: fixture.admissionIntent });
+  let directoryCalls = 0;
+  const env = {
+    ADMISSION_INTENT_QUEUE: queueBinding(queue),
+    PLATFORM_ADMISSION_SCHEDULER_PRIVATE_KEYS: JSON.stringify({ "scheduler-key-test": fixture.schedulerPrivate }),
+    PLATFORM_ADMISSION_SCHEDULER_ACTIVE_KID: "scheduler-key-test",
+    PLATFORM_ADMISSION_SCHEDULER_KEY_STATUS: JSON.stringify({ "scheduler-key-test": { status: "active" } }),
+    DIRECTORY_POLICY_SIGNER: { async fetch() { directoryCalls += 1; return Response.json({}, { status: 201 }); } },
+    ORCHESTRATOR_LEDGER: {
+      idFromName: name => name,
+      get: () => ({
+        createTask: async () => ({}),
+        async claimPendingRegistryAdmissions() {
+          return { found: false, reason: "UNRECOGNIZED_LEDGER_STATE" };
+        },
+      }),
+    },
+  };
+  await scheduler.scheduled({ scheduledTime: Date.now(), cron: "* * * * *" }, env);
+  assert.equal(directoryCalls, 0);
+  assert.deepEqual(queue.state.released, {
+    retryable: true, code: "SCHEDULER_DEPENDENCY_UNAVAILABLE",
   });
 });
 

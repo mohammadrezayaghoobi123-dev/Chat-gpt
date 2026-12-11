@@ -60,7 +60,7 @@ function insertAdmittedTask(instance, candidate) {
   );
 }
 
-function makeDirectoryHarness(candidate, { contextMode = "valid", claimResult = "success" } = {}, claimRequestId) {
+function makeDirectoryHarness(candidate, { contextMode = "valid", claimResult = "success", receiptOverrides = {} } = {}, claimRequestId) {
   const outboxId = "td-registry-outbox-bridge";
   let claimCalls = 0;
   let contextCalls = 0;
@@ -73,6 +73,7 @@ function makeDirectoryHarness(candidate, { contextMode = "valid", claimResult = 
     operationType: candidate.operationType, schedulerNamespace: candidate.schedulerNamespace,
     scheduledWindow: candidate.scheduledWindow, outboxId,
     attemptNumber: candidate.attemptNumber, outboxState: "READY",
+    ...receiptOverrides,
   };
   const directoryStub = {
     getRegistryOperationReceipt: async request => {
@@ -137,6 +138,9 @@ function makeDirectoryHarness(candidate, { contextMode = "valid", claimResult = 
       }
       if (contextMode === "expired" && context) {
         return { ...context, valid: false, reason: "DIRECTORY_REGISTRY_CLAIM_CONTEXT_INVALID", claimLeaseUntil: Date.now() - 1 };
+      }
+      if (contextMode === "substituted" && context) {
+        return { ...context, claimRequestId: "tdrc-" + "9".repeat(64) };
       }
       return context ?? { found: true, valid: false, reason: "DIRECTORY_REGISTRY_CLAIM_NOT_FOUND" };
     },
@@ -279,4 +283,49 @@ describe("OrchestratorLedger Registry Claim bridge", () => {
     expect(result).toMatchObject({ found: false, reason: "INVALID_REGISTRY_CLAIM_REQUEST" });
     expect(harness.claimCalls).toBe(0);
   });
+  it("rejects a Directory receipt with substituted project scope before acquiring a Claim", async () => {
+    const { ledger, harness } = await setupLedger(
+      "registry-claim-bridge-directory-scope-substitution",
+      candidateBase,
+      { receiptOverrides: { projectId: "project-attacker" } },
+    );
+    const result = await ledger.claimPendingRegistryAdmissions({ limit: 10, leaseMs: 120000 });
+    expect(result).toMatchObject({ found: true, claimed: 0, rejected: 1 });
+    expect(harness.claimCalls).toBe(0);
+  });
+
+  it("does not create a second Claim when the Directory reports an active lease owned by another request", async () => {
+    const { ledger, harness } = await setupLedger(
+      "registry-claim-bridge-active-lease",
+      candidateBase,
+      { claimResult: "active" },
+    );
+    const result = await ledger.claimPendingRegistryAdmissions({ limit: 10, leaseMs: 120000 });
+    expect(result).toMatchObject({ found: true, claimed: 0, rejected: 1 });
+    expect(harness.claimCalls).toBe(1);
+    const count = await runInDurableObject(ledger, instance =>
+      Number(instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_registry_claim_receipts",
+      ).one().count),
+    );
+    expect(count).toBe(0);
+  });
+
+  it("rejects a Directory Claim context whose request ID was substituted", async () => {
+    const { ledger, harness } = await setupLedger(
+      "registry-claim-bridge-claim-id-substitution",
+      candidateBase,
+      { contextMode: "substituted" },
+    );
+    const result = await ledger.claimPendingRegistryAdmissions({ limit: 10, leaseMs: 120000 });
+    expect(result).toMatchObject({ found: true, claimed: 0, rejected: 1 });
+    expect(harness.claimCalls).toBe(1);
+    const count = await runInDurableObject(ledger, instance =>
+      Number(instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_registry_claim_receipts",
+      ).one().count),
+    );
+    expect(count).toBe(0);
+  });
+
 });

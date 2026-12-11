@@ -567,6 +567,7 @@ async function makeRegistryAdmissionReservationAssertion(registryLinkage, regist
     attemptNumber: registryLinkage.attemptNumber,
     admissionId: registryLinkage.admissionId,
     claimRequestId: registryLinkage.claimRequestId,
+    claimPrincipal: registryLinkage.claimPrincipal,
     claimGeneration: registryLinkage.claimGeneration,
     claimAssertionJti: registryLinkage.claimAssertionJti,
     claimLeaseUntil: registryLinkage.claimLeaseUntil,

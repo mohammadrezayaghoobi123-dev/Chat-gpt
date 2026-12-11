@@ -18,15 +18,19 @@ const EXPECTED_KEYS = Object.freeze([
 ]);
 
 function validateExpected(expected) {
+  const keys = isRecord(expected) ? Object.keys(expected) : [];
   if (!isRecord(expected) ||
-      Object.keys(expected).length !== EXPECTED_KEYS.length ||
-      Object.keys(expected).some(key => !EXPECTED_KEYS.includes(key))) {
+      keys.some(key => !EXPECTED_KEYS.includes(key) && key !== "registryLinkageDigest") ||
+      EXPECTED_KEYS.some(key => !Object.prototype.hasOwnProperty.call(expected, key))) {
     throw new TypeError("Invalid authorization scope.");
   }
   for (const key of ["principalId", "tenantId", "projectId", "taskId", "action", "admissionId"]) {
     if (typeof expected[key] !== "string" || !IDENTIFIER.test(expected[key])) {
       throw new TypeError("Invalid authorization identifier.");
     }
+  }
+  if (expected.registryLinkageDigest !== undefined && !SHA256.test(expected.registryLinkageDigest ?? "")) {
+    throw new TypeError("Invalid Registry linkage digest.");
   }
   for (const key of ["taskDigest", "resourceDigest", "idempotencyKeyDigest", "inputHash"]) {
     if (typeof expected[key] !== "string" || !SHA256.test(expected[key])) {
@@ -174,6 +178,9 @@ async function authorizeAndSign(body, env) {
     policyRuleVersion: decision.policyRuleVersion,
     policyRuleResourceDigest: decision.policyRuleResourceDigest,
     policyDecisionId: decision.decisionId,
+    ...(body.expected.registryLinkageDigest !== undefined
+      ? { registryLinkageDigest: body.expected.registryLinkageDigest }
+      : {}),
     jti: "directory-proof-" + crypto.randomUUID(),
     iat: issuedAt,
     exp: expiresAt,

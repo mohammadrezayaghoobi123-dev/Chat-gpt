@@ -1916,6 +1916,74 @@ export class TenantDirectory extends DurableObject {
       throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "Schema version 15 requires complete durable Registry claim identity, append-only events, unique indexes, and verified active claims.");
     }
 
+    // Schema v17 pins an exact accepted Registry Outbox claim to one
+    // Platform Task Admission. The reservation is immutable until a later
+    // terminal-ACK protocol is implemented; it is not a release mechanism.
+    applyTenantDirectorySchemaMigration(this.ctx, 17, [
+      "CREATE TABLE IF NOT EXISTS tenant_directory_registry_admission_reservations (" +
+      "admission_id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, environment TEXT NOT NULL CHECK(environment IN ('staging','production')), " +
+      "operation_id TEXT NOT NULL, outbox_id TEXT NOT NULL UNIQUE, attempt_number INTEGER NOT NULL CHECK(attempt_number BETWEEN 1 AND 8), " +
+      "request_digest TEXT NOT NULL CHECK(length(request_digest)=64 AND request_digest NOT GLOB '*[^0-9a-f]*'), " +
+      "acceptance_receipt_digest TEXT NOT NULL CHECK(length(acceptance_receipt_digest)=64 AND acceptance_receipt_digest NOT GLOB '*[^0-9a-f]*'), " +
+      "claim_request_id TEXT NOT NULL, claim_principal TEXT NOT NULL CHECK(claim_principal='orchestrator-ledger'), " +
+      "claim_assertion_jti TEXT NOT NULL UNIQUE, claim_generation INTEGER NOT NULL CHECK(claim_generation>0), " +
+      "claim_lease_until INTEGER NOT NULL CHECK(claim_lease_until>0), " +
+      "registry_linkage_digest TEXT NOT NULL UNIQUE CHECK(length(registry_linkage_digest)=64 AND registry_linkage_digest NOT GLOB '*[^0-9a-f]*'), " +
+      "linkage_json TEXT NOT NULL CHECK(json_valid(linkage_json)), created_at INTEGER NOT NULL CHECK(created_at>0), " +
+      "UNIQUE(operation_id, outbox_id, attempt_number, claim_generation), " +
+      "FOREIGN KEY(operation_id, attempt_number) REFERENCES tenant_directory_registry_operation_attempts(operation_id, attempt_number), " +
+      "FOREIGN KEY(outbox_id) REFERENCES tenant_directory_registry_operation_outbox(outbox_id))",
+      ...appendOnlyTableTriggers("tenant_directory_registry_admission_reservations", "TENANT_DIRECTORY_REGISTRY_ADMISSION_RESERVATION_IMMUTABLE"),
+      uniqueInsertTrigger(
+        "tenant_directory_registry_admission_reservations",
+        "r",
+        "r.admission_id=NEW.admission_id OR r.outbox_id=NEW.outbox_id OR r.claim_assertion_jti=NEW.claim_assertion_jti OR r.registry_linkage_digest=NEW.registry_linkage_digest OR (r.operation_id=NEW.operation_id AND r.outbox_id=NEW.outbox_id AND r.attempt_number=NEW.attempt_number AND r.claim_generation=NEW.claim_generation)",
+        "TENANT_DIRECTORY_REGISTRY_ADMISSION_RESERVATION_PINNED",
+      ),
+      "CREATE TRIGGER IF NOT EXISTS tenant_directory_registry_admission_reservations_insert_guard " +
+      "BEFORE INSERT ON tenant_directory_registry_admission_reservations " +
+      "WHEN NOT EXISTS(SELECT 1 FROM tenant_directory_registry_operations r " +
+      "INNER JOIN tenant_directory_registry_operation_attempts a ON a.operation_id=r.operation_id " +
+      "INNER JOIN tenant_directory_registry_operation_outbox o ON o.outbox_id=NEW.outbox_id " +
+      "INNER JOIN tenant_directory_registry_operation_claim_events c ON c.outbox_id=o.outbox_id AND c.claim_generation=NEW.claim_generation " +
+      "WHERE r.operation_id=NEW.operation_id AND r.tenant_id=NEW.tenant_id AND r.environment=NEW.environment " +
+      "AND r.request_digest=NEW.request_digest AND r.project_id=json_extract(NEW.linkage_json,'$.projectId') " +
+      "AND r.task_id=json_extract(NEW.linkage_json,'$.taskId') AND a.attempt_number=NEW.attempt_number " +
+      "AND a.request_digest=NEW.request_digest AND o.operation_id=NEW.operation_id AND o.tenant_id=NEW.tenant_id " +
+      "AND o.environment=NEW.environment AND o.attempt_number=NEW.attempt_number AND o.delivery_state='LEASED' " +
+      "AND o.claim_request_id=NEW.claim_request_id AND o.claim_principal=NEW.claim_principal " +
+      "AND o.claim_assertion_jti=NEW.claim_assertion_jti AND o.claim_generation=NEW.claim_generation " +
+      "AND o.lease_until=NEW.claim_lease_until AND c.request_digest=NEW.request_digest " +
+      "AND c.claim_request_id=NEW.claim_request_id AND c.claim_principal=NEW.claim_principal " +
+      "AND c.claim_assertion_jti=NEW.claim_assertion_jti AND c.lease_until=NEW.claim_lease_until " +
+      "AND c.provenance_status='VERIFIED_V16') " +
+      "BEGIN SELECT RAISE(ABORT, 'TENANT_DIRECTORY_REGISTRY_ADMISSION_RESERVATION_REQUIRES_ACTIVE_CLAIM'); END",
+    ]);
+    const reservationColumns = sql.exec(
+      "PRAGMA table_info(tenant_directory_registry_admission_reservations)",
+    ).toArray().map(column => column.name);
+    const requiredReservationColumns = [
+      "admission_id", "tenant_id", "environment", "operation_id", "outbox_id", "attempt_number",
+      "request_digest", "acceptance_receipt_digest", "claim_request_id", "claim_principal",
+      "claim_assertion_jti", "claim_generation", "claim_lease_until", "registry_linkage_digest",
+      "linkage_json", "created_at",
+    ];
+    const reservationTriggers = sql.exec(
+      "SELECT name FROM sqlite_master WHERE type='trigger' AND name IN (" +
+      "'tenant_directory_registry_admission_reservations_no_update'," +
+      "'tenant_directory_registry_admission_reservations_no_delete'," +
+      "'tenant_directory_registry_admission_reservations_no_replace'," +
+      "'tenant_directory_registry_admission_reservations_insert_guard')",
+    ).toArray();
+    const schemaVersionAfterAdmissionReservation = Number(
+      sql.exec("SELECT MAX(version) AS version FROM tenant_directory_schema_migrations").one().version ?? 0,
+    );
+    if (schemaVersionAfterAdmissionReservation !== 17 ||
+        !requiredReservationColumns.every(name => reservationColumns.includes(name)) ||
+        reservationTriggers.length !== 4) {
+      throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "Schema version 17 requires immutable Registry admission reservation storage.");
+    }
+
     const registryOperationTables = TENANT_DIRECTORY_REGISTRY_TABLES;
     const registryOperationTriggers = TENANT_DIRECTORY_REGISTRY_TRIGGERS;
     const registryTablesPresent = registryOperationTables.every(name =>

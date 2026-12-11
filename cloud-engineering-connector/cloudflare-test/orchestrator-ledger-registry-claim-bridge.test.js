@@ -147,7 +147,7 @@ async function setupLedger(name, candidate = candidateBase, options = {}) {
       },
       get: () => ({
         listPendingPermitAdmissions: async request => {
-          expect([10, 100]).toContain(request.limit);
+          expect(request.limit).toBe(options.expectedRegistryLimit ?? 10);
           if (request.taskScope !== undefined) {
             expect(request.taskScope).toEqual(options.expectedTaskScope ?? {
               tenantId: candidate.tenantId,
@@ -255,13 +255,48 @@ async function tamperPersistedEvidence(ledger, tableName, updateSql, ...params) 
 
 describe("OrchestratorLedger Registry Claim bridge", () => {
   it("returns an unbound Registry context when the task has no Ledger Claim", async () => {
-    const { ledger } = await setupLedger("registry-context-unbound", candidateBase, { emptyRegistry: true });
+    const { ledger } = await setupLedger("registry-context-unbound", candidateBase, {
+      emptyRegistry: true, expectedRegistryLimit: 100,
+    });
     const context = await ledger.getTaskRegistryAdmissionContext({
       tenantId: candidateBase.tenantId,
       projectId: candidateBase.projectId,
       taskId: candidateBase.taskId,
     });
     expect(context).toEqual({ found: false, valid: true, registryBound: false });
+  });
+
+  it("treats a fully absent TenantRegistry configuration as explicitly unbound", async () => {
+    const { ledger } = await setupLedger("registry-context-disabled");
+    await runInDurableObject(ledger, instance => {
+      delete instance.env.TENANT_REGISTRY_ENVIRONMENT;
+      delete instance.env.TENANT_REGISTRY;
+    });
+    const context = await ledger.getTaskRegistryAdmissionContext({
+      tenantId: candidateBase.tenantId,
+      projectId: candidateBase.projectId,
+      taskId: candidateBase.taskId,
+    });
+    expect(context).toEqual({ found: false, valid: true, registryBound: false });
+  });
+
+  it("fails closed when TenantRegistry configuration is only partially present", async () => {
+    const { ledger } = await setupLedger("registry-context-partial-config");
+    await runInDurableObject(ledger, instance => {
+      delete instance.env.TENANT_REGISTRY;
+    });
+    const context = await ledger.getTaskRegistryAdmissionContext({
+      tenantId: candidateBase.tenantId,
+      projectId: candidateBase.projectId,
+      taskId: candidateBase.taskId,
+    });
+    expect(context).toEqual({
+      found: true,
+      valid: false,
+      registryBound: false,
+      retryable: true,
+      reason: "REGISTRY_DISCOVERY_UNAVAILABLE",
+    });
   });
 
   it("returns only the verified canonical Admission ID and linkage digest for a Registry-bound task", async () => {
@@ -291,7 +326,9 @@ describe("OrchestratorLedger Registry Claim bridge", () => {
   });
 
   it("does not treat a pending TenantRegistry root as a non-Registry task before Ledger Claim creation", async () => {
-    const { ledger } = await setupLedger("registry-context-root-pending");
+    const { ledger } = await setupLedger("registry-context-root-pending", candidateBase, {
+      expectedRegistryLimit: 100,
+    });
     const context = await ledger.getTaskRegistryAdmissionContext({
       tenantId: candidateBase.tenantId,
       projectId: candidateBase.projectId,

@@ -2499,6 +2499,9 @@ export class OrchestratorLedger extends DurableObject {
     if (intents.length === 0 && receipts.length === 0) {
       const environment = this.env?.TENANT_REGISTRY_ENVIRONMENT;
       const registryNamespace = this.env?.TENANT_REGISTRY;
+      if (environment === undefined && registryNamespace === undefined) {
+        return { found: false, valid: true, registryBound: false };
+      }
       if (!["staging", "production"].includes(environment) ||
           !registryNamespace || typeof registryNamespace.idFromName !== "function" ||
           typeof registryNamespace.get !== "function") {

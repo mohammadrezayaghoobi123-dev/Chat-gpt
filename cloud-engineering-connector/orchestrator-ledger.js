@@ -2109,10 +2109,17 @@ export class OrchestratorLedger extends DurableObject {
       "orchestrator_membership_revocation_receipts",
       "orchestrator_lease_renewal_receipts",
       "orchestrator_admission_keyset_high_water",
+      "orchestrator_task_registry_linkages",
     ].every(name => tableNames.has(name));
     const reconciliationIndexOk = hasExpectedReconciliationIndex(this.ctx.storage.sql);
     const admissionKeysetIntegrity =
       hasExpectedAdmissionKeysetTable(sql) && hasExpectedAdmissionKeysetTriggers(sql);
+    const registryLinkageTriggers = sql.exec(
+      "SELECT name FROM sqlite_master WHERE type='trigger' AND name IN (" +
+        "'orchestrator_task_registry_linkages_no_update'," +
+        "'orchestrator_task_registry_linkages_no_delete')",
+    ).toArray();
+    const registryLinkageIntegrity = registryLinkageTriggers.length === 2;
     const membershipFenceTriggers = sql.exec(
       "SELECT name FROM sqlite_master WHERE type='trigger' AND name IN (" +
         "'orchestrator_membership_authorization_fences_no_delete'," +
@@ -2153,10 +2160,10 @@ export class OrchestratorLedger extends DurableObject {
     ].every(column => completionReceiptColumns.has(column));
     return {
       ok: Number(result.ok) === 1 && requiredTablesOk && reconciliationIndexOk &&
-        admissionKeysetIntegrity && completionReviewChallengeNonce && completionReviewReceipts &&
+        admissionKeysetIntegrity && registryLinkageIntegrity && completionReviewChallengeNonce && completionReviewReceipts &&
         membershipFenceIntegrity && leaseRenewalReceiptIntegrity &&
         provisionalCompletionAuthorizationIntegrity && reviewerProvenanceIntegrity,
-      schemaVersion: 29,
+      schemaVersion: 30,
       storage: {
         requiredTables: requiredTablesOk,
         completionReviewLeases,

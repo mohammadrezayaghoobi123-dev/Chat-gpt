@@ -197,6 +197,7 @@ describe("OrchestratorLedger Registry Claim bridge", () => {
   it("acquires the Directory Outbox Claim under Ledger authority and persists the exact linkage", async () => {
     const { ledger, harness } = await setupLedger("registry-claim-bridge-success");
     const result = await ledger.claimPendingRegistryAdmissions({ limit: 10, leaseMs: 120000 });
+    expect(result.rejectedAdmissions).toEqual([]);
     expect(result).toMatchObject({ found: true, claimed: 1, rejected: 0 });
     expect(result.admissions).toHaveLength(1);
     const linked = result.admissions[0];
@@ -303,6 +304,7 @@ describe("OrchestratorLedger Registry Claim bridge", () => {
     expect(harness.claimCalls).toBe(1);
 
     const second = await ledger.claimPendingRegistryAdmissions({ limit: 10, leaseMs: 120000 });
+    expect(second.rejectedAdmissions).toEqual([]);
     expect(second).toMatchObject({ found: true, claimed: 1, rejected: 0 });
     expect(harness.claimCalls).toBe(1);
   });

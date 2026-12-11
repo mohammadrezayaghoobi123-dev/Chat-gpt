@@ -568,7 +568,7 @@ async function validateLedgerAdmissionResult(result, intent, expected, grant) {
   };
 }
 
-async function resolveRegistryAdmissionClaim(ledger, intent, nowMs) {
+async function resolveRegistryAdmissionClaim(ledger, intent) {
   if (typeof ledger?.claimPendingRegistryAdmissions !== "function") {
     return { valid: false, retryable: true, code: "REGISTRY_CLAIM_BRIDGE_UNAVAILABLE" };
   }
@@ -659,7 +659,7 @@ async function processIntent(queue, intent, env) {
         taskDigest,
         inputHash: intent.inputHash,
       });
-      const claim = await resolveRegistryAdmissionClaim(ledger, intent, Date.now());
+      const claim = await resolveRegistryAdmissionClaim(ledger, intent);
       if (!claim.valid) {
         await queue.release(intent.intentId, intent.leaseToken, {
           retryable: claim.retryable,

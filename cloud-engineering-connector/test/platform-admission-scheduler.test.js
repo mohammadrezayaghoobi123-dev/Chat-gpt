@@ -68,13 +68,13 @@ function noRegistryClaimResult() {
   };
 }
 
-async function registryAdmissionFor(task, nowMs = Date.now()) {
+async function registryAdmissionFor(task, nowMs = Date.now(), expiredLease = false) {
   const linkage = {
     admissionId: "pa-" + "a".repeat(64),
     attemptNumber: 1,
     claimAssertionJti: "claim-jti-scheduler-registry",
     claimGeneration: 1,
-    claimLeaseUntil: nowMs + 60_000,
+    claimLeaseUntil: expiredLease ? nowMs - 1_000 : nowMs + 60_000,
     claimPrincipal: "orchestrator-ledger",
     claimRequestId: "claim-request-scheduler-registry",
     environment: "staging",
@@ -405,7 +405,7 @@ test("only scheduled handler mints PSA1, obtains Directory Receipt, issues Grant
 test("claims the exact Registry admission, reserves it with Ed25519, then binds the same digest through Task Admission", async () => {
   const fixture = await schedulerSigningFixture();
   const queue = makeQueueStub({ intent: fixture.admissionIntent });
-  const registryAdmission = await registryAdmissionFor(fixture.task);
+  const registryAdmission = await registryAdmissionFor(fixture.task, Date.now(), true);
   const { registryLinkageDigest, ...linkage } = registryAdmission;
   const order = [];
   let claimRequest;
@@ -501,12 +501,11 @@ test("claims the exact Registry admission, reserves it with Ed25519, then binds 
           );
           assert.equal(verified.claims.operation, "issueTaskAdmission");
           return Response.json({
-            reserved: true, replay: false, admissionId: body.expected.admissionId,
+            reserved: true, replay: true, admissionId: body.expected.admissionId,
             tenantId: fixture.task.tenantId, operationId: linkage.operationId,
             outboxId: linkage.outboxId, attemptNumber: linkage.attemptNumber,
             registryAcceptanceReceiptDigest: linkage.registryAcceptanceReceiptDigest,
             registryLinkageDigest, claimGeneration: linkage.claimGeneration,
-            keyId: "reservation-key-test", keysetVersion: 1,
           }, { status: 201 });
         }
         assert.equal(url.pathname, "/internal/v1/authorize");
@@ -555,6 +554,7 @@ test("claims the exact Registry admission, reserves it with Ed25519, then binds 
   });
   assert.equal(reservationRequest.expected.admissionId, registryAdmission.admissionId);
   assert.equal(reservationRequest.expected.registryLinkageDigest, registryLinkageDigest);
+  assert.ok(registryAdmission.claimLeaseUntil < Date.now());
   assert.equal(directoryExpected.expected.registryLinkageDigest, registryLinkageDigest);
   assert.equal(signerRequest.expected.registryLinkageDigest, registryLinkageDigest);
   assert.equal(ledgerCalls.length, 1);

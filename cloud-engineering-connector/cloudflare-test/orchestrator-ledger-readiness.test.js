@@ -14,7 +14,7 @@ describe("OrchestratorLedger readiness and integrity diagnostics", () => {
       const result = instance.ping();
 
       expect(result.ok).toBe(true);
-      expect(result.schemaVersion).toBe(30);
+      expect(result.schemaVersion).toBe(31);
       expect(result.storage.requiredTables).toBe(true);
       expect(result.storage.registryClaimIntegrity).toBe(true);
       expect(result.storage.registryClaimAuditIntegrity).toBe(true);
@@ -124,7 +124,7 @@ it("applies the v22 completion-review request migration idempotently and exposes
     expect(migrationRows).toHaveLength(1);
     expect(tableRows).toHaveLength(1);
     expect(triggerRows).toHaveLength(2);
-    expect(instance.ping().schemaVersion).toBe(30);
+    expect(instance.ping().schemaVersion).toBe(31);
     expect(instance.ping().storage.requiredTables).toBe(true);
     expect(instance.ping().storage.completionReviewReceipts).toBe(true);
   });
@@ -168,7 +168,7 @@ it("applies schema v24 immutable completion-review receipt migration idempotentl
     expect(triggerRows).toHaveLength(3);
     expect(instance.ping()).toMatchObject({
       ok: true,
-      schemaVersion: 30,
+      schemaVersion: 31,
       storage: {
         completionReviewReceipts: true,
         completionReviewLeases: true,
@@ -338,8 +338,43 @@ it("applies schema v30 Registry Claim intent and receipt storage idempotently wi
     expect(triggers).toHaveLength(8);
     expect(instance.ping()).toMatchObject({
       ok: true,
-      schemaVersion: 30,
+      schemaVersion: 31,
       storage: { requiredTables: true, registryClaimIntegrity: true, registryClaimAuditIntegrity: true },
+    });
+  });
+});
+
+it("upgrades the v30 Registry Claim guard so claims can precede Task Admission", async () => {
+  const ledger = ledgerFor("readiness-v31-registry-claim-before-task-admission");
+  await runInDurableObject(ledger, async instance => {
+    const sql = instance.ctx.storage.sql;
+    sql.exec("DELETE FROM orchestrator_schema_migrations WHERE version = 31");
+    sql.exec("DROP TRIGGER IF EXISTS orchestrator_registry_claim_intents_insert_guard");
+    sql.exec(`
+      CREATE TRIGGER orchestrator_registry_claim_intents_insert_guard
+      BEFORE INSERT ON orchestrator_registry_claim_intents
+      WHEN NOT EXISTS (
+        SELECT 1 FROM orchestrator_tasks t
+        INNER JOIN orchestrator_task_admission_receipts a
+          ON a.task_id=t.task_id AND a.tenant_id=t.tenant_id AND a.project_id=t.project_id
+        WHERE t.task_id=NEW.task_id AND t.tenant_id=NEW.tenant_id AND t.project_id=NEW.project_id
+      )
+      BEGIN SELECT RAISE(ABORT, 'REGISTRY_CLAIM_INTENT_REQUIRES_ADMITTED_TASK'); END
+    `);
+    instance.ensureSchema();
+    const marker = sql.exec(
+      "SELECT version FROM orchestrator_schema_migrations WHERE version = 31",
+    ).toArray();
+    const trigger = sql.exec(
+      "SELECT sql FROM sqlite_master WHERE type='trigger' AND name='orchestrator_registry_claim_intents_insert_guard'",
+    ).one().sql;
+    expect(marker).toHaveLength(1);
+    expect(trigger).toContain("pa-");
+    expect(trigger).not.toContain("orchestrator_task_admission_receipts");
+    expect(instance.ping()).toMatchObject({
+      ok: true,
+      schemaVersion: 31,
+      storage: { registryClaimIntegrity: true },
     });
   });
 });

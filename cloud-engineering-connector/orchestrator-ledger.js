@@ -33,13 +33,8 @@ const REGISTRY_CLAIM_TRIGGER_DEFINITIONS = Object.freeze({
     BEGIN SELECT RAISE(ABORT, 'REGISTRY_CLAIM_INTENT_CONFLICT'); END`,
   orchestrator_registry_claim_intents_insert_guard: `CREATE TRIGGER IF NOT EXISTS orchestrator_registry_claim_intents_insert_guard
     BEFORE INSERT ON orchestrator_registry_claim_intents
-    WHEN NOT EXISTS (
-      SELECT 1 FROM orchestrator_tasks t
-      INNER JOIN orchestrator_task_admission_receipts a
-        ON a.task_id=t.task_id AND a.tenant_id=t.tenant_id AND a.project_id=t.project_id
-      WHERE t.task_id=NEW.task_id AND t.tenant_id=NEW.tenant_id AND t.project_id=NEW.project_id
-    )
-    BEGIN SELECT RAISE(ABORT, 'REGISTRY_CLAIM_INTENT_REQUIRES_ADMITTED_TASK'); END`,
+    WHEN NEW.admission_id <> ('pa-' || substr(NEW.operation_id, 4))
+    BEGIN SELECT RAISE(ABORT, 'REGISTRY_CLAIM_INTENT_ADMISSION_OPERATION_MISMATCH'); END`,
   orchestrator_registry_claim_receipts_no_update: `CREATE TRIGGER IF NOT EXISTS orchestrator_registry_claim_receipts_no_update
     BEFORE UPDATE ON orchestrator_registry_claim_receipts
     BEGIN SELECT RAISE(ABORT, 'REGISTRY_CLAIM_RECEIPT_IMMUTABLE'); END`,
@@ -2202,8 +2197,7 @@ export class OrchestratorLedger extends DurableObject {
       const intentColumns = new Set(sql.exec("PRAGMA table_info(orchestrator_registry_claim_intents)").toArray().map(row => row.name));
       const receiptColumns = new Set(sql.exec("PRAGMA table_info(orchestrator_registry_claim_receipts)").toArray().map(row => row.name));
       if (!requiredIntentColumns.every(name => intentColumns.has(name)) ||
-          !requiredReceiptColumns.every(name => receiptColumns.has(name)) ||
-          !hasExpectedRegistryClaimTriggers(sql)) {
+          !requiredReceiptColumns.every(name => receiptColumns.has(name))) {
         throw fail("Ledger schema version 30 Registry Claim tables or immutable triggers are incomplete.", "LEDGER_SCHEMA_CORRUPT");
       }
       sql.exec(
@@ -2211,6 +2205,30 @@ export class OrchestratorLedger extends DurableObject {
         Date.now(),
         "Persist immutable Ledger-owned Registry Claim intents and verified Directory linkage receipts",
       );
+    });
+
+    // Schema v31: replace the v30 trigger that accidentally required an
+    // already-admitted Task. Registry Claim is Phase A and must happen before
+    // the Task Admission grant/Task row is created. The replacement trigger
+    // binds the canonical Registry admission ID to its operation ID.
+    this.ctx.storage.transactionSync(() => {
+      const applied = sql.exec(
+        "SELECT 1 FROM orchestrator_schema_migrations WHERE version = 31",
+      ).toArray().length > 0;
+      if (!applied) {
+        sql.exec("DROP TRIGGER IF EXISTS orchestrator_registry_claim_intents_insert_guard");
+        sql.exec(REGISTRY_CLAIM_TRIGGER_DEFINITIONS.orchestrator_registry_claim_intents_insert_guard);
+        if (!hasExpectedRegistryClaimTriggers(sql)) {
+          throw fail("Ledger schema version 31 Registry Claim trigger integrity check failed.", "LEDGER_SCHEMA_CORRUPT");
+        }
+        sql.exec(
+          "INSERT INTO orchestrator_schema_migrations (version, applied_at, description) VALUES (31, ?, ?)",
+          Date.now(),
+          "Allow Ledger-owned Registry Claims before Task Admission; bind admission ID to operation ID",
+        );
+      } else if (!hasExpectedRegistryClaimTriggers(sql)) {
+        throw fail("Ledger schema version 31 Registry Claim trigger integrity check failed.", "LEDGER_SCHEMA_CORRUPT");
+      }
     });
   }
 
@@ -2282,23 +2300,9 @@ export class OrchestratorLedger extends DurableObject {
           continue;
         }
 
-        const taskRow = sql.exec(
-          "SELECT task_id, tenant_id, project_id, task_json FROM orchestrator_tasks WHERE task_id=? AND tenant_id=? AND project_id=?",
-          candidate.taskId, candidate.tenantId, candidate.projectId,
-        ).toArray()[0] ?? null;
-        const taskAdmission = sql.exec(
-          "SELECT admission_id, task_id, tenant_id, project_id FROM orchestrator_task_admission_receipts WHERE task_id=? AND tenant_id=? AND project_id=?",
-          candidate.taskId, candidate.tenantId, candidate.projectId,
-        ).toArray()[0] ?? null;
-        let taskProjection = null;
-        try { taskProjection = taskRow ? JSON.parse(taskRow.task_json) : null; } catch { taskProjection = null; }
-        if (!taskRow || !taskAdmission || !taskProjection ||
-            taskProjection.taskId !== candidate.taskId ||
-            taskProjection.tenantId !== candidate.tenantId ||
-            taskProjection.projectId !== candidate.projectId) {
-          rejectedAdmissions.push({ admissionId: candidate.admissionId, reason: "LEDGER_TASK_ADMISSION_NOT_FOUND" });
-          continue;
-        }
+        // Registry Claim must precede Task Admission. The immutable Registry
+        // root and Directory operation receipt, not a pre-existing Task row,
+        // authorize this Ledger-owned claim intent.
 
         const directory = createTenantDirectoryAdapters(directoryNamespace, candidate.tenantId);
         const operationReceipt = await directory.registryOperationReceiptStore.get({
@@ -2701,7 +2705,7 @@ export class OrchestratorLedger extends DurableObject {
         membershipFenceIntegrity && leaseRenewalReceiptIntegrity &&
         provisionalCompletionAuthorizationIntegrity && reviewerProvenanceIntegrity &&
         registryClaimIntegrity && registryClaimAuditIntegrity,
-      schemaVersion: 30,
+      schemaVersion: 31,
       storage: {
         requiredTables: requiredTablesOk,
         completionReviewLeases,

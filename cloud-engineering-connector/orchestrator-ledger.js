@@ -3652,8 +3652,8 @@ export class OrchestratorLedger extends DurableObject {
           policyRuleResourceDigest: decoded.claims.policyRuleResourceDigest,
           policyDecisionId: decoded.claims.policyDecisionId,
           admissionId: decoded.claims.admissionId,
-          ...(verifiedRegistryLinkageDigest !== undefined
-            ? { registryLinkageDigest: verifiedRegistryLinkageDigest }
+          ...(decoded.claims.registryLinkageDigest !== undefined
+            ? { registryLinkageDigest: decoded.claims.registryLinkageDigest }
             : {}),
           requestDigest,
           schedulerAssertionDigest,

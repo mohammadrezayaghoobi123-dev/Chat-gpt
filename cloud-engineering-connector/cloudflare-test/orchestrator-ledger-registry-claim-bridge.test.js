@@ -116,6 +116,9 @@ function makeDirectoryHarness(candidate, { contextMode = "valid", claimResult = 
   };
   return {
     outboxId, claimRequestId, receipt, directoryStub,
+    expireContext() {
+      if (context) context = { ...context, valid: false, claimLeaseUntil: Date.now() - 1 };
+    },
     get claimCalls() { return claimCalls; },
     get contextCalls() { return contextCalls; },
   };
@@ -157,6 +160,21 @@ async function setupLedger(name, candidate = candidateBase, options = {}) {
     };
   });
   return { ledger, harness };
+}
+
+async function tamperPersistedEvidence(ledger, tableName, updateSql, ...params) {
+  await runInDurableObject(ledger, instance => {
+    const sql = instance.ctx.storage.sql;
+    const triggers = sql.exec(
+      "SELECT name FROM sqlite_master WHERE type='trigger' AND tbl_name=?",
+      tableName,
+    ).toArray();
+    for (const trigger of triggers) {
+      const safeName = String(trigger.name).replace(/"/g, '""');
+      sql.exec('DROP TRIGGER IF EXISTS "' + safeName + '"');
+    }
+    sql.exec(updateSql, ...params);
+  });
 }
 
 describe("OrchestratorLedger Registry Claim bridge", () => {
@@ -314,6 +332,35 @@ describe("OrchestratorLedger Registry Claim bridge", () => {
     expect(taskState).toEqual({ tasks: 0, taskAdmissionReceipts: 0 });
   });
 
+  it("replays the immutable Ledger linkage after the Directory Claim lease expires", async () => {
+    const { ledger, harness } = await setupLedger(
+      "registry-claim-bridge-expired-replay",
+      candidateBase,
+    );
+    const first = await ledger.claimPendingRegistryAdmissions({ limit: 10, leaseMs: 120000 });
+    expect(first).toMatchObject({ found: true, claimed: 1, rejected: 0 });
+    expect(harness.claimCalls).toBe(1);
+    const contextReadsBeforeReplay = harness.contextCalls;
+
+    harness.expireContext();
+    const replay = await ledger.claimPendingRegistryAdmissions({ limit: 10, leaseMs: 120000 });
+    expect(replay).toMatchObject({ found: true, claimed: 1, rejected: 0 });
+    expect(replay.rejectedAdmissions).toEqual([]);
+    expect(replay.admissions[0].registryLinkageDigest).toBe(first.admissions[0].registryLinkageDigest);
+    expect(harness.claimCalls).toBe(1);
+    expect(harness.contextCalls).toBe(contextReadsBeforeReplay);
+    const persisted = await runInDurableObject(ledger, instance => ({
+      claims: Number(instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_registry_claim_receipts",
+      ).one().count),
+      audits: Number(instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_audit_events WHERE tenant_id=? AND project_id=?",
+        candidateBase.tenantId, candidateBase.projectId,
+      ).one().count),
+    }));
+    expect(persisted).toEqual({ claims: 1, audits: 1 });
+  });
+
   it("rejects malformed input before contacting either external boundary", async () => {
     const { ledger, harness } = await setupLedger("registry-claim-bridge-invalid-input");
     const result = await ledger.claimPendingRegistryAdmissions({ limit: 101, leaseMs: 120000 });
@@ -401,4 +448,55 @@ describe("OrchestratorLedger Registry Claim bridge", () => {
     expect(countsAfterRetry).toEqual(persisted);
   });
 
+  it.each([
+    [
+      "linkage JSON",
+      "orchestrator_registry_claim_receipts",
+      "UPDATE orchestrator_registry_claim_receipts SET linkage_json=? WHERE admission_id=?",
+      ["{}", candidateBase.admissionId],
+      "SELECT linkage_json FROM orchestrator_registry_claim_receipts WHERE admission_id=?",
+      [candidateBase.admissionId],
+      "linkage_json",
+      "{}",
+    ],
+    [
+      "Audit event hash",
+      "orchestrator_audit_events",
+      "UPDATE orchestrator_audit_events SET event_hash=? WHERE event_id=(SELECT audit_event_id FROM orchestrator_registry_claim_receipts WHERE admission_id=?)",
+      ["0".repeat(64), candidateBase.admissionId],
+      "SELECT a.event_hash FROM orchestrator_audit_events a INNER JOIN orchestrator_registry_claim_receipts r ON r.audit_event_id=a.event_id WHERE r.admission_id=?",
+      [candidateBase.admissionId],
+      "event_hash",
+      "0".repeat(64),
+    ],
+    [
+      "Audit details",
+      "orchestrator_audit_events",
+      "UPDATE orchestrator_audit_events SET details_json=? WHERE event_id=(SELECT audit_event_id FROM orchestrator_registry_claim_receipts WHERE admission_id=?)",
+      ["{}", candidateBase.admissionId],
+      "SELECT a.details_json FROM orchestrator_audit_events a INNER JOIN orchestrator_registry_claim_receipts r ON r.audit_event_id=a.event_id WHERE r.admission_id=?",
+      [candidateBase.admissionId],
+      "details_json",
+      "{}",
+    ],
+  ])("fails closed when persisted %s is tampered after commit", async (
+    label, tableName, updateSql, updateParams, readSql, readParams, readColumn, expectedStored,
+  ) => {
+    const { ledger, harness } = await setupLedger("registry-claim-bridge-tampered-" + label.toLowerCase().replaceAll(" ", "-"));
+    const first = await ledger.claimPendingRegistryAdmissions({ limit: 10, leaseMs: 120000 });
+    expect(first).toMatchObject({ found: true, claimed: 1, rejected: 0 });
+    await tamperPersistedEvidence(ledger, tableName, updateSql, ...updateParams);
+    const stored = await runInDurableObject(ledger, instance =>
+      instance.ctx.storage.sql.exec(readSql, ...readParams).one()[readColumn],
+    );
+    expect(stored).toBe(expectedStored);
+    const contextReads = harness.contextCalls;
+    const replay = await ledger.claimPendingRegistryAdmissions({ limit: 10, leaseMs: 120000 });
+    expect(replay).toMatchObject({ found: true, claimed: 0, rejected: 1 });
+    expect(replay.rejectedAdmissions).toEqual([
+      { admissionId: candidateBase.admissionId, reason: "LEDGER_REGISTRY_CLAIM_RECEIPT_CONFLICT" },
+    ]);
+    expect(harness.claimCalls).toBe(1);
+    expect(harness.contextCalls).toBe(contextReads);
+  });
 });

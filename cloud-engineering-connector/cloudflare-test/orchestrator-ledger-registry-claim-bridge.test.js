@@ -205,15 +205,21 @@ function makeRegistryTask(now = Date.now()) {
   };
 }
 
-async function makeRegistryTaskAdmissionFixture(task, linkage, registryLinkageDigest) {
+async function makeRegistryTaskAdmissionFixture(task, linkage, registryLinkageDigest, keyMaterial = null) {
   const now = Date.now();
   const issuedAt = Math.floor(now / 1000);
-  const pair = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
-  const privateJwk = await crypto.subtle.exportKey("jwk", pair.privateKey);
-  const publicJwk = await crypto.subtle.exportKey("jwk", pair.publicKey);
-  delete privateJwk.alg;
-  delete publicJwk.alg;
-  delete publicJwk.d;
+  let privateKeys = keyMaterial?.privateKeys;
+  let publicKeys = keyMaterial?.publicKeys;
+  if (typeof privateKeys !== "string" || typeof publicKeys !== "string") {
+    const pair = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
+    const privateJwk = await crypto.subtle.exportKey("jwk", pair.privateKey);
+    const publicJwk = await crypto.subtle.exportKey("jwk", pair.publicKey);
+    delete privateJwk.alg;
+    delete publicJwk.alg;
+    delete publicJwk.d;
+    privateKeys = JSON.stringify({ test: privateJwk });
+    publicKeys = JSON.stringify({ test: publicJwk });
+  }
   const taskDigest = await taskAdmissionDigest(task);
   const idempotencyKey = "registry-task-idempotency-" + task.taskId;
   const inputHash = "d".repeat(64);
@@ -242,7 +248,7 @@ async function makeRegistryTaskAdmissionFixture(task, linkage, registryLinkageDi
     expiresAt: issuedAt + 120,
   };
   const proofs = await createPlatformAdmissionProofFixture(claims, now);
-  const grant = await createTaskAdmissionGrant(JSON.stringify({ test: privateJwk }), "test", claims, proofs);
+  const grant = await createTaskAdmissionGrant(privateKeys, "test", claims, proofs);
   return {
     task,
     idempotencyKey,
@@ -250,7 +256,8 @@ async function makeRegistryTaskAdmissionFixture(task, linkage, registryLinkageDi
     claims,
     proofs,
     grant,
-    publicKeys: JSON.stringify({ test: publicJwk }),
+    privateKeys,
+    publicKeys,
     keyPolicy: { keysetVersion: 1, keyStatusSet: { test: { status: "active" } } },
   };
 }
@@ -714,7 +721,7 @@ describe("OrchestratorLedger Registry Claim bridge", () => {
     expect(linkageCount).toBe(1);
 
     const unlinkedFixture = await makeRegistryTaskAdmissionFixture(
-      task, { admissionId: candidateBase.admissionId }, undefined,
+      task, { admissionId: candidateBase.admissionId }, undefined, fixture,
     );
     const unlinkedReplay = await callRegistryTaskAdmission(ledger, unlinkedFixture);
     expect(unlinkedReplay).toEqual({

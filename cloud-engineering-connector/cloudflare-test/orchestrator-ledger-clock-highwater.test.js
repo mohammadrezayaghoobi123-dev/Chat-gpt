@@ -375,6 +375,7 @@ describe("OrchestratorLedger signed worker clock-skew boundaries", () => {
           schedulerAssertion: proofs.proofs.schedulerAssertion,
           directoryReceipt: proofs.proofs.directoryReceipt,
           admissionGrant: proofs.admissionGrant,
+          registryLinkage: proofs.registryLinkage,
         });
 
         if (scenario.expectedCreated) {

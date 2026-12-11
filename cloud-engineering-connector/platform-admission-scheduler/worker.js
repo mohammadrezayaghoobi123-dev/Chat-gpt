@@ -28,6 +28,53 @@ const TASK_KEYS = Object.freeze([
 ]);
 const MAX_PENDING_INTENTS = 5_000;
 const MAX_KEY_GRACE_MS = 30 * 24 * 60 * 60 * 1000;
+const compareRegistryKeys = (left, right) => left.localeCompare(right, "en");
+const REGISTRY_LINKAGE_KEYS = Object.freeze([
+  "admissionId", "attemptNumber", "claimAssertionJti", "claimGeneration", "claimLeaseUntil",
+  "claimPrincipal", "claimRequestId", "environment", "linkageVersion", "operationId",
+  "outboxId", "projectId", "registryAcceptanceReceiptDigest", "registryLinkageDigest",
+  "registryOperationDigest", "taskId", "tenantId",
+].sort(compareRegistryKeys));
+
+function hasExactKeys(value, expectedKeys) {
+  return isRecord(value) &&
+    Object.keys(value).length === expectedKeys.length &&
+    Object.keys(value).sort(compareRegistryKeys).every((key, index) => key === expectedKeys[index]);
+}
+
+function getLedger(env) {
+  const binding = env?.ORCHESTRATOR_LEDGER;
+  if (!binding || typeof binding.idFromName !== "function" || typeof binding.get !== "function") {
+    throw new Error("OrchestratorLedger binding is unavailable.");
+  }
+  const ledger = binding.get(binding.idFromName("platform-task-admission-global-v1"));
+  if (!ledger || typeof ledger.createTask !== "function") {
+    throw new Error("OrchestratorLedger admission API is unavailable.");
+  }
+  return ledger;
+}
+
+function validateRegistryLinkage(linkage, intent) {
+  return hasExactKeys(linkage, REGISTRY_LINKAGE_KEYS) &&
+    typeof linkage.operationId === "string" &&
+    linkage.admissionId === "pa-" + linkage.operationId.slice(3) &&
+    linkage.tenantId === intent.tenantId &&
+    linkage.projectId === intent.projectId &&
+    linkage.taskId === intent.taskId &&
+    (linkage.environment === "staging" || linkage.environment === "production") &&
+    linkage.linkageVersion === 1 &&
+    /^op-[a-f0-9]{64}$/.test(linkage.operationId ?? "") &&
+    typeof linkage.outboxId === "string" && IDENTIFIER.test(linkage.outboxId) &&
+    Number.isSafeInteger(linkage.attemptNumber) && linkage.attemptNumber >= 1 && linkage.attemptNumber <= 8 &&
+    linkage.claimPrincipal === "orchestrator-ledger" &&
+    typeof linkage.claimRequestId === "string" && IDENTIFIER.test(linkage.claimRequestId) &&
+    Number.isSafeInteger(linkage.claimGeneration) && linkage.claimGeneration >= 1 &&
+    typeof linkage.claimAssertionJti === "string" && IDENTIFIER.test(linkage.claimAssertionJti) &&
+    Number.isSafeInteger(linkage.claimLeaseUntil) && linkage.claimLeaseUntil >= 1 &&
+    SHA256.test(linkage.registryAcceptanceReceiptDigest ?? "") &&
+    SHA256.test(linkage.registryOperationDigest ?? "") &&
+    SHA256.test(linkage.registryLinkageDigest ?? "");
+}
 
 function parseGrantClaims(token) {
   const parts = typeof token === "string" ? token.split(".") : [];
@@ -535,6 +582,25 @@ async function validateLedgerAdmissionResult(result, intent, expected, grant) {
   };
 }
 
+function validateSchedulerIntakeRoute(request) {
+  const path = new URL(request.url).pathname;
+  if (path !== "/internal/v1/intents") return jsonError(404, "NOT_FOUND", "Route not found.");
+  if (request.method !== "POST") return jsonError(405, "METHOD_NOT_ALLOWED", "POST is required.");
+  if (!request.headers.get("content-type")?.toLowerCase().startsWith("application/json")) {
+    return jsonError(415, "UNSUPPORTED_MEDIA_TYPE", "A JSON request is required.");
+  }
+  return null;
+}
+
+async function readSchedulerIntent(request) {
+  const body = await readJsonLimited(request, MAX_JSON_BYTES);
+  if (Object.keys(body).length !== 1 || !Object.prototype.hasOwnProperty.call(body, "intent")) {
+    throw Object.assign(new Error("Invalid intent envelope."), { status: 400 });
+  }
+  validateIntent(body.intent);
+  return body;
+}
+
 async function processIntent(queue, intent, env) {
   const nowMs = Date.now();
   let expected = intent.expected;
@@ -562,7 +628,9 @@ async function processIntent(queue, intent, env) {
         taskDigest,
         inputHash: intent.inputHash,
       });
-      const admissionId = "admission-" + intent.intentId + "-" + intent.attempt;
+      // Keep the admission identity stable across bounded Scheduler retries.
+      // A reservation may already be durable even when the queue has not stored its policy proof yet.
+      const admissionId = intent.expected?.admissionId ?? "admission-" + intent.intentId;
       expected = {
         principalId: intent.principalId,
         tenantId: intent.tenantId,
@@ -575,11 +643,119 @@ async function processIntent(queue, intent, env) {
         inputHash: intent.inputHash,
         admissionId,
       };
+      const ledger = getLedger(env);
+      if (typeof ledger.claimPendingRegistryAdmissions !== "function") {
+        throw new Error("OrchestratorLedger Registry Claim API is unavailable.");
+      }
+      const taskScope = {
+        tenantId: intent.tenantId,
+        projectId: intent.projectId,
+        taskId: intent.taskId,
+      };
+      const registryClaim = await ledger.claimPendingRegistryAdmissions({
+        limit: 10,
+        leaseMs: 120000,
+        taskScope,
+      });
+      if (!isRecord(registryClaim) || registryClaim.found !== true ||
+          !Number.isSafeInteger(registryClaim.claimed) || registryClaim.claimed < 0 ||
+          !Number.isSafeInteger(registryClaim.rejected) || registryClaim.rejected < 0 ||
+          !Array.isArray(registryClaim.admissions)) {
+        const reason = isRecord(registryClaim) && typeof registryClaim.reason === "string"
+          ? registryClaim.reason : "REGISTRY_CLAIM_RESULT_INVALID";
+        const terminalReasons = new Set([
+          "INVALID_REGISTRY_CLAIM_REQUEST",
+          "REGISTRY_TASK_SCOPE_AMBIGUOUS",
+          "REGISTRY_DISCOVERY_INVALID",
+        ]);
+        if (registryClaim?.found === false && terminalReasons.has(reason)) {
+          await queue.release(intent.intentId, intent.leaseToken, {
+            retryable: false, code: reason, clearProofs: true,
+          });
+          return;
+        }
+        // Unknown, malformed, or unrecognized Ledger outcomes are never treated
+        // as an empty Registry result. Retry them through the bounded queue policy.
+        throw new Error("Registry Claim result is unavailable or malformed; retrying.");
+      }
+      if (registryClaim.rejected !== 0 ||
+          registryClaim.claimed > 1 ||
+          registryClaim.claimed !== registryClaim.admissions.length) {
+        await queue.release(intent.intentId, intent.leaseToken, {
+          retryable: false, code: "REGISTRY_CLAIM_REJECTED", clearProofs: true,
+        });
+        return;
+      }
+
+      let registryAdmission = null;
+      let registryAcceptanceReceiptDigest = null;
+      let registryClaimGeneration = null;
+      if (registryClaim.claimed === 1) {
+        const linkage = registryClaim.admissions[0];
+        if (!validateRegistryLinkage(linkage, intent)) {
+          await queue.release(intent.intentId, intent.leaseToken, {
+            retryable: false, code: "REGISTRY_CLAIM_EVIDENCE_INVALID", clearProofs: true,
+          });
+          return;
+        }
+        expected = {
+          ...expected,
+          admissionId: linkage.admissionId,
+          registryLinkageDigest: linkage.registryLinkageDigest,
+        };
+        registryAcceptanceReceiptDigest = linkage.registryAcceptanceReceiptDigest;
+        registryClaimGeneration = linkage.claimGeneration;
+        registryAdmission = {
+          operationId: linkage.operationId,
+          outboxId: linkage.outboxId,
+          attemptNumber: linkage.attemptNumber,
+          requestDigest: linkage.registryOperationDigest,
+        };
+      }
+
       schedulerAssertion = await createPlatformSchedulerAssertion(env, expected, Date.now());
       const directoryBinding = env?.DIRECTORY_POLICY_SIGNER;
       if (!directoryBinding || typeof directoryBinding.fetch !== "function") {
         throw new Error("Directory Policy Signer binding is unavailable.");
       }
+      if (registryAdmission) {
+        const reservationResponse = await directoryBinding.fetch(new Request(
+          "https://directory-signer.internal/internal/v1/reserve-registry-admission",
+          {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ expected, schedulerAssertion, registryAdmission }),
+          },
+        ));
+        if (!reservationResponse.ok) {
+          const error = await reservationResponse.json().catch(() => null);
+          const status = reservationResponse.status;
+          if ([400, 401, 403, 409].includes(status)) {
+            await queue.release(intent.intentId, intent.leaseToken, {
+              retryable: false,
+              code: error?.error?.code ?? "REGISTRY_RESERVATION_REJECTED",
+              clearProofs: true,
+            });
+            return;
+          }
+          throw new Error("Directory Registry Reservation service is unavailable.");
+        }
+        const reservation = await reservationResponse.json();
+        if (!isRecord(reservation) || reservation.reserved !== true ||
+            reservation.admissionId !== expected.admissionId ||
+            reservation.tenantId !== expected.tenantId ||
+            reservation.operationId !== registryAdmission.operationId ||
+            reservation.outboxId !== registryAdmission.outboxId ||
+            reservation.attemptNumber !== registryAdmission.attemptNumber ||
+            reservation.registryOperationDigest !== registryAdmission.requestDigest ||
+            reservation.registryLinkageDigest !== expected.registryLinkageDigest ||
+            reservation.registryAcceptanceReceiptDigest !== registryAcceptanceReceiptDigest ||
+            reservation.claimGeneration !== registryClaimGeneration ||
+            typeof reservation.keyId !== "string" || !IDENTIFIER.test(reservation.keyId)) {
+          throw new Error("Directory Registry Reservation response is invalid.");
+        }
+      }
+
       const directoryResponse = await directoryBinding.fetch(new Request(
         "https://directory-signer.internal/internal/v1/authorize",
         {
@@ -672,12 +848,7 @@ async function processIntent(queue, intent, env) {
       nowMs: Date.now(),
     },
   );
-  const ledgerBinding = env?.ORCHESTRATOR_LEDGER;
-  if (!ledgerBinding || typeof ledgerBinding.idFromName !== "function" ||
-      typeof ledgerBinding.get !== "function") {
-    throw new Error("OrchestratorLedger binding is unavailable.");
-  }
-  const ledger = ledgerBinding.get(ledgerBinding.idFromName("platform-task-admission-global-v1"));
+  const ledger = getLedger(env);
   const result = await ledger.createTask({
     task: intent.task,
     idempotencyKey: intent.idempotencyKey,
@@ -720,19 +891,11 @@ async function processIntent(queue, intent, env) {
 
 export default {
   async fetch(request, env) {
-    const url = new URL(request.url);
-    if (url.pathname !== "/internal/v1/intents") return jsonError(404, "NOT_FOUND", "Route not found.");
-    if (request.method !== "POST") return jsonError(405, "METHOD_NOT_ALLOWED", "POST is required.");
-    if (!request.headers.get("content-type")?.toLowerCase().startsWith("application/json")) {
-      return jsonError(415, "UNSUPPORTED_MEDIA_TYPE", "A JSON request is required.");
-    }
+    const routeError = validateSchedulerIntakeRoute(request);
+    if (routeError) return routeError;
     let body;
     try {
-      body = await readJsonLimited(request, MAX_JSON_BYTES);
-      if (Object.keys(body).length !== 1 || !Object.prototype.hasOwnProperty.call(body, "intent")) {
-        throw Object.assign(new Error("Invalid intent envelope."), { status: 400 });
-      }
-      validateIntent(body.intent);
+      body = await readSchedulerIntent(request);
     } catch (error) {
       return jsonError(error?.status ?? 400, "INVALID_ADMISSION_INTENT",
         error?.status === 413 ? "Request too large." : "Intent schema is invalid.");

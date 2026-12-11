@@ -2463,25 +2463,28 @@ export class OrchestratorLedger extends DurableObject {
           let auditHashMatches = false;
           if (persistedAudit && persistedAuditDetails && expectedAuditDetails) {
             const expectedDetailsJson = serializeBounded(expectedAuditDetails, "Registry Claim audit details");
-            const computedAuditHash = await sha256Canonical({
-              eventId: persistedAudit.event_id,
-              taskId: persistedAudit.task_id,
-              actorId: persistedAudit.actor_id,
-              actorRole: persistedAudit.actor_role,
-              eventType: persistedAudit.event_type,
-              details: persistedAuditDetails,
-              occurredAt: persistedAudit.created_at,
-              previousHash: persistedAudit.previous_hash,
-            });
-            auditHashMatches =
-              persistedAudit.event_id === persistedReceipt.audit_event_id &&
-              persistedAudit.task_id === candidate.taskId &&
-              persistedAudit.actor_id === "orchestrator-ledger" &&
-              persistedAudit.actor_role === "agent" &&
-              persistedAudit.event_type === "REGISTRY_OUTBOX_CLAIMED" &&
-              persistedAudit.details_json === expectedDetailsJson &&
-              persistedAudit.event_hash === persistedReceipt.audit_event_hash &&
-              persistedAudit.event_hash === computedAuditHash;
+            const persistedAuditCreatedAt = Number(persistedAudit.created_at);
+            if (Number.isSafeInteger(persistedAuditCreatedAt) && persistedAuditCreatedAt > 0) {
+              const computedAuditHash = await sha256Canonical({
+                eventId: persistedAudit.event_id,
+                taskId: persistedAudit.task_id,
+                actorId: persistedAudit.actor_id,
+                actorRole: persistedAudit.actor_role,
+                eventType: persistedAudit.event_type,
+                details: persistedAuditDetails,
+                occurredAt: persistedAuditCreatedAt,
+                previousHash: persistedAudit.previous_hash,
+              });
+              auditHashMatches =
+                persistedAudit.event_id === persistedReceipt.audit_event_id &&
+                persistedAudit.task_id === candidate.taskId &&
+                persistedAudit.actor_id === "orchestrator-ledger" &&
+                persistedAudit.actor_role === "agent" &&
+                persistedAudit.event_type === "REGISTRY_OUTBOX_CLAIMED" &&
+                persistedAudit.details_json === expectedDetailsJson &&
+                persistedAudit.event_hash === persistedReceipt.audit_event_hash &&
+                persistedAudit.event_hash === computedAuditHash;
+            }
           }
           if (!receiptMatches || !auditHashMatches) {
             rejectedAdmissions.push({

@@ -2844,6 +2844,7 @@ export class TenantDirectory extends DurableObject {
           attemptNumber: registryLinkage.attemptNumber,
           admissionId: registryLinkage.admissionId,
           claimRequestId: registryLinkage.claimRequestId,
+          claimPrincipal: registryLinkage.claimPrincipal,
           claimGeneration: registryLinkage.claimGeneration,
           claimAssertionJti: registryLinkage.claimAssertionJti,
           claimLeaseUntil: registryLinkage.claimLeaseUntil,

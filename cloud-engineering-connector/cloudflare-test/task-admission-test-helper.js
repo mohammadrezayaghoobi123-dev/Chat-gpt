@@ -13,6 +13,31 @@ import { createPlatformAdmissionProofFixture } from "./platform-admission-proof-
 
 const admissionTestKeyMaterialByKid = new Map();
 
+export async function createTestRegistryLinkage(task, admissionId, now = Date.now()) {
+  const registryLinkage = {
+    linkageVersion: 1,
+    tenantId: task.tenantId,
+    projectId: task.projectId,
+    taskId: task.taskId,
+    environment: "staging",
+    admissionId,
+    operationId: "registry-operation-" + crypto.randomUUID(),
+    outboxId: "registry-outbox-" + crypto.randomUUID(),
+    attemptNumber: 1,
+    registryOperationDigest: "b".repeat(64),
+    registryAcceptanceReceiptDigest: "c".repeat(64),
+    claimRequestId: "registry-claim-request-" + crypto.randomUUID(),
+    claimPrincipal: "orchestrator-ledger",
+    claimGeneration: 1,
+    claimAssertionJti: "registry-claim-jti-" + crypto.randomUUID(),
+    claimLeaseUntil: now + 60_000,
+  };
+  return {
+    registryLinkage,
+    registryLinkageDigest: await taskRegistryLinkageDigest(registryLinkage),
+  };
+}
+
 async function admissionTestKeyMaterial(kid) {
   let pending = admissionTestKeyMaterialByKid.get(kid);
   if (!pending) {
@@ -204,25 +229,9 @@ export async function createTaskAdmissionProofs(instance, {
 
   const issuedAt = Math.floor(now / 1000);
   const admissionId = "admission-" + crypto.randomUUID();
-  const registryLinkage = {
-    linkageVersion: 1,
-    tenantId: task.tenantId,
-    projectId: task.projectId,
-    taskId: task.taskId,
-    environment: "staging",
-    admissionId,
-    operationId: "registry-operation-" + crypto.randomUUID(),
-    outboxId: "registry-outbox-" + crypto.randomUUID(),
-    attemptNumber: 1,
-    registryOperationDigest: "b".repeat(64),
-    registryAcceptanceReceiptDigest: "c".repeat(64),
-    claimRequestId: "registry-claim-request-" + crypto.randomUUID(),
-    claimPrincipal: "orchestrator-ledger",
-    claimGeneration: 1,
-    claimAssertionJti: "registry-claim-jti-" + crypto.randomUUID(),
-    claimLeaseUntil: now + 60_000,
-  };
-  const registryLinkageDigest = await taskRegistryLinkageDigest(registryLinkage);
+  const { registryLinkage, registryLinkageDigest } = await createTestRegistryLinkage(
+    task, "admission-" + crypto.randomUUID(), now,
+  );
   const claims = {
     principalId: effectivePrincipalId,
     tenantId: task.tenantId,

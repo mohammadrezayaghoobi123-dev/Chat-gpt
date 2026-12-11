@@ -2646,6 +2646,10 @@ export class TenantDirectory extends DurableObject {
       "SELECT * FROM tenant_directory_registry_operation_claim_events WHERE outbox_id=? AND claim_generation=?",
       outbox.outbox_id, outbox.claim_generation,
     ).toArray()[0] ?? null : null;
+    const reservationRow = outbox ? sql.exec(
+      "SELECT * FROM tenant_directory_registry_admission_reservations WHERE outbox_id=?",
+      outbox.outbox_id,
+    ).toArray()[0] ?? null : null;
 
     const expectedAuditDetails = attempt ? {
       operationId,
@@ -2657,7 +2661,7 @@ export class TenantDirectory extends DurableObject {
       permitJti: attempt.permit_jti,
       requestDigest,
     } : null;
-    const valid = Boolean(
+    const acceptanceValid = Boolean(
       root.tenant_id === tenantId &&
       root.environment === environment &&
       root.request_digest === requestDigest &&
@@ -2698,7 +2702,7 @@ export class TenantDirectory extends DurableObject {
       scopeLock?.operation_id === operationId
     );
 
-    const acceptanceReceipt = valid ? {
+    const acceptanceReceipt = acceptanceValid ? {
       receiptVersion: 1,
       tenantId,
       environment,
@@ -2722,6 +2726,41 @@ export class TenantDirectory extends DurableObject {
     const acceptanceReceiptDigest = acceptanceReceipt
       ? await sha256Canonical(acceptanceReceipt)
       : null;
+    let valid = acceptanceValid;
+    let admissionReservation = null;
+    if (reservationRow) {
+      try {
+        const linkage = JSON.parse(reservationRow.linkage_json);
+        const linkageDigest = await sha256Canonical(linkage);
+        if (linkageDigest !== reservationRow.registry_linkage_digest ||
+            linkage.admissionId !== reservationRow.admission_id ||
+            linkage.tenantId !== reservationRow.tenant_id ||
+            linkage.environment !== reservationRow.environment ||
+            linkage.operationId !== reservationRow.operation_id ||
+            linkage.outboxId !== reservationRow.outbox_id ||
+            linkage.attemptNumber !== Number(reservationRow.attempt_number) ||
+            linkage.registryOperationDigest !== reservationRow.request_digest ||
+            linkage.registryAcceptanceReceiptDigest !== reservationRow.acceptance_receipt_digest ||
+            linkage.claimRequestId !== reservationRow.claim_request_id ||
+            linkage.claimPrincipal !== reservationRow.claim_principal ||
+            linkage.claimAssertionJti !== reservationRow.claim_assertion_jti ||
+            linkage.claimGeneration !== Number(reservationRow.claim_generation) ||
+            linkage.claimLeaseUntil !== Number(reservationRow.claim_lease_until) ||
+            reservationRow.acceptance_receipt_digest !== acceptanceReceiptDigest) {
+          valid = false;
+        } else {
+          admissionReservation = {
+            admissionId: reservationRow.admission_id,
+            registryLinkageDigest: reservationRow.registry_linkage_digest,
+            claimGeneration: Number(reservationRow.claim_generation),
+            createdAt: Number(reservationRow.created_at),
+            registryLinkage: linkage,
+          };
+        }
+      } catch {
+        valid = false;
+      }
+    }
 
     return {
       found: true,
@@ -2757,6 +2796,7 @@ export class TenantDirectory extends DurableObject {
         claimEventId: claimEvent.claim_event_id,
         provenanceStatus: claimEvent.provenance_status,
       } : null,
+      admissionReservation,
       sourceLedgerReceiptDigest: null,
     };
   }

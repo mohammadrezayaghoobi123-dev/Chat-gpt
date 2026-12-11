@@ -421,6 +421,10 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
         "0".repeat(64), fixture.claims.admissionId,
       )).toThrow();
       expect(() => instance.ctx.storage.sql.exec(
+        "UPDATE orchestrator_task_admission_receipts SET registry_linkage_digest = ? WHERE admission_id = ?",
+        "e".repeat(64), fixture.claims.admissionId,
+      )).toThrow();
+      expect(() => instance.ctx.storage.sql.exec(
         "DELETE FROM orchestrator_task_admission_receipts WHERE admission_id = ?",
         fixture.claims.admissionId,
       )).toThrow();

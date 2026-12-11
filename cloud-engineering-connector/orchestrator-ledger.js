@@ -2511,6 +2511,16 @@ export class OrchestratorLedger extends DurableObject {
     const reconciliationIndexOk = hasExpectedReconciliationIndex(this.ctx.storage.sql);
     const admissionKeysetIntegrity =
       hasExpectedAdmissionKeysetTable(sql) && hasExpectedAdmissionKeysetTriggers(sql);
+    const registryClaimTriggers = sql.exec(
+      "SELECT name FROM sqlite_master WHERE type='trigger' AND name IN (" +
+        "'orchestrator_registry_claim_intents_no_update'," +
+        "'orchestrator_registry_claim_intents_no_delete'," +
+        "'orchestrator_registry_claim_intents_no_replace'," +
+        "'orchestrator_registry_claim_receipts_no_update'," +
+        "'orchestrator_registry_claim_receipts_no_delete'," +
+        "'orchestrator_registry_claim_receipts_no_replace')",
+    ).toArray();
+    const registryClaimIntegrity = registryClaimTriggers.length === 6;
     const membershipFenceTriggers = sql.exec(
       "SELECT name FROM sqlite_master WHERE type='trigger' AND name IN (" +
         "'orchestrator_membership_authorization_fences_no_delete'," +
@@ -2553,7 +2563,8 @@ export class OrchestratorLedger extends DurableObject {
       ok: Number(result.ok) === 1 && requiredTablesOk && reconciliationIndexOk &&
         admissionKeysetIntegrity && completionReviewChallengeNonce && completionReviewReceipts &&
         membershipFenceIntegrity && leaseRenewalReceiptIntegrity &&
-        provisionalCompletionAuthorizationIntegrity && reviewerProvenanceIntegrity,
+        provisionalCompletionAuthorizationIntegrity && reviewerProvenanceIntegrity &&
+        registryClaimIntegrity,
       schemaVersion: 30,
       storage: {
         requiredTables: requiredTablesOk,
@@ -2569,6 +2580,7 @@ export class OrchestratorLedger extends DurableObject {
         completionReviewChallengeNonce,
         reconciliationIndex: reconciliationIndexOk,
         admissionKeysetIntegrity,
+        registryClaimIntegrity,
       },
     };
   }

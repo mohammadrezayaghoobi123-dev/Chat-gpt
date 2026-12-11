@@ -17,21 +17,21 @@ const CLAIM_KEYS = Object.freeze([
   "action", "admissionId", "aud", "directoryReceiptDigest", "exp", "iat",
   "idempotencyKeyDigest", "inputHash", "iss", "jti", "membershipId",
   "membershipVersion", "policyDecisionId", "policyRuleResourceDigest",
-  "policyRuleVersion", "policyScopeEpoch", "projectId", "registryLinkageDigest", "requestDigest",
+  "policyRuleVersion", "policyScopeEpoch", "projectId", "requestDigest",
   "resourceDigest", "schedulerAssertionDigest", "signerKeysetVersion", "sub", "taskDigest",
   "taskId", "tenantId", "v",
 ]);
 
 const SCHEDULER_PROOF_KEYS = Object.freeze([
   "admissionId", "aud", "exp", "iat", "iss", "jti", "operation",
-  "projectId", "registryLinkageDigest", "requestDigest", "sub", "taskId", "tenantId", "v",
+  "projectId", "requestDigest", "sub", "taskId", "tenantId", "v",
 ]);
 const DIRECTORY_PROOF_KEYS = Object.freeze([
   "action", "aud", "decision", "exp", "iat", "iss", "jti",
   "membershipId", "membershipVersion", "policyDecisionId",
   "policyRuleResourceDigest", "policyRuleVersion", "policyScopeEpoch",
   "principalId", "projectId",
-  "registryLinkageDigest", "requestDigest", "resourceDigest", "taskDigest", "tenantId", "v",
+  "requestDigest", "resourceDigest", "taskDigest", "tenantId", "v",
 ]);
 
 // Match Array.prototype.sort()'s default UTF-16 code-unit ordering so

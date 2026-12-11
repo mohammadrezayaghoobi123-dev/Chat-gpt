@@ -28,17 +28,18 @@ const TASK_KEYS = Object.freeze([
 ]);
 const MAX_PENDING_INTENTS = 5_000;
 const MAX_KEY_GRACE_MS = 30 * 24 * 60 * 60 * 1000;
+const compareRegistryKeys = (left, right) => left.localeCompare(right, "en");
 const REGISTRY_LINKAGE_KEYS = Object.freeze([
   "admissionId", "attemptNumber", "claimAssertionJti", "claimGeneration", "claimLeaseUntil",
   "claimPrincipal", "claimRequestId", "environment", "linkageVersion", "operationId",
   "outboxId", "projectId", "registryAcceptanceReceiptDigest", "registryLinkageDigest",
   "registryOperationDigest", "taskId", "tenantId",
-].sort());
+].sort(compareRegistryKeys));
 
 function hasExactKeys(value, expectedKeys) {
   return isRecord(value) &&
     Object.keys(value).length === expectedKeys.length &&
-    Object.keys(value).sort().every((key, index) => key === expectedKeys[index]);
+    Object.keys(value).sort(compareRegistryKeys).every((key, index) => key === expectedKeys[index]);
 }
 
 function getLedger(env) {
@@ -580,6 +581,25 @@ async function validateLedgerAdmissionResult(result, intent, expected, grant) {
   };
 }
 
+function validateSchedulerIntakeRoute(request) {
+  const path = new URL(request.url).pathname;
+  if (path !== "/internal/v1/intents") return jsonError(404, "NOT_FOUND", "Route not found.");
+  if (request.method !== "POST") return jsonError(405, "METHOD_NOT_ALLOWED", "POST is required.");
+  if (!request.headers.get("content-type")?.toLowerCase().startsWith("application/json")) {
+    return jsonError(415, "UNSUPPORTED_MEDIA_TYPE", "A JSON request is required.");
+  }
+  return null;
+}
+
+async function readSchedulerIntent(request) {
+  const body = await readJsonLimited(request, MAX_JSON_BYTES);
+  if (Object.keys(body).length !== 1 || !Object.prototype.hasOwnProperty.call(body, "intent")) {
+    throw Object.assign(new Error("Invalid intent envelope."), { status: 400 });
+  }
+  validateIntent(body.intent);
+  return body;
+}
+
 async function processIntent(queue, intent, env) {
   const nowMs = Date.now();
   let expected = intent.expected;
@@ -866,19 +886,11 @@ async function processIntent(queue, intent, env) {
 
 export default {
   async fetch(request, env) {
-    const url = new URL(request.url);
-    if (url.pathname !== "/internal/v1/intents") return jsonError(404, "NOT_FOUND", "Route not found.");
-    if (request.method !== "POST") return jsonError(405, "METHOD_NOT_ALLOWED", "POST is required.");
-    if (!request.headers.get("content-type")?.toLowerCase().startsWith("application/json")) {
-      return jsonError(415, "UNSUPPORTED_MEDIA_TYPE", "A JSON request is required.");
-    }
+    const routeError = validateSchedulerIntakeRoute(request);
+    if (routeError) return routeError;
     let body;
     try {
-      body = await readJsonLimited(request, MAX_JSON_BYTES);
-      if (Object.keys(body).length !== 1 || !Object.prototype.hasOwnProperty.call(body, "intent")) {
-        throw Object.assign(new Error("Invalid intent envelope."), { status: 400 });
-      }
-      validateIntent(body.intent);
+      body = await readSchedulerIntent(request);
     } catch (error) {
       return jsonError(error?.status ?? 400, "INVALID_ADMISSION_INTENT",
         error?.status === 413 ? "Request too large." : "Intent schema is invalid.");

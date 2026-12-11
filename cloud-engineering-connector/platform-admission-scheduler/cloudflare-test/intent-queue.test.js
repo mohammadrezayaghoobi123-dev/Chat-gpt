@@ -196,6 +196,14 @@ describe("Platform Admission durable intent queue", () => {
     });
     expect(await queue.complete(first.intentId, first.leaseToken, completion)).toBe(false);
     expect(await queue.complete(second.intentId, second.leaseToken, completion)).toBe(true);
+    const registryCompletion = {
+      ...completion,
+      registryLinkageDigest: "c".repeat(64),
+    };
+    expect(validateAdmissionCompletionEvidence(registryCompletion)).toEqual(registryCompletion);
+    expect(() => validateAdmissionCompletionEvidence({
+      ...registryCompletion, registryLinkageDigest: "not-a-sha256",
+    })).toThrow(/immutable Ledger evidence/);
     const status = await runInDurableObject(queue, instance =>
       instance.ctx.storage.sql.exec(
         "SELECT status, lease_token, grant_token, admission_receipt_digest, outbox_event_digest FROM platform_admission_intents WHERE intent_id=?",

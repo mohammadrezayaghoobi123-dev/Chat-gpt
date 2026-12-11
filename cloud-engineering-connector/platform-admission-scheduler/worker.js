@@ -733,7 +733,10 @@ async function processIntent(queue, intent, env) {
             reservation.claimGeneration !== registryAdmission.claimGeneration ||
             !KEY_ID.test(reservation.keyId ?? "") ||
             !Number.isSafeInteger(reservation.keysetVersion) || reservation.keysetVersion < 1) {
-          throw new Error("Directory Registry reservation response is invalid.");
+          await queue.release(intent.intentId, intent.leaseToken, {
+            retryable: false, code: "REGISTRY_RESERVATION_EVIDENCE_INVALID", clearProofs: true,
+          });
+          return;
         }
       }
       const directoryResponse = await directoryBinding.fetch(new Request(
@@ -766,7 +769,10 @@ async function processIntent(queue, intent, env) {
           (expected.registryLinkageDigest !== undefined &&
             directoryResult.registryLinkageDigest !== expected.registryLinkageDigest) ||
           (expected.registryLinkageDigest === undefined && directoryResult.registryLinkageDigest !== undefined)) {
-        throw new Error("Directory Policy Signer response is invalid.");
+        await queue.release(intent.intentId, intent.leaseToken, {
+          retryable: false, code: "DIRECTORY_POLICY_EVIDENCE_INVALID", clearProofs: true,
+        });
+        return;
       }
       expected = {
         ...expected,

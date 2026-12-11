@@ -3555,6 +3555,10 @@ export class OrchestratorLedger extends DurableObject {
     try {
       const decoded = decodeTaskAdmissionGrantClaims(admissionGrant);
       admissionKeyId = decoded.keyId;
+      const registryLinkageDigestFromGrant = decoded.claims.registryLinkageDigest;
+      if (registryLinkageDigestFromGrant !== undefined && !SHA256.test(registryLinkageDigestFromGrant)) {
+        throw fail("Signed Registry linkage digest is invalid.", "TASK_REGISTRY_LINKAGE_INVALID");
+      }
       if (typeof schedulerAssertion !== "string" || typeof directoryReceipt !== "string") {
         throw fail(
           "Scheduler Assertion and TenantDirectory Policy Receipt are required at the Ledger boundary.",
@@ -3585,8 +3589,8 @@ export class OrchestratorLedger extends DurableObject {
         idempotencyKeyDigest,
         inputHash,
         admissionId: decoded.claims.admissionId,
-        ...(verifiedRegistryLinkageDigest !== undefined
-          ? { registryLinkageDigest: verifiedRegistryLinkageDigest }
+        ...(registryLinkageDigestFromGrant !== undefined
+          ? { registryLinkageDigest: registryLinkageDigestFromGrant }
           : {}),
       });
       if (requestDigest !== decoded.claims.requestDigest) throw fail(
@@ -3652,8 +3656,8 @@ export class OrchestratorLedger extends DurableObject {
           policyRuleResourceDigest: decoded.claims.policyRuleResourceDigest,
           policyDecisionId: decoded.claims.policyDecisionId,
           admissionId: decoded.claims.admissionId,
-          ...(decoded.claims.registryLinkageDigest !== undefined
-            ? { registryLinkageDigest: decoded.claims.registryLinkageDigest }
+          ...(registryLinkageDigestFromGrant !== undefined
+            ? { registryLinkageDigest: registryLinkageDigestFromGrant }
             : {}),
           requestDigest,
           schedulerAssertionDigest,
@@ -3667,7 +3671,8 @@ export class OrchestratorLedger extends DurableObject {
         admissionKeysetPolicy,
       );
       if (verifiedAdmission.registryLinkageDigest !== undefined) {
-        if (!SHA256.test(verifiedAdmission.registryLinkageDigest)) {
+        if (!SHA256.test(verifiedAdmission.registryLinkageDigest) ||
+            verifiedAdmission.registryLinkageDigest !== registryLinkageDigestFromGrant) {
           throw fail("Verified Registry linkage digest is invalid.", "TASK_REGISTRY_LINKAGE_INVALID");
         }
         verifiedRegistryLinkageDigest = verifiedAdmission.registryLinkageDigest;

@@ -70,6 +70,14 @@ async function runDirectoryConflict(fixture, queue, errorCode) {
         return Response.json({ error: { code: errorCode } }, { status: 409 });
       },
     },
+    ORCHESTRATOR_LEDGER: {
+      idFromName: name => name,
+      get: name => ({
+        async getTaskRegistryAdmissionContext() {
+          return { found: false, valid: true, registryBound: false };
+        },
+      }),
+    },
   };
   await scheduler.scheduled({ type: "scheduled", scheduledTime: Date.now(), cron: "* * * * *" }, env);
 }
@@ -474,20 +482,29 @@ test("Scheduler blocks a successful Ledger response when its immutable Admission
     projectId: fixture.task.projectId, taskId: fixture.task.taskId,
     taskDigest: await taskAdmissionDigest(fixture.task), action: "task.create",
     resourceDigest: "1".repeat(64), idempotencyKeyDigest: await digest(fixture.admissionIntent.idempotencyKey),
-    inputHash: fixture.inputHash, admissionId: "admission-scheduler-test",
+    inputHash: fixture.inputHash,
+    admissionId: "admission-" + fixture.admissionIntent.intentId + "-" + fixture.admissionIntent.attempt,
     membershipId: "membership-scheduler-test", membershipVersion: 1,
     policyScopeEpoch: 1, policyRuleVersion: 1, policyRuleResourceDigest: "*",
     policyDecisionId: "policy-scheduler-test",
   };
   fixture.admissionIntent.schedulerAssertion = proof("psa1");
   fixture.admissionIntent.directoryReceipt = proof("pdr1");
-  fixture.admissionIntent.grant = "ad1.platform-key-test.e30.signature";
+  fixture.admissionIntent.grant = "ad1.platform-key-test." + encodeBase64Url(Buffer.from(JSON.stringify({
+    admissionId: fixture.admissionIntent.expected.admissionId,
+    jti: "admission-jti-scheduler-test",
+    iat: nowSeconds,
+    exp: nowSeconds + 90,
+  }))) + ".signature";
   fixture.admissionIntent.grantExpiresAt = nowSeconds + 90;
   const env = {
     ADMISSION_INTENT_QUEUE: queueBinding(queue),
     LEDGER_WORKER_ASSERTION_KEYS: JSON.stringify({ "ledger-worker-test": fixture.ledgerHmacKey }),
     LEDGER_WORKER_ASSERTION_ACTIVE_KID: "ledger-worker-test",
     ORCHESTRATOR_LEDGER: { idFromName: name => name, get: name => ({
+      async getTaskRegistryAdmissionContext() {
+        return { found: false, valid: true, registryBound: false };
+      },
       async createTask() { return { created: true, replay: false, task: fixture.task }; },
     }) },
   };
@@ -549,7 +566,12 @@ test("scheduler persists a valid Directory proof before Signer and Ledger failur
     PLATFORM_ADMISSION_SIGNER: { async fetch() { throw new Error("Signer transient failure"); } },
     LEDGER_WORKER_ASSERTION_KEYS: JSON.stringify({ "ledger-worker-test": fixture.ledgerHmacKey }),
     LEDGER_WORKER_ASSERTION_ACTIVE_KID: "ledger-worker-test",
-    ORCHESTRATOR_LEDGER: { idFromName: name => name, get: name => ({ async createTask() { ledgerCalls += 1; } }) },
+    ORCHESTRATOR_LEDGER: { idFromName: name => name, get: name => ({
+      async getTaskRegistryAdmissionContext() {
+        return { found: false, valid: true, registryBound: false };
+      },
+      async createTask() { ledgerCalls += 1; },
+    }) },
   };
   await scheduler.scheduled({ type: "scheduled", scheduledTime: Date.now() }, env);
   assert.equal(directoryCalls, 1);
@@ -583,6 +605,11 @@ test("fails closed on malformed Scheduler verify-only and revoked key metadata",
           return Response.json({ error: { code: "SHOULD_NOT_BE_CALLED" } }, { status: 500 });
         },
       },
+      ORCHESTRATOR_LEDGER: { idFromName: name => name, get: name => ({
+        async getTaskRegistryAdmissionContext() {
+          return { found: false, valid: true, registryBound: false };
+        },
+      }) },
     };
     await scheduler.scheduled({ scheduledTime: Date.now(), cron: "* * * * *" }, env);
     assert.equal(directoryCalls, 0);

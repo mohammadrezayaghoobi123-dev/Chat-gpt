@@ -2501,6 +2501,9 @@ export class OrchestratorLedger extends DurableObject {
         const linkageDigest = await taskRegistryLinkageDigest(linkage);
         const linkageJson = canonicalJson(linkage);
         const claimedAt = Date.now();
+        if (context.claimLeaseUntil <= claimedAt) {
+          throw fail("Directory Registry Claim lease expired before Ledger commit.", "DIRECTORY_CLAIM_LEASE_EXPIRED");
+        }
         const auditEventId = "registry-claim-audit-" + await sha256Canonical({
           admissionId: candidate.admissionId,
           claimEventId: context.claimEventId,
@@ -2546,6 +2549,9 @@ export class OrchestratorLedger extends DurableObject {
             previousHash,
           });
           persistenceResult = this.ctx.storage.transactionSync(() => {
+            if (context.claimLeaseUntil <= Date.now()) {
+              throw fail("Directory Registry Claim lease expired before Ledger commit.", "DIRECTORY_CLAIM_LEASE_EXPIRED");
+            }
             const latestAudit = sql.exec(
               "SELECT event_hash FROM orchestrator_audit_events WHERE tenant_id=? AND project_id=? ORDER BY sequence DESC LIMIT 1",
               candidate.tenantId, candidate.projectId,

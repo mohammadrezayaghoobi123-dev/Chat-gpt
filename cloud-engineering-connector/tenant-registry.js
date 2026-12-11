@@ -1846,9 +1846,7 @@ export class TenantRegistry extends DurableObject {
     const actualKeys = Object.keys(input ?? {});
     if (!input || typeof input !== "object" || Array.isArray(input) ||
         actualKeys.some(key => !allowedKeys.has(key))) {
-      throw Object.assign(new Error("Tenant Registry pending admission discovery request rejected."), {
-        code: "TENANT_REGISTRY_REQUEST_REJECTED",
-      });
+      return { found: false, valid: false, reason: "INVALID_DISCOVERY_REQUEST" };
     }
     const environment = this.env.TENANT_REGISTRY_ENVIRONMENT;
     const limit = input.limit ?? 25;
@@ -1863,9 +1861,7 @@ export class TenantRegistry extends DurableObject {
           !Number.isSafeInteger(cursor.createdAt) || cursor.createdAt < 1 ||
           typeof cursor.operationId !== "string" || !/^op-[a-f0-9]{64}$/.test(cursor.operationId)
         ))) {
-      throw Object.assign(new Error("Tenant Registry pending admission discovery request rejected."), {
-        code: "TENANT_REGISTRY_REQUEST_REJECTED",
-      });
+      return { found: false, valid: false, reason: "INVALID_DISCOVERY_REQUEST" };
     }
 
     const integrity = this.inspectIntegritySync();

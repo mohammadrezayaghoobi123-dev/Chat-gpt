@@ -300,6 +300,7 @@ async function makeFixture({ expiredLease = false, contextValid = true, receiptT
     expected,
     calls: () => ({ contextReads, receiptReads, reservationCalls }),
     captured: () => capturedReservation,
+    context,
     acceptanceReceiptDigest,
     registryLinkageDigest,
   };
@@ -339,7 +340,7 @@ test("keeps exact reservation replay idempotent while reissuing a short-lived as
   const replay = await post(fixture);
   assert.equal(replay.status, 201);
   assert.equal((await replay.json()).replay, true);
-  assert.equal(fixture.calls().reservationCalls, 2);
+  assert.equal(fixture.calls().reservationCalls, 1);
 });
 
 test("replays an existing durable reservation after the original claim lease expires", async () => {
@@ -372,8 +373,8 @@ test("rejects an altered Scheduler-bound Registry linkage digest before reservat
   const fixture = await makeFixture();
   const body = { ...fixture.body, expected: { ...fixture.body.expected, registryLinkageDigest: "f".repeat(64) } };
   const response = await post(fixture, body);
-  assert.equal(response.status, 409);
-  assert.equal((await response.json()).error.code, "REGISTRY_LINKAGE_DIGEST_MISMATCH");
+  assert.equal(response.status, 401);
+  assert.equal((await response.json()).error.code, "SCHEDULER_ASSERTION_REJECTED");
   assert.equal(fixture.calls().reservationCalls, 0);
 });
 

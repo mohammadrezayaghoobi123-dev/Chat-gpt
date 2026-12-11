@@ -114,6 +114,7 @@ async function createTask(instance, fixture, overrides = {}) {
     schedulerAssertion: overrides.schedulerAssertion ?? fixture.proofs.schedulerAssertion,
     directoryReceipt: overrides.directoryReceipt ?? fixture.proofs.directoryReceipt,
     ...(overrides.withoutGrant ? {} : { admissionGrant: overrides.grant ?? fixture.grant }),
+    ...(overrides.registryLinkage ? { registryLinkage: overrides.registryLinkage } : {}),
   });
 }
 
@@ -1160,19 +1161,37 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
     });
   });
 
-  it("rejects Task Admission without an authoritative Registry linkage", async () => {
+  it("rejects Registry-scoped Task Admission when the Grant does not bind the supplied Registry linkage", async () => {
     const fixture = await makeAdmissionFixture();
-    const ledger = ledgerFor("admission-registry-linkage-required-" + crypto.randomUUID());
+    const ledger = ledgerFor("admission-registry-linkage-unbound-" + crypto.randomUUID());
+    const registryLinkage = {
+      linkageVersion: 1,
+      tenantId: fixture.task.tenantId,
+      projectId: fixture.task.projectId,
+      taskId: fixture.task.taskId,
+      environment: "staging",
+      admissionId: fixture.claims.admissionId,
+      operationId: "registry-operation-" + crypto.randomUUID(),
+      outboxId: "registry-outbox-" + crypto.randomUUID(),
+      attemptNumber: 1,
+      registryOperationDigest: "b".repeat(64),
+      registryAcceptanceReceiptDigest: "c".repeat(64),
+      claimRequestId: "registry-claim-request-" + crypto.randomUUID(),
+      claimPrincipal: "orchestrator-ledger",
+      claimGeneration: 1,
+      claimAssertionJti: "registry-claim-jti-" + crypto.randomUUID(),
+      claimLeaseUntil: Date.now() + 30_000,
+    };
     await runInDurableObject(ledger, async instance => {
       instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
       instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
       instance.env.ORCHESTRATOR_LEDGER_ADMISSION_KEYSET_POLICY = JSON.stringify(fixture.keyPolicy);
 
-      const result = await createTask(instance, fixture);
+      const result = await createTask(instance, fixture, { registryLinkage });
 
       expect(result).toEqual({
         created: false,
-        reason: "TASK_REGISTRY_LINKAGE_REQUIRED",
+        reason: "TASK_REGISTRY_LINKAGE_INVALID",
       });
       expect(tableCount(instance, "orchestrator_tasks")).toBe(0);
       expect(tableCount(instance, "orchestrator_task_admission_receipts")).toBe(0);

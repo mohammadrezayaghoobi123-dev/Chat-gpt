@@ -64,6 +64,9 @@ export async function createPlatformAdmissionProofFixture(expected, nowMs = expe
     resourceDigest: expected.resourceDigest,
     taskDigest: expected.taskDigest,
     requestDigest,
+    ...(expected.registryLinkageDigest !== undefined
+      ? { registryLinkageDigest: expected.registryLinkageDigest }
+      : {}),
     jti: "directory-proof-" + crypto.randomUUID(),
     iat: issuedAt,
     exp: expiresAt,

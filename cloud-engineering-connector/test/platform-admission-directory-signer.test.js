@@ -229,6 +229,8 @@ test("requires a matching durable Registry reservation before issuing a Registry
   assert.equal(response.status, 201);
   const body = await response.json();
   assert.equal(body.registryLinkageDigest, registryLinkageDigest);
+  const receiptClaims = JSON.parse(Buffer.from(body.directoryReceipt.split(".")[2], "base64url").toString("utf8"));
+  assert.equal(receiptClaims.registryLinkageDigest, registryLinkageDigest);
   assert.deepEqual(fixture.getCalls(), { membershipReads: 1, policyReads: 1, reservationReads: 1 });
 });
 

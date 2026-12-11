@@ -140,6 +140,37 @@ test("independent Platform Admission Signer issues a verifiable grant from trust
   assert.equal(result.grantDigest, await taskAdmissionGrantDigest(result.grant));
 });
 
+test("binds Registry linkage digest into the signed Task Admission Grant", async () => {
+  const registryLinkageDigest = "d".repeat(64);
+  const fixture = await makeRequest({ registryLinkageDigest });
+  const response = await post(fixture.body, fixture.env);
+  assert.equal(response.status, 201);
+  const result = await response.json();
+  const claims = decodeTaskAdmissionGrantClaims(result.grant).claims;
+  assert.equal(claims.registryLinkageDigest, registryLinkageDigest);
+  const verified = await verifyTaskAdmissionGrant(fixture.publicKeys, result.grant, {
+    ...fixture.expected,
+    requestDigest: claims.requestDigest,
+    signerKeysetVersion: claims.signerKeysetVersion,
+    schedulerAssertionDigest: claims.schedulerAssertionDigest,
+    directoryReceiptDigest: claims.directoryReceiptDigest,
+    jti: claims.jti,
+    issuedAt: claims.iat,
+    expiresAt: claims.exp,
+    nowMs: Date.now(),
+  });
+  assert.equal(verified.registryLinkageDigest, registryLinkageDigest);
+});
+
+test("rejects a Registry linkage digest changed after Scheduler and Directory proof issuance", async () => {
+  const fixture = await makeRequest({ registryLinkageDigest: "d".repeat(64) });
+  fixture.body.expected.registryLinkageDigest = "e".repeat(64);
+  const response = await post(fixture.body, fixture.env);
+  assert.notEqual(response.status, 201);
+  const result = await response.json();
+  assert.equal(result.grant, undefined);
+});
+
 test("idempotent retries return the exact previously persisted grant and digest", async () => {
   const fixture = await makeRequest();
   const first = await post(fixture.body, fixture.env);

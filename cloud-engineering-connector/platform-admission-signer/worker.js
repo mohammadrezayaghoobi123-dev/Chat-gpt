@@ -146,12 +146,15 @@ function decodeVerifiedProofJti(token) {
 
 function validateRequestBody(body) {
   const allowed = new Set(["expected", "schedulerAssertion", "directoryReceipt"]);
+  const expectedKeys = isRecord(body.expected) ? Object.keys(body.expected) : [];
   if (Object.keys(body).some(key => !allowed.has(key)) ||
       !isRecord(body.expected) ||
       typeof body.schedulerAssertion !== "string" ||
       typeof body.directoryReceipt !== "string" ||
-      Object.keys(body.expected).some(key => !EXPECTED_KEYS.has(key)) ||
-      Object.keys(body.expected).length !== EXPECTED_KEYS.size) {
+      expectedKeys.some(key => !EXPECTED_KEYS.has(key) && key !== "registryLinkageDigest") ||
+      [...EXPECTED_KEYS].some(key => !Object.prototype.hasOwnProperty.call(body.expected, key)) ||
+      (body.expected.registryLinkageDigest !== undefined &&
+        (typeof body.expected.registryLinkageDigest !== "string" || !SHA256.test(body.expected.registryLinkageDigest)))) {
     throw Object.assign(new Error("Invalid admission request."), { status: 400 });
   }
   for (const key of ["tenantId", "projectId", "taskId", "principalId", "action",

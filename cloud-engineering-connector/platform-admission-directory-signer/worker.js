@@ -213,6 +213,9 @@ async function authorizeAndSign(body, env) {
     policyRuleVersion: decision.policyRuleVersion,
     policyRuleResourceDigest: decision.policyRuleResourceDigest,
     policyDecisionId: decision.decisionId,
+    ...(body.expected.registryLinkageDigest !== undefined
+      ? { registryLinkageDigest: body.expected.registryLinkageDigest }
+      : {}),
     jti: "directory-proof-" + crypto.randomUUID(),
     iat: issuedAt,
     exp: expiresAt,

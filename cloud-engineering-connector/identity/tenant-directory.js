@@ -2636,6 +2636,121 @@ export class TenantDirectory extends DurableObject {
   }
 
 
+  getRegistryAdmissionReservationContext(input = {}) {
+    if (!this.ping().ok) {
+      throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "Tenant Directory Registry admission context storage is not ready.");
+    }
+    const expectedKeys = ["attemptNumber", "environment", "operationId", "outboxId", "requestDigest", "tenantId"]
+      .sort(compareCodeUnits);
+    const actualKeys = Object.keys(input ?? {}).sort(compareCodeUnits);
+    if (actualKeys.length !== expectedKeys.length ||
+        actualKeys.some((key, index) => key !== expectedKeys[index])) {
+      throw fail("INVALID_TENANT_DIRECTORY_INPUT", "Registry admission reservation context contains unknown or missing fields.");
+    }
+    const tenantId = identifier(input.tenantId, "tenantId");
+    const operationId = identifier(input.operationId, "operationId");
+    const outboxId = identifier(input.outboxId, "outboxId");
+    if (!(input.environment === "staging" || input.environment === "production") ||
+        !SHA256.test(input.requestDigest ?? "") ||
+        !Number.isSafeInteger(input.attemptNumber) || input.attemptNumber < 1 || input.attemptNumber > 8) {
+      throw fail("INVALID_TENANT_DIRECTORY_INPUT", "Registry admission reservation context scope is invalid.");
+    }
+    if (this.ctx.id?.name !== tenantId) {
+      throw fail("TENANT_DIRECTORY_NAMESPACE_MISMATCH", "Registry admission reservation context tenant does not match this named TenantDirectory Durable Object.");
+    }
+
+    const sql = this.ctx.storage.sql;
+    const root = sql.exec(
+      "SELECT * FROM tenant_directory_registry_operations WHERE operation_id=? AND tenant_id=?",
+      operationId, tenantId,
+    ).toArray()[0] ?? null;
+    if (!root) return { found: false, valid: false, reason: "DIRECTORY_OPERATION_NOT_FOUND" };
+    const outbox = sql.exec(
+      "SELECT * FROM tenant_directory_registry_operation_outbox WHERE outbox_id=? AND operation_id=? AND tenant_id=?",
+      outboxId, operationId, tenantId,
+    ).toArray()[0] ?? null;
+    const attempt = sql.exec(
+      "SELECT * FROM tenant_directory_registry_operation_attempts WHERE operation_id=? AND attempt_number=?",
+      operationId, input.attemptNumber,
+    ).toArray()[0] ?? null;
+    if (!outbox || !attempt) {
+      return { found: true, valid: false, reason: "DIRECTORY_REGISTRY_CLAIM_NOT_FOUND" };
+    }
+    const claimEvent = sql.exec(
+      "SELECT * FROM tenant_directory_registry_operation_claim_events WHERE outbox_id=? AND claim_generation=?",
+      outboxId, outbox.claim_generation,
+    ).toArray()[0] ?? null;
+    const valid = Boolean(
+      root.tenant_id === tenantId &&
+      root.environment === input.environment &&
+      root.request_digest === input.requestDigest &&
+      root.project_id && root.task_id &&
+      outbox.environment === root.environment &&
+      Number(outbox.attempt_number) === input.attemptNumber &&
+      outbox.delivery_state === "LEASED" &&
+      outbox.claim_principal === "orchestrator-ledger" &&
+      outbox.claim_request_digest === root.request_digest &&
+      typeof outbox.claim_request_id === "string" && outbox.claim_request_id.length > 0 &&
+      typeof outbox.claim_assertion_jti === "string" && outbox.claim_assertion_jti.length > 0 &&
+      Number.isSafeInteger(Number(outbox.claim_generation)) && Number(outbox.claim_generation) >= 1 &&
+      Number.isSafeInteger(Number(outbox.lease_until)) && Number(outbox.lease_until) > Date.now() &&
+      attempt.tenant_id === tenantId &&
+      attempt.environment === root.environment &&
+      attempt.request_digest === root.request_digest &&
+      Number(attempt.attempt_number) === input.attemptNumber &&
+      claimEvent &&
+      claimEvent.provenance_status === "VERIFIED_V16" &&
+      claimEvent.event_type === "registry.outbox.claimed" &&
+      claimEvent.operation_id === operationId &&
+      claimEvent.outbox_id === outboxId &&
+      Number(claimEvent.attempt_number) === input.attemptNumber &&
+      claimEvent.tenant_id === tenantId &&
+      claimEvent.environment === root.environment &&
+      claimEvent.request_digest === root.request_digest &&
+      claimEvent.claim_request_id === outbox.claim_request_id &&
+      claimEvent.claim_principal === outbox.claim_principal &&
+      claimEvent.claim_assertion_jti === outbox.claim_assertion_jti &&
+      Number(claimEvent.claim_generation) === Number(outbox.claim_generation) &&
+      Number(claimEvent.lease_until) === Number(outbox.lease_until)
+    );
+    if (!valid) {
+      return { found: true, valid: false, reason: "DIRECTORY_REGISTRY_CLAIM_CONTEXT_INVALID" };
+    }
+    const acceptance = this.getRegistryOperationReceipt({
+      operationId,
+      tenantId,
+      environment: input.environment,
+      requestDigest: input.requestDigest,
+    });
+    if (!acceptance.found || !acceptance.valid ||
+        acceptance.attemptNumber !== input.attemptNumber ||
+        acceptance.outboxState !== "LEASED") {
+      return { found: true, valid: false, reason: "DIRECTORY_REGISTRY_ACCEPTANCE_INVALID" };
+    }
+    return {
+      found: true,
+      valid: true,
+      tenantId,
+      environment: root.environment,
+      operationId,
+      operationType: root.operation_type,
+      projectId: root.project_id,
+      taskId: root.task_id,
+      schedulerNamespace: root.scheduler_namespace,
+      scheduledWindow: root.scheduled_window,
+      outboxId,
+      attemptNumber: input.attemptNumber,
+      registryOperationDigest: root.request_digest,
+      claimRequestId: outbox.claim_request_id,
+      claimPrincipal: outbox.claim_principal,
+      claimGeneration: Number(outbox.claim_generation),
+      claimAssertionJti: outbox.claim_assertion_jti,
+      claimLeaseUntil: Number(outbox.lease_until),
+      claimEventId: claimEvent.claim_event_id,
+    };
+  }
+
+
   async reserveRegistryAdmission(input = {}) {
     if (!this.ping().ok) {
       throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "Tenant Directory Registry admission reservation storage is not ready.");

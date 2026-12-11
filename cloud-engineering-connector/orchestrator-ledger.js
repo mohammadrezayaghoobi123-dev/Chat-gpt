@@ -1148,47 +1148,6 @@ export class OrchestratorLedger extends DurableObject {
       );
     });
 
-    // Schema v17: persist the exact signed Registry linkage beside the Task
-    // Admission Receipt. Existing rows remain explicitly unlinked; no backfill.
-    this.ctx.storage.transactionSync(() => {
-      sql.exec(`
-        CREATE TABLE IF NOT EXISTS orchestrator_task_registry_linkages (
-          admission_id TEXT PRIMARY KEY REFERENCES orchestrator_task_admission_receipts(admission_id) ON DELETE RESTRICT,
-          task_id TEXT NOT NULL UNIQUE REFERENCES orchestrator_tasks(task_id) ON DELETE RESTRICT,
-          tenant_id TEXT NOT NULL,
-          project_id TEXT NOT NULL,
-          operation_id TEXT NOT NULL,
-          outbox_id TEXT NOT NULL,
-          attempt_number INTEGER NOT NULL CHECK(attempt_number > 0),
-          claim_generation INTEGER NOT NULL CHECK(claim_generation > 0),
-          claim_assertion_jti TEXT NOT NULL UNIQUE,
-          registry_linkage_digest TEXT NOT NULL UNIQUE CHECK(length(registry_linkage_digest) = 64 AND registry_linkage_digest NOT GLOB '*[^0-9a-f]*'),
-          linkage_json TEXT NOT NULL CHECK(json_valid(linkage_json)),
-          created_at INTEGER NOT NULL,
-          UNIQUE(tenant_id, project_id, operation_id, outbox_id, attempt_number, claim_generation)
-        )
-      `);
-      sql.exec("CREATE INDEX IF NOT EXISTS orchestrator_task_registry_linkages_by_scope ON orchestrator_task_registry_linkages(tenant_id, project_id, task_id)");
-      sql.exec(`
-        CREATE TRIGGER IF NOT EXISTS orchestrator_task_registry_linkages_no_update
-        BEFORE UPDATE ON orchestrator_task_registry_linkages
-        BEGIN SELECT RAISE(ABORT, 'TASK_REGISTRY_LINKAGE_IMMUTABLE'); END
-      `);
-      sql.exec(`
-        CREATE TRIGGER IF NOT EXISTS orchestrator_task_registry_linkages_no_delete
-        BEFORE DELETE ON orchestrator_task_registry_linkages
-        BEGIN SELECT RAISE(ABORT, 'TASK_REGISTRY_LINKAGE_IMMUTABLE'); END
-      `);
-      const applied = sql.exec("SELECT version FROM orchestrator_schema_migrations WHERE version = 17").toArray()[0];
-      if (applied) return;
-      sql.exec(
-        "INSERT INTO orchestrator_schema_migrations (version, applied_at, description) VALUES (17, ?, ?)",
-        Date.now(),
-        "Persist immutable signed Registry linkage for new Task Admission; preserve legacy rows as unlinked",
-      );
-    });
-
-
     // Schema v17: bind each committed Lease generation to one immutable,
     // tenant-scoped Start Reservation and its one-time Ed25519 Permit JTI.
     this.ctx.storage.transactionSync(() => {
@@ -2083,6 +2042,47 @@ export class OrchestratorLedger extends DurableObject {
         throw fail("Ledger schema version 29 requires durable monotonic Admission keyset controls.", "LEDGER_SCHEMA_CORRUPT");
       }
     });
+
+    // Schema v30: persist the exact signed Registry linkage beside the Task
+    // Admission Receipt. Existing rows remain explicitly unlinked; no backfill.
+    this.ctx.storage.transactionSync(() => {
+      sql.exec(`
+        CREATE TABLE IF NOT EXISTS orchestrator_task_registry_linkages (
+          admission_id TEXT PRIMARY KEY REFERENCES orchestrator_task_admission_receipts(admission_id) ON DELETE RESTRICT,
+          task_id TEXT NOT NULL UNIQUE REFERENCES orchestrator_tasks(task_id) ON DELETE RESTRICT,
+          tenant_id TEXT NOT NULL,
+          project_id TEXT NOT NULL,
+          operation_id TEXT NOT NULL,
+          outbox_id TEXT NOT NULL,
+          attempt_number INTEGER NOT NULL CHECK(attempt_number > 0),
+          claim_generation INTEGER NOT NULL CHECK(claim_generation > 0),
+          claim_assertion_jti TEXT NOT NULL UNIQUE,
+          registry_linkage_digest TEXT NOT NULL UNIQUE CHECK(length(registry_linkage_digest) = 64 AND registry_linkage_digest NOT GLOB '*[^0-9a-f]*'),
+          linkage_json TEXT NOT NULL CHECK(json_valid(linkage_json)),
+          created_at INTEGER NOT NULL,
+          UNIQUE(tenant_id, project_id, operation_id, outbox_id, attempt_number, claim_generation)
+        )
+      `);
+      sql.exec("CREATE INDEX IF NOT EXISTS orchestrator_task_registry_linkages_by_scope ON orchestrator_task_registry_linkages(tenant_id, project_id, task_id)");
+      sql.exec(`
+        CREATE TRIGGER IF NOT EXISTS orchestrator_task_registry_linkages_no_update
+        BEFORE UPDATE ON orchestrator_task_registry_linkages
+        BEGIN SELECT RAISE(ABORT, 'TASK_REGISTRY_LINKAGE_IMMUTABLE'); END
+      `);
+      sql.exec(`
+        CREATE TRIGGER IF NOT EXISTS orchestrator_task_registry_linkages_no_delete
+        BEFORE DELETE ON orchestrator_task_registry_linkages
+        BEGIN SELECT RAISE(ABORT, 'TASK_REGISTRY_LINKAGE_IMMUTABLE'); END
+      `);
+      const applied = sql.exec("SELECT version FROM orchestrator_schema_migrations WHERE version = 30").toArray()[0];
+      if (applied) return;
+      sql.exec(
+        "INSERT INTO orchestrator_schema_migrations (version, applied_at, description) VALUES (30, ?, ?)",
+        Date.now(),
+        "Persist immutable signed Registry linkage for new Task Admission; preserve legacy rows as unlinked",
+      );
+    });
+
   }
 
   ping() {

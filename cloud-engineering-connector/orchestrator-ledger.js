@@ -3166,7 +3166,10 @@ export class OrchestratorLedger extends DurableObject {
       ...(cursor ? { cursor } : {}),
     });
     if (!result || result.found !== true ||
+        !Array.isArray(result.admissions) ||
         !Array.isArray(result.rejectedAdmissions) ||
+        !Number.isSafeInteger(result.claimed) || result.claimed !== result.admissions.length ||
+        !Number.isSafeInteger(result.rejected) || result.rejected !== result.rejectedAdmissions.length ||
         !validCursor(result.lastScannedCursor)) {
       return { ...(result ?? { found: false }), cursorAdvanced: false };
     }

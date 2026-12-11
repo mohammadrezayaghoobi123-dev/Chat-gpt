@@ -19,6 +19,9 @@ export default {
     if (result.rejected > 0) {
       throw new Error("Registry Claim Bridge batch contains rejected candidates.");
     }
+    if (result.cursorPersisted === false) {
+      throw new Error("Registry Claim Bridge scan cursor could not be persisted.");
+    }
     return result;
   },
 };

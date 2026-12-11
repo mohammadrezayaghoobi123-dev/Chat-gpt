@@ -255,6 +255,7 @@ async function makeRegistryTaskAdmission({
 async function createRegistryLinkedTask(ledger, fixture) {
   return runInDurableObject(ledger, async instance => {
     instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
+    instance.env.LEDGER_TEST_DIAGNOSTICS = "true";
     instance.env.ORCHESTRATOR_LEDGER_ADMISSION_KEYSET_POLICY = JSON.stringify({
       keysetVersion: 1,
       keyStatusSet: { admissionTest: { status: "active" } },

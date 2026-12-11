@@ -1,0 +1,16 @@
+name = "chat-gpt111-platform-registry-claim-bridge"
+main = "worker.js"
+compatibility_date = "2026-12-05"
+workers_dev = false
+
+[env.staging]
+name = "chat-gpt111-staging-platform-registry-claim-bridge"
+workers_dev = false
+
+[env.staging.triggers]
+crons = ["* * * * *"]
+
+[[env.staging.durable_objects.bindings]]
+name = "ORCHESTRATOR_LEDGER"
+class_name = "OrchestratorLedger"
+script_name = "chat-gpt111-staging"

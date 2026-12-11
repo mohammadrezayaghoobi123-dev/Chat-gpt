@@ -264,7 +264,7 @@ async function makeFixture({ expiredLease = false, contextValid = true, receiptT
     TENANT_REGISTRY: {
       idFromName: value => value,
       get: value => {
-        assert.equal(value, TENANT_ID);
+        assert.equal(value, "staging");
         return tenantRegistryStub;
       },
     },

@@ -1004,6 +1004,10 @@ describe("TenantRegistry permit admission fence", () => {
         "UPDATE tenant_registry_change_receipts SET result_json='{}' WHERE change_id=?",
         "pa-" + admission.operationId.slice(3),
       );
+      instance.ctx.storage.sql.exec(
+        "CREATE TRIGGER tenant_registry_change_receipts_no_update BEFORE UPDATE ON tenant_registry_change_receipts " +
+        "BEGIN SELECT RAISE(ABORT, 'tenant registry change receipts are append-only'); END",
+      );
     });
     await expect(stub.listPendingPermitAdmissions({ limit: 10 }))
       .rejects.toMatchObject({ code: "TENANT_REGISTRY_STATE_CORRUPT" });

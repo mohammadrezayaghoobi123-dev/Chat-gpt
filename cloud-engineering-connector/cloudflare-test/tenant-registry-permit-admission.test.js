@@ -1012,8 +1012,11 @@ describe("TenantRegistry permit admission fence", () => {
       );
       sql.exec(triggerSql);
     });
-    await expect(stub.listPendingPermitAdmissions({ limit: 10 }))
-      .rejects.toMatchObject({ code: "TENANT_REGISTRY_STATE_CORRUPT" });
+    await expect(stub.listPendingPermitAdmissions({ limit: 10 })).resolves.toMatchObject({
+      found: false,
+      valid: false,
+      reason: "PENDING_ADMISSION_ACCEPTANCE_INVALID",
+    });
   });
 
   it("omits a resolved admission only after its authoritative completion receipt releases the Scope Lock", async () => {

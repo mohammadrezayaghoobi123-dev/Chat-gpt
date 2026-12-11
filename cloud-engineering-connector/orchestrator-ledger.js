@@ -2075,7 +2075,15 @@ export class OrchestratorLedger extends DurableObject {
         BEGIN SELECT RAISE(ABORT, 'TASK_REGISTRY_LINKAGE_IMMUTABLE'); END
       `);
       const applied = sql.exec("SELECT version FROM orchestrator_schema_migrations WHERE version = 30").toArray()[0];
-      if (applied) return;
+      if (applied) {
+        const columns = new Set(sql.exec("PRAGMA table_info(orchestrator_task_registry_linkages)").toArray().map(row => row.name));
+        const required = ["admission_id", "task_id", "tenant_id", "project_id", "operation_id", "outbox_id", "attempt_number", "claim_generation", "claim_assertion_jti", "registry_linkage_digest", "linkage_json", "created_at"];
+        const triggers = sql.exec("SELECT name FROM sqlite_master WHERE type='trigger' AND name IN ('orchestrator_task_registry_linkages_no_update','orchestrator_task_registry_linkages_no_delete')").toArray();
+        if (!required.every(column => columns.has(column)) || triggers.length !== 2) {
+          throw fail("Ledger schema version 30 has incomplete immutable Registry linkage storage.", "LEDGER_SCHEMA_CORRUPT");
+        }
+        return;
+      }
       sql.exec(
         "INSERT INTO orchestrator_schema_migrations (version, applied_at, description) VALUES (30, ?, ?)",
         Date.now(),
@@ -2178,6 +2186,7 @@ export class OrchestratorLedger extends DurableObject {
         completionReviewChallengeNonce,
         reconciliationIndex: reconciliationIndexOk,
         admissionKeysetIntegrity,
+        registryLinkageIntegrity,
       },
     };
   }

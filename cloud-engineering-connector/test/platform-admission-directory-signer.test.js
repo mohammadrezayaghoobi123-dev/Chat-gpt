@@ -205,7 +205,7 @@ test("issues a Directory Policy Receipt only after verifying Scheduler proof and
 });
 
 
-test("pins the exact Registry claim before signing the Directory Policy Receipt", async () => {
+test("signs the Directory Policy Receipt before pinning the exact Registry claim", async () => {
   const fixture = await makeFixture({ registryScoped: true });
   const response = await post(fixture.body, fixture.env);
   assert.equal(response.status, 201);
@@ -216,6 +216,18 @@ test("pins the exact Registry claim before signing the Directory Policy Receipt"
   const claimsText = Buffer.from(result.directoryReceipt.split(".")[2], "base64url").toString("utf8");
   const claims = JSON.parse(claimsText);
   assert.equal(claims.registryLinkageDigest, fixture.expected.registryLinkageDigest);
+});
+
+test("does not pin a Registry claim when Directory receipt signing fails", async () => {
+  const fixture = await makeFixture({ registryScoped: true });
+  const privateKeys = JSON.parse(fixture.env.PLATFORM_ADMISSION_DIRECTORY_PRIVATE_KEYS);
+  privateKeys["directory-key-01"].d = "not-a-valid-ed25519-private-key";
+  fixture.env.PLATFORM_ADMISSION_DIRECTORY_PRIVATE_KEYS = JSON.stringify(privateKeys);
+
+  const response = await post(fixture.body, fixture.env);
+
+  assert.notEqual(response.status, 201);
+  assert.equal(fixture.getReservationCalls(), 0);
 });
 
 test("does not issue a Directory Receipt when the Registry claim is already pinned elsewhere", async () => {

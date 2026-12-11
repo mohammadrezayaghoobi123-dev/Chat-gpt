@@ -285,6 +285,11 @@ describe("OrchestratorLedger Registry Claim bridge", () => {
       ).one().count),
     );
     expect(auditCountAfterReplay).toBe(auditState.auditCount);
+
+    const changedLease = await ledger.claimPendingRegistryAdmissions({ limit: 10, leaseMs: 180000 });
+    expect(changedLease).toMatchObject({ found: true, claimed: 0, rejected: 1 });
+    expect(changedLease.rejectedAdmissions[0].reason).toBe("LEDGER_REGISTRY_CLAIM_INTENT_CONFLICT");
+    expect(harness.claimCalls).toBe(1);
   });
 
   it("recovers a Directory-committed Claim after the first context read is ambiguous without claiming twice", async () => {

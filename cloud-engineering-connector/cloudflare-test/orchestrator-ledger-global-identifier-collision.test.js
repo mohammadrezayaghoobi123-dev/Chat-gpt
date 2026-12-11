@@ -173,6 +173,7 @@ describe("OrchestratorLedger globally unique identifiers across tenant scopes", 
           schedulerAssertion: proofs.proofs.schedulerAssertion,
           directoryReceipt: proofs.proofs.directoryReceipt,
           admissionGrant: proofs.admissionGrant,
+          registryLinkage: proofs.registryLinkage,
         }).then(
           result => ({ threw: false, result }),
           error => ({ threw: true, errorName: error?.name ?? "UnknownError" }),

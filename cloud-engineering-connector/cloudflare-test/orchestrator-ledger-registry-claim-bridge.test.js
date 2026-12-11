@@ -718,6 +718,7 @@ describe("OrchestratorLedger Registry Claim bridge", () => {
       registryLinkageDigest: linked.registryLinkageDigest,
     });
     const result = await createRegistryLinkedTask(ledger, fixture);
+    if (!result.created) throw new Error("Registry-linked Task Admission rejected: " + JSON.stringify(result));
     expect(result).toMatchObject({
       created: true,
       admissionReceipt: { registryLinkageDigest: linked.registryLinkageDigest },

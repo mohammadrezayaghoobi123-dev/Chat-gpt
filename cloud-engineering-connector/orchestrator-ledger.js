@@ -2572,12 +2572,7 @@ export class OrchestratorLedger extends DurableObject {
       const decoded = decodeTaskAdmissionGrantClaims(admissionGrant);
       admissionKeyId = decoded.keyId;
       verifiedRegistryLinkageDigest = await taskRegistryLinkageDigest(registryLinkage);
-      if (registryLinkage.tenantId !== normalizedTask.tenantId ||
-          registryLinkage.projectId !== normalizedTask.projectId ||
-          registryLinkage.taskId !== normalizedTask.taskId ||
-          registryLinkage.admissionId !== decoded.claims.admissionId ||
-          registryLinkage.claimLeaseUntil <= Date.now() ||
-          decoded.claims.registryLinkageDigest !== verifiedRegistryLinkageDigest) {
+      if (decoded.claims.registryLinkageDigest !== verifiedRegistryLinkageDigest) {
         throw fail("Registry linkage is not bound to the signed Platform Admission Grant.", "TASK_REGISTRY_LINKAGE_INVALID");
       }
       verifiedRegistryLinkage = JSON.parse(canonicalJson(registryLinkage));
@@ -2688,6 +2683,12 @@ export class OrchestratorLedger extends DurableObject {
         },
         admissionKeysetPolicy,
       );
+      if (registryLinkage.tenantId !== normalizedTask.tenantId ||
+          registryLinkage.projectId !== normalizedTask.projectId ||
+          registryLinkage.taskId !== normalizedTask.taskId ||
+          registryLinkage.admissionId !== verifiedAdmission.admissionId) {
+        throw fail("Registry linkage scope does not match the verified Task Admission Grant.", "TASK_REGISTRY_LINKAGE_INVALID");
+      }
       // Advance durable trust state only after the Grant's signature and all
       // caller-bound claims have been verified. Invalid bearer material must
       // never mutate the trusted keyset high-water mark.
@@ -2746,6 +2747,9 @@ export class OrchestratorLedger extends DurableObject {
       }
       if (verifiedAdmission.iat > effectiveNowSeconds + 30) {
         return { created: false, reason: "TASK_ADMISSION_INVALID" };
+      }
+      if (verifiedRegistryLinkage.claimLeaseUntil <= effectiveNowMs) {
+        return { created: false, reason: "TASK_REGISTRY_LINKAGE_EXPIRED" };
       }
 
       // Consumption is in the same synchronous transaction as Task, Receipt,

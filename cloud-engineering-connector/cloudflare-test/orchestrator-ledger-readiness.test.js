@@ -328,12 +328,13 @@ it("applies schema v30 Registry Claim intent and receipt storage idempotently wi
     const triggers = sql.exec(
       "SELECT name FROM sqlite_master WHERE type='trigger' AND name IN (" +
       "'orchestrator_registry_claim_intents_no_update','orchestrator_registry_claim_intents_no_delete'," +
-      "'orchestrator_registry_claim_intents_no_replace','orchestrator_registry_claim_receipts_no_update'," +
-      "'orchestrator_registry_claim_receipts_no_delete','orchestrator_registry_claim_receipts_no_replace')",
+      "'orchestrator_registry_claim_intents_no_replace','orchestrator_registry_claim_intents_insert_guard'," +
+      "'orchestrator_registry_claim_receipts_no_update','orchestrator_registry_claim_receipts_no_delete'," +
+      "'orchestrator_registry_claim_receipts_no_replace','orchestrator_registry_claim_receipts_insert_guard')",
     ).toArray();
     expect(migrationRows).toHaveLength(1);
     expect(tables).toHaveLength(2);
-    expect(triggers).toHaveLength(6);
+    expect(triggers).toHaveLength(8);
     expect(instance.ping()).toMatchObject({
       ok: true,
       schemaVersion: 30,

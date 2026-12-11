@@ -6,6 +6,7 @@ import { createPlatformAdmissionProofFixture } from "./platform-admission-proof-
 import {
   admissionTextDigest,
   taskAdmissionGrantDigest,
+  taskRegistryLinkageDigest,
   createTaskAdmissionGrant,
   taskAdmissionDigest,
 } from "../orchestrator-admission.js";
@@ -46,6 +47,25 @@ async function makeAdmissionFixture({ suffix = crypto.randomUUID(), taskId, tena
   const hash = inputHash ?? "a".repeat(64);
   const taskDigest = await taskAdmissionDigest(task);
   const idempotencyKeyDigest = await admissionTextDigest(idempotency);
+  const registryLinkage = {
+    linkageVersion: 1,
+    tenantId: task.tenantId,
+    projectId: task.projectId,
+    taskId: task.taskId,
+    environment: "staging",
+    admissionId: admissionId ?? "admission-" + suffix,
+    operationId: "registry-operation-" + suffix,
+    outboxId: "registry-outbox-" + suffix,
+    attemptNumber: 1,
+    registryOperationDigest: "b".repeat(64),
+    registryAcceptanceReceiptDigest: "c".repeat(64),
+    claimRequestId: "registry-claim-request-" + suffix,
+    claimPrincipal: "orchestrator-ledger",
+    claimGeneration: 1,
+    claimAssertionJti: "registry-claim-jti-" + suffix,
+    claimLeaseUntil: now + 30_000,
+  };
+  const registryLinkageDigest = await taskRegistryLinkageDigest(registryLinkage);
   const claims = {
     principalId: "principal-admission-" + suffix,
     tenantId: task.tenantId,
@@ -53,6 +73,7 @@ async function makeAdmissionFixture({ suffix = crypto.randomUUID(), taskId, tena
     taskId: task.taskId,
     taskDigest,
     idempotencyKeyDigest,
+    registryLinkageDigest,
     inputHash: hash,
     membershipId: "membership-admission-" + suffix,
     membershipVersion: 1,
@@ -80,6 +101,8 @@ async function makeAdmissionFixture({ suffix = crypto.randomUUID(), taskId, tena
     grant,
     claims,
     proofs,
+    registryLinkage,
+    registryLinkageDigest,
     digest: await taskAdmissionGrantDigest(grant),
   };
 }
@@ -114,7 +137,9 @@ async function createTask(instance, fixture, overrides = {}) {
     schedulerAssertion: overrides.schedulerAssertion ?? fixture.proofs.schedulerAssertion,
     directoryReceipt: overrides.directoryReceipt ?? fixture.proofs.directoryReceipt,
     ...(overrides.withoutGrant ? {} : { admissionGrant: overrides.grant ?? fixture.grant }),
-    ...(overrides.registryLinkage ? { registryLinkage: overrides.registryLinkage } : {}),
+    ...(!overrides.withoutRegistryLinkage
+      ? { registryLinkage: overrides.registryLinkage ?? fixture.registryLinkage }
+      : {}),
   });
 }
 

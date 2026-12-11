@@ -607,7 +607,9 @@ export async function verifyPlatformSchedulerAssertion(
         claims.projectId !== expected.projectId ||
         claims.taskId !== expected.taskId ||
         claims.admissionId !== expected.admissionId ||
-        claims.requestDigest !== requestDigest) throw reject();
+        claims.requestDigest !== requestDigest ||
+        (expected.registryLinkageDigest !== undefined &&
+          claims.registryLinkageDigest !== expected.registryLinkageDigest)) throw reject();
     return Object.freeze({
       claims,
       requestDigest,

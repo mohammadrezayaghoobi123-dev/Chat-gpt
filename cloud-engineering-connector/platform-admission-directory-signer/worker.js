@@ -460,6 +460,7 @@ async function reserveRegistryAdmission(body, env) {
       tenantId: existingReservation.tenantId, operationId: existingReservation.operationId,
       outboxId: existingReservation.outboxId, attemptNumber: existingReservation.attemptNumber,
       registryAcceptanceReceiptDigest: existingReservation.registryAcceptanceReceiptDigest,
+      registryOperationDigest: existingReservation.registryOperationDigest,
       registryLinkageDigest: existingReservation.registryLinkageDigest,
       claimGeneration: existingReservation.claimGeneration,
       keyId: existingReservation.reservationKeyId,
@@ -566,6 +567,7 @@ async function reserveRegistryAdmission(body, env) {
     reserved: true, replay: reserved.replay === true, admissionId: expected.admissionId,
     tenantId: context.tenantId, operationId: context.operationId, outboxId: context.outboxId,
     attemptNumber: context.attemptNumber, registryAcceptanceReceiptDigest: acceptanceReceiptDigest,
+    registryOperationDigest: context.registryOperationDigest,
     registryLinkageDigest, claimGeneration: context.claimGeneration,
     keyId: signingKey.activeKid, keysetVersion: signingKey.keysetVersion,
   };

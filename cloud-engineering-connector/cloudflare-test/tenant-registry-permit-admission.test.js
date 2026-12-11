@@ -903,7 +903,7 @@ describe("TenantRegistry permit admission fence", () => {
   });
 
   it("enumerates only immutable unresolved permit-admission roots with stable bounded pagination", async () => {
-    const stub = env.TENANT_REGISTRY.get(env.TENANT_REGISTRY.idFromName("staging"));
+    const stub = env.TENANT_REGISTRY.get(env.TENANT_REGISTRY.idFromName("pending-discovery-pagination"));
     const tenantId = "tenant-pending-discovery";
     await setupTenant(stub, tenantId);
     const first = await reserve(stub, {
@@ -974,7 +974,7 @@ describe("TenantRegistry permit admission fence", () => {
 
 
   it("rejects malformed discovery limits, cursors and unknown request fields", async () => {
-    const stub = env.TENANT_REGISTRY.get(env.TENANT_REGISTRY.idFromName("staging"));
+    const stub = env.TENANT_REGISTRY.get(env.TENANT_REGISTRY.idFromName("pending-discovery-invalid"));
     await expect(stub.listPendingPermitAdmissions({ limit: 0 }))
       .rejects.toMatchObject({ code: "TENANT_REGISTRY_REQUEST_REJECTED" });
     await expect(stub.listPendingPermitAdmissions({ limit: 101 }))
@@ -988,7 +988,7 @@ describe("TenantRegistry permit admission fence", () => {
   });
 
   it("fails closed when an unresolved root has a corrupted acceptance receipt", async () => {
-    const stub = env.TENANT_REGISTRY.get(env.TENANT_REGISTRY.idFromName("staging"));
+    const stub = env.TENANT_REGISTRY.get(env.TENANT_REGISTRY.idFromName("pending-discovery-corrupt"));
     const tenantId = "tenant-pending-discovery-corrupt";
     await setupTenant(stub, tenantId);
     const admission = await reserve(stub, {
@@ -1010,7 +1010,7 @@ describe("TenantRegistry permit admission fence", () => {
   });
 
   it("omits a resolved admission only after its authoritative completion receipt releases the Scope Lock", async () => {
-    const stub = env.TENANT_REGISTRY.get(env.TENANT_REGISTRY.idFromName("staging"));
+    const stub = env.TENANT_REGISTRY.get(env.TENANT_REGISTRY.idFromName("pending-discovery-resolved"));
     const tenantId = "tenant-pending-discovery-resolved";
     const operationType = "execution_start";
     const schedulerNamespace = "scheduler-discovery-resolved";

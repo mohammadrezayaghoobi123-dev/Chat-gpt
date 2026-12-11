@@ -152,6 +152,9 @@ function makeDirectoryHarness(candidate, { contextMode = "valid", claimResult = 
   };
   return {
     outboxId, claimRequestId, receipt, directoryStub,
+    expireContext() {
+      if (context) context = { ...context, valid: false, claimLeaseUntil: Date.now() - 1 };
+    },
     get claimCalls() { return claimCalls; },
     get contextCalls() { return contextCalls; },
   };
@@ -294,6 +297,35 @@ describe("OrchestratorLedger Registry Claim bridge", () => {
     expect(changedLease).toMatchObject({ found: true, claimed: 0, rejected: 1 });
     expect(changedLease.rejectedAdmissions[0].reason).toBe("LEDGER_REGISTRY_CLAIM_INTENT_CONFLICT");
     expect(harness.claimCalls).toBe(1);
+  });
+
+  it("replays the immutable Ledger linkage after the Directory Claim lease expires", async () => {
+    const { ledger, harness } = await setupLedger(
+      "registry-claim-bridge-expired-replay",
+      candidateBase,
+    );
+    const first = await ledger.claimPendingRegistryAdmissions({ limit: 10, leaseMs: 120000 });
+    expect(first).toMatchObject({ found: true, claimed: 1, rejected: 0 });
+    expect(harness.claimCalls).toBe(1);
+    const contextReadsBeforeReplay = harness.contextCalls;
+
+    harness.expireContext();
+    const replay = await ledger.claimPendingRegistryAdmissions({ limit: 10, leaseMs: 120000 });
+    expect(replay).toMatchObject({ found: true, claimed: 1, rejected: 0 });
+    expect(replay.rejectedAdmissions).toEqual([]);
+    expect(replay.admissions[0].registryLinkageDigest).toBe(first.admissions[0].registryLinkageDigest);
+    expect(harness.claimCalls).toBe(1);
+    expect(harness.contextCalls).toBe(contextReadsBeforeReplay);
+    const persisted = await runInDurableObject(ledger, instance => ({
+      claims: Number(instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_registry_claim_receipts",
+      ).one().count),
+      audits: Number(instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_audit_events WHERE tenant_id=? AND project_id=?",
+        candidateBase.tenantId, candidateBase.projectId,
+      ).one().count),
+    }));
+    expect(persisted).toEqual({ claims: 1, audits: 1 });
   });
 
   it("recovers a Directory-committed Claim after the first context read is ambiguous without claiming twice", async () => {

@@ -165,7 +165,10 @@ async function setupLedger(name, candidate = candidateBase, options = {}) {
             (options.unfilteredRegistry || matchesScope ? [candidate] : []);
           return {
             found: true, environment: "staging",
-            admissions: [...admissions, ...(options.extraCandidates ?? [])],
+            admissions: [...admissions, ...(options.extraCandidates ?? [])].map(item => ({
+              ...item,
+              createdAt: item.createdAt ?? 1700000000000,
+            })),
             nextCursor: null,
           };
         },

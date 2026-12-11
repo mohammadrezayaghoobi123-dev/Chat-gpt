@@ -446,6 +446,68 @@ test("Scheduler keeps a task unbound when Ledger reports no Registry Claim", asy
   assert.equal(queue.state.released.code, "TASK_ADMISSION_INVALID");
 });
 
+test("Scheduler rejects a newly issued Grant whose Registry digest differs from Ledger context", async () => {
+  const fixture = await schedulerSigningFixture();
+  const queue = makeQueueStub({ intent: fixture.admissionIntent });
+  const registryContext = {
+    found: true, valid: true, registryBound: true,
+    admissionId: "pa-" + "8".repeat(64),
+    registryLinkageDigest: "d".repeat(64),
+  };
+  let createCalls = 0;
+  const ledger = {
+    async getTaskRegistryAdmissionContext() { return registryContext; },
+    async createTask() { createCalls += 1; return { created: false }; },
+  };
+  const env = {
+    ADMISSION_INTENT_QUEUE: queueBinding(queue),
+    PLATFORM_ADMISSION_SCHEDULER_PRIVATE_KEYS: JSON.stringify({ "scheduler-key-test": fixture.schedulerPrivate }),
+    PLATFORM_ADMISSION_SCHEDULER_ACTIVE_KID: "scheduler-key-test",
+    PLATFORM_ADMISSION_SCHEDULER_KEY_STATUS: JSON.stringify({ "scheduler-key-test": { status: "active" } }),
+    DIRECTORY_POLICY_SIGNER: {
+      async fetch(request) {
+        const body = await request.json();
+        return Response.json({
+          directoryReceipt: "pdr1.directory-key-test.payload.signature",
+          directoryReceiptDigest: "1".repeat(64),
+          membershipId: "membership-registry-mismatch",
+          membershipVersion: 1,
+          policyScopeEpoch: 1,
+          policyRuleVersion: 1,
+          policyRuleResourceDigest: "*",
+          policyDecisionId: "policy-registry-mismatch",
+          registryLinkageDigest: body.expected.registryLinkageDigest,
+          expiresAt: Math.floor(Date.now() / 1000) + 120,
+        }, { status: 201 });
+      },
+    },
+    PLATFORM_ADMISSION_SIGNER: {
+      async fetch(request) {
+        const body = await request.json();
+        const now = Math.floor(Date.now() / 1000);
+        const claims = {
+          iss: "platform-admission-signer", iat: now, exp: now + 90,
+          jti: "admission-jti-registry-mismatch",
+          admissionId: body.expected.admissionId,
+          registryLinkageDigest: "e".repeat(64),
+        };
+        const token = "ad1.platform-key-test." + encodeBase64Url(Buffer.from(JSON.stringify(claims))) + ".signature";
+        return Response.json({ grant: token, grantDigest: "2".repeat(64) }, { status: 201 });
+      },
+    },
+    LEDGER_WORKER_ASSERTION_KEYS: JSON.stringify({ "ledger-worker-test": fixture.ledgerHmacKey }),
+    LEDGER_WORKER_ASSERTION_ACTIVE_KID: "ledger-worker-test",
+    ORCHESTRATOR_LEDGER: { idFromName: name => name, get: name => ledger },
+  };
+  await scheduler.scheduled({ scheduledTime: Date.now(), cron: "* * * * *" }, env);
+  assert.equal(createCalls, 0);
+  assert.deepEqual(queue.state.released, {
+    retryable: false,
+    code: "PLATFORM_ADMISSION_GRANT_BINDING_INVALID",
+    clearProofs: true,
+  });
+});
+
 test("Scheduler waits for a durable Ledger Registry Claim before issuing Directory or Platform proofs", async () => {
   const fixture = await schedulerSigningFixture();
   const queue = makeQueueStub({ intent: fixture.admissionIntent });

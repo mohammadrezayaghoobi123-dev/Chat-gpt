@@ -4,6 +4,7 @@ import {
   admissionTextDigest,
   createTaskAdmissionGrant,
   taskAdmissionDigest,
+  taskRegistryLinkageDigest,
 } from "../orchestrator-admission.js";
 import { createScheduledWorkerAssertion } from "../orchestrator-worker-identity.js";
 import { createTenantDirectoryAdminAssertion } from "../identity/tenant-directory-assertion.js";
@@ -202,6 +203,26 @@ export async function createTaskAdmissionProofs(instance, {
   });
 
   const issuedAt = Math.floor(now / 1000);
+  const admissionId = "admission-" + crypto.randomUUID();
+  const registryLinkage = {
+    linkageVersion: 1,
+    tenantId: task.tenantId,
+    projectId: task.projectId,
+    taskId: task.taskId,
+    environment: "staging",
+    admissionId,
+    operationId: "registry-operation-" + crypto.randomUUID(),
+    outboxId: "registry-outbox-" + crypto.randomUUID(),
+    attemptNumber: 1,
+    registryOperationDigest: "b".repeat(64),
+    registryAcceptanceReceiptDigest: "c".repeat(64),
+    claimRequestId: "registry-claim-request-" + crypto.randomUUID(),
+    claimPrincipal: "orchestrator-ledger",
+    claimGeneration: 1,
+    claimAssertionJti: "registry-claim-jti-" + crypto.randomUUID(),
+    claimLeaseUntil: now + 60_000,
+  };
+  const registryLinkageDigest = await taskRegistryLinkageDigest(registryLinkage);
   const claims = {
     principalId: effectivePrincipalId,
     tenantId: task.tenantId,
@@ -211,6 +232,7 @@ export async function createTaskAdmissionProofs(instance, {
     action: "task.create",
     resourceDigest: taskDigest,
     idempotencyKeyDigest: await admissionTextDigest(idempotencyKey),
+    registryLinkageDigest,
     inputHash,
     membershipId: authorization.membershipId,
     membershipVersion: authorization.membershipVersion,
@@ -218,7 +240,7 @@ export async function createTaskAdmissionProofs(instance, {
     policyRuleVersion: authorization.policyRuleVersion,
     policyRuleResourceDigest: authorization.policyRuleResourceDigest,
     policyDecisionId: authorization.policyDecisionId,
-    admissionId: "admission-" + crypto.randomUUID(),
+    admissionId,
     signerKeysetVersion: 1,
     jti: "admission-jti-" + crypto.randomUUID(),
     issuedAt,
@@ -233,7 +255,7 @@ export async function createTaskAdmissionProofs(instance, {
     nowMs: now,
   });
 
-  return { admissionGrant, workerAssertion, claims, proofs };
+  return { admissionGrant, workerAssertion, claims, proofs, registryLinkage, registryLinkageDigest };
 }
 
 export async function createTaskWithAdmission(instance, options = {}) {
@@ -288,6 +310,7 @@ export async function createTaskWithAdmission(instance, options = {}) {
       schedulerAssertion,
       directoryReceipt,
       admissionGrant: suppliedGrant ?? generated.admissionGrant,
+      registryLinkage: options.registryLinkage ?? generated?.registryLinkage,
     });
   } finally {
     Date.now = originalDateNow;

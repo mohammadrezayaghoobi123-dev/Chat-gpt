@@ -17,6 +17,7 @@ describe("OrchestratorLedger readiness and integrity diagnostics", () => {
       expect(result.schemaVersion).toBe(30);
       expect(result.storage.requiredTables).toBe(true);
       expect(result.storage.registryClaimIntegrity).toBe(true);
+      expect(result.storage.registryClaimAuditIntegrity).toBe(true);
       expect(result.storage.completionReviewChallengeNonce).toBe(true);
       expect(result.storage.completionReviewReceipts).toBe(true);
       expect(result.storage.reconciliationIndex).toBe(true);
@@ -338,7 +339,7 @@ it("applies schema v30 Registry Claim intent and receipt storage idempotently wi
     expect(instance.ping()).toMatchObject({
       ok: true,
       schemaVersion: 30,
-      storage: { requiredTables: true, registryClaimIntegrity: true },
+      storage: { requiredTables: true, registryClaimIntegrity: true, registryClaimAuditIntegrity: true },
     });
   });
 });

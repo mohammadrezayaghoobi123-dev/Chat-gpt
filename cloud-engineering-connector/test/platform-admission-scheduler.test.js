@@ -553,6 +553,7 @@ test("Scheduler blocks a successful Ledger response when its immutable Admission
   fixture.admissionIntent.schedulerAssertion = proof("psa1");
   fixture.admissionIntent.directoryReceipt = proof("pdr1");
   fixture.admissionIntent.grant = "ad1.platform-key-test." + encodeBase64Url(Buffer.from(JSON.stringify({
+    iss: "platform-admission-signer",
     admissionId: fixture.admissionIntent.expected.admissionId,
     jti: "admission-jti-scheduler-test",
     iat: nowSeconds,

@@ -473,6 +473,11 @@ describe("OrchestratorLedger Registry Claim bridge", () => {
       taskScope: { tenantId: candidateBase.tenantId, projectId: candidateBase.projectId },
     });
     expect(invalidScope).toMatchObject({ found: false, reason: "INVALID_REGISTRY_CLAIM_REQUEST" });
+    const oversizedScope = await ledger.claimPendingRegistryAdmissions({
+      limit: 10, leaseMs: 120000,
+      taskScope: { tenantId: candidateBase.tenantId, projectId: candidateBase.projectId, taskId: "t".repeat(129) },
+    });
+    expect(oversizedScope).toMatchObject({ found: false, reason: "INVALID_REGISTRY_CLAIM_REQUEST" });
     expect(harness.claimCalls).toBe(0);
   });
   it("rejects a Directory receipt with substituted project scope before acquiring a Claim", async () => {

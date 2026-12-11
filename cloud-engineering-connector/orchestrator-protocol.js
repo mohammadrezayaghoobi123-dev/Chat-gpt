@@ -15,6 +15,18 @@ export function compareCanonicalStrings(left, right) {
 
 const MESSAGE_TYPE_SET = new Set(MESSAGE_TYPES);
 const IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
+
+export function isValidRegistryIdentifier(value) {
+  return typeof value === "string" && IDENTIFIER.test(value);
+}
+
+export function isValidRegistryTaskScope(value) {
+  const keys = ["tenantId", "projectId", "taskId"];
+  return value !== null && typeof value === "object" && !Array.isArray(value) &&
+    Object.keys(value).length === keys.length &&
+    keys.every(key => Object.prototype.hasOwnProperty.call(value, key) && isValidRegistryIdentifier(value[key])) &&
+    Object.keys(value).every(key => keys.includes(key));
+}
 const BRANCH = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,159}$/;
 const SHA256 = /^[a-f0-9]{64}$/;
 const MAX_PAYLOAD_BYTES = 32_768;

@@ -1,7 +1,9 @@
 import { DurableObject } from "cloudflare:workers";
 import { transitionTask as transitionTaskCore, TASK_STATES, isTerminalTaskState } from "./orchestrator-core.js";
-import { assertAgentRoundLimit } from "./orchestrator-protocol.js";
-import { canonicalJson, sha256Canonical, validateMessageEnvelope } from "./orchestrator-protocol.js";
+import {
+  assertAgentRoundLimit, canonicalJson, isValidRegistryIdentifier,
+  isValidRegistryTaskScope, sha256Canonical, validateMessageEnvelope,
+} from "./orchestrator-protocol.js";
 import { createAgentWorkerAssertion, verifyWorkerAssertion } from "./orchestrator-worker-identity.js";
 import { verifyReviewerAssertion } from "./orchestrator-reviewer-identity.js";
 import { verifyMembershipRevocationTransition } from "./orchestrator-authorization-transition.js";
@@ -2264,17 +2266,7 @@ export class OrchestratorLedger extends DurableObject {
     const leaseMs = input.leaseMs ?? 120000;
     const cursor = input.cursor ?? null;
     const taskScope = input.taskScope ?? null;
-    const validScopeIdentifier = value =>
-      typeof value === "string" && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(value);
-    const taskScopeValid = taskScope === null || (
-      taskScope && typeof taskScope === "object" && !Array.isArray(taskScope) &&
-      Object.keys(taskScope).length === 3 &&
-      ["tenantId", "projectId", "taskId"].every(key => Object.prototype.hasOwnProperty.call(taskScope, key)) &&
-      Object.keys(taskScope).every(key => ["tenantId", "projectId", "taskId"].includes(key)) &&
-      validScopeIdentifier(taskScope.tenantId) &&
-      validScopeIdentifier(taskScope.projectId) &&
-      validScopeIdentifier(taskScope.taskId)
-    );
+    const taskScopeValid = taskScope === null || isValidRegistryTaskScope(taskScope);
     if (!taskScopeValid ||
         !Number.isSafeInteger(limit) || limit < 1 || limit > 100 ||
         !Number.isSafeInteger(leaseMs) || leaseMs < 1000 || leaseMs > 300000 ||
@@ -2327,7 +2319,7 @@ export class OrchestratorLedger extends DurableObject {
     const rejectedAdmissions = [];
     for (const candidate of page.admissions) {
       try {
-        const validIdentifier = value => typeof value === "string" && IDENTIFIER.test(value);
+        const validIdentifier = isValidRegistryIdentifier;
         if (!candidate || typeof candidate !== "object" || Array.isArray(candidate) ||
             !validIdentifier(candidate.tenantId) || !validIdentifier(candidate.projectId) ||
             !validIdentifier(candidate.taskId) || !validIdentifier(candidate.operationType) ||

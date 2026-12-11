@@ -1018,6 +1018,7 @@ describe("TenantRegistry permit admission fence", () => {
       { limit: 1, cursor: { createdAt: 1, operationId: "not-an-operation" } },
       { limit: 1, taskScope: { tenantId: "tenant-only" } },
       { limit: 1, taskScope: { tenantId: "tenant-a", projectId: "project-a", taskId: "task-a", admissionId: "pa-forged" } },
+      { limit: 1, taskScope: { tenantId: "tenant-a", projectId: "project-a", taskId: "t".repeat(129) } },
       { limit: 1, includeResolved: true },
     ]) {
       await expect(stub.listPendingPermitAdmissions(input)).resolves.toMatchObject({

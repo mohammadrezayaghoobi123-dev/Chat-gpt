@@ -901,4 +901,75 @@ describe("TenantRegistry permit admission fence", () => {
       resolutionReceipts: 0,
     });
   });
+
+  it("enumerates only immutable unresolved permit-admission roots with stable bounded pagination", async () => {
+    const stub = env.TENANT_REGISTRY.get(env.TENANT_REGISTRY.idFromName("staging"));
+    const tenantId = "tenant-pending-discovery";
+    await setupTenant(stub, tenantId);
+    const first = await reserve(stub, {
+      tenantId,
+      operationType: "execution_start",
+      schedulerNamespace: "scheduler-discovery-a",
+      scheduledWindow: "window-discovery-a",
+      taskId: "task-discovery-a",
+      permitJti: "esp-discovery-a",
+    });
+    const second = await reserve(stub, {
+      tenantId,
+      operationType: "execution_start",
+      schedulerNamespace: "scheduler-discovery-b",
+      scheduledWindow: "window-discovery-b",
+      taskId: "task-discovery-b",
+      permitJti: "esp-discovery-b",
+    });
+
+    const firstPage = await stub.listPendingPermitAdmissions({ limit: 1 });
+    expect(firstPage).toMatchObject({
+      found: true,
+      environment: "staging",
+      admissions: [{ tenantId, environment: "staging" }],
+    });
+    expect(firstPage.admissions).toHaveLength(1);
+    expect(firstPage.nextCursor).toMatchObject({
+      createdAt: expect.any(Number),
+      operationId: firstPage.admissions[0].operationId,
+    });
+
+    const secondPage = await stub.listPendingPermitAdmissions({
+      limit: 1,
+      cursor: firstPage.nextCursor,
+    });
+    expect(secondPage).toMatchObject({
+      found: true,
+      environment: "staging",
+      admissions: [{ tenantId, environment: "staging" }],
+      nextCursor: null,
+    });
+    expect(secondPage.admissions).toHaveLength(1);
+    expect(new Set([
+      firstPage.admissions[0].operationId,
+      secondPage.admissions[0].operationId,
+    ])).toEqual(new Set([first.operationId, second.operationId]));
+
+    for (const candidate of [...firstPage.admissions, ...secondPage.admissions]) {
+      expect(candidate).toMatchObject({
+        projectId: "project-001",
+        taskId: expect.stringMatching(/^task-discovery-/),
+        attemptNumber: 1,
+        requestDigest,
+        admissionId: "pa-" + candidate.operationId.slice(3),
+      });
+      const acceptance = await stub.getPermitAdmissionAcceptanceReceipt({
+        tenantId,
+        operationId: candidate.operationId,
+        requestDigest,
+      });
+      expect(acceptance).toMatchObject({
+        found: true,
+        valid: true,
+        acceptanceReceiptDigest: candidate.acceptanceReceiptDigest,
+      });
+    }
+  });
+
 });

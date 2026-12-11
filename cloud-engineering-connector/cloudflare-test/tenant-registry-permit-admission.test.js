@@ -901,4 +901,134 @@ describe("TenantRegistry permit admission fence", () => {
       resolutionReceipts: 0,
     });
   });
+
+  it("enumerates only immutable unresolved permit-admission roots with stable bounded pagination", async () => {
+    const stub = env.TENANT_REGISTRY.get(env.TENANT_REGISTRY.idFromName("pending-discovery-pagination"));
+    const tenantId = "tenant-pending-discovery";
+    await setupTenant(stub, tenantId);
+    const first = await reserve(stub, {
+      tenantId,
+      operationType: "execution_start",
+      schedulerNamespace: "scheduler-discovery-a",
+      scheduledWindow: "window-discovery-a",
+      taskId: "task-discovery-a",
+      permitJti: "esp-discovery-a",
+    });
+    const second = await reserve(stub, {
+      tenantId,
+      operationType: "execution_start",
+      schedulerNamespace: "scheduler-discovery-b",
+      scheduledWindow: "window-discovery-b",
+      taskId: "task-discovery-b",
+      permitJti: "esp-discovery-b",
+    });
+
+    const firstPage = await stub.listPendingPermitAdmissions({ limit: 1 });
+    expect(firstPage).toMatchObject({
+      found: true,
+      environment: "staging",
+      admissions: [{ tenantId, environment: "staging" }],
+    });
+    expect(firstPage.admissions).toHaveLength(1);
+    expect(firstPage.nextCursor).toMatchObject({
+      createdAt: expect.any(Number),
+      operationId: firstPage.admissions[0].operationId,
+    });
+
+    const secondPage = await stub.listPendingPermitAdmissions({
+      limit: 1,
+      cursor: firstPage.nextCursor,
+    });
+    expect(secondPage).toMatchObject({
+      found: true,
+      environment: "staging",
+      admissions: [{ tenantId, environment: "staging" }],
+      nextCursor: null,
+    });
+    expect(secondPage.admissions).toHaveLength(1);
+    expect(new Set([
+      firstPage.admissions[0].operationId,
+      secondPage.admissions[0].operationId,
+    ])).toEqual(new Set([first.operationId, second.operationId]));
+
+    for (const candidate of [...firstPage.admissions, ...secondPage.admissions]) {
+      expect(candidate).toMatchObject({
+        projectId: "project-001",
+        taskId: expect.stringMatching(/^task-discovery-/),
+        attemptNumber: 1,
+        requestDigest,
+        admissionId: "pa-" + candidate.operationId.slice(3),
+      });
+      const acceptance = await stub.getPermitAdmissionAcceptanceReceipt({
+        tenantId,
+        operationId: candidate.operationId,
+        requestDigest,
+      });
+      expect(acceptance).toMatchObject({
+        found: true,
+        valid: true,
+        acceptanceReceiptDigest: candidate.acceptanceReceiptDigest,
+      });
+    }
+  });
+
+
+  it("rejects malformed discovery limits, cursors and unknown request fields", async () => {
+    const stub = env.TENANT_REGISTRY.get(env.TENANT_REGISTRY.idFromName("pending-discovery-invalid"));
+    for (const input of [
+      { limit: 0 },
+      { limit: 101 },
+      { limit: 1, cursor: { createdAt: 1, operationId: "not-an-operation" } },
+      { limit: 1, includeResolved: true },
+    ]) {
+      await expect(stub.listPendingPermitAdmissions(input)).resolves.toMatchObject({
+        found: false,
+        valid: false,
+        reason: "INVALID_DISCOVERY_REQUEST",
+      });
+    }
+  });
+
+
+  it("omits a resolved admission only after its authoritative completion receipt releases the Scope Lock", async () => {
+    const stub = env.TENANT_REGISTRY.get(env.TENANT_REGISTRY.idFromName("pending-discovery-resolved"));
+    const tenantId = "tenant-pending-discovery-resolved";
+    const operationType = "execution_start";
+    const schedulerNamespace = "scheduler-discovery-resolved";
+    const scheduledWindow = "window-discovery-resolved";
+    const taskId = "task-discovery-resolved";
+    await setupTenant(stub, tenantId);
+    const admission = await reserve(stub, {
+      tenantId, operationType, schedulerNamespace, scheduledWindow,
+      taskId, permitJti: "esp-discovery-resolved",
+    });
+    const ledgerReceipt = await makeLedgerReceipt({
+      tenantId, taskId, projectId: "project-001",
+    });
+    await installLedgerReceipt(stub, ledgerReceipt);
+    await installDirectoryOperationReceipt(stub, {
+      found: true,
+      valid: true,
+      terminal: true,
+      environment: "staging",
+      tenantId,
+      operationId: admission.operationId,
+      requestDigest,
+      operationState: "COMPLETED",
+      outboxState: "ACKNOWLEDGED",
+      attemptNumber: 1,
+      eventId: "directory-terminal-discovery-resolved",
+      eventRevision: 2,
+      sourceLedgerReceiptDigest: ledgerReceipt.receiptDigest,
+    });
+    const resolved = await stub.resolvePermitAdmission({
+      tenantId, operationType, schedulerNamespace, scheduledWindow,
+    });
+    expect(resolved).toMatchObject({ resolved: true, replayed: false });
+
+    const page = await stub.listPendingPermitAdmissions({ limit: 100 });
+    expect(page.admissions.some(candidate => candidate.operationId === admission.operationId)).toBe(false);
+    expect(page.nextCursor).toBeNull();
+  });
+
 });

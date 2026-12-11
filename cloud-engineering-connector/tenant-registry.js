@@ -1841,6 +1841,151 @@ export class TenantRegistry extends DurableObject {
     return result;
   }
 
+  async listPendingPermitAdmissions(input = {}) {
+    const allowedKeys = new Set(["cursor", "limit"]);
+    const actualKeys = Object.keys(input ?? {});
+    if (!input || typeof input !== "object" || Array.isArray(input) ||
+        actualKeys.some(key => !allowedKeys.has(key))) {
+      return { found: false, valid: false, reason: "INVALID_DISCOVERY_REQUEST" };
+    }
+    const environment = this.env.TENANT_REGISTRY_ENVIRONMENT;
+    const limit = input.limit ?? 25;
+    const cursor = input.cursor ?? null;
+    if (!ENVIRONMENTS.has(environment) ||
+        !Number.isSafeInteger(limit) || limit < 1 || limit > 100 ||
+        (cursor !== null && (
+          !cursor || typeof cursor !== "object" || Array.isArray(cursor) ||
+          Object.keys(cursor).length !== 2 ||
+          !Object.prototype.hasOwnProperty.call(cursor, "createdAt") ||
+          !Object.prototype.hasOwnProperty.call(cursor, "operationId") ||
+          !Number.isSafeInteger(cursor.createdAt) || cursor.createdAt < 1 ||
+          typeof cursor.operationId !== "string" || !/^op-[a-f0-9]{64}$/.test(cursor.operationId)
+        ))) {
+      return { found: false, valid: false, reason: "INVALID_DISCOVERY_REQUEST" };
+    }
+
+    const integrity = this.inspectIntegritySync();
+    if (!integrity.ready) {
+      throw Object.assign(new Error("Tenant Registry schema is not ready."), {
+        code: "TENANT_REGISTRY_SCHEMA_CORRUPT",
+      });
+    }
+    const sql = this.ctx.storage.sql;
+    const storedEnvironment = sql.exec(
+      "SELECT value FROM tenant_registry_metadata WHERE key = 'environment'",
+    ).toArray()[0]?.value;
+    if (storedEnvironment !== environment) {
+      throw Object.assign(new Error("Tenant Registry environment mismatch."), {
+        code: "TENANT_REGISTRY_ENVIRONMENT_MISMATCH",
+      });
+    }
+
+    const rows = cursor
+      ? sql.exec(
+        "SELECT * FROM tenant_registry_permit_admissions WHERE environment=? AND " +
+        "(created_at>? OR (created_at=? AND operation_id>?)) " +
+        "ORDER BY created_at, operation_id LIMIT ?",
+        environment, cursor.createdAt, cursor.createdAt, cursor.operationId, limit + 1,
+      ).toArray()
+      : sql.exec(
+        "SELECT * FROM tenant_registry_permit_admissions WHERE environment=? " +
+        "ORDER BY created_at, operation_id LIMIT ?",
+        environment, limit + 1,
+      ).toArray();
+    const pageRows = rows.slice(0, limit);
+    const admissions = [];
+
+    for (const root of pageRows) {
+      if (root.environment !== environment ||
+          typeof root.tenant_id !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(root.tenant_id) ||
+          typeof root.operation_id !== "string" || !/^op-[a-f0-9]{64}$/.test(root.operation_id) ||
+          typeof root.request_digest !== "string" || !/^[a-f0-9]{64}$/.test(root.request_digest)) {
+        throw Object.assign(new Error("Tenant Registry pending admission root is corrupt."), {
+          code: "TENANT_REGISTRY_STATE_CORRUPT",
+        });
+      }
+
+      const scope = {
+        tenantId: root.tenant_id,
+        environment,
+        operationType: root.operation_type,
+        schedulerNamespace: root.scheduler_namespace,
+      };
+      const lock = sql.exec(
+        "SELECT operation_id, environment FROM tenant_registry_operation_scope_locks " +
+        "WHERE tenant_id=? AND operation_type=? AND scheduler_namespace=?",
+        root.tenant_id, root.operation_type, root.scheduler_namespace,
+      ).toArray()[0] ?? null;
+      const resolution = loadPermitAdmissionResolution(sql, root, scope);
+      if (resolution) {
+        if (lock?.operation_id === root.operation_id) {
+          throw Object.assign(new Error("Resolved Tenant Registry admission still owns its Scope Lock."), {
+            code: "TENANT_REGISTRY_STATE_CORRUPT",
+          });
+        }
+        continue;
+      }
+      const lockOwner = loadPermitAdmissionScopeLockOwner(sql, lock, scope);
+      if (!lock || lock.operation_id !== root.operation_id || !lockOwner) {
+        throw Object.assign(new Error("Unresolved Tenant Registry admission has no exact Scope Lock."), {
+          code: "TENANT_REGISTRY_STATE_CORRUPT",
+        });
+      }
+
+      const acceptance = await this.getPermitAdmissionAcceptanceReceipt({
+        tenantId: root.tenant_id,
+        operationId: root.operation_id,
+        requestDigest: root.request_digest,
+      });
+      if (!acceptance.found || !acceptance.valid ||
+          acceptance.environment !== environment ||
+          acceptance.operationId !== root.operation_id ||
+          acceptance.tenantId !== root.tenant_id ||
+          acceptance.registryOperationDigest !== root.request_digest ||
+          acceptance.operationType !== root.operation_type ||
+          acceptance.projectId !== root.project_id ||
+          acceptance.taskId !== root.task_id ||
+          acceptance.schedulerNamespace !== root.scheduler_namespace ||
+          acceptance.scheduledWindow !== root.scheduled_window ||
+          acceptance.attemptNumber !== Number(root.attempt_number) ||
+          typeof acceptance.acceptanceReceiptDigest !== "string" ||
+          !/^[a-f0-9]{64}$/.test(acceptance.acceptanceReceiptDigest)) {
+        return {
+          found: false,
+          valid: false,
+          reason: "PENDING_ADMISSION_ACCEPTANCE_INVALID",
+        };
+      }
+      admissions.push({
+        tenantId: root.tenant_id,
+        environment,
+        operationId: root.operation_id,
+        operationType: root.operation_type,
+        projectId: root.project_id,
+        taskId: root.task_id,
+        schedulerNamespace: root.scheduler_namespace,
+        scheduledWindow: root.scheduled_window,
+        attemptNumber: Number(root.attempt_number),
+        permitJti: root.permit_jti,
+        requestDigest: root.request_digest,
+        tenantRevision: Number(root.tenant_revision),
+        pauseEpoch: Number(root.pause_epoch),
+        policyVersion: root.policy_version,
+        permitKeyPolicyRevision: Number(root.permit_key_policy_revision),
+        admissionId: "pa-" + root.operation_id.slice(3),
+        eventId: root.event_id,
+        createdAt: Number(root.created_at),
+        acceptanceReceiptDigest: acceptance.acceptanceReceiptDigest,
+      });
+    }
+
+    const lastScanned = pageRows[pageRows.length - 1];
+    const nextCursor = rows.length > limit && lastScanned
+      ? { createdAt: Number(lastScanned.created_at), operationId: lastScanned.operation_id }
+      : null;
+    return { found: true, environment, admissions, nextCursor };
+  }
+
   async getPermitAdmissionAcceptanceReceipt({ tenantId, operationId, requestDigest } = {}) {
     const environment = this.env.TENANT_REGISTRY_ENVIRONMENT;
     const identifier = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;

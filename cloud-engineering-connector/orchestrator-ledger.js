@@ -2197,8 +2197,7 @@ export class OrchestratorLedger extends DurableObject {
       const intentColumns = new Set(sql.exec("PRAGMA table_info(orchestrator_registry_claim_intents)").toArray().map(row => row.name));
       const receiptColumns = new Set(sql.exec("PRAGMA table_info(orchestrator_registry_claim_receipts)").toArray().map(row => row.name));
       if (!requiredIntentColumns.every(name => intentColumns.has(name)) ||
-          !requiredReceiptColumns.every(name => receiptColumns.has(name)) ||
-          !hasExpectedRegistryClaimTriggers(sql)) {
+          !requiredReceiptColumns.every(name => receiptColumns.has(name))) {
         throw fail("Ledger schema version 30 Registry Claim tables or immutable triggers are incomplete.", "LEDGER_SCHEMA_CORRUPT");
       }
       sql.exec(
@@ -2213,16 +2212,23 @@ export class OrchestratorLedger extends DurableObject {
     // the Task Admission grant/Task row is created. The replacement trigger
     // binds the canonical Registry admission ID to its operation ID.
     this.ctx.storage.transactionSync(() => {
-      sql.exec("DROP TRIGGER IF EXISTS orchestrator_registry_claim_intents_insert_guard");
-      sql.exec(REGISTRY_CLAIM_TRIGGER_DEFINITIONS.orchestrator_registry_claim_intents_insert_guard);
-      if (!hasExpectedRegistryClaimTriggers(sql)) {
+      const applied = sql.exec(
+        "SELECT 1 FROM orchestrator_schema_migrations WHERE version = 31",
+      ).toArray().length > 0;
+      if (!applied) {
+        sql.exec("DROP TRIGGER IF EXISTS orchestrator_registry_claim_intents_insert_guard");
+        sql.exec(REGISTRY_CLAIM_TRIGGER_DEFINITIONS.orchestrator_registry_claim_intents_insert_guard);
+        if (!hasExpectedRegistryClaimTriggers(sql)) {
+          throw fail("Ledger schema version 31 Registry Claim trigger integrity check failed.", "LEDGER_SCHEMA_CORRUPT");
+        }
+        sql.exec(
+          "INSERT INTO orchestrator_schema_migrations (version, applied_at, description) VALUES (31, ?, ?)",
+          Date.now(),
+          "Allow Ledger-owned Registry Claims before Task Admission; bind admission ID to operation ID",
+        );
+      } else if (!hasExpectedRegistryClaimTriggers(sql)) {
         throw fail("Ledger schema version 31 Registry Claim trigger integrity check failed.", "LEDGER_SCHEMA_CORRUPT");
       }
-      sql.exec(
-        "INSERT OR IGNORE INTO orchestrator_schema_migrations (version, applied_at, description) VALUES (31, ?, ?)",
-        Date.now(),
-        "Allow Ledger-owned Registry Claims before Task Admission; bind admission ID to operation ID",
-      );
     });
   }
 

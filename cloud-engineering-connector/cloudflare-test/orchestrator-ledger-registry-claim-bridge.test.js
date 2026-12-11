@@ -3,7 +3,8 @@ import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { sha256Canonical } from "../orchestrator-protocol.js";
 import { taskRegistryLinkageDigest } from "../orchestrator-admission.js";
-import { verifyWorkerAssertion } from "../orchestrator-worker-identity.js";
+import { createScheduledWorkerAssertion, verifyWorkerAssertion } from "../orchestrator-worker-identity.js";
+import { makeAdmissionFixture } from "./task-admission-fixture.js";
 
 const WORKER_KEYS = JSON.stringify({ workerA: "a".repeat(64) });
 const candidateBase = {
@@ -180,6 +181,59 @@ async function setupLedger(name, candidate = candidateBase, options = {}) {
   return { ledger, harness };
 }
 
+async function submitTaskAdmission(ledger, fixture) {
+  const now = Date.now();
+  const workerAssertion = await createScheduledWorkerAssertion(WORKER_KEYS, "workerA", {
+    subject: "orchestrator-scheduler",
+    role: "system",
+    operation: "createTask",
+    nowMs: now,
+  });
+  return runInDurableObject(ledger, async instance => {
+    instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
+    instance.env.ORCHESTRATOR_LEDGER_ADMISSION_KEYSET_POLICY = JSON.stringify(fixture.keyPolicy);
+    return instance.createTask({
+      task: fixture.task,
+      idempotencyKey: fixture.idempotencyKey,
+      inputHash: fixture.inputHash,
+      now,
+      workerId: "orchestrator-scheduler",
+      workerAssertion,
+      schedulerAssertion: fixture.proofs.schedulerAssertion,
+      directoryReceipt: fixture.proofs.directoryReceipt,
+      admissionGrant: fixture.grant,
+    });
+  });
+}
+
+async function makeClaimBoundAdmissionFixture(ledger, { createClaim = true, digestMode = "matching" } = {}) {
+  let registryLinkageDigest;
+  if (createClaim) {
+    const claim = await ledger.claimPendingRegistryAdmissions({
+      limit: 10,
+      leaseMs: 120000,
+      taskScope: {
+        tenantId: candidateBase.tenantId,
+        projectId: candidateBase.projectId,
+        taskId: candidateBase.taskId,
+      },
+    });
+    expect(claim).toMatchObject({ found: true, claimed: 1, rejected: 0 });
+    registryLinkageDigest = claim.admissions[0].registryLinkageDigest;
+  }
+  if (digestMode === "mismatch") registryLinkageDigest = "e".repeat(64);
+  if (digestMode === "missing") registryLinkageDigest = "d".repeat(64);
+  if (digestMode === "omit") registryLinkageDigest = undefined;
+  return makeAdmissionFixture({
+    suffix: "registry-claim-admission-" + crypto.randomUUID(),
+    taskId: candidateBase.taskId,
+    tenantId: candidateBase.tenantId,
+    projectId: candidateBase.projectId,
+    admissionId: candidateBase.admissionId,
+    registryLinkageDigest,
+  });
+}
+
 async function tamperPersistedEvidence(ledger, tableName, updateSql, ...params) {
   await runInDurableObject(ledger, instance => {
     const sql = instance.ctx.storage.sql;
@@ -196,6 +250,71 @@ async function tamperPersistedEvidence(ledger, tableName, updateSql, ...params) 
 }
 
 describe("OrchestratorLedger Registry Claim bridge", () => {
+  it("admits a Registry-bound Task only when its signed digest matches the immutable Ledger Claim receipt", async () => {
+    const { ledger } = await setupLedger("registry-claim-task-admission-valid");
+    const fixture = await makeClaimBoundAdmissionFixture(ledger);
+    const result = await submitTaskAdmission(ledger, fixture);
+    expect(result).toMatchObject({
+      created: true,
+      admissionReceipt: { registryLinkageDigest: fixture.claims.registryLinkageDigest },
+    });
+    const stored = await runInDurableObject(ledger, instance => instance.ctx.storage.sql.exec(
+      "SELECT registry_linkage_digest FROM orchestrator_task_admission_receipts WHERE admission_id = ?",
+      candidateBase.admissionId,
+    ).one());
+    expect(stored.registry_linkage_digest).toBe(fixture.claims.registryLinkageDigest);
+  });
+
+  it("rejects a Registry-bound Task when no Ledger Claim receipt exists", async () => {
+    const { ledger } = await setupLedger("registry-claim-task-admission-missing");
+    const fixture = await makeClaimBoundAdmissionFixture(ledger, { createClaim: false, digestMode: "missing" });
+    const result = await submitTaskAdmission(ledger, fixture);
+    expect(result).toMatchObject({ created: false, reason: "TASK_ADMISSION_INVALID" });
+    const counts = await runInDurableObject(ledger, instance => ({
+      tasks: instance.ctx.storage.sql.exec("SELECT COUNT(*) AS count FROM orchestrator_tasks").one().count,
+      receipts: instance.ctx.storage.sql.exec("SELECT COUNT(*) AS count FROM orchestrator_task_admission_receipts").one().count,
+    }));
+    expect(counts).toEqual({ tasks: 0, receipts: 0 });
+  });
+
+  it("rejects a Registry-bound Task when its signed digest differs from the Ledger Claim receipt", async () => {
+    const { ledger } = await setupLedger("registry-claim-task-admission-mismatch");
+    const fixture = await makeClaimBoundAdmissionFixture(ledger, { digestMode: "mismatch" });
+    const result = await submitTaskAdmission(ledger, fixture);
+    expect(result).toMatchObject({ created: false, reason: "TASK_ADMISSION_INVALID" });
+    const count = await runInDurableObject(ledger, instance =>
+      instance.ctx.storage.sql.exec("SELECT COUNT(*) AS count FROM orchestrator_tasks").one().count);
+    expect(count).toBe(0);
+  });
+
+  it("rejects a non-Registry Grant when a Ledger Claim already exists for its Admission ID", async () => {
+    const { ledger } = await setupLedger("registry-claim-task-admission-downgrade");
+    const fixture = await makeClaimBoundAdmissionFixture(ledger, { digestMode: "omit" });
+    const result = await submitTaskAdmission(ledger, fixture);
+    expect(result).toMatchObject({ created: false, reason: "TASK_ADMISSION_INVALID" });
+    const count = await runInDurableObject(ledger, instance =>
+      instance.ctx.storage.sql.exec("SELECT COUNT(*) AS count FROM orchestrator_tasks").one().count);
+    expect(count).toBe(0);
+  });
+
+  it("rejects a Registry-bound Task when the persisted Ledger Claim audit evidence is corrupted", async () => {
+    const { ledger } = await setupLedger("registry-claim-task-admission-audit-corrupt");
+    const fixture = await makeClaimBoundAdmissionFixture(ledger);
+    await tamperPersistedEvidence(
+      ledger,
+      "orchestrator_registry_claim_receipts",
+      "UPDATE orchestrator_registry_claim_receipts SET audit_event_hash = ? WHERE admission_id = ?",
+      "0".repeat(64),
+      candidateBase.admissionId,
+    );
+    const result = await submitTaskAdmission(ledger, fixture);
+    expect(result).toMatchObject({ created: false, reason: "TASK_ADMISSION_INVALID" });
+    const count = await runInDurableObject(ledger, instance =>
+      instance.ctx.storage.sql.exec("SELECT COUNT(*) AS count FROM orchestrator_tasks").one().count);
+    expect(count).toBe(0);
+  });
+
+
   it("acquires the Directory Outbox Claim under Ledger authority and persists the exact linkage", async () => {
     const { ledger, harness } = await setupLedger("registry-claim-bridge-success");
     const result = await ledger.claimPendingRegistryAdmissions({ limit: 10, leaseMs: 120000 });

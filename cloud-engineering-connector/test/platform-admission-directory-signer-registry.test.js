@@ -161,6 +161,7 @@ async function makeFixture({ expiredLease = false, contextValid = true, receiptT
     taskId: expected.taskId,
     admissionId: expected.admissionId,
     requestDigest,
+    registryLinkageDigest: expected.registryLinkageDigest,
     jti: "scheduler-proof-registry-signer-001",
     iat: now,
     exp: now + 120,

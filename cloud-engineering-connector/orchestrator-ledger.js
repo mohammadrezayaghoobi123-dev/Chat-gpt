@@ -2466,6 +2466,14 @@ export class OrchestratorLedger extends DurableObject {
           let auditHashMatches = false;
           if (persistedAudit && persistedAuditDetails && expectedAuditDetails) {
             registryClaimStage = "persisted-audit-details-serialization";
+            for (const [detailKey, detailValue] of Object.entries(expectedAuditDetails)) {
+              try {
+                canonicalJson(detailValue);
+              } catch (error) {
+                registryClaimStage = "persisted-audit-detail-field:" + detailKey;
+                throw error;
+              }
+            }
             const expectedDetailsJson = serializeBounded(expectedAuditDetails, "Registry Claim audit details");
             const persistedAuditCreatedAt = Number(persistedAudit.created_at);
             if (Number.isSafeInteger(persistedAuditCreatedAt) && persistedAuditCreatedAt > 0) {

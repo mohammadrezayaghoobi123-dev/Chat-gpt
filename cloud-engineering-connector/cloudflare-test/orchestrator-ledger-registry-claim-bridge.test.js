@@ -685,10 +685,14 @@ describe("OrchestratorLedger Registry Claim bridge", () => {
         "SELECT COUNT(*) AS count FROM orchestrator_task_admission_receipts WHERE admission_id=?",
         candidateBase.admissionId,
       ).one().count),
+      receiptDigest: instance.ctx.storage.sql.exec(
+        "SELECT registry_linkage_digest FROM orchestrator_task_admission_receipts WHERE admission_id=?",
+        candidateBase.admissionId,
+      ).one().registry_linkage_digest,
     }));
     expect(persisted.linkage.registry_linkage_digest).toBe(registryLinkageDigest);
     expect(JSON.parse(persisted.linkage.linkage_json)).toEqual(linkage);
-    expect(persisted).toMatchObject({ tasks: 1, receipts: 1 });
+    expect(persisted).toMatchObject({ tasks: 1, receipts: 1, receiptDigest: registryLinkageDigest });
 
     const replay = await callRegistryTaskAdmission(ledger, fixture);
     expect(replay).toMatchObject({

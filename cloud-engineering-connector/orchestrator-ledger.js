@@ -727,6 +727,7 @@ function hasTaskAdmissionReceipt(sql, { taskId, tenantId, projectId }) {
 }
 function taskAdmissionReceiptFromRow(row, registryLinkageDigest) {
   if (!row) return null;
+  const linkedDigest = registryLinkageDigest ?? row.registry_linkage_digest ?? undefined;
   return {
     admissionId: row.admission_id,
     jti: row.jti,
@@ -749,7 +750,7 @@ function taskAdmissionReceiptFromRow(row, registryLinkageDigest) {
     expiresAt: row.expires_at,
     keyId: row.key_id,
     grantDigest: row.grant_digest,
-    ...(registryLinkageDigest !== undefined ? { registryLinkageDigest } : {}),
+    ...(linkedDigest !== undefined ? { registryLinkageDigest: linkedDigest } : {}),
     createdAt: row.created_at,
   };
 }
@@ -2399,6 +2400,15 @@ export class OrchestratorLedger extends DurableObject {
     // Schema v32: bind the signed Registry linkage to the immutable Task
     // Admission Receipt. Existing Tasks remain explicitly unlinked; no backfill.
     this.ctx.storage.transactionSync(() => {
+      const admissionReceiptColumns = new Set(
+        sql.exec("PRAGMA table_info(orchestrator_task_admission_receipts)").toArray().map(row => row.name),
+      );
+      if (!admissionReceiptColumns.has("registry_linkage_digest")) {
+        sql.exec(
+          "ALTER TABLE orchestrator_task_admission_receipts ADD COLUMN registry_linkage_digest TEXT " +
+            "CHECK(registry_linkage_digest IS NULL OR (length(registry_linkage_digest)=64 AND registry_linkage_digest NOT GLOB '*[^0-9a-f]*'))",
+        );
+      }
       sql.exec(`
         CREATE TABLE IF NOT EXISTS orchestrator_task_registry_linkages (
           admission_id TEXT PRIMARY KEY REFERENCES orchestrator_task_admission_receipts(admission_id) ON DELETE RESTRICT,
@@ -2430,6 +2440,9 @@ export class OrchestratorLedger extends DurableObject {
       const columns = new Set(
         sql.exec("PRAGMA table_info(orchestrator_task_registry_linkages)").toArray().map(row => row.name),
       );
+      const admissionReceiptColumns = new Set(
+        sql.exec("PRAGMA table_info(orchestrator_task_admission_receipts)").toArray().map(row => row.name),
+      );
       const required = [
         "admission_id", "task_id", "tenant_id", "project_id", "operation_id", "outbox_id",
         "attempt_number", "claim_generation", "claim_assertion_jti", "registry_linkage_digest",
@@ -2439,7 +2452,8 @@ export class OrchestratorLedger extends DurableObject {
         "SELECT name FROM sqlite_master WHERE type='trigger' AND name IN (" +
           "'orchestrator_task_registry_linkages_no_update','orchestrator_task_registry_linkages_no_delete')",
       ).toArray();
-      if (!required.every(column => columns.has(column)) || triggers.length !== 2) {
+      if (!required.every(column => columns.has(column)) ||
+          !admissionReceiptColumns.has("registry_linkage_digest") || triggers.length !== 2) {
         throw fail("Ledger schema version 32 requires complete immutable Task Registry linkage storage.", "LEDGER_SCHEMA_CORRUPT");
       }
       const applied = sql.exec(
@@ -3029,6 +3043,9 @@ export class OrchestratorLedger extends DurableObject {
       "attempt_number", "claim_generation", "claim_assertion_jti", "registry_linkage_digest",
       "linkage_json", "created_at",
     ];
+    const taskAdmissionReceiptHasRegistryDigest = new Set(
+      sql.exec("PRAGMA table_info(orchestrator_task_admission_receipts)").toArray().map(column => column.name),
+    ).has("registry_linkage_digest");
     const taskRegistryLinkageTriggers = sql.exec(
       "SELECT name FROM sqlite_master WHERE type='trigger' AND name IN (" +
         "'orchestrator_task_registry_linkages_no_update'," +
@@ -3036,7 +3053,7 @@ export class OrchestratorLedger extends DurableObject {
     ).toArray();
     const taskRegistryLinkageIntegrity =
       taskRegistryLinkageRequiredColumns.every(column => taskRegistryLinkageColumns.has(column)) &&
-      taskRegistryLinkageTriggers.length === 2;
+      taskRegistryLinkageTriggers.length === 2 && taskAdmissionReceiptHasRegistryDigest;
     const membershipFenceTriggers = sql.exec(
       "SELECT name FROM sqlite_master WHERE type='trigger' AND name IN (" +
         "'orchestrator_membership_authorization_fences_no_delete'," +
@@ -3733,7 +3750,8 @@ export class OrchestratorLedger extends DurableObject {
             receiptRow.idempotency_key_digest !== idempotencyKeyDigest ||
             receiptRow.input_hash !== inputHash ||
             receiptRow.admission_id !== verifiedAdmission.admissionId ||
-            receiptRow.jti !== verifiedAdmission.jti) {
+            receiptRow.jti !== verifiedAdmission.jti ||
+            (receiptRow.registry_linkage_digest ?? null) !== (verifiedRegistryLinkageDigest ?? null)) {
           return { created: false, conflict: true, reason: "TASK_ADMISSION_RECEIPT_MISMATCH" };
         }
         const outboxIdempotencyKey = tenantProjectIdempotencyKey(
@@ -3785,8 +3803,8 @@ export class OrchestratorLedger extends DurableObject {
           "admission_id, jti, task_id, tenant_id, project_id, principal_id, action, resource_digest, task_digest, " +
           "idempotency_key_digest, input_hash, membership_id, membership_version, " +
           "policy_scope_epoch, policy_rule_version, policy_rule_resource_digest, policy_decision_id, " +
-          "issued_at, expires_at, key_id, grant_digest, created_at" +
-        ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+          "issued_at, expires_at, key_id, grant_digest, registry_linkage_digest, created_at" +
+        ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         verifiedAdmission.admissionId, verifiedAdmission.jti, normalizedTask.taskId,
         normalizedTask.tenantId, normalizedTask.projectId, verifiedAdmission.sub,
         verifiedAdmission.action, verifiedAdmission.resourceDigest, taskDigest,
@@ -3794,7 +3812,7 @@ export class OrchestratorLedger extends DurableObject {
         verifiedAdmission.membershipVersion, verifiedAdmission.policyScopeEpoch,
         verifiedAdmission.policyRuleVersion, verifiedAdmission.policyRuleResourceDigest,
         verifiedAdmission.policyDecisionId, verifiedAdmission.iat, verifiedAdmission.exp,
-        admissionKeyId, grantDigest, consumedNowMs,
+        admissionKeyId, grantDigest, verifiedRegistryLinkageDigest ?? null, consumedNowMs,
       );
       if (verifiedRegistryLinkageDigest !== undefined) {
         sql.exec(

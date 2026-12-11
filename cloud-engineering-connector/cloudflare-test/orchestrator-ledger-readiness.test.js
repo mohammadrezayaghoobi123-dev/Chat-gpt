@@ -344,18 +344,32 @@ it("applies schema v30 Registry Claim intent and receipt storage idempotently wi
   });
 });
 
-it("fails readiness when a Registry Claim scope trigger is replaced by a weaker same-name trigger", async () => {
-  const ledger = ledgerFor("readiness-v30-registry-claim-weak-trigger");
-  await runInDurableObject(ledger, async instance => {
-    const sql = instance.ctx.storage.sql;
-    sql.exec("DROP TRIGGER orchestrator_registry_claim_intents_insert_guard");
-    sql.exec(
-      "CREATE TRIGGER orchestrator_registry_claim_intents_insert_guard " +
-      "BEFORE INSERT ON orchestrator_registry_claim_intents " +
-      "BEGIN SELECT RAISE(ABORT, 'REGISTRY_CLAIM_INTENT_REQUIRES_ADMITTED_TASK'); END",
-    );
-    const status = instance.ping();
-    expect(status.ok).toBe(false);
-    expect(status.storage.registryClaimIntegrity).toBe(false);
-  });
-});
+const registryClaimTriggerNames = [
+  "orchestrator_registry_claim_intents_no_update",
+  "orchestrator_registry_claim_intents_no_delete",
+  "orchestrator_registry_claim_intents_no_replace",
+  "orchestrator_registry_claim_intents_insert_guard",
+  "orchestrator_registry_claim_receipts_no_update",
+  "orchestrator_registry_claim_receipts_no_delete",
+  "orchestrator_registry_claim_receipts_no_replace",
+  "orchestrator_registry_claim_receipts_insert_guard",
+];
+
+it.each(registryClaimTriggerNames)(
+  "fails readiness when Registry Claim trigger %s is replaced by a same-name no-op",
+  async triggerName => {
+    const ledger = ledgerFor("readiness-v30-weak-" + triggerName);
+    await runInDurableObject(ledger, async instance => {
+      const sql = instance.ctx.storage.sql;
+      sql.exec("DROP TRIGGER " + triggerName);
+      sql.exec(
+        "CREATE TRIGGER " + triggerName +
+        " BEFORE INSERT ON orchestrator_registry_claim_intents BEGIN SELECT 1; END",
+      );
+      const status = instance.ping();
+      expect(status.ok).toBe(false);
+      expect(status.storage.registryClaimIntegrity).toBe(false);
+      expect(() => instance.ensureSchema()).toThrow();
+    });
+  },
+);

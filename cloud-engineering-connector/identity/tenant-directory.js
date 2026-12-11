@@ -2672,8 +2672,7 @@ export class TenantDirectory extends DurableObject {
       requestDigest: input.requestDigest,
     });
     if (!acceptance.found || !acceptance.valid ||
-        acceptance.attemptNumber !== input.attemptNumber ||
-        acceptance.outboxState !== "LEASED") {
+        acceptance.attemptNumber !== input.attemptNumber) {
       return { found: true, valid: false, reason: "DIRECTORY_REGISTRY_ACCEPTANCE_INVALID" };
     }
     const outbox = sql.exec(

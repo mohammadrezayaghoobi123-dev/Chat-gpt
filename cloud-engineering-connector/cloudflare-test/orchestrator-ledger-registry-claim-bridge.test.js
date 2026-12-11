@@ -133,7 +133,7 @@ function makeDirectoryHarness(candidate, { contextMode = "valid", claimResult = 
         attemptNumber: candidate.attemptNumber,
         requestDigest: candidate.requestDigest,
       });
-      if (contextMode === "recover" && contextCalls === 1) {
+      if (contextMode === "recover" && contextCalls <= 2) {
         return { found: true, valid: false, reason: "DIRECTORY_REGISTRY_CLAIM_CONTEXT_INVALID" };
       }
       if (contextMode === "expired" && context) {

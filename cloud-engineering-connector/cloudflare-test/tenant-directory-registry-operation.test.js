@@ -639,6 +639,13 @@ describe("TenantDirectory Registry Outbox service-owned claim contract", () => {
     await runInDurableObject(stub, instance => {
       const sql = instance.ctx.storage.sql;
       // Reconstruct a v15 database with a complete immutable claim event.
+      sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_admission_reservations_insert_guard");
+      sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_admission_reservations_no_update");
+      sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_admission_reservations_no_delete");
+      sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_admission_reservations_no_replace");
+      sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_admission_reservations_outbox_fence");
+      sql.exec("DROP TABLE IF EXISTS tenant_directory_registry_admission_reservations");
+      sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version=17");
       sql.exec("DROP TRIGGER tenant_directory_registry_operation_claim_events_insert_guard");
       sql.exec("DROP TRIGGER tenant_directory_registry_operation_claim_events_no_update");
       sql.exec("ALTER TABLE tenant_directory_registry_operation_claim_events DROP COLUMN provenance_status");
@@ -673,6 +680,13 @@ describe("TenantDirectory Registry Outbox service-owned claim contract", () => {
 
     const v15GuardSql = await runInDurableObject(stub, instance => {
       const sql = instance.ctx.storage.sql;
+      sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_admission_reservations_insert_guard");
+      sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_admission_reservations_no_update");
+      sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_admission_reservations_no_delete");
+      sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_admission_reservations_no_replace");
+      sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_admission_reservations_outbox_fence");
+      sql.exec("DROP TABLE IF EXISTS tenant_directory_registry_admission_reservations");
+      sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version=17");
       const guardSql = sql.exec(
         "SELECT sql FROM sqlite_master WHERE type='trigger' " +
         "AND name='tenant_directory_registry_operation_claim_events_insert_guard'",
@@ -778,7 +792,7 @@ describe("TenantDirectory Registry Outbox service-owned claim contract", () => {
         accepted.outboxId,
       ).one(),
     }));
-    expect(upgraded.version).toBe(16);
+    expect(upgraded.version).toBe(17);
     expect(upgraded.event).toMatchObject({
       request_digest: prepared.requestDigest,
       claim_principal: "orchestrator-ledger",

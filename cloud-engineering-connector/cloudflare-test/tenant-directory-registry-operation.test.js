@@ -717,7 +717,7 @@ describe("TenantDirectory Registry Outbox service-owned claim contract", () => {
     expect(wrongAttempt).toMatchObject({
       found: true,
       valid: false,
-      reason: "DIRECTORY_REGISTRY_CLAIM_NOT_FOUND",
+      reason: "DIRECTORY_REGISTRY_ACCEPTANCE_INVALID",
     });
 
     const wrongOutbox = await stub.getRegistryAdmissionReservationContext({

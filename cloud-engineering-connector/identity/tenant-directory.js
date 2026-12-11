@@ -3137,6 +3137,7 @@ export class TenantDirectory extends DurableObject {
       valid: true,
       ...linkage,
       registryLinkageDigest: linkageDigest,
+      reservationKeyId: row.reservation_key_id,
       reservedAt: Number(row.reserved_at),
     };
   }

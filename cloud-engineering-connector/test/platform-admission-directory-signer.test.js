@@ -113,6 +113,7 @@ async function makeFixture({
             claimAssertionJti: "claim-jti-directory-signer",
             claimLeaseUntil: nowMs + 60000,
             registryLinkageDigest: reservationDigest,
+            reservationKeyId: "reservation-key-01",
             reservedAt: nowMs - 1000,
           };
         },

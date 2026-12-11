@@ -22,7 +22,7 @@ const REGISTRY_POLICY_RESERVATION_KEYS = Object.freeze([
   "admissionId", "attemptNumber", "claimAssertionJti", "claimGeneration", "claimLeaseUntil",
   "claimPrincipal", "claimRequestId", "environment", "found", "linkageVersion",
   "operationId", "outboxId", "projectId", "registryAcceptanceReceiptDigest",
-  "registryLinkageDigest", "registryOperationDigest", "reservedAt", "taskId", "tenantId", "valid",
+  "registryLinkageDigest", "registryOperationDigest", "reservationKeyId", "reservedAt", "taskId", "tenantId", "valid",
 ]);
 
 function validateExpected(expected) {
@@ -418,12 +418,58 @@ async function reserveRegistryAdmission(body, env) {
   if (!(environment === "staging" || environment === "production")) {
     throw registryFailure(503, "TENANT_REGISTRY_ENVIRONMENT_UNAVAILABLE", "TenantRegistry environment is not explicitly configured.");
   }
-  const signingKey = loadRegistryReservationSigningKey(env, nowMs);
   const expected = body.expected;
   const requested = body.registryAdmission;
+  const directory = createTenantDirectoryAdapters(env?.TENANT_DIRECTORY, expected.tenantId);
+  let scheduler;
+  try {
+    scheduler = await verifyPlatformSchedulerAssertion(
+      body.schedulerAssertion, expected, env.PLATFORM_ADMISSION_SCHEDULER_PUBLIC_KEYS,
+      nowMs, { keyStatusSet: env.PLATFORM_ADMISSION_SCHEDULER_KEY_STATUS },
+    );
+  } catch {
+    throw registryFailure(401, "SCHEDULER_ASSERTION_REJECTED", "Scheduler assertion does not bind the Registry reservation scope.");
+  }
+
+  let existingReservation;
+  try {
+    existingReservation = await directory.registryAdmissionStore.getReservation({
+      admissionId: expected.admissionId,
+      tenantId: expected.tenantId,
+    });
+  } catch {
+    throw registryFailure(503, "TENANT_DIRECTORY_RESERVATION_UNAVAILABLE", "TenantDirectory durable reservation could not be read.");
+  }
+  if (existingReservation?.found === true) {
+    if (!hasExactKeys(existingReservation, REGISTRY_POLICY_RESERVATION_KEYS) ||
+        existingReservation.valid !== true ||
+        existingReservation.admissionId !== expected.admissionId ||
+        existingReservation.tenantId !== expected.tenantId ||
+        existingReservation.projectId !== expected.projectId ||
+        existingReservation.taskId !== expected.taskId ||
+        existingReservation.environment !== environment ||
+        existingReservation.operationId !== requested.operationId ||
+        existingReservation.outboxId !== requested.outboxId ||
+        existingReservation.attemptNumber !== requested.attemptNumber ||
+        existingReservation.registryOperationDigest !== requested.requestDigest ||
+        existingReservation.registryLinkageDigest !== expected.registryLinkageDigest) {
+      throw registryFailure(409, "REGISTRY_ADMISSION_RESERVATION_CONFLICT", "An existing durable Registry reservation does not match this exact task admission.");
+    }
+    return {
+      reserved: true, replay: true, admissionId: expected.admissionId,
+      tenantId: existingReservation.tenantId, operationId: existingReservation.operationId,
+      outboxId: existingReservation.outboxId, attemptNumber: existingReservation.attemptNumber,
+      registryAcceptanceReceiptDigest: existingReservation.registryAcceptanceReceiptDigest,
+      registryLinkageDigest: existingReservation.registryLinkageDigest,
+      claimGeneration: existingReservation.claimGeneration,
+      keyId: existingReservation.reservationKeyId,
+      keysetVersion: Number(env.PLATFORM_ADMISSION_REGISTRY_RESERVATION_KEYSET_VERSION),
+    };
+  }
+
+  const signingKey = loadRegistryReservationSigningKey(env, nowMs);
   let context;
   try {
-    const directory = createTenantDirectoryAdapters(env?.TENANT_DIRECTORY, expected.tenantId);
     context = await directory.registryAdmissionStore.getReservationContext({
       attemptNumber: requested.attemptNumber, environment, operationId: requested.operationId,
       outboxId: requested.outboxId, requestDigest: requested.requestDigest, tenantId: expected.tenantId,
@@ -479,15 +525,6 @@ async function reserveRegistryAdmission(body, env) {
   const registryLinkageDigest = await taskRegistryLinkageDigest(linkage);
   if (registryLinkageDigest !== expected.registryLinkageDigest) {
     throw registryFailure(409, "REGISTRY_LINKAGE_DIGEST_MISMATCH", "Scheduler task scope does not bind the verified Registry linkage.");
-  }
-  let scheduler;
-  try {
-    scheduler = await verifyPlatformSchedulerAssertion(
-      body.schedulerAssertion, expected, env.PLATFORM_ADMISSION_SCHEDULER_PUBLIC_KEYS,
-      nowMs, { keyStatusSet: env.PLATFORM_ADMISSION_SCHEDULER_KEY_STATUS },
-    );
-  } catch {
-    throw registryFailure(401, "SCHEDULER_ASSERTION_REJECTED", "Scheduler assertion does not bind the verified Registry linkage.");
   }
   const issuedAt = Math.floor(Date.now() / 1000);
   const expiresAt = Math.min(issuedAt + 20, Math.floor(context.claimLeaseUntil / 1000));

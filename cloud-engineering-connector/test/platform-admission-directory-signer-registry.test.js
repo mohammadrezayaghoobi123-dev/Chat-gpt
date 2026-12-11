@@ -183,8 +183,14 @@ async function makeFixture({ expiredLease = false, contextValid = true, receiptT
   let receiptReads = 0;
   let reservationCalls = 0;
   let capturedReservation = null;
+  let persistedReservation = null;
 
   const directoryStub = {
+    async getRegistryAdmissionReservation() {
+      return persistedReservation
+        ? { ...persistedReservation }
+        : { found: false, valid: false, reason: "DIRECTORY_REGISTRY_ADMISSION_RESERVATION_NOT_FOUND" };
+    },
     async getRegistryAdmissionReservationContext(input) {
       contextReads += 1;
       assert.deepEqual(input, {
@@ -224,6 +230,17 @@ async function makeFixture({ expiredLease = false, contextValid = true, receiptT
           claimLeaseUntil: context.claimLeaseUntil,
         },
       );
+      persistedReservation = {
+        found: true, valid: true,
+        admissionId: expected.admissionId, tenantId: TENANT_ID, projectId: PROJECT_ID, taskId: TASK_ID,
+        environment: "staging", linkageVersion: 1, operationId: OPERATION_ID, outboxId: OUTBOX_ID,
+        attemptNumber: 1, registryOperationDigest: REGISTRY_OPERATION_DIGEST,
+        registryAcceptanceReceiptDigest: claims.registryAcceptanceReceiptDigest,
+        registryLinkageDigest: claims.registryLinkageDigest,
+        claimRequestId: context.claimRequestId, claimPrincipal: "orchestrator-ledger",
+        claimGeneration: context.claimGeneration, claimAssertionJti: context.claimAssertionJti,
+        claimLeaseUntil: context.claimLeaseUntil, reservationKeyId: reservationKid, reservedAt: Date.now(),
+      };
       return {
         reserved: true,
         replay: reservationCalls > 1,
@@ -323,6 +340,24 @@ test("keeps exact reservation replay idempotent while reissuing a short-lived as
   assert.equal(replay.status, 201);
   assert.equal((await replay.json()).replay, true);
   assert.equal(fixture.calls().reservationCalls, 2);
+});
+
+test("replays an existing durable reservation after the original claim lease expires", async () => {
+  const fixture = await makeFixture();
+  const first = await post(fixture);
+  assert.equal(first.status, 201);
+  const firstBody = await first.json();
+  fixture.context.claimLeaseUntil = Date.now() - 1000;
+  const replay = await post(fixture);
+  assert.equal(replay.status, 201);
+  const replayBody = await replay.json();
+  assert.equal(replayBody.replay, true);
+  assert.equal(replayBody.registryLinkageDigest, fixture.registryLinkageDigest);
+  assert.equal(replayBody.keyId, "reservation-key-01");
+  assert.equal(fixture.calls().contextReads, 1);
+  assert.equal(fixture.calls().receiptReads, 1);
+  assert.equal(fixture.calls().reservationCalls, 1);
+  assert.equal(firstBody.registryLinkageDigest, replayBody.registryLinkageDigest);
 });
 
 test("rejects a forged or altered TenantRegistry acceptance receipt before reservation", async () => {

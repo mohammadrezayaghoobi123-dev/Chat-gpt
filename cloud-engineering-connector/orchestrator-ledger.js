@@ -2207,7 +2207,6 @@ export class OrchestratorLedger extends DurableObject {
         "Persist immutable Ledger-owned Registry Claim intents and verified Directory linkage receipts",
       );
     });
-  }
 
     // Schema v31: replace the v30 trigger that accidentally required an
     // already-admitted Task. Registry Claim is Phase A and must happen before

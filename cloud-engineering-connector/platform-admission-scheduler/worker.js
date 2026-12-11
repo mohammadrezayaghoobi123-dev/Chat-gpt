@@ -552,10 +552,10 @@ async function processIntent(queue, intent, env) {
     throw new Error("OrchestratorLedger binding is unavailable.");
   }
   const ledger = ledgerBinding.get(ledgerBinding.idFromName("platform-task-admission-global-v1"));
-  if (typeof ledger.getTaskRegistryAdmissionContext !== "function") {
-    throw new Error("OrchestratorLedger Registry context read is unavailable.");
+  if (typeof ledger.resolveTaskRegistryAdmissionContext !== "function") {
+    throw new Error("OrchestratorLedger Registry context resolver is unavailable.");
   }
-  const registryContext = await ledger.getTaskRegistryAdmissionContext({
+  const registryContext = await ledger.resolveTaskRegistryAdmissionContext({
     tenantId: intent.tenantId,
     projectId: intent.projectId,
     taskId: intent.taskId,

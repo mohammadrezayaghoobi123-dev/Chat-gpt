@@ -2469,6 +2469,80 @@ export class OrchestratorLedger extends DurableObject {
     });
   }
 
+  async resolveTaskRegistryAdmissionContext(input = {}) {
+    const initial = await this.getTaskRegistryAdmissionContext(input);
+    if (!isRecord(initial) || initial.valid !== false ||
+        initial.reason !== "REGISTRY_CLAIM_PENDING") {
+      return initial;
+    }
+
+    let claimResult;
+    try {
+      claimResult = await this.claimPendingRegistryAdmissions({
+        limit: 10,
+        leaseMs: 120000,
+        taskScope: {
+          tenantId: input.tenantId,
+          projectId: input.projectId,
+          taskId: input.taskId,
+        },
+      });
+    } catch {
+      return {
+        found: true, valid: false, registryBound: false,
+        retryable: true, reason: "REGISTRY_CLAIM_BRIDGE_UNAVAILABLE",
+      };
+    }
+
+    if (!isRecord(claimResult) || claimResult.found !== true) {
+      const reason = isRecord(claimResult) && typeof claimResult.reason === "string"
+        ? claimResult.reason
+        : "REGISTRY_CLAIM_RESULT_INVALID";
+      const terminalReasons = new Set([
+        "INVALID_REGISTRY_CLAIM_REQUEST",
+        "REGISTRY_TASK_SCOPE_AMBIGUOUS",
+        "REGISTRY_DISCOVERY_INVALID",
+      ]);
+      return {
+        found: true, valid: false, registryBound: false,
+        retryable: !terminalReasons.has(reason), reason,
+      };
+    }
+
+    if (!Number.isSafeInteger(claimResult.claimed) || claimResult.claimed < 0 ||
+        !Number.isSafeInteger(claimResult.rejected) || claimResult.rejected < 0 ||
+        !Array.isArray(claimResult.admissions) ||
+        !Array.isArray(claimResult.rejectedAdmissions) ||
+        claimResult.claimed !== claimResult.admissions.length ||
+        claimResult.rejected !== claimResult.rejectedAdmissions.length ||
+        claimResult.claimed > 1 || claimResult.nextCursor !== null ||
+        !["staging", "production"].includes(claimResult.environment)) {
+      return {
+        found: true, valid: false, registryBound: false,
+        retryable: true, reason: "REGISTRY_CLAIM_RESULT_INVALID",
+      };
+    }
+
+    if (claimResult.rejected !== 0) {
+      const terminalReasons = new Set([
+        "REGISTRY_CANDIDATE_INVALID",
+        "DIRECTORY_OPERATION_RECEIPT_INVALID",
+        "LEDGER_REGISTRY_CLAIM_INTENT_CONFLICT",
+        "LEDGER_REGISTRY_CLAIM_RECEIPT_CONFLICT",
+        "LEDGER_REGISTRY_CLAIM_AUDIT_CONFLICT",
+      ]);
+      const reasons = claimResult.rejectedAdmissions.map(item =>
+        typeof item?.reason === "string" ? item.reason : "REGISTRY_CLAIM_REJECTED");
+      return {
+        found: true, valid: false, registryBound: false,
+        retryable: !reasons.some(reason => terminalReasons.has(reason)),
+        reason: reasons[0] ?? "REGISTRY_CLAIM_REJECTED",
+      };
+    }
+
+    return await this.getTaskRegistryAdmissionContext(input);
+  }
+
   async getTaskRegistryAdmissionContext(input = {}) {
     const expectedKeys = new Set(["projectId", "taskId", "tenantId"]);
     const actualKeys = Object.keys(input ?? {});

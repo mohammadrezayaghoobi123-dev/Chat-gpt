@@ -136,6 +136,9 @@ async function setupLedger(name, candidate = candidateBase, options = {}) {
     acceptanceReceiptDigest: candidate.acceptanceReceiptDigest, leaseMs: 120000,
   });
   const harness = makeDirectoryHarness(candidate, options, claimRequestId);
+  let registryRequestIndex = 0;
+  const expectedRegistryLimits = options.expectedRegistryLimits ??
+    [options.expectedRegistryLimit ?? 10];
   await runInDurableObject(ledger, instance => {
     instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
     instance.env.LEDGER_WORKER_ASSERTION_ACTIVE_KID = "workerA";
@@ -147,7 +150,10 @@ async function setupLedger(name, candidate = candidateBase, options = {}) {
       },
       get: () => ({
         listPendingPermitAdmissions: async request => {
-          expect(request.limit).toBe(options.expectedRegistryLimit ?? 10);
+          expect(request.limit).toBe(
+            expectedRegistryLimits[registryRequestIndex] ?? expectedRegistryLimits.at(-1),
+          );
+          registryRequestIndex += 1;
           if (request.taskScope !== undefined) {
             expect(request.taskScope).toEqual(options.expectedTaskScope ?? {
               tenantId: candidate.tenantId,
@@ -323,6 +329,42 @@ describe("OrchestratorLedger Registry Claim bridge", () => {
       admissionId: candidateBase.admissionId,
       registryLinkageDigest: claim.admissions[0].registryLinkageDigest,
     });
+  });
+
+  it("resolves a pending Registry root through the Ledger-owned Claim bridge before returning bound context", async () => {
+    const { ledger, harness } = await setupLedger(
+      "registry-context-resolve-pending",
+      candidateBase,
+      { expectedRegistryLimits: [100, 10] },
+    );
+    const context = await ledger.resolveTaskRegistryAdmissionContext({
+      tenantId: candidateBase.tenantId,
+      projectId: candidateBase.projectId,
+      taskId: candidateBase.taskId,
+    });
+    expect(context).toMatchObject({
+      found: true,
+      valid: true,
+      registryBound: true,
+      admissionId: candidateBase.admissionId,
+    });
+    expect(context.registryLinkageDigest).toMatch(/^[a-f0-9]{64}$/);
+    expect(harness.claimCalls).toBe(1);
+  });
+
+  it("does not invoke Registry Claim when the authoritative Registry index is empty", async () => {
+    const { ledger, harness } = await setupLedger(
+      "registry-context-resolve-unbound",
+      candidateBase,
+      { emptyRegistry: true, expectedRegistryLimit: 100 },
+    );
+    const context = await ledger.resolveTaskRegistryAdmissionContext({
+      tenantId: candidateBase.tenantId,
+      projectId: candidateBase.projectId,
+      taskId: candidateBase.taskId,
+    });
+    expect(context).toEqual({ found: false, valid: true, registryBound: false });
+    expect(harness.claimCalls).toBe(0);
   });
 
   it("does not treat a pending TenantRegistry root as a non-Registry task before Ledger Claim creation", async () => {

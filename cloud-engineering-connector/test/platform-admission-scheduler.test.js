@@ -87,7 +87,7 @@ async function runDirectoryConflict(fixture, queue, errorCode) {
     ORCHESTRATOR_LEDGER: {
       idFromName: name => name,
       get: name => ({
-        async getTaskRegistryAdmissionContext() {
+        async resolveTaskRegistryAdmissionContext() {
           return { found: false, valid: true, registryBound: false };
         },
       }),
@@ -257,7 +257,7 @@ test("only scheduled handler mints PSA1, obtains Directory Receipt, issues Grant
     registryLinkageDigest: "d".repeat(64),
   };
   const ledger = {
-    async getTaskRegistryAdmissionContext(input) {
+    async resolveTaskRegistryAdmissionContext(input) {
       assert.deepEqual(input, {
         tenantId: fixture.task.tenantId,
         projectId: fixture.task.projectId,
@@ -407,7 +407,7 @@ test("Scheduler keeps a task unbound when Ledger reports no Registry Claim", asy
   let directoryExpected;
   let grantRequest;
   const ledger = {
-    async getTaskRegistryAdmissionContext() {
+    async resolveTaskRegistryAdmissionContext() {
       return { found: false, valid: true, registryBound: false };
     },
     async createTask() {
@@ -460,7 +460,7 @@ test("Scheduler rejects a newly issued Grant whose Registry digest differs from 
   };
   let createCalls = 0;
   const ledger = {
-    async getTaskRegistryAdmissionContext() { return registryContext; },
+    async resolveTaskRegistryAdmissionContext() { return registryContext; },
     async createTask() { createCalls += 1; return { created: false }; },
   };
   const env = schedulerSigningEnv(
@@ -508,7 +508,7 @@ test("Scheduler waits for a durable Ledger Registry Claim before issuing Directo
   let directoryCalls = 0;
   let createCalls = 0;
   const ledger = {
-    async getTaskRegistryAdmissionContext() {
+    async resolveTaskRegistryAdmissionContext() {
       return {
         found: true, valid: false, registryBound: false,
         retryable: true, reason: "REGISTRY_CLAIM_PENDING",
@@ -559,7 +559,7 @@ test("Scheduler blocks a successful Ledger response when its immutable Admission
     LEDGER_WORKER_ASSERTION_KEYS: JSON.stringify({ "ledger-worker-test": fixture.ledgerHmacKey }),
     LEDGER_WORKER_ASSERTION_ACTIVE_KID: "ledger-worker-test",
     ORCHESTRATOR_LEDGER: { idFromName: name => name, get: name => ({
-      async getTaskRegistryAdmissionContext() {
+      async resolveTaskRegistryAdmissionContext() {
         return { found: false, valid: true, registryBound: false };
       },
       async createTask() { return { created: true, replay: false, task: fixture.task }; },
@@ -624,7 +624,7 @@ test("scheduler persists a valid Directory proof before Signer and Ledger failur
     LEDGER_WORKER_ASSERTION_KEYS: JSON.stringify({ "ledger-worker-test": fixture.ledgerHmacKey }),
     LEDGER_WORKER_ASSERTION_ACTIVE_KID: "ledger-worker-test",
     ORCHESTRATOR_LEDGER: { idFromName: name => name, get: name => ({
-      async getTaskRegistryAdmissionContext() {
+      async resolveTaskRegistryAdmissionContext() {
         return { found: false, valid: true, registryBound: false };
       },
       async createTask() { ledgerCalls += 1; },
@@ -663,7 +663,7 @@ test("fails closed on malformed Scheduler verify-only and revoked key metadata",
         },
       },
       ORCHESTRATOR_LEDGER: { idFromName: name => name, get: name => ({
-        async getTaskRegistryAdmissionContext() {
+        async resolveTaskRegistryAdmissionContext() {
           return { found: false, valid: true, registryBound: false };
         },
       }) },

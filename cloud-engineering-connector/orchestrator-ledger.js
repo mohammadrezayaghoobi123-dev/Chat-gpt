@@ -239,6 +239,28 @@ function serializeBounded(value, field) {
   return serialized;
 }
 
+function registryClaimAuditDetails({
+  admissionId, attemptNumber, leaseMs, claimAssertionJti, claimEventId,
+  claimGeneration, claimLeaseUntil, claimRequestId, environment, operationId,
+  outboxId, registryAcceptanceReceiptDigest, registryLinkageDigest,
+  registryOperationDigest, tenantId, projectId, taskId,
+}) {
+  return {
+    admissionId, attemptNumber, leaseMs, claimAssertionJti, claimEventId,
+    claimGeneration, claimLeaseUntil, claimPrincipal: "orchestrator-ledger",
+    claimRequestId, environment, operationId, outboxId,
+    registryAcceptanceReceiptDigest, registryLinkageDigest, registryOperationDigest,
+    tenantId, projectId, taskId,
+  };
+}
+
+function registryClaimAuditHashPayload({ eventId, taskId, eventType, details, occurredAt, previousHash }) {
+  return {
+    eventId, taskId, actorId: "orchestrator-ledger", actorRole: "agent",
+    eventType, details, occurredAt, previousHash,
+  };
+}
+
 function parseJson(value, field) {
   try {
     return JSON.parse(value);
@@ -2381,6 +2403,127 @@ export class OrchestratorLedger extends DurableObject {
           });
         }
 
+        // A committed Ledger receipt is the durable replay authority. Do not
+        // require a still-live Directory lease to report an already committed
+        // linkage; verify the complete immutable receipt and its Audit evidence.
+        const persistedReceipt = sql.exec(
+          "SELECT * FROM orchestrator_registry_claim_receipts WHERE admission_id=?",
+          candidate.admissionId,
+        ).toArray()[0] ?? null;
+        if (persistedReceipt) {
+          let persistedLinkage = null;
+          let persistedAudit = null;
+          let persistedAuditDetails = null;
+          try {
+            persistedLinkage = JSON.parse(persistedReceipt.linkage_json);
+            persistedAudit = sql.exec(
+              "SELECT * FROM orchestrator_audit_events WHERE event_id=? AND tenant_id=? AND project_id=?",
+              persistedReceipt.audit_event_id, candidate.tenantId, candidate.projectId,
+            ).toArray()[0] ?? null;
+            persistedAuditDetails = persistedAudit ? JSON.parse(persistedAudit.details_json) : null;
+          } catch {
+            persistedLinkage = null;
+            persistedAudit = null;
+            persistedAuditDetails = null;
+          }
+          const linkageMatches = Boolean(
+            persistedLinkage && canonicalJson(persistedLinkage) === persistedReceipt.linkage_json &&
+            persistedLinkage.admissionId === candidate.admissionId &&
+            persistedLinkage.attemptNumber === candidate.attemptNumber &&
+            persistedLinkage.claimRequestId === claimRequestId &&
+            persistedLinkage.claimPrincipal === "orchestrator-ledger" &&
+            Number.isSafeInteger(persistedLinkage.claimGeneration) && persistedLinkage.claimGeneration > 0 &&
+            validIdentifier(persistedLinkage.claimAssertionJti) &&
+            Number.isSafeInteger(persistedLinkage.claimLeaseUntil) && persistedLinkage.claimLeaseUntil > 0 &&
+            persistedLinkage.environment === environment &&
+            persistedLinkage.linkageVersion === 1 &&
+            persistedLinkage.operationId === candidate.operationId &&
+            persistedLinkage.outboxId === outboxId &&
+            persistedLinkage.projectId === candidate.projectId &&
+            persistedLinkage.registryAcceptanceReceiptDigest === candidate.acceptanceReceiptDigest &&
+            persistedLinkage.registryOperationDigest === candidate.requestDigest &&
+            persistedLinkage.taskId === candidate.taskId &&
+            persistedLinkage.tenantId === candidate.tenantId
+          );
+          const receiptMatches = Boolean(
+            persistedReceipt.tenant_id === candidate.tenantId &&
+            persistedReceipt.environment === environment &&
+            persistedReceipt.operation_id === candidate.operationId &&
+            persistedReceipt.outbox_id === outboxId &&
+            Number(persistedReceipt.attempt_number) === candidate.attemptNumber &&
+            persistedReceipt.project_id === candidate.projectId &&
+            persistedReceipt.task_id === candidate.taskId &&
+            persistedReceipt.request_digest === candidate.requestDigest &&
+            persistedReceipt.acceptance_receipt_digest === candidate.acceptanceReceiptDigest &&
+            persistedReceipt.claim_request_id === claimRequestId &&
+            persistedReceipt.claim_principal === "orchestrator-ledger" &&
+            Number(persistedReceipt.lease_ms) === intent.leaseMs &&
+            linkageMatches &&
+            persistedReceipt.claim_generation === persistedLinkage.claimGeneration &&
+            persistedReceipt.claim_assertion_jti === persistedLinkage.claimAssertionJti &&
+            persistedReceipt.claim_lease_until === persistedLinkage.claimLeaseUntil &&
+            validIdentifier(persistedReceipt.claim_event_id) &&
+            persistedReceipt.linkage_digest === await taskRegistryLinkageDigest(persistedLinkage)
+          );
+          const expectedAuditDetails = linkageMatches && receiptMatches
+            ? registryClaimAuditDetails({
+              admissionId: candidate.admissionId,
+              attemptNumber: candidate.attemptNumber,
+              leaseMs: intent.leaseMs,
+              claimAssertionJti: persistedLinkage.claimAssertionJti,
+              claimEventId: persistedReceipt.claim_event_id,
+              claimGeneration: persistedLinkage.claimGeneration,
+              claimLeaseUntil: persistedLinkage.claimLeaseUntil,
+              claimRequestId,
+              environment,
+              operationId: candidate.operationId,
+              outboxId,
+              registryAcceptanceReceiptDigest: candidate.acceptanceReceiptDigest,
+              registryLinkageDigest: persistedReceipt.linkage_digest,
+              registryOperationDigest: candidate.requestDigest,
+              tenantId: candidate.tenantId,
+              projectId: candidate.projectId,
+              taskId: candidate.taskId,
+            })
+            : null;
+          let auditHashMatches = false;
+          if (persistedAudit && persistedAuditDetails && expectedAuditDetails) {
+            const expectedDetailsJson = serializeBounded(expectedAuditDetails, "Registry Claim audit details");
+            const persistedAuditCreatedAt = Number(persistedAudit.created_at);
+            if (Number.isSafeInteger(persistedAuditCreatedAt) && persistedAuditCreatedAt > 0) {
+              const computedAuditHash = await sha256Canonical(registryClaimAuditHashPayload({
+                eventId: persistedAudit.event_id,
+                taskId: persistedAudit.task_id,
+                eventType: persistedAudit.event_type,
+                details: persistedAuditDetails,
+                occurredAt: persistedAuditCreatedAt,
+                previousHash: persistedAudit.previous_hash,
+              }));
+              auditHashMatches =
+                persistedAudit.event_id === persistedReceipt.audit_event_id &&
+                persistedAudit.task_id === candidate.taskId &&
+                persistedAudit.actor_id === "orchestrator-ledger" &&
+                persistedAudit.actor_role === "agent" &&
+                persistedAudit.event_type === "REGISTRY_OUTBOX_CLAIMED" &&
+                persistedAudit.details_json === expectedDetailsJson &&
+                persistedAudit.event_hash === persistedReceipt.audit_event_hash &&
+                persistedAudit.event_hash === computedAuditHash;
+            }
+          }
+          if (!receiptMatches || !auditHashMatches) {
+            rejectedAdmissions.push({
+              admissionId: candidate.admissionId,
+              reason: "LEDGER_REGISTRY_CLAIM_RECEIPT_CONFLICT",
+            });
+            continue;
+          }
+          claimedAdmissions.push({
+            ...persistedLinkage,
+            registryLinkageDigest: persistedReceipt.linkage_digest,
+          });
+          continue;
+        }
+
         const contextRequest = {
           tenantId: candidate.tenantId, environment, operationId: candidate.operationId,
           outboxId, attemptNumber: candidate.attemptNumber, requestDigest: candidate.requestDigest,
@@ -2487,7 +2630,7 @@ export class OrchestratorLedger extends DurableObject {
           version: 1,
         });
         const auditEventType = "REGISTRY_OUTBOX_CLAIMED";
-        const auditDetails = {
+        const auditDetails = registryClaimAuditDetails({
           admissionId: candidate.admissionId,
           attemptNumber: candidate.attemptNumber,
           leaseMs,
@@ -2495,7 +2638,6 @@ export class OrchestratorLedger extends DurableObject {
           claimEventId: context.claimEventId,
           claimGeneration: context.claimGeneration,
           claimLeaseUntil: context.claimLeaseUntil,
-          claimPrincipal: "orchestrator-ledger",
           claimRequestId,
           environment,
           operationId: candidate.operationId,
@@ -2506,7 +2648,7 @@ export class OrchestratorLedger extends DurableObject {
           tenantId: candidate.tenantId,
           projectId: candidate.projectId,
           taskId: candidate.taskId,
-        };
+        });
         const auditDetailsJson = serializeBounded(auditDetails, "Registry Claim audit details");
         let persistenceResult = "retry";
         for (let auditAttempt = 0; auditAttempt < 5; auditAttempt += 1) {
@@ -2515,16 +2657,14 @@ export class OrchestratorLedger extends DurableObject {
             candidate.tenantId, candidate.projectId,
           ).toArray()[0] ?? null;
           const previousHash = previousAudit?.event_hash ?? null;
-          const auditEventHash = await sha256Canonical({
+          const auditEventHash = await sha256Canonical(registryClaimAuditHashPayload({
             eventId: auditEventId,
             taskId: candidate.taskId,
-            actorId: "orchestrator-ledger",
-            actorRole: "agent",
             eventType: auditEventType,
             details: auditDetails,
             occurredAt: claimedAt,
             previousHash,
-          });
+          }));
           persistenceResult = this.ctx.storage.transactionSync(() => {
             if (context.claimLeaseUntil <= Date.now()) {
               throw fail("Directory Registry Claim lease expired before Ledger commit.", "DIRECTORY_CLAIM_LEASE_EXPIRED");

@@ -230,7 +230,7 @@ export async function createTaskAdmissionProofs(instance, {
   const issuedAt = Math.floor(now / 1000);
   const admissionId = "admission-" + crypto.randomUUID();
   const { registryLinkage, registryLinkageDigest } = await createTestRegistryLinkage(
-    task, "admission-" + crypto.randomUUID(), now,
+    task, admissionId, now,
   );
   const claims = {
     principalId: effectivePrincipalId,

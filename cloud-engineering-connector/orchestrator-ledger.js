@@ -12,7 +12,7 @@ import { isReconciliationEvidenceTimeValidAt, verifyReconciliationEvidence } fro
 import { isReconciliationBlocked } from "./orchestrator-reconciliation-probe.js";
 import { verifyOwnerAssertion } from "./orchestrator-owner-assertion.js";
 import { applyIndexMigration, applyNullableUniqueColumnMigration } from "./sqlite-migration-helpers.js";
-import { admissionTextDigest, decodeTaskAdmissionGrantClaims, normalizeTaskForAdmission, taskAdmissionDigest, taskAdmissionGrantDigest, taskAdmissionProofDigest, taskAdmissionRequestDigest, taskAdmissionKeysetFingerprint, verifyTaskAdmissionGrant } from "./orchestrator-admission.js";
+import { admissionTextDigest, decodeTaskAdmissionGrantClaims, normalizeTaskForAdmission, taskAdmissionDigest, taskAdmissionGrantDigest, taskAdmissionProofDigest, taskAdmissionRequestDigest, taskAdmissionKeysetFingerprint, taskRegistryLinkageDigest, verifyTaskAdmissionGrant } from "./orchestrator-admission.js";
 
 const SHA256 = /^[a-f0-9]{64}$/;
 const IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/;
@@ -1148,7 +1148,6 @@ export class OrchestratorLedger extends DurableObject {
       );
     });
 
-
     // Schema v17: bind each committed Lease generation to one immutable,
     // tenant-scoped Start Reservation and its one-time Ed25519 Permit JTI.
     this.ctx.storage.transactionSync(() => {
@@ -2043,6 +2042,55 @@ export class OrchestratorLedger extends DurableObject {
         throw fail("Ledger schema version 29 requires durable monotonic Admission keyset controls.", "LEDGER_SCHEMA_CORRUPT");
       }
     });
+
+    // Schema v30: persist the exact signed Registry linkage beside the Task
+    // Admission Receipt. Existing rows remain explicitly unlinked; no backfill.
+    this.ctx.storage.transactionSync(() => {
+      sql.exec(`
+        CREATE TABLE IF NOT EXISTS orchestrator_task_registry_linkages (
+          admission_id TEXT PRIMARY KEY REFERENCES orchestrator_task_admission_receipts(admission_id) ON DELETE RESTRICT,
+          task_id TEXT NOT NULL UNIQUE REFERENCES orchestrator_tasks(task_id) ON DELETE RESTRICT,
+          tenant_id TEXT NOT NULL,
+          project_id TEXT NOT NULL,
+          operation_id TEXT NOT NULL,
+          outbox_id TEXT NOT NULL,
+          attempt_number INTEGER NOT NULL CHECK(attempt_number > 0),
+          claim_generation INTEGER NOT NULL CHECK(claim_generation > 0),
+          claim_assertion_jti TEXT NOT NULL UNIQUE,
+          registry_linkage_digest TEXT NOT NULL UNIQUE CHECK(length(registry_linkage_digest) = 64 AND registry_linkage_digest NOT GLOB '*[^0-9a-f]*'),
+          linkage_json TEXT NOT NULL CHECK(json_valid(linkage_json)),
+          created_at INTEGER NOT NULL,
+          UNIQUE(tenant_id, project_id, operation_id, outbox_id, attempt_number, claim_generation)
+        )
+      `);
+      sql.exec("CREATE INDEX IF NOT EXISTS orchestrator_task_registry_linkages_by_scope ON orchestrator_task_registry_linkages(tenant_id, project_id, task_id)");
+      sql.exec(`
+        CREATE TRIGGER IF NOT EXISTS orchestrator_task_registry_linkages_no_update
+        BEFORE UPDATE ON orchestrator_task_registry_linkages
+        BEGIN SELECT RAISE(ABORT, 'TASK_REGISTRY_LINKAGE_IMMUTABLE'); END
+      `);
+      sql.exec(`
+        CREATE TRIGGER IF NOT EXISTS orchestrator_task_registry_linkages_no_delete
+        BEFORE DELETE ON orchestrator_task_registry_linkages
+        BEGIN SELECT RAISE(ABORT, 'TASK_REGISTRY_LINKAGE_IMMUTABLE'); END
+      `);
+      const applied = sql.exec("SELECT version FROM orchestrator_schema_migrations WHERE version = 30").toArray()[0];
+      if (applied) {
+        const columns = new Set(sql.exec("PRAGMA table_info(orchestrator_task_registry_linkages)").toArray().map(row => row.name));
+        const required = ["admission_id", "task_id", "tenant_id", "project_id", "operation_id", "outbox_id", "attempt_number", "claim_generation", "claim_assertion_jti", "registry_linkage_digest", "linkage_json", "created_at"];
+        const triggers = sql.exec("SELECT name FROM sqlite_master WHERE type='trigger' AND name IN ('orchestrator_task_registry_linkages_no_update','orchestrator_task_registry_linkages_no_delete')").toArray();
+        if (!required.every(column => columns.has(column)) || triggers.length !== 2) {
+          throw fail("Ledger schema version 30 has incomplete immutable Registry linkage storage.", "LEDGER_SCHEMA_CORRUPT");
+        }
+        return;
+      }
+      sql.exec(
+        "INSERT INTO orchestrator_schema_migrations (version, applied_at, description) VALUES (30, ?, ?)",
+        Date.now(),
+        "Persist immutable signed Registry linkage for new Task Admission; preserve legacy rows as unlinked",
+      );
+    });
+
   }
 
   ping() {
@@ -2069,10 +2117,17 @@ export class OrchestratorLedger extends DurableObject {
       "orchestrator_membership_revocation_receipts",
       "orchestrator_lease_renewal_receipts",
       "orchestrator_admission_keyset_high_water",
+      "orchestrator_task_registry_linkages",
     ].every(name => tableNames.has(name));
     const reconciliationIndexOk = hasExpectedReconciliationIndex(this.ctx.storage.sql);
     const admissionKeysetIntegrity =
       hasExpectedAdmissionKeysetTable(sql) && hasExpectedAdmissionKeysetTriggers(sql);
+    const registryLinkageTriggers = sql.exec(
+      "SELECT name FROM sqlite_master WHERE type='trigger' AND name IN (" +
+        "'orchestrator_task_registry_linkages_no_update'," +
+        "'orchestrator_task_registry_linkages_no_delete')",
+    ).toArray();
+    const registryLinkageIntegrity = registryLinkageTriggers.length === 2;
     const membershipFenceTriggers = sql.exec(
       "SELECT name FROM sqlite_master WHERE type='trigger' AND name IN (" +
         "'orchestrator_membership_authorization_fences_no_delete'," +
@@ -2113,10 +2168,10 @@ export class OrchestratorLedger extends DurableObject {
     ].every(column => completionReceiptColumns.has(column));
     return {
       ok: Number(result.ok) === 1 && requiredTablesOk && reconciliationIndexOk &&
-        admissionKeysetIntegrity && completionReviewChallengeNonce && completionReviewReceipts &&
+        admissionKeysetIntegrity && registryLinkageIntegrity && completionReviewChallengeNonce && completionReviewReceipts &&
         membershipFenceIntegrity && leaseRenewalReceiptIntegrity &&
         provisionalCompletionAuthorizationIntegrity && reviewerProvenanceIntegrity,
-      schemaVersion: 29,
+      schemaVersion: 30,
       storage: {
         requiredTables: requiredTablesOk,
         completionReviewLeases,
@@ -2131,6 +2186,7 @@ export class OrchestratorLedger extends DurableObject {
         completionReviewChallengeNonce,
         reconciliationIndex: reconciliationIndexOk,
         admissionKeysetIntegrity,
+        registryLinkageIntegrity,
       },
     };
   }
@@ -2472,7 +2528,7 @@ export class OrchestratorLedger extends DurableObject {
 
   async createTask({
     task, idempotencyKey, inputHash, now, workerId, workerAssertion,
-    schedulerAssertion, directoryReceipt, admissionGrant,
+    schedulerAssertion, directoryReceipt, admissionGrant, registryLinkage,
   } = {}) {
     if (!task || !hasTenantProjectScope(task.tenantId, task.projectId)) {
       return { created: false, reason: "TENANT_PROJECT_SCOPE_REQUIRED" };
@@ -2502,8 +2558,12 @@ export class OrchestratorLedger extends DurableObject {
       };
     }
 
+    if (!registryLinkage) return { created: false, reason: "TASK_REGISTRY_LINKAGE_REQUIRED" };
+
     let verifiedAdmission;
     let grantDigest;
+    let verifiedRegistryLinkage;
+    let verifiedRegistryLinkageDigest;
     let taskDigest;
     let idempotencyKeyDigest;
     let admissionKeyId;
@@ -2511,6 +2571,11 @@ export class OrchestratorLedger extends DurableObject {
     try {
       const decoded = decodeTaskAdmissionGrantClaims(admissionGrant);
       admissionKeyId = decoded.keyId;
+      verifiedRegistryLinkageDigest = await taskRegistryLinkageDigest(registryLinkage);
+      if (decoded.claims.registryLinkageDigest !== verifiedRegistryLinkageDigest) {
+        throw fail("Registry linkage is not bound to the signed Platform Admission Grant.", "TASK_REGISTRY_LINKAGE_INVALID");
+      }
+      verifiedRegistryLinkage = JSON.parse(canonicalJson(registryLinkage));
       if (typeof schedulerAssertion !== "string" || typeof directoryReceipt !== "string") {
         throw fail(
           "Scheduler Assertion and TenantDirectory Policy Receipt are required at the Ledger boundary.",
@@ -2541,6 +2606,7 @@ export class OrchestratorLedger extends DurableObject {
         idempotencyKeyDigest,
         inputHash,
         admissionId: decoded.claims.admissionId,
+        registryLinkageDigest: verifiedRegistryLinkageDigest,
       });
       if (requestDigest !== decoded.claims.requestDigest) throw fail(
         "Task Admission request digest does not match the canonical Ledger request.",
@@ -2605,6 +2671,7 @@ export class OrchestratorLedger extends DurableObject {
           policyRuleResourceDigest: decoded.claims.policyRuleResourceDigest,
           policyDecisionId: decoded.claims.policyDecisionId,
           admissionId: decoded.claims.admissionId,
+          registryLinkageDigest: verifiedRegistryLinkageDigest,
           requestDigest,
           schedulerAssertionDigest,
           directoryReceiptDigest,
@@ -2616,6 +2683,12 @@ export class OrchestratorLedger extends DurableObject {
         },
         admissionKeysetPolicy,
       );
+      if (registryLinkage.tenantId !== normalizedTask.tenantId ||
+          registryLinkage.projectId !== normalizedTask.projectId ||
+          registryLinkage.taskId !== normalizedTask.taskId ||
+          registryLinkage.admissionId !== verifiedAdmission.admissionId) {
+        throw fail("Registry linkage scope does not match the verified Task Admission Grant.", "TASK_REGISTRY_LINKAGE_INVALID");
+      }
       // Advance durable trust state only after the Grant's signature and all
       // caller-bound claims have been verified. Invalid bearer material must
       // never mutate the trusted keyset high-water mark.
@@ -2633,8 +2706,8 @@ export class OrchestratorLedger extends DurableObject {
           "TASK_ADMISSION_INVALID",
         );
       }
-    } catch {
-      return { created: false, reason: "TASK_ADMISSION_INVALID" };
+    } catch (error) {
+      return { created: false, reason: error?.code === "TASK_REGISTRY_LINKAGE_INVALID" ? "TASK_REGISTRY_LINKAGE_INVALID" : "TASK_ADMISSION_INVALID" };
     }
 
     let verifiedAssertion;
@@ -2700,6 +2773,14 @@ export class OrchestratorLedger extends DurableObject {
         ).toArray()[0];
         if (!receiptRow) {
           return { created: false, reason: "TASK_ADMISSION_RECEIPT_MISSING" };
+        }
+        const linkageRow = sql.exec(
+          "SELECT registry_linkage_digest, linkage_json FROM orchestrator_task_registry_linkages WHERE admission_id = ? AND task_id = ? AND tenant_id = ? AND project_id = ?",
+          verifiedAdmission.admissionId, normalizedTask.taskId, normalizedTask.tenantId, normalizedTask.projectId,
+        ).toArray()[0];
+        if (!linkageRow || linkageRow.registry_linkage_digest !== verifiedRegistryLinkageDigest ||
+            linkageRow.linkage_json !== canonicalJson(verifiedRegistryLinkage)) {
+          return { created: false, conflict: true, reason: "TASK_REGISTRY_LINKAGE_MISMATCH" };
         }
         if (receiptRow.grant_digest !== grantDigest ||
             receiptRow.task_digest !== taskDigest ||
@@ -2770,7 +2851,18 @@ export class OrchestratorLedger extends DurableObject {
         verifiedAdmission.policyDecisionId, verifiedAdmission.iat, verifiedAdmission.exp,
         admissionKeyId, grantDigest, consumedNowMs,
       );
-      // The task becomes claimable only after its immutable Receipt exists.
+      sql.exec(
+        "INSERT INTO orchestrator_task_registry_linkages (" +
+          "admission_id, task_id, tenant_id, project_id, operation_id, outbox_id, attempt_number, " +
+          "claim_generation, claim_assertion_jti, registry_linkage_digest, linkage_json, created_at" +
+        ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        verifiedAdmission.admissionId, normalizedTask.taskId, normalizedTask.tenantId, normalizedTask.projectId,
+        verifiedRegistryLinkage.operationId, verifiedRegistryLinkage.outboxId,
+        verifiedRegistryLinkage.attemptNumber, verifiedRegistryLinkage.claimGeneration,
+        verifiedRegistryLinkage.claimAssertionJti, verifiedRegistryLinkageDigest,
+        canonicalJson(verifiedRegistryLinkage), consumedNowMs,
+      );
+      // The task becomes claimable only after its immutable Receipt and Registry linkage exist.
       syncClaimCandidateInTransaction(sql, normalizedTask.taskId);
 
       const outboxInput = validateOutboxInput({
@@ -2799,6 +2891,11 @@ export class OrchestratorLedger extends DurableObject {
           policyRuleResourceDigest: verifiedAdmission.policyRuleResourceDigest,
           policyDecisionId: verifiedAdmission.policyDecisionId,
           grantDigest,
+          registryLinkageDigest: verifiedRegistryLinkageDigest,
+          operationId: verifiedRegistryLinkage.operationId,
+          outboxId: verifiedRegistryLinkage.outboxId,
+          attemptNumber: verifiedRegistryLinkage.attemptNumber,
+          claimGeneration: verifiedRegistryLinkage.claimGeneration,
         },
       });
       const outbox = enqueueOutboxInTransaction(sql, outboxInput);
@@ -2814,6 +2911,8 @@ export class OrchestratorLedger extends DurableObject {
         created: true,
         task: normalizedTask,
         admissionReceipt: taskAdmissionReceiptFromRow(receiptRow),
+        registryLinkage: verifiedRegistryLinkage,
+        registryLinkageDigest: verifiedRegistryLinkageDigest,
         outbox,
       };
     });

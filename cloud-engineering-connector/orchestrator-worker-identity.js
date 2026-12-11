@@ -11,13 +11,14 @@ const RESERVATION_AGENT_CLAIM_KEYS = [...AGENT_CLAIM_KEYS, "requestDigest"].sort
 const LEASE_RENEWAL_RESERVATION_AGENT_CLAIM_KEYS = [...AGENT_CLAIM_KEYS, "leaseRenewalReservationId", "requestDigest"].sort(compareClaimKeys);
 const CLAIM_AGENT_CLAIM_KEYS = [...AGENT_CLAIM_KEYS, "claimOperationId"].sort(compareClaimKeys);
 const REGISTRY_OUTBOX_CLAIM_KEYS = [...AGENT_CLAIM_KEYS, "attemptNumber", "claimRequestId", "environment", "operationId", "outboxId", "requestDigest", "leaseMs"].sort(compareClaimKeys);
+const REGISTRY_ADMISSION_RESERVATION_CLAIM_KEYS = [...AGENT_CLAIM_KEYS, "admissionId", "attemptNumber", "claimAssertionJti", "claimGeneration", "claimLeaseUntil", "claimPrincipal", "claimRequestId", "environment", "operationId", "outboxId", "registryLinkageDigest"].sort(compareClaimKeys);
 const REQUEST_DIGEST = /^[a-f0-9]{64}$/;
 const OUTBOX_RECEIPT_CLAIM_KEYS = [
   ...BASE_CLAIM_KEYS,
   "createdAt", "envelopeSha256", "eventId", "eventType", "idempotencyKey",
   "leaseGeneration", "projectId", "schemaVersion", "taskId", "tenantId",
 ].sort(compareClaimKeys);
-const AGENT_OPERATIONS = Object.freeze(["transitionTask", "beginCompletionReview", "recordMessage", "claimTask", "reserveExecutionStart", "reserveLeaseRenewal", "issueMembershipAssertion", "advanceAgentRound", "renewLease", "releaseLease", "enqueueOutbox", "appendAuditEvent", "claimRegistryOperationOutbox"]);
+const AGENT_OPERATIONS = Object.freeze(["transitionTask", "beginCompletionReview", "recordMessage", "claimTask", "reserveExecutionStart", "reserveLeaseRenewal", "issueMembershipAssertion", "advanceAgentRound", "renewLease", "releaseLease", "enqueueOutbox", "appendAuditEvent", "claimRegistryOperationOutbox", "reserveRegistryAdmission"]);
 const ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/;
 const KID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$/;
 const BASE64URL = /^[A-Za-z0-9_-]+$/;
@@ -86,11 +87,13 @@ function validClaims(claims, expected) {
   const keys = Object.keys(claims).sort(compareClaimKeys);
   const isClaimOperation = claims.role === "agent" && claims.op === "claimTask";
   const isRegistryOutboxClaim = claims.role === "agent" && claims.op === "claimRegistryOperationOutbox";
+  const isRegistryAdmissionReservation = claims.role === "agent" && claims.op === "reserveRegistryAdmission";
   const requiredKeys = claims.role === "agent"
     ? (isStartReservation ? RESERVATION_AGENT_CLAIM_KEYS
       : isLeaseRenewalReservation ? LEASE_RENEWAL_RESERVATION_AGENT_CLAIM_KEYS
         : isClaimOperation ? CLAIM_AGENT_CLAIM_KEYS
-          : isRegistryOutboxClaim ? REGISTRY_OUTBOX_CLAIM_KEYS : AGENT_CLAIM_KEYS)
+          : isRegistryOutboxClaim ? REGISTRY_OUTBOX_CLAIM_KEYS
+            : isRegistryAdmissionReservation ? REGISTRY_ADMISSION_RESERVATION_CLAIM_KEYS : AGENT_CLAIM_KEYS)
     : isOutboxReceipt ? OUTBOX_RECEIPT_CLAIM_KEYS : BASE_CLAIM_KEYS;
   if (keys.length !== requiredKeys.length || keys.some((key, index) => key !== requiredKeys[index])) throw reject();
   if (claims.v !== (claims.role === "agent" || isOutboxReceipt ? 2 : 1) ||
@@ -114,6 +117,19 @@ function validClaims(claims, expected) {
       ? (!ID.test(claims.leaseRenewalReservationId ?? "") ||
          claims.leaseRenewalReservationId !== expected.leaseRenewalReservationId)
       : expected.leaseRenewalReservationId !== undefined) throw reject();
+    if (isRegistryAdmissionReservation) {
+      if (!ID.test(claims.admissionId ?? "") || claims.admissionId !== expected.admissionId ||
+          !ID.test(claims.operationId ?? "") || claims.operationId !== expected.operationId ||
+          !ID.test(claims.outboxId ?? "") || claims.outboxId !== expected.outboxId ||
+          !Number.isSafeInteger(claims.attemptNumber) || claims.attemptNumber < 1 || claims.attemptNumber > 8 || claims.attemptNumber !== expected.attemptNumber ||
+          !["staging", "production"].includes(claims.environment) || claims.environment !== expected.environment ||
+          !ID.test(claims.claimRequestId ?? "") || claims.claimRequestId !== expected.claimRequestId ||
+          claims.claimPrincipal !== "orchestrator-ledger" || claims.claimPrincipal !== expected.claimPrincipal ||
+          !ID.test(claims.claimAssertionJti ?? "") || claims.claimAssertionJti !== expected.claimAssertionJti ||
+          !Number.isSafeInteger(claims.claimGeneration) || claims.claimGeneration < 1 || claims.claimGeneration !== expected.claimGeneration ||
+          !Number.isSafeInteger(claims.claimLeaseUntil) || claims.claimLeaseUntil < 1 || claims.claimLeaseUntil !== expected.claimLeaseUntil ||
+          !REQUEST_DIGEST.test(claims.registryLinkageDigest ?? "") || claims.registryLinkageDigest !== expected.registryLinkageDigest) throw reject();
+    }
     if (isRegistryOutboxClaim) {
       if (!ID.test(claims.operationId ?? "") || claims.operationId !== expected.operationId ||
           !Number.isSafeInteger(claims.attemptNumber) || claims.attemptNumber < 1 || claims.attemptNumber > 8 || claims.attemptNumber !== expected.attemptNumber ||
@@ -158,6 +174,7 @@ export async function verifyWorkerAssertion(keySet, token, expected) {
     const isLeaseRenewalReservation = expected.role === "agent" && expected.operation === "reserveLeaseRenewal";
     const isClaimOperation = expected.role === "agent" && expected.operation === "claimTask";
     const isRegistryOutboxClaim = expected.role === "agent" && expected.operation === "claimRegistryOperationOutbox";
+    const isRegistryAdmissionReservation = expected.role === "agent" && expected.operation === "reserveRegistryAdmission";
     if (isStartReservation || isLeaseRenewalReservation || isRegistryOutboxClaim
       ? !REQUEST_DIGEST.test(expected.requestDigest ?? "")
       : expected.requestDigest !== undefined) throw reject();
@@ -167,14 +184,30 @@ export async function verifyWorkerAssertion(keySet, token, expected) {
     if (isClaimOperation
       ? !ID.test(expected.claimOperationId ?? "")
       : expected.claimOperationId !== undefined) throw reject();
+    if (isRegistryAdmissionReservation
+      ? (!ID.test(expected.operationId ?? "") || !ID.test(expected.outboxId ?? "") ||
+         !Number.isSafeInteger(expected.attemptNumber) || expected.attemptNumber < 1 || expected.attemptNumber > 8 ||
+         !["staging", "production"].includes(expected.environment) ||
+         !ID.test(expected.admissionId ?? "") || !ID.test(expected.claimRequestId ?? "") ||
+         expected.claimPrincipal !== "orchestrator-ledger" ||
+         !ID.test(expected.claimAssertionJti ?? "") ||
+         !Number.isSafeInteger(expected.claimGeneration) || expected.claimGeneration < 1 ||
+         !Number.isSafeInteger(expected.claimLeaseUntil) || expected.claimLeaseUntil < 1 ||
+         !REQUEST_DIGEST.test(expected.registryLinkageDigest ?? ""))
+      : (!isRegistryOutboxClaim &&
+         (expected.admissionId !== undefined || expected.claimRequestId !== undefined ||
+          expected.claimPrincipal !== undefined || expected.claimAssertionJti !== undefined ||
+          expected.claimGeneration !== undefined || expected.claimLeaseUntil !== undefined ||
+          expected.registryLinkageDigest !== undefined))) throw reject();
     if (isRegistryOutboxClaim
       ? (!ID.test(expected.operationId ?? "") || !Number.isSafeInteger(expected.attemptNumber) || expected.attemptNumber < 1 || expected.attemptNumber > 8 || !["staging", "production"].includes(expected.environment) || !ID.test(expected.outboxId ?? "") ||
          !ID.test(expected.claimRequestId ?? "") || !REQUEST_DIGEST.test(expected.requestDigest ?? "") ||
          !Number.isSafeInteger(expected.leaseMs) || expected.leaseMs < 1000 || expected.leaseMs > 300000)
-      : (expected.operationId !== undefined || expected.outboxId !== undefined || expected.attemptNumber !== undefined || expected.environment !== undefined ||
-         expected.claimRequestId !== undefined || expected.leaseMs !== undefined ||
-         (expected.role === "agent" && expected.operation !== "reserveExecutionStart" &&
-          expected.operation !== "reserveLeaseRenewal" && expected.requestDigest !== undefined))) throw reject();
+      : (!isRegistryAdmissionReservation &&
+         (expected.operationId !== undefined || expected.outboxId !== undefined || expected.attemptNumber !== undefined || expected.environment !== undefined ||
+          expected.claimRequestId !== undefined || expected.leaseMs !== undefined ||
+          (expected.role === "agent" && expected.operation !== "reserveExecutionStart" &&
+           expected.operation !== "reserveLeaseRenewal" && expected.requestDigest !== undefined)))) throw reject();
     const isOutboxReceipt = expected.role === "consumer" && expected.operation === "recordOutboxReceipt";
     if (isOutboxReceipt) outboxReceiptScope(expected);
     const expectedVersion = expected.role === "agent" || isOutboxReceipt ? "v2" : "v1";
@@ -221,6 +254,7 @@ export async function createAgentWorkerAssertion(keySet, activeKid, expected) {
     const isLeaseRenewalReservation = expected.operation === "reserveLeaseRenewal";
     const isClaimOperation = expected.operation === "claimTask";
     const isRegistryOutboxClaim = expected.operation === "claimRegistryOperationOutbox";
+    const isRegistryAdmissionReservation = expected.operation === "reserveRegistryAdmission";
     if (isStartReservation || isLeaseRenewalReservation || isRegistryOutboxClaim
       ? !REQUEST_DIGEST.test(expected.requestDigest ?? "")
       : expected.requestDigest !== undefined) throw reject();
@@ -230,6 +264,21 @@ export async function createAgentWorkerAssertion(keySet, activeKid, expected) {
     if (isClaimOperation
       ? !ID.test(expected.claimOperationId ?? "")
       : expected.claimOperationId !== undefined) throw reject();
+    if (isRegistryAdmissionReservation
+      ? (!ID.test(expected.operationId ?? "") || !ID.test(expected.outboxId ?? "") ||
+         !Number.isSafeInteger(expected.attemptNumber) || expected.attemptNumber < 1 || expected.attemptNumber > 8 ||
+         !["staging", "production"].includes(expected.environment) ||
+         !ID.test(expected.admissionId ?? "") || !ID.test(expected.claimRequestId ?? "") ||
+         expected.claimPrincipal !== "orchestrator-ledger" ||
+         !ID.test(expected.claimAssertionJti ?? "") ||
+         !Number.isSafeInteger(expected.claimGeneration) || expected.claimGeneration < 1 ||
+         !Number.isSafeInteger(expected.claimLeaseUntil) || expected.claimLeaseUntil < 1 ||
+         !REQUEST_DIGEST.test(expected.registryLinkageDigest ?? ""))
+      : (!isRegistryOutboxClaim &&
+         (expected.admissionId !== undefined || expected.claimRequestId !== undefined ||
+          expected.claimPrincipal !== undefined || expected.claimAssertionJti !== undefined ||
+          expected.claimGeneration !== undefined || expected.claimLeaseUntil !== undefined ||
+          expected.registryLinkageDigest !== undefined))) throw reject();
     if (isRegistryOutboxClaim
       ? (typeof expected.operationId !== "string" || !ID.test(expected.operationId) ||
          !Number.isSafeInteger(expected.attemptNumber) || expected.attemptNumber < 1 || expected.attemptNumber > 8 ||
@@ -237,8 +286,9 @@ export async function createAgentWorkerAssertion(keySet, activeKid, expected) {
          typeof expected.outboxId !== "string" || !ID.test(expected.outboxId) ||
          typeof expected.claimRequestId !== "string" || !ID.test(expected.claimRequestId) ||
          !Number.isSafeInteger(expected.leaseMs) || expected.leaseMs < 1000 || expected.leaseMs > 300000)
-      : (expected.operationId !== undefined || expected.attemptNumber !== undefined || expected.environment !== undefined || expected.outboxId !== undefined ||
-         expected.claimRequestId !== undefined || expected.leaseMs !== undefined)) throw reject();
+      : (!isRegistryAdmissionReservation &&
+         (expected.operationId !== undefined || expected.attemptNumber !== undefined || expected.environment !== undefined || expected.outboxId !== undefined ||
+          expected.claimRequestId !== undefined || expected.leaseMs !== undefined))) throw reject();
     const keyBytes = loadKey(keySet, activeKid);
     const issuedAt = Math.floor(expected.nowMs / 1000);
     const claims = {
@@ -252,6 +302,13 @@ export async function createAgentWorkerAssertion(keySet, activeKid, expected) {
       ...(isRegistryOutboxClaim ? { operationId: expected.operationId, outboxId: expected.outboxId,
         attemptNumber: expected.attemptNumber, environment: expected.environment,
         claimRequestId: expected.claimRequestId, requestDigest: expected.requestDigest, leaseMs: expected.leaseMs } : {}),
+      ...(isRegistryAdmissionReservation ? {
+        admissionId: expected.admissionId, operationId: expected.operationId, outboxId: expected.outboxId,
+        attemptNumber: expected.attemptNumber, environment: expected.environment,
+        claimRequestId: expected.claimRequestId, claimPrincipal: expected.claimPrincipal,
+        claimAssertionJti: expected.claimAssertionJti, claimGeneration: expected.claimGeneration,
+        claimLeaseUntil: expected.claimLeaseUntil, registryLinkageDigest: expected.registryLinkageDigest,
+      } : {}),
     };
     const payload = encodeBase64Url(new TextEncoder().encode(canonicalJson(claims)));
     const signingInput = "v2." + activeKid + "." + payload;

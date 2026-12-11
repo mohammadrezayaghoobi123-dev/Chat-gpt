@@ -6,6 +6,19 @@ async function directoryFor(tenantId) {
   return env.TENANT_DIRECTORY.get(env.TENANT_DIRECTORY.idFromName(tenantId));
 }
 
+function dropRegistryAdmissionReservationV17(sql) {
+  for (const trigger of [
+    "tenant_directory_registry_admission_reservations_no_update",
+    "tenant_directory_registry_admission_reservations_no_delete",
+    "tenant_directory_registry_admission_reservations_no_replace",
+    "tenant_directory_registry_admission_reservations_insert_guard",
+  ]) {
+    sql.exec("DROP TRIGGER IF EXISTS " + trigger);
+  }
+  sql.exec("DROP TABLE IF EXISTS tenant_directory_registry_admission_reservations");
+  sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version=17");
+}
+
 async function expectSchemaCorruptAfterMutation(tenantId, mutation) {
   const stub = await directoryFor(tenantId);
   await runInDurableObject(stub, instance => mutation(instance.ctx.storage.sql));
@@ -78,6 +91,7 @@ describe("TenantDirectory schema v15 reconciliation", () => {
     const stub = await directoryFor("tenant-v13-lease-prequarantine-snapshot");
     await runInDurableObject(stub, instance => {
       const sql = instance.ctx.storage.sql;
+      dropRegistryAdmissionReservationV17(sql);
       sql.exec(
         "INSERT INTO tenant_directory_registry_operations(" +
         "operation_id, tenant_id, environment, operation_type, scheduler_namespace, scheduled_window, " +
@@ -152,7 +166,7 @@ describe("TenantDirectory schema v15 reconciliation", () => {
     await runInDurableObject(stub, instance => instance.ensureSchema());
 
     const after = await schemaState(stub);
-    expect(after.version).toBe(16);
+    expect(after.version).toBe(17);
     const migrated = await runInDurableObject(stub, instance => ({
       row: instance.ctx.storage.sql.exec(
         "SELECT delivery_state, claim_generation, attempt_count, lease_until, last_error_code " +
@@ -206,6 +220,7 @@ describe("TenantDirectory schema v15 reconciliation", () => {
     // the audited PR #618 v14 layout explicitly, then remove the v15/v16 markers.
     await runInDurableObject(stub, instance => {
       const sql = instance.ctx.storage.sql;
+      dropRegistryAdmissionReservationV17(sql);
       sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_operation_outbox_update_guard");
       sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_operation_claim_events_insert_guard");
       sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_operation_claim_events_no_replace");
@@ -331,7 +346,7 @@ describe("TenantDirectory schema v15 reconciliation", () => {
 
     await runInDurableObject(stub, instance => instance.ensureSchema());
     const afterFirstBoot = await schemaState(stub);
-    expect(afterFirstBoot.version).toBe(16);
+    expect(afterFirstBoot.version).toBe(17);
     expect(afterFirstBoot.outboxColumns).toEqual(expect.arrayContaining([
       "claim_request_id",
       "claim_request_digest",
@@ -445,6 +460,7 @@ describe("TenantDirectory schema v15 reconciliation", () => {
     const stub = await directoryFor("tenant-v15-unknown-mixed-shape");
     await runInDurableObject(stub, instance => {
       const sql = instance.ctx.storage.sql;
+      dropRegistryAdmissionReservationV17(sql);
       // This hybrid combines PR #618's persisted principal with PR #631's
       // outbox digest/JTI, but has no append-only event table. It matches
       // neither audited v14 contract and must fail closed before DDL.
@@ -482,6 +498,7 @@ describe("TenantDirectory schema v15 reconciliation", () => {
     const stub = await directoryFor("tenant-v15-631-shape");
     await runInDurableObject(stub, instance => {
       const sql = instance.ctx.storage.sql;
+      dropRegistryAdmissionReservationV17(sql);
       // Reconstruct the materially different PR #631 v14 schema contract:
       // request digest and assertion JTI exist on the outbox, while the
       // principal column and dedicated append-only claim-event table do not.
@@ -685,7 +702,7 @@ describe("TenantDirectory schema v15 reconciliation", () => {
     });
     await runInDurableObject(stub, instance => instance.ensureSchema());
     const normalized = await schemaState(stub);
-    expect(normalized.version).toBe(16);
+    expect(normalized.version).toBe(17);
     expect(normalized.outboxColumns).toEqual(expect.arrayContaining([
       "claim_request_id",
       "claim_request_digest",
@@ -738,5 +755,47 @@ describe("TenantDirectory schema v15 reconciliation", () => {
     });
     expect(legacyClaim.snapshots[1].snapshot_json).toContain('"lease_until":null');
     expect(legacyClaim.snapshots[1].snapshot_json).toContain('"claim_assertion_jti":"claim-jti-legacy-631"');
+  });
+
+  it("accepts schema v17 on restart and preserves immutable Registry admission reservation guards", async () => {
+    const stub = await directoryFor("tenant-v17-restart-integrity");
+    const before = await schemaState(stub);
+    expect(before.version).toBe(17);
+
+    const reservationBefore = await runInDurableObject(stub, instance => ({
+      columns: instance.ctx.storage.sql.exec(
+        "PRAGMA table_info(tenant_directory_registry_admission_reservations)",
+      ).toArray().map(row => row.name),
+      triggers: instance.ctx.storage.sql.exec(
+        "SELECT name FROM sqlite_master WHERE type='trigger' AND name IN (" +
+        "'tenant_directory_registry_admission_reservations_no_update'," +
+        "'tenant_directory_registry_admission_reservations_no_delete'," +
+        "'tenant_directory_registry_admission_reservations_no_replace'," +
+        "'tenant_directory_registry_admission_reservations_insert_guard') ORDER BY name",
+      ).toArray().map(row => row.name),
+    }));
+    expect(reservationBefore.columns).toEqual(expect.arrayContaining([
+      "admission_id",
+      "registry_linkage_digest",
+      "linkage_json",
+    ]));
+    expect(reservationBefore.triggers).toHaveLength(4);
+
+    await runInDurableObject(stub, instance => instance.ensureSchema());
+
+    expect(await schemaState(stub)).toEqual(before);
+    const reservationAfter = await runInDurableObject(stub, instance => ({
+      columns: instance.ctx.storage.sql.exec(
+        "PRAGMA table_info(tenant_directory_registry_admission_reservations)",
+      ).toArray().map(row => row.name),
+      triggers: instance.ctx.storage.sql.exec(
+        "SELECT name FROM sqlite_master WHERE type='trigger' AND name IN (" +
+        "'tenant_directory_registry_admission_reservations_no_update'," +
+        "'tenant_directory_registry_admission_reservations_no_delete'," +
+        "'tenant_directory_registry_admission_reservations_no_replace'," +
+        "'tenant_directory_registry_admission_reservations_insert_guard') ORDER BY name",
+      ).toArray().map(row => row.name),
+    }));
+    expect(reservationAfter).toEqual(reservationBefore);
   });
 });

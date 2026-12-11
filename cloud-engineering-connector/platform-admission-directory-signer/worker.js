@@ -3,6 +3,7 @@ import { canonicalJson, compareCanonicalStrings } from "../orchestrator-protocol
 import { createTenantDirectoryAdapters } from "../identity/tenant-directory-adapter.js";
 import {
   taskAdmissionProofDigest,
+  taskRegistryLinkageDigest,
   verifyPlatformSchedulerAssertion,
 } from "../orchestrator-admission.js";
 
@@ -18,15 +19,19 @@ const EXPECTED_KEYS = Object.freeze([
 ]);
 
 function validateExpected(expected) {
+  const keys = isRecord(expected) ? Object.keys(expected) : [];
   if (!isRecord(expected) ||
-      Object.keys(expected).length !== EXPECTED_KEYS.length ||
-      Object.keys(expected).some(key => !EXPECTED_KEYS.includes(key))) {
+      keys.some(key => !EXPECTED_KEYS.includes(key) && key !== "registryLinkageDigest") ||
+      EXPECTED_KEYS.some(key => !Object.prototype.hasOwnProperty.call(expected, key))) {
     throw new TypeError("Invalid authorization scope.");
   }
   for (const key of ["principalId", "tenantId", "projectId", "taskId", "action", "admissionId"]) {
     if (typeof expected[key] !== "string" || !IDENTIFIER.test(expected[key])) {
       throw new TypeError("Invalid authorization identifier.");
     }
+  }
+  if (expected.registryLinkageDigest !== undefined && !SHA256.test(expected.registryLinkageDigest ?? "")) {
+    throw new TypeError("Invalid Registry linkage digest.");
   }
   for (const key of ["taskDigest", "resourceDigest", "idempotencyKeyDigest", "inputHash"]) {
     if (typeof expected[key] !== "string" || !SHA256.test(expected[key])) {
@@ -135,6 +140,32 @@ async function authorizeAndSign(body, env) {
   if (!decision || decision.effect !== "allow") {
     throw Object.assign(new Error("TenantDirectory denied task creation."), { status: 403, code: "PROJECT_ACCESS_DENIED" });
   }
+
+  let computedRegistryLinkageDigest;
+  let registryDirectory;
+  if (body.registryLinkage !== undefined || body.reservationAssertion !== undefined ||
+      body.expected.registryLinkageDigest !== undefined) {
+    if (!body.registryLinkage || typeof body.reservationAssertion !== "string" ||
+        body.registryLinkage.tenantId !== body.expected.tenantId ||
+        body.registryLinkage.projectId !== body.expected.projectId ||
+        body.registryLinkage.taskId !== body.expected.taskId ||
+        body.registryLinkage.admissionId !== body.expected.admissionId) {
+      throw Object.assign(new Error("Registry admission reservation scope is incomplete."), { status: 400, code: "REGISTRY_ADMISSION_LINKAGE_REQUIRED" });
+    }
+    try {
+      computedRegistryLinkageDigest = await taskRegistryLinkageDigest(body.registryLinkage);
+    } catch {
+      throw Object.assign(new Error("Registry admission linkage is invalid."), { status: 400, code: "REGISTRY_ADMISSION_LINKAGE_INVALID" });
+    }
+    if (computedRegistryLinkageDigest !== body.expected.registryLinkageDigest) {
+      throw Object.assign(new Error("Registry admission linkage digest does not match the signed Scheduler proof."), { status: 409, code: "REGISTRY_ADMISSION_LINKAGE_MISMATCH" });
+    }
+    const directoryNamespace = env?.TENANT_DIRECTORY;
+    if (!directoryNamespace?.get || !directoryNamespace?.idFromName) {
+      throw Object.assign(new Error("TenantDirectory reservation binding is unavailable."), { status: 503, code: "TENANT_DIRECTORY_UNAVAILABLE" });
+    }
+    registryDirectory = directoryNamespace.get(directoryNamespace.idFromName(body.expected.tenantId));
+  }
   if (decision.principalId !== body.expected.principalId ||
       decision.tenantId !== body.expected.tenantId ||
       decision.projectId !== body.expected.projectId ||
@@ -174,18 +205,24 @@ async function authorizeAndSign(body, env) {
     policyRuleVersion: decision.policyRuleVersion,
     policyRuleResourceDigest: decision.policyRuleResourceDigest,
     policyDecisionId: decision.decisionId,
+    ...(body.expected.registryLinkageDigest !== undefined
+      ? { registryLinkageDigest: body.expected.registryLinkageDigest }
+      : {}),
     jti: "directory-proof-" + crypto.randomUUID(),
     iat: issuedAt,
     exp: expiresAt,
   };
   const directoryReceipt = await signReceipt(signingKey.privateJwk, signingKey.activeKid, claims);
   const directoryReceiptDigest = await taskAdmissionProofDigest(directoryReceipt);
-  return {
+  const result = {
     issuer: "tenant-directory",
     keyId: signingKey.activeKid,
     keysetVersion: signingKey.keysetVersion,
     directoryReceipt,
     directoryReceiptDigest,
+    ...(body.expected.registryLinkageDigest !== undefined
+      ? { registryLinkageDigest: body.expected.registryLinkageDigest }
+      : {}),
     policyDecisionId: decision.decisionId,
     membershipId: decision.membershipId,
     membershipVersion: decision.membershipVersion,
@@ -194,6 +231,39 @@ async function authorizeAndSign(body, env) {
     policyRuleResourceDigest: decision.policyRuleResourceDigest,
     expiresAt,
   };
+
+  // The immutable Registry pin is the final fallible operation. All policy
+  // checks, receipt signing, and digest work must complete before it can commit.
+  if (computedRegistryLinkageDigest !== undefined) {
+    if (expiresAt <= Math.floor(Date.now() / 1000)) {
+      throw Object.assign(new Error("Scheduler proof expired before Registry reservation."), {
+        status: 401,
+        code: "SCHEDULER_ASSERTION_EXPIRED",
+      });
+    }
+    let reservation;
+    try {
+      reservation = await registryDirectory.reserveRegistryAdmission({
+        assertion: body.reservationAssertion,
+        registryLinkage: body.registryLinkage,
+      });
+    } catch (error) {
+      const code = error?.code ?? "TENANT_DIRECTORY_UNAVAILABLE";
+      const status = code === "AUTHENTICATED_WORKER_REQUIRED" ? 401
+        : code === "REGISTRY_ADMISSION_CLAIM_MISMATCH" || code === "REGISTRY_ADMISSION_CLAIM_EXPIRED" ||
+          code === "REGISTRY_ADMISSION_CLAIM_CHANGED" ? 409
+        : 503;
+      throw Object.assign(new Error("TenantDirectory could not pin the Registry admission claim."), { status, code });
+    }
+    if (!reservation?.reserved || reservation.registryLinkageDigest !== computedRegistryLinkageDigest) {
+      throw Object.assign(new Error("Registry admission reservation is pinned to another admission."), {
+        status: 409,
+        code: reservation?.reason ?? "REGISTRY_ADMISSION_RESERVATION_CONFLICT",
+      });
+    }
+  }
+
+  return result;
 }
 
 export default {
@@ -207,9 +277,15 @@ export default {
     let body;
     try {
       body = await readJsonLimited(request, MAX_JSON_BYTES);
-      if (Object.keys(body).length !== 2 ||
-          Object.keys(body).some(key => !["expected", "schedulerAssertion"].includes(key)) ||
+      const allowedBodyKeys = ["expected", "schedulerAssertion", "registryLinkage", "reservationAssertion"];
+      if (Object.keys(body).some(key => !allowedBodyKeys.includes(key)) ||
+          !Object.prototype.hasOwnProperty.call(body, "expected") ||
+          !Object.prototype.hasOwnProperty.call(body, "schedulerAssertion") ||
           typeof body.schedulerAssertion !== "string") throw new TypeError("Invalid request.");
+      if (body.expected?.registryLinkageDigest === undefined &&
+          (body.registryLinkage !== undefined || body.reservationAssertion !== undefined)) {
+        throw new TypeError("Registry reservation proof is not bound to the expected scope.");
+      }
       validateExpected(body.expected);
     } catch (error) {
       return jsonError(error?.status ?? 400, "INVALID_DIRECTORY_AUTHORIZATION_REQUEST",

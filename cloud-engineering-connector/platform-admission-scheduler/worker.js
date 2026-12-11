@@ -141,6 +141,9 @@ async function createPlatformSchedulerAssertion(env, expected, nowMs) {
     taskId: expected.taskId,
     admissionId: expected.admissionId,
     requestDigest,
+    ...(expected.registryLinkageDigest !== undefined
+      ? { registryLinkageDigest: expected.registryLinkageDigest }
+      : {}),
     jti: "scheduler-proof-" + crypto.randomUUID(),
     iat: issuedAt,
     exp: issuedAt + 120,

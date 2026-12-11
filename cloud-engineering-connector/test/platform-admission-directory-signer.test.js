@@ -2,13 +2,13 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import directorySigner from "../platform-admission-directory-signer/worker.js";
 import { canonicalJson } from "../orchestrator-protocol.js";
-import { taskAdmissionRequestDigest } from "../orchestrator-admission.js";
+import { taskAdmissionRequestDigest, taskRegistryLinkageDigest } from "../orchestrator-admission.js";
 
 function encodeBase64Url(bytes) {
   return Buffer.from(bytes).toString("base64url");
 }
 
-async function makeFixture({ denied = false, stale = false } = {}) {
+async function makeFixture({ denied = false, stale = false, registryScoped = false, reservationDenied = false } = {}) {
   const nowMs = Date.now();
   const now = Math.floor(nowMs / 1000);
   const expected = {
@@ -23,6 +23,30 @@ async function makeFixture({ denied = false, stale = false } = {}) {
     inputHash: "4".repeat(64),
     admissionId: "admission-directory-signer-001",
   };
+  let registryLinkage;
+  let registryLinkageDigest;
+  if (registryScoped) {
+    registryLinkage = {
+      linkageVersion: 1,
+      tenantId: expected.tenantId,
+      projectId: expected.projectId,
+      taskId: expected.taskId,
+      environment: "staging",
+      admissionId: expected.admissionId,
+      operationId: "registry-operation-directory-signer",
+      outboxId: "registry-outbox-directory-signer",
+      attemptNumber: 1,
+      registryOperationDigest: "b".repeat(64),
+      registryAcceptanceReceiptDigest: "c".repeat(64),
+      claimRequestId: "registry-claim-directory-signer",
+      claimPrincipal: "orchestrator-ledger",
+      claimGeneration: 1,
+      claimAssertionJti: "registry-claim-jti-directory-signer",
+      claimLeaseUntil: nowMs + 30_000,
+    };
+    registryLinkageDigest = await taskRegistryLinkageDigest(registryLinkage);
+    expected.registryLinkageDigest = registryLinkageDigest;
+  }
   const requestDigest = await taskAdmissionRequestDigest(expected);
   const schedulerPair = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
   const schedulerPublic = await crypto.subtle.exportKey("jwk", schedulerPair.publicKey);
@@ -39,6 +63,9 @@ async function makeFixture({ denied = false, stale = false } = {}) {
     taskId: expected.taskId,
     admissionId: expected.admissionId,
     requestDigest,
+    ...(expected.registryLinkageDigest !== undefined
+      ? { registryLinkageDigest: expected.registryLinkageDigest }
+      : {}),
     jti: "scheduler-proof-directory-0001",
     iat: now,
     exp: now + 120,
@@ -60,6 +87,8 @@ async function makeFixture({ denied = false, stale = false } = {}) {
 
   let membershipReads = 0;
   let policyReads = 0;
+  let reservationReads = 0;
+  const callOrder = [];
   const env = {
     PLATFORM_ADMISSION_SCHEDULER_PUBLIC_KEYS: JSON.stringify({ "scheduler-key-01": schedulerPublic }),
     PLATFORM_ADMISSION_SCHEDULER_KEY_STATUS: JSON.stringify({ "scheduler-key-01": { status: "active" } }),
@@ -72,6 +101,7 @@ async function makeFixture({ denied = false, stale = false } = {}) {
       get: () => ({
         async getActiveMembership(input) {
           membershipReads += 1;
+          callOrder.push("membership");
           assert.equal(input.tenantId, expected.tenantId);
           assert.equal(input.principalId, expected.principalId);
           return {
@@ -85,6 +115,7 @@ async function makeFixture({ denied = false, stale = false } = {}) {
         },
         async authorizeProjectAction(input) {
           policyReads += 1;
+          callOrder.push("policy");
           assert.equal(input.tenantId, expected.tenantId);
           assert.equal(input.projectId, expected.projectId);
           assert.equal(input.principalId, expected.principalId);
@@ -108,11 +139,32 @@ async function makeFixture({ denied = false, stale = false } = {}) {
             policyRuleResourceDigest: "*",
           };
         },
+        async reserveRegistryAdmission(input) {
+          reservationReads += 1;
+          callOrder.push("reservation");
+          assert.equal(input.assertion, "reservation-assertion-directory-signer");
+          assert.deepEqual(input.registryLinkage, registryLinkage);
+          return reservationDenied
+            ? { reserved: false, conflict: true, reason: "REGISTRY_ADMISSION_RESERVATION_PINNED" }
+            : { reserved: true, replay: false, registryLinkageDigest };
+        },
       }),
     },
   };
-  const body = { expected, schedulerAssertion };
-  return { env, body, expected, nowMs, directoryPublic, getCalls: () => ({ membershipReads, policyReads }) };
+  const body = {
+    expected,
+    schedulerAssertion,
+    ...(registryScoped ? {
+      registryLinkage,
+      reservationAssertion: "reservation-assertion-directory-signer",
+    } : {}),
+  };
+  return {
+    env, body, expected, nowMs, directoryPublic,
+    getCalls: () => ({ membershipReads, policyReads }),
+    getReservationCalls: () => reservationReads,
+    getCallOrder: () => [...callOrder],
+  };
 }
 
 async function post(body, env) {
@@ -150,6 +202,39 @@ test("issues a Directory Policy Receipt only after verifying Scheduler proof and
   );
   assert.equal(verified, true);
   assert.deepEqual(fixture.getCalls(), { membershipReads: 1, policyReads: 1 });
+});
+
+
+test("signs the Directory Policy Receipt before pinning the exact Registry claim", async () => {
+  const fixture = await makeFixture({ registryScoped: true });
+  const response = await post(fixture.body, fixture.env);
+  assert.equal(response.status, 201);
+  const result = await response.json();
+  assert.equal(result.registryLinkageDigest, fixture.expected.registryLinkageDigest);
+  assert.equal(fixture.getReservationCalls(), 1);
+  assert.deepEqual(fixture.getCallOrder(), ["membership", "policy", "reservation"]);
+  const claimsText = Buffer.from(result.directoryReceipt.split(".")[2], "base64url").toString("utf8");
+  const claims = JSON.parse(claimsText);
+  assert.equal(claims.registryLinkageDigest, fixture.expected.registryLinkageDigest);
+});
+
+test("does not pin a Registry claim when Directory receipt signing fails", async () => {
+  const fixture = await makeFixture({ registryScoped: true });
+  const privateKeys = JSON.parse(fixture.env.PLATFORM_ADMISSION_DIRECTORY_PRIVATE_KEYS);
+  privateKeys["directory-key-01"].d = "not-a-valid-ed25519-private-key";
+  fixture.env.PLATFORM_ADMISSION_DIRECTORY_PRIVATE_KEYS = JSON.stringify(privateKeys);
+
+  const response = await post(fixture.body, fixture.env);
+
+  assert.notEqual(response.status, 201);
+  assert.equal(fixture.getReservationCalls(), 0);
+});
+
+test("does not issue a Directory Receipt when the Registry claim is already pinned elsewhere", async () => {
+  const fixture = await makeFixture({ registryScoped: true, reservationDenied: true });
+  const response = await post(fixture.body, fixture.env);
+  assert.equal(response.status, 409);
+  assert.equal(fixture.getReservationCalls(), 1);
 });
 
 test("rejects a forged Scheduler Assertion before consulting TenantDirectory", async () => {

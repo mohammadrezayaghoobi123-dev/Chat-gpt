@@ -3,6 +3,7 @@ import { evictDurableObject, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it, vi } from "vitest";
 import { createAgentWorkerAssertion, createScheduledWorkerAssertion } from "../orchestrator-worker-identity.js";
 import { createPlatformAdmissionProofFixture } from "./platform-admission-proof-fixture.js";
+import { createTestRegistryLinkage } from "./task-admission-test-helper.js";
 import {
   admissionTextDigest,
   taskAdmissionGrantDigest,
@@ -46,6 +47,8 @@ async function makeAdmissionFixture({ suffix = crypto.randomUUID(), taskId, tena
   const hash = inputHash ?? "a".repeat(64);
   const taskDigest = await taskAdmissionDigest(task);
   const idempotencyKeyDigest = await admissionTextDigest(idempotency);
+  const effectiveAdmissionId = admissionId ?? "admission-" + suffix;
+  const { registryLinkage, registryLinkageDigest } = await createTestRegistryLinkage(task, effectiveAdmissionId, now);
   const claims = {
     principalId: "principal-admission-" + suffix,
     tenantId: task.tenantId,
@@ -53,6 +56,7 @@ async function makeAdmissionFixture({ suffix = crypto.randomUUID(), taskId, tena
     taskId: task.taskId,
     taskDigest,
     idempotencyKeyDigest,
+    registryLinkageDigest,
     inputHash: hash,
     membershipId: "membership-admission-" + suffix,
     membershipVersion: 1,
@@ -61,7 +65,7 @@ async function makeAdmissionFixture({ suffix = crypto.randomUUID(), taskId, tena
     policyRuleResourceDigest: "*",
     policyDecisionId: "policy-decision-" + suffix,
     ...(action ? { action, resourceDigest: resourceDigest ?? taskDigest } : {}),
-    admissionId: admissionId ?? "admission-" + suffix,
+    admissionId: effectiveAdmissionId,
     signerKeysetVersion: 1,
     jti: jti ?? "admission-jti-" + crypto.randomUUID(),
     issuedAt,
@@ -80,6 +84,8 @@ async function makeAdmissionFixture({ suffix = crypto.randomUUID(), taskId, tena
     grant,
     claims,
     proofs,
+    registryLinkage,
+    registryLinkageDigest,
     digest: await taskAdmissionGrantDigest(grant),
   };
 }
@@ -114,6 +120,9 @@ async function createTask(instance, fixture, overrides = {}) {
     schedulerAssertion: overrides.schedulerAssertion ?? fixture.proofs.schedulerAssertion,
     directoryReceipt: overrides.directoryReceipt ?? fixture.proofs.directoryReceipt,
     ...(overrides.withoutGrant ? {} : { admissionGrant: overrides.grant ?? fixture.grant }),
+    ...(!overrides.withoutRegistryLinkage
+      ? { registryLinkage: overrides.registryLinkage ?? fixture.registryLinkage }
+      : {}),
   });
 }
 
@@ -139,6 +148,23 @@ function insertLegacyUnadmittedTask(instance, { taskId, tenantId, projectId, wor
 
 function tableCount(instance, table) {
   return Number(instance.ctx.storage.sql.exec("SELECT COUNT(*) AS count FROM " + table).one().count);
+}
+
+function configureAdmissionLedger(instance, fixture) {
+  instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
+  instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
+  instance.env.ORCHESTRATOR_LEDGER_ADMISSION_KEYSET_POLICY = JSON.stringify(fixture.keyPolicy);
+}
+
+function expectNoAdmissionWrites(instance) {
+  for (const table of [
+    "orchestrator_tasks",
+    "orchestrator_task_admission_receipts",
+    "orchestrator_task_registry_linkages",
+    "orchestrator_outbox_events",
+    "orchestrator_claim_candidates",
+    "orchestrator_consumed_assertions",
+  ]) expect(tableCount(instance, table)).toBe(0);
 }
 
 async function acceptVersionTwoGrant(ledger, newer, newerGrant) {
@@ -178,9 +204,7 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
     const fixture = await makeAdmissionFixture();
     const ledger = ledgerFor("admission-keyset-version-current-" + crypto.randomUUID());
     await runInDurableObject(ledger, async instance => {
-      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
-      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
-      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_KEYSET_POLICY = JSON.stringify(fixture.keyPolicy);
+      configureAdmissionLedger(instance, fixture);
       const result = await createTask(instance, fixture);
       expect(result.created).toBe(true);
       expect(tableCount(instance, "orchestrator_tasks")).toBe(1);
@@ -348,16 +372,10 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
     );
     const ledger = ledgerFor("admission-proof-digest-mismatch-" + crypto.randomUUID());
     await runInDurableObject(ledger, async instance => {
-      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
-      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
-      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_KEYSET_POLICY = JSON.stringify(fixture.keyPolicy);
+      configureAdmissionLedger(instance, fixture);
       const result = await createTask(instance, fixture, { grant: mismatchedGrant });
       expect(result).toEqual({ created: false, reason: "TASK_ADMISSION_INVALID" });
-      expect(tableCount(instance, "orchestrator_tasks")).toBe(0);
-      expect(tableCount(instance, "orchestrator_task_admission_receipts")).toBe(0);
-      expect(tableCount(instance, "orchestrator_outbox_events")).toBe(0);
-      expect(tableCount(instance, "orchestrator_claim_candidates")).toBe(0);
-      expect(tableCount(instance, "orchestrator_consumed_assertions")).toBe(0);
+      expectNoAdmissionWrites(instance);
     });
   });
 
@@ -991,7 +1009,7 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
         taskId,
       ).one();
       expect(migrated).toEqual({ action: "", resource_digest: "" });
-      expect(instance.ping().schemaVersion).toBe(29);
+      expect(instance.ping().schemaVersion).toBe(30);
       expect(sql.exec(
         "SELECT COUNT(*) AS count FROM orchestrator_schema_migrations WHERE version = 16",
       ).one().count).toBe(1);
@@ -1159,4 +1177,80 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
       ).one()).toEqual({ keyset_version: 3, keyset_fingerprint: nextFingerprint });
     });
   });
+
+  it("requires Registry linkage for every new Task Admission", async () => {
+    const fixture = await makeAdmissionFixture();
+    const ledger = ledgerFor("admission-registry-linkage-required-" + crypto.randomUUID());
+    await runInDurableObject(ledger, async instance => {
+      configureAdmissionLedger(instance, fixture);
+      const result = await createTask(instance, fixture, { withoutRegistryLinkage: true });
+      expect(result).toEqual({ created: false, reason: "TASK_REGISTRY_LINKAGE_REQUIRED" });
+      expectNoAdmissionWrites(instance);
+    });
+  });
+
+  it("atomically persists the exact signed Registry linkage and fences mutation/replay", async () => {
+    const fixture = await makeAdmissionFixture();
+    const ledger = ledgerFor("admission-registry-linkage-atomic-" + crypto.randomUUID());
+    await runInDurableObject(ledger, async instance => {
+      configureAdmissionLedger(instance, fixture);
+
+      const created = await createTask(instance, fixture);
+      expect(created.created).toBe(true);
+      expect(created.registryLinkage).toEqual(fixture.registryLinkage);
+      expect(created.registryLinkageDigest).toBe(fixture.registryLinkageDigest);
+      expect(tableCount(instance, "orchestrator_tasks")).toBe(1);
+      expect(tableCount(instance, "orchestrator_task_admission_receipts")).toBe(1);
+      expect(tableCount(instance, "orchestrator_task_registry_linkages")).toBe(1);
+      expect(tableCount(instance, "orchestrator_outbox_events")).toBe(1);
+      expect(tableCount(instance, "orchestrator_claim_candidates")).toBe(1);
+
+      const sql = instance.ctx.storage.sql;
+      const row = sql.exec(
+        "SELECT admission_id, task_id, tenant_id, project_id, operation_id, outbox_id, attempt_number, claim_generation, claim_assertion_jti, registry_linkage_digest, linkage_json FROM orchestrator_task_registry_linkages",
+      ).one();
+      expect(row.registry_linkage_digest).toBe(fixture.registryLinkageDigest);
+      expect(JSON.parse(row.linkage_json)).toEqual(fixture.registryLinkage);
+      expect(() => sql.exec(
+        "UPDATE orchestrator_task_registry_linkages SET claim_generation = claim_generation + 1",
+      )).toThrow();
+      expect(() => sql.exec(
+        "DELETE FROM orchestrator_task_registry_linkages WHERE admission_id = ?",
+        fixture.claims.admissionId,
+      )).toThrow();
+
+      const replay = await createTask(instance, fixture);
+      expect(replay.replay).toBe(true);
+      expect(tableCount(instance, "orchestrator_task_registry_linkages")).toBe(1);
+    });
+  });
+
+  it("rejects Registry-scoped Task Admission when the Grant does not bind the supplied Registry linkage", async () => {
+    const fixture = await makeAdmissionFixture();
+    const ledger = ledgerFor("admission-registry-linkage-unbound-" + crypto.randomUUID());
+    const registryLinkage = {
+      ...fixture.registryLinkage,
+      operationId: "registry-operation-" + crypto.randomUUID(),
+      outboxId: "registry-outbox-" + crypto.randomUUID(),
+      claimRequestId: "registry-claim-request-" + crypto.randomUUID(),
+      claimAssertionJti: "registry-claim-jti-" + crypto.randomUUID(),
+      claimLeaseUntil: Date.now() + 30_000,
+    };
+    await runInDurableObject(ledger, async instance => {
+      configureAdmissionLedger(instance, fixture);
+
+      const result = await createTask(instance, fixture, { registryLinkage });
+
+      expect(result).toEqual({
+        created: false,
+        reason: "TASK_REGISTRY_LINKAGE_INVALID",
+      });
+      expect(tableCount(instance, "orchestrator_tasks")).toBe(0);
+      expect(tableCount(instance, "orchestrator_task_admission_receipts")).toBe(0);
+      expect(tableCount(instance, "orchestrator_outbox_events")).toBe(0);
+      expect(tableCount(instance, "orchestrator_claim_candidates")).toBe(0);
+      expect(tableCount(instance, "orchestrator_consumed_assertions")).toBe(0);
+    });
+  });
+
 });

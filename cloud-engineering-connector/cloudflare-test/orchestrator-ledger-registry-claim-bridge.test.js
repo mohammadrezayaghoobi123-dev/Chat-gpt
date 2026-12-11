@@ -258,11 +258,24 @@ describe("OrchestratorLedger Registry Claim bridge", () => {
       created: true,
       admissionReceipt: { registryLinkageDigest: fixture.claims.registryLinkageDigest },
     });
-    const stored = await runInDurableObject(ledger, instance => instance.ctx.storage.sql.exec(
-      "SELECT registry_linkage_digest FROM orchestrator_task_admission_receipts WHERE admission_id = ?",
-      candidateBase.admissionId,
-    ).one());
-    expect(stored.registry_linkage_digest).toBe(fixture.claims.registryLinkageDigest);
+    const stored = await runInDurableObject(ledger, instance => {
+      const sql = instance.ctx.storage.sql;
+      const receipt = sql.exec(
+        "SELECT registry_linkage_digest FROM orchestrator_task_admission_receipts WHERE admission_id = ?",
+        candidateBase.admissionId,
+      ).one();
+      const outbox = sql.exec(
+        "SELECT payload_json FROM orchestrator_outbox_events WHERE task_id = ? AND event_type = 'task.admitted'",
+        candidateBase.taskId,
+      ).one();
+      expect(() => sql.exec(
+        "UPDATE orchestrator_task_admission_receipts SET registry_linkage_digest = ? WHERE admission_id = ?",
+        "f".repeat(64), candidateBase.admissionId,
+      )).toThrow();
+      return { receipt, payload: JSON.parse(outbox.payload_json) };
+    });
+    expect(stored.receipt.registry_linkage_digest).toBe(fixture.claims.registryLinkageDigest);
+    expect(stored.payload.registryLinkageDigest).toBe(fixture.claims.registryLinkageDigest);
   });
 
   it("rejects a Registry-bound Task when no Ledger Claim receipt exists", async () => {

@@ -248,6 +248,7 @@ describe("OrchestratorLedger tenant/project idempotency isolation", () => {
           schedulerAssertion: admission.proofs.schedulerAssertion,
           directoryReceipt: admission.proofs.directoryReceipt,
           admissionGrant: admission.admissionGrant,
+          registryLinkage: admission.registryLinkage,
         });
       };
 

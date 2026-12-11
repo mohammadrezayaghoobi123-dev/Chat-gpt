@@ -97,6 +97,47 @@ function hasExpectedAdmissionKeysetTriggers(sql) {
   return true;
 }
 
+function hasExpectedRegistryClaimTriggers(sql) {
+  const expected = new Map([
+    ["orchestrator_registry_claim_intents_no_update",
+      "create trigger orchestrator_registry_claim_intents_no_update before update on orchestrator_registry_claim_intents begin select raise(abort, 'registry_claim_intent_immutable'); end"],
+    ["orchestrator_registry_claim_intents_no_delete",
+      "create trigger orchestrator_registry_claim_intents_no_delete before delete on orchestrator_registry_claim_intents begin select raise(abort, 'registry_claim_intent_immutable'); end"],
+    ["orchestrator_registry_claim_intents_no_replace",
+      "create trigger orchestrator_registry_claim_intents_no_replace before insert on orchestrator_registry_claim_intents when exists ( select 1 from orchestrator_registry_claim_intents where admission_id=new.admission_id or operation_id=new.operation_id or outbox_id=new.outbox_id or claim_request_id=new.claim_request_id ) begin select raise(abort, 'registry_claim_intent_conflict'); end"],
+    ["orchestrator_registry_claim_intents_insert_guard",
+      "create trigger orchestrator_registry_claim_intents_insert_guard before insert on orchestrator_registry_claim_intents when not exists ( select 1 from orchestrator_tasks t inner join orchestrator_task_admission_receipts a on a.task_id=t.task_id and a.tenant_id=t.tenant_id and a.project_id=t.project_id where t.task_id=new.task_id and t.tenant_id=new.tenant_id and t.project_id=new.project_id ) begin select raise(abort, 'registry_claim_intent_requires_admitted_task'); end"],
+    ["orchestrator_registry_claim_receipts_no_update",
+      "create trigger orchestrator_registry_claim_receipts_no_update before update on orchestrator_registry_claim_receipts begin select raise(abort, 'registry_claim_receipt_immutable'); end"],
+    ["orchestrator_registry_claim_receipts_no_delete",
+      "create trigger orchestrator_registry_claim_receipts_no_delete before delete on orchestrator_registry_claim_receipts begin select raise(abort, 'registry_claim_receipt_immutable'); end"],
+    ["orchestrator_registry_claim_receipts_no_replace",
+      "create trigger orchestrator_registry_claim_receipts_no_replace before insert on orchestrator_registry_claim_receipts when exists ( select 1 from orchestrator_registry_claim_receipts where admission_id=new.admission_id or operation_id=new.operation_id or outbox_id=new.outbox_id or claim_request_id=new.claim_request_id or claim_assertion_jti=new.claim_assertion_jti or claim_event_id=new.claim_event_id ) begin select raise(abort, 'registry_claim_receipt_conflict'); end"],
+    ["orchestrator_registry_claim_receipts_insert_guard",
+      "create trigger orchestrator_registry_claim_receipts_insert_guard before insert on orchestrator_registry_claim_receipts when not exists ( select 1 from orchestrator_registry_claim_intents i where i.admission_id=new.admission_id and i.tenant_id=new.tenant_id and i.environment=new.environment and i.operation_id=new.operation_id and i.outbox_id=new.outbox_id and i.attempt_number=new.attempt_number and i.project_id=new.project_id and i.task_id=new.task_id and i.request_digest=new.request_digest and i.acceptance_receipt_digest=new.acceptance_receipt_digest and i.claim_request_id=new.claim_request_id ) begin select raise(abort, 'registry_claim_receipt_requires_matching_intent'); end"],
+  ]);
+  const rows = sql.exec(
+    "SELECT name, sql FROM sqlite_master WHERE type='trigger' AND name IN (" +
+      "'orchestrator_registry_claim_intents_no_update'," +
+      "'orchestrator_registry_claim_intents_no_delete'," +
+      "'orchestrator_registry_claim_intents_no_replace'," +
+      "'orchestrator_registry_claim_intents_insert_guard'," +
+      "'orchestrator_registry_claim_receipts_no_update'," +
+      "'orchestrator_registry_claim_receipts_no_delete'," +
+      "'orchestrator_registry_claim_receipts_no_replace'," +
+      "'orchestrator_registry_claim_receipts_insert_guard')",
+  ).toArray();
+  if (rows.length !== expected.size) return false;
+  for (const row of rows) {
+    const expectedSql = expected.get(row.name);
+    const actualSql = typeof row.sql === "string"
+      ? row.sql.replace(/\\s+/g, " ").trim().toLowerCase()
+      : "";
+    if (!expectedSql || actualSql !== expectedSql) return false;
+  }
+  return true;
+}
+
 function hasExpectedReconciliationIndex(sql) {
   const row = sql.exec(
     "SELECT sql FROM sqlite_master WHERE type='index' AND name='orchestrator_execution_leases_by_scope_expiry_task'",
@@ -2186,7 +2227,7 @@ export class OrchestratorLedger extends DurableObject {
       ).toArray().map(row => row.name));
       if (!requiredIntentColumns.every(name => intentColumns.has(name)) ||
           !requiredReceiptColumns.every(name => receiptColumns.has(name)) ||
-          triggerNames.size !== 8) {
+          triggerNames.size !== 8 || !hasExpectedRegistryClaimTriggers(sql)) {
         throw fail("Ledger schema version 30 Registry Claim tables or immutable triggers are incomplete.", "LEDGER_SCHEMA_CORRUPT");
       }
       sql.exec(
@@ -2537,18 +2578,7 @@ export class OrchestratorLedger extends DurableObject {
     const reconciliationIndexOk = hasExpectedReconciliationIndex(this.ctx.storage.sql);
     const admissionKeysetIntegrity =
       hasExpectedAdmissionKeysetTable(sql) && hasExpectedAdmissionKeysetTriggers(sql);
-    const registryClaimTriggers = sql.exec(
-      "SELECT name FROM sqlite_master WHERE type='trigger' AND name IN (" +
-        "'orchestrator_registry_claim_intents_no_update'," +
-        "'orchestrator_registry_claim_intents_no_delete'," +
-        "'orchestrator_registry_claim_intents_no_replace'," +
-        "'orchestrator_registry_claim_receipts_no_update'," +
-        "'orchestrator_registry_claim_receipts_no_delete'," +
-        "'orchestrator_registry_claim_receipts_no_replace'," +
-        "'orchestrator_registry_claim_intents_insert_guard'," +
-        "'orchestrator_registry_claim_receipts_insert_guard')",
-    ).toArray();
-    const registryClaimIntegrity = registryClaimTriggers.length === 8;
+    const registryClaimIntegrity = hasExpectedRegistryClaimTriggers(sql);
     const membershipFenceTriggers = sql.exec(
       "SELECT name FROM sqlite_master WHERE type='trigger' AND name IN (" +
         "'orchestrator_membership_authorization_fences_no_delete'," +

@@ -114,7 +114,7 @@ function hasExpectedRegistryClaimTriggers(sql) {
     ["orchestrator_registry_claim_receipts_no_replace",
       "create trigger orchestrator_registry_claim_receipts_no_replace before insert on orchestrator_registry_claim_receipts when exists ( select 1 from orchestrator_registry_claim_receipts where admission_id=new.admission_id or operation_id=new.operation_id or outbox_id=new.outbox_id or claim_request_id=new.claim_request_id or claim_assertion_jti=new.claim_assertion_jti or claim_event_id=new.claim_event_id ) begin select raise(abort, 'registry_claim_receipt_conflict'); end"],
     ["orchestrator_registry_claim_receipts_insert_guard",
-      "create trigger orchestrator_registry_claim_receipts_insert_guard before insert on orchestrator_registry_claim_receipts when not exists ( select 1 from orchestrator_registry_claim_intents i where i.admission_id=new.admission_id and i.tenant_id=new.tenant_id and i.environment=new.environment and i.operation_id=new.operation_id and i.outbox_id=new.outbox_id and i.attempt_number=new.attempt_number and i.project_id=new.project_id and i.task_id=new.task_id and i.request_digest=new.request_digest and i.acceptance_receipt_digest=new.acceptance_receipt_digest and i.claim_request_id=new.claim_request_id ) or not exists ( select 1 from orchestrator_audit_events a where a.event_id=new.audit_event_id and a.event_hash=new.audit_event_hash and a.task_id=new.task_id and a.tenant_id=new.tenant_id and a.project_id=new.project_id and a.actor_id='orchestrator-ledger' and a.actor_role='agent' and a.event_type='registry_outbox_claimed' ) begin select raise(abort, 'registry_claim_receipt_requires_matching_intent_and_audit'); end"],
+      "create trigger orchestrator_registry_claim_receipts_insert_guard before insert on orchestrator_registry_claim_receipts when not exists ( select 1 from orchestrator_registry_claim_intents i where i.admission_id=new.admission_id and i.tenant_id=new.tenant_id and i.environment=new.environment and i.operation_id=new.operation_id and i.outbox_id=new.outbox_id and i.attempt_number=new.attempt_number and i.project_id=new.project_id and i.task_id=new.task_id and i.request_digest=new.request_digest and i.acceptance_receipt_digest=new.acceptance_receipt_digest and i.lease_ms=new.lease_ms and i.claim_request_id=new.claim_request_id ) or not exists ( select 1 from orchestrator_audit_events a where a.event_id=new.audit_event_id and a.event_hash=new.audit_event_hash and a.task_id=new.task_id and a.tenant_id=new.tenant_id and a.project_id=new.project_id and a.actor_id='orchestrator-ledger' and a.actor_role='agent' and a.event_type='registry_outbox_claimed' ) begin select raise(abort, 'registry_claim_receipt_requires_matching_intent_and_audit'); end"],
   ]);
   const rows = sql.exec(
     "SELECT name, sql FROM sqlite_master WHERE type='trigger' AND name IN (" +
@@ -2162,6 +2162,7 @@ export class OrchestratorLedger extends DurableObject {
           task_id TEXT NOT NULL,
           request_digest TEXT NOT NULL CHECK(length(request_digest)=64 AND request_digest NOT GLOB '*[^0-9a-f]*'),
           acceptance_receipt_digest TEXT NOT NULL CHECK(length(acceptance_receipt_digest)=64 AND acceptance_receipt_digest NOT GLOB '*[^0-9a-f]*'),
+          lease_ms INTEGER NOT NULL CHECK(lease_ms BETWEEN 1000 AND 300000),
           claim_request_id TEXT NOT NULL UNIQUE,
           claim_principal TEXT NOT NULL CHECK(claim_principal='orchestrator-ledger'),
           claim_generation INTEGER NOT NULL CHECK(claim_generation>0),
@@ -2207,6 +2208,7 @@ export class OrchestratorLedger extends DurableObject {
                 i.project_id=NEW.project_id AND i.task_id=NEW.task_id AND
                 i.request_digest=NEW.request_digest AND
                 i.acceptance_receipt_digest=NEW.acceptance_receipt_digest AND
+                i.lease_ms=NEW.lease_ms AND
                 i.claim_request_id=NEW.claim_request_id
         ) OR NOT EXISTS (
           SELECT 1 FROM orchestrator_audit_events a
@@ -2224,7 +2226,7 @@ export class OrchestratorLedger extends DurableObject {
       const requiredReceiptColumns = [
         "admission_id","tenant_id","environment","operation_id","outbox_id","attempt_number",
         "project_id","task_id","request_digest","acceptance_receipt_digest","claim_request_id",
-        "claim_principal","claim_generation","claim_assertion_jti","claim_lease_until",
+        "lease_ms","claim_principal","claim_generation","claim_assertion_jti","claim_lease_until",
         "claim_event_id","audit_event_id","audit_event_hash","linkage_json","linkage_digest","claimed_at",
       ];
       const intentColumns = new Set(sql.exec("PRAGMA table_info(orchestrator_registry_claim_intents)").toArray().map(row => row.name));
@@ -2488,6 +2490,7 @@ export class OrchestratorLedger extends DurableObject {
         const linkage = {
           admissionId: candidate.admissionId,
           attemptNumber: candidate.attemptNumber,
+          leaseMs,
           claimAssertionJti: context.claimAssertionJti,
           claimGeneration: context.claimGeneration,
           claimLeaseUntil: context.claimLeaseUntil,
@@ -2612,13 +2615,13 @@ export class OrchestratorLedger extends DurableObject {
             sql.exec(
               "INSERT INTO orchestrator_registry_claim_receipts (" +
               "admission_id,tenant_id,environment,operation_id,outbox_id,attempt_number,project_id,task_id," +
-              "request_digest,acceptance_receipt_digest,claim_request_id,claim_principal,claim_generation," +
+              "request_digest,acceptance_receipt_digest,lease_ms,claim_request_id,claim_principal,claim_generation," +
               "claim_assertion_jti,claim_lease_until,claim_event_id,audit_event_id,audit_event_hash," +
               "linkage_json,linkage_digest,claimed_at" +
-              ") VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+              ") VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
               candidate.admissionId, candidate.tenantId, environment, candidate.operationId, outboxId,
               candidate.attemptNumber, candidate.projectId, candidate.taskId, candidate.requestDigest,
-              candidate.acceptanceReceiptDigest, claimRequestId, "orchestrator-ledger",
+              candidate.acceptanceReceiptDigest, leaseMs, claimRequestId, "orchestrator-ledger",
               context.claimGeneration, context.claimAssertionJti, context.claimLeaseUntil,
               context.claimEventId, auditEventId, auditEventHash, linkageJson, linkageDigest, claimedAt,
             );

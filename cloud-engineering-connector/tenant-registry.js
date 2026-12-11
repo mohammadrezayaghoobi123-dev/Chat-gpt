@@ -1986,10 +1986,13 @@ export class TenantRegistry extends DurableObject {
     }
 
     const lastScanned = pageRows[pageRows.length - 1];
+    const lastScannedCursor = lastScanned
+      ? { createdAt: Number(lastScanned.created_at), operationId: lastScanned.operation_id }
+      : cursor;
     const nextCursor = rows.length > limit && lastScanned
       ? { createdAt: Number(lastScanned.created_at), operationId: lastScanned.operation_id }
       : null;
-    return { found: true, environment, admissions, nextCursor };
+    return { found: true, environment, admissions, nextCursor, lastScannedCursor };
   }
 
   async getPermitAdmissionAcceptanceReceipt({ tenantId, operationId, requestDigest } = {}) {

@@ -2645,13 +2645,15 @@ export class OrchestratorLedger extends DurableObject {
     } catch {
       return { found: false, reason: "REGISTRY_DISCOVERY_UNAVAILABLE" };
     }
+    const validCursor = value => value === null || (
+      value && typeof value === "object" && !Array.isArray(value) &&
+      Object.keys(value).length === 2 &&
+      Number.isSafeInteger(value.createdAt) && value.createdAt >= 1 &&
+      typeof value.operationId === "string" && /^op-[a-f0-9]{64}$/.test(value.operationId)
+    );
     if (!page || page.found !== true || page.environment !== environment ||
         !Array.isArray(page.admissions) || page.admissions.length > limit ||
-        !(page.nextCursor === null || (
-          page.nextCursor && Number.isSafeInteger(page.nextCursor.createdAt) &&
-          typeof page.nextCursor.operationId === "string" &&
-          /^op-[a-f0-9]{64}$/.test(page.nextCursor.operationId)
-        ))) {
+        !validCursor(page.nextCursor) || !validCursor(page.lastScannedCursor)) {
       return { found: false, reason: "REGISTRY_DISCOVERY_INVALID" };
     }
     if (taskScope && page.admissions.length > 1) {
@@ -3123,7 +3125,67 @@ export class OrchestratorLedger extends DurableObject {
       admissions: claimedAdmissions,
       rejectedAdmissions,
       nextCursor: page.nextCursor,
+      lastScannedCursor: page.lastScannedCursor,
     };
+  }
+
+  async runRegistryClaimBridgeBatch(input = {}) {
+    const expectedKeys = new Set(["leaseMs", "limit"]);
+    const actualKeys = Object.keys(input ?? {});
+    if (!input || typeof input !== "object" || Array.isArray(input) ||
+        actualKeys.length !== expectedKeys.size ||
+        actualKeys.some(key => !expectedKeys.has(key)) ||
+        !Number.isSafeInteger(input.limit) || input.limit < 1 || input.limit > 100 ||
+        !Number.isSafeInteger(input.leaseMs) || input.leaseMs < 1000 || input.leaseMs > 300000) {
+      throw fail("Invalid Registry Claim Bridge batch request.", "INVALID_REGISTRY_CLAIM_BRIDGE_BATCH");
+    }
+    const environment = this.env?.TENANT_REGISTRY_ENVIRONMENT;
+    if (!["staging", "production"].includes(environment)) {
+      return { found: false, reason: "REGISTRY_CLAIM_AUTHORITY_UNAVAILABLE", cursorAdvanced: false };
+    }
+    const cursorKey = "registry-claim-bridge-cursor-v1:" + environment;
+    let cursor;
+    try {
+      cursor = await this.ctx.storage.get(cursorKey) ?? null;
+    } catch {
+      return { found: false, reason: "REGISTRY_CLAIM_CURSOR_UNAVAILABLE", cursorAdvanced: false };
+    }
+    const validCursor = value => value === null || (
+      value && typeof value === "object" && !Array.isArray(value) &&
+      Object.keys(value).length === 2 &&
+      Number.isSafeInteger(value.createdAt) && value.createdAt >= 1 &&
+      typeof value.operationId === "string" && /^op-[a-f0-9]{64}$/.test(value.operationId)
+    );
+    if (!validCursor(cursor)) {
+      return { found: false, reason: "REGISTRY_CLAIM_CURSOR_CORRUPT", cursorAdvanced: false };
+    }
+
+    const result = await this.claimPendingRegistryAdmissions({
+      limit: input.limit,
+      leaseMs: input.leaseMs,
+      ...(cursor ? { cursor } : {}),
+    });
+    if (!result || result.found !== true ||
+        !Array.isArray(result.rejectedAdmissions) ||
+        !validCursor(result.lastScannedCursor)) {
+      return { ...(result ?? { found: false }), cursorAdvanced: false };
+    }
+    if (result.rejectedAdmissions.length > 0 || !result.lastScannedCursor) {
+      return { ...result, cursorAdvanced: false };
+    }
+    const next = result.lastScannedCursor;
+    const isAfterCursor = !cursor ||
+      next.createdAt > cursor.createdAt ||
+      (next.createdAt === cursor.createdAt && next.operationId > cursor.operationId);
+    if (!isAfterCursor) {
+      return { ...result, cursorAdvanced: false };
+    }
+    try {
+      await this.ctx.storage.put(cursorKey, next);
+    } catch {
+      return { ...result, cursorAdvanced: false, cursorPersisted: false };
+    }
+    return { ...result, cursorAdvanced: true, cursorPersisted: true };
   }
 
   ping() {

@@ -54,9 +54,10 @@ function getLedger(env) {
   return ledger;
 }
 
-function validateRegistryLinkage(linkage, intent, admissionId) {
+function validateRegistryLinkage(linkage, intent) {
   return hasExactKeys(linkage, REGISTRY_LINKAGE_KEYS) &&
-    linkage.admissionId === admissionId &&
+    typeof linkage.operationId === "string" &&
+    linkage.admissionId === "pa-" + linkage.operationId.slice(3) &&
     linkage.tenantId === intent.tenantId &&
     linkage.projectId === intent.projectId &&
     linkage.taskId === intent.taskId &&
@@ -691,13 +692,17 @@ async function processIntent(queue, intent, env) {
       let registryClaimGeneration = null;
       if (registryClaim.claimed === 1) {
         const linkage = registryClaim.admissions[0];
-        if (!validateRegistryLinkage(linkage, intent, admissionId)) {
+        if (!validateRegistryLinkage(linkage, intent)) {
           await queue.release(intent.intentId, intent.leaseToken, {
             retryable: false, code: "REGISTRY_CLAIM_EVIDENCE_INVALID", clearProofs: true,
           });
           return;
         }
-        expected = { ...expected, registryLinkageDigest: linkage.registryLinkageDigest };
+        expected = {
+          ...expected,
+          admissionId: linkage.admissionId,
+          registryLinkageDigest: linkage.registryLinkageDigest,
+        };
         registryAcceptanceReceiptDigest = linkage.registryAcceptanceReceiptDigest;
         registryClaimGeneration = linkage.claimGeneration;
         registryAdmission = {

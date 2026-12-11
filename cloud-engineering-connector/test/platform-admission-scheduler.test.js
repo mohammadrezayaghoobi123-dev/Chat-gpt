@@ -393,7 +393,7 @@ test("Scheduler claims the exact Registry task, reserves it before policy issuan
   const fixture = await schedulerSigningFixture();
   const queue = makeQueueStub({ intent: fixture.admissionIntent });
   const linkage = {
-    admissionId: "admission-" + fixture.admissionIntent.intentId,
+    admissionId: "pa-" + "a".repeat(64),
     attemptNumber: 1,
     claimAssertionJti: "claim-jti-scheduler-registry",
     claimGeneration: 2,

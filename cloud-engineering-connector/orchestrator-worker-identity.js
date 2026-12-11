@@ -194,10 +194,11 @@ export async function verifyWorkerAssertion(keySet, token, expected) {
          !Number.isSafeInteger(expected.claimGeneration) || expected.claimGeneration < 1 ||
          !Number.isSafeInteger(expected.claimLeaseUntil) || expected.claimLeaseUntil < 1 ||
          !REQUEST_DIGEST.test(expected.registryLinkageDigest ?? ""))
-      : (expected.admissionId !== undefined || expected.claimRequestId !== undefined ||
-         expected.claimPrincipal !== undefined || expected.claimAssertionJti !== undefined ||
-         expected.claimGeneration !== undefined || expected.claimLeaseUntil !== undefined ||
-         expected.registryLinkageDigest !== undefined)) throw reject();
+      : (!isRegistryOutboxClaim &&
+         (expected.admissionId !== undefined || expected.claimRequestId !== undefined ||
+          expected.claimPrincipal !== undefined || expected.claimAssertionJti !== undefined ||
+          expected.claimGeneration !== undefined || expected.claimLeaseUntil !== undefined ||
+          expected.registryLinkageDigest !== undefined))) throw reject();
     if (isRegistryOutboxClaim
       ? (!ID.test(expected.operationId ?? "") || !Number.isSafeInteger(expected.attemptNumber) || expected.attemptNumber < 1 || expected.attemptNumber > 8 || !["staging", "production"].includes(expected.environment) || !ID.test(expected.outboxId ?? "") ||
          !ID.test(expected.claimRequestId ?? "") || !REQUEST_DIGEST.test(expected.requestDigest ?? "") ||
@@ -273,10 +274,11 @@ export async function createAgentWorkerAssertion(keySet, activeKid, expected) {
          !Number.isSafeInteger(expected.claimGeneration) || expected.claimGeneration < 1 ||
          !Number.isSafeInteger(expected.claimLeaseUntil) || expected.claimLeaseUntil < 1 ||
          !REQUEST_DIGEST.test(expected.registryLinkageDigest ?? ""))
-      : (expected.admissionId !== undefined || expected.claimRequestId !== undefined ||
-         expected.claimPrincipal !== undefined || expected.claimAssertionJti !== undefined ||
-         expected.claimGeneration !== undefined || expected.claimLeaseUntil !== undefined ||
-         expected.registryLinkageDigest !== undefined)) throw reject();
+      : (!isRegistryOutboxClaim &&
+         (expected.admissionId !== undefined || expected.claimRequestId !== undefined ||
+          expected.claimPrincipal !== undefined || expected.claimAssertionJti !== undefined ||
+          expected.claimGeneration !== undefined || expected.claimLeaseUntil !== undefined ||
+          expected.registryLinkageDigest !== undefined))) throw reject();
     if (isRegistryOutboxClaim
       ? (typeof expected.operationId !== "string" || !ID.test(expected.operationId) ||
          !Number.isSafeInteger(expected.attemptNumber) || expected.attemptNumber < 1 || expected.attemptNumber > 8 ||

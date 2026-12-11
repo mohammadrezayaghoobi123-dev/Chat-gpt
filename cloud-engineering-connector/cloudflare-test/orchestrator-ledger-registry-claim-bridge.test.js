@@ -1,0 +1,430 @@
+import { env } from "cloudflare:workers";
+import { runInDurableObject } from "cloudflare:test";
+import { describe, expect, it } from "vitest";
+import { sha256Canonical } from "../orchestrator-protocol.js";
+import { taskRegistryLinkageDigest } from "../orchestrator-admission.js";
+import { verifyWorkerAssertion } from "../orchestrator-worker-identity.js";
+
+const WORKER_KEYS = JSON.stringify({ workerA: "a".repeat(64) });
+const candidateBase = {
+  tenantId: "tenant-registry-bridge",
+  environment: "staging",
+  operationId: "op-" + "1".repeat(64),
+  operationType: "execution_start",
+  projectId: "project-registry-bridge",
+  taskId: "task-registry-bridge",
+  schedulerNamespace: "scheduler-registry-bridge",
+  scheduledWindow: "window-registry-bridge",
+  attemptNumber: 1,
+  permitJti: "permit-jti-registry-bridge",
+  requestDigest: "b".repeat(64),
+  admissionId: "pa-" + "1".repeat(64),
+  acceptanceReceiptDigest: "c".repeat(64),
+};
+
+function ledgerFor(name) {
+  return env.ORCHESTRATOR_LEDGER.get(env.ORCHESTRATOR_LEDGER.idFromName(name));
+}
+
+function insertAdmittedTask(instance, candidate, { withoutAdmission = false } = {}) {
+  const now = Date.now();
+  const task = {
+    taskId: candidate.taskId,
+    tenantId: candidate.tenantId,
+    projectId: candidate.projectId,
+    state: "SCHEDULED",
+    version: 1,
+    createdAt: now,
+    updatedAt: now,
+    executorId: "worker-registry-bridge",
+    agentRound: 0,
+  };
+  const sql = instance.ctx.storage.sql;
+  sql.exec(
+    "INSERT INTO orchestrator_tasks (task_id,idempotency_key,input_hash,state,version,task_json,created_at,updated_at,tenant_id,project_id) " +
+    "VALUES (?,?,?,?,?,?,?,?,?,?)",
+    task.taskId, "idem-" + task.taskId, "d".repeat(64), task.state, task.version,
+    JSON.stringify(task), now, now, candidate.tenantId, candidate.projectId,
+  );
+  if (!withoutAdmission) {
+    sql.exec(
+      "INSERT INTO orchestrator_task_admission_receipts (" +
+      "admission_id,jti,task_id,tenant_id,project_id,principal_id,action,resource_digest,task_digest," +
+      "idempotency_key_digest,input_hash,membership_id,membership_version,policy_scope_epoch," +
+      "policy_rule_version,policy_rule_resource_digest,policy_decision_id,issued_at,expires_at,key_id,grant_digest,created_at" +
+      ") VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+      "task-admission-" + task.taskId, "task-admission-jti-" + task.taskId,
+      task.taskId, candidate.tenantId, candidate.projectId, "principal-registry-bridge",
+      "task.create", "e".repeat(64), "f".repeat(64), "1".repeat(64), "d".repeat(64),
+      "membership-registry-bridge", 1, 0, 1, "*", "policy-registry-bridge",
+      Math.floor(now / 1000), Math.floor(now / 1000) + 300, "test-key", "2".repeat(64), now,
+    );
+  }
+}
+
+function makeDirectoryHarness(candidate, { contextMode = "valid", claimResult = "success", receiptOverrides = {} } = {}, claimRequestId) {
+  const outboxId = "td-registry-outbox-bridge";
+  let claimCalls = 0;
+  let contextCalls = 0;
+  let context = null;
+  const receipt = {
+    found: true, valid: true, terminal: false,
+    tenantId: candidate.tenantId, environment: candidate.environment,
+    operationId: candidate.operationId, requestDigest: candidate.requestDigest,
+    projectId: candidate.projectId, taskId: candidate.taskId,
+    operationType: candidate.operationType, schedulerNamespace: candidate.schedulerNamespace,
+    scheduledWindow: candidate.scheduledWindow, outboxId,
+    attemptNumber: candidate.attemptNumber, outboxState: "READY",
+    ...receiptOverrides,
+  };
+  const directoryStub = {
+    getRegistryOperationReceipt: async request => {
+      expect(request).toEqual({
+        operationId: candidate.operationId,
+        tenantId: candidate.tenantId,
+        environment: candidate.environment,
+        requestDigest: candidate.requestDigest,
+      });
+      return receipt;
+    },
+    claimRegistryOperationOutbox: async request => {
+      claimCalls += 1;
+      const verified = await verifyWorkerAssertion(WORKER_KEYS, request.assertion, {
+        subject: "orchestrator-ledger",
+        role: "agent",
+        operation: "claimRegistryOperationOutbox",
+        tenantId: candidate.tenantId,
+        projectId: candidate.projectId,
+        taskId: candidate.taskId,
+        operationId: candidate.operationId,
+        outboxId,
+        attemptNumber: candidate.attemptNumber,
+        environment: candidate.environment,
+        claimRequestId,
+        requestDigest: candidate.requestDigest,
+        leaseMs: 120000,
+        nowMs: Date.now(),
+      });
+      expect(verified.subject).toBe("orchestrator-ledger");
+      if (claimResult === "active") {
+        return { claimed: false, reason: "REGISTRY_OUTBOX_LEASE_ACTIVE" };
+      }
+      context = {
+        found: true, valid: true,
+        tenantId: candidate.tenantId, environment: candidate.environment,
+        operationId: candidate.operationId, operationType: candidate.operationType,
+        projectId: candidate.projectId, taskId: candidate.taskId,
+        schedulerNamespace: candidate.schedulerNamespace,
+        scheduledWindow: candidate.scheduledWindow,
+        outboxId, attemptNumber: candidate.attemptNumber,
+        registryOperationDigest: candidate.requestDigest,
+        claimRequestId, claimPrincipal: "orchestrator-ledger",
+        claimGeneration: 1, claimAssertionJti: verified.jti,
+        claimLeaseUntil: Date.now() + 120000,
+        claimEventId: "td-registry-claim-event-bridge",
+      };
+      if (claimResult === "commit_then_throw") {
+        throw new Error("simulated response loss after Directory committed the Claim");
+      }
+      return { claimed: true, replay: false, claimRequestId, outboxId };
+    },
+    getRegistryAdmissionReservationContext: async request => {
+      contextCalls += 1;
+      expect(request).toEqual({
+        tenantId: candidate.tenantId,
+        environment: candidate.environment,
+        operationId: candidate.operationId,
+        outboxId,
+        attemptNumber: candidate.attemptNumber,
+        requestDigest: candidate.requestDigest,
+      });
+      if (contextMode === "recover" && contextCalls <= 2) {
+        return { found: true, valid: false, reason: "DIRECTORY_REGISTRY_CLAIM_CONTEXT_INVALID" };
+      }
+      if (contextMode === "expired" && context) {
+        return { ...context, valid: false, reason: "DIRECTORY_REGISTRY_CLAIM_CONTEXT_INVALID", claimLeaseUntil: Date.now() - 1 };
+      }
+      if (contextMode === "substituted" && context) {
+        return { ...context, claimRequestId: "tdrc-" + "9".repeat(64) };
+      }
+      return context ?? { found: true, valid: false, reason: "DIRECTORY_REGISTRY_CLAIM_NOT_FOUND" };
+    },
+  };
+  return {
+    outboxId, claimRequestId, receipt, directoryStub,
+    get claimCalls() { return claimCalls; },
+    get contextCalls() { return contextCalls; },
+  };
+}
+
+async function setupLedger(name, candidate = candidateBase, options = {}) {
+  const ledger = ledgerFor(name);
+  const outboxId = "td-registry-outbox-bridge";
+  const claimRequestId = "tdrc-" + await sha256Canonical({
+    version: 1, admissionId: candidate.admissionId, tenantId: candidate.tenantId,
+    environment: candidate.environment, operationId: candidate.operationId, outboxId,
+    attemptNumber: candidate.attemptNumber, projectId: candidate.projectId,
+    taskId: candidate.taskId, requestDigest: candidate.requestDigest,
+    acceptanceReceiptDigest: candidate.acceptanceReceiptDigest, leaseMs: 120000,
+  });
+  const harness = makeDirectoryHarness(candidate, options, claimRequestId);
+  await runInDurableObject(ledger, instance => {
+    instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
+    instance.env.LEDGER_WORKER_ASSERTION_ACTIVE_KID = "workerA";
+    instance.env.TENANT_REGISTRY_ENVIRONMENT = "staging";
+    instance.env.TENANT_REGISTRY = {
+      idFromName: key => {
+        expect(key).toBe("staging");
+        return key;
+      },
+      get: () => ({
+        listPendingPermitAdmissions: async request => {
+          expect(request).toEqual({ limit: 10 });
+          return { found: true, environment: "staging", admissions: [candidate], nextCursor: null };
+        },
+      }),
+    };
+    instance.env.TENANT_DIRECTORY = {
+      idFromName: tenantId => tenantId,
+      get: tenantId => {
+        expect(tenantId).toBe(candidate.tenantId);
+        return harness.directoryStub;
+      },
+    };
+    insertAdmittedTask(instance, candidate, { withoutAdmission: options.withoutTaskAdmission === true });
+  });
+  return { ledger, harness };
+}
+
+describe("OrchestratorLedger Registry Claim bridge", () => {
+  it("acquires the Directory Outbox Claim under Ledger authority and persists the exact linkage", async () => {
+    const { ledger, harness } = await setupLedger("registry-claim-bridge-success");
+    const result = await ledger.claimPendingRegistryAdmissions({ limit: 10, leaseMs: 120000 });
+    expect(result.rejectedAdmissions).toEqual([]);
+    expect(result).toMatchObject({ found: true, claimed: 1, rejected: 0 });
+    expect(result.admissions).toHaveLength(1);
+    const linked = result.admissions[0];
+    expect(linked).toMatchObject({
+      admissionId: candidateBase.admissionId,
+      tenantId: candidateBase.tenantId,
+      operationId: candidateBase.operationId,
+      outboxId: harness.outboxId,
+      claimRequestId: harness.claimRequestId,
+      claimPrincipal: "orchestrator-ledger",
+      claimGeneration: 1,
+      environment: "staging",
+    });
+    expect(linked.registryLinkageDigest).toMatch(/^[a-f0-9]{64}$/);
+    expect(linked.registryLinkageDigest).toBe(await taskRegistryLinkageDigest({
+      admissionId: candidateBase.admissionId,
+      attemptNumber: 1,
+      claimAssertionJti: linked.claimAssertionJti,
+      claimGeneration: 1,
+      claimLeaseUntil: linked.claimLeaseUntil,
+      claimPrincipal: "orchestrator-ledger",
+      claimRequestId: harness.claimRequestId,
+      environment: "staging",
+      linkageVersion: 1,
+      operationId: candidateBase.operationId,
+      outboxId: harness.outboxId,
+      projectId: candidateBase.projectId,
+      registryAcceptanceReceiptDigest: candidateBase.acceptanceReceiptDigest,
+      registryOperationDigest: candidateBase.requestDigest,
+      taskId: candidateBase.taskId,
+      tenantId: candidateBase.tenantId,
+    }));
+    expect(harness.claimCalls).toBe(1);
+    const auditState = await runInDurableObject(ledger, instance => {
+      const receipt = instance.ctx.storage.sql.exec(
+        "SELECT audit_event_id,audit_event_hash FROM orchestrator_registry_claim_receipts WHERE admission_id=?",
+        candidateBase.admissionId,
+      ).one();
+      const audit = instance.ctx.storage.sql.exec(
+        "SELECT event_id,task_id,actor_id,actor_role,event_type,details_json,previous_hash,event_hash,created_at " +
+        "FROM orchestrator_audit_events WHERE event_id=?",
+        receipt.audit_event_id,
+      ).one();
+      return {
+        receipt,
+        audit,
+        auditCount: Number(instance.ctx.storage.sql.exec(
+          "SELECT COUNT(*) AS count FROM orchestrator_audit_events WHERE tenant_id=? AND project_id=?",
+          candidateBase.tenantId, candidateBase.projectId,
+        ).one().count),
+      };
+    });
+    expect(auditState.audit).toMatchObject({
+      event_id: auditState.receipt.audit_event_id,
+      task_id: candidateBase.taskId,
+      actor_id: "orchestrator-ledger",
+      actor_role: "agent",
+      event_type: "REGISTRY_OUTBOX_CLAIMED",
+      event_hash: auditState.receipt.audit_event_hash,
+    });
+    const auditDetails = JSON.parse(auditState.audit.details_json);
+    expect(auditDetails).toMatchObject({
+      admissionId: candidateBase.admissionId,
+      operationId: candidateBase.operationId,
+      outboxId: harness.outboxId,
+      registryLinkageDigest: linked.registryLinkageDigest,
+    });
+    expect(auditState.audit.event_hash).toBe(await sha256Canonical({
+      eventId: auditState.audit.event_id,
+      taskId: auditState.audit.task_id,
+      actorId: auditState.audit.actor_id,
+      actorRole: auditState.audit.actor_role,
+      eventType: auditState.audit.event_type,
+      details: auditDetails,
+      occurredAt: auditState.audit.created_at,
+      previousHash: auditState.audit.previous_hash,
+    }));
+
+    const replay = await ledger.claimPendingRegistryAdmissions({ limit: 10, leaseMs: 120000 });
+    expect(replay).toMatchObject({ found: true, claimed: 1, rejected: 0 });
+    expect(harness.claimCalls).toBe(1);
+    const auditCountAfterReplay = await runInDurableObject(ledger, instance =>
+      Number(instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_audit_events WHERE tenant_id=? AND project_id=?",
+        candidateBase.tenantId, candidateBase.projectId,
+      ).one().count),
+    );
+    expect(auditCountAfterReplay).toBe(auditState.auditCount);
+
+    const changedLease = await ledger.claimPendingRegistryAdmissions({ limit: 10, leaseMs: 180000 });
+    expect(changedLease).toMatchObject({ found: true, claimed: 0, rejected: 1 });
+    expect(changedLease.rejectedAdmissions[0].reason).toBe("LEDGER_REGISTRY_CLAIM_INTENT_CONFLICT");
+    expect(harness.claimCalls).toBe(1);
+  });
+
+  it("recovers a Directory-committed Claim after the first context read is ambiguous without claiming twice", async () => {
+    const { ledger, harness } = await setupLedger(
+      "registry-claim-bridge-recovery",
+      candidateBase,
+      { contextMode: "recover" },
+    );
+    const first = await ledger.claimPendingRegistryAdmissions({ limit: 10, leaseMs: 120000 });
+    expect(first).toMatchObject({ found: true, claimed: 0, rejected: 1 });
+    expect(harness.claimCalls).toBe(1);
+
+    const second = await ledger.claimPendingRegistryAdmissions({ limit: 10, leaseMs: 120000 });
+    expect(second.rejectedAdmissions).toEqual([]);
+    expect(second).toMatchObject({ found: true, claimed: 1, rejected: 0 });
+    expect(harness.claimCalls).toBe(1);
+  });
+
+  it("fails closed on an expired Directory Claim and does not persist a linkage receipt", async () => {
+    const { ledger, harness } = await setupLedger(
+      "registry-claim-bridge-expired",
+      candidateBase,
+      { contextMode: "expired" },
+    );
+    const result = await ledger.claimPendingRegistryAdmissions({ limit: 10, leaseMs: 120000 });
+    expect(result).toMatchObject({ found: true, claimed: 0, rejected: 1 });
+    const count = await runInDurableObject(ledger, instance =>
+      Number(instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_registry_claim_receipts",
+      ).one().count),
+    );
+    expect(count).toBe(0);
+    expect(harness.claimCalls).toBe(1);
+  });
+
+  it("does not claim when the Registry task scope has no matching admitted Ledger Task", async () => {
+    const { ledger, harness } = await setupLedger(
+      "registry-claim-bridge-task-mismatch",
+      candidateBase,
+      { withoutTaskAdmission: true },
+    );
+    const result = await ledger.claimPendingRegistryAdmissions({ limit: 10, leaseMs: 120000 });
+    expect(result).toMatchObject({ found: true, claimed: 0, rejected: 1 });
+    expect(harness.claimCalls).toBe(0);
+  });
+
+  it("rejects malformed input before contacting either external boundary", async () => {
+    const { ledger, harness } = await setupLedger("registry-claim-bridge-invalid-input");
+    const result = await ledger.claimPendingRegistryAdmissions({ limit: 101, leaseMs: 120000 });
+    expect(result).toMatchObject({ found: false, reason: "INVALID_REGISTRY_CLAIM_REQUEST" });
+    expect(harness.claimCalls).toBe(0);
+  });
+  it("rejects a Directory receipt with substituted project scope before acquiring a Claim", async () => {
+    const { ledger, harness } = await setupLedger(
+      "registry-claim-bridge-directory-scope-substitution",
+      candidateBase,
+      { receiptOverrides: { projectId: "project-attacker" } },
+    );
+    const result = await ledger.claimPendingRegistryAdmissions({ limit: 10, leaseMs: 120000 });
+    expect(result).toMatchObject({ found: true, claimed: 0, rejected: 1 });
+    expect(harness.claimCalls).toBe(0);
+  });
+
+  it("does not create a second Claim when the Directory reports an active lease owned by another request", async () => {
+    const { ledger, harness } = await setupLedger(
+      "registry-claim-bridge-active-lease",
+      candidateBase,
+      { claimResult: "active" },
+    );
+    const result = await ledger.claimPendingRegistryAdmissions({ limit: 10, leaseMs: 120000 });
+    expect(result).toMatchObject({ found: true, claimed: 0, rejected: 1 });
+    expect(harness.claimCalls).toBe(1);
+    const count = await runInDurableObject(ledger, instance =>
+      Number(instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_registry_claim_receipts",
+      ).one().count),
+    );
+    expect(count).toBe(0);
+  });
+
+  it("rejects a Directory Claim context whose request ID was substituted", async () => {
+    const { ledger, harness } = await setupLedger(
+      "registry-claim-bridge-claim-id-substitution",
+      candidateBase,
+      { contextMode: "substituted" },
+    );
+    const result = await ledger.claimPendingRegistryAdmissions({ limit: 10, leaseMs: 120000 });
+    expect(result).toMatchObject({ found: true, claimed: 0, rejected: 1 });
+    expect(harness.claimCalls).toBe(1);
+    const count = await runInDurableObject(ledger, instance =>
+      Number(instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_registry_claim_receipts",
+      ).one().count),
+    );
+    expect(count).toBe(0);
+  });
+
+  it("recovers when the Directory Claim RPC commits but its response is lost", async () => {
+    const { ledger, harness } = await setupLedger(
+      "registry-claim-bridge-lost-claim-response",
+      candidateBase,
+      { claimResult: "commit_then_throw" },
+    );
+    const result = await ledger.claimPendingRegistryAdmissions({ limit: 10, leaseMs: 120000 });
+    expect(result).toMatchObject({ found: true, claimed: 1, rejected: 0 });
+    expect(result.rejectedAdmissions).toEqual([]);
+    expect(harness.claimCalls).toBe(1);
+    const persisted = await runInDurableObject(ledger, instance => ({
+      claims: Number(instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_registry_claim_receipts",
+      ).one().count),
+      audit: Number(instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_audit_events WHERE tenant_id=? AND project_id=?",
+        candidateBase.tenantId, candidateBase.projectId,
+      ).one().count),
+    }));
+    expect(persisted).toEqual({ claims: 1, audit: 1 });
+
+    const retry = await ledger.claimPendingRegistryAdmissions({ limit: 10, leaseMs: 120000 });
+    expect(retry).toMatchObject({ found: true, claimed: 1, rejected: 0 });
+    expect(harness.claimCalls).toBe(1);
+    const countsAfterRetry = await runInDurableObject(ledger, instance => ({
+      claims: Number(instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_registry_claim_receipts",
+      ).one().count),
+      audit: Number(instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_audit_events WHERE tenant_id=? AND project_id=?",
+        candidateBase.tenantId, candidateBase.projectId,
+      ).one().count),
+    }));
+    expect(countsAfterRetry).toEqual(persisted);
+  });
+
+});

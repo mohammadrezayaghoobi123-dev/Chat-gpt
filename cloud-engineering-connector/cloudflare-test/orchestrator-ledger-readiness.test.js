@@ -14,8 +14,10 @@ describe("OrchestratorLedger readiness and integrity diagnostics", () => {
       const result = instance.ping();
 
       expect(result.ok).toBe(true);
-      expect(result.schemaVersion).toBe(29);
+      expect(result.schemaVersion).toBe(30);
       expect(result.storage.requiredTables).toBe(true);
+      expect(result.storage.registryClaimIntegrity).toBe(true);
+      expect(result.storage.registryClaimAuditIntegrity).toBe(true);
       expect(result.storage.completionReviewChallengeNonce).toBe(true);
       expect(result.storage.completionReviewReceipts).toBe(true);
       expect(result.storage.reconciliationIndex).toBe(true);
@@ -122,7 +124,7 @@ it("applies the v22 completion-review request migration idempotently and exposes
     expect(migrationRows).toHaveLength(1);
     expect(tableRows).toHaveLength(1);
     expect(triggerRows).toHaveLength(2);
-    expect(instance.ping().schemaVersion).toBe(29);
+    expect(instance.ping().schemaVersion).toBe(30);
     expect(instance.ping().storage.requiredTables).toBe(true);
     expect(instance.ping().storage.completionReviewReceipts).toBe(true);
   });
@@ -166,7 +168,7 @@ it("applies schema v24 immutable completion-review receipt migration idempotentl
     expect(triggerRows).toHaveLength(3);
     expect(instance.ping()).toMatchObject({
       ok: true,
-      schemaVersion: 29,
+      schemaVersion: 30,
       storage: {
         completionReviewReceipts: true,
         completionReviewLeases: true,
@@ -310,3 +312,64 @@ describe("OrchestratorLedger terminal task receipts", () => {
     })).resolves.toMatchObject({ found: false, valid: false, terminal: false });
   });
 });
+
+it("applies schema v30 Registry Claim intent and receipt storage idempotently with immutable triggers", async () => {
+  const ledger = ledgerFor("readiness-v30-registry-claim-migration");
+  await runInDurableObject(ledger, async instance => {
+    instance.ensureSchema();
+    instance.ensureSchema();
+    const sql = instance.ctx.storage.sql;
+    const migrationRows = sql.exec(
+      "SELECT version FROM orchestrator_schema_migrations WHERE version = 30",
+    ).toArray();
+    const tables = sql.exec(
+      "SELECT name FROM sqlite_master WHERE type='table' AND name IN (" +
+      "'orchestrator_registry_claim_intents','orchestrator_registry_claim_receipts')",
+    ).toArray();
+    const triggers = sql.exec(
+      "SELECT name FROM sqlite_master WHERE type='trigger' AND name IN (" +
+      "'orchestrator_registry_claim_intents_no_update','orchestrator_registry_claim_intents_no_delete'," +
+      "'orchestrator_registry_claim_intents_no_replace','orchestrator_registry_claim_intents_insert_guard'," +
+      "'orchestrator_registry_claim_receipts_no_update','orchestrator_registry_claim_receipts_no_delete'," +
+      "'orchestrator_registry_claim_receipts_no_replace','orchestrator_registry_claim_receipts_insert_guard')",
+    ).toArray();
+    expect(migrationRows).toHaveLength(1);
+    expect(tables).toHaveLength(2);
+    expect(triggers).toHaveLength(8);
+    expect(instance.ping()).toMatchObject({
+      ok: true,
+      schemaVersion: 30,
+      storage: { requiredTables: true, registryClaimIntegrity: true, registryClaimAuditIntegrity: true },
+    });
+  });
+});
+
+const registryClaimTriggerNames = [
+  "orchestrator_registry_claim_intents_no_update",
+  "orchestrator_registry_claim_intents_no_delete",
+  "orchestrator_registry_claim_intents_no_replace",
+  "orchestrator_registry_claim_intents_insert_guard",
+  "orchestrator_registry_claim_receipts_no_update",
+  "orchestrator_registry_claim_receipts_no_delete",
+  "orchestrator_registry_claim_receipts_no_replace",
+  "orchestrator_registry_claim_receipts_insert_guard",
+];
+
+it.each(registryClaimTriggerNames)(
+  "fails readiness when Registry Claim trigger %s is replaced by a same-name no-op",
+  async triggerName => {
+    const ledger = ledgerFor("readiness-v30-weak-" + triggerName);
+    await runInDurableObject(ledger, async instance => {
+      const sql = instance.ctx.storage.sql;
+      sql.exec("DROP TRIGGER " + triggerName);
+      sql.exec(
+        "CREATE TRIGGER " + triggerName +
+        " BEFORE INSERT ON orchestrator_registry_claim_intents BEGIN SELECT 1; END",
+      );
+      const status = instance.ping();
+      expect(status.ok).toBe(false);
+      expect(status.storage.registryClaimIntegrity).toBe(false);
+      expect(() => instance.ensureSchema()).toThrow();
+    });
+  },
+);

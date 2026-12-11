@@ -16,6 +16,7 @@ describe("OrchestratorLedger readiness and integrity diagnostics", () => {
       expect(result.ok).toBe(true);
       expect(result.schemaVersion).toBe(30);
       expect(result.storage.requiredTables).toBe(true);
+      expect(result.storage.registryClaimIntegrity).toBe(true);
       expect(result.storage.completionReviewChallengeNonce).toBe(true);
       expect(result.storage.completionReviewReceipts).toBe(true);
       expect(result.storage.reconciliationIndex).toBe(true);
@@ -308,5 +309,35 @@ describe("OrchestratorLedger terminal task receipts", () => {
       tenantId: "tenant-substituted",
       projectId,
     })).resolves.toMatchObject({ found: false, valid: false, terminal: false });
+  });
+});
+
+it("applies schema v30 Registry Claim intent and receipt storage idempotently with immutable triggers", async () => {
+  const ledger = ledgerFor("readiness-v30-registry-claim-migration");
+  await runInDurableObject(ledger, async instance => {
+    instance.ensureSchema();
+    instance.ensureSchema();
+    const sql = instance.ctx.storage.sql;
+    const migrationRows = sql.exec(
+      "SELECT version FROM orchestrator_schema_migrations WHERE version = 30",
+    ).toArray();
+    const tables = sql.exec(
+      "SELECT name FROM sqlite_master WHERE type='table' AND name IN (" +
+      "'orchestrator_registry_claim_intents','orchestrator_registry_claim_receipts')",
+    ).toArray();
+    const triggers = sql.exec(
+      "SELECT name FROM sqlite_master WHERE type='trigger' AND name IN (" +
+      "'orchestrator_registry_claim_intents_no_update','orchestrator_registry_claim_intents_no_delete'," +
+      "'orchestrator_registry_claim_intents_no_replace','orchestrator_registry_claim_receipts_no_update'," +
+      "'orchestrator_registry_claim_receipts_no_delete','orchestrator_registry_claim_receipts_no_replace')",
+    ).toArray();
+    expect(migrationRows).toHaveLength(1);
+    expect(tables).toHaveLength(2);
+    expect(triggers).toHaveLength(6);
+    expect(instance.ping()).toMatchObject({
+      ok: true,
+      schemaVersion: 30,
+      storage: { requiredTables: true, registryClaimIntegrity: true },
+    });
   });
 });

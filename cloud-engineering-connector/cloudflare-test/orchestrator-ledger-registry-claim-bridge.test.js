@@ -26,42 +26,6 @@ function ledgerFor(name) {
   return env.ORCHESTRATOR_LEDGER.get(env.ORCHESTRATOR_LEDGER.idFromName(name));
 }
 
-function insertAdmittedTask(instance, candidate, { withoutAdmission = false } = {}) {
-  const now = Date.now();
-  const task = {
-    taskId: candidate.taskId,
-    tenantId: candidate.tenantId,
-    projectId: candidate.projectId,
-    state: "SCHEDULED",
-    version: 1,
-    createdAt: now,
-    updatedAt: now,
-    executorId: "worker-registry-bridge",
-    agentRound: 0,
-  };
-  const sql = instance.ctx.storage.sql;
-  sql.exec(
-    "INSERT INTO orchestrator_tasks (task_id,idempotency_key,input_hash,state,version,task_json,created_at,updated_at,tenant_id,project_id) " +
-    "VALUES (?,?,?,?,?,?,?,?,?,?)",
-    task.taskId, "idem-" + task.taskId, "d".repeat(64), task.state, task.version,
-    JSON.stringify(task), now, now, candidate.tenantId, candidate.projectId,
-  );
-  if (!withoutAdmission) {
-    sql.exec(
-      "INSERT INTO orchestrator_task_admission_receipts (" +
-      "admission_id,jti,task_id,tenant_id,project_id,principal_id,action,resource_digest,task_digest," +
-      "idempotency_key_digest,input_hash,membership_id,membership_version,policy_scope_epoch," +
-      "policy_rule_version,policy_rule_resource_digest,policy_decision_id,issued_at,expires_at,key_id,grant_digest,created_at" +
-      ") VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-      "task-admission-" + task.taskId, "task-admission-jti-" + task.taskId,
-      task.taskId, candidate.tenantId, candidate.projectId, "principal-registry-bridge",
-      "task.create", "e".repeat(64), "f".repeat(64), "1".repeat(64), "d".repeat(64),
-      "membership-registry-bridge", 1, 0, 1, "*", "policy-registry-bridge",
-      Math.floor(now / 1000), Math.floor(now / 1000) + 300, "test-key", "2".repeat(64), now,
-    );
-  }
-}
-
 function makeDirectoryHarness(candidate, { contextMode = "valid", claimResult = "success", receiptOverrides = {} } = {}, claimRequestId) {
   const outboxId = "td-registry-outbox-bridge";
   let claimCalls = 0;
@@ -191,7 +155,6 @@ async function setupLedger(name, candidate = candidateBase, options = {}) {
         return harness.directoryStub;
       },
     };
-    insertAdmittedTask(instance, candidate, { withoutAdmission: options.withoutTaskAdmission === true });
   });
   return { ledger, harness };
 }
@@ -329,15 +292,26 @@ describe("OrchestratorLedger Registry Claim bridge", () => {
     expect(harness.claimCalls).toBe(1);
   });
 
-  it("does not claim when the Registry task scope has no matching admitted Ledger Task", async () => {
+  it("claims and persists Registry linkage before any Task or Task Admission Receipt exists", async () => {
     const { ledger, harness } = await setupLedger(
-      "registry-claim-bridge-task-mismatch",
-      candidateBase,
-      { withoutTaskAdmission: true },
+      "registry-claim-bridge-pre-task-admission",
     );
     const result = await ledger.claimPendingRegistryAdmissions({ limit: 10, leaseMs: 120000 });
-    expect(result).toMatchObject({ found: true, claimed: 0, rejected: 1 });
-    expect(harness.claimCalls).toBe(0);
+    expect(result).toMatchObject({ found: true, claimed: 1, rejected: 0 });
+    expect(result.admissions[0].admissionId).toBe(candidateBase.admissionId);
+    expect(result.admissions[0].registryLinkageDigest).toMatch(/^[a-f0-9]{64}$/);
+    expect(harness.claimCalls).toBe(1);
+    const taskState = await runInDurableObject(ledger, instance => ({
+      tasks: Number(instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_tasks WHERE task_id=?",
+        candidateBase.taskId,
+      ).one().count),
+      taskAdmissionReceipts: Number(instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_task_admission_receipts WHERE task_id=?",
+        candidateBase.taskId,
+      ).one().count),
+    }));
+    expect(taskState).toEqual({ tasks: 0, taskAdmissionReceipts: 0 });
   });
 
   it("rejects malformed input before contacting either external boundary", async () => {

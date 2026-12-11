@@ -283,6 +283,7 @@ describe("OrchestratorLedger Registry Claim bridge", () => {
     }));
 
     const replay = await ledger.claimPendingRegistryAdmissions({ limit: 10, leaseMs: 120000 });
+    expect(replay.rejectedAdmissions).toEqual([]);
     expect(replay).toMatchObject({ found: true, claimed: 1, rejected: 0 });
     expect(harness.claimCalls).toBe(1);
     const auditCountAfterReplay = await runInDurableObject(ledger, instance =>
@@ -430,8 +431,8 @@ describe("OrchestratorLedger Registry Claim bridge", () => {
       { claimResult: "commit_then_throw" },
     );
     const result = await ledger.claimPendingRegistryAdmissions({ limit: 10, leaseMs: 120000 });
-    expect(result).toMatchObject({ found: true, claimed: 1, rejected: 0 });
     expect(result.rejectedAdmissions).toEqual([]);
+    expect(result).toMatchObject({ found: true, claimed: 1, rejected: 0 });
     expect(harness.claimCalls).toBe(1);
     const persisted = await runInDurableObject(ledger, instance => ({
       claims: Number(instance.ctx.storage.sql.exec(

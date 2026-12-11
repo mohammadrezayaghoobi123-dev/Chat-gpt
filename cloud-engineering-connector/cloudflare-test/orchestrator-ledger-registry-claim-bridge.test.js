@@ -163,13 +163,28 @@ async function setupLedger(name, candidate = candidateBase, options = {}) {
              candidate.taskId === request.taskScope.taskId);
           const admissions = options.emptyRegistry ? [] :
             (options.unfilteredRegistry || matchesScope ? [candidate] : []);
+          const allAdmissions = [...admissions, ...(options.extraCandidates ?? [])].map(item => ({
+            ...item,
+            createdAt: item.createdAt ?? 1700000000000,
+          }));
+          const afterCursor = item => !request.cursor ||
+            item.createdAt > request.cursor.createdAt ||
+            (item.createdAt === request.cursor.createdAt &&
+              item.operationId > request.cursor.operationId);
+          const filteredAdmissions = allAdmissions.filter(afterCursor);
+          const pageAdmissions = filteredAdmissions.slice(0, request.limit);
+          const lastScanned = pageAdmissions[pageAdmissions.length - 1] ?? null;
+          const lastScannedCursor = lastScanned
+            ? { createdAt: lastScanned.createdAt, operationId: lastScanned.operationId }
+            : request.cursor ?? null;
+          const nextCursor = filteredAdmissions.length > request.limit && lastScanned
+            ? { createdAt: lastScanned.createdAt, operationId: lastScanned.operationId }
+            : null;
           return {
             found: true, environment: "staging",
-            admissions: [...admissions, ...(options.extraCandidates ?? [])].map(item => ({
-              ...item,
-              createdAt: item.createdAt ?? 1700000000000,
-            })),
-            nextCursor: null,
+            admissions: pageAdmissions,
+            nextCursor,
+            lastScannedCursor,
           };
         },
       }),

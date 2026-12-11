@@ -2468,12 +2468,13 @@ export class TenantDirectory extends DurableObject {
           currentOutbox.claim_request_id === claimRequestId &&
           currentOutbox.claim_principal === "orchestrator-ledger" &&
           currentOutbox.claim_request_digest === input.requestDigest &&
-          currentOutbox.claim_assertion_jti === verifiedAssertion.jti &&
+          typeof currentOutbox.claim_assertion_jti === "string" &&
           Number(currentOutbox.lease_until) > nowMs) {
         result = {
           claimed: true, replay: true, tenantId, environment: input.environment,
           operationId, outboxId, claimRequestId, claimPrincipal: "orchestrator-ledger",
           claimGeneration: Number(currentOutbox.claim_generation),
+          claimAssertionJti: currentOutbox.claim_assertion_jti,
           leaseUntil: Number(currentOutbox.lease_until), deliveryState: "LEASED",
         };
         return;

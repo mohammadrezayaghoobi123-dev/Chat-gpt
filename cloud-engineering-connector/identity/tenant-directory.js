@@ -2588,7 +2588,7 @@ export class TenantDirectory extends DurableObject {
     return result;
   }
 
-  getRegistryOperationReceipt({ operationId, tenantId, environment, requestDigest } = {}) {
+  async getRegistryOperationReceipt({ operationId, tenantId, environment, requestDigest } = {}) {
     identifier(operationId, "operationId");
     identifier(tenantId, "tenantId");
     if (!(environment === "staging" || environment === "production") || !SHA256.test(requestDigest ?? "")) {
@@ -2625,6 +2625,11 @@ export class TenantDirectory extends DurableObject {
       "SELECT event_id, tenant_id, project_id, actor_id, operation, target_digest, before_version, after_version, details_json, created_at FROM tenant_directory_audit_events WHERE event_id=?",
       root.audit_event_id,
     ).toArray()[0] ?? null;
+
+    const claimEvent = outbox?.delivery_state === "LEASED" ? sql.exec(
+      "SELECT * FROM tenant_directory_registry_operation_claim_events WHERE outbox_id=? AND claim_generation=?",
+      outbox.outbox_id, outbox.claim_generation,
+    ).toArray()[0] ?? null : null;
 
     const expectedAuditDetails = attempt ? {
       operationId,
@@ -2677,6 +2682,31 @@ export class TenantDirectory extends DurableObject {
       scopeLock?.operation_id === operationId
     );
 
+    const acceptanceReceipt = valid ? {
+      receiptVersion: 1,
+      tenantId,
+      environment,
+      operationId,
+      projectId: root.project_id,
+      taskId: root.task_id,
+      operationType: root.operation_type,
+      schedulerNamespace: root.scheduler_namespace,
+      scheduledWindow: root.scheduled_window,
+      requestDigest,
+      attemptNumber: Number(attempt.attempt_number),
+      permitId: attempt.permit_id,
+      permitJti: attempt.permit_jti,
+      acceptanceId: root.acceptance_id,
+      auditEventId: root.audit_event_id,
+      outboxId: outbox.outbox_id,
+      eventId: event.event_id,
+      eventRevision: Number(event.aggregate_revision),
+      auditEventCreatedAt: Number(auditEvent.created_at),
+    } : null;
+    const acceptanceReceiptDigest = acceptanceReceipt
+      ? await sha256Canonical(acceptanceReceipt)
+      : null;
+
     return {
       found: true,
       valid,
@@ -2684,12 +2714,33 @@ export class TenantDirectory extends DurableObject {
       environment,
       tenantId,
       operationId,
+      projectId: root.project_id,
+      taskId: root.task_id,
+      operationType: root.operation_type,
+      schedulerNamespace: root.scheduler_namespace,
+      scheduledWindow: root.scheduled_window,
       requestDigest,
+      acceptanceReceipt,
+      acceptanceReceiptDigest,
+      permitId: attempt?.permit_id ?? null,
+      permitJti: attempt?.permit_jti ?? null,
+      acceptanceId: root.acceptance_id,
+      auditEventId: root.audit_event_id,
+      outboxId: outbox?.outbox_id ?? null,
       operationState: event?.to_state ?? "UNKNOWN",
       outboxState: outbox?.delivery_state ?? "UNKNOWN",
       attemptNumber: Number(attempt?.attempt_number ?? 0),
       eventId: event?.event_id ?? null,
       eventRevision: Number(event?.aggregate_revision ?? 0),
+      claim: outbox?.delivery_state === "LEASED" && claimEvent ? {
+        claimRequestId: outbox.claim_request_id,
+        claimPrincipal: outbox.claim_principal,
+        claimAssertionJti: outbox.claim_assertion_jti,
+        claimGeneration: Number(outbox.claim_generation),
+        claimLeaseUntil: Number(outbox.lease_until),
+        claimEventId: claimEvent.claim_event_id,
+        provenanceStatus: claimEvent.provenance_status,
+      } : null,
       sourceLedgerReceiptDigest: null,
     };
   }

@@ -70,6 +70,12 @@ async function runDirectoryConflict(fixture, queue, errorCode) {
         return Response.json({ error: { code: errorCode } }, { status: 409 });
       },
     },
+    ORCHESTRATOR_LEDGER: {
+      idFromName: name => name,
+      get: () => ({ createTask: async () => ({}), async claimPendingRegistryAdmissions() {
+      return { found: true, claimed: 0, rejected: 0, admissions: [], nextCursor: null };
+    }, }),
+    },
   };
   await scheduler.scheduled({ type: "scheduled", scheduledTime: Date.now(), cron: "* * * * *" }, env);
 }
@@ -228,6 +234,18 @@ test("only scheduled handler mints PSA1, obtains Directory Receipt, issues Grant
   let directoryExpected;
   let signerRequest;
   const ledger = {
+    async claimPendingRegistryAdmissions(input) {
+      assert.deepEqual(input, {
+        limit: 10,
+        leaseMs: 120000,
+        taskScope: {
+          tenantId: fixture.task.tenantId,
+          projectId: fixture.task.projectId,
+          taskId: fixture.task.taskId,
+        },
+      });
+      return { found: true, claimed: 0, rejected: 0, admissions: [], nextCursor: null };
+    },
     async createTask(input) {
       ledgerCalls.push(input);
       const grantDigest = await digest(input.admissionGrant);
@@ -356,6 +374,146 @@ test("only scheduled handler mints PSA1, obtains Directory Receipt, issues Grant
 });
 
 
+test("Scheduler claims the exact Registry task, reserves it before policy issuance, and keeps admission identity stable across retries", async () => {
+  const fixture = await schedulerSigningFixture();
+  const queue = makeQueueStub({ intent: fixture.admissionIntent });
+  const linkage = {
+    admissionId: "admission-" + fixture.admissionIntent.intentId,
+    attemptNumber: 1,
+    claimAssertionJti: "claim-jti-scheduler-registry",
+    claimGeneration: 2,
+    claimLeaseUntil: Date.now() + 120000,
+    claimPrincipal: "orchestrator-ledger",
+    claimRequestId: "claim-request-scheduler-registry",
+    environment: "staging",
+    linkageVersion: 1,
+    operationId: "op-" + "a".repeat(64),
+    outboxId: "registry-outbox-scheduler",
+    projectId: fixture.task.projectId,
+    registryAcceptanceReceiptDigest: "b".repeat(64),
+    registryLinkageDigest: "c".repeat(64),
+    registryOperationDigest: "d".repeat(64),
+    taskId: fixture.task.taskId,
+    tenantId: fixture.task.tenantId,
+  };
+  const claimRequests = [];
+  const reserveRequests = [];
+  const authorizeRequests = [];
+  let taskAdmissionCalls = 0;
+  let reserveAttempt = 0;
+  const ledger = {
+    async claimPendingRegistryAdmissions(input) {
+      claimRequests.push(input);
+      return { found: true, environment: "staging", claimed: 1, rejected: 0, admissions: [linkage], nextCursor: null };
+    },
+    async createTask() {
+      taskAdmissionCalls += 1;
+      return { created: false, reason: "TEST_SHOULD_NOT_CREATE" };
+    },
+  };
+  const env = {
+    ADMISSION_INTENT_QUEUE: queueBinding(queue),
+    PLATFORM_ADMISSION_SCHEDULER_PRIVATE_KEYS: JSON.stringify({ "scheduler-key-test": fixture.schedulerPrivate }),
+    PLATFORM_ADMISSION_SCHEDULER_ACTIVE_KID: "scheduler-key-test",
+    PLATFORM_ADMISSION_SCHEDULER_KEY_STATUS: JSON.stringify({ "scheduler-key-test": { status: "active" } }),
+    DIRECTORY_POLICY_SIGNER: {
+      async fetch(request) {
+        const body = await request.json();
+        const path = new URL(request.url).pathname;
+        if (path === "/internal/v1/reserve-registry-admission") {
+          reserveRequests.push(body);
+          const verified = await verifyPlatformSchedulerAssertion(
+            body.schedulerAssertion,
+            body.expected,
+            JSON.stringify({ "scheduler-key-test": fixture.schedulerPublic }),
+            Date.now(),
+            { keyStatusSet: { "scheduler-key-test": { status: "active" } } },
+          );
+          assert.equal(verified.claims.operation, "issueTaskAdmission");
+          reserveAttempt += 1;
+          if (reserveAttempt === 1) {
+            return Response.json({ error: { code: "TENANT_DIRECTORY_RESERVATION_UNAVAILABLE" } }, { status: 503 });
+          }
+          return Response.json({
+            reserved: true, replay: true,
+            admissionId: body.expected.admissionId,
+            tenantId: body.expected.tenantId,
+            operationId: body.registryAdmission.operationId,
+            outboxId: body.registryAdmission.outboxId,
+            attemptNumber: body.registryAdmission.attemptNumber,
+            registryAcceptanceReceiptDigest: linkage.registryAcceptanceReceiptDigest,
+            registryLinkageDigest: linkage.registryLinkageDigest,
+            claimGeneration: linkage.claimGeneration,
+            keyId: "reservation-key-01",
+          }, { status: 201 });
+        }
+        authorizeRequests.push(body);
+        assert.equal(body.expected.registryLinkageDigest, linkage.registryLinkageDigest);
+        return Response.json({ error: { code: "DIRECTORY_POLICY_CONFLICT" } }, { status: 409 });
+      },
+    },
+    LEDGER_WORKER_ASSERTION_KEYS: JSON.stringify({ "ledger-worker-test": fixture.ledgerHmacKey }),
+    LEDGER_WORKER_ASSERTION_ACTIVE_KID: "ledger-worker-test",
+    ORCHESTRATOR_LEDGER: { idFromName: name => name, get: name => ledger },
+  };
+
+  await scheduler.scheduled({ scheduledTime: Date.now(), cron: "* * * * *" }, env);
+  assert.equal(queue.state.released.retryable, true);
+  assert.equal(queue.state.released.code, "SCHEDULER_DEPENDENCY_UNAVAILABLE");
+  assert.equal(reserveRequests.length, 1);
+  assert.equal(authorizeRequests.length, 0);
+
+  fixture.admissionIntent.attempt = 2;
+  await scheduler.scheduled({ scheduledTime: Date.now(), cron: "* * * * *" }, env);
+  assert.equal(claimRequests.length, 2);
+  assert.deepEqual(claimRequests[0], {
+    limit: 10,
+    leaseMs: 120000,
+    taskScope: {
+      tenantId: fixture.task.tenantId,
+      projectId: fixture.task.projectId,
+      taskId: fixture.task.taskId,
+    },
+  });
+  assert.equal(reserveRequests.length, 2);
+  assert.equal(reserveRequests[0].expected.admissionId, reserveRequests[1].expected.admissionId);
+  assert.equal(reserveRequests[0].expected.registryLinkageDigest, linkage.registryLinkageDigest);
+  assert.equal(reserveRequests[1].expected.registryLinkageDigest, linkage.registryLinkageDigest);
+  assert.equal(authorizeRequests.length, 1);
+  assert.equal(authorizeRequests[0].expected.registryLinkageDigest, linkage.registryLinkageDigest);
+  assert.equal(taskAdmissionCalls, 0);
+  assert.deepEqual(queue.state.released, {
+    retryable: false, code: "DIRECTORY_POLICY_CONFLICT", clearProofs: true,
+  });
+});
+
+test("Scheduler blocks a rejected or ambiguous Registry Claim before issuing Directory policy", async () => {
+  const fixture = await schedulerSigningFixture();
+  const queue = makeQueueStub({ intent: fixture.admissionIntent });
+  let directoryCalls = 0;
+  const env = {
+    ADMISSION_INTENT_QUEUE: queueBinding(queue),
+    PLATFORM_ADMISSION_SCHEDULER_PRIVATE_KEYS: JSON.stringify({ "scheduler-key-test": fixture.schedulerPrivate }),
+    PLATFORM_ADMISSION_SCHEDULER_ACTIVE_KID: "scheduler-key-test",
+    PLATFORM_ADMISSION_SCHEDULER_KEY_STATUS: JSON.stringify({ "scheduler-key-test": { status: "active" } }),
+    DIRECTORY_POLICY_SIGNER: { async fetch() { directoryCalls += 1; return Response.json({}, { status: 201 }); } },
+    ORCHESTRATOR_LEDGER: {
+      idFromName: name => name,
+      get: () => ({
+        createTask: async () => ({}),
+        async claimPendingRegistryAdmissions() {
+          return { found: true, claimed: 0, rejected: 1, admissions: [], rejectedAdmissions: [{ reason: "REGISTRY_CANDIDATE_INVALID" }] };
+        },
+      }),
+    },
+  };
+  await scheduler.scheduled({ scheduledTime: Date.now(), cron: "* * * * *" }, env);
+  assert.equal(directoryCalls, 0);
+  assert.deepEqual(queue.state.released, {
+    retryable: false, code: "REGISTRY_CLAIM_REJECTED", clearProofs: true,
+  });
+});
+
 test("Scheduler blocks a successful Ledger response when its immutable Admission Receipt is absent", async () => {
   const fixture = await schedulerSigningFixture();
   const queue = makeQueueStub({ intent: fixture.admissionIntent });
@@ -441,7 +599,15 @@ test("scheduler persists a valid Directory proof before Signer and Ledger failur
     PLATFORM_ADMISSION_SIGNER: { async fetch() { throw new Error("Signer transient failure"); } },
     LEDGER_WORKER_ASSERTION_KEYS: JSON.stringify({ "ledger-worker-test": fixture.ledgerHmacKey }),
     LEDGER_WORKER_ASSERTION_ACTIVE_KID: "ledger-worker-test",
-    ORCHESTRATOR_LEDGER: { idFromName: name => name, get: name => ({ async createTask() { ledgerCalls += 1; } }) },
+    ORCHESTRATOR_LEDGER: {
+      idFromName: name => name,
+      get: name => ({
+        async claimPendingRegistryAdmissions() {
+          return { found: true, claimed: 0, rejected: 0, admissions: [], nextCursor: null };
+        },
+        async createTask() { ledgerCalls += 1; },
+      }),
+    },
   };
   await scheduler.scheduled({ type: "scheduled", scheduledTime: Date.now() }, env);
   assert.equal(directoryCalls, 1);
@@ -474,6 +640,15 @@ test("fails closed on malformed Scheduler verify-only and revoked key metadata",
           directoryCalls += 1;
           return Response.json({ error: { code: "SHOULD_NOT_BE_CALLED" } }, { status: 500 });
         },
+      },
+      ORCHESTRATOR_LEDGER: {
+        idFromName: name => name,
+        get: () => ({
+          createTask: async () => ({}),
+          async claimPendingRegistryAdmissions() {
+            return { found: true, claimed: 0, rejected: 0, admissions: [], nextCursor: null };
+          },
+        }),
       },
     };
     await scheduler.scheduled({ scheduledTime: Date.now(), cron: "* * * * *" }, env);

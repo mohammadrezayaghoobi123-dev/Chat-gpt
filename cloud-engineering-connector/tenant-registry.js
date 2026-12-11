@@ -1950,9 +1950,11 @@ export class TenantRegistry extends DurableObject {
           acceptance.attemptNumber !== Number(root.attempt_number) ||
           typeof acceptance.acceptanceReceiptDigest !== "string" ||
           !/^[a-f0-9]{64}$/.test(acceptance.acceptanceReceiptDigest)) {
-        throw Object.assign(new Error("Tenant Registry pending admission acceptance proof is invalid."), {
-          code: "TENANT_REGISTRY_STATE_CORRUPT",
-        });
+        return {
+          found: false,
+          valid: false,
+          reason: "PENDING_ADMISSION_ACCEPTANCE_INVALID",
+        };
       }
       admissions.push({
         tenantId: root.tenant_id,

@@ -2437,6 +2437,53 @@ export class OrchestratorLedger extends DurableObject {
         BEFORE DELETE ON orchestrator_task_registry_linkages
         BEGIN SELECT RAISE(ABORT, 'TASK_REGISTRY_LINKAGE_IMMUTABLE'); END
       `);
+      sql.exec(`
+        CREATE TRIGGER IF NOT EXISTS orchestrator_task_registry_linkages_insert_guard
+        BEFORE INSERT ON orchestrator_task_registry_linkages
+        WHEN NOT EXISTS (
+          SELECT 1
+          FROM orchestrator_task_admission_receipts r
+          JOIN orchestrator_registry_claim_receipts c ON c.admission_id = r.admission_id
+          WHERE r.admission_id = NEW.admission_id
+            AND r.task_id = NEW.task_id
+            AND r.tenant_id = NEW.tenant_id
+            AND r.project_id = NEW.project_id
+            AND r.registry_linkage_digest = NEW.registry_linkage_digest
+            AND c.tenant_id = NEW.tenant_id
+            AND c.project_id = NEW.project_id
+            AND c.task_id = NEW.task_id
+            AND c.operation_id = NEW.operation_id
+            AND c.outbox_id = NEW.outbox_id
+            AND c.attempt_number = NEW.attempt_number
+            AND c.claim_generation = NEW.claim_generation
+            AND c.claim_assertion_jti = NEW.claim_assertion_jti
+            AND c.linkage_digest = NEW.registry_linkage_digest
+            AND c.linkage_json = NEW.linkage_json
+            AND json_extract(NEW.linkage_json, '$.admissionId') = NEW.admission_id
+            AND json_extract(NEW.linkage_json, '$.tenantId') = NEW.tenant_id
+            AND json_extract(NEW.linkage_json, '$.projectId') = NEW.project_id
+            AND json_extract(NEW.linkage_json, '$.taskId') = NEW.task_id
+            AND json_extract(NEW.linkage_json, '$.operationId') = NEW.operation_id
+            AND json_extract(NEW.linkage_json, '$.outboxId') = NEW.outbox_id
+            AND json_extract(NEW.linkage_json, '$.attemptNumber') = NEW.attempt_number
+            AND json_extract(NEW.linkage_json, '$.claimGeneration') = NEW.claim_generation
+            AND json_extract(NEW.linkage_json, '$.claimAssertionJti') = NEW.claim_assertion_jti
+        )
+        BEGIN SELECT RAISE(ABORT, 'TASK_REGISTRY_LINKAGE_REQUIRES_MATCHING_CLAIM_AND_ADMISSION'); END
+      `);
+      sql.exec(`
+        CREATE TRIGGER IF NOT EXISTS orchestrator_task_admission_receipts_registry_linkage_guard
+        BEFORE INSERT ON orchestrator_task_admission_receipts
+        WHEN NEW.registry_linkage_digest IS NOT NULL AND NOT EXISTS (
+          SELECT 1 FROM orchestrator_registry_claim_receipts c
+          WHERE c.admission_id = NEW.admission_id
+            AND c.tenant_id = NEW.tenant_id
+            AND c.project_id = NEW.project_id
+            AND c.task_id = NEW.task_id
+            AND c.linkage_digest = NEW.registry_linkage_digest
+        )
+        BEGIN SELECT RAISE(ABORT, 'TASK_ADMISSION_RECEIPT_REQUIRES_REGISTRY_CLAIM'); END
+      `);
       const columns = new Set(
         sql.exec("PRAGMA table_info(orchestrator_task_registry_linkages)").toArray().map(row => row.name),
       );
@@ -2450,10 +2497,13 @@ export class OrchestratorLedger extends DurableObject {
       ];
       const triggers = sql.exec(
         "SELECT name FROM sqlite_master WHERE type='trigger' AND name IN (" +
-          "'orchestrator_task_registry_linkages_no_update','orchestrator_task_registry_linkages_no_delete')",
+          "'orchestrator_task_registry_linkages_no_update'," +
+          "'orchestrator_task_registry_linkages_no_delete'," +
+          "'orchestrator_task_registry_linkages_insert_guard'," +
+          "'orchestrator_task_admission_receipts_registry_linkage_guard')",
       ).toArray();
       if (!required.every(column => columns.has(column)) ||
-          !admissionReceiptColumns.has("registry_linkage_digest") || triggers.length !== 2) {
+          !admissionReceiptColumns.has("registry_linkage_digest") || triggers.length !== 4) {
         throw fail("Ledger schema version 32 requires complete immutable Task Registry linkage storage.", "LEDGER_SCHEMA_CORRUPT");
       }
       const applied = sql.exec(
@@ -3049,11 +3099,13 @@ export class OrchestratorLedger extends DurableObject {
     const taskRegistryLinkageTriggers = sql.exec(
       "SELECT name FROM sqlite_master WHERE type='trigger' AND name IN (" +
         "'orchestrator_task_registry_linkages_no_update'," +
-        "'orchestrator_task_registry_linkages_no_delete')",
+        "'orchestrator_task_registry_linkages_no_delete'," +
+        "'orchestrator_task_registry_linkages_insert_guard'," +
+        "'orchestrator_task_admission_receipts_registry_linkage_guard')",
     ).toArray();
     const taskRegistryLinkageIntegrity =
       taskRegistryLinkageRequiredColumns.every(column => taskRegistryLinkageColumns.has(column)) &&
-      taskRegistryLinkageTriggers.length === 2 && taskAdmissionReceiptHasRegistryDigest;
+      taskRegistryLinkageTriggers.length === 4 && taskAdmissionReceiptHasRegistryDigest;
     const membershipFenceTriggers = sql.exec(
       "SELECT name FROM sqlite_master WHERE type='trigger' AND name IN (" +
         "'orchestrator_membership_authorization_fences_no_delete'," +

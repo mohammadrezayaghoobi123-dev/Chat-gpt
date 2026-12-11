@@ -708,6 +708,30 @@ describe("OrchestratorLedger Registry Claim bridge", () => {
       ).one().count),
     );
     expect(linkageCount).toBe(1);
+    await runInDurableObject(ledger, instance => {
+      const sql = instance.ctx.storage.sql;
+      expect(() => sql.exec(
+        "UPDATE orchestrator_task_registry_linkages SET created_at=created_at WHERE admission_id=?",
+        candidateBase.admissionId,
+      )).toThrow(/TASK_REGISTRY_LINKAGE_IMMUTABLE/);
+      expect(() => sql.exec(
+        "DELETE FROM orchestrator_task_registry_linkages WHERE admission_id=?",
+        candidateBase.admissionId,
+      )).toThrow(/TASK_REGISTRY_LINKAGE_IMMUTABLE/);
+      expect(() => sql.exec(
+        "UPDATE orchestrator_task_admission_receipts SET registry_linkage_digest=? WHERE admission_id=?",
+        "f".repeat(64), candidateBase.admissionId,
+      )).toThrow(/TASK_ADMISSION_RECEIPT_IMMUTABLE/);
+      expect(() => sql.exec(
+        "INSERT INTO orchestrator_task_registry_linkages (" +
+          "admission_id,task_id,tenant_id,project_id,operation_id,outbox_id,attempt_number," +
+          "claim_generation,claim_assertion_jti,registry_linkage_digest,linkage_json,created_at" +
+        ") VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+        candidateBase.admissionId, candidateBase.taskId, candidateBase.tenantId, candidateBase.projectId,
+        linkage.operationId, linkage.outboxId, linkage.attemptNumber, linkage.claimGeneration,
+        linkage.claimAssertionJti, "f".repeat(64), JSON.stringify(linkage), now,
+      )).toThrow(/TASK_REGISTRY_LINKAGE_REQUIRES_MATCHING_CLAIM_AND_ADMISSION/);
+    });
   });
 
   it("rejects a Registry-bound Task Grant when no prior Ledger Claim receipt exists", async () => {

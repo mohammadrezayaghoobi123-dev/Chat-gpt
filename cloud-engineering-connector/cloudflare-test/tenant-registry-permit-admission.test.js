@@ -972,4 +972,82 @@ describe("TenantRegistry permit admission fence", () => {
     }
   });
 
+
+  it("rejects malformed discovery limits, cursors and unknown request fields", async () => {
+    const stub = env.TENANT_REGISTRY.get(env.TENANT_REGISTRY.idFromName("staging"));
+    await expect(stub.listPendingPermitAdmissions({ limit: 0 }))
+      .rejects.toMatchObject({ code: "TENANT_REGISTRY_REQUEST_REJECTED" });
+    await expect(stub.listPendingPermitAdmissions({ limit: 101 }))
+      .rejects.toMatchObject({ code: "TENANT_REGISTRY_REQUEST_REJECTED" });
+    await expect(stub.listPendingPermitAdmissions({
+      limit: 1,
+      cursor: { createdAt: 1, operationId: "not-an-operation" },
+    })).rejects.toMatchObject({ code: "TENANT_REGISTRY_REQUEST_REJECTED" });
+    await expect(stub.listPendingPermitAdmissions({ limit: 1, includeResolved: true }))
+      .rejects.toMatchObject({ code: "TENANT_REGISTRY_REQUEST_REJECTED" });
+  });
+
+  it("fails closed when an unresolved root has a corrupted acceptance receipt", async () => {
+    const stub = env.TENANT_REGISTRY.get(env.TENANT_REGISTRY.idFromName("staging"));
+    const tenantId = "tenant-pending-discovery-corrupt";
+    await setupTenant(stub, tenantId);
+    const admission = await reserve(stub, {
+      tenantId,
+      schedulerNamespace: "scheduler-discovery-corrupt",
+      scheduledWindow: "window-discovery-corrupt",
+      taskId: "task-discovery-corrupt",
+      permitJti: "esp-discovery-corrupt",
+    });
+    await runInDurableObject(stub, instance => {
+      instance.ctx.storage.sql.exec("DROP TRIGGER tenant_registry_change_receipts_no_update");
+      instance.ctx.storage.sql.exec(
+        "UPDATE tenant_registry_change_receipts SET result_json='{}' WHERE change_id=?",
+        "pa-" + admission.operationId.slice(3),
+      );
+    });
+    await expect(stub.listPendingPermitAdmissions({ limit: 10 }))
+      .rejects.toMatchObject({ code: "TENANT_REGISTRY_STATE_CORRUPT" });
+  });
+
+  it("omits a resolved admission only after its authoritative completion receipt releases the Scope Lock", async () => {
+    const stub = env.TENANT_REGISTRY.get(env.TENANT_REGISTRY.idFromName("staging"));
+    const tenantId = "tenant-pending-discovery-resolved";
+    const operationType = "execution_start";
+    const schedulerNamespace = "scheduler-discovery-resolved";
+    const scheduledWindow = "window-discovery-resolved";
+    const taskId = "task-discovery-resolved";
+    await setupTenant(stub, tenantId);
+    const admission = await reserve(stub, {
+      tenantId, operationType, schedulerNamespace, scheduledWindow,
+      taskId, permitJti: "esp-discovery-resolved",
+    });
+    const ledgerReceipt = await makeLedgerReceipt({
+      tenantId, taskId, projectId: "project-001",
+    });
+    await installLedgerReceipt(stub, ledgerReceipt);
+    await installDirectoryOperationReceipt(stub, {
+      found: true,
+      valid: true,
+      terminal: true,
+      environment: "staging",
+      tenantId,
+      operationId: admission.operationId,
+      requestDigest,
+      operationState: "COMPLETED",
+      outboxState: "ACKNOWLEDGED",
+      attemptNumber: 1,
+      eventId: "directory-terminal-discovery-resolved",
+      eventRevision: 2,
+      sourceLedgerReceiptDigest: ledgerReceipt.receiptDigest,
+    });
+    const resolved = await stub.resolvePermitAdmission({
+      tenantId, operationType, schedulerNamespace, scheduledWindow,
+    });
+    expect(resolved).toMatchObject({ resolved: true, replayed: false });
+
+    const page = await stub.listPendingPermitAdmissions({ limit: 10 });
+    expect(page.admissions.some(candidate => candidate.operationId === admission.operationId)).toBe(false);
+    expect(page.nextCursor).toBeNull();
+  });
+
 });

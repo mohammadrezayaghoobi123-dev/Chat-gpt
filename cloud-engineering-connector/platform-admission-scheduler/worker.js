@@ -620,7 +620,7 @@ async function resolveRegistryAdmissionClaim(ledger, intent, nowMs) {
       linkage.projectId !== intent.projectId ||
       linkage.taskId !== intent.taskId ||
       !["staging", "production"].includes(linkage.environment) ||
-      !Number.isSafeInteger(linkage.claimLeaseUntil) || linkage.claimLeaseUntil <= nowMs) {
+      !Number.isSafeInteger(linkage.claimLeaseUntil) || linkage.claimLeaseUntil < 1) {
     return { valid: false, retryable: false, code: "REGISTRY_CLAIM_EVIDENCE_INVALID" };
   }
   return { valid: true, registryAdmission };
@@ -731,8 +731,13 @@ async function processIntent(queue, intent, env) {
             reservation.registryAcceptanceReceiptDigest !== registryAdmission.registryAcceptanceReceiptDigest ||
             reservation.registryLinkageDigest !== registryAdmission.registryLinkageDigest ||
             reservation.claimGeneration !== registryAdmission.claimGeneration ||
-            !KEY_ID.test(reservation.keyId ?? "") ||
-            !Number.isSafeInteger(reservation.keysetVersion) || reservation.keysetVersion < 1) {
+            (reservation.replay === false &&
+              (!KEY_ID.test(reservation.keyId ?? "") ||
+               !Number.isSafeInteger(reservation.keysetVersion) || reservation.keysetVersion < 1)) ||
+            (reservation.replay === true &&
+              ((reservation.keyId !== undefined && !KEY_ID.test(reservation.keyId)) ||
+               (reservation.keysetVersion !== undefined &&
+                (!Number.isSafeInteger(reservation.keysetVersion) || reservation.keysetVersion < 1)))) {
           await queue.release(intent.intentId, intent.leaseToken, {
             retryable: false, code: "REGISTRY_RESERVATION_EVIDENCE_INVALID", clearProofs: true,
           });

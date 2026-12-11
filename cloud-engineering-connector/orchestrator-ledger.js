@@ -18,6 +18,15 @@ import { admissionTextDigest, decodeTaskAdmissionGrantClaims, normalizeTaskForAd
 
 const SHA256 = /^[a-f0-9]{64}$/;
 const IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/;
+const TASK_ADMISSION_RECEIPT_TRIGGER_DEFINITIONS = Object.freeze({
+  orchestrator_task_admission_receipts_no_update: `CREATE TRIGGER IF NOT EXISTS orchestrator_task_admission_receipts_no_update
+    BEFORE UPDATE ON orchestrator_task_admission_receipts
+    BEGIN SELECT RAISE(ABORT, 'TASK_ADMISSION_RECEIPT_IMMUTABLE'); END`,
+  orchestrator_task_admission_receipts_no_delete: `CREATE TRIGGER IF NOT EXISTS orchestrator_task_admission_receipts_no_delete
+    BEFORE DELETE ON orchestrator_task_admission_receipts
+    BEGIN SELECT RAISE(ABORT, 'TASK_ADMISSION_RECEIPT_IMMUTABLE'); END`,
+});
+
 const REGISTRY_CLAIM_TRIGGER_DEFINITIONS = Object.freeze({
   orchestrator_registry_claim_intents_no_update: `CREATE TRIGGER IF NOT EXISTS orchestrator_registry_claim_intents_no_update
     BEFORE UPDATE ON orchestrator_registry_claim_intents
@@ -163,6 +172,26 @@ function hasExpectedRegistryClaimTriggers(sql) {
     ([name, definition]) => [name, normalize(definition)],
   ));
   const names = Object.keys(REGISTRY_CLAIM_TRIGGER_DEFINITIONS)
+    .map(name => "'" + name + "'").join(",");
+  const rows = sql.exec(
+    "SELECT name, sql FROM sqlite_master WHERE type='trigger' AND name IN (" + names + ")",
+  ).toArray();
+  if (rows.length !== expected.size) return false;
+  for (const row of rows) {
+    const expectedSql = expected.get(row.name);
+    const actualSql = typeof row.sql === "string" ? normalize(row.sql) : "";
+    if (!expectedSql || actualSql !== expectedSql) return false;
+  }
+  return true;
+}
+
+function hasExpectedTaskAdmissionReceiptTriggers(sql) {
+  const normalize = value => value.replace(/\\s+/g, " ").trim().toLowerCase()
+    .replace("create trigger if not exists ", "create trigger ");
+  const expected = new Map(Object.entries(TASK_ADMISSION_RECEIPT_TRIGGER_DEFINITIONS).map(
+    ([name, definition]) => [name, normalize(definition)],
+  ));
+  const names = Object.keys(TASK_ADMISSION_RECEIPT_TRIGGER_DEFINITIONS)
     .map(name => "'" + name + "'").join(",");
   const rows = sql.exec(
     "SELECT name, sql FROM sqlite_master WHERE type='trigger' AND name IN (" + names + ")",
@@ -2282,14 +2311,8 @@ export class OrchestratorLedger extends DurableObject {
         sql.exec("PRAGMA table_info(orchestrator_task_admission_receipts)")
           .toArray().map(column => column.name),
       );
-      const immutableTriggers = new Set(
-        sql.exec("SELECT name FROM sqlite_master WHERE type='trigger' AND name IN (" +
-          "'orchestrator_task_admission_receipts_no_update'," +
-          "'orchestrator_task_admission_receipts_no_delete')")
-          .toArray().map(row => row.name),
-      );
       if (!columns.has("registry_linkage_digest") ||
-          immutableTriggers.size !== 2) {
+          !hasExpectedTaskAdmissionReceiptTriggers(sql)) {
         throw fail(
           "Ledger schema version 32 Task Admission Registry linkage integrity check failed.",
           "LEDGER_SCHEMA_CORRUPT",
@@ -2873,15 +2896,9 @@ export class OrchestratorLedger extends DurableObject {
       sql.exec("PRAGMA table_info(orchestrator_task_admission_receipts)")
         .toArray().map(column => column.name),
     );
-    const taskAdmissionReceiptTriggers = new Set(
-      sql.exec("SELECT name FROM sqlite_master WHERE type='trigger' AND name IN (" +
-        "'orchestrator_task_admission_receipts_no_update'," +
-        "'orchestrator_task_admission_receipts_no_delete')")
-        .toArray().map(row => row.name),
-    );
     const taskAdmissionReceiptIntegrity =
       taskAdmissionReceiptColumns.has("registry_linkage_digest") &&
-      taskAdmissionReceiptTriggers.size === 2;
+      hasExpectedTaskAdmissionReceiptTriggers(sql);
     const membershipFenceTriggers = sql.exec(
       "SELECT name FROM sqlite_master WHERE type='trigger' AND name IN (" +
         "'orchestrator_membership_authorization_fences_no_delete'," +

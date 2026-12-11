@@ -538,6 +538,32 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
     });
   });
 
+  it("fails Ledger readiness when the immutable Task Admission Receipt update trigger is weakened", async () => {
+    const ledger = ledgerFor("admission-receipt-weak-update-" + crypto.randomUUID());
+    await runInDurableObject(ledger, async instance => {
+      const sql = instance.ctx.storage.sql;
+      sql.exec("DROP TRIGGER orchestrator_task_admission_receipts_no_update");
+      sql.exec(
+        "CREATE TRIGGER orchestrator_task_admission_receipts_no_update " +
+        "BEFORE UPDATE ON orchestrator_task_admission_receipts BEGIN SELECT 1; END",
+      );
+      expect(instance.ping().ok).toBe(false);
+    });
+  });
+
+  it("fails Ledger readiness when the immutable Task Admission Receipt delete trigger is weakened", async () => {
+    const ledger = ledgerFor("admission-receipt-weak-delete-" + crypto.randomUUID());
+    await runInDurableObject(ledger, async instance => {
+      const sql = instance.ctx.storage.sql;
+      sql.exec("DROP TRIGGER orchestrator_task_admission_receipts_no_delete");
+      sql.exec(
+        "CREATE TRIGGER orchestrator_task_admission_receipts_no_delete " +
+        "BEFORE DELETE ON orchestrator_task_admission_receipts BEGIN SELECT 1; END",
+      );
+      expect(instance.ping().ok).toBe(false);
+    });
+  });
+
   it("binds the Admission Receipt to the exact project action and resource digest", async () => {
     const fixture = await makeAdmissionFixture({ action: "task.create" });
     const ledger = ledgerFor("admission-policy-scope-" + crypto.randomUUID());

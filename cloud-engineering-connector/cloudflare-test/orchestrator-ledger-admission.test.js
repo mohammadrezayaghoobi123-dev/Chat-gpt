@@ -1186,6 +1186,62 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
     });
   });
 
+  it("requires Registry linkage for every new Task Admission", async () => {
+    const fixture = await makeAdmissionFixture();
+    const ledger = ledgerFor("admission-registry-linkage-required-" + crypto.randomUUID());
+    await runInDurableObject(ledger, async instance => {
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_KEYSET_POLICY = JSON.stringify(fixture.keyPolicy);
+      const result = await createTask(instance, fixture, { withoutRegistryLinkage: true });
+      expect(result).toEqual({ created: false, reason: "TASK_REGISTRY_LINKAGE_REQUIRED" });
+      expect(tableCount(instance, "orchestrator_tasks")).toBe(0);
+      expect(tableCount(instance, "orchestrator_task_admission_receipts")).toBe(0);
+      expect(tableCount(instance, "orchestrator_task_registry_linkages")).toBe(0);
+      expect(tableCount(instance, "orchestrator_outbox_events")).toBe(0);
+      expect(tableCount(instance, "orchestrator_claim_candidates")).toBe(0);
+      expect(tableCount(instance, "orchestrator_consumed_assertions")).toBe(0);
+    });
+  });
+
+  it("atomically persists the exact signed Registry linkage and fences mutation/replay", async () => {
+    const fixture = await makeAdmissionFixture();
+    const ledger = ledgerFor("admission-registry-linkage-atomic-" + crypto.randomUUID());
+    await runInDurableObject(ledger, async instance => {
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_KEYSET_POLICY = JSON.stringify(fixture.keyPolicy);
+
+      const created = await createTask(instance, fixture);
+      expect(created.created).toBe(true);
+      expect(created.registryLinkage).toEqual(fixture.registryLinkage);
+      expect(created.registryLinkageDigest).toBe(fixture.registryLinkageDigest);
+      expect(tableCount(instance, "orchestrator_tasks")).toBe(1);
+      expect(tableCount(instance, "orchestrator_task_admission_receipts")).toBe(1);
+      expect(tableCount(instance, "orchestrator_task_registry_linkages")).toBe(1);
+      expect(tableCount(instance, "orchestrator_outbox_events")).toBe(1);
+      expect(tableCount(instance, "orchestrator_claim_candidates")).toBe(1);
+
+      const sql = instance.ctx.storage.sql;
+      const row = sql.exec(
+        "SELECT admission_id, task_id, tenant_id, project_id, operation_id, outbox_id, attempt_number, claim_generation, claim_assertion_jti, registry_linkage_digest, linkage_json FROM orchestrator_task_registry_linkages",
+      ).one();
+      expect(row.registry_linkage_digest).toBe(fixture.registryLinkageDigest);
+      expect(JSON.parse(row.linkage_json)).toEqual(fixture.registryLinkage);
+      expect(() => sql.exec(
+        "UPDATE orchestrator_task_registry_linkages SET claim_generation = claim_generation + 1",
+      )).toThrow();
+      expect(() => sql.exec(
+        "DELETE FROM orchestrator_task_registry_linkages WHERE admission_id = ?",
+        fixture.claims.admissionId,
+      )).toThrow();
+
+      const replay = await createTask(instance, fixture);
+      expect(replay.replay).toBe(true);
+      expect(tableCount(instance, "orchestrator_task_registry_linkages")).toBe(1);
+    });
+  });
+
   it("rejects Registry-scoped Task Admission when the Grant does not bind the supplied Registry linkage", async () => {
     const fixture = await makeAdmissionFixture();
     const ledger = ledgerFor("admission-registry-linkage-unbound-" + crypto.randomUUID());

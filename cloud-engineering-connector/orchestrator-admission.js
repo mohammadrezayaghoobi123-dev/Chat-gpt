@@ -153,6 +153,34 @@ export async function taskAdmissionDigest(task) {
   return sha256Canonical(normalized);
 }
 
+
+const REGISTRY_LINKAGE_KEYS = Object.freeze([
+  "admissionId", "attemptNumber", "claimAssertionJti", "claimGeneration",
+  "claimLeaseUntil", "claimPrincipal", "claimRequestId", "environment",
+  "linkageVersion", "operationId", "outboxId", "projectId",
+  "registryAcceptanceReceiptDigest", "registryOperationDigest", "taskId", "tenantId",
+]);
+
+export async function taskRegistryLinkageDigest(value) {
+  try {
+    if (!isRecord(value) ||
+        Object.keys(value).sort(compareCanonicalStrings).join(",") !==
+          [...REGISTRY_LINKAGE_KEYS].sort(compareCanonicalStrings).join(",") ||
+        value.linkageVersion !== 1 || value.claimPrincipal !== "orchestrator-ledger" ||
+        !Number.isSafeInteger(value.attemptNumber) || value.attemptNumber < 1 ||
+        !Number.isSafeInteger(value.claimGeneration) || value.claimGeneration < 1 ||
+        !Number.isSafeInteger(value.claimLeaseUntil) || value.claimLeaseUntil < 1) throw reject();
+    for (const key of ["admissionId", "claimAssertionJti", "claimRequestId", "environment", "operationId", "outboxId", "projectId", "taskId", "tenantId"]) {
+      requireIdentifier(value[key]);
+    }
+    requireDigest(value.registryAcceptanceReceiptDigest);
+    requireDigest(value.registryOperationDigest);
+    return await sha256Canonical(value);
+  } catch {
+    throw Object.assign(new TypeError("Registry linkage is invalid."), { code: "TASK_REGISTRY_LINKAGE_INVALID" });
+  }
+}
+
 export async function taskAdmissionRequestDigest(expected) {
   try {
     if (!isRecord(expected)) throw reject();
@@ -168,6 +196,7 @@ export async function taskAdmissionRequestDigest(expected) {
       idempotencyKeyDigest: requireDigest(expected.idempotencyKeyDigest),
       inputHash: requireDigest(expected.inputHash),
       admissionId: requireIdentifier(expected.admissionId),
+      ...(expected.registryLinkageDigest !== undefined ? { registryLinkageDigest: requireDigest(expected.registryLinkageDigest) } : {}),
     });
   } catch {
     throw reject();

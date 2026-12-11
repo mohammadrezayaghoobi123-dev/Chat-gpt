@@ -16,3 +16,11 @@ workers_dev = false
 name = "TENANT_DIRECTORY"
 class_name = "TenantDirectory"
 script_name = "chat-gpt111-staging"
+
+[env.staging.vars]
+TENANT_REGISTRY_ENVIRONMENT = "staging"
+
+[[env.staging.durable_objects.bindings]]
+name = "TENANT_REGISTRY"
+class_name = "TenantRegistry"
+script_name = "chat-gpt111-staging"

@@ -1,8 +1,10 @@
 import { jsonError, isRecord, decodeBase64Url, encodeBase64Url, readJsonLimited } from "../platform-admission-common.js";
-import { canonicalJson, compareCanonicalStrings } from "../orchestrator-protocol.js";
+import { canonicalJson, compareCanonicalStrings, sha256Canonical } from "../orchestrator-protocol.js";
+import { createRegistryAdmissionReservationAssertion } from "../identity/registry-admission-reservation-assertion.js";
 import { createTenantDirectoryAdapters } from "../identity/tenant-directory-adapter.js";
 import {
   taskAdmissionProofDigest,
+  taskRegistryLinkageDigest,
   verifyPlatformSchedulerAssertion,
 } from "../orchestrator-admission.js";
 
@@ -199,6 +201,9 @@ async function authorizeAndSign(body, env) {
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
+    if (url.pathname === "/internal/v1/reserve-registry-admission") {
+      return handleRegistryReservationRequest(request, env);
+    }
     if (url.pathname !== "/internal/v1/authorize") return jsonError(404, "NOT_FOUND", "Route not found.");
     if (request.method !== "POST") return jsonError(405, "METHOD_NOT_ALLOWED", "POST is required.");
     if (!request.headers.get("content-type")?.toLowerCase().startsWith("application/json")) {

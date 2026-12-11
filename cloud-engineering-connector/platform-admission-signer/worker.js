@@ -146,12 +146,14 @@ function decodeVerifiedProofJti(token) {
 
 function validateRequestBody(body) {
   const allowed = new Set(["expected", "schedulerAssertion", "directoryReceipt"]);
+  const expectedKeys = isRecord(body.expected) ? Object.keys(body.expected) : [];
+  const optionalExpectedKeys = new Set(["registryLinkageDigest"]);
   if (Object.keys(body).some(key => !allowed.has(key)) ||
       !isRecord(body.expected) ||
       typeof body.schedulerAssertion !== "string" ||
       typeof body.directoryReceipt !== "string" ||
-      Object.keys(body.expected).some(key => !EXPECTED_KEYS.has(key)) ||
-      Object.keys(body.expected).length !== EXPECTED_KEYS.size) {
+      expectedKeys.some(key => !EXPECTED_KEYS.has(key) && !optionalExpectedKeys.has(key)) ||
+      [...EXPECTED_KEYS].some(key => !Object.prototype.hasOwnProperty.call(body.expected, key))) {
     throw Object.assign(new Error("Invalid admission request."), { status: 400 });
   }
   for (const key of ["tenantId", "projectId", "taskId", "principalId", "action",
@@ -159,6 +161,10 @@ function validateRequestBody(body) {
     if (typeof body.expected[key] !== "string" || !IDENTIFIER.test(body.expected[key])) {
       throw Object.assign(new Error("Invalid admission scope."), { status: 400 });
     }
+  }
+  if (body.expected.registryLinkageDigest !== undefined &&
+      (typeof body.expected.registryLinkageDigest !== "string" || !SHA256.test(body.expected.registryLinkageDigest))) {
+    throw Object.assign(new Error("Invalid Registry linkage digest."), { status: 400 });
   }
   for (const key of ["resourceDigest", "taskDigest", "idempotencyKeyDigest", "inputHash"]) {
     if (typeof body.expected[key] !== "string" || !SHA256.test(body.expected[key])) {

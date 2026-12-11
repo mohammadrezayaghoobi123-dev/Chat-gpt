@@ -2160,6 +2160,32 @@ export class OrchestratorLedger extends DurableObject {
           prepared_at INTEGER NOT NULL CHECK(prepared_at>0)
         )
       `);
+      sql.exec(`
+        CREATE TABLE IF NOT EXISTS orchestrator_registry_claim_receipts (
+          admission_id TEXT PRIMARY KEY REFERENCES orchestrator_registry_claim_intents(admission_id) ON DELETE RESTRICT,
+          tenant_id TEXT NOT NULL,
+          environment TEXT NOT NULL CHECK(environment IN ('staging','production')),
+          operation_id TEXT NOT NULL UNIQUE,
+          outbox_id TEXT NOT NULL UNIQUE,
+          attempt_number INTEGER NOT NULL CHECK(attempt_number BETWEEN 1 AND 8),
+          project_id TEXT NOT NULL,
+          task_id TEXT NOT NULL,
+          request_digest TEXT NOT NULL CHECK(length(request_digest)=64 AND request_digest NOT GLOB '*[^0-9a-f]*'),
+          acceptance_receipt_digest TEXT NOT NULL CHECK(length(acceptance_receipt_digest)=64 AND acceptance_receipt_digest NOT GLOB '*[^0-9a-f]*'),
+          lease_ms INTEGER NOT NULL CHECK(lease_ms BETWEEN 1000 AND 300000),
+          claim_request_id TEXT NOT NULL UNIQUE,
+          claim_principal TEXT NOT NULL CHECK(claim_principal='orchestrator-ledger'),
+          claim_generation INTEGER NOT NULL CHECK(claim_generation>0),
+          claim_assertion_jti TEXT NOT NULL UNIQUE,
+          claim_lease_until INTEGER NOT NULL CHECK(claim_lease_until>0),
+          claim_event_id TEXT NOT NULL UNIQUE,
+          audit_event_id TEXT NOT NULL UNIQUE,
+          audit_event_hash TEXT NOT NULL CHECK(length(audit_event_hash)=64 AND audit_event_hash NOT GLOB '*[^0-9a-f]*'),
+          linkage_json TEXT NOT NULL CHECK(json_valid(linkage_json)),
+          linkage_digest TEXT NOT NULL CHECK(length(linkage_digest)=64 AND linkage_digest NOT GLOB '*[^0-9a-f]*'),
+          claimed_at INTEGER NOT NULL CHECK(claimed_at>0)
+        )
+      `);
       for (const definition of Object.values(REGISTRY_CLAIM_TRIGGER_DEFINITIONS)) {
         sql.exec(definition);
       }

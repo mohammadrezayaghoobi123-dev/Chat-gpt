@@ -18,17 +18,27 @@ const EXPECTED_KEYS = Object.freeze([
   "action", "admissionId", "idempotencyKeyDigest", "inputHash", "principalId",
   "projectId", "resourceDigest", "taskDigest", "taskId", "tenantId",
 ]);
+const REGISTRY_POLICY_RESERVATION_KEYS = Object.freeze([
+  "admissionId", "attemptNumber", "claimAssertionJti", "claimGeneration", "claimLeaseUntil",
+  "claimPrincipal", "claimRequestId", "environment", "found", "linkageVersion",
+  "operationId", "outboxId", "projectId", "registryAcceptanceReceiptDigest",
+  "registryLinkageDigest", "registryOperationDigest", "reservedAt", "taskId", "tenantId", "valid",
+]);
 
 function validateExpected(expected) {
+  const keys = isRecord(expected) ? Object.keys(expected) : [];
   if (!isRecord(expected) ||
-      Object.keys(expected).length !== EXPECTED_KEYS.length ||
-      Object.keys(expected).some(key => !EXPECTED_KEYS.includes(key))) {
+      keys.some(key => !EXPECTED_KEYS.includes(key) && key !== "registryLinkageDigest") ||
+      EXPECTED_KEYS.some(key => !Object.prototype.hasOwnProperty.call(expected, key))) {
     throw new TypeError("Invalid authorization scope.");
   }
   for (const key of ["principalId", "tenantId", "projectId", "taskId", "action", "admissionId"]) {
     if (typeof expected[key] !== "string" || !IDENTIFIER.test(expected[key])) {
       throw new TypeError("Invalid authorization identifier.");
     }
+  }
+  if (expected.registryLinkageDigest !== undefined && !SHA256.test(expected.registryLinkageDigest ?? "")) {
+    throw new TypeError("Invalid Registry linkage digest.");
   }
   for (const key of ["taskDigest", "resourceDigest", "idempotencyKeyDigest", "inputHash"]) {
     if (typeof expected[key] !== "string" || !SHA256.test(expected[key])) {
@@ -137,6 +147,33 @@ async function authorizeAndSign(body, env) {
   if (!decision || decision.effect !== "allow") {
     throw Object.assign(new Error("TenantDirectory denied task creation."), { status: 403, code: "PROJECT_ACCESS_DENIED" });
   }
+
+  if (body.expected.registryLinkageDigest !== undefined) {
+    let reservation;
+    try {
+      reservation = await directory.registryAdmissionStore.getReservation({
+        admissionId: body.expected.admissionId,
+        tenantId: body.expected.tenantId,
+      });
+    } catch {
+      throw Object.assign(new Error("TenantDirectory Registry reservation could not be read."), {
+        status: 503, code: "TENANT_DIRECTORY_RESERVATION_UNAVAILABLE",
+      });
+    }
+    if (!hasExactKeys(reservation, REGISTRY_POLICY_RESERVATION_KEYS) ||
+        reservation.found !== true || reservation.valid !== true ||
+        reservation.admissionId !== body.expected.admissionId ||
+        reservation.tenantId !== body.expected.tenantId ||
+        reservation.projectId !== body.expected.projectId ||
+        reservation.taskId !== body.expected.taskId ||
+        reservation.environment !== env.TENANT_REGISTRY_ENVIRONMENT ||
+        reservation.registryLinkageDigest !== body.expected.registryLinkageDigest) {
+      throw Object.assign(new Error("A matching durable Registry reservation is required before Directory policy issuance."), {
+        status: 409, code: "REGISTRY_ADMISSION_RESERVATION_REQUIRED",
+      });
+    }
+  }
+
   if (decision.principalId !== body.expected.principalId ||
       decision.tenantId !== body.expected.tenantId ||
       decision.projectId !== body.expected.projectId ||
@@ -194,6 +231,9 @@ async function authorizeAndSign(body, env) {
     policyScopeEpoch: decision.policyScopeEpoch,
     policyRuleVersion: decision.policyRuleVersion,
     policyRuleResourceDigest: decision.policyRuleResourceDigest,
+    ...(body.expected.registryLinkageDigest !== undefined
+      ? { registryLinkageDigest: body.expected.registryLinkageDigest }
+      : {}),
     expiresAt,
   };
 }

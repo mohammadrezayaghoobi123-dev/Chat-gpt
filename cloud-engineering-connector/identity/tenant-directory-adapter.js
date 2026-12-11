@@ -52,6 +52,10 @@ export function createTenantDirectoryAdapters(namespace, selectedTenantId) {
         assertTenant(input);
         return stub.reserveRegistryAdmission(input);
       },
+      async getReservation(input) {
+        assertTenant(input);
+        return stub.getRegistryAdmissionReservation(input);
+      },
     }),
     registryOperationReceiptStore: Object.freeze({
       get(input) {

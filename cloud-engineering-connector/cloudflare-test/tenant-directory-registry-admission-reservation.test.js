@@ -220,6 +220,17 @@ describe("TenantDirectory Registry admission reservation", () => {
     const assertion = await makeReservationAssertion(privateJwk, claim);
     await reserve(stub, assertion, claim);
     await new Promise(resolve => setTimeout(resolve, 1100));
+    const persistedReservation = await stub.getRegistryAdmissionReservation({
+      admissionId: "admission-reservation-001",
+      tenantId,
+    });
+    expect(persistedReservation).toMatchObject({
+      found: true,
+      valid: true,
+      admissionId: "admission-reservation-001",
+      tenantId,
+      registryLinkageDigest: "b".repeat(64),
+    });
     const followUpClaimRequestId = "claim-reservation-after-expiry";
     const followUpAssertion = await makeFollowUpClaimAssertion(claim, followUpClaimRequestId, 1000);
     const followUp = await stub.claimRegistryOperationOutbox({

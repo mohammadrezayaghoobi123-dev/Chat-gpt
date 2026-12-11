@@ -2167,6 +2167,8 @@ export class OrchestratorLedger extends DurableObject {
           claim_assertion_jti TEXT NOT NULL UNIQUE,
           claim_lease_until INTEGER NOT NULL CHECK(claim_lease_until>0),
           claim_event_id TEXT NOT NULL UNIQUE,
+          audit_event_id TEXT NOT NULL UNIQUE,
+          audit_event_hash TEXT NOT NULL CHECK(length(audit_event_hash)=64 AND audit_event_hash NOT GLOB '*[^0-9a-f]*'),
           linkage_json TEXT NOT NULL CHECK(json_valid(linkage_json)),
           linkage_digest TEXT NOT NULL CHECK(length(linkage_digest)=64 AND linkage_digest NOT GLOB '*[^0-9a-f]*'),
           claimed_at INTEGER NOT NULL CHECK(claimed_at>0)
@@ -2216,7 +2218,7 @@ export class OrchestratorLedger extends DurableObject {
         "admission_id","tenant_id","environment","operation_id","outbox_id","attempt_number",
         "project_id","task_id","request_digest","acceptance_receipt_digest","claim_request_id",
         "claim_principal","claim_generation","claim_assertion_jti","claim_lease_until",
-        "claim_event_id","linkage_json","linkage_digest","claimed_at",
+        "claim_event_id","audit_event_id","audit_event_hash","linkage_json","linkage_digest","claimed_at",
       ];
       const intentColumns = new Set(sql.exec("PRAGMA table_info(orchestrator_registry_claim_intents)").toArray().map(row => row.name));
       const receiptColumns = new Set(sql.exec("PRAGMA table_info(orchestrator_registry_claim_receipts)").toArray().map(row => row.name));
@@ -2493,42 +2495,126 @@ export class OrchestratorLedger extends DurableObject {
         const linkageDigest = await taskRegistryLinkageDigest(linkage);
         const linkageJson = canonicalJson(linkage);
         const claimedAt = Date.now();
-        this.ctx.storage.transactionSync(() => {
-          const persistedIntent = sql.exec(
-            "SELECT * FROM orchestrator_registry_claim_intents WHERE admission_id=?",
-            candidate.admissionId,
-          ).toArray()[0] ?? null;
-          if (!persistedIntent || persistedIntent.claim_request_id !== claimRequestId ||
-              persistedIntent.operation_id !== candidate.operationId ||
-              persistedIntent.outbox_id !== outboxId ||
-              persistedIntent.request_digest !== candidate.requestDigest) {
-            throw fail("Registry Claim intent changed before receipt commit.", "LEDGER_REGISTRY_CLAIM_INTENT_CONFLICT");
-          }
-          const existingReceipt = sql.exec(
-            "SELECT * FROM orchestrator_registry_claim_receipts WHERE admission_id=?",
-            candidate.admissionId,
-          ).toArray()[0] ?? null;
-          if (existingReceipt) {
-            if (existingReceipt.linkage_json !== linkageJson ||
-                existingReceipt.linkage_digest !== linkageDigest ||
-                existingReceipt.claim_request_id !== claimRequestId) {
-              throw fail("Registry Claim receipt conflicts with the verified Directory context.", "LEDGER_REGISTRY_CLAIM_RECEIPT_CONFLICT");
-            }
-            return;
-          }
-          sql.exec(
-            "INSERT INTO orchestrator_registry_claim_receipts (" +
-            "admission_id,tenant_id,environment,operation_id,outbox_id,attempt_number,project_id,task_id," +
-            "request_digest,acceptance_receipt_digest,claim_request_id,claim_principal,claim_generation," +
-            "claim_assertion_jti,claim_lease_until,claim_event_id,linkage_json,linkage_digest,claimed_at" +
-            ") VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-            candidate.admissionId, candidate.tenantId, environment, candidate.operationId, outboxId,
-            candidate.attemptNumber, candidate.projectId, candidate.taskId, candidate.requestDigest,
-            candidate.acceptanceReceiptDigest, claimRequestId, "orchestrator-ledger",
-            context.claimGeneration, context.claimAssertionJti, context.claimLeaseUntil,
-            context.claimEventId, linkageJson, linkageDigest, claimedAt,
-          );
+        const auditEventId = "registry-claim-audit-" + await sha256Canonical({
+          admissionId: candidate.admissionId,
+          claimEventId: context.claimEventId,
+          linkageDigest,
+          version: 1,
         });
+        const auditEventType = "REGISTRY_OUTBOX_CLAIMED";
+        const auditDetails = {
+          admissionId: candidate.admissionId,
+          attemptNumber: candidate.attemptNumber,
+          claimAssertionJti: context.claimAssertionJti,
+          claimEventId: context.claimEventId,
+          claimGeneration: context.claimGeneration,
+          claimLeaseUntil: context.claimLeaseUntil,
+          claimPrincipal: "orchestrator-ledger",
+          claimRequestId,
+          environment,
+          operationId: candidate.operationId,
+          outboxId,
+          registryAcceptanceReceiptDigest: candidate.acceptanceReceiptDigest,
+          registryLinkageDigest: linkageDigest,
+          registryOperationDigest: candidate.requestDigest,
+          tenantId: candidate.tenantId,
+          projectId: candidate.projectId,
+          taskId: candidate.taskId,
+        };
+        const auditDetailsJson = serializeBounded(auditDetails, "Registry Claim audit details");
+        let persistenceResult = "retry";
+        for (let auditAttempt = 0; auditAttempt < 5; auditAttempt += 1) {
+          const previousAudit = sql.exec(
+            "SELECT event_hash FROM orchestrator_audit_events WHERE tenant_id=? AND project_id=? ORDER BY sequence DESC LIMIT 1",
+            candidate.tenantId, candidate.projectId,
+          ).toArray()[0] ?? null;
+          const previousHash = previousAudit?.event_hash ?? null;
+          const auditEventHash = await sha256Canonical({
+            eventId: auditEventId,
+            taskId: candidate.taskId,
+            actorId: "orchestrator-ledger",
+            actorRole: "agent",
+            eventType: auditEventType,
+            details: auditDetails,
+            occurredAt: claimedAt,
+            previousHash,
+          });
+          persistenceResult = this.ctx.storage.transactionSync(() => {
+            const latestAudit = sql.exec(
+              "SELECT event_hash FROM orchestrator_audit_events WHERE tenant_id=? AND project_id=? ORDER BY sequence DESC LIMIT 1",
+              candidate.tenantId, candidate.projectId,
+            ).toArray()[0] ?? null;
+            if ((latestAudit?.event_hash ?? null) !== previousHash) return "retry";
+
+            const persistedIntent = sql.exec(
+              "SELECT * FROM orchestrator_registry_claim_intents WHERE admission_id=?",
+              candidate.admissionId,
+            ).toArray()[0] ?? null;
+            if (!persistedIntent || persistedIntent.claim_request_id !== claimRequestId ||
+                persistedIntent.operation_id !== candidate.operationId ||
+                persistedIntent.outbox_id !== outboxId ||
+                persistedIntent.request_digest !== candidate.requestDigest) {
+              throw fail("Registry Claim intent changed before receipt commit.", "LEDGER_REGISTRY_CLAIM_INTENT_CONFLICT");
+            }
+            const existingReceipt = sql.exec(
+              "SELECT * FROM orchestrator_registry_claim_receipts WHERE admission_id=?",
+              candidate.admissionId,
+            ).toArray()[0] ?? null;
+            if (existingReceipt) {
+              const existingAudit = sql.exec(
+                "SELECT * FROM orchestrator_audit_events WHERE event_id=? AND tenant_id=? AND project_id=?",
+                existingReceipt.audit_event_id, candidate.tenantId, candidate.projectId,
+              ).toArray()[0] ?? null;
+              if (existingReceipt.linkage_json !== linkageJson ||
+                  existingReceipt.linkage_digest !== linkageDigest ||
+                  existingReceipt.claim_request_id !== claimRequestId ||
+                  existingReceipt.audit_event_id !== auditEventId ||
+                  !existingAudit ||
+                  existingAudit.task_id !== candidate.taskId ||
+                  existingAudit.actor_id !== "orchestrator-ledger" ||
+                  existingAudit.actor_role !== "agent" ||
+                  existingAudit.event_type !== auditEventType ||
+                  existingAudit.details_json !== auditDetailsJson ||
+                  existingAudit.event_hash !== existingReceipt.audit_event_hash) {
+                throw fail("Registry Claim receipt or Audit evidence conflicts with the verified Directory context.", "LEDGER_REGISTRY_CLAIM_RECEIPT_CONFLICT");
+              }
+              return "replay";
+            }
+            const auditCollision = sql.exec(
+              "SELECT event_id FROM orchestrator_audit_events WHERE event_id=?",
+              auditEventId,
+            ).toArray()[0] ?? null;
+            if (auditCollision) return "conflict";
+            sql.exec(
+              "INSERT INTO orchestrator_audit_events (event_id,task_id,actor_id,actor_role,event_type,details_json,previous_hash,event_hash,created_at,tenant_id,project_id) " +
+              "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+              auditEventId, candidate.taskId, "orchestrator-ledger", "agent",
+              auditEventType, auditDetailsJson, previousHash, auditEventHash,
+              claimedAt, candidate.tenantId, candidate.projectId,
+            );
+            sql.exec(
+              "INSERT INTO orchestrator_registry_claim_receipts (" +
+              "admission_id,tenant_id,environment,operation_id,outbox_id,attempt_number,project_id,task_id," +
+              "request_digest,acceptance_receipt_digest,claim_request_id,claim_principal,claim_generation," +
+              "claim_assertion_jti,claim_lease_until,claim_event_id,audit_event_id,audit_event_hash," +
+              "linkage_json,linkage_digest,claimed_at" +
+              ") VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+              candidate.admissionId, candidate.tenantId, environment, candidate.operationId, outboxId,
+              candidate.attemptNumber, candidate.projectId, candidate.taskId, candidate.requestDigest,
+              candidate.acceptanceReceiptDigest, claimRequestId, "orchestrator-ledger",
+              context.claimGeneration, context.claimAssertionJti, context.claimLeaseUntil,
+              context.claimEventId, auditEventId, auditEventHash, linkageJson, linkageDigest, claimedAt,
+            );
+            return "inserted";
+          });
+          if (persistenceResult !== "retry") break;
+        }
+        if (persistenceResult === "retry") {
+          throw fail("Audit chain changed too frequently; retry the Registry Claim linkage.", "AUDIT_CHAIN_CONTENTION");
+        }
+        if (persistenceResult === "conflict") {
+          throw fail("Registry Claim Audit event ID conflicts with existing evidence.", "LEDGER_REGISTRY_CLAIM_AUDIT_CONFLICT");
+        }
         claimedAdmissions.push({ ...linkage, registryLinkageDigest: linkageDigest });
       } catch (error) {
         rejectedAdmissions.push({

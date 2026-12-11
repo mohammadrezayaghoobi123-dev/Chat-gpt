@@ -3288,6 +3288,12 @@ export class OrchestratorLedger extends DurableObject {
       normalizedTask = normalizeTaskForAdmission(task);
       taskJson = serializeBounded(normalizedTask, "task");
     } catch (error) {
+      if (this.env?.LEDGER_TEST_DIAGNOSTICS === "true") {
+        console.error("TASK_ADMISSION_DIAGNOSTIC", {
+          code: typeof error?.code === "string" ? error.code : "UNCLASSIFIED",
+          message: typeof error?.message === "string" ? error.message : "unknown",
+        });
+      }
       return {
         created: false,
         reason: typeof error?.code === "string" ? error.code : "INVALID_TASK",

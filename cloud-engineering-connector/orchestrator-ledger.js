@@ -303,14 +303,17 @@ async function verifyLedgerRegistryClaimReceipt(sql, admission, task) {
   } catch {
     return false;
   }
-  const linkageKeys = [
+  const expectedLinkageKeys = new Set([
     "admissionId", "attemptNumber", "claimAssertionJti", "claimGeneration",
     "claimLeaseUntil", "claimPrincipal", "claimRequestId", "environment",
     "linkageVersion", "operationId", "outboxId", "projectId",
     "registryAcceptanceReceiptDigest", "registryOperationDigest", "taskId", "tenantId",
-  ].sort();
-  if (!linkage || typeof linkage !== "object" || Array.isArray(linkage) ||
-      Object.keys(linkage).sort().join("\\0") !== linkageKeys.join("\\0") ||
+  ]);
+  const actualLinkageKeys = linkage && typeof linkage === "object" && !Array.isArray(linkage)
+    ? Object.keys(linkage)
+    : [];
+  if (actualLinkageKeys.length !== expectedLinkageKeys.size ||
+      actualLinkageKeys.some(key => !expectedLinkageKeys.has(key)) ||
       canonicalJson(linkage) !== receipt.linkage_json) return false;
 
   let linkageDigest;

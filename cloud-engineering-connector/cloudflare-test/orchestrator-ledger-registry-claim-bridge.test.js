@@ -290,19 +290,12 @@ describe("OrchestratorLedger Registry Claim bridge", () => {
     expect(counts).toEqual({ tasks: 0, receipts: 0 });
   });
 
-  it("rejects a Registry-bound Task when its signed digest differs from the Ledger Claim receipt", async () => {
-    const { ledger } = await setupLedger("registry-claim-task-admission-mismatch");
-    const fixture = await makeClaimBoundAdmissionFixture(ledger, { digestMode: "mismatch" });
-    const result = await submitTaskAdmission(ledger, fixture);
-    expect(result).toMatchObject({ created: false, reason: "TASK_ADMISSION_INVALID" });
-    const count = await runInDurableObject(ledger, instance =>
-      instance.ctx.storage.sql.exec("SELECT COUNT(*) AS count FROM orchestrator_tasks").one().count);
-    expect(count).toBe(0);
-  });
-
-  it("rejects a non-Registry Grant when a Ledger Claim already exists for its Admission ID", async () => {
-    const { ledger } = await setupLedger("registry-claim-task-admission-downgrade");
-    const fixture = await makeClaimBoundAdmissionFixture(ledger, { digestMode: "omit" });
+  it.each([
+    ["mismatched", "mismatch"],
+    ["omitted", "omit"],
+  ])("rejects a Task Admission Grant with a %s Registry linkage digest", async (_label, digestMode) => {
+    const { ledger } = await setupLedger("registry-claim-task-admission-" + digestMode);
+    const fixture = await makeClaimBoundAdmissionFixture(ledger, { digestMode });
     const result = await submitTaskAdmission(ledger, fixture);
     expect(result).toMatchObject({ created: false, reason: "TASK_ADMISSION_INVALID" });
     const count = await runInDurableObject(ledger, instance =>
@@ -623,29 +616,11 @@ describe("OrchestratorLedger Registry Claim bridge", () => {
     expect(harness.claimCalls).toBe(0);
   });
 
-  it("does not create a second Claim when the Directory reports an active lease owned by another request", async () => {
-    const { ledger, harness } = await setupLedger(
-      "registry-claim-bridge-active-lease",
-      candidateBase,
-      { claimResult: "active" },
-    );
-    const result = await ledger.claimPendingRegistryAdmissions({ limit: 10, leaseMs: 120000 });
-    expect(result).toMatchObject({ found: true, claimed: 0, rejected: 1 });
-    expect(harness.claimCalls).toBe(1);
-    const count = await runInDurableObject(ledger, instance =>
-      Number(instance.ctx.storage.sql.exec(
-        "SELECT COUNT(*) AS count FROM orchestrator_registry_claim_receipts",
-      ).one().count),
-    );
-    expect(count).toBe(0);
-  });
-
-  it("rejects a Directory Claim context whose request ID was substituted", async () => {
-    const { ledger, harness } = await setupLedger(
-      "registry-claim-bridge-claim-id-substitution",
-      candidateBase,
-      { contextMode: "substituted" },
-    );
+  it.each([
+    ["active lease owned by another request", "registry-claim-bridge-active-lease", { claimResult: "active" }],
+    ["substituted claim request ID", "registry-claim-bridge-claim-id-substitution", { contextMode: "substituted" }],
+  ])("does not persist a Registry Claim for %s", async (_label, namespace, overrides) => {
+    const { ledger, harness } = await setupLedger(namespace, candidateBase, overrides);
     const result = await ledger.claimPendingRegistryAdmissions({ limit: 10, leaseMs: 120000 });
     expect(result).toMatchObject({ found: true, claimed: 0, rejected: 1 });
     expect(harness.claimCalls).toBe(1);

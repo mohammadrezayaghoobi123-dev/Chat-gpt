@@ -16,6 +16,68 @@ import { admissionTextDigest, decodeTaskAdmissionGrantClaims, normalizeTaskForAd
 
 const SHA256 = /^[a-f0-9]{64}$/;
 const IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/;
+const REGISTRY_CLAIM_TRIGGER_DEFINITIONS = Object.freeze({
+  orchestrator_registry_claim_intents_no_update: `CREATE TRIGGER IF NOT EXISTS orchestrator_registry_claim_intents_no_update
+    BEFORE UPDATE ON orchestrator_registry_claim_intents
+    BEGIN SELECT RAISE(ABORT, 'REGISTRY_CLAIM_INTENT_IMMUTABLE'); END`,
+  orchestrator_registry_claim_intents_no_delete: `CREATE TRIGGER IF NOT EXISTS orchestrator_registry_claim_intents_no_delete
+    BEFORE DELETE ON orchestrator_registry_claim_intents
+    BEGIN SELECT RAISE(ABORT, 'REGISTRY_CLAIM_INTENT_IMMUTABLE'); END`,
+  orchestrator_registry_claim_intents_no_replace: `CREATE TRIGGER IF NOT EXISTS orchestrator_registry_claim_intents_no_replace
+    BEFORE INSERT ON orchestrator_registry_claim_intents
+    WHEN EXISTS (
+      SELECT 1 FROM orchestrator_registry_claim_intents
+      WHERE admission_id=NEW.admission_id OR operation_id=NEW.operation_id OR
+            outbox_id=NEW.outbox_id OR claim_request_id=NEW.claim_request_id
+    )
+    BEGIN SELECT RAISE(ABORT, 'REGISTRY_CLAIM_INTENT_CONFLICT'); END`,
+  orchestrator_registry_claim_intents_insert_guard: `CREATE TRIGGER IF NOT EXISTS orchestrator_registry_claim_intents_insert_guard
+    BEFORE INSERT ON orchestrator_registry_claim_intents
+    WHEN NOT EXISTS (
+      SELECT 1 FROM orchestrator_tasks t
+      INNER JOIN orchestrator_task_admission_receipts a
+        ON a.task_id=t.task_id AND a.tenant_id=t.tenant_id AND a.project_id=t.project_id
+      WHERE t.task_id=NEW.task_id AND t.tenant_id=NEW.tenant_id AND t.project_id=NEW.project_id
+    )
+    BEGIN SELECT RAISE(ABORT, 'REGISTRY_CLAIM_INTENT_REQUIRES_ADMITTED_TASK'); END`,
+  orchestrator_registry_claim_receipts_no_update: `CREATE TRIGGER IF NOT EXISTS orchestrator_registry_claim_receipts_no_update
+    BEFORE UPDATE ON orchestrator_registry_claim_receipts
+    BEGIN SELECT RAISE(ABORT, 'REGISTRY_CLAIM_RECEIPT_IMMUTABLE'); END`,
+  orchestrator_registry_claim_receipts_no_delete: `CREATE TRIGGER IF NOT EXISTS orchestrator_registry_claim_receipts_no_delete
+    BEFORE DELETE ON orchestrator_registry_claim_receipts
+    BEGIN SELECT RAISE(ABORT, 'REGISTRY_CLAIM_RECEIPT_IMMUTABLE'); END`,
+  orchestrator_registry_claim_receipts_no_replace: `CREATE TRIGGER IF NOT EXISTS orchestrator_registry_claim_receipts_no_replace
+    BEFORE INSERT ON orchestrator_registry_claim_receipts
+    WHEN EXISTS (
+      SELECT 1 FROM orchestrator_registry_claim_receipts
+      WHERE admission_id=NEW.admission_id OR operation_id=NEW.operation_id OR
+            outbox_id=NEW.outbox_id OR claim_request_id=NEW.claim_request_id OR
+            claim_assertion_jti=NEW.claim_assertion_jti OR claim_event_id=NEW.claim_event_id
+    )
+    BEGIN SELECT RAISE(ABORT, 'REGISTRY_CLAIM_RECEIPT_CONFLICT'); END`,
+  orchestrator_registry_claim_receipts_insert_guard: `CREATE TRIGGER IF NOT EXISTS orchestrator_registry_claim_receipts_insert_guard
+    BEFORE INSERT ON orchestrator_registry_claim_receipts
+    WHEN NOT EXISTS (
+      SELECT 1 FROM orchestrator_registry_claim_intents i
+      WHERE i.admission_id=NEW.admission_id AND i.tenant_id=NEW.tenant_id AND
+            i.environment=NEW.environment AND i.operation_id=NEW.operation_id AND
+            i.outbox_id=NEW.outbox_id AND i.attempt_number=NEW.attempt_number AND
+            i.project_id=NEW.project_id AND i.task_id=NEW.task_id AND
+            i.request_digest=NEW.request_digest AND
+            i.acceptance_receipt_digest=NEW.acceptance_receipt_digest AND
+            i.lease_ms=NEW.lease_ms AND
+            i.claim_request_id=NEW.claim_request_id
+    ) OR NOT EXISTS (
+      SELECT 1 FROM orchestrator_audit_events a
+      WHERE a.event_id=NEW.audit_event_id AND a.event_hash=NEW.audit_event_hash AND
+            a.task_id=NEW.task_id AND a.tenant_id=NEW.tenant_id AND
+            a.project_id=NEW.project_id AND a.actor_id='orchestrator-ledger' AND
+            a.actor_role='agent' AND a.event_type='REGISTRY_OUTBOX_CLAIMED'
+    )
+    BEGIN SELECT RAISE(ABORT, 'REGISTRY_CLAIM_RECEIPT_REQUIRES_MATCHING_INTENT_AND_AUDIT'); END`,
+});
+
+
 const MAX_RECORD_BYTES = 32_768;
 const MAX_LEASE_MS = 86_400_000;
 const MAX_OUTBOX_ATTEMPTS = 8;
@@ -98,41 +160,20 @@ function hasExpectedAdmissionKeysetTriggers(sql) {
 }
 
 function hasExpectedRegistryClaimTriggers(sql) {
-  const expected = new Map([
-    ["orchestrator_registry_claim_intents_no_update",
-      "create trigger orchestrator_registry_claim_intents_no_update before update on orchestrator_registry_claim_intents begin select raise(abort, 'registry_claim_intent_immutable'); end"],
-    ["orchestrator_registry_claim_intents_no_delete",
-      "create trigger orchestrator_registry_claim_intents_no_delete before delete on orchestrator_registry_claim_intents begin select raise(abort, 'registry_claim_intent_immutable'); end"],
-    ["orchestrator_registry_claim_intents_no_replace",
-      "create trigger orchestrator_registry_claim_intents_no_replace before insert on orchestrator_registry_claim_intents when exists ( select 1 from orchestrator_registry_claim_intents where admission_id=new.admission_id or operation_id=new.operation_id or outbox_id=new.outbox_id or claim_request_id=new.claim_request_id ) begin select raise(abort, 'registry_claim_intent_conflict'); end"],
-    ["orchestrator_registry_claim_intents_insert_guard",
-      "create trigger orchestrator_registry_claim_intents_insert_guard before insert on orchestrator_registry_claim_intents when not exists ( select 1 from orchestrator_tasks t inner join orchestrator_task_admission_receipts a on a.task_id=t.task_id and a.tenant_id=t.tenant_id and a.project_id=t.project_id where t.task_id=new.task_id and t.tenant_id=new.tenant_id and t.project_id=new.project_id ) begin select raise(abort, 'registry_claim_intent_requires_admitted_task'); end"],
-    ["orchestrator_registry_claim_receipts_no_update",
-      "create trigger orchestrator_registry_claim_receipts_no_update before update on orchestrator_registry_claim_receipts begin select raise(abort, 'registry_claim_receipt_immutable'); end"],
-    ["orchestrator_registry_claim_receipts_no_delete",
-      "create trigger orchestrator_registry_claim_receipts_no_delete before delete on orchestrator_registry_claim_receipts begin select raise(abort, 'registry_claim_receipt_immutable'); end"],
-    ["orchestrator_registry_claim_receipts_no_replace",
-      "create trigger orchestrator_registry_claim_receipts_no_replace before insert on orchestrator_registry_claim_receipts when exists ( select 1 from orchestrator_registry_claim_receipts where admission_id=new.admission_id or operation_id=new.operation_id or outbox_id=new.outbox_id or claim_request_id=new.claim_request_id or claim_assertion_jti=new.claim_assertion_jti or claim_event_id=new.claim_event_id ) begin select raise(abort, 'registry_claim_receipt_conflict'); end"],
-    ["orchestrator_registry_claim_receipts_insert_guard",
-      "create trigger orchestrator_registry_claim_receipts_insert_guard before insert on orchestrator_registry_claim_receipts when not exists ( select 1 from orchestrator_registry_claim_intents i where i.admission_id=new.admission_id and i.tenant_id=new.tenant_id and i.environment=new.environment and i.operation_id=new.operation_id and i.outbox_id=new.outbox_id and i.attempt_number=new.attempt_number and i.project_id=new.project_id and i.task_id=new.task_id and i.request_digest=new.request_digest and i.acceptance_receipt_digest=new.acceptance_receipt_digest and i.lease_ms=new.lease_ms and i.claim_request_id=new.claim_request_id ) or not exists ( select 1 from orchestrator_audit_events a where a.event_id=new.audit_event_id and a.event_hash=new.audit_event_hash and a.task_id=new.task_id and a.tenant_id=new.tenant_id and a.project_id=new.project_id and a.actor_id='orchestrator-ledger' and a.actor_role='agent' and a.event_type='registry_outbox_claimed' ) begin select raise(abort, 'registry_claim_receipt_requires_matching_intent_and_audit'); end"],
-  ]);
+  const normalize = value => value.replace(/\s+/g, " ").trim().toLowerCase()
+    .replace("create trigger if not exists ", "create trigger ");
+  const expected = new Map(Object.entries(REGISTRY_CLAIM_TRIGGER_DEFINITIONS).map(
+    ([name, definition]) => [name, normalize(definition)],
+  ));
+  const names = Object.keys(REGISTRY_CLAIM_TRIGGER_DEFINITIONS)
+    .map(name => "'" + name + "'").join(",");
   const rows = sql.exec(
-    "SELECT name, sql FROM sqlite_master WHERE type='trigger' AND name IN (" +
-      "'orchestrator_registry_claim_intents_no_update'," +
-      "'orchestrator_registry_claim_intents_no_delete'," +
-      "'orchestrator_registry_claim_intents_no_replace'," +
-      "'orchestrator_registry_claim_intents_insert_guard'," +
-      "'orchestrator_registry_claim_receipts_no_update'," +
-      "'orchestrator_registry_claim_receipts_no_delete'," +
-      "'orchestrator_registry_claim_receipts_no_replace'," +
-      "'orchestrator_registry_claim_receipts_insert_guard')",
+    "SELECT name, sql FROM sqlite_master WHERE type='trigger' AND name IN (" + names + ")",
   ).toArray();
   if (rows.length !== expected.size) return false;
   for (const row of rows) {
     const expectedSql = expected.get(row.name);
-    const actualSql = typeof row.sql === "string"
-      ? row.sql.replace(/\s+/g, " ").trim().toLowerCase()
-      : "";
+    const actualSql = typeof row.sql === "string" ? normalize(row.sql) : "";
     if (!expectedSql || actualSql !== expectedSql) return false;
   }
   return true;
@@ -2119,106 +2160,9 @@ export class OrchestratorLedger extends DurableObject {
           prepared_at INTEGER NOT NULL CHECK(prepared_at>0)
         )
       `);
-      sql.exec(`
-        CREATE TRIGGER IF NOT EXISTS orchestrator_registry_claim_intents_no_update
-        BEFORE UPDATE ON orchestrator_registry_claim_intents
-        BEGIN SELECT RAISE(ABORT, 'REGISTRY_CLAIM_INTENT_IMMUTABLE'); END
-      `);
-      sql.exec(`
-        CREATE TRIGGER IF NOT EXISTS orchestrator_registry_claim_intents_no_delete
-        BEFORE DELETE ON orchestrator_registry_claim_intents
-        BEGIN SELECT RAISE(ABORT, 'REGISTRY_CLAIM_INTENT_IMMUTABLE'); END
-      `);
-      sql.exec(`
-        CREATE TRIGGER IF NOT EXISTS orchestrator_registry_claim_intents_no_replace
-        BEFORE INSERT ON orchestrator_registry_claim_intents
-        WHEN EXISTS (
-          SELECT 1 FROM orchestrator_registry_claim_intents
-          WHERE admission_id=NEW.admission_id OR operation_id=NEW.operation_id OR
-                outbox_id=NEW.outbox_id OR claim_request_id=NEW.claim_request_id
-        )
-        BEGIN SELECT RAISE(ABORT, 'REGISTRY_CLAIM_INTENT_CONFLICT'); END
-      `);
-      sql.exec(`
-        CREATE TRIGGER IF NOT EXISTS orchestrator_registry_claim_intents_insert_guard
-        BEFORE INSERT ON orchestrator_registry_claim_intents
-        WHEN NOT EXISTS (
-          SELECT 1 FROM orchestrator_tasks t
-          INNER JOIN orchestrator_task_admission_receipts a
-            ON a.task_id=t.task_id AND a.tenant_id=t.tenant_id AND a.project_id=t.project_id
-          WHERE t.task_id=NEW.task_id AND t.tenant_id=NEW.tenant_id AND t.project_id=NEW.project_id
-        )
-        BEGIN SELECT RAISE(ABORT, 'REGISTRY_CLAIM_INTENT_REQUIRES_ADMITTED_TASK'); END
-      `);
-      sql.exec(`
-        CREATE TABLE IF NOT EXISTS orchestrator_registry_claim_receipts (
-          admission_id TEXT PRIMARY KEY REFERENCES orchestrator_registry_claim_intents(admission_id) ON DELETE RESTRICT,
-          tenant_id TEXT NOT NULL,
-          environment TEXT NOT NULL CHECK(environment IN ('staging','production')),
-          operation_id TEXT NOT NULL UNIQUE,
-          outbox_id TEXT NOT NULL UNIQUE,
-          attempt_number INTEGER NOT NULL CHECK(attempt_number BETWEEN 1 AND 8),
-          project_id TEXT NOT NULL,
-          task_id TEXT NOT NULL,
-          request_digest TEXT NOT NULL CHECK(length(request_digest)=64 AND request_digest NOT GLOB '*[^0-9a-f]*'),
-          acceptance_receipt_digest TEXT NOT NULL CHECK(length(acceptance_receipt_digest)=64 AND acceptance_receipt_digest NOT GLOB '*[^0-9a-f]*'),
-          lease_ms INTEGER NOT NULL CHECK(lease_ms BETWEEN 1000 AND 300000),
-          claim_request_id TEXT NOT NULL UNIQUE,
-          claim_principal TEXT NOT NULL CHECK(claim_principal='orchestrator-ledger'),
-          claim_generation INTEGER NOT NULL CHECK(claim_generation>0),
-          claim_assertion_jti TEXT NOT NULL UNIQUE,
-          claim_lease_until INTEGER NOT NULL CHECK(claim_lease_until>0),
-          claim_event_id TEXT NOT NULL UNIQUE,
-          audit_event_id TEXT NOT NULL UNIQUE,
-          audit_event_hash TEXT NOT NULL CHECK(length(audit_event_hash)=64 AND audit_event_hash NOT GLOB '*[^0-9a-f]*'),
-          linkage_json TEXT NOT NULL CHECK(json_valid(linkage_json)),
-          linkage_digest TEXT NOT NULL CHECK(length(linkage_digest)=64 AND linkage_digest NOT GLOB '*[^0-9a-f]*'),
-          claimed_at INTEGER NOT NULL CHECK(claimed_at>0)
-        )
-      `);
-      sql.exec(`
-        CREATE TRIGGER IF NOT EXISTS orchestrator_registry_claim_receipts_no_update
-        BEFORE UPDATE ON orchestrator_registry_claim_receipts
-        BEGIN SELECT RAISE(ABORT, 'REGISTRY_CLAIM_RECEIPT_IMMUTABLE'); END
-      `);
-      sql.exec(`
-        CREATE TRIGGER IF NOT EXISTS orchestrator_registry_claim_receipts_no_delete
-        BEFORE DELETE ON orchestrator_registry_claim_receipts
-        BEGIN SELECT RAISE(ABORT, 'REGISTRY_CLAIM_RECEIPT_IMMUTABLE'); END
-      `);
-      sql.exec(`
-        CREATE TRIGGER IF NOT EXISTS orchestrator_registry_claim_receipts_no_replace
-        BEFORE INSERT ON orchestrator_registry_claim_receipts
-        WHEN EXISTS (
-          SELECT 1 FROM orchestrator_registry_claim_receipts
-          WHERE admission_id=NEW.admission_id OR operation_id=NEW.operation_id OR
-                outbox_id=NEW.outbox_id OR claim_request_id=NEW.claim_request_id OR
-                claim_assertion_jti=NEW.claim_assertion_jti OR claim_event_id=NEW.claim_event_id
-        )
-        BEGIN SELECT RAISE(ABORT, 'REGISTRY_CLAIM_RECEIPT_CONFLICT'); END
-      `);
-      sql.exec(`
-        CREATE TRIGGER IF NOT EXISTS orchestrator_registry_claim_receipts_insert_guard
-        BEFORE INSERT ON orchestrator_registry_claim_receipts
-        WHEN NOT EXISTS (
-          SELECT 1 FROM orchestrator_registry_claim_intents i
-          WHERE i.admission_id=NEW.admission_id AND i.tenant_id=NEW.tenant_id AND
-                i.environment=NEW.environment AND i.operation_id=NEW.operation_id AND
-                i.outbox_id=NEW.outbox_id AND i.attempt_number=NEW.attempt_number AND
-                i.project_id=NEW.project_id AND i.task_id=NEW.task_id AND
-                i.request_digest=NEW.request_digest AND
-                i.acceptance_receipt_digest=NEW.acceptance_receipt_digest AND
-                i.lease_ms=NEW.lease_ms AND
-                i.claim_request_id=NEW.claim_request_id
-        ) OR NOT EXISTS (
-          SELECT 1 FROM orchestrator_audit_events a
-          WHERE a.event_id=NEW.audit_event_id AND a.event_hash=NEW.audit_event_hash AND
-                a.task_id=NEW.task_id AND a.tenant_id=NEW.tenant_id AND
-                a.project_id=NEW.project_id AND a.actor_id='orchestrator-ledger' AND
-                a.actor_role='agent' AND a.event_type='REGISTRY_OUTBOX_CLAIMED'
-        )
-        BEGIN SELECT RAISE(ABORT, 'REGISTRY_CLAIM_RECEIPT_REQUIRES_MATCHING_INTENT_AND_AUDIT'); END
-      `);
+      for (const definition of Object.values(REGISTRY_CLAIM_TRIGGER_DEFINITIONS)) {
+        sql.exec(definition);
+      }
       const requiredIntentColumns = [
         "admission_id","tenant_id","environment","operation_id","outbox_id","attempt_number",
         "project_id","task_id","request_digest","acceptance_receipt_digest","lease_ms","claim_request_id","prepared_at",
@@ -2231,14 +2175,9 @@ export class OrchestratorLedger extends DurableObject {
       ];
       const intentColumns = new Set(sql.exec("PRAGMA table_info(orchestrator_registry_claim_intents)").toArray().map(row => row.name));
       const receiptColumns = new Set(sql.exec("PRAGMA table_info(orchestrator_registry_claim_receipts)").toArray().map(row => row.name));
-      const triggerNames = new Set(sql.exec(
-        "SELECT name FROM sqlite_master WHERE type='trigger' AND name IN (" +
-        "'orchestrator_registry_claim_intents_no_update','orchestrator_registry_claim_intents_no_delete','orchestrator_registry_claim_intents_no_replace','orchestrator_registry_claim_intents_insert_guard'," +
-        "'orchestrator_registry_claim_receipts_no_update','orchestrator_registry_claim_receipts_no_delete','orchestrator_registry_claim_receipts_no_replace','orchestrator_registry_claim_receipts_insert_guard')",
-      ).toArray().map(row => row.name));
       if (!requiredIntentColumns.every(name => intentColumns.has(name)) ||
           !requiredReceiptColumns.every(name => receiptColumns.has(name)) ||
-          triggerNames.size !== 8 || !hasExpectedRegistryClaimTriggers(sql)) {
+          !hasExpectedRegistryClaimTriggers(sql)) {
         throw fail("Ledger schema version 30 Registry Claim tables or immutable triggers are incomplete.", "LEDGER_SCHEMA_CORRUPT");
       }
       sql.exec(

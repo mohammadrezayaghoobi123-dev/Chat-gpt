@@ -13,7 +13,8 @@ import {
 const WORKER_KEYS = JSON.stringify({ test: "f".repeat(64) });
 
 async function makeAdmissionFixture({ suffix = crypto.randomUUID(), taskId, tenantId, projectId,
-  idempotencyKey, inputHash, admissionId, jti, action = "task.create", resourceDigest } = {}) {
+  idempotencyKey, inputHash, admissionId, jti, action = "task.create", resourceDigest,
+  registryLinkageDigest } = {}) {
   const now = Date.now();
   const issuedAt = Math.floor(now / 1000);
   const privateKeyPair = await crypto.subtle.generateKey(
@@ -62,6 +63,7 @@ async function makeAdmissionFixture({ suffix = crypto.randomUUID(), taskId, tena
     policyDecisionId: "policy-decision-" + suffix,
     ...(action ? { action, resourceDigest: resourceDigest ?? taskDigest } : {}),
     admissionId: admissionId ?? "admission-" + suffix,
+    ...(registryLinkageDigest !== undefined ? { registryLinkageDigest } : {}),
     signerKeysetVersion: 1,
     jti: jti ?? "admission-jti-" + crypto.randomUUID(),
     issuedAt,
@@ -499,6 +501,40 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
         "DELETE FROM orchestrator_task_admission_receipts WHERE admission_id = ?",
         fixture.claims.admissionId,
       )).toThrow();
+    });
+  });
+
+  it("persists the verified Registry linkage digest in the immutable Task Admission Receipt and admitted event", async () => {
+    const registryLinkageDigest = "d".repeat(64);
+    const fixture = await makeAdmissionFixture({ registryLinkageDigest });
+    const ledger = ledgerFor("admission-registry-linkage-" + crypto.randomUUID());
+    await runInDurableObject(ledger, async instance => {
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
+      const result = await createTask(instance, fixture);
+      expect(result).toMatchObject({
+        created: true,
+        admissionReceipt: { registryLinkageDigest },
+        outbox: { enqueued: true, event: { eventType: "task.admitted" } },
+      });
+      const receipt = instance.ctx.storage.sql.exec(
+        "SELECT registry_linkage_digest FROM orchestrator_task_admission_receipts WHERE admission_id = ?",
+        fixture.claims.admissionId,
+      ).one();
+      expect(receipt.registry_linkage_digest).toBe(registryLinkageDigest);
+      const outbox = instance.ctx.storage.sql.exec(
+        "SELECT payload_json FROM orchestrator_outbox_events WHERE task_id = ? AND event_type = 'task.admitted'",
+        fixture.task.taskId,
+      ).one();
+      expect(JSON.parse(outbox.payload_json).registryLinkageDigest).toBe(registryLinkageDigest);
+      expect(() => instance.ctx.storage.sql.exec(
+        "UPDATE orchestrator_task_admission_receipts SET registry_linkage_digest = ? WHERE admission_id = ?",
+        "e".repeat(64), fixture.claims.admissionId,
+      )).toThrow();
+      const replay = await createTask(instance, fixture, { now: Date.now() });
+      expect(replay).toMatchObject({
+        created: false, replay: true, admissionReceipt: { registryLinkageDigest },
+      });
     });
   });
 
@@ -966,7 +1002,9 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
       sql.exec("DROP TRIGGER orchestrator_task_admission_receipts_no_delete");
       sql.exec("ALTER TABLE orchestrator_task_admission_receipts DROP COLUMN action");
       sql.exec("ALTER TABLE orchestrator_task_admission_receipts DROP COLUMN resource_digest");
+      sql.exec("ALTER TABLE orchestrator_task_admission_receipts DROP COLUMN registry_linkage_digest");
       sql.exec("DELETE FROM orchestrator_schema_migrations WHERE version = 16");
+      sql.exec("DELETE FROM orchestrator_schema_migrations WHERE version = 32");
 
       sql.exec(
         "INSERT INTO orchestrator_task_admission_receipts (" +
@@ -987,11 +1025,12 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
       instance.ensureSchema();
 
       const migrated = sql.exec(
-        "SELECT action, resource_digest FROM orchestrator_task_admission_receipts WHERE task_id = ?",
+        "SELECT action, resource_digest, registry_linkage_digest FROM orchestrator_task_admission_receipts WHERE task_id = ?",
         taskId,
       ).one();
-      expect(migrated).toEqual({ action: "", resource_digest: "" });
-      expect(instance.ping().schemaVersion).toBe(31);
+      expect(migrated).toEqual({ action: "", resource_digest: "", registry_linkage_digest: null });
+      expect(instance.ping().schemaVersion).toBe(32);
+      expect(instance.ping().storage.taskAdmissionReceiptIntegrity).toBe(true);
       expect(sql.exec(
         "SELECT COUNT(*) AS count FROM orchestrator_schema_migrations WHERE version = 16",
       ).one().count).toBe(1);

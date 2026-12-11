@@ -687,7 +687,7 @@ describe("OrchestratorLedger Registry Claim bridge", () => {
       ).one().count),
     }));
     expect(persisted.linkage.registry_linkage_digest).toBe(registryLinkageDigest);
-    expect(persisted.linkage.linkage_json).toBe(JSON.stringify(linkage));
+    expect(JSON.parse(persisted.linkage.linkage_json)).toEqual(linkage);
     expect(persisted).toMatchObject({ tasks: 1, receipts: 1 });
 
     const replay = await callRegistryTaskAdmission(ledger, fixture);

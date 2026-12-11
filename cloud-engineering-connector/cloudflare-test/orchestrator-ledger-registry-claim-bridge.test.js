@@ -147,7 +147,7 @@ async function setupLedger(name, candidate = candidateBase, options = {}) {
       },
       get: () => ({
         listPendingPermitAdmissions: async request => {
-          expect(request.limit).toBe(10);
+          expect([10, 100]).toContain(request.limit);
           if (request.taskScope !== undefined) {
             expect(request.taskScope).toEqual(options.expectedTaskScope ?? {
               tenantId: candidate.tenantId,
@@ -161,7 +161,8 @@ async function setupLedger(name, candidate = candidateBase, options = {}) {
             (candidate.tenantId === request.taskScope.tenantId &&
              candidate.projectId === request.taskScope.projectId &&
              candidate.taskId === request.taskScope.taskId);
-          const admissions = options.unfilteredRegistry || matchesScope ? [candidate] : [];
+          const admissions = options.emptyRegistry ? [] :
+            (options.unfilteredRegistry || matchesScope ? [candidate] : []);
           return {
             found: true, environment: "staging",
             admissions: [...admissions, ...(options.extraCandidates ?? [])],
@@ -251,7 +252,7 @@ async function tamperPersistedEvidence(ledger, tableName, updateSql, ...params) 
 
 describe("OrchestratorLedger Registry Claim bridge", () => {
   it("returns an unbound Registry context when the task has no Ledger Claim", async () => {
-    const { ledger } = await setupLedger("registry-context-unbound");
+    const { ledger } = await setupLedger("registry-context-unbound", candidateBase, { emptyRegistry: true });
     const context = await ledger.getTaskRegistryAdmissionContext({
       tenantId: candidateBase.tenantId,
       projectId: candidateBase.projectId,
@@ -283,6 +284,22 @@ describe("OrchestratorLedger Registry Claim bridge", () => {
       registryBound: true,
       admissionId: candidateBase.admissionId,
       registryLinkageDigest: claim.admissions[0].registryLinkageDigest,
+    });
+  });
+
+  it("does not treat a pending TenantRegistry root as a non-Registry task before Ledger Claim creation", async () => {
+    const { ledger } = await setupLedger("registry-context-root-pending");
+    const context = await ledger.getTaskRegistryAdmissionContext({
+      tenantId: candidateBase.tenantId,
+      projectId: candidateBase.projectId,
+      taskId: candidateBase.taskId,
+    });
+    expect(context).toEqual({
+      found: true,
+      valid: false,
+      registryBound: false,
+      retryable: true,
+      reason: "REGISTRY_CLAIM_PENDING",
     });
   });
 

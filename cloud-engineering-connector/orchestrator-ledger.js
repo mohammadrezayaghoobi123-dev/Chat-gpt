@@ -2497,6 +2497,70 @@ export class OrchestratorLedger extends DurableObject {
       tenantId, projectId, taskId,
     ).toArray();
     if (intents.length === 0 && receipts.length === 0) {
+      const environment = this.env?.TENANT_REGISTRY_ENVIRONMENT;
+      const registryNamespace = this.env?.TENANT_REGISTRY;
+      if (!["staging", "production"].includes(environment) ||
+          !registryNamespace || typeof registryNamespace.idFromName !== "function" ||
+          typeof registryNamespace.get !== "function") {
+        return {
+          found: true, valid: false, registryBound: false,
+          retryable: true, reason: "REGISTRY_DISCOVERY_UNAVAILABLE",
+        };
+      }
+      let page;
+      try {
+        const registry = registryNamespace.get(registryNamespace.idFromName(environment));
+        page = await registry.listPendingPermitAdmissions({
+          limit: 100,
+          taskScope: { tenantId, projectId, taskId },
+        });
+      } catch {
+        return {
+          found: true, valid: false, registryBound: false,
+          retryable: true, reason: "REGISTRY_DISCOVERY_UNAVAILABLE",
+        };
+      }
+      if (!page || page.found !== true || page.environment !== environment ||
+          !Array.isArray(page.admissions) || page.admissions.length > 100 ||
+          !(page.nextCursor === null || (
+            page.nextCursor && Number.isSafeInteger(page.nextCursor.createdAt) &&
+            typeof page.nextCursor.operationId === "string" &&
+            /^op-[a-f0-9]{64}$/.test(page.nextCursor.operationId)
+          ))) {
+        return {
+          found: true, valid: false, registryBound: false,
+          retryable: false, reason: "REGISTRY_DISCOVERY_INVALID",
+        };
+      }
+      if (page.admissions.length > 1 || page.nextCursor !== null) {
+        return {
+          found: true, valid: false, registryBound: false,
+          retryable: false, reason: "REGISTRY_CLAIM_CONTEXT_AMBIGUOUS",
+        };
+      }
+      if (page.admissions.length === 1) {
+        const candidate = page.admissions[0];
+        if (!candidate || candidate.tenantId !== tenantId ||
+            candidate.projectId !== projectId || candidate.taskId !== taskId ||
+            candidate.environment !== environment ||
+            typeof candidate.operationId !== "string" ||
+            !/^op-[a-f0-9]{64}$/.test(candidate.operationId) ||
+            candidate.admissionId !== "pa-" + candidate.operationId.slice(3) ||
+            !Number.isSafeInteger(candidate.attemptNumber) ||
+            candidate.attemptNumber < 1 || candidate.attemptNumber > 8 ||
+            !SHA256.test(candidate.requestDigest ?? "") ||
+            !SHA256.test(candidate.acceptanceReceiptDigest ?? "") ||
+            !Number.isSafeInteger(candidate.createdAt) || candidate.createdAt < 1) {
+          return {
+            found: true, valid: false, registryBound: false,
+            retryable: false, reason: "REGISTRY_DISCOVERY_INVALID",
+          };
+        }
+        return {
+          found: true, valid: false, registryBound: false,
+          retryable: true, reason: "REGISTRY_CLAIM_PENDING",
+        };
+      }
       return { found: false, valid: true, registryBound: false };
     }
     if (intents.length === 1 && receipts.length === 0) {

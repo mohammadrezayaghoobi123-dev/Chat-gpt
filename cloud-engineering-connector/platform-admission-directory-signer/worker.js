@@ -141,6 +141,8 @@ async function authorizeAndSign(body, env) {
     throw Object.assign(new Error("TenantDirectory denied task creation."), { status: 403, code: "PROJECT_ACCESS_DENIED" });
   }
 
+  let computedRegistryLinkageDigest;
+  let registryDirectory;
   if (body.registryLinkage !== undefined || body.reservationAssertion !== undefined ||
       body.expected.registryLinkageDigest !== undefined) {
     if (!body.registryLinkage || typeof body.reservationAssertion !== "string" ||
@@ -150,7 +152,6 @@ async function authorizeAndSign(body, env) {
         body.registryLinkage.admissionId !== body.expected.admissionId) {
       throw Object.assign(new Error("Registry admission reservation scope is incomplete."), { status: 400, code: "REGISTRY_ADMISSION_LINKAGE_REQUIRED" });
     }
-    let computedRegistryLinkageDigest;
     try {
       computedRegistryLinkageDigest = await taskRegistryLinkageDigest(body.registryLinkage);
     } catch {
@@ -163,27 +164,7 @@ async function authorizeAndSign(body, env) {
     if (!directoryNamespace?.get || !directoryNamespace?.idFromName) {
       throw Object.assign(new Error("TenantDirectory reservation binding is unavailable."), { status: 503, code: "TENANT_DIRECTORY_UNAVAILABLE" });
     }
-    let reservation;
-    try {
-      const registryDirectory = directoryNamespace.get(directoryNamespace.idFromName(body.expected.tenantId));
-      reservation = await registryDirectory.reserveRegistryAdmission({
-        assertion: body.reservationAssertion,
-        registryLinkage: body.registryLinkage,
-      });
-    } catch (error) {
-      const code = error?.code ?? "TENANT_DIRECTORY_UNAVAILABLE";
-      const status = code === "AUTHENTICATED_WORKER_REQUIRED" ? 401
-        : code === "REGISTRY_ADMISSION_CLAIM_MISMATCH" || code === "REGISTRY_ADMISSION_CLAIM_EXPIRED" ||
-          code === "REGISTRY_ADMISSION_CLAIM_CHANGED" ? 409
-        : 503;
-      throw Object.assign(new Error("TenantDirectory could not pin the Registry admission claim."), { status, code });
-    }
-    if (!reservation?.reserved || reservation.registryLinkageDigest !== computedRegistryLinkageDigest) {
-      throw Object.assign(new Error("Registry admission reservation is pinned to another admission."), {
-        status: 409,
-        code: reservation?.reason ?? "REGISTRY_ADMISSION_RESERVATION_CONFLICT",
-      });
-    }
+    registryDirectory = directoryNamespace.get(directoryNamespace.idFromName(body.expected.tenantId));
   }
   if (decision.principalId !== body.expected.principalId ||
       decision.tenantId !== body.expected.tenantId ||
@@ -233,7 +214,7 @@ async function authorizeAndSign(body, env) {
   };
   const directoryReceipt = await signReceipt(signingKey.privateJwk, signingKey.activeKid, claims);
   const directoryReceiptDigest = await taskAdmissionProofDigest(directoryReceipt);
-  return {
+  const result = {
     issuer: "tenant-directory",
     keyId: signingKey.activeKid,
     keysetVersion: signingKey.keysetVersion,
@@ -250,6 +231,39 @@ async function authorizeAndSign(body, env) {
     policyRuleResourceDigest: decision.policyRuleResourceDigest,
     expiresAt,
   };
+
+  // The immutable Registry pin is the final fallible operation. All policy
+  // checks, receipt signing, and digest work must complete before it can commit.
+  if (computedRegistryLinkageDigest !== undefined) {
+    if (expiresAt <= Math.floor(Date.now() / 1000)) {
+      throw Object.assign(new Error("Scheduler proof expired before Registry reservation."), {
+        status: 401,
+        code: "SCHEDULER_ASSERTION_EXPIRED",
+      });
+    }
+    let reservation;
+    try {
+      reservation = await registryDirectory.reserveRegistryAdmission({
+        assertion: body.reservationAssertion,
+        registryLinkage: body.registryLinkage,
+      });
+    } catch (error) {
+      const code = error?.code ?? "TENANT_DIRECTORY_UNAVAILABLE";
+      const status = code === "AUTHENTICATED_WORKER_REQUIRED" ? 401
+        : code === "REGISTRY_ADMISSION_CLAIM_MISMATCH" || code === "REGISTRY_ADMISSION_CLAIM_EXPIRED" ||
+          code === "REGISTRY_ADMISSION_CLAIM_CHANGED" ? 409
+        : 503;
+      throw Object.assign(new Error("TenantDirectory could not pin the Registry admission claim."), { status, code });
+    }
+    if (!reservation?.reserved || reservation.registryLinkageDigest !== computedRegistryLinkageDigest) {
+      throw Object.assign(new Error("Registry admission reservation is pinned to another admission."), {
+        status: 409,
+        code: reservation?.reason ?? "REGISTRY_ADMISSION_RESERVATION_CONFLICT",
+      });
+    }
+  }
+
+  return result;
 }
 
 export default {

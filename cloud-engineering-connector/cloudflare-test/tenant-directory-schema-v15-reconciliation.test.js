@@ -739,4 +739,46 @@ describe("TenantDirectory schema v15 reconciliation", () => {
     expect(legacyClaim.snapshots[1].snapshot_json).toContain('"lease_until":null');
     expect(legacyClaim.snapshots[1].snapshot_json).toContain('"claim_assertion_jti":"claim-jti-legacy-631"');
   });
+
+  it("accepts schema v17 on restart and preserves immutable Registry admission reservation guards", async () => {
+    const stub = await directoryFor("tenant-v17-restart-integrity");
+    const before = await schemaState(stub);
+    expect(before.version).toBe(17);
+
+    const reservationBefore = await runInDurableObject(stub, instance => ({
+      columns: instance.ctx.storage.sql.exec(
+        "PRAGMA table_info(tenant_directory_registry_admission_reservations)",
+      ).toArray().map(row => row.name),
+      triggers: instance.ctx.storage.sql.exec(
+        "SELECT name FROM sqlite_master WHERE type='trigger' AND name IN (" +
+        "'tenant_directory_registry_admission_reservations_no_update'," +
+        "'tenant_directory_registry_admission_reservations_no_delete'," +
+        "'tenant_directory_registry_admission_reservations_no_replace'," +
+        "'tenant_directory_registry_admission_reservations_insert_guard') ORDER BY name",
+      ).toArray().map(row => row.name),
+    }));
+    expect(reservationBefore.columns).toEqual(expect.arrayContaining([
+      "admission_id",
+      "registry_linkage_digest",
+      "linkage_json",
+    ]));
+    expect(reservationBefore.triggers).toHaveLength(4);
+
+    await runInDurableObject(stub, instance => instance.ensureSchema());
+
+    expect(await schemaState(stub)).toEqual(before);
+    const reservationAfter = await runInDurableObject(stub, instance => ({
+      columns: instance.ctx.storage.sql.exec(
+        "PRAGMA table_info(tenant_directory_registry_admission_reservations)",
+      ).toArray().map(row => row.name),
+      triggers: instance.ctx.storage.sql.exec(
+        "SELECT name FROM sqlite_master WHERE type='trigger' AND name IN (" +
+        "'tenant_directory_registry_admission_reservations_no_update'," +
+        "'tenant_directory_registry_admission_reservations_no_delete'," +
+        "'tenant_directory_registry_admission_reservations_no_replace'," +
+        "'tenant_directory_registry_admission_reservations_insert_guard') ORDER BY name",
+      ).toArray().map(row => row.name),
+    }));
+    expect(reservationAfter).toEqual(reservationBefore);
+  });
 });

@@ -278,6 +278,165 @@ function registryClaimAuditHashPayload({ eventId, taskId, eventType, details, oc
   };
 }
 
+async function verifyLedgerRegistryClaimReceipt(sql, admission, task) {
+  const admissionId = admission?.admissionId;
+  if (typeof admissionId !== "string" || !IDENTIFIER.test(admissionId)) return false;
+  const intent = sql.exec(
+    "SELECT * FROM orchestrator_registry_claim_intents WHERE admission_id=?",
+    admissionId,
+  ).toArray()[0] ?? null;
+  const receipt = sql.exec(
+    "SELECT * FROM orchestrator_registry_claim_receipts WHERE admission_id=?",
+    admissionId,
+  ).toArray()[0] ?? null;
+
+  // A Registry Claim for this Admission ID cannot be silently downgraded to a
+  // non-Registry Task Admission by omitting the digest from the signed Grant.
+  if (admission.registryLinkageDigest === undefined) return !intent && !receipt;
+  const expectedDigest = admission.registryLinkageDigest;
+  if (!SHA256.test(expectedDigest) || !intent || !receipt ||
+      !hasExpectedRegistryClaimTriggers(sql)) return false;
+
+  let linkage;
+  try {
+    linkage = JSON.parse(receipt.linkage_json);
+  } catch {
+    return false;
+  }
+  const linkageKeys = [
+    "admissionId", "attemptNumber", "claimAssertionJti", "claimGeneration",
+    "claimLeaseUntil", "claimPrincipal", "claimRequestId", "environment",
+    "linkageVersion", "operationId", "outboxId", "projectId",
+    "registryAcceptanceReceiptDigest", "registryOperationDigest", "taskId", "tenantId",
+  ].sort();
+  if (!linkage || typeof linkage !== "object" || Array.isArray(linkage) ||
+      Object.keys(linkage).sort().join("\\0") !== linkageKeys.join("\\0") ||
+      canonicalJson(linkage) !== receipt.linkage_json) return false;
+
+  let linkageDigest;
+  try {
+    linkageDigest = await taskRegistryLinkageDigest(linkage);
+  } catch {
+    return false;
+  }
+  if (linkageDigest !== expectedDigest || receipt.linkage_digest !== expectedDigest) return false;
+
+  const scopeMatches = Boolean(
+    linkage.admissionId === admissionId &&
+    linkage.tenantId === task.tenantId &&
+    linkage.projectId === task.projectId &&
+    linkage.taskId === task.taskId &&
+    linkage.linkageVersion === 1 &&
+    linkage.environment === intent.environment &&
+    (linkage.environment === "staging" || linkage.environment === "production") &&
+    /^op-[a-f0-9]{64}$/.test(linkage.operationId ?? "") &&
+    typeof linkage.outboxId === "string" && IDENTIFIER.test(linkage.outboxId) &&
+    Number.isSafeInteger(linkage.attemptNumber) && linkage.attemptNumber >= 1 && linkage.attemptNumber <= 8 &&
+    SHA256.test(linkage.registryOperationDigest ?? "") &&
+    SHA256.test(linkage.registryAcceptanceReceiptDigest ?? "") &&
+    linkage.claimPrincipal === "orchestrator-ledger" &&
+    typeof linkage.claimRequestId === "string" && IDENTIFIER.test(linkage.claimRequestId) &&
+    Number.isSafeInteger(linkage.claimGeneration) && linkage.claimGeneration >= 1 &&
+    typeof linkage.claimAssertionJti === "string" && IDENTIFIER.test(linkage.claimAssertionJti) &&
+    Number.isSafeInteger(linkage.claimLeaseUntil) && linkage.claimLeaseUntil >= 1
+  );
+  const intentMatches = Boolean(
+    intent.admission_id === admissionId &&
+    intent.tenant_id === task.tenantId &&
+    intent.project_id === task.projectId &&
+    intent.task_id === task.taskId &&
+    intent.environment === linkage.environment &&
+    intent.operation_id === linkage.operationId &&
+    intent.outbox_id === linkage.outboxId &&
+    Number(intent.attempt_number) === linkage.attemptNumber &&
+    intent.request_digest === linkage.registryOperationDigest &&
+    intent.acceptance_receipt_digest === linkage.registryAcceptanceReceiptDigest &&
+    intent.claim_request_id === linkage.claimRequestId &&
+    Number.isSafeInteger(Number(intent.lease_ms)) &&
+    Number(intent.lease_ms) >= 1000 && Number(intent.lease_ms) <= 300000 &&
+    Number.isSafeInteger(Number(intent.prepared_at)) && Number(intent.prepared_at) >= 1
+  );
+  const receiptMatches = Boolean(
+    receipt.admission_id === admissionId &&
+    receipt.tenant_id === task.tenantId &&
+    receipt.project_id === task.projectId &&
+    receipt.task_id === task.taskId &&
+    receipt.environment === linkage.environment &&
+    receipt.operation_id === linkage.operationId &&
+    receipt.outbox_id === linkage.outboxId &&
+    Number(receipt.attempt_number) === linkage.attemptNumber &&
+    receipt.request_digest === linkage.registryOperationDigest &&
+    receipt.acceptance_receipt_digest === linkage.registryAcceptanceReceiptDigest &&
+    receipt.claim_request_id === linkage.claimRequestId &&
+    receipt.claim_principal === linkage.claimPrincipal &&
+    Number(receipt.lease_ms) === Number(intent.lease_ms) &&
+    Number(receipt.claim_generation) === linkage.claimGeneration &&
+    receipt.claim_assertion_jti === linkage.claimAssertionJti &&
+    Number(receipt.claim_lease_until) === linkage.claimLeaseUntil &&
+    typeof receipt.claim_event_id === "string" && IDENTIFIER.test(receipt.claim_event_id) &&
+    typeof receipt.audit_event_id === "string" && IDENTIFIER.test(receipt.audit_event_id) &&
+    SHA256.test(receipt.audit_event_hash ?? "") &&
+    Number.isSafeInteger(Number(receipt.claimed_at)) &&
+    Number(receipt.claimed_at) >= Number(intent.prepared_at)
+  );
+  if (!scopeMatches || !intentMatches || !receiptMatches) return false;
+
+  const audit = sql.exec(
+    "SELECT * FROM orchestrator_audit_events WHERE event_id=? AND tenant_id=? AND project_id=?",
+    receipt.audit_event_id, task.tenantId, task.projectId,
+  ).toArray()[0] ?? null;
+  if (!audit || audit.task_id !== task.taskId ||
+      audit.actor_id !== "orchestrator-ledger" || audit.actor_role !== "agent" ||
+      audit.event_type !== "REGISTRY_OUTBOX_CLAIMED" ||
+      Number(audit.created_at) !== Number(receipt.claimed_at) ||
+      audit.event_hash !== receipt.audit_event_hash ||
+      !(audit.previous_hash === null || SHA256.test(audit.previous_hash))) return false;
+
+  const expectedAuditDetails = registryClaimAuditDetails({
+    admissionId,
+    attemptNumber: linkage.attemptNumber,
+    leaseMs: Number(intent.lease_ms),
+    claimAssertionJti: linkage.claimAssertionJti,
+    claimEventId: receipt.claim_event_id,
+    claimGeneration: linkage.claimGeneration,
+    claimLeaseUntil: linkage.claimLeaseUntil,
+    claimRequestId: linkage.claimRequestId,
+    environment: linkage.environment,
+    operationId: linkage.operationId,
+    outboxId: linkage.outboxId,
+    registryAcceptanceReceiptDigest: linkage.registryAcceptanceReceiptDigest,
+    registryLinkageDigest: expectedDigest,
+    registryOperationDigest: linkage.registryOperationDigest,
+    tenantId: task.tenantId,
+    projectId: task.projectId,
+    taskId: task.taskId,
+  });
+  let storedAuditDetails;
+  try {
+    storedAuditDetails = JSON.parse(audit.details_json);
+  } catch {
+    return false;
+  }
+  if (canonicalJson(storedAuditDetails) !== audit.details_json ||
+      canonicalJson(storedAuditDetails) !== canonicalJson(expectedAuditDetails)) return false;
+
+  let recomputedAuditHash;
+  try {
+    recomputedAuditHash = await sha256Canonical(registryClaimAuditHashPayload({
+      eventId: receipt.audit_event_id,
+      taskId: task.taskId,
+      eventType: audit.event_type,
+      details: expectedAuditDetails,
+      occurredAt: Number(audit.created_at),
+      previousHash: audit.previous_hash,
+    }));
+  } catch {
+    return false;
+  }
+  return recomputedAuditHash === receipt.audit_event_hash &&
+    recomputedAuditHash === audit.event_hash;
+}
+
 function parseJson(value, field) {
   try {
     return JSON.parse(value);
@@ -3431,9 +3590,17 @@ export class OrchestratorLedger extends DurableObject {
         },
         admissionKeysetPolicy,
       );
+      if (!await verifyLedgerRegistryClaimReceipt(
+        this.ctx.storage.sql, verifiedAdmission, normalizedTask,
+      )) {
+        throw fail(
+          "Task Admission Registry digest does not match the immutable Ledger Registry Claim receipt.",
+          "TASK_ADMISSION_INVALID",
+        );
+      }
       // Advance durable trust state only after the Grant's signature and all
-      // caller-bound claims have been verified. Invalid bearer material must
-      // never mutate the trusted keyset high-water mark.
+      // caller-bound claims and Registry Claim provenance have been verified.
+      // Invalid bearer material must never mutate the trusted keyset high-water mark.
       const keysetObserved = this.ctx.storage.transactionSync(() =>
         observeAdmissionKeysetHighWater(
           this.ctx.storage.sql,
@@ -3470,6 +3637,30 @@ export class OrchestratorLedger extends DurableObject {
 
     const sql = this.ctx.storage.sql;
     return this.ctx.storage.transactionSync(() => {
+      const registryIntent = sql.exec(
+        "SELECT * FROM orchestrator_registry_claim_intents WHERE admission_id=?",
+        verifiedAdmission.admissionId,
+      ).toArray()[0] ?? null;
+      const registryReceipt = sql.exec(
+        "SELECT * FROM orchestrator_registry_claim_receipts WHERE admission_id=?",
+        verifiedAdmission.admissionId,
+      ).toArray()[0] ?? null;
+      if (verifiedAdmission.registryLinkageDigest === undefined) {
+        if (registryIntent || registryReceipt) {
+          return { created: false, reason: "TASK_ADMISSION_INVALID" };
+        }
+      } else if (!hasExpectedRegistryClaimTriggers(sql) ||
+          !registryIntent || !registryReceipt ||
+          registryReceipt.linkage_digest !== verifiedAdmission.registryLinkageDigest ||
+          registryIntent.tenant_id !== normalizedTask.tenantId ||
+          registryIntent.project_id !== normalizedTask.projectId ||
+          registryIntent.task_id !== normalizedTask.taskId ||
+          registryReceipt.tenant_id !== normalizedTask.tenantId ||
+          registryReceipt.project_id !== normalizedTask.projectId ||
+          registryReceipt.task_id !== normalizedTask.taskId) {
+        return { created: false, reason: "TASK_ADMISSION_INVALID" };
+      }
+
       // Re-sample the Durable Object wall clock inside the commit boundary.
       // The request timestamp and asynchronous crypto time cannot authorize a
       // grant that expires before this transaction commits.

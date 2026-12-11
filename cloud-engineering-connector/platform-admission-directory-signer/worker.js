@@ -237,6 +237,9 @@ function validateRegistryReservationBody(body) {
       throw registryFailure(400, "INVALID_REGISTRY_RESERVATION_REQUEST", "Registry reservation task identifiers are invalid.");
     }
   }
+  if (body.expected.action !== "task.create") {
+    throw registryFailure(400, "INVALID_REGISTRY_RESERVATION_REQUEST", "Registry reservation is restricted to task creation admissions.");
+  }
   for (const key of ["taskDigest", "resourceDigest", "idempotencyKeyDigest", "inputHash", "registryLinkageDigest"]) {
     if (typeof body.expected[key] !== "string" || !SHA256.test(body.expected[key])) {
       throw registryFailure(400, "INVALID_REGISTRY_RESERVATION_REQUEST", "Registry reservation task digests are invalid.");
@@ -289,13 +292,18 @@ function loadRegistryReservationSigningKey(env, nowMs) {
       !/^[A-Za-z0-9_-]{43}$/.test(privateJwk.x ?? "") || !/^[A-Za-z0-9_-]{43}$/.test(privateJwk.d ?? "")) {
     throw registryFailure(503, "REGISTRY_RESERVATION_SIGNER_NOT_CONFIGURED", "Registry reservation private key material is invalid.");
   }
-  try {
-    const existingKeys = JSON.parse(env?.PLATFORM_ADMISSION_DIRECTORY_PRIVATE_KEYS ?? "{}");
-    if (isRecord(existingKeys) && Object.values(existingKeys).some(key => key?.x === privateJwk.x)) {
-      throw registryFailure(503, "REGISTRY_RESERVATION_SIGNER_KEY_REUSE", "Registry reservation signing key must be independent from the policy receipt key.");
+  for (const keysetName of [
+    "PLATFORM_ADMISSION_DIRECTORY_PRIVATE_KEYS",
+    "PLATFORM_ADMISSION_SCHEDULER_PUBLIC_KEYS",
+  ]) {
+    try {
+      const existingKeys = JSON.parse(env?.[keysetName] ?? "{}");
+      if (isRecord(existingKeys) && Object.values(existingKeys).some(key => key?.x === privateJwk.x)) {
+        throw registryFailure(503, "REGISTRY_RESERVATION_SIGNER_KEY_REUSE", "Registry reservation signing key must be independent from Scheduler and Directory policy keys.");
+      }
+    } catch (error) {
+      if (error?.code === "REGISTRY_RESERVATION_SIGNER_KEY_REUSE") throw error;
     }
-  } catch (error) {
-    if (error?.code === "REGISTRY_RESERVATION_SIGNER_KEY_REUSE") throw error;
   }
   return { activeKid, privateJwk, keysetVersion: Number(env.PLATFORM_ADMISSION_REGISTRY_RESERVATION_KEYSET_VERSION) };
 }
@@ -467,8 +475,12 @@ async function reserveRegistryAdmission(body, env) {
   }
   if (!reserved || reserved.reserved !== true || reserved.admissionId !== expected.admissionId ||
       reserved.operationId !== context.operationId || reserved.outboxId !== context.outboxId ||
+      reserved.attemptNumber !== context.attemptNumber ||
+      reserved.registryOperationDigest !== context.registryOperationDigest ||
       reserved.registryAcceptanceReceiptDigest !== acceptanceReceiptDigest ||
-      reserved.registryLinkageDigest !== registryLinkageDigest) {
+      reserved.registryLinkageDigest !== registryLinkageDigest ||
+      reserved.claimRequestId !== context.claimRequestId ||
+      reserved.claimGeneration !== context.claimGeneration) {
     throw registryFailure(503, "TENANT_DIRECTORY_RESERVATION_UNCONFIRMED", "TenantDirectory reservation persistence could not be confirmed.");
   }
   return {

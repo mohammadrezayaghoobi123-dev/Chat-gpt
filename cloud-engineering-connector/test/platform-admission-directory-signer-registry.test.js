@@ -230,8 +230,12 @@ async function makeFixture({ expiredLease = false, contextValid = true, receiptT
         admissionId: expected.admissionId,
         operationId: OPERATION_ID,
         outboxId: OUTBOX_ID,
+        attemptNumber: 1,
+        registryOperationDigest: REGISTRY_OPERATION_DIGEST,
         registryAcceptanceReceiptDigest: claims.registryAcceptanceReceiptDigest,
         registryLinkageDigest: claims.registryLinkageDigest,
+        claimRequestId: context.claimRequestId,
+        claimGeneration: context.claimGeneration,
       };
     },
   };

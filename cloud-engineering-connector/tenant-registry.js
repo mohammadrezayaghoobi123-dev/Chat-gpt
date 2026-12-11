@@ -1842,10 +1842,10 @@ export class TenantRegistry extends DurableObject {
   }
 
   async listPendingPermitAdmissions(input = {}) {
-    const expectedKeys = ["cursor", "limit"];
-    const actualKeys = Object.keys(input ?? {}).sort();
-    if (actualKeys.length !== expectedKeys.length ||
-        actualKeys.some((key, index) => key !== expectedKeys[index])) {
+    const allowedKeys = new Set(["cursor", "limit"]);
+    const actualKeys = Object.keys(input ?? {});
+    if (!input || typeof input !== "object" || Array.isArray(input) ||
+        actualKeys.some(key => !allowedKeys.has(key))) {
       throw Object.assign(new Error("Tenant Registry pending admission discovery request rejected."), {
         code: "TENANT_REGISTRY_REQUEST_REJECTED",
       });
@@ -1945,7 +1945,7 @@ export class TenantRegistry extends DurableObject {
           acceptance.environment !== environment ||
           acceptance.operationId !== root.operation_id ||
           acceptance.tenantId !== root.tenant_id ||
-          acceptance.requestDigest !== root.request_digest ||
+          acceptance.registryOperationDigest !== root.request_digest ||
           acceptance.operationType !== root.operation_type ||
           acceptance.projectId !== root.project_id ||
           acceptance.taskId !== root.task_id ||

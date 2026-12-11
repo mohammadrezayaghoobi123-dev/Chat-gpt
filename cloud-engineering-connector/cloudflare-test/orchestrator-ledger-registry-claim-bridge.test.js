@@ -199,6 +199,21 @@ async function setupLedger(name, candidate = candidateBase, options = {}) {
   return { ledger, harness };
 }
 
+async function tamperPersistedEvidence(ledger, tableName, updateSql, ...params) {
+  await runInDurableObject(ledger, instance => {
+    const sql = instance.ctx.storage.sql;
+    const triggers = sql.exec(
+      "SELECT name FROM sqlite_master WHERE type='trigger' AND tbl_name=?",
+      tableName,
+    ).toArray();
+    for (const trigger of triggers) {
+      const safeName = String(trigger.name).replace(/"/g, '""');
+      sql.exec('DROP TRIGGER IF EXISTS "' + safeName + '"');
+    }
+    sql.exec(updateSql, ...params);
+  });
+}
+
 describe("OrchestratorLedger Registry Claim bridge", () => {
   it("acquires the Directory Outbox Claim under Ledger authority and persists the exact linkage", async () => {
     const { ledger, harness } = await setupLedger("registry-claim-bridge-success");
@@ -458,6 +473,84 @@ describe("OrchestratorLedger Registry Claim bridge", () => {
       ).one().count),
     }));
     expect(countsAfterRetry).toEqual(persisted);
+  });
+
+  it("fails closed when persisted linkage JSON is tampered after commit", async () => {
+    const { ledger, harness } = await setupLedger("registry-claim-bridge-tampered-linkage");
+    const first = await ledger.claimPendingRegistryAdmissions({ limit: 10, leaseMs: 120000 });
+    expect(first).toMatchObject({ found: true, claimed: 1, rejected: 0 });
+    await tamperPersistedEvidence(
+      ledger,
+      "orchestrator_registry_claim_receipts",
+      "UPDATE orchestrator_registry_claim_receipts SET linkage_json=? WHERE admission_id=?",
+      "{}",
+      candidateBase.admissionId,
+    );
+    const stored = await runInDurableObject(ledger, instance => instance.ctx.storage.sql.exec(
+      "SELECT linkage_json FROM orchestrator_registry_claim_receipts WHERE admission_id=?",
+      candidateBase.admissionId,
+    ).one().linkage_json);
+    expect(stored).toBe("{}");
+    const contextReads = harness.contextCalls;
+    const replay = await ledger.claimPendingRegistryAdmissions({ limit: 10, leaseMs: 120000 });
+    expect(replay).toMatchObject({ found: true, claimed: 0, rejected: 1 });
+    expect(replay.rejectedAdmissions).toEqual([
+      { admissionId: candidateBase.admissionId, reason: "LEDGER_REGISTRY_CLAIM_RECEIPT_CONFLICT" },
+    ]);
+    expect(harness.claimCalls).toBe(1);
+    expect(harness.contextCalls).toBe(contextReads);
+  });
+
+  it("fails closed when the persisted Audit event hash is tampered after commit", async () => {
+    const { ledger, harness } = await setupLedger("registry-claim-bridge-tampered-audit-hash");
+    const first = await ledger.claimPendingRegistryAdmissions({ limit: 10, leaseMs: 120000 });
+    expect(first).toMatchObject({ found: true, claimed: 1, rejected: 0 });
+    await tamperPersistedEvidence(
+      ledger,
+      "orchestrator_audit_events",
+      "UPDATE orchestrator_audit_events SET event_hash=? WHERE event_id=(SELECT audit_event_id FROM orchestrator_registry_claim_receipts WHERE admission_id=?)",
+      "0".repeat(64),
+      candidateBase.admissionId,
+    );
+    const stored = await runInDurableObject(ledger, instance => instance.ctx.storage.sql.exec(
+      "SELECT a.event_hash FROM orchestrator_audit_events a INNER JOIN orchestrator_registry_claim_receipts r ON r.audit_event_id=a.event_id WHERE r.admission_id=?",
+      candidateBase.admissionId,
+    ).one().event_hash);
+    expect(stored).toBe("0".repeat(64));
+    const contextReads = harness.contextCalls;
+    const replay = await ledger.claimPendingRegistryAdmissions({ limit: 10, leaseMs: 120000 });
+    expect(replay).toMatchObject({ found: true, claimed: 0, rejected: 1 });
+    expect(replay.rejectedAdmissions).toEqual([
+      { admissionId: candidateBase.admissionId, reason: "LEDGER_REGISTRY_CLAIM_RECEIPT_CONFLICT" },
+    ]);
+    expect(harness.claimCalls).toBe(1);
+    expect(harness.contextCalls).toBe(contextReads);
+  });
+
+  it("fails closed when persisted Audit details are substituted after commit", async () => {
+    const { ledger, harness } = await setupLedger("registry-claim-bridge-tampered-audit-details");
+    const first = await ledger.claimPendingRegistryAdmissions({ limit: 10, leaseMs: 120000 });
+    expect(first).toMatchObject({ found: true, claimed: 1, rejected: 0 });
+    await tamperPersistedEvidence(
+      ledger,
+      "orchestrator_audit_events",
+      "UPDATE orchestrator_audit_events SET details_json=? WHERE event_id=(SELECT audit_event_id FROM orchestrator_registry_claim_receipts WHERE admission_id=?)",
+      "{}",
+      candidateBase.admissionId,
+    );
+    const stored = await runInDurableObject(ledger, instance => instance.ctx.storage.sql.exec(
+      "SELECT a.details_json FROM orchestrator_audit_events a INNER JOIN orchestrator_registry_claim_receipts r ON r.audit_event_id=a.event_id WHERE r.admission_id=?",
+      candidateBase.admissionId,
+    ).one().details_json);
+    expect(stored).toBe("{}");
+    const contextReads = harness.contextCalls;
+    const replay = await ledger.claimPendingRegistryAdmissions({ limit: 10, leaseMs: 120000 });
+    expect(replay).toMatchObject({ found: true, claimed: 0, rejected: 1 });
+    expect(replay.rejectedAdmissions).toEqual([
+      { admissionId: candidateBase.admissionId, reason: "LEDGER_REGISTRY_CLAIM_RECEIPT_CONFLICT" },
+    ]);
+    expect(harness.claimCalls).toBe(1);
+    expect(harness.contextCalls).toBe(contextReads);
   });
 
 });

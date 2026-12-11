@@ -6,6 +6,19 @@ async function directoryFor(tenantId) {
   return env.TENANT_DIRECTORY.get(env.TENANT_DIRECTORY.idFromName(tenantId));
 }
 
+function dropRegistryAdmissionReservationV17(sql) {
+  for (const trigger of [
+    "tenant_directory_registry_admission_reservations_no_update",
+    "tenant_directory_registry_admission_reservations_no_delete",
+    "tenant_directory_registry_admission_reservations_no_replace",
+    "tenant_directory_registry_admission_reservations_insert_guard",
+  ]) {
+    sql.exec("DROP TRIGGER IF EXISTS " + trigger);
+  }
+  sql.exec("DROP TABLE IF EXISTS tenant_directory_registry_admission_reservations");
+  sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version=17");
+}
+
 async function expectSchemaCorruptAfterMutation(tenantId, mutation) {
   const stub = await directoryFor(tenantId);
   await runInDurableObject(stub, instance => mutation(instance.ctx.storage.sql));
@@ -78,6 +91,7 @@ describe("TenantDirectory schema v15 reconciliation", () => {
     const stub = await directoryFor("tenant-v13-lease-prequarantine-snapshot");
     await runInDurableObject(stub, instance => {
       const sql = instance.ctx.storage.sql;
+      dropRegistryAdmissionReservationV17(sql);
       sql.exec(
         "INSERT INTO tenant_directory_registry_operations(" +
         "operation_id, tenant_id, environment, operation_type, scheduler_namespace, scheduled_window, " +
@@ -206,6 +220,7 @@ describe("TenantDirectory schema v15 reconciliation", () => {
     // the audited PR #618 v14 layout explicitly, then remove the v15/v16 markers.
     await runInDurableObject(stub, instance => {
       const sql = instance.ctx.storage.sql;
+      dropRegistryAdmissionReservationV17(sql);
       sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_operation_outbox_update_guard");
       sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_operation_claim_events_insert_guard");
       sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_operation_claim_events_no_replace");
@@ -445,6 +460,7 @@ describe("TenantDirectory schema v15 reconciliation", () => {
     const stub = await directoryFor("tenant-v15-unknown-mixed-shape");
     await runInDurableObject(stub, instance => {
       const sql = instance.ctx.storage.sql;
+      dropRegistryAdmissionReservationV17(sql);
       // This hybrid combines PR #618's persisted principal with PR #631's
       // outbox digest/JTI, but has no append-only event table. It matches
       // neither audited v14 contract and must fail closed before DDL.
@@ -482,6 +498,7 @@ describe("TenantDirectory schema v15 reconciliation", () => {
     const stub = await directoryFor("tenant-v15-631-shape");
     await runInDurableObject(stub, instance => {
       const sql = instance.ctx.storage.sql;
+      dropRegistryAdmissionReservationV17(sql);
       // Reconstruct the materially different PR #631 v14 schema contract:
       // request digest and assertion JTI exist on the outbox, while the
       // principal column and dedicated append-only claim-event table do not.

@@ -4,6 +4,19 @@ import { describe, expect, it } from "vitest";
 import { canonicalJson, sha256Canonical } from "../orchestrator-protocol.js";
 import { createAgentWorkerAssertion } from "../orchestrator-worker-identity.js";
 
+function dropRegistryAdmissionReservationV17(sql) {
+  for (const trigger of [
+    "tenant_directory_registry_admission_reservations_no_update",
+    "tenant_directory_registry_admission_reservations_no_delete",
+    "tenant_directory_registry_admission_reservations_no_replace",
+    "tenant_directory_registry_admission_reservations_insert_guard",
+  ]) {
+    sql.exec("DROP TRIGGER IF EXISTS " + trigger);
+  }
+  sql.exec("DROP TABLE IF EXISTS tenant_directory_registry_admission_reservations");
+  sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version=17");
+}
+
 const keyId = "registryA";
 const policyRevision = 7;
 
@@ -661,6 +674,7 @@ describe("TenantDirectory Registry Outbox service-owned claim contract", () => {
 
     await runInDurableObject(stub, instance => {
       const sql = instance.ctx.storage.sql;
+      dropRegistryAdmissionReservationV17(sql);
       // Reconstruct a v15 database with a complete immutable claim event.
       sql.exec("DROP TRIGGER tenant_directory_registry_operation_claim_events_insert_guard");
       sql.exec("DROP TRIGGER tenant_directory_registry_operation_claim_events_no_update");
@@ -696,6 +710,7 @@ describe("TenantDirectory Registry Outbox service-owned claim contract", () => {
 
     const v15GuardSql = await runInDurableObject(stub, instance => {
       const sql = instance.ctx.storage.sql;
+      dropRegistryAdmissionReservationV17(sql);
       const guardSql = sql.exec(
         "SELECT sql FROM sqlite_master WHERE type='trigger' " +
         "AND name='tenant_directory_registry_operation_claim_events_insert_guard'",

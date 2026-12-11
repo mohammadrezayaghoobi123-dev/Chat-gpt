@@ -718,9 +718,11 @@ describe("OrchestratorLedger Registry Claim bridge", () => {
       registryLinkageDigest: linked.registryLinkageDigest,
     });
     const result = await createRegistryLinkedTask(ledger, fixture);
-    expect(result.created).toBe(true);
-    expect(result.admissionReceipt.registryLinkageDigest).toBe(linked.registryLinkageDigest);
-    expect(result.outbox.event.payload.registryLinkageDigest).toBe(linked.registryLinkageDigest);
+    expect(result).toMatchObject({
+      created: true,
+      admissionReceipt: { registryLinkageDigest: linked.registryLinkageDigest },
+      outbox: { event: { payload: { registryLinkageDigest: linked.registryLinkageDigest } } },
+    });
     const persisted = await runInDurableObject(ledger, instance =>
       instance.ctx.storage.sql.exec(
         "SELECT registry_linkage_digest FROM orchestrator_task_admission_receipts WHERE admission_id=?",

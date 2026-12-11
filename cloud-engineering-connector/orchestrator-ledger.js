@@ -2748,9 +2748,6 @@ export class OrchestratorLedger extends DurableObject {
       if (verifiedAdmission.iat > effectiveNowSeconds + 30) {
         return { created: false, reason: "TASK_ADMISSION_INVALID" };
       }
-      if (verifiedRegistryLinkage.claimLeaseUntil <= effectiveNowMs) {
-        return { created: false, reason: "TASK_REGISTRY_LINKAGE_EXPIRED" };
-      }
 
       // Consumption is in the same synchronous transaction as Task, Receipt,
       // Claim Candidate and Outbox persistence. SQL failures roll all of them back.

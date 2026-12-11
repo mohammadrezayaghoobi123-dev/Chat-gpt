@@ -2266,6 +2266,7 @@ export class OrchestratorLedger extends DurableObject {
     const claimedAdmissions = [];
     const rejectedAdmissions = [];
     for (const candidate of page.admissions) {
+      let registryClaimStage = "candidate-validation";
       try {
         const validIdentifier = value => typeof value === "string" && IDENTIFIER.test(value);
         if (!candidate || typeof candidate !== "object" || Array.isArray(candidate) ||
@@ -2326,6 +2327,7 @@ export class OrchestratorLedger extends DurableObject {
         }
 
         const outboxId = operationReceipt.outboxId;
+        registryClaimStage = "claim-request-digest";
         const claimRequestId = "tdrc-" + await sha256Canonical({
           version: 1, admissionId: candidate.admissionId, tenantId: candidate.tenantId,
           environment, operationId: candidate.operationId, outboxId,
@@ -2400,6 +2402,7 @@ export class OrchestratorLedger extends DurableObject {
             persistedAudit = null;
             persistedAuditDetails = null;
           }
+          registryClaimStage = "persisted-linkage-canonicalization";
           const linkageMatches = Boolean(
             persistedLinkage && canonicalJson(persistedLinkage) === persistedReceipt.linkage_json &&
             persistedLinkage.admissionId === candidate.admissionId &&
@@ -2462,9 +2465,11 @@ export class OrchestratorLedger extends DurableObject {
           } : null;
           let auditHashMatches = false;
           if (persistedAudit && persistedAuditDetails && expectedAuditDetails) {
+            registryClaimStage = "persisted-audit-details-serialization";
             const expectedDetailsJson = serializeBounded(expectedAuditDetails, "Registry Claim audit details");
             const persistedAuditCreatedAt = Number(persistedAudit.created_at);
             if (Number.isSafeInteger(persistedAuditCreatedAt) && persistedAuditCreatedAt > 0) {
+              registryClaimStage = "persisted-audit-hash";
               const computedAuditHash = await sha256Canonical({
                 eventId: persistedAudit.event_id,
                 taskId: persistedAudit.task_id,
@@ -2725,6 +2730,9 @@ export class OrchestratorLedger extends DurableObject {
         }
         claimedAdmissions.push({ ...linkage, registryLinkageDigest: linkageDigest });
       } catch (error) {
+        if (error?.code === "INVALID_JSON_VALUE") {
+          console.error("Registry Claim replay canonicalization failure:", registryClaimStage);
+        }
         rejectedAdmissions.push({
           admissionId: candidate?.admissionId ?? null,
           reason: typeof error?.code === "string" ? error.code : "REGISTRY_CLAIM_BRIDGE_FAILED",

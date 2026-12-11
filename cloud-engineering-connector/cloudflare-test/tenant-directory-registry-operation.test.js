@@ -627,6 +627,58 @@ describe("TenantDirectory Registry Outbox service-owned claim contract", () => {
     });
   });
 
+  it("returns only the exact live, provenance-verified Registry claim context for admission signing", async () => {
+    const tenantId = "tenant-registry-admission-context";
+    const { stub, keyPair } = await prepareDirectory(tenantId);
+    const prepared = await makeRegistryPermit({ keyPair, tenantId });
+    const accepted = await stub.acceptRegistryOperation({
+      permit: prepared.permit,
+      operationPayload: prepared.operationPayload,
+    });
+    const claimInput = await makeRegistryOutboxClaim(prepared, { outboxId: accepted.outboxId });
+    const claimed = await stub.claimRegistryOperationOutbox(claimInput);
+    expect(claimed).toMatchObject({ claimed: true, deliveryState: "LEASED", claimGeneration: 1 });
+
+    const contextInput = {
+      tenantId,
+      environment: "staging",
+      operationId: prepared.operationId,
+      outboxId: accepted.outboxId,
+      attemptNumber: prepared.attemptNumber,
+      requestDigest: prepared.requestDigest,
+    };
+    const context = await stub.getRegistryAdmissionReservationContext(contextInput);
+    expect(context).toMatchObject({
+      found: true,
+      valid: true,
+      tenantId,
+      environment: "staging",
+      operationId: prepared.operationId,
+      operationType: "execution_start",
+      projectId: prepared.projectId,
+      taskId: prepared.taskId,
+      outboxId: accepted.outboxId,
+      attemptNumber: prepared.attemptNumber,
+      registryOperationDigest: prepared.requestDigest,
+      claimRequestId: claimInput.claimRequestId,
+      claimPrincipal: "orchestrator-ledger",
+      claimGeneration: 1,
+      claimAssertionJti: expect.any(String),
+      claimEventId: expect.any(String),
+    });
+    expect(context.claimLeaseUntil).toBeGreaterThan(Date.now());
+
+    const mismatchedDigest = await stub.getRegistryAdmissionReservationContext({
+      ...contextInput,
+      requestDigest: "f".repeat(64),
+    });
+    expect(mismatchedDigest).toMatchObject({
+      found: true,
+      valid: false,
+      reason: "DIRECTORY_REGISTRY_CLAIM_CONTEXT_INVALID",
+    });
+  });
+
   it("preserves VERIFIED provenance for complete v15 claim events during the v16 upgrade", async () => {
     const tenantId = "tenant-registry-v16-preserve-v15-proof";
     const { stub, keyPair } = await prepareDirectory(tenantId);

@@ -60,9 +60,8 @@ function insertAdmittedTask(instance, candidate) {
   );
 }
 
-function makeDirectoryHarness(candidate, { contextMode = "valid", claimResult = "success" } = {}) {
+function makeDirectoryHarness(candidate, { contextMode = "valid", claimResult = "success" } = {}, claimRequestId) {
   const outboxId = "td-registry-outbox-bridge";
-  const claimRequestId = "tdrc-" + "3".repeat(64);
   let claimCalls = 0;
   let contextCalls = 0;
   let context = null;
@@ -151,7 +150,13 @@ function makeDirectoryHarness(candidate, { contextMode = "valid", claimResult = 
 
 async function setupLedger(name, candidate = candidateBase, options = {}) {
   const ledger = ledgerFor(name);
-  const harness = makeDirectoryHarness(candidate, options);
+  const outboxId = "td-registry-outbox-bridge";
+  const claimRequestId = "tdrc-" + await sha256Canonical({
+    version: 1, admissionId: candidate.admissionId, tenantId: candidate.tenantId,
+    environment: candidate.environment, operationId: candidate.operationId, outboxId,
+    attemptNumber: candidate.attemptNumber, requestDigest: candidate.requestDigest,
+  });
+  const harness = makeDirectoryHarness(candidate, options, claimRequestId);
   await runInDurableObject(ledger, instance => {
     instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
     instance.env.LEDGER_WORKER_ASSERTION_ACTIVE_KID = "workerA";

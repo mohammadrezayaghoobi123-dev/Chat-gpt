@@ -103,6 +103,7 @@ describe("OrchestratorLedger monotonic assertion clock", () => {
         schedulerAssertion: firstProof.proofs.schedulerAssertion,
         directoryReceipt: firstProof.proofs.directoryReceipt,
         admissionGrant: firstProof.admissionGrant,
+        registryLinkage: firstProof.registryLinkage,
       });
       expect(first.created).toBe(true);
 
@@ -135,6 +136,7 @@ describe("OrchestratorLedger monotonic assertion clock", () => {
         schedulerAssertion: replayProof.proofs.schedulerAssertion,
         directoryReceipt: replayProof.proofs.directoryReceipt,
         admissionGrant: replayProof.admissionGrant,
+        registryLinkage: replayProof.registryLinkage,
       });
       expect(replay).toMatchObject({
         created: false,

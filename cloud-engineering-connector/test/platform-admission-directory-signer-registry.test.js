@@ -16,7 +16,10 @@ function encodeBase64Url(bytes) {
   return Buffer.from(bytes).toString("base64url");
 }
 
-async function makeFixture({ expiredLease = false, contextValid = true, receiptTamper = false, reserveFailure = false } = {}) {
+async function makeFixture({
+  expiredLease = false, contextValid = true, receiptTamper = false, reserveFailure = false,
+  expectedDigestOverride,
+} = {}) {
   const nowMs = Date.now();
   const now = Math.floor(nowMs / 1000);
   const leaseUntil = expiredLease ? nowMs - 1000 : nowMs + 60_000;
@@ -144,7 +147,10 @@ async function makeFixture({ expiredLease = false, contextValid = true, receiptT
     claimLeaseUntil: context.claimLeaseUntil,
   };
   const registryLinkageDigest = await taskRegistryLinkageDigest(linkage);
-  const expected = { ...expectedBase, registryLinkageDigest };
+  const expected = {
+    ...expectedBase,
+    registryLinkageDigest: expectedDigestOverride ?? registryLinkageDigest,
+  };
   const requestDigest = await taskAdmissionRequestDigest(expected);
   const schedulerPair = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
   const schedulerPublic = await crypto.subtle.exportKey("jwk", schedulerPair.publicKey);
@@ -303,6 +309,7 @@ async function makeFixture({ expiredLease = false, contextValid = true, receiptT
     context,
     acceptanceReceiptDigest,
     registryLinkageDigest,
+    expectedRegistryLinkageDigest: expected.registryLinkageDigest,
   };
 }
 
@@ -355,6 +362,7 @@ test("replays an existing durable reservation after the original claim lease exp
   assert.equal(replayBody.replay, true);
   assert.equal(replayBody.registryLinkageDigest, fixture.registryLinkageDigest);
   assert.equal(replayBody.keyId, "reservation-key-01");
+  assert.equal(Object.hasOwn(replayBody, "keysetVersion"), false);
   assert.equal(fixture.calls().contextReads, 1);
   assert.equal(fixture.calls().receiptReads, 1);
   assert.equal(fixture.calls().reservationCalls, 1);
@@ -369,12 +377,20 @@ test("rejects a forged or altered TenantRegistry acceptance receipt before reser
   assert.equal(fixture.calls().reservationCalls, 0);
 });
 
-test("rejects an altered Scheduler-bound Registry linkage digest before reservation", async () => {
+test("rejects a Scheduler assertion that does not bind the supplied Registry linkage digest", async () => {
   const fixture = await makeFixture();
   const body = { ...fixture.body, expected: { ...fixture.body.expected, registryLinkageDigest: "f".repeat(64) } };
   const response = await post(fixture, body);
   assert.equal(response.status, 401);
   assert.equal((await response.json()).error.code, "SCHEDULER_ASSERTION_REJECTED");
+  assert.equal(fixture.calls().reservationCalls, 0);
+});
+
+test("rejects a valid Scheduler proof when its Registry digest differs from authoritative linkage", async () => {
+  const fixture = await makeFixture({ expectedDigestOverride: "f".repeat(64) });
+  const response = await post(fixture);
+  assert.equal(response.status, 409);
+  assert.equal((await response.json()).error.code, "REGISTRY_LINKAGE_DIGEST_MISMATCH");
   assert.equal(fixture.calls().reservationCalls, 0);
 });
 

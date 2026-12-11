@@ -463,7 +463,6 @@ async function reserveRegistryAdmission(body, env) {
       registryLinkageDigest: existingReservation.registryLinkageDigest,
       claimGeneration: existingReservation.claimGeneration,
       keyId: existingReservation.reservationKeyId,
-      keysetVersion: Number(env.PLATFORM_ADMISSION_REGISTRY_RESERVATION_KEYSET_VERSION),
     };
   }
 

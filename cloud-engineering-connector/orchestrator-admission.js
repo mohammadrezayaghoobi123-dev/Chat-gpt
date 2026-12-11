@@ -597,7 +597,9 @@ export async function verifyPlatformSchedulerAssertion(
       "psa1",
       "platform-scheduler",
       "platform-admission-signer",
-      SCHEDULER_PROOF_KEYS,
+      expected.registryLinkageDigest !== undefined
+        ? [...SCHEDULER_PROOF_KEYS, "registryLinkageDigest"]
+        : SCHEDULER_PROOF_KEYS,
       nowMs,
     );
     const claims = verified.claims;

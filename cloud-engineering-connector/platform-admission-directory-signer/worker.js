@@ -33,10 +33,6 @@ function validateExpected(expected) {
   if (expected.registryLinkageDigest !== undefined && !SHA256.test(expected.registryLinkageDigest ?? "")) {
     throw new TypeError("Invalid Registry linkage digest.");
   }
-  if (expected.registryLinkageDigest !== undefined &&
-      (typeof expected.registryLinkageDigest !== "string" || !SHA256.test(expected.registryLinkageDigest))) {
-    throw new TypeError("Invalid Registry linkage digest.");
-  }
   for (const key of ["taskDigest", "resourceDigest", "idempotencyKeyDigest", "inputHash"]) {
     if (typeof expected[key] !== "string" || !SHA256.test(expected[key])) {
       throw new TypeError("Invalid authorization digest.");

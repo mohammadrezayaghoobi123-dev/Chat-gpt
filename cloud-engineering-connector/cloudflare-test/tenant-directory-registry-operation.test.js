@@ -702,14 +702,6 @@ describe("TenantDirectory Registry Outbox service-owned claim contract", () => {
       requestDigest: prepared.requestDigest,
     };
 
-    await new Promise(resolve => setTimeout(resolve, 1_100));
-    const expired = await stub.getRegistryAdmissionReservationContext(contextInput);
-    expect(expired).toMatchObject({
-      found: true,
-      valid: false,
-      reason: "DIRECTORY_REGISTRY_CLAIM_CONTEXT_INVALID",
-    });
-
     const wrongAttempt = await stub.getRegistryAdmissionReservationContext({
       ...contextInput,
       attemptNumber: prepared.attemptNumber + 1,
@@ -730,14 +722,42 @@ describe("TenantDirectory Registry Outbox service-owned claim contract", () => {
       reason: "DIRECTORY_REGISTRY_CLAIM_NOT_FOUND",
     });
 
+    await new Promise(resolve => setTimeout(resolve, 1_100));
+    const expired = await stub.getRegistryAdmissionReservationContext(contextInput);
+    expect(expired).toMatchObject({
+      found: true,
+      valid: false,
+      reason: "DIRECTORY_REGISTRY_CLAIM_CONTEXT_INVALID",
+    });
+  });
+
+  it("rejects an ACKNOWLEDGED Outbox as a Registry admission claim context", async () => {
+    const tenantId = "tenant-registry-admission-context-non-leased";
+    const { stub, keyPair } = await prepareDirectory(tenantId);
+    const prepared = await makeRegistryPermit({ keyPair, tenantId });
+    const accepted = await stub.acceptRegistryOperation({
+      permit: prepared.permit,
+      operationPayload: prepared.operationPayload,
+    });
+    const claimInput = await makeRegistryOutboxClaim(prepared, { outboxId: accepted.outboxId });
+    const claimed = await stub.claimRegistryOperationOutbox(claimInput);
+    expect(claimed).toMatchObject({ claimed: true, deliveryState: "LEASED" });
+
     await runInDurableObject(stub, instance => {
       instance.ctx.storage.sql.exec(
         "UPDATE tenant_directory_registry_operation_outbox SET delivery_state='ACKNOWLEDGED' WHERE outbox_id=?",
         accepted.outboxId,
       );
     });
-    const acknowledged = await stub.getRegistryAdmissionReservationContext(contextInput);
-    expect(acknowledged).toMatchObject({
+    const context = await stub.getRegistryAdmissionReservationContext({
+      tenantId,
+      environment: "staging",
+      operationId: prepared.operationId,
+      outboxId: accepted.outboxId,
+      attemptNumber: prepared.attemptNumber,
+      requestDigest: prepared.requestDigest,
+    });
+    expect(context).toMatchObject({
       found: true,
       valid: false,
       reason: "DIRECTORY_REGISTRY_CLAIM_CONTEXT_INVALID",

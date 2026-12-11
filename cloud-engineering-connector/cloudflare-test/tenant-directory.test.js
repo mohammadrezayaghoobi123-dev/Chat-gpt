@@ -12,6 +12,20 @@ import { configureMembershipRevocationTransitionSigner as configureTransitionSig
 import { verifyTenantMembershipAssertion } from "../orchestrator-membership-identity.js";
 import { createAgentWorkerAssertion } from "../orchestrator-worker-identity.js";
 
+function dropRegistryAdmissionReservationV17(sql) {
+  for (const trigger of [
+    "tenant_directory_registry_admission_reservations_no_update",
+    "tenant_directory_registry_admission_reservations_no_delete",
+    "tenant_directory_registry_admission_reservations_no_replace",
+    "tenant_directory_registry_admission_reservations_insert_guard",
+  ]) {
+    sql.exec("DROP TRIGGER IF EXISTS " + trigger);
+  }
+  sql.exec("DROP TABLE IF EXISTS tenant_directory_registry_admission_reservations");
+  sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version=17");
+}
+
+
 function adaptersFor(selectedTenantId) {
   return createTenantDirectoryAdapters(env.TENANT_DIRECTORY, selectedTenantId);
 }
@@ -887,6 +901,7 @@ describe("persistent Tenant Directory", () => {
 
     const stub = env.TENANT_DIRECTORY.get(env.TENANT_DIRECTORY.idFromName(tenantId));
     await runInDurableObject(stub, instance => {
+      dropRegistryAdmissionReservationV17(instance.ctx.storage.sql);
       instance.ctx.storage.sql.exec("DROP TABLE tenant_directory_registry_operation_claim_events");
       instance.ctx.storage.sql.exec("DROP TRIGGER tenant_directory_registry_operation_outbox_update_guard");
       instance.ctx.storage.sql.exec("DROP INDEX IF EXISTS tenant_directory_registry_outbox_claim_request_unique");

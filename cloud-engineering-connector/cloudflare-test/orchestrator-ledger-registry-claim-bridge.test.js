@@ -250,6 +250,64 @@ async function tamperPersistedEvidence(ledger, tableName, updateSql, ...params) 
 }
 
 describe("OrchestratorLedger Registry Claim bridge", () => {
+  it("returns an unbound Registry context when the task has no Ledger Claim", async () => {
+    const { ledger } = await setupLedger("registry-context-unbound");
+    const context = await ledger.getTaskRegistryAdmissionContext({
+      tenantId: candidateBase.tenantId,
+      projectId: candidateBase.projectId,
+      taskId: candidateBase.taskId,
+    });
+    expect(context).toEqual({ found: false, valid: true, registryBound: false });
+  });
+
+  it("returns only the verified canonical Admission ID and linkage digest for a Registry-bound task", async () => {
+    const { ledger } = await setupLedger("registry-context-bound");
+    const claim = await ledger.claimPendingRegistryAdmissions({
+      limit: 10,
+      leaseMs: 120000,
+      taskScope: {
+        tenantId: candidateBase.tenantId,
+        projectId: candidateBase.projectId,
+        taskId: candidateBase.taskId,
+      },
+    });
+    expect(claim.claimed).toBe(1);
+    const context = await ledger.getTaskRegistryAdmissionContext({
+      tenantId: candidateBase.tenantId,
+      projectId: candidateBase.projectId,
+      taskId: candidateBase.taskId,
+    });
+    expect(context).toEqual({
+      found: true,
+      valid: true,
+      registryBound: true,
+      admissionId: candidateBase.admissionId,
+      registryLinkageDigest: claim.admissions[0].registryLinkageDigest,
+    });
+  });
+
+  it("reports a retryable pending context when a Claim Intent exists without its durable receipt", async () => {
+    const { ledger } = await setupLedger(
+      "registry-context-pending",
+      candidateBase,
+      { contextMode: "substituted" },
+    );
+    const claim = await ledger.claimPendingRegistryAdmissions({ limit: 10, leaseMs: 120000 });
+    expect(claim).toMatchObject({ found: true, claimed: 0, rejected: 1 });
+    const context = await ledger.getTaskRegistryAdmissionContext({
+      tenantId: candidateBase.tenantId,
+      projectId: candidateBase.projectId,
+      taskId: candidateBase.taskId,
+    });
+    expect(context).toEqual({
+      found: true,
+      valid: false,
+      registryBound: false,
+      retryable: true,
+      reason: "REGISTRY_CLAIM_PENDING",
+    });
+  });
+
   it("admits a Registry-bound Task only when its signed digest matches the immutable Ledger Claim receipt", async () => {
     const { ledger } = await setupLedger("registry-claim-task-admission-valid");
     const fixture = await makeClaimBoundAdmissionFixture(ledger);

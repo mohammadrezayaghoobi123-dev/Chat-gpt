@@ -166,7 +166,7 @@ function hasExpectedAdmissionKeysetTriggers(sql) {
 }
 
 function hasExpectedTriggerDefinitions(sql, definitions) {
-  const normalize = value => value.replace(/\\s+/g, " ").trim().toLowerCase()
+  const normalize = value => value.replace(/\s+/g, " ").trim().toLowerCase()
     .replace("create trigger if not exists ", "create trigger ");
   const entries = Object.entries(definitions);
   const expected = new Map(entries.map(([name, definition]) => [name, normalize(definition)]));

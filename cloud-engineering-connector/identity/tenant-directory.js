@@ -1916,6 +1916,16 @@ export class TenantDirectory extends DurableObject {
       throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "Schema version 15 requires complete durable Registry claim identity, append-only events, unique indexes, and verified active claims.");
     }
 
+    const registryOperationTables = TENANT_DIRECTORY_REGISTRY_TABLES;
+    const registryOperationTriggers = TENANT_DIRECTORY_REGISTRY_TRIGGERS;
+    const registryTablesPresent = registryOperationTables.every(name =>
+      sql.exec("SELECT 1 AS present FROM sqlite_master WHERE type='table' AND name=?", name).toArray().length === 1);
+    const registryTriggersPresent = registryOperationTriggers.every(name =>
+      sql.exec("SELECT 1 AS present FROM sqlite_master WHERE type='trigger' AND name=?", name).toArray().length === 1);
+    if (!registryTablesPresent || !registryTriggersPresent) {
+      throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "Schema version 14 requires complete immutable Registry-operation claim storage.");
+    }
+
     // Schema v17 pins an exact accepted Registry Outbox claim to one
     // Platform Task Admission. The reservation is immutable until a later
     // terminal-ACK protocol is implemented; it is not a release mechanism.
@@ -1984,29 +1994,7 @@ export class TenantDirectory extends DurableObject {
       throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "Schema version 17 requires immutable Registry admission reservation storage.");
     }
 
-    const registryAdmissionReservationTable = sql.exec(
-      "SELECT 1 AS present FROM sqlite_master WHERE type='table' AND name='tenant_directory_registry_admission_reservations'",
-    ).toArray()[0];
-    const registryAdmissionReservationGuards = sql.exec(
-      "SELECT name FROM sqlite_master WHERE type='trigger' AND name IN (" +
-      "'tenant_directory_registry_admission_reservations_no_update'," +
-      "'tenant_directory_registry_admission_reservations_no_delete'," +
-      "'tenant_directory_registry_admission_reservations_no_replace'," +
-      "'tenant_directory_registry_admission_reservations_insert_guard')",
-    ).toArray();
-    const registryAdmissionReservationIntegrity = Boolean(registryAdmissionReservationTable) &&
-      registryAdmissionReservationGuards.length === 4 &&
-      ["admission_id", "registry_linkage_digest", "linkage_json", "claim_generation"].every(name =>
-        sql.exec("PRAGMA table_info(tenant_directory_registry_admission_reservations)").toArray().some(column => column.name === name));
-    const registryOperationTables = TENANT_DIRECTORY_REGISTRY_TABLES;
-    const registryOperationTriggers = TENANT_DIRECTORY_REGISTRY_TRIGGERS;
-    const registryTablesPresent = registryOperationTables.every(name =>
-      sql.exec("SELECT 1 AS present FROM sqlite_master WHERE type='table' AND name=?", name).toArray().length === 1);
-    const registryTriggersPresent = registryOperationTriggers.every(name =>
-      sql.exec("SELECT 1 AS present FROM sqlite_master WHERE type='trigger' AND name=?", name).toArray().length === 1);
-    if (!registryTablesPresent || !registryTriggersPresent) {
-      throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "Schema version 14 requires complete immutable Registry-operation claim storage.");
-    }
+
 
   }
 
@@ -3003,6 +2991,20 @@ export class TenantDirectory extends DurableObject {
       finalizationGuards.length === 4;
     const leaseRenewalReservationIntegrity = Boolean(leaseRenewalReservationTable) &&
       leaseRenewalReservationGuards.length === 4;
+    const registryAdmissionReservationTable = sql.exec(
+      "SELECT 1 AS present FROM sqlite_master WHERE type='table' AND name='tenant_directory_registry_admission_reservations'",
+    ).toArray()[0];
+    const registryAdmissionReservationGuards = sql.exec(
+      "SELECT name FROM sqlite_master WHERE type='trigger' AND name IN (" +
+      "'tenant_directory_registry_admission_reservations_no_update'," +
+      "'tenant_directory_registry_admission_reservations_no_delete'," +
+      "'tenant_directory_registry_admission_reservations_no_replace'," +
+      "'tenant_directory_registry_admission_reservations_insert_guard')",
+    ).toArray();
+    const registryAdmissionReservationIntegrity = Boolean(registryAdmissionReservationTable) &&
+      registryAdmissionReservationGuards.length === 4 &&
+      ["admission_id", "registry_linkage_digest", "linkage_json", "claim_generation"].every(name =>
+        sql.exec("PRAGMA table_info(tenant_directory_registry_admission_reservations)").toArray().some(column => column.name === name));
     const registryOperationTables = TENANT_DIRECTORY_REGISTRY_TABLES;
     const registryOperationTriggers = TENANT_DIRECTORY_REGISTRY_TRIGGERS;
     const registryOperationStorageIntegrity =

@@ -447,7 +447,8 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
   });
 
   it("stores an immutable one-time Admission Receipt with the Task and returns only a verified replay", async () => {
-    const fixture = await makeAdmissionFixture();
+    const registryLinkageDigest = "d".repeat(64);
+    const fixture = await makeAdmissionFixture({ registryLinkageDigest });
     const ledger = ledgerFor("admission-valid-replay-" + crypto.randomUUID());
     await runInDurableObject(ledger, async instance => {
       instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
@@ -458,7 +459,9 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
         admissionReceipt: {
           admissionId: fixture.claims.admissionId,
           jti: fixture.claims.jti,
+          registryLinkageDigest,
           taskDigest: fixture.claims.taskDigest,
+          registryLinkageDigest,
         },
       });
       expect(first.outbox).toMatchObject({
@@ -472,6 +475,7 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
         admissionReceipt: {
           admissionId: fixture.claims.admissionId,
           jti: fixture.claims.jti,
+          registryLinkageDigest,
         },
       });
       expect(tableCount(instance, "orchestrator_tasks")).toBe(1);
@@ -492,11 +496,17 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
         idempotency_key_digest: fixture.claims.idempotencyKeyDigest,
         input_hash: fixture.inputHash,
         grant_digest: fixture.digest,
+        registry_linkage_digest: registryLinkageDigest,
       });
       expect(() => instance.ctx.storage.sql.exec(
-        "UPDATE orchestrator_task_admission_receipts SET grant_digest = ? WHERE admission_id = ?",
-        "0".repeat(64), fixture.claims.admissionId,
+        "UPDATE orchestrator_task_admission_receipts SET registry_linkage_digest = ? WHERE admission_id = ?",
+        "e".repeat(64), fixture.claims.admissionId,
       )).toThrow();
+      const admittedPayload = instance.ctx.storage.sql.exec(
+        "SELECT payload_json FROM orchestrator_outbox_events WHERE task_id = ? AND event_type = 'task.admitted'",
+        fixture.task.taskId,
+      ).one();
+      expect(JSON.parse(admittedPayload.payload_json).registryLinkageDigest).toBe(registryLinkageDigest);
       expect(() => instance.ctx.storage.sql.exec(
         "DELETE FROM orchestrator_task_admission_receipts WHERE admission_id = ?",
         fixture.claims.admissionId,
@@ -504,61 +514,18 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
     });
   });
 
-  it("persists the verified Registry linkage digest in the immutable Task Admission Receipt and admitted event", async () => {
-    const registryLinkageDigest = "d".repeat(64);
-    const fixture = await makeAdmissionFixture({ registryLinkageDigest });
-    const ledger = ledgerFor("admission-registry-linkage-" + crypto.randomUUID());
-    await runInDurableObject(ledger, async instance => {
-      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
-      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
-      const result = await createTask(instance, fixture);
-      expect(result).toMatchObject({
-        created: true,
-        admissionReceipt: { registryLinkageDigest },
-        outbox: { enqueued: true, event: { eventType: "task.admitted" } },
-      });
-      const receipt = instance.ctx.storage.sql.exec(
-        "SELECT registry_linkage_digest FROM orchestrator_task_admission_receipts WHERE admission_id = ?",
-        fixture.claims.admissionId,
-      ).one();
-      expect(receipt.registry_linkage_digest).toBe(registryLinkageDigest);
-      const outbox = instance.ctx.storage.sql.exec(
-        "SELECT payload_json FROM orchestrator_outbox_events WHERE task_id = ? AND event_type = 'task.admitted'",
-        fixture.task.taskId,
-      ).one();
-      expect(JSON.parse(outbox.payload_json).registryLinkageDigest).toBe(registryLinkageDigest);
-      expect(() => instance.ctx.storage.sql.exec(
-        "UPDATE orchestrator_task_admission_receipts SET registry_linkage_digest = ? WHERE admission_id = ?",
-        "e".repeat(64), fixture.claims.admissionId,
-      )).toThrow();
-      const replay = await createTask(instance, fixture, { now: Date.now() });
-      expect(replay).toMatchObject({
-        created: false, replay: true, admissionReceipt: { registryLinkageDigest },
-      });
-    });
-  });
-
-  it("fails Ledger readiness when the immutable Task Admission Receipt update trigger is weakened", async () => {
-    const ledger = ledgerFor("admission-receipt-weak-update-" + crypto.randomUUID());
+  it.each([
+    ["update", "orchestrator_task_admission_receipts_no_update", "UPDATE"],
+    ["delete", "orchestrator_task_admission_receipts_no_delete", "DELETE"],
+  ])("fails Ledger readiness when the immutable Task Admission Receipt %s trigger is weakened",
+  async (_operation, triggerName, operation) => {
+    const ledger = ledgerFor("admission-receipt-weak-" + triggerName + "-" + crypto.randomUUID());
     await runInDurableObject(ledger, async instance => {
       const sql = instance.ctx.storage.sql;
-      sql.exec("DROP TRIGGER orchestrator_task_admission_receipts_no_update");
+      sql.exec("DROP TRIGGER " + triggerName);
       sql.exec(
-        "CREATE TRIGGER orchestrator_task_admission_receipts_no_update " +
-        "BEFORE UPDATE ON orchestrator_task_admission_receipts BEGIN SELECT 1; END",
-      );
-      expect(instance.ping().ok).toBe(false);
-    });
-  });
-
-  it("fails Ledger readiness when the immutable Task Admission Receipt delete trigger is weakened", async () => {
-    const ledger = ledgerFor("admission-receipt-weak-delete-" + crypto.randomUUID());
-    await runInDurableObject(ledger, async instance => {
-      const sql = instance.ctx.storage.sql;
-      sql.exec("DROP TRIGGER orchestrator_task_admission_receipts_no_delete");
-      sql.exec(
-        "CREATE TRIGGER orchestrator_task_admission_receipts_no_delete " +
-        "BEFORE DELETE ON orchestrator_task_admission_receipts BEGIN SELECT 1; END",
+        "CREATE TRIGGER " + triggerName + " BEFORE " + operation +
+        " ON orchestrator_task_admission_receipts BEGIN SELECT 1; END",
       );
       expect(instance.ping().ok).toBe(false);
     });

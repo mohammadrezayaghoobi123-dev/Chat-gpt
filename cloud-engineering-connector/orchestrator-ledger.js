@@ -1183,16 +1183,9 @@ export class OrchestratorLedger extends DurableObject {
         )
       `);
       sql.exec("CREATE INDEX IF NOT EXISTS orchestrator_task_admission_receipts_by_scope ON orchestrator_task_admission_receipts(tenant_id, project_id, task_id)");
-      sql.exec(`
-        CREATE TRIGGER IF NOT EXISTS orchestrator_task_admission_receipts_no_update
-        BEFORE UPDATE ON orchestrator_task_admission_receipts
-        BEGIN SELECT RAISE(ABORT, 'TASK_ADMISSION_RECEIPT_IMMUTABLE'); END
-      `);
-      sql.exec(`
-        CREATE TRIGGER IF NOT EXISTS orchestrator_task_admission_receipts_no_delete
-        BEFORE DELETE ON orchestrator_task_admission_receipts
-        BEGIN SELECT RAISE(ABORT, 'TASK_ADMISSION_RECEIPT_IMMUTABLE'); END
-      `);
+      for (const definition of Object.values(TASK_ADMISSION_RECEIPT_TRIGGER_DEFINITIONS)) {
+        sql.exec(definition);
+      }
       const applied = sql.exec(
         "SELECT version FROM orchestrator_schema_migrations WHERE version = 15",
       ).toArray()[0];

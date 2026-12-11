@@ -7,6 +7,7 @@ import {
   taskAdmissionDigest,
   taskAdmissionGrantDigest,
   taskAdmissionRequestDigest,
+  taskRegistryLinkageDigest,
 } from "../orchestrator-admission.js";
 import { createScheduledWorkerAssertion } from "../orchestrator-worker-identity.js";
 
@@ -166,6 +167,7 @@ export function validateAdmissionCompletionEvidence(result) {
       !IDENTIFIER.test(result.projectId ?? "") || !IDENTIFIER.test(result.admissionId ?? "") ||
       !SHA256.test(result.admissionReceiptDigest ?? "") ||
       !SHA256.test(result.outboxEventDigest ?? "") ||
+      (result.registryLinkageDigest !== undefined && !SHA256.test(result.registryLinkageDigest)) ||
       typeof result.created !== "boolean" || typeof result.replay !== "boolean" ||
       result.created === result.replay) {
     throw new TypeError("Intent completion requires validated immutable Ledger evidence.");
@@ -488,7 +490,28 @@ async function validateLedgerAdmissionResult(result, intent, expected, grant) {
     policyScopeEpoch: expected.policyScopeEpoch, policyRuleVersion: expected.policyRuleVersion,
     policyRuleResourceDigest: expected.policyRuleResourceDigest,
     policyDecisionId: expected.policyDecisionId, grantDigest,
+    ...(expected.registryLinkageDigest !== undefined
+      ? { registryLinkageDigest: expected.registryLinkageDigest }
+      : {}),
   };
+  let registryLinkage = null;
+  if (expected.registryLinkageDigest !== undefined) {
+    if (!isRecord(result.registryLinkage)) {
+      throw new Error("Ledger Task Registry linkage is missing.");
+    }
+    const { registryLinkageDigest, ...linkage } = result.registryLinkage;
+    if (registryLinkageDigest !== undefined ||
+        await taskRegistryLinkageDigest(linkage) !== expected.registryLinkageDigest ||
+        linkage.admissionId !== expected.admissionId ||
+        linkage.tenantId !== intent.tenantId ||
+        linkage.projectId !== intent.projectId ||
+        linkage.taskId !== intent.taskId) {
+      throw new Error("Ledger Task Registry linkage binding mismatch.");
+    }
+    registryLinkage = linkage;
+  } else if (result.registryLinkage !== undefined || receipt.registryLinkageDigest !== undefined) {
+    throw new Error("Unexpected Registry linkage on an unlinked Task Admission.");
+  }
   for (const [key, value] of Object.entries(receiptBindings)) {
     if (receipt[key] !== value) throw new Error("Ledger Admission Receipt binding mismatch: " + key);
   }
@@ -521,6 +544,15 @@ async function validateLedgerAdmissionResult(result, intent, expected, grant) {
     policyScopeEpoch: expected.policyScopeEpoch, policyRuleVersion: expected.policyRuleVersion,
     policyRuleResourceDigest: expected.policyRuleResourceDigest,
     policyDecisionId: expected.policyDecisionId, grantDigest,
+    ...(registryLinkage !== null
+      ? {
+        registryLinkageDigest: expected.registryLinkageDigest,
+        operationId: registryLinkage.operationId,
+        outboxId: registryLinkage.outboxId,
+        attemptNumber: registryLinkage.attemptNumber,
+        claimGeneration: registryLinkage.claimGeneration,
+      }
+      : {}),
   };
   if (event.eventId !== "task-admitted-" + grantDigest.slice(0, 40) ||
       event.idempotencyKey !== expectedOutboxKey || event.taskId !== intent.taskId ||
@@ -532,7 +564,66 @@ async function validateLedgerAdmissionResult(result, intent, expected, grant) {
   return {
     admissionReceiptDigest: await sha256Hex(canonicalJson(receipt)),
     outboxEventDigest: await sha256Hex(canonicalJson(event)),
+    ...(registryLinkage !== null ? { registryLinkageDigest: expected.registryLinkageDigest } : {}),
   };
+}
+
+async function resolveRegistryAdmissionClaim(ledger, intent, nowMs) {
+  if (typeof ledger?.claimPendingRegistryAdmissions !== "function") {
+    return { valid: false, retryable: true, code: "REGISTRY_CLAIM_BRIDGE_UNAVAILABLE" };
+  }
+  let result;
+  try {
+    result = await ledger.claimPendingRegistryAdmissions({
+      limit: 10,
+      leaseMs: 120_000,
+      taskScope: { tenantId: intent.tenantId, projectId: intent.projectId, taskId: intent.taskId },
+    });
+  } catch {
+    return { valid: false, retryable: true, code: "REGISTRY_CLAIM_BRIDGE_UNAVAILABLE" };
+  }
+  if (!isRecord(result) || result.found !== true ||
+      !Number.isSafeInteger(result.claimed) || result.claimed < 0 ||
+      !Number.isSafeInteger(result.rejected) || result.rejected < 0 ||
+      !Array.isArray(result.admissions) || !Array.isArray(result.rejectedAdmissions)) {
+    const reason = isRecord(result) && typeof result.reason === "string"
+      ? result.reason
+      : "REGISTRY_CLAIM_RESULT_INVALID";
+    return {
+      valid: false,
+      retryable: ["REGISTRY_CLAIM_AUTHORITY_UNAVAILABLE", "REGISTRY_DISCOVERY_UNAVAILABLE"].includes(reason),
+      code: reason,
+    };
+  }
+  if (result.rejected !== 0 || result.rejectedAdmissions.length !== 0 ||
+      result.claimed !== result.admissions.length || result.admissions.length > 1) {
+    return { valid: false, retryable: false, code: "REGISTRY_CLAIM_REJECTED" };
+  }
+  if (result.admissions.length === 0) {
+    return { valid: true, registryAdmission: null };
+  }
+  const registryAdmission = result.admissions[0];
+  if (!isRecord(registryAdmission)) {
+    return { valid: false, retryable: false, code: "REGISTRY_CLAIM_EVIDENCE_INVALID" };
+  }
+  const { registryLinkageDigest, ...linkage } = registryAdmission;
+  let computedDigest;
+  try {
+    computedDigest = await taskRegistryLinkageDigest(linkage);
+  } catch {
+    return { valid: false, retryable: false, code: "REGISTRY_CLAIM_EVIDENCE_INVALID" };
+  }
+  if (!SHA256.test(registryLinkageDigest ?? "") ||
+      computedDigest !== registryLinkageDigest ||
+      linkage.admissionId !== "pa-" + (linkage.operationId ?? "").slice(3) ||
+      linkage.tenantId !== intent.tenantId ||
+      linkage.projectId !== intent.projectId ||
+      linkage.taskId !== intent.taskId ||
+      !["staging", "production"].includes(linkage.environment) ||
+      !Number.isSafeInteger(linkage.claimLeaseUntil) || linkage.claimLeaseUntil <= nowMs) {
+    return { valid: false, retryable: false, code: "REGISTRY_CLAIM_EVIDENCE_INVALID" };
+  }
+  return { valid: true, registryAdmission };
 }
 
 async function processIntent(queue, intent, env) {
@@ -549,6 +640,12 @@ async function processIntent(queue, intent, env) {
     });
     return;
   }
+  const ledgerBinding = env?.ORCHESTRATOR_LEDGER;
+  if (!ledgerBinding || typeof ledgerBinding.idFromName !== "function" ||
+      typeof ledgerBinding.get !== "function") {
+    throw new Error("OrchestratorLedger binding is unavailable.");
+  }
+  const ledger = ledgerBinding.get(ledgerBinding.idFromName("platform-task-admission-global-v1"));
 
   if (!grant) {
     const existingProofsValid = expected &&
@@ -562,7 +659,17 @@ async function processIntent(queue, intent, env) {
         taskDigest,
         inputHash: intent.inputHash,
       });
-      const admissionId = "admission-" + intent.intentId + "-" + intent.attempt;
+      const claim = await resolveRegistryAdmissionClaim(ledger, intent, Date.now());
+      if (!claim.valid) {
+        await queue.release(intent.intentId, intent.leaseToken, {
+          retryable: claim.retryable,
+          code: claim.code,
+          clearProofs: true,
+        });
+        return;
+      }
+      const registryAdmission = claim.registryAdmission;
+      const admissionId = registryAdmission?.admissionId ?? ("admission-" + intent.intentId + "-" + intent.attempt);
       expected = {
         principalId: intent.principalId,
         tenantId: intent.tenantId,
@@ -574,11 +681,60 @@ async function processIntent(queue, intent, env) {
         idempotencyKeyDigest,
         inputHash: intent.inputHash,
         admissionId,
+        ...(registryAdmission ? { registryLinkageDigest: registryAdmission.registryLinkageDigest } : {}),
       };
       schedulerAssertion = await createPlatformSchedulerAssertion(env, expected, Date.now());
       const directoryBinding = env?.DIRECTORY_POLICY_SIGNER;
       if (!directoryBinding || typeof directoryBinding.fetch !== "function") {
         throw new Error("Directory Policy Signer binding is unavailable.");
+      }
+      if (registryAdmission) {
+        const reservationResponse = await directoryBinding.fetch(new Request(
+          "https://directory-signer.internal/internal/v1/reserve-registry-admission",
+          {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({
+              expected,
+              registryAdmission: {
+                operationId: registryAdmission.operationId,
+                outboxId: registryAdmission.outboxId,
+                attemptNumber: registryAdmission.attemptNumber,
+                requestDigest: registryAdmission.registryOperationDigest,
+              },
+              schedulerAssertion,
+            }),
+          },
+        ));
+        if (!reservationResponse.ok) {
+          const error = await reservationResponse.json().catch(() => null);
+          const status = reservationResponse.status;
+          const code = error?.error?.code ?? "REGISTRY_RESERVATION_REJECTED";
+          if ([400, 401, 403, 409].includes(status)) {
+            await queue.release(intent.intentId, intent.leaseToken, {
+              retryable: status === 409 && code === "REGISTRY_CLAIM_LEASE_EXPIRED",
+              code,
+              clearProofs: true,
+            });
+            return;
+          }
+          throw new Error("Directory Registry reservation service is unavailable.");
+        }
+        const reservation = await reservationResponse.json();
+        if (!isRecord(reservation) || reservation.reserved !== true ||
+            typeof reservation.replay !== "boolean" ||
+            reservation.admissionId !== expected.admissionId ||
+            reservation.tenantId !== intent.tenantId ||
+            reservation.operationId !== registryAdmission.operationId ||
+            reservation.outboxId !== registryAdmission.outboxId ||
+            reservation.attemptNumber !== registryAdmission.attemptNumber ||
+            reservation.registryAcceptanceReceiptDigest !== registryAdmission.registryAcceptanceReceiptDigest ||
+            reservation.registryLinkageDigest !== registryAdmission.registryLinkageDigest ||
+            reservation.claimGeneration !== registryAdmission.claimGeneration ||
+            !KEY_ID.test(reservation.keyId ?? "") ||
+            !Number.isSafeInteger(reservation.keysetVersion) || reservation.keysetVersion < 1) {
+          throw new Error("Directory Registry reservation response is invalid.");
+        }
       }
       const directoryResponse = await directoryBinding.fetch(new Request(
         "https://directory-signer.internal/internal/v1/authorize",
@@ -606,7 +762,10 @@ async function processIntent(queue, intent, env) {
       const directoryResult = await directoryResponse.json();
       if (typeof directoryResult.directoryReceipt !== "string" ||
           typeof directoryResult.directoryReceiptDigest !== "string" ||
-          !Number.isSafeInteger(directoryResult.expiresAt)) {
+          !Number.isSafeInteger(directoryResult.expiresAt) ||
+          (expected.registryLinkageDigest !== undefined &&
+            directoryResult.registryLinkageDigest !== expected.registryLinkageDigest) ||
+          (expected.registryLinkageDigest === undefined && directoryResult.registryLinkageDigest !== undefined)) {
         throw new Error("Directory Policy Signer response is invalid.");
       }
       expected = {
@@ -672,12 +831,6 @@ async function processIntent(queue, intent, env) {
       nowMs: Date.now(),
     },
   );
-  const ledgerBinding = env?.ORCHESTRATOR_LEDGER;
-  if (!ledgerBinding || typeof ledgerBinding.idFromName !== "function" ||
-      typeof ledgerBinding.get !== "function") {
-    throw new Error("OrchestratorLedger binding is unavailable.");
-  }
-  const ledger = ledgerBinding.get(ledgerBinding.idFromName("platform-task-admission-global-v1"));
   const result = await ledger.createTask({
     task: intent.task,
     idempotencyKey: intent.idempotencyKey,

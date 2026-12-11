@@ -679,6 +679,71 @@ describe("TenantDirectory Registry Outbox service-owned claim contract", () => {
     });
   });
 
+  it("rejects expired, non-LEASED, and unmatched Registry claim contexts", async () => {
+    const tenantId = "tenant-registry-admission-context-negative";
+    const { stub, keyPair } = await prepareDirectory(tenantId);
+    const prepared = await makeRegistryPermit({ keyPair, tenantId });
+    const accepted = await stub.acceptRegistryOperation({
+      permit: prepared.permit,
+      operationPayload: prepared.operationPayload,
+    });
+    const claimInput = await makeRegistryOutboxClaim(prepared, {
+      outboxId: accepted.outboxId,
+      leaseMs: 1_000,
+    });
+    const claimed = await stub.claimRegistryOperationOutbox(claimInput);
+    expect(claimed).toMatchObject({ claimed: true, deliveryState: "LEASED" });
+    const contextInput = {
+      tenantId,
+      environment: "staging",
+      operationId: prepared.operationId,
+      outboxId: accepted.outboxId,
+      attemptNumber: prepared.attemptNumber,
+      requestDigest: prepared.requestDigest,
+    };
+
+    await new Promise(resolve => setTimeout(resolve, 1_100));
+    const expired = await stub.getRegistryAdmissionReservationContext(contextInput);
+    expect(expired).toMatchObject({
+      found: true,
+      valid: false,
+      reason: "DIRECTORY_REGISTRY_CLAIM_CONTEXT_INVALID",
+    });
+
+    const wrongAttempt = await stub.getRegistryAdmissionReservationContext({
+      ...contextInput,
+      attemptNumber: prepared.attemptNumber + 1,
+    });
+    expect(wrongAttempt).toMatchObject({
+      found: true,
+      valid: false,
+      reason: "DIRECTORY_REGISTRY_CLAIM_NOT_FOUND",
+    });
+
+    const wrongOutbox = await stub.getRegistryAdmissionReservationContext({
+      ...contextInput,
+      outboxId: accepted.outboxId + "-substituted",
+    });
+    expect(wrongOutbox).toMatchObject({
+      found: true,
+      valid: false,
+      reason: "DIRECTORY_REGISTRY_CLAIM_NOT_FOUND",
+    });
+
+    await runInDurableObject(stub, instance => {
+      instance.ctx.storage.sql.exec(
+        "UPDATE tenant_directory_registry_operation_outbox SET delivery_state='ACKNOWLEDGED' WHERE outbox_id=?",
+        accepted.outboxId,
+      );
+    });
+    const acknowledged = await stub.getRegistryAdmissionReservationContext(contextInput);
+    expect(acknowledged).toMatchObject({
+      found: true,
+      valid: false,
+      reason: "DIRECTORY_REGISTRY_CLAIM_CONTEXT_INVALID",
+    });
+  });
+
   it("preserves VERIFIED provenance for complete v15 claim events during the v16 upgrade", async () => {
     const tenantId = "tenant-registry-v16-preserve-v15-proof";
     const { stub, keyPair } = await prepareDirectory(tenantId);

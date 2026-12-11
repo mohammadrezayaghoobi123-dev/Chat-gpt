@@ -443,10 +443,12 @@ async function reserveRegistryAdmission(body, env) {
   if (expiresAt <= issuedAt || scheduler.claims.exp <= issuedAt) {
     throw registryFailure(409, "REGISTRY_CLAIM_LEASE_EXPIRED", "Registry claim lease or Scheduler assertion expired before reservation.");
   }
+  const reservationLinkageClaims = { ...linkage };
+  delete reservationLinkageClaims.linkageVersion;
   const assertion = await createRegistryAdmissionReservationAssertion(signingKey.privateJwk, signingKey.activeKid, {
     v: 1, iss: "platform-admission-directory-signer", aud: "tenant-directory",
     sub: "service:platform-admission-directory-signer", operation: "reserveRegistryAdmission",
-    ...linkage, registryAcceptanceReceiptDigest: acceptanceReceiptDigest, registryLinkageDigest,
+    ...reservationLinkageClaims, registryAcceptanceReceiptDigest: acceptanceReceiptDigest, registryLinkageDigest,
     jti: "reservation-" + crypto.randomUUID(), iat: issuedAt, exp: expiresAt,
   });
   let reserved;

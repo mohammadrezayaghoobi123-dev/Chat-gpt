@@ -59,7 +59,8 @@ function queueBinding(queue) {
   return { idFromName: name => name, get: name => queue };
 }
 
-async function runDirectoryConflict(fixture, queue, errorCode) {
+async function runSchedulerWithClaimResult(fixture, queue, claimResult, directoryErrorCode = null) {
+  let directoryCalls = 0;
   const env = {
     ADMISSION_INTENT_QUEUE: queueBinding(queue),
     PLATFORM_ADMISSION_SCHEDULER_PRIVATE_KEYS: JSON.stringify({ "scheduler-key-test": fixture.schedulerPrivate }),
@@ -67,17 +68,31 @@ async function runDirectoryConflict(fixture, queue, errorCode) {
     PLATFORM_ADMISSION_SCHEDULER_KEY_STATUS: JSON.stringify({ "scheduler-key-test": { status: "active" } }),
     DIRECTORY_POLICY_SIGNER: {
       async fetch() {
-        return Response.json({ error: { code: errorCode } }, { status: 409 });
+        directoryCalls += 1;
+        return Response.json(
+          { error: { code: directoryErrorCode ?? "SHOULD_NOT_BE_CALLED" } },
+          { status: directoryErrorCode ? 409 : 500 },
+        );
       },
     },
     ORCHESTRATOR_LEDGER: {
       idFromName: name => name,
-      get: () => ({ createTask: async () => ({}), async claimPendingRegistryAdmissions() {
-      return { found: true, claimed: 0, rejected: 0, admissions: [], nextCursor: null };
-    }, }),
+      get: () => ({
+        createTask: async () => ({}),
+        async claimPendingRegistryAdmissions() { return claimResult; },
+      }),
     },
   };
   await scheduler.scheduled({ type: "scheduled", scheduledTime: Date.now(), cron: "* * * * *" }, env);
+  return { directoryCalls, released: queue.state.released };
+}
+
+async function runDirectoryConflict(fixture, queue, errorCode) {
+  return runSchedulerWithClaimResult(
+    fixture, queue,
+    { found: true, claimed: 0, rejected: 0, admissions: [], nextCursor: null },
+    errorCode,
+  );
 }
 
 function testTask() {
@@ -499,26 +514,11 @@ test("Scheduler claims the exact Registry task, reserves it before policy issuan
 test("Scheduler retries an unknown or malformed Ledger found-false result instead of treating it as no Registry admission", async () => {
   const fixture = await schedulerSigningFixture();
   const queue = makeQueueStub({ intent: fixture.admissionIntent });
-  let directoryCalls = 0;
-  const env = {
-    ADMISSION_INTENT_QUEUE: queueBinding(queue),
-    PLATFORM_ADMISSION_SCHEDULER_PRIVATE_KEYS: JSON.stringify({ "scheduler-key-test": fixture.schedulerPrivate }),
-    PLATFORM_ADMISSION_SCHEDULER_ACTIVE_KID: "scheduler-key-test",
-    PLATFORM_ADMISSION_SCHEDULER_KEY_STATUS: JSON.stringify({ "scheduler-key-test": { status: "active" } }),
-    DIRECTORY_POLICY_SIGNER: { async fetch() { directoryCalls += 1; return Response.json({}, { status: 201 }); } },
-    ORCHESTRATOR_LEDGER: {
-      idFromName: name => name,
-      get: () => ({
-        createTask: async () => ({}),
-        async claimPendingRegistryAdmissions() {
-          return { found: false, reason: "UNRECOGNIZED_LEDGER_STATE" };
-        },
-      }),
-    },
-  };
-  await scheduler.scheduled({ scheduledTime: Date.now(), cron: "* * * * *" }, env);
-  assert.equal(directoryCalls, 0);
-  assert.deepEqual(queue.state.released, {
+  const result = await runSchedulerWithClaimResult(
+    fixture, queue, { found: false, reason: "UNRECOGNIZED_LEDGER_STATE" },
+  );
+  assert.equal(result.directoryCalls, 0);
+  assert.deepEqual(result.released, {
     retryable: true, code: "SCHEDULER_DEPENDENCY_UNAVAILABLE",
   });
 });
@@ -526,26 +526,14 @@ test("Scheduler retries an unknown or malformed Ledger found-false result instea
 test("Scheduler blocks a rejected or ambiguous Registry Claim before issuing Directory policy", async () => {
   const fixture = await schedulerSigningFixture();
   const queue = makeQueueStub({ intent: fixture.admissionIntent });
-  let directoryCalls = 0;
-  const env = {
-    ADMISSION_INTENT_QUEUE: queueBinding(queue),
-    PLATFORM_ADMISSION_SCHEDULER_PRIVATE_KEYS: JSON.stringify({ "scheduler-key-test": fixture.schedulerPrivate }),
-    PLATFORM_ADMISSION_SCHEDULER_ACTIVE_KID: "scheduler-key-test",
-    PLATFORM_ADMISSION_SCHEDULER_KEY_STATUS: JSON.stringify({ "scheduler-key-test": { status: "active" } }),
-    DIRECTORY_POLICY_SIGNER: { async fetch() { directoryCalls += 1; return Response.json({}, { status: 201 }); } },
-    ORCHESTRATOR_LEDGER: {
-      idFromName: name => name,
-      get: () => ({
-        createTask: async () => ({}),
-        async claimPendingRegistryAdmissions() {
-          return { found: true, claimed: 0, rejected: 1, admissions: [], rejectedAdmissions: [{ reason: "REGISTRY_CANDIDATE_INVALID" }] };
-        },
-      }),
+  const result = await runSchedulerWithClaimResult(
+    fixture, queue, {
+      found: true, claimed: 0, rejected: 1, admissions: [],
+      rejectedAdmissions: [{ reason: "REGISTRY_CANDIDATE_INVALID" }],
     },
-  };
-  await scheduler.scheduled({ scheduledTime: Date.now(), cron: "* * * * *" }, env);
-  assert.equal(directoryCalls, 0);
-  assert.deepEqual(queue.state.released, {
+  );
+  assert.equal(result.directoryCalls, 0);
+  assert.deepEqual(result.released, {
     retryable: false, code: "REGISTRY_CLAIM_REJECTED", clearProofs: true,
   });
 });

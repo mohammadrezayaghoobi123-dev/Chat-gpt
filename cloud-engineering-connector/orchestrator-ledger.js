@@ -2264,7 +2264,8 @@ export class OrchestratorLedger extends DurableObject {
     const leaseMs = input.leaseMs ?? 120000;
     const cursor = input.cursor ?? null;
     const taskScope = input.taskScope ?? null;
-    const validScopeIdentifier = value => typeof value === "string" && IDENTIFIER.test(value);
+    const validScopeIdentifier = value =>
+      typeof value === "string" && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(value);
     const taskScopeValid = taskScope === null || (
       taskScope && typeof taskScope === "object" && !Array.isArray(taskScope) &&
       Object.keys(taskScope).length === 3 &&
@@ -2316,6 +2317,9 @@ export class OrchestratorLedger extends DurableObject {
           /^op-[a-f0-9]{64}$/.test(page.nextCursor.operationId)
         ))) {
       return { found: false, reason: "REGISTRY_DISCOVERY_INVALID" };
+    }
+    if (taskScope && page.admissions.length > 1) {
+      return { found: false, reason: "REGISTRY_TASK_SCOPE_AMBIGUOUS" };
     }
 
     const sql = this.ctx.storage.sql;

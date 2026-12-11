@@ -148,10 +148,10 @@ async function setupLedger(name, candidate = candidateBase, options = {}) {
         listPendingPermitAdmissions: async request => {
           expect(request.limit).toBe(10);
           if (request.taskScope !== undefined) {
-            expect(request.taskScope).toEqual({
+            expect(request.taskScope).toEqual(options.expectedTaskScope ?? {
               tenantId: candidate.tenantId,
               projectId: candidate.projectId,
-              taskId: request.taskScope.taskId,
+              taskId: candidate.taskId,
             });
           } else {
             expect(request).toEqual({ limit: 10 });
@@ -160,9 +160,10 @@ async function setupLedger(name, candidate = candidateBase, options = {}) {
             (candidate.tenantId === request.taskScope.tenantId &&
              candidate.projectId === request.taskScope.projectId &&
              candidate.taskId === request.taskScope.taskId);
+          const admissions = options.unfilteredRegistry || matchesScope ? [candidate] : [];
           return {
             found: true, environment: "staging",
-            admissions: matchesScope ? [candidate] : [],
+            admissions: [...admissions, ...(options.extraCandidates ?? [])],
             nextCursor: null,
           };
         },
@@ -396,17 +397,70 @@ describe("OrchestratorLedger Registry Claim bridge", () => {
   });
 
   it("does not claim a different task when the Scheduler task selector does not match", async () => {
-    const { ledger, harness } = await setupLedger("registry-claim-bridge-task-scope-mismatch");
+    const taskScope = {
+      tenantId: candidateBase.tenantId,
+      projectId: candidateBase.projectId,
+      taskId: "task-not-the-candidate",
+    };
+    const { ledger, harness } = await setupLedger(
+      "registry-claim-bridge-task-scope-mismatch",
+      candidateBase,
+      { expectedTaskScope: taskScope },
+    );
     const result = await ledger.claimPendingRegistryAdmissions({
       limit: 10,
       leaseMs: 120000,
-      taskScope: {
-        tenantId: candidateBase.tenantId,
-        projectId: candidateBase.projectId,
-        taskId: "task-not-the-candidate",
-      },
+      taskScope,
     });
     expect(result).toMatchObject({ found: true, claimed: 0, rejected: 0, admissions: [] });
+    expect(harness.claimCalls).toBe(0);
+  });
+
+  it("rejects an out-of-scope Registry candidate returned despite the exact task selector", async () => {
+    const taskScope = {
+      tenantId: candidateBase.tenantId,
+      projectId: candidateBase.projectId,
+      taskId: "task-not-the-candidate",
+    };
+    const { ledger, harness } = await setupLedger(
+      "registry-claim-bridge-scope-guard",
+      candidateBase,
+      { expectedTaskScope: taskScope, unfilteredRegistry: true },
+    );
+    const result = await ledger.claimPendingRegistryAdmissions({
+      limit: 10,
+      leaseMs: 120000,
+      taskScope,
+    });
+    expect(result).toMatchObject({ found: true, claimed: 0, rejected: 1 });
+    expect(result.rejectedAdmissions).toEqual([
+      { admissionId: candidateBase.admissionId, reason: "REGISTRY_CANDIDATE_INVALID" },
+    ]);
+    expect(harness.claimCalls).toBe(0);
+  });
+
+  it("fails closed when a task selector matches multiple unresolved Registry admissions", async () => {
+    const taskScope = {
+      tenantId: candidateBase.tenantId,
+      projectId: candidateBase.projectId,
+      taskId: candidateBase.taskId,
+    };
+    const duplicate = {
+      ...candidateBase,
+      operationId: "op-" + "e".repeat(64),
+      admissionId: "pa-" + "e".repeat(64),
+    };
+    const { ledger, harness } = await setupLedger(
+      "registry-claim-bridge-task-scope-ambiguous",
+      candidateBase,
+      { expectedTaskScope: taskScope, extraCandidates: [duplicate] },
+    );
+    const result = await ledger.claimPendingRegistryAdmissions({
+      limit: 10,
+      leaseMs: 120000,
+      taskScope,
+    });
+    expect(result).toMatchObject({ found: false, reason: "REGISTRY_TASK_SCOPE_AMBIGUOUS" });
     expect(harness.claimCalls).toBe(0);
   });
 

@@ -3058,6 +3058,7 @@ export class TenantDirectory extends DurableObject {
       Number(outbox.attempt_number) === Number(row.attempt_number) &&
       outbox.delivery_state === "LEASED" &&
       outbox.claim_principal === row.claim_principal &&
+      outbox.claim_request_digest === row.registry_operation_digest &&
       outbox.claim_request_id === row.claim_request_id &&
       Number(outbox.claim_generation) === Number(row.claim_generation) &&
       outbox.claim_assertion_jti === row.claim_assertion_jti &&
@@ -3087,6 +3088,9 @@ export class TenantDirectory extends DurableObject {
       requestDigest: row.registry_operation_digest,
     });
     if (!acceptance.found || !acceptance.valid || acceptance.outboxState !== "LEASED" ||
+        acceptance.tenantId !== tenantId || acceptance.environment !== row.environment ||
+        acceptance.operationId !== row.operation_id || acceptance.requestDigest !== row.registry_operation_digest ||
+        acceptance.attemptNumber !== Number(row.attempt_number) ||
         acceptance.projectId !== row.project_id || acceptance.taskId !== row.task_id) {
       return { found: true, valid: false, reason: "DIRECTORY_REGISTRY_ADMISSION_ACCEPTANCE_INVALID" };
     }

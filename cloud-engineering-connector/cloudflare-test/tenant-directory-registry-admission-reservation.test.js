@@ -108,6 +108,27 @@ async function prepareClaim(stub, tenantId, leaseMs = 120_000) {
   };
 }
 
+async function registryLinkageDigestForClaim(claim) {
+  return sha256Canonical({
+    admissionId: "admission-reservation-001",
+    attemptNumber: claim.attemptNumber,
+    claimAssertionJti: claim.claimAssertionJti,
+    claimGeneration: claim.claimGeneration,
+    claimLeaseUntil: claim.claimLeaseUntil,
+    claimPrincipal: claim.claimPrincipal,
+    claimRequestId: claim.claimRequestId,
+    environment: "staging",
+    linkageVersion: 1,
+    operationId: claim.operationId,
+    outboxId: claim.outboxId,
+    projectId: claim.projectId,
+    registryAcceptanceReceiptDigest: "a".repeat(64),
+    registryOperationDigest: claim.requestDigest,
+    taskId: claim.taskId,
+    tenantId: claim.tenantId,
+  });
+}
+
 async function makeReservationAssertion(privateJwk, claim, overrides = {}) {
   const now = Math.floor(Date.now() / 1000);
   const linkage = {
@@ -121,7 +142,7 @@ async function makeReservationAssertion(privateJwk, claim, overrides = {}) {
     attemptNumber: claim.attemptNumber,
     registryOperationDigest: claim.requestDigest,
     registryAcceptanceReceiptDigest: "a".repeat(64),
-    registryLinkageDigest: "b".repeat(64),
+    registryLinkageDigest: await registryLinkageDigestForClaim(claim),
     claimRequestId: claim.claimRequestId,
     claimPrincipal: claim.claimPrincipal,
     claimGeneration: claim.claimGeneration,
@@ -171,6 +192,7 @@ describe("TenantDirectory Registry admission reservation", () => {
     const tenantId = "tenant-registry-admission-reservation";
     const { stub, privateJwk } = await prepareDirectory(tenantId);
     const claim = await prepareClaim(stub, tenantId);
+    const registryLinkageDigest = await registryLinkageDigestForClaim(claim);
     const assertion = await makeReservationAssertion(privateJwk, claim);
     const first = await reserve(stub, assertion, claim);
     expect(first).toMatchObject({
@@ -181,7 +203,7 @@ describe("TenantDirectory Registry admission reservation", () => {
     const replay = await reserve(stub, assertion, claim);
     expect(replay).toMatchObject({
       reserved: true, replay: true, admissionId: "admission-reservation-001",
-      registryLinkageDigest: "b".repeat(64),
+      registryLinkageDigest,
     });
     const state = await runInDurableObject(stub, instance => ({
       count: Number(instance.ctx.storage.sql.exec(
@@ -198,6 +220,7 @@ describe("TenantDirectory Registry admission reservation", () => {
     const tenantId = "tenant-registry-admission-conflict";
     const { stub, privateJwk } = await prepareDirectory(tenantId);
     const claim = await prepareClaim(stub, tenantId);
+    const originalDigest = await registryLinkageDigestForClaim(claim);
     const original = await makeReservationAssertion(privateJwk, claim);
     await reserve(stub, original, claim);
     const conflicting = await makeReservationAssertion(privateJwk, claim, {
@@ -210,13 +233,14 @@ describe("TenantDirectory Registry admission reservation", () => {
       "SELECT registry_linkage_digest FROM tenant_directory_registry_admission_reservations WHERE admission_id=?",
       "admission-reservation-001",
     ).toArray()[0]);
-    expect(row.registry_linkage_digest).toBe("b".repeat(64));
+    expect(row.registry_linkage_digest).toBe(originalDigest);
   });
 
   it("holds a reserved Outbox in LEASED and requires reconciliation after lease expiry", async () => {
     const tenantId = "tenant-registry-admission-fence";
     const { stub, privateJwk } = await prepareDirectory(tenantId);
     const claim = await prepareClaim(stub, tenantId, 1000);
+    const registryLinkageDigest = await registryLinkageDigestForClaim(claim);
     const assertion = await makeReservationAssertion(privateJwk, claim);
     await reserve(stub, assertion, claim);
     await new Promise(resolve => setTimeout(resolve, 1100));
@@ -229,7 +253,7 @@ describe("TenantDirectory Registry admission reservation", () => {
       valid: true,
       admissionId: "admission-reservation-001",
       tenantId,
-      registryLinkageDigest: "b".repeat(64),
+      registryLinkageDigest,
     });
     const followUpClaimRequestId = "claim-reservation-after-expiry";
     const followUpAssertion = await makeFollowUpClaimAssertion(claim, followUpClaimRequestId, 1000);

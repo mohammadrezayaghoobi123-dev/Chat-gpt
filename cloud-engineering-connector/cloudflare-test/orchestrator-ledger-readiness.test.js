@@ -14,7 +14,7 @@ describe("OrchestratorLedger readiness and integrity diagnostics", () => {
       const result = instance.ping();
 
       expect(result.ok).toBe(true);
-      expect(result.schemaVersion).toBe(31);
+      expect(result.schemaVersion).toBe(32);
       expect(result.storage.requiredTables).toBe(true);
       expect(result.storage.registryClaimIntegrity).toBe(true);
       expect(result.storage.registryClaimAuditIntegrity).toBe(true);
@@ -124,7 +124,7 @@ it("applies the v22 completion-review request migration idempotently and exposes
     expect(migrationRows).toHaveLength(1);
     expect(tableRows).toHaveLength(1);
     expect(triggerRows).toHaveLength(2);
-    expect(instance.ping().schemaVersion).toBe(31);
+    expect(instance.ping().schemaVersion).toBe(32);
     expect(instance.ping().storage.requiredTables).toBe(true);
     expect(instance.ping().storage.completionReviewReceipts).toBe(true);
   });
@@ -168,7 +168,7 @@ it("applies schema v24 immutable completion-review receipt migration idempotentl
     expect(triggerRows).toHaveLength(3);
     expect(instance.ping()).toMatchObject({
       ok: true,
-      schemaVersion: 31,
+      schemaVersion: 32,
       storage: {
         completionReviewReceipts: true,
         completionReviewLeases: true,
@@ -338,7 +338,7 @@ it("applies schema v30 Registry Claim intent and receipt storage idempotently wi
     expect(triggers).toHaveLength(8);
     expect(instance.ping()).toMatchObject({
       ok: true,
-      schemaVersion: 31,
+      schemaVersion: 32,
       storage: { requiredTables: true, registryClaimIntegrity: true, registryClaimAuditIntegrity: true },
     });
   });
@@ -373,7 +373,7 @@ it("upgrades the v30 Registry Claim guard so claims can precede Task Admission",
     expect(trigger).not.toContain("orchestrator_task_admission_receipts");
     expect(instance.ping()).toMatchObject({
       ok: true,
-      schemaVersion: 31,
+      schemaVersion: 32,
       storage: { registryClaimIntegrity: true },
     });
   });

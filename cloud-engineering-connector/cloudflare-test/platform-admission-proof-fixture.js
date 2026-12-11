@@ -42,6 +42,9 @@ export async function createPlatformAdmissionProofFixture(expected, nowMs = expe
     taskId: expected.taskId,
     admissionId: expected.admissionId,
     requestDigest,
+    ...(expected.registryLinkageDigest !== undefined
+      ? { registryLinkageDigest: expected.registryLinkageDigest }
+      : {}),
     jti: "scheduler-proof-" + crypto.randomUUID(),
     iat: issuedAt,
     exp: expiresAt,

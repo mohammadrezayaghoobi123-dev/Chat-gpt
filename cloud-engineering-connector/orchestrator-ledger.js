@@ -2319,11 +2319,16 @@ export class OrchestratorLedger extends DurableObject {
     const rejectedAdmissions = [];
     for (const candidate of page.admissions) {
       try {
-        const validIdentifier = isValidRegistryIdentifier;
+        const validIdentifier = value => typeof value === "string" && IDENTIFIER.test(value);
         if (!candidate || typeof candidate !== "object" || Array.isArray(candidate) ||
-            !validIdentifier(candidate.tenantId) || !validIdentifier(candidate.projectId) ||
-            !validIdentifier(candidate.taskId) || !validIdentifier(candidate.operationType) ||
-            !validIdentifier(candidate.schedulerNamespace) || !validIdentifier(candidate.scheduledWindow) ||
+            !isValidRegistryTaskScope({
+              tenantId: candidate.tenantId,
+              projectId: candidate.projectId,
+              taskId: candidate.taskId,
+            }) ||
+            !isValidRegistryIdentifier(candidate.operationType) ||
+            !isValidRegistryIdentifier(candidate.schedulerNamespace) ||
+            !isValidRegistryIdentifier(candidate.scheduledWindow) ||
             candidate.environment !== environment ||
             (taskScope && (candidate.tenantId !== taskScope.tenantId ||
               candidate.projectId !== taskScope.projectId || candidate.taskId !== taskScope.taskId)) ||

@@ -16,6 +16,7 @@ export function compareCanonicalStrings(left, right) {
 const MESSAGE_TYPE_SET = new Set(MESSAGE_TYPES);
 const IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 
+// Keep this bound aligned with TenantRegistry.reservePermitAdmission identity validation.
 export function isValidRegistryIdentifier(value) {
   return typeof value === "string" && IDENTIFIER.test(value);
 }

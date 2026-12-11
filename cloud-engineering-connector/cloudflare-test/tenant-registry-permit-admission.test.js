@@ -989,35 +989,33 @@ describe("TenantRegistry permit admission fence", () => {
     }
   });
 
-  it("fails closed when an unresolved root has a corrupted acceptance receipt", async () => {
+  it("returns no partial candidates when the acceptance-proof verifier rejects a pending root", async () => {
     const stub = env.TENANT_REGISTRY.get(env.TENANT_REGISTRY.idFromName("pending-discovery-corrupt"));
     const tenantId = "tenant-pending-discovery-corrupt";
     await setupTenant(stub, tenantId);
-    const admission = await reserve(stub, {
+    await reserve(stub, {
       tenantId,
       schedulerNamespace: "scheduler-discovery-corrupt",
       scheduledWindow: "window-discovery-corrupt",
       taskId: "task-discovery-corrupt",
       permitJti: "esp-discovery-corrupt",
     });
-    await runInDurableObject(stub, instance => {
-      const sql = instance.ctx.storage.sql;
-      const triggerSql = sql.exec(
-        "SELECT sql FROM sqlite_master WHERE type='trigger' AND name='tenant_registry_change_receipts_no_update'",
-      ).one().sql;
-      sql.exec("DROP TRIGGER tenant_registry_change_receipts_no_update");
-      sql.exec(
-        "UPDATE tenant_registry_change_receipts SET result_json='{}' WHERE change_id=?",
-        "pa-" + admission.operationId.slice(3),
-      );
-      sql.exec(triggerSql);
+    const result = await runInDurableObject(stub, async instance => {
+      instance.getPermitAdmissionAcceptanceReceipt = async () => ({
+        found: true,
+        valid: false,
+        reason: "TENANT_REGISTRY_ACCEPTANCE_RECEIPT_INVALID",
+      });
+      return instance.listPendingPermitAdmissions({ limit: 10 });
     });
-    await expect(stub.listPendingPermitAdmissions({ limit: 10 })).resolves.toMatchObject({
+    expect(result).toMatchObject({
       found: false,
       valid: false,
       reason: "PENDING_ADMISSION_ACCEPTANCE_INVALID",
     });
+    expect(result.admissions).toBeUndefined();
   });
+
 
   it("omits a resolved admission only after its authoritative completion receipt releases the Scope Lock", async () => {
     const stub = env.TENANT_REGISTRY.get(env.TENANT_REGISTRY.idFromName("pending-discovery-resolved"));

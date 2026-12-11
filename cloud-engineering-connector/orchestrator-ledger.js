@@ -2412,7 +2412,6 @@ export class OrchestratorLedger extends DurableObject {
             Number.isSafeInteger(persistedLinkage.claimGeneration) && persistedLinkage.claimGeneration > 0 &&
             validIdentifier(persistedLinkage.claimAssertionJti) &&
             Number.isSafeInteger(persistedLinkage.claimLeaseUntil) && persistedLinkage.claimLeaseUntil > 0 &&
-            validIdentifier(persistedLinkage.claimEventId) &&
             persistedLinkage.environment === environment &&
             persistedLinkage.linkageVersion === 1 &&
             persistedLinkage.operationId === candidate.operationId &&
@@ -2440,7 +2439,7 @@ export class OrchestratorLedger extends DurableObject {
             persistedReceipt.claim_generation === persistedLinkage.claimGeneration &&
             persistedReceipt.claim_assertion_jti === persistedLinkage.claimAssertionJti &&
             persistedReceipt.claim_lease_until === persistedLinkage.claimLeaseUntil &&
-            persistedReceipt.claim_event_id === persistedLinkage.claimEventId &&
+            validIdentifier(persistedReceipt.claim_event_id) &&
             persistedReceipt.linkage_digest === await taskRegistryLinkageDigest(persistedLinkage)
           );
           const expectedAuditDetails = persistedLinkage ? {
@@ -2448,7 +2447,7 @@ export class OrchestratorLedger extends DurableObject {
             attemptNumber: candidate.attemptNumber,
             leaseMs: intent.leaseMs,
             claimAssertionJti: persistedLinkage.claimAssertionJti,
-            claimEventId: persistedLinkage.claimEventId,
+            claimEventId: persistedReceipt.claim_event_id,
             claimGeneration: persistedLinkage.claimGeneration,
             claimLeaseUntil: persistedLinkage.claimLeaseUntil,
             claimPrincipal: "orchestrator-ledger",

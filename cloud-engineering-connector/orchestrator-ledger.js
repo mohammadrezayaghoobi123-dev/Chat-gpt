@@ -2114,6 +2114,7 @@ export class OrchestratorLedger extends DurableObject {
           task_id TEXT NOT NULL,
           request_digest TEXT NOT NULL CHECK(length(request_digest)=64 AND request_digest NOT GLOB '*[^0-9a-f]*'),
           acceptance_receipt_digest TEXT NOT NULL CHECK(length(acceptance_receipt_digest)=64 AND acceptance_receipt_digest NOT GLOB '*[^0-9a-f]*'),
+          lease_ms INTEGER NOT NULL CHECK(lease_ms BETWEEN 1000 AND 300000),
           claim_request_id TEXT NOT NULL UNIQUE,
           prepared_at INTEGER NOT NULL CHECK(prepared_at>0)
         )
@@ -2218,7 +2219,7 @@ export class OrchestratorLedger extends DurableObject {
       `);
       const requiredIntentColumns = [
         "admission_id","tenant_id","environment","operation_id","outbox_id","attempt_number",
-        "project_id","task_id","request_digest","acceptance_receipt_digest","claim_request_id","prepared_at",
+        "project_id","task_id","request_digest","acceptance_receipt_digest","lease_ms","claim_request_id","prepared_at",
       ];
       const requiredReceiptColumns = [
         "admission_id","tenant_id","environment","operation_id","outbox_id","attempt_number",
@@ -2361,7 +2362,9 @@ export class OrchestratorLedger extends DurableObject {
         const claimRequestId = "tdrc-" + await sha256Canonical({
           version: 1, admissionId: candidate.admissionId, tenantId: candidate.tenantId,
           environment, operationId: candidate.operationId, outboxId,
-          attemptNumber: candidate.attemptNumber, requestDigest: candidate.requestDigest,
+          attemptNumber: candidate.attemptNumber, projectId: candidate.projectId,
+          taskId: candidate.taskId, requestDigest: candidate.requestDigest,
+          acceptanceReceiptDigest: candidate.acceptanceReceiptDigest, leaseMs,
         });
         const intent = {
           admissionId: candidate.admissionId, tenantId: candidate.tenantId, environment,
@@ -2369,6 +2372,7 @@ export class OrchestratorLedger extends DurableObject {
           projectId: candidate.projectId, taskId: candidate.taskId,
           requestDigest: candidate.requestDigest,
           acceptanceReceiptDigest: candidate.acceptanceReceiptDigest,
+          leaseMs,
           claimRequestId,
         };
         const existingIntent = sql.exec(
@@ -2386,6 +2390,7 @@ export class OrchestratorLedger extends DurableObject {
             existingIntent.task_id === intent.taskId &&
             existingIntent.request_digest === intent.requestDigest &&
             existingIntent.acceptance_receipt_digest === intent.acceptanceReceiptDigest &&
+            Number(existingIntent.lease_ms) === intent.leaseMs &&
             existingIntent.claim_request_id === intent.claimRequestId;
           if (!matches) {
             rejectedAdmissions.push({ admissionId: candidate.admissionId, reason: "LEDGER_REGISTRY_CLAIM_INTENT_CONFLICT" });
@@ -2396,11 +2401,11 @@ export class OrchestratorLedger extends DurableObject {
             sql.exec(
               "INSERT INTO orchestrator_registry_claim_intents (" +
               "admission_id,tenant_id,environment,operation_id,outbox_id,attempt_number,project_id,task_id," +
-              "request_digest,acceptance_receipt_digest,claim_request_id,prepared_at" +
-              ") VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+              "request_digest,acceptance_receipt_digest,lease_ms,claim_request_id,prepared_at" +
+              ") VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
               intent.admissionId, intent.tenantId, intent.environment, intent.operationId,
               intent.outboxId, intent.attemptNumber, intent.projectId, intent.taskId,
-              intent.requestDigest, intent.acceptanceReceiptDigest, intent.claimRequestId, Date.now(),
+              intent.requestDigest, intent.acceptanceReceiptDigest, intent.leaseMs, intent.claimRequestId, Date.now(),
             );
           });
         }

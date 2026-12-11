@@ -2522,6 +2522,7 @@ export class OrchestratorLedger extends DurableObject {
         const auditDetails = {
           admissionId: candidate.admissionId,
           attemptNumber: candidate.attemptNumber,
+          leaseMs,
           claimAssertionJti: context.claimAssertionJti,
           claimEventId: context.claimEventId,
           claimGeneration: context.claimGeneration,

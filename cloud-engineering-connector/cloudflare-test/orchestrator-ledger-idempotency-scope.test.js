@@ -2,7 +2,8 @@ import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { createScheduledWorkerAssertion } from "../orchestrator-worker-identity.js";
-import { admissionTextDigest, createTaskAdmissionGrant, taskAdmissionDigest, taskRegistryLinkageDigest } from "../orchestrator-admission.js";
+import { admissionTextDigest, createTaskAdmissionGrant, taskAdmissionDigest } from "../orchestrator-admission.js";
+import { createTestRegistryLinkage } from "./task-admission-test-helper.js";
 import { createPlatformAdmissionProofFixture } from "./platform-admission-proof-fixture.js";
 
 function ledgerFor(name) {
@@ -26,25 +27,7 @@ async function makeAdmissionGrant(authority, task, idempotencyKey, inputHash) {
   const nowMs = Date.now();
   const nowSeconds = Math.floor(nowMs / 1000);
   const admissionId = "admission-" + crypto.randomUUID();
-  const registryLinkage = {
-    linkageVersion: 1,
-    tenantId: task.tenantId,
-    projectId: task.projectId,
-    taskId: task.taskId,
-    environment: "staging",
-    admissionId,
-    operationId: "registry-operation-" + crypto.randomUUID(),
-    outboxId: "registry-outbox-" + crypto.randomUUID(),
-    attemptNumber: 1,
-    registryOperationDigest: "b".repeat(64),
-    registryAcceptanceReceiptDigest: "c".repeat(64),
-    claimRequestId: "registry-claim-request-" + crypto.randomUUID(),
-    claimPrincipal: "orchestrator-ledger",
-    claimGeneration: 1,
-    claimAssertionJti: "registry-claim-jti-" + crypto.randomUUID(),
-    claimLeaseUntil: nowMs + 60_000,
-  };
-  const registryLinkageDigest = await taskRegistryLinkageDigest(registryLinkage);
+  const { registryLinkage, registryLinkageDigest } = await createTestRegistryLinkage(task, admissionId, nowMs);
   const claims = {
     principalId: "principal-idempotency-test",
     tenantId: task.tenantId,

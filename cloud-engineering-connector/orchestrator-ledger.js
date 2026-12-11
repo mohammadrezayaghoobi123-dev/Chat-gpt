@@ -2469,6 +2469,70 @@ export class OrchestratorLedger extends DurableObject {
     });
   }
 
+  async getTaskRegistryAdmissionContext(input = {}) {
+    const expectedKeys = new Set(["projectId", "taskId", "tenantId"]);
+    const actualKeys = Object.keys(input ?? {});
+    if (!input || typeof input !== "object" || Array.isArray(input) ||
+        actualKeys.length !== expectedKeys.size ||
+        actualKeys.some(key => !expectedKeys.has(key))) {
+      throw fail("Invalid Ledger Registry context lookup.", "INVALID_LEDGER_REGISTRY_CONTEXT_INPUT");
+    }
+    const tenantId = identifier(input.tenantId, "tenantId");
+    const projectId = identifier(input.projectId, "projectId");
+    const taskId = identifier(input.taskId, "taskId");
+    if (!this.ping().ok) {
+      return {
+        found: true, valid: false, registryBound: false,
+        retryable: false, reason: "LEDGER_SCHEMA_CORRUPT",
+      };
+    }
+
+    const sql = this.ctx.storage.sql;
+    const intents = sql.exec(
+      "SELECT * FROM orchestrator_registry_claim_intents WHERE tenant_id=? AND project_id=? AND task_id=?",
+      tenantId, projectId, taskId,
+    ).toArray();
+    const receipts = sql.exec(
+      "SELECT * FROM orchestrator_registry_claim_receipts WHERE tenant_id=? AND project_id=? AND task_id=?",
+      tenantId, projectId, taskId,
+    ).toArray();
+    if (intents.length === 0 && receipts.length === 0) {
+      return { found: false, valid: true, registryBound: false };
+    }
+    if (intents.length === 1 && receipts.length === 0) {
+      return {
+        found: true, valid: false, registryBound: false,
+        retryable: true, reason: "REGISTRY_CLAIM_PENDING",
+      };
+    }
+    if (intents.length !== 1 || receipts.length !== 1 ||
+        intents[0].admission_id !== receipts[0].admission_id) {
+      return {
+        found: true, valid: false, registryBound: false,
+        retryable: false, reason: "REGISTRY_CLAIM_CONTEXT_AMBIGUOUS",
+      };
+    }
+    const receipt = receipts[0];
+    const valid = await verifyLedgerRegistryClaimReceipt(
+      sql,
+      { admissionId: receipt.admission_id, registryLinkageDigest: receipt.linkage_digest },
+      { tenantId, projectId, taskId },
+    );
+    if (!valid) {
+      return {
+        found: true, valid: false, registryBound: false,
+        retryable: false, reason: "REGISTRY_CLAIM_RECEIPT_INVALID",
+      };
+    }
+    return {
+      found: true,
+      valid: true,
+      registryBound: true,
+      admissionId: receipt.admission_id,
+      registryLinkageDigest: receipt.linkage_digest,
+    };
+  }
+
   async claimPendingRegistryAdmissions(input = {}) {
     const allowedKeys = new Set(["cursor", "leaseMs", "limit", "taskScope"]);
     if (!input || typeof input !== "object" || Array.isArray(input) ||

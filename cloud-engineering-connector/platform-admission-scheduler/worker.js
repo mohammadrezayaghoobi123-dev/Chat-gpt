@@ -488,7 +488,15 @@ async function validateLedgerAdmissionResult(result, intent, expected, grant) {
     policyScopeEpoch: expected.policyScopeEpoch, policyRuleVersion: expected.policyRuleVersion,
     policyRuleResourceDigest: expected.policyRuleResourceDigest,
     policyDecisionId: expected.policyDecisionId, grantDigest,
+    ...(expected.registryLinkageDigest !== undefined
+      ? { registryLinkageDigest: expected.registryLinkageDigest }
+      : {}),
   };
+  const registryDigestPresent = expected.registryLinkageDigest !== undefined;
+  if (Object.prototype.hasOwnProperty.call(receipt, "registryLinkageDigest") !== registryDigestPresent ||
+      (registryDigestPresent && !SHA256.test(expected.registryLinkageDigest))) {
+    throw new Error("Ledger Admission Receipt Registry linkage binding is invalid.");
+  }
   for (const [key, value] of Object.entries(receiptBindings)) {
     if (receipt[key] !== value) throw new Error("Ledger Admission Receipt binding mismatch: " + key);
   }
@@ -521,6 +529,7 @@ async function validateLedgerAdmissionResult(result, intent, expected, grant) {
     policyScopeEpoch: expected.policyScopeEpoch, policyRuleVersion: expected.policyRuleVersion,
     policyRuleResourceDigest: expected.policyRuleResourceDigest,
     policyDecisionId: expected.policyDecisionId, grantDigest,
+    ...(registryDigestPresent ? { registryLinkageDigest: expected.registryLinkageDigest } : {}),
   };
   if (event.eventId !== "task-admitted-" + grantDigest.slice(0, 40) ||
       event.idempotencyKey !== expectedOutboxKey || event.taskId !== intent.taskId ||
@@ -537,6 +546,53 @@ async function validateLedgerAdmissionResult(result, intent, expected, grant) {
 
 async function processIntent(queue, intent, env) {
   const nowMs = Date.now();
+  const ledgerBinding = env?.ORCHESTRATOR_LEDGER;
+  if (!ledgerBinding || typeof ledgerBinding.idFromName !== "function" ||
+      typeof ledgerBinding.get !== "function") {
+    throw new Error("OrchestratorLedger binding is unavailable.");
+  }
+  const ledger = ledgerBinding.get(ledgerBinding.idFromName("platform-task-admission-global-v1"));
+  if (typeof ledger.getTaskRegistryAdmissionContext !== "function") {
+    throw new Error("OrchestratorLedger Registry context read is unavailable.");
+  }
+  const registryContext = await ledger.getTaskRegistryAdmissionContext({
+    tenantId: intent.tenantId,
+    projectId: intent.projectId,
+    taskId: intent.taskId,
+  });
+  if (!isRecord(registryContext) || registryContext.valid !== true) {
+    await queue.release(intent.intentId, intent.leaseToken, {
+      retryable: registryContext?.retryable === true,
+      code: typeof registryContext?.reason === "string"
+        ? registryContext.reason
+        : "REGISTRY_ADMISSION_CONTEXT_INVALID",
+      clearProofs: true,
+    });
+    return;
+  }
+  const registryBound = registryContext.registryBound === true;
+  const contextKeys = new Set(registryBound
+    ? ["found", "valid", "registryBound", "admissionId", "registryLinkageDigest"]
+    : ["found", "valid", "registryBound"]);
+  const actualContextKeys = Object.keys(registryContext);
+  if (actualContextKeys.length !== contextKeys.size ||
+      actualContextKeys.some(key => !contextKeys.has(key)) ||
+      (registryBound
+        ? registryContext.found !== true ||
+          !IDENTIFIER.test(registryContext.admissionId ?? "") ||
+          !SHA256.test(registryContext.registryLinkageDigest ?? "")
+        : registryContext.found !== false)) {
+    await queue.release(intent.intentId, intent.leaseToken, {
+      retryable: false,
+      code: "REGISTRY_ADMISSION_CONTEXT_INVALID",
+      clearProofs: true,
+    });
+    return;
+  }
+  const canonicalAdmissionId = registryBound
+    ? registryContext.admissionId
+    : "admission-" + intent.intentId + "-" + intent.attempt;
+  const registryLinkageDigest = registryBound ? registryContext.registryLinkageDigest : undefined;
   let expected = intent.expected;
   let schedulerAssertion = intent.schedulerAssertion;
   let directoryReceipt = intent.directoryReceipt;
@@ -546,12 +602,44 @@ async function processIntent(queue, intent, env) {
     await queue.release(intent.intentId, intent.leaseToken, {
       retryable: false,
       code: "TASK_ADMISSION_RECONCILIATION_REQUIRED",
+      clearProofs: true,
     });
     return;
   }
 
+  const expectedRegistryDigest = expected &&
+    Object.prototype.hasOwnProperty.call(expected, "registryLinkageDigest")
+    ? expected.registryLinkageDigest
+    : undefined;
+  if (grant) {
+    let grantClaims;
+    try {
+      grantClaims = parseGrantClaims(grant);
+    } catch {
+      grantClaims = null;
+    }
+    const grantRegistryDigest = grantClaims &&
+      Object.prototype.hasOwnProperty.call(grantClaims, "registryLinkageDigest")
+      ? grantClaims.registryLinkageDigest
+      : undefined;
+    if (!grantClaims || !expected ||
+        expected.admissionId !== canonicalAdmissionId ||
+        expectedRegistryDigest !== registryLinkageDigest ||
+        grantClaims.admissionId !== canonicalAdmissionId ||
+        grantRegistryDigest !== registryLinkageDigest) {
+      await queue.release(intent.intentId, intent.leaseToken, {
+        retryable: false,
+        code: "TASK_ADMISSION_RECONCILIATION_REQUIRED",
+        clearProofs: true,
+      });
+      return;
+    }
+  }
+
   if (!grant) {
     const existingProofsValid = expected &&
+      expected.admissionId === canonicalAdmissionId &&
+      expectedRegistryDigest === registryLinkageDigest &&
       parseProofExpiry(schedulerAssertion, "psa1") > Math.floor(nowMs / 1000) + 10 &&
       parseProofExpiry(directoryReceipt, "pdr1") > Math.floor(nowMs / 1000) + 10;
     if (!existingProofsValid) {
@@ -562,7 +650,7 @@ async function processIntent(queue, intent, env) {
         taskDigest,
         inputHash: intent.inputHash,
       });
-      const admissionId = "admission-" + intent.intentId + "-" + intent.attempt;
+      const admissionId = canonicalAdmissionId;
       expected = {
         principalId: intent.principalId,
         tenantId: intent.tenantId,
@@ -574,6 +662,7 @@ async function processIntent(queue, intent, env) {
         idempotencyKeyDigest,
         inputHash: intent.inputHash,
         admissionId,
+        ...(registryBound ? { registryLinkageDigest } : {}),
       };
       schedulerAssertion = await createPlatformSchedulerAssertion(env, expected, Date.now());
       const directoryBinding = env?.DIRECTORY_POLICY_SIGNER;
@@ -606,7 +695,10 @@ async function processIntent(queue, intent, env) {
       const directoryResult = await directoryResponse.json();
       if (typeof directoryResult.directoryReceipt !== "string" ||
           typeof directoryResult.directoryReceiptDigest !== "string" ||
-          !Number.isSafeInteger(directoryResult.expiresAt)) {
+          !Number.isSafeInteger(directoryResult.expiresAt) ||
+          (registryBound
+            ? directoryResult.registryLinkageDigest !== registryLinkageDigest
+            : Object.prototype.hasOwnProperty.call(directoryResult, "registryLinkageDigest"))) {
         throw new Error("Directory Policy Signer response is invalid.");
       }
       expected = {
@@ -672,12 +764,6 @@ async function processIntent(queue, intent, env) {
       nowMs: Date.now(),
     },
   );
-  const ledgerBinding = env?.ORCHESTRATOR_LEDGER;
-  if (!ledgerBinding || typeof ledgerBinding.idFromName !== "function" ||
-      typeof ledgerBinding.get !== "function") {
-    throw new Error("OrchestratorLedger binding is unavailable.");
-  }
-  const ledger = ledgerBinding.get(ledgerBinding.idFromName("platform-task-admission-global-v1"));
   const result = await ledger.createTask({
     task: intent.task,
     idempotencyKey: intent.idempotencyKey,

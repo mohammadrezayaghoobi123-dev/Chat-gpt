@@ -228,10 +228,61 @@ describe("OrchestratorLedger Registry Claim bridge", () => {
       tenantId: candidateBase.tenantId,
     }));
     expect(harness.claimCalls).toBe(1);
+    const auditState = await runInDurableObject(ledger, instance => {
+      const receipt = instance.ctx.storage.sql.exec(
+        "SELECT audit_event_id,audit_event_hash FROM orchestrator_registry_claim_receipts WHERE admission_id=?",
+        candidateBase.admissionId,
+      ).one();
+      const audit = instance.ctx.storage.sql.exec(
+        "SELECT event_id,task_id,actor_id,actor_role,event_type,details_json,previous_hash,event_hash,created_at " +
+        "FROM orchestrator_audit_events WHERE event_id=?",
+        receipt.audit_event_id,
+      ).one();
+      return {
+        receipt,
+        audit,
+        auditCount: Number(instance.ctx.storage.sql.exec(
+          "SELECT COUNT(*) AS count FROM orchestrator_audit_events WHERE tenant_id=? AND project_id=?",
+          candidateBase.tenantId, candidateBase.projectId,
+        ).one().count),
+      };
+    });
+    expect(auditState.audit).toMatchObject({
+      event_id: auditState.receipt.audit_event_id,
+      task_id: candidateBase.taskId,
+      actor_id: "orchestrator-ledger",
+      actor_role: "agent",
+      event_type: "REGISTRY_OUTBOX_CLAIMED",
+      event_hash: auditState.receipt.audit_event_hash,
+    });
+    const auditDetails = JSON.parse(auditState.audit.details_json);
+    expect(auditDetails).toMatchObject({
+      admissionId: candidateBase.admissionId,
+      operationId: candidateBase.operationId,
+      outboxId: harness.outboxId,
+      registryLinkageDigest: linked.registryLinkageDigest,
+    });
+    expect(auditState.audit.event_hash).toBe(await sha256Canonical({
+      eventId: auditState.audit.event_id,
+      taskId: auditState.audit.task_id,
+      actorId: auditState.audit.actor_id,
+      actorRole: auditState.audit.actor_role,
+      eventType: auditState.audit.event_type,
+      details: auditDetails,
+      occurredAt: auditState.audit.created_at,
+      previousHash: auditState.audit.previous_hash,
+    }));
 
     const replay = await ledger.claimPendingRegistryAdmissions({ limit: 10, leaseMs: 120000 });
     expect(replay).toMatchObject({ found: true, claimed: 1, rejected: 0 });
     expect(harness.claimCalls).toBe(1);
+    const auditCountAfterReplay = await runInDurableObject(ledger, instance =>
+      Number(instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_audit_events WHERE tenant_id=? AND project_id=?",
+        candidateBase.tenantId, candidateBase.projectId,
+      ).one().count),
+    );
+    expect(auditCountAfterReplay).toBe(auditState.auditCount);
   });
 
   it("recovers a Directory-committed Claim after the first context read is ambiguous without claiming twice", async () => {

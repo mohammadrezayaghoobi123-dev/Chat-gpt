@@ -16,7 +16,10 @@ function encodeBase64Url(bytes) {
   return Buffer.from(bytes).toString("base64url");
 }
 
-async function makeFixture({ expiredLease = false, contextValid = true, receiptTamper = false, reserveFailure = false } = {}) {
+async function makeFixture({
+  expiredLease = false, contextValid = true, receiptTamper = false,
+  reserveFailure = false, existingReservation = false,
+} = {}) {
   const nowMs = Date.now();
   const now = Math.floor(nowMs / 1000);
   const leaseUntil = expiredLease ? nowMs - 1000 : nowMs + 60_000;
@@ -144,6 +147,9 @@ async function makeFixture({ expiredLease = false, contextValid = true, receiptT
     claimLeaseUntil: context.claimLeaseUntil,
   };
   const registryLinkageDigest = await taskRegistryLinkageDigest(linkage);
+  const reservationRecord = {
+    found: true, valid: true, ...linkage, registryLinkageDigest, reservedAt: nowMs - 1000,
+  };
   const expected = { ...expectedBase, registryLinkageDigest };
   const requestDigest = await taskAdmissionRequestDigest(expected);
   const schedulerPair = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
@@ -182,9 +188,18 @@ async function makeFixture({ expiredLease = false, contextValid = true, receiptT
   let contextReads = 0;
   let receiptReads = 0;
   let reservationCalls = 0;
+  let reservationReads = 0;
+  let persistedReservation = existingReservation ? reservationRecord : null;
   let capturedReservation = null;
 
   const directoryStub = {
+    async getRegistryAdmissionReservation(input) {
+      reservationReads += 1;
+      assert.deepEqual(input, { admissionId: expected.admissionId, tenantId: TENANT_ID });
+      return persistedReservation ?? {
+        found: false, valid: false, reason: "DIRECTORY_REGISTRY_ADMISSION_RESERVATION_NOT_FOUND",
+      };
+    },
     async getRegistryAdmissionReservationContext(input) {
       contextReads += 1;
       assert.deepEqual(input, {
@@ -224,6 +239,7 @@ async function makeFixture({ expiredLease = false, contextValid = true, receiptT
           claimLeaseUntil: context.claimLeaseUntil,
         },
       );
+      persistedReservation = { ...reservationRecord, reservedAt: nowMs };
       return {
         reserved: true,
         replay: reservationCalls > 1,
@@ -281,7 +297,7 @@ async function makeFixture({ expiredLease = false, contextValid = true, receiptT
       schedulerAssertion,
     },
     expected,
-    calls: () => ({ contextReads, receiptReads, reservationCalls }),
+    calls: () => ({ contextReads, receiptReads, reservationCalls, reservationReads }),
     captured: () => capturedReservation,
     acceptanceReceiptDigest,
     registryLinkageDigest,
@@ -313,16 +329,35 @@ test("retrieves both authoritative records, verifies the linkage and reserves wi
     keyId: "reservation-key-01",
     keysetVersion: 1,
   });
-  assert.deepEqual(fixture.calls(), { contextReads: 1, receiptReads: 1, reservationCalls: 1 });
+  assert.deepEqual(fixture.calls(), { contextReads: 1, receiptReads: 1, reservationCalls: 1, reservationReads: 1 });
 });
 
-test("keeps exact reservation replay idempotent while reissuing a short-lived assertion", async () => {
+test("reuses the durable reservation on repeat requests without issuing a second assertion", async () => {
   const fixture = await makeFixture();
   assert.equal((await post(fixture)).status, 201);
   const replay = await post(fixture);
   assert.equal(replay.status, 201);
   assert.equal((await replay.json()).replay, true);
-  assert.equal(fixture.calls().reservationCalls, 2);
+  assert.deepEqual(fixture.calls(), { contextReads: 1, receiptReads: 1, reservationCalls: 1, reservationReads: 2 });
+});
+
+test("replays a previously verified durable reservation after its claim lease expires", async () => {
+  const fixture = await makeFixture({ expiredLease: true, existingReservation: true });
+  const response = await post(fixture);
+  assert.equal(response.status, 201);
+  assert.deepEqual(await response.json(), {
+    reserved: true,
+    replay: true,
+    admissionId: fixture.expected.admissionId,
+    tenantId: TENANT_ID,
+    operationId: OPERATION_ID,
+    outboxId: OUTBOX_ID,
+    attemptNumber: 1,
+    registryAcceptanceReceiptDigest: fixture.acceptanceReceiptDigest,
+    registryLinkageDigest: fixture.registryLinkageDigest,
+    claimGeneration: 3,
+  });
+  assert.deepEqual(fixture.calls(), { contextReads: 0, receiptReads: 0, reservationCalls: 0, reservationReads: 1 });
 });
 
 test("rejects a forged or altered TenantRegistry acceptance receipt before reservation", async () => {
@@ -355,7 +390,7 @@ test("rejects an unverified Directory context before reading or reserving Regist
   const response = await post(fixture);
   assert.equal(response.status, 409);
   assert.equal((await response.json()).error.code, "TENANT_DIRECTORY_CLAIM_CONTEXT_INVALID");
-  assert.deepEqual(fixture.calls(), { contextReads: 1, receiptReads: 0, reservationCalls: 0 });
+  assert.deepEqual(fixture.calls(), { contextReads: 1, receiptReads: 0, reservationCalls: 0, reservationReads: 1 });
 });
 
 test("does not report success when the final durable reservation step fails", async () => {

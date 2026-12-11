@@ -930,3 +930,150 @@ describe("TenantDirectory Registry Outbox service-owned claim contract", () => {
   });
 
 });
+
+
+describe("TenantDirectory immutable Registry admission reservation", () => {
+  it("pins one exact accepted outbox claim to one admission and rejects changed ownership", async () => {
+    const tenantId = "tenant-registry-admission-reservation";
+    const { stub, keyPair } = await prepareDirectory(tenantId);
+    const prepared = await makeRegistryPermit({ keyPair, tenantId });
+    const accepted = await stub.acceptRegistryOperation({
+      permit: prepared.permit,
+      operationPayload: prepared.operationPayload,
+    });
+    expect(accepted.accepted).toBe(true);
+
+    const claimInput = await makeRegistryOutboxClaim(prepared, { outboxId: accepted.outboxId });
+    const claim = await stub.claimRegistryOperationOutbox(claimInput);
+    expect(claim.claimed).toBe(true);
+
+    const receipt = await stub.getRegistryOperationReceipt({
+      operationId: prepared.operationId,
+      tenantId,
+      environment: "staging",
+      requestDigest: prepared.requestDigest,
+    });
+    expect(receipt.valid).toBe(true);
+    expect(receipt.acceptanceReceiptDigest).toMatch(/^[a-f0-9]{64}$/);
+
+    const claimRow = await runInDurableObject(stub, instance => instance.ctx.storage.sql.exec(
+      "SELECT claim_assertion_jti FROM tenant_directory_registry_operation_outbox WHERE outbox_id = ?",
+      accepted.outboxId,
+    ).one());
+    const registryLinkage = {
+      linkageVersion: 1,
+      tenantId,
+      projectId: prepared.projectId,
+      taskId: prepared.taskId,
+      environment: "staging",
+      admissionId: "admission-registry-" + crypto.randomUUID(),
+      operationId: prepared.operationId,
+      outboxId: accepted.outboxId,
+      attemptNumber: prepared.attemptNumber,
+      registryOperationDigest: prepared.requestDigest,
+      registryAcceptanceReceiptDigest: receipt.acceptanceReceiptDigest,
+      claimRequestId: claimInput.claimRequestId,
+      claimPrincipal: "orchestrator-ledger",
+      claimGeneration: claim.claimGeneration,
+      claimAssertionJti: claimRow.claim_assertion_jti,
+      claimLeaseUntil: claim.leaseUntil,
+    };
+    const registryLinkageDigest = await sha256Canonical(registryLinkage);
+    const reservationAssertion = await createAgentWorkerAssertion(workerAssertionKeySet, workerAssertionKeyId, {
+      subject: "orchestrator-ledger",
+      role: "agent",
+      operation: "reserveRegistryAdmission",
+      tenantId,
+      projectId: prepared.projectId,
+      taskId: prepared.taskId,
+      environment: "staging",
+      operationId: prepared.operationId,
+      outboxId: accepted.outboxId,
+      attemptNumber: prepared.attemptNumber,
+      admissionId: registryLinkage.admissionId,
+      claimRequestId: claimInput.claimRequestId,
+      claimGeneration: claim.claimGeneration,
+      claimAssertionJti: claimRow.claim_assertion_jti,
+      claimLeaseUntil: claim.leaseUntil,
+      registryLinkageDigest,
+      nowMs: Date.now(),
+    });
+
+    const first = await stub.reserveRegistryAdmission({
+      assertion: reservationAssertion,
+      registryLinkage,
+    });
+    expect(first).toMatchObject({
+      reserved: true,
+      replay: false,
+      admissionId: registryLinkage.admissionId,
+      registryLinkageDigest,
+      claimGeneration: claim.claimGeneration,
+    });
+
+    const replay = await stub.reserveRegistryAdmission({
+      assertion: reservationAssertion,
+      registryLinkage,
+    });
+    expect(replay).toMatchObject({
+      reserved: true,
+      replay: true,
+      admissionId: registryLinkage.admissionId,
+      registryLinkageDigest,
+    });
+
+    const competingLinkage = {
+      ...registryLinkage,
+      admissionId: "admission-registry-competing-" + crypto.randomUUID(),
+    };
+    const competingDigest = await sha256Canonical(competingLinkage);
+    const competingAssertion = await createAgentWorkerAssertion(workerAssertionKeySet, workerAssertionKeyId, {
+      subject: "orchestrator-ledger",
+      role: "agent",
+      operation: "reserveRegistryAdmission",
+      tenantId,
+      projectId: prepared.projectId,
+      taskId: prepared.taskId,
+      environment: "staging",
+      operationId: prepared.operationId,
+      outboxId: accepted.outboxId,
+      attemptNumber: prepared.attemptNumber,
+      admissionId: competingLinkage.admissionId,
+      claimRequestId: claimInput.claimRequestId,
+      claimGeneration: claim.claimGeneration,
+      claimAssertionJti: claimRow.claim_assertion_jti,
+      claimLeaseUntil: claim.leaseUntil,
+      registryLinkageDigest: competingDigest,
+      nowMs: Date.now(),
+    });
+    const competing = await stub.reserveRegistryAdmission({
+      assertion: competingAssertion,
+      registryLinkage: competingLinkage,
+    });
+    expect(competing).toMatchObject({
+      reserved: false,
+      conflict: true,
+      reason: "REGISTRY_ADMISSION_RESERVATION_PINNED",
+    });
+
+    const changedClaim = await stub.claimRegistryOperationOutbox(await makeRegistryOutboxClaim(prepared, {
+      outboxId: accepted.outboxId,
+      claimRequestId: "claim-request-after-admission-pin",
+    }));
+    expect(changedClaim).toMatchObject({
+      claimed: false,
+      reason: "REGISTRY_ADMISSION_RESERVATION_PINNED",
+    });
+
+    const counts = await runInDurableObject(stub, instance => ({
+      reservations: Number(instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM tenant_directory_registry_admission_reservations",
+      ).one().count),
+      claims: Number(instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM tenant_directory_registry_operation_claim_events WHERE outbox_id = ?",
+        accepted.outboxId,
+      ).one().count),
+    }));
+    expect(counts).toEqual({ reservations: 1, claims: 1 });
+  });
+});

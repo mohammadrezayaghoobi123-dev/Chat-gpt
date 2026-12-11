@@ -382,7 +382,6 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
           admissionId: fixture.claims.admissionId,
           jti: fixture.claims.jti,
           taskDigest: fixture.claims.taskDigest,
-          registryLinkageDigest,
         },
       });
       expect(first.outbox).toMatchObject({
@@ -396,7 +395,6 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
         admissionReceipt: {
           admissionId: fixture.claims.admissionId,
           jti: fixture.claims.jti,
-          registryLinkageDigest,
         },
       });
       expect(tableCount(instance, "orchestrator_tasks")).toBe(1);

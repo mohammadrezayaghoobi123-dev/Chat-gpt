@@ -273,6 +273,12 @@ describe("TenantDirectory Registry operation acceptance", () => {
       tenantId,
       operationId: prepared.operationId,
       requestDigest: prepared.requestDigest,
+      projectId: prepared.projectId,
+      taskId: prepared.taskId,
+      operationType: prepared.operationPayload.operationType,
+      schedulerNamespace: prepared.operationPayload.schedulerNamespace,
+      scheduledWindow: prepared.operationPayload.scheduledWindow,
+      outboxId: expect.stringMatching(/^td-registry-outbox-/),
       operationState: "ACCEPTED",
       outboxState: "READY",
       attemptNumber: 1,
@@ -291,6 +297,12 @@ describe("TenantDirectory Registry operation acceptance", () => {
       found: true,
       valid: false,
       terminal: false,
+      projectId: null,
+      taskId: null,
+      operationType: null,
+      schedulerNamespace: null,
+      scheduledWindow: null,
+      outboxId: null,
     });
   });
 

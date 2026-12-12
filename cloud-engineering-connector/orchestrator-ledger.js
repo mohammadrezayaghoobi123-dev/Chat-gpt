@@ -4146,6 +4146,10 @@ export class OrchestratorLedger extends DurableObject {
               storedDirectoryProof.registryLinkageDigest !== verifiedAdmission.registryLinkageDigest ||
               storedDirectoryProof.reservationAssertionJti !== directoryReservation.reservationAssertionJti ||
               storedDirectoryProof.reservationKeyId !== directoryReservation.reservationKeyId ||
+              storedDirectoryProof.reservationDigest !== directoryReservation.reservationDigest ||
+              storedDirectoryProof.reservedAt !== directoryReservation.reservedAt ||
+              existingRegistryReceipt.ledger_claim_receipt_json !== ledgerClaimReceiptJson ||
+              existingRegistryReceipt.ledger_claim_receipt_digest !== registryReservationReceipt.ledgerClaimReceiptDigest ||
               storedClaimProof.admissionId !== verifiedAdmission.admissionId ||
               storedClaimProof.taskId !== normalizedTask.taskId ||
               storedClaimProof.tenantId !== normalizedTask.tenantId ||

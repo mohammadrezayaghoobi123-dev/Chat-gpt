@@ -19,6 +19,7 @@ describe("OrchestratorLedger readiness and integrity diagnostics", () => {
       expect(result.storage.registryClaimIntegrity).toBe(true);
       expect(result.storage.registryClaimAuditIntegrity).toBe(true);
       expect(result.storage.taskAdmissionReceiptIntegrity).toBe(true);
+      expect(result.storage.registryReservationReceiptIntegrity).toBe(true);
       expect(result.storage.completionReviewChallengeNonce).toBe(true);
       expect(result.storage.completionReviewReceipts).toBe(true);
       expect(result.storage.reconciliationIndex).toBe(true);
@@ -412,3 +413,92 @@ it.each(registryClaimTriggerNames)(
     });
   },
 );
+
+it("applies schema v33 Registry Reservation receipts idempotently with exact append-only guards", async () => {
+  const ledger = ledgerFor("readiness-v33-registry-reservation-receipt-migration");
+  await runInDurableObject(ledger, async instance => {
+    instance.ensureSchema();
+    instance.ensureSchema();
+    const sql = instance.ctx.storage.sql;
+    const migrationRows = sql.exec(
+      "SELECT version FROM orchestrator_schema_migrations WHERE version=33",
+    ).toArray();
+    const tableRows = sql.exec(
+      "SELECT name FROM sqlite_master WHERE type='table' AND name='orchestrator_registry_reservation_receipts'",
+    ).toArray();
+    const columns = sql.exec(
+      "PRAGMA table_info(orchestrator_registry_reservation_receipts)",
+    ).toArray().map(column => column.name);
+    const triggers = sql.exec(
+      "SELECT name FROM sqlite_master WHERE type='trigger' AND name IN (" +
+        "'orchestrator_registry_reservation_receipts_no_update'," +
+        "'orchestrator_registry_reservation_receipts_no_delete'," +
+        "'orchestrator_registry_reservation_receipts_no_replace'," +
+        "'orchestrator_registry_reservation_receipts_insert_guard')",
+    ).toArray();
+    expect(migrationRows).toHaveLength(1);
+    expect(tableRows).toHaveLength(1);
+    expect(columns).toEqual([
+      "admission_id", "task_id", "tenant_id", "project_id",
+      "directory_reservation_json", "directory_reservation_digest",
+      "ledger_claim_receipt_json", "ledger_claim_receipt_digest", "recorded_at",
+    ]);
+    expect(triggers).toHaveLength(4);
+    expect(instance.ping()).toMatchObject({
+      ok: true,
+      schemaVersion: 33,
+      storage: { registryReservationReceiptIntegrity: true },
+    });
+  });
+});
+
+it("rolls back the entire schema-v33 Registry Reservation migration when its marker cannot be written", async () => {
+  const ledger = ledgerFor("readiness-v33-registry-reservation-receipt-rollback");
+  await runInDurableObject(ledger, async instance => {
+    const sql = instance.ctx.storage.sql;
+    sql.exec("DROP TABLE orchestrator_registry_reservation_receipts");
+    sql.exec("DELETE FROM orchestrator_schema_migrations WHERE version=33");
+    sql.exec(`
+      CREATE TRIGGER reject_v33_registry_receipt_marker
+      BEFORE INSERT ON orchestrator_schema_migrations
+      WHEN NEW.version=33
+      BEGIN SELECT RAISE(ABORT, 'FORCED_V33_MARKER_FAILURE'); END
+    `);
+
+    expect(() => instance.ensureSchema()).toThrow(/FORCED_V33_MARKER_FAILURE/);
+    expect(sql.exec(
+      "SELECT name FROM sqlite_master WHERE type='table' AND name='orchestrator_registry_reservation_receipts'",
+    ).toArray()).toHaveLength(0);
+    expect(sql.exec(
+      "SELECT name FROM sqlite_master WHERE type='trigger' AND name LIKE 'orchestrator_registry_reservation_receipts_%'",
+    ).toArray()).toHaveLength(0);
+    expect(sql.exec(
+      "SELECT version FROM orchestrator_schema_migrations WHERE version=33",
+    ).toArray()).toHaveLength(0);
+
+    sql.exec("DROP TRIGGER reject_v33_registry_receipt_marker");
+    instance.ensureSchema();
+    expect(instance.ping()).toMatchObject({
+      ok: true,
+      schemaVersion: 33,
+      storage: { registryReservationReceiptIntegrity: true },
+    });
+  });
+});
+
+it("fails readiness when a schema-v33 Registry Reservation append-only trigger is replaced by a no-op", async () => {
+  const ledger = ledgerFor("readiness-v33-registry-reservation-weak-trigger");
+  await runInDurableObject(ledger, async instance => {
+    const sql = instance.ctx.storage.sql;
+    sql.exec("DROP TRIGGER orchestrator_registry_reservation_receipts_no_update");
+    sql.exec(`
+      CREATE TRIGGER orchestrator_registry_reservation_receipts_no_update
+      BEFORE UPDATE ON orchestrator_registry_reservation_receipts
+      BEGIN SELECT 1; END
+    `);
+    const status = instance.ping();
+    expect(status.ok).toBe(false);
+    expect(status.storage.registryReservationReceiptIntegrity).toBe(false);
+  });
+});
+

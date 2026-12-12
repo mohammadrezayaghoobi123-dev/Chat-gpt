@@ -2711,6 +2711,82 @@ export class OrchestratorLedger extends DurableObject {
         );
       }
     });
+
+    // Schema v33: persist the exact verified TenantDirectory Registry
+    // reservation tuple with Task Admission. This is a separate immutable
+    // receipt because the Reservation is created after the Ledger Claim and
+    // must not mutate the already immutable Claim Receipt.
+    this.ctx.storage.transactionSync(() => {
+      const applied = sql.exec(
+        "SELECT 1 FROM orchestrator_schema_migrations WHERE version = 33",
+      ).toArray().length > 0;
+      const tableExists = sql.exec(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='orchestrator_registry_reservation_receipts'",
+      ).toArray().length > 0;
+      if (applied && (!tableExists || !hasExpectedRegistryReservationReceiptTriggers(sql))) {
+        throw fail(
+          "Ledger schema version 33 Registry Reservation Receipt storage or immutable guards are missing.",
+          "LEDGER_SCHEMA_CORRUPT",
+        );
+      }
+      sql.exec(`
+        CREATE TABLE IF NOT EXISTS orchestrator_registry_reservation_receipts (
+          admission_id TEXT PRIMARY KEY NOT NULL,
+          tenant_id TEXT NOT NULL,
+          project_id TEXT NOT NULL,
+          task_id TEXT NOT NULL,
+          environment TEXT NOT NULL CHECK(environment IN ('staging','production')),
+          operation_id TEXT NOT NULL,
+          outbox_id TEXT NOT NULL,
+          attempt_number INTEGER NOT NULL CHECK(attempt_number BETWEEN 1 AND 8),
+          registry_operation_digest TEXT NOT NULL CHECK(length(registry_operation_digest)=64 AND registry_operation_digest NOT GLOB '*[^0-9a-f]*'),
+          registry_acceptance_receipt_digest TEXT NOT NULL CHECK(length(registry_acceptance_receipt_digest)=64 AND registry_acceptance_receipt_digest NOT GLOB '*[^0-9a-f]*'),
+          registry_linkage_digest TEXT NOT NULL CHECK(length(registry_linkage_digest)=64 AND registry_linkage_digest NOT GLOB '*[^0-9a-f]*'),
+          claim_request_id TEXT NOT NULL,
+          claim_principal TEXT NOT NULL CHECK(claim_principal='orchestrator-ledger'),
+          claim_generation INTEGER NOT NULL CHECK(claim_generation>0),
+          claim_assertion_jti TEXT NOT NULL,
+          claim_lease_until INTEGER NOT NULL CHECK(claim_lease_until>0),
+          claim_event_id TEXT NOT NULL,
+          reservation_assertion_jti TEXT NOT NULL UNIQUE,
+          reservation_key_id TEXT NOT NULL,
+          reservation_digest TEXT NOT NULL CHECK(length(reservation_digest)=64 AND reservation_digest NOT GLOB '*[^0-9a-f]*'),
+          reserved_at INTEGER NOT NULL CHECK(reserved_at>0),
+          observed_at INTEGER NOT NULL CHECK(observed_at>0 AND claim_lease_until>observed_at AND reserved_at<=observed_at+5000 AND reserved_at<=claim_lease_until),
+          FOREIGN KEY(admission_id) REFERENCES orchestrator_registry_claim_receipts(admission_id) ON DELETE RESTRICT,
+          FOREIGN KEY(admission_id) REFERENCES orchestrator_task_admission_receipts(admission_id) ON DELETE RESTRICT
+        )
+      `);
+      for (const definition of Object.values(REGISTRY_RESERVATION_RECEIPT_TRIGGER_DEFINITIONS)) {
+        sql.exec(definition);
+      }
+      const requiredColumns = [
+        "admission_id", "tenant_id", "project_id", "task_id", "environment",
+        "operation_id", "outbox_id", "attempt_number", "registry_operation_digest",
+        "registry_acceptance_receipt_digest", "registry_linkage_digest", "claim_request_id",
+        "claim_principal", "claim_generation", "claim_assertion_jti", "claim_lease_until",
+        "claim_event_id", "reservation_assertion_jti", "reservation_key_id",
+        "reservation_digest", "reserved_at", "observed_at",
+      ];
+      const columns = new Set(
+        sql.exec("PRAGMA table_info(orchestrator_registry_reservation_receipts)")
+          .toArray().map(column => column.name),
+      );
+      if (!requiredColumns.every(name => columns.has(name)) ||
+          !hasExpectedRegistryReservationReceiptTriggers(sql)) {
+        throw fail(
+          "Ledger schema version 33 Registry Reservation Receipt columns or immutable guards are incomplete.",
+          "LEDGER_SCHEMA_CORRUPT",
+        );
+      }
+      if (!applied) {
+        sql.exec(
+          "INSERT INTO orchestrator_schema_migrations (version, applied_at, description) VALUES (33, ?, ?)",
+          Date.now(),
+          "Persist verified TenantDirectory Registry reservation proof alongside Task Admission",
+        );
+      }
+    });
   }
 
   async resolveTaskRegistryAdmissionContext(input = {}) {

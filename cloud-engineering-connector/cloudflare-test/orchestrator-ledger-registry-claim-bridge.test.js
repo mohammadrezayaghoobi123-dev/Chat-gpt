@@ -740,6 +740,8 @@ describe("OrchestratorLedger Registry Claim bridge", () => {
       registryLinkageDigest: fixture.claims.registryLinkageDigest,
       reservationAssertionJti: "reservation-jti-registry-bridge",
       reservationKeyId: "reservation-key-registry-bridge",
+      reservationDigest: expect.stringMatching(/^[a-f0-9]{64}$/),
+      reservedAt: expect.any(Number),
     });
     expect(claimProof).toMatchObject({
       admissionId: candidateBase.admissionId,

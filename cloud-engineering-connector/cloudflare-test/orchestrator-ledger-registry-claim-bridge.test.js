@@ -27,7 +27,13 @@ function ledgerFor(name) {
   return env.ORCHESTRATOR_LEDGER.get(env.ORCHESTRATOR_LEDGER.idFromName(name));
 }
 
-function makeDirectoryHarness(candidate, { contextMode = "valid", claimResult = "success", receiptOverrides = {} } = {}, claimRequestId) {
+function makeDirectoryHarness(candidate, options = {}, claimRequestId) {
+  const {
+    contextMode = "valid",
+    claimResult = "success",
+    receiptOverrides = {},
+    reservationReadFailure = false,
+  } = options;
   const outboxId = "td-registry-outbox-bridge";
   let claimCalls = 0;
   let contextCalls = 0;
@@ -101,7 +107,7 @@ function makeDirectoryHarness(candidate, { contextMode = "valid", claimResult = 
         admissionId: candidate.admissionId,
         tenantId: candidate.tenantId,
       });
-      if (options.reservationReadFailure) throw new Error("simulated Directory reservation read failure");
+      if (reservationReadFailure) throw new Error("simulated Directory reservation read failure");
       return reservationProof
         ? { ...reservationProof }
         : { found: false, valid: false, reason: "DIRECTORY_REGISTRY_ADMISSION_RESERVATION_NOT_FOUND" };

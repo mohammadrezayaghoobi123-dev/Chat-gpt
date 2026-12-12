@@ -3149,7 +3149,7 @@ export class TenantDirectory extends DurableObject {
       valid: true,
       ...linkage,
       registryLinkageDigest: linkageDigest,
-      claimEventId: claimEvent.event_id,
+      claimEventId: claimEvent.claim_event_id,
       reservationAssertionJti: row.reservation_assertion_jti,
       reservationKeyId: row.reservation_key_id,
       reservationDigest,

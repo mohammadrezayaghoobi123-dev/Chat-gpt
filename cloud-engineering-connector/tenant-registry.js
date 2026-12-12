@@ -610,6 +610,15 @@ export class TenantRegistry extends DurableObject {
           code: "TENANT_REGISTRY_ENVIRONMENT_MISMATCH",
         });
       }
+      const tenant = sql.exec(
+        "SELECT lifecycle_state FROM tenant_registry_tenants WHERE tenant_id=? AND environment=?",
+        tenantId, environment,
+      ).toArray()[0] ?? null;
+      if (!tenant || tenant.lifecycle_state !== "active") {
+        throw Object.assign(new Error("Tenant Registry Task scope cannot be sealed for an inactive or unknown tenant."), {
+          code: "TENANT_REGISTRY_PERMIT_ADMISSION_CLOSED",
+        });
+      }
 
       const roots = sql.exec(
         "SELECT operation_id, request_digest FROM tenant_registry_permit_admissions " +

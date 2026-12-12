@@ -52,6 +52,7 @@ Required database properties:
 - Append-only UPDATE/DELETE rejection and duplicate-insert rejection.
 - A transaction guard requiring the referenced reservation and original claim event to exist and match exactly.
 - A transaction guard permitting only the specified source Outbox state(s) and the single `LEASED -> ACKNOWLEDGED` transition.
+- A schema migration must replace the current v17 `tenant_directory_registry_admission_reservations_outbox_fence`, which unconditionally rejects every Outbox UPDATE whenever a reservation exists. The replacement must remain fail-closed and allow the ACK transition only when the matching immutable ACK row and lifecycle event have already been inserted in the same transaction and all scope/provenance digests match. Merely dropping the v17 fence or broadening the general Outbox transition trigger is prohibited.
 - A transaction guard preventing a second, different ACK for the same admission.
 - No trigger or application path may mutate the original reservation or original claim event.
 
@@ -70,7 +71,14 @@ Before ACK, verify at minimum:
 - The terminal receipt binds to the same original request digest and admission context; do not infer binding from task ID alone.
 - The Directory ACK records the verified Ledger receipt digest and terminal state.
 
-If the current Ledger receipt does not expose all required binding fields, extend the Ledger contract first; do not weaken Directory verification or manufacture missing values.
+Source inspection at parent PR #667 establishes the following concrete boundary facts:
+
+- Wrangler binds `ORCHESTRATOR_LEDGER` as a Durable Object namespace in the Worker environment, and TenantDirectory already calls that namespace by `idFromName(tenantId)` for membership-revocation receipt reconciliation. This is an internal capability boundary, not a cryptographic receipt signature; ACK must call the Ledger directly through that binding and must not accept a Scheduler-supplied result as equivalent.
+- The current `getTerminalTaskReceipt({ taskId, tenantId, projectId })` returns a canonical `receiptDigest`, but its payload currently omits `registryLinkageDigest`, even though `taskAdmissionReceiptFromRow` exposes that field when present. For Registry-linked admissions, extend the Ledger receipt payload to include the exact persisted `registryLinkageDigest` before Directory can bind the receipt to its immutable reservation.
+- The current Ledger method scopes its SQL query by tenant/project/task but does not itself assert that the Ledger Durable Object instance name equals `tenantId`. Add that shard-identity check at the Ledger boundary before treating this method as tenant-authenticated.
+- The source terminal-state predicate is exactly `COMPLETED`, `FAILED`, and `CANCELLED`. Whether all three states authorize a Directory ACK, or only successful completion, remains a separate policy decision; do not infer it from the technical terminal-state predicate.
+
+If the current Ledger receipt does not expose all required binding fields, extend the Ledger contract first; do not weaken Directory verification or manufacture missing values. The Directory must compare the Ledger's returned `registryLinkageDigest` to the persisted reservation's digest and independently verify the receipt digest over the exact returned payload.
 
 ## 6. Atomic state transition
 
@@ -84,7 +92,7 @@ Within one Durable Object storage transaction:
 2. Verify the original reservation against its original immutable claim event, not against a later claim generation.
 3. Verify the current Outbox scope and state.
 4. Verify the authenticated authoritative Ledger terminal receipt and its canonical digest.
-5. If no ACK exists, insert exactly one append-only ACK row and transition the Outbox to `ACKNOWLEDGED` with an append-only lifecycle event, in the same transaction.
+5. If no ACK exists, insert exactly one append-only ACK row and the matching append-only lifecycle event, then transition the Outbox to `ACKNOWLEDGED`, all in the same transaction. The event and ACK row must exist before the Outbox update so the update guard can verify both; any failure rolls back all three writes.
 6. Re-read all affected rows and assert that the ACK, event, and Outbox state are mutually consistent before commit.
 7. If an identical ACK already exists, return an idempotent replay result without changing any row.
 8. If an ACK exists with different canonical evidence, fail closed with a stable conflict code; never overwrite it.

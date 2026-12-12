@@ -44,11 +44,13 @@ Introduce a dedicated ACK evidence table (exact SQL name to be finalized against
 - `claimRequestId`, `claimPrincipal`, `claimGeneration`, `claimAssertionJti`, `claimLeaseUntil`
 - `reservationAssertionJti`, `reservationKeyId`, `reservationDigest`
 - `ledgerTerminalReceiptDigest`, `ledgerTerminalState`
+- `ledgerAuthorizationJti` (globally unique within the Directory authorization-consumption domain), `ledgerAuthorizationDigest`
 - `acknowledgedAt`, `ackCanonicalDigest`, `ackVersion`
 
 Required database properties:
 
-- Unique key on `admissionId` and unique key on `ackId`.
+- Unique key on `admissionId`, unique key on `ackId`, and unique key on `ledgerAuthorizationJti` so one Ledger authorization cannot be consumed by two ACK records.
+- Store and verify `ledgerAuthorizationDigest` with the JTI; an exact replay must resolve to the same persisted authorization/ACK, while a different digest under the same JTI is a conflict.
 - Append-only UPDATE/DELETE rejection and duplicate-insert rejection.
 - A transaction guard requiring the referenced reservation and original claim event to exist and match exactly.
 - A transaction guard permitting only the specified source Outbox state(s) and the single `LEASED -> ACKNOWLEDGED` transition.
@@ -267,7 +269,7 @@ Before ACK runtime changes:
 - Add source-pinned tests proving the current TenantRegistry → Ledger → TenantDirectory call topology and all scope bindings.
 - Define the independent Authority's Registry-ACK evidence issuer and trust/key lifecycle; do not reuse the current lease-reconciliation token without a separately reviewed contract.
 - Add Ledger RED tests for missing/forged/expired/wrong-audience/wrong-operation/wrong-task/wrong-generation/replayed evidence; then implement the smallest Ledger authorization slice and verify atomic JTI consumption.
-- Add Directory RED tests for invalid Ledger authorization, duplicate/conflicting ACK, concurrent ACK, transaction rollback, legacy incomplete provenance, lease expiry, the v17-to-v18 migration, exact revision-1/revision-2 event-chain validation, and rejection of malformed/gapped/duplicate revisions; then implement the local ACK transaction.
+- Add Directory RED tests for invalid Ledger authorization, duplicate/conflicting ACK, concurrent ACK, transaction rollback, legacy incomplete provenance, lease expiry, authorization-JTI uniqueness and digest mismatch, the v17-to-v18 migration, exact revision-1/revision-2 event-chain validation, and rejection of malformed/gapped/duplicate revisions; then implement the local ACK transaction.
 - Add Ledger authorization replay tests: same consumed JTI plus byte-identical request returns the exact persisted authorization/digest; same JTI plus changed payload conflicts; concurrent identical retries return one authorization; expiry does not revive the token or silently mint a replacement.
 - Add coordinator recovery tests for lost responses at every boundary, authorization issued but ACK not committed, ACK committed but response lost, duplicate scheduling, and UNKNOWN handling.
 - Preserve v2 terminal receipt bytes/digest for current consumers. Introduce a separately versioned v3 ACK-authorizing receipt/authorization that includes the exact persisted `registryLinkageDigest`; do not interpret v2 as v3.

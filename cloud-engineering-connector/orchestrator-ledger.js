@@ -2470,8 +2470,9 @@ export class OrchestratorLedger extends DurableObject {
   }
 
   async resolveTaskRegistryAdmissionContext(input = {}) {
+    const isPlainRecord = value => value !== null && typeof value === "object" && !Array.isArray(value);
     const initial = await this.getTaskRegistryAdmissionContext(input);
-    if (!isRecord(initial) || initial.valid !== false ||
+    if (!isPlainRecord(initial) || initial.valid !== false ||
         initial.reason !== "REGISTRY_CLAIM_PENDING") {
       return initial;
     }
@@ -2494,8 +2495,8 @@ export class OrchestratorLedger extends DurableObject {
       };
     }
 
-    if (!isRecord(claimResult) || claimResult.found !== true) {
-      const reason = isRecord(claimResult) && typeof claimResult.reason === "string"
+    if (!isPlainRecord(claimResult) || claimResult.found !== true) {
+      const reason = isPlainRecord(claimResult) && typeof claimResult.reason === "string"
         ? claimResult.reason
         : "REGISTRY_CLAIM_RESULT_INVALID";
       const terminalReasons = new Set([

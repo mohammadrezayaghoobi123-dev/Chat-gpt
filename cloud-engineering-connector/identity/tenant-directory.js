@@ -4,7 +4,10 @@ import { verifyWorkerAssertion } from "../orchestrator-worker-identity.js";
 import { canonicalJson, sha256Canonical } from "../orchestrator-protocol.js";
 import { createTenantDirectorySignerAssertion } from "./tenant-directory-signer-assertion.js";
 import { createMembershipRevocationTransitionAssertion } from "../orchestrator-authorization-transition.js";
-import { verifyRegistryAdmissionReservationAssertion } from "./registry-admission-reservation-assertion.js";
+import {
+  verifyHistoricalRegistryAdmissionReservationAssertion,
+  verifyRegistryAdmissionReservationAssertion,
+} from "./registry-admission-reservation-assertion.js";
 import { applyNullableUniqueColumnMigration } from "../sqlite-migration-helpers.js";
 
 const IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
@@ -3124,7 +3127,7 @@ export class TenantDirectory extends DurableObject {
     try {
       publicKeys = JSON.parse(this.env?.TENANT_DIRECTORY_REGISTRY_ADMISSION_RESERVATION_PUBLIC_KEYS ?? "");
       keyStatus = JSON.parse(this.env?.TENANT_DIRECTORY_REGISTRY_ADMISSION_RESERVATION_KEY_STATUS ?? "");
-      verifiedAssertion = await verifyRegistryAdmissionReservationAssertion(
+      verifiedAssertion = await verifyHistoricalRegistryAdmissionReservationAssertion(
         row.reservation_assertion,
         publicKeys,
         keyStatus,

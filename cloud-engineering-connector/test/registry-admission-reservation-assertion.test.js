@@ -174,6 +174,53 @@ test("historical verification rejects assertions outside the verify-only interva
   );
 });
 
+
+test("historical verification independently enforces the signed iat and persisted reservedAt deadlines", async () => {
+  const value = await fixture();
+  const verifyHistorical = reservationAssertionModule.verifyHistoricalRegistryAdmissionReservationAssertion;
+  assert.equal(typeof verifyHistorical, "function");
+
+  const iatInsideReservationOutside = {
+    reservedAt: value.claims.iat * 1000 + 7000,
+    verifyOnlyUntil: value.claims.iat * 1000 + 5000,
+  };
+  await assert.rejects(
+    verifyHistorical(
+      value.assertion,
+      { "reservation-key-01": value.publicJwk },
+      {
+        "reservation-key-01": {
+          status: "verify_only",
+          verifyOnlyUntil: iatInsideReservationOutside.verifyOnlyUntil,
+        },
+      },
+      value.expected,
+      iatInsideReservationOutside.reservedAt,
+    ),
+    error => error.code === "REGISTRY_ADMISSION_RESERVATION_ASSERTION_REJECTED",
+  );
+
+  const iatOutsideReservationInside = {
+    reservedAt: value.claims.iat * 1000 - 2000,
+    verifyOnlyUntil: value.claims.iat * 1000 - 1000,
+  };
+  await assert.rejects(
+    verifyHistorical(
+      value.assertion,
+      { "reservation-key-01": value.publicJwk },
+      {
+        "reservation-key-01": {
+          status: "verify_only",
+          verifyOnlyUntil: iatOutsideReservationInside.verifyOnlyUntil,
+        },
+      },
+      value.expected,
+      iatOutsideReservationInside.reservedAt,
+    ),
+    error => error.code === "REGISTRY_ADMISSION_RESERVATION_ASSERTION_REJECTED",
+  );
+});
+
 test("live verification remains active-key-only after historical verification is introduced", async () => {
   const value = await fixture();
   const reservedAt = value.claims.iat * 1000 + 1000;

@@ -2964,7 +2964,7 @@ export class TenantDirectory extends DurableObject {
     return result;
   }
 
-  async getRegistryAdmissionReservation(input = {}) {
+  async getHistoricalRegistryAdmissionReservation(input = {}) {
     if (!this.ping().ok) {
       throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "Tenant Directory Registry admission reservation storage is not ready.");
     }
@@ -2972,12 +2972,12 @@ export class TenantDirectory extends DurableObject {
     const actualKeys = Object.keys(input ?? {}).sort(compareCodeUnits);
     if (actualKeys.length !== expectedKeys.length ||
         actualKeys.some((key, index) => key !== expectedKeys[index])) {
-      throw fail("INVALID_TENANT_DIRECTORY_INPUT", "Registry admission reservation lookup contains unknown or missing fields.");
+      throw fail("INVALID_TENANT_DIRECTORY_INPUT", "Historical Registry admission reservation lookup contains unknown or missing fields.");
     }
     const admissionId = identifier(input.admissionId, "admissionId");
     const tenantId = identifier(input.tenantId, "tenantId");
     if (this.ctx.id?.name !== tenantId) {
-      throw fail("TENANT_DIRECTORY_NAMESPACE_MISMATCH", "Registry admission reservation tenant does not match this named TenantDirectory Durable Object.");
+      throw fail("TENANT_DIRECTORY_NAMESPACE_MISMATCH", "Historical Registry admission reservation tenant does not match this named TenantDirectory Durable Object.");
     }
 
     const sql = this.ctx.storage.sql;
@@ -2991,10 +2991,6 @@ export class TenantDirectory extends DurableObject {
       "SELECT * FROM tenant_directory_registry_operations WHERE operation_id=? AND tenant_id=?",
       row.operation_id, tenantId,
     ).toArray()[0] ?? null;
-    const outbox = sql.exec(
-      "SELECT * FROM tenant_directory_registry_operation_outbox WHERE outbox_id=? AND operation_id=? AND tenant_id=?",
-      row.outbox_id, row.operation_id, tenantId,
-    ).toArray()[0] ?? null;
     const attempt = sql.exec(
       "SELECT * FROM tenant_directory_registry_operation_attempts WHERE operation_id=? AND attempt_number=?",
       row.operation_id, row.attempt_number,
@@ -3003,6 +2999,19 @@ export class TenantDirectory extends DurableObject {
       "SELECT * FROM tenant_directory_registry_operation_claim_events WHERE outbox_id=? AND claim_generation=?",
       row.outbox_id, row.claim_generation,
     ).toArray()[0] ?? null;
+    const acceptanceEvent = sql.exec(
+      "SELECT * FROM tenant_directory_registry_operation_events WHERE operation_id=? AND aggregate_revision=1",
+      row.operation_id,
+    ).toArray()[0] ?? null;
+    const scopeLock = root ? sql.exec(
+      "SELECT operation_id FROM tenant_directory_registry_operation_scope_locks WHERE tenant_id=? AND operation_type=? AND scheduler_namespace=?",
+      tenantId, root.operation_type, root.scheduler_namespace,
+    ).toArray()[0] ?? null : null;
+    const auditEvent = root?.audit_event_id ? sql.exec(
+      "SELECT event_id, tenant_id, project_id, actor_id, operation, target_digest, before_version, after_version, details_json, created_at " +
+        "FROM tenant_directory_audit_events WHERE event_id=?",
+      root.audit_event_id,
+    ).toArray()[0] ?? null : null;
 
     const linkage = {
       admissionId: row.admission_id,
@@ -3028,6 +3037,17 @@ export class TenantDirectory extends DurableObject {
     } catch {
       return { found: true, valid: false, reason: "DIRECTORY_REGISTRY_ADMISSION_RESERVATION_INVALID" };
     }
+
+    const expectedAuditDetails = root && attempt ? {
+      operationId: row.operation_id,
+      taskId: root.task_id,
+      operationType: root.operation_type,
+      schedulerNamespace: root.scheduler_namespace,
+      scheduledWindow: root.scheduled_window,
+      permitId: attempt.permit_id,
+      permitJti: attempt.permit_jti,
+      requestDigest: row.registry_operation_digest,
+    } : null;
     const valid = Boolean(
       row.tenant_id === tenantId &&
       row.admission_id === admissionId &&
@@ -3045,7 +3065,7 @@ export class TenantDirectory extends DurableObject {
       typeof row.claim_request_id === "string" && IDENTIFIER.test(row.claim_request_id) &&
       Number.isSafeInteger(Number(row.claim_generation)) && Number(row.claim_generation) >= 1 &&
       typeof row.claim_assertion_jti === "string" && IDENTIFIER.test(row.claim_assertion_jti) &&
-      Number.isSafeInteger(Number(row.claim_lease_until)) && Number(row.claim_lease_until) >= 1 &&
+      Number.isSafeInteger(Number(row.claim_lease_until)) && Number(row.claim_lease_until) > Number(row.reserved_at) &&
       typeof row.reservation_assertion_jti === "string" && IDENTIFIER.test(row.reservation_assertion_jti) &&
       typeof row.reservation_key_id === "string" && IDENTIFIER.test(row.reservation_key_id) &&
       typeof row.reservation_assertion === "string" && row.reservation_assertion.length > 0 && row.reservation_assertion.length <= 8192 &&
@@ -3053,16 +3073,8 @@ export class TenantDirectory extends DurableObject {
       root && root.tenant_id === tenantId && root.environment === row.environment &&
       root.operation_id === row.operation_id && root.project_id === row.project_id &&
       root.task_id === row.task_id && root.request_digest === row.registry_operation_digest &&
-      outbox && outbox.outbox_id === row.outbox_id && outbox.operation_id === row.operation_id &&
-      outbox.tenant_id === tenantId && outbox.environment === row.environment &&
-      Number(outbox.attempt_number) === Number(row.attempt_number) &&
-      outbox.delivery_state === "LEASED" &&
-      outbox.claim_principal === row.claim_principal &&
-      outbox.claim_request_digest === row.registry_operation_digest &&
-      outbox.claim_request_id === row.claim_request_id &&
-      Number(outbox.claim_generation) === Number(row.claim_generation) &&
-      outbox.claim_assertion_jti === row.claim_assertion_jti &&
-      Number(outbox.lease_until) === Number(row.claim_lease_until) &&
+      typeof root.acceptance_id === "string" && IDENTIFIER.test(root.acceptance_id) &&
+      typeof root.audit_event_id === "string" && IDENTIFIER.test(root.audit_event_id) &&
       attempt && attempt.tenant_id === tenantId && attempt.environment === row.environment &&
       Number(attempt.attempt_number) === Number(row.attempt_number) &&
       attempt.request_digest === row.registry_operation_digest &&
@@ -3076,11 +3088,36 @@ export class TenantDirectory extends DurableObject {
       claimEvent.claim_principal === row.claim_principal &&
       claimEvent.claim_assertion_jti === row.claim_assertion_jti &&
       Number(claimEvent.claim_generation) === Number(row.claim_generation) &&
-      Number(claimEvent.lease_until) === Number(row.claim_lease_until)
+      Number(claimEvent.lease_until) === Number(row.claim_lease_until) &&
+      acceptanceEvent && acceptanceEvent.operation_id === row.operation_id &&
+      acceptanceEvent.event_id === root.acceptance_id &&
+      Number(acceptanceEvent.aggregate_revision) === 1 &&
+      acceptanceEvent.tenant_id === tenantId &&
+      acceptanceEvent.environment === row.environment &&
+      acceptanceEvent.event_type === "registry.operation.accepted" &&
+      acceptanceEvent.to_state === "ACCEPTED" &&
+      acceptanceEvent.request_digest === row.registry_operation_digest &&
+      acceptanceEvent.acceptance_id === root.acceptance_id &&
+      acceptanceEvent.outbox_id === row.outbox_id &&
+      auditEvent && auditEvent.event_id === root.audit_event_id &&
+      auditEvent.tenant_id === tenantId &&
+      auditEvent.project_id === root.project_id &&
+      auditEvent.actor_id === "tenant-registry" &&
+      auditEvent.operation === "acceptRegistryOperation" &&
+      auditEvent.target_digest === row.registry_operation_digest &&
+      Number(auditEvent.after_version) === 1 &&
+      auditEvent.details_json === JSON.stringify(expectedAuditDetails) &&
+      Number(auditEvent.created_at) === Number(root.created_at) &&
+      scopeLock?.operation_id === row.operation_id &&
+      sql.exec(
+        "SELECT 1 AS present FROM tenant_directory_registry_operation_outbox WHERE outbox_id=?",
+        row.outbox_id,
+      ).toArray().length === 1
     );
     if (!valid) {
       return { found: true, valid: false, reason: "DIRECTORY_REGISTRY_ADMISSION_RESERVATION_INVALID" };
     }
+
     let publicKeys;
     let keyStatus;
     let verifiedAssertion;
@@ -3119,19 +3156,6 @@ export class TenantDirectory extends DurableObject {
       return { found: true, valid: false, reason: "DIRECTORY_REGISTRY_ADMISSION_ASSERTION_INVALID" };
     }
 
-    const acceptance = this.getRegistryOperationReceipt({
-      operationId: row.operation_id,
-      tenantId,
-      environment: row.environment,
-      requestDigest: row.registry_operation_digest,
-    });
-    if (!acceptance.found || !acceptance.valid || acceptance.outboxState !== "LEASED" ||
-        acceptance.tenantId !== tenantId || acceptance.environment !== row.environment ||
-        acceptance.operationId !== row.operation_id || acceptance.requestDigest !== row.registry_operation_digest ||
-        acceptance.attemptNumber !== Number(row.attempt_number) ||
-        acceptance.projectId !== row.project_id || acceptance.taskId !== row.task_id) {
-      return { found: true, valid: false, reason: "DIRECTORY_REGISTRY_ADMISSION_ACCEPTANCE_INVALID" };
-    }
     let reservationDigest;
     try {
       const assertionBytes = new TextEncoder().encode(row.reservation_assertion);
@@ -3154,6 +3178,49 @@ export class TenantDirectory extends DurableObject {
       reservationDigest,
       reservedAt: Number(row.reserved_at),
     };
+  }
+
+  async getRegistryAdmissionReservation(input = {}) {
+    const historical = await this.getHistoricalRegistryAdmissionReservation(input);
+    if (historical.found !== true || historical.valid !== true) return historical;
+
+    const sql = this.ctx.storage.sql;
+    const outbox = sql.exec(
+      "SELECT * FROM tenant_directory_registry_operation_outbox WHERE outbox_id=? AND operation_id=? AND tenant_id=?",
+      historical.outboxId, historical.operationId, historical.tenantId,
+    ).toArray()[0] ?? null;
+    if (!outbox || outbox.outbox_id !== historical.outboxId ||
+        outbox.operation_id !== historical.operationId ||
+        outbox.tenant_id !== historical.tenantId ||
+        outbox.environment !== historical.environment ||
+        Number(outbox.attempt_number) !== historical.attemptNumber ||
+        outbox.delivery_state !== "LEASED" ||
+        outbox.claim_principal !== historical.claimPrincipal ||
+        outbox.claim_request_digest !== historical.registryOperationDigest ||
+        outbox.claim_request_id !== historical.claimRequestId ||
+        Number(outbox.claim_generation) !== historical.claimGeneration ||
+        outbox.claim_assertion_jti !== historical.claimAssertionJti ||
+        Number(outbox.lease_until) !== historical.claimLeaseUntil) {
+      return { found: true, valid: false, reason: "DIRECTORY_REGISTRY_ADMISSION_RESERVATION_INVALID" };
+    }
+
+    const acceptance = this.getRegistryOperationReceipt({
+      operationId: historical.operationId,
+      tenantId: historical.tenantId,
+      environment: historical.environment,
+      requestDigest: historical.registryOperationDigest,
+    });
+    if (!acceptance.found || !acceptance.valid || acceptance.outboxState !== "LEASED" ||
+        acceptance.tenantId !== historical.tenantId ||
+        acceptance.environment !== historical.environment ||
+        acceptance.operationId !== historical.operationId ||
+        acceptance.requestDigest !== historical.registryOperationDigest ||
+        acceptance.attemptNumber !== historical.attemptNumber ||
+        acceptance.projectId !== historical.projectId ||
+        acceptance.taskId !== historical.taskId) {
+      return { found: true, valid: false, reason: "DIRECTORY_REGISTRY_ADMISSION_ACCEPTANCE_INVALID" };
+    }
+    return historical;
   }
 
 

@@ -422,4 +422,29 @@ describe("TenantDirectory Registry admission reservation", () => {
     });
   });
 
+
+  it("rejects a reservation when immutable claim-event provenance is tampered", async () => {
+    const tenantId = "tenant-registry-admission-tampered-claim";
+    const { stub, privateJwk } = await prepareDirectory(tenantId);
+    const claim = await prepareClaim(stub, tenantId);
+    const assertion = await makeReservationAssertion(privateJwk, claim);
+    await reserve(stub, assertion, claim);
+    await mutateAppendOnlyRowForTest(
+      stub,
+      "tenant_directory_registry_operation_claim_events",
+      "UPDATE tenant_directory_registry_operation_claim_events SET claim_assertion_jti='attacker' WHERE outbox_id=? AND claim_generation=?",
+      claim.outboxId,
+      claim.claimGeneration,
+    );
+    const proof = await stub.getRegistryAdmissionReservation({
+      admissionId: "admission-reservation-001",
+      tenantId,
+    });
+    expect(proof).toMatchObject({
+      found: true,
+      valid: false,
+      reason: "DIRECTORY_REGISTRY_ADMISSION_RESERVATION_INVALID",
+    });
+  });
+
 });

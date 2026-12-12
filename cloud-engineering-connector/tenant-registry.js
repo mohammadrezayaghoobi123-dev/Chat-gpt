@@ -16,6 +16,14 @@ const REQUIRED_TABLES = [
   "tenant_registry_operation_scope_locks",
   "tenant_registry_task_scope_seals",
 ];
+const TASK_SCOPE_SEAL_TABLE_SQL =
+  "CREATE TABLE tenant_registry_task_scope_seals (" +
+  "tenant_id TEXT NOT NULL, environment TEXT NOT NULL, project_id TEXT NOT NULL, task_id TEXT NOT NULL, " +
+  "seal_state TEXT NOT NULL CHECK(seal_state IN ('UNBOUND_SEALED','REGISTRY_BOUND')), " +
+  "operation_id TEXT, request_digest TEXT, created_at INTEGER NOT NULL CHECK(created_at>0), " +
+  "CHECK((seal_state='UNBOUND_SEALED' AND operation_id IS NULL AND request_digest IS NULL) OR " +
+  "(seal_state='REGISTRY_BOUND' AND operation_id IS NOT NULL AND length(request_digest)=64 AND request_digest NOT GLOB '*[^0-9a-f]*')), " +
+  "PRIMARY KEY(tenant_id, project_id, task_id))";
 const REQUIRED_TRIGGER_SQL = {
   tenant_registry_events_no_update:
     "CREATE TRIGGER tenant_registry_events_no_update BEFORE UPDATE ON tenant_registry_events BEGIN SELECT RAISE(ABORT, 'tenant registry events are append-only'); END",
@@ -68,6 +76,15 @@ const REQUIRED_TRIGGER_SQL = {
   tenant_registry_permit_admissions_task_scope_seal_fence:
     "CREATE TRIGGER tenant_registry_permit_admissions_task_scope_seal_fence BEFORE INSERT ON tenant_registry_permit_admissions WHEN EXISTS(SELECT 1 FROM tenant_registry_task_scope_seals WHERE tenant_id=NEW.tenant_id AND project_id=NEW.project_id AND task_id=NEW.task_id) BEGIN SELECT RAISE(ABORT, 'tenant registry task scope is already sealed'); END",
 };
+
+export const TENANT_REGISTRY_TASK_SCOPE_SEAL_SCHEMA_OBJECTS = Object.freeze([
+  { type: "table", name: "tenant_registry_task_scope_seals", sql: TASK_SCOPE_SEAL_TABLE_SQL },
+  ...Object.entries(REQUIRED_TRIGGER_SQL)
+    .filter(([name]) => name.startsWith("tenant_registry_task_scope_seals_") ||
+      name === "tenant_registry_permit_admissions_task_scope_seal_fence")
+    .map(([name, sql]) => ({ type: "trigger", name, sql })),
+]);
+
 const REQUIRED_TABLES_SET = new Set(REQUIRED_TABLES);
 const V4_SCOPE_INDEX_SQL =
   "CREATE UNIQUE INDEX tenant_registry_permit_admissions_by_scope " +
@@ -476,15 +493,7 @@ export class TenantRegistry extends DurableObject {
       // a permit root serialize in the same Durable Object transaction domain:
       // whichever commits first determines whether the Task is bound or sealed-unbound.
       if (version === 5) {
-        sql.exec(
-          "CREATE TABLE tenant_registry_task_scope_seals (" +
-          "tenant_id TEXT NOT NULL, environment TEXT NOT NULL, project_id TEXT NOT NULL, task_id TEXT NOT NULL, " +
-          "seal_state TEXT NOT NULL CHECK(seal_state IN ('UNBOUND_SEALED','REGISTRY_BOUND')), " +
-          "operation_id TEXT, request_digest TEXT, created_at INTEGER NOT NULL CHECK(created_at>0), " +
-          "CHECK((seal_state='UNBOUND_SEALED' AND operation_id IS NULL AND request_digest IS NULL) OR " +
-          "(seal_state='REGISTRY_BOUND' AND operation_id IS NOT NULL AND length(request_digest)=64 AND request_digest NOT GLOB '*[^0-9a-f]*')), " +
-          "PRIMARY KEY(tenant_id, project_id, task_id))",
-        );
+        sql.exec(TASK_SCOPE_SEAL_TABLE_SQL);
         for (const name of [
           "tenant_registry_task_scope_seals_no_update",
           "tenant_registry_task_scope_seals_no_delete",

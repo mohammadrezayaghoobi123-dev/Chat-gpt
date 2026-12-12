@@ -332,6 +332,30 @@ describe("TenantDirectory Registry admission reservation", () => {
   });
 
 
+  it("rejects creating a new Reservation after its signing key becomes verify-only", async () => {
+    const tenantId = "tenant-registry-reservation-writer-verify-only";
+    const { stub, privateJwk } = await prepareDirectory(tenantId);
+    const claim = await prepareClaim(stub, tenantId);
+    const assertion = await makeReservationAssertion(privateJwk, claim);
+
+    await runInDurableObject(stub, instance => {
+      instance.env.TENANT_DIRECTORY_REGISTRY_ADMISSION_RESERVATION_KEY_STATUS = JSON.stringify({
+        [keyId]: { status: "verify_only", verifyOnlyUntil: Date.now() + 60_000 },
+      });
+    });
+
+    await expect(reserve(stub, assertion, claim)).rejects.toMatchObject({
+      code: "TENANT_DIRECTORY_REGISTRY_ADMISSION_RESERVATION_ASSERTION_REJECTED",
+    });
+    const count = await runInDurableObject(stub, instance => Number(
+      instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM tenant_directory_registry_admission_reservations WHERE admission_id=?",
+        "admission-reservation-001",
+      ).one().count,
+    ));
+    expect(count).toBe(0);
+  });
+
   it.each(["ACKNOWLEDGED", "reclaimed"])(
     "verifies the immutable historical reservation after Outbox transition %s",
     async transition => {

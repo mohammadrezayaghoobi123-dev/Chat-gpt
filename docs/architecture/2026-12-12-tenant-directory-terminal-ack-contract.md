@@ -44,12 +44,12 @@ Introduce a dedicated ACK evidence table (exact SQL name to be finalized against
 - `claimRequestId`, `claimPrincipal`, `claimGeneration`, `claimAssertionJti`, `claimLeaseUntil`
 - `reservationAssertionJti`, `reservationKeyId`, `reservationDigest`
 - `ledgerTerminalReceiptDigest`, `ledgerTerminalState`
-- `ledgerAuthorizationJti` (globally unique within the Directory authorization-consumption domain), `ledgerAuthorizationDigest`
+- `ledgerAuthorizationJti` (consumed atomically and uniquely by OrchestratorLedger; TenantDirectory maintains a secondary unique constraint as defense in depth), `ledgerAuthorizationDigest`
 - `acknowledgedAt`, `ackCanonicalDigest`, `ackVersion`
 
 Required database properties:
 
-- Unique key on `admissionId`, unique key on `ackId`, and unique key on `ledgerAuthorizationJti` so one Ledger authorization cannot be consumed by two ACK records.
+- Unique key on `admissionId`, unique key on `ackId`, and a secondary unique key on `ledgerAuthorizationJti` in TenantDirectory. OrchestratorLedger is the sole point of record for consuming this one-time JTI; the Directory constraint is defense in depth and must not be treated as the authorization-consumption authority.
 - Store and verify `ledgerAuthorizationDigest` with the JTI; an exact replay must resolve to the same persisted authorization/ACK, while a different digest under the same JTI is a conflict.
 - Append-only UPDATE/DELETE rejection and duplicate-insert rejection.
 - A transaction guard requiring the referenced reservation and original claim event to exist and match exactly.
@@ -278,3 +278,71 @@ Before ACK runtime changes:
 
 
 **Acceptance rule:** If any of these decisions cannot be answered from current source and tests, implementation must stop at that boundary and report the evidence gap. Do not fill gaps with assumptions.
+
+
+### 12.7 Resolved protocol decisions for the first implementation slice
+
+The following decisions close the implementation ambiguities listed in Section 11. They are conservative defaults for the Registry finalization path and do not authorize deployment or key provisioning.
+
+**Ledger-to-Directory authorization channel — Ledger-signed Ed25519 authorization.** OrchestratorLedger issues a short-lived, canonical Ed25519-signed ACK authorization after it verifies the independent Authority evidence and its own persisted admission, Registry Claim, and terminal-task records. The authorization envelope uses versioned claims and the exact protocol tuple `issuer = "orchestrator-ledger"`, `audience = "tenant-directory"`, and `operation = "acknowledgeRegistryAdmission"`. It binds the complete Registry admission/claim/reservation provenance, `registryLinkageDigest`, the v3 terminal receipt digest, and the sole allowed state `COMPLETED`. TenantDirectory verifies this envelope locally in its own transaction using a pinned Ledger public-key set and issuer/key-status policy; it does not call Ledger while committing the ACK. This makes signature and scope verification part of the same local transaction as the ACK evidence, event, and Outbox state update, without pretending that a transaction spans Durable Objects.
+
+The Ledger ACK signing keyset is a separate trust domain from both the independent Trusted Reconciliation Authority and the Platform Admission Signer. The private key is available only to OrchestratorLedger through a dedicated secret/configuration binding; TenantDirectory receives public keys only. Public-key policy is versioned and monotonic, permits only explicitly active or retiring key IDs during their declared validity windows, and rejects rollback or same-version fingerprint changes. Rotation must use an overlap window longer than the maximum authorization lifetime and the maximum supported retry window. Retired keys remain available for verification of retained audit records but cannot issue new authorizations. No private key, raw evidence, or full signed authorization is written to application logs. Production key provisioning and rotation are separate change-controlled operations and are not part of this design document.
+
+**Two distinct one-time identifiers.** The independent Authority evidence carries `authorityEvidenceJti`; OrchestratorLedger consumes it exactly once when making the authorization decision. OrchestratorLedger also creates and consumes a distinct `ledgerAuthorizationJti` in its own durable authorization registry before returning the signed authorization. Both identifiers are unique in Ledger, and both are bound to canonical payload digests. The Directory ACK evidence table stores `ledgerAuthorizationJti` under a unique constraint only as a secondary local replay defense; Directory's constraint is not the authority that decides whether Ledger issued or consumed the authorization. A retry with the same `authorityEvidenceJti` and byte-identical canonical evidence returns the exact previously persisted authorization bytes, including the same `ledgerAuthorizationJti`, key ID, signature, and digest. The same `authorityEvidenceJti` with a different canonical evidence digest is a conflict. The Ledger must never mint a replacement authorization under a consumed JTI. Replaying a stored authorization after its expiry may return the stored bytes for audit/idempotency, but Directory must reject it for a new ACK; expiry is never extended by replay.
+
+**Lease-expiry policy.** ACK is permitted only while the original Registry claim lease is valid at the Ledger authorization commit boundary, according to Ledger-trusted time. An expired-but-still-`LEASED` Outbox row is not ACK-authorizable. It remains in UNKNOWN/operator hold until a separately specified and independently evidenced reconciliation protocol authorizes a new safe transition. Neither a claim reclaim nor a lease timeout may replace the original reservation, claim generation, claim assertion JTI, or reservation provenance. This deliberately sacrifices automatic liveness rather than silently accepting a stale claim.
+
+**Legacy provenance policy.** A Registry reservation or claim lacking any required immutable identity, claim event, claim generation/JTI, acceptance digest, reservation assertion/key/digest, or linkage digest is not ACK-authorizable. No synthetic values, backfills, or inferred claim identity are permitted. Such rows remain held for explicit operator adjudication; a future migration may add only independently evidenced provenance and must be designed separately.
+
+**Version 3 terminal receipt.** The ACK path uses a separately canonicalized `receiptVersion: 3` payload whose fields are exactly the existing v2 terminal receipt fields plus the persisted `registryLinkageDigest`. The v3 digest is computed over that full canonical payload. The v2 payload and digest remain byte-for-byte unchanged for existing callers and historical receipts. A non-Registry admission has no v3 Registry ACK receipt and cannot enter this ACK path. The Ledger must construct v3 from its persisted Task Admission Receipt and authoritative Task/Completion Review rows; it must not accept a caller-supplied v3 object or digest as authoritative.
+
+**Authorization and ACK ordering.** Ledger consumes `authorityEvidenceJti` and persists the signed authorization plus `ledgerAuthorizationJti` in one local transaction after re-reading all source rows and confirming they still match the verified preflight snapshot. Directory verifies the Ledger signature, exact scope, key policy, canonical digest, and expiry, then inserts the immutable ACK evidence and revision-2 lifecycle event and transitions `LEASED -> ACKNOWLEDGED` in one local transaction. A lost Directory response is recovered by re-presenting the exact same Ledger authorization; a changed payload, expired authorization, changed claim generation, stale lease, or scope mismatch fails closed. TenantRegistry coordinates and transports bytes but never authorizes or mints either JTI.
+
+
+### 12.8 Canonical Trusted Authority evidence schema
+
+The first Registry-ACK evidence format is version 1. Its signed object has exactly the following fields; unknown, missing, duplicate, or non-canonical members are rejected:
+
+```json
+{
+  "v": 1,
+  "audience": "orchestrator-ledger",
+  "operation": "authorizeRegistryTerminalAck",
+  "authorityEvidenceJti": "unique-authority-evidence-id",
+  "issuer": "approved-independent-authority",
+  "issuedAt": 0,
+  "expiresAt": 0,
+  "tenantId": "tenant-id",
+  "projectId": "project-id",
+  "taskId": "task-id",
+  "environment": "staging",
+  "admissionId": "pa-...",
+  "operationId": "op-...",
+  "outboxId": "outbox-id",
+  "attemptNumber": 1,
+  "requestDigest": "64-lowercase-hex",
+  "registryAcceptanceReceiptDigest": "64-lowercase-hex",
+  "registryLinkageDigest": "64-lowercase-hex",
+  "claimRequestId": "claim-request-id",
+  "claimPrincipal": "orchestrator-ledger",
+  "claimGeneration": 1,
+  "claimAssertionJti": "original-claim-jti",
+  "claimEventId": "original-claim-event-id",
+  "claimLeaseUntil": 0,
+  "reservationAssertionJti": "original-reservation-jti",
+  "reservationKeyId": "reservation-key-id",
+  "reservationDigest": "64-lowercase-hex",
+  "reservedAt": 0,
+  "terminalReceiptDigest": "64-lowercase-hex",
+  "terminalState": "COMPLETED",
+  "signature": "ra1.key-id.base64url-signature"
+}
+```
+
+All timestamps are Unix milliseconds. `issuedAt` and `expiresAt` define a maximum 60-second evidence lifetime; Ledger-trusted time must satisfy `issuedAt <= now + 5 seconds` and `expiresAt > now`. The signature format is `ra1.<kid>.<base64url-signature>`; the Ed25519 signing input is `ra1.<kid>.<base64url(canonicalJson({v:1,...claimsWithoutSignature}))>`. The keyset maps each KID to exactly one issuer and raw 32-byte public key, and the issuer allowlist is configured independently. The Registry-ACK verifier is a separate module and separate key configuration from `orchestrator-reconciliation-evidence.js`; the latter remains restricted to `reconcileExpiredLease`.
+
+The Ledger does not trust these claims merely because they are correctly signed. It re-reads its immutable `orchestrator_registry_claim_receipts`, `orchestrator_task_admission_receipts`, Task, and Completion Review records; compares every Ledger-owned field; and obtains the immutable Directory reservation through the tenant-scoped `getRegistryAdmissionReservation({admissionId, tenantId})` read path. TenantDirectory verifies its stored reservation assertion and returns only the needed reservation identity, key ID, reserved time, linkage digest, and a digest of the stored assertion; the raw assertion is not copied into Ledger authorization or logs. Ledger compares those values with the signed Authority evidence and its own stored linkage record. The original Registry claim event ID is read from the Ledger claim receipt and must match the Directory reservation's corresponding immutable claim event.
+
+`reservationDigest` is `SHA-256(UTF-8 bytes of the exact persisted reservation assertion string)`. TenantDirectory computes it directly from the persisted assertion after signature verification, without JSON quoting, normalization, or reserialization; it is not a digest of caller-supplied serialization. The Authority evidence's `terminalReceiptDigest` must equal the Ledger-computed v3 terminal receipt digest, and `terminalState` must be exactly `COMPLETED`. All scope, digest, claim identity, reservation identity, event identity, and time checks are repeated against the commit-time snapshot before either JTI is consumed.
+
+The Ledger-signed authorization contains the same verified scope plus `authorityEvidenceJti`, `ledgerAuthorizationJti`, `terminalReceiptDigest`, `issuedAt`, `expiresAt`, issuer/audience/operation, and its own signature. `ledgerAuthorizationJti` is unique in the Ledger authorization registry and is the value TenantDirectory later stores under its secondary unique key. The authorization is not issued when the current Directory reservation is missing, invalid, expired, or inconsistent with the Ledger Claim receipt; such cases remain UNKNOWN/operator hold.

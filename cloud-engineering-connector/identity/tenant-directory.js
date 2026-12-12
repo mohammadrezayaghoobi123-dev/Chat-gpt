@@ -3169,7 +3169,7 @@ export class TenantDirectory extends DurableObject {
         reason: "DIRECTORY_REGISTRY_ADMISSION_NOT_CURRENTLY_LEASED",
       };
     }
-    const { outboxState, ...reservation } = proof;
+    const { outboxState, currentClaimMatches, ...reservation } = proof;
     return reservation;
   }
 

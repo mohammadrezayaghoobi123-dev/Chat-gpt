@@ -87,6 +87,18 @@ describe("TenantRegistry SQLite v4-to-v5 migration", () => {
       sql.exec("DROP TABLE IF EXISTS tenant_registry_operation_scope_locks");
 
       for (const name of [
+        "tenant_registry_task_scope_seals_no_update",
+        "tenant_registry_task_scope_seals_no_delete",
+        "tenant_registry_task_scope_seals_no_replace",
+        "tenant_registry_task_scope_seals_insert_guard",
+        "tenant_registry_permit_admissions_task_scope_seal_fence",
+      ]) {
+        sql.exec("DROP TRIGGER IF EXISTS " + name);
+      }
+      sql.exec("DROP TABLE IF EXISTS tenant_registry_task_scope_seals");
+      sql.exec("DELETE FROM tenant_registry_schema_migrations WHERE version = 6");
+
+      for (const name of [
         "tenant_registry_permit_admissions_no_update",
         "tenant_registry_permit_admissions_no_delete",
         "tenant_registry_permit_admissions_no_replace",

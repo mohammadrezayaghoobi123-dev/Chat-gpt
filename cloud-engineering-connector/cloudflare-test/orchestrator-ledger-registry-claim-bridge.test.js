@@ -369,6 +369,148 @@ async function tamperPersistedEvidence(ledger, tableName, updateSql, ...params) 
 }
 
 describe("OrchestratorLedger Registry Claim bridge", () => {
+async function transitionAdmittedTaskToFailed(ledger, fixture) {
+  const { task } = fixture;
+  const workerId = task.executorId;
+  const leaseGeneration = 1;
+  const leaseNow = Date.now();
+  await runInDurableObject(ledger, instance => {
+    instance.ctx.storage.sql.exec(
+      "INSERT INTO orchestrator_execution_leases " +
+      "(task_id, worker_id, lease_generation, lease_until, updated_at, tenant_id, project_id) " +
+      "VALUES (?, ?, ?, ?, ?, ?, ?)",
+      task.taskId, workerId, leaseGeneration, leaseNow + 60_000, leaseNow,
+      task.tenantId, task.projectId,
+    );
+  });
+
+  for (const step of [
+    { expectedVersion: 1, expectedState: "SCHEDULED", nextState: "RUNNING" },
+    { expectedVersion: 2, expectedState: "RUNNING", nextState: "FAILED" },
+  ]) {
+    const now = Date.now();
+    const workerAssertion = await createAgentWorkerAssertion(WORKER_KEYS, "workerA", {
+      subject: workerId,
+      operation: "transitionTask",
+      tenantId: task.tenantId,
+      projectId: task.projectId,
+      taskId: task.taskId,
+      nowMs: now,
+    });
+    const result = await runInDurableObject(ledger, instance => instance.transitionTask({
+      taskId: task.taskId,
+      tenantId: task.tenantId,
+      projectId: task.projectId,
+      ...step,
+      actor: { id: workerId, role: "agent" },
+      evidence: {},
+      now,
+      workerId,
+      workerAssertion,
+      leaseGeneration,
+    }));
+    expect(result).toMatchObject({ updated: true, task: { state: step.nextState } });
+  }
+}
+
+  it("issues a version-3 terminal receipt bound to Registry linkage without changing version 2", async () => {
+    const suffix = crypto.randomUUID();
+    const { ledger } = await setupLedger("registry-terminal-receipt-v3-" + suffix);
+    const fixture = await makeClaimBoundAdmissionFixture(ledger);
+    const admitted = await submitTaskAdmission(ledger, fixture);
+    expect(admitted).toMatchObject({ created: true });
+    await transitionAdmittedTaskToFailed(ledger, fixture);
+
+    const scope = {
+      taskId: fixture.task.taskId,
+      tenantId: fixture.task.tenantId,
+      projectId: fixture.task.projectId,
+    };
+    const v2 = await ledger.getTerminalTaskReceipt(scope);
+    expect(v2).toMatchObject({
+      found: true, valid: true, terminal: true, receiptVersion: 2, state: "FAILED",
+    });
+    const v2Payload = {
+      receiptVersion: 2,
+      taskId: v2.taskId,
+      tenantId: v2.tenantId,
+      projectId: v2.projectId,
+      state: v2.state,
+      version: v2.version,
+      updatedAt: v2.updatedAt,
+      admissionId: v2.admissionId,
+      admissionJti: v2.admissionJti,
+      taskDigest: v2.taskDigest,
+      grantDigest: v2.grantDigest,
+      completionReview: v2.completionReview,
+    };
+    expect(v2.receiptDigest).toBe(await sha256Canonical(v2Payload));
+    expect(v2).not.toHaveProperty("registryLinkageDigest");
+
+    const v3 = await ledger.getRegistryTerminalTaskReceiptV3(scope);
+    expect(v3).toMatchObject({
+      found: true,
+      valid: true,
+      terminal: true,
+      receiptVersion: 3,
+      taskId: scope.taskId,
+      tenantId: scope.tenantId,
+      projectId: scope.projectId,
+      state: "FAILED",
+      admissionId: v2.admissionId,
+      admissionJti: v2.admissionJti,
+      registryLinkageDigest: fixture.claims.registryLinkageDigest,
+    });
+    const v3Payload = {
+      receiptVersion: 3,
+      taskId: v3.taskId,
+      tenantId: v3.tenantId,
+      projectId: v3.projectId,
+      state: v3.state,
+      version: v3.version,
+      updatedAt: v3.updatedAt,
+      admissionId: v3.admissionId,
+      admissionJti: v3.admissionJti,
+      taskDigest: v3.taskDigest,
+      grantDigest: v3.grantDigest,
+      registryLinkageDigest: v3.registryLinkageDigest,
+      completionReview: v3.completionReview,
+    };
+    expect(v3.receiptDigest).toBe(await sha256Canonical(v3Payload));
+  });
+
+  it("does not issue a version-3 Registry terminal receipt for an unbound Task", async () => {
+    const suffix = crypto.randomUUID();
+    const { ledger } = await setupLedger(
+      "registry-terminal-receipt-v3-unbound-" + suffix,
+      candidateBase,
+      { emptyRegistry: true },
+    );
+    const fixture = await makeAdmissionFixture({
+      suffix,
+      taskId: candidateBase.taskId,
+      tenantId: candidateBase.tenantId,
+      projectId: candidateBase.projectId,
+    });
+    const admitted = await submitTaskAdmission(ledger, fixture);
+    expect(admitted).toMatchObject({ created: true });
+    await transitionAdmittedTaskToFailed(ledger, fixture);
+
+    const result = await ledger.getRegistryTerminalTaskReceiptV3({
+      taskId: fixture.task.taskId,
+      tenantId: fixture.task.tenantId,
+      projectId: fixture.task.projectId,
+    });
+    expect(result).toMatchObject({
+      found: true,
+      valid: false,
+      terminal: true,
+      reason: "REGISTRY_LINKAGE_REQUIRED",
+    });
+    expect(result).not.toHaveProperty("registryLinkageDigest");
+    expect(result).not.toHaveProperty("receiptDigest");
+  });
+
   it("returns an unbound Registry context when the task has no Ledger Claim", async () => {
     const { ledger } = await setupLedger("registry-context-unbound", candidateBase, {
       emptyRegistry: true, expectedRegistryLimit: 100,

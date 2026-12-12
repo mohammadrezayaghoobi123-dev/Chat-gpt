@@ -594,6 +594,35 @@ describe("OrchestratorLedger Registry Claim bridge", () => {
     await expectRejectedDirectoryReservation(ledger, harness, fixture);
   });
 
+  it("replays the exact committed Registry Task Admission after its original claim lease expires", async () => {
+    const { ledger, harness } = await setupLedger(
+      "registry-reservation-proof-exact-replay-after-expiry",
+      candidateBase,
+      { claimLeaseMs: 1000 },
+    );
+    const fixture = await makeClaimBoundAdmissionFixture(ledger, { leaseMs: 1000 });
+    const first = await submitTaskAdmission(ledger, fixture);
+    expect(first).toMatchObject({
+      created: true,
+      admissionReceipt: { registryLinkageDigest: fixture.claims.registryLinkageDigest },
+    });
+
+    await new Promise(resolve => setTimeout(resolve, 1100));
+
+    const replay = await submitTaskAdmission(ledger, fixture);
+    expect(replay).toMatchObject({
+      created: false,
+      replay: true,
+      admissionReceipt: { registryLinkageDigest: fixture.claims.registryLinkageDigest },
+    });
+    expect(harness.reservationCalls).toBe(2);
+    const counts = await runInDurableObject(ledger, instance => ({
+      tasks: tableCount(instance, "orchestrator_tasks"),
+      receipts: tableCount(instance, "orchestrator_task_admission_receipts"),
+    }));
+    expect(counts).toEqual({ tasks: 1, receipts: 1 });
+  });
+
   it("rejects a Registry-bound Task when no Ledger Claim receipt exists", async () => {
     const { ledger } = await setupLedger("registry-claim-task-admission-missing");
     const fixture = await makeClaimBoundAdmissionFixture(ledger, { createClaim: false, digestMode: "missing" });

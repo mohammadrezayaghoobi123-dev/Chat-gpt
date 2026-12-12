@@ -27,6 +27,12 @@ function ledgerFor(name) {
   return env.ORCHESTRATOR_LEDGER.get(env.ORCHESTRATOR_LEDGER.idFromName(name));
 }
 
+function tableCount(instance, table) {
+  return Number(instance.ctx.storage.sql.exec(
+    "SELECT COUNT(*) AS count FROM " + table,
+  ).one().count);
+}
+
 function makeDirectoryHarness(candidate, {
   contextMode = "valid", claimResult = "success", receiptOverrides = {},
   reservationOverrides = {}, reservationMissing = false, reservationReadFailure = false,

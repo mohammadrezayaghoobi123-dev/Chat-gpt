@@ -308,7 +308,7 @@ describe("OrchestratorLedger Registry Claim bridge", () => {
       projectId: candidateBase.projectId,
       taskId: candidateBase.taskId,
     });
-    expect(context).toEqual({ found: false, valid: true, registryBound: false, taskScopeSealed: true });
+    expect(context).toEqual({ found: false, valid: true, registryBound: false });
   });
 
   it("fails closed when TenantRegistry configuration is only partially present", async () => {
@@ -396,7 +396,7 @@ describe("OrchestratorLedger Registry Claim bridge", () => {
       projectId: candidateBase.projectId,
       taskId: candidateBase.taskId,
     });
-    expect(context).toEqual({ found: false, valid: true, registryBound: false });
+    expect(context).toEqual({ found: false, valid: true, registryBound: false, taskScopeSealed: true });
     expect(harness.claimCalls).toBe(0);
   });
 

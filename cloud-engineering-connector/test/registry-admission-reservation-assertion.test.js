@@ -221,6 +221,27 @@ test("historical verification independently enforces the signed iat and persiste
   );
 });
 
+
+test("historical verification rejects verify-only deadlines beyond the signer grace policy", async () => {
+  const value = await fixture();
+  const reservedAt = value.claims.iat * 1000 + 1000;
+  await assert.rejects(
+    reservationAssertionModule.verifyHistoricalRegistryAdmissionReservationAssertion(
+      value.assertion,
+      { "reservation-key-01": value.publicJwk },
+      {
+        "reservation-key-01": {
+          status: "verify_only",
+          verifyOnlyUntil: Date.now() + 31 * 24 * 60 * 60 * 1000,
+        },
+      },
+      value.expected,
+      reservedAt,
+    ),
+    error => error.code === "REGISTRY_ADMISSION_RESERVATION_ASSERTION_REJECTED",
+  );
+});
+
 test("live verification remains active-key-only after historical verification is introduced", async () => {
   const value = await fixture();
   const reservedAt = value.claims.iat * 1000 + 1000;

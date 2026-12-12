@@ -554,6 +554,91 @@ describe("OrchestratorLedger Registry Claim bridge", () => {
     expect(stored.reservation.claim_event_id).toBe(harnessEventId);
   });
 
+  it("replays the exact immutable Registry Reservation Receipt without replacing its identity or observation time", async () => {
+    const { ledger, harness } = await setupLedger("registry-reservation-proof-exact-replay");
+    const fixture = await makeClaimBoundAdmissionFixture(ledger, harness);
+
+    const first = await submitTaskAdmission(ledger, fixture);
+    expect(first).toMatchObject({ created: true });
+    const before = await runInDurableObject(ledger, instance => {
+      const row = instance.ctx.storage.sql.exec(
+        "SELECT * FROM orchestrator_registry_reservation_receipts WHERE admission_id=?",
+        candidateBase.admissionId,
+      ).one();
+      return { ...row };
+    });
+
+    const replay = await submitTaskAdmission(ledger, fixture);
+    expect(replay).toMatchObject({ created: false, replay: true });
+    expect(harness.reservationCalls).toBe(2);
+
+    const after = await runInDurableObject(ledger, instance => {
+      const sql = instance.ctx.storage.sql;
+      return {
+        row: { ...sql.exec(
+          "SELECT * FROM orchestrator_registry_reservation_receipts WHERE admission_id=?",
+          candidateBase.admissionId,
+        ).one() },
+        tasks: Number(sql.exec("SELECT COUNT(*) AS count FROM orchestrator_tasks").one().count),
+        taskReceipts: Number(sql.exec("SELECT COUNT(*) AS count FROM orchestrator_task_admission_receipts").one().count),
+        reservationReceipts: Number(sql.exec("SELECT COUNT(*) AS count FROM orchestrator_registry_reservation_receipts").one().count),
+        outbox: Number(sql.exec(
+          "SELECT COUNT(*) AS count FROM orchestrator_outbox_events WHERE task_id=? AND event_type='task.admitted'",
+          candidateBase.taskId,
+        ).one().count),
+      };
+    });
+    expect(after.row).toEqual(before);
+    expect(after).toMatchObject({
+      tasks: 1,
+      taskReceipts: 1,
+      reservationReceipts: 1,
+      outbox: 1,
+    });
+  });
+
+  it("rolls back Task, Task Admission Receipt, Registry Reservation Receipt, Claim Candidate, Outbox and assertion consumption together", async () => {
+    const { ledger, harness } = await setupLedger("registry-reservation-proof-atomic-rollback");
+    const fixture = await makeClaimBoundAdmissionFixture(ledger, harness);
+    await runInDurableObject(ledger, instance => {
+      instance.ctx.storage.sql.exec(
+        "CREATE TRIGGER reject_registry_task_admitted_outbox BEFORE INSERT ON orchestrator_outbox_events " +
+        "WHEN NEW.event_type='task.admitted' BEGIN SELECT RAISE(ABORT, 'TEST_REGISTRY_ADMISSION_OUTBOX_ABORT'); END",
+      );
+    });
+
+    await expect(submitTaskAdmission(ledger, fixture)).rejects.toThrow();
+
+    const state = await runInDurableObject(ledger, instance => {
+      const sql = instance.ctx.storage.sql;
+      return {
+        tasks: Number(sql.exec("SELECT COUNT(*) AS count FROM orchestrator_tasks").one().count),
+        taskReceipts: Number(sql.exec("SELECT COUNT(*) AS count FROM orchestrator_task_admission_receipts").one().count),
+        reservationReceipts: Number(sql.exec("SELECT COUNT(*) AS count FROM orchestrator_registry_reservation_receipts").one().count),
+        claimCandidates: Number(sql.exec("SELECT COUNT(*) AS count FROM orchestrator_claim_candidates").one().count),
+        admittedOutbox: Number(sql.exec(
+          "SELECT COUNT(*) AS count FROM orchestrator_outbox_events WHERE task_id=? AND event_type='task.admitted'",
+          candidateBase.taskId,
+        ).one().count),
+        consumedAssertions: Number(sql.exec(
+          "SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions WHERE subject='orchestrator-scheduler' AND operation='createTask'",
+        ).one().count),
+        admissionHighWater: Number(sql.exec(
+          "SELECT COUNT(*) AS count FROM orchestrator_admission_keyset_high_water",
+        ).one().count),
+      };
+    });
+    expect(state).toEqual({
+      tasks: 0,
+      taskReceipts: 0,
+      reservationReceipts: 0,
+      claimCandidates: 0,
+      admittedOutbox: 0,
+      consumedAssertions: 0,
+      admissionHighWater: 1,
+    });
+  });
+
   it("rejects a Directory reservation whose signed scope or original Claim identity differs", async () => {
     const mutations = [
       ["tenantId", { tenantId: "tenant-foreign" }],

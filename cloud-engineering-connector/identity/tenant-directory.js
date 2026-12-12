@@ -3110,6 +3110,7 @@ export class TenantDirectory extends DurableObject {
       auditEvent.actor_id === "tenant-registry" &&
       auditEvent.operation === "acceptRegistryOperation" &&
       auditEvent.target_digest === row.registry_operation_digest &&
+      auditEvent.before_version === null &&
       Number(auditEvent.after_version) === 1 &&
       auditEvent.details_json === JSON.stringify(expectedAuditDetails) &&
       Number(auditEvent.created_at) === Number(root.created_at) &&

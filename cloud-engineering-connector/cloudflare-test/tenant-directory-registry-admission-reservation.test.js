@@ -213,10 +213,10 @@ async function transitionReservedOutboxForHistoricalRead(stub, claim, transition
         triggerDefinitions.some(trigger => !triggerNames.includes(trigger.name) || typeof trigger.sql !== "string")) {
       throw new Error("The exact Registry Outbox lifecycle guards were not found.");
     }
-    for (const triggerName of triggerNames) {
-      sql.exec("DROP TRIGGER " + triggerName);
-    }
     try {
+      for (const triggerName of triggerNames) {
+        sql.exec("DROP TRIGGER " + triggerName);
+      }
       if (transition === "ACKNOWLEDGED") {
         sql.exec(
           "UPDATE tenant_directory_registry_operation_outbox " +
@@ -258,8 +258,12 @@ async function transitionReservedOutboxForHistoricalRead(stub, claim, transition
         );
       }
     } finally {
-      // Restore the exact schema-owned SQL definitions captured above.
-      for (const trigger of triggerDefinitions) sql.exec(trigger.sql);
+      // Restore the exact schema-owned SQL definitions captured above, even
+      // when a partial drop or the simulated lifecycle update fails.
+      for (const trigger of triggerDefinitions) {
+        sql.exec("DROP TRIGGER IF EXISTS " + trigger.name);
+        sql.exec(trigger.sql);
+      }
     }
     expect(instance.ping()).toMatchObject({ ok: true, schemaVersion: 17 });
   });

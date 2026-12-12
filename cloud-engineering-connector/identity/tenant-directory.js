@@ -3217,6 +3217,9 @@ export class TenantDirectory extends DurableObject {
         Number(outbox.lease_until) !== historical.claimLeaseUntil) {
       return { found: true, valid: false, reason: "DIRECTORY_REGISTRY_ADMISSION_RESERVATION_INVALID" };
     }
+    if (Number(outbox.lease_until) <= Date.now()) {
+      return { found: true, valid: false, reason: "DIRECTORY_REGISTRY_ADMISSION_RESERVATION_EXPIRED" };
+    }
 
     const acceptance = this.getRegistryOperationReceipt({
       operationId: historical.operationId,

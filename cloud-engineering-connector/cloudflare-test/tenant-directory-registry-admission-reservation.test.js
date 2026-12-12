@@ -234,6 +234,53 @@ describe("TenantDirectory Registry admission reservation", () => {
     expect(state.ping).toMatchObject({ ok: true, schemaVersion: 17 });
   });
 
+  it("verifies immutable reservation provenance independently from the current Outbox lifecycle", async () => {
+    const tenantId = "tenant-registry-admission-history-proof";
+    const { stub, privateJwk } = await prepareDirectory(tenantId);
+    const claim = await prepareClaim(stub, tenantId);
+    const assertion = await makeReservationAssertion(privateJwk, claim);
+    await reserve(stub, assertion, claim);
+
+    await runInDurableObject(stub, instance => {
+      instance.ctx.storage.sql.exec(
+        "DROP TRIGGER tenant_directory_registry_operation_outbox_update_guard",
+      );
+      instance.ctx.storage.sql.exec(
+        "DROP TRIGGER tenant_directory_registry_admission_reservations_outbox_fence",
+      );
+      instance.ctx.storage.sql.exec(
+        "UPDATE tenant_directory_registry_operation_outbox SET delivery_state='ACKNOWLEDGED', updated_at=? WHERE outbox_id=?",
+        Date.now(),
+        claim.outboxId,
+      );
+    });
+
+    const historical = await stub.getRegistryAdmissionReservationProof({
+      admissionId: "admission-reservation-001",
+      tenantId,
+    });
+    expect(historical).toMatchObject({
+      found: true,
+      valid: true,
+      outboxState: "ACKNOWLEDGED",
+      reservationAssertionJti: "reservation-jti-001",
+      reservationKeyId: keyId,
+      reservationDigest: await sha256RawHex(assertion),
+      registryLinkageDigest: await registryLinkageDigestForClaim(claim),
+    });
+    expect(historical).not.toHaveProperty("reservationAssertion");
+
+    const current = await stub.getRegistryAdmissionReservation({
+      admissionId: "admission-reservation-001",
+      tenantId,
+    });
+    expect(current).toMatchObject({
+      found: true,
+      valid: false,
+      reason: "DIRECTORY_REGISTRY_ADMISSION_NOT_CURRENTLY_LEASED",
+    });
+  });
+
   it("rejects same admission ID with a changed linkage digest without mutating the reservation", async () => {
     const tenantId = "tenant-registry-admission-conflict";
     const { stub, privateJwk } = await prepareDirectory(tenantId);

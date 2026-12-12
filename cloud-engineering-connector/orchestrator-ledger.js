@@ -234,7 +234,7 @@ function hasExpectedRegistryReservationReceiptTable(sql) {
     "SELECT sql FROM sqlite_master WHERE type='table' AND name='orchestrator_registry_reservation_receipts'",
   ).toArray()[0]?.sql;
   if (typeof definition !== "string") return false;
-  const normalized = definition.replace(/\\s+/g, " ").toLowerCase();
+  const normalized = definition.replace(/\s+/g, " ").toLowerCase();
   return [
     "admission_id text primary key references orchestrator_task_admission_receipts(admission_id) on delete restrict",
     "task_id text not null unique references orchestrator_tasks(task_id) on delete restrict",

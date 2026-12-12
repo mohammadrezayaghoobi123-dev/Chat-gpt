@@ -877,6 +877,24 @@ describe("OrchestratorLedger Registry Claim bridge", () => {
       created: false,
       replay: true,
       admissionReceipt: { registryLinkageDigest: fixture.claims.registryLinkageDigest },
+      registryReservationReceipt: {
+        directoryReservation: {
+          admissionId: candidateBase.admissionId,
+          taskId: candidateBase.taskId,
+          tenantId: candidateBase.tenantId,
+          projectId: candidateBase.projectId,
+          registryLinkageDigest: fixture.claims.registryLinkageDigest,
+        },
+        directoryReservationDigest: expect.stringMatching(/^[a-f0-9]{64}$/),
+        ledgerClaimReceipt: {
+          admissionId: candidateBase.admissionId,
+          taskId: candidateBase.taskId,
+          tenantId: candidateBase.tenantId,
+          projectId: candidateBase.projectId,
+          linkageDigest: fixture.claims.registryLinkageDigest,
+        },
+        ledgerClaimReceiptDigest: expect.stringMatching(/^[a-f0-9]{64}$/),
+      },
     });
     expect(harness.reservationCalls).toBe(2);
     const counts = await runInDurableObject(ledger, instance => ({

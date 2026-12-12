@@ -42,6 +42,7 @@ function makeDirectoryHarness(candidate, {
   let claimCalls = 0;
   let contextCalls = 0;
   let reservationCalls = 0;
+  let historicalReservationCalls = 0;
   let context = null;
   const receipt = {
     found: true, valid: true, terminal: false,
@@ -53,6 +54,50 @@ function makeDirectoryHarness(candidate, {
     attemptNumber: candidate.attemptNumber, outboxState: "READY",
     ...receiptOverrides,
   };
+  async function buildReservationProof(request) {
+    expect(request).toEqual({
+      admissionId: candidate.admissionId,
+      tenantId: candidate.tenantId,
+    });
+    if (reservationReadFailure) throw new Error("simulated TenantDirectory reservation read failure");
+    if (reservationMissing || !context) {
+      return { found: false, valid: false, reason: "DIRECTORY_REGISTRY_ADMISSION_RESERVATION_NOT_FOUND" };
+    }
+    const reservationContext = context;
+    const linkage = {
+      admissionId: candidate.admissionId,
+      attemptNumber: candidate.attemptNumber,
+      claimAssertionJti: reservationContext.claimAssertionJti,
+      claimGeneration: reservationContext.claimGeneration,
+      claimLeaseUntil: reservationContext.claimLeaseUntil,
+      claimPrincipal: reservationContext.claimPrincipal,
+      claimRequestId: reservationContext.claimRequestId,
+      environment: candidate.environment,
+      linkageVersion: 1,
+      operationId: candidate.operationId,
+      outboxId,
+      projectId: candidate.projectId,
+      registryAcceptanceReceiptDigest: candidate.acceptanceReceiptDigest,
+      registryOperationDigest: candidate.requestDigest,
+      taskId: candidate.taskId,
+      tenantId: candidate.tenantId,
+    };
+    const reservation = {
+      found: true,
+      valid: true,
+      ...linkage,
+      registryLinkageDigest: await taskRegistryLinkageDigest(linkage),
+      reservationAssertionJti: "reservation-jti-registry-bridge",
+      reservationKeyId: "reservation-key-registry-bridge",
+      reservationDigest: "7".repeat(64),
+      reservedAt: Math.min(Date.now() - 1000, reservationContext.claimLeaseUntil - 1000),
+      ...reservationOverrides,
+    };
+    if (reservationReadDelayMs > 0) {
+      await new Promise(resolve => setTimeout(resolve, reservationReadDelayMs));
+    }
+    return reservation;
+  }
   const directoryStub = {
     getRegistryOperationReceipt: async request => {
       expect(request).toEqual({
@@ -106,48 +151,15 @@ function makeDirectoryHarness(candidate, {
     },
     getRegistryAdmissionReservation: async request => {
       reservationCalls += 1;
-      expect(request).toEqual({
-        admissionId: candidate.admissionId,
-        tenantId: candidate.tenantId,
-      });
-      if (reservationReadFailure) throw new Error("simulated TenantDirectory reservation read failure");
-      if (reservationMissing || !context) {
-        return { found: false, valid: false, reason: "DIRECTORY_REGISTRY_ADMISSION_RESERVATION_NOT_FOUND" };
+      const proof = await buildReservationProof(request);
+      if (proof.valid === true && context && context.claimLeaseUntil <= Date.now()) {
+        return { found: true, valid: false, reason: "DIRECTORY_REGISTRY_ADMISSION_RESERVATION_EXPIRED" };
       }
-      const reservationContext = context;
-      const linkage = {
-        admissionId: candidate.admissionId,
-        attemptNumber: candidate.attemptNumber,
-        claimAssertionJti: reservationContext.claimAssertionJti,
-        claimGeneration: reservationContext.claimGeneration,
-        claimLeaseUntil: reservationContext.claimLeaseUntil,
-        claimPrincipal: reservationContext.claimPrincipal,
-        claimRequestId: reservationContext.claimRequestId,
-        environment: candidate.environment,
-        linkageVersion: 1,
-        operationId: candidate.operationId,
-        outboxId,
-        projectId: candidate.projectId,
-        registryAcceptanceReceiptDigest: candidate.acceptanceReceiptDigest,
-        registryOperationDigest: candidate.requestDigest,
-        taskId: candidate.taskId,
-        tenantId: candidate.tenantId,
-      };
-      const reservation = {
-        found: true,
-        valid: true,
-        ...linkage,
-        registryLinkageDigest: await taskRegistryLinkageDigest(linkage),
-        reservationAssertionJti: "reservation-jti-registry-bridge",
-        reservationKeyId: "reservation-key-registry-bridge",
-        reservationDigest: "7".repeat(64),
-        reservedAt: Math.min(Date.now() - 1000, reservationContext.claimLeaseUntil - 1000),
-        ...reservationOverrides,
-      };
-      if (reservationReadDelayMs > 0) {
-        await new Promise(resolve => setTimeout(resolve, reservationReadDelayMs));
-      }
-      return reservation;
+      return proof;
+    },
+    getHistoricalRegistryAdmissionReservation: async request => {
+      historicalReservationCalls += 1;
+      return buildReservationProof(request);
     },
     getRegistryAdmissionReservationContext: async request => {
       contextCalls += 1;
@@ -178,7 +190,9 @@ function makeDirectoryHarness(candidate, {
     },
     get claimCalls() { return claimCalls; },
     get contextCalls() { return contextCalls; },
-    get reservationCalls() { return reservationCalls; },
+    get liveReservationCalls() { return reservationCalls; },
+    get historicalReservationCalls() { return historicalReservationCalls; },
+    get reservationCalls() { return reservationCalls + historicalReservationCalls; },
   };
 }
 

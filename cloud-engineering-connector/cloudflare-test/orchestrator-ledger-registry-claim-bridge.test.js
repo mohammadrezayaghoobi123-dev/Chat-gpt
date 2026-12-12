@@ -923,6 +923,49 @@ describe("OrchestratorLedger Registry Claim bridge", () => {
     expect(counts).toEqual({ tasks: 1, receipts: 1, registryReservationReceipts: 1 });
   });
 
+  it("rejects pre-v33 Registry Admission replay explicitly without backfill or assertion consumption", async () => {
+    const { ledger } = await setupLedger("registry-reservation-proof-legacy-replay");
+    const fixture = await makeClaimBoundAdmissionFixture(ledger);
+    const first = await submitTaskAdmission(ledger, fixture);
+    expect(first).toMatchObject({ created: true });
+
+    await runInDurableObject(ledger, async instance => {
+      const sql = instance.ctx.storage.sql;
+      const admission = sql.exec(
+        "SELECT created_at FROM orchestrator_task_admission_receipts WHERE admission_id=?",
+        candidateBase.admissionId,
+      ).one();
+      sql.exec("DROP TABLE orchestrator_registry_reservation_receipts");
+      sql.exec("DELETE FROM orchestrator_schema_migrations WHERE version=33");
+      await new Promise(resolve => setTimeout(resolve, 10));
+      instance.ensureSchema();
+      const migration = sql.exec(
+        "SELECT applied_at FROM orchestrator_schema_migrations WHERE version=33",
+      ).one();
+      expect(Number(migration.applied_at)).toBeGreaterThan(Number(admission.created_at));
+    });
+
+    const before = await runInDurableObject(ledger, instance =>
+      Number(instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions WHERE subject=?",
+        "orchestrator-scheduler",
+      ).one().count),
+    );
+    const replay = await submitTaskAdmission(ledger, fixture);
+    expect(replay).toEqual({
+      created: false,
+      reason: "TASK_ADMISSION_REGISTRY_RESERVATION_RECEIPT_LEGACY_UNSUPPORTED",
+    });
+    const after = await runInDurableObject(ledger, instance => ({
+      consumedAssertions: Number(instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions WHERE subject=?",
+        "orchestrator-scheduler",
+      ).one().count),
+      reservationReceipts: tableCount(instance, "orchestrator_registry_reservation_receipts"),
+    }));
+    expect(after).toEqual({ consumedAssertions: before, reservationReceipts: 0 });
+  });
+
   it("rejects a Registry-bound Task when no Ledger Claim receipt exists", async () => {
     const { ledger } = await setupLedger("registry-claim-task-admission-missing");
     const fixture = await makeClaimBoundAdmissionFixture(ledger, { createClaim: false, digestMode: "missing" });

@@ -271,7 +271,9 @@ async function submitTaskAdmission(ledger, fixture) {
   });
 }
 
-async function makeClaimBoundAdmissionFixture(ledger, harness, { createClaim = true, digestMode = "matching" } = {}) {
+async function makeClaimBoundAdmissionFixture(ledger, harness, {
+  createClaim = true, digestMode = "matching", expiresInSeconds = 60,
+} = {}) {
   let registryLinkageDigest;
   if (createClaim) {
     const claim = await ledger.claimPendingRegistryAdmissions({
@@ -319,6 +321,7 @@ async function makeClaimBoundAdmissionFixture(ledger, harness, { createClaim = t
     projectId: candidateBase.projectId,
     admissionId: candidateBase.admissionId,
     registryLinkageDigest,
+    expiresInSeconds,
   });
 }
 
@@ -552,6 +555,46 @@ describe("OrchestratorLedger Registry Claim bridge", () => {
     expect(stored.receipt.registry_linkage_digest).toBe(fixture.claims.registryLinkageDigest);
     expect(stored.payload.registryLinkageDigest).toBe(fixture.claims.registryLinkageDigest);
     expect(stored.reservation.claim_event_id).toBe(harnessEventId);
+  });
+
+  it("replays an already admitted Registry Task after the original Claim Lease expires without rereading Directory", async () => {
+    const { ledger, harness } = await setupLedger("registry-reservation-proof-replay-after-lease-expiry");
+    const fixture = await makeClaimBoundAdmissionFixture(ledger, harness, { expiresInSeconds: 300 });
+    const first = await submitTaskAdmission(ledger, fixture);
+    expect(first).toMatchObject({ created: true });
+    const claimLeaseUntil = await runInDurableObject(ledger, instance => Number(
+      instance.ctx.storage.sql.exec(
+        "SELECT claim_lease_until FROM orchestrator_registry_claim_receipts WHERE admission_id=?",
+        candidateBase.admissionId,
+      ).one().claim_lease_until,
+    ));
+    const persistedBefore = await runInDurableObject(ledger, instance => ({
+      ...instance.ctx.storage.sql.exec(
+        "SELECT * FROM orchestrator_registry_reservation_receipts WHERE admission_id=?",
+        candidateBase.admissionId,
+      ).one(),
+    }));
+
+    const replayAt = claimLeaseUntil + 1000;
+    expect(replayAt).toBeLessThan(fixture.claims.expiresAt * 1000);
+    const originalDateNow = Date.now;
+    let replay;
+    try {
+      Date.now = () => replayAt;
+      replay = await submitTaskAdmission(ledger, fixture);
+    } finally {
+      Date.now = originalDateNow;
+    }
+
+    expect(replay).toMatchObject({ created: false, replay: true });
+    expect(harness.reservationCalls).toBe(1);
+    const persistedAfter = await runInDurableObject(ledger, instance => ({
+      ...instance.ctx.storage.sql.exec(
+        "SELECT * FROM orchestrator_registry_reservation_receipts WHERE admission_id=?",
+        candidateBase.admissionId,
+      ).one(),
+    }));
+    expect(persistedAfter).toEqual(persistedBefore);
   });
 
   it("replays the exact immutable Registry Reservation Receipt without replacing its identity or observation time", async () => {

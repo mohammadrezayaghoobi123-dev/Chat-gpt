@@ -36,7 +36,7 @@ function tableCount(instance, table) {
 function makeDirectoryHarness(candidate, {
   contextMode = "valid", claimResult = "success", receiptOverrides = {},
   reservationOverrides = {}, reservationMissing = false, reservationReadFailure = false,
-  reservationLeaseExpired = false,
+  claimLeaseMs = 120000,
 } = {}, claimRequestId) {
   const outboxId = "td-registry-outbox-bridge";
   let claimCalls = 0;
@@ -78,7 +78,7 @@ function makeDirectoryHarness(candidate, {
         environment: candidate.environment,
         claimRequestId,
         requestDigest: candidate.requestDigest,
-        leaseMs: 120000,
+        leaseMs: claimLeaseMs,
         nowMs: Date.now(),
       });
       expect(verified.subject).toBe("orchestrator-ledger");
@@ -96,7 +96,7 @@ function makeDirectoryHarness(candidate, {
         registryOperationDigest: candidate.requestDigest,
         claimRequestId, claimPrincipal: "orchestrator-ledger",
         claimGeneration: 1, claimAssertionJti: verified.jti,
-        claimLeaseUntil: Date.now() + 120000,
+        claimLeaseUntil: Date.now() + claimLeaseMs,
         claimEventId: "td-registry-claim-event-bridge",
       };
       if (claimResult === "commit_then_throw") {
@@ -114,9 +114,7 @@ function makeDirectoryHarness(candidate, {
       if (reservationMissing || !context) {
         return { found: false, valid: false, reason: "DIRECTORY_REGISTRY_ADMISSION_RESERVATION_NOT_FOUND" };
       }
-      const reservationContext = reservationLeaseExpired
-        ? { ...context, claimLeaseUntil: Date.now() - 60000 }
-        : context;
+      const reservationContext = context;
       const linkage = {
         admissionId: candidate.admissionId,
         attemptNumber: candidate.attemptNumber,
@@ -143,9 +141,7 @@ function makeDirectoryHarness(candidate, {
         reservationAssertionJti: "reservation-jti-registry-bridge",
         reservationKeyId: "reservation-key-registry-bridge",
         reservationDigest: "7".repeat(64),
-        reservedAt: reservationLeaseExpired
-          ? reservationContext.claimLeaseUntil - 1000
-          : Date.now() - 1000,
+        reservedAt: Math.min(Date.now() - 1000, reservationContext.claimLeaseUntil - 1000),
         ...reservationOverrides,
       };
     },
@@ -185,14 +181,15 @@ function makeDirectoryHarness(candidate, {
 async function setupLedger(name, candidate = candidateBase, options = {}) {
   const ledger = ledgerFor(name);
   const outboxId = "td-registry-outbox-bridge";
+  const claimLeaseMs = options.claimLeaseMs ?? 120000;
   const claimRequestId = "tdrc-" + await sha256Canonical({
     version: 1, admissionId: candidate.admissionId, tenantId: candidate.tenantId,
     environment: candidate.environment, operationId: candidate.operationId, outboxId,
     attemptNumber: candidate.attemptNumber, projectId: candidate.projectId,
     taskId: candidate.taskId, requestDigest: candidate.requestDigest,
-    acceptanceReceiptDigest: candidate.acceptanceReceiptDigest, leaseMs: 120000,
+    acceptanceReceiptDigest: candidate.acceptanceReceiptDigest, leaseMs: claimLeaseMs,
   });
-  const harness = makeDirectoryHarness(candidate, options, claimRequestId);
+  const harness = makeDirectoryHarness(candidate, { ...options, claimLeaseMs }, claimRequestId);
   let registryRequestIndex = 0;
   const expectedRegistryLimits = options.expectedRegistryLimits ??
     [options.expectedRegistryLimit ?? 10];
@@ -298,12 +295,14 @@ async function submitTaskAdmission(ledger, fixture) {
   });
 }
 
-async function makeClaimBoundAdmissionFixture(ledger, { createClaim = true, digestMode = "matching" } = {}) {
+async function makeClaimBoundAdmissionFixture(
+  ledger, { createClaim = true, digestMode = "matching", leaseMs = 120000 } = {},
+) {
   let registryLinkageDigest;
   if (createClaim) {
     const claim = await ledger.claimPendingRegistryAdmissions({
       limit: 10,
-      leaseMs: 120000,
+      leaseMs,
       taskScope: {
         tenantId: candidateBase.tenantId,
         projectId: candidateBase.projectId,
@@ -570,7 +569,7 @@ describe("OrchestratorLedger Registry Claim bridge", () => {
     ["attempt substitution", { reservationOverrides: { attemptNumber: 2 } }],
     ["claim-generation substitution", { reservationOverrides: { claimGeneration: 2 } }],
     ["claim-assertion JTI substitution", { reservationOverrides: { claimAssertionJti: "claim-jti-substituted" } }],
-    ["expired claim lease", { reservationLeaseExpired: true }],
+    ["expired claim lease", { claimLeaseMs: 1000, waitForLeaseExpiryMs: 1100 }],
     ["linkage-digest mismatch", { reservationOverrides: { registryLinkageDigest: "e".repeat(64) } }],
     ["invalid reservation assertion JTI", { reservationOverrides: { reservationAssertionJti: "invalid jti!" } }],
     ["invalid reservation key ID", { reservationOverrides: { reservationKeyId: "invalid key!" } }],
@@ -580,12 +579,18 @@ describe("OrchestratorLedger Registry Claim bridge", () => {
     ["missing reservation", { reservationMissing: true }],
     ["unavailable reservation read", { reservationReadFailure: true }],
   ])("rejects Registry Task Admission on %s without mutating Ledger admission state", async (_label, options) => {
+    const {
+      claimLeaseMs = 120000, waitForLeaseExpiryMs = 0, ...harnessOptions
+    } = options;
     const { ledger, harness } = await setupLedger(
       "registry-reservation-proof-reject-" + crypto.randomUUID(),
       candidateBase,
-      options,
+      { ...harnessOptions, claimLeaseMs },
     );
-    const fixture = await makeClaimBoundAdmissionFixture(ledger);
+    const fixture = await makeClaimBoundAdmissionFixture(ledger, { leaseMs: claimLeaseMs });
+    if (waitForLeaseExpiryMs > 0) {
+      await new Promise(resolve => setTimeout(resolve, waitForLeaseExpiryMs));
+    }
     await expectRejectedDirectoryReservation(ledger, harness, fixture);
   });
 

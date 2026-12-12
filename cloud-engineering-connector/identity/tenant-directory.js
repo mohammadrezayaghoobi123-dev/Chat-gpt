@@ -3056,12 +3056,6 @@ export class TenantDirectory extends DurableObject {
       outbox && outbox.outbox_id === row.outbox_id && outbox.operation_id === row.operation_id &&
       outbox.tenant_id === tenantId && outbox.environment === row.environment &&
       Number(outbox.attempt_number) === Number(row.attempt_number) &&
-      outbox.claim_principal === row.claim_principal &&
-      outbox.claim_request_digest === row.registry_operation_digest &&
-      outbox.claim_request_id === row.claim_request_id &&
-      Number(outbox.claim_generation) === Number(row.claim_generation) &&
-      outbox.claim_assertion_jti === row.claim_assertion_jti &&
-      Number(outbox.lease_until) === Number(row.claim_lease_until) &&
       attempt && attempt.tenant_id === tenantId && attempt.environment === row.environment &&
       Number(attempt.attempt_number) === Number(row.attempt_number) &&
       attempt.request_digest === row.registry_operation_digest &&
@@ -3154,13 +3148,21 @@ export class TenantDirectory extends DurableObject {
       reservationDigest,
       reservedAt: Number(row.reserved_at),
       outboxState: acceptance.outboxState,
+      currentClaimMatches: Boolean(
+        outbox.claim_principal === row.claim_principal &&
+        outbox.claim_request_digest === row.registry_operation_digest &&
+        outbox.claim_request_id === row.claim_request_id &&
+        Number(outbox.claim_generation) === Number(row.claim_generation) &&
+        outbox.claim_assertion_jti === row.claim_assertion_jti &&
+        Number(outbox.lease_until) === Number(row.claim_lease_until)
+      ),
     };
   }
 
   async getRegistryAdmissionReservation(input = {}) {
     const proof = await this.getRegistryAdmissionReservationProof(input);
     if (!proof?.found || !proof.valid) return proof;
-    if (proof.outboxState !== "LEASED") {
+    if (proof.outboxState !== "LEASED" || proof.currentClaimMatches !== true) {
       return {
         found: true,
         valid: false,

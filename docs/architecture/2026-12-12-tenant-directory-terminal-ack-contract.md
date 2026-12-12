@@ -95,7 +95,8 @@ A concurrent ACK race must serialize through the same Durable Object transaction
 
 Lease expiry is not itself an ACK, rejection, cancellation, or reservation replacement event.
 
-- A terminal receipt may be acknowledged after the original lease deadline only if the existing Registry lifecycle rules still authorize the exact original reservation and the authoritative Ledger receipt proves terminal completion for that same admission.
+- Whether ACK is permitted after the original lease deadline is **UNRESOLVED** (see Section 11). Until source evidence resolves that decision and the contract is amended, ACK from an expired-but-still-`LEASED` row is not authorized.
+- The current `getRegistryAdmissionReservationContext` path enforces a live lease, and the historical reservation verifier also compares mutable current Outbox lease fields. The ACK implementation must not reuse either helper as an implicit expiry bypass. If post-expiry ACK is later authorized, it requires a separately specified, auditable transition and must independently verify the original immutable claim event and reservation.
 - If the current Outbox is in a reconciliation/hold state after expiry, ACK must not silently bypass that state. A separately specified, auditable reconciliation transition is required.
 - Claim reclaim must not mutate or replace the original admission reservation. The original claim event remains verifiable by its original generation and JTI.
 - A later claim generation cannot be substituted into the original reservation's binding.
@@ -126,16 +127,31 @@ Tests must capture a red result for the targeted regression before the implement
 
 ## 9. Observability and stable error semantics
 
-Use stable machine-readable error codes for at least:
+Preserve the existing reason strings emitted by the historical reservation/acceptance checks; do not silently rename them as part of ACK work:
+
+- `DIRECTORY_REGISTRY_ADMISSION_RESERVATION_INVALID`
+- `DIRECTORY_REGISTRY_ADMISSION_ASSERTION_INVALID`
+- `DIRECTORY_REGISTRY_ADMISSION_ACCEPTANCE_INVALID`
+
+The ACK contract may add the following new machine-readable codes:
 
 - `DIRECTORY_TERMINAL_RECEIPT_UNAVAILABLE`
 - `DIRECTORY_TERMINAL_RECEIPT_INVALID`
 - `DIRECTORY_TERMINAL_RECEIPT_SCOPE_MISMATCH`
-- `DIRECTORY_ADMISSION_RESERVATION_INVALID`
 - `DIRECTORY_ORIGINAL_CLAIM_PROVENANCE_INVALID`
 - `DIRECTORY_ACK_CONFLICT`
 - `DIRECTORY_ACK_STATE_TRANSITION_INVALID`
 - `DIRECTORY_ACK_STORAGE_INTEGRITY_FAILURE`
+
+Semantic mapping for implementers:
+
+| Existing reason string | Contract meaning |
+| --- | --- |
+| `DIRECTORY_REGISTRY_ADMISSION_RESERVATION_INVALID` | Persisted reservation, immutable scope, original claim binding, or historical reservation verification failed. |
+| `DIRECTORY_REGISTRY_ADMISSION_ASSERTION_INVALID` | Reservation assertion signature, key status, or assertion binding failed. |
+| `DIRECTORY_REGISTRY_ADMISSION_ACCEPTANCE_INVALID` | Registry acceptance receipt or its binding to the operation/attempt failed. |
+
+New ACK-specific codes are additive and must not replace an existing reason string for an existing failure condition. If implementation discovers additional existing reason strings on the exact base, extend this mapping from source evidence before changing behavior.
 
 Logs must not expose private keys, raw assertions, or sensitive receipt payloads. Emit only stable identifiers, state transitions, and canonical digests needed for audit correlation.
 

@@ -2469,6 +2469,229 @@ export class OrchestratorLedger extends DurableObject {
     });
   }
 
+  async resolveTaskRegistryAdmissionContext(input = {}) {
+    const isPlainRecord = value => value !== null && typeof value === "object" && !Array.isArray(value);
+    const initial = await this.getTaskRegistryAdmissionContext(input);
+    if (!isPlainRecord(initial) || initial.valid !== false ||
+        initial.reason !== "REGISTRY_CLAIM_PENDING") {
+      return initial;
+    }
+
+    let claimResult;
+    try {
+      claimResult = await this.claimPendingRegistryAdmissions({
+        limit: 10,
+        leaseMs: 120000,
+        taskScope: {
+          tenantId: input.tenantId,
+          projectId: input.projectId,
+          taskId: input.taskId,
+        },
+      });
+    } catch {
+      return {
+        found: true, valid: false, registryBound: false,
+        retryable: true, reason: "REGISTRY_CLAIM_BRIDGE_UNAVAILABLE",
+      };
+    }
+
+    if (!isPlainRecord(claimResult) || claimResult.found !== true) {
+      const reason = isPlainRecord(claimResult) && typeof claimResult.reason === "string"
+        ? claimResult.reason
+        : "REGISTRY_CLAIM_RESULT_INVALID";
+      const terminalReasons = new Set([
+        "INVALID_REGISTRY_CLAIM_REQUEST",
+        "REGISTRY_TASK_SCOPE_AMBIGUOUS",
+        "REGISTRY_DISCOVERY_INVALID",
+      ]);
+      return {
+        found: true, valid: false, registryBound: false,
+        retryable: !terminalReasons.has(reason), reason,
+      };
+    }
+
+    if (!Number.isSafeInteger(claimResult.claimed) || claimResult.claimed < 0 ||
+        !Number.isSafeInteger(claimResult.rejected) || claimResult.rejected < 0 ||
+        !Array.isArray(claimResult.admissions) ||
+        !Array.isArray(claimResult.rejectedAdmissions) ||
+        claimResult.claimed !== claimResult.admissions.length ||
+        claimResult.rejected !== claimResult.rejectedAdmissions.length ||
+        claimResult.claimed > 1 || claimResult.nextCursor !== null ||
+        !["staging", "production"].includes(claimResult.environment)) {
+      return {
+        found: true, valid: false, registryBound: false,
+        retryable: true, reason: "REGISTRY_CLAIM_RESULT_INVALID",
+      };
+    }
+
+    if (claimResult.rejected !== 0) {
+      const terminalReasons = new Set([
+        "REGISTRY_CANDIDATE_INVALID",
+        "DIRECTORY_OPERATION_RECEIPT_INVALID",
+        "LEDGER_REGISTRY_CLAIM_INTENT_CONFLICT",
+        "LEDGER_REGISTRY_CLAIM_RECEIPT_CONFLICT",
+        "LEDGER_REGISTRY_CLAIM_AUDIT_CONFLICT",
+      ]);
+      const reasons = claimResult.rejectedAdmissions.map(item =>
+        typeof item?.reason === "string" ? item.reason : "REGISTRY_CLAIM_REJECTED");
+      return {
+        found: true, valid: false, registryBound: false,
+        retryable: !reasons.some(reason => terminalReasons.has(reason)),
+        reason: reasons[0] ?? "REGISTRY_CLAIM_REJECTED",
+      };
+    }
+
+    return await this.getTaskRegistryAdmissionContext(input);
+  }
+
+  async getTaskRegistryAdmissionContext(input = {}) {
+    const expectedKeys = new Set(["projectId", "taskId", "tenantId"]);
+    const actualKeys = Object.keys(input ?? {});
+    if (!input || typeof input !== "object" || Array.isArray(input) ||
+        actualKeys.length !== expectedKeys.size ||
+        actualKeys.some(key => !expectedKeys.has(key))) {
+      throw fail("Invalid Ledger Registry context lookup.", "INVALID_LEDGER_REGISTRY_CONTEXT_INPUT");
+    }
+    const tenantId = identifier(input.tenantId, "tenantId");
+    const projectId = identifier(input.projectId, "projectId");
+    const taskId = identifier(input.taskId, "taskId");
+    if (!this.ping().ok) {
+      return {
+        found: true, valid: false, registryBound: false,
+        retryable: false, reason: "LEDGER_SCHEMA_CORRUPT",
+      };
+    }
+
+    const sql = this.ctx.storage.sql;
+    const intents = sql.exec(
+      "SELECT * FROM orchestrator_registry_claim_intents WHERE tenant_id=? AND project_id=? AND task_id=?",
+      tenantId, projectId, taskId,
+    ).toArray();
+    const receipts = sql.exec(
+      "SELECT * FROM orchestrator_registry_claim_receipts WHERE tenant_id=? AND project_id=? AND task_id=?",
+      tenantId, projectId, taskId,
+    ).toArray();
+    if (intents.length === 0 && receipts.length === 0) {
+      const environment = this.env?.TENANT_REGISTRY_ENVIRONMENT;
+      const registryNamespace = this.env?.TENANT_REGISTRY;
+      if (environment === undefined && registryNamespace === undefined) {
+        return { found: false, valid: true, registryBound: false };
+      }
+      if (!["staging", "production"].includes(environment) ||
+          !registryNamespace || typeof registryNamespace.idFromName !== "function" ||
+          typeof registryNamespace.get !== "function") {
+        return {
+          found: true, valid: false, registryBound: false,
+          retryable: true, reason: "REGISTRY_DISCOVERY_UNAVAILABLE",
+        };
+      }
+      let page;
+      try {
+        const registry = registryNamespace.get(registryNamespace.idFromName(environment));
+        page = await registry.listPendingPermitAdmissions({
+          limit: 100,
+          taskScope: { tenantId, projectId, taskId },
+        });
+      } catch {
+        return {
+          found: true, valid: false, registryBound: false,
+          retryable: true, reason: "REGISTRY_DISCOVERY_UNAVAILABLE",
+        };
+      }
+      if (!page || page.found !== true || page.environment !== environment ||
+          !Array.isArray(page.admissions) || page.admissions.length > 100 ||
+          !(page.nextCursor === null || (
+            page.nextCursor && Number.isSafeInteger(page.nextCursor.createdAt) &&
+            typeof page.nextCursor.operationId === "string" &&
+            /^op-[a-f0-9]{64}$/.test(page.nextCursor.operationId)
+          ))) {
+        return {
+          found: true, valid: false, registryBound: false,
+          retryable: false, reason: "REGISTRY_DISCOVERY_INVALID",
+        };
+      }
+      if (page.admissions.length > 1 || page.nextCursor !== null) {
+        return {
+          found: true, valid: false, registryBound: false,
+          retryable: false, reason: "REGISTRY_CLAIM_CONTEXT_AMBIGUOUS",
+        };
+      }
+      if (page.admissions.length === 1) {
+        const candidate = page.admissions[0];
+        if (!candidate || candidate.tenantId !== tenantId ||
+            candidate.projectId !== projectId || candidate.taskId !== taskId ||
+            candidate.environment !== environment ||
+            typeof candidate.operationId !== "string" ||
+            !/^op-[a-f0-9]{64}$/.test(candidate.operationId) ||
+            candidate.admissionId !== "pa-" + candidate.operationId.slice(3) ||
+            !Number.isSafeInteger(candidate.attemptNumber) ||
+            candidate.attemptNumber < 1 || candidate.attemptNumber > 8 ||
+            !SHA256.test(candidate.requestDigest ?? "") ||
+            !SHA256.test(candidate.acceptanceReceiptDigest ?? "") ||
+            !Number.isSafeInteger(candidate.createdAt) || candidate.createdAt < 1) {
+          return {
+            found: true, valid: false, registryBound: false,
+            retryable: false, reason: "REGISTRY_DISCOVERY_INVALID",
+          };
+        }
+        return {
+          found: true, valid: false, registryBound: false,
+          retryable: true, reason: "REGISTRY_CLAIM_PENDING",
+        };
+      }
+      return { found: false, valid: true, registryBound: false };
+    }
+    if (intents.length === 1 && receipts.length === 0) {
+      return {
+        found: true, valid: false, registryBound: false,
+        retryable: true, reason: "REGISTRY_CLAIM_PENDING",
+      };
+    }
+    if (intents.length !== 1 || receipts.length !== 1 ||
+        intents[0].admission_id !== receipts[0].admission_id) {
+      return {
+        found: true, valid: false, registryBound: false,
+        retryable: false, reason: "REGISTRY_CLAIM_CONTEXT_AMBIGUOUS",
+      };
+    }
+    const receipt = receipts[0];
+    const valid = await verifyLedgerRegistryClaimReceipt(
+      sql,
+      { admissionId: receipt.admission_id, registryLinkageDigest: receipt.linkage_digest },
+      { tenantId, projectId, taskId },
+    );
+    if (!valid) {
+      return {
+        found: true, valid: false, registryBound: false,
+        retryable: false, reason: "REGISTRY_CLAIM_RECEIPT_INVALID",
+      };
+    }
+    let linkage;
+    try {
+      linkage = JSON.parse(receipt.linkage_json);
+    } catch {
+      return {
+        found: true, valid: false, registryBound: false,
+        retryable: false, reason: "REGISTRY_CLAIM_RECEIPT_INVALID",
+      };
+    }
+    return {
+      found: true,
+      valid: true,
+      registryBound: true,
+      admissionId: receipt.admission_id,
+      registryLinkageDigest: receipt.linkage_digest,
+      registryReservation: {
+        operationId: linkage.operationId,
+        outboxId: linkage.outboxId,
+        attemptNumber: linkage.attemptNumber,
+        requestDigest: linkage.registryOperationDigest,
+        registryAcceptanceReceiptDigest: linkage.registryAcceptanceReceiptDigest,
+        claimGeneration: linkage.claimGeneration,
+      },
+    };
+  }
+
   async claimPendingRegistryAdmissions(input = {}) {
     const allowedKeys = new Set(["cursor", "leaseMs", "limit", "taskScope"]);
     if (!input || typeof input !== "object" || Array.isArray(input) ||

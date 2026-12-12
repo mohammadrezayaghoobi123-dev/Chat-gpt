@@ -497,6 +497,34 @@ describe("TenantDirectory Registry admission reservation", () => {
     });
   });
 
+
+  it("rejects historical reservation proof when the original audit event has a non-null before version", async () => {
+    const tenantId = "tenant-registry-historical-audit-before-version-tamper";
+    const { stub, privateJwk } = await prepareDirectory(tenantId);
+    const claim = await prepareClaim(stub, tenantId);
+    const assertion = await makeReservationAssertion(privateJwk, claim);
+    await reserve(stub, assertion, claim);
+    const auditEventId = await runInDurableObject(stub, instance => instance.ctx.storage.sql.exec(
+      "SELECT audit_event_id FROM tenant_directory_registry_operations WHERE operation_id=?",
+      claim.operationId,
+    ).toArray()[0].audit_event_id);
+    await mutateAppendOnlyRowForTest(
+      stub,
+      "tenant_directory_audit_events",
+      "UPDATE tenant_directory_audit_events SET before_version=0 WHERE event_id=?",
+      auditEventId,
+    );
+    const proof = await stub.getHistoricalRegistryAdmissionReservation({
+      admissionId: "admission-reservation-001",
+      tenantId,
+    });
+    expect(proof).toMatchObject({
+      found: true,
+      valid: false,
+      reason: "DIRECTORY_REGISTRY_ADMISSION_RESERVATION_INVALID",
+    });
+  });
+
   it("holds a reserved Outbox in LEASED and requires reconciliation after lease expiry", async () => {
     const tenantId = "tenant-registry-admission-fence";
     const { stub, privateJwk } = await prepareDirectory(tenantId);

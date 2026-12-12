@@ -4274,7 +4274,25 @@ export class OrchestratorLedger extends DurableObject {
           verifiedAdmission.admissionId,
         ).toArray()[0] ?? null;
         if (verifiedAdmission.registryLinkageDigest !== undefined) {
-          if (!registryReservationReplayProof || !registryReservationRow ||
+          if (!registryReservationRow) {
+            const registryReceiptMigration = sql.exec(
+              "SELECT applied_at FROM orchestrator_schema_migrations WHERE version=33",
+            ).toArray()[0] ?? null;
+            if (registryReceiptMigration &&
+                Number(receiptRow.created_at) < Number(registryReceiptMigration.applied_at)) {
+              // No backfill is performed for pre-v33 admissions. Their
+              // historical proof was never durably captured in this Ledger.
+              return {
+                created: false,
+                reason: "TASK_ADMISSION_REGISTRY_RESERVATION_RECEIPT_LEGACY_UNSUPPORTED",
+              };
+            }
+            return {
+              created: false,
+              reason: "TASK_ADMISSION_REGISTRY_RESERVATION_RECEIPT_MISSING",
+            };
+          }
+          if (!registryReservationReplayProof ||
               registryReservationRow.directory_reservation_json !== registryReservationReplayProof.directoryReservationJson ||
               registryReservationRow.directory_reservation_digest !== registryReservationReplayProof.directoryReservationDigest ||
               registryReservationRow.ledger_claim_receipt_json !== registryReservationReplayProof.ledgerClaimReceiptJson ||

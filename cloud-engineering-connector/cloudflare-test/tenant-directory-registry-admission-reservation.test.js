@@ -519,17 +519,24 @@ describe("TenantDirectory Registry admission reservation", () => {
     );
   });
 
-  it("rejects historical reservation proof when the original audit event has a non-null before version", async () => {
-    await expectHistoricalReservationRejectedAfterMutation(
+  it.each([
+    [
+      "the original audit event has a non-null before version",
       "tenant-registry-historical-audit-before-version-tamper",
-      async (stub, claim) => {
-        await mutateHistoricalAuditEvent(
-          stub, claim,
-          "UPDATE tenant_directory_audit_events SET before_version=0 WHERE event_id=?",
-        );
-      },
+      "UPDATE tenant_directory_audit_events SET before_version=0 WHERE event_id=?",
+    ],
+    [
+      "the original audit event actor is tampered",
+      "tenant-registry-historical-audit-actor-tamper",
+      "UPDATE tenant_directory_audit_events SET actor_id='attacker' WHERE event_id=?",
+    ],
+  ])("rejects historical reservation proof when %s", async (_scenario, tenantId, updateSql) => {
+    await expectHistoricalReservationRejectedAfterMutation(
+      tenantId,
+      (stub, claim) => mutateHistoricalAuditEvent(stub, claim, updateSql),
     );
   });
+
 
   it("rejects historical reservation proof when immutable Outbox identity is tampered", async () => {
     await expectHistoricalReservationRejectedAfterMutation(
@@ -540,18 +547,6 @@ describe("TenantDirectory Registry admission reservation", () => {
         "UPDATE tenant_directory_registry_operation_outbox SET environment='production' WHERE outbox_id=?",
         claim.outboxId,
       ),
-    );
-  });
-
-  it("rejects historical reservation proof when the original audit event actor is tampered", async () => {
-    await expectHistoricalReservationRejectedAfterMutation(
-      "tenant-registry-historical-audit-actor-tamper",
-      async (stub, claim) => {
-        await mutateHistoricalAuditEvent(
-          stub, claim,
-          "UPDATE tenant_directory_audit_events SET actor_id='attacker' WHERE event_id=?",
-        );
-      },
     );
   });
 

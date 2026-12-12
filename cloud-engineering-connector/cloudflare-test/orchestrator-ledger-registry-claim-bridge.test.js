@@ -44,6 +44,7 @@ function makeDirectoryHarness(candidate, {
   let reservationCalls = 0;
   let historicalReservationCalls = 0;
   let context = null;
+  let persistedReservationProof = null;
   const receipt = {
     found: true, valid: true, terminal: false,
     tenantId: candidate.tenantId, environment: candidate.environment,
@@ -82,6 +83,7 @@ function makeDirectoryHarness(candidate, {
       taskId: candidate.taskId,
       tenantId: candidate.tenantId,
     };
+    if (persistedReservationProof) return persistedReservationProof;
     const reservation = {
       found: true,
       valid: true,
@@ -96,7 +98,11 @@ function makeDirectoryHarness(candidate, {
     if (reservationReadDelayMs > 0) {
       await new Promise(resolve => setTimeout(resolve, reservationReadDelayMs));
     }
-    return reservation;
+    // The Directory reservation is immutable evidence. Repeated historical
+    // reads must return the exact persisted proof, not synthesize a new
+    // reservedAt value from the current wall clock.
+    persistedReservationProof = reservation;
+    return persistedReservationProof;
   }
   const directoryStub = {
     getRegistryOperationReceipt: async request => {

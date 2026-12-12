@@ -505,12 +505,22 @@ async function verifyLedgerRegistryClaimReceipt(
     committedTaskReceipt.registry_linkage_digest === expectedDigest
   );
 
-  return recomputedAuditHash === receipt.audit_event_hash &&
-    recomputedAuditHash === audit.event_hash &&
-    Number.isSafeInteger(nowMs) && nowMs > 0 &&
-    hasExpectedDirectoryRegistryReservation(
-      directoryReservation, linkage, expectedDigest, nowMs, exactCommittedReplay,
-    );
+  const auditChainValid = recomputedAuditHash === receipt.audit_event_hash &&
+    recomputedAuditHash === audit.event_hash;
+  if (!auditChainValid) return false;
+
+  // Context-only readers retain the historical local Ledger proof check.
+  // Task Admission explicitly supplies all three Directory-proof arguments,
+  // making an absent or malformed reservation fail closed at the admission boundary.
+  if (directoryReservation === undefined && nowMs === undefined && grantDigest === undefined) {
+    return true;
+  }
+  if (!Number.isSafeInteger(nowMs) || nowMs < 1 || !SHA256.test(grantDigest ?? "")) {
+    return false;
+  }
+  return hasExpectedDirectoryRegistryReservation(
+    directoryReservation, linkage, expectedDigest, nowMs, exactCommittedReplay,
+  );
 }
 
 function parseJson(value, field) {

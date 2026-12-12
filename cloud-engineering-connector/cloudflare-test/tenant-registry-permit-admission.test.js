@@ -51,6 +51,20 @@ async function setupTenant(stub, tenantId) {
   await registerTenant(stub, tenantId);
 }
 
+async function setupTaskScopeTenant(namespaceName, tenantId) {
+  const stub = env.TENANT_REGISTRY.get(env.TENANT_REGISTRY.idFromName(namespaceName));
+  await setupTenant(stub, tenantId);
+  return stub;
+}
+
+async function sealTaskScope(stub, tenantId) {
+  return stub.sealTaskScope({
+    tenantId,
+    projectId: "project-001",
+    taskId: "task-001",
+  });
+}
+
 async function reserve(stub, {
   tenantId,
   projectId = "project-001",
@@ -1077,14 +1091,8 @@ describe("TenantRegistry permit admission fence", () => {
 describe("TenantRegistry Task-scope admission seal", () => {
   it("persists an unbound seal and rejects a late permit root for the same Task scope", async () => {
     const tenantId = "tenant-task-seal-late-root";
-    const stub = env.TENANT_REGISTRY.get(env.TENANT_REGISTRY.idFromName("tenant-registry-task-seal-late-root"));
-    await setupTenant(stub, tenantId);
-
-    const sealed = await stub.sealTaskScope({
-      tenantId,
-      projectId: "project-001",
-      taskId: "task-001",
-    });
+    const stub = await setupTaskScopeTenant("tenant-registry-task-seal-late-root", tenantId);
+    const sealed = await sealTaskScope(stub, tenantId);
     expect(sealed).toMatchObject({
       found: true,
       valid: true,
@@ -1099,11 +1107,7 @@ describe("TenantRegistry Task-scope admission seal", () => {
       code: "TENANT_REGISTRY_TASK_SCOPE_ALREADY_SEALED",
     });
 
-    const replay = await stub.sealTaskScope({
-      tenantId,
-      projectId: "project-001",
-      taskId: "task-001",
-    });
+    const replay = await sealTaskScope(stub, tenantId);
     expect(replay).toMatchObject({
       found: true,
       valid: true,
@@ -1126,14 +1130,9 @@ describe("TenantRegistry Task-scope admission seal", () => {
 
   it("seals an existing admission root as Registry-bound instead of downgrading it to unbound", async () => {
     const tenantId = "tenant-task-seal-bound-root";
-    const stub = env.TENANT_REGISTRY.get(env.TENANT_REGISTRY.idFromName("tenant-registry-task-seal-bound-root"));
-    await setupTenant(stub, tenantId);
+    const stub = await setupTaskScopeTenant("tenant-registry-task-seal-bound-root", tenantId);
     const reservation = await reserve(stub, { tenantId });
-    const sealed = await stub.sealTaskScope({
-      tenantId,
-      projectId: "project-001",
-      taskId: "task-001",
-    });
+    const sealed = await sealTaskScope(stub, tenantId);
     expect(sealed).toMatchObject({
       found: true,
       valid: true,
@@ -1149,12 +1148,11 @@ describe("TenantRegistry Task-scope admission seal", () => {
 
   it("linearizes a concurrent permit-root insert and Task-scope seal without allowing a late root", async () => {
     const tenantId = "tenant-task-seal-concurrent";
-    const stub = env.TENANT_REGISTRY.get(env.TENANT_REGISTRY.idFromName("tenant-registry-task-seal-concurrent"));
-    await setupTenant(stub, tenantId);
+    const stub = await setupTaskScopeTenant("tenant-registry-task-seal-concurrent", tenantId);
 
     const [reservationResult, sealResult] = await Promise.allSettled([
       reserve(stub, { tenantId }),
-      stub.sealTaskScope({ tenantId, projectId: "project-001", taskId: "task-001" }),
+      sealTaskScope(stub, tenantId),
     ]);
     expect(sealResult.status).toBe("fulfilled");
     const seal = sealResult.value;

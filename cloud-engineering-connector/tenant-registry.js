@@ -651,14 +651,26 @@ export class TenantRegistry extends DurableObject {
       }
 
       if (root) {
+        const scope = {
+          tenantId, environment,
+          operationType: sql.exec(
+            "SELECT operation_type FROM tenant_registry_permit_admissions WHERE tenant_id=? AND operation_id=?",
+            tenantId, root.operation_id,
+          ).toArray()[0]?.operation_type,
+          schedulerNamespace: sql.exec(
+            "SELECT scheduler_namespace FROM tenant_registry_permit_admissions WHERE tenant_id=? AND operation_id=?",
+            tenantId, root.operation_id,
+          ).toArray()[0]?.scheduler_namespace,
+        };
         const lock = sql.exec(
           "SELECT operation_id, environment FROM tenant_registry_operation_scope_locks " +
-          "WHERE tenant_id=? AND operation_type=(SELECT operation_type FROM tenant_registry_permit_admissions WHERE tenant_id=? AND operation_id=?) " +
-          "AND scheduler_namespace=(SELECT scheduler_namespace FROM tenant_registry_permit_admissions WHERE tenant_id=? AND operation_id=?)",
-          tenantId, tenantId, root.operation_id, tenantId, root.operation_id,
+          "WHERE tenant_id=? AND operation_type=? AND scheduler_namespace=?",
+          tenantId, scope.operationType, scope.schedulerNamespace,
         ).toArray()[0] ?? null;
-        if (!lock || lock.operation_id !== root.operation_id || lock.environment !== environment) {
-          throw Object.assign(new Error("Tenant Registry Task-scope root has no exact active Scope Lock."), {
+        const resolution = loadPermitAdmissionResolution(sql, root, scope);
+        if ((lock && (lock.operation_id !== root.operation_id || lock.environment !== environment || resolution)) ||
+            (!lock && !resolution)) {
+          throw Object.assign(new Error("Tenant Registry Task-scope root has neither an exact active Scope Lock nor a verified terminal resolution."), {
             code: "TENANT_REGISTRY_STATE_CORRUPT",
           });
         }

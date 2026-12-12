@@ -102,7 +102,9 @@ export async function createRegistryAdmissionReservationAssertion(privateJwk, ki
   return signingInput + "." + encodeBase64Url(signature);
 }
 
-export async function verifyRegistryAdmissionReservationAssertion(assertion, publicKeys, keyStatus, expected, nowMs = Date.now()) {
+async function verifyRegistryAdmissionReservationAssertionWithPolicy(
+  assertion, publicKeys, keyStatus, expected, nowMs, allowHistoricalVerifyOnly,
+) {
   try {
     if (!expected || typeof expected !== "object" || Array.isArray(expected) ||
         Object.keys(expected).length === 0 ||
@@ -117,13 +119,28 @@ export async function verifyRegistryAdmissionReservationAssertion(assertion, pub
     const jwk = publicKeys[kid];
     const status = keyStatus[kid];
     validateJwk(jwk, false);
-    if (!status || status.status !== "active" || Object.keys(status).length !== 1) throw reject();
+
     const payloadBytes = decodeBase64Url(payload);
     const claimsText = new TextDecoder("utf-8", { fatal: true }).decode(payloadBytes);
     const claims = JSON.parse(claimsText);
     if (canonicalJson(claims) !== claimsText) throw reject();
     const nowSeconds = Math.floor(nowMs / 1000);
     validateClaims(claims, nowSeconds, expected);
+
+    const activeStatus = Boolean(
+      status && status.status === "active" && Object.keys(status).length === 1,
+    );
+    const historicalVerifyOnlyStatus = Boolean(
+      allowHistoricalVerifyOnly &&
+      status && status.status === "verify_only" &&
+      Object.keys(status).length === 2 &&
+      Number.isSafeInteger(status.verifyOnlyUntil) &&
+      status.verifyOnlyUntil > 0 &&
+      claims.iat * 1000 <= status.verifyOnlyUntil &&
+      nowMs <= status.verifyOnlyUntil
+    );
+    if (!activeStatus && !historicalVerifyOnlyStatus) throw reject();
+
     const key = await crypto.subtle.importKey("jwk", jwk, { name: "Ed25519" }, false, ["verify"]);
     const verified = await crypto.subtle.verify(
       { name: "Ed25519" }, key, decodeBase64Url(signature, 64),
@@ -135,4 +152,20 @@ export async function verifyRegistryAdmissionReservationAssertion(assertion, pub
     if (error?.code?.startsWith("REGISTRY_ADMISSION_RESERVATION_")) throw error;
     throw reject();
   }
+}
+
+export async function verifyRegistryAdmissionReservationAssertion(
+  assertion, publicKeys, keyStatus, expected, nowMs = Date.now(),
+) {
+  return verifyRegistryAdmissionReservationAssertionWithPolicy(
+    assertion, publicKeys, keyStatus, expected, nowMs, false,
+  );
+}
+
+export async function verifyHistoricalRegistryAdmissionReservationAssertion(
+  assertion, publicKeys, keyStatus, expected, reservedAtMs = Date.now(),
+) {
+  return verifyRegistryAdmissionReservationAssertionWithPolicy(
+    assertion, publicKeys, keyStatus, expected, reservedAtMs, true,
+  );
 }

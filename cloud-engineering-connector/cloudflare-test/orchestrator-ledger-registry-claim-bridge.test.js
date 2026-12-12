@@ -3,7 +3,7 @@ import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { sha256Canonical } from "../orchestrator-protocol.js";
 import { taskRegistryLinkageDigest } from "../orchestrator-admission.js";
-import { createScheduledWorkerAssertion, verifyWorkerAssertion } from "../orchestrator-worker-identity.js";
+import { createAgentWorkerAssertion, createScheduledWorkerAssertion, verifyWorkerAssertion } from "../orchestrator-worker-identity.js";
 import { makeAdmissionFixture } from "./task-admission-fixture.js";
 
 const WORKER_KEYS = JSON.stringify({ workerA: "a".repeat(64) });
@@ -368,7 +368,6 @@ async function tamperPersistedEvidence(ledger, tableName, updateSql, ...params) 
   });
 }
 
-describe("OrchestratorLedger Registry Claim bridge", () => {
 async function transitionAdmittedTaskToFailed(ledger, fixture) {
   const { task } = fixture;
   const workerId = task.executorId;
@@ -413,6 +412,7 @@ async function transitionAdmittedTaskToFailed(ledger, fixture) {
   }
 }
 
+describe("OrchestratorLedger Registry Claim bridge", () => {
   it("issues a version-3 terminal receipt bound to Registry linkage without changing version 2", async () => {
     const suffix = crypto.randomUUID();
     const { ledger } = await setupLedger("registry-terminal-receipt-v3-" + suffix);

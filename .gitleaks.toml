@@ -422,3 +422,12 @@ commits = ["49fac6b519fcc69f4825d6a4c7cc2b8b6c3c0771"]
 paths = ['''^cloud-engineering-connector/platform-admission-scheduler/cloudflare-test/intent-queue\.test\.js$''']
 regexTarget = "line"
 regexes = ['''^\s*idempotency_key: "scheduler-crash-loop-001",$''']
+
+[[allowlists]]
+description = "Historical TRA documentation prose false positive line 237 (51929104); no credential material."
+targetRules = ["generic-api-key"]
+condition = "AND"
+commits = ["51929104bb42e5846b068948353577b9882527ad"]
+paths = ['''^docs/architecture/2026-12-12-tenant-directory-terminal-ack-contract\.md$''']
+regexTarget = "line"
+regexes = ['''^\s*The existing `orchestrator-reconciliation-evidence\.js` contract is specifically scoped to `reconcileExpiredLease` and its prior-owner/prior-generation claims\. It is evidence that the project has an Ed25519 reconciliation-evidence \*\*verifier\*\* pattern, not an operational independent Authority and not authorization to reuse that token unchanged for Registry ACK\. The existing architecture specification records that the independent TRA signer/private-key custody and Coordinator are not implemented; the private key is test-generated only\. The Platform Admission Signer is a separate authority for Task Admission Grants and must not be repurposed as the TRA\. A Registry ACK operation needs its own exact claim schema, independently governed issuer and key lifecycle, audience/subject/operation binding, persistence, replay-consumption semantics, and tests\.$''']

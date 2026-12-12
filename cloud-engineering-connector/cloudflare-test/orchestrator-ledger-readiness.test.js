@@ -19,6 +19,7 @@ describe("OrchestratorLedger readiness and integrity diagnostics", () => {
       expect(result.storage.registryClaimIntegrity).toBe(true);
       expect(result.storage.registryClaimAuditIntegrity).toBe(true);
       expect(result.storage.taskAdmissionReceiptIntegrity).toBe(true);
+      expect(result.storage.registryReservationReceiptIntegrity).toBe(true);
       expect(result.storage.completionReviewChallengeNonce).toBe(true);
       expect(result.storage.completionReviewReceipts).toBe(true);
       expect(result.storage.reconciliationIndex).toBe(true);
@@ -412,3 +413,31 @@ it.each(registryClaimTriggerNames)(
     });
   },
 );
+
+const registryReservationReceiptTriggerCases = [
+  ["orchestrator_registry_reservation_receipts_no_update", "BEFORE UPDATE ON orchestrator_registry_reservation_receipts"],
+  ["orchestrator_registry_reservation_receipts_no_delete", "BEFORE DELETE ON orchestrator_registry_reservation_receipts"],
+  ["orchestrator_registry_reservation_receipts_no_replace", "BEFORE INSERT ON orchestrator_registry_reservation_receipts"],
+  ["orchestrator_registry_reservation_receipts_insert_guard", "BEFORE INSERT ON orchestrator_registry_reservation_receipts"],
+];
+
+it.each(registryReservationReceiptTriggerCases)(
+  "fails readiness when Registry Reservation Receipt trigger %s is replaced by a same-name no-op",
+  async (triggerName, triggerClause) => {
+    const ledger = ledgerFor("readiness-v33-weak-" + triggerName);
+    await runInDurableObject(ledger, async instance => {
+      const sql = instance.ctx.storage.sql;
+      sql.exec("DROP TRIGGER " + triggerName);
+      sql.exec(
+        "CREATE TRIGGER " + triggerName + " " + triggerClause +
+        " BEGIN SELECT 1; END",
+      );
+
+      const status = instance.ping();
+      expect(status.ok).toBe(false);
+      expect(status.storage.registryReservationReceiptIntegrity).toBe(false);
+      expect(() => instance.ensureSchema()).toThrow();
+    });
+  },
+);
+

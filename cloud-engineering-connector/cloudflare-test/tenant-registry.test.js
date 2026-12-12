@@ -96,7 +96,6 @@ describe("TenantRegistry SQLite v4-to-v5 migration", () => {
         sql.exec("DROP TRIGGER IF EXISTS " + name);
       }
       sql.exec("DROP TABLE IF EXISTS tenant_registry_task_scope_seals");
-      sql.exec("DELETE FROM tenant_registry_schema_migrations WHERE version = 6");
 
       for (const name of [
         "tenant_registry_permit_admissions_no_update",
@@ -115,7 +114,7 @@ describe("TenantRegistry SQLite v4-to-v5 migration", () => {
       for (const trigger of migrationTriggers) {
         sql.exec("DROP TRIGGER " + trigger.name);
       }
-      sql.exec("DELETE FROM tenant_registry_schema_migrations WHERE version = 5");
+      sql.exec("DELETE FROM tenant_registry_schema_migrations WHERE version IN (5, 6)");
       for (const trigger of migrationTriggers) sql.exec(trigger.sql);
       sql.exec(
         "CREATE TABLE tenant_registry_permit_admissions (" +

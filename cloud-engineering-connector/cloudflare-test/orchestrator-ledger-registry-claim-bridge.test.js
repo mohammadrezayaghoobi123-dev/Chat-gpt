@@ -36,13 +36,15 @@ function tableCount(instance, table) {
 function makeDirectoryHarness(candidate, {
   contextMode = "valid", claimResult = "success", receiptOverrides = {},
   reservationOverrides = {}, reservationMissing = false, reservationReadFailure = false,
-  claimLeaseMs = 120000,
+  reservationReadDelayMs = 0, claimLeaseMs = 120000,
 } = {}, claimRequestId) {
   const outboxId = "td-registry-outbox-bridge";
   let claimCalls = 0;
   let contextCalls = 0;
   let reservationCalls = 0;
+  let historicalReservationCalls = 0;
   let context = null;
+  let persistedReservationProof = null;
   const receipt = {
     found: true, valid: true, terminal: false,
     tenantId: candidate.tenantId, environment: candidate.environment,
@@ -53,6 +55,55 @@ function makeDirectoryHarness(candidate, {
     attemptNumber: candidate.attemptNumber, outboxState: "READY",
     ...receiptOverrides,
   };
+  async function buildReservationProof(request) {
+    expect(request).toEqual({
+      admissionId: candidate.admissionId,
+      tenantId: candidate.tenantId,
+    });
+    if (reservationReadFailure) throw new Error("simulated TenantDirectory reservation read failure");
+    if (reservationMissing || !context) {
+      return { found: false, valid: false, reason: "DIRECTORY_REGISTRY_ADMISSION_RESERVATION_NOT_FOUND" };
+    }
+    const reservationContext = context;
+    const linkage = {
+      admissionId: candidate.admissionId,
+      attemptNumber: candidate.attemptNumber,
+      claimAssertionJti: reservationContext.claimAssertionJti,
+      claimGeneration: reservationContext.claimGeneration,
+      claimLeaseUntil: reservationContext.claimLeaseUntil,
+      claimPrincipal: reservationContext.claimPrincipal,
+      claimRequestId: reservationContext.claimRequestId,
+      environment: candidate.environment,
+      linkageVersion: 1,
+      operationId: candidate.operationId,
+      outboxId,
+      projectId: candidate.projectId,
+      registryAcceptanceReceiptDigest: candidate.acceptanceReceiptDigest,
+      registryOperationDigest: candidate.requestDigest,
+      taskId: candidate.taskId,
+      tenantId: candidate.tenantId,
+    };
+    if (persistedReservationProof) return persistedReservationProof;
+    const reservation = {
+      found: true,
+      valid: true,
+      ...linkage,
+      registryLinkageDigest: await taskRegistryLinkageDigest(linkage),
+      reservationAssertionJti: "reservation-jti-registry-bridge",
+      reservationKeyId: "reservation-key-registry-bridge",
+      reservationDigest: "7".repeat(64),
+      reservedAt: Math.min(Date.now() - 1000, reservationContext.claimLeaseUntil - 1000),
+      ...reservationOverrides,
+    };
+    if (reservationReadDelayMs > 0) {
+      await new Promise(resolve => setTimeout(resolve, reservationReadDelayMs));
+    }
+    // The Directory reservation is immutable evidence. Repeated historical
+    // reads must return the exact persisted proof, not synthesize a new
+    // reservedAt value from the current wall clock.
+    persistedReservationProof = reservation;
+    return persistedReservationProof;
+  }
   const directoryStub = {
     getRegistryOperationReceipt: async request => {
       expect(request).toEqual({
@@ -106,44 +157,19 @@ function makeDirectoryHarness(candidate, {
     },
     getRegistryAdmissionReservation: async request => {
       reservationCalls += 1;
-      expect(request).toEqual({
-        admissionId: candidate.admissionId,
-        tenantId: candidate.tenantId,
-      });
-      if (reservationReadFailure) throw new Error("simulated TenantDirectory reservation read failure");
-      if (reservationMissing || !context) {
-        return { found: false, valid: false, reason: "DIRECTORY_REGISTRY_ADMISSION_RESERVATION_NOT_FOUND" };
+      // The Directory live reader evaluates lease validity at read time.
+      // A lease may expire while the response is in flight; the Ledger must
+      // independently recheck that deadline at its synchronous commit edge.
+      const expiredAtRead = Boolean(context && context.claimLeaseUntil <= Date.now());
+      const proof = await buildReservationProof(request);
+      if (proof.valid === true && expiredAtRead) {
+        return { found: true, valid: false, reason: "DIRECTORY_REGISTRY_ADMISSION_RESERVATION_EXPIRED" };
       }
-      const reservationContext = context;
-      const linkage = {
-        admissionId: candidate.admissionId,
-        attemptNumber: candidate.attemptNumber,
-        claimAssertionJti: reservationContext.claimAssertionJti,
-        claimGeneration: reservationContext.claimGeneration,
-        claimLeaseUntil: reservationContext.claimLeaseUntil,
-        claimPrincipal: reservationContext.claimPrincipal,
-        claimRequestId: reservationContext.claimRequestId,
-        environment: candidate.environment,
-        linkageVersion: 1,
-        operationId: candidate.operationId,
-        outboxId,
-        projectId: candidate.projectId,
-        registryAcceptanceReceiptDigest: candidate.acceptanceReceiptDigest,
-        registryOperationDigest: candidate.requestDigest,
-        taskId: candidate.taskId,
-        tenantId: candidate.tenantId,
-      };
-      return {
-        found: true,
-        valid: true,
-        ...linkage,
-        registryLinkageDigest: await taskRegistryLinkageDigest(linkage),
-        reservationAssertionJti: "reservation-jti-registry-bridge",
-        reservationKeyId: "reservation-key-registry-bridge",
-        reservationDigest: "7".repeat(64),
-        reservedAt: Math.min(Date.now() - 1000, reservationContext.claimLeaseUntil - 1000),
-        ...reservationOverrides,
-      };
+      return proof;
+    },
+    getHistoricalRegistryAdmissionReservation: async request => {
+      historicalReservationCalls += 1;
+      return buildReservationProof(request);
     },
     getRegistryAdmissionReservationContext: async request => {
       contextCalls += 1;
@@ -174,7 +200,9 @@ function makeDirectoryHarness(candidate, {
     },
     get claimCalls() { return claimCalls; },
     get contextCalls() { return contextCalls; },
-    get reservationCalls() { return reservationCalls; },
+    get liveReservationCalls() { return reservationCalls; },
+    get historicalReservationCalls() { return historicalReservationCalls; },
+    get reservationCalls() { return reservationCalls + historicalReservationCalls; },
   };
 }
 
@@ -703,6 +731,89 @@ describe("OrchestratorLedger Registry Claim bridge", () => {
     expect(stored.payload.registryLinkageDigest).toBe(fixture.claims.registryLinkageDigest);
   });
 
+  it("persists the verified Directory reservation and Ledger Claim provenance as one immutable receipt", async () => {
+    const { ledger } = await setupLedger("registry-reservation-proof-durable-receipt");
+    const fixture = await makeClaimBoundAdmissionFixture(ledger);
+    const result = await submitTaskAdmission(ledger, fixture);
+    expect(result).toMatchObject({ created: true });
+
+    const stored = await runInDurableObject(ledger, instance => {
+      const sql = instance.ctx.storage.sql;
+      const row = sql.exec(
+        "SELECT * FROM orchestrator_registry_reservation_receipts WHERE admission_id = ?",
+        candidateBase.admissionId,
+      ).toArray()[0];
+      expect(row).toBeTruthy();
+      expect(() => sql.exec(
+        "UPDATE orchestrator_registry_reservation_receipts SET directory_reservation_digest = ? WHERE admission_id = ?",
+        "f".repeat(64), candidateBase.admissionId,
+      )).toThrow();
+      expect(() => sql.exec(
+        "DELETE FROM orchestrator_registry_reservation_receipts WHERE admission_id = ?",
+        candidateBase.admissionId,
+      )).toThrow();
+      return row;
+    });
+    const directoryProof = JSON.parse(stored.directory_reservation_json);
+    const claimProof = JSON.parse(stored.ledger_claim_receipt_json);
+    expect(directoryProof).toMatchObject({
+      admissionId: candidateBase.admissionId,
+      tenantId: candidateBase.tenantId,
+      projectId: candidateBase.projectId,
+      taskId: candidateBase.taskId,
+      registryLinkageDigest: fixture.claims.registryLinkageDigest,
+      reservationAssertionJti: "reservation-jti-registry-bridge",
+      reservationKeyId: "reservation-key-registry-bridge",
+      reservationDigest: expect.stringMatching(/^[a-f0-9]{64}$/),
+      reservedAt: expect.any(Number),
+    });
+    expect(claimProof).toMatchObject({
+      admissionId: candidateBase.admissionId,
+      claimPrincipal: "orchestrator-ledger",
+      claimEventId: "td-registry-claim-event-bridge",
+      linkageDigest: fixture.claims.registryLinkageDigest,
+    });
+    expect(stored.directory_reservation_digest).toBe(await sha256Canonical(directoryProof));
+    expect(stored.ledger_claim_receipt_digest).toBe(await sha256Canonical(claimProof));
+    expect(stored.recorded_at).toBeGreaterThan(0);
+  });
+
+  it("rolls back Task, Admission, Claim Candidate, Outbox and assertion consumption when the durable Registry receipt insert fails", async () => {
+    const { ledger } = await setupLedger("registry-reservation-proof-atomic-rollback");
+    const fixture = await makeClaimBoundAdmissionFixture(ledger);
+    await runInDurableObject(ledger, instance => {
+      instance.ctx.storage.sql.exec(`
+        CREATE TRIGGER test_reject_registry_reservation_receipt
+        BEFORE INSERT ON orchestrator_registry_reservation_receipts
+        BEGIN SELECT RAISE(ABORT, 'INJECTED_REGISTRY_RECEIPT_WRITE_FAILURE'); END
+      `);
+    });
+
+    await expect(submitTaskAdmission(ledger, fixture)).rejects.toThrow(/INJECTED_REGISTRY_RECEIPT_WRITE_FAILURE/);
+    const counts = await runInDurableObject(ledger, instance => {
+      const sql = instance.ctx.storage.sql;
+      return {
+        tasks: tableCount(instance, "orchestrator_tasks"),
+        admissionReceipts: tableCount(instance, "orchestrator_task_admission_receipts"),
+        registryReservationReceipts: tableCount(instance, "orchestrator_registry_reservation_receipts"),
+        claimCandidates: tableCount(instance, "orchestrator_claim_candidates"),
+        outboxEvents: tableCount(instance, "orchestrator_outbox_events"),
+        consumedAssertions: Number(sql.exec(
+          "SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions WHERE subject=?",
+          "orchestrator-scheduler",
+        ).one().count),
+      };
+    });
+    expect(counts).toEqual({
+      tasks: 0,
+      admissionReceipts: 0,
+      registryReservationReceipts: 0,
+      claimCandidates: 0,
+      outboxEvents: 0,
+      consumedAssertions: 0,
+    });
+  });
+
   it.each([
     ["tenant substitution", { reservationOverrides: { tenantId: "tenant-substituted" } }],
     ["project substitution", { reservationOverrides: { projectId: "project-substituted" } }],
@@ -738,6 +849,40 @@ describe("OrchestratorLedger Registry Claim bridge", () => {
     await expectRejectedDirectoryReservation(ledger, harness, fixture);
   });
 
+  it("rejects a new Registry Task Admission when the Directory lease expires after proof read but before Ledger commit", async () => {
+    const { ledger, harness } = await setupLedger(
+      "registry-reservation-proof-expiry-between-read-and-commit",
+      candidateBase,
+      { claimLeaseMs: 1000, reservationReadDelayMs: 1100 },
+    );
+    const fixture = await makeClaimBoundAdmissionFixture(ledger, { leaseMs: 1000 });
+
+    const result = await submitTaskAdmission(ledger, fixture);
+    expect(result).toMatchObject({ created: false, reason: "TASK_ADMISSION_INVALID" });
+    expect(harness.reservationCalls).toBe(1);
+
+    const counts = await runInDurableObject(ledger, instance => {
+      const sql = instance.ctx.storage.sql;
+      return {
+        tasks: tableCount(instance, "orchestrator_tasks"),
+        admissionReceipts: tableCount(instance, "orchestrator_task_admission_receipts"),
+        claimCandidates: tableCount(instance, "orchestrator_claim_candidates"),
+        outboxEvents: tableCount(instance, "orchestrator_outbox_events"),
+        consumedAssertions: Number(sql.exec(
+          "SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions WHERE subject = ?",
+          "orchestrator-scheduler",
+        ).one().count),
+      };
+    });
+    expect(counts).toEqual({
+      tasks: 0,
+      admissionReceipts: 0,
+      claimCandidates: 0,
+      outboxEvents: 0,
+      consumedAssertions: 0,
+    });
+  });
+
   it("replays the exact committed Registry Task Admission after its original claim lease expires", async () => {
     const { ledger, harness } = await setupLedger(
       "registry-reservation-proof-exact-replay-after-expiry",
@@ -750,6 +895,12 @@ describe("OrchestratorLedger Registry Claim bridge", () => {
       created: true,
       admissionReceipt: { registryLinkageDigest: fixture.claims.registryLinkageDigest },
     });
+    const originalReceipt = await runInDurableObject(ledger, instance =>
+      instance.ctx.storage.sql.exec(
+        "SELECT * FROM orchestrator_registry_reservation_receipts WHERE admission_id=?",
+        candidateBase.admissionId,
+      ).one(),
+    );
 
     await new Promise(resolve => setTimeout(resolve, 1100));
 
@@ -758,13 +909,87 @@ describe("OrchestratorLedger Registry Claim bridge", () => {
       created: false,
       replay: true,
       admissionReceipt: { registryLinkageDigest: fixture.claims.registryLinkageDigest },
+      registryReservationReceipt: {
+        directoryReservation: {
+          admissionId: candidateBase.admissionId,
+          taskId: candidateBase.taskId,
+          tenantId: candidateBase.tenantId,
+          projectId: candidateBase.projectId,
+          registryLinkageDigest: fixture.claims.registryLinkageDigest,
+          reservationDigest: expect.stringMatching(/^[a-f0-9]{64}$/),
+          reservedAt: expect.any(Number),
+        },
+        directoryReservationDigest: expect.stringMatching(/^[a-f0-9]{64}$/),
+        ledgerClaimReceipt: {
+          admissionId: candidateBase.admissionId,
+          taskId: candidateBase.taskId,
+          tenantId: candidateBase.tenantId,
+          projectId: candidateBase.projectId,
+          linkageDigest: fixture.claims.registryLinkageDigest,
+        },
+        ledgerClaimReceiptDigest: expect.stringMatching(/^[a-f0-9]{64}$/),
+      },
     });
+    expect(replay.registryReservationReceipt.directoryReservation)
+      .toEqual(JSON.parse(originalReceipt.directory_reservation_json));
+    expect(replay.registryReservationReceipt.directoryReservationDigest)
+      .toBe(originalReceipt.directory_reservation_digest);
+    expect(replay.registryReservationReceipt.ledgerClaimReceipt)
+      .toEqual(JSON.parse(originalReceipt.ledger_claim_receipt_json));
+    expect(replay.registryReservationReceipt.ledgerClaimReceiptDigest)
+      .toBe(originalReceipt.ledger_claim_receipt_digest);
     expect(harness.reservationCalls).toBe(2);
+    expect(harness.liveReservationCalls).toBe(1);
+    expect(harness.historicalReservationCalls).toBe(1);
     const counts = await runInDurableObject(ledger, instance => ({
       tasks: tableCount(instance, "orchestrator_tasks"),
       receipts: tableCount(instance, "orchestrator_task_admission_receipts"),
+      registryReservationReceipts: tableCount(instance, "orchestrator_registry_reservation_receipts"),
     }));
-    expect(counts).toEqual({ tasks: 1, receipts: 1 });
+    expect(counts).toEqual({ tasks: 1, receipts: 1, registryReservationReceipts: 1 });
+  });
+
+  it("rejects pre-v33 Registry Admission replay explicitly without backfill or assertion consumption", async () => {
+    const { ledger } = await setupLedger("registry-reservation-proof-legacy-replay");
+    const fixture = await makeClaimBoundAdmissionFixture(ledger);
+    const first = await submitTaskAdmission(ledger, fixture);
+    expect(first).toMatchObject({ created: true });
+
+    await runInDurableObject(ledger, async instance => {
+      const sql = instance.ctx.storage.sql;
+      const admission = sql.exec(
+        "SELECT created_at FROM orchestrator_task_admission_receipts WHERE admission_id=?",
+        candidateBase.admissionId,
+      ).one();
+      sql.exec("DROP TABLE orchestrator_registry_reservation_receipts");
+      sql.exec("DELETE FROM orchestrator_schema_migrations WHERE version=33");
+      await new Promise(resolve => setTimeout(resolve, 10));
+      instance.ensureSchema();
+      const migration = sql.exec(
+        "SELECT applied_at FROM orchestrator_schema_migrations WHERE version=33",
+      ).one();
+      expect(Number(migration.applied_at)).toBeGreaterThan(Number(admission.created_at));
+    });
+
+    const before = await runInDurableObject(ledger, instance =>
+      Number(instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions WHERE subject=?",
+        "orchestrator-scheduler",
+      ).one().count),
+    );
+    const replay = await submitTaskAdmission(ledger, fixture);
+    expect(replay).toEqual({
+      created: false,
+      reason: "TASK_ADMISSION_REGISTRY_RESERVATION_RECEIPT_LEGACY_UNSUPPORTED",
+    });
+    const after = await runInDurableObject(ledger, instance => ({
+      consumedAssertions: Number(instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions WHERE subject=?",
+        "orchestrator-scheduler",
+      ).one().count),
+      reservationReceipts: tableCount(instance, "orchestrator_registry_reservation_receipts"),
+    }));
+    expect(after).toEqual({ consumedAssertions: before, reservationReceipts: 0 });
   });
 
   it("rejects a Registry-bound Task when no Ledger Claim receipt exists", async () => {

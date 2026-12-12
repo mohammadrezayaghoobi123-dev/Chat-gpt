@@ -908,6 +908,8 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
         JSON.stringify(task), now, now, tenantId, projectId,
       );
 
+      sql.exec("DROP TABLE orchestrator_registry_reservation_receipts");
+      sql.exec("DELETE FROM orchestrator_schema_migrations WHERE version = 33");
       sql.exec("DROP TRIGGER orchestrator_task_admission_receipts_no_update");
       sql.exec("DROP TRIGGER orchestrator_task_admission_receipts_no_delete");
       sql.exec("ALTER TABLE orchestrator_task_admission_receipts DROP COLUMN action");
@@ -939,7 +941,7 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
         taskId,
       ).one();
       expect(migrated).toEqual({ action: "", resource_digest: "", registry_linkage_digest: null });
-      expect(instance.ping().schemaVersion).toBe(32);
+      expect(instance.ping().schemaVersion).toBe(33);
       expect(instance.ping().storage.taskAdmissionReceiptIntegrity).toBe(true);
       expect(sql.exec(
         "SELECT COUNT(*) AS count FROM orchestrator_schema_migrations WHERE version = 16",

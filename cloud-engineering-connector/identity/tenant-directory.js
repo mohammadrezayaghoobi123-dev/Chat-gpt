@@ -2994,6 +2994,11 @@ export class TenantDirectory extends DurableObject {
       "SELECT * FROM tenant_directory_registry_operations WHERE operation_id=? AND tenant_id=?",
       row.operation_id, tenantId,
     ).toArray()[0] ?? null;
+    const outbox = sql.exec(
+      "SELECT outbox_id, operation_id, attempt_number, tenant_id, environment " +
+        "FROM tenant_directory_registry_operation_outbox WHERE outbox_id=? AND operation_id=? AND tenant_id=?",
+      row.outbox_id, row.operation_id, tenantId,
+    ).toArray()[0] ?? null;
     const attempt = sql.exec(
       "SELECT * FROM tenant_directory_registry_operation_attempts WHERE operation_id=? AND attempt_number=?",
       row.operation_id, row.attempt_number,
@@ -3098,7 +3103,9 @@ export class TenantDirectory extends DurableObject {
       acceptanceEvent.tenant_id === tenantId &&
       acceptanceEvent.environment === row.environment &&
       acceptanceEvent.event_type === "registry.operation.accepted" &&
+      acceptanceEvent.from_state === null &&
       acceptanceEvent.to_state === "ACCEPTED" &&
+      acceptanceEvent.actor_id === "tenant-registry" &&
       acceptanceEvent.request_digest === row.registry_operation_digest &&
       acceptanceEvent.acceptance_id === root.acceptance_id &&
       acceptanceEvent.outbox_id === row.outbox_id &&
@@ -3108,14 +3115,16 @@ export class TenantDirectory extends DurableObject {
       auditEvent.actor_id === "tenant-registry" &&
       auditEvent.operation === "acceptRegistryOperation" &&
       auditEvent.target_digest === row.registry_operation_digest &&
+      auditEvent.before_version === null &&
       Number(auditEvent.after_version) === 1 &&
       auditEvent.details_json === JSON.stringify(expectedAuditDetails) &&
       Number(auditEvent.created_at) === Number(root.created_at) &&
       scopeLock?.operation_id === row.operation_id &&
-      sql.exec(
-        "SELECT 1 AS present FROM tenant_directory_registry_operation_outbox WHERE outbox_id=?",
-        row.outbox_id,
-      ).toArray().length === 1
+      outbox && outbox.outbox_id === row.outbox_id &&
+      outbox.operation_id === row.operation_id &&
+      Number(outbox.attempt_number) === Number(row.attempt_number) &&
+      outbox.tenant_id === tenantId &&
+      outbox.environment === row.environment
     );
     if (!valid) {
       return { found: true, valid: false, reason: "DIRECTORY_REGISTRY_ADMISSION_RESERVATION_INVALID" };
@@ -3207,6 +3216,9 @@ export class TenantDirectory extends DurableObject {
         outbox.claim_assertion_jti !== historical.claimAssertionJti ||
         Number(outbox.lease_until) !== historical.claimLeaseUntil) {
       return { found: true, valid: false, reason: "DIRECTORY_REGISTRY_ADMISSION_RESERVATION_INVALID" };
+    }
+    if (Number(outbox.lease_until) <= Date.now()) {
+      return { found: true, valid: false, reason: "DIRECTORY_REGISTRY_ADMISSION_RESERVATION_EXPIRED" };
     }
 
     const acceptance = this.getRegistryOperationReceipt({

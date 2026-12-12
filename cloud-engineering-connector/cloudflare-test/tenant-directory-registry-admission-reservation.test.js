@@ -269,6 +269,68 @@ async function transitionReservedOutboxForHistoricalRead(stub, claim, transition
   });
 }
 
+async function mutateAppendOnlyRowForTest(stub, tableName, updateSql, ...params) {
+  await runInDurableObject(stub, instance => {
+    const sql = instance.ctx.storage.sql;
+    const triggers = sql.exec(
+      "SELECT name, sql FROM sqlite_master WHERE type='trigger' AND tbl_name=? ORDER BY name",
+      tableName,
+    ).toArray();
+    if (triggers.length === 0 || triggers.some(trigger =>
+      typeof trigger.sql !== "string" || !trigger.sql.startsWith("CREATE TRIGGER"))) {
+      throw new Error("Expected append-only table triggers were not available for the isolated corruption fixture.");
+    }
+    try {
+      for (const trigger of triggers) {
+        const name = trigger.name.replaceAll('"', '""');
+        sql.exec('DROP TRIGGER "' + name + '"');
+      }
+      sql.exec(updateSql, ...params);
+    } finally {
+      for (const trigger of triggers) sql.exec(trigger.sql);
+    }
+    const restored = sql.exec(
+      "SELECT COUNT(*) AS count FROM sqlite_master WHERE type='trigger' AND tbl_name=?",
+      tableName,
+    ).one();
+    if (Number(restored.count) !== triggers.length) {
+      throw new Error("Append-only table trigger inventory was not fully restored.");
+    }
+  });
+}
+
+async function mutateHistoricalAuditEvent(stub, claim, updateSql) {
+  const auditEventId = await runInDurableObject(stub, instance => instance.ctx.storage.sql.exec(
+    "SELECT audit_event_id FROM tenant_directory_registry_operations WHERE operation_id=?",
+    claim.operationId,
+  ).toArray()[0].audit_event_id);
+  await mutateAppendOnlyRowForTest(
+    stub,
+    "tenant_directory_audit_events",
+    updateSql,
+    auditEventId,
+  );
+}
+
+
+async function expectHistoricalReservationRejectedAfterMutation(tenantId, mutate) {
+  const { stub, privateJwk } = await prepareDirectory(tenantId);
+  const claim = await prepareClaim(stub, tenantId);
+  const assertion = await makeReservationAssertion(privateJwk, claim);
+  await reserve(stub, assertion, claim);
+  await mutate(stub, claim);
+  const proof = await stub.getHistoricalRegistryAdmissionReservation({
+    admissionId: "admission-reservation-001",
+    tenantId,
+  });
+  expect(proof).toMatchObject({
+    found: true,
+    valid: false,
+    reason: "DIRECTORY_REGISTRY_ADMISSION_RESERVATION_INVALID",
+  });
+}
+
+
 describe("TenantDirectory Registry admission reservation", () => {
   it("pins the exact claim tuple and makes identical reservation replay idempotent", async () => {
     const tenantId = "tenant-registry-admission-reservation";
@@ -398,6 +460,39 @@ describe("TenantDirectory Registry admission reservation", () => {
     },
   );
 
+  it("retains historical reservation proof after the original claim lease expires while rejecting live admission reads", async () => {
+    const tenantId = "tenant-registry-reservation-expired-claim-history";
+    const { stub, privateJwk } = await prepareDirectory(tenantId);
+    const claim = await prepareClaim(stub, tenantId, 1000);
+    const assertion = await makeReservationAssertion(privateJwk, claim);
+    await reserve(stub, assertion, claim);
+
+    await new Promise(resolve => setTimeout(resolve, 1100));
+
+    const historical = await stub.getHistoricalRegistryAdmissionReservation({
+      admissionId: "admission-reservation-001",
+      tenantId,
+    });
+    expect(historical).toMatchObject({
+      found: true,
+      valid: true,
+      admissionId: "admission-reservation-001",
+      tenantId,
+      claimLeaseUntil: claim.claimLeaseUntil,
+      reservationAssertionJti: "reservation-jti-001",
+    });
+
+    const live = await stub.getRegistryAdmissionReservation({
+      admissionId: "admission-reservation-001",
+      tenantId,
+    });
+    expect(live).toMatchObject({
+      found: true,
+      valid: false,
+      reason: "DIRECTORY_REGISTRY_ADMISSION_RESERVATION_EXPIRED",
+    });
+  });
+
   it("retains historical proof after its signer key becomes verify-only while keeping live reads active-only", async () => {
     const tenantId = "tenant-registry-reservation-verify-only-history";
     const { stub, privateJwk } = await prepareDirectory(tenantId);
@@ -438,6 +533,106 @@ describe("TenantDirectory Registry admission reservation", () => {
     expect(live).toMatchObject({ found: true, valid: false });
   });
 
+
+  it("rejects historical reservation proof when the original acceptance event actor is tampered", async () => {
+    await expectHistoricalReservationRejectedAfterMutation(
+      "tenant-registry-historical-acceptance-actor-tamper",
+      async (stub, claim) => {
+        const acceptanceId = await runInDurableObject(stub, instance => instance.ctx.storage.sql.exec(
+          "SELECT acceptance_id FROM tenant_directory_registry_operations WHERE operation_id=?",
+          claim.operationId,
+        ).toArray()[0].acceptance_id);
+        await mutateAppendOnlyRowForTest(
+          stub,
+          "tenant_directory_registry_operation_events",
+          "UPDATE tenant_directory_registry_operation_events SET actor_id='attacker' WHERE event_id=?",
+          acceptanceId,
+        );
+      },
+    );
+  });
+
+  it.each([
+    [
+      "the original audit event has a non-null before version",
+      "tenant-registry-historical-audit-before-version-tamper",
+      "UPDATE tenant_directory_audit_events SET before_version=0 WHERE event_id=?",
+    ],
+    [
+      "the original audit event actor is tampered",
+      "tenant-registry-historical-audit-actor-tamper",
+      "UPDATE tenant_directory_audit_events SET actor_id='attacker' WHERE event_id=?",
+    ],
+  ])("rejects historical reservation proof when %s", async (_scenario, tenantId, updateSql) => {
+    await expectHistoricalReservationRejectedAfterMutation(
+      tenantId,
+      (stub, claim) => mutateHistoricalAuditEvent(stub, claim, updateSql),
+    );
+  });
+
+
+  it("rejects historical reservation proof when immutable Outbox identity is tampered", async () => {
+    await expectHistoricalReservationRejectedAfterMutation(
+      "tenant-registry-historical-outbox-identity-tamper",
+      (stub, claim) => mutateAppendOnlyRowForTest(
+        stub,
+        "tenant_directory_registry_operation_outbox",
+        "UPDATE tenant_directory_registry_operation_outbox SET environment='production' WHERE outbox_id=?",
+        claim.outboxId,
+      ),
+    );
+  });
+
+  it.each([
+    [
+      "the original claim event assertion JTI",
+      "tenant-registry-historical-claim-jti-tamper",
+      "UPDATE tenant_directory_registry_operation_claim_events SET claim_assertion_jti='attacker' WHERE outbox_id=? AND claim_generation=?",
+    ],
+    [
+      "a generation-one reservation bound to a reclaimed claim event",
+      "tenant-registry-historical-claim-event-type-tamper",
+      "UPDATE tenant_directory_registry_operation_claim_events SET event_type='registry.outbox.reclaimed' WHERE outbox_id=? AND claim_generation=?",
+    ],
+  ])("rejects historical reservation proof when %s is tampered", async (_scenario, tenantId, updateSql) => {
+    await expectHistoricalReservationRejectedAfterMutation(
+      tenantId,
+      (stub, claim) => mutateAppendOnlyRowForTest(
+        stub,
+        "tenant_directory_registry_operation_claim_events",
+        updateSql,
+        claim.outboxId,
+        claim.claimGeneration,
+      ),
+    );
+  });
+
+  it("rejects historical reservation proof when the original Attempt permit JTI is tampered", async () => {
+    await expectHistoricalReservationRejectedAfterMutation(
+      "tenant-registry-historical-attempt-jti-tamper",
+      (stub, claim) => mutateAppendOnlyRowForTest(
+        stub,
+        "tenant_directory_registry_operation_attempts",
+        "UPDATE tenant_directory_registry_operation_attempts SET permit_jti='attacker' WHERE operation_id=? AND attempt_number=?",
+        claim.operationId,
+        claim.attemptNumber,
+      ),
+    );
+  });
+
+  it("rejects historical reservation proof when the original Attempt permit ID is tampered", async () => {
+    await expectHistoricalReservationRejectedAfterMutation(
+      "tenant-registry-historical-attempt-permit-id-tamper",
+      (stub, claim) => mutateAppendOnlyRowForTest(
+        stub,
+        "tenant_directory_registry_operation_attempts",
+        "UPDATE tenant_directory_registry_operation_attempts SET permit_id='attacker-permit' WHERE operation_id=? AND attempt_number=?",
+        claim.operationId,
+        claim.attemptNumber,
+      ),
+    );
+  });
+
   it("holds a reserved Outbox in LEASED and requires reconciliation after lease expiry", async () => {
     const tenantId = "tenant-registry-admission-fence";
     const { stub, privateJwk } = await prepareDirectory(tenantId);
@@ -446,11 +641,20 @@ describe("TenantDirectory Registry admission reservation", () => {
     const assertion = await makeReservationAssertion(privateJwk, claim);
     await reserve(stub, assertion, claim);
     await new Promise(resolve => setTimeout(resolve, 1100));
-    const persistedReservation = await stub.getRegistryAdmissionReservation({
+    const liveReservation = await stub.getRegistryAdmissionReservation({
       admissionId: "admission-reservation-001",
       tenantId,
     });
-    expect(persistedReservation).toMatchObject({
+    expect(liveReservation).toMatchObject({
+      found: true,
+      valid: false,
+      reason: "DIRECTORY_REGISTRY_ADMISSION_RESERVATION_EXPIRED",
+    });
+    const historicalReservation = await stub.getHistoricalRegistryAdmissionReservation({
+      admissionId: "admission-reservation-001",
+      tenantId,
+    });
+    expect(historicalReservation).toMatchObject({
       found: true,
       valid: true,
       admissionId: "admission-reservation-001",
@@ -475,6 +679,20 @@ describe("TenantDirectory Registry admission reservation", () => {
       reason: "REGISTRY_OUTBOX_RECONCILIATION_REQUIRED",
       claimGeneration: 1,
     });
+    const ackOutcome = await runInDurableObject(stub, instance => {
+      try {
+        instance.ctx.storage.sql.exec(
+          "UPDATE tenant_directory_registry_operation_outbox SET delivery_state='ACKNOWLEDGED', updated_at=? WHERE outbox_id=?",
+          claim.claimLeaseUntil + 1,
+          claim.outboxId,
+        );
+        return { blocked: false };
+      } catch (error) {
+        return { blocked: true, message: String(error?.message ?? error) };
+      }
+    });
+    expect(ackOutcome.blocked).toBe(true);
+    expect(ackOutcome.message).toContain("TENANT_DIRECTORY_REGISTRY_ADMISSION_RESERVED");
     const outcome = await runInDurableObject(stub, instance => {
       try {
         instance.ctx.storage.sql.exec(

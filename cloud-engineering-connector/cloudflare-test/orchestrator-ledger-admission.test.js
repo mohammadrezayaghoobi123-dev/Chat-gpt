@@ -910,6 +910,11 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
 
       sql.exec("DROP TRIGGER orchestrator_task_admission_receipts_no_update");
       sql.exec("DROP TRIGGER orchestrator_task_admission_receipts_no_delete");
+      // Reconstruct a real pre-v33 Ledger before applying the v15 -> v33
+      // migration chain. The v33 trigger references registry_linkage_digest,
+      // so its dependent immutable receipt table must be removed first.
+      sql.exec("DROP TABLE IF EXISTS orchestrator_registry_reservation_receipts");
+      sql.exec("DELETE FROM orchestrator_schema_migrations WHERE version = 33");
       sql.exec("ALTER TABLE orchestrator_task_admission_receipts DROP COLUMN action");
       sql.exec("ALTER TABLE orchestrator_task_admission_receipts DROP COLUMN resource_digest");
       sql.exec("ALTER TABLE orchestrator_task_admission_receipts DROP COLUMN registry_linkage_digest");

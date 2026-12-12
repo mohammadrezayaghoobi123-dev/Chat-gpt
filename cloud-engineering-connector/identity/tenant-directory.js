@@ -3073,7 +3073,9 @@ export class TenantDirectory extends DurableObject {
       Number(acceptanceEvent.aggregate_revision) === 1 &&
       acceptanceEvent.tenant_id === tenantId && acceptanceEvent.environment === row.environment &&
       acceptanceEvent.event_type === "registry.operation.accepted" &&
+      acceptanceEvent.from_state === null &&
       acceptanceEvent.to_state === "ACCEPTED" &&
+      acceptanceEvent.actor_id === "tenant-registry" &&
       acceptanceEvent.request_digest === row.registry_operation_digest &&
       acceptanceEvent.acceptance_id === root.acceptance_id &&
       acceptanceEvent.outbox_id === row.outbox_id &&
@@ -3082,6 +3084,7 @@ export class TenantDirectory extends DurableObject {
       auditEvent.actor_id === "tenant-registry" &&
       auditEvent.operation === "acceptRegistryOperation" &&
       auditEvent.target_digest === row.registry_operation_digest &&
+      auditEvent.before_version === null &&
       Number(auditEvent.after_version) === 1 &&
       auditEvent.details_json === JSON.stringify({
         operationId: row.operation_id,

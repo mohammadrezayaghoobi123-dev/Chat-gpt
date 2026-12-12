@@ -3132,7 +3132,15 @@ export class TenantDirectory extends DurableObject {
         acceptance.projectId !== row.project_id || acceptance.taskId !== row.task_id) {
       return { found: true, valid: false, reason: "DIRECTORY_REGISTRY_ADMISSION_ACCEPTANCE_INVALID" };
     }
-    const reservationDigest = await sha256Canonical(row.reservation_assertion);
+    let reservationDigest;
+    try {
+      const assertionBytes = new TextEncoder().encode(row.reservation_assertion);
+      const digestBytes = await crypto.subtle.digest("SHA-256", assertionBytes);
+      reservationDigest = Array.from(new Uint8Array(digestBytes), byte =>
+        byte.toString(16).padStart(2, "0")).join("");
+    } catch {
+      return { found: true, valid: false, reason: "DIRECTORY_REGISTRY_ADMISSION_ASSERTION_INVALID" };
+    }
     if (!SHA256.test(reservationDigest)) {
       return { found: true, valid: false, reason: "DIRECTORY_REGISTRY_ADMISSION_ASSERTION_INVALID" };
     }

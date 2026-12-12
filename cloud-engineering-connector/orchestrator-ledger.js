@@ -4076,7 +4076,29 @@ export class OrchestratorLedger extends DurableObject {
         const directory = createTenantDirectoryAdapters(
           this.env?.TENANT_DIRECTORY, normalizedTask.tenantId,
         );
-        directoryReservation = await directory.registryAdmissionStore.getReservation({
+        const committedReceipt = this.ctx.storage.sql.exec(
+          "SELECT admission_id,jti,task_id,tenant_id,project_id,grant_digest,task_digest," +
+            "idempotency_key_digest,input_hash,registry_linkage_digest " +
+            "FROM orchestrator_task_admission_receipts WHERE admission_id=?",
+          verifiedAdmission.admissionId,
+        ).toArray()[0] ?? null;
+        const exactCommittedReplayCandidate = Boolean(
+          committedReceipt &&
+          committedReceipt.admission_id === verifiedAdmission.admissionId &&
+          committedReceipt.jti === verifiedAdmission.jti &&
+          committedReceipt.task_id === normalizedTask.taskId &&
+          committedReceipt.tenant_id === normalizedTask.tenantId &&
+          committedReceipt.project_id === normalizedTask.projectId &&
+          committedReceipt.grant_digest === grantDigest &&
+          committedReceipt.task_digest === taskDigest &&
+          committedReceipt.idempotency_key_digest === idempotencyKeyDigest &&
+          committedReceipt.input_hash === inputHash &&
+          committedReceipt.registry_linkage_digest === verifiedAdmission.registryLinkageDigest
+        );
+        const reservationReader = exactCommittedReplayCandidate
+          ? directory.registryAdmissionStore.getHistoricalReservation
+          : directory.registryAdmissionStore.getReservation;
+        directoryReservation = await reservationReader({
           admissionId: verifiedAdmission.admissionId,
           tenantId: normalizedTask.tenantId,
         });

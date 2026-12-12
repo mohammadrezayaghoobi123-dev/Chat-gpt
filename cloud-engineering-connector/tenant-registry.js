@@ -1600,6 +1600,16 @@ export class TenantRegistry extends DurableObject {
         });
       }
 
+      const taskScopeSeal = sql.exec(
+        "SELECT seal_state FROM tenant_registry_task_scope_seals WHERE tenant_id=? AND project_id=? AND task_id=?",
+        tenantId, projectId, taskId,
+      ).toArray()[0] ?? null;
+      if (taskScopeSeal) {
+        throw Object.assign(new Error("Tenant Registry Task scope has already been sealed."), {
+          code: "TENANT_REGISTRY_TASK_SCOPE_ALREADY_SEALED",
+        });
+      }
+
       const baseResult = {
         accepted: true,
         tenantId,

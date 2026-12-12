@@ -549,6 +549,130 @@ describe("TenantDirectory Registry admission reservation", () => {
     });
   });
 
+
+  it("rejects historical reservation proof when the original audit event actor is tampered", async () => {
+    const tenantId = "tenant-registry-historical-audit-actor-tamper";
+    const { stub, privateJwk } = await prepareDirectory(tenantId);
+    const claim = await prepareClaim(stub, tenantId);
+    const assertion = await makeReservationAssertion(privateJwk, claim);
+    await reserve(stub, assertion, claim);
+    const auditEventId = await runInDurableObject(stub, instance => instance.ctx.storage.sql.exec(
+      "SELECT audit_event_id FROM tenant_directory_registry_operations WHERE operation_id=?",
+      claim.operationId,
+    ).toArray()[0].audit_event_id);
+    await mutateAppendOnlyRowForTest(
+      stub,
+      "tenant_directory_audit_events",
+      "UPDATE tenant_directory_audit_events SET actor_id='attacker' WHERE event_id=?",
+      auditEventId,
+    );
+    const proof = await stub.getHistoricalRegistryAdmissionReservation({
+      admissionId: "admission-reservation-001",
+      tenantId,
+    });
+    expect(proof).toMatchObject({
+      found: true,
+      valid: false,
+      reason: "DIRECTORY_REGISTRY_ADMISSION_RESERVATION_INVALID",
+    });
+  });
+
+  it("rejects historical reservation proof when the original claim event assertion JTI is tampered", async () => {
+    const tenantId = "tenant-registry-historical-claim-jti-tamper";
+    const { stub, privateJwk } = await prepareDirectory(tenantId);
+    const claim = await prepareClaim(stub, tenantId);
+    const assertion = await makeReservationAssertion(privateJwk, claim);
+    await reserve(stub, assertion, claim);
+    await mutateAppendOnlyRowForTest(
+      stub,
+      "tenant_directory_registry_operation_claim_events",
+      "UPDATE tenant_directory_registry_operation_claim_events SET claim_assertion_jti='attacker' WHERE outbox_id=? AND claim_generation=?",
+      claim.outboxId,
+      claim.claimGeneration,
+    );
+    const proof = await stub.getHistoricalRegistryAdmissionReservation({
+      admissionId: "admission-reservation-001",
+      tenantId,
+    });
+    expect(proof).toMatchObject({
+      found: true,
+      valid: false,
+      reason: "DIRECTORY_REGISTRY_ADMISSION_RESERVATION_INVALID",
+    });
+  });
+
+  it("rejects a generation-one reservation bound to a reclaimed claim event", async () => {
+    const tenantId = "tenant-registry-historical-claim-event-type-tamper";
+    const { stub, privateJwk } = await prepareDirectory(tenantId);
+    const claim = await prepareClaim(stub, tenantId);
+    const assertion = await makeReservationAssertion(privateJwk, claim);
+    await reserve(stub, assertion, claim);
+    await mutateAppendOnlyRowForTest(
+      stub,
+      "tenant_directory_registry_operation_claim_events",
+      "UPDATE tenant_directory_registry_operation_claim_events SET event_type='registry.outbox.reclaimed' WHERE outbox_id=? AND claim_generation=?",
+      claim.outboxId,
+      claim.claimGeneration,
+    );
+    const proof = await stub.getHistoricalRegistryAdmissionReservation({
+      admissionId: "admission-reservation-001",
+      tenantId,
+    });
+    expect(proof).toMatchObject({
+      found: true,
+      valid: false,
+      reason: "DIRECTORY_REGISTRY_ADMISSION_RESERVATION_INVALID",
+    });
+  });
+
+  it("rejects historical reservation proof when the original Attempt permit JTI is tampered", async () => {
+    const tenantId = "tenant-registry-historical-attempt-jti-tamper";
+    const { stub, privateJwk } = await prepareDirectory(tenantId);
+    const claim = await prepareClaim(stub, tenantId);
+    const assertion = await makeReservationAssertion(privateJwk, claim);
+    await reserve(stub, assertion, claim);
+    await mutateAppendOnlyRowForTest(
+      stub,
+      "tenant_directory_registry_operation_attempts",
+      "UPDATE tenant_directory_registry_operation_attempts SET permit_jti='attacker' WHERE operation_id=? AND attempt_number=?",
+      claim.operationId,
+      claim.attemptNumber,
+    );
+    const proof = await stub.getHistoricalRegistryAdmissionReservation({
+      admissionId: "admission-reservation-001",
+      tenantId,
+    });
+    expect(proof).toMatchObject({
+      found: true,
+      valid: false,
+      reason: "DIRECTORY_REGISTRY_ADMISSION_RESERVATION_INVALID",
+    });
+  });
+
+  it("rejects historical reservation proof when the original Attempt permit ID is tampered", async () => {
+    const tenantId = "tenant-registry-historical-attempt-permit-id-tamper";
+    const { stub, privateJwk } = await prepareDirectory(tenantId);
+    const claim = await prepareClaim(stub, tenantId);
+    const assertion = await makeReservationAssertion(privateJwk, claim);
+    await reserve(stub, assertion, claim);
+    await mutateAppendOnlyRowForTest(
+      stub,
+      "tenant_directory_registry_operation_attempts",
+      "UPDATE tenant_directory_registry_operation_attempts SET permit_id='attacker-permit' WHERE operation_id=? AND attempt_number=?",
+      claim.operationId,
+      claim.attemptNumber,
+    );
+    const proof = await stub.getHistoricalRegistryAdmissionReservation({
+      admissionId: "admission-reservation-001",
+      tenantId,
+    });
+    expect(proof).toMatchObject({
+      found: true,
+      valid: false,
+      reason: "DIRECTORY_REGISTRY_ADMISSION_RESERVATION_INVALID",
+    });
+  });
+
   it("holds a reserved Outbox in LEASED and requires reconciliation after lease expiry", async () => {
     const tenantId = "tenant-registry-admission-fence";
     const { stub, privateJwk } = await prepareDirectory(tenantId);

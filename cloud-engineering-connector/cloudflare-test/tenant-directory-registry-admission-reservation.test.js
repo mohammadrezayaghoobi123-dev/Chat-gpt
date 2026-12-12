@@ -299,6 +299,19 @@ async function mutateAppendOnlyRowForTest(stub, tableName, updateSql, ...params)
   });
 }
 
+async function mutateHistoricalAuditEvent(stub, claim, updateSql) {
+  const auditEventId = await runInDurableObject(stub, instance => instance.ctx.storage.sql.exec(
+    "SELECT audit_event_id FROM tenant_directory_registry_operations WHERE operation_id=?",
+    claim.operationId,
+  ).toArray()[0].audit_event_id);
+  await mutateAppendOnlyRowForTest(
+    stub,
+    "tenant_directory_audit_events",
+    updateSql,
+    auditEventId,
+  );
+}
+
 
 async function expectHistoricalReservationRejectedAfterMutation(tenantId, mutate) {
   const { stub, privateJwk } = await prepareDirectory(tenantId);
@@ -510,15 +523,9 @@ describe("TenantDirectory Registry admission reservation", () => {
     await expectHistoricalReservationRejectedAfterMutation(
       "tenant-registry-historical-audit-before-version-tamper",
       async (stub, claim) => {
-        const auditEventId = await runInDurableObject(stub, instance => instance.ctx.storage.sql.exec(
-          "SELECT audit_event_id FROM tenant_directory_registry_operations WHERE operation_id=?",
-          claim.operationId,
-        ).toArray()[0].audit_event_id);
-        await mutateAppendOnlyRowForTest(
-          stub,
-          "tenant_directory_audit_events",
+        await mutateHistoricalAuditEvent(
+          stub, claim,
           "UPDATE tenant_directory_audit_events SET before_version=0 WHERE event_id=?",
-          auditEventId,
         );
       },
     );
@@ -540,15 +547,9 @@ describe("TenantDirectory Registry admission reservation", () => {
     await expectHistoricalReservationRejectedAfterMutation(
       "tenant-registry-historical-audit-actor-tamper",
       async (stub, claim) => {
-        const auditEventId = await runInDurableObject(stub, instance => instance.ctx.storage.sql.exec(
-          "SELECT audit_event_id FROM tenant_directory_registry_operations WHERE operation_id=?",
-          claim.operationId,
-        ).toArray()[0].audit_event_id);
-        await mutateAppendOnlyRowForTest(
-          stub,
-          "tenant_directory_audit_events",
+        await mutateHistoricalAuditEvent(
+          stub, claim,
           "UPDATE tenant_directory_audit_events SET actor_id='attacker' WHERE event_id=?",
-          auditEventId,
         );
       },
     );

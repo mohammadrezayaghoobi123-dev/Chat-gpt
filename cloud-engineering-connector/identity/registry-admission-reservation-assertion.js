@@ -6,6 +6,7 @@ const SUBJECT = "service:platform-admission-directory-signer";
 const OPERATION = "reserveRegistryAdmission";
 const MAX_LIFETIME_SECONDS = 30;
 const CLOCK_SKEW_SECONDS = 5;
+const MAX_VERIFY_ONLY_GRACE_MS = 30 * 24 * 60 * 60 * 1000;
 const IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const KEY_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const SHA256 = /^[a-f0-9]{64}$/;
@@ -136,6 +137,7 @@ async function verifyRegistryAdmissionReservationAssertionWithPolicy(
       Object.keys(status).length === 2 &&
       Number.isSafeInteger(status.verifyOnlyUntil) &&
       status.verifyOnlyUntil > 0 &&
+      status.verifyOnlyUntil <= Date.now() + MAX_VERIFY_ONLY_GRACE_MS &&
       claims.iat * 1000 <= status.verifyOnlyUntil &&
       nowMs <= status.verifyOnlyUntil
     );

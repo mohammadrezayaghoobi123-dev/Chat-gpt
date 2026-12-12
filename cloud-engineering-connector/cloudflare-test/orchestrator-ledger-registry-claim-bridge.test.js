@@ -929,6 +929,8 @@ describe("OrchestratorLedger Registry Claim bridge", () => {
     expect(replay.registryReservationReceipt.ledgerClaimReceiptDigest)
       .toBe(originalReceipt.ledger_claim_receipt_digest);
     expect(harness.reservationCalls).toBe(2);
+    expect(harness.liveReservationCalls).toBe(1);
+    expect(harness.historicalReservationCalls).toBe(1);
     const counts = await runInDurableObject(ledger, instance => ({
       tasks: tableCount(instance, "orchestrator_tasks"),
       receipts: tableCount(instance, "orchestrator_task_admission_receipts"),

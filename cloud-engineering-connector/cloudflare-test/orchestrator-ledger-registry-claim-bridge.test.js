@@ -401,14 +401,16 @@ async function transitionAdmittedTaskToFailed(ledger, fixture) {
       tenantId: task.tenantId,
       projectId: task.projectId,
       ...step,
-      actor: { id: workerId, role: "agent" },
+      actor: { id: workerId, role: "agent", authenticated: true, identityVerified: true },
       evidence: {},
       now,
       workerId,
       workerAssertion,
       leaseGeneration,
     }));
-    expect(result).toMatchObject({ updated: true, task: { state: step.nextState } });
+    expect(result, JSON.stringify(result)).toMatchObject({
+      updated: true, task: { state: step.nextState },
+    });
   }
 }
 

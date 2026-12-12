@@ -27,10 +27,21 @@ function ledgerFor(name) {
   return env.ORCHESTRATOR_LEDGER.get(env.ORCHESTRATOR_LEDGER.idFromName(name));
 }
 
-function makeDirectoryHarness(candidate, { contextMode = "valid", claimResult = "success", receiptOverrides = {} } = {}, claimRequestId) {
+function tableCount(instance, table) {
+  return Number(instance.ctx.storage.sql.exec(
+    "SELECT COUNT(*) AS count FROM " + table,
+  ).one().count);
+}
+
+function makeDirectoryHarness(candidate, {
+  contextMode = "valid", claimResult = "success", receiptOverrides = {},
+  reservationOverrides = {}, reservationMissing = false, reservationReadFailure = false,
+  claimLeaseMs = 120000,
+} = {}, claimRequestId) {
   const outboxId = "td-registry-outbox-bridge";
   let claimCalls = 0;
   let contextCalls = 0;
+  let reservationCalls = 0;
   let context = null;
   const receipt = {
     found: true, valid: true, terminal: false,
@@ -67,7 +78,7 @@ function makeDirectoryHarness(candidate, { contextMode = "valid", claimResult = 
         environment: candidate.environment,
         claimRequestId,
         requestDigest: candidate.requestDigest,
-        leaseMs: 120000,
+        leaseMs: claimLeaseMs,
         nowMs: Date.now(),
       });
       expect(verified.subject).toBe("orchestrator-ledger");
@@ -85,13 +96,54 @@ function makeDirectoryHarness(candidate, { contextMode = "valid", claimResult = 
         registryOperationDigest: candidate.requestDigest,
         claimRequestId, claimPrincipal: "orchestrator-ledger",
         claimGeneration: 1, claimAssertionJti: verified.jti,
-        claimLeaseUntil: Date.now() + 120000,
+        claimLeaseUntil: Date.now() + claimLeaseMs,
         claimEventId: "td-registry-claim-event-bridge",
       };
       if (claimResult === "commit_then_throw") {
         throw new Error("simulated response loss after Directory committed the Claim");
       }
       return { claimed: true, replay: false, claimRequestId, outboxId };
+    },
+    getRegistryAdmissionReservation: async request => {
+      reservationCalls += 1;
+      expect(request).toEqual({
+        admissionId: candidate.admissionId,
+        tenantId: candidate.tenantId,
+      });
+      if (reservationReadFailure) throw new Error("simulated TenantDirectory reservation read failure");
+      if (reservationMissing || !context) {
+        return { found: false, valid: false, reason: "DIRECTORY_REGISTRY_ADMISSION_RESERVATION_NOT_FOUND" };
+      }
+      const reservationContext = context;
+      const linkage = {
+        admissionId: candidate.admissionId,
+        attemptNumber: candidate.attemptNumber,
+        claimAssertionJti: reservationContext.claimAssertionJti,
+        claimGeneration: reservationContext.claimGeneration,
+        claimLeaseUntil: reservationContext.claimLeaseUntil,
+        claimPrincipal: reservationContext.claimPrincipal,
+        claimRequestId: reservationContext.claimRequestId,
+        environment: candidate.environment,
+        linkageVersion: 1,
+        operationId: candidate.operationId,
+        outboxId,
+        projectId: candidate.projectId,
+        registryAcceptanceReceiptDigest: candidate.acceptanceReceiptDigest,
+        registryOperationDigest: candidate.requestDigest,
+        taskId: candidate.taskId,
+        tenantId: candidate.tenantId,
+      };
+      return {
+        found: true,
+        valid: true,
+        ...linkage,
+        registryLinkageDigest: await taskRegistryLinkageDigest(linkage),
+        reservationAssertionJti: "reservation-jti-registry-bridge",
+        reservationKeyId: "reservation-key-registry-bridge",
+        reservationDigest: "7".repeat(64),
+        reservedAt: Math.min(Date.now() - 1000, reservationContext.claimLeaseUntil - 1000),
+        ...reservationOverrides,
+      };
     },
     getRegistryAdmissionReservationContext: async request => {
       contextCalls += 1;
@@ -122,20 +174,22 @@ function makeDirectoryHarness(candidate, { contextMode = "valid", claimResult = 
     },
     get claimCalls() { return claimCalls; },
     get contextCalls() { return contextCalls; },
+    get reservationCalls() { return reservationCalls; },
   };
 }
 
 async function setupLedger(name, candidate = candidateBase, options = {}) {
   const ledger = ledgerFor(name);
   const outboxId = "td-registry-outbox-bridge";
+  const claimLeaseMs = options.claimLeaseMs ?? 120000;
   const claimRequestId = "tdrc-" + await sha256Canonical({
     version: 1, admissionId: candidate.admissionId, tenantId: candidate.tenantId,
     environment: candidate.environment, operationId: candidate.operationId, outboxId,
     attemptNumber: candidate.attemptNumber, projectId: candidate.projectId,
     taskId: candidate.taskId, requestDigest: candidate.requestDigest,
-    acceptanceReceiptDigest: candidate.acceptanceReceiptDigest, leaseMs: 120000,
+    acceptanceReceiptDigest: candidate.acceptanceReceiptDigest, leaseMs: claimLeaseMs,
   });
-  const harness = makeDirectoryHarness(candidate, options, claimRequestId);
+  const harness = makeDirectoryHarness(candidate, { ...options, claimLeaseMs }, claimRequestId);
   let registryRequestIndex = 0;
   const expectedRegistryLimits = options.expectedRegistryLimits ??
     [options.expectedRegistryLimit ?? 10];
@@ -241,12 +295,14 @@ async function submitTaskAdmission(ledger, fixture) {
   });
 }
 
-async function makeClaimBoundAdmissionFixture(ledger, { createClaim = true, digestMode = "matching" } = {}) {
+async function makeClaimBoundAdmissionFixture(
+  ledger, { createClaim = true, digestMode = "matching", leaseMs = 120000 } = {},
+) {
   let registryLinkageDigest;
   if (createClaim) {
     const claim = await ledger.claimPendingRegistryAdmissions({
       limit: 10,
-      leaseMs: 120000,
+      leaseMs,
       taskScope: {
         tenantId: candidateBase.tenantId,
         projectId: candidateBase.projectId,
@@ -266,6 +322,34 @@ async function makeClaimBoundAdmissionFixture(ledger, { createClaim = true, dige
     projectId: candidateBase.projectId,
     admissionId: candidateBase.admissionId,
     registryLinkageDigest,
+  });
+}
+
+async function expectRejectedDirectoryReservation(ledger, harness, fixture) {
+  const result = await submitTaskAdmission(ledger, fixture);
+  expect(result).toMatchObject({ created: false, reason: "TASK_ADMISSION_INVALID" });
+  expect(harness.reservationCalls).toBe(1);
+  const counts = await runInDurableObject(ledger, instance => {
+    const sql = instance.ctx.storage.sql;
+    return {
+      tasks: tableCount(instance, "orchestrator_tasks"),
+      admissionReceipts: tableCount(instance, "orchestrator_task_admission_receipts"),
+      claimCandidates: tableCount(instance, "orchestrator_claim_candidates"),
+      outboxEvents: tableCount(instance, "orchestrator_outbox_events"),
+      consumedAssertions: Number(sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions WHERE subject = ?",
+        "orchestrator-scheduler",
+      ).one().count),
+      keysetHighWater: tableCount(instance, "orchestrator_admission_keyset_high_water"),
+    };
+  });
+  expect(counts).toEqual({
+    tasks: 0,
+    admissionReceipts: 0,
+    claimCandidates: 0,
+    outboxEvents: 0,
+    consumedAssertions: 0,
+    keysetHighWater: 0,
   });
 }
 
@@ -447,13 +531,14 @@ describe("OrchestratorLedger Registry Claim bridge", () => {
   });
 
   it("admits a Registry-bound Task only when its signed digest matches the immutable Ledger Claim receipt", async () => {
-    const { ledger } = await setupLedger("registry-claim-task-admission-valid");
+    const { ledger, harness } = await setupLedger("registry-claim-task-admission-valid");
     const fixture = await makeClaimBoundAdmissionFixture(ledger);
     const result = await submitTaskAdmission(ledger, fixture);
     expect(result).toMatchObject({
       created: true,
       admissionReceipt: { registryLinkageDigest: fixture.claims.registryLinkageDigest },
     });
+    expect(harness.reservationCalls).toBe(1);
     const stored = await runInDurableObject(ledger, instance => {
       const sql = instance.ctx.storage.sql;
       const receipt = sql.exec(
@@ -472,6 +557,70 @@ describe("OrchestratorLedger Registry Claim bridge", () => {
     });
     expect(stored.receipt.registry_linkage_digest).toBe(fixture.claims.registryLinkageDigest);
     expect(stored.payload.registryLinkageDigest).toBe(fixture.claims.registryLinkageDigest);
+  });
+
+  it.each([
+    ["tenant substitution", { reservationOverrides: { tenantId: "tenant-substituted" } }],
+    ["project substitution", { reservationOverrides: { projectId: "project-substituted" } }],
+    ["task substitution", { reservationOverrides: { taskId: "task-substituted" } }],
+    ["admission substitution", { reservationOverrides: { admissionId: "pa-" + "9".repeat(64) } }],
+    ["operation substitution", { reservationOverrides: { operationId: "op-" + "9".repeat(64) } }],
+    ["outbox substitution", { reservationOverrides: { outboxId: "td-registry-outbox-substituted" } }],
+    ["attempt substitution", { reservationOverrides: { attemptNumber: 2 } }],
+    ["claim-generation substitution", { reservationOverrides: { claimGeneration: 2 } }],
+    ["claim-assertion JTI substitution", { reservationOverrides: { claimAssertionJti: "claim-jti-substituted" } }],
+    ["expired claim lease", { claimLeaseMs: 1000, waitForLeaseExpiryMs: 1100 }],
+    ["linkage-digest mismatch", { reservationOverrides: { registryLinkageDigest: "e".repeat(64) } }],
+    ["invalid reservation assertion JTI", { reservationOverrides: { reservationAssertionJti: "invalid jti!" } }],
+    ["invalid reservation key ID", { reservationOverrides: { reservationKeyId: "invalid key!" } }],
+    ["malformed reservation assertion digest", { reservationOverrides: { reservationDigest: "not-a-sha256-digest" } }],
+    ["future reservation timestamp", { reservationOverrides: { reservedAt: Number.MAX_SAFE_INTEGER } }],
+    ["unexpected raw assertion field", { reservationOverrides: { reservationAssertion: "must-not-be-returned" } }],
+    ["missing reservation", { reservationMissing: true }],
+    ["unavailable reservation read", { reservationReadFailure: true }],
+  ])("rejects Registry Task Admission on %s without mutating Ledger admission state", async (_label, options) => {
+    const {
+      claimLeaseMs = 120000, waitForLeaseExpiryMs = 0, ...harnessOptions
+    } = options;
+    const { ledger, harness } = await setupLedger(
+      "registry-reservation-proof-reject-" + crypto.randomUUID(),
+      candidateBase,
+      { ...harnessOptions, claimLeaseMs },
+    );
+    const fixture = await makeClaimBoundAdmissionFixture(ledger, { leaseMs: claimLeaseMs });
+    if (waitForLeaseExpiryMs > 0) {
+      await new Promise(resolve => setTimeout(resolve, waitForLeaseExpiryMs));
+    }
+    await expectRejectedDirectoryReservation(ledger, harness, fixture);
+  });
+
+  it("replays the exact committed Registry Task Admission after its original claim lease expires", async () => {
+    const { ledger, harness } = await setupLedger(
+      "registry-reservation-proof-exact-replay-after-expiry",
+      candidateBase,
+      { claimLeaseMs: 1000 },
+    );
+    const fixture = await makeClaimBoundAdmissionFixture(ledger, { leaseMs: 1000 });
+    const first = await submitTaskAdmission(ledger, fixture);
+    expect(first).toMatchObject({
+      created: true,
+      admissionReceipt: { registryLinkageDigest: fixture.claims.registryLinkageDigest },
+    });
+
+    await new Promise(resolve => setTimeout(resolve, 1100));
+
+    const replay = await submitTaskAdmission(ledger, fixture);
+    expect(replay).toMatchObject({
+      created: false,
+      replay: true,
+      admissionReceipt: { registryLinkageDigest: fixture.claims.registryLinkageDigest },
+    });
+    expect(harness.reservationCalls).toBe(2);
+    const counts = await runInDurableObject(ledger, instance => ({
+      tasks: tableCount(instance, "orchestrator_tasks"),
+      receipts: tableCount(instance, "orchestrator_task_admission_receipts"),
+    }));
+    expect(counts).toEqual({ tasks: 1, receipts: 1 });
   });
 
   it("rejects a Registry-bound Task when no Ledger Claim receipt exists", async () => {

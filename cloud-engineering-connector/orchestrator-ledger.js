@@ -278,7 +278,60 @@ function registryClaimAuditHashPayload({ eventId, taskId, eventType, details, oc
   };
 }
 
-async function verifyLedgerRegistryClaimReceipt(sql, admission, task) {
+function hasExpectedDirectoryRegistryReservation(
+  reservation, linkage, expectedDigest, nowMs, exactCommittedReplay,
+) {
+  const expectedKeys = new Set([
+    "admissionId", "attemptNumber", "claimAssertionJti", "claimGeneration",
+    "claimLeaseUntil", "claimPrincipal", "claimRequestId", "environment",
+    "found", "linkageVersion", "operationId", "outboxId", "projectId",
+    "registryAcceptanceReceiptDigest", "registryLinkageDigest",
+    "registryOperationDigest", "reservationAssertionJti", "reservationDigest",
+    "reservationKeyId", "reservedAt", "taskId", "tenantId", "valid",
+  ]);
+  const actualKeys = reservation && typeof reservation === "object" && !Array.isArray(reservation)
+    ? Object.keys(reservation)
+    : [];
+  if (actualKeys.length !== expectedKeys.size ||
+      actualKeys.some(key => !expectedKeys.has(key))) return false;
+
+  return reservation.found === true &&
+    reservation.valid === true &&
+    reservation.admissionId === linkage.admissionId &&
+    reservation.tenantId === linkage.tenantId &&
+    reservation.projectId === linkage.projectId &&
+    reservation.taskId === linkage.taskId &&
+    reservation.environment === linkage.environment &&
+    reservation.linkageVersion === linkage.linkageVersion &&
+    reservation.operationId === linkage.operationId &&
+    reservation.outboxId === linkage.outboxId &&
+    reservation.attemptNumber === linkage.attemptNumber &&
+    reservation.registryOperationDigest === linkage.registryOperationDigest &&
+    reservation.registryAcceptanceReceiptDigest === linkage.registryAcceptanceReceiptDigest &&
+    reservation.claimPrincipal === linkage.claimPrincipal &&
+    reservation.claimRequestId === linkage.claimRequestId &&
+    reservation.claimGeneration === linkage.claimGeneration &&
+    reservation.claimAssertionJti === linkage.claimAssertionJti &&
+    reservation.claimLeaseUntil === linkage.claimLeaseUntil &&
+    reservation.registryLinkageDigest === expectedDigest &&
+    typeof reservation.reservationAssertionJti === "string" &&
+    IDENTIFIER.test(reservation.reservationAssertionJti) &&
+    typeof reservation.reservationKeyId === "string" &&
+    /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(reservation.reservationKeyId) &&
+    typeof reservation.reservationDigest === "string" &&
+    SHA256.test(reservation.reservationDigest) &&
+    Number.isSafeInteger(reservation.reservedAt) &&
+    reservation.reservedAt > 0 &&
+    reservation.reservedAt <= nowMs + 5000 &&
+    Number.isSafeInteger(reservation.claimLeaseUntil) &&
+    reservation.claimLeaseUntil > 0 &&
+    reservation.reservedAt <= reservation.claimLeaseUntil &&
+    (reservation.claimLeaseUntil > nowMs || exactCommittedReplay);
+}
+
+async function verifyLedgerRegistryClaimReceipt(
+  sql, admission, task, directoryReservation, nowMs, grantDigest,
+) {
   const admissionId = admission?.admissionId;
   if (typeof admissionId !== "string" || !IDENTIFIER.test(admissionId)) return false;
   const intent = sql.exec(
@@ -436,8 +489,38 @@ async function verifyLedgerRegistryClaimReceipt(sql, admission, task) {
   } catch {
     return false;
   }
-  return recomputedAuditHash === receipt.audit_event_hash &&
+  const committedTaskReceipt = sql.exec(
+    "SELECT admission_id,jti,task_id,tenant_id,project_id,grant_digest,registry_linkage_digest " +
+      "FROM orchestrator_task_admission_receipts WHERE admission_id=?",
+    admissionId,
+  ).toArray()[0] ?? null;
+  const exactCommittedReplay = Boolean(
+    committedTaskReceipt &&
+    committedTaskReceipt.admission_id === admissionId &&
+    committedTaskReceipt.jti === admission.jti &&
+    committedTaskReceipt.task_id === task.taskId &&
+    committedTaskReceipt.tenant_id === task.tenantId &&
+    committedTaskReceipt.project_id === task.projectId &&
+    committedTaskReceipt.grant_digest === grantDigest &&
+    committedTaskReceipt.registry_linkage_digest === expectedDigest
+  );
+
+  const auditChainValid = recomputedAuditHash === receipt.audit_event_hash &&
     recomputedAuditHash === audit.event_hash;
+  if (!auditChainValid) return false;
+
+  // Context-only readers retain the historical local Ledger proof check.
+  // Task Admission explicitly supplies all three Directory-proof arguments,
+  // making an absent or malformed reservation fail closed at the admission boundary.
+  if (directoryReservation === undefined && nowMs === undefined && grantDigest === undefined) {
+    return true;
+  }
+  if (!Number.isSafeInteger(nowMs) || nowMs < 1 || !SHA256.test(grantDigest ?? "")) {
+    return false;
+  }
+  return hasExpectedDirectoryRegistryReservation(
+    directoryReservation, linkage, expectedDigest, nowMs, exactCommittedReplay,
+  );
 }
 
 function parseJson(value, field) {
@@ -3753,6 +3836,7 @@ export class OrchestratorLedger extends DurableObject {
     let idempotencyKeyDigest;
     let admissionKeyId;
     let preflightNowMs;
+    let registryReservationLeaseUntil = null;
     try {
       const decoded = decodeTaskAdmissionGrantClaims(admissionGrant);
       admissionKeyId = decoded.keyId;
@@ -3867,13 +3951,27 @@ export class OrchestratorLedger extends DurableObject {
         },
         admissionKeysetPolicy,
       );
+      let directoryReservation = null;
+      if (verifiedAdmission.registryLinkageDigest !== undefined) {
+        const directory = createTenantDirectoryAdapters(
+          this.env?.TENANT_DIRECTORY, normalizedTask.tenantId,
+        );
+        directoryReservation = await directory.registryAdmissionStore.getReservation({
+          admissionId: verifiedAdmission.admissionId,
+          tenantId: normalizedTask.tenantId,
+        });
+      }
       if (!await verifyLedgerRegistryClaimReceipt(
         this.ctx.storage.sql, verifiedAdmission, normalizedTask,
+        directoryReservation, preflightNowMs, grantDigest,
       )) {
         throw fail(
-          "Task Admission Registry digest does not match the immutable Ledger Registry Claim receipt.",
+          "Task Admission Registry proof does not match the immutable Ledger Claim receipt and TenantDirectory reservation.",
           "TASK_ADMISSION_INVALID",
         );
+      }
+      if (verifiedAdmission.registryLinkageDigest !== undefined) {
+        registryReservationLeaseUntil = directoryReservation.claimLeaseUntil;
       }
       // Advance durable trust state only after the Grant's signature and all
       // caller-bound claims and Registry Claim provenance have been verified.
@@ -3959,13 +4057,6 @@ export class OrchestratorLedger extends DurableObject {
         return { created: false, reason: "TASK_ADMISSION_INVALID" };
       }
 
-      // Consumption is in the same synchronous transaction as Task, Receipt,
-      // Claim Candidate and Outbox persistence. SQL failures roll all of them back.
-      const consumedNowMs = consumeWorkerAssertion(sql, verifiedAssertion, effectiveNowMs);
-      if (consumedNowMs === null) {
-        return { created: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
-      }
-
       const scopedIdempotencyKey = tenantProjectIdempotencyKey(
         normalizedTask.tenantId, normalizedTask.projectId, idempotencyKey,
       );
@@ -3974,6 +4065,10 @@ export class OrchestratorLedger extends DurableObject {
         scopedIdempotencyKey, normalizedTask.tenantId, normalizedTask.projectId,
       ).toArray()[0];
       if (existing) {
+        const consumedReplayNowMs = consumeWorkerAssertion(sql, verifiedAssertion, effectiveNowMs);
+        if (consumedReplayNowMs === null) {
+          return { created: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
+        }
         if (existing.input_hash !== inputHash || existing.task_id !== normalizedTask.taskId) {
           return { created: false, conflict: true, reason: "IDEMPOTENCY_CONFLICT" };
         }
@@ -4012,6 +4107,23 @@ export class OrchestratorLedger extends DurableObject {
           admissionReceipt: taskAdmissionReceiptFromRow(receiptRow),
           outbox: { enqueued: false, replay: true, event: outboxFromRow(outboxRow) },
         };
+      }
+
+      // New Registry-bound admissions require the original Directory Claim
+      // lease to remain live through the synchronous commit boundary. Exact
+      // replay of an already committed immutable Task Admission Receipt is
+      // handled above and does not depend on a still-live claim lease.
+      if (verifiedAdmission.registryLinkageDigest !== undefined &&
+          (!Number.isSafeInteger(registryReservationLeaseUntil) ||
+           registryReservationLeaseUntil <= effectiveNowMs)) {
+        return { created: false, reason: "TASK_ADMISSION_INVALID" };
+      }
+
+      // Consume the one-time Scheduler assertion only after every pre-commit
+      // Registry condition passes, in the same transaction as Task persistence.
+      const consumedNowMs = consumeWorkerAssertion(sql, verifiedAssertion, effectiveNowMs);
+      if (consumedNowMs === null) {
+        return { created: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
       }
 
       const taskIdExisting = sql.exec(

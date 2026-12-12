@@ -101,15 +101,23 @@ async function prepareClaim(stub, tenantId, leaseMs = 120_000) {
     outboxId: accepted.outboxId, claimRequestId, requestDigest, leaseMs, assertion,
   });
   expect(claim.claimed).toBe(true);
-  const claimAssertionJti = await runInDurableObject(stub, instance => instance.ctx.storage.sql.exec(
-    "SELECT claim_assertion_jti FROM tenant_directory_registry_operation_outbox WHERE outbox_id=?",
-    accepted.outboxId,
-  ).toArray()[0].claim_assertion_jti);
+  const claimIdentity = await runInDurableObject(stub, instance => {
+    const outbox = instance.ctx.storage.sql.exec(
+      "SELECT claim_assertion_jti FROM tenant_directory_registry_operation_outbox WHERE outbox_id=?",
+      accepted.outboxId,
+    ).toArray()[0];
+    const event = instance.ctx.storage.sql.exec(
+      "SELECT event_id FROM tenant_directory_registry_operation_claim_events WHERE outbox_id=? AND claim_generation=?",
+      accepted.outboxId, claim.claimGeneration,
+    ).toArray()[0];
+    return { claimAssertionJti: outbox.claim_assertion_jti, claimEventId: event.event_id };
+  });
   return {
     tenantId, projectId: operationPayload.projectId, taskId: operationPayload.taskId,
     operationId, outboxId: accepted.outboxId, attemptNumber: 1, requestDigest,
     claimRequestId, claimPrincipal: "orchestrator-ledger", claimGeneration: claim.claimGeneration,
-    claimAssertionJti, claimLeaseUntil: claim.leaseUntil,
+    claimAssertionJti: claimIdentity.claimAssertionJti, claimEventId: claimIdentity.claimEventId,
+    claimLeaseUntil: claim.leaseUntil,
   };
 }
 
@@ -218,6 +226,7 @@ describe("TenantDirectory Registry admission reservation", () => {
     expect(verifiedReservation).toMatchObject({
       found: true,
       valid: true,
+      claimEventId: claim.claimEventId,
       reservationAssertionJti: "reservation-jti-001",
       reservationKeyId: keyId,
       reservationDigest: await sha256RawHex(assertion),

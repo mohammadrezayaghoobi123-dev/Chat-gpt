@@ -447,4 +447,29 @@ describe("TenantDirectory Registry admission reservation", () => {
     });
   });
 
+
+  it("rejects a generation-one reservation bound to a reclaimed claim event", async () => {
+    const tenantId = "tenant-registry-admission-claim-event-type";
+    const { stub, privateJwk } = await prepareDirectory(tenantId);
+    const claim = await prepareClaim(stub, tenantId);
+    const assertion = await makeReservationAssertion(privateJwk, claim);
+    await reserve(stub, assertion, claim);
+    await mutateAppendOnlyRowForTest(
+      stub,
+      "tenant_directory_registry_operation_claim_events",
+      "UPDATE tenant_directory_registry_operation_claim_events SET event_type='registry.outbox.reclaimed' WHERE outbox_id=? AND claim_generation=?",
+      claim.outboxId,
+      claim.claimGeneration,
+    );
+    const proof = await stub.getRegistryAdmissionReservation({
+      admissionId: "admission-reservation-001",
+      tenantId,
+    });
+    expect(proof).toMatchObject({
+      found: true,
+      valid: false,
+      reason: "DIRECTORY_REGISTRY_ADMISSION_RESERVATION_INVALID",
+    });
+  });
+
 });

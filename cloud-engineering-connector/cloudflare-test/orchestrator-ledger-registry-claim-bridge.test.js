@@ -36,7 +36,7 @@ function tableCount(instance, table) {
 function makeDirectoryHarness(candidate, {
   contextMode = "valid", claimResult = "success", receiptOverrides = {},
   reservationOverrides = {}, reservationMissing = false, reservationReadFailure = false,
-  claimLeaseMs = 120000,
+  reservationReadDelayMs = 0, claimLeaseMs = 120000,
 } = {}, claimRequestId) {
   const outboxId = "td-registry-outbox-bridge";
   let claimCalls = 0;
@@ -133,7 +133,7 @@ function makeDirectoryHarness(candidate, {
         taskId: candidate.taskId,
         tenantId: candidate.tenantId,
       };
-      return {
+      const reservation = {
         found: true,
         valid: true,
         ...linkage,
@@ -144,6 +144,10 @@ function makeDirectoryHarness(candidate, {
         reservedAt: Math.min(Date.now() - 1000, reservationContext.claimLeaseUntil - 1000),
         ...reservationOverrides,
       };
+      if (reservationReadDelayMs > 0) {
+        await new Promise(resolve => setTimeout(resolve, reservationReadDelayMs));
+      }
+      return reservation;
     },
     getRegistryAdmissionReservationContext: async request => {
       contextCalls += 1;
@@ -736,6 +740,40 @@ describe("OrchestratorLedger Registry Claim bridge", () => {
       await new Promise(resolve => setTimeout(resolve, waitForLeaseExpiryMs));
     }
     await expectRejectedDirectoryReservation(ledger, harness, fixture);
+  });
+
+  it("rejects a new Registry Task Admission when the Directory lease expires after proof read but before Ledger commit", async () => {
+    const { ledger, harness } = await setupLedger(
+      "registry-reservation-proof-expiry-between-read-and-commit",
+      candidateBase,
+      { claimLeaseMs: 1000, reservationReadDelayMs: 1100 },
+    );
+    const fixture = await makeClaimBoundAdmissionFixture(ledger, { leaseMs: 1000 });
+
+    const result = await submitTaskAdmission(ledger, fixture);
+    expect(result).toMatchObject({ created: false, reason: "TASK_ADMISSION_INVALID" });
+    expect(harness.reservationCalls).toBe(1);
+
+    const counts = await runInDurableObject(ledger, instance => {
+      const sql = instance.ctx.storage.sql;
+      return {
+        tasks: tableCount(instance, "orchestrator_tasks"),
+        admissionReceipts: tableCount(instance, "orchestrator_task_admission_receipts"),
+        claimCandidates: tableCount(instance, "orchestrator_claim_candidates"),
+        outboxEvents: tableCount(instance, "orchestrator_outbox_events"),
+        consumedAssertions: Number(sql.exec(
+          "SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions WHERE subject = ?",
+          "orchestrator-scheduler",
+        ).one().count),
+      };
+    });
+    expect(counts).toEqual({
+      tasks: 0,
+      admissionReceipts: 0,
+      claimCandidates: 0,
+      outboxEvents: 0,
+      consumedAssertions: 0,
+    });
   });
 
   it("replays the exact committed Registry Task Admission after its original claim lease expires", async () => {

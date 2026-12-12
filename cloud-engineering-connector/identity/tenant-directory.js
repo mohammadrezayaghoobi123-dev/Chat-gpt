@@ -3098,7 +3098,9 @@ export class TenantDirectory extends DurableObject {
       acceptanceEvent.tenant_id === tenantId &&
       acceptanceEvent.environment === row.environment &&
       acceptanceEvent.event_type === "registry.operation.accepted" &&
+      acceptanceEvent.from_state === null &&
       acceptanceEvent.to_state === "ACCEPTED" &&
+      acceptanceEvent.actor_id === "tenant-registry" &&
       acceptanceEvent.request_digest === row.registry_operation_digest &&
       acceptanceEvent.acceptance_id === root.acceptance_id &&
       acceptanceEvent.outbox_id === row.outbox_id &&

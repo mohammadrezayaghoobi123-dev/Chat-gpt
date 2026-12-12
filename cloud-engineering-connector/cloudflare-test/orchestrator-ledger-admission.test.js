@@ -908,6 +908,8 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
         JSON.stringify(task), now, now, tenantId, projectId,
       );
 
+      sql.exec("DROP TABLE orchestrator_registry_reservation_receipts");
+      sql.exec("DELETE FROM orchestrator_schema_migrations WHERE version = 33");
       sql.exec("DROP TRIGGER orchestrator_task_admission_receipts_no_update");
       sql.exec("DROP TRIGGER orchestrator_task_admission_receipts_no_delete");
       sql.exec("ALTER TABLE orchestrator_task_admission_receipts DROP COLUMN action");

@@ -869,6 +869,12 @@ describe("OrchestratorLedger Registry Claim bridge", () => {
       created: true,
       admissionReceipt: { registryLinkageDigest: fixture.claims.registryLinkageDigest },
     });
+    const originalReceipt = await runInDurableObject(ledger, instance =>
+      instance.ctx.storage.sql.exec(
+        "SELECT * FROM orchestrator_registry_reservation_receipts WHERE admission_id=?",
+        candidateBase.admissionId,
+      ).one(),
+    );
 
     await new Promise(resolve => setTimeout(resolve, 1100));
 
@@ -884,6 +890,8 @@ describe("OrchestratorLedger Registry Claim bridge", () => {
           tenantId: candidateBase.tenantId,
           projectId: candidateBase.projectId,
           registryLinkageDigest: fixture.claims.registryLinkageDigest,
+          reservationDigest: expect.stringMatching(/^[a-f0-9]{64}$/),
+          reservedAt: expect.any(Number),
         },
         directoryReservationDigest: expect.stringMatching(/^[a-f0-9]{64}$/),
         ledgerClaimReceipt: {
@@ -896,6 +904,14 @@ describe("OrchestratorLedger Registry Claim bridge", () => {
         ledgerClaimReceiptDigest: expect.stringMatching(/^[a-f0-9]{64}$/),
       },
     });
+    expect(replay.registryReservationReceipt.directoryReservation)
+      .toEqual(JSON.parse(originalReceipt.directory_reservation_json));
+    expect(replay.registryReservationReceipt.directoryReservationDigest)
+      .toBe(originalReceipt.directory_reservation_digest);
+    expect(replay.registryReservationReceipt.ledgerClaimReceipt)
+      .toEqual(JSON.parse(originalReceipt.ledger_claim_receipt_json));
+    expect(replay.registryReservationReceipt.ledgerClaimReceiptDigest)
+      .toBe(originalReceipt.ledger_claim_receipt_digest);
     expect(harness.reservationCalls).toBe(2);
     const counts = await runInDurableObject(ledger, instance => ({
       tasks: tableCount(instance, "orchestrator_tasks"),

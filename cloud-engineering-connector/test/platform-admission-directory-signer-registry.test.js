@@ -318,6 +318,10 @@ async function makeFixture({
     acceptanceReceiptDigest,
     registryLinkageDigest,
     expectedRegistryLinkageDigest: expected.registryLinkageDigest,
+    tamperPersistedReservation(overrides) {
+      if (!persistedReservation) throw new Error("No persisted reservation is available to tamper.");
+      persistedReservation = { ...persistedReservation, ...overrides };
+    },
   };
 }
 
@@ -356,6 +360,18 @@ test("keeps exact reservation replay idempotent while reissuing a short-lived as
   const replay = await post(fixture);
   assert.equal(replay.status, 201);
   assert.equal((await replay.json()).replay, true);
+  assert.equal(fixture.calls().reservationCalls, 1);
+});
+
+test("rejects exact reservation replay when the persisted proof digest is malformed", async () => {
+  const fixture = await makeFixture();
+  const first = await post(fixture);
+  assert.equal(first.status, 201);
+  fixture.tamperPersistedReservation({ reservationDigest: "not-hex" });
+
+  const replay = await post(fixture);
+  assert.equal(replay.status, 409);
+  assert.equal((await replay.json()).error.code, "REGISTRY_ADMISSION_RESERVATION_CONFLICT");
   assert.equal(fixture.calls().reservationCalls, 1);
 });
 

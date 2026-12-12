@@ -498,7 +498,8 @@ describe("OrchestratorLedger Registry Claim bridge", () => {
     const fixture = await makeClaimBoundAdmissionFixture(ledger, harness);
     const harnessEventId = "td-registry-claim-event-bridge";
     const result = await submitTaskAdmission(ledger, fixture);
-    expect(result).toMatchObject({
+    expect(harness.reservationCalls).toBe(1);
+    expect(result, "Registry Task Admission rejected: " + JSON.stringify(result)).toMatchObject({
       created: true,
       admissionReceipt: { registryLinkageDigest: fixture.claims.registryLinkageDigest },
     });

@@ -2994,6 +2994,11 @@ export class TenantDirectory extends DurableObject {
       "SELECT * FROM tenant_directory_registry_operations WHERE operation_id=? AND tenant_id=?",
       row.operation_id, tenantId,
     ).toArray()[0] ?? null;
+    const outbox = sql.exec(
+      "SELECT outbox_id, operation_id, attempt_number, tenant_id, environment " +
+        "FROM tenant_directory_registry_operation_outbox WHERE outbox_id=? AND operation_id=? AND tenant_id=?",
+      row.outbox_id, row.operation_id, tenantId,
+    ).toArray()[0] ?? null;
     const attempt = sql.exec(
       "SELECT * FROM tenant_directory_registry_operation_attempts WHERE operation_id=? AND attempt_number=?",
       row.operation_id, row.attempt_number,
@@ -3115,10 +3120,11 @@ export class TenantDirectory extends DurableObject {
       auditEvent.details_json === JSON.stringify(expectedAuditDetails) &&
       Number(auditEvent.created_at) === Number(root.created_at) &&
       scopeLock?.operation_id === row.operation_id &&
-      sql.exec(
-        "SELECT 1 AS present FROM tenant_directory_registry_operation_outbox WHERE outbox_id=?",
-        row.outbox_id,
-      ).toArray().length === 1
+      outbox && outbox.outbox_id === row.outbox_id &&
+      outbox.operation_id === row.operation_id &&
+      Number(outbox.attempt_number) === Number(row.attempt_number) &&
+      outbox.tenant_id === tenantId &&
+      outbox.environment === row.environment
     );
     if (!valid) {
       return { found: true, valid: false, reason: "DIRECTORY_REGISTRY_ADMISSION_RESERVATION_INVALID" };

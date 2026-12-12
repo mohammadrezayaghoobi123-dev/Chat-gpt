@@ -271,7 +271,7 @@ function hasExactKeys(value, keys) {
 function registryFailure(status, code, message) {
   return Object.assign(new Error(message), { status, code });
 }
-function hasVerifiedRegistryReservationProofIdentity(reservation, nowMs) {
+function hasVerifiedRegistryReservationProofIdentity(reservation, nowMs, requireLiveClaimLease = true) {
   return isRecord(reservation) &&
     IDENTIFIER.test(reservation.reservationAssertionJti ?? "") &&
     KEY_ID.test(reservation.reservationKeyId ?? "") &&
@@ -279,7 +279,7 @@ function hasVerifiedRegistryReservationProofIdentity(reservation, nowMs) {
     Number.isSafeInteger(reservation.reservedAt) && reservation.reservedAt > 0 &&
     reservation.reservedAt <= nowMs + 5000 &&
     Number.isSafeInteger(reservation.claimLeaseUntil) &&
-    reservation.claimLeaseUntil > nowMs &&
+    (!requireLiveClaimLease || reservation.claimLeaseUntil > nowMs) &&
     reservation.reservedAt <= reservation.claimLeaseUntil;
 }
 function validateRegistryReservationBody(body) {
@@ -466,7 +466,7 @@ async function reserveRegistryAdmission(body, env) {
         existingReservation.attemptNumber !== requested.attemptNumber ||
         existingReservation.registryOperationDigest !== requested.requestDigest ||
         existingReservation.registryLinkageDigest !== expected.registryLinkageDigest ||
-        !hasVerifiedRegistryReservationProofIdentity(existingReservation, nowMs)) {
+        !hasVerifiedRegistryReservationProofIdentity(existingReservation, nowMs, false)) {
       throw registryFailure(409, "REGISTRY_ADMISSION_RESERVATION_CONFLICT", "An existing durable Registry reservation does not match this exact task admission.");
     }
     return {

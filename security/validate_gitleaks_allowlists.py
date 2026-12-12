@@ -51,8 +51,9 @@ EXPECTED_LINE_EXCEPTIONS = {
     "Historical synthetic Gitleaks allowlist behavior fixture line 11 (3c54bb9e); deterministic test data, not a credential.": ("3c54bb9e2c7e211c70dfaa1597ad7372e73186c1", "security/tests/test_gitleaks_allowlist_behavior.sh", 11),
     "Synthetic scheduler idempotencyKey fixture line 546 (49fac6b5); not a credential.": ("49fac6b519fcc69f4825d6a4c7cc2b8b6c3c0771", "cloud-engineering-connector/platform-admission-scheduler/cloudflare-test/intent-queue.test.js", 546),
     "Synthetic scheduler idempotency_key fixture line 567 (49fac6b5); not a credential.": ("49fac6b519fcc69f4825d6a4c7cc2b8b6c3c0771", "cloud-engineering-connector/platform-admission-scheduler/cloudflare-test/intent-queue.test.js", 567),
+    "Historical TRA documentation prose false positive line 237 (51929104); no credential material.": ("51929104bb42e5846b068948353577b9882527ad", "docs/architecture/2026-12-12-tenant-directory-terminal-ack-contract.md", 237),
 }
-EXPECTED_ALLOWLIST_COUNT = 44
+EXPECTED_ALLOWLIST_COUNT = 45
 TRUSTED_BASELINE_COMMIT = "919b19ca3d3887352cdef06b03c668ead04fbce7"
 
 

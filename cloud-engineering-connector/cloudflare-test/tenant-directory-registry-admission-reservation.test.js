@@ -460,6 +460,39 @@ describe("TenantDirectory Registry admission reservation", () => {
     },
   );
 
+  it("retains historical reservation proof after the original claim lease expires while rejecting live admission reads", async () => {
+    const tenantId = "tenant-registry-reservation-expired-claim-history";
+    const { stub, privateJwk } = await prepareDirectory(tenantId);
+    const claim = await prepareClaim(stub, tenantId, 1000);
+    const assertion = await makeReservationAssertion(privateJwk, claim);
+    await reserve(stub, assertion, claim);
+
+    await new Promise(resolve => setTimeout(resolve, 1100));
+
+    const historical = await stub.getHistoricalRegistryAdmissionReservation({
+      admissionId: "admission-reservation-001",
+      tenantId,
+    });
+    expect(historical).toMatchObject({
+      found: true,
+      valid: true,
+      admissionId: "admission-reservation-001",
+      tenantId,
+      claimLeaseUntil: claim.claimLeaseUntil,
+      reservationAssertionJti: "reservation-jti-001",
+    });
+
+    const live = await stub.getRegistryAdmissionReservation({
+      admissionId: "admission-reservation-001",
+      tenantId,
+    });
+    expect(live).toMatchObject({
+      found: true,
+      valid: false,
+      reason: "DIRECTORY_REGISTRY_ADMISSION_RESERVATION_INVALID",
+    });
+  });
+
   it("retains historical proof after its signer key becomes verify-only while keeping live reads active-only", async () => {
     const tenantId = "tenant-registry-reservation-verify-only-history";
     const { stub, privateJwk } = await prepareDirectory(tenantId);

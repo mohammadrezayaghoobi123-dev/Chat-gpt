@@ -4478,6 +4478,116 @@ export class OrchestratorLedger extends DurableObject {
     };
   }
 
+  async getRegistryTerminalTaskReceiptV3({ taskId, tenantId, projectId } = {}) {
+    // Keep v2 as the authoritative compatibility validator. This endpoint only
+    // adds the immutable Registry linkage field under a distinct canonical version.
+    const v2 = await this.getTerminalTaskReceipt({ taskId, tenantId, projectId });
+    if (!v2 || v2.found !== true || v2.valid !== true) return v2;
+    if (v2.terminal !== true) {
+      return { found: true, valid: false, terminal: false, reason: "TASK_NOT_TERMINAL" };
+    }
+
+    const sql = this.ctx.storage.sql;
+    const snapshot = this.ctx.storage.transactionSync(() => {
+      const taskRow = sql.exec(
+        "SELECT task_id, tenant_id, project_id, state, version, updated_at " +
+        "FROM orchestrator_tasks WHERE task_id=? AND tenant_id=? AND project_id=?",
+        taskId, tenantId, projectId,
+      ).toArray()[0] ?? null;
+      const admissionRow = sql.exec(
+        "SELECT admission_id, jti, task_id, tenant_id, project_id, task_digest, grant_digest, registry_linkage_digest " +
+        "FROM orchestrator_task_admission_receipts WHERE task_id=? AND tenant_id=? AND project_id=?",
+        taskId, tenantId, projectId,
+      ).toArray()[0] ?? null;
+      if (!taskRow || !admissionRow) return null;
+      return {
+        taskId: taskRow.task_id,
+        tenantId: taskRow.tenant_id,
+        projectId: taskRow.project_id,
+        state: taskRow.state,
+        version: Number(taskRow.version),
+        updatedAt: Number(taskRow.updated_at),
+        admissionId: admissionRow.admission_id,
+        admissionJti: admissionRow.jti,
+        taskDigest: admissionRow.task_digest,
+        grantDigest: admissionRow.grant_digest,
+        registryLinkageDigest: admissionRow.registry_linkage_digest,
+      };
+    });
+
+    if (!snapshot ||
+        snapshot.taskId !== taskId ||
+        snapshot.tenantId !== tenantId ||
+        snapshot.projectId !== projectId ||
+        snapshot.state !== v2.state ||
+        snapshot.version !== v2.version ||
+        snapshot.updatedAt !== v2.updatedAt ||
+        snapshot.admissionId !== v2.admissionId ||
+        snapshot.admissionJti !== v2.admissionJti ||
+        snapshot.taskDigest !== v2.taskDigest ||
+        snapshot.grantDigest !== v2.grantDigest) {
+      return { found: true, valid: false, terminal: false, reason: "TASK_TERMINAL_RECEIPT_CHANGED" };
+    }
+    if (!SHA256.test(snapshot.registryLinkageDigest ?? "")) {
+      return { found: true, valid: false, terminal: true, reason: "REGISTRY_LINKAGE_REQUIRED" };
+    }
+
+    const payload = {
+      receiptVersion: 3,
+      taskId: snapshot.taskId,
+      tenantId: snapshot.tenantId,
+      projectId: snapshot.projectId,
+      state: snapshot.state,
+      version: snapshot.version,
+      updatedAt: snapshot.updatedAt,
+      admissionId: snapshot.admissionId,
+      admissionJti: snapshot.admissionJti,
+      taskDigest: snapshot.taskDigest,
+      grantDigest: snapshot.grantDigest,
+      registryLinkageDigest: snapshot.registryLinkageDigest,
+      completionReview: v2.completionReview,
+    };
+    const receiptDigest = await sha256Canonical(payload);
+
+    // Recheck the exact snapshot after the asynchronous digest calculation so
+    // a concurrent Task transition cannot produce a receipt over mixed versions.
+    const unchanged = this.ctx.storage.transactionSync(() => {
+      const taskRow = sql.exec(
+        "SELECT state, version, updated_at FROM orchestrator_tasks " +
+        "WHERE task_id=? AND tenant_id=? AND project_id=?",
+        taskId, tenantId, projectId,
+      ).toArray()[0] ?? null;
+      const admissionRow = sql.exec(
+        "SELECT admission_id, jti, task_digest, grant_digest, registry_linkage_digest " +
+        "FROM orchestrator_task_admission_receipts WHERE task_id=? AND tenant_id=? AND project_id=?",
+        taskId, tenantId, projectId,
+      ).toArray()[0] ?? null;
+      return Boolean(
+        taskRow &&
+        taskRow.state === snapshot.state &&
+        Number(taskRow.version) === snapshot.version &&
+        Number(taskRow.updated_at) === snapshot.updatedAt &&
+        admissionRow &&
+        admissionRow.admission_id === snapshot.admissionId &&
+        admissionRow.jti === snapshot.admissionJti &&
+        admissionRow.task_digest === snapshot.taskDigest &&
+        admissionRow.grant_digest === snapshot.grantDigest &&
+        admissionRow.registry_linkage_digest === snapshot.registryLinkageDigest
+      );
+    });
+    if (!unchanged) {
+      return { found: true, valid: false, terminal: false, reason: "TASK_TERMINAL_RECEIPT_CHANGED" };
+    }
+
+    return {
+      found: true,
+      valid: true,
+      terminal: true,
+      ...payload,
+      receiptDigest,
+    };
+  }
+
   getTask({ taskId, tenantId, projectId } = {}) {
     try {
       identifier(taskId, "taskId");

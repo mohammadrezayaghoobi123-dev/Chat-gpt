@@ -3992,6 +3992,7 @@ export class OrchestratorLedger extends DurableObject {
     }
 
     let verifiedAdmission;
+    let verifiedRegistryReservation = null;
     let grantDigest;
     let taskDigest;
     let idempotencyKeyDigest;
@@ -4119,7 +4120,20 @@ export class OrchestratorLedger extends DurableObject {
           "TASK_ADMISSION_INVALID",
         );
       }
-      // Advance durable trust state only after the Grant's signature and all
+      verifiedRegistryReservation = await verifyLedgerDirectoryReservationProof(
+        this.env?.TENANT_DIRECTORY,
+        this.ctx.storage.sql,
+        verifiedAdmission,
+        normalizedTask,
+      );
+      if (verifiedAdmission.registryLinkageDigest !== undefined && !verifiedRegistryReservation) {
+        throw fail(
+          "A current, exact TenantDirectory Registry reservation proof is required before Task Admission.",
+          "TASK_ADMISSION_INVALID",
+        );
+      }
+      // Advance durable trust state only after the Grant's signature, Ledger
+      // Claim provenance, and independent TenantDirectory reservation have passed.
       // caller-bound claims and Registry Claim provenance have been verified.
       // Invalid bearer material must never mutate the trusted keyset high-water mark.
       const keysetObserved = this.ctx.storage.transactionSync(() =>
@@ -4202,6 +4216,13 @@ export class OrchestratorLedger extends DurableObject {
       if (verifiedAdmission.iat > effectiveNowSeconds + 30) {
         return { created: false, reason: "TASK_ADMISSION_INVALID" };
       }
+      if (verifiedAdmission.registryLinkageDigest !== undefined &&
+          (!verifiedRegistryReservation ||
+           verifiedRegistryReservation.claimLeaseUntil <= effectiveNowMs ||
+           verifiedRegistryReservation.claimEventId !== registryReceipt?.claim_event_id ||
+           verifiedRegistryReservation.registryLinkageDigest !== registryReceipt?.linkage_digest)) {
+        return { created: false, reason: "TASK_ADMISSION_INVALID" };
+      }
 
       // Consumption is in the same synchronous transaction as Task, Receipt,
       // Claim Candidate and Outbox persistence. SQL failures roll all of them back.
@@ -4238,6 +4259,11 @@ export class OrchestratorLedger extends DurableObject {
             receiptRow.jti !== verifiedAdmission.jti ||
             receiptRow.registry_linkage_digest !== (verifiedAdmission.registryLinkageDigest ?? null)) {
           return { created: false, conflict: true, reason: "TASK_ADMISSION_RECEIPT_MISMATCH" };
+        }
+        if (!persistRegistryReservationReceiptInTransaction(
+          sql, verifiedAdmission, normalizedTask, verifiedRegistryReservation, effectiveNowMs,
+        )) {
+          return { created: false, reason: "TASK_ADMISSION_INVALID" };
         }
         const outboxIdempotencyKey = tenantProjectIdempotencyKey(
           normalizedTask.tenantId, normalizedTask.projectId, "task.admitted:" + grantDigest,
@@ -4299,7 +4325,15 @@ export class OrchestratorLedger extends DurableObject {
         admissionKeyId, grantDigest, consumedNowMs,
         verifiedAdmission.registryLinkageDigest ?? null,
       );
-      // The task becomes claimable only after its immutable Receipt exists.
+      if (!persistRegistryReservationReceiptInTransaction(
+        sql, verifiedAdmission, normalizedTask, verifiedRegistryReservation, consumedNowMs,
+      )) {
+        throw fail(
+          "Verified Registry reservation receipt could not be committed with Task Admission.",
+          "TASK_ADMISSION_INVALID",
+        );
+      }
+      // The task becomes claimable only after its immutable Receipts exist.
       syncClaimCandidateInTransaction(sql, normalizedTask.taskId);
 
       const outboxInput = validateOutboxInput({

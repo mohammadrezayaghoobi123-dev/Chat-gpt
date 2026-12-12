@@ -544,9 +544,7 @@ describe("OrchestratorLedger Registry Claim bridge", () => {
     });
     expect(stored.receipt.registry_linkage_digest).toBe(fixture.claims.registryLinkageDigest);
     expect(stored.payload.registryLinkageDigest).toBe(fixture.claims.registryLinkageDigest);
-    expect(stored.reservation.claim_event_id).toBe(
-      stored.reservation.claim_event_id,
-    );
+    expect(stored.reservation.claim_event_id).toBe(harnessEventId);
   });
 
   it("rejects a Directory reservation whose signed scope or original Claim identity differs", async () => {

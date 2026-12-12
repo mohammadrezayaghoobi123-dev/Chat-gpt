@@ -254,26 +254,17 @@ describe("TenantDirectory Registry admission reservation", () => {
     expect(row.registry_linkage_digest).toBe(originalDigest);
   });
 
-  it("verifies the immutable reservation proof after an Outbox terminal transition", async () => {
+  it("verifies the immutable reservation proof after its claim lease expires", async () => {
     const tenantId = "tenant-registry-admission-historical-proof";
     const { stub, privateJwk } = await prepareDirectory(tenantId);
-    const claim = await prepareClaim(stub, tenantId);
+    const claim = await prepareClaim(stub, tenantId, 1000);
     const registryLinkageDigest = await registryLinkageDigestForClaim(claim);
     const assertion = await makeReservationAssertion(privateJwk, claim);
     await reserve(stub, assertion, claim);
 
-    // Simulate a terminal lifecycle transition from a separately authorized runtime.
-    // The production reservation fence remains enabled outside this test fixture.
-    await runInDurableObject(stub, instance => {
-      instance.ctx.storage.sql.exec(
-        "DROP TRIGGER tenant_directory_registry_admission_reservations_outbox_fence",
-      );
-      instance.ctx.storage.sql.exec(
-        "UPDATE tenant_directory_registry_operation_outbox SET delivery_state='ACKNOWLEDGED', updated_at=? WHERE outbox_id=?",
-        claim.claimLeaseUntil,
-        claim.outboxId,
-      );
-    });
+    // Lease expiry is not a terminal receipt and must not invalidate historical proof.
+    // The Outbox remains LEASED and the production reservation fence remains intact.
+    await new Promise(resolve => setTimeout(resolve, 1100));
 
     const proof = await stub.getRegistryAdmissionReservation({
       admissionId: "admission-reservation-001",

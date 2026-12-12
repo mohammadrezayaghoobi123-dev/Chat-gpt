@@ -173,6 +173,36 @@ async function reserve(stub, assertion, claim) {
   });
 }
 
+async function setOutboxLifecycleForTest(stub, claim, {
+  deliveryState, claimRequestId = claim.claimRequestId,
+  claimGeneration = claim.claimGeneration, claimAssertionJti = claim.claimAssertionJti,
+  claimLeaseUntil = claim.claimLeaseUntil, attemptCount = 1,
+}) {
+  await runInDurableObject(stub, instance => {
+    const sql = instance.ctx.storage.sql;
+    const triggerNames = [
+      "tenant_directory_registry_operation_outbox_update_guard",
+      "tenant_directory_registry_admission_reservations_outbox_fence",
+    ];
+    const triggerSql = sql.exec(
+      "SELECT name, sql FROM sqlite_master WHERE type='trigger' AND name IN (?, ?)",
+      ...triggerNames,
+    ).toArray();
+    if (triggerSql.length !== triggerNames.length) {
+      throw new Error("Expected Outbox lifecycle guards were not installed.");
+    }
+    for (const name of triggerNames) sql.exec("DROP TRIGGER " + name);
+    sql.exec(
+      "UPDATE tenant_directory_registry_operation_outbox " +
+      "SET delivery_state=?, claim_request_id=?, claim_generation=?, claim_assertion_jti=?, " +
+      "lease_until=?, attempt_count=?, updated_at=? WHERE outbox_id=?",
+      deliveryState, claimRequestId, claimGeneration, claimAssertionJti,
+      claimLeaseUntil, attemptCount, Date.now(), claim.outboxId,
+    );
+    for (const trigger of triggerSql) sql.exec(trigger.sql);
+  });
+}
+
 async function makeFollowUpClaimAssertion(claim, claimRequestId, leaseMs) {
   const nowMs = Date.now();
   return createAgentWorkerAssertion(workerKeys, workerKeyId, {
@@ -241,29 +271,7 @@ describe("TenantDirectory Registry admission reservation", () => {
     const assertion = await makeReservationAssertion(privateJwk, claim);
     await reserve(stub, assertion, claim);
 
-    await runInDurableObject(stub, instance => {
-      const sql = instance.ctx.storage.sql;
-      const triggerNames = [
-        "tenant_directory_registry_operation_outbox_update_guard",
-        "tenant_directory_registry_admission_reservations_outbox_fence",
-      ];
-      const triggerSql = sql.exec(
-        "SELECT name, sql FROM sqlite_master WHERE type='trigger' AND name IN (?, ?)",
-        ...triggerNames,
-      ).toArray();
-      if (triggerSql.length !== triggerNames.length) {
-        throw new Error("Expected Outbox lifecycle guards were not installed.");
-      }
-      for (const name of triggerNames) {
-        sql.exec("DROP TRIGGER " + name);
-      }
-      sql.exec(
-        "UPDATE tenant_directory_registry_operation_outbox SET delivery_state='ACKNOWLEDGED', updated_at=? WHERE outbox_id=?",
-        Date.now(),
-        claim.outboxId,
-      );
-      for (const trigger of triggerSql) sql.exec(trigger.sql);
-    });
+    await setOutboxLifecycleForTest(stub, claim, { deliveryState: "ACKNOWLEDGED" });
 
     const historical = await stub.getRegistryAdmissionReservationProof({
       admissionId: "admission-reservation-001",
@@ -279,6 +287,47 @@ describe("TenantDirectory Registry admission reservation", () => {
       registryLinkageDigest: await registryLinkageDigestForClaim(claim),
     });
     expect(historical).not.toHaveProperty("reservationAssertion");
+
+    const current = await stub.getRegistryAdmissionReservation({
+      admissionId: "admission-reservation-001",
+      tenantId,
+    });
+    expect(current).toMatchObject({
+      found: true,
+      valid: false,
+      reason: "DIRECTORY_REGISTRY_ADMISSION_NOT_CURRENTLY_LEASED",
+    });
+  });
+
+  it("retains historical proof across a later Outbox claim generation without authorizing the new claim", async () => {
+    const tenantId = "tenant-registry-admission-reclaimed-proof";
+    const { stub, privateJwk } = await prepareDirectory(tenantId);
+    const claim = await prepareClaim(stub, tenantId);
+    const assertion = await makeReservationAssertion(privateJwk, claim);
+    await reserve(stub, assertion, claim);
+
+    await setOutboxLifecycleForTest(stub, claim, {
+      deliveryState: "LEASED",
+      claimRequestId: "claim-reservation-reclaimed",
+      claimGeneration: claim.claimGeneration + 1,
+      claimAssertionJti: "claim-jti-reclaimed",
+      claimLeaseUntil: Date.now() + 60_000,
+      attemptCount: 2,
+    });
+
+    const historical = await stub.getRegistryAdmissionReservationProof({
+      admissionId: "admission-reservation-001",
+      tenantId,
+    });
+    expect(historical).toMatchObject({
+      found: true,
+      valid: true,
+      outboxState: "LEASED",
+      currentClaimMatches: false,
+      claimGeneration: claim.claimGeneration,
+      claimAssertionJti: claim.claimAssertionJti,
+      reservationAssertionJti: "reservation-jti-001",
+    });
 
     const current = await stub.getRegistryAdmissionReservation({
       admissionId: "admission-reservation-001",

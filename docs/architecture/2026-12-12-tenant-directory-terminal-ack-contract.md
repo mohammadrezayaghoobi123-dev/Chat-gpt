@@ -44,12 +44,12 @@ Introduce a dedicated ACK evidence table (exact SQL name to be finalized against
 - `claimRequestId`, `claimPrincipal`, `claimGeneration`, `claimAssertionJti`, `claimLeaseUntil`
 - `reservationAssertionJti`, `reservationKeyId`, `reservationDigest`
 - `ledgerTerminalReceiptDigest`, `ledgerTerminalState`
-- `ledgerAuthorizationJti` (globally unique within the Directory authorization-consumption domain), `ledgerAuthorizationDigest`
+- `ledgerAuthorizationJti` (consumed atomically and uniquely by OrchestratorLedger; TenantDirectory maintains a secondary unique constraint as defense in depth), `ledgerAuthorizationDigest`
 - `acknowledgedAt`, `ackCanonicalDigest`, `ackVersion`
 
 Required database properties:
 
-- Unique key on `admissionId`, unique key on `ackId`, and unique key on `ledgerAuthorizationJti` so one Ledger authorization cannot be consumed by two ACK records.
+- Unique key on `admissionId`, unique key on `ackId`, and a secondary unique key on `ledgerAuthorizationJti` in TenantDirectory. OrchestratorLedger is the sole point of record for consuming this one-time JTI; the Directory constraint is defense in depth and must not be treated as the authorization-consumption authority.
 - Store and verify `ledgerAuthorizationDigest` with the JTI; an exact replay must resolve to the same persisted authorization/ACK, while a different digest under the same JTI is a conflict.
 - Append-only UPDATE/DELETE rejection and duplicate-insert rejection.
 - A transaction guard requiring the referenced reservation and original claim event to exist and match exactly.

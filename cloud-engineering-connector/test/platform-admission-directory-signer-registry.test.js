@@ -16,6 +16,11 @@ function encodeBase64Url(bytes) {
   return Buffer.from(bytes).toString("base64url");
 }
 
+async function sha256RawHex(value) {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
+  return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+}
+
 async function makeFixture({
   expiredLease = false, contextValid = true, receiptTamper = false, reserveFailure = false,
   expectedDigestOverride,
@@ -245,7 +250,10 @@ async function makeFixture({
         registryLinkageDigest: claims.registryLinkageDigest,
         claimRequestId: context.claimRequestId, claimPrincipal: "orchestrator-ledger",
         claimGeneration: context.claimGeneration, claimAssertionJti: context.claimAssertionJti,
-        claimLeaseUntil: context.claimLeaseUntil, reservationKeyId: reservationKid, reservedAt: Date.now(),
+        claimLeaseUntil: context.claimLeaseUntil, reservationAssertionJti: claims.jti,
+        reservationKeyId: reservationKid,
+        reservationDigest: await sha256RawHex(input.assertion),
+        reservedAt: Date.now(),
       };
       return {
         reserved: true,

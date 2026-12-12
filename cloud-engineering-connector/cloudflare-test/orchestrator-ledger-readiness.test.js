@@ -486,6 +486,33 @@ it("rolls back the entire schema-v33 Registry Reservation migration when its mar
   });
 });
 
+it("rejects a schema-v33 Registry Reservation table with weakened constraints", async () => {
+  const ledger = ledgerFor("readiness-v33-registry-reservation-weak-table");
+  await runInDurableObject(ledger, async instance => {
+    const sql = instance.ctx.storage.sql;
+    sql.exec("DROP TABLE orchestrator_registry_reservation_receipts");
+    sql.exec(`
+      CREATE TABLE orchestrator_registry_reservation_receipts (
+        admission_id TEXT PRIMARY KEY,
+        task_id TEXT NOT NULL UNIQUE,
+        tenant_id TEXT NOT NULL,
+        project_id TEXT NOT NULL,
+        directory_reservation_json TEXT NOT NULL,
+        directory_reservation_digest TEXT NOT NULL,
+        ledger_claim_receipt_json TEXT NOT NULL,
+        ledger_claim_receipt_digest TEXT NOT NULL,
+        recorded_at INTEGER NOT NULL
+      )
+    `);
+
+    expect(() => instance.ensureSchema())
+      .toThrow(/Registry Reservation receipt integrity check failed/);
+    const status = instance.ping();
+    expect(status.ok).toBe(false);
+    expect(status.storage.registryReservationReceiptIntegrity).toBe(false);
+  });
+});
+
 it("fails readiness when a schema-v33 Registry Reservation append-only trigger is replaced by a no-op", async () => {
   const ledger = ledgerFor("readiness-v33-registry-reservation-weak-trigger");
   await runInDurableObject(ledger, async instance => {

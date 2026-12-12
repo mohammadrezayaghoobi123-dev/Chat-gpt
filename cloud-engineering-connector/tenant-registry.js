@@ -583,6 +583,23 @@ export class TenantRegistry extends DurableObject {
       dispatchEnabled: false,
     };
   }
+  assertTenantRegistryMutationEnvironment(sql, environment) {
+    const integrity = this.inspectIntegritySync();
+    if (!integrity.ready) {
+      throw Object.assign(new Error("Tenant Registry schema is not ready."), {
+        code: "TENANT_REGISTRY_SCHEMA_CORRUPT",
+      });
+    }
+    const storedEnvironment = sql.exec(
+      "SELECT value FROM tenant_registry_metadata WHERE key = 'environment'",
+    ).toArray()[0]?.value;
+    if (storedEnvironment !== environment) {
+      throw Object.assign(new Error("Tenant Registry environment mismatch."), {
+        code: "TENANT_REGISTRY_ENVIRONMENT_MISMATCH",
+      });
+    }
+  }
+
   async sealTaskScope(input = {}) {
     const allowedKeys = new Set(["tenantId", "projectId", "taskId"]);
     const actualKeys = Object.keys(input ?? {});
@@ -775,20 +792,7 @@ export class TenantRegistry extends DurableObject {
     const sql = this.ctx.storage.sql;
     let result;
     this.ctx.storage.transactionSync(() => {
-      const integrity = this.inspectIntegritySync();
-      if (!integrity.ready) {
-        throw Object.assign(new Error("Tenant Registry schema is not ready."), {
-          code: "TENANT_REGISTRY_SCHEMA_CORRUPT",
-        });
-      }
-      const storedEnvironment = sql.exec(
-        "SELECT value FROM tenant_registry_metadata WHERE key = 'environment'",
-      ).toArray()[0]?.value;
-      if (storedEnvironment !== environment) {
-        throw Object.assign(new Error("Tenant Registry environment mismatch."), {
-          code: "TENANT_REGISTRY_ENVIRONMENT_MISMATCH",
-        });
-      }
+      this.assertTenantRegistryMutationEnvironment(sql, environment);
 
       const existingJti = sql.exec(
         "SELECT tenant_id, change_id, request_digest, event_id, result_json " +
@@ -1359,20 +1363,7 @@ export class TenantRegistry extends DurableObject {
     let result;
 
     this.ctx.storage.transactionSync(() => {
-      const integrity = this.inspectIntegritySync();
-      if (!integrity.ready) {
-        throw Object.assign(new Error("Tenant Registry schema is not ready."), {
-          code: "TENANT_REGISTRY_SCHEMA_CORRUPT",
-        });
-      }
-      const storedEnvironment = sql.exec(
-        "SELECT value FROM tenant_registry_metadata WHERE key = 'environment'",
-      ).toArray()[0]?.value;
-      if (storedEnvironment !== environment) {
-        throw Object.assign(new Error("Tenant Registry environment mismatch."), {
-          code: "TENANT_REGISTRY_ENVIRONMENT_MISMATCH",
-        });
-      }
+      this.assertTenantRegistryMutationEnvironment(sql, environment);
 
       const existingJti = sql.exec(
         "SELECT tenant_id, change_id, request_digest, event_id, result_json, operation " +
@@ -1929,20 +1920,7 @@ export class TenantRegistry extends DurableObject {
     }
     let result;
     this.ctx.storage.transactionSync(() => {
-      const integrity = this.inspectIntegritySync();
-      if (!integrity.ready) {
-        throw Object.assign(new Error("Tenant Registry schema is not ready."), {
-          code: "TENANT_REGISTRY_SCHEMA_CORRUPT",
-        });
-      }
-      const storedEnvironment = sql.exec(
-        "SELECT value FROM tenant_registry_metadata WHERE key = 'environment'",
-      ).toArray()[0]?.value;
-      if (storedEnvironment !== environment) {
-        throw Object.assign(new Error("Tenant Registry environment mismatch."), {
-          code: "TENANT_REGISTRY_ENVIRONMENT_MISMATCH",
-        });
-      }
+      this.assertTenantRegistryMutationEnvironment(sql, environment);
       const currentRoot = sql.exec(
         "SELECT * FROM tenant_registry_permit_admissions WHERE tenant_id = ? AND operation_id = ?",
         tenantId, operationId,

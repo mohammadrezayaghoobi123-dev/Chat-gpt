@@ -193,50 +193,19 @@ async function makeFollowUpClaimAssertion(claim, claimRequestId, leaseMs) {
 }
 
 
-async function transitionReservedOutboxForHistoricalRead(stub, claim, transition) {
+async function transitionReservedOutboxForHistoricalRead(stub, claim, deliveryState) {
+  if (!["ACKNOWLEDGED", "UNKNOWN", "OPERATOR_HOLD"].includes(deliveryState)) {
+    throw new Error("Unsupported test lifecycle state.");
+  }
   await runInDurableObject(stub, instance => {
     const sql = instance.ctx.storage.sql;
     sql.exec("DROP TRIGGER tenant_directory_registry_admission_reservations_outbox_fence");
     try {
-      if (transition === "acknowledged") {
-        sql.exec(
-          "UPDATE tenant_directory_registry_operation_outbox " +
-          "SET delivery_state='ACKNOWLEDGED', updated_at=? WHERE outbox_id=?",
-          Date.now(), claim.outboxId,
-        );
-      } else if (transition === "reclaimed") {
-        const updatedAt = claim.claimLeaseUntil + 1;
-        const leaseUntil = updatedAt + 120000;
-        const claimRequestId = "claim-reservation-reclaimed-002";
-        const claimAssertionJti = "claim-jti-reservation-reclaimed-002";
-        sql.exec(
-          "UPDATE tenant_directory_registry_operation_outbox SET " +
-          "delivery_state='LEASED', claim_request_id=?, claim_assertion_jti=?, " +
-          "claim_generation=claim_generation+1, attempt_count=attempt_count+1, " +
-          "lease_until=?, updated_at=? WHERE outbox_id=?",
-          claimRequestId, claimAssertionJti, leaseUntil, updatedAt, claim.outboxId,
-        );
-        sql.exec(
-          "INSERT INTO tenant_directory_registry_operation_claim_events(" +
-          "claim_event_id, outbox_id, operation_id, attempt_number, tenant_id, environment, request_digest, " +
-          "claim_request_id, claim_principal, claim_assertion_jti, claim_generation, lease_until, " +
-          "event_type, created_at, provenance_status" +
-          ") VALUES(?, ?, ?, ?, ?, ?, ?, ?, 'orchestrator-ledger', ?, 2, ?, 'registry.outbox.reclaimed', ?, 'VERIFIED_V16')",
-          "td-registry-claim-event-reclaimed-002",
-          claim.outboxId,
-          claim.operationId,
-          claim.attemptNumber,
-          claim.tenantId,
-          "staging",
-          claim.requestDigest,
-          claimRequestId,
-          claimAssertionJti,
-          leaseUntil,
-          updatedAt,
-        );
-      } else {
-        throw new Error("Unsupported test lifecycle transition.");
-      }
+      sql.exec(
+        "UPDATE tenant_directory_registry_operation_outbox " +
+        "SET delivery_state=?, updated_at=? WHERE outbox_id=?",
+        deliveryState, Date.now(), claim.outboxId,
+      );
     } finally {
       sql.exec(
         "CREATE TRIGGER tenant_directory_registry_admission_reservations_outbox_fence " +
@@ -312,17 +281,17 @@ describe("TenantDirectory Registry admission reservation", () => {
   });
 
 
-  it.each(["acknowledged", "reclaimed"])(
-    "verifies the immutable historical reservation after the Outbox is %s",
-    async transition => {
-      const tenantId = "tenant-registry-reservation-history-" + transition;
+  it.each(["ACKNOWLEDGED", "UNKNOWN", "OPERATOR_HOLD"])(
+    "verifies the immutable historical reservation when Outbox state is %s",
+    async deliveryState => {
+      const tenantId = "tenant-registry-reservation-history-" + deliveryState.toLowerCase();
       const { stub, privateJwk } = await prepareDirectory(tenantId);
       const claim = await prepareClaim(stub, tenantId);
       const assertion = await makeReservationAssertion(privateJwk, claim);
       await reserve(stub, assertion, claim);
       const registryLinkageDigest = await registryLinkageDigestForClaim(claim);
 
-      await transitionReservedOutboxForHistoricalRead(stub, claim, transition);
+      await transitionReservedOutboxForHistoricalRead(stub, claim, deliveryState);
 
       const historical = await stub.getHistoricalRegistryAdmissionReservation({
         admissionId: "admission-reservation-001",

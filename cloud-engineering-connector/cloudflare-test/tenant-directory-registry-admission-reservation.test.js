@@ -550,26 +550,24 @@ describe("TenantDirectory Registry admission reservation", () => {
     );
   });
 
-  it("rejects historical reservation proof when the original claim event assertion JTI is tampered", async () => {
-    await expectHistoricalReservationRejectedAfterMutation(
+  it.each([
+    [
+      "the original claim event assertion JTI",
       "tenant-registry-historical-claim-jti-tamper",
-      (stub, claim) => mutateAppendOnlyRowForTest(
-        stub,
-        "tenant_directory_registry_operation_claim_events",
-        "UPDATE tenant_directory_registry_operation_claim_events SET claim_assertion_jti='attacker' WHERE outbox_id=? AND claim_generation=?",
-        claim.outboxId,
-        claim.claimGeneration,
-      ),
-    );
-  });
-
-  it("rejects a generation-one reservation bound to a reclaimed claim event", async () => {
-    await expectHistoricalReservationRejectedAfterMutation(
+      "UPDATE tenant_directory_registry_operation_claim_events SET claim_assertion_jti='attacker' WHERE outbox_id=? AND claim_generation=?",
+    ],
+    [
+      "a generation-one reservation bound to a reclaimed claim event",
       "tenant-registry-historical-claim-event-type-tamper",
+      "UPDATE tenant_directory_registry_operation_claim_events SET event_type='registry.outbox.reclaimed' WHERE outbox_id=? AND claim_generation=?",
+    ],
+  ])("rejects historical reservation proof when %s is tampered", async (_scenario, tenantId, updateSql) => {
+    await expectHistoricalReservationRejectedAfterMutation(
+      tenantId,
       (stub, claim) => mutateAppendOnlyRowForTest(
         stub,
         "tenant_directory_registry_operation_claim_events",
-        "UPDATE tenant_directory_registry_operation_claim_events SET event_type='registry.outbox.reclaimed' WHERE outbox_id=? AND claim_generation=?",
+        updateSql,
         claim.outboxId,
         claim.claimGeneration,
       ),

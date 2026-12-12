@@ -496,29 +496,122 @@ describe("OrchestratorLedger Registry Claim bridge", () => {
   it("admits a Registry-bound Task only when its signed digest matches the immutable Ledger Claim receipt", async () => {
     const { ledger, harness } = await setupLedger("registry-claim-task-admission-valid");
     const fixture = await makeClaimBoundAdmissionFixture(ledger, harness);
+    const harnessEventId = "td-registry-claim-event-bridge";
     const result = await submitTaskAdmission(ledger, fixture);
     expect(result).toMatchObject({
       created: true,
       admissionReceipt: { registryLinkageDigest: fixture.claims.registryLinkageDigest },
     });
+    expect(harness.reservationCalls).toBe(1);
     const stored = await runInDurableObject(ledger, instance => {
       const sql = instance.ctx.storage.sql;
       const receipt = sql.exec(
         "SELECT registry_linkage_digest FROM orchestrator_task_admission_receipts WHERE admission_id = ?",
         candidateBase.admissionId,
       ).one();
+      const reservation = sql.exec(
+        "SELECT * FROM orchestrator_registry_reservation_receipts WHERE admission_id = ?",
+        candidateBase.admissionId,
+      ).one();
       const outbox = sql.exec(
         "SELECT payload_json FROM orchestrator_outbox_events WHERE task_id = ? AND event_type = 'task.admitted'",
         candidateBase.taskId,
       ).one();
+      expect(reservation).toMatchObject({
+        admission_id: candidateBase.admissionId,
+        tenant_id: candidateBase.tenantId,
+        project_id: candidateBase.projectId,
+        task_id: candidateBase.taskId,
+        registry_linkage_digest: fixture.claims.registryLinkageDigest,
+        claim_event_id: harnessEventId,
+        reservation_assertion_jti: "reservation-jti-ledger-proof-001",
+        reservation_key_id: "reservation-key-ledger-proof-001",
+        reservation_digest: "d".repeat(64),
+      });
+      expect(() => sql.exec(
+        "UPDATE orchestrator_registry_reservation_receipts SET reservation_digest = ? WHERE admission_id = ?",
+        "f".repeat(64), candidateBase.admissionId,
+      )).toThrow();
+      expect(() => sql.exec(
+        "DELETE FROM orchestrator_registry_reservation_receipts WHERE admission_id = ?",
+        candidateBase.admissionId,
+      )).toThrow();
       expect(() => sql.exec(
         "UPDATE orchestrator_task_admission_receipts SET registry_linkage_digest = ? WHERE admission_id = ?",
         "f".repeat(64), candidateBase.admissionId,
       )).toThrow();
-      return { receipt, payload: JSON.parse(outbox.payload_json) };
+      return { receipt, reservation, payload: JSON.parse(outbox.payload_json) };
     });
     expect(stored.receipt.registry_linkage_digest).toBe(fixture.claims.registryLinkageDigest);
     expect(stored.payload.registryLinkageDigest).toBe(fixture.claims.registryLinkageDigest);
+    expect(stored.reservation.claim_event_id).toBe(
+      stored.reservation.claim_event_id,
+    );
+  });
+
+  it("rejects a Directory reservation whose signed scope or original Claim identity differs", async () => {
+    const mutations = [
+      ["tenantId", { tenantId: "tenant-foreign" }],
+      ["projectId", { projectId: "project-foreign" }],
+      ["taskId", { taskId: "task-foreign" }],
+      ["admissionId", { admissionId: "admission-foreign" }],
+      ["operationId", { operationId: "op-" + "9".repeat(64) }],
+      ["outboxId", { outboxId: "outbox-foreign" }],
+      ["attemptNumber", { attemptNumber: 2 }],
+      ["claimGeneration", { claimGeneration: 2 }],
+      ["claimAssertionJti", { claimAssertionJti: "claim-jti-foreign" }],
+      ["claimEventId", { claimEventId: "claim-event-foreign" }],
+      ["claimRequestId", { claimRequestId: "claim-request-foreign" }],
+      ["claimLeaseUntil", { claimLeaseUntil: Date.now() - 1 }],
+      ["registryOperationDigest", { registryOperationDigest: "e".repeat(64) }],
+      ["registryAcceptanceReceiptDigest", { registryAcceptanceReceiptDigest: "e".repeat(64) }],
+      ["registryLinkageDigest", { registryLinkageDigest: "e".repeat(64) }],
+      ["reservationAssertionJti", { reservationAssertionJti: "" }],
+      ["reservationKeyId", { reservationKeyId: "bad key id" }],
+      ["reservationDigest", { reservationDigest: "not-hex" }],
+    ];
+    for (const [label, patch] of mutations) {
+      const { ledger, harness } = await setupLedger("registry-reservation-proof-mismatch-" + label);
+      const fixture = await makeClaimBoundAdmissionFixture(ledger, harness);
+      harness.mutateReservation(patch);
+
+      const result = await submitTaskAdmission(ledger, fixture);
+      expect(result, label).toMatchObject({ created: false, reason: "TASK_ADMISSION_INVALID" });
+      expect(harness.reservationCalls, label).toBe(1);
+      const counts = await runInDurableObject(ledger, instance => ({
+        tasks: Number(instance.ctx.storage.sql.exec("SELECT COUNT(*) AS count FROM orchestrator_tasks").one().count),
+        taskReceipts: Number(instance.ctx.storage.sql.exec("SELECT COUNT(*) AS count FROM orchestrator_task_admission_receipts").one().count),
+        reservationReceipts: Number(instance.ctx.storage.sql.exec(
+          "SELECT COUNT(*) AS count FROM orchestrator_registry_reservation_receipts",
+        ).one().count),
+        consumed: Number(instance.ctx.storage.sql.exec("SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions").one().count),
+        keysetHighWater: Number(instance.ctx.storage.sql.exec(
+          "SELECT COUNT(*) AS count FROM orchestrator_admission_keyset_high_water",
+        ).one().count),
+      }));
+      expect(counts, label).toEqual({
+        tasks: 0, taskReceipts: 0, reservationReceipts: 0, consumed: 0, keysetHighWater: 0,
+      });
+    }
+  });
+
+  it("fails closed on Directory reservation RPC errors and missing TenantDirectory bindings", async () => {
+    const failedRead = await setupLedger(
+      "registry-reservation-proof-read-error", candidateBase, { reservationReadFailure: true },
+    );
+    const failedFixture = await makeClaimBoundAdmissionFixture(failedRead.ledger, failedRead.harness);
+    const failedResult = await submitTaskAdmission(failedRead.ledger, failedFixture);
+    expect(failedResult).toMatchObject({ created: false, reason: "TASK_ADMISSION_INVALID" });
+    expect(failedRead.harness.reservationCalls).toBe(1);
+
+    const missingBinding = await setupLedger("registry-reservation-proof-binding-missing");
+    const missingFixture = await makeClaimBoundAdmissionFixture(missingBinding.ledger, missingBinding.harness);
+    await runInDurableObject(missingBinding.ledger, instance => {
+      delete instance.env.TENANT_DIRECTORY;
+    });
+    const missingResult = await submitTaskAdmission(missingBinding.ledger, missingFixture);
+    expect(missingResult).toMatchObject({ created: false, reason: "TASK_ADMISSION_INVALID" });
+    expect(missingBinding.harness.reservationCalls).toBe(0);
   });
 
   it("fails closed when the verified Directory Registry reservation is missing", async () => {

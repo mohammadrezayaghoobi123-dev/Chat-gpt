@@ -191,3 +191,39 @@ Both implementations use migration version **14** for incompatible storage and t
 - These are branch-local checks only. They do not authorize merge, migration execution, staging, or deployment.
 
 **Gate:** do not begin INT-01B ACK implementation on top of either divergent v14 shape. First converge INT-01A on one canonical schema and run the cross-shape migration/hostile test matrix. ACK remains a delivery-state transition only; it must not imply Task completion or release the Registry Scope Lock.
+
+
+## 11. Superseding integration evidence — 2026-12-12
+
+This addendum supersedes the **current-state conclusion** in Section 9. Section 9 remains a historically accurate description of the older PR #603 source revision it inspected; it must not be used as a statement about the current integration branch.
+
+**Current source inspected:** TenantRegistry Task Scope Seal branch at `9eea256b6e34d862e666b1cb407f61a1047c82e6`.
+
+The current code now contains a Registry-to-Platform-Admission bridge:
+
+- Platform Admission Scheduler still owns the `AdmissionIntentQueue` and is the selected Task-intake path.
+- Scheduler calls the global Ledger's `resolveTaskRegistryAdmissionContext` before issuing admission proofs.
+- Ledger's resolver discovers the matching TenantRegistry admission and calls `claimPendingRegistryAdmissions`.
+- Ledger validates the Directory operation receipt, persists an immutable claim intent, issues the scoped `orchestrator-ledger` assertion for the Registry Outbox claim, verifies the Directory claim context, and persists the exact Registry linkage receipt plus Ledger audit evidence.
+- Scheduler validates the Registry-bound context, obtains the Directory reservation and policy proof, obtains the independent Platform Admission Grant, and calls Ledger `createTask`.
+- The Task-scope seal distinguishes a truly unbound task from a Registry-bound task and prevents late Registry-root attachment.
+
+**Updated architecture classification:**
+
+1. Platform Task Admission option B remains canonical: the independent Platform Admission Signer issues the Platform Grant; OrchestratorLedger remains the sole Task Admission consumer.
+2. The Platform Admission Intent Queue is the Scheduler's task-intake queue.
+3. TenantRegistry's permit-admission Outbox is the Registry-originated operation source and immutable claim-provenance system; it is not a second Task Admission authority.
+4. OrchestratorLedger is the bridge that binds the Registry operation/outbox/attempt/claim evidence to the Task admission. This bridge is visible in source but does not, by itself, prove exactly-once cross-Worker delivery or crash-safe end-to-end behavior.
+
+**Terminal ACK remains unimplemented.** The actual reconciliation caller is TenantRegistry: `tenant-registry.js` calls the global Ledger `getTerminalTaskReceipt`, verifies the exact v2 canonical digest, then reads the tenant-sharded TenantDirectory operation receipt and requires `ACKNOWLEDGED` plus a matching `sourceLedgerReceiptDigest`. The current Directory receipt path still returns a null source Ledger digest; no ACK evidence writer was found. The v17 Outbox reservation fence blocks every update to a reserved Outbox row.
+
+**Trusted Reconciliation Authority A+B+C remains the controlling decision:**
+
+- An independent Authority issues short-lived signed evidence.
+- TenantRegistry may coordinate evidence collection, retries, idempotency, and UNKNOWN/operator-hold reporting, but cannot self-authorize reconciliation or ACK.
+- OrchestratorLedger independently validates issuer/signature, audience, subject, operation, exact Task/prior-generation scope, and Ledger-trusted time; it atomically consumes the one-time JTI and is the sole authorizer for reconciliation, lease reassignment, and terminal ACK/state change.
+- TenantDirectory may apply its local ACK transaction only after consuming exact Ledger-authorized evidence. Registry Outbox claim generation and Ledger Task lease generation remain distinct fencing domains.
+
+The existing `orchestrator-reconciliation-evidence.js` token is specifically scoped to `reconcileExpiredLease`; it is a pattern, not a Registry ACK credential. Registry ACK requires a separately reviewed evidence schema and operation.
+
+**Revised gate:** the Registry-to-Ledger linkage and Scheduler bridge now exist in source, so the earlier "no canonical mapping" finding is no longer current. Do not implement or enable ACK until the Trusted Reconciliation Authority contract is made executable for this exact Registry scope, Ledger's one-time authorization is durably recorded, TenantDirectory's historical reservation verification is separated from current lifecycle verification, and the local ACK transition has RED/GREEN concurrency, replay, rollback, migration, and recovery tests. No Merge, Deploy, staging, or Production mutation is authorized by this addendum.

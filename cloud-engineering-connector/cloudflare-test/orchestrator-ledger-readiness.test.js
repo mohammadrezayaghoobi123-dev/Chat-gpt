@@ -6,6 +6,14 @@ function ledgerFor(name) {
   return env.ORCHESTRATOR_LEDGER.get(env.ORCHESTRATOR_LEDGER.idFromName(name));
 }
 
+function expectRegistryReservationReceiptReady(instance) {
+  expect(instance.ping()).toMatchObject({
+    ok: true,
+    schemaVersion: 33,
+    storage: { registryReservationReceiptIntegrity: true },
+  });
+}
+
 describe("OrchestratorLedger readiness and integrity diagnostics", () => {
   it("keeps deep SQLite integrity scans off the readiness path", async () => {
     const ledger = ledgerFor("readiness-bounded-check");
@@ -444,11 +452,7 @@ it("applies schema v33 Registry Reservation receipts idempotently with exact app
       "ledger_claim_receipt_json", "ledger_claim_receipt_digest", "recorded_at",
     ]);
     expect(triggers).toHaveLength(4);
-    expect(instance.ping()).toMatchObject({
-      ok: true,
-      schemaVersion: 33,
-      storage: { registryReservationReceiptIntegrity: true },
-    });
+    expectRegistryReservationReceiptReady(instance);
   });
 });
 
@@ -478,11 +482,7 @@ it("rolls back the entire schema-v33 Registry Reservation migration when its mar
 
     sql.exec("DROP TRIGGER reject_v33_registry_receipt_marker");
     instance.ensureSchema();
-    expect(instance.ping()).toMatchObject({
-      ok: true,
-      schemaVersion: 33,
-      storage: { registryReservationReceiptIntegrity: true },
-    });
+    expectRegistryReservationReceiptReady(instance);
   });
 });
 

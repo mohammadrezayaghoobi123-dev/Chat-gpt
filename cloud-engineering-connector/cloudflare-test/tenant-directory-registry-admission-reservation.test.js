@@ -254,6 +254,41 @@ describe("TenantDirectory Registry admission reservation", () => {
     expect(row.registry_linkage_digest).toBe(originalDigest);
   });
 
+  it("verifies the immutable reservation proof after an Outbox terminal transition", async () => {
+    const tenantId = "tenant-registry-admission-historical-proof";
+    const { stub, privateJwk } = await prepareDirectory(tenantId);
+    const claim = await prepareClaim(stub, tenantId);
+    const registryLinkageDigest = await registryLinkageDigestForClaim(claim);
+    const assertion = await makeReservationAssertion(privateJwk, claim);
+    await reserve(stub, assertion, claim);
+
+    // Simulate a terminal lifecycle transition from a separately authorized runtime.
+    // The production reservation fence remains enabled outside this test fixture.
+    await runInDurableObject(stub, instance => {
+      instance.ctx.storage.sql.exec(
+        "DROP TRIGGER tenant_directory_registry_admission_reservations_outbox_fence",
+      );
+      instance.ctx.storage.sql.exec(
+        "UPDATE tenant_directory_registry_operation_outbox SET delivery_state='ACKNOWLEDGED', updated_at=? WHERE outbox_id=?",
+        claim.claimLeaseUntil,
+        claim.outboxId,
+      );
+    });
+
+    const proof = await stub.getRegistryAdmissionReservation({
+      admissionId: "admission-reservation-001",
+      tenantId,
+    });
+    expect(proof).toMatchObject({
+      found: true,
+      valid: true,
+      admissionId: "admission-reservation-001",
+      tenantId,
+      registryLinkageDigest,
+      reservationAssertionJti: "reservation-jti-001",
+    });
+  });
+
   it("holds a reserved Outbox in LEASED and requires reconciliation after lease expiry", async () => {
     const tenantId = "tenant-registry-admission-fence";
     const { stub, privateJwk } = await prepareDirectory(tenantId);

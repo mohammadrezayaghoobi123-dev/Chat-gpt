@@ -525,6 +525,30 @@ describe("TenantDirectory Registry admission reservation", () => {
     });
   });
 
+
+  it("rejects historical reservation proof when immutable Outbox identity is tampered", async () => {
+    const tenantId = "tenant-registry-historical-outbox-identity-tamper";
+    const { stub, privateJwk } = await prepareDirectory(tenantId);
+    const claim = await prepareClaim(stub, tenantId);
+    const assertion = await makeReservationAssertion(privateJwk, claim);
+    await reserve(stub, assertion, claim);
+    await mutateAppendOnlyRowForTest(
+      stub,
+      "tenant_directory_registry_operation_outbox",
+      "UPDATE tenant_directory_registry_operation_outbox SET environment='production' WHERE outbox_id=?",
+      claim.outboxId,
+    );
+    const proof = await stub.getHistoricalRegistryAdmissionReservation({
+      admissionId: "admission-reservation-001",
+      tenantId,
+    });
+    expect(proof).toMatchObject({
+      found: true,
+      valid: false,
+      reason: "DIRECTORY_REGISTRY_ADMISSION_RESERVATION_INVALID",
+    });
+  });
+
   it("holds a reserved Outbox in LEASED and requires reconciliation after lease expiry", async () => {
     const tenantId = "tenant-registry-admission-fence";
     const { stub, privateJwk } = await prepareDirectory(tenantId);

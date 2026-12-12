@@ -1146,4 +1146,43 @@ describe("TenantRegistry Task-scope admission seal", () => {
       replayed: false,
     });
   });
+
+  it("linearizes a concurrent permit-root insert and Task-scope seal without allowing a late root", async () => {
+    const tenantId = "tenant-task-seal-concurrent";
+    const stub = env.TENANT_REGISTRY.get(env.TENANT_REGISTRY.idFromName("tenant-registry-task-seal-concurrent"));
+    await setupTenant(stub, tenantId);
+
+    const [reservationResult, sealResult] = await Promise.allSettled([
+      reserve(stub, { tenantId }),
+      stub.sealTaskScope({ tenantId, projectId: "project-001", taskId: "task-001" }),
+    ]);
+    expect(sealResult.status).toBe("fulfilled");
+    const seal = sealResult.value;
+    expect(seal.valid).toBe(true);
+    expect(seal.found).toBe(true);
+
+    if (reservationResult.status === "fulfilled") {
+      expect(seal.state).toBe("REGISTRY_BOUND");
+      expect(seal.operationId).toBe(reservationResult.value.operationId);
+      expect(seal.requestDigest).toBe(requestDigest);
+    } else {
+      expect(seal.state).toBe("UNBOUND_SEALED");
+      expect(reservationResult.reason).toMatchObject({
+        code: "TENANT_REGISTRY_TASK_SCOPE_ALREADY_SEALED",
+      });
+    }
+
+    const stored = await runInDurableObject(stub, instance => ({
+      seals: Number(instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM tenant_registry_task_scope_seals WHERE tenant_id=? AND project_id=? AND task_id=?",
+        tenantId, "project-001", "task-001",
+      ).one().count),
+      roots: Number(instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM tenant_registry_permit_admissions WHERE tenant_id=? AND project_id=? AND task_id=?",
+        tenantId, "project-001", "task-001",
+      ).one().count),
+    }));
+    expect(stored.seals).toBe(1);
+    expect(stored.roots).toBe(seal.state === "REGISTRY_BOUND" ? 1 : 0);
+  });
 });

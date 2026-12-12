@@ -1110,5 +1110,40 @@ describe("TenantRegistry Task-scope admission seal", () => {
       state: "UNBOUND_SEALED",
       replayed: true,
     });
+
+    await runInDurableObject(stub, instance => {
+      const sql = instance.ctx.storage.sql;
+      expect(() => sql.exec(
+        "UPDATE tenant_registry_task_scope_seals SET seal_state='REGISTRY_BOUND' WHERE tenant_id=? AND project_id=? AND task_id=?",
+        tenantId, "project-001", "task-001",
+      )).toThrow();
+      expect(() => sql.exec(
+        "DELETE FROM tenant_registry_task_scope_seals WHERE tenant_id=? AND project_id=? AND task_id=?",
+        tenantId, "project-001", "task-001",
+      )).toThrow();
+    });
+  });
+
+  it("seals an existing admission root as Registry-bound instead of downgrading it to unbound", async () => {
+    const tenantId = "tenant-task-seal-bound-root";
+    const stub = env.TENANT_REGISTRY.get(env.TENANT_REGISTRY.idFromName("tenant-registry-task-seal-bound-root"));
+    await setupTenant(stub, tenantId);
+    const reservation = await reserve(stub, { tenantId });
+    const sealed = await stub.sealTaskScope({
+      tenantId,
+      projectId: "project-001",
+      taskId: "task-001",
+    });
+    expect(sealed).toMatchObject({
+      found: true,
+      valid: true,
+      state: "REGISTRY_BOUND",
+      tenantId,
+      projectId: "project-001",
+      taskId: "task-001",
+      operationId: reservation.operationId,
+      requestDigest,
+      replayed: false,
+    });
   });
 });

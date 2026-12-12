@@ -3123,11 +3123,13 @@ export class TenantDirectory extends DurableObject {
 
     let publicKeys;
     let keyStatus;
-    let verifiedAssertion;
+    let verifiedHistoricalAssertion;
     try {
       publicKeys = JSON.parse(this.env?.TENANT_DIRECTORY_REGISTRY_ADMISSION_RESERVATION_PUBLIC_KEYS ?? "");
       keyStatus = JSON.parse(this.env?.TENANT_DIRECTORY_REGISTRY_ADMISSION_RESERVATION_KEY_STATUS ?? "");
-      verifiedAssertion = await verifyHistoricalRegistryAdmissionReservationAssertion(
+      // Historical evidence may use a retained verify-only key, but only when
+      // both the signed iat and persisted reservedAt precede verifyOnlyUntil.
+      verifiedHistoricalAssertion = await verifyHistoricalRegistryAdmissionReservationAssertion(
         row.reservation_assertion,
         publicKeys,
         keyStatus,
@@ -3154,8 +3156,8 @@ export class TenantDirectory extends DurableObject {
     } catch {
       return { found: true, valid: false, reason: "DIRECTORY_REGISTRY_ADMISSION_ASSERTION_INVALID" };
     }
-    if (verifiedAssertion.jti !== row.reservation_assertion_jti ||
-        verifiedAssertion.keyId !== row.reservation_key_id) {
+    if (verifiedHistoricalAssertion.jti !== row.reservation_assertion_jti ||
+        verifiedHistoricalAssertion.keyId !== row.reservation_key_id) {
       return { found: true, valid: false, reason: "DIRECTORY_REGISTRY_ADMISSION_ASSERTION_INVALID" };
     }
 
@@ -3234,14 +3236,16 @@ export class TenantDirectory extends DurableObject {
     ).toArray()[0] ?? null;
     let publicKeys;
     let keyStatus;
-    let verifiedAssertion;
+    let verifiedLiveAssertion;
     try {
       if (!reservationRow || typeof reservationRow.reservation_assertion !== "string") {
         throw fail("TENANT_DIRECTORY_REGISTRY_ADMISSION_ASSERTION_INVALID", "Stored live Registry reservation assertion is missing.");
       }
       publicKeys = JSON.parse(this.env?.TENANT_DIRECTORY_REGISTRY_ADMISSION_RESERVATION_PUBLIC_KEYS ?? "");
       keyStatus = JSON.parse(this.env?.TENANT_DIRECTORY_REGISTRY_ADMISSION_RESERVATION_KEY_STATUS ?? "");
-      verifiedAssertion = await verifyRegistryAdmissionReservationAssertion(
+      // This is the live admission policy: re-check with the active-key-only
+      // verifier after the historical proof and current Outbox checks pass.
+      verifiedLiveAssertion = await verifyRegistryAdmissionReservationAssertion(
         reservationRow.reservation_assertion,
         publicKeys,
         keyStatus,
@@ -3268,8 +3272,8 @@ export class TenantDirectory extends DurableObject {
     } catch {
       return { found: true, valid: false, reason: "DIRECTORY_REGISTRY_ADMISSION_ASSERTION_INVALID" };
     }
-    if (verifiedAssertion.jti !== historical.reservationAssertionJti ||
-        verifiedAssertion.keyId !== historical.reservationKeyId) {
+    if (verifiedLiveAssertion.jti !== historical.reservationAssertionJti ||
+        verifiedLiveAssertion.keyId !== historical.reservationKeyId) {
       return { found: true, valid: false, reason: "DIRECTORY_REGISTRY_ADMISSION_ASSERTION_INVALID" };
     }
     return historical;

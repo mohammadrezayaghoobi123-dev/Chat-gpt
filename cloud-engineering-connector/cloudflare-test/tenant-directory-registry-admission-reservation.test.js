@@ -107,10 +107,10 @@ async function prepareClaim(stub, tenantId, leaseMs = 120_000) {
       accepted.outboxId,
     ).toArray()[0];
     const event = instance.ctx.storage.sql.exec(
-      "SELECT event_id FROM tenant_directory_registry_operation_claim_events WHERE outbox_id=? AND claim_generation=?",
+      "SELECT claim_event_id FROM tenant_directory_registry_operation_claim_events WHERE outbox_id=? AND claim_generation=?",
       accepted.outboxId, claim.claimGeneration,
     ).toArray()[0];
-    return { claimAssertionJti: outbox.claim_assertion_jti, claimEventId: event.event_id };
+    return { claimAssertionJti: outbox.claim_assertion_jti, claimEventId: event.claim_event_id };
   });
   return {
     tenantId, projectId: operationPayload.projectId, taskId: operationPayload.taskId,

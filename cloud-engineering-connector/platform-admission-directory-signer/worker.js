@@ -19,7 +19,7 @@ const EXPECTED_KEYS = Object.freeze([
   "projectId", "resourceDigest", "taskDigest", "taskId", "tenantId",
 ]);
 const REGISTRY_POLICY_RESERVATION_KEYS = Object.freeze([
-  "admissionId", "attemptNumber", "claimAssertionJti", "claimGeneration", "claimLeaseUntil",
+  "admissionId", "attemptNumber", "claimAssertionJti", "claimEventId", "claimGeneration", "claimLeaseUntil",
   "claimPrincipal", "claimRequestId", "environment", "found", "linkageVersion",
   "operationId", "outboxId", "projectId", "registryAcceptanceReceiptDigest",
   "registryLinkageDigest", "registryOperationDigest", "reservationAssertionJti", "reservationDigest",
@@ -274,6 +274,7 @@ function registryFailure(status, code, message) {
 function hasVerifiedRegistryReservationProofIdentity(reservation, nowMs, requireLiveClaimLease = true) {
   return isRecord(reservation) &&
     IDENTIFIER.test(reservation.reservationAssertionJti ?? "") &&
+    IDENTIFIER.test(reservation.claimEventId ?? "") &&
     KEY_ID.test(reservation.reservationKeyId ?? "") &&
     SHA256.test(reservation.reservationDigest ?? "") &&
     Number.isSafeInteger(reservation.reservedAt) && reservation.reservedAt > 0 &&

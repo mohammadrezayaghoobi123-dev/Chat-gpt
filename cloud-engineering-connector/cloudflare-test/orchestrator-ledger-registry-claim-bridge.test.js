@@ -747,9 +747,45 @@ describe("OrchestratorLedger Registry Claim bridge", () => {
       claimEventId: "td-registry-claim-event-bridge",
       linkageDigest: fixture.claims.registryLinkageDigest,
     });
-    expect(stored.directory_reservation_digest).toMatch(/^[a-f0-9]{64}$/);
-    expect(stored.ledger_claim_receipt_digest).toMatch(/^[a-f0-9]{64}$/);
+    expect(stored.directory_reservation_digest).toBe(await sha256Canonical(directoryProof));
+    expect(stored.ledger_claim_receipt_digest).toBe(await sha256Canonical(claimProof));
     expect(stored.recorded_at).toBeGreaterThan(0);
+  });
+
+  it("rolls back Task, Admission, Claim Candidate, Outbox and assertion consumption when the durable Registry receipt insert fails", async () => {
+    const { ledger } = await setupLedger("registry-reservation-proof-atomic-rollback");
+    const fixture = await makeClaimBoundAdmissionFixture(ledger);
+    await runInDurableObject(ledger, instance => {
+      instance.ctx.storage.sql.exec(`
+        CREATE TRIGGER test_reject_registry_reservation_receipt
+        BEFORE INSERT ON orchestrator_registry_reservation_receipts
+        BEGIN SELECT RAISE(ABORT, 'INJECTED_REGISTRY_RECEIPT_WRITE_FAILURE'); END
+      `);
+    });
+
+    await expect(submitTaskAdmission(ledger, fixture)).rejects.toThrow(/INJECTED_REGISTRY_RECEIPT_WRITE_FAILURE/);
+    const counts = await runInDurableObject(ledger, instance => {
+      const sql = instance.ctx.storage.sql;
+      return {
+        tasks: tableCount(instance, "orchestrator_tasks"),
+        admissionReceipts: tableCount(instance, "orchestrator_task_admission_receipts"),
+        registryReservationReceipts: tableCount(instance, "orchestrator_registry_reservation_receipts"),
+        claimCandidates: tableCount(instance, "orchestrator_claim_candidates"),
+        outboxEvents: tableCount(instance, "orchestrator_outbox_events"),
+        consumedAssertions: Number(sql.exec(
+          "SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions WHERE subject=?",
+          "orchestrator-scheduler",
+        ).one().count),
+      };
+    });
+    expect(counts).toEqual({
+      tasks: 0,
+      admissionReceipts: 0,
+      registryReservationReceipts: 0,
+      claimCandidates: 0,
+      outboxEvents: 0,
+      consumedAssertions: 0,
+    });
   });
 
   it.each([
@@ -846,8 +882,9 @@ describe("OrchestratorLedger Registry Claim bridge", () => {
     const counts = await runInDurableObject(ledger, instance => ({
       tasks: tableCount(instance, "orchestrator_tasks"),
       receipts: tableCount(instance, "orchestrator_task_admission_receipts"),
+      registryReservationReceipts: tableCount(instance, "orchestrator_registry_reservation_receipts"),
     }));
-    expect(counts).toEqual({ tasks: 1, receipts: 1 });
+    expect(counts).toEqual({ tasks: 1, receipts: 1, registryReservationReceipts: 1 });
   });
 
   it("rejects a Registry-bound Task when no Ledger Claim receipt exists", async () => {

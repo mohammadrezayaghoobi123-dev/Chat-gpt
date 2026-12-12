@@ -3937,6 +3937,7 @@ export class OrchestratorLedger extends DurableObject {
     let preflightNowMs;
     let registryReservationLeaseUntil = null;
     let registryReservationReceipt = null;
+    let registryReservationReplayProof = null;
     try {
       const decoded = decodeTaskAdmissionGrantClaims(admissionGrant);
       admissionKeyId = decoded.keyId;
@@ -4115,6 +4116,52 @@ export class OrchestratorLedger extends DurableObject {
           ledgerClaimReceiptJson,
           ledgerClaimReceiptDigest: await sha256Canonical(ledgerClaimProof),
         };
+
+        // A replay must return the original immutable proof, not compare it
+        // byte-for-byte with a fresh Directory observation whose lease/time
+        // fields may legitimately have advanced. Verify the persisted bytes,
+        // digest and stable authority bindings before entering the commit
+        // transaction; the table's append-only triggers prevent later changes.
+        const existingRegistryReceipt = registrySql.exec(
+          "SELECT * FROM orchestrator_registry_reservation_receipts WHERE admission_id=? AND task_id=?",
+          verifiedAdmission.admissionId, normalizedTask.taskId,
+        ).toArray()[0] ?? null;
+        if (existingRegistryReceipt) {
+          let storedDirectoryProof;
+          let storedClaimProof;
+          try {
+            storedDirectoryProof = JSON.parse(existingRegistryReceipt.directory_reservation_json);
+            storedClaimProof = JSON.parse(existingRegistryReceipt.ledger_claim_receipt_json);
+          } catch {
+            throw fail("Persisted Registry Reservation proof JSON is malformed.", "LEDGER_SCHEMA_CORRUPT");
+          }
+          const storedDirectoryDigest = await sha256Canonical(storedDirectoryProof);
+          const storedClaimDigest = await sha256Canonical(storedClaimProof);
+          if (storedDirectoryDigest !== existingRegistryReceipt.directory_reservation_digest ||
+              storedClaimDigest !== existingRegistryReceipt.ledger_claim_receipt_digest ||
+              storedDirectoryProof.admissionId !== verifiedAdmission.admissionId ||
+              storedDirectoryProof.taskId !== normalizedTask.taskId ||
+              storedDirectoryProof.tenantId !== normalizedTask.tenantId ||
+              storedDirectoryProof.projectId !== normalizedTask.projectId ||
+              storedDirectoryProof.registryLinkageDigest !== verifiedAdmission.registryLinkageDigest ||
+              storedDirectoryProof.reservationAssertionJti !== directoryReservation.reservationAssertionJti ||
+              storedDirectoryProof.reservationKeyId !== directoryReservation.reservationKeyId ||
+              storedClaimProof.admissionId !== verifiedAdmission.admissionId ||
+              storedClaimProof.taskId !== normalizedTask.taskId ||
+              storedClaimProof.tenantId !== normalizedTask.tenantId ||
+              storedClaimProof.projectId !== normalizedTask.projectId ||
+              storedClaimProof.linkageDigest !== verifiedAdmission.registryLinkageDigest ||
+              existingRegistryReceipt.tenant_id !== normalizedTask.tenantId ||
+              existingRegistryReceipt.project_id !== normalizedTask.projectId) {
+            throw fail("Persisted Registry Reservation proof failed digest or stable-identity verification.", "LEDGER_SCHEMA_CORRUPT");
+          }
+          registryReservationReplayProof = {
+            directoryReservationJson: existingRegistryReceipt.directory_reservation_json,
+            directoryReservationDigest: existingRegistryReceipt.directory_reservation_digest,
+            ledgerClaimReceiptJson: existingRegistryReceipt.ledger_claim_receipt_json,
+            ledgerClaimReceiptDigest: existingRegistryReceipt.ledger_claim_receipt_digest,
+          };
+        }
       }
       // Advance durable trust state only after the Grant's signature and all
       // caller-bound claims and Registry Claim provenance have been verified.
@@ -4208,10 +4255,6 @@ export class OrchestratorLedger extends DurableObject {
         scopedIdempotencyKey, normalizedTask.tenantId, normalizedTask.projectId,
       ).toArray()[0];
       if (existing) {
-        const consumedReplayNowMs = consumeWorkerAssertion(sql, verifiedAssertion, effectiveNowMs);
-        if (consumedReplayNowMs === null) {
-          return { created: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
-        }
         if (existing.input_hash !== inputHash || existing.task_id !== normalizedTask.taskId) {
           return { created: false, conflict: true, reason: "IDEMPOTENCY_CONFLICT" };
         }
@@ -4227,11 +4270,11 @@ export class OrchestratorLedger extends DurableObject {
           verifiedAdmission.admissionId,
         ).toArray()[0] ?? null;
         if (verifiedAdmission.registryLinkageDigest !== undefined) {
-          if (!registryReservationReceipt || !registryReservationRow ||
-              registryReservationRow.directory_reservation_json !== registryReservationReceipt.directoryReservationJson ||
-              registryReservationRow.directory_reservation_digest !== registryReservationReceipt.directoryReservationDigest ||
-              registryReservationRow.ledger_claim_receipt_json !== registryReservationReceipt.ledgerClaimReceiptJson ||
-              registryReservationRow.ledger_claim_receipt_digest !== registryReservationReceipt.ledgerClaimReceiptDigest) {
+          if (!registryReservationReplayProof || !registryReservationRow ||
+              registryReservationRow.directory_reservation_json !== registryReservationReplayProof.directoryReservationJson ||
+              registryReservationRow.directory_reservation_digest !== registryReservationReplayProof.directoryReservationDigest ||
+              registryReservationRow.ledger_claim_receipt_json !== registryReservationReplayProof.ledgerClaimReceiptJson ||
+              registryReservationRow.ledger_claim_receipt_digest !== registryReservationReplayProof.ledgerClaimReceiptDigest) {
             return { created: false, conflict: true, reason: "TASK_ADMISSION_REGISTRY_RESERVATION_RECEIPT_MISMATCH" };
           }
         } else if (registryReservationRow) {
@@ -4258,11 +4301,23 @@ export class OrchestratorLedger extends DurableObject {
         if (!outboxRow) {
           return { created: false, reason: "TASK_ADMISSION_OUTBOX_MISSING" };
         }
+        const consumedReplayNowMs = consumeWorkerAssertion(sql, verifiedAssertion, effectiveNowMs);
+        if (consumedReplayNowMs === null) {
+          return { created: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
+        }
         return {
           created: false,
           replay: true,
           task: taskFromRow(existing),
           admissionReceipt: taskAdmissionReceiptFromRow(receiptRow),
+          ...(registryReservationReplayProof ? {
+            registryReservationReceipt: {
+              directoryReservation: JSON.parse(registryReservationReplayProof.directoryReservationJson),
+              directoryReservationDigest: registryReservationReplayProof.directoryReservationDigest,
+              ledgerClaimReceipt: JSON.parse(registryReservationReplayProof.ledgerClaimReceiptJson),
+              ledgerClaimReceiptDigest: registryReservationReplayProof.ledgerClaimReceiptDigest,
+            },
+          } : {}),
           outbox: { enqueued: false, replay: true, event: outboxFromRow(outboxRow) },
         };
       }

@@ -15,6 +15,11 @@ function encodeBase64Url(bytes) {
   return btoa(binary).replace(/=/g, "").replace(/\+/g, "-").replace(/\//g, "_");
 }
 
+async function sha256RawHex(value) {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
+  return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+}
+
 async function prepareDirectory(tenantId) {
   const stub = env.TENANT_DIRECTORY.get(env.TENANT_DIRECTORY.idFromName(tenantId));
   const registryKeys = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
@@ -205,6 +210,19 @@ describe("TenantDirectory Registry admission reservation", () => {
       reserved: true, replay: true, admissionId: "admission-reservation-001",
       registryLinkageDigest,
     });
+
+    const verifiedReservation = await stub.getRegistryAdmissionReservation({
+      admissionId: "admission-reservation-001",
+      tenantId,
+    });
+    expect(verifiedReservation).toMatchObject({
+      found: true,
+      valid: true,
+      reservationAssertionJti: "reservation-jti-001",
+      reservationKeyId: keyId,
+      reservationDigest: await sha256RawHex(assertion),
+    });
+    expect(verifiedReservation).not.toHaveProperty("reservationAssertion");
     const state = await runInDurableObject(stub, instance => ({
       count: Number(instance.ctx.storage.sql.exec(
         "SELECT COUNT(*) AS count FROM tenant_directory_registry_admission_reservations WHERE admission_id=?",

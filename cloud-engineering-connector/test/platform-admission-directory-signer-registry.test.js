@@ -16,6 +16,11 @@ function encodeBase64Url(bytes) {
   return Buffer.from(bytes).toString("base64url");
 }
 
+async function sha256RawHex(value) {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
+  return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+}
+
 async function makeFixture({
   expiredLease = false, contextValid = true, receiptTamper = false, reserveFailure = false,
   expectedDigestOverride,
@@ -245,7 +250,10 @@ async function makeFixture({
         registryLinkageDigest: claims.registryLinkageDigest,
         claimRequestId: context.claimRequestId, claimPrincipal: "orchestrator-ledger",
         claimGeneration: context.claimGeneration, claimAssertionJti: context.claimAssertionJti,
-        claimLeaseUntil: context.claimLeaseUntil, reservationKeyId: reservationKid, reservedAt: Date.now(),
+        claimLeaseUntil: context.claimLeaseUntil, reservationAssertionJti: claims.jti,
+        reservationKeyId: reservationKid,
+        reservationDigest: await sha256RawHex(input.assertion),
+        reservedAt: Date.now(),
       };
       return {
         reserved: true,
@@ -310,6 +318,10 @@ async function makeFixture({
     acceptanceReceiptDigest,
     registryLinkageDigest,
     expectedRegistryLinkageDigest: expected.registryLinkageDigest,
+    tamperPersistedReservation(overrides) {
+      if (!persistedReservation) throw new Error("No persisted reservation is available to tamper.");
+      persistedReservation = { ...persistedReservation, ...overrides };
+    },
   };
 }
 
@@ -348,6 +360,18 @@ test("keeps exact reservation replay idempotent while reissuing a short-lived as
   const replay = await post(fixture);
   assert.equal(replay.status, 201);
   assert.equal((await replay.json()).replay, true);
+  assert.equal(fixture.calls().reservationCalls, 1);
+});
+
+test("rejects exact reservation replay when the persisted proof digest is malformed", async () => {
+  const fixture = await makeFixture();
+  const first = await post(fixture);
+  assert.equal(first.status, 201);
+  fixture.tamperPersistedReservation({ reservationDigest: "not-hex" });
+
+  const replay = await post(fixture);
+  assert.equal(replay.status, 409);
+  assert.equal((await replay.json()).error.code, "REGISTRY_ADMISSION_RESERVATION_CONFLICT");
   assert.equal(fixture.calls().reservationCalls, 1);
 });
 

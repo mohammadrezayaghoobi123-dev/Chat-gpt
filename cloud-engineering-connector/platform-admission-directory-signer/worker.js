@@ -22,7 +22,8 @@ const REGISTRY_POLICY_RESERVATION_KEYS = Object.freeze([
   "admissionId", "attemptNumber", "claimAssertionJti", "claimGeneration", "claimLeaseUntil",
   "claimPrincipal", "claimRequestId", "environment", "found", "linkageVersion",
   "operationId", "outboxId", "projectId", "registryAcceptanceReceiptDigest",
-  "registryLinkageDigest", "registryOperationDigest", "reservationKeyId", "reservedAt", "taskId", "tenantId", "valid",
+  "registryLinkageDigest", "registryOperationDigest", "reservationAssertionJti", "reservationDigest",
+  "reservationKeyId", "reservedAt", "taskId", "tenantId", "valid",
 ]);
 
 function validateExpected(expected) {
@@ -167,7 +168,8 @@ async function authorizeAndSign(body, env) {
         reservation.projectId !== body.expected.projectId ||
         reservation.taskId !== body.expected.taskId ||
         reservation.environment !== env.TENANT_REGISTRY_ENVIRONMENT ||
-        reservation.registryLinkageDigest !== body.expected.registryLinkageDigest) {
+        reservation.registryLinkageDigest !== body.expected.registryLinkageDigest ||
+        !hasVerifiedRegistryReservationProofIdentity(reservation, nowMs)) {
       throw Object.assign(new Error("A matching durable Registry reservation is required before Directory policy issuance."), {
         status: 409, code: "REGISTRY_ADMISSION_RESERVATION_REQUIRED",
       });
@@ -268,6 +270,17 @@ function hasExactKeys(value, keys) {
 }
 function registryFailure(status, code, message) {
   return Object.assign(new Error(message), { status, code });
+}
+function hasVerifiedRegistryReservationProofIdentity(reservation, nowMs, requireLiveClaimLease = true) {
+  return isRecord(reservation) &&
+    IDENTIFIER.test(reservation.reservationAssertionJti ?? "") &&
+    KEY_ID.test(reservation.reservationKeyId ?? "") &&
+    SHA256.test(reservation.reservationDigest ?? "") &&
+    Number.isSafeInteger(reservation.reservedAt) && reservation.reservedAt > 0 &&
+    reservation.reservedAt <= nowMs + 5000 &&
+    Number.isSafeInteger(reservation.claimLeaseUntil) &&
+    (!requireLiveClaimLease || reservation.claimLeaseUntil > nowMs) &&
+    reservation.reservedAt <= reservation.claimLeaseUntil;
 }
 function validateRegistryReservationBody(body) {
   if (!hasExactKeys(body, ["expected", "registryAdmission", "schedulerAssertion"]) ||
@@ -452,7 +465,8 @@ async function reserveRegistryAdmission(body, env) {
         existingReservation.outboxId !== requested.outboxId ||
         existingReservation.attemptNumber !== requested.attemptNumber ||
         existingReservation.registryOperationDigest !== requested.requestDigest ||
-        existingReservation.registryLinkageDigest !== expected.registryLinkageDigest) {
+        existingReservation.registryLinkageDigest !== expected.registryLinkageDigest ||
+        !hasVerifiedRegistryReservationProofIdentity(existingReservation, nowMs, false)) {
       throw registryFailure(409, "REGISTRY_ADMISSION_RESERVATION_CONFLICT", "An existing durable Registry reservation does not match this exact task admission.");
     }
     return {

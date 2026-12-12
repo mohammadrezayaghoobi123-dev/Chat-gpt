@@ -4,6 +4,7 @@ import {
   createRegistryAdmissionReservationAssertion,
   verifyRegistryAdmissionReservationAssertion,
 } from "../identity/registry-admission-reservation-assertion.js";
+import * as reservationAssertionModule from "../identity/registry-admission-reservation-assertion.js";
 
 async function fixture() {
   const pair = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
@@ -115,3 +116,81 @@ test("rejects extension claims rather than signing an ambiguous protocol version
     error => error.code === "REGISTRY_ADMISSION_RESERVATION_ASSERTION_REJECTED",
   );
 });
+
+test("historical verification accepts a valid assertion signed before a key became verify-only", async () => {
+  const value = await fixture();
+  const reservedAt = value.claims.iat * 1000 + 1000;
+  const keyStatus = {
+    "reservation-key-01": {
+      status: "verify_only",
+      verifyOnlyUntil: value.claims.iat * 1000 + 5000,
+    },
+  };
+  assert.equal(
+    typeof reservationAssertionModule.verifyHistoricalRegistryAdmissionReservationAssertion,
+    "function",
+  );
+  const verified = await reservationAssertionModule.verifyHistoricalRegistryAdmissionReservationAssertion(
+    value.assertion,
+    { "reservation-key-01": value.publicJwk },
+    keyStatus,
+    value.expected,
+    reservedAt,
+  );
+  assert.equal(verified.jti, value.claims.jti);
+  assert.equal(verified.keyId, "reservation-key-01");
+});
+
+test("historical verification rejects assertions outside the verify-only interval and revoked keys", async () => {
+  const value = await fixture();
+  const reservedAt = value.claims.iat * 1000 + 1000;
+  const verifyOnlyExpiredBeforeReservation = {
+    "reservation-key-01": {
+      status: "verify_only",
+      verifyOnlyUntil: reservedAt - 1,
+    },
+  };
+  const verifyHistorical = reservationAssertionModule.verifyHistoricalRegistryAdmissionReservationAssertion;
+  assert.equal(typeof verifyHistorical, "function");
+  await assert.rejects(
+    verifyHistorical(
+      value.assertion,
+      { "reservation-key-01": value.publicJwk },
+      verifyOnlyExpiredBeforeReservation,
+      value.expected,
+      reservedAt,
+    ),
+    error => error.code === "REGISTRY_ADMISSION_RESERVATION_ASSERTION_REJECTED",
+  );
+  await assert.rejects(
+    verifyHistorical(
+      value.assertion,
+      { "reservation-key-01": value.publicJwk },
+      { "reservation-key-01": { status: "revoked", revokedAt: reservedAt + 1 } },
+      value.expected,
+      reservedAt,
+    ),
+    error => error.code === "REGISTRY_ADMISSION_RESERVATION_ASSERTION_REJECTED",
+  );
+});
+
+test("live verification remains active-key-only after historical verification is introduced", async () => {
+  const value = await fixture();
+  const reservedAt = value.claims.iat * 1000 + 1000;
+  await assert.rejects(
+    verifyRegistryAdmissionReservationAssertion(
+      value.assertion,
+      { "reservation-key-01": value.publicJwk },
+      {
+        "reservation-key-01": {
+          status: "verify_only",
+          verifyOnlyUntil: value.claims.iat * 1000 + 5000,
+        },
+      },
+      value.expected,
+      reservedAt,
+    ),
+    error => error.code === "REGISTRY_ADMISSION_RESERVATION_ASSERTION_REJECTED",
+  );
+});
+

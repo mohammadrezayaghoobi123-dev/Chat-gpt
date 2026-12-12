@@ -1072,3 +1072,43 @@ describe("TenantRegistry permit admission fence", () => {
   });
 
 });
+
+
+describe("TenantRegistry Task-scope admission seal", () => {
+  it("persists an unbound seal and rejects a late permit root for the same Task scope", async () => {
+    const tenantId = "tenant-task-seal-late-root";
+    const stub = env.TENANT_REGISTRY.get(env.TENANT_REGISTRY.idFromName("tenant-registry-task-seal-late-root"));
+    await setupTenant(stub, tenantId);
+
+    const sealed = await stub.sealTaskScope({
+      tenantId,
+      projectId: "project-001",
+      taskId: "task-001",
+    });
+    expect(sealed).toMatchObject({
+      found: true,
+      valid: true,
+      state: "UNBOUND_SEALED",
+      tenantId,
+      projectId: "project-001",
+      taskId: "task-001",
+      replayed: false,
+    });
+
+    await expect(reserve(stub, { tenantId })).rejects.toMatchObject({
+      code: "TENANT_REGISTRY_TASK_SCOPE_ALREADY_SEALED",
+    });
+
+    const replay = await stub.sealTaskScope({
+      tenantId,
+      projectId: "project-001",
+      taskId: "task-001",
+    });
+    expect(replay).toMatchObject({
+      found: true,
+      valid: true,
+      state: "UNBOUND_SEALED",
+      replayed: true,
+    });
+  });
+});

@@ -641,11 +641,20 @@ describe("TenantDirectory Registry admission reservation", () => {
     const assertion = await makeReservationAssertion(privateJwk, claim);
     await reserve(stub, assertion, claim);
     await new Promise(resolve => setTimeout(resolve, 1100));
-    const persistedReservation = await stub.getRegistryAdmissionReservation({
+    const liveReservation = await stub.getRegistryAdmissionReservation({
       admissionId: "admission-reservation-001",
       tenantId,
     });
-    expect(persistedReservation).toMatchObject({
+    expect(liveReservation).toMatchObject({
+      found: true,
+      valid: false,
+      reason: "DIRECTORY_REGISTRY_ADMISSION_RESERVATION_EXPIRED",
+    });
+    const historicalReservation = await stub.getHistoricalRegistryAdmissionReservation({
+      admissionId: "admission-reservation-001",
+      tenantId,
+    });
+    expect(historicalReservation).toMatchObject({
       found: true,
       valid: true,
       admissionId: "admission-reservation-001",

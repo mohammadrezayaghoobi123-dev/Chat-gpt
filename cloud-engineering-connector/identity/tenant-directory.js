@@ -4,7 +4,10 @@ import { verifyWorkerAssertion } from "../orchestrator-worker-identity.js";
 import { canonicalJson, sha256Canonical } from "../orchestrator-protocol.js";
 import { createTenantDirectorySignerAssertion } from "./tenant-directory-signer-assertion.js";
 import { createMembershipRevocationTransitionAssertion } from "../orchestrator-authorization-transition.js";
-import { verifyRegistryAdmissionReservationAssertion } from "./registry-admission-reservation-assertion.js";
+import {
+  verifyHistoricalRegistryAdmissionReservationAssertion,
+  verifyRegistryAdmissionReservationAssertion,
+} from "./registry-admission-reservation-assertion.js";
 import { applyNullableUniqueColumnMigration } from "../sqlite-migration-helpers.js";
 
 const IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
@@ -3120,11 +3123,13 @@ export class TenantDirectory extends DurableObject {
 
     let publicKeys;
     let keyStatus;
-    let verifiedAssertion;
+    let verifiedHistoricalAssertion;
     try {
       publicKeys = JSON.parse(this.env?.TENANT_DIRECTORY_REGISTRY_ADMISSION_RESERVATION_PUBLIC_KEYS ?? "");
       keyStatus = JSON.parse(this.env?.TENANT_DIRECTORY_REGISTRY_ADMISSION_RESERVATION_KEY_STATUS ?? "");
-      verifiedAssertion = await verifyRegistryAdmissionReservationAssertion(
+      // Historical evidence may use a retained verify-only key, but only when
+      // both the signed iat and persisted reservedAt precede verifyOnlyUntil.
+      verifiedHistoricalAssertion = await verifyHistoricalRegistryAdmissionReservationAssertion(
         row.reservation_assertion,
         publicKeys,
         keyStatus,
@@ -3151,8 +3156,8 @@ export class TenantDirectory extends DurableObject {
     } catch {
       return { found: true, valid: false, reason: "DIRECTORY_REGISTRY_ADMISSION_ASSERTION_INVALID" };
     }
-    if (verifiedAssertion.jti !== row.reservation_assertion_jti ||
-        verifiedAssertion.keyId !== row.reservation_key_id) {
+    if (verifiedHistoricalAssertion.jti !== row.reservation_assertion_jti ||
+        verifiedHistoricalAssertion.keyId !== row.reservation_key_id) {
       return { found: true, valid: false, reason: "DIRECTORY_REGISTRY_ADMISSION_ASSERTION_INVALID" };
     }
 
@@ -3219,6 +3224,57 @@ export class TenantDirectory extends DurableObject {
         acceptance.projectId !== historical.projectId ||
         acceptance.taskId !== historical.taskId) {
       return { found: true, valid: false, reason: "DIRECTORY_REGISTRY_ADMISSION_ACCEPTANCE_INVALID" };
+    }
+
+    // Historical proof may accept a non-revoked verify-only key for evidence
+    // created within its recorded verification interval. The live admission
+    // reader deliberately retains the original active-key-only policy.
+    const reservationRow = sql.exec(
+      "SELECT reservation_assertion FROM tenant_directory_registry_admission_reservations " +
+        "WHERE admission_id=? AND tenant_id=?",
+      historical.admissionId, historical.tenantId,
+    ).toArray()[0] ?? null;
+    let publicKeys;
+    let keyStatus;
+    let verifiedLiveAssertion;
+    try {
+      if (!reservationRow || typeof reservationRow.reservation_assertion !== "string") {
+        throw fail("TENANT_DIRECTORY_REGISTRY_ADMISSION_ASSERTION_INVALID", "Stored live Registry reservation assertion is missing.");
+      }
+      publicKeys = JSON.parse(this.env?.TENANT_DIRECTORY_REGISTRY_ADMISSION_RESERVATION_PUBLIC_KEYS ?? "");
+      keyStatus = JSON.parse(this.env?.TENANT_DIRECTORY_REGISTRY_ADMISSION_RESERVATION_KEY_STATUS ?? "");
+      // This is the live admission policy: re-check with the active-key-only
+      // verifier after the historical proof and current Outbox checks pass.
+      verifiedLiveAssertion = await verifyRegistryAdmissionReservationAssertion(
+        reservationRow.reservation_assertion,
+        publicKeys,
+        keyStatus,
+        {
+          admissionId: historical.admissionId,
+          tenantId: historical.tenantId,
+          projectId: historical.projectId,
+          taskId: historical.taskId,
+          environment: historical.environment,
+          operationId: historical.operationId,
+          outboxId: historical.outboxId,
+          attemptNumber: historical.attemptNumber,
+          registryOperationDigest: historical.registryOperationDigest,
+          registryAcceptanceReceiptDigest: historical.registryAcceptanceReceiptDigest,
+          registryLinkageDigest: historical.registryLinkageDigest,
+          claimRequestId: historical.claimRequestId,
+          claimPrincipal: historical.claimPrincipal,
+          claimGeneration: historical.claimGeneration,
+          claimAssertionJti: historical.claimAssertionJti,
+          claimLeaseUntil: historical.claimLeaseUntil,
+        },
+        historical.reservedAt,
+      );
+    } catch {
+      return { found: true, valid: false, reason: "DIRECTORY_REGISTRY_ADMISSION_ASSERTION_INVALID" };
+    }
+    if (verifiedLiveAssertion.jti !== historical.reservationAssertionJti ||
+        verifiedLiveAssertion.keyId !== historical.reservationKeyId) {
+      return { found: true, valid: false, reason: "DIRECTORY_REGISTRY_ADMISSION_ASSERTION_INVALID" };
     }
     return historical;
   }

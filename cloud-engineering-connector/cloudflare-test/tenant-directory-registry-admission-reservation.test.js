@@ -586,6 +586,20 @@ describe("TenantDirectory Registry admission reservation", () => {
       reason: "REGISTRY_OUTBOX_RECONCILIATION_REQUIRED",
       claimGeneration: 1,
     });
+    const ackOutcome = await runInDurableObject(stub, instance => {
+      try {
+        instance.ctx.storage.sql.exec(
+          "UPDATE tenant_directory_registry_operation_outbox SET delivery_state='ACKNOWLEDGED', updated_at=? WHERE outbox_id=?",
+          claim.claimLeaseUntil + 1,
+          claim.outboxId,
+        );
+        return { blocked: false };
+      } catch (error) {
+        return { blocked: true, message: String(error?.message ?? error) };
+      }
+    });
+    expect(ackOutcome.blocked).toBe(true);
+    expect(ackOutcome.message).toContain("TENANT_DIRECTORY_REGISTRY_ADMISSION_RESERVED");
     const outcome = await runInDurableObject(stub, instance => {
       try {
         instance.ctx.storage.sql.exec(

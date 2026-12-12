@@ -229,6 +229,23 @@ function hasExpectedRegistryReservationReceiptTriggers(sql) {
   return hasExpectedTriggerDefinitions(sql, REGISTRY_RESERVATION_RECEIPT_TRIGGER_DEFINITIONS);
 }
 
+function hasExpectedRegistryReservationReceiptTable(sql) {
+  const definition = sql.exec(
+    "SELECT sql FROM sqlite_master WHERE type='table' AND name='orchestrator_registry_reservation_receipts'",
+  ).toArray()[0]?.sql;
+  if (typeof definition !== "string") return false;
+  const normalized = definition.replace(/\\s+/g, " ").toLowerCase();
+  return [
+    "admission_id text primary key references orchestrator_task_admission_receipts(admission_id) on delete restrict",
+    "task_id text not null unique references orchestrator_tasks(task_id) on delete restrict",
+    "directory_reservation_json text not null check(json_valid(directory_reservation_json))",
+    "directory_reservation_digest text not null check(length(directory_reservation_digest)=64 and directory_reservation_digest not glob '*[^0-9a-f]*')",
+    "ledger_claim_receipt_json text not null check(json_valid(ledger_claim_receipt_json))",
+    "ledger_claim_receipt_digest text not null check(length(ledger_claim_receipt_digest)=64 and ledger_claim_receipt_digest not glob '*[^0-9a-f]*')",
+    "recorded_at integer not null check(recorded_at > 0)",
+  ].every(fragment => normalized.includes(fragment));
+}
+
 function hasExpectedReconciliationIndex(sql) {
   const row = sql.exec(
     "SELECT sql FROM sqlite_master WHERE type='index' AND name='orchestrator_execution_leases_by_scope_expiry_task'",
@@ -2619,6 +2636,7 @@ export class OrchestratorLedger extends DurableObject {
         "ledger_claim_receipt_json", "ledger_claim_receipt_digest", "recorded_at",
       ];
       if (expectedColumns.some(column => !columns.has(column)) ||
+          !hasExpectedRegistryReservationReceiptTable(sql) ||
           !hasExpectedRegistryReservationReceiptTriggers(sql)) {
         throw fail(
           "Ledger schema version 33 Registry Reservation receipt integrity check failed.",
@@ -3493,6 +3511,7 @@ export class OrchestratorLedger extends DurableObject {
       "directory_reservation_json", "directory_reservation_digest",
       "ledger_claim_receipt_json", "ledger_claim_receipt_digest", "recorded_at",
     ].every(column => registryReservationReceiptColumns.has(column)) &&
+      hasExpectedRegistryReservationReceiptTable(sql) &&
       hasExpectedRegistryReservationReceiptTriggers(sql);
     const membershipFenceTriggers = sql.exec(
       "SELECT name FROM sqlite_master WHERE type='trigger' AND name IN (" +

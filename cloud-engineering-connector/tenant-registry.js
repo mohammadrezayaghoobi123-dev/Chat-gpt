@@ -668,8 +668,9 @@ export class TenantRegistry extends DurableObject {
           tenantId, scope.operationType, scope.schedulerNamespace,
         ).toArray()[0] ?? null;
         const resolution = loadPermitAdmissionResolution(sql, root, scope);
-        if ((lock && (lock.operation_id !== root.operation_id || lock.environment !== environment || resolution)) ||
-            (!lock && !resolution)) {
+        const ownsExactLock = lock?.operation_id === root.operation_id &&
+          lock.environment === environment;
+        if ((resolution && ownsExactLock) || (!resolution && !ownsExactLock)) {
           throw Object.assign(new Error("Tenant Registry Task-scope root has neither an exact active Scope Lock nor a verified terminal resolution."), {
             code: "TENANT_REGISTRY_STATE_CORRUPT",
           });

@@ -114,6 +114,7 @@ async function makeFixture({
             claimPrincipal: "orchestrator-ledger",
             claimGeneration: 1,
             claimAssertionJti: "claim-jti-directory-signer",
+            claimEventId: "claim-event-directory-signer-001",
             claimLeaseUntil: nowMs + 60000,
             registryLinkageDigest: reservationLinkageDigest,
             reservationKeyId: "reservation-key-01",

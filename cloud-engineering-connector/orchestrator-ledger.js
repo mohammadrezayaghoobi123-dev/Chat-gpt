@@ -3615,6 +3615,7 @@ export class OrchestratorLedger extends DurableObject {
       "orchestrator_admission_keyset_high_water",
       "orchestrator_registry_claim_intents",
       "orchestrator_registry_claim_receipts",
+      "orchestrator_registry_reservation_receipts",
     ].every(name => tableNames.has(name));
     const reconciliationIndexOk = hasExpectedReconciliationIndex(this.ctx.storage.sql);
     const admissionKeysetIntegrity =
@@ -3627,6 +3628,15 @@ export class OrchestratorLedger extends DurableObject {
     const registryClaimAuditIntegrity = [
       "audit_event_id", "audit_event_hash", "linkage_json", "linkage_digest",
     ].every(column => registryClaimReceiptColumns.has(column));
+    const registryReservationReceiptColumns = new Set(
+      sql.exec("PRAGMA table_info(orchestrator_registry_reservation_receipts)")
+        .toArray().map(column => column.name),
+    );
+    const registryReservationReceiptIntegrity = [
+      "claim_event_id", "reservation_assertion_jti", "reservation_key_id",
+      "reservation_digest", "reserved_at", "observed_at",
+    ].every(column => registryReservationReceiptColumns.has(column)) &&
+      hasExpectedRegistryReservationReceiptTriggers(sql);
     const taskAdmissionReceiptColumns = new Set(
       sql.exec("PRAGMA table_info(orchestrator_task_admission_receipts)")
         .toArray().map(column => column.name),
@@ -3677,8 +3687,9 @@ export class OrchestratorLedger extends DurableObject {
         admissionKeysetIntegrity && completionReviewChallengeNonce && completionReviewReceipts &&
         membershipFenceIntegrity && leaseRenewalReceiptIntegrity &&
         provisionalCompletionAuthorizationIntegrity && reviewerProvenanceIntegrity &&
-        registryClaimIntegrity && registryClaimAuditIntegrity && taskAdmissionReceiptIntegrity,
-      schemaVersion: 32,
+        registryClaimIntegrity && registryClaimAuditIntegrity && taskAdmissionReceiptIntegrity &&
+        registryReservationReceiptIntegrity,
+      schemaVersion: 33,
       storage: {
         requiredTables: requiredTablesOk,
         completionReviewLeases,
@@ -3696,6 +3707,7 @@ export class OrchestratorLedger extends DurableObject {
         registryClaimIntegrity,
         registryClaimAuditIntegrity,
         taskAdmissionReceiptIntegrity,
+        registryReservationReceiptIntegrity,
       },
     };
   }

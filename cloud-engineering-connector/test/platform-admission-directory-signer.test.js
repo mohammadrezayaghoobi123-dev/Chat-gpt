@@ -11,7 +11,7 @@ function encodeBase64Url(bytes) {
 async function makeFixture({
   denied = false, stale = false, registryLinkageDigest,
   reservationValid = true, reservationDigest = registryLinkageDigest,
-  includeReservationProofIdentity = false,
+  includeReservationProofIdentity = true,
 } = {}) {
   const nowMs = Date.now();
   const now = Math.floor(nowMs / 1000);

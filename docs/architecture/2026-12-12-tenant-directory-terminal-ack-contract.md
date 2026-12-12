@@ -1,0 +1,164 @@
+# TenantDirectory Terminal Receipt and ACK Contract
+
+**Status:** Design contract; implementation is intentionally not included in this change.  
+**Parent:** TenantRegistry Task Scope Seal PR #667 at `f44909221039784575b42130cba0a093b899753a`.  
+**Safety:** No merge, deploy, staging smoke, production mutation, reservation re-issuance, or key rotation is authorized by this document.
+
+## 1. Objective
+
+Define a verifiable, replay-safe transition from a Registry Outbox claim to a Directory acknowledgement of an authoritative Ledger terminal-task receipt. The transition must preserve the original Ed25519 admission reservation and its original claim provenance. Lease expiry is not authority to mint a replacement reservation or to release an immutable Task Scope Seal.
+
+## 2. Existing invariants that must remain true
+
+1. The admission reservation is immutable and remains the original reservation for its `admissionId`.
+2. The reservation is bound to the original `tenantId`, `projectId`, `taskId`, `environment`, `operationId`, `outboxId`, attempt, request digest, acceptance receipt digest, claim request ID, claim principal, claim generation, claim assertion JTI, lease deadline, reservation assertion JTI, and reservation key ID.
+3. Claim events and registry operation evidence remain append-only.
+4. The current Outbox row is mutable lifecycle state. It is not a substitute for the immutable original claim event.
+5. The Ledger is authoritative for terminal task state and its terminal receipt. Scheduler-supplied terminal claims are untrusted input and cannot independently authorize ACK.
+6. A lease deadline expiring does not invalidate cryptographic evidence that was validly issued at reservation time; it also does not authorize a new reservation.
+7. Tenant/project/task/environment/operation scope must be checked on every boundary. Cross-tenant or cross-project substitution fails closed.
+8. Task Scope Seals are never automatically removed or downgraded by ACK, lease expiry, retry, or claim reclaim.
+
+## 3. Critical defect to resolve before implementation
+
+At the parent revision, `getRegistryAdmissionReservation()` validates the immutable reservation against mutable current Outbox fields and requires `delivery_state === 'LEASED'`. It also requires the operation receipt's current outbox state to be `LEASED`.
+
+This couples the reservation's historical validity to the current lifecycle state. It makes a valid ACK transition incompatible with later reservation reads, and it risks invalidating the original reservation after a claim lifecycle change even when the original claim event is still present and verifiable.
+
+Implementation must split validation into two independently named checks:
+
+- **Historical reservation verification:** validate the persisted reservation, signature, immutable operation/acceptance evidence, and the exact immutable claim event for the reservation's original generation and JTI.
+- **Current lifecycle verification:** validate the current Outbox state and any allowed transition independently. This check must not rewrite or redefine the original reservation.
+
+Do not simply relax `LEASED` to include every state. Each state must be justified by a verified transition record.
+
+## 4. Proposed append-only ACK evidence
+
+Introduce a dedicated ACK evidence table (exact SQL name to be finalized against the current schema conventions), with one immutable row per `admissionId`. Minimum canonical fields:
+
+- `ackId`
+- `admissionId`
+- `tenantId`, `projectId`, `taskId`, `environment`
+- `operationId`, `outboxId`, `attemptNumber`
+- `requestDigest`, `registryAcceptanceReceiptDigest`
+- `claimRequestId`, `claimPrincipal`, `claimGeneration`, `claimAssertionJti`, `claimLeaseUntil`
+- `reservationAssertionJti`, `reservationKeyId`, `reservationDigest`
+- `ledgerTerminalReceiptDigest`, `ledgerTerminalState`
+- `acknowledgedAt`, `ackCanonicalDigest`, `ackVersion`
+
+Required database properties:
+
+- Unique key on `admissionId` and unique key on `ackId`.
+- Append-only UPDATE/DELETE rejection and duplicate-insert rejection.
+- A transaction guard requiring the referenced reservation and original claim event to exist and match exactly.
+- A transaction guard permitting only the specified source Outbox state(s) and the single `LEASED -> ACKNOWLEDGED` transition.
+- A transaction guard preventing a second, different ACK for the same admission.
+- No trigger or application path may mutate the original reservation or original claim event.
+
+Do not add nullable or synthetic values to make legacy rows appear acknowledged. Legacy records without sufficient immutable provenance remain non-acknowledgeable and require an explicit reconciliation path.
+
+## 5. Authoritative Ledger terminal receipt binding
+
+TenantDirectory must obtain terminal evidence through an authenticated Ledger-to-Directory boundary. The Ledger receipt must be fetched/verified from the Ledger authoritative API (the existing `getTerminalTaskReceipt` path is the starting point); a caller-provided receipt object or Scheduler assertion alone is insufficient.
+
+Before ACK, verify at minimum:
+
+- Receipt signature/authentication and canonical digest using the existing Ledger trust contract.
+- Exact equality of `admissionId`, `tenantId`, `projectId`, `taskId`, and `operationId` where present in the authoritative receipt.
+- The terminal state is from the explicit Ledger terminal-state allowlist; nonterminal, unknown, missing, or contradictory states fail closed.
+- The receipt digest is computed over canonical authoritative receipt bytes/fields, not caller serialization.
+- The terminal receipt binds to the same original request digest and admission context; do not infer binding from task ID alone.
+- The Directory ACK records the verified Ledger receipt digest and terminal state.
+
+If the current Ledger receipt does not expose all required binding fields, extend the Ledger contract first; do not weaken Directory verification or manufacture missing values.
+
+## 6. Atomic state transition
+
+The only intended lifecycle transition in this stage is:
+
+`LEASED -> ACKNOWLEDGED`
+
+Within one Durable Object storage transaction:
+
+1. Re-read the current Outbox, immutable reservation, original claim event, acceptance evidence, and any existing ACK row.
+2. Verify the original reservation against its original immutable claim event, not against a later claim generation.
+3. Verify the current Outbox scope and state.
+4. Verify the authenticated authoritative Ledger terminal receipt and its canonical digest.
+5. If no ACK exists, insert exactly one append-only ACK row and transition the Outbox to `ACKNOWLEDGED` with an append-only lifecycle event, in the same transaction.
+6. Re-read all affected rows and assert that the ACK, event, and Outbox state are mutually consistent before commit.
+7. If an identical ACK already exists, return an idempotent replay result without changing any row.
+8. If an ACK exists with different canonical evidence, fail closed with a stable conflict code; never overwrite it.
+
+A concurrent ACK race must serialize through the same Durable Object transaction domain. Exactly one canonical ACK may win.
+
+## 7. Lease expiry and claim recovery
+
+Lease expiry is not itself an ACK, rejection, cancellation, or reservation replacement event.
+
+- A terminal receipt may be acknowledged after the original lease deadline only if the existing Registry lifecycle rules still authorize the exact original reservation and the authoritative Ledger receipt proves terminal completion for that same admission.
+- If the current Outbox is in a reconciliation/hold state after expiry, ACK must not silently bypass that state. A separately specified, auditable reconciliation transition is required.
+- Claim reclaim must not mutate or replace the original admission reservation. The original claim event remains verifiable by its original generation and JTI.
+- A later claim generation cannot be substituted into the original reservation's binding.
+- Never issue a new Ed25519 reservation merely because the lease expired or the original claimant is unavailable.
+
+## 8. Required regression and adversarial tests
+
+The implementation PR must include deterministic tests for:
+
+1. Valid terminal receipt produces one ACK and one `LEASED -> ACKNOWLEDGED` transition atomically.
+2. Byte-identical ACK replay is idempotent and returns the original ACK identity/digest.
+3. Same admission with different receipt digest or terminal state is rejected.
+4. Two concurrent ACK attempts produce exactly one immutable ACK.
+5. ACK transaction failure/crash simulation leaves neither partial ACK nor partial Outbox transition.
+6. Crash after commit followed by replay returns the committed ACK.
+7. Wrong tenant, project, task, environment, operation, admission, request digest, or outbox ID is rejected.
+8. Forged, unsigned, noncanonical, stale, nonterminal, or contradictory Ledger receipt is rejected.
+9. Scheduler-provided terminal claims without authoritative Ledger verification are rejected.
+10. Original claim generation/JTI is verified from the immutable original claim event even if a later lifecycle event exists.
+11. Lease expiry alone cannot mint a new reservation or create ACK evidence.
+12. Reclaim/claim-generation mismatch cannot replace the original reservation's claim identity.
+13. Existing ACK cannot be rewritten, deleted, or replaced.
+14. Legacy rows missing original claim provenance cannot be silently upgraded to ACK.
+15. Tenant Scope Seal remains immutable and intact after ACK and after failed ACK attempts.
+16. Migration from every supported predecessor schema is transactional, restart-safe, and verifies trigger/index definitions and row invariants.
+
+Tests must capture a red result for the targeted regression before the implementation change and a green result after it. The test run must execute in CI on the exact resulting head.
+
+## 9. Observability and stable error semantics
+
+Use stable machine-readable error codes for at least:
+
+- `DIRECTORY_TERMINAL_RECEIPT_UNAVAILABLE`
+- `DIRECTORY_TERMINAL_RECEIPT_INVALID`
+- `DIRECTORY_TERMINAL_RECEIPT_SCOPE_MISMATCH`
+- `DIRECTORY_ADMISSION_RESERVATION_INVALID`
+- `DIRECTORY_ORIGINAL_CLAIM_PROVENANCE_INVALID`
+- `DIRECTORY_ACK_CONFLICT`
+- `DIRECTORY_ACK_STATE_TRANSITION_INVALID`
+- `DIRECTORY_ACK_STORAGE_INTEGRITY_FAILURE`
+
+Logs must not expose private keys, raw assertions, or sensitive receipt payloads. Emit only stable identifiers, state transitions, and canonical digests needed for audit correlation.
+
+## 10. Implementation sequence and release gates
+
+1. Inspect the exact TenantDirectory schema version, migration chain, outbox transition guards, reservation verifier, Ledger receipt API, Wrangler bindings, and existing tests at the implementation base.
+2. Add failing tests for historical reservation validation and ACK transition/replay before implementation.
+3. Implement historical reservation verification as a narrowly scoped change; run its targeted tests.
+4. Add the append-only ACK schema migration and atomic state transition; run migration, replay, concurrency, and crash-recovery tests.
+5. Add authenticated Ledger receipt binding and negative tests for untrusted Scheduler input.
+6. Run the full connector CI, secret scan, SonarQube Quality Gate, and hostile review on the exact head.
+7. Verify cross-component contract compatibility across Backend, Ledger, TenantDirectory, MCP Hub, Scheduler, and Dashboard. A green single-package CI is not system-level integration evidence.
+8. Keep all PRs Draft and unmerged until all evidence and unresolved findings are reviewed. No deploy or staging/production smoke is part of this design-only stage.
+
+## 11. Explicit unresolved decisions
+
+These must be resolved from source evidence before code is written:
+
+- Exact Ledger API authentication mechanism and whether Directory can call the authoritative Ledger receipt method without a circular dependency.
+- Exact terminal-state allowlist and whether all terminal states should be ACKable or only successful completion.
+- Existing outbox event schema and the correct event aggregate revision semantics for ACK.
+- Whether ACK is permitted from an expired-but-still-`LEASED` row, or only after a separately evidenced reconciliation state. No implicit policy is assumed here.
+- How legacy reservations with incomplete claim provenance are handled without inventing evidence.
+- Exact migration predecessor versions and compatibility requirements for deployed Durable Objects.
+
+**Acceptance rule:** If any of these decisions cannot be answered from current source and tests, implementation must stop at that boundary and report the evidence gap. Do not fill gaps with assumptions.

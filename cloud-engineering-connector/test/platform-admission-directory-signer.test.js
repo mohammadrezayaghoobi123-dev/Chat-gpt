@@ -10,7 +10,9 @@ function encodeBase64Url(bytes) {
 
 async function makeFixture({
   denied = false, stale = false, registryLinkageDigest,
-  reservationValid = true, reservationDigest = registryLinkageDigest,
+  reservationValid = true, reservationLinkageDigest = registryLinkageDigest,
+  reservationProofDigest = "7".repeat(64),
+  reservationProofJti = "reservation-jti-directory-signer-001",
   includeReservationProofIdentity = true,
 } = {}) {
   const nowMs = Date.now();
@@ -113,12 +115,12 @@ async function makeFixture({
             claimGeneration: 1,
             claimAssertionJti: "claim-jti-directory-signer",
             claimLeaseUntil: nowMs + 60000,
-            registryLinkageDigest: reservationDigest,
+            registryLinkageDigest: reservationLinkageDigest,
             reservationKeyId: "reservation-key-01",
             reservedAt: nowMs - 1000,
             ...(includeReservationProofIdentity ? {
-              reservationAssertionJti: "reservation-jti-directory-signer-001",
-              reservationDigest: "7".repeat(64),
+              reservationAssertionJti: reservationProofJti,
+              reservationDigest: reservationProofDigest,
             } : {}),
           };
         },
@@ -228,7 +230,7 @@ test("does not expose a public route or accept an alternate method", async () =>
 });
 
 
-test("accepts verified Registry reservation proof identity and assertion digest from TenantDirectory", async () => {
+test("issues Registry-bound receipt when Directory reservation includes proof metadata", async () => {
   const registryLinkageDigest = "e".repeat(64);
   const fixture = await makeFixture({
     registryLinkageDigest,
@@ -238,6 +240,28 @@ test("accepts verified Registry reservation proof identity and assertion digest 
   assert.equal(response.status, 201);
   const body = await response.json();
   assert.equal(body.registryLinkageDigest, registryLinkageDigest);
+  assert.deepEqual(fixture.getCalls(), { membershipReads: 1, policyReads: 1, reservationReads: 1 });
+});
+
+test("rejects Registry policy issuance when durable reservation proof identity is missing", async () => {
+  const fixture = await makeFixture({
+    registryLinkageDigest: "e".repeat(64),
+    includeReservationProofIdentity: false,
+  });
+  const response = await post(fixture.body, fixture.env);
+  assert.equal(response.status, 409);
+  assert.equal((await response.json()).error.code, "REGISTRY_ADMISSION_RESERVATION_REQUIRED");
+  assert.deepEqual(fixture.getCalls(), { membershipReads: 1, policyReads: 1, reservationReads: 1 });
+});
+
+test("rejects Registry policy issuance when the raw assertion digest is malformed", async () => {
+  const fixture = await makeFixture({
+    registryLinkageDigest: "e".repeat(64),
+    reservationProofDigest: "not-hex",
+  });
+  const response = await post(fixture.body, fixture.env);
+  assert.equal(response.status, 409);
+  assert.equal((await response.json()).error.code, "REGISTRY_ADMISSION_RESERVATION_REQUIRED");
   assert.deepEqual(fixture.getCalls(), { membershipReads: 1, policyReads: 1, reservationReads: 1 });
 });
 
@@ -256,7 +280,7 @@ test("requires a matching durable Registry reservation before issuing a Registry
 test("rejects Directory policy issuance when the durable Registry reservation digest differs", async () => {
   const fixture = await makeFixture({
     registryLinkageDigest: "e".repeat(64),
-    reservationDigest: "f".repeat(64),
+    reservationLinkageDigest: "f".repeat(64),
   });
   const response = await post(fixture.body, fixture.env);
   assert.equal(response.status, 409);

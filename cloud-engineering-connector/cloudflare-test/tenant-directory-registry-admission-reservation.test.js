@@ -3,6 +3,7 @@ import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { canonicalJson, sha256Canonical } from "../orchestrator-protocol.js";
 import { createRegistryAdmissionReservationAssertion } from "../identity/registry-admission-reservation-assertion.js";
+import { createTenantDirectoryAdapters } from "../identity/tenant-directory-adapter.js";
 import { createAgentWorkerAssertion } from "../orchestrator-worker-identity.js";
 
 const keyId = "registryA";
@@ -192,6 +193,82 @@ async function makeFollowUpClaimAssertion(claim, claimRequestId, leaseMs) {
   });
 }
 
+
+async function transitionReservedOutboxForHistoricalRead(stub, claim, transition) {
+  if (!["ACKNOWLEDGED", "reclaimed"].includes(transition)) {
+    throw new Error("Unsupported test lifecycle transition.");
+  }
+  await runInDurableObject(stub, instance => {
+    const sql = instance.ctx.storage.sql;
+    const triggerNames = [
+      "tenant_directory_registry_admission_reservations_outbox_fence",
+      ...(transition === "reclaimed" ? ["tenant_directory_registry_operation_outbox_update_guard"] : []),
+    ];
+    const triggerDefinitions = sql.exec(
+      "SELECT name, sql FROM sqlite_master WHERE type='trigger' AND name IN (" +
+      triggerNames.map(() => "?").join(",") + ")",
+      ...triggerNames,
+    ).toArray();
+    if (triggerDefinitions.length !== triggerNames.length ||
+        triggerDefinitions.some(trigger => !triggerNames.includes(trigger.name) || typeof trigger.sql !== "string")) {
+      throw new Error("The exact Registry Outbox lifecycle guards were not found.");
+    }
+    try {
+      for (const triggerName of triggerNames) {
+        sql.exec("DROP TRIGGER " + triggerName);
+      }
+      if (transition === "ACKNOWLEDGED") {
+        sql.exec(
+          "UPDATE tenant_directory_registry_operation_outbox " +
+          "SET delivery_state='ACKNOWLEDGED', updated_at=? WHERE outbox_id=?",
+          Date.now(), claim.outboxId,
+        );
+      } else {
+        // Test-only future-lifecycle fixture: schema v17 currently prevents
+        // reclaim after reservation. Remove the exact update guard only while
+        // constructing a generation-2 row and its append-only Reclaim event.
+        const updatedAt = claim.claimLeaseUntil + 1;
+        const leaseUntil = updatedAt + 120000;
+        const claimRequestId = "claim-reservation-reclaimed-002";
+        const claimAssertionJti = "claim-jti-reservation-reclaimed-002";
+        sql.exec(
+          "UPDATE tenant_directory_registry_operation_outbox SET " +
+          "delivery_state='LEASED', claim_request_id=?, claim_assertion_jti=?, " +
+          "claim_generation=claim_generation+1, attempt_count=attempt_count+1, " +
+          "lease_until=?, updated_at=? WHERE outbox_id=?",
+          claimRequestId, claimAssertionJti, leaseUntil, updatedAt, claim.outboxId,
+        );
+        sql.exec(
+          "INSERT INTO tenant_directory_registry_operation_claim_events(" +
+          "claim_event_id, outbox_id, operation_id, attempt_number, tenant_id, environment, request_digest, " +
+          "claim_request_id, claim_principal, claim_assertion_jti, claim_generation, lease_until, " +
+          "event_type, created_at, provenance_status" +
+          ") VALUES(?, ?, ?, ?, ?, ?, ?, ?, 'orchestrator-ledger', ?, 2, ?, 'registry.outbox.reclaimed', ?, 'VERIFIED_V16')",
+          "td-registry-claim-event-reclaimed-002",
+          claim.outboxId,
+          claim.operationId,
+          claim.attemptNumber,
+          claim.tenantId,
+          "staging",
+          claim.requestDigest,
+          claimRequestId,
+          claimAssertionJti,
+          leaseUntil,
+          updatedAt,
+        );
+      }
+    } finally {
+      // Restore the exact schema-owned SQL definitions captured above, even
+      // when a partial drop or the simulated lifecycle update fails.
+      for (const trigger of triggerDefinitions) {
+        sql.exec("DROP TRIGGER IF EXISTS " + trigger.name);
+        sql.exec(trigger.sql);
+      }
+    }
+    expect(instance.ping()).toMatchObject({ ok: true, schemaVersion: 17 });
+  });
+}
+
 describe("TenantDirectory Registry admission reservation", () => {
   it("pins the exact claim tuple and makes identical reservation replay idempotent", async () => {
     const tenantId = "tenant-registry-admission-reservation";
@@ -253,6 +330,49 @@ describe("TenantDirectory Registry admission reservation", () => {
     ).toArray()[0]);
     expect(row.registry_linkage_digest).toBe(originalDigest);
   });
+
+
+  it.each(["ACKNOWLEDGED", "reclaimed"])(
+    "verifies the immutable historical reservation after Outbox transition %s",
+    async transition => {
+      const tenantId = "tenant-registry-reservation-history-" + transition.toLowerCase();
+      const { stub, privateJwk } = await prepareDirectory(tenantId);
+      const claim = await prepareClaim(stub, tenantId);
+      const assertion = await makeReservationAssertion(privateJwk, claim);
+      await reserve(stub, assertion, claim);
+      const registryLinkageDigest = await registryLinkageDigestForClaim(claim);
+
+      await transitionReservedOutboxForHistoricalRead(stub, claim, transition);
+
+      const directory = createTenantDirectoryAdapters(env.TENANT_DIRECTORY, tenantId);
+      const historical = await directory.registryAdmissionStore.getHistoricalReservation({
+        admissionId: "admission-reservation-001",
+        tenantId,
+      });
+      expect(historical).toMatchObject({
+        found: true,
+        valid: true,
+        admissionId: "admission-reservation-001",
+        tenantId,
+        operationId: claim.operationId,
+        outboxId: claim.outboxId,
+        claimGeneration: claim.claimGeneration,
+        claimAssertionJti: claim.claimAssertionJti,
+        claimLeaseUntil: claim.claimLeaseUntil,
+        registryLinkageDigest,
+        reservationAssertionJti: "reservation-jti-001",
+        reservationKeyId: keyId,
+        reservationDigest: await sha256RawHex(assertion),
+      });
+      expect(historical).not.toHaveProperty("reservationAssertion");
+
+      const current = await stub.getRegistryAdmissionReservation({
+        admissionId: "admission-reservation-001",
+        tenantId,
+      });
+      expect(current).toMatchObject({ found: true, valid: false });
+    },
+  );
 
   it("holds a reserved Outbox in LEASED and requires reconciliation after lease expiry", async () => {
     const tenantId = "tenant-registry-admission-fence";

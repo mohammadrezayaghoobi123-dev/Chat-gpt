@@ -242,17 +242,27 @@ describe("TenantDirectory Registry admission reservation", () => {
     await reserve(stub, assertion, claim);
 
     await runInDurableObject(stub, instance => {
-      instance.ctx.storage.sql.exec(
-        "DROP TRIGGER tenant_directory_registry_operation_outbox_update_guard",
-      );
-      instance.ctx.storage.sql.exec(
-        "DROP TRIGGER tenant_directory_registry_admission_reservations_outbox_fence",
-      );
-      instance.ctx.storage.sql.exec(
+      const sql = instance.ctx.storage.sql;
+      const triggerNames = [
+        "tenant_directory_registry_operation_outbox_update_guard",
+        "tenant_directory_registry_admission_reservations_outbox_fence",
+      ];
+      const triggerSql = sql.exec(
+        "SELECT name, sql FROM sqlite_master WHERE type='trigger' AND name IN (?, ?)",
+        ...triggerNames,
+      ).toArray();
+      if (triggerSql.length !== triggerNames.length) {
+        throw new Error("Expected Outbox lifecycle guards were not installed.");
+      }
+      for (const name of triggerNames) {
+        sql.exec("DROP TRIGGER " + name);
+      }
+      sql.exec(
         "UPDATE tenant_directory_registry_operation_outbox SET delivery_state='ACKNOWLEDGED', updated_at=? WHERE outbox_id=?",
         Date.now(),
         claim.outboxId,
       );
+      for (const trigger of triggerSql) sql.exec(trigger.sql);
     });
 
     const historical = await stub.getRegistryAdmissionReservationProof({

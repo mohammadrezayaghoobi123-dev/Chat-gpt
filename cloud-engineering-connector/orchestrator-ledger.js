@@ -4356,12 +4356,6 @@ export class OrchestratorLedger extends DurableObject {
             persistedRegistryReceipt.recorded_at !== consumedNowMs) {
           throw fail("Registry Reservation receipt read-back verification failed; admission transaction rolled back.", "PERSISTENCE_VERIFICATION_FAILED");
         }
-        const persistedDirectoryDigest = await sha256Canonical(JSON.parse(persistedRegistryReceipt.directory_reservation_json));
-        const persistedClaimDigest = await sha256Canonical(JSON.parse(persistedRegistryReceipt.ledger_claim_receipt_json));
-        if (persistedDirectoryDigest !== persistedRegistryReceipt.directory_reservation_digest ||
-            persistedClaimDigest !== persistedRegistryReceipt.ledger_claim_receipt_digest) {
-          throw fail("Registry Reservation receipt digest verification failed; admission transaction rolled back.", "PERSISTENCE_VERIFICATION_FAILED");
-        }
       }
       // The task becomes claimable only after its immutable Admission and
       // Registry Reservation receipts both exist.

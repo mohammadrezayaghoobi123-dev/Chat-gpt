@@ -205,6 +205,19 @@ describe("TenantDirectory Registry admission reservation", () => {
       reserved: true, replay: true, admissionId: "admission-reservation-001",
       registryLinkageDigest,
     });
+
+    const verifiedReservation = await stub.getRegistryAdmissionReservation({
+      admissionId: "admission-reservation-001",
+      tenantId,
+    });
+    expect(verifiedReservation).toMatchObject({
+      found: true,
+      valid: true,
+      reservationAssertionJti: "reservation-jti-001",
+      reservationKeyId: keyId,
+      reservationDigest: await sha256Canonical(assertion),
+    });
+    expect(verifiedReservation).not.toHaveProperty("reservationAssertion");
     const state = await runInDurableObject(stub, instance => ({
       count: Number(instance.ctx.storage.sql.exec(
         "SELECT COUNT(*) AS count FROM tenant_directory_registry_admission_reservations WHERE admission_id=?",

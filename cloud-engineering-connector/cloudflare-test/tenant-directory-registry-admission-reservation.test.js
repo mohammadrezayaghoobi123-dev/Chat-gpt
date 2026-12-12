@@ -489,7 +489,7 @@ describe("TenantDirectory Registry admission reservation", () => {
     expect(live).toMatchObject({
       found: true,
       valid: false,
-      reason: "DIRECTORY_REGISTRY_ADMISSION_RESERVATION_INVALID",
+      reason: "DIRECTORY_REGISTRY_ADMISSION_RESERVATION_EXPIRED",
     });
   });
 

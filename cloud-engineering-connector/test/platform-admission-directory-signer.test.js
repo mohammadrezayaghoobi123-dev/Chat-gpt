@@ -11,6 +11,7 @@ function encodeBase64Url(bytes) {
 async function makeFixture({
   denied = false, stale = false, registryLinkageDigest,
   reservationValid = true, reservationDigest = registryLinkageDigest,
+  includeReservationProofIdentity = false,
 } = {}) {
   const nowMs = Date.now();
   const now = Math.floor(nowMs / 1000);
@@ -115,6 +116,10 @@ async function makeFixture({
             registryLinkageDigest: reservationDigest,
             reservationKeyId: "reservation-key-01",
             reservedAt: nowMs - 1000,
+            ...(includeReservationProofIdentity ? {
+              reservationAssertionJti: "reservation-jti-directory-signer-001",
+              reservationDigest: "7".repeat(64),
+            } : {}),
           };
         },
         async authorizeProjectAction(input) {
@@ -222,6 +227,19 @@ test("does not expose a public route or accept an alternate method", async () =>
   assert.equal(wrongMethod.status, 405);
 });
 
+
+test("accepts verified Registry reservation proof identity and assertion digest from TenantDirectory", async () => {
+  const registryLinkageDigest = "e".repeat(64);
+  const fixture = await makeFixture({
+    registryLinkageDigest,
+    includeReservationProofIdentity: true,
+  });
+  const response = await post(fixture.body, fixture.env);
+  assert.equal(response.status, 201);
+  const body = await response.json();
+  assert.equal(body.registryLinkageDigest, registryLinkageDigest);
+  assert.deepEqual(fixture.getCalls(), { membershipReads: 1, policyReads: 1, reservationReads: 1 });
+});
 
 test("requires a matching durable Registry reservation before issuing a Registry-bound Directory receipt", async () => {
   const registryLinkageDigest = "e".repeat(64);

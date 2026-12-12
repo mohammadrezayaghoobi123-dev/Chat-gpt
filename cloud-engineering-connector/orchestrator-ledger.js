@@ -84,6 +84,51 @@ const REGISTRY_CLAIM_TRIGGER_DEFINITIONS = Object.freeze({
 });
 
 
+const REGISTRY_RESERVATION_RECEIPT_TRIGGER_DEFINITIONS = Object.freeze({
+  orchestrator_registry_reservation_receipts_no_update: `CREATE TRIGGER IF NOT EXISTS orchestrator_registry_reservation_receipts_no_update
+    BEFORE UPDATE ON orchestrator_registry_reservation_receipts
+    BEGIN SELECT RAISE(ABORT, 'REGISTRY_RESERVATION_RECEIPT_IMMUTABLE'); END`,
+  orchestrator_registry_reservation_receipts_no_delete: `CREATE TRIGGER IF NOT EXISTS orchestrator_registry_reservation_receipts_no_delete
+    BEFORE DELETE ON orchestrator_registry_reservation_receipts
+    BEGIN SELECT RAISE(ABORT, 'REGISTRY_RESERVATION_RECEIPT_IMMUTABLE'); END`,
+  orchestrator_registry_reservation_receipts_no_replace: `CREATE TRIGGER IF NOT EXISTS orchestrator_registry_reservation_receipts_no_replace
+    BEFORE INSERT ON orchestrator_registry_reservation_receipts
+    WHEN EXISTS (
+      SELECT 1 FROM orchestrator_registry_reservation_receipts
+      WHERE admission_id=NEW.admission_id OR reservation_assertion_jti=NEW.reservation_assertion_jti
+    )
+    BEGIN SELECT RAISE(ABORT, 'REGISTRY_RESERVATION_RECEIPT_CONFLICT'); END`,
+  orchestrator_registry_reservation_receipts_insert_guard: `CREATE TRIGGER IF NOT EXISTS orchestrator_registry_reservation_receipts_insert_guard
+    BEFORE INSERT ON orchestrator_registry_reservation_receipts
+    WHEN NOT EXISTS (
+      SELECT 1
+      FROM orchestrator_registry_claim_receipts c
+      JOIN orchestrator_task_admission_receipts a ON a.admission_id=c.admission_id
+      JOIN orchestrator_tasks t ON t.task_id=c.task_id
+      WHERE c.admission_id=NEW.admission_id AND c.tenant_id=NEW.tenant_id AND
+            c.project_id=NEW.project_id AND c.task_id=NEW.task_id AND
+            c.environment=NEW.environment AND c.operation_id=NEW.operation_id AND
+            c.outbox_id=NEW.outbox_id AND c.attempt_number=NEW.attempt_number AND
+            c.request_digest=NEW.registry_operation_digest AND
+            c.acceptance_receipt_digest=NEW.registry_acceptance_receipt_digest AND
+            c.linkage_digest=NEW.registry_linkage_digest AND
+            c.claim_request_id=NEW.claim_request_id AND
+            c.claim_principal=NEW.claim_principal AND
+            c.claim_generation=NEW.claim_generation AND
+            c.claim_assertion_jti=NEW.claim_assertion_jti AND
+            c.claim_lease_until=NEW.claim_lease_until AND
+            c.claim_event_id=NEW.claim_event_id AND
+            a.task_id=NEW.task_id AND a.tenant_id=NEW.tenant_id AND
+            a.project_id=NEW.project_id AND a.admission_id=NEW.admission_id AND
+            a.registry_linkage_digest=NEW.registry_linkage_digest AND
+            t.tenant_id=NEW.tenant_id AND t.project_id=NEW.project_id AND
+            NEW.claim_lease_until>NEW.observed_at AND
+            NEW.reserved_at<=NEW.claim_lease_until AND
+            NEW.reserved_at<=NEW.observed_at+5000
+    )
+    BEGIN SELECT RAISE(ABORT, 'REGISTRY_RESERVATION_RECEIPT_REQUIRES_MATCHING_CLAIM_AND_ADMISSION'); END`,
+});
+
 const MAX_RECORD_BYTES = 32_768;
 const MAX_LEASE_MS = 86_400_000;
 const MAX_OUTBOX_ATTEMPTS = 8;

@@ -3,6 +3,7 @@ import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { canonicalJson, sha256Canonical } from "../orchestrator-protocol.js";
 import { createRegistryAdmissionReservationAssertion } from "../identity/registry-admission-reservation-assertion.js";
+import { createTenantDirectoryAdapters } from "../identity/tenant-directory-adapter.js";
 import { createAgentWorkerAssertion } from "../orchestrator-worker-identity.js";
 
 const keyId = "registryA";
@@ -293,7 +294,8 @@ describe("TenantDirectory Registry admission reservation", () => {
 
       await transitionReservedOutboxForHistoricalRead(stub, claim, deliveryState);
 
-      const historical = await stub.getHistoricalRegistryAdmissionReservation({
+      const directory = createTenantDirectoryAdapters(env.TENANT_DIRECTORY, tenantId);
+      const historical = await directory.registryAdmissionStore.getHistoricalReservation({
         admissionId: "admission-reservation-001",
         tenantId,
       });

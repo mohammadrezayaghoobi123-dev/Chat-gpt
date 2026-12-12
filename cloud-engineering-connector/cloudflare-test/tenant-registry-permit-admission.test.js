@@ -934,6 +934,7 @@ describe("TenantRegistry permit admission fence", () => {
       createdAt: expect.any(Number),
       operationId: firstPage.admissions[0].operationId,
     });
+    expect(firstPage.lastScannedCursor).toEqual(firstPage.nextCursor);
 
     const secondPage = await stub.listPendingPermitAdmissions({
       limit: 1,
@@ -946,6 +947,16 @@ describe("TenantRegistry permit admission fence", () => {
       nextCursor: null,
     });
     expect(secondPage.admissions).toHaveLength(1);
+    expect(secondPage.lastScannedCursor).toEqual({
+      createdAt: secondPage.admissions[0].createdAt,
+      operationId: secondPage.admissions[0].operationId,
+    });
+    const exhaustedPage = await stub.listPendingPermitAdmissions({
+      limit: 1,
+      cursor: secondPage.lastScannedCursor,
+    });
+    expect(exhaustedPage.admissions).toHaveLength(0);
+    expect(exhaustedPage.lastScannedCursor).toEqual(secondPage.lastScannedCursor);
     expect(new Set([
       firstPage.admissions[0].operationId,
       secondPage.admissions[0].operationId,

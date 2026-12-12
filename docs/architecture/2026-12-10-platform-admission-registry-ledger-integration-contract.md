@@ -348,3 +348,25 @@ The v17 regression suite explicitly exercises the expired-lease outcome and veri
 - Do not equate any source/test/PR status with runtime deployment, production readiness or complete Master Brain integration.
 
 **Current disposition:** Architecture B is selected. TenantDirectory schema v17 and the durable Registry Admission Reservation primitive are implemented in PR #646 as a draft-only, fail-closed boundary. The Directory Signer/Scheduler wiring, Ledger Registry-link persistence, Registry-specific terminal receipt, exact Directory ACK and Scope Lock completion gate remain **NOT IMPLEMENTED / NOT ACCEPTED**. This document is a design/contract gate, not evidence that the full path is operational.
+
+
+## 12. Implementation addendum — 2026-12-12
+
+The draft implementation chain now contains separate, reviewable boundaries:
+
+- **Directory reservation:** PRs #646/#649 define the durable reservation and Ed25519 Directory Signer issuance/verification boundary.
+- **Ledger Claim:** PRs #652/#654/#653 establish Ledger-owned Claim Intent/Receipt persistence, pre-Task sequencing, and replay after lease expiry.
+- **Digest propagation:** PRs #657/#662 carry the verified `registryLinkageDigest` through Directory Policy, Platform Admission Grant, immutable Task Admission Receipt, and `task.admitted` outbox payload.
+- **Ledger enforcement:** PR #664 requires the signed Grant digest to match the Ledger's own immutable Claim Receipt and audit evidence before Task creation.
+- **Scheduler consumption:** PR #665 makes Scheduler read the canonical Admission ID/digest from Ledger and validate the same digest through Directory, Grant, Task Receipt, and outbox. Scheduler does not create or claim Registry operations.
+- **Claim execution driver:** PR #666 adds a separate staging-only scheduled Worker that invokes the Ledger-owned batch method. The Ledger persists the keyset scan cursor; it advances only when the batch has no rejected candidates. A rejected candidate blocks cursor advancement and is retried rather than silently skipped.
+
+The Scheduler's Ledger context read distinguishes:
+- no Ledger Claim and no pending TenantRegistry root: non-Registry task;
+- a pending TenantRegistry root or Claim Intent without a durable Claim Receipt: retryable pending state;
+- one fully verified Claim Receipt: Registry-bound task with the canonical Admission ID and digest;
+- ambiguous, corrupted, unavailable, or mismatched evidence: fail closed.
+
+The claim driver is configured for **staging only**. The production root configuration is intentionally unchanged and currently lacks the TenantRegistry binding required by this path. No deployment or production mutation is authorized by this draft chain.
+
+**Still NOT IMPLEMENTED / NOT ACCEPTED:** Registry-specific terminal receipt, exact Directory ACK, Scope Lock completion/release gate, Dashboard runtime identity, and evidence of end-to-end runtime operation. The PR chain remains Draft/Open/unmerged; CI success is not runtime acceptance or complete Master Brain integration.

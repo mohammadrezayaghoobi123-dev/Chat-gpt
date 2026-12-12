@@ -66,7 +66,7 @@ The intended flow is therefore: TenantRegistry coordinates evidence collection a
 
 Before ACK, verify at minimum:
 
-- Receipt signature/authentication and canonical digest using the existing Ledger trust contract.
+- Authenticity of the current v2 response is presently based on the internal Ledger Durable Object binding and exact scope checks; the v2 receipt contains a canonical digest but no embedded digital signature. Do not describe that digest as a signature. The new ACK authorization must have an explicitly defined verifiable Ledger-to-Directory trust mechanism and key/capability lifecycle.
 - Exact equality of `admissionId`, `tenantId`, `projectId`, `taskId`, and `operationId` where present in the authoritative receipt.
 - The terminal state is from the explicit Ledger terminal-state allowlist; nonterminal, unknown, missing, or contradictory states fail closed.
 - The receipt digest is computed over canonical authoritative receipt bytes/fields, not caller serialization.
@@ -181,7 +181,7 @@ Logs must not expose private keys, raw assertions, or sensitive receipt payloads
 
 These must be resolved from source evidence before code is written:
 
-- **Ledger caller and ACK authorization boundary.** Source establishes TenantRegistry as the current direct caller of `getTerminalTaskReceipt`; the read-only call uses the internal `ORCHESTRATOR_LEDGER` binding and carries no signed caller assertion. Record the exact capability threat model for that read API. For state-changing ACK, preserve the selected Trusted Reconciliation Authority model: an independent Authority supplies short-lived evidence, TenantRegistry coordinates, and Ledger alone verifies and authorizes the decision. Directory must consume Ledger-issued one-time authorization; neither TenantRegistry nor Scheduler may self-authorize. Do not equate the global DO name with a tenant ID.
+- **Ledger caller and ACK authorization boundary.** Source establishes TenantRegistry as the current direct caller of `getTerminalTaskReceipt`; the read-only call uses the internal `ORCHESTRATOR_LEDGER` binding and carries no signed caller assertion. Record the exact capability threat model for that read API. For state-changing ACK, preserve the selected Trusted Reconciliation Authority model: an independent Authority supplies short-lived evidence, TenantRegistry coordinates, and Ledger alone verifies and authorizes the decision. Directory must consume Ledger-issued one-time authorization; neither TenantRegistry nor Scheduler may self-authorize. Define whether Directory verifies a Ledger-signed authorization with a pinned public-key lifecycle or consumes a narrowly scoped one-time authorization through a trusted internal Ledger RPC; the existing v2 digest is not such proof. Do not equate the global DO name with a tenant ID.
 - Versioned Ledger receipt compatibility: preserve the existing `receiptVersion: 2` canonical payload and digest for TenantRegistry's current consumer; define a separate `receiptVersion: 3` ACK payload containing `registryLinkageDigest`, with strict version-based canonical verification and explicit behavior for non-Registry admissions.
 - No open allowlist decision remains for the existing Registry finalization flow: source evidence supports `COMPLETED` only; `FAILED` and `CANCELLED` are held for adjudication. Any future expansion requires a separate policy change and tests.
 - Existing outbox event schema and the correct event aggregate revision semantics for ACK.

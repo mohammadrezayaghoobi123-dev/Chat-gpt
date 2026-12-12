@@ -5,7 +5,7 @@ import {
 
 async function makeAdmissionFixture({ suffix = crypto.randomUUID(), taskId, tenantId, projectId,
   idempotencyKey, inputHash, admissionId, jti, action = "task.create", resourceDigest,
-  registryLinkageDigest } = {}) {
+  registryLinkageDigest, expiresInSeconds = 60 } = {}) {
   const now = Date.now();
   const issuedAt = Math.floor(now / 1000);
   const privateKeyPair = await crypto.subtle.generateKey(
@@ -58,7 +58,7 @@ async function makeAdmissionFixture({ suffix = crypto.randomUUID(), taskId, tena
     signerKeysetVersion: 1,
     jti: jti ?? "admission-jti-" + crypto.randomUUID(),
     issuedAt,
-    expiresAt: issuedAt + 60,
+    expiresAt: issuedAt + expiresInSeconds,
   };
   const proofs = await createPlatformAdmissionProofFixture(claims, now);
   const grant = await createTaskAdmissionGrant(privateKeys, "test", claims, proofs);

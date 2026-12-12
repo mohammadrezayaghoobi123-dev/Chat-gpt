@@ -250,6 +250,7 @@ async function makeFixture({
         registryLinkageDigest: claims.registryLinkageDigest,
         claimRequestId: context.claimRequestId, claimPrincipal: "orchestrator-ledger",
         claimGeneration: context.claimGeneration, claimAssertionJti: context.claimAssertionJti,
+        claimEventId: context.claimEventId,
         claimLeaseUntil: context.claimLeaseUntil, reservationAssertionJti: claims.jti,
         reservationKeyId: reservationKid,
         reservationDigest: await sha256RawHex(input.assertion),

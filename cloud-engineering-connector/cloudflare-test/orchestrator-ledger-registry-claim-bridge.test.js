@@ -707,6 +707,51 @@ describe("OrchestratorLedger Registry Claim bridge", () => {
     expect(stored.payload.registryLinkageDigest).toBe(fixture.claims.registryLinkageDigest);
   });
 
+  it("persists the verified Directory reservation and Ledger Claim provenance as one immutable receipt", async () => {
+    const { ledger } = await setupLedger("registry-reservation-proof-durable-receipt");
+    const fixture = await makeClaimBoundAdmissionFixture(ledger);
+    const result = await submitTaskAdmission(ledger, fixture);
+    expect(result).toMatchObject({ created: true });
+
+    const stored = await runInDurableObject(ledger, instance => {
+      const sql = instance.ctx.storage.sql;
+      const row = sql.exec(
+        "SELECT * FROM orchestrator_registry_reservation_receipts WHERE admission_id = ?",
+        candidateBase.admissionId,
+      ).toArray()[0];
+      expect(row).toBeTruthy();
+      expect(() => sql.exec(
+        "UPDATE orchestrator_registry_reservation_receipts SET directory_reservation_digest = ? WHERE admission_id = ?",
+        "f".repeat(64), candidateBase.admissionId,
+      )).toThrow();
+      expect(() => sql.exec(
+        "DELETE FROM orchestrator_registry_reservation_receipts WHERE admission_id = ?",
+        candidateBase.admissionId,
+      )).toThrow();
+      return row;
+    });
+    const directoryProof = JSON.parse(stored.directory_reservation_json);
+    const claimProof = JSON.parse(stored.ledger_claim_receipt_json);
+    expect(directoryProof).toMatchObject({
+      admissionId: candidateBase.admissionId,
+      tenantId: candidateBase.tenantId,
+      projectId: candidateBase.projectId,
+      taskId: candidateBase.taskId,
+      registryLinkageDigest: fixture.claims.registryLinkageDigest,
+      reservationAssertionJti: "reservation-jti-registry-bridge",
+      reservationKeyId: "reservation-key-registry-bridge",
+    });
+    expect(claimProof).toMatchObject({
+      admissionId: candidateBase.admissionId,
+      claimPrincipal: "orchestrator-ledger",
+      claimEventId: "td-registry-claim-event-bridge",
+      linkageDigest: fixture.claims.registryLinkageDigest,
+    });
+    expect(stored.directory_reservation_digest).toMatch(/^[a-f0-9]{64}$/);
+    expect(stored.ledger_claim_receipt_digest).toMatch(/^[a-f0-9]{64}$/);
+    expect(stored.recorded_at).toBeGreaterThan(0);
+  });
+
   it.each([
     ["tenant substitution", { reservationOverrides: { tenantId: "tenant-substituted" } }],
     ["project substitution", { reservationOverrides: { projectId: "project-substituted" } }],

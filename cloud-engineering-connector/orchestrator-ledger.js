@@ -2665,12 +2665,29 @@ export class OrchestratorLedger extends DurableObject {
         retryable: false, reason: "REGISTRY_CLAIM_RECEIPT_INVALID",
       };
     }
+    let linkage;
+    try {
+      linkage = JSON.parse(receipt.linkage_json);
+    } catch {
+      return {
+        found: true, valid: false, registryBound: false,
+        retryable: false, reason: "REGISTRY_CLAIM_RECEIPT_INVALID",
+      };
+    }
     return {
       found: true,
       valid: true,
       registryBound: true,
       admissionId: receipt.admission_id,
       registryLinkageDigest: receipt.linkage_digest,
+      registryReservation: {
+        operationId: linkage.operationId,
+        outboxId: linkage.outboxId,
+        attemptNumber: linkage.attemptNumber,
+        requestDigest: linkage.registryOperationDigest,
+        registryAcceptanceReceiptDigest: linkage.registryAcceptanceReceiptDigest,
+        claimGeneration: linkage.claimGeneration,
+      },
     };
   }
 

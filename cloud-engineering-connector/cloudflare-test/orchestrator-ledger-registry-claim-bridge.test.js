@@ -328,6 +328,14 @@ describe("OrchestratorLedger Registry Claim bridge", () => {
       registryBound: true,
       admissionId: candidateBase.admissionId,
       registryLinkageDigest: claim.admissions[0].registryLinkageDigest,
+      registryReservation: {
+        operationId: candidateBase.operationId,
+        outboxId: "td-registry-outbox-bridge",
+        attemptNumber: candidateBase.attemptNumber,
+        requestDigest: candidateBase.requestDigest,
+        registryAcceptanceReceiptDigest: candidateBase.acceptanceReceiptDigest,
+        claimGeneration: claim.admissions[0].claimGeneration,
+      },
     });
   });
 

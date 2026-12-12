@@ -572,7 +572,7 @@ async function processIntent(queue, intent, env) {
   }
   const registryBound = registryContext.registryBound === true;
   const contextKeys = new Set(registryBound
-    ? ["found", "valid", "registryBound", "admissionId", "registryLinkageDigest"]
+    ? ["found", "valid", "registryBound", "admissionId", "registryLinkageDigest", "registryReservation"]
     : ["found", "valid", "registryBound"]);
   const actualContextKeys = Object.keys(registryContext);
   if (actualContextKeys.length !== contextKeys.size ||
@@ -580,7 +580,23 @@ async function processIntent(queue, intent, env) {
       (registryBound
         ? registryContext.found !== true ||
           !IDENTIFIER.test(registryContext.admissionId ?? "") ||
-          !SHA256.test(registryContext.registryLinkageDigest ?? "")
+          !SHA256.test(registryContext.registryLinkageDigest ?? "") ||
+          !isRecord(registryContext.registryReservation) ||
+          Object.keys(registryContext.registryReservation).length !== 6 ||
+          Object.keys(registryContext.registryReservation).some(key => ![
+            "operationId", "outboxId", "attemptNumber", "requestDigest",
+            "registryAcceptanceReceiptDigest", "claimGeneration",
+          ].includes(key)) ||
+          !/^op-[a-f0-9]{64}$/.test(registryContext.registryReservation.operationId ?? "") ||
+          registryContext.admissionId !== "pa-" + registryContext.registryReservation.operationId.slice(3) ||
+          !IDENTIFIER.test(registryContext.registryReservation.outboxId ?? "") ||
+          !Number.isSafeInteger(registryContext.registryReservation.attemptNumber) ||
+          registryContext.registryReservation.attemptNumber < 1 ||
+          registryContext.registryReservation.attemptNumber > 8 ||
+          !SHA256.test(registryContext.registryReservation.requestDigest ?? "") ||
+          !SHA256.test(registryContext.registryReservation.registryAcceptanceReceiptDigest ?? "") ||
+          !Number.isSafeInteger(registryContext.registryReservation.claimGeneration) ||
+          registryContext.registryReservation.claimGeneration < 1
         : registryContext.found !== false)) {
     await queue.release(intent.intentId, intent.leaseToken, {
       retryable: false,
@@ -593,6 +609,7 @@ async function processIntent(queue, intent, env) {
     ? registryContext.admissionId
     : "admission-" + intent.intentId + "-" + intent.attempt;
   const registryLinkageDigest = registryBound ? registryContext.registryLinkageDigest : undefined;
+  const registryReservation = registryBound ? registryContext.registryReservation : null;
   let expected = intent.expected;
   let schedulerAssertion = intent.schedulerAssertion;
   let directoryReceipt = intent.directoryReceipt;
@@ -668,6 +685,53 @@ async function processIntent(queue, intent, env) {
       const directoryBinding = env?.DIRECTORY_POLICY_SIGNER;
       if (!directoryBinding || typeof directoryBinding.fetch !== "function") {
         throw new Error("Directory Policy Signer binding is unavailable.");
+      }
+      if (registryBound) {
+        const registryAdmission = {
+          operationId: registryReservation.operationId,
+          outboxId: registryReservation.outboxId,
+          attemptNumber: registryReservation.attemptNumber,
+          requestDigest: registryReservation.requestDigest,
+        };
+        const reservationResponse = await directoryBinding.fetch(new Request(
+          "https://directory-signer.internal/internal/v1/reserve-registry-admission",
+          {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ expected, schedulerAssertion, registryAdmission }),
+          },
+        ));
+        if (!reservationResponse.ok) {
+          const error = await reservationResponse.json().catch(() => null);
+          if ([400, 401, 403, 409].includes(reservationResponse.status)) {
+            await queue.release(intent.intentId, intent.leaseToken, {
+              retryable: false,
+              code: error?.error?.code ?? "REGISTRY_RESERVATION_REJECTED",
+              clearProofs: true,
+            });
+            return;
+          }
+          throw new Error("Directory Registry Reservation service is unavailable.");
+        }
+        const reservation = await reservationResponse.json();
+        if (!isRecord(reservation) || reservation.reserved !== true ||
+            reservation.admissionId !== expected.admissionId ||
+            reservation.tenantId !== expected.tenantId ||
+            reservation.operationId !== registryAdmission.operationId ||
+            reservation.outboxId !== registryAdmission.outboxId ||
+            reservation.attemptNumber !== registryAdmission.attemptNumber ||
+            reservation.registryOperationDigest !== registryAdmission.requestDigest ||
+            reservation.registryAcceptanceReceiptDigest !== registryReservation.registryAcceptanceReceiptDigest ||
+            reservation.registryLinkageDigest !== registryLinkageDigest ||
+            reservation.claimGeneration !== registryReservation.claimGeneration ||
+            typeof reservation.keyId !== "string" || !IDENTIFIER.test(reservation.keyId)) {
+          await queue.release(intent.intentId, intent.leaseToken, {
+            retryable: false,
+            code: "REGISTRY_RESERVATION_RESPONSE_INVALID",
+            clearProofs: true,
+          });
+          return;
+        }
       }
       const directoryResponse = await directoryBinding.fetch(new Request(
         "https://directory-signer.internal/internal/v1/authorize",

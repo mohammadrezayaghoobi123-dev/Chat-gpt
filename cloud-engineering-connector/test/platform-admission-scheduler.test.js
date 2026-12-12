@@ -59,6 +59,24 @@ function queueBinding(queue) {
   return { idFromName: name => name, get: name => queue };
 }
 
+function reservationResponse(expected, registryAdmission, registryContext) {
+  return Response.json({
+    reserved: true,
+    replay: false,
+    admissionId: expected.admissionId,
+    tenantId: expected.tenantId,
+    operationId: registryAdmission.operationId,
+    outboxId: registryAdmission.outboxId,
+    attemptNumber: registryAdmission.attemptNumber,
+    registryAcceptanceReceiptDigest: registryContext.registryReservation.registryAcceptanceReceiptDigest,
+    registryOperationDigest: registryAdmission.requestDigest,
+    registryLinkageDigest: expected.registryLinkageDigest,
+    claimGeneration: registryContext.registryReservation.claimGeneration,
+    keyId: "registry-reservation-key-test",
+    keysetVersion: 1,
+  }, { status: 201 });
+}
+
 function schedulerSigningEnv(fixture, queue, ledger, directoryFetch, signerFetch) {
   return {
     ADMISSION_INTENT_QUEUE: queueBinding(queue),
@@ -249,12 +267,22 @@ test("only scheduled handler mints PSA1, obtains Directory Receipt, issues Grant
   let schedulerProof;
   let directoryExpected;
   let signerRequest;
+  let reservationRequest;
+  const directoryCallOrder = [];
   const registryContext = {
     found: true,
     valid: true,
     registryBound: true,
     admissionId: "pa-" + "9".repeat(64),
     registryLinkageDigest: "d".repeat(64),
+    registryReservation: {
+      operationId: "op-" + "9".repeat(64),
+      outboxId: "outbox-scheduler-registry",
+      attemptNumber: 1,
+      requestDigest: "b".repeat(64),
+      registryAcceptanceReceiptDigest: "c".repeat(64),
+      claimGeneration: 3,
+    },
   };
   const ledger = {
     async resolveTaskRegistryAdmissionContext(input) {
@@ -320,7 +348,14 @@ test("only scheduled handler mints PSA1, obtains Directory Receipt, issues Grant
     PLATFORM_ADMISSION_SCHEDULER_KEY_STATUS: JSON.stringify({ "scheduler-key-test": { status: "active" } }),
     DIRECTORY_POLICY_SIGNER: {
       async fetch(request) {
-        directoryExpected = await request.json();
+        const requestBody = await request.json();
+        if (new URL(request.url).pathname.endsWith("/reserve-registry-admission")) {
+          reservationRequest = requestBody;
+          directoryCallOrder.push("reserve");
+          return reservationResponse(requestBody.expected, requestBody.registryAdmission, registryContext);
+        }
+        directoryExpected = requestBody;
+        directoryCallOrder.push("authorize");
         schedulerProof = directoryExpected.schedulerAssertion;
         const verified = await verifyPlatformSchedulerAssertion(
           schedulerProof,
@@ -363,6 +398,13 @@ test("only scheduled handler mints PSA1, obtains Directory Receipt, issues Grant
     ORCHESTRATOR_LEDGER: { idFromName: name => name, get: name => ledger },
   };
   await scheduler.scheduled({ type: "scheduled", scheduledTime: Date.now(), cron: "* * * * *" }, env);
+  assert.deepEqual(directoryCallOrder, ["reserve", "authorize"]);
+  assert.deepEqual(reservationRequest.registryAdmission, {
+    operationId: registryContext.registryReservation.operationId,
+    outboxId: registryContext.registryReservation.outboxId,
+    attemptNumber: registryContext.registryReservation.attemptNumber,
+    requestDigest: registryContext.registryReservation.requestDigest,
+  });
   assert.equal(typeof schedulerProof, "string");
   assert.equal(schedulerProof.startsWith("psa1.scheduler-key-test."), true);
   assert.equal(directoryExpected.expected.membershipId, undefined);
@@ -457,6 +499,14 @@ test("Scheduler rejects a newly issued Grant whose Registry digest differs from 
     found: true, valid: true, registryBound: true,
     admissionId: "pa-" + "8".repeat(64),
     registryLinkageDigest: "d".repeat(64),
+    registryReservation: {
+      operationId: "op-" + "8".repeat(64),
+      outboxId: "outbox-scheduler-mismatch",
+      attemptNumber: 1,
+      requestDigest: "b".repeat(64),
+      registryAcceptanceReceiptDigest: "c".repeat(64),
+      claimGeneration: 4,
+    },
   };
   let createCalls = 0;
   const ledger = {
@@ -467,6 +517,9 @@ test("Scheduler rejects a newly issued Grant whose Registry digest differs from 
     fixture, queue, ledger,
     async request => {
       const body = await request.json();
+      if (new URL(request.url).pathname.endsWith("/reserve-registry-admission")) {
+        return reservationResponse(body.expected, body.registryAdmission, registryContext);
+      }
       return Response.json({
         directoryReceipt: "pdr1.directory-key-test.payload.signature",
         directoryReceiptDigest: "1".repeat(64),

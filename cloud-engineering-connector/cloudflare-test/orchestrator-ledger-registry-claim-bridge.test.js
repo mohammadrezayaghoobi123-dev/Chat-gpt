@@ -36,6 +36,7 @@ function tableCount(instance, table) {
 function makeDirectoryHarness(candidate, {
   contextMode = "valid", claimResult = "success", receiptOverrides = {},
   reservationOverrides = {}, reservationMissing = false, reservationReadFailure = false,
+  reservationLeaseExpired = false,
 } = {}, claimRequestId) {
   const outboxId = "td-registry-outbox-bridge";
   let claimCalls = 0;
@@ -113,14 +114,17 @@ function makeDirectoryHarness(candidate, {
       if (reservationMissing || !context) {
         return { found: false, valid: false, reason: "DIRECTORY_REGISTRY_ADMISSION_RESERVATION_NOT_FOUND" };
       }
+      const reservationContext = reservationLeaseExpired
+        ? { ...context, claimLeaseUntil: Date.now() - 60000 }
+        : context;
       const linkage = {
         admissionId: candidate.admissionId,
         attemptNumber: candidate.attemptNumber,
-        claimAssertionJti: context.claimAssertionJti,
-        claimGeneration: context.claimGeneration,
-        claimLeaseUntil: context.claimLeaseUntil,
-        claimPrincipal: context.claimPrincipal,
-        claimRequestId: context.claimRequestId,
+        claimAssertionJti: reservationContext.claimAssertionJti,
+        claimGeneration: reservationContext.claimGeneration,
+        claimLeaseUntil: reservationContext.claimLeaseUntil,
+        claimPrincipal: reservationContext.claimPrincipal,
+        claimRequestId: reservationContext.claimRequestId,
         environment: candidate.environment,
         linkageVersion: 1,
         operationId: candidate.operationId,
@@ -139,7 +143,9 @@ function makeDirectoryHarness(candidate, {
         reservationAssertionJti: "reservation-jti-registry-bridge",
         reservationKeyId: "reservation-key-registry-bridge",
         reservationDigest: "7".repeat(64),
-        reservedAt: Date.now() - 1000,
+        reservedAt: reservationLeaseExpired
+          ? reservationContext.claimLeaseUntil - 1000
+          : Date.now() - 1000,
         ...reservationOverrides,
       };
     },
@@ -317,6 +323,34 @@ async function makeClaimBoundAdmissionFixture(ledger, { createClaim = true, dige
     projectId: candidateBase.projectId,
     admissionId: candidateBase.admissionId,
     registryLinkageDigest,
+  });
+}
+
+async function expectRejectedDirectoryReservation(ledger, harness, fixture) {
+  const result = await submitTaskAdmission(ledger, fixture);
+  expect(result).toMatchObject({ created: false, reason: "TASK_ADMISSION_INVALID" });
+  expect(harness.reservationCalls).toBe(1);
+  const counts = await runInDurableObject(ledger, instance => {
+    const sql = instance.ctx.storage.sql;
+    return {
+      tasks: tableCount(instance, "orchestrator_tasks"),
+      admissionReceipts: tableCount(instance, "orchestrator_task_admission_receipts"),
+      claimCandidates: tableCount(instance, "orchestrator_claim_candidates"),
+      outboxEvents: tableCount(instance, "orchestrator_outbox_events"),
+      consumedAssertions: Number(sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions WHERE subject = ?",
+        "orchestrator-scheduler",
+      ).one().count),
+      keysetHighWater: tableCount(instance, "orchestrator_admission_keyset_high_water"),
+    };
+  });
+  expect(counts).toEqual({
+    tasks: 0,
+    admissionReceipts: 0,
+    claimCandidates: 0,
+    outboxEvents: 0,
+    consumedAssertions: 0,
+    keysetHighWater: 0,
   });
 }
 
@@ -527,95 +561,32 @@ describe("OrchestratorLedger Registry Claim bridge", () => {
   });
 
   it.each([
-    ["tenant", { tenantId: "tenant-substituted" }],
-    ["project", { projectId: "project-substituted" }],
-    ["task", { taskId: "task-substituted" }],
-    ["admission", { admissionId: "pa-" + "9".repeat(64) }],
-    ["operation", { operationId: "op-" + "9".repeat(64) }],
-    ["outbox", { outboxId: "td-registry-outbox-substituted" }],
-    ["attempt", { attemptNumber: 2 }],
-    ["claim generation", { claimGeneration: 2 }],
-    ["claim assertion JTI", { claimAssertionJti: "claim-jti-substituted" }],
-    ["claim lease", { claimLeaseUntil: Date.now() - 1 }],
-    ["linkage digest", { registryLinkageDigest: "e".repeat(64) }],
-    ["reservation assertion JTI", { reservationAssertionJti: "invalid jti!" }],
-    ["reservation key ID", { reservationKeyId: "invalid key!" }],
-    ["reservation assertion digest", { reservationDigest: "not-a-sha256-digest" }],
-    ["reservation timestamp", { reservedAt: Number.MAX_SAFE_INTEGER }],
-  ])("rejects Registry Task Admission when Directory reservation %s is inconsistent", async (_label, reservationOverrides) => {
+    ["tenant substitution", { reservationOverrides: { tenantId: "tenant-substituted" } }],
+    ["project substitution", { reservationOverrides: { projectId: "project-substituted" } }],
+    ["task substitution", { reservationOverrides: { taskId: "task-substituted" } }],
+    ["admission substitution", { reservationOverrides: { admissionId: "pa-" + "9".repeat(64) } }],
+    ["operation substitution", { reservationOverrides: { operationId: "op-" + "9".repeat(64) } }],
+    ["outbox substitution", { reservationOverrides: { outboxId: "td-registry-outbox-substituted" } }],
+    ["attempt substitution", { reservationOverrides: { attemptNumber: 2 } }],
+    ["claim-generation substitution", { reservationOverrides: { claimGeneration: 2 } }],
+    ["claim-assertion JTI substitution", { reservationOverrides: { claimAssertionJti: "claim-jti-substituted" } }],
+    ["expired claim lease", { reservationLeaseExpired: true }],
+    ["linkage-digest mismatch", { reservationOverrides: { registryLinkageDigest: "e".repeat(64) } }],
+    ["invalid reservation assertion JTI", { reservationOverrides: { reservationAssertionJti: "invalid jti!" } }],
+    ["invalid reservation key ID", { reservationOverrides: { reservationKeyId: "invalid key!" } }],
+    ["malformed reservation assertion digest", { reservationOverrides: { reservationDigest: "not-a-sha256-digest" } }],
+    ["future reservation timestamp", { reservationOverrides: { reservedAt: Number.MAX_SAFE_INTEGER } }],
+    ["unexpected raw assertion field", { reservationOverrides: { reservationAssertion: "must-not-be-returned" } }],
+    ["missing reservation", { reservationMissing: true }],
+    ["unavailable reservation read", { reservationReadFailure: true }],
+  ])("rejects Registry Task Admission on %s without mutating Ledger admission state", async (_label, options) => {
     const { ledger, harness } = await setupLedger(
-      "registry-reservation-proof-mismatch-" + crypto.randomUUID(),
+      "registry-reservation-proof-reject-" + crypto.randomUUID(),
       candidateBase,
-      { reservationOverrides },
+      options,
     );
     const fixture = await makeClaimBoundAdmissionFixture(ledger);
-    const result = await submitTaskAdmission(ledger, fixture);
-    expect(result).toMatchObject({ created: false, reason: "TASK_ADMISSION_INVALID" });
-    expect(harness.reservationCalls).toBe(1);
-    const counts = await runInDurableObject(ledger, instance => {
-      const sql = instance.ctx.storage.sql;
-      return {
-        tasks: tableCount(instance, "orchestrator_tasks"),
-        admissionReceipts: tableCount(instance, "orchestrator_task_admission_receipts"),
-        claimCandidates: tableCount(instance, "orchestrator_claim_candidates"),
-        outboxEvents: tableCount(instance, "orchestrator_outbox_events"),
-        consumedAssertions: Number(sql.exec(
-          "SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions WHERE subject = ?",
-          "orchestrator-scheduler",
-        ).one().count),
-        keysetHighWater: tableCount(instance, "orchestrator_admission_keyset_high_water"),
-      };
-    });
-    expect(counts).toEqual({
-      tasks: 0,
-      admissionReceipts: 0,
-      claimCandidates: 0,
-      outboxEvents: 0,
-      consumedAssertions: 0,
-      keysetHighWater: 0,
-    });
-  });
-
-  it("fails closed without mutating Ledger admission state when Directory has no durable reservation", async () => {
-    const { ledger, harness } = await setupLedger(
-      "registry-reservation-proof-missing",
-      candidateBase,
-      { reservationMissing: true },
-    );
-    const fixture = await makeClaimBoundAdmissionFixture(ledger);
-    const result = await submitTaskAdmission(ledger, fixture);
-    expect(result).toMatchObject({ created: false, reason: "TASK_ADMISSION_INVALID" });
-    expect(harness.reservationCalls).toBe(1);
-    const counts = await runInDurableObject(ledger, instance => ({
-      tasks: tableCount(instance, "orchestrator_tasks"),
-      receipts: tableCount(instance, "orchestrator_task_admission_receipts"),
-      consumedAssertions: Number(instance.ctx.storage.sql.exec(
-        "SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions WHERE subject = ?",
-        "orchestrator-scheduler",
-      ).one().count),
-    }));
-    expect(counts).toEqual({ tasks: 0, receipts: 0, consumedAssertions: 0 });
-  });
-
-  it("fails closed without consuming the Scheduler assertion when Directory reservation reads fail", async () => {
-    const { ledger, harness } = await setupLedger(
-      "registry-reservation-proof-unavailable",
-      candidateBase,
-      { reservationReadFailure: true },
-    );
-    const fixture = await makeClaimBoundAdmissionFixture(ledger);
-    const result = await submitTaskAdmission(ledger, fixture);
-    expect(result).toMatchObject({ created: false, reason: "TASK_ADMISSION_INVALID" });
-    expect(harness.reservationCalls).toBe(1);
-    const counts = await runInDurableObject(ledger, instance => ({
-      tasks: tableCount(instance, "orchestrator_tasks"),
-      receipts: tableCount(instance, "orchestrator_task_admission_receipts"),
-      consumedAssertions: Number(instance.ctx.storage.sql.exec(
-        "SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions WHERE subject = ?",
-        "orchestrator-scheduler",
-      ).one().count),
-    }));
-    expect(counts).toEqual({ tasks: 0, receipts: 0, consumedAssertions: 0 });
+    await expectRejectedDirectoryReservation(ledger, harness, fixture);
   });
 
   it("rejects a Registry-bound Task when no Ledger Claim receipt exists", async () => {

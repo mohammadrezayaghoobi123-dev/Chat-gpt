@@ -3223,6 +3223,55 @@ export class TenantDirectory extends DurableObject {
         acceptance.taskId !== historical.taskId) {
       return { found: true, valid: false, reason: "DIRECTORY_REGISTRY_ADMISSION_ACCEPTANCE_INVALID" };
     }
+
+    // Historical proof may accept a non-revoked verify-only key for evidence
+    // created within its recorded verification interval. The live admission
+    // reader deliberately retains the original active-key-only policy.
+    const reservationRow = sql.exec(
+      "SELECT reservation_assertion FROM tenant_directory_registry_admission_reservations " +
+        "WHERE admission_id=? AND tenant_id=?",
+      historical.admissionId, historical.tenantId,
+    ).toArray()[0] ?? null;
+    let publicKeys;
+    let keyStatus;
+    let verifiedAssertion;
+    try {
+      if (!reservationRow || typeof reservationRow.reservation_assertion !== "string") {
+        throw fail("TENANT_DIRECTORY_REGISTRY_ADMISSION_ASSERTION_INVALID", "Stored live Registry reservation assertion is missing.");
+      }
+      publicKeys = JSON.parse(this.env?.TENANT_DIRECTORY_REGISTRY_ADMISSION_RESERVATION_PUBLIC_KEYS ?? "");
+      keyStatus = JSON.parse(this.env?.TENANT_DIRECTORY_REGISTRY_ADMISSION_RESERVATION_KEY_STATUS ?? "");
+      verifiedAssertion = await verifyRegistryAdmissionReservationAssertion(
+        reservationRow.reservation_assertion,
+        publicKeys,
+        keyStatus,
+        {
+          admissionId: historical.admissionId,
+          tenantId: historical.tenantId,
+          projectId: historical.projectId,
+          taskId: historical.taskId,
+          environment: historical.environment,
+          operationId: historical.operationId,
+          outboxId: historical.outboxId,
+          attemptNumber: historical.attemptNumber,
+          registryOperationDigest: historical.registryOperationDigest,
+          registryAcceptanceReceiptDigest: historical.registryAcceptanceReceiptDigest,
+          registryLinkageDigest: historical.registryLinkageDigest,
+          claimRequestId: historical.claimRequestId,
+          claimPrincipal: historical.claimPrincipal,
+          claimGeneration: historical.claimGeneration,
+          claimAssertionJti: historical.claimAssertionJti,
+          claimLeaseUntil: historical.claimLeaseUntil,
+        },
+        historical.reservedAt,
+      );
+    } catch {
+      return { found: true, valid: false, reason: "DIRECTORY_REGISTRY_ADMISSION_ASSERTION_INVALID" };
+    }
+    if (verifiedAssertion.jti !== historical.reservationAssertionJti ||
+        verifiedAssertion.keyId !== historical.reservationKeyId) {
+      return { found: true, valid: false, reason: "DIRECTORY_REGISTRY_ADMISSION_ASSERTION_INVALID" };
+    }
     return historical;
   }
 

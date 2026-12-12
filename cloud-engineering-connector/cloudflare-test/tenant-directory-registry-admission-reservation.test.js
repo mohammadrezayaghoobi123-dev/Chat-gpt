@@ -512,4 +512,29 @@ describe("TenantDirectory Registry admission reservation", () => {
     });
   });
 
+
+  it("rejects a reservation when immutable attempt permit identity is tampered", async () => {
+    const tenantId = "tenant-registry-admission-tampered-attempt-permit-id";
+    const { stub, privateJwk } = await prepareDirectory(tenantId);
+    const claim = await prepareClaim(stub, tenantId);
+    const assertion = await makeReservationAssertion(privateJwk, claim);
+    await reserve(stub, assertion, claim);
+    await mutateAppendOnlyRowForTest(
+      stub,
+      "tenant_directory_registry_operation_attempts",
+      "UPDATE tenant_directory_registry_operation_attempts SET permit_id='attacker-permit' WHERE operation_id=? AND attempt_number=?",
+      claim.operationId,
+      claim.attemptNumber,
+    );
+    const proof = await stub.getRegistryAdmissionReservation({
+      admissionId: "admission-reservation-001",
+      tenantId,
+    });
+    expect(proof).toMatchObject({
+      found: true,
+      valid: false,
+      reason: "DIRECTORY_REGISTRY_ADMISSION_RESERVATION_INVALID",
+    });
+  });
+
 });

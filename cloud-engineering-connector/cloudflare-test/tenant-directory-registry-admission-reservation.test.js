@@ -269,6 +269,37 @@ async function transitionReservedOutboxForHistoricalRead(stub, claim, transition
   });
 }
 
+async function mutateAppendOnlyRowForTest(stub, tableName, updateSql, ...params) {
+  await runInDurableObject(stub, instance => {
+    const sql = instance.ctx.storage.sql;
+    const triggers = sql.exec(
+      "SELECT name, sql FROM sqlite_master WHERE type='trigger' AND tbl_name=? ORDER BY name",
+      tableName,
+    ).toArray();
+    if (triggers.length === 0 || triggers.some(trigger =>
+      typeof trigger.sql !== "string" || !trigger.sql.startsWith("CREATE TRIGGER"))) {
+      throw new Error("Expected append-only table triggers were not available for the isolated corruption fixture.");
+    }
+    try {
+      for (const trigger of triggers) {
+        const name = trigger.name.replaceAll('"', '""');
+        sql.exec('DROP TRIGGER "' + name + '"');
+      }
+      sql.exec(updateSql, ...params);
+    } finally {
+      for (const trigger of triggers) sql.exec(trigger.sql);
+    }
+    const restored = sql.exec(
+      "SELECT COUNT(*) AS count FROM sqlite_master WHERE type='trigger' AND tbl_name=?",
+      tableName,
+    ).one();
+    if (Number(restored.count) !== triggers.length) {
+      throw new Error("Append-only table trigger inventory was not fully restored.");
+    }
+  });
+}
+
+
 describe("TenantDirectory Registry admission reservation", () => {
   it("pins the exact claim tuple and makes identical reservation replay idempotent", async () => {
     const tenantId = "tenant-registry-admission-reservation";
@@ -436,6 +467,34 @@ describe("TenantDirectory Registry admission reservation", () => {
       tenantId,
     });
     expect(live).toMatchObject({ found: true, valid: false });
+  });
+
+
+  it("rejects historical reservation proof when the original acceptance event actor is tampered", async () => {
+    const tenantId = "tenant-registry-historical-acceptance-actor-tamper";
+    const { stub, privateJwk } = await prepareDirectory(tenantId);
+    const claim = await prepareClaim(stub, tenantId);
+    const assertion = await makeReservationAssertion(privateJwk, claim);
+    await reserve(stub, assertion, claim);
+    const acceptanceId = await runInDurableObject(stub, instance => instance.ctx.storage.sql.exec(
+      "SELECT acceptance_id FROM tenant_directory_registry_operations WHERE operation_id=?",
+      claim.operationId,
+    ).toArray()[0].acceptance_id);
+    await mutateAppendOnlyRowForTest(
+      stub,
+      "tenant_directory_registry_operation_events",
+      "UPDATE tenant_directory_registry_operation_events SET actor_id='attacker' WHERE event_id=?",
+      acceptanceId,
+    );
+    const proof = await stub.getHistoricalRegistryAdmissionReservation({
+      admissionId: "admission-reservation-001",
+      tenantId,
+    });
+    expect(proof).toMatchObject({
+      found: true,
+      valid: false,
+      reason: "DIRECTORY_REGISTRY_ADMISSION_RESERVATION_INVALID",
+    });
   });
 
   it("holds a reserved Outbox in LEASED and requires reconciliation after lease expiry", async () => {

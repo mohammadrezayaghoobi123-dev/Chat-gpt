@@ -573,10 +573,11 @@ async function processIntent(queue, intent, env) {
   const registryBound = registryContext.registryBound === true;
   const contextKeys = new Set(registryBound
     ? ["found", "valid", "registryBound", "admissionId", "registryLinkageDigest", "registryReservation"]
-    : ["found", "valid", "registryBound"]);
+    : ["found", "valid", "registryBound", "taskScopeSealed"]);
   const actualContextKeys = Object.keys(registryContext);
   if (actualContextKeys.length !== contextKeys.size ||
       actualContextKeys.some(key => !contextKeys.has(key)) ||
+      (!registryBound && registryContext.taskScopeSealed !== true) ||
       (registryBound
         ? registryContext.found !== true ||
           !IDENTIFIER.test(registryContext.admissionId ?? "") ||

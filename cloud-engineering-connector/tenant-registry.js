@@ -2,7 +2,7 @@ import { DurableObject } from "cloudflare:workers";
 import { verifyTenantRegistryAssertion } from "./identity/tenant-registry-assertion.js";
 import { isValidRegistryTaskScope, sha256Canonical } from "./orchestrator-protocol.js";
 
-const SCHEMA_VERSION = 5;
+const SCHEMA_VERSION = 6;
 const ENVIRONMENTS = new Set(["staging", "production"]);
 const ORCHESTRATOR_LEDGER_OBJECT_NAME = "platform-task-admission-global-v1";
 const REQUIRED_TABLES = [
@@ -14,7 +14,16 @@ const REQUIRED_TABLES = [
   "tenant_registry_change_receipts",
   "tenant_registry_permit_admissions",
   "tenant_registry_operation_scope_locks",
+  "tenant_registry_task_scope_seals",
 ];
+const TASK_SCOPE_SEAL_TABLE_SQL =
+  "CREATE TABLE tenant_registry_task_scope_seals (" +
+  "tenant_id TEXT NOT NULL, environment TEXT NOT NULL, project_id TEXT NOT NULL, task_id TEXT NOT NULL, " +
+  "seal_state TEXT NOT NULL CHECK(seal_state IN ('UNBOUND_SEALED','REGISTRY_BOUND')), " +
+  "operation_id TEXT, request_digest TEXT, created_at INTEGER NOT NULL CHECK(created_at>0), " +
+  "CHECK((seal_state='UNBOUND_SEALED' AND operation_id IS NULL AND request_digest IS NULL) OR " +
+  "(seal_state='REGISTRY_BOUND' AND operation_id IS NOT NULL AND length(request_digest)=64 AND request_digest NOT GLOB '*[^0-9a-f]*')), " +
+  "PRIMARY KEY(tenant_id, project_id, task_id))";
 const REQUIRED_TRIGGER_SQL = {
   tenant_registry_events_no_update:
     "CREATE TRIGGER tenant_registry_events_no_update BEFORE UPDATE ON tenant_registry_events BEGIN SELECT RAISE(ABORT, 'tenant registry events are append-only'); END",
@@ -56,7 +65,26 @@ const REQUIRED_TRIGGER_SQL = {
     "CREATE TRIGGER tenant_registry_operation_scope_locks_admission_guard BEFORE INSERT ON tenant_registry_operation_scope_locks WHEN NOT EXISTS(SELECT 1 FROM tenant_registry_permit_admissions WHERE tenant_id = NEW.tenant_id AND environment = NEW.environment AND operation_id = NEW.operation_id AND operation_type = NEW.operation_type AND scheduler_namespace = NEW.scheduler_namespace) BEGIN SELECT RAISE(ABORT, 'tenant registry operation scope lock requires an admission root'); END",
   tenant_registry_operation_scope_locks_release_guard:
     "CREATE TRIGGER tenant_registry_operation_scope_locks_release_guard BEFORE DELETE ON tenant_registry_operation_scope_locks WHEN NOT EXISTS(SELECT 1 FROM tenant_registry_events e JOIN tenant_registry_change_receipts r ON r.event_id = e.event_id WHERE e.event_type = 'tenant.permit.admission.resolved' AND e.aggregate_type = 'permit_admission' AND e.aggregate_id = (OLD.tenant_id || ':' || OLD.operation_id) AND e.aggregate_revision = 2 AND e.tenant_id = OLD.tenant_id AND e.environment = OLD.environment AND e.to_state = 'COMPLETED' AND e.request_digest = (SELECT request_digest FROM tenant_registry_permit_admissions WHERE tenant_id = OLD.tenant_id AND operation_id = OLD.operation_id) AND r.change_id = ('pr-' || substr(OLD.operation_id, 4)) AND r.tenant_id = OLD.tenant_id AND length(r.request_digest) = 64 AND r.request_digest NOT GLOB '*[^0-9a-f]*') BEGIN SELECT RAISE(ABORT, 'tenant registry operation scope lock requires an authoritative completion receipt'); END",
+  tenant_registry_task_scope_seals_no_update:
+    "CREATE TRIGGER tenant_registry_task_scope_seals_no_update BEFORE UPDATE ON tenant_registry_task_scope_seals BEGIN SELECT RAISE(ABORT, 'tenant registry task scope seals are immutable'); END",
+  tenant_registry_task_scope_seals_no_delete:
+    "CREATE TRIGGER tenant_registry_task_scope_seals_no_delete BEFORE DELETE ON tenant_registry_task_scope_seals BEGIN SELECT RAISE(ABORT, 'tenant registry task scope seals are immutable'); END",
+  tenant_registry_task_scope_seals_no_replace:
+    "CREATE TRIGGER tenant_registry_task_scope_seals_no_replace BEFORE INSERT ON tenant_registry_task_scope_seals WHEN EXISTS(SELECT 1 FROM tenant_registry_task_scope_seals WHERE tenant_id=NEW.tenant_id AND project_id=NEW.project_id AND task_id=NEW.task_id) BEGIN SELECT RAISE(ABORT, 'tenant registry task scope seal replacement is forbidden'); END",
+  tenant_registry_task_scope_seals_insert_guard:
+    "CREATE TRIGGER tenant_registry_task_scope_seals_insert_guard BEFORE INSERT ON tenant_registry_task_scope_seals WHEN NEW.environment<>(SELECT value FROM tenant_registry_metadata WHERE key='environment') OR (NEW.seal_state='UNBOUND_SEALED' AND EXISTS(SELECT 1 FROM tenant_registry_permit_admissions WHERE tenant_id=NEW.tenant_id AND project_id=NEW.project_id AND task_id=NEW.task_id)) OR (NEW.seal_state='REGISTRY_BOUND' AND (SELECT COUNT(*) FROM tenant_registry_permit_admissions WHERE tenant_id=NEW.tenant_id AND environment=NEW.environment AND project_id=NEW.project_id AND task_id=NEW.task_id AND operation_id=NEW.operation_id AND request_digest=NEW.request_digest)<>1) BEGIN SELECT RAISE(ABORT, 'tenant registry task scope seal does not match authoritative admission roots'); END",
+  tenant_registry_permit_admissions_task_scope_seal_fence:
+    "CREATE TRIGGER tenant_registry_permit_admissions_task_scope_seal_fence BEFORE INSERT ON tenant_registry_permit_admissions WHEN EXISTS(SELECT 1 FROM tenant_registry_task_scope_seals WHERE tenant_id=NEW.tenant_id AND project_id=NEW.project_id AND task_id=NEW.task_id) BEGIN SELECT RAISE(ABORT, 'tenant registry task scope is already sealed'); END",
 };
+
+export const TENANT_REGISTRY_TASK_SCOPE_SEAL_SCHEMA_OBJECTS = Object.freeze([
+  { type: "table", name: "tenant_registry_task_scope_seals", sql: TASK_SCOPE_SEAL_TABLE_SQL },
+  ...Object.entries(REQUIRED_TRIGGER_SQL)
+    .filter(([name]) => name.startsWith("tenant_registry_task_scope_seals_") ||
+      name === "tenant_registry_permit_admissions_task_scope_seal_fence")
+    .map(([name, sql]) => ({ type: "trigger", name, sql })),
+]);
+
 const REQUIRED_TABLES_SET = new Set(REQUIRED_TABLES);
 const V4_SCOPE_INDEX_SQL =
   "CREATE UNIQUE INDEX tenant_registry_permit_admissions_by_scope " +
@@ -209,6 +237,23 @@ export function evaluateTenantRegistryIntegrity({
     schemaObjects.invalidTriggers.length === 0 &&
     environment === expectedEnvironment;
   return { ready, environment, schemaVersion, ...schemaObjects };
+}
+
+function assertTenantRegistryMutationEnvironment(instance, sql, environment) {
+  const integrity = instance.inspectIntegritySync();
+  if (!integrity.ready) {
+    throw Object.assign(new Error("Tenant Registry schema is not ready."), {
+      code: "TENANT_REGISTRY_SCHEMA_CORRUPT",
+    });
+  }
+  const storedEnvironment = sql.exec(
+    "SELECT value FROM tenant_registry_metadata WHERE key = 'environment'",
+  ).toArray()[0]?.value;
+  if (storedEnvironment !== environment) {
+    throw Object.assign(new Error("Tenant Registry environment mismatch."), {
+      code: "TENANT_REGISTRY_ENVIRONMENT_MISMATCH",
+    });
+  }
 }
 
 export class TenantRegistry extends DurableObject {
@@ -461,6 +506,27 @@ export class TenantRegistry extends DurableObject {
         version = 5;
       }
 
+      // Migration v6 adds an immutable Task-level admission fence. A seal and
+      // a permit root serialize in the same Durable Object transaction domain:
+      // whichever commits first determines whether the Task is bound or sealed-unbound.
+      if (version === 5) {
+        sql.exec(TASK_SCOPE_SEAL_TABLE_SQL);
+        for (const name of [
+          "tenant_registry_task_scope_seals_no_update",
+          "tenant_registry_task_scope_seals_no_delete",
+          "tenant_registry_task_scope_seals_no_replace",
+          "tenant_registry_task_scope_seals_insert_guard",
+          "tenant_registry_permit_admissions_task_scope_seal_fence",
+        ]) {
+          sql.exec(REQUIRED_TRIGGER_SQL[name]);
+        }
+        sql.exec(
+          "INSERT INTO tenant_registry_schema_migrations(version, applied_at) VALUES(6, ?)",
+          Date.now(),
+        );
+        version = 6;
+      }
+
       if (version !== SCHEMA_VERSION) throw new Error("TENANT_REGISTRY_SCHEMA_UNSUPPORTED");
       const integrity = this.inspectIntegritySync();
       if (!integrity.ready) throw new Error("TENANT_REGISTRY_SCHEMA_CORRUPT");
@@ -534,6 +600,147 @@ export class TenantRegistry extends DurableObject {
       dispatchEnabled: false,
     };
   }
+  async sealTaskScope(input = {}) {
+    const allowedKeys = new Set(["tenantId", "projectId", "taskId"]);
+    const actualKeys = Object.keys(input ?? {});
+    const identifier = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
+    const { tenantId, projectId, taskId } = input ?? {};
+    const environment = this.env.TENANT_REGISTRY_ENVIRONMENT;
+    const nowMs = Date.now();
+    if (!input || typeof input !== "object" || Array.isArray(input) ||
+        actualKeys.length !== allowedKeys.size ||
+        actualKeys.some(key => !allowedKeys.has(key)) ||
+        typeof tenantId !== "string" || !identifier.test(tenantId) ||
+        typeof projectId !== "string" || !identifier.test(projectId) ||
+        typeof taskId !== "string" || !identifier.test(taskId) ||
+        !ENVIRONMENTS.has(environment) || !Number.isSafeInteger(nowMs) || nowMs < 1) {
+      throw Object.assign(new Error("Tenant Registry Task-scope seal request rejected."), {
+        code: "TENANT_REGISTRY_TASK_SCOPE_SEAL_REJECTED",
+      });
+    }
+
+    const sql = this.ctx.storage.sql;
+    let result;
+    this.ctx.storage.transactionSync(() => {
+      const integrity = this.inspectIntegritySync();
+      if (!integrity.ready) {
+        throw Object.assign(new Error("Tenant Registry schema is not ready."), {
+          code: "TENANT_REGISTRY_SCHEMA_CORRUPT",
+        });
+      }
+      const storedEnvironment = sql.exec(
+        "SELECT value FROM tenant_registry_metadata WHERE key='environment'",
+      ).toArray()[0]?.value;
+      if (storedEnvironment !== environment) {
+        throw Object.assign(new Error("Tenant Registry environment mismatch."), {
+          code: "TENANT_REGISTRY_ENVIRONMENT_MISMATCH",
+        });
+      }
+      const tenant = sql.exec(
+        "SELECT lifecycle_state FROM tenant_registry_tenants WHERE tenant_id=? AND environment=?",
+        tenantId, environment,
+      ).toArray()[0] ?? null;
+      if (!tenant || tenant.lifecycle_state !== "active") {
+        throw Object.assign(new Error("Tenant Registry Task scope cannot be sealed for an inactive or unknown tenant."), {
+          code: "TENANT_REGISTRY_PERMIT_ADMISSION_CLOSED",
+        });
+      }
+
+      const roots = sql.exec(
+        "SELECT operation_id, request_digest FROM tenant_registry_permit_admissions " +
+        "WHERE tenant_id=? AND project_id=? AND task_id=? ORDER BY created_at, operation_id",
+        tenantId, projectId, taskId,
+      ).toArray();
+      if (roots.length > 1) {
+        throw Object.assign(new Error("Tenant Registry Task scope has multiple admission roots."), {
+          code: "TENANT_REGISTRY_TASK_SCOPE_AMBIGUOUS",
+        });
+      }
+      const root = roots[0] ?? null;
+      const existing = sql.exec(
+        "SELECT * FROM tenant_registry_task_scope_seals WHERE tenant_id=? AND project_id=? AND task_id=?",
+        tenantId, projectId, taskId,
+      ).toArray()[0] ?? null;
+      const expectedState = root ? "REGISTRY_BOUND" : "UNBOUND_SEALED";
+      const expectedOperationId = root?.operation_id ?? null;
+      const expectedDigest = root?.request_digest ?? null;
+
+      if (existing) {
+        if (existing.environment !== environment ||
+            existing.seal_state !== expectedState ||
+            existing.operation_id !== expectedOperationId ||
+            existing.request_digest !== expectedDigest ||
+            !Number.isSafeInteger(Number(existing.created_at)) ||
+            Number(existing.created_at) < 1) {
+          throw Object.assign(new Error("Tenant Registry Task-scope seal conflicts with authoritative roots."), {
+            code: "TENANT_REGISTRY_STATE_CORRUPT",
+          });
+        }
+        result = {
+          found: true, valid: true, tenantId, environment, projectId, taskId,
+          state: existing.seal_state, operationId: existing.operation_id,
+          requestDigest: existing.request_digest, createdAt: Number(existing.created_at),
+          replayed: true,
+        };
+        return;
+      }
+
+      if (root) {
+        const scope = {
+          tenantId, environment,
+          operationType: sql.exec(
+            "SELECT operation_type FROM tenant_registry_permit_admissions WHERE tenant_id=? AND operation_id=?",
+            tenantId, root.operation_id,
+          ).toArray()[0]?.operation_type,
+          schedulerNamespace: sql.exec(
+            "SELECT scheduler_namespace FROM tenant_registry_permit_admissions WHERE tenant_id=? AND operation_id=?",
+            tenantId, root.operation_id,
+          ).toArray()[0]?.scheduler_namespace,
+        };
+        const lock = sql.exec(
+          "SELECT operation_id, environment FROM tenant_registry_operation_scope_locks " +
+          "WHERE tenant_id=? AND operation_type=? AND scheduler_namespace=?",
+          tenantId, scope.operationType, scope.schedulerNamespace,
+        ).toArray()[0] ?? null;
+        const resolution = loadPermitAdmissionResolution(sql, root, scope);
+        const ownsExactLock = lock?.operation_id === root.operation_id &&
+          lock.environment === environment;
+        if ((resolution && ownsExactLock) || (!resolution && !ownsExactLock)) {
+          throw Object.assign(new Error("Tenant Registry Task-scope root has neither an exact active Scope Lock nor a verified terminal resolution."), {
+            code: "TENANT_REGISTRY_STATE_CORRUPT",
+          });
+        }
+      }
+
+      sql.exec(
+        "INSERT INTO tenant_registry_task_scope_seals(" +
+        "tenant_id, environment, project_id, task_id, seal_state, operation_id, request_digest, created_at) " +
+        "VALUES(?, ?, ?, ?, ?, ?, ?, ?)",
+        tenantId, environment, projectId, taskId, expectedState,
+        expectedOperationId, expectedDigest, nowMs,
+      );
+      const persisted = sql.exec(
+        "SELECT * FROM tenant_registry_task_scope_seals WHERE tenant_id=? AND project_id=? AND task_id=?",
+        tenantId, projectId, taskId,
+      ).toArray()[0] ?? null;
+      if (!persisted || persisted.environment !== environment ||
+          persisted.seal_state !== expectedState ||
+          persisted.operation_id !== expectedOperationId ||
+          persisted.request_digest !== expectedDigest ||
+          Number(persisted.created_at) !== nowMs) {
+        throw Object.assign(new Error("Tenant Registry Task-scope seal persistence verification failed."), {
+          code: "TENANT_REGISTRY_STATE_CORRUPT",
+        });
+      }
+      result = {
+        found: true, valid: true, tenantId, environment, projectId, taskId,
+        state: expectedState, operationId: expectedOperationId,
+        requestDigest: expectedDigest, createdAt: nowMs, replayed: false,
+      };
+    });
+    return result;
+  }
+
   async registerTenant({
     tenantId,
     changeId,
@@ -585,20 +792,7 @@ export class TenantRegistry extends DurableObject {
     const sql = this.ctx.storage.sql;
     let result;
     this.ctx.storage.transactionSync(() => {
-      const integrity = this.inspectIntegritySync();
-      if (!integrity.ready) {
-        throw Object.assign(new Error("Tenant Registry schema is not ready."), {
-          code: "TENANT_REGISTRY_SCHEMA_CORRUPT",
-        });
-      }
-      const storedEnvironment = sql.exec(
-        "SELECT value FROM tenant_registry_metadata WHERE key = 'environment'",
-      ).toArray()[0]?.value;
-      if (storedEnvironment !== environment) {
-        throw Object.assign(new Error("Tenant Registry environment mismatch."), {
-          code: "TENANT_REGISTRY_ENVIRONMENT_MISMATCH",
-        });
-      }
+      assertTenantRegistryMutationEnvironment(this, sql, environment);
 
       const existingJti = sql.exec(
         "SELECT tenant_id, change_id, request_digest, event_id, result_json " +
@@ -1169,20 +1363,7 @@ export class TenantRegistry extends DurableObject {
     let result;
 
     this.ctx.storage.transactionSync(() => {
-      const integrity = this.inspectIntegritySync();
-      if (!integrity.ready) {
-        throw Object.assign(new Error("Tenant Registry schema is not ready."), {
-          code: "TENANT_REGISTRY_SCHEMA_CORRUPT",
-        });
-      }
-      const storedEnvironment = sql.exec(
-        "SELECT value FROM tenant_registry_metadata WHERE key = 'environment'",
-      ).toArray()[0]?.value;
-      if (storedEnvironment !== environment) {
-        throw Object.assign(new Error("Tenant Registry environment mismatch."), {
-          code: "TENANT_REGISTRY_ENVIRONMENT_MISMATCH",
-        });
-      }
+      assertTenantRegistryMutationEnvironment(this, sql, environment);
 
       const existingJti = sql.exec(
         "SELECT tenant_id, change_id, request_digest, event_id, result_json, operation " +
@@ -1426,6 +1607,16 @@ export class TenantRegistry extends DurableObject {
         }
         throw Object.assign(new Error("Tenant Registry scope lock exists without its immutable admission root."), {
           code: "TENANT_REGISTRY_STATE_CORRUPT",
+        });
+      }
+
+      const taskScopeSeal = sql.exec(
+        "SELECT seal_state FROM tenant_registry_task_scope_seals WHERE tenant_id=? AND project_id=? AND task_id=?",
+        tenantId, projectId, taskId,
+      ).toArray()[0] ?? null;
+      if (taskScopeSeal) {
+        throw Object.assign(new Error("Tenant Registry Task scope has already been sealed."), {
+          code: "TENANT_REGISTRY_TASK_SCOPE_ALREADY_SEALED",
         });
       }
 
@@ -1729,20 +1920,7 @@ export class TenantRegistry extends DurableObject {
     }
     let result;
     this.ctx.storage.transactionSync(() => {
-      const integrity = this.inspectIntegritySync();
-      if (!integrity.ready) {
-        throw Object.assign(new Error("Tenant Registry schema is not ready."), {
-          code: "TENANT_REGISTRY_SCHEMA_CORRUPT",
-        });
-      }
-      const storedEnvironment = sql.exec(
-        "SELECT value FROM tenant_registry_metadata WHERE key = 'environment'",
-      ).toArray()[0]?.value;
-      if (storedEnvironment !== environment) {
-        throw Object.assign(new Error("Tenant Registry environment mismatch."), {
-          code: "TENANT_REGISTRY_ENVIRONMENT_MISMATCH",
-        });
-      }
+      assertTenantRegistryMutationEnvironment(this, sql, environment);
       const currentRoot = sql.exec(
         "SELECT * FROM tenant_registry_permit_admissions WHERE tenant_id = ? AND operation_id = ?",
         tenantId, operationId,

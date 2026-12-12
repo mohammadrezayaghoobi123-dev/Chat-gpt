@@ -106,7 +106,7 @@ async function runDirectoryConflict(fixture, queue, errorCode) {
       idFromName: name => name,
       get: name => ({
         async resolveTaskRegistryAdmissionContext() {
-          return { found: false, valid: true, registryBound: false };
+          return { found: false, valid: true, registryBound: false, taskScopeSealed: true };
         },
       }),
     },
@@ -450,7 +450,7 @@ test("Scheduler keeps a task unbound when Ledger reports no Registry Claim", asy
   let grantRequest;
   const ledger = {
     async resolveTaskRegistryAdmissionContext() {
-      return { found: false, valid: true, registryBound: false };
+      return { found: false, valid: true, registryBound: false, taskScopeSealed: true };
     },
     async createTask() {
       return { created: false, reason: "TASK_ADMISSION_INVALID" };
@@ -613,7 +613,7 @@ test("Scheduler blocks a successful Ledger response when its immutable Admission
     LEDGER_WORKER_ASSERTION_ACTIVE_KID: "ledger-worker-test",
     ORCHESTRATOR_LEDGER: { idFromName: name => name, get: name => ({
       async resolveTaskRegistryAdmissionContext() {
-        return { found: false, valid: true, registryBound: false };
+        return { found: false, valid: true, registryBound: false, taskScopeSealed: true };
       },
       async createTask() { return { created: true, replay: false, task: fixture.task }; },
     }) },
@@ -678,7 +678,7 @@ test("scheduler persists a valid Directory proof before Signer and Ledger failur
     LEDGER_WORKER_ASSERTION_ACTIVE_KID: "ledger-worker-test",
     ORCHESTRATOR_LEDGER: { idFromName: name => name, get: name => ({
       async resolveTaskRegistryAdmissionContext() {
-        return { found: false, valid: true, registryBound: false };
+        return { found: false, valid: true, registryBound: false, taskScopeSealed: true };
       },
       async createTask() { ledgerCalls += 1; },
     }) },
@@ -717,7 +717,7 @@ test("fails closed on malformed Scheduler verify-only and revoked key metadata",
       },
       ORCHESTRATOR_LEDGER: { idFromName: name => name, get: name => ({
         async resolveTaskRegistryAdmissionContext() {
-          return { found: false, valid: true, registryBound: false };
+          return { found: false, valid: true, registryBound: false, taskScopeSealed: true };
         },
       }) },
     };

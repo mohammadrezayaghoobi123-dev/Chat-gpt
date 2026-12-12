@@ -2,7 +2,7 @@ import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import * as entrypoint from "../index.js";
-import { evaluateTenantRegistryIntegrity, inspectTenantRegistrySchemaObjects } from "../tenant-registry.js";
+import { evaluateTenantRegistryIntegrity, inspectTenantRegistrySchemaObjects, TENANT_REGISTRY_TASK_SCOPE_SEAL_SCHEMA_OBJECTS } from "../tenant-registry.js";
 import { createTenantRegistryAssertion } from "../identity/tenant-registry-assertion.js";
 
 
@@ -45,7 +45,7 @@ describe("TenantRegistry durable foundation", () => {
     expect(health).toEqual({
       ready: true,
       environment: "staging",
-      schemaVersion: 5,
+      schemaVersion: 6,
       tenantCount: 0,
       dispatchEnabled: false,
     });
@@ -60,7 +60,7 @@ describe("TenantRegistry SQLite integrity", () => {
     expect(integrity).toEqual({
       ready: true,
       environment: "staging",
-      schemaVersion: 5,
+      schemaVersion: 6,
       missingTables: [],
       missingTriggers: [],
       invalidTriggers: [],
@@ -69,7 +69,7 @@ describe("TenantRegistry SQLite integrity", () => {
 });
 
 describe("TenantRegistry SQLite v4-to-v5 migration", () => {
-  it("preserves v4 history and backfills every legacy admission as a locked unknown operation", async () => {
+  it("preserves v4 history, backfills legacy locks, and applies the v6 Task-scope seal migration", async () => {
     const stub = env.TENANT_REGISTRY.get(env.TENANT_REGISTRY.idFromName("tenant-registry-v4-upgrade"));
     const initialHealth = await stub.getHealth();
     expect(initialHealth).toMatchObject({ ready: true, dispatchEnabled: false });
@@ -85,6 +85,17 @@ describe("TenantRegistry SQLite v4-to-v5 migration", () => {
         sql.exec("DROP TRIGGER IF EXISTS " + name);
       }
       sql.exec("DROP TABLE IF EXISTS tenant_registry_operation_scope_locks");
+
+      for (const name of [
+        "tenant_registry_task_scope_seals_no_update",
+        "tenant_registry_task_scope_seals_no_delete",
+        "tenant_registry_task_scope_seals_no_replace",
+        "tenant_registry_task_scope_seals_insert_guard",
+        "tenant_registry_permit_admissions_task_scope_seal_fence",
+      ]) {
+        sql.exec("DROP TRIGGER IF EXISTS " + name);
+      }
+      sql.exec("DROP TABLE IF EXISTS tenant_registry_task_scope_seals");
 
       for (const name of [
         "tenant_registry_permit_admissions_no_update",
@@ -103,7 +114,7 @@ describe("TenantRegistry SQLite v4-to-v5 migration", () => {
       for (const trigger of migrationTriggers) {
         sql.exec("DROP TRIGGER " + trigger.name);
       }
-      sql.exec("DELETE FROM tenant_registry_schema_migrations WHERE version = 5");
+      sql.exec("DELETE FROM tenant_registry_schema_migrations WHERE version IN (5, 6)");
       for (const trigger of migrationTriggers) sql.exec(trigger.sql);
       sql.exec(
         "CREATE TABLE tenant_registry_permit_admissions (" +
@@ -170,7 +181,7 @@ describe("TenantRegistry SQLite v4-to-v5 migration", () => {
     expect(upgradedHealth).toMatchObject({
       ready: true,
       environment: "staging",
-      schemaVersion: 5,
+      schemaVersion: 6,
       dispatchEnabled: false,
     });
     const upgraded = await runInDurableObject(stub, instance => ({
@@ -190,7 +201,7 @@ describe("TenantRegistry SQLite v4-to-v5 migration", () => {
         "SELECT name FROM sqlite_master WHERE type='index' AND name='tenant_registry_permit_admissions_by_scope'",
       ).toArray(),
     }));
-    expect(upgraded.migrations).toEqual([1, 2, 3, 4, 5]);
+    expect(upgraded.migrations).toEqual([1, 2, 3, 4, 5, 6]);
     expect(upgraded.admission).toEqual({
       task_id: "legacy_unknown",
       project_id: "legacy_unknown",
@@ -216,6 +227,7 @@ describe("TenantRegistry hostile schema inspection", () => {
     { type: "table", name: "tenant_registry_change_receipts", sql: "CREATE TABLE tenant_registry_change_receipts (change_id TEXT PRIMARY KEY)" },
     { type: "table", name: "tenant_registry_permit_admissions", sql: "CREATE TABLE tenant_registry_permit_admissions (tenant_id TEXT NOT NULL, environment TEXT NOT NULL, operation_id TEXT NOT NULL, attempt_number INTEGER NOT NULL CHECK(attempt_number BETWEEN 1 AND 8), permit_jti TEXT NOT NULL UNIQUE, request_digest TEXT NOT NULL, tenant_revision INTEGER NOT NULL CHECK(tenant_revision > 0), pause_epoch INTEGER NOT NULL CHECK(pause_epoch >= 0), policy_version TEXT NOT NULL, permit_key_policy_revision INTEGER NOT NULL CHECK(permit_key_policy_revision > 0), event_id TEXT NOT NULL UNIQUE, created_at INTEGER NOT NULL, PRIMARY KEY(tenant_id, operation_id), operation_type TEXT NOT NULL, scheduler_namespace TEXT NOT NULL, scheduled_window TEXT NOT NULL, task_id TEXT NOT NULL, project_id TEXT NOT NULL)" },
     { type: "table", name: "tenant_registry_operation_scope_locks", sql: "CREATE TABLE tenant_registry_operation_scope_locks (tenant_id TEXT NOT NULL, environment TEXT NOT NULL, operation_type TEXT NOT NULL, scheduler_namespace TEXT NOT NULL, operation_id TEXT NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY(tenant_id, operation_type, scheduler_namespace), UNIQUE(tenant_id, operation_id))" },
+    ...TENANT_REGISTRY_TASK_SCOPE_SEAL_SCHEMA_OBJECTS,
     { type: "trigger", name: "tenant_registry_events_no_update", sql: "CREATE TRIGGER tenant_registry_events_no_update BEFORE UPDATE ON tenant_registry_events BEGIN SELECT RAISE(ABORT, 'tenant registry events are append-only'); END" },
     { type: "trigger", name: "tenant_registry_events_no_delete", sql: "CREATE TRIGGER tenant_registry_events_no_delete BEFORE DELETE ON tenant_registry_events BEGIN SELECT RAISE(ABORT, 'tenant registry events are append-only'); END" },
     { type: "trigger", name: "tenant_registry_events_no_replace", sql: "CREATE TRIGGER tenant_registry_events_no_replace BEFORE INSERT ON tenant_registry_events WHEN EXISTS(SELECT 1 FROM tenant_registry_events WHERE event_id = NEW.event_id OR (aggregate_type = NEW.aggregate_type AND aggregate_id = NEW.aggregate_id AND aggregate_revision = NEW.aggregate_revision)) BEGIN SELECT RAISE(ABORT, 'tenant registry event replacement is forbidden'); END" },

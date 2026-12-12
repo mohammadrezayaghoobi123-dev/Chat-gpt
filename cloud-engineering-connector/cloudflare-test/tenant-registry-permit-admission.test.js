@@ -51,6 +51,20 @@ async function setupTenant(stub, tenantId) {
   await registerTenant(stub, tenantId);
 }
 
+async function setupTaskScopeTenant(namespaceName, tenantId) {
+  const stub = env.TENANT_REGISTRY.get(env.TENANT_REGISTRY.idFromName(namespaceName));
+  await setupTenant(stub, tenantId);
+  return stub;
+}
+
+async function sealTaskScope(stub, tenantId) {
+  return stub.sealTaskScope({
+    tenantId,
+    projectId: "project-001",
+    taskId: "task-001",
+  });
+}
+
 async function reserve(stub, {
   tenantId,
   projectId = "project-001",
@@ -1071,4 +1085,102 @@ describe("TenantRegistry permit admission fence", () => {
     expect(page.nextCursor).toBeNull();
   });
 
+});
+
+
+describe("TenantRegistry Task-scope admission seal", () => {
+  it("persists an unbound seal and rejects a late permit root for the same Task scope", async () => {
+    const tenantId = "tenant-task-seal-late-root";
+    const stub = await setupTaskScopeTenant("tenant-registry-task-seal-late-root", tenantId);
+    const sealed = await sealTaskScope(stub, tenantId);
+    expect(sealed).toMatchObject({
+      found: true,
+      valid: true,
+      state: "UNBOUND_SEALED",
+      tenantId,
+      projectId: "project-001",
+      taskId: "task-001",
+      replayed: false,
+    });
+
+    await expect(reserve(stub, { tenantId })).rejects.toMatchObject({
+      code: "TENANT_REGISTRY_TASK_SCOPE_ALREADY_SEALED",
+    });
+
+    const replay = await sealTaskScope(stub, tenantId);
+    expect(replay).toMatchObject({
+      found: true,
+      valid: true,
+      state: "UNBOUND_SEALED",
+      replayed: true,
+    });
+
+    await runInDurableObject(stub, instance => {
+      const sql = instance.ctx.storage.sql;
+      expect(() => sql.exec(
+        "UPDATE tenant_registry_task_scope_seals SET seal_state='REGISTRY_BOUND' WHERE tenant_id=? AND project_id=? AND task_id=?",
+        tenantId, "project-001", "task-001",
+      )).toThrow();
+      expect(() => sql.exec(
+        "DELETE FROM tenant_registry_task_scope_seals WHERE tenant_id=? AND project_id=? AND task_id=?",
+        tenantId, "project-001", "task-001",
+      )).toThrow();
+    });
+  });
+
+  it("seals an existing admission root as Registry-bound instead of downgrading it to unbound", async () => {
+    const tenantId = "tenant-task-seal-bound-root";
+    const stub = await setupTaskScopeTenant("tenant-registry-task-seal-bound-root", tenantId);
+    const reservation = await reserve(stub, { tenantId });
+    const sealed = await sealTaskScope(stub, tenantId);
+    expect(sealed).toMatchObject({
+      found: true,
+      valid: true,
+      state: "REGISTRY_BOUND",
+      tenantId,
+      projectId: "project-001",
+      taskId: "task-001",
+      operationId: reservation.operationId,
+      requestDigest,
+      replayed: false,
+    });
+  });
+
+  it("linearizes a concurrent permit-root insert and Task-scope seal without allowing a late root", async () => {
+    const tenantId = "tenant-task-seal-concurrent";
+    const stub = await setupTaskScopeTenant("tenant-registry-task-seal-concurrent", tenantId);
+
+    const [reservationResult, sealResult] = await Promise.allSettled([
+      reserve(stub, { tenantId }),
+      sealTaskScope(stub, tenantId),
+    ]);
+    expect(sealResult.status).toBe("fulfilled");
+    const seal = sealResult.value;
+    expect(seal.valid).toBe(true);
+    expect(seal.found).toBe(true);
+
+    if (reservationResult.status === "fulfilled") {
+      expect(seal.state).toBe("REGISTRY_BOUND");
+      expect(seal.operationId).toBe(reservationResult.value.operationId);
+      expect(seal.requestDigest).toBe(requestDigest);
+    } else {
+      expect(seal.state).toBe("UNBOUND_SEALED");
+      expect(reservationResult.reason).toMatchObject({
+        code: "TENANT_REGISTRY_TASK_SCOPE_ALREADY_SEALED",
+      });
+    }
+
+    const stored = await runInDurableObject(stub, instance => ({
+      seals: Number(instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM tenant_registry_task_scope_seals WHERE tenant_id=? AND project_id=? AND task_id=?",
+        tenantId, "project-001", "task-001",
+      ).one().count),
+      roots: Number(instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM tenant_registry_permit_admissions WHERE tenant_id=? AND project_id=? AND task_id=?",
+        tenantId, "project-001", "task-001",
+      ).one().count),
+    }));
+    expect(stored.seals).toBe(1);
+    expect(stored.roots).toBe(seal.state === "REGISTRY_BOUND" ? 1 : 0);
+  });
 });

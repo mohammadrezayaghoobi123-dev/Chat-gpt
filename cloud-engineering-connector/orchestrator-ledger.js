@@ -2575,7 +2575,10 @@ export class OrchestratorLedger extends DurableObject {
       const environment = this.env?.TENANT_REGISTRY_ENVIRONMENT;
       const registryNamespace = this.env?.TENANT_REGISTRY;
       if (environment === undefined && registryNamespace === undefined) {
-        return { found: false, valid: true, registryBound: false };
+        return {
+          found: true, valid: false, registryBound: false,
+          retryable: false, reason: "REGISTRY_NOT_CONFIGURED",
+        };
       }
       if (!["staging", "production"].includes(environment) ||
           !registryNamespace || typeof registryNamespace.idFromName !== "function" ||
@@ -2616,6 +2619,47 @@ export class OrchestratorLedger extends DurableObject {
           retryable: false, reason: "REGISTRY_CLAIM_CONTEXT_AMBIGUOUS",
         };
       }
+      let taskSeal;
+      try {
+        const registry = registryNamespace.get(registryNamespace.idFromName(environment));
+        if (typeof registry.sealTaskScope !== "function") {
+          throw new Error("TenantRegistry Task-scope seal API is unavailable.");
+        }
+        taskSeal = await registry.sealTaskScope({ tenantId, projectId, taskId });
+      } catch {
+        return {
+          found: true, valid: false, registryBound: false,
+          retryable: true, reason: "REGISTRY_TASK_SCOPE_SEAL_UNAVAILABLE",
+        };
+      }
+      if (!taskSeal || taskSeal.found !== true || taskSeal.valid !== true ||
+          taskSeal.tenantId !== tenantId || taskSeal.environment !== environment ||
+          taskSeal.projectId !== projectId || taskSeal.taskId !== taskId ||
+          !["UNBOUND_SEALED", "REGISTRY_BOUND"].includes(taskSeal.state)) {
+        return {
+          found: true, valid: false, registryBound: false,
+          retryable: false, reason: "REGISTRY_TASK_SCOPE_SEAL_INVALID",
+        };
+      }
+      if (page.admissions.length === 0) {
+        if (taskSeal.state === "UNBOUND_SEALED" &&
+            taskSeal.operationId === null && taskSeal.requestDigest === null) {
+          return { found: false, valid: true, registryBound: false, taskScopeSealed: true };
+        }
+        if (taskSeal.state === "REGISTRY_BOUND" &&
+            typeof taskSeal.operationId === "string" &&
+            /^op-[a-f0-9]{64}$/.test(taskSeal.operationId) &&
+            SHA256.test(taskSeal.requestDigest ?? "")) {
+          return {
+            found: true, valid: false, registryBound: false,
+            retryable: true, reason: "REGISTRY_CLAIM_PENDING",
+          };
+        }
+        return {
+          found: true, valid: false, registryBound: false,
+          retryable: false, reason: "REGISTRY_TASK_SCOPE_SEAL_INVALID",
+        };
+      }
       if (page.admissions.length === 1) {
         const candidate = page.admissions[0];
         if (!candidate || candidate.tenantId !== tenantId ||
@@ -2634,12 +2678,19 @@ export class OrchestratorLedger extends DurableObject {
             retryable: false, reason: "REGISTRY_DISCOVERY_INVALID",
           };
         }
+        if (taskSeal.state !== "REGISTRY_BOUND" ||
+            taskSeal.operationId !== candidate.operationId ||
+            taskSeal.requestDigest !== candidate.requestDigest) {
+          return {
+            found: true, valid: false, registryBound: false,
+            retryable: false, reason: "REGISTRY_TASK_SCOPE_SEAL_MISMATCH",
+          };
+        }
         return {
           found: true, valid: false, registryBound: false,
           retryable: true, reason: "REGISTRY_CLAIM_PENDING",
         };
       }
-      return { found: false, valid: true, registryBound: false };
     }
     if (intents.length === 1 && receipts.length === 0) {
       return {

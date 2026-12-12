@@ -178,6 +178,31 @@ async function setupLedger(name, candidate = candidateBase, options = {}) {
             nextCursor: null,
           };
         },
+        sealTaskScope: async request => {
+          expect(request).toEqual({
+            tenantId: candidate.tenantId,
+            projectId: candidate.projectId,
+            taskId: candidate.taskId,
+          });
+          const bound = !options.emptyRegistry &&
+            (options.unfilteredRegistry || (
+              candidate.tenantId === request.tenantId &&
+              candidate.projectId === request.projectId &&
+              candidate.taskId === request.taskId
+            ));
+          return {
+            found: true,
+            valid: true,
+            tenantId: request.tenantId,
+            environment: "staging",
+            projectId: request.projectId,
+            taskId: request.taskId,
+            state: bound ? "REGISTRY_BOUND" : "UNBOUND_SEALED",
+            operationId: bound ? candidate.operationId : null,
+            requestDigest: bound ? candidate.requestDigest : null,
+            replayed: false,
+          };
+        },
       }),
     };
     instance.env.TENANT_DIRECTORY = {
@@ -269,10 +294,10 @@ describe("OrchestratorLedger Registry Claim bridge", () => {
       projectId: candidateBase.projectId,
       taskId: candidateBase.taskId,
     });
-    expect(context).toEqual({ found: false, valid: true, registryBound: false });
+    expect(context).toEqual({ found: false, valid: true, registryBound: false, taskScopeSealed: true });
   });
 
-  it("treats a fully absent TenantRegistry configuration as explicitly unbound", async () => {
+  it("fails closed when TenantRegistry is absent because no durable scope seal can be written", async () => {
     const { ledger } = await setupLedger("registry-context-disabled");
     await runInDurableObject(ledger, instance => {
       delete instance.env.TENANT_REGISTRY_ENVIRONMENT;
@@ -283,7 +308,13 @@ describe("OrchestratorLedger Registry Claim bridge", () => {
       projectId: candidateBase.projectId,
       taskId: candidateBase.taskId,
     });
-    expect(context).toEqual({ found: false, valid: true, registryBound: false });
+    expect(context).toEqual({
+      found: true,
+      valid: false,
+      registryBound: false,
+      retryable: false,
+      reason: "REGISTRY_NOT_CONFIGURED",
+    });
   });
 
   it("fails closed when TenantRegistry configuration is only partially present", async () => {
@@ -371,7 +402,7 @@ describe("OrchestratorLedger Registry Claim bridge", () => {
       projectId: candidateBase.projectId,
       taskId: candidateBase.taskId,
     });
-    expect(context).toEqual({ found: false, valid: true, registryBound: false });
+    expect(context).toEqual({ found: false, valid: true, registryBound: false, taskScopeSealed: true });
     expect(harness.claimCalls).toBe(0);
   });
 

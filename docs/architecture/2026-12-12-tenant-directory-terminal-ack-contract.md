@@ -60,7 +60,9 @@ Do not add nullable or synthetic values to make legacy rows appear acknowledged.
 
 ## 5. Authoritative Ledger terminal receipt binding
 
-TenantDirectory must obtain terminal evidence through an authenticated Ledger-to-Directory boundary. The Ledger receipt must be fetched/verified from the Ledger authoritative API (the existing `getTerminalTaskReceipt` path is the starting point); a caller-provided receipt object or Scheduler assertion alone is insufficient.
+The current caller topology is different from the earlier draft assumption: **TenantRegistry is the direct Ledger caller; TenantDirectory is not.** In `tenant-registry.js`, `resolvePermitAdmission` obtains the global Ledger Durable Object and calls `getTerminalTaskReceipt`. After validating that receipt, TenantRegistry queries the tenant-sharded TenantDirectory for `getRegistryOperationReceipt` and requires the Directory operation/outbox to be terminal and `ACKNOWLEDGED`, with `sourceLedgerReceiptDigest` matching the Ledger receipt. TenantRegistry is the reconciliation coordinator; it must not become the authority that independently authorizes ACK.
+
+The intended flow is therefore: TenantRegistry coordinates evidence collection and retries; the Ledger validates the trusted reconciliation evidence and issues the sole ACK authorization; TenantDirectory consumes that Ledger-authorized, one-time proof to perform its own local atomic ACK transaction. A caller-provided receipt object, Scheduler assertion, or TenantRegistry decision alone is insufficient.
 
 Before ACK, verify at minimum:
 
@@ -74,12 +76,12 @@ Before ACK, verify at minimum:
 Source inspection at parent PR #667 establishes the following concrete boundary facts:
 
 - Wrangler binds `ORCHESTRATOR_LEDGER` as a Durable Object namespace. TenantRegistry's receipt-reconciliation path addresses the Ledger using the global instance name `platform-task-admission-global-v1` (constant in `tenant-registry.js`), not `tenantId`. The membership-revocation path in TenantDirectory uses `idFromName(tenantId)` for a different Ledger operation; that is not the Registry terminal-receipt route. ACK must use the established global instance route unless a separately reviewed migration changes the addressing contract.
-- The global Durable Object name is not a tenant-isolation boundary. The current terminal-receipt query scopes by `tenant_id`, `project_id`, and `task_id`. The namespace binding is an internal Worker capability, not a cryptographic caller identity. Current source does not establish a distinct Directory caller-authentication assertion for this method; whether ACK needs one, and how it is issued and verified without trusting Scheduler input, remains unresolved. Do not add a check that equates the global DO name with `tenantId`.
+- The global Durable Object name is not a tenant-isolation boundary. The current terminal-receipt query scopes by `tenant_id`, `project_id`, and `task_id`. The actual direct caller is TenantRegistry, whose Worker has the `ORCHESTRATOR_LEDGER` Durable Object binding. The current `getTerminalTaskReceipt` call supplies no signed caller assertion; the observed trust boundary is possession of that internal Worker binding plus exact SQL scope checks. A binding is a capability, not cryptographic proof of a specific calling Durable Object. The threat model must explicitly decide whether this same-Worker capability is sufficient for the read-only receipt API; the ACK authorization path must follow the previously selected Trusted Reconciliation Authority model and cannot trust TenantRegistry to self-authorize. Do not add a check that equates the global DO name with `tenantId`.
 - The current `getTerminalTaskReceipt({ taskId, tenantId, projectId })` returns a canonical receipt with `receiptVersion: 2`. The persisted admission row mapper exposes `registryLinkageDigest` when present, but the v2 terminal-receipt payload intentionally does not include it. The existing TenantRegistry consumer explicitly requires version 2 and recomputes the digest over that exact v2 payload shape.
 - Do not mutate the v2 payload or its digest semantics. Introduce a separately versioned v3 terminal-receipt contract for ACK (or another explicitly versioned API) that includes the exact persisted `registryLinkageDigest` for Registry-linked admissions. Keep v2 output byte-for-byte compatible for existing consumers and historical receipts. The v3 verifier must select its canonical payload shape by `receiptVersion`, reject unsupported versions, and recompute the digest over the exact versioned payload; it must not silently accept a v2 receipt as if it contained a Registry linkage digest.
 - The technical Ledger terminal-state predicate is `COMPLETED`, `FAILED`, and `CANCELLED`; this is not the ACK allowlist. The existing TenantRegistry reconciliation consumer provides the policy evidence: it accepts a terminal receipt for finalization only when `state === "COMPLETED"`; `FAILED` and `CANCELLED` enter operator hold with `TERMINAL_TASK_REQUIRES_ADJUDICATION`. Therefore the ACK-authorizing allowlist for this Registry finalization flow is exactly `COMPLETED`. `FAILED` and `CANCELLED` must not produce ACK and require a separately specified adjudication/rejection protocol.
 
-Before treating the Ledger method as authenticated, specify the actual caller trust boundary. Tenant/project/task SQL scoping is necessary but does not by itself prove that the caller is TenantDirectory. The Directory must compare the v3 Ledger receipt's `registryLinkageDigest` to the persisted reservation's digest and independently verify the receipt digest over the exact v3 payload.
+The actual read-only caller is TenantRegistry, not TenantDirectory. Tenant/project/task SQL scoping and an internal namespace binding are necessary controls but do not by themselves establish cryptographic caller identity. For the state-changing ACK path, the Ledger must issue a distinct, versioned ACK authorization after its own verification; TenantDirectory must compare the authorization's `registryLinkageDigest` with its persisted reservation and independently verify the exact canonical authorization payload, issuer, audience, operation, subject, validity window, and one-time identifier. TenantRegistry may transport the authorization but cannot mint or approve it.
 
 ## 6. Atomic state transition
 
@@ -92,7 +94,7 @@ Within one Durable Object storage transaction:
 1. Re-read the current Outbox, immutable reservation, original claim event, acceptance evidence, and any existing ACK row.
 2. Verify the original reservation against its original immutable claim event, not against a later claim generation.
 3. Verify the current Outbox scope and state.
-4. Verify the authenticated authoritative Ledger terminal receipt and its canonical digest.
+4. Verify the Ledger-issued ACK authorization and its canonical digest. The underlying terminal receipt is evidence; it is not, by itself, permission to change Directory lifecycle state. The authorization must bind the terminal receipt digest, exact Registry linkage, original reservation and claim provenance, allowed terminal state, and a one-time authorization identifier.
 5. If no ACK exists, insert exactly one append-only ACK row and the matching append-only lifecycle event, then transition the Outbox to `ACKNOWLEDGED`, all in the same transaction. The event and ACK row must exist before the Outbox update so the update guard can verify both; any failure rolls back all three writes.
 6. Re-read all affected rows and assert that the ACK, event, and Outbox state are mutually consistent before commit.
 7. If an identical ACK already exists, return an idempotent replay result without changing any row.
@@ -179,12 +181,84 @@ Logs must not expose private keys, raw assertions, or sensitive receipt payloads
 
 These must be resolved from source evidence before code is written:
 
-- Exact Ledger caller-authentication mechanism. The current Registry reconciliation path uses the global Durable Object name `platform-task-admission-global-v1`; the existing namespace binding is an internal capability but does not by itself identify TenantDirectory as caller. Define and test a Directory-authenticated internal call or explicitly document the trusted Worker capability boundary and its threat model. Do not equate the global DO name with a tenant ID.
+- **Ledger caller and ACK authorization boundary.** Source establishes TenantRegistry as the current direct caller of `getTerminalTaskReceipt`; the read-only call uses the internal `ORCHESTRATOR_LEDGER` binding and carries no signed caller assertion. Record the exact capability threat model for that read API. For state-changing ACK, preserve the selected Trusted Reconciliation Authority model: an independent Authority supplies short-lived evidence, TenantRegistry coordinates, and Ledger alone verifies and authorizes the decision. Directory must consume Ledger-issued one-time authorization; neither TenantRegistry nor Scheduler may self-authorize. Do not equate the global DO name with a tenant ID.
 - Versioned Ledger receipt compatibility: preserve the existing `receiptVersion: 2` canonical payload and digest for TenantRegistry's current consumer; define a separate `receiptVersion: 3` ACK payload containing `registryLinkageDigest`, with strict version-based canonical verification and explicit behavior for non-Registry admissions.
 - No open allowlist decision remains for the existing Registry finalization flow: source evidence supports `COMPLETED` only; `FAILED` and `CANCELLED` are held for adjudication. Any future expansion requires a separate policy change and tests.
 - Existing outbox event schema and the correct event aggregate revision semantics for ACK.
 - Whether ACK is permitted from an expired-but-still-`LEASED` row, or only after a separately evidenced reconciliation state. No implicit policy is assumed here.
 - How legacy reservations with incomplete claim provenance are handled without inventing evidence.
 - Exact migration predecessor versions and compatibility requirements for deployed Durable Objects.
+
+
+## 12. Canonical admission topology and trusted reconciliation authority
+
+This section records prior approved architecture decisions and reconciles them with the exact source inspected on the current implementation branch. It supersedes the older conclusion in `docs/security/2026-12-10-tenant-registry-worker-identity-contract.md` that the Platform Admission Intent Queue and TenantDirectory Registry Outbox had no integration bridge. It does not claim end-to-end acceptance.
+
+### 12.1 Previously selected admission authority — Platform Task Admission option B
+
+The selected architecture is the Platform-global Scheduler plus an independent Platform Admission Signer. TenantDirectory remains the membership/policy authority and issues its own proof; the independent Platform Admission Signer verifies the Scheduler and Directory proofs and issues the Platform Admission Grant; OrchestratorLedger is the sole Task Admission consumer and atomically records the Task and its admission evidence. TenantDirectory must not issue Platform-global Grants. There is no distributed ACID transaction across Workers or Durable Objects; cross-boundary correctness must be provided by durable protocol state, idempotency, fencing, explicit recovery, and fail-closed UNKNOWN handling.
+
+### 12.2 Current Registry-to-Platform-Admission bridge — source facts
+
+The current branch contains a concrete bridge, not two entirely disconnected flows:
+
+1. `platform-admission-scheduler/worker.js` claims work from `AdmissionIntentQueue.claimBatch(...)`.
+2. Before admission, Scheduler calls the global Ledger instance `platform-task-admission-global-v1` and invokes `resolveTaskRegistryAdmissionContext({tenantId, projectId, taskId})`.
+3. Ledger first inspects its durable Registry claim intent/receipt. When a claim is pending, `resolveTaskRegistryAdmissionContext` invokes `claimPendingRegistryAdmissions`.
+4. Ledger discovers the matching TenantRegistry permit admission, reads and validates the TenantDirectory operation receipt, and persists a Registry claim intent. It then creates a scoped `orchestrator-ledger` worker assertion for `claimRegistryOperationOutbox`, obtains the Directory claim context, and persists the immutable linkage receipt and corresponding Ledger audit evidence.
+5. Scheduler validates the returned exact Registry context. For a Registry-bound Task it asks the Directory Policy Signer to reserve the Registry admission and issue the membership/policy receipt; the Platform Admission Signer then issues the Grant; Scheduler finally calls Ledger `createTask` with the signed proofs and Grant.
+6. The Ledger's Task-scope seal makes the unbound path explicit and prevents a later Registry root from being silently attached.
+
+**Architecture interpretation:** the Platform Admission Intent Queue remains the Task-intake queue selected by option B. The TenantRegistry Outbox is the Registry-originated operation source and claim-provenance system. Ledger is the bridge and sole Task Admission consumer. The Registry Outbox is not a second independent Task Admission authority, and the two queues are not interchangeable.
+
+**Remaining proof gap:** these steps cross separate Durable Object and Worker transactions. The bridge and immutable linkage are visible in source, but that alone does not prove exactly-once end-to-end handoff, crash-safe recovery at every boundary, or full-system integration. Those claims require deterministic cross-component tests and hostile failure injection on the exact integrated branch.
+
+### 12.3 Actual terminal-reconciliation and ACK topology
+
+The current source path in `tenant-registry.js` is:
+
+1. TenantRegistry obtains the global Ledger DO using `platform-task-admission-global-v1` and calls `getTerminalTaskReceipt({taskId, tenantId, projectId})`.
+2. TenantRegistry verifies the exact `receiptVersion: 2` canonical payload and digest, including completion-review evidence when state is `COMPLETED`.
+3. TenantRegistry then calls the tenant-sharded TenantDirectory `getRegistryOperationReceipt` and requires `operationState === "COMPLETED"`, `outboxState === "ACKNOWLEDGED"`, a sufficiently advanced event revision, and `sourceLedgerReceiptDigest === ledgerReceipt.receiptDigest`.
+4. The current Directory receipt implementation reports `sourceLedgerReceiptDigest: null`; no ACK evidence writer/ACK method was found in the inspected Directory source. The v17 Outbox fence also rejects every update to a reserved Outbox row. Thus the existing TenantRegistry reconciliation consumer expects an ACK that the current Directory path cannot yet produce.
+
+This is a real integration gap. Do not hide it by treating a terminal Task receipt as an ACK, by writing the Directory row directly from TenantRegistry, or by weakening the v17 fence.
+
+### 12.4 Trusted Reconciliation Authority — previously accepted A+B+C
+
+The approved authority split remains binding:
+
+- **Independent Authority:** issues short-lived, cryptographically signed evidence. Evidence is scoped to the exact Task and prior generation, with issuer, audience, subject, operation, validity window, and unique evidence/JTI identity.
+- **Coordinator:** gathers evidence, drives retries and idempotency, records UNKNOWN when evidence is missing or contradictory, and transports requests. TenantRegistry may perform this coordination for Registry reconciliation, but it cannot authorize its own state change.
+- **OrchestratorLedger:** independently verifies issuer/signature, audience, subject, operation, exact Task and prior-generation scope, and Ledger-trusted time; it atomically consumes the one-time JTI and records the authorization/fencing decision. Only Ledger may authorize reconciliation, lease reassignment, or terminal ACK/state change.
+
+For Registry ACK, the evidence and Ledger authorization must additionally bind the exact `admissionId`, `tenantId`, `projectId`, `taskId`, `environment`, `operationId`, `outboxId`, attempt, Registry request digest, acceptance receipt digest, original claim request ID/principal/generation/assertion JTI/lease deadline, reservation assertion JTI/key ID/digest, and authoritative terminal receipt digest/state. **Registry Outbox claim generation and Ledger Task lease generation are separate fencing domains and must never be conflated.**
+
+The existing `orchestrator-reconciliation-evidence.js` contract is specifically scoped to `reconcileExpiredLease` and its prior-owner/prior-generation claims. It is evidence that the project has an Ed25519 reconciliation-evidence pattern, not authorization to reuse that token unchanged for Registry ACK. A Registry ACK operation needs its own exact claim schema, issuer policy, audience/subject/operation binding, persistence, replay-consumption semantics, and tests.
+
+### 12.5 Cross-Durable-Object atomicity and recovery
+
+No transaction spans Ledger, TenantRegistry, and TenantDirectory. Therefore:
+
+1. Ledger must durably record its one-time ACK authorization and the exact linkage/terminal-receipt digests before the coordinator attempts the Directory mutation.
+2. TenantDirectory must verify that Ledger-issued authorization and perform ACK evidence insertion, lifecycle-event insertion, and `LEASED -> ACKNOWLEDGED` in one local Durable Object transaction. The v17 fence may be replaced only by a narrow guard requiring the exact immutable authorization/ACK evidence and lifecycle event.
+3. If the coordinator loses the response after the Directory transaction commits, replay must return the same ACK identity and digest. If authorization exists but Directory ACK does not, the coordinator may retry the exact authorization; it must not mint a replacement reservation or alter original claim provenance.
+4. If the outcome is uncertain, preserve the Scope Lock and report UNKNOWN/operator reconciliation. Never infer success from timeout, lease expiry, a Task terminal state, or a Scheduler response.
+5. TenantRegistry may resolve its Scope Lock only after it independently re-reads and verifies both the Ledger authorization/terminal receipt and the Directory ACK receipt with matching canonical digests and exact scope.
+
+This is protocol-level atomicity with idempotent recovery, not distributed ACID. Each state transition must be durable, auditable, replay-safe, and fail-closed.
+
+### 12.6 Required implementation gates
+
+Before ACK runtime changes:
+
+- Add source-pinned tests proving the current TenantRegistry → Ledger → TenantDirectory call topology and all scope bindings.
+- Define the independent Authority's Registry-ACK evidence issuer and trust/key lifecycle; do not reuse the current lease-reconciliation token without a separately reviewed contract.
+- Add Ledger RED tests for missing/forged/expired/wrong-audience/wrong-operation/wrong-task/wrong-generation/replayed evidence; then implement the smallest Ledger authorization slice and verify atomic JTI consumption.
+- Add Directory RED tests for invalid Ledger authorization, duplicate/conflicting ACK, concurrent ACK, transaction rollback, legacy incomplete provenance, lease expiry, and the narrow v17-fence replacement; then implement the local ACK transaction.
+- Add coordinator recovery tests for lost responses at every boundary, authorization issued but ACK not committed, ACK committed but response lost, duplicate scheduling, and UNKNOWN handling.
+- Preserve v2 terminal receipt bytes/digest for current consumers. Introduce a separately versioned v3 ACK-authorizing receipt/authorization that includes the exact persisted `registryLinkageDigest`; do not interpret v2 as v3.
+- Run cross-component CI and hostile review on the exact combined head. Single-package CI, branch-local approvals, and documentation checks do not prove full Master Brain integration.
+
 
 **Acceptance rule:** If any of these decisions cannot be answered from current source and tests, implementation must stop at that boundary and report the evidence gap. Do not fill gaps with assumptions.

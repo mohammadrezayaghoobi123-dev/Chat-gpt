@@ -240,11 +240,13 @@ The existing `orchestrator-reconciliation-evidence.js` contract is specifically 
 
 No transaction spans Ledger, TenantRegistry, and TenantDirectory. Therefore:
 
-1. Ledger must durably record its one-time ACK authorization and the exact linkage/terminal-receipt digests before the coordinator attempts the Directory mutation.
+1. Ledger must durably record the ACK authorization under its one-time JTI and the exact canonical authorization-payload digest, linkage digest, and terminal-receipt digest in the same local transaction that consumes the independent Authority evidence JTI and commits the authorization decision.
 2. TenantDirectory must verify that Ledger-issued authorization and perform ACK evidence insertion, lifecycle-event insertion, and `LEASED -> ACKNOWLEDGED` in one local Durable Object transaction. The v17 fence may be replaced only by a narrow guard requiring the exact immutable authorization/ACK evidence and lifecycle event.
-3. If the coordinator loses the response after the Directory transaction commits, replay must return the same ACK identity and digest. If authorization exists but Directory ACK does not, the coordinator may retry the exact authorization; it must not mint a replacement reservation or alter original claim provenance.
-4. If the outcome is uncertain, preserve the Scope Lock and report UNKNOWN/operator reconciliation. Never infer success from timeout, lease expiry, a Task terminal state, or a Scheduler response.
-5. TenantRegistry may resolve its Scope Lock only after it independently re-reads and verifies both the Ledger authorization/terminal receipt and the Directory ACK receipt with matching canonical digests and exact scope.
+3. **Ledger authorization replay rule:** presenting the same authorization request/evidence after its JTI has been consumed must return the originally persisted authorization byte-for-byte, with the same JTI and digest, without consuming the JTI again or making a new decision. A different canonical payload presented under that consumed JTI is a conflict and fails closed. Concurrent identical retries converge on the same stored authorization. The Ledger must never silently mint a replacement authorization under the consumed JTI.
+4. If the coordinator loses the response after the Directory transaction commits, replay must return the same ACK identity and digest. If the Ledger authorization exists but Directory ACK does not, the coordinator may re-present that exact authorization; Ledger applies the replay rule above. It must not mint a replacement reservation or alter original claim provenance.
+5. An expired authorization is not made valid by replay. If its validity window has elapsed before Directory commits ACK, preserve UNKNOWN/operator hold; any fresh authorization requires fresh qualifying Authority evidence and a separately specified Ledger re-authorization rule, never an extension of the old token or reuse of its consumed JTI.
+6. If the outcome is uncertain, preserve the Scope Lock and report UNKNOWN/operator reconciliation. Never infer success from timeout, lease expiry, a Task terminal state, or a Scheduler response.
+7. TenantRegistry may resolve its Scope Lock only after it independently re-reads and verifies both the Ledger authorization/terminal receipt and the Directory ACK receipt with matching canonical digests and exact scope.
 
 This is protocol-level atomicity with idempotent recovery, not distributed ACID. Each state transition must be durable, auditable, replay-safe, and fail-closed.
 
@@ -256,6 +258,7 @@ Before ACK runtime changes:
 - Define the independent Authority's Registry-ACK evidence issuer and trust/key lifecycle; do not reuse the current lease-reconciliation token without a separately reviewed contract.
 - Add Ledger RED tests for missing/forged/expired/wrong-audience/wrong-operation/wrong-task/wrong-generation/replayed evidence; then implement the smallest Ledger authorization slice and verify atomic JTI consumption.
 - Add Directory RED tests for invalid Ledger authorization, duplicate/conflicting ACK, concurrent ACK, transaction rollback, legacy incomplete provenance, lease expiry, and the narrow v17-fence replacement; then implement the local ACK transaction.
+- Add Ledger authorization replay tests: same consumed JTI plus byte-identical request returns the exact persisted authorization/digest; same JTI plus changed payload conflicts; concurrent identical retries return one authorization; expiry does not revive the token or silently mint a replacement.
 - Add coordinator recovery tests for lost responses at every boundary, authorization issued but ACK not committed, ACK committed but response lost, duplicate scheduling, and UNKNOWN handling.
 - Preserve v2 terminal receipt bytes/digest for current consumers. Introduce a separately versioned v3 ACK-authorizing receipt/authorization that includes the exact persisted `registryLinkageDigest`; do not interpret v2 as v3.
 - Run cross-component CI and hostile review on the exact combined head. Single-package CI, branch-local approvals, and documentation checks do not prove full Master Brain integration.

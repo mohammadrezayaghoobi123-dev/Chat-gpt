@@ -151,8 +151,12 @@ function makeDirectoryHarness(candidate, {
     },
     getRegistryAdmissionReservation: async request => {
       reservationCalls += 1;
+      // The Directory live reader evaluates lease validity at read time.
+      // A lease may expire while the response is in flight; the Ledger must
+      // independently recheck that deadline at its synchronous commit edge.
+      const expiredAtRead = Boolean(context && context.claimLeaseUntil <= Date.now());
       const proof = await buildReservationProof(request);
-      if (proof.valid === true && context && context.claimLeaseUntil <= Date.now()) {
+      if (proof.valid === true && expiredAtRead) {
         return { found: true, valid: false, reason: "DIRECTORY_REGISTRY_ADMISSION_RESERVATION_EXPIRED" };
       }
       return proof;

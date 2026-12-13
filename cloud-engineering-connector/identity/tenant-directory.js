@@ -2954,6 +2954,12 @@ export class TenantDirectory extends DurableObject {
           registryLinkageDigest: existing.registry_linkage_digest,
           claimRequestId: existing.claim_request_id,
           claimGeneration: Number(existing.claim_generation),
+          claimAssertionJti: existing.claim_assertion_jti,
+          claimLeaseUntil: Number(existing.claim_lease_until),
+          reservationAssertionJti: existing.reservation_assertion_jti,
+          reservationKeyId: existing.reservation_key_id,
+          reservationAssertion: existing.reservation_assertion,
+          reservedAt: Number(existing.reserved_at),
         };
         return;
       }

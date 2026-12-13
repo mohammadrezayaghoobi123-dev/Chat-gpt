@@ -298,7 +298,7 @@ async function verifyMbtg1SignatureWithRegistry(envelope, snapshot, scope, nowSe
     issuer: scope?.issuer,
     purpose: scope?.purpose,
     audience: scope?.audience,
-  }, nowSeconds);
+  }, nowSeconds, authenticatedSnapshots);
   const valid = await verifyMbtg1EnvelopeSignature(envelope, key.publicKeyRaw);
   if (!valid) throw new TypeError("MBTG1 Ed25519 signature verification failed.");
   return Object.freeze({

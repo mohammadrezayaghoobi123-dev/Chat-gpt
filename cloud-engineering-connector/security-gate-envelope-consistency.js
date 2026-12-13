@@ -48,10 +48,11 @@ export function validateMbtg1LedgerConsistency(envelope, expected) {
   }
   if (!expected || typeof expected !== "object") throw new TypeError("expected ledger fields are required.");
   const segments = envelope.split(".");
-  if (segments.length !== 4 || segments[0] !== "mbtg1" || !KEY_ID.test(segments[1]) ||
-      !BASE64URL.test(segments[3])) {
+  if (segments.length !== 4 || segments[0] !== "mbtg1" || !KEY_ID.test(segments[1])) {
     throw new TypeError("envelope must use the four-segment mbtg1 format.");
   }
+  const signature = decodeCanonicalBase64Url(segments[3]);
+  if (signature.byteLength !== 64) throw new TypeError("Ed25519 signature must be exactly 64 bytes.");
   const bytes = decodeCanonicalBase64Url(segments[2]);
   let payloadText;
   try {

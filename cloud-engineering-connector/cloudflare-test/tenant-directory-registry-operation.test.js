@@ -1151,4 +1151,74 @@ describe("TenantDirectory Registry Outbox service-owned claim contract", () => {
     expect(wrongTenant).toMatchObject({ rejected: true, code: "TENANT_DIRECTORY_NAMESPACE_MISMATCH" });
   });
 
+  it("fails closed when the matching Registry outbox is acknowledged or held", async () => {
+    for (const deliveryState of ["ACKNOWLEDGED", "OPERATOR_HOLD"]) {
+      const tenantId = `tenant-registry-discovery-${deliveryState.toLowerCase()}`;
+      const { stub, keyPair } = await prepareDirectory(tenantId);
+      const prepared = await makeRegistryPermit({ keyPair, tenantId });
+      const accepted = await stub.acceptRegistryOperation({
+        permit: prepared.permit,
+        operationPayload: prepared.operationPayload,
+      });
+
+      await runInDurableObject(stub, instance => {
+        instance.ctx.storage.sql.exec(
+          "UPDATE tenant_directory_registry_operation_outbox SET delivery_state=? WHERE outbox_id=?",
+          deliveryState,
+          accepted.outboxId,
+        );
+      });
+
+      const discovered = await stub.discoverActiveRegistryOperation({
+        tenantId,
+        projectId: prepared.projectId,
+        taskId: prepared.taskId,
+        environment: "staging",
+        operationType: "execution_start",
+        schedulerNamespace: "scheduler-default",
+      });
+      expect(discovered).toMatchObject({
+        found: true,
+        valid: false,
+        operatorHold: true,
+        reason: "DIRECTORY_ACTIVE_OPERATION_RECEIPT_INVALID",
+      });
+    }
+  });
+
+  it("fails closed when acceptance audit evidence for a matching Registry operation is missing", async () => {
+    const tenantId = "tenant-registry-discovery-invalid-receipt";
+    const { stub, keyPair } = await prepareDirectory(tenantId);
+    const prepared = await makeRegistryPermit({ keyPair, tenantId });
+    const accepted = await stub.acceptRegistryOperation({
+      permit: prepared.permit,
+      operationPayload: prepared.operationPayload,
+    });
+
+    await runInDurableObject(stub, instance => {
+      const sql = instance.ctx.storage.sql;
+      sql.exec("DROP TRIGGER tenant_directory_audit_no_delete");
+      sql.exec(
+        "DELETE FROM tenant_directory_audit_events WHERE event_id=(" +
+        "SELECT audit_event_id FROM tenant_directory_registry_operations WHERE operation_id=?)",
+        accepted.operationId,
+      );
+    });
+
+    const discovered = await stub.discoverActiveRegistryOperation({
+      tenantId,
+      projectId: prepared.projectId,
+      taskId: prepared.taskId,
+      environment: "staging",
+      operationType: "execution_start",
+      schedulerNamespace: "scheduler-default",
+    });
+    expect(discovered).toMatchObject({
+      found: true,
+      valid: false,
+      operatorHold: true,
+      reason: "DIRECTORY_ACTIVE_OPERATION_RECEIPT_INVALID",
+    });
+  });
+
 });

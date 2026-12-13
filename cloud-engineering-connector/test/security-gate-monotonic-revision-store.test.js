@@ -160,6 +160,7 @@ test("consumes the shared MBREG1 monotonic-store conformance vectors", async () 
     if (vector.initialState !== null) {
       const seeded = await acceptMonotonicRevision(
         store,
+        scopeA,
         vector.initialState.revision,
         vector.initialState.payloadDigest,
       );
@@ -168,6 +169,7 @@ test("consumes the shared MBREG1 monotonic-store conformance vectors", async () 
     for (const operation of vector.operations) {
       const result = await acceptMonotonicRevision(
         store,
+        scopeA,
         operation.revision,
         operation.payloadDigest,
       ).then(
@@ -195,6 +197,7 @@ test("consumes the shared MBREG1 monotonic-store conformance vectors", async () 
     for (const operation of linearization) {
       const outcome = await acceptMonotonicRevision(
         store,
+        scopeA,
         operation.revision,
         operation.payloadDigest,
       ).then(

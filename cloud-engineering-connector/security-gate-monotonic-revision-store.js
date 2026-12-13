@@ -15,6 +15,15 @@ const OUTCOMES = new Set([
   "ROLLBACK_REJECTED",
   "EQUIVOCATION_REJECTED",
 ]);
+const AUTHORIZING_OUTCOMES = new Set(["ACCEPTED", "IDEMPOTENT"]);
+
+export class MonotonicRevisionRejectedError extends Error {
+  constructor(outcome) {
+    super(`monotonic revision rejected: ${outcome}`);
+    this.name = "MonotonicRevisionRejectedError";
+    this.outcome = outcome;
+  }
+}
 
 export async function acceptMonotonicRevision(store, revision, payloadDigest) {
   if (!store || typeof store.acceptRevision !== "function") {
@@ -32,6 +41,9 @@ export async function acceptMonotonicRevision(store, revision, payloadDigest) {
   const result = await store.acceptRevision({ revision, payloadDigest });
   if (!result || !OUTCOMES.has(result.outcome)) {
     throw new TypeError("monotonic revision store returned an invalid outcome.");
+  }
+  if (!AUTHORIZING_OUTCOMES.has(result.outcome)) {
+    throw new MonotonicRevisionRejectedError(result.outcome);
   }
   return Object.freeze({ outcome: result.outcome, revision, payloadDigest });
 }

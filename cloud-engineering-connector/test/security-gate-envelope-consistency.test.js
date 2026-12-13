@@ -115,6 +115,38 @@ test("rejects invalid Unicode scalar sequences in canonical JSON strings", () =>
   }), /Unicode/i);
 });
 
+test("rejects payloads larger than the decoded 16 KiB claim bound", () => {
+  const payload = `{"correlation_id":"corr-001","exp":1800000000,"nonce_hash":"${"a".repeat(64)}","z":"${"x".repeat(16 * 1024)}"}`;
+  const envelope = `mbtg1.key-1.${encodeUtf8(payload)}.${encode("x".repeat(64))}`;
+  assert.ok(new TextEncoder().encode(envelope).byteLength < 24 * 1024);
+  assert.throws(() => validateMbtg1LedgerConsistency(envelope, {
+    correlationId: "corr-001",
+    nonceHash: "a".repeat(64),
+    expiresAt: 1_800_000_000_000,
+  }), /decoded payload size/i);
+});
+
+test("rejects unbounded or control-bearing expected correlation IDs", () => {
+  const { envelope } = fixture();
+  for (const correlationId of ["x".repeat(129), "corr-001\\n"]) {
+    assert.throws(() => validateMbtg1LedgerConsistency(envelope, {
+      correlationId,
+      nonceHash: "a".repeat(64),
+      expiresAt: 1_800_000_000_000,
+    }), /expected correlationId/i);
+  }
+});
+
+test("rejects control characters in the signed correlation ID", () => {
+  const payload = '{"correlation_id":"corr\\n001","exp":1800000000,"nonce_hash":"' + "a".repeat(64) + '"}';
+  const envelope = `mbtg1.key-1.${encodeUtf8(payload)}.${encode("x".repeat(64))}`;
+  assert.throws(() => validateMbtg1LedgerConsistency(envelope, {
+    correlationId: "corr\\n001",
+    nonceHash: "a".repeat(64),
+    expiresAt: 1_800_000_000_000,
+  }), /expected correlationId/i);
+});
+
 test("accepts canonical ECMAScript number serialization edge cases", () => {
   const values = [
     "333333333.3333333",

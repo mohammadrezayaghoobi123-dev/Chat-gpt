@@ -39,11 +39,12 @@ export async function acceptMonotonicRevision(store, revision, payloadDigest) {
   // Atomic compare-and-advance is the backend's responsibility. Never split
   // this into read-then-write operations at the adapter boundary.
   const result = await store.acceptRevision({ revision, payloadDigest });
-  if (!result || !OUTCOMES.has(result.outcome)) {
+  const outcome = result?.outcome;
+  if (!OUTCOMES.has(outcome)) {
     throw new TypeError("monotonic revision store returned an invalid outcome.");
   }
-  if (!AUTHORIZING_OUTCOMES.has(result.outcome)) {
-    throw new MonotonicRevisionRejectedError(result.outcome);
+  if (!AUTHORIZING_OUTCOMES.has(outcome)) {
+    throw new MonotonicRevisionRejectedError(outcome);
   }
-  return Object.freeze({ outcome: result.outcome, revision, payloadDigest });
+  return Object.freeze({ outcome, revision, payloadDigest });
 }

@@ -160,15 +160,18 @@ test("rejects non-canonical ECMAScript number spellings", () => {
   }
 });
 
-test("preserves RFC 8785 UTF-16 code-unit ordering for property names", () => {
-  const payload = '{"A":1,"a":2,"correlation_id":"corr-001","exp":1800000000,"nonce_hash":"' + "a".repeat(64) + '"}';
-  const envelope = `mbtg1.key-1.${encode(payload)}.${encode("x".repeat(64))}`;
-  const result = validateMbtg1LedgerConsistency(envelope, {
+test("uses UTF-16 code-unit ordering for non-BMP property names", () => {
+  const canonical = '{"correlation_id":"corr-001","exp":1800000000,"nonce_hash":"' + "a".repeat(64) + '","😀":1,"":2}';
+  const nonCanonical = '{"correlation_id":"corr-001","exp":1800000000,"nonce_hash":"' + "a".repeat(64) + '","":2,"😀":1}';
+  const expected = {
     correlationId: "corr-001",
     nonceHash: "a".repeat(64),
     expiresAt: 1_800_000_000_000,
-  });
-  assert.equal(result.correlationId, "corr-001");
+  };
+  const validEnvelope = `mbtg1.key-1.${encodeUtf8(canonical)}.${encode("x".repeat(64))}`;
+  const invalidEnvelope = `mbtg1.key-1.${encodeUtf8(nonCanonical)}.${encode("x".repeat(64))}`;
+  assert.equal(validateMbtg1LedgerConsistency(validEnvelope, expected).correlationId, "corr-001");
+  assert.throws(() => validateMbtg1LedgerConsistency(invalidEnvelope, expected), /canonical JSON/i);
 });
 
 test("verifies the deterministic AT-03B Ed25519 vector with the exact domain-separated input", async () => {

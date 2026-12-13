@@ -44,6 +44,10 @@ export function createTenantDirectoryAdapters(namespace, selectedTenantId) {
       },
     }),
     registryAdmissionStore: Object.freeze({
+      async discoverUniqueActiveOperation(input) {
+        assertTenant(input);
+        return stub.discoverUniqueActiveRegistryOperation(input);
+      },
       async discoverActiveOperation(input) {
         assertTenant(input);
         return stub.discoverActiveRegistryOperation(input);

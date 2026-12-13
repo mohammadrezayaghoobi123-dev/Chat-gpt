@@ -3198,7 +3198,8 @@ export class TenantDirectory extends DurableObject {
         receipt.operationId !== match.operation_id ||
         receipt.requestDigest !== match.request_digest ||
         !receipt.outboxId || !Number.isSafeInteger(receipt.attemptNumber) ||
-        receipt.attemptNumber < 1 || receipt.terminal === true) {
+        receipt.attemptNumber < 1 || receipt.terminal === true ||
+        !["READY", "LEASED"].includes(receipt.outboxState)) {
       return {
         found: true,
         valid: false,

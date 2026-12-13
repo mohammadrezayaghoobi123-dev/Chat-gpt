@@ -172,6 +172,18 @@ async function makeFixture({ expiredLease = false, contextValid = true, receiptT
     { name: "Ed25519" }, schedulerPair.privateKey, new TextEncoder().encode(schedulerInput),
   ));
   const schedulerAssertion = schedulerInput + "." + encodeBase64Url(schedulerSignature);
+  const preflightRequestDigest = await taskAdmissionRequestDigest(expectedBase);
+  const preflightClaims = {
+    ...schedulerClaims,
+    requestDigest: preflightRequestDigest,
+    jti: "scheduler-proof-registry-signer-preflight-001",
+  };
+  const preflightInput = "psa1.scheduler-key-01." +
+    encodeBase64Url(new TextEncoder().encode(canonicalJson(preflightClaims)));
+  const preflightSignature = new Uint8Array(await crypto.subtle.sign(
+    { name: "Ed25519" }, schedulerPair.privateKey, new TextEncoder().encode(preflightInput),
+  ));
+  const preflightAssertion = preflightInput + "." + encodeBase64Url(preflightSignature);
 
   const directoryPair = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
   const directoryPrivate = await crypto.subtle.exportKey("jwk", directoryPair.privateKey);
@@ -342,6 +354,11 @@ async function makeFixture({ expiredLease = false, contextValid = true, receiptT
       registryAdmission: { operationId: OPERATION_ID, outboxId: OUTBOX_ID, attemptNumber: 1, requestDigest: REGISTRY_OPERATION_DIGEST },
       schedulerAssertion,
     },
+    preflightBody: {
+      expected: expectedBase,
+      registryAdmission: { operationId: OPERATION_ID, outboxId: OUTBOX_ID, attemptNumber: 1, requestDigest: REGISTRY_OPERATION_DIGEST },
+      schedulerAssertion: preflightAssertion,
+    },
     expected,
     calls: () => ({ contextReads, receiptReads, reservationCalls }),
     context: () => context,
@@ -360,6 +377,40 @@ async function post(fixture, body = fixture.body, env = fixture.env) {
     { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) },
   ), env);
 }
+
+async function postPrepare(fixture, body = fixture.preflightBody, env = fixture.env) {
+  return directorySigner.fetch(new Request(
+    "https://directory-signer.internal/internal/v1/prepare-registry-admission",
+    { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) },
+  ), env);
+}
+
+test("prepares the authoritative Registry linkage digest without mutating the Directory reservation", async () => {
+  const fixture = await makeFixture();
+  const response = await postPrepare(fixture);
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), {
+    prepared: true,
+    admissionId: fixture.expected.admissionId,
+    tenantId: TENANT_ID,
+    operationId: OPERATION_ID,
+    outboxId: OUTBOX_ID,
+    attemptNumber: 1,
+    registryAcceptanceReceiptDigest: fixture.acceptanceReceiptDigest,
+    registryLinkageDigest: fixture.registryLinkageDigest,
+    claimGeneration: 3,
+    claimLeaseUntil: fixture.context().claimLeaseUntil,
+  });
+  assert.deepEqual(fixture.calls(), { contextReads: 1, receiptReads: 1, reservationCalls: 0 });
+});
+
+test("rejects a tampered TenantRegistry acceptance receipt during read-only Registry preparation", async () => {
+  const fixture = await makeFixture({ receiptTamper: true });
+  const response = await postPrepare(fixture);
+  assert.equal(response.status, 409);
+  assert.equal((await response.json()).error.code, "TENANT_REGISTRY_ACCEPTANCE_RECEIPT_INVALID");
+  assert.deepEqual(fixture.calls(), { contextReads: 1, receiptReads: 1, reservationCalls: 0 });
+});
 
 test("retrieves both authoritative records, verifies the linkage and reserves with an independent Ed25519 assertion", async () => {
   const fixture = await makeFixture();

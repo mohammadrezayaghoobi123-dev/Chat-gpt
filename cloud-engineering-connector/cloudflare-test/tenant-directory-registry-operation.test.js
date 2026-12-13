@@ -615,6 +615,8 @@ describe("TenantDirectory Registry Outbox service-owned claim contract", () => {
     expect(replay).toMatchObject({
       claimed: true, replay: true, claimRequestId: input.claimRequestId,
       claimPrincipal: "orchestrator-ledger", claimGeneration: first.claimGeneration,
+      claimAssertionJti: first.claimAssertionJti,
+      claimEventId: first.claimEventId,
       leaseUntil: first.leaseUntil, deliveryState: "LEASED",
     });
     const row = await runInDurableObject(stub, instance => instance.ctx.storage.sql.exec(

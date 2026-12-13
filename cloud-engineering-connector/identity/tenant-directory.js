@@ -2515,11 +2515,33 @@ export class TenantDirectory extends DurableObject {
           currentOutbox.claim_request_digest === input.requestDigest &&
           currentOutbox.claim_assertion_jti === verifiedAssertion.jti &&
           Number(currentOutbox.lease_until) > nowMs) {
+        const replayClaimEvent = sql.exec(
+          "SELECT * FROM tenant_directory_registry_operation_claim_events WHERE outbox_id=? AND claim_generation=?",
+          outboxId, currentOutbox.claim_generation,
+        ).toArray()[0] ?? null;
+        if (!replayClaimEvent ||
+            replayClaimEvent.provenance_status !== "VERIFIED_V16" ||
+            replayClaimEvent.event_type !== "registry.outbox.claimed" ||
+            replayClaimEvent.operation_id !== operationId ||
+            replayClaimEvent.outbox_id !== outboxId ||
+            replayClaimEvent.tenant_id !== tenantId ||
+            replayClaimEvent.environment !== input.environment ||
+            replayClaimEvent.request_digest !== input.requestDigest ||
+            replayClaimEvent.claim_request_id !== claimRequestId ||
+            replayClaimEvent.claim_principal !== "orchestrator-ledger" ||
+            replayClaimEvent.claim_assertion_jti !== currentOutbox.claim_assertion_jti ||
+            Number(replayClaimEvent.claim_generation) !== Number(currentOutbox.claim_generation) ||
+            Number(replayClaimEvent.lease_until) !== Number(currentOutbox.lease_until)) {
+          throw fail("TENANT_DIRECTORY_REGISTRY_CLAIM_EVENT_VERIFY_FAILED",
+            "Registry Outbox replay has no matching immutable claim event.");
+        }
         result = {
           claimed: true, replay: true, tenantId, environment: input.environment,
           operationId, outboxId, claimRequestId, claimPrincipal: "orchestrator-ledger",
           claimGeneration: Number(currentOutbox.claim_generation),
+          claimAssertionJti: currentOutbox.claim_assertion_jti,
           leaseUntil: Number(currentOutbox.lease_until), deliveryState: "LEASED",
+          claimEventId: replayClaimEvent.claim_event_id,
         };
         return;
       }

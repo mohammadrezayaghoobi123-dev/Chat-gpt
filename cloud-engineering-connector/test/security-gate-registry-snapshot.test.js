@@ -272,3 +272,88 @@ test("rejects a modified MBTG1 signature after registry key resolution", async (
     /signature verification failed/i,
   );
 });
+
+
+function makeWitnessTransaction() {
+  const calls = [];
+  const witness = {
+    async compareAndAdvance(candidate) {
+      calls.push(["witness", candidate.requestId]);
+      return { outcome: "ADVANCED", checkpoint: { sequence: candidate.revision, digest: "c".repeat(64) } };
+    },
+  };
+  const journal = {
+    async begin(candidate) { calls.push(["begin", candidate.requestId]); return { state: "NEW", requestId: candidate.requestId }; },
+    async markPrimaryCommitted(candidate) { calls.push(["primary-committed", candidate.requestId]); },
+    async markWitnessPending(candidate) { calls.push(["witness-pending", candidate.requestId]); },
+    async markBothCommitted(candidate, checkpoint) {
+      calls.push(["both-committed", candidate.requestId]);
+      return { state: "BOTH_COMMITTED", requestId: candidate.requestId, checkpoint };
+    },
+  };
+  return {
+    calls,
+    config: {
+      rootKeyId: "root-test",
+      policyId: "policy-test",
+      createCandidate: async input => ({
+        protocol: "MBREG1",
+        registryId: input.registryId,
+        trustDomain: input.trustDomain,
+        revision: input.revision,
+        payloadDigest: input.payloadDigest,
+        requestId: `mbreg1:${input.registryId}:${input.trustDomain}:${input.revision}:${input.payloadDigest}`,
+        predecessorCheckpointDigest: null,
+        predecessorWitnessSequence: 0,
+        rootKeyId: input.rootKeyId,
+        policyId: input.policyId,
+      }),
+      witness,
+      journal,
+      verifyCheckpoint: async (checkpoint, candidate) =>
+        checkpoint.sequence === candidate.revision && checkpoint.digest === "c".repeat(64),
+    },
+  };
+}
+
+test("requires independent witness configuration when verifier policy demands it", () => {
+  assert.throws(() => makeVerifier({ requireIndependentWitness: true }), /independent witness transaction is required/i);
+});
+
+test("integrates authenticated snapshot verification with primary-witness journal transaction", async () => {
+  const transaction = makeWitnessTransaction();
+  const verifier = makeVerifier({ witnessTransaction: transaction.config, requireIndependentWitness: true });
+  const snapshot = await verifier.verifySnapshot(vector.envelope, { nowMs });
+  assert.equal(snapshot.integrityVerified, true);
+  assert.deepEqual(transaction.calls.map(call => call[0]), [
+    "begin", "primary-committed", "witness", "both-committed",
+  ]);
+});
+
+test("rejects witness candidate digest mismatch before primary or witness mutation", async () => {
+  const transaction = makeWitnessTransaction();
+  transaction.config.createCandidate = async input => ({
+    protocol: "MBREG1",
+    registryId: input.registryId,
+    trustDomain: input.trustDomain,
+    revision: input.revision,
+    payloadDigest: "f".repeat(64),
+    requestId: "wrong-digest-request",
+    predecessorCheckpointDigest: null,
+    predecessorWitnessSequence: 0,
+    rootKeyId: input.rootKeyId,
+    policyId: input.policyId,
+  });
+  const verifier = makeVerifier({ witnessTransaction: transaction.config, requireIndependentWitness: true });
+  await assert.rejects(verifier.verifySnapshot(vector.envelope, { nowMs }), /candidate does not match authenticated snapshot/i);
+  assert.deepEqual(transaction.calls, []);
+});
+
+test("fails closed when witness cannot finalize authenticated registry snapshot", async () => {
+  const transaction = makeWitnessTransaction();
+  transaction.config.witness = { compareAndAdvance: async () => { throw new Error("witness unavailable"); } };
+  const verifier = makeVerifier({ witnessTransaction: transaction.config, requireIndependentWitness: true });
+  await assert.rejects(verifier.verifySnapshot(vector.envelope, { nowMs }), /witness unavailable/i);
+  assert.ok(transaction.calls.some(call => call[0] === "witness-pending"));
+  assert.ok(!transaction.calls.some(call => call[0] === "both-committed"));
+});

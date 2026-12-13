@@ -88,10 +88,9 @@ test("rejects duplicate JSON members before signature verification", async () =>
 });
 
 test("rejects dotted kid values because dot is the envelope delimiter", async () => {
-  const payload = JSON.parse(JSON.stringify(vector.expected_payload));
-  payload.records[0].kid = "test.key";
-  const canonical = JSON.stringify(payload, Object.keys(payload).sort());
   const parts = vector.envelope.split(".");
+  const originalPayload = new TextDecoder().decode(decode(parts[2]));
+  const canonical = originalPayload.replace('"test-key-v1"', '"test.key"');
   parts[2] = encode(new TextEncoder().encode(canonical));
   await assert.rejects(makeVerifier()(parts.join("."), { nowMs }), /kid syntax/i);
 });

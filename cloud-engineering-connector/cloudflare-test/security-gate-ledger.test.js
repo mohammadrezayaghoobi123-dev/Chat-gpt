@@ -74,7 +74,7 @@ describe("SecurityGateLedger admission and one-time claim", () => {
     const ledger = ledgerFor("security-gate-schema-corruption");
     await runInDurableObject(ledger, async instance => {
       instance.ctx.storage.sql.exec("DROP TABLE security_gate_outbox");
-      expect(() => instance.ensureSchema()).toThrow(/schema integrity/i);
+      await expect(instance.ensureSchema()).rejects.toThrow(/schema integrity/i);
     });
   });
 
@@ -108,7 +108,11 @@ describe("SecurityGateLedger admission and one-time claim", () => {
     const ledger = ledgerFor("security-gate-nonce-hash-at-rest");
     const rawNonce = "b".repeat(64);
     const nonceHash = "ffe054fe7ae0cb6dc65c3af9b61d5209f439851db43d0ba5997337df154668eb";
-    const input = requestInput({ nonceHash });
+    const input = requestInput({
+      nonceHash,
+      envelope: "mbtg1.test." + nonceHash + ".signature",
+      envelopeDigest: "402560a50246185a18beac577e0d988e908f4d23e3d328bb80d809c8bbb5d31c",
+    });
     await expect(Promise.resolve().then(() => ledger.issueRequest({ ...input, nonce: rawNonce })))
       .rejects.toThrow(/raw nonce/i);
     await ledger.issueRequest(input);

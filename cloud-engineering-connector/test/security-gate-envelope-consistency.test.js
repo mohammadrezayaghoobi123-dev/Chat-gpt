@@ -128,7 +128,7 @@ test("rejects payloads larger than the decoded 16 KiB claim bound", () => {
 
 test("rejects unbounded or control-bearing expected correlation IDs", () => {
   const { envelope } = fixture();
-  for (const correlationId of ["x".repeat(129), "corr-001\\n"]) {
+  for (const correlationId of ["x".repeat(129), "corr-001" + String.fromCharCode(10)]) {
     assert.throws(() => validateMbtg1LedgerConsistency(envelope, {
       correlationId,
       nonceHash: "a".repeat(64),
@@ -141,10 +141,10 @@ test("rejects control characters in the signed correlation ID", () => {
   const payload = '{"correlation_id":"corr\\n001","exp":1800000000,"nonce_hash":"' + "a".repeat(64) + '"}';
   const envelope = `mbtg1.key-1.${encodeUtf8(payload)}.${encode("x".repeat(64))}`;
   assert.throws(() => validateMbtg1LedgerConsistency(envelope, {
-    correlationId: "corr\\n001",
+    correlationId: "corr-001",
     nonceHash: "a".repeat(64),
     expiresAt: 1_800_000_000_000,
-  }), /expected correlationId/i);
+  }), /correlation_id/i);
 });
 
 test("accepts canonical ECMAScript number serialization edge cases", () => {

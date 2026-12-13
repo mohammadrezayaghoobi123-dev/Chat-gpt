@@ -359,6 +359,56 @@ test("rejects a malformed persisted Directory reservation context before reading
   assert.deepEqual(fixture.calls(), { contextReads: 1, receiptReads: 0, reservationCalls: 0 });
 });
 
+test("accepts a complete persisted reservation context only when its linkage matches the current acceptance receipt", async () => {
+  const fixture = await makeFixture();
+  const context = fixture.context();
+  context.reservation = {
+    found: true,
+    admissionId: fixture.expected.admissionId,
+    registryLinkageDigest: fixture.expected.registryLinkageDigest,
+    registryOperationDigest: REGISTRY_OPERATION_DIGEST,
+    registryAcceptanceReceiptDigest: fixture.acceptanceReceiptDigest,
+    claimRequestId: "registry-claim-request-001",
+    claimPrincipal: "orchestrator-ledger",
+    claimGeneration: 3,
+    claimAssertionJti: "registry-claim-jti-001",
+    claimLeaseUntil: context.claimLeaseUntil,
+    reservationAssertionJti: "reservation-jti-001",
+    reservationKeyId: "reservation-key-01",
+    reservationAssertion: "persisted-reservation-assertion",
+    reservedAt: Date.now(),
+  };
+  const response = await post(fixture);
+  assert.equal(response.status, 201);
+  assert.equal((await response.json()).reserved, true);
+  assert.deepEqual(fixture.calls(), { contextReads: 1, receiptReads: 1, reservationCalls: 1 });
+});
+
+test("rejects a persisted reservation bound to a different Registry acceptance receipt", async () => {
+  const fixture = await makeFixture();
+  const context = fixture.context();
+  context.reservation = {
+    found: true,
+    admissionId: fixture.expected.admissionId,
+    registryLinkageDigest: fixture.expected.registryLinkageDigest,
+    registryOperationDigest: REGISTRY_OPERATION_DIGEST,
+    registryAcceptanceReceiptDigest: "d".repeat(64),
+    claimRequestId: "registry-claim-request-001",
+    claimPrincipal: "orchestrator-ledger",
+    claimGeneration: 3,
+    claimAssertionJti: "registry-claim-jti-001",
+    claimLeaseUntil: context.claimLeaseUntil,
+    reservationAssertionJti: "reservation-jti-001",
+    reservationKeyId: "reservation-key-01",
+    reservationAssertion: "persisted-reservation-assertion",
+    reservedAt: Date.now(),
+  };
+  const response = await post(fixture);
+  assert.equal(response.status, 409);
+  assert.equal((await response.json()).error.code, "TENANT_DIRECTORY_RESERVATION_CONTEXT_MISMATCH");
+  assert.deepEqual(fixture.calls(), { contextReads: 1, receiptReads: 1, reservationCalls: 0 });
+});
+
 test("rejects a forged or altered TenantRegistry acceptance receipt before reservation", async () => {
   const fixture = await makeFixture({ receiptTamper: true });
   const response = await post(fixture);

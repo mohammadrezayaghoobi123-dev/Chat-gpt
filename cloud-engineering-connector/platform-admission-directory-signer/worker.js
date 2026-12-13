@@ -230,11 +230,12 @@ function hasExactKeys(value, keys) {
     Object.keys(value).every(key => keys.includes(key));
 }
 
-function validRegistryReservationContext(reservation, context) {
+function validRegistryReservationContext(reservation, context, expected) {
   if (!isRecord(reservation)) return false;
   if (reservation.found === false) return hasExactKeys(reservation, ["found"]);
   if (reservation.found !== true || !hasExactKeys(reservation, REGISTRY_RESERVATION_CONTEXT_KEYS)) return false;
-  return IDENTIFIER.test(reservation.admissionId ?? "") &&
+  return reservation.admissionId === expected.admissionId &&
+    reservation.registryLinkageDigest === expected.registryLinkageDigest &&
     SHA256.test(reservation.registryLinkageDigest ?? "") &&
     reservation.registryOperationDigest === context.registryOperationDigest &&
     SHA256.test(reservation.registryAcceptanceReceiptDigest ?? "") &&
@@ -441,7 +442,7 @@ async function reserveRegistryAdmission(body, env) {
     throw registryFailure(503, "TENANT_DIRECTORY_CONTEXT_UNAVAILABLE", "TenantDirectory claim context could not be read.");
   }
   if (!hasExactKeys(context, REGISTRY_CONTEXT_KEYS) || context.found !== true || context.valid !== true ||
-      !validRegistryReservationContext(context.reservation, context) ||
+      !validRegistryReservationContext(context.reservation, context, expected) ||
       context.tenantId !== expected.tenantId || context.environment !== environment ||
       context.operationId !== requested.operationId || context.outboxId !== requested.outboxId ||
       context.attemptNumber !== requested.attemptNumber || context.registryOperationDigest !== requested.requestDigest ||
@@ -476,6 +477,11 @@ async function reserveRegistryAdmission(body, env) {
     attemptNumber: requested.attemptNumber, requestDigest: requested.requestDigest,
   };
   const acceptanceReceiptDigest = await validateRegistryAcceptanceReceipt(receipt, receiptScope);
+  if (context.reservation.found === true &&
+      context.reservation.registryAcceptanceReceiptDigest !== acceptanceReceiptDigest) {
+    throw registryFailure(409, "TENANT_DIRECTORY_RESERVATION_CONTEXT_MISMATCH",
+      "Persisted TenantDirectory reservation does not match the current TenantRegistry acceptance receipt.");
+  }
   const linkage = {
     linkageVersion: 1, tenantId: context.tenantId, projectId: context.projectId, taskId: context.taskId,
     environment: context.environment, admissionId: expected.admissionId, operationId: context.operationId,

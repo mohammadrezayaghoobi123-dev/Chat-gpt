@@ -404,6 +404,26 @@ test("prepares the authoritative Registry linkage digest without mutating the Di
   assert.deepEqual(fixture.calls(), { contextReads: 1, receiptReads: 1, reservationCalls: 0 });
 });
 
+test("rejects a mismatched Registry operation scope during read-only preparation", async () => {
+  const fixture = await makeFixture();
+  const body = {
+    ...fixture.preflightBody,
+    registryAdmission: { ...fixture.preflightBody.registryAdmission, outboxId: "registry-outbox-substituted" },
+  };
+  const response = await postPrepare(fixture, body);
+  assert.equal(response.status, 409);
+  assert.equal((await response.json()).error.code, "TENANT_DIRECTORY_CLAIM_CONTEXT_INVALID");
+  assert.deepEqual(fixture.calls(), { contextReads: 1, receiptReads: 0, reservationCalls: 0 });
+});
+
+test("rejects an expired Directory claim lease during read-only Registry preparation", async () => {
+  const fixture = await makeFixture({ expiredLease: true });
+  const response = await postPrepare(fixture);
+  assert.equal(response.status, 409);
+  assert.equal((await response.json()).error.code, "TENANT_DIRECTORY_CLAIM_CONTEXT_INVALID");
+  assert.deepEqual(fixture.calls(), { contextReads: 1, receiptReads: 0, reservationCalls: 0 });
+});
+
 test("rejects a tampered TenantRegistry acceptance receipt during read-only Registry preparation", async () => {
   const fixture = await makeFixture({ receiptTamper: true });
   const response = await postPrepare(fixture);

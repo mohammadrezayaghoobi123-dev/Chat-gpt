@@ -2043,6 +2043,93 @@ export class OrchestratorLedger extends DurableObject {
         throw fail("Ledger schema version 29 requires durable monotonic Admission keyset controls.", "LEDGER_SCHEMA_CORRUPT");
       }
     });
+
+    // Schema v30: persist Registry Outbox claim intent before the Directory RPC.
+    // This is distinct from v20 execution-start intent: it exists before Task creation.
+    this.ctx.storage.transactionSync(() => {
+      const applied = sql.exec(
+        "SELECT 1 FROM orchestrator_schema_migrations WHERE version = 30",
+      ).toArray().length > 0;
+      const tableExists = sql.exec(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='orchestrator_registry_claim_attempts'",
+      ).toArray().length > 0;
+      if (applied && !tableExists) {
+        throw fail("Ledger schema version 30 is recorded but Registry claim intent storage is missing.", "LEDGER_SCHEMA_CORRUPT");
+      }
+      sql.exec(`
+        CREATE TABLE IF NOT EXISTS orchestrator_registry_claim_attempts (
+          claim_request_id TEXT PRIMARY KEY,
+          tenant_id TEXT NOT NULL,
+          project_id TEXT NOT NULL,
+          task_id TEXT NOT NULL,
+          environment TEXT NOT NULL CHECK(environment IN ('staging','production')),
+          operation_type TEXT NOT NULL CHECK(operation_type = 'execution_start'),
+          scheduler_namespace TEXT NOT NULL,
+          operation_id TEXT NOT NULL,
+          outbox_id TEXT NOT NULL,
+          attempt_number INTEGER NOT NULL CHECK(attempt_number BETWEEN 1 AND 8),
+          request_digest TEXT NOT NULL CHECK(length(request_digest) = 64 AND request_digest NOT GLOB '*[^0-9a-f]*'),
+          claim_assertion TEXT NOT NULL CHECK(length(claim_assertion) BETWEEN 1 AND 4096),
+          claim_assertion_jti TEXT NOT NULL,
+          lease_ms INTEGER NOT NULL CHECK(lease_ms BETWEEN 1000 AND 300000),
+          status TEXT NOT NULL CHECK(status IN ('PREPARED','CLAIMED','RECONCILIATION_REQUIRED','REJECTED')),
+          claim_generation INTEGER CHECK(claim_generation IS NULL OR claim_generation > 0),
+          claim_event_id TEXT,
+          lease_until INTEGER CHECK(lease_until IS NULL OR lease_until > 0),
+          terminal_reason TEXT,
+          created_at INTEGER NOT NULL CHECK(created_at > 0),
+          updated_at INTEGER NOT NULL CHECK(updated_at >= created_at),
+          UNIQUE(tenant_id, project_id, task_id, environment, operation_type, operation_id, outbox_id, attempt_number)
+        )
+      `);
+      sql.exec(
+        "CREATE INDEX IF NOT EXISTS orchestrator_registry_claim_attempts_by_task " +
+        "ON orchestrator_registry_claim_attempts(tenant_id, project_id, task_id, status, created_at)",
+      );
+      sql.exec(
+        "CREATE TRIGGER IF NOT EXISTS orchestrator_registry_claim_attempts_transition_guard " +
+        "BEFORE UPDATE ON orchestrator_registry_claim_attempts " +
+        "WHEN OLD.status <> 'PREPARED' OR NEW.status NOT IN ('CLAIMED','RECONCILIATION_REQUIRED','REJECTED') OR " +
+        "NEW.claim_request_id IS NOT OLD.claim_request_id OR NEW.tenant_id IS NOT OLD.tenant_id OR " +
+        "NEW.project_id IS NOT OLD.project_id OR NEW.task_id IS NOT OLD.task_id OR " +
+        "NEW.environment IS NOT OLD.environment OR NEW.operation_type IS NOT OLD.operation_type OR " +
+        "NEW.scheduler_namespace IS NOT OLD.scheduler_namespace OR NEW.operation_id IS NOT OLD.operation_id OR " +
+        "NEW.outbox_id IS NOT OLD.outbox_id OR NEW.attempt_number IS NOT OLD.attempt_number OR " +
+        "NEW.request_digest IS NOT OLD.request_digest OR NEW.claim_assertion IS NOT OLD.claim_assertion OR " +
+        "NEW.claim_assertion_jti IS NOT OLD.claim_assertion_jti OR NEW.lease_ms IS NOT OLD.lease_ms OR " +
+        "NEW.created_at IS NOT OLD.created_at OR NEW.updated_at < OLD.updated_at OR " +
+        "(NEW.status = 'CLAIMED' AND (NEW.claim_generation IS NULL OR NEW.claim_event_id IS NULL OR NEW.lease_until IS NULL OR NEW.terminal_reason IS NOT NULL)) OR " +
+        "(NEW.status <> 'CLAIMED' AND (NEW.claim_generation IS NOT NULL OR NEW.claim_event_id IS NOT NULL OR NEW.lease_until IS NOT NULL)) OR " +
+        "(NEW.status = 'RECONCILIATION_REQUIRED' AND NEW.terminal_reason IS NULL) OR " +
+        "(NEW.status = 'REJECTED' AND NEW.terminal_reason IS NULL) " +
+        "BEGIN SELECT RAISE(ABORT, 'REGISTRY_CLAIM_ATTEMPT_TRANSITION_INVALID'); END",
+      );
+      sql.exec(
+        "CREATE TRIGGER IF NOT EXISTS orchestrator_registry_claim_attempts_no_delete " +
+        "BEFORE DELETE ON orchestrator_registry_claim_attempts " +
+        "BEGIN SELECT RAISE(ABORT, 'REGISTRY_CLAIM_ATTEMPT_IMMUTABLE'); END",
+      );
+      if (!applied) {
+        sql.exec(
+          "INSERT INTO orchestrator_schema_migrations (version, applied_at, description) VALUES (30, ?, ?)",
+          Date.now(),
+          "Persist pre-admission Registry Outbox claim intent and exact signed assertion for eviction-safe replay",
+        );
+      }
+    });
+    const registryClaimTable = sql.exec(
+      "SELECT name FROM sqlite_master WHERE type='table' AND name='orchestrator_registry_claim_attempts'",
+    ).toArray();
+    const registryClaimTriggers = sql.exec(
+      "SELECT name FROM sqlite_master WHERE type='trigger' AND name IN (" +
+      "'orchestrator_registry_claim_attempts_transition_guard','orchestrator_registry_claim_attempts_no_delete')",
+    ).toArray();
+    const registryClaimIndexes = sql.exec(
+      "SELECT name FROM sqlite_master WHERE type='index' AND name='orchestrator_registry_claim_attempts_by_task'",
+    ).toArray();
+    if (registryClaimTable.length !== 1 || registryClaimTriggers.length !== 2 || registryClaimIndexes.length !== 1) {
+      throw fail("Schema version 30 requires durable append-only Registry claim intents.", "LEDGER_SCHEMA_CORRUPT");
+    }
   }
 
   ping() {
@@ -2069,6 +2156,7 @@ export class OrchestratorLedger extends DurableObject {
       "orchestrator_membership_revocation_receipts",
       "orchestrator_lease_renewal_receipts",
       "orchestrator_admission_keyset_high_water",
+      "orchestrator_registry_claim_attempts",
     ].every(name => tableNames.has(name));
     const reconciliationIndexOk = hasExpectedReconciliationIndex(this.ctx.storage.sql);
     const admissionKeysetIntegrity =
@@ -2116,7 +2204,7 @@ export class OrchestratorLedger extends DurableObject {
         admissionKeysetIntegrity && completionReviewChallengeNonce && completionReviewReceipts &&
         membershipFenceIntegrity && leaseRenewalReceiptIntegrity &&
         provisionalCompletionAuthorizationIntegrity && reviewerProvenanceIntegrity,
-      schemaVersion: 29,
+      schemaVersion: 30,
       storage: {
         requiredTables: requiredTablesOk,
         completionReviewLeases,
@@ -2131,6 +2219,7 @@ export class OrchestratorLedger extends DurableObject {
         completionReviewChallengeNonce,
         reconciliationIndex: reconciliationIndexOk,
         admissionKeysetIntegrity,
+        registryClaimIntentStorage: tableNames.has("orchestrator_registry_claim_attempts"),
       },
     };
   }

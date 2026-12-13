@@ -2,25 +2,24 @@
   "fixture_type": "TEST_ONLY_NOT_FOR_PRODUCTION",
   "schema_version": 1,
   "root_public_key": "A6EHv_POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg",
-  "envelope": "mbreg1.1.eyJnZW5lcmF0ZWRfYXQiOjE3OTcyMDAwMDAsInJlY29yZHMiOlt7ImFsZ29yaXRobSI6IkVkMjU1MTkiLCJhdWRpZW5jZSI6Im1hc3Rlci1icmFpbi1jbG91ZC1jb25uZWN0b3IiLCJpc3N1ZXIiOiJ1cm46bWFzdGVyLWJyYWluOnRlc3QtaXNzdWVyIiwia2lkIjoidGVzdC1rZXktdjEiLCJub3RfYWZ0ZXIiOjE3OTcyMDM2MDAsIm5vdF9iZWZvcmUiOjE3OTcxOTkwMDAsInB1YmxpY19rZXkiOiJBNkVIdl9QT0VMNGRjTjBZNTB2QW1XZmsxakNicFExZkhkeUdaQkpWTWJnIiwicHVycG9zZSI6InNlY3VyaXR5LWdhdGUiLCJyZWNvcmRfdmVyc2lvbiI6MSwic3RhdHVzIjoiYWN0aXZlIn1dLCJyZXZpc2lvbiI6MSwic2NoZW1hX3ZlcnNpb24iOjF9.3Q3pvswMAlP7Et8J3dOrtpLm2Fusp-h2IO-1kWcj0HmXmtdZuQLWdEHm9CTZFhi-rJhX9_oH_63SbWXNv_BVDA",
+  "envelope": "mbreg1.1.eyJnZW5lcmF0ZWRfYXQiOjE3OTcyMDAwMDAsInJlY29yZHMiOlt7ImFsZ29yaXRobSI6IkVkMjU1MTkiLCJhdWRpZW5jZSI6Im1vaGFtbWFkcmV6YXlhZ2hvb2JpMTIzLWRldi9tYXN0ZXItYnJhaW4tc2VjdXJpdHktZW5naW5lIiwiaXNzdWVyIjoidXJuOm1hc3Rlci1icmFpbjp0ZXN0OnNlY3VyaXR5LWdhdGUtaXNzdWVyOnYxIiwia2lkIjoidGVzdC1lZDI1NTE5LXYxIiwibm90X2FmdGVyIjoxNzk3MjAzNjAwLCJub3RfYmVmb3JlIjoxNzk3MTc3NTQwLCJwdWJsaWNfa2V5IjoiMTFxWUFZS3hDcmZWU183VHlXUUhPZzdoY3ZQYXBpTWxyd0lhYVBjSFVSbyIsInB1cnBvc2UiOiJtYXN0ZXItYnJhaW4uc2VjdXJpdHktZ2F0ZS5kaXNwYXRjaCIsInJlY29yZF92ZXJzaW9uIjoxLCJzdGF0dXMiOiJhY3RpdmUifV0sInJldmlzaW9uIjoxLCJzY2hlbWFfdmVyc2lvbiI6MX0.1eMkm7m2ZAbpA5bexTnw-BNou1nVJSPugH1fUrx41mkxotTjYsB6SdGhT_nXSoX3enS4HlRiByknkG9XrGUiAg",
   "expected_payload": {
     "schema_version": 1,
     "revision": 1,
     "generated_at": 1797200000,
     "records": [
       {
-        "kid": "test-key-v1",
-        "issuer": "urn:master-brain:test-issuer",
-        "purpose": "security-gate",
-        "audience": "master-brain-cloud-connector",
+        "kid": "test-ed25519-v1",
+        "issuer": "urn:master-brain:test:security-gate-issuer:v1",
+        "purpose": "master-brain.security-gate.dispatch",
+        "audience": "mohammadrezayaghoobi123-dev/master-brain-security-engine",
         "algorithm": "Ed25519",
-        "public_key": "A6EHv_POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg",
-        "not_before": 1797199000,
+        "public_key": "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo",
+        "not_before": 1797177540,
         "not_after": 1797203600,
         "status": "active",
         "record_version": 1
       }
     ]
-  },
-  "mbtg1_envelope": "mbtg1.test-key-v1.eyJjb3JyZWxhdGlvbl9pZCI6Im1icmVnMS1zaGFyZWQtdmVjdG9yIiwiZXhwIjoxNzk3MjAzNjAwLCJub25jZV9oYXNoIjoiYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYSJ9.1M7kPVqym3uQUYc5515FTv42naCJT-VaHtU2h1V2_tuDtTItn51YMmMtcFUyjgfEpG8D22_AbnDxoAVPJx8pBg"
+  }
 }

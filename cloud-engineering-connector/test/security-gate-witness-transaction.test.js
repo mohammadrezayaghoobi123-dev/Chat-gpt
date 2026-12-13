@@ -18,7 +18,7 @@ const candidate = Object.freeze({
 function harness(overrides = {}) {
   const calls = [];
   const journal = {
-    async begin(request) { calls.push(["begin", request.requestId]); return { state: "NEW" }; },
+    async begin(request) { calls.push(["begin", request.requestId]); return { state: "NEW", requestId: request.requestId }; },
     async markPrimaryCommitted(request) { calls.push(["primary", request.requestId]); },
     async markBothCommitted(request, checkpoint) {
       calls.push(["both", checkpoint.sequence]);
@@ -103,7 +103,7 @@ test("retries a witness-pending transaction without advancing primary twice", as
   } };
   let journalState = "NEW";
   h.deps.journal = {
-    async begin() { return { state: journalState }; },
+    async begin() { return { state: journalState, requestId: candidate.requestId }; },
     async markPrimaryCommitted() { journalState = "PRIMARY_COMMITTED_WITNESS_PENDING"; },
     async markWitnessPending() { journalState = "PRIMARY_COMMITTED_WITNESS_PENDING"; },
     async markBothCommitted(request, checkpoint) {
@@ -126,7 +126,7 @@ test("replays a durable BOTH_COMMITTED journal record without mutating either st
   h.deps.witness = { async compareAndAdvance() { witnessCalls += 1; throw new Error("must not be called"); } };
   const checkpoint = { sequence: 7, digest: "c".repeat(64) };
   h.deps.journal = {
-    async begin() { return { state: "BOTH_COMMITTED", checkpoint }; },
+    async begin() { return { state: "BOTH_COMMITTED", requestId: candidate.requestId, checkpoint }; },
     async markPrimaryCommitted() { throw new Error("must not be called"); },
     async markWitnessPending() { throw new Error("must not be called"); },
     async markBothCommitted() { throw new Error("must not be called"); },

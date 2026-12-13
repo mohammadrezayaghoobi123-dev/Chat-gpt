@@ -437,7 +437,7 @@ describe("OrchestratorLedger isolated reviewer lease schema", () => {
         "SELECT name FROM sqlite_master WHERE type = 'table'",
       ).toArray().map(row => row.name);
       expect(status.ok).toBe(true);
-      expect(status.schemaVersion).toBe(30);
+      expect(status.schemaVersion).toBe(31);
       expect(status.storage.completionReviewLeases).toBe(true);
       expect(status.storage.completionReviewReceipts).toBe(true);
       expect(status.storage.completionReviewChallengeNonce).toBe(true);

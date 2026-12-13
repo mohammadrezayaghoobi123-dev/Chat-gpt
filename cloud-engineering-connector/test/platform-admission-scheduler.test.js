@@ -1,8 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import scheduler, { AdmissionIntentQueue } from "../platform-admission-scheduler/worker.js";
-import { taskAdmissionDigest, verifyPlatformSchedulerAssertion } from "../orchestrator-admission.js";
+import {
+  taskAdmissionDigest,
+  taskAdmissionProofDigest,
+  taskAdmissionRequestDigest,
+  verifyPlatformSchedulerAssertion,
+} from "../orchestrator-admission.js";
 import { canonicalJson } from "../orchestrator-protocol.js";
+import { verifyWorkerAssertion } from "../orchestrator-worker-identity.js";
 
 async function digest(value) {
   const bytes = typeof value === "string" ? new TextEncoder().encode(value) : value;
@@ -13,6 +19,15 @@ async function digest(value) {
 function decodeBase64Url(value) {
   const normalized = value.replace(/-/g, "+").replace(/_/g, "/");
   return Uint8Array.from(atob(normalized + "=".repeat((4 - normalized.length % 4) % 4)), c => c.charCodeAt(0));
+}
+
+function testProofAtExpiry(prefix, exp, keyId = "directory-key-test") {
+  const payload = encodeBase64Url(Buffer.from(canonicalJson({ exp })));
+  return prefix + "." + keyId + "." + payload + ".signature";
+}
+
+function testProof(prefix, keyId = "directory-key-test") {
+  return testProofAtExpiry(prefix, Math.floor(Date.now() / 1000) + 120, keyId);
 }
 
 function encodeBase64Url(bytes) {
@@ -59,6 +74,100 @@ function queueBinding(queue) {
   return { idFromName: name => name, get: name => queue };
 }
 
+async function makeTestSchedulerAssertion(expected, privateJwk, keyId = "scheduler-key-test") {
+  const now = Math.floor(Date.now() / 1000);
+  const claims = {
+    v: 1,
+    iss: "platform-scheduler",
+    aud: "platform-admission-signer",
+    sub: "orchestrator-scheduler",
+    operation: "issueTaskAdmission",
+    tenantId: expected.tenantId,
+    projectId: expected.projectId,
+    taskId: expected.taskId,
+    admissionId: expected.admissionId,
+    requestDigest: await taskAdmissionRequestDigest(expected),
+    jti: "scheduler-proof-test-" + expected.admissionId,
+    iat: now,
+    exp: now + 120,
+  };
+  const key = await crypto.subtle.importKey("jwk", privateJwk, { name: "Ed25519" }, false, ["sign"]);
+  const payload = encodeBase64Url(Buffer.from(canonicalJson(claims)));
+  const input = "psa1." + keyId + "." + payload;
+  const signature = new Uint8Array(await crypto.subtle.sign(
+    { name: "Ed25519" }, key, new TextEncoder().encode(input),
+  ));
+  return input + "." + encodeBase64Url(signature);
+}
+
+async function makeTestDirectoryReceipt(expected, expiresAt, keyId = "directory-key-test") {
+  const claims = {
+    v: 1,
+    iss: "tenant-directory",
+    aud: "platform-admission-signer",
+    decision: "allow",
+    principalId: expected.principalId,
+    tenantId: expected.tenantId,
+    projectId: expected.projectId,
+    action: expected.action,
+    resourceDigest: expected.resourceDigest,
+    taskDigest: expected.taskDigest,
+    requestDigest: await taskAdmissionRequestDigest(expected),
+    ...(expected.registryLinkageDigest !== undefined
+      ? { registryLinkageDigest: expected.registryLinkageDigest }
+      : {}),
+    membershipId: expected.membershipId,
+    membershipVersion: expected.membershipVersion,
+    policyScopeEpoch: expected.policyScopeEpoch,
+    policyRuleVersion: expected.policyRuleVersion,
+    policyRuleResourceDigest: expected.policyRuleResourceDigest,
+    policyDecisionId: expected.policyDecisionId,
+    jti: "directory-proof-test-" + expected.admissionId,
+    iat: expiresAt - 120,
+    exp: expiresAt,
+  };
+  return "pdr1." + keyId + "." +
+    encodeBase64Url(Buffer.from(canonicalJson(claims))) + ".signature";
+}
+
+async function makeTestGrant(expected, schedulerAssertion, directoryReceipt) {
+  const now = Math.floor(Date.now() / 1000);
+  const claims = {
+    v: 1,
+    iss: "platform-admission-signer",
+    aud: "orchestrator-ledger",
+    sub: expected.principalId,
+    action: expected.action,
+    tenantId: expected.tenantId,
+    projectId: expected.projectId,
+    resourceDigest: expected.resourceDigest,
+    taskId: expected.taskId,
+    taskDigest: expected.taskDigest,
+    idempotencyKeyDigest: expected.idempotencyKeyDigest,
+    inputHash: expected.inputHash,
+    membershipId: expected.membershipId,
+    membershipVersion: expected.membershipVersion,
+    policyScopeEpoch: expected.policyScopeEpoch,
+    policyRuleVersion: expected.policyRuleVersion,
+    policyRuleResourceDigest: expected.policyRuleResourceDigest,
+    policyDecisionId: expected.policyDecisionId,
+    admissionId: expected.admissionId,
+    requestDigest: await taskAdmissionRequestDigest(expected),
+    schedulerAssertionDigest: await taskAdmissionProofDigest(schedulerAssertion),
+    signerKeysetVersion: 1,
+    directoryReceiptDigest: await taskAdmissionProofDigest(directoryReceipt),
+    ...(expected.registryLinkageDigest !== undefined
+      ? { registryLinkageDigest: expected.registryLinkageDigest }
+      : {}),
+    jti: "admission-jti-test-" + expected.admissionId,
+    iat: now,
+    exp: now + 90,
+  };
+  const token = "ad1.platform-key-test." +
+    encodeBase64Url(Buffer.from(canonicalJson(claims))) + ".signature";
+  return { grant: token, grantDigest: await digest(token), claims };
+}
+
 async function runDirectoryConflict(fixture, queue, errorCode) {
   const env = {
     ADMISSION_INTENT_QUEUE: queueBinding(queue),
@@ -69,6 +178,16 @@ async function runDirectoryConflict(fixture, queue, errorCode) {
       async fetch() {
         return Response.json({ error: { code: errorCode } }, { status: 409 });
       },
+    },
+    LEDGER_WORKER_ASSERTION_KEYS: JSON.stringify({ "ledger-worker-test": fixture.ledgerHmacKey }),
+    LEDGER_WORKER_ASSERTION_ACTIVE_KID: "ledger-worker-test",
+    ORCHESTRATOR_LEDGER: {
+      idFromName: name => name,
+      get: name => ({
+        async prepareRegistryClaimForAdmission() {
+          return { registryRequired: false, claimed: false, reason: "REGISTRY_OPERATION_NOT_REQUIRED" };
+        },
+      }),
     },
   };
   await scheduler.scheduled({ type: "scheduled", scheduledTime: Date.now(), cron: "* * * * *" }, env);
@@ -218,6 +337,251 @@ test("scheduled handler rejects an invalid ScheduledController shape", async () 
   await assert.rejects(() => scheduler.scheduled({ cron: "* * * * *" }, {}), /ScheduledController/);
 });
 
+test("Registry claim, Directory reservation, authorization, Grant and Ledger admission share one linkage digest", async () => {
+  const fixture = await schedulerSigningFixture();
+  const queue = makeQueueStub({ intent: fixture.admissionIntent });
+  const order = [];
+  const registryLinkageDigest = "d".repeat(64);
+  const registryAcceptanceReceiptDigest = "e".repeat(64);
+  const claimLeaseUntil = Date.now() + 120_000;
+  const registryOperation = {
+    tenantId: fixture.task.tenantId,
+    projectId: fixture.task.projectId,
+    taskId: fixture.task.taskId,
+    environment: "staging",
+    operationType: "execution_start",
+    schedulerNamespace: "scheduler-namespace-001",
+    operationId: "registry-operation-001",
+    outboxId: "registry-outbox-001",
+    attemptNumber: 1,
+    requestDigest: "b".repeat(64),
+  };
+  let preparedBody;
+  let reservedBody;
+  let authorizedBody;
+  let signerBody;
+  let issuedGrant;
+  let createTaskInput;
+  const ledger = {
+    async prepareRegistryClaimForAdmission(input) {
+      order.push("ledger-claim");
+      const verified = await verifyWorkerAssertion(
+        JSON.stringify({ "ledger-worker-test": fixture.ledgerHmacKey }),
+        input.schedulerAssertion,
+        {
+          subject: "orchestrator-scheduler",
+          role: "agent",
+          operation: "prepareRegistryClaimForAdmission",
+          tenantId: fixture.task.tenantId,
+          projectId: fixture.task.projectId,
+          taskId: fixture.task.taskId,
+          nowMs: Date.now(),
+        },
+      );
+      assert.equal(verified.operation, "prepareRegistryClaimForAdmission");
+      return {
+        registryRequired: true,
+        claimed: true,
+        status: "CLAIMED",
+        registryOperation,
+        claimRequestId: "registry-claim-request-001",
+        claimAssertionJti: "registry-claim-jti-001",
+        claimGeneration: 3,
+        claimEventId: "registry-claim-event-001",
+        leaseUntil: claimLeaseUntil,
+      };
+    },
+    async createTask(input) {
+      order.push("ledger-create");
+      createTaskInput = input;
+      return { created: false, reason: "TEST_STOP" };
+    },
+  };
+  const directorySigner = {
+    async fetch(request) {
+      const url = new URL(request.url);
+      const body = await request.json();
+      if (url.pathname.endsWith("/prepare-registry-admission")) {
+        order.push("directory-prepare");
+        preparedBody = body;
+        assert.equal(body.expected.registryLinkageDigest, undefined);
+        const verified = await verifyPlatformSchedulerAssertion(
+          body.schedulerAssertion,
+          body.expected,
+          JSON.stringify({ "scheduler-key-test": fixture.schedulerPublic }),
+          Date.now(),
+          { keyStatusSet: { "scheduler-key-test": { status: "active" } } },
+        );
+        assert.equal(verified.claims.operation, "issueTaskAdmission");
+        return Response.json({
+          prepared: true,
+          admissionId: body.expected.admissionId,
+          tenantId: registryOperation.tenantId,
+          operationId: registryOperation.operationId,
+          outboxId: registryOperation.outboxId,
+          attemptNumber: registryOperation.attemptNumber,
+          registryAcceptanceReceiptDigest,
+          registryLinkageDigest,
+          claimGeneration: 3,
+          claimLeaseUntil: claimLeaseUntil,
+        }, { status: 200 });
+      }
+      if (url.pathname.endsWith("/reserve-registry-admission")) {
+        order.push("directory-reserve");
+        reservedBody = body;
+        assert.equal(body.expected.registryLinkageDigest, registryLinkageDigest);
+        if (body.expected.expiresAt !== undefined) {
+          assert.equal(body.expected.membershipId, "membership-scheduler-test");
+        }
+        return Response.json({
+          reserved: true,
+          replay: false,
+          admissionId: body.expected.admissionId,
+          tenantId: registryOperation.tenantId,
+          operationId: registryOperation.operationId,
+          outboxId: registryOperation.outboxId,
+          attemptNumber: registryOperation.attemptNumber,
+          registryAcceptanceReceiptDigest,
+          registryLinkageDigest,
+          claimGeneration: 3,
+          keyId: "reservation-key-01",
+          keysetVersion: 1,
+        }, { status: 201 });
+      }
+      if (url.pathname.endsWith("/authorize-registry")) {
+        order.push("directory-authorize-registry");
+        authorizedBody = body;
+        assert.equal(body.expected.registryLinkageDigest, registryLinkageDigest);
+        const schedulerClaims = JSON.parse(Buffer.from(
+          body.schedulerAssertion.split(".")[2], "base64url",
+        ).toString("utf8"));
+        const expiresAt = Math.min(schedulerClaims.exp, Math.floor(Date.now() / 1000) + 120);
+        const directoryExpected = {
+          ...body.expected,
+          membershipId: "membership-scheduler-test",
+          membershipVersion: 1,
+          policyScopeEpoch: 1,
+          policyRuleVersion: 1,
+          policyRuleResourceDigest: "*",
+          policyDecisionId: "policy-scheduler-test",
+          expiresAt,
+        };
+        const directoryReceipt = await makeTestDirectoryReceipt(directoryExpected, expiresAt);
+        return Response.json({
+          directoryReceipt,
+          directoryReceiptDigest: await digest(directoryReceipt),
+          membershipId: directoryExpected.membershipId,
+          membershipVersion: directoryExpected.membershipVersion,
+          policyScopeEpoch: directoryExpected.policyScopeEpoch,
+          policyRuleVersion: directoryExpected.policyRuleVersion,
+          policyRuleResourceDigest: directoryExpected.policyRuleResourceDigest,
+          policyDecisionId: directoryExpected.policyDecisionId,
+          expiresAt,
+        }, { status: 201 });
+      }
+      throw new Error("Unexpected Directory route: " + url.pathname);
+    },
+  };
+  const platformSigner = {
+    async fetch(request) {
+      order.push("platform-grant");
+      signerBody = await request.json();
+      const signed = await makeTestGrant(
+        signerBody.expected, signerBody.schedulerAssertion, signerBody.directoryReceipt,
+      );
+      issuedGrant = signed.grant;
+      return Response.json({
+        grant: signed.grant,
+        grantDigest: signed.grantDigest,
+      }, { status: 201 });
+    },
+  };
+  const env = {
+    ADMISSION_INTENT_QUEUE: queueBinding(queue),
+    PLATFORM_ADMISSION_SCHEDULER_PRIVATE_KEYS: JSON.stringify({ "scheduler-key-test": fixture.schedulerPrivate }),
+    PLATFORM_ADMISSION_SCHEDULER_ACTIVE_KID: "scheduler-key-test",
+    PLATFORM_ADMISSION_SCHEDULER_KEY_STATUS: JSON.stringify({ "scheduler-key-test": { status: "active" } }),
+    DIRECTORY_POLICY_SIGNER: directorySigner,
+    PLATFORM_ADMISSION_SIGNER: platformSigner,
+    LEDGER_WORKER_ASSERTION_KEYS: JSON.stringify({ "ledger-worker-test": fixture.ledgerHmacKey }),
+    LEDGER_WORKER_ASSERTION_ACTIVE_KID: "ledger-worker-test",
+    ORCHESTRATOR_LEDGER: { idFromName: name => name, get: name => ledger },
+  };
+  await scheduler.scheduled({ scheduledTime: Date.now(), cron: "* * * * *" }, env);
+  assert.deepEqual(order, [
+    "ledger-claim",
+    "directory-prepare",
+    "directory-reserve",
+    "directory-authorize-registry",
+    "platform-grant",
+    "ledger-create",
+  ]);
+  assert.equal(preparedBody.registryAdmission.operationId, registryOperation.operationId);
+  assert.equal(preparedBody.expected.registryLinkageDigest, undefined);
+  assert.equal(reservedBody.expected.registryLinkageDigest, registryLinkageDigest);
+  assert.equal(authorizedBody.expected.registryLinkageDigest, registryLinkageDigest);
+  assert.equal(signerBody.expected.registryLinkageDigest, registryLinkageDigest);
+  assert.equal(createTaskInput.directoryReceipt, signerBody.directoryReceipt);
+  assert.equal(JSON.parse(Buffer.from(createTaskInput.admissionGrant.split(".")[2], "base64url").toString("utf8"))
+    .registryLinkageDigest, registryLinkageDigest);
+  assert.equal(queue.state.released.retryable, false);
+  assert.equal(queue.state.released.code, "TEST_STOP");
+
+  const verifiedRetryProof = await verifyPlatformSchedulerAssertion(
+    signerBody.schedulerAssertion,
+    signerBody.expected,
+    JSON.stringify({ "scheduler-key-test": fixture.schedulerPublic }),
+    Date.now(),
+    { keyStatusSet: { "scheduler-key-test": { status: "active" } } },
+  );
+  assert.equal(verifiedRetryProof.claims.operation, "issueTaskAdmission");
+  const grantClaims = JSON.parse(Buffer.from(issuedGrant.split(".")[2], "base64url").toString("utf8"));
+  const retryIntent = {
+    ...fixture.admissionIntent,
+    expected: signerBody.expected,
+    schedulerAssertion: signerBody.schedulerAssertion,
+    directoryReceipt: signerBody.directoryReceipt,
+    grant: issuedGrant,
+    grantExpiresAt: grantClaims.exp,
+  };
+  const retryQueue = makeQueueStub({ intent: retryIntent });
+  order.length = 0;
+  await scheduler.scheduled({ scheduledTime: Date.now(), cron: "* * * * *" }, {
+    ...env,
+    ADMISSION_INTENT_QUEUE: queueBinding(retryQueue),
+  });
+  assert.deepEqual(order, [
+    "ledger-claim",
+    "directory-prepare",
+    "directory-reserve",
+    "ledger-create",
+  ]);
+  assert.equal(retryQueue.state.released.retryable, false);
+  assert.equal(retryQueue.state.released.code, "TEST_STOP");
+
+  const downgradeQueue = makeQueueStub({ intent: retryIntent });
+  order.length = 0;
+  const noRegistryLedger = {
+    async prepareRegistryClaimForAdmission() {
+      order.push("ledger-no-registry");
+      return { registryRequired: false, claimed: false, reason: "REGISTRY_OPERATION_NOT_REQUIRED" };
+    },
+    async createTask() {
+      throw new Error("A Registry-linked Grant must never downgrade to ordinary admission.");
+    },
+  };
+  await scheduler.scheduled({ scheduledTime: Date.now(), cron: "* * * * *" }, {
+    ...env,
+    ADMISSION_INTENT_QUEUE: queueBinding(downgradeQueue),
+    ORCHESTRATOR_LEDGER: { idFromName: name => name, get: name => noRegistryLedger },
+  });
+  assert.deepEqual(order, ["ledger-no-registry"]);
+  assert.deepEqual(downgradeQueue.state.released, {
+    retryable: false,
+    code: "TASK_ADMISSION_RECONCILIATION_REQUIRED",
+  });
+});
+
 test("only scheduled handler mints PSA1, obtains Directory Receipt, issues Grant, and calls the Ledger", async () => {
   const fixture = await schedulerSigningFixture();
   const queue = makeQueueStub({ intent: fixture.admissionIntent });
@@ -228,6 +592,9 @@ test("only scheduled handler mints PSA1, obtains Directory Receipt, issues Grant
   let directoryExpected;
   let signerRequest;
   const ledger = {
+    async prepareRegistryClaimForAdmission() {
+      return { registryRequired: false, claimed: false, reason: "REGISTRY_OPERATION_NOT_REQUIRED" };
+    },
     async createTask(input) {
       ledgerCalls.push(input);
       const grantDigest = await digest(input.admissionGrant);
@@ -292,7 +659,7 @@ test("only scheduled handler mints PSA1, obtains Directory Receipt, issues Grant
         );
         assert.equal(verified.claims.operation, "issueTaskAdmission");
         return Response.json({
-          directoryReceipt: "pdr1.directory-key-test.payload.signature",
+          directoryReceipt: testProof("pdr1"),
           directoryReceiptDigest: "1".repeat(64),
           membershipId: "membership-scheduler-test",
           membershipVersion: 1,
@@ -307,13 +674,13 @@ test("only scheduled handler mints PSA1, obtains Directory Receipt, issues Grant
     PLATFORM_ADMISSION_SIGNER: {
       async fetch(request) {
         signerRequest = await request.json();
-        const now = Math.floor(Date.now() / 1000);
-        const claims = {
-          iss: "platform-admission-signer", iat: now, exp: now + 90,
-          jti: "admission-jti-scheduler-test",
-        };
-        const token = "ad1.platform-key-test." + encodeBase64Url(Buffer.from(JSON.stringify(claims))) + ".signature";
-        return Response.json({ grant: token, grantDigest: "2".repeat(64) }, { status: 201 });
+        const signed = await makeTestGrant(
+          signerRequest.expected, signerRequest.schedulerAssertion, signerRequest.directoryReceipt,
+        );
+        return Response.json({
+          grant: signed.grant,
+          grantDigest: signed.grantDigest,
+        }, { status: 201 });
       },
     },
     LEDGER_WORKER_ASSERTION_KEYS: JSON.stringify({ "ledger-worker-test": fixture.ledgerHmacKey }),
@@ -324,7 +691,7 @@ test("only scheduled handler mints PSA1, obtains Directory Receipt, issues Grant
   assert.equal(typeof schedulerProof, "string");
   assert.equal(schedulerProof.startsWith("psa1.scheduler-key-test."), true);
   assert.equal(directoryExpected.expected.membershipId, undefined);
-  assert.equal(signerRequest.directoryReceipt, "pdr1.directory-key-test.payload.signature");
+  assert.equal(typeof signerRequest.directoryReceipt, "string");
   assert.equal(signerRequest.expected.membershipId, "membership-scheduler-test");
   assert.equal(ledgerCalls.length, 1);
   assert.equal(ledgerCalls[0].workerId, "orchestrator-scheduler");
@@ -359,34 +726,64 @@ test("only scheduled handler mints PSA1, obtains Directory Receipt, issues Grant
 test("Scheduler blocks a successful Ledger response when its immutable Admission Receipt is absent", async () => {
   const fixture = await schedulerSigningFixture();
   const queue = makeQueueStub({ intent: fixture.admissionIntent });
-  const nowSeconds = Math.floor(Date.now() / 1000);
-  const proof = prefix => prefix + ".key." + encodeBase64Url(Buffer.from(JSON.stringify({ exp: nowSeconds + 120 }))) + ".signature";
+  const taskDigest = await taskAdmissionDigest(fixture.task);
+  const directoryExpiry = Math.floor(Date.now() / 1000) + 120;
   fixture.admissionIntent.expected = {
-    principalId: fixture.admissionIntent.principalId, tenantId: fixture.task.tenantId,
-    projectId: fixture.task.projectId, taskId: fixture.task.taskId,
-    taskDigest: await taskAdmissionDigest(fixture.task), action: "task.create",
-    resourceDigest: "1".repeat(64), idempotencyKeyDigest: await digest(fixture.admissionIntent.idempotencyKey),
-    inputHash: fixture.inputHash, admissionId: "admission-scheduler-test",
-    membershipId: "membership-scheduler-test", membershipVersion: 1,
-    policyScopeEpoch: 1, policyRuleVersion: 1, policyRuleResourceDigest: "*",
+    principalId: fixture.admissionIntent.principalId,
+    tenantId: fixture.task.tenantId,
+    projectId: fixture.task.projectId,
+    taskId: fixture.task.taskId,
+    taskDigest,
+    action: "task.create",
+    resourceDigest: await digest(canonicalJson({
+      taskId: fixture.task.taskId,
+      taskDigest,
+      inputHash: fixture.inputHash,
+    })),
+    idempotencyKeyDigest: await digest(fixture.admissionIntent.idempotencyKey),
+    inputHash: fixture.inputHash,
+    admissionId: "admission-scheduler-test",
+    membershipId: "membership-scheduler-test",
+    membershipVersion: 1,
+    policyScopeEpoch: 1,
+    policyRuleVersion: 1,
+    policyRuleResourceDigest: "*",
     policyDecisionId: "policy-scheduler-test",
+    expiresAt: directoryExpiry,
   };
-  fixture.admissionIntent.schedulerAssertion = proof("psa1");
-  fixture.admissionIntent.directoryReceipt = proof("pdr1");
-  fixture.admissionIntent.grant = "ad1.platform-key-test.e30.signature";
-  fixture.admissionIntent.grantExpiresAt = nowSeconds + 90;
+  fixture.admissionIntent.schedulerAssertion = await makeTestSchedulerAssertion(
+    fixture.admissionIntent.expected, fixture.schedulerPrivate,
+  );
+  const schedulerExpiry = JSON.parse(Buffer.from(
+    fixture.admissionIntent.schedulerAssertion.split(".")[2], "base64url",
+  ).toString("utf8")).exp;
+  fixture.admissionIntent.expected.expiresAt = Math.min(directoryExpiry, schedulerExpiry);
+  fixture.admissionIntent.directoryReceipt = await makeTestDirectoryReceipt(
+    fixture.admissionIntent.expected, fixture.admissionIntent.expected.expiresAt,
+  );
+  const existingGrant = await makeTestGrant(
+    fixture.admissionIntent.expected,
+    fixture.admissionIntent.schedulerAssertion,
+    fixture.admissionIntent.directoryReceipt,
+  );
+  fixture.admissionIntent.grant = existingGrant.grant;
+  fixture.admissionIntent.grantExpiresAt = existingGrant.claims.exp;
   const env = {
     ADMISSION_INTENT_QUEUE: queueBinding(queue),
+    PLATFORM_ADMISSION_SCHEDULER_KEY_STATUS: JSON.stringify({ "scheduler-key-test": { status: "active" } }),
     LEDGER_WORKER_ASSERTION_KEYS: JSON.stringify({ "ledger-worker-test": fixture.ledgerHmacKey }),
     LEDGER_WORKER_ASSERTION_ACTIVE_KID: "ledger-worker-test",
     ORCHESTRATOR_LEDGER: { idFromName: name => name, get: name => ({
+      async prepareRegistryClaimForAdmission() {
+        return { registryRequired: false, claimed: false, reason: "REGISTRY_OPERATION_NOT_REQUIRED" };
+      },
       async createTask() { return { created: true, replay: false, task: fixture.task }; },
     }) },
   };
   await scheduler.scheduled({ scheduledTime: Date.now(), cron: "* * * * *" }, env);
   assert.equal(queue.state.completed, null);
   assert.deepEqual(queue.state.released, {
-    retryable: false, code: "TASK_ADMISSION_EVIDENCE_INVALID", clearProofs: true,
+    retryable: false, code: "TASK_ADMISSION_EVIDENCE_INVALID",
   });
 });
 
@@ -412,44 +809,113 @@ test("keeps unrelated Directory 409 responses terminal", async () => {
   });
 });
 
-test("scheduler persists a valid Directory proof before Signer and Ledger failures, then releases the lease", async () => {
+test("reuses the exact stored Directory proof when Signer commits a Grant but its response is lost", async () => {
   const fixture = await schedulerSigningFixture();
   const queue = makeQueueStub({ intent: fixture.admissionIntent });
   let directoryCalls = 0;
+  let signerCalls = 0;
   let ledgerCalls = 0;
+  let persistedGrant = null;
+  let firstSignerBody = null;
+  const ledger = {
+    async prepareRegistryClaimForAdmission() {
+      return { registryRequired: false, claimed: false, reason: "REGISTRY_OPERATION_NOT_REQUIRED" };
+    },
+    async createTask() {
+      ledgerCalls += 1;
+      return { created: false, reason: "TEST_STOP" };
+    },
+  };
   const env = {
     ADMISSION_INTENT_QUEUE: queueBinding(queue),
     PLATFORM_ADMISSION_SCHEDULER_PRIVATE_KEYS: JSON.stringify({ "scheduler-key-test": fixture.schedulerPrivate }),
     PLATFORM_ADMISSION_SCHEDULER_ACTIVE_KID: "scheduler-key-test",
     PLATFORM_ADMISSION_SCHEDULER_KEY_STATUS: JSON.stringify({ "scheduler-key-test": { status: "active" } }),
     DIRECTORY_POLICY_SIGNER: {
-      async fetch() {
+      async fetch(request) {
         directoryCalls += 1;
-        return Response.json({
-          directoryReceipt: "pdr1.directory-key-test.payload.signature",
-          directoryReceiptDigest: "1".repeat(64),
+        const body = await request.json();
+        const schedulerClaims = JSON.parse(Buffer.from(
+          body.schedulerAssertion.split(".")[2], "base64url",
+        ).toString("utf8"));
+        const expiresAt = Math.min(schedulerClaims.exp, Math.floor(Date.now() / 1000) + 120);
+        const directoryExpected = {
+          ...body.expected,
           membershipId: "membership-scheduler-test",
           membershipVersion: 1,
           policyScopeEpoch: 1,
           policyRuleVersion: 1,
           policyRuleResourceDigest: "*",
           policyDecisionId: "policy-scheduler-test",
-          expiresAt: Math.floor(Date.now() / 1000) + 120,
+          expiresAt,
+        };
+        const directoryReceipt = await makeTestDirectoryReceipt(directoryExpected, expiresAt);
+        return Response.json({
+          directoryReceipt,
+          directoryReceiptDigest: await digest(directoryReceipt),
+          membershipId: directoryExpected.membershipId,
+          membershipVersion: directoryExpected.membershipVersion,
+          policyScopeEpoch: directoryExpected.policyScopeEpoch,
+          policyRuleVersion: directoryExpected.policyRuleVersion,
+          policyRuleResourceDigest: directoryExpected.policyRuleResourceDigest,
+          policyDecisionId: directoryExpected.policyDecisionId,
+          expiresAt,
         }, { status: 201 });
       },
     },
-    PLATFORM_ADMISSION_SIGNER: { async fetch() { throw new Error("Signer transient failure"); } },
+    PLATFORM_ADMISSION_SIGNER: {
+      async fetch(request) {
+        signerCalls += 1;
+        const body = await request.json();
+        if (!persistedGrant) {
+          firstSignerBody = body;
+          persistedGrant = await makeTestGrant(
+            body.expected, body.schedulerAssertion, body.directoryReceipt,
+          );
+          throw new Error("Signer response lost after durable Grant commit.");
+        }
+        assert.equal(body.schedulerAssertion, firstSignerBody.schedulerAssertion);
+        assert.equal(body.directoryReceipt, firstSignerBody.directoryReceipt);
+        assert.deepEqual(body.expected, firstSignerBody.expected);
+        return Response.json({
+          grant: persistedGrant.grant,
+          grantDigest: persistedGrant.grantDigest,
+        }, { status: 200 });
+      },
+    },
     LEDGER_WORKER_ASSERTION_KEYS: JSON.stringify({ "ledger-worker-test": fixture.ledgerHmacKey }),
     LEDGER_WORKER_ASSERTION_ACTIVE_KID: "ledger-worker-test",
-    ORCHESTRATOR_LEDGER: { idFromName: name => name, get: name => ({ async createTask() { ledgerCalls += 1; } }) },
+    ORCHESTRATOR_LEDGER: { idFromName: name => name, get: name => ledger },
   };
   await scheduler.scheduled({ type: "scheduled", scheduledTime: Date.now() }, env);
   assert.equal(directoryCalls, 1);
-  assert.equal(queue.state.storedProof.directoryReceipt, "pdr1.directory-key-test.payload.signature");
+  assert.equal(signerCalls, 1);
+  assert.equal(queue.state.storedProof.directoryReceipt, firstSignerBody.directoryReceipt);
   assert.equal(queue.state.storedGrant, null);
   assert.equal(ledgerCalls, 0);
   assert.equal(queue.state.released.retryable, true);
   assert.equal(queue.state.released.code, "SCHEDULER_DEPENDENCY_UNAVAILABLE");
+
+  const retryIntent = {
+    ...fixture.admissionIntent,
+    ...queue.state.storedProof,
+    attempt: 2,
+    leaseToken: "scheduler-lease-0002",
+    grant: null,
+    grantExpiresAt: null,
+  };
+  const retryQueue = makeQueueStub({ intent: retryIntent });
+  await scheduler.scheduled({ type: "scheduled", scheduledTime: Date.now() }, {
+    ...env,
+    ADMISSION_INTENT_QUEUE: queueBinding(retryQueue),
+  });
+  assert.equal(directoryCalls, 1);
+  assert.equal(signerCalls, 2);
+  assert.equal(ledgerCalls, 1);
+  assert.equal(retryQueue.state.storedProof, null);
+  assert.equal(retryQueue.state.storedGrant.grant, persistedGrant.grant);
+  assert.equal(retryQueue.state.released.retryable, false);
+  assert.equal(retryQueue.state.released.code, "TEST_STOP");
 });
 
 

@@ -144,10 +144,25 @@
 - `taskAdmissionRequestDigest` includes the optional digest when present.
 - Ledger `createTask` recomputes the digest from the verified Grant, stores it in the immutable Admission Receipt, and includes it in `task.admitted` evidence. A changed/missing digest on replay is a conflict, not a silent downgrade.
 
-- [ ] Add end-to-end RED tests for optional non-Registry Task and Registry-linked Task.
-- [ ] Add digest substitution tests at Directory Signer, Platform Admission Signer, and Ledger.
-- [ ] Implement the minimal Scheduler/Signer/Ledger propagation.
-- [ ] Run focused suites GREEN.
+- [x] Add end-to-end coverage for ordinary Task Admission and Registry-linked Task Admission.
+- [x] Add Scheduler retry/revalidation coverage for an already-issued Registry-linked Grant and fail-closed no-downgrade coverage.
+- [x] Add Ledger replay coverage rejecting Registry digest substitution and removal; existing Directory Signer and Platform Admission Signer suites cover digest mismatch at those boundaries.
+- [x] Implement Scheduler → Ledger claim → Directory preparation/reservation/authorization → Platform Grant → Ledger Admission Receipt propagation.
+- [x] Run focused Ledger, Directory Signer, Platform Admission Signer and Scheduler suites GREEN after the final schema/readiness changes: Ledger Admission 32/32; Directory Signer Registry 23/23; Platform Admission Signer 10/10; Scheduler 11/11; Ledger readiness 10/10; tenant-scope migration 13/13.
+
+**Task 4 implementation record (2026-12-14, in progress):**
+- Scheduler now obtains a Ledger claim before any Registry preparation or Task Admission grant. The namespace remains derived from Directory's persisted operation; Scheduler does not supply it.
+- Registry admission uses a base-scope preflight assertion, then binds the recomputed digest into the final Scheduler assertion, reservation request, registry-specific Directory authorization, Platform Admission Grant, and Ledger createTask.
+- Existing Registry-linked Grants are revalidated against the current Ledger claim and Directory reservation. If a previously Registry-linked intent now returns registryRequired=false, Scheduler stops with TASK_ADMISSION_RECONCILIATION_REQUIRED; it does not downgrade to ordinary admission.
+- Scheduler preserves and reuses the exact stored Scheduler assertion and Directory receipt when a Platform Admission Signer commit succeeds but its response is lost. Retry does not reauthorize and create a different receipt; malformed, mismatched, or expired stored proofs enter reconciliation without deleting the evidence. The Scheduler performs consistency/expiry checks only; Platform Admission Signer remains the cryptographic verifier.
+- Ledger schema v31 adds nullable registry_linkage_digest to immutable Task Admission Receipts. The digest is included in task.admitted payload, compared on idempotent replay, and the schema CHECK constraint is included in readiness integrity.
+- Registry-bound Directory receipts are now capped by the current Registry claim lease expiry, so the signed authorization and downstream Grant cannot outlive the lease they attest. Authorization re-reads the claim and persisted reservation before signing.
+- Scheduler focused suite: 11/11 passed, including initial Registry admission, persisted Grant replay/reservation revalidation, and no-downgrade behavior.
+- After correcting the stale schemaVersion expectation, Ledger Admission passed 32/32; tenant-scope migration passed 13/13; readiness passed 10/10; the previously failing execution-start/review-lease/clock-highwater/membership-revocation/admission-signer subset passed 41/41.
+- Root Node suite passed 319/319. Scheduler Node suite passed 11/11, including the lost-Signer-response replay test. Directory Signer Registry Node suite passed 23/23 after lease-expiry hardening. Ledger Admission passed 32/32; tenant-scope migration 13/13; readiness 10/10; the previously failing execution-start/review-lease/clock-highwater/membership-revocation/admission-signer subset passed 41/41.
+- Isolated Platform Admission Signer and Scheduler Vitest configs passed again: 10/10 each. The default full Vitest run hit the 600-second local execution ceiling and reported cross-file failures in suites that pass in isolation. A serial full-suite run also hit the 600-second ceiling before producing a summary; no full-suite pass is claimed.
+- Local Wrangler dry-run is blocked by an incomplete installed dependency tree (`cloudflare/resources/cloudforce-one/threat-events/datasets/datasets.js` is missing). This is an environment/toolchain blocker, not a confirmed application-code failure; fresh CI installation must validate deployment bundles.
+- Working tree changes are local and uncommitted at this point. PR #683 remains Draft/Open/Unmerged; no deployment or Main/Production mutation.
 
 ### Task 5: Full regression and exact-head evidence
 

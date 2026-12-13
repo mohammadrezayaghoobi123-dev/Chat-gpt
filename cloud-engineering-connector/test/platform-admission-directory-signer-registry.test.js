@@ -187,7 +187,10 @@ async function makeFixture({ expiredLease = false, contextValid = true, receiptT
 
   const directoryPair = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
   const directoryPrivate = await crypto.subtle.exportKey("jwk", directoryPair.privateKey);
+  const directoryPublic = await crypto.subtle.exportKey("jwk", directoryPair.publicKey);
   delete directoryPrivate.alg;
+  delete directoryPublic.alg;
+  delete directoryPublic.d;
   const directoryKid = "directory-key-01";
 
   const reservationPair = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
@@ -233,6 +236,40 @@ async function makeFixture({ expiredLease = false, contextValid = true, receiptT
   let expectedDirectoryOutboxId = OUTBOX_ID;
 
   const directoryStub = {
+    async getActiveMembership(input) {
+      assert.deepEqual(input, { tenantId: TENANT_ID, principalId: expected.principalId });
+      return {
+        tenantId: TENANT_ID,
+        principalId: expected.principalId,
+        membershipId: "membership-registry-signer-001",
+        version: 2,
+        status: "active",
+      };
+    },
+    async authorizeProjectAction(input) {
+      assert.deepEqual(input, {
+        tenantId: TENANT_ID,
+        projectId: PROJECT_ID,
+        principalId: expected.principalId,
+        action: "task.create",
+        resourceDigest: expected.resourceDigest,
+        expectedMembershipVersion: 2,
+      });
+      return {
+        effect: "allow",
+        principalId: expected.principalId,
+        tenantId: TENANT_ID,
+        projectId: PROJECT_ID,
+        action: "task.create",
+        resourceDigest: expected.resourceDigest,
+        membershipId: "membership-registry-signer-001",
+        membershipVersion: 2,
+        policyScopeEpoch: 4,
+        policyRuleVersion: 6,
+        policyRuleResourceDigest: "*",
+        decisionId: "policy-decision-registry-signer-001",
+      };
+    },
     async getRegistryAdmissionReservationContext(input) {
       contextReads += 1;
       assert.deepEqual(input, {
@@ -328,6 +365,9 @@ async function makeFixture({ expiredLease = false, contextValid = true, receiptT
     PLATFORM_ADMISSION_SCHEDULER_PUBLIC_KEYS: JSON.stringify({ "scheduler-key-01": schedulerPublic }),
     PLATFORM_ADMISSION_SCHEDULER_KEY_STATUS: JSON.stringify({ "scheduler-key-01": { status: "active" } }),
     PLATFORM_ADMISSION_DIRECTORY_PRIVATE_KEYS: JSON.stringify({ [directoryKid]: directoryPrivate }),
+    PLATFORM_ADMISSION_DIRECTORY_ACTIVE_KID: directoryKid,
+    PLATFORM_ADMISSION_DIRECTORY_KEY_STATUS: JSON.stringify({ [directoryKid]: { status: "active" } }),
+    PLATFORM_ADMISSION_DIRECTORY_KEYSET_VERSION: "1",
     PLATFORM_ADMISSION_REGISTRY_RESERVATION_PRIVATE_KEYS: JSON.stringify({ [reservationKid]: reservationPrivate }),
     PLATFORM_ADMISSION_REGISTRY_RESERVATION_PUBLIC_KEYS: JSON.stringify({ [reservationKid]: reservationPublic }),
     PLATFORM_ADMISSION_REGISTRY_RESERVATION_ACTIVE_KID: reservationKid,
@@ -370,6 +410,7 @@ async function makeFixture({ expiredLease = false, contextValid = true, receiptT
     persistedReservationAssertion,
     reservationPublic,
     reservationKid,
+    directoryPublic,
   };
 }
 
@@ -386,6 +427,64 @@ async function postPrepare(fixture, body = fixture.preflightBody, env = fixture.
     { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) },
   ), env);
 }
+
+async function postAuthorizeRegistry(fixture, body = fixture.body, env = fixture.env) {
+  return directorySigner.fetch(new Request(
+    "https://directory-signer.internal/internal/v1/authorize-registry",
+    { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) },
+  ), env);
+}
+
+test("rejects Registry authorization until a persisted Directory reservation exists", async () => {
+  const fixture = await makeFixture();
+  const response = await postAuthorizeRegistry(fixture);
+  assert.equal(response.status, 409);
+  assert.equal((await response.json()).error.code, "TENANT_DIRECTORY_RESERVATION_REQUIRED");
+  assert.deepEqual(fixture.calls(), { contextReads: 1, receiptReads: 1, reservationCalls: 0 });
+});
+
+test("authorizes task creation only after verifying the persisted Registry reservation and binds its digest into the Directory receipt", async () => {
+  const fixture = await makeFixture();
+  const reserved = await post(fixture);
+  assert.equal(reserved.status, 201);
+  const response = await postAuthorizeRegistry(fixture);
+  assert.equal(response.status, 201, JSON.stringify(await response.clone().json()));
+  const result = await response.json();
+  assert.equal(result.issuer, "tenant-directory");
+  assert.match(result.directoryReceiptDigest, /^[a-f0-9]{64}$/);
+  const parts = result.directoryReceipt.split(".");
+  assert.equal(parts.length, 4);
+  const payload = JSON.parse(Buffer.from(parts[2], "base64url").toString("utf8"));
+  assert.equal(payload.registryLinkageDigest, fixture.registryLinkageDigest);
+  assert.ok(payload.exp <= Math.floor(fixture.context().claimLeaseUntil / 1000));
+  assert.equal(payload.requestDigest, await taskAdmissionRequestDigest(fixture.expected));
+  assert.equal(payload.decision, "allow");
+  const key = await crypto.subtle.importKey(
+    "jwk", fixture.directoryPublic, { name: "Ed25519" }, false, ["verify"],
+  );
+  const valid = await crypto.subtle.verify(
+    { name: "Ed25519" },
+    key,
+    Buffer.from(parts[3], "base64url"),
+    new TextEncoder().encode(parts.slice(0, 3).join(".")),
+  );
+  assert.equal(valid, true);
+  const digest = new Uint8Array(await crypto.subtle.digest(
+    "SHA-256", new TextEncoder().encode(result.directoryReceipt),
+  ));
+  assert.equal(result.directoryReceiptDigest, Array.from(digest, byte => byte.toString(16).padStart(2, "0")).join(""));
+  assert.deepEqual(fixture.calls(), { contextReads: 2, receiptReads: 2, reservationCalls: 1 });
+});
+
+test("rejects Registry authorization when the claim lease expires after reservation", async () => {
+  const fixture = await makeFixture();
+  const reserved = await post(fixture);
+  assert.equal(reserved.status, 201);
+  fixture.context().claimLeaseUntil = Date.now() - 1;
+  const response = await postAuthorizeRegistry(fixture);
+  assert.equal(response.status, 409);
+  assert.equal((await response.json()).error.code, "TENANT_DIRECTORY_CLAIM_CONTEXT_INVALID");
+});
 
 test("prepares the authoritative Registry linkage digest without mutating the Directory reservation", async () => {
   const fixture = await makeFixture();

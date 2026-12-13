@@ -1251,7 +1251,7 @@ describe("OrchestratorLedger atomic execution-start reservation", () => {
         start_reservation_id: null,
         execution_permit_jti: null,
       });
-      expect(instance.ping()).toMatchObject({ ok: true, schemaVersion: 30 });
+      expect(instance.ping()).toMatchObject({ ok: true, schemaVersion: 31 });
 
       // The marker makes fencing a one-time migration effect.
       instance.ensureSchema();

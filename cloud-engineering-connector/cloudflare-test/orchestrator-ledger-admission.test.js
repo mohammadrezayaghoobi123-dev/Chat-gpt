@@ -5,6 +5,7 @@ import { createAgentWorkerAssertion, createScheduledWorkerAssertion } from "../o
 import { createPlatformAdmissionProofFixture } from "./platform-admission-proof-fixture.js";
 import {
   admissionTextDigest,
+  decodeTaskAdmissionGrantClaims,
   taskAdmissionGrantDigest,
   createTaskAdmissionGrant,
   taskAdmissionDigest,
@@ -13,7 +14,8 @@ import {
 const WORKER_KEYS = JSON.stringify({ test: "f".repeat(64) });
 
 async function makeAdmissionFixture({ suffix = crypto.randomUUID(), taskId, tenantId, projectId,
-  idempotencyKey, inputHash, admissionId, jti, action = "task.create", resourceDigest } = {}) {
+  idempotencyKey, inputHash, admissionId, jti, action = "task.create", resourceDigest,
+  registryLinkageDigest } = {}) {
   const now = Date.now();
   const issuedAt = Math.floor(now / 1000);
   const privateKeyPair = await crypto.subtle.generateKey(
@@ -61,6 +63,7 @@ async function makeAdmissionFixture({ suffix = crypto.randomUUID(), taskId, tena
     policyRuleResourceDigest: "*",
     policyDecisionId: "policy-decision-" + suffix,
     ...(action ? { action, resourceDigest: resourceDigest ?? taskDigest } : {}),
+    ...(registryLinkageDigest !== undefined ? { registryLinkageDigest } : {}),
     admissionId: admissionId ?? "admission-" + suffix,
     signerKeysetVersion: 1,
     jti: jti ?? "admission-jti-" + crypto.randomUUID(),
@@ -185,6 +188,87 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
       expect(result.created).toBe(true);
       expect(tableCount(instance, "orchestrator_tasks")).toBe(1);
       expect(tableCount(instance, "orchestrator_task_admission_receipts")).toBe(1);
+    });
+  });
+
+  it("binds Registry linkage digest into the immutable Ledger Admission Receipt and task.admitted event", async () => {
+    const registryLinkageDigest = "d".repeat(64);
+    const fixture = await makeAdmissionFixture({ registryLinkageDigest });
+    expect(fixture.claims.registryLinkageDigest).toBe(registryLinkageDigest);
+    expect(decodeTaskAdmissionGrantClaims(fixture.grant).claims.registryLinkageDigest).toBe(registryLinkageDigest);
+    const ledger = ledgerFor("admission-registry-linkage-" + crypto.randomUUID());
+    await runInDurableObject(ledger, async instance => {
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
+      const result = await createTask(instance, fixture);
+      expect(result.created).toBe(true);
+      expect(instance.ping().ok).toBe(true);
+      expect(instance.ping().storage.admissionReceiptLinkageIntegrity).toBe(true);
+      expect(result.admissionReceipt.registryLinkageDigest).toBe(registryLinkageDigest);
+      expect(result.outbox.event.payload.registryLinkageDigest).toBe(registryLinkageDigest);
+      const row = instance.ctx.storage.sql.exec(
+        "SELECT registry_linkage_digest FROM orchestrator_task_admission_receipts WHERE task_id = ?",
+        fixture.task.taskId,
+      ).one();
+      expect(row.registry_linkage_digest).toBe(registryLinkageDigest);
+      const replay = await createTask(instance, fixture);
+      expect(replay.replay).toBe(true);
+      expect(replay.admissionReceipt.registryLinkageDigest).toBe(registryLinkageDigest);
+    });
+  });
+
+  it("rejects Registry linkage digest substitution and downgrade on Task Admission replay", async () => {
+    const registryLinkageDigest = "d".repeat(64);
+    const fixture = await makeAdmissionFixture({
+      suffix: "registry-linkage-replay-guard",
+      registryLinkageDigest,
+    });
+    const substitutedClaims = {
+      ...fixture.claims,
+      registryLinkageDigest: "e".repeat(64),
+      jti: "admission-jti-registry-substituted",
+    };
+    const substitutedProofs = await createPlatformAdmissionProofFixture(substitutedClaims, fixture.now);
+    const substitutedGrant = await createTaskAdmissionGrant(
+      fixture.privateKeys, "test", substitutedClaims, substitutedProofs,
+    );
+    const downgradedClaims = { ...fixture.claims, jti: "admission-jti-registry-downgraded" };
+    delete downgradedClaims.registryLinkageDigest;
+    const downgradedProofs = await createPlatformAdmissionProofFixture(downgradedClaims, fixture.now);
+    const downgradedGrant = await createTaskAdmissionGrant(
+      fixture.privateKeys, "test", downgradedClaims, downgradedProofs,
+    );
+    const ledger = ledgerFor("admission-registry-replay-guard-" + crypto.randomUUID());
+    await runInDurableObject(ledger, async instance => {
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
+      const created = await createTask(instance, fixture);
+      expect(created.created).toBe(true);
+      const substituted = await createTask(instance, fixture, {
+        grant: substitutedGrant,
+        schedulerAssertion: substitutedProofs.schedulerAssertion,
+        directoryReceipt: substitutedProofs.directoryReceipt,
+      });
+      expect(substituted).toMatchObject({
+        created: false,
+        conflict: true,
+        reason: "TASK_ADMISSION_RECEIPT_MISMATCH",
+      });
+      const downgraded = await createTask(instance, fixture, {
+        grant: downgradedGrant,
+        schedulerAssertion: downgradedProofs.schedulerAssertion,
+        directoryReceipt: downgradedProofs.directoryReceipt,
+      });
+      expect(downgraded).toMatchObject({
+        created: false,
+        conflict: true,
+        reason: "TASK_ADMISSION_RECEIPT_MISMATCH",
+      });
+      const row = instance.ctx.storage.sql.exec(
+        "SELECT registry_linkage_digest FROM orchestrator_task_admission_receipts WHERE task_id = ?",
+        fixture.task.taskId,
+      ).one();
+      expect(row.registry_linkage_digest).toBe(registryLinkageDigest);
     });
   });
 
@@ -991,7 +1075,7 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
         taskId,
       ).one();
       expect(migrated).toEqual({ action: "", resource_digest: "" });
-      expect(instance.ping().schemaVersion).toBe(30);
+      expect(instance.ping().schemaVersion).toBe(31);
       expect(sql.exec(
         "SELECT COUNT(*) AS count FROM orchestrator_schema_migrations WHERE version = 16",
       ).one().count).toBe(1);

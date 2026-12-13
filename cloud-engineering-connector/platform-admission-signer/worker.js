@@ -20,6 +20,7 @@ const EXPECTED_KEYS = new Set([
   "membershipVersion", "policyScopeEpoch", "policyRuleVersion",
   "policyRuleResourceDigest", "policyDecisionId", "admissionId", "expiresAt",
 ]);
+const REGISTRY_EXPECTED_KEYS = new Set([...EXPECTED_KEYS, "registryLinkageDigest"]);
 
 function parseRecord(raw, code) {
   if (typeof raw !== "string" || raw.length < 2 || raw.length > 16_384) {
@@ -149,10 +150,20 @@ function validateRequestBody(body) {
   if (Object.keys(body).some(key => !allowed.has(key)) ||
       !isRecord(body.expected) ||
       typeof body.schedulerAssertion !== "string" ||
-      typeof body.directoryReceipt !== "string" ||
-      Object.keys(body.expected).some(key => !EXPECTED_KEYS.has(key)) ||
-      Object.keys(body.expected).length !== EXPECTED_KEYS.size) {
+      typeof body.directoryReceipt !== "string") {
     throw Object.assign(new Error("Invalid admission request."), { status: 400 });
+  }
+  const expectedKeys = Object.prototype.hasOwnProperty.call(body.expected, "registryLinkageDigest")
+    ? REGISTRY_EXPECTED_KEYS
+    : EXPECTED_KEYS;
+  if (Object.keys(body.expected).some(key => !expectedKeys.has(key)) ||
+      Object.keys(body.expected).length !== expectedKeys.size) {
+    throw Object.assign(new Error("Invalid admission request."), { status: 400 });
+  }
+  if (body.expected.registryLinkageDigest !== undefined &&
+      (typeof body.expected.registryLinkageDigest !== "string" ||
+       !SHA256.test(body.expected.registryLinkageDigest))) {
+    throw Object.assign(new Error("Invalid Registry linkage digest."), { status: 400 });
   }
   for (const key of ["tenantId", "projectId", "taskId", "principalId", "action",
     "membershipId", "policyDecisionId", "admissionId"]) {

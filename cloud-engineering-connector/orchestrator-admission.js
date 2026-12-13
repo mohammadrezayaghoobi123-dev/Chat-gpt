@@ -21,6 +21,9 @@ const CLAIM_KEYS = Object.freeze([
   "resourceDigest", "schedulerAssertionDigest", "signerKeysetVersion", "sub", "taskDigest",
   "taskId", "tenantId", "v",
 ]);
+const REGISTRY_CLAIM_KEYS = Object.freeze([
+  ...CLAIM_KEYS, "registryLinkageDigest",
+].sort(compareCanonicalStrings));
 
 const SCHEDULER_PROOF_KEYS = Object.freeze([
   "admissionId", "aud", "exp", "iat", "iss", "jti", "operation",
@@ -33,6 +36,9 @@ const DIRECTORY_PROOF_KEYS = Object.freeze([
   "principalId", "projectId",
   "requestDigest", "resourceDigest", "taskDigest", "tenantId", "v",
 ]);
+const REGISTRY_DIRECTORY_PROOF_KEYS = Object.freeze([
+  ...DIRECTORY_PROOF_KEYS, "registryLinkageDigest",
+].sort(compareCanonicalStrings));
 
 // Match Array.prototype.sort()'s default UTF-16 code-unit ordering so
 // canonical key ordering stays byte-compatible with canonicalJson().
@@ -464,6 +470,7 @@ function validateClaimsInput(expected) {
   requireDigest(expected.requestDigest);
   requireDigest(expected.schedulerAssertionDigest);
   requireDigest(expected.directoryReceiptDigest);
+  if (expected.registryLinkageDigest !== undefined) requireDigest(expected.registryLinkageDigest);
   if (typeof expected.jti !== "string" || !IDENTIFIER.test(expected.jti) || expected.jti.length < 16) {
     throw reject();
   }
@@ -508,6 +515,9 @@ function claimsForSigning(expected) {
     schedulerAssertionDigest: expected.schedulerAssertionDigest,
     signerKeysetVersion: expected.signerKeysetVersion,
     directoryReceiptDigest: expected.directoryReceiptDigest,
+    ...(expected.registryLinkageDigest !== undefined
+      ? { registryLinkageDigest: expected.registryLinkageDigest }
+      : {}),
     jti: expected.jti,
     iat: expected.issuedAt,
     exp: expected.expiresAt,
@@ -654,7 +664,11 @@ export async function verifyPlatformAdmissionProofs(proofs, expected) {
     proofStage = "directory-signature";
     const directory = await verifySignedAdmissionProof(
       proofs.trustedDirectoryPublicKeys, proofs.directoryReceipt, "pdr1",
-      "tenant-directory", "platform-admission-signer", DIRECTORY_PROOF_KEYS, nowMs,
+      "tenant-directory", "platform-admission-signer",
+      expected.registryLinkageDigest !== undefined
+        ? REGISTRY_DIRECTORY_PROOF_KEYS
+        : DIRECTORY_PROOF_KEYS,
+      nowMs,
     );
     proofStage = "proof-digest-binding";
     if ((proofs.requestDigest !== undefined && proofs.requestDigest !== requestDigest) ||
@@ -686,7 +700,9 @@ export async function verifyPlatformAdmissionProofs(proofs, expected) {
         d.policyScopeEpoch !== expected.policyScopeEpoch ||
         d.policyRuleVersion !== expected.policyRuleVersion ||
         d.policyRuleResourceDigest !== expected.policyRuleResourceDigest ||
-        d.policyDecisionId !== expected.policyDecisionId) throw reject();
+        d.policyDecisionId !== expected.policyDecisionId ||
+        (expected.registryLinkageDigest !== undefined &&
+          d.registryLinkageDigest !== expected.registryLinkageDigest)) throw reject();
     proofStage = "proof-expiry-binding";
     if (expected.expiresAt > s.exp || expected.expiresAt > d.exp) throw reject();
     return Object.freeze({
@@ -745,8 +761,11 @@ export function decodeTaskAdmissionGrantClaims(token) {
     const claims = JSON.parse(payloadText);
     if (!isRecord(claims) || canonicalJson(claims) !== payloadText) throw reject();
     const keys = Object.keys(claims).sort(compareCanonicalStrings);
-    if (keys.length !== CLAIM_KEYS.length ||
-        keys.some((key, index) => key !== CLAIM_KEYS[index]) ||
+    const expectedKeys = claims.registryLinkageDigest !== undefined
+      ? REGISTRY_CLAIM_KEYS
+      : CLAIM_KEYS;
+    if (keys.length !== expectedKeys.length ||
+        keys.some((key, index) => key !== expectedKeys[index]) ||
         claims.v !== 1 || claims.iss !== "platform-admission-signer" ||
         claims.aud !== "orchestrator-ledger") throw reject();
     validateClaimsInput({
@@ -770,6 +789,9 @@ export function decodeTaskAdmissionGrantClaims(token) {
       requestDigest: claims.requestDigest,
       schedulerAssertionDigest: claims.schedulerAssertionDigest,
       directoryReceiptDigest: claims.directoryReceiptDigest,
+      ...(claims.registryLinkageDigest !== undefined
+        ? { registryLinkageDigest: claims.registryLinkageDigest }
+        : {}),
       jti: claims.jti,
       issuedAt: claims.iat,
       expiresAt: claims.exp,
@@ -782,7 +804,10 @@ export function decodeTaskAdmissionGrantClaims(token) {
 
 function verifyExpectedClaims(claims, expected) {
   const expectedClaims = claimsForSigning(expected);
-  for (const key of CLAIM_KEYS) {
+  const expectedKeys = expected.registryLinkageDigest !== undefined
+    ? REGISTRY_CLAIM_KEYS
+    : CLAIM_KEYS;
+  for (const key of expectedKeys) {
     if (claims[key] !== expectedClaims[key]) throw reject();
   }
 }
@@ -813,8 +838,11 @@ export async function verifyTaskAdmissionGrant(publicKeySet, token, expected, ke
     const claims = JSON.parse(payloadText);
     if (!isRecord(claims) || canonicalJson(claims) !== payloadText) throw reject();
     const claimKeys = Object.keys(claims).sort(compareCanonicalStrings);
-    if (claimKeys.length !== CLAIM_KEYS.length ||
-        claimKeys.some((key, index) => key !== CLAIM_KEYS[index])) throw reject();
+    const expectedKeys = expected.registryLinkageDigest !== undefined
+      ? REGISTRY_CLAIM_KEYS
+      : CLAIM_KEYS;
+    if (claimKeys.length !== expectedKeys.length ||
+        claimKeys.some((key, index) => key !== expectedKeys[index])) throw reject();
     if (claims.v !== 1 || claims.iss !== "platform-admission-signer" ||
         claims.aud !== "orchestrator-ledger") throw reject();
     requirePositiveInteger(claims.signerKeysetVersion);

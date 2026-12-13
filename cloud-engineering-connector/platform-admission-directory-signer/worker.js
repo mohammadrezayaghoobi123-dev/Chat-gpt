@@ -105,7 +105,7 @@ async function signReceipt(privateJwk, kid, claims) {
   return signingInput + "." + encodeBase64Url(signature);
 }
 
-async function authorizeAndSign(body, env) {
+async function authorizeAndSign(body, env, registryLinkageDigest, registryClaimLeaseUntil) {
   const nowMs = Date.now();
   const signingKey = loadDirectorySigningKey(env, nowMs);
   const scheduler = await verifyPlatformSchedulerAssertion(
@@ -167,7 +167,15 @@ async function authorizeAndSign(body, env) {
   }
 
   const issuedAt = Math.floor(Date.now() / 1000);
-  const expiresAt = Math.min(scheduler.claims.exp, issuedAt + 120);
+  const registryLeaseExpiry = registryClaimLeaseUntil === undefined
+    ? Number.MAX_SAFE_INTEGER
+    : Math.floor(registryClaimLeaseUntil / 1000);
+  if (registryClaimLeaseUntil !== undefined &&
+      (!Number.isSafeInteger(registryClaimLeaseUntil) || registryLeaseExpiry <= issuedAt)) {
+    throw registryFailure(409, "REGISTRY_CLAIM_LEASE_EXPIRED",
+      "Registry claim lease expired before Directory receipt issuance.");
+  }
+  const expiresAt = Math.min(scheduler.claims.exp, issuedAt + 120, registryLeaseExpiry);
   if (expiresAt <= issuedAt) {
     throw Object.assign(new Error("Scheduler proof expired before Directory receipt issuance."), { status: 401, code: "SCHEDULER_ASSERTION_EXPIRED" });
   }
@@ -183,6 +191,7 @@ async function authorizeAndSign(body, env) {
     resourceDigest: body.expected.resourceDigest,
     taskDigest: body.expected.taskDigest,
     requestDigest: scheduler.requestDigest,
+    ...(registryLinkageDigest !== undefined ? { registryLinkageDigest } : {}),
     membershipId: decision.membershipId,
     membershipVersion: decision.membershipVersion,
     policyScopeEpoch: decision.policyScopeEpoch,
@@ -641,6 +650,73 @@ async function prepareRegistryAdmission(body, env) {
   };
 }
 
+async function verifyPersistedRegistryReservation(evidence, expected, env, nowMs) {
+  const { context, acceptanceReceiptDigest, registryLinkageDigest } = evidence;
+  if (context.reservation?.found !== true) {
+    throw registryFailure(409, "TENANT_DIRECTORY_RESERVATION_REQUIRED",
+      "A persisted Registry admission reservation is required before Directory authorization.");
+  }
+  if (registryLinkageDigest !== expected.registryLinkageDigest) {
+    throw registryFailure(409, "REGISTRY_LINKAGE_DIGEST_MISMATCH",
+      "Directory authorization does not bind the verified Registry linkage.");
+  }
+  const signingKey = loadRegistryReservationSigningKey(env, nowMs);
+  const verificationKeys = loadRegistryReservationVerificationKeys(env, signingKey);
+  const persistedReservationExpected = {
+    admissionId: expected.admissionId,
+    tenantId: context.tenantId,
+    projectId: context.projectId,
+    taskId: context.taskId,
+    environment: context.environment,
+    operationId: context.operationId,
+    outboxId: context.outboxId,
+    attemptNumber: context.attemptNumber,
+    registryOperationDigest: context.registryOperationDigest,
+    registryAcceptanceReceiptDigest: acceptanceReceiptDigest,
+    registryLinkageDigest,
+    claimRequestId: context.claimRequestId,
+    claimPrincipal: context.claimPrincipal,
+    claimGeneration: context.claimGeneration,
+    claimAssertionJti: context.claimAssertionJti,
+    claimLeaseUntil: context.claimLeaseUntil,
+  };
+  let persisted;
+  try {
+    persisted = await verifyRegistryAdmissionReservationAssertion(
+      context.reservation.reservationAssertion,
+      verificationKeys.publicKeys,
+      verificationKeys.keyStatus,
+      persistedReservationExpected,
+      nowMs,
+    );
+  } catch {
+    throw registryFailure(409, "TENANT_DIRECTORY_RESERVATION_CONTEXT_MISMATCH",
+      "Persisted TenantDirectory reservation assertion failed cryptographic or scope verification.");
+  }
+  if (persisted.jti !== context.reservation.reservationAssertionJti ||
+      persisted.keyId !== context.reservation.reservationKeyId) {
+    throw registryFailure(409, "TENANT_DIRECTORY_RESERVATION_CONTEXT_MISMATCH",
+      "Persisted TenantDirectory reservation assertion metadata is inconsistent.");
+  }
+  return persisted;
+}
+
+async function authorizeRegistryAndSign(body, env) {
+  const nowMs = Date.now();
+  const evidence = await readRegistryAdmissionEvidence(body.expected, body.registryAdmission, env, nowMs);
+  await verifyPersistedRegistryReservation(evidence, {
+    ...body.expected,
+    operationId: body.registryAdmission.operationId,
+    outboxId: body.registryAdmission.outboxId,
+    attemptNumber: body.registryAdmission.attemptNumber,
+    registryOperationDigest: body.registryAdmission.requestDigest,
+    environment: evidence.environment,
+  }, env, nowMs);
+  return authorizeAndSign(
+    body, env, body.expected.registryLinkageDigest, evidence.context.claimLeaseUntil,
+  );
+}
+
 async function reserveRegistryAdmission(body, env) {
   const nowMs = Date.now();
   const signingKey = loadRegistryReservationSigningKey(env, nowMs);
@@ -769,6 +845,35 @@ async function handleRegistryReservationRequest(request, env) {
   }
 }
 
+async function handleRegistryAuthorizationRequest(request, env) {
+  if (request.method !== "POST") return jsonError(405, "METHOD_NOT_ALLOWED", "POST is required.");
+  if (!request.headers.get("content-type")?.toLowerCase().startsWith("application/json")) {
+    return jsonError(415, "UNSUPPORTED_MEDIA_TYPE", "A JSON request is required.");
+  }
+  let body;
+  try {
+    body = await readJsonLimited(request, MAX_JSON_BYTES);
+    validateRegistryReservationBody(body);
+  } catch (error) {
+    return jsonError(error?.status ?? 400, "INVALID_REGISTRY_AUTHORIZATION_REQUEST",
+      error?.status === 413 ? "Request too large." : "Registry authorization request schema is invalid.");
+  }
+  try {
+    const result = await authorizeRegistryAndSign(body, env);
+    return Response.json(result, {
+      status: 201,
+      headers: { "cache-control": "no-store", "x-content-type-options": "nosniff" },
+    });
+  } catch (error) {
+    return jsonError(error?.status ?? 503,
+      typeof error?.code === "string" ? error.code : "REGISTRY_AUTHORIZATION_FAILED",
+      error?.status === 401 ? "Scheduler assertion was rejected."
+        : error?.status === 403 ? "TenantDirectory denied task creation."
+        : error?.status === 409 ? "Registry reservation or linkage evidence is inconsistent."
+        : "Registry authorization service is unavailable.");
+  }
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -777,6 +882,9 @@ export default {
     }
     if (url.pathname === "/internal/v1/reserve-registry-admission") {
       return handleRegistryReservationRequest(request, env);
+    }
+    if (url.pathname === "/internal/v1/authorize-registry") {
+      return handleRegistryAuthorizationRequest(request, env);
     }
     if (url.pathname !== "/internal/v1/authorize") return jsonError(404, "NOT_FOUND", "Route not found.");
     if (request.method !== "POST") return jsonError(405, "METHOD_NOT_ALLOWED", "POST is required.");

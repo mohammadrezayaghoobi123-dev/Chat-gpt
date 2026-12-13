@@ -3,12 +3,12 @@ import { jsonError, isRecord, decodeBase64Url, encodeBase64Url, readJsonLimited,
 import { canonicalJson, sha256Canonical } from "../orchestrator-protocol.js";
 import {
   admissionTextDigest,
-  decodeTaskAdmissionGrantClaims,
   taskAdmissionDigest,
   taskAdmissionGrantDigest,
+  taskAdmissionProofDigest,
   taskAdmissionRequestDigest,
 } from "../orchestrator-admission.js";
-import { createScheduledWorkerAssertion } from "../orchestrator-worker-identity.js";
+import { createAgentWorkerAssertion, createScheduledWorkerAssertion } from "../orchestrator-worker-identity.js";
 
 const MAX_JSON_BYTES = 16_384;
 const MAX_BATCH_SIZE = 10;
@@ -39,16 +39,21 @@ function parseGrantClaims(token) {
   return claims;
 }
 
-function parseProofExpiry(token, prefix) {
+function parseProofClaims(token, prefix) {
   const parts = typeof token === "string" ? token.split(".") : [];
-  if (parts.length !== 4 || parts[0] !== prefix) return 0;
+  if (parts.length !== 4 || parts[0] !== prefix) return null;
   try {
     const payload = new TextDecoder("utf-8", { fatal: true }).decode(decodeBase64Url(parts[2]));
     const claims = JSON.parse(payload);
-    return Number.isSafeInteger(claims?.exp) ? claims.exp : 0;
+    return isRecord(claims) ? claims : null;
   } catch {
-    return 0;
+    return null;
   }
+}
+
+function parseProofExpiry(token, prefix) {
+  const claims = parseProofClaims(token, prefix);
+  return Number.isSafeInteger(claims?.exp) ? claims.exp : 0;
 }
 
 function validateIntent(input) {
@@ -487,7 +492,11 @@ async function validateLedgerAdmissionResult(result, intent, expected, grant) {
     membershipId: expected.membershipId, membershipVersion: expected.membershipVersion,
     policyScopeEpoch: expected.policyScopeEpoch, policyRuleVersion: expected.policyRuleVersion,
     policyRuleResourceDigest: expected.policyRuleResourceDigest,
-    policyDecisionId: expected.policyDecisionId, grantDigest,
+    policyDecisionId: expected.policyDecisionId,
+    ...(expected.registryLinkageDigest !== undefined
+      ? { registryLinkageDigest: expected.registryLinkageDigest }
+      : {}),
+    grantDigest,
   };
   for (const [key, value] of Object.entries(receiptBindings)) {
     if (receipt[key] !== value) throw new Error("Ledger Admission Receipt binding mismatch: " + key);
@@ -520,7 +529,11 @@ async function validateLedgerAdmissionResult(result, intent, expected, grant) {
     membershipId: expected.membershipId, membershipVersion: expected.membershipVersion,
     policyScopeEpoch: expected.policyScopeEpoch, policyRuleVersion: expected.policyRuleVersion,
     policyRuleResourceDigest: expected.policyRuleResourceDigest,
-    policyDecisionId: expected.policyDecisionId, grantDigest,
+    policyDecisionId: expected.policyDecisionId,
+    ...(expected.registryLinkageDigest !== undefined
+      ? { registryLinkageDigest: expected.registryLinkageDigest }
+      : {}),
+    grantDigest,
   };
   if (event.eventId !== "task-admitted-" + grantDigest.slice(0, 40) ||
       event.idempotencyKey !== expectedOutboxKey || event.taskId !== intent.taskId ||
@@ -535,14 +548,282 @@ async function validateLedgerAdmissionResult(result, intent, expected, grant) {
   };
 }
 
+async function buildAdmissionExpected(intent, admissionId) {
+  const taskDigest = await taskAdmissionDigest(intent.task);
+  const idempotencyKeyDigest = await admissionTextDigest(intent.idempotencyKey);
+  const resourceDigest = await sha256Canonical({
+    taskId: intent.taskId,
+    taskDigest,
+    inputHash: intent.inputHash,
+  });
+  return {
+    principalId: intent.principalId,
+    tenantId: intent.tenantId,
+    projectId: intent.projectId,
+    taskId: intent.taskId,
+    taskDigest,
+    action: "task.create",
+    resourceDigest,
+    idempotencyKeyDigest,
+    inputHash: intent.inputHash,
+    admissionId,
+  };
+}
+
+async function prepareRegistryClaimForAdmission(ledger, intent, env) {
+  const schedulerAssertion = await createAgentWorkerAssertion(
+    env?.LEDGER_WORKER_ASSERTION_KEYS,
+    env?.LEDGER_WORKER_ASSERTION_ACTIVE_KID,
+    {
+      subject: "orchestrator-scheduler",
+      operation: "prepareRegistryClaimForAdmission",
+      tenantId: intent.tenantId,
+      projectId: intent.projectId,
+      taskId: intent.taskId,
+      nowMs: Date.now(),
+    },
+  );
+  return ledger.prepareRegistryClaimForAdmission({
+    tenantId: intent.tenantId,
+    projectId: intent.projectId,
+    taskId: intent.taskId,
+    schedulerAssertion,
+  });
+}
+
+function registryAdmissionFromClaim(result, intent, env) {
+  if (!isRecord(result) || typeof result.registryRequired !== "boolean") {
+    throw new TypeError("Ledger Registry claim response is invalid.");
+  }
+  if (!result.registryRequired) {
+    if (result.claimed !== false || result.reason !== "REGISTRY_OPERATION_NOT_REQUIRED") {
+      throw new TypeError("Ledger Registry no-op response is not authoritative.");
+    }
+    return null;
+  }
+  if (result.claimed !== true || result.status === "RECONCILIATION_REQUIRED") {
+    throw Object.assign(new Error("Registry claim is not confirmed."), {
+      code: typeof result.reason === "string" ? result.reason : "REGISTRY_CLAIM_NOT_CONFIRMED",
+    });
+  }
+  const operation = result.registryOperation;
+  const operationKeys = new Set([
+    "tenantId", "projectId", "taskId", "environment", "operationType",
+    "schedulerNamespace", "operationId", "outboxId", "attemptNumber", "requestDigest",
+  ]);
+  if (!isRecord(operation) || Object.keys(operation).length !== operationKeys.size ||
+      Object.keys(operation).some(key => !operationKeys.has(key)) ||
+      operation.tenantId !== intent.tenantId || operation.projectId !== intent.projectId ||
+      operation.taskId !== intent.taskId ||
+      !["staging", "production"].includes(operation.environment) ||
+      operation.operationType !== "execution_start" ||
+      !IDENTIFIER.test(operation.schedulerNamespace ?? "") ||
+      !IDENTIFIER.test(operation.operationId ?? "") ||
+      !IDENTIFIER.test(operation.outboxId ?? "") ||
+      !Number.isSafeInteger(operation.attemptNumber) ||
+      operation.attemptNumber < 1 || operation.attemptNumber > 8 ||
+      !SHA256.test(operation.requestDigest ?? "") ||
+      !IDENTIFIER.test(result.claimRequestId ?? "") ||
+      !IDENTIFIER.test(result.claimAssertionJti ?? "") ||
+      !IDENTIFIER.test(result.claimEventId ?? "") ||
+      !Number.isSafeInteger(result.claimGeneration) || result.claimGeneration < 1 ||
+      !Number.isSafeInteger(result.leaseUntil) || result.leaseUntil <= Date.now()) {
+    throw new TypeError("Ledger Registry claim evidence is incomplete or out of scope.");
+  }
+  return {
+    operation,
+    claimRequestId: result.claimRequestId,
+    claimAssertionJti: result.claimAssertionJti,
+    claimGeneration: result.claimGeneration,
+    claimEventId: result.claimEventId,
+    leaseUntil: result.leaseUntil,
+    registryAdmission: {
+      operationId: operation.operationId,
+      outboxId: operation.outboxId,
+      attemptNumber: operation.attemptNumber,
+      requestDigest: operation.requestDigest,
+    },
+  };
+}
+
+async function postDirectoryAdmissionRoute(binding, pathname, body) {
+  const response = await binding.fetch(new Request(
+    "https://directory-signer.internal" + pathname,
+    {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    },
+  ));
+  const result = await response.json().catch(() => null);
+  if (!response.ok) {
+    throw Object.assign(new Error("Directory Policy Signer rejected the admission request."), {
+      status: response.status,
+      code: result?.error?.code ?? "DIRECTORY_POLICY_SIGNER_REJECTED",
+    });
+  }
+  return result;
+}
+
+function validateRegistryPreparation(result, expected, claim) {
+  if (!isRecord(result) || result.prepared !== true ||
+      result.admissionId !== expected.admissionId ||
+      result.tenantId !== claim.operation.tenantId ||
+      result.operationId !== claim.operation.operationId ||
+      result.outboxId !== claim.operation.outboxId ||
+      result.attemptNumber !== claim.operation.attemptNumber ||
+      !SHA256.test(result.registryAcceptanceReceiptDigest ?? "") ||
+      !SHA256.test(result.registryLinkageDigest ?? "") ||
+      result.claimGeneration !== claim.claimGeneration ||
+      result.claimLeaseUntil !== claim.leaseUntil ||
+      result.claimLeaseUntil <= Date.now()) {
+    throw Object.assign(new Error("Directory Registry preparation evidence is invalid."), {
+      status: 409,
+      code: "REGISTRY_PREPARATION_EVIDENCE_INVALID",
+    });
+  }
+  return result;
+}
+
+function validateRegistryReservation(result, expected, claim, prepared) {
+  if (!isRecord(result) || result.reserved !== true ||
+      typeof result.replay !== "boolean" ||
+      result.admissionId !== expected.admissionId ||
+      result.tenantId !== claim.operation.tenantId ||
+      result.operationId !== claim.operation.operationId ||
+      result.outboxId !== claim.operation.outboxId ||
+      result.attemptNumber !== claim.operation.attemptNumber ||
+      result.registryAcceptanceReceiptDigest !== prepared.registryAcceptanceReceiptDigest ||
+      result.registryLinkageDigest !== prepared.registryLinkageDigest ||
+      result.claimGeneration !== claim.claimGeneration ||
+      !KEY_ID.test(result.keyId ?? "") ||
+      !Number.isSafeInteger(result.keysetVersion) || result.keysetVersion < 1) {
+    throw Object.assign(new Error("Directory Registry reservation evidence is invalid."), {
+      status: 409,
+      code: "REGISTRY_RESERVATION_EVIDENCE_INVALID",
+    });
+  }
+}
+
+function validateDirectoryAuthorization(result) {
+  if (!isRecord(result) ||
+      typeof result.directoryReceipt !== "string" || result.directoryReceipt.length < 1 ||
+      result.directoryReceipt.length > 4096 ||
+      !SHA256.test(result.directoryReceiptDigest ?? "") ||
+      !IDENTIFIER.test(result.membershipId ?? "") ||
+      !Number.isSafeInteger(result.membershipVersion) || result.membershipVersion < 1 ||
+      !Number.isSafeInteger(result.policyScopeEpoch) || result.policyScopeEpoch < 0 ||
+      !Number.isSafeInteger(result.policyRuleVersion) || result.policyRuleVersion < 1 ||
+      typeof result.policyRuleResourceDigest !== "string" ||
+      !IDENTIFIER.test(result.policyDecisionId ?? "") ||
+      !Number.isSafeInteger(result.expiresAt) ||
+      result.expiresAt <= Math.floor(Date.now() / 1000) + 10) {
+    throw Object.assign(new Error("Directory authorization response is invalid."), {
+      status: 409,
+      code: "DIRECTORY_AUTHORIZATION_EVIDENCE_INVALID",
+    });
+  }
+}
+
+async function verifyStoredAdmissionProofs(intent, expected, schedulerAssertion, directoryReceipt) {
+  if (!isRecord(expected) || typeof schedulerAssertion !== "string" ||
+      typeof directoryReceipt !== "string" || !IDENTIFIER.test(expected.admissionId ?? "") ||
+      (intent.admissionId !== undefined && intent.admissionId !== null &&
+       intent.admissionId !== expected.admissionId)) {
+    return false;
+  }
+  let baseExpected;
+  try {
+    baseExpected = await buildAdmissionExpected(intent, expected.admissionId);
+  } catch {
+    return false;
+  }
+  const expectedKeys = new Set([
+    ...Object.keys(baseExpected),
+    "membershipId",
+    "membershipVersion",
+    "policyScopeEpoch",
+    "policyRuleVersion",
+    "policyRuleResourceDigest",
+    "policyDecisionId",
+    "expiresAt",
+  ]);
+  if (expected.registryLinkageDigest !== undefined) expectedKeys.add("registryLinkageDigest");
+  const actualKeys = Object.keys(expected);
+  if (actualKeys.length !== expectedKeys.size || actualKeys.some(key => !expectedKeys.has(key)) ||
+      Object.entries(baseExpected).some(([key, value]) => expected[key] !== value) ||
+      !IDENTIFIER.test(expected.membershipId ?? "") ||
+      !Number.isSafeInteger(expected.membershipVersion) || expected.membershipVersion < 1 ||
+      !Number.isSafeInteger(expected.policyScopeEpoch) || expected.policyScopeEpoch < 0 ||
+      !Number.isSafeInteger(expected.policyRuleVersion) || expected.policyRuleVersion < 1 ||
+      typeof expected.policyRuleResourceDigest !== "string" ||
+      !IDENTIFIER.test(expected.policyDecisionId ?? "") ||
+      !Number.isSafeInteger(expected.expiresAt) ||
+      (expected.registryLinkageDigest !== undefined && !SHA256.test(expected.registryLinkageDigest))) {
+    return false;
+  }
+  const nowSeconds = Math.floor(Date.now() / 1000);
+  const schedulerExpiry = parseProofExpiry(schedulerAssertion, "psa1");
+  const directoryExpiry = parseProofExpiry(directoryReceipt, "pdr1");
+  if (schedulerExpiry <= nowSeconds + 10 || directoryExpiry <= nowSeconds + 10 ||
+      expected.expiresAt <= nowSeconds + 10 ||
+      expected.expiresAt > schedulerExpiry || expected.expiresAt > directoryExpiry) {
+    return false;
+  }
+  // This is consistency-only parsing. Platform Admission Signer remains the cryptographic verifier.
+  let requestDigest;
+  try {
+    requestDigest = await taskAdmissionRequestDigest(expected);
+  } catch {
+    return false;
+  }
+  const schedulerClaims = parseProofClaims(schedulerAssertion, "psa1");
+  const directoryClaims = parseProofClaims(directoryReceipt, "pdr1");
+  return Boolean(
+    schedulerClaims &&
+    schedulerClaims.iss === "platform-scheduler" &&
+    schedulerClaims.aud === "platform-admission-signer" &&
+    schedulerClaims.sub === "orchestrator-scheduler" &&
+    schedulerClaims.operation === "issueTaskAdmission" &&
+    schedulerClaims.tenantId === expected.tenantId &&
+    schedulerClaims.projectId === expected.projectId &&
+    schedulerClaims.taskId === expected.taskId &&
+    schedulerClaims.admissionId === expected.admissionId &&
+    schedulerClaims.requestDigest === requestDigest &&
+    directoryClaims &&
+    directoryClaims.iss === "tenant-directory" &&
+    directoryClaims.aud === "platform-admission-signer" &&
+    directoryClaims.decision === "allow" &&
+    directoryClaims.principalId === expected.principalId &&
+    directoryClaims.tenantId === expected.tenantId &&
+    directoryClaims.projectId === expected.projectId &&
+    directoryClaims.action === expected.action &&
+    directoryClaims.resourceDigest === expected.resourceDigest &&
+    directoryClaims.taskDigest === expected.taskDigest &&
+    directoryClaims.requestDigest === requestDigest &&
+    directoryClaims.registryLinkageDigest === expected.registryLinkageDigest &&
+    directoryClaims.membershipId === expected.membershipId &&
+    directoryClaims.membershipVersion === expected.membershipVersion &&
+    directoryClaims.policyScopeEpoch === expected.policyScopeEpoch &&
+    directoryClaims.policyRuleVersion === expected.policyRuleVersion &&
+    directoryClaims.policyRuleResourceDigest === expected.policyRuleResourceDigest &&
+    directoryClaims.policyDecisionId === expected.policyDecisionId
+  );
+}
+
 async function processIntent(queue, intent, env) {
   const nowMs = Date.now();
   let expected = intent.expected;
   let schedulerAssertion = intent.schedulerAssertion;
   let directoryReceipt = intent.directoryReceipt;
   let grant = intent.grant;
+  let grantExpiresAt = intent.grantExpiresAt;
+  const storedProofsPresent = (expected !== undefined && expected !== null) ||
+    (schedulerAssertion !== undefined && schedulerAssertion !== null) ||
+    (directoryReceipt !== undefined && directoryReceipt !== null);
 
-  if (grant && (!Number.isSafeInteger(intent.grantExpiresAt) || intent.grantExpiresAt <= Math.floor(nowMs / 1000))) {
+  if (grant && (!Number.isSafeInteger(grantExpiresAt) ||
+      grantExpiresAt <= Math.floor(nowMs / 1000))) {
     await queue.release(intent.intentId, intent.leaseToken, {
       retryable: false,
       code: "TASK_ADMISSION_RECONCILIATION_REQUIRED",
@@ -550,49 +831,191 @@ async function processIntent(queue, intent, env) {
     return;
   }
 
-  if (!grant) {
-    const existingProofsValid = expected &&
-      parseProofExpiry(schedulerAssertion, "psa1") > Math.floor(nowMs / 1000) + 10 &&
-      parseProofExpiry(directoryReceipt, "pdr1") > Math.floor(nowMs / 1000) + 10;
-    if (!existingProofsValid) {
-      const taskDigest = await taskAdmissionDigest(intent.task);
-      const idempotencyKeyDigest = await admissionTextDigest(intent.idempotencyKey);
-      const resourceDigest = await sha256Canonical({
-        taskId: intent.taskId,
-        taskDigest,
-        inputHash: intent.inputHash,
-      });
-      const admissionId = "admission-" + intent.intentId + "-" + intent.attempt;
-      expected = {
-        principalId: intent.principalId,
-        tenantId: intent.tenantId,
-        projectId: intent.projectId,
-        taskId: intent.taskId,
-        taskDigest,
-        action: "task.create",
-        resourceDigest,
-        idempotencyKeyDigest,
-        inputHash: intent.inputHash,
-        admissionId,
-      };
-      schedulerAssertion = await createPlatformSchedulerAssertion(env, expected, Date.now());
-      const directoryBinding = env?.DIRECTORY_POLICY_SIGNER;
-      if (!directoryBinding || typeof directoryBinding.fetch !== "function") {
-        throw new Error("Directory Policy Signer binding is unavailable.");
+  const ledgerBinding = env?.ORCHESTRATOR_LEDGER;
+  if (!ledgerBinding || typeof ledgerBinding.idFromName !== "function" ||
+      typeof ledgerBinding.get !== "function") {
+    throw new Error("OrchestratorLedger binding is unavailable.");
+  }
+  const ledger = ledgerBinding.get(ledgerBinding.idFromName("platform-task-admission-global-v1"));
+
+  let registryClaim;
+  try {
+    const claimResult = await prepareRegistryClaimForAdmission(ledger, intent, env);
+    registryClaim = registryAdmissionFromClaim(claimResult, intent, env);
+  } catch (error) {
+    const reason = typeof error?.code === "string"
+      ? error.code
+      : "REGISTRY_CLAIM_EVIDENCE_INVALID";
+    const retryable = [
+      "REGISTRY_DISCOVERY_AUTHORITY_UNAVAILABLE",
+      "REGISTRY_CLAIM_AUTHORITY_UNAVAILABLE",
+      "REGISTRY_CLAIM_ASSERTION_UNAVAILABLE",
+    ].includes(reason);
+    await queue.release(intent.intentId, intent.leaseToken, {
+      retryable,
+      code: reason,
+      clearProofs: !storedProofsPresent,
+    });
+    return;
+  }
+
+  let existingGrantClaims = null;
+  try {
+    existingGrantClaims = grant ? parseGrantClaims(grant) : null;
+  } catch {
+    await queue.release(intent.intentId, intent.leaseToken, {
+      retryable: false,
+      code: "TASK_ADMISSION_RECONCILIATION_REQUIRED",
+    });
+    return;
+  }
+  const storedProofsValid = storedProofsPresent
+    ? await verifyStoredAdmissionProofs(intent, expected, schedulerAssertion, directoryReceipt)
+    : false;
+  if ((storedProofsPresent && !storedProofsValid) || (grant && !storedProofsValid)) {
+    await queue.release(intent.intentId, intent.leaseToken, {
+      retryable: false,
+      code: "TASK_ADMISSION_RECONCILIATION_REQUIRED",
+    });
+    return;
+  }
+  if (!registryClaim &&
+      (expected?.registryLinkageDigest !== undefined ||
+       existingGrantClaims?.registryLinkageDigest !== undefined)) {
+    await queue.release(intent.intentId, intent.leaseToken, {
+      retryable: false,
+      code: "TASK_ADMISSION_RECONCILIATION_REQUIRED",
+    });
+    return;
+  }
+  if (registryClaim && storedProofsValid &&
+      expected.registryLinkageDigest === undefined) {
+    await queue.release(intent.intentId, intent.leaseToken, {
+      retryable: false,
+      code: "TASK_ADMISSION_RECONCILIATION_REQUIRED",
+    });
+    return;
+  }
+  if (registryClaim && grant &&
+      existingGrantClaims?.registryLinkageDigest !== expected.registryLinkageDigest) {
+    await queue.release(intent.intentId, intent.leaseToken, {
+      retryable: false,
+      code: "TASK_ADMISSION_RECONCILIATION_REQUIRED",
+    });
+    return;
+  }
+
+  const admissionId = expected?.admissionId ?? "admission-" + intent.intentId;
+  const baseExpected = await buildAdmissionExpected(intent, admissionId);
+  const directoryBinding = env?.DIRECTORY_POLICY_SIGNER;
+  if (((registryClaim && storedProofsValid) || (!storedProofsValid && !grant)) &&
+      (!directoryBinding || typeof directoryBinding.fetch !== "function")) {
+    throw new Error("Directory Policy Signer binding is unavailable.");
+  }
+
+  if (registryClaim && storedProofsValid) {
+    try {
+      const preflightAssertion = await createPlatformSchedulerAssertion(env, baseExpected, Date.now());
+      const prepared = validateRegistryPreparation(
+        await postDirectoryAdmissionRoute(directoryBinding, "/internal/v1/prepare-registry-admission", {
+          expected: baseExpected,
+          registryAdmission: registryClaim.registryAdmission,
+          schedulerAssertion: preflightAssertion,
+        }),
+        baseExpected,
+        registryClaim,
+      );
+      if (prepared.registryLinkageDigest !== expected.registryLinkageDigest) {
+        throw Object.assign(new Error("Persisted Grant and current Registry linkage differ."), {
+          status: 409,
+          code: "REGISTRY_LINKAGE_DIGEST_MISMATCH",
+        });
       }
-      const directoryResponse = await directoryBinding.fetch(new Request(
-        "https://directory-signer.internal/internal/v1/authorize",
+      const directoryExpected = {
+        ...expected,
+        registryLinkageDigest: prepared.registryLinkageDigest,
+      };
+      const reservation = await postDirectoryAdmissionRoute(
+        directoryBinding,
+        "/internal/v1/reserve-registry-admission",
         {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ expected, schedulerAssertion }),
+          expected: directoryExpected,
+          registryAdmission: registryClaim.registryAdmission,
+          schedulerAssertion,
         },
-      ));
-      if (!directoryResponse.ok) {
-        const error = await directoryResponse.json().catch(() => null);
-        const status = directoryResponse.status;
+      );
+      validateRegistryReservation(reservation, directoryExpected, registryClaim, prepared);
+    } catch (error) {
+      const status = Number.isSafeInteger(error?.status) ? error.status : 503;
+      await queue.release(intent.intentId, intent.leaseToken, {
+        retryable: status === 429 || status >= 500,
+        code: error?.code ?? "REGISTRY_RESERVATION_REVALIDATION_FAILED",
+      });
+      return;
+    }
+  }
+
+  if (!grant) {
+    if (!storedProofsValid) {
+      let directoryExpected = baseExpected;
+      let directoryResult;
+    if (registryClaim) {
+      try {
+        const preflightAssertion = await createPlatformSchedulerAssertion(env, baseExpected, Date.now());
+        const prepared = validateRegistryPreparation(
+          await postDirectoryAdmissionRoute(directoryBinding, "/internal/v1/prepare-registry-admission", {
+            expected: baseExpected,
+            registryAdmission: registryClaim.registryAdmission,
+            schedulerAssertion: preflightAssertion,
+          }),
+          baseExpected,
+          registryClaim,
+        );
+        directoryExpected = {
+          ...baseExpected,
+          registryLinkageDigest: prepared.registryLinkageDigest,
+        };
+        schedulerAssertion = await createPlatformSchedulerAssertion(env, directoryExpected, Date.now());
+        const reservation = await postDirectoryAdmissionRoute(
+          directoryBinding,
+          "/internal/v1/reserve-registry-admission",
+          {
+            expected: directoryExpected,
+            registryAdmission: registryClaim.registryAdmission,
+            schedulerAssertion,
+          },
+        );
+        validateRegistryReservation(reservation, directoryExpected, registryClaim, prepared);
+        directoryResult = await postDirectoryAdmissionRoute(
+          directoryBinding,
+          "/internal/v1/authorize-registry",
+          {
+            expected: directoryExpected,
+            registryAdmission: registryClaim.registryAdmission,
+            schedulerAssertion,
+          },
+        );
+      } catch (error) {
+        const status = Number.isSafeInteger(error?.status) ? error.status : 503;
+        await queue.release(intent.intentId, intent.leaseToken, {
+          retryable: status === 429 || status >= 500,
+          code: error?.code ?? "REGISTRY_ADMISSION_AUTHORITY_UNAVAILABLE",
+          clearProofs: true,
+        });
+        return;
+      }
+    } else {
+      schedulerAssertion = await createPlatformSchedulerAssertion(env, directoryExpected, Date.now());
+      try {
+        directoryResult = await postDirectoryAdmissionRoute(
+          directoryBinding,
+          "/internal/v1/authorize",
+          { expected: directoryExpected, schedulerAssertion },
+        );
+      } catch (error) {
+        const status = Number.isSafeInteger(error?.status) ? error.status : 503;
         if (status === 403 || status === 409) {
-          const code = error?.error?.code ?? "DIRECTORY_POLICY_DENIED";
+          const code = error?.code ?? "DIRECTORY_POLICY_DENIED";
           const retryable = status === 409 && code === "TENANT_MEMBERSHIP_STALE";
           await queue.release(intent.intentId, intent.leaseToken, {
             retryable,
@@ -603,29 +1026,35 @@ async function processIntent(queue, intent, env) {
         }
         throw new Error("Directory Policy Signer is unavailable.");
       }
-      const directoryResult = await directoryResponse.json();
-      if (typeof directoryResult.directoryReceipt !== "string" ||
-          typeof directoryResult.directoryReceiptDigest !== "string" ||
-          !Number.isSafeInteger(directoryResult.expiresAt)) {
-        throw new Error("Directory Policy Signer response is invalid.");
-      }
-      expected = {
-        ...expected,
-        membershipId: directoryResult.membershipId,
-        membershipVersion: directoryResult.membershipVersion,
-        policyScopeEpoch: directoryResult.policyScopeEpoch,
-        policyRuleVersion: directoryResult.policyRuleVersion,
-        policyRuleResourceDigest: directoryResult.policyRuleResourceDigest,
-        policyDecisionId: directoryResult.policyDecisionId,
-        expiresAt: Math.min(directoryResult.expiresAt, Math.floor(Date.now() / 1000) + 240),
-      };
-      directoryReceipt = directoryResult.directoryReceipt;
-      if (!await queue.storeDirectoryProof(intent.intentId, intent.leaseToken, {
-        admissionId,
-        expected,
-        schedulerAssertion,
-        directoryReceipt,
-      })) return;
+    }
+
+    try {
+      validateDirectoryAuthorization(directoryResult);
+    } catch {
+      await queue.release(intent.intentId, intent.leaseToken, {
+        retryable: false,
+        code: "DIRECTORY_AUTHORIZATION_EVIDENCE_INVALID",
+        clearProofs: true,
+      });
+      return;
+    }
+    expected = {
+      ...directoryExpected,
+      membershipId: directoryResult.membershipId,
+      membershipVersion: directoryResult.membershipVersion,
+      policyScopeEpoch: directoryResult.policyScopeEpoch,
+      policyRuleVersion: directoryResult.policyRuleVersion,
+      policyRuleResourceDigest: directoryResult.policyRuleResourceDigest,
+      policyDecisionId: directoryResult.policyDecisionId,
+      expiresAt: Math.min(directoryResult.expiresAt, Math.floor(Date.now() / 1000) + 240),
+    };
+    directoryReceipt = directoryResult.directoryReceipt;
+    if (!await queue.storeDirectoryProof(intent.intentId, intent.leaseToken, {
+      admissionId,
+      expected,
+      schedulerAssertion,
+      directoryReceipt,
+    })) return;
     }
 
     const signer = env?.PLATFORM_ADMISSION_SIGNER;
@@ -647,7 +1076,6 @@ async function processIntent(queue, intent, env) {
         await queue.release(intent.intentId, intent.leaseToken, {
           retryable: false,
           code: error?.error?.code ?? "PLATFORM_ADMISSION_REJECTED",
-          clearProofs: true,
         });
         return;
       }
@@ -657,9 +1085,52 @@ async function processIntent(queue, intent, env) {
     if (typeof signerResult.grant !== "string" || !SHA256.test(signerResult.grantDigest ?? "")) {
       throw new Error("Platform Admission Signer response is invalid.");
     }
+    const calculatedGrantDigest = await taskAdmissionGrantDigest(signerResult.grant);
     const grantClaims = parseGrantClaims(signerResult.grant);
+    const requestDigest = await taskAdmissionRequestDigest(expected);
+    const schedulerAssertionDigest = await taskAdmissionProofDigest(schedulerAssertion);
+    const directoryReceiptDigest = await taskAdmissionProofDigest(directoryReceipt);
+    if (calculatedGrantDigest !== signerResult.grantDigest ||
+        grantClaims.requestDigest !== requestDigest ||
+        grantClaims.schedulerAssertionDigest !== schedulerAssertionDigest ||
+        grantClaims.directoryReceiptDigest !== directoryReceiptDigest ||
+        grantClaims.registryLinkageDigest !== expected.registryLinkageDigest) {
+      await queue.release(intent.intentId, intent.leaseToken, {
+        retryable: false,
+        code: "PLATFORM_ADMISSION_GRANT_BINDING_INVALID",
+      });
+      return;
+    }
     if (!await queue.storeGrant(intent.intentId, intent.leaseToken, signerResult.grant, grantClaims.exp)) return;
     grant = signerResult.grant;
+    grantExpiresAt = grantClaims.exp;
+  }
+
+  if (!expected || typeof schedulerAssertion !== "string" || typeof directoryReceipt !== "string" ||
+      typeof grant !== "string") {
+    await queue.release(intent.intentId, intent.leaseToken, {
+      retryable: false,
+      code: "TASK_ADMISSION_RECONCILIATION_REQUIRED",
+    });
+    return;
+  }
+  const grantClaims = parseGrantClaims(grant);
+  const requestDigest = await taskAdmissionRequestDigest(expected);
+  const schedulerAssertionDigest = await taskAdmissionProofDigest(schedulerAssertion);
+  const directoryReceiptDigest = await taskAdmissionProofDigest(directoryReceipt);
+  if (grantClaims.requestDigest !== requestDigest ||
+      grantClaims.schedulerAssertionDigest !== schedulerAssertionDigest ||
+      grantClaims.directoryReceiptDigest !== directoryReceiptDigest ||
+      grantClaims.registryLinkageDigest !== expected.registryLinkageDigest ||
+      grantClaims.exp !== grantExpiresAt || grantClaims.exp > expected.expiresAt ||
+      grantClaims.exp <= Math.floor(Date.now() / 1000) + 10 ||
+      parseProofExpiry(schedulerAssertion, "psa1") <= Math.floor(Date.now() / 1000) + 10 ||
+      parseProofExpiry(directoryReceipt, "pdr1") <= Math.floor(Date.now() / 1000) + 10) {
+    await queue.release(intent.intentId, intent.leaseToken, {
+      retryable: false,
+      code: "TASK_ADMISSION_RECONCILIATION_REQUIRED",
+    });
+    return;
   }
 
   const workerAssertion = await createScheduledWorkerAssertion(
@@ -672,12 +1143,6 @@ async function processIntent(queue, intent, env) {
       nowMs: Date.now(),
     },
   );
-  const ledgerBinding = env?.ORCHESTRATOR_LEDGER;
-  if (!ledgerBinding || typeof ledgerBinding.idFromName !== "function" ||
-      typeof ledgerBinding.get !== "function") {
-    throw new Error("OrchestratorLedger binding is unavailable.");
-  }
-  const ledger = ledgerBinding.get(ledgerBinding.idFromName("platform-task-admission-global-v1"));
   const result = await ledger.createTask({
     task: intent.task,
     idempotencyKey: intent.idempotencyKey,
@@ -695,12 +1160,10 @@ async function processIntent(queue, intent, env) {
       evidence = await validateLedgerAdmissionResult(result, intent, expected, grant);
     } catch {
       await queue.release(intent.intentId, intent.leaseToken, {
-        retryable: false, code: "TASK_ADMISSION_EVIDENCE_INVALID", clearProofs: true,
+        retryable: false, code: "TASK_ADMISSION_EVIDENCE_INVALID",
       });
       return;
     }
-    // Keep completion RPC failures on the bounded retry path. The Ledger's
-    // idempotent replay returns the same immutable Receipt and Outbox Event.
     await queue.complete(intent.intentId, intent.leaseToken, {
       taskId: intent.taskId, tenantId: intent.tenantId, projectId: intent.projectId,
       created: result.created === true, replay: result.replay === true,
@@ -714,7 +1177,6 @@ async function processIntent(queue, intent, env) {
   await queue.release(intent.intentId, intent.leaseToken, {
     retryable,
     code: reason,
-    clearProofs: reason === "TASK_ADMISSION_EXPIRED",
   });
 }
 

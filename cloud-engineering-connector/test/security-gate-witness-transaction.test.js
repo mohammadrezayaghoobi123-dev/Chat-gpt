@@ -42,6 +42,7 @@ function harness(overrides = {}) {
     calls,
     deps: {
       candidate,
+      trustedScope: Object.freeze({ registryId: candidate.registryId, trustDomain: candidate.trustDomain }),
       journal,
       primaryStore,
       witness,
@@ -134,4 +135,69 @@ test("replays a durable BOTH_COMMITTED journal record without mutating either st
   assert.equal(result.state, "BOTH_COMMITTED");
   assert.equal(primaryCalls, 0);
   assert.equal(witnessCalls, 0);
+});
+
+
+test("rejects candidate scope mismatch before touching any store", async () => {
+  const h = harness();
+  h.deps.trustedScope = Object.freeze({ registryId: "registry-other", trustDomain: "security-gate" });
+  await assert.rejects(commitMonotonicRevisionWithWitness(h.deps), /trusted verifier scope/);
+  assert.deepEqual(h.calls, []);
+});
+
+test("resumes PRIMARY_COMMITTED_WITNESS_PENDING without re-advancing primary", async () => {
+  const h = harness();
+  let primaryCalls = 0;
+  h.deps.primaryStore = { async acceptRevision() { primaryCalls += 1; return { outcome: "ACCEPTED" }; } };
+  h.deps.journal = {
+    async begin() { return { state: "PRIMARY_COMMITTED_WITNESS_PENDING", requestId: candidate.requestId }; },
+    async markPrimaryCommitted() { throw new Error("must not be called"); },
+    async markWitnessPending() {},
+    async markBothCommitted(request, checkpoint) {
+      return { state: "BOTH_COMMITTED", requestId: request.requestId, checkpoint };
+    },
+  };
+  const result = await commitMonotonicRevisionWithWitness(h.deps);
+  assert.equal(result.state, "BOTH_COMMITTED");
+  assert.equal(primaryCalls, 0);
+});
+
+test("rejects a BOTH_COMMITTED journal record for another request", async () => {
+  const h = harness();
+  h.deps.journal = {
+    async begin() { return { state: "BOTH_COMMITTED", requestId: "different-request",
+      checkpoint: { sequence: 7, digest: "c".repeat(64) } }; },
+    async markPrimaryCommitted() { throw new Error("must not be called"); },
+    async markWitnessPending() { throw new Error("must not be called"); },
+    async markBothCommitted() { throw new Error("must not be called"); },
+  };
+  await assert.rejects(commitMonotonicRevisionWithWitness(h.deps), /journaled transaction identity/);
+});
+
+test("rejects a finalized journal record with an invalid checkpoint", async () => {
+  const h = harness({ verifyCheckpoint: async () => false });
+  h.deps.journal = {
+    async begin() { return { state: "BOTH_COMMITTED", requestId: candidate.requestId,
+      checkpoint: { sequence: 7, digest: "c".repeat(64) } }; },
+    async markPrimaryCommitted() { throw new Error("must not be called"); },
+    async markWitnessPending() { throw new Error("must not be called"); },
+    async markBothCommitted() { throw new Error("must not be called"); },
+  };
+  await assert.rejects(commitMonotonicRevisionWithWitness(h.deps), /journaled checkpoint verification failed/);
+});
+
+test("rejects unknown journal states before touching stores", async () => {
+  const h = harness();
+  h.deps.journal = { ...h.deps.journal, async begin() { return { state: "UNKNOWN" }; } };
+  await assert.rejects(commitMonotonicRevisionWithWitness(h.deps), /unknown or unsafe transaction state/);
+  assert.ok(!h.calls.some(call => call[0] === "primary-store"));
+});
+
+test("rejects mismatched finalization records", async () => {
+  const h = harness();
+  h.deps.journal = {
+    ...h.deps.journal,
+    async markBothCommitted() { return { state: "BOTH_COMMITTED", requestId: "other-request" }; },
+  };
+  await assert.rejects(commitMonotonicRevisionWithWitness(h.deps), /did not durably confirm/);
 });

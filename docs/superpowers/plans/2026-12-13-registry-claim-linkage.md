@@ -107,10 +107,25 @@
 - Extend Directory authorization to accept the Registry admission scope and digest, verify the persisted reservation context/assertion, and bind the digest into the Directory receipt.
 - Do not trust a digest supplied by Scheduler without recomputing it from authoritative Directory/Registry evidence.
 
-- [ ] Add RED tests for read-only digest preparation and rejection of altered operation/outbox/JTI/generation/receipt.
-- [ ] Implement read-only preparation and reservation revalidation.
-- [ ] Add tests for persisted reservation replay and mismatched digest.
-- [ ] Run focused tests GREEN.
+- [x] Add RED tests for read-only digest preparation, altered Registry outbox scope, expired claim lease, and tampered TenantRegistry acceptance receipt.
+- [x] Implement the read-only preparation route and shared authoritative evidence loader; keep the base `/authorize` contract strict.
+- [x] Reuse the authoritative evidence loader in reservation, recompute the digest, and reject mismatched persisted reservation metadata.
+- [x] Retain and verify persisted Ed25519 reservation assertions on replay; Gitar's persisted-replay/security findings are closed.
+- [x] Run the complete Cloud Engineering Connector suite and observe GREEN.
+
+**Task 3 implementation record (2026-12-13):**
+- Added `POST /internal/v1/prepare-registry-admission`; it verifies a preflight Scheduler assertion, reads the live TenantDirectory claim context and TenantRegistry acceptance receipt, and returns a recomputed `registryLinkageDigest` without mutating reservation state.
+- The preparation request requires the base Task Admission scope and does not accept a caller-supplied linkage digest. The ordinary `/internal/v1/authorize` route remains base-scope-only; the Registry reservation route alone accepts the extended scope. A registry-bound Directory receipt route remains part of Task 4.
+- The reservation route and preparation route share `readRegistryAdmissionEvidence`; reservation re-reads the same evidence, checks the Scheduler-bound digest, and verifies persisted reservation assertions on replay.
+- Focused tests cover read-only behavior, tampered acceptance receipt, mismatched outbox scope, expired claim lease, persisted reservation replay, altered digest, and cryptographic assertion verification.
+
+**Exact-head evidence:**
+- SHA `b59cbe3f4ab6580e352bcc93f3d2accefef9c4cb`
+- Cloud Engineering Connector CI run `49155344729`: success (full test suite, npm advisory audit, syntax and Wrangler checks).
+- Full History Secret Scan run `49155344674`: success.
+- Gitar: approved, 8/8 findings closed, no open findings.
+- SonarQube Quality Gate: passed; 0 new issues and 0 security hotspots.
+- PR #683 remains Draft/Open/Unmerged; staging smoke was skipped; no deployment.
 
 ### Task 4: Propagate Registry linkage through Scheduler, Platform Admission, and Ledger
 

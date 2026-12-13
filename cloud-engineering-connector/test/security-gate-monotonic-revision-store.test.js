@@ -1,4 +1,5 @@
 import test from "node:test";
+import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import {
   acceptMonotonicRevision,
@@ -142,3 +143,67 @@ test("concurrent exact replays produce one acceptance and idempotent followers",
   assert.deepEqual(results.map(item => item.outcome), ["ACCEPTED", "IDEMPOTENT", "IDEMPOTENT"]);
   assert.equal(store.inspect().revision, 8);
 });
+
+test("consumes the shared MBREG1 monotonic-store conformance vectors", async () => {
+  const fixture = JSON.parse(readFileSync(
+    new URL("./fixtures/mbreg1-monotonic-revision-store-v1.json", import.meta.url),
+    "utf8",
+  ));
+  assert.equal(fixture.contract, "MBREG1-MonotonicRevisionStore-v1");
+
+  for (const vector of fixture.cases) {
+    const store = createMemoryStore();
+    if (vector.initialState !== null) {
+      const seeded = await acceptMonotonicRevision(
+        store,
+        vector.initialState.revision,
+        vector.initialState.payloadDigest,
+      );
+      assert.equal(seeded.outcome, "ACCEPTED", vector.id);
+    }
+    for (const operation of vector.operations) {
+      const result = await acceptMonotonicRevision(
+        store,
+        operation.revision,
+        operation.payloadDigest,
+      ).then(
+        value => value.outcome,
+        error => error instanceof MonotonicRevisionRejectedError ? error.outcome : Promise.reject(error),
+      );
+      assert.equal(result, operation.expectedOutcome, vector.id);
+    }
+    assert.deepEqual(store.inspect(), vector.expectedFinalState, vector.id);
+  }
+
+  for (const vector of fixture.invalidInputs) {
+    const store = createMemoryStore();
+    await assert.rejects(
+      acceptMonotonicRevision(store, vector.revision, vector.payloadDigest),
+      TypeError,
+      vector.id,
+    );
+    assert.equal(store.inspect(), null, vector.id);
+  }
+
+  for (const [index, linearization] of fixture.concurrencyRequirement.allowedLinearizations.entries()) {
+    const store = createMemoryStore();
+    await acceptMonotonicRevision(store, 7, digestA);
+    for (const operation of linearization) {
+      const outcome = await acceptMonotonicRevision(
+        store,
+        operation.revision,
+        operation.payloadDigest,
+      ).then(
+        value => value.outcome,
+        error => error instanceof MonotonicRevisionRejectedError ? error.outcome : Promise.reject(error),
+      );
+      assert.equal(outcome, operation.outcome, `linearization ${index}`);
+    }
+    assert.deepEqual(
+      store.inspect(),
+      fixture.concurrencyRequirement.requiredFinalState,
+      `linearization ${index}`,
+    );
+  }
+});
+

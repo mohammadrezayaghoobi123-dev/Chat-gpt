@@ -27,9 +27,12 @@ function hasExactOwnKeys(value, expectedKeys) {
 }
 
 function validateExpected(expected) {
-  if (!isRecord(expected) ||
-      Object.keys(expected).length !== EXPECTED_KEYS.length ||
-      Object.keys(expected).some(key => !EXPECTED_KEYS.includes(key))) {
+  const keys = isRecord(expected) ? Object.keys(expected) : [];
+  const baseShape = keys.length === EXPECTED_KEYS.length &&
+    keys.every(key => EXPECTED_KEYS.includes(key));
+  const registryShape = keys.length === EXPECTED_KEYS.length + 1 &&
+    keys.every(key => [...EXPECTED_KEYS, "registryLinkageDigest"].includes(key));
+  if (!baseShape && !registryShape) {
     throw new TypeError("Invalid authorization scope.");
   }
   for (const key of ["principalId", "tenantId", "projectId", "taskId", "action", "admissionId"]) {
@@ -41,6 +44,10 @@ function validateExpected(expected) {
     if (typeof expected[key] !== "string" || !SHA256.test(expected[key])) {
       throw new TypeError("Invalid authorization digest.");
     }
+  }
+  if (Object.prototype.hasOwnProperty.call(expected, "registryLinkageDigest") &&
+      !SHA256.test(expected.registryLinkageDigest ?? "")) {
+    throw new TypeError("Invalid Registry linkage digest.");
   }
 }
 
@@ -242,7 +249,8 @@ function validRegistryReservationContext(reservation, context, expected) {
   if (reservation.found === false) return hasExactKeys(reservation, ["found"]);
   if (reservation.found !== true || !hasExactKeys(reservation, REGISTRY_RESERVATION_CONTEXT_KEYS)) return false;
   return reservation.admissionId === expected.admissionId &&
-    reservation.registryLinkageDigest === expected.registryLinkageDigest &&
+    (expected.registryLinkageDigest === undefined ||
+      reservation.registryLinkageDigest === expected.registryLinkageDigest) &&
     SHA256.test(reservation.registryLinkageDigest ?? "") &&
     reservation.registryOperationDigest === context.registryOperationDigest &&
     SHA256.test(reservation.registryAcceptanceReceiptDigest ?? "") &&
@@ -261,6 +269,59 @@ function validRegistryReservationContext(reservation, context, expected) {
 function registryFailure(status, code, message) {
   return Object.assign(new Error(message), { status, code });
 }
+function validateRegistryPreparationBody(body) {
+  if (!hasExactKeys(body, ["expected", "registryAdmission", "schedulerAssertion"]) ||
+      typeof body.schedulerAssertion !== "string" ||
+      !hasExactKeys(body.expected, EXPECTED_KEYS)) {
+    throw registryFailure(400, "INVALID_REGISTRY_PREPARATION_REQUEST", "Registry preparation request schema is invalid.");
+  }
+  try {
+    validateExpected(body.expected);
+  } catch {
+    throw registryFailure(400, "INVALID_REGISTRY_PREPARATION_REQUEST", "Registry preparation task scope is invalid.");
+  }
+  if (body.expected.action !== "task.create") {
+    throw registryFailure(400, "INVALID_REGISTRY_PREPARATION_REQUEST", "Registry preparation is restricted to task creation.");
+  }
+  for (const key of ["taskDigest", "resourceDigest", "idempotencyKeyDigest", "inputHash"]) {
+    if (!SHA256.test(body.expected[key] ?? "")) {
+      throw registryFailure(400, "INVALID_REGISTRY_PREPARATION_REQUEST", "Registry preparation task digests are invalid.");
+    }
+  }
+  const requested = body.registryAdmission;
+  if (!hasExactKeys(requested, REGISTRY_ADMISSION_KEYS) ||
+      !/^op-[a-f0-9]{64}$/.test(requested.operationId ?? "") ||
+      typeof requested.outboxId !== "string" || !IDENTIFIER.test(requested.outboxId) ||
+      !Number.isSafeInteger(requested.attemptNumber) || requested.attemptNumber < 1 || requested.attemptNumber > 8 ||
+      typeof requested.requestDigest !== "string" || !SHA256.test(requested.requestDigest)) {
+    throw registryFailure(400, "INVALID_REGISTRY_PREPARATION_REQUEST", "Registry operation scope is invalid.");
+  }
+}
+
+async function handleRegistryPreparationRequest(request, env) {
+  if (request.method !== "POST") return jsonError(405, "METHOD_NOT_ALLOWED", "POST is required.");
+  if (!request.headers.get("content-type")?.toLowerCase().startsWith("application/json")) {
+    return jsonError(415, "UNSUPPORTED_MEDIA_TYPE", "A JSON request is required.");
+  }
+  let body;
+  try {
+    body = await readJsonLimited(request, MAX_JSON_BYTES);
+    validateRegistryPreparationBody(body);
+  } catch (error) {
+    return jsonError(error?.status ?? 400, error?.code ?? "INVALID_REGISTRY_PREPARATION_REQUEST",
+      error?.status === 413 ? "Request too large." : "Registry preparation request schema is invalid.");
+  }
+  try {
+    const result = await prepareRegistryAdmission(body, env);
+    return Response.json(result, { status: 200, headers: { "cache-control": "no-store", "x-content-type-options": "nosniff" } });
+  } catch (error) {
+    return jsonError(error?.status ?? 503, typeof error?.code === "string" ? error.code : "REGISTRY_PREPARATION_FAILED",
+      error?.status === 401 ? "Preflight Scheduler assertion was rejected."
+        : error?.status === 409 ? "Registry preparation evidence is inconsistent."
+        : "Registry preparation service is unavailable.");
+  }
+}
+
 function validateRegistryReservationBody(body) {
   if (!hasExactKeys(body, ["expected", "registryAdmission", "schedulerAssertion"]) ||
       typeof body.schedulerAssertion !== "string" ||
@@ -470,15 +531,11 @@ async function validateRegistryAcceptanceReceipt(receipt, scope) {
   }
   return digest;
 }
-async function reserveRegistryAdmission(body, env) {
-  const nowMs = Date.now();
+async function readRegistryAdmissionEvidence(expected, requested, env, nowMs) {
   const environment = env?.TENANT_REGISTRY_ENVIRONMENT;
   if (!(environment === "staging" || environment === "production")) {
     throw registryFailure(503, "TENANT_REGISTRY_ENVIRONMENT_UNAVAILABLE", "TenantRegistry environment is not explicitly configured.");
   }
-  const signingKey = loadRegistryReservationSigningKey(env, nowMs);
-  const expected = body.expected;
-  const requested = body.registryAdmission;
   let context;
   try {
     const directory = createTenantDirectoryAdapters(env?.TENANT_DIRECTORY, expected.tenantId);
@@ -541,6 +598,52 @@ async function reserveRegistryAdmission(body, env) {
     claimLeaseUntil: context.claimLeaseUntil,
   };
   const registryLinkageDigest = await taskRegistryLinkageDigest(linkage);
+  if (context.reservation.found === true &&
+      context.reservation.registryLinkageDigest !== registryLinkageDigest) {
+    throw registryFailure(409, "TENANT_DIRECTORY_RESERVATION_CONTEXT_MISMATCH",
+      "Persisted TenantDirectory reservation does not match the recomputed Registry linkage digest.");
+  }
+  return { environment, context, acceptanceReceiptDigest, registryLinkageDigest, linkage };
+}
+
+async function prepareRegistryAdmission(body, env) {
+  const nowMs = Date.now();
+  let scheduler;
+  try {
+    scheduler = await verifyPlatformSchedulerAssertion(
+      body.schedulerAssertion, body.expected, env.PLATFORM_ADMISSION_SCHEDULER_PUBLIC_KEYS,
+      nowMs, { keyStatusSet: env.PLATFORM_ADMISSION_SCHEDULER_KEY_STATUS },
+    );
+  } catch {
+    throw registryFailure(401, "SCHEDULER_ASSERTION_REJECTED", "Preflight Scheduler assertion is invalid.");
+  }
+  const evidence = await readRegistryAdmissionEvidence(body.expected, body.registryAdmission, env, nowMs);
+  if (scheduler.claims.sub !== "orchestrator-scheduler" ||
+      scheduler.claims.operation !== "issueTaskAdmission" ||
+      scheduler.claims.admissionId !== body.expected.admissionId) {
+    throw registryFailure(401, "SCHEDULER_ASSERTION_REJECTED", "Preflight Scheduler assertion scope is invalid.");
+  }
+  return {
+    prepared: true,
+    admissionId: body.expected.admissionId,
+    tenantId: body.expected.tenantId,
+    operationId: body.registryAdmission.operationId,
+    outboxId: body.registryAdmission.outboxId,
+    attemptNumber: body.registryAdmission.attemptNumber,
+    registryAcceptanceReceiptDigest: evidence.acceptanceReceiptDigest,
+    registryLinkageDigest: evidence.registryLinkageDigest,
+    claimGeneration: evidence.context.claimGeneration,
+    claimLeaseUntil: evidence.context.claimLeaseUntil,
+  };
+}
+
+async function reserveRegistryAdmission(body, env) {
+  const nowMs = Date.now();
+  const signingKey = loadRegistryReservationSigningKey(env, nowMs);
+  const expected = body.expected;
+  const requested = body.registryAdmission;
+  const evidence = await readRegistryAdmissionEvidence(expected, requested, env, nowMs);
+  const { environment, context, acceptanceReceiptDigest, registryLinkageDigest, linkage } = evidence;
   if (registryLinkageDigest !== expected.registryLinkageDigest) {
     throw registryFailure(409, "REGISTRY_LINKAGE_DIGEST_MISMATCH", "Scheduler task scope does not bind the verified Registry linkage.");
   }
@@ -665,6 +768,9 @@ async function handleRegistryReservationRequest(request, env) {
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
+    if (url.pathname === "/internal/v1/prepare-registry-admission") {
+      return handleRegistryPreparationRequest(request, env);
+    }
     if (url.pathname === "/internal/v1/reserve-registry-admission") {
       return handleRegistryReservationRequest(request, env);
     }

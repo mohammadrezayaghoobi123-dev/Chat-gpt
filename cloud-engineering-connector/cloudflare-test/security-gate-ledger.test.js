@@ -44,7 +44,7 @@ describe("SecurityGateLedger admission and one-time claim", () => {
     return {
       requestId: "request-001",
       deliveryId: "delivery-001",
-      nonce: "a".repeat(64),
+      nonceHash: "a".repeat(64),
       correlationId: "correlation-001",
       payloadDigest: "a".repeat(64),
       eventId: "outbox-001",
@@ -104,38 +104,66 @@ describe("SecurityGateLedger admission and one-time claim", () => {
     });
   });
 
-  it("stores only the SHA-256 nonce hash and never persists the raw nonce", async () => {
+  it("stores only the nonce hash and rejects raw nonce input", async () => {
     const ledger = ledgerFor("security-gate-nonce-hash-at-rest");
-    const input = requestInput();
+    const rawNonce = "b".repeat(64);
+    const nonceHash = "ffe054fe7ae0cb6dc65c3af9b61d5209f439851db43d0ba5997337df154668eb";
+    const input = requestInput({ nonceHash });
+    await expect(ledger.issueRequest({ ...input, nonce: rawNonce }))
+      .rejects.toThrow(/raw nonce/i);
     await ledger.issueRequest(input);
     await runInDurableObject(ledger, async instance => {
       const stored = instance.ctx.storage.sql
         .exec("SELECT nonce_hash FROM security_gate_requests WHERE request_id = ?", input.requestId)
         .toArray();
-      expect(stored).toEqual([{
-        nonce_hash: "ffe054fe7ae0cb6dc65c3af9b61d5209f439851db43d0ba5997337df154668eb",
-      }]);
-      expect(JSON.stringify(stored)).not.toContain(input.nonce);
+      expect(stored).toEqual([{ nonce_hash: nonceHash }]);
+      expect(JSON.stringify(stored)).not.toContain(rawNonce);
+      const outbox = instance.ctx.storage.sql
+        .exec("SELECT envelope FROM security_gate_outbox WHERE event_id = ?", input.eventId)
+        .toArray();
+      expect(JSON.stringify(outbox)).not.toContain(rawNonce);
       const columns = instance.ctx.storage.sql
         .exec("PRAGMA table_info(security_gate_requests)")
         .toArray()
         .map(row => row.name);
+      expect(columns).toContain("nonce_hash");
       expect(columns).not.toContain("nonce");
     });
     await expect(ledger.claimRequest({
-      nonce: input.nonce,
+      nonceHash,
       correlationId: input.correlationId,
       runId: "run-hash-at-rest",
       runAttempt: 1,
     })).resolves.toMatchObject({ claimed: true, idempotent: false });
+    await expect(ledger.claimRequest({
+      nonce: rawNonce,
+      correlationId: input.correlationId,
+      runId: "run-raw-nonce-rejected",
+      runAttempt: 1,
+    })).rejects.toThrow(/raw nonce/i);
   });
 
-  it("migrates version-one plaintext nonces to hashes before serving claims", async () => {
-    const ledger = ledgerFor("security-gate-nonce-v1-migration");
+  it("migrates an empty version-one schema to nonce_hash without retaining a plaintext column", async () => {
+    const ledger = ledgerFor("security-gate-empty-v1-migration");
+    await runInDurableObject(ledger, async instance => {
+      const sql = instance.ctx.storage.sql;
+      sql.exec("ALTER TABLE security_gate_requests RENAME COLUMN nonce_hash TO nonce");
+      sql.exec("DELETE FROM security_gate_schema_migrations WHERE version = 2");
+      await expect(instance.ensureSchema()).resolves.toBe(2);
+      const columns = sql.exec("PRAGMA table_info(security_gate_requests)").toArray().map(row => row.name);
+      expect(columns).toContain("nonce_hash");
+      expect(columns).not.toContain("nonce");
+      expect(sql.exec("SELECT version FROM security_gate_schema_migrations ORDER BY version").toArray())
+        .toEqual([{ version: 1 }, { version: 2 }]);
+    });
+  });
+
+  it("fails closed when version-one rows exist because their signed envelopes may contain raw nonces", async () => {
+    const ledger = ledgerFor("security-gate-populated-v1-migration");
     const input = requestInput({
       requestId: "migration-request",
       deliveryId: "migration-delivery",
-      nonce: "e".repeat(64),
+      nonceHash: "e".repeat(64),
       correlationId: "migration-correlation",
       eventId: "migration-outbox",
     });
@@ -143,24 +171,15 @@ describe("SecurityGateLedger admission and one-time claim", () => {
     await runInDurableObject(ledger, async instance => {
       const sql = instance.ctx.storage.sql;
       sql.exec("ALTER TABLE security_gate_requests RENAME COLUMN nonce_hash TO nonce");
-      sql.exec("UPDATE security_gate_requests SET nonce = ? WHERE request_id = ?", input.nonce, input.requestId);
       sql.exec("DELETE FROM security_gate_schema_migrations WHERE version = 2");
-      await expect(instance.ensureSchema()).resolves.toBe(2);
+      await expect(instance.ensureSchema()).rejects.toThrow(/reissue/i);
       const columns = sql.exec("PRAGMA table_info(security_gate_requests)").toArray().map(row => row.name);
-      expect(columns).toContain("nonce_hash");
-      expect(columns).not.toContain("nonce");
-      expect(sql.exec(
-        "SELECT nonce_hash FROM security_gate_requests WHERE request_id = ?",
-        input.requestId,
-      ).toArray()).toEqual([{
-        nonce_hash: "add5b41fc5a881fc87ef4640581ed5ff7fe5eab39640b3a3e6e8b90f0aa71730",
-      }]);
-      await expect(instance.claimRequest({
-        nonce: input.nonce,
-        correlationId: input.correlationId,
-        runId: "run-after-migration",
-        runAttempt: 1,
-      })).resolves.toMatchObject({ claimed: true, idempotent: false });
+      expect(columns).toContain("nonce");
+      expect(columns).not.toContain("nonce_hash");
+      expect(sql.exec("SELECT state FROM security_gate_requests WHERE request_id = ?", input.requestId).toArray())
+        .toEqual([{ state: "ISSUED" }]);
+      expect(sql.exec("SELECT status FROM security_gate_outbox WHERE event_id = ?", input.eventId).toArray())
+        .toEqual([{ status: "PENDING" }]);
     });
   });
 
@@ -170,7 +189,7 @@ describe("SecurityGateLedger admission and one-time claim", () => {
     await expect(ledger.issueRequest(requestInput({
       requestId: "request-002",
       deliveryId: "delivery-001",
-      nonce: "b".repeat(64),
+      nonceHash: "b".repeat(64),
       correlationId: "correlation-002",
       eventId: "outbox-002",
     }))).resolves.toEqual({ accepted: false, reason: "DUPLICATE_DELIVERY" });
@@ -184,14 +203,14 @@ describe("SecurityGateLedger admission and one-time claim", () => {
     await expect(ledger.issueRequest(requestInput({
       requestId: "request-004",
       deliveryId: "delivery-004",
-      nonce: "c".repeat(64),
+      nonceHash: "c".repeat(64),
       correlationId: "correlation-001",
       eventId: "outbox-004",
     }))).resolves.toEqual({ accepted: false, reason: "DUPLICATE_CORRELATION" });
     await expect(ledger.issueRequest(requestInput({
       requestId: "request-005",
       deliveryId: "delivery-005",
-      nonce: "d".repeat(64),
+      nonceHash: "d".repeat(64),
       correlationId: "correlation-005",
       eventId: "outbox-001",
     }))).resolves.toEqual({ accepted: false, reason: "DUPLICATE_OUTBOX_EVENT" });
@@ -201,7 +220,7 @@ describe("SecurityGateLedger admission and one-time claim", () => {
     });
   });
 
-  it("rejects non-hex 32-byte nonces before writing state", async () => {
+  it("rejects malformed nonce hashes before writing state", async () => {
     const ledger = ledgerFor("security-gate-nonce-canonicality");
     await runInDurableObject(ledger, async instance => {
       await expect(Promise.resolve().then(() => instance.issueRequest(requestInput({
@@ -288,7 +307,7 @@ describe("SecurityGateLedger admission and one-time claim", () => {
         const result = await instance.issueRequest(requestInput({
           requestId: "capacity-request-" + suffix,
           deliveryId: "capacity-delivery-" + suffix,
-          nonce: index.toString(16).padStart(64, "0"),
+          nonceHash: index.toString(16).padStart(64, "0"),
           correlationId: "capacity-correlation-" + suffix,
           eventId: "capacity-outbox-" + suffix,
         }));
@@ -297,7 +316,7 @@ describe("SecurityGateLedger admission and one-time claim", () => {
       const denied = await instance.issueRequest(requestInput({
         requestId: "capacity-request-overflow",
         deliveryId: "capacity-delivery-overflow",
-        nonce: "f".repeat(64),
+        nonceHash: "f".repeat(64),
         correlationId: "capacity-correlation-overflow",
         eventId: "capacity-outbox-overflow",
       }));
@@ -318,13 +337,13 @@ describe("SecurityGateLedger admission and one-time claim", () => {
       instance.ctx.storage.transactionSync(() => {
         for (let index = 0; index < 10_000; index += 1) {
           const suffix = String(index);
-          const nonce = index.toString(16).padStart(64, "0");
+          const nonceHash = index.toString(16).padStart(64, "0");
           const correlationId = "retained-correlation-" + suffix;
           sql.exec(
             "INSERT INTO security_gate_requests (request_id, delivery_id, nonce_hash, correlation_id, payload_digest, state, claimed_run_id, claimed_run_attempt, expires_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'STALE', NULL, NULL, 2, 1, ?)",
             "retained-request-" + suffix,
             "retained-delivery-" + suffix,
-            nonce,
+            nonceHash,
             correlationId,
             "a".repeat(64),
             Date.now(),
@@ -342,7 +361,7 @@ describe("SecurityGateLedger admission and one-time claim", () => {
       const denied = await instance.issueRequest(requestInput({
         requestId: "retained-overflow-request",
         deliveryId: "retained-overflow-delivery",
-        nonce: "f".repeat(64),
+        nonceHash: "f".repeat(64),
         correlationId: "retained-overflow-correlation",
         eventId: "retained-overflow-outbox",
       }));

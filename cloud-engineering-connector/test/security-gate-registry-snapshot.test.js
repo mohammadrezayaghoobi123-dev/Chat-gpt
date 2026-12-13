@@ -132,7 +132,7 @@ test("rejects a caller-constructed snapshot that did not pass this verifier", ()
   }, Math.floor(nowMs / 1000)), /not authenticated/i);
 });
 
-test("rejects an incorrect purpose scope and inactive key", async () => {
+test("rejects an incorrect purpose scope", async () => {
   const snapshot = await makeVerifier()(vector.envelope, { nowMs });
   assert.throws(() => resolveAuthenticatedRegistryKey(snapshot, {
     kid: "test-key-v1",

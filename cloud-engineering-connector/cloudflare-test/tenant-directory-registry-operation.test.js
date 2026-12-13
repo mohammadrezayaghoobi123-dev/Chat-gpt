@@ -1356,7 +1356,7 @@ describe("OrchestratorLedger pre-admission Registry claim intent", () => {
     const prepared = await makeRegistryPermit({
       keyPair, tenantId, projectId, taskId,
       schedulerNamespace: "scheduler-ledger-claim",
-      permitId: "trp-ledger-claim", permitJti: "trp-ledger-claim-jti",
+      permitId: "trp-ledger-claim", permitJti: "trp-jti-ledger-claim",
     });
     await directory.acceptRegistryOperation({
       permit: prepared.permit,

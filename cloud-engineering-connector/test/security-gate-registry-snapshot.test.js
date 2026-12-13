@@ -72,7 +72,7 @@ test("verifies MBTG1 using only the key selected from the authenticated registry
     Math.floor(nowMs / 1000),
   );
   assert.deepEqual(result, {
-    keyId: "test-ed25519-v1",
+    keyId: mbtg1Vector.key_id,
     registryRevision: "1",
     signatureVerified: true,
   });

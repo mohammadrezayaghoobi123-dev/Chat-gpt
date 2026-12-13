@@ -51,7 +51,7 @@ function decodeCanonicalBase64Url(segment, label) {
   const bytes = Uint8Array.from(binary, character => character.charCodeAt(0));
   let canonical = "";
   for (const byte of bytes) canonical += String.fromCharCode(byte);
-  const encoded = btoa(canonical).replace(/=/g, "").replace(/\\+/g, "-").replace(/\\//g, "_");
+  const encoded = btoa(canonical).replaceAll("=", "").replaceAll("+", "-").replaceAll("/", "_");
   if (encoded !== segment) throw new TypeError(`${label} base64url is not canonical.`);
   return bytes;
 }

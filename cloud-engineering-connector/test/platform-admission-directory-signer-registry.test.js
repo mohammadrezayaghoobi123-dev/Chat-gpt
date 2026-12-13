@@ -146,35 +146,6 @@ async function makeFixture({ expiredLease = false, contextValid = true, receiptT
   };
   const registryLinkageDigest = await taskRegistryLinkageDigest(linkage);
   const expected = { ...expectedBase, registryLinkageDigest };
-  const reservationClaims = !expiredLease ? {
-    v: 1,
-    iss: "platform-admission-directory-signer",
-    aud: "tenant-directory",
-    sub: "service:platform-admission-directory-signer",
-    operation: "reserveRegistryAdmission",
-    tenantId: context.tenantId,
-    projectId: context.projectId,
-    taskId: context.taskId,
-    environment: context.environment,
-    admissionId: expected.admissionId,
-    operationId: context.operationId,
-    outboxId: context.outboxId,
-    attemptNumber: context.attemptNumber,
-    registryOperationDigest: context.registryOperationDigest,
-    registryAcceptanceReceiptDigest: acceptanceReceiptDigest,
-    registryLinkageDigest,
-    claimRequestId: context.claimRequestId,
-    claimPrincipal: context.claimPrincipal,
-    claimGeneration: context.claimGeneration,
-    claimAssertionJti: context.claimAssertionJti,
-    claimLeaseUntil: context.claimLeaseUntil,
-    jti: "reservation-jti-001",
-    iat: now,
-    exp: Math.min(now + 20, Math.floor(context.claimLeaseUntil / 1000)),
-  } : null;
-  const persistedReservationAssertion = reservationClaims
-    ? await createRegistryAdmissionReservationAssertion(reservationPrivate, "reservation-key-01", reservationClaims)
-    : null;
   const requestDigest = await taskAdmissionRequestDigest(expected);
   const schedulerPair = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
   const schedulerPublic = await crypto.subtle.exportKey("jwk", schedulerPair.publicKey);
@@ -214,6 +185,35 @@ async function makeFixture({ expiredLease = false, contextValid = true, receiptT
   delete reservationPublic.alg;
   delete reservationPublic.d;
   const reservationKid = "reservation-key-01";
+  const reservationClaims = !expiredLease ? {
+    v: 1,
+    iss: "platform-admission-directory-signer",
+    aud: "tenant-directory",
+    sub: "service:platform-admission-directory-signer",
+    operation: "reserveRegistryAdmission",
+    tenantId: context.tenantId,
+    projectId: context.projectId,
+    taskId: context.taskId,
+    environment: context.environment,
+    admissionId: expected.admissionId,
+    operationId: context.operationId,
+    outboxId: context.outboxId,
+    attemptNumber: context.attemptNumber,
+    registryOperationDigest: context.registryOperationDigest,
+    registryAcceptanceReceiptDigest: acceptanceReceiptDigest,
+    registryLinkageDigest,
+    claimRequestId: context.claimRequestId,
+    claimPrincipal: context.claimPrincipal,
+    claimGeneration: context.claimGeneration,
+    claimAssertionJti: context.claimAssertionJti,
+    claimLeaseUntil: context.claimLeaseUntil,
+    jti: "reservation-jti-001",
+    iat: now,
+    exp: Math.min(now + 20, Math.floor(context.claimLeaseUntil / 1000)),
+  } : null;
+  const persistedReservationAssertion = reservationClaims
+    ? await createRegistryAdmissionReservationAssertion(reservationPrivate, reservationKid, reservationClaims)
+    : null;
   let contextReads = 0;
   let receiptReads = 0;
   let reservationCalls = 0;

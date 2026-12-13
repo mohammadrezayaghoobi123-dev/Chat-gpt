@@ -3138,6 +3138,7 @@ export class TenantDirectory extends DurableObject {
       projectId: root.project_id,
       taskId: root.task_id,
       operationId,
+      acceptanceId: root.acceptance_id,
       operationType: root.operation_type,
       schedulerNamespace: root.scheduler_namespace,
       scheduledWindow: root.scheduled_window,
@@ -3222,7 +3223,7 @@ export class TenantDirectory extends DurableObject {
       attemptNumber: receipt.attemptNumber,
       eventId: receipt.eventId,
       eventRevision: receipt.eventRevision,
-      acceptanceId: receipt.acceptanceId ?? receipt.eventId,
+      acceptanceId: receipt.acceptanceId,
     };
   }
 

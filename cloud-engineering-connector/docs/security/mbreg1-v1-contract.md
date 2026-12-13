@@ -47,9 +47,9 @@ Each record contains exactly:
 
 ## B-side behavior
 
-`createAuthenticatedRegistryVerifier({ rootPublicKeyRaw, maxSnapshotAgeSeconds, maxClockSkewSeconds })` authenticates and parses a snapshot. Only snapshots produced by that verifier instance are accepted by `resolveAuthenticatedRegistryKey`; caller-constructed objects with `integrityVerified: true` are rejected. The resolver selects exactly one active key matching all four scope dimensions and enforces the key validity interval.
+`createAuthenticatedRegistryVerifier({ rootPublicKeyRaw, maxSnapshotAgeSeconds, maxClockSkewSeconds })` returns a verifier instance with `verifySnapshot`, `resolveKey`, and `verifyMbtg1Signature` methods. The root key is copied into that instance. Its private `WeakSet` binds accepted snapshots to that exact verifier instance; a snapshot verified under a different root/verifier instance, or a caller-constructed object with `integrityVerified: true`, is rejected. `resolveKey` selects exactly one active key matching all four scope dimensions and enforces the key validity interval.
 
-`verifyMbtg1SignatureWithRegistry` resolves the key from that authenticated snapshot and verifies the MBTG1 Ed25519 signature. It does not validate MBTG1 claims, compare them with the authoritative ledger, consume a one-time claim, verify GitHub OIDC, or authorize a workflow.
+`verifyMbtg1Signature` resolves the key from that verifier instance's authenticated snapshot and verifies the MBTG1 Ed25519 signature. It does not validate MBTG1 claims, compare them with the authoritative ledger, consume a one-time claim, verify GitHub OIDC, or authorize a workflow.
 
 ## Explicit limitations
 

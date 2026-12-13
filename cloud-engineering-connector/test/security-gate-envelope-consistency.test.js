@@ -18,6 +18,9 @@ function encodeBytes(value) {
   for (const byte of value) binary += String.fromCharCode(byte);
   return btoa(binary).replaceAll("=", "").replaceAll("+", "-").replaceAll("/", "_");
 }
+function encodeUtf8(value) {
+  return encodeBytes(new TextEncoder().encode(value));
+}
 
 function fixture(overrides = {}) {
   const expected = {
@@ -110,6 +113,51 @@ test("rejects invalid Unicode scalar sequences in canonical JSON strings", () =>
     nonceHash: "a".repeat(64),
     expiresAt: 1_800_000_000_000,
   }), /Unicode/i);
+});
+
+test("accepts canonical ECMAScript number serialization edge cases", () => {
+  const values = [
+    "333333333.3333333",
+    "4.5",
+    "0.002",
+    "1e+30",
+    "0.000001",
+    "1e-7",
+    "100000000000000000000",
+    "1e+21",
+    "0",
+  ];
+  for (const value of values) {
+    const payload = `{"correlation_id":"corr-001","exp":1800000000,"nonce_hash":"${"a".repeat(64)}","z":${value}}`;
+    const envelope = `mbtg1.key-1.${encodeUtf8(payload)}.${encode("x".repeat(64))}`;
+    assert.equal(validateMbtg1LedgerConsistency(envelope, {
+      correlationId: "corr-001",
+      nonceHash: "a".repeat(64),
+      expiresAt: 1_800_000_000_000,
+    }).correlationId, "corr-001", `canonical number rejected: ${value}`);
+  }
+});
+
+test("rejects non-canonical ECMAScript number spellings", () => {
+  const values = [
+    "333333333.33333329",
+    "4.50",
+    "2e-3",
+    "1E30",
+    "1e-6",
+    "1e+20",
+    "1e21",
+    "-0",
+  ];
+  for (const value of values) {
+    const payload = `{"correlation_id":"corr-001","exp":1800000000,"nonce_hash":"${"a".repeat(64)}","z":${value}}`;
+    const envelope = `mbtg1.key-1.${encodeUtf8(payload)}.${encode("x".repeat(64))}`;
+    assert.throws(() => validateMbtg1LedgerConsistency(envelope, {
+      correlationId: "corr-001",
+      nonceHash: "a".repeat(64),
+      expiresAt: 1_800_000_000_000,
+    }), /canonical JSON/i, `non-canonical number accepted: ${value}`);
+  }
 });
 
 test("preserves RFC 8785 UTF-16 code-unit ordering for property names", () => {

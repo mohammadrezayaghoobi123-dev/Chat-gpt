@@ -152,6 +152,16 @@ test("issues a Directory Policy Receipt only after verifying Scheduler proof and
   assert.deepEqual(fixture.getCalls(), { membershipReads: 1, policyReads: 1 });
 });
 
+test("keeps Registry linkage fields out of the base Directory authorize contract", async () => {
+  const fixture = await makeFixture();
+  const response = await post({
+    ...fixture.body,
+    expected: { ...fixture.expected, registryLinkageDigest: "5".repeat(64) },
+  }, fixture.env);
+  assert.equal(response.status, 400);
+  assert.deepEqual(fixture.getCalls(), { membershipReads: 0, policyReads: 0 });
+});
+
 test("rejects a forged Scheduler Assertion before consulting TenantDirectory", async () => {
   const fixture = await makeFixture();
   const last = fixture.body.schedulerAssertion.at(-1);

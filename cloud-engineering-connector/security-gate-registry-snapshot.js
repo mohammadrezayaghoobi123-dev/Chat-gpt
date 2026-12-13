@@ -156,8 +156,10 @@ function concatBytes(...parts) {
 
 /**
  * Creates an MBREG1 verifier pinned to a locally configured root public key.
- * Never pass a request-supplied key here. This verifies snapshot authenticity
- * and freshness only; it does not persist a monotonic revision floor.
+ * Never pass a request-supplied key here. This verifies snapshot authenticity,
+ * freshness, and monotonic revision/equivocation through the injected store.
+ * The injected store must provide durable atomic compare-and-advance; this
+ * verifier instance does not persist the floor itself.
  */
 export function createAuthenticatedRegistryVerifier({
   rootPublicKeyRaw,

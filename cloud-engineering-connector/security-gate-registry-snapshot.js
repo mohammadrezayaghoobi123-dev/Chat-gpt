@@ -12,7 +12,6 @@ const RECORD_FIELDS = [
   "kid", "issuer", "purpose", "audience", "algorithm", "public_key",
   "not_before", "not_after", "status", "record_version",
 ];
-const authenticatedSnapshots = new WeakSet();
 
 function exactKeys(value, expected) {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
@@ -174,8 +173,9 @@ export function createAuthenticatedRegistryVerifier({
     throw new TypeError("maximum clock skew must be a non-negative safe integer.");
   }
   const pinnedRootKey = Uint8Array.from(rootPublicKeyRaw);
+  const authenticatedSnapshots = new WeakSet();
 
-  return async function verifyRegistrySnapshot(envelope, { nowMs = Date.now() } = {}) {
+  async function verifyRegistrySnapshot(envelope, { nowMs = Date.now() } = {}) {
     if (typeof envelope !== "string") throw new TypeError("registry envelope must be text.");
     if (envelope.length === 0 || envelope.length > MAX_ENVELOPE_BYTES ||
         [...envelope].some(character => character.charCodeAt(0) > 0x7f)) {
@@ -237,11 +237,20 @@ export function createAuthenticatedRegistryVerifier({
     });
     authenticatedSnapshots.add(snapshot);
     return snapshot;
-  };
+  }
+
+  return Object.freeze({
+    verifySnapshot: verifyRegistrySnapshot,
+    resolveKey: (snapshot, scope, nowSeconds) =>
+      resolveAuthenticatedRegistryKey(snapshot, scope, nowSeconds, authenticatedSnapshots),
+    verifyMbtg1Signature: (envelope, snapshot, scope, nowSeconds) =>
+      verifyMbtg1SignatureWithRegistry(envelope, snapshot, scope, nowSeconds, authenticatedSnapshots),
+  });
 }
 
-/** Resolve one active, purpose-scoped key from a snapshot verified by this module. */
-export function resolveAuthenticatedRegistryKey(snapshot, { kid, issuer, purpose, audience }, nowSeconds) {
+/** Resolve one active, purpose-scoped key from a snapshot verified by this verifier instance. */
+function resolveAuthenticatedRegistryKey(snapshot, scope, nowSeconds, authenticatedSnapshots) {
+  const { kid, issuer, purpose, audience } = scope ?? {};
   if (!snapshot || !authenticatedSnapshots.has(snapshot)) {
     throw new TypeError("registry snapshot was not authenticated by this verifier.");
   }
@@ -278,7 +287,7 @@ export function resolveAuthenticatedRegistryKey(snapshot, { kid, issuer, purpose
  * authenticated MBREG1 snapshot. Claims, ledger binding, and authorization
  * remain separate checks and are deliberately not asserted here.
  */
-export async function verifyMbtg1SignatureWithRegistry(envelope, snapshot, scope, nowSeconds) {
+async function verifyMbtg1SignatureWithRegistry(envelope, snapshot, scope, nowSeconds, authenticatedSnapshots) {
   if (typeof envelope !== "string") throw new TypeError("MBTG1 envelope must be text.");
   const parts = envelope.split(".");
   if (parts.length !== 4 || parts[0] !== "mbtg1" || !KID.test(parts[1])) {

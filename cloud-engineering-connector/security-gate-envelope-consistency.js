@@ -1,4 +1,4 @@
-const KEY_ID = /^[A-Za-z0-9_-]{1,64}$/;
+const KEY_ID = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const BASE64URL = /^[A-Za-z0-9_-]+$/;
 const HEX_256 = /^[a-f0-9]{64}$/;
 
@@ -64,6 +64,61 @@ function decodeCanonicalBase64Url(segment, label) {
   const encoded = btoa(canonical).replaceAll("=", "").replaceAll("+", "-").replaceAll("/", "_");
   if (encoded !== segment) throw new TypeError(`${label} base64url is not canonical.`);
   return bytes;
+}
+
+const SIGNATURE_DOMAIN = new TextEncoder().encode("MB-SECURITY-GATE-MBTG1\\0");
+
+function concatBytes(...parts) {
+  const total = parts.reduce((sum, part) => sum + part.byteLength, 0);
+  const output = new Uint8Array(total);
+  let offset = 0;
+  for (const part of parts) {
+    output.set(part, offset);
+    offset += part.byteLength;
+  }
+  return output;
+}
+
+/**
+ * Verifies only the Ed25519 signature over the AT-03B mbtg1 signing input.
+ * The caller must obtain publicKeyRaw from a separately trusted, purpose-
+ * scoped registry. This function does not establish key trust or authorize.
+ */
+export async function verifyMbtg1EnvelopeSignature(envelope, publicKeyRaw) {
+  if (typeof envelope !== "string") {
+    throw new TypeError("envelope must be a string.");
+  }
+  const envelopeBytes = new TextEncoder().encode(envelope);
+  if (envelopeBytes.byteLength === 0 || envelopeBytes.byteLength > 24 * 1024) {
+    throw new TypeError("envelope size is outside the allowed bound.");
+  }
+  if (!(publicKeyRaw instanceof Uint8Array) || publicKeyRaw.byteLength !== 32) {
+    throw new TypeError("Ed25519 public key must be exactly 32 raw bytes.");
+  }
+
+  const segments = envelope.split(".");
+  if (segments.length !== 4 || segments[0] !== "mbtg1" || !KEY_ID.test(segments[1])) {
+    throw new TypeError("envelope must use the four-segment mbtg1 format and a canonical kid.");
+  }
+  const payloadBytes = decodeCanonicalBase64Url(segments[2], "payload");
+  if (payloadBytes.byteLength === 0 || payloadBytes.byteLength > 16 * 1024) {
+    throw new TypeError("decoded payload size is outside the allowed bound.");
+  }
+  const signature = decodeCanonicalBase64Url(segments[3], "signature");
+  if (signature.byteLength !== 64) {
+    throw new TypeError("Ed25519 signature must be exactly 64 bytes.");
+  }
+
+  const subtle = globalThis.crypto?.subtle;
+  if (!subtle) throw new Error("WebCrypto SubtleCrypto is unavailable.");
+  const key = await subtle.importKey("raw", publicKeyRaw, { name: "Ed25519" }, false, ["verify"]);
+  const signingInput = concatBytes(
+    SIGNATURE_DOMAIN,
+    new TextEncoder().encode(segments[1]),
+    new Uint8Array([0]),
+    payloadBytes,
+  );
+  return subtle.verify({ name: "Ed25519" }, key, signature, signingInput);
 }
 
 /**

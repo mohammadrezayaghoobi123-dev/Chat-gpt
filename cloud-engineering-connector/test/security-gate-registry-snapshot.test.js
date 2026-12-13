@@ -13,6 +13,10 @@ const vector = JSON.parse(readFileSync(
 ));
 const decode = value => Uint8Array.from(Buffer.from(value, "base64url"));
 const encode = value => Buffer.from(value).toString("base64url");
+const mbtg1Vector = JSON.parse(readFileSync(
+  new URL("../test-vectors/mbtg1-v1-valid-ed25519.json", import.meta.url),
+  "utf8",
+));
 const nowMs = (vector.expected_payload.generated_at + 30) * 1000;
 const rootPublicKeyRaw = decode(vector.root_public_key);
 
@@ -31,27 +35,28 @@ test("authenticates the shared MBREG1 v1 vector and parses its scoped key", asyn
   assert.equal(snapshot.generatedAt, vector.expected_payload.generated_at);
   assert.equal(snapshot.integrityVerified, true);
   assert.equal(snapshot.records.length, 1);
-  assert.equal(snapshot.records[0].kid, vector.expected_payload.records[0].kid);
+  const expectedRecord = vector.expected_payload.records[0];
+  assert.equal(snapshot.records[0].kid, expectedRecord.kid);
   const selected = resolveAuthenticatedRegistryKey(snapshot, {
-    kid: "test-key-v1",
-    issuer: "urn:master-brain:test-issuer",
-    purpose: "security-gate",
-    audience: "master-brain-cloud-connector",
+    kid: expectedRecord.kid,
+    issuer: expectedRecord.issuer,
+    purpose: expectedRecord.purpose,
+    audience: expectedRecord.audience,
   }, Math.floor(nowMs / 1000));
-  assert.equal(selected.algorithm, "Ed25519");
+  assert.equal(selected.algorithm, expectedRecord.algorithm);
   assert.equal(selected.registryRevision, "1");
-  assert.deepEqual(selected.publicKeyRaw, rootPublicKeyRaw);
+  assert.deepEqual(selected.publicKeyRaw, decode(expectedRecord.public_key));
 });
 
 test("verifies MBTG1 using only the key selected from the authenticated registry", async () => {
   const snapshot = await makeVerifier()(vector.envelope, { nowMs });
   const result = await verifyMbtg1SignatureWithRegistry(
-    vector.mbtg1_envelope,
+    mbtg1Vector.envelope,
     snapshot,
     {
-      issuer: "urn:master-brain:test-issuer",
-      purpose: "security-gate",
-      audience: "master-brain-cloud-connector",
+      issuer: mbtg1Vector.expected_claims.iss,
+      purpose: mbtg1Vector.expected_claims.purpose,
+      audience: mbtg1Vector.expected_claims.aud,
     },
     Math.floor(nowMs / 1000),
   );
@@ -135,24 +140,24 @@ test("rejects a caller-constructed snapshot that did not pass this verifier", ()
 test("rejects an incorrect purpose scope", async () => {
   const snapshot = await makeVerifier()(vector.envelope, { nowMs });
   assert.throws(() => resolveAuthenticatedRegistryKey(snapshot, {
-    kid: "test-key-v1",
-    issuer: "urn:master-brain:test-issuer",
+    kid: vector.expected_payload.records[0].kid,
+    issuer: vector.expected_payload.records[0].issuer,
     purpose: "other-purpose",
-    audience: "master-brain-cloud-connector",
+    audience: vector.expected_payload.records[0].audience,
   }, Math.floor(nowMs / 1000)), /unknown or ambiguously scoped/i);
 });
 
 test("rejects a modified MBTG1 signature after registry key resolution", async () => {
   const snapshot = await makeVerifier()(vector.envelope, { nowMs });
-  const parts = vector.mbtg1_envelope.split(".");
+  const parts = mbtg1Vector.envelope.split(".");
   const signature = decode(parts[3]);
   signature[0] ^= 1;
   parts[3] = encode(signature);
   await assert.rejects(
     verifyMbtg1SignatureWithRegistry(parts.join("."), snapshot, {
-      issuer: "urn:master-brain:test-issuer",
-      purpose: "security-gate",
-      audience: "master-brain-cloud-connector",
+      issuer: mbtg1Vector.expected_claims.iss,
+      purpose: mbtg1Vector.expected_claims.purpose,
+      audience: mbtg1Vector.expected_claims.aud,
     }, Math.floor(nowMs / 1000)),
     /signature verification failed/i,
   );

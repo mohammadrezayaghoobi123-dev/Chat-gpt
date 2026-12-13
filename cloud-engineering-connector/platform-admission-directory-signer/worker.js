@@ -26,13 +26,12 @@ function hasExactOwnKeys(value, expectedKeys) {
     expectedKeys.every(key => Object.prototype.hasOwnProperty.call(value, key));
 }
 
-function validateExpected(expected) {
+function validateExpected(expected, { allowRegistryLinkage = false } = {}) {
   const keys = isRecord(expected) ? Object.keys(expected) : [];
-  const baseShape = keys.length === EXPECTED_KEYS.length &&
-    keys.every(key => EXPECTED_KEYS.includes(key));
-  const registryShape = keys.length === EXPECTED_KEYS.length + 1 &&
-    keys.every(key => [...EXPECTED_KEYS, "registryLinkageDigest"].includes(key));
-  if (!baseShape && !registryShape) {
+  const allowedKeys = allowRegistryLinkage
+    ? [...EXPECTED_KEYS, "registryLinkageDigest"]
+    : EXPECTED_KEYS;
+  if (keys.length !== allowedKeys.length || !keys.every(key => allowedKeys.includes(key))) {
     throw new TypeError("Invalid authorization scope.");
   }
   for (const key of ["principalId", "tenantId", "projectId", "taskId", "action", "admissionId"]) {
@@ -327,6 +326,11 @@ function validateRegistryReservationBody(body) {
       typeof body.schedulerAssertion !== "string" ||
       !hasExactKeys(body.expected, REGISTRY_EXPECTED_KEYS)) {
     throw registryFailure(400, "INVALID_REGISTRY_RESERVATION_REQUEST", "Registry reservation request schema is invalid.");
+  }
+  try {
+    validateExpected(body.expected, { allowRegistryLinkage: true });
+  } catch {
+    throw registryFailure(400, "INVALID_REGISTRY_RESERVATION_REQUEST", "Registry reservation task scope is invalid.");
   }
   for (const key of ["principalId", "tenantId", "projectId", "taskId", "action", "admissionId"]) {
     if (typeof body.expected[key] !== "string" || !IDENTIFIER.test(body.expected[key])) {

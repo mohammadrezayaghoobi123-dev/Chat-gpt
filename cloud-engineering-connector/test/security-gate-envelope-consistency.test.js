@@ -98,6 +98,17 @@ test("rejects invalid Unicode scalar sequences in canonical JSON strings", () =>
   }), /Unicode/i);
 });
 
+test("preserves RFC 8785 UTF-16 code-unit ordering for property names", () => {
+  const payload = '{"A":1,"a":2,"correlation_id":"corr-001","exp":1800000000,"nonce_hash":"' + "a".repeat(64) + '"}';
+  const envelope = `mbtg1.key-1.${encode(payload)}.${encode("x".repeat(64))}`;
+  const result = validateMbtg1LedgerConsistency(envelope, {
+    correlationId: "corr-001",
+    nonceHash: "a".repeat(64),
+    expiresAt: 1_800_000_000_000,
+  });
+  assert.equal(result.correlationId, "corr-001");
+});
+
 test("does not claim to verify the Ed25519 signature", () => {
   const { expected, envelope } = fixture();
   assert.equal(validateMbtg1LedgerConsistency(envelope, expected).signatureVerified, false);

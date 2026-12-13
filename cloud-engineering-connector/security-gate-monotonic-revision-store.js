@@ -25,9 +25,15 @@ export class MonotonicRevisionRejectedError extends Error {
   }
 }
 
-export async function acceptMonotonicRevision(store, revision, payloadDigest) {
+export async function acceptMonotonicRevision(store, registryScope, revision, payloadDigest) {
   if (!store || typeof store.acceptRevision !== "function") {
     throw new TypeError("monotonic revision store must implement acceptRevision.");
+  }
+  if (!registryScope || typeof registryScope.registryId !== "string" || !registryScope.registryId ||
+      registryScope.registryId.trim() !== registryScope.registryId || registryScope.registryId.length > 256 ||
+      typeof registryScope.trustDomain !== "string" || !registryScope.trustDomain ||
+      registryScope.trustDomain.trim() !== registryScope.trustDomain || registryScope.trustDomain.length > 256) {
+    throw new TypeError("trusted registry scope requires registryId and trustDomain.");
   }
   if (!Number.isSafeInteger(revision) || revision < 1) {
     throw new TypeError("revision must be a positive safe integer.");
@@ -38,7 +44,12 @@ export async function acceptMonotonicRevision(store, revision, payloadDigest) {
 
   // Atomic compare-and-advance is the backend's responsibility. Never split
   // this into read-then-write operations at the adapter boundary.
-  const result = await store.acceptRevision({ revision, payloadDigest });
+  const result = await store.acceptRevision({
+    registryId: registryScope.registryId,
+    trustDomain: registryScope.trustDomain,
+    revision,
+    payloadDigest,
+  });
   const outcome = result?.outcome;
   if (!OUTCOMES.has(outcome)) {
     throw new TypeError("monotonic revision store returned an invalid outcome.");
@@ -46,5 +57,6 @@ export async function acceptMonotonicRevision(store, revision, payloadDigest) {
   if (!AUTHORIZING_OUTCOMES.has(outcome)) {
     throw new MonotonicRevisionRejectedError(outcome);
   }
-  return Object.freeze({ outcome, revision, payloadDigest });
+  return Object.freeze({ outcome, registryId: registryScope.registryId,
+    trustDomain: registryScope.trustDomain, revision, payloadDigest });
 }

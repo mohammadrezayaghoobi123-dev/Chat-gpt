@@ -292,18 +292,43 @@ function loadRegistryReservationSigningKey(env, nowMs) {
       !/^[A-Za-z0-9_-]{43}$/.test(privateJwk.x ?? "") || !/^[A-Za-z0-9_-]{43}$/.test(privateJwk.d ?? "")) {
     throw registryFailure(503, "REGISTRY_RESERVATION_SIGNER_NOT_CONFIGURED", "Registry reservation private key material is invalid.");
   }
-  for (const keysetName of [
-    "PLATFORM_ADMISSION_DIRECTORY_PRIVATE_KEYS",
-    "PLATFORM_ADMISSION_SCHEDULER_PUBLIC_KEYS",
-  ]) {
+  function requiredKeySet(name, privateRequired) {
+    let keys;
     try {
-      const existingKeys = JSON.parse(env?.[keysetName] ?? "{}");
-      if (isRecord(existingKeys) && Object.values(existingKeys).some(key => key?.x === privateJwk.x)) {
-        throw registryFailure(503, "REGISTRY_RESERVATION_SIGNER_KEY_REUSE", "Registry reservation signing key must be independent from Scheduler and Directory policy keys.");
-      }
-    } catch (error) {
-      if (error?.code === "REGISTRY_RESERVATION_SIGNER_KEY_REUSE") throw error;
+      keys = JSON.parse(env?.[name] ?? "");
+    } catch {
+      throw registryFailure(503, "REGISTRY_RESERVATION_SIGNER_NOT_CONFIGURED", "Registry reservation key-separation configuration is malformed.");
     }
+    const entries = isRecord(keys) ? Object.entries(keys) : [];
+    const expectedKeys = privateRequired
+      ? "crv,d,ext,key_ops,kty,x"
+      : "crv,ext,key_ops,kty,x";
+    const expectedOperation = privateRequired ? "sign" : "verify";
+    const seenPublicMaterial = new Set();
+    if (entries.length < 1 || entries.length > 4 ||
+        entries.some(([kid, jwk]) => {
+          if (!KEY_ID.test(kid) || !isRecord(jwk) ||
+              Object.keys(jwk).sort().join(",") !== expectedKeys ||
+              jwk.kty !== "OKP" || jwk.crv !== "Ed25519" || jwk.ext !== true ||
+              !Array.isArray(jwk.key_ops) || jwk.key_ops.length !== 1 ||
+              jwk.key_ops[0] !== expectedOperation ||
+              !/^[A-Za-z0-9_-]{43}$/.test(jwk.x ?? "") ||
+              (privateRequired && !/^[A-Za-z0-9_-]{43}$/.test(jwk.d ?? "")) ||
+              seenPublicMaterial.has(jwk.x)) return true;
+          seenPublicMaterial.add(jwk.x);
+          return false;
+        })) {
+      throw registryFailure(503, "REGISTRY_RESERVATION_SIGNER_NOT_CONFIGURED", "Registry reservation key-separation keyset is invalid.");
+    }
+    return entries.map(([, jwk]) => jwk);
+  }
+
+  // Both independent trust domains are required inputs. Missing or malformed
+  // keysets must never turn key separation into a skipped check.
+  const directoryPrivateKeys = requiredKeySet("PLATFORM_ADMISSION_DIRECTORY_PRIVATE_KEYS", true);
+  const schedulerPublicKeys = requiredKeySet("PLATFORM_ADMISSION_SCHEDULER_PUBLIC_KEYS", false);
+  if ([...directoryPrivateKeys, ...schedulerPublicKeys].some(key => key.x === privateJwk.x)) {
+    throw registryFailure(503, "REGISTRY_RESERVATION_SIGNER_KEY_REUSE", "Registry reservation signing key must be independent from Scheduler and Directory policy keys.");
   }
   return { activeKid, privateJwk, keysetVersion: Number(env.PLATFORM_ADMISSION_REGISTRY_RESERVATION_KEYSET_VERSION) };
 }

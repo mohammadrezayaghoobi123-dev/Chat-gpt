@@ -172,6 +172,11 @@ async function makeFixture({ expiredLease = false, contextValid = true, receiptT
   ));
   const schedulerAssertion = schedulerInput + "." + encodeBase64Url(schedulerSignature);
 
+  const directoryPair = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
+  const directoryPrivate = await crypto.subtle.exportKey("jwk", directoryPair.privateKey);
+  delete directoryPrivate.alg;
+  const directoryKid = "directory-key-01";
+
   const reservationPair = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
   const reservationPrivate = await crypto.subtle.exportKey("jwk", reservationPair.privateKey);
   const reservationPublic = await crypto.subtle.exportKey("jwk", reservationPair.publicKey);
@@ -254,6 +259,7 @@ async function makeFixture({ expiredLease = false, contextValid = true, receiptT
     TENANT_REGISTRY_ENVIRONMENT: "staging",
     PLATFORM_ADMISSION_SCHEDULER_PUBLIC_KEYS: JSON.stringify({ "scheduler-key-01": schedulerPublic }),
     PLATFORM_ADMISSION_SCHEDULER_KEY_STATUS: JSON.stringify({ "scheduler-key-01": { status: "active" } }),
+    PLATFORM_ADMISSION_DIRECTORY_PRIVATE_KEYS: JSON.stringify({ [directoryKid]: directoryPrivate }),
     PLATFORM_ADMISSION_REGISTRY_RESERVATION_PRIVATE_KEYS: JSON.stringify({ [reservationKid]: reservationPrivate }),
     PLATFORM_ADMISSION_REGISTRY_RESERVATION_ACTIVE_KID: reservationKid,
     PLATFORM_ADMISSION_REGISTRY_RESERVATION_KEY_STATUS: JSON.stringify({ [reservationKid]: { status: "active" } }),
@@ -364,6 +370,41 @@ test("does not report success when the final durable reservation step fails", as
   assert.equal(response.status, 503);
   assert.equal((await response.json()).error.code, "TENANT_DIRECTORY_RESERVATION_UNAVAILABLE");
   assert.equal(fixture.calls().reservationCalls, 1);
+});
+
+test("fails closed when the Directory key-separation keyset is missing or malformed", async () => {
+  for (const value of [undefined, "{", JSON.stringify({ "directory-key-01": {} })]) {
+    const fixture = await makeFixture();
+    const env = { ...fixture.env };
+    if (value === undefined) delete env.PLATFORM_ADMISSION_DIRECTORY_PRIVATE_KEYS;
+    else env.PLATFORM_ADMISSION_DIRECTORY_PRIVATE_KEYS = value;
+    const response = await post(fixture, fixture.body, env);
+    assert.equal(response.status, 503);
+    assert.equal((await response.json()).error.code, "REGISTRY_RESERVATION_SIGNER_NOT_CONFIGURED");
+    assert.equal(fixture.calls().reservationCalls, 0);
+  }
+});
+
+test("fails closed when the Scheduler key-separation keyset is malformed", async () => {
+  const fixture = await makeFixture();
+  const env = { ...fixture.env, PLATFORM_ADMISSION_SCHEDULER_PUBLIC_KEYS: "{" };
+  const response = await post(fixture, fixture.body, env);
+  assert.equal(response.status, 503);
+  assert.equal((await response.json()).error.code, "REGISTRY_RESERVATION_SIGNER_NOT_CONFIGURED");
+  assert.equal(fixture.calls().reservationCalls, 0);
+});
+
+test("rejects reservation signing-key reuse with either Directory or Scheduler key material", async () => {
+  const fixture = await makeFixture();
+  const env = { ...fixture.env };
+  const reservationPrivate = JSON.parse(env.PLATFORM_ADMISSION_REGISTRY_RESERVATION_PRIVATE_KEYS)["reservation-key-01"];
+  env.PLATFORM_ADMISSION_DIRECTORY_PRIVATE_KEYS = JSON.stringify({
+    "directory-key-01": reservationPrivate,
+  });
+  const response = await post(fixture, fixture.body, env);
+  assert.equal(response.status, 503);
+  assert.equal((await response.json()).error.code, "REGISTRY_RESERVATION_SIGNER_KEY_REUSE");
+  assert.equal(fixture.calls().reservationCalls, 0);
 });
 
 test("fails closed when the dedicated reservation signing key is absent", async () => {

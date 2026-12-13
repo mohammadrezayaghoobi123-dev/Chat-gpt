@@ -1,0 +1,145 @@
+/**
+ * MBREG1 primary-plus-independent-witness transaction orchestration.
+ *
+ * Durability, linearizability and transaction uniqueness are contracts of the
+ * injected stores. This module deliberately does not pretend to provide them.
+ * Authorization is returned only after a verified witness checkpoint and a
+ * durable journal transition to BOTH_COMMITTED.
+ */
+const DIGEST = /^[0-9a-f]{64}$/;
+const SCOPE_TEXT = value =>
+  typeof value === "string" && value.length > 0 &&
+  value.length <= 256 && value.trim() === value;
+
+function validateCandidate(candidate) {
+  if (!candidate || candidate.protocol !== "MBREG1") {
+    throw new TypeError("candidate protocol must be MBREG1.");
+  }
+  if (!SCOPE_TEXT(candidate.registryId) || !SCOPE_TEXT(candidate.trustDomain)) {
+    throw new TypeError("candidate requires trusted registryId and trustDomain.");
+  }
+  if (!Number.isSafeInteger(candidate.revision) || candidate.revision < 1) {
+    throw new TypeError("candidate revision must be a positive safe integer.");
+  }
+  if (typeof candidate.payloadDigest !== "string" || !DIGEST.test(candidate.payloadDigest)) {
+    throw new TypeError("candidate payloadDigest must be lowercase SHA-256 hex.");
+  }
+  if (!SCOPE_TEXT(candidate.requestId) || !SCOPE_TEXT(candidate.rootKeyId) ||
+      !SCOPE_TEXT(candidate.policyId)) {
+    throw new TypeError("candidate requires requestId, rootKeyId and policyId.");
+  }
+  if (candidate.predecessorCheckpointDigest !== null &&
+      (typeof candidate.predecessorCheckpointDigest !== "string" ||
+       !DIGEST.test(candidate.predecessorCheckpointDigest))) {
+    throw new TypeError("predecessorCheckpointDigest must be null or lowercase SHA-256 hex.");
+  }
+  if (!Number.isSafeInteger(candidate.predecessorWitnessSequence) ||
+      candidate.predecessorWitnessSequence < 0) {
+    throw new TypeError("predecessorWitnessSequence must be a non-negative safe integer.");
+  }
+  return Object.freeze({
+    protocol: candidate.protocol,
+    registryId: candidate.registryId,
+    trustDomain: candidate.trustDomain,
+    revision: candidate.revision,
+    payloadDigest: candidate.payloadDigest,
+    requestId: candidate.requestId,
+    predecessorCheckpointDigest: candidate.predecessorCheckpointDigest,
+    predecessorWitnessSequence: candidate.predecessorWitnessSequence,
+    rootKeyId: candidate.rootKeyId,
+    policyId: candidate.policyId,
+  });
+}
+
+function requireMethod(value, method, label) {
+  if (!value || typeof value[method] !== "function") {
+    throw new TypeError(`${label} must implement ${method}().`);
+  }
+}
+
+function assertAuthorizingPrimary(result) {
+  const outcome = result?.outcome;
+  if (outcome !== "ACCEPTED" && outcome !== "IDEMPOTENT") {
+    throw new Error(`primary revision was not accepted: ${String(outcome)}.`);
+  }
+}
+
+function assertWitnessOutcome(result) {
+  if (result?.outcome !== "ADVANCED" && result?.outcome !== "IDEMPOTENT") {
+    throw new Error(`witness revision was not accepted: ${String(result?.outcome)}.`);
+  }
+  const checkpoint = result.checkpoint;
+  if (!checkpoint || !Number.isSafeInteger(checkpoint.sequence) ||
+      checkpoint.sequence < 1 || typeof checkpoint.digest !== "string" ||
+      !DIGEST.test(checkpoint.digest)) {
+    throw new TypeError("witness returned a malformed checkpoint.");
+  }
+  return checkpoint;
+}
+
+/**
+ * Journal contract:
+ * - begin(request) atomically creates or retrieves the exact request record.
+ * - markPrimaryCommitted(request) durably records the primary outcome.
+ * - markWitnessPending(request) durably records unresolved witness state.
+ * - markBothCommitted(request, checkpoint) atomically finalizes the exact tuple.
+ * Each method must reject requestId reuse with different candidate bytes.
+ */
+export async function commitMonotonicRevisionWithWitness({
+  candidate: input,
+  primaryStore,
+  witness,
+  journal,
+  verifyCheckpoint,
+}) {
+  const candidate = validateCandidate(input);
+  requireMethod(primaryStore, "acceptRevision", "primaryStore");
+  requireMethod(witness, "compareAndAdvance", "witness");
+  requireMethod(journal, "begin", "journal");
+  requireMethod(journal, "markPrimaryCommitted", "journal");
+  requireMethod(journal, "markWitnessPending", "journal");
+  requireMethod(journal, "markBothCommitted", "journal");
+  if (typeof verifyCheckpoint !== "function") {
+    throw new TypeError("verifyCheckpoint must be a function.");
+  }
+
+  const record = await journal.begin(candidate);
+  if (!record || !["NEW", "PRIMARY_COMMITTED_WITNESS_PENDING", "BOTH_COMMITTED"].includes(record.state)) {
+    throw new Error("journal returned an unknown or unsafe transaction state.");
+  }
+
+  if (record.state === "BOTH_COMMITTED") {
+    if (!record.checkpoint || !(await verifyCheckpoint(record.checkpoint, candidate))) {
+      throw new Error("journaled checkpoint verification failed.");
+    }
+    return Object.freeze({ state: "BOTH_COMMITTED", requestId: candidate.requestId,
+      checkpoint: record.checkpoint });
+  }
+
+  if (record.state === "NEW") {
+    const primaryResult = await primaryStore.acceptRevision(candidate);
+    assertAuthorizingPrimary(primaryResult);
+    await journal.markPrimaryCommitted(candidate);
+  }
+
+  let witnessResult;
+  try {
+    witnessResult = await witness.compareAndAdvance(candidate);
+  } catch (error) {
+    await journal.markWitnessPending(candidate);
+    throw error;
+  }
+
+  const checkpoint = assertWitnessOutcome(witnessResult);
+  if (!(await verifyCheckpoint(checkpoint, candidate))) {
+    await journal.markWitnessPending(candidate);
+    throw new Error("witness checkpoint verification failed.");
+  }
+
+  const finalized = await journal.markBothCommitted(candidate, checkpoint);
+  if (!finalized || finalized.state !== "BOTH_COMMITTED" ||
+      finalized.requestId !== candidate.requestId) {
+    throw new Error("journal did not durably confirm BOTH_COMMITTED for this request.");
+  }
+  return Object.freeze({ state: "BOTH_COMMITTED", requestId: candidate.requestId, checkpoint });
+}

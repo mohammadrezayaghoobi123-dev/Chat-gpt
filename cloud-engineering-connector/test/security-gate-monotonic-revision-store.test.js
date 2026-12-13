@@ -42,7 +42,7 @@ function createMemoryStore() {
 const scopeA = Object.freeze({ registryId: "registry-a", trustDomain: "security-gate" });
 const digestA = "a".repeat(64);
 const digestB = "b".repeat(64);
-const accept = (store, revision, digest) => accept(store, scopeA, revision, digest);
+const accept = (store, revision, digest) => acceptMonotonicRevision(store, scopeA, revision, digest);
 
 test("accepts first revision and advances only to a higher revision", async () => {
   const store = createMemoryStore();
@@ -211,3 +211,16 @@ test("consumes the shared MBREG1 monotonic-store conformance vectors", async () 
   }
 });
 
+
+
+test("isolates identical revisions across registry and trust-domain scopes", async () => {
+  const store = createMemoryStore();
+  const scopeB = Object.freeze({ registryId: "registry-b", trustDomain: "security-gate" });
+  const scopeC = Object.freeze({ registryId: "registry-a", trustDomain: "other-domain" });
+  assert.equal((await acceptMonotonicRevision(store, scopeA, 5, digestA)).outcome, "ACCEPTED");
+  assert.equal((await acceptMonotonicRevision(store, scopeB, 5, digestB)).outcome, "ACCEPTED");
+  assert.equal((await acceptMonotonicRevision(store, scopeC, 5, digestB)).outcome, "ACCEPTED");
+  assert.equal(store.inspect(scopeA).payloadDigest, digestA);
+  assert.equal(store.inspect(scopeB).payloadDigest, digestB);
+  assert.equal(store.inspect(scopeC).payloadDigest, digestB);
+});

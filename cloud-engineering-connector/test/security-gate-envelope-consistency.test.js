@@ -130,7 +130,7 @@ test("verifies the deterministic AT-03B Ed25519 vector with the exact domain-sep
 
 test("rejects a one-byte payload mutation under the deterministic signature", async () => {
   const segments = vector.envelope.split(".");
-  const payload = fromHex(Buffer.from(segments[2].replace(/-/g, "+").replace(/_/g, "/"), "base64").toString("hex"));
+  const payload = Uint8Array.from(Buffer.from(segments[2], "base64url"));
   payload[payload.length - 1] ^= 1;
   segments[2] = encodeBytes(payload);
   assert.equal(await verifyMbtg1EnvelopeSignature(segments.join("."), fromHex(vector.public_key_hex)), false);

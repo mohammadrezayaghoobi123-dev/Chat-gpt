@@ -2,9 +2,9 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Link Ledger execution-start claims to exactly one active, authoritative TenantDirectory Registry operation and make the Registry Outbox claim replay-safe across Durable Object eviction.
+**Goal:** Bind accepted TenantRegistry operations to Task Admission and make the Registry Outbox claim replay-safe across Durable Object eviction.
 
-**Architecture:** TenantDirectory derives the scheduler namespace from its own persisted accepted operation and returns it only when the Task scope has exactly one valid active operation. Ledger uses explicit deployment environment, persists a separate immutable Registry claim intent and exact signed assertion before calling Directory, then verifies and records the Directory's claim event before continuing the existing Execution Start reservation flow.
+**Architecture:** TenantDirectory derives the scheduler namespace from its persisted accepted operation. During Task Admission, Scheduler asks Ledger to create/replay a durable Registry claim intent before the Directory Signer reserves the Registry admission. The resulting canonical linkage digest is then bound through Directory authorization, Platform Admission Grant, Ledger Admission Receipt, and the admitted Outbox event. This is separate from the later Execution Start claim.
 
 **Tech Stack:** Cloudflare Durable Objects, SQLite migrations, JavaScript, Vitest/Cloudflare test runtime, existing HMAC worker assertions and TenantDirectory adapters.
 
@@ -17,90 +17,123 @@
 - Environment must be explicit `staging|production`; never infer or default.
 - Scheduler namespace must come from persisted Directory/Registry evidence, never caller input.
 - Keep Registry claim intent separate from `orchestrator_execution_start_attempts`.
+- Claim intent is created before Task Admission Grant finalization; never wire it into `claimTask`.
 - Preserve exact assertion bytes/JTI on retry; never mint a replacement for a prepared intent.
 - Expired Directory lease requires reconciliation; never auto-increment generation.
-- Preserve all existing Task Admission and Execution Start contracts.
+- No Registry operation means ordinary Task Admission continues; ambiguous or invalid matching evidence is a hard non-success.
 
 ## Review Focus
 
-- No matching operation: claim must stop before any Directory mutation.
-- Multiple matching operations: ambiguity must fail closed, not choose newest.
+- No accepted operation: return explicit `registryRequired=false` and preserve ordinary Task Admission.
+- Multiple operations for one Task: ambiguity must fail closed, not choose newest.
 - Cross-tenant/project/task or environment mismatch: reject before claim.
 - Crash after Directory claim succeeds but before Ledger observes result: retry same request ID and exact assertion bytes.
 - Expired lease or missing/tampered immutable claim event: reconciliation/operator hold; no automatic reclaim.
+- Registry digest substitution between Directory Signer, Platform Admission Signer, and Ledger: reject before Task persistence.
 
 ---
 
-### Task 1: Task-scoped authoritative Directory discovery
+### Task 1: Task-scoped authoritative Directory discovery — complete
 
 **Files:**
 - Modify: `cloud-engineering-connector/identity/tenant-directory.js`
 - Modify: `cloud-engineering-connector/identity/tenant-directory-adapter.js`
 - Test: `cloud-engineering-connector/cloudflare-test/tenant-directory-registry-operation.test.js`
 
-**Interfaces:**
-- Add `discoverUniqueActiveRegistryOperation({ tenantId, projectId, taskId, environment, operationType })`.
-- It must query by the five supplied authoritative scope values, use `LIMIT 2`, and derive `schedulerNamespace` only from the matching persisted root.
-- Return the same verified scope/receipt fields as existing discovery; return not-found for zero rows and ambiguous for two rows. Require outbox state `READY|LEASED` and valid immutable acceptance evidence.
-- Add adapter method `registryAdmissionStore.discoverUniqueActiveOperation(input)`; validate the bound tenant exactly as other adapter methods do.
+**Interface:**
+- `discoverUniqueActiveRegistryOperation({ tenantId, projectId, taskId, environment, operationType })`
+- Adapter: `registryAdmissionStore.discoverUniqueActiveOperation(input)`
 
-- [ ] Write tests for one match returning the persisted namespace without accepting a namespace input, zero matches, two matches, wrong tenant DO name, and terminal/invalid receipt.
-- [ ] Run focused Directory test and record expected RED.
-- [ ] Implement the method and adapter with no fallback or ordering-based winner.
-- [ ] Run focused Directory test and record GREEN.
+**Evidence:**
+- Test-only commit first failed because the RPC method did not exist.
+- Implemented namespace-free `LIMIT 2` discovery, persisted receipt verification, `READY|LEASED` allowlist, and adapter tenant boundary.
+- Cloud Engineering Connector CI run `49133442689` passed on SHA `919b2e90ca57e690abe75e0ebea2deb62ed703c1`.
+- Full History Secret Scan run `49133442709` was still running when this plan was revised.
+- Gitar approved the change; Sonar duplication and Reliability gates remain unresolved.
 
-### Task 2: Durable Ledger Registry Claim Intent
+### Task 2: Durable Ledger Registry Claim Intent for Task Admission
 
 **Files:**
 - Modify: `cloud-engineering-connector/orchestrator-ledger.js`
+- Modify: `cloud-engineering-connector/orchestrator-worker-identity.js`
 - Test: new `cloud-engineering-connector/cloudflare-test/orchestrator-ledger-registry-claim.test.js`
-- Reuse: `cloud-engineering-connector/orchestrator-worker-identity.js` existing `createAgentWorkerAssertion` / `verifyWorkerAssertion`.
 
 **Interfaces:**
+- Add `prepareRegistryClaimForAdmission({ tenantId, projectId, taskId, schedulerAssertion })` on Ledger.
+- Scheduler assertion must be agent-scoped to `orchestrator-scheduler`, operation `prepareRegistryClaimForAdmission`, and exact tenant/project/task.
+- Ledger reads explicit `TENANT_DIRECTORY_ENVIRONMENT`, then calls the Directory adapter's task-scoped discovery.
+- No match returns `{ registryRequired: false }`; invalid/ambiguous evidence returns typed non-success.
+- A unique match creates or reloads one durable claim intent and calls Directory with the persisted exact assertion.
+
+**Schema:**
 - Add additive Ledger schema migration v30 and integrity checks for `orchestrator_registry_claim_attempts`.
-- Persist immutable fields: stable `claim_intent_id`, tenant/project/task, environment, operation type, scheduler namespace, operation/outbox IDs, attempt number, Registry request digest, stable claim request ID, exact assertion token, assertion JTI, lease duration, request digest, and timestamps.
-- One-way state transitions: `PREPARED -> CLAIMED | RECONCILIATION_REQUIRED | REJECTED`; immutable identity/assertion fields; no delete.
-- Unique prepared intent per tenant/project/task/operation/outbox attempt; prevent multiple active claim intents for one execution-start generation.
-- Assertion is minted once using the existing `createAgentWorkerAssertion` with operation `claimRegistryOperationOutbox`, principal `orchestrator-ledger`, role `agent`, exact scope, environment, claim request ID, request digest, and lease duration. Persist token and extracted JTI before the RPC.
+- No foreign key to `orchestrator_tasks`: this intent is prepared before Task creation.
+- Persist immutable tenant/project/task/environment/operation type/namespace/operation/outbox/attempt/request digest, stable claim request ID, exact assertion token/JTI, lease duration, request digest, and timestamps.
+- One-way states: `PREPARED -> CLAIMED | RECONCILIATION_REQUIRED | REJECTED`; immutable identity/assertion fields; no delete.
+- Unique prepared intent per tenant/project/task/operation/outbox attempt.
+- Use existing `createAgentWorkerAssertion` / `verifyWorkerAssertion` with operation `claimRegistryOperationOutbox`; persist token/JTI before RPC.
 
-- [ ] Write tests that prove a PREPARED intent survives eviction and that the stored token/JTI is byte-identical on reload.
-- [ ] Run focused Ledger test and record expected RED.
-- [ ] Implement migration, table guards, and narrow intent prepare/load/transition helpers.
-- [ ] Run focused Ledger test and record GREEN.
+- [ ] Write tests for no-operation non-required path, exact discovery-to-claim scope, and durable PREPARED intent.
+- [ ] Observe RED on the focused Ledger test.
+- [ ] Implement migration, integrity checks, and prepare/load/transition helpers.
+- [ ] Add crash-after-Directory-success eviction test proving exact same assertion/JTI replay.
+- [ ] Add changed-JTI, cross-scope, expired-lease, duplicate-concurrent, missing-event, and ambiguous-operation tests.
+- [ ] Run focused tests and observe GREEN.
 
-### Task 3: Wire Registry claim into Ledger execution start
+### Task 3: Directory Signer Registry digest preparation and reservation verification
 
 **Files:**
-- Modify: `cloud-engineering-connector/orchestrator-ledger.js`
-- Test: `cloud-engineering-connector/cloudflare-test/orchestrator-ledger-registry-claim.test.js`
-- Reuse: `cloud-engineering-connector/identity/tenant-directory-adapter.js`
+- Modify: `cloud-engineering-connector/platform-admission-directory-signer/worker.js`
+- Modify: `cloud-engineering-connector/cloudflare-test/platform-admission-directory-signer-registry.test.js`
+- Reuse: `cloud-engineering-connector/identity/registry-admission-reservation-assertion.js`
 
 **Interfaces:**
-- At the existing `claimTask` boundary, after immutable Task/Admission/Lease preflight and before `reserveExecutionStart`, read `TENANT_DIRECTORY_ENVIRONMENT`; reject missing/unsupported values.
-- Discover exactly one active `execution_start` Registry operation by tenant/project/task/environment. The returned `schedulerNamespace` and operation/outbox/attempt/digest are authoritative.
-- Persist or reload the stable Registry claim intent before calling `claimOutbox`.
-- Call Directory with exact original assertion, `claimRequestId`, request digest, environment, attempt, operation/outbox IDs, and bounded lease.
-- Verify Directory result against intent including claim generation, JTI, lease expiry, principal, event ID and scope. On replay, independently read the immutable claim context/event and require exact equality.
-- Continue to the existing Execution Start reservation only after Registry claim is confirmed. No matching Registry operation is an explicit fail-closed result, not an implicit legacy bypass.
+- Add an internal read-only preparation route that accepts Task Admission scope plus exact Ledger claim operation/outbox/attempt/digest and returns the recomputed `registryLinkageDigest` after validating the live Directory claim context and TenantRegistry acceptance receipt.
+- Keep the existing reservation route as the commit step: it re-reads all evidence, verifies Scheduler's signed assertion binds the returned digest, then persists the Directory reservation.
+- Extend Directory authorization to accept the Registry admission scope and digest, verify the persisted reservation context/assertion, and bind the digest into the Directory receipt.
+- Do not trust a digest supplied by Scheduler without recomputing it from authoritative Directory/Registry evidence.
 
-- [ ] Add positive-path and no-operation fail-closed tests.
-- [ ] Add crash-after-Directory-success test: evict Ledger before response persistence, retry, and prove Directory returns exact replay with unchanged generation/JTI.
-- [ ] Add changed-JTI, cross-scope, expired-lease, duplicate-concurrent, missing-event and ambiguous-operation tests.
-- [ ] Run focused tests and record RED before implementation.
-- [ ] Implement only the minimum Ledger orchestration needed for these tests.
-- [ ] Run focused tests and record GREEN.
+- [ ] Add RED tests for read-only digest preparation and rejection of altered operation/outbox/JTI/generation/receipt.
+- [ ] Implement read-only preparation and reservation revalidation.
+- [ ] Add tests for persisted reservation replay and mismatched digest.
+- [ ] Run focused tests GREEN.
 
-### Task 4: Full regression and exact-head evidence
+### Task 4: Propagate Registry linkage through Scheduler, Platform Admission, and Ledger
 
-**Files:** No new production files.
+**Files:**
+- Modify: `cloud-engineering-connector/platform-admission-scheduler/worker.js`
+- Modify: `cloud-engineering-connector/orchestrator-admission.js`
+- Modify: `cloud-engineering-connector/platform-admission-signer/worker.js`
+- Modify: `cloud-engineering-connector/orchestrator-ledger.js`
+- Tests: Scheduler, Platform Admission Signer, and Ledger admission test suites.
+
+**Interfaces and behavior:**
+- Scheduler `processIntent` asks Ledger to prepare/replay Registry claim before Directory Signer reservation.
+- If `registryRequired=false`, retain current ordinary Task Admission path.
+- If Registry claim is present, obtain the canonical digest from Directory Signer preparation; bind it into Scheduler assertion and reservation request.
+- Directory authorization and Platform Admission Grant must both bind the same digest.
+- `taskAdmissionRequestDigest` includes the optional digest when present.
+- Ledger `createTask` recomputes the digest from the verified Grant, stores it in the immutable Admission Receipt, and includes it in `task.admitted` evidence. A changed/missing digest on replay is a conflict, not a silent downgrade.
+
+- [ ] Add end-to-end RED tests for optional non-Registry Task and Registry-linked Task.
+- [ ] Add digest substitution tests at Directory Signer, Platform Admission Signer, and Ledger.
+- [ ] Implement the minimal Scheduler/Signer/Ledger propagation.
+- [ ] Run focused suites GREEN.
+
+### Task 5: Full regression and exact-head evidence
 
 - [ ] Run the complete Cloud Engineering Connector test suite.
 - [ ] Run typecheck/build/lint/audit scripts defined by the package.
-- [ ] Push/commit only to this PR branch and capture exact head SHA.
+- [ ] Capture exact branch head SHA.
 - [ ] Re-run PR CI, Full History Secret Scan, Gitar review, and SonarQube on that exact SHA.
-- [ ] Inspect Sonar issue-level Reliability finding; fix it or leave it explicitly unresolved.
+- [ ] Inspect Sonar issue-level Reliability finding and duplication locations; fix them or leave them explicitly unresolved.
 - [ ] Keep PR Draft/Open/Unmerged and do not deploy.
+
+## Rulings
+
+- **Ruling 1:** Registry claim belongs before Task Admission Grant finalization, not inside `claimTask`. The Directory Signer reservation is explicitly `task.create` and binds to the Admission ID; putting claim at execution start would be too late to bind the digest into the Grant/Admission Receipt. Cost if wrong: Task Admission could be authorized without the Registry proof it claims to require.
+- **Ruling 2:** No accepted Registry operation means `registryRequired=false` and preserves ordinary Task Admission; a present but ambiguous or invalid operation is a hard hold. The current public Scheduler intent has no registry-required flag and ordinary Task Admission must remain compatible. Cost if wrong: treating all Tasks as Registry-required would block unrelated work; treating invalid evidence as absent would permit a downgrade.
 
 ## Execution
 
-Execute natively in this session, one task at a time, with a focused red-green cycle and a commit per coherent task. Stop on any test setup error, unexpected schema state, branch race, or evidence mismatch; do not weaken assertions to obtain green.
+Execute natively in this session, one task at a time, with focused red-green cycles and a commit per coherent task. Stop on any test setup error, unexpected schema state, branch race, or evidence mismatch; do not weaken assertions to obtain green.

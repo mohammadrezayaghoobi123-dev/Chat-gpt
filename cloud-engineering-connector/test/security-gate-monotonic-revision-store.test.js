@@ -91,6 +91,25 @@ test("concurrent candidates linearize to one floor without regression", async ()
   assert.equal(store.inspect().revision, 7);
 });
 
+test("snapshots a backend outcome once before deciding authorization", async () => {
+  let reads = 0;
+  const store = {
+    async acceptRevision() {
+      const result = {};
+      Object.defineProperty(result, "outcome", {
+        get() {
+          reads += 1;
+          return reads === 1 ? "ACCEPTED" : "ROLLBACK_REJECTED";
+        },
+      });
+      return result;
+    },
+  };
+  const result = await acceptMonotonicRevision(store, 1, digestA);
+  assert.equal(result.outcome, "ACCEPTED");
+  assert.equal(reads, 1);
+});
+
 test("storage errors propagate and fail closed", async () => {
   const failure = new Error("storage unavailable");
   const store = { acceptRevision: async () => { throw failure; } };

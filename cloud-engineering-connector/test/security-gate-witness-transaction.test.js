@@ -1,0 +1,91 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { commitMonotonicRevisionWithWitness } from "../security-gate-witness-transaction.js";
+
+const candidate = Object.freeze({
+  protocol: "MBREG1",
+  registryId: "registry-a",
+  trustDomain: "security-gate",
+  revision: 7,
+  payloadDigest: "a".repeat(64),
+  requestId: "req-0007",
+  predecessorCheckpointDigest: "b".repeat(64),
+  predecessorWitnessSequence: 6,
+  rootKeyId: "root-2026",
+  policyId: "policy-v1",
+});
+
+function harness(overrides = {}) {
+  const calls = [];
+  const journal = {
+    async begin(request) { calls.push(["begin", request.requestId]); return { state: "NEW" }; },
+    async markPrimaryCommitted(request) { calls.push(["primary", request.requestId]); },
+    async markBothCommitted(request, checkpoint) {
+      calls.push(["both", checkpoint.sequence]);
+      return { state: "BOTH_COMMITTED", requestId: request.requestId };
+    },
+    async markWitnessPending(request) { calls.push(["pending", request.requestId]); },
+  };
+  const primaryStore = {
+    async acceptRevision(request) {
+      calls.push(["primary-store", request.revision]);
+      return { outcome: "ACCEPTED" };
+    },
+  };
+  const witness = {
+    async compareAndAdvance(request) {
+      calls.push(["witness", request.requestId]);
+      return { outcome: "ADVANCED", checkpoint: { sequence: 7, digest: "c".repeat(64) } };
+    },
+  };
+  return {
+    calls,
+    deps: {
+      candidate,
+      journal,
+      primaryStore,
+      witness,
+      verifyCheckpoint: async (checkpoint, request) =>
+        checkpoint.sequence === request.revision && checkpoint.digest === "c".repeat(64),
+      ...overrides,
+    },
+  };
+}
+
+test("authorizes only after primary and independently verified witness commits", async () => {
+  const h = harness();
+  const result = await commitMonotonicRevisionWithWitness(h.deps);
+  assert.equal(result.state, "BOTH_COMMITTED");
+  assert.deepEqual(h.calls.map(call => call[0]), [
+    "begin", "primary-store", "primary", "witness", "both",
+  ]);
+});
+
+test("fails closed when the witness is unavailable after primary commit", async () => {
+  const h = harness({ witness: { compareAndAdvance: async () => { throw new Error("witness offline"); } } });
+  await assert.rejects(commitMonotonicRevisionWithWitness(h.deps), /witness offline/);
+  assert.ok(h.calls.some(call => call[0] === "primary"));
+  assert.ok(h.calls.some(call => call[0] === "pending"));
+  assert.ok(!h.calls.some(call => call[0] === "both"));
+});
+
+test("rejects a checkpoint that does not match the candidate", async () => {
+  const h = harness({ verifyCheckpoint: async () => false });
+  await assert.rejects(commitMonotonicRevisionWithWitness(h.deps), /checkpoint verification failed/);
+  assert.ok(!h.calls.some(call => call[0] === "both"));
+});
+
+test("requires a transaction journal and independent witness", async () => {
+  const h = harness({ journal: undefined });
+  await assert.rejects(commitMonotonicRevisionWithWitness(h.deps), /journal/);
+  const w = harness({ witness: undefined });
+  await assert.rejects(commitMonotonicRevisionWithWitness(w.deps), /witness/);
+});
+
+test("does not authorize a superseded witness request", async () => {
+  const h = harness({
+    witness: { compareAndAdvance: async () => ({ outcome: "SUPERSEDED" }) },
+  });
+  await assert.rejects(commitMonotonicRevisionWithWitness(h.deps), /SUPERSEDED/);
+  assert.ok(!h.calls.some(call => call[0] === "both"));
+});

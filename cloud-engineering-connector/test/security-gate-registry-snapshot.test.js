@@ -153,6 +153,14 @@ test("does not accept a snapshot authenticated by a different verifier instance"
   }, Math.floor(nowMs / 1000)), /not authenticated/i);
 });
 
+test("accepts an exact idempotent replay through the injected store", async () => {
+  const verifier = makeVerifier();
+  const first = await verifier.verifySnapshot(vector.envelope, { nowMs });
+  const second = await verifier.verifySnapshot(vector.envelope, { nowMs });
+  assert.equal(first.revision, second.revision);
+  assert.equal(second.integrityVerified, true);
+});
+
 test("requires a monotonic revision store", () => {
   assert.throws(() => createAuthenticatedRegistryVerifier({
     rootPublicKeyRaw,

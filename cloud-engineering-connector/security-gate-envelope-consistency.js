@@ -66,7 +66,7 @@ function decodeCanonicalBase64Url(segment, label) {
   return bytes;
 }
 
-const SIGNATURE_DOMAIN = new TextEncoder().encode("MB-SECURITY-GATE-MBTG1\\0");
+const SIGNATURE_DOMAIN = new TextEncoder().encode("MB-SECURITY-GATE-MBTG1\0");
 
 function concatBytes(...parts) {
   const total = parts.reduce((sum, part) => sum + part.byteLength, 0);

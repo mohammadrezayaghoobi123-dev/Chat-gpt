@@ -1225,3 +1225,80 @@ describe("TenantDirectory Registry Outbox service-owned claim contract", () => {
   });
 
 });
+
+
+describe("TenantDirectory task-scoped Registry discovery", () => {
+  it("derives the scheduler namespace from the single authoritative accepted operation", async () => {
+    const tenantId = "tenant-registry-task-discovery";
+    const { stub, keyPair } = await prepareDirectory(tenantId);
+    const prepared = await makeRegistryPermit({
+      keyPair, tenantId, schedulerNamespace: "scheduler-authoritative",
+    });
+    await stub.acceptRegistryOperation({
+      permit: prepared.permit,
+      operationPayload: prepared.operationPayload,
+    });
+
+    const discovered = await stub.discoverUniqueActiveRegistryOperation({
+      tenantId,
+      projectId: prepared.projectId,
+      taskId: prepared.taskId,
+      environment: "staging",
+      operationType: "execution_start",
+    });
+
+    expect(discovered).toMatchObject({
+      found: true,
+      valid: true,
+      tenantId,
+      projectId: prepared.projectId,
+      taskId: prepared.taskId,
+      environment: "staging",
+      operationType: "execution_start",
+      schedulerNamespace: "scheduler-authoritative",
+      operationId: prepared.operationId,
+      requestDigest: prepared.requestDigest,
+      outboxState: "READY",
+    });
+  });
+
+  it("fails closed when no operation or more than one namespace matches the Task", async () => {
+    const tenantId = "tenant-registry-task-discovery-ambiguous";
+    const { stub, keyPair } = await prepareDirectory(tenantId);
+    const absent = await stub.discoverUniqueActiveRegistryOperation({
+      tenantId,
+      projectId: "project-registry-001",
+      taskId: "task-registry-001",
+      environment: "staging",
+      operationType: "execution_start",
+    });
+    expect(absent).toMatchObject({
+      found: false,
+      valid: false,
+      reason: "DIRECTORY_ACTIVE_OPERATION_NOT_FOUND",
+    });
+
+    const first = await makeRegistryPermit({
+      keyPair, tenantId, schedulerNamespace: "scheduler-a", scheduledWindow: "window-a",
+    });
+    const second = await makeRegistryPermit({
+      keyPair, tenantId, schedulerNamespace: "scheduler-b", scheduledWindow: "window-b",
+    });
+    await stub.acceptRegistryOperation({ permit: first.permit, operationPayload: first.operationPayload });
+    await stub.acceptRegistryOperation({ permit: second.permit, operationPayload: second.operationPayload });
+
+    const ambiguous = await stub.discoverUniqueActiveRegistryOperation({
+      tenantId,
+      projectId: first.projectId,
+      taskId: first.taskId,
+      environment: "staging",
+      operationType: "execution_start",
+    });
+    expect(ambiguous).toMatchObject({
+      found: false,
+      valid: false,
+      ambiguous: true,
+      reason: "DIRECTORY_ACTIVE_OPERATION_AMBIGUOUS",
+    });
+  });
+});

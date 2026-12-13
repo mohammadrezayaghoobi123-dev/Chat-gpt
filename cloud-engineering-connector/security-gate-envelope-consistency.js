@@ -132,8 +132,10 @@ export function validateMbtg1LedgerConsistency(envelope, expected) {
   if (!expected || typeof expected !== "object" || Array.isArray(expected)) {
     throw new TypeError("expected ledger fields are required.");
   }
-  if (typeof expected.correlationId !== "string" || expected.correlationId.length === 0) {
-    throw new TypeError("expected correlationId is required.");
+  if (typeof expected.correlationId !== "string" || expected.correlationId.length === 0 ||
+      expected.correlationId.length > 128 || expected.correlationId.trim() !== expected.correlationId ||
+      /[\\u0000-\\u001f\\u007f]/.test(expected.correlationId)) {
+    throw new TypeError("expected correlationId must be a non-empty bounded identifier.");
   }
   if (typeof expected.nonceHash !== "string" || !HEX_256.test(expected.nonceHash)) {
     throw new TypeError("expected nonceHash must be 64 lowercase hexadecimal characters.");
@@ -149,6 +151,9 @@ export function validateMbtg1LedgerConsistency(envelope, expected) {
   const signature = decodeCanonicalBase64Url(segments[3], "signature");
   if (signature.byteLength !== 64) throw new TypeError("Ed25519 signature must be exactly 64 bytes.");
   const bytes = decodeCanonicalBase64Url(segments[2], "payload");
+  if (bytes.byteLength === 0 || bytes.byteLength > 16 * 1024) {
+    throw new TypeError("decoded payload size is outside the allowed bound.");
+  }
   let payloadText;
   try {
     payloadText = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
@@ -169,6 +174,8 @@ export function validateMbtg1LedgerConsistency(envelope, expected) {
     throw new TypeError("payload must use canonical JSON without duplicate keys.");
   }
   if (typeof payload.correlation_id !== "string" || payload.correlation_id.length === 0 ||
+      payload.correlation_id.length > 128 || payload.correlation_id.trim() !== payload.correlation_id ||
+      /[\\u0000-\\u001f\\u007f]/.test(payload.correlation_id) ||
       payload.correlation_id !== expected.correlationId) {
     throw new TypeError("envelope correlation_id does not match the durable ledger row.");
   }

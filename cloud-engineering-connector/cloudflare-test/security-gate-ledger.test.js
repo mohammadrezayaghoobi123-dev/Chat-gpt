@@ -196,7 +196,7 @@ describe("SecurityGateLedger admission and one-time claim", () => {
     await expect(ledger.issueRequest(requestInput({
       requestId: "request-003",
       deliveryId: "delivery-003",
-      nonce: "a".repeat(64),
+      nonceHash: "a".repeat(64),
       correlationId: "correlation-003",
       eventId: "outbox-003",
     }))).resolves.toEqual({ accepted: false, reason: "DUPLICATE_NONCE" });
@@ -224,7 +224,7 @@ describe("SecurityGateLedger admission and one-time claim", () => {
     const ledger = ledgerFor("security-gate-nonce-canonicality");
     await runInDurableObject(ledger, async instance => {
       await expect(Promise.resolve().then(() => instance.issueRequest(requestInput({
-        nonce: "g".repeat(64),
+        nonceHash: "g".repeat(64),
       })))).rejects.toThrow(/nonce/i);
       expect(instance.ctx.storage.sql
         .exec("SELECT COUNT(*) AS count FROM security_gate_requests")
@@ -255,7 +255,7 @@ describe("SecurityGateLedger admission and one-time claim", () => {
     await ledger.issueRequest(requestInput({ expiresAt: Date.now() + 100 }));
     await new Promise(resolve => setTimeout(resolve, 150));
     await expect(ledger.claimRequest({
-      nonce: "a".repeat(64), correlationId: "correlation-001", runId: "run-expired", runAttempt: 1,
+      nonceHash: "a".repeat(64), correlationId: "correlation-001", runId: "run-expired", runAttempt: 1,
     })).resolves.toEqual({ claimed: false, reason: "STALE" });
     await runInDurableObject(ledger, async instance => {
       expect(instance.ctx.storage.sql
@@ -379,7 +379,7 @@ describe("SecurityGateLedger admission and one-time claim", () => {
     expect(lease).toMatchObject({ leased: true, leaseGeneration: 1 });
 
     await expect(ledger.claimRequest({
-      nonce: input.nonce,
+      nonceHash: input.nonceHash,
       correlationId: input.correlationId,
       runId: "run-claim-race",
       runAttempt: 1,
@@ -519,8 +519,8 @@ describe("SecurityGateLedger admission and one-time claim", () => {
     const ledger = ledgerFor("security-gate-competing-claims");
     await ledger.issueRequest(requestInput());
     const results = await Promise.all([
-      ledger.claimRequest({ nonce: "a".repeat(64), correlationId: "correlation-001", runId: "run-100", runAttempt: 1 }),
-      ledger.claimRequest({ nonce: "a".repeat(64), correlationId: "correlation-001", runId: "run-200", runAttempt: 1 }),
+      ledger.claimRequest({ nonceHash: "a".repeat(64), correlationId: "correlation-001", runId: "run-100", runAttempt: 1 }),
+      ledger.claimRequest({ nonceHash: "a".repeat(64), correlationId: "correlation-001", runId: "run-200", runAttempt: 1 }),
     ]);
     expect(results.filter(result => result.claimed)).toHaveLength(1);
     expect(results.filter(result => result.reason === "REPLAY")).toHaveLength(1);
@@ -530,13 +530,13 @@ describe("SecurityGateLedger admission and one-time claim", () => {
     const ledger = ledgerFor("security-gate-claim-idempotency");
     await ledger.issueRequest(requestInput());
     const first = await ledger.claimRequest({
-      nonce: "a".repeat(64), correlationId: "correlation-001", runId: "run-300", runAttempt: 1,
+      nonceHash: "a".repeat(64), correlationId: "correlation-001", runId: "run-300", runAttempt: 1,
     });
     const retry = await ledger.claimRequest({
-      nonce: "a".repeat(64), correlationId: "correlation-001", runId: "run-300", runAttempt: 1,
+      nonceHash: "a".repeat(64), correlationId: "correlation-001", runId: "run-300", runAttempt: 1,
     });
     const changedAttempt = await ledger.claimRequest({
-      nonce: "a".repeat(64), correlationId: "correlation-001", runId: "run-300", runAttempt: 2,
+      nonceHash: "a".repeat(64), correlationId: "correlation-001", runId: "run-300", runAttempt: 2,
     });
     expect(first).toMatchObject({ claimed: true, idempotent: false });
     expect(retry).toMatchObject({ claimed: true, idempotent: true });
@@ -547,10 +547,10 @@ describe("SecurityGateLedger admission and one-time claim", () => {
     const ledger = ledgerFor("security-gate-claim-binding");
     await ledger.issueRequest(requestInput());
     await expect(ledger.claimRequest({
-      nonce: "a".repeat(64), correlationId: "correlation-other", runId: "run-400", runAttempt: 1,
+      nonceHash: "a".repeat(64), correlationId: "correlation-other", runId: "run-400", runAttempt: 1,
     })).resolves.toEqual({ claimed: false, reason: "CLAIM_BINDING_MISMATCH" });
     await expect(ledger.claimRequest({
-      nonce: "a".repeat(64), correlationId: "correlation-001", runId: "run-400", runAttempt: 1,
+      nonceHash: "a".repeat(64), correlationId: "correlation-001", runId: "run-400", runAttempt: 1,
     })).resolves.toMatchObject({ claimed: true, idempotent: false });
   });
 });

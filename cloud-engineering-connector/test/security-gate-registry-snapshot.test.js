@@ -39,6 +39,8 @@ function makeVerifier(overrides = {}) {
   return createAuthenticatedRegistryVerifier({
     rootPublicKeyRaw,
     revisionStore: createMemoryRevisionStore(),
+    registryId: "registry-a",
+    trustDomain: "security-gate",
     maxSnapshotAgeSeconds: 300,
     maxClockSkewSeconds: 60,
     ...overrides,
@@ -227,7 +229,7 @@ test("passes the exact authenticated revision and SHA-256 payload digest to the 
   await verifier.verifySnapshot(vector.envelope, { nowMs });
   const payload = decode(vector.envelope.split(".")[2]);
   const digest = Buffer.from(await crypto.subtle.digest("SHA-256", payload)).toString("hex");
-  assert.deepEqual(received, { revision: 1, payloadDigest: digest });
+  assert.deepEqual(received, { registryId: "registry-a", trustDomain: "security-gate", revision: 1, payloadDigest: digest });
 });
 
 test("rejects a caller-constructed snapshot that did not pass this verifier", () => {

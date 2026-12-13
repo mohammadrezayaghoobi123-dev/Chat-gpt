@@ -1,9 +1,10 @@
 import { env } from "cloudflare:workers";
-import { runInDurableObject } from "cloudflare:test";
-import { describe, expect, it } from "vitest";
+import { evictDurableObject, runInDurableObject } from "cloudflare:test";
+import { describe, expect, it, vi } from "vitest";
 import { canonicalJson, sha256Canonical } from "../orchestrator-protocol.js";
 import { createAgentWorkerAssertion } from "../orchestrator-worker-identity.js";
 import { createTenantDirectoryAdapters } from "../identity/tenant-directory-adapter.js";
+import { TenantDirectory } from "../identity/tenant-directory.js";
 
 const keyId = "registryA";
 const policyRevision = 7;
@@ -1341,5 +1342,100 @@ describe("TenantDirectory Registry adapter task-scoped discovery", () => {
       environment: "staging",
       operationType: "execution_start",
     })).rejects.toMatchObject({ code: "TENANT_DIRECTORY_SCOPE_MISMATCH" });
+  });
+});
+
+
+describe("OrchestratorLedger pre-admission Registry claim intent", () => {
+  it("reuses the exact persisted claim assertion after Directory succeeds but Ledger loses the response", async () => {
+    const tenantId = "tenant-ledger-registry-claim-replay";
+    const projectId = "project-ledger-registry-claim";
+    const taskId = "task-ledger-registry-claim";
+    const workerKeySet = JSON.stringify({ workerA: "a".repeat(64) });
+    const { stub: directory, keyPair } = await prepareDirectory(tenantId);
+    const prepared = await makeRegistryPermit({
+      keyPair, tenantId, projectId, taskId,
+      schedulerNamespace: "scheduler-ledger-claim",
+      permitId: "trp-ledger-claim", permitJti: "trp-ledger-claim-jti",
+    });
+    await directory.acceptRegistryOperation({
+      permit: prepared.permit,
+      operationPayload: prepared.operationPayload,
+    });
+
+    const ledger = env.ORCHESTRATOR_LEDGER.get(
+      env.ORCHESTRATOR_LEDGER.idFromName("ledger-" + tenantId),
+    );
+    await runInDurableObject(ledger, instance => {
+      instance.env.TENANT_DIRECTORY_ENVIRONMENT = "staging";
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = workerKeySet;
+      instance.env.LEDGER_WORKER_ASSERTION_ACTIVE_KID = "workerA";
+    });
+    const schedulerAssertion = await createAgentWorkerAssertion(workerKeySet, "workerA", {
+      subject: "orchestrator-scheduler",
+      operation: "prepareRegistryClaimForAdmission",
+      tenantId,
+      projectId,
+      taskId,
+      nowMs: Date.now(),
+    });
+
+    const originalClaim = TenantDirectory.prototype.claimRegistryOperationOutbox;
+    const intercept = vi.spyOn(TenantDirectory.prototype, "claimRegistryOperationOutbox")
+      .mockImplementation(async function (input) {
+        await originalClaim.call(this, input);
+        throw new Error("simulated lost response after Directory commit");
+      });
+    const first = await ledger.prepareRegistryClaimForAdmission({
+      tenantId, projectId, taskId, schedulerAssertion,
+    });
+    intercept.mockRestore();
+
+    expect(first).toMatchObject({
+      registryRequired: true,
+      claimed: false,
+      reason: "REGISTRY_CLAIM_AUTHORITY_UNAVAILABLE",
+    });
+    const preparedIntent = await runInDurableObject(ledger, instance =>
+      instance.ctx.storage.sql.exec(
+        "SELECT status, claim_request_id, claim_assertion, claim_assertion_jti " +
+        "FROM orchestrator_registry_claim_attempts WHERE tenant_id=? AND project_id=? AND task_id=?",
+        tenantId, projectId, taskId,
+      ).toArray()[0],
+    );
+    expect(preparedIntent).toMatchObject({ status: "PREPARED" });
+    expect(preparedIntent.claim_assertion).toMatch(/^v2\./);
+    expect(preparedIntent.claim_assertion_jti).toMatch(/^jti-/);
+    const exactAssertion = preparedIntent.claim_assertion;
+    const exactJti = preparedIntent.claim_assertion_jti;
+    const exactRequestId = preparedIntent.claim_request_id;
+
+    await evictDurableObject(ledger);
+    const replay = await ledger.prepareRegistryClaimForAdmission({
+      tenantId, projectId, taskId, schedulerAssertion,
+    });
+    expect(replay).toMatchObject({
+      registryRequired: true,
+      claimed: true,
+      replay: true,
+      claimRequestId: exactRequestId,
+      claimAssertionJti: exactJti,
+      claimGeneration: 1,
+    });
+    const claimedIntent = await runInDurableObject(ledger, instance =>
+      instance.ctx.storage.sql.exec(
+        "SELECT status, claim_request_id, claim_assertion, claim_assertion_jti, claim_generation, claim_event_id " +
+        "FROM orchestrator_registry_claim_attempts WHERE tenant_id=? AND project_id=? AND task_id=?",
+        tenantId, projectId, taskId,
+      ).toArray()[0],
+    );
+    expect(claimedIntent).toMatchObject({
+      status: "CLAIMED",
+      claim_request_id: exactRequestId,
+      claim_assertion: exactAssertion,
+      claim_assertion_jti: exactJti,
+      claim_generation: 1,
+    });
+    expect(claimedIntent.claim_event_id).toBeTruthy();
   });
 });

@@ -177,8 +177,7 @@ export function createAuthenticatedRegistryVerifier({
 
   return async function verifyRegistrySnapshot(envelope, { nowMs = Date.now() } = {}) {
     if (typeof envelope !== "string") throw new TypeError("registry envelope must be text.");
-    const envelopeBytes = new TextEncoder().encode(envelope);
-    if (envelopeBytes.length === 0 || envelopeBytes.length > MAX_ENVELOPE_BYTES ||
+    if (envelope.length === 0 || envelope.length > MAX_ENVELOPE_BYTES ||
         [...envelope].some(character => character.charCodeAt(0) > 0x7f)) {
       throw new TypeError("registry envelope is outside its ASCII size bound.");
     }

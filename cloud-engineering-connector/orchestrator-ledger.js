@@ -2159,6 +2159,16 @@ export class OrchestratorLedger extends DurableObject {
       "orchestrator_registry_claim_attempts",
     ].every(name => tableNames.has(name));
     const reconciliationIndexOk = hasExpectedReconciliationIndex(this.ctx.storage.sql);
+    const registryClaimTriggers = sql.exec(
+      "SELECT name FROM sqlite_master WHERE type='trigger' AND name IN (" +
+      "'orchestrator_registry_claim_attempts_transition_guard','orchestrator_registry_claim_attempts_no_delete')",
+    ).toArray();
+    const registryClaimIndexes = sql.exec(
+      "SELECT name FROM sqlite_master WHERE type='index' AND name='orchestrator_registry_claim_attempts_by_task'",
+    ).toArray();
+    const registryClaimIntentIntegrity =
+      tableNames.has("orchestrator_registry_claim_attempts") &&
+      registryClaimTriggers.length === 2 && registryClaimIndexes.length === 1;
     const admissionKeysetIntegrity =
       hasExpectedAdmissionKeysetTable(sql) && hasExpectedAdmissionKeysetTriggers(sql);
     const membershipFenceTriggers = sql.exec(
@@ -2201,7 +2211,7 @@ export class OrchestratorLedger extends DurableObject {
     ].every(column => completionReceiptColumns.has(column));
     return {
       ok: Number(result.ok) === 1 && requiredTablesOk && reconciliationIndexOk &&
-        admissionKeysetIntegrity && completionReviewChallengeNonce && completionReviewReceipts &&
+        registryClaimIntentIntegrity && admissionKeysetIntegrity && completionReviewChallengeNonce && completionReviewReceipts &&
         membershipFenceIntegrity && leaseRenewalReceiptIntegrity &&
         provisionalCompletionAuthorizationIntegrity && reviewerProvenanceIntegrity,
       schemaVersion: 30,
@@ -2220,6 +2230,7 @@ export class OrchestratorLedger extends DurableObject {
         reconciliationIndex: reconciliationIndexOk,
         admissionKeysetIntegrity,
         registryClaimIntentStorage: tableNames.has("orchestrator_registry_claim_attempts"),
+        registryClaimIntentIntegrity,
       },
     };
   }
@@ -4605,6 +4616,28 @@ export class OrchestratorLedger extends DurableObject {
     }
 
     if (existing.status === "CLAIMED") {
+      let replayContext;
+      try {
+        replayContext = await directoryAdapters.registryAdmissionStore.getReservationContext({
+          tenantId, environment, operationId: discovery.operationId,
+          attemptNumber: discovery.attemptNumber, outboxId: discovery.outboxId,
+          requestDigest: discovery.requestDigest,
+        });
+      } catch {
+        return { registryRequired: true, claimed: false, reason: "REGISTRY_CLAIM_AUTHORITY_UNAVAILABLE" };
+      }
+      if (replayContext?.found !== true || replayContext?.valid !== true ||
+          replayContext.claimRequestId !== existing.claim_request_id ||
+          replayContext.claimAssertionJti !== existing.claim_assertion_jti ||
+          replayContext.claimGeneration !== existing.claim_generation ||
+          replayContext.claimEventId !== existing.claim_event_id ||
+          replayContext.claimLeaseUntil !== existing.lease_until ||
+          replayContext.tenantId !== tenantId || replayContext.projectId !== projectId ||
+          replayContext.taskId !== taskId || replayContext.environment !== environment ||
+          replayContext.operationId !== discovery.operationId || replayContext.outboxId !== discovery.outboxId ||
+          replayContext.registryOperationDigest !== discovery.requestDigest) {
+        return { registryRequired: true, claimed: false, reason: "REGISTRY_CLAIM_RECONCILIATION_REQUIRED" };
+      }
       return {
         registryRequired: true, claimed: true, replay: true,
         claimRequestId: existing.claim_request_id,
@@ -4664,7 +4697,13 @@ export class OrchestratorLedger extends DurableObject {
           typeof claim.claimEventId !== "string" || claim.claimEventId.length < 1 ||
           !Number.isSafeInteger(claim.leaseUntil) || claim.leaseUntil <= Date.now() ||
           claim.deliveryState !== "LEASED") {
-        return { registryRequired: true, claimed: false, reason: claim?.reason ?? "REGISTRY_CLAIM_RESPONSE_INVALID" };
+        const reason = claim?.reason ?? "REGISTRY_CLAIM_RESPONSE_INVALID";
+        this.ctx.storage.transactionSync(() => sql.exec(
+          "UPDATE orchestrator_registry_claim_attempts SET status='RECONCILIATION_REQUIRED', terminal_reason=?, updated_at=? " +
+          "WHERE claim_request_id=? AND status='PREPARED'",
+          reason, Date.now(), claimRequestId,
+        ));
+        return { registryRequired: true, claimed: false, reason };
       }
       context = await directoryAdapters.registryAdmissionStore.getReservationContext({
         tenantId, environment, operationId: discovery.operationId,

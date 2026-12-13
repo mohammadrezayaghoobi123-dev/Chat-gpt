@@ -17,6 +17,15 @@ function assertWellFormedUnicode(value) {
   }
 }
 
+function compareJcsPropertyNames(left, right) {
+  const sharedLength = Math.min(left.length, right.length);
+  for (let index = 0; index < sharedLength; index += 1) {
+    const difference = left.charCodeAt(index) - right.charCodeAt(index);
+    if (difference !== 0) return difference;
+  }
+  return left.length - right.length;
+}
+
 function canonicalJson(value) {
   if (value === null || typeof value === "boolean") return JSON.stringify(value);
   if (typeof value === "string") {
@@ -29,7 +38,7 @@ function canonicalJson(value) {
   }
   if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
   if (typeof value === "object") {
-    const keys = Object.keys(value).sort();
+    // RFC 8785 orders property names by UTF-16 code units; localeCompare is locale-sensitive and non-compliant.\n    const keys = Object.keys(value).sort(compareJcsPropertyNames);
     for (const key of keys) assertWellFormedUnicode(key);
     return `{${keys.map(key => `${JSON.stringify(key)}:${canonicalJson(value[key])}`).join(",")}}`;
   }

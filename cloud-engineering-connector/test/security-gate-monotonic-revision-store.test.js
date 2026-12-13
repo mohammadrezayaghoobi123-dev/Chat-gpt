@@ -213,7 +213,7 @@ test("consumes the shared MBREG1 monotonic-store conformance vectors", async () 
     const finalState = store.inspect();
     assert.deepEqual(
       finalState && { revision: finalState.revision, payloadDigest: finalState.payloadDigest },
-      { revision: 9, payloadDigest: digestB },
+      fixture.concurrencyRequirement.requiredFinalState,
       `linearization ${index}`,
     );
   }

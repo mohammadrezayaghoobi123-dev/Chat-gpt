@@ -1,0 +1,91 @@
+const KEY_ID = /^[A-Za-z0-9_-]{1,64}$/;
+const BASE64URL = /^[A-Za-z0-9_-]+$/;
+const HEX_256 = /^[a-f0-9]{64}$/;
+
+function canonicalJson(value) {
+  if (value === null || typeof value === "boolean" || typeof value === "string") {
+    return JSON.stringify(value);
+  }
+  if (typeof value === "number") {
+    if (!Number.isFinite(value)) throw new TypeError("payload contains a non-finite number.");
+    return JSON.stringify(value);
+  }
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
+  if (typeof value === "object") {
+    const keys = Object.keys(value).sort();
+    return `{${keys.map(key => `${JSON.stringify(key)}:${canonicalJson(value[key])}`).join(",")}}`;
+  }
+  throw new TypeError("payload contains an unsupported JSON value.");
+}
+
+function decodeCanonicalBase64Url(segment) {
+  if (typeof segment !== "string" || !BASE64URL.test(segment) || segment.length % 4 === 1) {
+    throw new TypeError("payload must use canonical unpadded base64url.");
+  }
+  const base64 = segment.replace(/-/g, "+").replace(/_/g, "/");
+  const padded = base64 + "=".repeat((4 - base64.length % 4) % 4);
+  let binary;
+  try {
+    binary = atob(padded);
+  } catch {
+    throw new TypeError("payload base64url is malformed.");
+  }
+  const bytes = Uint8Array.from(binary, character => character.charCodeAt(0));
+  let canonical = "";
+  for (const byte of bytes) canonical += String.fromCharCode(byte);
+  const encoded = btoa(canonical).replace(/=/g, "").replace(/\+/g, "-").replace(/\//g, "_");
+  if (encoded !== segment) throw new TypeError("payload base64url is not canonical.");
+  return bytes;
+}
+
+/**
+ * Checks consistency between the signed mbtg1 payload and the durable
+ * Security Gate admission fields. This is NOT signature verification.
+ */
+export function validateMbtg1LedgerConsistency(envelope, expected) {
+  if (typeof envelope !== "string" || new TextEncoder().encode(envelope).byteLength > 24 * 1024) {
+    throw new TypeError("envelope must be a string no larger than 24 KiB.");
+  }
+  if (!expected || typeof expected !== "object") throw new TypeError("expected ledger fields are required.");
+  const segments = envelope.split(".");
+  if (segments.length !== 4 || segments[0] !== "mbtg1" || !KEY_ID.test(segments[1]) ||
+      !BASE64URL.test(segments[3])) {
+    throw new TypeError("envelope must use the four-segment mbtg1 format.");
+  }
+  const bytes = decodeCanonicalBase64Url(segments[2]);
+  let payloadText;
+  try {
+    payloadText = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch {
+    throw new TypeError("payload must be valid UTF-8.");
+  }
+  let payload;
+  try {
+    payload = JSON.parse(payloadText);
+  } catch {
+    throw new TypeError("payload must be valid JSON.");
+  }
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+    throw new TypeError("payload must be a JSON object.");
+  }
+  if (canonicalJson(payload) !== payloadText) {
+    throw new TypeError("payload must be RFC 8785-compatible canonical JSON without duplicate keys.");
+  }
+  if (payload.correlation_id !== expected.correlationId) {
+    throw new TypeError("envelope correlation_id does not match the durable ledger row.");
+  }
+  if (payload.nonce_hash !== expected.nonceHash || !HEX_256.test(payload.nonce_hash ?? "")) {
+    throw new TypeError("envelope nonce_hash does not match the durable ledger row.");
+  }
+  if (!Number.isSafeInteger(payload.exp) || payload.exp * 1000 !== expected.expiresAt) {
+    throw new TypeError("envelope exp does not match the durable ledger expiry.");
+  }
+  return Object.freeze({
+    keyId: segments[1],
+    correlationId: payload.correlation_id,
+    nonceHash: payload.nonce_hash,
+    expiresAt: payload.exp * 1000,
+    signaturePresent: true,
+    signatureVerified: false,
+  });
+}

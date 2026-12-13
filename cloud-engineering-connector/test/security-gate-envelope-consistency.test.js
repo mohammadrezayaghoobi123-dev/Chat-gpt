@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { validateMbtg1LedgerConsistency } from "../security-gate-envelope-consistency.js";
 
 function encode(value) {
-  return btoa(value).replace(/=/g, "").replace(/\+/g, "-").replace(/\//g, "_");
+  return btoa(value).replace(/=/g, "").replace(/\\+/g, "-").replace(/\\//g, "_");
 }
 function fixture(overrides = {}) {
   const expected = {
@@ -12,8 +12,8 @@ function fixture(overrides = {}) {
   };
   const payload = {
     correlation_id: expected.correlationId,
-    nonce_hash: expected.nonceHash,
     exp: expected.expiresAt / 1000,
+    nonce_hash: expected.nonceHash,
     ...overrides,
   };
   const bytes = JSON.stringify(payload);
@@ -49,7 +49,7 @@ describe("mbtg1 durable-ledger consistency preflight", () => {
   });
 
   it("rejects duplicate JSON keys and non-canonical payload bytes", () => {
-    const duplicate = '{"correlation_id":"corr-001","correlation_id":"corr-001","nonce_hash":"'+ "a".repeat(64) +'","exp":1800000000}';
+    const duplicate = '{"correlation_id":"corr-001","correlation_id":"corr-001","exp":1800000000,"nonce_hash":"' + "a".repeat(64) + '"}';
     const envelope = `mbtg1.key-1.${encode(duplicate)}.${encode("x".repeat(64))}`;
     expect(() => validateMbtg1LedgerConsistency(envelope, fixture().expected)).toThrow(/canonical JSON/i);
   });
@@ -57,7 +57,25 @@ describe("mbtg1 durable-ledger consistency preflight", () => {
   it("rejects malformed transport and invalid base64url", () => {
     const { expected } = fixture();
     expect(() => validateMbtg1LedgerConsistency("mbtg1.key.payload.sig.extra", expected)).toThrow(/four-segment/i);
-    expect(() => validateMbtg1LedgerConsistency("mbtg1.key.%%%." + encode("x".repeat(64)), expected)).toThrow(/base64url/i);
+    expect(() => validateMbtg1LedgerConsistency("mbtg1.key.%%%. " + encode("x".repeat(64)), expected)).toThrow(/base64url/i);
+  });
+
+  it("rejects an omitted expected correlation ID even when the payload also omits it", () => {
+    const payload = JSON.stringify({ exp: 1_800_000_000, nonce_hash: "a".repeat(64) });
+    const envelope = `mbtg1.key-1.${encode(payload)}.${encode("x".repeat(64))}`;
+    expect(() => validateMbtg1LedgerConsistency(envelope, {
+      nonceHash: "a".repeat(64),
+      expiresAt: 1_800_000_000_000,
+    })).toThrow(/correlationId/i);
+  });
+
+  it("rejects an empty expected correlation ID", () => {
+    const { envelope } = fixture({ correlation_id: "" });
+    expect(() => validateMbtg1LedgerConsistency(envelope, {
+      correlationId: "",
+      nonceHash: "a".repeat(64),
+      expiresAt: 1_800_000_000_000,
+    })).toThrow(/correlationId/i);
   });
 
   it("does not claim to verify the Ed25519 signature", () => {

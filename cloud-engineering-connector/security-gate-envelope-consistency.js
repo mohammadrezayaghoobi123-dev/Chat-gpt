@@ -134,7 +134,7 @@ export function validateMbtg1LedgerConsistency(envelope, expected) {
   }
   if (typeof expected.correlationId !== "string" || expected.correlationId.length === 0 ||
       expected.correlationId.length > 128 || expected.correlationId.trim() !== expected.correlationId ||
-      /[\\u0000-\\u001f\\u007f]/.test(expected.correlationId)) {
+      /[\u0000-\u001f\u007f]/.test(expected.correlationId)) {
     throw new TypeError("expected correlationId must be a non-empty bounded identifier.");
   }
   if (typeof expected.nonceHash !== "string" || !HEX_256.test(expected.nonceHash)) {
@@ -175,7 +175,7 @@ export function validateMbtg1LedgerConsistency(envelope, expected) {
   }
   if (typeof payload.correlation_id !== "string" || payload.correlation_id.length === 0 ||
       payload.correlation_id.length > 128 || payload.correlation_id.trim() !== payload.correlation_id ||
-      /[\\u0000-\\u001f\\u007f]/.test(payload.correlation_id) ||
+      /[\u0000-\u001f\u007f]/.test(payload.correlation_id) ||
       payload.correlation_id !== expected.correlationId) {
     throw new TypeError("envelope correlation_id does not match the durable ledger row.");
   }

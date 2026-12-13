@@ -57,7 +57,7 @@ describe("mbtg1 durable-ledger consistency preflight", () => {
   it("rejects malformed transport and invalid base64url", () => {
     const { expected } = fixture();
     expect(() => validateMbtg1LedgerConsistency("mbtg1.key.payload.sig.extra", expected)).toThrow(/four-segment/i);
-    expect(() => validateMbtg1LedgerConsistency("mbtg1.key.%%%. " + encode("x".repeat(64)), expected)).toThrow(/base64url/i);
+    expect(() => validateMbtg1LedgerConsistency("mbtg1.key.%%%." + encode("x".repeat(64)), expected)).toThrow(/base64url/i);
   });
 
   it("rejects an omitted expected correlation ID even when the payload also omits it", () => {

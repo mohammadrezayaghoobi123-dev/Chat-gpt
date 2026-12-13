@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { validateMbtg1LedgerConsistency } from "../security-gate-envelope-consistency.js";
 
 function encode(value) {
-  return btoa(value).replace(/=/g, "").replace(/\\+/g, "-").replace(/\\//g, "_");
+  return btoa(value).replaceAll("=", "").replaceAll("+", "-").replaceAll("/", "_");
 }
 function fixture(overrides = {}) {
   const expected = {
@@ -76,6 +76,25 @@ describe("mbtg1 durable-ledger consistency preflight", () => {
       nonceHash: "a".repeat(64),
       expiresAt: 1_800_000_000_000,
     })).toThrow(/correlationId/i);
+  });
+
+  it("rejects non-positive or unsafe expected ledger expiries", () => {
+    const { envelope } = fixture({ exp: 0 });
+    expect(() => validateMbtg1LedgerConsistency(envelope, {
+      correlationId: "corr-001",
+      nonceHash: "a".repeat(64),
+      expiresAt: 0,
+    })).toThrow(/expiresAt/i);
+  });
+
+  it("rejects invalid Unicode scalar sequences in canonical JSON strings", () => {
+    const payload = '{"correlation_id":"corr-001","exp":1800000000,"nonce_hash":"' + "a".repeat(64) + '","z":"\\ud800"}';
+    const envelope = `mbtg1.key-1.${encode(payload)}.${encode("x".repeat(64))}`;
+    expect(() => validateMbtg1LedgerConsistency(envelope, {
+      correlationId: "corr-001",
+      nonceHash: "a".repeat(64),
+      expiresAt: 1_800_000_000_000,
+    })).toThrow(/Unicode/i);
   });
 
   it("does not claim to verify the Ed25519 signature", () => {

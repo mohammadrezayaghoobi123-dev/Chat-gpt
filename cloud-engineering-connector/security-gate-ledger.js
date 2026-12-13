@@ -24,6 +24,8 @@ function requireIdentifier(value, field) {
   return value;
 }
 
+// The trusted B admission layer generates a random nonce, hashes it, and passes
+// only the digest here. This ledger must never persist or accept the raw nonce.
 function requireNonceHash(value) {
   if (typeof value !== "string" || !NONCE.test(value)) {
     throw new TypeError("nonceHash must be a SHA-256 digest encoded as 64 lowercase hexadecimal characters.");
@@ -195,6 +197,8 @@ export class SecurityGateLedger extends DurableObject {
     }
     const requestId = requireIdentifier(input.requestId, "requestId");
     const deliveryId = requireIdentifier(input.deliveryId, "deliveryId");
+    // The caller must sign an envelope containing this nonceHash, never the raw nonce.
+    // This class checks transport shape/digest only; it does not verify the Ed25519 signer.
     if (Object.prototype.hasOwnProperty.call(input, "nonce")) throw new TypeError("raw nonce is forbidden; supply nonceHash only.");
     const nonceHash = requireNonceHash(input.nonceHash);
     const correlationId = requireIdentifier(input.correlationId, "correlationId");
@@ -287,6 +291,8 @@ export class SecurityGateLedger extends DurableObject {
     if (!input || typeof input !== "object" || Array.isArray(input)) {
       throw new TypeError("claim input must be an object.");
     }
+    // This is an internal one-time ledger primitive, not an authentication endpoint.
+    // The B caller must verify the GitHub OIDC identity before invoking it.
     if (Object.prototype.hasOwnProperty.call(input, "nonce")) throw new TypeError("raw nonce is forbidden; supply nonceHash only.");
     const nonceHash = requireNonceHash(input.nonceHash);
     const correlationId = requireIdentifier(input.correlationId, "correlationId");

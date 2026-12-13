@@ -3,6 +3,7 @@ import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { canonicalJson, sha256Canonical } from "../orchestrator-protocol.js";
 import { createAgentWorkerAssertion } from "../orchestrator-worker-identity.js";
+import { createTenantDirectoryAdapters } from "../identity/tenant-directory-adapter.js";
 
 const keyId = "registryA";
 const policyRevision = 7;
@@ -1302,5 +1303,43 @@ describe("TenantDirectory task-scoped Registry discovery", () => {
       ambiguous: true,
       reason: "DIRECTORY_ACTIVE_OPERATION_AMBIGUOUS",
     });
+  });
+});
+
+
+describe("TenantDirectory Registry adapter task-scoped discovery", () => {
+  it("exposes authoritative discovery while enforcing its selected-tenant boundary", async () => {
+    const tenantId = "tenant-registry-adapter-discovery";
+    const { keyPair } = await prepareDirectory(tenantId);
+    const prepared = await makeRegistryPermit({
+      keyPair, tenantId, schedulerNamespace: "scheduler-from-directory",
+      permitId: "trp-permit-adapter", permitJti: "trp-jti-adapter",
+    });
+    const stub = env.TENANT_DIRECTORY.get(env.TENANT_DIRECTORY.idFromName(tenantId));
+    await stub.acceptRegistryOperation({
+      permit: prepared.permit,
+      operationPayload: prepared.operationPayload,
+    });
+    const adapter = createTenantDirectoryAdapters(env.TENANT_DIRECTORY, tenantId);
+    const result = await adapter.registryAdmissionStore.discoverUniqueActiveOperation({
+      tenantId,
+      projectId: prepared.projectId,
+      taskId: prepared.taskId,
+      environment: "staging",
+      operationType: "execution_start",
+    });
+    expect(result).toMatchObject({
+      found: true,
+      valid: true,
+      schedulerNamespace: "scheduler-from-directory",
+      operationId: prepared.operationId,
+    });
+    await expect(adapter.registryAdmissionStore.discoverUniqueActiveOperation({
+      tenantId: "tenant-registry-substituted",
+      projectId: prepared.projectId,
+      taskId: prepared.taskId,
+      environment: "staging",
+      operationType: "execution_start",
+    })).rejects.toMatchObject({ code: "TENANT_DIRECTORY_SCOPE_MISMATCH" });
   });
 });

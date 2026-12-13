@@ -106,7 +106,7 @@ test("rejects dotted kid values because dot is the envelope delimiter", async ()
   const originalPayload = new TextDecoder().decode(decode(parts[2]));
   const canonical = originalPayload.replace('"test-ed25519-v1"', '"test.key"');
   parts[2] = encode(new TextEncoder().encode(canonical));
-  await assert.rejects(makeVerifier()(parts.join("."), { nowMs }), /kid syntax/i);
+  await assert.rejects(makeVerifier().verifySnapshot(parts.join("."), { nowMs }), /kid syntax/i);
 });
 
 test("rejects a revision segment that differs from the signed payload", async () => {
@@ -131,6 +131,22 @@ test("rejects stale and excessively future-dated snapshots", async () => {
     futureVerifier.verifySnapshot(vector.envelope, { nowMs: (vector.expected_payload.generated_at - 10) * 1000 }),
     /future-dated/i,
   );
+});
+
+test("does not accept a snapshot authenticated by a different verifier instance", async () => {
+  const verifierA = makeVerifier();
+  const snapshot = await verifierA.verifySnapshot(vector.envelope, { nowMs });
+  const verifierB = createAuthenticatedRegistryVerifier({
+    rootPublicKeyRaw: new Uint8Array(32).fill(7),
+    maxSnapshotAgeSeconds: 300,
+    maxClockSkewSeconds: 60,
+  });
+  assert.throws(() => verifierB.resolveKey(snapshot, {
+    kid: vector.expected_payload.records[0].kid,
+    issuer: vector.expected_payload.records[0].issuer,
+    purpose: vector.expected_payload.records[0].purpose,
+    audience: vector.expected_payload.records[0].audience,
+  }, Math.floor(nowMs / 1000)), /not authenticated/i);
 });
 
 test("rejects a caller-constructed snapshot that did not pass this verifier", () => {

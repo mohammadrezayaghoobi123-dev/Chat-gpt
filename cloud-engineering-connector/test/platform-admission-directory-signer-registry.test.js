@@ -124,6 +124,7 @@ async function makeFixture({ expiredLease = false, contextValid = true, receiptT
     claimAssertionJti: "registry-claim-jti-001",
     claimLeaseUntil: leaseUntil,
     claimEventId: "registry-claim-event-001",
+    reservation: { found: false },
   };
   const linkage = {
     linkageVersion: 1,
@@ -288,6 +289,7 @@ async function makeFixture({ expiredLease = false, contextValid = true, receiptT
     },
     expected,
     calls: () => ({ contextReads, receiptReads, reservationCalls }),
+    context: () => context,
     captured: () => capturedReservation,
     acceptanceReceiptDigest,
     registryLinkageDigest,
@@ -329,6 +331,32 @@ test("keeps exact reservation replay idempotent while reissuing a short-lived as
   assert.equal(replay.status, 201);
   assert.equal((await replay.json()).replay, true);
   assert.equal(fixture.calls().reservationCalls, 2);
+});
+
+test("rejects a malformed persisted Directory reservation context before reading Registry state", async () => {
+  const fixture = await makeFixture();
+  const context = fixture.context();
+  context.reservation = {
+    found: true,
+    admissionId: fixture.expected.admissionId,
+    registryLinkageDigest: "b".repeat(64),
+    registryOperationDigest: REGISTRY_OPERATION_DIGEST,
+    registryAcceptanceReceiptDigest: "c".repeat(64),
+    claimRequestId: "registry-claim-request-001",
+    claimPrincipal: "orchestrator-ledger",
+    claimGeneration: 3,
+    claimAssertionJti: "registry-claim-jti-001",
+    claimLeaseUntil: Date.now() + 60_000,
+    reservationAssertionJti: "reservation-jti-001",
+    reservationKeyId: "reservation-key-01",
+    reservationAssertion: "not-a-valid-assertion",
+    reservedAt: Date.now(),
+    unexpected: true,
+  };
+  const response = await post(fixture);
+  assert.equal(response.status, 409);
+  assert.equal((await response.json()).error.code, "TENANT_DIRECTORY_CLAIM_CONTEXT_INVALID");
+  assert.deepEqual(fixture.calls(), { contextReads: 1, receiptReads: 0, reservationCalls: 0 });
 });
 
 test("rejects a forged or altered TenantRegistry acceptance receipt before reservation", async () => {

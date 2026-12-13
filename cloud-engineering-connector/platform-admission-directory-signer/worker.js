@@ -201,10 +201,16 @@ async function authorizeAndSign(body, env) {
 
 const REGISTRY_EXPECTED_KEYS = Object.freeze([...EXPECTED_KEYS, "registryLinkageDigest"]);
 const REGISTRY_ADMISSION_KEYS = Object.freeze(["attemptNumber", "operationId", "outboxId", "requestDigest"]);
+const REGISTRY_RESERVATION_CONTEXT_KEYS = Object.freeze([
+  "admissionId", "claimAssertionJti", "claimGeneration", "claimLeaseUntil", "claimPrincipal",
+  "claimRequestId", "found", "registryAcceptanceReceiptDigest", "registryLinkageDigest",
+  "registryOperationDigest", "reservationAssertion", "reservationAssertionJti", "reservationKeyId",
+  "reservedAt",
+]);
 const REGISTRY_CONTEXT_KEYS = Object.freeze([
   "attemptNumber", "claimAssertionJti", "claimEventId", "claimGeneration", "claimLeaseUntil",
   "claimPrincipal", "claimRequestId", "environment", "found", "operationId", "operationType",
-  "outboxId", "projectId", "registryOperationDigest", "scheduledWindow", "schedulerNamespace",
+  "outboxId", "projectId", "registryOperationDigest", "reservation", "scheduledWindow", "schedulerNamespace",
   "taskId", "tenantId", "valid",
 ]);
 const REGISTRY_RECEIPT_KEYS = Object.freeze([
@@ -222,6 +228,27 @@ const CHANGE_RECEIPT_KEYS = Object.freeze(["changeId", "createdAt", "eventId", "
 function hasExactKeys(value, keys) {
   return isRecord(value) && Object.keys(value).length === keys.length &&
     Object.keys(value).every(key => keys.includes(key));
+}
+
+function validRegistryReservationContext(reservation, context) {
+  if (!isRecord(reservation)) return false;
+  if (reservation.found === false) return hasExactKeys(reservation, ["found"]);
+  if (reservation.found !== true || !hasExactKeys(reservation, REGISTRY_RESERVATION_CONTEXT_KEYS)) return false;
+  return IDENTIFIER.test(reservation.admissionId ?? "") &&
+    SHA256.test(reservation.registryLinkageDigest ?? "") &&
+    reservation.registryOperationDigest === context.registryOperationDigest &&
+    SHA256.test(reservation.registryAcceptanceReceiptDigest ?? "") &&
+    reservation.claimRequestId === context.claimRequestId &&
+    reservation.claimPrincipal === context.claimPrincipal &&
+    reservation.claimGeneration === context.claimGeneration &&
+    reservation.claimAssertionJti === context.claimAssertionJti &&
+    reservation.claimLeaseUntil === context.claimLeaseUntil &&
+    IDENTIFIER.test(reservation.reservationAssertionJti ?? "") &&
+    KEY_ID.test(reservation.reservationKeyId ?? "") &&
+    typeof reservation.reservationAssertion === "string" &&
+    reservation.reservationAssertion.length > 0 &&
+    reservation.reservationAssertion.length <= 4096 &&
+    Number.isSafeInteger(reservation.reservedAt) && reservation.reservedAt > 0;
 }
 function registryFailure(status, code, message) {
   return Object.assign(new Error(message), { status, code });
@@ -414,6 +441,7 @@ async function reserveRegistryAdmission(body, env) {
     throw registryFailure(503, "TENANT_DIRECTORY_CONTEXT_UNAVAILABLE", "TenantDirectory claim context could not be read.");
   }
   if (!hasExactKeys(context, REGISTRY_CONTEXT_KEYS) || context.found !== true || context.valid !== true ||
+      !validRegistryReservationContext(context.reservation, context) ||
       context.tenantId !== expected.tenantId || context.environment !== environment ||
       context.operationId !== requested.operationId || context.outboxId !== requested.outboxId ||
       context.attemptNumber !== requested.attemptNumber || context.registryOperationDigest !== requested.requestDigest ||

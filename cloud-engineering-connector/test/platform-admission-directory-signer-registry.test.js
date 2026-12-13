@@ -230,6 +230,7 @@ async function makeFixture({ expiredLease = false, contextValid = true, receiptT
   let receiptReads = 0;
   let reservationCalls = 0;
   let capturedReservation = null;
+  let expectedDirectoryOutboxId = OUTBOX_ID;
 
   const directoryStub = {
     async getRegistryAdmissionReservationContext(input) {
@@ -238,7 +239,7 @@ async function makeFixture({ expiredLease = false, contextValid = true, receiptT
         attemptNumber: 1,
         environment: "staging",
         operationId: OPERATION_ID,
-        outboxId: OUTBOX_ID,
+        outboxId: expectedDirectoryOutboxId,
         requestDigest: REGISTRY_OPERATION_DIGEST,
         tenantId: TENANT_ID,
       });
@@ -361,6 +362,7 @@ async function makeFixture({ expiredLease = false, contextValid = true, receiptT
     },
     expected,
     calls: () => ({ contextReads, receiptReads, reservationCalls }),
+    expectOutboxId: value => { expectedDirectoryOutboxId = value; },
     context: () => context,
     captured: () => capturedReservation,
     acceptanceReceiptDigest,
@@ -410,6 +412,7 @@ test("rejects a mismatched Registry operation scope during read-only preparation
     ...fixture.preflightBody,
     registryAdmission: { ...fixture.preflightBody.registryAdmission, outboxId: "registry-outbox-substituted" },
   };
+  fixture.expectOutboxId("registry-outbox-substituted");
   const response = await postPrepare(fixture, body);
   assert.equal(response.status, 409);
   assert.equal((await response.json()).error.code, "TENANT_DIRECTORY_CLAIM_CONTEXT_INVALID");

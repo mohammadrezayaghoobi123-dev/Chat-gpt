@@ -4435,6 +4435,300 @@ export class OrchestratorLedger extends DurableObject {
     });
   }
 
+  async prepareRegistryClaimForAdmission({ tenantId, projectId, taskId, schedulerAssertion } = {}) {
+    if (!hasTenantProjectScope(tenantId, projectId)) {
+      return { registryRequired: false, claimed: false, reason: "TENANT_PROJECT_SCOPE_REQUIRED" };
+    }
+    try {
+      identifier(taskId, "taskId");
+    } catch {
+      return { registryRequired: false, claimed: false, reason: "INVALID_TASK_SCOPE" };
+    }
+    const environment = this.env?.TENANT_DIRECTORY_ENVIRONMENT;
+    if (!(environment === "staging" || environment === "production")) {
+      return { registryRequired: true, claimed: false, reason: "REGISTRY_ENVIRONMENT_NOT_CONFIGURED" };
+    }
+
+    const trustedNowMs = Date.now();
+    try {
+      await verifyWorkerAssertion(this.env?.LEDGER_WORKER_ASSERTION_KEYS, schedulerAssertion, {
+        subject: "orchestrator-scheduler",
+        role: "agent",
+        operation: "prepareRegistryClaimForAdmission",
+        tenantId,
+        projectId,
+        taskId,
+        nowMs: trustedNowMs,
+      });
+    } catch {
+      return { registryRequired: true, claimed: false, reason: "AUTHENTICATED_SCHEDULER_REQUIRED" };
+    }
+
+    let directoryAdapters;
+    let discovery;
+    try {
+      directoryAdapters = createTenantDirectoryAdapters(this.env?.TENANT_DIRECTORY, tenantId);
+      discovery = await directoryAdapters.registryAdmissionStore.discoverUniqueActiveOperation({
+        tenantId, projectId, taskId, environment, operationType: "execution_start",
+      });
+    } catch {
+      return { registryRequired: true, claimed: false, reason: "REGISTRY_DISCOVERY_AUTHORITY_UNAVAILABLE" };
+    }
+    if (discovery?.found !== true && discovery?.ambiguous !== true) {
+      if (discovery?.reason === "DIRECTORY_ACTIVE_OPERATION_NOT_FOUND") {
+        return { registryRequired: false, claimed: false, reason: "REGISTRY_OPERATION_NOT_REQUIRED" };
+      }
+      return { registryRequired: true, claimed: false, reason: discovery?.reason ?? "REGISTRY_DISCOVERY_INVALID" };
+    }
+    if (discovery?.found !== true || discovery?.valid !== true ||
+        discovery.tenantId !== tenantId || discovery.projectId !== projectId ||
+        discovery.taskId !== taskId || discovery.environment !== environment ||
+        discovery.operationType !== "execution_start" ||
+        typeof discovery.schedulerNamespace !== "string" || !IDENTIFIER.test(discovery.schedulerNamespace) ||
+        typeof discovery.operationId !== "string" || !IDENTIFIER.test(discovery.operationId) ||
+        typeof discovery.outboxId !== "string" || !IDENTIFIER.test(discovery.outboxId) ||
+        !Number.isSafeInteger(discovery.attemptNumber) || discovery.attemptNumber < 1 || discovery.attemptNumber > 8 ||
+        !SHA256.test(discovery.requestDigest ?? "") ||
+        typeof discovery.acceptanceId !== "string" || discovery.acceptanceId.length < 1 ||
+        !["READY", "LEASED"].includes(discovery.outboxState)) {
+      return {
+        registryRequired: true,
+        claimed: false,
+        reason: discovery?.ambiguous ? "REGISTRY_OPERATION_AMBIGUOUS" : "REGISTRY_DISCOVERY_EVIDENCE_INVALID",
+      };
+    }
+
+    const leaseMs = 30_000;
+    const claimRequestId = "rcl-" + await sha256Canonical({
+      version: 1, tenantId, projectId, taskId, environment,
+      operationType: discovery.operationType,
+      schedulerNamespace: discovery.schedulerNamespace,
+      operationId: discovery.operationId,
+      outboxId: discovery.outboxId,
+      attemptNumber: discovery.attemptNumber,
+      requestDigest: discovery.requestDigest,
+    });
+    const sql = this.ctx.storage.sql;
+    const scope = {
+      tenantId, projectId, taskId, environment,
+      operationType: discovery.operationType,
+      schedulerNamespace: discovery.schedulerNamespace,
+      operationId: discovery.operationId,
+      outboxId: discovery.outboxId,
+      attemptNumber: discovery.attemptNumber,
+      requestDigest: discovery.requestDigest,
+    };
+
+    let existing = this.ctx.storage.transactionSync(() => sql.exec(
+      "SELECT * FROM orchestrator_registry_claim_attempts WHERE tenant_id=? AND project_id=? AND task_id=? " +
+      "AND environment=? AND operation_type=? AND operation_id=? AND outbox_id=? AND attempt_number=?",
+      tenantId, projectId, taskId, environment, discovery.operationType,
+      discovery.operationId, discovery.outboxId, discovery.attemptNumber,
+    ).toArray()[0] ?? null);
+
+    if (existing && (
+      existing.claim_request_id !== claimRequestId ||
+      existing.scheduler_namespace !== discovery.schedulerNamespace ||
+      existing.request_digest !== discovery.requestDigest
+    )) {
+      return { registryRequired: true, claimed: false, reason: "REGISTRY_CLAIM_INTENT_CONFLICT" };
+    }
+
+    if (!existing) {
+      let claimAssertion;
+      let verifiedClaimAssertion;
+      try {
+        claimAssertion = await createAgentWorkerAssertion(
+          this.env?.LEDGER_WORKER_ASSERTION_KEYS,
+          this.env?.LEDGER_WORKER_ASSERTION_ACTIVE_KID,
+          {
+            subject: "orchestrator-ledger",
+            operation: "claimRegistryOperationOutbox",
+            tenantId, projectId, taskId,
+            operationId: discovery.operationId,
+            outboxId: discovery.outboxId,
+            attemptNumber: discovery.attemptNumber,
+            environment,
+            claimRequestId,
+            requestDigest: discovery.requestDigest,
+            leaseMs,
+            nowMs: trustedNowMs,
+          },
+        );
+        verifiedClaimAssertion = await verifyWorkerAssertion(
+          this.env?.LEDGER_WORKER_ASSERTION_KEYS,
+          claimAssertion,
+          {
+            subject: "orchestrator-ledger",
+            role: "agent",
+            operation: "claimRegistryOperationOutbox",
+            tenantId, projectId, taskId,
+            operationId: discovery.operationId,
+            outboxId: discovery.outboxId,
+            attemptNumber: discovery.attemptNumber,
+            environment,
+            claimRequestId,
+            requestDigest: discovery.requestDigest,
+            leaseMs,
+            nowMs: trustedNowMs,
+          },
+        );
+      } catch {
+        return { registryRequired: true, claimed: false, reason: "REGISTRY_CLAIM_ASSERTION_UNAVAILABLE" };
+      }
+
+      this.ctx.storage.transactionSync(() => {
+        sql.exec(
+          "INSERT OR IGNORE INTO orchestrator_registry_claim_attempts (" +
+          "claim_request_id, tenant_id, project_id, task_id, environment, operation_type, scheduler_namespace, " +
+          "operation_id, outbox_id, attempt_number, request_digest, claim_assertion, claim_assertion_jti, " +
+          "lease_ms, status, claim_generation, claim_event_id, lease_until, terminal_reason, created_at, updated_at" +
+          ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PREPARED', NULL, NULL, NULL, NULL, ?, ?)",
+          claimRequestId, tenantId, projectId, taskId, environment, discovery.operationType,
+          discovery.schedulerNamespace, discovery.operationId, discovery.outboxId,
+          discovery.attemptNumber, discovery.requestDigest, claimAssertion,
+          verifiedClaimAssertion.jti, leaseMs, trustedNowMs, trustedNowMs,
+        );
+      });
+      existing = this.ctx.storage.transactionSync(() => sql.exec(
+        "SELECT * FROM orchestrator_registry_claim_attempts WHERE claim_request_id=?",
+        claimRequestId,
+      ).toArray()[0] ?? null);
+      if (!existing || existing.tenant_id !== tenantId || existing.project_id !== projectId ||
+          existing.task_id !== taskId || existing.environment !== environment ||
+          existing.operation_id !== discovery.operationId || existing.outbox_id !== discovery.outboxId ||
+          existing.attempt_number !== discovery.attemptNumber ||
+          existing.scheduler_namespace !== discovery.schedulerNamespace ||
+          existing.request_digest !== discovery.requestDigest) {
+        return { registryRequired: true, claimed: false, reason: "REGISTRY_CLAIM_INTENT_CONFLICT" };
+      }
+    }
+
+    if (existing.status === "CLAIMED") {
+      return {
+        registryRequired: true, claimed: true, replay: true,
+        claimRequestId: existing.claim_request_id,
+        claimAssertionJti: existing.claim_assertion_jti,
+        claimGeneration: existing.claim_generation,
+        claimEventId: existing.claim_event_id,
+        leaseUntil: existing.lease_until,
+        registryOperation: scope,
+      };
+    }
+    if (existing.status !== "PREPARED") {
+      return {
+        registryRequired: true, claimed: false,
+        reason: existing.terminal_reason ?? "REGISTRY_CLAIM_RECONCILIATION_REQUIRED",
+      };
+    }
+
+    try {
+      await verifyWorkerAssertion(this.env?.LEDGER_WORKER_ASSERTION_KEYS, existing.claim_assertion, {
+        subject: "orchestrator-ledger",
+        role: "agent",
+        operation: "claimRegistryOperationOutbox",
+        tenantId, projectId, taskId,
+        operationId: discovery.operationId,
+        outboxId: discovery.outboxId,
+        attemptNumber: discovery.attemptNumber,
+        environment,
+        claimRequestId,
+        requestDigest: discovery.requestDigest,
+        leaseMs: existing.lease_ms,
+        nowMs: Date.now(),
+      });
+    } catch {
+      this.ctx.storage.transactionSync(() => sql.exec(
+        "UPDATE orchestrator_registry_claim_attempts SET status='RECONCILIATION_REQUIRED', terminal_reason='PERSISTED_CLAIM_ASSERTION_EXPIRED_OR_INVALID', updated_at=? " +
+        "WHERE claim_request_id=? AND status='PREPARED'",
+        Date.now(), claimRequestId,
+      ));
+      return { registryRequired: true, claimed: false, reason: "REGISTRY_CLAIM_RECONCILIATION_REQUIRED" };
+    }
+
+    let claim;
+    let context;
+    try {
+      claim = await directoryAdapters.registryAdmissionStore.claimOutbox({
+        tenantId, environment, operationId: discovery.operationId,
+        attemptNumber: discovery.attemptNumber, outboxId: discovery.outboxId,
+        claimRequestId, requestDigest: discovery.requestDigest,
+        leaseMs: existing.lease_ms, assertion: existing.claim_assertion,
+      });
+      if (claim?.claimed !== true || claim.tenantId !== tenantId ||
+          claim.environment !== environment || claim.operationId !== discovery.operationId ||
+          claim.outboxId !== discovery.outboxId || claim.claimRequestId !== claimRequestId ||
+          claim.claimPrincipal !== "orchestrator-ledger" ||
+          claim.claimAssertionJti !== existing.claim_assertion_jti ||
+          !Number.isSafeInteger(claim.claimGeneration) || claim.claimGeneration < 1 ||
+          typeof claim.claimEventId !== "string" || claim.claimEventId.length < 1 ||
+          !Number.isSafeInteger(claim.leaseUntil) || claim.leaseUntil <= Date.now() ||
+          claim.deliveryState !== "LEASED") {
+        return { registryRequired: true, claimed: false, reason: claim?.reason ?? "REGISTRY_CLAIM_RESPONSE_INVALID" };
+      }
+      context = await directoryAdapters.registryAdmissionStore.getReservationContext({
+        tenantId, environment, operationId: discovery.operationId,
+        attemptNumber: discovery.attemptNumber, outboxId: discovery.outboxId,
+        requestDigest: discovery.requestDigest,
+      });
+    } catch {
+      // The Directory may have committed the claim before its response was lost.
+      // Keep PREPARED and reuse these exact assertion bytes on the next attempt.
+      return { registryRequired: true, claimed: false, reason: "REGISTRY_CLAIM_AUTHORITY_UNAVAILABLE" };
+    }
+
+    if (context?.found !== true || context?.valid !== true ||
+        context.tenantId !== tenantId || context.environment !== environment ||
+        context.operationId !== discovery.operationId || context.projectId !== projectId ||
+        context.taskId !== taskId || context.schedulerNamespace !== discovery.schedulerNamespace ||
+        context.outboxId !== discovery.outboxId || context.attemptNumber !== discovery.attemptNumber ||
+        context.registryOperationDigest !== discovery.requestDigest ||
+        context.claimRequestId !== claimRequestId || context.claimPrincipal !== "orchestrator-ledger" ||
+        context.claimAssertionJti !== existing.claim_assertion_jti ||
+        context.claimGeneration !== claim.claimGeneration ||
+        context.claimEventId !== claim.claimEventId ||
+        context.claimLeaseUntil !== claim.leaseUntil) {
+      this.ctx.storage.transactionSync(() => sql.exec(
+        "UPDATE orchestrator_registry_claim_attempts SET status='RECONCILIATION_REQUIRED', terminal_reason='DIRECTORY_CLAIM_EVIDENCE_MISMATCH', updated_at=? " +
+        "WHERE claim_request_id=? AND status='PREPARED'",
+        Date.now(), claimRequestId,
+      ));
+      return { registryRequired: true, claimed: false, reason: "REGISTRY_CLAIM_RECONCILIATION_REQUIRED" };
+    }
+
+    const committedAt = Date.now();
+    const committed = this.ctx.storage.transactionSync(() => {
+      sql.exec(
+        "UPDATE orchestrator_registry_claim_attempts SET status='CLAIMED', claim_generation=?, claim_event_id=?, lease_until=?, updated_at=? " +
+        "WHERE claim_request_id=? AND status='PREPARED'",
+        claim.claimGeneration, claim.claimEventId, claim.leaseUntil, committedAt, claimRequestId,
+      );
+      const row = sql.exec(
+        "SELECT * FROM orchestrator_registry_claim_attempts WHERE claim_request_id=?",
+        claimRequestId,
+      ).toArray()[0] ?? null;
+      if (!row || row.status !== "CLAIMED" ||
+          row.claim_assertion_jti !== existing.claim_assertion_jti ||
+          row.claim_generation !== claim.claimGeneration ||
+          row.claim_event_id !== claim.claimEventId ||
+          row.lease_until !== claim.leaseUntil) {
+        throw fail("Registry claim intent did not commit the verified Directory receipt.", "LEDGER_SCHEMA_CORRUPT");
+      }
+      return row;
+    });
+    return {
+      registryRequired: true,
+      claimed: true,
+      replay: claim.replay === true,
+      claimRequestId: committed.claim_request_id,
+      claimAssertionJti: committed.claim_assertion_jti,
+      claimGeneration: committed.claim_generation,
+      claimEventId: committed.claim_event_id,
+      leaseUntil: committed.lease_until,
+      registryOperation: scope,
+    };
+  }
+
   async claimTask({ workerId, workerAssertion, leaseMs, now, taskId, tenantId, projectId, reconciliationEvidence, claimOperationId } = {}) {
     if (!hasTenantProjectScope(tenantId, projectId)) {
       return { claimed: false, reason: "TENANT_PROJECT_SCOPE_REQUIRED" };

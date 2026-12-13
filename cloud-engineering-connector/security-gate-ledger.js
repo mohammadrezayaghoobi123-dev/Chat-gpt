@@ -1,6 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 
-const SCHEMA_VERSION = 1;
+const SCHEMA_VERSION = 2;
 const IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/;
 const NONCE = /^[a-f0-9]{64}$/;
 const SHA256 = /^[a-f0-9]{64}$/;
@@ -24,9 +24,9 @@ function requireIdentifier(value, field) {
   return value;
 }
 
-function requireNonce(value) {
+function requireNonceHash(value) {
   if (typeof value !== "string" || !NONCE.test(value)) {
-    throw new TypeError("nonce must be 32 random bytes encoded as 64 lowercase hexadecimal characters.");
+    throw new TypeError("nonceHash must be a SHA-256 digest encoded as 64 lowercase hexadecimal characters.");
   }
   return value;
 }
@@ -76,7 +76,7 @@ export class SecurityGateLedger extends DurableObject {
     this.ctx.blockConcurrencyWhile(async () => this.ensureSchema());
   }
 
-  ensureSchema() {
+  async ensureSchema() {
     const sql = this.ctx.storage.sql;
     sql.exec("PRAGMA foreign_keys = ON");
 
@@ -87,16 +87,13 @@ export class SecurityGateLedger extends DurableObject {
           applied_at INTEGER NOT NULL CHECK(applied_at > 0)
         )
       `);
-
       const currentVersion = sql.exec(
         "SELECT COALESCE(MAX(version), 0) AS version FROM security_gate_schema_migrations",
       ).toArray()[0]?.version ?? 0;
-
       if (currentVersion > SCHEMA_VERSION) {
         throw new Error("SecurityGateLedger schema is newer than this Worker supports.");
       }
-
-      if (currentVersion < 1) {
+      if (currentVersion === 0) {
         sql.exec(`
           CREATE TABLE security_gate_requests (
             request_id TEXT PRIMARY KEY,
@@ -144,25 +141,51 @@ export class SecurityGateLedger extends DurableObject {
       }
     });
 
+    let currentVersion = sql.exec(
+      "SELECT COALESCE(MAX(version), 0) AS version FROM security_gate_schema_migrations",
+    ).toArray()[0]?.version ?? 0;
+    if (currentVersion === 1) {
+      const requestCount = sql.exec("SELECT COUNT(*) AS count FROM security_gate_requests").toArray()[0]?.count ?? 0;
+      const outboxCount = sql.exec("SELECT COUNT(*) AS count FROM security_gate_outbox").toArray()[0]?.count ?? 0;
+      if (requestCount !== 0 || outboxCount !== 0) {
+        throw new Error("SecurityGateLedger v1 contains persisted request or envelope records; explicit reissue is required before nonce-hash migration.");
+      }
+      this.ctx.storage.transactionSync(() => {
+        const version = sql.exec(
+          "SELECT COALESCE(MAX(version), 0) AS version FROM security_gate_schema_migrations",
+        ).toArray()[0]?.version ?? 0;
+        if (version !== 1) throw new Error("SecurityGateLedger migration state changed unexpectedly.");
+        sql.exec("ALTER TABLE security_gate_requests RENAME COLUMN nonce TO nonce_hash");
+        sql.exec(
+          "INSERT INTO security_gate_schema_migrations (version, applied_at) VALUES (?, ?)",
+          2,
+          Date.now(),
+        );
+      });
+      currentVersion = 2;
+    }
+    if (currentVersion !== SCHEMA_VERSION) {
+      throw new Error("SecurityGateLedger schema integrity check failed: unsupported migration state.");
+    }
+
     const requiredTables = sql.exec(
       "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN (?, ?, ?)",
-      "security_gate_schema_migrations",
-      "security_gate_requests",
-      "security_gate_outbox",
+      "security_gate_schema_migrations", "security_gate_requests", "security_gate_outbox",
     ).toArray();
-    if (requiredTables.length !== 3) {
-      throw new Error("Security Gate schema integrity check failed: required table missing.");
-    }
+    if (requiredTables.length !== 3) throw new Error("Security Gate schema integrity check failed: required table missing.");
     const migrationRows = sql.exec(
       "SELECT version FROM security_gate_schema_migrations ORDER BY version",
     ).toArray();
-    if (migrationRows.length !== SCHEMA_VERSION || migrationRows[0]?.version !== SCHEMA_VERSION) {
+    if (migrationRows.length !== 2 || migrationRows[0]?.version !== 1 || migrationRows[1]?.version !== 2) {
       throw new Error("Security Gate schema integrity check failed: migration ledger mismatch.");
+    }
+    const requestColumns = sql.exec("PRAGMA table_info(security_gate_requests)").toArray().map(row => row.name);
+    if (!requestColumns.includes("nonce_hash") || requestColumns.includes("nonce")) {
+      throw new Error("Security Gate schema integrity check failed: nonce hash column mismatch.");
     }
     if (sql.exec("PRAGMA foreign_key_check").toArray().length !== 0) {
       throw new Error("Security Gate schema integrity check failed: foreign-key violation.");
     }
-
     return SCHEMA_VERSION;
   }
 
@@ -172,7 +195,8 @@ export class SecurityGateLedger extends DurableObject {
     }
     const requestId = requireIdentifier(input.requestId, "requestId");
     const deliveryId = requireIdentifier(input.deliveryId, "deliveryId");
-    const nonce = requireNonce(input.nonce);
+    if (Object.prototype.hasOwnProperty.call(input, "nonce")) throw new TypeError("raw nonce is forbidden; supply nonceHash only.");
+    const nonceHash = requireNonceHash(input.nonceHash);
     const correlationId = requireIdentifier(input.correlationId, "correlationId");
     const payloadDigest = requireDigest(input.payloadDigest, "payloadDigest");
     const eventId = requireIdentifier(input.eventId, "eventId");
@@ -212,7 +236,7 @@ export class SecurityGateLedger extends DurableObject {
       if (sql.exec("SELECT 1 FROM security_gate_requests WHERE delivery_id = ?", deliveryId).toArray().length) {
         return { accepted: false, reason: "DUPLICATE_DELIVERY" };
       }
-      if (sql.exec("SELECT 1 FROM security_gate_requests WHERE nonce = ?", nonce).toArray().length) {
+      if (sql.exec("SELECT 1 FROM security_gate_requests WHERE nonce_hash = ?", nonceHash).toArray().length) {
         return { accepted: false, reason: "DUPLICATE_NONCE" };
       }
       if (sql.exec("SELECT 1 FROM security_gate_requests WHERE correlation_id = ?", correlationId).toArray().length) {
@@ -235,8 +259,8 @@ export class SecurityGateLedger extends DurableObject {
       }
 
       const insertedRequest = sql.exec(
-        "INSERT INTO security_gate_requests (request_id, delivery_id, nonce, correlation_id, payload_digest, state, claimed_run_id, claimed_run_attempt, expires_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'ISSUED', NULL, NULL, ?, ?, ?) RETURNING request_id",
-        requestId, deliveryId, nonce, correlationId, payloadDigest, expiresAt, now, now,
+        "INSERT INTO security_gate_requests (request_id, delivery_id, nonce_hash, correlation_id, payload_digest, state, claimed_run_id, claimed_run_attempt, expires_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'ISSUED', NULL, NULL, ?, ?, ?) RETURNING request_id",
+        requestId, deliveryId, nonceHash, correlationId, payloadDigest, expiresAt, now, now,
       ).toArray();
       if (insertedRequest.length !== 1 || insertedRequest[0].request_id !== requestId) {
         throw new Error("Security Gate request admission did not persist exactly one row.");
@@ -259,11 +283,12 @@ export class SecurityGateLedger extends DurableObject {
     });
   }
 
-  claimRequest(input) {
+  async claimRequest(input) {
     if (!input || typeof input !== "object" || Array.isArray(input)) {
       throw new TypeError("claim input must be an object.");
     }
-    const nonce = requireNonce(input.nonce);
+    if (Object.prototype.hasOwnProperty.call(input, "nonce")) throw new TypeError("raw nonce is forbidden; supply nonceHash only.");
+    const nonceHash = requireNonceHash(input.nonceHash);
     const correlationId = requireIdentifier(input.correlationId, "correlationId");
     const runId = requireIdentifier(input.runId, "runId");
     if (!Number.isSafeInteger(input.runAttempt) || input.runAttempt < 1 || input.runAttempt > 1000) {
@@ -275,8 +300,8 @@ export class SecurityGateLedger extends DurableObject {
 
     return this.ctx.storage.transactionSync(() => {
       const row = sql.exec(
-        "SELECT request_id, correlation_id, state, claimed_run_id, claimed_run_attempt, expires_at FROM security_gate_requests WHERE nonce = ?",
-        nonce,
+        "SELECT request_id, correlation_id, state, claimed_run_id, claimed_run_attempt, expires_at FROM security_gate_requests WHERE nonce_hash = ?",
+        nonceHash,
       ).toArray()[0];
 
       if (!row) return { claimed: false, reason: "UNKNOWN_REQUEST" };
@@ -286,8 +311,8 @@ export class SecurityGateLedger extends DurableObject {
       if (row.expires_at <= now) {
         if (row.state === "ISSUED") {
           const stale = sql.exec(
-            "UPDATE security_gate_requests SET state = 'STALE', updated_at = ? WHERE nonce = ? AND correlation_id = ? AND state = 'ISSUED' AND expires_at <= ? RETURNING request_id",
-            now, nonce, correlationId, now,
+            "UPDATE security_gate_requests SET state = 'STALE', updated_at = ? WHERE nonce_hash = ? AND correlation_id = ? AND state = 'ISSUED' AND expires_at <= ? RETURNING request_id",
+            now, nonceHash, correlationId, now,
           ).toArray();
           if (stale.length !== 1 || stale[0].request_id !== row.request_id) {
             return { claimed: false, reason: "UNKNOWN" };
@@ -311,15 +336,15 @@ export class SecurityGateLedger extends DurableObject {
       if (row.state !== "ISSUED") return { claimed: false, reason: "UNKNOWN" };
 
       const updated = sql.exec(
-        "UPDATE security_gate_requests SET state = 'CLAIMED', claimed_run_id = ?, claimed_run_attempt = ?, updated_at = ? WHERE nonce = ? AND correlation_id = ? AND state = 'ISSUED' RETURNING request_id",
-        runId, runAttempt, now, nonce, correlationId,
+        "UPDATE security_gate_requests SET state = 'CLAIMED', claimed_run_id = ?, claimed_run_attempt = ?, updated_at = ? WHERE nonce_hash = ? AND correlation_id = ? AND state = 'ISSUED' RETURNING request_id",
+        runId, runAttempt, now, nonceHash, correlationId,
       ).toArray();
       if (updated.length !== 1 || updated[0].request_id !== row.request_id) {
         return { claimed: false, reason: "UNKNOWN" };
       }
       const claimed = sql.exec(
-        "SELECT request_id, state, claimed_run_id, claimed_run_attempt FROM security_gate_requests WHERE nonce = ?",
-        nonce,
+        "SELECT request_id, state, claimed_run_id, claimed_run_attempt FROM security_gate_requests WHERE nonce_hash = ?",
+        nonceHash,
       ).toArray()[0];
       if (claimed?.state === "CLAIMED" &&
           claimed.claimed_run_id === runId &&
@@ -481,8 +506,8 @@ export class SecurityGateLedger extends DurableObject {
     }));
   }
 
-  ping() {
-    this.ensureSchema();
+  async ping() {
+    await this.ensureSchema();
     return { ok: true, schemaVersion: SCHEMA_VERSION };
   }
 }

@@ -278,7 +278,14 @@ describe("TenantDirectory Registry operation acceptance", () => {
       attemptNumber: 1,
       eventRevision: 1,
       sourceLedgerReceiptDigest: null,
+      projectId: prepared.operationPayload.projectId,
+      taskId: prepared.operationPayload.taskId,
+      operationType: prepared.operationPayload.operationType,
+      schedulerNamespace: prepared.operationPayload.schedulerNamespace,
+      scheduledWindow: prepared.operationPayload.scheduledWindow,
+      outboxId: expect.any(String),
     });
+    expect(receipt.outboxId).toBeTruthy();
     expect(receipt.eventId).toBeTruthy();
 
     const substituted = await stub.getRegistryOperationReceipt({

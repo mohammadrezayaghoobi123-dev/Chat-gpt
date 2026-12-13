@@ -2628,8 +2628,8 @@ export class TenantDirectory extends DurableObject {
       result = {
         claimed: true, replay: false, tenantId, environment: input.environment,
         operationId, outboxId, claimRequestId, claimPrincipal: "orchestrator-ledger",
-        claimGeneration: previousGeneration + 1, leaseUntil, deliveryState: "LEASED",
-        claimEventId: claimEvent.claim_event_id,
+        claimGeneration: previousGeneration + 1, claimAssertionJti: verifiedAssertion.jti,
+        leaseUntil, deliveryState: "LEASED", claimEventId: claimEvent.claim_event_id,
       };
     });
     return result;
@@ -2680,7 +2680,33 @@ export class TenantDirectory extends DurableObject {
       "SELECT * FROM tenant_directory_registry_operation_claim_events WHERE outbox_id=? AND claim_generation=?",
       outboxId, outbox.claim_generation,
     ).toArray()[0] ?? null;
-    const valid = Boolean(
+    const reservation = sql.exec(
+      "SELECT * FROM tenant_directory_registry_admission_reservations WHERE outbox_id=? AND operation_id=? AND tenant_id=?",
+      outboxId, operationId, tenantId,
+    ).toArray()[0] ?? null;
+    const reservationValid = !reservation || (
+      reservation.tenant_id === tenantId &&
+      reservation.environment === root.environment &&
+      reservation.project_id === root.project_id &&
+      reservation.task_id === root.task_id &&
+      reservation.operation_id === operationId &&
+      reservation.outbox_id === outboxId &&
+      Number(reservation.attempt_number) === input.attemptNumber &&
+      reservation.registry_operation_digest === root.request_digest &&
+      reservation.claim_request_id === outbox.claim_request_id &&
+      reservation.claim_principal === outbox.claim_principal &&
+      Number(reservation.claim_generation) === Number(outbox.claim_generation) &&
+      reservation.claim_assertion_jti === outbox.claim_assertion_jti &&
+      Number(reservation.claim_lease_until) === Number(outbox.lease_until) &&
+      typeof reservation.admission_id === "string" && reservation.admission_id.length > 0 &&
+      SHA256.test(reservation.registry_linkage_digest ?? "") &&
+      SHA256.test(reservation.registry_acceptance_receipt_digest ?? "") &&
+      typeof reservation.reservation_assertion_jti === "string" && reservation.reservation_assertion_jti.length > 0 &&
+      typeof reservation.reservation_key_id === "string" && reservation.reservation_key_id.length > 0 &&
+      typeof reservation.reservation_assertion === "string" && reservation.reservation_assertion.length > 0 &&
+      Number.isSafeInteger(Number(reservation.reserved_at))
+    );
+    const valid = Boolean(reservationValid &&
       root.tenant_id === tenantId &&
       root.environment === input.environment &&
       root.request_digest === input.requestDigest &&
@@ -2747,6 +2773,22 @@ export class TenantDirectory extends DurableObject {
       claimAssertionJti: outbox.claim_assertion_jti,
       claimLeaseUntil: Number(outbox.lease_until),
       claimEventId: claimEvent.claim_event_id,
+      reservation: reservation ? {
+        found: true,
+        admissionId: reservation.admission_id,
+        registryLinkageDigest: reservation.registry_linkage_digest,
+        registryOperationDigest: reservation.registry_operation_digest,
+        registryAcceptanceReceiptDigest: reservation.registry_acceptance_receipt_digest,
+        claimRequestId: reservation.claim_request_id,
+        claimPrincipal: reservation.claim_principal,
+        claimGeneration: Number(reservation.claim_generation),
+        claimAssertionJti: reservation.claim_assertion_jti,
+        claimLeaseUntil: Number(reservation.claim_lease_until),
+        reservationAssertionJti: reservation.reservation_assertion_jti,
+        reservationKeyId: reservation.reservation_key_id,
+        reservationAssertion: reservation.reservation_assertion,
+        reservedAt: Number(reservation.reserved_at),
+      } : { found: false },
     };
   }
 
@@ -2959,6 +3001,12 @@ export class TenantDirectory extends DurableObject {
         registryLinkageDigest: stored.registry_linkage_digest,
         claimRequestId: stored.claim_request_id,
         claimGeneration: Number(stored.claim_generation),
+        claimAssertionJti: stored.claim_assertion_jti,
+        claimLeaseUntil: Number(stored.claim_lease_until),
+        reservationAssertionJti: stored.reservation_assertion_jti,
+        reservationKeyId: stored.reservation_key_id,
+        reservationAssertion: stored.reservation_assertion,
+        reservedAt: Number(stored.reserved_at),
       };
     });
     return result;
@@ -3059,10 +3107,16 @@ export class TenantDirectory extends DurableObject {
       terminal: false,
       environment,
       tenantId,
+      projectId: root.project_id,
+      taskId: root.task_id,
       operationId,
+      operationType: root.operation_type,
+      schedulerNamespace: root.scheduler_namespace,
+      scheduledWindow: root.scheduled_window,
       requestDigest,
       operationState: event?.to_state ?? "UNKNOWN",
       outboxState: outbox?.delivery_state ?? "UNKNOWN",
+      outboxId: outbox?.outbox_id ?? null,
       attemptNumber: Number(attempt?.attempt_number ?? 0),
       eventId: event?.event_id ?? null,
       eventRevision: Number(event?.aggregate_revision ?? 0),

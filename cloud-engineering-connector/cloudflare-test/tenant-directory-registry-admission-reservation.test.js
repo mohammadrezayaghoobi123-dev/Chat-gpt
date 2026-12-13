@@ -182,6 +182,39 @@ describe("TenantDirectory Registry admission reservation", () => {
     expect(replay).toMatchObject({
       reserved: true, replay: true, admissionId: "admission-reservation-001",
       registryLinkageDigest: "b".repeat(64),
+      claimRequestId: claim.claimRequestId,
+      claimAssertionJti: claim.claimAssertionJti,
+      claimLeaseUntil: claim.claimLeaseUntil,
+      reservationAssertionJti: "reservation-jti-001",
+      reservationKeyId: keyId,
+      reservationAssertion: assertion,
+    });
+    const context = await stub.getRegistryAdmissionReservationContext({
+      tenantId: claim.tenantId,
+      environment: "staging",
+      operationId: claim.operationId,
+      outboxId: claim.outboxId,
+      attemptNumber: claim.attemptNumber,
+      requestDigest: claim.requestDigest,
+    });
+    expect(context).toMatchObject({
+      found: true,
+      valid: true,
+      claimRequestId: claim.claimRequestId,
+      claimPrincipal: "orchestrator-ledger",
+      claimGeneration: claim.claimGeneration,
+      claimAssertionJti: claim.claimAssertionJti,
+      reservation: {
+        found: true,
+        admissionId: "admission-reservation-001",
+        registryLinkageDigest: "b".repeat(64),
+        claimRequestId: claim.claimRequestId,
+        claimGeneration: claim.claimGeneration,
+        claimAssertionJti: claim.claimAssertionJti,
+        reservationAssertionJti: "reservation-jti-001",
+        reservationKeyId: keyId,
+        reservationAssertion: assertion,
+      },
     });
     const state = await runInDurableObject(stub, instance => ({
       count: Number(instance.ctx.storage.sql.exec(

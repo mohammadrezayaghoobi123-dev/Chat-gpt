@@ -1,5 +1,6 @@
 import { verifyMbtg1EnvelopeSignature } from "./security-gate-envelope-consistency.js";
 import { acceptMonotonicRevision } from "./security-gate-monotonic-revision-store.js";
+import { commitMonotonicRevisionWithWitness } from "./security-gate-witness-transaction.js";
 
 const DOMAIN_SEPARATOR = new TextEncoder().encode("MB-SECURITY-GATE-REGISTRY-SNAPSHOT-V1\0");
 const MAX_ENVELOPE_BYTES = 128 * 1024;
@@ -166,6 +167,8 @@ export function createAuthenticatedRegistryVerifier({
   revisionStore,
   registryId,
   trustDomain,
+  witnessTransaction,
+  requireIndependentWitness = false,
   maxSnapshotAgeSeconds = 300,
   maxClockSkewSeconds = 60,
 }) {
@@ -180,6 +183,24 @@ export function createAuthenticatedRegistryVerifier({
     throw new TypeError("trusted registryId and trustDomain are required.");
   }
   const trustedRegistryScope = Object.freeze({ registryId, trustDomain });
+  if (typeof requireIndependentWitness !== "boolean") {
+    throw new TypeError("requireIndependentWitness must be a boolean.");
+  }
+  if (requireIndependentWitness && !witnessTransaction) {
+    throw new TypeError("an independent witness transaction is required by verifier policy.");
+  }
+  if (witnessTransaction) {
+    if (typeof witnessTransaction !== "object" ||
+        typeof witnessTransaction.createCandidate !== "function" ||
+        typeof witnessTransaction.rootKeyId !== "string" || !witnessTransaction.rootKeyId ||
+        witnessTransaction.rootKeyId.trim() !== witnessTransaction.rootKeyId ||
+        typeof witnessTransaction.policyId !== "string" || !witnessTransaction.policyId ||
+        witnessTransaction.policyId.trim() !== witnessTransaction.policyId ||
+        !witnessTransaction.witness || typeof witnessTransaction.witness.compareAndAdvance !== "function" ||
+        !witnessTransaction.journal || typeof witnessTransaction.verifyCheckpoint !== "function") {
+      throw new TypeError("witnessTransaction requires trusted rootKeyId, policyId, createCandidate, witness, journal and verifyCheckpoint.");
+    }
+  }
   if (!Number.isSafeInteger(maxSnapshotAgeSeconds) || maxSnapshotAgeSeconds < 1) {
     throw new TypeError("maximum snapshot age must be a positive safe integer.");
   }
@@ -245,9 +266,56 @@ export function createAuthenticatedRegistryVerifier({
 
     const digestBytes = new Uint8Array(await subtle.digest("SHA-256", payloadBytes));
     const payloadDigest = Array.from(digestBytes, byte => byte.toString(16).padStart(2, "0")).join("");
-    const revisionDecision = await acceptMonotonicRevision(revisionStore, trustedRegistryScope, revision, payloadDigest);
-    if (revisionDecision.outcome !== "ACCEPTED" && revisionDecision.outcome !== "IDEMPOTENT") {
-      throw new TypeError(`registry monotonic revision rejected: ${revisionDecision.outcome}.`);
+    if (witnessTransaction) {
+      const candidateInput = await witnessTransaction.createCandidate(Object.freeze({
+        protocol: "MBREG1",
+        registryId,
+        trustDomain,
+        revision,
+        payloadDigest,
+        rootKeyId: witnessTransaction.rootKeyId,
+        policyId: witnessTransaction.policyId,
+      }));
+      const expectedCandidateFields = [
+        "protocol", "registryId", "trustDomain", "revision", "payloadDigest",
+        "predecessorCheckpointDigest", "predecessorWitnessSequence", "rootKeyId", "policyId",
+      ];
+      if (!exactKeys(candidateInput, expectedCandidateFields) ||
+          candidateInput.protocol !== "MBREG1" ||
+          candidateInput.registryId !== registryId ||
+          candidateInput.trustDomain !== trustDomain ||
+          candidateInput.revision !== revision ||
+          candidateInput.payloadDigest !== payloadDigest ||
+          candidateInput.rootKeyId !== witnessTransaction.rootKeyId ||
+          candidateInput.policyId !== witnessTransaction.policyId) {
+        throw new TypeError("witness candidate does not match authenticated snapshot and trusted verifier configuration.");
+      }
+      const requestBytes = new TextEncoder().encode(canonicalJson(candidateInput));
+      const requestDigest = new Uint8Array(await subtle.digest("SHA-256", requestBytes));
+      const requestId = `mbreg1-${Array.from(requestDigest, byte => byte.toString(16).padStart(2, "0")).join("")}`;
+      const candidate = Object.freeze({ ...candidateInput, requestId });
+      const transactionResult = await commitMonotonicRevisionWithWitness({
+        candidate,
+        trustedScope: trustedRegistryScope,
+        primaryStore: {
+          acceptRevision: request => acceptMonotonicRevision(
+            revisionStore, trustedRegistryScope, request.revision, request.payloadDigest
+          ),
+        },
+        witness: witnessTransaction.witness,
+        journal: witnessTransaction.journal,
+        verifyCheckpoint: witnessTransaction.verifyCheckpoint,
+      });
+      if (transactionResult.state !== "BOTH_COMMITTED" || transactionResult.requestId !== requestId) {
+        throw new TypeError("registry witness transaction did not reach exact BOTH_COMMITTED state.");
+      }
+    } else {
+      const revisionDecision = await acceptMonotonicRevision(
+        revisionStore, trustedRegistryScope, revision, payloadDigest
+      );
+      if (revisionDecision.outcome !== "ACCEPTED" && revisionDecision.outcome !== "IDEMPOTENT") {
+        throw new TypeError(`registry monotonic revision rejected: ${revisionDecision.outcome}.`);
+      }
     }
 
     const snapshot = Object.freeze({

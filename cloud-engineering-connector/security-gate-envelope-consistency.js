@@ -1,4 +1,4 @@
-const KEY_ID = /^[a-z0-9][a-z0-9_-]{0,63}$/;
+const KEY_ID = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const BASE64URL = /^[A-Za-z0-9_-]+$/;
 const HEX_256 = /^[a-f0-9]{64}$/;
 

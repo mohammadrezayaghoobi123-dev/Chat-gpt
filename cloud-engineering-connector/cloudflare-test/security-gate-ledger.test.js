@@ -109,7 +109,7 @@ describe("SecurityGateLedger admission and one-time claim", () => {
     const rawNonce = "b".repeat(64);
     const nonceHash = "ffe054fe7ae0cb6dc65c3af9b61d5209f439851db43d0ba5997337df154668eb";
     const input = requestInput({ nonceHash });
-    await expect(ledger.issueRequest({ ...input, nonce: rawNonce }))
+    await expect(Promise.resolve().then(() => ledger.issueRequest({ ...input, nonce: rawNonce })))
       .rejects.toThrow(/raw nonce/i);
     await ledger.issueRequest(input);
     await runInDurableObject(ledger, async instance => {
@@ -135,12 +135,12 @@ describe("SecurityGateLedger admission and one-time claim", () => {
       runId: "run-hash-at-rest",
       runAttempt: 1,
     })).resolves.toMatchObject({ claimed: true, idempotent: false });
-    await expect(ledger.claimRequest({
+    await expect(Promise.resolve().then(() => ledger.claimRequest({
       nonce: rawNonce,
       correlationId: input.correlationId,
       runId: "run-raw-nonce-rejected",
       runAttempt: 1,
-    })).rejects.toThrow(/raw nonce/i);
+    }))).rejects.toThrow(/raw nonce/i);
   });
 
   it("migrates an empty version-one schema to nonce_hash without retaining a plaintext column", async () => {

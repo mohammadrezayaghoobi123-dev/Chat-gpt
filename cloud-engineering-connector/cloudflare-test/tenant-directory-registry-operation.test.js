@@ -1113,6 +1113,7 @@ describe("TenantDirectory Registry Outbox service-owned claim contract", () => {
       projectId: prepared.projectId,
       taskId: prepared.taskId,
       operationId: accepted.operationId,
+      acceptanceId: accepted.acceptanceId,
       requestDigest: accepted.requestDigest,
       outboxId: accepted.outboxId,
       attemptNumber: 1,

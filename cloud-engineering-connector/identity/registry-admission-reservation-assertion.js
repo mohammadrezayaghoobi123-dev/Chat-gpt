@@ -117,7 +117,12 @@ export async function verifyRegistryAdmissionReservationAssertion(assertion, pub
     const jwk = publicKeys[kid];
     const status = keyStatus[kid];
     validateJwk(jwk, false);
-    if (!status || status.status !== "active" || Object.keys(status).length !== 1) throw reject();
+    const activeStatus = status?.status === "active" && Object.keys(status).length === 1;
+    const verifyOnlyStatus = status?.status === "verify_only" &&
+      Object.keys(status).length === 2 &&
+      Number.isSafeInteger(status.verifyOnlyUntil) &&
+      status.verifyOnlyUntil > nowMs;
+    if (!activeStatus && !verifyOnlyStatus) throw reject();
     const payloadBytes = decodeBase64Url(payload);
     const claimsText = new TextDecoder("utf-8", { fatal: true }).decode(payloadBytes);
     const claims = JSON.parse(claimsText);

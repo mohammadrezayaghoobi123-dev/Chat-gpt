@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import directorySigner from "../platform-admission-directory-signer/worker.js";
 import { canonicalJson, sha256Canonical } from "../orchestrator-protocol.js";
 import { taskAdmissionRequestDigest, taskRegistryLinkageDigest } from "../orchestrator-admission.js";
-import { verifyRegistryAdmissionReservationAssertion } from "../identity/registry-admission-reservation-assertion.js";
+import { createRegistryAdmissionReservationAssertion, verifyRegistryAdmissionReservationAssertion } from "../identity/registry-admission-reservation-assertion.js";
 
 const TENANT_ID = "tenant-registry-signer";
 const PROJECT_ID = "project-registry-signer";
@@ -146,6 +146,35 @@ async function makeFixture({ expiredLease = false, contextValid = true, receiptT
   };
   const registryLinkageDigest = await taskRegistryLinkageDigest(linkage);
   const expected = { ...expectedBase, registryLinkageDigest };
+  const reservationClaims = !expiredLease ? {
+    v: 1,
+    iss: "platform-admission-directory-signer",
+    aud: "tenant-directory",
+    sub: "service:platform-admission-directory-signer",
+    operation: "reserveRegistryAdmission",
+    tenantId: context.tenantId,
+    projectId: context.projectId,
+    taskId: context.taskId,
+    environment: context.environment,
+    admissionId: expected.admissionId,
+    operationId: context.operationId,
+    outboxId: context.outboxId,
+    attemptNumber: context.attemptNumber,
+    registryOperationDigest: context.registryOperationDigest,
+    registryAcceptanceReceiptDigest: acceptanceReceiptDigest,
+    registryLinkageDigest,
+    claimRequestId: context.claimRequestId,
+    claimPrincipal: context.claimPrincipal,
+    claimGeneration: context.claimGeneration,
+    claimAssertionJti: context.claimAssertionJti,
+    claimLeaseUntil: context.claimLeaseUntil,
+    jti: "reservation-jti-001",
+    iat: now,
+    exp: Math.min(now + 20, Math.floor(context.claimLeaseUntil / 1000)),
+  } : null;
+  const persistedReservationAssertion = reservationClaims
+    ? await createRegistryAdmissionReservationAssertion(reservationPrivate, "reservation-key-01", reservationClaims)
+    : null;
   const requestDigest = await taskAdmissionRequestDigest(expected);
   const schedulerPair = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
   const schedulerPublic = await crypto.subtle.exportKey("jwk", schedulerPair.publicKey);
@@ -230,9 +259,28 @@ async function makeFixture({ expiredLease = false, contextValid = true, receiptT
           claimLeaseUntil: context.claimLeaseUntil,
         },
       );
+      const stored = context.reservation.found === true
+        ? context.reservation
+        : {
+            found: true,
+            admissionId: expected.admissionId,
+            registryLinkageDigest,
+            registryOperationDigest: REGISTRY_OPERATION_DIGEST,
+            registryAcceptanceReceiptDigest: claims.registryAcceptanceReceiptDigest,
+            claimRequestId: context.claimRequestId,
+            claimPrincipal: context.claimPrincipal,
+            claimGeneration: context.claimGeneration,
+            claimAssertionJti: context.claimAssertionJti,
+            claimLeaseUntil: context.claimLeaseUntil,
+            reservationAssertionJti: claims.jti,
+            reservationKeyId: reservationKid,
+            reservationAssertion: input.assertion,
+            reservedAt: Date.now(),
+          };
+      context.reservation = stored;
       return {
         reserved: true,
-        replay: reservationCalls > 1,
+        replay: reservationCalls > 1 || stored.reservationAssertion !== input.assertion,
         admissionId: expected.admissionId,
         operationId: OPERATION_ID,
         outboxId: OUTBOX_ID,
@@ -242,6 +290,12 @@ async function makeFixture({ expiredLease = false, contextValid = true, receiptT
         registryLinkageDigest: claims.registryLinkageDigest,
         claimRequestId: context.claimRequestId,
         claimGeneration: context.claimGeneration,
+        claimAssertionJti: context.claimAssertionJti,
+        claimLeaseUntil: context.claimLeaseUntil,
+        reservationAssertionJti: stored.reservationAssertionJti,
+        reservationKeyId: stored.reservationKeyId,
+        reservationAssertion: stored.reservationAssertion,
+        reservedAt: stored.reservedAt,
       };
     },
   };
@@ -262,6 +316,7 @@ async function makeFixture({ expiredLease = false, contextValid = true, receiptT
     PLATFORM_ADMISSION_SCHEDULER_KEY_STATUS: JSON.stringify({ "scheduler-key-01": { status: "active" } }),
     PLATFORM_ADMISSION_DIRECTORY_PRIVATE_KEYS: JSON.stringify({ [directoryKid]: directoryPrivate }),
     PLATFORM_ADMISSION_REGISTRY_RESERVATION_PRIVATE_KEYS: JSON.stringify({ [reservationKid]: reservationPrivate }),
+    PLATFORM_ADMISSION_REGISTRY_RESERVATION_PUBLIC_KEYS: JSON.stringify({ [reservationKid]: reservationPublic }),
     PLATFORM_ADMISSION_REGISTRY_RESERVATION_ACTIVE_KID: reservationKid,
     PLATFORM_ADMISSION_REGISTRY_RESERVATION_KEY_STATUS: JSON.stringify({ [reservationKid]: { status: "active" } }),
     PLATFORM_ADMISSION_REGISTRY_RESERVATION_KEYSET_VERSION: "1",
@@ -293,6 +348,9 @@ async function makeFixture({ expiredLease = false, contextValid = true, receiptT
     captured: () => capturedReservation,
     acceptanceReceiptDigest,
     registryLinkageDigest,
+    persistedReservationAssertion,
+    reservationPublic,
+    reservationKid,
   };
 }
 
@@ -375,7 +433,7 @@ test("accepts a complete persisted reservation context only when its linkage mat
     claimLeaseUntil: context.claimLeaseUntil,
     reservationAssertionJti: "reservation-jti-001",
     reservationKeyId: "reservation-key-01",
-    reservationAssertion: "persisted-reservation-assertion",
+    reservationAssertion: fixture.persistedReservationAssertion,
     reservedAt: Date.now(),
   };
   const response = await post(fixture);
@@ -400,7 +458,7 @@ test("rejects a persisted reservation bound to a different Registry acceptance r
     claimLeaseUntil: context.claimLeaseUntil,
     reservationAssertionJti: "reservation-jti-001",
     reservationKeyId: "reservation-key-01",
-    reservationAssertion: "persisted-reservation-assertion",
+    reservationAssertion: fixture.persistedReservationAssertion,
     reservedAt: Date.now(),
   };
   const response = await post(fixture);

@@ -94,6 +94,30 @@ test("rejects revoked or malformed key status", async () => {
   );
 });
 
+test("accepts a non-expired verify-only key during the configured rotation grace period", async () => {
+  const value = await fixture();
+  const verified = await verifyRegistryAdmissionReservationAssertion(
+    value.assertion,
+    { "reservation-key-01": value.publicJwk },
+    { "reservation-key-01": { status: "verify_only", verifyOnlyUntil: Date.now() + 60_000 } },
+    value.expected,
+  );
+  assert.equal(verified.keyId, "reservation-key-01");
+});
+
+test("rejects a verify-only key after its grace period expires", async () => {
+  const value = await fixture();
+  await assert.rejects(
+    verifyRegistryAdmissionReservationAssertion(
+      value.assertion,
+      { "reservation-key-01": value.publicJwk },
+      { "reservation-key-01": { status: "verify_only", verifyOnlyUntil: Date.now() - 1 } },
+      value.expected,
+    ),
+    error => error.code === "REGISTRY_ADMISSION_RESERVATION_ASSERTION_REJECTED",
+  );
+});
+
 test("rejects private key material at the verifier boundary", async () => {
   const value = await fixture();
   await assert.rejects(

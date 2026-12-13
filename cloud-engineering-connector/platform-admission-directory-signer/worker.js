@@ -1,6 +1,6 @@
 import { jsonError, isRecord, decodeBase64Url, encodeBase64Url, readJsonLimited } from "../platform-admission-common.js";
 import { canonicalJson, compareCanonicalStrings, sha256Canonical } from "../orchestrator-protocol.js";
-import { createRegistryAdmissionReservationAssertion } from "../identity/registry-admission-reservation-assertion.js";
+import { createRegistryAdmissionReservationAssertion, verifyRegistryAdmissionReservationAssertion } from "../identity/registry-admission-reservation-assertion.js";
 import { createTenantDirectoryAdapters } from "../identity/tenant-directory-adapter.js";
 import {
   taskAdmissionProofDigest,
@@ -358,7 +358,48 @@ function loadRegistryReservationSigningKey(env, nowMs) {
   if ([...directoryPrivateKeys, ...schedulerPublicKeys].some(key => key.x === privateJwk.x)) {
     throw registryFailure(503, "REGISTRY_RESERVATION_SIGNER_KEY_REUSE", "Registry reservation signing key must be independent from Scheduler and Directory policy keys.");
   }
-  return { activeKid, privateJwk, keysetVersion: Number(env.PLATFORM_ADMISSION_REGISTRY_RESERVATION_KEYSET_VERSION) };
+  return { activeKid, privateJwk, statuses, keysetVersion: Number(env.PLATFORM_ADMISSION_REGISTRY_RESERVATION_KEYSET_VERSION) };
+}
+function loadRegistryReservationVerificationKeys(env, signingKey) {
+  let publicKeys;
+  const configured = env?.PLATFORM_ADMISSION_REGISTRY_RESERVATION_PUBLIC_KEYS;
+  if (configured === undefined || configured === null || configured === "") {
+    const activePublicJwk = { ...signingKey.privateJwk, key_ops: ["verify"] };
+    delete activePublicJwk.d;
+    publicKeys = { [signingKey.activeKid]: activePublicJwk };
+  } else {
+    try {
+      publicKeys = JSON.parse(configured);
+    } catch {
+      throw registryFailure(503, "REGISTRY_RESERVATION_SIGNER_NOT_CONFIGURED",
+        "Registry reservation verification keyset is malformed.");
+    }
+  }
+  if (!isRecord(publicKeys) || Object.keys(publicKeys).length < 1 || Object.keys(publicKeys).length > 4) {
+    throw registryFailure(503, "REGISTRY_RESERVATION_SIGNER_NOT_CONFIGURED",
+      "Registry reservation verification keyset is invalid.");
+  }
+  const seen = new Set();
+  for (const [kid, jwk] of Object.entries(publicKeys)) {
+    if (!KEY_ID.test(kid) || !isRecord(jwk) ||
+        Object.keys(jwk).sort().join(",") !== "crv,ext,key_ops,kty,x" ||
+        jwk.kty !== "OKP" || jwk.crv !== "Ed25519" || jwk.ext !== true ||
+        !Array.isArray(jwk.key_ops) || jwk.key_ops.length !== 1 || jwk.key_ops[0] !== "verify" ||
+        !/^[A-Za-z0-9_-]{43}$/.test(jwk.x ?? "") ||
+        !Object.prototype.hasOwnProperty.call(signingKey.statuses, kid) ||
+        seen.has(jwk.x)) {
+      throw registryFailure(503, "REGISTRY_RESERVATION_SIGNER_NOT_CONFIGURED",
+        "Registry reservation verification keyset contains invalid or unbound key material.");
+    }
+    seen.add(jwk.x);
+  }
+  if (publicKeys[signingKey.activeKid]?.x !== signingKey.privateJwk.x ||
+      Object.entries(signingKey.statuses).some(([kid, status]) =>
+        status.status === "verify_only" && !Object.prototype.hasOwnProperty.call(publicKeys, kid))) {
+    throw registryFailure(503, "REGISTRY_RESERVATION_SIGNER_NOT_CONFIGURED",
+      "Registry reservation verification keyset does not cover the active and retained verification keys.");
+  }
+  return { publicKeys, keyStatus: signingKey.statuses };
 }
 function registryAcceptanceReceiptPayload(receipt) {
   return {
@@ -512,11 +553,51 @@ async function reserveRegistryAdmission(body, env) {
   }
   const reservationLinkageClaims = { ...linkage };
   delete reservationLinkageClaims.linkageVersion;
+  if (context.reservation.found === true) {
+    const verificationKeys = loadRegistryReservationVerificationKeys(env, signingKey);
+    const persistedReservationExpected = {
+      admissionId: expected.admissionId,
+      tenantId: context.tenantId,
+      projectId: context.projectId,
+      taskId: context.taskId,
+      environment: context.environment,
+      operationId: context.operationId,
+      outboxId: context.outboxId,
+      attemptNumber: context.attemptNumber,
+      registryOperationDigest: context.registryOperationDigest,
+      registryAcceptanceReceiptDigest: acceptanceReceiptDigest,
+      registryLinkageDigest,
+      claimRequestId: context.claimRequestId,
+      claimPrincipal: context.claimPrincipal,
+      claimGeneration: context.claimGeneration,
+      claimAssertionJti: context.claimAssertionJti,
+      claimLeaseUntil: context.claimLeaseUntil,
+    };
+    let persisted;
+    try {
+      persisted = await verifyRegistryAdmissionReservationAssertion(
+        context.reservation.reservationAssertion,
+        verificationKeys.publicKeys,
+        verificationKeys.keyStatus,
+        persistedReservationExpected,
+        nowMs,
+      );
+    } catch {
+      throw registryFailure(409, "TENANT_DIRECTORY_RESERVATION_CONTEXT_MISMATCH",
+        "Persisted TenantDirectory reservation assertion failed cryptographic or scope verification.");
+    }
+    if (persisted.jti !== context.reservation.reservationAssertionJti ||
+        persisted.keyId !== context.reservation.reservationKeyId) {
+      throw registryFailure(409, "TENANT_DIRECTORY_RESERVATION_CONTEXT_MISMATCH",
+        "Persisted TenantDirectory reservation assertion metadata is inconsistent.");
+    }
+  }
+  const reservationAssertionJti = "reservation-" + crypto.randomUUID();
   const assertion = await createRegistryAdmissionReservationAssertion(signingKey.privateJwk, signingKey.activeKid, {
     v: 1, iss: "platform-admission-directory-signer", aud: "tenant-directory",
     sub: "service:platform-admission-directory-signer", operation: "reserveRegistryAdmission",
     ...reservationLinkageClaims, registryAcceptanceReceiptDigest: acceptanceReceiptDigest, registryLinkageDigest,
-    jti: "reservation-" + crypto.randomUUID(), iat: issuedAt, exp: expiresAt,
+    jti: reservationAssertionJti, iat: issuedAt, exp: expiresAt,
   });
   let reserved;
   try {

@@ -1,10 +1,24 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { validateMbtg1LedgerConsistency } from "../security-gate-envelope-consistency.js";
+import { readFileSync } from "node:fs";
+import { validateMbtg1LedgerConsistency, verifyMbtg1EnvelopeSignature } from "../security-gate-envelope-consistency.js";
 
 function encode(value) {
   return btoa(value).replaceAll("=", "").replaceAll("+", "-").replaceAll("/", "_");
 }
+const vector = JSON.parse(readFileSync(
+  new URL("../test-vectors/mbtg1-v1-valid-ed25519.json", import.meta.url),
+  "utf8",
+));
+function fromHex(value) {
+  return Uint8Array.from(value.match(/.{2}/g), byte => Number.parseInt(byte, 16));
+}
+function encodeBytes(value) {
+  let binary = "";
+  for (const byte of value) binary += String.fromCharCode(byte);
+  return btoa(binary).replaceAll("=", "").replaceAll("+", "-").replaceAll("/", "_");
+}
+
 function fixture(overrides = {}) {
   const expected = {
     correlationId: "corr-001",
@@ -107,6 +121,49 @@ test("preserves RFC 8785 UTF-16 code-unit ordering for property names", () => {
     expiresAt: 1_800_000_000_000,
   });
   assert.equal(result.correlationId, "corr-001");
+});
+
+test("verifies the deterministic AT-03B Ed25519 vector with the exact domain-separated input", async () => {
+  const valid = await verifyMbtg1EnvelopeSignature(vector.envelope, fromHex(vector.public_key_hex));
+  assert.equal(valid, true);
+});
+
+test("rejects a one-byte payload mutation under the deterministic signature", async () => {
+  const segments = vector.envelope.split(".");
+  const payload = fromHex(Buffer.from(segments[2].replace(/-/g, "+").replace(/_/g, "/"), "base64").toString("hex"));
+  payload[payload.length - 1] ^= 1;
+  segments[2] = encodeBytes(payload);
+  assert.equal(await verifyMbtg1EnvelopeSignature(segments.join("."), fromHex(vector.public_key_hex)), false);
+});
+
+test("rejects a changed key ID because kid is included in the signed input", async () => {
+  const segments = vector.envelope.split(".");
+  segments[1] = "test-ed25519-v2";
+  assert.equal(await verifyMbtg1EnvelopeSignature(segments.join("."), fromHex(vector.public_key_hex)), false);
+});
+
+test("rejects a modified Ed25519 signature", async () => {
+  const segments = vector.envelope.split(".");
+  const signature = fromHex(vector.signature_hex);
+  signature[0] ^= 1;
+  segments[3] = encodeBytes(signature);
+  assert.equal(await verifyMbtg1EnvelopeSignature(segments.join("."), fromHex(vector.public_key_hex)), false);
+});
+
+test("rejects a non-canonical key ID before cryptographic verification", async () => {
+  const segments = vector.envelope.split(".");
+  segments[1] = "Test-ed25519-v1";
+  await assert.rejects(
+    verifyMbtg1EnvelopeSignature(segments.join("."), fromHex(vector.public_key_hex)),
+    /canonical kid/i,
+  );
+});
+
+test("rejects an incorrectly sized public key", async () => {
+  await assert.rejects(
+    verifyMbtg1EnvelopeSignature(vector.envelope, new Uint8Array(31)),
+    /32 raw bytes/i,
+  );
 });
 
 test("does not claim to verify the Ed25519 signature", () => {

@@ -38,7 +38,8 @@ function canonicalJson(value) {
   }
   if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
   if (typeof value === "object") {
-    // RFC 8785 orders property names by UTF-16 code units; localeCompare is locale-sensitive and non-compliant.\n    const keys = Object.keys(value).sort(compareJcsPropertyNames);
+    // RFC 8785 orders property names by UTF-16 code units; localeCompare is locale-sensitive and non-compliant.
+    const keys = Object.keys(value).sort(compareJcsPropertyNames);
     for (const key of keys) assertWellFormedUnicode(key);
     return `{${keys.map(key => `${JSON.stringify(key)}:${canonicalJson(value[key])}`).join(",")}}`;
   }

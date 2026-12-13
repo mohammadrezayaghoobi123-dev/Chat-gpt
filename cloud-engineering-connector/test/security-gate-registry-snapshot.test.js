@@ -112,7 +112,7 @@ test("rejects dotted kid values because dot is the envelope delimiter", async ()
 test("rejects a revision segment that differs from the signed payload", async () => {
   const parts = vector.envelope.split(".");
   parts[1] = "2";
-  await assert.rejects(makeVerifier()(parts.join("."), { nowMs }), /does not match/i);
+  await assert.rejects(makeVerifier().verifySnapshot(parts.join("."), { nowMs }), /does not match/i);
 });
 
 test("rejects stale and excessively future-dated snapshots", async () => {

@@ -36,7 +36,18 @@ test("authenticates the shared MBREG1 v1 vector and parses its scoped key", asyn
   assert.equal(snapshot.integrityVerified, true);
   assert.equal(snapshot.records.length, 1);
   const expectedRecord = vector.expected_payload.records[0];
-  assert.equal(snapshot.records[0].kid, expectedRecord.kid);
+  assert.deepEqual(snapshot.records[0], {
+    kid: expectedRecord.kid,
+    issuer: expectedRecord.issuer,
+    purpose: expectedRecord.purpose,
+    audience: expectedRecord.audience,
+    algorithm: expectedRecord.algorithm,
+    publicKey: expectedRecord.public_key,
+    notBefore: expectedRecord.not_before,
+    notAfter: expectedRecord.not_after,
+    status: expectedRecord.status,
+    recordVersion: expectedRecord.record_version,
+  });
   const selected = resolveAuthenticatedRegistryKey(snapshot, {
     kid: expectedRecord.kid,
     issuer: expectedRecord.issuer,

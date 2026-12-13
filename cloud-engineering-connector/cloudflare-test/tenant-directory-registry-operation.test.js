@@ -1089,4 +1089,65 @@ describe("TenantDirectory Registry Outbox service-owned claim contract", () => {
     expect(state.events).toBe(1);
   });
 
+  it("discovers only the active Registry operation from its authoritative Directory scope", async () => {
+    const tenantId = "tenant-registry-discovery";
+    const { stub, keyPair } = await prepareDirectory(tenantId);
+    const prepared = await makeRegistryPermit({ keyPair, tenantId });
+    const accepted = await stub.acceptRegistryOperation({
+      permit: prepared.permit,
+      operationPayload: prepared.operationPayload,
+    });
+
+    const discovered = await stub.discoverActiveRegistryOperation({
+      tenantId,
+      projectId: prepared.projectId,
+      taskId: prepared.taskId,
+      environment: "staging",
+      operationType: "execution_start",
+      schedulerNamespace: "scheduler-default",
+    });
+    expect(discovered).toMatchObject({
+      found: true,
+      valid: true,
+      tenantId,
+      projectId: prepared.projectId,
+      taskId: prepared.taskId,
+      operationId: accepted.operationId,
+      requestDigest: accepted.requestDigest,
+      outboxId: accepted.outboxId,
+      attemptNumber: 1,
+      eventId: accepted.eventId,
+    });
+
+    const wrongTask = await stub.discoverActiveRegistryOperation({
+      tenantId,
+      projectId: prepared.projectId,
+      taskId: "task-not-this-one",
+      environment: "staging",
+      operationType: "execution_start",
+      schedulerNamespace: "scheduler-default",
+    });
+    expect(wrongTask).toMatchObject({
+      found: false,
+      valid: false,
+      reason: "DIRECTORY_ACTIVE_OPERATION_NOT_FOUND",
+    });
+
+    const wrongTenant = await runInDurableObject(stub, instance => {
+      try {
+        return instance.discoverActiveRegistryOperation({
+          tenantId: "tenant-registry-other",
+          projectId: prepared.projectId,
+          taskId: prepared.taskId,
+          environment: "staging",
+          operationType: "execution_start",
+          schedulerNamespace: "scheduler-default",
+        });
+      } catch (error) {
+        return { rejected: true, code: error?.code ?? null };
+      }
+    });
+    expect(wrongTenant).toMatchObject({ rejected: true, code: "TENANT_DIRECTORY_NAMESPACE_MISMATCH" });
+  });
+
 });

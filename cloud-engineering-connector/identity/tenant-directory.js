@@ -3152,6 +3152,79 @@ export class TenantDirectory extends DurableObject {
     };
   }
 
+  discoverActiveRegistryOperation({ tenantId, projectId, taskId, environment, operationType, schedulerNamespace } = {}) {
+    identifier(tenantId, "tenantId");
+    identifier(projectId, "projectId");
+    identifier(taskId, "taskId");
+    identifier(operationType, "operationType");
+    identifier(schedulerNamespace, "schedulerNamespace");
+    if (!(environment === "staging" || environment === "production")) {
+      throw fail("INVALID_TENANT_DIRECTORY_INPUT", "Registry discovery environment is invalid.");
+    }
+    if (this.ctx.id?.name !== tenantId) {
+      throw fail("TENANT_DIRECTORY_NAMESPACE_MISMATCH", "Registry discovery tenant does not match this named TenantDirectory Durable Object.");
+    }
+
+    const sql = this.ctx.storage.sql;
+    const matches = sql.exec(
+      "SELECT root.operation_id, root.request_digest FROM tenant_directory_registry_operations AS root " +
+      "INNER JOIN tenant_directory_registry_operation_scope_locks AS scope " +
+      "ON scope.operation_id=root.operation_id AND scope.tenant_id=root.tenant_id " +
+      "AND scope.environment=root.environment AND scope.operation_type=root.operation_type " +
+      "AND scope.scheduler_namespace=root.scheduler_namespace " +
+      "WHERE root.tenant_id=? AND root.environment=? AND root.project_id=? AND root.task_id=? " +
+      "AND root.operation_type=? AND root.scheduler_namespace=? ORDER BY root.created_at DESC LIMIT 2",
+      tenantId, environment, projectId, taskId, operationType, schedulerNamespace,
+    ).toArray();
+
+    if (matches.length === 0) {
+      return { found: false, valid: false, reason: "DIRECTORY_ACTIVE_OPERATION_NOT_FOUND" };
+    }
+    if (matches.length !== 1) {
+      return { found: false, valid: false, ambiguous: true, reason: "DIRECTORY_ACTIVE_OPERATION_AMBIGUOUS" };
+    }
+
+    const match = matches[0];
+    const receipt = this.getRegistryOperationReceipt({
+      operationId: match.operation_id,
+      tenantId,
+      environment,
+      requestDigest: match.request_digest,
+    });
+    if (receipt.found !== true || receipt.valid !== true ||
+        receipt.projectId !== projectId || receipt.taskId !== taskId ||
+        receipt.operationType !== operationType ||
+        receipt.schedulerNamespace !== schedulerNamespace ||
+        receipt.operationId !== match.operation_id ||
+        receipt.requestDigest !== match.request_digest ||
+        !receipt.outboxId || !Number.isSafeInteger(receipt.attemptNumber) ||
+        receipt.attemptNumber < 1 || receipt.terminal === true) {
+      return {
+        found: true,
+        valid: false,
+        operatorHold: true,
+        reason: "DIRECTORY_ACTIVE_OPERATION_RECEIPT_INVALID",
+      };
+    }
+    return {
+      found: true,
+      valid: true,
+      tenantId,
+      projectId,
+      taskId,
+      environment,
+      operationType,
+      schedulerNamespace,
+      operationId: receipt.operationId,
+      requestDigest: receipt.requestDigest,
+      outboxId: receipt.outboxId,
+      attemptNumber: receipt.attemptNumber,
+      eventId: receipt.eventId,
+      eventRevision: receipt.eventRevision,
+      acceptanceId: receipt.acceptanceId ?? receipt.eventId,
+    };
+  }
+
   ping() {
     const sql = this.ctx.storage.sql;
     const row = sql.exec("SELECT MAX(version) AS version FROM tenant_directory_schema_migrations").one();

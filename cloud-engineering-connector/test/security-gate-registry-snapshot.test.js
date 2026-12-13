@@ -184,6 +184,36 @@ test("fails closed when the injected store is unavailable", async () => {
   await assert.rejects(verifier.verifySnapshot(vector.envelope, { nowMs }), /storage offline/i);
 });
 
+test("fails closed on lost commit acknowledgement and recovers by idempotent retry", async () => {
+  let committed = null;
+  let loseFirstAcknowledgement = true;
+  const revisionStore = {
+    async acceptRevision(candidate) {
+      if (committed === null) {
+        committed = candidate;
+        if (loseFirstAcknowledgement) {
+          loseFirstAcknowledgement = false;
+          throw new Error("commit acknowledgement lost");
+        }
+        return { outcome: "ACCEPTED" };
+      }
+      if (candidate.revision === committed.revision &&
+          candidate.payloadDigest === committed.payloadDigest) {
+        return { outcome: "IDEMPOTENT" };
+      }
+      return { outcome: "ROLLBACK_REJECTED" };
+    },
+  };
+  const verifier = makeVerifier({ revisionStore });
+  await assert.rejects(
+    verifier.verifySnapshot(vector.envelope, { nowMs }),
+    /commit acknowledgement lost/i,
+  );
+  const recovered = await verifier.verifySnapshot(vector.envelope, { nowMs });
+  assert.equal(recovered.revision, "1");
+  assert.equal(recovered.integrityVerified, true);
+});
+
 test("passes the exact authenticated revision and SHA-256 payload digest to the store", async () => {
   let received;
   const verifier = makeVerifier({

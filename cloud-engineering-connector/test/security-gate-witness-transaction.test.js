@@ -89,3 +89,49 @@ test("does not authorize a superseded witness request", async () => {
   await assert.rejects(commitMonotonicRevisionWithWitness(h.deps), /SUPERSEDED/);
   assert.ok(!h.calls.some(call => call[0] === "both"));
 });
+
+test("retries a witness-pending transaction without advancing primary twice", async () => {
+  const h = harness();
+  let primaryCalls = 0;
+  let witnessCalls = 0;
+  h.deps.primaryStore = { async acceptRevision() { primaryCalls += 1; return { outcome: "ACCEPTED" }; } };
+  h.deps.witness = { async compareAndAdvance() {
+    witnessCalls += 1;
+    if (witnessCalls === 1) throw new Error("temporary witness outage");
+    return { outcome: "IDEMPOTENT", checkpoint: { sequence: 7, digest: "c".repeat(64) } };
+  } };
+  let journalState = "NEW";
+  h.deps.journal = {
+    async begin() { return { state: journalState }; },
+    async markPrimaryCommitted() { journalState = "PRIMARY_COMMITTED_WITNESS_PENDING"; },
+    async markWitnessPending() { journalState = "PRIMARY_COMMITTED_WITNESS_PENDING"; },
+    async markBothCommitted(request, checkpoint) {
+      journalState = "BOTH_COMMITTED";
+      return { state: journalState, requestId: request.requestId, checkpoint };
+    },
+  };
+  await assert.rejects(commitMonotonicRevisionWithWitness(h.deps), /temporary witness outage/);
+  const retry = await commitMonotonicRevisionWithWitness(h.deps);
+  assert.equal(retry.state, "BOTH_COMMITTED");
+  assert.equal(primaryCalls, 1);
+  assert.equal(witnessCalls, 2);
+});
+
+test("replays a durable BOTH_COMMITTED journal record without mutating either store", async () => {
+  const h = harness();
+  let primaryCalls = 0;
+  let witnessCalls = 0;
+  h.deps.primaryStore = { async acceptRevision() { primaryCalls += 1; return { outcome: "ACCEPTED" }; } };
+  h.deps.witness = { async compareAndAdvance() { witnessCalls += 1; throw new Error("must not be called"); } };
+  const checkpoint = { sequence: 7, digest: "c".repeat(64) };
+  h.deps.journal = {
+    async begin() { return { state: "BOTH_COMMITTED", checkpoint }; },
+    async markPrimaryCommitted() { throw new Error("must not be called"); },
+    async markWitnessPending() { throw new Error("must not be called"); },
+    async markBothCommitted() { throw new Error("must not be called"); },
+  };
+  const result = await commitMonotonicRevisionWithWitness(h.deps);
+  assert.equal(result.state, "BOTH_COMMITTED");
+  assert.equal(primaryCalls, 0);
+  assert.equal(witnessCalls, 0);
+});

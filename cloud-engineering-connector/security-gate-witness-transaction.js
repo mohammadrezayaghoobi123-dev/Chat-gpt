@@ -91,8 +91,15 @@ export async function commitMonotonicRevisionWithWitness({
   witness,
   journal,
   verifyCheckpoint,
+  trustedScope,
 }) {
   const candidate = validateCandidate(input);
+  if (!trustedScope || !SCOPE_TEXT(trustedScope.registryId) ||
+      !SCOPE_TEXT(trustedScope.trustDomain) ||
+      candidate.registryId !== trustedScope.registryId ||
+      candidate.trustDomain !== trustedScope.trustDomain) {
+    throw new TypeError("candidate scope does not match trusted verifier scope.");
+  }
   requireMethod(primaryStore, "acceptRevision", "primaryStore");
   requireMethod(witness, "compareAndAdvance", "witness");
   requireMethod(journal, "begin", "journal");
@@ -106,6 +113,9 @@ export async function commitMonotonicRevisionWithWitness({
   const record = await journal.begin(candidate);
   if (!record || !["NEW", "PRIMARY_COMMITTED_WITNESS_PENDING", "BOTH_COMMITTED"].includes(record.state)) {
     throw new Error("journal returned an unknown or unsafe transaction state.");
+  }
+  if (record.requestId !== candidate.requestId) {
+    throw new Error("journaled transaction identity does not match this request.");
   }
 
   if (record.state === "BOTH_COMMITTED") {
@@ -130,10 +140,15 @@ export async function commitMonotonicRevisionWithWitness({
     throw error;
   }
 
-  const checkpoint = assertWitnessOutcome(witnessResult);
-  if (!(await verifyCheckpoint(checkpoint, candidate))) {
+  let checkpoint;
+  try {
+    checkpoint = assertWitnessOutcome(witnessResult);
+    if (!(await verifyCheckpoint(checkpoint, candidate))) {
+      throw new Error("witness checkpoint verification failed.");
+    }
+  } catch (error) {
     await journal.markWitnessPending(candidate);
-    throw new Error("witness checkpoint verification failed.");
+    throw error;
   }
 
   const finalized = await journal.markBothCommitted(candidate, checkpoint);

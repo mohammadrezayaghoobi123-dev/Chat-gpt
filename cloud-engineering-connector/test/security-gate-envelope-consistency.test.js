@@ -256,6 +256,14 @@ test("rejects an incorrectly sized public key", async () => {
   );
 });
 
+test("accepts dotted key IDs allowed by the A-side registry grammar", () => {
+  const { expected, envelope } = fixture();
+  const segments = envelope.split(".");
+  segments[1] = "registry.key-v1";
+  const result = validateMbtg1LedgerConsistency(segments.join("."), expected);
+  assert.equal(result.keyId, "registry.key-v1");
+});
+
 test("does not claim to verify the Ed25519 signature", () => {
   const { expected, envelope } = fixture();
   assert.equal(validateMbtg1LedgerConsistency(envelope, expected).signatureVerified, false);

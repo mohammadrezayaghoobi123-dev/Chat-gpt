@@ -19,6 +19,13 @@ const EXPECTED_KEYS = Object.freeze([
   "projectId", "resourceDigest", "taskDigest", "taskId", "tenantId",
 ]);
 
+function hasExactOwnKeys(value, expectedKeys) {
+  if (!isRecord(value)) return false;
+  const actualKeys = Object.keys(value);
+  return actualKeys.length === expectedKeys.length &&
+    expectedKeys.every(key => Object.prototype.hasOwnProperty.call(value, key));
+}
+
 function validateExpected(expected) {
   if (!isRecord(expected) ||
       Object.keys(expected).length !== EXPECTED_KEYS.length ||
@@ -329,14 +336,14 @@ function loadRegistryReservationSigningKey(env, nowMs) {
     }
     const entries = isRecord(keys) ? Object.entries(keys) : [];
     const expectedKeys = privateRequired
-      ? "crv,d,ext,key_ops,kty,x"
-      : "crv,ext,key_ops,kty,x";
+      ? ["crv", "d", "ext", "key_ops", "kty", "x"]
+      : ["crv", "ext", "key_ops", "kty", "x"];
     const expectedOperation = privateRequired ? "sign" : "verify";
     const seenPublicMaterial = new Set();
     if (entries.length < 1 || entries.length > 4 ||
         entries.some(([kid, jwk]) => {
           if (!KEY_ID.test(kid) || !isRecord(jwk) ||
-              Object.keys(jwk).sort().join(",") !== expectedKeys ||
+              !hasExactOwnKeys(jwk, expectedKeys) ||
               jwk.kty !== "OKP" || jwk.crv !== "Ed25519" || jwk.ext !== true ||
               !Array.isArray(jwk.key_ops) || jwk.key_ops.length !== 1 ||
               jwk.key_ops[0] !== expectedOperation ||
@@ -382,7 +389,7 @@ function loadRegistryReservationVerificationKeys(env, signingKey) {
   const seen = new Set();
   for (const [kid, jwk] of Object.entries(publicKeys)) {
     if (!KEY_ID.test(kid) || !isRecord(jwk) ||
-        Object.keys(jwk).sort().join(",") !== "crv,ext,key_ops,kty,x" ||
+        !hasExactOwnKeys(jwk, ["crv", "ext", "key_ops", "kty", "x"]) ||
         jwk.kty !== "OKP" || jwk.crv !== "Ed25519" || jwk.ext !== true ||
         !Array.isArray(jwk.key_ops) || jwk.key_ops.length !== 1 || jwk.key_ops[0] !== "verify" ||
         !/^[A-Za-z0-9_-]{43}$/.test(jwk.x ?? "") ||

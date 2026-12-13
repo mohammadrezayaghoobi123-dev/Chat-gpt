@@ -164,6 +164,8 @@ function concatBytes(...parts) {
 export function createAuthenticatedRegistryVerifier({
   rootPublicKeyRaw,
   revisionStore,
+  registryId,
+  trustDomain,
   maxSnapshotAgeSeconds = 300,
   maxClockSkewSeconds = 60,
 }) {
@@ -173,6 +175,11 @@ export function createAuthenticatedRegistryVerifier({
   if (!revisionStore || typeof revisionStore.acceptRevision !== "function") {
     throw new TypeError("an injected monotonic revision store is required.");
   }
+  if (typeof registryId !== "string" || !registryId || registryId.trim() !== registryId || registryId.length > 256 ||
+      typeof trustDomain !== "string" || !trustDomain || trustDomain.trim() !== trustDomain || trustDomain.length > 256) {
+    throw new TypeError("trusted registryId and trustDomain are required.");
+  }
+  const trustedRegistryScope = Object.freeze({ registryId, trustDomain });
   if (!Number.isSafeInteger(maxSnapshotAgeSeconds) || maxSnapshotAgeSeconds < 1) {
     throw new TypeError("maximum snapshot age must be a positive safe integer.");
   }
@@ -238,7 +245,7 @@ export function createAuthenticatedRegistryVerifier({
 
     const digestBytes = new Uint8Array(await subtle.digest("SHA-256", payloadBytes));
     const payloadDigest = Array.from(digestBytes, byte => byte.toString(16).padStart(2, "0")).join("");
-    const revisionDecision = await acceptMonotonicRevision(revisionStore, revision, payloadDigest);
+    const revisionDecision = await acceptMonotonicRevision(revisionStore, trustedRegistryScope, revision, payloadDigest);
     if (revisionDecision.outcome !== "ACCEPTED" && revisionDecision.outcome !== "IDEMPOTENT") {
       throw new TypeError(`registry monotonic revision rejected: ${revisionDecision.outcome}.`);
     }

@@ -178,7 +178,11 @@ test("consumes the shared MBREG1 monotonic-store conformance vectors", async () 
       );
       assert.equal(result, operation.expectedOutcome, vector.id);
     }
-    assert.deepEqual(store.inspect(), vector.expectedFinalState, vector.id);
+    const finalState = store.inspect();
+    assert.deepEqual(finalState && {
+      revision: finalState.revision,
+      payloadDigest: finalState.payloadDigest,
+    }, vector.expectedFinalState, vector.id);
   }
 
   for (const vector of fixture.invalidInputs) {
@@ -206,8 +210,9 @@ test("consumes the shared MBREG1 monotonic-store conformance vectors", async () 
       );
       assert.equal(outcome, operation.outcome, `linearization ${index}`);
     }
+    const finalState = store.inspect();
     assert.deepEqual(
-      store.inspect(),
+      finalState && { revision: finalState.revision, payloadDigest: finalState.payloadDigest },
       fixture.concurrencyRequirement.requiredFinalState,
       `linearization ${index}`,
     );

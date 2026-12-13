@@ -242,6 +242,13 @@ test("rejects a non-canonical key ID before cryptographic verification", async (
   );
 });
 
+test("rejects a different well-sized Ed25519 public key", async () => {
+  assert.equal(
+    await verifyMbtg1EnvelopeSignature(vector.envelope, new Uint8Array(32).fill(7)),
+    false,
+  );
+});
+
 test("rejects an incorrectly sized public key", async () => {
   await assert.rejects(
     verifyMbtg1EnvelopeSignature(vector.envelope, new Uint8Array(31)),

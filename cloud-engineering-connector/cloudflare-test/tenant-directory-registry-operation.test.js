@@ -1280,9 +1280,11 @@ describe("TenantDirectory task-scoped Registry discovery", () => {
 
     const first = await makeRegistryPermit({
       keyPair, tenantId, schedulerNamespace: "scheduler-a", scheduledWindow: "window-a",
+      permitId: "trp-permit-a", permitJti: "trp-jti-a",
     });
     const second = await makeRegistryPermit({
       keyPair, tenantId, schedulerNamespace: "scheduler-b", scheduledWindow: "window-b",
+      permitId: "trp-permit-b", permitJti: "trp-jti-b",
     });
     await stub.acceptRegistryOperation({ permit: first.permit, operationPayload: first.operationPayload });
     await stub.acceptRegistryOperation({ permit: second.permit, operationPayload: second.operationPayload });

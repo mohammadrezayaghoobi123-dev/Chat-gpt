@@ -1,6 +1,6 @@
 # MBREG1 Monotonic Revision Store Contract v1
 
-Status: interface contract and conformance test double only; NOT a production storage implementation.
+Status: provider-neutral interface contract; the B verifier now requires an injected store. No persistent B production store is supplied by this PR.
 
 ## Atomic operation
 
@@ -36,6 +36,6 @@ Rejected outcomes are security decisions, not transient success. The caller must
 6. In-memory implementations are conformance-test doubles only.
 7. Do not infer production safety from interface conformance. Production acceptance requires independent protection, durability, failover, backup/restore, and adversarial rollback evidence.
 
-## Integration boundary
+## Current B-side verifier binding\n\n`createAuthenticatedRegistryVerifier` now requires an injected object implementing `acceptRevision`. After MBREG1 canonical parsing, freshness checks, and root Ed25519 verification, the verifier computes SHA-256 over the exact canonical payload bytes and submits `{ revision, payloadDigest }` to the store. Only `ACCEPTED` and `IDEMPOTENT` proceed to snapshot branding and key resolution. Rollback, equivocation, malformed store results, and store exceptions fail closed.\n\nThe tests use an in-memory store solely as a conformance double. No Cloudflare Durable Object, database, external monotonic authority, persistence, or failover implementation is included.\n\n## Integration boundary
 
 The MBREG1 signature and freshness checks run before this operation. Only `ACCEPTED` and `IDEMPOTENT` may proceed to authenticated key resolution. `ROLLBACK_REJECTED`, `EQUIVOCATION_REJECTED`, invalid outcomes, and storage errors stop processing. This contract does not authorize MBTG1 claims, bind Ledger rows, verify GitHub OIDC, consume one-time claims, or authorize workflows.

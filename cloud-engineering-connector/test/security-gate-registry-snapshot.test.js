@@ -16,9 +16,29 @@ const mbtg1Vector = JSON.parse(readFileSync(
 const nowMs = (vector.expected_payload.generated_at + 30) * 1000;
 const rootPublicKeyRaw = decode(vector.root_public_key);
 
+function createMemoryRevisionStore() {
+  let current = null;
+  return {
+    async acceptRevision(candidate) {
+      if (current === null) {
+        current = candidate;
+        return { outcome: "ACCEPTED" };
+      }
+      if (candidate.revision < current.revision) return { outcome: "ROLLBACK_REJECTED" };
+      if (candidate.revision === current.revision) {
+        return { outcome: candidate.payloadDigest === current.payloadDigest
+          ? "IDEMPOTENT" : "EQUIVOCATION_REJECTED" };
+      }
+      current = candidate;
+      return { outcome: "ACCEPTED" };
+    },
+  };
+}
+
 function makeVerifier(overrides = {}) {
   return createAuthenticatedRegistryVerifier({
     rootPublicKeyRaw,
+    revisionStore: createMemoryRevisionStore(),
     maxSnapshotAgeSeconds: 300,
     maxClockSkewSeconds: 60,
     ...overrides,
@@ -86,11 +106,7 @@ test("rejects a modified MBREG1 root signature", async () => {
 
 test("rejects a root key that is not the locally pinned trust anchor", async () => {
   const wrongRoot = new Uint8Array(32).fill(7);
-  const verifier = createAuthenticatedRegistryVerifier({
-    rootPublicKeyRaw: wrongRoot,
-    maxSnapshotAgeSeconds: 300,
-    maxClockSkewSeconds: 60,
-  });
+  const verifier = makeVerifier({ rootPublicKeyRaw: wrongRoot });
   await assert.rejects(verifier.verifySnapshot(vector.envelope, { nowMs }), /signature verification failed/i);
 });
 
@@ -116,17 +132,9 @@ test("rejects a revision segment that differs from the signed payload", async ()
 });
 
 test("rejects stale and excessively future-dated snapshots", async () => {
-  const staleVerifier = createAuthenticatedRegistryVerifier({
-    rootPublicKeyRaw,
-    maxSnapshotAgeSeconds: 10,
-    maxClockSkewSeconds: 5,
-  });
+  const staleVerifier = makeVerifier({ maxSnapshotAgeSeconds: 10, maxClockSkewSeconds: 5 });
   await assert.rejects(staleVerifier.verifySnapshot(vector.envelope, { nowMs }), /stale/i);
-  const futureVerifier = createAuthenticatedRegistryVerifier({
-    rootPublicKeyRaw,
-    maxSnapshotAgeSeconds: 300,
-    maxClockSkewSeconds: 5,
-  });
+  const futureVerifier = makeVerifier({ maxSnapshotAgeSeconds: 300, maxClockSkewSeconds: 5 });
   await assert.rejects(
     futureVerifier.verifySnapshot(vector.envelope, { nowMs: (vector.expected_payload.generated_at - 10) * 1000 }),
     /future-dated/i,
@@ -136,17 +144,52 @@ test("rejects stale and excessively future-dated snapshots", async () => {
 test("does not accept a snapshot authenticated by a different verifier instance", async () => {
   const verifierA = makeVerifier();
   const snapshot = await verifierA.verifySnapshot(vector.envelope, { nowMs });
-  const verifierB = createAuthenticatedRegistryVerifier({
-    rootPublicKeyRaw: new Uint8Array(32).fill(7),
-    maxSnapshotAgeSeconds: 300,
-    maxClockSkewSeconds: 60,
-  });
+  const verifierB = makeVerifier({ rootPublicKeyRaw: new Uint8Array(32).fill(7) });
   assert.throws(() => verifierB.resolveKey(snapshot, {
     kid: vector.expected_payload.records[0].kid,
     issuer: vector.expected_payload.records[0].issuer,
     purpose: vector.expected_payload.records[0].purpose,
     audience: vector.expected_payload.records[0].audience,
   }, Math.floor(nowMs / 1000)), /not authenticated/i);
+});
+
+test("requires a monotonic revision store", () => {
+  assert.throws(() => createAuthenticatedRegistryVerifier({
+    rootPublicKeyRaw,
+  }), /monotonic revision store is required/i);
+});
+
+test("fails closed when the injected store rejects a fresh signed snapshot", async () => {
+  const verifier = makeVerifier({
+    revisionStore: { acceptRevision: async () => ({ outcome: "ROLLBACK_REJECTED" }) },
+  });
+  await assert.rejects(
+    verifier.verifySnapshot(vector.envelope, { nowMs }),
+    /monotonic revision rejected: ROLLBACK_REJECTED/i,
+  );
+});
+
+test("fails closed when the injected store is unavailable", async () => {
+  const verifier = makeVerifier({
+    revisionStore: { acceptRevision: async () => { throw new Error("storage offline"); } },
+  });
+  await assert.rejects(verifier.verifySnapshot(vector.envelope, { nowMs }), /storage offline/i);
+});
+
+test("passes the exact authenticated revision and SHA-256 payload digest to the store", async () => {
+  let received;
+  const verifier = makeVerifier({
+    revisionStore: {
+      async acceptRevision(candidate) {
+        received = candidate;
+        return { outcome: "ACCEPTED" };
+      },
+    },
+  });
+  await verifier.verifySnapshot(vector.envelope, { nowMs });
+  const payload = decode(vector.envelope.split(".")[2]);
+  const digest = Buffer.from(await crypto.subtle.digest("SHA-256", payload)).toString("hex");
+  assert.deepEqual(received, { revision: 1, payloadDigest: digest });
 });
 
 test("rejects a caller-constructed snapshot that did not pass this verifier", () => {

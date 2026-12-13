@@ -1160,6 +1160,9 @@ describe("TenantDirectory Registry Outbox service-owned claim contract", () => {
         permit: prepared.permit,
         operationPayload: prepared.operationPayload,
       });
+      const claimInput = await makeRegistryOutboxClaim(prepared, { outboxId: accepted.outboxId });
+      const claimed = await stub.claimRegistryOperationOutbox(claimInput);
+      expect(claimed).toMatchObject({ claimed: true, deliveryState: "LEASED" });
 
       await runInDurableObject(stub, instance => {
         instance.ctx.storage.sql.exec(

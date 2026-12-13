@@ -1,4 +1,5 @@
 import { verifyMbtg1EnvelopeSignature } from "./security-gate-envelope-consistency.js";
+import { acceptMonotonicRevision } from "./security-gate-monotonic-revision-store.js";
 
 const DOMAIN_SEPARATOR = new TextEncoder().encode("MB-SECURITY-GATE-REGISTRY-SNAPSHOT-V1\0");
 const MAX_ENVELOPE_BYTES = 128 * 1024;
@@ -160,11 +161,15 @@ function concatBytes(...parts) {
  */
 export function createAuthenticatedRegistryVerifier({
   rootPublicKeyRaw,
+  revisionStore,
   maxSnapshotAgeSeconds = 300,
   maxClockSkewSeconds = 60,
 }) {
   if (!(rootPublicKeyRaw instanceof Uint8Array) || rootPublicKeyRaw.byteLength !== 32) {
     throw new TypeError("locally pinned registry root key must be 32 raw bytes.");
+  }
+  if (!revisionStore || typeof revisionStore.acceptRevision !== "function") {
+    throw new TypeError("an injected monotonic revision store is required.");
   }
   if (!Number.isSafeInteger(maxSnapshotAgeSeconds) || maxSnapshotAgeSeconds < 1) {
     throw new TypeError("maximum snapshot age must be a positive safe integer.");
@@ -228,6 +233,13 @@ export function createAuthenticatedRegistryVerifier({
     const signedMessage = concatBytes(DOMAIN_SEPARATOR, payloadBytes);
     const valid = await subtle.verify({ name: "Ed25519" }, rootKey, signature, signedMessage);
     if (!valid) throw new TypeError("registry root signature verification failed.");
+
+    const digestBytes = new Uint8Array(await subtle.digest("SHA-256", payloadBytes));
+    const payloadDigest = Array.from(digestBytes, byte => byte.toString(16).padStart(2, "0")).join("");
+    const revisionDecision = await acceptMonotonicRevision(revisionStore, revision, payloadDigest);
+    if (revisionDecision.outcome !== "ACCEPTED" && revisionDecision.outcome !== "IDEMPOTENT") {
+      throw new TypeError(`registry monotonic revision rejected: ${revisionDecision.outcome}.`);
+    }
 
     const snapshot = Object.freeze({
       revision: String(revision),

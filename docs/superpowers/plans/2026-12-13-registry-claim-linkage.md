@@ -56,7 +56,7 @@
 **Files:**
 - Modify: `cloud-engineering-connector/orchestrator-ledger.js`
 - Modify: `cloud-engineering-connector/orchestrator-worker-identity.js`
-- Test: new `cloud-engineering-connector/cloudflare-test/orchestrator-ledger-registry-claim.test.js`
+- Test: `cloud-engineering-connector/cloudflare-test/tenant-directory-registry-operation.test.js`
 
 **Interfaces:**
 - Add `prepareRegistryClaimForAdmission({ tenantId, projectId, taskId, schedulerAssertion })` on Ledger.
@@ -73,12 +73,26 @@
 - Unique prepared intent per tenant/project/task/operation/outbox attempt.
 - Use existing `createAgentWorkerAssertion` / `verifyWorkerAssertion` with operation `claimRegistryOperationOutbox`; persist token/JTI before RPC.
 
-- [ ] Write tests for no-operation non-required path, exact discovery-to-claim scope, and durable PREPARED intent.
-- [ ] Observe RED on the focused Ledger test.
-- [ ] Implement migration, integrity checks, and prepare/load/transition helpers.
-- [ ] Add crash-after-Directory-success eviction test proving exact same assertion/JTI replay.
-- [ ] Add changed-JTI, cross-scope, expired-lease, duplicate-concurrent, missing-event, and ambiguous-operation tests.
-- [ ] Run focused tests and observe GREEN.
+- [ ] Add dedicated no-operation, ambiguous-operation, cross-scope, changed-JTI, expired-lease, concurrent-duplicate, and missing-event tests.
+- [x] Observe RED on the focused Ledger test: after the fixture correction, the test reached the missing Ledger method/table.
+- [x] Implement additive schema v30, table/trigger/index integrity checks, and the durable prepare/load/transition path.
+- [x] Add crash-after-Directory-success eviction test proving the exact same persisted assertion/JTI is replayed.
+- [x] Run the full Cloud Engineering Connector suite and observe GREEN on the current implementation.
+- [x] Verify exact-head Gitleaks, Gitar, and SonarQube Quality Gate evidence (see current-head record below).
+
+**Task 2 implementation record (2026-12-13):**
+- Ledger schema v30: `orchestrator_registry_claim_attempts`, independent of Task FK, immutable intent identity/assertion, one-way terminal transition guard, no-delete trigger, required index and readiness integrity checks.
+- `prepareRegistryClaimForAdmission` validates the Scheduler agent assertion, requires explicit `TENANT_DIRECTORY_ENVIRONMENT`, discovers the unique accepted operation, persists the exact claim assertion/JTI before RPC, reuses it on retry, verifies Directory claim response and immutable reservation context, and holds on ambiguous/contradictory/expired evidence.
+- A known Directory rejection transitions the intent to `RECONCILIATION_REQUIRED`; a transport exception after possible Directory commit leaves it `PREPARED` for exact replay.
+- The post-implementation Sonar finding in the Directory Signer was removed by replacing locale-dependent JWK key sorting with an exact own-key-set check; no canonical JSON ordering was changed.
+
+**Exact-head evidence:**
+- SHA `219bbfcbce98fb117e70817026d63901a17cd1c7`
+- Cloud Engineering Connector CI run `49154243379`: success (test suite, npm advisory audit, syntax and Wrangler checks).
+- Full History Secret Scan run `49154243707`: success.
+- Gitar: approved, 6/6 findings closed, no open findings.
+- SonarQube Quality Gate: passed; 0 new issues, 0 security hotspots, 0.9% duplication on new code.
+- PR #683 remains Draft/Open/Unmerged; staging smoke was skipped; no deployment.
 
 ### Task 3: Directory Signer Registry digest preparation and reservation verification
 

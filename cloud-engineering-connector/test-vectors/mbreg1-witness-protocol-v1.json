@@ -49,21 +49,39 @@
       "witnessId": "witness-vector",
       "logId": "log-vector",
       "treeSize": 1,
-      "treeRootHash": "b280ba2b2acc47bbc0d4cac4dbd8951dcfeff42880c94cc969d7078691373efa",
+      "treeRootHash": "859602c98c3126a34eda30a1edd586df180cb0fabf12380fcced00ffa06ca88a",
       "sequence": 1,
       "revision": 7,
       "issuedAt": "2026-12-15T11:59:30Z",
       "previousCheckpointDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-      "payloadDigest": "298b11cc140139ce9cdfd5821cc9ea190f2415da96239d54607dc4d8aeb34720",
+      "payloadDigest": "896422920f3d77e07f2de5fe7613cedcfc9ffab74d851e8223fa9025e632caeb",
       "signingKeyId": "witness-key-vector",
-      "signature": "aiVk-y2TonyrCU8X2grpzILTMk2Uj7UCtps6dyg2_v7FNC1yGo29D7PlA8BfeVefzMwPUVvgcOJxVj_XQ-sfAA"
+      "signature": "4BP8ZvgXZYDA1DuhYA2kgyl76hadaq-vcu3yHVb69GHZPami3TRXGxNL3QKHYJ2Zwrm1ntqy8BJyrl1fbnlnAQ"
     },
     "inclusionProof": {"leafIndex": 0, "auditPath": []},
     "consistencyProof": {"fromTreeSize": 0, "proof": []},
     "eventPayload": {
-      "eventType": "ROOT_KEY_ROTATED",
-      "sequence": 1,
-      "requestId": "vector-request-1"
+      "events": [{
+        "sequence": 1,
+        "revision": 7,
+        "eventType": "ROOT_KEY_ROTATED",
+        "payload": {
+          "protocol": "MBREG1",
+          "registryId": "registry-vector",
+          "trustDomain": "security-gate",
+          "revision": 7,
+          "payloadDigest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+          "requestId": "1111111111111111111111111111111111111111111111111111111111111111",
+          "predecessorCheckpointDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "predecessorWitnessSequence": 0,
+          "rootKeyId": "root-old",
+          "nextRootKeyId": "root-new",
+          "activationRevision": 12,
+          "rotationProofDigest": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+          "adminAuthorizationDigest": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+          "policyId": "admin-policy-v1"
+        }
+      }]
     },
     "serviceIdentity": {
       "witnessId": "witness-vector",
@@ -74,9 +92,9 @@
     "correlationId": "vector-correlation-1"
   },
   "expected": {
-    "payloadDigest": "298b11cc140139ce9cdfd5821cc9ea190f2415da96239d54607dc4d8aeb34720",
-    "treeRootHash": "b280ba2b2acc47bbc0d4cac4dbd8951dcfeff42880c94cc969d7078691373efa",
-    "checkpointDigest": "a5de36028b2c480790494fc6e632fcd57802e8ae6644255be01ea5ceadbfd56c",
+    "payloadDigest": "896422920f3d77e07f2de5fe7613cedcfc9ffab74d851e8223fa9025e632caeb",
+    "treeRootHash": "859602c98c3126a34eda30a1edd586df180cb0fabf12380fcced00ffa06ca88a",
+    "checkpointDigest": "3304c053ed26499b9af7ab17c47a153c02e9e95d131e96afce32890c2c9c155f",
     "sequence": 1,
     "revision": 7
   }

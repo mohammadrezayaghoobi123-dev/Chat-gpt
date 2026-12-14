@@ -197,3 +197,14 @@ Required scenarios include:
 - Parent PR #683 exact head `69021f3644aa2b1a2b8d60ab0bbc871c90904046`: Cloud Engineering Connector CI run [49241525948](https://github.com/mohammadrezayaghoobi123-dev/Chat-gpt/actions/runs/49241525948) and Full History Secret Scan run [49241526165](https://github.com/mohammadrezayaghoobi123-dev/Chat-gpt/actions/runs/49241526165) both completed with **success** on that exact SHA.
 - Parent PR #683 SonarQube Quality Gate remains **failed**: 6.1% new-code duplication against a maximum of 3%. The accessible Sonar bot comment reports the aggregate metric but not the duplicated-block locations. No speculative refactor has been made.
 - No deployment, staging smoke, Main/Production mutation, or secret read.
+
+## 16. Live repository verification observation (2026-12-14)
+
+Read-only GitHub connector observation performed after reconnecting the repository integration:
+
+- PR #693 was open, Draft, and unmerged. Its observed head at the time of this check was `7abd9d06f3c89588f180d4fd7117bc4847b62183`; its base was `feature/scheduler-directory-signer-linkage-20261213` at `69021f3644aa2b1a2b8d60ab0bbc871c90904046`.
+- The changed-file inventory contained exactly the three documentation files listed in this plan/spec/audit. No runtime source, migration, Worker binding, or secret file was changed in PR #693.
+- Full History Secret Scan run [49270943593](https://github.com/mohammadrezayaghoobi123-dev/Chat-gpt/actions/runs/49270943593) completed successfully when queried for the exact observed PR #693 head above. Its only job, `Gitleaks PR diff and all fetched refs`, completed successfully.
+- No other pull_request workflow run and no combined commit status were returned for that observed PR #693 head. Therefore Typecheck, tests, Build, npm audit, and SonarQube status are **not established** for it by this observation.
+- PR #683 remains open, Draft, and unmerged at `69021f3644aa2b1a2b8d60ab0bbc871c90904046`. Its recorded Cloud Engineering Connector CI run [49241525948](https://github.com/mohammadrezayaghoobi123-dev/Chat-gpt/actions/runs/49241525948) and Full History Secret Scan run [49241526165](https://github.com/mohammadrezayaghoobi123-dev/Chat-gpt/actions/runs/49241526165) succeeded on that exact head. Its SonarQube duplication gate remains failed at 6.1% against the 3% limit; exact duplicated-block locations remain unavailable.
+- This is a point-in-time observation, not a verification claim for any subsequent commit. Any new commit to PR #693 requires fresh exact-head checks. No merge, deployment, staging smoke, Main/Production mutation, or secret read was performed.

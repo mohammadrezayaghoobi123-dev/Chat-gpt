@@ -73,7 +73,7 @@ export async function validateRotationStatement(signedStatement, validatedBundle
     throw new TypeError("rotation statement has missing or unknown fields");
   }
   if (typeof statement.statement_id !== "string" || !statement.statement_id
-      || statement.statement_id.length > 128 || statement.statement_id.trim() !== statement.statement_id) {
+      || new TextEncoder().encode(statement.statement_id).length > 128 || statement.statement_id.trim() !== statement.statement_id) {
     throw new TypeError("rotation statement ID is malformed");
   }
   if (!Number.isSafeInteger(statement.version) || statement.version !== 1) {

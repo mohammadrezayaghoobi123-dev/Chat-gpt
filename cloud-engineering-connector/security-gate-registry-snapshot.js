@@ -293,7 +293,12 @@ export function createAuthenticatedRegistryVerifier({
       if (typeof rootKeyId !== "string" || !KID.test(rootKeyId)) {
         throw new TypeError("schema v2 root_key_id is malformed.");
       }
-      rootPublicKey = await selectV2RootKey(revision, rootKeyId, validatedTrustBundle, activationScheduleProvider);
+      // Resolve a candidate only from the validator-issued local Trust Bundle.
+      // Do not read mutable Witness state until the candidate authenticates this payload.
+      const candidateRecord = validatedTrustBundle.keys[rootKeyId];
+      if (!candidateRecord) throw new TypeError("schema v2 root_key_id is absent from the validated Trust Bundle.");
+      rootPublicKey = decodeBase64Url(candidateRecord.publicKeyBase64Url, "Trust Bundle root public key", 32);
+      if (rootPublicKey.length !== 32) throw new TypeError("candidate Trust Bundle root key is malformed.");
       signingDomain = DOMAIN_SEPARATOR_V2;
     } else {
       throw new TypeError("unsupported registry snapshot schema.");
@@ -314,6 +319,15 @@ export function createAuthenticatedRegistryVerifier({
     const signedMessage = concatBytes(signingDomain, payloadBytes);
     const valid = await subtle.verify({ name: "Ed25519" }, rootKey, signature, signedMessage);
     if (!valid) throw new TypeError("registry root signature verification failed.");
+    if (schemaVersion === 2) {
+      const authorizedRoot = await selectV2RootKey(
+        revision, rootKeyId, validatedTrustBundle, activationScheduleProvider
+      );
+      if (authorizedRoot.length !== rootPublicKey.length ||
+          authorizedRoot.some((byte, index) => byte !== rootPublicKey[index])) {
+        throw new TypeError("verified activation state selected a different root key.");
+      }
+    }
 
     const digestBytes = new Uint8Array(await subtle.digest("SHA-256", payloadBytes));
     const payloadDigest = Array.from(digestBytes, byte => byte.toString(16).padStart(2, "0")).join("");

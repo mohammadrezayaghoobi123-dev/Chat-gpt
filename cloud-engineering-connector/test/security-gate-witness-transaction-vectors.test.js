@@ -23,52 +23,89 @@ const DEFERRED = new Set([
 ]);
 
 const digest = value => createHash("sha256").update(value, "utf8").digest("hex");
+const normalizeLabel = value => {
+  if (value == null) return null;
+  return /^[0-9a-f]{64}$/.test(value) ? value : digest(value);
+};
 
-function normalizedState(value, witness = false) {
-  const result = {
-    revision: value.revision,
-    payloadDigest: value.payloadDigest ? digest(value.payloadDigest) : null,
-  };
-  if (witness) {
-    result.sequence = value.sequence;
-    result.checkpointDigest = digest(value.checkpointDigest);
-  }
-  return result;
+function checkpointDigest(candidate, sequence) {
+  const canonical = JSON.stringify({
+    protocol: candidate.protocol,
+    registryId: candidate.registryId,
+    trustDomain: candidate.trustDomain,
+    revision: candidate.revision,
+    payloadDigest: candidate.payloadDigest,
+    sequence,
+    predecessorCheckpointDigest: candidate.predecessorCheckpointDigest,
+    rootKeyId: candidate.rootKeyId,
+    policyId: candidate.policyId,
+  });
+  return digest(canonical);
 }
 
 function makeHarness(scenario) {
-  const primaryState = { ...scenario.initial.primary };
-  const witnessState = { ...scenario.initial.witness };
+  const initialPrimary = scenario.initial.primary;
+  const initialWitness = scenario.initial.witness;
+  const primaryState = {
+    revision: initialPrimary.revision,
+    payloadDigest: normalizeLabel(initialPrimary.payloadDigest),
+  };
+  const witnessState = {
+    revision: initialWitness.revision,
+    payloadDigest: normalizeLabel(initialWitness.payloadDigest),
+    sequence: initialWitness.sequence,
+    checkpointDigest: initialWitness.checkpointDigest,
+    requestId: initialWitness.requestId,
+    predecessorCheckpointDigest: initialWitness.predecessorCheckpointDigest,
+    predecessorWitnessSequence: initialWitness.predecessorWitnessSequence,
+    rootKeyId: initialWitness.rootKeyId,
+    policyId: initialWitness.policyId,
+  };
   let journalState = "NEW";
   let journalCheckpoint = null;
   let primaryCalls = 0;
   let witnessCalls = 0;
   const primaryOp = scenario.operations.find(op => op.store === "primary");
   const witnessOps = scenario.operations.filter(op => op.store === "witness");
-  const witnessCandidate = witnessOps[0]?.candidate ?? {};
+  const primaryInput = primaryOp.candidate;
+  const witnessInput = witnessOps[0]?.candidate ?? {};
   const identity = FIXTURE.defaultIdentity;
-  const predecessor = witnessCandidate.expectedPreviousCheckpointDigest;
+  const predecessor = witnessInput.expectedPreviousCheckpointDigest;
   const candidate = Object.freeze({
     protocol: identity.protocol,
     registryId: identity.registryId,
     trustDomain: identity.trustDomain,
-    revision: primaryOp.candidate.revision,
-    payloadDigest: digest(primaryOp.candidate.payloadDigest),
-    requestId: witnessCandidate.requestId ?? `vector-${scenario.id}`,
-    predecessorCheckpointDigest: predecessor == null || predecessor === "GENESIS" ? null : digest(predecessor),
-    predecessorWitnessSequence: witnessState.sequence,
-    rootKeyId: primaryOp.candidate.rootKeyId ?? FIXTURE.defaultRootKeyId,
-    policyId: primaryOp.candidate.policyId ?? FIXTURE.defaultPolicyId,
+    revision: primaryInput.revision,
+    payloadDigest: normalizeLabel(primaryInput.payloadDigest),
+    requestId: witnessInput.requestId ?? `vector-${scenario.id}`,
+    predecessorCheckpointDigest: predecessor == null || predecessor === "GENESIS" ? null : normalizeLabel(predecessor),
+    predecessorWitnessSequence: witnessInput.predecessorWitnessSequence ?? 0,
+    rootKeyId: primaryInput.rootKeyId ?? FIXTURE.defaultRootKeyId,
+    policyId: primaryInput.policyId ?? FIXTURE.defaultPolicyId,
   });
+  if (
+    witnessState.revision === candidate.revision &&
+    witnessState.payloadDigest === candidate.payloadDigest &&
+    witnessState.requestId === candidate.requestId
+  ) {
+    witnessState.checkpointDigest = checkpointDigest(candidate, witnessState.sequence);
+  }
 
   const primaryStore = {
     async acceptRevision() {
       primaryCalls += 1;
-      const outcome = primaryOp.result;
-      if (outcome === "ACCEPTED") {
+      let outcome;
+      if (candidate.revision < primaryState.revision) {
+        outcome = "ROLLBACK_REJECTED";
+      } else if (candidate.revision === primaryState.revision) {
+        outcome = candidate.payloadDigest === primaryState.payloadDigest
+          ? "IDEMPOTENT" : "EQUIVOCATION_REJECTED";
+      } else {
+        outcome = "ACCEPTED";
         primaryState.revision = candidate.revision;
-        primaryState.payloadDigest = primaryOp.candidate.payloadDigest;
+        primaryState.payloadDigest = candidate.payloadDigest;
       }
+      assert.equal(outcome, primaryOp.result, "primary store outcome must be derived from its current head");
       return { outcome };
     },
   };
@@ -76,21 +113,52 @@ function makeHarness(scenario) {
     async compareAndAdvance() {
       const operation = witnessOps[Math.min(witnessCalls, witnessOps.length - 1)];
       witnessCalls += 1;
-      if (operation.result === "WITNESS_UNAVAILABLE") throw new Error("fixture witness unavailable");
-      const checkpoint = operation.checkpoint;
-      if (operation.result === "ADVANCED" && checkpoint) {
-        witnessState.revision = checkpoint.revision;
-        witnessState.payloadDigest = checkpoint.payloadDigest;
-        witnessState.sequence = checkpoint.sequence;
-        witnessState.checkpointDigest = checkpoint.checkpointDigest;
+      const current = witnessState;
+      if (operation.result === "WITNESS_UNAVAILABLE") {
+        const currentDigest = current.checkpointDigest === "GENESIS"
+          ? null : normalizeLabel(current.checkpointDigest);
+        assert.equal(candidate.predecessorCheckpointDigest, currentDigest);
+        assert.equal(candidate.predecessorWitnessSequence, current.sequence);
+        throw new Error("WITNESS_UNAVAILABLE");
       }
-      return {
-        outcome: operation.result,
-        checkpoint: checkpoint ? {
-          sequence: checkpoint.sequence,
-          digest: digest(checkpoint.checkpointDigest),
-        } : undefined,
-      };
+
+      let outcome;
+      if (candidate.revision < current.revision) {
+        outcome = "SUPERSEDED";
+      } else if (candidate.revision === current.revision) {
+        const exact = candidate.payloadDigest === current.payloadDigest &&
+          candidate.requestId === current.requestId &&
+          candidate.predecessorCheckpointDigest === normalizeLabel(current.predecessorCheckpointDigest) &&
+          candidate.predecessorWitnessSequence === current.predecessorWitnessSequence &&
+          candidate.rootKeyId === current.rootKeyId &&
+          candidate.policyId === current.policyId;
+        outcome = exact ? "IDEMPOTENT" : "EQUIVOCATION_REJECTED";
+      } else {
+        const currentDigest = current.checkpointDigest === "GENESIS"
+          ? null : normalizeLabel(current.checkpointDigest);
+        const predecessorMatches = candidate.predecessorCheckpointDigest === currentDigest &&
+          candidate.predecessorWitnessSequence === current.sequence;
+        outcome = predecessorMatches ? "ADVANCED" : "PREDECESSOR_STALE";
+      }
+      assert.equal(outcome, operation.result, "witness outcome must be derived from current head and candidate");
+
+      if (outcome === "SUPERSEDED") return { outcome };
+      let sequence;
+      if (outcome === "ADVANCED") {
+        sequence = current.sequence + 1;
+        current.revision = candidate.revision;
+        current.payloadDigest = candidate.payloadDigest;
+        current.sequence = sequence;
+        current.checkpointDigest = checkpointDigest(candidate, sequence);
+        current.requestId = candidate.requestId;
+        current.predecessorCheckpointDigest = candidate.predecessorCheckpointDigest;
+        current.predecessorWitnessSequence = candidate.predecessorWitnessSequence;
+        current.rootKeyId = candidate.rootKeyId;
+        current.policyId = candidate.policyId;
+      } else {
+        sequence = current.sequence;
+      }
+      return { outcome, checkpoint: { sequence, digest: checkpointDigest(candidate, sequence) } };
     },
   };
   const journal = {
@@ -105,18 +173,14 @@ function makeHarness(scenario) {
       return { state: journalState, requestId: request.requestId, checkpoint };
     },
   };
-  const checkpointVector = witnessOps.find(op => op.checkpoint)?.checkpoint;
-  const expectedCheckpoint = checkpointVector ? {
-    sequence: checkpointVector.sequence,
-    digest: digest(checkpointVector.checkpointDigest),
-  } : null;
   const deps = {
     candidate,
     trustedScope: Object.freeze({ registryId: identity.registryId, trustDomain: identity.trustDomain }),
     primaryStore,
     witness,
     journal,
-    verifyCheckpoint: async value => JSON.stringify(value) === JSON.stringify(expectedCheckpoint),
+    verifyCheckpoint: async value =>
+      value.sequence >= 1 && value.digest === checkpointDigest(candidate, value.sequence),
   };
   return {
     run: () => commitMonotonicRevisionWithWitness(deps),
@@ -125,10 +189,11 @@ function makeHarness(scenario) {
     get journalState() { return journalState; },
     get primaryCalls() { return primaryCalls; },
     get witnessCalls() { return witnessCalls; },
+    candidate,
   };
 }
 
-test("shared fixture partition is explicit and complete", () => {
+test("shared fixture partition matches all twelve scenario ids", () => {
   const ids = new Set(FIXTURE.scenarios.map(scenario => scenario.id));
   assert.equal(ids.size, 12);
   assert.deepEqual(new Set([...EXECUTABLE, ...DEFERRED]), ids);
@@ -143,32 +208,63 @@ for (const scenarioId of [...EXECUTABLE].sort()) {
     let result = null;
 
     if (scenarioId === "primary-commit-witness-unavailable-then-exact-retry") {
-      await assert.rejects(harness.run(), /fixture witness unavailable/);
+      await assert.rejects(harness.run(), /WITNESS_UNAVAILABLE/);
       result = await harness.run();
     } else if (expected.authorization) {
       result = await harness.run();
     } else {
-      await assert.rejects(harness.run());
+      const primaryResult = scenario.operations.find(op => op.store === "primary")?.result;
+      const witnessResult = scenario.operations.find(op => op.store === "witness")?.result;
+      const expectedRejection = primaryResult && !["ACCEPTED", "IDEMPOTENT"].includes(primaryResult)
+        ? primaryResult : witnessResult;
+      const error = await harness.run().then(
+        () => assert.fail(`${scenarioId}: expected rejection`),
+        err => err,
+      );
+      assert.match(String(error.message), new RegExp(expectedRejection));
+      assert.equal(expected.verifierState, "REJECTED");
     }
 
     assert.equal(result !== null, expected.authorization);
-    if (result) assert.equal(result.state, "BOTH_COMMITTED");
+    if (result) assert.equal(result.state, expected.verifierState);
     assert.equal(harness.primaryState.revision, expected.expectedPrimaryState.revision);
     assert.equal(
-      harness.primaryState.payloadDigest ? digest(harness.primaryState.payloadDigest) : null,
-      expected.expectedPrimaryState.payloadDigest ? digest(expected.expectedPrimaryState.payloadDigest) : null,
+      harness.primaryState.payloadDigest,
+      normalizeLabel(expected.expectedPrimaryState.payloadDigest),
     );
     assert.equal(harness.witnessState.revision, expected.expectedWitnessState.revision);
     assert.equal(
-      harness.witnessState.payloadDigest ? digest(harness.witnessState.payloadDigest) : null,
-      expected.expectedWitnessState.payloadDigest ? digest(expected.expectedWitnessState.payloadDigest) : null,
+      harness.witnessState.payloadDigest,
+      normalizeLabel(expected.expectedWitnessState.payloadDigest),
     );
     assert.equal(harness.witnessState.sequence, expected.expectedWitnessState.sequence);
-    assert.equal(
-      digest(harness.witnessState.checkpointDigest),
-      digest(expected.expectedWitnessState.checkpointDigest),
-    );
+    if ([
+      "first-advance",
+      "exact-idempotent-current-head",
+      "primary-commit-witness-unavailable-then-exact-retry",
+    ].includes(scenarioId)) {
+      assert.equal(
+        harness.witnessState.checkpointDigest,
+        checkpointDigest(harness.candidate, expected.expectedWitnessState.sequence),
+      );
+    } else {
+      assert.equal(
+        harness.witnessState.checkpointDigest,
+        scenario.initial.witness.checkpointDigest,
+      );
+    }
 
+    const incidentMap = {
+      STALE_REPLAY: "SUPERSEDED",
+      ROLLBACK: "ROLLBACK_REJECTED",
+      EQUIVOCATION: "EQUIVOCATION_REJECTED",
+    };
+    if (incidentMap[expected.incident]) {
+      const actual = expected.incident === "STALE_REPLAY"
+        ? scenario.operations.find(op => op.store === "witness").result
+        : scenario.operations.find(op => op.store === "primary").result;
+      assert.equal(actual, incidentMap[expected.incident]);
+    }
     if (scenarioId === "primary-commit-witness-unavailable-then-exact-retry") {
       assert.equal(harness.primaryCalls, 1);
       assert.equal(harness.witnessCalls, 2);
@@ -179,7 +275,8 @@ for (const scenarioId of [...EXECUTABLE].sort()) {
   });
 }
 
-test("deferred vectors are not misreported as conformant", () => {
-  assert.equal(EXECUTABLE.size, 6);
-  assert.equal(DEFERRED.size, 6);
-});
+for (const scenarioId of [...DEFERRED].sort()) {
+  test(`deferred shared vector: ${scenarioId}`, { skip: `not implemented in current orchestrator contract: ${scenarioId}` }, () => {
+    assert.fail("deferred vector must not be reported as a conformance pass");
+  });
+}

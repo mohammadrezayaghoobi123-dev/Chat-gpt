@@ -5,6 +5,7 @@ import { isValidatedTrustBundle } from "./security-gate-trust-bundle.js";
 import { isVerifiedActivationSchedule } from "./security-gate-root-rotation-transaction.js";
 
 const DOMAIN_SEPARATOR = new TextEncoder().encode("MB-SECURITY-GATE-REGISTRY-SNAPSHOT-V1\0");
+const DOMAIN_SEPARATOR_V2 = new TextEncoder().encode("MB-SECURITY-GATE-REGISTRY-SNAPSHOT-V2\0");
 const MAX_ENVELOPE_BYTES = 128 * 1024;
 const MAX_PAYLOAD_BYTES = 96 * 1024;
 const MAX_RECORDS = 256;

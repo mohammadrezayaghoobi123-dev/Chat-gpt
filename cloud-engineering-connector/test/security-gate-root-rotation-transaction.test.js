@@ -18,7 +18,7 @@ import {
   isVerifiedActivationSchedule,
 } from "../security-gate-root-rotation-transaction.js";
 import {
-  issueAuthenticatedWitnessIdentity,
+  fetchWitnessProof,
   WITNESS_CHECKPOINT_DOMAIN,
 } from "../security-gate-witness-protocol.js";
 import { createDurableObjectWitnessTransactionJournal } from "../security-gate-witness-transaction-journal.js";
@@ -276,7 +276,7 @@ test("R4 schedule reconstruction requires a cryptographically verified full Witn
     protocol: validated.protocol, protocolVersion: 1,
     registryId: validated.registryId, trustDomain: validated.trustDomain,
     witnessId: "witness-prod-a", logId: "mbreg1-log-a",
-    serviceSpkiSha256: "b".repeat(64),
+    endpointUrl: "https://witness.example.test/v1/proof",
     signingKeys: {
       "witness-signing-1": {
         keyId: "witness-signing-1", publicKey: witness.publicRaw,
@@ -285,11 +285,7 @@ test("R4 schedule reconstruction requires a cryptographically verified full Witn
     },
     maxCheckpointAgeSeconds: 300, maxFutureSkewSeconds: 60,
   };
-  const authenticatedIdentity = issueAuthenticatedWitnessIdentity({
-    witnessId: trustPolicy.witnessId, logId: trustPolicy.logId,
-    registryId: trustPolicy.registryId, trustDomain: trustPolicy.trustDomain,
-    peerSpkiSha256: trustPolicy.serviceSpkiSha256,
-  });
+
   const anchorRecord = {
     protocol: validated.protocol, registryId: validated.registryId,
     trustDomain: validated.trustDomain, witnessId: trustPolicy.witnessId,
@@ -308,7 +304,17 @@ test("R4 schedule reconstruction requires a cryptographically verified full Witn
       return true;
     },
   };
-  const provider = { async readCurrentProof() { return { envelope, authenticatedIdentity }; } };
+  const provider = {
+    async readCurrentProof() {
+      const previousFetch = globalThis.fetch;
+      globalThis.fetch = async url => ({
+        ok: true, url, headers: { get: () => "application/json" },
+        text: async () => canonical(envelope),
+      });
+      try { return await fetchWitnessProof(trustPolicy.endpointUrl, trustPolicy); }
+      finally { globalThis.fetch = previousFetch; }
+    },
+  };
   const schedule = await reconstructVerifiedActivationSchedule(validated, provider, trustPolicy, anchor);
   assert.equal(isVerifiedActivationSchedule(schedule), true);
   assert.equal(schedule.oldRootKeyId, "root-old");

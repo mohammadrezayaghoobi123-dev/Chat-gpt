@@ -220,6 +220,7 @@ export async function parseSignedTrustBundleJson(raw, policy, options = {}) {
   let text;
   let byteLength;
   if (typeof raw === "string") {
+    if (raw.length > MAX_BUNDLE_BYTES) throw new TypeError("signed trust bundle JSON exceeds the configured byte limit");
     text = raw;
     byteLength = new TextEncoder().encode(text).length;
   } else if (raw instanceof Uint8Array) {

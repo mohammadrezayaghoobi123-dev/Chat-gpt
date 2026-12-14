@@ -14,8 +14,13 @@ import {
   commitRootRotationWithWitness,
   rootRotationEventDigest,
   reconstructVerifiedActivationSchedule,
+  reconstructVerifiedActivationScheduleTestOnly,
   isVerifiedActivationSchedule,
 } from "../security-gate-root-rotation-transaction.js";
+import {
+  issueAuthenticatedWitnessIdentity,
+  WITNESS_CHECKPOINT_DOMAIN,
+} from "../security-gate-witness-protocol.js";
 import { createDurableObjectWitnessTransactionJournal } from "../security-gate-witness-transaction-journal.js";
 
 const fixture = JSON.parse(readFileSync(new URL("./fixtures/mbreg1-r3-root-rotation-event-v1-vectors.json", import.meta.url), "utf8"));
@@ -343,7 +348,7 @@ test("R4 reconstructs the active schedule from freshly read Witness history", as
         event.sequence <= current.sequence;
     },
   };
-  const schedule = await reconstructVerifiedActivationSchedule(ctx.validated, provider);
+  const schedule = await reconstructVerifiedActivationScheduleTestOnly(ctx.validated, provider);
   assert.equal(schedule.oldRootKeyId, "root-old");
   assert.equal(schedule.nextRootKeyId, "root-new");
   assert.equal(schedule.activationRevision, 12);

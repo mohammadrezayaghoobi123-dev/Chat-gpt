@@ -277,6 +277,16 @@ function validRegistryReservationContext(reservation, context, expected) {
 function registryFailure(status, code, message) {
   return Object.assign(new Error(message), { status, code });
 }
+function validateRegistryAdmissionScope(requested, errorCode) {
+  if (!hasExactKeys(requested, REGISTRY_ADMISSION_KEYS) ||
+      !/^op-[a-f0-9]{64}$/.test(requested.operationId ?? "") ||
+      typeof requested.outboxId !== "string" || !IDENTIFIER.test(requested.outboxId) ||
+      !Number.isSafeInteger(requested.attemptNumber) || requested.attemptNumber < 1 || requested.attemptNumber > 8 ||
+      typeof requested.requestDigest !== "string" || !SHA256.test(requested.requestDigest)) {
+    throw registryFailure(400, errorCode, "Registry operation scope is invalid.");
+  }
+}
+
 function validateRegistryPreparationBody(body) {
   if (!hasExactKeys(body, ["expected", "registryAdmission", "schedulerAssertion"]) ||
       typeof body.schedulerAssertion !== "string" ||
@@ -296,14 +306,7 @@ function validateRegistryPreparationBody(body) {
       throw registryFailure(400, "INVALID_REGISTRY_PREPARATION_REQUEST", "Registry preparation task digests are invalid.");
     }
   }
-  const requested = body.registryAdmission;
-  if (!hasExactKeys(requested, REGISTRY_ADMISSION_KEYS) ||
-      !/^op-[a-f0-9]{64}$/.test(requested.operationId ?? "") ||
-      typeof requested.outboxId !== "string" || !IDENTIFIER.test(requested.outboxId) ||
-      !Number.isSafeInteger(requested.attemptNumber) || requested.attemptNumber < 1 || requested.attemptNumber > 8 ||
-      typeof requested.requestDigest !== "string" || !SHA256.test(requested.requestDigest)) {
-    throw registryFailure(400, "INVALID_REGISTRY_PREPARATION_REQUEST", "Registry operation scope is invalid.");
-  }
+  validateRegistryAdmissionScope(body.registryAdmission, "INVALID_REGISTRY_PREPARATION_REQUEST");
 }
 
 async function handleRegistryPreparationRequest(request, env) {
@@ -354,14 +357,7 @@ function validateRegistryReservationBody(body) {
       throw registryFailure(400, "INVALID_REGISTRY_RESERVATION_REQUEST", "Registry reservation task digests are invalid.");
     }
   }
-  const requested = body.registryAdmission;
-  if (!hasExactKeys(requested, REGISTRY_ADMISSION_KEYS) ||
-      !/^op-[a-f0-9]{64}$/.test(requested.operationId ?? "") ||
-      typeof requested.outboxId !== "string" || !IDENTIFIER.test(requested.outboxId) ||
-      !Number.isSafeInteger(requested.attemptNumber) || requested.attemptNumber < 1 || requested.attemptNumber > 8 ||
-      typeof requested.requestDigest !== "string" || !SHA256.test(requested.requestDigest)) {
-    throw registryFailure(400, "INVALID_REGISTRY_RESERVATION_REQUEST", "Registry operation scope is invalid.");
-  }
+  validateRegistryAdmissionScope(body.registryAdmission, "INVALID_REGISTRY_RESERVATION_REQUEST");
 }
 function loadRegistryReservationSigningKey(env, nowMs) {
   let privateKeys;
@@ -650,7 +646,7 @@ async function prepareRegistryAdmission(body, env) {
   };
 }
 
-async function verifyPersistedRegistryReservation(evidence, expected, env, nowMs) {
+async function verifyPersistedRegistryReservation(evidence, expected, env, nowMs, signingKey = null) {
   const { context, acceptanceReceiptDigest, registryLinkageDigest } = evidence;
   if (context.reservation?.found !== true) {
     throw registryFailure(409, "TENANT_DIRECTORY_RESERVATION_REQUIRED",
@@ -660,8 +656,8 @@ async function verifyPersistedRegistryReservation(evidence, expected, env, nowMs
     throw registryFailure(409, "REGISTRY_LINKAGE_DIGEST_MISMATCH",
       "Directory authorization does not bind the verified Registry linkage.");
   }
-  const signingKey = loadRegistryReservationSigningKey(env, nowMs);
-  const verificationKeys = loadRegistryReservationVerificationKeys(env, signingKey);
+  const activeSigningKey = signingKey ?? loadRegistryReservationSigningKey(env, nowMs);
+  const verificationKeys = loadRegistryReservationVerificationKeys(env, activeSigningKey);
   const persistedReservationExpected = {
     admissionId: expected.admissionId,
     tenantId: context.tenantId,
@@ -744,43 +740,14 @@ async function reserveRegistryAdmission(body, env) {
   const reservationLinkageClaims = { ...linkage };
   delete reservationLinkageClaims.linkageVersion;
   if (context.reservation.found === true) {
-    const verificationKeys = loadRegistryReservationVerificationKeys(env, signingKey);
-    const persistedReservationExpected = {
-      admissionId: expected.admissionId,
-      tenantId: context.tenantId,
-      projectId: context.projectId,
-      taskId: context.taskId,
-      environment: context.environment,
-      operationId: context.operationId,
-      outboxId: context.outboxId,
-      attemptNumber: context.attemptNumber,
-      registryOperationDigest: context.registryOperationDigest,
-      registryAcceptanceReceiptDigest: acceptanceReceiptDigest,
-      registryLinkageDigest,
-      claimRequestId: context.claimRequestId,
-      claimPrincipal: context.claimPrincipal,
-      claimGeneration: context.claimGeneration,
-      claimAssertionJti: context.claimAssertionJti,
-      claimLeaseUntil: context.claimLeaseUntil,
-    };
-    let persisted;
-    try {
-      persisted = await verifyRegistryAdmissionReservationAssertion(
-        context.reservation.reservationAssertion,
-        verificationKeys.publicKeys,
-        verificationKeys.keyStatus,
-        persistedReservationExpected,
-        nowMs,
-      );
-    } catch {
-      throw registryFailure(409, "TENANT_DIRECTORY_RESERVATION_CONTEXT_MISMATCH",
-        "Persisted TenantDirectory reservation assertion failed cryptographic or scope verification.");
-    }
-    if (persisted.jti !== context.reservation.reservationAssertionJti ||
-        persisted.keyId !== context.reservation.reservationKeyId) {
-      throw registryFailure(409, "TENANT_DIRECTORY_RESERVATION_CONTEXT_MISMATCH",
-        "Persisted TenantDirectory reservation assertion metadata is inconsistent.");
-    }
+    await verifyPersistedRegistryReservation(evidence, {
+      ...expected,
+      operationId: requested.operationId,
+      outboxId: requested.outboxId,
+      attemptNumber: requested.attemptNumber,
+      registryOperationDigest: requested.requestDigest,
+      environment,
+    }, env, nowMs, signingKey);
   }
   const reservationAssertionJti = "reservation-" + crypto.randomUUID();
   const assertion = await createRegistryAdmissionReservationAssertion(signingKey.privateJwk, signingKey.activeKid, {

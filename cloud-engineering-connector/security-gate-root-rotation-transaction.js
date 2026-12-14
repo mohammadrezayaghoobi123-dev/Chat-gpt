@@ -276,3 +276,105 @@ export async function commitRootRotationWithWitness({
     throw error;
   }
 }
+
+
+const verifiedActivationSchedules = new WeakSet();
+
+/**
+ * Re-read and reconstruct the latest rotation schedule from a trusted Witness
+ * history provider. The provider is local deployment configuration, never
+ * request data. verifyHistory MUST verify both signatures, full predecessor
+ * continuity, current-head freshness, inclusion of the supplied latest
+ * ROOT_KEY_ROTATED event, and absence of any later rotation event.
+ *
+ * This function deliberately does not treat the R3 in-memory schedule object
+ * as durable authority. Call it after every process restart.
+ */
+export async function reconstructVerifiedActivationSchedule(validatedBundle, witnessHistoryProvider) {
+  if (!isValidatedTrustBundle(validatedBundle)) {
+    throw new TypeError("a validator-issued Trust Bundle is required");
+  }
+  if (!witnessHistoryProvider ||
+      typeof witnessHistoryProvider.readCurrentState !== "function" ||
+      typeof witnessHistoryProvider.verifyHistory !== "function") {
+    throw new TypeError("trusted Witness history provider must implement readCurrentState() and verifyHistory().");
+  }
+  const scope = Object.freeze({
+    protocol: validatedBundle.protocol,
+    registryId: validatedBundle.registryId,
+    trustDomain: validatedBundle.trustDomain,
+  });
+  const state = await witnessHistoryProvider.readCurrentState(scope);
+  if (!state || typeof state !== "object" || Array.isArray(state) ||
+      Object.keys(state).sort().join(",") !== "currentHead,latestRotationEvent") {
+    throw new Error("Witness history provider returned an incomplete or unknown state shape.");
+  }
+  const { currentHead, latestRotationEvent } = state;
+  if (!currentHead || typeof currentHead !== "object" || Array.isArray(currentHead) ||
+      (latestRotationEvent !== null &&
+       (!latestRotationEvent || typeof latestRotationEvent !== "object" || Array.isArray(latestRotationEvent)))) {
+    throw new Error("Witness history provider returned malformed checkpoint state.");
+  }
+  const currentBytes = new TextEncoder().encode(canonicalJson(currentHead));
+  const rotationBytes = latestRotationEvent === null
+    ? null
+    : new TextEncoder().encode(canonicalJson(latestRotationEvent));
+  const verifyCompleteHistory = async (_raw, bundle) => {
+    if (bundle.digest !== validatedBundle.digest) return false;
+    return (await witnessHistoryProvider.verifyHistory(currentBytes, rotationBytes, bundle)) === true;
+  };
+
+  const current = await verifyWitnessHead(currentHead, validatedBundle, verifyCompleteHistory);
+  if (!isVerifiedWitnessHead(current)) throw new Error("current Witness head did not pass cryptographic verification.");
+  if (latestRotationEvent === null) {
+    const active = validatedBundle.keys[current.rootKeyId];
+    if (!active || active.status !== "ACTIVE") {
+      throw new Error("current Witness root key is not ACTIVE in the validated Trust Bundle.");
+    }
+    return null;
+  }
+
+  const rotation = await verifyWitnessHead(latestRotationEvent, validatedBundle, verifyCompleteHistory);
+  if (!isVerifiedWitnessHead(rotation) || rotation.eventType !== "ROOT_KEY_ROTATED") {
+    throw new Error("latest rotation history entry is not a verified ROOT_KEY_ROTATED event.");
+  }
+  if (!rotation.requestId || !rotation.nextRootKeyId ||
+      !Number.isSafeInteger(rotation.activationRevision) ||
+      rotation.sequence > current.sequence || rotation.revision > current.revision) {
+    throw new Error("latest rotation event is stale or incomplete relative to current Witness head.");
+  }
+  const expectedActiveRoot = current.revision < rotation.activationRevision
+    ? rotation.rootKeyId
+    : rotation.nextRootKeyId;
+  if (current.rootKeyId !== expectedActiveRoot) {
+    throw new Error("current active root key conflicts with the Witness activation revision fence.");
+  }
+  const oldKey = validatedBundle.keys[rotation.rootKeyId];
+  const nextKey = validatedBundle.keys[rotation.nextRootKeyId];
+  if (!oldKey || !nextKey) {
+    throw new Error("rotation schedule references a key missing from the validated Trust Bundle.");
+  }
+  if (oldKey.status === "REVOKED" || nextKey.status === "REVOKED" || nextKey.status === "RETIRED") {
+    throw new Error("rotation schedule references a revoked or retired root key.");
+  }
+  const active = validatedBundle.keys[current.rootKeyId];
+  if (!active || active.status !== "ACTIVE") {
+    throw new Error("current Witness root key is not ACTIVE in the validated Trust Bundle.");
+  }
+  const schedule = Object.freeze({
+    oldRootKeyId: rotation.rootKeyId,
+    nextRootKeyId: rotation.nextRootKeyId,
+    activationRevision: rotation.activationRevision,
+    requestId: rotation.requestId,
+    eventSequence: rotation.sequence,
+    eventCheckpointDigest: rotation.checkpointDigest,
+    currentRevision: current.revision,
+    currentRootKeyId: current.rootKeyId,
+  });
+  verifiedActivationSchedules.add(schedule);
+  return schedule;
+}
+
+export function isVerifiedActivationSchedule(value) {
+  return Boolean(value && verifiedActivationSchedules.has(value));
+}

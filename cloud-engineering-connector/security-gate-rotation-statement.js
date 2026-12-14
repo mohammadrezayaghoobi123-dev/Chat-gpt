@@ -1,4 +1,4 @@
-import { isValidatedTrustBundle } from "./security-gate-trust-bundle.js";
+import { isValidatedTrustBundle, parseStrictJson } from "./security-gate-trust-bundle.js";
 const DOMAIN_SEPARATOR = new TextEncoder().encode("MBREG1-ROOT-ROTATION-STATEMENT-v1\0");
 const MAX_STATEMENT_BYTES = 16 * 1024;
 const STATEMENT_FIELDS = [
@@ -141,4 +141,26 @@ export async function validateRotationStatement(signedStatement, validatedBundle
     canonicalStatement: canonical,
     proposedTransition,
   });
+}
+
+
+export async function parseSignedRotationStatementJson(raw, validatedBundle, { maxDepth = 32 } = {}) {
+  if (!Number.isSafeInteger(maxDepth) || maxDepth < 1 || maxDepth > 128) {
+    throw new TypeError("rotation statement JSON depth limit is invalid");
+  }
+  let text;
+  let byteLength;
+  if (typeof raw === "string") {
+    if (raw.length > MAX_STATEMENT_BYTES) throw new TypeError("rotation statement JSON exceeds the configured byte limit");
+    text = raw;
+    byteLength = new TextEncoder().encode(text).length;
+  } else if (raw instanceof Uint8Array) {
+    byteLength = raw.byteLength;
+    try { text = new TextDecoder("utf-8", { fatal: true }).decode(raw); }
+    catch { throw new TypeError("rotation statement JSON is not valid UTF-8"); }
+  } else {
+    throw new TypeError("rotation statement JSON must be bytes or text");
+  }
+  if (byteLength > MAX_STATEMENT_BYTES) throw new TypeError("rotation statement JSON exceeds the configured byte limit");
+  return validateRotationStatement(parseStrictJson(text, maxDepth), validatedBundle);
 }

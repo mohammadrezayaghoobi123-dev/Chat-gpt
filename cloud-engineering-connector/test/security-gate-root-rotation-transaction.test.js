@@ -99,6 +99,22 @@ async function context() {
   return { validated, witnessHead, verifiedAdmin, candidate };
 }
 
+
+class FakeSQLiteDurableObjectStorage {
+  constructor() { this.data = new Map(); }
+  transactionSync(callback) {
+    const original = this.data;
+    this.data = new Map(original);
+    try { return callback(); }
+    catch (error) { this.data = original; throw error; }
+  }
+  get(key) {
+    const value = this.data.get(key);
+    return value === undefined ? undefined : JSON.parse(JSON.stringify(value));
+  }
+  put(key, value) { this.data.set(key, JSON.parse(JSON.stringify(value))); }
+}
+
 class FakeJournal {
   constructor() { this.state = "NEW"; this.requestId = null; this.candidateJson = null; this.checkpoint = null; }
   async begin(candidate) {

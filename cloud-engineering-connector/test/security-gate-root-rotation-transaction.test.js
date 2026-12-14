@@ -383,3 +383,29 @@ test("R4 rejects a current head whose active root conflicts with the activation 
   };
   await assert.rejects(reconstructVerifiedActivationSchedule(ctx.validated, provider), /active root|root key/i);
 });
+
+
+test("R4 rejects a provider claim of no rotation when the current head is itself a rotation event", async () => {
+  const ctx = await context();
+  const h = new Harness(ctx);
+  const provider = {
+    async readCurrentState() {
+      return { currentHead: h.checkpoint, latestRotationEvent: null };
+    },
+    async verifyHistory(_currentRaw, rotationRaw) { return rotationRaw === null; },
+  };
+  await assert.rejects(reconstructVerifiedActivationSchedule(ctx.validated, provider), /reported no active rotation/i);
+});
+
+test("R4 rejects same-sequence rotation checkpoint digest equivocation", async () => {
+  const ctx = await context();
+  const h = new Harness(ctx);
+  const currentHead = { ...h.checkpoint, checkpointDigest: "a".repeat(64) };
+  const provider = {
+    async readCurrentState() {
+      return { currentHead, latestRotationEvent: h.checkpoint };
+    },
+    async verifyHistory() { return true; },
+  };
+  await assert.rejects(reconstructVerifiedActivationSchedule(ctx.validated, provider), /stale or incomplete/i);
+});

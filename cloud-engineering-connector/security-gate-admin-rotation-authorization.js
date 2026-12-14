@@ -116,21 +116,32 @@ export async function verifyWitnessHead(checkpoint, validatedBundle, verifyCheck
 export async function verifyAdminRotationAuthorization(
   signedRotationStatement, validatedBundle, trustedPolicy, verifiedWitnessHead, signedAuthorization
 ) {
+  const policySnapshot = trustedPolicy && typeof trustedPolicy === "object" ? {
+    policyId: trustedPolicy.policyId,
+    adminKeyId: trustedPolicy.adminKeyId,
+    publicKeyBytes: trustedPolicy.publicKeyBytes instanceof Uint8Array
+      ? new Uint8Array(trustedPolicy.publicKeyBytes) : trustedPolicy.publicKeyBytes,
+    protocol: trustedPolicy.protocol,
+    registryId: trustedPolicy.registryId,
+    trustDomain: trustedPolicy.trustDomain,
+    enabled: trustedPolicy.enabled,
+    revoked: trustedPolicy.revoked,
+  } : trustedPolicy;
   const rotation = await validateRotationStatement(signedRotationStatement, validatedBundle);
-  if (!trustedPolicy || typeof trustedPolicy !== "object") throw new TypeError("trusted pinned administrative policy is required");
-  if (trustedPolicy.enabled !== true || trustedPolicy.revoked !== false) {
+  if (!policySnapshot || typeof policySnapshot !== "object") throw new TypeError("trusted pinned administrative policy is required");
+  if (policySnapshot.enabled !== true || policySnapshot.revoked !== false) {
     throw new TypeError("pinned administrative key is disabled or revoked");
   }
-  if (!(trustedPolicy.publicKeyBytes instanceof Uint8Array) || trustedPolicy.publicKeyBytes.length !== 32) {
+  if (!(policySnapshot.publicKeyBytes instanceof Uint8Array) || policySnapshot.publicKeyBytes.length !== 32) {
     throw new TypeError("pinned administrative Ed25519 public key must be exactly 32 bytes");
   }
-  if (trustedPolicy.protocol !== validatedBundle.protocol
-      || trustedPolicy.registryId !== validatedBundle.registryId
-      || trustedPolicy.trustDomain !== validatedBundle.trustDomain) {
+  if (policySnapshot.protocol !== validatedBundle.protocol
+      || policySnapshot.registryId !== validatedBundle.registryId
+      || policySnapshot.trustDomain !== validatedBundle.trustDomain) {
     throw new TypeError("pinned administrative policy scope does not match the validated bundle");
   }
-  if (typeof trustedPolicy.policyId !== "string" || !trustedPolicy.policyId
-      || typeof trustedPolicy.adminKeyId !== "string" || !trustedPolicy.adminKeyId) {
+  if (typeof policySnapshot.policyId !== "string" || !policySnapshot.policyId
+      || typeof policySnapshot.adminKeyId !== "string" || !policySnapshot.adminKeyId) {
     throw new TypeError("pinned administrative policy identity is malformed");
   }
   if (!verifiedWitnessHead || !verifiedWitnessHeads.has(verifiedWitnessHead)) {
@@ -159,8 +170,8 @@ export async function verifyAdminRotationAuthorization(
     protocol: validatedBundle.protocol,
     registry_id: validatedBundle.registryId,
     trust_domain: validatedBundle.trustDomain,
-    policy_id: trustedPolicy.policyId,
-    admin_key_id: trustedPolicy.adminKeyId,
+    policy_id: policySnapshot.policyId,
+    admin_key_id: policySnapshot.adminKeyId,
     old_root_key_id: rotation.oldRootKeyId,
     new_root_key_id: rotation.newRootKeyId,
     activation_revision: activationRevision,
@@ -177,8 +188,7 @@ export async function verifyAdminRotationAuthorization(
   const canonicalIntent = encodeUtf8(canonicalJson(intent));
   const canonicalAuthorization = encodeUtf8(canonicalJson(expectedAuthorization));
   if (canonicalAuthorization.length > MAX_AUTHORIZATION_BYTES) throw new TypeError("admin authorization exceeds the configured byte limit");
-  const adminPublicKeyBytes = new Uint8Array(trustedPolicy.publicKeyBytes);
-  const key = await crypto.subtle.importKey("raw", adminPublicKeyBytes, { name: "Ed25519" }, false, ["verify"]);
+  const key = await crypto.subtle.importKey("raw", policySnapshot.publicKeyBytes, { name: "Ed25519" }, false, ["verify"]);
   const valid = await crypto.subtle.verify(
     { name: "Ed25519" }, key, signature, concatBytes(AUTH_DOMAIN, canonicalAuthorization)
   );
@@ -186,8 +196,8 @@ export async function verifyAdminRotationAuthorization(
   const authorizationDigest = await sha256Hex(concatBytes(canonicalAuthorization, new Uint8Array([0]), signature));
   return Object.freeze({
     requestId,
-    policyId: trustedPolicy.policyId,
-    adminKeyId: trustedPolicy.adminKeyId,
+    policyId: policySnapshot.policyId,
+    adminKeyId: policySnapshot.adminKeyId,
     oldRootKeyId: rotation.oldRootKeyId,
     newRootKeyId: rotation.newRootKeyId,
     activationRevision,

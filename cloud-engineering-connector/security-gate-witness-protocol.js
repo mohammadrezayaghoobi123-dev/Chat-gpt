@@ -366,6 +366,7 @@ export async function verifyWitnessProof(envelope, trustPolicy, anchorStore, {
     protocol: scope[0], registryId: scope[1], trustDomain: scope[2],
     witnessId: scope[3], logId: scope[4], treeSize, treeRootHash: hex(treeRoot),
     sequence, revision, checkpointDigest, payloadDigest: hex(payloadDigest), issuedAt: checkpoint.issuedAt,
+    eventPayloadBytes: payloadBytes,
   });
   verifiedHeads.add(result);
   return result;

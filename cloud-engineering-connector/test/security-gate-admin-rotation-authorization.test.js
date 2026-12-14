@@ -83,6 +83,27 @@ test("shared R3 fixture canonical intent and request ID are literal", async () =
   assert.equal(await deriveRotationRequestId(fixture.intent), fixture.expected.request_id);
 });
 
+test("snapshots the pinned admin key before asynchronous verification", async () => {
+  const ctx = await context();
+  const operation = verifyAdminRotationAuthorization(
+    ctx.signedStatement, ctx.validated, ctx.policy, ctx.witness, ctx.signedAuthorization
+  );
+  ctx.policy.publicKeyBytes.fill(0);
+  const result = await operation;
+  assert.equal(result.adminKeyId, "rotation-admin-1");
+});
+
+test("snapshots Witness checkpoint bytes before asynchronous verification", async () => {
+  const ctx = await context();
+  const raw = { protocol: "MBREG1", registryId: "registry-a", trustDomain: "security-gate", revision: 10, sequence: 10, checkpointDigest: "c".repeat(64), testSignatureValid: true };
+  const headPromise = verifyWitnessHead(raw, ctx.validated, async bytes => {
+    raw.revision = 99;
+    return JSON.parse(new TextDecoder().decode(bytes)).revision === 10;
+  });
+  const head = await headPromise;
+  assert.equal(head.revision, 10);
+});
+
 test("accepts pinned admin signature and returns proof only", async () => {
   const ctx = await context();
   const result = await verifyAdminRotationAuthorization(

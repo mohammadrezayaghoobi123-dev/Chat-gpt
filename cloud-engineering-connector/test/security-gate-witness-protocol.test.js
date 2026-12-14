@@ -351,6 +351,23 @@ test("rejects invalid checkpoint signature before touching external anchor", asy
   assert.equal(anchor.writes, 0);
 });
 
+
+test("rejects a forged lookalike Witness endpoint identity", async () => {
+  const c = context(), anchor = new FakeAnchor(c.anchorRecord);
+  const forged = {
+    witnessId: c.trustPolicy.witnessId, logId: c.trustPolicy.logId,
+    registryId: c.trustPolicy.registryId, trustDomain: c.trustPolicy.trustDomain,
+    endpointOrigin: new URL(c.trustPolicy.endpointUrl).origin,
+  };
+  await assert.rejects(
+    verifyWitnessProof(c.envelope, c.trustPolicy, anchor, {
+      authenticatedIdentity: forged, now: c.now,
+    }),
+    error => error.code === "WITNESS_IDENTITY_MISMATCH",
+  );
+  assert.equal(anchor.writes, 0);
+});
+
 test("rejects provider identity substitution", async () => {
   const c = context(), anchor = new FakeAnchor(c.anchorRecord);
   c.envelope.serviceIdentity.witnessId = "attacker";

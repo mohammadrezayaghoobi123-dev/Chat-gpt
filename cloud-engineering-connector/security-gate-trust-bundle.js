@@ -126,3 +126,112 @@ export async function validateTrustBundle(signedBundle, policy, { requirePreauth
     trustDomain: bundle.trust_domain, keys: Object.freeze(parsed),
   });
 }
+
+
+function parseStrictJson(text, maxDepth) {
+  let index = 0;
+  const fail = () => { throw new TypeError("signed trust bundle JSON is malformed"); };
+  const whitespace = () => { while (index < text.length && /[\\u0009\\u000a\\u000d ]/.test(text[index])) index += 1; };
+  function parseString() {
+    const start = index;
+    if (text[index] !== '"') fail();
+    index += 1;
+    while (index < text.length) {
+      const code = text.charCodeAt(index);
+      if (code === 0x22) {
+        index += 1;
+        try { return JSON.parse(text.slice(start, index)); } catch { fail(); }
+      }
+      if (code < 0x20) fail();
+      if (code === 0x5c) {
+        index += 1;
+        if (index >= text.length) fail();
+        const escape = text[index];
+        if ('"\\\\/bfnrt'.includes(escape)) {
+          index += 1;
+        } else if (escape === "u") {
+          if (!/^[0-9a-fA-F]{4}$/.test(text.slice(index + 1, index + 5))) fail();
+          index += 5;
+        } else fail();
+      } else {
+        index += 1;
+      }
+    }
+    fail();
+  }
+  function parseValue(depth) {
+    whitespace();
+    if (depth > maxDepth || index >= text.length) fail();
+    const char = text[index];
+    if (char === '"') return parseString();
+    if (char === "{") {
+      index += 1;
+      whitespace();
+      const value = Object.create(null);
+      const seen = new Set();
+      if (text[index] === "}") { index += 1; return value; }
+      while (true) {
+        whitespace();
+        const key = parseString();
+        if (seen.has(key)) throw new TypeError(`duplicate JSON object member: ${key}`);
+        seen.add(key);
+        whitespace();
+        if (text[index] !== ":") fail();
+        index += 1;
+        value[key] = parseValue(depth + 1);
+        whitespace();
+        if (text[index] === "}") { index += 1; return value; }
+        if (text[index] !== ",") fail();
+        index += 1;
+      }
+    }
+    if (char === "[") {
+      index += 1;
+      whitespace();
+      const value = [];
+      if (text[index] === "]") { index += 1; return value; }
+      while (true) {
+        value.push(parseValue(depth + 1));
+        whitespace();
+        if (text[index] === "]") { index += 1; return value; }
+        if (text[index] !== ",") fail();
+        index += 1;
+      }
+    }
+    for (const [literal, value] of [["true", true], ["false", false], ["null", null]]) {
+      if (text.startsWith(literal, index)) { index += literal.length; return value; }
+    }
+    const match = text.slice(index).match(/^-?(?:0|[1-9][0-9]*)(?:\\.[0-9]+)?(?:[eE][+-]?[0-9]+)?/);
+    if (!match) fail();
+    index += match[0].length;
+    try { return JSON.parse(match[0]); } catch { fail(); }
+  }
+  const value = parseValue(0);
+  whitespace();
+  if (index !== text.length) fail();
+  return value;
+}
+
+export async function parseSignedTrustBundleJson(raw, policy, options = {}) {
+  const maxDepth = options.maxDepth ?? 32;
+  if (!Number.isSafeInteger(maxDepth) || maxDepth < 1 || maxDepth > 128) {
+    throw new TypeError("signed trust bundle JSON depth limit is invalid");
+  }
+  let text;
+  let byteLength;
+  if (typeof raw === "string") {
+    text = raw;
+    byteLength = new TextEncoder().encode(text).length;
+  } else if (raw instanceof Uint8Array) {
+    byteLength = raw.byteLength;
+    try { text = new TextDecoder("utf-8", { fatal: true }).decode(raw); }
+    catch { throw new TypeError("signed trust bundle JSON is not valid UTF-8"); }
+  } else {
+    throw new TypeError("signed trust bundle JSON must be bytes or text");
+  }
+  if (byteLength > MAX_BUNDLE_BYTES) {
+    throw new TypeError("signed trust bundle JSON exceeds the configured byte limit");
+  }
+  const parsed = parseStrictJson(text, maxDepth);
+  return validateTrustBundle(parsed, policy, options);
+}

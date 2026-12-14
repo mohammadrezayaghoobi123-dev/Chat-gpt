@@ -158,6 +158,10 @@ test("request ID is deterministic and changes with intent", async () => {
   const first = await deriveRotationRequestId(ctx.intent);
   assert.equal(first, await deriveRotationRequestId({ ...ctx.intent }));
   assert.notEqual(first, await deriveRotationRequestId({ ...ctx.intent, activation_revision: 13 }));
+  const originalSignature = ctx.signedAuthorization.signature;
+  ctx.signedAuthorization.signature = encode(sign(null, Buffer.from("signature-not-bound-into-request-id"), ctx.admin.privateKey));
+  assert.notEqual(originalSignature, ctx.signedAuthorization.signature);
+  assert.equal(first, await deriveRotationRequestId(ctx.intent));
 });
 
 test("rejects unbranded Witness head objects", async () => {

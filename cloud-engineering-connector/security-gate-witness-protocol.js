@@ -12,7 +12,7 @@ const ENVELOPE_FIELDS = [
   "serviceIdentity", "correlationId",
 ];
 const IDENTITY_FIELDS = ["witnessId", "logId", "registryId", "trustDomain"];
-const authenticatedEndpointIdentities = new WeakSet();
+const transportObservedEndpoints = new WeakSet();
 const verifiedHeads = new WeakSet();
 
 export class WitnessProtocolError extends Error {
@@ -23,9 +23,9 @@ export class WitnessProtocolError extends Error {
   }
 }
 
-function issueAuthenticatedEndpointIdentity({ witnessId, logId, registryId, trustDomain, endpointOrigin }) {
+function observeWitnessEndpointTransport({ witnessId, logId, registryId, trustDomain, endpointOrigin }) {
   const identity = Object.freeze({ witnessId, logId, registryId, trustDomain, endpointOrigin });
-  authenticatedEndpointIdentities.add(identity);
+  transportObservedEndpoints.add(identity);
   return identity;
 }
 
@@ -315,28 +315,28 @@ export async function fetchWitnessProof(endpointUrl, trustPolicy) {
   // fetch() performs standard TLS CA-chain and hostname validation; this token
   // represents that endpoint identity, not a certificate/SPKI fingerprint pin.
   const endpointOrigin = new URL(endpointUrl).origin;
-  const authenticatedEndpointIdentity = issueAuthenticatedEndpointIdentity({
+  const transportObservedEndpoint = observeWitnessEndpointTransport({
     witnessId: trustPolicy.witnessId, logId: trustPolicy.logId,
     registryId: trustPolicy.registryId, trustDomain: trustPolicy.trustDomain,
     endpointOrigin,
   });
-  return Object.freeze({ envelope, authenticatedEndpointIdentity });
+  return Object.freeze({ envelope, transportObservedEndpoint });
 }
 
 export async function verifyWitnessProof(envelope, trustPolicy, anchorStore, {
-  authenticatedEndpointIdentity, now = new Date(),
+  transportObservedEndpoint, now = new Date(),
 } = {}) {
   const scope = validatePolicy(trustPolicy);
   if (!anchorStore || typeof anchorStore.readAnchor !== "function" ||
       typeof anchorStore.compareAndSwap !== "function") {
     fail("ANCHOR_UNAVAILABLE", "an external CAS anchor store is required");
   }
-  if (!authenticatedEndpointIdentity || !authenticatedEndpointIdentities.has(authenticatedEndpointIdentity) ||
-      authenticatedEndpointIdentity.witnessId !== scope[3] ||
-      authenticatedEndpointIdentity.logId !== scope[4] ||
-      authenticatedEndpointIdentity.registryId !== scope[1] ||
-      authenticatedEndpointIdentity.trustDomain !== scope[2] ||
-      authenticatedEndpointIdentity.endpointOrigin !== new URL(trustPolicy.endpointUrl).origin) {
+  if (!transportObservedEndpoint || !transportObservedEndpoints.has(transportObservedEndpoint) ||
+      transportObservedEndpoint.witnessId !== scope[3] ||
+      transportObservedEndpoint.logId !== scope[4] ||
+      transportObservedEndpoint.registryId !== scope[1] ||
+      transportObservedEndpoint.trustDomain !== scope[2] ||
+      transportObservedEndpoint.endpointOrigin !== new URL(trustPolicy.endpointUrl).origin) {
     fail("WITNESS_IDENTITY_MISMATCH", "Witness TLS identity is not authenticated for the pinned scope");
   }
   if (!exactKeys(envelope, ENVELOPE_FIELDS)) fail("ENVELOPE_SCHEMA_INVALID", "Witness proof envelope has missing or unknown fields");

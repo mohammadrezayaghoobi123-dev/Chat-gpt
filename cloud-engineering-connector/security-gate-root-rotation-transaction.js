@@ -243,7 +243,12 @@ export async function commitRootRotationWithWitness({
     if (!["ACCEPTED", "IDEMPOTENT"].includes(outcome(primaryResult))) {
       throw new Error(`Primary ROOT_KEY_ROTATED append rejected: ${String(outcome(primaryResult))}`);
     }
-    await journal.markPrimaryCommitted(candidate);
+    const primaryJournalRecord = await journal.markPrimaryCommitted(candidate);
+    if (!primaryJournalRecord ||
+        primaryJournalRecord.state !== "PRIMARY_COMMITTED_WITNESS_PENDING" ||
+        primaryJournalRecord.requestId !== candidate.requestId) {
+      throw new Error("journal did not confirm exact PRIMARY_COMMITTED_WITNESS_PENDING state");
+    }
   }
 
   try {

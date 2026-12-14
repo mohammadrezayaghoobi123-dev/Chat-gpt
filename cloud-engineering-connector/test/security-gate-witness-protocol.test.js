@@ -5,6 +5,8 @@ import { readFileSync } from "node:fs";
 import {
   fetchWitnessProof,
   verifyWitnessProof,
+  verifyMerkleConsistency,
+  verifyMerkleInclusion,
   WITNESS_CHECKPOINT_DOMAIN,
 } from "../security-gate-witness-protocol.js";
 

@@ -245,6 +245,21 @@ class Harness {
 }
 
 
+
+test("legacy Boolean R4 adapter is disabled without explicit test flag", async () => {
+  const previous = process.env.MBREG1_ALLOW_LEGACY_BOOLEAN_TEST_ADAPTER;
+  delete process.env.MBREG1_ALLOW_LEGACY_BOOLEAN_TEST_ADAPTER;
+  try {
+    await assert.rejects(
+      reconstructVerifiedActivationScheduleTestOnly(null, null),
+      /disabled outside explicit test mode/,
+    );
+  } finally {
+    if (previous === undefined) delete process.env.MBREG1_ALLOW_LEGACY_BOOLEAN_TEST_ADAPTER;
+    else process.env.MBREG1_ALLOW_LEGACY_BOOLEAN_TEST_ADAPTER = previous;
+  }
+});
+
 test("R4 schedule reconstruction requires a cryptographically verified full Witness history", async () => {
   const { validated, candidate } = await context();
   const witness = pair();

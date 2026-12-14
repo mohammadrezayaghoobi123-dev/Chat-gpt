@@ -392,43 +392,51 @@ export function createAuthenticatedRegistryVerifier({
 
 
 async function selectV2RootKey(revision, rootKeyId, validatedTrustBundle, activationScheduleProvider) {
-  let schedule;
+  let state;
   try {
-    schedule = await activationScheduleProvider();
+    state = await activationScheduleProvider();
   } catch {
-    throw new TypeError("verified activation schedule is unavailable.");
+    throw new TypeError("verified activation state is unavailable.");
   }
+  if (!isVerifiedActivationSchedule(state)) {
+    throw new TypeError("provider did not return a freshly verified activation state.");
+  }
+  if (state.bundleDigest !== validatedTrustBundle.digest) {
+    throw new TypeError("activation state Trust Bundle digest mismatch.");
+  }
+  const currentRevision = state.currentRevision;
+  if (!Number.isSafeInteger(currentRevision) || currentRevision < 1 || revision > currentRevision) {
+    throw new TypeError("snapshot revision is outside the verified activation state fence.");
+  }
+
   let selected;
-  if (schedule === null) {
+  if (state.oldRootKeyId === null) {
+    if (state.nextRootKeyId !== null || state.activationRevision !== null ||
+        state.requestId !== null || state.eventSequence !== null ||
+        state.eventCheckpointDigest !== null) {
+      throw new TypeError("no-rotation activation state contains partial rotation metadata.");
+    }
     const active = Object.entries(validatedTrustBundle.keys)
       .filter(([, record]) => record.status === "ACTIVE");
-    if (active.length !== 1 || active[0][0] !== rootKeyId) {
-      throw new TypeError("schema v2 root_key_id does not identify the unique ACTIVE Trust Bundle root.");
+    if (active.length !== 1 || active[0][0] !== rootKeyId || state.currentRootKeyId !== rootKeyId) {
+      throw new TypeError("schema v2 root_key_id does not match the verified unique ACTIVE root.");
     }
     selected = active[0][1];
   } else {
-    if (!isVerifiedActivationSchedule(schedule)) {
-      throw new TypeError("provider did not return a verified activation schedule.");
-    }
-    if (schedule.bundleDigest !== validatedTrustBundle.digest) {
-      throw new TypeError("activation schedule Trust Bundle digest mismatch.");
-    }
-    const activationRevision = schedule.activationRevision;
-    const currentRevision = schedule.currentRevision;
-    if (!Number.isSafeInteger(activationRevision) || activationRevision < 1 ||
-        !Number.isSafeInteger(currentRevision) || currentRevision < 1 ||
-        revision > currentRevision) {
-      throw new TypeError("snapshot revision is outside the verified activation schedule fence.");
+    const activationRevision = state.activationRevision;
+    if (typeof state.oldRootKeyId !== "string" || typeof state.nextRootKeyId !== "string" ||
+        !Number.isSafeInteger(activationRevision) || activationRevision < 1) {
+      throw new TypeError("verified activation schedule is incomplete.");
     }
     const expectedCurrentRoot = currentRevision < activationRevision
-      ? schedule.oldRootKeyId
-      : schedule.nextRootKeyId;
-    if (schedule.currentRootKeyId !== expectedCurrentRoot) {
+      ? state.oldRootKeyId
+      : state.nextRootKeyId;
+    if (state.currentRootKeyId !== expectedCurrentRoot) {
       throw new TypeError("verified activation schedule current root conflicts with its revision fence.");
     }
     const expectedSnapshotRoot = revision < activationRevision
-      ? schedule.oldRootKeyId
-      : schedule.nextRootKeyId;
+      ? state.oldRootKeyId
+      : state.nextRootKeyId;
     if (rootKeyId !== expectedSnapshotRoot) {
       throw new TypeError("schema v2 root_key_id violates the verified activation revision fence.");
     }

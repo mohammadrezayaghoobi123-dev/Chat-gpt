@@ -408,7 +408,7 @@ test("rejects stale signed checkpoint without anchor write", async () => {
     ...unsigned,
     signature: encode(sign(null, Buffer.concat([
       Buffer.from(WITNESS_CHECKPOINT_DOMAIN), Buffer.from(canonical(unsigned)),
-    ]), context().privateKey)),
+    ]), c.privateKey)),
   };
   await assert.rejects(
     verify(c, c.envelope, anchor),

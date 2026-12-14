@@ -17,10 +17,6 @@ const ROOT_ROTATION_FIELDS = [
   "eventType", "nextRootKeyId", "activationRevision",
   "rotationProofDigest", "adminAuthorizationDigest",
 ];
-const ROOT_ROTATION_FIELDS = [
-  "eventType", "nextRootKeyId", "activationRevision",
-  "rotationProofDigest", "adminAuthorizationDigest",
-];
 
 function exactKeys(value, expected) {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;

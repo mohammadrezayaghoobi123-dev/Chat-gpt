@@ -13,6 +13,7 @@ import {
   buildRootRotationCandidate,
   commitRootRotationWithWitness,
   rootRotationEventDigest,
+  rootRotationEventMapping,
   reconstructVerifiedActivationSchedule,
   reconstructVerifiedActivationScheduleTestOnly,
   isVerifiedActivationSchedule,
@@ -218,6 +219,91 @@ class Harness {
     });
   }
 }
+
+
+test("R4 schedule reconstruction requires a cryptographically verified full Witness history", async () => {
+  const { validated, candidate } = await context();
+  const witness = pair();
+  const issuedAt = new Date().toISOString().replace(/\\.\\d{3}Z$/, "Z");
+  const rotationPayload = rootRotationEventMapping(candidate);
+  delete rotationPayload.eventType;
+  const events = Array.from({ length: 10 }, (_, index) => ({
+    sequence: index + 1, revision: index + 1, eventType: "REGISTRY_EVENT", payload: {},
+  }));
+  events.push({
+    sequence: 11, revision: 10, eventType: "ROOT_KEY_ROTATED", payload: rotationPayload,
+  });
+  const eventPayload = { events };
+  const payloadBytes = Buffer.from(canonical(eventPayload));
+  const payloadDigest = createHash("sha256").update(payloadBytes).digest("hex");
+  const treeRootHash = createHash("sha256").update(Buffer.concat([Buffer.from([0]), payloadBytes])).digest("hex");
+  const checkpoint = {
+    protocol: validated.protocol, protocolVersion: 1,
+    registryId: validated.registryId, trustDomain: validated.trustDomain,
+    witnessId: "witness-prod-a", logId: "mbreg1-log-a",
+    treeSize: 1, treeRootHash, sequence: 11, revision: 10,
+    issuedAt, previousCheckpointDigest: "a".repeat(64),
+    payloadDigest, signingKeyId: "witness-signing-1",
+  };
+  const signature = sign(null, Buffer.concat([
+    Buffer.from(WITNESS_CHECKPOINT_DOMAIN), Buffer.from(canonical(checkpoint)),
+  ]), witness.privateKey);
+  const envelope = {
+    checkpoint: { ...checkpoint, signature: encode(signature) },
+    inclusionProof: { leafIndex: 0, auditPath: [] },
+    consistencyProof: { fromTreeSize: 0, proof: [] },
+    eventPayload,
+    serviceIdentity: {
+      witnessId: "witness-prod-a", logId: "mbreg1-log-a",
+      registryId: validated.registryId, trustDomain: validated.trustDomain,
+    },
+    correlationId: "r4-proof-correlation",
+  };
+  const trustPolicy = {
+    protocol: validated.protocol, protocolVersion: 1,
+    registryId: validated.registryId, trustDomain: validated.trustDomain,
+    witnessId: "witness-prod-a", logId: "mbreg1-log-a",
+    serviceSpkiSha256: "b".repeat(64),
+    signingKeys: {
+      "witness-signing-1": {
+        keyId: "witness-signing-1", publicKey: witness.publicRaw,
+        status: "ACTIVE", notBefore: 0, notAfter: 2_000_000_000,
+      },
+    },
+    maxCheckpointAgeSeconds: 300, maxFutureSkewSeconds: 60,
+  };
+  const authenticatedIdentity = issueAuthenticatedWitnessIdentity({
+    witnessId: trustPolicy.witnessId, logId: trustPolicy.logId,
+    registryId: trustPolicy.registryId, trustDomain: trustPolicy.trustDomain,
+    peerSpkiSha256: trustPolicy.serviceSpkiSha256,
+  });
+  const anchorRecord = {
+    protocol: validated.protocol, registryId: validated.registryId,
+    trustDomain: validated.trustDomain, witnessId: trustPolicy.witnessId,
+    logId: trustPolicy.logId, treeSize: 0,
+    treeRootHash: createHash("sha256").update(Buffer.alloc(0)).digest("hex"),
+    sequence: 0, revision: 0, checkpointDigest: "a".repeat(64),
+    issuedAt, token: "anchor-r4-v1",
+  };
+  const anchor = {
+    record: anchorRecord, writes: 0,
+    async readAnchor() { return this.record; },
+    async compareAndSwap(_scope, token, replacement) {
+      this.writes += 1;
+      if (this.record.token !== token) return false;
+      this.record = replacement;
+      return true;
+    },
+  };
+  const provider = { async readCurrentProof() { return { envelope, authenticatedIdentity }; } };
+  const schedule = await reconstructVerifiedActivationSchedule(validated, provider, trustPolicy, anchor);
+  assert.equal(isVerifiedActivationSchedule(schedule), true);
+  assert.equal(schedule.oldRootKeyId, "root-old");
+  assert.equal(schedule.nextRootKeyId, "root-new");
+  assert.equal(schedule.currentRevision, 10);
+  assert.equal(schedule.eventSequence, 11);
+  assert.equal(anchor.writes, 1);
+});
 
 test("event fixture canonicalization and digest are stable", async () => {
   assert.equal(canonical(fixture.eventCandidate), fixture.expected.canonicalEventCandidate);

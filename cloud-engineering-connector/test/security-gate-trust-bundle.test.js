@@ -79,6 +79,11 @@ test("rejects duplicate public key material under different IDs", async () => {
   await assert.rejects(validateTrustBundle(signed(bundle), policy(), {requirePreauthorizedKeyId:"root-new"}), /duplicate public key material/);
 });
 
+test("treats explicit null current-version pins as an uninitialized bootstrap state", async () => {
+  const result = await validateTrustBundle(signed(), policy({currentVersion:null,currentDigest:null}), {requirePreauthorizedKeyId:"root-new"});
+  assert.equal(result.digest, fixture.expected.sha256);
+});
+
 test("accepts bundle without rotation-specific preauthorization requirement", async () => {
   const result = await validateTrustBundle(signed(), policy());
   assert.equal(result.digest, fixture.expected.sha256);

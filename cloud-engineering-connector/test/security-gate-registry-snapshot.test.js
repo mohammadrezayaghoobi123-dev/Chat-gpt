@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { generateKeyPairSync, sign } from "node:crypto";
 import { createAuthenticatedRegistryVerifier } from "../security-gate-registry-snapshot.js";
 import { validateTrustBundle } from "../security-gate-trust-bundle.js";
-import { reconstructVerifiedActivationSchedule } from "../security-gate-root-rotation-transaction.js";
+import { reconstructVerifiedActivationScheduleTestOnly } from "../security-gate-root-rotation-transaction.js";
 
 const vector = JSON.parse(readFileSync(
   new URL("../test-vectors/mbreg1-v1-authenticated-registry-test-vector.json", import.meta.url),
@@ -120,7 +120,7 @@ async function r4Context({ activated = false, noRotation = false } = {}) {
          (rotationRaw !== null && Buffer.from(targetBytes).equals(Buffer.from(rotationRaw))));
     },
   };
-  const scheduleProvider = async () => reconstructVerifiedActivationSchedule(validatedBundle, provider);
+  const scheduleProvider = async () => reconstructVerifiedActivationScheduleTestOnly(validatedBundle, provider);
   return { validatedBundle, scheduleProvider, oldRoot, newRoot, currentRevision };
 }
 function signV2Snapshot(revision, rootKeyId, rootPrivateKey) {

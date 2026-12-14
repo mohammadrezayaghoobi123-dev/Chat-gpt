@@ -1,4 +1,5 @@
 import { validateRotationStatement } from "./security-gate-rotation-statement.js";
+import { isValidatedTrustBundle } from "./security-gate-trust-bundle.js";
 
 const REQUEST_DOMAIN = new TextEncoder().encode("MBREG1-ROOT-ROTATION-REQUEST-v1\0");
 const AUTH_DOMAIN = new TextEncoder().encode("MBREG1-ROOT-ROTATION-ADMIN-AUTH-v1\0");
@@ -10,6 +11,7 @@ const INTENT_FIELDS = [
 ];
 const AUTHORIZATION_FIELDS = [...INTENT_FIELDS, "request_id"];
 const HEX_256 = /^[0-9a-f]{64}$/;
+const verifiedWitnessHeads = new WeakSet();
 
 function exactKeys(value, expected) {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
@@ -77,6 +79,38 @@ export async function deriveRotationRequestId(intent) {
   return sha256Hex(concatBytes(REQUEST_DOMAIN, encodeUtf8(canonicalJson(intent))));
 }
 
+
+export async function verifyWitnessHead(checkpoint, validatedBundle, verifyCheckpoint) {
+  if (!isValidatedTrustBundle(validatedBundle)) throw new TypeError("a validated Trust Bundle is required for Witness-head verification");
+  if (!checkpoint || typeof checkpoint !== "object" || typeof verifyCheckpoint !== "function") {
+    throw new TypeError("a checkpoint and trusted Witness checkpoint verifier are required");
+  }
+  if (checkpoint.protocol !== validatedBundle.protocol
+      || checkpoint.registryId !== validatedBundle.registryId
+      || checkpoint.trustDomain !== validatedBundle.trustDomain) {
+    throw new TypeError("Witness checkpoint scope does not match the validated bundle");
+  }
+  if (!Number.isSafeInteger(checkpoint.revision) || checkpoint.revision < 0
+      || !Number.isSafeInteger(checkpoint.sequence) || checkpoint.sequence < 0) {
+    throw new TypeError("Witness checkpoint revision and sequence must be non-negative safe integers");
+  }
+  const checkpointDigest = assertDigest(checkpoint.checkpointDigest, "Witness checkpoint digest");
+  let verified = false;
+  try { verified = await verifyCheckpoint(checkpoint, validatedBundle); }
+  catch { throw new TypeError("Witness checkpoint verification failed"); }
+  if (verified !== true) throw new TypeError("Witness checkpoint verification failed");
+  const head = Object.freeze({
+    protocol: validatedBundle.protocol,
+    registryId: validatedBundle.registryId,
+    trustDomain: validatedBundle.trustDomain,
+    revision: checkpoint.revision,
+    sequence: checkpoint.sequence,
+    checkpointDigest,
+  });
+  verifiedWitnessHeads.add(head);
+  return head;
+}
+
 export async function verifyAdminRotationAuthorization(
   signedRotationStatement, validatedBundle, trustedPolicy, verifiedWitnessHead, signedAuthorization
 ) {
@@ -97,13 +131,15 @@ export async function verifyAdminRotationAuthorization(
       || typeof trustedPolicy.adminKeyId !== "string" || !trustedPolicy.adminKeyId) {
     throw new TypeError("pinned administrative policy identity is malformed");
   }
-  if (!verifiedWitnessHead || typeof verifiedWitnessHead !== "object") {
-    throw new TypeError("verified Witness head is required");
+  if (!verifiedWitnessHead || !verifiedWitnessHeads.has(verifiedWitnessHead)) {
+    throw new TypeError("a process-verified Witness head is required");
+  }
+  if (verifiedWitnessHead.protocol !== validatedBundle.protocol
+      || verifiedWitnessHead.registryId !== validatedBundle.registryId
+      || verifiedWitnessHead.trustDomain !== validatedBundle.trustDomain) {
+    throw new TypeError("verified Witness head scope does not match the validated bundle");
   }
   const currentRevision = verifiedWitnessHead.revision;
-  if (!Number.isSafeInteger(currentRevision) || currentRevision < 0) {
-    throw new TypeError("verified Witness revision must be a non-negative safe integer");
-  }
   const previousDigest = assertDigest(verifiedWitnessHead.checkpointDigest, "expected previous checkpoint digest");
   if (!exactKeys(signedAuthorization, ["authorization", "signature"])) {
     throw new TypeError("admin authorization envelope has missing or unknown fields");

@@ -110,3 +110,17 @@ test("raw JSON boundary accepts valid signed UTF-8 payload", async () => {
   const result = await parseSignedTrustBundleJson(new TextEncoder().encode(raw), policy(), {requirePreauthorizedKeyId:"root-new"});
   assert.equal(result.digest, fixture.expected.sha256);
 });
+
+
+test("raw JSON boundary handles escaped delimiters inside strings", async () => {
+  const bundle = structuredClone(fixture.bundle);
+  bundle.bundle_id = 'bundle-}]-"quoted"\\\\-value';
+  const item = signed(bundle);
+  const result = await parseSignedTrustBundleJson(JSON.stringify(item), policy(), {requirePreauthorizedKeyId:"root-new"});
+  assert.equal(result.bundleId, bundle.bundle_id);
+});
+
+test("raw JSON boundary rejects equivalent escaped duplicate member names", async () => {
+  const raw = '{"bundle":{"a":1,"\\u0061":2},"signer_key_id":"x","signature":"x"}';
+  await assert.rejects(parseSignedTrustBundleJson(raw, policy()), /duplicate JSON object member/);
+});

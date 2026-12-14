@@ -1,7 +1,7 @@
 {
   "protocol": "MBREG1-WITNESS-TRANSACTION",
   "fixtureVersion": 2,
-  "status": "PROPOSED_CONFORMANCE_VECTORS_NOT_YET_CONSUMED_BY_A_OR_B",
+  "status": "PARTIALLY_CONSUMED_BY_A_AND_B_6_EXECUTABLE_6_DEFERRED",
   "normativeNotes": [
     "The monotonic partition key is protocol + registry_id + trust_domain only.",
     "root_key_id and policy_id are authenticated checkpoint attributes, not partition-key dimensions.",
@@ -9,7 +9,8 @@
     "UNKNOWN, RECONCILIATION_REQUIRED, SUPERSEDED, and WITNESS_UNAVAILABLE are never authorization states.",
     "Symbolic checkpoint and digest values are test labels, not cryptographic material.",
     "Every candidate carries rootKeyId and policyId as authenticated checkpoint attributes; a policy mismatch is rejected before either store mutates.",
-    "Every scenario provides expectedPrimaryState and expectedWitnessState as independent post-operation state oracles."
+    "Every scenario provides expectedPrimaryState and expectedWitnessState as independent post-operation state oracles.",
+    "Every witness advance candidate carries predecessorWitnessSequence; a store must compare it with its current sequence when advancing."
   ],
   "partitionKey": [
     "protocol",
@@ -63,7 +64,8 @@
             "expectedPreviousCheckpointDigest": "GENESIS",
             "requestId": "req-A1",
             "policyId": "policy-v1",
-            "rootKeyId": "root-old"
+            "rootKeyId": "root-old",
+            "predecessorWitnessSequence": 0
           },
           "result": "ADVANCED",
           "checkpoint": {
@@ -102,7 +104,8 @@
           "revision": 1,
           "payloadDigest": "digest-A",
           "sequence": 1,
-          "checkpointDigest": "checkpoint-A1"
+          "checkpointDigest": "checkpoint-A1",
+          "requestId": "req-A1"
         }
       },
       "operations": [
@@ -128,7 +131,8 @@
             "expectedPreviousCheckpointDigest": "GENESIS",
             "requestId": "req-A1",
             "policyId": "policy-v1",
-            "rootKeyId": "root-old"
+            "rootKeyId": "root-old",
+            "predecessorWitnessSequence": 0
           },
           "result": "IDEMPOTENT",
           "checkpoint": {
@@ -193,7 +197,8 @@
             "expectedPreviousCheckpointDigest": "GENESIS",
             "requestId": "req-A1",
             "policyId": "policy-v1",
-            "rootKeyId": "root-old"
+            "rootKeyId": "root-old",
+            "predecessorWitnessSequence": 0
           },
           "result": "SUPERSEDED",
           "currentHead": {
@@ -258,7 +263,8 @@
             "expectedPreviousCheckpointDigest": "GENESIS",
             "requestId": "req-A1",
             "policyId": "policy-v1",
-            "rootKeyId": "root-old"
+            "rootKeyId": "root-old",
+            "predecessorWitnessSequence": 0
           },
           "result": "WITNESS_UNAVAILABLE"
         },
@@ -291,7 +297,8 @@
             "expectedPreviousCheckpointDigest": "GENESIS",
             "requestId": "req-A1",
             "policyId": "policy-v1",
-            "rootKeyId": "root-old"
+            "rootKeyId": "root-old",
+            "predecessorWitnessSequence": 0
           },
           "result": "ADVANCED",
           "checkpoint": {
@@ -456,7 +463,8 @@
             "expectedPreviousCheckpointDigest": "checkpoint-I9",
             "requestId": "req-J10",
             "policyId": "policy-v1",
-            "rootKeyId": "root-old"
+            "rootKeyId": "root-old",
+            "predecessorWitnessSequence": 9
           },
           "result": "ADVANCED",
           "checkpoint": {
@@ -476,7 +484,8 @@
             "expectedPreviousCheckpointDigest": "checkpoint-I9",
             "requestId": "req-K11-old",
             "policyId": "policy-v1",
-            "rootKeyId": "root-old"
+            "rootKeyId": "root-old",
+            "predecessorWitnessSequence": 9
           },
           "result": "PREDECESSOR_STALE",
           "currentHead": {
@@ -496,7 +505,8 @@
             "expectedPreviousCheckpointDigest": "checkpoint-J10",
             "requestId": "req-K11-rebased",
             "policyId": "policy-v1",
-            "rootKeyId": "root-old"
+            "rootKeyId": "root-old",
+            "predecessorWitnessSequence": 10
           },
           "result": "ADVANCED",
           "checkpoint": {
@@ -584,7 +594,8 @@
             "rootKeyId": "root-new",
             "expectedPreviousCheckpointDigest": "checkpoint-key-rotation",
             "requestId": "req-K11-new-root",
-            "policyId": "policy-v1"
+            "policyId": "policy-v1",
+            "predecessorWitnessSequence": 11
           },
           "result": "ADVANCED",
           "checkpoint": {
@@ -653,7 +664,8 @@
             "expectedPreviousCheckpointDigest": "checkpoint-G7",
             "requestId": "req-H8",
             "policyId": "policy-v1",
-            "rootKeyId": "root-old"
+            "rootKeyId": "root-old",
+            "predecessorWitnessSequence": 7
           },
           "result": "ROLLBACK_REJECTED"
         },
@@ -679,7 +691,8 @@
             "expectedPreviousCheckpointDigest": "checkpoint-I9",
             "requestId": "req-J10",
             "policyId": "policy-v1",
-            "rootKeyId": "root-old"
+            "rootKeyId": "root-old",
+            "predecessorWitnessSequence": 9
           },
           "result": "IDEMPOTENT",
           "checkpoint": {
@@ -877,7 +890,7 @@
   "defaultPolicyId": "policy-v1",
   "symbolicValues": {
     "digestLabels": "digest-A through digest-K are symbolic labels, not valid SHA-256 encodings",
-    "checkpointLabels": "checkpoint-* values are symbolic labels, not signed checkpoint bytes",
+    "checkpointLabels": "checkpoint-* values are symbolic aliases. Executable adapter tests derive checkpoint digests from canonical candidate + sequence + predecessor fields; labels are not signed checkpoint bytes.",
     "proofLabels": "VALID_* values represent test fixtures that must be replaced with actual cryptographic test material in executable suites"
   }
 }

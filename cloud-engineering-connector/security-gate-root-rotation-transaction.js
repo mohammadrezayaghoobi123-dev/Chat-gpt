@@ -362,6 +362,27 @@ export async function reconstructVerifiedActivationSchedule(validatedBundle, wit
   if (current.rootKeyId !== expectedActiveRoot) {
     throw new Error("current active root key conflicts with the Witness activation revision fence.");
   }
+  if (current.eventType === "ROOT_KEY_ROTATED") {
+    const currentRotationIdentity = [
+      current.protocol, current.registryId, current.trustDomain,
+      current.revision, current.sequence, current.checkpointDigest,
+      current.rootKeyId, current.payloadDigest, current.requestId,
+      current.nextRootKeyId, current.activationRevision,
+      current.rotationProofDigest, current.adminAuthorizationDigest,
+      current.policyId,
+    ];
+    const latestRotationIdentity = [
+      rotation.protocol, rotation.registryId, rotation.trustDomain,
+      rotation.revision, rotation.sequence, rotation.checkpointDigest,
+      rotation.rootKeyId, rotation.payloadDigest, rotation.requestId,
+      rotation.nextRootKeyId, rotation.activationRevision,
+      rotation.rotationProofDigest, rotation.adminAuthorizationDigest,
+      rotation.policyId,
+    ];
+    if (currentRotationIdentity.some((value, index) => value !== latestRotationIdentity[index])) {
+      throw new Error("current Witness rotation head does not match latest rotation event.");
+    }
+  }
   const oldKey = validatedBundle.keys[rotation.rootKeyId];
   const nextKey = validatedBundle.keys[rotation.nextRootKeyId];
   if (!oldKey || !nextKey) {
@@ -369,6 +390,12 @@ export async function reconstructVerifiedActivationSchedule(validatedBundle, wit
   }
   if (oldKey.status === "REVOKED" || nextKey.status === "REVOKED" || nextKey.status === "RETIRED") {
     throw new Error("rotation schedule references a revoked or retired root key.");
+  }
+  if (current.revision < rotation.activationRevision && nextKey.status !== "PREAUTHORIZED") {
+    throw new Error("next root key is not PREAUTHORIZED before activation.");
+  }
+  if (current.revision >= rotation.activationRevision && nextKey.status !== "ACTIVE") {
+    throw new Error("next root key is not ACTIVE at or after activation.");
   }
   const active = validatedBundle.keys[current.rootKeyId];
   if (!active || active.status !== "ACTIVE") {

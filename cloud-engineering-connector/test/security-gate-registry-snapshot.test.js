@@ -322,6 +322,8 @@ test("requires independent witness configuration when verifier policy demands it
 test("integrates authenticated snapshot verification with primary-witness journal transaction", async () => {
   const transaction = makeWitnessTransaction();
   const verifier = makeVerifier({ witnessTransaction: transaction.config, requireIndependentWitness: true });
+  transaction.config.rootKeyId = "mutated-after-construction";
+  transaction.config.policyId = "mutated-after-construction";
   const snapshot = await verifier.verifySnapshot(vector.envelope, { nowMs });
   assert.equal(snapshot.integrityVerified, true);
   assert.deepEqual(transaction.calls.map(call => call[0]), [

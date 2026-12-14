@@ -1,7 +1,7 @@
 # Registry Terminalization — Independent Verification & Evidence Quorum
 
 **Date:** 2026-12-14  
-**Status:** Detailed design draft; hybrid B+C architecture direction approved by the user. Runtime implementation is not authorized by this document alone.  
+**Status:** B+C architecture and active Scope Lock terminalization semantics approved by the user on 2026-12-14. Runtime implementation remains gated by the evidence-source, policy-authority, key-isolation, and migration audits in Section 13.  
 **Repository scope:** `Chat-gpt`, follow-up branch stacked on PR #683.  
 **Parent baseline:** `69021f3644aa2b1a2b8d60ab0bbc871c90904046`.
 
@@ -295,3 +295,24 @@ Do not overload the existing `orchestrator_execution_start_attempts` table. Add 
 - Add a dedicated Terminalization plan with red-green tests for each local transaction and cross-service crash boundary.
 - Parent PR #683 exact-head Cloud Engineering Connector CI and Full History Secret Scan now pass on `69021f3644aa2b1a2b8d60ab0bbc871c90904046`; its SonarQube duplication gate remains failed at 6.1% against a 3% limit and must be fixed or explicitly accepted before treating that parent as fully review-ready.
 - Keep all changes on this follow-up branch and draft PR; do not merge or deploy.
+
+
+## 14. Decision record — active Scope Lock release
+
+**Decision:** Approved by the user on 2026-12-14.
+
+After a valid Registry Resolution is durably committed, TenantRegistry deletes only the exact active coordination row in `tenant_registry_operation_scope_locks`. The immutable admission root, append-only lifecycle events, and immutable Resolution Receipt remain retained as the permanent audit trail.
+
+The release operation has the following non-negotiable transaction contract:
+
+1. Re-read and verify the immutable admission root and exact active Scope Lock owner inside the Registry's local transaction.
+2. Verify the signed Ledger Terminal Receipt, the attached independent Terminal Attestation, and the signed TenantDirectory Terminal ACK against the same task/admission/operation/attempt/claim-generation/lease-generation/linkage/policy scope.
+3. Append the Resolution Event and immutable Resolution Receipt in that same local transaction.
+4. Delete only the exact Scope Lock row owned by the resolved operation, using the guarded release path.
+5. Verify that the exact active row is absent before commit. Any failed insert, trigger, delete, or postcondition check aborts the transaction; the active lock remains.
+6. On exact replay, return the original immutable Resolution Receipt. A missing lock without a valid matching Resolution Receipt is an integrity failure, never an implicit success.
+7. A timeout, expired lease, missing evidence, invalid signature, conflicting evidence, or partial/unknown effect disposition cannot release the lock.
+
+The current implementation's release trigger and resolution validator are narrower: they hard-code `COMPLETED` and the legacy `ledger_task_completed` event contract. They must not be weakened with a broad delete permission. A future migration must replace that narrow predicate with a verified terminal-receipt contract that explicitly enumerates policy-approved terminal/effect dispositions. Until then, only the existing COMPLETED path is supported and all other outcomes remain held.
+
+This decision does not authorize deletion or mutation of admission roots, events, or receipts, and does not authorize Main/Production changes, merge, or deployment.

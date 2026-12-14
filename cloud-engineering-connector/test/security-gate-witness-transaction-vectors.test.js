@@ -12,9 +12,9 @@ const EXECUTABLE = new Set([
   "primary-commit-witness-unavailable-then-exact-retry",
   "lower-revision-after-current-head",
   "same-revision-different-digest",
+  "concurrent-advance-rebase-stale-predecessor",
 ]);
 const DEFERRED = new Set([
-  "concurrent-advance-rebase-stale-predecessor",
   "root-key-rotation-preserves-floor",
   "primary-restored-below-witness",
   "witness-restored-below-primary",
@@ -219,7 +219,7 @@ test("shared fixture partition matches all twelve scenario ids", () => {
   assert.equal([...EXECUTABLE].filter(id => DEFERRED.has(id)).length, 0);
 });
 
-for (const scenarioId of [...EXECUTABLE].sort()) {
+for (const scenarioId of [...EXECUTABLE].filter(id => id !== "concurrent-advance-rebase-stale-predecessor").sort()) {
   test(`shared vector executes against real B orchestrator: ${scenarioId}`, async () => {
     const scenario = FIXTURE.scenarios.find(item => item.id === scenarioId);
     const harness = makeHarness(scenario);
@@ -327,4 +327,131 @@ test("stale predecessor sequence is consumed even when checkpoint digest matches
   };
   const stale = await harness.witness.compareAndAdvance(staleCandidate);
   assert.equal(stale.outcome, "PREDECESSOR_STALE");
+});
+
+test("concurrent advance, stale predecessor rejection, and exact rebase vector", async () => {
+  const scenario = FIXTURE.scenarios.find(item => item.id === "concurrent-advance-rebase-stale-predecessor");
+  const harness = makeHarness(scenario);
+  const primaryOps = scenario.operations.filter(op => op.store === "primary");
+  const witnessOps = scenario.operations.filter(op => op.store === "witness");
+  const records = new Map();
+  const primaryCalls = [];
+  const primaryStore = {
+    async acceptRevision(request) {
+      let outcome;
+      if (request.revision < harness.primaryState.revision) {
+        outcome = "ROLLBACK_REJECTED";
+      } else if (request.revision === harness.primaryState.revision) {
+        outcome = request.payloadDigest === harness.primaryState.payloadDigest
+          ? "IDEMPOTENT" : "EQUIVOCATION_REJECTED";
+      } else {
+        outcome = "ACCEPTED";
+        harness.primaryState.revision = request.revision;
+        harness.primaryState.payloadDigest = request.payloadDigest;
+      }
+      primaryCalls.push(outcome);
+      return { outcome };
+    },
+  };
+  const journal = {
+    async begin(request) {
+      if (!records.has(request.requestId)) {
+        records.set(request.requestId, { state: "NEW", requestId: request.requestId, checkpoint: null });
+      }
+      return { ...records.get(request.requestId) };
+    },
+    async markPrimaryCommitted(request) {
+      records.get(request.requestId).state = "PRIMARY_COMMITTED_WITNESS_PENDING";
+    },
+    async markWitnessPending(request) {
+      records.get(request.requestId).state = "PRIMARY_COMMITTED_WITNESS_PENDING";
+    },
+    async markBothCommitted(request, checkpoint) {
+      const record = records.get(request.requestId);
+      record.state = "BOTH_COMMITTED";
+      record.checkpoint = checkpoint;
+      return { ...record };
+    },
+  };
+  const makeCandidate = (primaryOperation, witnessOperation, predecessorOverride = "USE_FIXTURE") => {
+    const p = primaryOperation.candidate;
+    const w = witnessOperation.candidate;
+    return Object.freeze({
+      protocol: FIXTURE.defaultIdentity.protocol,
+      registryId: FIXTURE.defaultIdentity.registryId,
+      trustDomain: FIXTURE.defaultIdentity.trustDomain,
+      revision: p.revision,
+      payloadDigest: normalizeLabel(p.payloadDigest),
+      requestId: w.requestId,
+      predecessorCheckpointDigest: predecessorOverride === "USE_FIXTURE"
+        ? normalizeLabel(w.expectedPreviousCheckpointDigest)
+        : predecessorOverride,
+      predecessorWitnessSequence: w.predecessorWitnessSequence,
+      rootKeyId: p.rootKeyId,
+      policyId: p.policyId,
+    });
+  };
+  const base = {
+    trustedScope: Object.freeze({
+      registryId: FIXTURE.defaultIdentity.registryId,
+      trustDomain: FIXTURE.defaultIdentity.trustDomain,
+    }),
+    primaryStore,
+    witness: harness.witness,
+    journal,
+    verifyCheckpoint: async value => verifyCheckpointIndependently(value, harness.candidate),
+  };
+  const candidateJ10 = makeCandidate(primaryOps[0], witnessOps[0]);
+  const first = await commitMonotonicRevisionWithWitness({
+    ...base,
+    candidate: candidateJ10,
+    verifyCheckpoint: async value => verifyCheckpointIndependently(value, candidateJ10),
+  });
+  assert.equal(first.state, "BOTH_COMMITTED");
+  assert.equal(records.get("req-J10").state, "BOTH_COMMITTED");
+
+  const candidateK11Old = makeCandidate(primaryOps[1], witnessOps[1]);
+  await assert.rejects(
+    commitMonotonicRevisionWithWitness({
+      ...base,
+      candidate: candidateK11Old,
+      verifyCheckpoint: async value => verifyCheckpointIndependently(value, candidateK11Old),
+    }),
+    /PREDECESSOR_STALE/,
+  );
+  assert.equal(records.get("req-K11-old").state, "PRIMARY_COMMITTED_WITNESS_PENDING");
+  assert.equal(records.get("req-K11-old").checkpoint, null);
+
+  const rebasedInput = witnessOps[2].candidate;
+  assert.equal(rebasedInput.expectedPreviousCheckpointDigest, "checkpoint-J10");
+  assert.equal(rebasedInput.predecessorWitnessSequence, 10);
+  assert.equal(harness.witnessState.sequence, 10);
+  const candidateK11Rebased = makeCandidate(
+    primaryOps[1], witnessOps[2], harness.witnessState.checkpointDigest,
+  );
+  const final = await commitMonotonicRevisionWithWitness({
+    ...base,
+    candidate: candidateK11Rebased,
+    verifyCheckpoint: async value => verifyCheckpointIndependently(value, candidateK11Rebased),
+  });
+  assert.equal(final.state, "BOTH_COMMITTED");
+  assert.equal(records.get("req-K11-rebased").state, "BOTH_COMMITTED");
+  assert.deepEqual(primaryCalls, ["ACCEPTED", "ACCEPTED", "IDEMPOTENT"]);
+  assert.equal(harness.witnessCalls, 3);
+  assert.equal(harness.primaryState.revision, scenario.expected.expectedPrimaryState.revision);
+  assert.equal(
+    harness.primaryState.payloadDigest,
+    normalizeLabel(scenario.expected.expectedPrimaryState.payloadDigest),
+  );
+  assert.equal(harness.witnessState.revision, scenario.expected.expectedWitnessState.revision);
+  assert.equal(
+    harness.witnessState.payloadDigest,
+    normalizeLabel(scenario.expected.expectedWitnessState.payloadDigest),
+  );
+  assert.equal(harness.witnessState.sequence, scenario.expected.expectedWitnessState.sequence);
+  assert.equal(
+    harness.witnessState.checkpointDigest,
+    checkpointDigest(candidateK11Rebased, scenario.expected.expectedWitnessState.sequence),
+  );
+  assert.equal(scenario.expected.oldRequestIdAuthorization, false);
 });

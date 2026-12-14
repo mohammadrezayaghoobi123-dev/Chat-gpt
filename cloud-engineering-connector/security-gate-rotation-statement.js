@@ -1,3 +1,4 @@
+import { isValidatedTrustBundle } from "./security-gate-trust-bundle.js";
 const DOMAIN_SEPARATOR = new TextEncoder().encode("MBREG1-ROOT-ROTATION-STATEMENT-v1\0");
 const MAX_STATEMENT_BYTES = 16 * 1024;
 const STATEMENT_FIELDS = [
@@ -61,7 +62,7 @@ async function sha256(bytes) {
 }
 
 export async function validateRotationStatement(signedStatement, validatedBundle) {
-  if (!validatedBundle || typeof validatedBundle !== "object" || !validatedBundle.keys) {
+  if (!isValidatedTrustBundle(validatedBundle) || !validatedBundle.keys) {
     throw new TypeError("a validated, locally trusted bundle is required");
   }
   if (!exactKeys(signedStatement, ["statement", "signatures"])) {

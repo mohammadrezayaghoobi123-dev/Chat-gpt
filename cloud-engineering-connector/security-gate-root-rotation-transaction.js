@@ -458,11 +458,11 @@ export async function reconstructVerifiedActivationSchedule(
   });
   const response = await witnessProofProvider.readCurrentProof(scope);
   if (!response || typeof response !== "object" || Array.isArray(response) ||
-      Object.keys(response).sort().join(",") !== "authenticatedEndpointIdentity,envelope") {
+      Object.keys(response).sort().join(",") !== "transportObservedEndpoint,envelope") {
     throw new Error("Witness proof provider returned an incomplete or unknown response shape.");
   }
   const head = await verifyWitnessProof(response.envelope, witnessTrustPolicy, witnessAnchorStore, {
-    authenticatedEndpointIdentity: response.authenticatedEndpointIdentity,
+    transportObservedEndpoint: response.transportObservedEndpoint,
   });
   if (!isIndependentVerifiedWitnessHead(head)) {
     throw new Error("Witness proof did not produce a process-verified head.");

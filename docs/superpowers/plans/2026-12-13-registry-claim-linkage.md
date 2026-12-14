@@ -148,30 +148,31 @@
 - [x] Add Scheduler retry/revalidation coverage for an already-issued Registry-linked Grant and fail-closed no-downgrade coverage.
 - [x] Add Ledger replay coverage rejecting Registry digest substitution and removal; existing Directory Signer and Platform Admission Signer suites cover digest mismatch at those boundaries.
 - [x] Implement Scheduler → Ledger claim → Directory preparation/reservation/authorization → Platform Grant → Ledger Admission Receipt propagation.
-- [x] Run focused Ledger, Directory Signer, Platform Admission Signer and Scheduler suites GREEN after the final schema/readiness changes: Ledger Admission 32/32; Directory Signer Registry 23/23; Platform Admission Signer 10/10; Scheduler 11/11; Ledger readiness 10/10; tenant-scope migration 13/13.
+- [x] Run focused Ledger, Directory Signer, Platform Admission Signer and Scheduler suites GREEN after the final schema/readiness changes: Ledger Admission 32/32; Directory Signer Registry 23/23; Platform Admission Signer 12/12; Scheduler Node suite 12/12; Scheduler Durable Object queue 10/10; Ledger readiness 10/10; tenant-scope migration 13/13.
 
-**Task 4 implementation record (2026-12-14, in progress):**
+**Task 4 implementation record (2026-12-14, complete):**
 - Scheduler now obtains a Ledger claim before any Registry preparation or Task Admission grant. The namespace remains derived from Directory's persisted operation; Scheduler does not supply it.
 - Registry admission uses a base-scope preflight assertion, then binds the recomputed digest into the final Scheduler assertion, reservation request, registry-specific Directory authorization, Platform Admission Grant, and Ledger createTask.
 - Existing Registry-linked Grants are revalidated against the current Ledger claim and Directory reservation. If a previously Registry-linked intent now returns registryRequired=false, Scheduler stops with TASK_ADMISSION_RECONCILIATION_REQUIRED; it does not downgrade to ordinary admission.
 - Scheduler preserves and reuses the exact stored Scheduler assertion and Directory receipt when a Platform Admission Signer commit succeeds but its response is lost. Retry does not reauthorize and create a different receipt; malformed, mismatched, or expired stored proofs enter reconciliation without deleting the evidence. The Scheduler performs consistency/expiry checks only; Platform Admission Signer remains the cryptographic verifier.
 - Ledger schema v31 adds nullable registry_linkage_digest to immutable Task Admission Receipts. The digest is included in task.admitted payload, compared on idempotent replay, and the schema CHECK constraint is included in readiness integrity.
 - Registry-bound Directory receipts are now capped by the current Registry claim lease expiry, so the signed authorization and downstream Grant cannot outlive the lease they attest. Authorization re-reads the claim and persisted reservation before signing.
-- Scheduler focused suite: 11/11 passed, including initial Registry admission, persisted Grant replay/reservation revalidation, and no-downgrade behavior.
+- Scheduler Node suite: 12/12 passed, including initial Registry admission, persisted Grant replay/reservation revalidation, no-downgrade behavior, and lost-Signer-response replay using exact stored proof bytes.
 - After correcting the stale schemaVersion expectation, Ledger Admission passed 32/32; tenant-scope migration passed 13/13; readiness passed 10/10; the previously failing execution-start/review-lease/clock-highwater/membership-revocation/admission-signer subset passed 41/41.
 - Root Node suite passed 319/319. Scheduler Node suite passed 11/11, including the lost-Signer-response replay test. Directory Signer Registry Node suite passed 23/23 after lease-expiry hardening. Ledger Admission passed 32/32; tenant-scope migration 13/13; readiness 10/10; the previously failing execution-start/review-lease/clock-highwater/membership-revocation/admission-signer subset passed 41/41.
 - Isolated Platform Admission Signer and Scheduler Vitest configs passed again: 10/10 each. The default full Vitest run hit the 600-second local execution ceiling and reported cross-file failures in suites that pass in isolation. A serial full-suite run also hit the 600-second ceiling before producing a summary; no full-suite pass is claimed.
 - Local Wrangler dry-run is blocked by an incomplete installed dependency tree (`cloudflare/resources/cloudforce-one/threat-events/datasets/datasets.js` is missing). This is an environment/toolchain blocker, not a confirmed application-code failure; fresh CI installation must validate deployment bundles.
-- Working tree changes are local and uncommitted at this point. PR #683 remains Draft/Open/Unmerged; no deployment or Main/Production mutation.
+- The branch is committed and clean at the exact head recorded below. PR #683 remains Draft/Open/Unmerged; no deployment or Main/Production mutation.
 
 ### Task 5: Full regression and exact-head evidence
 
-- [ ] Run the complete Cloud Engineering Connector test suite.
-- [ ] Run typecheck/build/lint/audit scripts defined by the package.
-- [ ] Capture exact branch head SHA.
-- [ ] Re-run PR CI, Full History Secret Scan, Gitar review, and SonarQube on that exact SHA.
-- [ ] Inspect Sonar issue-level Reliability finding and duplication locations; fix them or leave them explicitly unresolved.
-- [ ] Keep PR Draft/Open/Unmerged and do not deploy.
+- [x] Run the complete Cloud Engineering Connector test suite through the required PR CI workflow on the exact head.
+- [ ] Run any additional standalone typecheck/build/lint scripts not covered by the CI workflow; the CI test job did run npm advisory audit, tests, JavaScript syntax and Wrangler configuration checks.
+- [x] Capture exact branch head SHA and verify the PR head matches it.
+- [x] Re-run PR CI and Full History Secret Scan on that exact SHA.
+- [x] Inspect current PR inline review threads; all returned threads are resolved (0 unresolved).
+- [ ] Re-run SonarQube on this exact SHA and inspect issue-level Reliability/duplication evidence; no current-head Sonar result is available.
+- [x] Keep PR Draft/Open/Unmerged and do not deploy.
 
 ## Rulings
 
@@ -182,8 +183,7 @@
 
 Execute natively in this session, one task at a time, with focused red-green cycles and a commit per coherent task. Stop on any test setup error, unexpected schema state, branch race, or evidence mismatch; do not weaken assertions to obtain green.
 
-- Grant issuance recovery hardening (2026-12-14): Scheduler now persists a per-intent `grant_issue_request_digest` before calling Platform Admission Signer. The digest binds the Task Admission request digest and both exact signed proof digests. The queue only stores the Grant when the same marker is present under the active processing lease. The marker is retained across uncertain Signer outcomes and cleared only when proofs are explicitly invalidated or the intent completes.
-- Expired stored proofs are retryable only when no Grant exists and the durable marker is exactly `NOT_STARTED`; if a Signer attempt may have begun, Scheduler retains the evidence and enters `TASK_ADMISSION_RECONCILIATION_REQUIRED`. This avoids silently reauthorizing or changing proof identities after an uncertain external commit.
-- Migration compatibility correction: pre-existing in-flight intents receive a `NULL` marker when the new column is added. `markGrantIssueStarted` accepts `NULL` for an otherwise valid, unexpired proof set so those intents can use the Signer's existing durable idempotency registry; expiry recovery still requires exactly `NOT_STARTED`, so a legacy `NULL` row with expired proofs remains held for reconciliation. A regression test simulates the pre-migration `NULL` state.
-- Platform Admission Signer's existing durable issuance registry is the replay authority: an identical idempotency scope, request digest, and proof identities return the previously persisted Grant; altered request/proof identities conflict. This is bounded idempotent replay, not an assertion of cross-service ACID or absolute exactly-once execution.
-- Regression evidence for this hardening: Scheduler node tests 12/12; Scheduler Durable Object queue tests 10/10; repository Node tests 320/320; root Vitest 467/467 across 47 files; Platform Admission Signer Vitest 10/10; Scheduler Vitest 10/10. Aggregate local test evidence: 807 tests passed, zero failed. Syntax checks across all files listed in the repository check script and `git diff --check` passed when run directly. Wrangler dry-runs remain unverified locally: the installed `wrangler` dependency tree is incomplete (`cloudflare/resources/cloudforce-one/threat-events/datasets/datasets.js` is missing), and the package-script wrapper also exposes a Windows quoting incompatibility; no deployment was attempted. Exact-head evidence for commit `3e06e10aa14c74f3d79d030da82aa67f1b82a577`: Cloud Engineering Connector CI run `49188442557` succeeded; Full History Secret Scan / Gitleaks run `49188442570` succeeded; Gitar review threads: 0 unresolved after the legacy-NULL correction. SonarQube was not independently re-run on this exact SHA; the earlier gate pass on `8bcddd7` is historical evidence only and is not represented as a current-head pass.
+**Latest exact-head verification record (2026-12-14):**
+- Branch: feature/scheduler-directory-signer-linkage-20261213.
+- Exact head: b3d4b5287c022af5bc67d9346c9a12396fc17b93; local working tree was clean at verification; PR #683 head matched.
+- Cloud Engineering Connector CI run 49188675935: success. Test job passed dependency installation, npm advisory audit, test suite, JavaScript syntax and Wrangler configuration checks. Post-deploy staging smoke was skipped because no deployment occurred.

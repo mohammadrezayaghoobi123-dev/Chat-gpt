@@ -1,4 +1,4 @@
-const DOMAIN_SEPARATOR = new TextEncoder().encode("MBREG1-ROOT-ROTATION-STATEMENT-v1\\0");
+const DOMAIN_SEPARATOR = new TextEncoder().encode("MBREG1-ROOT-ROTATION-STATEMENT-v1\0");
 const MAX_STATEMENT_BYTES = 16 * 1024;
 const STATEMENT_FIELDS = [
   "statement_id", "version", "protocol", "registry_id", "trust_domain",

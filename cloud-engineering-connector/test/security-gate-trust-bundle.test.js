@@ -124,3 +124,9 @@ test("raw JSON boundary rejects equivalent escaped duplicate member names", asyn
   const raw = '{"bundle":{"a":1,"\\u0061":2},"signer_key_id":"x","signature":"x"}';
   await assert.rejects(parseSignedTrustBundleJson(raw, policy()), /duplicate JSON object member/);
 });
+
+
+test("raw JSON boundary rejects non-standard non-finite numeric constants", async () => {
+  const raw = '{"bundle":{"version":NaN},"signer_key_id":"x","signature":"x"}';
+  await assert.rejects(parseSignedTrustBundleJson(raw, policy()), /malformed/);
+});

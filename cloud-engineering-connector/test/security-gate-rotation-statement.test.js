@@ -199,3 +199,18 @@ test("statement ID limit is measured in UTF-8 bytes", async () => {
   signedValue.statement.statement_id = "😀".repeat(33);
   await assert.rejects(validateRotationStatement(signedValue,context.validated),/ID is malformed/);
 });
+
+
+test("strict parser reports rotation-specific malformed JSON errors", async () => {
+  await assert.rejects(
+    parseSignedRotationStatementJson("{", null),
+    /signed rotation statement JSON is malformed/
+  );
+});
+
+test("strict parser rejects oversized byte input before UTF-8 decoding", async () => {
+  await assert.rejects(
+    parseSignedRotationStatementJson(new Uint8Array(16 * 1024 + 1), null),
+    /byte limit/
+  );
+});

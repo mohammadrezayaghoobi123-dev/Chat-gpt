@@ -100,6 +100,22 @@ export async function verifyWitnessHead(checkpoint, validatedBundle, verifyCheck
   const checkpointDigest = assertDigest(checkpointSnapshot.checkpointDigest, "Witness checkpoint digest");
   const payloadDigest = assertDigest(checkpointSnapshot.payloadDigest, "Witness payload digest");
   if (typeof checkpointSnapshot.rootKeyId !== "string" || !checkpointSnapshot.rootKeyId) throw new TypeError("Witness checkpoint rootKeyId is required");
+  const eventType = checkpointSnapshot.eventType ?? null;
+  const requestId = checkpointSnapshot.requestId ?? null;
+  const nextRootKeyId = checkpointSnapshot.nextRootKeyId ?? null;
+  const activationRevision = checkpointSnapshot.activationRevision ?? null;
+  const rotationProofDigest = checkpointSnapshot.rotationProofDigest ?? null;
+  const adminAuthorizationDigest = checkpointSnapshot.adminAuthorizationDigest ?? null;
+  const policyId = checkpointSnapshot.policyId ?? null;
+  if (eventType !== null && typeof eventType !== "string") throw new TypeError("Witness checkpoint eventType is malformed");
+  if (eventType === "ROOT_KEY_ROTATED") {
+    if (typeof requestId !== "string" || !HEX_256.test(requestId)) throw new TypeError("ROOT_KEY_ROTATED checkpoint requestId is malformed");
+    if (typeof nextRootKeyId !== "string" || !nextRootKeyId || nextRootKeyId === checkpointSnapshot.rootKeyId) throw new TypeError("ROOT_KEY_ROTATED checkpoint nextRootKeyId is malformed");
+    if (!Number.isSafeInteger(activationRevision) || activationRevision <= checkpointSnapshot.revision) throw new TypeError("ROOT_KEY_ROTATED activationRevision must exceed current revision");
+    assertDigest(rotationProofDigest, "ROOT_KEY_ROTATED rotationProofDigest");
+    assertDigest(adminAuthorizationDigest, "ROOT_KEY_ROTATED adminAuthorizationDigest");
+    if (typeof policyId !== "string" || !policyId) throw new TypeError("ROOT_KEY_ROTATED policyId is required");
+  }
   let verified = false;
   try { verified = await verifyCheckpoint(checkpointBytes, validatedBundle); }
   catch { throw new TypeError("Witness checkpoint verification failed"); }
@@ -113,6 +129,13 @@ export async function verifyWitnessHead(checkpoint, validatedBundle, verifyCheck
     checkpointDigest,
     rootKeyId: checkpointSnapshot.rootKeyId,
     payloadDigest,
+    eventType,
+    requestId,
+    nextRootKeyId,
+    activationRevision,
+    rotationProofDigest,
+    adminAuthorizationDigest,
+    policyId,
   });
   verifiedWitnessHeads.add(head);
   return head;

@@ -81,7 +81,7 @@ function context() {
     registryId: trustPolicy.registryId, trustDomain: trustPolicy.trustDomain,
     peerSpkiSha256: trustPolicy.serviceSpkiSha256,
   });
-  return { now, envelope, anchorRecord, trustPolicy, authenticatedIdentity };
+  return { now, envelope, anchorRecord, trustPolicy, authenticatedIdentity, privateKey: pair.privateKey };
 }
 
 function verify(contextValue, envelope, anchor) {

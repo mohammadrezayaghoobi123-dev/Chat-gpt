@@ -116,6 +116,24 @@ function context() {
   return { now, envelope, anchorRecord, trustPolicy, privateKey: pair.privateKey };
 }
 
+
+function resignPayload(c, envelope, payload, checkpointUpdates = {}) {
+  const payloadBytes = Buffer.from(canonical(payload));
+  const { signature: _oldSignature, ...unsigned } = envelope.checkpoint;
+  const updated = {
+    ...unsigned, ...checkpointUpdates,
+    payloadDigest: sha(payloadBytes).toString("hex"),
+    treeRootHash: sha(Buffer.concat([Buffer.from([0]), payloadBytes])).toString("hex"),
+  };
+  envelope.checkpoint = {
+    ...updated,
+    signature: encode(sign(null, Buffer.concat([
+      Buffer.from(WITNESS_CHECKPOINT_DOMAIN), Buffer.from(canonical(updated)),
+    ]), c.privateKey)),
+  };
+  envelope.eventPayload = payload;
+}
+
 function resignCheckpoint(envelope, privateKey) {
   const { signature: _oldSignature, ...unsigned } = envelope.checkpoint;
   envelope.checkpoint = {
@@ -172,6 +190,50 @@ test("rejects a gapped event history before external anchor mutation", async () 
   assert.equal(anchor.writes, 0);
 });
 
+
+
+test("rejects Witness event-history scope and transition mutations before anchor writes", async () => {
+  const mutations = [
+    ["scope", p => { p.events[0].payload.registryId = "other-registry"; }],
+    ["activation revision", p => { p.events[0].payload.activationRevision = 1; }],
+    ["same root ids", p => { p.events[0].payload.nextRootKeyId = "root-old"; }],
+    ["bad predecessor digest", p => { p.events[0].payload.predecessorCheckpointDigest = "not-a-digest"; }],
+    ["bad proof digest", p => { p.events[0].payload.rotationProofDigest = "not-a-digest"; }],
+    ["unknown payload field", p => { p.events[0].payload.unexpected = "field"; }],
+    ["unknown event type", p => { p.events[0].eventType = "UNSUPPORTED_EVENT"; }],
+    ["last revision mismatch", (p, e) => { e.checkpoint.revision = 2; }],
+  ];
+  for (const [name, mutate] of mutations) {
+    const c = context(), anchor = new FakeAnchor(c.anchorRecord);
+    const payload = structuredClone(c.envelope.eventPayload);
+    mutate(payload, c.envelope);
+    resignPayload(c, c.envelope, payload, { revision: c.envelope.checkpoint.revision });
+    await assert.rejects(
+      verify(c, c.envelope, anchor),
+      error => error.code === "EVENT_HISTORY_INVALID",
+      name,
+    );
+    assert.equal(anchor.writes, 0, name);
+  }
+});
+
+test("rejects non-monotonic event revisions", async () => {
+  const c = context(), anchor = new FakeAnchor(c.anchorRecord);
+  const generic = (sequence, revision) => ({
+    sequence, revision, eventType: "REGISTRY_EVENT",
+    payload: {
+      protocol: c.trustPolicy.protocol, registryId: c.trustPolicy.registryId,
+      trustDomain: c.trustPolicy.trustDomain, revision, payloadDigest: "0".repeat(64),
+    },
+  });
+  const payload = { events: [generic(1, 2), generic(2, 1)] };
+  resignPayload(c, c.envelope, payload, { sequence: 2, revision: 2 });
+  await assert.rejects(
+    verify(c, c.envelope, anchor),
+    error => error.code === "EVENT_HISTORY_INVALID",
+  );
+  assert.equal(anchor.writes, 0);
+});
 
 test("rejects Witness tree and sequence rollback", async () => {
   const c = context();

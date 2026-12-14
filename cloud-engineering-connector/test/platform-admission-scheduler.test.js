@@ -35,7 +35,11 @@ function encodeBase64Url(bytes) {
 }
 
 function makeQueueStub({ intent = null, completeError = null } = {}) {
-  const state = { intent, completeError, calls: [], storedProof: null, storedGrant: null, completed: null, released: null };
+  const state = {
+    intent, completeError, calls: [], storedProof: null, storedGrant: null,
+    grantIssueRequestDigest: intent?.grantIssueRequestDigest ?? null,
+    completed: null, released: null,
+  };
   return {
     state,
     async enqueueIntent(value) {
@@ -49,10 +53,19 @@ function makeQueueStub({ intent = null, completeError = null } = {}) {
     async storeDirectoryProof(id, lease, proof) {
       state.calls.push(["directory-proof", id, lease]);
       state.storedProof = proof;
+      state.grantIssueRequestDigest = "NOT_STARTED";
       return true;
     },
-    async storeGrant(id, lease, grant, exp) {
-      state.calls.push(["grant", id, lease, exp]);
+    async markGrantIssueStarted(id, lease, requestDigest) {
+      state.calls.push(["grant-issue-started", id, lease, requestDigest]);
+      if (state.grantIssueRequestDigest !== "NOT_STARTED" &&
+          state.grantIssueRequestDigest !== requestDigest) return false;
+      state.grantIssueRequestDigest = requestDigest;
+      return true;
+    },
+    async storeGrant(id, lease, grant, exp, requestDigest) {
+      state.calls.push(["grant", id, lease, exp, requestDigest]);
+      if (state.grantIssueRequestDigest !== requestDigest) return false;
       state.storedGrant = { grant, exp };
       return true;
     },
@@ -74,8 +87,10 @@ function queueBinding(queue) {
   return { idFromName: name => name, get: name => queue };
 }
 
-async function makeTestSchedulerAssertion(expected, privateJwk, keyId = "scheduler-key-test") {
-  const now = Math.floor(Date.now() / 1000);
+async function makeTestSchedulerAssertion(
+  expected, privateJwk, keyId = "scheduler-key-test",
+  exp = Math.floor(Date.now() / 1000) + 120,
+) {
   const claims = {
     v: 1,
     iss: "platform-scheduler",
@@ -88,8 +103,8 @@ async function makeTestSchedulerAssertion(expected, privateJwk, keyId = "schedul
     admissionId: expected.admissionId,
     requestDigest: await taskAdmissionRequestDigest(expected),
     jti: "scheduler-proof-test-" + expected.admissionId,
-    iat: now,
-    exp: now + 120,
+    iat: exp - 120,
+    exp,
   };
   const key = await crypto.subtle.importKey("jwk", privateJwk, { name: "Ed25519" }, false, ["sign"]);
   const payload = encodeBase64Url(Buffer.from(canonicalJson(claims)));
@@ -543,6 +558,7 @@ test("Registry claim, Directory reservation, authorization, Grant and Ledger adm
     directoryReceipt: signerBody.directoryReceipt,
     grant: issuedGrant,
     grantExpiresAt: grantClaims.exp,
+    grantIssueRequestDigest: queue.state.grantIssueRequestDigest,
   };
   const retryQueue = makeQueueStub({ intent: retryIntent });
   order.length = 0;
@@ -903,6 +919,7 @@ test("reuses the exact stored Directory proof when Signer commits a Grant but it
     leaseToken: "scheduler-lease-0002",
     grant: null,
     grantExpiresAt: null,
+    grantIssueRequestDigest: queue.state.grantIssueRequestDigest,
   };
   const retryQueue = makeQueueStub({ intent: retryIntent });
   await scheduler.scheduled({ type: "scheduled", scheduledTime: Date.now() }, {
@@ -918,6 +935,78 @@ test("reuses the exact stored Directory proof when Signer commits a Grant but it
   assert.equal(retryQueue.state.released.code, "TEST_STOP");
 });
 
+
+test("retries expired stored proofs only when no Signer issue attempt was durably marked", async () => {
+  const fixture = await schedulerSigningFixture();
+  const expiredAt = Math.floor(Date.now() / 1000) - 30;
+  const taskDigest = await taskAdmissionDigest(fixture.task);
+  const expected = {
+    principalId: fixture.admissionIntent.principalId,
+    tenantId: fixture.task.tenantId,
+    projectId: fixture.task.projectId,
+    taskId: fixture.task.taskId,
+    taskDigest,
+    action: "task.create",
+    resourceDigest: await digest(canonicalJson({
+      taskId: fixture.task.taskId,
+      taskDigest,
+      inputHash: fixture.inputHash,
+    })),
+    idempotencyKeyDigest: await digest(fixture.admissionIntent.idempotencyKey),
+    inputHash: fixture.inputHash,
+    admissionId: "admission-expired-proof-test",
+    membershipId: "membership-scheduler-test",
+    membershipVersion: 1,
+    policyScopeEpoch: 1,
+    policyRuleVersion: 1,
+    policyRuleResourceDigest: "*",
+    policyDecisionId: "policy-scheduler-test",
+    expiresAt: expiredAt,
+  };
+  const schedulerAssertion = await makeTestSchedulerAssertion(
+    expected, fixture.schedulerPrivate, "scheduler-key-test", expiredAt,
+  );
+  const directoryReceipt = await makeTestDirectoryReceipt(expected, expiredAt);
+  const ledger = {
+    async prepareRegistryClaimForAdmission() {
+      return { registryRequired: false, claimed: false, reason: "REGISTRY_OPERATION_NOT_REQUIRED" };
+    },
+    async createTask() {
+      throw new Error("Expired stored proofs must never reach Ledger createTask.");
+    },
+  };
+  const run = async marker => {
+    const intent = {
+      ...fixture.admissionIntent,
+      admissionId: expected.admissionId,
+      expected,
+      schedulerAssertion,
+      directoryReceipt,
+      grant: null,
+      grantExpiresAt: null,
+      grantIssueRequestDigest: marker,
+    };
+    const queue = makeQueueStub({ intent });
+    const env = {
+      ADMISSION_INTENT_QUEUE: queueBinding(queue),
+      LEDGER_WORKER_ASSERTION_KEYS: JSON.stringify({ "ledger-worker-test": fixture.ledgerHmacKey }),
+      LEDGER_WORKER_ASSERTION_ACTIVE_KID: "ledger-worker-test",
+      ORCHESTRATOR_LEDGER: { idFromName: name => name, get: name => ledger },
+    };
+    await scheduler.scheduled({ type: "scheduled", scheduledTime: Date.now() }, env);
+    return queue.state.released;
+  };
+
+  assert.deepEqual(await run("NOT_STARTED"), {
+    retryable: true,
+    code: "TASK_ADMISSION_PROOFS_EXPIRED",
+    clearProofs: true,
+  });
+  assert.deepEqual(await run("f".repeat(64)), {
+    retryable: false,
+    code: "TASK_ADMISSION_RECONCILIATION_REQUIRED",
+  });
+});
 
 test("fails closed on malformed Scheduler verify-only and revoked key metadata", async () => {
   for (const invalidStatus of [

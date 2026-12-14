@@ -181,3 +181,8 @@
 ## Execution
 
 Execute natively in this session, one task at a time, with focused red-green cycles and a commit per coherent task. Stop on any test setup error, unexpected schema state, branch race, or evidence mismatch; do not weaken assertions to obtain green.
+
+- Grant issuance recovery hardening (2026-12-14): Scheduler now persists a per-intent `grant_issue_request_digest` before calling Platform Admission Signer. The digest binds the Task Admission request digest and both exact signed proof digests. The queue only stores the Grant when the same marker is present under the active processing lease. The marker is retained across uncertain Signer outcomes and cleared only when proofs are explicitly invalidated or the intent completes.
+- Expired stored proofs are retryable only when no Grant exists and the durable marker is exactly `NOT_STARTED`; if a Signer attempt may have begun, Scheduler retains the evidence and enters `TASK_ADMISSION_RECONCILIATION_REQUIRED`. This avoids silently reauthorizing or changing proof identities after an uncertain external commit.
+- Platform Admission Signer's existing durable issuance registry is the replay authority: an identical idempotency scope, request digest, and proof identities return the previously persisted Grant; altered request/proof identities conflict. This is bounded idempotent replay, not an assertion of cross-service ACID or absolute exactly-once execution.
+- Regression evidence for this hardening: Scheduler node tests 12/12; Scheduler Durable Object queue tests 10/10; repository Node tests 320/320. Full Vitest and Wrangler dry-run evidence is pending local dependency/runtime verification.

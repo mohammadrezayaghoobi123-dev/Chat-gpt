@@ -203,6 +203,21 @@ export class AdmissionIntentQueue extends DurableObject {
     const intentColumns = new Set(sql.exec("PRAGMA table_info(platform_admission_intents)").toArray().map(row => row.name));
     if (!intentColumns.has("admission_receipt_digest")) sql.exec("ALTER TABLE platform_admission_intents ADD COLUMN admission_receipt_digest TEXT");
     if (!intentColumns.has("outbox_event_digest")) sql.exec("ALTER TABLE platform_admission_intents ADD COLUMN outbox_event_digest TEXT");
+    if (!intentColumns.has("grant_issue_request_digest")) {
+      sql.exec(
+        "ALTER TABLE platform_admission_intents ADD COLUMN grant_issue_request_digest TEXT " +
+        "CHECK(grant_issue_request_digest IS NULL OR grant_issue_request_digest='NOT_STARTED' OR " +
+        "(length(grant_issue_request_digest)=64 AND grant_issue_request_digest NOT GLOB '*[^0-9a-f]*'))",
+      );
+    }
+    const queueSchema = sql.exec(
+      "SELECT sql FROM sqlite_master WHERE type='table' AND name='platform_admission_intents'",
+    ).toArray()[0]?.sql ?? "";
+    if (!queueSchema.includes(
+      "grant_issue_request_digest TEXT CHECK(grant_issue_request_digest IS NULL OR grant_issue_request_digest='NOT_STARTED' OR (length(grant_issue_request_digest)=64 AND grant_issue_request_digest NOT GLOB '*[^0-9a-f]*'))",
+    )) {
+      throw new Error("Admission Intent Queue grant-issue marker schema is corrupt.");
+    }
     sql.exec("CREATE TRIGGER IF NOT EXISTS platform_admission_completed_evidence_no_update " +
       "BEFORE UPDATE OF result_json, admission_receipt_digest, outbox_event_digest ON platform_admission_intents " +
       "WHEN OLD.status='COMPLETED' AND (NEW.result_json IS NOT OLD.result_json OR " +
@@ -337,6 +352,7 @@ export class AdmissionIntentQueue extends DurableObject {
           directoryReceipt: row.directory_receipt,
           grant: row.grant_token,
           grantExpiresAt: row.grant_expires_at,
+          grantIssueRequestDigest: row.grant_issue_request_digest,
         };
       });
     });
@@ -354,7 +370,7 @@ export class AdmissionIntentQueue extends DurableObject {
       const sql = this.ctx.storage.sql;
       const result = sql.exec(
         "UPDATE platform_admission_intents SET admission_id=?, expected_json=?, scheduler_assertion=?, " +
-        "directory_receipt=?, grant_token=NULL, grant_expires_at=NULL, updated_at=? " +
+        "directory_receipt=?, grant_token=NULL, grant_expires_at=NULL, grant_issue_request_digest='NOT_STARTED', updated_at=? " +
         "WHERE intent_id=? AND status='PROCESSING' AND lease_token=?",
         admissionId, canonicalJson(expected), schedulerAssertion, directoryReceipt, now, intentId, leaseToken,
       );
@@ -362,10 +378,29 @@ export class AdmissionIntentQueue extends DurableObject {
     });
   }
 
-  storeGrant(intentId, leaseToken, grant, expiresAt) {
+  markGrantIssueStarted(intentId, leaseToken, requestDigest) {
+    if (!IDENTIFIER.test(intentId) || !IDENTIFIER.test(leaseToken) || !SHA256.test(requestDigest ?? "")) {
+      throw new TypeError("Invalid Grant issue-attempt marker.");
+    }
+    const now = Date.now();
+    return this.ctx.storage.transactionSync(() => {
+      const sql = this.ctx.storage.sql;
+      const result = sql.exec(
+        "UPDATE platform_admission_intents SET grant_issue_request_digest=?, updated_at=? " +
+        "WHERE intent_id=? AND status='PROCESSING' AND lease_token=? " +
+        "AND directory_receipt IS NOT NULL AND grant_token IS NULL " +
+        "AND (grant_issue_request_digest='NOT_STARTED' OR grant_issue_request_digest=?)",
+        requestDigest, now, intentId, leaseToken, requestDigest,
+      );
+      return Number(sql.exec("SELECT changes() AS count").one().count) === 1;
+    });
+  }
+
+  storeGrant(intentId, leaseToken, grant, expiresAt, requestDigest) {
     if (!IDENTIFIER.test(intentId) || !IDENTIFIER.test(leaseToken) ||
         typeof grant !== "string" || grant.length > 4096 ||
-        !Number.isSafeInteger(expiresAt) || expiresAt < 1) {
+        !Number.isSafeInteger(expiresAt) || expiresAt < 1 ||
+        !SHA256.test(requestDigest ?? "")) {
       throw new TypeError("Invalid Grant progress.");
     }
     const now = Date.now();
@@ -373,8 +408,9 @@ export class AdmissionIntentQueue extends DurableObject {
       const sql = this.ctx.storage.sql;
       const result = sql.exec(
         "UPDATE platform_admission_intents SET grant_token=?, grant_expires_at=?, updated_at=? " +
-        "WHERE intent_id=? AND status='PROCESSING' AND lease_token=? AND directory_receipt IS NOT NULL",
-        grant, expiresAt, now, intentId, leaseToken,
+        "WHERE intent_id=? AND status='PROCESSING' AND lease_token=? AND directory_receipt IS NOT NULL " +
+        "AND grant_issue_request_digest=?",
+        grant, expiresAt, now, intentId, leaseToken, requestDigest,
       );
       return Number(sql.exec("SELECT changes() AS count").one().count) === 1;
     });
@@ -392,7 +428,7 @@ export class AdmissionIntentQueue extends DurableObject {
         "UPDATE platform_admission_intents SET status='COMPLETED', result_json=?, " +
         "admission_receipt_digest=?, outbox_event_digest=?, lease_token=NULL, " +
         "lease_until_ms=NULL, last_error_code=NULL, expected_json=NULL, scheduler_assertion=NULL, " +
-        "directory_receipt=NULL, grant_token=NULL, grant_expires_at=NULL, updated_at=? " +
+        "directory_receipt=NULL, grant_token=NULL, grant_expires_at=NULL, grant_issue_request_digest=NULL, updated_at=? " +
         "WHERE intent_id=? AND status='PROCESSING' AND lease_token=? AND lease_until_ms>? " +
         "AND task_id=? AND tenant_id=? AND project_id=? AND admission_id=?",
         canonicalJson(result), result.admissionReceiptDigest, result.outboxEventDigest,
@@ -427,11 +463,13 @@ export class AdmissionIntentQueue extends DurableObject {
         "scheduler_assertion=CASE WHEN ? THEN NULL ELSE scheduler_assertion END, " +
         "directory_receipt=CASE WHEN ? THEN NULL ELSE directory_receipt END, " +
         "grant_token=CASE WHEN ? THEN NULL ELSE grant_token END, " +
-        "grant_expires_at=CASE WHEN ? THEN NULL ELSE grant_expires_at END, updated_at=? " +
+        "grant_expires_at=CASE WHEN ? THEN NULL ELSE grant_expires_at END, " +
+        "grant_issue_request_digest=CASE WHEN ? THEN NULL ELSE grant_issue_request_digest END, updated_at=? " +
         "WHERE intent_id=? AND status='PROCESSING' AND lease_token=?",
         shouldRetry ? "PENDING" : "BLOCKED", code, nextAttemptMs,
         clearProofs ? 1 : 0, clearProofs ? 1 : 0, clearProofs ? 1 : 0,
         clearProofs ? 1 : 0, clearProofs ? 1 : 0, clearProofs ? 1 : 0,
+        clearProofs ? 1 : 0,
         now, intentId, leaseToken,
       );
       return Number(sql.exec("SELECT changes() AS count").one().count) === 1;
@@ -730,13 +768,13 @@ async function verifyStoredAdmissionProofs(intent, expected, schedulerAssertion,
       typeof directoryReceipt !== "string" || !IDENTIFIER.test(expected.admissionId ?? "") ||
       (intent.admissionId !== undefined && intent.admissionId !== null &&
        intent.admissionId !== expected.admissionId)) {
-    return false;
+    return { valid: false, reason: "malformed" };
   }
   let baseExpected;
   try {
     baseExpected = await buildAdmissionExpected(intent, expected.admissionId);
   } catch {
-    return false;
+    return { valid: false, reason: "malformed" };
   }
   const expectedKeys = new Set([
     ...Object.keys(baseExpected),
@@ -760,26 +798,28 @@ async function verifyStoredAdmissionProofs(intent, expected, schedulerAssertion,
       !IDENTIFIER.test(expected.policyDecisionId ?? "") ||
       !Number.isSafeInteger(expected.expiresAt) ||
       (expected.registryLinkageDigest !== undefined && !SHA256.test(expected.registryLinkageDigest))) {
-    return false;
+    return { valid: false, reason: "malformed" };
   }
   const nowSeconds = Math.floor(Date.now() / 1000);
   const schedulerExpiry = parseProofExpiry(schedulerAssertion, "psa1");
   const directoryExpiry = parseProofExpiry(directoryReceipt, "pdr1");
   if (schedulerExpiry <= nowSeconds + 10 || directoryExpiry <= nowSeconds + 10 ||
-      expected.expiresAt <= nowSeconds + 10 ||
-      expected.expiresAt > schedulerExpiry || expected.expiresAt > directoryExpiry) {
-    return false;
+      expected.expiresAt <= nowSeconds + 10) {
+    return { valid: false, reason: "expired" };
+  }
+  if (expected.expiresAt > schedulerExpiry || expected.expiresAt > directoryExpiry) {
+    return { valid: false, reason: "malformed" };
   }
   // This is consistency-only parsing. Platform Admission Signer remains the cryptographic verifier.
   let requestDigest;
   try {
     requestDigest = await taskAdmissionRequestDigest(expected);
   } catch {
-    return false;
+    return { valid: false, reason: "malformed" };
   }
   const schedulerClaims = parseProofClaims(schedulerAssertion, "psa1");
   const directoryClaims = parseProofClaims(directoryReceipt, "pdr1");
-  return Boolean(
+  const valid = Boolean(
     schedulerClaims &&
     schedulerClaims.iss === "platform-scheduler" &&
     schedulerClaims.aud === "platform-admission-signer" &&
@@ -809,6 +849,7 @@ async function verifyStoredAdmissionProofs(intent, expected, schedulerAssertion,
     directoryClaims.policyRuleResourceDigest === expected.policyRuleResourceDigest &&
     directoryClaims.policyDecisionId === expected.policyDecisionId
   );
+  return valid ? { valid: true, requestDigest } : { valid: false, reason: "malformed" };
 }
 
 async function processIntent(queue, intent, env) {
@@ -869,10 +910,24 @@ async function processIntent(queue, intent, env) {
     });
     return;
   }
-  const storedProofsValid = storedProofsPresent
+  const storedProofCheck = storedProofsPresent
     ? await verifyStoredAdmissionProofs(intent, expected, schedulerAssertion, directoryReceipt)
-    : false;
-  if ((storedProofsPresent && !storedProofsValid) || (grant && !storedProofsValid)) {
+    : { valid: false, reason: "absent" };
+  const storedProofsValid = storedProofCheck.valid === true;
+  if (storedProofsPresent && !storedProofsValid) {
+    const unusedExpiredProofs = storedProofCheck.reason === "expired" &&
+      !grant && intent.grantIssueRequestDigest === "NOT_STARTED";
+    const releaseOptions = {
+      retryable: unusedExpiredProofs,
+      code: unusedExpiredProofs
+        ? "TASK_ADMISSION_PROOFS_EXPIRED"
+        : "TASK_ADMISSION_RECONCILIATION_REQUIRED",
+    };
+    if (unusedExpiredProofs) releaseOptions.clearProofs = true;
+    await queue.release(intent.intentId, intent.leaseToken, releaseOptions);
+    return;
+  }
+  if (grant && !storedProofsValid) {
     await queue.release(intent.intentId, intent.leaseToken, {
       retryable: false,
       code: "TASK_ADMISSION_RECONCILIATION_REQUIRED",
@@ -1061,6 +1116,22 @@ async function processIntent(queue, intent, env) {
     if (!signer || typeof signer.fetch !== "function") {
       throw new Error("Platform Admission Signer binding is unavailable.");
     }
+    const requestDigest = await taskAdmissionRequestDigest(expected);
+    const schedulerAssertionDigest = await taskAdmissionProofDigest(schedulerAssertion);
+    const directoryReceiptDigest = await taskAdmissionProofDigest(directoryReceipt);
+    const issueRequestDigest = await sha256Canonical({
+      version: 1,
+      requestDigest,
+      schedulerAssertionDigest,
+      directoryReceiptDigest,
+    });
+    if (!await queue.markGrantIssueStarted(intent.intentId, intent.leaseToken, issueRequestDigest)) {
+      await queue.release(intent.intentId, intent.leaseToken, {
+        retryable: false,
+        code: "TASK_ADMISSION_RECONCILIATION_REQUIRED",
+      });
+      return;
+    }
     const signerResponse = await signer.fetch(new Request(
       "https://platform-admission-signer.internal/internal/v1/issue",
       {
@@ -1087,9 +1158,6 @@ async function processIntent(queue, intent, env) {
     }
     const calculatedGrantDigest = await taskAdmissionGrantDigest(signerResult.grant);
     const grantClaims = parseGrantClaims(signerResult.grant);
-    const requestDigest = await taskAdmissionRequestDigest(expected);
-    const schedulerAssertionDigest = await taskAdmissionProofDigest(schedulerAssertion);
-    const directoryReceiptDigest = await taskAdmissionProofDigest(directoryReceipt);
     if (calculatedGrantDigest !== signerResult.grantDigest ||
         grantClaims.requestDigest !== requestDigest ||
         grantClaims.schedulerAssertionDigest !== schedulerAssertionDigest ||
@@ -1101,7 +1169,9 @@ async function processIntent(queue, intent, env) {
       });
       return;
     }
-    if (!await queue.storeGrant(intent.intentId, intent.leaseToken, signerResult.grant, grantClaims.exp)) return;
+    if (!await queue.storeGrant(
+      intent.intentId, intent.leaseToken, signerResult.grant, grantClaims.exp, issueRequestDigest,
+    )) return;
     grant = signerResult.grant;
     grantExpiresAt = grantClaims.exp;
   }

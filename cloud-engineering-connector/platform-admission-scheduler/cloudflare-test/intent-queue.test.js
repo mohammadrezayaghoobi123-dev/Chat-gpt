@@ -182,8 +182,12 @@ describe("Platform Admission durable intent queue", () => {
     };
     expect(await queue.storeDirectoryProof(first.intentId, first.leaseToken, proofState)).toBe(false);
     expect(await queue.storeDirectoryProof(second.intentId, second.leaseToken, proofState)).toBe(true);
-    expect(await queue.storeGrant(first.intentId, first.leaseToken, "ad1.platform.payload.signature", 1_900_000_000)).toBe(false);
-    expect(await queue.storeGrant(second.intentId, second.leaseToken, "ad1.platform.payload.signature", 1_900_000_000)).toBe(true);
+    const issueDigest = "c".repeat(64);
+    expect(await queue.markGrantIssueStarted(first.intentId, first.leaseToken, issueDigest)).toBe(false);
+    expect(await queue.markGrantIssueStarted(second.intentId, second.leaseToken, issueDigest)).toBe(true);
+    expect(await queue.markGrantIssueStarted(second.intentId, second.leaseToken, "d".repeat(64))).toBe(false);
+    expect(await queue.storeGrant(first.intentId, first.leaseToken, "ad1.platform.payload.signature", 1_900_000_000, issueDigest)).toBe(false);
+    expect(await queue.storeGrant(second.intentId, second.leaseToken, "ad1.platform.payload.signature", 1_900_000_000, issueDigest)).toBe(true);
     const completion = {
       taskId: second.taskId, tenantId: second.tenantId, projectId: second.projectId,
       admissionId: "admission-scheduler-queue-001", created: true, replay: false,
@@ -314,8 +318,10 @@ describe("Platform Admission durable intent queue", () => {
       directoryReceipt: "pdr1.directory.payload.signature",
     };
     expect(await queue.storeDirectoryProof(claim.intentId, claim.leaseToken, proofState)).toBe(true);
+    const issueDigest = "e".repeat(64);
+    expect(await queue.markGrantIssueStarted(claim.intentId, claim.leaseToken, issueDigest)).toBe(true);
     expect(await queue.storeGrant(
-      claim.intentId, claim.leaseToken, "ad1.platform.payload.signature", 1_900_000_000,
+      claim.intentId, claim.leaseToken, "ad1.platform.payload.signature", 1_900_000_000, issueDigest,
     )).toBe(true);
 
     now += 5_001;

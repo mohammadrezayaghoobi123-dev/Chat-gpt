@@ -182,6 +182,11 @@ describe("Platform Admission durable intent queue", () => {
     };
     expect(await queue.storeDirectoryProof(first.intentId, first.leaseToken, proofState)).toBe(false);
     expect(await queue.storeDirectoryProof(second.intentId, second.leaseToken, proofState)).toBe(true);
+    // Simulate an in-flight proof-only intent created before the marker column existed.
+    await runInDurableObject(queue, instance => instance.ctx.storage.sql.exec(
+      "UPDATE platform_admission_intents SET grant_issue_request_digest=NULL WHERE intent_id=?",
+      second.intentId,
+    ));
     const issueDigest = "c".repeat(64);
     expect(await queue.markGrantIssueStarted(first.intentId, first.leaseToken, issueDigest)).toBe(false);
     expect(await queue.markGrantIssueStarted(second.intentId, second.leaseToken, issueDigest)).toBe(true);

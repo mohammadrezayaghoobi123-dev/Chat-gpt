@@ -389,7 +389,7 @@ export class AdmissionIntentQueue extends DurableObject {
         "UPDATE platform_admission_intents SET grant_issue_request_digest=?, updated_at=? " +
         "WHERE intent_id=? AND status='PROCESSING' AND lease_token=? " +
         "AND directory_receipt IS NOT NULL AND grant_token IS NULL " +
-        "AND (grant_issue_request_digest='NOT_STARTED' OR grant_issue_request_digest=?)",
+        "AND (grant_issue_request_digest IS NULL OR grant_issue_request_digest='NOT_STARTED' OR grant_issue_request_digest=?)",
         requestDigest, now, intentId, leaseToken, requestDigest,
       );
       return Number(sql.exec("SELECT changes() AS count").one().count) === 1;

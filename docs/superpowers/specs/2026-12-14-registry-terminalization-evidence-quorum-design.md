@@ -316,3 +316,39 @@ The release operation has the following non-negotiable transaction contract:
 The current implementation's release trigger and resolution validator are narrower: they hard-code `COMPLETED` and the legacy `ledger_task_completed` event contract. They must not be weakened with a broad delete permission. A future migration must replace that narrow predicate with a verified terminal-receipt contract that explicitly enumerates policy-approved terminal/effect dispositions. Until then, only the existing COMPLETED path is supported and all other outcomes remain held.
 
 This decision does not authorize deletion or mutation of admission roots, events, or receipts, and does not authorize Main/Production changes, merge, or deployment.
+
+
+## 15. Repository evidence-source and policy-authority audit (2026-12-14)
+
+The implementation inventory was checked against the current PR #683 base branch, including the actual verifier modules, TenantDirectory policy method, Registry resolution path, and focused tests.
+
+### 15.1 Existing evidence mechanisms — exact limits
+
+- `orchestrator-reviewer-identity.js` verifies Ed25519 assertions with issuer `master-brain-reviewer`, audience `orchestrator-ledger`, and key purpose `completion-review`. Its claims bind reviewer identity, executor identity, commit SHA, evidence digest, review request, Task/lease generation, policy version, review outcome, and report digest. This is a completion-review contract, not a generic Task Terminal Attestation. The inspected code does not prove that reviewer collection and execution evidence originate from independent trust domains.
+- `orchestrator-reconciliation-evidence.js` verifies an issuer allowlist and Ed25519 keys, but fixes audience `orchestrator-ledger` and operation `reconcileExpiredLease`. Its claims bind previous owner and prior generation. It is not proof of task success/failure or an external effect.
+- Executor/worker assertions authenticate the worker's authorized request. They cannot independently corroborate that worker's own execution result.
+- Ledger Task and Outbox rows are authoritative lifecycle records, but are not independent witnesses of an external effect.
+- TenantDirectory and TenantRegistry records establish admission, claim, reservation, and control-plane transitions. They are useful corroborating control-plane evidence, not independent observations of external execution effects.
+- No Artifact Service or External Witness implementation/contract was found in the inspected repository tree. Their existence, independent deployment, source lineage, and keys remain unverified.
+
+**Conclusion:** no currently inspected source is yet countable as an independent terminal-outcome trust domain under B+C. The current runtime must not claim Evidence Quorum support. Where the policy-required independent evidence cannot be obtained, the terminal evidence decision is `UNKNOWN` and the Registry Scope Lock remains held.
+
+### 15.2 Actual TenantDirectory policy contract
+
+The inspected `TenantDirectory.authorizeProjectAction` currently returns membership identity/version, policy scope epoch, effect, decision ID, policy version, policy-rule version, and policy-rule resource digest. It does not return or persist the proposed Evidence Policy ID/version/digest, risk tier, required source kinds, trust-domain quorum, evidence freshness limits, contradiction mode, or effect-disposition rules.
+
+Accordingly, the Evidence Policy fields in this design remain a proposed contract. They must be introduced through an authoritative, audited TenantDirectory policy path and cryptographically bound through Directory Signer, Platform Admission Grant, Ledger Admission Receipt, and `task.admitted`. Scheduler/Executor supplied values are untrusted and cannot select or lower policy.
+
+### 15.3 Registry release predicate
+
+The inspected `tenant_registry_operation_scope_locks_release_guard` currently requires the revision-2 `tenant.permit.admission.resolved` event, `to_state='COMPLETED'`, the legacy `ledger_task_completed` receipt identifier, and a matching admission request digest. The existing `resolvePermitAdmission` path validates and inserts its resolution evidence before deleting the active lock, and replay checks the retained receipt.
+
+Do not loosen this trigger to a generic terminal-state allowlist. Replace the legacy predicate only in the same migration/implementation slice that verifies signed Ledger Terminal Receipt, signed Directory ACK, exact immutable root and exact lock owner, plus the policy-approved outcome/effect disposition. Event/receipt insertion and exact lock deletion must remain in one Registry transaction; any failure aborts and retains the lock.
+
+### 15.4 Exact-head verification update
+
+- PR #693 head after the approved Scope Lock decision: `83498bfacce9bec6f319f0d89f45f09bf47a01d7`.
+- Full History Secret Scan run `49255094445` completed with **success** on that exact SHA.
+- A separate atomic implementation plan is now recorded at `docs/superpowers/plans/2026-12-14-registry-terminalization-implementation.md`.
+- PR #693 remains Draft/Open/Unmerged and documentation-only. No runtime change, merge, deployment, staging smoke, Main/Production mutation, or secret read occurred.
+- Parent PR #683's SonarQube new-code duplication gate remains failed at 6.1% versus 3%. The exact duplicated-block locations were not present in the accessible GitHub review payload; do not guess at a refactor. Obtain the exact Sonar duplication locations before changing code to address this metric.

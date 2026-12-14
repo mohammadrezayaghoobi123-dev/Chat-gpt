@@ -63,8 +63,9 @@ async function sha256(bytes) {
   return [...digest].map(byte => byte.toString(16).padStart(2, "0")).join("");
 }
 
-export async function validateTrustBundle(signedBundle, policy, { requirePreauthorizedKeyId } = {}) {
+export async function validateTrustBundle(signedBundle, policy, { requirePreauthorizedKeyId, rotationRequired = true } = {}) {
   if (!policy || typeof policy !== "object") throw new TypeError("locally trusted bundle policy is required");
+  if (typeof rotationRequired !== "boolean") throw new TypeError("rotationRequired must be a boolean");
   if (!exactKeys(signedBundle, ["bundle", "signer_key_id", "signature"])) {
     throw new TypeError("signed trust bundle has missing or unknown fields");
   }
@@ -120,7 +121,7 @@ export async function validateTrustBundle(signedBundle, policy, { requirePreauth
       publicKeyDigest,
     });
   }
-  if (requirePreauthorizedKeyId !== undefined) {
+  if (rotationRequired || requirePreauthorizedKeyId !== undefined) {
     if (typeof requirePreauthorizedKeyId !== "string" || !KID.test(requirePreauthorizedKeyId)) {
       throw new TypeError("required preauthorized key ID is malformed");
     }

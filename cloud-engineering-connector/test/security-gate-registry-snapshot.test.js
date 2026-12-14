@@ -327,6 +327,26 @@ test("integrates authenticated snapshot verification with primary-witness journa
   assert.deepEqual(transaction.calls.map(call => call[0]), [
     "begin", "primary-committed", "witness", "both-committed",
   ]);
+  const payload = decode(vector.envelope.split(".")[2]);
+  const digest = Buffer.from(await crypto.subtle.digest("SHA-256", payload)).toString("hex");
+  const candidateSeed = {
+    protocol: "MBREG1",
+    registryId: "registry-a",
+    trustDomain: "security-gate",
+    revision: 1,
+    payloadDigest: digest,
+    predecessorCheckpointDigest: null,
+    predecessorWitnessSequence: 0,
+    rootKeyId: "root-test",
+    policyId: "policy-test",
+  };
+  const canonicalSeed = JSON.stringify(Object.fromEntries(
+    Object.keys(candidateSeed).sort().map(key => [key, candidateSeed[key]])
+  ));
+  const requestDigest = Buffer.from(await crypto.subtle.digest(
+    "SHA-256", new TextEncoder().encode(canonicalSeed)
+  )).toString("hex");
+  assert.equal(transaction.calls[0][1], `mbreg1-${requestDigest}`);
 });
 
 test("rejects witness candidate digest mismatch before primary or witness mutation", async () => {

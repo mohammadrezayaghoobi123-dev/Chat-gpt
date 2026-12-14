@@ -97,5 +97,32 @@
     "checkpointDigest": "3304c053ed26499b9af7ab17c47a153c02e9e95d131e96afce32890c2c9c155f",
     "sequence": 1,
     "revision": 7
+  },
+  "merkleVectors": {
+    "appendOneLeaf": {
+      "oldSize": 1,
+      "newSize": 2,
+      "oldRoot": "0a1dd2477ec5e729d1992a871cd683121a391c3324f987b5e4231e5b8e353d4e",
+      "newRoot": "c268fb6f3fd9fb7702f496431bb8e1d7eb3ddfb5c3a4e95865f039dd248ac807",
+      "proof": ["9d7b49f536943b105ff183bad39304180a6f77c88dc8f10ac577c99b9402211e"],
+      "expected": true
+    },
+    "appendOneLeafWrongProof": {
+      "oldSize": 1,
+      "newSize": 2,
+      "oldRoot": "0a1dd2477ec5e729d1992a871cd683121a391c3324f987b5e4231e5b8e353d4e",
+      "newRoot": "c268fb6f3fd9fb7702f496431bb8e1d7eb3ddfb5c3a4e95865f039dd248ac807",
+      "proof": ["0000000000000000000000000000000000000000000000000000000000000000"],
+      "expected": false
+    },
+    "includeSecondLeaf": {
+      "leafHash": "9d7b49f536943b105ff183bad39304180a6f77c88dc8f10ac577c99b9402211e",
+      "leafIndex": 1,
+      "treeSize": 2,
+      "auditPath": ["0a1dd2477ec5e729d1992a871cd683121a391c3324f987b5e4231e5b8e353d4e"],
+      "expectedRoot": "c268fb6f3fd9fb7702f496431bb8e1d7eb3ddfb5c3a4e95865f039dd248ac807",
+      "expected": true
+    }
   }
+
 }

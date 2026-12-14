@@ -1,0 +1,83 @@
+{
+  "protocol": "MBREG1-WITNESS-CHECKPOINT-V1",
+  "domainSeparatorHex": "4d42524547312d5749544e4553532d434845434b504f494e542d563100",
+  "trustPolicy": {
+    "protocol": "MBREG1",
+    "protocolVersion": 1,
+    "registryId": "registry-vector",
+    "trustDomain": "security-gate",
+    "witnessId": "witness-vector",
+    "logId": "log-vector",
+    "serviceSpkiSha256": "103b330489b26a1cdafb60535d703260aa8de108bfeb37ed87586b29d85b4d78",
+    "maxCheckpointAgeSeconds": 120,
+    "maxFutureSkewSeconds": 10,
+    "signingKey": {
+      "keyId": "witness-key-vector",
+      "publicKey": "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo",
+      "status": "ACTIVE",
+      "notBefore": 0,
+      "notAfter": 2000000000
+    }
+  },
+  "authenticatedIdentity": {
+    "witnessId": "witness-vector",
+    "logId": "log-vector",
+    "registryId": "registry-vector",
+    "trustDomain": "security-gate",
+    "peerSpkiSha256": "103b330489b26a1cdafb60535d703260aa8de108bfeb37ed87586b29d85b4d78"
+  },
+  "anchor": {
+    "protocol": "MBREG1",
+    "registryId": "registry-vector",
+    "trustDomain": "security-gate",
+    "witnessId": "witness-vector",
+    "logId": "log-vector",
+    "treeSize": 0,
+    "treeRootHash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "sequence": 0,
+    "revision": 0,
+    "checkpointDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "issuedAt": "2026-12-15T11:58:00Z",
+    "token": "anchor-vector-v1"
+  },
+  "envelope": {
+    "checkpoint": {
+      "protocol": "MBREG1",
+      "protocolVersion": 1,
+      "registryId": "registry-vector",
+      "trustDomain": "security-gate",
+      "witnessId": "witness-vector",
+      "logId": "log-vector",
+      "treeSize": 1,
+      "treeRootHash": "b280ba2b2acc47bbc0d4cac4dbd8951dcfeff42880c94cc969d7078691373efa",
+      "sequence": 1,
+      "revision": 7,
+      "issuedAt": "2026-12-15T11:59:30Z",
+      "previousCheckpointDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "payloadDigest": "298b11cc140139ce9cdfd5821cc9ea190f2415da96239d54607dc4d8aeb34720",
+      "signingKeyId": "witness-key-vector",
+      "signature": "aiVk-y2TonyrCU8X2grpzILTMk2Uj7UCtps6dyg2_v7FNC1yGo29D7PlA8BfeVefzMwPUVvgcOJxVj_XQ-sfAA"
+    },
+    "inclusionProof": {"leafIndex": 0, "auditPath": []},
+    "consistencyProof": {"fromTreeSize": 0, "proof": []},
+    "eventPayload": {
+      "eventType": "ROOT_KEY_ROTATED",
+      "sequence": 1,
+      "requestId": "vector-request-1"
+    },
+    "serviceIdentity": {
+      "witnessId": "witness-vector",
+      "logId": "log-vector",
+      "registryId": "registry-vector",
+      "trustDomain": "security-gate"
+    },
+    "correlationId": "vector-correlation-1"
+  },
+  "expected": {
+    "payloadDigest": "298b11cc140139ce9cdfd5821cc9ea190f2415da96239d54607dc4d8aeb34720",
+    "treeRootHash": "b280ba2b2acc47bbc0d4cac4dbd8951dcfeff42880c94cc969d7078691373efa",
+    "checkpointDigest": "a5de36028b2c480790494fc6e632fcd57802e8ae6644255be01ea5ceadbfd56c",
+    "sequence": 1,
+    "revision": 7
+  }
+}

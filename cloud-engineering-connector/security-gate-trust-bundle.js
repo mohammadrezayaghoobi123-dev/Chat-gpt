@@ -3,6 +3,7 @@ const MAX_BUNDLE_BYTES = 64 * 1024;
 const MAX_KEYS = 128;
 const KID = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const HEX_256 = /^[0-9a-f]{64}$/;
+const validatedTrustBundles = new WeakSet();
 
 function exactKeys(value, expected) {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
@@ -120,11 +121,17 @@ export async function validateTrustBundle(signedBundle, policy, { requirePreauth
   message.set(bytes, DOMAIN_SEPARATOR.length);
   const valid = await crypto.subtle.verify({ name: "Ed25519" }, key, signature, message);
   if (!valid) throw new TypeError("trust bundle signature verification failed");
-  return Object.freeze({
+  const result = Object.freeze({
     bundleId: bundle.bundle_id, version: bundle.version, digest, canonicalBundle: canonical,
     protocol: bundle.protocol, registryId: bundle.registry_id,
     trustDomain: bundle.trust_domain, keys: Object.freeze(parsed),
   });
+  validatedTrustBundles.add(result);
+  return result;
+}
+
+export function isValidatedTrustBundle(value) {
+  return value !== null && typeof value === "object" && validatedTrustBundles.has(value);
 }
 
 

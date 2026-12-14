@@ -294,6 +294,7 @@ const verifiedActivationSchedules = new WeakSet();
  * This function deliberately does not treat the R3 in-memory schedule object
  * as durable authority. Call it after every process restart.
  */
+/** TEST-ONLY legacy Boolean adapter; production must use the proof-based entry point. */
 export async function reconstructVerifiedActivationScheduleTestOnly(validatedBundle, witnessHistoryProvider) {
   if (!isValidatedTrustBundle(validatedBundle)) {
     throw new TypeError("a validator-issued Trust Bundle is required");

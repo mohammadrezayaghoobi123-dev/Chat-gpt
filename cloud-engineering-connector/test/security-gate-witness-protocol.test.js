@@ -92,6 +92,16 @@ function context() {
   return { now, envelope, anchorRecord, trustPolicy, privateKey: pair.privateKey };
 }
 
+function resignCheckpoint(envelope, privateKey) {
+  const { signature: _oldSignature, ...unsigned } = envelope.checkpoint;
+  envelope.checkpoint = {
+    ...unsigned,
+    signature: encode(sign(null, Buffer.concat([
+      Buffer.from(WITNESS_CHECKPOINT_DOMAIN), Buffer.from(canonical(unsigned)),
+    ]), privateKey)),
+  };
+}
+
 async function verify(contextValue, envelope, anchor) {
   const previousFetch = globalThis.fetch;
   globalThis.fetch = async url => ({
@@ -137,6 +147,39 @@ test("rejects a gapped event history before external anchor mutation", async () 
   await assert.rejects(
     verify(c, c.envelope, anchor),
     error => error.code === "EVENT_HISTORY_INVALID",
+  );
+  assert.equal(anchor.writes, 0);
+});
+
+
+test("rejects Witness tree and sequence rollback", async () => {
+  const c = context();
+  const anchor = new FakeAnchor({
+    ...c.anchorRecord, treeSize: 2, treeRootHash: "c".repeat(64),
+    sequence: 2, revision: 2, token: "anchor-advanced",
+  });
+  await assert.rejects(
+    verify(c, c.envelope, anchor),
+    error => error.code === "WITNESS_ROLLBACK",
+  );
+  assert.equal(anchor.writes, 0);
+});
+
+test("rejects same-size signed checkpoint equivocation as a fork", async () => {
+  const c = context();
+  const originalDigest = sha(Buffer.concat([
+    Buffer.from(WITNESS_CHECKPOINT_DOMAIN), Buffer.from(canonical(c.envelope.checkpoint)),
+  ])).toString("hex");
+  const anchor = new FakeAnchor({
+    ...c.anchorRecord, treeSize: 1,
+    treeRootHash: c.envelope.checkpoint.treeRootHash,
+    sequence: 1, revision: 1, checkpointDigest: originalDigest, token: "anchor-current",
+  });
+  c.envelope.checkpoint.issuedAt = "2026-12-15T11:59:31Z";
+  resignCheckpoint(c.envelope, c.privateKey);
+  await assert.rejects(
+    verify(c, c.envelope, anchor),
+    error => error.code === "WITNESS_FORK",
   );
   assert.equal(anchor.writes, 0);
 });

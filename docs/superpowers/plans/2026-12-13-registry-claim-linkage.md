@@ -183,7 +183,11 @@
 
 Execute natively in this session, one task at a time, with focused red-green cycles and a commit per coherent task. Stop on any test setup error, unexpected schema state, branch race, or evidence mismatch; do not weaken assertions to obtain green.
 
-**Latest exact-head verification record (2026-12-14):**
+**Last completed verification baseline (2026-12-14; before this documentation-only correction):**
 - Branch: feature/scheduler-directory-signer-linkage-20261213.
-- Exact head: b3d4b5287c022af5bc67d9346c9a12396fc17b93; local working tree was clean at verification; PR #683 head matched.
-- Cloud Engineering Connector CI run 49188675935: success. Test job passed dependency installation, npm advisory audit, test suite, JavaScript syntax and Wrangler configuration checks. Post-deploy staging smoke was skipped because no deployment occurred.
+- Verified predecessor HEAD: ff7ac56fa18b104ce99344f9b4a24a0f2a8c45c2.
+- Cloud Engineering Connector CI run 49191620355: completed success. The test job passed dependency installation, npm advisory audit, the configured test command, JavaScript syntax checks, and Wrangler configuration checks.
+- Full History Secret Scan run 49191620409: completed success. PR diff, merge-resolution diffs, fetched refs and reachable commit history were scanned.
+- Post-deploy staging smoke was skipped; no deployment was performed.
+- This record describes the predecessor HEAD only. The documentation-only correction that updates this record advances the branch; its new HEAD must receive its own CI and Full History Secret Scan results before it is called verified.
+- SonarQube was not independently rerun on ff7ac56fa18b104ce99344f9b4a24a0f2a8c45c2; the earlier Quality Gate result is historical and is not current-head evidence.

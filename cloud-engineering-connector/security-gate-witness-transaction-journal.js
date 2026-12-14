@@ -79,7 +79,7 @@ function validateCandidate(candidate, trustedScope) {
 
 function transactionKey(candidate) {
   return [
-    candidate.eventType === "ROOT_KEY_ROTATED" ? "mbreg1-root-rotation-transaction-v1" : "mbreg1-witness-transaction-v1",
+    "mbreg1-transaction-v1",
     encodeURIComponent(candidate.registryId),
     encodeURIComponent(candidate.trustDomain),
     encodeURIComponent(candidate.requestId),

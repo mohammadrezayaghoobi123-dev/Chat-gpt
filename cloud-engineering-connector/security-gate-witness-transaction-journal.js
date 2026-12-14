@@ -12,15 +12,11 @@ const CANDIDATE_FIELDS = [
   "rootKeyId", "policyId",
 ];
 
-function compareUtf16CodeUnits(left, right) {
-  return left < right ? -1 : left > right ? 1 : 0;
-}
-
 function exactKeys(value, expected) {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
-  const actual = Object.keys(value).sort(compareUtf16CodeUnits);
-  const wanted = [...expected].sort(compareUtf16CodeUnits);
-  return actual.length === wanted.length && actual.every((key, index) => key === wanted[index]);
+  const actual = Object.keys(value);
+  return actual.length === expected.length &&
+    expected.every(key => Object.prototype.hasOwnProperty.call(value, key));
 }
 
 function validateScope(scope) {

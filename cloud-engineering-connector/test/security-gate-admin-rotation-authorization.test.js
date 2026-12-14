@@ -60,7 +60,7 @@ async function context() {
     trustDomain: "security-gate", enabled: true, revoked: false,
   };
   const rawWitness = { protocol: "MBREG1", registryId: "registry-a", trustDomain: "security-gate", revision: 10, sequence: 10, checkpointDigest: "c".repeat(64), testSignatureValid: true };
-  const witness = await verifyWitnessHead(rawWitness, validated, async value => value.testSignatureValid === true);
+  const witness = await verifyWitnessHead(rawWitness, validated, async bytes => JSON.parse(new TextDecoder().decode(bytes)).testSignatureValid === true);
   const rotation = await validateRotationStatement(signedStatement, validated);
   const intent = {
     version: 1, protocol: "MBREG1", registry_id: "registry-a", trust_domain: "security-gate",

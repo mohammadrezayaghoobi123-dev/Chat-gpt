@@ -597,3 +597,23 @@ test("rejects policy mismatch before any primary, witness, or journal mutation",
   assert.deepEqual(primaryCalls, []);
   assert.deepEqual(transaction.calls, []);
 });
+
+
+test("R4 invalid v2 signature is rejected before Witness schedule provider reads", async () => {
+  const ctx = await r4Context();
+  let providerReads = 0;
+  const countedProvider = async () => {
+    providerReads += 1;
+    return ctx.scheduleProvider();
+  };
+  const envelope = signV2Snapshot(11, "root-old", ctx.oldRoot.privateKey);
+  const parts = envelope.split(".");
+  const signature = decode(parts[3]);
+  signature[0] ^= 1;
+  parts[3] = encode(signature);
+  await assert.rejects(
+    makeR4Verifier(ctx.validatedBundle, countedProvider).verifySnapshot(parts.join("."), { nowMs }),
+    /signature verification failed/i,
+  );
+  assert.equal(providerReads, 0);
+});

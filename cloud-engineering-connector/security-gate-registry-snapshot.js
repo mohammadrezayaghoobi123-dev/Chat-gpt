@@ -281,8 +281,8 @@ export function createAuthenticatedRegistryVerifier({
         trustDomain,
         revision,
         payloadDigest,
-        rootKeyId: witnessTransaction.rootKeyId,
-        policyId: witnessTransaction.policyId,
+        rootKeyId: witnessPolicy.rootKeyId,
+        policyId: witnessPolicy.policyId,
       }));
       const expectedCandidateFields = [
         "protocol", "registryId", "trustDomain", "revision", "payloadDigest",
@@ -294,8 +294,8 @@ export function createAuthenticatedRegistryVerifier({
           candidateInput.trustDomain !== trustDomain ||
           candidateInput.revision !== revision ||
           candidateInput.payloadDigest !== payloadDigest ||
-          candidateInput.rootKeyId !== witnessTransaction.rootKeyId ||
-          candidateInput.policyId !== witnessTransaction.policyId) {
+          candidateInput.rootKeyId !== witnessPolicy.rootKeyId ||
+          candidateInput.policyId !== witnessPolicy.policyId) {
         throw new TypeError("witness candidate does not match authenticated snapshot and trusted verifier configuration.");
       }
       const requestBytes = new TextEncoder().encode(canonicalJson(candidateInput));
@@ -310,9 +310,9 @@ export function createAuthenticatedRegistryVerifier({
             revisionStore, trustedRegistryScope, request.revision, request.payloadDigest
           ),
         },
-        witness: witnessTransaction.witness,
-        journal: witnessTransaction.journal,
-        verifyCheckpoint: witnessTransaction.verifyCheckpoint,
+        witness: witnessPolicy.witness,
+        journal: witnessPolicy.journal,
+        verifyCheckpoint: witnessPolicy.verifyCheckpoint,
       });
       if (transactionResult.state !== "BOTH_COMMITTED" || transactionResult.requestId !== requestId) {
         throw new TypeError("registry witness transaction did not reach exact BOTH_COMMITTED state.");

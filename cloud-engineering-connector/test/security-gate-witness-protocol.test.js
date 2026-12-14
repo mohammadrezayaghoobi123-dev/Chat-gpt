@@ -19,6 +19,7 @@ const canonical = value => {
   return "{" + Object.keys(value).sort().map(key => JSON.stringify(key) + ":" + canonical(value[key])).join(",") + "}";
 };
 const sha = value => createHash("sha256").update(value).digest();
+const vector = JSON.parse(readFileSync(new URL("../test-vectors/mbreg1-witness-protocol-v1.json", import.meta.url), "utf8"));
 
 function responseFor(url, raw, responseUrl = url) {
   const bytes = new TextEncoder().encode(raw);
@@ -156,6 +157,59 @@ async function verify(contextValue, envelope, anchor) {
     globalThis.fetch = previousFetch;
   }
 }
+
+
+test("shared signed MBREG1 conformance vector verifies identically in JavaScript", async () => {
+  const key = vector.trustPolicy.signingKey;
+  const trustPolicy = {
+    ...vector.trustPolicy,
+    signingKeys: {
+      [key.keyId]: {
+        keyId: key.keyId, publicKey: new Uint8Array(Buffer.from(key.publicKey, "base64url")),
+        status: key.status, notBefore: key.notBefore, notAfter: key.notAfter,
+      },
+    },
+  };
+  delete trustPolicy.signingKey;
+  const anchor = new FakeAnchor({ ...vector.anchor });
+  const previousFetch = globalThis.fetch;
+  let verified;
+  globalThis.fetch = async url => responseFor(url, canonical(vector.envelope));
+  try {
+    const fetched = await fetchWitnessProof(trustPolicy.endpointUrl, trustPolicy);
+    verified = await verifyWitnessProof(fetched.envelope, trustPolicy, anchor, {
+      authenticatedIdentity: fetched.authenticatedIdentity,
+      now: new Date("2026-12-15T12:00:00.000Z"),
+    });
+  } finally { globalThis.fetch = previousFetch; }
+  assert.equal(verified.sequence, vector.expected.sequence);
+  assert.equal(verified.revision, vector.expected.revision);
+  assert.equal(verified.checkpointDigest, vector.expected.checkpointDigest);
+});
+
+test("shared Merkle vectors cover non-power-of-two inclusion and consistency", async () => {
+  const cases = vector.merkleVectors;
+  for (const name of ["appendOneLeaf", "consistencyThreeToFour"]) {
+    const item = cases[name];
+    assert.equal(await verifyMerkleConsistency(
+      item.oldSize, item.newSize, Buffer.from(item.oldRoot, "hex"),
+      Buffer.from(item.newRoot, "hex"), item.proof.map(value => Buffer.from(value, "hex")),
+    ), item.expected, name);
+  }
+  const invalid = cases.appendOneLeafWrongProof;
+  assert.equal(await verifyMerkleConsistency(
+    invalid.oldSize, invalid.newSize, Buffer.from(invalid.oldRoot, "hex"),
+    Buffer.from(invalid.newRoot, "hex"), invalid.proof.map(value => Buffer.from(value, "hex")),
+  ), invalid.expected);
+  for (const name of ["includeSecondLeaf", "includeThirdLeafOfThree", "includeSecondLeafOfFour"]) {
+    const item = cases[name];
+    assert.equal(await verifyMerkleInclusion(
+      Buffer.from(item.leafHash, "hex"), item.leafIndex, item.treeSize,
+      item.auditPath.map(value => Buffer.from(value, "hex")),
+      Buffer.from(item.expectedRoot, "hex"),
+    ), item.expected, name);
+  }
+});
 
 test("accepts authenticated signed checkpoint and atomically advances external anchor", async () => {
   const c = context(), anchor = new FakeAnchor(c.anchorRecord);

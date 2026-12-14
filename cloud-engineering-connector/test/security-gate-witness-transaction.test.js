@@ -201,3 +201,19 @@ test("rejects mismatched finalization records", async () => {
   };
   await assert.rejects(commitMonotonicRevisionWithWitness(h.deps), /did not durably confirm/);
 });
+
+
+test("rejects a journal finalization that records a different witness checkpoint", async () => {
+  const h = harness();
+  h.deps.journal = {
+    ...h.deps.journal,
+    async markBothCommitted(request) {
+      return {
+        state: "BOTH_COMMITTED",
+        requestId: request.requestId,
+        checkpoint: { sequence: 7, digest: "d".repeat(64) },
+      };
+    },
+  };
+  await assert.rejects(commitMonotonicRevisionWithWitness(h.deps), /exact BOTH_COMMITTED checkpoint/);
+});

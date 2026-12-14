@@ -145,6 +145,62 @@ async function makeTestDirectoryReceipt(expected, expiresAt, keyId = "directory-
     encodeBase64Url(Buffer.from(canonicalJson(claims))) + ".signature";
 }
 
+async function makeDirectoryAuthorizationResponse(body) {
+  const schedulerClaims = JSON.parse(Buffer.from(
+    body.schedulerAssertion.split(".")[2], "base64url",
+  ).toString("utf8"));
+  const expiresAt = Math.min(schedulerClaims.exp, Math.floor(Date.now() / 1000) + 120);
+  const directoryExpected = {
+    ...body.expected,
+    membershipId: "membership-scheduler-test",
+    membershipVersion: 1,
+    policyScopeEpoch: 1,
+    policyRuleVersion: 1,
+    policyRuleResourceDigest: "*",
+    policyDecisionId: "policy-scheduler-test",
+    expiresAt,
+  };
+  const directoryReceipt = await makeTestDirectoryReceipt(directoryExpected, expiresAt);
+  return Response.json({
+    directoryReceipt,
+    directoryReceiptDigest: await digest(directoryReceipt),
+    membershipId: directoryExpected.membershipId,
+    membershipVersion: directoryExpected.membershipVersion,
+    policyScopeEpoch: directoryExpected.policyScopeEpoch,
+    policyRuleVersion: directoryExpected.policyRuleVersion,
+    policyRuleResourceDigest: directoryExpected.policyRuleResourceDigest,
+    policyDecisionId: directoryExpected.policyDecisionId,
+    expiresAt,
+  }, { status: 201 });
+}
+
+async function makeExpectedAdmission(fixture, admissionId, expiresAt) {
+  const taskDigest = await taskAdmissionDigest(fixture.task);
+  return {
+    principalId: fixture.admissionIntent.principalId,
+    tenantId: fixture.task.tenantId,
+    projectId: fixture.task.projectId,
+    taskId: fixture.task.taskId,
+    taskDigest,
+    action: "task.create",
+    resourceDigest: await digest(canonicalJson({
+      taskId: fixture.task.taskId,
+      taskDigest,
+      inputHash: fixture.inputHash,
+    })),
+    idempotencyKeyDigest: await digest(fixture.admissionIntent.idempotencyKey),
+    inputHash: fixture.inputHash,
+    admissionId,
+    membershipId: "membership-scheduler-test",
+    membershipVersion: 1,
+    policyScopeEpoch: 1,
+    policyRuleVersion: 1,
+    policyRuleResourceDigest: "*",
+    policyDecisionId: "policy-scheduler-test",
+    expiresAt,
+  };
+}
+
 async function makeTestGrant(expected, schedulerAssertion, directoryReceipt) {
   const now = Math.floor(Date.now() / 1000);
   const claims = {
@@ -467,32 +523,7 @@ test("Registry claim, Directory reservation, authorization, Grant and Ledger adm
         order.push("directory-authorize-registry");
         authorizedBody = body;
         assert.equal(body.expected.registryLinkageDigest, registryLinkageDigest);
-        const schedulerClaims = JSON.parse(Buffer.from(
-          body.schedulerAssertion.split(".")[2], "base64url",
-        ).toString("utf8"));
-        const expiresAt = Math.min(schedulerClaims.exp, Math.floor(Date.now() / 1000) + 120);
-        const directoryExpected = {
-          ...body.expected,
-          membershipId: "membership-scheduler-test",
-          membershipVersion: 1,
-          policyScopeEpoch: 1,
-          policyRuleVersion: 1,
-          policyRuleResourceDigest: "*",
-          policyDecisionId: "policy-scheduler-test",
-          expiresAt,
-        };
-        const directoryReceipt = await makeTestDirectoryReceipt(directoryExpected, expiresAt);
-        return Response.json({
-          directoryReceipt,
-          directoryReceiptDigest: await digest(directoryReceipt),
-          membershipId: directoryExpected.membershipId,
-          membershipVersion: directoryExpected.membershipVersion,
-          policyScopeEpoch: directoryExpected.policyScopeEpoch,
-          policyRuleVersion: directoryExpected.policyRuleVersion,
-          policyRuleResourceDigest: directoryExpected.policyRuleResourceDigest,
-          policyDecisionId: directoryExpected.policyDecisionId,
-          expiresAt,
-        }, { status: 201 });
+        return makeDirectoryAuthorizationResponse(body);
       }
       throw new Error("Unexpected Directory route: " + url.pathname);
     },
@@ -742,31 +773,10 @@ test("only scheduled handler mints PSA1, obtains Directory Receipt, issues Grant
 test("Scheduler blocks a successful Ledger response when its immutable Admission Receipt is absent", async () => {
   const fixture = await schedulerSigningFixture();
   const queue = makeQueueStub({ intent: fixture.admissionIntent });
-  const taskDigest = await taskAdmissionDigest(fixture.task);
   const directoryExpiry = Math.floor(Date.now() / 1000) + 120;
-  fixture.admissionIntent.expected = {
-    principalId: fixture.admissionIntent.principalId,
-    tenantId: fixture.task.tenantId,
-    projectId: fixture.task.projectId,
-    taskId: fixture.task.taskId,
-    taskDigest,
-    action: "task.create",
-    resourceDigest: await digest(canonicalJson({
-      taskId: fixture.task.taskId,
-      taskDigest,
-      inputHash: fixture.inputHash,
-    })),
-    idempotencyKeyDigest: await digest(fixture.admissionIntent.idempotencyKey),
-    inputHash: fixture.inputHash,
-    admissionId: "admission-scheduler-test",
-    membershipId: "membership-scheduler-test",
-    membershipVersion: 1,
-    policyScopeEpoch: 1,
-    policyRuleVersion: 1,
-    policyRuleResourceDigest: "*",
-    policyDecisionId: "policy-scheduler-test",
-    expiresAt: directoryExpiry,
-  };
+  fixture.admissionIntent.expected = await makeExpectedAdmission(
+    fixture, "admission-scheduler-test", directoryExpiry,
+  );
   fixture.admissionIntent.schedulerAssertion = await makeTestSchedulerAssertion(
     fixture.admissionIntent.expected, fixture.schedulerPrivate,
   );
@@ -851,32 +861,7 @@ test("reuses the exact stored Directory proof when Signer commits a Grant but it
       async fetch(request) {
         directoryCalls += 1;
         const body = await request.json();
-        const schedulerClaims = JSON.parse(Buffer.from(
-          body.schedulerAssertion.split(".")[2], "base64url",
-        ).toString("utf8"));
-        const expiresAt = Math.min(schedulerClaims.exp, Math.floor(Date.now() / 1000) + 120);
-        const directoryExpected = {
-          ...body.expected,
-          membershipId: "membership-scheduler-test",
-          membershipVersion: 1,
-          policyScopeEpoch: 1,
-          policyRuleVersion: 1,
-          policyRuleResourceDigest: "*",
-          policyDecisionId: "policy-scheduler-test",
-          expiresAt,
-        };
-        const directoryReceipt = await makeTestDirectoryReceipt(directoryExpected, expiresAt);
-        return Response.json({
-          directoryReceipt,
-          directoryReceiptDigest: await digest(directoryReceipt),
-          membershipId: directoryExpected.membershipId,
-          membershipVersion: directoryExpected.membershipVersion,
-          policyScopeEpoch: directoryExpected.policyScopeEpoch,
-          policyRuleVersion: directoryExpected.policyRuleVersion,
-          policyRuleResourceDigest: directoryExpected.policyRuleResourceDigest,
-          policyDecisionId: directoryExpected.policyDecisionId,
-          expiresAt,
-        }, { status: 201 });
+        return makeDirectoryAuthorizationResponse(body);
       },
     },
     PLATFORM_ADMISSION_SIGNER: {
@@ -939,30 +924,9 @@ test("reuses the exact stored Directory proof when Signer commits a Grant but it
 test("retries expired stored proofs only when no Signer issue attempt was durably marked", async () => {
   const fixture = await schedulerSigningFixture();
   const expiredAt = Math.floor(Date.now() / 1000) - 30;
-  const taskDigest = await taskAdmissionDigest(fixture.task);
-  const expected = {
-    principalId: fixture.admissionIntent.principalId,
-    tenantId: fixture.task.tenantId,
-    projectId: fixture.task.projectId,
-    taskId: fixture.task.taskId,
-    taskDigest,
-    action: "task.create",
-    resourceDigest: await digest(canonicalJson({
-      taskId: fixture.task.taskId,
-      taskDigest,
-      inputHash: fixture.inputHash,
-    })),
-    idempotencyKeyDigest: await digest(fixture.admissionIntent.idempotencyKey),
-    inputHash: fixture.inputHash,
-    admissionId: "admission-expired-proof-test",
-    membershipId: "membership-scheduler-test",
-    membershipVersion: 1,
-    policyScopeEpoch: 1,
-    policyRuleVersion: 1,
-    policyRuleResourceDigest: "*",
-    policyDecisionId: "policy-scheduler-test",
-    expiresAt: expiredAt,
-  };
+  const expected = await makeExpectedAdmission(
+    fixture, "admission-expired-proof-test", expiredAt,
+  );
   const schedulerAssertion = await makeTestSchedulerAssertion(
     expected, fixture.schedulerPrivate, "scheduler-key-test", expiredAt,
   );

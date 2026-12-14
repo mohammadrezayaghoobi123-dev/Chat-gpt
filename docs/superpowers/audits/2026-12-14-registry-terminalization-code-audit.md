@@ -108,3 +108,35 @@ PR #683 at parent head `69021f3644aa2b1a2b8d60ab0bbc871c90904046` has successful
 ## Release boundary
 
 This audit does not authorize merge or deployment. No Main/Production changes, staging smoke, or secret reads were performed.
+
+
+## F. Evidence-source and Worker-boundary inventory (read-only)
+
+Inventory baseline: parent integration commit `69021f3644aa2b1a2b8d60ab0bbc871c90904046`. The recursive Git tree contained 267 entries. This inventory is limited to repository code, tests, and Wrangler manifests at that exact commit; it does not assert facts about external systems that are not represented in the repository.
+
+### Observed deployed Worker boundaries
+
+- `cloud-engineering-connector/wrangler.toml` declares the primary `chat-gpt111` Worker with Durable Object bindings for `OrchestratorLedger` and `TenantDirectory`, and service bindings to the Admission Signer and Platform Admission Scheduler. Its staging environment has isolated DO bindings and service bindings.
+- `cloud-engineering-connector/platform-admission-signer/wrangler.toml` defines a separately deployable Platform Admission Signer Worker, but its implementation issues admission grants and owns an `ISSUANCE_REGISTRY`; it is not a read-only terminal evidence verifier.
+- `cloud-engineering-connector/platform-admission-directory-signer/wrangler.toml` defines a separately deployable Directory Signer Worker. Its implementation calls TenantDirectory and TenantRegistry, signs admission/reservation assertions, and therefore has authority and write/signing responsibilities incompatible with the required read-only independent verifier boundary.
+- `cloud-engineering-connector/admission-signer/wrangler.toml` defines a separate execution Admission Signer Worker. Its implementation provisions/rewraps execution signing keys and signs execution permits; this is admission authority, not independent effect verification.
+- `cloud-agent/wrangler.toml` defines a separate Cloud Agent Worker. Its current `src/worker.js` exposes bounded, read-only GitHub project inspection and file reading plus a model-budget Durable Object. No terminal-evidence collection, independent external effect observation, or terminal-attestation issuer is implemented there.
+
+Separate Wrangler script names prove deployable process boundaries only. They do not prove separate credentials, operator control, source independence, or a read-only verifier contract. No inspected existing Worker currently satisfies all required verifier properties.
+
+### Existing evidence-like modules and their actual scope
+
+- `orchestrator-reconciliation-evidence.js` accepts Ed25519 evidence only for operation `reconcileExpiredLease`; claims bind task/tenant/project, previous owner and prior generation, issuer, evidence ID, issue/expiry, and signature. It does not attest task effects or outcomes.
+- `orchestrator-reviewer-identity.js` validates reviewer assertions with purpose `completion-review` and binds review request, executor, commit, evidence digest, task version, and review outcome/report digest. This is completion-review provenance, not a generic terminal attestation. No separate reviewer Worker/deployment manifest or independent source-collection adapter was found in the inspected tree.
+- The Directory Signer has a dedicated Registry reservation signing purpose and checks reservation-key separation from Scheduler and Directory policy keys. That proves a reservation assertion boundary, not a terminal-evidence issuer or independent observer.
+- The Platform Admission Signer has a distinct admission-grant key purpose and issuance registry. Reusing its grant key for terminal evidence would collapse authority domains and is prohibited by this design.
+
+### Source inventory result
+
+At this baseline, the repository contains no implemented Artifact Service, external witness adapter, general-purpose terminal evidence source registry, evidence lineage resolver, or policy-bound multi-domain source collector. Existing Executor/Worker assertions, Ledger records, Directory events, Registry events, completion-review assertions, and reconciliation evidence all arise within the same project-controlled execution/governance trust fabric or have a narrower non-terminal purpose. They must not be counted as independent external-effect trust domains without separately evidenced upstream provenance.
+
+**Decision:** no currently inspected source qualifies as an independent external-effect witness. Evidence quorum is therefore not implementable honestly from the present inventory. Keep terminal outcome `UNKNOWN`, preserve the active Scope Lock, and do not manufacture a verifier by relabeling an existing signer/reviewer. A future implementation must first identify and integrate real external evidence systems and prove their collection path, operator/trust-domain separation, issuer/key purpose, immutable reference, freshness, and contradiction handling.
+
+### Exact parent quality-gate observation
+
+On parent SHA `69021f3644aa2b1a2b8d60ab0bbc871c90904046`, GitHub check run `151489393318` (`SonarCloud Code Analysis`) failed with 6.1% duplication on new code against a 3% limit. The check run had zero GitHub annotations, and the accessible PR review/comment payload did not identify duplicate file/line ranges. Sonar's component-measures page was not accessible to the current audit client. This is an evidence-access blocker, not permission to guess or suppress duplication findings. Obtain the exact Sonar duplication detail from an authorized SonarQube project view before refactoring.

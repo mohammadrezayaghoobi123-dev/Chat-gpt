@@ -1,0 +1,900 @@
+{
+  "protocol": "MBREG1-WITNESS-TRANSACTION",
+  "fixtureVersion": 2,
+  "status": "PARTIALLY_CONSUMED_BY_A_AND_B_7_EXECUTABLE_5_DEFERRED",
+  "normativeNotes": [
+    "The monotonic partition key is protocol + registry_id + trust_domain only.",
+    "root_key_id and policy_id are authenticated checkpoint attributes, not partition-key dimensions.",
+    "Authorization is true only for BOTH_COMMITTED with exact primary/witness tuple agreement.",
+    "UNKNOWN, RECONCILIATION_REQUIRED, SUPERSEDED, and WITNESS_UNAVAILABLE are never authorization states.",
+    "Symbolic checkpoint and digest values are test labels, not cryptographic material.",
+    "Every candidate carries rootKeyId and policyId as authenticated checkpoint attributes; a policy mismatch is rejected before either store mutates.",
+    "Every scenario provides expectedPrimaryState and expectedWitnessState as independent post-operation state oracles.",
+    "Every witness advance candidate carries predecessorWitnessSequence; a store must compare it with its current sequence when advancing."
+  ],
+  "partitionKey": [
+    "protocol",
+    "registry_id",
+    "trust_domain"
+  ],
+  "checkpointAttributes": [
+    "root_key_id",
+    "policy_id",
+    "revision",
+    "payload_digest",
+    "witness_sequence",
+    "predecessor_checkpoint_digest",
+    "witness_key_id"
+  ],
+  "scenarios": [
+    {
+      "id": "first-advance",
+      "initial": {
+        "primary": {
+          "revision": 0,
+          "payloadDigest": null
+        },
+        "witness": {
+          "revision": 0,
+          "payloadDigest": null,
+          "sequence": 0,
+          "checkpointDigest": "GENESIS"
+        }
+      },
+      "operations": [
+        {
+          "step": 1,
+          "store": "primary",
+          "operation": "advance",
+          "candidate": {
+            "revision": 1,
+            "payloadDigest": "digest-A",
+            "policyId": "policy-v1",
+            "rootKeyId": "root-old"
+          },
+          "result": "ACCEPTED"
+        },
+        {
+          "step": 2,
+          "store": "witness",
+          "operation": "advance",
+          "candidate": {
+            "revision": 1,
+            "payloadDigest": "digest-A",
+            "expectedPreviousCheckpointDigest": "GENESIS",
+            "requestId": "req-A1",
+            "policyId": "policy-v1",
+            "rootKeyId": "root-old",
+            "predecessorWitnessSequence": 0
+          },
+          "result": "ADVANCED",
+          "checkpoint": {
+            "revision": 1,
+            "payloadDigest": "digest-A",
+            "sequence": 1,
+            "predecessorCheckpointDigest": "GENESIS",
+            "checkpointDigest": "checkpoint-A1"
+          }
+        }
+      ],
+      "expected": {
+        "verifierState": "BOTH_COMMITTED",
+        "authorization": true,
+        "incident": "NONE",
+        "expectedPrimaryState": {
+          "revision": 1,
+          "payloadDigest": "digest-A"
+        },
+        "expectedWitnessState": {
+          "revision": 1,
+          "payloadDigest": "digest-A",
+          "sequence": 1,
+          "checkpointDigest": "checkpoint-A1"
+        }
+      }
+    },
+    {
+      "id": "exact-idempotent-current-head",
+      "initial": {
+        "primary": {
+          "revision": 1,
+          "payloadDigest": "digest-A"
+        },
+        "witness": {
+          "revision": 1,
+          "payloadDigest": "digest-A",
+          "sequence": 1,
+          "checkpointDigest": "checkpoint-A1",
+          "requestId": "req-A1",
+          "predecessorCheckpointDigest": "GENESIS",
+          "predecessorWitnessSequence": 0,
+          "rootKeyId": "root-old",
+          "policyId": "policy-v1"
+        }
+      },
+      "operations": [
+        {
+          "step": 1,
+          "store": "primary",
+          "operation": "advance",
+          "candidate": {
+            "revision": 1,
+            "payloadDigest": "digest-A",
+            "policyId": "policy-v1",
+            "rootKeyId": "root-old"
+          },
+          "result": "IDEMPOTENT"
+        },
+        {
+          "step": 2,
+          "store": "witness",
+          "operation": "advance",
+          "candidate": {
+            "revision": 1,
+            "payloadDigest": "digest-A",
+            "expectedPreviousCheckpointDigest": "GENESIS",
+            "requestId": "req-A1",
+            "policyId": "policy-v1",
+            "rootKeyId": "root-old",
+            "predecessorWitnessSequence": 0
+          },
+          "result": "IDEMPOTENT",
+          "checkpoint": {
+            "revision": 1,
+            "payloadDigest": "digest-A",
+            "sequence": 1,
+            "checkpointDigest": "checkpoint-A1"
+          }
+        }
+      ],
+      "expected": {
+        "verifierState": "BOTH_COMMITTED",
+        "authorization": true,
+        "incident": "NONE",
+        "expectedPrimaryState": {
+          "revision": 1,
+          "payloadDigest": "digest-A"
+        },
+        "expectedWitnessState": {
+          "revision": 1,
+          "payloadDigest": "digest-A",
+          "sequence": 1,
+          "checkpointDigest": "checkpoint-A1"
+        }
+      }
+    },
+    {
+      "id": "superseded-idempotency-replay-after-primary-restore",
+      "initial": {
+        "primary": {
+          "revision": 1,
+          "payloadDigest": "digest-A",
+          "restored": true
+        },
+        "witness": {
+          "revision": 2,
+          "payloadDigest": "digest-B",
+          "sequence": 2,
+          "checkpointDigest": "checkpoint-B2"
+        }
+      },
+      "operations": [
+        {
+          "step": 1,
+          "store": "primary",
+          "operation": "advance",
+          "candidate": {
+            "revision": 1,
+            "payloadDigest": "digest-A",
+            "policyId": "policy-v1",
+            "rootKeyId": "root-old"
+          },
+          "result": "IDEMPOTENT"
+        },
+        {
+          "step": 2,
+          "store": "witness",
+          "operation": "advance",
+          "candidate": {
+            "revision": 1,
+            "payloadDigest": "digest-A",
+            "expectedPreviousCheckpointDigest": "GENESIS",
+            "requestId": "req-A1",
+            "policyId": "policy-v1",
+            "rootKeyId": "root-old",
+            "predecessorWitnessSequence": 0
+          },
+          "result": "SUPERSEDED",
+          "currentHead": {
+            "revision": 2,
+            "payloadDigest": "digest-B",
+            "sequence": 2,
+            "checkpointDigest": "checkpoint-B2"
+          }
+        }
+      ],
+      "expected": {
+        "verifierState": "REJECTED",
+        "authorization": false,
+        "incident": "STALE_REPLAY",
+        "expectedPrimaryState": {
+          "revision": 1,
+          "payloadDigest": "digest-A",
+          "restored": true
+        },
+        "expectedWitnessState": {
+          "revision": 2,
+          "payloadDigest": "digest-B",
+          "sequence": 2,
+          "checkpointDigest": "checkpoint-B2"
+        }
+      }
+    },
+    {
+      "id": "primary-commit-witness-unavailable-then-exact-retry",
+      "initial": {
+        "primary": {
+          "revision": 0,
+          "payloadDigest": null
+        },
+        "witness": {
+          "revision": 0,
+          "payloadDigest": null,
+          "sequence": 0,
+          "checkpointDigest": "GENESIS"
+        }
+      },
+      "operations": [
+        {
+          "step": 1,
+          "store": "primary",
+          "operation": "advance",
+          "candidate": {
+            "revision": 1,
+            "payloadDigest": "digest-A",
+            "policyId": "policy-v1",
+            "rootKeyId": "root-old"
+          },
+          "result": "ACCEPTED"
+        },
+        {
+          "step": 2,
+          "store": "witness",
+          "operation": "advance",
+          "candidate": {
+            "revision": 1,
+            "payloadDigest": "digest-A",
+            "expectedPreviousCheckpointDigest": "GENESIS",
+            "requestId": "req-A1",
+            "policyId": "policy-v1",
+            "rootKeyId": "root-old",
+            "predecessorWitnessSequence": 0
+          },
+          "result": "WITNESS_UNAVAILABLE"
+        },
+        {
+          "step": 3,
+          "verifier": {
+            "operation": "record"
+          },
+          "result": "PRIMARY_COMMITTED_WITNESS_PENDING"
+        },
+        {
+          "step": 4,
+          "store": "primary",
+          "operation": "advance",
+          "candidate": {
+            "revision": 1,
+            "payloadDigest": "digest-A",
+            "policyId": "policy-v1",
+            "rootKeyId": "root-old"
+          },
+          "result": "IDEMPOTENT"
+        },
+        {
+          "step": 5,
+          "store": "witness",
+          "operation": "advance",
+          "candidate": {
+            "revision": 1,
+            "payloadDigest": "digest-A",
+            "expectedPreviousCheckpointDigest": "GENESIS",
+            "requestId": "req-A1",
+            "policyId": "policy-v1",
+            "rootKeyId": "root-old",
+            "predecessorWitnessSequence": 0
+          },
+          "result": "ADVANCED",
+          "checkpoint": {
+            "revision": 1,
+            "payloadDigest": "digest-A",
+            "sequence": 1,
+            "checkpointDigest": "checkpoint-A1"
+          }
+        }
+      ],
+      "expected": {
+        "verifierState": "BOTH_COMMITTED",
+        "authorization": true,
+        "incident": "NONE",
+        "authorizationBeforeStep5": false,
+        "expectedPrimaryState": {
+          "revision": 1,
+          "payloadDigest": "digest-A"
+        },
+        "expectedWitnessState": {
+          "revision": 1,
+          "payloadDigest": "digest-A",
+          "sequence": 1,
+          "checkpointDigest": "checkpoint-A1"
+        }
+      }
+    },
+    {
+      "id": "lower-revision-after-current-head",
+      "initial": {
+        "primary": {
+          "revision": 3,
+          "payloadDigest": "digest-C"
+        },
+        "witness": {
+          "revision": 3,
+          "payloadDigest": "digest-C",
+          "sequence": 3,
+          "checkpointDigest": "checkpoint-C3"
+        }
+      },
+      "operations": [
+        {
+          "step": 1,
+          "store": "primary",
+          "operation": "advance",
+          "candidate": {
+            "revision": 2,
+            "payloadDigest": "digest-B",
+            "policyId": "policy-v1",
+            "rootKeyId": "root-old"
+          },
+          "result": "ROLLBACK_REJECTED"
+        }
+      ],
+      "expected": {
+        "verifierState": "REJECTED",
+        "authorization": false,
+        "incident": "ROLLBACK",
+        "expectedPrimaryState": {
+          "revision": 3,
+          "payloadDigest": "digest-C"
+        },
+        "expectedWitnessState": {
+          "revision": 3,
+          "payloadDigest": "digest-C",
+          "sequence": 3,
+          "checkpointDigest": "checkpoint-C3"
+        }
+      }
+    },
+    {
+      "id": "same-revision-different-digest",
+      "initial": {
+        "primary": {
+          "revision": 3,
+          "payloadDigest": "digest-C"
+        },
+        "witness": {
+          "revision": 3,
+          "payloadDigest": "digest-C",
+          "sequence": 3,
+          "checkpointDigest": "checkpoint-C3"
+        }
+      },
+      "operations": [
+        {
+          "step": 1,
+          "store": "primary",
+          "operation": "advance",
+          "candidate": {
+            "revision": 3,
+            "payloadDigest": "digest-X",
+            "policyId": "policy-v1",
+            "rootKeyId": "root-old"
+          },
+          "result": "EQUIVOCATION_REJECTED"
+        }
+      ],
+      "expected": {
+        "verifierState": "REJECTED",
+        "authorization": false,
+        "incident": "EQUIVOCATION",
+        "expectedPrimaryState": {
+          "revision": 3,
+          "payloadDigest": "digest-C"
+        },
+        "expectedWitnessState": {
+          "revision": 3,
+          "payloadDigest": "digest-C",
+          "sequence": 3,
+          "checkpointDigest": "checkpoint-C3"
+        }
+      }
+    },
+    {
+      "id": "concurrent-advance-rebase-stale-predecessor",
+      "initial": {
+        "primary": {
+          "revision": 9,
+          "payloadDigest": "digest-I"
+        },
+        "witness": {
+          "revision": 9,
+          "payloadDigest": "digest-I",
+          "sequence": 9,
+          "checkpointDigest": "checkpoint-I9"
+        }
+      },
+      "operations": [
+        {
+          "step": 1,
+          "store": "primary",
+          "operation": "advance",
+          "candidate": {
+            "revision": 10,
+            "payloadDigest": "digest-J",
+            "policyId": "policy-v1",
+            "rootKeyId": "root-old"
+          },
+          "result": "ACCEPTED"
+        },
+        {
+          "step": 2,
+          "store": "primary",
+          "operation": "advance",
+          "candidate": {
+            "revision": 11,
+            "payloadDigest": "digest-K",
+            "policyId": "policy-v1",
+            "rootKeyId": "root-old"
+          },
+          "result": "ACCEPTED"
+        },
+        {
+          "step": 3,
+          "store": "witness",
+          "operation": "advance",
+          "candidate": {
+            "revision": 10,
+            "payloadDigest": "digest-J",
+            "expectedPreviousCheckpointDigest": "checkpoint-I9",
+            "requestId": "req-J10",
+            "policyId": "policy-v1",
+            "rootKeyId": "root-old",
+            "predecessorWitnessSequence": 9
+          },
+          "result": "ADVANCED",
+          "checkpoint": {
+            "revision": 10,
+            "payloadDigest": "digest-J",
+            "sequence": 10,
+            "checkpointDigest": "checkpoint-J10"
+          }
+        },
+        {
+          "step": 4,
+          "store": "witness",
+          "operation": "advance",
+          "candidate": {
+            "revision": 11,
+            "payloadDigest": "digest-K",
+            "expectedPreviousCheckpointDigest": "checkpoint-I9",
+            "requestId": "req-K11-old",
+            "policyId": "policy-v1",
+            "rootKeyId": "root-old",
+            "predecessorWitnessSequence": 9
+          },
+          "result": "PREDECESSOR_STALE",
+          "currentHead": {
+            "revision": 10,
+            "payloadDigest": "digest-J",
+            "sequence": 10,
+            "checkpointDigest": "checkpoint-J10"
+          }
+        },
+        {
+          "step": 5,
+          "store": "witness",
+          "operation": "advance",
+          "candidate": {
+            "revision": 11,
+            "payloadDigest": "digest-K",
+            "expectedPreviousCheckpointDigest": "checkpoint-J10",
+            "requestId": "req-K11-rebased",
+            "policyId": "policy-v1",
+            "rootKeyId": "root-old",
+            "predecessorWitnessSequence": 10
+          },
+          "result": "ADVANCED",
+          "checkpoint": {
+            "revision": 11,
+            "payloadDigest": "digest-K",
+            "sequence": 11,
+            "predecessorCheckpointDigest": "checkpoint-J10",
+            "checkpointDigest": "checkpoint-K11"
+          }
+        }
+      ],
+      "expected": {
+        "verifierState": "BOTH_COMMITTED",
+        "authorization": true,
+        "incident": "NONE",
+        "oldRequestIdAuthorization": false,
+        "expectedPrimaryState": {
+          "revision": 11,
+          "payloadDigest": "digest-K"
+        },
+        "expectedWitnessState": {
+          "revision": 11,
+          "payloadDigest": "digest-K",
+          "sequence": 11,
+          "checkpointDigest": "checkpoint-K11"
+        }
+      }
+    },
+    {
+      "id": "root-key-rotation-preserves-floor",
+      "initial": {
+        "primary": {
+          "revision": 10,
+          "payloadDigest": "digest-J"
+        },
+        "witness": {
+          "revision": 10,
+          "payloadDigest": "digest-J",
+          "sequence": 10,
+          "checkpointDigest": "checkpoint-J10"
+        },
+        "activeRootKeyId": "root-old"
+      },
+      "operations": [
+        {
+          "step": 1,
+          "store": "witness",
+          "operation": "rotateRootKey",
+          "candidate": {
+            "currentRootKeyId": "root-old",
+            "nextRootKeyId": "root-new",
+            "activationRevision": 11,
+            "rotationProof": "VALID_OLD_KEY_SIGNATURE_AND_NEW_KEY_PROOF_OF_POSSESSION",
+            "policyId": "policy-v1",
+            "rootKeyId": "root-old"
+          },
+          "result": "ROOT_KEY_ROTATED",
+          "checkpoint": {
+            "revision": 10,
+            "payloadDigest": "digest-J",
+            "sequence": 11,
+            "checkpointDigest": "checkpoint-key-rotation",
+            "event": "ROOT_KEY_ROTATED"
+          }
+        },
+        {
+          "step": 2,
+          "store": "primary",
+          "operation": "advance",
+          "candidate": {
+            "revision": 11,
+            "payloadDigest": "digest-K",
+            "rootKeyId": "root-new",
+            "policyId": "policy-v1"
+          },
+          "result": "ACCEPTED"
+        },
+        {
+          "step": 3,
+          "store": "witness",
+          "operation": "advance",
+          "candidate": {
+            "revision": 11,
+            "payloadDigest": "digest-K",
+            "rootKeyId": "root-new",
+            "expectedPreviousCheckpointDigest": "checkpoint-key-rotation",
+            "requestId": "req-K11-new-root",
+            "policyId": "policy-v1",
+            "predecessorWitnessSequence": 11
+          },
+          "result": "ADVANCED",
+          "checkpoint": {
+            "revision": 11,
+            "payloadDigest": "digest-K",
+            "sequence": 12,
+            "checkpointDigest": "checkpoint-K11-new-root"
+          }
+        }
+      ],
+      "expected": {
+        "verifierState": "BOTH_COMMITTED",
+        "authorization": true,
+        "incident": "NONE",
+        "partitionKeyUnchanged": true,
+        "floorNeverReset": true,
+        "expectedPrimaryState": {
+          "revision": 11,
+          "payloadDigest": "digest-K",
+          "rootKeyId": "root-new"
+        },
+        "expectedWitnessState": {
+          "revision": 11,
+          "payloadDigest": "digest-K",
+          "sequence": 12,
+          "checkpointDigest": "checkpoint-K11-new-root",
+          "activeRootKeyId": "root-new"
+        }
+      }
+    },
+    {
+      "id": "primary-restored-below-witness",
+      "initial": {
+        "primary": {
+          "revision": 8,
+          "payloadDigest": "digest-H",
+          "restored": true
+        },
+        "witness": {
+          "revision": 10,
+          "payloadDigest": "digest-J",
+          "sequence": 10,
+          "checkpointDigest": "checkpoint-J10"
+        }
+      },
+      "operations": [
+        {
+          "step": 1,
+          "store": "primary",
+          "operation": "advance",
+          "candidate": {
+            "revision": 8,
+            "payloadDigest": "digest-H",
+            "policyId": "policy-v1",
+            "rootKeyId": "root-old"
+          },
+          "result": "IDEMPOTENT"
+        },
+        {
+          "step": 2,
+          "store": "witness",
+          "operation": "advance",
+          "candidate": {
+            "revision": 8,
+            "payloadDigest": "digest-H",
+            "expectedPreviousCheckpointDigest": "checkpoint-G7",
+            "requestId": "req-H8",
+            "policyId": "policy-v1",
+            "rootKeyId": "root-old",
+            "predecessorWitnessSequence": 7
+          },
+          "result": "ROLLBACK_REJECTED"
+        },
+        {
+          "step": 3,
+          "store": "primary",
+          "operation": "advance",
+          "candidate": {
+            "revision": 10,
+            "payloadDigest": "digest-J",
+            "policyId": "policy-v1",
+            "rootKeyId": "root-old"
+          },
+          "result": "ACCEPTED"
+        },
+        {
+          "step": 4,
+          "store": "witness",
+          "operation": "advance",
+          "candidate": {
+            "revision": 10,
+            "payloadDigest": "digest-J",
+            "expectedPreviousCheckpointDigest": "checkpoint-I9",
+            "requestId": "req-J10",
+            "policyId": "policy-v1",
+            "rootKeyId": "root-old",
+            "predecessorWitnessSequence": 9
+          },
+          "result": "IDEMPOTENT",
+          "checkpoint": {
+            "revision": 10,
+            "payloadDigest": "digest-J",
+            "sequence": 10,
+            "checkpointDigest": "checkpoint-J10"
+          }
+        }
+      ],
+      "expected": {
+        "verifierState": "BOTH_COMMITTED",
+        "authorization": true,
+        "incident": "RESTORE_DETECTED",
+        "staleAuthorization": false,
+        "expectedPrimaryState": {
+          "revision": 10,
+          "payloadDigest": "digest-J"
+        },
+        "expectedWitnessState": {
+          "revision": 10,
+          "payloadDigest": "digest-J",
+          "sequence": 10,
+          "checkpointDigest": "checkpoint-J10"
+        }
+      }
+    },
+    {
+      "id": "witness-restored-below-primary",
+      "initial": {
+        "primary": {
+          "revision": 10,
+          "payloadDigest": "digest-J"
+        },
+        "witness": {
+          "revision": 8,
+          "payloadDigest": "digest-H",
+          "sequence": 8,
+          "checkpointDigest": "checkpoint-H8",
+          "restored": true
+        }
+      },
+      "operations": [
+        {
+          "step": 1,
+          "verifier": {
+            "operation": "detect-witness-history-rollback"
+          },
+          "result": "RECONCILIATION_REQUIRED"
+        },
+        {
+          "step": 2,
+          "store": "witness",
+          "operation": "advance",
+          "candidate": {
+            "revision": 10,
+            "payloadDigest": "digest-J",
+            "policyId": "policy-v1",
+            "rootKeyId": "root-old"
+          },
+          "result": "LOCKED_RECOVERY_REQUIRED"
+        }
+      ],
+      "expected": {
+        "verifierState": "RECONCILIATION_REQUIRED",
+        "authorization": false,
+        "incident": "WITNESS_HISTORY_ROLLBACK",
+        "expectedPrimaryState": {
+          "revision": 10,
+          "payloadDigest": "digest-J"
+        },
+        "expectedWitnessState": {
+          "revision": 8,
+          "payloadDigest": "digest-H",
+          "sequence": 8,
+          "checkpointDigest": "checkpoint-H8",
+          "restored": true
+        }
+      }
+    },
+    {
+      "id": "both-stores-restored-below-independent-checkpoint",
+      "initial": {
+        "primary": {
+          "revision": 8,
+          "payloadDigest": "digest-H",
+          "restored": true
+        },
+        "witness": {
+          "revision": 8,
+          "payloadDigest": "digest-H",
+          "sequence": 8,
+          "checkpointDigest": "checkpoint-H8",
+          "restored": true
+        },
+        "independentAudit": {
+          "highestObservedRevision": 10,
+          "payloadDigest": "digest-J",
+          "witnessSequence": 10,
+          "checkpointDigest": "checkpoint-J10"
+        }
+      },
+      "operations": [
+        {
+          "step": 1,
+          "verifier": {
+            "operation": "compare-stores-with-independent-audit"
+          },
+          "result": "RECONCILIATION_REQUIRED"
+        },
+        {
+          "step": 2,
+          "store": "primary-and-witness",
+          "operation": "normal-advance",
+          "candidate": {
+            "revision": 8,
+            "payloadDigest": "digest-H",
+            "policyId": "policy-v1",
+            "rootKeyId": "root-old"
+          },
+          "result": "LOCKED_RECOVERY_REQUIRED"
+        }
+      ],
+      "expected": {
+        "verifierState": "RECONCILIATION_REQUIRED",
+        "authorization": false,
+        "incident": "CORRELATED_RESTORE_BELOW_INDEPENDENT_CHECKPOINT",
+        "expectedPrimaryState": {
+          "revision": 8,
+          "payloadDigest": "digest-H",
+          "restored": true
+        },
+        "expectedWitnessState": {
+          "revision": 8,
+          "payloadDigest": "digest-H",
+          "sequence": 8,
+          "checkpointDigest": "checkpoint-H8",
+          "restored": true
+        }
+      }
+    },
+    {
+      "id": "policy-mismatch-rejected-before-store-mutation",
+      "initial": {
+        "primary": {
+          "revision": 3,
+          "payloadDigest": "digest-C"
+        },
+        "witness": {
+          "revision": 3,
+          "payloadDigest": "digest-C",
+          "sequence": 3,
+          "checkpointDigest": "checkpoint-C3"
+        }
+      },
+      "operations": [
+        {
+          "step": 1,
+          "verifier": {
+            "operation": "validate-trusted-policy"
+          },
+          "candidate": {
+            "revision": 4,
+            "payloadDigest": "digest-D",
+            "rootKeyId": "root-old",
+            "policyId": "policy-v2"
+          },
+          "trustedPolicyId": "policy-v1",
+          "result": "IDENTITY_REJECTED"
+        }
+      ],
+      "expected": {
+        "verifierState": "REJECTED",
+        "authorization": false,
+        "incident": "POLICY_MISMATCH",
+        "expectedPrimaryState": {
+          "revision": 3,
+          "payloadDigest": "digest-C"
+        },
+        "expectedWitnessState": {
+          "revision": 3,
+          "payloadDigest": "digest-C",
+          "sequence": 3,
+          "checkpointDigest": "checkpoint-C3"
+        }
+      }
+    }
+  ],
+  "defaultIdentity": {
+    "protocol": "MBREG1",
+    "registryId": "registry-test-a",
+    "trustDomain": "domain-test-a"
+  },
+  "defaultRootKeyId": "root-old",
+  "defaultPolicyId": "policy-v1",
+  "symbolicValues": {
+    "digestLabels": "digest-A through digest-K are symbolic labels, not valid SHA-256 encodings",
+    "checkpointLabels": "checkpoint-* values are symbolic aliases. Executable adapter tests derive checkpoint digests from canonical candidate + sequence + predecessor fields; labels are not signed checkpoint bytes.",
+    "proofLabels": "VALID_* values represent test fixtures that must be replaced with actual cryptographic test material in executable suites"
+  }
+}

@@ -408,6 +408,7 @@ export async function reconstructVerifiedActivationSchedule(validatedBundle, wit
     requestId: rotation.requestId,
     eventSequence: rotation.sequence,
     eventCheckpointDigest: rotation.checkpointDigest,
+    bundleDigest: validatedBundle.digest,
     currentRevision: current.revision,
     currentRootKeyId: current.rootKeyId,
   });

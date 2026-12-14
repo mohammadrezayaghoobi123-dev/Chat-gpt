@@ -1,4 +1,3 @@
-process.env.MBREG1_ALLOW_LEGACY_BOOLEAN_TEST_ADAPTER = "1";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
@@ -27,6 +26,17 @@ import { createDurableObjectWitnessTransactionJournal } from "../security-gate-w
 const fixture = JSON.parse(readFileSync(new URL("./fixtures/mbreg1-r3-root-rotation-event-v1-vectors.json", import.meta.url), "utf8"));
 const r2Fixture = JSON.parse(readFileSync(new URL("./fixtures/mbreg1-rotation-statement-v1-vectors.json", import.meta.url), "utf8"));
 const encode = value => Buffer.from(value).toString("base64url");
+
+async function legacyBooleanSchedule(...args) {
+  const previous = process.env.MBREG1_ALLOW_LEGACY_BOOLEAN_TEST_ADAPTER;
+  process.env.MBREG1_ALLOW_LEGACY_BOOLEAN_TEST_ADAPTER = "1";
+  try { return await reconstructVerifiedActivationScheduleTestOnly(...args); }
+  finally {
+    if (previous === undefined) delete process.env.MBREG1_ALLOW_LEGACY_BOOLEAN_TEST_ADAPTER;
+    else process.env.MBREG1_ALLOW_LEGACY_BOOLEAN_TEST_ADAPTER = previous;
+  }
+}
+
 
 function witnessResponse(url, raw) {
   const bytes = new TextEncoder().encode(raw);
@@ -494,7 +504,7 @@ test("R4 reconstructs the active schedule from freshly read Witness history", as
         event.sequence <= current.sequence;
     },
   };
-  const schedule = await reconstructVerifiedActivationScheduleTestOnly(ctx.validated, provider);
+  const schedule = await legacyBooleanSchedule(ctx.validated, provider);
   assert.equal(schedule.oldRootKeyId, "root-old");
   assert.equal(schedule.nextRootKeyId, "root-new");
   assert.equal(schedule.activationRevision, 12);
@@ -523,7 +533,7 @@ test("R4 reports no schedule only when provider proves no rotation exists in cur
         JSON.parse(new TextDecoder().decode(currentRaw)).testSignatureValid === true;
     },
   };
-  const state = await reconstructVerifiedActivationScheduleTestOnly(ctx.validated, provider);
+  const state = await legacyBooleanSchedule(ctx.validated, provider);
   assert.equal(isVerifiedActivationSchedule(state), true);
   assert.equal(state.oldRootKeyId, null);
   assert.equal(state.nextRootKeyId, null);
@@ -546,7 +556,7 @@ test("R4 rejects a current head whose active root conflicts with the activation 
       return Buffer.from(targetRaw).equals(Buffer.from(currentRaw)) || Buffer.from(targetRaw).equals(Buffer.from(rotationRaw));
     },
   };
-  await assert.rejects(reconstructVerifiedActivationScheduleTestOnly(ctx.validated, provider), /active root|root key/i);
+  await assert.rejects(legacyBooleanSchedule(ctx.validated, provider), /active root|root key/i);
 });
 
 
@@ -561,7 +571,7 @@ test("R4 rejects a provider claim of no rotation when the current head is itself
       return Buffer.from(targetRaw).equals(Buffer.from(currentRaw)) && rotationRaw === null;
     },
   };
-  await assert.rejects(reconstructVerifiedActivationScheduleTestOnly(ctx.validated, provider), /reported no active rotation/i);
+  await assert.rejects(legacyBooleanSchedule(ctx.validated, provider), /reported no active rotation/i);
 });
 
 test("R4 rejects same-sequence rotation checkpoint digest equivocation", async () => {
@@ -576,7 +586,7 @@ test("R4 rejects same-sequence rotation checkpoint digest equivocation", async (
       return Buffer.from(targetRaw).equals(Buffer.from(currentRaw)) || Buffer.from(targetRaw).equals(Buffer.from(rotationRaw));
     },
   };
-  await assert.rejects(reconstructVerifiedActivationScheduleTestOnly(ctx.validated, provider), /stale or incomplete/i);
+  await assert.rejects(legacyBooleanSchedule(ctx.validated, provider), /stale or incomplete/i);
 });
 
 
@@ -596,7 +606,7 @@ test("R4 requires PREAUTHORIZED next key before activation", async () => {
         Buffer.from(targetRaw).equals(Buffer.from(rotationRaw));
     },
   };
-  assert.equal((await reconstructVerifiedActivationScheduleTestOnly(ctx.validated, provider)).nextRootKeyId, "root-new");
+  assert.equal((await legacyBooleanSchedule(ctx.validated, provider)).nextRootKeyId, "root-new");
 });
 
 test("R4 requires ACTIVE next key at and after activation using a refreshed Trust Bundle", async () => {
@@ -632,7 +642,7 @@ test("R4 requires ACTIVE next key at and after activation using a refreshed Trus
         Buffer.from(targetRaw).equals(Buffer.from(rotationRaw));
     },
   };
-  const schedule = await reconstructVerifiedActivationScheduleTestOnly(validatedBundle, provider);
+  const schedule = await legacyBooleanSchedule(validatedBundle, provider);
   assert.equal(schedule.currentRootKeyId, "root-new");
   assert.equal(schedule.currentRevision, 12);
 });
@@ -648,5 +658,5 @@ test("R4 rejects a current rotation head that differs from latest rotation ident
         Buffer.from(targetRaw).equals(Buffer.from(rotationRaw));
     },
   };
-  await assert.rejects(reconstructVerifiedActivationScheduleTestOnly(ctx.validated, provider), /current Witness rotation head does not match/i);
+  await assert.rejects(legacyBooleanSchedule(ctx.validated, provider), /current Witness rotation head does not match/i);
 });

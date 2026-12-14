@@ -192,12 +192,12 @@ export function createAuthenticatedRegistryVerifier({
   if (witnessTransaction) {
     if (typeof witnessTransaction !== "object" ||
         typeof witnessTransaction.createCandidate !== "function" ||
-        typeof witnessPolicy.rootKeyId !== "string" || !witnessTransaction.rootKeyId ||
+        typeof witnessTransaction.rootKeyId !== "string" || !witnessTransaction.rootKeyId ||
         witnessTransaction.rootKeyId.trim() !== witnessTransaction.rootKeyId ||
-        typeof witnessPolicy.policyId !== "string" || !witnessTransaction.policyId ||
+        typeof witnessTransaction.policyId !== "string" || !witnessTransaction.policyId ||
         witnessTransaction.policyId.trim() !== witnessTransaction.policyId ||
-        !witnessPolicy.witness || typeof witnessTransaction.witness.compareAndAdvance !== "function" ||
-        !witnessPolicy.journal || typeof witnessPolicy.verifyCheckpoint !== "function") {
+        !witnessTransaction.witness || typeof witnessTransaction.witness.compareAndAdvance !== "function" ||
+        !witnessTransaction.journal || typeof witnessTransaction.verifyCheckpoint !== "function") {
       throw new TypeError("witnessTransaction requires trusted rootKeyId, policyId, createCandidate, witness, journal and verifyCheckpoint.");
     }
   }

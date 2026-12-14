@@ -8,6 +8,7 @@ const validatedTrustBundles = new WeakSet();
 function exactKeys(value, expected) {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const actual = Object.keys(value).sort();
+  for (const key of actual) assertWellFormedUnicode(key);
   const wanted = [...expected].sort();
   return actual.length === wanted.length && actual.every((key, index) => key === wanted[index]);
 }
@@ -36,7 +37,10 @@ function canonicalJson(value) {
   if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
   if (typeof value === "object") {
     const keys = Object.keys(value).sort();
-    return `{${keys.map(key => `${JSON.stringify(key)}:${canonicalJson(value[key])}`).join(",")}}`;
+    return `{${keys.map(key => {
+      assertWellFormedUnicode(key);
+      return `${JSON.stringify(key)}:${canonicalJson(value[key])}`;
+    }).join(",")}}`;
   }
   throw new TypeError("trust bundle contains unsupported data");
 }
@@ -80,7 +84,16 @@ export async function validateTrustBundle(signedBundle, policy, { requirePreauth
   if (!Number.isSafeInteger(bundle.version) || bundle.version < 1) throw new TypeError("trust bundle version must be a positive safe integer");
   const minimumVersion = policy.minimumVersion ?? 1;
   if (!Number.isSafeInteger(minimumVersion) || minimumVersion < 1) throw new TypeError("trusted minimum bundle version is malformed");
-  if (bundle.version < minimumVersion) throw new TypeError("trust bundle version rollback detected");
+  const currentVersion = policy.currentVersion;
+  const currentDigest = policy.currentDigest;
+  if (currentVersion === undefined) {
+    if (currentDigest !== undefined) throw new TypeError("trusted current bundle version is required when a digest is pinned");
+  } else {
+    if (!Number.isSafeInteger(currentVersion) || currentVersion < 1) throw new TypeError("trusted current bundle version is malformed");
+    if (typeof currentDigest !== "string" || !HEX_256.test(currentDigest)) throw new TypeError("trusted current bundle digest is malformed");
+  }
+  const effectiveFloor = Math.max(minimumVersion, currentVersion ?? 1);
+  if (bundle.version < effectiveFloor) throw new TypeError("trust bundle version rollback detected");
   if (!Array.isArray(bundle.keys) || bundle.keys.length < 1 || bundle.keys.length > MAX_KEYS) {
     throw new TypeError("trust bundle keys must be a bounded non-empty array");
   }
@@ -97,20 +110,34 @@ export async function validateTrustBundle(signedBundle, policy, { requirePreauth
       throw new TypeError("trust bundle key algorithm or status is unsupported");
     }
     const publicKey = decodeBase64Url(encodedKey, "public_key", 32);
+    const publicKeyDigest = await sha256(publicKey);
+    if (Object.values(parsed).some(existing => existing.publicKeyDigest === publicKeyDigest)) {
+      throw new TypeError("trust bundle contains duplicate public key material");
+    }
     parsed[keyId] = Object.freeze({
       keyId, algorithm, publicKeyBase64Url: encodedKey,
       status,
-      publicKeyDigest: await sha256(publicKey),
+      publicKeyDigest,
     });
   }
-  const target = parsed[requirePreauthorizedKeyId];
-  if (!target || target.status !== "PREAUTHORIZED") throw new TypeError("next root key is not preauthorized in the trusted bundle");
+  if (requirePreauthorizedKeyId !== undefined) {
+    if (typeof requirePreauthorizedKeyId !== "string" || !KID.test(requirePreauthorizedKeyId)) {
+      throw new TypeError("required preauthorized key ID is malformed");
+    }
+    const target = parsed[requirePreauthorizedKeyId];
+    if (!target || target.status !== "PREAUTHORIZED") throw new TypeError("next root key is not preauthorized in the trusted bundle");
+  }
   const canonical = canonicalJson(bundle);
   const bytes = new TextEncoder().encode(canonical);
   if (bytes.length === 0 || bytes.length > MAX_BUNDLE_BYTES) throw new TypeError("trust bundle size is outside the configured bound");
   const digest = await sha256(bytes);
-  if (policy.currentDigest && bundle.version === minimumVersion && digest !== policy.currentDigest) {
-    throw new TypeError("same trust bundle version has a different digest");
+  if (currentVersion !== undefined) {
+    if (bundle.version > currentVersion) {
+      throw new TypeError("trust bundle version is newer than the pinned current version; atomic advance is required");
+    }
+    if (bundle.version === currentVersion && digest !== currentDigest) {
+      throw new TypeError("same trust bundle version has a different digest");
+    }
   }
   const pinned = policy.pinnedSignerPublicKey;
   if (!(pinned instanceof Uint8Array) || pinned.length !== 32) throw new TypeError("pinned bundle signer public key is malformed");
@@ -135,9 +162,9 @@ export function isValidatedTrustBundle(value) {
 }
 
 
-export function parseStrictJson(text, maxDepth) {
+export function parseStrictJson(text, maxDepth, artifact = "signed trust bundle") {
   let index = 0;
-  const fail = () => { throw new TypeError("signed trust bundle JSON is malformed"); };
+  const fail = () => { throw new TypeError(`${artifact} JSON is malformed`); };
   const whitespace = () => { while (index < text.length && [9, 10, 13, 32].includes(text.charCodeAt(index))) index += 1; };
   function parseString() {
     const start = index;
@@ -232,6 +259,7 @@ export async function parseSignedTrustBundleJson(raw, policy, options = {}) {
     byteLength = new TextEncoder().encode(text).length;
   } else if (raw instanceof Uint8Array) {
     byteLength = raw.byteLength;
+    if (byteLength > MAX_BUNDLE_BYTES) throw new TypeError("signed trust bundle JSON exceeds the configured byte limit");
     try { text = new TextDecoder("utf-8", { fatal: true }).decode(raw); }
     catch { throw new TypeError("signed trust bundle JSON is not valid UTF-8"); }
   } else {

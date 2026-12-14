@@ -43,6 +43,25 @@ function checkpointDigest(candidate, sequence) {
   return digest(canonical);
 }
 
+function verifyCheckpointIndependently(checkpoint, candidate) {
+  if (!checkpoint || !Number.isSafeInteger(checkpoint.sequence) ||
+      checkpoint.sequence !== candidate.predecessorWitnessSequence + 1) return false;
+  const fields = [
+    ["protocol", candidate.protocol],
+    ["registryId", candidate.registryId],
+    ["trustDomain", candidate.trustDomain],
+    ["revision", candidate.revision],
+    ["payloadDigest", candidate.payloadDigest],
+    ["sequence", checkpoint.sequence],
+    ["predecessorCheckpointDigest", candidate.predecessorCheckpointDigest],
+    ["rootKeyId", candidate.rootKeyId],
+    ["policyId", candidate.policyId],
+  ];
+  const canonical = `{${fields.map(([key, value]) =>
+    `${JSON.stringify(key)}:${JSON.stringify(value)}`).join(",")}}`;
+  return checkpoint.digest === digest(canonical);
+}
+
 function makeHarness(scenario) {
   const initialPrimary = scenario.initial.primary;
   const initialWitness = scenario.initial.witness;
@@ -179,13 +198,13 @@ function makeHarness(scenario) {
     primaryStore,
     witness,
     journal,
-    verifyCheckpoint: async value =>
-      value.sequence >= 1 && value.digest === checkpointDigest(candidate, value.sequence),
+    verifyCheckpoint: async value => verifyCheckpointIndependently(value, candidate),
   };
   return {
     run: () => commitMonotonicRevisionWithWitness(deps),
     primaryState,
     witnessState,
+    witness,
     get journalState() { return journalState; },
     get primaryCalls() { return primaryCalls; },
     get witnessCalls() { return witnessCalls; },
@@ -213,10 +232,19 @@ for (const scenarioId of [...EXECUTABLE].sort()) {
     } else if (expected.authorization) {
       result = await harness.run();
     } else {
-      const primaryResult = scenario.operations.find(op => op.store === "primary")?.result;
-      const witnessResult = scenario.operations.find(op => op.store === "witness")?.result;
-      const expectedRejection = primaryResult && !["ACCEPTED", "IDEMPOTENT"].includes(primaryResult)
-        ? primaryResult : witnessResult;
+      const incidentOutcomes = {
+        STALE_REPLAY: "SUPERSEDED",
+        ROLLBACK: "ROLLBACK_REJECTED",
+        EQUIVOCATION: "EQUIVOCATION_REJECTED",
+      };
+      let expectedRejection = incidentOutcomes[expected.incident];
+      if (!expectedRejection) {
+        const primaryResult = scenario.operations.find(op => op.store === "primary")?.result;
+        const witnessResult = scenario.operations.find(op => op.store === "witness")?.result;
+        expectedRejection = primaryResult && !["ACCEPTED", "IDEMPOTENT"].includes(primaryResult)
+          ? primaryResult : witnessResult;
+      }
+      if (!expectedRejection) throw new Error(`${scenarioId}: fixture has no rejecting operation oracle`);
       const error = await harness.run().then(
         () => assert.fail(`${scenarioId}: expected rejection`),
         err => err,
@@ -254,17 +282,6 @@ for (const scenarioId of [...EXECUTABLE].sort()) {
       );
     }
 
-    const incidentMap = {
-      STALE_REPLAY: "SUPERSEDED",
-      ROLLBACK: "ROLLBACK_REJECTED",
-      EQUIVOCATION: "EQUIVOCATION_REJECTED",
-    };
-    if (incidentMap[expected.incident]) {
-      const actual = expected.incident === "STALE_REPLAY"
-        ? scenario.operations.find(op => op.store === "witness").result
-        : scenario.operations.find(op => op.store === "primary").result;
-      assert.equal(actual, incidentMap[expected.incident]);
-    }
     if (scenarioId === "primary-commit-witness-unavailable-then-exact-retry") {
       assert.equal(harness.primaryCalls, 1);
       assert.equal(harness.witnessCalls, 2);
@@ -280,3 +297,34 @@ for (const scenarioId of [...DEFERRED].sort()) {
     assert.fail("deferred vector must not be reported as a conformance pass");
   });
 }
+
+test("independent checkpoint verifier rejects tampered digest and wrong sequence", () => {
+  const scenario = FIXTURE.scenarios.find(item => item.id === "first-advance");
+  const harness = makeHarness(scenario);
+  const valid = { sequence: 1, digest: checkpointDigest(harness.candidate, 1) };
+  assert.equal(verifyCheckpointIndependently(valid, harness.candidate), true);
+  assert.equal(verifyCheckpointIndependently({ sequence: 2, digest: valid.digest }, harness.candidate), false);
+  assert.equal(verifyCheckpointIndependently({ sequence: 1, digest: "0".repeat(64) }, harness.candidate), false);
+});
+
+test("stale predecessor sequence is consumed even when checkpoint digest matches", async () => {
+  const scenario = FIXTURE.scenarios.find(item => item.id === "concurrent-advance-rebase-stale-predecessor");
+  const harness = makeHarness(scenario);
+  const first = await harness.witness.compareAndAdvance(harness.candidate);
+  assert.equal(first.outcome, "ADVANCED");
+  const staleInput = scenario.operations.filter(op => op.store === "witness")[1].candidate;
+  assert.equal(staleInput.predecessorWitnessSequence, 9);
+  assert.equal(harness.witnessState.sequence, 10);
+  const staleCandidate = {
+    ...harness.candidate,
+    revision: staleInput.revision,
+    payloadDigest: normalizeLabel(staleInput.payloadDigest),
+    requestId: staleInput.requestId,
+    predecessorCheckpointDigest: harness.witnessState.checkpointDigest,
+    predecessorWitnessSequence: staleInput.predecessorWitnessSequence,
+    rootKeyId: staleInput.rootKeyId,
+    policyId: staleInput.policyId,
+  };
+  const stale = await harness.witness.compareAndAdvance(staleCandidate);
+  assert.equal(stale.outcome, "PREDECESSOR_STALE");
+});

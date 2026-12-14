@@ -328,11 +328,14 @@ test("R4 reconstructs the active schedule from freshly read Witness history", as
       calls.push(["read", scope.registryId, scope.trustDomain]);
       return { currentHead, latestRotationEvent: rotationEvent };
     },
-    async verifyHistory(currentRaw, rotationRaw, bundle) {
-      calls.push(["verify", currentRaw, rotationRaw, bundle.digest]);
+    async verifyHistory(targetRaw, { currentRaw, rotationRaw, bundle }) {
+      calls.push(["verify", targetRaw, currentRaw, rotationRaw, bundle.digest]);
+      const isCurrentTarget = Buffer.from(targetRaw).equals(Buffer.from(currentRaw));
+      const isRotationTarget = Buffer.from(targetRaw).equals(Buffer.from(rotationRaw));
       const current = JSON.parse(new TextDecoder().decode(currentRaw));
       const event = JSON.parse(new TextDecoder().decode(rotationRaw));
-      return current.testSignatureValid === true &&
+      return (isCurrentTarget || isRotationTarget) &&
+        current.testSignatureValid === true &&
         event.testSignatureValid === true &&
         event.eventType === "ROOT_KEY_ROTATED" &&
         event.requestId === ctx.candidate.requestId &&
@@ -345,7 +348,11 @@ test("R4 reconstructs the active schedule from freshly read Witness history", as
   assert.equal(schedule.activationRevision, 12);
   assert.equal(schedule.currentRevision, 11);
   assert.equal(schedule.eventSequence, 11);
-  assert.equal(calls.filter(call => call[0] === "verify").length, 2);
+  const targets = calls.filter(call => call[0] === "verify").map(call => Buffer.from(call[1]).toString("base64"));
+  assert.deepEqual(new Set(targets), new Set([
+    Buffer.from(new TextEncoder().encode(canonicalJson(currentHead))).toString("base64"),
+    Buffer.from(new TextEncoder().encode(canonicalJson(rotationEvent))).toString("base64"),
+  ]));
 });
 
 test("R4 reports no schedule only when provider proves no rotation exists in current history", async () => {
@@ -359,8 +366,8 @@ test("R4 reports no schedule only when provider proves no rotation exists in cur
         eventType: "REGISTRY_SNAPSHOT", testSignatureValid: true,
       }, latestRotationEvent: null };
     },
-    async verifyHistory(currentRaw, rotationRaw) {
-      return rotationRaw === null &&
+    async verifyHistory(targetRaw, { currentRaw, rotationRaw }) {
+      return Buffer.from(targetRaw).equals(Buffer.from(currentRaw)) && rotationRaw === null &&
         JSON.parse(new TextDecoder().decode(currentRaw)).testSignatureValid === true;
     },
   };
@@ -379,7 +386,9 @@ test("R4 rejects a current head whose active root conflicts with the activation 
         eventType: "REGISTRY_SNAPSHOT", testSignatureValid: true,
       }, latestRotationEvent: h.checkpoint };
     },
-    async verifyHistory() { return true; },
+    async verifyHistory(targetRaw, { currentRaw, rotationRaw }) {
+      return Buffer.from(targetRaw).equals(Buffer.from(currentRaw)) || Buffer.from(targetRaw).equals(Buffer.from(rotationRaw));
+    },
   };
   await assert.rejects(reconstructVerifiedActivationSchedule(ctx.validated, provider), /active root|root key/i);
 });
@@ -392,7 +401,9 @@ test("R4 rejects a provider claim of no rotation when the current head is itself
     async readCurrentState() {
       return { currentHead: h.checkpoint, latestRotationEvent: null };
     },
-    async verifyHistory(_currentRaw, rotationRaw) { return rotationRaw === null; },
+    async verifyHistory(targetRaw, { currentRaw, rotationRaw }) {
+      return Buffer.from(targetRaw).equals(Buffer.from(currentRaw)) && rotationRaw === null;
+    },
   };
   await assert.rejects(reconstructVerifiedActivationSchedule(ctx.validated, provider), /reported no active rotation/i);
 });

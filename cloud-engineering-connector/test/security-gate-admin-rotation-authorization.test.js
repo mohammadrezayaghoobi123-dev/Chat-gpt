@@ -126,6 +126,11 @@ test("rejects activation revision at or below Witness floor", async () => {
   ), /greater than/);
 });
 
+test("rejects malformed Unicode in canonical intent", async () => {
+  const ctx = await context();
+  await assert.rejects(deriveRotationRequestId({ ...ctx.intent, registry_id: "\ud800" }), /malformed Unicode/);
+});
+
 test("request ID is deterministic and changes with intent", async () => {
   const ctx = await context();
   const first = await deriveRotationRequestId(ctx.intent);

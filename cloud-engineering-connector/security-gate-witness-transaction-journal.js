@@ -94,7 +94,7 @@ export function createDurableObjectWitnessTransactionJournal(storage, inputScope
   }
   const trustedScope = validateScope(inputScope);
 
-  async function withRecord(candidateInput, operation) {
+  async function withRecord(candidateInput, operationName, checkpointInput) {
     const candidate = validateCandidate(candidateInput, trustedScope);
     const candidateJson = serializeCandidate(candidate);
     const key = transactionKey(candidate);
@@ -105,7 +105,7 @@ export function createDurableObjectWitnessTransactionJournal(storage, inputScope
       }
       const record = await transaction.get(key);
       if (!record) {
-        if (operation !== "begin") {
+        if (operationName !== "begin") {
           throw new Error("transaction must be created with begin() before transition.");
         }
         const created = {
@@ -123,20 +123,20 @@ export function createDurableObjectWitnessTransactionJournal(storage, inputScope
         throw new Error("requestId is already bound to a different candidate.");
       }
 
-      if (operation === "begin") return snapshot(record);
+      if (operationName === "begin") return snapshot(record);
       if (record.state === "BOTH_COMMITTED") {
-        if (operation === "markBothCommitted") {
-          const requested = normalizeCheckpoint(operation.checkpoint);
+        if (operationName === "markBothCommitted") {
+          const requested = normalizeCheckpoint(checkpointInput);
           if (!sameCheckpoint(record.checkpoint, requested)) {
             throw new Error("BOTH_COMMITTED transaction already has a different checkpoint.");
           }
         }
-        if (operation === "markPrimaryCommitted" || operation === "markWitnessPending") {
+        if (operationName === "markPrimaryCommitted" || operationName === "markWitnessPending") {
           return snapshot(record);
         }
         return snapshot(record);
       }
-      if (operation === "markPrimaryCommitted") {
+      if (operationName === "markPrimaryCommitted") {
         if (record.state !== "NEW" &&
             record.state !== "PRIMARY_COMMITTED_WITNESS_PENDING") {
           throw new Error("invalid primary-commit journal state.");
@@ -145,17 +145,17 @@ export function createDurableObjectWitnessTransactionJournal(storage, inputScope
         await transaction.put(key, updated);
         return snapshot(updated);
       }
-      if (operation === "markWitnessPending") {
+      if (operationName === "markWitnessPending") {
         if (record.state !== "PRIMARY_COMMITTED_WITNESS_PENDING") {
           throw new Error("witness pending requires a recorded primary commit.");
         }
         return snapshot(record);
       }
-      if (operation === "markBothCommitted") {
+      if (operationName === "markBothCommitted") {
         if (record.state !== "PRIMARY_COMMITTED_WITNESS_PENDING") {
           throw new Error("witness finalization requires a recorded primary commit.");
         }
-        const checkpoint = normalizeCheckpoint(operation.checkpoint);
+        const checkpoint = normalizeCheckpoint(checkpointInput);
         const updated = { ...record, state: "BOTH_COMMITTED", checkpoint };
         await transaction.put(key, updated);
         return snapshot(updated);
@@ -169,6 +169,6 @@ export function createDurableObjectWitnessTransactionJournal(storage, inputScope
     markPrimaryCommitted: candidate => withRecord(candidate, "markPrimaryCommitted"),
     markWitnessPending: candidate => withRecord(candidate, "markWitnessPending"),
     markBothCommitted: (candidate, checkpoint) =>
-      withRecord(candidate, { name: "markBothCommitted", checkpoint }),
+      withRecord(candidate, "markBothCommitted", checkpoint),
   });
 }

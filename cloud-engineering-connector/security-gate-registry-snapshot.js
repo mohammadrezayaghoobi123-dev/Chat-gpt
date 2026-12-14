@@ -1,6 +1,8 @@
 import { verifyMbtg1EnvelopeSignature } from "./security-gate-envelope-consistency.js";
 import { acceptMonotonicRevision } from "./security-gate-monotonic-revision-store.js";
 import { commitMonotonicRevisionWithWitness } from "./security-gate-witness-transaction.js";
+import { isValidatedTrustBundle } from "./security-gate-trust-bundle.js";
+import { isVerifiedActivationSchedule } from "./security-gate-root-rotation-transaction.js";
 
 const DOMAIN_SEPARATOR = new TextEncoder().encode("MB-SECURITY-GATE-REGISTRY-SNAPSHOT-V1\0");
 const MAX_ENVELOPE_BYTES = 128 * 1024;
@@ -171,9 +173,24 @@ export function createAuthenticatedRegistryVerifier({
   requireIndependentWitness = true,
   maxSnapshotAgeSeconds = 300,
   maxClockSkewSeconds = 60,
+  validatedTrustBundle,
+  activationScheduleProvider,
 }) {
-  if (!(rootPublicKeyRaw instanceof Uint8Array) || rootPublicKeyRaw.byteLength !== 32) {
-    throw new TypeError("locally pinned registry root key must be 32 raw bytes.");
+  const rotationAware = validatedTrustBundle !== undefined || activationScheduleProvider !== undefined;
+  if (rotationAware) {
+    if (!isValidatedTrustBundle(validatedTrustBundle)) {
+      throw new TypeError("rotation-aware verifier requires a validator-issued Trust Bundle.");
+    }
+    if (typeof activationScheduleProvider !== "function") {
+      throw new TypeError("rotation-aware verifier requires a fresh activation schedule provider.");
+    }
+    if (validatedTrustBundle.protocol !== "MBREG1" ||
+        validatedTrustBundle.registryId !== registryId ||
+        validatedTrustBundle.trustDomain !== trustDomain) {
+      throw new TypeError("validated Trust Bundle scope does not match the snapshot verifier.");
+    }
+  } else if (!(rootPublicKeyRaw instanceof Uint8Array) || rootPublicKeyRaw.byteLength !== 32) {
+    throw new TypeError("legacy verifier requires a locally pinned 32-byte registry root key.");
   }
   if (!revisionStore || typeof revisionStore.acceptRevision !== "function") {
     throw new TypeError("an injected monotonic revision store is required.");
@@ -215,7 +232,7 @@ export function createAuthenticatedRegistryVerifier({
   if (!Number.isSafeInteger(maxClockSkewSeconds) || maxClockSkewSeconds < 0) {
     throw new TypeError("maximum clock skew must be a non-negative safe integer.");
   }
-  const pinnedRootKey = Uint8Array.from(rootPublicKeyRaw);
+  const pinnedRootKey = rootPublicKeyRaw instanceof Uint8Array ? Uint8Array.from(rootPublicKeyRaw) : null;
   const authenticatedSnapshots = new WeakSet();
 
   async function verifyRegistrySnapshot(envelope, { nowMs = Date.now() } = {}) {
@@ -251,10 +268,35 @@ export function createAuthenticatedRegistryVerifier({
     if (canonicalJson(payload) !== payloadText) {
       throw new TypeError("registry payload is not canonical JSON or contains duplicate members.");
     }
-    if (!exactKeys(payload, PAYLOAD_FIELDS)) {
-      throw new TypeError("registry payload has missing or unknown fields.");
+    const schemaVersion = positiveSafeInteger(payload.schema_version, "schema_version");
+    let rootKeyId = null;
+    let rootPublicKey;
+    let signingDomain;
+    if (schemaVersion === 1) {
+      if (!exactKeys(payload, PAYLOAD_FIELDS)) {
+        throw new TypeError("registry payload has missing or unknown fields.");
+      }
+      if (rotationAware) {
+        throw new TypeError("schema v1 downgrade is forbidden in rotation-aware mode; use the explicit legacy verifier.");
+      }
+      rootPublicKey = pinnedRootKey;
+      signingDomain = DOMAIN_SEPARATOR;
+    } else if (schemaVersion === 2) {
+      if (!exactKeys(payload, [...PAYLOAD_FIELDS, "root_key_id"])) {
+        throw new TypeError("schema v2 payload has missing or unknown fields.");
+      }
+      if (!rotationAware) {
+        throw new TypeError("schema v2 requires a rotation-aware Trust Bundle verifier.");
+      }
+      rootKeyId = payload.root_key_id;
+      if (typeof rootKeyId !== "string" || !KID.test(rootKeyId)) {
+        throw new TypeError("schema v2 root_key_id is malformed.");
+      }
+      rootPublicKey = await selectV2RootKey(revision, rootKeyId, validatedTrustBundle, activationScheduleProvider);
+      signingDomain = DOMAIN_SEPARATOR_V2;
+    } else {
+      throw new TypeError("unsupported registry snapshot schema.");
     }
-    if (payload.schema_version !== 1) throw new TypeError("unsupported registry snapshot schema.");
     if (positiveSafeInteger(payload.revision, "revision") !== revision) {
       throw new TypeError("registry revision segment does not match signed payload.");
     }
@@ -267,8 +309,8 @@ export function createAuthenticatedRegistryVerifier({
 
     const subtle = globalThis.crypto?.subtle;
     if (!subtle) throw new Error("WebCrypto SubtleCrypto is unavailable.");
-    const rootKey = await subtle.importKey("raw", pinnedRootKey, { name: "Ed25519" }, false, ["verify"]);
-    const signedMessage = concatBytes(DOMAIN_SEPARATOR, payloadBytes);
+    const rootKey = await subtle.importKey("raw", rootPublicKey, { name: "Ed25519" }, false, ["verify"]);
+    const signedMessage = concatBytes(signingDomain, payloadBytes);
     const valid = await subtle.verify({ name: "Ed25519" }, rootKey, signature, signedMessage);
     if (!valid) throw new TypeError("registry root signature verification failed.");
 
@@ -330,6 +372,8 @@ export function createAuthenticatedRegistryVerifier({
       revision: String(revision),
       generatedAt,
       integrityVerified: true,
+      schemaVersion,
+      rootKeyId,
       records: Object.freeze(records),
     });
     authenticatedSnapshots.add(snapshot);
@@ -343,6 +387,63 @@ export function createAuthenticatedRegistryVerifier({
     verifyMbtg1Signature: (envelope, snapshot, scope, nowSeconds) =>
       verifyMbtg1SignatureWithRegistry(envelope, snapshot, scope, nowSeconds, authenticatedSnapshots),
   });
+}
+
+
+async function selectV2RootKey(revision, rootKeyId, validatedTrustBundle, activationScheduleProvider) {
+  let schedule;
+  try {
+    schedule = await activationScheduleProvider();
+  } catch {
+    throw new TypeError("verified activation schedule is unavailable.");
+  }
+  let selected;
+  if (schedule === null) {
+    const active = Object.entries(validatedTrustBundle.keys)
+      .filter(([, record]) => record.status === "ACTIVE");
+    if (active.length !== 1 || active[0][0] !== rootKeyId) {
+      throw new TypeError("schema v2 root_key_id does not identify the unique ACTIVE Trust Bundle root.");
+    }
+    selected = active[0][1];
+  } else {
+    if (!isVerifiedActivationSchedule(schedule)) {
+      throw new TypeError("provider did not return a verified activation schedule.");
+    }
+    if (schedule.bundleDigest !== validatedTrustBundle.digest) {
+      throw new TypeError("activation schedule Trust Bundle digest mismatch.");
+    }
+    const activationRevision = schedule.activationRevision;
+    const currentRevision = schedule.currentRevision;
+    if (!Number.isSafeInteger(activationRevision) || activationRevision < 1 ||
+        !Number.isSafeInteger(currentRevision) || currentRevision < 1 ||
+        revision > currentRevision) {
+      throw new TypeError("snapshot revision is outside the verified activation schedule fence.");
+    }
+    const expectedCurrentRoot = currentRevision < activationRevision
+      ? schedule.oldRootKeyId
+      : schedule.nextRootKeyId;
+    if (schedule.currentRootKeyId !== expectedCurrentRoot) {
+      throw new TypeError("verified activation schedule current root conflicts with its revision fence.");
+    }
+    const expectedSnapshotRoot = revision < activationRevision
+      ? schedule.oldRootKeyId
+      : schedule.nextRootKeyId;
+    if (rootKeyId !== expectedSnapshotRoot) {
+      throw new TypeError("schema v2 root_key_id violates the verified activation revision fence.");
+    }
+    selected = validatedTrustBundle.keys[rootKeyId];
+    if (!selected) throw new TypeError("schema v2 root_key_id is absent from the validated Trust Bundle.");
+    if (revision < activationRevision) {
+      if (selected.status !== "ACTIVE" && selected.status !== "RETIRED") {
+        throw new TypeError("old root key is revoked or unavailable for pre-activation snapshots.");
+      }
+    } else if (selected.status !== "ACTIVE") {
+      throw new TypeError("new root key is not ACTIVE at or after activation.");
+    }
+  }
+  const publicKey = decodeBase64Url(selected.publicKeyBase64Url, "Trust Bundle root public key", 32);
+  if (publicKey.length !== 32) throw new TypeError("selected Trust Bundle root key is malformed.");
+  return publicKey;
 }
 
 /** Resolve one active, purpose-scoped key from a snapshot verified by this verifier instance. */

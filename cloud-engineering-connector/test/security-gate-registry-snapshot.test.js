@@ -278,7 +278,7 @@ function makeWitnessTransaction() {
   const calls = [];
   const witness = {
     async compareAndAdvance(candidate) {
-      calls.push(["witness", candidate.requestId]);
+      calls.push(["witness", candidate.requestId, candidate.rootKeyId, candidate.policyId]);
       return { outcome: "ADVANCED", checkpoint: { sequence: candidate.revision, digest: "c".repeat(64) } };
     },
   };
@@ -349,6 +349,9 @@ test("integrates authenticated snapshot verification with primary-witness journa
     "SHA-256", new TextEncoder().encode(canonicalSeed)
   )).toString("hex");
   assert.equal(transaction.calls[0][1], `mbreg1-${requestDigest}`);
+  const witnessCall = transaction.calls.find(call => call[0] === "witness");
+  assert.equal(witnessCall[2], "root-test");
+  assert.equal(witnessCall[3], "policy-test");
 });
 
 test("rejects witness candidate digest mismatch before primary or witness mutation", async () => {

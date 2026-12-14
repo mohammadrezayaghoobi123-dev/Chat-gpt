@@ -129,34 +129,34 @@ function makeHarness(scenario) {
     },
   };
   const witness = {
-    async compareAndAdvance() {
+    async compareAndAdvance(request) {
       const operation = witnessOps[Math.min(witnessCalls, witnessOps.length - 1)];
       witnessCalls += 1;
       const current = witnessState;
       if (operation.result === "WITNESS_UNAVAILABLE") {
         const currentDigest = current.checkpointDigest === "GENESIS"
           ? null : normalizeLabel(current.checkpointDigest);
-        assert.equal(candidate.predecessorCheckpointDigest, currentDigest);
-        assert.equal(candidate.predecessorWitnessSequence, current.sequence);
+        assert.equal(request.predecessorCheckpointDigest, currentDigest);
+        assert.equal(request.predecessorWitnessSequence, current.sequence);
         throw new Error("WITNESS_UNAVAILABLE");
       }
 
       let outcome;
-      if (candidate.revision < current.revision) {
+      if (request.revision < current.revision) {
         outcome = "SUPERSEDED";
-      } else if (candidate.revision === current.revision) {
-        const exact = candidate.payloadDigest === current.payloadDigest &&
-          candidate.requestId === current.requestId &&
-          candidate.predecessorCheckpointDigest === (current.predecessorCheckpointDigest == null || current.predecessorCheckpointDigest === "GENESIS" ? null : normalizeLabel(current.predecessorCheckpointDigest)) &&
-          candidate.predecessorWitnessSequence === current.predecessorWitnessSequence &&
-          candidate.rootKeyId === current.rootKeyId &&
-          candidate.policyId === current.policyId;
+      } else if (request.revision === current.revision) {
+        const exact = request.payloadDigest === current.payloadDigest &&
+          request.requestId === current.requestId &&
+          request.predecessorCheckpointDigest === (current.predecessorCheckpointDigest == null || current.predecessorCheckpointDigest === "GENESIS" ? null : normalizeLabel(current.predecessorCheckpointDigest)) &&
+          request.predecessorWitnessSequence === current.predecessorWitnessSequence &&
+          request.rootKeyId === current.rootKeyId &&
+          request.policyId === current.policyId;
         outcome = exact ? "IDEMPOTENT" : "EQUIVOCATION_REJECTED";
       } else {
         const currentDigest = current.checkpointDigest === "GENESIS"
           ? null : normalizeLabel(current.checkpointDigest);
-        const predecessorMatches = candidate.predecessorCheckpointDigest === currentDigest &&
-          candidate.predecessorWitnessSequence === current.sequence;
+        const predecessorMatches = request.predecessorCheckpointDigest === currentDigest &&
+          request.predecessorWitnessSequence === current.sequence;
         outcome = predecessorMatches ? "ADVANCED" : "PREDECESSOR_STALE";
       }
       assert.equal(outcome, operation.result, "witness outcome must be derived from current head and candidate");
@@ -165,19 +165,19 @@ function makeHarness(scenario) {
       let sequence;
       if (outcome === "ADVANCED") {
         sequence = current.sequence + 1;
-        current.revision = candidate.revision;
-        current.payloadDigest = candidate.payloadDigest;
+        current.revision = request.revision;
+        current.payloadDigest = request.payloadDigest;
         current.sequence = sequence;
-        current.checkpointDigest = checkpointDigest(candidate, sequence);
-        current.requestId = candidate.requestId;
-        current.predecessorCheckpointDigest = candidate.predecessorCheckpointDigest;
-        current.predecessorWitnessSequence = candidate.predecessorWitnessSequence;
-        current.rootKeyId = candidate.rootKeyId;
-        current.policyId = candidate.policyId;
+        current.checkpointDigest = checkpointDigest(request, sequence);
+        current.requestId = request.requestId;
+        current.predecessorCheckpointDigest = request.predecessorCheckpointDigest;
+        current.predecessorWitnessSequence = request.predecessorWitnessSequence;
+        current.rootKeyId = request.rootKeyId;
+        current.policyId = request.policyId;
       } else {
         sequence = current.sequence;
       }
-      return { outcome, checkpoint: { sequence, digest: checkpointDigest(candidate, sequence) } };
+      return { outcome, checkpoint: { sequence, digest: checkpointDigest(request, sequence) } };
     },
   };
   const journal = {

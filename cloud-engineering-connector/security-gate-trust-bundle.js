@@ -86,8 +86,8 @@ export async function validateTrustBundle(signedBundle, policy, { requirePreauth
   if (!Number.isSafeInteger(minimumVersion) || minimumVersion < 1) throw new TypeError("trusted minimum bundle version is malformed");
   const currentVersion = policy.currentVersion;
   const currentDigest = policy.currentDigest;
-  if (currentVersion === undefined) {
-    if (currentDigest !== undefined) throw new TypeError("trusted current bundle version is required when a digest is pinned");
+  if (currentVersion === undefined || currentVersion === null) {
+    if (currentDigest !== undefined && currentDigest !== null) throw new TypeError("trusted current bundle version is required when a digest is pinned");
   } else {
     if (!Number.isSafeInteger(currentVersion) || currentVersion < 1) throw new TypeError("trusted current bundle version is malformed");
     if (typeof currentDigest !== "string" || !HEX_256.test(currentDigest)) throw new TypeError("trusted current bundle digest is malformed");

@@ -3180,27 +3180,20 @@ export class TenantDirectory extends DurableObject {
     }
 
     const sql = this.ctx.storage.sql;
-    const matches = requireSchedulerNamespace
-      ? sql.exec(
-        "SELECT root.operation_id, root.request_digest FROM tenant_directory_registry_operations AS root " +
-        "INNER JOIN tenant_directory_registry_operation_scope_locks AS scope " +
-        "ON scope.operation_id=root.operation_id AND scope.tenant_id=root.tenant_id " +
-        "AND scope.environment=root.environment AND scope.operation_type=root.operation_type " +
-        "AND scope.scheduler_namespace=root.scheduler_namespace " +
-        "WHERE root.tenant_id=? AND root.environment=? AND root.project_id=? AND root.task_id=? " +
-        "AND root.operation_type=? AND root.scheduler_namespace=? ORDER BY root.created_at DESC LIMIT 2",
-        tenantId, environment, projectId, taskId, operationType, schedulerNamespace,
-      ).toArray()
-      : sql.exec(
-        "SELECT root.operation_id, root.request_digest FROM tenant_directory_registry_operations AS root " +
-        "INNER JOIN tenant_directory_registry_operation_scope_locks AS scope " +
-        "ON scope.operation_id=root.operation_id AND scope.tenant_id=root.tenant_id " +
-        "AND scope.environment=root.environment AND scope.operation_type=root.operation_type " +
-        "AND scope.scheduler_namespace=root.scheduler_namespace " +
-        "WHERE root.tenant_id=? AND root.environment=? AND root.project_id=? AND root.task_id=? " +
-        "AND root.operation_type=? ORDER BY root.created_at DESC LIMIT 2",
-        tenantId, environment, projectId, taskId, operationType,
-      ).toArray();
+    const namespacePredicate = requireSchedulerNamespace ? "AND root.scheduler_namespace=? " : "";
+    const queryParameters = [tenantId, environment, projectId, taskId, operationType];
+    if (requireSchedulerNamespace) queryParameters.push(schedulerNamespace);
+    const matches = sql.exec(
+      "SELECT root.operation_id, root.request_digest FROM tenant_directory_registry_operations AS root " +
+      "INNER JOIN tenant_directory_registry_operation_scope_locks AS scope " +
+      "ON scope.operation_id=root.operation_id AND scope.tenant_id=root.tenant_id " +
+      "AND scope.environment=root.environment AND scope.operation_type=root.operation_type " +
+      "AND scope.scheduler_namespace=root.scheduler_namespace " +
+      "WHERE root.tenant_id=? AND root.environment=? AND root.project_id=? AND root.task_id=? " +
+      "AND root.operation_type=? " + namespacePredicate +
+      "ORDER BY root.created_at DESC LIMIT 2",
+      ...queryParameters,
+    ).toArray();
 
     if (matches.length === 0) {
       return { found: false, valid: false, reason: "DIRECTORY_ACTIVE_OPERATION_NOT_FOUND" };

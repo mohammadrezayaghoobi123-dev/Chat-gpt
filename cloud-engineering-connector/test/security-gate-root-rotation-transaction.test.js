@@ -97,7 +97,7 @@ async function context() {
     signedStatement, validated, policy, witnessHead, signedAuthorization
   );
   const candidate = buildRootRotationCandidate(validated, witnessHead, verifiedAdmin);
-  return { validated, witnessHead, verifiedAdmin, candidate };
+  return { validated, witnessHead, verifiedAdmin, candidate, bundleSigner, oldRoot, newRoot, bundle, bundlePolicy: { protocol: "MBREG1", registryId: "registry-a", trustDomain: "security-gate", pinnedSignerKeyId: "bundle-authority-1", pinnedSignerPublicKey: bundleSigner.publicRaw, minimumVersion: 1 } };
 }
 
 
@@ -421,4 +421,74 @@ test("R4 rejects same-sequence rotation checkpoint digest equivocation", async (
     },
   };
   await assert.rejects(reconstructVerifiedActivationSchedule(ctx.validated, provider), /stale or incomplete/i);
+});
+
+
+test("R4 requires PREAUTHORIZED next key before activation", async () => {
+  const ctx = await context();
+  const h = new Harness(ctx);
+  const currentHead = {
+    protocol: "MBREG1", registryId: "registry-a", trustDomain: "security-gate",
+    revision: 11, sequence: 12, checkpointDigest: "a".repeat(64),
+    rootKeyId: "root-old", payloadDigest: "b".repeat(64),
+    eventType: "REGISTRY_SNAPSHOT", testSignatureValid: true,
+  };
+  const provider = {
+    async readCurrentState() { return { currentHead, latestRotationEvent: h.checkpoint }; },
+    async verifyHistory(targetRaw, { currentRaw, rotationRaw }) {
+      return Buffer.from(targetRaw).equals(Buffer.from(currentRaw)) ||
+        Buffer.from(targetRaw).equals(Buffer.from(rotationRaw));
+    },
+  };
+  assert.equal((await reconstructVerifiedActivationSchedule(ctx.validated, provider)).nextRootKeyId, "root-new");
+});
+
+test("R4 requires ACTIVE next key at and after activation using a refreshed Trust Bundle", async () => {
+  const ctx = await context();
+  const h = new Harness(ctx);
+  const updatedBundle = {
+    ...ctx.bundle,
+    version: 2,
+    keys: [
+      { ...ctx.bundle.keys[0], status: "RETIRED" },
+      { ...ctx.bundle.keys[1], status: "ACTIVE" },
+    ],
+  };
+  const bytes = Buffer.from(canonical(updatedBundle));
+  const signature = sign(null, Buffer.concat([
+    Buffer.from("MBREG1-TRUST-BUNDLE-v1\\0"), bytes,
+  ]), ctx.bundleSigner.privateKey);
+  const validatedBundle = await validateTrustBundle({
+    bundle: updatedBundle, signer_key_id: "bundle-authority-1", signature: encode(signature),
+  }, { ...ctx.bundlePolicy, minimumVersion: 2 });
+  const currentHead = {
+    protocol: "MBREG1", registryId: "registry-a", trustDomain: "security-gate",
+    revision: 12, sequence: 12, checkpointDigest: "f".repeat(64),
+    rootKeyId: "root-new", payloadDigest: "e".repeat(64),
+    eventType: "REGISTRY_SNAPSHOT", testSignatureValid: true,
+  };
+  const provider = {
+    async readCurrentState() { return { currentHead, latestRotationEvent: h.checkpoint }; },
+    async verifyHistory(targetRaw, { currentRaw, rotationRaw }) {
+      return Buffer.from(targetRaw).equals(Buffer.from(currentRaw)) ||
+        Buffer.from(targetRaw).equals(Buffer.from(rotationRaw));
+    },
+  };
+  const schedule = await reconstructVerifiedActivationSchedule(validatedBundle, provider);
+  assert.equal(schedule.currentRootKeyId, "root-new");
+  assert.equal(schedule.currentRevision, 12);
+});
+
+test("R4 rejects a current rotation head that differs from latest rotation identity beyond requestId", async () => {
+  const ctx = await context();
+  const h = new Harness(ctx);
+  const currentHead = { ...h.checkpoint, nextRootKeyId: "root-other" };
+  const provider = {
+    async readCurrentState() { return { currentHead, latestRotationEvent: h.checkpoint }; },
+    async verifyHistory(targetRaw, { currentRaw, rotationRaw }) {
+      return Buffer.from(targetRaw).equals(Buffer.from(currentRaw)) ||
+        Buffer.from(targetRaw).equals(Buffer.from(rotationRaw));
+    },
+  };
+  await assert.rejects(reconstructVerifiedActivationSchedule(ctx.validated, provider), /current Witness rotation head does not match/i);
 });

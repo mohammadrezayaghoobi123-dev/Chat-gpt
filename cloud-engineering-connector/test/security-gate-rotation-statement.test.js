@@ -139,3 +139,13 @@ test("rejects unknown statement fields", async () => {
   signedValue.statement.activate_now = true;
   await assert.rejects(validateRotationStatement(signedValue,context.validated),/unknown fields/);
 });
+
+
+test("rejects forged validated Trust Bundle object", async () => {
+  const context = await validatedBundle();
+  const forged = {
+    ...context.validated,
+    keys: context.validated.keys,
+  };
+  await assert.rejects(validateRotationStatement(await signedStatement(context), forged), /validated/);
+});

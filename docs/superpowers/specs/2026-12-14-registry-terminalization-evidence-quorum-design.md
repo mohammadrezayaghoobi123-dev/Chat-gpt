@@ -347,10 +347,10 @@ Do not loosen this trigger to a generic terminal-state allowlist. Replace the le
 
 ### 15.4 Exact-head verification update
 
-- PR #693 current head at this verification: `0915cf36e80b38ebcf3c8a94c1617fb034d53282`.
-- Full History Secret Scan run `49256246189` completed with **success** on that exact SHA; the Gitleaks PR-diff and full-history job completed successfully.
-- SonarQube Quality Gate on PR #693 passed: 0 new issues, 0 accepted issues, 0 new dependency risks, 0 security hotspots, and 0.0% new-code duplication. This is documentation-only evidence and does not establish runtime correctness.
-- No Cloud Engineering Connector CI run was observed for PR #693's documentation-only head.
-- PR #693 remains Draft/Open/Unmerged and documentation-only. No runtime change, merge, deployment, staging smoke, Main/Production mutation, or secret read occurred.
+- The last fully observed PR #693 verification snapshot was head `0915cf36e80b38ebcf3c8a94c1617fb034d53282`.
+- Full History Secret Scan run `49256246189` succeeded on that exact SHA only.
+- SonarQube Quality Gate passed on that exact PR #693 snapshot: 0 new issues, 0 accepted issues, 0 new dependency risks, 0 security hotspots, and 0.0% new-code duplication. This is documentation-only quality evidence, not runtime correctness.
+- These results do **not** apply to later commits. Read current PR metadata and exact-SHA workflow runs before claiming a current-head result; every documentation update creates a new head requiring a new scan.
 - Parent PR #683 exact head `69021f3644aa2b1a2b8d60ab0bbc871c90904046`: Cloud Engineering Connector CI run `49241525948` and Full History Secret Scan run `49241526165` both succeeded on that exact SHA.
 - Parent PR #683 SonarQube Quality Gate remains failed at 6.1% new-code duplication versus the 3% limit. The accessible bot report does not include duplicated-block locations; no speculative refactor is authorized.
+- PR #693 remains Draft/Open/Unmerged and documentation-only. No runtime change, merge, deployment, staging smoke, Main/Production mutation, or secret read occurred.

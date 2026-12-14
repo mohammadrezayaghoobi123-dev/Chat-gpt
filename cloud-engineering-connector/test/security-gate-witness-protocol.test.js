@@ -151,7 +151,7 @@ async function verify(contextValue, envelope, anchor) {
   try {
     const fetched = await fetchWitnessProof(contextValue.trustPolicy.endpointUrl, contextValue.trustPolicy);
     return await verifyWitnessProof(fetched.envelope, contextValue.trustPolicy, anchor, {
-      authenticatedIdentity: fetched.authenticatedIdentity, now: contextValue.now,
+      authenticatedEndpointIdentity: fetched.authenticatedEndpointIdentity, now: contextValue.now,
     });
   } finally {
     globalThis.fetch = previousFetch;
@@ -178,7 +178,7 @@ test("shared signed MBREG1 conformance vector verifies identically in JavaScript
   try {
     const fetched = await fetchWitnessProof(trustPolicy.endpointUrl, trustPolicy);
     verified = await verifyWitnessProof(fetched.envelope, trustPolicy, anchor, {
-      authenticatedIdentity: fetched.authenticatedIdentity,
+      authenticatedEndpointIdentity: fetched.authenticatedEndpointIdentity,
       now: new Date("2026-12-15T12:00:00.000Z"),
     });
   } finally { globalThis.fetch = previousFetch; }
@@ -361,7 +361,7 @@ test("rejects a forged lookalike Witness endpoint identity", async () => {
   };
   await assert.rejects(
     verifyWitnessProof(c.envelope, c.trustPolicy, anchor, {
-      authenticatedIdentity: forged, now: c.now,
+      authenticatedEndpointIdentity: forged, now: c.now,
     }),
     error => error.code === "WITNESS_IDENTITY_MISMATCH",
   );

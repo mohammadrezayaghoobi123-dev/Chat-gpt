@@ -119,7 +119,7 @@ export async function verifyMerkleInclusion(leafHash, leafIndex, treeSize, audit
   for (const sibling of auditPath) {
     if (fn & 1 || fn === sn) {
       value = await nodeHash(sibling, value);
-      while ((fn & 1) && fn !== 0) { fn = Math.floor(fn / 2); sn = Math.floor(sn / 2); }
+      while (fn !== 0 && (fn & 1) === 0) { fn = Math.floor(fn / 2); sn = Math.floor(sn / 2); }
     } else {
       value = await nodeHash(value, sibling);
     }
@@ -145,7 +145,7 @@ export async function verifyMerkleConsistency(oldSize, newSize, oldRoot, newRoot
     if ((fn & 1) === 1 || fn === sn) {
       first = await nodeHash(item, first);
       second = await nodeHash(item, second);
-      while ((fn & 1) && fn !== 0) { fn = Math.floor(fn / 2); sn = Math.floor(sn / 2); }
+      while (fn !== 0 && (fn & 1) === 0) { fn = Math.floor(fn / 2); sn = Math.floor(sn / 2); }
     } else {
       second = await nodeHash(second, item);
     }
@@ -185,7 +185,15 @@ function validateEventHistory(payload, checkpointSequence, checkpointRevision, s
         !event.payload || typeof event.payload !== "object" || Array.isArray(event.payload)) {
       fail("EVENT_HISTORY_INVALID", "event sequence has a gap or event revision/scope is invalid");
     }
-    if (event.eventType === "ROOT_KEY_ROTATED") {
+    if (event.eventType === "REGISTRY_EVENT") {
+      const item = event.payload;
+      if (!exactKeys(item, ["protocol", "registryId", "trustDomain", "revision", "payloadDigest"]) ||
+          item.protocol !== scope[0] || item.registryId !== scope[1] ||
+          item.trustDomain !== scope[2] || item.revision !== revision ||
+          typeof item.payloadDigest !== "string" || !HEX_256.test(item.payloadDigest)) {
+        fail("EVENT_HISTORY_INVALID", "REGISTRY_EVENT payload violates scope or revision invariants");
+      }
+    } else if (event.eventType === "ROOT_KEY_ROTATED") {
       const item = event.payload;
       if (!exactKeys(item, rotationFields) ||
           item.protocol !== scope[0] || item.registryId !== scope[1] ||
@@ -204,6 +212,8 @@ function validateEventHistory(payload, checkpointSequence, checkpointRevision, s
           fail("EVENT_HISTORY_INVALID", "ROOT_KEY_ROTATED " + field + " is malformed");
         }
       }
+    } else {
+      fail("EVENT_HISTORY_INVALID", "unsupported event type in Witness history");
     }
     previousRevision = revision;
   });
@@ -244,15 +254,18 @@ export async function fetchWitnessProof(endpointUrl, trustPolicy) {
   if (endpointUrl !== trustPolicy.endpointUrl) {
     fail("WITNESS_IDENTITY_MISMATCH", "requested Witness endpoint differs from the pinned endpoint URL");
   }
-  if (typeof globalThis.fetch !== "function") fail("WITNESS_TRANSPORT_UNAVAILABLE", "HTTPS fetch is unavailable");
+  if (typeof globalThis.fetch !== "function" || typeof globalThis.AbortSignal?.timeout !== "function") {
+    fail("WITNESS_TRANSPORT_UNAVAILABLE", "bounded HTTPS fetch is unavailable");
+  }
   let response;
   try {
     response = await globalThis.fetch(endpointUrl, {
       method: "GET", redirect: "error", cache: "no-store",
       credentials: "omit", headers: { accept: "application/json" },
+      signal: globalThis.AbortSignal.timeout(10_000),
     });
   } catch {
-    fail("WITNESS_TRANSPORT_UNAVAILABLE", "pinned Witness HTTPS request failed");
+    fail("WITNESS_TRANSPORT_UNAVAILABLE", "pinned Witness HTTPS request failed or timed out");
   }
   if (!response || response.ok !== true || response.url !== endpointUrl) {
     fail("WITNESS_TRANSPORT_UNAVAILABLE", "Witness endpoint returned an error or changed URL");
@@ -261,12 +274,36 @@ export async function fetchWitnessProof(endpointUrl, trustPolicy) {
   if (!/^application\/json(?:\s*;|$)/i.test(contentType)) {
     fail("WITNESS_TRANSPORT_INVALID", "Witness endpoint did not return application/json");
   }
-  let raw;
-  try { raw = await response.text(); } catch {
-    fail("WITNESS_TRANSPORT_INVALID", "Witness response body could not be read");
-  }
-  if (typeof raw !== "string" || utf8(raw).byteLength > 256 * 1024) {
+  const contentLength = response.headers?.get?.("content-length");
+  if (contentLength && Number(contentLength) > 256 * 1024) {
     fail("WITNESS_TRANSPORT_INVALID", "Witness response exceeds the transport size bound");
+  }
+  if (!response.body || typeof response.body.getReader !== "function") {
+    fail("WITNESS_TRANSPORT_INVALID", "Witness response streaming body is unavailable");
+  }
+  const reader = response.body.getReader();
+  const chunks = [];
+  let totalBytes = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      totalBytes += value.byteLength;
+      if (totalBytes > 256 * 1024) {
+        await reader.cancel();
+        fail("WITNESS_TRANSPORT_INVALID", "Witness response exceeds the transport size bound");
+      }
+      chunks.push(value);
+    }
+  } catch (error) {
+    if (error instanceof WitnessProtocolError) throw error;
+    fail("WITNESS_TRANSPORT_UNAVAILABLE", "Witness response stream failed or timed out");
+  }
+  let raw;
+  try {
+    raw = new TextDecoder("utf-8", { fatal: true }).decode(concat(...chunks));
+  } catch {
+    fail("WITNESS_TRANSPORT_INVALID", "Witness response is not valid UTF-8");
   }
   let envelope;
   try { envelope = JSON.parse(raw); } catch {
@@ -275,6 +312,8 @@ export async function fetchWitnessProof(endpointUrl, trustPolicy) {
   if (canonicalJson(envelope) !== raw) {
     fail("WITNESS_TRANSPORT_INVALID", "Witness response is not canonical JSON or contains duplicate members");
   }
+  // fetch() performs standard TLS CA-chain and hostname validation; this token
+  // represents that endpoint identity, not a certificate/SPKI fingerprint pin.
   const endpointOrigin = new URL(endpointUrl).origin;
   const authenticatedIdentity = issueAuthenticatedWitnessIdentity({
     witnessId: trustPolicy.witnessId, logId: trustPolicy.logId,

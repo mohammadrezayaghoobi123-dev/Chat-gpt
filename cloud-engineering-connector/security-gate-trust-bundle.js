@@ -10,9 +10,24 @@ function exactKeys(value, expected) {
   const wanted = [...expected].sort();
   return actual.length === wanted.length && actual.every((key, index) => key === wanted[index]);
 }
+function assertWellFormedUnicode(value) {
+  for (let index = 0; index < value.length; index += 1) {
+    const code = value.charCodeAt(index);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = value.charCodeAt(index + 1);
+      if (!(next >= 0xdc00 && next <= 0xdfff)) throw new TypeError("trust bundle contains malformed Unicode");
+      index += 1;
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      throw new TypeError("trust bundle contains malformed Unicode");
+    }
+  }
+}
 function canonicalJson(value) {
   if (value === null || typeof value === "boolean") return JSON.stringify(value);
-  if (typeof value === "string") return JSON.stringify(value);
+  if (typeof value === "string") {
+    assertWellFormedUnicode(value);
+    return JSON.stringify(value);
+  }
   if (typeof value === "number") {
     if (!Number.isSafeInteger(value)) throw new TypeError("trust bundle numbers must be safe integers");
     return JSON.stringify(value);
@@ -82,7 +97,7 @@ export async function validateTrustBundle(signedBundle, policy, { requirePreauth
     }
     const publicKey = decodeBase64Url(encodedKey, "public_key", 32);
     parsed[keyId] = Object.freeze({
-      keyId, algorithm, publicKey,
+      keyId, algorithm, publicKeyBase64Url: encodedKey,
       status,
       publicKeyDigest: await sha256(publicKey),
     });

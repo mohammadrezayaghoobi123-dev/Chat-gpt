@@ -208,3 +208,13 @@ Read-only GitHub connector observation performed after reconnecting the reposito
 - No other pull_request workflow run and no combined commit status were returned for that observed PR #693 head. Therefore Typecheck, tests, Build, npm audit, and SonarQube status are **not established** for it by this observation.
 - PR #683 remains open, Draft, and unmerged at `69021f3644aa2b1a2b8d60ab0bbc871c90904046`. Its recorded Cloud Engineering Connector CI run [49241525948](https://github.com/mohammadrezayaghoobi123-dev/Chat-gpt/actions/runs/49241525948) and Full History Secret Scan run [49241526165](https://github.com/mohammadrezayaghoobi123-dev/Chat-gpt/actions/runs/49241526165) succeeded on that exact head. Its SonarQube duplication gate remains failed at 6.1% against the 3% limit; exact duplicated-block locations remain unavailable.
 - This is a point-in-time observation, not a verification claim for any subsequent commit. Any new commit to PR #693 requires fresh exact-head checks. No merge, deployment, staging smoke, Main/Production mutation, or secret read was performed.
+
+## 17. Exact-head scan completion update (2026-12-14)
+
+This section supersedes only the in-progress scan status stated in Section 16; it does not change the recorded source inventory or establish broader CI.
+
+- Current PR #693 head rechecked: `e3cd2bdfd154ab4b7bf8441e4ab5c6fae4ec61a0`; base remains `69021f3644aa2b1a2b8d60ab0bbc871c90904046`.
+- Full History Secret Scan run [49292564988](https://github.com/mohammadrezayaghoobi123-dev/Chat-gpt/actions/runs/49292564988) completed with **success** on that exact head. The job `Gitleaks PR diff and all fetched refs` completed successfully, including PR change-range scan, merge-resolution diff scan, fetched refs/reachable history scan, and post-checkout step.
+- No other `pull_request` workflow run and no combined commit status were returned for this exact head. Typecheck, tests, Build, npm audit and SonarQube therefore remain **UNKNOWN / not evidenced** for this SHA.
+- PR #693 remains Draft/open/unmerged and documentation-only. No runtime source, migration, Worker binding, secret, Main/Production resource, or deployment was changed.
+- This update does not supersede PR #683's independent SonarQube blocker: 6.1% new-code duplication versus the 3% threshold, with exact duplicated-block locations still unavailable.

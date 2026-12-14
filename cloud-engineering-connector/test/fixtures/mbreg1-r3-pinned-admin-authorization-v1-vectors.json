@@ -1,0 +1,27 @@
+{
+  "schema": "mbreg1-r3-pinned-admin-authorization-v1",
+  "status": "test-vector-only",
+  "intent": {
+    "version": 1,
+    "protocol": "MBREG1",
+    "registry_id": "registry-a",
+    "trust_domain": "security-gate",
+    "policy_id": "admin-policy-v1",
+    "admin_key_id": "rotation-admin-1",
+    "old_root_key_id": "root-old",
+    "new_root_key_id": "root-new",
+    "activation_revision": 12,
+    "bundle_digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "rotation_statement_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "expected_previous_checkpoint_digest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+  },
+  "expected": {
+    "canonical_intent": "{\"activation_revision\":12,\"admin_key_id\":\"rotation-admin-1\",\"bundle_digest\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"expected_previous_checkpoint_digest\":\"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\",\"new_root_key_id\":\"root-new\",\"old_root_key_id\":\"root-old\",\"policy_id\":\"admin-policy-v1\",\"protocol\":\"MBREG1\",\"registry_id\":\"registry-a\",\"rotation_statement_digest\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"trust_domain\":\"security-gate\",\"version\":1}",
+    "request_id": "9f990eaa7ab3158bdddc90975a150f91583a4fc8568c695847f1f9608ceb697a"
+  },
+  "notes": [
+    "All key material and signatures are generated ephemerally by tests; this fixture contains no private key.",
+    "The request ID hashes only canonical intent and excludes the administrative signature to avoid circularity.",
+    "The fixture digests are deterministic placeholders for canonicalization tests, not proof that any real R2 statement or Witness checkpoint exists."
+  ]
+}

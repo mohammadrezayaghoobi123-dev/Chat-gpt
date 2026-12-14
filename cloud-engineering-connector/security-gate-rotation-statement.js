@@ -38,7 +38,10 @@ function canonicalJson(value) {
   if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
   if (typeof value === "object") {
     const keys = Object.keys(value).sort();
-    return `{${keys.map(key => `${JSON.stringify(key)}:${canonicalJson(value[key])}`).join(",")}}`;
+    return `{${keys.map(key => {
+      assertWellFormedUnicode(key);
+      return `${JSON.stringify(key)}:${canonicalJson(value[key])}`;
+    }).join(",")}}`;
   }
   throw new TypeError("rotation statement contains unsupported data");
 }
@@ -156,11 +159,12 @@ export async function parseSignedRotationStatementJson(raw, validatedBundle, { m
     byteLength = new TextEncoder().encode(text).length;
   } else if (raw instanceof Uint8Array) {
     byteLength = raw.byteLength;
+    if (byteLength > MAX_STATEMENT_BYTES) throw new TypeError("rotation statement JSON exceeds the configured byte limit");
     try { text = new TextDecoder("utf-8", { fatal: true }).decode(raw); }
     catch { throw new TypeError("rotation statement JSON is not valid UTF-8"); }
   } else {
     throw new TypeError("rotation statement JSON must be bytes or text");
   }
   if (byteLength > MAX_STATEMENT_BYTES) throw new TypeError("rotation statement JSON exceeds the configured byte limit");
-  return validateRotationStatement(parseStrictJson(text, maxDepth), validatedBundle);
+  return validateRotationStatement(parseStrictJson(text, maxDepth, "signed rotation statement"), validatedBundle);
 }

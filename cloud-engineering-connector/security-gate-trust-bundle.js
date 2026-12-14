@@ -236,3 +236,5 @@ export async function parseSignedTrustBundleJson(raw, policy, options = {}) {
   const parsed = parseStrictJson(text, maxDepth);
   return validateTrustBundle(parsed, policy, options);
 }
+
+// Untrusted raw JSON must enter through parseSignedTrustBundleJson before signature validation.

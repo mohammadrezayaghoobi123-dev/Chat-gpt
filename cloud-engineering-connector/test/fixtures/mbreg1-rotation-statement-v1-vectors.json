@@ -1,0 +1,19 @@
+{
+  "contract": "MBREG1-Rotation-Statement-v1",
+  "statement": {
+    "statement_id": "rotation-2026-001",
+    "version": 1,
+    "protocol": "MBREG1",
+    "registry_id": "registry-a",
+    "trust_domain": "security-gate",
+    "bundle_id": "mbreg1-test-bundle",
+    "bundle_version": 1,
+    "bundle_digest": "5c13845dc984e84c25b4bfe3b4860917cfa22b60aa1c864e543e629206ceb493",
+    "old_root_key_id": "root-old",
+    "new_root_key_id": "root-new"
+  },
+  "expected": {
+    "canonical_statement": "{\"bundle_digest\":\"5c13845dc984e84c25b4bfe3b4860917cfa22b60aa1c864e543e629206ceb493\",\"bundle_id\":\"mbreg1-test-bundle\",\"bundle_version\":1,\"new_root_key_id\":\"root-new\",\"old_root_key_id\":\"root-old\",\"protocol\":\"MBREG1\",\"registry_id\":\"registry-a\",\"statement_id\":\"rotation-2026-001\",\"trust_domain\":\"security-gate\",\"version\":1}",
+    "sha256": "6b165a102d7466b3a82be663141d354777e27449bb62124ba558636fdda2260d"
+  }
+}

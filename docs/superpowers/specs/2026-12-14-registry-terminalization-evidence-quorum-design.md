@@ -52,7 +52,7 @@ The verifier must be a distinct execution/security boundary from the Executor, S
 - emit a signed, bounded Terminal Attestation or a typed non-success result;
 - never convert missing, stale, unavailable, or contradictory evidence into success.
 
-A stateless Worker/service boundary with a separate deployment identity is the recommended isolation level. It does not need its own authoritative database. If implementation reuses an existing reviewer Worker, code and deployment review must prove that the reviewer is actually isolated from the Task state writer; a separate key alone is insufficient.
+Do not create a new stateful microservice or database by default. The preferred implementation is a stateless verifier module/route hosted by an already-existing Worker that is independently deployed from the Ledger state writer (the existing Platform Admission Signer Worker is the first candidate to assess). It must use a dedicated verifier issuer identity and key purpose, separate from that Worker's admission-grant signing keys, and must not gain Task/Directory/Registry mutation authority. This reuses an existing service boundary while keeping the verifier logically and cryptographically distinct. If no existing Worker can satisfy the isolation and read-only requirements, stop and present the service-boundary trade-off before adding a new deployment. Reusing the current Completion Reviewer alone is insufficient unless its runtime/process isolation from the Task state writer is demonstrated; a separate key alone is not enough.
 
 ### 3.2 Source independence
 

@@ -12,6 +12,7 @@ const INTENT_FIELDS = [
 const AUTHORIZATION_FIELDS = [...INTENT_FIELDS, "request_id"];
 const HEX_256 = /^[0-9a-f]{64}$/;
 const verifiedWitnessHeads = new WeakSet();
+const verifiedAdminRotationAuthorizations = new WeakSet();
 
 function exactKeys(value, expected) {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
@@ -97,6 +98,8 @@ export async function verifyWitnessHead(checkpoint, validatedBundle, verifyCheck
     throw new TypeError("Witness checkpoint revision and sequence must be non-negative safe integers");
   }
   const checkpointDigest = assertDigest(checkpointSnapshot.checkpointDigest, "Witness checkpoint digest");
+  const payloadDigest = assertDigest(checkpointSnapshot.payloadDigest, "Witness payload digest");
+  if (typeof checkpointSnapshot.rootKeyId !== "string" || !checkpointSnapshot.rootKeyId) throw new TypeError("Witness checkpoint rootKeyId is required");
   let verified = false;
   try { verified = await verifyCheckpoint(checkpointBytes, validatedBundle); }
   catch { throw new TypeError("Witness checkpoint verification failed"); }
@@ -108,10 +111,16 @@ export async function verifyWitnessHead(checkpoint, validatedBundle, verifyCheck
     revision: checkpointSnapshot.revision,
     sequence: checkpointSnapshot.sequence,
     checkpointDigest,
+    rootKeyId: checkpointSnapshot.rootKeyId,
+    payloadDigest,
   });
   verifiedWitnessHeads.add(head);
   return head;
 }
+
+export function isVerifiedWitnessHead(value) { return Boolean(value && verifiedWitnessHeads.has(value)); }
+
+export function isVerifiedAdminRotationAuthorization(value) { return Boolean(value && verifiedAdminRotationAuthorizations.has(value)); }
 
 export async function verifyAdminRotationAuthorization(
   signedRotationStatement, validatedBundle, trustedPolicy, verifiedWitnessHead, signedAuthorization
@@ -151,6 +160,9 @@ export async function verifyAdminRotationAuthorization(
       || verifiedWitnessHead.registryId !== validatedBundle.registryId
       || verifiedWitnessHead.trustDomain !== validatedBundle.trustDomain) {
     throw new TypeError("verified Witness head scope does not match the validated bundle");
+  }
+  if (rotation.oldRootKeyId !== verifiedWitnessHead.rootKeyId) {
+    throw new TypeError("R2 old root key does not match the active Witness checkpoint root key");
   }
   const currentRevision = verifiedWitnessHead.revision;
   const previousDigest = assertDigest(verifiedWitnessHead.checkpointDigest, "expected previous checkpoint digest");
@@ -194,7 +206,7 @@ export async function verifyAdminRotationAuthorization(
   );
   if (!valid) throw new TypeError("administrative authorization signature verification failed");
   const authorizationDigest = await sha256Hex(concatBytes(canonicalAuthorization, new Uint8Array([0]), signature));
-  return Object.freeze({
+  const result = Object.freeze({
     requestId,
     policyId: policySnapshot.policyId,
     adminKeyId: policySnapshot.adminKeyId,
@@ -208,6 +220,8 @@ export async function verifyAdminRotationAuthorization(
     canonicalIntent: new TextDecoder().decode(canonicalIntent),
     canonicalAuthorization: new TextDecoder().decode(canonicalAuthorization),
   });
+  verifiedAdminRotationAuthorizations.add(result);
+  return result;
 }
 
 export async function parseAdminRotationAuthorizationJson(

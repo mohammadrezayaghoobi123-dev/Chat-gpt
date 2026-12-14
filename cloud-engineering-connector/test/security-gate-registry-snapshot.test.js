@@ -81,7 +81,7 @@ async function r4Context({ activated = false, noRotation = false } = {}) {
   };
   const bundleBytes = new TextEncoder().encode(canonical(bundle));
   const bundleSignature = sign(null, Buffer.concat([
-    Buffer.from("MBREG1-TRUST-BUNDLE-v1\\0"), Buffer.from(bundleBytes),
+    Buffer.from("MBREG1-TRUST-BUNDLE-v1\0"), Buffer.from(bundleBytes),
   ]), signer.privateKey);
   const policy = {
     protocol: "MBREG1", registryId: "registry-a", trustDomain: "security-gate",
@@ -126,7 +126,7 @@ function signV2Snapshot(revision, rootKeyId, rootPrivateKey) {
   };
   const bytes = new TextEncoder().encode(canonical(payload));
   const signature = sign(null, Buffer.concat([
-    Buffer.from("MB-SECURITY-GATE-REGISTRY-SNAPSHOT-V2\\0"), Buffer.from(bytes),
+    Buffer.from("MB-SECURITY-GATE-REGISTRY-SNAPSHOT-V2\0"), Buffer.from(bytes),
   ]), rootPrivateKey);
   return `mbreg1.${revision}.${encode(bytes)}.${encode(signature)}`;
 }

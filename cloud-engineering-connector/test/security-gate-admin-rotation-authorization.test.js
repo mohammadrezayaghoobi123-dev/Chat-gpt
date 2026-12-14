@@ -4,7 +4,7 @@ import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { validateTrustBundle } from "../security-gate-trust-bundle.js";
 import { validateRotationStatement } from "../security-gate-rotation-statement.js";
-import { deriveRotationRequestId, parseAdminRotationAuthorizationJson, verifyAdminRotationAuthorization, verifyWitnessHead } from "../security-gate-admin-rotation-authorization.js";
+import { deriveRotationRequestId, parseAdminRotationAuthorizationJson, verifyAdminRotationAuthorization, verifyWitnessHead, isVerifiedAdminRotationAuthorization } from "../security-gate-admin-rotation-authorization.js";
 
 const fixture = JSON.parse(readFileSync(new URL("./fixtures/mbreg1-r3-pinned-admin-authorization-v1-vectors.json", import.meta.url), "utf8"));
 const r2Fixture = JSON.parse(readFileSync(new URL("./fixtures/mbreg1-rotation-statement-v1-vectors.json", import.meta.url), "utf8"));
@@ -59,7 +59,7 @@ async function context() {
     publicKeyBytes: admin.publicRaw, protocol: "MBREG1", registryId: "registry-a",
     trustDomain: "security-gate", enabled: true, revoked: false,
   };
-  const rawWitness = { protocol: "MBREG1", registryId: "registry-a", trustDomain: "security-gate", revision: 10, sequence: 10, checkpointDigest: "c".repeat(64), testSignatureValid: true };
+  const rawWitness = { protocol: "MBREG1", registryId: "registry-a", trustDomain: "security-gate", revision: 10, sequence: 10, checkpointDigest: "c".repeat(64), rootKeyId: "root-old", payloadDigest: "d".repeat(64), testSignatureValid: true };
   const witness = await verifyWitnessHead(rawWitness, validated, async bytes => JSON.parse(new TextDecoder().decode(bytes)).testSignatureValid === true);
   const rotation = await validateRotationStatement(signedStatement, validated);
   const intent = {
@@ -114,6 +114,8 @@ test("accepts pinned admin signature and returns proof only", async () => {
   assert.equal(result.adminKeyId, "rotation-admin-1");
   assert.equal(result.authorizationDigest.length, 64);
   assert.ok(Object.isFrozen(result));
+  assert.equal(isVerifiedAdminRotationAuthorization(result), true);
+  assert.equal(isVerifiedAdminRotationAuthorization({ ...result }), false);
 });
 
 test("rejects invalid administrative signature", async () => {
@@ -162,6 +164,15 @@ test("request ID is deterministic and changes with intent", async () => {
   ctx.signedAuthorization.signature = encode(sign(null, Buffer.from("signature-not-bound-into-request-id"), ctx.admin.privateKey));
   assert.notEqual(originalSignature, ctx.signedAuthorization.signature);
   assert.equal(first, await deriveRotationRequestId(ctx.intent));
+});
+
+test("rejects old-root mismatch with verified Witness head", async () => {
+  const ctx = await context();
+  const raw = { protocol: "MBREG1", registryId: "registry-a", trustDomain: "security-gate", revision: 10, sequence: 10, checkpointDigest: "c".repeat(64), rootKeyId: "different-root", payloadDigest: "d".repeat(64), testSignatureValid: true };
+  const mismatched = await verifyWitnessHead(raw, ctx.validated, async bytes => JSON.parse(new TextDecoder().decode(bytes)).testSignatureValid === true);
+  await assert.rejects(verifyAdminRotationAuthorization(
+    ctx.signedStatement, ctx.validated, ctx.policy, mismatched, ctx.signedAuthorization
+  ), /active Witness checkpoint root key/);
 });
 
 test("rejects unbranded Witness head objects", async () => {

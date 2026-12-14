@@ -4603,41 +4603,29 @@ export class OrchestratorLedger extends DurableObject {
     if (!existing) {
       let claimAssertion;
       let verifiedClaimAssertion;
+      const claimAssertionClaims = {
+        subject: "orchestrator-ledger",
+        operation: "claimRegistryOperationOutbox",
+        tenantId, projectId, taskId,
+        operationId: discovery.operationId,
+        outboxId: discovery.outboxId,
+        attemptNumber: discovery.attemptNumber,
+        environment,
+        claimRequestId,
+        requestDigest: discovery.requestDigest,
+        leaseMs,
+        nowMs: trustedNowMs,
+      };
       try {
         claimAssertion = await createAgentWorkerAssertion(
           this.env?.LEDGER_WORKER_ASSERTION_KEYS,
           this.env?.LEDGER_WORKER_ASSERTION_ACTIVE_KID,
-          {
-            subject: "orchestrator-ledger",
-            operation: "claimRegistryOperationOutbox",
-            tenantId, projectId, taskId,
-            operationId: discovery.operationId,
-            outboxId: discovery.outboxId,
-            attemptNumber: discovery.attemptNumber,
-            environment,
-            claimRequestId,
-            requestDigest: discovery.requestDigest,
-            leaseMs,
-            nowMs: trustedNowMs,
-          },
+          claimAssertionClaims,
         );
         verifiedClaimAssertion = await verifyWorkerAssertion(
           this.env?.LEDGER_WORKER_ASSERTION_KEYS,
           claimAssertion,
-          {
-            subject: "orchestrator-ledger",
-            role: "agent",
-            operation: "claimRegistryOperationOutbox",
-            tenantId, projectId, taskId,
-            operationId: discovery.operationId,
-            outboxId: discovery.outboxId,
-            attemptNumber: discovery.attemptNumber,
-            environment,
-            claimRequestId,
-            requestDigest: discovery.requestDigest,
-            leaseMs,
-            nowMs: trustedNowMs,
-          },
+          { ...claimAssertionClaims, role: "agent" },
         );
       } catch {
         return { registryRequired: true, claimed: false, reason: "REGISTRY_CLAIM_ASSERTION_UNAVAILABLE" };

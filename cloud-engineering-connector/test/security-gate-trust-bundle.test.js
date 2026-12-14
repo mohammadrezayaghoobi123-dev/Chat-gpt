@@ -29,6 +29,7 @@ function policy(overrides = {}) {
 test("shared fixture canonical bytes and digest match literal values", async () => {
   const result = await validateTrustBundle(signed(), policy(), {requirePreauthorizedKeyId:"root-new"});
   assert.equal(result.digest, fixture.expected.sha256);
+  assert.equal(result.canonicalBundle, fixture.expected.canonical_bundle);
   assert.equal(result.digest, "5c13845dc984e84c25b4bfe3b4860917cfa22b60aa1c864e543e629206ceb493");
 });
 

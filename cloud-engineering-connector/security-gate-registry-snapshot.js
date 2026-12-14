@@ -192,15 +192,23 @@ export function createAuthenticatedRegistryVerifier({
   if (witnessTransaction) {
     if (typeof witnessTransaction !== "object" ||
         typeof witnessTransaction.createCandidate !== "function" ||
-        typeof witnessTransaction.rootKeyId !== "string" || !witnessTransaction.rootKeyId ||
+        typeof witnessPolicy.rootKeyId !== "string" || !witnessTransaction.rootKeyId ||
         witnessTransaction.rootKeyId.trim() !== witnessTransaction.rootKeyId ||
-        typeof witnessTransaction.policyId !== "string" || !witnessTransaction.policyId ||
+        typeof witnessPolicy.policyId !== "string" || !witnessTransaction.policyId ||
         witnessTransaction.policyId.trim() !== witnessTransaction.policyId ||
-        !witnessTransaction.witness || typeof witnessTransaction.witness.compareAndAdvance !== "function" ||
-        !witnessTransaction.journal || typeof witnessTransaction.verifyCheckpoint !== "function") {
+        !witnessPolicy.witness || typeof witnessTransaction.witness.compareAndAdvance !== "function" ||
+        !witnessPolicy.journal || typeof witnessPolicy.verifyCheckpoint !== "function") {
       throw new TypeError("witnessTransaction requires trusted rootKeyId, policyId, createCandidate, witness, journal and verifyCheckpoint.");
     }
   }
+  const witnessPolicy = witnessTransaction ? Object.freeze({
+    rootKeyId: witnessTransaction.rootKeyId,
+    policyId: witnessTransaction.policyId,
+    createCandidate: witnessTransaction.createCandidate,
+    witness: witnessTransaction.witness,
+    journal: witnessTransaction.journal,
+    verifyCheckpoint: witnessTransaction.verifyCheckpoint,
+  }) : null;
   if (!Number.isSafeInteger(maxSnapshotAgeSeconds) || maxSnapshotAgeSeconds < 1) {
     throw new TypeError("maximum snapshot age must be a positive safe integer.");
   }
@@ -266,8 +274,8 @@ export function createAuthenticatedRegistryVerifier({
 
     const digestBytes = new Uint8Array(await subtle.digest("SHA-256", payloadBytes));
     const payloadDigest = Array.from(digestBytes, byte => byte.toString(16).padStart(2, "0")).join("");
-    if (witnessTransaction) {
-      const candidateInput = await witnessTransaction.createCandidate(Object.freeze({
+    if (witnessPolicy) {
+      const candidateInput = await witnessPolicy.createCandidate(Object.freeze({
         protocol: "MBREG1",
         registryId,
         trustDomain,

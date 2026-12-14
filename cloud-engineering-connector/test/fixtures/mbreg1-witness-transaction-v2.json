@@ -1,7 +1,7 @@
 {
   "protocol": "MBREG1-WITNESS-TRANSACTION",
   "fixtureVersion": 2,
-  "status": "PARTIALLY_CONSUMED_BY_A_AND_B_6_EXECUTABLE_6_DEFERRED",
+  "status": "PARTIALLY_CONSUMED_BY_A_AND_B_7_EXECUTABLE_5_DEFERRED",
   "normativeNotes": [
     "The monotonic partition key is protocol + registry_id + trust_domain only.",
     "root_key_id and policy_id are authenticated checkpoint attributes, not partition-key dimensions.",

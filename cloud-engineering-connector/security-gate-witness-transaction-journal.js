@@ -1,9 +1,11 @@
 /**
  * Durable Object storage-backed MBREG1 transaction journal.
  *
- * The supplied storage must be a Durable Object storage instance supporting
- * atomic storage.transaction(). This is a journal adapter, not an independent
- * anti-rollback witness or a substitute for separate administrative control.
+ * Uses transactionSync plus synchronous KV methods for SQLite-backed Durable
+ * Objects (the recommended new namespace type), with an async transaction()
+ * fallback for legacy KV-backed Durable Objects. This is a journal adapter,
+ * not an independent anti-rollback witness or a substitute for separate
+ * administrative control.
  */
 const DIGEST = /^[0-9a-f]{64}$/;
 const CANDIDATE_FIELDS = [
@@ -55,10 +57,6 @@ function validateCandidate(candidate, trustedScope) {
   return Object.freeze(Object.fromEntries(CANDIDATE_FIELDS.map(field => [field, candidate[field]])));
 }
 
-function serializeCandidate(candidate) {
-  return JSON.stringify(candidate);
-}
-
 function transactionKey(candidate) {
   return [
     "mbreg1-witness-transaction-v1",
@@ -90,79 +88,106 @@ function snapshot(record) {
   });
 }
 
+function applyOperation(record, candidate, candidateJson, operationName, checkpointInput) {
+  if (!record) {
+    if (operationName !== "begin") {
+      throw new Error("transaction must be created with begin() before transition.");
+    }
+    return {
+      write: true,
+      record: {
+        version: 1,
+        requestId: candidate.requestId,
+        candidateJson,
+        state: "NEW",
+        checkpoint: null,
+      },
+    };
+  }
+  if (record.version !== 1 || record.requestId !== candidate.requestId ||
+      record.candidateJson !== candidateJson) {
+    throw new Error("requestId is already bound to a different candidate.");
+  }
+  if (operationName === "begin") return { write: false, record };
+
+  if (record.state === "BOTH_COMMITTED") {
+    if (operationName === "markBothCommitted" &&
+        !sameCheckpoint(record.checkpoint, normalizeCheckpoint(checkpointInput))) {
+      throw new Error("BOTH_COMMITTED transaction already has a different checkpoint.");
+    }
+    if (operationName === "markPrimaryCommitted" || operationName === "markWitnessPending" ||
+        operationName === "markBothCommitted") {
+      return { write: false, record };
+    }
+    throw new TypeError("unknown journal operation.");
+  }
+
+  if (operationName === "markPrimaryCommitted") {
+    if (record.state !== "NEW" &&
+        record.state !== "PRIMARY_COMMITTED_WITNESS_PENDING") {
+      throw new Error("invalid primary-commit journal state.");
+    }
+    return {
+      write: true,
+      record: { ...record, state: "PRIMARY_COMMITTED_WITNESS_PENDING" },
+    };
+  }
+  if (operationName === "markWitnessPending") {
+    if (record.state !== "PRIMARY_COMMITTED_WITNESS_PENDING") {
+      throw new Error("witness pending requires a recorded primary commit.");
+    }
+    return { write: false, record };
+  }
+  if (operationName === "markBothCommitted") {
+    if (record.state !== "PRIMARY_COMMITTED_WITNESS_PENDING") {
+      throw new Error("witness finalization requires a recorded primary commit.");
+    }
+    return {
+      write: true,
+      record: {
+        ...record,
+        state: "BOTH_COMMITTED",
+        checkpoint: normalizeCheckpoint(checkpointInput),
+      },
+    };
+  }
+  throw new TypeError("unknown journal operation.");
+}
+
 export function createDurableObjectWitnessTransactionJournal(storage, inputScope) {
-  if (!storage || typeof storage.transaction !== "function") {
-    throw new TypeError("storage.transaction() is required for a durable witness journal.");
+  const hasSyncTransaction = storage &&
+    typeof storage.transactionSync === "function" &&
+    typeof storage.get === "function" &&
+    typeof storage.put === "function";
+  const hasAsyncTransaction = storage && typeof storage.transaction === "function";
+  if (!hasSyncTransaction && !hasAsyncTransaction) {
+    throw new TypeError("SQLite Durable Object transactionSync() or legacy storage.transaction() is required.");
   }
   const trustedScope = validateScope(inputScope);
 
-  async function withRecord(candidateInput, operationName, checkpointInput) {
+  function withRecord(candidateInput, operationName, checkpointInput) {
     const candidate = validateCandidate(candidateInput, trustedScope);
-    const candidateJson = serializeCandidate(candidate);
+    const candidateJson = JSON.stringify(candidate);
     const key = transactionKey(candidate);
+
+    if (hasSyncTransaction) {
+      return storage.transactionSync(() => {
+        const record = storage.get(key);
+        const result = applyOperation(record, candidate, candidateJson, operationName, checkpointInput);
+        if (result.write) storage.put(key, result.record);
+        return snapshot(result.record);
+      });
+    }
+
     return storage.transaction(async transaction => {
       if (!transaction || typeof transaction.get !== "function" ||
           typeof transaction.put !== "function") {
         throw new TypeError("Durable Object transaction must implement get() and put().");
       }
       const record = await transaction.get(key);
-      if (!record) {
-        if (operationName !== "begin") {
-          throw new Error("transaction must be created with begin() before transition.");
-        }
-        const created = {
-          version: 1,
-          requestId: candidate.requestId,
-          candidateJson,
-          state: "NEW",
-          checkpoint: null,
-        };
-        await transaction.put(key, created);
-        return snapshot(created);
-      }
-      if (record.version !== 1 || record.requestId !== candidate.requestId ||
-          record.candidateJson !== candidateJson) {
-        throw new Error("requestId is already bound to a different candidate.");
-      }
-
-      if (operationName === "begin") return snapshot(record);
-      if (record.state === "BOTH_COMMITTED") {
-        if (operationName === "markBothCommitted") {
-          const requested = normalizeCheckpoint(checkpointInput);
-          if (!sameCheckpoint(record.checkpoint, requested)) {
-            throw new Error("BOTH_COMMITTED transaction already has a different checkpoint.");
-          }
-        }
-        if (operationName === "markPrimaryCommitted" || operationName === "markWitnessPending") {
-          return snapshot(record);
-        }
-        return snapshot(record);
-      }
-      if (operationName === "markPrimaryCommitted") {
-        if (record.state !== "NEW" &&
-            record.state !== "PRIMARY_COMMITTED_WITNESS_PENDING") {
-          throw new Error("invalid primary-commit journal state.");
-        }
-        const updated = { ...record, state: "PRIMARY_COMMITTED_WITNESS_PENDING" };
-        await transaction.put(key, updated);
-        return snapshot(updated);
-      }
-      if (operationName === "markWitnessPending") {
-        if (record.state !== "PRIMARY_COMMITTED_WITNESS_PENDING") {
-          throw new Error("witness pending requires a recorded primary commit.");
-        }
-        return snapshot(record);
-      }
-      if (operationName === "markBothCommitted") {
-        if (record.state !== "PRIMARY_COMMITTED_WITNESS_PENDING") {
-          throw new Error("witness finalization requires a recorded primary commit.");
-        }
-        const checkpoint = normalizeCheckpoint(checkpointInput);
-        const updated = { ...record, state: "BOTH_COMMITTED", checkpoint };
-        await transaction.put(key, updated);
-        return snapshot(updated);
-      }
-      throw new TypeError("unknown journal operation.");
+      const result = applyOperation(record, candidate, candidateJson, operationName, checkpointInput);
+      if (result.write) await transaction.put(key, result.record);
+      return snapshot(result.record);
     });
   }
 

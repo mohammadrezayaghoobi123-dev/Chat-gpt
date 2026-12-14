@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { readFileSync } from "node:fs";
 import {
-  issueAuthenticatedWitnessIdentity,
+  fetchWitnessProof,
   verifyWitnessProof,
   WITNESS_CHECKPOINT_DOMAIN,
 } from "../security-gate-witness-protocol.js";
@@ -78,7 +78,7 @@ function context() {
   const trustPolicy = {
     protocol: "MBREG1", protocolVersion: 1, registryId: "registry-a",
     trustDomain: "security-gate", witnessId: "witness-prod-a", logId: "mbreg1-log-a",
-    serviceSpkiSha256: "b".repeat(64),
+    endpointUrl: "https://witness.example.test/v1/proof",
     signingKeys: {
       "witness-signing-1": {
         keyId: "witness-signing-1", publicKey, status: "ACTIVE",
@@ -87,19 +87,23 @@ function context() {
     },
     maxCheckpointAgeSeconds: 120, maxFutureSkewSeconds: 10,
   };
-  const authenticatedIdentity = issueAuthenticatedWitnessIdentity({
-    witnessId: trustPolicy.witnessId, logId: trustPolicy.logId,
-    registryId: trustPolicy.registryId, trustDomain: trustPolicy.trustDomain,
-    peerSpkiSha256: trustPolicy.serviceSpkiSha256,
-  });
-  return { now, envelope, anchorRecord, trustPolicy, authenticatedIdentity, privateKey: pair.privateKey };
+  return { now, envelope, anchorRecord, trustPolicy, privateKey: pair.privateKey };
 }
 
-function verify(contextValue, envelope, anchor) {
-  return verifyWitnessProof(envelope, contextValue.trustPolicy, anchor, {
-    authenticatedIdentity: contextValue.authenticatedIdentity,
-    now: contextValue.now,
+async function verify(contextValue, envelope, anchor) {
+  const previousFetch = globalThis.fetch;
+  globalThis.fetch = async url => ({
+    ok: true, url, headers: { get: () => "application/json" },
+    text: async () => canonical(envelope),
   });
+  try {
+    const fetched = await fetchWitnessProof(contextValue.trustPolicy.endpointUrl, contextValue.trustPolicy);
+    return await verifyWitnessProof(fetched.envelope, contextValue.trustPolicy, anchor, {
+      authenticatedIdentity: fetched.authenticatedIdentity, now: contextValue.now,
+    });
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
 }
 
 test("accepts authenticated signed checkpoint and atomically advances external anchor", async () => {

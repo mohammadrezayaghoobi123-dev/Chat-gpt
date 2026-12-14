@@ -23,10 +23,8 @@ export class WitnessProtocolError extends Error {
   }
 }
 
-export function issueAuthenticatedWitnessIdentity({
-  witnessId, logId, registryId, trustDomain, peerSpkiSha256,
-}) {
-  const identity = Object.freeze({ witnessId, logId, registryId, trustDomain, peerSpkiSha256 });
+function issueAuthenticatedWitnessIdentity({ witnessId, logId, registryId, trustDomain, endpointOrigin }) {
+  const identity = Object.freeze({ witnessId, logId, registryId, trustDomain, endpointOrigin });
   authenticatedIdentities.add(identity);
   return identity;
 }
@@ -228,8 +226,62 @@ function validatePolicy(policy) {
       !Number.isSafeInteger(policy.maxFutureSkewSeconds) || policy.maxFutureSkewSeconds < 0) {
     fail("TRUST_POLICY_INVALID", "Witness trust policy is malformed");
   }
-  fromHex(policy.serviceSpkiSha256, "service SPKI fingerprint");
+  if (typeof policy.endpointUrl !== "string" || !policy.endpointUrl) {
+    fail("TRUST_POLICY_INVALID", "an exact HTTPS Witness endpoint URL must be pinned");
+  }
+  let endpoint;
+  try { endpoint = new URL(policy.endpointUrl); } catch { fail("TRUST_POLICY_INVALID", "pinned Witness endpoint URL is invalid"); }
+  if (endpoint.protocol !== "https:" || endpoint.username || endpoint.password ||
+      endpoint.search || endpoint.hash || endpoint.href !== policy.endpointUrl) {
+    fail("TRUST_POLICY_INVALID", "Witness endpoint must be a canonical HTTPS URL without credentials, query or fragment");
+  }
   return scope;
+}
+
+
+export async function fetchWitnessProof(endpointUrl, trustPolicy) {
+  validatePolicy(trustPolicy);
+  if (endpointUrl !== trustPolicy.endpointUrl) {
+    fail("WITNESS_IDENTITY_MISMATCH", "requested Witness endpoint differs from the pinned endpoint URL");
+  }
+  if (typeof globalThis.fetch !== "function") fail("WITNESS_TRANSPORT_UNAVAILABLE", "HTTPS fetch is unavailable");
+  let response;
+  try {
+    response = await globalThis.fetch(endpointUrl, {
+      method: "GET", redirect: "error", cache: "no-store",
+      credentials: "omit", headers: { accept: "application/json" },
+    });
+  } catch {
+    fail("WITNESS_TRANSPORT_UNAVAILABLE", "pinned Witness HTTPS request failed");
+  }
+  if (!response || response.ok !== true || response.url !== endpointUrl) {
+    fail("WITNESS_TRANSPORT_UNAVAILABLE", "Witness endpoint returned an error or changed URL");
+  }
+  const contentType = response.headers?.get?.("content-type") || "";
+  if (!/^application\\/json(?:\\s*;|$)/i.test(contentType)) {
+    fail("WITNESS_TRANSPORT_INVALID", "Witness endpoint did not return application/json");
+  }
+  let raw;
+  try { raw = await response.text(); } catch {
+    fail("WITNESS_TRANSPORT_INVALID", "Witness response body could not be read");
+  }
+  if (typeof raw !== "string" || utf8(raw).byteLength > 256 * 1024) {
+    fail("WITNESS_TRANSPORT_INVALID", "Witness response exceeds the transport size bound");
+  }
+  let envelope;
+  try { envelope = JSON.parse(raw); } catch {
+    fail("WITNESS_TRANSPORT_INVALID", "Witness response is not valid JSON");
+  }
+  if (canonicalJson(envelope) !== raw) {
+    fail("WITNESS_TRANSPORT_INVALID", "Witness response is not canonical JSON or contains duplicate members");
+  }
+  const endpointOrigin = new URL(endpointUrl).origin;
+  const authenticatedIdentity = issueAuthenticatedWitnessIdentity({
+    witnessId: trustPolicy.witnessId, logId: trustPolicy.logId,
+    registryId: trustPolicy.registryId, trustDomain: trustPolicy.trustDomain,
+    endpointOrigin,
+  });
+  return Object.freeze({ envelope, authenticatedIdentity });
 }
 
 export async function verifyWitnessProof(envelope, trustPolicy, anchorStore, {
@@ -245,7 +297,7 @@ export async function verifyWitnessProof(envelope, trustPolicy, anchorStore, {
       authenticatedIdentity.logId !== scope[4] ||
       authenticatedIdentity.registryId !== scope[1] ||
       authenticatedIdentity.trustDomain !== scope[2] ||
-      authenticatedIdentity.peerSpkiSha256 !== trustPolicy.serviceSpkiSha256) {
+      authenticatedIdentity.endpointOrigin !== new URL(trustPolicy.endpointUrl).origin) {
     fail("WITNESS_IDENTITY_MISMATCH", "Witness TLS identity is not authenticated for the pinned scope");
   }
   if (!exactKeys(envelope, ENVELOPE_FIELDS)) fail("ENVELOPE_SCHEMA_INVALID", "Witness proof envelope has missing or unknown fields");

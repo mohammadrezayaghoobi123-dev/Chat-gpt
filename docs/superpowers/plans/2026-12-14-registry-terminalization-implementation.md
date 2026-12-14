@@ -218,3 +218,10 @@ This section supersedes only the in-progress scan status stated in Section 16; i
 - No other `pull_request` workflow run and no combined commit status were returned for this exact head. Typecheck, tests, Build, npm audit and SonarQube therefore remain **UNKNOWN / not evidenced** for this SHA.
 - PR #693 remains Draft/open/unmerged and documentation-only. No runtime source, migration, Worker binding, secret, Main/Production resource, or deployment was changed.
 - This update does not supersede PR #683's independent SonarQube blocker: 6.1% new-code duplication versus the 3% threshold, with exact duplicated-block locations still unavailable.
+
+## 18. Follow-up exact-head scan completion (2026-12-14)
+
+- PR #693 exact head `198de351c8a0bdc52c49812be60b63d06e7bb832` was rechecked after Section 17.
+- Full History Secret Scan run [49293290536](https://github.com/mohammadrezayaghoobi123-dev/Chat-gpt/actions/runs/49293290536) completed with **success** on that exact head.
+- The result is limited to the full-history secret scan. No other `pull_request` workflow run and no combined status were returned for that SHA; Typecheck, tests, Build, npm audit and SonarQube remain UNKNOWN / not evidenced.
+- This documentation update itself advances the PR head and therefore requires a fresh exact-head secret scan before the new head can be called scanned.

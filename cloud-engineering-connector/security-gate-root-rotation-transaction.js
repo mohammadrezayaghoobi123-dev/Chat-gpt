@@ -296,6 +296,9 @@ const verifiedActivationSchedules = new WeakSet();
  */
 /** TEST-ONLY legacy Boolean adapter; production must use the proof-based entry point. */
 export async function reconstructVerifiedActivationScheduleTestOnly(validatedBundle, witnessHistoryProvider) {
+  if (globalThis.process?.env?.MBREG1_ALLOW_LEGACY_BOOLEAN_TEST_ADAPTER !== "1") {
+    throw new Error("legacy Boolean Witness adapter is disabled outside explicit test mode.");
+  }
   if (!isValidatedTrustBundle(validatedBundle)) {
     throw new TypeError("a validator-issued Trust Bundle is required");
   }

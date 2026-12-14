@@ -327,6 +327,9 @@ export async function reconstructVerifiedActivationSchedule(validatedBundle, wit
   const current = await verifyWitnessHead(currentHead, validatedBundle, verifyCompleteHistory);
   if (!isVerifiedWitnessHead(current)) throw new Error("current Witness head did not pass cryptographic verification.");
   if (latestRotationEvent === null) {
+    if (current.eventType === "ROOT_KEY_ROTATED") {
+      throw new Error("current Witness head is a rotation event but provider reported no active rotation history.");
+    }
     const active = validatedBundle.keys[current.rootKeyId];
     if (!active || active.status !== "ACTIVE") {
       throw new Error("current Witness root key is not ACTIVE in the validated Trust Bundle.");
@@ -340,7 +343,9 @@ export async function reconstructVerifiedActivationSchedule(validatedBundle, wit
   }
   if (!rotation.requestId || !rotation.nextRootKeyId ||
       !Number.isSafeInteger(rotation.activationRevision) ||
-      rotation.sequence > current.sequence || rotation.revision > current.revision) {
+      rotation.sequence > current.sequence || rotation.revision > current.revision ||
+      (rotation.sequence === current.sequence && rotation.checkpointDigest !== current.checkpointDigest) ||
+      (current.eventType === "ROOT_KEY_ROTATED" && current.requestId !== rotation.requestId)) {
     throw new Error("latest rotation event is stale or incomplete relative to current Witness head.");
   }
   const expectedActiveRoot = current.revision < rotation.activationRevision

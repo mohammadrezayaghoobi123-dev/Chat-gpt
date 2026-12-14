@@ -18,6 +18,29 @@ const candidate = Object.freeze({
 });
 const checkpoint = { sequence: 7, digest: "c".repeat(64) };
 
+
+class FakeSQLiteDurableObjectStorage {
+  constructor() { this.data = new Map(); }
+  transactionSync(callback) {
+    const original = this.data;
+    const staged = new Map(original);
+    this.data = staged;
+    try {
+      return callback();
+    } catch (error) {
+      this.data = original;
+      throw error;
+    }
+  }
+  get(key) {
+    const value = this.data.get(key);
+    return value === undefined ? undefined : JSON.parse(JSON.stringify(value));
+  }
+  put(key, value) {
+    this.data.set(key, JSON.parse(JSON.stringify(value)));
+  }
+}
+
 class FakeDurableObjectStorage {
   constructor() { this.data = new Map(); }
   async transaction(callback) {
@@ -176,4 +199,15 @@ test("rejects witness-pending transition before primary commit", async () => {
   const journal = createDurableObjectWitnessTransactionJournal(new FakeDurableObjectStorage(), scope);
   await journal.begin(candidate);
   await assert.rejects(journal.markWitnessPending(candidate), /recorded primary commit/);
+});
+
+
+test("uses transactionSync and synchronous KV methods for SQLite-backed Durable Objects", async () => {
+  const storage = new FakeSQLiteDurableObjectStorage();
+  const journal = createDurableObjectWitnessTransactionJournal(storage, scope);
+  assert.equal((await journal.begin(candidate)).state, "NEW");
+  assert.equal((await journal.markPrimaryCommitted(candidate)).state, "PRIMARY_COMMITTED_WITNESS_PENDING");
+  const finalized = await journal.markBothCommitted(candidate, checkpoint);
+  assert.equal(finalized.state, "BOTH_COMMITTED");
+  assert.deepEqual((await createDurableObjectWitnessTransactionJournal(storage, scope).begin(candidate)), finalized);
 });

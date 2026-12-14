@@ -133,7 +133,15 @@ test("request ID is deterministic and changes with intent", async () => {
   assert.notEqual(first, await deriveRotationRequestId({ ...ctx.intent, activation_revision: 13 }));
 });
 
-test("rejects boolean authorization version", async () => {\n  const ctx = await context();\n  ctx.signedAuthorization.authorization.version = true;\n  await assert.rejects(verifyAdminRotationAuthorization(\n    ctx.signedStatement, ctx.validated, ctx.policy, ctx.witness, ctx.signedAuthorization\n  ), /fields do not match/);\n});\n\ntest("raw JSON boundary rejects duplicate members", async () => {
+test("rejects boolean authorization version", async () => {
+  const ctx = await context();
+  ctx.signedAuthorization.authorization.version = true;
+  await assert.rejects(verifyAdminRotationAuthorization(
+    ctx.signedStatement, ctx.validated, ctx.policy, ctx.witness, ctx.signedAuthorization
+  ), /fields do not match/);
+});
+
+test("raw JSON boundary rejects duplicate members", async () => {
   const ctx = await context();
   await assert.rejects(parseAdminRotationAuthorizationJson(
     '{"authorization":{},"authorization":{},"signature":"x"}',

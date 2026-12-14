@@ -165,7 +165,7 @@ export function createDurableObjectWitnessTransactionJournal(storage, inputScope
   }
   const trustedScope = validateScope(inputScope);
 
-  function withRecord(candidateInput, operationName, checkpointInput) {
+  async function withRecord(candidateInput, operationName, checkpointInput) {
     const candidate = validateCandidate(candidateInput, trustedScope);
     const candidateJson = JSON.stringify(candidate);
     const key = transactionKey(candidate);

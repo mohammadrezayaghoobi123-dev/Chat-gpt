@@ -95,7 +95,7 @@ test("snapshots the pinned admin key before asynchronous verification", async ()
 
 test("snapshots Witness checkpoint bytes before asynchronous verification", async () => {
   const ctx = await context();
-  const raw = { protocol: "MBREG1", registryId: "registry-a", trustDomain: "security-gate", revision: 10, sequence: 10, checkpointDigest: "c".repeat(64), testSignatureValid: true };
+  const raw = { protocol: "MBREG1", registryId: "registry-a", trustDomain: "security-gate", revision: 10, sequence: 10, checkpointDigest: "c".repeat(64), rootKeyId: "root-old", payloadDigest: "d".repeat(64), testSignatureValid: true };
   const headPromise = verifyWitnessHead(raw, ctx.validated, async bytes => {
     raw.revision = 99;
     return JSON.parse(new TextDecoder().decode(bytes)).revision === 10;

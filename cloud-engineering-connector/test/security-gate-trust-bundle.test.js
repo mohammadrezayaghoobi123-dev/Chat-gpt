@@ -35,6 +35,7 @@ test("shared fixture canonical bytes and digest match literal values", async () 
 test("accepts signed bundle and returns immutable preauthorized key", async () => {
   const result = await validateTrustBundle(signed(), policy(), {requirePreauthorizedKeyId:"root-new"});
   assert.equal(result.keys["root-new"].status, "PREAUTHORIZED");
+  assert.equal(typeof result.keys["root-new"].publicKeyBase64Url, "string");
   assert.ok(Object.isFrozen(result));
   assert.ok(Object.isFrozen(result.keys));
 });
@@ -70,4 +71,10 @@ test("rejects non-preauthorized next key", async () => {
 test("rejects invalid signature", async () => {
   const item = signed(), signature = decode(item.signature); signature[0] ^= 1; item.signature = encode(signature);
   await assert.rejects(validateTrustBundle(item, policy(), {requirePreauthorizedKeyId:"root-new"}), /signature/);
+});
+
+test("rejects malformed Unicode before canonical signature verification", async () => {
+  const bundle = structuredClone(fixture.bundle);
+  bundle.bundle_id = "\ud800";
+  await assert.rejects(validateTrustBundle(signed(bundle), policy(), {requirePreauthorizedKeyId:"root-new"}), /Unicode/);
 });

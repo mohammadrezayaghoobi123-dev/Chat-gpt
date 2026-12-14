@@ -238,6 +238,21 @@ test("Primary-first Witness-second commit returns schedule only after BOTH_COMMI
   assert.equal(h.witnessCalls, 1);
 });
 
+test("unconfirmed Primary journal state prevents Witness append", async () => {
+  const h = new Harness(await context());
+  h.journal.markPrimaryCommitted = async () => ({
+    state: "NEW",
+    requestId: h.journal.requestId,
+  });
+  await assert.rejects(
+    h.run(),
+    /journal did not confirm exact PRIMARY_COMMITTED_WITNESS_PENDING/,
+  );
+  assert.equal(h.primaryCalls, 1);
+  assert.equal(h.witnessCalls, 0);
+  assert.equal(h.journal.state, "NEW");
+});
+
 test("Primary rejection prevents Witness append", async () => {
   const h = new Harness(await context());
   h.primaryOutcome = "REJECTED";

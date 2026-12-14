@@ -60,6 +60,13 @@ A source is independent only when its issuer, collection path, trust domain, and
 
 The Evidence Policy snapshot must identify accepted source kinds, trust-domain rules, freshness bounds, and the required quorum. A valid contradiction between sources produces `DISPUTED`; a missing required source produces `UNKNOWN`. Majority vote must not silently erase a valid contradiction.
 
+### 3.3 Existing reviewer and policy boundaries
+
+- `orchestrator-reviewer-identity.js` already verifies Ed25519 reviewer assertions under the dedicated `completion-review` purpose, issuer `master-brain-reviewer`, audience `orchestrator-ledger`, and reviewer-specific key registry. This is a useful independent-review primitive, but its current claims are bound to commit/evidence/policy version and completion-review operations. It is not yet a general-purpose Terminal Attestation issuer, and code inspection alone does not establish a separate process/deployment boundary.
+- The Directory Signer currently obtains its authorization decision from TenantDirectory's `authorizationStore.authorizeProjectAction` and signs `policyScopeEpoch`, `policyRuleVersion`, `policyRuleResourceDigest`, and `policyDecisionId`. This is the existing policy-decision boundary and is the preferred integration point for an admission-time Evidence Policy snapshot, rather than introducing an unconnected policy service.
+- The current authorization decision does not expose a risk tier, Evidence Policy ID/version/digest, source-kind requirements, or quorum thresholds. Those fields must be added by the authoritative TenantDirectory policy evaluation and bound by the Directory Signer receipt, Platform Admission Grant, and immutable Ledger Admission Receipt. Scheduler input must never choose or downgrade them.
+- The current completion reviewer and reconciliation-evidence signer must not be counted as independent quorum sources until their deployment boundary, key ownership, source lineage, and actual evidence collection path are separately verified.
+
 ## 4. Admission-time Evidence Policy
 
 Risk classification is determined by the authoritative admission-policy decision, not by caller, Scheduler, Executor, or Ledger input.

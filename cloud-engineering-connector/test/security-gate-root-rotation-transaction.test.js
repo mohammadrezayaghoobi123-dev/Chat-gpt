@@ -318,8 +318,8 @@ test("R4 reconstructs the active schedule from freshly read Witness history", as
   const rotationEvent = h.checkpoint;
   const currentHead = {
     protocol: "MBREG1", registryId: "registry-a", trustDomain: "security-gate",
-    revision: 12, sequence: 12, checkpointDigest: "a".repeat(64),
-    rootKeyId: "root-new", payloadDigest: "b".repeat(64),
+    revision: 11, sequence: 12, checkpointDigest: "a".repeat(64),
+    rootKeyId: "root-old", payloadDigest: "b".repeat(64),
     eventType: "REGISTRY_SNAPSHOT", testSignatureValid: true,
   };
   const calls = [];
@@ -343,7 +343,7 @@ test("R4 reconstructs the active schedule from freshly read Witness history", as
   assert.equal(schedule.oldRootKeyId, "root-old");
   assert.equal(schedule.nextRootKeyId, "root-new");
   assert.equal(schedule.activationRevision, 12);
-  assert.equal(schedule.currentRevision, 12);
+  assert.equal(schedule.currentRevision, 11);
   assert.equal(schedule.eventSequence, 11);
   assert.equal(calls.length, 2);
 });

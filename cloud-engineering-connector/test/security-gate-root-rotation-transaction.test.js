@@ -14,6 +14,7 @@ import {
   commitRootRotationWithWitness,
   rootRotationEventDigest,
   reconstructVerifiedActivationSchedule,
+  isVerifiedActivationSchedule,
 } from "../security-gate-root-rotation-transaction.js";
 import { createDurableObjectWitnessTransactionJournal } from "../security-gate-witness-transaction-journal.js";
 
@@ -371,7 +372,11 @@ test("R4 reports no schedule only when provider proves no rotation exists in cur
         JSON.parse(new TextDecoder().decode(currentRaw)).testSignatureValid === true;
     },
   };
-  assert.equal(await reconstructVerifiedActivationSchedule(ctx.validated, provider), null);
+  const state = await reconstructVerifiedActivationSchedule(ctx.validated, provider);
+  assert.equal(isVerifiedActivationSchedule(state), true);
+  assert.equal(state.oldRootKeyId, null);
+  assert.equal(state.nextRootKeyId, null);
+  assert.equal(state.currentRootKeyId, "root-old");
 });
 
 test("R4 rejects a current head whose active root conflicts with the activation revision", async () => {

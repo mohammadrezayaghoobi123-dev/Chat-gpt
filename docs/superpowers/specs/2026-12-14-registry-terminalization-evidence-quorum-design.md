@@ -282,5 +282,5 @@ Do not overload the existing `orchestrator_execution_start_attempts` table. Add 
 - Pin exact Ed25519 key ownership, environment bindings, rotation/verify-only/revocation rules, and canonical serialization for all four receipt issuers.
 - Specify the exact schema migrations, indexes, append-only triggers, inbox/outbox uniqueness keys, and idempotency identities.
 - Add a dedicated Terminalization plan with red-green tests for each local transaction and cross-service crash boundary.
-- Resolve the current PR #683 exact-head verification gaps before treating its admission linkage as an accepted base: its PR description records that new-head CI/secret-scan evidence was not observed, and a SonarQube comment reports a failed duplication gate (6.1% against a 3% limit).
+- Parent PR #683 exact-head Cloud Engineering Connector CI and Full History Secret Scan now pass on `69021f3644aa2b1a2b8d60ab0bbc871c90904046`; its SonarQube duplication gate remains failed at 6.1% against a 3% limit and must be fixed or explicitly accepted before treating that parent as fully review-ready.
 - Keep all changes on this follow-up branch and draft PR; do not merge or deploy.

@@ -132,7 +132,7 @@ export async function validateTrustBundle(signedBundle, policy, { requirePreauth
   const bytes = new TextEncoder().encode(canonical);
   if (bytes.length === 0 || bytes.length > MAX_BUNDLE_BYTES) throw new TypeError("trust bundle size is outside the configured bound");
   const digest = await sha256(bytes);
-  if (currentVersion !== undefined) {
+  if (currentVersion !== undefined && currentVersion !== null) {
     if (bundle.version > currentVersion) {
       throw new TypeError("trust bundle version is newer than the pinned current version; atomic advance is required");
     }

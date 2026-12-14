@@ -153,8 +153,11 @@ export async function commitMonotonicRevisionWithWitness({
 
   const finalized = await journal.markBothCommitted(candidate, checkpoint);
   if (!finalized || finalized.state !== "BOTH_COMMITTED" ||
-      finalized.requestId !== candidate.requestId) {
-    throw new Error("journal did not durably confirm BOTH_COMMITTED for this request.");
+      finalized.requestId !== candidate.requestId ||
+      !finalized.checkpoint ||
+      finalized.checkpoint.sequence !== checkpoint.sequence ||
+      finalized.checkpoint.digest !== checkpoint.digest) {
+    throw new Error("journal did not durably confirm the exact BOTH_COMMITTED checkpoint for this request.");
   }
   return Object.freeze({ state: "BOTH_COMMITTED", requestId: candidate.requestId, checkpoint });
 }

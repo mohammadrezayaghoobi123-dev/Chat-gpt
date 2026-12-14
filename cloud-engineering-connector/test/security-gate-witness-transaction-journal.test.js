@@ -211,3 +211,39 @@ test("uses transactionSync and synchronous KV methods for SQLite-backed Durable 
   assert.equal(finalized.state, "BOTH_COMMITTED");
   assert.deepEqual((await createDurableObjectWitnessTransactionJournal(storage, scope).begin(candidate)), finalized);
 });
+
+
+test("SQLite Durable Object journal resumes after witness failure without re-advancing primary", async () => {
+  const storage = new FakeSQLiteDurableObjectStorage();
+  const journal = createDurableObjectWitnessTransactionJournal(storage, scope);
+  let primaryCalls = 0;
+  const primaryStore = {
+    async acceptRevision() { primaryCalls += 1; return { outcome: "ACCEPTED" }; },
+  };
+  const failingWitness = {
+    async compareAndAdvance() { throw new Error("witness offline"); },
+  };
+  const healthyWitness = {
+    async compareAndAdvance() { return { outcome: "ADVANCED", checkpoint }; },
+  };
+  const base = {
+    candidate,
+    trustedScope: scope,
+    primaryStore,
+    journal,
+    verifyCheckpoint: async value =>
+      value.sequence === checkpoint.sequence && value.digest === checkpoint.digest,
+  };
+  await assert.rejects(
+    commitMonotonicRevisionWithWitness({ ...base, witness: failingWitness }),
+    /witness offline/,
+  );
+  assert.equal((await journal.begin(candidate)).state, "PRIMARY_COMMITTED_WITNESS_PENDING");
+  const recovered = await commitMonotonicRevisionWithWitness({
+    ...base,
+    witness: healthyWitness,
+    journal: createDurableObjectWitnessTransactionJournal(storage, scope),
+  });
+  assert.equal(recovered.state, "BOTH_COMMITTED");
+  assert.equal(primaryCalls, 1);
+});

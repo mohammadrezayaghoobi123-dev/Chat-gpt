@@ -458,7 +458,7 @@ export async function reconstructVerifiedActivationSchedule(
   });
   const response = await witnessProofProvider.readCurrentProof(scope);
   if (!response || typeof response !== "object" || Array.isArray(response) ||
-      Object.keys(response).sort().join(",") !== "transportObservedEndpoint,envelope") {
+      Object.keys(response).sort().join(",") !== "envelope,transportObservedEndpoint") {
     throw new Error("Witness proof provider returned an incomplete or unknown response shape.");
   }
   const head = await verifyWitnessProof(response.envelope, witnessTrustPolicy, witnessAnchorStore, {

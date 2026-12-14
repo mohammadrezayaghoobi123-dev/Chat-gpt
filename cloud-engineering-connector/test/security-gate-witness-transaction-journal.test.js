@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createDurableObjectWitnessTransactionJournal } from "../security-gate-witness-transaction-journal.js";
+import { commitMonotonicRevisionWithWitness } from "../security-gate-witness-transaction.js";
 
 const scope = Object.freeze({ registryId: "registry-a", trustDomain: "security-gate" });
 const candidate = Object.freeze({
@@ -81,4 +82,39 @@ test("requires transactional durable-object storage", () => {
     () => createDurableObjectWitnessTransactionJournal({}, scope),
     /storage.transaction/,
   );
+});
+
+
+test("Durable Object journal satisfies the primary-witness orchestrator contract", async () => {
+  const storage = new FakeDurableObjectStorage();
+  const journal = createDurableObjectWitnessTransactionJournal(storage, scope);
+  let primaryCalls = 0;
+  let witnessCalls = 0;
+  const primaryStore = {
+    async acceptRevision() { primaryCalls += 1; return { outcome: "ACCEPTED" }; },
+  };
+  const witness = {
+    async compareAndAdvance() {
+      witnessCalls += 1;
+      return { outcome: "ADVANCED", checkpoint };
+    },
+  };
+  const dependencies = {
+    candidate,
+    trustedScope: scope,
+    primaryStore,
+    witness,
+    journal,
+    verifyCheckpoint: async value => value.sequence === checkpoint.sequence &&
+      value.digest === checkpoint.digest,
+  };
+  const first = await commitMonotonicRevisionWithWitness(dependencies);
+  assert.equal(first.state, "BOTH_COMMITTED");
+  const replay = await commitMonotonicRevisionWithWitness({
+    ...dependencies,
+    journal: createDurableObjectWitnessTransactionJournal(storage, scope),
+  });
+  assert.equal(replay.state, "BOTH_COMMITTED");
+  assert.equal(primaryCalls, 1);
+  assert.equal(witnessCalls, 1);
 });

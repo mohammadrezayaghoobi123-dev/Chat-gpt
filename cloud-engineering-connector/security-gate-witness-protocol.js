@@ -398,6 +398,7 @@ export async function verifyWitnessProof(envelope, trustPolicy, anchorStore, {
   const leafHash = await sha256(concat(new Uint8Array([0]), payloadBytes));
   if (!exactKeys(envelope.inclusionProof, ["leafIndex", "auditPath"])) fail("INCLUSION_PROOF_INVALID", "inclusion proof schema is malformed");
   const leafIndex = safeInteger(envelope.inclusionProof.leafIndex, "leafIndex", 0);
+  if (leafIndex !== treeSize - 1) fail("INCLUSION_PROOF_INVALID", "inclusion proof must authenticate the latest checkpoint leaf");
   const auditPath = parseHashList(envelope.inclusionProof.auditPath, "inclusion auditPath");
   if (!(await verifyMerkleInclusion(leafHash, leafIndex, treeSize, auditPath, treeRoot))) {
     fail("INCLUSION_PROOF_INVALID", "event payload is not included in the signed Witness tree");

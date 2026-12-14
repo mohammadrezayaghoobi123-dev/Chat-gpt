@@ -135,7 +135,7 @@ export function isValidatedTrustBundle(value) {
 }
 
 
-function parseStrictJson(text, maxDepth) {
+export function parseStrictJson(text, maxDepth) {
   let index = 0;
   const fail = () => { throw new TypeError("signed trust bundle JSON is malformed"); };
   const whitespace = () => { while (index < text.length && [9, 10, 13, 32].includes(text.charCodeAt(index))) index += 1; };

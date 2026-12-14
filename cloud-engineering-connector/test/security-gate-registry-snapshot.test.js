@@ -1,7 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { generateKeyPairSync, sign } from "node:crypto";
 import { createAuthenticatedRegistryVerifier } from "../security-gate-registry-snapshot.js";
+import { validateTrustBundle } from "../security-gate-trust-bundle.js";
+import { reconstructVerifiedActivationSchedule } from "../security-gate-root-rotation-transaction.js";
 
 const vector = JSON.parse(readFileSync(
   new URL("../test-vectors/mbreg1-v1-authenticated-registry-test-vector.json", import.meta.url),
@@ -15,6 +18,10 @@ const mbtg1Vector = JSON.parse(readFileSync(
 ));
 const nowMs = (vector.expected_payload.generated_at + 30) * 1000;
 const rootPublicKeyRaw = decode(vector.root_public_key);
+const r4Vector = JSON.parse(readFileSync(
+  new URL("../test-vectors/mbreg1-v2-authenticated-registry-test-vector.json", import.meta.url),
+  "utf8",
+));
 
 function createMemoryRevisionStore() {
   let current = null;
@@ -47,6 +54,173 @@ function makeVerifier(overrides = {}) {
     ...overrides,
   });
 }
+
+
+const canonical = value => {
+  if (value === null || typeof value === "boolean") return JSON.stringify(value);
+  if (typeof value === "string" || typeof value === "number") return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
+  return `{${Object.keys(value).sort().map(key => `${JSON.stringify(key)}:${canonical(value[key])}`).join(",")}}`;
+};
+function testKeyPair() {
+  const keys = generateKeyPairSync("ed25519");
+  return {
+    privateKey: keys.privateKey,
+    publicRaw: new Uint8Array(keys.publicKey.export({ format: "der", type: "spki" }).subarray(-32)),
+  };
+}
+async function r4Context({ activated = false, noRotation = false } = {}) {
+  const signer = testKeyPair(), oldRoot = testKeyPair(), newRoot = testKeyPair(), futureRoot = testKeyPair();
+  const bundle = {
+    bundle_id: "mbreg1-r4-snapshot-test",
+    version: activated ? 2 : 1,
+    protocol: "MBREG1",
+    registry_id: "registry-a",
+    trust_domain: "security-gate",
+    keys: [
+      { key_id: "root-old", algorithm: "Ed25519", public_key: encode(oldRoot.publicRaw), status: activated ? "RETIRED" : "ACTIVE" },
+      { key_id: "root-new", algorithm: "Ed25519", public_key: encode(newRoot.publicRaw), status: activated ? "ACTIVE" : "PREAUTHORIZED" },
+      { key_id: "root-future", algorithm: "Ed25519", public_key: encode(futureRoot.publicRaw), status: "PREAUTHORIZED" },
+    ],
+  };
+  const bundleBytes = new TextEncoder().encode(canonical(bundle));
+  const bundleSignature = sign(null, Buffer.concat([
+    Buffer.from("MBREG1-TRUST-BUNDLE-v1\0"), Buffer.from(bundleBytes),
+  ]), signer.privateKey);
+  const policy = {
+    protocol: "MBREG1", registryId: "registry-a", trustDomain: "security-gate",
+    pinnedSignerKeyId: "bundle-authority-1", pinnedSignerPublicKey: signer.publicRaw,
+    minimumVersion: activated ? 2 : 1,
+  };
+  const validatedBundle = await validateTrustBundle({
+    bundle, signer_key_id: "bundle-authority-1", signature: encode(bundleSignature),
+  }, policy, { requirePreauthorizedKeyId: "root-future" });
+  const currentRevision = noRotation ? 10 : (activated ? 12 : 11);
+  const currentRoot = activated ? "root-new" : "root-old";
+  const currentHead = {
+    protocol: "MBREG1", registryId: "registry-a", trustDomain: "security-gate",
+    revision: currentRevision, sequence: noRotation ? 10 : 12,
+    checkpointDigest: "a".repeat(64), rootKeyId: currentRoot,
+    payloadDigest: "b".repeat(64), eventType: "REGISTRY_SNAPSHOT",
+  };
+  const rotationEvent = noRotation ? null : {
+    protocol: "MBREG1", registryId: "registry-a", trustDomain: "security-gate",
+    revision: 10, sequence: 11, checkpointDigest: "c".repeat(64),
+    rootKeyId: "root-old", payloadDigest: "d".repeat(64),
+    eventType: "ROOT_KEY_ROTATED", requestId: "e".repeat(64),
+    nextRootKeyId: "root-new", activationRevision: 12,
+    rotationProofDigest: "f".repeat(64), adminAuthorizationDigest: "1".repeat(64),
+    policyId: "r4-policy",
+  };
+  const provider = {
+    async readCurrentState() { return { currentHead, latestRotationEvent: rotationEvent }; },
+    async verifyHistory(targetBytes, { currentRaw, rotationRaw, bundle: bundleArg }) {
+      return bundleArg.digest === validatedBundle.digest &&
+        (Buffer.from(targetBytes).equals(Buffer.from(currentRaw)) ||
+         (rotationRaw !== null && Buffer.from(targetBytes).equals(Buffer.from(rotationRaw))));
+    },
+  };
+  const scheduleProvider = async () => reconstructVerifiedActivationSchedule(validatedBundle, provider);
+  return { validatedBundle, scheduleProvider, oldRoot, newRoot, currentRevision };
+}
+function signV2Snapshot(revision, rootKeyId, rootPrivateKey) {
+  const payload = {
+    schema_version: 2, revision, generated_at: vector.expected_payload.generated_at,
+    root_key_id: rootKeyId, records: vector.expected_payload.records,
+  };
+  const bytes = new TextEncoder().encode(canonical(payload));
+  const signature = sign(null, Buffer.concat([
+    Buffer.from("MB-SECURITY-GATE-REGISTRY-SNAPSHOT-V2\0"), Buffer.from(bytes),
+  ]), rootPrivateKey);
+  return `mbreg1.${revision}.${encode(bytes)}.${encode(signature)}`;
+}
+function makeR4Verifier(validatedTrustBundle, activationScheduleProvider) {
+  return createAuthenticatedRegistryVerifier({
+    rootPublicKeyRaw: null,
+    revisionStore: createMemoryRevisionStore(),
+    registryId: "registry-a",
+    trustDomain: "security-gate",
+    validatedTrustBundle,
+    activationScheduleProvider,
+    requireIndependentWitness: false,
+    maxSnapshotAgeSeconds: 300,
+    maxClockSkewSeconds: 60,
+  });
+}
+
+
+test("R4 shared schema-v2 vector has identical canonical bytes and digest", async () => {
+  assert.equal(r4Vector.fixture_type, "TEST_ONLY_NOT_FOR_PRODUCTION");
+  const canonicalPayload = canonical(r4Vector.payload);
+  assert.equal(canonicalPayload, r4Vector.expected_canonical_payload);
+  const digest = Buffer.from(await crypto.subtle.digest(
+    "SHA-256", new TextEncoder().encode(canonicalPayload)
+  )).toString("hex");
+  assert.equal(digest, r4Vector.expected_payload_sha256);
+  assert.equal(r4Vector.signature_domain_separator, "MB-SECURITY-GATE-REGISTRY-SNAPSHOT-V2\\0".replace("\\0", "\0"));
+});
+
+test("R4 schema v2 selects the old root below activation revision", async () => {
+  const ctx = await r4Context();
+  const snapshot = await makeR4Verifier(ctx.validatedBundle, ctx.scheduleProvider)
+    .verifySnapshot(signV2Snapshot(11, "root-old", ctx.oldRoot.privateKey), { nowMs });
+  assert.equal(snapshot.schemaVersion, 2);
+  assert.equal(snapshot.rootKeyId, "root-old");
+});
+
+test("R4 schema v2 selects the new ACTIVE root at activation revision", async () => {
+  const ctx = await r4Context({ activated: true });
+  const snapshot = await makeR4Verifier(ctx.validatedBundle, ctx.scheduleProvider)
+    .verifySnapshot(signV2Snapshot(12, "root-new", ctx.newRoot.privateKey), { nowMs });
+  assert.equal(snapshot.schemaVersion, 2);
+  assert.equal(snapshot.rootKeyId, "root-new");
+});
+
+test("R4 schema v2 rejects a root key ID that violates the revision fence", async () => {
+  const ctx = await r4Context();
+  await assert.rejects(
+    makeR4Verifier(ctx.validatedBundle, ctx.scheduleProvider)
+      .verifySnapshot(signV2Snapshot(11, "root-new", ctx.newRoot.privateKey), { nowMs }),
+    /revision fence|root key ID/i,
+  );
+});
+
+test("R4 rotation-aware mode rejects schema v1 downgrade even when no rotation is active", async () => {
+  const ctx = await r4Context({ noRotation: true });
+  await assert.rejects(
+    makeR4Verifier(ctx.validatedBundle, ctx.scheduleProvider).verifySnapshot(vector.envelope, { nowMs }),
+    /schema v1.*legacy|downgrade/i,
+  );
+});
+
+
+test("R4 schema v2 accepts a branded no-rotation state with one ACTIVE root", async () => {
+  const ctx = await r4Context({ noRotation: true });
+  const snapshot = await makeR4Verifier(ctx.validatedBundle, ctx.scheduleProvider)
+    .verifySnapshot(signV2Snapshot(10, "root-old", ctx.oldRoot.privateKey), { nowMs });
+  assert.equal(snapshot.rootKeyId, "root-old");
+});
+
+test("R4 schema v2 rejects a null unbranded activation-state provider result", async () => {
+  const ctx = await r4Context({ noRotation: true });
+  await assert.rejects(
+    makeR4Verifier(ctx.validatedBundle, async () => null)
+      .verifySnapshot(signV2Snapshot(10, "root-old", ctx.oldRoot.privateKey), { nowMs }),
+    /verified activation state/i,
+  );
+});
+
+test("R4 schema v2 requires a schedule branded for the exact validated Trust Bundle", async () => {
+  const ctx = await r4Context();
+  const other = await r4Context();
+  const forgedProvider = async () => other.scheduleProvider();
+  await assert.rejects(
+    makeR4Verifier(ctx.validatedBundle, forgedProvider)
+      .verifySnapshot(signV2Snapshot(11, "root-old", ctx.oldRoot.privateKey), { nowMs }),
+    /verified activation state|Trust Bundle digest/i,
+  );
+});
+
 
 test("authenticates the shared MBREG1 v1 vector and parses its scoped key", async () => {
   const verifier = makeVerifier();
@@ -422,4 +596,24 @@ test("rejects policy mismatch before any primary, witness, or journal mutation",
   );
   assert.deepEqual(primaryCalls, []);
   assert.deepEqual(transaction.calls, []);
+});
+
+
+test("R4 invalid v2 signature is rejected before Witness schedule provider reads", async () => {
+  const ctx = await r4Context();
+  let providerReads = 0;
+  const countedProvider = async () => {
+    providerReads += 1;
+    return ctx.scheduleProvider();
+  };
+  const envelope = signV2Snapshot(11, "root-old", ctx.oldRoot.privateKey);
+  const parts = envelope.split(".");
+  const signature = decode(parts[3]);
+  signature[0] ^= 1;
+  parts[3] = encode(signature);
+  await assert.rejects(
+    makeR4Verifier(ctx.validatedBundle, countedProvider).verifySnapshot(parts.join("."), { nowMs }),
+    /signature verification failed/i,
+  );
+  assert.equal(providerReads, 0);
 });

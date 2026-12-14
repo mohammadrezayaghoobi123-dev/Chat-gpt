@@ -342,7 +342,19 @@ export async function reconstructVerifiedActivationSchedule(validatedBundle, wit
     if (!active || active.status !== "ACTIVE") {
       throw new Error("current Witness root key is not ACTIVE in the validated Trust Bundle.");
     }
-    return null;
+    const state = Object.freeze({
+      oldRootKeyId: null,
+      nextRootKeyId: null,
+      activationRevision: null,
+      requestId: null,
+      eventSequence: null,
+      eventCheckpointDigest: null,
+      bundleDigest: validatedBundle.digest,
+      currentRevision: current.revision,
+      currentRootKeyId: current.rootKeyId,
+    });
+    verifiedActivationSchedules.add(state);
+    return state;
   }
 
   const rotation = await verifyWitnessHead(latestRotationEvent, validatedBundle, verifyCompleteHistory);
@@ -408,6 +420,7 @@ export async function reconstructVerifiedActivationSchedule(validatedBundle, wit
     requestId: rotation.requestId,
     eventSequence: rotation.sequence,
     eventCheckpointDigest: rotation.checkpointDigest,
+    bundleDigest: validatedBundle.digest,
     currentRevision: current.revision,
     currentRootKeyId: current.rootKeyId,
   });

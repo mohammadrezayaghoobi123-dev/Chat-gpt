@@ -347,8 +347,10 @@ Do not loosen this trigger to a generic terminal-state allowlist. Replace the le
 
 ### 15.4 Exact-head verification update
 
-- PR #693 head after the approved Scope Lock decision: `83498bfacce9bec6f319f0d89f45f09bf47a01d7`.
-- Full History Secret Scan run `49255094445` completed with **success** on that exact SHA.
-- A separate atomic implementation plan is now recorded at `docs/superpowers/plans/2026-12-14-registry-terminalization-implementation.md`.
+- PR #693 current head at this verification: `0915cf36e80b38ebcf3c8a94c1617fb034d53282`.
+- Full History Secret Scan run `49256246189` completed with **success** on that exact SHA; the Gitleaks PR-diff and full-history job completed successfully.
+- SonarQube Quality Gate on PR #693 passed: 0 new issues, 0 accepted issues, 0 new dependency risks, 0 security hotspots, and 0.0% new-code duplication. This is documentation-only evidence and does not establish runtime correctness.
+- No Cloud Engineering Connector CI run was observed for PR #693's documentation-only head.
 - PR #693 remains Draft/Open/Unmerged and documentation-only. No runtime change, merge, deployment, staging smoke, Main/Production mutation, or secret read occurred.
-- Parent PR #683's SonarQube new-code duplication gate remains failed at 6.1% versus 3%. The exact duplicated-block locations were not present in the accessible GitHub review payload; do not guess at a refactor. Obtain the exact Sonar duplication locations before changing code to address this metric.
+- Parent PR #683 exact head `69021f3644aa2b1a2b8d60ab0bbc871c90904046`: Cloud Engineering Connector CI run `49241525948` and Full History Secret Scan run `49241526165` both succeeded on that exact SHA.
+- Parent PR #683 SonarQube Quality Gate remains failed at 6.1% new-code duplication versus the 3% limit. The accessible bot report does not include duplicated-block locations; no speculative refactor is authorized.

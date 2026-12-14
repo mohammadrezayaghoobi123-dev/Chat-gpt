@@ -162,6 +162,61 @@ function parseHashList(value, field) {
   return value.map(item => fromHex(item, field + " member"));
 }
 
+
+function validateEventHistory(payload, checkpointSequence, checkpointRevision, scope) {
+  if (!exactKeys(payload, ["events"]) || !Array.isArray(payload.events) ||
+      payload.events.length < 1 || payload.events.length > 4096 ||
+      payload.events.length !== checkpointSequence) {
+    fail("EVENT_HISTORY_INVALID", "eventPayload must contain the complete bounded events array");
+  }
+  const rotationFields = [
+    "protocol", "registryId", "trustDomain", "revision", "payloadDigest",
+    "requestId", "predecessorCheckpointDigest", "predecessorWitnessSequence",
+    "rootKeyId", "nextRootKeyId", "activationRevision", "rotationProofDigest",
+    "adminAuthorizationDigest", "policyId",
+  ];
+  let previousRevision = 0;
+  payload.events.forEach((event, index) => {
+    if (!exactKeys(event, ["sequence", "revision", "eventType", "payload"])) {
+      fail("EVENT_HISTORY_INVALID", "event entry has missing or unknown fields");
+    }
+    const sequence = safeInteger(event.sequence, "event sequence", 1);
+    const revision = safeInteger(event.revision, "event revision", 0);
+    if (sequence !== index + 1 || revision < previousRevision || revision > checkpointRevision ||
+        typeof event.eventType !== "string" || !event.eventType ||
+        !event.payload || typeof event.payload !== "object" || Array.isArray(event.payload)) {
+      fail("EVENT_HISTORY_INVALID", "event sequence has a gap or event revision/scope is invalid");
+    }
+    if (event.eventType === "ROOT_KEY_ROTATED") {
+      const item = event.payload;
+      if (!exactKeys(item, rotationFields) ||
+          item.protocol !== scope[0] || item.registryId !== scope[1] ||
+          item.trustDomain !== scope[2] || item.revision !== revision ||
+          item.predecessorWitnessSequence !== sequence - 1 ||
+          !Number.isSafeInteger(item.activationRevision) || item.activationRevision <= revision ||
+          typeof item.rootKeyId !== "string" || !item.rootKeyId ||
+          typeof item.nextRootKeyId !== "string" || !item.nextRootKeyId ||
+          item.rootKeyId === item.nextRootKeyId ||
+          typeof item.requestId !== "string" || !item.requestId ||
+          typeof item.policyId !== "string" || !item.policyId) {
+        fail("EVENT_HISTORY_INVALID", "ROOT_KEY_ROTATED payload violates scope or transition invariants");
+      }
+      for (const field of ["payloadDigest", "predecessorCheckpointDigest", "rotationProofDigest", "adminAuthorizationDigest"]) {
+        if (typeof item[field] !== "string" || !HEX_256.test(item[field])) {
+          fail("EVENT_HISTORY_INVALID", "ROOT_KEY_ROTATED " + field + " is malformed");
+        }
+      }
+    }
+    previousRevision = revision;
+  });
+  if (payload.events[payload.events.length - 1].revision !== checkpointRevision) {
+    fail("EVENT_HISTORY_INVALID", "last event revision does not match signed checkpoint revision");
+  }
+  const bytes = utf8(canonicalJson(payload));
+  if (bytes.byteLength > 128 * 1024) fail("EVENT_HISTORY_INVALID", "event history exceeds the v1 payload size bound");
+  return bytes;
+}
+
 function validatePolicy(policy) {
   const scope = [policy?.protocol, policy?.registryId, policy?.trustDomain, policy?.witnessId, policy?.logId];
   if (scope.some(value => typeof value !== "string" || !value || value.trim() !== value)) {
@@ -246,8 +301,9 @@ export async function verifyWitnessProof(envelope, trustPolicy, anchorStore, {
   const signatureValid = await globalThis.crypto.subtle.verify({ name: "Ed25519" }, key, signature, message);
   if (!signatureValid) fail("CHECKPOINT_SIGNATURE_INVALID", "Witness checkpoint signature is invalid");
 
-  const payloadBytes = utf8(canonicalJson(envelope.eventPayload));
+  let payloadBytes = utf8(canonicalJson(envelope.eventPayload));
   if (hex(await sha256(payloadBytes)) !== hex(payloadDigest)) fail("PAYLOAD_DIGEST_MISMATCH", "event payload digest does not match signed checkpoint");
+  payloadBytes = validateEventHistory(envelope.eventPayload, sequence, revision, scope);
   const leafHash = await sha256(concat(new Uint8Array([0]), payloadBytes));
   if (!exactKeys(envelope.inclusionProof, ["leafIndex", "auditPath"])) fail("INCLUSION_PROOF_INVALID", "inclusion proof schema is malformed");
   const leafIndex = safeInteger(envelope.inclusionProof.leafIndex, "leafIndex", 0);
@@ -274,7 +330,7 @@ export async function verifyWitnessProof(envelope, trustPolicy, anchorStore, {
       const result = Object.freeze({
         protocol: scope[0], registryId: scope[1], trustDomain: scope[2],
         witnessId: scope[3], logId: scope[4], treeSize, treeRootHash: hex(treeRoot),
-        sequence, revision, checkpointDigest, payloadDigest: hex(payloadDigest), issuedAt: checkpoint.issuedAt,
+        sequence, revision, checkpointDigest, payloadDigest: hex(payloadDigest), issuedAt: checkpoint.issuedAt, eventPayloadBytes: payloadBytes,
       });
       verifiedHeads.add(result);
       return result;

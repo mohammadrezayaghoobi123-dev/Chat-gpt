@@ -265,7 +265,11 @@ test("R4 schedule reconstruction requires a cryptographically verified full Witn
     policyId: candidate.policyId,
   };
   const events = Array.from({ length: 10 }, (_, index) => ({
-    sequence: index + 1, revision: index + 1, eventType: "REGISTRY_EVENT", payload: {},
+    sequence: index + 1, revision: index + 1, eventType: "REGISTRY_EVENT",
+    payload: {
+      protocol: validated.protocol, registryId: validated.registryId,
+      trustDomain: validated.trustDomain, revision: index + 1, payloadDigest: "0".repeat(64),
+    },
   }));
   events.push({
     sequence: 11, revision: 10, eventType: "ROOT_KEY_ROTATED", payload: rotationPayload,

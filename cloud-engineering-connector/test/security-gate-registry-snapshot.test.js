@@ -41,6 +41,7 @@ function makeVerifier(overrides = {}) {
     revisionStore: createMemoryRevisionStore(),
     registryId: "registry-a",
     trustDomain: "security-gate",
+    requireIndependentWitness: false,
     maxSnapshotAgeSeconds: 300,
     maxClockSkewSeconds: 60,
     ...overrides,
@@ -314,6 +315,15 @@ function makeWitnessTransaction() {
     },
   };
 }
+
+test("fails closed by default when independent witness is not configured", () => {
+  assert.throws(() => createAuthenticatedRegistryVerifier({
+    rootPublicKeyRaw,
+    revisionStore: createMemoryRevisionStore(),
+    registryId: "registry-a",
+    trustDomain: "security-gate",
+  }), /independent witness transaction is required/i);
+});
 
 test("requires independent witness configuration when verifier policy demands it", () => {
   assert.throws(() => makeVerifier({ requireIndependentWitness: true }), /independent witness transaction is required/i);

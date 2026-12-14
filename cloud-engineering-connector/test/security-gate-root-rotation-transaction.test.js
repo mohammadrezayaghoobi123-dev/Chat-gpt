@@ -416,7 +416,9 @@ test("R4 rejects same-sequence rotation checkpoint digest equivocation", async (
     async readCurrentState() {
       return { currentHead, latestRotationEvent: h.checkpoint };
     },
-    async verifyHistory() { return true; },
+    async verifyHistory(targetRaw, { currentRaw, rotationRaw }) {
+      return Buffer.from(targetRaw).equals(Buffer.from(currentRaw)) || Buffer.from(targetRaw).equals(Buffer.from(rotationRaw));
+    },
   };
   await assert.rejects(reconstructVerifiedActivationSchedule(ctx.validated, provider), /stale or incomplete/i);
 });

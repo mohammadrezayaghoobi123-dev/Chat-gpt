@@ -4,7 +4,7 @@ import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { validateTrustBundle } from "../security-gate-trust-bundle.js";
 import { validateRotationStatement } from "../security-gate-rotation-statement.js";
-import { deriveRotationRequestId, parseAdminRotationAuthorizationJson, verifyAdminRotationAuthorization } from "../security-gate-admin-rotation-authorization.js";
+import { deriveRotationRequestId, parseAdminRotationAuthorizationJson, verifyAdminRotationAuthorization, verifyWitnessHead } from "../security-gate-admin-rotation-authorization.js";
 
 const fixture = JSON.parse(readFileSync(new URL("./fixtures/mbreg1-r3-pinned-admin-authorization-v1-vectors.json", import.meta.url), "utf8"));
 const r2Fixture = JSON.parse(readFileSync(new URL("./fixtures/mbreg1-rotation-statement-v1-vectors.json", import.meta.url), "utf8"));
@@ -59,7 +59,8 @@ async function context() {
     publicKeyBytes: admin.publicRaw, protocol: "MBREG1", registryId: "registry-a",
     trustDomain: "security-gate", enabled: true, revoked: false,
   };
-  const witness = { revision: 10, checkpointDigest: "c".repeat(64) };
+  const rawWitness = { protocol: "MBREG1", registryId: "registry-a", trustDomain: "security-gate", revision: 10, sequence: 10, checkpointDigest: "c".repeat(64), testSignatureValid: true };
+  const witness = await verifyWitnessHead(rawWitness, validated, async value => value.testSignatureValid === true);
   const rotation = await validateRotationStatement(signedStatement, validated);
   const intent = {
     version: 1, protocol: "MBREG1", registry_id: "registry-a", trust_domain: "security-gate",
@@ -136,6 +137,14 @@ test("request ID is deterministic and changes with intent", async () => {
   const first = await deriveRotationRequestId(ctx.intent);
   assert.equal(first, await deriveRotationRequestId({ ...ctx.intent }));
   assert.notEqual(first, await deriveRotationRequestId({ ...ctx.intent, activation_revision: 13 }));
+});
+
+test("rejects unbranded Witness head objects", async () => {
+  const ctx = await context();
+  const forged = { ...ctx.witness };
+  await assert.rejects(verifyAdminRotationAuthorization(
+    ctx.signedStatement, ctx.validated, ctx.policy, forged, ctx.signedAuthorization
+  ), /process-verified Witness head/);
 });
 
 test("rejects boolean authorization version", async () => {

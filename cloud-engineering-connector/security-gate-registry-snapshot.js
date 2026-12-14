@@ -168,7 +168,7 @@ export function createAuthenticatedRegistryVerifier({
   registryId,
   trustDomain,
   witnessTransaction,
-  requireIndependentWitness = false,
+  requireIndependentWitness = true,
   maxSnapshotAgeSeconds = 300,
   maxClockSkewSeconds = 60,
 }) {

@@ -1,0 +1,44 @@
+{
+  "schema": "mbreg1-r3-root-rotation-event-v1",
+  "status": "test-vector-only",
+  "eventCandidate": {
+    "eventType": "ROOT_KEY_ROTATED",
+    "protocol": "MBREG1",
+    "registryId": "registry-a",
+    "trustDomain": "security-gate",
+    "revision": 10,
+    "payloadDigest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+    "requestId": "9f990eaa7ab3158bdddc90975a150f91583a4fc8568c695847f1f9608ceb697a",
+    "predecessorCheckpointDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "predecessorWitnessSequence": 10,
+    "rootKeyId": "root-old",
+    "nextRootKeyId": "root-new",
+    "activationRevision": 12,
+    "rotationProofDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "adminAuthorizationDigest": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+    "policyId": "admin-policy-v1"
+  },
+  "expected": {
+    "canonicalEventCandidate": "{\"activationRevision\":12,\"adminAuthorizationDigest\":\"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee\",\"eventType\":\"ROOT_KEY_ROTATED\",\"nextRootKeyId\":\"root-new\",\"payloadDigest\":\"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd\",\"policyId\":\"admin-policy-v1\",\"predecessorCheckpointDigest\":\"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\",\"predecessorWitnessSequence\":10,\"protocol\":\"MBREG1\",\"registryId\":\"registry-a\",\"requestId\":\"9f990eaa7ab3158bdddc90975a150f91583a4fc8568c695847f1f9608ceb697a\",\"revision\":10,\"rootKeyId\":\"root-old\",\"rotationProofDigest\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"trustDomain\":\"security-gate\"}",
+    "eventDigest": "80cb41c6c2a4f7534eace8a1de6b58f62ec7ebaeeef51c2643e4ae11a6c7d1c6",
+    "expectedCheckpoint": {
+      "eventType": "ROOT_KEY_ROTATED",
+      "revision": 10,
+      "payloadDigest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "sequence": 11,
+      "previousCheckpointDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "rootKeyId": "root-old",
+      "nextRootKeyId": "root-new",
+      "activationRevision": 12,
+      "rotationProofDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "adminAuthorizationDigest": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+      "policyId": "admin-policy-v1",
+      "requestId": "9f990eaa7ab3158bdddc90975a150f91583a4fc8568c695847f1f9608ceb697a"
+    }
+  },
+  "notes": [
+    "No private key or real signature is included; the digests are deterministic symbolic fixture values.",
+    "The event preserves the current registry revision and payload digest while advancing the Witness sequence.",
+    "The fixture is a structural/canonicalization vector and is not evidence of provider-backed Witness behavior."
+  ]
+}

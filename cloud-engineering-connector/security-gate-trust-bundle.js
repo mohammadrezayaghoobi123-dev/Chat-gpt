@@ -131,7 +131,7 @@ export async function validateTrustBundle(signedBundle, policy, { requirePreauth
 function parseStrictJson(text, maxDepth) {
   let index = 0;
   const fail = () => { throw new TypeError("signed trust bundle JSON is malformed"); };
-  const whitespace = () => { while (index < text.length && /[\\u0009\\u000a\\u000d ]/.test(text[index])) index += 1; };
+  const whitespace = () => { while (index < text.length && [9, 10, 13, 32].includes(text.charCodeAt(index))) index += 1; };
   function parseString() {
     const start = index;
     if (text[index] !== '"') fail();
@@ -201,7 +201,7 @@ function parseStrictJson(text, maxDepth) {
     for (const [literal, value] of [["true", true], ["false", false], ["null", null]]) {
       if (text.startsWith(literal, index)) { index += literal.length; return value; }
     }
-    const match = text.slice(index).match(/^-?(?:0|[1-9][0-9]*)(?:\\.[0-9]+)?(?:[eE][+-]?[0-9]+)?/);
+    const match = text.slice(index).match(/^-?(?:0|[1-9][0-9]*)(?:[.][0-9]+)?(?:[eE][+-]?[0-9]+)?/);
     if (!match) fail();
     index += match[0].length;
     try { return JSON.parse(match[0]); } catch { fail(); }

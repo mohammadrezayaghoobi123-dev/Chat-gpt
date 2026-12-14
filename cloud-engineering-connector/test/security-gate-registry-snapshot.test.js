@@ -177,16 +177,31 @@ test("R4 rotation-aware mode rejects schema v1 downgrade even when no rotation i
   );
 });
 
+
+test("R4 schema v2 accepts a branded no-rotation state with one ACTIVE root", async () => {
+  const ctx = await r4Context({ noRotation: true });
+  const snapshot = await makeR4Verifier(ctx.validatedBundle, ctx.scheduleProvider)
+    .verifySnapshot(signV2Snapshot(10, "root-old", ctx.oldRoot.privateKey), { nowMs });
+  assert.equal(snapshot.rootKeyId, "root-old");
+});
+
+test("R4 schema v2 rejects a null unbranded activation-state provider result", async () => {
+  const ctx = await r4Context({ noRotation: true });
+  await assert.rejects(
+    makeR4Verifier(ctx.validatedBundle, async () => null)
+      .verifySnapshot(signV2Snapshot(10, "root-old", ctx.oldRoot.privateKey), { nowMs }),
+    /verified activation state/i,
+  );
+});
+
 test("R4 schema v2 requires a schedule branded for the exact validated Trust Bundle", async () => {
   const ctx = await r4Context();
-  const forgedProvider = async () => {
-    const schedule = await ctx.scheduleProvider();
-    return { ...schedule, bundleDigest: "0".repeat(64) };
-  };
+  const other = await r4Context();
+  const forgedProvider = async () => other.scheduleProvider();
   await assert.rejects(
     makeR4Verifier(ctx.validatedBundle, forgedProvider)
       .verifySnapshot(signV2Snapshot(11, "root-old", ctx.oldRoot.privateKey), { nowMs }),
-    /verified activation schedule|Trust Bundle digest/i,
+    /verified activation state|Trust Bundle digest/i,
   );
 });
 

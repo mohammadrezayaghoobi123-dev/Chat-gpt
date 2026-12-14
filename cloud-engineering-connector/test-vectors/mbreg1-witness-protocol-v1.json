@@ -8,7 +8,7 @@
     "trustDomain": "security-gate",
     "witnessId": "witness-vector",
     "logId": "log-vector",
-    "serviceSpkiSha256": "103b330489b26a1cdafb60535d703260aa8de108bfeb37ed87586b29d85b4d78",
+    "endpointUrl": "https://witness.example.test/v1/proof",
     "maxCheckpointAgeSeconds": 120,
     "maxFutureSkewSeconds": 10,
     "signingKey": {
@@ -24,7 +24,7 @@
     "logId": "log-vector",
     "registryId": "registry-vector",
     "trustDomain": "security-gate",
-    "peerSpkiSha256": "103b330489b26a1cdafb60535d703260aa8de108bfeb37ed87586b29d85b4d78"
+    "endpointOrigin": "https://witness.example.test"
   },
   "anchor": {
     "protocol": "MBREG1",

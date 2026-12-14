@@ -319,9 +319,17 @@ export async function reconstructVerifiedActivationSchedule(validatedBundle, wit
   const rotationBytes = latestRotationEvent === null
     ? null
     : new TextEncoder().encode(canonicalJson(latestRotationEvent));
-  const verifyCompleteHistory = async (_raw, bundle) => {
+  const verifyCompleteHistory = async (targetBytes, bundle) => {
     if (bundle.digest !== validatedBundle.digest) return false;
-    return (await witnessHistoryProvider.verifyHistory(currentBytes, rotationBytes, bundle)) === true;
+    const isCurrentTarget = targetBytes instanceof Uint8Array &&
+      targetBytes.length === currentBytes.length && targetBytes.every((value, index) => value === currentBytes[index]);
+    const isRotationTarget = rotationBytes instanceof Uint8Array &&
+      targetBytes instanceof Uint8Array && targetBytes.length === rotationBytes.length &&
+      targetBytes.every((value, index) => value === rotationBytes[index]);
+    if (!isCurrentTarget && !isRotationTarget) return false;
+    return (await witnessHistoryProvider.verifyHistory(targetBytes, {
+      currentRaw: currentBytes, rotationRaw: rotationBytes, bundle,
+    })) === true;
   };
 
   const current = await verifyWitnessHead(currentHead, validatedBundle, verifyCompleteHistory);

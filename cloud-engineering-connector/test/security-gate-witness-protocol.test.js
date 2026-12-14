@@ -20,6 +20,30 @@ const canonical = value => {
 };
 const sha = value => createHash("sha256").update(value).digest();
 
+function responseFor(url, raw, responseUrl = url) {
+  const bytes = new TextEncoder().encode(raw);
+  return {
+    ok: true, url: responseUrl,
+    headers: { get(name) {
+      if (name === "content-type") return "application/json";
+      if (name === "content-length") return String(bytes.byteLength);
+      return null;
+    } },
+    body: { getReader() {
+      let sent = false;
+      return {
+        async read() {
+          if (sent) return { done: true };
+          sent = true;
+          return { done: false, value: bytes };
+        },
+        async cancel() {},
+      };
+    } },
+  };
+}
+
+
 class FakeAnchor {
   constructor(record) { this.record = record; this.writes = 0; this.conflict = false; }
   async readAnchor() { return this.record; }
@@ -104,10 +128,7 @@ function resignCheckpoint(envelope, privateKey) {
 
 async function verify(contextValue, envelope, anchor) {
   const previousFetch = globalThis.fetch;
-  globalThis.fetch = async url => ({
-    ok: true, url, headers: { get: () => "application/json" },
-    text: async () => canonical(envelope),
-  });
+  globalThis.fetch = async url => responseFor(url, canonical(envelope));
   try {
     const fetched = await fetchWitnessProof(contextValue.trustPolicy.endpointUrl, contextValue.trustPolicy);
     return await verifyWitnessProof(fetched.envelope, contextValue.trustPolicy, anchor, {
@@ -189,18 +210,12 @@ test("pinned HTTPS adapter rejects redirects and non-canonical response JSON", a
   const c = context();
   const previousFetch = globalThis.fetch;
   try {
-    globalThis.fetch = async () => ({
-      ok: true, url: "https://attacker.example.test/v1/proof",
-      headers: { get: () => "application/json" }, text: async () => canonical(c.envelope),
-    });
+    globalThis.fetch = async url => responseFor(url, canonical(c.envelope), "https://attacker.example.test/v1/proof");
     await assert.rejects(
       fetchWitnessProof(c.trustPolicy.endpointUrl, c.trustPolicy),
       error => error.code === "WITNESS_TRANSPORT_UNAVAILABLE",
     );
-    globalThis.fetch = async url => ({
-      ok: true, url, headers: { get: () => "application/json" },
-      text: async () => canonical(c.envelope) + " ",
-    });
+    globalThis.fetch = async url => responseFor(url, canonical(c.envelope) + " ");
     await assert.rejects(
       fetchWitnessProof(c.trustPolicy.endpointUrl, c.trustPolicy),
       error => error.code === "WITNESS_TRANSPORT_INVALID",

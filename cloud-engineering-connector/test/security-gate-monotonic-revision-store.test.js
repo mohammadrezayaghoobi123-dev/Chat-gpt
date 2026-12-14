@@ -7,7 +7,7 @@ import {
 } from "../security-gate-monotonic-revision-store.js";
 
 function createMemoryStore() {
-  let current = null;
+  const floors = new Map();
   let tail = Promise.resolve();
   return {
     async acceptRevision(candidate) {
@@ -16,8 +16,10 @@ function createMemoryStore() {
       tail = new Promise(resolve => { release = resolve; });
       await previous;
       try {
+        const key = JSON.stringify([candidate.registryId, candidate.trustDomain]);
+        const current = floors.get(key) ?? null;
         if (current === null) {
-          current = candidate;
+          floors.set(key, candidate);
           return { outcome: "ACCEPTED" };
         }
         if (candidate.revision < current.revision) {
@@ -27,31 +29,33 @@ function createMemoryStore() {
           return { outcome: candidate.payloadDigest === current.payloadDigest
             ? "IDEMPOTENT" : "EQUIVOCATION_REJECTED" };
         }
-        current = candidate;
+        floors.set(key, candidate);
         return { outcome: "ACCEPTED" };
       } finally {
         release();
       }
     },
-    inspect: () => current,
+    inspect: (scope = scopeA) => floors.get(JSON.stringify([scope.registryId, scope.trustDomain])) ?? null,
   };
 }
 
+const scopeA = Object.freeze({ registryId: "registry-a", trustDomain: "security-gate" });
 const digestA = "a".repeat(64);
 const digestB = "b".repeat(64);
+const accept = (store, revision, digest) => acceptMonotonicRevision(store, scopeA, revision, digest);
 
 test("accepts first revision and advances only to a higher revision", async () => {
   const store = createMemoryStore();
-  assert.equal((await acceptMonotonicRevision(store, 1, digestA)).outcome, "ACCEPTED");
-  assert.equal((await acceptMonotonicRevision(store, 2, digestB)).outcome, "ACCEPTED");
+  assert.equal((await accept(store, 1, digestA)).outcome, "ACCEPTED");
+  assert.equal((await accept(store, 2, digestB)).outcome, "ACCEPTED");
   assert.equal(store.inspect().revision, 2);
 });
 
 test("rejects lower revision without changing the floor", async () => {
   const store = createMemoryStore();
-  await acceptMonotonicRevision(store, 4, digestA);
+  await accept(store, 4, digestA);
   await assert.rejects(
-    acceptMonotonicRevision(store, 3, digestB),
+    accept(store, 3, digestB),
     error => error instanceof MonotonicRevisionRejectedError && error.outcome === "ROLLBACK_REJECTED",
   );
   assert.equal(store.inspect().revision, 4);
@@ -59,15 +63,15 @@ test("rejects lower revision without changing the floor", async () => {
 
 test("same revision and digest is idempotent", async () => {
   const store = createMemoryStore();
-  await acceptMonotonicRevision(store, 4, digestA);
-  assert.equal((await acceptMonotonicRevision(store, 4, digestA)).outcome, "IDEMPOTENT");
+  await accept(store, 4, digestA);
+  assert.equal((await accept(store, 4, digestA)).outcome, "IDEMPOTENT");
 });
 
 test("same revision with different digest is equivocation", async () => {
   const store = createMemoryStore();
-  await acceptMonotonicRevision(store, 4, digestA);
+  await accept(store, 4, digestA);
   await assert.rejects(
-    acceptMonotonicRevision(store, 4, digestB),
+    accept(store, 4, digestB),
     error => error instanceof MonotonicRevisionRejectedError && error.outcome === "EQUIVOCATION_REJECTED",
   );
   assert.equal(store.inspect().payloadDigest, digestA);
@@ -76,9 +80,9 @@ test("same revision with different digest is equivocation", async () => {
 test("concurrent candidates linearize to one floor without regression", async () => {
   const store = createMemoryStore();
   const outcomes = await Promise.allSettled([
-    acceptMonotonicRevision(store, 7, digestA),
-    acceptMonotonicRevision(store, 5, digestB),
-    acceptMonotonicRevision(store, 6, "c".repeat(64)),
+    accept(store, 7, digestA),
+    accept(store, 5, digestB),
+    accept(store, 6, "c".repeat(64)),
   ]);
   const accepted = outcomes.filter(item => item.status === "fulfilled");
   const rejected = outcomes.filter(item => item.status === "rejected");
@@ -106,7 +110,7 @@ test("snapshots a backend outcome once before deciding authorization", async () 
       return result;
     },
   };
-  const result = await acceptMonotonicRevision(store, 1, digestA);
+  const result = await accept(store, 1, digestA);
   assert.equal(result.outcome, "ACCEPTED");
   assert.equal(reads, 1);
 });
@@ -114,21 +118,21 @@ test("snapshots a backend outcome once before deciding authorization", async () 
 test("storage errors propagate and fail closed", async () => {
   const failure = new Error("storage unavailable");
   const store = { acceptRevision: async () => { throw failure; } };
-  await assert.rejects(acceptMonotonicRevision(store, 1, digestA), error => error === failure);
+  await assert.rejects(accept(store, 1, digestA), error => error === failure);
 });
 
 test("rejects malformed inputs and invalid backend outcomes", async () => {
   const store = createMemoryStore();
-  await assert.rejects(acceptMonotonicRevision(null, 1, digestA), /must implement acceptRevision/);
-  await assert.rejects(acceptMonotonicRevision({}, 1, digestA), /must implement acceptRevision/);
+  await assert.rejects(accept(null, 1, digestA), /must implement acceptRevision/);
+  await assert.rejects(accept({}, 1, digestA), /must implement acceptRevision/);
   for (const badRevision of [0, -1, 1.5, "1", 2 ** 53, Number.NaN]) {
-    await assert.rejects(acceptMonotonicRevision(store, badRevision, digestA), /positive safe integer/);
+    await assert.rejects(accept(store, badRevision, digestA), /positive safe integer/);
   }
   for (const badDigest of ["A".repeat(64), 123, null, "f".repeat(63)]) {
-    await assert.rejects(acceptMonotonicRevision(store, 1, badDigest), /lowercase SHA-256/);
+    await assert.rejects(accept(store, 1, badDigest), /lowercase SHA-256/);
   }
   await assert.rejects(
-    acceptMonotonicRevision({ acceptRevision: async () => ({ outcome: "OK" }) }, 1, digestA),
+    accept({ acceptRevision: async () => ({ outcome: "OK" }) }, 1, digestA),
     /invalid outcome/,
   );
 });
@@ -136,9 +140,9 @@ test("rejects malformed inputs and invalid backend outcomes", async () => {
 test("concurrent exact replays produce one acceptance and idempotent followers", async () => {
   const store = createMemoryStore();
   const results = await Promise.all([
-    acceptMonotonicRevision(store, 8, digestA),
-    acceptMonotonicRevision(store, 8, digestA),
-    acceptMonotonicRevision(store, 8, digestA),
+    accept(store, 8, digestA),
+    accept(store, 8, digestA),
+    accept(store, 8, digestA),
   ]);
   assert.deepEqual(results.map(item => item.outcome), ["ACCEPTED", "IDEMPOTENT", "IDEMPOTENT"]);
   assert.equal(store.inspect().revision, 8);
@@ -156,6 +160,7 @@ test("consumes the shared MBREG1 monotonic-store conformance vectors", async () 
     if (vector.initialState !== null) {
       const seeded = await acceptMonotonicRevision(
         store,
+        scopeA,
         vector.initialState.revision,
         vector.initialState.payloadDigest,
       );
@@ -164,6 +169,7 @@ test("consumes the shared MBREG1 monotonic-store conformance vectors", async () 
     for (const operation of vector.operations) {
       const result = await acceptMonotonicRevision(
         store,
+        scopeA,
         operation.revision,
         operation.payloadDigest,
       ).then(
@@ -172,13 +178,17 @@ test("consumes the shared MBREG1 monotonic-store conformance vectors", async () 
       );
       assert.equal(result, operation.expectedOutcome, vector.id);
     }
-    assert.deepEqual(store.inspect(), vector.expectedFinalState, vector.id);
+    const finalState = store.inspect();
+    assert.deepEqual(finalState && {
+      revision: finalState.revision,
+      payloadDigest: finalState.payloadDigest,
+    }, vector.expectedFinalState, vector.id);
   }
 
   for (const vector of fixture.invalidInputs) {
     const store = createMemoryStore();
     await assert.rejects(
-      acceptMonotonicRevision(store, vector.revision, vector.payloadDigest),
+      accept(store, vector.revision, vector.payloadDigest),
       TypeError,
       vector.id,
     );
@@ -187,10 +197,11 @@ test("consumes the shared MBREG1 monotonic-store conformance vectors", async () 
 
   for (const [index, linearization] of fixture.concurrencyRequirement.allowedLinearizations.entries()) {
     const store = createMemoryStore();
-    await acceptMonotonicRevision(store, 7, digestA);
+    await accept(store, 7, digestA);
     for (const operation of linearization) {
       const outcome = await acceptMonotonicRevision(
         store,
+        scopeA,
         operation.revision,
         operation.payloadDigest,
       ).then(
@@ -199,11 +210,25 @@ test("consumes the shared MBREG1 monotonic-store conformance vectors", async () 
       );
       assert.equal(outcome, operation.outcome, `linearization ${index}`);
     }
+    const finalState = store.inspect();
     assert.deepEqual(
-      store.inspect(),
+      finalState && { revision: finalState.revision, payloadDigest: finalState.payloadDigest },
       fixture.concurrencyRequirement.requiredFinalState,
       `linearization ${index}`,
     );
   }
 });
 
+
+
+test("isolates identical revisions across registry and trust-domain scopes", async () => {
+  const store = createMemoryStore();
+  const scopeB = Object.freeze({ registryId: "registry-b", trustDomain: "security-gate" });
+  const scopeC = Object.freeze({ registryId: "registry-a", trustDomain: "other-domain" });
+  assert.equal((await acceptMonotonicRevision(store, scopeA, 5, digestA)).outcome, "ACCEPTED");
+  assert.equal((await acceptMonotonicRevision(store, scopeB, 5, digestB)).outcome, "ACCEPTED");
+  assert.equal((await acceptMonotonicRevision(store, scopeC, 5, digestB)).outcome, "ACCEPTED");
+  assert.equal(store.inspect(scopeA).payloadDigest, digestA);
+  assert.equal(store.inspect(scopeB).payloadDigest, digestB);
+  assert.equal(store.inspect(scopeC).payloadDigest, digestB);
+});

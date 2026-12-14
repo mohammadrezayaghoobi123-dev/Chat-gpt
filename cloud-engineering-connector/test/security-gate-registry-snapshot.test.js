@@ -39,6 +39,9 @@ function makeVerifier(overrides = {}) {
   return createAuthenticatedRegistryVerifier({
     rootPublicKeyRaw,
     revisionStore: createMemoryRevisionStore(),
+    registryId: "registry-a",
+    trustDomain: "security-gate",
+    requireIndependentWitness: false,
     maxSnapshotAgeSeconds: 300,
     maxClockSkewSeconds: 60,
     ...overrides,
@@ -227,7 +230,7 @@ test("passes the exact authenticated revision and SHA-256 payload digest to the 
   await verifier.verifySnapshot(vector.envelope, { nowMs });
   const payload = decode(vector.envelope.split(".")[2]);
   const digest = Buffer.from(await crypto.subtle.digest("SHA-256", payload)).toString("hex");
-  assert.deepEqual(received, { revision: 1, payloadDigest: digest });
+  assert.deepEqual(received, { registryId: "registry-a", trustDomain: "security-gate", revision: 1, payloadDigest: digest });
 });
 
 test("rejects a caller-constructed snapshot that did not pass this verifier", () => {
@@ -269,4 +272,121 @@ test("rejects a modified MBTG1 signature after registry key resolution", async (
     }, Math.floor(nowMs / 1000)),
     /signature verification failed/i,
   );
+});
+
+
+function makeWitnessTransaction() {
+  const calls = [];
+  const witness = {
+    async compareAndAdvance(candidate) {
+      calls.push(["witness", candidate.requestId, candidate.rootKeyId, candidate.policyId]);
+      return { outcome: "ADVANCED", checkpoint: { sequence: candidate.revision, digest: "c".repeat(64) } };
+    },
+  };
+  const journal = {
+    async begin(candidate) { calls.push(["begin", candidate.requestId]); return { state: "NEW", requestId: candidate.requestId }; },
+    async markPrimaryCommitted(candidate) { calls.push(["primary-committed", candidate.requestId]); },
+    async markWitnessPending(candidate) { calls.push(["witness-pending", candidate.requestId]); },
+    async markBothCommitted(candidate, checkpoint) {
+      calls.push(["both-committed", candidate.requestId]);
+      return { state: "BOTH_COMMITTED", requestId: candidate.requestId, checkpoint };
+    },
+  };
+  return {
+    calls,
+    config: {
+      rootKeyId: "root-test",
+      policyId: "policy-test",
+      createCandidate: async input => ({
+        protocol: "MBREG1",
+        registryId: input.registryId,
+        trustDomain: input.trustDomain,
+        revision: input.revision,
+        payloadDigest: input.payloadDigest,
+        predecessorCheckpointDigest: null,
+        predecessorWitnessSequence: 0,
+        rootKeyId: input.rootKeyId,
+        policyId: input.policyId,
+      }),
+      witness,
+      journal,
+      verifyCheckpoint: async (checkpoint, candidate) =>
+        checkpoint.sequence === candidate.revision && checkpoint.digest === "c".repeat(64),
+    },
+  };
+}
+
+test("fails closed by default when independent witness is not configured", () => {
+  assert.throws(() => createAuthenticatedRegistryVerifier({
+    rootPublicKeyRaw,
+    revisionStore: createMemoryRevisionStore(),
+    registryId: "registry-a",
+    trustDomain: "security-gate",
+  }), /independent witness transaction is required/i);
+});
+
+test("requires independent witness configuration when verifier policy demands it", () => {
+  assert.throws(() => makeVerifier({ requireIndependentWitness: true }), /independent witness transaction is required/i);
+});
+
+test("integrates authenticated snapshot verification with primary-witness journal transaction", async () => {
+  const transaction = makeWitnessTransaction();
+  const verifier = makeVerifier({ witnessTransaction: transaction.config, requireIndependentWitness: true });
+  transaction.config.rootKeyId = "mutated-after-construction";
+  transaction.config.policyId = "mutated-after-construction";
+  const snapshot = await verifier.verifySnapshot(vector.envelope, { nowMs });
+  assert.equal(snapshot.integrityVerified, true);
+  assert.deepEqual(transaction.calls.map(call => call[0]), [
+    "begin", "primary-committed", "witness", "both-committed",
+  ]);
+  const payload = decode(vector.envelope.split(".")[2]);
+  const digest = Buffer.from(await crypto.subtle.digest("SHA-256", payload)).toString("hex");
+  const candidateSeed = {
+    protocol: "MBREG1",
+    registryId: "registry-a",
+    trustDomain: "security-gate",
+    revision: 1,
+    payloadDigest: digest,
+    predecessorCheckpointDigest: null,
+    predecessorWitnessSequence: 0,
+    rootKeyId: "root-test",
+    policyId: "policy-test",
+  };
+  const canonicalSeed = JSON.stringify(Object.fromEntries(
+    Object.keys(candidateSeed).sort().map(key => [key, candidateSeed[key]])
+  ));
+  const requestDigest = Buffer.from(await crypto.subtle.digest(
+    "SHA-256", new TextEncoder().encode(canonicalSeed)
+  )).toString("hex");
+  assert.equal(transaction.calls[0][1], `mbreg1-${requestDigest}`);
+  const witnessCall = transaction.calls.find(call => call[0] === "witness");
+  assert.equal(witnessCall[2], "root-test");
+  assert.equal(witnessCall[3], "policy-test");
+});
+
+test("rejects witness candidate digest mismatch before primary or witness mutation", async () => {
+  const transaction = makeWitnessTransaction();
+  transaction.config.createCandidate = async input => ({
+    protocol: "MBREG1",
+    registryId: input.registryId,
+    trustDomain: input.trustDomain,
+    revision: input.revision,
+    payloadDigest: "f".repeat(64),
+    predecessorCheckpointDigest: null,
+    predecessorWitnessSequence: 0,
+    rootKeyId: input.rootKeyId,
+    policyId: input.policyId,
+  });
+  const verifier = makeVerifier({ witnessTransaction: transaction.config, requireIndependentWitness: true });
+  await assert.rejects(verifier.verifySnapshot(vector.envelope, { nowMs }), /candidate does not match authenticated snapshot/i);
+  assert.deepEqual(transaction.calls, []);
+});
+
+test("fails closed when witness cannot finalize authenticated registry snapshot", async () => {
+  const transaction = makeWitnessTransaction();
+  transaction.config.witness = { compareAndAdvance: async () => { throw new Error("witness unavailable"); } };
+  const verifier = makeVerifier({ witnessTransaction: transaction.config, requireIndependentWitness: true });
+  await assert.rejects(verifier.verifySnapshot(vector.envelope, { nowMs }), /witness unavailable/i);
+  assert.ok(transaction.calls.some(call => call[0] === "witness-pending"));
+  assert.ok(!transaction.calls.some(call => call[0] === "both-committed"));
 });

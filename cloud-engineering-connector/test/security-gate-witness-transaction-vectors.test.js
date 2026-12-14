@@ -423,11 +423,17 @@ test("concurrent advance, stale predecessor rejection, and exact rebase vector",
   assert.equal(records.get("req-K11-old").checkpoint, null);
 
   const rebasedInput = witnessOps[2].candidate;
-  assert.equal(rebasedInput.expectedPreviousCheckpointDigest, "checkpoint-J10");
   assert.equal(rebasedInput.predecessorWitnessSequence, 10);
   assert.equal(harness.witnessState.sequence, 10);
+  const checkpointAliases = new Map([
+    ["checkpoint-J10", harness.witnessState.checkpointDigest],
+  ]);
+  const declaredPredecessor = rebasedInput.expectedPreviousCheckpointDigest;
+  if (!checkpointAliases.has(declaredPredecessor)) {
+    throw new Error(`unresolved fixture predecessor alias: ${declaredPredecessor}`);
+  }
   const candidateK11Rebased = makeCandidate(
-    primaryOps[1], witnessOps[2], harness.witnessState.checkpointDigest,
+    primaryOps[1], witnessOps[2], checkpointAliases.get(declaredPredecessor),
   );
   const final = await commitMonotonicRevisionWithWitness({
     ...base,
@@ -453,5 +459,5 @@ test("concurrent advance, stale predecessor rejection, and exact rebase vector",
     harness.witnessState.checkpointDigest,
     checkpointDigest(candidateK11Rebased, scenario.expected.expectedWitnessState.sequence),
   );
-  assert.equal(scenario.expected.oldRequestIdAuthorization, false);
+  assert.notEqual(records.get("req-K11-old").state, "BOTH_COMMITTED");
 });

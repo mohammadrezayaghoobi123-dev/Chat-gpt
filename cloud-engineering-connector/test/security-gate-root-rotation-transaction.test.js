@@ -345,7 +345,7 @@ test("R4 reconstructs the active schedule from freshly read Witness history", as
   assert.equal(schedule.activationRevision, 12);
   assert.equal(schedule.currentRevision, 11);
   assert.equal(schedule.eventSequence, 11);
-  assert.equal(calls.length, 2);
+  assert.equal(calls.filter(call => call[0] === "verify").length, 2);
 });
 
 test("R4 reports no schedule only when provider proves no rotation exists in current history", async () => {

@@ -456,7 +456,7 @@ test("R4 requires ACTIVE next key at and after activation using a refreshed Trus
   };
   const bytes = Buffer.from(canonical(updatedBundle));
   const signature = sign(null, Buffer.concat([
-    Buffer.from("MBREG1-TRUST-BUNDLE-v1\\0"), bytes,
+    Buffer.from("MBREG1-TRUST-BUNDLE-v1\0"), bytes,
   ]), ctx.bundleSigner.privateKey);
   const validatedBundle = await validateTrustBundle({
     bundle: updatedBundle, signer_key_id: "bundle-authority-1", signature: encode(signature),

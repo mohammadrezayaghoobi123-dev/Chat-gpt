@@ -85,26 +85,28 @@ export async function verifyWitnessHead(checkpoint, validatedBundle, verifyCheck
   if (!checkpoint || typeof checkpoint !== "object" || typeof verifyCheckpoint !== "function") {
     throw new TypeError("a checkpoint and trusted Witness checkpoint verifier are required");
   }
-  if (checkpoint.protocol !== validatedBundle.protocol
-      || checkpoint.registryId !== validatedBundle.registryId
-      || checkpoint.trustDomain !== validatedBundle.trustDomain) {
+  const checkpointBytes = encodeUtf8(canonicalJson(checkpoint));
+  const checkpointSnapshot = JSON.parse(new TextDecoder().decode(checkpointBytes));
+  if (checkpointSnapshot.protocol !== validatedBundle.protocol
+      || checkpointSnapshot.registryId !== validatedBundle.registryId
+      || checkpointSnapshot.trustDomain !== validatedBundle.trustDomain) {
     throw new TypeError("Witness checkpoint scope does not match the validated bundle");
   }
-  if (!Number.isSafeInteger(checkpoint.revision) || checkpoint.revision < 0
-      || !Number.isSafeInteger(checkpoint.sequence) || checkpoint.sequence < 0) {
+  if (!Number.isSafeInteger(checkpointSnapshot.revision) || checkpointSnapshot.revision < 0
+      || !Number.isSafeInteger(checkpointSnapshot.sequence) || checkpointSnapshot.sequence < 0) {
     throw new TypeError("Witness checkpoint revision and sequence must be non-negative safe integers");
   }
-  const checkpointDigest = assertDigest(checkpoint.checkpointDigest, "Witness checkpoint digest");
+  const checkpointDigest = assertDigest(checkpointSnapshot.checkpointDigest, "Witness checkpoint digest");
   let verified = false;
-  try { verified = await verifyCheckpoint(checkpoint, validatedBundle); }
+  try { verified = await verifyCheckpoint(checkpointBytes, validatedBundle); }
   catch { throw new TypeError("Witness checkpoint verification failed"); }
   if (verified !== true) throw new TypeError("Witness checkpoint verification failed");
   const head = Object.freeze({
     protocol: validatedBundle.protocol,
     registryId: validatedBundle.registryId,
     trustDomain: validatedBundle.trustDomain,
-    revision: checkpoint.revision,
-    sequence: checkpoint.sequence,
+    revision: checkpointSnapshot.revision,
+    sequence: checkpointSnapshot.sequence,
     checkpointDigest,
   });
   verifiedWitnessHeads.add(head);
@@ -175,7 +177,8 @@ export async function verifyAdminRotationAuthorization(
   const canonicalIntent = encodeUtf8(canonicalJson(intent));
   const canonicalAuthorization = encodeUtf8(canonicalJson(expectedAuthorization));
   if (canonicalAuthorization.length > MAX_AUTHORIZATION_BYTES) throw new TypeError("admin authorization exceeds the configured byte limit");
-  const key = await crypto.subtle.importKey("raw", trustedPolicy.publicKeyBytes, { name: "Ed25519" }, false, ["verify"]);
+  const adminPublicKeyBytes = new Uint8Array(trustedPolicy.publicKeyBytes);
+  const key = await crypto.subtle.importKey("raw", adminPublicKeyBytes, { name: "Ed25519" }, false, ["verify"]);
   const valid = await crypto.subtle.verify(
     { name: "Ed25519" }, key, signature, concatBytes(AUTH_DOMAIN, canonicalAuthorization)
   );

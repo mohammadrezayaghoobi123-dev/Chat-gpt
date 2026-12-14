@@ -33,7 +33,17 @@ function context() {
   const pair = generateKeyPairSync("ed25519");
   const publicKey = new Uint8Array(pair.publicKey.export({ format: "der", type: "spki" }).subarray(-32));
   const now = new Date("2026-12-15T12:00:00.000Z");
-  const eventPayload = { eventType: "ROOT_KEY_ROTATED", sequence: 1, requestId: "request-1" };
+  const eventPayload = { events: [{
+    sequence: 1, revision: 1, eventType: "ROOT_KEY_ROTATED",
+    payload: {
+      protocol: "MBREG1", registryId: "registry-a", trustDomain: "security-gate",
+      revision: 1, payloadDigest: "d".repeat(64), requestId: "1".repeat(64),
+      predecessorCheckpointDigest: "a".repeat(64), predecessorWitnessSequence: 0,
+      rootKeyId: "root-old", nextRootKeyId: "root-new", activationRevision: 3,
+      rotationProofDigest: "e".repeat(64), adminAuthorizationDigest: "f".repeat(64),
+      policyId: "admin-policy-v1",
+    },
+  }] };
   const payloadBytes = Buffer.from(canonical(eventPayload));
   const payloadDigest = sha(payloadBytes).toString("hex");
   const leafHash = sha(Buffer.concat([Buffer.from([0]), payloadBytes]));
@@ -99,6 +109,30 @@ test("accepts authenticated signed checkpoint and atomically advances external a
   assert.equal(verified.witnessId, "witness-prod-a");
   assert.equal(anchor.writes, 1);
   assert.equal(anchor.record.treeSize, 1);
+  assert.deepEqual(Buffer.from(verified.eventPayloadBytes), Buffer.from(canonical(c.envelope.eventPayload)));
+});
+
+
+test("rejects a gapped event history before external anchor mutation", async () => {
+  const c = context(), anchor = new FakeAnchor(c.anchorRecord);
+  const broken = structuredClone(c.envelope.eventPayload);
+  broken.events[0].sequence = 2;
+  const payloadBytes = Buffer.from(canonical(broken));
+  const { signature: _oldSignature, ...unsigned } = c.envelope.checkpoint;
+  unsigned.payloadDigest = sha(payloadBytes).toString("hex");
+  unsigned.treeRootHash = sha(Buffer.concat([Buffer.from([0]), payloadBytes])).toString("hex");
+  c.envelope.checkpoint = {
+    ...unsigned,
+    signature: encode(sign(null, Buffer.concat([
+      Buffer.from(WITNESS_CHECKPOINT_DOMAIN), Buffer.from(canonical(unsigned)),
+    ]), c.privateKey)),
+  };
+  c.envelope.eventPayload = broken;
+  await assert.rejects(
+    verify(c, c.envelope, anchor),
+    error => error.code === "EVENT_HISTORY_INVALID",
+  );
+  assert.equal(anchor.writes, 0);
 });
 
 test("rejects invalid checkpoint signature before touching external anchor", async () => {

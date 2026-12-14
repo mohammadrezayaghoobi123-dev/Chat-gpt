@@ -186,3 +186,16 @@ test("raw JSON boundary rejects excessive nesting", async () => {
   const raw = "[".repeat(33) + "0" + "]".repeat(33);
   await assert.rejects(parseSignedRotationStatementJson(raw,context.validated),/malformed/);
 });
+
+
+test("rejects boolean bundle version instead of integer", async () => {
+  const context = await validatedBundle(), signedValue = await signedStatement(context);
+  signedValue.statement.bundle_version = true;
+  await assert.rejects(validateRotationStatement(signedValue,context.validated),/bundle_version/);
+});
+
+test("statement ID limit is measured in UTF-8 bytes", async () => {
+  const context = await validatedBundle(), signedValue = await signedStatement(context);
+  signedValue.statement.statement_id = "😀".repeat(33);
+  await assert.rejects(validateRotationStatement(signedValue,context.validated),/ID is malformed/);
+});

@@ -26,6 +26,30 @@ import { createDurableObjectWitnessTransactionJournal } from "../security-gate-w
 const fixture = JSON.parse(readFileSync(new URL("./fixtures/mbreg1-r3-root-rotation-event-v1-vectors.json", import.meta.url), "utf8"));
 const r2Fixture = JSON.parse(readFileSync(new URL("./fixtures/mbreg1-rotation-statement-v1-vectors.json", import.meta.url), "utf8"));
 const encode = value => Buffer.from(value).toString("base64url");
+
+function witnessResponse(url, raw) {
+  const bytes = new TextEncoder().encode(raw);
+  return {
+    ok: true, url,
+    headers: { get(name) {
+      if (name === "content-type") return "application/json";
+      if (name === "content-length") return String(bytes.byteLength);
+      return null;
+    } },
+    body: { getReader() {
+      let sent = false;
+      return {
+        async read() {
+          if (sent) return { done: true };
+          sent = true;
+          return { done: false, value: bytes };
+        },
+        async cancel() {},
+      };
+    } },
+  };
+}
+
 const canonical = value => {
   if (value === null || typeof value === "boolean") return JSON.stringify(value);
   if (typeof value === "string" || typeof value === "number") return JSON.stringify(value);
@@ -307,10 +331,7 @@ test("R4 schedule reconstruction requires a cryptographically verified full Witn
   const provider = {
     async readCurrentProof() {
       const previousFetch = globalThis.fetch;
-      globalThis.fetch = async url => ({
-        ok: true, url, headers: { get: () => "application/json" },
-        text: async () => canonical(envelope),
-      });
+      globalThis.fetch = async url => witnessResponse(url, canonical(envelope));
       try { return await fetchWitnessProof(trustPolicy.endpointUrl, trustPolicy); }
       finally { globalThis.fetch = previousFetch; }
     },

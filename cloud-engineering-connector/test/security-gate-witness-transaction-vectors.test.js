@@ -128,7 +128,7 @@ function makeHarness(scenario) {
       } else if (candidate.revision === current.revision) {
         const exact = candidate.payloadDigest === current.payloadDigest &&
           candidate.requestId === current.requestId &&
-          candidate.predecessorCheckpointDigest === normalizeLabel(current.predecessorCheckpointDigest) &&
+          candidate.predecessorCheckpointDigest === (current.predecessorCheckpointDigest == null || current.predecessorCheckpointDigest === "GENESIS" ? null : normalizeLabel(current.predecessorCheckpointDigest)) &&
           candidate.predecessorWitnessSequence === current.predecessorWitnessSequence &&
           candidate.rootKeyId === current.rootKeyId &&
           candidate.policyId === current.policyId;

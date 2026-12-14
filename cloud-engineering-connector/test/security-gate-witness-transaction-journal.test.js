@@ -1,0 +1,84 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createDurableObjectWitnessTransactionJournal } from "../security-gate-witness-transaction-journal.js";
+
+const scope = Object.freeze({ registryId: "registry-a", trustDomain: "security-gate" });
+const candidate = Object.freeze({
+  protocol: "MBREG1",
+  registryId: "registry-a",
+  trustDomain: "security-gate",
+  revision: 7,
+  payloadDigest: "a".repeat(64),
+  requestId: "req-0007",
+  predecessorCheckpointDigest: "b".repeat(64),
+  predecessorWitnessSequence: 6,
+  rootKeyId: "root-2026",
+  policyId: "policy-v1",
+});
+const checkpoint = { sequence: 7, digest: "c".repeat(64) };
+
+class FakeDurableObjectStorage {
+  constructor() { this.data = new Map(); }
+  async transaction(callback) {
+    const staged = new Map(this.data);
+    const clone = value => value === undefined ? undefined : JSON.parse(JSON.stringify(value));
+    const transaction = {
+      async get(key) { return clone(staged.get(key)); },
+      async put(key, value) { staged.set(key, clone(value)); },
+    };
+    const result = await callback(transaction);
+    this.data = staged;
+    return result;
+  }
+}
+
+test("persists exact transaction state through durable storage transactions", async () => {
+  const storage = new FakeDurableObjectStorage();
+  const journal = createDurableObjectWitnessTransactionJournal(storage, scope);
+  assert.equal((await journal.begin(candidate)).state, "NEW");
+  assert.equal((await journal.markPrimaryCommitted(candidate)).state, "PRIMARY_COMMITTED_WITNESS_PENDING");
+  assert.equal((await journal.markWitnessPending(candidate)).state, "PRIMARY_COMMITTED_WITNESS_PENDING");
+  const finalized = await journal.markBothCommitted(candidate, checkpoint);
+  assert.equal(finalized.state, "BOTH_COMMITTED");
+  assert.deepEqual(finalized.checkpoint, checkpoint);
+  const reopened = createDurableObjectWitnessTransactionJournal(storage, scope);
+  assert.deepEqual(await reopened.begin(candidate), finalized);
+});
+
+test("rejects requestId reuse with different candidate bytes", async () => {
+  const journal = createDurableObjectWitnessTransactionJournal(new FakeDurableObjectStorage(), scope);
+  await journal.begin(candidate);
+  await assert.rejects(
+    journal.begin({ ...candidate, payloadDigest: "d".repeat(64) }),
+    /different candidate/,
+  );
+});
+
+test("rejects cross-scope candidates before storage mutation", async () => {
+  const storage = new FakeDurableObjectStorage();
+  const journal = createDurableObjectWitnessTransactionJournal(storage, scope);
+  await assert.rejects(
+    journal.begin({ ...candidate, registryId: "registry-other" }),
+    /trusted journal scope/,
+  );
+  assert.equal(storage.data.size, 0);
+});
+
+test("does not downgrade a finalized transaction or replace its checkpoint", async () => {
+  const journal = createDurableObjectWitnessTransactionJournal(new FakeDurableObjectStorage(), scope);
+  await journal.begin(candidate);
+  await journal.markPrimaryCommitted(candidate);
+  await journal.markBothCommitted(candidate, checkpoint);
+  assert.equal((await journal.markWitnessPending(candidate)).state, "BOTH_COMMITTED");
+  await assert.rejects(
+    journal.markBothCommitted(candidate, { sequence: 7, digest: "d".repeat(64) }),
+    /different checkpoint/,
+  );
+});
+
+test("requires transactional durable-object storage", () => {
+  assert.throws(
+    () => createDurableObjectWitnessTransactionJournal({}, scope),
+    /storage.transaction/,
+  );
+});

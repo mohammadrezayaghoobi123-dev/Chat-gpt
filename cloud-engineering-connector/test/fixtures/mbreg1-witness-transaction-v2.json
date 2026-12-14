@@ -105,7 +105,11 @@
           "payloadDigest": "digest-A",
           "sequence": 1,
           "checkpointDigest": "checkpoint-A1",
-          "requestId": "req-A1"
+          "requestId": "req-A1",
+          "predecessorCheckpointDigest": "GENESIS",
+          "predecessorWitnessSequence": 0,
+          "rootKeyId": "root-old",
+          "policyId": "policy-v1"
         }
       },
       "operations": [

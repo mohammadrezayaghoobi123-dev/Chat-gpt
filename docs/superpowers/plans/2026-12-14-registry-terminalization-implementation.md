@@ -188,11 +188,13 @@ Required scenarios include:
 
 **Final gate:** independent hostile review, all quality gates pass or explicitly accepted, all exact-SHA evidence recorded, and explicit user authorization for any merge/deploy. No production activation merely because tests pass.
 
-## Current exact-head evidence
+## Verification record (exact SHA; 2026-12-14)
 
-- PR #693 head `83498bfacce9bec6f319f0d89f45f09bf47a01d7`.
-- Full History Secret Scan run `49255094445`: success on that exact SHA.
-- PR #693 remains Draft/Open/Unmerged; no runtime changes in this plan commit.
-- Parent PR #683 head `69021f3644aa2b1a2b8d60ab0bbc871c90904046`: Cloud Engineering Connector CI run `49241525948` and Full History Secret Scan run `49241526165` succeeded on that SHA.
-- Parent PR #683 SonarQube Quality Gate: failed at 6.1% new-code duplication versus 3%. The exact duplicated-block locations have not yet been obtained; no speculative refactor is authorized by this plan.
+- PR #693 current head: `0915cf36e80b38ebcf3c8a94c1617fb034d53282`.
+- Full History Secret Scan run [49256246189](https://github.com/mohammadrezayaghoobi123-dev/Chat-gpt/actions/runs/49256246189): **success** on that exact SHA. The Gitleaks PR-diff and full-history job completed successfully.
+- SonarQube Quality Gate on PR #693: **passed**; 0 new issues, 0 accepted issues, 0 new dependency risks, 0 security hotspots, and 0.0% duplication on new code. This is documentation-only quality evidence, not runtime test coverage.
+- No Cloud Engineering Connector CI run was observed for PR #693's documentation-only head; do not infer runtime verification from the Secret Scan or Sonar result.
+- PR #693 remains Draft/Open/Unmerged and documentation-only.
+- Parent PR #683 exact head: `69021f3644aa2b1a2b8d60ab0bbc871c90904046`. Cloud Engineering Connector CI run [49241525948](https://github.com/mohammadrezayaghoobi123-dev/Chat-gpt/actions/runs/49241525948) and Full History Secret Scan run [49241526165](https://github.com/mohammadrezayaghoobi123-dev/Chat-gpt/actions/runs/49241526165) both completed with **success** on that exact SHA.
+- Parent PR #683 SonarQube Quality Gate remains **failed**: 6.1% new-code duplication against a maximum of 3%. The accessible Sonar bot comment reports the aggregate metric but not the duplicated-block locations. No speculative refactor has been made.
 - No deployment, staging smoke, Main/Production mutation, or secret read.

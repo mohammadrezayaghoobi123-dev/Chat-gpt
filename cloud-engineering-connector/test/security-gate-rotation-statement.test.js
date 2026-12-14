@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { validateTrustBundle } from "../security-gate-trust-bundle.js";
-import { validateRotationStatement } from "../security-gate-rotation-statement.js";
+import { parseSignedRotationStatementJson, validateRotationStatement } from "../security-gate-rotation-statement.js";
 
 const fixture = JSON.parse(readFileSync(new URL("./fixtures/mbreg1-rotation-statement-v1-vectors.json", import.meta.url), "utf8"));
 const encode = value => Buffer.from(value).toString("base64url");
@@ -148,4 +148,41 @@ test("rejects forged validated Trust Bundle object", async () => {
     keys: context.validated.keys,
   };
   await assert.rejects(validateRotationStatement(await signedStatement(context), forged), /validated/);
+});
+
+
+test("raw JSON boundary accepts a valid dual-signed rotation statement", async () => {
+  const context = await validatedBundle();
+  const raw = new TextEncoder().encode(JSON.stringify(await signedStatement(context)));
+  const result = await parseSignedRotationStatementJson(raw, context.validated);
+  assert.equal(result.oldRootKeyId,"root-old");
+  assert.equal(result.newRootKeyId,"root-new");
+});
+
+test("raw JSON boundary rejects duplicate root object members", async () => {
+  const context = await validatedBundle();
+  const raw = '{"statement":{},"statement":{},"signatures":{}}';
+  await assert.rejects(parseSignedRotationStatementJson(raw,context.validated),/duplicate JSON object member/);
+});
+
+test("raw JSON boundary rejects duplicate nested object members", async () => {
+  const context = await validatedBundle();
+  const raw = '{"statement":{"nested":{"x":1,"x":2}},"signatures":{}}';
+  await assert.rejects(parseSignedRotationStatementJson(raw,context.validated),/duplicate JSON object member/);
+});
+
+test("raw JSON boundary rejects malformed UTF-8 bytes", async () => {
+  const context = await validatedBundle();
+  await assert.rejects(parseSignedRotationStatementJson(new Uint8Array([0xff]),context.validated),/UTF-8/);
+});
+
+test("raw JSON boundary rejects oversized input", async () => {
+  const context = await validatedBundle();
+  await assert.rejects(parseSignedRotationStatementJson(" ".repeat(16 * 1024 + 1),context.validated),/byte limit/);
+});
+
+test("raw JSON boundary rejects excessive nesting", async () => {
+  const context = await validatedBundle();
+  const raw = "[".repeat(33) + "0" + "]".repeat(33);
+  await assert.rejects(parseSignedRotationStatementJson(raw,context.validated),/malformed/);
 });

@@ -378,6 +378,18 @@ test("rejects provider identity substitution", async () => {
   assert.equal(anchor.writes, 0);
 });
 
+
+test("rejects inclusion proof that does not authenticate the latest checkpoint leaf", async () => {
+  const c = context(), anchor = new FakeAnchor(c.anchorRecord);
+  c.envelope.checkpoint.treeSize = 2;
+  resignCheckpoint(c.envelope, c.privateKey);
+  await assert.rejects(
+    verify(c, c.envelope, anchor),
+    error => error.code === "INCLUSION_PROOF_INVALID",
+  );
+  assert.equal(anchor.writes, 0);
+});
+
 test("rejects invalid Merkle inclusion proof without anchor write", async () => {
   const c = context(), anchor = new FakeAnchor(c.anchorRecord);
   c.envelope.inclusionProof.auditPath = ["00".repeat(32)];

@@ -1,0 +1,167 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createHash, generateKeyPairSync, sign } from "node:crypto";
+import {
+  issueAuthenticatedWitnessIdentity,
+  verifyWitnessProof,
+  WITNESS_CHECKPOINT_DOMAIN,
+} from "../security-gate-witness-protocol.js";
+
+const encode = value => Buffer.from(value).toString("base64url");
+const canonical = value => {
+  if (value === null || typeof value === "boolean" || typeof value === "string" || typeof value === "number") {
+    return JSON.stringify(value);
+  }
+  if (Array.isArray(value)) return "[" + value.map(canonical).join(",") + "]";
+  return "{" + Object.keys(value).sort().map(key => JSON.stringify(key) + ":" + canonical(value[key])).join(",") + "}";
+};
+const sha = value => createHash("sha256").update(value).digest();
+
+class FakeAnchor {
+  constructor(record) { this.record = record; this.writes = 0; this.conflict = false; }
+  async readAnchor() { return this.record; }
+  async compareAndSwap(_scope, token, replacement) {
+    this.writes += 1;
+    if (this.conflict || this.record.token !== token) return false;
+    this.record = replacement;
+    return true;
+  }
+}
+
+function context() {
+  const pair = generateKeyPairSync("ed25519");
+  const publicKey = new Uint8Array(pair.publicKey.export({ format: "der", type: "spki" }).subarray(-32));
+  const now = new Date("2026-12-15T12:00:00.000Z");
+  const eventPayload = { eventType: "ROOT_KEY_ROTATED", sequence: 1, requestId: "request-1" };
+  const payloadBytes = Buffer.from(canonical(eventPayload));
+  const payloadDigest = sha(payloadBytes).toString("hex");
+  const leafHash = sha(Buffer.concat([Buffer.from([0]), payloadBytes]));
+  const checkpoint = {
+    protocol: "MBREG1", protocolVersion: 1, registryId: "registry-a",
+    trustDomain: "security-gate", witnessId: "witness-prod-a", logId: "mbreg1-log-a",
+    treeSize: 1, treeRootHash: leafHash.toString("hex"), sequence: 1, revision: 1,
+    issuedAt: "2026-12-15T11:59:30Z", previousCheckpointDigest: "a".repeat(64),
+    payloadDigest, signingKeyId: "witness-signing-1",
+  };
+  const signature = sign(null, Buffer.concat([
+    Buffer.from(WITNESS_CHECKPOINT_DOMAIN),
+    Buffer.from(canonical(checkpoint)),
+  ]), pair.privateKey);
+  const envelope = {
+    checkpoint: { ...checkpoint, signature: encode(signature) },
+    inclusionProof: { leafIndex: 0, auditPath: [] },
+    consistencyProof: { fromTreeSize: 0, proof: [] },
+    eventPayload,
+    serviceIdentity: {
+      witnessId: "witness-prod-a", logId: "mbreg1-log-a",
+      registryId: "registry-a", trustDomain: "security-gate",
+    },
+    correlationId: "corr-1",
+  };
+  const anchorRecord = {
+    protocol: "MBREG1", registryId: "registry-a", trustDomain: "security-gate",
+    witnessId: "witness-prod-a", logId: "mbreg1-log-a", treeSize: 0,
+    treeRootHash: sha(Buffer.alloc(0)).toString("hex"), sequence: 0, revision: 0,
+    checkpointDigest: "a".repeat(64), issuedAt: "2026-12-15T11:58:00Z", token: "anchor-v1",
+  };
+  const trustPolicy = {
+    protocol: "MBREG1", protocolVersion: 1, registryId: "registry-a",
+    trustDomain: "security-gate", witnessId: "witness-prod-a", logId: "mbreg1-log-a",
+    serviceSpkiSha256: "b".repeat(64),
+    signingKeys: {
+      "witness-signing-1": {
+        keyId: "witness-signing-1", publicKey, status: "ACTIVE",
+        notBefore: 0, notAfter: 2_000_000_000,
+      },
+    },
+    maxCheckpointAgeSeconds: 120, maxFutureSkewSeconds: 10,
+  };
+  const authenticatedIdentity = issueAuthenticatedWitnessIdentity({
+    witnessId: trustPolicy.witnessId, logId: trustPolicy.logId,
+    registryId: trustPolicy.registryId, trustDomain: trustPolicy.trustDomain,
+    peerSpkiSha256: trustPolicy.serviceSpkiSha256,
+  });
+  return { now, envelope, anchorRecord, trustPolicy, authenticatedIdentity };
+}
+
+function verify(contextValue, envelope, anchor) {
+  return verifyWitnessProof(envelope, contextValue.trustPolicy, anchor, {
+    authenticatedIdentity: contextValue.authenticatedIdentity,
+    now: contextValue.now,
+  });
+}
+
+test("accepts authenticated signed checkpoint and atomically advances external anchor", async () => {
+  const c = context(), anchor = new FakeAnchor(c.anchorRecord);
+  const verified = await verify(c, c.envelope, anchor);
+  assert.equal(verified.sequence, 1);
+  assert.equal(verified.witnessId, "witness-prod-a");
+  assert.equal(anchor.writes, 1);
+  assert.equal(anchor.record.treeSize, 1);
+});
+
+test("rejects invalid checkpoint signature before touching external anchor", async () => {
+  const c = context(), anchor = new FakeAnchor(c.anchorRecord);
+  c.envelope.checkpoint.signature = encode(Buffer.alloc(64));
+  await assert.rejects(
+    verify(c, c.envelope, anchor),
+    error => error.code === "CHECKPOINT_SIGNATURE_INVALID",
+  );
+  assert.equal(anchor.writes, 0);
+});
+
+test("rejects provider identity substitution", async () => {
+  const c = context(), anchor = new FakeAnchor(c.anchorRecord);
+  c.envelope.serviceIdentity.witnessId = "attacker";
+  await assert.rejects(
+    verify(c, c.envelope, anchor),
+    error => error.code === "WITNESS_IDENTITY_MISMATCH",
+  );
+  assert.equal(anchor.writes, 0);
+});
+
+test("rejects invalid Merkle inclusion proof without anchor write", async () => {
+  const c = context(), anchor = new FakeAnchor(c.anchorRecord);
+  c.envelope.inclusionProof.auditPath = ["00".repeat(32)];
+  await assert.rejects(
+    verify(c, c.envelope, anchor),
+    error => error.code === "INCLUSION_PROOF_INVALID",
+  );
+  assert.equal(anchor.writes, 0);
+});
+
+test("rejects stale signed checkpoint without anchor write", async () => {
+  const c = context(), anchor = new FakeAnchor(c.anchorRecord);
+  const { signature: _signature, ...unsigned } = c.envelope.checkpoint;
+  unsigned.issuedAt = "2026-12-15T11:00:00Z";
+  c.envelope.checkpoint = {
+    ...unsigned,
+    signature: encode(sign(null, Buffer.concat([
+      Buffer.from(WITNESS_CHECKPOINT_DOMAIN), Buffer.from(canonical(unsigned)),
+    ]), context().privateKey)),
+  };
+  await assert.rejects(
+    verify(c, c.envelope, anchor),
+    error => error.code === "CHECKPOINT_STALE",
+  );
+  assert.equal(anchor.writes, 0);
+});
+
+test("fails closed on external anchor CAS conflict", async () => {
+  const c = context(), anchor = new FakeAnchor(c.anchorRecord);
+  anchor.conflict = true;
+  await assert.rejects(
+    verify(c, c.envelope, anchor),
+    error => error.code === "ANCHOR_CAS_CONFLICT",
+  );
+  assert.equal(anchor.writes, 1);
+});
+
+test("exact checkpoint replay is read-only", async () => {
+  const c = context(), anchor = new FakeAnchor(c.anchorRecord);
+  await verify(c, c.envelope, anchor);
+  const writes = anchor.writes;
+  const replay = await verify(c, c.envelope, anchor);
+  assert.equal(replay.sequence, 1);
+  assert.equal(anchor.writes, writes);
+});

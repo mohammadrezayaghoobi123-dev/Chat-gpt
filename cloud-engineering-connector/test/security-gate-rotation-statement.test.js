@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { generateKeyPairSync, sign } from "node:crypto";
+import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { validateTrustBundle } from "../security-gate-trust-bundle.js";
 import { validateRotationStatement } from "../security-gate-rotation-statement.js";
@@ -79,7 +79,6 @@ test("shared rotation statement fixture canonical bytes and digest are literal",
 function requireDigest(value) {
   return createHash("sha256").update(value).digest("hex");
 }
-import { createHash } from "node:crypto";
 
 test("accepts dual-signed statement and returns proposal only", async () => {
   const context = await validatedBundle();

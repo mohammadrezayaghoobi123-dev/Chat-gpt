@@ -350,8 +350,8 @@ test("R4 reconstructs the active schedule from freshly read Witness history", as
   assert.equal(schedule.eventSequence, 11);
   const targets = calls.filter(call => call[0] === "verify").map(call => Buffer.from(call[1]).toString("base64"));
   assert.deepEqual(new Set(targets), new Set([
-    Buffer.from(new TextEncoder().encode(canonicalJson(currentHead))).toString("base64"),
-    Buffer.from(new TextEncoder().encode(canonicalJson(rotationEvent))).toString("base64"),
+    Buffer.from(new TextEncoder().encode(canonical(currentHead))).toString("base64"),
+    Buffer.from(new TextEncoder().encode(canonical(rotationEvent))).toString("base64"),
   ]));
 });
 

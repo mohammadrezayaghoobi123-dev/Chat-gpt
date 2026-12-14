@@ -42,7 +42,9 @@ function validateCandidate(candidate, trustedScope) {
       typeof candidate.requestId !== "string" || !candidate.requestId ||
       candidate.requestId.trim() !== candidate.requestId ||
       typeof candidate.rootKeyId !== "string" || !candidate.rootKeyId ||
+      candidate.rootKeyId.trim() !== candidate.rootKeyId ||
       typeof candidate.policyId !== "string" || !candidate.policyId ||
+      candidate.policyId.trim() !== candidate.policyId ||
       !Number.isSafeInteger(candidate.predecessorWitnessSequence) ||
       candidate.predecessorWitnessSequence < 0 ||
       (candidate.predecessorCheckpointDigest !== null &&

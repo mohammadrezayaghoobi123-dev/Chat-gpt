@@ -16,7 +16,17 @@ function exactKeys(value, expected) {
   const actual = Object.keys(value).sort(), wanted = [...expected].sort();
   return actual.length === wanted.length && actual.every((key, index) => key === wanted[index]);
 }
-function assertWellFormedUnicode(value) {\n  for (let index = 0; index < value.length; index += 1) {\n    const code = value.charCodeAt(index);\n    if (code >= 0xd800 && code <= 0xdbff) {\n      const next = value.charCodeAt(index + 1);\n      if (!(next >= 0xdc00 && next <= 0xdfff)) throw new TypeError("R3 contains malformed Unicode");\n      index += 1;\n    } else if (code >= 0xdc00 && code <= 0xdfff) throw new TypeError("R3 contains malformed Unicode");\n  }\n}\nfunction canonicalJson(value) {
+function assertWellFormedUnicode(value) {
+  for (let index = 0; index < value.length; index += 1) {
+    const code = value.charCodeAt(index);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = value.charCodeAt(index + 1);
+      if (!(next >= 0xdc00 && next <= 0xdfff)) throw new TypeError("R3 contains malformed Unicode");
+      index += 1;
+    } else if (code >= 0xdc00 && code <= 0xdfff) throw new TypeError("R3 contains malformed Unicode");
+  }
+}
+function canonicalJson(value) {
   if (value === null || typeof value === "boolean") return JSON.stringify(value);
   if (typeof value === "string") { assertWellFormedUnicode(value); return JSON.stringify(value); }
   if (typeof value === "number") {
@@ -26,6 +36,7 @@ function assertWellFormedUnicode(value) {\n  for (let index = 0; index < value.l
   if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
   if (typeof value === "object") {
     const keys = Object.keys(value).sort();
+    for (const key of keys) assertWellFormedUnicode(key);
     return `{${keys.map(key => `${JSON.stringify(key)}:${canonicalJson(value[key])}`).join(",")}}`;
   }
   throw new TypeError("R3 canonical JSON contains unsupported data");

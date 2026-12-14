@@ -107,7 +107,7 @@ test("rejects malformed Unicode before canonical signature verification", async 
 
 
 test("raw JSON boundary rejects malformed Unicode in object member names", async () => {
-  const raw = '{"bundle":{"\\ud800":1},"signer_key_id":"x","signature":"x"}';
+  const raw = '{"bundle":{"\\ud800":1},"signer_key_id":"bundle-authority-1","signature":"x"}';
   await assert.rejects(parseSignedTrustBundleJson(raw, policy()), /malformed Unicode/);
 });
 

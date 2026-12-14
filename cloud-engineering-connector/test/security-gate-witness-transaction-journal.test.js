@@ -78,6 +78,20 @@ test("rejects requestId reuse with different candidate bytes", async () => {
   );
 });
 
+test("rejects requestId reuse across transaction event types", async () => {
+  const journal = createDurableObjectWitnessTransactionJournal(new FakeDurableObjectStorage(), scope);
+  await journal.begin(candidate);
+  const rotation = {
+    ...candidate,
+    eventType: "ROOT_KEY_ROTATED",
+    nextRootKeyId: "root-next",
+    activationRevision: candidate.revision + 2,
+    rotationProofDigest: "d".repeat(64),
+    adminAuthorizationDigest: "e".repeat(64),
+  };
+  await assert.rejects(journal.begin(rotation), /different candidate/);
+});
+
 test("rejects cross-scope candidates before storage mutation", async () => {
   const storage = new FakeDurableObjectStorage();
   const journal = createDurableObjectWitnessTransactionJournal(storage, scope);

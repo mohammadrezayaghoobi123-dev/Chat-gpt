@@ -13,6 +13,10 @@ const CANDIDATE_FIELDS = [
   "requestId", "predecessorCheckpointDigest", "predecessorWitnessSequence",
   "rootKeyId", "policyId",
 ];
+const ROOT_ROTATION_FIELDS = [
+  "eventType", "nextRootKeyId", "activationRevision",
+  "rotationProofDigest", "adminAuthorizationDigest",
+];
 
 function exactKeys(value, expected) {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
@@ -32,7 +36,9 @@ function validateScope(scope) {
 }
 
 function validateCandidate(candidate, trustedScope) {
-  if (!exactKeys(candidate, CANDIDATE_FIELDS) || candidate.protocol !== "MBREG1") {
+  const isBase = exactKeys(candidate, CANDIDATE_FIELDS);
+  const isRootRotation = exactKeys(candidate, [...CANDIDATE_FIELDS, ...ROOT_ROTATION_FIELDS]);
+  if ((!isBase && !isRootRotation) || candidate.protocol !== "MBREG1") {
     throw new TypeError("journal candidate must be a canonical MBREG1 transaction tuple.");
   }
   if (candidate.registryId !== trustedScope.registryId ||
@@ -54,12 +60,26 @@ function validateCandidate(candidate, trustedScope) {
         !DIGEST.test(candidate.predecessorCheckpointDigest)))) {
     throw new TypeError("journal candidate contains malformed transaction fields.");
   }
-  return Object.freeze(Object.fromEntries(CANDIDATE_FIELDS.map(field => [field, candidate[field]])));
+  if (isRootRotation) {
+    if (candidate.eventType !== "ROOT_KEY_ROTATED" ||
+        typeof candidate.nextRootKeyId !== "string" || !candidate.nextRootKeyId ||
+        candidate.nextRootKeyId.trim() !== candidate.nextRootKeyId ||
+        candidate.nextRootKeyId === candidate.rootKeyId ||
+        !Number.isSafeInteger(candidate.activationRevision) ||
+        candidate.activationRevision <= candidate.revision ||
+        typeof candidate.rotationProofDigest !== "string" || !DIGEST.test(candidate.rotationProofDigest) ||
+        typeof candidate.adminAuthorizationDigest !== "string" || !DIGEST.test(candidate.adminAuthorizationDigest) ||
+        candidate.predecessorCheckpointDigest === null) {
+      throw new TypeError("journal ROOT_KEY_ROTATED candidate contains malformed event fields.");
+    }
+  }
+  const fields = isRootRotation ? [...CANDIDATE_FIELDS, ...ROOT_ROTATION_FIELDS] : CANDIDATE_FIELDS;
+  return Object.freeze(Object.fromEntries(fields.map(field => [field, candidate[field]])));
 }
 
 function transactionKey(candidate) {
   return [
-    "mbreg1-witness-transaction-v1",
+    "mbreg1-transaction-v1",
     encodeURIComponent(candidate.registryId),
     encodeURIComponent(candidate.trustDomain),
     encodeURIComponent(candidate.requestId),

@@ -19,7 +19,7 @@
       "notAfter": 2000000000
     }
   },
-  "authenticatedEndpointIdentity": {
+  "transportObservedEndpoint": {
     "witnessId": "witness-vector",
     "logId": "log-vector",
     "registryId": "registry-vector",

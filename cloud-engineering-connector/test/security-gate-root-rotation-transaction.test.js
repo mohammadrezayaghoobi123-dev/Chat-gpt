@@ -13,6 +13,7 @@ import {
   buildRootRotationCandidate,
   commitRootRotationWithWitness,
   rootRotationEventDigest,
+  reconstructVerifiedActivationSchedule,
 } from "../security-gate-root-rotation-transaction.js";
 import { createDurableObjectWitnessTransactionJournal } from "../security-gate-witness-transaction-journal.js";
 
@@ -308,4 +309,77 @@ test("Durable Object journal binds all root rotation fields and rejects conflict
   const record = await journal.begin(ctx.candidate);
   assert.equal(record.state, "NEW");
   await assert.rejects(journal.begin({ ...ctx.candidate, nextRootKeyId: "root-other" }), /different candidate/);
+});
+
+
+test("R4 reconstructs the active schedule from freshly read Witness history", async () => {
+  const ctx = await context();
+  const h = new Harness(ctx);
+  const rotationEvent = h.checkpoint;
+  const currentHead = {
+    protocol: "MBREG1", registryId: "registry-a", trustDomain: "security-gate",
+    revision: 12, sequence: 12, checkpointDigest: "a".repeat(64),
+    rootKeyId: "root-new", payloadDigest: "b".repeat(64),
+    eventType: "REGISTRY_SNAPSHOT", testSignatureValid: true,
+  };
+  const calls = [];
+  const provider = {
+    async readCurrentState(scope) {
+      calls.push(["read", scope.registryId, scope.trustDomain]);
+      return { currentHead, latestRotationEvent: rotationEvent };
+    },
+    async verifyHistory(currentRaw, rotationRaw, bundle) {
+      calls.push(["verify", currentRaw, rotationRaw, bundle.digest]);
+      const current = JSON.parse(new TextDecoder().decode(currentRaw));
+      const event = JSON.parse(new TextDecoder().decode(rotationRaw));
+      return current.testSignatureValid === true &&
+        event.testSignatureValid === true &&
+        event.eventType === "ROOT_KEY_ROTATED" &&
+        event.requestId === ctx.candidate.requestId &&
+        event.sequence <= current.sequence;
+    },
+  };
+  const schedule = await reconstructVerifiedActivationSchedule(ctx.validated, provider);
+  assert.equal(schedule.oldRootKeyId, "root-old");
+  assert.equal(schedule.nextRootKeyId, "root-new");
+  assert.equal(schedule.activationRevision, 12);
+  assert.equal(schedule.currentRevision, 12);
+  assert.equal(schedule.eventSequence, 11);
+  assert.equal(calls.length, 2);
+});
+
+test("R4 reports no schedule only when provider proves no rotation exists in current history", async () => {
+  const ctx = await context();
+  const provider = {
+    async readCurrentState() {
+      return { currentHead: {
+        protocol: "MBREG1", registryId: "registry-a", trustDomain: "security-gate",
+        revision: 10, sequence: 10, checkpointDigest: "a".repeat(64),
+        rootKeyId: "root-old", payloadDigest: "b".repeat(64),
+        eventType: "REGISTRY_SNAPSHOT", testSignatureValid: true,
+      }, latestRotationEvent: null };
+    },
+    async verifyHistory(currentRaw, rotationRaw) {
+      return rotationRaw === null &&
+        JSON.parse(new TextDecoder().decode(currentRaw)).testSignatureValid === true;
+    },
+  };
+  assert.equal(await reconstructVerifiedActivationSchedule(ctx.validated, provider), null);
+});
+
+test("R4 rejects a current head whose active root conflicts with the activation revision", async () => {
+  const ctx = await context();
+  const h = new Harness(ctx);
+  const provider = {
+    async readCurrentState() {
+      return { currentHead: {
+        protocol: "MBREG1", registryId: "registry-a", trustDomain: "security-gate",
+        revision: 12, sequence: 12, checkpointDigest: "a".repeat(64),
+        rootKeyId: "root-old", payloadDigest: "b".repeat(64),
+        eventType: "REGISTRY_SNAPSHOT", testSignatureValid: true,
+      }, latestRotationEvent: h.checkpoint };
+    },
+    async verifyHistory() { return true; },
+  };
+  await assert.rejects(reconstructVerifiedActivationSchedule(ctx.validated, provider), /active root|root key/i);
 });

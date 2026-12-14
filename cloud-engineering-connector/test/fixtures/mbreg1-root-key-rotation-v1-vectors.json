@@ -10,19 +10,19 @@
       {
         "key_id": "root-old",
         "algorithm": "Ed25519",
-        "public_key": "1111111111111111111111111111111111111111111111111111111111111111",
+        "public_key": "ERERERERERERERERERERERERERERERERERERERERERE",
         "status": "ACTIVE"
       },
       {
         "key_id": "root-new",
         "algorithm": "Ed25519",
-        "public_key": "2222222222222222222222222222222222222222222222222222222222222222",
+        "public_key": "IiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiI",
         "status": "PREAUTHORIZED"
       }
     ]
   },
   "expected": {
-    "canonical_bundle": "{\"bundle_id\":\"mbreg1-test-bundle\",\"keys\":[{\"algorithm\":\"Ed25519\",\"key_id\":\"root-old\",\"public_key\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"status\":\"ACTIVE\"},{\"algorithm\":\"Ed25519\",\"key_id\":\"root-new\",\"public_key\":\"2222222222222222222222222222222222222222222222222222222222222222\",\"status\":\"PREAUTHORIZED\"}],\"protocol\":\"MBREG1\",\"registry_id\":\"registry-a\",\"trust_domain\":\"security-gate\",\"version\":1}",
-    "sha256": "34c86082351949e0c7ee2244ad6e188ae48699e72a3eb6b7999fbf5f67488ebe"
+    "canonical_bundle": "{\"bundle_id\":\"mbreg1-test-bundle\",\"keys\":[{\"algorithm\":\"Ed25519\",\"key_id\":\"root-old\",\"public_key\":\"ERERERERERERERERERERERERERERERERERERERERERE\",\"status\":\"ACTIVE\"},{\"algorithm\":\"Ed25519\",\"key_id\":\"root-new\",\"public_key\":\"IiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiI\",\"status\":\"PREAUTHORIZED\"}],\"protocol\":\"MBREG1\",\"registry_id\":\"registry-a\",\"trust_domain\":\"security-gate\",\"version\":1}",
+    "sha256": "5c13845dc984e84c25b4bfe3b4860917cfa22b60aa1c864e543e629206ceb493"
   }
 }

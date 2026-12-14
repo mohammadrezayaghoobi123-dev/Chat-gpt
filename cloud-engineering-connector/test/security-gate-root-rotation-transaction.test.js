@@ -13,7 +13,6 @@ import {
   buildRootRotationCandidate,
   commitRootRotationWithWitness,
   rootRotationEventDigest,
-  rootRotationEventMapping,
   reconstructVerifiedActivationSchedule,
   reconstructVerifiedActivationScheduleTestOnly,
   isVerifiedActivationSchedule,
@@ -225,8 +224,22 @@ test("R4 schedule reconstruction requires a cryptographically verified full Witn
   const { validated, candidate } = await context();
   const witness = pair();
   const issuedAt = new Date().toISOString().replace(/\\.\\d{3}Z$/, "Z");
-  const rotationPayload = rootRotationEventMapping(candidate);
-  delete rotationPayload.eventType;
+  const rotationPayload = {
+    protocol: candidate.protocol,
+    registryId: candidate.registryId,
+    trustDomain: candidate.trustDomain,
+    revision: candidate.revision,
+    payloadDigest: candidate.payloadDigest,
+    requestId: candidate.requestId,
+    predecessorCheckpointDigest: candidate.predecessorCheckpointDigest,
+    predecessorWitnessSequence: candidate.predecessorWitnessSequence,
+    rootKeyId: candidate.rootKeyId,
+    nextRootKeyId: candidate.nextRootKeyId,
+    activationRevision: candidate.activationRevision,
+    rotationProofDigest: candidate.rotationProofDigest,
+    adminAuthorizationDigest: candidate.adminAuthorizationDigest,
+    policyId: candidate.policyId,
+  };
   const events = Array.from({ length: 10 }, (_, index) => ({
     sequence: index + 1, revision: index + 1, eventType: "REGISTRY_EVENT", payload: {},
   }));

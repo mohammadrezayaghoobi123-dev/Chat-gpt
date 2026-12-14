@@ -1,4 +1,3 @@
-process.env.MBREG1_ALLOW_LEGACY_BOOLEAN_TEST_ADAPTER = "1";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -6,6 +5,17 @@ import { generateKeyPairSync, sign } from "node:crypto";
 import { createAuthenticatedRegistryVerifier } from "../security-gate-registry-snapshot.js";
 import { validateTrustBundle } from "../security-gate-trust-bundle.js";
 import { reconstructVerifiedActivationScheduleTestOnly } from "../security-gate-root-rotation-transaction.js";
+
+async function legacyBooleanSchedule(...args) {
+  const previous = process.env.MBREG1_ALLOW_LEGACY_BOOLEAN_TEST_ADAPTER;
+  process.env.MBREG1_ALLOW_LEGACY_BOOLEAN_TEST_ADAPTER = "1";
+  try { return await reconstructVerifiedActivationScheduleTestOnly(...args); }
+  finally {
+    if (previous === undefined) delete process.env.MBREG1_ALLOW_LEGACY_BOOLEAN_TEST_ADAPTER;
+    else process.env.MBREG1_ALLOW_LEGACY_BOOLEAN_TEST_ADAPTER = previous;
+  }
+}
+
 
 const vector = JSON.parse(readFileSync(
   new URL("../test-vectors/mbreg1-v1-authenticated-registry-test-vector.json", import.meta.url),
@@ -121,7 +131,7 @@ async function r4Context({ activated = false, noRotation = false } = {}) {
          (rotationRaw !== null && Buffer.from(targetBytes).equals(Buffer.from(rotationRaw))));
     },
   };
-  const scheduleProvider = async () => reconstructVerifiedActivationScheduleTestOnly(validatedBundle, provider);
+  const scheduleProvider = async () => legacyBooleanSchedule(validatedBundle, provider);
   return { validatedBundle, scheduleProvider, oldRoot, newRoot, currentRevision };
 }
 function signV2Snapshot(revision, rootKeyId, rootPrivateKey) {

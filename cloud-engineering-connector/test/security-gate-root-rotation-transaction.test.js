@@ -446,12 +446,14 @@ test("R4 requires PREAUTHORIZED next key before activation", async () => {
 test("R4 requires ACTIVE next key at and after activation using a refreshed Trust Bundle", async () => {
   const ctx = await context();
   const h = new Harness(ctx);
+  const futureRoot = pair();
   const updatedBundle = {
     ...ctx.bundle,
     version: 2,
     keys: [
       { ...ctx.bundle.keys[0], status: "RETIRED" },
       { ...ctx.bundle.keys[1], status: "ACTIVE" },
+      { key_id: "root-future", algorithm: "Ed25519", public_key: encode(futureRoot.publicRaw), status: "PREAUTHORIZED" },
     ],
   };
   const bytes = Buffer.from(canonical(updatedBundle));
@@ -460,7 +462,7 @@ test("R4 requires ACTIVE next key at and after activation using a refreshed Trus
   ]), ctx.bundleSigner.privateKey);
   const validatedBundle = await validateTrustBundle({
     bundle: updatedBundle, signer_key_id: "bundle-authority-1", signature: encode(signature),
-  }, { ...ctx.bundlePolicy, minimumVersion: 2 });
+  }, { ...ctx.bundlePolicy, minimumVersion: 2 }, { requirePreauthorizedKeyId: "root-future" });
   const currentHead = {
     protocol: "MBREG1", registryId: "registry-a", trustDomain: "security-gate",
     revision: 12, sequence: 12, checkpointDigest: "f".repeat(64),

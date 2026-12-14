@@ -118,3 +118,62 @@ test("Durable Object journal satisfies the primary-witness orchestrator contract
   assert.equal(primaryCalls, 1);
   assert.equal(witnessCalls, 1);
 });
+
+
+test("recovers from witness outage across journal reconstruction without repeating primary", async () => {
+  const storage = new FakeDurableObjectStorage();
+  let primaryCalls = 0;
+  let witnessCalls = 0;
+  let witnessOnline = false;
+  const primaryStore = {
+    async acceptRevision() { primaryCalls += 1; return { outcome: "ACCEPTED" }; },
+  };
+  const witness = {
+    async compareAndAdvance() {
+      witnessCalls += 1;
+      if (!witnessOnline) throw new Error("witness offline");
+      return { outcome: "ADVANCED", checkpoint };
+    },
+  };
+  const verifyCheckpoint = async value => value.sequence === checkpoint.sequence &&
+    value.digest === checkpoint.digest;
+  const firstJournal = createDurableObjectWitnessTransactionJournal(storage, scope);
+  await assert.rejects(
+    commitMonotonicRevisionWithWitness({
+      candidate, trustedScope: scope, primaryStore, witness, journal: firstJournal,
+      verifyCheckpoint,
+    }),
+    /witness offline/,
+  );
+  assert.equal((await firstJournal.begin(candidate)).state, "PRIMARY_COMMITTED_WITNESS_PENDING");
+
+  witnessOnline = true;
+  const reopenedJournal = createDurableObjectWitnessTransactionJournal(storage, scope);
+  const recovered = await commitMonotonicRevisionWithWitness({
+    candidate, trustedScope: scope, primaryStore, witness, journal: reopenedJournal,
+    verifyCheckpoint,
+  });
+  assert.equal(recovered.state, "BOTH_COMMITTED");
+  assert.equal(primaryCalls, 1);
+  assert.equal(witnessCalls, 2);
+});
+
+test("checkpoint verification failure persists witness-pending state", async () => {
+  const journal = createDurableObjectWitnessTransactionJournal(new FakeDurableObjectStorage(), scope);
+  const primaryStore = { async acceptRevision() { return { outcome: "ACCEPTED" }; } };
+  const witness = { async compareAndAdvance() { return { outcome: "ADVANCED", checkpoint }; } };
+  await assert.rejects(
+    commitMonotonicRevisionWithWitness({
+      candidate, trustedScope: scope, primaryStore, witness, journal,
+      verifyCheckpoint: async () => false,
+    }),
+    /checkpoint verification failed/,
+  );
+  assert.equal((await journal.begin(candidate)).state, "PRIMARY_COMMITTED_WITNESS_PENDING");
+});
+
+test("rejects witness-pending transition before primary commit", async () => {
+  const journal = createDurableObjectWitnessTransactionJournal(new FakeDurableObjectStorage(), scope);
+  await journal.begin(candidate);
+  await assert.rejects(journal.markWitnessPending(candidate), /recorded primary commit/);
+});

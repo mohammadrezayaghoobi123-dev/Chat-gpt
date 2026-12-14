@@ -188,13 +188,12 @@ Required scenarios include:
 
 **Final gate:** independent hostile review, all quality gates pass or explicitly accepted, all exact-SHA evidence recorded, and explicit user authorization for any merge/deploy. No production activation merely because tests pass.
 
-## Verification record (exact SHA; 2026-12-14)
+## Historical verification record (2026-12-14; not current-head evidence)
 
-- PR #693 current head: `0915cf36e80b38ebcf3c8a94c1617fb034d53282`.
-- Full History Secret Scan run [49256246189](https://github.com/mohammadrezayaghoobi123-dev/Chat-gpt/actions/runs/49256246189): **success** on that exact SHA. The Gitleaks PR-diff and full-history job completed successfully.
-- SonarQube Quality Gate on PR #693: **passed**; 0 new issues, 0 accepted issues, 0 new dependency risks, 0 security hotspots, and 0.0% duplication on new code. This is documentation-only quality evidence, not runtime test coverage.
-- No Cloud Engineering Connector CI run was observed for PR #693's documentation-only head; do not infer runtime verification from the Secret Scan or Sonar result.
-- PR #693 remains Draft/Open/Unmerged and documentation-only.
-- Parent PR #683 exact head: `69021f3644aa2b1a2b8d60ab0bbc871c90904046`. Cloud Engineering Connector CI run [49241525948](https://github.com/mohammadrezayaghoobi123-dev/Chat-gpt/actions/runs/49241525948) and Full History Secret Scan run [49241526165](https://github.com/mohammadrezayaghoobi123-dev/Chat-gpt/actions/runs/49241526165) both completed with **success** on that exact SHA.
+- The last fully observed PR #693 verification snapshot was head `0915cf36e80b38ebcf3c8a94c1617fb034d53282`.
+- Full History Secret Scan run [49256246189](https://github.com/mohammadrezayaghoobi123-dev/Chat-gpt/actions/runs/49256246189) succeeded on that exact SHA only.
+- SonarQube Quality Gate passed on that exact PR #693 snapshot: 0 new issues, 0 accepted issues, 0 new dependency risks, 0 security hotspots, and 0.0% duplication on new code. This is documentation-only quality evidence, not runtime test coverage.
+- These results do **not** apply to any later commit on the PR #693 branch. The current branch head and its scan status must be read from PR metadata and exact-SHA workflow runs; a documentation update itself creates a new head requiring a new scan.
+- Parent PR #683 exact head `69021f3644aa2b1a2b8d60ab0bbc871c90904046`: Cloud Engineering Connector CI run [49241525948](https://github.com/mohammadrezayaghoobi123-dev/Chat-gpt/actions/runs/49241525948) and Full History Secret Scan run [49241526165](https://github.com/mohammadrezayaghoobi123-dev/Chat-gpt/actions/runs/49241526165) both completed with **success** on that exact SHA.
 - Parent PR #683 SonarQube Quality Gate remains **failed**: 6.1% new-code duplication against a maximum of 3%. The accessible Sonar bot comment reports the aggregate metric but not the duplicated-block locations. No speculative refactor has been made.
 - No deployment, staging smoke, Main/Production mutation, or secret read.

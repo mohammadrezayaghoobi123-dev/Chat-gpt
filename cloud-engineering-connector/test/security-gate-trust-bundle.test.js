@@ -87,6 +87,7 @@ test("treats explicit null current-version pins as an uninitialized bootstrap st
 test("accepts bundle without rotation-specific preauthorization requirement", async () => {
   const result = await validateTrustBundle(signed(), policy(), {rotationRequired:false});
   assert.equal(result.digest, fixture.expected.sha256);
+});
 
 test("rotation validation fails closed when preauthorized key ID is omitted", async () => {
   await assert.rejects(validateTrustBundle(signed(), policy()), /required preauthorized key ID/);
@@ -94,7 +95,6 @@ test("rotation validation fails closed when preauthorized key ID is omitted", as
 
 test("rotation validation rejects non-boolean rotation policy", async () => {
   await assert.rejects(validateTrustBundle(signed(), policy(), {requirePreauthorizedKeyId:"root-new",rotationRequired:1}), /rotationRequired/);
-});
 });
 
 test("rejects duplicate key ID", async () => {

@@ -4,6 +4,10 @@ import {
   verifyWitnessHead,
 } from "./security-gate-admin-rotation-authorization.js";
 import { isValidatedTrustBundle } from "./security-gate-trust-bundle.js";
+import {
+  isVerifiedWitnessHead as isIndependentVerifiedWitnessHead,
+  verifyWitnessProof,
+} from "./security-gate-witness-protocol.js";
 
 const EVENT_DOMAIN = new TextEncoder().encode("MBREG1-ROOT-ROTATION-EVENT-v1\0");
 const DIGEST = /^[0-9a-f]{64}$/;
@@ -290,7 +294,7 @@ const verifiedActivationSchedules = new WeakSet();
  * This function deliberately does not treat the R3 in-memory schedule object
  * as durable authority. Call it after every process restart.
  */
-export async function reconstructVerifiedActivationSchedule(validatedBundle, witnessHistoryProvider) {
+export async function reconstructVerifiedActivationScheduleTestOnly(validatedBundle, witnessHistoryProvider) {
   if (!isValidatedTrustBundle(validatedBundle)) {
     throw new TypeError("a validator-issued Trust Bundle is required");
   }
@@ -423,6 +427,107 @@ export async function reconstructVerifiedActivationSchedule(validatedBundle, wit
     bundleDigest: validatedBundle.digest,
     currentRevision: current.revision,
     currentRootKeyId: current.rootKeyId,
+  });
+  verifiedActivationSchedules.add(schedule);
+  return schedule;
+}
+
+
+export async function reconstructVerifiedActivationSchedule(
+  validatedBundle, witnessProofProvider, witnessTrustPolicy, witnessAnchorStore,
+) {
+  if (!isValidatedTrustBundle(validatedBundle)) {
+    throw new TypeError("a validator-issued Trust Bundle is required");
+  }
+  if (!witnessProofProvider || typeof witnessProofProvider.readCurrentProof !== "function") {
+    throw new TypeError("trusted Witness proof provider must implement readCurrentProof().");
+  }
+  if (witnessTrustPolicy.protocol !== validatedBundle.protocol ||
+      witnessTrustPolicy.registryId !== validatedBundle.registryId ||
+      witnessTrustPolicy.trustDomain !== validatedBundle.trustDomain) {
+    throw new TypeError("Witness trust policy scope does not match validated Trust Bundle.");
+  }
+  const scope = Object.freeze({
+    protocol: validatedBundle.protocol,
+    registryId: validatedBundle.registryId,
+    trustDomain: validatedBundle.trustDomain,
+  });
+  const response = await witnessProofProvider.readCurrentProof(scope);
+  if (!response || typeof response !== "object" || Array.isArray(response) ||
+      Object.keys(response).sort().join(",") !== "authenticatedIdentity,envelope") {
+    throw new Error("Witness proof provider returned an incomplete or unknown response shape.");
+  }
+  const head = await verifyWitnessProof(response.envelope, witnessTrustPolicy, witnessAnchorStore, {
+    authenticatedIdentity: response.authenticatedIdentity,
+  });
+  if (!isIndependentVerifiedWitnessHead(head)) {
+    throw new Error("Witness proof did not produce a process-verified head.");
+  }
+  let history;
+  try {
+    history = JSON.parse(new TextDecoder().decode(head.eventPayloadBytes));
+  } catch {
+    throw new Error("verified Witness event history could not be decoded.");
+  }
+  const latestRotation = [...history.events].reverse().find(event => event.eventType === "ROOT_KEY_ROTATED");
+  if (!latestRotation) {
+    const activeKeys = Object.entries(validatedBundle.keys).filter(([, value]) => value.status === "ACTIVE");
+    if (activeKeys.length !== 1) {
+      throw new Error("no-rotation state requires exactly one ACTIVE Trust Bundle key.");
+    }
+    const schedule = Object.freeze({
+      oldRootKeyId: null,
+      nextRootKeyId: null,
+      activationRevision: null,
+      requestId: null,
+      eventSequence: null,
+      eventCheckpointDigest: null,
+      bundleDigest: validatedBundle.digest,
+      currentRevision: head.revision,
+      currentRootKeyId: activeKeys[0][0],
+    });
+    verifiedActivationSchedules.add(schedule);
+    return schedule;
+  }
+
+  const rotation = latestRotation.payload;
+  const oldRootKeyId = rotation.rootKeyId;
+  const nextRootKeyId = rotation.nextRootKeyId;
+  const oldKey = validatedBundle.keys[oldRootKeyId];
+  const nextKey = validatedBundle.keys[nextRootKeyId];
+  if (!oldKey || !nextKey) {
+    throw new Error("verified rotation history references a key missing from the validated Trust Bundle.");
+  }
+  if (oldKey.status === "REVOKED" || nextKey.status === "REVOKED" || nextKey.status === "RETIRED") {
+    throw new Error("verified rotation history references a revoked or retired root key.");
+  }
+  let currentRootKeyId;
+  if (head.revision < rotation.activationRevision) {
+    if (nextKey.status !== "PREAUTHORIZED") {
+      throw new Error("next root key is not PREAUTHORIZED before activation.");
+    }
+    currentRootKeyId = oldRootKeyId;
+  } else {
+    if (nextKey.status !== "ACTIVE") {
+      throw new Error("next root key is not ACTIVE at or after activation.");
+    }
+    currentRootKeyId = nextRootKeyId;
+  }
+  const active = validatedBundle.keys[currentRootKeyId];
+  if (!active || active.status !== "ACTIVE") {
+    throw new Error("current root key is not ACTIVE in the validated Trust Bundle.");
+  }
+  const schedule = Object.freeze({
+    oldRootKeyId,
+    nextRootKeyId,
+    activationRevision: rotation.activationRevision,
+    requestId: rotation.requestId,
+    eventSequence: latestRotation.sequence,
+    // This digest binds the entire complete history, including this event.
+    eventCheckpointDigest: head.checkpointDigest,
+    bundleDigest: validatedBundle.digest,
+    currentRevision: head.revision,
+    currentRootKeyId,
   });
   verifiedActivationSchedules.add(schedule);
   return schedule;

@@ -22,7 +22,7 @@ function harness(overrides = {}) {
     async markPrimaryCommitted(request) { calls.push(["primary", request.requestId]); },
     async markBothCommitted(request, checkpoint) {
       calls.push(["both", checkpoint.sequence]);
-      return { state: "BOTH_COMMITTED", requestId: request.requestId };
+      return { state: "BOTH_COMMITTED", requestId: request.requestId, checkpoint };
     },
     async markWitnessPending(request) { calls.push(["pending", request.requestId]); },
   };

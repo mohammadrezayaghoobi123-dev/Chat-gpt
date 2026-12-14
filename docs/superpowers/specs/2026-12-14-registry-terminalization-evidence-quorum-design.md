@@ -25,7 +25,7 @@ The current branch already contains useful but incomplete primitives:
 3. `TenantDirectory.getRegistryOperationReceipt` currently returns `terminal: false` and `sourceLedgerReceiptDigest: null`. The inspected TenantDirectory class exposes claim, reservation, and discovery methods, but no Registry terminal-ACK method.
 4. `TenantRegistry.resolvePermitAdmission` already reads Ledger and Directory evidence, checks the Registry scope lock, and locally commits a resolution event/receipt before releasing the active lock row. However, it only accepts `COMPLETED`, expects Directory `terminal=true`, `outboxState=ACKNOWLEDGED`, and an event revision of at least 2, which the current Directory terminal API does not produce.
 5. `loadPermitAdmissionResolution` currently validates a fixed `RESERVED → COMPLETED` resolution event and `ledger_task_completed` reason. It has no verified no-effect failure/cancellation resolution taxonomy.
-6. TenantRegistry's active scope-lock row is immutable and has a guarded delete trigger. **Do not rewrite it as a mutable status row.** The active coordination row may be deleted only after a valid immutable Resolution Receipt/Event has committed. The immutable admission root, append-only event, and resolution receipt are the retained audit/tombstone evidence. This preserves the existing lock model without leaving a resolved lock permanently blocking future operations.
+6. TenantRegistry's active scope-lock row is protected by an immutable-row/guarded-delete trigger. **Do not rewrite it as a mutable status row.** Distinguish two classes explicitly: (a) evidence rows—the admission root, append-only events, and Resolution Receipts—which are never updated or deleted; and (b) the active Scope Lock row, which is coordination state, not evidence. The active coordination row may be deleted only through the existing guarded-release path, in the same local transaction that commits a valid immutable Resolution Receipt/Event. A missing active lock before such a receipt/event exists is an integrity failure; its absence after a valid committed resolution is expected. This preserves the existing lock model without leaving a resolved lock permanently blocking future operations.
 7. The repository's existing completion reviewer and reconciliation-evidence mechanisms are useful precedents, but neither is automatically equivalent to the proposed Terminal Evidence Verifier or a multi-domain quorum.
 8. No implemented Artifact Service or External Witness was established by this inspection. The protocol must not assume either exists. If required evidence cannot be retrieved and independently verified, the outcome is `UNKNOWN`.
 
@@ -178,12 +178,20 @@ Keep Task state separate from operation effect disposition.
 
 | Task outcome | Effect disposition | Evidence result | Registry behavior |
 |---|---|---|---|
-| `COMPLETED` | `COMMITTED` | `SUPPORTED` | Eligible for resolution |
-| `FAILED` | `NO_EFFECT` | `SUPPORTED` | Eligible for terminal no-effect resolution |
-| `CANCELLED` | `NO_EFFECT` | `SUPPORTED` | Eligible for terminal no-effect resolution |
-| `FAILED` / `CANCELLED` | `PARTIAL` | `SUPPORTED` | Hold unless a policy-defined compensating/closure attestation exists |
-| Any | `UNKNOWN` | `UNKNOWN` or `DISPUTED` | Keep Scope Lock; reconciliation hold |
+| `COMPLETED` | `COMMITTED` | `SUPPORTED` | Eligible for resolution, subject to all receipt and policy checks |
+| `COMPLETED` | `NO_EFFECT` | `SUPPORTED` | Contradictory outcome/effect pair; reject terminalization and retain Scope Lock |
+| `COMPLETED` | `PARTIAL` | `SUPPORTED` | Incomplete effect; reject terminalization and retain Scope Lock |
+| `FAILED` | `COMMITTED` | `SUPPORTED` | Contradictory outcome/effect pair; reject terminalization and retain Scope Lock |
+| `FAILED` | `NO_EFFECT` | `SUPPORTED` | Eligible for terminal no-effect resolution, subject to all receipt and policy checks |
+| `FAILED` | `PARTIAL` | `SUPPORTED` | Reconciliation hold; no resolution or lock release |
+| `CANCELLED` | `COMMITTED` | `SUPPORTED` | Contradictory outcome/effect pair; reject terminalization and retain Scope Lock |
+| `CANCELLED` | `NO_EFFECT` | `SUPPORTED` | Eligible for terminal no-effect resolution, subject to all receipt and policy checks |
+| `CANCELLED` | `PARTIAL` | `SUPPORTED` | Reconciliation hold; no resolution or lock release |
+| Any | Any | `UNKNOWN` or `DISPUTED` | Reconciliation hold; no resolution or lock release |
 | Any | Any | `REJECTED` | Reject terminalization; do not release Scope Lock |
+| Any unlisted or malformed pair | Any | Any | Default-deny: reject; do not release Scope Lock |
+
+The permitted `SUPPORTED` pairs are exactly `COMPLETED+COMMITTED`, `FAILED+NO_EFFECT`, and `CANCELLED+NO_EFFECT`. No implicit coercion or fallback mapping is allowed. A partial effect remains held; it cannot be treated as `NO_EFFECT` merely because a retry, compensation request, or cleanup command was issued. A future compensation protocol must introduce its own explicit, independently verified disposition and versioned contract before any partial-effect resolution can be allowed.
 
 A retry-exhaustion counter, timeout, command acknowledgement, process exit code, or missing artifact is not sufficient proof of `NO_EFFECT`.
 
@@ -231,8 +239,9 @@ Delivery is at-least-once. Each receiver uses an inbox/unique key and stable rec
 - Missing source or unavailable verifier: `UNKNOWN`; keep the operation fenced.
 - Key revoked or invalid signature: reject; do not fall back to an older key unless its status is explicitly `verify_only` and policy permits historical verification.
 - Verifier or source disagreement: `DISPUTED`; no majority override of a valid contradiction.
-- Scope Lock missing without a valid Resolution Receipt/Event: Registry integrity failure.
-- Existing resolved Scope Lock row: integrity failure; never silently repair by deleting it.
+- Scope Lock missing without a valid Resolution Receipt/Event: Registry integrity failure; never recreate or silently repair the lock based only on a timeout or inferred state.
+- After a valid Resolution Receipt/Event commits, absence of the active Scope Lock is expected because the guarded release is part of the same local transaction. The immutable admission root, events, and receipt remain the audit record.
+- A stale or duplicate active Scope Lock row after a valid resolution is an integrity failure; do not silently delete it outside the guarded resolution transaction.
 
 ## 10. State model
 
@@ -264,6 +273,8 @@ Do not overload the existing `orchestrator_execution_start_attempts` table. Add 
 15. Ledger cannot mark Registry linkage `RESOLVED` without verifying Registry's signed Resolution Receipt.
 16. Key rotation, verify-only grace, revoked keys, expiry, clock skew, malformed exact-key schemas, and cross-environment replay are tested.
 17. No test or implementation assumes an Artifact Service or External Witness exists; missing required source is `UNKNOWN`.
+18. Exhaustively test all nine pairs in the `Task outcome × Effect disposition` matrix. Only `COMPLETED+COMMITTED`, `FAILED+NO_EFFECT`, and `CANCELLED+NO_EFFECT` may be eligible when evidence is `SUPPORTED`; all other pairs must reject or hold without Scope Lock release.
+19. Test the Scope Lock distinction: evidence rows cannot be updated/deleted; active lock deletion succeeds only through the guarded release in the same transaction as the valid Resolution Receipt/Event; injected failure rolls back both resolution evidence and lock deletion; lock absence without resolution evidence is an integrity failure.
 
 ## 12. Non-goals and safety boundaries
 
@@ -272,7 +283,7 @@ Do not overload the existing `orchestrator_execution_start_attempts` table. Add 
 - No secret reads or raw credential persistence.
 - No cross-service ACID or exactly-once network claim.
 - No mandatory human approval for the normal automated path. `RECONCILIATION_HOLD` is a system-managed safe state that can be cleared automatically when sufficient new evidence becomes available; manual adjudication is an optional exception path.
-- No physical deletion of immutable admission, event, or receipt evidence.
+- No update or deletion of immutable evidence rows (admission root, append-only events, terminal/ACK/resolution receipts). The active Scope Lock is coordination state, not evidence; it may be deleted only by its existing guarded-release mechanism in the same local transaction as the valid Resolution Receipt/Event.
 - No implementation claim for Artifact Service or External Witness until a real implementation and contract are verified.
 
 ## 13. Acceptance gates before runtime implementation

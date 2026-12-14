@@ -1,3 +1,4 @@
+process.env.MBREG1_ALLOW_LEGACY_BOOLEAN_TEST_ADAPTER = "1";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";

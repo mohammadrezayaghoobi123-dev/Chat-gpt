@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { generateKeyPairSync, sign } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { validateTrustBundle } from "../security-gate-trust-bundle.js";
+import { parseSignedTrustBundleJson, validateTrustBundle } from "../security-gate-trust-bundle.js";
 
 const fixture = JSON.parse(readFileSync(new URL("./fixtures/mbreg1-root-key-rotation-v1-vectors.json", import.meta.url), "utf8"));
 const { privateKey, publicKey } = generateKeyPairSync("ed25519");
@@ -78,4 +78,35 @@ test("rejects malformed Unicode before canonical signature verification", async 
   const bundle = structuredClone(fixture.bundle);
   bundle.bundle_id = "\ud800";
   await assert.rejects(validateTrustBundle(signed(bundle), policy(), {requirePreauthorizedKeyId:"root-new"}), /Unicode/);
+});
+
+
+test("raw JSON boundary rejects duplicate root object members", async () => {
+  const raw = '{"bundle":{},"bundle":{},"signer_key_id":"x","signature":"x"}';
+  await assert.rejects(parseSignedTrustBundleJson(raw, policy(), {requirePreauthorizedKeyId:"root-new"}), /duplicate JSON object member/);
+});
+
+test("raw JSON boundary rejects duplicate nested object members", async () => {
+  const raw = '{"bundle":{"nested":{"x":1,"x":2}},"signer_key_id":"x","signature":"x"}';
+  await assert.rejects(parseSignedTrustBundleJson(raw, policy(), {requirePreauthorizedKeyId:"root-new"}), /duplicate JSON object member/);
+});
+
+test("raw JSON boundary rejects oversized input before parsing", async () => {
+  await assert.rejects(parseSignedTrustBundleJson(" ".repeat(64 * 1024 + 1), policy()), /byte limit/);
+});
+
+test("raw JSON boundary rejects malformed UTF-8 bytes", async () => {
+  await assert.rejects(parseSignedTrustBundleJson(new Uint8Array([0xff]), policy()), /UTF-8/);
+});
+
+test("raw JSON boundary rejects excessive nesting", async () => {
+  const raw = "[".repeat(33) + "0" + "]".repeat(33);
+  await assert.rejects(parseSignedTrustBundleJson(raw, policy()), /malformed/);
+});
+
+test("raw JSON boundary accepts valid signed UTF-8 payload", async () => {
+  const item = signed();
+  const raw = JSON.stringify(item);
+  const result = await parseSignedTrustBundleJson(new TextEncoder().encode(raw), policy(), {requirePreauthorizedKeyId:"root-new"});
+  assert.equal(result.digest, fixture.expected.sha256);
 });

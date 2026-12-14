@@ -121,7 +121,7 @@ export async function validateTrustBundle(signedBundle, policy, { requirePreauth
   const valid = await crypto.subtle.verify({ name: "Ed25519" }, key, signature, message);
   if (!valid) throw new TypeError("trust bundle signature verification failed");
   return Object.freeze({
-    bundleId: bundle.bundle_id, version: bundle.version, digest,
+    bundleId: bundle.bundle_id, version: bundle.version, digest, canonicalBundle: canonical,
     protocol: bundle.protocol, registryId: bundle.registry_id,
     trustDomain: bundle.trust_domain, keys: Object.freeze(parsed),
   });

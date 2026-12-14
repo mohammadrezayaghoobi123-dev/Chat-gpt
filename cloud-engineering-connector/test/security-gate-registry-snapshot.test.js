@@ -18,6 +18,10 @@ const mbtg1Vector = JSON.parse(readFileSync(
 ));
 const nowMs = (vector.expected_payload.generated_at + 30) * 1000;
 const rootPublicKeyRaw = decode(vector.root_public_key);
+const r4Vector = JSON.parse(readFileSync(
+  new URL("../test-vectors/mbreg1-v2-authenticated-registry-test-vector.json", import.meta.url),
+  "utf8",
+));
 
 function createMemoryRevisionStore() {
   let current = null;
@@ -143,6 +147,18 @@ function makeR4Verifier(validatedTrustBundle, activationScheduleProvider) {
     maxClockSkewSeconds: 60,
   });
 }
+
+
+test("R4 shared schema-v2 vector has identical canonical bytes and digest", async () => {
+  assert.equal(r4Vector.fixture_type, "TEST_ONLY_NOT_FOR_PRODUCTION");
+  const canonicalPayload = canonical(r4Vector.payload);
+  assert.equal(canonicalPayload, r4Vector.expected_canonical_payload);
+  const digest = Buffer.from(await crypto.subtle.digest(
+    "SHA-256", new TextEncoder().encode(canonicalPayload)
+  )).toString("hex");
+  assert.equal(digest, r4Vector.expected_payload_sha256);
+  assert.equal(r4Vector.signature_domain_separator, "MB-SECURITY-GATE-REGISTRY-SNAPSHOT-V2\\0".replace("\\0", "\0"));
+});
 
 test("R4 schema v2 selects the old root below activation revision", async () => {
   const ctx = await r4Context();

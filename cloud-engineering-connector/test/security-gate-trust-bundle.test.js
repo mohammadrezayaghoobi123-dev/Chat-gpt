@@ -56,7 +56,32 @@ test("rejects bundle version rollback", async () => {
 });
 
 test("rejects same-version digest equivocation", async () => {
-  await assert.rejects(validateTrustBundle(signed(), policy({currentDigest:"0".repeat(64)}), {requirePreauthorizedKeyId:"root-new"}), /different digest/);
+  await assert.rejects(validateTrustBundle(signed(), policy({currentVersion:1,currentDigest:"0".repeat(64)}), {requirePreauthorizedKeyId:"root-new"}), /different digest/);
+});
+
+test("rejects digest pin without its version", async () => {
+  await assert.rejects(validateTrustBundle(signed(), policy({currentDigest:"0".repeat(64)}), {requirePreauthorizedKeyId:"root-new"}), /version is required/);
+});
+
+test("rejects pinned digest equivocation at a later current version", async () => {
+  const bundle = structuredClone(fixture.bundle); bundle.version = 3;
+  await assert.rejects(validateTrustBundle(signed(bundle), policy({minimumVersion:1,currentVersion:3,currentDigest:"0".repeat(64)}), {requirePreauthorizedKeyId:"root-new"}), /different digest/);
+});
+
+test("rejects uncommitted successor above pinned current version", async () => {
+  const bundle = structuredClone(fixture.bundle); bundle.version = 4;
+  await assert.rejects(validateTrustBundle(signed(bundle), policy({currentVersion:3,currentDigest:fixture.expected.sha256}), {requirePreauthorizedKeyId:"root-new"}), /atomic advance is required/);
+});
+
+test("rejects duplicate public key material under different IDs", async () => {
+  const bundle = structuredClone(fixture.bundle);
+  bundle.keys[1].public_key = bundle.keys[0].public_key;
+  await assert.rejects(validateTrustBundle(signed(bundle), policy(), {requirePreauthorizedKeyId:"root-new"}), /duplicate public key material/);
+});
+
+test("accepts bundle without rotation-specific preauthorization requirement", async () => {
+  const result = await validateTrustBundle(signed(), policy());
+  assert.equal(result.digest, fixture.expected.sha256);
 });
 
 test("rejects duplicate key ID", async () => {
@@ -93,6 +118,7 @@ test("raw JSON boundary rejects duplicate nested object members", async () => {
 
 test("raw JSON boundary rejects oversized input before parsing", async () => {
   await assert.rejects(parseSignedTrustBundleJson(" ".repeat(64 * 1024 + 1), policy()), /byte limit/);
+  await assert.rejects(parseSignedTrustBundleJson(new Uint8Array(64 * 1024 + 1), policy()), /byte limit/);
 });
 
 test("raw JSON boundary rejects malformed UTF-8 bytes", async () => {

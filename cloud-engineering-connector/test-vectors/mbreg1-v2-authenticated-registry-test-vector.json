@@ -1,0 +1,27 @@
+{
+  "fixture_type": "TEST_ONLY_NOT_FOR_PRODUCTION",
+  "protocol": "MBREG1",
+  "signature_domain_separator": "MB-SECURITY-GATE-REGISTRY-SNAPSHOT-V2\u0000",
+  "payload": {
+    "schema_version": 2,
+    "revision": 11,
+    "generated_at": 1797268800,
+    "root_key_id": "root-old",
+    "records": [
+      {
+        "kid": "test-key-v1",
+        "issuer": "urn:master-brain:test:issuer:v1",
+        "purpose": "master-brain.security-gate.dispatch",
+        "audience": "master-brain-security-engine",
+        "algorithm": "Ed25519",
+        "public_key": "cHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHA",
+        "not_before": 1797268740,
+        "not_after": 1797272400,
+        "status": "active",
+        "record_version": 1
+      }
+    ]
+  },
+  "expected_canonical_payload": "{\"generated_at\":1797268800,\"records\":[{\"algorithm\":\"Ed25519\",\"audience\":\"master-brain-security-engine\",\"issuer\":\"urn:master-brain:test:issuer:v1\",\"kid\":\"test-key-v1\",\"not_after\":1797272400,\"not_before\":1797268740,\"public_key\":\"cHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHA\",\"purpose\":\"master-brain.security-gate.dispatch\",\"record_version\":1,\"status\":\"active\"}],\"revision\":11,\"root_key_id\":\"root-old\",\"schema_version\":2}",
+  "expected_payload_sha256": "0b10b79f5c1b98680f300976a7f918713466077b09699f05a34da0f668004f0d"
+}

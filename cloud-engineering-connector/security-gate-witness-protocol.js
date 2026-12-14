@@ -258,7 +258,7 @@ export async function fetchWitnessProof(endpointUrl, trustPolicy) {
     fail("WITNESS_TRANSPORT_UNAVAILABLE", "Witness endpoint returned an error or changed URL");
   }
   const contentType = response.headers?.get?.("content-type") || "";
-  if (!/^application\\/json(?:\\s*;|$)/i.test(contentType)) {
+  if (!/^application\/json(?:\s*;|$)/i.test(contentType)) {
     fail("WITNESS_TRANSPORT_INVALID", "Witness endpoint did not return application/json");
   }
   let raw;

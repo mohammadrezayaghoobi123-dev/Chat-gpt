@@ -184,6 +184,32 @@ test("rejects same-size signed checkpoint equivocation as a fork", async () => {
   assert.equal(anchor.writes, 0);
 });
 
+
+test("pinned HTTPS adapter rejects redirects and non-canonical response JSON", async () => {
+  const c = context();
+  const previousFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = async () => ({
+      ok: true, url: "https://attacker.example.test/v1/proof",
+      headers: { get: () => "application/json" }, text: async () => canonical(c.envelope),
+    });
+    await assert.rejects(
+      fetchWitnessProof(c.trustPolicy.endpointUrl, c.trustPolicy),
+      error => error.code === "WITNESS_TRANSPORT_UNAVAILABLE",
+    );
+    globalThis.fetch = async url => ({
+      ok: true, url, headers: { get: () => "application/json" },
+      text: async () => canonical(c.envelope) + " ",
+    });
+    await assert.rejects(
+      fetchWitnessProof(c.trustPolicy.endpointUrl, c.trustPolicy),
+      error => error.code === "WITNESS_TRANSPORT_INVALID",
+    );
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
+});
+
 test("rejects invalid checkpoint signature before touching external anchor", async () => {
   const c = context(), anchor = new FakeAnchor(c.anchorRecord);
   c.envelope.checkpoint.signature = encode(Buffer.alloc(64));

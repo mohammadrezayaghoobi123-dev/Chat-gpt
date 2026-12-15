@@ -1446,6 +1446,7 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
         fixture.task.taskId, fixture.task.tenantId, fixture.task.projectId,
       ).one().count;
       now += 1;
+      const verifyingAssertion = await assertion("transitionTask");
       const rejected = await instance.transitionTask({
         taskId: fixture.task.taskId,
         tenantId: fixture.task.tenantId,
@@ -1457,7 +1458,7 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
         evidence: { evidenceDigest: "a".repeat(64) },
         now,
         workerId,
-        workerAssertion: await assertion("transitionTask"),
+        workerAssertion: verifyingAssertion,
         leaseGeneration: 1,
       });
       expect(rejected).toEqual({
@@ -1480,6 +1481,32 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
         "SELECT COUNT(*) AS count FROM orchestrator_outbox_events WHERE task_id=? AND tenant_id=? AND project_id=?",
         fixture.task.taskId, fixture.task.tenantId, fixture.task.projectId,
       ).one().count).toBe(outboxBefore);
+
+      // The failed handoff still consumes the one-time assertion; replaying it
+      // must not be able to retry a transition after the missing proof appears.
+      now += 1;
+      const replay = await instance.transitionTask({
+        taskId: fixture.task.taskId,
+        tenantId: fixture.task.tenantId,
+        projectId: fixture.task.projectId,
+        expectedVersion: 2,
+        expectedState: "RUNNING",
+        nextState: "VERIFYING",
+        actor,
+        evidence: { evidenceDigest: "a".repeat(64) },
+        now,
+        workerId,
+        workerAssertion: verifyingAssertion,
+        leaseGeneration: 1,
+      });
+      expect(replay).toEqual({
+        updated: false,
+        reason: "AUTHENTICATED_WORKER_REQUIRED",
+      });
+      expect(sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions WHERE subject=? AND operation='transitionTask'",
+        workerId,
+      ).one().count).toBe(2);
     });
   });
 

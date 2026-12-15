@@ -51,7 +51,8 @@ export function classifyTenantDirectoryRegistryClaimSchema(sql) {
   const v14_618 = outbox.has("claim_request_id") && outbox.has("claim_principal") &&
     !outbox.has("claim_request_digest") && !outbox.has("claim_assertion_jti") &&
     eventExists && events.has("claim_request_id") && events.has("claim_principal") &&
-    events.has("request_digest") && !events.has("claim_assertion_jti") &&
+    events.has("request_digest") && !events.has("project_id") && !events.has("task_id") &&
+    !events.has("claim_assertion_jti") &&
     hasEventGuards && !requestIndex && !jtiIndex &&
     normalizedEventRequestIndex.includes("on tenant_directory_registry_operation_claim_events(outbox_id, claim_request_id)") &&
     outboxGuard.includes("claim_principal='orchestrator-ledger'") &&

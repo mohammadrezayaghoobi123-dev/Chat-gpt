@@ -47,6 +47,8 @@ function downgradeV15ToV14Pr618(sql) {
   sql.exec("DROP TABLE IF EXISTS tenant_directory_registry_claim_migration_evidence");
   dropColumnIfPresent(sql, OUTBOX, "claim_request_digest");
   dropColumnIfPresent(sql, OUTBOX, "claim_assertion_jti");
+  dropColumnIfPresent(sql, CLAIM_EVENTS, "project_id");
+  dropColumnIfPresent(sql, CLAIM_EVENTS, "task_id");
   dropColumnIfPresent(sql, CLAIM_EVENTS, "claim_request_digest");
   dropColumnIfPresent(sql, CLAIM_EVENTS, "claim_assertion_jti");
   dropColumnIfPresent(sql, CLAIM_EVENTS, "provenance_status");

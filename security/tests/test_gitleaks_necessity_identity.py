@@ -2,6 +2,8 @@ import copy
 import pathlib
 import sys
 import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "security"))
@@ -9,26 +11,27 @@ sys.path.insert(0, str(ROOT / "security"))
 from validate_gitleaks_allowlists import (
     EXPECTED_LINE_EXCEPTIONS,
     canonical_finding_identity,
+    derive_source_bound_necessity_manifest,
     verify_necessity_report,
 )
 
 
 class GitleaksNecessityIdentityTests(unittest.TestCase):
-    @staticmethod
-    def manifest():
-        records = []
-        for index, (commit, path, line) in enumerate(EXPECTED_LINE_EXCEPTIONS.values(), start=1):
-            start_column = index * 3
-            records.append({
-                "Commit": commit,
-                "File": path,
-                "RuleID": "generic-api-key",
-                "StartLine": line,
-                "StartColumn": start_column,
-                "EndLine": line,
-                "EndColumn": start_column + 12,
-            })
-        return records
+    def manifest(self):
+        # This is source-derived test data, not a production approval manifest.
+        # The oracle reads pinned commit blobs and computes the match coordinates
+        # independently from the pinned Gitleaks v8.30.1 generic-api-key rule.
+        return derive_source_bound_necessity_manifest(ROOT)
+
+    def test_source_oracle_rejects_match_spanning_into_target_line(self):
+        commit, path, target_line = next(iter(EXPECTED_LINE_EXCEPTIONS.values()))
+        lines = ["filler\n"] * (target_line - 2)
+        lines.extend(["const key\n", '= "abcdefghijklmnopqrstuvwxyz123456";\n'])
+        source = "".join(lines).encode("ascii")
+        fake_git = SimpleNamespace(returncode=0, stdout=source, stderr=b"")
+        with patch("validate_gitleaks_allowlists.subprocess.run", return_value=fake_git):
+            with self.assertRaisesRegex(ValueError, "crosses the target line boundary"):
+                derive_source_bound_necessity_manifest(ROOT)
 
     def test_identity_contains_all_seven_canonical_fields(self):
         record = self.manifest()[0]
@@ -76,6 +79,38 @@ class GitleaksNecessityIdentityTests(unittest.TestCase):
                     changed[field] = value
                     self.assertIsNone(canonical_finding_identity(changed))
 
+    def test_identity_rejects_actual_nul_byte_in_path(self):
+        valid = self.manifest()[0]
+        changed = copy.deepcopy(valid)
+        changed["File"] = valid["File"] + "\x00suffix"
+        self.assertIsNone(canonical_finding_identity(changed))
+
+    def test_identity_rejects_noncanonical_repository_paths(self):
+        valid = self.manifest()[0]
+        invalid_paths = (
+            "../outside.txt",
+            "folder/../outside.txt",
+            "folder//file.txt",
+            "./file.txt",
+            "C:/outside.txt",
+            r"folder\outside.txt",
+            "folder/line\nfeed.txt",
+            "x" * 513,
+        )
+        for path in invalid_paths:
+            with self.subTest(path=repr(path)):
+                changed = copy.deepcopy(valid)
+                changed["File"] = path
+                self.assertIsNone(canonical_finding_identity(changed))
+
+    def test_identity_rejects_noncanonical_rule_ids(self):
+        valid = self.manifest()[0]
+        for rule in ("", "rule with spaces", "rule\nname", "x" * 129):
+            with self.subTest(rule=repr(rule)):
+                changed = copy.deepcopy(valid)
+                changed["RuleID"] = rule
+                self.assertIsNone(canonical_finding_identity(changed))
+
     def test_identity_rejects_reverse_or_empty_ranges(self):
         valid = self.manifest()[0]
         changed = copy.deepcopy(valid)
@@ -85,9 +120,9 @@ class GitleaksNecessityIdentityTests(unittest.TestCase):
         changed["EndColumn"] = changed["StartColumn"]
         self.assertIsNone(canonical_finding_identity(changed))
 
-    def test_manifest_must_bind_all_twenty_seven_pinned_source_records(self):
+    def test_manifest_must_bind_all_twenty_eight_pinned_source_records(self):
         manifest = self.manifest()
-        self.assertEqual(len(manifest), 27)
+        self.assertEqual(len(manifest), 28)
         self.assertEqual(verify_necessity_report(manifest, manifest), [])
         self.assertTrue(verify_necessity_report(manifest[:-1], manifest))
         changed = copy.deepcopy(manifest)

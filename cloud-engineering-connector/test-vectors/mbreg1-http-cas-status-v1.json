@@ -1,0 +1,174 @@
+{
+  "schemaVersion": 1,
+  "contract": "MBREG1_HTTP_CAS_STATUS",
+  "cases": [
+    {
+      "id": "get-300-redirect",
+      "method": "GET",
+      "status": 300,
+      "expected": {
+        "kind": "error",
+        "code": "ANCHOR_REDIRECT_REJECTED"
+      }
+    },
+    {
+      "id": "get-301-redirect",
+      "method": "GET",
+      "status": 301,
+      "expected": {
+        "kind": "error",
+        "code": "ANCHOR_REDIRECT_REJECTED"
+      }
+    },
+    {
+      "id": "get-302-redirect",
+      "method": "GET",
+      "status": 302,
+      "expected": {
+        "kind": "error",
+        "code": "ANCHOR_REDIRECT_REJECTED"
+      }
+    },
+    {
+      "id": "get-304-redirect",
+      "method": "GET",
+      "status": 304,
+      "expected": {
+        "kind": "error",
+        "code": "ANCHOR_REDIRECT_REJECTED"
+      }
+    },
+    {
+      "id": "get-399-redirect",
+      "method": "GET",
+      "status": 399,
+      "expected": {
+        "kind": "error",
+        "code": "ANCHOR_REDIRECT_REJECTED"
+      }
+    },
+    {
+      "id": "get-400-invalid",
+      "method": "GET",
+      "status": 400,
+      "expected": {
+        "kind": "error",
+        "code": "ANCHOR_HTTP_INVALID"
+      }
+    },
+    {
+      "id": "get-401-invalid",
+      "method": "GET",
+      "status": 401,
+      "expected": {
+        "kind": "error",
+        "code": "ANCHOR_HTTP_INVALID"
+      }
+    },
+    {
+      "id": "get-403-invalid",
+      "method": "GET",
+      "status": 403,
+      "expected": {
+        "kind": "error",
+        "code": "ANCHOR_HTTP_INVALID"
+      }
+    },
+    {
+      "id": "get-404-missing",
+      "method": "GET",
+      "status": 404,
+      "expected": {
+        "kind": "missing"
+      }
+    },
+    {
+      "id": "put-404-invalid",
+      "method": "PUT",
+      "status": 404,
+      "expected": {
+        "kind": "error",
+        "code": "ANCHOR_HTTP_INVALID"
+      }
+    },
+    {
+      "id": "put-409-conflict",
+      "method": "PUT",
+      "status": 409,
+      "expected": {
+        "kind": "conflict"
+      }
+    },
+    {
+      "id": "put-412-conflict",
+      "method": "PUT",
+      "status": 412,
+      "expected": {
+        "kind": "conflict"
+      }
+    },
+    {
+      "id": "put-428-precondition",
+      "method": "PUT",
+      "status": 428,
+      "expected": {
+        "kind": "error",
+        "code": "ANCHOR_PRECONDITION_REQUIRED"
+      }
+    },
+    {
+      "id": "get-429-unavailable",
+      "method": "GET",
+      "status": 429,
+      "expected": {
+        "kind": "error",
+        "code": "ANCHOR_HTTP_UNAVAILABLE"
+      }
+    },
+    {
+      "id": "put-429-unavailable",
+      "method": "PUT",
+      "status": 429,
+      "expected": {
+        "kind": "error",
+        "code": "ANCHOR_HTTP_UNAVAILABLE"
+      }
+    },
+    {
+      "id": "get-500-unavailable",
+      "method": "GET",
+      "status": 500,
+      "expected": {
+        "kind": "error",
+        "code": "ANCHOR_HTTP_UNAVAILABLE"
+      }
+    },
+    {
+      "id": "put-500-unavailable",
+      "method": "PUT",
+      "status": 500,
+      "expected": {
+        "kind": "error",
+        "code": "ANCHOR_HTTP_UNAVAILABLE"
+      }
+    },
+    {
+      "id": "get-503-unavailable",
+      "method": "GET",
+      "status": 503,
+      "expected": {
+        "kind": "error",
+        "code": "ANCHOR_HTTP_UNAVAILABLE"
+      }
+    },
+    {
+      "id": "put-503-unavailable",
+      "method": "PUT",
+      "status": 503,
+      "expected": {
+        "kind": "error",
+        "code": "ANCHOR_HTTP_UNAVAILABLE"
+      }
+    }
+  ]
+}

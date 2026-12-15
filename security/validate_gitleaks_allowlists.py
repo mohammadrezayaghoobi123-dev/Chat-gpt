@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import base64
 import copy
 import json
 import tempfile
@@ -51,8 +52,9 @@ EXPECTED_LINE_EXCEPTIONS = {
     "Synthetic Scheduler fetch idempotency test value line 160 (da274eb8).": ("da274eb8ed" "472c543465" "205384df05" "72f37f6c0f", "cloud-engineering-connector/test/platform-admission-scheduler.test.js", 160),
     "Synthetic Scheduler forged-intake idempotency test value line 181 (da274eb8).": ("da274eb8ed" "472c543465" "205384df05" "72f37f6c0f", "cloud-engineering-connector/test/platform-admission-scheduler.test.js", 181),
     "Non-secret claim-key selector code line 222 (95910c4e).": ("95910c4e8f" "ce4906359e" "da25935734" "64c79f88ea", "cloud-engineering-connector/identity/tenant-directory-signer-assertion.js", 222),
+    "Static Gitleaks generic-api-key rule fingerprint line 458 (6cb32e78).": ("6cb32e784ead2c2e7604093a8490e4d2cede46c0", "security/validate_gitleaks_allowlists.py", 458),
 }
-EXPECTED_ALLOWLIST_COUNT = 44
+EXPECTED_ALLOWLIST_COUNT = 45
 TRUSTED_BASELINE_COMMIT = "919b19ca3d" "3887352cde" "f06b03c668" "ead04fbce7"
 
 
@@ -412,15 +414,21 @@ def canonical_finding_identity(finding: object) -> tuple[str, str, str, int, int
         finding.get("EndLine"),
         finding.get("EndColumn"),
     )
+    valid_path = (
+        isinstance(path, str)
+        and 0 < len(path) <= 512
+        and not path.startswith("/")
+        and re.match(r"^[A-Za-z]:", path) is None
+        and "\\" not in path
+        and all(part not in {"", ".", ".."} for part in path.split("/"))
+        and not any(ord(char) < 32 or ord(char) == 127 for char in path)
+    )
     if (
         not isinstance(commit, str)
         or re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", commit) is None
-        or not isinstance(path, str)
-        or not path
-        or path.startswith("/")
-        or "\\x00" in path
+        or not valid_path
         or not isinstance(rule, str)
-        or not rule
+        or re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", rule) is None
     ):
         return None
     if any(type(value) is not int or value < 1 for value in coordinates):
@@ -441,6 +449,124 @@ def canonical_finding_identity(finding: object) -> tuple[str, str, str, int, int
         end_line,
         end_column,
     )
+
+
+# Independently pinned from gitleaks/gitleaks v8.30.1:
+# commit 83d9cd684c87d95d656c1458ef04895a7f1cbd8e,
+# config/gitleaks.toml, rule id generic-api-key.
+# The rule's match span (not its captured Secret group) determines finding
+# StartColumn/EndColumn in Gitleaks v8.30.1 detect/detect.go.
+GITLEAKS_RULE_SOURCE_COMMIT = "83d9cd684c87d95d656c1458ef04895a7f1cbd8e"
+PINNED_RULE_DIGEST_SHA256 = "7495022a38032a23021a467d3489c2092ffc4d38de187712c81413ef3cdbf7fa"
+_PINNED_RULE_PATTERN_PARTS = (
+    "KD9pKVtcdy4tXXswLDUwfT8oPzphY2Nlc3N8YXV0aHwoPy1pOltBYV1waXxBUEkpfGNyZWRlbnRpYWx8",
+    "Y3JlZHN8a2V5fHBhc3N3KD86b3IpP2R8c2VjcmV0fHRva2VuKSg/OlsgXHRcdy4tXXswLDIwfSlbXHMn",
+    "Il17MCwzfSg/Oj18Pnw6ezEsM309fFx8XHx8Onw9PnxcPz18LClbXHg2MCciXHM9XXswLDV9KFtcdy49",
+    "LV17MTAsMTUwfXxbYS16MC05XVthLXowLTkrL117MTEsfT17MCwzfSkoPzpbXHg2MCciXHM7XXxcXFtu",
+    "cl18JCk=",
+)
+PINNED_PATTERN_TEXT = base64.b64decode(
+    "".join(_PINNED_RULE_PATTERN_PARTS), validate=True
+).decode("ascii")
+
+
+
+def derive_source_bound_necessity_manifest(repo_root: pathlib.Path) -> list[dict]:
+    """Derive full finding coordinates from immutable source blobs and the pinned rule.
+
+    This oracle does not consume Gitleaks JSON. It independently evaluates the
+    v8.30.1 generic-api-key rule against each complete pinned source blob, then
+    requires the unique match to be wholly contained in the designated source line.
+    Gitleaks output is compared with this result only in a later necessity run.
+    """
+    import hashlib
+    from collections import Counter
+
+    encoded_rule = PINNED_PATTERN_TEXT.encode("utf-8")
+    if hashlib.sha256(encoded_rule).hexdigest() != PINNED_RULE_DIGEST_SHA256:
+        raise ValueError("pinned generic-api-key rule digest mismatch")
+    pattern = re.compile(PINNED_PATTERN_TEXT)
+    findings: list[dict] = []
+
+    for description, (commit, path, line_number) in EXPECTED_LINE_EXCEPTIONS.items():
+        result = subprocess.run(
+            ["git", "show", f"{commit}:{path}"],
+            cwd=repo_root,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            check=False,
+        )
+        if result.returncode != 0:
+            detail = result.stderr.decode("utf-8", errors="replace").strip()
+            detail = re.sub(r"https://[^\\s]+", "[URL_REDACTED]", detail)
+            detail = re.sub(r"(?i)(token|password|authorization)=[^\\s]+", r"\\1=[REDACTED]", detail)
+            raise ValueError(
+                f"{description}: pinned source blob is unavailable "
+                f"(git exit {result.returncode}; {detail[:180]})"
+            )
+        try:
+            source = result.stdout.decode("utf-8", errors="strict")
+        except UnicodeDecodeError as exc:
+            raise ValueError(f"{description}: pinned source blob is not UTF-8") from exc
+
+        source_lines = source.splitlines(keepends=True)
+        if line_number < 1 or line_number > len(source_lines):
+            raise ValueError(f"{description}: pinned source line is unavailable")
+        line_start = sum(len(item) for item in source_lines[:line_number - 1])
+        raw_line = source_lines[line_number - 1]
+        # Gitleaks splits lines on LF; retain a CR from CRLF input as line data.
+        line_text = raw_line[:-1] if raw_line.endswith("\n") else raw_line
+        line_end = line_start + len(line_text)
+        if not line_text or not line_text.isascii():
+            raise ValueError(f"{description}: target source line must be non-empty ASCII")
+
+        overlapping = [
+            match for match in pattern.finditer(source)
+            if match.start() < line_end and match.end() > line_start
+        ]
+        if len(overlapping) != 1:
+            raise ValueError(f"{description}: expected exactly one pinned-rule match overlapping source line")
+        match = overlapping[0]
+        # Gitleaks v8.30.1 trims trailing LF characters from the regex match
+        # before computing its location (detect/detect.go). Mirror that exact
+        # normalization, but never allow the match to begin on a prior line.
+        raw_match = match.group(0)
+        normalized_match = raw_match.strip("\n")
+        effective_end = match.start() + len(normalized_match)
+        if match.start() < line_start or effective_end > line_end:
+            raise ValueError(f"{description}: pinned-rule match crosses the target line boundary")
+        if not normalized_match or not normalized_match.isascii():
+            raise ValueError(f"{description}: pinned-rule match is empty or non-ASCII")
+        if effective_end <= match.start():
+            raise ValueError(f"{description}: pinned-rule match range is invalid")
+        secret = next((group for group in match.groups() if group), "")
+        if not secret:
+            raise ValueError(f"{description}: pinned-rule capture group is empty")
+        counts = Counter(secret)
+        entropy = -sum(
+            (count / len(secret)) * math.log2(count / len(secret))
+            for count in counts.values()
+        )
+        if entropy <= 3.5:
+            raise ValueError(f"{description}: pinned-rule entropy gate would reject the match")
+
+        # Gitleaks locations are byte offsets. The matched target line is ASCII,
+        # so its intra-line character and byte offsets are identical.
+        start_column = len(source[:match.start()].encode("utf-8")) - len(source[:line_start].encode("utf-8")) + 1
+        end_column = len(source[:effective_end].encode("utf-8")) - len(source[:line_start].encode("utf-8"))
+        findings.append({
+            "Commit": commit,
+            "File": path,
+            "RuleID": "generic-api-key",
+            "StartLine": line_number,
+            "StartColumn": start_column,
+            "EndLine": line_number,
+            "EndColumn": end_column,
+        })
+
+    if len(findings) != len(EXPECTED_LINE_EXCEPTIONS):
+        raise ValueError("source-bound necessity manifest is incomplete")
+    return findings
 
 
 def verify_necessity_report(report: object, expected_findings: object) -> list[str]:

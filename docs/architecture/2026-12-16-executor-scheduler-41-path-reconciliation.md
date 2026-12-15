@@ -196,3 +196,17 @@ The evidence changes the integration direction:
 - Current dispositions: Ledger = `KEEP_683`; Admission contract = `KEEP_683`; Directory Signer assertion = `KEEP_683`; Directory Signer worker = `KEEP_683`; Protocol = `UNINSPECTED`; all remaining rows = `UNINSPECTED`.
 
 No runtime source, migration, Wrangler binding, secret, Main, Production, or staging resource was changed by this inspection.
+
+
+### 7.6 Protocol canonicalization — semantic equivalence found
+
+| Evidence | Common base | PR #603 | PR #683 |
+|---|---|---|---|
+| `orchestrator-protocol.js` blob | `948c59eb3a0136577fbf1d2f3d132457c320c34c` | `9160e54354730249c63c2157b3e6d5878c9499d2` | `fb7cb6b6ec64212dab8b5f3030fa6cdf54c22ea7` |
+| Canonical comparator | Not exported | Exported; explicit if/return implementation | Exported; equivalent ternary implementation |
+| Object-key sorting | Default sort | `sort(compareCanonicalStrings)` | `sort(compareCanonicalStrings)` |
+| Regression test blob | — | `186c3a186798232f5c9e1d6a8911ff2c396d2556` | Same exact blob |
+
+The two branch versions of `test/orchestrator-protocol-canonical-order.test.js` are byte-identical. They verify unsigned UTF-16 code-unit ordering, including astral/private-use/surrogate edge cases, and locale-independent canonical JSON property ordering.
+
+**Decision:** `NO_CHANGE` for protocol behavior; retain the #683 copy as the selected canonical implementation. The comparator implementations are semantically equivalent. Do not port a second copy or alter canonical ordering; downstream digests and signatures depend on deterministic serialization. This resolves the protocol path at the source/test level, but does not yet verify all callers or all 41 paths.

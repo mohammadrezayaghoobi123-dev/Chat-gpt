@@ -59,7 +59,8 @@ export function classifyTenantDirectoryRegistryClaimSchema(sql) {
   if (Number(v14_618) + Number(v14_631) !== 1) {
     throw fail(
       "TENANT_DIRECTORY_SCHEMA_UNSUPPORTED",
-      "TenantDirectory Registry claim schema-v14 shape is unknown, partial, or contradictory.",
+      "TenantDirectory Registry claim schema-v14 shape is unknown, partial, or contradictory: " +
+      JSON.stringify({ v14_618, v14_631, eventExists, requestIndex, jtiIndex, outboxColumns: [...outbox], eventColumns: [...events], outboxGuard }),
     );
   }
   return v14_618 ? "V14_618" : "V14_631";

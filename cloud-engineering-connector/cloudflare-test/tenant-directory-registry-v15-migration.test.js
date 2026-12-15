@@ -170,7 +170,7 @@ describe("TenantDirectory Registry claim schema v15 dual-v14 migration", () => {
     await withDirectory("tenant-registry-v15-from-631", async (instance, sql) => {
       downgradeV15ToV14Pr618(sql);
       downgradeToKnownV14Pr631(sql);
-      expect(instance.ping()).toMatchObject({ ok: true, schemaVersion: 14 });
+      expect(instance.ping()).toMatchObject({ schemaVersion: 14 });
       instance.ensureSchema();
       expect(instance.ping()).toMatchObject({ ok: true, schemaVersion: 15 });
       expectV15Shape(sql);

@@ -621,6 +621,9 @@ describe("TenantDirectory Registry Outbox service-owned claim contract", () => {
       input.outboxId,
       input.outboxId,
       input.outboxId,
+      input.outboxId,
+      input.outboxId,
+      input.outboxId,
     ).toArray()[0]);
     expect(row).toMatchObject({
       delivery_state: "LEASED", claim_generation: 1, attempt_count: 1,
@@ -771,7 +774,7 @@ describe("TenantDirectory Registry Outbox service-owned claim contract", () => {
         "OLD.claim_assertion_jti IS NOT NEW.claim_assertion_jti " +
         "BEGIN SELECT RAISE(ABORT, 'TENANT_DIRECTORY_REGISTRY_OUTBOX_TRANSITION_INVALID'); END",
       );
-      sql.exec("DROP TRIGGER tenant_directory_schema_migrations_no_delete");
+      sql.exec("DROP TRIGGER IF EXISTS tenant_directory_schema_migrations_no_delete");
       sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version=15");
       sql.exec(
         "CREATE TRIGGER tenant_directory_schema_migrations_no_delete BEFORE DELETE ON tenant_directory_schema_migrations " +

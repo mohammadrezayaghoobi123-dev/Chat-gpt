@@ -108,12 +108,12 @@ function hasExpectedRegistryClaimIntentNoReplaceTrigger(sql) {
     "create trigger orchestrator_registry_claim_attempts_no_replace " +
     "before insert on orchestrator_registry_claim_attempts " +
     "when exists ( select 1 from orchestrator_registry_claim_attempts as existing " +
-    "where (existing.claim_request_id = new.claim_request_id or " +
+    "where ( existing.claim_request_id = new.claim_request_id or " +
     "(existing.tenant_id = new.tenant_id and existing.project_id = new.project_id and " +
     "existing.task_id = new.task_id and existing.environment = new.environment and " +
     "existing.operation_type = new.operation_type and existing.operation_id = new.operation_id and " +
     "existing.outbox_id = new.outbox_id and existing.attempt_number = new.attempt_number)) " +
-    "and (existing.claim_request_id is not new.claim_request_id or " +
+    "and ( existing.claim_request_id is not new.claim_request_id or " +
     "existing.tenant_id is not new.tenant_id or existing.project_id is not new.project_id or " +
     "existing.task_id is not new.task_id or existing.environment is not new.environment or " +
     "existing.operation_type is not new.operation_type or " +
@@ -125,7 +125,7 @@ function hasExpectedRegistryClaimIntentNoReplaceTrigger(sql) {
     "existing.status is not new.status or existing.claim_generation is not new.claim_generation or " +
     "existing.claim_event_id is not new.claim_event_id or existing.lease_until is not new.lease_until or " +
     "existing.terminal_reason is not new.terminal_reason or existing.created_at is not new.created_at or " +
-    "existing.updated_at is not new.updated_at) ) " +
+    "existing.updated_at is not new.updated_at ) ) " +
     "begin select raise(abort, 'registry_claim_attempt_immutable'); end";
   return actual === expected;
 }

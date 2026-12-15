@@ -193,10 +193,14 @@ export class HttpCasAnchorStore {
       treeRootHash: replacement.treeRootHash, sequence: replacement.sequence,
       revision: replacement.revision, checkpointDigest: replacement.checkpointDigest,
       issuedAt: replacement.issuedAt,
-    });
-    const response = await this.#request("PUT", scope, { expectedToken, body });
+    };
+    const response = await this.#request("PUT", scope, { expectedToken, body: canonicalJson(bodyValue) });
     if (response.status === 409 || response.status === 412) return false;
     if (![200, 204].includes(response.status)) fail("ANCHOR_HTTP_INVALID", "anchor CAS must return HTTP 200 or 204");
+    const nextEtag = response.headers.get("etag");
+    if (typeof nextEtag !== "string" || !STRONG_ETAG.test(nextEtag)) {
+      fail("ANCHOR_HTTP_INVALID", "successful anchor CAS must return a new strong ETag");
+    }
     return true;
   }
 }

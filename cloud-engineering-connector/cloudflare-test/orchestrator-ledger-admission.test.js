@@ -1258,9 +1258,9 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
       const now = Math.max(Date.now(), fixture.task.updatedAt + 1);
       const leaseUntil = now + 60_000;
       sql.exec(
-        "INSERT INTO orchestrator_execution_leases (task_id, worker_id, lease_generation, lease_until, updated_at) " +
-        "VALUES (?, ?, 1, ?, ?)",
-        fixture.task.taskId, workerId, leaseUntil, now,
+        "INSERT INTO orchestrator_execution_leases (task_id, worker_id, lease_generation, lease_until, updated_at, tenant_id, project_id) " +
+        "VALUES (?, ?, 1, ?, ?, ?, ?)",
+        fixture.task.taskId, workerId, leaseUntil, now, fixture.task.tenantId, fixture.task.projectId,
       );
       sql.exec(
         "INSERT INTO orchestrator_registry_claim_attempts (" +

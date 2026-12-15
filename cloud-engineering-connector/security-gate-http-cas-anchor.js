@@ -31,7 +31,7 @@ function validateConfig({ baseUrl, bearerTokenProvider, timeoutMs, maxResponseBy
     throw new TypeError("HTTP CAS base URL must be a canonical HTTPS URL without credentials, query or fragment.");
   }
   if (typeof bearerTokenProvider !== "function" ||
-      !Number.isSafeInteger(timeoutMs) || timeoutMs < 250 || timeoutMs > 15000 ||
+      !Number.isSafeInteger(timeoutMs) || timeoutMs < 1000 || timeoutMs > 15000 ||
       !Number.isSafeInteger(maxResponseBytes) || maxResponseBytes < 256 ||
       maxResponseBytes > MAX_RESPONSE_BYTES) {
     throw new TypeError("HTTP CAS client configuration is invalid.");
@@ -142,7 +142,7 @@ export class HttpCasAnchorStore {
     if (typeof token !== "string" || !token || /[\r\n]/.test(token)) {
       fail("ANCHOR_AUTH_UNAVAILABLE", "anchor credential is unavailable");
     }
-    const headers = { Accept: "application/json", Authorization: `Bearer ${token}` };
+    const headers = { Accept: "application/json", Authorization: `Bearer ${token}`, "Cache-Control": "no-store" };
     if (body !== undefined) headers["Content-Type"] = "application/json";
     if (expectedToken !== undefined) {
       if (typeof expectedToken !== "string" || !STRONG_ETAG.test(expectedToken)) {

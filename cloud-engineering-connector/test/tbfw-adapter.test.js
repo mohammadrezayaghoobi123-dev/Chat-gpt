@@ -118,7 +118,7 @@ function makeBundle(authority, version, { alternate = false, status = "ACTIVE", 
 
 const TEST_TBFW_KEY_ID = "tbfw-test-key";
 
-function createHarness({ monitorUnavailable = false, supersedeAfterWitness = false } = {}) {
+function createHarness({ monitorUnavailable = false, supersedeAfterWitness = false, failMarkWitnessedOnce = false } = {}) {
   const authority = makeKeyPair();
   const tbfwKeys = makeKeyPair();
   const genesisEnvelope = makeBundle(authority, 7);
@@ -143,6 +143,7 @@ function createHarness({ monitorUnavailable = false, supersedeAfterWitness = fal
       };
       this.mutations = 0;
       this.supersedeAfterWitness = supersedeAfterWitness;
+      this.failMarkWitnessedOnce = failMarkWitnessedOnce;
     }
     async load() {
       return structuredClone(this.state);
@@ -177,6 +178,10 @@ function createHarness({ monitorUnavailable = false, supersedeAfterWitness = fal
       return true;
     }
     async markWitnessed(input) {
+      if (this.failMarkWitnessedOnce) {
+        this.failMarkWitnessedOnce = false;
+        return false;
+      }
       if (!this.state.pending ||
           this.state.pending.requestId !== input.requestId ||
           this.state.pending.requestDigest !== input.requestDigest) return false;
@@ -213,11 +218,13 @@ function createHarness({ monitorUnavailable = false, supersedeAfterWitness = fal
       this.unavailable = monitorUnavailable;
       this.head = structuredClone(store.state.head);
       this.proofDigest = store.state.checkpointProofDigest;
+      this.lastProof = null;
     }
     async readCheckpoint() {
       return {
         head: structuredClone(this.head),
         proofDigest: this.proofDigest,
+        ...(this.lastProof ? { proof: this.lastProof } : {}),
       };
     }
     async publish({ event }) {
@@ -236,6 +243,7 @@ function createHarness({ monitorUnavailable = false, supersedeAfterWitness = fal
         eventDigest: event.eventDigest,
       };
       this.proofDigest = proof.proofDigest;
+      this.lastProof = proof;
       if (this.store.supersedeAfterWitness) {
         this.head = {
           ...PARTITION,
@@ -436,6 +444,19 @@ test("freezes an unwitnessed local commit and recovers by exact retry", async ()
   harness.monitor.unavailable = false;
   const retry = await harness.adapter.advance(request);
   assert.equal(retry.outcome, "ACCEPTED");
+  assert.equal(harness.store.mutations, 1);
+});
+
+test("reconciles a monitor commit when the local witnessed marker is lost", async () => {
+  const harness = createHarness({ failMarkWitnessedOnce: true });
+  const request = makeRequest(harness);
+  const first = await harness.adapter.advance(request);
+  assert.equal(first.outcome, "UNKNOWN");
+  assert.ok(harness.store.state.pending);
+  assert.equal(harness.monitor.head.eventDigest, harness.store.state.head.eventDigest);
+  const retry = await harness.adapter.advance(request);
+  assert.equal(retry.outcome, "ACCEPTED");
+  assert.equal(retry.receipt.status, "WITNESSED");
   assert.equal(harness.store.mutations, 1);
 });
 

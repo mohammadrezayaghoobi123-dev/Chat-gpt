@@ -22,6 +22,11 @@ const HEAD_FIELDS = [
   "authorityId", "protocol", "registryId", "trustDomain", "policyId",
   "version", "payloadDigest", "sequence", "predecessorEventDigest", "eventDigest",
 ];
+const EVENT_BASE_FIELDS = [
+  "partition", "version", "payloadDigest", "sequence", "predecessorEventDigest",
+  "requestId", "requestDigest", "tbaKeyId", "tbaSignatureDigest", "tbfwKeyId",
+];
+const EVENT_FIELDS = [...EVENT_BASE_FIELDS, "eventDigest", "tbfwSignature"];
 const REQUEST_FIELDS = [
   "partition", "candidateEnvelope", "requestId", "requestDigest",
   "expectedHead", "expectedCheckpointProofDigest",
@@ -168,6 +173,20 @@ function normalizePartition(value) {
   const partition = Object.fromEntries(fields.map(field => [field, identifier(value[field], field)]));
   if (partition.protocol !== "MBREG1") throw new TbfwError("partition protocol must be MBREG1.");
   return Object.freeze(partition);
+}
+
+function headFromEvent(event, partition) {
+  if (!event || typeof event !== "object" || !event.partition) {
+    throw new TbfwError("pending event is malformed.");
+  }
+  return normalizeHead({
+    ...event.partition,
+    version: event.version,
+    payloadDigest: event.payloadDigest,
+    sequence: event.sequence,
+    predecessorEventDigest: event.predecessorEventDigest,
+    eventDigest: event.eventDigest,
+  }, partition);
 }
 
 function normalizeHead(value, partition) {
@@ -405,9 +424,14 @@ async function validateState(store, partition) {
         !pending.receipt || typeof pending.receipt !== "object" || Array.isArray(pending.receipt)) {
       throw new TbfwError("pending TBFW transaction is malformed.");
     }
+    if (!exactKeys(pending.event, EVENT_FIELDS) ||
+        !exactKeys(pending.event.partition, Object.keys(partition))) {
+      throw new TbfwError("pending event has missing or unknown fields.");
+    }
     normalized.pending = {
       ...pending,
       expectedHead: normalizeHead(pending.expectedHead, partition),
+      eventHead: headFromEvent(pending.event, partition),
     };
   }
   return normalized;
@@ -471,29 +495,39 @@ export function createTbfwAdapter({
     throw new TbfwError("trusted clock, event signer, and pinned TBFW key ID are required.");
   }
 
-  async function publishPending(pending) {
-    let proof;
+  async function verifyTbfwEventSignature(event) {
+    if (!exactKeys(event, EVENT_FIELDS) ||
+        !exactKeys(event.partition, Object.keys(partition)) ||
+        event.tbfwKeyId !== tbfwKeyId ||
+        !exactKeys(event.tbfwSignature, ["keyId", "algorithm", "signature"]) ||
+        event.tbfwSignature.keyId !== tbfwKeyId ||
+        event.tbfwSignature.algorithm !== "Ed25519") return false;
+    const { eventDigest, tbfwSignature, ...eventBase } = event;
+    if (await sha256(concatBytes(
+      EVENT_DOMAIN,
+      encoder.encode(canonicalJson(eventBase)),
+    )) !== eventDigest) return false;
+    const signatureBytes = decodeBase64Url(tbfwSignature.signature, "TBFW signature", 64);
+    const message = concatBytes(
+      EVENT_SIGNATURE_DOMAIN,
+      encoder.encode(canonicalJson({ ...eventBase, eventDigest })),
+    );
+    return verifyEd25519(pinnedTbfwPublicKey, message, signatureBytes);
+  }
+
+  async function finalizePending(pending, proof) {
     try {
-      proof = await monitor.publish({ partition, event: pending.event });
-      if (!proof || proof.sequence !== pending.event.sequence ||
+      if (!(await verifyTbfwEventSignature(pending.event)) ||
+          !proof || proof.sequence !== pending.event.sequence ||
           proof.eventDigest !== pending.event.eventDigest ||
           typeof proof.proofDigest !== "string" || !HEX_256.test(proof.proofDigest) ||
           (await monitor.verify({ partition, event: pending.event, proof })) !== true) {
-        throw new Error("monitor proof verification failed.");
-      }
-      const signatureBytes = decodeBase64Url(
-        pending.event.tbfwSignature.signature, "TBFW signature", 64
-      );
-      if (!(await verifyEd25519(pinnedTbfwPublicKey,
-        concatBytes(EVENT_SIGNATURE_DOMAIN, encoder.encode(canonicalJson(
-          Object.fromEntries(Object.entries(pending.event).filter(([key]) => key !== "tbfwSignature"))
-        ))), signatureBytes))) {
-        throw new Error("TBFW event signature verification failed.");
+        throw new Error("TBFW event or monitor proof verification failed.");
       }
     } catch {
-      await safeFreeze(store, partition, "monitor quorum could not witness the committed event");
-      return result("COMMITTED_UNWITNESSED", {
-        currentHead: pending.event,
+      await safeFreeze(store, partition, "pending event or monitor proof failed independent verification");
+      return result("UNKNOWN", {
+        currentHead: pending.eventHead,
         receipt: { ...pending.receipt, status: "PENDING" },
         mutationCount: 1,
       });
@@ -507,7 +541,8 @@ export function createTbfwAdapter({
     if (marked !== true) {
       await safeFreeze(store, partition, "witness receipt could not be durably associated");
       return result("UNKNOWN", {
-        receipt: { ...pending.receipt, status: "WITNESSED", monitorProof: proof },
+        currentHead: pending.eventHead,
+        receipt: { ...pending.receipt, status: "PENDING" },
         mutationCount: 1,
       });
     }
@@ -521,6 +556,7 @@ export function createTbfwAdapter({
           (await monitor.verifyCheckpoint({ partition, head: state.head, checkpoint })) !== true) {
         await safeFreeze(store, partition, "post-witness head is not bound to current monitor checkpoint");
         return result("DIVERGENCE", {
+          currentHead: state.head,
           receipt: { ...pending.receipt, status: "WITNESSED", monitorProof: proof },
           mutationCount: 1,
         });
@@ -528,6 +564,7 @@ export function createTbfwAdapter({
     } catch {
       await safeFreeze(store, partition, "witnessed state or current checkpoint could not be re-read");
       return result("FRESHNESS_PROOF_UNAVAILABLE", {
+        currentHead: pending.eventHead,
         receipt: { ...pending.receipt, status: "WITNESSED", monitorProof: proof },
         mutationCount: 1,
       });
@@ -541,6 +578,25 @@ export function createTbfwAdapter({
     return result("ACCEPTED", {
       currentHead: state.head, receipt, mutationCount: 1, failClosed: false,
     });
+  }
+
+  async function publishPending(pending) {
+    if (!(await verifyTbfwEventSignature(pending.event))) {
+      await safeFreeze(store, partition, "pending TBFW event signature is invalid");
+      return result("UNKNOWN", { currentHead: pending.eventHead, mutationCount: 1 });
+    }
+    let proof;
+    try {
+      proof = await monitor.publish({ partition, event: pending.event });
+    } catch {
+      await safeFreeze(store, partition, "monitor quorum could not witness the committed event");
+      return result("COMMITTED_UNWITNESSED", {
+        currentHead: pending.eventHead,
+        receipt: { ...pending.receipt, status: "PENDING" },
+        mutationCount: 1,
+      });
+    }
+    return finalizePending(pending, proof);
   }
 
   async function advance(request) {
@@ -573,21 +629,43 @@ export function createTbfwAdapter({
       return result("UNKNOWN");
     }
     let currentCheckpoint;
-    const checkpointHead = state.pending ? state.pending.expectedHead : state.head;
-    const checkpointDigest = state.pending
-      ? state.pending.expectedCheckpointProofDigest
-      : state.checkpointProofDigest;
     try {
       currentCheckpoint = await monitor.readCheckpoint(partition);
-      if (!currentCheckpoint ||
-          canonicalJson(currentCheckpoint.head) !== canonicalJson(checkpointHead) ||
-          currentCheckpoint.proofDigest !== checkpointDigest ||
+      if (!currentCheckpoint) throw new Error("monitor checkpoint is absent");
+      if (state.pending) {
+        const predecessorMatches =
+          canonicalJson(currentCheckpoint.head) === canonicalJson(state.pending.expectedHead) &&
+          currentCheckpoint.proofDigest === state.pending.expectedCheckpointProofDigest &&
           (await monitor.verifyCheckpoint({
             partition,
-            head: checkpointHead,
+            head: state.pending.expectedHead,
+            checkpoint: currentCheckpoint,
+          })) === true;
+        const committedEventMatches =
+          canonicalJson(currentCheckpoint.head) === canonicalJson(state.pending.eventHead) &&
+          typeof currentCheckpoint.proofDigest === "string" &&
+          HEX_256.test(currentCheckpoint.proofDigest) &&
+          currentCheckpoint.proof?.proofDigest === currentCheckpoint.proofDigest &&
+          (await monitor.verifyCheckpoint({
+            partition,
+            head: state.pending.eventHead,
+            checkpoint: currentCheckpoint,
+          })) === true;
+        if (!predecessorMatches && committedEventMatches) {
+          return finalizePending(state.pending, currentCheckpoint.proof);
+        }
+        if (!predecessorMatches) {
+          await safeFreeze(store, partition, "pending transaction is not reconciled with the independent checkpoint");
+          return result("DIVERGENCE", { currentHead: state.head });
+        }
+      } else if (canonicalJson(currentCheckpoint.head) !== canonicalJson(state.head) ||
+          currentCheckpoint.proofDigest !== state.checkpointProofDigest ||
+          (await monitor.verifyCheckpoint({
+            partition,
+            head: state.head,
             checkpoint: currentCheckpoint,
           })) !== true) {
-        await safeFreeze(store, partition, "local/pending head does not match independent checkpoint");
+        await safeFreeze(store, partition, "local head does not match independent checkpoint");
         return result("DIVERGENCE", { currentHead: state.head });
       }
     } catch {

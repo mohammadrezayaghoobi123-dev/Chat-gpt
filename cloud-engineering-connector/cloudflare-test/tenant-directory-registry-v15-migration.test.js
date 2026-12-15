@@ -52,6 +52,23 @@ function downgradeV15ToV14Pr618(sql) {
   dropColumnIfPresent(sql, CLAIM_EVENTS, "provenance_status");
   dropColumnIfPresent(sql, CLAIM_EVENTS, "provenance_version");
   sql.exec(
+    "CREATE TRIGGER " + CLAIM_EVENTS + "_no_update BEFORE UPDATE ON " + CLAIM_EVENTS +
+    " BEGIN SELECT RAISE(ABORT, 'TENANT_DIRECTORY_REGISTRY_CLAIM_EVENT_APPEND_ONLY'); END",
+  );
+  sql.exec(
+    "CREATE TRIGGER " + CLAIM_EVENTS + "_no_delete BEFORE DELETE ON " + CLAIM_EVENTS +
+    " BEGIN SELECT RAISE(ABORT, 'TENANT_DIRECTORY_REGISTRY_CLAIM_EVENT_APPEND_ONLY'); END",
+  );
+  sql.exec(
+    "CREATE TRIGGER " + CLAIM_EVENTS + "_no_replace BEFORE INSERT ON " + CLAIM_EVENTS +
+    " WHEN EXISTS(SELECT 1 FROM " + CLAIM_EVENTS + " WHERE outbox_id=NEW.outbox_id AND claim_generation=NEW.claim_generation)" +
+    " BEGIN SELECT RAISE(ABORT, 'TENANT_DIRECTORY_REGISTRY_CLAIM_EVENT_CONFLICT'); END",
+  );
+  sql.exec(
+    "CREATE TRIGGER " + CLAIM_EVENTS + "_insert_guard BEFORE INSERT ON " + CLAIM_EVENTS +
+    " BEGIN SELECT RAISE(ABORT, 'TENANT_DIRECTORY_REGISTRY_CLAIM_EVENT_SCOPE_MISMATCH'); END",
+  );
+  sql.exec(
     "CREATE TRIGGER " + OUTBOX + "_update_guard BEFORE UPDATE ON " + OUTBOX + " " +
     "WHEN OLD.outbox_id<>NEW.outbox_id OR OLD.operation_id<>NEW.operation_id OR " +
     "OLD.attempt_number<>NEW.attempt_number OR OLD.created_at<>NEW.created_at OR " +

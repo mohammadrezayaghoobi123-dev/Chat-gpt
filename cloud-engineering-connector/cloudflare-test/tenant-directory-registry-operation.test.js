@@ -744,6 +744,33 @@ describe("TenantDirectory Registry Outbox service-owned claim contract", () => {
     expect(finalState.events[0].provenance_status).toBe("VERIFIED");
   });
 
+  it("fails readiness closed when a LEASED outbox row loses its matching verified claim event", async () => {
+    const tenantId = "tenant-registry-v15-missing-claim-event";
+    const { stub, keyPair } = await prepareDirectory(tenantId);
+    const prepared = await makeRegistryPermit({ keyPair, tenantId });
+    const accepted = await stub.acceptRegistryOperation({
+      permit: prepared.permit,
+      operationPayload: prepared.operationPayload,
+    });
+    const claimInput = await makeRegistryOutboxClaim(prepared, {
+      outboxId: accepted.outboxId,
+      claimRequestId: "claim-request-v15-event-loss",
+      leaseMs: 30_000,
+    });
+    const claimed = await stub.claimRegistryOperationOutbox(claimInput);
+    expect(claimed).toMatchObject({ claimed: true, claimGeneration: 1 });
+    const ping = await runInDurableObject(stub, instance => {
+      const sql = instance.ctx.storage.sql;
+      sql.exec("DROP TRIGGER tenant_directory_registry_operation_claim_events_no_delete");
+      sql.exec(
+        "DELETE FROM tenant_directory_registry_operation_claim_events WHERE outbox_id=?",
+        accepted.outboxId,
+      );
+      return instance.ping();
+    });
+    expect(ping).toMatchObject({ ok: false, schemaVersion: 15 });
+  });
+
   it("quarantines a PR #631 v14 active lease and preserves its complete source evidence", async () => {
     const tenantId = "tenant-registry-v15-legacy-lease-quarantine";
     const { stub, keyPair } = await prepareDirectory(tenantId);

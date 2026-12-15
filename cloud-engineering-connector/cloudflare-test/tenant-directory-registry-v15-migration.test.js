@@ -212,6 +212,20 @@ describe("TenantDirectory Registry claim schema v15 dual-v14 migration", () => {
     });
   });
 
+  it("fails readiness when the migration evidence table loses a required provenance column", async () => {
+    await withDirectory("tenant-registry-v15-corrupt-evidence", (instance, sql) => {
+      for (const name of [
+        "tenant_directory_registry_claim_migration_evidence_no_update",
+        "tenant_directory_registry_claim_migration_evidence_no_delete",
+        "tenant_directory_registry_claim_migration_evidence_no_replace",
+      ]) sql.exec("DROP TRIGGER IF EXISTS " + name);
+      sql.exec(
+        "ALTER TABLE tenant_directory_registry_claim_migration_evidence DROP COLUMN source_shape",
+      );
+      expect(instance.ping()).toMatchObject({ ok: false, schemaVersion: 15 });
+    });
+  });
+
   it("rejects a partial v14 hybrid without writing a v15 migration marker", async () => {
     await withDirectory("tenant-registry-v15-unknown-hybrid", (instance, sql) => {
       downgradeV15ToV14Pr618(sql);

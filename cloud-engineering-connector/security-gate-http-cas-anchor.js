@@ -223,6 +223,9 @@ export class HttpCasAnchorStore {
     if (typeof nextEtag !== "string" || !STRONG_ETAG.test(nextEtag)) {
       fail("ANCHOR_HTTP_INVALID", "successful anchor CAS must return a new strong ETag");
     }
+    if (nextEtag === expectedToken) {
+      fail("ANCHOR_ETAG_NOT_ADVANCED", "successful anchor CAS must advance the entity tag");
+    }
     return true;
   }
 }

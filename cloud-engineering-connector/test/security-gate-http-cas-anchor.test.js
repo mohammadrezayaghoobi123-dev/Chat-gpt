@@ -47,6 +47,25 @@ test("404 is missing state and never bootstraps Genesis", async () => {
   });
 });
 
+
+test("duplicate JSON members are rejected", async () => {
+  const duplicate = canonical(record).replace('"protocol":"MBREG1"', '"protocol":"MBREG1","protocol":"MBREG1"');
+  await withFetch(async () => new Response(duplicate, {
+    status: 200, headers: { "content-type": "application/json", etag },
+  }), async () => {
+    const store = new HttpCasAnchorStore({ baseUrl: "https://anchor.example", bearerTokenProvider: () => "secret" });
+    await assert.rejects(store.readAnchor(scope), error => error.code === "ANCHOR_CORRUPT");
+  });
+});
+
+test("secret provider failure is typed", async () => {
+  const store = new HttpCasAnchorStore({
+    baseUrl: "https://anchor.example",
+    bearerTokenProvider: () => { throw new Error("secret lookup failed"); },
+  });
+  await assert.rejects(store.readAnchor(scope), error => error.code === "ANCHOR_AUTH_UNAVAILABLE");
+});
+
 test("weak ETag and wrong scope fail closed", async () => {
   await withFetch(async () => new Response(JSON.stringify(record), {
     status: 200, headers: { "content-type": "application/json", etag: 'W/"weak"' },

@@ -270,7 +270,13 @@ describe("TenantDirectory Registry claim schema v15 dual-v14 migration", () => {
       const before = sql.exec(
         "SELECT type, name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name",
       ).toArray();
-      expect(() => instance.ensureSchema()).toThrow(/TENANT_DIRECTORY_SCHEMA_UNSUPPORTED/);
+      let migrationError = null;
+      try {
+        instance.ensureSchema();
+      } catch (error) {
+        migrationError = error;
+      }
+      expect(migrationError).toMatchObject({ code: "TENANT_DIRECTORY_SCHEMA_UNSUPPORTED" });
       expect(instance.ping()).toMatchObject({ ok: false, schemaVersion: 14 });
       expect(sql.exec(
         "SELECT type, name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name",

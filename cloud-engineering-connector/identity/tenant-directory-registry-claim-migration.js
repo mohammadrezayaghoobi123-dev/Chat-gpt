@@ -39,28 +39,38 @@ export function classifyTenantDirectoryRegistryClaimSchema(sql) {
     EVENTS + "_no_replace", EVENTS + "_insert_guard",
   ];
   const hasEventGuards = requireObjects(sql, "trigger", eventGuards);
-  const requestIndex = objectExists(sql, "index", "tenant_directory_registry_outbox_claim_request_unique");
-  const jtiIndex = objectExists(sql, "index", "tenant_directory_registry_outbox_claim_jti_unique");
+  const requestIndexSql = objectSql(sql, "index", "tenant_directory_registry_outbox_claim_request_unique") ?? "";
+  const jtiIndexSql = objectSql(sql, "index", "tenant_directory_registry_outbox_claim_jti_unique") ?? "";
+  const eventRequestIndexSql = objectSql(sql, "index", "tenant_directory_registry_claim_events_by_request") ?? "";
+  const requestIndex = requestIndexSql.length > 0;
+  const jtiIndex = jtiIndexSql.length > 0;
+  const normalizedRequestIndex = requestIndexSql.toLowerCase().replace(/\\s+/g, " ");
+  const normalizedJtiIndex = jtiIndexSql.toLowerCase().replace(/\\s+/g, " ");
+  const normalizedEventRequestIndex = eventRequestIndexSql.toLowerCase().replace(/\\s+/g, " ");
 
   const v14_618 = outbox.has("claim_request_id") && outbox.has("claim_principal") &&
     !outbox.has("claim_request_digest") && !outbox.has("claim_assertion_jti") &&
     eventExists && events.has("claim_request_id") && events.has("claim_principal") &&
     events.has("request_digest") && !events.has("claim_assertion_jti") &&
     hasEventGuards && !requestIndex && !jtiIndex &&
+    normalizedEventRequestIndex.includes("on tenant_directory_registry_operation_claim_events(outbox_id, claim_request_id)") &&
     outboxGuard.includes("claim_principal='orchestrator-ledger'") &&
     outboxGuard.includes("OLD.delivery_state='LEASED' AND NEW.delivery_state='LEASED'");
 
   const v14_631 = outbox.has("claim_request_id") && outbox.has("claim_request_digest") &&
     outbox.has("claim_assertion_jti") && !outbox.has("claim_principal") &&
     !eventExists && requestIndex && jtiIndex &&
-    outboxGuard.includes("claim_request_digest") && outboxGuard.includes("claim_assertion_jti") &&
+    normalizedRequestIndex.includes("on tenant_directory_registry_operation_outbox(tenant_id, claim_request_id)") &&
+    normalizedJtiIndex.includes("on tenant_directory_registry_operation_outbox(claim_assertion_jti)") &&
+    outboxGuard.includes("OLD.next_attempt_at<>NEW.next_attempt_at") &&
+    outboxGuard.includes("NEW.claim_request_digest IS NOT NULL") &&
+    outboxGuard.includes("NEW.claim_assertion_jti IS NOT NULL") &&
     !outboxGuard.includes("claim_principal");
 
   if (Number(v14_618) + Number(v14_631) !== 1) {
     throw fail(
       "TENANT_DIRECTORY_SCHEMA_UNSUPPORTED",
-      "TenantDirectory Registry claim schema-v14 shape is unknown, partial, or contradictory: " +
-      JSON.stringify({ v14_618, v14_631, eventExists, requestIndex, jtiIndex, outboxColumns: [...outbox], eventColumns: [...events], outboxGuard }),
+      "TenantDirectory Registry claim schema-v14 shape is unknown, partial, or contradictory.",
     );
   }
   return v14_618 ? "V14_618" : "V14_631";
@@ -160,7 +170,8 @@ function createV15GuardsAndIndexes(sql) {
     "WHEN OLD.outbox_id<>NEW.outbox_id OR OLD.operation_id<>NEW.operation_id OR " +
     "OLD.attempt_number<>NEW.attempt_number OR OLD.tenant_id<>NEW.tenant_id OR " +
     "OLD.environment<>NEW.environment OR OLD.created_at<>NEW.created_at OR " +
-    "NEW.claim_generation<OLD.claim_generation OR NEW.attempt_count<OLD.attempt_count OR " +
+    "OLD.next_attempt_at<>NEW.next_attempt_at OR NEW.claim_generation<OLD.claim_generation OR " +
+    "NEW.attempt_count<OLD.attempt_count OR " +
     "NEW.updated_at<OLD.updated_at OR NOT (" +
     "(OLD.delivery_state='READY' AND NEW.delivery_state='LEASED' AND " +
     "NEW.claim_generation=OLD.claim_generation+1 AND NEW.attempt_count=OLD.attempt_count+1 AND " +
@@ -220,6 +231,7 @@ function validateV15(sql, requireMarker) {
     requireObjects(sql, "index", requiredIndexes) &&
     requireObjects(sql, "trigger", requiredTriggers) &&
     guard.includes("claim_request_digest") && guard.includes("claim_assertion_jti") &&
+    guard.includes("OLD.next_attempt_at<>NEW.next_attempt_at") &&
     !guard.includes("OLD.delivery_state='LEASED' AND NEW.delivery_state='LEASED'") &&
     eventGuard.includes("provenance_status<>'VERIFIED'") &&
     invalidVerifiedEvents === 0 && ambiguousLeases === 0 &&

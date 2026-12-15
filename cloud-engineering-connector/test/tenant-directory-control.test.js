@@ -576,3 +576,27 @@ test("Tenant Directory control plane rejects hostile reconciliation-summary muta
     });
   }
 });
+
+
+test("Tenant Directory control plane accepts a cursor bound to the final reconciliation row", async () => {
+  const summary = {
+    examined: 1, finalized: 1, pending: 0, failed: 0,
+    hasMore: true,
+    nextCursor: { createdAt: 123, transitionId: "cursor-bound-transition" },
+    results: [{
+      createdAt: 123, transitionId: "cursor-bound-transition",
+      status: "FINALIZED", reason: null,
+    }],
+  };
+  const env = baseEnv({
+    TENANT_DIRECTORY: {
+      idFromName: value => value,
+      get: () => ({
+        async reconcileMembershipRevocations() { return summary; },
+      }),
+    },
+  });
+  const response = await worker.fetch(request({ action: "reconcile", tenantId, limit: 1 }), env);
+  assert.equal(response.status, 202);
+  assert.deepEqual(await response.json(), { accepted: true, tenantId, reconciliation: summary });
+});

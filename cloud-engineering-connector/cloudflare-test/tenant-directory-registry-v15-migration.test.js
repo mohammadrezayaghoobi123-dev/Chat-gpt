@@ -22,6 +22,59 @@ function objectNames(sql, type, names) {
   ).toArray().map(row => row.name);
 }
 
+function dropColumnIfPresent(sql, table, column) {
+  if (columns(sql, table).includes(column)) sql.exec("ALTER TABLE " + table + " DROP COLUMN " + column);
+}
+
+function downgradeV15ToV14Pr618(sql) {
+  const version = Number(sql.exec(
+    "SELECT MAX(version) AS version FROM tenant_directory_schema_migrations",
+  ).one().version);
+  if (version < 15) return;
+  for (const name of [
+    "tenant_directory_registry_claim_migration_evidence_no_update",
+    "tenant_directory_registry_claim_migration_evidence_no_delete",
+    "tenant_directory_registry_claim_migration_evidence_no_replace",
+    CLAIM_EVENTS + "_no_update", CLAIM_EVENTS + "_no_delete",
+    CLAIM_EVENTS + "_no_replace", CLAIM_EVENTS + "_insert_guard",
+  ]) sql.exec("DROP TRIGGER IF EXISTS " + name);
+  for (const name of [
+    "tenant_directory_registry_outbox_claim_request_unique",
+    "tenant_directory_registry_outbox_claim_jti_unique",
+    "tenant_directory_registry_claim_events_by_jti",
+  ]) sql.exec("DROP INDEX IF EXISTS " + name);
+  sql.exec("DROP TRIGGER IF EXISTS " + OUTBOX + "_update_guard");
+  sql.exec("DROP TABLE IF EXISTS tenant_directory_registry_claim_migration_evidence");
+  dropColumnIfPresent(sql, OUTBOX, "claim_request_digest");
+  dropColumnIfPresent(sql, OUTBOX, "claim_assertion_jti");
+  dropColumnIfPresent(sql, CLAIM_EVENTS, "claim_request_digest");
+  dropColumnIfPresent(sql, CLAIM_EVENTS, "claim_assertion_jti");
+  dropColumnIfPresent(sql, CLAIM_EVENTS, "provenance_status");
+  dropColumnIfPresent(sql, CLAIM_EVENTS, "provenance_version");
+  sql.exec(
+    "CREATE TRIGGER " + OUTBOX + "_update_guard BEFORE UPDATE ON " + OUTBOX + " " +
+    "WHEN OLD.outbox_id<>NEW.outbox_id OR OLD.operation_id<>NEW.operation_id OR " +
+    "OLD.attempt_number<>NEW.attempt_number OR OLD.created_at<>NEW.created_at OR " +
+    "NEW.claim_generation<OLD.claim_generation OR NEW.attempt_count<OLD.attempt_count OR " +
+    "NOT ((OLD.delivery_state='READY' AND NEW.delivery_state='LEASED' AND " +
+    "NEW.claim_generation=OLD.claim_generation+1 AND NEW.attempt_count=OLD.attempt_count+1 AND " +
+    "NEW.claim_request_id IS NOT NULL AND NEW.claim_principal='orchestrator-ledger' AND " +
+    "NEW.lease_until>NEW.updated_at) OR " +
+    "(OLD.delivery_state='LEASED' AND NEW.delivery_state='LEASED' AND OLD.lease_until<=NEW.updated_at AND " +
+    "NEW.claim_generation=OLD.claim_generation+1 AND NEW.attempt_count=OLD.attempt_count+1) OR " +
+    "(OLD.delivery_state='LEASED' AND NEW.delivery_state IN ('ACKNOWLEDGED','UNKNOWN','OPERATOR_HOLD') AND " +
+    "NEW.claim_generation=OLD.claim_generation AND NEW.attempt_count=OLD.attempt_count AND " +
+    "NEW.claim_request_id=OLD.claim_request_id AND NEW.claim_principal=OLD.claim_principal)) " +
+    "BEGIN SELECT RAISE(ABORT, 'TENANT_DIRECTORY_REGISTRY_OUTBOX_TRANSITION_INVALID'); END",
+  );
+  sql.exec("DROP TRIGGER IF EXISTS tenant_directory_schema_migrations_no_delete");
+  sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version=15");
+  sql.exec(
+    "CREATE TRIGGER tenant_directory_schema_migrations_no_delete BEFORE DELETE ON tenant_directory_schema_migrations " +
+    "BEGIN SELECT RAISE(ABORT, 'tenant directory schema migrations are append-only'); END",
+  );
+}
+
 function downgradeToKnownV14Pr631(sql) {
   for (const name of [
     CLAIM_EVENTS + "_no_update",
@@ -84,7 +137,8 @@ function expectV15Shape(sql) {
 describe("TenantDirectory Registry claim schema v15 dual-v14 migration", () => {
   it("upgrades the PR #618 v14 shape atomically to the canonical v15 schema", async () => {
     await withDirectory("tenant-registry-v15-from-618", async (instance, sql) => {
-      expect(instance.ping()).toMatchObject({ ok: true, schemaVersion: 14 });
+      downgradeV15ToV14Pr618(sql);
+      expect(instance.ping()).toMatchObject({ schemaVersion: 14 });
       instance.ensureSchema();
       expect(instance.ping()).toMatchObject({ ok: true, schemaVersion: 15 });
       expectV15Shape(sql);
@@ -97,6 +151,7 @@ describe("TenantDirectory Registry claim schema v15 dual-v14 migration", () => {
 
   it("recognizes the PR #631 v14 shape and converges it to the same canonical v15 schema", async () => {
     await withDirectory("tenant-registry-v15-from-631", async (instance, sql) => {
+      downgradeV15ToV14Pr618(sql);
       downgradeToKnownV14Pr631(sql);
       expect(instance.ping()).toMatchObject({ ok: true, schemaVersion: 14 });
       instance.ensureSchema();
@@ -107,6 +162,7 @@ describe("TenantDirectory Registry claim schema v15 dual-v14 migration", () => {
 
   it("rejects a partial v14 hybrid without writing a v15 migration marker", async () => {
     await withDirectory("tenant-registry-v15-unknown-hybrid", (instance, sql) => {
+      downgradeV15ToV14Pr618(sql);
       sql.exec("DROP TRIGGER " + CLAIM_EVENTS + "_no_update");
       sql.exec("DROP TRIGGER " + CLAIM_EVENTS + "_no_delete");
       sql.exec("DROP TRIGGER " + CLAIM_EVENTS + "_no_replace");

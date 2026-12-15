@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 const fixtures = new URL("./fixtures/", import.meta.url);
 const read = name => readFileSync(new URL(name, fixtures));
 const gitBlobSha1 = bytes => createHash("sha1")
-  .update(`blob ${bytes.length}\\0`, "utf8")
+  .update(`blob ${bytes.length}\0`, "utf8")
   .update(bytes)
   .digest("hex");
 

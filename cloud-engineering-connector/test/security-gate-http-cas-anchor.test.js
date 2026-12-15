@@ -76,6 +76,18 @@ test("PUT uses mandatory If-Match and maps 412 to conflict", async () => {
   });
 });
 
+
+test("successful PUT requires a server-issued strong ETag", async () => {
+  await withFetch(async (_url, options) => {
+    assert.equal(options.method, "PUT");
+    assert.equal(options.headers["If-Match"], etag);
+    return new Response(null, { status: 204, headers: { etag: '"anchor-v8"' } });
+  }, async () => {
+    const store = new HttpCasAnchorStore({ baseUrl: "https://anchor.example", bearerTokenProvider: () => "secret" });
+    assert.equal(await store.compareAndSwap(scope, etag, { ...record, treeSize: 8 }), true);
+  });
+});
+
 test("unconditional and weak ETag writes are rejected before network", async () => {
   let calls = 0;
   await withFetch(async () => { calls += 1; return new Response(null, { status: 204 }); }, async () => {

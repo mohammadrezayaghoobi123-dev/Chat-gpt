@@ -51,7 +51,7 @@ function scopeKey(scope) {
   for (const byte of bytes) binary += String.fromCharCode(byte);
   const base64Url = btoa(binary).replaceAll("+", "-").replaceAll("/", "_");
   let unpaddedLength = base64Url.length;
-  while (unpaddedLength > 0 && base64Url.endsWith("=")) unpaddedLength -= 1;
+  while (unpaddedLength > 0 && base64Url.charCodeAt(unpaddedLength - 1) === 0x3d) unpaddedLength -= 1;
   return base64Url.slice(0, unpaddedLength);
 }
 

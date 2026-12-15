@@ -25,6 +25,7 @@ function withFetch(handler, run) {
 test("GET validates scoped record and returns strong ETag as opaque token", async () => {
   await withFetch(async (url, options) => {
     assert.match(String(url), /^https:\/\/anchor\.example\/v1\/anchors\//);
+    assert.equal(new URL(String(url)).pathname.split("/").at(-1), Buffer.from(JSON.stringify(scope)).toString("base64url"));
     assert.equal(options.method, "GET");
     assert.equal(options.headers.Authorization, "Bearer secret-from-binding");
     return new Response(canonical(record), {

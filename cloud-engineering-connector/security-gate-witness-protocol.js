@@ -102,13 +102,29 @@ function safeInteger(value, field, minimum = 0) {
   return value;
 }
 function parseTimestamp(value) {
-  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/.test(value)) {
-    fail("TIMESTAMP_INVALID", "issuedAt must be a UTC RFC 3339 timestamp");
+  const match = typeof value === "string" &&
+    /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?Z$/.exec(value);
+  if (!match) fail("TIMESTAMP_INVALID", "issuedAt must be a UTC RFC 3339 timestamp");
+  const [, yearText, monthText, dayText, hourText, minuteText, secondText] = match;
+  const [year, month, day, hour, minute, second] =
+    [yearText, monthText, dayText, hourText, minuteText, secondText].map(Number);
+  if (year < 1 || month < 1 || month > 12 || day < 1 || day > 31 ||
+      hour > 23 || minute > 59 || second > 59) {
+    fail("TIMESTAMP_INVALID", "issuedAt contains an out-of-range calendar component");
+  }
+  const calendar = new Date(0);
+  calendar.setUTCFullYear(year, month - 1, day);
+  calendar.setUTCHours(hour, minute, second, 0);
+  if (calendar.getUTCFullYear() !== year || calendar.getUTCMonth() !== month - 1 ||
+      calendar.getUTCDate() !== day || calendar.getUTCHours() !== hour ||
+      calendar.getUTCMinutes() !== minute || calendar.getUTCSeconds() !== second) {
+    fail("TIMESTAMP_INVALID", "issuedAt is not a real UTC calendar timestamp");
   }
   const epoch = Date.parse(value);
   if (!Number.isFinite(epoch)) fail("TIMESTAMP_INVALID", "issuedAt is malformed");
   return epoch;
 }
+
 async function nodeHash(left, right) {
   return sha256(concat(new Uint8Array([1]), left, right));
 }

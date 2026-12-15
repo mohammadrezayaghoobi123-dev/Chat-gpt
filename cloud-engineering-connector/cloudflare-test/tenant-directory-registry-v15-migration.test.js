@@ -141,6 +141,36 @@ function downgradeToKnownV14Pr631(sql) {
   );
 }
 
+function expectV14Pr618Shape(sql) {
+  const outboxColumns = columns(sql, OUTBOX);
+  expect(outboxColumns).toEqual(expect.arrayContaining(["claim_request_id", "claim_principal"]));
+  expect(outboxColumns).not.toContain("claim_request_digest");
+  expect(outboxColumns).not.toContain("claim_assertion_jti");
+  expect(objectNames(sql, "table", [CLAIM_EVENTS])).toEqual([CLAIM_EVENTS]);
+  const eventColumns = columns(sql, CLAIM_EVENTS);
+  expect(eventColumns).toEqual(expect.arrayContaining([
+    "claim_request_id", "claim_principal", "request_digest",
+  ]));
+  expect(eventColumns).not.toContain("project_id");
+  expect(eventColumns).not.toContain("task_id");
+  expect(eventColumns).not.toContain("claim_request_digest");
+  expect(eventColumns).not.toContain("claim_assertion_jti");
+  expect(objectNames(sql, "index", [
+    "tenant_directory_registry_claim_events_by_request",
+  ])).toEqual(["tenant_directory_registry_claim_events_by_request"]);
+  expect(objectNames(sql, "trigger", [
+    CLAIM_EVENTS + "_no_update",
+    CLAIM_EVENTS + "_no_delete",
+    CLAIM_EVENTS + "_no_replace",
+    CLAIM_EVENTS + "_insert_guard",
+  ])).toEqual([
+    CLAIM_EVENTS + "_insert_guard",
+    CLAIM_EVENTS + "_no_delete",
+    CLAIM_EVENTS + "_no_replace",
+    CLAIM_EVENTS + "_no_update",
+  ]);
+}
+
 function expectV15Shape(sql) {
   const outboxColumns = columns(sql, OUTBOX);
   expect(outboxColumns).toEqual(expect.arrayContaining([
@@ -171,6 +201,7 @@ describe("TenantDirectory Registry claim schema v15 dual-v14 migration", () => {
     await withDirectory("tenant-registry-v15-from-618", async (instance, sql) => {
       downgradeV15ToV14Pr618(sql);
       expect(instance.ping()).toMatchObject({ schemaVersion: 14 });
+      expectV14Pr618Shape(sql);
       instance.ensureSchema();
       expect(instance.ping()).toMatchObject({ ok: true, schemaVersion: 15 });
       expectV15Shape(sql);
@@ -236,7 +267,14 @@ describe("TenantDirectory Registry claim schema v15 dual-v14 migration", () => {
       sql.exec("DROP TABLE " + CLAIM_EVENTS);
       sql.exec("DROP TRIGGER " + OUTBOX + "_update_guard");
       sql.exec("ALTER TABLE " + OUTBOX + " DROP COLUMN claim_principal");
-      expect(() => instance.ensureSchema()).toThrow();
+      const before = sql.exec(
+        "SELECT type, name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name",
+      ).toArray();
+      expect(() => instance.ensureSchema()).toThrow(/TENANT_DIRECTORY_SCHEMA_UNSUPPORTED/);
+      expect(instance.ping()).toMatchObject({ ok: false, schemaVersion: 14 });
+      expect(sql.exec(
+        "SELECT type, name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name",
+      ).toArray()).toEqual(before);
       expect(Number(sql.exec(
         "SELECT COUNT(*) AS count FROM tenant_directory_schema_migrations WHERE version=15",
       ).one().count)).toBe(0);

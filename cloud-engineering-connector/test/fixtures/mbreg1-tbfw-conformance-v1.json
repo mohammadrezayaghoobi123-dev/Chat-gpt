@@ -93,7 +93,22 @@
           "eventDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         "requestDigest": "SYMBOLIC_REQUEST_DIGEST_ISO-001",
-        "expectedCheckpointProofDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        "expectedCheckpointProofDigest": "f8ac7f4532498b9ec1cc82a5af84adb4b245c1ab21dd89036decf5eb5e067a84",
+        "expectedCheckpointProof": {
+          "schemaVersion": 1,
+          "monitorPolicyVersion": "monitor-policy-v1",
+          "source": "INDEPENDENT_MONITOR_QUORUM",
+          "partition": {
+            "authorityId": "tba-main-v1",
+            "protocol": "MBREG1",
+            "registryId": "registry-alpha",
+            "trustDomain": "production-trust",
+            "policyId": "policy-v1"
+          },
+          "sequence": 12,
+          "eventDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "proofDigest": "f8ac7f4532498b9ec1cc82a5af84adb4b245c1ab21dd89036decf5eb5e067a84"
+        }
       },
       "expected": {
         "outcome": "ACCEPTED",
@@ -161,7 +176,22 @@
           "eventDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         "requestDigest": "SYMBOLIC_REQUEST_DIGEST_ISO-002",
-        "expectedCheckpointProofDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        "expectedCheckpointProofDigest": "f8ac7f4532498b9ec1cc82a5af84adb4b245c1ab21dd89036decf5eb5e067a84",
+        "expectedCheckpointProof": {
+          "schemaVersion": 1,
+          "monitorPolicyVersion": "monitor-policy-v1",
+          "source": "INDEPENDENT_MONITOR_QUORUM",
+          "partition": {
+            "authorityId": "tba-main-v1",
+            "protocol": "MBREG1",
+            "registryId": "registry-alpha",
+            "trustDomain": "production-trust",
+            "policyId": "policy-v1"
+          },
+          "sequence": 12,
+          "eventDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "proofDigest": "f8ac7f4532498b9ec1cc82a5af84adb4b245c1ab21dd89036decf5eb5e067a84"
+        }
       },
       "expected": {
         "outcome": "AUTHORITY_UNPINNED",
@@ -228,7 +258,22 @@
           "eventDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         "requestDigest": "SYMBOLIC_REQUEST_DIGEST_ISO-003",
-        "expectedCheckpointProofDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        "expectedCheckpointProofDigest": "f8ac7f4532498b9ec1cc82a5af84adb4b245c1ab21dd89036decf5eb5e067a84",
+        "expectedCheckpointProof": {
+          "schemaVersion": 1,
+          "monitorPolicyVersion": "monitor-policy-v1",
+          "source": "INDEPENDENT_MONITOR_QUORUM",
+          "partition": {
+            "authorityId": "tba-main-v1",
+            "protocol": "MBREG1",
+            "registryId": "registry-alpha",
+            "trustDomain": "production-trust",
+            "policyId": "policy-v1"
+          },
+          "sequence": 12,
+          "eventDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "proofDigest": "f8ac7f4532498b9ec1cc82a5af84adb4b245c1ab21dd89036decf5eb5e067a84"
+        }
       },
       "expected": {
         "outcome": "SIGNATURE_INVALID",
@@ -295,7 +340,22 @@
           "eventDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         "requestDigest": "SYMBOLIC_REQUEST_DIGEST_ISO-004",
-        "expectedCheckpointProofDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        "expectedCheckpointProofDigest": "f8ac7f4532498b9ec1cc82a5af84adb4b245c1ab21dd89036decf5eb5e067a84",
+        "expectedCheckpointProof": {
+          "schemaVersion": 1,
+          "monitorPolicyVersion": "monitor-policy-v1",
+          "source": "INDEPENDENT_MONITOR_QUORUM",
+          "partition": {
+            "authorityId": "tba-main-v1",
+            "protocol": "MBREG1",
+            "registryId": "registry-alpha",
+            "trustDomain": "production-trust",
+            "policyId": "policy-v1"
+          },
+          "sequence": 12,
+          "eventDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "proofDigest": "f8ac7f4532498b9ec1cc82a5af84adb4b245c1ab21dd89036decf5eb5e067a84"
+        }
       },
       "expected": {
         "outcome": "VERSION_ROLLBACK",
@@ -362,7 +422,22 @@
           "eventDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         "requestDigest": "SYMBOLIC_REQUEST_DIGEST_ISO-005",
-        "expectedCheckpointProofDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        "expectedCheckpointProofDigest": "f8ac7f4532498b9ec1cc82a5af84adb4b245c1ab21dd89036decf5eb5e067a84",
+        "expectedCheckpointProof": {
+          "schemaVersion": 1,
+          "monitorPolicyVersion": "monitor-policy-v1",
+          "source": "INDEPENDENT_MONITOR_QUORUM",
+          "partition": {
+            "authorityId": "tba-main-v1",
+            "protocol": "MBREG1",
+            "registryId": "registry-alpha",
+            "trustDomain": "production-trust",
+            "policyId": "policy-v1"
+          },
+          "sequence": 12,
+          "eventDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "proofDigest": "f8ac7f4532498b9ec1cc82a5af84adb4b245c1ab21dd89036decf5eb5e067a84"
+        }
       },
       "expected": {
         "outcome": "VERSION_EQUIVOCATION",
@@ -439,7 +514,22 @@
           "payloadDigest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
         },
         "requestDigest": "SYMBOLIC_REQUEST_DIGEST_ISO-006",
-        "expectedCheckpointProofDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        "expectedCheckpointProofDigest": "f8ac7f4532498b9ec1cc82a5af84adb4b245c1ab21dd89036decf5eb5e067a84",
+        "expectedCheckpointProof": {
+          "schemaVersion": 1,
+          "monitorPolicyVersion": "monitor-policy-v1",
+          "source": "INDEPENDENT_MONITOR_QUORUM",
+          "partition": {
+            "authorityId": "tba-main-v1",
+            "protocol": "MBREG1",
+            "registryId": "registry-alpha",
+            "trustDomain": "production-trust",
+            "policyId": "policy-v1"
+          },
+          "sequence": 12,
+          "eventDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "proofDigest": "f8ac7f4532498b9ec1cc82a5af84adb4b245c1ab21dd89036decf5eb5e067a84"
+        }
       },
       "expected": {
         "outcome": "CAS_CONFLICT_ONE_WINNER",
@@ -516,7 +606,22 @@
           "requestDigest": "SYMBOLIC_REQUEST_DIGEST_ISO-007"
         },
         "requestDigest": "SYMBOLIC_REQUEST_DIGEST_ISO-007",
-        "expectedCheckpointProofDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        "expectedCheckpointProofDigest": "f8ac7f4532498b9ec1cc82a5af84adb4b245c1ab21dd89036decf5eb5e067a84",
+        "expectedCheckpointProof": {
+          "schemaVersion": 1,
+          "monitorPolicyVersion": "monitor-policy-v1",
+          "source": "INDEPENDENT_MONITOR_QUORUM",
+          "partition": {
+            "authorityId": "tba-main-v1",
+            "protocol": "MBREG1",
+            "registryId": "registry-alpha",
+            "trustDomain": "production-trust",
+            "policyId": "policy-v1"
+          },
+          "sequence": 12,
+          "eventDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "proofDigest": "f8ac7f4532498b9ec1cc82a5af84adb4b245c1ab21dd89036decf5eb5e067a84"
+        }
       },
       "expected": {
         "outcome": "IDEMPOTENT_RETRY",
@@ -587,7 +692,22 @@
           "eventDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         "requestDigest": "SYMBOLIC_REQUEST_DIGEST_ISO-008",
-        "expectedCheckpointProofDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        "expectedCheckpointProofDigest": "f8ac7f4532498b9ec1cc82a5af84adb4b245c1ab21dd89036decf5eb5e067a84",
+        "expectedCheckpointProof": {
+          "schemaVersion": 1,
+          "monitorPolicyVersion": "monitor-policy-v1",
+          "source": "INDEPENDENT_MONITOR_QUORUM",
+          "partition": {
+            "authorityId": "tba-main-v1",
+            "protocol": "MBREG1",
+            "registryId": "registry-alpha",
+            "trustDomain": "production-trust",
+            "policyId": "policy-v1"
+          },
+          "sequence": 12,
+          "eventDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "proofDigest": "f8ac7f4532498b9ec1cc82a5af84adb4b245c1ab21dd89036decf5eb5e067a84"
+        }
       },
       "expected": {
         "outcome": "ROLLBACK_DETECTED",
@@ -655,7 +775,22 @@
           "eventDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         "requestDigest": "SYMBOLIC_REQUEST_DIGEST_ISO-009",
-        "expectedCheckpointProofDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        "expectedCheckpointProofDigest": "f8ac7f4532498b9ec1cc82a5af84adb4b245c1ab21dd89036decf5eb5e067a84",
+        "expectedCheckpointProof": {
+          "schemaVersion": 1,
+          "monitorPolicyVersion": "monitor-policy-v1",
+          "source": "INDEPENDENT_MONITOR_QUORUM",
+          "partition": {
+            "authorityId": "tba-main-v1",
+            "protocol": "MBREG1",
+            "registryId": "registry-alpha",
+            "trustDomain": "production-trust",
+            "policyId": "policy-v1"
+          },
+          "sequence": 12,
+          "eventDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "proofDigest": "f8ac7f4532498b9ec1cc82a5af84adb4b245c1ab21dd89036decf5eb5e067a84"
+        }
       },
       "expected": {
         "outcome": "ROLLBACK_DETECTED",
@@ -722,7 +857,22 @@
           "eventDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         "requestDigest": "SYMBOLIC_REQUEST_DIGEST_ISO-010",
-        "expectedCheckpointProofDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        "expectedCheckpointProofDigest": "f8ac7f4532498b9ec1cc82a5af84adb4b245c1ab21dd89036decf5eb5e067a84",
+        "expectedCheckpointProof": {
+          "schemaVersion": 1,
+          "monitorPolicyVersion": "monitor-policy-v1",
+          "source": "INDEPENDENT_MONITOR_QUORUM",
+          "partition": {
+            "authorityId": "tba-main-v1",
+            "protocol": "MBREG1",
+            "registryId": "registry-alpha",
+            "trustDomain": "production-trust",
+            "policyId": "policy-v1"
+          },
+          "sequence": 12,
+          "eventDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "proofDigest": "f8ac7f4532498b9ec1cc82a5af84adb4b245c1ab21dd89036decf5eb5e067a84"
+        }
       },
       "expected": {
         "outcome": "INDEPENDENCE_GATE_FAILED",
@@ -789,7 +939,22 @@
           "eventDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         "requestDigest": "SYMBOLIC_REQUEST_DIGEST_ISO-011",
-        "expectedCheckpointProofDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        "expectedCheckpointProofDigest": "f8ac7f4532498b9ec1cc82a5af84adb4b245c1ab21dd89036decf5eb5e067a84",
+        "expectedCheckpointProof": {
+          "schemaVersion": 1,
+          "monitorPolicyVersion": "monitor-policy-v1",
+          "source": "INDEPENDENT_MONITOR_QUORUM",
+          "partition": {
+            "authorityId": "tba-main-v1",
+            "protocol": "MBREG1",
+            "registryId": "registry-alpha",
+            "trustDomain": "production-trust",
+            "policyId": "policy-v1"
+          },
+          "sequence": 12,
+          "eventDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "proofDigest": "f8ac7f4532498b9ec1cc82a5af84adb4b245c1ab21dd89036decf5eb5e067a84"
+        }
       },
       "expected": {
         "outcome": "INDEPENDENCE_GATE_FAILED",
@@ -867,7 +1032,22 @@
           "keyStatus": "REVOKED"
         },
         "requestDigest": "SYMBOLIC_REQUEST_DIGEST_ISO-012",
-        "expectedCheckpointProofDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        "expectedCheckpointProofDigest": "f8ac7f4532498b9ec1cc82a5af84adb4b245c1ab21dd89036decf5eb5e067a84",
+        "expectedCheckpointProof": {
+          "schemaVersion": 1,
+          "monitorPolicyVersion": "monitor-policy-v1",
+          "source": "INDEPENDENT_MONITOR_QUORUM",
+          "partition": {
+            "authorityId": "tba-main-v1",
+            "protocol": "MBREG1",
+            "registryId": "registry-alpha",
+            "trustDomain": "production-trust",
+            "policyId": "policy-v1"
+          },
+          "sequence": 12,
+          "eventDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "proofDigest": "f8ac7f4532498b9ec1cc82a5af84adb4b245c1ab21dd89036decf5eb5e067a84"
+        }
       },
       "expected": {
         "outcome": "REVOKED_KEY_REJECTED",
@@ -935,7 +1115,22 @@
           "eventDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         "requestDigest": "SYMBOLIC_REQUEST_DIGEST_ISO-013",
-        "expectedCheckpointProofDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        "expectedCheckpointProofDigest": "f8ac7f4532498b9ec1cc82a5af84adb4b245c1ab21dd89036decf5eb5e067a84",
+        "expectedCheckpointProof": {
+          "schemaVersion": 1,
+          "monitorPolicyVersion": "monitor-policy-v1",
+          "source": "INDEPENDENT_MONITOR_QUORUM",
+          "partition": {
+            "authorityId": "tba-main-v1",
+            "protocol": "MBREG1",
+            "registryId": "registry-alpha",
+            "trustDomain": "production-trust",
+            "policyId": "policy-v1"
+          },
+          "sequence": 12,
+          "eventDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "proofDigest": "f8ac7f4532498b9ec1cc82a5af84adb4b245c1ab21dd89036decf5eb5e067a84"
+        }
       },
       "expected": {
         "outcome": "FLOOR_UNAVAILABLE",
@@ -1002,7 +1197,22 @@
           "eventDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         "requestDigest": "SYMBOLIC_REQUEST_DIGEST_ISO-014",
-        "expectedCheckpointProofDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        "expectedCheckpointProofDigest": "f8ac7f4532498b9ec1cc82a5af84adb4b245c1ab21dd89036decf5eb5e067a84",
+        "expectedCheckpointProof": {
+          "schemaVersion": 1,
+          "monitorPolicyVersion": "monitor-policy-v1",
+          "source": "INDEPENDENT_MONITOR_QUORUM",
+          "partition": {
+            "authorityId": "tba-main-v1",
+            "protocol": "MBREG1",
+            "registryId": "registry-alpha",
+            "trustDomain": "production-trust",
+            "policyId": "policy-v1"
+          },
+          "sequence": 12,
+          "eventDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "proofDigest": "f8ac7f4532498b9ec1cc82a5af84adb4b245c1ab21dd89036decf5eb5e067a84"
+        }
       },
       "expected": {
         "outcome": "SCOPE_POLICY_MISMATCH",
@@ -1069,7 +1279,22 @@
           "eventDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         "requestDigest": "SYMBOLIC_REQUEST_DIGEST_ISO-015",
-        "expectedCheckpointProofDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        "expectedCheckpointProofDigest": "f8ac7f4532498b9ec1cc82a5af84adb4b245c1ab21dd89036decf5eb5e067a84",
+        "expectedCheckpointProof": {
+          "schemaVersion": 1,
+          "monitorPolicyVersion": "monitor-policy-v1",
+          "source": "INDEPENDENT_MONITOR_QUORUM",
+          "partition": {
+            "authorityId": "tba-main-v1",
+            "protocol": "MBREG1",
+            "registryId": "registry-alpha",
+            "trustDomain": "production-trust",
+            "policyId": "policy-v1"
+          },
+          "sequence": 12,
+          "eventDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "proofDigest": "f8ac7f4532498b9ec1cc82a5af84adb4b245c1ab21dd89036decf5eb5e067a84"
+        }
       },
       "expected": {
         "outcome": "DIVERGENCE",
@@ -1140,7 +1365,22 @@
           "sequence": 11
         },
         "requestDigest": "SYMBOLIC_REQUEST_DIGEST_ISO-016",
-        "expectedCheckpointProofDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        "expectedCheckpointProofDigest": "f8ac7f4532498b9ec1cc82a5af84adb4b245c1ab21dd89036decf5eb5e067a84",
+        "expectedCheckpointProof": {
+          "schemaVersion": 1,
+          "monitorPolicyVersion": "monitor-policy-v1",
+          "source": "INDEPENDENT_MONITOR_QUORUM",
+          "partition": {
+            "authorityId": "tba-main-v1",
+            "protocol": "MBREG1",
+            "registryId": "registry-alpha",
+            "trustDomain": "production-trust",
+            "policyId": "policy-v1"
+          },
+          "sequence": 12,
+          "eventDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "proofDigest": "f8ac7f4532498b9ec1cc82a5af84adb4b245c1ab21dd89036decf5eb5e067a84"
+        }
       },
       "expected": {
         "outcome": "RECOVERY_DECREMENT_REJECTED",
@@ -1209,7 +1449,22 @@
           "eventDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         "requestDigest": "SYMBOLIC_REQUEST_DIGEST_ISO-017",
-        "expectedCheckpointProofDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        "expectedCheckpointProofDigest": "f8ac7f4532498b9ec1cc82a5af84adb4b245c1ab21dd89036decf5eb5e067a84",
+        "expectedCheckpointProof": {
+          "schemaVersion": 1,
+          "monitorPolicyVersion": "monitor-policy-v1",
+          "source": "INDEPENDENT_MONITOR_QUORUM",
+          "partition": {
+            "authorityId": "tba-main-v1",
+            "protocol": "MBREG1",
+            "registryId": "registry-alpha",
+            "trustDomain": "production-trust",
+            "policyId": "policy-v1"
+          },
+          "sequence": 12,
+          "eventDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "proofDigest": "f8ac7f4532498b9ec1cc82a5af84adb4b245c1ab21dd89036decf5eb5e067a84"
+        }
       },
       "expected": {
         "outcome": "REVOKED_KEY_REJECTED",
@@ -1280,7 +1535,22 @@
           "eventDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         "requestDigest": "SYMBOLIC_REQUEST_DIGEST_ISO-018",
-        "expectedCheckpointProofDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        "expectedCheckpointProofDigest": "f8ac7f4532498b9ec1cc82a5af84adb4b245c1ab21dd89036decf5eb5e067a84",
+        "expectedCheckpointProof": {
+          "schemaVersion": 1,
+          "monitorPolicyVersion": "monitor-policy-v1",
+          "source": "INDEPENDENT_MONITOR_QUORUM",
+          "partition": {
+            "authorityId": "tba-main-v1",
+            "protocol": "MBREG1",
+            "registryId": "registry-alpha",
+            "trustDomain": "production-trust",
+            "policyId": "policy-v1"
+          },
+          "sequence": 12,
+          "eventDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "proofDigest": "f8ac7f4532498b9ec1cc82a5af84adb4b245c1ab21dd89036decf5eb5e067a84"
+        }
       },
       "expected": {
         "outcome": "EXACT_HEAD_BINDING_REQUIRED",
@@ -1348,7 +1618,22 @@
           "eventDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         "requestDigest": "SYMBOLIC_REQUEST_DIGEST_ISO-019",
-        "expectedCheckpointProofDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        "expectedCheckpointProofDigest": "f8ac7f4532498b9ec1cc82a5af84adb4b245c1ab21dd89036decf5eb5e067a84",
+        "expectedCheckpointProof": {
+          "schemaVersion": 1,
+          "monitorPolicyVersion": "monitor-policy-v1",
+          "source": "INDEPENDENT_MONITOR_QUORUM",
+          "partition": {
+            "authorityId": "tba-main-v1",
+            "protocol": "MBREG1",
+            "registryId": "registry-alpha",
+            "trustDomain": "production-trust",
+            "policyId": "policy-v1"
+          },
+          "sequence": 12,
+          "eventDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "proofDigest": "f8ac7f4532498b9ec1cc82a5af84adb4b245c1ab21dd89036decf5eb5e067a84"
+        }
       },
       "expected": {
         "outcome": "ROLLBACK_DETECTED",
@@ -1416,7 +1701,22 @@
           "eventDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         "requestDigest": "SYMBOLIC_REQUEST_DIGEST_ISO-020",
-        "expectedCheckpointProofDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        "expectedCheckpointProofDigest": "f8ac7f4532498b9ec1cc82a5af84adb4b245c1ab21dd89036decf5eb5e067a84",
+        "expectedCheckpointProof": {
+          "schemaVersion": 1,
+          "monitorPolicyVersion": "monitor-policy-v1",
+          "source": "INDEPENDENT_MONITOR_QUORUM",
+          "partition": {
+            "authorityId": "tba-main-v1",
+            "protocol": "MBREG1",
+            "registryId": "registry-alpha",
+            "trustDomain": "production-trust",
+            "policyId": "policy-v1"
+          },
+          "sequence": 12,
+          "eventDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "proofDigest": "f8ac7f4532498b9ec1cc82a5af84adb4b245c1ab21dd89036decf5eb5e067a84"
+        }
       },
       "expected": {
         "outcome": "FRESHNESS_PROOF_UNAVAILABLE",
@@ -1469,7 +1769,7 @@
         "requestDigest": "SYMBOLIC_REQUEST_DIGEST_ISO-021",
         "tbaSignature": "SYMBOLIC_VALID_SIGNATURE",
         "expectedHeadProof": "SYMBOLIC_VALID_HEAD_PROOF",
-        "expectedCheckpointProofDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "expectedCheckpointProofDigest": "f8ac7f4532498b9ec1cc82a5af84adb4b245c1ab21dd89036decf5eb5e067a84",
         "independentCheckpoint": "SYMBOLIC_CURRENT_CHECKPOINT",
         "operation": "ADVANCE_OR_VERIFY",
         "expectedHead": {
@@ -1484,7 +1784,22 @@
           "predecessorEventDigest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
           "eventDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
-        "fault": "LOCAL_CAS_COMMITTED_MONITOR_QUORUM_UNAVAILABLE"
+        "fault": "LOCAL_CAS_COMMITTED_MONITOR_QUORUM_UNAVAILABLE",
+        "expectedCheckpointProof": {
+          "schemaVersion": 1,
+          "monitorPolicyVersion": "monitor-policy-v1",
+          "source": "INDEPENDENT_MONITOR_QUORUM",
+          "partition": {
+            "authorityId": "tba-main-v1",
+            "protocol": "MBREG1",
+            "registryId": "registry-alpha",
+            "trustDomain": "production-trust",
+            "policyId": "policy-v1"
+          },
+          "sequence": 12,
+          "eventDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "proofDigest": "f8ac7f4532498b9ec1cc82a5af84adb4b245c1ab21dd89036decf5eb5e067a84"
+        }
       },
       "expected": {
         "outcome": "COMMITTED_UNWITNESSED",
@@ -1540,7 +1855,7 @@
         "requestDigest": "SYMBOLIC_REQUEST_DIGEST_ISO-022",
         "tbaSignature": "SYMBOLIC_VALID_SIGNATURE",
         "expectedHeadProof": "SYMBOLIC_VALID_HEAD_PROOF",
-        "expectedCheckpointProofDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "expectedCheckpointProofDigest": "f8ac7f4532498b9ec1cc82a5af84adb4b245c1ab21dd89036decf5eb5e067a84",
         "independentCheckpoint": "SYMBOLIC_CURRENT_CHECKPOINT",
         "operation": "ADVANCE_OR_VERIFY",
         "expectedHead": {
@@ -1554,6 +1869,21 @@
           "sequence": 12,
           "predecessorEventDigest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
           "eventDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        },
+        "expectedCheckpointProof": {
+          "schemaVersion": 1,
+          "monitorPolicyVersion": "monitor-policy-v1",
+          "source": "INDEPENDENT_MONITOR_QUORUM",
+          "partition": {
+            "authorityId": "tba-main-v1",
+            "protocol": "MBREG1",
+            "registryId": "registry-alpha",
+            "trustDomain": "production-trust",
+            "policyId": "policy-v1"
+          },
+          "sequence": 12,
+          "eventDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "proofDigest": "f8ac7f4532498b9ec1cc82a5af84adb4b245c1ab21dd89036decf5eb5e067a84"
         }
       },
       "expected": {
@@ -1610,7 +1940,7 @@
         "requestDigest": "SYMBOLIC_CHANGED_REQUEST_DIGEST",
         "tbaSignature": "SYMBOLIC_VALID_SIGNATURE",
         "expectedHeadProof": "SYMBOLIC_VALID_HEAD_PROOF",
-        "expectedCheckpointProofDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "expectedCheckpointProofDigest": "e868393d3d25cac6319f404ad9718846b21f7cb94c02e881a033ffc05cffe7f1",
         "independentCheckpoint": "SYMBOLIC_CURRENT_CHECKPOINT",
         "operation": "ADVANCE_OR_VERIFY",
         "expectedHead": {
@@ -1645,6 +1975,21 @@
             },
             "receiptDigest": "9999999999999999999999999999999999999999999999999999999999999999"
           }
+        },
+        "expectedCheckpointProof": {
+          "schemaVersion": 1,
+          "monitorPolicyVersion": "monitor-policy-v1",
+          "source": "INDEPENDENT_MONITOR_QUORUM",
+          "partition": {
+            "authorityId": "tba-main-v1",
+            "protocol": "MBREG1",
+            "registryId": "registry-alpha",
+            "trustDomain": "production-trust",
+            "policyId": "policy-v1"
+          },
+          "sequence": 13,
+          "eventDigest": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+          "proofDigest": "e868393d3d25cac6319f404ad9718846b21f7cb94c02e881a033ffc05cffe7f1"
         }
       },
       "expected": {
@@ -1700,7 +2045,7 @@
         "requestDigest": "SYMBOLIC_REQUEST_DIGEST_ISO-007",
         "tbaSignature": "SYMBOLIC_VALID_SIGNATURE",
         "expectedHeadProof": "SYMBOLIC_VALID_HEAD_PROOF",
-        "expectedCheckpointProofDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "expectedCheckpointProofDigest": "aef4e9dadafbdc1a042d11ffecefe86e21c23476701efedb22ddcfdff350897d",
         "independentCheckpoint": "SYMBOLIC_CURRENT_CHECKPOINT",
         "operation": "ADVANCE_OR_VERIFY",
         "expectedHead": {
@@ -1735,6 +2080,21 @@
             },
             "receiptDigest": "9999999999999999999999999999999999999999999999999999999999999999"
           }
+        },
+        "expectedCheckpointProof": {
+          "schemaVersion": 1,
+          "monitorPolicyVersion": "monitor-policy-v1",
+          "source": "INDEPENDENT_MONITOR_QUORUM",
+          "partition": {
+            "authorityId": "tba-main-v1",
+            "protocol": "MBREG1",
+            "registryId": "registry-alpha",
+            "trustDomain": "production-trust",
+            "policyId": "policy-v1"
+          },
+          "sequence": 14,
+          "eventDigest": "9999999999999999999999999999999999999999999999999999999999999999",
+          "proofDigest": "aef4e9dadafbdc1a042d11ffecefe86e21c23476701efedb22ddcfdff350897d"
         }
       },
       "expected": {

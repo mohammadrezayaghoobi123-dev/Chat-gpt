@@ -34,6 +34,35 @@ async function adminAssertion(keySet, operation, tenantId, projectId, nowMs, tar
   });
 }
 
+function downgradeRegistryToPreV14(sql) {
+  for (const name of [
+    "tenant_directory_registry_claim_migration_evidence_no_update",
+    "tenant_directory_registry_claim_migration_evidence_no_delete",
+    "tenant_directory_registry_claim_migration_evidence_no_replace",
+    "tenant_directory_registry_operation_claim_events_no_update",
+    "tenant_directory_registry_operation_claim_events_no_delete",
+    "tenant_directory_registry_operation_claim_events_no_replace",
+    "tenant_directory_registry_operation_claim_events_insert_guard",
+  ]) sql.exec("DROP TRIGGER IF EXISTS " + name);
+  for (const name of [
+    "tenant_directory_registry_outbox_claim_request_unique",
+    "tenant_directory_registry_outbox_claim_jti_unique",
+    "tenant_directory_registry_claim_events_by_jti",
+  ]) sql.exec("DROP INDEX IF EXISTS " + name);
+  sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_operation_outbox_update_guard");
+  sql.exec("DROP TABLE IF EXISTS tenant_directory_registry_claim_migration_evidence");
+  sql.exec("DROP TABLE IF EXISTS tenant_directory_registry_operation_claim_events");
+  for (const column of [
+    "claim_request_digest", "claim_assertion_jti", "claim_principal", "claim_request_id",
+  ]) {
+    if (sql.exec("PRAGMA table_info(tenant_directory_registry_operation_outbox)")
+      .toArray().some(row => row.name === column)) {
+      sql.exec("ALTER TABLE tenant_directory_registry_operation_outbox DROP COLUMN " + column);
+    }
+  }
+  sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version=15");
+}
+
 async function prepareRevocationFixture(tenantId, adminKeySet, keyId) {
   await configureDirectory(tenantId, adminKeySet);
   const signer = await configureTransitionSigner(tenantId, keyId);
@@ -468,8 +497,8 @@ describe("persistent Tenant Directory", () => {
 
     const migrated = await runInDurableObject(stub, instance => {
       const sql = instance.ctx.storage.sql;
-      // The constructor has initialized the current v2 schema. Rewind only this
-      // isolated test DO to the persisted v1 shape to model an upgrade from legacy data.
+      // Rewind the isolated DO to the pre-v14 Registry boundary and persisted v1 policy shape.
+      downgradeRegistryToPreV14(sql);
       sql.exec("DROP TABLE tenant_policy_scope_epochs");
       sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version > 1");
       sql.exec(
@@ -887,11 +916,9 @@ describe("persistent Tenant Directory", () => {
 
     const stub = env.TENANT_DIRECTORY.get(env.TENANT_DIRECTORY.idFromName(tenantId));
     await runInDurableObject(stub, instance => {
-      instance.ctx.storage.sql.exec("DROP TABLE tenant_directory_registry_operation_claim_events");
-      instance.ctx.storage.sql.exec("DROP TRIGGER tenant_directory_registry_operation_outbox_update_guard");
-      instance.ctx.storage.sql.exec("ALTER TABLE tenant_directory_registry_operation_outbox DROP COLUMN claim_principal");
-      instance.ctx.storage.sql.exec("ALTER TABLE tenant_directory_registry_operation_outbox DROP COLUMN claim_request_id");
-      instance.ctx.storage.sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version=14");
+      const sql = instance.ctx.storage.sql;
+      downgradeRegistryToPreV14(sql);
+      sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version=14");
       instance.ctx.storage.sql.exec("DROP TABLE tenant_directory_lease_renewal_reservations");
       instance.ctx.storage.sql.exec("DROP TABLE tenant_directory_execution_start_reservations");
       instance.ctx.storage.sql.exec("DROP TABLE tenant_directory_execution_signing_keys");

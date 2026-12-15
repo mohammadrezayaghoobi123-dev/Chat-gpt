@@ -1243,4 +1243,88 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
       ).one()).toEqual({ keyset_version: 3, keyset_fingerprint: nextFingerprint });
     });
   });
+
+  it("fails closed on terminal transitions for Registry-bound Tasks until terminalization proof is implemented", async () => {
+    const fixture = await makeAdmissionFixture({ suffix: "registry-terminalization-gate-" + crypto.randomUUID() });
+    const ledger = ledgerFor("registry-terminalization-gate-" + crypto.randomUUID());
+    await runInDurableObject(ledger, async instance => {
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
+      const created = await createTask(instance, fixture);
+      expect(created.created).toBe(true);
+
+      const sql = instance.ctx.storage.sql;
+      const workerId = fixture.task.executorId;
+      const now = Math.max(Date.now(), fixture.task.updatedAt + 1);
+      const leaseUntil = now + 60_000;
+      sql.exec(
+        "INSERT INTO orchestrator_execution_leases (task_id, worker_id, lease_generation, lease_until, updated_at) " +
+        "VALUES (?, ?, 1, ?, ?)",
+        fixture.task.taskId, workerId, leaseUntil, now,
+      );
+      sql.exec(
+        "INSERT INTO orchestrator_registry_claim_attempts (" +
+        "claim_request_id, tenant_id, project_id, task_id, environment, operation_type, scheduler_namespace, " +
+        "operation_id, outbox_id, attempt_number, request_digest, claim_assertion, claim_assertion_jti, " +
+        "lease_ms, status, claim_generation, claim_event_id, lease_until, terminal_reason, created_at, updated_at" +
+        ") VALUES (?, ?, ?, ?, 'staging', 'execution_start', 'scheduler-v1', ?, ?, 1, ?, ?, ?, " +
+        "30000, 'CLAIMED', 1, ?, ?, NULL, ?, ?)",
+        "claim-request-" + fixture.task.taskId,
+        fixture.task.tenantId,
+        fixture.task.projectId,
+        fixture.task.taskId,
+        "registry-operation-" + fixture.task.taskId,
+        "registry-outbox-" + fixture.task.taskId,
+        "d".repeat(64),
+        "test-signed-claim-assertion",
+        "claim-jti-" + fixture.task.taskId,
+        "claim-event-" + fixture.task.taskId,
+        leaseUntil,
+        now,
+        now,
+      );
+
+      const workerAssertion = await createAgentWorkerAssertion(WORKER_KEYS, "test", {
+        subject: workerId,
+        operation: "transitionTask",
+        tenantId: fixture.task.tenantId,
+        projectId: fixture.task.projectId,
+        taskId: fixture.task.taskId,
+        nowMs: now,
+      });
+      const result = await instance.transitionTask({
+        taskId: fixture.task.taskId,
+        tenantId: fixture.task.tenantId,
+        projectId: fixture.task.projectId,
+        expectedVersion: 1,
+        expectedState: "SCHEDULED",
+        nextState: "CANCELLED",
+        actor: { id: workerId, role: "agent" },
+        evidence: {},
+        now,
+        workerId,
+        workerAssertion,
+        leaseGeneration: 1,
+      });
+      expect(result).toEqual({
+        updated: false,
+        reason: "REGISTRY_TERMINALIZATION_NOT_READY",
+      });
+      const task = sql.exec(
+        "SELECT state, version FROM orchestrator_tasks WHERE task_id=?",
+        fixture.task.taskId,
+      ).one();
+      const lease = sql.exec(
+        "SELECT worker_id, lease_generation, lease_until FROM orchestrator_execution_leases WHERE task_id=?",
+        fixture.task.taskId,
+      ).one();
+      expect(task).toEqual({ state: "SCHEDULED", version: 1 });
+      expect(lease).toEqual({
+        worker_id: workerId,
+        lease_generation: 1,
+        lease_until: leaseUntil,
+      });
+    });
+  });
+
 });

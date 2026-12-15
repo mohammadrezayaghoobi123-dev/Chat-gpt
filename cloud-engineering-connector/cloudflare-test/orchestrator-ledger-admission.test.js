@@ -1298,6 +1298,22 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
     });
   });
 
+
+  it("fails Ledger readiness when the Registry claim no-replace trigger is weakened", async () => {
+    const ledger = ledgerFor("registry-claim-intent-weak-no-replace-" + crypto.randomUUID());
+    await runInDurableObject(ledger, async instance => {
+      const sql = instance.ctx.storage.sql;
+      sql.exec("DROP TRIGGER orchestrator_registry_claim_attempts_no_replace");
+      sql.exec(`
+        CREATE TRIGGER orchestrator_registry_claim_attempts_no_replace
+        BEFORE INSERT ON orchestrator_registry_claim_attempts
+        WHEN NEW.status <> 'PREPARED'
+        BEGIN SELECT RAISE(ABORT, 'weak Registry claim no-replace trigger'); END
+      `);
+      expect(instance.ping().ok).toBe(false);
+    });
+  });
+
   it("fails closed on terminal transitions for Registry-bound Tasks until terminalization proof is implemented", async () => {
     const fixture = await makeAdmissionFixture({ suffix: "registry-terminalization-gate-" + crypto.randomUUID() });
     const ledger = ledgerFor("registry-terminalization-gate-" + crypto.randomUUID());

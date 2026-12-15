@@ -186,6 +186,8 @@ test("shared signed MBREG1 conformance vector verifies identically in JavaScript
   assert.equal(verified.sequence, vector.expected.sequence);
   assert.equal(verified.revision, vector.expected.revision);
   assert.equal(verified.checkpointDigest, vector.expected.checkpointDigest);
+  assert.equal(verified.payloadDigest, vector.expected.payloadDigest);
+  assert.equal(verified.treeRootHash, vector.expected.treeRootHash);
 });
 
 test("shared Merkle vectors cover non-power-of-two inclusion and consistency", async () => {

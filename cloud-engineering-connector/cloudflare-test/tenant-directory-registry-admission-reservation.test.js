@@ -190,7 +190,6 @@ describe("TenantDirectory Registry admission reservation", () => {
       claimLeaseUntil: claim.claimLeaseUntil,
       reservationAssertionJti: "reservation-jti-001",
       reservationKeyId: keyId,
-      reservationAssertion: assertion,
     });
     const context = await stub.getRegistryAdmissionReservationContext({
       tenantId: claim.tenantId,
@@ -200,7 +199,24 @@ describe("TenantDirectory Registry admission reservation", () => {
       attemptNumber: claim.attemptNumber,
       requestDigest: claim.requestDigest,
     });
-    expect(context).toMatchObject({
+    expect({
+      found: context.found,
+      valid: context.valid,
+      claimRequestId: context.claimRequestId,
+      claimPrincipal: context.claimPrincipal,
+      claimGeneration: context.claimGeneration,
+      claimAssertionJti: context.claimAssertionJti,
+      reservation: {
+        found: context.reservation.found,
+        admissionId: context.reservation.admissionId,
+        registryLinkageDigest: context.reservation.registryLinkageDigest,
+        claimRequestId: context.reservation.claimRequestId,
+        claimGeneration: context.reservation.claimGeneration,
+        claimAssertionJti: context.reservation.claimAssertionJti,
+        reservationAssertionJti: context.reservation.reservationAssertionJti,
+        reservationKeyId: context.reservation.reservationKeyId,
+      },
+    }).toMatchObject({
       found: true,
       valid: true,
       claimRequestId: claim.claimRequestId,
@@ -210,13 +226,12 @@ describe("TenantDirectory Registry admission reservation", () => {
       reservation: {
         found: true,
         admissionId: "admission-reservation-001",
-        registryLinkageDigest: "b".repeat(64),
+        registryLinkageDigest: claim.registryLinkageDigest,
         claimRequestId: claim.claimRequestId,
         claimGeneration: claim.claimGeneration,
         claimAssertionJti: claim.claimAssertionJti,
         reservationAssertionJti: "reservation-jti-001",
         reservationKeyId: keyId,
-        reservationAssertion: assertion,
       },
     });
     const state = await runInDurableObject(stub, instance => ({
@@ -246,7 +261,7 @@ describe("TenantDirectory Registry admission reservation", () => {
       "SELECT registry_linkage_digest FROM tenant_directory_registry_admission_reservations WHERE admission_id=?",
       "admission-reservation-001",
     ).toArray()[0]);
-    expect(row.registry_linkage_digest).toBe("b".repeat(64));
+    expect(row.registry_linkage_digest).toBe(claim.registryLinkageDigest);
   });
 
   it("holds a reserved Outbox in LEASED and requires reconciliation after lease expiry", async () => {
@@ -315,7 +330,7 @@ describe("TenantDirectory Registry admission reservation", () => {
       projectId: claim.projectId,
       taskId: claim.taskId,
       operationId: claim.operationId,
-      registryLinkageDigest: "b".repeat(64),
+      registryLinkageDigest: claim.registryLinkageDigest,
       reservationAssertionJti: "reservation-jti-001",
     });
 

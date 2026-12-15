@@ -123,3 +123,76 @@ Separate green checks on #603 and #683 do not transfer to the combined tree. No 
 ## 6. Current disposition
 
 **No path is yet approved for porting.** This document records the comparison scope and review protocol only. The first implementation change must follow completed inspection and RED-first tests for the selected atomic contract.
+
+
+## 7. First atomic inspection — authority, admission, and signer boundaries
+
+**Inspection completed:** 2026-12-16. This is a read-only comparison of exact blobs at the baseline heads above. It is not a full 41-file review.
+
+### 7.1 Ledger — migration lineage and admission authority
+
+| Evidence | PR #603 | PR #683 | Finding |
+|---|---|---|---|
+| `orchestrator-ledger.js` blob | `47b94988bd86515ea5f1caf6bf4db6739a689078` | `07ec71bafba419826dc1a02163016538e85532f5` | Different implementation lineage |
+| Readiness schemaVersion | 24 | 31 | Seven schema versions of divergence; migration histories cannot be substituted |
+| Registry linkage digest in immutable Task Admission Receipt | Not present in inspected #603 Ledger source | Schema v31 adds `registry_linkage_digest` and verifies column readiness | #683 is the required parent for Registry-bound admission |
+| Pre-admission Registry claim intent | No `prepareRegistryClaimForAdmission` implementation in inspected #603 Ledger source | Present; verifies Scheduler assertion and uses Directory discovery | Do not replace #683 Ledger with #603 Ledger |
+| Registry terminalization fence | No corresponding Registry-binding check in inspected #603 transition path | `hasRegistryTerminalizationBinding` gates terminal transitions | #683 has stronger fail-closed Registry boundary |
+| Artifact verification | `VERIFYING` returns `ARTIFACT_VERIFICATION_UNAVAILABLE` | Same fail-closed behavior | Preserve the fail-closed behavior; neither branch supplies the verifier |
+
+**Decision:** `KEEP_683` for Ledger authority, schema/migration lineage, Registry linkage, pre-admission claim-intent persistence, and Registry terminalization guard. Any Executor-only Ledger behavior from #603 must be isolated as selected hunks and ported onto the #683 schema/transaction model, with RED-first tests. Never transplant the full #603 Ledger file or its v24 readiness baseline.
+
+### 7.2 Admission contract — digest scope
+
+| Evidence | PR #603 | PR #683 |
+|---|---|---|
+| `orchestrator-admission.js` blob | `81c7abb2005225697ce649cb4f43f9535d43bcce` | `c8f86379455d012e50166641f4b05164a6eba9d2` |
+| `taskAdmissionRequestDigest` | Binds principal, tenant, project, task, task/resource digests, idempotency digest, input hash, admission ID | Same fields, plus optional validated `registryLinkageDigest` |
+| Scheduler assertion verification / Admission Grant proof | Present | Present |
+
+**Decision:** `KEEP_683` as the admission contract baseline. The optional Registry digest must remain in the canonical digest only when explicitly supplied and validated. A port must preserve canonical serialization and replay compatibility; do not silently make the optional field mandatory or omit it from Registry-bound requests.
+
+### 7.3 TenantDirectory Signer assertion — key lifecycle and operation versioning
+
+| Evidence | PR #603 | PR #683 |
+|---|---|---|
+| `tenant-directory-signer-assertion.js` blob | `6cd42bbadd826ea9a27e207ec9ce12cc8ec0e1ab` | `a450731c0e71225395cdd36a85b04c9408d08df0` |
+| Assertion format | `tds1` only | `tds1` plus `tds2` for lease-renewal permit |
+| Key policy | No active/verify-only key policy in inspected #603 verifier | Explicit active key and bounded verify-only overlap policy |
+| Supported operations | Provision execution key; sign execution permit | Also lease-renewal signing and execution-key rewrap |
+| Versioned claim schema | Single v1 claim set | Explicit v1/v2 field allowlists |
+
+**Decision:** `KEEP_683` as the signer assertion baseline. Preserve the exact operation-specific version and key rotation/revocation policy. No compatibility downgrade to the single-key-ring #603 verifier.
+
+### 7.4 Directory Signer worker — Registry admission reservation
+
+| Evidence | PR #603 | PR #683 |
+|---|---|---|
+| `platform-admission-directory-signer/worker.js` blob | `1d708daba2287e3620cf76b382dfb742f07cd801` | `287ebe939c47097409b9a454880d37a19e0db81e` |
+| Source size | 293 lines | 889 lines |
+| Registry admission reservation assertion | Not present in inspected #603 worker | Imports Registry reservation assertion create/verify functions |
+| Directory discovery and exact Registry scope binding | Not present in inspected #603 worker | Validates tenant, environment, operation, scheduler namespace, task, claim and reservation context |
+| Environment authority | No equivalent Registry reservation issuance path | Explicit `TENANT_REGISTRY_ENVIRONMENT` fail-closed check |
+
+**Decision:** `KEEP_683` for Registry reservation issuance and scope binding. Executor-only behavior, if any, must be identified by hunk-level review and must not remove Registry claim verification, reservation replay checks, or environment authority.
+
+### 7.5 Protocol file — not yet semantically classified
+
+The protocol blobs differ:
+- common base: `948c59eb3a0136577fbf1d2f3d132457c320c34c`;
+- PR #603: `9160e54354730249c63c2157b3e6d5878c9499d2`;
+- PR #683: `fb7cb6b6ec64212dab8b5f3030fa6cdf54c22ea7`.
+
+The file-level changes have not yet been reviewed hunk-by-hunk. Disposition remains `UNINSPECTED`; canonical message ordering and idempotency must not be changed without explicit digest-compatibility tests.
+
+## 8. Revised integration ruling after first inspection
+
+The evidence changes the integration direction:
+
+- PR #683 is the authoritative parent for Scheduler/Directory/Registry admission and the Ledger v31 lineage.
+- PR #603 is not a suitable parent for the unified runtime because its Ledger readiness baseline is v24 and its inspected admission/signer files do not contain the Registry linkage/reservation capabilities now present in #683.
+- The next work item is **not** to merge #603 into #683 wholesale. It is to identify Executor/Gateway-only capabilities in #603, map their call sites and authority requirements, then port only those capabilities into a new isolated candidate based on the exact current #683 parent.
+- Before any code port, inspect the remaining shared runtime/test/config paths and run RED-first tests proving that the selected Executor capability composes with the #683 Registry-bound admission and Ledger v31 transaction model.
+- Current dispositions: Ledger = `KEEP_683`; Admission contract = `KEEP_683`; Directory Signer assertion = `KEEP_683`; Directory Signer worker = `KEEP_683`; Protocol = `UNINSPECTED`; all remaining rows = `UNINSPECTED`.
+
+No runtime source, migration, Wrangler binding, secret, Main, Production, or staging resource was changed by this inspection.

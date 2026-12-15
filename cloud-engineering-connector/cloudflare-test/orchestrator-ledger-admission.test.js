@@ -1299,7 +1299,7 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
         expectedVersion: 1,
         expectedState: "SCHEDULED",
         nextState: "CANCELLED",
-        actor: { id: workerId, role: "agent" },
+        actor: { id: workerId, role: "agent", authenticated: true, identityVerified: true },
         evidence: {},
         now,
         workerId,

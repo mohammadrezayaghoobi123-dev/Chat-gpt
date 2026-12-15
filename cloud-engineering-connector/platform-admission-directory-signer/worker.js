@@ -391,7 +391,7 @@ function loadRegistryReservationSigningKey(env, nowMs) {
     throw registryFailure(503, "REGISTRY_RESERVATION_SIGNER_NOT_CONFIGURED", "Registry reservation keyset version is invalid.");
   }
   const privateJwk = privateKeys[activeKid];
-  if (!isRecord(privateJwk) || Object.keys(privateJwk).sort().join(",") !== "crv,d,ext,key_ops,kty,x" ||
+  if (!isRecord(privateJwk) || Object.keys(privateJwk).sort((left,right)=>left.localeCompare(right,"en")).join(",") !== "crv,d,ext,key_ops,kty,x" ||
       privateJwk.kty !== "OKP" || privateJwk.crv !== "Ed25519" || privateJwk.ext !== true ||
       !Array.isArray(privateJwk.key_ops) || privateJwk.key_ops.length !== 1 || privateJwk.key_ops[0] !== "sign" ||
       !/^[A-Za-z0-9_-]{43}$/.test(privateJwk.x ?? "") || !/^[A-Za-z0-9_-]{43}$/.test(privateJwk.d ?? "")) {

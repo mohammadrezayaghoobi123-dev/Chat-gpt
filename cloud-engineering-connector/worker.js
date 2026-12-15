@@ -346,7 +346,7 @@ function validTenantDirectoryReconciliation(value,limit){
  const seen=new Set();
  for(const result of results){
   if(!result||typeof result!=="object"||Array.isArray(result)||
-     Object.keys(result).sort().join(",")!=="createdAt,reason,status,transitionId"||
+     Object.keys(result).sort((left,right)=>left.localeCompare(right,"en")).join(",")!=="createdAt,reason,status,transitionId"||
      !Number.isSafeInteger(result.createdAt)||result.createdAt<1||
      typeof result.transitionId!=="string"||
      !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(result.transitionId)||

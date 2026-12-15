@@ -31,8 +31,8 @@ test("snapshot pins exact cross-repository revisions and preserves unresolved fi
   assert.match(dashboardModel.snapshot.findings.join(" "), /0\/120/i);
   assert.match(dashboardModel.snapshot.findings.join(" "), /6,604 commits/i);
   assert.match(dashboardModel.snapshot.findings.join(" "), /Allowlist necessity remains UNKNOWN \/ NOT RUN/i);
-  assert.match(dashboardModel.snapshot.findings.join(" "), /garrytan\/gbrain/);
-  assert.match(dashboardModel.snapshot.findings.join(" "), /no verified Master_Brain Task\/Lease adapter/i);
+  assert.match(dashboardModel.snapshot.findings.join(" "), /archived provenance only/i);
+  assert.match(dashboardModel.snapshot.findings.join(" "), /excluded from current architecture/i);
 });
 
 test("overview renders evidence provenance and unresolved hostile findings", () => {
@@ -56,10 +56,7 @@ test("unknown states are never promoted to success", () => {
 
 test("filtering is case-insensitive and does not mutate source data", () => {
   const before = dashboardModel.modules.length;
-  const optionalRuntime = filterModules("openclaw");
-  assert.equal(optionalRuntime.length, 1);
-  assert.equal(optionalRuntime[0].id, "openclaw-runtime-adapter");
-  assert.equal(optionalRuntime[0].status, "not-established");
+  assert.equal(filterModules("openclaw").length, 0);
   assert.ok(filterModules("executor gateway").some((item) => item.id === "executor-gateway"));
   assert.ok(filterModules("BRAIN").some((item) => item.id === "brain-api"));
   assert.equal(filterModules("no-such-module").length, 0);
@@ -71,23 +68,18 @@ test("status summary counts each module exactly once", () => {
   assert.equal(Object.values(summary).reduce((sum, count) => sum + count, 0), dashboardModel.modules.length);
 });
 
-test("current architecture preserves optional deferred OpenClaw and keeps Executor Gateway inside Chat-gpt", () => {
-  const adapter = dashboardModel.modules.find((item) => item.id === "openclaw-runtime-adapter");
-  assert.ok(adapter);
-  assert.equal(adapter.optional, true);
-  assert.equal(adapter.status, "not-established");
+test("current architecture excludes external agent runtimes and keeps Executor Gateway inside Chat-gpt", () => {
+  assert.equal(dashboardModel.currentArchitecture.externalRuntimeScope, "excluded");
+  assert.equal(dashboardModel.currentArchitecture.decisionDate, "2026-12-15");
+  assert.equal(dashboardModel.modules.some((item) => /openclaw/i.test(item.id + " " + item.name)), false);
   const gateway = dashboardModel.modules.find((item) => item.id === "executor-gateway");
   assert.ok(gateway);
   assert.equal(gateway.owner, "Chat-gpt");
   assert.equal(gateway.status, "source-test-supported");
   assert.match(gateway.boundary, /Ledger owns/i);
-  assert.match(gateway.boundary, /optional runtimes may consume bounded claims/i);
-  assert.equal(dashboardModel.currentArchitecture.externalAgentRuntime, "optional-deferred");
-  assert.equal(dashboardModel.currentArchitecture.runtimeProfile, "no-active-openclaw");
-  assert.equal(dashboardModel.currentArchitecture.decisionDate, "2026-12-07");
-  assert.match(identityContract, /Scope notice — 2026-12-07 \(MB-DEC-009\)/);
-  assert.match(taskContract, /OpenClaw as an optional, deferred runtime adapter/i);
-  assert.doesNotMatch(taskContract, /OpenClaw (?:receives|is an executor|executor boundary)/i);
+  assert.match(gateway.boundary, /no external runtime adapter is in current project scope/i);
+  assert.match(identityContract, /ARCHIVED HISTORICAL DESIGN ONLY.*excluded from current architecture/i);
+  assert.match(taskContract, /External runtime adapters are excluded from current scope/i);
 });
 
 test("every module has a unique id, owner, evidence, and controlled status", () => {

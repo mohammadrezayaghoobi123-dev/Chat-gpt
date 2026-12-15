@@ -2,7 +2,7 @@ import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { createAgentWorkerAssertion } from "../orchestrator-worker-identity.js";
-import { createTaskWithAdmission } from "./task-admission-test-helper.js";
+import { createTaskWithAdmission, seedVerifyingTaskForReviewTest } from "./task-admission-test-helper.js";
 
 const KEY_SET = JSON.stringify({ test: "a".repeat(64) });
 const TENANT_ID = "tenant-review-handoff";
@@ -107,9 +107,9 @@ describe("OrchestratorLedger reviewer handoff boundary", () => {
       const running = await transition(instance, current, "RUNNING", claimed.leaseGeneration, now + 2);
       expect(running.updated).toBe(true);
       current = running.task;
-      const verifying = await transition(instance, current, "VERIFYING", claimed.leaseGeneration, now + 3);
-      expect(verifying.updated).toBe(true);
-      current = verifying.task;
+      current = seedVerifyingTaskForReviewTest(instance, {
+        taskId, tenantId: TENANT_ID, projectId: PROJECT_ID, workerId: WORKER_ID, now: now + 3,
+      });
 
       const rejectedAssertion = await agentAssertion("transitionTask", taskId, now + 4);
       const reviewPending = await transition(

@@ -484,6 +484,24 @@ function hasTaskAdmissionReceipt(sql, { taskId, tenantId, projectId }) {
     taskId, tenantId, projectId,
   ).toArray()[0]);
 }
+
+function hasRegistryTerminalizationBinding(sql, { taskId, tenantId, projectId }) {
+  const admissionBinding = sql.exec(
+    "SELECT registry_linkage_digest FROM orchestrator_task_admission_receipts " +
+    "WHERE task_id=? AND tenant_id=? AND project_id=?",
+    taskId, tenantId, projectId,
+  ).toArray()[0] ?? null;
+  const registryClaimAttempt = sql.exec(
+    "SELECT 1 AS present FROM orchestrator_registry_claim_attempts " +
+    "WHERE task_id=? AND tenant_id=? AND project_id=? LIMIT 1",
+    taskId, tenantId, projectId,
+  ).toArray()[0] ?? null;
+  return Boolean(
+    (admissionBinding?.registry_linkage_digest !== null &&
+      admissionBinding?.registry_linkage_digest !== undefined) ||
+    registryClaimAttempt !== null
+  );
+}
 function taskAdmissionReceiptFromRow(row) {
   if (!row) return null;
   return {
@@ -3809,6 +3827,18 @@ export class OrchestratorLedger extends DurableObject {
       if (consumedNowMs === null) {
         return { submitted: false, reason: "AUTHENTICATED_REVIEWER_REQUIRED" };
       }
+      // A completion-review vote is not, by itself, the independent Terminal
+      // Attestation required to release a Registry-bound Task. Consume the
+      // one-time Reviewer JTI, but preserve Task, review request, and Lease
+      // until the dedicated terminalization transaction can verify that proof.
+      if (taskChanged && isTerminalTaskState(nextState) &&
+          hasRegistryTerminalizationBinding(sql, {
+            taskId: request.task_id,
+            tenantId: request.tenant_id,
+            projectId: request.project_id,
+          })) {
+        return { submitted: false, reason: "REGISTRY_TERMINALIZATION_NOT_READY" };
+      }
       normalizedOutboxInput.now = consumedNowMs;
 
       sql.exec(
@@ -4345,22 +4375,9 @@ export class OrchestratorLedger extends DurableObject {
       // Terminal Receipt backed by an independent Terminal Attestation.
       // Keep the execution Lease fenced until the dedicated terminalization
       // transaction verifies that proof and commits its receipt/outbox atomically.
-      if (isTerminalTaskState(nextState)) {
-        const admissionBinding = sql.exec(
-          "SELECT registry_linkage_digest FROM orchestrator_task_admission_receipts " +
-          "WHERE task_id=? AND tenant_id=? AND project_id=?",
-          taskId, tenantId, projectId,
-        ).toArray()[0] ?? null;
-        const registryClaimAttempt = sql.exec(
-          "SELECT 1 AS present FROM orchestrator_registry_claim_attempts " +
-          "WHERE task_id=? AND tenant_id=? AND project_id=? LIMIT 1",
-          taskId, tenantId, projectId,
-        ).toArray()[0] ?? null;
-        const registryBound = admissionBinding?.registry_linkage_digest !== null &&
-          admissionBinding?.registry_linkage_digest !== undefined || registryClaimAttempt !== null;
-        if (registryBound) {
-          return { updated: false, reason: "REGISTRY_TERMINALIZATION_NOT_READY" };
-        }
+      if (isTerminalTaskState(nextState) &&
+          hasRegistryTerminalizationBinding(sql, { taskId, tenantId, projectId })) {
+        return { updated: false, reason: "REGISTRY_TERMINALIZATION_NOT_READY" };
       }
 
       // REVIEW_PENDING is a privileged execution-to-review handoff, not an
@@ -4374,11 +4391,9 @@ export class OrchestratorLedger extends DurableObject {
       if (outboxRejectionReason) {
         return { updated: false, reason: outboxRejectionReason };
       }
-      // Artifact verification is a Ledger-owned trust boundary. A worker-provided
-      // evidence digest is not proof that referenced bytes exist, belong to this
-      // Tenant/Task, or are immutable. Until an authoritative verifier receipt is
-      // checked here, consume the one-time assertion and fail closed before any
-      // Task, execution Lease, or Outbox mutation.
+      // A worker-supplied evidence digest is not an authoritative artifact
+      // verification receipt. No Ledger-owned Artifact Verifier receipt store
+      // or verifier API is available yet, so fail closed and retain the Lease.
       if (nextState === "VERIFYING") {
         return { updated: false, reason: "ARTIFACT_VERIFICATION_UNAVAILABLE" };
       }

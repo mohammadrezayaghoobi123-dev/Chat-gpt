@@ -121,17 +121,19 @@ async function makeReservationAssertion(privateJwk, claim, overrides = {}) {
     attemptNumber: claim.attemptNumber,
     registryOperationDigest: claim.requestDigest,
     registryAcceptanceReceiptDigest: "a".repeat(64),
-    registryLinkageDigest: "b".repeat(64),
     claimRequestId: claim.claimRequestId,
     claimPrincipal: claim.claimPrincipal,
     claimGeneration: claim.claimGeneration,
     claimAssertionJti: claim.claimAssertionJti,
     claimLeaseUntil: claim.claimLeaseUntil,
+    linkageVersion: 1,
   };
+  const registryLinkageDigest = await sha256Canonical(linkage);
+  claim.registryLinkageDigest = registryLinkageDigest;
   const claims = {
     v: 1, iss: "platform-admission-directory-signer", aud: "tenant-directory",
     sub: "service:platform-admission-directory-signer", operation: "reserveRegistryAdmission",
-    ...linkage, jti: "reservation-jti-001", iat: now, exp: now + 20, ...overrides,
+    ...linkage, registryLinkageDigest, jti: "reservation-jti-001", iat: now, exp: now + 20, ...overrides,
   };
   return createRegistryAdmissionReservationAssertion(privateJwk, keyId, claims);
 }
@@ -181,7 +183,7 @@ describe("TenantDirectory Registry admission reservation", () => {
     const replay = await reserve(stub, assertion, claim);
     expect(replay).toMatchObject({
       reserved: true, replay: true, admissionId: "admission-reservation-001",
-      registryLinkageDigest: "b".repeat(64),
+      registryLinkageDigest: claim.registryLinkageDigest,
       claimRequestId: claim.claimRequestId,
       claimAssertionJti: claim.claimAssertionJti,
       claimLeaseUntil: claim.claimLeaseUntil,

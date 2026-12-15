@@ -26,7 +26,7 @@ function compareJcsPropertyNames(left, right) {
   return left.length - right.length;
 }
 
-function canonicalJson(value) {
+export function canonicalJson(value) {
   if (value === null || typeof value === "boolean") return JSON.stringify(value);
   if (typeof value === "string") {
     assertWellFormedUnicode(value);
@@ -46,7 +46,7 @@ function canonicalJson(value) {
   throw new TypeError("payload contains an unsupported JSON value.");
 }
 
-function decodeCanonicalBase64Url(segment, label) {
+export function decodeCanonicalBase64Url(segment, label) {
   if (typeof segment !== "string" || !BASE64URL.test(segment) || segment.length % 4 === 1) {
     throw new TypeError(`${label} must use canonical unpadded base64url.`);
   }
@@ -68,7 +68,7 @@ function decodeCanonicalBase64Url(segment, label) {
 
 const SIGNATURE_DOMAIN = new TextEncoder().encode("MB-SECURITY-GATE-MBTG1\0");
 
-function concatBytes(...parts) {
+export function concatBytes(...parts) {
   const total = parts.reduce((sum, part) => sum + part.byteLength, 0);
   const output = new Uint8Array(total);
   let offset = 0;

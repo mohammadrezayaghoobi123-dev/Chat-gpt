@@ -10,6 +10,11 @@ const record = {
   checkpointDigest: "b".repeat(64), issuedAt: "2026-12-15T12:00:00Z",
 };
 const etag = '"anchor-v7"';
+const canonical = value => {
+  if (value === null || typeof value !== "object") return JSON.stringify(value);
+  if (Array.isArray(value)) return "[" + value.map(canonical).join(",") + "]";
+  return "{" + Object.keys(value).sort().map(key => JSON.stringify(key) + ":" + canonical(value[key])).join(",") + "}";
+};
 
 function withFetch(handler, run) {
   const original = globalThis.fetch;
@@ -22,7 +27,7 @@ test("GET validates scoped record and returns strong ETag as opaque token", asyn
     assert.match(String(url), /^https:\/\/anchor\.example\/v1\/anchors\//);
     assert.equal(options.method, "GET");
     assert.equal(options.headers.Authorization, "Bearer secret-from-binding");
-    return new Response(JSON.stringify(record), {
+    return new Response(canonical(record), {
       status: 200, headers: { "content-type": "application/json", etag },
     });
   }, async () => {
@@ -49,7 +54,7 @@ test("weak ETag and wrong scope fail closed", async () => {
     const store = new HttpCasAnchorStore({ baseUrl: "https://anchor.example", bearerTokenProvider: () => "secret" });
     await assert.rejects(store.readAnchor(scope), error => error instanceof HttpCasAnchorError && error.code === "ANCHOR_CORRUPT");
   });
-  await withFetch(async () => new Response(JSON.stringify({ ...record, registryId: "other" }), {
+  await withFetch(async () => new Response(canonical({ ...record, registryId: "other" }), {
     status: 200, headers: { "content-type": "application/json", etag },
   }), async () => {
     const store = new HttpCasAnchorStore({ baseUrl: "https://anchor.example", bearerTokenProvider: () => "secret" });

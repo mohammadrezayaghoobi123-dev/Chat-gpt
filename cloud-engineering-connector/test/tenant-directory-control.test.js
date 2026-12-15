@@ -555,6 +555,14 @@ test("Tenant Directory control plane rejects hostile reconciliation-summary muta
         results: [{ createdAt: 123, transitionId: "actual-final-transition", status: "FINALIZED", reason: null }],
       },
     },
+    {
+      name: "pagination cursor timestamp differs from the final result", limit: 1,
+      summary: {
+        examined: 1, finalized: 1, pending: 0, failed: 0,
+        hasMore: true, nextCursor: { createdAt: 124, transitionId: "same-transition" },
+        results: [{ createdAt: 123, transitionId: "same-transition", status: "FINALIZED", reason: null }],
+      },
+    },
   ];
   for (const scenario of scenarios) {
     await t.test(scenario.name, async () => {

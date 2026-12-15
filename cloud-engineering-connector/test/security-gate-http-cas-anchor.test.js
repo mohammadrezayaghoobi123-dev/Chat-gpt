@@ -178,6 +178,43 @@ test("CAS rejects invalid replacement state before any network call", async () =
   });
 });
 
+test("CAS rejects invalid, non-UTC and impossible outbound timestamps before network", async () => {
+  let calls = 0;
+  await withFetch(async () => {
+    calls += 1;
+    return new Response(null, { status: 204, headers: { etag: '"anchor-v8"' } });
+  }, async () => {
+    const store = new HttpCasAnchorStore({
+      baseUrl: "https://anchor.example", bearerTokenProvider: () => "secret",
+    });
+    for (const issuedAt of [
+      "not-a-date",
+      "2026-12-15T12:00:00+01:00",
+      "2026-02-30T12:00:00Z",
+      "2026-12-15T25:00:00Z",
+    ]) {
+      await assert.rejects(
+        store.compareAndSwap(scope, etag, { ...record, treeSize: 8, issuedAt }),
+        error => error.code === "ANCHOR_RECORD_INVALID",
+      );
+    }
+    assert.equal(calls, 0);
+  });
+});
+
+test("CAS accepts a valid fractional-second UTC timestamp", async () => {
+  await withFetch(async () => new Response(null, {
+    status: 204, headers: { etag: '"anchor-v8"' },
+  }), async () => {
+    const store = new HttpCasAnchorStore({
+      baseUrl: "https://anchor.example", bearerTokenProvider: () => "secret",
+    });
+    assert.equal(await store.compareAndSwap(scope, etag, {
+      ...record, treeSize: 8, issuedAt: "2026-12-15T12:00:00.123456Z",
+    }), true);
+  });
+});
+
 test("request timeout fails closed", async () => {
   await withFetch((_url, options) => new Promise((_resolve, reject) => {
     options.signal.addEventListener("abort", () => reject(new Error("aborted")), { once: true });

@@ -130,10 +130,11 @@ async function makeReservationAssertion(privateJwk, claim, overrides = {}) {
   };
   const registryLinkageDigest = await sha256Canonical(linkage);
   claim.registryLinkageDigest = registryLinkageDigest;
+  const { linkageVersion: _linkageVersion, ...assertionLinkage } = linkage;
   const claims = {
     v: 1, iss: "platform-admission-directory-signer", aud: "tenant-directory",
     sub: "service:platform-admission-directory-signer", operation: "reserveRegistryAdmission",
-    ...linkage, registryLinkageDigest, jti: "reservation-jti-001", iat: now, exp: now + 20, ...overrides,
+    ...assertionLinkage, registryLinkageDigest, jti: "reservation-jti-001", iat: now, exp: now + 20, ...overrides,
   };
   return createRegistryAdmissionReservationAssertion(privateJwk, keyId, claims);
 }

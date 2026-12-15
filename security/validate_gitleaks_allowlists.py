@@ -412,15 +412,20 @@ def canonical_finding_identity(finding: object) -> tuple[str, str, str, int, int
         finding.get("EndLine"),
         finding.get("EndColumn"),
     )
+    valid_path = (
+        isinstance(path, str)
+        and 0 < len(path) <= 512
+        and not path.startswith("/")
+        and "\\" not in path
+        and all(part not in {"", ".", ".."} for part in path.split("/"))
+        and not any(ord(char) < 32 or ord(char) == 127 for char in path)
+    )
     if (
         not isinstance(commit, str)
         or re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", commit) is None
-        or not isinstance(path, str)
-        or not path
-        or path.startswith("/")
-        or "\x00" in path
+        or not valid_path
         or not isinstance(rule, str)
-        or not rule
+        or re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", rule) is None
     ):
         return None
     if any(type(value) is not int or value < 1 for value in coordinates):

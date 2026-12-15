@@ -616,8 +616,12 @@ describe("TenantDirectory Registry Outbox service-owned claim contract", () => {
       "(SELECT request_digest FROM tenant_directory_registry_operation_claim_events WHERE outbox_id=? ORDER BY claim_generation DESC LIMIT 1) AS claim_event_digest, " +
       "(SELECT claim_request_digest FROM tenant_directory_registry_operation_claim_events WHERE outbox_id=? ORDER BY claim_generation DESC LIMIT 1) AS event_claim_request_digest, " +
       "(SELECT claim_assertion_jti FROM tenant_directory_registry_operation_claim_events WHERE outbox_id=? ORDER BY claim_generation DESC LIMIT 1) AS event_claim_assertion_jti, " +
-      "(SELECT provenance_status FROM tenant_directory_registry_operation_claim_events WHERE outbox_id=? ORDER BY claim_generation DESC LIMIT 1) AS claim_event_provenance_status " +
+      "(SELECT provenance_status FROM tenant_directory_registry_operation_claim_events WHERE outbox_id=? ORDER BY claim_generation DESC LIMIT 1) AS claim_event_provenance_status, " +
+      "(SELECT project_id FROM tenant_directory_registry_operation_claim_events WHERE outbox_id=? ORDER BY claim_generation DESC LIMIT 1) AS claim_event_project_id, " +
+      "(SELECT task_id FROM tenant_directory_registry_operation_claim_events WHERE outbox_id=? ORDER BY claim_generation DESC LIMIT 1) AS claim_event_task_id " +
       "FROM tenant_directory_registry_operation_outbox WHERE outbox_id=?",
+      input.outboxId,
+      input.outboxId,
       input.outboxId,
       input.outboxId,
       input.outboxId,
@@ -631,6 +635,8 @@ describe("TenantDirectory Registry Outbox service-owned claim contract", () => {
       claim_events: 1,
       claim_event_digest: prepared.requestDigest,
       claim_event_provenance_status: "VERIFIED",
+      claim_event_project_id: prepared.projectId,
+      claim_event_task_id: prepared.taskId,
     });
     expect(row.claim_request_digest).toMatch(/^[a-f0-9]{64}$/);
     expect(row.claim_assertion_jti).toMatch(/^jti-[A-Za-z0-9_-]+$/);

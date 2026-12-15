@@ -100,34 +100,6 @@ function safeInteger(value, field, minimum = 0) {
   return value;
 }
 
-function decodeBase64Url(value, label, expectedLength) {
-  if (typeof value !== "string" || !value || !BASE64URL.test(value) || value.length % 4 === 1) {
-    throw new TypeError(`${label} must use canonical unpadded Base64URL.`);
-  }
-  const padded = value.replaceAll("-", "+").replaceAll("_", "/") +
-    "=".repeat((4 - value.length % 4) % 4);
-  let binary;
-  try {
-    binary = atob(padded);
-  } catch {
-    throw new TypeError(`${label} is malformed Base64URL.`);
-  }
-  const bytes = Uint8Array.from(binary, character => character.charCodeAt(0));
-  if (expectedLength !== undefined && bytes.byteLength !== expectedLength) {
-    throw new TypeError(`${label} must decode to exactly ${expectedLength} bytes.`);
-  }
-  if (encodeBase64Url(bytes) !== value) {
-    throw new TypeError(`${label} is not canonical Base64URL.`);
-  }
-  return bytes;
-}
-
-function encodeBase64Url(bytes) {
-  let binary = "";
-  for (const byte of bytes) binary += String.fromCharCode(byte);
-  return btoa(binary).replaceAll("=", "").replaceAll("+", "-").replaceAll("/", "_");
-}
-
 async function sha256(bytes) {
   const subtle = globalThis.crypto?.subtle;
   if (!subtle) throw new Error("WebCrypto SubtleCrypto is unavailable.");

@@ -15,9 +15,9 @@ test("TBFW fixture and schema are byte-identical to pinned Master_Brain blobs", 
   const fixtureBytes = read("mbreg1-tbfw-conformance-v1.json");
   const schemaBytes = read("mbreg1-tbfw-conformance-v1.schema.json");
 
-  assert.equal(manifest.sourceCommit, "c09ed0846bf165a15375601c40562fe032940ce8");
-  assert.equal(manifest.fixtureGitBlobSha, "ba13888706ed2e36233ffc1af6eb35a9b7f124c5");
-  assert.equal(manifest.schemaGitBlobSha, "0962da43bc7a4d7407da5a778ef1dc0db49dfee9");
+  assert.equal(manifest.sourceCommit, "eae5594fabd3e9b0eb7a4a7849a3945ec0cb0349");
+  assert.equal(manifest.fixtureGitBlobSha, "5ce1396b8aa62973e82401319a97c00b020fb636");
+  assert.equal(manifest.schemaGitBlobSha, "5030075e188a89639510715489769134c020df69");
   assert.equal(gitBlobSha1(fixtureBytes), manifest.fixtureGitBlobSha);
   assert.equal(gitBlobSha1(schemaBytes), manifest.schemaGitBlobSha);
 

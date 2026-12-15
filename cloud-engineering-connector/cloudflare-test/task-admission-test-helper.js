@@ -1,4 +1,5 @@
 import { env } from "cloudflare:workers";
+import { canonicalJson } from "../orchestrator-protocol.js";
 import { runInDurableObject } from "cloudflare:test";
 import {
   admissionTextDigest,
@@ -331,7 +332,7 @@ export function seedVerifyingTaskForReviewTest(instance, {
     sql.exec(
       "UPDATE orchestrator_tasks SET state = ?, version = ?, task_json = ?, updated_at = ? " +
         "WHERE task_id = ? AND tenant_id = ? AND project_id = ? AND version = ? AND state = 'RUNNING'",
-      next.state, next.version, JSON.stringify(next), now,
+      next.state, next.version, canonicalJson(next), now,
       taskId, tenantId, projectId, row.version,
     );
     const persisted = sql.exec(
@@ -341,7 +342,7 @@ export function seedVerifyingTaskForReviewTest(instance, {
     ).toArray()[0];
     if (!persisted || persisted.state !== "VERIFYING" ||
         persisted.version !== next.version || persisted.updated_at !== now ||
-        persisted.task_json !== JSON.stringify(next)) {
+        persisted.task_json !== canonicalJson(next)) {
       throw new Error("Review fixture VERIFYING state failed exact read-back.");
     }
     return next;

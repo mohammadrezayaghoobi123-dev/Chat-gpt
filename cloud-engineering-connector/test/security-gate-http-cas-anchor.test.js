@@ -1,0 +1,87 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { HttpCasAnchorStore, HttpCasAnchorError } from "../security-gate-http-cas-anchor.js";
+
+const scope = ["MBREG1", "registry-a", "security-gate", "witness-a", "log-a"];
+const record = {
+  protocol: "MBREG1", registryId: "registry-a", trustDomain: "security-gate",
+  witnessId: "witness-a", logId: "log-a", treeSize: 7,
+  treeRootHash: "a".repeat(64), sequence: 4, revision: 9,
+  checkpointDigest: "b".repeat(64), issuedAt: "2026-12-15T12:00:00Z",
+};
+const etag = '"anchor-v7"';
+
+function withFetch(handler, run) {
+  const original = globalThis.fetch;
+  globalThis.fetch = handler;
+  return Promise.resolve().then(run).finally(() => { globalThis.fetch = original; });
+}
+
+test("GET validates scoped record and returns strong ETag as opaque token", async () => {
+  await withFetch(async (url, options) => {
+    assert.match(String(url), /^https:\/\/anchor\.example\/v1\/anchors\//);
+    assert.equal(options.method, "GET");
+    assert.equal(options.headers.Authorization, "Bearer secret-from-binding");
+    return new Response(JSON.stringify(record), {
+      status: 200, headers: { "content-type": "application/json", etag },
+    });
+  }, async () => {
+    const store = new HttpCasAnchorStore({
+      baseUrl: "https://anchor.example", bearerTokenProvider: () => "secret-from-binding",
+    });
+    const result = await store.readAnchor(scope);
+    assert.equal(result.token, etag);
+    assert.equal(result.treeSize, 7);
+  });
+});
+
+test("404 is missing state and never bootstraps Genesis", async () => {
+  await withFetch(async () => new Response(null, { status: 404 }), async () => {
+    const store = new HttpCasAnchorStore({ baseUrl: "https://anchor.example", bearerTokenProvider: () => "secret" });
+    assert.equal(await store.readAnchor(scope), null);
+  });
+});
+
+test("weak ETag and wrong scope fail closed", async () => {
+  await withFetch(async () => new Response(JSON.stringify(record), {
+    status: 200, headers: { "content-type": "application/json", etag: 'W/"weak"' },
+  }), async () => {
+    const store = new HttpCasAnchorStore({ baseUrl: "https://anchor.example", bearerTokenProvider: () => "secret" });
+    await assert.rejects(store.readAnchor(scope), error => error instanceof HttpCasAnchorError && error.code === "ANCHOR_CORRUPT");
+  });
+  await withFetch(async () => new Response(JSON.stringify({ ...record, registryId: "other" }), {
+    status: 200, headers: { "content-type": "application/json", etag },
+  }), async () => {
+    const store = new HttpCasAnchorStore({ baseUrl: "https://anchor.example", bearerTokenProvider: () => "secret" });
+    await assert.rejects(store.readAnchor(scope), error => error.code === "ANCHOR_SCOPE_INVALID");
+  });
+});
+
+test("PUT uses mandatory If-Match and maps 412 to conflict", async () => {
+  await withFetch(async (_url, options) => {
+    assert.equal(options.method, "PUT");
+    assert.equal(options.headers["If-Match"], etag);
+    const sent = JSON.parse(options.body);
+    assert.equal(sent.treeSize, 8);
+    assert.equal(Object.hasOwn(sent, "token"), false);
+    return new Response(null, { status: 412 });
+  }, async () => {
+    const store = new HttpCasAnchorStore({ baseUrl: "https://anchor.example", bearerTokenProvider: () => "secret" });
+    assert.equal(await store.compareAndSwap(scope, etag, { ...record, treeSize: 8 }), false);
+  });
+});
+
+test("unconditional and weak ETag writes are rejected before network", async () => {
+  let calls = 0;
+  await withFetch(async () => { calls += 1; return new Response(null, { status: 204 }); }, async () => {
+    const store = new HttpCasAnchorStore({ baseUrl: "https://anchor.example", bearerTokenProvider: () => "secret" });
+    await assert.rejects(store.compareAndSwap(scope, "*", record), error => error.code === "ANCHOR_TOKEN_INVALID");
+    await assert.rejects(store.compareAndSwap(scope, 'W/"weak"', record), error => error.code === "ANCHOR_TOKEN_INVALID");
+    assert.equal(calls, 0);
+  });
+});
+
+test("configuration rejects HTTP and credentials in URL", () => {
+  assert.throws(() => new HttpCasAnchorStore({ baseUrl: "http://anchor.example", bearerTokenProvider: () => "secret" }));
+  assert.throws(() => new HttpCasAnchorStore({ baseUrl: "https://user:pass@anchor.example", bearerTokenProvider: () => "secret" }));
+});

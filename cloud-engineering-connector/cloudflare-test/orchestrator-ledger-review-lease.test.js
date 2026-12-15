@@ -420,6 +420,91 @@ describe("OrchestratorLedger isolated reviewer lease schema", () => {
     });
   });
 
+
+  it("fails closed before VERIFYING when no Ledger-owned Artifact Verifier is configured", async () => {
+    const ledger = env.ORCHESTRATOR_LEDGER.get(
+      env.ORCHESTRATOR_LEDGER.idFromName("review-lease-artifact-verifier-required"),
+    );
+    await runInDurableObject(ledger, async instance => {
+      const now = Date.now();
+      const taskId = "review-lease-artifact-verifier-task";
+      const task = {
+        taskId,
+        tenantId: TENANT_ID,
+        projectId: PROJECT_ID,
+        state: "SCHEDULED",
+        version: 1,
+        createdAt: now,
+        updatedAt: now,
+        executorId: WORKER_ID,
+        agentRound: 0,
+        commitSha: "a".repeat(40),
+      };
+      const created = await createTaskWithAdmission(instance, {
+        task,
+        idempotencyKey: "review-lease-artifact-verifier-admission",
+        inputHash: "b".repeat(64),
+        now,
+        workerKeySet: KEY_SET,
+        provisionExecutionStart: true,
+      });
+      expect(created.created).toBe(true);
+
+      const claimOperationId = "review-lease-artifact-verifier-claim";
+      const execution = await instance.claimTask({
+        workerId: WORKER_ID,
+        workerAssertion: await agentAssertion("claimTask", taskId, now + 1, { claimOperationId }),
+        claimOperationId,
+        leaseMs: 30_000,
+        now: now + 1,
+        taskId,
+        tenantId: TENANT_ID,
+        projectId: PROJECT_ID,
+      });
+      expect(execution.claimed).toBe(true);
+
+      const running = await instance.transitionTask({
+        taskId, tenantId: TENANT_ID, projectId: PROJECT_ID,
+        expectedVersion: execution.task.version, expectedState: execution.task.state,
+        nextState: "RUNNING",
+        actor: { id: WORKER_ID, role: "agent", authenticated: true, identityVerified: true },
+        evidence: {}, now: now + 2, workerId: WORKER_ID,
+        workerAssertion: await agentAssertion("transitionTask", taskId, now + 2),
+        leaseGeneration: execution.leaseGeneration,
+      });
+      expect(running.updated).toBe(true);
+
+      const rejected = await instance.transitionTask({
+        taskId, tenantId: TENANT_ID, projectId: PROJECT_ID,
+        expectedVersion: running.task.version, expectedState: "RUNNING",
+        nextState: "VERIFYING",
+        actor: { id: WORKER_ID, role: "agent", authenticated: true, identityVerified: true },
+        evidence: { artifactDigest: "c".repeat(64) }, now: now + 3, workerId: WORKER_ID,
+        workerAssertion: await agentAssertion("transitionTask", taskId, now + 3),
+        leaseGeneration: execution.leaseGeneration,
+      });
+      expect(rejected).toEqual({
+        updated: false,
+        reason: "ARTIFACT_VERIFICATION_UNAVAILABLE",
+      });
+      expect(instance.getTask({ taskId, tenantId: TENANT_ID, projectId: PROJECT_ID })).toMatchObject({
+        taskId, state: "RUNNING", version: running.task.version,
+      });
+      const lease = instance.ctx.storage.sql.exec(
+        "SELECT worker_id, lease_generation, lease_until FROM orchestrator_execution_leases " +
+        "WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
+        taskId, TENANT_ID, PROJECT_ID,
+      ).one();
+      expect(lease.worker_id).toBe(WORKER_ID);
+      expect(lease.lease_generation).toBe(execution.leaseGeneration);
+      expect(lease.lease_until).toBeGreaterThan(now + 3);
+      expect(instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_completion_review_requests WHERE task_id = ?",
+        taskId,
+      ).one().count).toBe(0);
+    });
+  });
+
   it("advertises schema v24 only when the dedicated review lease table exists", async () => {
     const ledger = env.ORCHESTRATOR_LEDGER.get(
       env.ORCHESTRATOR_LEDGER.idFromName("isolated-review-lease-schema"),

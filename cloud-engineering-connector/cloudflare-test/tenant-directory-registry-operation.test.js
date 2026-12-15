@@ -803,8 +803,8 @@ describe("TenantDirectory Registry Outbox service-owned claim contract", () => {
     expect(migrated.outbox).toMatchObject({
       delivery_state: "OPERATOR_HOLD",
       claim_request_id: claimInput.claimRequestId,
-      claim_request_digest: null,
-      claim_assertion_jti: null,
+      claim_request_digest: source.claim_request_digest,
+      claim_assertion_jti: source.claim_assertion_jti,
       claim_principal: null,
       claim_generation: 1,
       attempt_count: 1,

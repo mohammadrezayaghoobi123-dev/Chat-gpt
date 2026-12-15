@@ -8,7 +8,7 @@ const RECORD_FIELDS = Object.freeze([
   "protocol", "registryId", "trustDomain", "witnessId", "logId",
   "treeSize", "treeRootHash", "sequence", "revision", "checkpointDigest", "issuedAt",
 ]);
-const STRONG_ETAG = /^"[^"\r\n]+"$/;
+const STRONG_ETAG = /^"[\x21\x23-\x7e\x80-\xff]+"$/;
 const MAX_RESPONSE_BYTES = 16 * 1024;
 
 export class HttpCasAnchorError extends Error {

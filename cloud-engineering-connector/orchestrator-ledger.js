@@ -97,6 +97,39 @@ function hasExpectedAdmissionKeysetTriggers(sql) {
   return true;
 }
 
+function hasExpectedRegistryClaimIntentNoReplaceTrigger(sql) {
+  const row = sql.exec(
+    "SELECT sql FROM sqlite_master WHERE type='trigger' AND name='orchestrator_registry_claim_attempts_no_replace'",
+  ).toArray()[0];
+  const actual = typeof row?.sql === "string"
+    ? row.sql.replace(/\\s+/g, " ").trim().toLowerCase()
+    : "";
+  const expected =
+    "create trigger orchestrator_registry_claim_attempts_no_replace " +
+    "before insert on orchestrator_registry_claim_attempts " +
+    "when exists ( select 1 from orchestrator_registry_claim_attempts as existing " +
+    "where (existing.claim_request_id = new.claim_request_id or " +
+    "(existing.tenant_id = new.tenant_id and existing.project_id = new.project_id and " +
+    "existing.task_id = new.task_id and existing.environment = new.environment and " +
+    "existing.operation_type = new.operation_type and existing.operation_id = new.operation_id and " +
+    "existing.outbox_id = new.outbox_id and existing.attempt_number = new.attempt_number)) " +
+    "and (existing.claim_request_id is not new.claim_request_id or " +
+    "existing.tenant_id is not new.tenant_id or existing.project_id is not new.project_id or " +
+    "existing.task_id is not new.task_id or existing.environment is not new.environment or " +
+    "existing.operation_type is not new.operation_type or " +
+    "existing.scheduler_namespace is not new.scheduler_namespace or " +
+    "existing.operation_id is not new.operation_id or existing.outbox_id is not new.outbox_id or " +
+    "existing.attempt_number is not new.attempt_number or existing.request_digest is not new.request_digest or " +
+    "existing.claim_assertion is not new.claim_assertion or " +
+    "existing.claim_assertion_jti is not new.claim_assertion_jti or existing.lease_ms is not new.lease_ms or " +
+    "existing.status is not new.status or existing.claim_generation is not new.claim_generation or " +
+    "existing.claim_event_id is not new.claim_event_id or existing.lease_until is not new.lease_until or " +
+    "existing.terminal_reason is not new.terminal_reason or existing.created_at is not new.created_at or " +
+    "existing.updated_at is not new.updated_at) ) " +
+    "begin select raise(abort, 'registry_claim_attempt_immutable'); end";
+  return actual === expected;
+}
+
 function hasExpectedReconciliationIndex(sql) {
   const row = sql.exec(
     "SELECT sql FROM sqlite_master WHERE type='index' AND name='orchestrator_execution_leases_by_scope_expiry_task'",
@@ -2130,6 +2163,36 @@ export class OrchestratorLedger extends DurableObject {
         "BEFORE DELETE ON orchestrator_registry_claim_attempts " +
         "BEGIN SELECT RAISE(ABORT, 'REGISTRY_CLAIM_ATTEMPT_IMMUTABLE'); END",
       );
+      sql.exec(`
+        CREATE TRIGGER IF NOT EXISTS orchestrator_registry_claim_attempts_no_replace
+        BEFORE INSERT ON orchestrator_registry_claim_attempts
+        WHEN EXISTS (
+          SELECT 1 FROM orchestrator_registry_claim_attempts AS existing
+          WHERE (
+            existing.claim_request_id = NEW.claim_request_id OR
+            (existing.tenant_id = NEW.tenant_id AND existing.project_id = NEW.project_id AND
+             existing.task_id = NEW.task_id AND existing.environment = NEW.environment AND
+             existing.operation_type = NEW.operation_type AND existing.operation_id = NEW.operation_id AND
+             existing.outbox_id = NEW.outbox_id AND existing.attempt_number = NEW.attempt_number)
+          )
+          AND (
+            existing.claim_request_id IS NOT NEW.claim_request_id OR
+            existing.tenant_id IS NOT NEW.tenant_id OR existing.project_id IS NOT NEW.project_id OR
+            existing.task_id IS NOT NEW.task_id OR existing.environment IS NOT NEW.environment OR
+            existing.operation_type IS NOT NEW.operation_type OR
+            existing.scheduler_namespace IS NOT NEW.scheduler_namespace OR
+            existing.operation_id IS NOT NEW.operation_id OR existing.outbox_id IS NOT NEW.outbox_id OR
+            existing.attempt_number IS NOT NEW.attempt_number OR existing.request_digest IS NOT NEW.request_digest OR
+            existing.claim_assertion IS NOT NEW.claim_assertion OR
+            existing.claim_assertion_jti IS NOT NEW.claim_assertion_jti OR existing.lease_ms IS NOT NEW.lease_ms OR
+            existing.status IS NOT NEW.status OR existing.claim_generation IS NOT NEW.claim_generation OR
+            existing.claim_event_id IS NOT NEW.claim_event_id OR existing.lease_until IS NOT NEW.lease_until OR
+            existing.terminal_reason IS NOT NEW.terminal_reason OR existing.created_at IS NOT NEW.created_at OR
+            existing.updated_at IS NOT NEW.updated_at
+          )
+        )
+        BEGIN SELECT RAISE(ABORT, 'REGISTRY_CLAIM_ATTEMPT_IMMUTABLE'); END
+      `);
       if (!applied) {
         sql.exec(
           "INSERT INTO orchestrator_schema_migrations (version, applied_at, description) VALUES (30, ?, ?)",
@@ -2143,12 +2206,12 @@ export class OrchestratorLedger extends DurableObject {
     ).toArray();
     const registryClaimTriggers = sql.exec(
       "SELECT name FROM sqlite_master WHERE type='trigger' AND name IN (" +
-      "'orchestrator_registry_claim_attempts_transition_guard','orchestrator_registry_claim_attempts_no_delete')",
+      "'orchestrator_registry_claim_attempts_transition_guard','orchestrator_registry_claim_attempts_no_delete','orchestrator_registry_claim_attempts_no_replace')",
     ).toArray();
     const registryClaimIndexes = sql.exec(
       "SELECT name FROM sqlite_master WHERE type='index' AND name='orchestrator_registry_claim_attempts_by_task'",
     ).toArray();
-    if (registryClaimTable.length !== 1 || registryClaimTriggers.length !== 2 || registryClaimIndexes.length !== 1) {
+    if (registryClaimTable.length !== 1 || registryClaimTriggers.length !== 3 || !hasExpectedRegistryClaimIntentNoReplaceTrigger(sql) || registryClaimIndexes.length !== 1) {
       throw fail("Schema version 30 requires durable append-only Registry claim intents.", "LEDGER_SCHEMA_CORRUPT");
     }
 
@@ -2217,14 +2280,14 @@ export class OrchestratorLedger extends DurableObject {
     const reconciliationIndexOk = hasExpectedReconciliationIndex(this.ctx.storage.sql);
     const registryClaimTriggers = sql.exec(
       "SELECT name FROM sqlite_master WHERE type='trigger' AND name IN (" +
-      "'orchestrator_registry_claim_attempts_transition_guard','orchestrator_registry_claim_attempts_no_delete')",
+      "'orchestrator_registry_claim_attempts_transition_guard','orchestrator_registry_claim_attempts_no_delete','orchestrator_registry_claim_attempts_no_replace')",
     ).toArray();
     const registryClaimIndexes = sql.exec(
       "SELECT name FROM sqlite_master WHERE type='index' AND name='orchestrator_registry_claim_attempts_by_task'",
     ).toArray();
     const registryClaimIntentIntegrity =
       tableNames.has("orchestrator_registry_claim_attempts") &&
-      registryClaimTriggers.length === 2 && registryClaimIndexes.length === 1;
+      registryClaimTriggers.length === 3 && hasExpectedRegistryClaimIntentNoReplaceTrigger(sql) && registryClaimIndexes.length === 1;
     const admissionReceiptTableSql = sql.exec(
       "SELECT sql FROM sqlite_master WHERE type='table' AND name='orchestrator_task_admission_receipts'",
     ).toArray()[0]?.sql ?? "";

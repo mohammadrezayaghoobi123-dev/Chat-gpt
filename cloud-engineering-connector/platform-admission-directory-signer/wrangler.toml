@@ -1,0 +1,18 @@
+name = "chat-gpt111-platform-admission-directory-signer"
+main = "worker.js"
+compatibility_date = "2026-12-05"
+workers_dev = false
+
+[[durable_objects.bindings]]
+name = "TENANT_DIRECTORY"
+class_name = "TenantDirectory"
+script_name = "chat-gpt111"
+
+[env.staging]
+name = "chat-gpt111-staging-platform-admission-directory-signer"
+workers_dev = false
+
+[[env.staging.durable_objects.bindings]]
+name = "TENANT_DIRECTORY"
+class_name = "TenantDirectory"
+script_name = "chat-gpt111-staging"

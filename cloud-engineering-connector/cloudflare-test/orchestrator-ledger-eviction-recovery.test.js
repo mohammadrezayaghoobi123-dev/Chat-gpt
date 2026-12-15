@@ -1,12 +1,14 @@
 import { env } from "cloudflare:workers";
 import { evictDurableObject, runInDurableObject } from "cloudflare:test";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   createAgentWorkerAssertion,
   createScheduledWorkerAssertion,
 } from "../orchestrator-worker-identity.js";
+import { createTaskWithAdmission } from "./task-admission-test-helper.js";
 
-const NOW = Date.now();
+let NOW;
+beforeEach(() => { NOW = Date.now(); });
 const KEY_SET = JSON.stringify({ test: "a".repeat(64) });
 const TENANT_ID = "tenant-alpha";
 const PROJECT_ID = "project-red";
@@ -19,40 +21,28 @@ function ledgerFor(name) {
 }
 
 async function createScheduledTask(instance, taskId) {
-  instance.env.LEDGER_WORKER_ASSERTION_KEYS = KEY_SET;
-  const workerAssertion = await createScheduledWorkerAssertion(KEY_SET, "test", {
-    subject: SCHEDULER_ID,
-    role: "system",
-    operation: "createTask",
-    nowMs: NOW,
-  });
-  return instance.createTask({
+  return createTaskWithAdmission(instance, {
     task: {
-      taskId,
-      tenantId: TENANT_ID,
-      projectId: PROJECT_ID,
-      state: "SCHEDULED",
-      version: 1,
-      createdAt: NOW,
-      updatedAt: NOW,
-      executorId: WORKER_ID,
-      agentRound: 0,
+      taskId, tenantId: TENANT_ID, projectId: PROJECT_ID,
+      state: "SCHEDULED", version: 1, createdAt: NOW, updatedAt: NOW,
+      executorId: WORKER_ID, agentRound: 0,
     },
     idempotencyKey: "idempotency-" + taskId,
     inputHash: "e".repeat(64),
     now: NOW,
-    workerId: SCHEDULER_ID,
-    workerAssertion,
+    workerKeySet: KEY_SET,
+    provisionExecutionStart: true,
   });
 }
 
-async function assertionFor(operation, taskId, now) {
+async function assertionFor(operation, taskId, now, claimOperationId = "claim-" + (taskId ?? "candidate") + "-" + now) {
   return createAgentWorkerAssertion(KEY_SET, "test", {
     subject: WORKER_ID,
     operation,
     tenantId: TENANT_ID,
     projectId: PROJECT_ID,
     taskId,
+    ...(operation === "claimTask" ? { claimOperationId } : {}),
     nowMs: now,
   });
 }
@@ -66,7 +56,7 @@ async function publisherAssertion(operation, now) {
   });
 }
 
-async function claimTask(instance, taskId, now, workerAssertion) {
+async function claimTask(instance, taskId, now, workerAssertion, claimOperationId = "claim-" + (taskId ?? "candidate") + "-" + now) {
   const wallClock = vi.spyOn(Date, "now").mockReturnValue(now);
   try {
     return await instance.claimTask({
@@ -74,6 +64,7 @@ async function claimTask(instance, taskId, now, workerAssertion) {
       projectId: PROJECT_ID,
       workerId: WORKER_ID,
       workerAssertion,
+      claimOperationId,
       leaseMs: 30_000,
       now,
       ...(taskId === null ? {} : { taskId }),
@@ -230,15 +221,17 @@ describe("OrchestratorLedger Durable Object eviction and recovery invariants", (
   it("preserves Claim Candidate and Outbox lease generations across repeated eviction and reconstruction", async () => {
     const ledger = ledgerFor("ledger-eviction-candidate-outbox");
     const taskId = "eviction-outbox-task";
-    const eventId = "eviction-outbox-event";
-    const payload = { taskId, version: 1, source: "eviction-recovery-test" };
-    const enqueueNow = NOW + 51;
+    let eventId;
+    let payload;
     const firstClaimNow = NOW + 52;
     const secondClaimNow = firstClaimNow + 5_001;
 
     await runInDurableObject(ledger, async instance => {
       instance.env.LEDGER_WORKER_ASSERTION_KEYS = KEY_SET;
-      await createScheduledTask(instance, taskId);
+      const created = await createScheduledTask(instance, taskId);
+      expect(created).toMatchObject({ created: true, outbox: { enqueued: true, event: { eventType: "task.admitted" } } });
+      eventId = created.outbox.event.eventId;
+      payload = created.outbox.event.payload;
       expect(candidateRows(instance, taskId)).toEqual([{
         task_id: taskId,
         executor_id: WORKER_ID,
@@ -246,26 +239,13 @@ describe("OrchestratorLedger Durable Object eviction and recovery invariants", (
         tenant_id: TENANT_ID,
         project_id: PROJECT_ID,
       }]);
-
-      const enqueued = await instance.enqueueOutbox({
-        eventId,
-        idempotencyKey: "eviction-outbox-idempotency",
-        taskId,
-        eventType: "task.created",
-        payload,
-        tenantId: TENANT_ID,
-        projectId: PROJECT_ID,
-        now: enqueueNow,
-        workerId: WORKER_ID,
-        workerAssertion: await assertionFor("enqueueOutbox", taskId, enqueueNow),
-      });
-      expect(enqueued).toMatchObject({ enqueued: true, event: { eventId, payload } });
       expect(outboxRow(instance, eventId)).toMatchObject({
         status: "PENDING",
         attempts: 0,
         lease_worker_id: null,
         lease_generation: 0,
       });
+      expect(JSON.parse(outboxRow(instance, eventId).payload_json)).toEqual(payload);
     });
 
     await evictDurableObject(ledger);

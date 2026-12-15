@@ -11,7 +11,7 @@ describe("OrchestratorLedger reconciliation evidence pruning", () => {
   it("prunes expired evidence only inside the requesting tenant/project scope", async () => {
     const ledger = ledgerFor("reconciliation-evidence-prune-scope");
     await runInDurableObject(ledger, async instance => {
-      const now = 1_800_000_000_000;
+      const now = Date.now();
       const keySet = JSON.stringify({ test: "6".repeat(64) });
       instance.env.LEDGER_WORKER_ASSERTION_KEYS = keySet;
       const sql = instance.ctx.storage.sql;
@@ -32,11 +32,13 @@ describe("OrchestratorLedger reconciliation evidence pruning", () => {
         tenantId: "tenant-alpha",
         projectId: "project-red",
         taskId: null,
+        claimOperationId: "claim-prune-scope-alpha",
         nowMs: now,
       });
       const result = await instance.claimTask({
         workerId: "worker-a",
         workerAssertion,
+        claimOperationId: "claim-prune-scope-alpha",
         leaseMs: 5_000,
         now,
         tenantId: "tenant-alpha",

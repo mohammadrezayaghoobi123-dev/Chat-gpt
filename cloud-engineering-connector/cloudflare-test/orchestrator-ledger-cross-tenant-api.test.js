@@ -71,10 +71,13 @@ describe("OrchestratorLedger cross-tenant API isolation", () => {
         task.taskId, "worker-a", now + 10_000, now - 40, task.tenantId, task.projectId,
       );
 
+      const claimOperationId = "claim-foreign-scope-" + task.taskId;
       const assertion = async operation => createAgentWorkerAssertion(
         JSON.stringify({ test: keyHex }), "test", {
           subject: "worker-a", operation, tenantId: "tenant-beta",
-          projectId: "project-blue", taskId: task.taskId, nowMs: now,
+          projectId: "project-blue", taskId: task.taskId,
+          ...(operation === "claimTask" ? { claimOperationId } : {}),
+          nowMs: now,
         },
       );
       const messageInputHash = "e".repeat(64);
@@ -109,6 +112,7 @@ describe("OrchestratorLedger cross-tenant API isolation", () => {
         instance.claimTask({
           taskId: task.taskId, tenantId: "tenant-beta", projectId: "project-blue",
           workerId: "worker-a", workerAssertion: await assertion("claimTask"),
+          claimOperationId,
           leaseMs: 5_000, now,
         }),
         instance.advanceAgentRound({
@@ -155,9 +159,11 @@ describe("OrchestratorLedger cross-tenant API isolation", () => {
             tenantId: "tenant-beta",
             projectId: "project-blue",
             taskId: null,
+            claimOperationId: "claim-foreign-fallback",
             nowMs: now,
           },
         ),
+        claimOperationId: "claim-foreign-fallback",
         leaseMs: 5_000,
         now,
         tenantId: "tenant-beta",

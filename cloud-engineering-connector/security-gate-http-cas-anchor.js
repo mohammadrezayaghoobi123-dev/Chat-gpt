@@ -105,7 +105,7 @@ async function boundedBody(response, maxBytes) {
 }
 function isUtcTimestamp(value) {
   if (typeof value !== "string") return false;
-  const match = /^(\\d{4})-(\\d{2})-(\\d{2})T(\\d{2}):(\\d{2}):(\\d{2})(?:\\.\\d+)?Z$/.exec(value);
+  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?Z$/.exec(value);
   if (!match) return false;
   const [, year, month, day, hour, minute, second] = match;
   const date = new Date(0);

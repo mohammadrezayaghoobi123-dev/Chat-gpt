@@ -103,6 +103,22 @@ async function boundedBody(response, maxBytes) {
   for (const chunk of chunks) { result.set(chunk, offset); offset += chunk.byteLength; }
   return result;
 }
+function isUtcTimestamp(value) {
+  if (typeof value !== "string") return false;
+  const match = /^(\\d{4})-(\\d{2})-(\\d{2})T(\\d{2}):(\\d{2}):(\\d{2})(?:\\.\\d+)?Z$/.exec(value);
+  if (!match) return false;
+  const [, year, month, day, hour, minute, second] = match;
+  const date = new Date(0);
+  date.setUTCFullYear(Number(year), Number(month) - 1, Number(day));
+  date.setUTCHours(Number(hour), Number(minute), Number(second), 0);
+  return date.getUTCFullYear() === Number(year) &&
+    date.getUTCMonth() === Number(month) - 1 &&
+    date.getUTCDate() === Number(day) &&
+    date.getUTCHours() === Number(hour) &&
+    date.getUTCMinutes() === Number(minute) &&
+    date.getUTCSeconds() === Number(second);
+}
+
 function assertRecordValues(record, code = "ANCHOR_CORRUPT") {
   for (const field of ["treeSize", "sequence", "revision"]) {
     if (!Number.isSafeInteger(record[field]) || record[field] < 0) fail(code, `anchor ${field} is invalid`);
@@ -112,7 +128,7 @@ function assertRecordValues(record, code = "ANCHOR_CORRUPT") {
       fail(code, `anchor ${field} is invalid`);
     }
   }
-  if (typeof record.issuedAt !== "string" || !record.issuedAt) fail(code, "anchor issuedAt is invalid");
+  if (!isUtcTimestamp(record.issuedAt)) fail(code, "anchor issuedAt must be a valid RFC3339 UTC timestamp ending in Z");
 }
 
 function parseRecord(bytes, etag, scope) {

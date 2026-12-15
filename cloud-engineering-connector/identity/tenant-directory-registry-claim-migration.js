@@ -133,7 +133,7 @@ function createV15GuardsAndIndexes(sql) {
     "ON " + EVENTS + "(claim_assertion_jti) WHERE claim_assertion_jti IS NOT NULL",
   );
 
-  createAppendOnlyGuards(EVENTS, "TENANT_DIRECTORY_REGISTRY_CLAIM_EVENT_APPEND_ONLY");
+  createAppendOnlyGuards(sql, EVENTS, "TENANT_DIRECTORY_REGISTRY_CLAIM_EVENT_APPEND_ONLY");
   sql.exec(
     "CREATE TRIGGER " + EVENTS + "_insert_guard BEFORE INSERT ON " + EVENTS + " " +
     "WHEN NEW.provenance_status<>'VERIFIED' OR NEW.provenance_version<>'v15' OR " +

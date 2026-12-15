@@ -15,7 +15,7 @@ const CLAIM_KEYS = Object.freeze([
   "operationId", "outboxId", "projectId", "registryAcceptanceReceiptDigest",
   "registryLinkageDigest", "registryOperationDigest", "sub", "taskId", "tenantId",
   "attemptNumber", "environment", "v",
-].sort());
+].sort((left, right) => left.localeCompare(right, "en")));
 
 function reject(code = "REGISTRY_ADMISSION_RESERVATION_ASSERTION_REJECTED") {
   return Object.assign(new Error("Registry Admission Reservation assertion rejected."), { code });
@@ -38,7 +38,7 @@ function decodeBase64Url(value, expectedLength = null) {
 
 function validateClaims(claims, nowSeconds, expected = null) {
   if (!claims || typeof claims !== "object" || Array.isArray(claims) ||
-      Object.keys(claims).sort().join("\n") !== CLAIM_KEYS.join("\n") ||
+      Object.keys(claims).sort((left, right) => left.localeCompare(right, "en")).join("\n") !== CLAIM_KEYS.join("\n") ||
       claims.v !== 1 || claims.iss !== ISSUER || claims.aud !== AUDIENCE ||
       claims.sub !== SUBJECT || claims.operation !== OPERATION ||
       !IDENTIFIER.test(claims.admissionId ?? "") ||
@@ -78,7 +78,7 @@ function validateJwk(jwk, privateRequired) {
     : ["crv", "ext", "key_ops", "kty", "x"];
   const expectedOperation = privateRequired ? "sign" : "verify";
   if (!jwk || typeof jwk !== "object" || Array.isArray(jwk) ||
-      Object.keys(jwk).sort().join(",") !== allowedKeys.join(",") ||
+      Object.keys(jwk).sort((left, right) => left.localeCompare(right, "en")).join(",") !== allowedKeys.join(",") ||
       jwk.kty !== "OKP" || jwk.crv !== "Ed25519" || jwk.ext !== true ||
       !Array.isArray(jwk.key_ops) || jwk.key_ops.length !== 1 || jwk.key_ops[0] !== expectedOperation ||
       typeof jwk.x !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(jwk.x) ||

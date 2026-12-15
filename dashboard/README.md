@@ -81,7 +81,7 @@ External agent runtimes, including OpenClaw, are excluded from the Master Brain 
 
 The former OpenClaw-specific identity and Lease drafts are retained only as archived historical documents. They are not active contracts, implementation requirements, acceptance criteria, dependencies, or blockers. The current platform contract is [Task Admission and Tenant-Scoped Executor Lease Contract Draft v1.0](../docs/architecture/MASTER_BRAIN_TASK_ADMISSION_EXECUTOR_LEASE_CONTRACT_DRAFT_V1.md), which remains proposed and non-authorizing.
 
-Historical evidence inventory dated 2026-12-03/04 inspected an account repository named `openclaw` and several generic extensions, but did not establish a working Master Brain adapter. That repository and its extensions remain unverified and are not active deployment dependencies; the optional adapter target remains preserved under MB-DEC-009.
+Historical evidence inventory dated 2026-12-03/04 inspected an account repository named `openclaw` and several generic extensions, but did not establish a Master Brain integration. Those references are retained only as archived provenance and are explicitly excluded from the current architecture, integration scope, acceptance criteria, release blockers, and dependency chain.
 
 ### Evidence refresh — exact candidate heads verified 2026-12-03
 

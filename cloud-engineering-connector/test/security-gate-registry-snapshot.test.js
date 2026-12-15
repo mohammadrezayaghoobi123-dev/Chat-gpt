@@ -641,6 +641,7 @@ function independentRuntimeArgs(ctx, anchorStore = {
       protocol: "MBREG1", registryId: "registry-a", trustDomain: "security-gate",
       witnessId: "witness-prod-a", logId: "mbreg1-log-a",
       endpointUrl: "https://witness.example.test/v1/proof",
+      signingKeys: {}, maxCheckpointAgeSeconds: 120, maxFutureSkewSeconds: 10,
     },
     witnessAnchorStore: anchorStore,
     revisionStore: createMemoryRevisionStore(),

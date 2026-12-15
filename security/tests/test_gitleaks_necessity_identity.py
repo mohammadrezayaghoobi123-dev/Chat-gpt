@@ -2,6 +2,8 @@ import copy
 import pathlib
 import sys
 import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "security"))
@@ -9,26 +11,27 @@ sys.path.insert(0, str(ROOT / "security"))
 from validate_gitleaks_allowlists import (
     EXPECTED_LINE_EXCEPTIONS,
     canonical_finding_identity,
+    derive_source_bound_necessity_manifest,
     verify_necessity_report,
 )
 
 
 class GitleaksNecessityIdentityTests(unittest.TestCase):
-    @staticmethod
-    def manifest():
-        records = []
-        for index, (commit, path, line) in enumerate(EXPECTED_LINE_EXCEPTIONS.values(), start=1):
-            start_column = index * 3
-            records.append({
-                "Commit": commit,
-                "File": path,
-                "RuleID": "generic-api-key",
-                "StartLine": line,
-                "StartColumn": start_column,
-                "EndLine": line,
-                "EndColumn": start_column + 12,
-            })
-        return records
+    def manifest(self):
+        # This is source-derived test data, not a production approval manifest.
+        # The oracle reads pinned commit blobs and computes the match coordinates
+        # independently from the pinned Gitleaks v8.30.1 generic-api-key rule.
+        return derive_source_bound_necessity_manifest(ROOT)
+
+    def test_source_oracle_rejects_match_spanning_into_target_line(self):
+        commit, path, target_line = next(iter(EXPECTED_LINE_EXCEPTIONS.values()))
+        lines = ["filler\n"] * (target_line - 2)
+        lines.extend(["const key\n", '= "abcdefghijklmnopqrstuvwxyz123456";\n'])
+        source = "".join(lines).encode("ascii")
+        fake_git = SimpleNamespace(returncode=0, stdout=source, stderr=b"")
+        with patch("validate_gitleaks_allowlists.subprocess.run", return_value=fake_git):
+            with self.assertRaisesRegex(ValueError, "crosses the target line boundary"):
+                derive_source_bound_necessity_manifest(ROOT)
 
     def test_identity_contains_all_seven_canonical_fields(self):
         record = self.manifest()[0]

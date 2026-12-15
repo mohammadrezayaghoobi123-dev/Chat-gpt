@@ -638,7 +638,8 @@ describe("TenantDirectory Registry Outbox service-owned claim contract", () => {
     expect(row.event_claim_assertion_jti).toBe(row.claim_assertion_jti);
     await runInDurableObject(stub, instance => {
       expect(() => instance.ctx.storage.sql.exec(
-        "UPDATE tenant_directory_registry_operation_outbox SET next_attempt_at=next_attempt_at+1 WHERE outbox_id=?",
+        "UPDATE tenant_directory_registry_operation_outbox SET delivery_state='UNKNOWN', lease_until=NULL, " +
+        "next_attempt_at=next_attempt_at+1, updated_at=updated_at+1 WHERE outbox_id=?",
         input.outboxId,
       )).toThrow();
     });

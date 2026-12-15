@@ -671,3 +671,37 @@ test("R4 production composition returns a verifier only with the full injected t
   const verifier = createIndependentR4RegistryVerifier(independentRuntimeArgs(ctx));
   assert.equal(typeof verifier.verifySnapshot, "function");
 });
+
+
+test("R4 production composition rejects missing revision and transaction adapters", async () => {
+  const ctx = await r4Context();
+  const missingRevisionStore = independentRuntimeArgs(ctx);
+  delete missingRevisionStore.revisionStore;
+  assert.throws(
+    () => createIndependentR4RegistryVerifier(missingRevisionStore),
+    /monotonic registry revision store/i,
+  );
+  const missingTransaction = independentRuntimeArgs(ctx);
+  delete missingTransaction.witnessTransaction;
+  assert.throws(
+    () => createIndependentR4RegistryVerifier(missingTransaction),
+    /root-rotation transaction adapters/i,
+  );
+});
+
+test("R4 production composition rejects malformed or wrong-protocol Witness policy", async () => {
+  const ctx = await r4Context();
+  const args = independentRuntimeArgs(ctx);
+  assert.throws(
+    () => createIndependentR4RegistryVerifier({
+      ...args, witnessTrustPolicy: { ...args.witnessTrustPolicy, protocol: "MBREG2" },
+    }),
+    /MBREG1/i,
+  );
+  const missingField = { ...args.witnessTrustPolicy };
+  delete missingField.witnessId;
+  assert.throws(
+    () => createIndependentR4RegistryVerifier({ ...args, witnessTrustPolicy: missingField }),
+    /witnessId/i,
+  );
+});

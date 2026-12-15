@@ -1,6 +1,6 @@
 # Master Brain Dashboard Read Model v1
 
-> **Current scope decision — 2026-12-07 (MB-DEC-009):** OpenClaw is preserved as an optional, deferred runtime adapter; no active runtime is established and none is required for the current release candidate. The platform authority boundary remains the tenant-scoped Executor Gateway inside Chat-gpt, a bounded OrchestratorLedger consumer. Optional adapters must use the Gateway and shared Task/Identity/Capability/Lease/Result/Audit contracts without Ledger authority. See [Task Admission and Tenant-Scoped Executor Lease Contract Draft v1.0](MASTER_BRAIN_TASK_ADMISSION_EXECUTOR_LEASE_CONTRACT_DRAFT_V1.md). This remains a non-authorizing design/source candidate; Production authorization is NONE.
+> **Current scope decision — 2026-12-15:** External agent runtimes, including OpenClaw, are excluded from the Master Brain architecture, integration requirements, acceptance criteria, release blockers, and dependency chain. The tenant-scoped Executor Gateway inside Chat-gpt is the bounded execution boundary, and OrchestratorLedger remains the sole owner of Task state, Lease generation, and admission receipts. Historical runtime-specific proposals are archival only. This document remains a non-authorizing read-model design; Production authorization is NONE.
 
 
 - Status: isolated implementation candidate

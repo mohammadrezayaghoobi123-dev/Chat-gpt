@@ -1,3 +1,9 @@
+import {
+  canonicalJson as sharedCanonicalJson,
+  decodeCanonicalBase64Url,
+  concatBytes,
+} from "./security-gate-envelope-consistency.js";
+
 const encoder = new TextEncoder();
 const decoder = new TextDecoder("utf-8", { fatal: true });
 const HEX_256 = /^[0-9a-f]{64}$/;
@@ -54,49 +60,30 @@ function exactKeys(value, expected) {
   return actual.length === wanted.length && actual.every((key, index) => key === wanted[index]);
 }
 
-function assertWellFormedUnicode(value) {
-  for (let index = 0; index < value.length; index += 1) {
-    const code = value.charCodeAt(index);
-    if (code >= 0xd800 && code <= 0xdbff) {
-      const next = value.charCodeAt(index + 1);
-      if (!(next >= 0xdc00 && next <= 0xdfff)) {
-        throw new TypeError("JSON contains an invalid Unicode surrogate sequence.");
-      }
-      index += 1;
-    } else if (code >= 0xdc00 && code <= 0xdfff) {
-      throw new TypeError("JSON contains an invalid Unicode surrogate sequence.");
-    }
-  }
-}
-
-function compareUtf16(left, right) {
-  const size = Math.min(left.length, right.length);
-  for (let index = 0; index < size; index += 1) {
-    const difference = left.charCodeAt(index) - right.charCodeAt(index);
-    if (difference) return difference;
-  }
-  return left.length - right.length;
-}
-
 function canonicalJson(value) {
-  if (value === null || typeof value === "boolean") return JSON.stringify(value);
-  if (typeof value === "string") {
-    assertWellFormedUnicode(value);
-    return JSON.stringify(value);
-  }
-  if (typeof value === "number") {
-    if (!Number.isSafeInteger(value)) {
-      throw new TypeError("JSON numbers must be safe integers.");
+  const assertSafeNumbers = current => {
+    if (typeof current === "number") {
+      if (!Number.isSafeInteger(current)) throw new TypeError("JSON numbers must be safe integers.");
+      return;
     }
-    return JSON.stringify(value);
+    if (Array.isArray(current)) {
+      for (const item of current) assertSafeNumbers(item);
+      return;
+    }
+    if (current && typeof current === "object") {
+      for (const item of Object.values(current)) assertSafeNumbers(item);
+    }
+  };
+  assertSafeNumbers(value);
+  return sharedCanonicalJson(value);
+}
+
+function decodeBase64Url(value, label, expectedLength) {
+  const bytes = decodeCanonicalBase64Url(value, label);
+  if (expectedLength !== undefined && bytes.byteLength !== expectedLength) {
+    throw new TypeError(`${label} must decode to exactly ${expectedLength} bytes.`);
   }
-  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
-  if (value && typeof value === "object") {
-    const keys = Object.keys(value).sort(compareUtf16);
-    for (const key of keys) assertWellFormedUnicode(key);
-    return `{${keys.map(key => `${JSON.stringify(key)}:${canonicalJson(value[key])}`).join(",")}}`;
-  }
-  throw new TypeError("JSON contains an unsupported value.");
+  return bytes;
 }
 
 function identifier(value, field) {
@@ -139,17 +126,6 @@ function encodeBase64Url(bytes) {
   let binary = "";
   for (const byte of bytes) binary += String.fromCharCode(byte);
   return btoa(binary).replaceAll("=", "").replaceAll("+", "-").replaceAll("/", "_");
-}
-
-function concatBytes(...parts) {
-  const length = parts.reduce((total, part) => total + part.byteLength, 0);
-  const output = new Uint8Array(length);
-  let offset = 0;
-  for (const part of parts) {
-    output.set(part, offset);
-    offset += part.byteLength;
-  }
-  return output;
 }
 
 async function sha256(bytes) {

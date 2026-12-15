@@ -52,8 +52,9 @@ EXPECTED_LINE_EXCEPTIONS = {
     "Synthetic Scheduler fetch idempotency test value line 160 (da274eb8).": ("da274eb8ed" "472c543465" "205384df05" "72f37f6c0f", "cloud-engineering-connector/test/platform-admission-scheduler.test.js", 160),
     "Synthetic Scheduler forged-intake idempotency test value line 181 (da274eb8).": ("da274eb8ed" "472c543465" "205384df05" "72f37f6c0f", "cloud-engineering-connector/test/platform-admission-scheduler.test.js", 181),
     "Non-secret claim-key selector code line 222 (95910c4e).": ("95910c4e8f" "ce4906359e" "da25935734" "64c79f88ea", "cloud-engineering-connector/identity/tenant-directory-signer-assertion.js", 222),
+    "Static Gitleaks generic-api-key rule fingerprint line 458 (6cb32e78).": ("6cb32e784ead2c2e7604093a8490e4d2cede46c0", "security/validate_gitleaks_allowlists.py", 458),
 }
-EXPECTED_ALLOWLIST_COUNT = 44
+EXPECTED_ALLOWLIST_COUNT = 45
 TRUSTED_BASELINE_COMMIT = "919b19ca3d" "3887352cde" "f06b03c668" "ead04fbce7"
 
 

@@ -170,3 +170,71 @@ test("configuration rejects HTTP and credentials in URL", () => {
   assert.throws(() => new HttpCasAnchorStore({ baseUrl: "http://anchor.example", bearerTokenProvider: () => "secret" }));
   assert.throws(() => new HttpCasAnchorStore({ baseUrl: "https://user:pass@anchor.example", bearerTokenProvider: () => "secret" }));
 });
+
+
+test("successful CAS rejects an unchanged ETag", async () => {
+  await withFetch(async () => new Response(null, { status: 204, headers: { etag } }), async () => {
+    const store = new HttpCasAnchorStore({ baseUrl: "https://anchor.example", bearerTokenProvider: () => "secret" });
+    await assert.rejects(
+      store.compareAndSwap(scope, etag, { ...record, treeSize: 8, revision: 10 }),
+      error => error.code === "ANCHOR_ETAG_NOT_ADVANCED",
+    );
+  });
+});
+
+test("two concurrent writers with the same ETag produce exactly one winner", async () => {
+  let current = { ...record };
+  let currentEtag = etag;
+  await withFetch(async (_url, options) => {
+    if (options.method === "GET") {
+      return new Response(canonical(current), {
+        status: 200, headers: { "content-type": "application/json", etag: currentEtag },
+      });
+    }
+    assert.equal(options.method, "PUT");
+    if (options.headers["If-Match"] !== currentEtag) return new Response(null, { status: 412 });
+    current = JSON.parse(options.body);
+    currentEtag = currentEtag === etag ? '"anchor-v8"' : '"anchor-v9"';
+    return new Response(null, { status: 204, headers: { etag: currentEtag } });
+  }, async () => {
+    const store = new HttpCasAnchorStore({ baseUrl: "https://anchor.example", bearerTokenProvider: () => "secret" });
+    const [left, right] = await Promise.all([
+      store.compareAndSwap(scope, etag, { ...record, treeSize: 8, revision: 10 }),
+      store.compareAndSwap(scope, etag, { ...record, treeSize: 9, revision: 11 }),
+    ]);
+    assert.deepEqual([left, right].sort(), [false, true]);
+    const observed = await store.readAnchor(scope);
+    assert.ok([8, 9].includes(observed.treeSize));
+    assert.equal(observed.token, '"anchor-v8"');
+  });
+});
+
+test("ambiguous committed PUT is reconciled by read without automatic retry", async () => {
+  let current = { ...record };
+  let currentEtag = etag;
+  let putCalls = 0;
+  await withFetch(async (_url, options) => {
+    if (options.method === "GET") {
+      return new Response(canonical(current), {
+        status: 200, headers: { "content-type": "application/json", etag: currentEtag },
+      });
+    }
+    putCalls += 1;
+    assert.equal(options.headers["If-Match"], etag);
+    current = JSON.parse(options.body);
+    currentEtag = '"anchor-v8"';
+    throw new Error("simulated connection loss after durable commit");
+  }, async () => {
+    const store = new HttpCasAnchorStore({ baseUrl: "https://anchor.example", bearerTokenProvider: () => "secret" });
+    await assert.rejects(
+      store.compareAndSwap(scope, etag, { ...record, treeSize: 8, revision: 10 }),
+      error => error.code === "ANCHOR_UNAVAILABLE",
+    );
+    assert.equal(putCalls, 1, "client must not retry an ambiguous write");
+    const observed = await store.readAnchor(scope);
+    assert.equal(observed.treeSize, 8);
+    assert.equal(observed.revision, 10);
+    assert.equal(observed.token, '"anchor-v8"');
+    assert.equal(putCalls, 1, "read reconciliation must not issue another write");
+  });
+});

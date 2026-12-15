@@ -4374,6 +4374,14 @@ export class OrchestratorLedger extends DurableObject {
       if (outboxRejectionReason) {
         return { updated: false, reason: outboxRejectionReason };
       }
+      // Artifact verification is a Ledger-owned trust boundary. A worker-provided
+      // evidence digest is not proof that referenced bytes exist, belong to this
+      // Tenant/Task, or are immutable. Until an authoritative verifier receipt is
+      // checked here, consume the one-time assertion and fail closed before any
+      // Task, execution Lease, or Outbox mutation.
+      if (nextState === "VERIFYING") {
+        return { updated: false, reason: "ARTIFACT_VERIFICATION_UNAVAILABLE" };
+      }
       let next;
       let nextTaskJson;
       try {

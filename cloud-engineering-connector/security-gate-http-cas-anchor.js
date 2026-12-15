@@ -186,7 +186,7 @@ export class HttpCasAnchorStore {
         .some((value, index) => value !== scope[index])) {
       fail("ANCHOR_SCOPE_INVALID", "replacement scope does not match CAS scope");
     }
-    const body = JSON.stringify({
+    const bodyValue = {
       protocol: replacement.protocol, registryId: replacement.registryId,
       trustDomain: replacement.trustDomain, witnessId: replacement.witnessId,
       logId: replacement.logId, treeSize: replacement.treeSize,

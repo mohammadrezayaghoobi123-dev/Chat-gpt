@@ -418,7 +418,7 @@ def canonical_finding_identity(finding: object) -> tuple[str, str, str, int, int
         or not isinstance(path, str)
         or not path
         or path.startswith("/")
-        or "\\x00" in path
+        or "\x00" in path
         or not isinstance(rule, str)
         or not rule
     ):

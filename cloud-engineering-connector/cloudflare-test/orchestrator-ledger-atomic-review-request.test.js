@@ -326,9 +326,9 @@ describe("OrchestratorLedger atomic completion review request", () => {
       const running = await transition(instance, current, "RUNNING", claim.leaseGeneration, now + 2);
       expect(running.updated).toBe(true);
       current = running.task;
-      const verifying = await transition(instance, current, "VERIFYING", claim.leaseGeneration, now + 3);
-      expect(verifying.updated).toBe(true);
-      current = verifying.task;
+      current = seedVerifyingTaskForReviewTest(instance, {
+        taskId, tenantId: TENANT_ID, projectId: PROJECT_ID, workerId: WORKER_ID, now: now + 3,
+      });
 
       const reviewRequestId = "review-request-rollback-1";
       const reviewAssertion = await assertion("beginCompletionReview", taskId, now + 4);

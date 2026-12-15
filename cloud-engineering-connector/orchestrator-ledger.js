@@ -4374,6 +4374,12 @@ export class OrchestratorLedger extends DurableObject {
       if (outboxRejectionReason) {
         return { updated: false, reason: outboxRejectionReason };
       }
+      // A worker-supplied evidence digest is not an authoritative artifact
+      // verification receipt. No Ledger-owned Artifact Verifier receipt store
+      // or verifier API is available yet, so fail closed and retain the Lease.
+      if (nextState === "VERIFYING") {
+        return { updated: false, reason: "ARTIFACT_VERIFICATION_UNAVAILABLE" };
+      }
       let next;
       let nextTaskJson;
       try {

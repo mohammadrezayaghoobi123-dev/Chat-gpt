@@ -265,7 +265,7 @@ describe("TenantDirectory Registry claim schema v15 dual-v14 migration", () => {
       sql.exec("DROP TRIGGER " + CLAIM_EVENTS + "_no_replace");
       sql.exec("DROP TRIGGER " + CLAIM_EVENTS + "_insert_guard");
       sql.exec("DROP TABLE " + CLAIM_EVENTS);
-      sql.exec("ALTER TABLE " + OUTBOX + " DROP COLUMN claim_principal");
+      // Preserve the v14 base outbox guard; the missing claim-event table alone makes this hybrid unsupported.
       const before = sql.exec(
         "SELECT type, name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name",
       ).toArray();

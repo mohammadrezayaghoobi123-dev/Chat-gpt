@@ -9,26 +9,17 @@ sys.path.insert(0, str(ROOT / "security"))
 from validate_gitleaks_allowlists import (
     EXPECTED_LINE_EXCEPTIONS,
     canonical_finding_identity,
+    derive_source_bound_necessity_manifest,
     verify_necessity_report,
 )
 
 
 class GitleaksNecessityIdentityTests(unittest.TestCase):
-    @staticmethod
-    def manifest():
-        records = []
-        for index, (commit, path, line) in enumerate(EXPECTED_LINE_EXCEPTIONS.values(), start=1):
-            start_column = index * 3
-            records.append({
-                "Commit": commit,
-                "File": path,
-                "RuleID": "generic-api-key",
-                "StartLine": line,
-                "StartColumn": start_column,
-                "EndLine": line,
-                "EndColumn": start_column + 12,
-            })
-        return records
+    def manifest(self):
+        # This is source-derived test data, not a production approval manifest.
+        # The oracle reads pinned commit blobs and computes the match coordinates
+        # independently from the pinned Gitleaks v8.30.1 generic-api-key rule.
+        return derive_source_bound_necessity_manifest(ROOT)
 
     def test_identity_contains_all_seven_canonical_fields(self):
         record = self.manifest()[0]

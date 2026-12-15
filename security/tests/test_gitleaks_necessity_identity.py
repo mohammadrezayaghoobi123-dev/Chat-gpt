@@ -82,6 +82,32 @@ class GitleaksNecessityIdentityTests(unittest.TestCase):
         changed["File"] = valid["File"] + "\x00suffix"
         self.assertIsNone(canonical_finding_identity(changed))
 
+    def test_identity_rejects_noncanonical_repository_paths(self):
+        valid = self.manifest()[0]
+        invalid_paths = (
+            "../outside.txt",
+            "folder/../outside.txt",
+            "folder//file.txt",
+            "./file.txt",
+            "C:/outside.txt",
+            r"folder\outside.txt",
+            "folder/line\nfeed.txt",
+            "x" * 513,
+        )
+        for path in invalid_paths:
+            with self.subTest(path=repr(path)):
+                changed = copy.deepcopy(valid)
+                changed["File"] = path
+                self.assertIsNone(canonical_finding_identity(changed))
+
+    def test_identity_rejects_noncanonical_rule_ids(self):
+        valid = self.manifest()[0]
+        for rule in ("", "rule with spaces", "rule\nname", "x" * 129):
+            with self.subTest(rule=repr(rule)):
+                changed = copy.deepcopy(valid)
+                changed["RuleID"] = rule
+                self.assertIsNone(canonical_finding_identity(changed))
+
     def test_identity_rejects_reverse_or_empty_ranges(self):
         valid = self.manifest()[0]
         changed = copy.deepcopy(valid)

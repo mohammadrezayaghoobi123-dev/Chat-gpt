@@ -112,7 +112,7 @@ function hasExpectedRegistryClaimIntentNoReplaceTrigger(sql) {
     "(existing.tenant_id = new.tenant_id and existing.project_id = new.project_id and " +
     "existing.task_id = new.task_id and existing.environment = new.environment and " +
     "existing.operation_type = new.operation_type and existing.operation_id = new.operation_id and " +
-    "existing.outbox_id = new.outbox_id and existing.attempt_number = new.attempt_number)) " +
+    "existing.outbox_id = new.outbox_id and existing.attempt_number = new.attempt_number) ) " +
     "and ( existing.claim_request_id is not new.claim_request_id or " +
     "existing.tenant_id is not new.tenant_id or existing.project_id is not new.project_id or " +
     "existing.task_id is not new.task_id or existing.environment is not new.environment or " +

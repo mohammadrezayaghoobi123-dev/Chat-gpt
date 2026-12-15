@@ -293,3 +293,57 @@ export async function createTaskWithAdmission(instance, options = {}) {
     Date.now = originalDateNow;
   }
 }
+
+
+// Test-only downstream fixture: model the state after an external authoritative
+// Artifact Verifier has accepted the immutable artifact set. This does not call
+// or weaken the production transition path; the dedicated negative test must
+// continue proving that RUNNING -> VERIFYING is rejected without that verifier.
+export function seedVerifyingTaskForReviewTest(instance, {
+  taskId, tenantId, projectId, workerId, now,
+} = {}) {
+  const sql = instance.ctx.storage.sql;
+  return instance.ctx.storage.transactionSync(() => {
+    const row = sql.exec(
+      "SELECT * FROM orchestrator_tasks WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
+      taskId, tenantId, projectId,
+    ).toArray()[0];
+    if (!row) throw new Error("Review fixture Task was not found.");
+    const current = JSON.parse(row.task_json);
+    if (row.state !== "RUNNING" || current.state !== "RUNNING" ||
+        current.taskId !== taskId || current.tenantId !== tenantId ||
+        current.projectId !== projectId || current.executorId !== workerId) {
+      throw new Error("Review fixture may seed VERIFYING only from the exact RUNNING Task scope.");
+    }
+    const next = {
+      ...current,
+      state: "VERIFYING",
+      version: row.version + 1,
+      updatedAt: now,
+      lastTransition: {
+        from: "RUNNING",
+        to: "VERIFYING",
+        actorId: workerId,
+        evidence: { fixture: "post-authoritative-verifier" },
+        occurredAt: now,
+      },
+    };
+    sql.exec(
+      "UPDATE orchestrator_tasks SET state = ?, version = ?, task_json = ?, updated_at = ? " +
+        "WHERE task_id = ? AND tenant_id = ? AND project_id = ? AND version = ? AND state = 'RUNNING'",
+      next.state, next.version, JSON.stringify(next), now,
+      taskId, tenantId, projectId, row.version,
+    );
+    const persisted = sql.exec(
+      "SELECT state, version, task_json, updated_at FROM orchestrator_tasks " +
+        "WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
+      taskId, tenantId, projectId,
+    ).toArray()[0];
+    if (!persisted || persisted.state !== "VERIFYING" ||
+        persisted.version !== next.version || persisted.updated_at !== now ||
+        persisted.task_json !== JSON.stringify(next)) {
+      throw new Error("Review fixture VERIFYING state failed exact read-back.");
+    }
+    return next;
+  });
+}

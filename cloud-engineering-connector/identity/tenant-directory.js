@@ -2095,6 +2095,7 @@ export class TenantDirectory extends DurableObject {
       "tenant_directory_registry_permit_jtis",
       "tenant_directory_registry_operation_scope_locks",
       "tenant_directory_registry_operation_claim_events",
+      "tenant_directory_registry_claim_migration_evidence",
     ];
     const registryOperationTriggers = [
       "tenant_directory_registry_operations_no_update",
@@ -2121,18 +2122,18 @@ export class TenantDirectory extends DurableObject {
       "tenant_directory_registry_operation_claim_events_no_delete",
       "tenant_directory_registry_operation_claim_events_no_replace",
       "tenant_directory_registry_operation_claim_events_insert_guard",
+      "tenant_directory_registry_claim_migration_evidence_no_update",
+      "tenant_directory_registry_claim_migration_evidence_no_delete",
+      "tenant_directory_registry_claim_migration_evidence_no_replace",
     ];
-    const registryOperationStorageIntegrity =
-      sql.exec("PRAGMA table_info(tenant_directory_registry_operation_outbox)").toArray().some(column => column.name === "claim_request_id") &&
-      sql.exec("PRAGMA table_info(tenant_directory_registry_operation_outbox)").toArray().some(column => column.name === "claim_principal") &&
-      sql.exec("PRAGMA table_info(tenant_directory_registry_operation_claim_events)").toArray().some(column => column.name === "request_digest") &&
-      Number(sql.exec("SELECT COUNT(*) AS count FROM tenant_directory_registry_operation_claim_events WHERE request_digest IS NULL OR length(request_digest)<>64 OR request_digest GLOB '*[^0-9a-f]*'").one().count) === 0 &&
+    const registryClaimSchemaV15Integrity = isTenantDirectoryRegistryClaimSchemaV15Ready(sql);
+    const registryOperationStorageIntegrity = registryClaimSchemaV15Integrity &&
       registryOperationTables.every(name =>
         sql.exec("SELECT 1 AS present FROM sqlite_master WHERE type='table' AND name=?", name).toArray().length === 1) &&
       registryOperationTriggers.every(name =>
         sql.exec("SELECT 1 AS present FROM sqlite_master WHERE type='trigger' AND name=?", name).toArray().length === 1);
     return {
-      ok: Number(row.version) === 14 && Boolean(reservationTable) && Boolean(signingKeyTable) &&
+      ok: Number(row.version) === 15 && Boolean(reservationTable) && Boolean(signingKeyTable) &&
         Boolean(rotationTable) && verifyGraceColumn && Boolean(rewrapTable) &&
         Boolean(emergencyTable) && membershipRevocationIntegrity &&
         membershipRevocationFinalizationIntegrity && leaseRenewalReservationIntegrity &&

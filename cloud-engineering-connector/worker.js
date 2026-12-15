@@ -220,6 +220,32 @@ const TENANT_CONTROL_DEFAULT_LIMIT = 20;
 function tenantControlError(error,status=400,headers={}){return json({error},status,headers)}
 function tenantRevocationConflict(error){return new Set(["TENANT_DIRECTORY_VERSION_CONFLICT","TENANT_DIRECTORY_TRANSITION_ID_CONFLICT","TENANT_DIRECTORY_REVOCATION_PENDING","TENANT_DIRECTORY_REVOCATION_RECONCILIATION_REQUIRED"]).has(error?.code)}
 function validTenantControlCursor(value){return value===null||(value!==undefined&&value!==null&&typeof value==="object"&&!Array.isArray(value)&&Object.keys(value).sort((left,right)=>left.localeCompare(right,"en")).join(",")==="createdAt,transitionId"&&Number.isSafeInteger(value.createdAt)&&value.createdAt>=1&&typeof value.transitionId==="string"&&/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(value.transitionId))}
+function validTenantDirectoryReconciliation(value,limit){
+ if(!value||typeof value!=="object"||Array.isArray(value)||
+    Object.keys(value).sort().join(",")!=="examined,failed,finalized,hasMore,nextCursor,pending,results")return false;
+ const {examined,finalized,pending,failed,hasMore,nextCursor,results}=value;
+ if([examined,finalized,pending,failed].some(count=>!Number.isSafeInteger(count)||count<0)||
+    examined>limit||finalized+pending+failed!==examined||
+    typeof hasMore!=="boolean"||!Array.isArray(results)||results.length!==examined)return false;
+ const counts={FINALIZED:0,PENDING:0,FAILED:0};
+ const seen=new Set();
+ for(const result of results){
+  if(!result||typeof result!=="object"||Array.isArray(result)||
+     Object.keys(result).sort().join(",")!=="reason,status,transitionId"||
+     typeof result.transitionId!=="string"||
+     !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(result.transitionId)||
+     seen.has(result.transitionId)||
+     !Object.prototype.hasOwnProperty.call(counts,result.status)||
+     (result.reason!==null&&(typeof result.reason!=="string"||result.reason.length<1||
+       result.reason.length>128||/[\\u0000-\\u001f\\u007f]/.test(result.reason))))return false;
+  seen.add(result.transitionId);
+  counts[result.status]+=1;
+ }
+ if(counts.FINALIZED!==finalized||counts.PENDING!==pending||counts.FAILED!==failed)return false;
+ if(hasMore)return examined===limit&&nextCursor!==null&&validTenantControlCursor(nextCursor)&&
+   nextCursor.transitionId===results.at(-1)?.transitionId;
+ return nextCursor===null;
+}
 function tenantControlScope(env,tenantId){
  let allowed;
  try{allowed=JSON.parse(env.TENANT_DIRECTORY_CONTROL_TENANTS||"")}catch{return null}
@@ -261,6 +287,8 @@ async function handleTenantDirectoryControl(request,env){
   try{directory=createTenantDirectoryAdapters(directoryBinding,tenantId).provisioningStore}catch{return tenantControlError("tenant_directory_unavailable",503)}
   try{
    const reconciliation=await directory.reconcileMembershipRevocations({tenantId,limit,after:body.after??null});
+   if(!validTenantDirectoryReconciliation(reconciliation,limit))
+    return json({accepted:true,tenantId,reconciliation:{status:"unknown"}},202);
    return json({accepted:true,tenantId,reconciliation},reconciliation.failed>0||reconciliation.pending>0||reconciliation.hasMore?202:200);
   }catch{return tenantControlError("tenant_directory_reconciliation_failed",502)}
  }
@@ -326,6 +354,9 @@ async function handleTenantDirectoryControl(request,env){
     transitionId:body.transitionId,
    },ledger:{applied:true,replay:projection.replay===true,transitionId:projection.transitionId},
    reconciliation:{status:"unknown"}},202);
+  }
+  if(!validTenantDirectoryReconciliation(reconciliation,TENANT_CONTROL_DEFAULT_LIMIT)){
+   return json({accepted:true,tenantId,revocation:{pending:true,replay:revocation.replay===true,principalId:body.principalId,transitionId:body.transitionId},ledger:{applied:true,replay:projection.replay===true,transitionId:projection.transitionId},reconciliation:{status:"unknown"}},202);
   }
   return json({accepted:true,tenantId,revocation:{
    pending:revocation.pending,replay:revocation.replay,principalId:revocation.principalId,

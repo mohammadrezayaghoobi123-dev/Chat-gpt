@@ -1327,4 +1327,90 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
     });
   });
 
+
+  it("fails closed on RUNNING to VERIFYING without a Ledger-owned Artifact Verifier receipt", async () => {
+    const fixture = await makeAdmissionFixture({ suffix: "artifact-verification-gate-" + crypto.randomUUID() });
+    const ledger = ledgerFor("artifact-verification-gate-" + crypto.randomUUID());
+    await runInDurableObject(ledger, async instance => {
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
+      const created = await createTask(instance, fixture);
+      expect(created.created).toBe(true);
+
+      const sql = instance.ctx.storage.sql;
+      const workerId = fixture.task.executorId;
+      const leaseUntil = Math.max(Date.now(), fixture.task.updatedAt + 1) + 60_000;
+      let now = leaseUntil - 60_000;
+      sql.exec(
+        "INSERT INTO orchestrator_execution_leases (task_id, worker_id, lease_generation, lease_until, updated_at, tenant_id, project_id) " +
+        "VALUES (?, ?, 1, ?, ?, ?, ?)",
+        fixture.task.taskId, workerId, leaseUntil, now, fixture.task.tenantId, fixture.task.projectId,
+      );
+      const assertion = operation => createAgentWorkerAssertion(WORKER_KEYS, "test", {
+        subject: workerId,
+        operation,
+        tenantId: fixture.task.tenantId,
+        projectId: fixture.task.projectId,
+        taskId: fixture.task.taskId,
+        nowMs: now,
+      });
+      const actor = { id: workerId, role: "agent", authenticated: true, identityVerified: true };
+      const started = await instance.transitionTask({
+        taskId: fixture.task.taskId,
+        tenantId: fixture.task.tenantId,
+        projectId: fixture.task.projectId,
+        expectedVersion: 1,
+        expectedState: "SCHEDULED",
+        nextState: "RUNNING",
+        actor,
+        evidence: {},
+        now,
+        workerId,
+        workerAssertion: await assertion("transitionTask"),
+        leaseGeneration: 1,
+      });
+      expect(started).toMatchObject({ updated: true, task: { state: "RUNNING", version: 2 } });
+
+      const outboxBefore = sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_outbox_events WHERE task_id=? AND tenant_id=? AND project_id=?",
+        fixture.task.taskId, fixture.task.tenantId, fixture.task.projectId,
+      ).one().count;
+      now += 1;
+      const rejected = await instance.transitionTask({
+        taskId: fixture.task.taskId,
+        tenantId: fixture.task.tenantId,
+        projectId: fixture.task.projectId,
+        expectedVersion: 2,
+        expectedState: "RUNNING",
+        nextState: "VERIFYING",
+        actor,
+        evidence: { evidenceDigest: "a".repeat(64) },
+        now,
+        workerId,
+        workerAssertion: await assertion("transitionTask"),
+        leaseGeneration: 1,
+      });
+      expect(rejected).toEqual({
+        updated: false,
+        reason: "ARTIFACT_VERIFICATION_UNAVAILABLE",
+      });
+      expect(sql.exec(
+        "SELECT state, version FROM orchestrator_tasks WHERE task_id=? AND tenant_id=? AND project_id=?",
+        fixture.task.taskId, fixture.task.tenantId, fixture.task.projectId,
+      ).one()).toEqual({ state: "RUNNING", version: 2 });
+      expect(sql.exec(
+        "SELECT worker_id, lease_generation, lease_until FROM orchestrator_execution_leases WHERE task_id=? AND tenant_id=? AND project_id=?",
+        fixture.task.taskId, fixture.task.tenantId, fixture.task.projectId,
+      ).one()).toEqual({
+        worker_id: workerId,
+        lease_generation: 1,
+        lease_until: leaseUntil,
+      });
+      expect(sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_outbox_events WHERE task_id=? AND tenant_id=? AND project_id=?",
+        fixture.task.taskId, fixture.task.tenantId, fixture.task.projectId,
+      ).one().count).toBe(outboxBefore);
+    });
+  });
+
 });

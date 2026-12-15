@@ -163,6 +163,8 @@ function createHarness({ monitorUnavailable = false, supersedeAfterWitness = fal
       this.state.pending = {
         requestId: input.requestId,
         requestDigest: input.requestDigest,
+        expectedHead: structuredClone(input.expectedHead),
+        expectedCheckpointProofDigest: input.expectedCheckpointProofDigest,
         event,
         receipt: { status: "PENDING", event },
       };
@@ -209,20 +211,43 @@ function createHarness({ monitorUnavailable = false, supersedeAfterWitness = fal
     constructor(store) {
       this.store = store;
       this.unavailable = monitorUnavailable;
+      this.head = structuredClone(store.state.head);
+      this.proofDigest = store.state.checkpointProofDigest;
     }
     async readCheckpoint() {
       return {
-        head: structuredClone(this.store.state.head),
-        proofDigest: this.store.state.checkpointProofDigest,
+        head: structuredClone(this.head),
+        proofDigest: this.proofDigest,
       };
     }
     async publish({ event }) {
       if (this.unavailable) throw new Error("monitor quorum unavailable");
-      return {
+      const proof = {
         sequence: event.sequence,
         eventDigest: event.eventDigest,
         proofDigest: "f".repeat(64),
       };
+      this.head = {
+        ...event.partition,
+        version: event.version,
+        payloadDigest: event.payloadDigest,
+        sequence: event.sequence,
+        predecessorEventDigest: event.predecessorEventDigest,
+        eventDigest: event.eventDigest,
+      };
+      this.proofDigest = proof.proofDigest;
+      if (this.store.supersedeAfterWitness) {
+        this.head = {
+          ...PARTITION,
+          version: this.head.version + 1,
+          payloadDigest: "9".repeat(64),
+          sequence: this.head.sequence + 1,
+          predecessorEventDigest: this.head.eventDigest,
+          eventDigest: "f".repeat(64),
+        };
+        this.proofDigest = "9".repeat(64);
+      }
+      return proof;
     }
     async verify({ event, proof }) {
       return proof.eventDigest === event.eventDigest &&
@@ -231,7 +256,8 @@ function createHarness({ monitorUnavailable = false, supersedeAfterWitness = fal
     }
     async verifyCheckpoint({ head, checkpoint }) {
       return canonicalJson(checkpoint.head) === canonicalJson(head) &&
-        checkpoint.proofDigest === this.store.state.checkpointProofDigest;
+        checkpoint.proofDigest === this.proofDigest &&
+        canonicalJson(head) === canonicalJson(this.head);
     }
   }
   const store = new MemoryStore();

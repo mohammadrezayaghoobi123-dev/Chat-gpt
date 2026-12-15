@@ -102,7 +102,7 @@ function hasExpectedRegistryClaimIntentNoReplaceTrigger(sql) {
     "SELECT sql FROM sqlite_master WHERE type='trigger' AND name='orchestrator_registry_claim_attempts_no_replace'",
   ).toArray()[0];
   const actual = typeof row?.sql === "string"
-    ? row.sql.replace(/\\s+/g, " ").trim().toLowerCase()
+    ? row.sql.replace(/\s+/g, " ").trim().toLowerCase()
     : "";
   const expected =
     "create trigger orchestrator_registry_claim_attempts_no_replace " +

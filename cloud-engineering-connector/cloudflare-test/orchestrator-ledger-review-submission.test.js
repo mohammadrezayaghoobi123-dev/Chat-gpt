@@ -3,7 +3,7 @@ import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { canonicalJson, sha256Canonical } from "../orchestrator-protocol.js";
 import { createAgentWorkerAssertion } from "../orchestrator-worker-identity.js";
-import { createTaskWithAdmission } from "./task-admission-test-helper.js";
+import { createTaskWithAdmission, seedVerifyingTaskForReviewTest } from "./task-admission-test-helper.js";
 
 const KEY_SET = JSON.stringify({ test: "a".repeat(64) });
 const TENANT_ID = "tenant-review-submit";
@@ -99,19 +99,18 @@ async function createReviewContext(instance, suffix) {
   });
   expect(execution.claimed).toBe(true);
 
-  let current = execution.task;
-  for (const [index, nextState] of ["RUNNING", "VERIFYING"].entries()) {
-    const changed = await instance.transitionTask({
-      taskId, tenantId: TENANT_ID, projectId: PROJECT_ID,
-      expectedVersion: current.version, expectedState: current.state, nextState,
-      actor: { id: WORKER_ID, role: "agent", authenticated: true, identityVerified: true },
-      evidence: {}, now: now + index + 2, workerId: WORKER_ID,
-      workerAssertion: await workerAssertion("transitionTask", taskId, now + index + 2),
-      leaseGeneration: execution.leaseGeneration,
-    });
-    expect(changed.updated).toBe(true);
-    current = changed.task;
-  }
+  const running = await instance.transitionTask({
+    taskId, tenantId: TENANT_ID, projectId: PROJECT_ID,
+    expectedVersion: execution.task.version, expectedState: execution.task.state, nextState: "RUNNING",
+    actor: { id: WORKER_ID, role: "agent", authenticated: true, identityVerified: true },
+    evidence: {}, now: now + 2, workerId: WORKER_ID,
+    workerAssertion: await workerAssertion("transitionTask", taskId, now + 2),
+    leaseGeneration: execution.leaseGeneration,
+  });
+  expect(running.updated).toBe(true);
+  const current = seedVerifyingTaskForReviewTest(instance, {
+    taskId, tenantId: TENANT_ID, projectId: PROJECT_ID, workerId: WORKER_ID, now: now + 3,
+  });
 
   const started = await instance.beginCompletionReview({
     taskId, tenantId: TENANT_ID, projectId: PROJECT_ID,

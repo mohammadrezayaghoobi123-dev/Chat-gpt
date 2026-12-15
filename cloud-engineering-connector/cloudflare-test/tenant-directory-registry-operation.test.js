@@ -611,10 +611,20 @@ describe("TenantDirectory Registry Outbox service-owned claim contract", () => {
       leaseUntil: first.leaseUntil, deliveryState: "LEASED",
     });
     const row = await runInDurableObject(stub, instance => instance.ctx.storage.sql.exec(
-      "SELECT delivery_state, claim_generation, attempt_count, claim_request_id, claim_principal, lease_until, " +
+      "SELECT delivery_state, claim_generation, attempt_count, claim_request_id, claim_principal, claim_request_digest, claim_assertion_jti, lease_until, " +
       "(SELECT COUNT(*) FROM tenant_directory_registry_operation_claim_events WHERE outbox_id=?) AS claim_events, " +
-      "(SELECT request_digest FROM tenant_directory_registry_operation_claim_events WHERE outbox_id=? ORDER BY claim_generation DESC LIMIT 1) AS claim_event_digest " +
+      "(SELECT request_digest FROM tenant_directory_registry_operation_claim_events WHERE outbox_id=? ORDER BY claim_generation DESC LIMIT 1) AS claim_event_digest, " +
+      "(SELECT claim_request_digest FROM tenant_directory_registry_operation_claim_events WHERE outbox_id=? ORDER BY claim_generation DESC LIMIT 1) AS event_claim_request_digest, " +
+      "(SELECT claim_assertion_jti FROM tenant_directory_registry_operation_claim_events WHERE outbox_id=? ORDER BY claim_generation DESC LIMIT 1) AS event_claim_assertion_jti, " +
+      "(SELECT provenance_status FROM tenant_directory_registry_operation_claim_events WHERE outbox_id=? ORDER BY claim_generation DESC LIMIT 1) AS claim_event_provenance_status, " +
+      "(SELECT project_id FROM tenant_directory_registry_operation_claim_events WHERE outbox_id=? ORDER BY claim_generation DESC LIMIT 1) AS claim_event_project_id, " +
+      "(SELECT task_id FROM tenant_directory_registry_operation_claim_events WHERE outbox_id=? ORDER BY claim_generation DESC LIMIT 1) AS claim_event_task_id " +
       "FROM tenant_directory_registry_operation_outbox WHERE outbox_id=?",
+      input.outboxId,
+      input.outboxId,
+      input.outboxId,
+      input.outboxId,
+      input.outboxId,
       input.outboxId,
       input.outboxId,
       input.outboxId,
@@ -624,6 +634,20 @@ describe("TenantDirectory Registry Outbox service-owned claim contract", () => {
       claim_request_id: input.claimRequestId, claim_principal: "orchestrator-ledger", lease_until: first.leaseUntil,
       claim_events: 1,
       claim_event_digest: prepared.requestDigest,
+      claim_event_provenance_status: "VERIFIED",
+      claim_event_project_id: prepared.projectId,
+      claim_event_task_id: prepared.taskId,
+    });
+    expect(row.claim_request_digest).toMatch(/^[a-f0-9]{64}$/);
+    expect(row.claim_assertion_jti).toMatch(/^jti-[A-Za-z0-9_-]+$/);
+    expect(row.event_claim_request_digest).toBe(row.claim_request_digest);
+    expect(row.event_claim_assertion_jti).toBe(row.claim_assertion_jti);
+    await runInDurableObject(stub, instance => {
+      expect(() => instance.ctx.storage.sql.exec(
+        "UPDATE tenant_directory_registry_operation_outbox SET delivery_state='UNKNOWN', lease_until=NULL, " +
+        "next_attempt_at=next_attempt_at+1, updated_at=updated_at+1 WHERE outbox_id=?",
+        input.outboxId,
+      )).toThrow();
     });
   });
 
@@ -647,7 +671,7 @@ describe("TenantDirectory Registry Outbox service-owned claim contract", () => {
     expect(row).toMatchObject({ claim_request_id: firstInput.claimRequestId, claim_generation: 1, attempt_count: 1 });
   });
 
-  it("reclaims only an expired lease and advances the generation fence exactly once", async () => {
+  it("moves an expired lease to UNKNOWN and never reclaims without authoritative reconciliation", async () => {
     const tenantId = "tenant-registry-outbox-reclaim";
     const { stub, keyPair } = await prepareDirectory(tenantId);
     const prepared = await makeRegistryPermit({ keyPair, tenantId });
@@ -672,20 +696,25 @@ describe("TenantDirectory Registry Outbox service-owned claim contract", () => {
       finally { Date.now = originalNow; }
     });
     expect(second).toMatchObject({
-      claimed: true, replay: false, claimRequestId: secondInput.claimRequestId,
-      claimPrincipal: "orchestrator-ledger", claimGeneration: 2, deliveryState: "LEASED",
+      claimed: false,
+      reason: "REGISTRY_OUTBOX_LEASE_EXPIRED_REQUIRES_RECONCILIATION",
+      claimGeneration: 1,
     });
-    expect(second.leaseUntil).toBeGreaterThan(reclaimNow);
     const row = await runInDurableObject(stub, instance => instance.ctx.storage.sql.exec(
-      "SELECT claim_request_id, claim_principal, claim_generation, attempt_count, lease_until FROM tenant_directory_registry_operation_outbox WHERE outbox_id=?",
+      "SELECT delivery_state, claim_request_id, claim_principal, claim_generation, attempt_count, lease_until, last_error_code FROM tenant_directory_registry_operation_outbox WHERE outbox_id=?",
       secondInput.outboxId,
     ).toArray()[0]);
     expect(row).toMatchObject({
-      claim_request_id: secondInput.claimRequestId, claim_principal: "orchestrator-ledger",
-      claim_generation: 2, attempt_count: 2, lease_until: second.leaseUntil,
+      delivery_state: "UNKNOWN",
+      claim_request_id: firstInput.claimRequestId,
+      claim_principal: "orchestrator-ledger",
+      claim_generation: 1,
+      attempt_count: 1,
+      lease_until: null,
+      last_error_code: "CLAIM_LEASE_EXPIRED_REQUIRES_RECONCILIATION",
     });
 
-    const staleNow = second.leaseUntil + 1;
+    const staleNow = first.leaseUntil + 2;
     const staleReplay = await runInDurableObject(stub, async instance => {
       const originalNow = Date.now; Date.now = () => staleNow;
       try { return await instance.claimRegistryOperationOutbox(firstInput); }
@@ -694,7 +723,7 @@ describe("TenantDirectory Registry Outbox service-owned claim contract", () => {
     expect(staleReplay).toMatchObject({
       claimed: false,
       reason: "REGISTRY_OUTBOX_CLAIM_REQUEST_REUSED",
-      claimGeneration: 2,
+      claimGeneration: 1,
     });
     const finalState = await runInDurableObject(stub, instance => ({
       row: instance.ctx.storage.sql.exec(
@@ -702,16 +731,153 @@ describe("TenantDirectory Registry Outbox service-owned claim contract", () => {
         secondInput.outboxId,
       ).toArray()[0],
       events: instance.ctx.storage.sql.exec(
-        "SELECT claim_generation, claim_request_id, request_digest FROM tenant_directory_registry_operation_claim_events WHERE outbox_id=? ORDER BY claim_generation",
+        "SELECT claim_generation, claim_request_id, request_digest, provenance_status FROM tenant_directory_registry_operation_claim_events WHERE outbox_id=? ORDER BY claim_generation",
         secondInput.outboxId,
       ).toArray(),
     }));
     expect(finalState.row).toMatchObject({
-      claim_request_id: secondInput.claimRequestId, claim_generation: 2, attempt_count: 2,
+      claim_request_id: firstInput.claimRequestId, claim_generation: 1, attempt_count: 1,
     });
-    expect(finalState.events).toHaveLength(2);
-    expect(finalState.events.map(event => Number(event.claim_generation))).toEqual([1, 2]);
-    expect(finalState.events.every(event => event.request_digest === prepared.requestDigest)).toBe(true);
+    expect(finalState.events).toHaveLength(1);
+    expect(Number(finalState.events[0].claim_generation)).toBe(1);
+    expect(finalState.events[0].request_digest).toBe(prepared.requestDigest);
+    expect(finalState.events[0].provenance_status).toBe("VERIFIED");
+  });
+
+  it("fails readiness closed when a LEASED outbox row loses its matching verified claim event", async () => {
+    const tenantId = "tenant-registry-v15-missing-claim-event";
+    const { stub, keyPair } = await prepareDirectory(tenantId);
+    const prepared = await makeRegistryPermit({ keyPair, tenantId });
+    const accepted = await stub.acceptRegistryOperation({
+      permit: prepared.permit,
+      operationPayload: prepared.operationPayload,
+    });
+    const claimInput = await makeRegistryOutboxClaim(prepared, {
+      outboxId: accepted.outboxId,
+      claimRequestId: "claim-request-v15-event-loss",
+      leaseMs: 30_000,
+    });
+    const claimed = await stub.claimRegistryOperationOutbox(claimInput);
+    expect(claimed).toMatchObject({ claimed: true, claimGeneration: 1 });
+    const ping = await runInDurableObject(stub, instance => {
+      const sql = instance.ctx.storage.sql;
+      sql.exec("DROP TRIGGER tenant_directory_registry_operation_claim_events_no_delete");
+      sql.exec(
+        "DELETE FROM tenant_directory_registry_operation_claim_events WHERE outbox_id=?",
+        accepted.outboxId,
+      );
+      return instance.ping();
+    });
+    expect(ping).toMatchObject({ ok: false, schemaVersion: 15 });
+  });
+
+  it("quarantines a PR #631 v14 active lease and preserves its complete source evidence", async () => {
+    const tenantId = "tenant-registry-v15-legacy-lease-quarantine";
+    const { stub, keyPair } = await prepareDirectory(tenantId);
+    const prepared = await makeRegistryPermit({ keyPair, tenantId });
+    const accepted = await stub.acceptRegistryOperation({
+      permit: prepared.permit,
+      operationPayload: prepared.operationPayload,
+    });
+    const claimInput = await makeRegistryOutboxClaim(prepared, {
+      outboxId: accepted.outboxId,
+      claimRequestId: "claim-request-v14-631-legacy",
+      leaseMs: 30_000,
+    });
+    const originalClaim = await stub.claimRegistryOperationOutbox(claimInput);
+    expect(originalClaim).toMatchObject({ claimed: true, claimGeneration: 1 });
+    const source = await runInDurableObject(stub, instance => {
+      const sql = instance.ctx.storage.sql;
+      const outbox = sql.exec(
+        "SELECT claim_request_id, claim_request_digest, claim_assertion_jti, claim_principal, lease_until " +
+        "FROM tenant_directory_registry_operation_outbox WHERE outbox_id=?",
+        accepted.outboxId,
+      ).one();
+      for (const name of [
+        "tenant_directory_registry_claim_migration_evidence_no_update",
+        "tenant_directory_registry_claim_migration_evidence_no_delete",
+        "tenant_directory_registry_claim_migration_evidence_no_replace",
+        "tenant_directory_registry_operation_claim_events_no_update",
+        "tenant_directory_registry_operation_claim_events_no_delete",
+        "tenant_directory_registry_operation_claim_events_no_replace",
+        "tenant_directory_registry_operation_claim_events_insert_guard",
+      ]) sql.exec("DROP TRIGGER IF EXISTS " + name);
+      sql.exec("DROP INDEX tenant_directory_registry_claim_events_by_jti");
+      sql.exec("DROP TABLE tenant_directory_registry_claim_migration_evidence");
+      sql.exec("DROP TABLE tenant_directory_registry_operation_claim_events");
+      sql.exec("DROP TRIGGER tenant_directory_registry_operation_outbox_update_guard");
+      sql.exec("ALTER TABLE tenant_directory_registry_operation_outbox DROP COLUMN claim_principal");
+      sql.exec(
+        "CREATE TRIGGER tenant_directory_registry_operation_outbox_update_guard " +
+        "BEFORE UPDATE ON tenant_directory_registry_operation_outbox " +
+        "WHEN OLD.outbox_id<>NEW.outbox_id OR OLD.operation_id<>NEW.operation_id OR " +
+        "OLD.attempt_number<>NEW.attempt_number OR OLD.tenant_id<>NEW.tenant_id OR " +
+        "OLD.environment<>NEW.environment OR OLD.created_at<>NEW.created_at OR " +
+        "OLD.next_attempt_at<>NEW.next_attempt_at OR NEW.claim_generation<OLD.claim_generation OR " +
+        "NEW.attempt_count<OLD.attempt_count OR NEW.updated_at<OLD.updated_at OR NOT (" +
+        "(OLD.delivery_state='READY' AND NEW.delivery_state='LEASED' AND " +
+        "NEW.claim_generation=OLD.claim_generation+1 AND NEW.attempt_count=OLD.attempt_count+1 AND " +
+        "OLD.lease_until IS NULL AND OLD.claim_request_id IS NULL AND OLD.claim_request_digest IS NULL AND " +
+        "OLD.claim_assertion_jti IS NULL AND NEW.claim_request_id IS NOT NULL AND " +
+        "NEW.claim_request_digest IS NOT NULL AND NEW.claim_assertion_jti IS NOT NULL AND NEW.lease_until IS NOT NULL AND " +
+        "NEW.lease_until>NEW.updated_at) OR " +
+        "(OLD.delivery_state='LEASED' AND NEW.delivery_state IN ('ACKNOWLEDGED','UNKNOWN','OPERATOR_HOLD') AND " +
+        "NEW.claim_generation=OLD.claim_generation AND NEW.attempt_count=OLD.attempt_count AND " +
+        "NEW.claim_request_id=OLD.claim_request_id AND NEW.claim_request_digest=OLD.claim_request_digest AND " +
+        "NEW.claim_assertion_jti=OLD.claim_assertion_jti AND NEW.lease_until IS NULL)) " +
+        "BEGIN SELECT RAISE(ABORT, 'TENANT_DIRECTORY_REGISTRY_OUTBOX_TRANSITION_INVALID'); END",
+      );
+      sql.exec("DROP TRIGGER IF EXISTS tenant_directory_schema_migrations_no_delete");
+      sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version=15");
+      sql.exec(
+        "CREATE TRIGGER tenant_directory_schema_migrations_no_delete BEFORE DELETE ON tenant_directory_schema_migrations " +
+        "BEGIN SELECT RAISE(ABORT, 'tenant directory schema migrations are append-only'); END",
+      );
+      instance.ensureSchema();
+      return outbox;
+    });
+    const migrated = await runInDurableObject(stub, instance => ({
+      ping: instance.ping(),
+      outbox: instance.ctx.storage.sql.exec(
+        "SELECT delivery_state, claim_request_id, claim_request_digest, claim_assertion_jti, claim_principal, " +
+        "claim_generation, attempt_count, lease_until, last_error_code " +
+        "FROM tenant_directory_registry_operation_outbox WHERE outbox_id=?",
+        accepted.outboxId,
+      ).one(),
+      evidence: instance.ctx.storage.sql.exec(
+        "SELECT source_shape, source_delivery_state, source_claim_request_id, source_claim_request_digest, " +
+        "source_claim_assertion_jti, source_claim_principal, source_lease_until, source_operation_event_id " +
+        "FROM tenant_directory_registry_claim_migration_evidence WHERE outbox_id=? AND claim_generation=1",
+        accepted.outboxId,
+      ).one(),
+      claimEvents: Number(instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM tenant_directory_registry_operation_claim_events WHERE outbox_id=?",
+        accepted.outboxId,
+      ).one().count),
+    }));
+    expect(migrated.ping).toMatchObject({ ok: true, schemaVersion: 15 });
+    expect(migrated.outbox).toMatchObject({
+      delivery_state: "OPERATOR_HOLD",
+      claim_request_id: claimInput.claimRequestId,
+      claim_request_digest: source.claim_request_digest,
+      claim_assertion_jti: source.claim_assertion_jti,
+      claim_principal: null,
+      claim_generation: 1,
+      attempt_count: 1,
+      lease_until: null,
+      last_error_code: "CLAIM_PROVENANCE_UNVERIFIED",
+    });
+    expect(migrated.evidence).toMatchObject({
+      source_shape: "V14_631",
+      source_delivery_state: "LEASED",
+      source_claim_request_id: claimInput.claimRequestId,
+      source_claim_request_digest: source.claim_request_digest,
+      source_claim_assertion_jti: source.claim_assertion_jti,
+      source_claim_principal: null,
+      source_lease_until: originalClaim.leaseUntil,
+    });
+    expect(migrated.evidence.source_operation_event_id).toBeTruthy();
+    expect(migrated.claimEvents).toBe(0);
   });
 
   it("fails closed on tenant, digest, operation, outbox, claim-request, and assertion substitution", async () => {

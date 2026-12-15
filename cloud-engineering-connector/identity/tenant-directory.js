@@ -5,6 +5,7 @@ import { canonicalJson, sha256Canonical } from "../orchestrator-protocol.js";
 import { createTenantDirectorySignerAssertion } from "./tenant-directory-signer-assertion.js";
 import { createMembershipRevocationTransitionAssertion } from "../orchestrator-authorization-transition.js";
 import { applyNullableUniqueColumnMigration } from "../sqlite-migration-helpers.js";
+import { migrateTenantDirectoryRegistryClaimSchemaV15, isTenantDirectoryRegistryClaimSchemaV15Ready } from "./tenant-directory-registry-claim-migration.js";
 
 const IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const SHA256 = /^[a-f0-9]{64}$/;
@@ -436,7 +437,7 @@ export class TenantDirectory extends DurableObject {
       "SELECT MAX(version) AS version FROM tenant_directory_schema_migrations"
     ).one();
     const schemaVersionBefore = Number(migrationRow.version ?? 0);
-    if (!Number.isSafeInteger(schemaVersionBefore) || schemaVersionBefore < 0 || schemaVersionBefore > 14) {
+    if (!Number.isSafeInteger(schemaVersionBefore) || schemaVersionBefore < 0 || schemaVersionBefore > 15) {
       throw fail("TENANT_DIRECTORY_SCHEMA_UNSUPPORTED", "Tenant Directory schema version is unsupported.");
     }
 
@@ -1304,32 +1305,6 @@ export class TenantDirectory extends DurableObject {
     ];
     if (schemaVersionBefore < 14) applyTenantDirectorySchemaMigration(this.ctx, 14, registryV14MigrationStatements);
 
-    const registryOutboxColumns = sql.exec(
-      "PRAGMA table_info(tenant_directory_registry_operation_outbox)"
-    ).toArray().map(column => column.name);
-    const registryClaimEventTable = sql.exec(
-      "SELECT name FROM sqlite_master WHERE type='table' AND name='tenant_directory_registry_operation_claim_events'"
-    ).toArray();
-    const registryClaimEventTriggers = sql.exec(
-      "SELECT name FROM sqlite_master WHERE type='trigger' AND name IN (" +
-      "'tenant_directory_registry_operation_claim_events_no_update'," +
-      "'tenant_directory_registry_operation_claim_events_no_delete'," +
-      "'tenant_directory_registry_operation_claim_events_no_replace','tenant_directory_registry_operation_claim_events_insert_guard')"
-    ).toArray();
-    const registryClaimEventColumns = sql.exec(
-      "PRAGMA table_info(tenant_directory_registry_operation_claim_events)"
-    ).toArray().map(column => column.name);
-    const invalidRegistryClaimEvents = Number(sql.exec(
-      "SELECT COUNT(*) AS count FROM tenant_directory_registry_operation_claim_events " +
-      "WHERE request_digest IS NULL OR length(request_digest)<>64 OR request_digest GLOB '*[^0-9a-f]*'"
-    ).one().count);
-    if (!registryOutboxColumns.includes("claim_request_id") ||
-        !registryOutboxColumns.includes("claim_principal") ||
-        !registryClaimEventColumns.includes("request_digest") || invalidRegistryClaimEvents !== 0 ||
-        registryClaimEventTable.length !== 1 || registryClaimEventTriggers.length !== 4) {
-      throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "Schema version 14 requires durable service claim identity and immutable claim events.");
-    }
-
     const registryOperationTables = [
       "tenant_directory_registry_operations",
       "tenant_directory_registry_operation_attempts",
@@ -1337,7 +1312,6 @@ export class TenantDirectory extends DurableObject {
       "tenant_directory_registry_operation_events",
       "tenant_directory_registry_permit_jtis",
       "tenant_directory_registry_operation_scope_locks",
-      "tenant_directory_registry_operation_claim_events",
     ];
     const registryOperationTriggers = [
       "tenant_directory_registry_operations_no_update",
@@ -1360,19 +1334,16 @@ export class TenantDirectory extends DurableObject {
       "tenant_directory_registry_operation_scope_locks_no_delete",
       "tenant_directory_registry_operation_scope_locks_no_replace",
       "tenant_directory_registry_operation_scope_locks_insert_guard",
-      "tenant_directory_registry_operation_claim_events_no_update",
-      "tenant_directory_registry_operation_claim_events_no_delete",
-      "tenant_directory_registry_operation_claim_events_no_replace",
-      "tenant_directory_registry_operation_claim_events_insert_guard",
     ];
     const registryTablesPresent = registryOperationTables.every(name =>
       sql.exec("SELECT 1 AS present FROM sqlite_master WHERE type='table' AND name=?", name).toArray().length === 1);
     const registryTriggersPresent = registryOperationTriggers.every(name =>
       sql.exec("SELECT 1 AS present FROM sqlite_master WHERE type='trigger' AND name=?", name).toArray().length === 1);
     if (!registryTablesPresent || !registryTriggersPresent) {
-      throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "Schema version 14 requires complete immutable Registry-operation claim storage.");
+      throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "TenantDirectory Registry operation base schema is incomplete.");
     }
 
+    migrateTenantDirectoryRegistryClaimSchemaV15(this.ctx);
   }
 
 
@@ -1813,9 +1784,24 @@ export class TenantDirectory extends DurableObject {
         verifiedAssertion.taskId !== initialRoot.task_id || verifiedAssertion.operationId !== operationId ||
         verifiedAssertion.outboxId !== outboxId || verifiedAssertion.attemptNumber !== input.attemptNumber ||
         verifiedAssertion.environment !== input.environment || verifiedAssertion.claimRequestId !== claimRequestId ||
-        verifiedAssertion.requestDigest !== input.requestDigest || verifiedAssertion.leaseMs !== input.leaseMs) {
+        verifiedAssertion.requestDigest !== input.requestDigest || verifiedAssertion.leaseMs !== input.leaseMs ||
+        typeof verifiedAssertion.jti !== "string" || !IDENTIFIER.test(verifiedAssertion.jti)) {
       throw fail("AUTHENTICATED_WORKER_REQUIRED", "Registry Outbox claim assertion principal is invalid.");
     }
+
+    const claimRequestDigest = await sha256Canonical({
+      attemptNumber: input.attemptNumber,
+      claimRequestId,
+      environment: input.environment,
+      leaseMs: input.leaseMs,
+      operationId,
+      outboxId,
+      principal: "orchestrator-ledger",
+      projectId: initialRoot.project_id,
+      requestDigest: input.requestDigest,
+      taskId: initialRoot.task_id,
+      tenantId,
+    });
 
     const leaseUntil = nowMs + input.leaseMs;
     if (!Number.isSafeInteger(leaseUntil) || leaseUntil <= nowMs) {
@@ -1843,11 +1829,23 @@ export class TenantDirectory extends DurableObject {
 
       if (currentOutbox.delivery_state === "LEASED" &&
           currentOutbox.claim_request_id === claimRequestId &&
+          currentOutbox.claim_request_digest !== claimRequestDigest) {
+        result = {
+          claimed: false, reason: "REGISTRY_OUTBOX_CLAIM_REQUEST_REUSED",
+          claimGeneration: Number(currentOutbox.claim_generation),
+        };
+        return;
+      }
+      if (currentOutbox.delivery_state === "LEASED" &&
+          currentOutbox.claim_request_id === claimRequestId &&
+          currentOutbox.claim_request_digest === claimRequestDigest &&
           currentOutbox.claim_principal === "orchestrator-ledger" &&
           Number(currentOutbox.lease_until) > nowMs) {
         result = {
           claimed: true, replay: true, tenantId, environment: input.environment,
-          operationId, outboxId, claimRequestId, claimPrincipal: "orchestrator-ledger",
+          operationId, outboxId, claimRequestId, claimRequestDigest,
+          claimAssertionJti: currentOutbox.claim_assertion_jti,
+          claimPrincipal: "orchestrator-ledger",
           claimGeneration: Number(currentOutbox.claim_generation),
           leaseUntil: Number(currentOutbox.lease_until), deliveryState: "LEASED",
         };
@@ -1862,16 +1860,28 @@ export class TenantDirectory extends DurableObject {
         return;
       }
       if (currentOutbox.delivery_state === "LEASED" &&
-          currentOutbox.claim_request_id === claimRequestId) {
+          currentOutbox.lease_until !== null && Number(currentOutbox.lease_until) <= nowMs) {
+        sql.exec(
+          "UPDATE tenant_directory_registry_operation_outbox SET delivery_state='UNKNOWN', lease_until=NULL, " +
+          "last_error_code='CLAIM_LEASE_EXPIRED_REQUIRES_RECONCILIATION', updated_at=MAX(updated_at, ?) " +
+          "WHERE outbox_id=? AND delivery_state='LEASED' AND lease_until IS NOT NULL AND lease_until<=?",
+          nowMs, outboxId, nowMs,
+        );
+        const expiredChanged = Number(sql.exec("SELECT changes() AS count").one().count);
+        if (expiredChanged !== 1) {
+          throw fail("TENANT_DIRECTORY_REGISTRY_OUTBOX_CLAIM_RACE", "Expired Registry Outbox lease changed before reconciliation hold was committed.");
+        }
         result = {
-          claimed: false, reason: "REGISTRY_OUTBOX_LEASE_EXPIRED",
+          claimed: false,
+          reason: "REGISTRY_OUTBOX_LEASE_EXPIRED_REQUIRES_RECONCILIATION",
           claimGeneration: Number(currentOutbox.claim_generation),
+          deliveryState: "UNKNOWN",
         };
         return;
       }
       const priorClaimRequest = sql.exec(
-        "SELECT claim_generation FROM tenant_directory_registry_operation_claim_events WHERE outbox_id=? AND claim_request_id=?",
-        outboxId, claimRequestId,
+        "SELECT outbox_id, claim_generation FROM tenant_directory_registry_operation_outbox WHERE tenant_id=? AND claim_request_id=?",
+        tenantId, claimRequestId,
       ).toArray()[0] ?? null;
       if (priorClaimRequest) {
         result = {
@@ -1885,9 +1895,7 @@ export class TenantDirectory extends DurableObject {
         return;
       }
       const isInitialClaim = currentOutbox.delivery_state === "READY";
-      const isExpiredReclaim = currentOutbox.delivery_state === "LEASED" &&
-        currentOutbox.lease_until !== null && Number(currentOutbox.lease_until) <= nowMs;
-      if (!isInitialClaim && !isExpiredReclaim) {
+      if (!isInitialClaim) {
         result = {
           claimed: false, reason: "REGISTRY_OUTBOX_NOT_CLAIMABLE",
           deliveryState: currentOutbox.delivery_state,
@@ -1905,17 +1913,16 @@ export class TenantDirectory extends DurableObject {
       sql.exec(
         "UPDATE tenant_directory_registry_operation_outbox SET delivery_state='LEASED', " +
         "claim_generation=claim_generation+1, attempt_count=attempt_count+1, claim_request_id=?, " +
-        "claim_principal='orchestrator-ledger', lease_until=?, last_error_code=NULL, updated_at=? " +
+        "claim_request_digest=?, claim_assertion_jti=?, claim_principal='orchestrator-ledger', " +
+        "lease_until=?, last_error_code=NULL, updated_at=? " +
         "WHERE outbox_id=? AND operation_id=? AND tenant_id=? AND environment=? " +
-        "AND claim_generation=? AND attempt_count=? AND (" +
-        "(delivery_state='READY' AND next_attempt_at<=?) OR " +
-        "(delivery_state='LEASED' AND lease_until IS NOT NULL AND lease_until<=?)) " +
+        "AND delivery_state='READY' AND next_attempt_at<=? AND claim_generation=? AND attempt_count=? " +
         "AND EXISTS(SELECT 1 FROM tenant_directory_registry_operations r " +
         "INNER JOIN tenant_directory_registry_operation_attempts a ON a.operation_id=r.operation_id " +
         "WHERE r.operation_id=? AND r.tenant_id=? AND r.environment=? AND r.request_digest=? " +
         "AND r.project_id=? AND r.task_id=? AND a.attempt_number=? AND a.request_digest=?)",
-        claimRequestId, leaseUntil, nowMs, outboxId, operationId, tenantId, input.environment,
-        previousGeneration, previousAttemptCount, nowMs, nowMs,
+        claimRequestId, claimRequestDigest, verifiedAssertion.jti, leaseUntil, nowMs,
+        outboxId, operationId, tenantId, input.environment, nowMs, previousGeneration, previousAttemptCount,
         operationId, tenantId, input.environment, input.requestDigest,
         currentRoot.project_id, currentRoot.task_id, currentOutbox.attempt_number, input.requestDigest,
       );
@@ -1929,6 +1936,8 @@ export class TenantDirectory extends DurableObject {
       ).toArray()[0] ?? null;
       if (!claimed || claimed.delivery_state !== "LEASED" ||
           claimed.claim_request_id !== claimRequestId ||
+          claimed.claim_request_digest !== claimRequestDigest ||
+          claimed.claim_assertion_jti !== verifiedAssertion.jti ||
           claimed.claim_principal !== "orchestrator-ledger" ||
           Number(claimed.claim_generation) !== previousGeneration + 1 ||
           Number(claimed.attempt_count) !== previousAttemptCount + 1 ||
@@ -1938,14 +1947,14 @@ export class TenantDirectory extends DurableObject {
       }
       sql.exec(
         "INSERT INTO tenant_directory_registry_operation_claim_events(" +
-        "claim_event_id, outbox_id, operation_id, attempt_number, tenant_id, environment, request_digest, claim_request_id, " +
-        "claim_principal, claim_generation, lease_until, event_type, created_at) " +
-        "VALUES(?, ?, ?, ?, ?, ?, ?, ?, 'orchestrator-ledger', ?, ?, ?, ?)",
+        "claim_event_id, outbox_id, operation_id, attempt_number, project_id, task_id, tenant_id, environment, request_digest, " +
+        "claim_request_id, claim_request_digest, claim_principal, claim_assertion_jti, claim_generation, " +
+        "lease_until, event_type, created_at, provenance_status, provenance_version) " +
+        "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'orchestrator-ledger', ?, ?, ?, 'registry.outbox.claimed', ?, 'VERIFIED', 'v15')",
         "td-registry-claim-event-" + crypto.randomUUID(), outboxId, operationId,
-        currentOutbox.attempt_number, tenantId, input.environment, input.requestDigest, claimRequestId,
-        previousGeneration + 1, leaseUntil,
-        isInitialClaim ? "registry.outbox.claimed" : "registry.outbox.reclaimed",
-        nowMs,
+        currentOutbox.attempt_number, currentRoot.project_id, currentRoot.task_id,
+        tenantId, input.environment, input.requestDigest, claimRequestId,
+        claimRequestDigest, verifiedAssertion.jti, previousGeneration + 1, leaseUntil, nowMs,
       );
       const claimEvent = sql.exec(
         "SELECT claim_event_id FROM tenant_directory_registry_operation_claim_events WHERE outbox_id=? AND claim_generation=?",
@@ -1956,7 +1965,8 @@ export class TenantDirectory extends DurableObject {
       }
       result = {
         claimed: true, replay: false, tenantId, environment: input.environment,
-        operationId, outboxId, claimRequestId, claimPrincipal: "orchestrator-ledger",
+        operationId, outboxId, claimRequestId, claimRequestDigest,
+        claimAssertionJti: verifiedAssertion.jti, claimPrincipal: "orchestrator-ledger",
         claimGeneration: previousGeneration + 1, leaseUntil, deliveryState: "LEASED",
         claimEventId: claimEvent.claim_event_id,
       };
@@ -2124,6 +2134,7 @@ export class TenantDirectory extends DurableObject {
       "tenant_directory_registry_permit_jtis",
       "tenant_directory_registry_operation_scope_locks",
       "tenant_directory_registry_operation_claim_events",
+      "tenant_directory_registry_claim_migration_evidence",
     ];
     const registryOperationTriggers = [
       "tenant_directory_registry_operations_no_update",
@@ -2150,18 +2161,18 @@ export class TenantDirectory extends DurableObject {
       "tenant_directory_registry_operation_claim_events_no_delete",
       "tenant_directory_registry_operation_claim_events_no_replace",
       "tenant_directory_registry_operation_claim_events_insert_guard",
+      "tenant_directory_registry_claim_migration_evidence_no_update",
+      "tenant_directory_registry_claim_migration_evidence_no_delete",
+      "tenant_directory_registry_claim_migration_evidence_no_replace",
     ];
-    const registryOperationStorageIntegrity =
-      sql.exec("PRAGMA table_info(tenant_directory_registry_operation_outbox)").toArray().some(column => column.name === "claim_request_id") &&
-      sql.exec("PRAGMA table_info(tenant_directory_registry_operation_outbox)").toArray().some(column => column.name === "claim_principal") &&
-      sql.exec("PRAGMA table_info(tenant_directory_registry_operation_claim_events)").toArray().some(column => column.name === "request_digest") &&
-      Number(sql.exec("SELECT COUNT(*) AS count FROM tenant_directory_registry_operation_claim_events WHERE request_digest IS NULL OR length(request_digest)<>64 OR request_digest GLOB '*[^0-9a-f]*'").one().count) === 0 &&
+    const registryClaimSchemaV15Integrity = isTenantDirectoryRegistryClaimSchemaV15Ready(sql);
+    const registryOperationStorageIntegrity = registryClaimSchemaV15Integrity &&
       registryOperationTables.every(name =>
         sql.exec("SELECT 1 AS present FROM sqlite_master WHERE type='table' AND name=?", name).toArray().length === 1) &&
       registryOperationTriggers.every(name =>
         sql.exec("SELECT 1 AS present FROM sqlite_master WHERE type='trigger' AND name=?", name).toArray().length === 1);
     return {
-      ok: Number(row.version) === 14 && Boolean(reservationTable) && Boolean(signingKeyTable) &&
+      ok: Number(row.version) === 15 && Boolean(reservationTable) && Boolean(signingKeyTable) &&
         Boolean(rotationTable) && verifyGraceColumn && Boolean(rewrapTable) &&
         Boolean(emergencyTable) && membershipRevocationIntegrity &&
         membershipRevocationFinalizationIntegrity && leaseRenewalReservationIntegrity &&

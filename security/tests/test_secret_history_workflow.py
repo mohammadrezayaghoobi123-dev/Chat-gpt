@@ -18,6 +18,7 @@ class SecretHistoryWorkflowTests(unittest.TestCase):
         self.assertIn("551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb", workflow)
         self.assertIn("sha256sum --check --status", workflow)
         self.assertIn("curl --fail --location", workflow)
+        self.assertIn("--proto '=https' --proto-redir '=https'", workflow)
         self.assertIn("tar -xzf", workflow)
         self.assertIn("/tmp/gitleaks-8.30.1/gitleaks", workflow)
         self.assertIn('"$GITLEAKS_BIN" git', workflow)

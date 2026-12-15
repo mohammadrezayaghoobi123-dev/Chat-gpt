@@ -1,13 +1,13 @@
 # Master Brain Identity and Ownership Contract — Draft v0.1
 
-> **Scope notice — 2026-12-07 (MB-DEC-009):** OpenClaw is preserved as an optional, deferred runtime adapter; no active runtime or reliable access is established. This draft remains a historical, proposed design input for future adapter identity/ownership, not the current active contract and not authorization to connect or activate a runtime. Any adapter must use the tenant-scoped Executor Gateway and shared Task/Identity/Capability/Lease/Result/Audit contracts without Ledger authority. The current platform boundary is described in [Task Admission and Tenant-Scoped Executor Lease Contract Draft v1.0](MASTER_BRAIN_TASK_ADMISSION_EXECUTOR_LEASE_CONTRACT_DRAFT_V1.md).
+> **ARCHIVED HISTORICAL DESIGN ONLY — 2026-12-15:** This draft is retained solely as historical provenance. External agent runtimes, including OpenClaw, are excluded from the current Master Brain architecture, integration requirements, acceptance criteria, release blockers, and dependency chain. Nothing in this archive defines a current component, interface, dependency, implementation task, or authorization. The current internal platform boundary is described in [Task Admission and Tenant-Scoped Executor Lease Contract Draft v1.0](MASTER_BRAIN_TASK_ADMISSION_EXECUTOR_LEASE_CONTRACT_DRAFT_V1.md).
 
 
 - **Status:** PROPOSED — NOT APPROVED
 - **Authority:** NONE; this document grants no runtime, data, signing, or deployment authority
 - **Version:** 0.1.0-draft
 - **Date:** 2026-12-03
-- **Scope:** Chat-gpt Worker/Orchestrator, Master-Brain-MCP-Hub, Master_Brain Backend, and OpenClaw executor boundary
+- **Historical scope at time of drafting:** Chat-gpt Worker/Orchestrator, Master-Brain-MCP-Hub, Master_Brain Backend, and a proposed external executor boundary (not current project scope)
 - **Evidence baseline:** `docs/architecture/2026-12-03-cross-repository-integration-boundary-audit.md`
 
 ## 1. Purpose and non-goals

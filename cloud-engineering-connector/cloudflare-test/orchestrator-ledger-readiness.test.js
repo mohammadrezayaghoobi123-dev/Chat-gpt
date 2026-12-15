@@ -14,7 +14,7 @@ describe("OrchestratorLedger readiness and integrity diagnostics", () => {
       const result = instance.ping();
 
       expect(result.ok).toBe(true);
-      expect(result.schemaVersion).toBe(26);
+      expect(result.schemaVersion).toBe(28);
       expect(result.storage.requiredTables).toBe(true);
       expect(result.storage.completionReviewChallengeNonce).toBe(true);
       expect(result.storage.completionReviewReceipts).toBe(true);
@@ -122,7 +122,7 @@ it("applies the v22 completion-review request migration idempotently and exposes
     expect(migrationRows).toHaveLength(1);
     expect(tableRows).toHaveLength(1);
     expect(triggerRows).toHaveLength(2);
-    expect(instance.ping().schemaVersion).toBe(26);
+    expect(instance.ping().schemaVersion).toBe(28);
     expect(instance.ping().storage.requiredTables).toBe(true);
     expect(instance.ping().storage.completionReviewReceipts).toBe(true);
   });
@@ -166,7 +166,7 @@ it("applies schema v24 immutable completion-review receipt migration idempotentl
     expect(triggerRows).toHaveLength(3);
     expect(instance.ping()).toMatchObject({
       ok: true,
-      schemaVersion: 26,
+      schemaVersion: 28,
       storage: {
         completionReviewReceipts: true,
         completionReviewLeases: true,
@@ -176,15 +176,15 @@ it("applies schema v24 immutable completion-review receipt migration idempotentl
 });
 
 
-it("initializes coordinated TenantDirectory v12 lifecycle beside Ledger v25", async () => {
+it("initializes coordinated TenantDirectory v14 lifecycle beside Ledger v25", async () => {
   const tenantDirectory = env.TENANT_DIRECTORY.get(
-    env.TENANT_DIRECTORY.idFromName("tenant-directory-v12-ledger-v25-integration"),
+    env.TENANT_DIRECTORY.idFromName("tenant-directory-v13-ledger-v25-integration"),
   );
   await runInDurableObject(tenantDirectory, async instance => {
     instance.ensureSchema();
     const status = instance.ping();
     const sql = instance.ctx.storage.sql;
-    expect(status).toMatchObject({ ok: true, schemaVersion: 12, membershipRevocationFinalizationIntegrity: true, leaseRenewalReservationIntegrity: true });
+    expect(status).toMatchObject({ ok: true, schemaVersion: 14, membershipRevocationFinalizationIntegrity: true, leaseRenewalReservationIntegrity: true });
     expect(sql.exec(
       "SELECT name FROM sqlite_master WHERE type='table' AND name='tenant_directory_execution_key_rotations'",
     ).toArray()).toHaveLength(1);
@@ -199,5 +199,114 @@ it("initializes coordinated TenantDirectory v12 lifecycle beside Ledger v25", as
   const ledger = ledgerFor("tenant-directory-v11-ledger-v25-integration");
   await runInDurableObject(ledger, async instance => {
     expect(instance.ping().schemaVersion).toBeGreaterThanOrEqual(24);
+  });
+});
+
+
+describe("OrchestratorLedger terminal task receipts", () => {
+  it("returns a scoped immutable receipt only for a task with its admission receipt", async () => {
+    const stub = env.ORCHESTRATOR_LEDGER.get(
+      env.ORCHESTRATOR_LEDGER.idFromName("terminal-task-receipt"),
+    );
+    // runInDurableObject below initializes the SQLite-backed Durable Object.
+
+    const now = Date.now();
+    const taskId = "task-terminal-receipt-001";
+    const tenantId = "tenant-terminal-receipt-001";
+    const projectId = "project-terminal-receipt-001";
+    const task = {
+      taskId,
+      tenantId,
+      projectId,
+      state: "COMPLETED",
+      version: 3,
+      createdAt: now - 1_000,
+      updatedAt: now,
+    };
+    const admission = {
+      admissionId: "admission-terminal-receipt-001",
+      jti: "jti-terminal-receipt-001",
+      taskId,
+      tenantId,
+      projectId,
+      principalId: "principal-terminal-receipt",
+      action: "task.create",
+      resourceDigest: "1".repeat(64),
+      taskDigest: "2".repeat(64),
+      idempotencyKeyDigest: "3".repeat(64),
+      inputHash: "4".repeat(64),
+      membershipId: "membership-terminal-receipt",
+      membershipVersion: 1,
+      policyScopeEpoch: 0,
+      policyRuleVersion: 1,
+      policyRuleResourceDigest: "5".repeat(64),
+      policyDecisionId: "decision-terminal-receipt",
+      issuedAt: now - 2_000,
+      expiresAt: now - 1_000,
+      keyId: "registry-test",
+      grantDigest: "6".repeat(64),
+      createdAt: now - 2_000,
+    };
+
+    await runInDurableObject(stub, instance => {
+      const sql = instance.ctx.storage.sql;
+      sql.exec(
+        "INSERT INTO orchestrator_tasks(" +
+        "task_id, idempotency_key, input_hash, state, version, task_json, created_at, updated_at) " +
+        "VALUES(?, ?, ?, ?, ?, ?, ?, ?)",
+        taskId,
+        "idempotency-terminal-receipt-001",
+        "4".repeat(64),
+        task.state,
+        task.version,
+        JSON.stringify(task),
+        task.createdAt,
+        task.updatedAt,
+      );
+      sql.exec(
+        "INSERT INTO orchestrator_task_admission_receipts(" +
+        "admission_id, jti, task_id, tenant_id, project_id, principal_id, action, resource_digest, " +
+        "task_digest, idempotency_key_digest, input_hash, membership_id, membership_version, " +
+        "policy_scope_epoch, policy_rule_version, policy_rule_resource_digest, policy_decision_id, " +
+        "issued_at, expires_at, key_id, grant_digest, created_at) " +
+        "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        admission.admissionId,
+        admission.jti,
+        admission.taskId,
+        admission.tenantId,
+        admission.projectId,
+        admission.principalId,
+        admission.action,
+        admission.resourceDigest,
+        admission.taskDigest,
+        admission.idempotencyKeyDigest,
+        admission.inputHash,
+        admission.membershipId,
+        admission.membershipVersion,
+        admission.policyScopeEpoch,
+        admission.policyRuleVersion,
+        admission.policyRuleResourceDigest,
+        admission.policyDecisionId,
+        admission.issuedAt,
+        admission.expiresAt,
+        admission.keyId,
+        admission.grantDigest,
+        admission.createdAt,
+      );
+    });
+
+    const receipt = await stub.getTerminalTaskReceipt({ taskId, tenantId, projectId });
+    expect(receipt).toMatchObject({
+      found: true,
+      valid: false,
+      terminal: false,
+      reason: "TASK_COMPLETION_REVIEW_RECEIPT_MISSING",
+    });
+    expect(receipt).not.toHaveProperty("receiptDigest");
+    await expect(stub.getTerminalTaskReceipt({
+      taskId,
+      tenantId: "tenant-substituted",
+      projectId,
+    })).resolves.toMatchObject({ found: false, valid: false, terminal: false });
   });
 });

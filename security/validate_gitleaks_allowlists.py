@@ -497,7 +497,13 @@ def derive_source_bound_necessity_manifest(repo_root: pathlib.Path) -> list[dict
             check=False,
         )
         if result.returncode != 0:
-            raise ValueError(f"{description}: pinned source blob is unavailable")
+            detail = result.stderr.decode("utf-8", errors="replace").strip()
+            detail = re.sub(r"https://[^\\s]+", "[URL_REDACTED]", detail)
+            detail = re.sub(r"(?i)(token|password|authorization)=[^\\s]+", r"\\1=[REDACTED]", detail)
+            raise ValueError(
+                f"{description}: pinned source blob is unavailable "
+                f"(git exit {result.returncode}; {detail[:180]})"
+            )
         try:
             source = result.stdout.decode("utf-8", errors="strict")
         except UnicodeDecodeError as exc:

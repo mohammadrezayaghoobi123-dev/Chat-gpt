@@ -636,6 +636,12 @@ describe("TenantDirectory Registry Outbox service-owned claim contract", () => {
     expect(row.claim_assertion_jti).toMatch(/^jti-[A-Za-z0-9_-]+$/);
     expect(row.event_claim_request_digest).toBe(row.claim_request_digest);
     expect(row.event_claim_assertion_jti).toBe(row.claim_assertion_jti);
+    await runInDurableObject(stub, instance => {
+      expect(() => instance.ctx.storage.sql.exec(
+        "UPDATE tenant_directory_registry_operation_outbox SET next_attempt_at=next_attempt_at+1 WHERE outbox_id=?",
+        input.outboxId,
+      )).toThrow();
+    });
   });
 
   it("does not allow a different claim request to take over an unexpired service lease", async () => {

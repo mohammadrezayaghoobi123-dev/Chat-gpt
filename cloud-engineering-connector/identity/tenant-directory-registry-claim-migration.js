@@ -103,8 +103,8 @@ function createV15ClaimEventTable(sql) {
     sql.exec(
       "CREATE TABLE " + EVENTS + " (" +
       "claim_event_id TEXT PRIMARY KEY, outbox_id TEXT NOT NULL, operation_id TEXT NOT NULL, " +
-      "attempt_number INTEGER NOT NULL, tenant_id TEXT NOT NULL, environment TEXT NOT NULL, " +
-      "request_digest TEXT NOT NULL CHECK(length(request_digest)=64 AND request_digest NOT GLOB '*[^0-9a-f]*'), " +
+      "attempt_number INTEGER NOT NULL, project_id TEXT NOT NULL, task_id TEXT NOT NULL, " +
+      "tenant_id TEXT NOT NULL, environment TEXT NOT NULL, request_digest TEXT NOT NULL CHECK(length(request_digest)=64 AND request_digest NOT GLOB '*[^0-9a-f]*'), " +
       "claim_request_id TEXT NOT NULL, claim_request_digest TEXT, claim_principal TEXT, claim_assertion_jti TEXT, " +
       "claim_generation INTEGER NOT NULL CHECK(claim_generation>0), lease_until INTEGER NOT NULL CHECK(lease_until>0), " +
       "event_type TEXT NOT NULL CHECK(event_type IN ('registry.outbox.claimed','registry.outbox.reclaimed')), " +
@@ -114,6 +114,13 @@ function createV15ClaimEventTable(sql) {
       "FOREIGN KEY(outbox_id) REFERENCES " + OUTBOX + "(outbox_id))",
     );
   } else {
+    addColumn(sql, EVENTS, "project_id", "TEXT");
+    addColumn(sql, EVENTS, "task_id", "TEXT");
+    sql.exec(
+      "UPDATE " + EVENTS + " SET project_id=(SELECT project_id FROM tenant_directory_registry_operations r WHERE r.operation_id=" + EVENTS + ".operation_id), " +
+      "task_id=(SELECT task_id FROM tenant_directory_registry_operations r WHERE r.operation_id=" + EVENTS + ".operation_id) " +
+      "WHERE project_id IS NULL OR task_id IS NULL",
+    );
     addColumn(sql, EVENTS, "claim_request_digest", "TEXT");
     addColumn(sql, EVENTS, "claim_assertion_jti", "TEXT");
     addColumn(sql, EVENTS, "provenance_status", "TEXT NOT NULL DEFAULT 'LEGACY_UNVERIFIED'");
@@ -155,7 +162,9 @@ function createV15GuardsAndIndexes(sql) {
     "INNER JOIN tenant_directory_registry_operation_attempts a ON a.operation_id=o.operation_id AND a.attempt_number=o.attempt_number " +
     "WHERE o.outbox_id=NEW.outbox_id AND o.operation_id=NEW.operation_id AND o.attempt_number=NEW.attempt_number " +
     "AND o.tenant_id=NEW.tenant_id AND o.environment=NEW.environment " +
+    "AND NEW.project_id IS NOT NULL AND NEW.task_id IS NOT NULL " +
     "AND r.tenant_id=NEW.tenant_id AND r.environment=NEW.environment " +
+    "AND r.project_id=NEW.project_id AND r.task_id=NEW.task_id " +
     "AND r.request_digest=NEW.request_digest AND a.request_digest=NEW.request_digest " +
     "AND o.delivery_state='LEASED' AND o.claim_request_id=NEW.claim_request_id " +
     "AND o.claim_request_digest=NEW.claim_request_digest AND o.claim_principal=NEW.claim_principal " +
@@ -199,7 +208,7 @@ function validateV15(sql, requireMarker) {
     "claim_request_id", "claim_request_digest", "claim_assertion_jti", "claim_principal",
   ];
   const requiredEvents = [
-    "claim_request_id", "request_digest", "claim_request_digest", "claim_assertion_jti",
+    "claim_request_id", "request_digest", "project_id", "task_id", "claim_request_digest", "claim_assertion_jti",
     "claim_principal", "provenance_status", "provenance_version",
   ];
   const requiredIndexes = [
@@ -219,6 +228,11 @@ function validateV15(sql, requireMarker) {
     "(claim_request_digest IS NULL OR claim_assertion_jti IS NULL OR claim_principal<>'orchestrator-ledger' OR " +
     "length(claim_request_digest)<>64 OR claim_request_digest GLOB '*[^0-9a-f]*')",
   ).one().count);
+  const invalidScopeEvents = Number(sql.exec(
+    "SELECT COUNT(*) AS count FROM " + EVENTS + " e LEFT JOIN tenant_directory_registry_operations r " +
+    "ON r.operation_id=e.operation_id WHERE e.project_id IS NULL OR e.task_id IS NULL OR " +
+    "r.project_id IS NOT e.project_id OR r.task_id IS NOT e.task_id",
+  ).one().count);
   const ambiguousLeases = Number(sql.exec(
     "SELECT COUNT(*) AS count FROM " + OUTBOX + " WHERE delivery_state='LEASED' AND " +
     "(claim_request_id IS NULL OR claim_request_digest IS NULL OR claim_assertion_jti IS NULL OR claim_principal IS NULL)",
@@ -234,7 +248,7 @@ function validateV15(sql, requireMarker) {
     guard.includes("OLD.next_attempt_at<>NEW.next_attempt_at") &&
     !guard.includes("OLD.delivery_state='LEASED' AND NEW.delivery_state='LEASED'") &&
     eventGuard.includes("provenance_status<>'VERIFIED'") &&
-    invalidVerifiedEvents === 0 && ambiguousLeases === 0 &&
+    invalidVerifiedEvents === 0 && invalidScopeEvents === 0 && ambiguousLeases === 0 &&
     (!requireMarker || marker === 1);
   if (!valid) {
     throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "TenantDirectory Registry claim schema v15 failed structural or provenance validation.");

@@ -1947,12 +1947,13 @@ export class TenantDirectory extends DurableObject {
       }
       sql.exec(
         "INSERT INTO tenant_directory_registry_operation_claim_events(" +
-        "claim_event_id, outbox_id, operation_id, attempt_number, tenant_id, environment, request_digest, " +
+        "claim_event_id, outbox_id, operation_id, attempt_number, project_id, task_id, tenant_id, environment, request_digest, " +
         "claim_request_id, claim_request_digest, claim_principal, claim_assertion_jti, claim_generation, " +
         "lease_until, event_type, created_at, provenance_status, provenance_version) " +
-        "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, 'orchestrator-ledger', ?, ?, ?, 'registry.outbox.claimed', ?, 'VERIFIED', 'v15')",
+        "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'orchestrator-ledger', ?, ?, ?, 'registry.outbox.claimed', ?, 'VERIFIED', 'v15')",
         "td-registry-claim-event-" + crypto.randomUUID(), outboxId, operationId,
-        currentOutbox.attempt_number, tenantId, input.environment, input.requestDigest, claimRequestId,
+        currentOutbox.attempt_number, currentRoot.project_id, currentRoot.task_id,
+        tenantId, input.environment, input.requestDigest, claimRequestId,
         claimRequestDigest, verifiedAssertion.jti, previousGeneration + 1, leaseUntil, nowMs,
       );
       const claimEvent = sql.exec(

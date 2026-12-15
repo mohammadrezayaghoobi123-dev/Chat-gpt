@@ -12,8 +12,9 @@ class SecretHistoryWorkflowTests(unittest.TestCase):
 
         self.assertNotIn("gitleaks/gitleaks-action", workflow)
         self.assertNotIn("GITLEAKS_LICENSE", workflow)
-        self.assertIn("go install github.com/gitleaks/gitleaks/v8@v8.30.1", workflow)
+        self.assertIn("go install github.com/zricethezav/gitleaks/v8@v8.30.1", workflow)
         self.assertIn("/tmp/gitleaks-8.30.1/gitleaks", workflow)
+        self.assertIn('go-version: "1.24.11"', workflow)
         self.assertIn('"$GITLEAKS_BIN" git', workflow)
         self.assertIn("Scan pull request change range", workflow)
         self.assertIn("Scan every two-parent merge resolution diff", workflow)

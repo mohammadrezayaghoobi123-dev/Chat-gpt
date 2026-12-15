@@ -50,16 +50,46 @@ function scopeKey(scope) {
   return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
 }
 
+function canonicalJson(value) {
+  if (value === null || typeof value === "boolean" || typeof value === "string" || typeof value === "number") {
+    if (typeof value === "number" && !Number.isFinite(value)) fail("ANCHOR_CORRUPT", "anchor JSON contains a non-finite number");
+    return JSON.stringify(value);
+  }
+  if (Array.isArray(value)) return "[" + value.map(canonicalJson).join(",") + "]";
+  if (value && typeof value === "object") {
+    return "{" + Object.keys(value).sort().map(key => JSON.stringify(key) + ":" + canonicalJson(value[key])).join(",") + "}";
+  }
+  fail("ANCHOR_CORRUPT", "anchor JSON contains an unsupported value");
+}
+
 async function boundedBody(response, maxBytes) {
   const declared = response.headers.get("content-length");
   if (declared !== null && (!/^\d+$/.test(declared) || Number(declared) > maxBytes)) {
     fail("ANCHOR_RESPONSE_TOO_LARGE", "anchor response exceeds the configured bound");
   }
-  const bytes = new Uint8Array(await response.arrayBuffer());
-  if (bytes.byteLength > maxBytes) fail("ANCHOR_RESPONSE_TOO_LARGE", "anchor response exceeds the configured bound");
-  return bytes;
+  if (!response.body) return new Uint8Array();
+  const reader = response.body.getReader();
+  const chunks = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel();
+        fail("ANCHOR_RESPONSE_TOO_LARGE", "anchor response exceeds the configured bound");
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const result = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) { result.set(chunk, offset); offset += chunk.byteLength; }
+  return result;
 }
-
 function parseRecord(bytes, etag, scope) {
   let record;
   let raw;
@@ -106,7 +136,9 @@ export class HttpCasAnchorStore {
   }
 
   async #request(method, scope, { expectedToken, body } = {}) {
-    const token = await this.#tokenProvider();
+    let token;
+    try { token = await this.#tokenProvider(); }
+    catch { fail("ANCHOR_AUTH_UNAVAILABLE", "anchor credential is unavailable"); }
     if (typeof token !== "string" || !token || /[\r\n]/.test(token)) {
       fail("ANCHOR_AUTH_UNAVAILABLE", "anchor credential is unavailable");
     }

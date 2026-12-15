@@ -265,3 +265,22 @@ test("invalid CAS token is rejected before resolving the bearer credential", asy
   );
   assert.equal(credentialLookups, 0);
 });
+
+
+test("HTTP status classification distinguishes redirects, invalid requests and unavailable service", async () => {
+  const cases = [
+    [304, "ANCHOR_REDIRECT_REJECTED"],
+    [400, "ANCHOR_HTTP_INVALID"],
+    [401, "ANCHOR_HTTP_INVALID"],
+    [403, "ANCHOR_HTTP_INVALID"],
+    [429, "ANCHOR_HTTP_UNAVAILABLE"],
+    [500, "ANCHOR_HTTP_UNAVAILABLE"],
+    [503, "ANCHOR_HTTP_UNAVAILABLE"],
+  ];
+  for (const [status, code] of cases) {
+    await withFetch(async () => new Response(null, { status }), async () => {
+      const store = new HttpCasAnchorStore({ baseUrl: "https://anchor.example", bearerTokenProvider: () => "secret" });
+      await assert.rejects(store.readAnchor(scope), error => error.code === code, `HTTP ${status}`);
+    });
+  }
+});

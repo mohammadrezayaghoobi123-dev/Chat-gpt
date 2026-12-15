@@ -254,17 +254,17 @@ test("rejects expired grants, unknown key IDs, malformed payloads, and private k
 
 
 async function makeAdmissionVerificationFixture() {
-  const { verifyTaskAdmissionGrant, token, expected, publicJwk } = await makeAdmissionVerificationFixture();
-  return { verifyTaskAdmissionGrant, token, expected, publicJwk };
-}
-
-test("rejects duplicated key IDs in raw JSON key-ring config", async () => {
   const createTaskAdmissionGrant = requireFunction("createTaskAdmissionGrant");
   const verifyTaskAdmissionGrant = requireFunction("verifyTaskAdmissionGrant");
   const keys = await makeKeyPair();
   const expected = claims();
   const token = await makeTaskAdmissionGrant(keys, expected);
   const publicJwk = JSON.parse(keys.publicKeys).test;
+  return { verifyTaskAdmissionGrant, token, expected, publicJwk };
+}
+
+test("rejects duplicated key IDs in raw JSON key-ring config", async () => {
+  const { verifyTaskAdmissionGrant, token, expected, publicJwk } = await makeAdmissionVerificationFixture();
   const duplicateKeyRing = `{"test":${JSON.stringify(publicJwk)},"test":${JSON.stringify(publicJwk)}}`;
 
   await assert.rejects(
@@ -277,12 +277,7 @@ test("rejects duplicated key IDs in raw JSON key-ring config", async () => {
 });
 
 test("rejects duplicated JWK member names after JSON escape decoding", async () => {
-  const createTaskAdmissionGrant = requireFunction("createTaskAdmissionGrant");
-  const verifyTaskAdmissionGrant = requireFunction("verifyTaskAdmissionGrant");
-  const keys = await makeKeyPair();
-  const expected = claims();
-  const token = await makeTaskAdmissionGrant(keys, expected);
-  const publicJwk = JSON.parse(keys.publicKeys).test;
+  const { verifyTaskAdmissionGrant, token, expected, publicJwk } = await makeAdmissionVerificationFixture();
   const jwkJson = JSON.stringify(publicJwk);
   const duplicateJwkJson = jwkJson.slice(0, -1) +
     `,"\\u0078":${JSON.stringify(publicJwk.x)}}`;

@@ -394,7 +394,23 @@ async function validateState(store, partition) {
       typeof state.checkpointProofDigest !== "string" || !HEX_256.test(state.checkpointProofDigest)) {
     throw new TbfwError("TBFW store state is malformed or incomplete.");
   }
-  return { ...state, head: normalizeHead(state.head, partition) };
+  const normalized = { ...state, head: normalizeHead(state.head, partition) };
+  if (state.pending !== null) {
+    const pending = state.pending;
+    if (typeof pending.requestId !== "string" || !IDENTIFIER.test(pending.requestId) ||
+        typeof pending.requestDigest !== "string" || !HEX_256.test(pending.requestDigest) ||
+        typeof pending.expectedCheckpointProofDigest !== "string" ||
+        !HEX_256.test(pending.expectedCheckpointProofDigest) ||
+        !pending.event || typeof pending.event !== "object" || Array.isArray(pending.event) ||
+        !pending.receipt || typeof pending.receipt !== "object" || Array.isArray(pending.receipt)) {
+      throw new TbfwError("pending TBFW transaction is malformed.");
+    }
+    normalized.pending = {
+      ...pending,
+      expectedHead: normalizeHead(pending.expectedHead, partition),
+    };
+  }
+  return normalized;
 }
 
 async function safeFreeze(store, partition, reason) {
@@ -556,6 +572,27 @@ export function createTbfwAdapter({
     } catch {
       return result("UNKNOWN");
     }
+    let currentCheckpoint;
+    const checkpointHead = state.pending ? state.pending.expectedHead : state.head;
+    const checkpointDigest = state.pending
+      ? state.pending.expectedCheckpointProofDigest
+      : state.checkpointProofDigest;
+    try {
+      currentCheckpoint = await monitor.readCheckpoint(partition);
+      if (!currentCheckpoint ||
+          canonicalJson(currentCheckpoint.head) !== canonicalJson(checkpointHead) ||
+          currentCheckpoint.proofDigest !== checkpointDigest ||
+          (await monitor.verifyCheckpoint({
+            partition,
+            head: checkpointHead,
+            checkpoint: currentCheckpoint,
+          })) !== true) {
+        await safeFreeze(store, partition, "local/pending head does not match independent checkpoint");
+        return result("DIVERGENCE", { currentHead: state.head });
+      }
+    } catch {
+      return result("FRESHNESS_PROOF_UNAVAILABLE", { currentHead: state.head });
+    }
     const prior = state.requests[request.requestId];
     if (prior !== undefined) {
       if (!prior || prior.requestDigest !== request.requestDigest) return result("REQUEST_ID_COLLISION");
@@ -590,18 +627,6 @@ export function createTbfwAdapter({
       });
     } catch (error) {
       return result(mapTrustError(error), { currentHead: state.head });
-    }
-    let checkpoint;
-    try {
-      checkpoint = await monitor.readCheckpoint(partition);
-    } catch {
-      return result("FRESHNESS_PROOF_UNAVAILABLE", { currentHead: state.head });
-    }
-    if (!checkpoint || canonicalJson(checkpoint.head) !== canonicalJson(state.head) ||
-        checkpoint.proofDigest !== state.checkpointProofDigest ||
-        (await monitor.verifyCheckpoint({ partition, head: state.head, checkpoint })) !== true) {
-      await safeFreeze(store, partition, "local head does not match independent checkpoint");
-      return result("DIVERGENCE", { currentHead: state.head });
     }
     if (verified.version < state.head.version) return result("VERSION_ROLLBACK", { currentHead: state.head });
     if (verified.version === state.head.version) {
@@ -660,6 +685,8 @@ export function createTbfwAdapter({
         event,
         requestId: request.requestId,
         requestDigest: request.requestDigest,
+        expectedHead: state.head,
+        expectedCheckpointProofDigest: state.checkpointProofDigest,
       });
       if (committed !== true) return result("CAS_CONFLICT", { currentHead: state.head, failClosed: false });
       const postCommit = await validateState(store, partition);

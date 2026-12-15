@@ -229,6 +229,10 @@ function createHarness({ monitorUnavailable = false, supersedeAfterWitness = fal
         proof.sequence === event.sequence &&
         /^[0-9a-f]{64}$/.test(proof.proofDigest);
     }
+    async verifyCheckpoint({ head, checkpoint }) {
+      return canonicalJson(checkpoint.head) === canonicalJson(head) &&
+        checkpoint.proofDigest === this.store.state.checkpointProofDigest;
+    }
   }
   const store = new MemoryStore();
   const monitor = new MemoryMonitor(store);
@@ -239,6 +243,7 @@ function createHarness({ monitorUnavailable = false, supersedeAfterWitness = fal
     trustedAuthorityId: PARTITION.authorityId,
     trustedAuthorityKeyId: "tba-key-1",
     trustedAuthorityPublicKeyRaw: authority.publicKeyRaw,
+    trustedTbfwPublicKeyRaw: tbfwKeys.publicKeyRaw,
     clock: () => 1800000000,
     tbfwKeyId: TEST_TBFW_KEY_ID,
     signEvent: message => ({
@@ -247,7 +252,7 @@ function createHarness({ monitorUnavailable = false, supersedeAfterWitness = fal
       signature: encodeBase64Url(signBytes(null, message, tbfwKeys.privateKey)),
     }),
   });
-  return { adapter, store, monitor, authority, head, genesisEnvelope, genesisDigest };
+  return { adapter, store, monitor, authority, tbfwKeys, head, genesisEnvelope, genesisDigest };
 }
 
 function makeRequest(harness, {
@@ -322,6 +327,7 @@ test("advances a higher signed bundle and binds the exact event-signature preima
     trustedAuthorityId: PARTITION.authorityId,
     trustedAuthorityKeyId: "tba-key-1",
     trustedAuthorityPublicKeyRaw: authority.publicKeyRaw,
+    trustedTbfwPublicKeyRaw: tbfw.publicKeyRaw,
     clock: () => 1800000000,
     tbfwKeyId: TEST_TBFW_KEY_ID,
     signEvent: message => {
@@ -366,6 +372,7 @@ test("rejects a wrong TBA authority key and wrong exact scope before mutation", 
     trustedAuthorityId: PARTITION.authorityId,
     trustedAuthorityKeyId: "tba-key-1",
     trustedAuthorityPublicKeyRaw: wrongAuthority.publicKeyRaw,
+    trustedTbfwPublicKeyRaw: harness.tbfwKeys.publicKeyRaw,
     clock: () => 1800000000,
     signEvent: () => ({ keyId: TEST_TBFW_KEY_ID, algorithm: "Ed25519", signature: encodeBase64Url(new Uint8Array(64)) }),
   });
@@ -413,6 +420,29 @@ test("returns the original receipt as COMMITTED_SUPERSEDED after a newer witness
   assert.equal(result.receipt.status, "WITNESSED");
   assert.equal(result.currentHead.version, 9);
   assert.notEqual(result.receipt.event.eventDigest, result.currentHead.eventDigest);
+});
+
+test("rejects a malformed TBFW event signature before the Store CAS", async () => {
+  const harness = createHarness();
+  const badSigner = createTbfwAdapter({
+    partition: PARTITION,
+    store: harness.store,
+    monitor: harness.monitor,
+    trustedAuthorityId: PARTITION.authorityId,
+    trustedAuthorityKeyId: "tba-key-1",
+    trustedAuthorityPublicKeyRaw: harness.authority.publicKeyRaw,
+    trustedTbfwPublicKeyRaw: harness.tbfwKeys.publicKeyRaw,
+    clock: () => 1800000000,
+    tbfwKeyId: TEST_TBFW_KEY_ID,
+    signEvent: () => ({
+      keyId: TEST_TBFW_KEY_ID,
+      algorithm: "Ed25519",
+      signature: encodeBase64Url(new Uint8Array(64)),
+    }),
+  });
+  const result = await badSigner.advance(makeRequest(harness));
+  assert.equal(result.outcome, "UNKNOWN");
+  assert.equal(harness.store.mutations, 0);
 });
 
 test("rejects a request-ID collision before any additional mutation", async () => {

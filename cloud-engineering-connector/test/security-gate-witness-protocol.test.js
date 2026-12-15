@@ -564,3 +564,16 @@ test("JCS property comparator preserves UTF-16 code-unit ordering", () => {
   assert.equal(compareJcsPropertyNames("same", "same"), 0);
   assert.ok(compareJcsPropertyNames("a", "aa") < 0);
 });
+
+
+test("uses millisecond precision consistently at a zero-age checkpoint boundary", async () => {
+  const c = context(), anchor = new FakeAnchor(c.anchorRecord);
+  c.now = new Date("2026-12-15T12:00:00.999Z");
+  c.trustPolicy.maxCheckpointAgeSeconds = 0;
+  c.trustPolicy.maxFutureSkewSeconds = 0;
+  c.envelope.checkpoint.issuedAt = "2026-12-15T12:00:00.999999999Z";
+  resignCheckpoint(c.envelope, c.privateKey);
+  const verified = await verify(c, c.envelope, anchor);
+  assert.equal(verified.sequence, 1);
+  assert.equal(anchor.writes, 1);
+});

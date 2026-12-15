@@ -1244,6 +1244,60 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
     });
   });
 
+
+  it("rejects SQLite REPLACE from overwriting durable Registry claim intent", async () => {
+    const ledger = ledgerFor("registry-claim-intent-replace-guard-" + crypto.randomUUID());
+    await runInDurableObject(ledger, async instance => {
+      const sql = instance.ctx.storage.sql;
+      const taskId = "task-" + crypto.randomUUID();
+      const originalAssertion = "signed-claim-assertion-original";
+      sql.exec(
+        "INSERT INTO orchestrator_registry_claim_attempts (" +
+        "claim_request_id, tenant_id, project_id, task_id, environment, operation_type, scheduler_namespace, " +
+        "operation_id, outbox_id, attempt_number, request_digest, claim_assertion, claim_assertion_jti, " +
+        "lease_ms, status, claim_generation, claim_event_id, lease_until, terminal_reason, created_at, updated_at" +
+        ") VALUES (?, ?, ?, ?, 'staging', 'execution_start', 'scheduler-v1', ?, ?, 1, ?, ?, ?, " +
+        "30000, 'PREPARED', NULL, NULL, NULL, NULL, 1, 1)",
+        "claim-request-" + taskId,
+        "tenant-" + crypto.randomUUID(),
+        "project-" + crypto.randomUUID(),
+        taskId,
+        "operation-" + taskId,
+        "outbox-" + taskId,
+        "d".repeat(64),
+        originalAssertion,
+        "claim-jti-" + taskId,
+      );
+      expect(() => sql.exec(
+        "INSERT OR REPLACE INTO orchestrator_registry_claim_attempts (" +
+        "claim_request_id, tenant_id, project_id, task_id, environment, operation_type, scheduler_namespace, " +
+        "operation_id, outbox_id, attempt_number, request_digest, claim_assertion, claim_assertion_jti, " +
+        "lease_ms, status, claim_generation, claim_event_id, lease_until, terminal_reason, created_at, updated_at" +
+        ") VALUES (?, ?, ?, ?, 'staging', 'execution_start', 'scheduler-v1', ?, ?, 1, ?, ?, ?, " +
+        "30000, 'PREPARED', NULL, NULL, NULL, NULL, 1, 2)",
+        "claim-request-" + taskId,
+        "tenant-" + "x".repeat(12),
+        "project-" + "y".repeat(12),
+        taskId,
+        "operation-" + taskId,
+        "outbox-" + taskId,
+        "e".repeat(64),
+        "signed-claim-assertion-replacement",
+        "claim-jti-replacement-" + taskId,
+      )).toThrow();
+      expect(sql.exec(
+        "SELECT request_digest, claim_assertion, claim_assertion_jti, updated_at " +
+        "FROM orchestrator_registry_claim_attempts WHERE claim_request_id=?",
+        "claim-request-" + taskId,
+      ).one()).toEqual({
+        request_digest: "d".repeat(64),
+        claim_assertion: originalAssertion,
+        claim_assertion_jti: "claim-jti-" + taskId,
+        updated_at: 1,
+      });
+    });
+  });
+
   it("fails closed on terminal transitions for Registry-bound Tasks until terminalization proof is implemented", async () => {
     const fixture = await makeAdmissionFixture({ suffix: "registry-terminalization-gate-" + crypto.randomUUID() });
     const ledger = ledgerFor("registry-terminalization-gate-" + crypto.randomUUID());

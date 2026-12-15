@@ -728,6 +728,102 @@ describe("TenantDirectory Registry Outbox service-owned claim contract", () => {
     expect(finalState.events[0].provenance_status).toBe("VERIFIED");
   });
 
+  it("quarantines a PR #631 v14 active lease and preserves its complete source evidence", async () => {
+    const tenantId = "tenant-registry-v15-legacy-lease-quarantine";
+    const { stub, keyPair } = await prepareDirectory(tenantId);
+    const prepared = await makeRegistryPermit({ keyPair, tenantId });
+    const accepted = await stub.acceptRegistryOperation({
+      permit: prepared.permit,
+      operationPayload: prepared.operationPayload,
+    });
+    const claimInput = await makeRegistryOutboxClaim(prepared, {
+      outboxId: accepted.outboxId,
+      claimRequestId: "claim-request-v14-631-legacy",
+      leaseMs: 30_000,
+    });
+    const originalClaim = await stub.claimRegistryOperationOutbox(claimInput);
+    expect(originalClaim).toMatchObject({ claimed: true, claimGeneration: 1 });
+    const source = await runInDurableObject(stub, instance => {
+      const sql = instance.ctx.storage.sql;
+      const outbox = sql.exec(
+        "SELECT claim_request_id, claim_request_digest, claim_assertion_jti, claim_principal, lease_until " +
+        "FROM tenant_directory_registry_operation_outbox WHERE outbox_id=?",
+        accepted.outboxId,
+      ).one();
+      for (const name of [
+        "tenant_directory_registry_claim_migration_evidence_no_update",
+        "tenant_directory_registry_claim_migration_evidence_no_delete",
+        "tenant_directory_registry_claim_migration_evidence_no_replace",
+        "tenant_directory_registry_operation_claim_events_no_update",
+        "tenant_directory_registry_operation_claim_events_no_delete",
+        "tenant_directory_registry_operation_claim_events_no_replace",
+        "tenant_directory_registry_operation_claim_events_insert_guard",
+      ]) sql.exec("DROP TRIGGER IF EXISTS " + name);
+      sql.exec("DROP INDEX tenant_directory_registry_claim_events_by_jti");
+      sql.exec("DROP TABLE tenant_directory_registry_claim_migration_evidence");
+      sql.exec("DROP TABLE tenant_directory_registry_operation_claim_events");
+      sql.exec("DROP TRIGGER tenant_directory_registry_operation_outbox_update_guard");
+      sql.exec("ALTER TABLE tenant_directory_registry_operation_outbox DROP COLUMN claim_principal");
+      sql.exec(
+        "CREATE TRIGGER tenant_directory_registry_operation_outbox_update_guard " +
+        "BEFORE UPDATE ON tenant_directory_registry_operation_outbox " +
+        "WHEN OLD.claim_request_digest IS NOT NEW.claim_request_digest OR " +
+        "OLD.claim_assertion_jti IS NOT NEW.claim_assertion_jti " +
+        "BEGIN SELECT RAISE(ABORT, 'TENANT_DIRECTORY_REGISTRY_OUTBOX_TRANSITION_INVALID'); END",
+      );
+      sql.exec("DROP TRIGGER tenant_directory_schema_migrations_no_delete");
+      sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version=15");
+      sql.exec(
+        "CREATE TRIGGER tenant_directory_schema_migrations_no_delete BEFORE DELETE ON tenant_directory_schema_migrations " +
+        "BEGIN SELECT RAISE(ABORT, 'tenant directory schema migrations are append-only'); END",
+      );
+      instance.ensureSchema();
+      return outbox;
+    });
+    const migrated = await runInDurableObject(stub, instance => ({
+      ping: instance.ping(),
+      outbox: instance.ctx.storage.sql.exec(
+        "SELECT delivery_state, claim_request_id, claim_request_digest, claim_assertion_jti, claim_principal, " +
+        "claim_generation, attempt_count, lease_until, last_error_code " +
+        "FROM tenant_directory_registry_operation_outbox WHERE outbox_id=?",
+        accepted.outboxId,
+      ).one(),
+      evidence: instance.ctx.storage.sql.exec(
+        "SELECT source_shape, source_delivery_state, source_claim_request_id, source_claim_request_digest, " +
+        "source_claim_assertion_jti, source_claim_principal, source_lease_until, source_operation_event_id " +
+        "FROM tenant_directory_registry_claim_migration_evidence WHERE outbox_id=? AND claim_generation=1",
+        accepted.outboxId,
+      ).one(),
+      claimEvents: Number(instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM tenant_directory_registry_operation_claim_events WHERE outbox_id=?",
+        accepted.outboxId,
+      ).one().count),
+    }));
+    expect(migrated.ping).toMatchObject({ ok: true, schemaVersion: 15 });
+    expect(migrated.outbox).toMatchObject({
+      delivery_state: "OPERATOR_HOLD",
+      claim_request_id: claimInput.claimRequestId,
+      claim_request_digest: null,
+      claim_assertion_jti: null,
+      claim_principal: null,
+      claim_generation: 1,
+      attempt_count: 1,
+      lease_until: null,
+      last_error_code: "CLAIM_PROVENANCE_UNVERIFIED",
+    });
+    expect(migrated.evidence).toMatchObject({
+      source_shape: "V14_631",
+      source_delivery_state: "LEASED",
+      source_claim_request_id: claimInput.claimRequestId,
+      source_claim_request_digest: source.claim_request_digest,
+      source_claim_assertion_jti: source.claim_assertion_jti,
+      source_claim_principal: null,
+      source_lease_until: originalClaim.leaseUntil,
+    });
+    expect(migrated.evidence.source_operation_event_id).toBeTruthy();
+    expect(migrated.claimEvents).toBe(0);
+  });
+
   it("fails closed on tenant, digest, operation, outbox, claim-request, and assertion substitution", async () => {
     const tenantId = "tenant-registry-outbox-substitution";
     const { stub, keyPair } = await prepareDirectory(tenantId);

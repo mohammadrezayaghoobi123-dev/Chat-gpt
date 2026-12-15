@@ -4339,6 +4339,30 @@ export class OrchestratorLedger extends DurableObject {
         return { updated: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
       }
       now = consumedNowMs;
+      // Registry-bound Tasks cannot become terminal through the ordinary
+      // worker transition path. The current Ledger receipt is reconstructed
+      // from Task/Admission/Review rows and is not an immutable, signed
+      // Terminal Receipt backed by an independent Terminal Attestation.
+      // Keep the execution Lease fenced until the dedicated terminalization
+      // transaction verifies that proof and commits its receipt/outbox atomically.
+      if (isTerminalTaskState(nextState)) {
+        const admissionBinding = sql.exec(
+          "SELECT registry_linkage_digest FROM orchestrator_task_admission_receipts " +
+          "WHERE task_id=? AND tenant_id=? AND project_id=?",
+          taskId, tenantId, projectId,
+        ).toArray()[0] ?? null;
+        const registryClaimAttempt = sql.exec(
+          "SELECT 1 AS present FROM orchestrator_registry_claim_attempts " +
+          "WHERE task_id=? AND tenant_id=? AND project_id=? LIMIT 1",
+          taskId, tenantId, projectId,
+        ).toArray()[0] ?? null;
+        const registryBound = admissionBinding?.registry_linkage_digest !== null &&
+          admissionBinding?.registry_linkage_digest !== undefined || registryClaimAttempt !== null;
+        if (registryBound) {
+          return { updated: false, reason: "REGISTRY_TERMINALIZATION_NOT_READY" };
+        }
+      }
+
       // REVIEW_PENDING is a privileged execution-to-review handoff, not an
       // ordinary executor transition. Until the dedicated Ledger-owned
       // beginCompletionReview transaction exists, fail closed after consuming
@@ -4349,6 +4373,14 @@ export class OrchestratorLedger extends DurableObject {
       }
       if (outboxRejectionReason) {
         return { updated: false, reason: outboxRejectionReason };
+      }
+      // Artifact verification is a Ledger-owned trust boundary. A worker-provided
+      // evidence digest is not proof that referenced bytes exist, belong to this
+      // Tenant/Task, or are immutable. Until an authoritative verifier receipt is
+      // checked here, consume the one-time assertion and fail closed before any
+      // Task, execution Lease, or Outbox mutation.
+      if (nextState === "VERIFYING") {
+        return { updated: false, reason: "ARTIFACT_VERIFICATION_UNAVAILABLE" };
       }
       let next;
       let nextTaskJson;

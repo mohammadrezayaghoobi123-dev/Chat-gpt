@@ -2,22 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import scheduler, { AdmissionIntentQueue } from "../platform-admission-scheduler/worker.js";
 import { taskAdmissionDigest, verifyPlatformSchedulerAssertion } from "../orchestrator-admission.js";
+import { canonical, digest } from "./platform-admission-test-helpers.js";
 
-function canonical(value) {
-  if (Array.isArray(value)) return "[" + value.map(canonical).join(",") + "]";
-  if (value && typeof value === "object") {
-    return "{" + Object.keys(value).sort().map(key =>
-      JSON.stringify(key) + ":" + canonical(value[key]),
-    ).join(",") + "}";
-  }
-  return JSON.stringify(value);
-}
-
-async function digest(value) {
-  const bytes = typeof value === "string" ? new TextEncoder().encode(value) : value;
-  const raw = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
-  return Array.from(raw, byte => byte.toString(16).padStart(2, "0")).join("");
-}
 
 function decodeBase64Url(value) {
   const normalized = value.replace(/-/g, "+").replace(/_/g, "/");

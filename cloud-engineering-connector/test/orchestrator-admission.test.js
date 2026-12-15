@@ -253,6 +253,11 @@ test("rejects expired grants, unknown key IDs, malformed payloads, and private k
 });
 
 
+async function makeAdmissionVerificationFixture() {
+  const { verifyTaskAdmissionGrant, token, expected, publicJwk } = await makeAdmissionVerificationFixture();
+  return { verifyTaskAdmissionGrant, token, expected, publicJwk };
+}
+
 test("rejects duplicated key IDs in raw JSON key-ring config", async () => {
   const createTaskAdmissionGrant = requireFunction("createTaskAdmissionGrant");
   const verifyTaskAdmissionGrant = requireFunction("verifyTaskAdmissionGrant");

@@ -129,6 +129,28 @@ test("redirects, missing preconditions and server failures are classified", asyn
   }
 });
 
+test("rejected HTTP status responses cancel their unread bodies", async () => {
+  for (const [status, code] of [
+    [302, "ANCHOR_REDIRECT_REJECTED"],
+    [428, "ANCHOR_PRECONDITION_REQUIRED"],
+    [503, "ANCHOR_HTTP_UNAVAILABLE"],
+  ]) {
+    let cancelled = false;
+    await withFetch(async () => new Response(new ReadableStream({
+      cancel() { cancelled = true; },
+    }), {
+      status,
+      headers: status === 302 ? { location: "https://evil.example/" } : {},
+    }), async () => {
+      const store = new HttpCasAnchorStore({
+        baseUrl: "https://anchor.example", bearerTokenProvider: () => "secret",
+      });
+      await assert.rejects(store.readAnchor(scope), error => error.code === code);
+    });
+    assert.equal(cancelled, true, `HTTP ${status} response body must be cancelled`);
+  }
+});
+
 test("oversized and unknown-field records fail closed", async () => {
   await withFetch(async () => new Response("x".repeat(300), {
     status: 200, headers: { "content-type": "application/json", "content-length": "300", etag },

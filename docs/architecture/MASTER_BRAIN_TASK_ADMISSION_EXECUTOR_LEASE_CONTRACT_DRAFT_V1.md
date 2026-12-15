@@ -5,7 +5,7 @@
 - **Version:** 1.0.0-draft
 - **Date:** 2026-12-07
 - **Scope:** Chat-gpt OrchestratorLedger and its tenant-scoped Executor Gateway
-- **Architecture decision:** Owner decision MB-DEC-009 preserves OpenClaw as an optional, deferred runtime adapter. No external runtime is required or activated for this contract/release candidate. Any future adapter must consume this bounded Gateway contract and must not own Ledger Task/Lease/admission/settlement authority.
+- **Architecture decision:** External agent runtimes, including OpenClaw, are excluded from the current Master Brain architecture, integration requirements, acceptance criteria, release blockers, and dependency chain. This contract defines the internal, bounded Chat-gpt Executor Gateway/Ledger boundary only; it does not select or authorize an external runtime.
 
 ## 1. Purpose and non-goals
 
@@ -96,7 +96,7 @@ An unexecuted or failed pass remains UNKNOWN or DISPUTED. CI on one branch is no
 
 PR #603 is the current combined Executor Gateway/Ledger source candidate. Its branch-only source and exact-head tests support a bounded Gateway design, but the PR remains Draft, open, unmerged, and undeployed. Exact-head CI, security scans, and hostile review must be rerun after every new commit. No live Cloudflare namespace, credential provisioning, Staging acceptance, or Production authority is established.
 
-The previous `MASTER_BRAIN_TASK_ADMISSION_OPENCLAW_LEASE_CONTRACT_DRAFT_V0.md` is superseded as the active contract. Its adapter-specific controls remain historical design input for the optional/deferred runtime boundary under MB-DEC-009; they do not authorize activation or make OpenClaw a critical-path dependency.
+The previous `MASTER_BRAIN_TASK_ADMISSION_OPENCLAW_LEASE_CONTRACT_DRAFT_V0.md` is archived historical material only. Its adapter-specific controls are not current architecture, integration requirements, acceptance criteria, dependencies, blockers, or authorization.
 
 ## 9. Activation blockers
 

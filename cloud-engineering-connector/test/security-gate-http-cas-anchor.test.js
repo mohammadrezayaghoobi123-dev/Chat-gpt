@@ -238,3 +238,30 @@ test("ambiguous committed PUT is reconciled by read without automatic retry", as
     assert.equal(putCalls, 1, "read reconciliation must not issue another write");
   });
 });
+
+
+test("invalid scope is rejected before resolving the bearer credential", async () => {
+  let credentialLookups = 0;
+  const store = new HttpCasAnchorStore({
+    baseUrl: "https://anchor.example",
+    bearerTokenProvider: () => { credentialLookups += 1; return "secret"; },
+  });
+  await assert.rejects(
+    store.readAnchor(["MBREG1", "", "security-gate", "witness-a", "log-a"]),
+    error => error.code === "ANCHOR_SCOPE_INVALID",
+  );
+  assert.equal(credentialLookups, 0);
+});
+
+test("invalid CAS token is rejected before resolving the bearer credential", async () => {
+  let credentialLookups = 0;
+  const store = new HttpCasAnchorStore({
+    baseUrl: "https://anchor.example",
+    bearerTokenProvider: () => { credentialLookups += 1; return "secret"; },
+  });
+  await assert.rejects(
+    store.compareAndSwap(scope, "*", { ...record, treeSize: 8 }),
+    error => error.code === "ANCHOR_TOKEN_INVALID",
+  );
+  assert.equal(credentialLookups, 0);
+});

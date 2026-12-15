@@ -6,6 +6,7 @@ const SUBJECT = "service:platform-admission-directory-signer";
 const OPERATION = "reserveRegistryAdmission";
 const MAX_LIFETIME_SECONDS = 30;
 const CLOCK_SKEW_SECONDS = 5;
+const MAX_VERIFY_ONLY_GRACE_MS = 30 * 24 * 60 * 60 * 1000;
 const IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const KEY_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const SHA256 = /^[a-f0-9]{64}$/;
@@ -15,7 +16,7 @@ const CLAIM_KEYS = Object.freeze([
   "operationId", "outboxId", "projectId", "registryAcceptanceReceiptDigest",
   "registryLinkageDigest", "registryOperationDigest", "sub", "taskId", "tenantId",
   "attemptNumber", "environment", "v",
-].sort((left, right) => left.localeCompare(right, "en")));
+].sort());
 
 function reject(code = "REGISTRY_ADMISSION_RESERVATION_ASSERTION_REJECTED") {
   return Object.assign(new Error("Registry Admission Reservation assertion rejected."), { code });
@@ -38,7 +39,7 @@ function decodeBase64Url(value, expectedLength = null) {
 
 function validateClaims(claims, nowSeconds, expected = null) {
   if (!claims || typeof claims !== "object" || Array.isArray(claims) ||
-      Object.keys(claims).sort((left, right) => left.localeCompare(right, "en")).join("\n") !== CLAIM_KEYS.join("\n") ||
+      Object.keys(claims).sort().join("\n") !== CLAIM_KEYS.join("\n") ||
       claims.v !== 1 || claims.iss !== ISSUER || claims.aud !== AUDIENCE ||
       claims.sub !== SUBJECT || claims.operation !== OPERATION ||
       !IDENTIFIER.test(claims.admissionId ?? "") ||
@@ -78,7 +79,7 @@ function validateJwk(jwk, privateRequired) {
     : ["crv", "ext", "key_ops", "kty", "x"];
   const expectedOperation = privateRequired ? "sign" : "verify";
   if (!jwk || typeof jwk !== "object" || Array.isArray(jwk) ||
-      Object.keys(jwk).sort((left, right) => left.localeCompare(right, "en")).join(",") !== allowedKeys.join(",") ||
+      Object.keys(jwk).sort().join(",") !== allowedKeys.join(",") ||
       jwk.kty !== "OKP" || jwk.crv !== "Ed25519" || jwk.ext !== true ||
       !Array.isArray(jwk.key_ops) || jwk.key_ops.length !== 1 || jwk.key_ops[0] !== expectedOperation ||
       typeof jwk.x !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(jwk.x) ||
@@ -102,7 +103,9 @@ export async function createRegistryAdmissionReservationAssertion(privateJwk, ki
   return signingInput + "." + encodeBase64Url(signature);
 }
 
-export async function verifyRegistryAdmissionReservationAssertion(assertion, publicKeys, keyStatus, expected, nowMs = Date.now()) {
+async function verifyRegistryAdmissionReservationAssertionWithPolicy(
+  assertion, publicKeys, keyStatus, expected, nowMs, allowHistoricalVerifyOnly,
+) {
   try {
     if (!expected || typeof expected !== "object" || Array.isArray(expected) ||
         Object.keys(expected).length === 0 ||
@@ -117,18 +120,29 @@ export async function verifyRegistryAdmissionReservationAssertion(assertion, pub
     const jwk = publicKeys[kid];
     const status = keyStatus[kid];
     validateJwk(jwk, false);
-    const activeStatus = status?.status === "active" && Object.keys(status).length === 1;
-    const verifyOnlyStatus = status?.status === "verify_only" &&
-      Object.keys(status).length === 2 &&
-      Number.isSafeInteger(status.verifyOnlyUntil) &&
-      status.verifyOnlyUntil > nowMs;
-    if (!activeStatus && !verifyOnlyStatus) throw reject();
+
     const payloadBytes = decodeBase64Url(payload);
     const claimsText = new TextDecoder("utf-8", { fatal: true }).decode(payloadBytes);
     const claims = JSON.parse(claimsText);
     if (canonicalJson(claims) !== claimsText) throw reject();
     const nowSeconds = Math.floor(nowMs / 1000);
     validateClaims(claims, nowSeconds, expected);
+
+    const activeStatus = Boolean(
+      status && status.status === "active" && Object.keys(status).length === 1,
+    );
+    const historicalVerifyOnlyStatus = Boolean(
+      allowHistoricalVerifyOnly &&
+      status && status.status === "verify_only" &&
+      Object.keys(status).length === 2 &&
+      Number.isSafeInteger(status.verifyOnlyUntil) &&
+      status.verifyOnlyUntil > 0 &&
+      status.verifyOnlyUntil <= Date.now() + MAX_VERIFY_ONLY_GRACE_MS &&
+      claims.iat * 1000 <= status.verifyOnlyUntil &&
+      nowMs <= status.verifyOnlyUntil
+    );
+    if (!activeStatus && !historicalVerifyOnlyStatus) throw reject();
+
     const key = await crypto.subtle.importKey("jwk", jwk, { name: "Ed25519" }, false, ["verify"]);
     const verified = await crypto.subtle.verify(
       { name: "Ed25519" }, key, decodeBase64Url(signature, 64),
@@ -140,4 +154,20 @@ export async function verifyRegistryAdmissionReservationAssertion(assertion, pub
     if (error?.code?.startsWith("REGISTRY_ADMISSION_RESERVATION_")) throw error;
     throw reject();
   }
+}
+
+export async function verifyRegistryAdmissionReservationAssertion(
+  assertion, publicKeys, keyStatus, expected, nowMs = Date.now(),
+) {
+  return verifyRegistryAdmissionReservationAssertionWithPolicy(
+    assertion, publicKeys, keyStatus, expected, nowMs, false,
+  );
+}
+
+export async function verifyHistoricalRegistryAdmissionReservationAssertion(
+  assertion, publicKeys, keyStatus, expected, reservedAtMs = Date.now(),
+) {
+  return verifyRegistryAdmissionReservationAssertionWithPolicy(
+    assertion, publicKeys, keyStatus, expected, reservedAtMs, true,
+  );
 }

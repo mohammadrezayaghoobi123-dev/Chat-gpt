@@ -457,6 +457,16 @@ test("rejects a malformed TBFW event signature before the Store CAS", async () =
   assert.equal(harness.store.mutations, 0);
 });
 
+test("does not return a prior receipt when local state diverges from the independent checkpoint", async () => {
+  const harness = createHarness();
+  const request = makeRequest(harness);
+  assert.equal((await harness.adapter.advance(request)).outcome, "ACCEPTED");
+  harness.store.state.head = structuredClone(harness.head);
+  const retry = await harness.adapter.advance(request);
+  assert.equal(retry.outcome, "DIVERGENCE");
+  assert.equal(harness.store.state.frozen, true);
+});
+
 test("rejects a request-ID collision before any additional mutation", async () => {
   const harness = createHarness();
   const first = makeRequest(harness);

@@ -1,13 +1,13 @@
 # Task Admission and OpenClaw Lease Fencing Contract — Draft v0.1
 
-> **SUPERSEDED AS ACTIVE CONTRACT — HISTORICAL DESIGN INPUT (2026-12-07):** Owner decision MB-DEC-009 preserves OpenClaw as an optional, deferred runtime adapter; it is not architecture-wide excluded and is not active or operationally established. This OpenClaw-specific draft is superseded by [Task Admission and Tenant-Scoped Executor Lease Contract Draft v1.0](MASTER_BRAIN_TASK_ADMISSION_EXECUTOR_LEASE_CONTRACT_DRAFT_V1.md) for the platform authority boundary. The adapter-specific identity, Lease-fencing and recovery requirements below may inform a future implementation, but they do not authorize runtime activation, credential issuance, bootstrap restoration, Staging or Production changes.
+> **ARCHIVED HISTORICAL DESIGN ONLY — 2026-12-15:** This OpenClaw-specific draft is retained solely to preserve the historical design record. External agent runtimes, including OpenClaw, are excluded from current Master Brain architecture, integration requirements, acceptance criteria, release blockers, and dependency chain. The content below is not an active contract, future implementation plan, dependency, acceptance criterion, or authorization. The current internal platform boundary is defined in [Task Admission and Tenant-Scoped Executor Lease Contract Draft v1.0](MASTER_BRAIN_TASK_ADMISSION_EXECUTOR_LEASE_CONTRACT_DRAFT_V1.md).
 
 
 - **Status:** PROPOSED — NOT APPROVED
 - **Authority:** NONE; design and test requirements only
 - **Version:** 0.1.0-draft
 - **Date:** 2026-12-03
-- **Scope:** Chat-gpt Orchestrator/Ledger boundary and future OpenClaw executor adapter
+- **Historical scope at time of drafting:** Chat-gpt Orchestrator/Ledger boundary and proposed external executor adapter (not current project scope)
 - **Dependency:** `MASTER_BRAIN_IDENTITY_OWNERSHIP_CONTRACT_DRAFT_V0.md`
 
 ## 1. Purpose and non-goals

@@ -62,8 +62,12 @@ async function boundedBody(response, maxBytes) {
 
 function parseRecord(bytes, etag, scope) {
   let record;
-  try { record = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)); }
-  catch { fail("ANCHOR_CORRUPT", "anchor response is not valid UTF-8 JSON"); }
+  let raw;
+  try {
+    raw = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    record = JSON.parse(raw);
+  } catch { fail("ANCHOR_CORRUPT", "anchor response is not valid UTF-8 JSON"); }
+  if (canonicalJson(record) !== raw) fail("ANCHOR_CORRUPT", "anchor response JSON is not canonical or contains duplicate members");
   if (!record || typeof record !== "object" || Array.isArray(record) ||
       Object.keys(record).sort().join("|") !== [...RECORD_FIELDS].sort().join("|")) {
     fail("ANCHOR_CORRUPT", "anchor response has missing or unknown fields");

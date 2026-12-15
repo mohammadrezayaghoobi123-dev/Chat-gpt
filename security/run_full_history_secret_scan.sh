@@ -27,8 +27,10 @@ if [ "$baseline_status" -ne 0 ]; then
     python3 - "$full_report" <<'PY'
 import json
 import pathlib
-import re
 import sys
+
+sys.path.insert(0, str(pathlib.Path.cwd() / "security"))
+from validate_gitleaks_allowlists import canonical_finding_identity
 
 report_path = pathlib.Path(sys.argv[1])
 try:
@@ -42,45 +44,17 @@ if isinstance(report, list):
     emitted = 0
     malformed = 0
     for finding in report:
-        if not isinstance(finding, dict):
+        identity = canonical_finding_identity(finding)
+        if identity is None:
             malformed += 1
             continue
-        commit = finding.get("Commit")
-        path = finding.get("File")
-        rule = finding.get("RuleID")
-        coords = (
-            finding.get("StartLine"),
-            finding.get("StartColumn"),
-            finding.get("EndLine"),
-            finding.get("EndColumn"),
-        )
-        valid_path = (
-            isinstance(path, str)
-            and 0 < len(path) <= 512
-            and not path.startswith("/")
-            and re.match(r"^[A-Za-z]:", path) is None
-            and "\\" not in path
-            and all(part not in {"", ".", ".."} for part in path.split("/"))
-            and not any(ord(ch) < 32 or ord(ch) == 127 for ch in path)
-        )
-        if (
-            not isinstance(commit, str)
-            or re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", commit) is None
-            or not valid_path
-            or not isinstance(rule, str)
-            or re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", rule) is None
-            or any(type(value) is not int or value < 1 for value in coords)
-            or coords[2] < coords[0]
-            or (coords[2] == coords[0] and coords[3] <= coords[1])
-        ):
-            malformed += 1
-            continue
+        commit, path, rule, start_line, start_column, end_line, end_column = identity
         emitted += 1
         if emitted <= 100:
             print(
                 "GITLEAKS_BASELINE_FINDING "
                 f"commit={commit} path={path} rule={rule} "
-                f"start={coords[0]}:{coords[1]} end={coords[2]}:{coords[3]}",
+                f"start={start_line}:{start_column} end={end_line}:{end_column}",
                 file=sys.stderr,
             )
     print(

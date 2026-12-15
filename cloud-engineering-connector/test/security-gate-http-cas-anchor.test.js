@@ -67,7 +67,7 @@ test("secret provider failure is typed", async () => {
 });
 
 test("weak ETag and wrong scope fail closed", async () => {
-  await withFetch(async () => new Response(JSON.stringify(record), {
+  await withFetch(async () => new Response(canonical(record), {
     status: 200, headers: { "content-type": "application/json", etag: 'W/"weak"' },
   }), async () => {
     const store = new HttpCasAnchorStore({ baseUrl: "https://anchor.example", bearerTokenProvider: () => "secret" });
@@ -114,6 +114,54 @@ test("unconditional and weak ETag writes are rejected before network", async () 
     await assert.rejects(store.compareAndSwap(scope, "*", record), error => error.code === "ANCHOR_TOKEN_INVALID");
     await assert.rejects(store.compareAndSwap(scope, 'W/"weak"', record), error => error.code === "ANCHOR_TOKEN_INVALID");
     assert.equal(calls, 0);
+  });
+});
+
+
+test("redirects, missing preconditions and server failures are classified", async () => {
+  for (const [status, code] of [[302, "ANCHOR_REDIRECT_REJECTED"], [428, "ANCHOR_PRECONDITION_REQUIRED"], [503, "ANCHOR_HTTP_UNAVAILABLE"]]) {
+    await withFetch(async () => new Response(null, { status, headers: status === 302 ? { location: "https://evil.example/" } : {} }), async () => {
+      const store = new HttpCasAnchorStore({ baseUrl: "https://anchor.example", bearerTokenProvider: () => "secret" });
+      await assert.rejects(store.readAnchor(scope), error => error.code === code);
+    });
+  }
+});
+
+test("oversized and unknown-field records fail closed", async () => {
+  await withFetch(async () => new Response("x".repeat(300), {
+    status: 200, headers: { "content-type": "application/json", "content-length": "300", etag },
+  }), async () => {
+    const store = new HttpCasAnchorStore({
+      baseUrl: "https://anchor.example", bearerTokenProvider: () => "secret", maxResponseBytes: 256,
+    });
+    await assert.rejects(store.readAnchor(scope), error => error.code === "ANCHOR_RESPONSE_TOO_LARGE");
+  });
+  await withFetch(async () => new Response(canonical({ ...record, unexpected: true }), {
+    status: 200, headers: { "content-type": "application/json", etag },
+  }), async () => {
+    const store = new HttpCasAnchorStore({ baseUrl: "https://anchor.example", bearerTokenProvider: () => "secret" });
+    await assert.rejects(store.readAnchor(scope), error => error.code === "ANCHOR_CORRUPT");
+  });
+});
+
+test("CAS rejects invalid replacement state before any network call", async () => {
+  let calls = 0;
+  await withFetch(async () => { calls += 1; return new Response(null, { status: 204, headers: { etag: '"next"' } }); }, async () => {
+    const store = new HttpCasAnchorStore({ baseUrl: "https://anchor.example", bearerTokenProvider: () => "secret" });
+    await assert.rejects(store.compareAndSwap(scope, etag, { ...record, treeSize: -1 }), error => error.code === "ANCHOR_RECORD_INVALID");
+    await assert.rejects(store.compareAndSwap(scope, etag, { ...record, treeRootHash: "z".repeat(64) }), error => error.code === "ANCHOR_RECORD_INVALID");
+    assert.equal(calls, 0);
+  });
+});
+
+test("request timeout fails closed", async () => {
+  await withFetch((_url, options) => new Promise((_resolve, reject) => {
+    options.signal.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
+  }), async () => {
+    const store = new HttpCasAnchorStore({
+      baseUrl: "https://anchor.example", bearerTokenProvider: () => "secret", timeoutMs: 1000,
+    });
+    await assert.rejects(store.readAnchor(scope), error => error.code === "ANCHOR_UNAVAILABLE");
   });
 });
 

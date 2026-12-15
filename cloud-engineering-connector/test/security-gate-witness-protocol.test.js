@@ -433,7 +433,7 @@ test("rejects malformed or impossible signed Witness checkpoint timestamps befor
   ]) {
     const c = context(), anchor = new FakeAnchor(c.anchorRecord);
     c.envelope.checkpoint.issuedAt = issuedAt;
-    resignCheckpoint(c, c.envelope);
+    resignCheckpoint(c.envelope, c.privateKey);
     await assert.rejects(
       verify(c, c.envelope, anchor),
       error => error.code === "TIMESTAMP_INVALID",
@@ -446,7 +446,7 @@ test("rejects malformed or impossible signed Witness checkpoint timestamps befor
 test("accepts a valid fractional-second signed Witness checkpoint timestamp", async () => {
   const c = context(), anchor = new FakeAnchor(c.anchorRecord);
   c.envelope.checkpoint.issuedAt = "2026-12-15T11:59:30.123456789Z";
-  resignCheckpoint(c, c.envelope);
+  resignCheckpoint(c.envelope, c.privateKey);
   const verified = await verify(c, c.envelope, anchor);
   assert.equal(verified.sequence, 1);
   assert.equal(anchor.writes, 1);

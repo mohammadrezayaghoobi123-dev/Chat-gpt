@@ -45,8 +45,15 @@ EXPECTED_LINE_EXCEPTIONS = {
     "Historical allowlist-manifest metadata line 259; synthetic test policy data, not a credential.": ("b571508615f5527871083100ec08c68d764e88fe", "security/tests/test_gitleaks_allowlist_integrity.py", 259),
     "Historical allowlist-manifest metadata line 260; synthetic test policy data, not a credential.": ("b571508615f5527871083100ec08c68d764e88fe", "security/tests/test_gitleaks_allowlist_integrity.py", 260),
     "Historical allowlist-manifest metadata line 261; synthetic test policy data, not a credential.": ("b571508615f5527871083100ec08c68d764e88fe", "security/tests/test_gitleaks_allowlist_integrity.py", 261),
+    # Exact, historical, source-verified false positives discovered on the Dashboard candidate branch.
+    "Synthetic idempotency identifier in Scheduler crash-loop test line 546 (49fac6b5); not a credential.": ("49fac6b519fcc69f4825d6a4c7cc2b8b6c3c0771", "cloud-engineering-connector/platform-admission-scheduler/cloudflare-test/intent-queue.test.js", 546),
+    "Synthetic idempotency identifier in Scheduler crash-loop test line 567 (49fac6b5); not a credential.": ("49fac6b519fcc69f4825d6a4c7cc2b8b6c3c0771", "cloud-engineering-connector/platform-admission-scheduler/cloudflare-test/intent-queue.test.js", 567),
+    "Synthetic secret marker in Gitleaks allowlist-behavior test line 11 (61b8d4cb); test fixture only.": ("61b8d4cbab25414695f51fc1569b9e7f2155f003", "security/tests/test_gitleaks_allowlist_behavior.sh", 11),
+    "Synthetic secret marker in Gitleaks allowlist-behavior test line 11 (3c54bb9e); test fixture only.": ("3c54bb9e2c7e211c70dfaa1597ad7372e73186c1", "security/tests/test_gitleaks_allowlist_behavior.sh", 11),
+    "Code-only generic-api-key detector false positive in signer assertion line 222 (95910c4e); no credential literal.": ("95910c4e8fce4906359eda2593573464c79f88ea", "cloud-engineering-connector/identity/tenant-directory-signer-assertion.js", 222),
+    "Public Git object SHA metadata in historical revalidation document line 112 (3694e1ad); not a credential.": ("3694e1ada1f02acead5eba2e3343153489c00f60", "docs/project-state/LIVE_REVALIDATION_2026-12-07.md", 112),
 }
-EXPECTED_ALLOWLIST_COUNT = 38
+EXPECTED_ALLOWLIST_COUNT = 44
 TRUSTED_BASELINE_COMMIT = "919b19ca3d3887352cdef06b03c668ead04fbce7"
 
 

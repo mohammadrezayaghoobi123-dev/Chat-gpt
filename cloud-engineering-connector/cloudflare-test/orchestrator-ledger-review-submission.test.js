@@ -342,6 +342,84 @@ describe("OrchestratorLedger atomic completion review submission", () => {
     });
   });
 
+
+  it("blocks Registry-bound completion through ordinary review submission without terminal attestation", async () => {
+    const ledger = env.ORCHESTRATOR_LEDGER.get(
+      env.ORCHESTRATOR_LEDGER.idFromName("completion-review-registry-terminalization-required"),
+    );
+    await runInDurableObject(ledger, async instance => {
+      const context = await createReviewContext(instance, "registry-terminalization-required");
+      const sql = instance.ctx.storage.sql;
+      const now = Date.now();
+      const claimRequestId = "registry-terminalization-claim-" + context.taskId;
+      const claimAssertionJti = "registry-terminalization-jti-" + context.taskId;
+      sql.exec(
+        "INSERT INTO orchestrator_registry_claim_attempts (" +
+        "claim_request_id, tenant_id, project_id, task_id, environment, operation_type, scheduler_namespace, " +
+        "operation_id, outbox_id, attempt_number, request_digest, claim_assertion, claim_assertion_jti, " +
+        "lease_ms, status, claim_generation, claim_event_id, lease_until, terminal_reason, created_at, updated_at" +
+        ") VALUES (?, ?, ?, ?, 'staging', 'execution_start', 'scheduler-v1', ?, ?, 1, ?, ?, ?, " +
+        "30000, 'CLAIMED', 1, ?, ?, NULL, ?, ?)",
+        claimRequestId,
+        context.request.tenant_id,
+        context.request.project_id,
+        context.taskId,
+        "registry-operation-" + context.taskId,
+        "registry-outbox-" + context.taskId,
+        "d".repeat(64),
+        "test-signed-registry-claim",
+        claimAssertionJti,
+        "registry-event-" + context.taskId,
+        now + 30_000,
+        now,
+        now,
+      );
+
+      const jti = "review-submit-registry-terminalization-0123456789";
+      const reviewerAssertion = await submissionAssertion(context, supportedReport, jti);
+      const result = await instance.submitCompletionReview({
+        reviewRequestId: context.reviewRequestId,
+        reviewerId: REVIEWER_ID,
+        reviewerAssertion,
+        membershipAssertion: context.membershipAssertion,
+        reviewReport: supportedReport,
+        now,
+      });
+      expect(result).toEqual({
+        submitted: false,
+        reason: "REGISTRY_TERMINALIZATION_NOT_READY",
+      });
+      expect(instance.getTask({
+        taskId: context.taskId,
+        tenantId: context.request.tenant_id,
+        projectId: context.request.project_id,
+      })).toMatchObject({
+        taskId: context.taskId,
+        state: "REVIEW_PENDING",
+        version: context.request.task_version,
+      });
+      expect(sql.exec(
+        "SELECT status FROM orchestrator_completion_review_requests WHERE review_request_id = ?",
+        context.reviewRequestId,
+      ).one().status).toBe("IN_PROGRESS");
+      expect(sql.exec(
+        "SELECT reviewer_id, lease_generation, lease_until FROM orchestrator_completion_review_leases WHERE review_request_id = ?",
+        context.reviewRequestId,
+      ).one()).toMatchObject({
+        reviewer_id: REVIEWER_ID,
+        lease_generation: 1,
+      });
+      expect(sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_completion_review_receipts WHERE review_request_id = ?",
+        context.reviewRequestId,
+      ).one().count).toBe(0);
+      expect(sql.exec(
+        "SELECT operation FROM orchestrator_consumed_assertions WHERE jti = ? AND subject = ?",
+        jti, REVIEWER_ID,
+      ).one().operation).toBe("submitCompletionReview");
+    });
+  });
+
   it("accepts a distinct signed SUPPORTED report and atomically completes Task with an immutable receipt", async () => {
     const ledger = env.ORCHESTRATOR_LEDGER.get(
       env.ORCHESTRATOR_LEDGER.idFromName("completion-review-submission-supported"),

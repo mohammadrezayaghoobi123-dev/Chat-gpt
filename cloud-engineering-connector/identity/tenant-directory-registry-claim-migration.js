@@ -296,3 +296,12 @@ export function migrateTenantDirectoryRegistryClaimSchemaV15(ctx, nowMs = Date.n
     validateV15(sql, true);
   });
 }
+
+export function isTenantDirectoryRegistryClaimSchemaV15Ready(sql) {
+  try {
+    validateV15(sql, true);
+    return true;
+  } catch {
+    return false;
+  }
+}

@@ -422,6 +422,18 @@ test("returns the original receipt as COMMITTED_SUPERSEDED after a newer witness
   assert.notEqual(result.receipt.event.eventDigest, result.currentHead.eventDigest);
 });
 
+test("derives eventDigest under the exact TBFW event domain", async () => {
+  const harness = createHarness();
+  const result = await harness.adapter.advance(makeRequest(harness));
+  const event = { ...result.receipt.event };
+  delete event.tbfwSignature;
+  delete event.eventDigest;
+  assert.equal(
+    result.receipt.event.eventDigest,
+    sha256(concat(EVENT_DOMAIN, new TextEncoder().encode(canonicalJson(event)))),
+  );
+});
+
 test("rejects a malformed TBFW event signature before the Store CAS", async () => {
   const harness = createHarness();
   const badSigner = createTbfwAdapter({

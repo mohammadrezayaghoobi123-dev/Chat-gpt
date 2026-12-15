@@ -416,6 +416,7 @@ def canonical_finding_identity(finding: object) -> tuple[str, str, str, int, int
         isinstance(path, str)
         and 0 < len(path) <= 512
         and not path.startswith("/")
+        and re.match(r"^[A-Za-z]:", path) is None
         and "\\" not in path
         and all(part not in {"", ".", ".."} for part in path.split("/"))
         and not any(ord(char) < 32 or ord(char) == 127 for char in path)

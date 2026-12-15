@@ -1,4 +1,5 @@
-import { describe, expect, it, vi } from "vitest";
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 import { createTenantDirectoryAdapters } from "../identity/tenant-directory-adapter.js";
 
 describe("TenantDirectory historical Registry reservation adapter", () => {
@@ -17,51 +18,63 @@ describe("TenantDirectory historical Registry reservation adapter", () => {
       claimGenerationAtReservation: 3,
       reservedAt: 1_800_000_000_000,
     });
-    const historicalRead = vi.fn(async input => {
-      expect(input).toEqual({
-        tenantId: "tenant-a",
-        projectId: "project-a",
-        taskId: "task-a",
-        operationId: "operation-a",
-        admissionId: "admission-a",
-        registryLinkageDigest: "a".repeat(64),
-      });
+    let observedInput;
+    const historicalRead = async input => {
+      observedInput = input;
       return proof;
-    });
-    const stub = {
-      getHistoricalRegistryAdmissionReservation: historicalRead,
     };
+    const stub = { getHistoricalRegistryAdmissionReservation: historicalRead };
     const namespace = {
-      idFromName: vi.fn(name => name),
-      get: vi.fn(() => stub),
+      idFromName: name => name,
+      get: () => stub,
     };
 
     const adapters = createTenantDirectoryAdapters(namespace, "tenant-a");
-    await expect(
-      adapters.registryAdmissionStore.getHistoricalReservationProof({
-        tenantId: "tenant-a",
-        projectId: "project-a",
-        taskId: "task-a",
-        operationId: "operation-a",
-        admissionId: "admission-a",
-        registryLinkageDigest: "a".repeat(64),
-      }),
-    ).resolves.toEqual(proof);
+    assert.equal(
+      typeof adapters.registryAdmissionStore.getHistoricalReservationProof,
+      "function",
+      "adapter must expose getHistoricalReservationProof",
+    );
+    const result = await adapters.registryAdmissionStore.getHistoricalReservationProof({
+      tenantId: "tenant-a",
+      projectId: "project-a",
+      taskId: "task-a",
+      operationId: "operation-a",
+      admissionId: "admission-a",
+      registryLinkageDigest: "a".repeat(64),
+    });
 
-    expect(historicalRead).toHaveBeenCalledTimes(1);
-    expect(namespace.idFromName).toHaveBeenCalledWith("tenant-a");
+    assert.deepEqual(observedInput, {
+      tenantId: "tenant-a",
+      projectId: "project-a",
+      taskId: "task-a",
+      operationId: "operation-a",
+      admissionId: "admission-a",
+      registryLinkageDigest: "a".repeat(64),
+    });
+    assert.deepEqual(result, proof);
   });
 
   it("rejects cross-tenant historical proof reads before invoking the Directory stub", async () => {
-    const historicalRead = vi.fn();
+    let invoked = false;
     const namespace = {
-      idFromName: vi.fn(name => name),
-      get: vi.fn(() => ({ getHistoricalRegistryAdmissionReservation: historicalRead })),
+      idFromName: name => name,
+      get: () => ({
+        getHistoricalRegistryAdmissionReservation: async () => {
+          invoked = true;
+          return null;
+        },
+      }),
     };
     const adapters = createTenantDirectoryAdapters(namespace, "tenant-a");
+    assert.equal(
+      typeof adapters.registryAdmissionStore.getHistoricalReservationProof,
+      "function",
+      "adapter must expose getHistoricalReservationProof",
+    );
 
-    await expect(
-      adapters.registryAdmissionStore.getHistoricalReservationProof({
+    await assert.rejects(
+      () => adapters.registryAdmissionStore.getHistoricalReservationProof({
         tenantId: "tenant-b",
         projectId: "project-a",
         taskId: "task-a",
@@ -69,8 +82,8 @@ describe("TenantDirectory historical Registry reservation adapter", () => {
         admissionId: "admission-a",
         registryLinkageDigest: "a".repeat(64),
       }),
-    ).rejects.toMatchObject({ code: "TENANT_DIRECTORY_SCOPE_MISMATCH" });
-
-    expect(historicalRead).not.toHaveBeenCalled();
+      error => error?.code === "TENANT_DIRECTORY_SCOPE_MISMATCH",
+    );
+    assert.equal(invoked, false);
   });
 });

@@ -23,15 +23,34 @@ function assertHttpsTrustPolicy(policy) {
   }
 }
 
+function snapshotTrustPolicy(policy) {
+  assertHttpsTrustPolicy(policy);
+  if (!policy.signingKeys || typeof policy.signingKeys !== "object" || Array.isArray(policy.signingKeys)) {
+    throw new TypeError("pinned Witness signingKeys must be an object.");
+  }
+  const signingKeys = Object.create(null);
+  for (const [keyId, key] of Object.entries(policy.signingKeys)) {
+    if (!key || typeof key !== "object" || Array.isArray(key)) {
+      throw new TypeError("pinned Witness signing-key entry is malformed.");
+    }
+    const publicKey = key.publicKey instanceof Uint8Array
+      ? Uint8Array.from(key.publicKey)
+      : key.publicKey;
+    signingKeys[keyId] = Object.freeze({ ...key, publicKey });
+  }
+  return Object.freeze({ ...policy, signingKeys: Object.freeze(signingKeys) });
+}
+
 export class PinnedHttpsWitnessProofProvider {
+  #trustPolicy;
+
   constructor(trustPolicy) {
-    assertHttpsTrustPolicy(trustPolicy);
-    this._trustPolicy = trustPolicy;
+    this.#trustPolicy = snapshotTrustPolicy(trustPolicy);
     Object.freeze(this);
   }
 
   async readCurrentProof(scope) {
-    const policy = this._trustPolicy;
+    const policy = this.#trustPolicy;
     if (!scope || typeof scope !== "object" || Array.isArray(scope) ||
         scope.protocol !== policy.protocol ||
         scope.registryId !== policy.registryId ||
@@ -73,9 +92,10 @@ export function createIndependentR4RegistryVerifier({
   if (!witnessTransaction) {
     throw new TypeError("the independent root-rotation transaction adapters are required.");
   }
-  const proofProvider = new PinnedHttpsWitnessProofProvider(witnessTrustPolicy);
+  const pinnedTrustPolicy = snapshotTrustPolicy(witnessTrustPolicy);
+  const proofProvider = new PinnedHttpsWitnessProofProvider(pinnedTrustPolicy);
   const activationScheduleProvider = () => reconstructVerifiedActivationSchedule(
-    validatedTrustBundle, proofProvider, witnessTrustPolicy, witnessAnchorStore,
+    validatedTrustBundle, proofProvider, pinnedTrustPolicy, witnessAnchorStore,
   );
   return createAuthenticatedRegistryVerifier({
     rootPublicKeyRaw: null,

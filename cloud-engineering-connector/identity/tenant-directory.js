@@ -4099,6 +4099,7 @@ export class TenantDirectory extends DurableObject {
         if (result.finalized) finalized += 1;
         else waiting += 1;
         results.push({
+          createdAt: Number(row.created_at),
           transitionId: row.transition_id,
           status: result.finalized ? "FINALIZED" : "PENDING",
           reason: result.reason ?? null,
@@ -4106,6 +4107,7 @@ export class TenantDirectory extends DurableObject {
       } catch (error) {
         failed += 1;
         results.push({
+          createdAt: Number(row.created_at),
           transitionId: row.transition_id,
           status: "FAILED",
           reason: typeof error?.code === "string" ? error.code : "REVOCATION_RECONCILIATION_FAILED",

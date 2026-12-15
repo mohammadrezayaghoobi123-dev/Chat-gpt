@@ -169,6 +169,17 @@ function tableCount(instance, table) {
   return Number(instance.ctx.storage.sql.exec("SELECT COUNT(*) AS count FROM " + table).one().count);
 }
 
+function expectNoAdmissionWrites(instance, { claimCandidates = true, consumedAssertions = true } = {}) {
+  const tables = [
+    "orchestrator_tasks",
+    "orchestrator_task_admission_receipts",
+    "orchestrator_outbox_events",
+    ...(claimCandidates ? ["orchestrator_claim_candidates"] : []),
+    ...(consumedAssertions ? ["orchestrator_consumed_assertions"] : []),
+  ];
+  for (const table of tables) expect(tableCount(instance, table)).toBe(0);
+}
+
 describe("OrchestratorLedger atomic Task Admission boundary", () => {
   it("rejects legacy scheduler Task creation without an Admission Grant before consuming the assertion or writing state", async () => {
     const fixture = await makeAdmissionFixture();
@@ -205,11 +216,7 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
       instance.env.ORCHESTRATOR_LEDGER_ADMISSION_KEYSET_VERSION = "1";
       const result = await createTask(instance, fixture);
       expect(result).toEqual({ created: false, reason: "TASK_ADMISSION_INVALID" });
-      expect(tableCount(instance, "orchestrator_tasks")).toBe(0);
-      expect(tableCount(instance, "orchestrator_task_admission_receipts")).toBe(0);
-      expect(tableCount(instance, "orchestrator_outbox_events")).toBe(0);
-      expect(tableCount(instance, "orchestrator_claim_candidates")).toBe(0);
-      expect(tableCount(instance, "orchestrator_consumed_assertions")).toBe(0);
+      expectNoAdmissionWrites(instance);
     });
   });
 
@@ -233,9 +240,7 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
       parts[3] = (parts[3][0] === "A" ? "B" : "A") + parts[3].slice(1);
       expect(await createTask(instance, fixture, { grant: parts.join(".") }))
         .toMatchObject({ created: false, reason: "TASK_ADMISSION_INVALID" });
-      expect(tableCount(instance, "orchestrator_tasks")).toBe(0);
-      expect(tableCount(instance, "orchestrator_task_admission_receipts")).toBe(0);
-      expect(tableCount(instance, "orchestrator_outbox_events")).toBe(0);
+      expectNoAdmissionWrites(instance, { claimCandidates: false, consumedAssertions: false });
     });
   });
 
@@ -250,11 +255,7 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
         directoryReceipt: unrelated.directoryReceipt,
       });
       expect(result).toEqual({ created: false, reason: "TASK_ADMISSION_INVALID" });
-      expect(tableCount(instance, "orchestrator_tasks")).toBe(0);
-      expect(tableCount(instance, "orchestrator_task_admission_receipts")).toBe(0);
-      expect(tableCount(instance, "orchestrator_outbox_events")).toBe(0);
-      expect(tableCount(instance, "orchestrator_claim_candidates")).toBe(0);
-      expect(tableCount(instance, "orchestrator_consumed_assertions")).toBe(0);
+      expectNoAdmissionWrites(instance);
     });
   });
 
@@ -269,11 +270,7 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
         directoryReceipt: fixture.proofs.directoryReceipt,
       });
       expect(result).toEqual({ created: false, reason: "TASK_ADMISSION_INVALID" });
-      expect(tableCount(instance, "orchestrator_tasks")).toBe(0);
-      expect(tableCount(instance, "orchestrator_task_admission_receipts")).toBe(0);
-      expect(tableCount(instance, "orchestrator_outbox_events")).toBe(0);
-      expect(tableCount(instance, "orchestrator_claim_candidates")).toBe(0);
-      expect(tableCount(instance, "orchestrator_consumed_assertions")).toBe(0);
+      expectNoAdmissionWrites(instance);
     });
   });
 
@@ -288,11 +285,7 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
         directoryReceipt: unrelated.directoryReceipt,
       });
       expect(result).toEqual({ created: false, reason: "TASK_ADMISSION_INVALID" });
-      expect(tableCount(instance, "orchestrator_tasks")).toBe(0);
-      expect(tableCount(instance, "orchestrator_task_admission_receipts")).toBe(0);
-      expect(tableCount(instance, "orchestrator_outbox_events")).toBe(0);
-      expect(tableCount(instance, "orchestrator_claim_candidates")).toBe(0);
-      expect(tableCount(instance, "orchestrator_consumed_assertions")).toBe(0);
+      expectNoAdmissionWrites(instance);
     });
   });
 
@@ -396,10 +389,7 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
         clock.mockRestore();
       }
       expect(result).toEqual({ created: false, reason: "TASK_ADMISSION_EXPIRED" });
-      expect(tableCount(instance, "orchestrator_tasks")).toBe(0);
-      expect(tableCount(instance, "orchestrator_task_admission_receipts")).toBe(0);
-      expect(tableCount(instance, "orchestrator_outbox_events")).toBe(0);
-      expect(tableCount(instance, "orchestrator_consumed_assertions")).toBe(0);
+      expectNoAdmissionWrites(instance, { claimCandidates: false });
     });
   });
 
@@ -441,11 +431,7 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
         now: fixture.now,
         workerAssertion: proof,
       })).rejects.toThrow();
-      expect(tableCount(instance, "orchestrator_tasks")).toBe(0);
-      expect(tableCount(instance, "orchestrator_task_admission_receipts")).toBe(0);
-      expect(tableCount(instance, "orchestrator_outbox_events")).toBe(0);
-      expect(tableCount(instance, "orchestrator_claim_candidates")).toBe(0);
-      expect(tableCount(instance, "orchestrator_consumed_assertions")).toBe(0);
+      expectNoAdmissionWrites(instance);
       instance.ctx.storage.sql.exec("DROP TRIGGER reject_admission_receipt");
     });
   });
@@ -510,10 +496,7 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
       instance.env.ORCHESTRATOR_LEDGER_ADMISSION_KEYSET_VERSION = "2";
       const result = await createTask(instance, fixture);
       expect(result).toEqual({ created: false, reason: "TASK_ADMISSION_INVALID" });
-      expect(tableCount(instance, "orchestrator_tasks")).toBe(0);
-      expect(tableCount(instance, "orchestrator_task_admission_receipts")).toBe(0);
-      expect(tableCount(instance, "orchestrator_outbox_events")).toBe(0);
-      expect(tableCount(instance, "orchestrator_consumed_assertions")).toBe(0);
+      expectNoAdmissionWrites(instance, { claimCandidates: false });
     });
   });
 

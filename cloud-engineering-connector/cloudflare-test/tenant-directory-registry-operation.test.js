@@ -777,8 +777,21 @@ describe("TenantDirectory Registry Outbox service-owned claim contract", () => {
       sql.exec(
         "CREATE TRIGGER tenant_directory_registry_operation_outbox_update_guard " +
         "BEFORE UPDATE ON tenant_directory_registry_operation_outbox " +
-        "WHEN OLD.claim_request_digest IS NOT NEW.claim_request_digest OR " +
-        "OLD.claim_assertion_jti IS NOT NEW.claim_assertion_jti " +
+        "WHEN OLD.outbox_id<>NEW.outbox_id OR OLD.operation_id<>NEW.operation_id OR " +
+        "OLD.attempt_number<>NEW.attempt_number OR OLD.tenant_id<>NEW.tenant_id OR " +
+        "OLD.environment<>NEW.environment OR OLD.created_at<>NEW.created_at OR " +
+        "OLD.next_attempt_at<>NEW.next_attempt_at OR NEW.claim_generation<OLD.claim_generation OR " +
+        "NEW.attempt_count<OLD.attempt_count OR NEW.updated_at<OLD.updated_at OR NOT (" +
+        "(OLD.delivery_state='READY' AND NEW.delivery_state='LEASED' AND " +
+        "NEW.claim_generation=OLD.claim_generation+1 AND NEW.attempt_count=OLD.attempt_count+1 AND " +
+        "OLD.lease_until IS NULL AND OLD.claim_request_id IS NULL AND OLD.claim_request_digest IS NULL AND " +
+        "OLD.claim_assertion_jti IS NULL AND NEW.claim_request_id IS NOT NULL AND " +
+        "NEW.claim_request_digest IS NOT NULL AND NEW.claim_assertion_jti IS NOT NULL AND NEW.lease_until IS NOT NULL AND " +
+        "NEW.lease_until>NEW.updated_at) OR " +
+        "(OLD.delivery_state='LEASED' AND NEW.delivery_state IN ('ACKNOWLEDGED','UNKNOWN','OPERATOR_HOLD') AND " +
+        "NEW.claim_generation=OLD.claim_generation AND NEW.attempt_count=OLD.attempt_count AND " +
+        "NEW.claim_request_id=OLD.claim_request_id AND NEW.claim_request_digest=OLD.claim_request_digest AND " +
+        "NEW.claim_assertion_jti=OLD.claim_assertion_jti AND NEW.lease_until IS NULL)) " +
         "BEGIN SELECT RAISE(ABORT, 'TENANT_DIRECTORY_REGISTRY_OUTBOX_TRANSITION_INVALID'); END",
       );
       sql.exec("DROP TRIGGER IF EXISTS tenant_directory_schema_migrations_no_delete");

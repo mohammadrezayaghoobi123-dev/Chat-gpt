@@ -9,7 +9,7 @@
 
 ## 1. Purpose and non-goals
 
-Define the bounded contract between the Chat-gpt Executor Gateway and the OrchestratorLedger. The Gateway is an authenticated, tenant-scoped Ledger consumer implemented inside the Chat-gpt platform. It is not a second system of record, scheduler, admission authority, signer, reconciliation authority, general-purpose proxy, or itself an execution runtime. Replaceable runtime adapters may consume its bounded claims without receiving Ledger authority.
+Define the bounded contract between the Chat-gpt Executor Gateway and the OrchestratorLedger. The Gateway is an authenticated, tenant-scoped Ledger consumer implemented inside the Chat-gpt platform. It is not a second system of record, scheduler, admission authority, signer, reconciliation authority, general-purpose proxy, or itself an execution runtime. No external runtime adapter is included in the current project scope; the Gateway remains an internal platform boundary.
 
 This draft does not authorize Task admission, key provisioning, live binding changes, Staging mutation, Production operations, or deployment. Branch-only source and CI do not prove deployed runtime behavior.
 

@@ -496,23 +496,37 @@ export function createTbfwAdapter({
   }
 
   async function verifyTbfwEventSignature(event) {
-    if (!exactKeys(event, EVENT_FIELDS) ||
-        !exactKeys(event.partition, Object.keys(partition)) ||
-        event.tbfwKeyId !== tbfwKeyId ||
-        !exactKeys(event.tbfwSignature, ["keyId", "algorithm", "signature"]) ||
-        event.tbfwSignature.keyId !== tbfwKeyId ||
-        event.tbfwSignature.algorithm !== "Ed25519") return false;
-    const { eventDigest, tbfwSignature, ...eventBase } = event;
-    if (await sha256(concatBytes(
-      EVENT_DOMAIN,
-      encoder.encode(canonicalJson(eventBase)),
-    )) !== eventDigest) return false;
-    const signatureBytes = decodeBase64Url(tbfwSignature.signature, "TBFW signature", 64);
-    const message = concatBytes(
-      EVENT_SIGNATURE_DOMAIN,
-      encoder.encode(canonicalJson({ ...eventBase, eventDigest })),
-    );
-    return verifyEd25519(pinnedTbfwPublicKey, message, signatureBytes);
+    try {
+      if (!exactKeys(event, EVENT_FIELDS) ||
+          !exactKeys(event.partition, Object.keys(partition)) ||
+          Object.keys(partition).some(key => event.partition[key] !== partition[key]) ||
+          !Number.isSafeInteger(event.version) || event.version < 1 ||
+          !Number.isSafeInteger(event.sequence) || event.sequence < 1 ||
+          typeof event.payloadDigest !== "string" || !HEX_256.test(event.payloadDigest) ||
+          typeof event.predecessorEventDigest !== "string" || !HEX_256.test(event.predecessorEventDigest) ||
+          typeof event.requestId !== "string" || !IDENTIFIER.test(event.requestId) ||
+          typeof event.requestDigest !== "string" || !HEX_256.test(event.requestDigest) ||
+          typeof event.tbaKeyId !== "string" || !IDENTIFIER.test(event.tbaKeyId) ||
+          typeof event.tbaSignatureDigest !== "string" || !HEX_256.test(event.tbaSignatureDigest) ||
+          event.tbfwKeyId !== tbfwKeyId ||
+          typeof event.eventDigest !== "string" || !HEX_256.test(event.eventDigest) ||
+          !exactKeys(event.tbfwSignature, ["keyId", "algorithm", "signature"]) ||
+          event.tbfwSignature.keyId !== tbfwKeyId ||
+          event.tbfwSignature.algorithm !== "Ed25519") return false;
+      const { eventDigest, tbfwSignature, ...eventBase } = event;
+      if (await sha256(concatBytes(
+        EVENT_DOMAIN,
+        encoder.encode(canonicalJson(eventBase)),
+      )) !== eventDigest) return false;
+      const signatureBytes = decodeBase64Url(tbfwSignature.signature, "TBFW signature", 64);
+      const message = concatBytes(
+        EVENT_SIGNATURE_DOMAIN,
+        encoder.encode(canonicalJson({ ...eventBase, eventDigest })),
+      );
+      return (await verifyEd25519(pinnedTbfwPublicKey, message, signatureBytes)) === true;
+    } catch {
+      return false;
+    }
   }
 
   async function finalizePending(pending, proof) {
@@ -626,6 +640,7 @@ export function createTbfwAdapter({
     try {
       state = await validateState(store, partition);
     } catch {
+      await safeFreeze(store, partition, "stored TBFW state or pending event is malformed");
       return result("UNKNOWN");
     }
     let currentCheckpoint;
@@ -763,8 +778,6 @@ export function createTbfwAdapter({
         event,
         requestId: request.requestId,
         requestDigest: request.requestDigest,
-        expectedHead: state.head,
-        expectedCheckpointProofDigest: state.checkpointProofDigest,
       });
       if (committed !== true) return result("CAS_CONFLICT", { currentHead: state.head, failClosed: false });
       const postCommit = await validateState(store, partition);

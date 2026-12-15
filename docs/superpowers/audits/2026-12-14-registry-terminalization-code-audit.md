@@ -140,3 +140,46 @@ At this baseline, the repository contains no implemented Artifact Service, exter
 ### Exact parent quality-gate observation
 
 On parent SHA `69021f3644aa2b1a2b8d60ab0bbc871c90904046`, GitHub check run `151489393318` (`SonarCloud Code Analysis`) failed with 6.1% duplication on new code against a 3% limit. The check run had zero GitHub annotations, and the accessible PR review/comment payload did not identify duplicate file/line ranges. Sonar's component-measures page was not accessible to the current audit client. This is an evidence-access blocker, not permission to guess or suppress duplication findings. Obtain the exact Sonar duplication detail from an authorized SonarQube project view before refactoring.
+
+
+## G. Exact-head revalidation — 2026-12-15
+
+Revalidation baseline: current parent PR #683 head `f0ce2b431a6195e91d9456f32fc0b6bad3da9d95`. This addendum supersedes the earlier implication that commit `69021f3644aa2b1a2b8d60ab0bbc871c90904046` is the latest integration baseline. The original inventory above remains a historical observation at its explicitly named SHA.
+
+### Current source findings
+
+Read-only inspection of the exact revalidation baseline confirms the core terminalization blockers remain:
+
+1. **Ledger:** `getTerminalTaskReceipt` reconstructs a version-2 payload from the current Task row, immutable Admission Receipt, and (for `COMPLETED`) Completion Review request/receipt and reviewer-consumption evidence. It returns `sha256Canonical(payload)`; it does not persist a distinct signed immutable Ledger Terminal Receipt or append-only terminalization event.
+2. **TenantDirectory:** `getRegistryOperationReceipt` still returns `terminal: false` and `sourceLedgerReceiptDigest: null`. It validates the acceptance event, audit event, active Scope Lock, and outbox state, but it does not provide a terminal ACK receipt or bind a Ledger Terminal Receipt digest.
+3. **TenantRegistry:** `resolvePermitAdmission` still requires a valid Ledger terminal response, rejects terminal states other than `COMPLETED` with `TERMINAL_TASK_REQUIRES_ADJUDICATION`, and requires Directory terminality, `operationState === "COMPLETED"`, `outboxState === "ACKNOWLEDGED"`, and event revision >= 2. The current Directory acceptance receipt cannot satisfy these terminal predicates.
+4. **Policy:** the TenantDirectory policy decision still lacks an authoritative Evidence Policy ID/version/digest, risk tier, evidence-source requirements, and quorum thresholds.
+5. **Independent source inventory:** the recursive tree at the current parent SHA contains no implemented Artifact Service or external-witness adapter. The existing reconciliation and completion-review identities retain their narrow purposes; they are not independent external-effect witnesses.
+
+The previously approved local Registry transaction ordering remains intact: immutable resolution event and receipt are persisted before deleting the exact active Scope Lock, within one local transaction. Preserve this boundary.
+
+### Exact-head verification
+
+For PR #683 head `f0ce2b431a6195e91d9456f32fc0b6bad3da9d95`:
+
+- Cloud Engineering Connector CI run `49644719008`: **SUCCESS**.
+- `npm audit --audit-level=moderate`: **0 vulnerabilities**.
+- Cloudflare Durable Object Vitest: **47 files / 467 tests passed**.
+- Platform Admission Signer Vitest: **1 file / 10 tests passed**.
+- Platform Admission Scheduler Vitest: **1 file / 10 tests passed**.
+- `npm run check`, JavaScript syntax checks, and Wrangler dry-runs for primary/staging connector, Directory Signer, Scheduler, and Admission Signer: **SUCCESS**.
+- Post-deploy Staging smoke: **SKIPPED**; no deployment or live migration occurred.
+- Full History Secret Scan run `49644719054`: **SUCCESS**; 9,629 commits scanned, no leaks; merge-resolution coverage 221 covered / 220 eligible / 0 unsupported / 0 unscanned.
+- Allowlist-necessity proof remains **UNKNOWN / NOT RUN**. A clean baseline scan does not establish that every historical exception is necessary.
+
+### Branch synchronization and superseded candidate
+
+- PR #683 current head is `f0ce2b431a6195e91d9456f32fc0b6bad3da9d95`.
+- This terminalization PR's head remains `344265babf43bca6867a6854ae92c11b81888782`, whose parent is `db178a8236f9e183f4f493b36a35443fedd6dcd4`. The current #683 parent has advanced five commits beyond that common baseline; this documentation-only child branch is not synchronized to the latest parent.
+- PR #704's older v15-only implementation is not a safe merge candidate for #683. The current #683 branch already contains the dual-v14 migration path and advances the Registry schema through v15/v16/v17, with explicit tests for the PR #618 shape, the PR #631 shape, and a mixed unsupported shape. The two branches are divergent; do not merge PR #704 wholesale or replace the newer v17 path with its older implementation.
+
+### Current disposition
+
+Keep terminal outcome **UNKNOWN** and the Registry Scope Lock held until real independent evidence sources, authoritative policy snapshots, verifier trust separation, Ledger Terminal Receipt, Directory ACK, and Registry resolution are implemented and independently verified. Do not count project-controlled Ledger/Directory/Registry records or existing reviewer/reconciliation assertions as independent external-effect evidence without proven upstream lineage.
+
+This addendum is read-only with respect to runtime behavior. It does not authorize merge, deployment, live migration, Main/Production mutation, or Scope Lock release.

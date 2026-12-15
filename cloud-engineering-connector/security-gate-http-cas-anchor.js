@@ -145,6 +145,11 @@ export class HttpCasAnchorStore {
   }
 
   async #request(method, scope, { expectedToken, body } = {}) {
+    const encodedScope = scopeKey(scope);
+    if (expectedToken !== undefined &&
+        (typeof expectedToken !== "string" || !STRONG_ETAG.test(expectedToken))) {
+      fail("ANCHOR_TOKEN_INVALID", "expected anchor ETag is not a strong entity tag");
+    }
     let token;
     try { token = await this.#tokenProvider(); }
     catch { fail("ANCHOR_AUTH_UNAVAILABLE", "anchor credential is unavailable"); }
@@ -153,16 +158,11 @@ export class HttpCasAnchorStore {
     }
     const headers = { Accept: "application/json", Authorization: `Bearer ${token}`, "Cache-Control": "no-store" };
     if (body !== undefined) headers["Content-Type"] = "application/json";
-    if (expectedToken !== undefined) {
-      if (typeof expectedToken !== "string" || !STRONG_ETAG.test(expectedToken)) {
-        fail("ANCHOR_TOKEN_INVALID", "expected anchor ETag is not a strong entity tag");
-      }
-      headers["If-Match"] = expectedToken;
-    }
+    if (expectedToken !== undefined) headers["If-Match"] = expectedToken;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), this.#timeoutMs);
     try {
-      const response = await fetch(`${this.#baseUrl}/v1/anchors/${scopeKey(scope)}`, {
+      const response = await fetch(`${this.#baseUrl}/v1/anchors/${encodedScope}`, {
         method, headers, body, signal: controller.signal, redirect: "manual", cache: "no-store",
       });
       if (response.status === 409 || response.status === 412) {

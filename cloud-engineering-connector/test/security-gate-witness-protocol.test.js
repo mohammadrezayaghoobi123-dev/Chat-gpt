@@ -589,3 +589,28 @@ test("matches Python millisecond truncation at future and stale freshness bounda
     assert.equal(anchor.writes, 1);
   }
 });
+
+
+test("rejects a checkpoint one millisecond beyond the maximum age without anchor write", async () => {
+  const c = context(), anchor = new FakeAnchor(c.anchorRecord);
+  c.now = new Date("2026-12-15T12:00:02.001Z");
+  c.trustPolicy.maxCheckpointAgeSeconds = 1;
+  c.trustPolicy.maxFutureSkewSeconds = 0;
+  c.envelope.checkpoint.issuedAt = "2026-12-15T12:00:01.000Z";
+  resignCheckpoint(c.envelope, c.privateKey);
+  await assert.rejects(
+    verify(c, c.envelope, anchor),
+    error => error.code === "CHECKPOINT_STALE",
+  );
+  assert.equal(anchor.writes, 0);
+});
+
+test("rejects a zero maximum checkpoint age policy before anchor access", async () => {
+  const c = context(), anchor = new FakeAnchor(c.anchorRecord);
+  c.trustPolicy.maxCheckpointAgeSeconds = 0;
+  await assert.rejects(
+    verify(c, c.envelope, anchor),
+    error => error.code === "TRUST_POLICY_INVALID",
+  );
+  assert.equal(anchor.writes, 0);
+});

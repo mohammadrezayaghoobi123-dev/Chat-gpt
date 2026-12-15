@@ -4,6 +4,10 @@ import scheduler, { AdmissionIntentQueue } from "../platform-admission-scheduler
 import { taskAdmissionDigest, verifyPlatformSchedulerAssertion } from "../orchestrator-admission.js";
 import { canonical, digest } from "./platform-admission-test-helpers.js";
 
+test("canonical JSON keys use locale-independent UTF-16 code-unit ordering", () => {
+  assert.equal(canonical({ "é": 3, a: 2, Z: 1 }), '{"Z":1,"a":2,"é":3}');
+});
+
 
 function decodeBase64Url(value) {
   const normalized = value.replace(/-/g, "+").replace(/_/g, "/");

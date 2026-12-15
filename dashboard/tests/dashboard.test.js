@@ -80,7 +80,7 @@ test("current architecture excludes external agent runtimes and keeps Executor G
   assert.match(gateway.boundary, /no external runtime adapter is in current project scope/i);
   assert.match(identityContract, /ARCHIVED HISTORICAL DESIGN ONLY/i);
   assert.match(identityContract, /excluded from the current Master Brain architecture/i);
-  assert.match(taskContract, /External runtime adapters are excluded from current scope/i);
+  assert.match(taskContract, /External agent runtimes.*are excluded from the current Master Brain architecture/i);
 });
 
 test("every module has a unique id, owner, evidence, and controlled status", () => {

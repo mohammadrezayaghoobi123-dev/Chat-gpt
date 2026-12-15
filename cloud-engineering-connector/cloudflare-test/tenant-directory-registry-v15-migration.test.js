@@ -177,6 +177,26 @@ describe("TenantDirectory Registry claim schema v15 dual-v14 migration", () => {
     });
   });
 
+  it("rolls back every v15 DDL change and the migration marker when a schema-object conflict occurs", async () => {
+    await withDirectory("tenant-registry-v15-atomic-rollback", (instance, sql) => {
+      downgradeV15ToV14Pr618(sql);
+      downgradeToKnownV14Pr631(sql);
+      sql.exec(
+        "CREATE VIEW tenant_directory_registry_claim_migration_evidence AS SELECT 1 AS marker",
+      );
+      expect(() => instance.ensureSchema()).toThrow();
+      expect(Number(sql.exec(
+        "SELECT MAX(version) AS version FROM tenant_directory_schema_migrations",
+      ).one().version)).toBe(14);
+      expect(columns(sql, OUTBOX)).not.toContain("claim_principal");
+      expect(objectNames(sql, "table", [CLAIM_EVENTS])).toEqual([]);
+      expect(objectNames(sql, "table", ["tenant_directory_registry_claim_migration_evidence"]))
+        .toEqual([]);
+      expect(objectNames(sql, "view", ["tenant_directory_registry_claim_migration_evidence"]))
+        .toEqual(["tenant_directory_registry_claim_migration_evidence"]);
+    });
+  });
+
   it("rejects a partial v14 hybrid without writing a v15 migration marker", async () => {
     await withDirectory("tenant-registry-v15-unknown-hybrid", (instance, sql) => {
       downgradeV15ToV14Pr618(sql);

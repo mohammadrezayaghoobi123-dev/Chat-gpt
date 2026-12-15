@@ -154,6 +154,14 @@ async function sha256(bytes) {
   return [...new Uint8Array(digest)].map(byte => byte.toString(16).padStart(2, "0")).join("");
 }
 
+async function verifyEd25519(publicKeyRaw, message, signature) {
+  const subtle = globalThis.crypto?.subtle;
+  if (!subtle) throw new Error("WebCrypto SubtleCrypto is unavailable.");
+  const key = await subtle.importKey("raw", publicKeyRaw, { name: "Ed25519" }, false, ["verify"]);
+  return subtle.verify({ name: "Ed25519" }, key, signature, message);
+}
+
+
 function normalizePartition(value) {
   const fields = ["authorityId", "protocol", "registryId", "trustDomain", "policyId"];
   if (!exactKeys(value, fields)) throw new TbfwError("partition must contain exactly five pinned fields.");
@@ -418,6 +426,7 @@ export function createTbfwAdapter({
   trustedAuthorityId,
   trustedAuthorityKeyId,
   trustedAuthorityPublicKeyRaw,
+  trustedTbfwPublicKeyRaw,
   clock,
   signEvent,
   tbfwKeyId = "tbfw-key",
@@ -427,7 +436,7 @@ export function createTbfwAdapter({
     [store, "load", "store"], [store, "compareAndSwap", "store"],
     [store, "markWitnessed", "store"], [store, "freeze", "store"],
     [monitor, "readCheckpoint", "monitor"], [monitor, "publish", "monitor"],
-    [monitor, "verify", "monitor"],
+    [monitor, "verify", "monitor"], [monitor, "verifyCheckpoint", "monitor"],
   ]) {
     if (!object || typeof object[method] !== "function") {
       throw new TbfwError(`${label} must implement ${method}().`);
@@ -435,9 +444,12 @@ export function createTbfwAdapter({
   }
   if (trustedAuthorityId !== partition.authorityId ||
       typeof trustedAuthorityKeyId !== "string" || !IDENTIFIER.test(trustedAuthorityKeyId) ||
-      !(trustedAuthorityPublicKeyRaw instanceof Uint8Array) || trustedAuthorityPublicKeyRaw.byteLength !== 32) {
+      !(trustedAuthorityPublicKeyRaw instanceof Uint8Array) || trustedAuthorityPublicKeyRaw.byteLength !== 32 ||
+      !(trustedTbfwPublicKeyRaw instanceof Uint8Array) || trustedTbfwPublicKeyRaw.byteLength !== 32) {
     throw new TbfwError("independently pinned TBA identity and Ed25519 key are required.");
   }
+  const pinnedTbaPublicKey = new Uint8Array(trustedAuthorityPublicKeyRaw);
+  const pinnedTbfwPublicKey = new Uint8Array(trustedTbfwPublicKeyRaw);
   if (typeof clock !== "function" || typeof signEvent !== "function" ||
       typeof tbfwKeyId !== "string" || !IDENTIFIER.test(tbfwKeyId)) {
     throw new TbfwError("trusted clock, event signer, and pinned TBFW key ID are required.");
@@ -447,8 +459,20 @@ export function createTbfwAdapter({
     let proof;
     try {
       proof = await monitor.publish({ partition, event: pending.event });
-      if (!(await monitor.verify({ partition, event: pending.event, proof }))) {
+      if (!proof || proof.sequence !== pending.event.sequence ||
+          proof.eventDigest !== pending.event.eventDigest ||
+          typeof proof.proofDigest !== "string" || !HEX_256.test(proof.proofDigest) ||
+          (await monitor.verify({ partition, event: pending.event, proof })) !== true) {
         throw new Error("monitor proof verification failed.");
+      }
+      const signatureBytes = decodeBase64Url(
+        pending.event.tbfwSignature.signature, "TBFW signature", 64
+      );
+      if (!(await verifyEd25519(pinnedTbfwPublicKey,
+        concatBytes(EVENT_SIGNATURE_DOMAIN, encoder.encode(canonicalJson(
+          Object.fromEntries(Object.entries(pending.event).filter(([key]) => key !== "tbfwSignature"))
+        ))), signatureBytes))) {
+        throw new Error("TBFW event signature verification failed.");
       }
     } catch {
       await safeFreeze(store, partition, "monitor quorum could not witness the committed event");
@@ -476,8 +500,9 @@ export function createTbfwAdapter({
     try {
       state = await validateState(store, partition);
       checkpoint = await monitor.readCheckpoint(partition);
-      if (!checkpoint || JSON.stringify(checkpoint.head) !== JSON.stringify(state.head) ||
-          checkpoint.proofDigest !== state.checkpointProofDigest) {
+      if (!checkpoint || canonicalJson(checkpoint.head) !== canonicalJson(state.head) ||
+          checkpoint.proofDigest !== state.checkpointProofDigest ||
+          (await monitor.verifyCheckpoint({ partition, head: state.head, checkpoint })) !== true) {
         await safeFreeze(store, partition, "post-witness head is not bound to current monitor checkpoint");
         return result("DIVERGENCE", {
           receipt: { ...pending.receipt, status: "WITNESSED", monitorProof: proof },
@@ -559,7 +584,7 @@ export function createTbfwAdapter({
       verified = await verifyTrustBundleEnvelope(request.candidateEnvelope, {
         trustedAuthorityId,
         trustedAuthorityKeyId,
-        trustedAuthorityPublicKeyRaw,
+        trustedAuthorityPublicKeyRaw: pinnedTbaPublicKey,
         expectedPartition: partition,
         nowEpoch: clock(),
       });
@@ -572,8 +597,9 @@ export function createTbfwAdapter({
     } catch {
       return result("FRESHNESS_PROOF_UNAVAILABLE", { currentHead: state.head });
     }
-    if (!checkpoint || JSON.stringify(checkpoint.head) !== JSON.stringify(state.head) ||
-        checkpoint.proofDigest !== state.checkpointProofDigest) {
+    if (!checkpoint || canonicalJson(checkpoint.head) !== canonicalJson(state.head) ||
+        checkpoint.proofDigest !== state.checkpointProofDigest ||
+        (await monitor.verifyCheckpoint({ partition, head: state.head, checkpoint })) !== true) {
       await safeFreeze(store, partition, "local head does not match independent checkpoint");
       return result("DIVERGENCE", { currentHead: state.head });
     }
@@ -585,7 +611,7 @@ export function createTbfwAdapter({
       await safeFreeze(store, partition, "equal-version Trust Bundle digest equivocation");
       return result("VERSION_EQUIVOCATION", { currentHead: state.head });
     }
-    if (JSON.stringify(request.expectedHead) !== JSON.stringify(state.head) ||
+    if (canonicalJson(request.expectedHead) !== canonicalJson(state.head) ||
         request.expectedCheckpointProofDigest !== state.checkpointProofDigest) {
       return result("CAS_CONFLICT", { currentHead: state.head, failClosed: false });
     }
@@ -614,7 +640,14 @@ export function createTbfwAdapter({
           signatureMetadata.algorithm !== "Ed25519") {
         return result("UNKNOWN", { currentHead: state.head });
       }
-      decodeBase64Url(signatureMetadata.signature, "TBFW signature", 64);
+      const tbfwSignature = decodeBase64Url(signatureMetadata.signature, "TBFW signature", 64);
+      if (!(await verifyEd25519(
+        pinnedTbfwPublicKey,
+        signingMessage,
+        tbfwSignature,
+      ))) {
+        return result("UNKNOWN", { currentHead: state.head });
+      }
       const event = Object.freeze({
         ...eventBase,
         eventDigest,

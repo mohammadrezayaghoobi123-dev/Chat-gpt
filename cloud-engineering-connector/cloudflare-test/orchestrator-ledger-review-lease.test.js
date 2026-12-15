@@ -188,13 +188,14 @@ describe("OrchestratorLedger isolated reviewer lease schema", () => {
     })).rejects.toMatchObject({ code: "AUTHENTICATED_REVIEWER_REQUIRED" });
   });
 
-  it("fails closed before VERIFYING when no Ledger-owned Artifact Verifier is configured", async () => {
+  it("claims a distinct Reviewer Lease with a scoped Ed25519 assertion and recovers idempotently", async () => {
     const ledger = env.ORCHESTRATOR_LEDGER.get(
-      env.ORCHESTRATOR_LEDGER.idFromName("artifact-verification-required"),
+      env.ORCHESTRATOR_LEDGER.idFromName("reviewer-lease-claim-atomic"),
     );
     await runInDurableObject(ledger, async instance => {
+      instance.env.COMPLETION_REVIEW_POLICY_VERSION = "completion-policy-v1";
       const now = Date.now();
-      const taskId = "artifact-verification-required-task";
+      const taskId = "reviewer-lease-claim-task";
       const task = {
         taskId,
         tenantId: TENANT_ID,
@@ -209,14 +210,14 @@ describe("OrchestratorLedger isolated reviewer lease schema", () => {
       };
       const created = await createTaskWithAdmission(instance, {
         task,
-        idempotencyKey: "artifact-verification-required-admission",
+        idempotencyKey: "reviewer-lease-claim-admission",
         inputHash: "a".repeat(64),
         now,
         workerKeySet: KEY_SET,
         provisionExecutionStart: true,
       });
       expect(created.created).toBe(true);
-      const claimOperationId = "artifact-verification-required-claim";
+      const claimOperationId = "reviewer-lease-claim-operation";
       const execution = await instance.claimTask({
         workerId: WORKER_ID,
         workerAssertion: await agentAssertion("claimTask", taskId, now + 1, { claimOperationId }),
@@ -228,45 +229,201 @@ describe("OrchestratorLedger isolated reviewer lease schema", () => {
         projectId: PROJECT_ID,
       });
       expect(execution.claimed).toBe(true);
+      let current = execution.task;
       const running = await instance.transitionTask({
         taskId, tenantId: TENANT_ID, projectId: PROJECT_ID,
-        expectedVersion: execution.task.version, expectedState: execution.task.state,
-        nextState: "RUNNING",
+        expectedVersion: current.version, expectedState: current.state, nextState: "RUNNING",
         actor: { id: WORKER_ID, role: "agent", authenticated: true, identityVerified: true },
         evidence: {}, now: now + 2, workerId: WORKER_ID,
         workerAssertion: await agentAssertion("transitionTask", taskId, now + 2),
         leaseGeneration: execution.leaseGeneration,
       });
       expect(running.updated).toBe(true);
-
-      const rejected = await instance.transitionTask({
+      current = running.task;
+      const verifying = await instance.transitionTask({
         taskId, tenantId: TENANT_ID, projectId: PROJECT_ID,
-        expectedVersion: running.task.version, expectedState: "RUNNING",
-        nextState: "VERIFYING",
+        expectedVersion: current.version, expectedState: current.state, nextState: "VERIFYING",
         actor: { id: WORKER_ID, role: "agent", authenticated: true, identityVerified: true },
-        evidence: { evidenceDigest: "b".repeat(64) }, now: now + 3, workerId: WORKER_ID,
+        evidence: {}, now: now + 3, workerId: WORKER_ID,
         workerAssertion: await agentAssertion("transitionTask", taskId, now + 3),
         leaseGeneration: execution.leaseGeneration,
       });
-      expect(rejected).toEqual({
-        updated: false,
-        reason: "ARTIFACT_VERIFICATION_UNAVAILABLE",
+      expect(verifying.updated).toBe(true);
+      current = verifying.task;
+      const reviewRequestId = "review-request-lease-claim";
+      const started = await instance.beginCompletionReview({
+        taskId, tenantId: TENANT_ID, projectId: PROJECT_ID,
+        expectedVersion: current.version, workerId: WORKER_ID,
+        workerAssertion: await agentAssertion("beginCompletionReview", taskId, now + 4),
+        leaseGeneration: execution.leaseGeneration, reviewRequestId,
+        evidenceDigest: "b".repeat(64), policyVersion: "completion-policy-v1", now: now + 4,
+      });
+      expect(started.started).toBe(true);
+      const request = instance.ctx.storage.sql.exec(
+        "SELECT * FROM orchestrator_completion_review_requests WHERE review_request_id = ?",
+        reviewRequestId,
+      ).one();
+
+      const keyPair = await crypto.subtle.generateKey(
+        { name: "Ed25519" }, true, ["sign", "verify"],
+      );
+      const publicKey = encodeBase64Url(
+        new Uint8Array(await crypto.subtle.exportKey("raw", keyPair.publicKey)),
+      );
+      const reviewerId = "isolated-reviewer-lease";
+      const nowSeconds = Math.floor(Date.now() / 1000);
+      instance.env.COMPLETION_REVIEWER_PUBLIC_KEYS = canonicalJson({
+        "reviewer-key-1": {
+          notAfter: nowSeconds + 3600,
+          notBefore: nowSeconds - 60,
+          publicKey,
+          purpose: "completion-review",
+          reviewerId,
+          status: "ACTIVE",
+        },
+      });
+      const claims = {
+        aud: "orchestrator-ledger",
+        authorizationEpoch: 0,
+        membershipId: "membership-review-lease",
+        membershipVersion: 3,
+        challengeNonce: request.challenge_nonce,
+        commitSha: request.commit_sha,
+        evidenceDigest: request.evidence_digest,
+        exp: nowSeconds + 45,
+        executorId: request.executor_id,
+        iat: nowSeconds,
+        iss: "master-brain-reviewer",
+        jti: "review-lease-jti-0123456789",
+        leaseGeneration: 0,
+        op: "claimCompletionReview",
+        policyVersion: request.policy_version,
+        projectId: request.project_id,
+        reviewRequestId,
+        role: "reviewer",
+        sub: reviewerId,
+        taskId: request.task_id,
+        taskVersion: request.task_version,
+        tenantId: request.tenant_id,
+        v: 1,
+      };
+      const membershipKeyPair = await crypto.subtle.generateKey(
+        { name: "Ed25519" }, true, ["sign", "verify"],
+      );
+      const membershipPublicKey = encodeBase64Url(
+        new Uint8Array(await crypto.subtle.exportKey("raw", membershipKeyPair.publicKey)),
+      );
+      instance.env.TENANT_MEMBERSHIP_AUTHORITY_PUBLIC_KEYS = canonicalJson({
+        "membership-key-1": {
+          notAfter: nowSeconds + 3600,
+          notBefore: nowSeconds - 60,
+          publicKey: membershipPublicKey,
+          purpose: "tenant-membership-authority",
+          status: "ACTIVE",
+        },
+      });
+      const membershipAssertion = await signedMembershipAssertion(membershipKeyPair.privateKey, {
+        aud: "orchestrator-ledger",
+        authorizationEpoch: 0,
+        exp: nowSeconds + 45,
+        iat: nowSeconds,
+        iss: "tenant-directory-membership",
+        jti: "tenant-membership-lease-assertion-0123456789",
+        membershipId: "membership-review-lease",
+        membershipVersion: 3,
+        principalId: reviewerId,
+        status: "ACTIVE",
+        tenantId: TENANT_ID,
+        v: 1,
+      });
+      const staleGenerationToken = await signedReviewerAssertion(keyPair.privateKey, {
+        ...claims,
+        jti: "review-lease-jti-stale-generation",
+        leaseGeneration: 1,
+      });
+      const staleGeneration = await instance.claimCompletionReview({
+        reviewRequestId,
+        reviewerId,
+        reviewerAssertion: staleGenerationToken,
+        membershipAssertion,
+        now: Date.now(),
+      });
+      expect(staleGeneration).toEqual({
+        claimed: false,
+        reason: "REVIEW_LEASE_GENERATION_MISMATCH",
       });
 
-      expect(instance.getTask({ taskId, tenantId: TENANT_ID, projectId })).toMatchObject({
-        taskId, state: "RUNNING", version: running.task.version,
+      const token = await signedReviewerAssertion(keyPair.privateKey, claims);
+      const claimed = await instance.claimCompletionReview({
+        reviewRequestId,
+        reviewerId,
+        reviewerAssertion: token,
+        membershipAssertion,
+        now: now + 5,
       });
-      const lease = instance.ctx.storage.sql.exec(
-        "SELECT worker_id, lease_generation, lease_until FROM orchestrator_execution_leases WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
-        taskId, TENANT_ID, PROJECT_ID,
-      ).one();
-      expect(lease.worker_id).toBe(WORKER_ID);
-      expect(lease.lease_generation).toBe(execution.leaseGeneration);
-      expect(lease.lease_until).toBeGreaterThan(now + 3);
-      expect(instance.ctx.storage.sql.exec(
-        "SELECT COUNT(*) AS count FROM orchestrator_completion_review_requests WHERE task_id = ?",
+      expect(claimed).toMatchObject({
+        claimed: true,
+        replay: false,
+        reviewerId,
+        reviewRequestId,
         taskId,
-      ).one().count).toBe(0);
+        leaseGeneration: 1,
+      });
+      expect(claimed.leaseUntil).toBeGreaterThan(now + 5);
+
+      const lease = instance.ctx.storage.sql.exec(
+        "SELECT reviewer_id, lease_generation, lease_until FROM orchestrator_completion_review_leases WHERE review_request_id = ?",
+        reviewRequestId,
+      ).one();
+      expect(lease).toEqual({
+        reviewer_id: reviewerId,
+        lease_generation: 1,
+        lease_until: claimed.leaseUntil,
+      });
+      expect(instance.ctx.storage.sql.exec(
+        "SELECT status FROM orchestrator_completion_review_requests WHERE review_request_id = ?",
+        reviewRequestId,
+      ).one().status).toBe("IN_PROGRESS");
+
+      const retryNowSeconds = Math.floor(Date.now() / 1000);
+      const retryClaims = {
+        ...claims,
+        exp: retryNowSeconds + 45,
+        iat: retryNowSeconds,
+        jti: "review-lease-jti-0123456789-retry",
+        leaseGeneration: 1,
+      };
+      const retryToken = await signedReviewerAssertion(keyPair.privateKey, retryClaims);
+      const retry = await instance.claimCompletionReview({
+        reviewRequestId,
+        reviewerId,
+        reviewerAssertion: retryToken,
+        membershipAssertion,
+        now: Date.now(),
+      });
+      expect(retry).toMatchObject({
+        claimed: true,
+        replay: true,
+        reviewerId,
+        reviewRequestId,
+        leaseGeneration: 1,
+        leaseUntil: claimed.leaseUntil,
+      });
+      const replayedJti = await instance.claimCompletionReview({
+        reviewRequestId,
+        reviewerId,
+        reviewerAssertion: retryToken,
+        membershipAssertion,
+        now: Date.now(),
+      });
+      expect(replayedJti).toEqual({
+        claimed: false,
+        reason: "AUTHENTICATED_REVIEWER_REQUIRED",
+      });
+      expect(instance.ctx.storage.sql.exec(
+        "SELECT reviewer_id, lease_generation, lease_until FROM orchestrator_completion_review_leases WHERE review_request_id = ?",
+        reviewRequestId,
+      ).one()).toEqual(lease);
     });
   });
 

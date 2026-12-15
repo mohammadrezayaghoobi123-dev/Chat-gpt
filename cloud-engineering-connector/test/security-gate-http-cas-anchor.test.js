@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { HttpCasAnchorStore, HttpCasAnchorError } from "../security-gate-http-cas-anchor.js";
 
 const scope = ["MBREG1", "registry-a", "security-gate", "witness-a", "log-a"];
@@ -267,20 +268,37 @@ test("invalid CAS token is rejected before resolving the bearer credential", asy
 });
 
 
-test("HTTP status classification distinguishes redirects, invalid requests and unavailable service", async () => {
-  const cases = [
-    [304, "ANCHOR_REDIRECT_REJECTED"],
-    [400, "ANCHOR_HTTP_INVALID"],
-    [401, "ANCHOR_HTTP_INVALID"],
-    [403, "ANCHOR_HTTP_INVALID"],
-    [429, "ANCHOR_HTTP_UNAVAILABLE"],
-    [500, "ANCHOR_HTTP_UNAVAILABLE"],
-    [503, "ANCHOR_HTTP_UNAVAILABLE"],
-  ];
-  for (const [status, code] of cases) {
-    await withFetch(async () => new Response(null, { status }), async () => {
-      const store = new HttpCasAnchorStore({ baseUrl: "https://anchor.example", bearerTokenProvider: () => "secret" });
-      await assert.rejects(store.readAnchor(scope), error => error.code === code, `HTTP ${status}`);
+test("shared HTTP status contract fixtures are enforced", async () => {
+  const fixturePath = new URL("../test-vectors/mbreg1-http-cas-status-v1.json", import.meta.url);
+  const cases = JSON.parse(readFileSync(fixturePath, "utf8")).cases;
+  for (const fixture of cases) {
+    await withFetch(async () => new Response(null, { status: fixture.status }), async () => {
+      const store = new HttpCasAnchorStore({
+        baseUrl: "https://anchor.example", bearerTokenProvider: () => "secret",
+      });
+      if (fixture.method === "GET") {
+        if (fixture.expected.kind === "missing") {
+          assert.equal(await store.readAnchor(scope), null, fixture.id);
+        } else {
+          await assert.rejects(
+            store.readAnchor(scope),
+            error => error.code === fixture.expected.code,
+            fixture.id,
+          );
+        }
+      } else if (fixture.expected.kind === "conflict") {
+        assert.equal(
+          await store.compareAndSwap(scope, etag, { ...record, treeSize: 8, revision: 10 }),
+          false,
+          fixture.id,
+        );
+      } else {
+        await assert.rejects(
+          store.compareAndSwap(scope, etag, { ...record, treeSize: 8, revision: 10 }),
+          error => error.code === fixture.expected.code,
+          fixture.id,
+        );
+      }
     });
   }
 });

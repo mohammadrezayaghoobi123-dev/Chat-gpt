@@ -1,0 +1,166 @@
+/**
+ * Vendor-neutral HTTPS CAS client for an independently provisioned MBREG1 anchor.
+ * This adapter cannot prove operator, account, credential, storage, backup,
+ * or failure-domain independence; those remain deployment evidence gates.
+ */
+
+const RECORD_FIELDS = Object.freeze([
+  "protocol", "registryId", "trustDomain", "witnessId", "logId",
+  "treeSize", "treeRootHash", "sequence", "revision", "checkpointDigest", "issuedAt",
+]);
+const STRONG_ETAG = /^"[^"\r\n]+"$/;
+const MAX_RESPONSE_BYTES = 16 * 1024;
+
+export class HttpCasAnchorError extends Error {
+  constructor(code, message) {
+    super(message);
+    this.name = "HttpCasAnchorError";
+    this.code = code;
+  }
+}
+
+function fail(code, message) {
+  throw new HttpCasAnchorError(code, message);
+}
+
+function validateConfig({ baseUrl, bearerTokenProvider, timeoutMs, maxResponseBytes }) {
+  let url;
+  try { url = new URL(baseUrl); } catch { throw new TypeError("HTTP CAS base URL is invalid."); }
+  if (url.protocol !== "https:" || !url.hostname || url.username || url.password ||
+      url.search || url.hash || url.href !== baseUrl.replace(/\/$/, "") + (url.pathname === "/" ? "/" : "")) {
+    throw new TypeError("HTTP CAS base URL must be a canonical HTTPS URL without credentials, query or fragment.");
+  }
+  if (typeof bearerTokenProvider !== "function" ||
+      !Number.isSafeInteger(timeoutMs) || timeoutMs < 250 || timeoutMs > 15000 ||
+      !Number.isSafeInteger(maxResponseBytes) || maxResponseBytes < 256 ||
+      maxResponseBytes > MAX_RESPONSE_BYTES) {
+    throw new TypeError("HTTP CAS client configuration is invalid.");
+  }
+  return url;
+}
+
+function scopeKey(scope) {
+  if (!Array.isArray(scope) || scope.length !== 5 ||
+      scope.some((item) => typeof item !== "string" || !item || item.trim() !== item)) {
+    fail("ANCHOR_SCOPE_INVALID", "anchor scope must contain five non-empty canonical strings");
+  }
+  const bytes = new TextEncoder().encode(JSON.stringify(scope));
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+}
+
+async function boundedBody(response, maxBytes) {
+  const declared = response.headers.get("content-length");
+  if (declared !== null && (!/^\d+$/.test(declared) || Number(declared) > maxBytes)) {
+    fail("ANCHOR_RESPONSE_TOO_LARGE", "anchor response exceeds the configured bound");
+  }
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  if (bytes.byteLength > maxBytes) fail("ANCHOR_RESPONSE_TOO_LARGE", "anchor response exceeds the configured bound");
+  return bytes;
+}
+
+function parseRecord(bytes, etag, scope) {
+  let record;
+  try { record = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)); }
+  catch { fail("ANCHOR_CORRUPT", "anchor response is not valid UTF-8 JSON"); }
+  if (!record || typeof record !== "object" || Array.isArray(record) ||
+      Object.keys(record).sort().join("|") !== [...RECORD_FIELDS].sort().join("|")) {
+    fail("ANCHOR_CORRUPT", "anchor response has missing or unknown fields");
+  }
+  if (typeof etag !== "string" || !STRONG_ETAG.test(etag)) {
+    fail("ANCHOR_CORRUPT", "anchor response lacks a strong ETag");
+  }
+  if ([record.protocol, record.registryId, record.trustDomain, record.witnessId, record.logId]
+      .some((value, index) => value !== scope[index])) {
+    fail("ANCHOR_SCOPE_INVALID", "anchor response scope does not match request");
+  }
+  for (const field of ["treeSize", "sequence", "revision"]) {
+    if (!Number.isSafeInteger(record[field]) || record[field] < 0) fail("ANCHOR_CORRUPT", `anchor ${field} is invalid`);
+  }
+  for (const field of ["treeRootHash", "checkpointDigest"]) {
+    if (typeof record[field] !== "string" || !/^[0-9a-f]{64}$/.test(record[field])) {
+      fail("ANCHOR_CORRUPT", `anchor ${field} is invalid`);
+    }
+  }
+  if (typeof record.issuedAt !== "string" || !record.issuedAt) fail("ANCHOR_CORRUPT", "anchor issuedAt is invalid");
+  return Object.freeze({ ...record, token: etag });
+}
+
+export class HttpCasAnchorStore {
+  #baseUrl;
+  #tokenProvider;
+  #timeoutMs;
+  #maxBytes;
+
+  constructor({ baseUrl, bearerTokenProvider, timeoutMs = 5000, maxResponseBytes = MAX_RESPONSE_BYTES }) {
+    this.#baseUrl = validateConfig({ baseUrl, bearerTokenProvider, timeoutMs, maxResponseBytes }).href.replace(/\/$/, "");
+    this.#tokenProvider = bearerTokenProvider;
+    this.#timeoutMs = timeoutMs;
+    this.#maxBytes = maxResponseBytes;
+    Object.freeze(this);
+  }
+
+  async #request(method, scope, { expectedToken, body } = {}) {
+    const token = await this.#tokenProvider();
+    if (typeof token !== "string" || !token || /[\r\n]/.test(token)) {
+      fail("ANCHOR_AUTH_UNAVAILABLE", "anchor credential is unavailable");
+    }
+    const headers = { Accept: "application/json", Authorization: `Bearer ${token}` };
+    if (body !== undefined) headers["Content-Type"] = "application/json";
+    if (expectedToken !== undefined) {
+      if (typeof expectedToken !== "string" || !STRONG_ETAG.test(expectedToken)) {
+        fail("ANCHOR_TOKEN_INVALID", "expected anchor ETag is not a strong entity tag");
+      }
+      headers["If-Match"] = expectedToken;
+    }
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), this.#timeoutMs);
+    try {
+      const response = await fetch(`${this.#baseUrl}/v1/anchors/${scopeKey(scope)}`, {
+        method, headers, body, signal: controller.signal, redirect: "error", cache: "no-store",
+      });
+      if (response.status === 409 || response.status === 412) return { status: response.status };
+      if (response.status === 404 && method === "GET") return { status: 404 };
+      if (response.status === 428) fail("ANCHOR_PRECONDITION_REQUIRED", "anchor service requires conditional writes");
+      if (response.status >= 300 && response.status < 400) fail("ANCHOR_REDIRECT_REJECTED", "anchor redirects are forbidden");
+      return { status: response.status, headers: response.headers, bytes: await boundedBody(response, this.#maxBytes) };
+    } catch (error) {
+      if (error instanceof HttpCasAnchorError) throw error;
+      fail("ANCHOR_UNAVAILABLE", "anchor HTTPS request failed or timed out");
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  async readAnchor(scope) {
+    const response = await this.#request("GET", scope);
+    if (response.status === 404) return null;
+    if (response.status !== 200 || response.headers.get("content-type")?.split(";")[0].trim().toLowerCase() !== "application/json") {
+      fail("ANCHOR_HTTP_INVALID", "anchor GET must return HTTP 200 application/json");
+    }
+    return parseRecord(response.bytes, response.headers.get("etag"), scope);
+  }
+
+  async compareAndSwap(scope, expectedToken, replacement) {
+    if (!replacement || typeof replacement !== "object" || Array.isArray(replacement)) {
+      fail("ANCHOR_RECORD_INVALID", "replacement anchor record is required");
+    }
+    if ([replacement.protocol, replacement.registryId, replacement.trustDomain, replacement.witnessId, replacement.logId]
+        .some((value, index) => value !== scope[index])) {
+      fail("ANCHOR_SCOPE_INVALID", "replacement scope does not match CAS scope");
+    }
+    const body = JSON.stringify({
+      protocol: replacement.protocol, registryId: replacement.registryId,
+      trustDomain: replacement.trustDomain, witnessId: replacement.witnessId,
+      logId: replacement.logId, treeSize: replacement.treeSize,
+      treeRootHash: replacement.treeRootHash, sequence: replacement.sequence,
+      revision: replacement.revision, checkpointDigest: replacement.checkpointDigest,
+      issuedAt: replacement.issuedAt,
+    });
+    const response = await this.#request("PUT", scope, { expectedToken, body });
+    if (response.status === 409 || response.status === 412) return false;
+    if (![200, 204].includes(response.status)) fail("ANCHOR_HTTP_INVALID", "anchor CAS must return HTTP 200 or 204");
+    return true;
+  }
+}

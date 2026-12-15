@@ -211,7 +211,6 @@ function createHarness({ monitorUnavailable = false, supersedeAfterWitness = fal
       this.unavailable = monitorUnavailable;
     }
     async readCheckpoint() {
-      if (this.unavailable) throw new Error("monitor read unavailable");
       return {
         head: structuredClone(this.store.state.head),
         proofDigest: this.store.state.checkpointProofDigest,

@@ -3,19 +3,24 @@ import { describe, it } from "node:test";
 import { createTenantDirectoryAdapters } from "../identity/tenant-directory-adapter.js";
 
 describe("TenantDirectory historical Registry reservation adapter", () => {
-  it("exposes a tenant-scoped historical reservation proof read independent of current outbox lease state", async () => {
+  it("exposes a tenant-scoped historical proof read with immutable task and Registry linkage", async () => {
     const proof = Object.freeze({
       found: true,
       valid: true,
+      admissionId: "admission-a",
       tenantId: "tenant-a",
       projectId: "project-a",
       taskId: "task-a",
+      environment: "staging",
       operationId: "operation-a",
-      admissionId: "admission-a",
-      registryLinkageDigest: "a".repeat(64),
-      reservationReceiptDigest: "b".repeat(64),
+      outboxId: "outbox-a",
+      attemptNumber: 1,
+      registryOperationDigest: "a".repeat(64),
+      registryAcceptanceReceiptDigest: "b".repeat(64),
+      registryLinkageDigest: "c".repeat(64),
       reservationAssertionJti: "reservation-jti-a",
-      claimGenerationAtReservation: 3,
+      reservationKeyId: "reservation-key-a",
+      reservationDigest: "d".repeat(64),
       reservedAt: 1_800_000_000_000,
     });
     let observedInput;
@@ -23,7 +28,7 @@ describe("TenantDirectory historical Registry reservation adapter", () => {
       observedInput = input;
       return proof;
     };
-    const stub = { getHistoricalRegistryAdmissionReservation: historicalRead };
+    const stub = { getRegistryAdmissionReservation: historicalRead };
     const namespace = {
       idFromName: name => name,
       get: () => stub,
@@ -36,23 +41,19 @@ describe("TenantDirectory historical Registry reservation adapter", () => {
       "adapter must expose getHistoricalReservationProof",
     );
     const result = await adapters.registryAdmissionStore.getHistoricalReservationProof({
-      tenantId: "tenant-a",
-      projectId: "project-a",
-      taskId: "task-a",
-      operationId: "operation-a",
       admissionId: "admission-a",
-      registryLinkageDigest: "a".repeat(64),
+      tenantId: "tenant-a",
     });
 
     assert.deepEqual(observedInput, {
-      tenantId: "tenant-a",
-      projectId: "project-a",
-      taskId: "task-a",
-      operationId: "operation-a",
       admissionId: "admission-a",
-      registryLinkageDigest: "a".repeat(64),
+      tenantId: "tenant-a",
     });
     assert.deepEqual(result, proof);
+    assert.equal(result.projectId, "project-a");
+    assert.equal(result.taskId, "task-a");
+    assert.equal(result.operationId, "operation-a");
+    assert.equal(result.registryLinkageDigest, "c".repeat(64));
   });
 
   it("rejects cross-tenant historical proof reads before invoking the Directory stub", async () => {
@@ -60,9 +61,9 @@ describe("TenantDirectory historical Registry reservation adapter", () => {
     const namespace = {
       idFromName: name => name,
       get: () => ({
-        getHistoricalRegistryAdmissionReservation: async () => {
+        getRegistryAdmissionReservation: async () => {
           invoked = true;
-          return null;
+          return { found: false, valid: false };
         },
       }),
     };
@@ -75,12 +76,8 @@ describe("TenantDirectory historical Registry reservation adapter", () => {
 
     await assert.rejects(
       () => adapters.registryAdmissionStore.getHistoricalReservationProof({
-        tenantId: "tenant-b",
-        projectId: "project-a",
-        taskId: "task-a",
-        operationId: "operation-a",
         admissionId: "admission-a",
-        registryLinkageDigest: "a".repeat(64),
+        tenantId: "tenant-b",
       }),
       error => error?.code === "TENANT_DIRECTORY_SCOPE_MISMATCH",
     );

@@ -8,7 +8,6 @@ const encoder = new TextEncoder();
 const decoder = new TextDecoder("utf-8", { fatal: true });
 const HEX_256 = /^[0-9a-f]{64}$/;
 const IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
-const BASE64URL = /^[A-Za-z0-9_-]+$/;
 const REQUEST_DOMAIN = encoder.encode("MBREG1-TBFW-REQUEST-V1\0");
 const EVENT_DOMAIN = encoder.encode("MBREG1-TBFW-EVENT-V1\0");
 const EVENT_SIGNATURE_DOMAIN = encoder.encode("MBREG1-TBFW-EVENT-SIGNATURE-V1\0");

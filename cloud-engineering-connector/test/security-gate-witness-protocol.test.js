@@ -478,3 +478,46 @@ test("pinned runtime provider rejects a scope mismatch before network access", a
     globalThis.fetch = previousFetch;
   }
 });
+
+
+test("pinned runtime provider snapshots the endpoint and signing policy at construction", async () => {
+  const c = context();
+  const pinnedEndpoint = c.trustPolicy.endpointUrl;
+  const provider = new PinnedHttpsWitnessProofProvider(c.trustPolicy);
+  c.trustPolicy.endpointUrl = "https://attacker.example.test/redirect";
+  c.trustPolicy.signingKeys["attacker-key"] = {
+    keyId: "attacker-key", publicKey: new Uint8Array(32), status: "ACTIVE",
+    notBefore: 0, notAfter: 2_000_000_000,
+  };
+  const previousFetch = globalThis.fetch;
+  const observed = [];
+  globalThis.fetch = async url => {
+    observed.push(url);
+    return responseFor(url, canonical(c.envelope));
+  };
+  try {
+    const response = await provider.readCurrentProof({
+      protocol: "MBREG1", registryId: "registry-a", trustDomain: "security-gate",
+    });
+    assert.deepEqual(observed, [pinnedEndpoint]);
+    assert.equal(response.envelope.checkpoint.witnessId, "witness-prod-a");
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
+});
+
+test("pinned runtime provider rejects malformed trust-policy fields and endpoints", () => {
+  const base = context().trustPolicy;
+  assert.throws(() => new PinnedHttpsWitnessProofProvider({ ...base, witnessId: "" }), /witnessId/i);
+  assert.throws(() => new PinnedHttpsWitnessProofProvider({ ...base, protocol: "MBREG2" }), /MBREG1/i);
+  for (const endpointUrl of [
+    "http://witness.example.test/proof",
+    "https://user:pass@witness.example.test/proof",
+    "https://witness.example.test/proof#fragment",
+  ]) {
+    assert.throws(
+      () => new PinnedHttpsWitnessProofProvider({ ...base, endpointUrl }),
+      /HTTPS URL/i,
+    );
+  }
+});

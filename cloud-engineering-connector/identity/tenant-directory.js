@@ -5,6 +5,7 @@ import { canonicalJson, sha256Canonical } from "../orchestrator-protocol.js";
 import { createTenantDirectorySignerAssertion } from "./tenant-directory-signer-assertion.js";
 import { createMembershipRevocationTransitionAssertion } from "../orchestrator-authorization-transition.js";
 import { applyNullableUniqueColumnMigration } from "../sqlite-migration-helpers.js";
+import { migrateTenantDirectoryRegistryClaimSchemaV15, isTenantDirectoryRegistryClaimSchemaV15Ready } from "./tenant-directory-registry-claim-migration.js";
 
 const IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const SHA256 = /^[a-f0-9]{64}$/;
@@ -436,7 +437,7 @@ export class TenantDirectory extends DurableObject {
       "SELECT MAX(version) AS version FROM tenant_directory_schema_migrations"
     ).one();
     const schemaVersionBefore = Number(migrationRow.version ?? 0);
-    if (!Number.isSafeInteger(schemaVersionBefore) || schemaVersionBefore < 0 || schemaVersionBefore > 14) {
+    if (!Number.isSafeInteger(schemaVersionBefore) || schemaVersionBefore < 0 || schemaVersionBefore > 15) {
       throw fail("TENANT_DIRECTORY_SCHEMA_UNSUPPORTED", "Tenant Directory schema version is unsupported.");
     }
 
@@ -1304,32 +1305,6 @@ export class TenantDirectory extends DurableObject {
     ];
     if (schemaVersionBefore < 14) applyTenantDirectorySchemaMigration(this.ctx, 14, registryV14MigrationStatements);
 
-    const registryOutboxColumns = sql.exec(
-      "PRAGMA table_info(tenant_directory_registry_operation_outbox)"
-    ).toArray().map(column => column.name);
-    const registryClaimEventTable = sql.exec(
-      "SELECT name FROM sqlite_master WHERE type='table' AND name='tenant_directory_registry_operation_claim_events'"
-    ).toArray();
-    const registryClaimEventTriggers = sql.exec(
-      "SELECT name FROM sqlite_master WHERE type='trigger' AND name IN (" +
-      "'tenant_directory_registry_operation_claim_events_no_update'," +
-      "'tenant_directory_registry_operation_claim_events_no_delete'," +
-      "'tenant_directory_registry_operation_claim_events_no_replace','tenant_directory_registry_operation_claim_events_insert_guard')"
-    ).toArray();
-    const registryClaimEventColumns = sql.exec(
-      "PRAGMA table_info(tenant_directory_registry_operation_claim_events)"
-    ).toArray().map(column => column.name);
-    const invalidRegistryClaimEvents = Number(sql.exec(
-      "SELECT COUNT(*) AS count FROM tenant_directory_registry_operation_claim_events " +
-      "WHERE request_digest IS NULL OR length(request_digest)<>64 OR request_digest GLOB '*[^0-9a-f]*'"
-    ).one().count);
-    if (!registryOutboxColumns.includes("claim_request_id") ||
-        !registryOutboxColumns.includes("claim_principal") ||
-        !registryClaimEventColumns.includes("request_digest") || invalidRegistryClaimEvents !== 0 ||
-        registryClaimEventTable.length !== 1 || registryClaimEventTriggers.length !== 4) {
-      throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "Schema version 14 requires durable service claim identity and immutable claim events.");
-    }
-
     const registryOperationTables = [
       "tenant_directory_registry_operations",
       "tenant_directory_registry_operation_attempts",
@@ -1337,7 +1312,6 @@ export class TenantDirectory extends DurableObject {
       "tenant_directory_registry_operation_events",
       "tenant_directory_registry_permit_jtis",
       "tenant_directory_registry_operation_scope_locks",
-      "tenant_directory_registry_operation_claim_events",
     ];
     const registryOperationTriggers = [
       "tenant_directory_registry_operations_no_update",
@@ -1360,19 +1334,16 @@ export class TenantDirectory extends DurableObject {
       "tenant_directory_registry_operation_scope_locks_no_delete",
       "tenant_directory_registry_operation_scope_locks_no_replace",
       "tenant_directory_registry_operation_scope_locks_insert_guard",
-      "tenant_directory_registry_operation_claim_events_no_update",
-      "tenant_directory_registry_operation_claim_events_no_delete",
-      "tenant_directory_registry_operation_claim_events_no_replace",
-      "tenant_directory_registry_operation_claim_events_insert_guard",
     ];
     const registryTablesPresent = registryOperationTables.every(name =>
       sql.exec("SELECT 1 AS present FROM sqlite_master WHERE type='table' AND name=?", name).toArray().length === 1);
     const registryTriggersPresent = registryOperationTriggers.every(name =>
       sql.exec("SELECT 1 AS present FROM sqlite_master WHERE type='trigger' AND name=?", name).toArray().length === 1);
     if (!registryTablesPresent || !registryTriggersPresent) {
-      throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "Schema version 14 requires complete immutable Registry-operation claim storage.");
+      throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "TenantDirectory Registry operation base schema is incomplete.");
     }
 
+    migrateTenantDirectoryRegistryClaimSchemaV15(this.ctx);
   }
 
 

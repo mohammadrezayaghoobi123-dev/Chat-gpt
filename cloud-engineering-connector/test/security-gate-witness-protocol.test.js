@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { PinnedHttpsWitnessProofProvider } from "../security-gate-witness-runtime.js";
 import {
   fetchWitnessProof,
   verifyWitnessProof,
@@ -434,4 +435,46 @@ test("exact checkpoint replay is read-only", async () => {
   const replay = await verify(c, c.envelope, anchor);
   assert.equal(replay.sequence, 1);
   assert.equal(anchor.writes, writes);
+});
+
+
+test("pinned runtime provider fetches only the scoped proof and returns the transport capability", async () => {
+  const c = context();
+  const previousFetch = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = async url => {
+    calls += 1;
+    return responseFor(url, canonical(c.envelope));
+  };
+  try {
+    const provider = new PinnedHttpsWitnessProofProvider(c.trustPolicy);
+    const response = await provider.readCurrentProof({
+      protocol: "MBREG1", registryId: "registry-a", trustDomain: "security-gate",
+    });
+    assert.deepEqual(Object.keys(response).sort(), ["envelope", "transportObservedEndpoint"]);
+    assert.equal(calls, 1);
+    const head = await verifyWitnessProof(response.envelope, c.trustPolicy, new FakeAnchor(c.anchorRecord), {
+      transportObservedEndpoint: response.transportObservedEndpoint, now: c.now,
+    });
+    assert.equal(head.sequence, 1);
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
+});
+
+test("pinned runtime provider rejects a scope mismatch before network access", async () => {
+  const c = context();
+  const previousFetch = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = async url => { calls += 1; return responseFor(url, canonical(c.envelope)); };
+  try {
+    const provider = new PinnedHttpsWitnessProofProvider(c.trustPolicy);
+    await assert.rejects(
+      provider.readCurrentProof({ protocol: "MBREG1", registryId: "other", trustDomain: "security-gate" }),
+      /scope/i,
+    );
+    assert.equal(calls, 0);
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
 });

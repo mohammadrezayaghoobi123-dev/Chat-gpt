@@ -37,6 +37,10 @@ class_name = "TenantDirectory"
 binding = "ADMISSION_SIGNER"
 service = "chat-gpt111-admission-signer"
 
+[[services]]
+binding = "PLATFORM_ADMISSION_SCHEDULER"
+service = "chat-gpt111-platform-admission-scheduler"
+
 [exports.KnowledgeStore]
 type = "durable-object"
 storage = "sqlite"
@@ -54,6 +58,7 @@ SERVICE_MODE = "cloud"
 OAUTH_ISSUER = "https://chat-gpt111-staging.mohammadrezayaghoobi123.workers.dev"
 MCP_RESOURCE_URL = "https://chat-gpt111-staging.mohammadrezayaghoobi123.workers.dev/mcp"
 TENANT_REGISTRY_ENVIRONMENT = "staging"
+TENANT_DIRECTORY_ENVIRONMENT = "staging"
 
 [[env.staging.kv_namespaces]]
 binding = "OAUTH_KV"
@@ -88,6 +93,10 @@ class_name = "TenantRegistry"
 [[env.staging.services]]
 binding = "ADMISSION_SIGNER"
 service = "chat-gpt111-admission-signer-staging"
+
+[[env.staging.services]]
+binding = "PLATFORM_ADMISSION_SCHEDULER"
+service = "chat-gpt111-staging-platform-admission-scheduler"
 
 [[env.staging.durable_objects.bindings]]
 name = "WRITE_CONTROL"

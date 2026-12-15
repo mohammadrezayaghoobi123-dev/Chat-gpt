@@ -14,7 +14,7 @@ describe("OrchestratorLedger readiness and integrity diagnostics", () => {
       const result = instance.ping();
 
       expect(result.ok).toBe(true);
-      expect(result.schemaVersion).toBe(28);
+      expect(result.schemaVersion).toBe(31);
       expect(result.storage.requiredTables).toBe(true);
       expect(result.storage.completionReviewChallengeNonce).toBe(true);
       expect(result.storage.completionReviewReceipts).toBe(true);
@@ -122,7 +122,7 @@ it("applies the v22 completion-review request migration idempotently and exposes
     expect(migrationRows).toHaveLength(1);
     expect(tableRows).toHaveLength(1);
     expect(triggerRows).toHaveLength(2);
-    expect(instance.ping().schemaVersion).toBe(28);
+    expect(instance.ping().schemaVersion).toBe(31);
     expect(instance.ping().storage.requiredTables).toBe(true);
     expect(instance.ping().storage.completionReviewReceipts).toBe(true);
   });
@@ -166,7 +166,7 @@ it("applies schema v24 immutable completion-review receipt migration idempotentl
     expect(triggerRows).toHaveLength(3);
     expect(instance.ping()).toMatchObject({
       ok: true,
-      schemaVersion: 28,
+      schemaVersion: 31,
       storage: {
         completionReviewReceipts: true,
         completionReviewLeases: true,
@@ -176,7 +176,7 @@ it("applies schema v24 immutable completion-review receipt migration idempotentl
 });
 
 
-it("initializes coordinated TenantDirectory v14 lifecycle beside Ledger v25", async () => {
+it("initializes coordinated TenantDirectory v15 lifecycle beside Ledger v25", async () => {
   const tenantDirectory = env.TENANT_DIRECTORY.get(
     env.TENANT_DIRECTORY.idFromName("tenant-directory-v13-ledger-v25-integration"),
   );
@@ -184,7 +184,7 @@ it("initializes coordinated TenantDirectory v14 lifecycle beside Ledger v25", as
     instance.ensureSchema();
     const status = instance.ping();
     const sql = instance.ctx.storage.sql;
-    expect(status).toMatchObject({ ok: true, schemaVersion: 14, membershipRevocationFinalizationIntegrity: true, leaseRenewalReservationIntegrity: true });
+    expect(status).toMatchObject({ ok: true, schemaVersion: 17, membershipRevocationFinalizationIntegrity: true, leaseRenewalReservationIntegrity: true });
     expect(sql.exec(
       "SELECT name FROM sqlite_master WHERE type='table' AND name='tenant_directory_execution_key_rotations'",
     ).toArray()).toHaveLength(1);

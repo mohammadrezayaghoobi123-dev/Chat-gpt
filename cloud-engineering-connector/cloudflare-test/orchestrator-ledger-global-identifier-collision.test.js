@@ -170,6 +170,8 @@ describe("OrchestratorLedger globally unique identifiers across tenant scopes", 
           now,
           workerId: "orchestrator-scheduler",
           workerAssertion: proofs.workerAssertion,
+          schedulerAssertion: proofs.proofs.schedulerAssertion,
+          directoryReceipt: proofs.proofs.directoryReceipt,
           admissionGrant: proofs.admissionGrant,
         }).then(
           result => ({ threw: false, result }),

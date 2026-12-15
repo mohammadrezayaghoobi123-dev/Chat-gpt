@@ -78,7 +78,8 @@ test("current architecture excludes external agent runtimes and keeps Executor G
   assert.equal(gateway.status, "source-test-supported");
   assert.match(gateway.boundary, /Ledger owns/i);
   assert.match(gateway.boundary, /no external runtime adapter is in current project scope/i);
-  assert.match(identityContract, /ARCHIVED HISTORICAL DESIGN ONLY.*excluded from current architecture/i);
+  assert.match(identityContract, /ARCHIVED HISTORICAL DESIGN ONLY/i);
+  assert.match(identityContract, /excluded from the current Master Brain architecture/i);
   assert.match(taskContract, /External runtime adapters are excluded from current scope/i);
 });
 

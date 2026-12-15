@@ -76,6 +76,12 @@ class GitleaksNecessityIdentityTests(unittest.TestCase):
                     changed[field] = value
                     self.assertIsNone(canonical_finding_identity(changed))
 
+    def test_identity_rejects_actual_nul_byte_in_path(self):
+        valid = self.manifest()[0]
+        changed = copy.deepcopy(valid)
+        changed["File"] = valid["File"] + "\x00suffix"
+        self.assertIsNone(canonical_finding_identity(changed))
+
     def test_identity_rejects_reverse_or_empty_ranges(self):
         valid = self.manifest()[0]
         changed = copy.deepcopy(valid)

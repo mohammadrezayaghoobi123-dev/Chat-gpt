@@ -44,9 +44,9 @@ export function classifyTenantDirectoryRegistryClaimSchema(sql) {
   const eventRequestIndexSql = objectSql(sql, "index", "tenant_directory_registry_claim_events_by_request") ?? "";
   const requestIndex = requestIndexSql.length > 0;
   const jtiIndex = jtiIndexSql.length > 0;
-  const normalizedRequestIndex = requestIndexSql.toLowerCase().replace(/\\s+/g, " ");
-  const normalizedJtiIndex = jtiIndexSql.toLowerCase().replace(/\\s+/g, " ");
-  const normalizedEventRequestIndex = eventRequestIndexSql.toLowerCase().replace(/\\s+/g, " ");
+  const normalizedRequestIndex = requestIndexSql.toLowerCase().replace(/\s+/g, " ");
+  const normalizedJtiIndex = jtiIndexSql.toLowerCase().replace(/\s+/g, " ");
+  const normalizedEventRequestIndex = eventRequestIndexSql.toLowerCase().replace(/\s+/g, " ");
 
   const v14_618 = outbox.has("claim_request_id") && outbox.has("claim_principal") &&
     !outbox.has("claim_request_digest") && !outbox.has("claim_assertion_jti") &&

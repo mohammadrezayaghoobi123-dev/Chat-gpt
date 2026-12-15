@@ -3,7 +3,7 @@ import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { canonicalJson } from "../orchestrator-protocol.js";
 import { createAgentWorkerAssertion } from "../orchestrator-worker-identity.js";
-import { createTaskWithAdmission } from "./task-admission-test-helper.js";
+import { createTaskWithAdmission, seedVerifyingTaskForReviewTest } from "./task-admission-test-helper.js";
 import { verifyReviewerAssertion } from "../orchestrator-reviewer-identity.js";
 
 const KEY_SET = JSON.stringify({ test: "a".repeat(64) });
@@ -240,16 +240,9 @@ describe("OrchestratorLedger isolated reviewer lease schema", () => {
       });
       expect(running.updated).toBe(true);
       current = running.task;
-      const verifying = await instance.transitionTask({
-        taskId, tenantId: TENANT_ID, projectId: PROJECT_ID,
-        expectedVersion: current.version, expectedState: current.state, nextState: "VERIFYING",
-        actor: { id: WORKER_ID, role: "agent", authenticated: true, identityVerified: true },
-        evidence: {}, now: now + 3, workerId: WORKER_ID,
-        workerAssertion: await agentAssertion("transitionTask", taskId, now + 3),
-        leaseGeneration: execution.leaseGeneration,
+      current = seedVerifyingTaskForReviewTest(instance, {
+        taskId, tenantId: TENANT_ID, projectId: PROJECT_ID, workerId: WORKER_ID, now: now + 3,
       });
-      expect(verifying.updated).toBe(true);
-      current = verifying.task;
       const reviewRequestId = "review-request-lease-claim";
       const started = await instance.beginCompletionReview({
         taskId, tenantId: TENANT_ID, projectId: PROJECT_ID,

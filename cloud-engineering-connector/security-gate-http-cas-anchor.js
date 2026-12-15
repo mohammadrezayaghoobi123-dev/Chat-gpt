@@ -90,6 +90,18 @@ async function boundedBody(response, maxBytes) {
   for (const chunk of chunks) { result.set(chunk, offset); offset += chunk.byteLength; }
   return result;
 }
+function assertRecordValues(record, code = "ANCHOR_CORRUPT") {
+  for (const field of ["treeSize", "sequence", "revision"]) {
+    if (!Number.isSafeInteger(record[field]) || record[field] < 0) fail(code, `anchor ${field} is invalid`);
+  }
+  for (const field of ["treeRootHash", "checkpointDigest"]) {
+    if (typeof record[field] !== "string" || !/^[0-9a-f]{64}$/.test(record[field])) {
+      fail(code, `anchor ${field} is invalid`);
+    }
+  }
+  if (typeof record.issuedAt !== "string" || !record.issuedAt) fail(code, "anchor issuedAt is invalid");
+}
+
 function parseRecord(bytes, etag, scope) {
   let record;
   let raw;
@@ -109,15 +121,7 @@ function parseRecord(bytes, etag, scope) {
       .some((value, index) => value !== scope[index])) {
     fail("ANCHOR_SCOPE_INVALID", "anchor response scope does not match request");
   }
-  for (const field of ["treeSize", "sequence", "revision"]) {
-    if (!Number.isSafeInteger(record[field]) || record[field] < 0) fail("ANCHOR_CORRUPT", `anchor ${field} is invalid`);
-  }
-  for (const field of ["treeRootHash", "checkpointDigest"]) {
-    if (typeof record[field] !== "string" || !/^[0-9a-f]{64}$/.test(record[field])) {
-      fail("ANCHOR_CORRUPT", `anchor ${field} is invalid`);
-    }
-  }
-  if (typeof record.issuedAt !== "string" || !record.issuedAt) fail("ANCHOR_CORRUPT", "anchor issuedAt is invalid");
+  assertRecordValues(record);
   return Object.freeze({ ...record, token: etag });
 }
 
@@ -154,12 +158,19 @@ export class HttpCasAnchorStore {
     const timer = setTimeout(() => controller.abort(), this.#timeoutMs);
     try {
       const response = await fetch(`${this.#baseUrl}/v1/anchors/${scopeKey(scope)}`, {
-        method, headers, body, signal: controller.signal, redirect: "error", cache: "no-store",
+        method, headers, body, signal: controller.signal, redirect: "manual", cache: "no-store",
       });
-      if (response.status === 409 || response.status === 412) return { status: response.status };
-      if (response.status === 404 && method === "GET") return { status: 404 };
+      if (response.status === 409 || response.status === 412) {
+        await response.body?.cancel();
+        return { status: response.status };
+      }
+      if (response.status === 404 && method === "GET") {
+        await response.body?.cancel();
+        return { status: 404 };
+      }
       if (response.status === 428) fail("ANCHOR_PRECONDITION_REQUIRED", "anchor service requires conditional writes");
       if (response.status >= 300 && response.status < 400) fail("ANCHOR_REDIRECT_REJECTED", "anchor redirects are forbidden");
+      if (response.status === 429 || response.status >= 500) fail("ANCHOR_HTTP_UNAVAILABLE", `anchor service returned HTTP ${response.status}`);
       return { status: response.status, headers: response.headers, bytes: await boundedBody(response, this.#maxBytes) };
     } catch (error) {
       if (error instanceof HttpCasAnchorError) throw error;
@@ -182,10 +193,16 @@ export class HttpCasAnchorStore {
     if (!replacement || typeof replacement !== "object" || Array.isArray(replacement)) {
       fail("ANCHOR_RECORD_INVALID", "replacement anchor record is required");
     }
+    const allowedKeys = new Set([...RECORD_FIELDS, "token"]);
+    if (Object.keys(replacement).some(key => !allowedKeys.has(key)) ||
+        RECORD_FIELDS.some(key => !Object.hasOwn(replacement, key))) {
+      fail("ANCHOR_RECORD_INVALID", "replacement record has missing or unknown fields");
+    }
     if ([replacement.protocol, replacement.registryId, replacement.trustDomain, replacement.witnessId, replacement.logId]
         .some((value, index) => value !== scope[index])) {
       fail("ANCHOR_SCOPE_INVALID", "replacement scope does not match CAS scope");
     }
+    assertRecordValues(replacement, "ANCHOR_RECORD_INVALID");
     const bodyValue = {
       protocol: replacement.protocol, registryId: replacement.registryId,
       trustDomain: replacement.trustDomain, witnessId: replacement.witnessId,

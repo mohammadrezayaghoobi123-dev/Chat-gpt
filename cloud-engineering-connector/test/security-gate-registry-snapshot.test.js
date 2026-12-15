@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { generateKeyPairSync, sign } from "node:crypto";
 import { createAuthenticatedRegistryVerifier } from "../security-gate-registry-snapshot.js";
+import { createIndependentR4RegistryVerifier } from "../security-gate-witness-runtime.js";
 import { validateTrustBundle } from "../security-gate-trust-bundle.js";
 import { reconstructVerifiedActivationScheduleTestOnly } from "../security-gate-root-rotation-transaction.js";
 
@@ -627,4 +628,46 @@ test("R4 invalid v2 signature is rejected before Witness schedule provider reads
     /signature verification failed/i,
   );
   assert.equal(providerReads, 0);
+});
+
+
+function independentRuntimeArgs(ctx, anchorStore = {
+  async readAnchor() { return null; },
+  async compareAndSwap() { return false; },
+}) {
+  return {
+    validatedTrustBundle: ctx.validatedBundle,
+    witnessTrustPolicy: {
+      protocol: "MBREG1", registryId: "registry-a", trustDomain: "security-gate",
+      witnessId: "witness-prod-a", logId: "mbreg1-log-a",
+      endpointUrl: "https://witness.example.test/v1/proof",
+    },
+    witnessAnchorStore: anchorStore,
+    revisionStore: createMemoryRevisionStore(),
+    registryId: "registry-a",
+    trustDomain: "security-gate",
+    witnessTransaction: {
+      rootKeyId: "root-old",
+      policyId: "policy-test",
+      createCandidate: async candidate => candidate,
+      witness: { compareAndAdvance: async () => ({ outcome: "ADVANCED" }) },
+      journal: { begin: async () => ({ state: "NEW" }) },
+      verifyCheckpoint: async () => true,
+    },
+  };
+}
+
+test("R4 production composition requires an external CAS anchor, not a local fallback", async () => {
+  const ctx = await r4Context();
+  const args = independentRuntimeArgs(ctx, { async readAnchor() { return null; } });
+  assert.throws(
+    () => createIndependentR4RegistryVerifier(args),
+    /external Witness CAS anchor/i,
+  );
+});
+
+test("R4 production composition returns a verifier only with the full injected trust boundary", async () => {
+  const ctx = await r4Context();
+  const verifier = createIndependentR4RegistryVerifier(independentRuntimeArgs(ctx));
+  assert.equal(typeof verifier.verifySnapshot, "function");
 });

@@ -1,3 +1,4 @@
+import { compareJcsPropertyNames } from "./security-gate-jcs-key-order.js";
 const CHECKPOINT_DOMAIN = new TextEncoder().encode("MBREG1-WITNESS-CHECKPOINT-V1\0");
 const SAFE_INTEGER_MAX = Number.MAX_SAFE_INTEGER;
 const HEX_256 = /^[0-9a-f]{64}$/;
@@ -39,8 +40,8 @@ function fail(code, message) {
 
 function exactKeys(value, fields) {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
-  const actual = Object.keys(value).sort();
-  const expected = [...fields].sort();
+  const actual = Object.keys(value).sort(compareJcsPropertyNames);
+  const expected = [...fields].sort(compareJcsPropertyNames);
   return actual.length === expected.length && actual.every((key, index) => key === expected[index]);
 }
 
@@ -54,7 +55,7 @@ function canonicalJson(value) {
   }
   if (Array.isArray(value)) return "[" + value.map(canonicalJson).join(",") + "]";
   if (value && typeof value === "object") {
-    const keys = Object.keys(value).sort();
+    const keys = Object.keys(value).sort(compareJcsPropertyNames);
     return "{" + keys.map(key => JSON.stringify(key) + ":" + canonicalJson(value[key])).join(",") + "}";
   }
   fail("NON_CANONICAL_JSON", "Witness JSON contains an unsupported value");

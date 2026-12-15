@@ -1,3 +1,4 @@
+import { compareJcsPropertyNames } from "./security-gate-jcs-key-order.js";
 import {
   isVerifiedAdminRotationAuthorization,
   isVerifiedWitnessHead,
@@ -22,7 +23,7 @@ function canonicalJson(value) {
   }
   if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
   if (typeof value === "object") {
-    const keys = Object.keys(value).sort();
+    const keys = Object.keys(value).sort(compareJcsPropertyNames);
     return `{${keys.map(key => `${JSON.stringify(key)}:${canonicalJson(value[key])}`).join(",")}}`;
   }
   throw new TypeError("root rotation event contains unsupported JSON data");
@@ -314,7 +315,7 @@ export async function reconstructVerifiedActivationScheduleTestOnly(validatedBun
   });
   const state = await witnessHistoryProvider.readCurrentState(scope);
   if (!state || typeof state !== "object" || Array.isArray(state) ||
-      Object.keys(state).sort().join(",") !== "currentHead,latestRotationEvent") {
+      Object.keys(state).sort(compareJcsPropertyNames).join(",") !== "currentHead,latestRotationEvent") {
     throw new Error("Witness history provider returned an incomplete or unknown state shape.");
   }
   const { currentHead, latestRotationEvent } = state;
@@ -458,7 +459,7 @@ export async function reconstructVerifiedActivationSchedule(
   });
   const response = await witnessProofProvider.readCurrentProof(scope);
   if (!response || typeof response !== "object" || Array.isArray(response) ||
-      Object.keys(response).sort().join(",") !== "envelope,transportObservedEndpoint") {
+      Object.keys(response).sort(compareJcsPropertyNames).join(",") !== "envelope,transportObservedEndpoint") {
     throw new Error("Witness proof provider returned an incomplete or unknown response shape.");
   }
   const head = await verifyWitnessProof(response.envelope, witnessTrustPolicy, witnessAnchorStore, {

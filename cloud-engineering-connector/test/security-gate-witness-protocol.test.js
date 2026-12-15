@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { compareJcsPropertyNames } from "../security-gate-jcs-key-order.js";
 import { PinnedHttpsWitnessProofProvider } from "../security-gate-witness-runtime.js";
 import {
   fetchWitnessProof,
@@ -522,4 +523,13 @@ test("pinned runtime provider rejects malformed trust-policy fields and endpoint
       /HTTPS URL/i,
     );
   }
+});
+
+
+test("JCS property comparator preserves UTF-16 code-unit ordering", () => {
+  const keys = ["\\uE000", "\\u{10000}", "a", "aa", "A", "\\uD7FF"];
+  assert.deepEqual([...keys].sort(compareJcsPropertyNames), [...keys].sort());
+  assert.ok(compareJcsPropertyNames("\\u{10000}", "\\uE000") < 0);
+  assert.equal(compareJcsPropertyNames("same", "same"), 0);
+  assert.ok(compareJcsPropertyNames("a", "aa") < 0);
 });

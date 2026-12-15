@@ -1,3 +1,5 @@
+import { compareJcsPropertyNames } from "./security-gate-jcs-key-order.js";
+
 /**
  * Vendor-neutral HTTPS CAS client for an independently provisioned MBREG1 anchor.
  * This adapter cannot prove operator, account, credential, storage, backup,
@@ -47,7 +49,10 @@ function scopeKey(scope) {
   const bytes = new TextEncoder().encode(JSON.stringify(scope));
   let binary = "";
   for (const byte of bytes) binary += String.fromCharCode(byte);
-  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+  const base64Url = btoa(binary).replaceAll("+", "-").replaceAll("/", "_");
+  let unpaddedLength = base64Url.length;
+  while (unpaddedLength > 0 && base64Url.endsWith("=")) unpaddedLength -= 1;
+  return base64Url.slice(0, unpaddedLength);
 }
 
 function canonicalJson(value) {
@@ -57,7 +62,7 @@ function canonicalJson(value) {
   }
   if (Array.isArray(value)) return "[" + value.map(canonicalJson).join(",") + "]";
   if (value && typeof value === "object") {
-    return "{" + Object.keys(value).sort().map(key => JSON.stringify(key) + ":" + canonicalJson(value[key])).join(",") + "}";
+    return "{" + Object.keys(value).sort(compareJcsPropertyNames).map(key => JSON.stringify(key) + ":" + canonicalJson(value[key])).join(",") + "}";
   }
   fail("ANCHOR_CORRUPT", "anchor JSON contains an unsupported value");
 }
@@ -111,7 +116,7 @@ function parseRecord(bytes, etag, scope) {
   } catch { fail("ANCHOR_CORRUPT", "anchor response is not valid UTF-8 JSON"); }
   if (canonicalJson(record) !== raw) fail("ANCHOR_CORRUPT", "anchor response JSON is not canonical or contains duplicate members");
   if (!record || typeof record !== "object" || Array.isArray(record) ||
-      Object.keys(record).sort().join("|") !== [...RECORD_FIELDS].sort().join("|")) {
+      Object.keys(record).sort(compareJcsPropertyNames).join("|") !== [...RECORD_FIELDS].sort(compareJcsPropertyNames).join("|")) {
     fail("ANCHOR_CORRUPT", "anchor response has missing or unknown fields");
   }
   if (typeof etag !== "string" || !STRONG_ETAG.test(etag)) {

@@ -272,3 +272,12 @@ Master_Brain PR #52:
 | Security Engine #30 | `890af421d10d6ea9a3e3f466c2e3919caf1a9438`; OPEN / DRAFT / NOT MERGED | Security Engine CI and MBREG1 cross-language parity both PASS | Witness parity candidate; no proof of a provider-backed external Task-effect observer or separate Artifact Authority. |
 
 PR #50 and #54 are closed in the current live repository state; PR #76 is the active MCP Hub candidate. The earlier merged #50 baseline and current #76 changes must not be conflated. The exact-head PR #76 tests establish the nullability/contract and SQLite writer behaviors covered by those tests only; they do not prove the entire Hub↔Backend deployment or production trust chain.
+
+
+### TenantDirectory implementation discovery boundary
+
+- The connected GitHub repository inventory returned seven accessible repositories: `verbose-funicular`, `Chat-gpt`, `Master-Brain-MCP-Hub`, `openclaw`, `Master_Brain`, `gitleaks-controller-lab`, and `master-brain-security-engine`.
+- No separately named `TenantDirectory` repository was returned.
+- Repository-scoped code search in `Master_Brain` for `TenantDirectory`, `tenant_id`, and tenant-directory membership returned no matches.
+- The inspected `Master_Brain` root contents do not contain a top-level `TenantDirectory` directory.
+- This is a bounded discovery result, not proof that no implementation exists in another GitHub account, installation, or external service. Until its exact repository/endpoint/version is identified, TenantDirectory remains the accepted design reference but its runtime implementation is NOT LOCATED / NOT QUALIFIED.

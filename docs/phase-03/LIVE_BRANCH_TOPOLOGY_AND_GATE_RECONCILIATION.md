@@ -68,7 +68,9 @@ PR #712 is a true descendant of #711: compare reports 18 commits ahead / 0 behin
 - Four prior PR #713 findings were remediated (identity/policy binding, deterministic operation identity, UNKNOWN/DISPUTED reconciliation, and Gate F V01–V25). Three additional stale-parent/count findings on PR #714 were also corrected and all three outdated threads resolved.
 - The current PR #714 diff contains two documentation files: the architecture reference and the live topology/evidence record. No runtime, schema, migration, credential, Worker binding, or provider integration is included.
 - The architecture document's parent baseline is now bound to exact #709 HEAD `bc41f06...`; the envelope count is corrected to seven distinct schemas (the proposal and canonical manifest are separate envelopes).
-- Exact-head security scan and review are pending; no operational or architecture acceptance is claimed.
+- Exact-head Full History Secret Scan run `49916775969`: SUCCESS; all merge-resolution and fetched-ref/reachable-commit scan steps completed.
+- SonarCloud Quality Gate: PASS (comment `7787333640`). Gitar review: APPROVED, three findings closed / zero open (comment `7787333051`).
+- The architecture remains design-only; no operational or architecture acceptance is claimed.
 
 ### PR #710 — Redundant terminalization branch
 
@@ -117,6 +119,8 @@ The following capabilities remain unqualified by the inspected source and eviden
 9. Semantic composition and joint verification of the overlapping PR #603 / #683 changes.
 
 10. Backend PR #2 in `mohammadrezayaghoobi123-dev/Master_Brain` remains OPEN / DRAFT at HEAD `fa99a5e662d8c6d903296af4ee670beb4131df6a`; inspected auth and schema files show shared Bearer-token authentication and no qualified tenant principal, Task Admission, lease-generation fencing, or Artifact Registry. AT-002 remains a proposed contract, not an operational Backend authority.
+
+11. TBFW fixture/oracle alignment is NOT ESTABLISHED: PR #50's independent oracle tests consume PR #48's stimulus-complete fixture blob `9e51875fa3174a015eb3ffc8ecbb15ae72d14d6b`, while PR #52's cross-repository manifest pins the different PR #54/legacy canonical fixture blob `5ce1396b8aa62973e82401319a97c00b020fb636`. The 24 vector IDs match, but the per-vector inputs and expected outcomes differ materially; PR #48 adds stimuli, while PR #54 adds request/proof bindings and changes several outcome semantics. PR #50's passing oracle result therefore does not qualify the manifest-pinned fixture as executed. Reconcile the contract, schema, stimulus and oracle against one exact canonical fixture before changing `SPECIFIED_NOT_EXECUTED`.
 
 A successful CI, signature, quorum, internal Ledger event, or documentation review cannot substitute for these missing independent observations.
 

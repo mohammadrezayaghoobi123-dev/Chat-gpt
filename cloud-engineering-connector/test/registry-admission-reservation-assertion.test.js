@@ -141,19 +141,20 @@ test("historical verification accepts a valid assertion signed before a key beca
   assert.equal(verified.keyId, "reservation-key-01");
 });
 
-test("historical verification remains valid when a retired key status entry is removed", async () => {
+test("historical verification rejects a missing key status without a persisted reservation-time snapshot", async () => {
   const value = await fixture();
   const reservedAt = value.claims.iat * 1000 + 1000;
-  const verified = await reservationAssertionModule.verifyHistoricalRegistryAdmissionReservationAssertion(
-    value.assertion,
-    { "reservation-key-01": value.publicJwk },
-    {},
-    value.expected,
-    reservedAt,
+  await assert.rejects(
+    reservationAssertionModule.verifyHistoricalRegistryAdmissionReservationAssertion(
+      value.assertion,
+      { "reservation-key-01": value.publicJwk },
+      {},
+      value.expected,
+      reservedAt,
+    ),
+    error => error.code === "REGISTRY_ADMISSION_RESERVATION_ASSERTION_REJECTED",
   );
-  assert.equal(verified.jti, value.claims.jti);
-  assert.equal(verified.keyId, "reservation-key-01");
-});
+;
 
 test("historical verification still rejects an explicitly revoked key", async () => {
   const value = await fixture();

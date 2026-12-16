@@ -196,3 +196,28 @@ Required resolution before treating historical verification as reproducible:
 5. Preserve fail-closed behavior when the required key-policy snapshot or historical trust evidence is absent.
 
 No code in PR #706 was changed by this Phase 03 documentation update. The finding is open and must not be represented as fixed.
+
+
+## Live cross-repository authorization and CI state — 2026-12-17
+
+This section is the current cross-repository snapshot. Older PR/commit SHAs and workflow IDs above remain historical evidence only.
+
+| Repository | PR / exact HEAD | Current scope and result | Integration disposition |
+|---|---|---|---|
+| Master_Brain | #2 — `fa99a5e662d8c6d903296af4ee670beb4131df6a` | Backend release-gate candidate; inspected `infra/src/auth.js`, `infra/src/index.js`, and `infra/init.sql` still use one shared Bearer token and do not establish an authenticated end-user principal or tenant/project SQL isolation. | OPEN / DRAFT; multi-tenant authorization NOT ESTABLISHED. |
+| Master_Brain | #17 — `75353a557e11e072ae5a6ed92863adb4cd1398a7` | Tenant authorization ADR, documentation only. TenantDirectory is accepted as the canonical membership/policy reference, but not production truth or an independent identity authority. Human/workload issuer, project permission model, DB isolation, revocation/key lifecycle remain unresolved. | OPEN / DRAFT; no runtime auth change. OpenClaw removed from this ADR scope. |
+| Master_Brain | #19 — `029cafd87d3f25e7dcfe06d076059fde7d48bb5a` | Security audit logging for authentication/rate-limit failures. Does not add principal provenance, tenant membership validation, or receiver-side tenant isolation. | OPEN / DRAFT; useful audit hardening, not tenant authorization. |
+| Master_Brain | #21 — `1e693fca2824b90e64d470b5190321a45710c058` | Backend API/data contract and source-drift checks. | OPEN / DRAFT; contract alignment does not prove auth enforcement. |
+| Master_Brain | #52 — `00175572236f747dca82bc24a590f0461a98a623` | Cross-repository conformance gate. PR Quality Checks, Quality Gate and Runtime Build/Contract CI pass; Cross-Repository Conformance Gate fails in run `49878319171`, job `153707037669`. | OPEN / DRAFT; exact failure: `CROSS_REPO_READ_TOKEN is missing or empty`; private Security Engine checkout/verifier jobs are blocked. |
+| Master-Brain-MCP-Hub | #54 | CLOSED / NOT MERGED | Historical Backend candidate integration workflow; no longer an active PR. |
+| Master-Brain-MCP-Hub | #76 — `65197d7bc4f84768dcd84446a0a9bcc8e750036f` | BrainStats empty-store nullability contract fix. | OPEN / DRAFT; does not yet transmit or validate tenant authorization assertions. |
+| master-brain-security-engine | #30 — `890af421d10d6ea9a3e3f466c2e3919caf1a9438` | MBREG1 Python/JavaScript Witness parity candidate. | OPEN / DRAFT; not a Task-effect observer or tenant identity provider. |
+
+### Authorization boundary decision and remaining proof obligations
+
+- **Accepted design reference:** TenantDirectory is the canonical reference for tenant membership and policy authorization. This is not a claim that the current TenantDirectory deployment is production truth or an independent identity authority.
+- **Principal provenance remains UNKNOWN:** the inspected Backend still maps a shared bearer to workload/service access; it does not prove a human principal. A client-supplied `source.user_id` remains metadata, not identity.
+- **Receiver-side enforcement remains absent/unqualified:** Backend must verify a signed, short-lived, audience-limited assertion, resolve the effective principal and membership, and enforce tenant/project scope in every query/write/receipt transaction.
+- **Cross-repository CI remains blocked:** direct connector reads do not repair the missing GitHub Actions `CROSS_REPO_READ_TOKEN` boundary. The token must be a repository-scoped read-only credential for the private Security Engine repository; no token value is included here.
+- **No OpenClaw dependency:** OpenClaw is excluded from Master Brain architecture and acceptance requirements unless explicitly reintroduced by the user.
+

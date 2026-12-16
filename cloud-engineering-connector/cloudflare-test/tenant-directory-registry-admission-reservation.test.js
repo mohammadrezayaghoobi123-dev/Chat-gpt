@@ -150,6 +150,63 @@ async function reserve(stub, assertion, claim) {
   });
 }
 
+async function attemptInvalidReservationSnapshotInsert(stub, {
+  admissionId, assertionJtiSuffix, digest, mutatePublicJwk,
+}) {
+  return runInDurableObject(stub, instance => {
+    const sql = instance.ctx.storage.sql;
+    const source = sql.exec(
+      "SELECT * FROM tenant_directory_registry_admission_reservations WHERE admission_id=?",
+      "admission-reservation-001",
+    ).one();
+    const snapshot = JSON.parse(source.reservation_key_snapshot);
+    snapshot.admissionId = admissionId;
+    mutatePublicJwk(snapshot.publicJwk);
+    const injectedSnapshot = canonicalJson(snapshot);
+    try {
+      sql.exec(
+        "INSERT INTO tenant_directory_registry_admission_reservations(" +
+        "admission_id, tenant_id, project_id, task_id, environment, operation_id, outbox_id, attempt_number, " +
+        "registry_operation_digest, registry_acceptance_receipt_digest, registry_linkage_digest, " +
+        "claim_request_id, claim_principal, claim_generation, claim_assertion_jti, claim_lease_until, " +
+        "reservation_assertion_jti, reservation_key_id, reservation_assertion, reserved_at, " +
+        "reservation_key_snapshot, reservation_key_snapshot_digest) " +
+        "SELECT ?, tenant_id, project_id, task_id, environment, operation_id, outbox_id, attempt_number, " +
+        "registry_operation_digest, registry_acceptance_receipt_digest, registry_linkage_digest, " +
+        "claim_request_id, claim_principal, claim_generation, claim_assertion_jti, claim_lease_until, " +
+        "reservation_assertion_jti || ?, reservation_key_id, reservation_assertion, reserved_at, ?, ? " +
+        "FROM tenant_directory_registry_admission_reservations WHERE admission_id=?",
+        admissionId, assertionJtiSuffix, injectedSnapshot, digest, "admission-reservation-001",
+      );
+      return { blocked: false, message: null };
+    } catch (error) {
+      return { blocked: true, message: String(error?.message ?? error) };
+    }
+  });
+}
+
+async function expectPublicJwkDatabaseGuardRejects({ tenantId, admissionId, assertionJtiSuffix, digest, mutatePublicJwk }) {
+  const { stub, privateJwk } = await prepareDirectory(tenantId);
+  const claim = await prepareClaim(stub, tenantId);
+  const assertion = await makeReservationAssertion(privateJwk, claim);
+  await reserve(stub, assertion, claim);
+
+  const attempted = await attemptInvalidReservationSnapshotInsert(stub, {
+    admissionId,
+    assertionJtiSuffix,
+    digest,
+    mutatePublicJwk,
+  });
+  expect(attempted).toMatchObject({ blocked: true });
+  expect(attempted.message).toContain("TENANT_DIRECTORY_REGISTRY_RESERVATION_PUBLIC_JWK_INVALID");
+
+  const proof = await stub.getRegistryAdmissionReservation({
+    admissionId: "admission-reservation-001",
+    tenantId,
+  });
+  expect(proof).toMatchObject({ found: true, valid: true });
+}
+
 async function expectInvalidHistoricalReservationProof(stub, tenantId) {
   const proof = await stub.getRegistryAdmissionReservation({
     admissionId: "admission-reservation-001",
@@ -258,7 +315,7 @@ describe("TenantDirectory Registry admission reservation", () => {
       ping: instance.ping(),
     }));
     expect(state.count).toBe(1);
-    expect(state.ping).toMatchObject({ ok: true, schemaVersion: 18 });
+    expect(state.ping).toMatchObject({ ok: true, schemaVersion: 19 });
     const snapshot = JSON.parse(state.snapshot.reservation_key_snapshot);
     expect(snapshot).toMatchObject({
       v: 1, tenantId, admissionId: "admission-reservation-001",
@@ -267,6 +324,26 @@ describe("TenantDirectory Registry admission reservation", () => {
     expect(snapshot.publicJwk).not.toHaveProperty("d");
     expect(state.snapshot.reservation_key_snapshot_digest).toMatch(/^[a-f0-9]{64}$/);
     expect(await sha256Canonical(snapshot)).toBe(state.snapshot.reservation_key_snapshot_digest);
+  });
+
+  it("blocks direct SQL insertion of private JWK material at the v19 database boundary", async () => {
+    await expectPublicJwkDatabaseGuardRejects({
+      tenantId: "tenant-registry-admission-snapshot-private-insert",
+      admissionId: "admission-private-jwk-bypass",
+      assertionJtiSuffix: "-private",
+      digest: "b".repeat(64),
+      mutatePublicJwk: jwk => { jwk.d = "AA"; },
+    });
+  });
+
+  it("blocks direct SQL insertion of an empty JWK kid at the v19 database boundary", async () => {
+    await expectPublicJwkDatabaseGuardRejects({
+      tenantId: "tenant-registry-admission-snapshot-empty-kid-insert",
+      admissionId: "admission-empty-kid-bypass",
+      assertionJtiSuffix: "-empty-kid",
+      digest: "c".repeat(64),
+      mutatePublicJwk: jwk => { jwk.kid = ""; },
+    });
   });
 
   it("rejects same admission ID with a changed linkage digest without mutating the reservation", async () => {
@@ -517,11 +594,11 @@ describe("TenantDirectory Registry admission reservation", () => {
     });
   });
 
-  it("marks the directory unhealthy when the v18 snapshot insert guard is weakened", async () => {
+  it("marks the directory unhealthy when the v19 snapshot insert guard is weakened", async () => {
     const tenantId = "tenant-registry-admission-snapshot-guard-tamper";
     const { stub } = await prepareDirectory(tenantId);
     const before = await runInDurableObject(stub, instance => instance.ping());
-    expect(before).toMatchObject({ ok: true, schemaVersion: 18 });
+    expect(before).toMatchObject({ ok: true, schemaVersion: 19 });
 
     await runInDurableObject(stub, instance => {
       const sql = instance.ctx.storage.sql;

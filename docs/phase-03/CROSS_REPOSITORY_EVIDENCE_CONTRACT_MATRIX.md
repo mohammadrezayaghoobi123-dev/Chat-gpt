@@ -118,3 +118,59 @@ At PR #708 HEAD `f42982c78035b5ae284f4fe905b3df6538554e77`:
 ### Consequence for Stage 04
 
 The #706 reservation proof strengthens admission lineage and claim binding but does not close the Phase 02 terminal receipt/ACK gap. PR #708 explicitly preserves that gap. PR #709's Stage 04 finding is therefore consistent with the stacked source lineage: there is no independently observed external Task effect, no independent Artifact Verifier, no signed Ledger Terminal Receipt, and no Directory Terminal ACK in the inspected candidate chain.
+
+
+## Live stacked-PR reconciliation — 2026-12-16, exact metadata snapshot
+
+This section supersedes only the live PR identity rows above. Earlier SHA values remain historical audit references and must not be interpreted as current branch heads.
+
+| Repository | PR | Current exact HEAD | Current exact BASE | Live state |
+|---|---:|---|---|---|
+| Master_Brain | #55 | `396d545a1353417c2661b3af3cffb66dfce7cbd9` | `489d086d38f46165084c7b6c5bf918be83f9fa0a` | OPEN / DRAFT / UNMERGED |
+| Master_Brain | #21 | `1e693fca2824b90e64d470b5190321a45710c058` | `489d086d38f46165084c7b6c5bf918be83f9fa0a` | OPEN / DRAFT / UNMERGED |
+| Master_Brain | #52 | `d8a823a852fd66ba23a1e9203ec1256aab55b44e` | `489d086d38f46165084c7b6c5bf918be83f9fa0a` | OPEN / DRAFT / UNMERGED |
+| Master-Brain-MCP-Hub | #76 | `3bfbaff21089b09aa425736c17c3e37ad5b5610d` | `b582139d56648601ecb8ac276cc3f5a776038613` | OPEN / DRAFT / UNMERGED |
+| Chat-gpt | #706 | `3ef9d7b70722ba2cb0debfd17306bfb8c6b4b3b7` | `7f30ea6121e0177a7398d689de314d4b2add8d0d` | OPEN / DRAFT / UNMERGED |
+| Chat-gpt | #708 | `330c2b027dc8ea9e018d85011298b877d5cc0c31` | `3ef9d7b70722ba2cb0debfd17306bfb8c6b4b3b7` | OPEN / DRAFT / UNMERGED |
+| Chat-gpt | #709 | `5dbc3e4fff4615718ea7a7ebc691314849312d84` | `330c2b027dc8ea9e018d85011298b877d5cc0c31` | OPEN / DRAFT / UNMERGED |
+| master-brain-security-engine | #30 | `890af421d10d6ea9a3e3f466c2e3919caf1a9438` | `1b41fe87fed8dc5341140f4c8c7cc38de72db945` | OPEN / DRAFT / UNMERGED |
+
+### Updated PR #706 source and test assessment
+
+The live PR #706 head is now `3ef9d7b70722ba2cb0debfd17306bfb8c6b4b3b7`, not the historical `d2475e6...` snapshot cited in earlier sections. The current PR diff contains 12 paths, including runtime code, direct Durable Object tests, assertion tests, adapter tests, Gitleaks allowlist/scan orchestration changes, and a Gitleaks triage note. It is not a documentation-only change.
+
+At this exact HEAD:
+- The implementation exposes `getRegistryAdmissionReservation({ admissionId, tenantId })`.
+- The lookup enforces an exact two-field input shape and requires the named Durable Object namespace to match `tenantId`.
+- It reconstructs the reservation linkage from persisted rows, validates root operation, outbox, attempt, acceptance event, audit event and claim event relationships, then verifies the historical signed reservation assertion at the persisted `reserved_at` timestamp.
+- The Cloudflare Durable Object test directly calls `getRegistryAdmissionReservation` after the original claim lease expires and asserts the returned scope and linkage fields.
+- Additional direct tests cover missing records, namespace mismatch, tampering/append-only behavior, missing key status and verify-only historical key handling.
+
+This closes the earlier *test-coverage observation* that the historical lookup path had no direct DO test in the then-inspected snapshot. It does **not** close Task-effect evidence, Terminal Receipt, Directory Terminal ACK, Artifact read-back, or Registry terminalization gaps. The lookup is still an admission-reservation provenance proof.
+
+### Exact-head PR #706 CI disposition
+
+The exact-head check-run set for `3ef9d7b70722ba2cb0debfd17306bfb8c6b4b3b7` reports:
+- `test`: SUCCESS.
+- `Gitleaks PR diff and all fetched refs`: SUCCESS.
+- `allowlist-integrity`: SUCCESS.
+- `Gitar`: SUCCESS.
+- `SonarCloud Code Analysis`: FAILURE.
+- `post-deploy-staging-smoke`: SKIPPED.
+
+Therefore PR #706 is **not clean / not merge-ready** at this snapshot. The SonarCloud failure remains unresolved; no inference is made about its root cause without the check's diagnostic output. A skipped staging smoke is not a deployment verification.
+
+### Stacked lineage at the current heads
+
+The live ancestry is exact and contiguous:
+`#706 3ef9d7b...` → `#708 330c2b0...` → `#709 5dbc3e4...`.
+
+The #706-to-parent comparison confirms 16 commits ahead and 0 behind. PR #708's base is exactly the current #706 head; PR #709's base is exactly the current #708 head. This establishes branch ancestry only; it does not confer acceptance on any upstream PR.
+
+### Required follow-up
+
+1. Diagnose and resolve the PR #706 SonarCloud failure without weakening the quality gate or Gitleaks policy.
+2. Re-run all affected exact-head checks after any repair.
+3. Keep the #706 historical reservation proof classified as admission provenance only.
+4. Preserve Phase 02 terminalization fail-closed behavior and Phase 03 BLOCKED disposition until a qualified external Task-effect source and independent Artifact read-back verifier are demonstrated.
+5. Keep all PRs Draft/Open; no merge, deploy, Main or Production mutation is authorized by this reconciliation.

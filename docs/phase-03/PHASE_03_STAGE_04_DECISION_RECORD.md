@@ -195,3 +195,15 @@ The previous Vitest failure is therefore corrected and the complete connector te
 - Post-deploy smoke is skipped; no deployment or runtime verification is claimed.
 - No raw workflow logs were inspected.
 - Main/default and Production remain untouched; no merge, deployment, live migration, secret, signing key, or production configuration change was made.
+
+
+## Post-snapshot workflow disposition — PR #709
+
+After the `1e226a4...` snapshot above, Full History Secret Scan run `49870451477` was cancelled when the PR branch advanced to documentation commit `876311c4850795cc0307d73a603a935fd18a027a`. Its merge-resolution scan step completed, but the subsequent all-refs/reachable-commits scan was skipped; this is NOT a successful full-history result. No Full History Secret Scan result is currently observed on `876311c...`.
+
+The exact code-bearing base PR #708 HEAD `330c2b027dc8ea9e018d85011298b877d5cc0c31` has:
+- Cloud Engineering Connector CI run `49870430201`: SUCCESS (audit, all tests, syntax/config).
+- Full History Secret Scan run `49870430350`: SUCCESS.
+- SonarCloud and Gitar: SUCCESS.
+
+PR #709's diff against that base is documentation-only. Its own exact-head Gitleaks scan remains unverified; do not promote the #708 scan to a #709 exact-head pass. This is a documentation-only audit update and does not change application code or security controls.

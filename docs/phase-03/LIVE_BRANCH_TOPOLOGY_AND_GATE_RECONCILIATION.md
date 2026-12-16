@@ -6,7 +6,7 @@
 
 ## 1. Exact live PR topology
 
-The current code-bearing safeguard chain is #708 → #711 → #712. PR #715 is the consolidated documentation candidate stacked directly on the validated #712 HEAD; it carries the Phase 03 evidence documents, the refreshed live topology record, and the Task Executor/Independent Verifier architecture. PR #709 and PR #714 are source documentation branches superseded by #715 and will be closed after exact-tree verification. Stale-parent PR #713 is already closed without merge. PR #710 remains a redundant sibling of #706.
+The current code-bearing safeguard chain is #708 → #711 → #712. PR #715 is the consolidated documentation candidate stacked directly on the validated #712 HEAD; it carries the Phase 03 evidence documents, the refreshed live topology record, and the Task Executor/Independent Verifier architecture. PR #709 and PR #714 are source documentation branches superseded by #715 and have been closed without merge after exact-tree verification. Stale-parent PR #713 is already closed without merge. PR #710 remains a redundant sibling of #706.
 
 ```text
 PR #706 HEAD 1a5cd53eb6c68e8861ae6a81287f9becdd8e427d
@@ -32,12 +32,12 @@ Live metadata at the observation point:
 |---|---|---|---|
 | #706 | `7f30ea6121e0177a7398d689de314d4b2add8d0d` | `1a5cd53eb6c68e8861ae6a81287f9becdd8e427d` | OPEN / DRAFT |
 | #708 | `1a5cd53eb6c68e8861ae6a81287f9becdd8e427d` | `3118b67d325a53ed6beffa014c361ec7c3faa884` | OPEN / DRAFT |
-| #709 | `3118b67d325a53ed6beffa014c361ec7c3faa884` | `bc41f06e6fef4a919e705b734ed89c3004b6a887` | OPEN / DRAFT — superseded |
+| #709 | `3118b67d325a53ed6beffa014c361ec7c3faa884` | `bc41f06e6fef4a919e705b734ed89c3004b6a887` | CLOSED / NOT MERGED |
 | #710 | `1a5cd53eb6c68e8861ae6a81287f9becdd8e427d` | `25ed96739ba0af4f9f59dad9d65a0a7623b298dd` | OPEN / DRAFT |
 | #711 | `3118b67d325a53ed6beffa014c361ec7c3faa884` | `78b6f422e021cc58018c2f67bdc09301afaa873b` | OPEN / DRAFT |
 | #712 | `78b6f422e021cc58018c2f67bdc09301afaa873b` | `18e9ba9bbe85d06939c9a1c811738ed2545e5c25` | OPEN / DRAFT |
 | #713 | stale base snapshot `e453ea8b...` | `4a7efe6a1edaf57f24fe276261df19330a15fa72` | CLOSED / NOT MERGED |
-| #714 | `bc41f06e6fef4a919e705b734ed89c3004b6a887` | `phase03/task-executor-verifier-architecture-resynced-20261217` | OPEN / DRAFT — superseded |
+| #714 | `bc41f06e6fef4a919e705b734ed89c3004b6a887` | `phase03/task-executor-verifier-architecture-resynced-20261217` | CLOSED / NOT MERGED |
 | #715 | `18e9ba9bbe85d06939c9a1c811738ed2545e5c25` | `phase03/integrated-phase02-plus-evidence-docs-20261217` | OPEN / DRAFT |
 
 PR #712 is a true descendant of #711: compare reports 18 commits ahead / 0 behind, with exactly six #712 paths changed relative to #711. Its exact-head CI and Full History Secret Scan succeeded; staging smoke remains skipped. PR #715 is based directly on that exact #712 HEAD and copies the 12 remaining Phase 03 documents from #709 plus the refreshed topology and architecture documents from #714, for 14 documentation files total. The #603/#683 runtime branches are deliberately not included because their 14 shared paths still require semantic composition and combined CI. PR #709 and #714 are superseded by #715; PR #713 is already closed. PR #710 remains redundant. No PR is merged.

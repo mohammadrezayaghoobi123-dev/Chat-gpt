@@ -1,5 +1,7 @@
 # Phase 03 — Architecture Decision Record
 
+**SHA provenance:** Unless a SHA is explicitly listed as current in `LIVE_BRANCH_TOPOLOGY_AND_GATE_RECONCILIATION.md`, every PR/commit SHA in this document is a historical evidence snapshot captured on or before 2026-12-17. Do not treat it as a current branch tip or use it as a base-selection input.
+
 **Decision:** Do not implement Task Terminal Receipt issuance or Directory Terminal ACK until a genuine Task-effect evidence source and independent verifier boundary are established.  
 **Disposition:** BLOCKED pending evidence-source selection and operational trust proof.
 

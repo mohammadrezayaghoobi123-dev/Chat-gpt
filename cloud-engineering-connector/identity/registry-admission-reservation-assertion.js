@@ -141,7 +141,12 @@ async function verifyRegistryAdmissionReservationAssertionWithPolicy(
       claims.iat * 1000 <= status.verifyOnlyUntil &&
       nowMs <= status.verifyOnlyUntil
     );
-    if (!activeStatus && !historicalVerifyOnlyStatus) throw reject();
+    // A missing live status entry is ambiguous: it may mean retirement, never-trusted,
+    // or operator deletion after compromise. Until a reservation-time key snapshot is
+    // persisted and verified, historical verification must fail closed on missing status.
+    if (!activeStatus && !historicalVerifyOnlyStatus) {
+      throw reject();
+    }
 
     const key = await crypto.subtle.importKey("jwk", jwk, { name: "Ed25519" }, false, ["verify"]);
     const verified = await crypto.subtle.verify(

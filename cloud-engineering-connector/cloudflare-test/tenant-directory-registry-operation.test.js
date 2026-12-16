@@ -940,7 +940,7 @@ describe("TenantDirectory Registry Outbox service-owned claim contract", () => {
         accepted.outboxId,
       ).one(),
     }));
-    expect(upgraded.version).toBe(18);
+    expect(upgraded.version).toBe(19);
     expect(upgraded.event).toMatchObject({
       request_digest: prepared.requestDigest,
       claim_principal: "orchestrator-ledger",

@@ -137,7 +137,7 @@ async function verifyRegistryAdmissionReservationAssertionWithPolicy(
       Object.keys(status).length === 2 &&
       Number.isSafeInteger(status.verifyOnlyUntil) &&
       status.verifyOnlyUntil > 0 &&
-      status.verifyOnlyUntil <= Date.now() + MAX_VERIFY_ONLY_GRACE_MS &&
+      status.verifyOnlyUntil <= nowMs + MAX_VERIFY_ONLY_GRACE_MS &&
       claims.iat * 1000 <= status.verifyOnlyUntil &&
       nowMs <= status.verifyOnlyUntil
     );

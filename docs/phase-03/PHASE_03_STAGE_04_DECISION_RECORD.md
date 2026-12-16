@@ -106,18 +106,19 @@ The live PR chain is:
 PR #706's Ed25519 historical Registry reservation assertion binds admission and claim context, but proves reservation/admission linkage only. PR #708 explicitly documents that Ledger terminal state is reconstructed from internal records rather than a separately persisted signed terminal receipt; Directory operation receipt remains `terminal:false` with no source Ledger receipt digest; Directory Terminal ACK and independent Artifact Verifier remain unimplemented/unverified. This exact chain is consistent with the Stage 04 no-independent-effect-evidence conclusion.
 
 
-## Live chain reconciliation — 2026-12-16 (live refresh)
+## Live chain reconciliation — snapshot at PR #709 HEAD 74e4d4a (2026-12-16)
 
-This addendum supersedes only the historical PR head/base and CI snapshots above. Earlier entries remain historical evidence and are not transferable to current SHAs.
+This section supersedes earlier head/base snapshots only for the refs and checks explicitly listed below. Historical results remain historical and are not transferable to later SHAs.
 
-### Current stacked refs
+### Stacked refs at this snapshot
 
 - PR #706 HEAD: `7950090dd04c71fb47465c8db648a8719c70f21f`.
-- PR #708 HEAD: `c6d5948bc61a51a2e8759f8983f69436c683d541`, based on current PR #706 HEAD.
-- PR #709 HEAD: `4b1356068ac49dbf0cd204c4dc51a638a0494db0`, based on PR #708 HEAD `c6d5948bc61a51a2e8759f8983f69436c683d541`.
-- PR #709 synchronization commit has parents, in order: previous PR #709 HEAD `a120c356d76bf1d9c537316433da3a0f05f6adc7`, then PR #708 HEAD `c6d5948bc61a51a2e8759f8983f69436c683d541`. This is a branch-only merge commit; no PR was merged into a protected/default branch.
+- PR #708 HEAD: `c6d5948bc61a51a2e8759f8983f69436c683d541`, based on PR #706 HEAD `7950090...`.
+- PR #709 HEAD at this snapshot: `74e4d4aeefbfcfa1034f1d06c4b2c29e31e58d94`, based on PR #708 HEAD `c6d5948...`.
+- PR #709 synchronization merge commit `4b1356068ac49dbf0cd204c4dc51a638a0494db0` is an ancestor, not the current PR head. Its parents are previous PR #709 HEAD `a120c356d76bf1d9c537316433da3a0f05f6adc7` and PR #708 HEAD `c6d5948...`.
+- PR #709's current diff against its base is documentation-only (11 files); the code-level guard and tests are inherited from PR #708.
 
-### Exact-head checks observed before the synchronization commit
+### Exact-SHA verification matrix
 
 | PR / SHA | Check | Result |
 |---|---|---|
@@ -127,23 +128,27 @@ This addendum supersedes only the historical PR head/base and CI snapshots above
 | #706 `7950090...` | SonarCloud Quality Gate | FAILURE: D Reliability Rating on New Code |
 | #708 `c6d5948...` | Cloud Engineering Connector CI | FAILURE at Run tests; npm audit passed; syntax/config step skipped |
 | #708 `c6d5948...` | Full History Secret Scan | SUCCESS |
-| #708 `c6d5948...` | SonarCloud Quality Gate | PASS (0 new issues reported) |
-| #709 `a120c35...` | Cloud Engineering Connector CI | FAILURE at Run tests; npm audit passed; syntax/config step skipped |
-| #709 `a120c35...` | Full History Secret Scan | SUCCESS |
-| #709 `a120c35...` | Gitleaks Allowlist Integrity | SUCCESS |
-| #709 `a120c35...` | SonarCloud Quality Gate | PASS (0 new issues reported) |
+| #708 `c6d5948...` | SonarCloud Quality Gate | PASS |
+| #709 `74e4d4a...` | Full History Secret Scan | SUCCESS; run `49868101820` |
+| #709 `74e4d4a...` | SonarCloud Code Analysis | SUCCESS |
+| #709 `74e4d4a...` | Gitar | SUCCESS |
+| #709 `74e4d4a...` | Cloud Engineering Connector CI | NOT OBSERVED on this exact SHA; no exact-SHA test pass is claimed |
+| #709 `74e4d4a...` | Gitleaks Allowlist Integrity as a separate check | NOT OBSERVED on this exact SHA; do not infer it from the Full History scan |
 
-Gitar's CI review summary for the old PR #709 head identified the legacy terminal-status regression: Registry Scope Lock was released without a distinct Directory Terminal ACK. The current PR #708 guard is now included in PR #709's synchronized tree. This is a candidate correction only; it is not yet validated by a new exact-head test run.
+The #709 exact-SHA Full History run's job metadata showed completion; raw workflow logs were not inspected. No artifacts were published for the previously failed #706/#708 Cloud Engineering Connector CI runs. Therefore the exact test-failure cause remains UNKNOWN; no speculative source change or test weakening is justified.
 
-### New synchronization HEAD
+### Review and integrity status
 
-At the time of this addendum, PR #709 HEAD `4b1356068ac49dbf0cd204c4dc51a638a0494db0` had Gitleaks and Gitar checks in progress. No Cloud Engineering Connector CI, Full History Secret Scan, or SonarCloud result had yet been observed for this exact SHA. Therefore exact-head validation remains PENDING / UNKNOWN, not PASS.
+- The prior Gitar finding about inconsistent Completion Review classification is resolved; both Phase 03 documents now use the Matrix verdict `SELF_REPORTED / NOT_QUALIFIED`.
+- The Gitleaks waiver concern is resolved against the recorded independent rule-fingerprint triage and subsequent exact-head scan evidence. The exception remains narrow; do not broaden it.
+- A separate Gitar documentation finding identified the stale `4b13560...` head label in the earlier addendum. This replacement corrects it: `4b13560...` is explicitly identified as the synchronization ancestor, and `74e4d4a...` as the head at this snapshot.
+- PR #709 remains OPEN / DRAFT. Its mergeable metadata is not evidence that CI or phase acceptance criteria passed.
 
 ### Safety and implementation disposition
 
 - PR #708's Registry resolver remains fail-closed with `DIRECTORY_TERMINAL_ACK_UNIMPLEMENTED` when only legacy terminal status exists.
-- The distinct Directory Terminal ACK producer/store/verifier and the independent external Task-effect witness remain unimplemented/unqualified.
+- A distinct Directory Terminal ACK producer/store/verifier and an independent external Task-effect witness remain unimplemented or unqualified.
 - No terminal receipt, ACK, Registry resolution, or Scope Lock release is authorized by this synchronization.
-- The current exact-head CI failure on PR #706 includes a SonarCloud reliability gate failure; no source-level cause is asserted without issue-level evidence.
+- The #706 Sonar reliability gate failure has no source-level cause established in this record.
 - No raw workflow logs were inspected.
 - No Main/default or Production branch, deployment, live migration, secret, signing key, or production configuration was modified.

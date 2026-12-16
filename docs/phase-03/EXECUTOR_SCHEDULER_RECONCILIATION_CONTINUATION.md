@@ -1,5 +1,7 @@
 # Phase 03 — Executor/Scheduler Reconciliation Continuation
 
+**SHA provenance:** Unless a SHA is explicitly listed as current in `LIVE_BRANCH_TOPOLOGY_AND_GATE_RECONCILIATION.md`, every PR/commit SHA in this document is a historical evidence snapshot captured on or before 2026-12-17. Do not treat it as a current branch tip or use it as a base-selection input.
+
 **Status:** bounded read-only source audit; no runtime changes.  
 **Audit date:** 2026-12-16.  
 **PR #603 exact HEAD:** `8e1776aac0cf2fc9649f43b51614e304b355bfe2`.  

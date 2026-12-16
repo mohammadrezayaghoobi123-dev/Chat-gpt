@@ -494,7 +494,6 @@ This document does not authorize implementation against a production provider. I
 ## 13. Explicit non-goals and prohibited shortcuts
 
 - No OpenCode integration.
-- No OpenClaw integration.
 - No assumption that an AI coding agent is an execution trust domain.
 - No promotion of Gateway, Scheduler, Ledger, Completion Review, TBFW, or signed Executor claims into an effect witness.
 - No production resource provisioning, provider selection, credentials, secrets, migrations, schema changes, Worker bindings, deployment, merge, or default-branch mutation in this architecture-only increment.

@@ -147,7 +147,7 @@ These are logical JSON contract shapes. They are design schemas, not deployed AP
 }
 ```
 
-The operation_id is deterministic: SHA-256 over canonical JSON containing tenant_id, project_id, task_id, the SHA-256 digest of the idempotency key, input_digest, operation class/name, and parameters_digest. The same tenant-scoped idempotency key plus identical canonical input resolves to the same operation_id; conflicting reuse is rejected. Raw idempotency keys remain confined to the Control Plane request and are not copied into evidence envelopes. Every downstream envelope carries the resulting operation_id and the complete Task/attempt/claim/policy binding. The request is authorized by the Control Plane and bound to the exact current claim. It does not contain reusable provider credentials. The Executor receives short-lived, task-scoped capabilities through a separately controlled broker.
+The operation_id is deterministic: SHA-256 over canonical JSON containing tenant_id, project_id, the SHA-256 digest of the idempotency key, input_digest, operation class/name, and parameters_digest. It deliberately excludes task_id so that the operation identity is derived from the idempotency scope and canonical operation input. The Control Plane must persist the first binding of operation_id to task_id, attempt lineage, and request digest; reuse of the same operation_id with a different task_id or conflicting request digest is a hard conflict. An identical retry resolves to the same operation_id. Raw idempotency keys remain confined to the Control Plane request and are not copied into evidence envelopes. Every downstream envelope carries the resulting operation_id and the complete Task/attempt/claim/policy binding. The request is authorized by the Control Plane and bound to the exact current claim. It does not contain reusable provider credentials. The Executor receives short-lived, task-scoped capabilities through a separately controlled broker.
 
 ### 6.2 ExecutorResultClaim (untrusted)
 
@@ -365,7 +365,7 @@ CLAIMED -> EXECUTING
                                     DISPUTED_CLOSED
 ```
 
-Every reported_status value (completed, failed, or unknown) is an untrusted Executor hint and follows the same EVIDENCE_PENDING verification path. A claimed failure is not accepted as proof of failure; only authoritative SoR evidence can produce REJECTED. UNKNOWN may enter RECONCILIATION_PENDING for a bounded, read-only SoR query, then return to EVIDENCE_PENDING with newly collected evidence or remain UNKNOWN. DISPUTED may enter RECONCILIATION_PENDING; it can return to EVIDENCE_PENDING only with new, independently collected evidence, or close as a terminal non-success disposition while preserving both conflicting evidence records. Neither path may auto-convert to VERIFIED. Reconciliation never repeats the external side effect. A new execution attempt is permitted only after the SoR authoritatively establishes that the prior operation did not commit, and it remains bound to the same stable operation_id under the provider's idempotency semantics. Only VERIFIED can become terminal-eligible, and only after Ledger rechecks the current claim generation, deadline, attestation signature, policy allowlist, evidence freshness, and exact digest bindings. REJECTED is a negative determination; DISPUTED means authoritative observations conflict; UNKNOWN means the evidence is absent, stale, unavailable, incomplete, or non-authoritative.
+Every reported_status value (completed, failed, or unknown) is an untrusted Executor hint and follows the same EVIDENCE_PENDING verification path. A claimed failure is not accepted as proof of failure; only authoritative SoR evidence can produce REJECTED. UNKNOWN may enter RECONCILIATION_PENDING for a bounded, read-only SoR query, then return to EVIDENCE_PENDING with newly collected evidence or remain UNKNOWN. DISPUTED may enter RECONCILIATION_PENDING; it can return to EVIDENCE_PENDING only with new, independently collected evidence, or close as DISPUTED_CLOSED, a terminal non-success disposition that is not an additional verifier verdict and preserves both conflicting evidence records. Neither path may auto-convert to VERIFIED. Reconciliation never repeats the external side effect. A new execution attempt is permitted only after the SoR authoritatively establishes that the prior operation did not commit, and it remains bound to the same stable operation_id under the provider's idempotency semantics. Only VERIFIED can become terminal-eligible, and only after Ledger rechecks the current claim generation, deadline, attestation signature, policy allowlist, evidence freshness, and exact digest bindings. REJECTED is a negative determination; DISPUTED means authoritative observations conflict; UNKNOWN means the evidence is absent, stale, unavailable, incomplete, or non-authoritative.
 
 No state transition in this design authorizes Terminal Receipt issuance, Directory ACK, Registry resolution, or Scope Lock release. Those require separate, later specifications and gates.
 
@@ -408,15 +408,15 @@ The implementation must test the actual provider, storage and verifier boundary.
 
 | Test ID | Attack / fault injection | Required result |
 |---|---|---|
-| V01 | Executor reports success without provider effect | REJECTED or UNKNOWN; never VERIFIED |
+| V01 | Executor reports completed, failed, or unknown without authoritative provider evidence | All reports remain untrusted; REJECTED or UNKNOWN as established by the SoR, never VERIFIED from the claim alone |
 | V02 | Executor supplies forged digest | Read-back mismatch; REJECTED |
 | V03 | Artifact bytes change after manifest creation | Version/digest mismatch; REJECTED |
 | V04 | Artifact deleted or hidden from verifier | UNKNOWN; no terminalization |
 | V05 | Cross-tenant manifest/provider reference | REJECTED; no data disclosure |
 | V06 | Cross-task or cross-attempt evidence replay | REJECTED |
 | V07 | Old claim generation reports success | REJECTED as stale |
-| V08 | Same idempotency key, different input | Conflict; no second side effect |
-| V09 | Provider timeout after possible side effect | UNKNOWN pending SoR reconciliation |
+| V08 | Same idempotency key and same canonical input, then conflicting input or task binding | Identical retry returns the same operation_id; conflicting input/task binding is rejected; no second side effect |
+| V09 | Provider timeout after possible side effect | UNKNOWN; bounded read-only SoR reconciliation only; no re-execution until the prior effect is authoritatively resolved |
 | V10 | Provider says success, Artifact Store unavailable | UNKNOWN |
 | V11 | Artifact exists, provider effect absent | REJECTED |
 | V12 | Conflicting authoritative observations | DISPUTED |

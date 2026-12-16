@@ -1,7 +1,12 @@
 # Phase 03 — Dedicated Task Executor and Independent Verifier Reference Architecture
 
+## Canonical lineage pointer
+
+The sole canonical current branch lineage is recorded in `LIVE_BRANCH_TOPOLOGY_AND_GATE_RECONCILIATION.md`: PR #706 → #708 → #711 → #712 → #715. This PR's exact parent is PR #712 HEAD `18e9ba9bbe85d06939c9a1c811738ed2545e5c25`. PR #709 HEAD `bc41f06...` is only the historical source baseline from which the architecture document was first developed. Unless a SHA is explicitly listed as current in the canonical topology table, all other PR/commit SHA values in this document are historical evidence snapshots captured on or before 2026-12-17; they are not current branch tips or base-selection instructions.
+
 **Status:** DESIGN CANDIDATE — NOT IMPLEMENTED — NOT OPERATIONALLY QUALIFIED  
-**Parent baseline:** PR #709 HEAD `bc41f06e6fef4a919e705b734ed89c3004b6a887`  
+**Consolidated parent baseline:** PR #712 HEAD `18e9ba9bbe85d06939c9a1c811738ed2545e5c25`  
+**Historical source baseline:** PR #709 HEAD `bc41f06e6fef4a919e705b734ed89c3004b6a887` (superseded documentation source; not the consolidated parent)  
 **Scope:** Phase 03 architecture and verification contracts only.  
 **Safety:** No Main/default or Production changes; no merge, deployment, migration, secret, credential, Worker binding, Terminal Receipt, Directory ACK, Registry resolution, or Scope Lock release.
 

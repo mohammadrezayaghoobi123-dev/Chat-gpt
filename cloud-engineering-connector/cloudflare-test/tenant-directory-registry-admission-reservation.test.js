@@ -642,4 +642,37 @@ describe("TenantDirectory Registry admission reservation", () => {
     }
   });
 
+  it("rejects snapshot-backed historical proof when verify-only expired before reservation", async () => {
+    const tenantId = "tenant-registry-admission-expired-verify-only-history";
+    const { stub, privateJwk } = await prepareDirectory(tenantId);
+    const originalStatus = await runInDurableObject(stub, instance =>
+      instance.env.TENANT_DIRECTORY_REGISTRY_ADMISSION_RESERVATION_KEY_STATUS);
+    try {
+      const claim = await prepareClaim(stub, tenantId);
+      const assertion = await makeReservationAssertion(privateJwk, claim);
+      const reserved = await reserve(stub, assertion, claim);
+      const verifyOnlyUntil = Math.max(1, Number(reserved.reservedAt) - 1);
+
+      await runInDurableObject(stub, instance => {
+        instance.env.TENANT_DIRECTORY_REGISTRY_ADMISSION_RESERVATION_KEY_STATUS = JSON.stringify({
+          [keyId]: { status: "verify_only", verifyOnlyUntil },
+        });
+      });
+
+      const proof = await stub.getRegistryAdmissionReservation({
+        admissionId: "admission-reservation-001",
+        tenantId,
+      });
+      expect(proof).toMatchObject({
+        found: true,
+        valid: false,
+        reason: "DIRECTORY_REGISTRY_ADMISSION_ASSERTION_INVALID",
+      });
+    } finally {
+      await runInDurableObject(stub, instance => {
+        instance.env.TENANT_DIRECTORY_REGISTRY_ADMISSION_RESERVATION_KEY_STATUS = originalStatus;
+      });
+    }
+  });
+
 });

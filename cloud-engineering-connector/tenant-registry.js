@@ -1721,124 +1721,17 @@ export class TenantRegistry extends DurableObject {
       };
     }
 
-    const nowMs = Date.now();
-    if (!Number.isSafeInteger(nowMs) || nowMs < 1) {
-      throw Object.assign(new Error("Tenant Registry clock is invalid."), {
-        code: "TENANT_REGISTRY_STATE_CORRUPT",
-      });
-    }
-    let result;
-    this.ctx.storage.transactionSync(() => {
-      const integrity = this.inspectIntegritySync();
-      if (!integrity.ready) {
-        throw Object.assign(new Error("Tenant Registry schema is not ready."), {
-          code: "TENANT_REGISTRY_SCHEMA_CORRUPT",
-        });
-      }
-      const storedEnvironment = sql.exec(
-        "SELECT value FROM tenant_registry_metadata WHERE key = 'environment'",
-      ).toArray()[0]?.value;
-      if (storedEnvironment !== environment) {
-        throw Object.assign(new Error("Tenant Registry environment mismatch."), {
-          code: "TENANT_REGISTRY_ENVIRONMENT_MISMATCH",
-        });
-      }
-      const currentRoot = sql.exec(
-        "SELECT * FROM tenant_registry_permit_admissions WHERE tenant_id = ? AND operation_id = ?",
-        tenantId, operationId,
-      ).toArray()[0];
-      const currentLock = sql.exec(
-        "SELECT operation_id, environment FROM tenant_registry_operation_scope_locks " +
-        "WHERE tenant_id = ? AND operation_type = ? AND scheduler_namespace = ?",
-        tenantId, operationType, schedulerNamespace,
-      ).toArray()[0] ?? null;
-      if (!currentRoot ||
-          currentRoot.task_id !== root.task_id ||
-          currentRoot.project_id !== root.project_id ||
-          currentRoot.event_id !== root.event_id ||
-          currentRoot.request_digest !== root.request_digest ||
-          currentRoot.scheduled_window !== root.scheduled_window) {
-        throw Object.assign(new Error("Tenant Registry permit root changed during resolution."), {
-          code: "TENANT_REGISTRY_STATE_CORRUPT",
-        });
-      }
-      const transactionLockOwner = loadPermitAdmissionScopeLockOwner(sql, currentLock, scope);
-      const concurrentResolution = loadPermitAdmissionResolution(sql, currentRoot, scope);
-      if (concurrentResolution) {
-        if (currentLock?.operation_id === operationId) {
-          throw Object.assign(new Error("Tenant Registry resolved admission still owns its scope lock."), {
-            code: "TENANT_REGISTRY_STATE_CORRUPT",
-          });
-        }
-        result = { ...concurrentResolution, replayed: true };
-        return;
-      }
-      if (!currentLock || currentLock.operation_id !== operationId || !transactionLockOwner) {
-        throw Object.assign(new Error("Tenant Registry operation scope lock changed during resolution."), {
-          code: "TENANT_REGISTRY_STATE_CORRUPT",
-        });
-      }
-
-      const catalogRevision = Number(sql.exec(
-        "SELECT value FROM tenant_registry_metadata WHERE key = 'catalog_revision'",
-      ).toArray()[0]?.value);
-      if (!Number.isSafeInteger(catalogRevision) || catalogRevision < 0) {
-        throw Object.assign(new Error("Tenant Registry catalog revision is corrupt."), {
-          code: "TENANT_REGISTRY_STATE_CORRUPT",
-        });
-      }
-      const baseResult = {
-        resolved: true,
-        tenantId,
-        environment,
-        operationId,
-        operationType,
-        schedulerNamespace,
-        scheduledWindow,
-        taskId: root.task_id,
-        projectId: root.project_id,
-        terminalState: "COMPLETED",
-        admissionId: ledgerReceipt.admissionId,
-        admissionJti: ledgerReceipt.admissionJti,
-        receiptDigest: ledgerReceipt.receiptDigest,
-        resolutionEventId: eventId,
-        resolvedAt: nowMs,
-      };
-      const resultJson = JSON.stringify(baseResult);
-      sql.exec(
-        "INSERT INTO tenant_registry_events(" +
-        "event_id, aggregate_type, aggregate_id, aggregate_revision, tenant_id, environment, " +
-        "event_type, from_state, to_state, catalog_revision, tenant_revision, " +
-        "actor_or_service_identity, assertion_jti, reason_code, request_digest, policy_version, created_at) " +
-        "VALUES(?, 'permit_admission', ?, 2, ?, ?, 'tenant.permit.admission.resolved', 'RESERVED', 'COMPLETED', ?, ?, " +
-        "'orchestrator-ledger', ?, 'ledger_task_completed', ?, ?, ?)",
-        eventId, aggregateId, tenantId, environment, catalogRevision, currentRoot.tenant_revision,
-        ledgerReceipt.admissionJti, currentRoot.request_digest, currentRoot.policy_version, nowMs,
-      );
-      sql.exec(
-        "INSERT INTO tenant_registry_change_receipts(" +
-        "change_id, tenant_id, request_digest, event_id, result_json, created_at) " +
-        "VALUES(?, ?, ?, ?, ?, ?)",
-        changeId, tenantId, ledgerReceipt.receiptDigest, eventId, resultJson, nowMs,
-      );
-      sql.exec(
-        "DELETE FROM tenant_registry_operation_scope_locks " +
-        "WHERE tenant_id = ? AND operation_type = ? AND scheduler_namespace = ? AND operation_id = ?",
-        tenantId, operationType, schedulerNamespace, operationId,
-      );
-      const remainingLock = sql.exec(
-        "SELECT operation_id FROM tenant_registry_operation_scope_locks " +
-        "WHERE tenant_id = ? AND operation_type = ? AND scheduler_namespace = ?",
-        tenantId, operationType, schedulerNamespace,
-      ).toArray()[0];
-      if (remainingLock) {
-        throw Object.assign(new Error("Tenant Registry operation scope lock was not released."), {
-          code: "TENANT_REGISTRY_STATE_CORRUPT",
-        });
-      }
-      result = { ...baseResult, replayed: false };
-    });
-    return result;
+    // Legacy terminal/outbox flags are not a distinct, verifiable Directory Terminal ACK.
+    // The ACK issuer, durable receipt, and verifier contract are not implemented yet.
+    // Keep the exact Scope Lock until that proof boundary exists.
+    return {
+      resolved: false,
+      replayed: false,
+      operatorHold: true,
+      reason: "DIRECTORY_TERMINAL_ACK_UNIMPLEMENTED",
+      operationState: directoryReceipt.operationState,
+      outboxState: directoryReceipt.outboxState,
+    };
   }
 
   async getPermitAdmissionAcceptanceReceipt({ tenantId, operationId, requestDigest } = {}) {

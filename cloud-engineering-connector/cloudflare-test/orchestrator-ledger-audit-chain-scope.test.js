@@ -65,6 +65,43 @@ async function ownerCommandRequest({ command, keySet, now, deliveryId, commentId
   };
 }
 
+async function runOwnerCommandScenario(instance, {
+  task, taskAlreadyInserted = false, inputHash = "a".repeat(64),
+  lease = null, registryClaim = null, outbox = null,
+  command, keySet, now, deliveryId, commentId, issueNumber,
+}) {
+  configureOwnerCommandEnvironment(instance, keySet);
+  const sql = instance.ctx.storage.sql;
+  if (!taskAlreadyInserted) insertScheduledTask(sql, task, now, inputHash);
+  if (lease) insertExecutionLease(sql, task, lease.workerId, lease.leaseUntil, now);
+  if (registryClaim) {
+    sql.exec(
+      "INSERT INTO orchestrator_registry_claim_attempts (" +
+      "claim_request_id, tenant_id, project_id, task_id, environment, operation_type, scheduler_namespace, " +
+      "operation_id, outbox_id, attempt_number, request_digest, claim_assertion, claim_assertion_jti, " +
+      "lease_ms, status, claim_generation, claim_event_id, lease_until, terminal_reason, created_at, updated_at" +
+      ") VALUES (?, ?, ?, ?, 'staging', 'execution_start', 'scheduler-v1', ?, ?, 1, ?, ?, ?, " +
+      "30000, 'CLAIMED', 1, ?, ?, NULL, ?, ?)",
+      "claim-request-" + task.taskId, task.tenantId, task.projectId, task.taskId,
+      registryClaim.operationId, registryClaim.outboxId, registryClaim.requestDigest,
+      registryClaim.assertion, registryClaim.jti, registryClaim.eventId,
+      registryClaim.leaseUntil, now, now,
+    );
+  }
+  if (outbox) {
+    sql.exec(
+      "INSERT INTO orchestrator_outbox_events (event_id, idempotency_key, task_id, event_type, payload_json, status, attempts, lease_worker_id, lease_generation, lease_until, created_at, updated_at, tenant_id, project_id) VALUES (?, ?, ?, ?, ?, 'PENDING', 0, ?, 1, ?, ?, ?, ?, ?)",
+      outbox.eventId, outbox.idempotencyKey, task.taskId, outbox.eventType,
+      JSON.stringify(outbox.payload), outbox.workerId, outbox.leaseUntil,
+      now, now, task.tenantId, task.projectId,
+    );
+  }
+  const ownerRequest = await ownerCommandRequest({
+    command, keySet, now, deliveryId, commentId, issueNumber,
+  });
+  return { sql, result: await instance.executeOwnerCommand(ownerRequest) };
+}
+
 describe("OrchestratorLedger tenant/project audit hash chains", () => {
   it("does not link one tenant's audit head into another tenant/project chain", async () => {
     const ledger = ledgerFor("audit-chain-per-tenant-project");
@@ -129,7 +166,6 @@ describe("OrchestratorLedger tenant/project audit hash chains", () => {
     await runInDurableObject(ledger, async instance => {
       const now = 1_800_000_000_000;
       const keySet = JSON.stringify({ test: "4".repeat(64) });
-      configureOwnerCommandEnvironment(instance, keySet);
       const sql = instance.ctx.storage.sql;
       const tasks = [
         { taskId: "owner-audit-task-alpha", tenantId: "tenant-alpha", projectId: "project-red" },
@@ -149,11 +185,10 @@ describe("OrchestratorLedger tenant/project audit hash chains", () => {
         reason: "approved cancellation",
         taskId: "owner-audit-task-beta",
       };
-      const ownerRequest = await ownerCommandRequest({
-        command, keySet, now, deliveryId: "owner-delivery-beta-001",
-        commentId: "987654321", issueNumber: 17,
+      const { result } = await runOwnerCommandScenario(instance, {
+        task: tasks[1], taskAlreadyInserted: true, command, keySet, now,
+        deliveryId: "owner-delivery-beta-001", commentId: "987654321", issueNumber: 17,
       });
-      const result = await instance.executeOwnerCommand(ownerRequest);
 
       expect(result).toMatchObject({ applied: true, operation: "cancel" });
       const betaAudit = sql.exec(
@@ -176,41 +211,32 @@ describe("OrchestratorLedger tenant/project audit hash chains", () => {
     await runInDurableObject(ledger, async instance => {
       const now = 1_800_000_000_000;
       const keySet = JSON.stringify({ test: "6".repeat(64) });
-      configureOwnerCommandEnvironment(instance, keySet);
-      const sql = instance.ctx.storage.sql;
       const task = {
         taskId: "owner-registry-cancel-task",
         tenantId: "tenant-owner-registry-cancel",
         projectId: "project-owner-registry-cancel",
       };
-      insertScheduledTask(sql, task, now, "a".repeat(64));
       const leaseUntil = now + 60_000;
-      insertExecutionLease(sql, task, "registry-bound-worker", leaseUntil, now);
-      sql.exec(
-        "INSERT INTO orchestrator_registry_claim_attempts (" +
-        "claim_request_id, tenant_id, project_id, task_id, environment, operation_type, scheduler_namespace, " +
-        "operation_id, outbox_id, attempt_number, request_digest, claim_assertion, claim_assertion_jti, " +
-        "lease_ms, status, claim_generation, claim_event_id, lease_until, terminal_reason, created_at, updated_at" +
-        ") VALUES (?, ?, ?, ?, 'staging', 'execution_start', 'scheduler-v1', ?, ?, 1, ?, ?, ?, " +
-        "30000, 'CLAIMED', 1, ?, ?, NULL, ?, ?)",
-        "claim-request-" + task.taskId, task.tenantId, task.projectId, task.taskId,
-        "registry-operation-" + task.taskId, "registry-outbox-" + task.taskId,
-        "d".repeat(64), "test-signed-claim-assertion", "claim-jti-" + task.taskId,
-        "claim-event-" + task.taskId, leaseUntil, now, now,
-      );
-
       const command = {
         eventId: "owner-registry-cancel-event",
         operation: "cancel",
         reason: "approved cancellation",
         taskId: task.taskId,
       };
-      const ownerRequest = await ownerCommandRequest({
-        command, keySet, now, deliveryId: "owner-registry-delivery-001",
+      const { sql, result } = await runOwnerCommandScenario(instance, {
+        task, keySet, now, lease: { workerId: "registry-bound-worker", leaseUntil },
+        registryClaim: {
+          operationId: "registry-operation-" + task.taskId,
+          outboxId: "registry-outbox-" + task.taskId,
+          requestDigest: "d".repeat(64),
+          assertion: "test-signed-claim-assertion",
+          jti: "claim-jti-" + task.taskId,
+          eventId: "claim-event-" + task.taskId,
+          leaseUntil,
+        },
+        command, deliveryId: "owner-registry-delivery-001",
         commentId: "987654322", issueNumber: 18,
       });
-      const result = await instance.executeOwnerCommand(ownerRequest);
-
       expect(result).toEqual({
         applied: false,
         conflict: true,
@@ -235,38 +261,36 @@ describe("OrchestratorLedger tenant/project audit hash chains", () => {
     });
   });
 
-
   it("preserves owner cancellation for unlinked Tasks and dead-letters their outbox work", async () => {
     const ledger = ledgerFor("owner-cancel-unlinked-" + crypto.randomUUID());
     await runInDurableObject(ledger, async instance => {
       const now = 1_800_000_000_000;
       const keySet = JSON.stringify({ test: "7".repeat(64) });
-      configureOwnerCommandEnvironment(instance, keySet);
-      const sql = instance.ctx.storage.sql;
       const task = {
         taskId: "owner-unlinked-cancel-task",
         tenantId: "tenant-owner-unlinked-cancel",
         projectId: "project-owner-unlinked-cancel",
       };
-      insertScheduledTask(sql, task, now, "b".repeat(64));
-      insertExecutionLease(sql, task, "ordinary-worker", now + 60_000, now);
-      sql.exec(
-        "INSERT INTO orchestrator_outbox_events (event_id, idempotency_key, task_id, event_type, payload_json, status, attempts, lease_worker_id, lease_generation, lease_until, created_at, updated_at, tenant_id, project_id) VALUES (?, ?, ?, ?, ?, 'PENDING', 0, ?, 1, ?, ?, ?, ?, ?)",
-        "owner-unlinked-outbox", "owner-unlinked-outbox-key", task.taskId,
-        "task.execute", JSON.stringify({ taskId: task.taskId }), "outbox-worker",
-        now + 60_000, now, now, task.tenantId, task.projectId,
-      );
       const command = {
         eventId: "owner-unlinked-cancel-event",
         operation: "cancel",
         reason: "approved cancellation",
         taskId: task.taskId,
       };
-      const ownerRequest = await ownerCommandRequest({
-        command, keySet, now, deliveryId: "owner-unlinked-delivery-001",
+      const { sql, result } = await runOwnerCommandScenario(instance, {
+        task, keySet, now,
+        lease: { workerId: "ordinary-worker", leaseUntil: now + 60_000 },
+        outbox: {
+          eventId: "owner-unlinked-outbox",
+          idempotencyKey: "owner-unlinked-outbox-key",
+          eventType: "task.execute",
+          payload: { taskId: task.taskId },
+          workerId: "outbox-worker",
+          leaseUntil: now + 60_000,
+        },
+        command, deliveryId: "owner-unlinked-delivery-001",
         commentId: "987654323", issueNumber: 19,
       });
-      const result = await instance.executeOwnerCommand(ownerRequest);
       expect(result).toMatchObject({
         applied: true,
         operation: "cancel",
@@ -296,5 +320,6 @@ describe("OrchestratorLedger tenant/project audit hash chains", () => {
       ).one().event_type).toBe("OWNER_TASK_CANCELLED");
     });
   });
+
 
 });

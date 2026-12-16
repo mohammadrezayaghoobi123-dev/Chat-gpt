@@ -2,9 +2,10 @@
 
 **Observation date:** 2026-12-17  
 **Scope:** Read-only reconciliation of live pull-request metadata and exact-SHA workflow evidence.  
+**SHA policy:** This is the canonical current lineage table for the consolidated PR #715 candidate. SHA values in other Phase 03 documents are historical snapshots unless explicitly listed as current in this table.  
 **Disposition:** Phase 03 remains BLOCKED / NOT ACCEPTED. This record does not authorize Phase 04.
 
-## 1. Exact live PR topology
+## 1. Canonical current PR lineage (as of 2026-12-17)
 
 The current code-bearing safeguard chain is #708 → #711 → #712. PR #715 is the consolidated documentation candidate stacked directly on the validated #712 HEAD; it carries the Phase 03 evidence documents, the refreshed live topology record, and the Task Executor/Independent Verifier architecture. PR #709 and PR #714 are source documentation branches superseded by #715 and have been closed without merge after exact-tree verification. Stale-parent PR #713 is already closed without merge. PR #710 remains a redundant sibling of #706.
 
@@ -67,7 +68,7 @@ PR #712 is a true descendant of #711: compare reports 18 commits ahead / 0 behin
 
 - Exact parent: PR #712 HEAD `18e9ba9bbe85d06939c9a1c811738ed2545e5c25`, which is itself a descendant of PR #711 HEAD `78b6f422e021cc58018c2f67bdc09301afaa873b`.
 - Head branch: `phase03/integrated-phase02-plus-evidence-docs-20261217`; it contains 14 documentation files only: 12 Phase 03 source documents from #709, plus the refreshed topology record and Task Executor/Independent Verifier architecture from #714.
-- The architecture document has parent baseline PR #709 HEAD `bc41f06e6fef4a919e705b734ed89c3004b6a887`, 513 content lines, 7 JSON examples, and all four original review findings corrected. The consolidated PR itself is based on #712, not on #709.
+- The architecture document's historical source baseline is PR #709 HEAD `bc41f06e6fef4a919e705b734ed89c3004b6a887`; its consolidated parent is PR #712 HEAD `18e9ba9bbe85d06939c9a1c811738ed2545e5c25`. It contains 513 content lines, 7 JSON examples, and all four original review findings corrected.
 - No runtime code, schema, migration, credentials, Worker bindings, provider provisioning, or effect-verifier implementation is included.
 - Exact PR head and scan evidence are pending after branch construction. This PR is an integration candidate only; it does not qualify Phase 03 or authorize Phase 04.
 

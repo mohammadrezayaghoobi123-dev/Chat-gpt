@@ -10,7 +10,7 @@
 
 The Backend's current shared Bearer token is a workload/service gate, not an authenticated end-user principal or tenant authorization system. The current schema and route implementation do not prove tenant/project isolation. The next root repair is therefore **principal provenance plus receiver-side tenant/project enforcement**, not another generic API feature and not an Executor integration.
 
-TenantDirectory is the accepted canonical reference for tenant membership and policy authorization. This is a design-level authority choice only: the current TenantDirectory deployment, issuer trust, revocation behavior, and independent administrative control have not been qualified.
+TenantDirectory is the accepted canonical reference for tenant membership and policy authorization. This is a design-level authority choice only: the current TenantDirectory deployment, issuer trust, revocation behavior, and independent administrative control have not been qualified. In the connected GitHub account inventory (7 accessible repositories), no separately named TenantDirectory repository was returned; repository-scoped code search in Master_Brain also returned no TenantDirectory implementation match, and the inspected Master_Brain root tree contains no TenantDirectory top-level directory. These bounded searches do not prove that no implementation exists in another account, private installation, or external service; they mean its runtime endpoint/source is not currently identified or auditable from the connected repository set.
 
 No runtime source, database schema, migration, secret, Worker binding, production resource, Main branch, or deployment is changed by this document.
 
@@ -134,7 +134,7 @@ Minimum adversarial cases:
 |---|---|---|
 | Human identity issuer | UNKNOWN | Issuer, trust root, audience, key lifecycle |
 | Workload identity issuer | UNKNOWN | Separate service identity and narrow permissions |
-| TenantDirectory production authority | NOT QUALIFIED | Runtime API, signing/trust, consistency, revocation, availability contract |
+| TenantDirectory implementation/runtime endpoint | NOT LOCATED in the 7 accessible repositories inspected | Exact repository or endpoint, version, API, owner/admin boundary |\n| TenantDirectory production authority | NOT QUALIFIED | Runtime API, signing/trust, consistency, revocation, availability contract |
 | Project authorization model | UNKNOWN | Resource/action matrix and policy semantics |
 | Database tenant isolation | NOT IMPLEMENTED / NOT PROVEN | Schema, RLS/query enforcement, cross-tenant tests |
 | Cross-repository CI read boundary | BLOCKED | Repository-scoped read-only `CROSS_REPO_READ_TOKEN` or equivalent supported trust design |

@@ -211,7 +211,7 @@ describe("TenantDirectory schema v15 reconciliation", () => {
     await runInDurableObject(stub, instance => instance.ensureSchema());
 
     const after = await schemaState(stub);
-    expect(after.version).toBe(18);
+    expect(after.version).toBe(19);
     const migrated = await runInDurableObject(stub, instance => ({
       row: instance.ctx.storage.sql.exec(
         "SELECT delivery_state, claim_generation, attempt_count, lease_until, last_error_code " +
@@ -396,7 +396,7 @@ describe("TenantDirectory schema v15 reconciliation", () => {
 
     await runInDurableObject(stub, instance => instance.ensureSchema());
     const afterFirstBoot = await schemaState(stub);
-    expect(afterFirstBoot.version).toBe(18);
+    expect(afterFirstBoot.version).toBe(19);
     expect(afterFirstBoot.outboxColumns).toEqual(expect.arrayContaining([
       "claim_request_id",
       "claim_request_digest",
@@ -764,7 +764,7 @@ describe("TenantDirectory schema v15 reconciliation", () => {
     });
     await runInDurableObject(stub, instance => instance.ensureSchema());
     const normalized = await schemaState(stub);
-    expect(normalized.version).toBe(18);
+    expect(normalized.version).toBe(19);
     expect(normalized.outboxColumns).toEqual(expect.arrayContaining([
       "claim_request_id",
       "claim_request_digest",

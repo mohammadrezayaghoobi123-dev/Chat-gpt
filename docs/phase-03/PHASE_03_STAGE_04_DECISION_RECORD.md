@@ -152,3 +152,46 @@ The #709 exact-SHA Full History run's job metadata showed completion; raw workfl
 - The #706 Sonar reliability gate failure has no source-level cause established in this record.
 - No raw workflow logs were inspected.
 - No Main/default or Production branch, deployment, live migration, secret, signing key, or production configuration was modified.
+
+
+## Stacked-chain refresh — snapshot at PR #709 HEAD `1e226a4` (2026-12-16)
+
+This snapshot supersedes earlier live-state claims only for the refs and checks below. It does not change the earlier `74e4d4a` point-in-time record.
+
+### Current stacked refs at snapshot time
+
+- PR #706 HEAD: `3ef9d7b70722ba2cb0debfd17306bfb8c6b4b3b7`.
+- PR #708 HEAD: `330c2b027dc8ea9e018d85011298b877d5cc0c31`, with base SHA exactly equal to PR #706 HEAD `3ef9d7b...`.
+- PR #709 HEAD: `1e226a4d6ea80deb7a0decbec2e0c8f3be31de70`, with base SHA exactly equal to PR #708 HEAD `330c2b...`.
+- PR #709's changed-file set relative to its base remains documentation-only; its connector code is inherited from #708. Do not expect a separate duplicate connector test run on #709 to replace #708's exact-head CI evidence.
+
+### Atomic test correction and exact-head evidence
+
+The root CI issue was an unhandled remote Durable Object rejection in the cross-namespace historical-proof test. The test now awaits the RPC in an explicit `try/catch`, captures the error, and asserts `TENANT_DIRECTORY_NAMESPACE_MISMATCH`. The namespace guard remains enabled; no security assertion was removed.
+
+| PR / exact SHA | Check | Result |
+|---|---|---|
+| #706 `3ef9d7b...` | Cloud Engineering Connector CI run `49870256843` | SUCCESS: npm audit, all tests, JavaScript/Wrangler syntax and configuration checks |
+| #706 `3ef9d7b...` | Full History Secret Scan run `49870256825` | SUCCESS, including two-parent merge-resolution and fetched-ref/reachable-commit scans |
+| #706 `3ef9d7b...` | Gitleaks Allowlist Integrity run `49870256844` | SUCCESS |
+| #706 `3ef9d7b...` | SonarCloud Quality Gate | FAILURE: D Reliability Rating on New Code (required A); source-level issue identity/cause not yet established |
+| #706 `3ef9d7b...` | Gitar | SUCCESS |
+| #708 `330c2b0...` | Cloud Engineering Connector CI run `49870430201` | SUCCESS: npm audit, all tests, JavaScript/Wrangler syntax and configuration checks |
+| #708 `330c2b0...` | Full History Secret Scan run `49870430350` | IN PROGRESS at snapshot time |
+| #708 `330c2b0...` | SonarCloud Quality Gate | SUCCESS |
+| #708 `330c2b0...` | Gitar | SUCCESS |
+| #709 `1e226a4...` | SonarCloud Quality Gate | SUCCESS |
+| #709 `1e226a4...` | Full History Secret Scan run `49870451477` | IN PROGRESS at snapshot time |
+| #709 `1e226a4...` | Gitar | SUCCESS |
+| #709 `1e226a4...` | Separate Cloud Engineering Connector CI | Not run/observed on this docs-only PR diff; exact code CI evidence is from base PR #708 `330c2b0...` |
+
+The previous Vitest failure is therefore corrected and the complete connector test/syntax/audit job passed on both #706 and #708 exact heads. The #706 Sonar reliability gate remains a separate blocking quality issue. Do not mark the entire chain green until the pending full-history scans complete and the #706 Sonar issue is resolved or formally dispositioned with evidence.
+
+### Remaining safety boundary
+
+- Registry terminal resolution remains fail-closed until a distinct verifiable Directory Terminal ACK is implemented.
+- An independent observer of actual external Task effects remains unestablished.
+- No terminal receipt, ACK, Registry resolution, or Scope Lock release is authorized.
+- Post-deploy smoke is skipped; no deployment or runtime verification is claimed.
+- No raw workflow logs were inspected.
+- Main/default and Production remain untouched; no merge, deployment, live migration, secret, signing key, or production configuration change was made.

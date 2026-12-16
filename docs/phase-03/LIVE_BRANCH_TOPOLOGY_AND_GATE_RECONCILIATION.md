@@ -6,17 +6,17 @@
 
 ## 1. Exact live PR topology
 
-The live code-bearing safeguard chain is now #708 → #711 → #712. PR #709 remains a documentation-only sibling of #708. PR #713 is the Task Executor/Verifier architecture child PR, but its branch has not yet incorporated the latest #709 parent commits. PR #710 remains a redundant sibling of #706 and is not included twice.
+The current code-bearing safeguard chain is #708 → #711 → #712. PR #709 carries Phase 03 documentation only. PR #714 carries the Task Executor/Independent Verifier architecture on the exact current #709 parent. Earlier stale-parent PR #713 has been closed as superseded, without merge. PR #710 remains a redundant sibling of #706 and is not included twice.
 
 ```text
 PR #706 HEAD 1a5cd53eb6c68e8861ae6a81287f9becdd8e427d
   |
   +-- PR #708 HEAD 3118b67d325a53ed6beffa014c361ec7c3faa884
   |     |
-  |     +-- PR #709 HEAD 0262d34e62cccf18a3e244c3ccb583e1a790a50f (Phase 03 docs)
+  |     +-- PR #709 HEAD bc41f06e6fef4a919e705b734ed89c3004b6a887 (Phase 03 docs)
   |     |     |
-  |     |     +-- PR #713 HEAD 4a7efe6a1edaf57f24fe276261df19330a15fa72
-  |     |         (Task Executor / Independent Verifier architecture; base snapshot e453ea8b...)
+  |     |     +-- PR #714 branch phase03/task-executor-verifier-architecture-resynced-20261217
+  |     |         (Task Executor / Independent Verifier architecture; exact base = #709 HEAD above)
   |     |
   |     +-- PR #711 HEAD 78b6f422e021cc58018c2f67bdc09301afaa873b (Ledger owner-cancel guard)
   |           |
@@ -27,17 +27,18 @@ PR #706 HEAD 1a5cd53eb6c68e8861ae6a81287f9becdd8e427d
 
 Live metadata at the observation point:
 
-| PR | Base SHA / lineage | Head SHA | State |
+| PR | Base SHA / lineage | Head SHA / branch | State |
 |---|---|---|---|
 | #706 | `7f30ea6121e0177a7398d689de314d4b2add8d0d` | `1a5cd53eb6c68e8861ae6a81287f9becdd8e427d` | OPEN / DRAFT |
 | #708 | `1a5cd53eb6c68e8861ae6a81287f9becdd8e427d` | `3118b67d325a53ed6beffa014c361ec7c3faa884` | OPEN / DRAFT |
-| #709 | `3118b67d325a53ed6beffa014c361ec7c3faa884` | `0262d34e62cccf18a3e244c3ccb583e1a790a50f` | OPEN / DRAFT |
+| #709 | `3118b67d325a53ed6beffa014c361ec7c3faa884` | `bc41f06e6fef4a919e705b734ed89c3004b6a887` | OPEN / DRAFT |
 | #710 | `1a5cd53eb6c68e8861ae6a81287f9becdd8e427d` | `25ed96739ba0af4f9f59dad9d65a0a7623b298dd` | OPEN / DRAFT |
 | #711 | `3118b67d325a53ed6beffa014c361ec7c3faa884` | `78b6f422e021cc58018c2f67bdc09301afaa873b` | OPEN / DRAFT |
 | #712 | `78b6f422e021cc58018c2f67bdc09301afaa873b` | `18e9ba9bbe85d06939c9a1c811738ed2545e5c25` | OPEN / DRAFT |
-| #713 | Base snapshot `e453ea8bce6e27d2a198c919dca09a6dae67ff3a`; current #709 ref is `0262d34e...` | `4a7efe6a1edaf57f24fe276261df19330a15fa72` | OPEN / DRAFT |
+| #713 | stale base snapshot `e453ea8b...` | `4a7efe6a1edaf57f24fe276261df19330a15fa72` | CLOSED / NOT MERGED |
+| #714 | `bc41f06e6fef4a919e705b734ed89c3004b6a887` | `phase03/task-executor-verifier-architecture-resynced-20261217` | OPEN / DRAFT |
 
-PR #712 is a true descendant of #711: compare reports 18 commits ahead / 0 behind, with exactly six #712 paths changed relative to #711. PR #711 and #712 therefore form the current code-bearing chain, subject to exact-head CI still running on #712. PR #709 remains a sibling of #711/#712, not their parent. PR #713's branch was created from an earlier #709 snapshot; compare from current #709 HEAD to #713 HEAD reports 5 ahead / 3 behind. It is mergeable according to GitHub but must remain Draft until its parent lineage is synchronized and its exact-head security scan completes. PR #710 remains a redundant sibling of #706; its two code/test files have exact blob-SHA equality with the corresponding #708 files. No PR is merged.
+PR #712 is a true descendant of #711: compare reports 18 commits ahead / 0 behind, with exactly six #712 paths changed relative to #711. PR #709 is a sibling of #711/#712, not their parent. PR #714 was created directly from the current #709 HEAD and initially compared 1 ahead / 0 behind, with one architecture document added. PR #713 was closed only after the architecture document blob was verified identical to the new PR #714 copy. PR #710 remains a redundant sibling of #706; its two code/test files have exact blob-SHA equality with the corresponding #708 files. No PR is merged.
 ## 2. Exact-SHA evidence snapshots
 
 ### PR #711 — Owner cancellation Registry guard
@@ -52,21 +53,21 @@ PR #712 is a true descendant of #711: compare reports 18 commits ahead / 0 behin
 
 ### PR #709 — Phase 03 documentation
 
-- Current HEAD: `0262d34e62cccf18a3e244c3ccb583e1a790a50f`; exact base is PR #708 HEAD `3118b67d325a53ed6beffa014c361ec7c3faa884`.
+- Current HEAD at this topology snapshot: `bc41f06e6fef4a919e705b734ed89c3004b6a887`; exact base is PR #708 HEAD `3118b67d325a53ed6beffa014c361ec7c3faa884`.
 - Net delta: 13 documentation files only; no runtime, schema, migration, key, credential, Worker binding, or deployment changes.
-- Full History Secret Scan run `49915070970`: SUCCESS on the current exact HEAD; all merge-resolution and fetched-ref/reachable-commit steps completed.
-- Five review threads are resolved. Documentation review history is not independent operational verification.
-- No code-bearing CI is required by this documentation-only delta; no runtime or deployment verification is claimed.
+- Full History Secret Scan run `49915070970`: SUCCESS on the previous exact HEAD `0262d34e62cccf18a3e244c3ccb583e1a790a50f`.
+- The topology refresh commit `bc41f06...` triggered Full History Secret Scan run `49916124973`, PENDING at observation time.
+- Five review threads are resolved. No runtime or deployment verification is claimed.
 - PR #709 remains a sibling of the #711 → #712 code-bearing chain and does not contain those two code changes.
 
 
-### PR #713 — Task Executor / Independent Verifier architecture
+### PR #714 — Task Executor / Independent Verifier architecture
 
-- Current HEAD: `4a7efe6a1edaf57f24fe276261df19330a15fa72`; PR base snapshot at creation: `e453ea8bce6e27d2a198c919dca09a6dae67ff3a`.
-- Current #709 parent HEAD is `0262d34e62cccf18a3e244c3ccb583e1a790a50f`; compare is 5 ahead / 3 behind. The branch is not synchronized to the latest parent.
-- One documentation file only; 514 lines; 7 JSON examples parse successfully. Four automated review threads are resolved after remediation of contract identity/policy binding, deterministic operation identity, UNKNOWN/DISPUTED reconciliation, and Gate F V01–V25 coverage.
-- Full History Secret Scan run `49915517423`: IN_PROGRESS at observation time. No exact-head scan success or architecture acceptance is claimed.
-- No runtime code, schema, migration, credentials, Worker bindings, merge, or deployment is included.
+- Exact parent at branch creation: PR #709 HEAD `bc41f06e6fef4a919e705b734ed89c3004b6a887`; head branch: `phase03/task-executor-verifier-architecture-resynced-20261217`.
+- One architecture document is carried from the superseded PR #713 with the identical blob SHA. The architecture document contains 514 lines and 7 JSON examples, all parse-valid.
+- Four prior automated review findings were remediated: complete identity/policy binding, deterministic operation identity and conflict semantics, explicit UNKNOWN/DISPUTED reconciliation, and Gate F V01–V25. All four threads were resolved on PR #713 before supersession.
+- PR #714 was verified as exactly 1 commit ahead / 0 behind its parent at creation, with exactly one changed file. No runtime, schema, migration, credential, Worker binding, or provider integration is included.
+- Exact-head security scan and review are pending; no operational or architecture acceptance is claimed.
 
 ### PR #710 — Redundant terminalization branch
 

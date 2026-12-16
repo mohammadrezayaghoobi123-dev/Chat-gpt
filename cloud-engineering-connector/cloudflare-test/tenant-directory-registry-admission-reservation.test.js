@@ -342,6 +342,31 @@ describe("TenantDirectory Registry admission reservation", () => {
     expect(Number(outbox.lease_until)).toBeLessThanOrEqual(Date.now());
   });
 
+  it("keeps historical proof verifiable after the live key-status entry is removed", async () => {
+    const tenantId = "tenant-registry-admission-retired-key-status";
+    const { stub, privateJwk } = await prepareDirectory(tenantId);
+    const claim = await prepareClaim(stub, tenantId);
+    const assertion = await makeReservationAssertion(privateJwk, claim);
+    await reserve(stub, assertion, claim);
+
+    const originalStatus = await runInDurableObject(stub, instance =>
+      instance.env.TENANT_DIRECTORY_REGISTRY_ADMISSION_RESERVATION_KEY_STATUS);
+    try {
+      await runInDurableObject(stub, instance => {
+        instance.env.TENANT_DIRECTORY_REGISTRY_ADMISSION_RESERVATION_KEY_STATUS = JSON.stringify({});
+      });
+      const proof = await stub.getRegistryAdmissionReservation({
+        admissionId: "admission-reservation-001",
+        tenantId,
+      });
+      expect(proof).toMatchObject({ found: true, valid: true, reservationKeyId: keyId });
+    } finally {
+      await runInDurableObject(stub, instance => {
+        instance.env.TENANT_DIRECTORY_REGISTRY_ADMISSION_RESERVATION_KEY_STATUS = originalStatus;
+      });
+    }
+  });
+
   it("accepts historical proof under a retained verify-only key but rejects new reservations with that key", async () => {
     const tenantId = "tenant-registry-admission-verify-only-history";
     const { stub, privateJwk } = await prepareDirectory(tenantId);

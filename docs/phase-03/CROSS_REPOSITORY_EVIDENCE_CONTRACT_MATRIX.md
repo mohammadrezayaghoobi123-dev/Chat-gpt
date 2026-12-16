@@ -86,3 +86,35 @@ Master_Brain PR #52 cross-repository conformance workflow run `49773842736` prev
 - Security Engine Witness parity and TBFW are different trust purposes from Task-effect observation.
 - No cross-repository artifact, signature, fixture, or internal receipt supplies a qualified independent Task-effect witness.
 - No trusted Task Terminal Receipt, Directory Terminal ACK, Registry resolution, or Scope Lock release is authorized by these findings.
+
+
+## Chat-gpt stacked PR lineage — exact producer/consumer evidence
+
+The current Chat-gpt PR chain was re-fetched:
+
+| PR | Head SHA | Base SHA | Relationship |
+|---|---|---|---|
+| #706 — historical Registry reservation proof | `d2475e6d2bc2573cf324f2d2c43f273bd490ea07` | `7f30ea6121e0177a7398d689de314d4b2add8d0d` | Adds historical admission-reservation proof and tenant-scoped adapter |
+| #708 — Phase 02 terminalization proof integrity | `f42982c78035b5ae284f4fe905b3df6538554e77` | `d2475e6d2bc2573cf324f2d2c43f273bd490ea07` | Stacks directly on #706; adds Phase 02 terminalization contracts/audit |
+| #709 — Phase 03 independent evidence audit | `eed57611a5b4401146961d84aaab854c424499b6` | `f42982c78035b5ae284f4fe905b3df6538554e77` | Stacks directly on #708; adds Phase 03 evidence qualification |
+
+### PR #706 reservation proof boundary
+
+At PR #706 HEAD:
+- `registry-admission-reservation-assertion.js` verifies an Ed25519 assertion with exact tenant/project/task/admission/operation binding, claim generation, claim JTI, lease expiry, outbox identity, and Registry linkage/acceptance digests.
+- `tenant-directory-adapter.js` exposes `getHistoricalReservationProof` and binds all calls to the selected tenant.
+- This is historical **admission reservation** provenance. It does not assert that a Task executed or that an external effect occurred.
+
+### PR #708 terminalization producer/consumer facts
+
+At PR #708 HEAD `f42982c78035b5ae284f4fe905b3df6538554e77`:
+- `getTerminalTaskReceipt` reconstructs a digest projection from Task, Admission Receipt, and Completion Review records. The Phase 02 spec explicitly says there is no separate immutable signed Ledger Terminal Receipt row/event.
+- Directory `getRegistryOperationReceipt` returns `terminal: false` and `sourceLedgerReceiptDigest: null`.
+- Historical reservation proof is not a Directory Terminal ACK.
+- The Directory Terminal ACK specification is unimplemented.
+- Registry's legacy positive path can be satisfied by synthetic upstream status objects; this is a test/consumer mismatch, not proof of a real signed ACK.
+- The Artifact Verifier contract states that the independent verifier is NOT IMPLEMENTED / UNVERIFIED and preserves `ARTIFACT_VERIFICATION_UNAVAILABLE`.
+
+### Consequence for Stage 04
+
+The #706 reservation proof strengthens admission lineage and claim binding but does not close the Phase 02 terminal receipt/ACK gap. PR #708 explicitly preserves that gap. PR #709's Stage 04 finding is therefore consistent with the stacked source lineage: there is no independently observed external Task effect, no independent Artifact Verifier, no signed Ledger Terminal Receipt, and no Directory Terminal ACK in the inspected candidate chain.

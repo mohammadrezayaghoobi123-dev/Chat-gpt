@@ -504,106 +504,6 @@ describe("TenantRegistry permit admission fence", () => {
     });
   });
 
-  it("releases the operation scope only after a Directory terminal receipt bound to the Ledger completion", async () => {
-    const stub = env.TENANT_REGISTRY.get(env.TENANT_REGISTRY.idFromName("permit-scope-release"));
-    await setupTenant(stub, "tenant-permit-release");
-    const admission = await reserve(stub, {
-      tenantId: "tenant-permit-release",
-      taskId: "task-release-001",
-      permitJti: "esp-release-001",
-    });
-    const receipt = await makeLedgerReceipt({
-      tenantId: "tenant-permit-release",
-      projectId: "project-001",
-      taskId: "task-release-001",
-    });
-    await installLedgerReceipt(stub, receipt);
-    await installDirectoryOperationReceipt(stub, {
-      found: true,
-      valid: true,
-      terminal: true,
-      environment: "staging",
-      tenantId: "tenant-permit-release",
-      operationId: admission.operationId,
-      requestDigest,
-      operationState: "COMPLETED",
-      outboxState: "ACKNOWLEDGED",
-      attemptNumber: 1,
-      eventId: "directory-terminal-event-002",
-      eventRevision: 2,
-      sourceLedgerReceiptDigest: receipt.receiptDigest,
-    });
-
-    const scope = {
-      tenantId: "tenant-permit-release",
-      operationType: "execution_start",
-      schedulerNamespace: "scheduler-default",
-      scheduledWindow: "window-001",
-    };
-    const resolved = await stub.resolvePermitAdmission(scope);
-    expect(resolved).toMatchObject({
-      resolved: true,
-      replayed: false,
-      tenantId: "tenant-permit-release",
-      taskId: "task-release-001",
-      projectId: "project-001",
-      terminalState: "COMPLETED",
-      receiptDigest: receipt.receiptDigest,
-    });
-    expect(await admissionCounts(stub, "tenant-permit-release")).toEqual({
-      roots: 1,
-      jtis: 1,
-      receipts: 1,
-      resolutionReceipts: 1,
-      locks: 0,
-    });
-
-    const replay = await stub.resolvePermitAdmission(scope);
-    expect(replay).toMatchObject({ resolved: true, replayed: true });
-
-    const nextWindow = await reserve(stub, {
-      tenantId: "tenant-permit-release",
-      scheduledWindow: "window-002",
-      taskId: "task-release-002",
-      permitJti: "esp-release-002",
-    });
-    expect(nextWindow).toMatchObject({ accepted: true, replayed: false, scopeLocked: true });
-    expect(await admissionCounts(stub, "tenant-permit-release")).toEqual({
-      roots: 2,
-      jtis: 2,
-      receipts: 2,
-      resolutionReceipts: 1,
-      locks: 1,
-    });
-
-    const firstWindowReplay = await reserve(stub, {
-      tenantId: "tenant-permit-release",
-      scheduledWindow: "window-001",
-      taskId: "task-release-001",
-      permitJti: "esp-release-001",
-    });
-    expect(firstWindowReplay).toMatchObject({
-      accepted: true,
-      replayed: true,
-      operationId: resolved.operationId,
-      scopeLocked: false,
-    });
-
-    const firstWindowResolutionReplay = await stub.resolvePermitAdmission(scope);
-    expect(firstWindowResolutionReplay).toMatchObject({
-      resolved: true,
-      replayed: true,
-      operationId: resolved.operationId,
-    });
-    expect(await admissionCounts(stub, "tenant-permit-release")).toEqual({
-      roots: 2,
-      jtis: 3,
-      receipts: 2,
-      resolutionReceipts: 1,
-      locks: 1,
-    });
-  });
-
   it("holds the scope when a Directory terminal receipt is bound to a different Ledger digest", async () => {
     const stub = env.TENANT_REGISTRY.get(env.TENANT_REGISTRY.idFromName("permit-directory-digest-mismatch"));
     await setupTenant(stub, "tenant-directory-digest-mismatch");
@@ -905,7 +805,7 @@ describe("TenantRegistry permit admission fence", () => {
 
 
 describe("Phase 02 terminalization proof boundary", () => {
-  it("does not release a Registry Scope Lock from a legacy terminal status without a distinct Directory Terminal ACK", async () => {
+  it("keeps the Registry Scope Lock when only a legacy terminal status exists without a distinct Directory Terminal ACK", async () => {
     const tenantId = "tenant-phase02-legacy-terminal-status";
     const stub = env.TENANT_REGISTRY.get(env.TENANT_REGISTRY.idFromName("phase02-legacy-terminal-status"));
     await setupTenant(stub, tenantId);
@@ -924,7 +824,6 @@ describe("Phase 02 terminalization proof boundary", () => {
       instance.env.TENANT_DIRECTORY = {
         idFromName: name => name,
         get: () => ({
-          // Legacy aggregate status is deliberately not a signed terminal ACK.
           getRegistryOperationReceipt: async () => ({
             found: true,
             valid: true,
@@ -946,19 +845,41 @@ describe("Phase 02 terminalization proof boundary", () => {
       };
     });
 
-    const result = await stub.resolvePermitAdmission({
+    const scope = {
       tenantId,
       operationType: "execution_start",
       schedulerNamespace: "scheduler-default",
       scheduledWindow: "window-001",
+    };
+    const result = await stub.resolvePermitAdmission(scope);
+    expect(result).toMatchObject({
+      resolved: false,
+      replayed: false,
+      operatorHold: true,
+      reason: "DIRECTORY_TERMINAL_ACK_UNIMPLEMENTED",
+      operationState: "COMPLETED",
+      outboxState: "ACKNOWLEDGED",
     });
-
-    expect(result.resolved).toBe(false);
-    expect(result.reason).toMatch(/TERMINAL_ACK|TERMINAL_RECEIPT|PROOF_REQUIRED/);
     expect(await admissionCounts(stub, tenantId)).toMatchObject({
       roots: 1,
       locks: 1,
       resolutionReceipts: 0,
     });
-  });
-});
+
+    const retry = await stub.resolvePermitAdmission(scope);
+    expect(retry).toMatchObject({
+      resolved: false,
+      reason: "DIRECTORY_TERMINAL_ACK_UNIMPLEMENTED",
+    });
+    await expect(reserve(stub, {
+      tenantId,
+      scheduledWindow: "window-002",
+      taskId: "task-phase02-next-window",
+      permitJti: "esp-phase02-next-window",
+    })).rejects.toMatchObject({ code: "TENANT_REGISTRY_OPERATION_SCOPE_BUSY" });
+    expect(await admissionCounts(stub, tenantId)).toMatchObject({
+      roots: 1,
+      locks: 1,
+      resolutionReceipts: 0,
+    });
+  });});

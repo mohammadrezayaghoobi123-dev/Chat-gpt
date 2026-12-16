@@ -274,13 +274,29 @@ Master_Brain PR #52:
 PR #50 and #54 are closed in the current live repository state; PR #76 is the active MCP Hub candidate. The earlier merged #50 baseline and current #76 changes must not be conflated. The exact-head PR #76 tests establish the nullability/contract and SQLite writer behaviors covered by those tests only; they do not prove the entire Hub↔Backend deployment or production trust chain.
 
 
-### TenantDirectory implementation discovery boundary
+### TenantDirectory implementation located; Task Admission bridge remains unqualified
 
-- The connected GitHub repository inventory returned seven accessible repositories: `verbose-funicular`, `Chat-gpt`, `Master-Brain-MCP-Hub`, `openclaw`, `Master_Brain`, `gitleaks-controller-lab`, and `master-brain-security-engine`.
-- No separately named `TenantDirectory` repository was returned.
-- Repository-scoped code search in `Master_Brain` for `TenantDirectory`, `tenant_id`, and tenant-directory membership returned no matches.
-- The inspected `Master_Brain` root contents do not contain a top-level `TenantDirectory` directory.
-- This is a bounded discovery result, not proof that no implementation exists in another GitHub account, installation, or external service. Until its exact repository/endpoint/version is identified, TenantDirectory remains the accepted design reference but its runtime implementation is NOT LOCATED / NOT QUALIFIED.
+The earlier repository-name/code-search discovery was incomplete: GitHub code-search indexing was unavailable for the connected repositories, so empty code-search results were not valid evidence of absence. A recursive Git tree inspection located the implementation in `mohammadrezayaghoobi123-dev/Chat-gpt` on its default `main` branch.
+
+Exact source baseline: `Chat-gpt/main@c17d5385a62d2d1ea3be7ff7577b52be7ffafb8b` (tree `cdd4907fcf285fb011b2e2c3ca4e4b6731e9d04f`).
+
+| Source | Exact blob | Verified observation |
+|---|---|---|
+| `cloud-engineering-connector/identity/tenant-directory.js` | `2551e635a9189702dd5dfadabef62e783ee15571` | Durable Object membership/policy store; tenant-scoped membership, project rules, append-only audit events, versioning and policy-scope epochs; absent membership/policy defaults to deny. |
+| `cloud-engineering-connector/identity/tenant-directory-adapter.js` | `a0efff296235b6b52ab6fcd568f1f0858744b84b` | Binds adapter calls to a selected tenant Durable Object ID and rejects tenant-scope mismatch. |
+| `cloud-engineering-connector/identity/tenant-directory-assertion.js` | `a97a1504b6bed1d1a6fbc1548d5ba0462ee1bc3f` | Verifies short-lived, tenant/operation/target-bound admin provisioning assertions; this is a provisioning trust path, not proof of an independent human identity provider. |
+| `cloud-engineering-connector/identity/tenant-context.js` | `e37f6db402505f028f367f15294b72d4ccc876f9` | Creates opaque authenticated-principal and verified-tenant-context objects; validates active membership and project-policy decision scope. |
+| `cloud-engineering-connector/worker.js` | `8911b4fc7df279ecbea7689506e0f814b2414dff` | `create_change_pr` requires the shared-MCP-Bearer service principal and then performs TenantDirectory membership plus `project.create_pr` authorization before GitHub API calls. |
+| `cloud-engineering-connector/orchestrator-ledger.js` | `35662c3f39440e5bf3bcde0e7066100b5babc25d` | `createTask` accepts a Task, idempotency/input hashes, Scheduler identity and Scheduler assertion; it does not accept or verify a TenantDirectory decision/grant, principal, membership version, policy epoch, or Task-bound authorization digest. |
+| `cloud-engineering-connector/wrangler.toml` | `29017471a2589d8dfae43318df1dc39418c57d9a` | Source config declares both `TENANT_DIRECTORY` and `ORCHESTRATOR_LEDGER` Durable Object bindings and SQLite exports in production and staging configuration. |
+
+**Corrected disposition:** TenantDirectory implementation is LOCATED in the Chat-gpt Worker codebase and source-wired for the `create_change_pr` project operation. It is not thereby proven to be an independent identity authority, deployed consistently, or integrated into Task Admission.
+
+**Root integration gap remains:** the TenantDirectory decision is not cryptographically bound to the exact Task at the Ledger admission boundary. The Ledger's local transaction atomically consumes its Scheduler assertion and inserts the Task, but does not atomically validate a Directory-issued grant. This is a cross-Durable-Object authorization/freshness contract gap; immediate revocation must not be claimed.
+
+**Deployment caveat:** the source Wrangler configuration is not proof of deployed bindings. The read-only Cloudflare inventory recorded on 2026-12-17 reported no `ORCHESTRATOR_LEDGER` binding on the inspected deployed `chat-gpt111` and staging Worker scripts. Treat source/deployment divergence as a separate unresolved release blocker until rechecked against exact live script versions.
+
+**Required next gates:** (1) establish authenticated principal provenance beyond the shared service Bearer; (2) choose bounded-staleness grant, strict revocation coordination, or single admission authority; (3) define a signed, short-lived, exact-Task-bound grant including tenant/project/task, canonical payload digest, action, policy version, membership version/epoch, issuer/audience, expiry and JTI; (4) verify and consume its JTI in the same Ledger transaction as Task insertion; (5) hostile race/replay/forgery/rollback tests; (6) reconcile exact source bindings with deployed Worker configuration. No implementation or deployment is implied by this evidence update.
 
 
 ### Backend API contract v1.2.0 ↔ MCP Hub PR #76 lineage

@@ -894,12 +894,12 @@ describe("persistent Tenant Directory", () => {
       sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_admission_reservations_no_replace");
       sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_admission_reservations_outbox_fence");
       sql.exec("DROP TABLE IF EXISTS tenant_directory_registry_admission_reservations");
-      sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version IN (17, 18)");
+      sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version IN (17, 18, 19)");
       sql.exec("DROP TABLE tenant_directory_registry_operation_claim_events");
       instance.ctx.storage.sql.exec("DROP TRIGGER tenant_directory_registry_operation_outbox_update_guard");
       instance.ctx.storage.sql.exec("DROP INDEX IF EXISTS tenant_directory_registry_outbox_claim_request_unique");
       instance.ctx.storage.sql.exec("DROP INDEX IF EXISTS tenant_directory_registry_outbox_claim_jti_unique");
-      instance.ctx.storage.sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version IN (15, 16, 18)");
+      instance.ctx.storage.sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version IN (15, 16, 18, 19)");
       instance.ctx.storage.sql.exec("ALTER TABLE tenant_directory_registry_operation_outbox DROP COLUMN claim_principal");
       instance.ctx.storage.sql.exec("ALTER TABLE tenant_directory_registry_operation_outbox DROP COLUMN claim_request_id");
       instance.ctx.storage.sql.exec("ALTER TABLE tenant_directory_registry_operation_outbox DROP COLUMN claim_request_digest");

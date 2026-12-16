@@ -9,6 +9,39 @@ function ledgerFor(name) {
   return env.ORCHESTRATOR_LEDGER.get(env.ORCHESTRATOR_LEDGER.idFromName(name));
 }
 
+async function ownerCommandRequest({ command, keySet, now, deliveryId, commentId, issueNumber }) {
+  const commandHashBytes = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(canonicalJson(command)),
+  );
+  const commandHash = Array.from(new Uint8Array(commandHashBytes), byte =>
+    byte.toString(16).padStart(2, "0"),
+  ).join("");
+  const assertionContext = {
+    actorId: "42",
+    repositoryId: 123,
+    taskId: command.taskId,
+    operation: command.operation,
+    deliveryId,
+    commentId,
+    commandHash,
+  };
+  const assertion = await createOwnerAssertion(keySet, "test", assertionContext, now);
+  return {
+    assertion,
+    assertionContext,
+    command,
+    bodySha256: "f".repeat(64),
+    provenance: {
+      eventName: "issue_comment.created",
+      repository: "org/repo",
+      issueNumber,
+      commentCreatedAt: now - 10,
+    },
+    now,
+  };
+}
+
 describe("OrchestratorLedger tenant/project audit hash chains", () => {
   it("does not link one tenant's audit head into another tenant/project chain", async () => {
     const ledger = ledgerFor("audit-chain-per-tenant-project");
@@ -110,36 +143,11 @@ describe("OrchestratorLedger tenant/project audit hash chains", () => {
         reason: "approved cancellation",
         taskId: "owner-audit-task-beta",
       };
-      const commandHashBytes = await crypto.subtle.digest(
-        "SHA-256",
-        new TextEncoder().encode(canonicalJson(command)),
-      );
-      const commandHash = Array.from(new Uint8Array(commandHashBytes), byte =>
-        byte.toString(16).padStart(2, "0"),
-      ).join("");
-      const assertionContext = {
-        actorId: "42",
-        repositoryId: 123,
-        taskId: command.taskId,
-        operation: command.operation,
-        deliveryId: "owner-delivery-beta-001",
-        commentId: "987654321",
-        commandHash,
-      };
-      const assertion = await createOwnerAssertion(keySet, "test", assertionContext, now);
-      const result = await instance.executeOwnerCommand({
-        assertion,
-        assertionContext,
-        command,
-        bodySha256: "f".repeat(64),
-        provenance: {
-          eventName: "issue_comment.created",
-          repository: "org/repo",
-          issueNumber: 17,
-          commentCreatedAt: now - 10,
-        },
-        now,
+      const ownerRequest = await ownerCommandRequest({
+        command, keySet, now, deliveryId: "owner-delivery-beta-001",
+        commentId: "987654321", issueNumber: 17,
       });
+      const result = await instance.executeOwnerCommand(ownerRequest);
 
       expect(result).toMatchObject({ applied: true, operation: "cancel" });
       const betaAudit = sql.exec(
@@ -202,36 +210,11 @@ describe("OrchestratorLedger tenant/project audit hash chains", () => {
         reason: "approved cancellation",
         taskId: task.taskId,
       };
-      const commandHashBytes = await crypto.subtle.digest(
-        "SHA-256",
-        new TextEncoder().encode(canonicalJson(command)),
-      );
-      const commandHash = Array.from(new Uint8Array(commandHashBytes), byte =>
-        byte.toString(16).padStart(2, "0"),
-      ).join("");
-      const assertionContext = {
-        actorId: "42",
-        repositoryId: 123,
-        taskId: command.taskId,
-        operation: command.operation,
-        deliveryId: "owner-registry-delivery-001",
-        commentId: "987654322",
-        commandHash,
-      };
-      const assertion = await createOwnerAssertion(keySet, "test", assertionContext, now);
-      const result = await instance.executeOwnerCommand({
-        assertion,
-        assertionContext,
-        command,
-        bodySha256: "f".repeat(64),
-        provenance: {
-          eventName: "issue_comment.created",
-          repository: "org/repo",
-          issueNumber: 18,
-          commentCreatedAt: now - 10,
-        },
-        now,
+      const ownerRequest = await ownerCommandRequest({
+        command, keySet, now, deliveryId: "owner-registry-delivery-001",
+        commentId: "987654322", issueNumber: 18,
       });
+      const result = await instance.executeOwnerCommand(ownerRequest);
 
       expect(result).toEqual({
         applied: false,
@@ -254,6 +237,79 @@ describe("OrchestratorLedger tenant/project audit hash chains", () => {
         "SELECT event_type FROM orchestrator_audit_events WHERE event_id=?",
         "owner-rejected-" + command.eventId,
       ).one().event_type).toBe("OWNER_COMMAND_REJECTED");
+    });
+  });
+
+
+  it("preserves owner cancellation for unlinked Tasks and dead-letters their outbox work", async () => {
+    const ledger = ledgerFor("owner-cancel-unlinked-" + crypto.randomUUID());
+    await runInDurableObject(ledger, async instance => {
+      const now = 1_800_000_000_000;
+      const keySet = JSON.stringify({ test: "7".repeat(64) });
+      instance.env.LEDGER_OWNER_ASSERTION_KEYS = keySet;
+      instance.env.GITHUB_WEBHOOK_OWNER_ID = "42";
+      instance.env.GITHUB_WEBHOOK_REPOSITORY_ID = "123";
+      instance.env.GITHUB_WEBHOOK_REPOSITORY = "org/repo";
+      const sql = instance.ctx.storage.sql;
+      const task = {
+        taskId: "owner-unlinked-cancel-task",
+        tenantId: "tenant-owner-unlinked-cancel",
+        projectId: "project-owner-unlinked-cancel",
+      };
+      sql.exec(
+        "INSERT INTO orchestrator_tasks (task_id, idempotency_key, input_hash, state, version, task_json, created_at, updated_at, tenant_id, project_id) VALUES (?, ?, ?, 'SCHEDULED', 1, ?, ?, ?, ?, ?)",
+        task.taskId, "idem-" + task.taskId, "b".repeat(64), JSON.stringify({
+          ...task, state: "SCHEDULED", version: 1, createdAt: now - 10, updatedAt: now - 10,
+        }), now - 10, now - 10, task.tenantId, task.projectId,
+      );
+      sql.exec(
+        "INSERT INTO orchestrator_execution_leases (task_id, worker_id, lease_generation, lease_until, updated_at, tenant_id, project_id) VALUES (?, ?, 1, ?, ?, ?, ?)",
+        task.taskId, "ordinary-worker", now + 60_000, now, task.tenantId, task.projectId,
+      );
+      sql.exec(
+        "INSERT INTO orchestrator_outbox_events (event_id, idempotency_key, task_id, event_type, payload_json, status, attempts, lease_worker_id, lease_generation, lease_until, created_at, updated_at, tenant_id, project_id) VALUES (?, ?, ?, ?, ?, 'PENDING', 0, ?, 1, ?, ?, ?, ?, ?)",
+        "owner-unlinked-outbox", "owner-unlinked-outbox-key", task.taskId,
+        "task.execute", JSON.stringify({ taskId: task.taskId }), "outbox-worker",
+        now + 60_000, now, now, task.tenantId, task.projectId,
+      );
+      const command = {
+        eventId: "owner-unlinked-cancel-event",
+        operation: "cancel",
+        reason: "approved cancellation",
+        taskId: task.taskId,
+      };
+      const ownerRequest = await ownerCommandRequest({
+        command, keySet, now, deliveryId: "owner-unlinked-delivery-001",
+        commentId: "987654323", issueNumber: 19,
+      });
+      const result = await instance.executeOwnerCommand(ownerRequest);
+      expect(result).toMatchObject({
+        applied: true,
+        operation: "cancel",
+        task: { taskId: task.taskId, state: "CANCELLED", version: 2 },
+      });
+      expect(sql.exec(
+        "SELECT state, version FROM orchestrator_tasks WHERE task_id=?",
+        task.taskId,
+      ).one()).toEqual({ state: "CANCELLED", version: 2 });
+      expect(sql.exec(
+        "SELECT worker_id, lease_generation, lease_until FROM orchestrator_execution_leases WHERE task_id=?",
+        task.taskId,
+      ).one()).toEqual({ worker_id: null, lease_generation: 2, lease_until: 0 });
+      expect(sql.exec(
+        "SELECT retry_state, last_error_code, lease_worker_id, lease_generation, lease_until FROM orchestrator_outbox_events WHERE event_id=?",
+        "owner-unlinked-outbox",
+      ).one()).toEqual({
+        retry_state: "DEAD_LETTER",
+        last_error_code: "OWNER_CANCELLED",
+        lease_worker_id: null,
+        lease_generation: 2,
+        lease_until: 0,
+      });
+      expect(sql.exec(
+        "SELECT event_type FROM orchestrator_audit_events WHERE event_id=?",
+        "owner-owner-unlinked-cancel-event",
+      ).one().event_type).toBe("OWNER_TASK_CANCELLED");
     });
   });
 

@@ -1196,6 +1196,25 @@ function registryAdmissionReservationSnapshotGuardStatement() {
   );
 }
 
+function registryAdmissionReservationSnapshotIntegrityValid(sql) {
+  const columns = new Set(sql.exec(
+    "PRAGMA table_info(tenant_directory_registry_admission_reservations)",
+  ).toArray().map(column => column.name));
+  const trigger = sql.exec(
+    "SELECT sql FROM sqlite_master WHERE type='trigger' AND name='tenant_directory_registry_admission_reservations_snapshot_insert_guard'",
+  ).toArray()[0]?.sql;
+  return columns.has("reservation_key_snapshot") &&
+    columns.has("reservation_key_snapshot_digest") &&
+    normalizeRegistrySqlDefinition(trigger) ===
+      normalizeRegistrySqlDefinition(registryAdmissionReservationSnapshotGuardStatement());
+}
+
+function installRegistryAdmissionReservationSnapshotGuard(sql) {
+  sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_admission_reservations_snapshot_insert_guard");
+  sql.exec(registryAdmissionReservationSnapshotGuardStatement());
+  return registryAdmissionReservationSnapshotIntegrityValid(sql);
+}
+
 function applyTenantDirectoryRegistrySchemaMigrationV18(ctx) {
   const sql = ctx.storage.sql;
   const currentVersion = Number(sql.exec(
@@ -1218,23 +1237,12 @@ function applyTenantDirectoryRegistrySchemaMigrationV18(ctx) {
       sql.exec("ALTER TABLE tenant_directory_registry_admission_reservations ADD COLUMN reservation_key_snapshot TEXT");
       sql.exec("ALTER TABLE tenant_directory_registry_admission_reservations ADD COLUMN reservation_key_snapshot_digest TEXT");
     }
-    sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_admission_reservations_snapshot_insert_guard");
-    sql.exec(registryAdmissionReservationSnapshotGuardStatement());
-    const columnsAfter = new Set(sql.exec(
-      "PRAGMA table_info(tenant_directory_registry_admission_reservations)",
-    ).toArray().map(column => column.name));
-    const trigger = sql.exec(
-      "SELECT sql FROM sqlite_master WHERE type='trigger' AND name='tenant_directory_registry_admission_reservations_snapshot_insert_guard'",
-    ).toArray()[0]?.sql;
-    const triggerValid = normalizeRegistrySqlDefinition(trigger) ===
-      normalizeRegistrySqlDefinition(registryAdmissionReservationSnapshotGuardStatement());
+    const triggerValid = installRegistryAdmissionReservationSnapshotGuard(sql);
     const malformedPairs = Number(sql.exec(
       "SELECT COUNT(*) AS count FROM tenant_directory_registry_admission_reservations " +
       "WHERE (reservation_key_snapshot IS NULL) <> (reservation_key_snapshot_digest IS NULL)",
     ).one().count);
-    if (!columnsAfter.has("reservation_key_snapshot") ||
-        !columnsAfter.has("reservation_key_snapshot_digest") ||
-        !triggerValid || malformedPairs !== 0) {
+    if (!triggerValid || malformedPairs !== 0) {
       throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "Registry reservation key snapshot v18 integrity verification failed.");
     }
     sql.exec("INSERT INTO tenant_directory_schema_migrations(version, applied_at) VALUES(18, ?)", Date.now());
@@ -1277,13 +1285,7 @@ function applyTenantDirectoryRegistrySchemaMigrationV19(ctx) {
         throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "Registry reservation snapshot contains an unsupported, mismatched, or private JWK during v19 migration.");
       }
     }
-    sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_admission_reservations_snapshot_insert_guard");
-    sql.exec(registryAdmissionReservationSnapshotGuardStatement());
-    const trigger = sql.exec(
-      "SELECT sql FROM sqlite_master WHERE type='trigger' AND name='tenant_directory_registry_admission_reservations_snapshot_insert_guard'",
-    ).toArray()[0]?.sql;
-    const triggerValid = normalizeRegistrySqlDefinition(trigger) ===
-      normalizeRegistrySqlDefinition(registryAdmissionReservationSnapshotGuardStatement());
+    const triggerValid = installRegistryAdmissionReservationSnapshotGuard(sql);
     if (!triggerValid) {
       throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "Registry reservation public-JWK database guard v19 failed exact-definition verification.");
     }
@@ -2149,12 +2151,7 @@ export class TenantDirectory extends DurableObject {
     applyTenantDirectoryRegistrySchemaMigrationV19(this.ctx);
 
     const schemaVersionAfterRegistryMigration = Number(sql.exec("SELECT MAX(version) AS version FROM tenant_directory_schema_migrations").one().version ?? 0);
-    const reservationSnapshotColumns = new Set(sql.exec("PRAGMA table_info(tenant_directory_registry_admission_reservations)").toArray().map(column => column.name));
-    const reservationSnapshotTrigger = sql.exec("SELECT sql FROM sqlite_master WHERE type='trigger' AND name='tenant_directory_registry_admission_reservations_snapshot_insert_guard'").toArray()[0]?.sql;
-    const reservationSnapshotIntegrity = reservationSnapshotColumns.has("reservation_key_snapshot") &&
-      reservationSnapshotColumns.has("reservation_key_snapshot_digest") &&
-      normalizeRegistrySqlDefinition(reservationSnapshotTrigger) ===
-        normalizeRegistrySqlDefinition(registryAdmissionReservationSnapshotGuardStatement());
+    const reservationSnapshotIntegrity = registryAdmissionReservationSnapshotIntegrityValid(sql);
     const registryOutboxColumns = sql.exec(
       "PRAGMA table_info(tenant_directory_registry_operation_outbox)"
     ).toArray().map(column => column.name);
@@ -3748,12 +3745,7 @@ export class TenantDirectory extends DurableObject {
       leaseRenewalReservationGuards.length === 4;
     const registryOperationTables = TENANT_DIRECTORY_REGISTRY_TABLES;
     const registryOperationTriggers = TENANT_DIRECTORY_REGISTRY_TRIGGERS;
-    const reservationSnapshotColumns = new Set(sql.exec("PRAGMA table_info(tenant_directory_registry_admission_reservations)").toArray().map(column => column.name));
-    const reservationSnapshotTrigger = sql.exec("SELECT sql FROM sqlite_master WHERE type='trigger' AND name='tenant_directory_registry_admission_reservations_snapshot_insert_guard'").toArray()[0]?.sql;
-    const reservationSnapshotIntegrity = reservationSnapshotColumns.has("reservation_key_snapshot") &&
-      reservationSnapshotColumns.has("reservation_key_snapshot_digest") &&
-      normalizeRegistrySqlDefinition(reservationSnapshotTrigger) ===
-        normalizeRegistrySqlDefinition(registryAdmissionReservationSnapshotGuardStatement());
+    const reservationSnapshotIntegrity = registryAdmissionReservationSnapshotIntegrityValid(sql);
     const registryOperationStorageIntegrity =
       sql.exec("PRAGMA table_info(tenant_directory_registry_operation_outbox)").toArray().some(column => column.name === "claim_request_id") &&
       sql.exec("PRAGMA table_info(tenant_directory_registry_operation_outbox)").toArray().some(column => column.name === "claim_principal") &&

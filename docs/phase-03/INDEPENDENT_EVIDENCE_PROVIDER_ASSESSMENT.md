@@ -52,3 +52,21 @@ The Security Engine AT-06 document is explicitly a contract proposal, not a prod
 No candidate is promoted to an independent Task-effect witness. Existing Ledger, Scheduler, Directory, signer, reconciliation and MBREG1 components retain their narrower purposes. The proposed Artifact role remains proposed and cannot establish the truth of an external effect merely by proving byte availability or digest equality.
 
 No provider integration or infrastructure mutation is justified by current evidence. Preserve fail-closed behavior.
+
+
+## Additional Chat-gpt PR #706 / #708 evidence
+
+The current stacked lineage was revalidated:
+- PR #706 HEAD `d2475e6d2bc2573cf324f2d2c43f273bd490ea07` adds a tenant-scoped historical Registry admission-reservation proof.
+- PR #708 HEAD `f42982c78035b5ae284f4fe905b3df6538554e77` stacks on #706 and documents the terminalization proof gap.
+- PR #709 stacks on #708.
+
+The PR #706 Ed25519 reservation assertion binds admission, tenant, project, task, operation, outbox, claim generation/JTI/lease, and Registry linkage digests. The adapter scopes historical reservation reads to one selected tenant. This qualifies as a bounded admission-reservation proof only. It is not evidence that the Task's external effect occurred.
+
+The PR #708 terminalization contracts explicitly state:
+- Ledger terminal output is a digest projection from internal Task/Admission/Completion Review rows, not a separately persisted signed terminal receipt.
+- Directory operation receipt currently returns `terminal: false` and `sourceLedgerReceiptDigest: null`.
+- No Directory Terminal ACK producer/store/verifier exists.
+- Independent Artifact Verifier is NOT IMPLEMENTED / UNVERIFIED; the Ledger must keep `ARTIFACT_VERIFICATION_UNAVAILABLE` fail-closed.
+
+These exact producer/consumer facts reinforce the existing assessment. No admission reservation assertion, internal terminal projection, synthetic test response, or Directory operation receipt is promoted to an independent Task-effect witness.

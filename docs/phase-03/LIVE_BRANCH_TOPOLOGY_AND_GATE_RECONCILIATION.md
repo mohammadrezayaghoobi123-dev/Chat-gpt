@@ -15,7 +15,7 @@ PR #706 HEAD 1a5cd53eb6c68e8861ae6a81287f9becdd8e427d
   |     |
   |     +-- PR #709 HEAD e453ea8bce6e27d2a198c919dca09a6dae67ff3a (docs)
   |     +-- PR #711 HEAD 78b6f422e021cc58018c2f67bdc09301afaa873b (Ledger owner-cancel guard)
-  |     +-- PR #712 HEAD cc9026bd4ea12aa2d332f86f9fa8ae741372c5e2 (TenantDirectory schema v19)
+  |     +-- PR #712 HEAD 18e9ba9bbe85d06939c9a1c811738ed2545e5c25 (Ledger + TenantDirectory composed safeguards)
   |
   +-- PR #710 HEAD 25ed96739ba0af4f9f59dad9d65a0a7623b298dd (redundant code/test sibling)
 ```
@@ -26,12 +26,12 @@ Live metadata at the observation point:
 |---|---|---|---|
 | #706 | `7f30ea6121e0177a7398d689de314d4b2add8d0d` | `1a5cd53eb6c68e8861ae6a81287f9becdd8e427d` | OPEN / DRAFT |
 | #708 | `1a5cd53eb6c68e8861ae6a81287f9becdd8e427d` | `3118b67d325a53ed6beffa014c361ec7c3faa884` | OPEN / DRAFT |
-| #709 | `3118b67d325a53ed6beffa014c361ec7c3faa884` | `e453ea8bce6e27d2a198c919dca09a6dae67ff3a` | OPEN / DRAFT |
+| #709 | `3118b67d325a53ed6beffa014c361ec7c3faa884` | `0262d34e62cccf18a3e244c3ccb583e1a790a50f` | OPEN / DRAFT |
 | #710 | `1a5cd53eb6c68e8861ae6a81287f9becdd8e427d` | `25ed96739ba0af4f9f59dad9d65a0a7623b298dd` | OPEN / DRAFT |
 | #711 | `3118b67d325a53ed6beffa014c361ec7c3faa884` | `78b6f422e021cc58018c2f67bdc09301afaa873b` | OPEN / DRAFT |
-| #712 | `78b6f422e021cc58018c2f67bdc09301afaa873b` | `cc9026bd4ea12aa2d332f86f9fa8ae741372c5e2` | OPEN / DRAFT |
+| #712 | `78b6f422e021cc58018c2f67bdc09301afaa873b` | `18e9ba9bbe85d06939c9a1c811738ed2545e5c25` | OPEN / DRAFT |
 
-PR #709 and #711 are direct children of #708. PR #712 is now retargeted to #711, creating the intended review order #708 → #711 → #712. The #711 and #712 heads share #708 as their merge base and have disjoint changed paths (2 versus 6); GitHub currently reports #712 mergeable. The PR #712 head is not a descendant of #711, so only GitHub's merge candidate can establish the combined tree. PR #710 remains a separate redundant sibling of #706; its two code/test files have exact blob-SHA equality with the corresponding #708 files. No PR is merged.
+PR #709 and #711 are direct children of #708; #712 is now a true descendant of #711. Its merge commit has ordered parents [prior #712 HEAD, #711 HEAD], so #711 is in the ancestry and the six #712 paths are layered on the #711 tree. Exact recursive-tree reconciliation confirms 286 entries and exactly eight changed blob paths versus #708 (two Ledger + six TenantDirectory/JWK), with no overlapping changed paths. PR #710 remains a separate redundant sibling of #706; its two code/test files have exact blob-SHA equality with the corresponding #708 files. No PR is merged.
 
 ## 2. Exact-SHA evidence snapshots
 
@@ -47,13 +47,12 @@ PR #709 and #711 are direct children of #708. PR #712 is now retargeted to #711,
 
 ### PR #709 — Phase 03 documentation
 
-- Evidence snapshot SHA: `d66245d0a5e9ca7e228cc374997d8e270bcf1dfa`; exact base is PR #708 HEAD `3118b67d325a53ed6beffa014c361ec7c3faa884`.
+- Current exact HEAD: `0262d34e62cccf18a3e244c3ccb583e1a790a50f`; base is #708 HEAD `3118b67...`.
 - Net delta: 13 documentation files only; no runtime, schema, migration, key, credential, Worker binding, or deployment changes.
-- Full History Secret Scan run `49909881913`: SUCCESS on exact evidence snapshot; all merge-resolution and fetched-ref/reachable-commit steps completed.
-- SonarCloud Quality Gate: PASS (PR comment `7786452723`).
-- Automated review resolved all six documentation findings (comment `7786463780`). This is review history, not independent verification evidence.
-- **Exact-head boundary:** this record reflects evidence at `d66245d...`; the next documentation edit creates a new PR head whose own scan and Sonar result must be fetched. Code-bearing CI remains evidenced on the exact #708 base candidate, not re-run for this docs-only delta.
-- Documentation review approval does not constitute architectural Phase 03 acceptance.
+- Full History Secret Scan run `49915070970`: SUCCESS; all merge-resolution and fetched-ref/reachable-commit steps completed.
+- SonarCloud Quality Gate: PASS (comment `7787114293`).
+- Automated documentation review: APPROVED, six findings closed (comment `7787110970`); review history is not independent verification evidence.
+- Code-bearing CI remains evidenced on the exact #708 base candidate, not re-run for this docs-only delta. Documentation review approval does not constitute architectural Phase 03 acceptance.
 
 ### PR #710 — Redundant terminalization branch
 
@@ -63,14 +62,16 @@ PR #709 and #711 are direct children of #708. PR #712 is now retargeted to #711,
 - Full History Secret Scan run `49880378012`: SUCCESS.
 - Keep this PR as a redundant historical candidate unless explicitly retired; PR #711 has already been restacked directly on #708.
 
-### PR #712 — Public-only reservation JWK database guard
+### PR #712 — Public-only reservation JWK database guard, composed with #711
 
-- Current HEAD: `cc9026bd4ea12aa2d332f86f9fa8ae741372c5e2`; current PR base is PR #711 HEAD `78b6f422e021cc58018c2f67bdc09301afaa873b`. The common merge base is PR #708 HEAD `3118b67d325a53ed6beffa014c361ec7c3faa884`.
-- PR #712 was retargeted from #708 to #711 without rewriting either branch. Compare metadata shows 17 commits ahead / 10 behind the #711 head with #708 as common merge base; the PR diff remains exactly six #712 paths. The #711 and #712 changed-path sets are disjoint (two Ledger paths versus six Directory/JWK paths). GitHub reports the PR mergeable, but the new combined merge candidate has not yet been validated.
+- Current HEAD: `18e9ba9bbe85d06939c9a1c811738ed2545e5c25`; current base is #711 HEAD `78b6f422e021cc58018c2f67bdc09301afaa873b`; common ancestor is #708 HEAD `3118b67d325a53ed6beffa014c361ec7c3faa884`.
+- Composition merge commit ordered parents: prior #712 HEAD `cc9026bd4ea12aa2d332f86f9fa8ae741372c5e2`, then #711 HEAD `78b6f422e021cc58018c2f67bdc09301afaa873b`. Tree SHA: `5ad41fb65bd6e36d5b0259d94ad48366d9e4a6c9`.
+- The #712 branch advanced fast-forward; no force-push or history rewrite.
+- Recursive-tree verification: 286 entries / 240 blobs, not truncated; all #711 blobs preserved and six #712 source/test blobs overlaid. Against #708, exactly eight blob paths changed (two Ledger paths plus six Directory/JWK paths).
 - Adds schema v19 and a SQLite-level public-only JWK constraint, direct-SQL negative coverage for private JWK material and empty `kid`, shared snapshot validation/trigger integrity helpers, and v19 migration fixture corrections.
-- Before retargeting the base, branch-head PR CI run `49909705447` and push CI run `49909697855` passed; Full History Secret Scan `49909705429` passed; SonarCloud Quality Gate passed (comment `7786439685`); automated review approved with no open findings. These checks cover the #712 head against its former #708 base, not the newly composed #711 + #712 merge candidate.
-- After retargeting, no workflow run or combined status was found for the reported merge commit `be70ffd1a2a773a3b8b465f5ebbc76917237f412`; exact combined-tree CI, full-history scan, and Sonar validation remain PENDING / UNKNOWN.
-- No staging deployment or runtime verification is claimed.
+- Exact combined HEAD PR CI run `49915680238`: IN PROGRESS; Full History Secret Scan run `49915680223`: IN PROGRESS. The test job has completed dependency installation and npm audit and is running tests; the history scan has completed setup, inventory and orchestration checks and is scanning merge-resolution diffs.
+- Gitar review thread on exact HEAD `18e9ba9...` is resolved; SonarCloud exact-head result is pending.
+- Staging post-deploy smoke is skipped; no deployment/runtime verification is claimed.
 
 ## 3. Cross-repository gate blocker
 

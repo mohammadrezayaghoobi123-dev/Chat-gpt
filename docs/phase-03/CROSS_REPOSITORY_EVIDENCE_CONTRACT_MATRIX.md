@@ -223,3 +223,40 @@ This section is the current cross-repository snapshot. Older PR/commit SHAs and 
 
 - The Backend PR #2 Production checklist is intentionally still a blocker: 0/120 requirements are complete at the inspected head. Do not mark requirements complete or weaken the gate to obtain a green status. The parser also flags a non-checklist "Response Format" line, which should be handled separately from the 120 real open tasks.
 - PR #19's exact-head CI succeeds, but its five-file change adds security audit metadata only; it does not change the shared-token principal model.
+
+
+## Exact-head source proof and full-history refresh — 2026-12-17
+
+### Backend principal/tenant authorization source proof
+
+Master_Brain PR #2 was inspected at exact head `fa99a5e662d8c6d903296af4ee670beb4131df6a`:
+
+| Source | Exact blob | Verified observation |
+|---|---|---|
+| `infra/src/auth.js` | `c0ebe53e86a45e0479a37bc375878becb7d1d6d9` | One configured `API_TOKEN` is compared with the Bearer token; no authenticated principal, issuer, audience, tenant, project or scope is produced. |
+| `infra/src/index.js` | `d3cb6c62398e2998b2566454b4be8880dbbe5573` | The single middleware is built from `process.env.API_TOKEN`. `source.user_id` is merely an allowed request-body metadata field. |
+| `infra/init.sql` | `8aeb9cc9ff6828e42633b4afbfe73cbe3434be85` | `brain_entries` has no tenant/project columns or tenant/project foreign-key isolation in the inspected schema. |
+| `infra/test/auth.test.js` | `75dedc45da46a6037b41b3b8861a190ec650f45e` | Tests validate shared-token presence/format/startup/log redaction; they do not prove principal provenance, membership, project authorization or cross-tenant isolation. |
+
+A dedicated atomic repair contract has been added to this PR's evidence set: `BACKEND_PRINCIPAL_TENANT_AUTHORIZATION_ATOMIC_REPAIR.md`. It is a design/evidence artifact only; no Backend runtime code or migration was changed.
+
+### PR #715 Full History Secret Scan
+
+Exact scanned candidate: `7e0009bdf9fdb0ad142ae4236c5d9d9bfff4e27e`  
+Workflow run: `49919485218`; job: `153853989917`; conclusion: `success`.
+
+- Git object audit: 10,222 commits, 238 merge commits, 237 eligible merge commits.
+- Merge-resolution scan: `status=complete covered=238 eligible=237 unsupported=0 unscanned=0`.
+- Gitleaks v8.30.1 full-history scan: 9,877 commits scanned; `no leaks found`.
+- Full-history baseline: `PASS`.
+- Allowlist necessity remains `UNKNOWN`: the independent full-coordinate oracle and reviewed 16-scan legacy allowlist matrix are still not implemented. The successful baseline scan is not an allowlist-necessity PASS.
+
+The scan result applies to the scanned SHA above. Subsequent documentation commits require a fresh exact-head scan before claiming that same status for the new head.
+
+### Current cross-repository CI blocker
+
+Master_Brain PR #52:
+- Unit conformance job: success.
+- Cross-repository conformance job: failure because `CROSS_REPO_READ_TOKEN` is missing or empty.
+- Private Security Engine checkout/verifier jobs therefore remain blocked. Direct repository inspection by a connected tool does not satisfy the GitHub Actions credential boundary.
+

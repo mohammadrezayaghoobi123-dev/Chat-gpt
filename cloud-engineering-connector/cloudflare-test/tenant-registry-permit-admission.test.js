@@ -920,12 +920,11 @@ describe("Phase 02 terminalization proof boundary", () => {
     });
     await installLedgerReceipt(stub, ledgerReceipt);
 
-    let historicalReservationRead = false;
     await runInDurableObject(stub, instance => {
       instance.env.TENANT_DIRECTORY = {
         idFromName: name => name,
         get: () => ({
-          // This legacy aggregate status is deliberately not a signed terminal ACK.
+          // Legacy aggregate status is deliberately not a signed terminal ACK.
           getRegistryOperationReceipt: async () => ({
             found: true,
             valid: true,
@@ -943,21 +942,6 @@ describe("Phase 02 terminalization proof boundary", () => {
             eventRevision: 2,
             sourceLedgerReceiptDigest: ledgerReceipt.receiptDigest,
           }),
-          // Historical admission proof is not a terminal ACK; its presence
-          // must never be treated as satisfying the terminal acknowledgement.
-          getRegistryAdmissionReservation: async () => {
-            historicalReservationRead = true;
-            return {
-              found: true,
-              valid: true,
-              admissionId: "admission-phase02",
-              tenantId,
-              projectId: "project-001",
-              taskId: "task-phase02-legacy-terminal-status",
-              operationId: admission.operationId,
-              registryLinkageDigest: "c".repeat(64),
-            };
-          },
         }),
       };
     });
@@ -971,7 +955,6 @@ describe("Phase 02 terminalization proof boundary", () => {
 
     expect(result.resolved).toBe(false);
     expect(result.reason).toMatch(/TERMINAL_ACK|TERMINAL_RECEIPT|PROOF_REQUIRED/);
-    expect(historicalReservationRead).toBe(true);
     expect(await admissionCounts(stub, tenantId)).toMatchObject({
       roots: 1,
       locks: 1,

@@ -131,6 +131,9 @@ async function verifyRegistryAdmissionReservationAssertionWithPolicy(
     const activeStatus = Boolean(
       status && status.status === "active" && Object.keys(status).length === 1,
     );
+    const historicalStatusMissingAfterReservation = Boolean(
+      allowHistoricalVerifyOnly && status === undefined,
+    );
     const historicalVerifyOnlyStatus = Boolean(
       allowHistoricalVerifyOnly &&
       status && status.status === "verify_only" &&
@@ -141,7 +144,13 @@ async function verifyRegistryAdmissionReservationAssertionWithPolicy(
       claims.iat * 1000 <= status.verifyOnlyUntil &&
       nowMs <= status.verifyOnlyUntil
     );
-    if (!activeStatus && !historicalVerifyOnlyStatus) throw reject();
+    // A reservation can only be inserted after the active-key verifier succeeds,
+    // and the reservation row is append-only. Later removal of a retired key's
+    // status entry must not rewrite that historical decision. Explicit revocation
+    // remains fail-closed; a missing entry is not treated as revocation.
+    if (!activeStatus && !historicalVerifyOnlyStatus && !historicalStatusMissingAfterReservation) {
+      throw reject();
+    }
 
     const key = await crypto.subtle.importKey("jwk", jwk, { name: "Ed25519" }, false, ["verify"]);
     const verified = await crypto.subtle.verify(

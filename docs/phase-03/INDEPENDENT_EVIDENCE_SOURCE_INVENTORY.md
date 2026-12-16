@@ -1,5 +1,7 @@
 # Phase 03 — Independent Evidence Source Inventory
 
+**SHA provenance:** Unless a SHA is explicitly listed as current in `LIVE_BRANCH_TOPOLOGY_AND_GATE_RECONCILIATION.md`, every PR/commit SHA in this document is a historical evidence snapshot captured on or before 2026-12-17. Do not treat it as a current branch tip or use it as a base-selection input.
+
 **Status:** Initial source audit; BLOCKED for independent execution evidence.  
 **Audit date:** 2026-12-16  
 **Branch:** phase03/independent-evidence-trust-boundary-20261216  

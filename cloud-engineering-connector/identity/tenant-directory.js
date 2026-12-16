@@ -2989,9 +2989,13 @@ export class TenantDirectory extends DurableObject {
       }
       throw fail("TENANT_DIRECTORY_REGISTRY_ADMISSION_RESERVATION_ASSERTION_REJECTED", "Registry admission reservation assertion is invalid or its signing key is not active.");
     }
+    const reservationPublicJwk = publicKeys?.[verified.keyId];
+    const privateJwkMembers = ["d", "p", "q", "dp", "dq", "qi", "oth", "k"];
     if (keyStatus?.[verified.keyId]?.status !== "active" ||
-        !publicKeys?.[verified.keyId] || typeof publicKeys[verified.keyId] !== "object") {
-      throw fail("TENANT_DIRECTORY_REGISTRY_ADMISSION_RESERVATION_ASSERTION_REJECTED", "A reservation-time active public key is required.");
+        !reservationPublicJwk || typeof reservationPublicJwk !== "object" ||
+        Array.isArray(reservationPublicJwk) ||
+        privateJwkMembers.some(member => Object.prototype.hasOwnProperty.call(reservationPublicJwk, member))) {
+      throw fail("TENANT_DIRECTORY_REGISTRY_ADMISSION_RESERVATION_ASSERTION_REJECTED", "A reservation-time active public-only signing key is required.");
     }
     const reservationKeySnapshot = {
       v: 1,
@@ -3000,7 +3004,7 @@ export class TenantDirectory extends DurableObject {
       keyId: verified.keyId,
       statusAtReservation: "active",
       reservedAt: nowMs,
-      publicJwk: JSON.parse(JSON.stringify(publicKeys[verified.keyId])),
+      publicJwk: JSON.parse(JSON.stringify(reservationPublicJwk)),
     };
     const reservationKeySnapshotJson = canonicalJson(reservationKeySnapshot);
     const reservationKeySnapshotDigest = await sha256Canonical(reservationKeySnapshot);
@@ -3306,14 +3310,22 @@ export class TenantDirectory extends DurableObject {
             snapshot.admissionId !== admissionId || snapshot.keyId !== row.reservation_key_id ||
             snapshot.statusAtReservation !== "active" ||
             snapshot.reservedAt !== Number(row.reserved_at) ||
+            !snapshot.publicJwk || typeof snapshot.publicJwk !== "object" ||
+            Array.isArray(snapshot.publicJwk) ||
+            ["d", "p", "q", "dp", "dq", "qi", "oth", "k"].some(member =>
+              Object.prototype.hasOwnProperty.call(snapshot.publicJwk, member)) ||
             await sha256Canonical(snapshot) !== row.reservation_key_snapshot_digest) {
           throw new TypeError("Reservation key snapshot integrity check failed.");
         }
         // A later explicit revocation remains authoritative. Missing or rotated live
         // status does not rewrite the reservation-time trust decision.
         const currentStatus = JSON.parse(this.env?.TENANT_DIRECTORY_REGISTRY_ADMISSION_RESERVATION_KEY_STATUS ?? "{}");
+        const currentKeyStatus = currentStatus?.[row.reservation_key_id];
         if (!currentStatus || typeof currentStatus !== "object" || Array.isArray(currentStatus) ||
-            currentStatus[row.reservation_key_id]?.status === "revoked") {
+            (currentKeyStatus !== undefined &&
+              (!currentKeyStatus || typeof currentKeyStatus !== "object" ||
+               !["active", "revoked"].includes(currentKeyStatus.status))) ||
+            currentKeyStatus?.status === "revoked") {
           throw new TypeError("Reservation signing key is currently revoked or key status is malformed.");
         }
         publicKeys = { [snapshot.keyId]: snapshot.publicJwk };

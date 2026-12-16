@@ -174,3 +174,23 @@ The #706-to-parent comparison confirms 16 commits ahead and 0 behind. PR #708's 
 3. Keep the #706 historical reservation proof classified as admission provenance only.
 4. Preserve Phase 02 terminalization fail-closed behavior and Phase 03 BLOCKED disposition until a qualified external Task-effect source and independent Artifact read-back verifier are demonstrated.
 5. Keep all PRs Draft/Open; no merge, deploy, Main or Production mutation is authorized by this reconciliation.
+
+
+### PR #706 historical-key verification reproducibility finding
+
+A targeted source read at PR #706 HEAD `3ef9d7b70722ba2cb0debfd17306bfb8c6b4b3b7` inspected:
+- `cloud-engineering-connector/identity/tenant-directory.js`, method `getRegistryAdmissionReservation`;
+- `cloud-engineering-connector/identity/registry-admission-reservation-assertion.js`, helper `verifyRegistryAdmissionReservationAssertionWithPolicy`.
+
+The Directory method passes the persisted `reserved_at` value to `verifyHistoricalRegistryAdmissionReservationAssertion`. However, the helper's `historicalVerifyOnlyStatus` predicate also reads `Date.now()` when bounding `status.verifyOnlyUntil` against `MAX_VERIFY_ONLY_GRACE_MS`. Therefore the verification result is not solely a function of the persisted reservation and explicit event-time input: it also depends on the wall clock at verification time.
+
+This is a **determinism / policy-explicitness finding**, not evidence of signature forgery. The current policy may intentionally impose a finite historical verification window, but that semantic is not yet demonstrated as a versioned, explicit policy contract with boundary tests.
+
+Required resolution before treating historical verification as reproducible:
+1. Define separately the event-time rule (whether the assertion was valid when reserved) and evaluation-time rule (whether policy permits verification now).
+2. Make the evaluation clock an explicit input to the policy decision, or use an immutable versioned key-policy snapshot captured with the reservation.
+3. Specify what happens after verify-only grace expiry: permanently unverifiable, archived-key verification, or another explicit state. Do not silently reinterpret expired history as an invalid original event.
+4. Add deterministic tests with injected evaluation time at: just before expiry, exactly at expiry, just after expiry, and beyond the maximum permitted grace.
+5. Preserve fail-closed behavior when the required key-policy snapshot or historical trust evidence is absent.
+
+No code in PR #706 was changed by this Phase 03 documentation update. The finding is open and must not be represented as fixed.

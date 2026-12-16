@@ -902,3 +902,80 @@ describe("TenantRegistry permit admission fence", () => {
     });
   });
 });
+
+
+describe("Phase 02 terminalization proof boundary", () => {
+  it("does not release a Registry Scope Lock from a legacy terminal status without a distinct Directory Terminal ACK", async () => {
+    const tenantId = "tenant-phase02-legacy-terminal-status";
+    const stub = env.TENANT_REGISTRY.get(env.TENANT_REGISTRY.idFromName("phase02-legacy-terminal-status"));
+    await setupTenant(stub, tenantId);
+    const admission = await reserve(stub, {
+      tenantId,
+      taskId: "task-phase02-legacy-terminal-status",
+      permitJti: "esp-phase02-legacy-terminal-status",
+    });
+    const ledgerReceipt = await makeLedgerReceipt({
+      tenantId,
+      taskId: "task-phase02-legacy-terminal-status",
+    });
+    await installLedgerReceipt(stub, ledgerReceipt);
+
+    let historicalReservationRead = false;
+    await runInDurableObject(stub, instance => {
+      instance.env.TENANT_DIRECTORY = {
+        idFromName: name => name,
+        get: () => ({
+          // This legacy aggregate status is deliberately not a signed terminal ACK.
+          getRegistryOperationReceipt: async () => ({
+            found: true,
+            valid: true,
+            terminal: true,
+            environment: "staging",
+            tenantId,
+            projectId: "project-001",
+            taskId: "task-phase02-legacy-terminal-status",
+            operationId: admission.operationId,
+            requestDigest,
+            operationState: "COMPLETED",
+            outboxState: "ACKNOWLEDGED",
+            attemptNumber: 1,
+            eventId: "directory-legacy-terminal-event",
+            eventRevision: 2,
+            sourceLedgerReceiptDigest: ledgerReceipt.receiptDigest,
+          }),
+          // Historical admission proof is not a terminal ACK; its presence
+          // must never be treated as satisfying the terminal acknowledgement.
+          getRegistryAdmissionReservation: async () => {
+            historicalReservationRead = true;
+            return {
+              found: true,
+              valid: true,
+              admissionId: "admission-phase02",
+              tenantId,
+              projectId: "project-001",
+              taskId: "task-phase02-legacy-terminal-status",
+              operationId: admission.operationId,
+              registryLinkageDigest: "c".repeat(64),
+            };
+          },
+        }),
+      };
+    });
+
+    const result = await stub.resolvePermitAdmission({
+      tenantId,
+      operationType: "execution_start",
+      schedulerNamespace: "scheduler-default",
+      scheduledWindow: "window-001",
+    });
+
+    expect(result.resolved).toBe(false);
+    expect(result.reason).toMatch(/TERMINAL_ACK|TERMINAL_RECEIPT|PROOF_REQUIRED/);
+    expect(historicalReservationRead).toBe(true);
+    expect(await admissionCounts(stub, tenantId)).toMatchObject({
+      roots: 1,
+      locks: 1,
+      resolutionReceipts: 0,
+    });
+  });
+});

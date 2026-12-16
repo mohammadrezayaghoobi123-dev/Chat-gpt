@@ -260,3 +260,15 @@ Master_Brain PR #52:
 - Cross-repository conformance job: failure because `CROSS_REPO_READ_TOKEN` is missing or empty.
 - Private Security Engine checkout/verifier jobs therefore remain blocked. Direct repository inspection by a connected tool does not satisfy the GitHub Actions credential boundary.
 
+
+
+## MCP Hub and Security Engine exact-head refresh — 2026-12-17
+
+| Repository / PR | Exact HEAD / status | Exact-head CI | Bounded interpretation |
+|---|---|---|---|
+| MCP Hub #50 | `0d57556ce7110d0d81a449a0e260c67c56a177eb`; CLOSED / MERGED | Hub-to-pinned-Backend integration and Hub CI both PASS | Existing merged integration baseline; does not prove tenant identity or independent Task-effect verification. |
+| MCP Hub #54 | `7ec71e1538de83d657a9ef645892ec45c33a55f2`; CLOSED / NOT MERGED | Hub-to-pinned-Backend integration and Hub CI both PASS | Closed candidate; not an active integration PR. |
+| MCP Hub #76 | `65197d7bc4f84768dcd84446a0a9bcc8e750036f`; OPEN / DRAFT / NOT MERGED; 7 files | 8 jobs PASS, including backend contract integration, Node 22/24/26 quality, audit, runtime consistency, DNS classification, and P1 integration release gate | Code-bearing change: BrainStats empty-store `lastUpdated: null` contract, typed client, contract assertion, integration tests; also SQLite legacy-writer UNKNOWN quarantine hardening. Useful contract/data-integrity hardening, not tenant authorization or Task-effect Witness. |
+| Security Engine #30 | `890af421d10d6ea9a3e3f466c2e3919caf1a9438`; OPEN / DRAFT / NOT MERGED | Security Engine CI and MBREG1 cross-language parity both PASS | Witness parity candidate; no proof of a provider-backed external Task-effect observer or separate Artifact Authority. |
+
+PR #50 and #54 are closed in the current live repository state; PR #76 is the active MCP Hub candidate. The earlier merged #50 baseline and current #76 changes must not be conflated. The exact-head PR #76 tests establish the nullability/contract and SQLite writer behaviors covered by those tests only; they do not prove the entire Hub↔Backend deployment or production trust chain.

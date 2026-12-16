@@ -335,6 +335,16 @@ The following source blobs were re-read at `security/registry-public-jwk-db-guar
 **Deployment caveat:** source Wrangler service/DO bindings are not deployment evidence. The 2026-12-17 read-only Cloudflare inventory reported three deployed Worker scripts and no `ORCHESTRATOR_LEDGER` binding on the inspected `chat-gpt111` and staging scripts; staging post-deploy smoke was skipped. The integrated admission chain remains source/test qualified only, not live-operationally qualified.
 
 
+**Exact deployed Cloudflare topology check (read-only, 2026-12-16 23:40–23:41 UTC):**
+- Cloudflare account script inventory returned exactly three deployed Worker scripts: `chat-gpt111`, `chat-gpt111-staging`, and `master-brain-cloud-agent`.
+- The production `chat-gpt111` diagram's deployed-bindings coverage was complete and showed no Durable Object, KV, or service binding for the integrated Task Admission path. Its active deployment was `8ba62286-395e-4082-9d69-29e40c4e9f09`, version `b4667a11-aa74-49ca-8d29-2f7b62608de0` at 100%.
+- The `chat-gpt111-staging` diagram showed only its existing WriteControl Durable Object and rate limiter; no Ledger, TenantDirectory, Scheduler queue, or Admission Signer service. Its active deployment was `ea057836-238f-49e1-87e0-455fe01f0913`, version `2a3283f0-f443-4d51-885c-e30e4ff7434a` at 100%.
+- The deployed `master-brain-cloud-agent` has its own AI and AgentBudget/AgentSession resources, but no outgoing service connection to `chat-gpt111` or the admission services.
+- The separate Scheduler, Directory Signer, and Admission Signer Workers declared in the candidate Wrangler files were not present in the account's deployed script inventory at the time of this check.
+
+**Operational conclusion:** the integrated Task Admission code is present and CI-tested in the PR #712 ancestor, but it is not deployed in the inspected Cloudflare account. The deployed Master Brain Cloud Agent is a separate runtime, not a live bridge to the Chat-gpt Task Admission chain. No deployment, resource creation, secret provisioning, or production mutation was performed.
+
+
 ### Backend API contract v1.2.0 ↔ MCP Hub PR #76 lineage
 
 - Backend PR #21 is OPEN / DRAFT at `1e693fca2824b90e64d470b5190321a45710c058`, branch `fix/brain-api-contract-align-implementation-20261211`, base `489d086d38f46165084c7c6b5bf918be83f9fa0a`.

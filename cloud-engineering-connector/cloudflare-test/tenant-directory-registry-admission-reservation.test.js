@@ -362,7 +362,7 @@ describe("TenantDirectory Registry admission reservation", () => {
       expect(proof).toMatchObject({
         found: true,
         valid: false,
-        reason: "DIRECTORY_REGISTRY_ADMISSION_RESERVATION_INVALID",
+        reason: "DIRECTORY_REGISTRY_ADMISSION_ASSERTION_INVALID",
       });
     } finally {
       await runInDurableObject(stub, instance => {

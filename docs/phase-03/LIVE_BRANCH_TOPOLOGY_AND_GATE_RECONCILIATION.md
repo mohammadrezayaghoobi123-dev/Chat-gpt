@@ -48,13 +48,13 @@ These are separate branches, not one linear chain. #710/#711 do not appear in #7
 
 ### PR #709 — Phase 03 documentation
 
-- **Evidence snapshot SHA:** `e4ff8d799b76fabf5bcde0943d35406bccd9c987`.
+- **Evidence snapshot SHA:** `479055175afc61d7838f9c62b870b07984b90aef`.
 - Exact base at that snapshot: PR #708 HEAD `3118b67d325a53ed6beffa014c361ec7c3faa884`.
 - Net delta at that snapshot: 13 documentation files only; no runtime, schema, migration, key, credential, Worker binding, or deployment changes.
-- Full History Secret Scan run `49906845970`: SUCCESS on evidence snapshot SHA `e4ff8d7...`; all reported steps completed, including merge-resolution and fetched-ref/reachable-commit scans.
-- SonarCloud Quality Gate: PASS, recorded in PR comment `7786065682` for the same evidence snapshot.
-- Gitar review on that snapshot requested one documentation correction: the previous version of this file named an older SHA as current. This revision separates the evidence snapshot from the subsequent document revision.
-- **Important exact-head boundary:** this documentation revision creates a new PR head. The scan and Sonar result above do not automatically cover the new head; rerun exact-head checks after this commit. Code-bearing CI remains evidenced on the exact #708 base candidate, not re-run for this docs-only delta.
+- Full History Secret Scan run `49907594748`: SUCCESS on evidence snapshot SHA `4790551...`; all reported steps completed, including merge-resolution and fetched-ref/reachable-commit scans.
+- SonarCloud Quality Gate: PASS, recorded in PR comment `7786161202` for the same evidence snapshot.
+- Review feedback on the earlier evidence snapshot `e4ff8d7` requested one documentation correction (review history only, not validation evidence): the previous version of this file named an older SHA as current. This revision separates the evidence snapshot from the subsequent document revision.
+- **Important exact-head boundary:** this document snapshot is at `4790551...`. Any subsequent documentation commit creates a new PR head; the scan and Sonar result above do not automatically cover that newer head. Code-bearing CI remains evidenced on the exact #708 base candidate, not re-run for this docs-only delta.
 - Documentation review approval does not constitute architectural Phase 03 acceptance.
 
 ### PR #710 — Registry terminalization fail-closed guard
@@ -67,11 +67,11 @@ These are separate branches, not one linear chain. #710/#711 do not appear in #7
 
 ### PR #712 — Public-only reservation JWK database guard
 
-- Evidence HEAD at this snapshot: `925d3a7ba52255f4c36919b9d746695f7fec0e33`.
+- Evidence HEAD at this snapshot: `7ff1e3b1074747b8dd0bb24aa4597ae0bf4bbc12`.
 - Base: PR #706 HEAD `1a5cd53eb6c68e8861ae6a81287f9becdd8e427d`.
-- Adds schema v19 and a SQLite-level public-only JWK constraint, plus direct-SQL negative coverage and v19 migration fixture corrections.
-- Cloud Engineering Connector CI PR run `49907202629`, push run `49907194952`, and Full History Secret Scan `49907202615` were IN PROGRESS at this observation point.
-- Gitar approved the JWK-boundary change and closed the empty-`kid` finding; this does not replace CI or full-history evidence.
+- Adds schema v19 and a SQLite-level public-only JWK constraint, plus direct-SQL negative coverage for private JWK material and empty `kid`, shared test-fixture logic, and v19 migration fixture corrections.
+- On the immediately preceding candidate `7b7107a...`, PR CI run `49907599432` and push CI run `49907590888` passed; the Full History Secret Scan `49907599332` was still in progress at last poll. The latest candidate `7ff1e3b...` refactors duplicated direct-SQL test setup; its exact-head checks must be fetched independently.
+- Automated review comments are review history only and are not treated as independent verification evidence.
 - This PR is stacked on #706 and must not be merged independently of its parent contract.
 
 ## 3. Cross-repository gate blocker

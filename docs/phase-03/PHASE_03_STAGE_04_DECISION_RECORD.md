@@ -92,3 +92,13 @@ The existing `ARTIFACT_VERIFICATION_UNAVAILABLE` fail-closed behavior must remai
 **STAGE 04 PARTIALLY COMPLETE — OVERALL BLOCKED**
 
 The source discovery, bounded threat/provider assessment and selected cross-repository contract/fixture checks are documented. The stage is not complete because external effect-source qualification, Task trust-domain independence, complete producer/consumer reconciliation, executable provider tests, fresh reviewer disposition and exact-current-HEAD security verification remain open.
+
+
+## Chat-gpt stacked lineage confirmation
+
+The live PR chain is:
+- PR #706 HEAD `d2475e6d2bc2573cf324f2d2c43f273bd490ea07`
+- PR #708 HEAD `f42982c78035b5ae284f4fe905b3df6538554e77`, based directly on #706
+- PR #709 HEAD before this record update `eed57611a5b4401146961d84aaab854c424499b6`, based directly on #708
+
+PR #706's Ed25519 historical Registry reservation assertion binds admission and claim context, but proves reservation/admission linkage only. PR #708 explicitly documents that Ledger terminal state is reconstructed from internal records rather than a separately persisted signed terminal receipt; Directory operation receipt remains `terminal:false` with no source Ledger receipt digest; Directory Terminal ACK and independent Artifact Verifier remain unimplemented/unverified. This exact chain is consistent with the Stage 04 no-independent-effect-evidence conclusion.

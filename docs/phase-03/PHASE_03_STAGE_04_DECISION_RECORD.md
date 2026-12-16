@@ -4,7 +4,7 @@
 **Date:** 2026-12-16
 **Repository:** `mohammadrezayaghoobi123-dev/Chat-gpt`
 **Branch:** `phase03/independent-evidence-trust-boundary-20261216`
-**Current PR #709 HEAD before this update:** `a255bc08860769f005c608b82a9752c9598bcf6b`
+**Current PR #709 HEAD before this update:** `8af70451e7c2abe17dd1a486e294db5591b7596a`
 **Chat-gpt source baseline used for Stage 04 analysis:** `9a5255c1633ff5cb436b9dae2cb52cbd5039361f`
 
 ## Executive decision
@@ -41,9 +41,13 @@ No effect-specific external system of record or operational read-only verifier w
 
 ## Exact CI and review evidence
 
-- Gitleaks Allowlist Integrity run `49821723116` completed SUCCESS on prior HEAD `9a5255c1633ff5cb436b9dae2cb52cbd5039361f`.
-- Full History Secret Scan run `49822785259` was IN_PROGRESS on the prior Stage 04 documentation HEAD `a255bc08860769f005c608b82a9752c9598bcf6b`; the checkout step had not completed at the last observation. This is not a final current-HEAD result.
-- Gitar's unresolved security finding remains open: the exact-commit historical Gitleaks exception was added before the root-cause triage was recorded in the durable audit document. The PR body contains a triage claim, but that is not a substitute for source-derived reproducible evidence in the audit record. No raw workflow logs were inspected.
+- Gitleaks Allowlist Integrity run `49821723116` completed SUCCESS on HEAD `9a5255c1633ff5cb436b9dae2cb52cbd5039361f`.
+- Full History Secret Scan run `49821722793` completed SUCCESS on HEAD `9a5255c1633ff5cb436b9dae2cb52cbd5039361f`.
+- Full History Secret Scan run `49822785259` completed SUCCESS on HEAD `a255bc08860769f005c608b82a9752c9598bcf6b`.
+- Gitleaks Allowlist Integrity run `49822785250` completed SUCCESS on HEAD `a255bc08860769f005c608b82a9752c9598bcf6b`.
+- Historical Gitleaks finding triage is now independently reproduced and recorded in `EXACT_HEAD_RECONCILIATION_AND_SECURITY_FOLLOWUP.md`: the 245-byte pinned `generic-api-key` regex has SHA-256 `7495022a38032a23021a467d3489c2092ffc4d38de187712c81413ef3cdbf7fa`, equal to the historical public rule-fingerprint constant; the pinned regex matches the historical line and captures that digest. Classification: PROVEN RULE SELF-MATCH / PUBLIC RULE FINGERPRINT / NOT A CREDENTIAL.
+- The Gitar inline security thread has been replied to with the reproduction and exact run/HEAD mapping, but the thread remains OPEN pending a new reviewer disposition. Its earlier quality comment about run-ID ambiguity referred to a prior document revision; the run IDs are now explicitly mapped to their actual HEADs above.
+- The latest PR HEAD `8af70451e7c2abe17dd1a486e294db5591b7596a` has documentation-only commits after the last observed full-history and allowlist-integrity runs. No exact-current-HEAD CI pass is claimed. No raw workflow logs were inspected.
 - SonarQube Cloud reported Quality Gate PASS on an earlier PR analysis, with zero new issues and zero new security hotspots. This is not proof of operational Task-effect independence.
 
 ## Stage gates
@@ -80,11 +84,11 @@ The existing `ARTIFACT_VERIFICATION_UNAVAILABLE` fail-closed behavior must remai
 2. Identify actual external Task classes and the system of record for each. The current MCP task intake must not be mistaken for execution.
 3. Identify an effect-specific independent read-only observer, or formally retain the class as unsupported/UNKNOWN.
 4. Execute provider-boundary adversarial tests only after a real provider exists.
-5. Resolve the Gitleaks exception process finding with independently reproducible, non-secret-revealing triage recorded in the durable audit document; keep scan failure/pending status visible until verified.
+5. Obtain a fresh Gitar disposition for the documented Gitleaks source triage; do not self-resolve the still-open reviewer thread.
 6. Re-run all applicable checks on one exact final HEAD and record final conclusions.
 
 ## Final status
 
 **STAGE 04 PARTIALLY COMPLETE — OVERALL BLOCKED**
 
-The source discovery, bounded threat/provider assessment and selected cross-repository contract/fixture checks are documented. The stage is not complete because external effect-source qualification, Task trust-domain independence, complete producer/consumer reconciliation, executable provider tests, Gitleaks triage and exact-HEAD security verification remain open.
+The source discovery, bounded threat/provider assessment and selected cross-repository contract/fixture checks are documented. The stage is not complete because external effect-source qualification, Task trust-domain independence, complete producer/consumer reconciliation, executable provider tests, fresh reviewer disposition and exact-current-HEAD security verification remain open.

@@ -132,6 +132,7 @@ These are logical JSON contract shapes. They are design schemas, not deployed AP
   "claim_jti": "unique-claim-token-id",
   "claim_generation": 1,
   "operation": {
+    "operation_id": "sha256:<64-lowercase-hex>",
     "class": "repository.patch",
     "name": "apply-reviewed-change",
     "parameters_digest": "sha256:<64-lowercase-hex>"
@@ -140,17 +141,29 @@ These are logical JSON contract shapes. They are design schemas, not deployed AP
   "idempotency_key": "opaque-stable-key",
   "capability_profile": "repo-branch-write-no-merge.v1",
   "deadline": "RFC3339-UTC",
+  "policy_version": "effect-policy/<version>",
+  "policy_digest": "sha256:<64-lowercase-hex>",
   "policy_constraints_digest": "sha256:<64-lowercase-hex>"
 }
 ```
 
-The request is authorized by the Control Plane and bound to the exact current claim. It does not contain reusable provider credentials. The Executor receives short-lived, task-scoped capabilities through a separately controlled broker.
+The operation_id is deterministic: SHA-256 over canonical JSON containing tenant_id, project_id, task_id, the SHA-256 digest of the idempotency key, input_digest, operation class/name, and parameters_digest. The same tenant-scoped idempotency key plus identical canonical input resolves to the same operation_id; conflicting reuse is rejected. Raw idempotency keys remain confined to the Control Plane request and are not copied into evidence envelopes. Every downstream envelope carries the resulting operation_id and the complete Task/attempt/claim/policy binding. The request is authorized by the Control Plane and bound to the exact current claim. It does not contain reusable provider credentials. The Executor receives short-lived, task-scoped capabilities through a separately controlled broker.
 
 ### 6.2 ExecutorResultClaim (untrusted)
 
 ```json
 {
   "schema": "mb.executor-result-claim.v1",
+  "tenant_id": "opaque-tenant-id",
+  "project_id": "opaque-project-id",
+  "task_id": "opaque-task-id",
+  "attempt_id": "opaque-attempt-id",
+  "claim_id": "opaque-claim-id",
+  "claim_jti": "unique-claim-token-id",
+  "claim_generation": 1,
+  "operation_id": "sha256:<64-lowercase-hex>",
+  "policy_version": "effect-policy/<version>",
+  "policy_digest": "sha256:<64-lowercase-hex>",
   "execution_id": "opaque-execution-id",
   "request_digest": "sha256:<64-lowercase-hex>",
   "started_at": "RFC3339-UTC",
@@ -164,11 +177,13 @@ The request is authorized by the Control Plane and bound to the exact current cl
 
 This envelope is an assertion by the Execution Plane. Its signature, if present, authenticates the Executor identity only. It is not a verifier verdict.
 
-### 6.3 ArtifactManifest
+### 6.3 ExecutorArtifactManifestProposal and canonical ArtifactManifest
+
+**Executor proposal — untrusted input; never a canonical manifest:**
 
 ```json
 {
-  "schema": "mb.artifact-manifest.v1",
+  "schema": "mb.executor-artifact-manifest-proposal.v1",
   "tenant_id": "opaque-tenant-id",
   "project_id": "opaque-project-id",
   "task_id": "opaque-task-id",
@@ -176,6 +191,36 @@ This envelope is an assertion by the Execution Plane. Its signature, if present,
   "claim_id": "opaque-claim-id",
   "claim_jti": "unique-claim-token-id",
   "claim_generation": 1,
+  "operation_id": "sha256:<64-lowercase-hex>",
+  "policy_version": "effect-policy/<version>",
+  "policy_digest": "sha256:<64-lowercase-hex>",
+  "claimed_objects": [
+    {
+      "client_object_ref": "opaque-client-reference",
+      "media_type": "application/octet-stream",
+      "claimed_size_bytes": 0,
+      "claimed_digest": "sha256:<64-lowercase-hex>"
+    }
+  ]
+}
+```
+
+**Canonical ArtifactManifest — issued by Artifact Authority only:**
+
+```json
+{
+  "schema": "mb.artifact-manifest.v1",
+  "authority_id": "artifact-authority-principal",
+  "tenant_id": "opaque-tenant-id",
+  "project_id": "opaque-project-id",
+  "task_id": "opaque-task-id",
+  "attempt_id": "opaque-attempt-id",
+  "claim_id": "opaque-claim-id",
+  "claim_jti": "unique-claim-token-id",
+  "claim_generation": 1,
+  "operation_id": "sha256:<64-lowercase-hex>",
+  "policy_version": "effect-policy/<version>",
+  "policy_digest": "sha256:<64-lowercase-hex>",
   "objects": [
     {
       "object_id": "opaque-object-id",
@@ -183,7 +228,6 @@ This envelope is an assertion by the Execution Plane. Its signature, if present,
       "media_type": "application/octet-stream",
       "size_bytes": 0,
       "digest": "sha256:<64-lowercase-hex>",
-      "origin": "executor-upload",
       "created_at": "RFC3339-UTC"
     }
   ],
@@ -191,7 +235,7 @@ This envelope is an assertion by the Execution Plane. Its signature, if present,
 }
 ```
 
-The Executor's submitted manifest is only a proposal. The Artifact Authority must independently stream the uploaded bytes, compute size and digest, assign object/version identities, enforce retention and write a canonical manifest. The Verifier retrieves the exact object version and recomputes size and digest from bytes. Object existence alone is not evidence that the Task's external effect occurred.
+The Executor submits only ExecutorArtifactManifestProposal; it cannot assign canonical object IDs, immutable version IDs, or manifest_digest. The Artifact Authority independently streams the accepted bytes, computes size and digest, assigns object/version identities, enforces retention, constructs the canonical ArtifactManifest, and computes manifest_digest from its canonical serialization. No Executor-supplied digest is authoritative. The Verifier retrieves each exact object version independently and recomputes size and digest from returned bytes. Object existence alone is not evidence that the Task's external effect occurred.
 
 ### 6.4 ArtifactAuthorityReceipt
 
@@ -206,6 +250,9 @@ The Executor's submitted manifest is only a proposal. The Artifact Authority mus
   "claim_id": "opaque-claim-id",
   "claim_jti": "unique-claim-token-id",
   "claim_generation": 1,
+  "operation_id": "sha256:<64-lowercase-hex>",
+  "policy_version": "effect-policy/<version>",
+  "policy_digest": "sha256:<64-lowercase-hex>",
   "manifest_digest": "sha256:<64-lowercase-hex>",
   "object_versions": [
     {
@@ -236,6 +283,7 @@ The Authority receipt proves which immutable object versions it accepted and rec
   "source_system": "named-authoritative-system",
   "source_record_id": "stable-provider-record-id",
   "operation_ref": "provider-operation-id",
+  "operation_id": "sha256:<64-lowercase-hex>",
   "tenant_id": "opaque-tenant-id",
   "project_id": "opaque-project-id",
   "task_id": "opaque-task-id",
@@ -243,6 +291,8 @@ The Authority receipt proves which immutable object versions it accepted and rec
   "claim_id": "opaque-claim-id",
   "claim_jti": "unique-claim-token-id",
   "claim_generation": 1,
+  "policy_version": "effect-policy/<version>",
+  "policy_digest": "sha256:<64-lowercase-hex>",
   "observed_state": "provider-defined-state",
   "observed_at": "RFC3339-UTC",
   "source_version": "provider-version-or-etag",
@@ -259,6 +309,7 @@ The adapter must document why the named source is authoritative for the effect, 
   "schema": "mb.verifier-attestation.v1",
   "verifier_id": "independent-verifier-principal",
   "verifier_build_digest": "sha256:<64-lowercase-hex>",
+  "operation_id": "sha256:<64-lowercase-hex>",
   "policy_version": "effect-policy/<version>",
   "policy_digest": "sha256:<64-lowercase-hex>",
   "request_digest": "sha256:<64-lowercase-hex>",
@@ -294,7 +345,7 @@ ADMITTED
 CLAIMED -> EXECUTING
               |
               v
-       RESULT_CLAIMED
+       RESULT_CLAIMED (completed|failed|unknown)
               |
               v
        EVIDENCE_PENDING
@@ -303,12 +354,18 @@ CLAIMED -> EXECUTING
        |         |          |          |
        v         v          v          v
    VERIFIED  REJECTED   DISPUTED    UNKNOWN
-       |         |          |          |
-       v         |          +----> review / reconciliation
- TERMINAL-ELIGIBLE         (no auto-success)
+       |                    |          |
+       v                    +----+-----+
+ TERMINAL-ELIGIBLE               |
+                                 v
+                     RECONCILIATION_PENDING
+                         |             |
+                         v             v
+                  EVIDENCE_PENDING  UNKNOWN /
+                                    DISPUTED_CLOSED
 ```
 
-Only `VERIFIED` can become terminal-eligible, and only after Ledger rechecks the current claim generation, deadline, attestation signature, policy allowlist, evidence freshness, and exact digest bindings. `REJECTED` is a negative determination; `DISPUTED` means authoritative observations conflict; `UNKNOWN` means the evidence is absent, stale, unavailable, incomplete, or non-authoritative.
+Every reported_status value (completed, failed, or unknown) is an untrusted Executor hint and follows the same EVIDENCE_PENDING verification path. A claimed failure is not accepted as proof of failure; only authoritative SoR evidence can produce REJECTED. UNKNOWN may enter RECONCILIATION_PENDING for a bounded, read-only SoR query, then return to EVIDENCE_PENDING with newly collected evidence or remain UNKNOWN. DISPUTED may enter RECONCILIATION_PENDING; it can return to EVIDENCE_PENDING only with new, independently collected evidence, or close as a terminal non-success disposition while preserving both conflicting evidence records. Neither path may auto-convert to VERIFIED. Reconciliation never repeats the external side effect. A new execution attempt is permitted only after the SoR authoritatively establishes that the prior operation did not commit, and it remains bound to the same stable operation_id under the provider's idempotency semantics. Only VERIFIED can become terminal-eligible, and only after Ledger rechecks the current claim generation, deadline, attestation signature, policy allowlist, evidence freshness, and exact digest bindings. REJECTED is a negative determination; DISPUTED means authoritative observations conflict; UNKNOWN means the evidence is absent, stale, unavailable, incomplete, or non-authoritative.
 
 No state transition in this design authorizes Terminal Receipt issuance, Directory ACK, Registry resolution, or Scope Lock release. Those require separate, later specifications and gates.
 
@@ -421,7 +478,7 @@ This document does not authorize implementation against a production provider. I
 - Emit only VERIFIED/REJECTED/DISPUTED/UNKNOWN.
 
 ### Gate F — Adversarial qualification
-- Execute V01–V24 against the real prototype boundaries.
+- Execute V01–V25 against the real prototype boundaries.
 - Record exact source commit, test run IDs, provider environment, policy digest, artifact digests and raw logs.
 - Repeat after any material code, policy, provider or credential change.
 

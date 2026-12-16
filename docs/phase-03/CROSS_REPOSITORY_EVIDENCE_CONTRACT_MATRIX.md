@@ -281,3 +281,14 @@ PR #50 and #54 are closed in the current live repository state; PR #76 is the ac
 - Repository-scoped code search in `Master_Brain` for `TenantDirectory`, `tenant_id`, and tenant-directory membership returned no matches.
 - The inspected `Master_Brain` root contents do not contain a top-level `TenantDirectory` directory.
 - This is a bounded discovery result, not proof that no implementation exists in another GitHub account, installation, or external service. Until its exact repository/endpoint/version is identified, TenantDirectory remains the accepted design reference but its runtime implementation is NOT LOCATED / NOT QUALIFIED.
+
+
+### Backend API contract v1.2.0 ↔ MCP Hub PR #76 lineage
+
+- Backend PR #21 is OPEN / DRAFT at `1e693fca2824b90e64d470b5190321a45710c058`, branch `fix/brain-api-contract-align-implementation-20261211`, base `489d086d38f46165084c7c6b5bf918be83f9fa0a`.
+- PR #21 changes the API/Data contract documents and adds source-drift tests; its declared implementation baseline remains Backend Main at `489d086d38f46165084c7c6b5bf918be83f9fa0a`. It does not implement a new identity or tenant boundary.
+- PR #21 exact-head Quality Gate, org-policy-enforce, PR Quality Checks, and Runtime Build and Contract CI all PASS.
+- MCP Hub PR #76 branch name exactly matches the condition in its integration workflow that pins Backend PR #21 HEAD `1e693fca...`; its integration suite therefore tests the Hub candidate against that documentation/source-drift candidate, not an arbitrary latest Backend branch.
+- PR #76 exact-head 8-job CI passes, including `integration-backend-contract` and `integration-contract-runtime-consistency`.
+- This establishes a useful, pinned API contract lineage for the tested behaviors (including empty-store `BrainStats.lastUpdated: null`). It does **not** establish deployed compatibility, tenant identity, tenant/project SQL isolation, Task admission, Task-effect observation, or Artifact Authority independence.
+

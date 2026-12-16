@@ -90,7 +90,7 @@ The following invariants are mandatory. A violation must fail closed.
 - **I-02 — No self-verification:** an Executor cannot issue or sign the Verifier's attestation and cannot access Verifier signing material.
 - **I-03 — Authoritative observation:** each Task class must name an authoritative external system of record (SoR) or explicitly remain non-terminal/UNKNOWN.
 - **I-04 — Independent read-back:** artifact verification reads the stored bytes from the storage authority; it does not trust an Executor-provided digest alone.
-- **I-05 — Complete binding:** evidence is bound to tenant, project, task, attempt, claim generation, operation identity, input digest, artifact manifest digest, and policy version.
+- **I-05 — Complete binding:** evidence is bound to tenant, project, task, attempt, claim ID/JTI/generation, operation identity, input digest, artifact manifest digest, and policy version.
 - **I-06 — Fencing:** evidence from a superseded claim generation cannot authorize terminalization.
 - **I-07 — Idempotency:** duplicate requests with the same idempotency key and same canonical input resolve to the same operation identity; conflicting reuse is rejected.
 - **I-08 — No exactly-once fiction:** ambiguous provider outcomes are reconciled by querying the SoR; they are not blindly re-executed.
@@ -128,6 +128,8 @@ These are logical JSON contract shapes. They are design schemas, not deployed AP
   "project_id": "opaque-project-id",
   "task_id": "opaque-task-id",
   "attempt_id": "opaque-attempt-id",
+  "claim_id": "opaque-claim-id",
+  "claim_jti": "unique-claim-token-id",
   "claim_generation": 1,
   "operation": {
     "class": "repository.patch",
@@ -171,6 +173,8 @@ This envelope is an assertion by the Execution Plane. Its signature, if present,
   "project_id": "opaque-project-id",
   "task_id": "opaque-task-id",
   "attempt_id": "opaque-attempt-id",
+  "claim_id": "opaque-claim-id",
+  "claim_jti": "unique-claim-token-id",
   "claim_generation": 1,
   "objects": [
     {
@@ -199,6 +203,8 @@ The Executor's submitted manifest is only a proposal. The Artifact Authority mus
   "project_id": "opaque-project-id",
   "task_id": "opaque-task-id",
   "attempt_id": "opaque-attempt-id",
+  "claim_id": "opaque-claim-id",
+  "claim_jti": "unique-claim-token-id",
   "claim_generation": 1,
   "manifest_digest": "sha256:<64-lowercase-hex>",
   "object_versions": [
@@ -234,6 +240,8 @@ The Authority receipt proves which immutable object versions it accepted and rec
   "project_id": "opaque-project-id",
   "task_id": "opaque-task-id",
   "attempt_id": "opaque-attempt-id",
+  "claim_id": "opaque-claim-id",
+  "claim_jti": "unique-claim-token-id",
   "claim_generation": 1,
   "observed_state": "provider-defined-state",
   "observed_at": "RFC3339-UTC",
@@ -258,6 +266,8 @@ The adapter must document why the named source is authoritative for the effect, 
   "project_id": "opaque-project-id",
   "task_id": "opaque-task-id",
   "attempt_id": "opaque-attempt-id",
+  "claim_id": "opaque-claim-id",
+  "claim_jti": "unique-claim-token-id",
   "claim_generation": 1,
   "artifact_manifest_digest": "sha256:<64-lowercase-hex>",
   "effect_evidence_digest": "sha256:<64-lowercase-hex>",

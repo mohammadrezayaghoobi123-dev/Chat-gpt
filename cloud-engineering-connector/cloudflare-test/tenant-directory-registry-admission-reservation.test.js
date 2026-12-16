@@ -185,6 +185,28 @@ async function attemptInvalidReservationSnapshotInsert(stub, {
   });
 }
 
+async function expectPublicJwkDatabaseGuardRejects({ tenantId, admissionId, assertionJtiSuffix, digest, mutatePublicJwk }) {
+  const { stub, privateJwk } = await prepareDirectory(tenantId);
+  const claim = await prepareClaim(stub, tenantId);
+  const assertion = await makeReservationAssertion(privateJwk, claim);
+  await reserve(stub, assertion, claim);
+
+  const attempted = await attemptInvalidReservationSnapshotInsert(stub, {
+    admissionId,
+    assertionJtiSuffix,
+    digest,
+    mutatePublicJwk,
+  });
+  expect(attempted).toMatchObject({ blocked: true });
+  expect(attempted.message).toContain("TENANT_DIRECTORY_REGISTRY_RESERVATION_PUBLIC_JWK_INVALID");
+
+  const proof = await stub.getRegistryAdmissionReservation({
+    admissionId: "admission-reservation-001",
+    tenantId,
+  });
+  expect(proof).toMatchObject({ found: true, valid: true });
+}
+
 async function expectInvalidHistoricalReservationProof(stub, tenantId) {
   const proof = await stub.getRegistryAdmissionReservation({
     admissionId: "admission-reservation-001",
@@ -305,47 +327,23 @@ describe("TenantDirectory Registry admission reservation", () => {
   });
 
   it("blocks direct SQL insertion of private JWK material at the v19 database boundary", async () => {
-    const tenantId = "tenant-registry-admission-snapshot-private-insert";
-    const { stub, privateJwk } = await prepareDirectory(tenantId);
-    const claim = await prepareClaim(stub, tenantId);
-    const assertion = await makeReservationAssertion(privateJwk, claim);
-    await reserve(stub, assertion, claim);
-
-    const attempted = await attemptInvalidReservationSnapshotInsert(stub, {
+    await expectPublicJwkDatabaseGuardRejects({
+      tenantId: "tenant-registry-admission-snapshot-private-insert",
       admissionId: "admission-private-jwk-bypass",
       assertionJtiSuffix: "-private",
       digest: "b".repeat(64),
       mutatePublicJwk: jwk => { jwk.d = "AA"; },
     });
-    expect(attempted.blocked).toBe(true);
-    expect(attempted.message).toContain("TENANT_DIRECTORY_REGISTRY_RESERVATION_PUBLIC_JWK_INVALID");
-    const proof = await stub.getRegistryAdmissionReservation({
-      admissionId: "admission-reservation-001",
-      tenantId,
-    });
-    expect(proof).toMatchObject({ found: true, valid: true });
   });
 
   it("blocks direct SQL insertion of an empty JWK kid at the v19 database boundary", async () => {
-    const tenantId = "tenant-registry-admission-snapshot-empty-kid-insert";
-    const { stub, privateJwk } = await prepareDirectory(tenantId);
-    const claim = await prepareClaim(stub, tenantId);
-    const assertion = await makeReservationAssertion(privateJwk, claim);
-    await reserve(stub, assertion, claim);
-
-    const attempted = await attemptInvalidReservationSnapshotInsert(stub, {
+    await expectPublicJwkDatabaseGuardRejects({
+      tenantId: "tenant-registry-admission-snapshot-empty-kid-insert",
       admissionId: "admission-empty-kid-bypass",
       assertionJtiSuffix: "-empty-kid",
       digest: "c".repeat(64),
       mutatePublicJwk: jwk => { jwk.kid = ""; },
     });
-    expect(attempted.blocked).toBe(true);
-    expect(attempted.message).toContain("TENANT_DIRECTORY_REGISTRY_RESERVATION_PUBLIC_JWK_INVALID");
-    const proof = await stub.getRegistryAdmissionReservation({
-      admissionId: "admission-reservation-001",
-      tenantId,
-    });
-    expect(proof).toMatchObject({ found: true, valid: true });
   });
 
   it("rejects same admission ID with a changed linkage digest without mutating the reservation", async () => {

@@ -1,0 +1,196 @@
+# Phase 03 — Stage 04: Cross-Repository Evidence Contract Matrix
+
+**Disposition:** PARTIAL — exact PR heads and selected pinned contracts/fixtures revalidated; Task-effect evidence remains unqualified.
+**Date:** 2026-12-16
+
+## Repository identity boundary
+
+The demonstrated dependency set contains exactly four repositories:
+
+1. `mohammadrezayaghoobi123-dev/Master_Brain`
+2. `mohammadrezayaghoobi123-dev/Master-Brain-MCP-Hub`
+3. `mohammadrezayaghoobi123-dev/Chat-gpt`
+4. `mohammadrezayaghoobi123-dev/master-brain-security-engine`
+
+This agrees with `REPOSITORY_INVENTORY.md` at Master_Brain PR #55 HEAD `396d545a1353417c2661b3af3cffb66dfce7cbd9`. The inventory states that these four repositories are linked by imports, contracts, pinned CI checkouts or shared fixtures. No fifth repository is inferred.
+
+## Live PR identity reconciliation
+
+| Repository | PR | Exact head | Exact base | State | Relevant scope |
+|---|---:|---|---|---|---|
+| Master_Brain | #55 | `396d545a1353417c2661b3af3cffb66dfce7cbd9` | `489d086d38f46165084c7b6c5bf918be83f9fa0a` | OPEN / DRAFT | Repository inventory and cross-repository audit |
+| Master_Brain | #21 | `1e693fca2824b90e64d470b5190321a45710c058` | `489d086d38f46165084c7b6c5bf918be83f9fa0a` | OPEN / DRAFT | Backend API/data contract candidate |
+| Master_Brain | #52 | `d8a823a852fd66ba23a1e9203ec1256aab55b44e` | `489d086d38f46165084c7b6c5bf918be83f9fa0a` | OPEN / DRAFT | Eight-source cross-repository conformance manifest |
+| Master-Brain-MCP-Hub | #76 | `3bfbaff21089b09aa425736c17c3e37ad5b5610d` | `b582139d56648601ecb8ac276cc3f5a776038613` | OPEN / DRAFT | Hub Brain API client and contract |
+| Chat-gpt | #709 | `a255bc08860769f005c608b82a9752c9598bcf6b` | `f42982c78035b5ae284f4fe905b3df6538554e77` | OPEN / DRAFT | Phase 03 evidence audit; source baseline for Stage 04 analysis is parent commit `9a5255c1633ff5cb436b9dae2cb52cbd5039361f` |
+| master-brain-security-engine | #30 | `890af421d10d6ea9a3e3f466c2e3919caf1a9438` | `1b41fe87fed8dc5341140f4c8c7cc38de72db945` | OPEN / DRAFT | MBREG1 Python/JavaScript Witness parity candidate |
+
+These are branch candidates, not merged or deployed production identities.
+
+## Contract reconciliation
+
+### Brain Backend ↔ MCP Hub
+
+| Element | Master_Brain source | Hub source | Assessment |
+|---|---|---|---|
+| API contract version | PR #21 `CONTRACTS/api_contract.md`, blob `4d2c820c9ca441390d5b9deb6375d66c2bdfe0fe`, version 1.2.0 | PR #76 `CONTRACTS/api_contract.md`, blob `24e36f85139f888220a1d1bb349084a16a7fb576`, version 1.2.0 | CONTRACT VERSION ALIGNED |
+| BrainEntry domain | Backend PR #21 `CONTRACTS/data_contract.md`, blob `55ccf9530206c1b4ccaed34a205e64d3babd2558` | Hub PR #76 `CONTRACTS/data_contract.md`, blob `aae9b4b9aec6be9589326a09f463fef20efbc926` | Hub data contract explicitly scopes local Memory/Dedup domain; it is not the Backend PostgreSQL schema |
+| Empty-store stats | Backend returns `lastUpdated: null` when empty | Hub expects nullable `lastUpdated` | SOURCE CONTRACT ALIGNED |
+| Idempotency | Optional `Idempotency-Key`; same request replay, conflicting reuse 409 | Hub sends deterministic request digest key; treats ambiguous write outcome as UNKNOWN quarantine | SOURCE CONTRACT ALIGNED; no exactly-once claim |
+| Semantic search | Backend returns 501 | Hub preserves 501 and forbids fallback | SOURCE CONTRACT ALIGNED |
+| Service version | Backend health version 1.0.0 is package/service version | Hub package version 1.1.0; API contract separately 1.2.0 | NOT AN API VERSION CONFLICT |
+
+The Backend API contract explicitly distinguishes service/package version from API contract version. Do not rewrite package versions to 1.2.0. The Hub data contract v1.2.1 describes its own local Memory/Dedup domain and expressly excludes the external Backend storage schema.
+
+The Master_Brain cross-repository matrix records Hub PR #76 integration run `49664210273` as passed against an immutable Backend Main snapshot, including process-restart recovery. That is a pinned integration result, not proof of deployed Backend identity or Production conformance.
+
+### Chat-gpt Task admission and terminalization
+
+At Chat-gpt Stage 04 source baseline `9a5255c1633ff5cb436b9dae2cb52cbd5039361f`:
+- `worker.js` exposes `task_submit`, whose documented and returned result is durable intent acceptance only.
+- Scheduler processes admission intents and records admission evidence.
+- Ledger owns internal Task/Lease state and validates internal receipt consistency.
+- Tenant Directory assertions and reservations are control-plane authorization/admission evidence.
+- The inspected source set does not establish an external Task runtime, effect-specific system of record, or independent effect observer.
+
+Master_Brain's matrix at PR #55 records the Chat-gpt PR #706 Task Admission and Registry linkage candidate at SHA `d2475e6d2bc2573cf324f2d2c43f273bd490ea07`. That is a different branch snapshot and must not be silently treated as identical to the PR #709 Stage 04 source baseline. The same matrix states that Registry terminalization is not implemented end-to-end and artifact verification remains unavailable/fail-closed.
+
+### Security Engine and MBREG1 / TBFW
+
+Security Engine PR #30 HEAD `890af421d10d6ea9a3e3f466c2e3919caf1a9438` contains Python/JavaScript Witness protocol parity work. Its AT-06 cross-repository sender-authentication contract is explicitly a proposal, not an implemented or production-enabled identity system.
+
+The MBREG1 Witness protocol and TBFW are trust-bundle checkpoint / anti-rollback mechanisms. They are not Task execution witnesses and do not establish that an external Task effect occurred.
+
+### Exact fixture equivalence checks
+
+The Master_Brain PR #52 manifest pins eight source snapshots across the four repositories. Selected fixture copies were fetched at their exact manifest commits and their Git blob SHAs compared:
+
+| Fixture group | Exact source commits | Observed blob SHA | Result |
+|---|---|---|---|
+| MBREG1 Witness protocol fixture | Chat-gpt `a7e11826759712d753f36623eeb2dbd3c2fd7aa0`; Security Engine `4ac79080344fff75d078b3205f5a05599f29bbda` | `4efd74c8e741aa132eb96e50cc6ee22f4c72cd4f` | BYTE-IDENTICAL |
+| TBFW conformance fixture | Master_Brain `eae5594fabd3e9b0eb7a4a7849a3945ec0cb0349`; Chat-gpt `6f5d08af511326c8764a3441056a8a2afdd119f6`; Security Engine `6502b4f9357b65ea8bca5a3be519f99908a118d9` | `5ce1396b8aa62973e82401319a97c00b020fb636` | BYTE-IDENTICAL |
+| TBFW schema | Same three TBFW source commits | `5030075e188a89639510715489769134c020df69` | BYTE-IDENTICAL |
+| TBFW source manifest | Chat-gpt `6f5d08af511326c8764a3441056a8a2afdd119f6`; Security Engine `6502b4f9357b65ea8bca5a3be519f99908a118d9` | `17a515b1b3025b8f02c0f89ecf6133b22b7253af` | BYTE-IDENTICAL |
+
+The TBFW fixture declares `SPECIFIED_NOT_EXECUTED` and 24 vectors. Byte identity proves fixture-copy equality only; it does not prove that the vectors ran, that a production witness exists, or that a Task effect was observed.
+
+## Cross-repository CI limitation
+
+Master_Brain PR #52 cross-repository conformance workflow run `49773842736` previously failed its explicit private Security Engine read-access preflight because GitHub Actions did not receive a usable `CROSS_REPO_READ_TOKEN`; downstream private checkouts and verifier jobs were skipped. Direct GitHub connector reads succeeded in this Stage 04 pass, but do not repair that CI credential boundary. Do not expose or request a token in this document.
+
+## Final compatibility and trust conclusions
+
+- Backend API v1.2.0 and Hub API v1.2.0 are source-contract aligned for the inspected fields and behaviors; deployment identity remains UNKNOWN.
+- Hub Data Contract v1.2.1 is a separate local Memory/Dedup contract, not a competing Backend schema.
+- The four-repository manifest and selected MBREG1/TBFW fixture copies are source-pinned; the selected fixture blobs are byte-identical.
+- Security Engine Witness parity and TBFW are different trust purposes from Task-effect observation.
+- No cross-repository artifact, signature, fixture, or internal receipt supplies a qualified independent Task-effect witness.
+- No trusted Task Terminal Receipt, Directory Terminal ACK, Registry resolution, or Scope Lock release is authorized by these findings.
+
+
+## Chat-gpt stacked PR lineage — exact producer/consumer evidence
+
+The current Chat-gpt PR chain was re-fetched:
+
+| PR | Head SHA | Base SHA | Relationship |
+|---|---|---|---|
+| #706 — historical Registry reservation proof | `d2475e6d2bc2573cf324f2d2c43f273bd490ea07` | `7f30ea6121e0177a7398d689de314d4b2add8d0d` | Adds historical admission-reservation proof and tenant-scoped adapter |
+| #708 — Phase 02 terminalization proof integrity | `f42982c78035b5ae284f4fe905b3df6538554e77` | `d2475e6d2bc2573cf324f2d2c43f273bd490ea07` | Stacks directly on #706; adds Phase 02 terminalization contracts/audit |
+| #709 — Phase 03 independent evidence audit | `eed57611a5b4401146961d84aaab854c424499b6` | `f42982c78035b5ae284f4fe905b3df6538554e77` | Stacks directly on #708; adds Phase 03 evidence qualification |
+
+### PR #706 reservation proof boundary
+
+At PR #706 HEAD:
+- `registry-admission-reservation-assertion.js` verifies an Ed25519 assertion with exact tenant/project/task/admission/operation binding, claim generation, claim JTI, lease expiry, outbox identity, and Registry linkage/acceptance digests.
+- `tenant-directory-adapter.js` exposes `getHistoricalReservationProof` and binds all calls to the selected tenant.
+- This is historical **admission reservation** provenance. It does not assert that a Task executed or that an external effect occurred.
+
+### PR #708 terminalization producer/consumer facts
+
+At PR #708 HEAD `f42982c78035b5ae284f4fe905b3df6538554e77`:
+- `getTerminalTaskReceipt` reconstructs a digest projection from Task, Admission Receipt, and Completion Review records. The Phase 02 spec explicitly says there is no separate immutable signed Ledger Terminal Receipt row/event.
+- Directory `getRegistryOperationReceipt` returns `terminal: false` and `sourceLedgerReceiptDigest: null`.
+- Historical reservation proof is not a Directory Terminal ACK.
+- The Directory Terminal ACK specification is unimplemented.
+- Registry's legacy positive path can be satisfied by synthetic upstream status objects; this is a test/consumer mismatch, not proof of a real signed ACK.
+- The Artifact Verifier contract states that the independent verifier is NOT IMPLEMENTED / UNVERIFIED and preserves `ARTIFACT_VERIFICATION_UNAVAILABLE`.
+
+### Consequence for Stage 04
+
+The #706 reservation proof strengthens admission lineage and claim binding but does not close the Phase 02 terminal receipt/ACK gap. PR #708 explicitly preserves that gap. PR #709's Stage 04 finding is therefore consistent with the stacked source lineage: there is no independently observed external Task effect, no independent Artifact Verifier, no signed Ledger Terminal Receipt, and no Directory Terminal ACK in the inspected candidate chain.
+
+
+## Live stacked-PR reconciliation — 2026-12-16, exact metadata snapshot
+
+This section supersedes only the live PR identity rows above. Earlier SHA values remain historical audit references and must not be interpreted as current branch heads.
+
+| Repository | PR | Current exact HEAD | Current exact BASE | Live state |
+|---|---:|---|---|---|
+| Master_Brain | #55 | `396d545a1353417c2661b3af3cffb66dfce7cbd9` | `489d086d38f46165084c7b6c5bf918be83f9fa0a` | OPEN / DRAFT / UNMERGED |
+| Master_Brain | #21 | `1e693fca2824b90e64d470b5190321a45710c058` | `489d086d38f46165084c7b6c5bf918be83f9fa0a` | OPEN / DRAFT / UNMERGED |
+| Master_Brain | #52 | `d8a823a852fd66ba23a1e9203ec1256aab55b44e` | `489d086d38f46165084c7b6c5bf918be83f9fa0a` | OPEN / DRAFT / UNMERGED |
+| Master-Brain-MCP-Hub | #76 | `3bfbaff21089b09aa425736c17c3e37ad5b5610d` | `b582139d56648601ecb8ac276cc3f5a776038613` | OPEN / DRAFT / UNMERGED |
+| Chat-gpt | #706 | `3ef9d7b70722ba2cb0debfd17306bfb8c6b4b3b7` | `7f30ea6121e0177a7398d689de314d4b2add8d0d` | OPEN / DRAFT / UNMERGED |
+| Chat-gpt | #708 | `330c2b027dc8ea9e018d85011298b877d5cc0c31` | `3ef9d7b70722ba2cb0debfd17306bfb8c6b4b3b7` | OPEN / DRAFT / UNMERGED |
+| Chat-gpt | #709 | `5dbc3e4fff4615718ea7a7ebc691314849312d84` | `330c2b027dc8ea9e018d85011298b877d5cc0c31` | OPEN / DRAFT / UNMERGED |
+| master-brain-security-engine | #30 | `890af421d10d6ea9a3e3f466c2e3919caf1a9438` | `1b41fe87fed8dc5341140f4c8c7cc38de72db945` | OPEN / DRAFT / UNMERGED |
+
+### Updated PR #706 source and test assessment
+
+The live PR #706 head is now `3ef9d7b70722ba2cb0debfd17306bfb8c6b4b3b7`, not the historical `d2475e6...` snapshot cited in earlier sections. The current PR diff contains 12 paths, including runtime code, direct Durable Object tests, assertion tests, adapter tests, Gitleaks allowlist/scan orchestration changes, and a Gitleaks triage note. It is not a documentation-only change.
+
+At this exact HEAD:
+- The implementation exposes `getRegistryAdmissionReservation({ admissionId, tenantId })`.
+- The lookup enforces an exact two-field input shape and requires the named Durable Object namespace to match `tenantId`.
+- It reconstructs the reservation linkage from persisted rows, validates root operation, outbox, attempt, acceptance event, audit event and claim event relationships, then verifies the historical signed reservation assertion at the persisted `reserved_at` timestamp.
+- The Cloudflare Durable Object test directly calls `getRegistryAdmissionReservation` after the original claim lease expires and asserts the returned scope and linkage fields.
+- Additional direct tests cover missing records, namespace mismatch, tampering/append-only behavior, missing key status and verify-only historical key handling.
+
+This closes the earlier *test-coverage observation* that the historical lookup path had no direct DO test in the then-inspected snapshot. It does **not** close Task-effect evidence, Terminal Receipt, Directory Terminal ACK, Artifact read-back, or Registry terminalization gaps. The lookup is still an admission-reservation provenance proof.
+
+### Exact-head PR #706 CI disposition
+
+The exact-head check-run set for `3ef9d7b70722ba2cb0debfd17306bfb8c6b4b3b7` reports:
+- `test`: SUCCESS.
+- `Gitleaks PR diff and all fetched refs`: SUCCESS.
+- `allowlist-integrity`: SUCCESS.
+- `Gitar`: SUCCESS.
+- `SonarCloud Code Analysis`: FAILURE.
+- `post-deploy-staging-smoke`: SKIPPED.
+
+Therefore PR #706 is **not clean / not merge-ready** at this snapshot. The SonarCloud failure remains unresolved; no inference is made about its root cause without the check's diagnostic output. A skipped staging smoke is not a deployment verification.
+
+### Stacked lineage at the current heads
+
+The live ancestry is exact and contiguous:
+`#706 3ef9d7b...` → `#708 330c2b0...` → `#709 5dbc3e4...`.
+
+The #706-to-parent comparison confirms 16 commits ahead and 0 behind. PR #708's base is exactly the current #706 head; PR #709's base is exactly the current #708 head. This establishes branch ancestry only; it does not confer acceptance on any upstream PR.
+
+### Required follow-up
+
+1. Diagnose and resolve the PR #706 SonarCloud failure without weakening the quality gate or Gitleaks policy.
+2. Re-run all affected exact-head checks after any repair.
+3. Keep the #706 historical reservation proof classified as admission provenance only.
+4. Preserve Phase 02 terminalization fail-closed behavior and Phase 03 BLOCKED disposition until a qualified external Task-effect source and independent Artifact read-back verifier are demonstrated.
+5. Keep all PRs Draft/Open; no merge, deploy, Main or Production mutation is authorized by this reconciliation.
+
+
+### PR #706 historical-key verification reproducibility finding
+
+A targeted source read at PR #706 HEAD `3ef9d7b70722ba2cb0debfd17306bfb8c6b4b3b7` inspected:
+- `cloud-engineering-connector/identity/tenant-directory.js`, method `getRegistryAdmissionReservation`;
+- `cloud-engineering-connector/identity/registry-admission-reservation-assertion.js`, helper `verifyRegistryAdmissionReservationAssertionWithPolicy`.
+
+The Directory method passes the persisted `reserved_at` value to `verifyHistoricalRegistryAdmissionReservationAssertion`. However, the helper's `historicalVerifyOnlyStatus` predicate also reads `Date.now()` when bounding `status.verifyOnlyUntil` against `MAX_VERIFY_ONLY_GRACE_MS`. Therefore the verification result is not solely a function of the persisted reservation and explicit event-time input: it also depends on the wall clock at verification time.
+
+This is a **determinism / policy-explicitness finding**, not evidence of signature forgery. The current policy may intentionally impose a finite historical verification window, but that semantic is not yet demonstrated as a versioned, explicit policy contract with boundary tests.
+
+Required resolution before treating historical verification as reproducible:
+1. Define separately the event-time rule (whether the assertion was valid when reserved) and evaluation-time rule (whether policy permits verification now).
+2. Make the evaluation clock an explicit input to the policy decision, or use an immutable versioned key-policy snapshot captured with the reservation.
+3. Specify what happens after verify-only grace expiry: permanently unverifiable, archived-key verification, or another explicit state. Do not silently reinterpret expired history as an invalid original event.
+4. Add deterministic tests with injected evaluation time at: just before expiry, exactly at expiry, just after expiry, and beyond the maximum permitted grace.
+5. Preserve fail-closed behavior when the required key-policy snapshot or historical trust evidence is absent.
+
+No code in PR #706 was changed by this Phase 03 documentation update. The finding is open and must not be represented as fixed.

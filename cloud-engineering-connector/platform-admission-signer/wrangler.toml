@@ -1,0 +1,24 @@
+name = "master-brain-platform-admission-signer"
+main = "worker.js"
+compatibility_date = "2026-12-04"
+workers_dev = false
+
+[[durable_objects.bindings]]
+name = "ISSUANCE_REGISTRY"
+class_name = "AdmissionIssuanceRegistry"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["AdmissionIssuanceRegistry"]
+
+[env.staging]
+name = "master-brain-platform-admission-signer-staging"
+workers_dev = false
+
+[[env.staging.durable_objects.bindings]]
+name = "ISSUANCE_REGISTRY"
+class_name = "AdmissionIssuanceRegistry"
+
+[[env.staging.migrations]]
+tag = "v1"
+new_sqlite_classes = ["AdmissionIssuanceRegistry"]

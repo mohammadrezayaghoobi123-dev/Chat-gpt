@@ -6,23 +6,28 @@
 
 ## 1. Exact live PR topology
 
-The live candidates now form a controlled chain for the code-bearing safeguards: #708 → #711 → #712. PR #709 remains a documentation-only sibling of #708. PR #710 remains a redundant sibling of #706; its two code/test blobs are identical to #708 and it is not included twice.
+The live code-bearing safeguard chain is now #708 → #711 → #712. PR #709 remains a documentation-only sibling of #708. PR #713 is the Task Executor/Verifier architecture child PR, but its branch has not yet incorporated the latest #709 parent commits. PR #710 remains a redundant sibling of #706 and is not included twice.
 
 ```text
 PR #706 HEAD 1a5cd53eb6c68e8861ae6a81287f9becdd8e427d
   |
   +-- PR #708 HEAD 3118b67d325a53ed6beffa014c361ec7c3faa884
   |     |
-  |     +-- PR #709 HEAD e453ea8bce6e27d2a198c919dca09a6dae67ff3a (docs)
+  |     +-- PR #709 HEAD 0262d34e62cccf18a3e244c3ccb583e1a790a50f (Phase 03 docs)
+  |     |     |
+  |     |     +-- PR #713 HEAD 4a7efe6a1edaf57f24fe276261df19330a15fa72
+  |     |         (Task Executor / Independent Verifier architecture; base snapshot e453ea8b...)
+  |     |
   |     +-- PR #711 HEAD 78b6f422e021cc58018c2f67bdc09301afaa873b (Ledger owner-cancel guard)
-  |     +-- PR #712 HEAD 18e9ba9bbe85d06939c9a1c811738ed2545e5c25 (Ledger + TenantDirectory composed safeguards)
+  |           |
+  |           +-- PR #712 HEAD 18e9ba9bbe85d06939c9a1c811738ed2545e5c25 (TenantDirectory schema v19)
   |
   +-- PR #710 HEAD 25ed96739ba0af4f9f59dad9d65a0a7623b298dd (redundant code/test sibling)
 ```
 
 Live metadata at the observation point:
 
-| PR | Base SHA | Head SHA | State |
+| PR | Base SHA / lineage | Head SHA | State |
 |---|---|---|---|
 | #706 | `7f30ea6121e0177a7398d689de314d4b2add8d0d` | `1a5cd53eb6c68e8861ae6a81287f9becdd8e427d` | OPEN / DRAFT |
 | #708 | `1a5cd53eb6c68e8861ae6a81287f9becdd8e427d` | `3118b67d325a53ed6beffa014c361ec7c3faa884` | OPEN / DRAFT |
@@ -30,9 +35,9 @@ Live metadata at the observation point:
 | #710 | `1a5cd53eb6c68e8861ae6a81287f9becdd8e427d` | `25ed96739ba0af4f9f59dad9d65a0a7623b298dd` | OPEN / DRAFT |
 | #711 | `3118b67d325a53ed6beffa014c361ec7c3faa884` | `78b6f422e021cc58018c2f67bdc09301afaa873b` | OPEN / DRAFT |
 | #712 | `78b6f422e021cc58018c2f67bdc09301afaa873b` | `18e9ba9bbe85d06939c9a1c811738ed2545e5c25` | OPEN / DRAFT |
+| #713 | Base snapshot `e453ea8bce6e27d2a198c919dca09a6dae67ff3a`; current #709 ref is `0262d34e...` | `4a7efe6a1edaf57f24fe276261df19330a15fa72` | OPEN / DRAFT |
 
-PR #709 and #711 are direct children of #708; #712 is now a true descendant of #711. Its merge commit has ordered parents [prior #712 HEAD, #711 HEAD], so #711 is in the ancestry and the six #712 paths are layered on the #711 tree. Exact recursive-tree reconciliation confirms 286 entries and exactly eight changed blob paths versus #708 (two Ledger + six TenantDirectory/JWK), with no overlapping changed paths. PR #710 remains a separate redundant sibling of #706; its two code/test files have exact blob-SHA equality with the corresponding #708 files. No PR is merged.
-
+PR #712 is a true descendant of #711: compare reports 18 commits ahead / 0 behind, with exactly six #712 paths changed relative to #711. PR #711 and #712 therefore form the current code-bearing chain, subject to exact-head CI still running on #712. PR #709 remains a sibling of #711/#712, not their parent. PR #713's branch was created from an earlier #709 snapshot; compare from current #709 HEAD to #713 HEAD reports 5 ahead / 3 behind. It is mergeable according to GitHub but must remain Draft until its parent lineage is synchronized and its exact-head security scan completes. PR #710 remains a redundant sibling of #706; its two code/test files have exact blob-SHA equality with the corresponding #708 files. No PR is merged.
 ## 2. Exact-SHA evidence snapshots
 
 ### PR #711 — Owner cancellation Registry guard
@@ -47,12 +52,21 @@ PR #709 and #711 are direct children of #708; #712 is now a true descendant of #
 
 ### PR #709 — Phase 03 documentation
 
-- Current exact HEAD: `0262d34e62cccf18a3e244c3ccb583e1a790a50f`; base is #708 HEAD `3118b67...`.
+- Current HEAD: `0262d34e62cccf18a3e244c3ccb583e1a790a50f`; exact base is PR #708 HEAD `3118b67d325a53ed6beffa014c361ec7c3faa884`.
 - Net delta: 13 documentation files only; no runtime, schema, migration, key, credential, Worker binding, or deployment changes.
-- Full History Secret Scan run `49915070970`: SUCCESS; all merge-resolution and fetched-ref/reachable-commit steps completed.
-- SonarCloud Quality Gate: PASS (comment `7787114293`).
-- Automated documentation review: APPROVED, six findings closed (comment `7787110970`); review history is not independent verification evidence.
-- Code-bearing CI remains evidenced on the exact #708 base candidate, not re-run for this docs-only delta. Documentation review approval does not constitute architectural Phase 03 acceptance.
+- Full History Secret Scan run `49915070970`: SUCCESS on the current exact HEAD; all merge-resolution and fetched-ref/reachable-commit steps completed.
+- Five review threads are resolved. Documentation review history is not independent operational verification.
+- No code-bearing CI is required by this documentation-only delta; no runtime or deployment verification is claimed.
+- PR #709 remains a sibling of the #711 → #712 code-bearing chain and does not contain those two code changes.
+
+
+### PR #713 — Task Executor / Independent Verifier architecture
+
+- Current HEAD: `4a7efe6a1edaf57f24fe276261df19330a15fa72`; PR base snapshot at creation: `e453ea8bce6e27d2a198c919dca09a6dae67ff3a`.
+- Current #709 parent HEAD is `0262d34e62cccf18a3e244c3ccb583e1a790a50f`; compare is 5 ahead / 3 behind. The branch is not synchronized to the latest parent.
+- One documentation file only; 514 lines; 7 JSON examples parse successfully. Four automated review threads are resolved after remediation of contract identity/policy binding, deterministic operation identity, UNKNOWN/DISPUTED reconciliation, and Gate F V01–V25 coverage.
+- Full History Secret Scan run `49915517423`: IN_PROGRESS at observation time. No exact-head scan success or architecture acceptance is claimed.
+- No runtime code, schema, migration, credentials, Worker bindings, merge, or deployment is included.
 
 ### PR #710 — Redundant terminalization branch
 
@@ -62,16 +76,15 @@ PR #709 and #711 are direct children of #708; #712 is now a true descendant of #
 - Full History Secret Scan run `49880378012`: SUCCESS.
 - Keep this PR as a redundant historical candidate unless explicitly retired; PR #711 has already been restacked directly on #708.
 
-### PR #712 — Public-only reservation JWK database guard, composed with #711
+### PR #712 — Public-only reservation JWK database guard
 
-- Current HEAD: `18e9ba9bbe85d06939c9a1c811738ed2545e5c25`; current base is #711 HEAD `78b6f422e021cc58018c2f67bdc09301afaa873b`; common ancestor is #708 HEAD `3118b67d325a53ed6beffa014c361ec7c3faa884`.
-- Composition merge commit ordered parents: prior #712 HEAD `cc9026bd4ea12aa2d332f86f9fa8ae741372c5e2`, then #711 HEAD `78b6f422e021cc58018c2f67bdc09301afaa873b`. Tree SHA: `5ad41fb65bd6e36d5b0259d94ad48366d9e4a6c9`.
-- The #712 branch advanced fast-forward; no force-push or history rewrite.
-- Recursive-tree verification: 286 entries / 240 blobs, not truncated; all #711 blobs preserved and six #712 source/test blobs overlaid. Against #708, exactly eight blob paths changed (two Ledger paths plus six Directory/JWK paths).
-- Adds schema v19 and a SQLite-level public-only JWK constraint, direct-SQL negative coverage for private JWK material and empty `kid`, shared snapshot validation/trigger integrity helpers, and v19 migration fixture corrections.
-- Exact combined HEAD PR CI run `49915680238`: IN PROGRESS; Full History Secret Scan run `49915680223`: IN PROGRESS. The test job has completed dependency installation and npm audit and is running tests; the history scan has completed setup, inventory and orchestration checks and is scanning merge-resolution diffs.
-- Gitar review thread on exact HEAD `18e9ba9...` is resolved; SonarCloud exact-head result is pending.
-- Staging post-deploy smoke is skipped; no deployment/runtime verification is claimed.
+- Current HEAD: `18e9ba9bbe85d06939c9a1c811738ed2545e5c25`; current PR base is PR #711 HEAD `78b6f422e021cc58018c2f67bdc09301afaa873b`.
+- PR #712 is a true descendant of PR #711: compare reports 18 commits ahead / 0 behind, with exactly six #712 paths changed relative to #711. The branch contains the complete #711 ancestry.
+- Adds schema v19 and a SQLite-level public-only JWK constraint, direct-SQL negative coverage for private JWK material and empty `kid`, shared snapshot validation/trigger integrity helpers, and v19 migration fixture corrections. The current trigger explicitly rejects empty `kid`; the direct-SQL regression exercises that case.
+- Current exact-head PR CI run `49915680238` and Full History Secret Scan run `49915680223` are IN_PROGRESS. No success is claimed until both complete on this SHA.
+- Prior exact-head CI on the former #712 HEAD does not transfer to the current synchronized HEAD.
+- Automated review has no open threads. Staging post-deploy smoke is SKIPPED; no deployment/runtime verification is claimed.
+
 
 ## 3. Cross-repository gate blocker
 
@@ -94,6 +107,8 @@ The following capabilities remain unqualified by the inspected source and eviden
 7. Independence and provenance evidence across ownership, runtime, data, infrastructure, and collection domains.
 8. The independent oracle and reviewed legacy scan matrix required to establish allowlist necessity.
 9. Semantic composition and joint verification of the overlapping PR #603 / #683 changes.
+
+10. Backend PR #2 in `mohammadrezayaghoobi123-dev/Master_Brain` remains OPEN / DRAFT at HEAD `fa99a5e662d8c6d903296af4ee670beb4131df6a`; inspected auth and schema files show shared Bearer-token authentication and no qualified tenant principal, Task Admission, lease-generation fencing, or Artifact Registry. AT-002 remains a proposed contract, not an operational Backend authority.
 
 A successful CI, signature, quorum, internal Ledger event, or documentation review cannot substitute for these missing independent observations.
 

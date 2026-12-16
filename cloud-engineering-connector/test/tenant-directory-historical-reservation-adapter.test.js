@@ -29,9 +29,17 @@ describe("TenantDirectory historical Registry reservation adapter", () => {
       return proof;
     };
     const stub = { getRegistryAdmissionReservation: historicalRead };
+    const routedNames = [];
+    const requestedIds = [];
     const namespace = {
-      idFromName: name => name,
-      get: () => stub,
+      idFromName: name => {
+        routedNames.push(name);
+        return "do:" + name;
+      },
+      get: id => {
+        requestedIds.push(id);
+        return stub;
+      },
     };
 
     const adapters = createTenantDirectoryAdapters(namespace, "tenant-a");
@@ -45,6 +53,8 @@ describe("TenantDirectory historical Registry reservation adapter", () => {
       tenantId: "tenant-a",
     });
 
+    assert.deepEqual(routedNames, ["tenant-a"]);
+    assert.deepEqual(requestedIds, ["do:tenant-a"]);
     assert.deepEqual(observedInput, {
       admissionId: "admission-a",
       tenantId: "tenant-a",

@@ -119,6 +119,26 @@ async function runOwnerCommandScenario(instance, {
   return { sql, result: await instance.executeOwnerCommand(ownerRequest) };
 }
 
+function expectOwnerCancelRejected(sql, task, workerId, leaseUntil, command, result) {
+  expect(result).toEqual({
+    applied: false,
+    conflict: true,
+    reason: "REGISTRY_TERMINALIZATION_NOT_READY",
+  });
+  expect(sql.exec(
+    "SELECT state, version FROM orchestrator_tasks WHERE task_id=?",
+    task.taskId,
+  ).one()).toEqual({ state: "SCHEDULED", version: 1 });
+  expect(sql.exec(
+    "SELECT worker_id, lease_generation, lease_until FROM orchestrator_execution_leases WHERE task_id=?",
+    task.taskId,
+  ).one()).toEqual({ worker_id: workerId, lease_generation: 1, lease_until: leaseUntil });
+  expect(sql.exec(
+    "SELECT event_type FROM orchestrator_audit_events WHERE event_id=?",
+    "owner-rejected-" + command.eventId,
+  ).one().event_type).toBe("OWNER_COMMAND_REJECTED");
+}
+
 describe("OrchestratorLedger tenant/project audit hash chains", () => {
   it("does not link one tenant's audit head into another tenant/project chain", async () => {
     const ledger = ledgerFor("audit-chain-per-tenant-project");
@@ -254,27 +274,7 @@ describe("OrchestratorLedger tenant/project audit hash chains", () => {
         command, deliveryId: "owner-registry-delivery-001",
         commentId: "987654322", issueNumber: 18,
       });
-      expect(result).toEqual({
-        applied: false,
-        conflict: true,
-        reason: "REGISTRY_TERMINALIZATION_NOT_READY",
-      });
-      expect(sql.exec(
-        "SELECT state, version FROM orchestrator_tasks WHERE task_id=?",
-        task.taskId,
-      ).one()).toEqual({ state: "SCHEDULED", version: 1 });
-      expect(sql.exec(
-        "SELECT worker_id, lease_generation, lease_until FROM orchestrator_execution_leases WHERE task_id=?",
-        task.taskId,
-      ).one()).toEqual({
-        worker_id: "registry-bound-worker",
-        lease_generation: 1,
-        lease_until: leaseUntil,
-      });
-      expect(sql.exec(
-        "SELECT event_type FROM orchestrator_audit_events WHERE event_id=?",
-        "owner-rejected-" + command.eventId,
-      ).one().event_type).toBe("OWNER_COMMAND_REJECTED");
+      expectOwnerCancelRejected(sql, task, "registry-bound-worker", leaseUntil, command, result);
     });
   });
 
@@ -308,27 +308,7 @@ describe("OrchestratorLedger tenant/project audit hash chains", () => {
         "SELECT registry_linkage_digest FROM orchestrator_task_admission_receipts WHERE task_id=?",
         task.taskId,
       ).one().registry_linkage_digest).toBe(linkageDigest);
-      expect(result).toEqual({
-        applied: false,
-        conflict: true,
-        reason: "REGISTRY_TERMINALIZATION_NOT_READY",
-      });
-      expect(sql.exec(
-        "SELECT state, version FROM orchestrator_tasks WHERE task_id=?",
-        task.taskId,
-      ).one()).toEqual({ state: "SCHEDULED", version: 1 });
-      expect(sql.exec(
-        "SELECT worker_id, lease_generation, lease_until FROM orchestrator_execution_leases WHERE task_id=?",
-        task.taskId,
-      ).one()).toEqual({
-        worker_id: "admission-registry-worker",
-        lease_generation: 1,
-        lease_until: leaseUntil,
-      });
-      expect(sql.exec(
-        "SELECT event_type FROM orchestrator_audit_events WHERE event_id=?",
-        "owner-rejected-" + command.eventId,
-      ).one().event_type).toBe("OWNER_COMMAND_REJECTED");
+      expectOwnerCancelRejected(sql, task, "admission-registry-worker", leaseUntil, command, result);
     });
   });
 

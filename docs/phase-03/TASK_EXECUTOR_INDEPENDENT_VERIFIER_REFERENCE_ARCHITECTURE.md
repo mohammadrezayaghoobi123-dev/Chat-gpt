@@ -503,7 +503,7 @@ This design is accepted as a reference architecture only when reviewers can veri
 
 - Executor and Verifier have distinct responsibilities and prohibited powers.
 - All normative invariants I-01 through I-15 are represented in implementation contracts and tests.
-- All seven contract envelopes are versioned and fully bound to Task/attempt/claim/policy identity.
+- All seven contract envelopes (6.1–6.6, including both the Executor proposal and the canonical ArtifactManifest) are versioned and fully bound to Task/attempt/claim/policy identity.
 - Each Task class identifies its own authoritative SoR; no generic success witness exists.
 - Independence is evidenced across all mandatory dimensions, or the boundary is explicitly marked unqualified.
 - V01–V25 have executable test plans and exact expected outcomes.

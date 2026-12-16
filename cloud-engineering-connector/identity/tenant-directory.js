@@ -1118,6 +1118,64 @@ function applyTenantDirectoryRegistrySchemaMigrationV17(ctx) {
   });
 }
 
+
+function applyTenantDirectoryRegistrySchemaMigrationV18(ctx) {
+  const sql = ctx.storage.sql;
+  const currentVersion = Number(sql.exec(
+    "SELECT MAX(version) AS version FROM tenant_directory_schema_migrations",
+  ).one().version ?? 0);
+  if (currentVersion >= 18) return;
+  if (currentVersion !== 17) {
+    throw fail("TENANT_DIRECTORY_SCHEMA_UNSUPPORTED", "Registry schema v18 requires a verified schema v17 predecessor.");
+  }
+  ctx.storage.transactionSync(() => {
+    const columns = new Set(sql.exec(
+      "PRAGMA table_info(tenant_directory_registry_admission_reservations)",
+    ).toArray().map(column => column.name));
+    const hasSnapshot = columns.has("reservation_key_snapshot");
+    const hasDigest = columns.has("reservation_key_snapshot_digest");
+    if (hasSnapshot !== hasDigest) {
+      throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "Registry reservation key snapshot columns are only partially installed.");
+    }
+    if (!hasSnapshot) {
+      sql.exec("ALTER TABLE tenant_directory_registry_admission_reservations ADD COLUMN reservation_key_snapshot TEXT");
+      sql.exec("ALTER TABLE tenant_directory_registry_admission_reservations ADD COLUMN reservation_key_snapshot_digest TEXT");
+    }
+    sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_admission_reservations_snapshot_insert_guard");
+    sql.exec(
+      "CREATE TRIGGER tenant_directory_registry_admission_reservations_snapshot_insert_guard " +
+      "BEFORE INSERT ON tenant_directory_registry_admission_reservations " +
+      "WHEN NEW.reservation_key_snapshot IS NULL OR NEW.reservation_key_snapshot_digest IS NULL OR " +
+      "length(NEW.reservation_key_snapshot_digest)<>64 OR NEW.reservation_key_snapshot_digest GLOB '*[^0-9a-f]*' OR " +
+      "json_valid(NEW.reservation_key_snapshot)<>1 OR " +
+      "json_extract(NEW.reservation_key_snapshot,'$.v')<>1 OR " +
+      "json_extract(NEW.reservation_key_snapshot,'$.tenantId')<>NEW.tenant_id OR " +
+      "json_extract(NEW.reservation_key_snapshot,'$.admissionId')<>NEW.admission_id OR " +
+      "json_extract(NEW.reservation_key_snapshot,'$.keyId')<>NEW.reservation_key_id OR " +
+      "json_extract(NEW.reservation_key_snapshot,'$.statusAtReservation')<>'active' OR " +
+      "json_extract(NEW.reservation_key_snapshot,'$.reservedAt')<>NEW.reserved_at OR " +
+      "json_type(NEW.reservation_key_snapshot,'$.publicJwk')<>'object' " +
+      "BEGIN SELECT RAISE(ABORT, 'TENANT_DIRECTORY_REGISTRY_RESERVATION_KEY_SNAPSHOT_REQUIRED'); END"
+    );
+    const columnsAfter = new Set(sql.exec(
+      "PRAGMA table_info(tenant_directory_registry_admission_reservations)",
+    ).toArray().map(column => column.name));
+    const trigger = sql.exec(
+      "SELECT sql FROM sqlite_master WHERE type='trigger' AND name='tenant_directory_registry_admission_reservations_snapshot_insert_guard'",
+    ).toArray()[0]?.sql;
+    const malformedPairs = Number(sql.exec(
+      "SELECT COUNT(*) AS count FROM tenant_directory_registry_admission_reservations " +
+      "WHERE (reservation_key_snapshot IS NULL) <> (reservation_key_snapshot_digest IS NULL)",
+    ).one().count);
+    if (!columnsAfter.has("reservation_key_snapshot") ||
+        !columnsAfter.has("reservation_key_snapshot_digest") ||
+        !trigger || malformedPairs !== 0) {
+      throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "Registry reservation key snapshot v18 integrity verification failed.");
+    }
+    sql.exec("INSERT INTO tenant_directory_schema_migrations(version, applied_at) VALUES(18, ?)", Date.now());
+  });
+}
+
 export class TenantDirectory extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
@@ -1133,7 +1191,7 @@ export class TenantDirectory extends DurableObject {
       "SELECT MAX(version) AS version FROM tenant_directory_schema_migrations"
     ).one();
     const schemaVersionBefore = Number(migrationRow.version ?? 0);
-    if (!Number.isSafeInteger(schemaVersionBefore) || schemaVersionBefore < 0 || schemaVersionBefore > 17) {
+    if (!Number.isSafeInteger(schemaVersionBefore) || schemaVersionBefore < 0 || schemaVersionBefore > 18) {
       throw fail("TENANT_DIRECTORY_SCHEMA_UNSUPPORTED", "Tenant Directory schema version is unsupported.");
     }
 
@@ -1972,8 +2030,12 @@ export class TenantDirectory extends DurableObject {
     applyTenantDirectoryRegistrySchemaMigrationV15(this.ctx);
     applyTenantDirectoryRegistrySchemaMigrationV16(this.ctx);
     applyTenantDirectoryRegistrySchemaMigrationV17(this.ctx);
+    applyTenantDirectoryRegistrySchemaMigrationV18(this.ctx);
 
     const schemaVersionAfterRegistryMigration = Number(sql.exec("SELECT MAX(version) AS version FROM tenant_directory_schema_migrations").one().version ?? 0);
+    const reservationSnapshotColumns = new Set(sql.exec("PRAGMA table_info(tenant_directory_registry_admission_reservations)").toArray().map(column => column.name));
+    const reservationSnapshotTrigger = sql.exec("SELECT sql FROM sqlite_master WHERE type='trigger' AND name='tenant_directory_registry_admission_reservations_snapshot_insert_guard'").toArray()[0]?.sql;
+    const reservationSnapshotIntegrity = reservationSnapshotColumns.has("reservation_key_snapshot") && reservationSnapshotColumns.has("reservation_key_snapshot_digest") && Boolean(reservationSnapshotTrigger);
     const registryOutboxColumns = sql.exec(
       "PRAGMA table_info(tenant_directory_registry_operation_outbox)"
     ).toArray().map(column => column.name);
@@ -2023,8 +2085,8 @@ export class TenantDirectory extends DurableObject {
           "WHERE o.delivery_state='LEASED' AND (" + registryOutboxActiveClaimInvalidSql("o") + ")"
         ).one().count)
       : 1;
-    if (schemaVersionAfterRegistryMigration !== 17 ||
-        !hasRequiredV15OutboxColumns || !hasRequiredV15EventColumns ||
+    if (schemaVersionAfterRegistryMigration !== 18 ||
+        !reservationSnapshotIntegrity || !hasRequiredV15OutboxColumns || !hasRequiredV15EventColumns ||
         invalidRegistryClaimEvents !== 0 || invalidRegistryClaimProvenance !== 0 || invalidActiveRegistryClaims !== 0 ||
         !hasClaimEventTable || registryClaimEventTriggers.length !== 4 ||
         registryClaimIndexes.length !== 4 || !registryClaimIndexesValid(sql) ||
@@ -2918,6 +2980,21 @@ export class TenantDirectory extends DurableObject {
       }
       throw fail("TENANT_DIRECTORY_REGISTRY_ADMISSION_RESERVATION_ASSERTION_REJECTED", "Registry admission reservation assertion is invalid or its signing key is not active.");
     }
+    if (keyStatus?.[verified.keyId]?.status !== "active" ||
+        !publicKeys?.[verified.keyId] || typeof publicKeys[verified.keyId] !== "object") {
+      throw fail("TENANT_DIRECTORY_REGISTRY_ADMISSION_RESERVATION_ASSERTION_REJECTED", "A reservation-time active public key is required.");
+    }
+    const reservationKeySnapshot = {
+      v: 1,
+      tenantId,
+      admissionId,
+      keyId: verified.keyId,
+      statusAtReservation: "active",
+      reservedAt: nowMs,
+      publicJwk: JSON.parse(JSON.stringify(publicKeys[verified.keyId])),
+    };
+    const reservationKeySnapshotJson = canonicalJson(reservationKeySnapshot);
+    const reservationKeySnapshotDigest = await sha256Canonical(reservationKeySnapshot);
 
     let result;
     this.ctx.storage.transactionSync(() => {
@@ -2995,13 +3072,15 @@ export class TenantDirectory extends DurableObject {
           "admission_id, tenant_id, project_id, task_id, environment, operation_id, outbox_id, attempt_number, " +
           "registry_operation_digest, registry_acceptance_receipt_digest, registry_linkage_digest, " +
           "claim_request_id, claim_principal, claim_generation, claim_assertion_jti, claim_lease_until, " +
-          "reservation_assertion_jti, reservation_key_id, reservation_assertion, reserved_at) " +
-          "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+          "reservation_assertion_jti, reservation_key_id, reservation_assertion, reserved_at, " +
+          "reservation_key_snapshot, reservation_key_snapshot_digest) " +
+          "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
           verified.admissionId, verified.tenantId, verified.projectId, verified.taskId, verified.environment,
           verified.operationId, verified.outboxId, verified.attemptNumber,
           verified.registryOperationDigest, verified.registryAcceptanceReceiptDigest, verified.registryLinkageDigest,
           verified.claimRequestId, verified.claimPrincipal, verified.claimGeneration, verified.claimAssertionJti,
           verified.claimLeaseUntil, verified.jti, verified.keyId, input.assertion, nowMs,
+          reservationKeySnapshotJson, reservationKeySnapshotDigest,
         );
       } catch (error) {
         const message = String(error?.message ?? error);
@@ -3020,7 +3099,9 @@ export class TenantDirectory extends DurableObject {
       ).toArray()[0] ?? null;
       if (!stored || stored.registry_linkage_digest !== verified.registryLinkageDigest ||
           stored.reservation_assertion_jti !== verified.jti ||
-          stored.claim_generation !== verified.claimGeneration) {
+          stored.claim_generation !== verified.claimGeneration ||
+          stored.reservation_key_snapshot !== reservationKeySnapshotJson ||
+          stored.reservation_key_snapshot_digest !== reservationKeySnapshotDigest) {
         throw fail("TENANT_DIRECTORY_REGISTRY_ADMISSION_RESERVATION_VERIFY_FAILED", "Registry admission reservation persistence verification failed.");
       }
       result = {
@@ -3196,8 +3277,39 @@ export class TenantDirectory extends DurableObject {
     let keyStatus;
     let verifiedAssertion;
     try {
-      publicKeys = JSON.parse(this.env?.TENANT_DIRECTORY_REGISTRY_ADMISSION_RESERVATION_PUBLIC_KEYS ?? "");
-      keyStatus = JSON.parse(this.env?.TENANT_DIRECTORY_REGISTRY_ADMISSION_RESERVATION_KEY_STATUS ?? "");
+      if (row.reservation_key_snapshot === null && row.reservation_key_snapshot_digest === null) {
+        // Legacy v17 rows have no reservation-time snapshot. Preserve the old fail-closed
+        // live-status verification path; never fabricate a historical key decision.
+        publicKeys = JSON.parse(this.env?.TENANT_DIRECTORY_REGISTRY_ADMISSION_RESERVATION_PUBLIC_KEYS ?? "");
+        keyStatus = JSON.parse(this.env?.TENANT_DIRECTORY_REGISTRY_ADMISSION_RESERVATION_KEY_STATUS ?? "");
+      } else {
+        if (typeof row.reservation_key_snapshot !== "string" ||
+            typeof row.reservation_key_snapshot_digest !== "string" ||
+            !SHA256.test(row.reservation_key_snapshot_digest)) {
+          throw new TypeError("Reservation key snapshot pair is incomplete.");
+        }
+        const snapshot = JSON.parse(row.reservation_key_snapshot);
+        if (!snapshot || typeof snapshot !== "object" || Array.isArray(snapshot) ||
+            canonicalJson(snapshot) !== row.reservation_key_snapshot ||
+            Object.keys(snapshot).sort(compareCodeUnits).join(",") !==
+              ["admissionId", "keyId", "publicJwk", "reservedAt", "statusAtReservation", "tenantId", "v"].sort(compareCodeUnits).join(",") ||
+            snapshot.v !== 1 || snapshot.tenantId !== tenantId ||
+            snapshot.admissionId !== admissionId || snapshot.keyId !== row.reservation_key_id ||
+            snapshot.statusAtReservation !== "active" ||
+            snapshot.reservedAt !== Number(row.reserved_at) ||
+            await sha256Canonical(snapshot) !== row.reservation_key_snapshot_digest) {
+          throw new TypeError("Reservation key snapshot integrity check failed.");
+        }
+        // A later explicit revocation remains authoritative. Missing or rotated live
+        // status does not rewrite the reservation-time trust decision.
+        const currentStatus = JSON.parse(this.env?.TENANT_DIRECTORY_REGISTRY_ADMISSION_RESERVATION_KEY_STATUS ?? "{}");
+        if (!currentStatus || typeof currentStatus !== "object" || Array.isArray(currentStatus) ||
+            currentStatus[row.reservation_key_id]?.status === "revoked") {
+          throw new TypeError("Reservation signing key is currently revoked or key status is malformed.");
+        }
+        publicKeys = { [snapshot.keyId]: snapshot.publicJwk };
+        keyStatus = { [snapshot.keyId]: { status: "active" } };
+      }
       verifiedAssertion = await verifyHistoricalRegistryAdmissionReservationAssertion(
         row.reservation_assertion,
         publicKeys,
@@ -3507,6 +3619,9 @@ export class TenantDirectory extends DurableObject {
       leaseRenewalReservationGuards.length === 4;
     const registryOperationTables = TENANT_DIRECTORY_REGISTRY_TABLES;
     const registryOperationTriggers = TENANT_DIRECTORY_REGISTRY_TRIGGERS;
+    const reservationSnapshotColumns = new Set(sql.exec("PRAGMA table_info(tenant_directory_registry_admission_reservations)").toArray().map(column => column.name));
+    const reservationSnapshotTrigger = sql.exec("SELECT 1 AS present FROM sqlite_master WHERE type='trigger' AND name='tenant_directory_registry_admission_reservations_snapshot_insert_guard'").toArray()[0];
+    const reservationSnapshotIntegrity = reservationSnapshotColumns.has("reservation_key_snapshot") && reservationSnapshotColumns.has("reservation_key_snapshot_digest") && Boolean(reservationSnapshotTrigger);
     const registryOperationStorageIntegrity =
       sql.exec("PRAGMA table_info(tenant_directory_registry_operation_outbox)").toArray().some(column => column.name === "claim_request_id") &&
       sql.exec("PRAGMA table_info(tenant_directory_registry_operation_outbox)").toArray().some(column => column.name === "claim_principal") &&
@@ -3517,13 +3632,13 @@ export class TenantDirectory extends DurableObject {
       sql.exec("PRAGMA table_info(tenant_directory_registry_operation_claim_events)").toArray().some(column => column.name === "provenance_status") &&
       Number(sql.exec("SELECT COUNT(*) AS count FROM tenant_directory_registry_operation_claim_events e WHERE " +
         registryClaimEventProvenanceInvalidSql("e")).one().count) === 0 &&
-      registryAdmissionReservationTriggersValid(sql) &&
+      registryAdmissionReservationTriggersValid(sql) && reservationSnapshotIntegrity &&
       registryOperationTables.every(name =>
         sql.exec("SELECT 1 AS present FROM sqlite_master WHERE type='table' AND name=?", name).toArray().length === 1) &&
       registryOperationTriggers.every(name =>
         sql.exec("SELECT 1 AS present FROM sqlite_master WHERE type='trigger' AND name=?", name).toArray().length === 1);
     return {
-      ok: Number(row.version) === 17 && Boolean(reservationTable) && Boolean(signingKeyTable) &&
+      ok: Number(row.version) === 18 && Boolean(reservationTable) && Boolean(signingKeyTable) &&
         Boolean(rotationTable) && verifyGraceColumn && Boolean(rewrapTable) &&
         Boolean(emergencyTable) && membershipRevocationIntegrity &&
         membershipRevocationFinalizationIntegrity && leaseRenewalReservationIntegrity &&

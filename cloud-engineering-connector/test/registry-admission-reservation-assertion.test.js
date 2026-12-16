@@ -252,24 +252,52 @@ test("historical verification independently enforces the signed iat and persiste
 });
 
 
-test("historical verification rejects verify-only deadlines beyond the signer grace policy", async () => {
+test("historical verification bounds verify-only grace relative to persisted reservation time", async () => {
   const value = await fixture();
   const reservedAt = value.claims.iat * 1000 + 1000;
-  await assert.rejects(
-    reservationAssertionModule.verifyHistoricalRegistryAdmissionReservationAssertion(
+  const maxGraceMs = 30 * 24 * 60 * 60 * 1000;
+  const verifyHistorical = reservationAssertionModule.verifyHistoricalRegistryAdmissionReservationAssertion;
+  const statusFor = verifyOnlyUntil => ({
+    "reservation-key-01": { status: "verify_only", verifyOnlyUntil },
+  });
+
+  // Historical verification must be reproducible without consulting verifier wall-clock time.
+  const originalDateNow = Date.now;
+  Date.now = () => { throw new Error("historical verification consulted wall clock"); };
+  try {
+    const atBoundary = await verifyHistorical(
       value.assertion,
       { "reservation-key-01": value.publicJwk },
-      {
-        "reservation-key-01": {
-          status: "verify_only",
-          verifyOnlyUntil: Date.now() + 31 * 24 * 60 * 60 * 1000,
-        },
-      },
+      statusFor(reservedAt + maxGraceMs),
       value.expected,
       reservedAt,
-    ),
-    error => error.code === "REGISTRY_ADMISSION_RESERVATION_ASSERTION_REJECTED",
-  );
+    );
+    assert.equal(atBoundary.keyId, "reservation-key-01");
+
+    await assert.rejects(
+      verifyHistorical(
+        value.assertion,
+        { "reservation-key-01": value.publicJwk },
+        statusFor(reservedAt + maxGraceMs + 1),
+        value.expected,
+        reservedAt,
+      ),
+      error => error.code === "REGISTRY_ADMISSION_RESERVATION_ASSERTION_REJECTED",
+    );
+
+    await assert.rejects(
+      verifyHistorical(
+        value.assertion,
+        { "reservation-key-01": value.publicJwk },
+        statusFor(reservedAt - 1),
+        value.expected,
+        reservedAt,
+      ),
+      error => error.code === "REGISTRY_ADMISSION_RESERVATION_ASSERTION_REJECTED",
+    );
+  } finally {
+    Date.now = originalDateNow;
+  }
 });
 
 test("live verification remains active-key-only after historical verification is introduced", async () => {

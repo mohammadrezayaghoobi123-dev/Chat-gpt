@@ -73,40 +73,92 @@ async function readPr631RollbackState(stub) {
   });
 }
 
+function removeReservationV18Artifacts(sql) {
+  sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_admission_reservations_insert_guard");
+  sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_admission_reservations_no_update");
+  sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_admission_reservations_no_delete");
+  sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_admission_reservations_no_replace");
+  sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_admission_reservations_outbox_fence");
+  sql.exec("DROP TABLE IF EXISTS tenant_directory_registry_admission_reservations");
+  sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version IN (17, 18)");
+}
+
+function insertLegacyRegistryOperation(sql, row) {
+  sql.exec(
+    "INSERT INTO tenant_directory_registry_operations(" +
+    "operation_id, tenant_id, environment, operation_type, scheduler_namespace, scheduled_window, " +
+    "project_id, task_id, request_digest, acceptance_id, audit_event_id, created_at) " +
+    "VALUES(?, ?, 'staging', 'scheduled_job', 'scheduler-v1', ?, ?, ?, ?, ?, ?, ?)",
+    row.operationId, row.tenantId, row.scheduledWindow, row.projectId, row.taskId,
+    row.requestDigest, row.acceptanceId, row.auditEventId, row.createdAt,
+  );
+}
+
+function insertLegacyRegistryAttempt(sql, row) {
+  sql.exec(
+    "INSERT INTO tenant_directory_registry_operation_attempts(" +
+    "operation_id, attempt_number, tenant_id, environment, permit_id, permit_jti, request_digest, " +
+    "tenant_revision, pause_epoch, policy_version, permit_key_policy_revision, signing_key_id, issued_at, expires_at, created_at) " +
+    "VALUES(?, 1, ?, 'staging', ?, ?, ?, 1, 0, 'policy-v1', 1, ?, ?, ?, ?)",
+    row.operationId, row.tenantId, row.permitId, row.permitJti, row.requestDigest,
+    row.signingKeyId, row.issuedAt, row.expiresAt, row.createdAt,
+  );
+}
+
+function insertLegacyRegistryOutbox(sql, row) {
+  if (row.claimRequestId) {
+    sql.exec(
+      "INSERT INTO tenant_directory_registry_operation_outbox(" +
+      "outbox_id, operation_id, attempt_number, tenant_id, environment, delivery_state, " +
+      "claim_generation, attempt_count, next_attempt_at, lease_until, last_error_code, created_at, updated_at, " +
+      "claim_request_id, claim_principal) " +
+      "VALUES(?, ?, 1, ?, 'staging', 'LEASED', 1, 1, 1000, 5000, NULL, 1000, 1000, ?, 'orchestrator-ledger')",
+      row.outboxId, row.operationId, row.tenantId, row.claimRequestId,
+    );
+    return;
+  }
+  sql.exec(
+    "INSERT INTO tenant_directory_registry_operation_outbox(" +
+    "outbox_id, operation_id, attempt_number, tenant_id, environment, delivery_state, " +
+    "claim_generation, attempt_count, next_attempt_at, lease_until, last_error_code, created_at, updated_at) " +
+    "VALUES(?, ?, 1, ?, 'staging', 'LEASED', 1, 1, 1000, 5000, NULL, 1000, 1000)",
+    row.outboxId, row.operationId, row.tenantId,
+  );
+}
+
 describe("TenantDirectory schema v15 reconciliation", () => {
   it("preserves v13 lease and digestless legacy claim evidence through v16", async () => {
     const stub = await directoryFor("tenant-v13-lease-prequarantine-snapshot");
     await runInDurableObject(stub, instance => {
       const sql = instance.ctx.storage.sql;
-      sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_admission_reservations_insert_guard");
-      sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_admission_reservations_no_update");
-      sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_admission_reservations_no_delete");
-      sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_admission_reservations_no_replace");
-      sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_admission_reservations_outbox_fence");
-      sql.exec("DROP TABLE IF EXISTS tenant_directory_registry_admission_reservations");
-      sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version=17");
-      sql.exec(
-        "INSERT INTO tenant_directory_registry_operations(" +
-        "operation_id, tenant_id, environment, operation_type, scheduler_namespace, scheduled_window, " +
-        "project_id, task_id, request_digest, acceptance_id, audit_event_id, created_at) " +
-        "VALUES(?, ?, 'staging', 'scheduled_job', 'scheduler-v1', 'window-v13-lease', ?, ?, ?, ?, ?, ?)",
-        "op-v13-lease", "tenant-v13-lease-prequarantine-snapshot", "project-v13", "task-v13",
-        "d".repeat(64), "acceptance-v13-lease", "audit-v13-lease", 1000,
-      );
-      sql.exec(
-        "INSERT INTO tenant_directory_registry_operation_attempts(" +
-        "operation_id, attempt_number, tenant_id, environment, permit_id, permit_jti, request_digest, " +
-        "tenant_revision, pause_epoch, policy_version, permit_key_policy_revision, signing_key_id, issued_at, expires_at, created_at) " +
-        "VALUES(?, 1, ?, 'staging', ?, ?, ?, 1, 0, 'policy-v1', 1, 'key-v13', 1000, 9000, 1000)",
-        "op-v13-lease", "tenant-v13-lease-prequarantine-snapshot", "permit-v13-lease", "jti-v13-lease", "d".repeat(64),
-      );
-      sql.exec(
-        "INSERT INTO tenant_directory_registry_operation_outbox(" +
-        "outbox_id, operation_id, attempt_number, tenant_id, environment, delivery_state, " +
-        "claim_generation, attempt_count, next_attempt_at, lease_until, last_error_code, created_at, updated_at) " +
-        "VALUES(?, ?, 1, ?, 'staging', 'LEASED', 1, 1, 1000, 5000, NULL, 1000, 1000)",
-        "outbox-v13-lease", "op-v13-lease", "tenant-v13-lease-prequarantine-snapshot",
-      );
+      removeReservationV18Artifacts(sql);
+      insertLegacyRegistryOperation(sql, {
+        operationId: "op-v13-lease",
+        tenantId: "tenant-v13-lease-prequarantine-snapshot",
+        scheduledWindow: "window-v13-lease",
+        projectId: "project-v13",
+        taskId: "task-v13",
+        requestDigest: "d".repeat(64),
+        acceptanceId: "acceptance-v13-lease",
+        auditEventId: "audit-v13-lease",
+        createdAt: 1000,
+      });
+      insertLegacyRegistryAttempt(sql, {
+        operationId: "op-v13-lease",
+        tenantId: "tenant-v13-lease-prequarantine-snapshot",
+        permitId: "permit-v13-lease",
+        permitJti: "jti-v13-lease",
+        requestDigest: "d".repeat(64),
+        signingKeyId: "key-v13",
+        issuedAt: 1000,
+        expiresAt: 9000,
+        createdAt: 1000,
+      });
+      insertLegacyRegistryOutbox(sql, {
+        outboxId: "outbox-v13-lease",
+        operationId: "op-v13-lease",
+        tenantId: "tenant-v13-lease-prequarantine-snapshot",
+      });
 
       // Reconstruct the v13 layout: Registry claim identity and dedicated
       // claim-event/quarantine storage are introduced by later migrations.
@@ -141,7 +193,7 @@ describe("TenantDirectory schema v15 reconciliation", () => {
       sql.exec("ALTER TABLE tenant_directory_registry_operation_outbox DROP COLUMN claim_assertion_jti");
       sql.exec("ALTER TABLE tenant_directory_registry_operation_outbox DROP COLUMN claim_principal");
       sql.exec("ALTER TABLE tenant_directory_registry_operation_outbox DROP COLUMN claim_request_id");
-      sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version IN (14, 15, 16, 17)");
+      sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version IN (14, 15, 16, 17, 18)");
     });
 
     const before = await schemaState(stub);
@@ -159,7 +211,7 @@ describe("TenantDirectory schema v15 reconciliation", () => {
     await runInDurableObject(stub, instance => instance.ensureSchema());
 
     const after = await schemaState(stub);
-    expect(after.version).toBe(17);
+    expect(after.version).toBe(18);
     const migrated = await runInDurableObject(stub, instance => ({
       row: instance.ctx.storage.sql.exec(
         "SELECT delivery_state, claim_generation, attempt_count, lease_until, last_error_code " +
@@ -213,13 +265,7 @@ describe("TenantDirectory schema v15 reconciliation", () => {
     // the audited PR #618 v14 layout explicitly, then remove the v15/v16 markers.
     await runInDurableObject(stub, instance => {
       const sql = instance.ctx.storage.sql;
-      sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_admission_reservations_insert_guard");
-      sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_admission_reservations_no_update");
-      sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_admission_reservations_no_delete");
-      sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_admission_reservations_no_replace");
-      sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_admission_reservations_outbox_fence");
-      sql.exec("DROP TABLE IF EXISTS tenant_directory_registry_admission_reservations");
-      sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version=17");
+      removeReservationV18Artifacts(sql);
       sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_operation_outbox_update_guard");
       sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_operation_claim_events_insert_guard");
       sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_operation_claim_events_no_replace");
@@ -230,33 +276,38 @@ describe("TenantDirectory schema v15 reconciliation", () => {
       sql.exec("ALTER TABLE tenant_directory_registry_operation_outbox DROP COLUMN claim_request_digest");
       sql.exec("ALTER TABLE tenant_directory_registry_operation_outbox DROP COLUMN claim_assertion_jti");
       sql.exec("ALTER TABLE tenant_directory_registry_operation_claim_events DROP COLUMN claim_assertion_jti");
-      sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version IN (15, 16, 17)");
+      sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version IN (15, 16, 17, 18)");
 
       // Seed one historical PR #618 claim event. Its principal and digest are
       // preserved, but its missing JTI must remain explicitly unverified.
-      sql.exec(
-        "INSERT INTO tenant_directory_registry_operations(" +
-        "operation_id, tenant_id, environment, operation_type, scheduler_namespace, scheduled_window, " +
-        "project_id, task_id, request_digest, acceptance_id, audit_event_id, created_at) " +
-        "VALUES(?, ?, 'staging', 'scheduled_job', 'scheduler-v1', 'window-legacy-618', ?, ?, ?, ?, ?, ?)",
-        "op-v15-legacy-618", "tenant-v15-618-shape", "project-legacy-618", "task-legacy-618",
-        "c".repeat(64), "acceptance-legacy-618", "audit-legacy-618", 1000,
-      );
-      sql.exec(
-        "INSERT INTO tenant_directory_registry_operation_attempts(" +
-        "operation_id, attempt_number, tenant_id, environment, permit_id, permit_jti, request_digest, " +
-        "tenant_revision, pause_epoch, policy_version, permit_key_policy_revision, signing_key_id, issued_at, expires_at, created_at) " +
-        "VALUES(?, 1, ?, 'staging', ?, ?, ?, 1, 0, 'policy-v1', 1, 'key-legacy', 1000, 2000, 1000)",
-        "op-v15-legacy-618", "tenant-v15-618-shape", "permit-legacy-618", "jti-legacy-618", "c".repeat(64),
-      );
-      sql.exec(
-        "INSERT INTO tenant_directory_registry_operation_outbox(" +
-        "outbox_id, operation_id, attempt_number, tenant_id, environment, delivery_state, " +
-        "claim_generation, attempt_count, next_attempt_at, lease_until, last_error_code, created_at, updated_at, " +
-        "claim_request_id, claim_principal) " +
-        "VALUES(?, ?, 1, ?, 'staging', 'LEASED', 1, 1, 1000, 5000, NULL, 1000, 1000, ?, 'orchestrator-ledger')",
-        "outbox-legacy-618", "op-v15-legacy-618", "tenant-v15-618-shape", "claim-request-legacy-618",
-      );
+      insertLegacyRegistryOperation(sql, {
+        operationId: "op-v15-legacy-618",
+        tenantId: "tenant-v15-618-shape",
+        scheduledWindow: "window-legacy-618",
+        projectId: "project-legacy-618",
+        taskId: "task-legacy-618",
+        requestDigest: "c".repeat(64),
+        acceptanceId: "acceptance-legacy-618",
+        auditEventId: "audit-legacy-618",
+        createdAt: 1000,
+      });
+      insertLegacyRegistryAttempt(sql, {
+        operationId: "op-v15-legacy-618",
+        tenantId: "tenant-v15-618-shape",
+        permitId: "permit-legacy-618",
+        permitJti: "jti-legacy-618",
+        requestDigest: "c".repeat(64),
+        signingKeyId: "key-legacy",
+        issuedAt: 1000,
+        expiresAt: 2000,
+        createdAt: 1000,
+      });
+      insertLegacyRegistryOutbox(sql, {
+        outboxId: "outbox-legacy-618",
+        operationId: "op-v15-legacy-618",
+        tenantId: "tenant-v15-618-shape",
+        claimRequestId: "claim-request-legacy-618",
+      });
       sql.exec(
         "INSERT INTO tenant_directory_registry_operation_claim_events(" +
         "claim_event_id, outbox_id, operation_id, attempt_number, tenant_id, environment, request_digest, " +
@@ -345,7 +396,7 @@ describe("TenantDirectory schema v15 reconciliation", () => {
 
     await runInDurableObject(stub, instance => instance.ensureSchema());
     const afterFirstBoot = await schemaState(stub);
-    expect(afterFirstBoot.version).toBe(17);
+    expect(afterFirstBoot.version).toBe(18);
     expect(afterFirstBoot.outboxColumns).toEqual(expect.arrayContaining([
       "claim_request_id",
       "claim_request_digest",
@@ -465,7 +516,7 @@ describe("TenantDirectory schema v15 reconciliation", () => {
       sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_admission_reservations_no_replace");
       sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_admission_reservations_outbox_fence");
       sql.exec("DROP TABLE IF EXISTS tenant_directory_registry_admission_reservations");
-      sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version=17");
+      sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version IN (17, 18)");
       // This hybrid combines PR #618's persisted principal with PR #631's
       // outbox digest/JTI, but has no append-only event table. It matches
       // neither audited v14 contract and must fail closed before DDL.
@@ -474,7 +525,7 @@ describe("TenantDirectory schema v15 reconciliation", () => {
       sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_claim_migration_quarantine_no_replace");
       sql.exec("DROP TABLE tenant_directory_registry_claim_migration_quarantine");
       sql.exec("DROP TABLE tenant_directory_registry_operation_claim_events");
-      sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version IN (15, 16, 17)");
+      sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version IN (15, 16, 17, 18)");
     });
 
     const before = await schemaState(stub);
@@ -509,7 +560,7 @@ describe("TenantDirectory schema v15 reconciliation", () => {
       sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_admission_reservations_no_replace");
       sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_admission_reservations_outbox_fence");
       sql.exec("DROP TABLE IF EXISTS tenant_directory_registry_admission_reservations");
-      sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version=17");
+      sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version IN (17, 18)");
       // Reconstruct the materially different PR #631 v14 schema contract:
       // request digest and assertion JTI exist on the outbox, while the
       // principal column and dedicated append-only claim-event table do not.
@@ -526,7 +577,7 @@ describe("TenantDirectory schema v15 reconciliation", () => {
       sql.exec("DROP INDEX IF EXISTS tenant_directory_registry_outbox_claim_jti_unique");
       sql.exec("DROP TABLE tenant_directory_registry_operation_claim_events");
       sql.exec("ALTER TABLE tenant_directory_registry_operation_outbox DROP COLUMN claim_principal");
-      sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version IN (15, 16, 17)");
+      sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version IN (15, 16, 17, 18)");
       sql.exec(
         "CREATE UNIQUE INDEX tenant_directory_registry_outbox_claim_request_unique " +
         "ON tenant_directory_registry_operation_outbox(tenant_id, claim_request_id) WHERE claim_request_id IS NOT NULL",
@@ -713,7 +764,7 @@ describe("TenantDirectory schema v15 reconciliation", () => {
     });
     await runInDurableObject(stub, instance => instance.ensureSchema());
     const normalized = await schemaState(stub);
-    expect(normalized.version).toBe(17);
+    expect(normalized.version).toBe(18);
     expect(normalized.outboxColumns).toEqual(expect.arrayContaining([
       "claim_request_id",
       "claim_request_digest",

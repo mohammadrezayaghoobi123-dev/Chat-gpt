@@ -39,9 +39,9 @@ Live metadata at the observation point:
 | #712 | `78b6f422e021cc58018c2f67bdc09301afaa873b` | `18e9ba9bbe85d06939c9a1c811738ed2545e5c25` | OPEN / DRAFT |
 | #713 | stale base snapshot `e453ea8b...` | `4a7efe6a1edaf57f24fe276261df19330a15fa72` | CLOSED / NOT MERGED |
 | #714 | `bc41f06e6fef4a919e705b734ed89c3004b6a887` | `phase03/task-executor-verifier-architecture-resynced-20261217` | CLOSED / NOT MERGED |
-| #715 | `18e9ba9bbe85d06939c9a1c811738ed2545e5c25` | `phase03/integrated-phase02-plus-evidence-docs-20261217` | OPEN / DRAFT |
+| #715 | `bcb107cea6ae8ef0d93543b26c76948e440874d8` | `phase03/integrated-phase02-plus-evidence-docs-20261217` | OPEN / DRAFT |
 
-PR #712 is a true descendant of #711: compare reports 18 commits ahead / 0 behind, with exactly six #712 paths changed relative to #711. Its exact-head CI and Full History Secret Scan succeeded; staging smoke remains skipped. PR #715 is based directly on that exact #712 HEAD and copies the 12 remaining Phase 03 documents from #709 plus the refreshed topology and architecture documents from #714, for 14 documentation files total. The #603/#683 runtime branches are deliberately not included because their 14 shared paths still require semantic composition and combined CI. PR #709 and #714 are superseded by #715; PR #713 is already closed. PR #710 remains redundant. No PR is merged.
+PR #712 is a true descendant of #711: compare reports 18 commits ahead / 0 behind, with exactly six #712 paths changed relative to #711. Its exact-head CI and Full History Secret Scan succeeded; staging smoke remains skipped. PR #715 is based directly on #712 HEAD and its own diff is documentation-only: exactly 15 files under `docs/phase-03/`, 47 commits ahead / 0 behind, 2,155 additions and zero deletions. Importantly, the inherited code in #712's ancestry includes the PR #683 Scheduler → Directory Signer → Admission Signer → Ledger Task Admission/Registry integration through #693 → #706 → #708 → #711 → #712. This runtime code is part of the PR #715 base, not a change introduced by PR #715 itself. PR #603 is not included; PR #705's 41-path #603/#683 reconciliation is incomplete and must not be described as a completed merge/composition. PR #709 and #714 are superseded by #715; PR #713 is closed. PR #710 remains redundant. No PR is merged.
 ## 2. Exact-SHA evidence snapshots
 
 ### PR #711 — Owner cancellation Registry guard
@@ -67,10 +67,11 @@ PR #712 is a true descendant of #711: compare reports 18 commits ahead / 0 behin
 ### PR #715 — Phase 02 code stack + Phase 03 evidence documentation
 
 - Exact parent: PR #712 HEAD `18e9ba9bbe85d06939c9a1c811738ed2545e5c25`, which is itself a descendant of PR #711 HEAD `78b6f422e021cc58018c2f67bdc09301afaa873b`.
-- Head branch: `phase03/integrated-phase02-plus-evidence-docs-20261217`; it contains 14 documentation files only: 12 Phase 03 source documents from #709, plus the refreshed topology record and Task Executor/Independent Verifier architecture from #714.
+- Current exact HEAD: `bcb107cea6ae8ef0d93543b26c76948e440874d8`; exact parent remains #712 HEAD `18e9ba9bbe85d06939c9a1c811738ed2545e5c25`; compare: 47 ahead / 0 behind.
+- Head branch: `phase03/integrated-phase02-plus-evidence-docs-20261217`; its own diff contains exactly 15 documentation files under `docs/phase-03/` (2,155 additions, 0 deletions). The inherited #712 base contains the #683 Task Admission/Registry runtime chain; no runtime source is changed by #715's own diff.
 - The architecture document's historical source baseline is PR #709 HEAD `bc41f06e6fef4a919e705b734ed89c3004b6a887`; its consolidated parent is PR #712 HEAD `18e9ba9bbe85d06939c9a1c811738ed2545e5c25`. It contains 517 content lines, 7 JSON examples, and all four original review findings corrected; the consolidated parent and historical source baseline are explicitly distinguished.
-- No runtime code, schema, migration, credentials, Worker bindings, provider provisioning, or effect-verifier implementation is included.
-- Exact PR head and scan evidence are pending after branch construction. This PR is an integration candidate only; it does not qualify Phase 03 or authorize Phase 04.
+- No runtime code, schema, migration, credentials, Worker bindings, provider provisioning, or effect-verifier implementation is changed by the PR #715 diff. The inherited #712 code remains source/test qualified only; staging post-deploy smoke is skipped.
+- Full History Secret Scan run `49932748905` succeeded on prior docs-only HEAD `dce8a52f39bb1977156131ff7a39b590c4415420`; it does not cover current HEAD `bcb107cea6ae8ef0d93543b26c76948e440874d8`. No workflow run is currently associated with the current exact HEAD, so no exact-head scan PASS is claimed. PR #715 remains an integration candidate only; it does not qualify Phase 03 or authorize Phase 04.
 
 ### PR #710 — Redundant terminalization branch
 

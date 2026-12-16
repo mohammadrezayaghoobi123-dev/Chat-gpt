@@ -3321,11 +3321,16 @@ export class TenantDirectory extends DurableObject {
         // status does not rewrite the reservation-time trust decision.
         const currentStatus = JSON.parse(this.env?.TENANT_DIRECTORY_REGISTRY_ADMISSION_RESERVATION_KEY_STATUS ?? "{}");
         const currentKeyStatus = currentStatus?.[row.reservation_key_id];
+        const currentKeyStatusValid = currentKeyStatus === undefined ||
+          (currentKeyStatus && typeof currentKeyStatus === "object" && !Array.isArray(currentKeyStatus) &&
+            (currentKeyStatus.status === "active" ||
+              (currentKeyStatus.status === "verify_only" &&
+                Object.keys(currentKeyStatus).length === 2 &&
+                Number.isSafeInteger(currentKeyStatus.verifyOnlyUntil) &&
+                currentKeyStatus.verifyOnlyUntil > 0 &&
+                Number(row.reserved_at) <= currentKeyStatus.verifyOnlyUntil)));
         if (!currentStatus || typeof currentStatus !== "object" || Array.isArray(currentStatus) ||
-            (currentKeyStatus !== undefined &&
-              (!currentKeyStatus || typeof currentKeyStatus !== "object" ||
-               !["active", "revoked"].includes(currentKeyStatus.status))) ||
-            currentKeyStatus?.status === "revoked") {
+            !currentKeyStatusValid || currentKeyStatus?.status === "revoked") {
           throw new TypeError("Reservation signing key is currently revoked or key status is malformed.");
         }
         publicKeys = { [snapshot.keyId]: snapshot.publicJwk };

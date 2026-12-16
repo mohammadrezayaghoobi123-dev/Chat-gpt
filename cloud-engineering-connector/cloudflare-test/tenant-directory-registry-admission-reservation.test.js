@@ -467,6 +467,50 @@ describe("TenantDirectory Registry admission reservation", () => {
     });
   });
 
+  it("rejects private JWK material injected into a stored historical snapshot", async () => {
+    const tenantId = "tenant-registry-admission-snapshot-private-read";
+    const { stub, privateJwk } = await prepareDirectory(tenantId);
+    const claim = await prepareClaim(stub, tenantId);
+    const assertion = await makeReservationAssertion(privateJwk, claim);
+    await reserve(stub, assertion, claim);
+
+    const tamperedDigest = await runInDurableObject(stub, async instance => {
+      const sql = instance.ctx.storage.sql;
+      const row = sql.exec(
+        "SELECT reservation_key_snapshot FROM tenant_directory_registry_admission_reservations WHERE admission_id=?",
+        "admission-reservation-001",
+      ).one();
+      const snapshot = JSON.parse(row.reservation_key_snapshot);
+      snapshot.publicJwk.d = "AA";
+      const digest = await sha256Canonical(snapshot);
+      const noUpdateGuardSql = sql.exec(
+        "SELECT sql FROM sqlite_master WHERE type='trigger' AND name=?",
+        "tenant_directory_registry_admission_reservations_no_update",
+      ).one().sql;
+      sql.exec("DROP TRIGGER tenant_directory_registry_admission_reservations_no_update");
+      try {
+        sql.exec(
+          "UPDATE tenant_directory_registry_admission_reservations SET reservation_key_snapshot=?, reservation_key_snapshot_digest=? WHERE admission_id=?",
+          JSON.stringify(snapshot), digest, "admission-reservation-001",
+        );
+      } finally {
+        sql.exec(noUpdateGuardSql);
+      }
+      return digest;
+    });
+
+    expect(tamperedDigest).toMatch(/^[a-f0-9]{64}$/);
+    const proof = await stub.getRegistryAdmissionReservation({
+      admissionId: "admission-reservation-001",
+      tenantId,
+    });
+    expect(proof).toMatchObject({
+      found: true,
+      valid: false,
+      reason: "DIRECTORY_REGISTRY_ADMISSION_ASSERTION_INVALID",
+    });
+  });
+
   it("marks the directory unhealthy when the v18 snapshot insert guard is weakened", async () => {
     const tenantId = "tenant-registry-admission-snapshot-guard-tamper";
     const { stub } = await prepareDirectory(tenantId);

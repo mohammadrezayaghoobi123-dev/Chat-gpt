@@ -342,8 +342,8 @@ describe("TenantDirectory Registry admission reservation", () => {
     expect(Number(outbox.lease_until)).toBeLessThanOrEqual(Date.now());
   });
 
-  it("keeps historical proof verifiable after the live key-status entry is removed", async () => {
-    const tenantId = "tenant-registry-admission-retired-key-status";
+  it("fails closed when the live key-status entry is removed before a reservation-time snapshot exists", async () => {
+    const tenantId = "tenant-registry-admission-missing-key-status";
     const { stub, privateJwk } = await prepareDirectory(tenantId);
     const claim = await prepareClaim(stub, tenantId);
     const assertion = await makeReservationAssertion(privateJwk, claim);
@@ -359,7 +359,11 @@ describe("TenantDirectory Registry admission reservation", () => {
         admissionId: "admission-reservation-001",
         tenantId,
       });
-      expect(proof).toMatchObject({ found: true, valid: true, reservationKeyId: keyId });
+      expect(proof).toMatchObject({
+        found: true,
+        valid: false,
+        reason: "DIRECTORY_REGISTRY_ADMISSION_RESERVATION_INVALID",
+      });
     } finally {
       await runInDurableObject(stub, instance => {
         instance.env.TENANT_DIRECTORY_REGISTRY_ADMISSION_RESERVATION_KEY_STATUS = originalStatus;

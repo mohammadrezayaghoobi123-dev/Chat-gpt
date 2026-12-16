@@ -59,7 +59,7 @@ PR #712 is a true descendant of #711: compare reports 18 commits ahead / 0 behin
 - Current HEAD at this topology snapshot: `bc41f06e6fef4a919e705b734ed89c3004b6a887`; exact base is PR #708 HEAD `3118b67d325a53ed6beffa014c361ec7c3faa884`.
 - Net delta: 13 documentation files only; no runtime, schema, migration, key, credential, Worker binding, or deployment changes.
 - Full History Secret Scan run `49915070970`: SUCCESS on the previous exact HEAD `0262d34e62cccf18a3e244c3ccb583e1a790a50f`.
-- Current HEAD `bc41f06...` Full History Secret Scan run `49916124973`: IN PROGRESS; SonarCloud Quality Gate passed (comment `7787249883`).
+- Current HEAD `bc41f06...` Full History Secret Scan run `49916124973`: SUCCESS; SonarCloud Quality Gate passed (comment `7787249883`).
 - Five review threads are resolved. No runtime or deployment verification is claimed.
 - PR #709 is a documentation source branch superseded by consolidated PR #715; it does not contain the #711/#712 code changes.
 
@@ -68,7 +68,7 @@ PR #712 is a true descendant of #711: compare reports 18 commits ahead / 0 behin
 
 - Exact parent: PR #712 HEAD `18e9ba9bbe85d06939c9a1c811738ed2545e5c25`, which is itself a descendant of PR #711 HEAD `78b6f422e021cc58018c2f67bdc09301afaa873b`.
 - Head branch: `phase03/integrated-phase02-plus-evidence-docs-20261217`; it contains 14 documentation files only: 12 Phase 03 source documents from #709, plus the refreshed topology record and Task Executor/Independent Verifier architecture from #714.
-- The architecture document's historical source baseline is PR #709 HEAD `bc41f06e6fef4a919e705b734ed89c3004b6a887`; its consolidated parent is PR #712 HEAD `18e9ba9bbe85d06939c9a1c811738ed2545e5c25`. It contains 513 content lines, 7 JSON examples, and all four original review findings corrected.
+- The architecture document's historical source baseline is PR #709 HEAD `bc41f06e6fef4a919e705b734ed89c3004b6a887`; its consolidated parent is PR #712 HEAD `18e9ba9bbe85d06939c9a1c811738ed2545e5c25`. It contains 518 content lines, 7 JSON examples, and all four original review findings corrected; the consolidated parent and historical source baseline are explicitly distinguished.
 - No runtime code, schema, migration, credentials, Worker bindings, provider provisioning, or effect-verifier implementation is included.
 - Exact PR head and scan evidence are pending after branch construction. This PR is an integration candidate only; it does not qualify Phase 03 or authorize Phase 04.
 

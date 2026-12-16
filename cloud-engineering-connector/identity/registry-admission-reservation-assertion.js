@@ -131,9 +131,6 @@ async function verifyRegistryAdmissionReservationAssertionWithPolicy(
     const activeStatus = Boolean(
       status && status.status === "active" && Object.keys(status).length === 1,
     );
-    const historicalStatusMissingAfterReservation = Boolean(
-      allowHistoricalVerifyOnly && status === undefined,
-    );
     const historicalVerifyOnlyStatus = Boolean(
       allowHistoricalVerifyOnly &&
       status && status.status === "verify_only" &&
@@ -144,11 +141,10 @@ async function verifyRegistryAdmissionReservationAssertionWithPolicy(
       claims.iat * 1000 <= status.verifyOnlyUntil &&
       nowMs <= status.verifyOnlyUntil
     );
-    // A reservation can only be inserted after the active-key verifier succeeds,
-    // and the reservation row is append-only. Later removal of a retired key's
-    // status entry must not rewrite that historical decision. Explicit revocation
-    // remains fail-closed; a missing entry is not treated as revocation.
-    if (!activeStatus && !historicalVerifyOnlyStatus && !historicalStatusMissingAfterReservation) {
+    // A missing live status entry is ambiguous: it may mean retirement, never-trusted,
+    // or operator deletion after compromise. Until a reservation-time key snapshot is
+    // persisted and verified, historical verification must fail closed on missing status.
+    if (!activeStatus && !historicalVerifyOnlyStatus) {
       throw reject();
     }
 

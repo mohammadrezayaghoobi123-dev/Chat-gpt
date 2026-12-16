@@ -87,3 +87,26 @@ Required next security action:
 - PR #709: OPEN / DRAFT / unmerged.
 - No code, schema, migration, key, secret, credential, Worker binding, Main/default branch, Staging, or Production change was made.
 - No merge, deployment, terminal ACK, Terminal Receipt, or Scope Lock release was performed.
+
+
+## Historical Gitleaks fingerprint triage — independently reproduced
+
+**Triage date:** 2026-12-16  
+**Historical finding:** commit `6cb32e784ead2c2e7604093a8490e4d2cede46c0`, path `security/validate_gitleaks_allowlists.py`, rule `generic-api-key`, line 458.  
+**Pinned rule source:** Gitleaks v8.30.1 source commit `83d9cd684c87d95d656c1458ef04895a7f1cbd8e`, `config/gitleaks.toml`, rule `generic-api-key`.
+
+The exact historical line is the assignment of `GENERIC_API_KEY_RULE_REGEX_SHA256`. Its value is a SHA-256 fingerprint of the public Gitleaks `generic-api-key` detection regular expression. It is not a service credential, bearer token, API key, or authentication secret.
+
+Independent reproduction performed without printing any credential-like matched material:
+
+1. Retrieved the four raw-string fragments used to construct the rule regex from the exact historical source commit.
+2. Concatenated the four fragments as UTF-8. The result is 245 bytes.
+3. Independently computed SHA-256 over those 245 bytes: `7495022a38032a23021a467d3489c2092ffc4d38de187712c81413ef3cdbf7fa`.
+4. Confirmed that the computed digest equals the historical `GENERIC_API_KEY_RULE_REGEX_SHA256` constant.
+5. Retrieved the pinned Gitleaks v8.30.1 `generic-api-key` rule and confirmed that its regex is the same concatenated expression.
+6. Applied that exact pinned rule expression to the historical line. It matches the line and captures the public rule-fingerprint digest as the candidate secret. The match is therefore a rule self-match caused by storing the rule's own public fingerprint in a variable whose name contains `API_KEY`.
+7. The exception is restricted to the exact full historical commit, exact file, exact line expression, and `generic-api-key` rule. It does not disable a rule globally, suppress a path, or cover a commit range.
+
+**Classification:** `PROVEN RULE SELF-MATCH / PUBLIC RULE FINGERPRINT / NOT A CREDENTIAL`.
+
+**Residual control:** The finding remains visible in the historical record. The exception is accepted only because the exact source line and rule fingerprint were independently reproduced. The allowlist-integrity validator binds the exception to the exact historical source line; exact-head CI evidence is recorded separately and must not be generalized to later SHAs.

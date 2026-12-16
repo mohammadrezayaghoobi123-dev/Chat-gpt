@@ -6,7 +6,7 @@
 
 ## 1. Exact live PR topology
 
-The live candidates now form a deliberate fan-out from the verified #708 baseline. PR #710 remains a redundant sibling branch; its two code/test blobs are identical to #708 and it is not included twice.
+The live candidates now form a controlled chain for the code-bearing safeguards: #708 → #711 → #712. PR #709 remains a documentation-only sibling of #708. PR #710 remains a redundant sibling of #706; its two code/test blobs are identical to #708 and it is not included twice.
 
 ```text
 PR #706 HEAD 1a5cd53eb6c68e8861ae6a81287f9becdd8e427d
@@ -29,9 +29,9 @@ Live metadata at the observation point:
 | #709 | `3118b67d325a53ed6beffa014c361ec7c3faa884` | `e453ea8bce6e27d2a198c919dca09a6dae67ff3a` | OPEN / DRAFT |
 | #710 | `1a5cd53eb6c68e8861ae6a81287f9becdd8e427d` | `25ed96739ba0af4f9f59dad9d65a0a7623b298dd` | OPEN / DRAFT |
 | #711 | `3118b67d325a53ed6beffa014c361ec7c3faa884` | `78b6f422e021cc58018c2f67bdc09301afaa873b` | OPEN / DRAFT |
-| #712 | `3118b67d325a53ed6beffa014c361ec7c3faa884` | `cc9026bd4ea12aa2d332f86f9fa8ae741372c5e2` | OPEN / DRAFT |
+| #712 | `78b6f422e021cc58018c2f67bdc09301afaa873b` | `cc9026bd4ea12aa2d332f86f9fa8ae741372c5e2` | OPEN / DRAFT |
 
-PR #709, #711 and #712 now share the exact #708 base. PR #710 remains a separate redundant sibling of #706; its two code/test files have exact blob-SHA equality with the corresponding #708 files. No PR is merged.
+PR #709 and #711 are direct children of #708. PR #712 is now retargeted to #711, creating the intended review order #708 → #711 → #712. The #711 and #712 heads share #708 as their merge base and have disjoint changed paths (2 versus 6); GitHub currently reports #712 mergeable. The PR #712 head is not a descendant of #711, so only GitHub's merge candidate can establish the combined tree. PR #710 remains a separate redundant sibling of #706; its two code/test files have exact blob-SHA equality with the corresponding #708 files. No PR is merged.
 
 ## 2. Exact-SHA evidence snapshots
 
@@ -65,12 +65,11 @@ PR #709, #711 and #712 now share the exact #708 base. PR #710 remains a separate
 
 ### PR #712 — Public-only reservation JWK database guard
 
-- Current HEAD: `cc9026bd4ea12aa2d332f86f9fa8ae741372c5e2`; exact base is PR #708 HEAD `3118b67d325a53ed6beffa014c361ec7c3faa884`.
-- A two-parent synchronization commit preserved the prior #712 branch and incorporated the complete #708 tree. Recursive tree verification found only the six #712 source/test paths differ from #708; no force-push or history rewrite.
+- Current HEAD: `cc9026bd4ea12aa2d332f86f9fa8ae741372c5e2`; current PR base is PR #711 HEAD `78b6f422e021cc58018c2f67bdc09301afaa873b`. The common merge base is PR #708 HEAD `3118b67d325a53ed6beffa014c361ec7c3faa884`.
+- PR #712 was retargeted from #708 to #711 without rewriting either branch. Compare metadata shows 17 commits ahead / 10 behind the #711 head with #708 as common merge base; the PR diff remains exactly six #712 paths. The #711 and #712 changed-path sets are disjoint (two Ledger paths versus six Directory/JWK paths). GitHub reports the PR mergeable, but the new combined merge candidate has not yet been validated.
 - Adds schema v19 and a SQLite-level public-only JWK constraint, direct-SQL negative coverage for private JWK material and empty `kid`, shared snapshot validation/trigger integrity helpers, and v19 migration fixture corrections.
-- Current-head PR CI run `49909705447`: SUCCESS; push CI run `49909697855`: SUCCESS.
-- Current-head Full History Secret Scan run `49909705429`: SUCCESS; all merge-resolution and fetched-ref/reachable-commit steps completed.
-- Current-head SonarCloud Quality Gate: PASSED (comment `7786439685`); automated review approved with no open findings (review history only).
+- Before retargeting the base, branch-head PR CI run `49909705447` and push CI run `49909697855` passed; Full History Secret Scan `49909705429` passed; SonarCloud Quality Gate passed (comment `7786439685`); automated review approved with no open findings. These checks cover the #712 head against its former #708 base, not the newly composed #711 + #712 merge candidate.
+- After retargeting, no workflow run or combined status was found for the reported merge commit `be70ffd1a2a773a3b8b465f5ebbc76917237f412`; exact combined-tree CI, full-history scan, and Sonar validation remain PENDING / UNKNOWN.
 - No staging deployment or runtime verification is claimed.
 
 ## 3. Cross-repository gate blocker

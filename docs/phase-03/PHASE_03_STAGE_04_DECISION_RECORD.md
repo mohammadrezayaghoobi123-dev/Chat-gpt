@@ -104,3 +104,46 @@ The live PR chain is:
 - PR #709 HEAD before this record update `eed57611a5b4401146961d84aaab854c424499b6`, based directly on #708
 
 PR #706's Ed25519 historical Registry reservation assertion binds admission and claim context, but proves reservation/admission linkage only. PR #708 explicitly documents that Ledger terminal state is reconstructed from internal records rather than a separately persisted signed terminal receipt; Directory operation receipt remains `terminal:false` with no source Ledger receipt digest; Directory Terminal ACK and independent Artifact Verifier remain unimplemented/unverified. This exact chain is consistent with the Stage 04 no-independent-effect-evidence conclusion.
+
+
+## Live chain reconciliation — 2026-12-16 18:xx UTC
+
+This addendum supersedes only the historical PR head/base and CI snapshots above. Earlier entries remain historical evidence and are not transferable to current SHAs.
+
+### Current stacked refs
+
+- PR #706 HEAD: `7950090dd04c71fb47465c8db648a8719c70f21f`.
+- PR #708 HEAD: `c6d5948bc61a51a2e8759f8983f69436c683d541`, based on current PR #706 HEAD.
+- PR #709 HEAD: `4b1356068ac49dbf0cd204c4dc51a638a0494db0`, based on PR #708 HEAD `c6d5948bc61a51a2e8759f8983f69436c683d541`.
+- PR #709 synchronization commit has parents, in order: previous PR #709 HEAD `a120c356d76bf1d9c537316433da3a0f05f6adc7`, then PR #708 HEAD `c6d5948bc61a51a2e8759f8983f69436c683d541`. This is a branch-only merge commit; no PR was merged into a protected/default branch.
+
+### Exact-head checks observed before the synchronization commit
+
+| PR / SHA | Check | Result |
+|---|---|---|
+| #706 `7950090...` | Cloud Engineering Connector CI | FAILURE at Run tests; npm audit passed; syntax/config step skipped |
+| #706 `7950090...` | Full History Secret Scan | SUCCESS |
+| #706 `7950090...` | Gitleaks Allowlist Integrity | SUCCESS |
+| #706 `7950090...` | SonarCloud Quality Gate | FAILURE: D Reliability Rating on New Code |
+| #708 `c6d5948...` | Cloud Engineering Connector CI | FAILURE at Run tests; npm audit passed; syntax/config step skipped |
+| #708 `c6d5948...` | Full History Secret Scan | SUCCESS |
+| #708 `c6d5948...` | SonarCloud Quality Gate | PASS (0 new issues reported) |
+| #709 `a120c35...` | Cloud Engineering Connector CI | FAILURE at Run tests; npm audit passed; syntax/config step skipped |
+| #709 `a120c35...` | Full History Secret Scan | SUCCESS |
+| #709 `a120c35...` | Gitleaks Allowlist Integrity | SUCCESS |
+| #709 `a120c35...` | SonarCloud Quality Gate | PASS (0 new issues reported) |
+
+Gitar's CI review summary for the old PR #709 head identified the legacy terminal-status regression: Registry Scope Lock was released without a distinct Directory Terminal ACK. The current PR #708 guard is now included in PR #709's synchronized tree. This is a candidate correction only; it is not yet validated by a new exact-head test run.
+
+### New synchronization HEAD
+
+At the time of this addendum, PR #709 HEAD `4b1356068ac49dbf0cd204c4dc51a638a0494db0` had Gitleaks and Gitar checks in progress. No Cloud Engineering Connector CI, Full History Secret Scan, or SonarCloud result had yet been observed for this exact SHA. Therefore exact-head validation remains PENDING / UNKNOWN, not PASS.
+
+### Safety and implementation disposition
+
+- PR #708's Registry resolver remains fail-closed with `DIRECTORY_TERMINAL_ACK_UNIMPLEMENTED` when only legacy terminal status exists.
+- The distinct Directory Terminal ACK producer/store/verifier and the independent external Task-effect witness remain unimplemented/unqualified.
+- No terminal receipt, ACK, Registry resolution, or Scope Lock release is authorized by this synchronization.
+- The current exact-head CI failure on PR #706 includes a SonarCloud reliability gate failure; no source-level cause is asserted without issue-level evidence.
+- No raw workflow logs were inspected.
+- No Main/default or Production branch, deployment, live migration, secret, signing key, or production configuration was modified.

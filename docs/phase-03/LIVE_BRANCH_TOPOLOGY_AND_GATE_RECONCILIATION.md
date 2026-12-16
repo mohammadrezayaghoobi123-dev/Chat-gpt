@@ -36,9 +36,9 @@ Live metadata at the observation point:
 | #711 | `3118b67d325a53ed6beffa014c361ec7c3faa884` | `78b6f422e021cc58018c2f67bdc09301afaa873b` | OPEN / DRAFT |
 | #712 | `78b6f422e021cc58018c2f67bdc09301afaa873b` | `18e9ba9bbe85d06939c9a1c811738ed2545e5c25` | OPEN / DRAFT |
 | #713 | stale base snapshot `e453ea8b...` | `4a7efe6a1edaf57f24fe276261df19330a15fa72` | CLOSED / NOT MERGED |
-| #714 | `bc41f06e6fef4a919e705b734ed89c3004b6a887` | `phase03/task-executor-verifier-architecture-resynced-20261217` | OPEN / DRAFT |
+| #714 | `bc41f06e6fef4a919e705b734ed89c3004b6a887` | `2e6157ae5801be1b4694d610841af0558f95561d` | OPEN / DRAFT |
 
-PR #712 is a true descendant of #711: compare reports 18 commits ahead / 0 behind, with exactly six #712 paths changed relative to #711. PR #709 is a sibling of #711/#712, not their parent. PR #714 was created directly from the current #709 HEAD and initially compared 1 ahead / 0 behind, with one architecture document added. PR #713 was closed only after the architecture document blob was verified identical to the new PR #714 copy. PR #710 remains a redundant sibling of #706; its two code/test files have exact blob-SHA equality with the corresponding #708 files. No PR is merged.
+PR #712 is a true descendant of #711: compare reports 18 commits ahead / 0 behind, with exactly six #712 paths changed relative to #711. PR #709 is a sibling of #711/#712, not their parent. PR #714 was created directly from the current #709 HEAD and initially compared 1 ahead / 0 behind. Its current diff contains two documentation files: the architecture reference and the updated topology/evidence record. PR #713 was closed only after the architecture document blob was verified identical to the new PR #714 copy. PR #710 remains a redundant sibling of #706; its two code/test files have exact blob-SHA equality with the corresponding #708 files. No PR is merged.
 ## 2. Exact-SHA evidence snapshots
 
 ### PR #711 — Owner cancellation Registry guard
@@ -56,7 +56,7 @@ PR #712 is a true descendant of #711: compare reports 18 commits ahead / 0 behin
 - Current HEAD at this topology snapshot: `bc41f06e6fef4a919e705b734ed89c3004b6a887`; exact base is PR #708 HEAD `3118b67d325a53ed6beffa014c361ec7c3faa884`.
 - Net delta: 13 documentation files only; no runtime, schema, migration, key, credential, Worker binding, or deployment changes.
 - Full History Secret Scan run `49915070970`: SUCCESS on the previous exact HEAD `0262d34e62cccf18a3e244c3ccb583e1a790a50f`.
-- The topology refresh commit `bc41f06...` triggered Full History Secret Scan run `49916124973`, PENDING at observation time.
+- Current HEAD `bc41f06...` Full History Secret Scan run `49916124973`: IN PROGRESS; SonarCloud Quality Gate passed (comment `7787249883`).
 - Five review threads are resolved. No runtime or deployment verification is claimed.
 - PR #709 remains a sibling of the #711 → #712 code-bearing chain and does not contain those two code changes.
 
@@ -64,9 +64,10 @@ PR #712 is a true descendant of #711: compare reports 18 commits ahead / 0 behin
 ### PR #714 — Task Executor / Independent Verifier architecture
 
 - Exact parent at branch creation: PR #709 HEAD `bc41f06e6fef4a919e705b734ed89c3004b6a887`; head branch: `phase03/task-executor-verifier-architecture-resynced-20261217`.
-- One architecture document is carried from the superseded PR #713 with the identical blob SHA. The architecture document contains 514 lines and 7 JSON examples, all parse-valid.
+- The architecture document is carried from superseded PR #713 with identical blob SHA `8f2cfea8fcee498bbe8a2e480ba9ef4d9140b731`; it contains 514 lines and 7 JSON examples, all parse-valid.
 - Four prior automated review findings were remediated: complete identity/policy binding, deterministic operation identity and conflict semantics, explicit UNKNOWN/DISPUTED reconciliation, and Gate F V01–V25. All four threads were resolved on PR #713 before supersession.
-- PR #714 was verified as exactly 1 commit ahead / 0 behind its parent at creation, with exactly one changed file. No runtime, schema, migration, credential, Worker binding, or provider integration is included.
+- The current PR #714 diff contains two documentation files: the architecture reference and the live topology/evidence record. No runtime, schema, migration, credential, Worker binding, or provider integration is included.
+- The architecture document's parent baseline is now bound to exact #709 HEAD `bc41f06...`; the envelope count is corrected to seven distinct schemas (the proposal and canonical manifest are separate envelopes).
 - Exact-head security scan and review are pending; no operational or architecture acceptance is claimed.
 
 ### PR #710 — Redundant terminalization branch
@@ -82,8 +83,8 @@ PR #712 is a true descendant of #711: compare reports 18 commits ahead / 0 behin
 - Current HEAD: `18e9ba9bbe85d06939c9a1c811738ed2545e5c25`; current PR base is PR #711 HEAD `78b6f422e021cc58018c2f67bdc09301afaa873b`.
 - PR #712 is a true descendant of PR #711: compare reports 18 commits ahead / 0 behind, with exactly six #712 paths changed relative to #711. The branch contains the complete #711 ancestry.
 - Adds schema v19 and a SQLite-level public-only JWK constraint, direct-SQL negative coverage for private JWK material and empty `kid`, shared snapshot validation/trigger integrity helpers, and v19 migration fixture corrections. The current trigger explicitly rejects empty `kid`; the direct-SQL regression exercises that case.
-- Current exact-head PR CI run `49915680238` and Full History Secret Scan run `49915680223` are IN_PROGRESS. No success is claimed until both complete on this SHA.
-- Prior exact-head CI on the former #712 HEAD does not transfer to the current synchronized HEAD.
+- Current exact-head PR CI run `49915680238`: SUCCESS; Full History Secret Scan run `49915680223`: SUCCESS; SonarCloud Quality Gate PASS (comment `7787198319`); Gitar review approved with no open findings (comment `7787183637`).
+- Staging post-deploy smoke is skipped; no deployment/runtime verification is claimed.
 - Automated review has no open threads. Staging post-deploy smoke is SKIPPED; no deployment/runtime verification is claimed.
 
 
@@ -94,6 +95,12 @@ The live workflow run `49878319171` in `mohammadrezayaghoobi123-dev/Master_Brain
 The safe workflow failure classification reports that `CROSS_REPO_READ_TOKEN` is missing or empty. The unit job passed, but pinned-repository checkout and subsequent conformance steps were skipped. The workflow therefore does not establish cross-repository conformance.
 
 No credential is requested in chat, placed in source, or exposed in logs. The gate remains BLOCKED until an authorized repository maintainer provisions the required least-privilege read-only access through the repository's secure secret settings and reruns the gate against a freshly fetched PR #52 HEAD. Do not weaken or bypass the gate.
+
+### Supplemental read-only source evidence — PR #52 manifest
+
+A direct GitHub Contents read-back was completed against the immutable pins in `contracts/cross_repository_sources.json`: **16/16 declared file blob IDs matched the manifest**. This includes the MBREG1 fixture pair, Hub contract/client/types, Backend API contract, Backend runtime/migration, and the three-repository TBFW vector/schema/source-manifest artifacts. Hub and Backend contract required markers were present (10/10 and 9/9). The current Hub PR #76 HEAD retains the exact pinned contract/client/types blob IDs.
+
+This is direct API-level file/blob verification only. It does not execute the repository's checkout-origin, workspace-path, manifest parser, or complete CI conformance workflow. The Cross-Repository Conformance Gate remains FAIL-CLOSED / NOT ESTABLISHED until its own exact-head workflow succeeds. Evidence comment: PR #52 comment `7787146384`.
 
 ## 4. Architectural blockers remain
 

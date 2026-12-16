@@ -474,15 +474,16 @@ describe("TenantDirectory Registry admission reservation", () => {
     const assertion = await makeReservationAssertion(privateJwk, claim);
     await reserve(stub, assertion, claim);
 
-    const tamperedDigest = await runInDurableObject(stub, async instance => {
+    const originalSnapshotJson = await runInDurableObject(stub, instance => instance.ctx.storage.sql.exec(
+      "SELECT reservation_key_snapshot FROM tenant_directory_registry_admission_reservations WHERE admission_id=?",
+      "admission-reservation-001",
+    ).one().reservation_key_snapshot);
+    const snapshot = JSON.parse(originalSnapshotJson);
+    snapshot.publicJwk.d = "AA";
+    const tamperedSnapshotJson = canonicalJson(snapshot);
+    const tamperedDigest = await sha256Canonical(snapshot);
+    await runInDurableObject(stub, instance => {
       const sql = instance.ctx.storage.sql;
-      const row = sql.exec(
-        "SELECT reservation_key_snapshot FROM tenant_directory_registry_admission_reservations WHERE admission_id=?",
-        "admission-reservation-001",
-      ).one();
-      const snapshot = JSON.parse(row.reservation_key_snapshot);
-      snapshot.publicJwk.d = "AA";
-      const digest = await sha256Canonical(snapshot);
       const noUpdateGuardSql = sql.exec(
         "SELECT sql FROM sqlite_master WHERE type='trigger' AND name=?",
         "tenant_directory_registry_admission_reservations_no_update",
@@ -491,12 +492,11 @@ describe("TenantDirectory Registry admission reservation", () => {
       try {
         sql.exec(
           "UPDATE tenant_directory_registry_admission_reservations SET reservation_key_snapshot=?, reservation_key_snapshot_digest=? WHERE admission_id=?",
-          JSON.stringify(snapshot), digest, "admission-reservation-001",
+          tamperedSnapshotJson, tamperedDigest, "admission-reservation-001",
         );
       } finally {
         sql.exec(noUpdateGuardSql);
       }
-      return digest;
     });
 
     expect(tamperedDigest).toMatch(/^[a-f0-9]{64}$/);

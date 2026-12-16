@@ -1,7 +1,7 @@
 # Phase 03 — Dedicated Task Executor and Independent Verifier Reference Architecture
 
 **Status:** DESIGN CANDIDATE — NOT IMPLEMENTED — NOT OPERATIONALLY QUALIFIED  
-**Parent baseline:** PR #709 HEAD `e453ea8bce6e27d2a198c919dca09a6dae67ff3a`  
+**Parent baseline:** PR #709 HEAD `bc41f06e6fef4a919e705b734ed89c3004b6a887`  
 **Scope:** Phase 03 architecture and verification contracts only.  
 **Safety:** No Main/default or Production changes; no merge, deployment, migration, secret, credential, Worker binding, Terminal Receipt, Directory ACK, Registry resolution, or Scope Lock release.
 
@@ -503,7 +503,7 @@ This design is accepted as a reference architecture only when reviewers can veri
 
 - Executor and Verifier have distinct responsibilities and prohibited powers.
 - All normative invariants I-01 through I-15 are represented in implementation contracts and tests.
-- All six contract envelopes are versioned and fully bound to Task/attempt/claim/policy identity.
+- All seven contract envelopes are versioned and fully bound to Task/attempt/claim/policy identity.
 - Each Task class identifies its own authoritative SoR; no generic success witness exists.
 - Independence is evidenced across all mandatory dimensions, or the boundary is explicitly marked unqualified.
 - V01–V25 have executable test plans and exact expected outcomes.

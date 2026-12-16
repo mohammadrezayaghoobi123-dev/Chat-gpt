@@ -204,7 +204,7 @@ This section is the current cross-repository snapshot. Older PR/commit SHAs and 
 
 | Repository | PR / exact HEAD | Current scope and result | Integration disposition |
 |---|---|---|---|
-| Master_Brain | #2 — `fa99a5e662d8c6d903296af4ee670beb4131df6a` | Backend release-gate candidate; inspected `infra/src/auth.js`, `infra/src/index.js`, and `infra/init.sql` still use one shared Bearer token and do not establish an authenticated end-user principal or tenant/project SQL isolation. | OPEN / DRAFT; multi-tenant authorization NOT ESTABLISHED. |
+| Master_Brain | #2 — `fa99a5e662d8c6d903296af4ee670beb4131df6a` | Backend release-gate candidate; inspected `infra/src/auth.js`, `infra/src/index.js`, and `infra/init.sql` still use one shared Bearer token and do not establish an authenticated end-user principal or tenant/project SQL isolation. Exact-head Runtime Build/Contract CI passes, but Production Readiness/Production Gate fail because the checklist parser reports 0 complete / 120 open requirements (run `47393252340`; `47393252570`). | OPEN / DRAFT; multi-tenant authorization NOT ESTABLISHED. |
 | Master_Brain | #17 — `75353a557e11e072ae5a6ed92863adb4cd1398a7` | Tenant authorization ADR, documentation only. TenantDirectory is accepted as the canonical membership/policy reference, but not production truth or an independent identity authority. Human/workload issuer, project permission model, DB isolation, revocation/key lifecycle remain unresolved. | OPEN / DRAFT; no runtime auth change. OpenClaw removed from this ADR scope. |
 | Master_Brain | #19 — `029cafd87d3f25e7dcfe06d076059fde7d48bb5a` | Security audit logging for authentication/rate-limit failures. Does not add principal provenance, tenant membership validation, or receiver-side tenant isolation. | OPEN / DRAFT; useful audit hardening, not tenant authorization. |
 | Master_Brain | #21 — `1e693fca2824b90e64d470b5190321a45710c058` | Backend API/data contract and source-drift checks. | OPEN / DRAFT; contract alignment does not prove auth enforcement. |
@@ -221,3 +221,6 @@ This section is the current cross-repository snapshot. Older PR/commit SHAs and 
 - **Cross-repository CI remains blocked:** direct connector reads do not repair the missing GitHub Actions `CROSS_REPO_READ_TOKEN` boundary. The token must be a repository-scoped read-only credential for the private Security Engine repository; no token value is included here.
 - **No OpenClaw dependency:** OpenClaw is excluded from Master Brain architecture and acceptance requirements unless explicitly reintroduced by the user.
 
+
+- The Backend PR #2 Production checklist is intentionally still a blocker: 0/120 requirements are complete at the inspected head. Do not mark requirements complete or weaken the gate to obtain a green status. The parser also flags a non-checklist "Response Format" line, which should be handled separately from the 120 real open tasks.
+- PR #19's exact-head CI succeeds, but its five-file change adds security audit metadata only; it does not change the shared-token principal model.

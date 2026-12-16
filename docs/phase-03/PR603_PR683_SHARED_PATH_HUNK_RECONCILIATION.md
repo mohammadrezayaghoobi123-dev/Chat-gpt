@@ -1,5 +1,7 @@
 # Phase 03 — PR #603 / PR #683 Shared-Path Hunk Reconciliation
 
+**SHA provenance:** Unless a SHA is explicitly listed as current in `LIVE_BRANCH_TOPOLOGY_AND_GATE_RECONCILIATION.md`, every PR/commit SHA in this document is a historical evidence snapshot captured on or before 2026-12-17. Do not treat it as a current branch tip or use it as a base-selection input.
+
 **Disposition:** PARTIALLY VERIFIED — all 14 direct shared paths inventoried at patch/hunk level; semantic integration is not approved.
 **Audit date:** 2026-12-17
 **PR #603 HEAD:** `8e1776aac0cf2fc9649f43b51614e304b355bfe2`

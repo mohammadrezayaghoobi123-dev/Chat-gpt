@@ -1,5 +1,7 @@
 # Phase 03 — Stage 04: Independent Evidence Provider Assessment
 
+**SHA provenance:** Unless a SHA is explicitly listed as current in `LIVE_BRANCH_TOPOLOGY_AND_GATE_RECONCILIATION.md`, every PR/commit SHA in this document is a historical evidence snapshot captured on or before 2026-12-17. Do not treat it as a current branch tip or use it as a base-selection input.
+
 **Disposition:** BLOCKED — no operationally qualified independent Task-effect evidence provider identified.
 **Chat-gpt source baseline:** `9a5255c1633ff5cb436b9dae2cb52cbd5039361f`
 **Cross-repository heads inspected:** Master_Brain #55 `396d545a1353417c2661b3af3cffb66dfce7cbd9`; Hub #76 `3bfbaff21089b09aa425736c17c3e37ad5b5610d`; Security Engine #30 `890af421d10d6ea9a3e3f466c2e3919caf1a9438`

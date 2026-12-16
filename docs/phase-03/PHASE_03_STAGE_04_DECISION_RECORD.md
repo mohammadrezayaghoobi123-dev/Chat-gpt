@@ -45,9 +45,11 @@ No effect-specific external system of record or operational read-only verifier w
 - Full History Secret Scan run `49821722793` completed SUCCESS on HEAD `9a5255c1633ff5cb436b9dae2cb52cbd5039361f`.
 - Full History Secret Scan run `49822785259` completed SUCCESS on HEAD `a255bc08860769f005c608b82a9752c9598bcf6b`.
 - Gitleaks Allowlist Integrity run `49822785250` completed SUCCESS on HEAD `a255bc08860769f005c608b82a9752c9598bcf6b`.
-- Historical Gitleaks finding triage is now independently reproduced and recorded in `EXACT_HEAD_RECONCILIATION_AND_SECURITY_FOLLOWUP.md`: the 245-byte pinned `generic-api-key` regex has SHA-256 `7495022a38032a23021a467d3489c2092ffc4d38de187712c81413ef3cdbf7fa`, equal to the historical public rule-fingerprint constant; the pinned regex matches the historical line and captures that digest. Classification: PROVEN RULE SELF-MATCH / PUBLIC RULE FINGERPRINT / NOT A CREDENTIAL.
-- The Gitar inline security thread has been replied to with the reproduction and exact run/HEAD mapping, but the thread remains OPEN pending a new reviewer disposition. Its earlier quality comment about run-ID ambiguity referred to a prior document revision; the run IDs are now explicitly mapped to their actual HEADs above.
-- The latest PR HEAD `8af70451e7c2abe17dd1a486e294db5591b7596a` has documentation-only commits after the last observed full-history and allowlist-integrity runs. No exact-current-HEAD CI pass is claimed. No raw workflow logs were inspected.
+- Gitleaks Allowlist Integrity run `49823983568` completed SUCCESS on HEAD `eed57611a5b4401146961d84aaab854c424499b6`.
+- Full History Secret Scan run `49823983634` was started on HEAD `eed57611a5b4401146961d84aaab854c424499b6` but was later CANCELLED before the full-history reachable-ref scan completed; its cancellation is not a PASS or FAIL result.
+- Historical Gitleaks finding triage is independently reproduced and recorded in `EXACT_HEAD_RECONCILIATION_AND_SECURITY_FOLLOWUP.md`: the 245-byte pinned `generic-api-key` regex has SHA-256 `7495022a38032a23021a467d3489c2092ffc4d38de187712c81413ef3cdbf7fa`, equal to the historical public rule-fingerprint constant; the pinned regex matches the historical line and captures that digest. Classification: PROVEN RULE SELF-MATCH / PUBLIC RULE FINGERPRINT / NOT A CREDENTIAL.
+- The Gitar inline security thread has been replied to with the reproduction and exact run/HEAD mapping, but remains OPEN pending a fresh reviewer disposition. No raw workflow logs were inspected.
+- Current PR HEAD before this update is `e85f4d3939d6ed409134029312f707ee10a0308b`. It contains documentation-only commits after the last observed full-history scan; no exact-current-HEAD full-history PASS is claimed.
 - SonarQube Cloud reported Quality Gate PASS on an earlier PR analysis, with zero new issues and zero new security hotspots. This is not proof of operational Task-effect independence.
 
 ## Stage gates

@@ -67,13 +67,30 @@ async function ownerCommandRequest({ command, keySet, now, deliveryId, commentId
 
 async function runOwnerCommandScenario(instance, {
   task, taskAlreadyInserted = false, inputHash = "a".repeat(64),
-  lease = null, registryClaim = null, outbox = null,
+  lease = null, registryClaim = null, admissionReceipt = null, outbox = null,
   command, keySet, now, deliveryId, commentId, issueNumber,
 }) {
   configureOwnerCommandEnvironment(instance, keySet);
   const sql = instance.ctx.storage.sql;
   if (!taskAlreadyInserted) insertScheduledTask(sql, task, now, inputHash);
   if (lease) insertExecutionLease(sql, task, lease.workerId, lease.leaseUntil, now);
+  if (admissionReceipt) {
+    sql.exec(
+      "INSERT INTO orchestrator_task_admission_receipts (" +
+      "admission_id, jti, task_id, tenant_id, project_id, principal_id, action, resource_digest, " +
+      "task_digest, idempotency_key_digest, input_hash, membership_id, membership_version, " +
+      "policy_scope_epoch, policy_rule_version, policy_rule_resource_digest, policy_decision_id, " +
+      "issued_at, expires_at, key_id, grant_digest, registry_linkage_digest, created_at" +
+      ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      "admission-" + task.taskId, "admission-jti-" + task.taskId,
+      task.taskId, task.tenantId, task.projectId, "principal-" + task.taskId,
+      "task_submit", "", "a".repeat(64), "b".repeat(64), "c".repeat(64),
+      "membership-" + task.taskId, 1, 0, 1, "policy-resource-" + task.taskId,
+      "policy-decision-" + task.taskId, Math.floor(now / 1000),
+      Math.floor(now / 1000) + 3600, "test-key", "e".repeat(64),
+      admissionReceipt.registryLinkageDigest, now,
+    );
+  }
   if (registryClaim) {
     sql.exec(
       "INSERT INTO orchestrator_registry_claim_attempts (" +
@@ -251,6 +268,60 @@ describe("OrchestratorLedger tenant/project audit hash chains", () => {
         task.taskId,
       ).one()).toEqual({
         worker_id: "registry-bound-worker",
+        lease_generation: 1,
+        lease_until: leaseUntil,
+      });
+      expect(sql.exec(
+        "SELECT event_type FROM orchestrator_audit_events WHERE event_id=?",
+        "owner-rejected-" + command.eventId,
+      ).one().event_type).toBe("OWNER_COMMAND_REJECTED");
+    });
+  });
+
+  it("blocks owner cancellation when the immutable Admission Receipt carries a Registry linkage digest", async () => {
+    const ledger = ledgerFor("owner-cancel-admission-registry-linkage-" + crypto.randomUUID());
+    await runInDurableObject(ledger, async instance => {
+      const now = 1_800_000_000_000;
+      const keySet = JSON.stringify({ test: "8".repeat(64) });
+      const task = {
+        taskId: "owner-admission-registry-cancel-task",
+        tenantId: "tenant-owner-admission-registry-cancel",
+        projectId: "project-owner-admission-registry-cancel",
+      };
+      const leaseUntil = now + 60_000;
+      const command = {
+        eventId: "owner-admission-registry-cancel-event",
+        operation: "cancel",
+        reason: "approved cancellation",
+        taskId: task.taskId,
+      };
+      const linkageDigest = "f".repeat(64);
+      const { sql, result } = await runOwnerCommandScenario(instance, {
+        task, keySet, now,
+        lease: { workerId: "admission-registry-worker", leaseUntil },
+        admissionReceipt: { registryLinkageDigest: linkageDigest },
+        command, deliveryId: "owner-admission-registry-delivery-001",
+        commentId: "987654324", issueNumber: 20,
+      });
+
+      expect(sql.exec(
+        "SELECT registry_linkage_digest FROM orchestrator_task_admission_receipts WHERE task_id=?",
+        task.taskId,
+      ).one().registry_linkage_digest).toBe(linkageDigest);
+      expect(result).toEqual({
+        applied: false,
+        conflict: true,
+        reason: "REGISTRY_TERMINALIZATION_NOT_READY",
+      });
+      expect(sql.exec(
+        "SELECT state, version FROM orchestrator_tasks WHERE task_id=?",
+        task.taskId,
+      ).one()).toEqual({ state: "SCHEDULED", version: 1 });
+      expect(sql.exec(
+        "SELECT worker_id, lease_generation, lease_until FROM orchestrator_execution_leases WHERE task_id=?",
+        task.taskId,
+      ).one()).toEqual({
+        worker_id: "admission-registry-worker",
         lease_generation: 1,
         lease_until: leaseUntil,
       });

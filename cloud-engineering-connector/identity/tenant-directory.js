@@ -1166,8 +1166,9 @@ function registryAdmissionReservationSnapshotGuardStatement() {
     "json_extract(NEW.reservation_key_snapshot,'$.publicJwk.alg') IS NOT 'EdDSA') OR " +
     "(json_type(NEW.reservation_key_snapshot,'$.publicJwk.use') IS NOT NULL AND " +
     "json_extract(NEW.reservation_key_snapshot,'$.publicJwk.use') IS NOT 'sig') OR " +
-    "(json_type(NEW.reservation_key_snapshot,'$.publicJwk.kid') IS NOT NULL AND " +
-    "json_type(NEW.reservation_key_snapshot,'$.publicJwk.kid') IS NOT 'text') OR " +
+    "(json_type(NEW.reservation_key_snapshot,'$.publicJwk.kid') IS NOT NULL AND (" +
+    "json_type(NEW.reservation_key_snapshot,'$.publicJwk.kid') IS NOT 'text' OR " +
+    "length(json_extract(NEW.reservation_key_snapshot,'$.publicJwk.kid'))=0)) OR " +
     "json_type(NEW.reservation_key_snapshot,'$.publicJwk.d') IS NOT NULL OR " +
     "json_type(NEW.reservation_key_snapshot,'$.publicJwk.p') IS NOT NULL OR " +
     "json_type(NEW.reservation_key_snapshot,'$.publicJwk.q') IS NOT NULL OR " +
@@ -1238,7 +1239,7 @@ function applyTenantDirectoryRegistrySchemaMigrationV19(ctx) {
   }
   ctx.storage.transactionSync(() => {
     const rows = sql.exec(
-      "SELECT admission_id, reservation_key_snapshot, reservation_key_snapshot_digest " +
+      "SELECT admission_id, tenant_id, reservation_key_id, reserved_at, reservation_key_snapshot, reservation_key_snapshot_digest " +
       "FROM tenant_directory_registry_admission_reservations ORDER BY admission_id",
     ).toArray();
     for (const row of rows) {
@@ -1256,8 +1257,13 @@ function applyTenantDirectoryRegistrySchemaMigrationV19(ctx) {
       }
       if (!snapshot || typeof snapshot !== "object" || Array.isArray(snapshot) ||
           canonicalJson(snapshot) !== row.reservation_key_snapshot ||
+          Object.keys(snapshot).sort(compareCodeUnits).join(",") !==
+            ["admissionId", "keyId", "publicJwk", "reservedAt", "statusAtReservation", "tenantId", "v"].sort(compareCodeUnits).join(",") ||
+          snapshot.v !== 1 || snapshot.tenantId !== row.tenant_id ||
+          snapshot.admissionId !== row.admission_id || snapshot.keyId !== row.reservation_key_id ||
+          snapshot.statusAtReservation !== "active" || snapshot.reservedAt !== Number(row.reserved_at) ||
           !registryAdmissionReservationPublicJwkValid(snapshot.publicJwk)) {
-        throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "Registry reservation snapshot contains an unsupported or private JWK during v19 migration.");
+        throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "Registry reservation snapshot contains an unsupported, mismatched, or private JWK during v19 migration.");
       }
     }
     sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_admission_reservations_snapshot_insert_guard");

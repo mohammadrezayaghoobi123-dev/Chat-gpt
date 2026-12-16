@@ -6941,9 +6941,15 @@ export class OrchestratorLedger extends DurableObject {
               taskId: command.taskId, tenantId: taskTenantId, projectId: taskProjectId,
             })
           : false;
+        const registryTerminalizationBound = command.operation === "cancel" &&
+          currentTask !== null &&
+          hasRegistryTerminalizationBinding(sql, {
+            taskId: command.taskId, tenantId: taskTenantId, projectId: taskProjectId,
+          });
         const conflictReason = !currentTask ? "TASK_NOT_FOUND"
           : !transitionAllowed ? "ILLEGAL_OWNER_TRANSITION"
           : command.operation === "release" && !taskHasAdmissionReceipt ? "TASK_ADMISSION_REQUIRED"
+          : registryTerminalizationBound ? "REGISTRY_TERMINALIZATION_NOT_READY"
           : null;
         const resultingTask = conflictReason ? null : {
           ...currentTask,
@@ -7040,6 +7046,11 @@ export class OrchestratorLedger extends DurableObject {
           ).toArray()[0] ?? null;
           if ((currentRow?.version ?? null) !== (taskRow?.version ?? null) ||
               (currentRow?.state ?? null) !== (taskRow?.state ?? null)) return { retry: true };
+          const currentRegistryTerminalizationBound = command.operation === "cancel" &&
+            hasRegistryTerminalizationBinding(sql, {
+              taskId: command.taskId, tenantId: taskTenantId, projectId: taskProjectId,
+            });
+          if (currentRegistryTerminalizationBound !== registryTerminalizationBound) return { retry: true };
           const claimedDelivery = sql.exec(
             "SELECT * FROM orchestrator_github_webhook_deliveries WHERE delivery_id = ?",
             context.deliveryId,

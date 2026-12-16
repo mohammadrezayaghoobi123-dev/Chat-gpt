@@ -47,12 +47,12 @@ PR #709, #711 and #712 now share the exact #708 base. PR #710 remains a separate
 
 ### PR #709 — Phase 03 documentation
 
-- Evidence snapshot SHA: `e453ea8bce6e27d2a198c919dca09a6dae67ff3a`; exact base is PR #708 HEAD `3118b67d325a53ed6beffa014c361ec7c3faa884`.
+- Evidence snapshot SHA: `d66245d0a5e9ca7e228cc374997d8e270bcf1dfa`; exact base is PR #708 HEAD `3118b67d325a53ed6beffa014c361ec7c3faa884`.
 - Net delta: 13 documentation files only; no runtime, schema, migration, key, credential, Worker binding, or deployment changes.
-- Full History Secret Scan run `49908173037`: SUCCESS on exact evidence snapshot; all merge-resolution and fetched-ref/reachable-commit steps completed.
-- SonarCloud Quality Gate: PASS (PR comment `7786236224`).
-- Automated review resolved all six documentation findings. This is review history, not independent verification evidence.
-- **Exact-head boundary:** this file update creates a new PR head; the scan and Sonar result above do not automatically cover that newer head. Code-bearing CI remains evidenced on the exact #708 base candidate, not re-run for this docs-only delta.
+- Full History Secret Scan run `49909881913`: SUCCESS on exact evidence snapshot; all merge-resolution and fetched-ref/reachable-commit steps completed.
+- SonarCloud Quality Gate: PASS (PR comment `7786452723`).
+- Automated review resolved all six documentation findings (comment `7786463780`). This is review history, not independent verification evidence.
+- **Exact-head boundary:** this record reflects evidence at `d66245d...`; the next documentation edit creates a new PR head whose own scan and Sonar result must be fetched. Code-bearing CI remains evidenced on the exact #708 base candidate, not re-run for this docs-only delta.
 - Documentation review approval does not constitute architectural Phase 03 acceptance.
 
 ### PR #710 — Redundant terminalization branch
@@ -68,8 +68,9 @@ PR #709, #711 and #712 now share the exact #708 base. PR #710 remains a separate
 - Current HEAD: `cc9026bd4ea12aa2d332f86f9fa8ae741372c5e2`; exact base is PR #708 HEAD `3118b67d325a53ed6beffa014c361ec7c3faa884`.
 - A two-parent synchronization commit preserved the prior #712 branch and incorporated the complete #708 tree. Recursive tree verification found only the six #712 source/test paths differ from #708; no force-push or history rewrite.
 - Adds schema v19 and a SQLite-level public-only JWK constraint, direct-SQL negative coverage for private JWK material and empty `kid`, shared snapshot validation/trigger integrity helpers, and v19 migration fixture corrections.
-- Previous exact #712 candidate `d97bfc1...`: PR CI run `49909166668`, push CI run `49909159927`, and Full History Secret Scan run `49909166619` all SUCCESS; SonarCloud Quality Gate PASSED (comment `7786362361`).
-- Current-head push CI run `49909697855` and Full History Secret Scan run `49909705429` are IN PROGRESS; exact-head PR CI and SonarCloud results are pending.
+- Current-head PR CI run `49909705447`: SUCCESS; push CI run `49909697855`: SUCCESS.
+- Current-head Full History Secret Scan run `49909705429`: SUCCESS; all merge-resolution and fetched-ref/reachable-commit steps completed.
+- Current-head SonarCloud Quality Gate: PASSED (comment `7786439685`); automated review approved with no open findings (review history only).
 - No staging deployment or runtime verification is claimed.
 
 ## 3. Cross-repository gate blocker

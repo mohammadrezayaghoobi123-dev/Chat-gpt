@@ -283,6 +283,7 @@ describe("TenantDirectory Registry admission reservation", () => {
         "admission-reservation-001",
       ).one();
       const snapshot = JSON.parse(source.reservation_key_snapshot);
+      snapshot.admissionId = "admission-private-jwk-bypass";
       snapshot.publicJwk.d = "AA";
       const injectedSnapshot = canonicalJson(snapshot);
       try {

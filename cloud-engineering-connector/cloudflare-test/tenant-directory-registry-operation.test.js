@@ -793,11 +793,11 @@ describe("TenantDirectory Registry Outbox service-owned claim contract", () => {
       sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_admission_reservations_no_replace");
       sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_admission_reservations_outbox_fence");
       sql.exec("DROP TABLE IF EXISTS tenant_directory_registry_admission_reservations");
-      sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version IN (17, 18)");
+      sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version IN (17, 18, 19)");
       sql.exec("DROP TRIGGER tenant_directory_registry_operation_claim_events_insert_guard");
       sql.exec("DROP TRIGGER tenant_directory_registry_operation_claim_events_no_update");
       sql.exec("ALTER TABLE tenant_directory_registry_operation_claim_events DROP COLUMN provenance_status");
-      sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version IN (16, 18)");
+      sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version IN (16, 18, 19)");
       instance.ensureSchema();
     });
 
@@ -834,7 +834,7 @@ describe("TenantDirectory Registry Outbox service-owned claim contract", () => {
       sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_admission_reservations_no_replace");
       sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_admission_reservations_outbox_fence");
       sql.exec("DROP TABLE IF EXISTS tenant_directory_registry_admission_reservations");
-      sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version IN (17, 18)");
+      sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version IN (17, 18, 19)");
       const guardSql = sql.exec(
         "SELECT sql FROM sqlite_master WHERE type='trigger' " +
         "AND name='tenant_directory_registry_operation_claim_events_insert_guard'",
@@ -853,7 +853,7 @@ describe("TenantDirectory Registry Outbox service-owned claim contract", () => {
       sql.exec("ALTER TABLE tenant_directory_registry_operation_claim_events DROP COLUMN provenance_status");
       sql.exec(v15Guard);
       sql.exec(noUpdateSql);
-      sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version IN (16, 18)");
+      sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version IN (16, 18, 19)");
       sql.exec(
         "CREATE TRIGGER tenant_directory_test_block_v16_marker " +
         "BEFORE INSERT ON tenant_directory_schema_migrations WHEN NEW.version=16 " +

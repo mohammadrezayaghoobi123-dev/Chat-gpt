@@ -1,5 +1,7 @@
 # Master Brain — Phase 03 / Stage 04 Decision Record
 
+**SHA provenance:** Unless a SHA is explicitly listed as current in `LIVE_BRANCH_TOPOLOGY_AND_GATE_RECONCILIATION.md`, every PR/commit SHA in this document is a historical evidence snapshot captured on or before 2026-12-17. Do not treat it as a current branch tip or use it as a base-selection input.
+
 **Decision:** BLOCKED
 **Date:** 2026-12-16
 **Repository:** `mohammadrezayaghoobi123-dev/Chat-gpt`

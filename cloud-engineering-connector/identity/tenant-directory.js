@@ -3641,8 +3641,11 @@ export class TenantDirectory extends DurableObject {
     const registryOperationTables = TENANT_DIRECTORY_REGISTRY_TABLES;
     const registryOperationTriggers = TENANT_DIRECTORY_REGISTRY_TRIGGERS;
     const reservationSnapshotColumns = new Set(sql.exec("PRAGMA table_info(tenant_directory_registry_admission_reservations)").toArray().map(column => column.name));
-    const reservationSnapshotTrigger = sql.exec("SELECT 1 AS present FROM sqlite_master WHERE type='trigger' AND name='tenant_directory_registry_admission_reservations_snapshot_insert_guard'").toArray()[0];
-    const reservationSnapshotIntegrity = reservationSnapshotColumns.has("reservation_key_snapshot") && reservationSnapshotColumns.has("reservation_key_snapshot_digest") && Boolean(reservationSnapshotTrigger);
+    const reservationSnapshotTrigger = sql.exec("SELECT sql FROM sqlite_master WHERE type='trigger' AND name='tenant_directory_registry_admission_reservations_snapshot_insert_guard'").toArray()[0]?.sql;
+    const reservationSnapshotIntegrity = reservationSnapshotColumns.has("reservation_key_snapshot") &&
+      reservationSnapshotColumns.has("reservation_key_snapshot_digest") &&
+      normalizeRegistrySqlDefinition(reservationSnapshotTrigger) ===
+        normalizeRegistrySqlDefinition(registryAdmissionReservationSnapshotGuardStatement());
     const registryOperationStorageIntegrity =
       sql.exec("PRAGMA table_info(tenant_directory_registry_operation_outbox)").toArray().some(column => column.name === "claim_request_id") &&
       sql.exec("PRAGMA table_info(tenant_directory_registry_operation_outbox)").toArray().some(column => column.name === "claim_principal") &&

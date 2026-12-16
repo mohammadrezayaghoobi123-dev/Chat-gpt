@@ -440,11 +440,16 @@ describe("TenantDirectory Registry admission reservation", () => {
     await reserve(stub, assertion, claim);
     const tamper = await runInDurableObject(stub, instance => {
       const sql = instance.ctx.storage.sql;
+      const noUpdateGuardSql = sql.exec(
+        "SELECT sql FROM sqlite_master WHERE type='trigger' AND name=?",
+        "tenant_directory_registry_admission_reservations_no_update",
+      ).one().sql;
       sql.exec("DROP TRIGGER tenant_directory_registry_admission_reservations_no_update");
       sql.exec(
         "UPDATE tenant_directory_registry_admission_reservations SET reservation_key_snapshot_digest=? WHERE admission_id=?",
         "f".repeat(64), "admission-reservation-001",
       );
+      sql.exec(noUpdateGuardSql);
       return sql.exec(
         "SELECT reservation_key_snapshot_digest FROM tenant_directory_registry_admission_reservations WHERE admission_id=?",
         "admission-reservation-001",

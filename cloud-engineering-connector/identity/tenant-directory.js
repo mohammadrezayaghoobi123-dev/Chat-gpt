@@ -1135,6 +1135,19 @@ function registryAdmissionReservationPublicJwkValid(jwk) {
   return true;
 }
 
+function registryAdmissionReservationSnapshotValid(snapshot, serializedSnapshot, {
+  tenantId, admissionId, keyId, reservedAt,
+}) {
+  return Boolean(snapshot && typeof snapshot === "object" && !Array.isArray(snapshot) &&
+    canonicalJson(snapshot) === serializedSnapshot &&
+    Object.keys(snapshot).sort(compareCodeUnits).join(",") ===
+      "admissionId,keyId,publicJwk,reservedAt,statusAtReservation,tenantId,v" &&
+    snapshot.v === 1 && snapshot.tenantId === tenantId &&
+    snapshot.admissionId === admissionId && snapshot.keyId === keyId &&
+    snapshot.statusAtReservation === "active" && snapshot.reservedAt === Number(reservedAt) &&
+    registryAdmissionReservationPublicJwkValid(snapshot.publicJwk));
+}
+
 function registryAdmissionReservationSnapshotGuardStatement() {
   return (
     "CREATE TRIGGER tenant_directory_registry_admission_reservations_snapshot_insert_guard " +
@@ -1255,14 +1268,12 @@ function applyTenantDirectoryRegistrySchemaMigrationV19(ctx) {
       } catch {
         throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "Registry reservation snapshot JSON is malformed during v19 migration.");
       }
-      if (!snapshot || typeof snapshot !== "object" || Array.isArray(snapshot) ||
-          canonicalJson(snapshot) !== row.reservation_key_snapshot ||
-          Object.keys(snapshot).sort(compareCodeUnits).join(",") !==
-            ["admissionId", "keyId", "publicJwk", "reservedAt", "statusAtReservation", "tenantId", "v"].sort(compareCodeUnits).join(",") ||
-          snapshot.v !== 1 || snapshot.tenantId !== row.tenant_id ||
-          snapshot.admissionId !== row.admission_id || snapshot.keyId !== row.reservation_key_id ||
-          snapshot.statusAtReservation !== "active" || snapshot.reservedAt !== Number(row.reserved_at) ||
-          !registryAdmissionReservationPublicJwkValid(snapshot.publicJwk)) {
+      if (!registryAdmissionReservationSnapshotValid(snapshot, row.reservation_key_snapshot, {
+        tenantId: row.tenant_id,
+        admissionId: row.admission_id,
+        keyId: row.reservation_key_id,
+        reservedAt: row.reserved_at,
+      })) {
         throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "Registry reservation snapshot contains an unsupported, mismatched, or private JWK during v19 migration.");
       }
     }
@@ -3401,16 +3412,12 @@ export class TenantDirectory extends DurableObject {
           throw new TypeError("Reservation key snapshot pair is incomplete.");
         }
         const snapshot = JSON.parse(row.reservation_key_snapshot);
-        if (!snapshot || typeof snapshot !== "object" || Array.isArray(snapshot) ||
-            canonicalJson(snapshot) !== row.reservation_key_snapshot ||
-            Object.keys(snapshot).sort(compareCodeUnits).join(",") !==
-              ["admissionId", "keyId", "publicJwk", "reservedAt", "statusAtReservation", "tenantId", "v"].sort(compareCodeUnits).join(",") ||
-            snapshot.v !== 1 || snapshot.tenantId !== tenantId ||
-            snapshot.admissionId !== admissionId || snapshot.keyId !== row.reservation_key_id ||
-            snapshot.statusAtReservation !== "active" ||
-            snapshot.reservedAt !== Number(row.reserved_at) ||
-            !registryAdmissionReservationPublicJwkValid(snapshot.publicJwk) ||
-            await sha256Canonical(snapshot) !== row.reservation_key_snapshot_digest) {
+        if (!registryAdmissionReservationSnapshotValid(snapshot, row.reservation_key_snapshot, {
+          tenantId,
+          admissionId,
+          keyId: row.reservation_key_id,
+          reservedAt: row.reserved_at,
+        }) || await sha256Canonical(snapshot) !== row.reservation_key_snapshot_digest) {
           throw new TypeError("Reservation key snapshot integrity check failed.");
         }
         // A later explicit revocation remains authoritative. Missing or rotated live

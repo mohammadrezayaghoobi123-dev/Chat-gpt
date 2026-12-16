@@ -187,9 +187,41 @@ This envelope is an assertion by the Execution Plane. Its signature, if present,
 }
 ```
 
-The Artifact Authority must independently assign and return object/version identities. The Verifier retrieves the exact object version and recomputes size and digest from bytes. Object existence alone is not evidence that the Task's external effect occurred.
+The Executor's submitted manifest is only a proposal. The Artifact Authority must independently stream the uploaded bytes, compute size and digest, assign object/version identities, enforce retention and write a canonical manifest. The Verifier retrieves the exact object version and recomputes size and digest from bytes. Object existence alone is not evidence that the Task's external effect occurred.
 
-### 6.4 EffectEvidenceRecord
+### 6.4 ArtifactAuthorityReceipt
+
+```json
+{
+  "schema": "mb.artifact-authority-receipt.v1",
+  "authority_id": "artifact-authority-principal",
+  "tenant_id": "opaque-tenant-id",
+  "project_id": "opaque-project-id",
+  "task_id": "opaque-task-id",
+  "attempt_id": "opaque-attempt-id",
+  "claim_generation": 1,
+  "manifest_digest": "sha256:<64-lowercase-hex>",
+  "object_versions": [
+    {
+      "object_id": "opaque-object-id",
+      "version_id": "immutable-version-id",
+      "size_bytes": 0,
+      "digest": "sha256:<64-lowercase-hex>"
+    }
+  ],
+  "retention_mode": "immutable-versioned",
+  "created_at": "RFC3339-UTC",
+  "signature": {
+    "algorithm": "approved-algorithm",
+    "key_id": "artifact-authority-key-id",
+    "value": "detached-signature"
+  }
+}
+```
+
+The Authority receipt proves which immutable object versions it accepted and recorded; it does not prove that the external Task effect occurred. The Verifier must validate the Authority receipt, fetch each exact version independently, and recompute all byte-level digests. Authority signing material and delete/retention controls must not be available to the Executor.
+
+### 6.5 EffectEvidenceRecord
 
 ```json
 {
@@ -212,7 +244,7 @@ The Artifact Authority must independently assign and return object/version ident
 
 The adapter must document why the named source is authoritative for the effect, its consistency model, freshness window, replay behavior, and whether the source can be modified by the Executor principal.
 
-### 6.5 VerifierAttestation
+### 6.6 VerifierAttestation
 
 ```json
 {
@@ -257,13 +289,13 @@ CLAIMED -> EXECUTING
               v
        EVIDENCE_PENDING
               |
-       +------+-------+----------------+
-       |              |                |
-       v              v                v
-   VERIFIED        DISPUTED          UNKNOWN
-       |              |                |
-       v              +----> review / reconciliation
- TERMINAL-ELIGIBLE                  (no auto-success)
+       +---------+----------+----------+
+       |         |          |          |
+       v         v          v          v
+   VERIFIED  REJECTED   DISPUTED    UNKNOWN
+       |         |          |          |
+       v         |          +----> review / reconciliation
+ TERMINAL-ELIGIBLE         (no auto-success)
 ```
 
 Only `VERIFIED` can become terminal-eligible, and only after Ledger rechecks the current claim generation, deadline, attestation signature, policy allowlist, evidence freshness, and exact digest bindings. `REJECTED` is a negative determination; `DISPUTED` means authoritative observations conflict; `UNKNOWN` means the evidence is absent, stale, unavailable, incomplete, or non-authoritative.
@@ -333,6 +365,7 @@ The implementation must test the actual provider, storage and verifier boundary.
 | V22 | Provider read API is eventually consistent | Wait/reconcile within bounded window; no premature success |
 | V23 | Malicious artifact path or content type | Reject path traversal, unsafe parser, decompression bomb and content-policy violations |
 | V24 | Executor exceeds resource/network/time budget | Terminate safely; result UNKNOWN unless SoR proves final effect |
+| V25 | Authority receipt does not match stored object versions/bytes | Reject receipt; preserve UNKNOWN; no terminalization |
 
 A test passes only when the observed output and persisted evidence match the expected disposition. A test name or mocked response is not evidence of provider independence.
 
@@ -403,10 +436,10 @@ This design is accepted as a reference architecture only when reviewers can veri
 
 - Executor and Verifier have distinct responsibilities and prohibited powers.
 - All normative invariants I-01 through I-15 are represented in implementation contracts and tests.
-- All five contract envelopes are versioned and fully bound to Task/attempt/claim/policy identity.
+- All six contract envelopes are versioned and fully bound to Task/attempt/claim/policy identity.
 - Each Task class identifies its own authoritative SoR; no generic success witness exists.
 - Independence is evidenced across all mandatory dimensions, or the boundary is explicitly marked unqualified.
-- V01–V24 have executable test plans and exact expected outcomes.
+- V01–V25 have executable test plans and exact expected outcomes.
 - UNKNOWN/DISPUTED are preserved end-to-end.
 - No terminalization or Registry release path is enabled by this document.
 

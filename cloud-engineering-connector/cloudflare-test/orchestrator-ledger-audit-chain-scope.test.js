@@ -9,6 +9,29 @@ function ledgerFor(name) {
   return env.ORCHESTRATOR_LEDGER.get(env.ORCHESTRATOR_LEDGER.idFromName(name));
 }
 
+function configureOwnerCommandEnvironment(instance, keySet) {
+  instance.env.LEDGER_OWNER_ASSERTION_KEYS = keySet;
+  instance.env.GITHUB_WEBHOOK_OWNER_ID = "42";
+  instance.env.GITHUB_WEBHOOK_REPOSITORY_ID = "123";
+  instance.env.GITHUB_WEBHOOK_REPOSITORY = "org/repo";
+}
+
+function insertScheduledTask(sql, task, now, inputHash) {
+  sql.exec(
+    "INSERT INTO orchestrator_tasks (task_id, idempotency_key, input_hash, state, version, task_json, created_at, updated_at, tenant_id, project_id) VALUES (?, ?, ?, 'SCHEDULED', 1, ?, ?, ?, ?, ?)",
+    task.taskId, "idem-" + task.taskId, inputHash, JSON.stringify({
+      ...task, state: "SCHEDULED", version: 1, createdAt: now - 10, updatedAt: now - 10,
+    }), now - 10, now - 10, task.tenantId, task.projectId,
+  );
+}
+
+function insertExecutionLease(sql, task, workerId, leaseUntil, now) {
+  sql.exec(
+    "INSERT INTO orchestrator_execution_leases (task_id, worker_id, lease_generation, lease_until, updated_at, tenant_id, project_id) VALUES (?, ?, 1, ?, ?, ?, ?)",
+    task.taskId, workerId, leaseUntil, now, task.tenantId, task.projectId,
+  );
+}
+
 async function ownerCommandRequest({ command, keySet, now, deliveryId, commentId, issueNumber }) {
   const commandHashBytes = await crypto.subtle.digest(
     "SHA-256",
@@ -54,14 +77,7 @@ describe("OrchestratorLedger tenant/project audit hash chains", () => {
         { taskId: "audit-task-alpha", tenantId: "tenant-alpha", projectId: "project-red" },
         { taskId: "audit-task-beta", tenantId: "tenant-beta", projectId: "project-blue" },
       ];
-      for (const task of tasks) {
-        sql.exec(
-          "INSERT INTO orchestrator_tasks (task_id, idempotency_key, input_hash, state, version, task_json, created_at, updated_at, tenant_id, project_id) VALUES (?, ?, ?, 'SCHEDULED', 1, ?, ?, ?, ?, ?)",
-          task.taskId, "idem-" + task.taskId, "a".repeat(64), JSON.stringify({
-            ...task, state: "SCHEDULED", version: 1, createdAt: now - 10, updatedAt: now - 10,
-          }), now - 10, now - 10, task.tenantId, task.projectId,
-        );
-      }
+      for (const task of tasks) insertScheduledTask(sql, task, now, "a".repeat(64));
       sql.exec(
         "INSERT INTO orchestrator_audit_events (event_id, task_id, actor_id, actor_role, event_type, details_json, previous_hash, event_hash, created_at, tenant_id, project_id) VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?)",
         "audit-alpha-head", "audit-task-alpha", "worker-a", "agent", "TASK_NOTE",
@@ -113,23 +129,13 @@ describe("OrchestratorLedger tenant/project audit hash chains", () => {
     await runInDurableObject(ledger, async instance => {
       const now = 1_800_000_000_000;
       const keySet = JSON.stringify({ test: "4".repeat(64) });
-      instance.env.LEDGER_OWNER_ASSERTION_KEYS = keySet;
-      instance.env.GITHUB_WEBHOOK_OWNER_ID = "42";
-      instance.env.GITHUB_WEBHOOK_REPOSITORY_ID = "123";
-      instance.env.GITHUB_WEBHOOK_REPOSITORY = "org/repo";
+      configureOwnerCommandEnvironment(instance, keySet);
       const sql = instance.ctx.storage.sql;
       const tasks = [
         { taskId: "owner-audit-task-alpha", tenantId: "tenant-alpha", projectId: "project-red" },
         { taskId: "owner-audit-task-beta", tenantId: "tenant-beta", projectId: "project-blue" },
       ];
-      for (const task of tasks) {
-        sql.exec(
-          "INSERT INTO orchestrator_tasks (task_id, idempotency_key, input_hash, state, version, task_json, created_at, updated_at, tenant_id, project_id) VALUES (?, ?, ?, 'SCHEDULED', 1, ?, ?, ?, ?, ?)",
-          task.taskId, "idem-" + task.taskId, "d".repeat(64), JSON.stringify({
-            ...task, state: "SCHEDULED", version: 1, createdAt: now - 10, updatedAt: now - 10,
-          }), now - 10, now - 10, task.tenantId, task.projectId,
-        );
-      }
+      for (const task of tasks) insertScheduledTask(sql, task, now, "d".repeat(64));
       sql.exec(
         "INSERT INTO orchestrator_audit_events (event_id, task_id, actor_id, actor_role, event_type, details_json, previous_hash, event_hash, created_at, tenant_id, project_id) VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?)",
         "owner-audit-alpha-head", "owner-audit-task-alpha", "42", "owner", "OWNER_NOTE",
@@ -170,27 +176,16 @@ describe("OrchestratorLedger tenant/project audit hash chains", () => {
     await runInDurableObject(ledger, async instance => {
       const now = 1_800_000_000_000;
       const keySet = JSON.stringify({ test: "6".repeat(64) });
-      instance.env.LEDGER_OWNER_ASSERTION_KEYS = keySet;
-      instance.env.GITHUB_WEBHOOK_OWNER_ID = "42";
-      instance.env.GITHUB_WEBHOOK_REPOSITORY_ID = "123";
-      instance.env.GITHUB_WEBHOOK_REPOSITORY = "org/repo";
+      configureOwnerCommandEnvironment(instance, keySet);
       const sql = instance.ctx.storage.sql;
       const task = {
         taskId: "owner-registry-cancel-task",
         tenantId: "tenant-owner-registry-cancel",
         projectId: "project-owner-registry-cancel",
       };
-      sql.exec(
-        "INSERT INTO orchestrator_tasks (task_id, idempotency_key, input_hash, state, version, task_json, created_at, updated_at, tenant_id, project_id) VALUES (?, ?, ?, 'SCHEDULED', 1, ?, ?, ?, ?, ?)",
-        task.taskId, "idem-" + task.taskId, "a".repeat(64), JSON.stringify({
-          ...task, state: "SCHEDULED", version: 1, createdAt: now - 10, updatedAt: now - 10,
-        }), now - 10, now - 10, task.tenantId, task.projectId,
-      );
+      insertScheduledTask(sql, task, now, "a".repeat(64));
       const leaseUntil = now + 60_000;
-      sql.exec(
-        "INSERT INTO orchestrator_execution_leases (task_id, worker_id, lease_generation, lease_until, updated_at, tenant_id, project_id) VALUES (?, ?, 1, ?, ?, ?, ?)",
-        task.taskId, "registry-bound-worker", leaseUntil, now, task.tenantId, task.projectId,
-      );
+      insertExecutionLease(sql, task, "registry-bound-worker", leaseUntil, now);
       sql.exec(
         "INSERT INTO orchestrator_registry_claim_attempts (" +
         "claim_request_id, tenant_id, project_id, task_id, environment, operation_type, scheduler_namespace, " +
@@ -246,26 +241,15 @@ describe("OrchestratorLedger tenant/project audit hash chains", () => {
     await runInDurableObject(ledger, async instance => {
       const now = 1_800_000_000_000;
       const keySet = JSON.stringify({ test: "7".repeat(64) });
-      instance.env.LEDGER_OWNER_ASSERTION_KEYS = keySet;
-      instance.env.GITHUB_WEBHOOK_OWNER_ID = "42";
-      instance.env.GITHUB_WEBHOOK_REPOSITORY_ID = "123";
-      instance.env.GITHUB_WEBHOOK_REPOSITORY = "org/repo";
+      configureOwnerCommandEnvironment(instance, keySet);
       const sql = instance.ctx.storage.sql;
       const task = {
         taskId: "owner-unlinked-cancel-task",
         tenantId: "tenant-owner-unlinked-cancel",
         projectId: "project-owner-unlinked-cancel",
       };
-      sql.exec(
-        "INSERT INTO orchestrator_tasks (task_id, idempotency_key, input_hash, state, version, task_json, created_at, updated_at, tenant_id, project_id) VALUES (?, ?, ?, 'SCHEDULED', 1, ?, ?, ?, ?, ?)",
-        task.taskId, "idem-" + task.taskId, "b".repeat(64), JSON.stringify({
-          ...task, state: "SCHEDULED", version: 1, createdAt: now - 10, updatedAt: now - 10,
-        }), now - 10, now - 10, task.tenantId, task.projectId,
-      );
-      sql.exec(
-        "INSERT INTO orchestrator_execution_leases (task_id, worker_id, lease_generation, lease_until, updated_at, tenant_id, project_id) VALUES (?, ?, 1, ?, ?, ?, ?)",
-        task.taskId, "ordinary-worker", now + 60_000, now, task.tenantId, task.projectId,
-      );
+      insertScheduledTask(sql, task, now, "b".repeat(64));
+      insertExecutionLease(sql, task, "ordinary-worker", now + 60_000, now);
       sql.exec(
         "INSERT INTO orchestrator_outbox_events (event_id, idempotency_key, task_id, event_type, payload_json, status, attempts, lease_worker_id, lease_generation, lease_until, created_at, updated_at, tenant_id, project_id) VALUES (?, ?, ?, ?, ?, 'PENDING', 0, ?, 1, ?, ?, ?, ?, ?)",
         "owner-unlinked-outbox", "owner-unlinked-outbox-key", task.taskId,

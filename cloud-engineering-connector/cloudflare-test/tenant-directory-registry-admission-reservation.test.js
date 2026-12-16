@@ -383,10 +383,16 @@ describe("TenantDirectory Registry admission reservation", () => {
       valid: false,
       reason: "DIRECTORY_REGISTRY_ADMISSION_RESERVATION_NOT_FOUND",
     });
-    await expect(stub.getRegistryAdmissionReservation({
-      admissionId: "admission-does-not-exist",
-      tenantId: "tenant-registry-admission-other-namespace",
-    })).rejects.toMatchObject({ code: "TENANT_DIRECTORY_NAMESPACE_MISMATCH" });
+    let crossNamespaceError = null;
+    try {
+      await stub.getRegistryAdmissionReservation({
+        admissionId: "admission-does-not-exist",
+        tenantId: "tenant-registry-admission-other-namespace",
+      });
+    } catch (error) {
+      crossNamespaceError = error;
+    }
+    expect(crossNamespaceError).toMatchObject({ code: "TENANT_DIRECTORY_NAMESPACE_MISMATCH" });
 
     const claim = await prepareClaim(stub, tenantId);
     const assertion = await makeReservationAssertion(privateJwk, claim);

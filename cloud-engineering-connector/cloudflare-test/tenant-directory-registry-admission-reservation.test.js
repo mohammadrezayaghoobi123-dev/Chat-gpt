@@ -414,6 +414,26 @@ describe("TenantDirectory Registry admission reservation", () => {
     });
   });
 
+  it("marks the directory unhealthy when the v18 snapshot insert guard is weakened", async () => {
+    const tenantId = "tenant-registry-admission-snapshot-guard-tamper";
+    const { stub } = await prepareDirectory(tenantId);
+    const before = await runInDurableObject(stub, instance => instance.ping());
+    expect(before).toMatchObject({ ok: true, schemaVersion: 18 });
+
+    await runInDurableObject(stub, instance => {
+      const sql = instance.ctx.storage.sql;
+      sql.exec("DROP TRIGGER tenant_directory_registry_admission_reservations_snapshot_insert_guard");
+      sql.exec(
+        "CREATE TRIGGER tenant_directory_registry_admission_reservations_snapshot_insert_guard " +
+        "BEFORE INSERT ON tenant_directory_registry_admission_reservations " +
+        "BEGIN SELECT 1; END"
+      );
+    });
+
+    const after = await runInDurableObject(stub, instance => instance.ping());
+    expect(after.ok).toBe(false);
+  });
+
   it("rejects historical proof when the current key status is explicitly revoked", async () => {
     const tenantId = "tenant-registry-admission-snapshot-revoked";
     const { stub, privateJwk } = await prepareDirectory(tenantId);

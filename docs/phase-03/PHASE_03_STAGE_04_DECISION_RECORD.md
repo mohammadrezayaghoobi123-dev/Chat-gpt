@@ -106,7 +106,7 @@ The live PR chain is:
 PR #706's Ed25519 historical Registry reservation assertion binds admission and claim context, but proves reservation/admission linkage only. PR #708 explicitly documents that Ledger terminal state is reconstructed from internal records rather than a separately persisted signed terminal receipt; Directory operation receipt remains `terminal:false` with no source Ledger receipt digest; Directory Terminal ACK and independent Artifact Verifier remain unimplemented/unverified. This exact chain is consistent with the Stage 04 no-independent-effect-evidence conclusion.
 
 
-## Live chain reconciliation — 2026-12-16 18:xx UTC
+## Live chain reconciliation — 2026-12-16 (live refresh)
 
 This addendum supersedes only the historical PR head/base and CI snapshots above. Earlier entries remain historical evidence and are not transferable to current SHAs.
 

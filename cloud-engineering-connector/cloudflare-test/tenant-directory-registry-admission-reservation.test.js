@@ -150,6 +150,18 @@ async function reserve(stub, assertion, claim) {
   });
 }
 
+async function expectInvalidHistoricalReservationProof(stub, tenantId) {
+  const proof = await stub.getRegistryAdmissionReservation({
+    admissionId: "admission-reservation-001",
+    tenantId,
+  });
+  expect(proof).toMatchObject({
+    found: true,
+    valid: false,
+    reason: "DIRECTORY_REGISTRY_ADMISSION_ASSERTION_INVALID",
+  });
+}
+
 async function makeFollowUpClaimAssertion(claim, claimRequestId, leaseMs) {
   const nowMs = Date.now();
   return createAgentWorkerAssertion(workerKeys, workerKeyId, {
@@ -380,26 +392,28 @@ describe("TenantDirectory Registry admission reservation", () => {
     expect(count).toBe(0);
   });
 
-  it("rejects malformed current key status while verifying a historical snapshot", async () => {
-    const tenantId = "tenant-registry-admission-snapshot-malformed-status";
+  it.each([
+    {
+      description: "malformed",
+      tenantId: "tenant-registry-admission-snapshot-malformed-status",
+      status: "unknown",
+    },
+    {
+      description: "revoked",
+      tenantId: "tenant-registry-admission-snapshot-revoked",
+      status: "revoked",
+    },
+  ])("rejects historical proof with $description current key status", async ({ tenantId, status }) => {
     const { stub, privateJwk } = await prepareDirectory(tenantId);
     const claim = await prepareClaim(stub, tenantId);
     const assertion = await makeReservationAssertion(privateJwk, claim);
     await reserve(stub, assertion, claim);
     await runInDurableObject(stub, instance => {
       instance.env.TENANT_DIRECTORY_REGISTRY_ADMISSION_RESERVATION_KEY_STATUS = JSON.stringify({
-        [keyId]: { status: "unknown" },
+        [keyId]: { status },
       });
     });
-    const proof = await stub.getRegistryAdmissionReservation({
-      admissionId: "admission-reservation-001",
-      tenantId,
-    });
-    expect(proof).toMatchObject({
-      found: true,
-      valid: false,
-      reason: "DIRECTORY_REGISTRY_ADMISSION_ASSERTION_INVALID",
-    });
+    await expectInvalidHistoricalReservationProof(stub, tenantId);
   });
 
   it("continues verifying a new immutable proof after its live key-status entry is removed", async () => {
@@ -456,15 +470,7 @@ describe("TenantDirectory Registry admission reservation", () => {
       ).toArray()[0].reservation_key_snapshot_digest;
     });
     expect(tamper).toBe("f".repeat(64));
-    const proof = await stub.getRegistryAdmissionReservation({
-      admissionId: "admission-reservation-001",
-      tenantId,
-    });
-    expect(proof).toMatchObject({
-      found: true,
-      valid: false,
-      reason: "DIRECTORY_REGISTRY_ADMISSION_ASSERTION_INVALID",
-    });
+    await expectInvalidHistoricalReservationProof(stub, tenantId);
   });
 
   it("rejects private JWK material injected into a stored historical snapshot", async () => {
@@ -529,28 +535,6 @@ describe("TenantDirectory Registry admission reservation", () => {
 
     const after = await runInDurableObject(stub, instance => instance.ping());
     expect(after.ok).toBe(false);
-  });
-
-  it("rejects historical proof when the current key status is explicitly revoked", async () => {
-    const tenantId = "tenant-registry-admission-snapshot-revoked";
-    const { stub, privateJwk } = await prepareDirectory(tenantId);
-    const claim = await prepareClaim(stub, tenantId);
-    const assertion = await makeReservationAssertion(privateJwk, claim);
-    await reserve(stub, assertion, claim);
-    await runInDurableObject(stub, instance => {
-      instance.env.TENANT_DIRECTORY_REGISTRY_ADMISSION_RESERVATION_KEY_STATUS = JSON.stringify({
-        [keyId]: { status: "revoked" },
-      });
-    });
-    const proof = await stub.getRegistryAdmissionReservation({
-      admissionId: "admission-reservation-001",
-      tenantId,
-    });
-    expect(proof).toMatchObject({
-      found: true,
-      valid: false,
-      reason: "DIRECTORY_REGISTRY_ADMISSION_ASSERTION_INVALID",
-    });
   });
 
   it("fails closed for missing, cross-namespace, and tampered historical reservation proofs", async () => {

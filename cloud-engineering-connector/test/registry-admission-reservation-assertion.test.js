@@ -154,7 +154,7 @@ test("historical verification rejects a missing key status without a persisted r
     ),
     error => error.code === "REGISTRY_ADMISSION_RESERVATION_ASSERTION_REJECTED",
   );
-;
+});
 
 test("historical verification still rejects an explicitly revoked key", async () => {
   const value = await fixture();

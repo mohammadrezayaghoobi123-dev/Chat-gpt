@@ -354,6 +354,54 @@ describe("TenantDirectory Registry admission reservation", () => {
     expect(Number(outbox.lease_until)).toBeLessThanOrEqual(Date.now());
   });
 
+  it("rejects private JWK material in the configured reservation verification key", async () => {
+    const tenantId = "tenant-registry-admission-private-key-reject";
+    const { stub, privateJwk } = await prepareDirectory(tenantId);
+    const claim = await prepareClaim(stub, tenantId);
+    const assertion = await makeReservationAssertion(privateJwk, claim);
+    await runInDurableObject(stub, instance => {
+      const configured = JSON.parse(instance.env.TENANT_DIRECTORY_REGISTRY_ADMISSION_RESERVATION_PUBLIC_KEYS);
+      configured[keyId].d = "AA";
+      instance.env.TENANT_DIRECTORY_REGISTRY_ADMISSION_RESERVATION_PUBLIC_KEYS = JSON.stringify(configured);
+    });
+    let result = null;
+    try {
+      result = await reserve(stub, assertion, claim);
+    } catch (error) {
+      expect(error.code).toBe("TENANT_DIRECTORY_REGISTRY_ADMISSION_RESERVATION_ASSERTION_REJECTED");
+    }
+    expect(result).toBeNull();
+    const count = await runInDurableObject(stub, instance => Number(
+      instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM tenant_directory_registry_admission_reservations WHERE admission_id=?",
+        "admission-reservation-001",
+      ).one().count,
+    ));
+    expect(count).toBe(0);
+  });
+
+  it("rejects malformed current key status while verifying a historical snapshot", async () => {
+    const tenantId = "tenant-registry-admission-snapshot-malformed-status";
+    const { stub, privateJwk } = await prepareDirectory(tenantId);
+    const claim = await prepareClaim(stub, tenantId);
+    const assertion = await makeReservationAssertion(privateJwk, claim);
+    await reserve(stub, assertion, claim);
+    await runInDurableObject(stub, instance => {
+      instance.env.TENANT_DIRECTORY_REGISTRY_ADMISSION_RESERVATION_KEY_STATUS = JSON.stringify({
+        [keyId]: { status: "unknown" },
+      });
+    });
+    const proof = await stub.getRegistryAdmissionReservation({
+      admissionId: "admission-reservation-001",
+      tenantId,
+    });
+    expect(proof).toMatchObject({
+      found: true,
+      valid: false,
+      reason: "DIRECTORY_REGISTRY_ADMISSION_ASSERTION_INVALID",
+    });
+  });
+
   it("continues verifying a new immutable proof after its live key-status entry is removed", async () => {
     const tenantId = "tenant-registry-admission-missing-key-status";
     const { stub, privateJwk } = await prepareDirectory(tenantId);

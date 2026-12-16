@@ -156,5 +156,105 @@ describe("OrchestratorLedger tenant/project audit hash chains", () => {
         "owner-audit-alpha-head",
       ).one().event_hash).toBe("e".repeat(64));
     });
+  }); 
+  it("blocks owner cancellation of Registry-bound Tasks before Task or execution Lease mutation", async () => {
+    const ledger = ledgerFor("owner-cancel-registry-terminalization-" + crypto.randomUUID());
+    await runInDurableObject(ledger, async instance => {
+      const now = 1_800_000_000_000;
+      const keySet = JSON.stringify({ test: "6".repeat(64) });
+      instance.env.LEDGER_OWNER_ASSERTION_KEYS = keySet;
+      instance.env.GITHUB_WEBHOOK_OWNER_ID = "42";
+      instance.env.GITHUB_WEBHOOK_REPOSITORY_ID = "123";
+      instance.env.GITHUB_WEBHOOK_REPOSITORY = "org/repo";
+      const sql = instance.ctx.storage.sql;
+      const task = {
+        taskId: "owner-registry-cancel-task",
+        tenantId: "tenant-owner-registry-cancel",
+        projectId: "project-owner-registry-cancel",
+      };
+      sql.exec(
+        "INSERT INTO orchestrator_tasks (task_id, idempotency_key, input_hash, state, version, task_json, created_at, updated_at, tenant_id, project_id) VALUES (?, ?, ?, 'SCHEDULED', 1, ?, ?, ?, ?, ?)",
+        task.taskId, "idem-" + task.taskId, "a".repeat(64), JSON.stringify({
+          ...task, state: "SCHEDULED", version: 1, createdAt: now - 10, updatedAt: now - 10,
+        }), now - 10, now - 10, task.tenantId, task.projectId,
+      );
+      const leaseUntil = now + 60_000;
+      sql.exec(
+        "INSERT INTO orchestrator_execution_leases (task_id, worker_id, lease_generation, lease_until, updated_at, tenant_id, project_id) VALUES (?, ?, 1, ?, ?, ?, ?)",
+        task.taskId, "registry-bound-worker", leaseUntil, now, task.tenantId, task.projectId,
+      );
+      sql.exec(
+        "INSERT INTO orchestrator_registry_claim_attempts (" +
+        "claim_request_id, tenant_id, project_id, task_id, environment, operation_type, scheduler_namespace, " +
+        "operation_id, outbox_id, attempt_number, request_digest, claim_assertion, claim_assertion_jti, " +
+        "lease_ms, status, claim_generation, claim_event_id, lease_until, terminal_reason, created_at, updated_at" +
+        ") VALUES (?, ?, ?, ?, 'staging', 'execution_start', 'scheduler-v1', ?, ?, 1, ?, ?, ?, " +
+        "30000, 'CLAIMED', 1, ?, ?, NULL, ?, ?)",
+        "claim-request-" + task.taskId, task.tenantId, task.projectId, task.taskId,
+        "registry-operation-" + task.taskId, "registry-outbox-" + task.taskId,
+        "d".repeat(64), "test-signed-claim-assertion", "claim-jti-" + task.taskId,
+        "claim-event-" + task.taskId, leaseUntil, now, now,
+      );
+
+      const command = {
+        eventId: "owner-registry-cancel-event",
+        operation: "cancel",
+        reason: "approved cancellation",
+        taskId: task.taskId,
+      };
+      const commandHashBytes = await crypto.subtle.digest(
+        "SHA-256",
+        new TextEncoder().encode(canonicalJson(command)),
+      );
+      const commandHash = Array.from(new Uint8Array(commandHashBytes), byte =>
+        byte.toString(16).padStart(2, "0"),
+      ).join("");
+      const assertionContext = {
+        actorId: "42",
+        repositoryId: 123,
+        taskId: command.taskId,
+        operation: command.operation,
+        deliveryId: "owner-registry-delivery-001",
+        commentId: "987654322",
+        commandHash,
+      };
+      const assertion = await createOwnerAssertion(keySet, "test", assertionContext, now);
+      const result = await instance.executeOwnerCommand({
+        assertion,
+        assertionContext,
+        command,
+        bodySha256: "f".repeat(64),
+        provenance: {
+          eventName: "issue_comment.created",
+          repository: "org/repo",
+          issueNumber: 18,
+          commentCreatedAt: now - 10,
+        },
+        now,
+      });
+
+      expect(result).toEqual({
+        applied: false,
+        conflict: true,
+        reason: "REGISTRY_TERMINALIZATION_NOT_READY",
+      });
+      expect(sql.exec(
+        "SELECT state, version FROM orchestrator_tasks WHERE task_id=?",
+        task.taskId,
+      ).one()).toEqual({ state: "SCHEDULED", version: 1 });
+      expect(sql.exec(
+        "SELECT worker_id, lease_generation, lease_until FROM orchestrator_execution_leases WHERE task_id=?",
+        task.taskId,
+      ).one()).toEqual({
+        worker_id: "registry-bound-worker",
+        lease_generation: 1,
+        lease_until: leaseUntil,
+      });
+      expect(sql.exec(
+        "SELECT event_type FROM orchestrator_audit_events WHERE event_id=?",
+        "owner-rejected-" + command.eventId,
+      ).one().event_type).toBe("OWNER_COMMAND_REJECTED");
+    });
   });
+
 });

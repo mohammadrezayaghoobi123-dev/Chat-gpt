@@ -1,6 +1,6 @@
 import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createAgentWorkerAssertion } from "../orchestrator-worker-identity.js";
 import { createOwnerAssertion } from "../orchestrator-owner-assertion.js";
 import { canonicalJson } from "../orchestrator-protocol.js";
@@ -29,6 +29,21 @@ function insertExecutionLease(sql, task, workerId, leaseUntil, now) {
   sql.exec(
     "INSERT INTO orchestrator_execution_leases (task_id, worker_id, lease_generation, lease_until, updated_at, tenant_id, project_id) VALUES (?, ?, 1, ?, ?, ?, ?)",
     task.taskId, workerId, leaseUntil, now, task.tenantId, task.projectId,
+  );
+}
+
+function insertRegistryClaimAttempt(sql, task, registryClaim, now) {
+  sql.exec(
+    "INSERT INTO orchestrator_registry_claim_attempts (" +
+    "claim_request_id, tenant_id, project_id, task_id, environment, operation_type, scheduler_namespace, " +
+    "operation_id, outbox_id, attempt_number, request_digest, claim_assertion, claim_assertion_jti, " +
+    "lease_ms, status, claim_generation, claim_event_id, lease_until, terminal_reason, created_at, updated_at" +
+    ") VALUES (?, ?, ?, ?, 'staging', 'execution_start', 'scheduler-v1', ?, ?, 1, ?, ?, ?, " +
+    "30000, 'CLAIMED', 1, ?, ?, NULL, ?, ?)",
+    "claim-request-" + task.taskId, task.tenantId, task.projectId, task.taskId,
+    registryClaim.operationId, registryClaim.outboxId, registryClaim.requestDigest,
+    registryClaim.assertion, registryClaim.jti, registryClaim.eventId,
+    registryClaim.leaseUntil, now, now,
   );
 }
 
@@ -91,20 +106,7 @@ async function runOwnerCommandScenario(instance, {
       admissionReceipt.registryLinkageDigest, now,
     );
   }
-  if (registryClaim) {
-    sql.exec(
-      "INSERT INTO orchestrator_registry_claim_attempts (" +
-      "claim_request_id, tenant_id, project_id, task_id, environment, operation_type, scheduler_namespace, " +
-      "operation_id, outbox_id, attempt_number, request_digest, claim_assertion, claim_assertion_jti, " +
-      "lease_ms, status, claim_generation, claim_event_id, lease_until, terminal_reason, created_at, updated_at" +
-      ") VALUES (?, ?, ?, ?, 'staging', 'execution_start', 'scheduler-v1', ?, ?, 1, ?, ?, ?, " +
-      "30000, 'CLAIMED', 1, ?, ?, NULL, ?, ?)",
-      "claim-request-" + task.taskId, task.tenantId, task.projectId, task.taskId,
-      registryClaim.operationId, registryClaim.outboxId, registryClaim.requestDigest,
-      registryClaim.assertion, registryClaim.jti, registryClaim.eventId,
-      registryClaim.leaseUntil, now, now,
-    );
-  }
+  if (registryClaim) insertRegistryClaimAttempt(sql, task, registryClaim, now);
   if (outbox) {
     sql.exec(
       "INSERT INTO orchestrator_outbox_events (event_id, idempotency_key, task_id, event_type, payload_json, status, attempts, lease_worker_id, lease_generation, lease_until, created_at, updated_at, tenant_id, project_id) VALUES (?, ?, ?, ?, ?, 'PENDING', 0, ?, 1, ?, ?, ?, ?, ?)",
@@ -310,6 +312,68 @@ describe("OrchestratorLedger tenant/project audit hash chains", () => {
         ).one().status).toBe("CLAIMED");
       }
       expectOwnerCancelRejected(sql, task, scenario.workerId, leaseUntil, command, result);
+    });
+  });
+
+  it("retries owner cancellation when a Registry binding appears after preflight", async () => {
+    const ledger = ledgerFor("owner-cancel-registry-binding-race-" + crypto.randomUUID());
+    await runInDurableObject(ledger, async instance => {
+      const now = 1_800_000_000_000;
+      const keySet = JSON.stringify({ test: "9".repeat(64) });
+      configureOwnerCommandEnvironment(instance, keySet);
+      const sql = instance.ctx.storage.sql;
+      const task = {
+        taskId: "owner-registry-binding-race-task",
+        tenantId: "tenant-owner-registry-binding-race",
+        projectId: "project-owner-registry-binding-race",
+      };
+      insertScheduledTask(sql, task, now, "a".repeat(64));
+      const leaseUntil = now + 60_000;
+      insertExecutionLease(sql, task, "race-worker", leaseUntil, now);
+      const command = {
+        eventId: "owner-registry-binding-race-event",
+        operation: "cancel",
+        reason: "approved cancellation",
+        taskId: task.taskId,
+      };
+      const request = await ownerCommandRequest({
+        command, keySet, now,
+        deliveryId: "owner-registry-race-delivery-001",
+        commentId: "987654325", issueNumber: 21,
+      });
+      const originalDigest = crypto.subtle.digest.bind(crypto.subtle);
+      let digestCalls = 0;
+      let injected = false;
+      const digestSpy = vi.spyOn(crypto.subtle, "digest").mockImplementation(async (algorithm, data) => {
+        digestCalls += 1;
+        if (digestCalls === 3 && !injected) {
+          insertRegistryClaimAttempt(sql, task, {
+            operationId: "registry-operation-" + task.taskId,
+            outboxId: "registry-outbox-" + task.taskId,
+            requestDigest: "b".repeat(64),
+            assertion: "test-signed-claim-assertion",
+            jti: "claim-jti-" + task.taskId,
+            eventId: "claim-event-" + task.taskId,
+            leaseUntil,
+          }, now);
+          injected = true;
+        }
+        return originalDigest(algorithm, data);
+      });
+      let result;
+      try {
+        result = await instance.executeOwnerCommand(request);
+      } finally {
+        digestSpy.mockRestore();
+      }
+
+      expect(injected).toBe(true);
+      expect(digestCalls).toBe(4);
+      expectOwnerCancelRejected(sql, task, "race-worker", leaseUntil, command, result);
+      expect(sql.exec(
+        "SELECT status FROM orchestrator_registry_claim_attempts WHERE task_id=?",
+        task.taskId,
+      ).one().status).toBe("CLAIMED");
     });
   });
 

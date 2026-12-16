@@ -1,5 +1,7 @@
 # Phase 03 — Stage 04: Task-Effect Threat Model
 
+**SHA provenance:** Unless a SHA is explicitly listed as current in `LIVE_BRANCH_TOPOLOGY_AND_GATE_RECONCILIATION.md`, every PR/commit SHA in this document is a historical evidence snapshot captured on or before 2026-12-17. Do not treat it as a current branch tip or use it as a base-selection input.
+
 **Disposition:** ANALYTICALLY ASSESSED / EXPERIMENTAL EFFECT-PROVIDER TESTS BLOCKED
 **Inspection baseline:** Chat-gpt `9a5255c1633ff5cb436b9dae2cb52cbd5039361f`
 **Date:** 2026-12-16

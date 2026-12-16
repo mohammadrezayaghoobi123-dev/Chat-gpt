@@ -207,3 +207,49 @@ The exact code-bearing base PR #708 HEAD `330c2b027dc8ea9e018d85011298b877d5cc0c
 - SonarCloud and Gitar: SUCCESS.
 
 PR #709's diff against that base is documentation-only. Its own exact-head Gitleaks scan remains unverified; do not promote the #708 scan to a #709 exact-head pass. This is a documentation-only audit update and does not change application code or security controls.
+
+
+## Exact live snapshot — 2026-12-16T18:24Z (PR #709 HEAD `fd8c77ee8ac64a0c57ecdf2e5e72d1b1a1e65e8d`)
+
+This addendum supersedes prior "current" labels only for the live PR metadata and checks listed here. Earlier records remain historical snapshots.
+
+### Canonical live refs
+
+- PR #709: OPEN / DRAFT / NOT MERGED.
+- Head branch: `phase03/independent-evidence-trust-boundary-20261216`.
+- Exact HEAD: `fd8c77ee8ac64a0c57ecdf2e5e72d1b1a1e65e8d`.
+- Base branch: `phase02/registry-terminalization-proof-integrity-20261216`.
+- Exact base SHA: `330c2b027dc8ea9e018d85011298b877d5cc0c31`.
+- PR #708 currently points to the same base SHA `330c2b027dc8ea9e018d85011298b877d5cc0c31`; the #709 base therefore matches the live #708 head.
+- GitHub compare `330c2b0...fd8c77e`: `ahead_by=30`, `behind_by=0`, merge base equals the base SHA. This confirms ancestry alignment, not merge readiness.
+- Changed-file inventory: exactly 11 files, all added under `docs/phase-03/`; no runtime, test, schema, migration, key, secret, or Worker-binding file is in this PR diff.
+- PR description still contains older HEAD/base snapshots (including `a120c356...` and `f42982c...`). Treat live PR API metadata and exact refs above as authoritative; the description requires a later documentation-only refresh.
+
+### Exact-head checks
+
+| Check | Exact evidence | Result |
+|---|---|---|
+| SonarCloud Code Analysis | Check run `153681688083`, SHA `fd8c77e...` | SUCCESS; Quality Gate passed, 0 new issues, 0 accepted issues, 0 security hotspots |
+| Gitleaks PR diff and all fetched refs | Check run `153681098100`, SHA `fd8c77e...` | SUCCESS |
+| Full History Secret Scan workflow | Run `49871013677`, SHA `fd8c77e...` | SUCCESS; all job steps succeeded, including every two-parent merge-resolution diff and every fetched ref/reachable commit |
+| Gitar | Check run `153680871837`, SHA `fd8c77e...` | SUCCESS |
+
+The Full History Secret Scan workflow's job metadata confirms the reachable-commit scan step completed successfully. Raw workflow log text was not inspected; this record relies on exact workflow/check-run and step conclusions, not an independent local replay.
+
+### Code-test applicability
+
+PR #709 changes documentation only. Its exact-head check set therefore does not contain a separate Cloud Engineering Connector CI run. The code-bearing base PR #708 exact HEAD `330c2b027dc8ea9e018d85011298b877d5cc0c31` has:
+- Cloud Engineering Connector CI run `49870430201`: SUCCESS (tests, npm audit, syntax and configuration checks).
+- Full History Secret Scan run `49870430350`: SUCCESS.
+
+These base checks establish the tested state of the inherited code at `330c2b0...`; they are not represented as a code-test execution on the documentation-only descendant `fd8c77e...`.
+
+### Review state and phase disposition
+
+- Current PR review-thread query returns the previously identified threads as resolved and outdated at this HEAD. The latest Gitar check is SUCCESS. This does not independently establish external Task-effect evidence.
+- Stage 04 remains BLOCKED: no qualifying independently operated Task-effect source or Artifact read-back verifier has been established.
+- No new executable provider-boundary adversarial test was run because no real provider boundary has been qualified.
+- Existing `ARTIFACT_VERIFICATION_UNAVAILABLE` and `DIRECTORY_TERMINAL_ACK_UNIMPLEMENTED` fail-closed controls remain required.
+- No Terminal Receipt, Directory ACK, Registry resolution, Scope Lock release, merge, deployment, Main/default-branch mutation, Production mutation, migration, secret/key change, or Worker-binding change was performed.
+
+**Disposition at this exact snapshot: PR #709 documentation checks PASS; inherited code CI at base #708 PASS; Phase 03 / Stage 04 acceptance remains BLOCKED.**

@@ -1119,6 +1119,24 @@ function applyTenantDirectoryRegistrySchemaMigrationV17(ctx) {
 }
 
 
+function registryAdmissionReservationSnapshotGuardStatement() {
+  return (
+    "CREATE TRIGGER tenant_directory_registry_admission_reservations_snapshot_insert_guard " +
+    "BEFORE INSERT ON tenant_directory_registry_admission_reservations " +
+    "WHEN NEW.reservation_key_snapshot IS NULL OR NEW.reservation_key_snapshot_digest IS NULL OR " +
+    "length(NEW.reservation_key_snapshot_digest)<>64 OR NEW.reservation_key_snapshot_digest GLOB '*[^0-9a-f]*' OR " +
+    "json_valid(NEW.reservation_key_snapshot)<>1 OR " +
+    "json_extract(NEW.reservation_key_snapshot,'$.v')<>1 OR " +
+    "json_extract(NEW.reservation_key_snapshot,'$.tenantId')<>NEW.tenant_id OR " +
+    "json_extract(NEW.reservation_key_snapshot,'$.admissionId')<>NEW.admission_id OR " +
+    "json_extract(NEW.reservation_key_snapshot,'$.keyId')<>NEW.reservation_key_id OR " +
+    "json_extract(NEW.reservation_key_snapshot,'$.statusAtReservation')<>'active' OR " +
+    "json_extract(NEW.reservation_key_snapshot,'$.reservedAt')<>NEW.reserved_at OR " +
+    "json_type(NEW.reservation_key_snapshot,'$.publicJwk')<>'object' " +
+    "BEGIN SELECT RAISE(ABORT, 'TENANT_DIRECTORY_REGISTRY_RESERVATION_KEY_SNAPSHOT_REQUIRED'); END"
+  );
+}
+
 function applyTenantDirectoryRegistrySchemaMigrationV18(ctx) {
   const sql = ctx.storage.sql;
   const currentVersion = Number(sql.exec(
@@ -1142,34 +1160,22 @@ function applyTenantDirectoryRegistrySchemaMigrationV18(ctx) {
       sql.exec("ALTER TABLE tenant_directory_registry_admission_reservations ADD COLUMN reservation_key_snapshot_digest TEXT");
     }
     sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_admission_reservations_snapshot_insert_guard");
-    sql.exec(
-      "CREATE TRIGGER tenant_directory_registry_admission_reservations_snapshot_insert_guard " +
-      "BEFORE INSERT ON tenant_directory_registry_admission_reservations " +
-      "WHEN NEW.reservation_key_snapshot IS NULL OR NEW.reservation_key_snapshot_digest IS NULL OR " +
-      "length(NEW.reservation_key_snapshot_digest)<>64 OR NEW.reservation_key_snapshot_digest GLOB '*[^0-9a-f]*' OR " +
-      "json_valid(NEW.reservation_key_snapshot)<>1 OR " +
-      "json_extract(NEW.reservation_key_snapshot,'$.v')<>1 OR " +
-      "json_extract(NEW.reservation_key_snapshot,'$.tenantId')<>NEW.tenant_id OR " +
-      "json_extract(NEW.reservation_key_snapshot,'$.admissionId')<>NEW.admission_id OR " +
-      "json_extract(NEW.reservation_key_snapshot,'$.keyId')<>NEW.reservation_key_id OR " +
-      "json_extract(NEW.reservation_key_snapshot,'$.statusAtReservation')<>'active' OR " +
-      "json_extract(NEW.reservation_key_snapshot,'$.reservedAt')<>NEW.reserved_at OR " +
-      "json_type(NEW.reservation_key_snapshot,'$.publicJwk')<>'object' " +
-      "BEGIN SELECT RAISE(ABORT, 'TENANT_DIRECTORY_REGISTRY_RESERVATION_KEY_SNAPSHOT_REQUIRED'); END"
-    );
+    sql.exec(registryAdmissionReservationSnapshotGuardStatement());
     const columnsAfter = new Set(sql.exec(
       "PRAGMA table_info(tenant_directory_registry_admission_reservations)",
     ).toArray().map(column => column.name));
     const trigger = sql.exec(
       "SELECT sql FROM sqlite_master WHERE type='trigger' AND name='tenant_directory_registry_admission_reservations_snapshot_insert_guard'",
     ).toArray()[0]?.sql;
+    const triggerValid = normalizeRegistrySqlDefinition(trigger) ===
+      normalizeRegistrySqlDefinition(registryAdmissionReservationSnapshotGuardStatement());
     const malformedPairs = Number(sql.exec(
       "SELECT COUNT(*) AS count FROM tenant_directory_registry_admission_reservations " +
       "WHERE (reservation_key_snapshot IS NULL) <> (reservation_key_snapshot_digest IS NULL)",
     ).one().count);
     if (!columnsAfter.has("reservation_key_snapshot") ||
         !columnsAfter.has("reservation_key_snapshot_digest") ||
-        !trigger || malformedPairs !== 0) {
+        !triggerValid || malformedPairs !== 0) {
       throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "Registry reservation key snapshot v18 integrity verification failed.");
     }
     sql.exec("INSERT INTO tenant_directory_schema_migrations(version, applied_at) VALUES(18, ?)", Date.now());
@@ -2035,7 +2041,10 @@ export class TenantDirectory extends DurableObject {
     const schemaVersionAfterRegistryMigration = Number(sql.exec("SELECT MAX(version) AS version FROM tenant_directory_schema_migrations").one().version ?? 0);
     const reservationSnapshotColumns = new Set(sql.exec("PRAGMA table_info(tenant_directory_registry_admission_reservations)").toArray().map(column => column.name));
     const reservationSnapshotTrigger = sql.exec("SELECT sql FROM sqlite_master WHERE type='trigger' AND name='tenant_directory_registry_admission_reservations_snapshot_insert_guard'").toArray()[0]?.sql;
-    const reservationSnapshotIntegrity = reservationSnapshotColumns.has("reservation_key_snapshot") && reservationSnapshotColumns.has("reservation_key_snapshot_digest") && Boolean(reservationSnapshotTrigger);
+    const reservationSnapshotIntegrity = reservationSnapshotColumns.has("reservation_key_snapshot") &&
+      reservationSnapshotColumns.has("reservation_key_snapshot_digest") &&
+      normalizeRegistrySqlDefinition(reservationSnapshotTrigger) ===
+        normalizeRegistrySqlDefinition(registryAdmissionReservationSnapshotGuardStatement());
     const registryOutboxColumns = sql.exec(
       "PRAGMA table_info(tenant_directory_registry_operation_outbox)"
     ).toArray().map(column => column.name);

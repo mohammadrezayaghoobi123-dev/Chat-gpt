@@ -243,72 +243,73 @@ describe("OrchestratorLedger tenant/project audit hash chains", () => {
       ).one().event_hash).toBe("e".repeat(64));
     });
   }); 
-  it("blocks owner cancellation of Registry-bound Tasks before Task or execution Lease mutation", async () => {
-    const ledger = ledgerFor("owner-cancel-registry-terminalization-" + crypto.randomUUID());
+  it.each([
+    {
+      label: "Registry Claim Attempt",
+      key: "claim",
+      workerId: "registry-bound-worker",
+      deliveryId: "owner-registry-delivery-001",
+      commentId: "987654322",
+      issueNumber: 18,
+      registryClaim: {
+        operationId: "registry-operation-owner-registry-cancel-task",
+        outboxId: "registry-outbox-owner-registry-cancel-task",
+        requestDigest: "d".repeat(64),
+        assertion: "test-signed-claim-assertion",
+        jti: "claim-jti-owner-registry-cancel-task",
+        eventId: "claim-event-owner-registry-cancel-task",
+      },
+    },
+    {
+      label: "Admission Receipt linkage digest",
+      key: "admission",
+      workerId: "admission-registry-worker",
+      deliveryId: "owner-admission-registry-delivery-001",
+      commentId: "987654324",
+      issueNumber: 20,
+      admissionReceipt: { registryLinkageDigest: "f".repeat(64) },
+    },
+  ])("blocks owner cancellation for Registry-bound Tasks via $label", async scenario => {
+    const ledger = ledgerFor("owner-cancel-registry-terminalization-" + scenario.key + "-" + crypto.randomUUID());
     await runInDurableObject(ledger, async instance => {
       const now = 1_800_000_000_000;
-      const keySet = JSON.stringify({ test: "6".repeat(64) });
+      const keySet = JSON.stringify({ test: scenario.key === "claim" ? "6".repeat(64) : "8".repeat(64) });
       const task = {
-        taskId: "owner-registry-cancel-task",
-        tenantId: "tenant-owner-registry-cancel",
-        projectId: "project-owner-registry-cancel",
+        taskId: scenario.key === "claim"
+          ? "owner-registry-cancel-task"
+          : "owner-admission-registry-cancel-task",
+        tenantId: "tenant-owner-registry-cancel-" + scenario.key,
+        projectId: "project-owner-registry-cancel-" + scenario.key,
       };
       const leaseUntil = now + 60_000;
       const command = {
-        eventId: "owner-registry-cancel-event",
+        eventId: "owner-" + scenario.key + "-registry-cancel-event",
         operation: "cancel",
         reason: "approved cancellation",
         taskId: task.taskId,
       };
-      const { sql, result } = await runOwnerCommandScenario(instance, {
-        task, keySet, now, lease: { workerId: "registry-bound-worker", leaseUntil },
-        registryClaim: {
-          operationId: "registry-operation-" + task.taskId,
-          outboxId: "registry-outbox-" + task.taskId,
-          requestDigest: "d".repeat(64),
-          assertion: "test-signed-claim-assertion",
-          jti: "claim-jti-" + task.taskId,
-          eventId: "claim-event-" + task.taskId,
-          leaseUntil,
-        },
-        command, deliveryId: "owner-registry-delivery-001",
-        commentId: "987654322", issueNumber: 18,
-      });
-      expectOwnerCancelRejected(sql, task, "registry-bound-worker", leaseUntil, command, result);
-    });
-  });
-
-  it("blocks owner cancellation when the immutable Admission Receipt carries a Registry linkage digest", async () => {
-    const ledger = ledgerFor("owner-cancel-admission-registry-linkage-" + crypto.randomUUID());
-    await runInDurableObject(ledger, async instance => {
-      const now = 1_800_000_000_000;
-      const keySet = JSON.stringify({ test: "8".repeat(64) });
-      const task = {
-        taskId: "owner-admission-registry-cancel-task",
-        tenantId: "tenant-owner-admission-registry-cancel",
-        projectId: "project-owner-admission-registry-cancel",
-      };
-      const leaseUntil = now + 60_000;
-      const command = {
-        eventId: "owner-admission-registry-cancel-event",
-        operation: "cancel",
-        reason: "approved cancellation",
-        taskId: task.taskId,
-      };
-      const linkageDigest = "f".repeat(64);
       const { sql, result } = await runOwnerCommandScenario(instance, {
         task, keySet, now,
-        lease: { workerId: "admission-registry-worker", leaseUntil },
-        admissionReceipt: { registryLinkageDigest: linkageDigest },
-        command, deliveryId: "owner-admission-registry-delivery-001",
-        commentId: "987654324", issueNumber: 20,
+        lease: { workerId: scenario.workerId, leaseUntil },
+        registryClaim: scenario.registryClaim
+          ? { ...scenario.registryClaim, leaseUntil }
+          : null,
+        admissionReceipt: scenario.admissionReceipt ?? null,
+        command, deliveryId: scenario.deliveryId,
+        commentId: scenario.commentId, issueNumber: scenario.issueNumber,
       });
-
-      expect(sql.exec(
-        "SELECT registry_linkage_digest FROM orchestrator_task_admission_receipts WHERE task_id=?",
-        task.taskId,
-      ).one().registry_linkage_digest).toBe(linkageDigest);
-      expectOwnerCancelRejected(sql, task, "admission-registry-worker", leaseUntil, command, result);
+      if (scenario.admissionReceipt) {
+        expect(sql.exec(
+          "SELECT registry_linkage_digest FROM orchestrator_task_admission_receipts WHERE task_id=?",
+          task.taskId,
+        ).one().registry_linkage_digest).toBe(scenario.admissionReceipt.registryLinkageDigest);
+      } else {
+        expect(sql.exec(
+          "SELECT status FROM orchestrator_registry_claim_attempts WHERE task_id=?",
+          task.taskId,
+        ).one().status).toBe("CLAIMED");
+      }
+      expectOwnerCancelRejected(sql, task, scenario.workerId, leaseUntil, command, result);
     });
   });
 

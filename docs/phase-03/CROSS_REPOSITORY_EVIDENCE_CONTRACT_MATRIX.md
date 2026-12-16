@@ -231,6 +231,8 @@ This section is the current cross-repository snapshot. Older PR/commit SHAs and 
 
 Master_Brain PR #2 was inspected at exact head `fa99a5e662d8c6d903296af4ee670beb4131df6a`:
 
+**Default-main snapshot evidence only (not the current PR #715 base):**
+
 | Source | Exact blob | Verified observation |
 |---|---|---|
 | `infra/src/auth.js` | `c0ebe53e86a45e0479a37bc375878becb7d1d6d9` | One configured `API_TOKEN` is compared with the Bearer token; no authenticated principal, issuer, audience, tenant, project or scope is produced. |
@@ -294,7 +296,7 @@ Two different source baselines must be distinguished:
 | `cloud-engineering-connector/test/orchestrator-admission.test.js` | `a67d99b2f8170553295b648ed3a0bd04a60fd17e` | Node unit tests cover canonical Task normalization, Ed25519 issuance/verification, tamper rejection, scope/digest substitution, expiry, unknown key IDs, malformed key rings/JWKs. These are codec tests, not TenantDirectory-to-Ledger integration or replay/transaction race tests. |
 | `cloud-engineering-connector/wrangler.toml` | `29017471a2589d8dfae43318df1dc39418c57d9a` | Source config declares both `TENANT_DIRECTORY` and `ORCHESTRATOR_LEDGER` Durable Object bindings and SQLite exports in production and staging configuration. |
 
-**Corrected disposition:** TenantDirectory implementation is LOCATED in the Chat-gpt Worker codebase and source-wired for the `create_change_pr` project operation. It is not thereby proven to be an independent identity authority, deployed consistently, or integrated into Task Admission.
+**Default-main disposition:** TenantDirectory implementation is LOCATED in the Chat-gpt Worker codebase and source-wired for the `create_change_pr` project operation on this older Main snapshot. That snapshot does not contain the later integrated Task Admission path. The current PR #715 base has the separate, more advanced integration documented below. Neither source snapshot proves independent administrative identity authority or live deployment.
 
 **Corrected root disposition:** the “not wired” finding applies only to the older default `main` snapshot above. It does **not** apply to the current PR #715 base. At exact base `18e9ba9...`, the integrated Scheduler → Directory Signer → Platform Admission Signer → Ledger path is present in source. The earlier conclusion that Task Admission was disconnected has therefore been superseded for the current integration branch. This source-level integration is not yet a deployed or operationally accepted system.
 

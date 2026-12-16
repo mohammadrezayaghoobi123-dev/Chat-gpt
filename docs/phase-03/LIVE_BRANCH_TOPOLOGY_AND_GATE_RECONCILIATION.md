@@ -64,8 +64,8 @@ PR #712 is a true descendant of #711: compare reports 18 commits ahead / 0 behin
 ### PR #714 — Task Executor / Independent Verifier architecture
 
 - Exact parent at branch creation: PR #709 HEAD `bc41f06e6fef4a919e705b734ed89c3004b6a887`; head branch: `phase03/task-executor-verifier-architecture-resynced-20261217`.
-- The architecture document is carried from superseded PR #713 with identical blob SHA `8f2cfea8fcee498bbe8a2e480ba9ef4d9140b731`; it contains 513 lines and 7 JSON examples, all parse-valid.
-- Four prior automated review findings were remediated: complete identity/policy binding, deterministic operation identity and conflict semantics, explicit UNKNOWN/DISPUTED reconciliation, and Gate F V01–V25. All four threads were resolved on PR #713 before supersession.
+- The architecture document was carried forward from superseded PR #713 and then corrected on the exact current #709 parent. Current architecture blob SHA: `da25daf17edaf5a111e6ee6d2ed48f87130b9222`; 513 content lines (excluding the trailing newline); 7 JSON examples parse successfully.
+- Four prior PR #713 findings were remediated (identity/policy binding, deterministic operation identity, UNKNOWN/DISPUTED reconciliation, and Gate F V01–V25). Three additional stale-parent/count findings on PR #714 were also corrected and all three outdated threads resolved.
 - The current PR #714 diff contains two documentation files: the architecture reference and the live topology/evidence record. No runtime, schema, migration, credential, Worker binding, or provider integration is included.
 - The architecture document's parent baseline is now bound to exact #709 HEAD `bc41f06...`; the envelope count is corrected to seven distinct schemas (the proposal and canonical manifest are separate envelopes).
 - Exact-head security scan and review are pending; no operational or architecture acceptance is claimed.

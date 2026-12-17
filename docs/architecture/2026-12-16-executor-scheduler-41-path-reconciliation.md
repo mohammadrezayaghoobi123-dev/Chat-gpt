@@ -46,8 +46,8 @@ Until these fields are completed, disposition remains `UNINSPECTED`. Do not infe
 | 5 | `cloud-engineering-connector/cloudflare-test/orchestrator-ledger-execution-start.test.js` | Execution start | UNINSPECTED |
 | 6 | `cloud-engineering-connector/cloudflare-test/orchestrator-ledger-idempotency-scope.test.js` | Idempotency / tenant scope | UNINSPECTED |
 | 7 | `cloud-engineering-connector/cloudflare-test/orchestrator-ledger-lease-renewal-eligibility.test.js` | Lease renewal | UNINSPECTED |
-| 8 | `cloud-engineering-connector/cloudflare-test/orchestrator-ledger-readiness.test.js` | Ledger readiness / schema | UNINSPECTED |
-| 9 | `cloud-engineering-connector/cloudflare-test/orchestrator-ledger-tenant-scope-migration.test.js` | Tenant scope migration | UNINSPECTED |
+| 8 | `cloud-engineering-connector/cloudflare-test/orchestrator-ledger-readiness.test.js` | Ledger readiness / schema | KEEP_683 baseline (schema v31); cross-lineage migration assertions required |
+| 9 | `cloud-engineering-connector/cloudflare-test/orchestrator-ledger-tenant-scope-migration.test.js` | Tenant scope migration | PORT_SELECTED_HUNKS (restore/rewrite stale-Candidate v24 regression under canonical migration identity) |
 | 10 | `cloud-engineering-connector/cloudflare-test/task-admission-test-helper.js` | Admission test fixture / proof shape | UNINSPECTED |
 | 11 | `cloud-engineering-connector/cloudflare-test/tenant-directory-execution-start.test.js` | Directory execution-start boundary | UNINSPECTED |
 | 12 | `cloud-engineering-connector/identity/tenant-directory-signer-assertion.js` | Signed Directory assertion contract | UNINSPECTED |

@@ -114,7 +114,7 @@ function hasExpectedAdmissionSnapshotTriggers(sql) {
   if (rows.length !== expected.size) return false;
   for (const row of rows) {
     const expectedSql = expected.get(row.name);
-    const actualSql = typeof row.sql === "string" ? row.sql.replace(/\\s+/g, " ").trim().toLowerCase() : "";
+    const actualSql = typeof row.sql === "string" ? row.sql.replace(/\s+/g, " ").trim().toLowerCase() : "";
     if (!expectedSql || actualSql !== expectedSql) return false;
   }
   return true;

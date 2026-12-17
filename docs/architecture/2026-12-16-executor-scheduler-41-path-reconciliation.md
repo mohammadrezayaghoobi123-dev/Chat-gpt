@@ -1119,3 +1119,38 @@ This is a correction to the interpretation of the recurring raw 108-count differ
 - A workflow-run lookup for the new documentation-only HEAD returned no runs at verification time. Therefore no exact-HEAD CI or security verdict is claimed for `b593c6b...`.
 - The preceding exact-head scan `50125234024` was on `ac00ce7762360ebe3ad57edc71eb1821898e1096` and failed on the four historical findings. The separate PR #722 run `50124881040` establishes eligible-commit coverage for its own exact scan snapshot only; it is not a PR #705 run.
 - No additional source, workflow, schema, migration, configuration, secret, binding, Main/default, Production, staging, merge, or deployment mutation occurred.
+
+
+## 31 — Owner quarantine release: confirmed liveness gap; no speculative bypass
+
+### Source facts on the reviewed PR #721 branch
+
+- `OrchestratorLedger.executeOwnerCommand` maps Owner `release` from `QUARANTINED` to `VALIDATING`.
+- On accepted release, the same Ledger transaction increments/fences the execution Lease (worker becomes NULL, lease expiry becomes zero, generation advances), synchronizes the Claim Candidate index, and appends a `task.transitioned` Outbox event carrying the new Task version.
+- `syncClaimCandidateInTransaction` only indexes Task states `SCHEDULED`, `RUNNING`, and `VERIFYING`; for `VALIDATING`, it deletes the candidate.
+- `OrchestratorLedger.claimTask` task-specific selection and candidate discovery both admit only `SCHEDULED`, `RUNNING`, and `VERIFYING`; `VALIDATING` is excluded.
+- `OrchestratorLedger.transitionTask` requires a live execution Lease owned by the authenticated assigned worker, matching the current Lease generation. Owner release has just invalidated that Lease.
+- `orchestrator-core.js` permits `VALIDATING -> READY -> SCHEDULED`, but the reviewed Ledger API exposes no validation-specific claim/lease operation that can acquire the first Lease while the Task is `VALIDATING`.
+- The Owner release Outbox event is emitted after the Task transition; the reviewed source does not establish that its consumer independently performs validation or can grant a validation Lease.
+
+### Determination
+
+- This is a **confirmed liveness / resumability gap** in the reviewed source path, not evidence that Owner release can directly execute the Task effect.
+- A Registry-bound Task released from quarantine is not immediately claimable for execution, which is the correct fail-closed posture; however, no reviewed authenticated path can acquire the validation authority needed to move it through `VALIDATING -> READY`.
+- The exact external behavior of every deployed consumer and any out-of-repository validator remains **UNKNOWN**. Do not generalize this source finding into a claim about all deployed environments.
+
+### Required remediation design — separate validation authority from execution authority
+
+- Introduce or identify an explicit validation-work protocol with its own authenticated validator identity, scoped lease/fencing generation, immutable validation evidence, and atomic Ledger transition.
+- Validation authority may move `VALIDATING -> READY` only after checking the original admission/Registry claim identity, current Task version, current policy/membership state, and any still-open Registry attempt. It must not mint an execution permit or perform the external Task effect.
+- Only a subsequent scheduler-controlled transition may move `READY -> SCHEDULED`; execution claim/permit issuance remains behind the existing Registry admission and execution-start gates.
+- Define replay/idempotency and stale validator lease recovery without allowing a stale validator or Owner command to overwrite newer Task state.
+- Add adversarial tests for: release followed by validation claim; stale validation lease; duplicate release; changed Registry claim identity; validation rejection; policy/membership revocation during validation; no execution permit before READY/SCHEDULED; and concurrent Owner release / validator completion.
+- Do not “fix” this by making `VALIDATING` eligible in `claimTask`, by restoring the old execution Lease, or by changing release directly to `SCHEDULED`. Those shortcuts conflate validation and execution authority.
+
+### Scope and status
+
+- Evidence source: PR #721 branch `fix/registry-owner-cancel-terminal-guard-20261217`, files `orchestrator-ledger.js`, `orchestrator-core.js`, and existing Claim Candidate eligibility tests.
+- This is an architecture/audit finding only. No production source or test was changed in this step.
+- Validation-lease protocol: **NOT IMPLEMENTED**. Deployed consumer coverage: **UNKNOWN**. Release resumability: **BLOCKED pending protocol**.
+- No Main/default, Production, secrets, bindings, schema, migration, staging resource, merge, or deployment changed.

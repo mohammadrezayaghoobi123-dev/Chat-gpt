@@ -69,11 +69,11 @@ describe("OrchestratorLedger immutable Admission Snapshot and execution-state re
         projectId: task.projectId,
         now: Date.now(),
       });
-      expect(result.ok).toBe(true);
-      expect(result.admissionSnapshot.task).toEqual(task);
-      expect(result.admissionSnapshot.digest).toBe(result.admissionReceipt.taskDigest);
-      expect(result.task.state).toBe("SCHEDULED");
+      expect(result.read).toBe(true);
+      expect(result.workerId).toBe("worker-read-state");
+      expect(result.task).toEqual(task);
       expect(result.lease).toBeNull();
+      expect(result.leaseCurrent).toBe(false);
     });
   });
 
@@ -96,7 +96,7 @@ describe("OrchestratorLedger immutable Admission Snapshot and execution-state re
         projectId: "project-other",
         now: Date.now(),
       });
-      expect(crossScope).toEqual({ ok: false, reason: "TASK_NOT_FOUND" });
+      expect(crossScope).toEqual({ read: false, reason: "NOT_FOUND" });
 
       const token = await makeReadAssertion(task);
       const args = {
@@ -107,9 +107,9 @@ describe("OrchestratorLedger immutable Admission Snapshot and execution-state re
         projectId: task.projectId,
         now: Date.now(),
       };
-      expect((await instance.readExecutionState(args)).ok).toBe(true);
+      expect((await instance.readExecutionState(args)).read).toBe(true);
       expect(await instance.readExecutionState(args)).toEqual({
-        ok: false,
+        read: false,
         reason: "AUTHENTICATED_WORKER_REQUIRED",
       });
     });
@@ -129,7 +129,7 @@ describe("OrchestratorLedger immutable Admission Snapshot and execution-state re
         projectId: task.projectId,
         now: Date.now(),
       });
-      expect(result).toEqual({ ok: false, reason: "WORKER_NOT_ASSIGNED_TO_TASK" });
+      expect(result).toEqual({ read: false, reason: "NOT_FOUND" });
     });
   });
 

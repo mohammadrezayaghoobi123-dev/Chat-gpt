@@ -878,3 +878,59 @@ The workflow's preceding Git object inventory reported 10,293 reachable commits 
 4. Rerun the baseline on the exact new HEAD. Only after a clean baseline may the separate legacy allowlist-necessity proof run. Necessity remains **UNKNOWN / NOT RUN**.
 
 No Gitleaks rule, allowlist, workflow, runtime file, schema, migration, binding, secret, Main, Production, staging resource, merge, or deployment was changed in this audit update.
+
+
+## 23 — Terminal-state matrix, Ledger guard ordering, and missing authority prerequisites
+
+Exact source baseline: PR #683 head `8440c484f0e7f3ed599561228c6209e50be4477d`.
+
+### State semantics are not interchangeable
+
+`orchestrator-core.js` defines only `COMPLETED`, `FAILED`, and `CANCELLED` as terminal. Registry's current `resolvePermitAdmission` accepts only `COMPLETED`; other terminal states return `TERMINAL_TASK_REQUIRES_ADJUDICATION` and retain the operation scope.
+
+| Task outcome | Current Registry-bound behavior | Required authority before any release |
+|---|---|---|
+| `COMPLETED` | Ordinary worker transition and completion-review completion both return `REGISTRY_TERMINALIZATION_NOT_READY`. | Independent proof of the exact external effect/result, not merely reviewer approval or executor-supplied evidence. |
+| `FAILED` | Ordinary worker terminal transition is held by the same Ledger guard; Registry would operator-hold a terminal non-COMPLETED receipt. | Independently observed failure boundary and proof of no committed effect, or a separately verified compensation result. |
+| `CANCELLED` | Ordinary worker terminal transition is held by the same Ledger guard; Registry would operator-hold a terminal non-COMPLETED receipt. | Independently observed cancellation/fencing boundary and proof that no effect committed, or verified compensation. |
+| `DISPUTED`, `BLOCKED`, `QUARANTINED` | Non-terminal states; no Registry scope release path is authorized by the inspected resolver. | Explicit adjudication/reconciliation contract; never reinterpret as terminal success. |
+
+The completion-review receipt is immutable and independently reviewer-authenticated, but it binds the reviewer to the Task commit/evidence digest and review decision. It does **not** independently observe the external Task effect. The `PROVISIONALLY_SUPPORTED` policy does not change this authority boundary.
+
+### Guard ordering and anti-replay behavior
+
+- In `transitionTask`, Ledger validates the exact worker/tenant/project/task and live Lease generation, consumes the one-time Worker JTI inside `transactionSync`, and then returns `REGISTRY_TERMINALIZATION_NOT_READY` for Registry-bound terminal transitions. The Task and Lease remain unchanged; the assertion consumption commits intentionally.
+- In `submitCompletionReview`, Ledger similarly consumes the Reviewer JTI before the Registry terminalization guard. It returns without writing the completion-review receipt, changing the Task/request, releasing the review Lease, or enqueuing the review Outbox event.
+- Existing review-submission regression test explicitly checks Reviewer JTI consumption and unchanged review/Task state. Existing ordinary-transition regression checks unchanged Task and execution Lease, but did not check Worker JTI consumption or exact-token replay rejection.
+- Child test PR #720 adds those two missing assertions to the ordinary-transition test: the JTI row must exist for the expected worker/operation, and replaying the same assertion must return `AUTHENTICATED_WORKER_REQUIRED`. This is coverage-only; no production implementation changed. Exact PR #720 head: `68d35bb060d55612f6bea81e46d1ad612ef10b5a`, base #683 head `8440c484f0e7f3ed599561228c6209e50be4477d`, OPEN/DRAFT, one test file, 24 additions / 2 deletions. No exact-head CI run or combined status was returned at inspection time; do not claim the test passed.
+
+### Authority gap that blocks safe terminalization implementation
+
+The inspected source set has:
+- a separately authenticated Completion Reviewer;
+- an Executor/Worker assertion authority;
+- Registry linkage, Directory claim/reservation, and Ledger admission receipts;
+- a Registry-side resolver that cross-checks Ledger and Directory read receipts.
+
+It does **not** establish an independently administered external-effect system of record, Artifact Authority, or Task-effect observer capable of issuing a verifiable terminal attestation. Adding a new signing key under the same Worker/Executor authority would not close this gap. A completion-review vote, a Worker-supplied `success=true`, a digest without independently retrieved bytes, or the Ledger's own Task state is not a substitute.
+
+Before implementation, each Task class must declare its authoritative effect source and the observer's distinct identity/control boundary. For `COMPLETED`, the attestation must bind exact Task/Tenant/Project, Registry linkage digest, operation/outbox/attempt, Lease generation/fencing token, authoritative external operation reference, exact result/artifact version and digest, verifier policy/version, and observation time. For `FAILED`/`CANCELLED`, it must prove no effect committed or bind a verified compensating action. Ambiguous external outcomes remain `UNKNOWN`/operator hold.
+
+### Atomic implementation sequence (gated)
+
+1. Freeze a versioned Terminal Attestation contract per qualified Task class; reject classes without an authoritative SoR and independently readable evidence.
+2. Add a Ledger-owned terminalization transaction that re-reads current Task, admission, Registry linkage, execution Lease/generation, and the exact verified attestation; persists immutable Terminal Receipt + deterministic idempotency record + Outbox event atomically; performs exact read-back; and only then commits the terminal Task state and Lease fencing transition.
+3. Add a Directory terminal ACK method that authenticates the Ledger receipt, validates all immutable Registry/claim bindings, and uses a narrow CAS from the reserved `LEASED` state to the permitted terminal state. It must append revision-2 event and immutable Directory receipt in the same Directory transaction. Generic Outbox updates remain forbidden.
+4. Keep Registry's existing resolver as the final consumer; it must re-read both authorities and release the Scope Lock only after exact digest/scope/revision agreement.
+5. Add fault-injection tests for commit-before-response-loss at each DO boundary, duplicate and conflicting idempotency keys, stale Task version, stale Lease generation, wrong tenant/project/operation/outbox/attempt, artifact version substitution, missing/expired/revoked verifier identity, concurrent finalizers, authority unavailability, and exact replay.
+6. Prove negative paths: Worker/Reviewer identities cannot mint Terminal Attestations; Directory cannot ACK a mismatched Ledger receipt; Registry cannot release from an acceptance-only Directory receipt; no timeout or expired Lease releases a reserved Outbox or Registry Scope Lock.
+
+### Disposition
+
+- Existing Registry-bound fail-closed guards: **SOURCE-VERIFIED**.
+- Worker JTI consumption on blocked terminal transition: **SOURCE-VERIFIED; new explicit replay test in PR #720, CI NOT OBSERVED**.
+- Independent effect-attestation authority: **NOT ESTABLISHED**.
+- Ledger atomic terminalization transaction: **NOT IMPLEMENTED**.
+- Directory terminal ACK transition: **NOT IMPLEMENTED**.
+- Cross-DO end-to-end crash recovery: **NOT QUALIFIED**.
+- No production code, schema, migration, Wrangler binding, secret, Main, Production, staging resource, merge, or deployment changed in this section. No tests were run in this documentation-only update.

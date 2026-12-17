@@ -307,13 +307,12 @@ class GitleaksNecessityContractTests(unittest.TestCase):
         self.assertEqual(entry.get("commits"), [expected[0]])
         self.assertEqual(
             entry.get("paths"),
-            [r"^security/validate_gitleaks_allowlists\\.py$"],
+            [r"^security/validate_gitleaks_allowlists\.py$"],
         )
         self.assertEqual(entry.get("regexTarget"), "line")
         self.assertEqual(
             entry.get("regexes"),
-            [r'^\\s*GENERIC_API_KEY_RULE_REGEX_SHA256 = "7495022a38032a23021a467d3489c2092ffc4d38de187712c81413ef3cdbf7fa"    unittest.main()
-],
+            [r'^\s*GENERIC_API_KEY_RULE_REGEX_SHA256 = "7495022a38032a23021a467d3489c2092ffc4d38de187712c81413ef3cdbf7fa"$'],
         )
         self.assertEqual(validate_config(config, ROOT), [])
 

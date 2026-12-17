@@ -183,7 +183,7 @@ The protocol blobs differ:
 - PR #603: `9160e54354730249c63c2157b3e6d5878c9499d2`;
 - PR #683: `fb7cb6b6ec64212dab8b5f3030fa6cdf54c22ea7`.
 
-The file-level changes have not yet been reviewed hunk-by-hunk. Disposition remains `UNINSPECTED`; canonical message ordering and idempotency must not be changed without explicit digest-compatibility tests.
+The comparator and canonical-ordering behavior is reviewed in §7.6; disposition is `NO_CHANGE` for that behavior only. Other protocol-file changes and all caller/cross-service compatibility remain `UNINSPECTED`. Canonical message ordering and idempotency must not be changed without explicit digest-compatibility tests.
 
 ## 8. Revised integration ruling after first inspection
 
@@ -193,7 +193,7 @@ The evidence changes the integration direction:
 - PR #603 is not a suitable parent for the unified runtime because its Ledger readiness baseline is v24 and its inspected admission/signer files do not contain the Registry linkage/reservation capabilities now present in #683.
 - The next work item is **not** to merge #603 into #683 wholesale. It is to identify Executor/Gateway-only capabilities in #603, map their call sites and authority requirements, then port only those capabilities into a new isolated candidate based on the exact current #683 parent.
 - Before any code port, inspect the remaining shared runtime/test/config paths and run RED-first tests proving that the selected Executor capability composes with the #683 Registry-bound admission and Ledger v31 transaction model.
-- Current dispositions: Ledger = `KEEP_683`; Admission contract = `KEEP_683`; Directory Signer assertion = `KEEP_683`; Directory Signer worker = `KEEP_683`; Protocol = `UNINSPECTED`; all remaining rows = `UNINSPECTED`.
+- Current dispositions: Ledger = `KEEP_683`; Admission contract = `KEEP_683`; Directory Signer assertion = `KEEP_683`; Directory Signer worker = `KEEP_683`; Protocol canonical comparator/order behavior = `NO_CHANGE` (per §7.6), while other protocol deltas and caller compatibility remain `UNINSPECTED`; all other unreviewed rows remain `UNINSPECTED`.
 
 No runtime source, migration, Wrangler binding, secret, Main, Production, or staging resource was changed by this inspection.
 

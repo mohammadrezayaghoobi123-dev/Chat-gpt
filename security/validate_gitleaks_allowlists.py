@@ -52,8 +52,11 @@ EXPECTED_LINE_EXCEPTIONS = {
     "Synthetic scheduler idempotencyKey fixture line 546 (49fac6b5); not a credential.": ("49fac6b519fcc69f4825d6a4c7cc2b8b6c3c0771", "cloud-engineering-connector/platform-admission-scheduler/cloudflare-test/intent-queue.test.js", 546),
     "Synthetic scheduler idempotency_key fixture line 567 (49fac6b5); not a credential.": ("49fac6b519fcc69f4825d6a4c7cc2b8b6c3c0771", "cloud-engineering-connector/platform-admission-scheduler/cloudflare-test/intent-queue.test.js", 567),
     "Historical Gitleaks generic-api-key rule fingerprint line 458 (6cb32e78); public rule-integrity metadata, not a credential.": ("6cb32e784ead2c2e7604093a8490e4d2cede46c0", "security/validate_gitleaks_allowlists.py", 458),
+    "Historical fingerprint test literal line 315 (8d00c96d); test assertion metadata, not a credential.": ("8d00c96d0817be5aa6437be9cf10cc05c7314575", "security/tests/test_full_history_scan_orchestration.py", 315),
+    "Historical fingerprint test literal line 315 (a0eacc02); malformed intermediate test assertion, not a credential.": ("a0eacc025682d4f5dc174a8f1344e3bb67974d23", "security/tests/test_full_history_scan_orchestration.py", 315),
+    "Historical fingerprint test literal line 315 (fb79e2eb); malformed intermediate test assertion, not a credential.": ("fb79e2eb4ca471356b41a4e605149bc906b7d47f", "security/tests/test_full_history_scan_orchestration.py", 315),
 }
-EXPECTED_ALLOWLIST_COUNT = 45
+EXPECTED_ALLOWLIST_COUNT = 48
 TRUSTED_BASELINE_COMMIT = "919b19ca3d3887352cdef06b03c668ead04fbce7"
 
 

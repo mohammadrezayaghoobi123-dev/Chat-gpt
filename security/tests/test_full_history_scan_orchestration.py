@@ -324,5 +324,45 @@ class GitleaksNecessityContractTests(unittest.TestCase):
         self.assertEqual(validate_config(config, ROOT), [])
 
 
+    def test_historical_fingerprint_test_literals_are_pinned_to_exact_source_lines(self):
+        expected = (
+            ("Historical fingerprint test literal line 315 (8d00c96d).",
+             "8d00c96d0817be5aa6437be9cf10cc05c7314575",
+             "security/tests/test_full_history_scan_orchestration.py", 315),
+            ("Historical fingerprint test literal line 315 (a0eacc02).",
+             "a0eacc025682d4f5dc174a8f1344e3bb67974d23",
+             "security/tests/test_full_history_scan_orchestration.py", 315),
+            ("Historical fingerprint test literal line 315 (fb79e2eb).",
+             "fb79e2eb4ca471356b41a4e605149bc906b7d47f",
+             "security/tests/test_full_history_scan_orchestration.py", 315),
+        )
+        with (ROOT / ".gitleaks.toml").open("rb") as handle:
+            config = tomllib.load(handle)
+        for description, commit, path, line_number in expected:
+            with self.subTest(commit=commit):
+                self.assertEqual(
+                    EXPECTED_LINE_EXCEPTIONS.get(description),
+                    (commit, path, line_number),
+                )
+                entries = [
+                    entry for entry in config["allowlists"]
+                    if entry.get("description") == description
+                ]
+                self.assertEqual(len(entries), 1)
+                entry = entries[0]
+                self.assertEqual(entry.get("targetRules"), ["generic-api-key"])
+                self.assertEqual(entry.get("condition"), "AND")
+                self.assertEqual(entry.get("commits"), [commit])
+                self.assertEqual(entry.get("paths"), [r"^security/tests/test_full_history_scan_orchestration\\.py$"])
+                self.assertEqual(entry.get("regexTarget"), "line")
+                source = subprocess.run(
+                    ["git", "show", f"{commit}:{path}"],
+                    cwd=ROOT, capture_output=True, text=True, check=True,
+                ).stdout.splitlines()[line_number - 1]
+                expected_regex = r"^\\s*" + _escape_re2_literal(source) + "$"
+                self.assertEqual(entry.get("regexes"), [expected_regex])
+        self.assertEqual(validate_config(config, ROOT), [])
+
+
 if __name__ == "__main__":
     unittest.main()

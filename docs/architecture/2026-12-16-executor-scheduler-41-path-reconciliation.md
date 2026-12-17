@@ -63,11 +63,11 @@ Until these fields are completed, disposition remains `UNINSPECTED`. Do not infe
 | 22 | `cloud-engineering-connector/platform-admission-scheduler/vitest.config.js` | Scheduler test isolation/config | UNINSPECTED |
 | 23 | `cloud-engineering-connector/platform-admission-scheduler/worker.js` | Scheduler admission behavior | UNINSPECTED |
 | 24 | `cloud-engineering-connector/platform-admission-scheduler/wrangler.test.toml` | Scheduler test bindings | UNINSPECTED |
-| 25 | `cloud-engineering-connector/platform-admission-scheduler/wrangler.toml` | Scheduler deployment bindings / namespace | UNINSPECTED |
+| 25 | `cloud-engineering-connector/platform-admission-scheduler/wrangler.toml` | Scheduler deployment bindings / namespace | NO_CHANGE (identical blob on both exact heads) |
 | 26 | `cloud-engineering-connector/platform-admission-signer/cloudflare-test/issuance-registry.test.js` | Admission signer issuance | UNINSPECTED |
 | 27 | `cloud-engineering-connector/platform-admission-signer/vitest.config.js` | Admission signer test isolation/config | UNINSPECTED |
 | 28 | `cloud-engineering-connector/platform-admission-signer/worker.js` | Admission grant issuance / signing authority | UNINSPECTED |
-| 29 | `cloud-engineering-connector/platform-admission-signer/wrangler.toml` | Admission signer deployment bindings | UNINSPECTED |
+| 29 | `cloud-engineering-connector/platform-admission-signer/wrangler.toml` | Admission signer deployment bindings | NO_CHANGE (identical blob on both exact heads) |
 | 30 | `cloud-engineering-connector/test/cloudflare-workers-stub.js` | Worker RPC / Durable Object test semantics | UNINSPECTED |
 | 31 | `cloud-engineering-connector/test/orchestrator-admission.test.js` | Admission integration regression | UNINSPECTED |
 | 32 | `cloud-engineering-connector/test/orchestrator-protocol-canonical-order.test.js` | Canonical serialization / digest stability | NO_CHANGE (same exact test blob on both heads) |
@@ -332,4 +332,47 @@ The #603 tenant-scope migration test includes the dedicated v24 stale-Candidate 
 - The #603 execution-start test's additional assertions are not found in the #683 version of that same test file. They may exist in other #683 test files; that repository-wide test-path search is still required before classifying them as coverage gaps.
 - Test case counts and names are inventory evidence, not proof of assertions' strength, execution, or pass status.
 - The eight paths above are only eight of the 41 shared paths. The 14 direct #603/#683 shared-path hunk inventory is a separate scope and must not be conflated with the 41-path cross-branch matrix.
+- No tests were run by this read-only source inspection. No runtime source, schema, migration, Wrangler binding, secret, Main, Production, or staging resource was changed.
+
+
+## 12. Fourth atomic inspection — Scheduler intent queue evidence and deployment bindings
+
+**Inspection date:** 2026-12-17.  
+**Exact source baselines:** PR #603 HEAD `8e1776aac0cf2fc9649f43b51614e304b355bfe2`; PR #683 HEAD `8440c484f0e7f3ed599561228c6209e50be4477d`.  
+**Scope:** read-only exact-blob comparison of Scheduler worker, intent-queue tests, main connector Worker and deployment manifests.
+
+### 12.1 Scheduler completion evidence contract
+
+- Scheduler worker #603 blob: `a7450221bebc22707f9b1d86877bf06663f9859f` (42,214 characters).
+- Scheduler worker #683 blob: `a1a0f81492fb0b70fa69e59700f60d1cbdc4f758` (59,711 characters).
+- #683 adds exported `validateAdmissionCompletionEvidence(result)`. It rejects non-record values, unsupported `evidenceVersion`, malformed Task/Tenant/Project/Admission IDs, non-SHA256 Admission Receipt or Outbox digests, non-boolean `created`/`replay`, and the invalid case where both booleans are equal. It then returns the validated result.
+- The #683 queue schema includes `admission_receipt_digest` and `outbox_event_digest` columns and a trigger guarding updates to completed evidence fields. This is a material evidence-integrity addition, but the source excerpt alone does not establish every caller validates before terminal queue mutation or that all trigger/readiness failure modes are tested.
+- #683's Worker composition references additional deployment-owned bindings including `ORCHESTRATOR_LEDGER`, `TENANT_DIRECTORY`, Directory control configuration, and Directory admin assertion keys. Do not treat caller-supplied tenant/environment metadata as a substitute for these authorities.
+
+### 12.2 Intent-queue test inventory delta
+
+| Evidence | PR #603 | PR #683 |
+|---|---|---|
+| Exact test blob | `063a35ad7219ebeca8a268915449337322650d93` | `c56d37a8d7276a8d2fbfb6cc033d8aeb4876b46b` |
+| File size | 29,505 characters | 15,636 characters |
+| Top-level `it()` cases | 17 | 10 |
+| Distinct case inventory | Expired-lease processing/reconciliation writes; expired processing intent with persisted Grant; active-intent and retained-record quotas; tenant quota across multiple projects; final-slot concurrent admissions; UNKNOWN quarantine preserving replay identity/evidence; UNKNOWN reconciliation only with lease-fenced, identity-matched positive Ledger evidence | One distinct case explicitly blocks an expired lease at the attempt budget and clears stale admission proofs |
+
+The #683 worker's new immutable completion-evidence contract is a positive source-level change. However, the #603-only queue test inventory includes important resource-bound, expiry-fencing, concurrency, and UNKNOWN reconciliation assertions not represented by matching top-level test names in this #683 test file. Do not infer the underlying behavior is absent from every #683 test; search the complete #683 test set and compare assertion bodies before assigning a final disposition.
+
+**Required candidate regression set:** preserve or rewrite the #603 quota, retained-history, last-slot concurrency, expiry-before-reclaim, persisted-Grant quarantine, and positive identity-matched UNKNOWN reconciliation tests against the #683 evidence schema. Tests must prove no terminal-history deletion, no lease-expired writes, no false COMPLETE from caller-supplied evidence, and no UNKNOWN-to-COMPLETE transition without matching immutable Ledger evidence.
+
+### 12.3 Deployment-manifest comparison
+
+- Scheduler Wrangler manifest is byte-identical on both heads: blob `628ba21f03b3c77b411b7a3daa3f5209aca19a00`. Matrix row 25 is now `NO_CHANGE`.
+- Admission Signer Wrangler manifest is byte-identical on both heads: blob `1193dabead270338d064038503ba0a6bccd277f4`. Matrix row 29 is now `NO_CHANGE`.
+- The main connector Wrangler manifest differs: #603 blob `651a01b89f65a86aa01fa93f37ea2953ff67c5e4`; #683 blob `8d222e968bda6a7a2df2f3ec13a27bb6cc2c5d8f`. The #683 manifest declares Ledger and TenantDirectory bindings in its root/default configuration, while the TenantRegistry Durable Object binding and Registry environment marker are present in the Staging environment section. This is not evidence that the default/Production environment has Registry authority.
+- Directory Signer Wrangler config was not part of this comparison; do not confuse it with the Platform Admission Signer config.
+
+### 12.4 Disposition and limits
+
+- Scheduler Worker implementation: `UNINSPECTED` pending call-graph review of evidence validation, queue completion transitions, retry/reconciliation, and Ledger RPC authority.
+- Scheduler intent-queue test file: `UNINSPECTED` pending full assertion-level comparison and cross-file coverage search.
+- Scheduler Wrangler and Platform Admission Signer Wrangler: `NO_CHANGE` based on identical exact blob SHAs.
+- Main connector Wrangler: remains `UNINSPECTED` for full environment/binding ownership and default-vs-Staging compatibility.
 - No tests were run by this read-only source inspection. No runtime source, schema, migration, Wrangler binding, secret, Main, Production, or staging resource was changed.

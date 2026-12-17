@@ -27,20 +27,21 @@ test("Validation Receipt verifies the exact task evidence scope with Ed25519", a
     { "validator-2026-01": pair.publicKey },
     token,
     { ...scope, nowMs },
-    { activeKid: "validator-2026-01", verifyOnlyUntil: {} },
+    { activeKid: "validator-2026-01", revision: 1, verifyOnlyUntil: {} },
   );
   for (const key of ["taskId", "tenantId", "projectId", "taskVersion", "leaseGeneration",
     "evidenceDigest", "registryRevision", "membershipRevision", "result"]) {
     assert.equal(verified[key], scope[key]);
   }
   assert.match(verified.jti, /^mbv-[A-Za-z0-9_-]{32}$/);
+  assert.equal(verified.keyPolicyRevision, 1);
   assert.equal(Object.isFrozen(verified), true);
 });
 
 test("Validation Receipt rejects scope substitution", async () => {
   const pair = await keyPair();
   const token = await createValidationReceipt(pair.privateKey, "validator-2026-01", scope, nowMs);
-  const policy = { activeKid: "validator-2026-01", verifyOnlyUntil: {} };
+  const policy = { activeKid: "validator-2026-01", revision: 1, verifyOnlyUntil: {} };
   for (const changes of [
     { taskId: "task-002" }, { tenantId: "tenant-002" }, { projectId: "project-002" },
     { taskVersion: 8 }, { leaseGeneration: 13 }, { evidenceDigest: "b".repeat(64) },
@@ -56,7 +57,7 @@ test("Validation Receipt rejects expired, future-issued, malformed, tampered, an
   const pair = await keyPair();
   const token = await createValidationReceipt(pair.privateKey, "validator-2026-01", scope, nowMs);
   const keys = { "validator-2026-01": pair.publicKey };
-  const policy = { activeKid: "validator-2026-01", verifyOnlyUntil: {} };
+  const policy = { activeKid: "validator-2026-01", revision: 1, verifyOnlyUntil: {} };
   await assert.rejects(verifyValidationReceipt(keys, token, { ...scope, nowMs: nowMs + 120_000 }, policy),
     error => error.code === "VALIDATION_RECEIPT_REJECTED");
   await assert.rejects(verifyValidationReceipt(keys, token, { ...scope, nowMs: nowMs - 120_000 }, policy),
@@ -73,15 +74,29 @@ test("Validation Receipt rejects expired, future-issued, malformed, tampered, an
     { ...scope, result: "UNKNOWN" }, nowMs), error => error.code === "VALIDATION_RECEIPT_REJECTED");
 });
 
+test("Validation Receipt rejects a missing or invalid monotonic key-policy revision", async () => {
+  const pair = await keyPair();
+  const token = await createValidationReceipt(pair.privateKey, "validator-2026-01", scope, nowMs);
+  for (const policy of [
+    { activeKid: "validator-2026-01", verifyOnlyUntil: {} },
+    { activeKid: "validator-2026-01", revision: 0, verifyOnlyUntil: {} },
+    { activeKid: "validator-2026-01", revision: 1.5, verifyOnlyUntil: {} },
+  ]) {
+    await assert.rejects(verifyValidationReceipt(
+      { "validator-2026-01": pair.publicKey }, token, { ...scope, nowMs }, policy,
+    ), error => error.code === "VALIDATION_RECEIPT_REJECTED");
+  }
+});
+
 test("Validation Receipt enforces active-key and verify-only rotation policy", async () => {
   const oldPair = await keyPair();
   const newPair = await keyPair();
   const token = await createValidationReceipt(oldPair.privateKey, "validator-old", scope, nowMs);
   const keys = { "validator-old": oldPair.publicKey, "validator-new": newPair.publicKey };
   await assert.rejects(verifyValidationReceipt(keys, token, { ...scope, nowMs },
-    { activeKid: "validator-new", verifyOnlyUntil: {} }),
+    { activeKid: "validator-new", revision: 2, verifyOnlyUntil: {} }),
     error => error.code === "VALIDATION_RECEIPT_REJECTED");
-  const grace = { activeKid: "validator-new", verifyOnlyUntil: { "validator-old": nowMs + 30_000 } };
+  const grace = { activeKid: "validator-new", revision: 2, verifyOnlyUntil: { "validator-old": nowMs + 30_000 } };
   const accepted = await verifyValidationReceipt(keys, token, { ...scope, nowMs }, grace);
   assert.equal(accepted.kid, "validator-old");
   await assert.rejects(verifyValidationReceipt(keys, token, { ...scope, nowMs: nowMs + 31_000 },

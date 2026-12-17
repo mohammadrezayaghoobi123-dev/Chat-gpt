@@ -422,3 +422,45 @@ commits = ["49fac6b519fcc69f4825d6a4c7cc2b8b6c3c0771"]
 paths = ['''^cloud-engineering-connector/platform-admission-scheduler/cloudflare-test/intent-queue\.test\.js$''']
 regexTarget = "line"
 regexes = ['''^\s*idempotency_key: "scheduler-crash-loop-001",$''']
+[[allowlists]]
+description = "Historical Gitleaks generic-api-key rule fingerprint line 458 (6cb32e78); public rule-integrity metadata, not a credential."
+targetRules = ["generic-api-key"]
+condition = "AND"
+commits = ["6cb32e784ead2c2e7604093a8490e4d2cede46c0"]
+paths = ['''^security/validate_gitleaks_allowlists\.py$''']
+regexTarget = "line"
+regexes = ['''^\s*GENERIC_API_KEY_RULE_REGEX_SHA256 = "7495022a38032a23021a467d3489c2092ffc4d38de187712c81413ef3cdbf7fa"$''']
+
+[[allowlists]]
+description = "Historical fingerprint test literal line 315 (8d00c96d); test assertion metadata, not a credential."
+targetRules = ["generic-api-key"]
+condition = "AND"
+commits = ["8d00c96d0817be5aa6437be9cf10cc05c7314575"]
+paths = ['''^security/tests/test_full_history_scan_orchestration\.py$''']
+regexTarget = "line"
+regexes = ['''^\s*\[r'\^\\s\*GENERIC_API_KEY_RULE_REGEX_SHA256 = "7495022a38032a23021a467d3489c2092ffc4d38de187712c81413ef3cdbf7fa"\
+
+\],
+
+'']
+
+[[allowlists]]
+description = "Historical fingerprint test literal line 315 (a0eacc02); malformed intermediate test assertion, not a credential."
+targetRules = ["generic-api-key"]
+condition = "AND"
+commits = ["a0eacc025682d4f5dc174a8f1344e3bb67974d23"]
+paths = ['''^security/tests/test_full_history_scan_orchestration\.py$''']
+regexTarget = "line"
+regexes = ['''^\s*\[r'\^\\\\s\*GENERIC_API_KEY_RULE_REGEX_SHA256 = "7495022a38032a23021a467d3489c2092ffc4d38de187712c81413ef3cdbf7fa"    unittest\.main\(\)
+
+'']
+
+[[allowlists]]
+description = "Historical fingerprint test literal line 315 (fb79e2eb); malformed intermediate test assertion, not a credential."
+targetRules = ["generic-api-key"]
+condition = "AND"
+commits = ["fb79e2eb4ca471356b41a4e605149bc906b7d47f"]
+paths = ['''^security/tests/test_full_history_scan_orchestration\.py$''']
+regexTarget = "line"
+regexes = ['''^\s*\[r'\^\\\\s\*GENERIC_API_KEY_RULE_REGEX_SHA256 = "7495022a38032a23021a467d3489c2092ffc4d38de187712c81413ef3cdbf7fa"    unittest\.main\(\)
+'']

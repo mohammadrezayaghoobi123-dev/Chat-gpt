@@ -28,9 +28,9 @@ function makeTask(taskId) {
   };
 }
 
-async function makeReadAssertion(task, { tenantId = task.tenantId, projectId = task.projectId } = {}) {
+async function makeReadAssertion(task, { tenantId = task.tenantId, projectId = task.projectId, workerId = "worker-read-state" } = {}) {
   return createAgentWorkerAssertion(WORKER_KEYS, "test", {
-    subject: "worker-read-state",
+    subject: workerId,
     operation: "readExecutionState",
     tenantId,
     projectId,
@@ -114,4 +114,23 @@ describe("OrchestratorLedger immutable Admission Snapshot and execution-state re
       });
     });
   });
+  it("rejects a validly signed Worker who is not the Task's assigned executor", async () => {
+    const { task, now } = makeTask("task-read-state-assignee-" + crypto.randomUUID());
+    const ledger = ledgerFor("read-state-assignee-" + crypto.randomUUID());
+    await runInDurableObject(ledger, async instance => {
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
+      expect((await admit(instance, task, now)).created).toBe(true);
+      const token = await makeReadAssertion(task, { workerId: "worker-not-assigned" });
+      const result = await instance.readExecutionState({
+        workerId: "worker-not-assigned",
+        workerAssertion: token,
+        taskId: task.taskId,
+        tenantId: task.tenantId,
+        projectId: task.projectId,
+        now: Date.now(),
+      });
+      expect(result).toEqual({ ok: false, reason: "WORKER_NOT_ASSIGNED_TO_TASK" });
+    });
+  });
+
 });

@@ -2249,6 +2249,27 @@ export class OrchestratorLedger extends DurableObject {
     if (!admissionReceiptColumns.has("registry_linkage_digest")) {
       throw fail("Schema version 31 requires Registry linkage digest in immutable Admission Receipts.", "LEDGER_SCHEMA_CORRUPT");
     }
+
+    // Schema v32: persist the exact canonical Task accepted at Admission.
+    // Legacy Tasks are not backfilled because their original contents cannot be reconstructed.
+    this.ctx.storage.transactionSync(() => {
+      const applied = sql.exec("SELECT 1 FROM orchestrator_schema_migrations WHERE version = 32").toArray().length > 0;
+      sql.exec("CREATE TABLE IF NOT EXISTS orchestrator_task_admission_snapshots (" +
+        "admission_id TEXT PRIMARY KEY REFERENCES orchestrator_task_admission_receipts(admission_id) ON DELETE RESTRICT, " +
+        "task_id TEXT NOT NULL UNIQUE REFERENCES orchestrator_tasks(task_id) ON DELETE RESTRICT, " +
+        "tenant_id TEXT NOT NULL, project_id TEXT NOT NULL, " +
+        "snapshot_json TEXT NOT NULL CHECK(json_valid(snapshot_json)), " +
+        "snapshot_digest TEXT NOT NULL CHECK(length(snapshot_digest) = 64 AND snapshot_digest NOT GLOB '*[^0-9a-f]*'), " +
+        "created_at INTEGER NOT NULL CHECK(created_at > 0), UNIQUE(task_id, tenant_id, project_id))");
+      sql.exec("CREATE INDEX IF NOT EXISTS orchestrator_task_admission_snapshots_by_scope ON orchestrator_task_admission_snapshots(tenant_id, project_id, task_id)");
+      sql.exec("CREATE TRIGGER IF NOT EXISTS orchestrator_task_admission_snapshots_no_update BEFORE UPDATE ON orchestrator_task_admission_snapshots BEGIN SELECT RAISE(ABORT, 'TASK_ADMISSION_SNAPSHOT_IMMUTABLE'); END");
+      sql.exec("CREATE TRIGGER IF NOT EXISTS orchestrator_task_admission_snapshots_no_delete BEFORE DELETE ON orchestrator_task_admission_snapshots BEGIN SELECT RAISE(ABORT, 'TASK_ADMISSION_SNAPSHOT_IMMUTABLE'); END");
+      sql.exec("CREATE TRIGGER IF NOT EXISTS orchestrator_task_admission_snapshots_no_replace BEFORE INSERT ON orchestrator_task_admission_snapshots WHEN EXISTS (SELECT 1 FROM orchestrator_task_admission_snapshots WHERE admission_id = NEW.admission_id OR task_id = NEW.task_id) BEGIN SELECT RAISE(ABORT, 'TASK_ADMISSION_SNAPSHOT_IMMUTABLE'); END");
+      sql.exec("CREATE TRIGGER IF NOT EXISTS orchestrator_task_admission_snapshots_insert_binding BEFORE INSERT ON orchestrator_task_admission_snapshots BEGIN SELECT CASE WHEN NOT EXISTS (SELECT 1 FROM orchestrator_tasks AS task JOIN orchestrator_task_admission_receipts AS admission ON admission.task_id = task.task_id AND admission.admission_id = NEW.admission_id AND admission.tenant_id = NEW.tenant_id AND admission.project_id = NEW.project_id AND admission.task_digest = NEW.snapshot_digest WHERE task.task_id = NEW.task_id AND task.tenant_id = NEW.tenant_id AND task.project_id = NEW.project_id AND task.task_json = NEW.snapshot_json) THEN RAISE(ABORT, 'TASK_ADMISSION_SNAPSHOT_BINDING_MISMATCH') END; END");
+      if (!applied) sql.exec("INSERT INTO orchestrator_schema_migrations (version, applied_at, description) VALUES (32, ?, ?)", Date.now(), "Persist immutable canonical Task snapshot and digest atomically with Task Admission Receipt");
+    });
+    const snapshotTriggers = sql.exec("SELECT name FROM sqlite_master WHERE type='trigger' AND name IN ('orchestrator_task_admission_snapshots_no_update','orchestrator_task_admission_snapshots_no_delete','orchestrator_task_admission_snapshots_no_replace','orchestrator_task_admission_snapshots_insert_binding')").toArray();
+    if (snapshotTriggers.length !== 4) throw fail("Schema version 32 requires immutable, receipt-bound Task Admission Snapshot storage.", "LEDGER_SCHEMA_CORRUPT");
   }
 
   ping() {
@@ -2262,6 +2283,7 @@ export class OrchestratorLedger extends DurableObject {
       "orchestrator_outbox_events",
       "orchestrator_outbox_receipts",
       "orchestrator_task_admission_receipts",
+      "orchestrator_task_admission_snapshots",
       "orchestrator_audit_events",
       "orchestrator_owner_command_receipts",
       "orchestrator_ledger_clock",
@@ -2294,6 +2316,8 @@ export class OrchestratorLedger extends DurableObject {
     const admissionReceiptLinkageIntegrity = admissionReceiptTableSql.includes(
       "registry_linkage_digest TEXT CHECK(registry_linkage_digest IS NULL OR (length(registry_linkage_digest) = 64 AND registry_linkage_digest NOT GLOB '*[^0-9a-f]*'))",
     );
+    const snapshotTriggers = sql.exec("SELECT name FROM sqlite_master WHERE type='trigger' AND name IN ('orchestrator_task_admission_snapshots_no_update','orchestrator_task_admission_snapshots_no_delete','orchestrator_task_admission_snapshots_no_replace','orchestrator_task_admission_snapshots_insert_binding')").toArray();
+    const admissionSnapshotIntegrity = tableNames.has("orchestrator_task_admission_snapshots") && snapshotTriggers.length === 4;
     const admissionKeysetIntegrity =
       hasExpectedAdmissionKeysetTable(sql) && hasExpectedAdmissionKeysetTriggers(sql);
     const membershipFenceTriggers = sql.exec(
@@ -2336,13 +2360,14 @@ export class OrchestratorLedger extends DurableObject {
     ].every(column => completionReceiptColumns.has(column));
     return {
       ok: Number(result.ok) === 1 && requiredTablesOk && reconciliationIndexOk &&
-        registryClaimIntentIntegrity && admissionReceiptLinkageIntegrity && admissionKeysetIntegrity && completionReviewChallengeNonce && completionReviewReceipts &&
+        registryClaimIntentIntegrity && admissionReceiptLinkageIntegrity && admissionSnapshotIntegrity && admissionKeysetIntegrity && completionReviewChallengeNonce && completionReviewReceipts &&
         membershipFenceIntegrity && leaseRenewalReceiptIntegrity &&
         provisionalCompletionAuthorizationIntegrity && reviewerProvenanceIntegrity,
-      schemaVersion: 31,
+      schemaVersion: 32,
       storage: {
         requiredTables: requiredTablesOk,
         admissionReceiptLinkageIntegrity,
+        admissionSnapshotIntegrity,
         completionReviewLeases,
         completionReviewReceipts,
         provisionalCompletionAuthorizationIntegrity,
@@ -3003,7 +3028,10 @@ export class OrchestratorLedger extends DurableObject {
         verifiedAdmission.policyDecisionId, verifiedAdmission.iat, verifiedAdmission.exp,
         admissionKeyId, grantDigest, verifiedAdmission.registryLinkageDigest ?? null, consumedNowMs,
       );
-      // The task becomes claimable only after its immutable Receipt exists.
+      sql.exec("INSERT INTO orchestrator_task_admission_snapshots (admission_id, task_id, tenant_id, project_id, snapshot_json, snapshot_digest, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        verifiedAdmission.admissionId, normalizedTask.taskId, normalizedTask.tenantId,
+        normalizedTask.projectId, taskJson, taskDigest, consumedNowMs);
+      // The task becomes claimable only after its immutable Receipt and Snapshot exist.
       syncClaimCandidateInTransaction(sql, normalizedTask.taskId);
 
       const outboxInput = validateOutboxInput({
@@ -4919,6 +4947,122 @@ export class OrchestratorLedger extends DurableObject {
       leaseUntil: committed.lease_until,
       registryOperation: scope,
     };
+  }
+
+  async readExecutionState({ workerId, workerAssertion, taskId, tenantId, projectId, now }) {
+    if (!hasTenantProjectScope(tenantId, projectId)) return { read: false, reason: "TENANT_PROJECT_SCOPE_REQUIRED" };
+    identifier(workerId, "workerId");
+    identifier(taskId, "taskId");
+    timestamp(now);
+    const trustedNowMs = Date.now();
+    let verifiedAssertion;
+    try {
+      verifiedAssertion = await verifyWorkerAssertion(this.env?.LEDGER_WORKER_ASSERTION_KEYS, workerAssertion, {
+        subject: workerId, role: "agent", operation: "readExecutionState",
+        tenantId, projectId, taskId, nowMs: trustedNowMs,
+      });
+    } catch { return { read: false, reason: "AUTHENTICATED_WORKER_REQUIRED" }; }
+
+    const sql = this.ctx.storage.sql;
+    const observed = this.ctx.storage.transactionSync(() => {
+      const effectiveNowMs = advanceLedgerClock(sql, trustedNowMs, "worker:" + workerId);
+      if (effectiveNowMs === null) return { read: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
+      const consumedNowMs = consumeWorkerAssertion(sql, verifiedAssertion, effectiveNowMs);
+      if (consumedNowMs === null) return { read: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
+
+      const row = sql.exec(
+        "SELECT * FROM orchestrator_tasks WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
+        taskId, tenantId, projectId,
+      ).toArray()[0];
+      if (!row) return { read: false, reason: "NOT_FOUND" };
+      const receiptRows = sql.exec(
+        "SELECT * FROM orchestrator_task_admission_receipts WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
+        taskId, tenantId, projectId,
+      ).toArray();
+      if (receiptRows.length !== 1) return { read: false, reason: "TASK_ADMISSION_REQUIRED" };
+      const receiptRow = receiptRows[0];
+      const admissionReceipt = taskAdmissionReceiptFromRow(receiptRow);
+      const task = taskFromRow(row);
+      const snapshotRow = sql.exec(
+        "SELECT * FROM orchestrator_task_admission_snapshots WHERE task_id = ? AND admission_id = ? AND tenant_id = ? AND project_id = ?",
+        taskId, receiptRow.admission_id, tenantId, projectId,
+      ).toArray()[0];
+      if (!snapshotRow) return { read: false, reason: "TASK_ADMISSION_REQUIRED" };
+
+      let admittedTask;
+      try { admittedTask = parseJson(snapshotRow.snapshot_json, "admission snapshot"); }
+      catch { return { read: false, reason: "LEDGER_INTEGRITY_ERROR" }; }
+      const immutableTaskProjection = value => {
+        const projection = { ...value };
+        for (const key of ["state", "version", "updatedAt", "agentRound", "lastTransition", "lastAgentRound"]) delete projection[key];
+        return projection;
+      };
+      const validTask = task && typeof task === "object" && !Array.isArray(task) &&
+        Object.getPrototypeOf(task) === Object.prototype &&
+        admittedTask && typeof admittedTask === "object" && !Array.isArray(admittedTask) &&
+        Object.getPrototypeOf(admittedTask) === Object.prototype &&
+        task.taskId === taskId && task.tenantId === tenantId && task.projectId === projectId &&
+        task.state === row.state && task.version === row.version &&
+        task.createdAt === row.created_at && task.updatedAt === row.updated_at &&
+        canonicalJson(immutableTaskProjection(task)) === canonicalJson(immutableTaskProjection(admittedTask));
+      const validReceipt = admissionReceipt.taskId === taskId &&
+        admissionReceipt.tenantId === tenantId && admissionReceipt.projectId === projectId &&
+        typeof row.input_hash === "string" && SHA256.test(row.input_hash) &&
+        row.input_hash === admissionReceipt.inputHash &&
+        typeof admissionReceipt.action === "string" && admissionReceipt.action.length > 0 &&
+        SHA256.test(admissionReceipt.resourceDigest) && SHA256.test(admissionReceipt.taskDigest) &&
+        snapshotRow.snapshot_digest === admissionReceipt.taskDigest &&
+        IDENTIFIER.test(admissionReceipt.principalId) && IDENTIFIER.test(admissionReceipt.admissionId) &&
+        IDENTIFIER.test(admissionReceipt.jti) && IDENTIFIER.test(admissionReceipt.membershipId) &&
+        Number.isSafeInteger(admissionReceipt.membershipVersion) && admissionReceipt.membershipVersion >= 1 &&
+        Number.isSafeInteger(admissionReceipt.policyScopeEpoch) && admissionReceipt.policyScopeEpoch >= 0 &&
+        Number.isSafeInteger(admissionReceipt.policyRuleVersion) && admissionReceipt.policyRuleVersion >= 1 &&
+        IDENTIFIER.test(admissionReceipt.policyDecisionId) &&
+        (admissionReceipt.policyRuleResourceDigest === "*" || SHA256.test(admissionReceipt.policyRuleResourceDigest));
+      if (!validTask || !validReceipt) return { read: false, reason: "LEDGER_INTEGRITY_ERROR" };
+
+      const assignedExecutorId = task.executorId ?? task.assignedAgentId;
+      if (assignedExecutorId !== workerId) return { read: false, reason: "NOT_FOUND" };
+
+      const lease = sql.exec(
+        "SELECT * FROM orchestrator_execution_leases WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
+        taskId, tenantId, projectId,
+      ).toArray()[0] ?? null;
+      if (lease?.worker_id && lease.worker_id !== workerId) return { read: false, reason: "NOT_FOUND" };
+      if (lease && lease.lease_generation > 0) {
+        const startReceipt = sql.exec(
+          "SELECT executor_id, lease_generation, start_reservation_id, permit_jti FROM orchestrator_execution_start_receipts WHERE task_id = ? AND tenant_id = ? AND project_id = ? AND lease_generation = ?",
+          taskId, tenantId, projectId, lease.lease_generation,
+        ).toArray()[0];
+        if (!startReceipt || startReceipt.executor_id !== workerId ||
+            startReceipt.lease_generation !== lease.lease_generation ||
+            startReceipt.start_reservation_id !== lease.start_reservation_id ||
+            startReceipt.permit_jti !== lease.execution_permit_jti) {
+          return { read: false, reason: "LEDGER_INTEGRITY_ERROR" };
+        }
+      } else if (lease && (lease.worker_id !== null || lease.lease_until !== 0 ||
+          lease.start_reservation_id !== null || lease.execution_permit_jti !== null)) {
+        return { read: false, reason: "LEDGER_INTEGRITY_ERROR" };
+      }
+      const leaseCurrent = Boolean(lease && lease.worker_id === workerId &&
+        lease.lease_generation > 0 && lease.lease_until > consumedNowMs &&
+        ["SCHEDULED", "RUNNING"].includes(task.state));
+      const projectedLease = lease && lease.lease_generation > 0 &&
+        lease.start_reservation_id && lease.execution_permit_jti && lease.lease_until > 0
+        ? { leaseGeneration: lease.lease_generation, leaseUntil: lease.lease_until,
+            startReservationId: lease.start_reservation_id, executionPermitJti: lease.execution_permit_jti }
+        : null;
+      return { read: true, workerId, task, lease: projectedLease, leaseCurrent,
+        snapshotJson: snapshotRow.snapshot_json, snapshotDigest: snapshotRow.snapshot_digest,
+        observedAt: consumedNowMs };
+    });
+    if (!observed.read) return observed;
+    try {
+      const digest = await taskAdmissionDigest(parseJson(observed.snapshotJson, "admission snapshot"));
+      if (digest !== observed.snapshotDigest) return { read: false, reason: "LEDGER_INTEGRITY_ERROR" };
+    } catch { return { read: false, reason: "LEDGER_INTEGRITY_ERROR" }; }
+    return { read: true, workerId: observed.workerId, task: observed.task,
+      lease: observed.lease, leaseCurrent: observed.leaseCurrent, observedAt: observed.observedAt };
   }
 
   async claimTask({ workerId, workerAssertion, leaseMs, now, taskId, tenantId, projectId, reconciliationEvidence, claimOperationId } = {}) {

@@ -17,6 +17,7 @@ from validate_gitleaks_allowlists import (
     build_necessity_config,
     verify_baseline_report,
     verify_necessity_report,
+    validate_config,
     write_toml_config,
 )
 
@@ -279,6 +280,42 @@ class GitleaksNecessityContractTests(unittest.TestCase):
         self.assertTrue(verify_necessity_report(changed_column, manifest))
         self.assertTrue(verify_necessity_report([{"Commit": "not-a-sha"}], manifest))
         self.assertTrue(verify_necessity_report(manifest, manifest[:-1]))
+
+
+    def test_gitleaks_rule_fingerprint_is_pinned_as_one_exact_historical_line(self):
+        description = (
+            "Historical Gitleaks generic-api-key rule fingerprint line 458 "
+            "(6cb32e78); public rule-integrity metadata, not a credential."
+        )
+        expected = (
+            "6cb32e784ead2c2e7604093a8490e4d2cede46c0",
+            "security/validate_gitleaks_allowlists.py",
+            458,
+        )
+        self.assertEqual(EXPECTED_LINE_EXCEPTIONS.get(description), expected)
+
+        with (ROOT / ".gitleaks.toml").open("rb") as handle:
+            config = tomllib.load(handle)
+        entries = [
+            entry for entry in config["allowlists"]
+            if entry.get("description") == description
+        ]
+        self.assertEqual(len(entries), 1)
+        entry = entries[0]
+        self.assertEqual(entry.get("targetRules"), ["generic-api-key"])
+        self.assertEqual(entry.get("condition"), "AND")
+        self.assertEqual(entry.get("commits"), [expected[0]])
+        self.assertEqual(
+            entry.get("paths"),
+            [r"^security/validate_gitleaks_allowlists\\.py$"],
+        )
+        self.assertEqual(entry.get("regexTarget"), "line")
+        self.assertEqual(
+            entry.get("regexes"),
+            [r'^\\s*GENERIC_API_KEY_RULE_REGEX_SHA256 = "7495022a38032a23021a467d3489c2092ffc4d38de187712c81413ef3cdbf7fa"    unittest.main()
+],
+        )
+        self.assertEqual(validate_config(config, ROOT), [])
 
 
 if __name__ == "__main__":

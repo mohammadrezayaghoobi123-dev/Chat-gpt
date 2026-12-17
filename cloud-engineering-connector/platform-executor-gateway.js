@@ -525,13 +525,13 @@ function getLedger(env, tenantId) {
   return binding.get(binding.idFromName(tenantId));
 }
 
-async function rateLimit(env, workerId) {
+async function rateLimit(env, key) {
   const limiter = env?.MCP_RATE_LIMITER;
   if (!limiter || typeof limiter.limit !== "function") {
     throw Object.assign(new Error("Executor rate limiter is unavailable."), { status: 503 });
   }
   let result;
-  try { result = await limiter.limit({ key: "executor:" + workerId }); } catch {
+  try { result = await limiter.limit({ key }); } catch {
     throw Object.assign(new Error("Executor rate limiter is unavailable."), { status: 503 });
   }
   if (!result || typeof result.success !== "boolean") {
@@ -569,9 +569,16 @@ export async function handlePlatformExecutorRequest(request, env) {
     if (executor.status === "drain_only" && operation === "claim") {
       return response(403, { error: "EXECUTOR_DRAIN_ONLY" });
     }
-    await rateLimit(env, executor.workerId);
+    // Keep an aggregate per-worker abuse ceiling before parsing request bodies.
+    await rateLimit(env, "executor:" + executor.workerId);
     const body = await readJsonLimited(request);
-    const ledger = getLedger(env, body?.tenantId);
+    if (!validIdentifier(body?.tenantId)) {
+      throw Object.assign(new Error("Tenant scope is required."), { status: 400 });
+    }
+    // Add a tenant-specific bucket so one tenant cannot consume another
+    // tenant's per-tenant allowance for the same shared executor identity.
+    await rateLimit(env, "executor:" + executor.workerId + ":tenant:" + body.tenantId);
+    const ledger = getLedger(env, body.tenantId);
 
     if (operation === "claim") {
       validateClaim(body);

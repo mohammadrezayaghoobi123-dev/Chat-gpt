@@ -50,7 +50,7 @@ async function admit(instance, task, now) {
 }
 
 describe("OrchestratorLedger immutable Admission Snapshot and execution-state read", () => {
-  it("returns the admitted Task snapshot, immutable Receipt and scoped Lease state", async () => {
+  it("returns the Gateway-compatible scoped Task and Lease projection without exposing the Admission Receipt", async () => {
     const { task, now } = makeTask("task-read-state-" + crypto.randomUUID());
     const ledger = ledgerFor("read-state-" + crypto.randomUUID());
     await runInDurableObject(ledger, async instance => {
@@ -74,6 +74,8 @@ describe("OrchestratorLedger immutable Admission Snapshot and execution-state re
       expect(result.task).toEqual(task);
       expect(result.lease).toBeNull();
       expect(result.leaseCurrent).toBe(false);
+      expect(result).not.toHaveProperty("admissionReceipt");
+      expect(result).not.toHaveProperty("snapshotJson");
     });
   });
 

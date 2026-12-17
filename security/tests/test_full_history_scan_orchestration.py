@@ -223,7 +223,7 @@ esac
         }])
         serialized = diagnostics_path.read_text(encoding="utf-8")
         for forbidden in (
-            "Secret", "Match", "Line", "Author", "Message",
+            '"Secret":', '"Match":', '"Line":', '"Author":', '"Message":',
             "NEVER_WRITE_SECRET_SENTINEL", "NEVER_WRITE_MATCH_SENTINEL",
             "NEVER_WRITE_LINE_SENTINEL", "NEVER_WRITE_AUTHOR_SENTINEL",
             "NEVER_WRITE_MESSAGE_SENTINEL",

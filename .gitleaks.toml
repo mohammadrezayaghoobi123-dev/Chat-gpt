@@ -427,6 +427,6 @@ description = "Historical Gitleaks generic-api-key rule fingerprint line 458 (6c
 targetRules = ["generic-api-key"]
 condition = "AND"
 commits = ["6cb32e784ead2c2e7604093a8490e4d2cede46c0"]
-paths = ['''^security/validate_gitleaks_allowlists\\.py$''']
+paths = ['''^security/validate_gitleaks_allowlists\.py$''']
 regexTarget = "line"
-regexes = ['''^\\s*GENERIC_API_KEY_RULE_REGEX_SHA256 = "7495022a38032a23021a467d3489c2092ffc4d38de187712c81413ef3cdbf7fa"$''']
+regexes = ['''^\s*GENERIC_API_KEY_RULE_REGEX_SHA256 = "7495022a38032a23021a467d3489c2092ffc4d38de187712c81413ef3cdbf7fa"$''']

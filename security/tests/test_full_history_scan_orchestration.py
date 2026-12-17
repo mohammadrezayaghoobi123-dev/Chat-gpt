@@ -180,6 +180,59 @@ esac
         self.assertEqual(self.calls(), ["gitleaks-baseline"])
         self.assert_temp_workspace_cleaned()
 
+    def test_baseline_failure_writes_only_redacted_machine_readable_diagnostics(self):
+        diagnostics_path = self.tmpdir / "safe-diagnostics.json"
+        finding = {
+            "Commit": "a" * 40,
+            "File": "security/tests/example.py",
+            "RuleID": "generic-api-key",
+            "StartLine": 315,
+            "StartColumn": 5,
+            "EndLine": 315,
+            "EndColumn": 80,
+            "Secret": "NEVER_WRITE_SECRET_SENTINEL",
+            "Match": "NEVER_WRITE_MATCH_SENTINEL",
+            "Line": "NEVER_WRITE_LINE_SENTINEL",
+            "Author": "NEVER_WRITE_AUTHOR_SENTINEL",
+            "Message": "NEVER_WRITE_MESSAGE_SENTINEL",
+        }
+        result = self.run_orchestrator(
+            BASELINE_STATUS=2,
+            BASELINE_REPORT_CONTENT=json.dumps([finding]),
+            GITLEAKS_DIAGNOSTICS_PATH=diagnostics_path,
+        )
+        self.assertEqual(result.returncode, 2, result.stderr)
+        diagnostic = json.loads(diagnostics_path.read_text(encoding="utf-8"))
+        self.assertEqual(set(diagnostic), {
+            "schemaVersion", "status", "findingCount", "identities",
+            "malformedCount", "truncatedCount",
+        })
+        self.assertEqual(diagnostic["schemaVersion"], 1)
+        self.assertEqual(diagnostic["status"], "parsed")
+        self.assertEqual(diagnostic["findingCount"], 1)
+        self.assertEqual(diagnostic["malformedCount"], 0)
+        self.assertEqual(diagnostic["truncatedCount"], 0)
+        self.assertEqual(diagnostic["identities"], [{
+            "commit": "a" * 40,
+            "path": "security/tests/example.py",
+            "rule": "generic-api-key",
+            "startLine": 315,
+            "startColumn": 5,
+            "endLine": 315,
+            "endColumn": 80,
+        }])
+        serialized = diagnostics_path.read_text(encoding="utf-8")
+        for forbidden in (
+            "Secret", "Match", "Line", "Author", "Message",
+            "NEVER_WRITE_SECRET_SENTINEL", "NEVER_WRITE_MATCH_SENTINEL",
+            "NEVER_WRITE_LINE_SENTINEL", "NEVER_WRITE_AUTHOR_SENTINEL",
+            "NEVER_WRITE_MESSAGE_SENTINEL",
+        ):
+            self.assertNotIn(forbidden, serialized)
+        diagnostics_path.unlink()
+        self.assertEqual(self.calls(), ["gitleaks-baseline"])
+        self.assert_temp_workspace_cleaned()
+
     def test_baseline_operational_errors_fail_closed(self):
         for status in (1, 7, 124, 137, 143):
             with self.subTest(status=status):

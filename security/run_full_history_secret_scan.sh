@@ -24,13 +24,22 @@ fi
 # finding without ever printing Secret, Match, Line, author, or commit message.
 if [ "$baseline_status" -ne 0 ]; then
   if [ -s "$full_report" ]; then
-    python3 - "$full_report" <<'PY'
+    python3 - "$full_report" "${GITLEAKS_DIAGNOSTICS_PATH:-}" <<'PY'
 import json
 import pathlib
 import re
 import sys
 
 report_path = pathlib.Path(sys.argv[1])
+diagnostics_path = sys.argv[2] if len(sys.argv) > 2 else ""
+diagnostics = {
+    "schemaVersion": 1,
+    "status": "unavailable",
+    "findingCount": None,
+    "identities": [],
+    "malformedCount": None,
+    "truncatedCount": None,
+}
 try:
     with report_path.open("r", encoding="utf-8") as handle:
         report = json.load(handle)
@@ -41,6 +50,7 @@ except (OSError, UnicodeDecodeError, json.JSONDecodeError):
 if isinstance(report, list):
     emitted = 0
     malformed = 0
+    identities = []
     for finding in report:
         if not isinstance(finding, dict):
             malformed += 1
@@ -76,12 +86,29 @@ if isinstance(report, list):
             continue
         emitted += 1
         if emitted <= 100:
+            identities.append({
+                "commit": commit,
+                "path": path,
+                "rule": rule,
+                "startLine": coords[0],
+                "startColumn": coords[1],
+                "endLine": coords[2],
+                "endColumn": coords[3],
+            })
             print(
                 "GITLEAKS_BASELINE_FINDING "
                 f"commit={commit} path={path} rule={rule} "
                 f"start={coords[0]}:{coords[1]} end={coords[2]}:{coords[3]}",
                 file=sys.stderr,
             )
+    diagnostics = {
+        "schemaVersion": 1,
+        "status": "parsed",
+        "findingCount": len(report),
+        "identities": identities,
+        "malformedCount": malformed,
+        "truncatedCount": max(emitted - 100, 0),
+    }
     print(
         f"GITLEAKS_BASELINE_DIAGNOSTICS findings={len(report)} "
         f"identities_emitted={min(emitted, 100)} malformed={malformed} "
@@ -90,6 +117,15 @@ if isinstance(report, list):
     )
 else:
     print("GITLEAKS_BASELINE_DIAGNOSTICS unavailable=report_not_array", file=sys.stderr)
+
+if diagnostics_path:
+    destination = pathlib.Path(diagnostics_path)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    destination.write_text(
+        json.dumps(diagnostics, sort_keys=True, separators=(",", ":")) + "\\n",
+        encoding="utf-8",
+    )
+    destination.chmod(0o600)
 PY
   fi
   echo "Full-history baseline scan must be clean; observed exit code $baseline_status" >&2

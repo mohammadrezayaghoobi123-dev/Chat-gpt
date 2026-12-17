@@ -39,34 +39,34 @@ Until these fields are completed, disposition remains `UNINSPECTED`. Do not infe
 
 | # | Path | Review domain | Disposition |
 |---:|---|---|---|
-| 1 | `.gitleaks.toml` | Security allowlist / scope integrity | UNINSPECTED |
-| 2 | `cloud-engineering-connector/cloudflare-test/orchestrator-ledger-admission.test.js` | Ledger admission contract | UNINSPECTED |
-| 3 | `cloud-engineering-connector/cloudflare-test/orchestrator-ledger-claim-candidate-lease-lifecycle.test.js` | Claim / lease lifecycle | UNINSPECTED |
-| 4 | `cloud-engineering-connector/cloudflare-test/orchestrator-ledger-clock-highwater.test.js` | Clock / monotonicity | UNINSPECTED |
-| 5 | `cloud-engineering-connector/cloudflare-test/orchestrator-ledger-execution-start.test.js` | Execution start | UNINSPECTED |
-| 6 | `cloud-engineering-connector/cloudflare-test/orchestrator-ledger-idempotency-scope.test.js` | Idempotency / tenant scope | UNINSPECTED |
-| 7 | `cloud-engineering-connector/cloudflare-test/orchestrator-ledger-lease-renewal-eligibility.test.js` | Lease renewal | UNINSPECTED |
+| 1 | `.gitleaks.toml` | Security allowlist / scope integrity | PARTIAL_REVIEW — exact-scope additions inventoried; necessity UNKNOWN; oracle/matrix absent |
+| 2 | `cloud-engineering-connector/cloudflare-test/orchestrator-ledger-admission.test.js` | Ledger admission contract | PARTIAL_REVIEW — #683 baseline; preserve/rewrite #603 security regression cases; see §11 |
+| 3 | `cloud-engineering-connector/cloudflare-test/orchestrator-ledger-claim-candidate-lease-lifecycle.test.js` | Claim / lease lifecycle | PARTIAL_REVIEW — matching test titles, fixture/body equivalence still unproven; see §14 |
+| 4 | `cloud-engineering-connector/cloudflare-test/orchestrator-ledger-clock-highwater.test.js` | Clock / monotonicity | PARTIAL_REVIEW — same test count, schema assertion title differs; assertion equivalence unproven; see §14 |
+| 5 | `cloud-engineering-connector/cloudflare-test/orchestrator-ledger-execution-start.test.js` | Execution start | PARTIAL_REVIEW — #683 baseline; #603-only regression assertions require cross-file coverage search; see §11 |
+| 6 | `cloud-engineering-connector/cloudflare-test/orchestrator-ledger-idempotency-scope.test.js` | Idempotency / tenant scope | PARTIAL_REVIEW — same test titles; helper/assertion equivalence still unproven; see §14 |
+| 7 | `cloud-engineering-connector/cloudflare-test/orchestrator-ledger-lease-renewal-eligibility.test.js` | Lease renewal | PARTIAL_REVIEW — keep #683 Permit contract; retain exact-expiry regression after cross-file check; see §11 |
 | 8 | `cloud-engineering-connector/cloudflare-test/orchestrator-ledger-readiness.test.js` | Ledger readiness / schema | KEEP_683 baseline (schema v31); cross-lineage migration assertions required |
 | 9 | `cloud-engineering-connector/cloudflare-test/orchestrator-ledger-tenant-scope-migration.test.js` | Tenant scope migration | PORT_SELECTED_HUNKS (restore/rewrite stale-Candidate v24 regression under canonical migration identity) |
-| 10 | `cloud-engineering-connector/cloudflare-test/task-admission-test-helper.js` | Admission test fixture / proof shape | UNINSPECTED |
-| 11 | `cloud-engineering-connector/cloudflare-test/tenant-directory-execution-start.test.js` | Directory execution-start boundary | UNINSPECTED |
+| 10 | `cloud-engineering-connector/cloudflare-test/task-admission-test-helper.js` | Admission test fixture / proof shape | UNINSPECTED — helper exports, proof-shape and fixture authority not fully compared |
+| 11 | `cloud-engineering-connector/cloudflare-test/tenant-directory-execution-start.test.js` | Directory execution-start boundary | PARTIAL_REVIEW — retain #683 key lifecycle cases; remaining #603 assertions need cross-file check; see §11 |
 | 12 | `cloud-engineering-connector/identity/tenant-directory-signer-assertion.js` | Signed Directory assertion contract | KEEP_683 (tds1/tds2 operation versioning + key lifecycle) |
 | 13 | `cloud-engineering-connector/orchestrator-admission.js` | Scheduler/Ledger admission orchestration | KEEP_683 (optional validated Registry linkage digest; canonical contract) |
 | 14 | `cloud-engineering-connector/orchestrator-execution-permit.js` | Execution permit / authorization | KEEP_683 (Start + Lease-renewal permit; bounded verify-only key grace) |
 | 15 | `cloud-engineering-connector/orchestrator-ledger.js` | Ledger authority, schema, transaction boundaries | KEEP_683 source baseline; BLOCKED on migration-ID collision (§10) |
 | 16 | `cloud-engineering-connector/orchestrator-protocol.js` | Cross-service protocol / canonical contract | NO_CHANGE for canonical comparator only; other deltas/callers UNINSPECTED |
 | 17 | `cloud-engineering-connector/orchestrator-worker-identity.js` | Worker identity / trust boundary | KEEP_683 (registry outbox claim + lease-renewal reservation + canonical comparator) |
-| 18 | `cloud-engineering-connector/package.json` | Runtime and test dependency contract | UNINSPECTED |
+| 18 | `cloud-engineering-connector/package.json` | Runtime and test dependency contract | PARTIAL_REVIEW — #683 expands static checks for Registry modules and adds dry-run commands; no dependency lockfile/runtime validation performed |
 | 19 | `cloud-engineering-connector/platform-admission-directory-signer/worker.js` | Directory Signer trust and reservation issuance | KEEP_683 (Registry reservation + exact scope/environment binding) |
-| 20 | `cloud-engineering-connector/platform-admission-directory-signer/wrangler.toml` | Directory Signer deployment bindings | UNINSPECTED |
-| 21 | `cloud-engineering-connector/platform-admission-scheduler/cloudflare-test/intent-queue.test.js` | Scheduler intent queue | UNINSPECTED |
-| 22 | `cloud-engineering-connector/platform-admission-scheduler/vitest.config.js` | Scheduler test isolation/config | UNINSPECTED |
-| 23 | `cloud-engineering-connector/platform-admission-scheduler/worker.js` | Scheduler admission behavior | UNINSPECTED |
-| 24 | `cloud-engineering-connector/platform-admission-scheduler/wrangler.test.toml` | Scheduler test bindings | UNINSPECTED |
+| 20 | `cloud-engineering-connector/platform-admission-directory-signer/wrangler.toml` | Directory Signer deployment bindings | PARTIAL_REVIEW — #683 adds TENANT_REGISTRY binding only under staging; default env remains unqualified |
+| 21 | `cloud-engineering-connector/platform-admission-scheduler/cloudflare-test/intent-queue.test.js` | Scheduler intent queue | PARTIAL_REVIEW — #683 evidence contract stronger; #603 quota/expiry/UNKNOWN regression inventory needs cross-file coverage; see §12 |
+| 22 | `cloud-engineering-connector/platform-admission-scheduler/vitest.config.js` | Scheduler test isolation/config | NO_CHANGE (identical exact blob on both heads) |
+| 23 | `cloud-engineering-connector/platform-admission-scheduler/worker.js` | Scheduler admission behavior | PARTIAL_REVIEW — #683 adds completion-evidence validator and Registry bindings; caller/queue transition call graph still pending; see §12 |
+| 24 | `cloud-engineering-connector/platform-admission-scheduler/wrangler.test.toml` | Scheduler test bindings | NO_CHANGE (identical exact blob on both heads) |
 | 25 | `cloud-engineering-connector/platform-admission-scheduler/wrangler.toml` | Scheduler deployment bindings / namespace | NO_CHANGE (identical blob on both exact heads) |
-| 26 | `cloud-engineering-connector/platform-admission-signer/cloudflare-test/issuance-registry.test.js` | Admission signer issuance | UNINSPECTED |
-| 27 | `cloud-engineering-connector/platform-admission-signer/vitest.config.js` | Admission signer test isolation/config | UNINSPECTED |
-| 28 | `cloud-engineering-connector/platform-admission-signer/worker.js` | Admission grant issuance / signing authority | UNINSPECTED |
+| 26 | `cloud-engineering-connector/platform-admission-signer/cloudflare-test/issuance-registry.test.js` | Admission signer issuance | KEEP_683 — adds changed-proof-identity retry rejection and cross-scope JTI/admission replay fencing |
+| 27 | `cloud-engineering-connector/platform-admission-signer/vitest.config.js` | Admission signer test isolation/config | NO_CHANGE (identical exact blob on both heads) |
+| 28 | `cloud-engineering-connector/platform-admission-signer/worker.js` | Admission grant issuance / signing authority | KEEP_683 — preserves Registry-observed keyset and enforces Scheduler/Directory proof identity on idempotent retry |
 | 29 | `cloud-engineering-connector/platform-admission-signer/wrangler.toml` | Admission signer deployment bindings | NO_CHANGE (identical blob on both exact heads) |
 | 30 | `cloud-engineering-connector/test/cloudflare-workers-stub.js` | Worker RPC / Durable Object test semantics | UNINSPECTED |
 | 31 | `cloud-engineering-connector/test/orchestrator-admission.test.js` | Admission integration regression | UNINSPECTED |
@@ -475,3 +475,56 @@ Before claiming full-history completeness:
 - These three files add bounded evidence for test inventory continuity; they do not close the corresponding 41-path rows.
 - No test execution result is claimed. No source/runtime/config/schema/migration, secret, binding, Main, Production, or staging resource was changed.
 - Next required review is assertion-level comparison of the three files and their fixture/helper dependencies, followed by the remaining Ledger admission and Scheduler queue tests. Any missing #603-only regression must be rewritten against #683's v31/Registry-bound contract rather than copied wholesale.
+
+
+## 15. Sixth atomic inspection — Directory Signer, Admission Signer, and package/test configuration
+
+**Inspection date:** 2026-12-17.  
+**Exact baselines:** PR #603 `8e1776aac0cf2fc9649f43b51614e304b355bfe2`; PR #683 `8440c484f0e7f3ed599561228c6209e50be4477d`. All eight paths were fetched at both exact commits. This section is source-diff evidence, not execution evidence.
+
+### 15.1 Exact blob inventory
+
+| Path | #603 blob | #683 blob | #603 / #683 size |
+|---|---|---|---:|
+| `package.json` | `27c4e8bf661c0234faa2c9ae849b071c7859de6e` | `a3aa528529b8225da4c189af26d6cfb5b2ad7dfe` | 3,817 / 4,405 chars |
+| Directory Signer `worker.js` | `1d708daba2287e3620cf76b382dfb742f07cd801` | `287ebe939c47097409b9a454880d37a19e0db81e` | 12,948 / 48,873 |
+| Directory Signer `wrangler.toml` | `f62b583d94304fc22bf4ac9f4b8b104bf15e4b6e` | `9cf2d5af2c23c55fb352a38dbe134af38c1c2181` | 480 / 673 |
+| Scheduler `vitest.config.js` | `8ff83639a41ec4cd9e4fe012201a9190ec23e9ea` | same | 414 / 414 |
+| Scheduler `wrangler.test.toml` | `e1830eb5fb6e6949ae3d29fff2dc0e01a1f878a9` | same | 287 / 287 |
+| Admission Signer issuance Registry test | `0ce83359c626bb0c22c04c8b4c0e410b5e09e357` | `1924a3412c0f8dd00e2d4f6a2c74b9f163600bd8` | 8,130 / 11,229 |
+| Admission Signer `vitest.config.js` | `c9f161b0b87cc8b232ff390dd614b51070985f73` | same | 403 / 403 |
+| Admission Signer `worker.js` | `f0e28a28c9f49cd73ccc4862b8534b6622e9e3a5` | `0a029a0180770889664f06009cb629ed8e29b5c2` | 26,904 / 26,354 |
+
+### 15.2 Directory Signer
+
+- #683 imports shared bounded JSON/error/base64 helpers, canonical digest utilities, and Registry reservation assertion create/verify functions rather than maintaining local copies.
+- It binds the signed Directory receipt's expiry to the Registry claim-lease expiry and rejects an already-expired Registry claim before receipt issuance.
+- It permits an optional validated Registry linkage digest while retaining the strict expected-field contract.
+- It adds bounded verify-only key grace policy and validates keyset version/material before signing.
+- Its deployment manifest adds `TENANT_REGISTRY` Durable Object binding and `TENANT_REGISTRY_ENVIRONMENT = "staging"` only inside `[env.staging.vars]`. No equivalent Registry binding was observed in the default configuration. Therefore staging-specific Registry support is not proof of default/Production readiness.
+
+**Disposition:** retain the #683 Directory Signer implementation as the candidate baseline; do not transplant the #603 local utility implementation. Before runtime integration, inspect every route and Registry RPC caller, exact reservation consume transaction, failure mapping, and all deployment environments. The source delta is substantial; this is not a passing test result.
+
+### 15.3 Admission Signer
+
+- #683 reuses shared common JSON/digest helpers and canonical protocol code.
+- It validates optional Registry linkage digest shape.
+- It asks the Registry to observe signer keyset versions/fingerprints before issuance and fails closed if that trusted state cannot be accepted.
+- On idempotent retry, #683 requires equality of Admission ID, Scheduler JTI and Directory JTI, not Admission ID alone.
+- The issuance Registry test grows from seven to ten top-level cases. New cases reject changed Scheduler/Directory proof identity on retry, reject cross-scope reuse of each proof JTI and Admission ID, and linearize concurrent cross-scope reuse.
+- Existing atomic persistence of idempotency and all three replay fences, concurrent duplicate issuance, monotonic keyset versioning, stale snapshot rejection and malformed-record atomicity remain represented by matching test names.
+
+**Disposition:** keep #683's Admission Signer and Registry-bound replay/keyset contract. Preserve the #603 expiry-boundary regression assertion if a complete cross-file search does not find an equivalent test. Do not treat matching test titles as assertion equivalence.
+
+### 15.4 Package and test configuration
+
+- #683 package `check` script expands syntax checks to TenantRegistry and Registry permit modules/tests and includes dry-run invocations for the Directory Signer, Scheduler, Admission Signer and connector configurations.
+- The script text is not execution evidence; no npm install, package audit, Vitest run, Wrangler dry-run, or deployment was executed in this inspection.
+- Scheduler Vitest config, Scheduler test Wrangler config, and Admission Signer Vitest config are exact-blob identical. Matrix rows 22, 24 and 27 are now `NO_CHANGE`.
+- Directory Signer Wrangler config differs and is staging-only for the Registry binding. This is a material environment-boundary caveat, not a deployment authorization.
+
+### 15.5 Updated disposition and safety boundary
+
+- Matrix rows 18, 20, 21, 23, 26 and 28 now carry evidence-bounded dispositions; rows 22, 24 and 27 are exact-blob `NO_CHANGE`.
+- The previously recorded row dispositions remain subject to their stated cross-file and runtime proof conditions.
+- No tests or dry-runs were executed in this read-only comparison. No runtime source, schema, migration, Wrangler binding, secret, Main, Production, or staging resource was changed. No merge or deployment occurred.

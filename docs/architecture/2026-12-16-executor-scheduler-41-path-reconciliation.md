@@ -1002,4 +1002,4 @@ Full History Secret Scan run `50121703105` on the same PR #721 head failed only 
 - Registry-bound ordinary worker/reviewer terminal guards: unchanged and preserved.
 - Independent Terminal Attestation and Directory terminal ACK: still **NOT IMPLEMENTED / BLOCKED**.
 - End-to-end Registry terminalization: **NO-GO**.
-- PR #721 remains OPEN/DRAFT/NOT MERGED, stacked on PR #720. No Main/Production, schema, migration, Wrangler binding, secret, staging resource, merge, or deployment changed.
+- PR #721 remains OPEN/DRAFT/NOT MERGED, stacked on PR #720. The production-source guard is modified only on that unmerged draft branch; Main/default and deployed Production are untouched. No schema, migration, Wrangler binding, secret, staging resource, merge, or deployment changed.

@@ -115,7 +115,7 @@ describe("Registry-bound Owner terminalization boundary", () => {
       taskId,
       eventId: "owner-registry-cancel-" + suffix,
       deliveryId: "delivery-owner-registry-cancel-" + suffix,
-      commentId: String(900000000000 + Math.floor(Math.random() * 999999)),
+      commentId: String(now),
       now,
     }));
 

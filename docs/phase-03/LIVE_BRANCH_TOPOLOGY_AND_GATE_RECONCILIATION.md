@@ -2,7 +2,7 @@
 
 **Observation date:** 2026-12-17  
 **Scope:** Read-only reconciliation of live pull-request metadata and exact-SHA workflow evidence.  
-**SHA policy:** This is the canonical current lineage table for the consolidated PR #715 candidate. SHA values in other Phase 03 documents are historical snapshots unless explicitly listed as current in this table.  
+**SHA policy:** This is a point-in-time lineage snapshot. The live PR #715 metadata and PR description supersede this table after subsequent documentation-only commits; SHA values in other Phase 03 documents are historical snapshots unless explicitly listed as current at their observation time.  
 **Disposition:** Phase 03 remains BLOCKED / NOT ACCEPTED. This record does not authorize Phase 04.
 
 ## 1. Canonical current PR lineage (as of 2026-12-17)
@@ -68,9 +68,10 @@ PR #712 is a true descendant of #711: compare reports 18 commits ahead / 0 behin
 
 - Exact parent: PR #712 HEAD `18e9ba9bbe85d06939c9a1c811738ed2545e5c25`, which is itself a descendant of PR #711 HEAD `78b6f422e021cc58018c2f67bdc09301afaa873b`.
 - Prior topology snapshot contained a stale HEAD record `386b8299ab73f733d23e5fd5f94f27e724fcfa30`; it is superseded by the exact live metadata below.
-- Exact current HEAD: `8678bffe7d9249cafb3b4442517e03febf043fe1`; exact parent: `18e9ba9bbe85d06939c9a1c811738ed2545e5c25`; compare: 56 ahead / 0 behind. Head branch: `phase03/integrated-phase02-plus-evidence-docs-20261217`; its own diff contains exactly 15 documentation files under `docs/phase-03/` (2,185 additions, 0 deletions). The inherited #712 base contains the #683 Task Admission/Registry runtime chain; no runtime source is changed by #715's own diff.
+- Exact HEAD at this topology snapshot: `8678bffe7d9249cafb3b4442517e03febf043fe1`; exact parent: `18e9ba9bbe85d06939c9a1c811738ed2545e5c25`; compare: 56 ahead / 0 behind. Head branch: `phase03/integrated-phase02-plus-evidence-docs-20261217`; its own diff contains exactly 15 documentation files under `docs/phase-03/` (2,185 additions, 0 deletions). The inherited #712 base contains the #683 Task Admission/Registry runtime chain; no runtime source is changed by #715's own diff.
 - The architecture document's historical source baseline is PR #709 HEAD `bc41f06e6fef4a919e705b734ed89c3004b6a887`; its consolidated parent is PR #712 HEAD `18e9ba9bbe85d06939c9a1c811738ed2545e5c25`. It contains 517 content lines, 7 JSON examples, and all four original review findings corrected; the consolidated parent and historical source baseline are explicitly distinguished.
 - No runtime code, schema, migration, credentials, Worker bindings, provider provisioning, or effect-verifier implementation is changed by the PR #715 diff. The inherited #712 code remains source/test qualified only; staging post-deploy smoke is skipped.
+- Subsequent documentation-only synchronization moved the live PR #715 branch to HEAD `4bb4160f600b208325b5b02465c160c7d63b1429` (57 ahead / 0 behind; 15 docs-only paths; 2,185 additions / 0 deletions). The live PR description is the source of truth for later HEAD changes.
 - Full History Secret Scan run `49939199690` completed SUCCESS on the previous exact HEAD `430f38a66c9a9e8c7a8f531905af0d67e692baa4`: Git object audit 10,238 commits / 238 merges / 237 eligible two-parent merges; merge-resolution coverage 238/238, unsupported=0, unscanned=0; Gitleaks v8.30.1 scanned 9,893 commits (~33.24 MB), no leaks found; full-history baseline PASS. Allowlist necessity remains UNKNOWN / NOT RUN because the independent full-coordinate oracle and reviewed 16-scan legacy matrix are not implemented. The current HEAD `8678bffe7d9249cafb3b4442517e03febf043fe1` has Full History Secret Scan run `49940937283` QUEUED; no current-HEAD PASS is claimed. PR #715 remains an integration candidate only; it does not qualify Phase 03 or authorize Phase 04.
 
 ### Cloudflare deployed-runtime reconciliation — 2026-12-17 00:22 UTC

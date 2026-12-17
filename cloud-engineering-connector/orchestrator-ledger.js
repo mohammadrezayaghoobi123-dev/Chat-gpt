@@ -97,6 +97,29 @@ function hasExpectedAdmissionKeysetTriggers(sql) {
   return true;
 }
 
+function hasExpectedAdmissionSnapshotTriggers(sql) {
+  const expected = new Map([
+    ["orchestrator_task_admission_snapshots_no_update",
+      "create trigger orchestrator_task_admission_snapshots_no_update before update on orchestrator_task_admission_snapshots begin select raise(abort, 'task_admission_snapshot_immutable'); end"],
+    ["orchestrator_task_admission_snapshots_no_delete",
+      "create trigger orchestrator_task_admission_snapshots_no_delete before delete on orchestrator_task_admission_snapshots begin select raise(abort, 'task_admission_snapshot_immutable'); end"],
+    ["orchestrator_task_admission_snapshots_no_replace",
+      "create trigger orchestrator_task_admission_snapshots_no_replace before insert on orchestrator_task_admission_snapshots when exists ( select 1 from orchestrator_task_admission_snapshots where admission_id = new.admission_id or task_id = new.task_id ) begin select raise(abort, 'task_admission_snapshot_immutable'); end"],
+    ["orchestrator_task_admission_snapshots_insert_binding",
+      "create trigger orchestrator_task_admission_snapshots_insert_binding before insert on orchestrator_task_admission_snapshots begin select case when not exists ( select 1 from orchestrator_tasks as task join orchestrator_task_admission_receipts as admission on admission.task_id = task.task_id and admission.admission_id = new.admission_id and admission.tenant_id = new.tenant_id and admission.project_id = new.project_id and admission.task_digest = new.snapshot_digest where task.task_id = new.task_id and task.tenant_id = new.tenant_id and task.project_id = new.project_id and task.task_json = new.snapshot_json ) then raise(abort, 'task_admission_snapshot_binding_mismatch') end; end"],
+  ]);
+  const rows = sql.exec("SELECT name, sql FROM sqlite_master WHERE type='trigger' AND name IN (" +
+    "'orchestrator_task_admission_snapshots_no_update','orchestrator_task_admission_snapshots_no_delete'," +
+    "'orchestrator_task_admission_snapshots_no_replace','orchestrator_task_admission_snapshots_insert_binding')").toArray();
+  if (rows.length !== expected.size) return false;
+  for (const row of rows) {
+    const expectedSql = expected.get(row.name);
+    const actualSql = typeof row.sql === "string" ? row.sql.replace(/\\s+/g, " ").trim().toLowerCase() : "";
+    if (!expectedSql || actualSql !== expectedSql) return false;
+  }
+  return true;
+}
+
 function hasExpectedRegistryClaimIntentNoReplaceTrigger(sql) {
   const row = sql.exec(
     "SELECT sql FROM sqlite_master WHERE type='trigger' AND name='orchestrator_registry_claim_attempts_no_replace'",
@@ -2317,7 +2340,7 @@ export class OrchestratorLedger extends DurableObject {
       "registry_linkage_digest TEXT CHECK(registry_linkage_digest IS NULL OR (length(registry_linkage_digest) = 64 AND registry_linkage_digest NOT GLOB '*[^0-9a-f]*'))",
     );
     const snapshotTriggers = sql.exec("SELECT name FROM sqlite_master WHERE type='trigger' AND name IN ('orchestrator_task_admission_snapshots_no_update','orchestrator_task_admission_snapshots_no_delete','orchestrator_task_admission_snapshots_no_replace','orchestrator_task_admission_snapshots_insert_binding')").toArray();
-    const admissionSnapshotIntegrity = tableNames.has("orchestrator_task_admission_snapshots") && snapshotTriggers.length === 4;
+    const admissionSnapshotIntegrity = tableNames.has("orchestrator_task_admission_snapshots") && snapshotTriggers.length === 4 && hasExpectedAdmissionSnapshotTriggers(sql);
     const admissionKeysetIntegrity =
       hasExpectedAdmissionKeysetTable(sql) && hasExpectedAdmissionKeysetTriggers(sql);
     const membershipFenceTriggers = sql.exec(

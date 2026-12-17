@@ -1154,3 +1154,66 @@ This is a correction to the interpretation of the recurring raw 108-count differ
 - This is an architecture/audit finding only. No production source or test was changed in this step.
 - Validation-lease protocol: **NOT IMPLEMENTED**. Deployed consumer coverage: **UNKNOWN**. Release resumability: **BLOCKED pending protocol**.
 - No Main/default, Production, secrets, bindings, schema, migration, staging resource, merge, or deployment changed.
+
+
+## 32. Owner quarantine release — cross-service identity and event-chain audit (2026-12-18)
+
+### Exact source boundary
+
+- Audit checkout: PR #705 exact HEAD `7c685231ec648443b5c204cdfbe2fa1f82ebddd7`, detached isolated workspace; repository status was clean before inspection.
+- Ledger identity/Owner-cancel comparison: PR #721 exact source HEAD `7b1955e7eb1cacd61b27fdc3ea153585f631e485`. This is a separate Draft branch and its runtime change is not present in the #705 checkout.
+- Scheduler/Directory/Admission source inspected at #683 base HEAD `8440c484f0e7f3ed599561228c6209e50be4477d`.
+- This section is a source audit, not a runtime repair or CI result.
+
+### Confirmed Ledger behavior
+
+1. `executeOwnerCommand(release)` accepts only a Task currently in `QUARANTINED`, checks that an immutable Task Admission Receipt exists, and writes the next state as `VALIDATING`.
+2. In the same Ledger transaction it advances/invalidates the prior execution Lease generation, clears the worker and expiry, calls `syncClaimCandidateInTransaction`, and appends a `task.transitioned` Outbox event.
+3. `syncClaimCandidateInTransaction` only indexes Tasks in `SCHEDULED`, `RUNNING`, or `VERIFYING`; therefore a released `VALIDATING` Task is not indexed as a claim candidate.
+4. Direct `claimTask(taskId)` independently queries only `SCHEDULED`, `RUNNING`, or `VERIFYING`. It cannot claim `VALIDATING`.
+5. `transitionTask` requires a valid worker assertion and the current execution Lease fence. The invalidated Lease cannot be reused to advance the released Task.
+
+### Confirmed Scheduler and identity boundary
+
+- The Scheduler event-intake path inspected in `platform-admission-scheduler/worker.js` accepts `task.admitted` for admission processing; no `task.transitioned` revalidation consumer was found in the reviewed connector source.
+- The scheduled assertion policy currently authorizes `orchestrator-scheduler/system/createTask`, Outbox publisher operations, Outbox consumer receipt recording, and DLQ archiving. It defines no Validator principal, role, or validation operation.
+- Agent assertions include `claimTask` and other execution operations but no quarantine-validation operation. Adding a validation operation to the Scheduler's existing signing authority would not establish an independent Validator.
+- TenantDirectory membership assertions establish tenant membership and authorization facts; they are not task-validation attestations and do not prove artifact integrity or Registry terminalization.
+- Owner assertions authorize Owner `cancel`, `quarantine`, and `release`; Owner authority is not independent validation authority.
+- PR #721's Owner-cancel guard is a separate, exact-head Draft candidate. Its CI success does not close this release-liveness gap and its source must not be assumed present on #705.
+
+### Disposition
+
+**CONFIRMED LIVENESS GAP — NOT PATCHED.** The event emitted by Owner release has no demonstrated Scheduler revalidation consumer, and the released Task is excluded from both the claim-candidate index and the Ledger's direct execution-claim query. The earlier conclusion that end-to-end resumption was merely UNKNOWN is narrowed for the inspected source chain: no in-repository `task.transitioned` consumer was found in this audit. This does not claim that no external operator or uninspected service exists.
+
+Do not:
+- make `VALIDATING` execution-claimable;
+- restore the invalidated execution Lease;
+- let the Scheduler or Owner mint its own independent validation proof;
+- treat membership, Owner release, or an admission receipt as validation evidence;
+- transition directly from `VALIDATING` to `SCHEDULED`;
+- weaken Registry terminalization or artifact-verification fail-closed gates.
+
+### Required independent authority contract before implementation
+
+A valid repair requires a separately administered Validator identity and key boundary, not an additional operation under the Scheduler or Owner signer. The Ledger must verify a short-lived, task-scoped, tenant/project-scoped signed validation receipt that binds at minimum:
+
+- Task ID, tenant ID, project ID, exact Task version and Owner release event ID;
+- validation generation/fencing token and dedicated validation lease;
+- current admission receipt and policy/membership version evidence;
+- Registry linkage and terminalization state where applicable;
+- artifact references and independently verified content digests where execution requires artifacts;
+- validator identity/key ID, one-time JTI, issue/expiry times, outcome and canonical evidence digest.
+
+The Ledger must atomically consume the Validator JTI, compare-and-swap the exact Task version/state and validation generation, append immutable validation evidence, and perform only `VALIDATING → READY`. Scheduler must separately perform authenticated `READY → SCHEDULED`; execution claim and Execution Permit issuance remain unavailable before that transition.
+
+### RED-first acceptance matrix
+
+Before a green implementation, add tests proving rejection and zero mutation for: missing Validator binding; invalid/revoked key; wrong tenant/project/task; wrong release event or Task version; stale validation generation/lease; expired receipt; replayed JTI; concurrent Owner quarantine/cancel; missing or changed admission evidence; revoked membership; unresolved Registry terminalization; unavailable or mismatched Artifact Verifier; and Scheduler attempts to schedule before `READY`. Add a positive control for a valid receipt and a response-loss/replay test proving exactly one `VALIDATING → READY` transition.
+
+### Execution evidence and stop condition
+
+- Static source inspection completed on the exact revisions listed above.
+- No runtime source, schema, migration, Wrangler binding, secret, Main/default, Production, staging resource, merge, or deployment was changed.
+- No test result is claimed. The isolated checkout initially had no `node_modules`; `npm ci --ignore-scripts --no-audit --no-fund` did not complete within the observed window and was stopped. Targeted RED/GREEN tests therefore remain NOT RUN.
+- Stop implementation until the independent Validator's deployment boundary, key custody/rotation, trust-root provisioning, and authoritative validation inputs are specified and source-verifiable. Do not invent a Validator principal or reuse Scheduler/Owner credentials.

@@ -112,10 +112,12 @@ function hasExpectedAdmissionSnapshotTriggers(sql) {
     "'orchestrator_task_admission_snapshots_no_update','orchestrator_task_admission_snapshots_no_delete'," +
     "'orchestrator_task_admission_snapshots_no_replace','orchestrator_task_admission_snapshots_insert_binding')").toArray();
   if (rows.length !== expected.size) return false;
+  const normalizeSql = value => value.replace(/\s+/g, " ").trim().toLowerCase()
+    .replace(/\s*([(),])\s*/g, "$1");
   for (const row of rows) {
     const expectedSql = expected.get(row.name);
-    const actualSql = typeof row.sql === "string" ? row.sql.replace(/\s+/g, " ").trim().toLowerCase() : "";
-    if (!expectedSql || actualSql !== expectedSql) return false;
+    const actualSql = typeof row.sql === "string" ? normalizeSql(row.sql) : "";
+    if (!expectedSql || actualSql !== normalizeSql(expectedSql)) return false;
   }
   return true;
 }

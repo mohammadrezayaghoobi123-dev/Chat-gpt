@@ -81,3 +81,33 @@ The earlier 41-path figure is a separate cross-branch inventory and must not be 
 **Semantic integration review:** PARTIALLY VERIFIED; high-risk state-machine composition is not executed.  
 **Combined implementation and CI:** UNKNOWN / NOT PRESENT in these two separate draft branches.  
 **PR #603 / #683 disposition:** neither is accepted as a wholesale replacement or integrated candidate by this document.
+
+
+## 6. Supplemental hostile-review findings — migration identity collision and test composition
+
+**Observation date:** 2026-12-17. This section supplements the exact historical PR #603/#683 source snapshots in §§1–3; it does not claim that either branch is the live deployed database lineage.
+
+### 6.1 Migration-ID collision is a hard upgrade blocker
+
+The two branch lineages assign different semantic migrations to the same integer primary-key namespace, including versions 21–24. The #603 v24 migration may return early when a v24 marker already exists, which can skip its one-time stale Claim Candidate cleanup when the marker originated from #683. Conversely, idempotent DDL does not make the shared migration ledger accurately describe both histories. Versions 21–23 also carry divergent meanings.
+
+**Required repair:** before any runtime composition, define immutable collision-free migration identities (or a reviewed linear renumbering plan), inventory both lineages and any deployed markers read-only, and add cross-lineage upgrade tests for both application orders. Tests must cover pre-existing v21/v22/v23/v24 markers from each lineage, stale and claimable Candidates, completion-review tables/receipts, second-boot idempotency, row preservation, and fail-closed handling of unknown identity. Never rewrite an existing marker's meaning in place.
+
+**Deployment rule:** actual deployed Durable Object database provenance is not established by source inspection. Treat it as UNKNOWN and block migration/deployment until read-only lineage evidence exists.
+
+### 6.2 Selected source-level composition rulings
+
+- Ledger authority and Registry-bound admission: retain #683 semantics; do not transplant #603 Ledger wholesale.
+- Execution Permit and Worker Identity: retain #683's bounded verify-only key lifecycle, lease-renewal permit schema, canonical claim ordering and Registry-specific operations.
+- #603 Gateway: candidate selected-hunk integration only. It is a scoped Ledger control API, not an external Task runtime, Artifact verifier, or independent effect observer. Preserve its fail-closed VERIFYING behavior.
+- Worker route composition: keep task_submit admission-only and distinct from Executor control. No implicit route or caller-supplied environment fallback.
+- Lease/JTI/reservation consumption must be enforced atomically by the Ledger in the same transaction as the Lease mutation; stateless signature verification alone is not replay protection.
+- All remaining 41-path inventory rows and all callers/cross-service contracts not explicitly inspected remain UNINSPECTED. The 14 direct shared-path hunk inventory is a different, narrower comparison and must not be conflated with the 41-path cross-branch audit.
+
+### 6.3 Exact-head security scan, separate from runtime integration
+
+The consolidated PR #715 HEAD d73cbd3bd9fdb0a9d0210e25688094844b6ecbe5 passed Full History Secret Scan run 49941727484: Git object audit reported 10,250 reachable commits and 238 merges; the merge-resolution scan covered all 237 eligible two-parent merges (covered=238, unsupported=0, unscanned=0; one octopus merge was conservatively scanned first-parent); Gitleaks v8.30.1 scanned 9,905 commits (~33.27 MB) and found no leaks. Full-history baseline PASS. Allowlist necessity remains UNKNOWN / NOT RUN because the independent full-coordinate oracle and reviewed 16-scan legacy matrix are not implemented.
+
+This scan is security evidence only. It does not qualify migration safety, combined runtime behavior, deployed bindings, external Task effects, Artifact Authority, or independent verification.
+
+**Disposition:** PR #603/#683 composition remains BLOCKED; Phase 03 remains NOT ACCEPTED; Phase 04 remains NO-GO. No runtime source, migration, Wrangler binding, credential, Main/default branch, Production or deployed resource was changed by this supplemental review.

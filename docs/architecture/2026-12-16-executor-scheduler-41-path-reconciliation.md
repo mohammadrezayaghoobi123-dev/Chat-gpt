@@ -48,7 +48,7 @@ Until these fields are completed, disposition remains `UNINSPECTED`. Do not infe
 | 7 | `cloud-engineering-connector/cloudflare-test/orchestrator-ledger-lease-renewal-eligibility.test.js` | Lease renewal | PARTIAL_REVIEW — keep #683 Permit contract; retain exact-expiry regression after cross-file check; see §11 |
 | 8 | `cloud-engineering-connector/cloudflare-test/orchestrator-ledger-readiness.test.js` | Ledger readiness / schema | KEEP_683 baseline (schema v31); cross-lineage migration assertions required |
 | 9 | `cloud-engineering-connector/cloudflare-test/orchestrator-ledger-tenant-scope-migration.test.js` | Tenant scope migration | PORT_SELECTED_HUNKS (restore/rewrite stale-Candidate v24 regression under canonical migration identity) |
-| 10 | `cloud-engineering-connector/cloudflare-test/task-admission-test-helper.js` | Admission test fixture / proof shape | UNINSPECTED — helper exports, proof-shape and fixture authority not fully compared |
+| 10 | `cloud-engineering-connector/cloudflare-test/task-admission-test-helper.js` | Admission test fixture / proof shape | KEEP_683 — canonical Registry-linked Scheduler/Directory proofs; guarded test-only VERIFYING seed with exact scope/read-back |
 | 11 | `cloud-engineering-connector/cloudflare-test/tenant-directory-execution-start.test.js` | Directory execution-start boundary | PARTIAL_REVIEW — retain #683 key lifecycle cases; remaining #603 assertions need cross-file check; see §11 |
 | 12 | `cloud-engineering-connector/identity/tenant-directory-signer-assertion.js` | Signed Directory assertion contract | KEEP_683 (tds1/tds2 operation versioning + key lifecycle) |
 | 13 | `cloud-engineering-connector/orchestrator-admission.js` | Scheduler/Ledger admission orchestration | KEEP_683 (optional validated Registry linkage digest; canonical contract) |
@@ -562,3 +562,28 @@ Before claiming full-history completeness:
 - Rows 33 and 35: `KEEP_683` candidate baseline with added tests.
 - Rows 39–41: `PARTIAL_REVIEW`; full-history scan completeness and allowlist necessity remain unresolved.
 - No tests, npm commands, Wrangler dry-runs, migrations, deployment, or live environment mutations were executed. No runtime source, schema, secret, Main, Production, or staging resource was changed.
+
+
+## 17. Eighth atomic inspection — Task Admission test helper and VERIFYING fixture boundary
+
+**Inspection date:** 2026-12-17.  
+**Exact baselines:** PR #603 `8e1776aac0cf2fc9649f43b51614e304b355bfe2`; PR #683 `8440c484f0e7f3ed599561228c6209e50be4477d`.
+
+### 17.1 Exact helper blobs
+
+- #603: `7a781832c6410048ce258947e99a3b5653696e29` (10,367 chars).
+- #683: `65145f36d48218ed4ea320404792db85d177e887` (13,214 chars).
+
+### 17.2 Material contract changes
+
+- #683 moves the canonical proof-fixture import to `cloudflare-test/platform-admission-proof-fixture.js` and uses canonical protocol serialization.
+- The ephemeral Ed25519 test issuer is cached per worker isolate and publishes the public verification JWK with an explicit keyset policy/version, avoiding per-call key churn that would conflict with durable high-water state.
+- The Task fixture now explicitly requires both Scheduler Assertion and Directory Receipt proof bytes, either supplied by the test or generated through the canonical proof fixture. It fixes `Date.now` only within a try/finally boundary and restores the original clock even when fixture creation fails.
+- #683 adds `seedVerifyingTaskForReviewTest`, a test-only fixture that may seed VERIFYING only from the exact RUNNING Task with matching Task/Tenant/Project/Executor scope. It uses a synchronous storage transaction, version-checked update, and exact persisted read-back. The helper's comments explicitly model a state after an external authoritative Artifact Verifier accepted the immutable artifact set.
+- This fixture is not production proof and must never be imported by runtime code. Its purpose is to construct a narrowly guarded post-verification test state; negative tests must continue proving that production RUNNING → VERIFYING is rejected without authoritative verifier evidence.
+
+### 17.3 Disposition
+
+- Matrix row 10 is now `KEEP_683` as the canonical test helper, subject to a repository-wide import-boundary assertion that production modules do not import test fixtures.
+- All 41 matrix rows now have an explicit disposition; there are no remaining `UNINSPECTED` rows. This does **not** mean all 41 are fully verified: 19 remain `PARTIAL_REVIEW` with specific cross-file or runtime proof conditions.
+- No tests were run. No runtime source, schema, migration, Wrangler binding, secret, Main, Production, or staging resource was changed. No merge or deployment occurred.

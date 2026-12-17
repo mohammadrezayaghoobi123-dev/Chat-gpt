@@ -5011,6 +5011,7 @@ export class OrchestratorLedger extends DurableObject {
         row.input_hash === admissionReceipt.inputHash &&
         typeof admissionReceipt.action === "string" && admissionReceipt.action.length > 0 &&
         SHA256.test(admissionReceipt.resourceDigest) && SHA256.test(admissionReceipt.taskDigest) &&
+        snapshotRow.snapshot_digest === admissionReceipt.taskDigest &&
         IDENTIFIER.test(admissionReceipt.principalId) && IDENTIFIER.test(admissionReceipt.admissionId) &&
         IDENTIFIER.test(admissionReceipt.jti) && IDENTIFIER.test(admissionReceipt.membershipId) &&
         Number.isSafeInteger(admissionReceipt.membershipVersion) && admissionReceipt.membershipVersion >= 1 &&

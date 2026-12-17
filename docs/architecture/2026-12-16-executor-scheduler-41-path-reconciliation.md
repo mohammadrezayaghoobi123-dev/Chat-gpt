@@ -587,3 +587,59 @@ Before claiming full-history completeness:
 - Matrix row 10 is now `KEEP_683` as the canonical test helper, subject to a repository-wide import-boundary assertion that production modules do not import test fixtures.
 - All 41 matrix rows now have an explicit disposition; there are no remaining `UNINSPECTED` rows. This does **not** mean all 41 are fully verified: 19 remain `PARTIAL_REVIEW` with specific cross-file or runtime proof conditions.
 - No tests were run. No runtime source, schema, migration, Wrangler binding, secret, Main, Production, or staging resource was changed. No merge or deployment occurred.
+
+
+## 18. Ninth atomic inspection — Runtime fixture boundary, signer-keyset regression, and Registry reservation transaction
+
+**Inspection date:** 2026-12-17.  
+**Exact source baseline:** PR #683 HEAD `8440c484f0e7f3ed599561228c6209e50be4477d`. This is source inspection only; no tests were executed.
+
+### 18.1 Test-fixture import boundary
+
+The following six production/runtime modules were fetched at the exact #683 baseline and inspected for imports/references to `cloudflare-test`, `platform-admission-proof-fixture`, and `seedVerifyingTaskForReviewTest`:
+
+- `cloud-engineering-connector/worker.js`
+- `cloud-engineering-connector/platform-admission-scheduler/worker.js`
+- `cloud-engineering-connector/platform-admission-directory-signer/worker.js`
+- `cloud-engineering-connector/platform-admission-signer/worker.js`
+- `cloud-engineering-connector/tenant-registry.js`
+- `cloud-engineering-connector/orchestrator-ledger.js`
+
+No test-fixture import/reference was found in these six runtime modules. The canonical proof fixture is imported by test files, and the test helper resides under `cloudflare-test/`. This is a bounded source-level result, not an automated repository-wide import-boundary guarantee. A dedicated static test should reject any production module importing from `cloudflare-test/` and should reject runtime references to `seedVerifyingTaskForReviewTest`.
+
+**Disposition:** the helper is not observed crossing into the inspected runtime entrypoints; retain the explicit automated import-boundary test as an outstanding acceptance condition. Do not mark the boundary CI-enforced.
+
+### 18.2 #603 signer-keyset regression — test quality correction
+
+At #603 baseline, `test/orchestrator-admission.test.js` contains a test titled “Platform Admission Grant cryptographically binds the Signer keyset version.” Its body decodes the grant and asserts `decoded.claims.signerKeysetVersion === 1`; it does not attempt verification with a substituted expected keyset version or otherwise prove rejection of a mismatched version.
+
+At #683 baseline, `test/orchestrator-admission.test.js` has no corresponding signer-keyset-version assertion. The #683 signer suite does contain a distinct keyset rollback test (“keyset version rollback is rejected before proof replay processing”), which exercises the issuance registry's monotonic version control. These are different properties.
+
+**Required regression:** add a test-only verification case that issues a grant at keyset version N, verifies it against the exact expected version N, then changes only the expected signer keyset version and requires `verifyTaskAdmissionGrant` to reject. Keep the issuance-registry rollback test as a separate control. Do not describe the old #603 decode-only test as sufficient cryptographic binding evidence.
+
+### 18.3 Exact Registry reservation call path and transaction boundary
+
+The inspected path is:
+
+1. Scheduler calls Directory Signer's `/internal/v1/reserve-registry-admission`.
+2. Directory Signer validates Scheduler proof and Registry operation/claim evidence, computes the Registry linkage digest, and signs a short-lived reservation assertion.
+3. `createTenantDirectoryAdapters(...).registryAdmissionStore.reserveRegistryAdmission` routes to the tenant-scoped TenantDirectory Durable Object.
+4. `TenantDirectory.reserveRegistryAdmission` verifies the assertion against the exact operation, outbox, attempt, claim request, claim principal, claim generation, claim JTI, and claim lease expiry.
+5. Inside `storage.transactionSync`, it re-reads the Registry operation root, outbox, and claim event; checks that the outbox remains LEASED and the claim tuple is unchanged; rejects conflicting reuse; inserts the immutable reservation row; and reads the persisted row back before returning success.
+
+This establishes an atomic reservation-row write and exact read-back within the TenantDirectory Durable Object. It does **not** establish a cross-object atomic transaction with the Orchestrator Ledger. The reservation method does not mutate/consume the Registry outbox lease in the same transaction, and the Ledger's later Task-admission transaction is a separate Durable Object boundary. Therefore do not claim that claim-lease consumption, reservation persistence, and Ledger Task admission are one atomic commit. The short expiry and exact claim tuple reduce stale-proof risk, but they do not erase the cross-DO failure window.
+
+The separate `TenantRegistry.reservePermitAdmission` method is not this call path and must not be used as evidence for `reserveRegistryAdmission`.
+
+**Required proof before stronger claims:** inspect and test the full failure matrix across (a) claim expiry or generation change after reservation, (b) lost Directory response after reservation commit, (c) Ledger createTask failure or timeout after reservation, (d) retry with same and changed admission/claim tuple, and (e) outbox reclaim/release behavior. The intended recovery must be explicit and idempotent; no cross-DO atomicity may be inferred.
+
+### 18.4 Current PR #715 scan snapshot
+
+GitHub returned Full History Secret Scan run `49941253339` as completed/successful for the exact queried PR #715 HEAD `c6082861738a6944f7ca0c4454501203c0650300`. The run contains the Full History Secret Scan job only. The commit's combined status endpoint returned no status entries. This establishes that scan result for that exact SHA only; it is not evidence that the full CI matrix ran, and it does not resolve allowlist necessity.
+
+### 18.5 Updated disposition
+
+- The six inspected runtime modules show no test-fixture import; automated repository-wide enforcement remains NOT IMPLEMENTED / UNKNOWN.
+- The #603 keyset test is weaker than its title implies; a true expected-version substitution rejection test is required.
+- TenantDirectory reservation persistence is transactionally guarded inside its own Durable Object; cross-DO atomic consumption with Ledger admission is NOT ESTABLISHED.
+- No tests, npm commands, Wrangler dry-runs, migrations, runtime code, bindings, secrets, Main, Production, staging resources, merge, or deployment were changed or executed.

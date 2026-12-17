@@ -176,6 +176,34 @@ Never remove the active key. Never reuse an executor bearer token as an HMAC key
   establish that Cloudflare secrets are provisioned, the deployed Worker is current,
   Durable Object migrations are live, or an end-to-end executor session works.
 
+## Deployed-topology preflight evidence
+
+A read-only Cloudflare architecture inspection on 2026-12-17 found that the
+currently deployed Workers do not yet match the source configuration in this
+branch:
+
+- The deployed `chat-gpt111` Worker did not expose the
+  `ORCHESTRATOR_LEDGER` Durable Object binding.
+- The deployed `chat-gpt111-staging` Worker exposed `WRITE_CONTROL` and
+  `MCP_RATE_LIMITER`, but did not expose the Ledger, Tenant Directory, or
+  Tenant Registry bindings required by this source configuration.
+- The deployed `master-brain-cloud-agent` was a separate Worker with no
+  observed service binding into this Gateway/Ledger chain.
+
+The branch's `wrangler.toml` declares these bindings for its environments;
+that declaration is desired source configuration, not evidence that the
+deployed versions already contain them. Treat this mismatch as a hard
+deployment-readiness blocker. Before any future deployment, reconcile the
+intended Worker/service graph, Durable Object class exports and migrations,
+environment-specific bindings, secret provisioning, and rollback plan.
+Do not infer that a deployment is safe merely because Wrangler configuration
+validation passes.
+
+This inspection was configuration-only. It did not inspect request traffic,
+prove exclusive reachability, provision secrets, alter bindings, or deploy
+anything. Re-run the read-only topology inspection immediately before any
+separately authorized deployment decision.
+
 ## Rollback
 
 If a secret update breaks authentication, restore the last known-good secret values

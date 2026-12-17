@@ -122,7 +122,7 @@ if diagnostics_path:
     destination = pathlib.Path(diagnostics_path)
     destination.parent.mkdir(parents=True, exist_ok=True)
     destination.write_text(
-        json.dumps(diagnostics, sort_keys=True, separators=(",", ":")) + "\\n",
+        json.dumps(diagnostics, sort_keys=True, separators=(",", ":")) + "\n",
         encoding="utf-8",
     )
     destination.chmod(0o600)

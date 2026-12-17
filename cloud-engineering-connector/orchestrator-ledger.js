@@ -2265,10 +2265,11 @@ export class OrchestratorLedger extends DurableObject {
       sql.exec("CREATE TRIGGER IF NOT EXISTS orchestrator_task_admission_snapshots_no_update BEFORE UPDATE ON orchestrator_task_admission_snapshots BEGIN SELECT RAISE(ABORT, 'TASK_ADMISSION_SNAPSHOT_IMMUTABLE'); END");
       sql.exec("CREATE TRIGGER IF NOT EXISTS orchestrator_task_admission_snapshots_no_delete BEFORE DELETE ON orchestrator_task_admission_snapshots BEGIN SELECT RAISE(ABORT, 'TASK_ADMISSION_SNAPSHOT_IMMUTABLE'); END");
       sql.exec("CREATE TRIGGER IF NOT EXISTS orchestrator_task_admission_snapshots_no_replace BEFORE INSERT ON orchestrator_task_admission_snapshots WHEN EXISTS (SELECT 1 FROM orchestrator_task_admission_snapshots WHERE admission_id = NEW.admission_id OR task_id = NEW.task_id) BEGIN SELECT RAISE(ABORT, 'TASK_ADMISSION_SNAPSHOT_IMMUTABLE'); END");
+      sql.exec("CREATE TRIGGER IF NOT EXISTS orchestrator_task_admission_snapshots_insert_binding BEFORE INSERT ON orchestrator_task_admission_snapshots BEGIN SELECT CASE WHEN NOT EXISTS (SELECT 1 FROM orchestrator_tasks AS task JOIN orchestrator_task_admission_receipts AS admission ON admission.task_id = task.task_id AND admission.admission_id = NEW.admission_id AND admission.tenant_id = NEW.tenant_id AND admission.project_id = NEW.project_id AND admission.task_digest = NEW.snapshot_digest WHERE task.task_id = NEW.task_id AND task.tenant_id = NEW.tenant_id AND task.project_id = NEW.project_id AND task.task_json = NEW.snapshot_json) THEN RAISE(ABORT, 'TASK_ADMISSION_SNAPSHOT_BINDING_MISMATCH') END; END");
       if (!applied) sql.exec("INSERT INTO orchestrator_schema_migrations (version, applied_at, description) VALUES (32, ?, ?)", Date.now(), "Persist immutable canonical Task snapshot and digest atomically with Task Admission Receipt");
     });
-    const snapshotTriggers = sql.exec("SELECT name FROM sqlite_master WHERE type='trigger' AND name IN ('orchestrator_task_admission_snapshots_no_update','orchestrator_task_admission_snapshots_no_delete','orchestrator_task_admission_snapshots_no_replace')").toArray();
-    if (snapshotTriggers.length !== 3) throw fail("Schema version 32 requires immutable Task Admission Snapshot storage.", "LEDGER_SCHEMA_CORRUPT");
+    const snapshotTriggers = sql.exec("SELECT name FROM sqlite_master WHERE type='trigger' AND name IN ('orchestrator_task_admission_snapshots_no_update','orchestrator_task_admission_snapshots_no_delete','orchestrator_task_admission_snapshots_no_replace','orchestrator_task_admission_snapshots_insert_binding')").toArray();
+    if (snapshotTriggers.length !== 4) throw fail("Schema version 32 requires immutable, receipt-bound Task Admission Snapshot storage.", "LEDGER_SCHEMA_CORRUPT");
   }
 
   ping() {
@@ -2315,8 +2316,8 @@ export class OrchestratorLedger extends DurableObject {
     const admissionReceiptLinkageIntegrity = admissionReceiptTableSql.includes(
       "registry_linkage_digest TEXT CHECK(registry_linkage_digest IS NULL OR (length(registry_linkage_digest) = 64 AND registry_linkage_digest NOT GLOB '*[^0-9a-f]*'))",
     );
-    const snapshotTriggers = sql.exec("SELECT name FROM sqlite_master WHERE type='trigger' AND name IN ('orchestrator_task_admission_snapshots_no_update','orchestrator_task_admission_snapshots_no_delete','orchestrator_task_admission_snapshots_no_replace')").toArray();
-    const admissionSnapshotIntegrity = tableNames.has("orchestrator_task_admission_snapshots") && snapshotTriggers.length === 3;
+    const snapshotTriggers = sql.exec("SELECT name FROM sqlite_master WHERE type='trigger' AND name IN ('orchestrator_task_admission_snapshots_no_update','orchestrator_task_admission_snapshots_no_delete','orchestrator_task_admission_snapshots_no_replace','orchestrator_task_admission_snapshots_insert_binding')").toArray();
+    const admissionSnapshotIntegrity = tableNames.has("orchestrator_task_admission_snapshots") && snapshotTriggers.length === 4;
     const admissionKeysetIntegrity =
       hasExpectedAdmissionKeysetTable(sql) && hasExpectedAdmissionKeysetTriggers(sql);
     const membershipFenceTriggers = sql.exec(
@@ -4964,6 +4965,9 @@ export class OrchestratorLedger extends DurableObject {
       if (!taskRow) return { ok: false, reason: "TASK_NOT_FOUND" };
       const receiptRow = sql.exec("SELECT * FROM orchestrator_task_admission_receipts WHERE task_id = ? AND tenant_id = ? AND project_id = ?", taskId, tenantId, projectId).toArray()[0];
       if (!receiptRow) return { ok: false, reason: "TASK_ADMISSION_REQUIRED" };
+      const currentTask = taskFromRow(taskRow);
+      const assignedWorkerId = currentTask?.executorId ?? currentTask?.assignedAgentId ?? null;
+      if (assignedWorkerId !== workerId) return { ok: false, reason: "WORKER_NOT_ASSIGNED_TO_TASK" };
       const snapshotRow = sql.exec("SELECT * FROM orchestrator_task_admission_snapshots WHERE task_id = ? AND admission_id = ? AND tenant_id = ? AND project_id = ?", taskId, receiptRow.admission_id, tenantId, projectId).toArray()[0];
       if (!snapshotRow) return { ok: false, reason: "TASK_ADMISSION_SNAPSHOT_REQUIRED" };
       const consumedNowMs = consumeWorkerAssertion(sql, verifiedAssertion, trustedNowMs);

@@ -392,6 +392,23 @@ test("VERIFYING fails closed until an independent artifact manifest verifier is 
   assert.equal(calls.length, 0, "Ledger must not receive an unverified VERIFYING transition");
 });
 
+test("VERIFYING fails closed without requiring a caller-supplied digest", async () => {
+  const { env, calls } = makeEnv();
+  const response = await worker.fetch(request("/v1/executor/transition", {
+    tenantId: TENANT_ID,
+    projectId: PROJECT_ID,
+    taskId: TASK_ID,
+    leaseGeneration: 3,
+    expectedVersion: 2,
+    expectedState: "RUNNING",
+    nextState: "VERIFYING",
+    evidence: {},
+  }), env);
+  assert.equal(response.status, 503);
+  assert.deepEqual(await response.json(), { error: "ARTIFACT_VERIFICATION_UNAVAILABLE" });
+  assert.equal(calls.length, 0);
+});
+
 test("VERIFYING rejects a digest without a durable artifact reference", async () => {
   const { env, calls } = makeEnv();
   const response = await worker.fetch(request("/v1/executor/transition", {

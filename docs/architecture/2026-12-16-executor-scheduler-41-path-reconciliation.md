@@ -1040,3 +1040,11 @@ Audit target: PR #721 branch `fix/registry-owner-cancel-terminal-guard-20261217`
 - Safe resumption of the original Registry operation: **UNKNOWN / NOT IMPLEMENTED AS A PROVEN PROTOCOL**.
 - Next required inspection: exact `task.transitioned` Outbox consumer and Scheduler state-promotion implementation on the same source lineage, followed by a regression test only if a concrete bypass or unintended state transition is found.
 - PR #705 remains OPEN/DRAFT/NOT MERGED. No runtime source, Main/default, Production, schema, migration, secret, binding, staging resource, merge, or deployment changed.
+
+
+### Cross-PR Executor boundary check — PR #603
+
+- PR #603 source head `8e1776aac0cf2fc9649f43b51614e304b355bfe2`, file `platform-executor-gateway.js` (blob `c92d17e1f5bfc24d63c27b8a446dd1dcfeae5617`) limits Executor transition requests to `SCHEDULED → RUNNING` and `RUNNING → VERIFYING/BLOCKED/FAILED/RETRY_WAIT`. Its transition endpoint accepts only `SCHEDULED` or `RUNNING` as the expected state and delegates claims to Ledger `claimTask`.
+- Thus the inspected PR #603 Executor API cannot itself promote a released `VALIDATING` Task into an execution-eligible state.
+- PR #683 Scheduler worker source (blob `a7450221bebc22707f9b1d86877bf06663f9859f`) inspected in this pass contains the admission-intent completion/reconciliation path; no `task.transitioned` event consumer was identified in that file. This is not a repository-wide proof that no consumer exists.
+- Cross-PR result: current inspected Ledger/core + Executor API paths provide no direct `QUARANTINED → VALIDATING → claim/execute` route. The remaining unknown is any separate outbox dispatcher/consumer or other Scheduler state-promotion path outside these inspected files. Until that is located and inspected, classify end-to-end release resumption as **UNKNOWN**, not safe or unsafe.

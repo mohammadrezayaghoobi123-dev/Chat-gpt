@@ -4950,43 +4950,120 @@ export class OrchestratorLedger extends DurableObject {
   }
 
   async readExecutionState({ workerId, workerAssertion, taskId, tenantId, projectId, now }) {
-    if (!hasTenantProjectScope(tenantId, projectId)) return { ok: false, reason: "TENANT_PROJECT_SCOPE_REQUIRED" };
-    identifier(workerId, "workerId"); identifier(taskId, "taskId"); timestamp(now);
+    if (!hasTenantProjectScope(tenantId, projectId)) return { read: false, reason: "TENANT_PROJECT_SCOPE_REQUIRED" };
+    identifier(workerId, "workerId");
+    identifier(taskId, "taskId");
+    timestamp(now);
     const trustedNowMs = Date.now();
     let verifiedAssertion;
     try {
       verifiedAssertion = await verifyWorkerAssertion(this.env?.LEDGER_WORKER_ASSERTION_KEYS, workerAssertion, {
-        subject: workerId, role: "agent", operation: "readExecutionState", tenantId, projectId, taskId, nowMs: trustedNowMs,
+        subject: workerId, role: "agent", operation: "readExecutionState",
+        tenantId, projectId, taskId, nowMs: trustedNowMs,
       });
-    } catch { return { ok: false, reason: "AUTHENTICATED_WORKER_REQUIRED" }; }
+    } catch { return { read: false, reason: "AUTHENTICATED_WORKER_REQUIRED" }; }
+
     const sql = this.ctx.storage.sql;
     const observed = this.ctx.storage.transactionSync(() => {
-      const taskRow = sql.exec("SELECT * FROM orchestrator_tasks WHERE task_id = ? AND tenant_id = ? AND project_id = ?", taskId, tenantId, projectId).toArray()[0];
-      if (!taskRow) return { ok: false, reason: "TASK_NOT_FOUND" };
-      const receiptRow = sql.exec("SELECT * FROM orchestrator_task_admission_receipts WHERE task_id = ? AND tenant_id = ? AND project_id = ?", taskId, tenantId, projectId).toArray()[0];
-      if (!receiptRow) return { ok: false, reason: "TASK_ADMISSION_REQUIRED" };
-      const currentTask = taskFromRow(taskRow);
-      const assignedWorkerId = currentTask?.executorId ?? currentTask?.assignedAgentId ?? null;
-      if (assignedWorkerId !== workerId) return { ok: false, reason: "WORKER_NOT_ASSIGNED_TO_TASK" };
-      const snapshotRow = sql.exec("SELECT * FROM orchestrator_task_admission_snapshots WHERE task_id = ? AND admission_id = ? AND tenant_id = ? AND project_id = ?", taskId, receiptRow.admission_id, tenantId, projectId).toArray()[0];
-      if (!snapshotRow) return { ok: false, reason: "TASK_ADMISSION_SNAPSHOT_REQUIRED" };
-      const consumedNowMs = consumeWorkerAssertion(sql, verifiedAssertion, trustedNowMs);
-      if (consumedNowMs === null) return { ok: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
-      const leaseRow = sql.exec("SELECT worker_id, lease_generation, lease_until, updated_at FROM orchestrator_execution_leases WHERE task_id = ? AND tenant_id = ? AND project_id = ?", taskId, tenantId, projectId).toArray()[0] ?? null;
-      return { ok: true, task: taskFromRow(taskRow), admissionReceipt: taskAdmissionReceiptFromRow(receiptRow), snapshotJson: snapshotRow.snapshot_json, snapshotDigest: snapshotRow.snapshot_digest, snapshotCreatedAt: snapshotRow.created_at,
-        lease: leaseRow ? { workerId: leaseRow.worker_id, generation: leaseRow.lease_generation, leaseUntil: leaseRow.lease_until, updatedAt: leaseRow.updated_at, active: leaseRow.worker_id !== null && leaseRow.lease_until > consumedNowMs } : null, observedAt: consumedNowMs };
+      const effectiveNowMs = advanceLedgerClock(sql, trustedNowMs, "worker:" + workerId);
+      if (effectiveNowMs === null) return { read: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
+      const consumedNowMs = consumeWorkerAssertion(sql, verifiedAssertion, effectiveNowMs);
+      if (consumedNowMs === null) return { read: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
+
+      const row = sql.exec(
+        "SELECT * FROM orchestrator_tasks WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
+        taskId, tenantId, projectId,
+      ).toArray()[0];
+      if (!row) return { read: false, reason: "NOT_FOUND" };
+      const receiptRows = sql.exec(
+        "SELECT * FROM orchestrator_task_admission_receipts WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
+        taskId, tenantId, projectId,
+      ).toArray();
+      if (receiptRows.length !== 1) return { read: false, reason: "TASK_ADMISSION_REQUIRED" };
+      const receiptRow = receiptRows[0];
+      const admissionReceipt = taskAdmissionReceiptFromRow(receiptRow);
+      const task = taskFromRow(row);
+      const snapshotRow = sql.exec(
+        "SELECT * FROM orchestrator_task_admission_snapshots WHERE task_id = ? AND admission_id = ? AND tenant_id = ? AND project_id = ?",
+        taskId, receiptRow.admission_id, tenantId, projectId,
+      ).toArray()[0];
+      if (!snapshotRow) return { read: false, reason: "TASK_ADMISSION_REQUIRED" };
+
+      let admittedTask;
+      try { admittedTask = parseJson(snapshotRow.snapshot_json, "admission snapshot"); }
+      catch { return { read: false, reason: "LEDGER_INTEGRITY_ERROR" }; }
+      const immutableTaskProjection = value => {
+        const projection = { ...value };
+        for (const key of ["state", "version", "updatedAt", "agentRound", "lastTransition", "lastAgentRound"]) delete projection[key];
+        return projection;
+      };
+      const validTask = task && typeof task === "object" && !Array.isArray(task) &&
+        Object.getPrototypeOf(task) === Object.prototype &&
+        admittedTask && typeof admittedTask === "object" && !Array.isArray(admittedTask) &&
+        Object.getPrototypeOf(admittedTask) === Object.prototype &&
+        task.taskId === taskId && task.tenantId === tenantId && task.projectId === projectId &&
+        task.state === row.state && task.version === row.version &&
+        task.createdAt === row.created_at && task.updatedAt === row.updated_at &&
+        canonicalJson(immutableTaskProjection(task)) === canonicalJson(immutableTaskProjection(admittedTask));
+      const validReceipt = admissionReceipt.taskId === taskId &&
+        admissionReceipt.tenantId === tenantId && admissionReceipt.projectId === projectId &&
+        typeof row.input_hash === "string" && SHA256.test(row.input_hash) &&
+        row.input_hash === admissionReceipt.inputHash &&
+        typeof admissionReceipt.action === "string" && admissionReceipt.action.length > 0 &&
+        SHA256.test(admissionReceipt.resourceDigest) && SHA256.test(admissionReceipt.taskDigest) &&
+        IDENTIFIER.test(admissionReceipt.principalId) && IDENTIFIER.test(admissionReceipt.admissionId) &&
+        IDENTIFIER.test(admissionReceipt.jti) && IDENTIFIER.test(admissionReceipt.membershipId) &&
+        Number.isSafeInteger(admissionReceipt.membershipVersion) && admissionReceipt.membershipVersion >= 1 &&
+        Number.isSafeInteger(admissionReceipt.policyScopeEpoch) && admissionReceipt.policyScopeEpoch >= 0 &&
+        Number.isSafeInteger(admissionReceipt.policyRuleVersion) && admissionReceipt.policyRuleVersion >= 1 &&
+        IDENTIFIER.test(admissionReceipt.policyDecisionId) &&
+        (admissionReceipt.policyRuleResourceDigest === "*" || SHA256.test(admissionReceipt.policyRuleResourceDigest));
+      if (!validTask || !validReceipt) return { read: false, reason: "LEDGER_INTEGRITY_ERROR" };
+
+      const assignedExecutorId = task.executorId ?? task.assignedAgentId;
+      if (assignedExecutorId !== workerId) return { read: false, reason: "NOT_FOUND" };
+
+      const lease = sql.exec(
+        "SELECT * FROM orchestrator_execution_leases WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
+        taskId, tenantId, projectId,
+      ).toArray()[0] ?? null;
+      if (lease?.worker_id && lease.worker_id !== workerId) return { read: false, reason: "NOT_FOUND" };
+      if (lease && lease.lease_generation > 0) {
+        const startReceipt = sql.exec(
+          "SELECT executor_id, lease_generation, start_reservation_id, permit_jti FROM orchestrator_execution_start_receipts WHERE task_id = ? AND tenant_id = ? AND project_id = ? AND lease_generation = ?",
+          taskId, tenantId, projectId, lease.lease_generation,
+        ).toArray()[0];
+        if (!startReceipt || startReceipt.executor_id !== workerId ||
+            startReceipt.lease_generation !== lease.lease_generation ||
+            startReceipt.start_reservation_id !== lease.start_reservation_id ||
+            startReceipt.permit_jti !== lease.execution_permit_jti) {
+          return { read: false, reason: "LEDGER_INTEGRITY_ERROR" };
+        }
+      } else if (lease && (lease.worker_id !== null || lease.lease_until !== 0 ||
+          lease.start_reservation_id !== null || lease.execution_permit_jti !== null)) {
+        return { read: false, reason: "LEDGER_INTEGRITY_ERROR" };
+      }
+      const leaseCurrent = Boolean(lease && lease.worker_id === workerId &&
+        lease.lease_generation > 0 && lease.lease_until > consumedNowMs &&
+        ["SCHEDULED", "RUNNING"].includes(task.state));
+      const projectedLease = lease && lease.lease_generation > 0 &&
+        lease.start_reservation_id && lease.execution_permit_jti && lease.lease_until > 0
+        ? { leaseGeneration: lease.lease_generation, leaseUntil: lease.lease_until,
+            startReservationId: lease.start_reservation_id, executionPermitJti: lease.execution_permit_jti }
+        : null;
+      return { read: true, workerId, task, lease: projectedLease, leaseCurrent,
+        snapshotJson: snapshotRow.snapshot_json, snapshotDigest: snapshotRow.snapshot_digest,
+        observedAt: consumedNowMs };
     });
-    if (!observed.ok) return observed;
-    let snapshot;
+    if (!observed.read) return observed;
     try {
-      snapshot = parseJson(observed.snapshotJson, "admission snapshot");
-      const digest = await taskAdmissionDigest(snapshot);
-      if (digest !== observed.snapshotDigest || digest !== observed.admissionReceipt.taskDigest) return { ok: false, reason: "ADMISSION_SNAPSHOT_INTEGRITY_FAILURE" };
-    } catch { return { ok: false, reason: "ADMISSION_SNAPSHOT_INTEGRITY_FAILURE" }; }
-    return { ok: true, task: observed.task, admissionReceipt: observed.admissionReceipt,
-      admissionSnapshot: { task: snapshot, digest: observed.snapshotDigest, createdAt: observed.snapshotCreatedAt },
-      lease: observed.lease, observedAt: observed.observedAt };
+      const digest = await taskAdmissionDigest(parseJson(observed.snapshotJson, "admission snapshot"));
+      if (digest !== observed.snapshotDigest) return { read: false, reason: "LEDGER_INTEGRITY_ERROR" };
+    } catch { return { read: false, reason: "LEDGER_INTEGRITY_ERROR" }; }
+    return { read: true, workerId: observed.workerId, task: observed.task,
+      lease: observed.lease, leaseCurrent: observed.leaseCurrent, observedAt: observed.observedAt };
   }
+
   async claimTask({ workerId, workerAssertion, leaseMs, now, taskId, tenantId, projectId, reconciliationEvidence, claimOperationId } = {}) {
     if (!hasTenantProjectScope(tenantId, projectId)) {
       return { claimed: false, reason: "TENANT_PROJECT_SCOPE_REQUIRED" };

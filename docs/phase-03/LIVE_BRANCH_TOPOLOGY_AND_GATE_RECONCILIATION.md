@@ -157,12 +157,12 @@ A successful CI, signature, quorum, internal Ledger event, or documentation revi
 
 This section supersedes earlier PR #715 HEAD and scan-status statements above where they conflict. The values below were re-read from live PR metadata and the completed GitHub Actions job, not inferred from a prior commit.
 
-- PR #715 live HEAD at observation: `c6082861738a6944f7ca0c4454501203c0650300`; exact base SHA: `18e9ba9bbe85d06939c9a1c811738ed2545e5c25`; compare: 58 ahead / 0 behind.
+- Historical PR #715 observation (superseded): HEAD `c6082861738a6944f7ca0c4454501203c0650300`; exact base SHA `18e9ba9bbe85d06939c9a1c811738ed2545e5c25`; compare 58 ahead / 0 behind. This is not the current PR head; the later exact-head entry below controls.
 - PR #715 remains OPEN / DRAFT / NOT MERGED; 15 changed files, all under `docs/phase-03/`; 2,186 additions / 0 deletions. The PR's own diff remains documentation-only.
 - Full History Secret Scan run `49941253339`, job `153929721858`: SUCCESS on exact HEAD `c6082861738a6944f7ca0c4454501203c0650300`.
 - Git object audit: SHA-1 object format; 10,249 reachable commits; 238 merge commits; 237 eligible two-parent merge resolutions.
 - Merge-resolution scan: complete; covered=238, eligible=237, unsupported=0, unscanned=0. One octopus merge was conservatively scanned first-parent; it was not counted as two-parent merge-resolution coverage.
-- Gitleaks v8.30.1: 9,904 commits scanned; approximately 33.27 MB; no leaks found. Full-history baseline = PASS.
+- Gitleaks v8.30.1 reported 9,904 commits scanned (~33.27 MB) with no leaks in the scanned set. The Git object audit reported 10,249 reachable commits and 238 merge commits, implying 10,011 non-merge commits; the 107-commit difference from the reported Gitleaks count is unexplained by the safe summary evidence. Therefore this run is SUCCESS at workflow level, but full-history coverage is NOT QUALIFIED and must not be labelled a full-history PASS until the count/scope discrepancy is reconciled.
 - Necessity proof remains `UNKNOWN / NOT RUN`: the independent full-coordinate oracle and reviewed 16-scan legacy allowlist matrix are not implemented. The successful baseline scan does not prove that the configured allowlist exceptions are necessary.
 - PR #715 review threads at this observation: two, both resolved and outdated. This is not a substitute for independent architecture qualification.
 - No code-bearing CI, live deployment, staging smoke, external Task-effect witness, independent Artifact Authority, or independent Artifact Verifier is established by this scan.

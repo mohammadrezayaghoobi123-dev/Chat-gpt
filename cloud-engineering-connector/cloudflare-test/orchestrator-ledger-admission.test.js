@@ -96,6 +96,14 @@ async function workerAssertion(now) {
   });
 }
 
+function workerAssertionJti(assertion) {
+  const payload = assertion.split(".")[2];
+  if (typeof payload !== "string") throw new Error("Worker assertion payload is missing.");
+  const normalized = payload.replace(/-/g, "+").replace(/_/g, "/");
+  const decoded = atob(normalized + "=".repeat((4 - normalized.length % 4) % 4));
+  return JSON.parse(decoded).jti;
+}
+
 function ledgerFor(name) {
   return env.ORCHESTRATOR_LEDGER.get(env.ORCHESTRATOR_LEDGER.idFromName(name));
 }
@@ -1362,7 +1370,8 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
         taskId: fixture.task.taskId,
         nowMs: now,
       });
-      const result = await instance.transitionTask({
+      const workerJti = workerAssertionJti(workerAssertion);
+      const transitionInput = {
         taskId: fixture.task.taskId,
         tenantId: fixture.task.tenantId,
         projectId: fixture.task.projectId,
@@ -1375,10 +1384,23 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
         workerId,
         workerAssertion,
         leaseGeneration: 1,
-      });
+      };
+      const result = await instance.transitionTask(transitionInput);
       expect(result).toEqual({
         updated: false,
         reason: "REGISTRY_TERMINALIZATION_NOT_READY",
+      });
+      expect(sql.exec(
+        "SELECT subject, operation FROM orchestrator_consumed_assertions WHERE jti = ?",
+        workerJti,
+      ).one()).toEqual({
+        subject: workerId,
+        operation: "transitionTask",
+      });
+      const replay = await instance.transitionTask(transitionInput);
+      expect(replay).toEqual({
+        updated: false,
+        reason: "AUTHENTICATED_WORKER_REQUIRED",
       });
       const task = sql.exec(
         "SELECT state, version FROM orchestrator_tasks WHERE task_id=?",

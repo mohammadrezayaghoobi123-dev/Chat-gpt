@@ -1095,3 +1095,18 @@ This is a correction to the interpretation of the recurring raw 108-count differ
 - Allowlist integrity run `50124881090`: **SUCCESS**. Push allowlist run `50124873966`: **SUCCESS**.
 - This repair does not suppress or allowlist the four historical Gitleaks findings. A passing coverage check cannot turn a finding-bearing baseline into PASS; either failing dimension keeps the workflow failed.
 - PR #722 remains OPEN/DRAFT/NOT MERGED. No Main/default, Production, runtime product code, secrets, bindings, schema, migrations, staging resource, merge, or deployment changed.
+
+
+## 29 — Exact eligible-commit coverage established on the security-repair branch
+
+- PR #722 exact HEAD: `f3edf2731408041e68d55a47d364489c5b7c6977`, OPEN / DRAFT / NOT MERGED; security-workflow/orchestration only.
+- Full History Secret Scan run `50124881040` completed **FAILURE**, but the failure dimensions are now separately observed rather than conflated:
+  - Merge-resolution scan: `covered=238 eligible=237 unsupported=0 unscanned=0`.
+  - Gitleaks non-merge scan reported `9,981 commits scanned`.
+  - Independent eligible-commit verifier reported `expected_scannable_non_merge=9981 observed=9981`, status **PASS**.
+  - Workflow emitted `GITLEAKS_COVERAGE_STATUS=PASS` and `GITLEAKS_BASELINE_STATUS=FAIL exit=2`.
+  - Four historical `generic-api-key` findings remain at the previously inspected test-fixture / allowlist-validation coordinates. The baseline failure is therefore expected and remains fail-closed.
+- The synthetic count-semantics fixture and scan-orchestration tests passed within run `50124881040`; the Gitleaks Allowlist Integrity run `50124881090` also completed **SUCCESS**. Push allowlist run `50124873966` completed **SUCCESS**.
+- This closes the prior **UNKNOWN** eligible-commit count question for the exact PR #722 scan snapshot: the measured Gitleaks denominator and independent Git-derived eligible denominator agree at 9,981. It does not establish that the four findings are harmless by policy, does not prove allowlist necessity, and does not turn the overall security workflow green.
+- PR #705 remains a separate documentation-only branch. Its exact HEAD at this update is `ac00ce7762360ebe3ad57edc71eb1821898e1096`; Full History Secret Scan run `50125234024` remains **FAILURE** on the four historical findings. That older workflow path does not emit the new coverage-verifier status; do not transfer PR #722's coverage PASS to PR #705's own run.
+- No Main/default, Production, runtime product code, secrets, bindings, schema, migration, staging resource, merge, or deployment changed in this update.

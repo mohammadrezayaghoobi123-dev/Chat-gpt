@@ -1110,3 +1110,12 @@ This is a correction to the interpretation of the recurring raw 108-count differ
 - This closes the prior **UNKNOWN** eligible-commit count question for the exact PR #722 scan snapshot: the measured Gitleaks denominator and independent Git-derived eligible denominator agree at 9,981. It does not establish that the four findings are harmless by policy, does not prove allowlist necessity, and does not turn the overall security workflow green.
 - PR #705 remains a separate documentation-only branch. Its exact HEAD at this update is `ac00ce7762360ebe3ad57edc71eb1821898e1096`; Full History Secret Scan run `50125234024` remains **FAILURE** on the four historical findings. That older workflow path does not emit the new coverage-verifier status; do not transfer PR #722's coverage PASS to PR #705's own run.
 - No Main/default, Production, runtime product code, secrets, bindings, schema, migration, staging resource, merge, or deployment changed in this update.
+
+
+## 30 — Post-update PR #705 identity and verification boundary
+
+- The Section 29 documentation update created commit `b593c6b508d63b4edeedc2fca2b9ba6afec8d01a`; PR #705 now points to this exact HEAD, base `8440c484f0e7f3ed599561228c6209e50be4477d`.
+- PR #705 remains OPEN / DRAFT / NOT MERGED, with exactly one changed file (this audit document), 1,112 additions / 0 deletions.
+- A workflow-run lookup for the new documentation-only HEAD returned no runs at verification time. Therefore no exact-HEAD CI or security verdict is claimed for `b593c6b...`.
+- The preceding exact-head scan `50125234024` was on `ac00ce7762360ebe3ad57edc71eb1821898e1096` and failed on the four historical findings. The separate PR #722 run `50124881040` establishes eligible-commit coverage for its own exact scan snapshot only; it is not a PR #705 run.
+- No additional source, workflow, schema, migration, configuration, secret, binding, Main/default, Production, staging, merge, or deployment mutation occurred.

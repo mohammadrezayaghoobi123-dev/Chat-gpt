@@ -642,13 +642,16 @@ export async function handlePlatformExecutorRequest(request, env) {
         throw Object.assign(new Error("Executor transition is not permitted."), { status: 403 });
       }
       requireLease(body);
-      validateEvidence(body.evidence, body.nextState);
+      // Reject the unavailable verifier gate before validating worker-supplied
+      // evidence. A caller must not need to fabricate a digest or artifact ref
+      // merely to receive the authoritative fail-closed response.
       if (body.nextState === "VERIFYING") {
         throw Object.assign(
           new Error("Artifact manifest verification is not configured."),
           { status: 503, code: "ARTIFACT_VERIFICATION_UNAVAILABLE" },
         );
       }
+      validateEvidence(body.evidence, body.nextState);
       const assertion = await workerAssertion(env, executor.workerId, "transitionTask", scope);
       const result = await ledger.transitionTask({
         ...scope,

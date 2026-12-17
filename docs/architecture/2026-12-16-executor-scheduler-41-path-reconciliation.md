@@ -1048,3 +1048,38 @@ Audit target: PR #721 branch `fix/registry-owner-cancel-terminal-guard-20261217`
 - Thus the inspected PR #603 Executor API cannot itself promote a released `VALIDATING` Task into an execution-eligible state.
 - PR #683 Scheduler worker source (blob `a7450221bebc22707f9b1d86877bf06663f9859f`) inspected in this pass contains the admission-intent completion/reconciliation path; no `task.transitioned` event consumer was identified in that file. This is not a repository-wide proof that no consumer exists.
 - Cross-PR result: current inspected Ledger/core + Executor API paths provide no direct `QUARANTINED → VALIDATING → claim/execute` route. The remaining unknown is any separate outbox dispatcher/consumer or other Scheduler state-promotion path outside these inspected files. Until that is located and inspected, classify end-to-end release resumption as **UNKNOWN**, not safe or unsafe.
+
+
+## 27 — Full-history scan count reconciliation: denominator defect isolated
+
+This is a correction to the interpretation of the recurring raw 108-count difference; it does not change the failed security verdict.
+
+### Exact script comparison
+
+- PR #705 / PR #683 lineage script `security/run_full_history_secret_scan.sh`, blob `0c4117da583e93acc7245f2e2fa123f30205354d`, runs Gitleaks with `--all --no-merges --no-renames`. When Gitleaks returns non-zero (including the four historical findings), the script emits redacted finding coordinates and exits immediately. It contains no call to an eligible-commit coverage verifier.
+- PR #603 lineage script `security/run_full_history_secret_scan.sh`, blob `3c006e9ef1b728a80e300161b6b2cb2b346eccb9`, does call `security/verify_gitleaks_commit_coverage.py`, but only after the same fail-closed baseline branch. Any baseline finding exits before the coverage verifier is reached.
+- The PR #603 verifier's denominator is not the raw count of all non-merge commits. It derives scannable commits from text numstat fragments and excludes empty commits, whole-file deletions, binary-only changes, and mode-only changes; it separately handles deletion-only modifications and whole-file deletions.
+
+### Corrected interpretation
+
+- The observed difference between raw non-merge Git objects and Gitleaks' reported scan count (108 on the cited runs) is a **raw-count delta, not proof of 108 missed scannable commits**. The two counts have not been compared using the verifier's eligible-commit denominator on the failing runs.
+- The actual full-history baseline remains **FAILURE** because Gitleaks reported four historical findings. This conclusion is independent of the count denominator.
+- Commit-coverage completeness remains **UNKNOWN / NOT VERIFIED** on the PR #683/#705 lineage. The PR #603 verifier is a useful candidate implementation, but its current placement after the baseline early exit means it also cannot establish coverage when findings exist.
+- Therefore prior wording that treated the 108 difference as a concrete missing-commit gap is too strong. Retain the raw delta as an observation, but do not label it a proven coverage gap or a proven harmless exclusion.
+
+### Required atomic repair (not yet implemented)
+
+1. Run the independent eligible-commit coverage verifier even when Gitleaks reports findings.
+2. Capture baseline and coverage exit statuses independently; never allow a coverage failure to mask baseline findings or a baseline failure to skip coverage.
+3. Emit a bounded summary containing expected eligible count, observed Gitleaks count, and both statuses; do not emit secrets or raw finding values.
+4. Return failure if either baseline is non-clean or coverage is incomplete/mismatched.
+5. Add orchestration regression tests proving the coverage verifier runs on both clean and finding-bearing baselines, and that both failure dimensions remain visible.
+6. Port the verifier and semantics test only in a separate security-focused Draft PR; do not mix runtime code into this documentation-only PR.
+
+### Disposition
+
+- Four historical Gitleaks findings: **OBSERVED / BASELINE FAIL**.
+- Raw 108 count difference: **OBSERVED / NOT A PROVEN COVERAGE GAP**.
+- Eligible-commit coverage on PR #683/#705 lineage: **UNKNOWN / NOT VERIFIED**.
+- PR #603 verifier placement: **INSUFFICIENT — unreachable after baseline findings**.
+- No scanner source, workflow, runtime source, Main/default, Production, schema, migration, secret, binding, staging resource, merge, or deployment changed in this section.

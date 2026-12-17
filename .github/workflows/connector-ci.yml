@@ -43,12 +43,16 @@ jobs:
           node-version: "22"
           package-manager-cache: false
       - name: Install dependencies
+        id: install
         run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Audit npm dependency advisories
+        id: audit
         run: npm audit --audit-level=moderate
       - name: Run tests
+        if: ${{ always() && steps.install.outcome == 'success' }}
         run: npm test
       - name: Check JavaScript syntax and Wrangler configurations
+        if: ${{ always() && steps.install.outcome == 'success' }}
         run: npm run check
 
   post-deploy-staging-smoke:

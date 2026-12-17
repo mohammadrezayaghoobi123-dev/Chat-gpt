@@ -766,3 +766,42 @@ Required test-only regression: verify the issued Grant using its correct expecte
 ### 19.6 Execution record
 
 No test command was run. No runtime source, schema, migration, Wrangler binding, secret, Main, Production, staging resource, merge, or deployment was changed.
+
+
+## 20. Eleventh atomic inspection — Reservation Outbox freeze and deferred terminalization
+
+**Inspection date:** 2026-12-17.  
+**Exact source baseline:** PR #683 HEAD `8440c484f0e7f3ed599561228c6209e50be4477d`.  
+**Scope:** `identity/tenant-directory.js` claim transition, schema-v17 reservation triggers, and Ledger claim recovery.
+
+### 20.1 Stronger source evidence changes the interpretation of lease expiry
+
+The schema-v17 reservation trigger set includes `tenant_directory_registry_admission_reservations_outbox_fence`. Its guard rejects **every UPDATE** to a Registry Outbox row once a reservation exists. The source comment explicitly states that a v17 reserved Outbox is deliberately frozen in LEASED; lease expiry is not a release authority; a later signed Registry terminal receipt / Directory ACK migration must define the only exit.
+
+The Directory `claimOutbox` method independently returns `REGISTRY_OUTBOX_RECONCILIATION_REQUIRED` when an unreserved LEASED claim has expired. It does not silently reclaim that expired claim in the inspected code. For a reserved Outbox, the DB trigger prevents a new generation or other mutation regardless of lease expiry.
+
+Therefore the state is not an accidental missing retry. It is an intentional safety hold awaiting a future terminalization protocol. Section 19's “recovery gap” is retained but its interpretation is refined: **the system deliberately sacrifices automatic liveness to avoid releasing or reassigning an Outbox after durable admission reservation**.
+
+### 20.2 Terminalization dependency is now explicit
+
+A reserved Outbox can only leave LEASED through a future protocol that must bind, at minimum:
+
+- exact immutable Registry operation, outbox, attempt, tenant, project, task, and environment;
+- the exact reservation and claim generation/JTI;
+- authoritative Registry terminal receipt and its canonical digest;
+- Directory ACK identity and idempotency key;
+- compare-and-set transition from LEASED to the permitted terminal state;
+- proof that no second Task admission or external Registry effect can be produced;
+- retry/replay behavior after a lost terminal receipt or ACK response.
+
+No such post-reservation terminal receipt / Directory ACK transition was located in the inspected #683 source path. Do not remove the Outbox freeze or add a generic lease-expiry release. Either would weaken the existing safety invariant.
+
+### 20.3 Updated system disposition
+
+- **Safety:** reserved Outbox is immutable/frozen; expired lease does not authorize reassignment. This is a deliberate fail-closed control.
+- **Liveness:** post-reservation completion/terminalization is not yet demonstrated by the inspected source set.
+- **Atomicity:** reservation insert and Outbox freeze are enforced in the same TenantDirectory DO database transaction boundary; Ledger Task/Receipt/Candidate/Outbox writes are atomic in the separate Ledger DO; no cross-DO transaction exists.
+- **Next root implementation target:** a separately specified signed terminal-receipt + Directory ACK protocol, with durable idempotency and negative tests, before attempting any release/reclaim path.
+- **Do not:** change the existing v17 freeze trigger, reinterpret lease expiry, mutate existing reservation rows, or perform a migration/deployment on the basis of this source-only audit.
+
+No runtime source, schema, migration, binding, secret, Main, Production, staging resource, merge, or deployment was changed. No tests were run.

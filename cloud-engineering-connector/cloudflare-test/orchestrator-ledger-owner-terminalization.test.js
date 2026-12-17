@@ -17,6 +17,13 @@ function ledgerFor(name) {
   return env.ORCHESTRATOR_LEDGER.get(env.ORCHESTRATOR_LEDGER.idFromName(name));
 }
 
+function configureOwnerEnvironment(instance) {
+  instance.env.LEDGER_OWNER_ASSERTION_KEYS = OWNER_KEY_SET;
+  instance.env.GITHUB_WEBHOOK_OWNER_ID = OWNER_ID;
+  instance.env.GITHUB_WEBHOOK_REPOSITORY = REPOSITORY;
+  instance.env.GITHUB_WEBHOOK_REPOSITORY_ID = String(REPOSITORY_ID);
+}
+
 async function ownerCancelInput({ taskId, eventId, deliveryId, commentId, now }) {
   const command = {
     operation: "cancel",
@@ -105,10 +112,7 @@ describe("Registry-bound Owner terminalization boundary", () => {
         now,
       );
 
-      instance.env.LEDGER_OWNER_ASSERTION_KEYS = OWNER_KEY_SET;
-      instance.env.GITHUB_WEBHOOK_OWNER_ID = OWNER_ID;
-      instance.env.GITHUB_WEBHOOK_REPOSITORY = REPOSITORY;
-      instance.env.GITHUB_WEBHOOK_REPOSITORY_ID = String(REPOSITORY_ID);
+      configureOwnerEnvironment(instance);
     });
 
     const result = await ledger.executeOwnerCommand(await ownerCancelInput({
@@ -154,6 +158,51 @@ describe("Registry-bound Owner terminalization boundary", () => {
         "SELECT COUNT(*) AS count FROM orchestrator_owner_consumed_assertions WHERE task_id = ?",
         taskId,
       ).one().count).toBe(1);
+    });
+  });
+
+  it("continues to allow Owner cancellation for non-Registry-bound Tasks", async () => {
+    const now = Date.now();
+    const suffix = crypto.randomUUID();
+    const taskId = "task-nonregistry-owner-cancel-" + suffix;
+    const tenantId = "tenant-nonregistry-owner-cancel-" + suffix;
+    const projectId = "project-nonregistry-owner-cancel-" + suffix;
+    const ledger = ledgerFor("nonregistry-owner-cancel-" + suffix);
+    const task = {
+      taskId,
+      tenantId,
+      projectId,
+      state: "SCHEDULED",
+      version: 1,
+      createdAt: now,
+      updatedAt: now,
+      executorId: "agent:worker-1",
+      agentRound: 0,
+    };
+
+    await runInDurableObject(ledger, async instance => {
+      const created = await createTaskWithAdmission(instance, {
+        task,
+        idempotencyKey: "nonregistry-owner-cancel-idem-" + suffix,
+        inputHash: "b".repeat(64),
+        now,
+        workerKeySet: WORKER_KEYS,
+      });
+      expect(created.created).toBe(true);
+      configureOwnerEnvironment(instance);
+    });
+
+    const result = await ledger.executeOwnerCommand(await ownerCancelInput({
+      taskId,
+      eventId: "owner-nonregistry-cancel-" + suffix,
+      deliveryId: "delivery-owner-nonregistry-cancel-" + suffix,
+      commentId: String(now),
+      now,
+    }));
+    expect(result).toMatchObject({
+      applied: true,
+      operation: "cancel",
+      task: { taskId, state: "CANCELLED", version: 2 },
     });
   });
 });

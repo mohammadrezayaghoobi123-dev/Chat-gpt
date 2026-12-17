@@ -263,3 +263,20 @@ The #603 Gateway exposes claim, renew, release, state and transition endpoints. 
 - `platform-executor-gateway.js` and its tests are #603-only paths, not shared-path rows; they are source-inspected but not yet approved for port.
 - The #683 Wrangler config adds TenantRegistry and explicit environment markers in Staging; the default environment does not show the same Registry binding. Do not infer Production readiness from Staging-only configuration.
 - No runtime source, schema, migration, Wrangler binding, secret, Main, Production, or staging resource was changed by this inspection.
+
+
+### 9.5 Test and deployment-manifest evidence — scope the integration boundary
+
+| Evidence | PR #603 | PR #683 | Interpretation |
+|---|---|---|---|
+| `wrangler.toml` blob | `651a01b89f65a86aa01fa93f37ea2953ff67c5e4` | `8d222e968bda6a7a2df2f3ec13a27bb6cc2c5d8f` | #683 adds `TENANT_REGISTRY` binding/export and explicit Registry/Directory environment markers in Staging; default environment still has no corresponding Registry binding/marker. |
+| `package.json` blob | `27c4e8bf661c0234faa2c9ae849b071c7859de6e` | `a3aa528529b8225da4c189af26d6cfb5b2ad7dfe` | #603 check script includes `platform-executor-gateway.js` and its test; #683 package check/test set does not include that module/test. |
+| Executor Gateway test | #603 only: `070264aea7696310b3deedbceb9ea9a672aa0a94` | Absent | No direct Gateway conformance test suite is carried into #683. |
+| Worker Identity tests | Absent at inspected #603 head | #683 only: `0cc5adaf759053010176201a0dca1bc9eca432b1` | #683 has focused tests for the Registry outbox claim contract. |
+| Lease renewal eligibility test | #603: `98b97a823cb2dc665ea277fb399c24d42b5aa5c5` (402 lines) | #683: `dc4941532980d4fccca590f3b5a673350156e48d` (635 lines) | #683 adds reservation-based renewal test paths; source presence is not a test-pass claim. |
+| Directory execution-start test | #603: `d65d3561ec9118fb17e528f0ca8ff4e865226bf3` (729 lines) | #683: `a5a39e8c82394315c1ed5a805a28143778316910` (1,064 lines) | #683 includes explicit verify-only grace-window / rotation assertions. |
+| Ledger readiness test | #603: `56a45723ec2fe8e981730d50b01790766af240a7` (79 lines) | #683: `44990ce3f08de3a99b709eaedddc25bd1fc10684` (313 lines) | #683 asserts Ledger schemaVersion 31 and additional required storage invariants; #603 baseline is the v24 lineage documented in §7.1. |
+
+**Configuration constraint:** do not wire the Executor route into the default or Production environment based on Staging-only Registry configuration. First resolve the authoritative Registry environment, namespace, binding ownership, and exact service identity for each target environment. A missing default binding must fail closed; do not silently fall back to caller-supplied environment metadata.
+
+**Test constraint:** the presence and size of test files do not establish that the exact combined candidate passed them. The future candidate must run its own exact-HEAD full test/check suite, including negative, replay, stale-generation, cross-tenant, concurrent renewal, rollback, and unavailable-verifier cases.

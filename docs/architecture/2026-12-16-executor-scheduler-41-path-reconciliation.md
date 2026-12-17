@@ -52,10 +52,10 @@ Until these fields are completed, disposition remains `UNINSPECTED`. Do not infe
 | 11 | `cloud-engineering-connector/cloudflare-test/tenant-directory-execution-start.test.js` | Directory execution-start boundary | UNINSPECTED |
 | 12 | `cloud-engineering-connector/identity/tenant-directory-signer-assertion.js` | Signed Directory assertion contract | UNINSPECTED |
 | 13 | `cloud-engineering-connector/orchestrator-admission.js` | Scheduler/Ledger admission orchestration | UNINSPECTED |
-| 14 | `cloud-engineering-connector/orchestrator-execution-permit.js` | Execution permit / authorization | UNINSPECTED |
+| 14 | `cloud-engineering-connector/orchestrator-execution-permit.js` | Execution permit / authorization | KEEP_683 (Start + Lease-renewal permit; bounded verify-only key grace) |
 | 15 | `cloud-engineering-connector/orchestrator-ledger.js` | Ledger authority, schema, transaction boundaries | UNINSPECTED |
 | 16 | `cloud-engineering-connector/orchestrator-protocol.js` | Cross-service protocol / canonical contract | UNINSPECTED |
-| 17 | `cloud-engineering-connector/orchestrator-worker-identity.js` | Worker identity / trust boundary | UNINSPECTED |
+| 17 | `cloud-engineering-connector/orchestrator-worker-identity.js` | Worker identity / trust boundary | KEEP_683 (registry outbox claim + lease-renewal reservation + canonical comparator) |
 | 18 | `cloud-engineering-connector/package.json` | Runtime and test dependency contract | UNINSPECTED |
 | 19 | `cloud-engineering-connector/platform-admission-directory-signer/worker.js` | Directory Signer trust and reservation issuance | UNINSPECTED |
 | 20 | `cloud-engineering-connector/platform-admission-directory-signer/wrangler.toml` | Directory Signer deployment bindings | UNINSPECTED |
@@ -75,7 +75,7 @@ Until these fields are completed, disposition remains `UNINSPECTED`. Do not infe
 | 34 | `cloud-engineering-connector/test/platform-admission-scheduler.test.js` | Scheduler integration tests | UNINSPECTED |
 | 35 | `cloud-engineering-connector/test/platform-admission-signer.test.js` | Admission signer tests | UNINSPECTED |
 | 36 | `cloud-engineering-connector/test/worker.test.js` | Worker routing / authorization | UNINSPECTED |
-| 37 | `cloud-engineering-connector/worker.js` | Main Worker composition and route boundary | UNINSPECTED |
+| 37 | `cloud-engineering-connector/worker.js` | Main Worker composition and route boundary | KEEP_683 composition; candidate PORT_SELECTED_HUNKS for Executor route only, dependency closure pending |
 | 38 | `cloud-engineering-connector/wrangler.toml` | Connector deployment bindings / environment authority | UNINSPECTED |
 | 39 | `security/tests/test_full_history_scan_orchestration.py` | Full-history secret scan completeness | UNINSPECTED |
 | 40 | `security/tests/test_gitleaks_allowlist_integrity.py` | Allowlist integrity regression | UNINSPECTED |
@@ -210,3 +210,56 @@ No runtime source, migration, Wrangler binding, secret, Main, Production, or sta
 The two branch versions of `test/orchestrator-protocol-canonical-order.test.js` are byte-identical. They verify unsigned UTF-16 code-unit ordering, including astral/private-use/surrogate edge cases, and locale-independent canonical JSON property ordering.
 
 **Decision:** `NO_CHANGE` for protocol behavior; retain the #683 copy as the selected canonical implementation. The comparator implementations are semantically equivalent. Do not port a second copy or alter canonical ordering; downstream digests and signatures depend on deterministic serialization. This resolves the protocol path at the source/test level, but does not yet verify all callers or all 41 paths.
+
+
+## 9. Second atomic inspection — execution authorization and runtime composition
+
+**Inspection completed:** 2026-12-17. Exact source blobs were fetched at PR #603 HEAD `8e1776aac0cf2fc9649f43b51614e304b355bfe2` and PR #683 HEAD `8440c484f0e7f3ed599561228c6209e50be4477d`. This section records source-level findings only; it does not claim deployment or approve a code port.
+
+### 9.1 Execution Permit — retain the #683 verifier
+
+| Evidence | PR #603 | PR #683 |
+|---|---|---|
+| Blob | `ba3042b48d5e53468b1060ba8d945db2e98273d5` | `3b4b62b4473e6d5ad7d9fd13d12c5edb96e84aec` |
+| Start Permit | Ed25519 verification, exact tenant/project/task/admission/membership/policy/lease claims | Same core Start Permit contract |
+| Verify-only key lifecycle | Accepts `verify_only` with no mandatory expiry field | Requires `verifyOnlyUntil` and rejects when `verifyOnlyUntil <= nowMs` |
+| Lease renewal permit | No `verifyLeaseRenewalPermit` implementation | Adds separate `lrp1` verifier bound to worker, lease owner/generation, task version/state, membership and renewal reservation |
+| Claim consumption | Verifier is stateless; Ledger must atomically consume JTI/reservation with Lease mutation | Same invariant; richer renewal contract |
+
+**Decision:** `KEEP_683` for the verifier. Porting the #603 copy would regress bounded key rotation and drop the Lease-renewal permit contract. The exact #683 source still requires the Ledger to consume permit JTI and reservation IDs in the same SQLite transaction as the Lease write; the stateless verifier alone is not replay protection.
+
+### 9.2 Worker identity — retain #683 operation and canonical-claim model
+
+| Evidence | PR #603 | PR #683 |
+|---|---|---|
+| Blob | `5d01fb66f876ed44940a5cad737775c0a8183b85` | `838a05669ad607f9cc1bbc21f47f4d38af99423f` |
+| Claim sorting | `localeCompare(..., "en")` in inspected claims validation | Explicit `compareClaimKeys` comparator |
+| Lease-renewal reservation assertion | Not present | Present as a distinct operation with request digest and reservation identity |
+| Registry operation outbox claim | Not present | Present with operation, outbox, attempt, environment, request and lease bounds |
+| Taskless agent scope | Null task accepted only for `claimTask` | Also permits `issueMembershipAssertion` |
+
+**Decision:** `KEEP_683`. Preserve its explicit canonical comparator and additional operation-specific claim schemas. Do not copy the #603 identity module wholesale or downgrade #683 claim validation.
+
+### 9.3 Worker composition and Executor-only capability
+
+| Evidence | PR #603 | PR #683 |
+|---|---|---|
+| Worker blob | `4669acddee86127895b6db1bbdaf1dfbf1a8a2d7` | `d42fb8ab836db6611bb3006374db2303f5907034` |
+| Executor route | Calls `handlePlatformExecutorRequest` before MCP routing | No corresponding Executor Gateway route in inspected Worker |
+| TenantDirectory admin control | Not present in inspected Worker | Present |
+| TenantRegistry route/config context | No Registry binding in inspected default config | TenantRegistry binding and environment markers appear in Staging config |
+| Platform Executor Gateway module | `platform-executor-gateway.js` exists at #603 (`c92d17e1f5bfc24d63c27b8a446dd1dcfeae5617`) | File absent at exact #683 HEAD |
+| Gateway tests | `test/platform-executor-gateway.test.js` exists (`070264aea7696310b3deedbceb9ea9a672aa0a94`) | File absent at exact #683 HEAD |
+
+The #603 Gateway exposes claim, renew, release, state and transition endpoints. It delegates to Ledger Durable Object methods and mints worker assertions; it does not itself run an external workload. Its `VERIFYING` transition is explicitly rejected with `ARTIFACT_VERIFICATION_UNAVAILABLE` because manifest verification is not configured. Artifact reference shape and result digest validation are not artifact-content verification or proof of an external Task effect.
+
+**Decision:** Keep the #683 Worker composition and Registry/Directory authority as the base. The only plausible Executor integration is a narrowly reviewed route/helper plus its tests and required bindings, not a bulk Worker or Ledger replacement. This remains a candidate direction, not an approved code port: the Gateway's complete dependency closure, tenant/claim fencing against the #683 Ledger, route authentication identity, Wrangler environment bindings, and all 41 shared paths still require review and RED-first tests.
+
+### 9.4 Updated disposition after second inspection
+
+- `orchestrator-execution-permit.js`: `KEEP_683`.
+- `orchestrator-worker-identity.js`: `KEEP_683`.
+- `worker.js`: retain #683 composition; Executor route is a candidate selected-hunk port only, pending dependency closure.
+- `platform-executor-gateway.js` and its tests are #603-only paths, not shared-path rows; they are source-inspected but not yet approved for port.
+- The #683 Wrangler config adds TenantRegistry and explicit environment markers in Staging; the default environment does not show the same Registry binding. Do not infer Production readiness from Staging-only configuration.
+- No runtime source, schema, migration, Wrangler binding, secret, Main, Production, or staging resource was changed by this inspection.

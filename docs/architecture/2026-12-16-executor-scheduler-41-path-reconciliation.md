@@ -437,3 +437,41 @@ Before claiming full-history completeness:
 - `security/tests/test_gitleaks_allowlist_integrity.py`: scope tests are present, but full behavioral equivalence is not proven solely by matching names; row 40 remains UNINSPECTED.
 - `security/validate_gitleaks_allowlists.py`: 24 function names are unchanged across #603/#683, with six new exact-coordinate source entries and expected count 38→44; current PR #715 has count 45. Row 41 remains UNINSPECTED pending body-level validator comparison and oracle verification.
 - No tests were run by this read-only comparison. No runtime source, schema, migration, Wrangler binding, secret, Main, Production, or staging resource was changed.
+
+## 13. Fifth atomic inspection — claim/lease lifecycle, idempotency scope, and clock high-water test contracts
+
+**Inspection date:** 2026-12-17.  
+**Exact source baselines:** PR #603 HEAD `8e1776aac0cf2fc9649f43b51614e304b355bfe2`; PR #683 HEAD `8440c484f0e7f3ed599561228c6209e50be4477d`.  
+**Scope:** exact-blob comparison of three additional shared test paths. This inspection compared test inventories and selected assertion markers; it did not execute tests and does not approve a runtime port.
+
+### 13.1 Claim Candidate / Lease lifecycle
+
+- #603 blob: `4805b2b608782a4aec4197ed9a08bb73df464214` (11,932 characters).
+- #683 blob: `b47cdce13e0d2c7608898c838d1018652bd88432` (12,979 characters).
+- Both contain the same five top-level test cases: Candidate removal/renewal/release restoration; concurrent claim serialization; expired worker-owned Lease requiring reconciliation; bounded missing-Candidate repair; and atomic rollback when Candidate restoration aborts.
+- Both include assertions for exactly one concurrent lease generation, `RECONCILIATION_REQUIRED`, `LEASE_FENCE_MISMATCH`, and rollback of Lease release.
+- #683 uses the shared Registry-aware admission helper and adds explicit idempotency/agentRound-related fixture references; #603 uses the Lease fixture helper. Therefore matching test names and principal assertion markers do not prove identical fixture authority or full semantic equivalence.
+- **Disposition:** `UNINSPECTED` pending helper-contract and assertion-by-assertion comparison, including Directory reservation and Ledger v31 proof consumption.
+
+### 13.2 Idempotency scope
+
+- #603 blob: `c692a162490cf08d35dd3a2c3fb1dbd8577efdb5` (12,269 characters).
+- #683 blob: `738af2e8603382e352ac6c182013fae05fda290e` (12,186 characters).
+- Both contain the same three top-level test cases: reuse of the same caller idempotency key across different tenant/project scopes; one-time injective v8 task/outbox namespace backfill; and rejection when a key is reused for a different Task ID inside the same tenant/project scope.
+- Both files have matching observed counts for tenant/project scope and idempotency/replay markers. This is inventory-level corroboration only; it is not proof that every assertion and setup path is identical.
+- **Disposition:** `UNINSPECTED` pending assertion-level diff, especially tenant/project namespace derivation, outbox uniqueness, migration replay, and collision rollback.
+
+### 13.3 Clock high-water
+
+- #603 blob: `9ff2c0dfce280bac88968a89f96f5e311dddd381` (14,518 characters).
+- #683 blob: `5fbca50a2c2880b9c7a788dd5809ba9e2b380e50` (14,909 characters).
+- Both contain six top-level cases covering consumed-JTI replay after retention pruning and clock rollback; issuer-scoped retention; tolerated skew/high-water time; invalid Owner assertion not advancing the Owner clock; and exact five-second issue/expiry skew boundaries.
+- The only observed test-title change is the schema assertion: #603 hard-codes schema version 16, while #683 asks for the current schema version and asserts 31. Both still assert the issuer clock table.
+- Both retain explicit persisted high-water checks and rollback/replay rejection markers.
+- **Disposition:** `UNINSPECTED` pending body-level comparison of issuer isolation, pruning semantics, accepted skew, and rollback transaction boundaries. The schema-title update alone is not sufficient for `NO_CHANGE`.
+
+### 13.4 Limits and next action
+
+- These three files add bounded evidence for test inventory continuity; they do not close the corresponding 41-path rows.
+- No test execution result is claimed. No source/runtime/config/schema/migration, secret, binding, Main, Production, or staging resource was changed.
+- Next required review is assertion-level comparison of the three files and their fixture/helper dependencies, followed by the remaining Ledger admission and Scheduler queue tests. Any missing #603-only regression must be rewritten against #683's v31/Registry-bound contract rather than copied wholesale.

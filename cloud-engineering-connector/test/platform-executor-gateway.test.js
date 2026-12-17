@@ -17,6 +17,7 @@ const digest = value => createHash("sha256").update(value).digest("hex");
 function makeEnv({ status = "active", rateLimit = async () => ({ success: true }), ledger = {} } = {}) {
   const calls = [];
   const ledgerNames = [];
+  const rateLimitKeys = [];
   const stub = {
     async claimTask(input) {
       calls.push(["claimTask", input]);
@@ -105,9 +106,14 @@ function makeEnv({ status = "active", rateLimit = async () => ({ success: true }
         return stub;
       },
     },
-    MCP_RATE_LIMITER: { limit: rateLimit },
+    MCP_RATE_LIMITER: {
+      limit: async input => {
+        rateLimitKeys.push(input.key);
+        return rateLimit(input);
+      },
+    },
   };
-  return { env, calls, ledgerNames };
+  return { env, calls, ledgerNames, rateLimitKeys };
 }
 
 
@@ -423,6 +429,40 @@ test("VERIFYING rejects a digest without a durable artifact reference", async ()
   }), env);
   assert.equal(response.status, 503);
   assert.deepEqual(await response.json(), { error: "ARTIFACT_VERIFICATION_UNAVAILABLE" });
+  assert.equal(calls.length, 0);
+});
+
+test("Executor rate limiting enforces aggregate worker and tenant-scoped buckets", async () => {
+  const { env, calls, rateLimitKeys } = makeEnv();
+  const response = await worker.fetch(request("/v1/executor/claim", {
+    tenantId: TENANT_ID,
+    projectId: PROJECT_ID,
+    taskId: TASK_ID,
+    claimOperationId: CLAIM_OPERATION_ID,
+    leaseMs: 30_000,
+  }), env);
+  assert.equal(response.status, 200);
+  assert.deepEqual(rateLimitKeys, [
+    "executor:" + WORKER_ID,
+    "executor:" + WORKER_ID + ":tenant:" + TENANT_ID,
+  ]);
+  assert.equal(calls.length, 1);
+});
+
+test("Tenant rate limit rejection occurs before Ledger access", async () => {
+  const { env, calls, rateLimitKeys } = makeEnv({
+    rateLimit: async ({ key }) => ({ success: !key.endsWith(":tenant:" + TENANT_ID) }),
+  });
+  const response = await worker.fetch(request("/v1/executor/claim", {
+    tenantId: TENANT_ID,
+    projectId: PROJECT_ID,
+    taskId: TASK_ID,
+    claimOperationId: CLAIM_OPERATION_ID,
+    leaseMs: 30_000,
+  }), env);
+  assert.equal(response.status, 429);
+  assert.deepEqual(await response.json(), { error: "RATE_LIMITED" });
+  assert.equal(rateLimitKeys.length, 2);
   assert.equal(calls.length, 0);
 });
 

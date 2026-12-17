@@ -8,15 +8,31 @@ VALIDATOR_SCRIPT="${VALIDATOR_SCRIPT:-security/validate_gitleaks_allowlists.py}"
 TEMP_ROOT="${TMPDIR:-${RUNNER_TEMP:-/tmp}}"
 workspace="$(mktemp -d "${TEMP_ROOT%/}/gitleaks-history.XXXXXXXX")"
 full_report="$workspace/full-history-redacted.json"
+scan_log="$workspace/full-history-gitleaks.log"
 # The previous one-scan/13-line diagnostic is not the reviewed 16-scan
 # legacy allowlist matrix and must not be reported as a necessity proof.
 trap 'rm -rf "$workspace"' EXIT
 
+"$PYTHON_BIN" security/tests/verify_gitleaks_commit_count_semantics.py --gitleaks-bin "$GITLEAKS_BIN" --config .gitleaks.toml
+
 if "$GITLEAKS_BIN" git --config .gitleaks.toml --redact --exit-code 2 \
-  --report-format json --report-path "$full_report" --log-opts="--all" .; then
+  --report-format json --report-path "$full_report" --log-opts="--all --no-merges --no-renames" . 2>&1 | tee "$scan_log"; then
   baseline_status=0
 else
   baseline_status=$?
+fi
+
+# Coverage is read-only and independent of the baseline verdict. Run it even
+# when Gitleaks reports findings or an operational error so both dimensions
+# remain observable on every completed scan attempt.
+set +e
+"$PYTHON_BIN" security/verify_gitleaks_commit_coverage.py --repository . < "$scan_log"
+coverage_status=$?
+set -e
+if [ "$coverage_status" -eq 0 ]; then
+  echo "GITLEAKS_COVERAGE_STATUS=PASS"
+else
+  echo "GITLEAKS_COVERAGE_STATUS=FAIL exit=$coverage_status" >&2
 fi
 
 # Baseline findings and operational errors are both hard stops.
@@ -92,6 +108,7 @@ else:
     print("GITLEAKS_BASELINE_DIAGNOSTICS unavailable=report_not_array", file=sys.stderr)
 PY
   fi
+  echo "GITLEAKS_BASELINE_STATUS=FAIL exit=$baseline_status" >&2
   echo "Full-history baseline scan must be clean; observed exit code $baseline_status" >&2
   exit "$baseline_status"
 fi
@@ -101,6 +118,10 @@ if [ ! -s "$full_report" ]; then
   exit 1
 fi
 "$PYTHON_BIN" "$VALIDATOR_SCRIPT" --baseline-report "$full_report"
+echo "GITLEAKS_BASELINE_STATUS=PASS"
+if [ "$coverage_status" -ne 0 ]; then
+  exit "$coverage_status"
+fi
 
 echo "full-history baseline: PASS"
 echo "NECESSITY_NOT_RUN: UNKNOWN — independent full-coordinate oracle and the reviewed 16-scan legacy allowlist matrix are not implemented. No allowlist necessity PASS is claimed."

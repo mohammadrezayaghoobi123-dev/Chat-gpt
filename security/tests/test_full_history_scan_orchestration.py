@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import pathlib
 import shutil
 import subprocess
@@ -310,10 +311,16 @@ class GitleaksNecessityContractTests(unittest.TestCase):
             [r"^security/validate_gitleaks_allowlists\.py$"],
         )
         self.assertEqual(entry.get("regexTarget"), "line")
-        self.assertEqual(
-            entry.get("regexes"),
-            [r'^\s*GENERIC_API_KEY_RULE_REGEX_SHA256 = "7495022a38032a23021a467d3489c2092ffc4d38de187712c81413ef3cdbf7fa"$'],
-        )
+        source = subprocess.run(
+            ["git", "show", f"{expected[0]}:{expected[1]}"],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.splitlines()[expected[2] - 1]
+        self.assertTrue(source.startswith("GENERIC_API_KEY_RULE_REGEX_SHA256 = "))
+        expected_regex = r"^\s*" + re.escape(source.lstrip()) + "$"
+        self.assertEqual(entry.get("regexes"), [expected_regex])
         self.assertEqual(validate_config(config, ROOT), [])
 
 

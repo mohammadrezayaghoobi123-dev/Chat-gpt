@@ -706,3 +706,63 @@ The implementation has meaningful atomicity and idempotency controls **within ea
 However, no shared transaction spans TenantDirectory and Orchestrator Ledger. Correctness therefore depends on idempotent replay, durable reconciliation state, and the missing cross-boundary failure tests above. The system must be described as a sequence of fenced, idempotent local transactions—not as one globally atomic transaction.
 
 **Disposition:** retain fail-closed behavior; do not introduce a cross-DO “atomic commit” claim. The seven R-series tests and response-contract hardening remain NOT IMPLEMENTED / NOT RUN. No runtime source, schema, migration, binding, secret, Main, Production, merge, or deployment changed.
+
+
+## 19. Tenth atomic inspection — Registry claim recovery, reservation replay, and Ledger commit fencing
+
+**Inspection date:** 2026-12-17.  
+**Exact source baseline:** PR #683 HEAD `8440c484f0e7f3ed599561228c6209e50be4477d`.  
+**Scope:** `platform-admission-scheduler/worker.js`, `platform-admission-directory-signer/worker.js`, `orchestrator-ledger.js`, `identity/tenant-directory.js`, and `test/platform-admission-scheduler.test.js`. Source inspection only; no tests executed.
+
+### 19.1 Positive controls now established
+
+1. **Ledger claim intent is deterministic and durable.** `prepareRegistryClaimForAdmission` derives a stable `claimRequestId` from the exact tenant/project/task/environment/operation/outbox/attempt/request-digest tuple. It stores a PREPARED claim assertion and JTI before the Directory RPC.
+2. **Lost response during the initial claim RPC has an explicit recovery path.** If the Directory may have committed the claim but the RPC/response is lost, the Ledger leaves the local attempt PREPARED and reuses the exact persisted assertion bytes on retry. It then reads the Directory claim context and only changes local status to CLAIMED after exact scope, JTI, generation, event ID, and lease equality checks.
+3. **Directory reservation replay is exact, not permissive.** `TenantDirectory.reserveRegistryAdmission` returns replay only when all immutable admission, operation, outbox, attempt, digest, and claim-generation fields match. A conflicting tuple is rejected.
+4. **Directory receipt expiry is fenced by Registry lease expiry.** `authorizeAndSign` computes receipt expiry as the minimum of Scheduler assertion expiry, 120 seconds, and the Registry claim lease expiry. It fails closed if the Registry lease has already expired.
+5. **Ledger Task commit has its own strong atomic boundary.** `createTask` rechecks Grant expiry inside the synchronous Ledger transaction. Within that transaction it consumes the authenticated Worker Assertion and persists Task, immutable Admission Receipt, Claim Candidate, and Outbox Event. The unique Admission ID/JTI/Task constraints and exact replay checks protect duplicate Task admission. SQL failure rolls back these Ledger-local writes.
+
+These are real positive controls, but they apply to separate boundaries; they do not form one distributed transaction.
+
+### 19.2 Recovery boundary that remains unresolved
+
+After the Ledger claim attempt reaches local status CLAIMED, a retry does not create a new claim attempt. It reads the Directory reservation context and requires the same claim request ID, assertion JTI, generation, event ID, and lease expiry. If that context is missing, expired, or different, the method returns `REGISTRY_CLAIM_RECONCILIATION_REQUIRED`.
+
+The Directory reservation row is immutable and exact-replay-only. If the original reservation was committed but its response was lost, retry with the same claim tuple can return the exact existing reservation. If the claim lease has expired or a different generation is presented, the existing reservation does not become a new reservation; it conflicts or fails linkage validation.
+
+This is fail-closed, but the inspected path does not demonstrate an automated recovery protocol that safely terminalizes, releases, or supersedes the old claim/reservation and resumes the same admitted Task intent. The current evidence therefore supports **safe refusal**, not **complete liveness/recovery**.
+
+### 19.3 Existing test coverage versus required failure matrix
+
+The #683 Scheduler test file has one end-to-end Registry-linked test. It verifies the successful order:
+
+`Ledger claim → Directory prepare → Directory reserve → Directory authorize → Grant issue → Ledger createTask`
+
+It also verifies a retry when a Grant already exists: Ledger claim, Directory prepare, Directory reserve, Ledger createTask. That proves a bounded replay path for an already-issued Grant.
+
+The test does **not** exercise the following failure cases against real production modules and durable state:
+
+- Reservation committed, Directory response lost, then retry with the same claim tuple.
+- Reservation committed, then Registry claim lease expires before Grant issuance.
+- Reservation committed, Ledger `createTask` fails or times out; retry with the same Grant and same claim tuple.
+- Reservation exists but claim generation changes; prove deterministic fail-closed behavior and the documented recovery/terminalization route.
+- Ledger claim RPC commits remotely but response is lost; prove exact assertion replay and no second claim generation.
+- Crash after Ledger Task/Receipt/Outbox commit but before Admission Intent completion; prove the next scheduler pass replays the same Ledger evidence and completes the intent without a second Task.
+- A claim attempt in local CLAIMED state whose Directory lease expires; prove the system does not remain indefinitely stuck without an explicit operator/reconciliation outcome.
+
+### 19.4 Signer keyset-version verification assertion
+
+The #683 `verifyTaskAdmissionGrant` implementation validates a positive expected `signerKeysetVersion` and includes it in the exact expected-claims comparison. The existing grant-verification test verifies a correct version and substitutes other claims (such as Scheduler and Directory proof digests), but does not mutate only `signerKeysetVersion`.
+
+Required test-only regression: verify the issued Grant using its correct expected keyset version, then alter only the expected version and require `TASK_ADMISSION_INVALID`. This is a missing regression assertion, not a confirmed production defect.
+
+### 19.5 Engineering disposition
+
+- **Keep:** deterministic PREPARED claim intent, exact assertion replay after uncertain Directory response, immutable exact Directory reservation, Registry-lease-clamped Directory Receipt expiry, and Ledger-local atomic Task/Receipt/Candidate/Outbox commit.
+- **Do not claim:** one atomic transaction across Ledger, TenantDirectory, and TenantRegistry; atomic consumption of Registry claim JTI together with Ledger Task creation; or complete automatic recovery after lease expiry.
+- **Priority blocker:** specify and test the terminal recovery protocol for a locally CLAIMED but expired/missing/mismatched Directory claim context, including how immutable reservation records are reconciled without rewriting their meaning.
+- **No runtime implementation is authorized by this audit entry.** Any recovery design must first define immutable state transitions, idempotency keys, lease fencing, and proof of no duplicate Task or Registry effect.
+
+### 19.6 Execution record
+
+No test command was run. No runtime source, schema, migration, Wrangler binding, secret, Main, Production, staging resource, merge, or deployment was changed.

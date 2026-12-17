@@ -643,3 +643,66 @@ GitHub's live PR metadata now reports PR #715 HEAD `4c6bd95879536507524e4081cba9
 - The #603 keyset test is weaker than its title implies; a true expected-version substitution rejection test is required.
 - TenantDirectory reservation persistence is transactionally guarded inside its own Durable Object; cross-DO atomic consumption with Ledger admission is NOT ESTABLISHED.
 - No tests, npm commands, Wrangler dry-runs, migrations, runtime code, bindings, secrets, Main, Production, staging resources, merge, or deployment were changed or executed.
+
+## 19. Tenth atomic inspection — cross-boundary failure/retry evidence matrix
+
+**Inspection date:** 2026-12-17.  
+**Exact source baseline:** PR #683 HEAD `8440c484f0e7f3ed599561228c6209e50be4477d`.  
+**Method:** exact source reads of Scheduler, Orchestrator Ledger, TenantDirectory reservation implementation, and the corresponding test files. No tests were executed in this inspection.
+
+### 19.1 What is already positively covered
+
+| Boundary / property | Exact existing test evidence | Assessment |
+|---|---|---|
+| TenantDirectory reservation exact replay | `cloudflare-test/tenant-directory-registry-admission-reservation.test.js`: “pins the exact claim tuple and makes identical reservation replay idempotent” | Covered at TenantDirectory DO seam |
+| Same Admission ID with changed linkage | Same file: “rejects same admission ID with a changed linkage digest without mutating the reservation” | Covered |
+| Reserved Outbox cannot be reclaimed after lease expiry | Same file: “holds a reserved Outbox in LEASED and requires reconciliation after lease expiry” | Covered; fail-closed hold |
+| Scheduler Registry-linked happy path and proof revalidation | `test/platform-admission-scheduler.test.js`: “Registry claim, Directory reservation, authorization, Grant and Ledger admission share one linkage digest” | Covered with mocked Directory/Ledger seams |
+| Scheduler reuses exact stored Directory proof after Platform Signer response loss | Same file: “reuses the exact stored Directory proof when Signer commits a Grant but its response is lost” | Covered; this is Signer-response loss, not Directory-reservation-response loss |
+| Scheduler retries generic dependency and queue-completion failures | Same file: transient completion RPC failure case and scheduled handler outer catch | Covered in generic flow; not a full Registry-specific response-loss scenario |
+| Ledger Task/Receipt/Claim Candidate/Outbox/worker-assertion atomic rollback | `cloudflare-test/orchestrator-ledger-admission.test.js`: “rolls back Task, Receipt, Outbox, Claim Candidate, and one-time assertion together on persistence failure” | Strong same-DO atomicity evidence |
+| Ledger exact Grant replay and one-time immutable receipt | Same file: “stores an immutable one-time Admission Receipt with the Task and returns only a verified replay” | Covered; same Task/Receipt/Outbox are not duplicated |
+| Concurrent identical Task admission | Same file: “serializes concurrent identical admissions into one Task, Receipt, Claim Candidate, and Outbox event” | Covered |
+
+### 19.2 Important distinction — three different response-loss windows
+
+Do not collapse these into one generic “retry tested” claim:
+
+1. **Directory reservation committed, response lost:** TenantDirectory has exact-replay idempotency, but no Scheduler integration test currently demonstrates that a committed reservation followed by a lost Directory RPC response is retried and then proceeds exactly once through authorization, Grant issuance, and Ledger admission.
+2. **Ledger Task admission committed, response lost:** Ledger exact replay is tested at its own DO boundary, but no Registry-linked Scheduler integration test demonstrates the full lost-response path from `createTask` commit through Scheduler retry, Ledger replay, and queue completion.
+3. **Scheduler queue completion committed, response lost:** a generic transient completion failure is covered, but the Registry-linked path is not independently exercised across this exact window.
+
+These are not proof of a production defect; they are missing cross-boundary integration evidence.
+
+### 19.3 Scheduler response contract does not echo the full claim tuple
+
+At the inspected #683 baseline:
+
+- Ledger's `prepareRegistryClaimForAdmission` returns `claimRequestId`, `claimAssertionJti`, `claimGeneration`, `claimEventId`, and `leaseUntil`.
+- Directory Signer's `prepareRegistryAdmission` response echoes `claimGeneration` and `claimLeaseUntil`, but not `claimRequestId` or `claimAssertionJti`.
+- Directory Signer's reservation response echoes `claimGeneration`, but not the complete claim tuple.
+- Scheduler's `validateRegistryPreparation` checks generation and lease expiry, but does not compare the request ID/JTI to the Ledger claim response. `validateRegistryReservation` checks generation and linkage digest, but not request ID/JTI/lease expiry.
+
+The Directory Signer internally reads and verifies the authoritative claim tuple, and the reservation assertion binds it. Therefore this is classified as a **response-contract hardening gap**, not evidence that the underlying reservation currently accepts a substituted claim.
+
+**Required hardening candidate:** echo `claimRequestId`, `claimAssertionJti`, `claimGeneration`, and `claimLeaseUntil` in both preparation and reservation responses; require Scheduler to compare all four against its Ledger claim result and reject any mismatch before authorization or Grant issuance. Add negative tests for each individual field substitution and for a lease that expires between prepare and reserve.
+
+### 19.4 Exact failure/recovery tests required before integration acceptance
+
+Add Registry-linked integration tests at the Scheduler seam with a real TenantDirectory DO test instance where feasible:
+
+- R01 — reservation commits, Directory response is dropped; retry returns the exact persisted reservation and proceeds without duplicate reservation rows.
+- R02 — reservation commits, then claim lease expires before authorization; authorization fails closed, Outbox remains held, and no Grant or Task is created.
+- R03 — Ledger commits Task/Receipt/Claim Candidate/Outbox, then the RPC response is dropped; retry uses the same Grant and idempotency scope, returns verified Ledger replay, and completes the queue exactly once.
+- R04 — queue completion RPC response is dropped after completion commit; the next Scheduler pass observes the durable terminal queue state and does not recreate or re-admit the Task.
+- R05 — Directory preparation/reservation responses substitute each of claimRequestId, claimAssertionJti, claimGeneration, and claimLeaseUntil; Scheduler rejects before downstream authorization/Grant.
+- R06 — reservation conflict, changed linkage, changed admission ID, expired claim, and attempted outbox reclaim each remain fail-closed with no second Task.
+- R07 — unknown or ambiguous Directory/Registry state remains reconciliation-required; it must not be reclassified as a safe retry or a successful terminal outcome.
+
+### 19.5 Updated technical conclusion
+
+The implementation has meaningful atomicity and idempotency controls **within each Durable Object**. TenantDirectory protects its reservation and holds a reserved Outbox; Orchestrator Ledger commits Task, immutable Admission Receipt, Claim Candidate, Outbox event, and one-time worker assertion in a single transaction. Scheduler preserves exact proof material across selected retries.
+
+However, no shared transaction spans TenantDirectory and Orchestrator Ledger. Correctness therefore depends on idempotent replay, durable reconciliation state, and the missing cross-boundary failure tests above. The system must be described as a sequence of fenced, idempotent local transactions—not as one globally atomic transaction.
+
+**Disposition:** retain fail-closed behavior; do not introduce a cross-DO “atomic commit” claim. The seven R-series tests and response-contract hardening remain NOT IMPLEMENTED / NOT RUN. No runtime source, schema, migration, binding, secret, Main, Production, merge, or deployment changed.

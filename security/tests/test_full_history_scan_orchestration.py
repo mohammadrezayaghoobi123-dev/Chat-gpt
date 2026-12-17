@@ -1,6 +1,5 @@
 import json
 import os
-import re
 import pathlib
 import shutil
 import subprocess
@@ -15,6 +14,7 @@ sys.path.insert(0, str(ROOT / "security"))
 
 from validate_gitleaks_allowlists import (
     EXPECTED_LINE_EXCEPTIONS,
+    _escape_re2_literal,
     build_necessity_config,
     verify_baseline_report,
     verify_necessity_report,
@@ -319,7 +319,7 @@ class GitleaksNecessityContractTests(unittest.TestCase):
             check=True,
         ).stdout.splitlines()[expected[2] - 1]
         self.assertTrue(source.startswith("GENERIC_API_KEY_RULE_REGEX_SHA256 = "))
-        expected_regex = r"^\s*" + re.escape(source.lstrip()) + "$"
+        expected_regex = r"^\s*" + _escape_re2_literal(source.lstrip()) + "$"
         self.assertEqual(entry.get("regexes"), [expected_regex])
         self.assertEqual(validate_config(config, ROOT), [])
 

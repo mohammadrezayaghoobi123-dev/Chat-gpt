@@ -902,7 +902,7 @@ The completion-review receipt is immutable and independently reviewer-authentica
 - In `transitionTask`, Ledger validates the exact worker/tenant/project/task and live Lease generation, consumes the one-time Worker JTI inside `transactionSync`, and then returns `REGISTRY_TERMINALIZATION_NOT_READY` for Registry-bound terminal transitions. The Task and Lease remain unchanged; the assertion consumption commits intentionally.
 - In `submitCompletionReview`, Ledger similarly consumes the Reviewer JTI before the Registry terminalization guard. It returns without writing the completion-review receipt, changing the Task/request, releasing the review Lease, or enqueuing the review Outbox event.
 - Existing review-submission regression test explicitly checks Reviewer JTI consumption and unchanged review/Task state. Existing ordinary-transition regression checks unchanged Task and execution Lease, but did not check Worker JTI consumption or exact-token replay rejection.
-- Child PR #720 adds those two missing assertions to the ordinary-transition test: the JTI row must exist for the expected worker/operation, and replaying the same assertion must return `AUTHENTICATED_WORKER_REQUIRED`. Its first CI run failed before tests because npm audit found `semver@7.8.5` affected by GHSA-rfgr-cjwv-66j6. The same PR now includes a separate lockfile-only remediation to `semver@7.8.6`; the sole parent range in the lockfile is `sharp`'s `^7.8.5`, which admits the patched version. Exact PR #720 head: `f9ce64fd6400aa79d07af4535bc88b082c072984`, base #683 head `8440c484f0e7f3ed599561228c6209e50be4477d`, OPEN/DRAFT, two files, 27 additions / 5 deletions. Fresh CI run `50119566038` is IN_PROGRESS; npm audit and tests have not yet been observed completing. No production implementation changed.
+- Child PR #720 adds those two missing assertions to the ordinary-transition test: the JTI row must exist for the expected worker/operation, and replaying the same assertion must return `AUTHENTICATED_WORKER_REQUIRED`. Its first CI run failed before tests because npm audit found `semver@7.8.5` affected by GHSA-rfgr-cjwv-66j6. The same PR now includes a separate lockfile-only remediation to `semver@7.8.6`; the sole parent range in the lockfile is `sharp`'s `^7.8.5`, which admits the patched version. Exact PR #720 head: `f9ce64fd6400aa79d07af4535bc88b082c072984`, base #683 head `8440c484f0e7f3ed599561228c6209e50be4477d`, OPEN/DRAFT, two files, 27 additions / 5 deletions. CI run `50119566038` is **SUCCESS** (tests, npm audit, syntax checks, and Wrangler dry-runs); staging smoke was skipped. No production implementation changed.
 
 ### Authority gap that blocks safe terminalization implementation
 
@@ -934,3 +934,23 @@ Before implementation, each Task class must declare its authoritative effect sou
 - Directory terminal ACK transition: **NOT IMPLEMENTED**.
 - Cross-DO end-to-end crash recovery: **NOT QUALIFIED**.
 - No production code, schema, migration, Wrangler binding, secret, Main, Production, staging resource, merge, or deployment changed in this section. No tests were run in this documentation-only update.
+
+
+## 24 — Exact PR #720 CI result and repeated full-history scan failure
+
+Exact PR #720 head: `f9ce64fd6400aa79d07af4535bc88b082c072984`.
+
+- Cloud Engineering Connector CI run `50119566038`: **SUCCESS**. Dependency installation, npm audit, all test suites, JavaScript syntax checks, and Wrangler dry-runs completed. Node test runner: 328/328 passed; Vitest suites: 47 files / 473 tests passed, plus the separately configured signer/scheduler suites (10 tests each). Staging smoke was skipped; no deployment occurred.
+- Full History Secret Scan run `50119565977`: **FAILURE** at the final `Scan every fetched Git ref and reachable commit` step. PR diff scan, orchestration checks, Git object audit, and merge-resolution scan passed. Merge coverage was `covered=238`, `eligible=237`, `unsupported=0`, `unscanned=0`.
+- Gitleaks reported 9,958 commits scanned (~33.40 MB) and four findings: three at `security/tests/test_full_history_scan_orchestration.py:315` in commits `8d00c96d0817be5aa6437be9cf10cc05c7314575`, `a0eacc025682d4f5dc174a8f1344e3bb67974d23`, and `fb79e2eb4ca471356b41a4e605149bc906b7d47f`; one at `security/validate_gitleaks_allowlists.py:458` in commit `6cb32e784ead2c2e7604093a8490e4d2cede46c0`. These are the same four historical synthetic/public rule-fingerprint spans already inspected and classified as false positives; the baseline nevertheless remains failed closed.
+- The Git object audit counted 10,304 reachable commits and 238 merges. This leaves 10,066 non-merge commits, 108 more than Gitleaks' reported 9,958. The 108-commit coverage delta remains **UNRECONCILED**. Do not infer the missing commits are empty or harmless without an exact SHA-by-SHA partition.
+- Allowlist necessity remains **UNKNOWN / NOT RUN**. No full-history security PASS is claimed, despite the passing CI test job.
+
+### Disposition
+
+- Test and syntax/ Wrangler dry-run CI: **PASS on exact PR #720 HEAD**.
+- npm dependency advisory: **PATCHED in lockfile; audit PASS on exact PR #720 HEAD**.
+- Full-history secret baseline: **FAIL / BLOCKED**.
+- Merge-resolution coverage: **PASS (238/238)**.
+- Non-merge commit coverage reconciliation: **BLOCKED (108 unresolved)**.
+- No production code, schema, migration, Wrangler binding, secret, Main, Production, staging resource, merge, or deployment changed in PR #720.

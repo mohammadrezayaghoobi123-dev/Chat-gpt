@@ -1003,3 +1003,40 @@ Full History Secret Scan run `50121703105` on the same PR #721 head failed only 
 - Independent Terminal Attestation and Directory terminal ACK: still **NOT IMPLEMENTED / BLOCKED**.
 - End-to-end Registry terminalization: **NO-GO**.
 - PR #721 remains OPEN/DRAFT/NOT MERGED, stacked on PR #720. The production-source guard is modified only on that unmerged draft branch; Main/default and deployed Production are untouched. No schema, migration, Wrangler binding, secret, staging resource, merge, or deployment changed.
+
+
+
+## 26 — Owner quarantine → release re-entry audit (PR #721 exact source head)
+
+Audit target: PR #721 branch `fix/registry-owner-cancel-terminal-guard-20261217`, exact HEAD `7b1955e7eb1cacd61b27fdc3ea153585f631e485`. This is a bounded read-only source audit; no runtime source was changed by this section.
+
+### Source facts
+
+- `executeOwnerCommand` accepts Owner operations `cancel`, `quarantine`, and `release`. A valid `release` is permitted only when the current Task state is `QUARANTINED`; it changes the Task state to `VALIDATING`, increments the Task version, invalidates/fences the execution Lease, and emits a `task.transitioned` Outbox event.
+- The same transaction calls `syncClaimCandidateInTransaction`. That function only indexes Tasks in `SCHEDULED`, `RUNNING`, or `VERIFYING`; for any other state, including `VALIDATING`, it deletes the Task's claim-candidate row.
+- Explicit Task claim lookup and candidate discovery both restrict eligibility to `SCHEDULED`, `RUNNING`, and `VERIFYING`. Bounded candidate reconciliation uses the same eligibility set.
+- Lease acquisition/renewal preflight also restricts Task state to `SCHEDULED`, `RUNNING`, and `VERIFYING`. A released Task therefore has no execution Lease and cannot renew one while it remains `VALIDATING`.
+- The core state machine permits `VALIDATING → READY`, but not `VALIDATING → SCHEDULED`. The ordinary Ledger `transitionTask` method requires an already-live, worker-owned, generation-matched Lease before applying a transition. The inspected claim/lease paths cannot supply such a Lease to a Task that remains `VALIDATING`.
+- The Registry claim-attempt row is not deleted or reset by Owner `release`. The existing Registry binding evidence therefore remains available to the terminalization guard.
+
+### Finding and disposition
+
+- **No direct quarantine → release → execution re-entry bypass was demonstrated in the inspected PR #721 source.** Release returns the Task to `VALIDATING`, not to an execution-eligible state; candidate synchronization removes it from the claim index, and claim/lease paths reject that state.
+- The release path is therefore a quarantine-resolution transition, not proof that the original Registry operation has been safely resumed or re-authorized. The Task may remain stranded in `VALIDATING`; that is a liveness/operability gap, not evidence of unauthorized re-execution.
+- The `task.transitioned` Outbox consumer's end-to-end behavior was not independently established by this bounded Ledger/core inspection. Do not infer cross-component safety from the Ledger state alone; inspect the exact consumer and any Scheduler state-promotion path before declaring the full workflow closed.
+- Do not add a speculative blanket block to Owner `release`. Preserve the existing fail-closed Registry terminalization checks and the immutable claim-attempt evidence. Any future resume design must define whether it reuses the same claim attempt, creates a new authorized attempt, or requires explicit Registry/Directory reconciliation; it must not silently replay an external effect.
+
+### Evidence boundary
+
+- `orchestrator-ledger.js` at the exact PR #721 head: `syncClaimCandidateInTransaction` (lines 382–411); claim eligibility (lines 5041–5061); lease/renewal eligibility (lines 5982–5999 and 6196–6201); Owner release transition and Outbox enqueue (lines 6933–6950 and 7088–7111).
+- `orchestrator-core.js` at the same head: legal transitions and `QUARANTINED → VALIDATING` owner-resolution rule (lines 20–35 and 125–130).
+- PR #721 exact-head Cloud Engineering Connector CI run `50121703153` remains **SUCCESS**. This section itself is documentation-only; no new tests were run for it.
+- PR #705 Full History Secret Scan run `50122502780`: **FAILURE** at `Scan every fetched Git ref and reachable commit`. PR diff scan, merge-resolution scan, object audit, and orchestration checks passed. The previously observed four historical findings and 108-commit reconciliation delta remain unresolved; no full-history security PASS is claimed.
+
+### Disposition
+
+- Direct Owner `quarantine → release → claim` bypass: **NOT DEMONSTRATED / NO-GO TO CLAIM SAFE WITHOUT CONSUMER AUDIT**.
+- Task re-entry while state remains `VALIDATING`: **BLOCKED BY CURRENT CLAIM/LEASE ELIGIBILITY**.
+- Safe resumption of the original Registry operation: **UNKNOWN / NOT IMPLEMENTED AS A PROVEN PROTOCOL**.
+- Next required inspection: exact `task.transitioned` Outbox consumer and Scheduler state-promotion implementation on the same source lineage, followed by a regression test only if a concrete bypass or unintended state transition is found.
+- PR #705 remains OPEN/DRAFT/NOT MERGED. No runtime source, Main/default, Production, schema, migration, secret, binding, staging resource, merge, or deployment changed.

@@ -877,7 +877,7 @@ export class OrchestratorLedger extends DurableObject {
         const expectedDescription = expectedMigrationLineage.get(row.version);
         if (expectedDescription !== undefined && row.description !== expectedDescription) {
           throw fail(
-            "Orchestrator schema migration lineage mismatch at version " + row.version,
+            "ORCHESTRATOR_SCHEMA_LINEAGE_MISMATCH: incompatible migration description at version " + row.version,
             "ORCHESTRATOR_SCHEMA_LINEAGE_MISMATCH",
           );
         }

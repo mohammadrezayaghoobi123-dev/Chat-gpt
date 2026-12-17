@@ -128,7 +128,7 @@ describe("Registry-bound Owner terminalization boundary", () => {
       conflict: true,
       reason: "REGISTRY_TERMINALIZATION_NOT_READY",
     });
-    expect(await ledger.getTask({ taskId })).toMatchObject({
+    expect(await ledger.getTask({ taskId, tenantId, projectId })).toMatchObject({
       taskId,
       tenantId,
       projectId,

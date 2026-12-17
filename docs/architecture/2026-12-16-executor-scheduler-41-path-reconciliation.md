@@ -1083,3 +1083,15 @@ This is a correction to the interpretation of the recurring raw 108-count differ
 - Eligible-commit coverage on PR #683/#705 lineage: **UNKNOWN / NOT VERIFIED**.
 - PR #603 verifier placement: **INSUFFICIENT — unreachable after baseline findings**.
 - No scanner source, workflow, runtime source, Main/default, Production, schema, migration, secret, binding, staging resource, merge, or deployment changed in this section.
+
+
+## 28 — Security scan coverage-orchestration repair staged in PR #722
+
+- Separate security-only Draft PR: [#722](https://github.com/mohammadrezayaghoobi123-dev/Chat-gpt/pull/722), branch `security/full-history-coverage-on-findings-20261217`, exact current head `f3edf2731408041e68d55a47d364489c5b7c6977`, base PR #683 head `8440c484f0e7f3ed599561228c6209e50be4477d`.
+- The branch adds the eligible-commit coverage verifier and a synthetic Gitleaks count-semantics fixture. The orchestrator captures the full Gitleaks log, aligns scan options with the verifier denominator (`--all --no-merges --no-renames`), runs coverage before the baseline-failure early exit, and emits separate baseline and coverage statuses.
+- Regression tests require coverage to execute when the baseline has findings and require a coverage failure to remain visible both with a failing baseline and with a clean baseline.
+- Initial implementation run `50124714643` exposed 14 orchestration test failures, including an unbound scan-log path and missing coverage calls. The script was corrected to define/capture the scan log and use the normalized scan options.
+- Current exact-head run `50124881040`: the `Verify full-history scan orchestration` step is **SUCCESS**; merge-resolution scanning is still in progress. No final eligible-commit expected/observed count or baseline result is yet available.
+- Allowlist integrity run `50124881090`: **SUCCESS**. Push allowlist run `50124873966`: **SUCCESS**.
+- This repair does not suppress or allowlist the four historical Gitleaks findings. A passing coverage check cannot turn a finding-bearing baseline into PASS; either failing dimension keeps the workflow failed.
+- PR #722 remains OPEN/DRAFT/NOT MERGED. No Main/default, Production, runtime product code, secrets, bindings, schema, migrations, staging resource, merge, or deployment changed.

@@ -805,3 +805,51 @@ No such post-reservation terminal receipt / Directory ACK transition was located
 - **Do not:** change the existing v17 freeze trigger, reinterpret lease expiry, mutate existing reservation rows, or perform a migration/deployment on the basis of this source-only audit.
 
 No runtime source, schema, migration, binding, secret, Main, Production, staging resource, merge, or deployment was changed. No tests were run.
+
+
+## 21 — Terminalization contract: existing Registry gate versus missing production path
+
+Exact source inspected from the #683 lineage as present at the documentation-only #705 head `7ca0c1f31f2e17a841553412ad8242b7c12a8683`:
+
+- `cloud-engineering-connector/tenant-registry.js`:
+  - `resolvePermitAdmission` reads `OrchestratorLedger.getTerminalTaskReceipt` (around lines 1562–1652), then `TenantDirectory.getRegistryOperationReceipt` (1665–1721).
+  - It requires a valid v2 Ledger receipt, exact Task/Tenant/Project binding, terminal state `COMPLETED`, and a structurally valid completion-review proof. It then requires a Directory receipt bound to the exact operation, request digest, attempt, event revision, `operationState=COMPLETED`, `outboxState=ACKNOWLEDGED`, and `sourceLedgerReceiptDigest === ledgerReceipt.receiptDigest`.
+  - Registry records the resolution event and receipt and deletes the scope lock in one Registry-local `transactionSync`; the release trigger independently requires the matching revision-2 `tenant.permit.admission.resolved` event and `pr-...` change receipt. This is a real Registry-side fail-closed resolution gate, not a complete cross-DO protocol.
+- `cloud-engineering-connector/orchestrator-ledger.js`:
+  - `getTerminalTaskReceipt` reconstructs a v2 receipt from Task, Admission Receipt and Completion Review rows and computes a canonical digest; it does not issue an immutable signed Terminal Receipt backed by an independent Terminal Attestation.
+  - The production worker transition path explicitly returns `REGISTRY_TERMINALIZATION_NOT_READY` for terminal transitions on Registry-bound Tasks (around lines 4435–4444). The Completion Review path applies the same hold to terminal review outcomes (around lines 3893–3904). The source comment explicitly says the dedicated terminalization transaction is still required.
+- `cloud-engineering-connector/identity/tenant-directory.js`:
+  - Schema v13 states that accepted Registry operations remain scoped/locked pending a later Directory-authenticated terminal receipt protocol (around lines 1829–1833).
+  - Schema v17 freezes every update to a reserved Registry Outbox row (around lines 1059–1064); Lease expiry is not release authority.
+  - The only production receipt getter found, `getRegistryOperationReceipt` (around lines 3043–3153), validates the immutable acceptance record and returns `terminal: false`, the acceptance event revision, and `sourceLedgerReceiptDigest: null`. It does not emit a terminal event or ACK.
+  - The class's Registry-operation methods inspected are acceptance, claim, reservation, reservation-context, receipt-read and active-operation discovery; no production terminal ACK/receipt mutation method was found in this source file.
+- `cloud-engineering-connector/identity/tenant-directory-adapter.js` exposes the admission/claim/reservation/read methods but no terminal ACK method.
+- `cloud-engineering-connector/cloudflare-test/tenant-registry-permit-admission.test.js` supplies both `getTerminalTaskReceipt` and `getRegistryOperationReceipt` through test-installed stubs. The success test fabricates `terminal: true`, `COMPLETED`, `ACKNOWLEDGED`, revision 2, and the matching Ledger digest. It therefore verifies Registry validation and release logic against synthetic authority responses; it is not an end-to-end production integration test.
+
+### Reconciled finding
+
+The previous statement that Registry has no terminalization protocol was too broad. Registry-side validation, resolution receipt creation, scope-lock deletion, and replay handling already exist. However, the production chain cannot currently satisfy that gate through the inspected Ledger and Directory APIs:
+
+1. Registry-bound Ledger terminal transitions are fail-closed pending a dedicated Terminal Attestation transaction.
+2. Directory's production receipt getter only returns the accepted, non-terminal state; the v17 Outbox fence blocks mutation after reservation.
+3. The passing Registry release test substitutes fake terminal responses for both upstream authorities.
+
+Therefore **the end-to-end terminalization path is NOT IMPLEMENTED / NOT QUALIFIED**, while the Registry-side consumer gate is implemented. Do not weaken the Ledger terminal guard or the Directory Outbox freeze to make the test pass.
+
+### Atomic implementation contract required before runtime changes
+
+A future narrowly scoped implementation must provide, in order:
+
+1. **Ledger authority:** a dedicated transaction validates the exact Task/Tenant/Project, Registry linkage digest, Admission Receipt, execution Lease generation, independent Terminal Attestation, and completion/no-effect policy. It persists an immutable Terminal Receipt plus idempotency key and corresponding outbox event atomically. Worker-supplied state/digest or a completion-review vote alone is insufficient.
+2. **Directory authority:** a separately authenticated operation consumes that exact signed Ledger Terminal Receipt; validates operation/outbox/attempt/claim generation/JTI/request digest and receipt digest; performs a compare-and-swap from the reserved LEASED state to the one permitted terminal ACK state; appends immutable event revision 2 and a Directory terminal receipt bound to the Ledger receipt digest. The v17 freeze remains the default; a future migration may replace it only with an exact proof-gated transition, not a generic update exemption.
+3. **Registry finalization:** `resolvePermitAdmission` re-reads both authorities, verifies all exact bindings and digests, then writes its existing resolution event/receipt and deletes the scope lock atomically inside Registry.
+4. **Crash/replay proof:** tests must cover lost Ledger commit response, lost Directory ACK response, lost Registry response, duplicate and conflicting idempotency keys, stale attempt/generation, mismatched digest, expired lease, cross-tenant/project substitution, concurrent finalizers, unavailable authorities, and second-call replay. Each uncertain response must resume the same durable identity; no new identity may be minted to bypass ambiguity.
+
+### Disposition
+
+- Registry-side resolution consumer: **SOURCE-VERIFIED**.
+- Ledger signed Terminal Attestation + atomic terminalization transaction: **MISSING / BLOCKED**.
+- Directory terminal ACK mutation + signed terminal receipt: **MISSING / BLOCKED**.
+- Production adapter/caller wiring and cross-DO recovery: **MISSING / NOT QUALIFIED**.
+- End-to-end terminalization: **NO-GO**.
+- No runtime source, schema, migration, Wrangler binding, secret, Main, Production, staging resource, merge, or deployment changed. No tests were run in this documentation-only step.

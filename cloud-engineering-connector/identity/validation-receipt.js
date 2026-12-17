@@ -86,7 +86,8 @@ function loadPublicKeys(keySet) {
 
 function loadKeyPolicy(keys, value, nowMs) {
   if (!value || typeof value !== "object" || Array.isArray(value) ||
-      Object.keys(value).sort(compareCanonicalKeys).join(",") !== "activeKid,verifyOnlyUntil" ||
+      Object.keys(value).sort(compareCanonicalKeys).join(",") !== "activeKid,revision,verifyOnlyUntil" ||
+      !Number.isSafeInteger(value.revision) || value.revision < 1 ||
       !KID.test(value.activeKid ?? "") || !keys.has(value.activeKid) ||
       !value.verifyOnlyUntil || typeof value.verifyOnlyUntil !== "object" ||
       Array.isArray(value.verifyOnlyUntil)) throw reject();
@@ -98,7 +99,7 @@ function loadKeyPolicy(keys, value, nowMs) {
         until <= nowMs || until > nowMs + MAX_VERIFY_OVERLAP_MS) throw reject();
     grace.set(kid, until);
   }
-  return { activeKid: value.activeKid, verifyOnlyUntil: grace };
+  return { activeKid: value.activeKid, revision: value.revision, verifyOnlyUntil: grace };
 }
 
 function validateClaims(claims) {
@@ -230,6 +231,7 @@ export async function verifyValidationReceipt(keySet, token, expected, keyPolicy
       membershipRevision: claims.membershipRevision,
       result: claims.result,
       kid: parts[1],
+      keyPolicyRevision: policy.revision,
       issuedAt: claims.iat,
       expiresAt: claims.exp,
     });

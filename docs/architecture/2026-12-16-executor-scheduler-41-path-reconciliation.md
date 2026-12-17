@@ -280,3 +280,30 @@ The #603 Gateway exposes claim, renew, release, state and transition endpoints. 
 **Configuration constraint:** do not wire the Executor route into the default or Production environment based on Staging-only Registry configuration. First resolve the authoritative Registry environment, namespace, binding ownership, and exact service identity for each target environment. A missing default binding must fail closed; do not silently fall back to caller-supplied environment metadata.
 
 **Test constraint:** the presence and size of test files do not establish that the exact combined candidate passed them. The future candidate must run its own exact-HEAD full test/check suite, including negative, replay, stale-generation, cross-tenant, concurrent renewal, rollback, and unavailable-verifier cases.
+
+
+## 10. Critical migration-lineage collision — shared Ledger migration IDs are not globally unique
+
+**Finding:** exact `orchestrator-ledger.js` blobs at PR #603 and PR #683 both define `orchestrator_schema_migrations(version INTEGER PRIMARY KEY, applied_at, description)`, but assign different semantic transformations to migration versions 21–24.
+
+| Version | PR #603 meaning | PR #683 meaning |
+|---:|---|---|
+| 21 | Persist monotonic Platform Admission keyset trust state and immutable signer keyset version in Admission Receipts | Add partial tenant/project/expiry index for bounded expired-Lease reconciliation |
+| 22 | Bind immutable Task fields to the original admitted Task snapshot | Persist immutable Task/commit/evidence-bound completion review requests |
+| 23 | Persist bounded Task `agentRound` independently | Add distinct receiver-side completion Reviewer Lease |
+| 24 | One-time purge of Claim Candidates whose Tasks are no longer claimable | Persist immutable signed completion review receipts |
+
+Both branches use the same integer primary-key namespace. The #603 v24 migration explicitly returns early when any row with version 24 already exists, before running its one-time stale-Candidate purge. Therefore, a database carrying the #683 v24 marker can cause that #603 cleanup to be skipped if the #603 lineage is later applied. Conversely, when the #683 DDL is applied to a database already carrying #603 version 24, its review-receipt DDL is created idempotently, but the migration ledger cannot accurately record both meanings under the same version key. Versions 21–23 also produce misleading migration descriptions even where their DDL is re-checked or applied idempotently.
+
+The #603 tenant-scope migration test includes the dedicated v24 stale-Candidate purge scenario (`4e5c255a92b4f2dae150fb6a06fb022732ce8b89`); the corresponding #683 test file (`e4a7a9c414d02a8a9a1667e2e44a47476b965758`) no longer includes that scenario. This is a test-coverage difference, not by itself proof that live data is affected.
+
+**Severity:** integration and upgrade-path blocker. The exact deployed Durable Object database lineage and existing migration marker contents have not been independently established; do not claim a live incident or data loss.
+
+**Required atomic remediation before any runtime integration or deployment:**
+1. Freeze a migration inventory from the exact selected parent and every potentially deployed schema lineage; include version, immutable migration identity, SQL effects, data backfill/purge effects, preconditions, postconditions and rollback/recovery strategy.
+2. Replace branch-local numeric assumptions with a collision-free canonical migration identity scheme (or a strictly renumbered, reviewed linear migration sequence) before composing histories. Never silently reinterpret existing version rows or rewrite their descriptions.
+3. Add RED-first cross-lineage upgrade tests with pre-existing #603 v21/v22/v23/v24 markers and #683 v21/v22/v23/v24 markers, including stale Candidate fixtures and immutable completion-review tables/receipts.
+4. Prove the upgrade is idempotent on second boot, preserves valid tenant/project rows, does not delete claimable Candidates, purges or quarantines only ineligible Candidates, and fails closed on unknown/ambiguous migration identity.
+5. Establish the actual deployed database lineage read-only before selecting any production migration path. If provenance cannot be established, classify it `UNKNOWN` and block migration/deployment.
+
+**Decision:** keep #683 as the source-authority candidate for Registry-bound Ledger semantics, but do not approve its migration chain for cross-lineage deployment until the migration-ID collision and missing v24 regression are resolved. No runtime source, database, migration marker, Main, Production or staging resource was changed by this audit.

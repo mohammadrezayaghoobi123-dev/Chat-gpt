@@ -461,7 +461,7 @@ test("Tenant rate limit rejection occurs before Ledger access", async () => {
     leaseMs: 30_000,
   }), env);
   assert.equal(response.status, 429);
-  assert.deepEqual(await response.json(), { error: "RATE_LIMITED" });
+  assert.deepEqual(await response.json(), { error: "EXECUTOR_RATE_LIMITED" });
   assert.equal(rateLimitKeys.length, 2);
   assert.equal(calls.length, 0);
 });

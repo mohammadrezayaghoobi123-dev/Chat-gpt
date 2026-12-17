@@ -359,7 +359,7 @@ class GitleaksNecessityContractTests(unittest.TestCase):
                     ["git", "show", f"{commit}:{path}"],
                     cwd=ROOT, capture_output=True, text=True, check=True,
                 ).stdout.splitlines()[line_number - 1]
-                expected_regex = r"^\\s*" + _escape_re2_literal(source) + "$"
+                expected_regex = r"^\\s*" + _escape_re2_literal(source.lstrip()) + "$"
                 self.assertEqual(entry.get("regexes"), [expected_regex])
         self.assertEqual(validate_config(config, ROOT), [])
 

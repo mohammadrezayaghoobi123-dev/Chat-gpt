@@ -68,18 +68,18 @@ Until these fields are completed, disposition remains `UNINSPECTED`. Do not infe
 | 27 | `cloud-engineering-connector/platform-admission-signer/vitest.config.js` | Admission signer test isolation/config | NO_CHANGE (identical exact blob on both heads) |
 | 28 | `cloud-engineering-connector/platform-admission-signer/worker.js` | Admission grant issuance / signing authority | KEEP_683 — preserves Registry-observed keyset and enforces Scheduler/Directory proof identity on idempotent retry |
 | 29 | `cloud-engineering-connector/platform-admission-signer/wrangler.toml` | Admission signer deployment bindings | NO_CHANGE (identical blob on both exact heads) |
-| 30 | `cloud-engineering-connector/test/cloudflare-workers-stub.js` | Worker RPC / Durable Object test semantics | UNINSPECTED |
-| 31 | `cloud-engineering-connector/test/orchestrator-admission.test.js` | Admission integration regression | UNINSPECTED |
+| 30 | `cloud-engineering-connector/test/cloudflare-workers-stub.js` | Worker RPC / Durable Object test semantics | NO_CHANGE — only class declaration order differs; same constructors/fields/behavior |
+| 31 | `cloud-engineering-connector/test/orchestrator-admission.test.js` | Admission integration regression | PARTIAL_REVIEW — #603-only cryptographic signer-keyset-version binding test must be retained or equivalent coverage proven |
 | 32 | `cloud-engineering-connector/test/orchestrator-protocol-canonical-order.test.js` | Canonical serialization / digest stability | NO_CHANGE (same exact test blob on both heads) |
-| 33 | `cloud-engineering-connector/test/platform-admission-directory-signer.test.js` | Directory Signer contract tests | UNINSPECTED |
-| 34 | `cloud-engineering-connector/test/platform-admission-scheduler.test.js` | Scheduler integration tests | UNINSPECTED |
-| 35 | `cloud-engineering-connector/test/platform-admission-signer.test.js` | Admission signer tests | UNINSPECTED |
-| 36 | `cloud-engineering-connector/test/worker.test.js` | Worker routing / authorization | UNINSPECTED |
+| 33 | `cloud-engineering-connector/test/platform-admission-directory-signer.test.js` | Directory Signer contract tests | KEEP_683 — adds base-contract Registry-field exclusion and malformed revoked-key fail-closed tests |
+| 34 | `cloud-engineering-connector/test/platform-admission-scheduler.test.js` | Scheduler integration tests | PARTIAL_REVIEW — #683 adds Registry/Receipt/proof-retry controls; preserve #603 UNKNOWN/COMMITTED reconciliation, oversized-body and lease-release cases |
+| 35 | `cloud-engineering-connector/test/platform-admission-signer.test.js` | Admission signer tests | KEEP_683 — adds Registry linkage propagation/substitution and invalid-proof high-water atomicity tests |
+| 36 | `cloud-engineering-connector/test/worker.test.js` | Worker routing / authorization | PARTIAL_REVIEW — 134 vs 135 cases; six-tool declaration and task_submit contract wording changed; full assertion equivalence pending |
 | 37 | `cloud-engineering-connector/worker.js` | Main Worker composition and route boundary | KEEP_683 composition; candidate PORT_SELECTED_HUNKS for Executor route only, dependency closure pending |
-| 38 | `cloud-engineering-connector/wrangler.toml` | Connector deployment bindings / environment authority | UNINSPECTED |
-| 39 | `security/tests/test_full_history_scan_orchestration.py` | Full-history secret scan completeness | UNINSPECTED |
-| 40 | `security/tests/test_gitleaks_allowlist_integrity.py` | Allowlist integrity regression | UNINSPECTED |
-| 41 | `security/validate_gitleaks_allowlists.py` | Security policy validation | UNINSPECTED |
+| 38 | `cloud-engineering-connector/wrangler.toml` | Connector deployment bindings / environment authority | PARTIAL_REVIEW — TenantRegistry binding/export and environment markers are staging-only; default config has no Registry binding |
+| 39 | `security/tests/test_full_history_scan_orchestration.py` | Full-history secret scan completeness | PARTIAL_REVIEW — 10 current tests omit earlier count/parity preflight cases; exact eligible-commit reconciliation pending; see §13 |
+| 40 | `security/tests/test_gitleaks_allowlist_integrity.py` | Allowlist integrity regression | PARTIAL_REVIEW — scope/adversarial tests inventoried; exact behavior execution and independent necessity oracle absent; see §13 |
+| 41 | `security/validate_gitleaks_allowlists.py` | Security policy validation | PARTIAL_REVIEW — function inventory stable but validator body/oracle and all 45 exact entries not independently proven; see §13 |
 
 ## 4. Review order and hard gates
 
@@ -528,3 +528,37 @@ Before claiming full-history completeness:
 - Matrix rows 18, 20, 21, 23, 26 and 28 now carry evidence-bounded dispositions; rows 22, 24 and 27 are exact-blob `NO_CHANGE`.
 - The previously recorded row dispositions remain subject to their stated cross-file and runtime proof conditions.
 - No tests or dry-runs were executed in this read-only comparison. No runtime source, schema, migration, Wrangler binding, secret, Main, Production, or staging resource was changed. No merge or deployment occurred.
+
+
+## 16. Seventh atomic inspection — top-level integration tests and environment composition
+
+**Inspection date:** 2026-12-17.  
+**Exact baselines:** PR #603 `8e1776aac0cf2fc9649f43b51614e304b355bfe2`; PR #683 `8440c484f0e7f3ed599561228c6209e50be4477d`. Seven additional shared paths were fetched at both commits. No test execution was performed.
+
+### 16.1 Exact blob and test inventory
+
+| Path | #603 blob | #683 blob | Test inventory / observed delta |
+|---|---|---|---|
+| `test/cloudflare-workers-stub.js` | `ea9d2f02a4a10b536b0469f4ff76a9dc40327f75` | `449340e04bd3d78d9308e7f1f40fe832ede757b1` | 205 vs 206 chars. Same WorkerEntrypoint and DurableObject constructors and assignments; only declaration order/blank line differs. |
+| `test/orchestrator-admission.test.js` | `5590ef6caa0bac48eecf17173e2f637493824b1d` | `74e2d0545eb13cc30220dec6c3cbd303de160d20` | 11 vs 10 cases. #603-only: cryptographically binds Platform Admission Grant to Signer keyset version. #683 fixture import is redirected to canonical cloudflare-test fixture path. |
+| `test/platform-admission-directory-signer.test.js` | `0b3f0d22dafb9300fa5ad407f4a6de5fc5df61f6` | `ba00a2a9c42eb7e546f194519181d511bfbc7498` | 5 vs 7 cases. #683 adds rejection of Registry linkage fields in base authorize contract and fail-closed malformed revoked-key status. |
+| `test/platform-admission-scheduler.test.js` | `1097c4d5209dc49678006e5c1d4f7c1c9d65d9e2` | `f6190c2825934f4b2abaabfac83fe172b474a9a2` | 14 vs 12 cases. #603-only inventory includes expired Grant → UNKNOWN reconciliation, proof persistence before downstream failure and lease release, oversized streamed intake cancellation, UNKNOWN resolution only on positive COMMITTED evidence, fail-closed outcome mapping, Ledger-read failure mapping, and UNKNOWN on createTask failure. #683-only inventory adds Registry/Directory/Grant/Ledger linkage digest, missing immutable Receipt rejection, lost-response proof reuse, expiry retry only before durable Signer attempt, and malformed verify-only/revoked key metadata rejection. |
+| `test/platform-admission-signer.test.js` | `d09bf01305fa8b4c280163d7ee4109e4e99eab34` | `deed40ae982413ab40674bda7ed974d427028a8d` | 9 vs 12 cases. #683 adds Registry linkage digest propagation into Directory proof/Grant, substituted digest rejection before issuance, and invalid proof must not advance durable keyset high-water. |
+| `test/worker.test.js` | `054208f70d4091c290a81480a8a01cf7ff12c9fd` | `a920aff5d3129a4c103a1baa9d96e52ac5c2eb53` | 134 vs 135 cases. #683 adds an explicit six declared tools assertion; the task_submit contract assertion changes wording from “enqueues” to “sends” a canonical RECEIVED task through private HMAC intake. Do not infer this makes task_submit an execution endpoint. |
+| `wrangler.toml` | `651a01b89f65a86aa01fa93f37ea2953ff67c5e4` | `8d222e968bda6a7a2df2f3ec13a27bb6cc2c5d8f` | #683 adds TenantRegistry binding/export and `TENANT_REGISTRY_ENVIRONMENT` / `TENANT_DIRECTORY_ENVIRONMENT` markers in Staging. The default/root config has no TenantRegistry binding/export in this inspected file. |
+
+### 16.2 Integration conclusions
+
+1. **Keep #683's Registry-linked proof chain.** The added digest must remain consistent across Registry claim, Directory reservation/receipt, Admission Grant, and Ledger admission. The corresponding tests are meaningful positive evidence of intended binding, but have not been executed here.
+2. **Preserve #603's independent reconciliation/failure regressions.** The Scheduler top-level suite in #683 does not contain several #603-only UNKNOWN, COMMITTED-evidence, oversized-body, and failure-mapping cases by test title. Search all #683 test paths and compare assertion bodies before declaring any behavior absent; if absent, rewrite these cases against the Registry-linked #683 contract.
+3. **Preserve signer keyset-version binding.** The #603-only orchestrator-admission test is a regression requirement unless an equivalent exact assertion exists elsewhere in #683. The newer #683 signer tests add Registry linkage and high-water atomicity, but those do not automatically prove grant verification binds the exact signer keyset version.
+4. **Do not elevate `task_submit`.** The worker test wording and schema continue to describe canonical RECEIVED intake through private HMAC. Admission-only remains distinct from Task execution and terminal effect evidence.
+5. **Environment authority is incomplete.** The inspected main Wrangler file adds TenantRegistry only under Staging. The root/default configuration has Ledger and TenantDirectory bindings but no TenantRegistry binding. This is a hard environment-composition gap for any default/Production path that requires Registry authority; no environment change is authorized.
+
+### 16.3 Final matrix state for this inspection tranche
+
+- Row 30: `NO_CHANGE` based on constructor-equivalent exact source.
+- Rows 31, 34, 36 and 38: `PARTIAL_REVIEW` with explicit preserved-regression or environment caveats.
+- Rows 33 and 35: `KEEP_683` candidate baseline with added tests.
+- Rows 39–41: `PARTIAL_REVIEW`; full-history scan completeness and allowlist necessity remain unresolved.
+- No tests, npm commands, Wrangler dry-runs, migrations, deployment, or live environment mutations were executed. No runtime source, schema, secret, Main, Production, or staging resource was changed.

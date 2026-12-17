@@ -3,7 +3,6 @@ import { canonicalJson } from "./orchestrator-protocol.js";
 import { createAgentWorkerAssertion } from "./orchestrator-worker-identity.js";
 
 const PATH_PREFIX = "/v1/executor/";
-const LEDGER_OBJECT_NAME = "platform-task-admission-global-v1";
 const ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/;
 const KEY_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$/;
 const SHA256 = /^[a-f0-9]{64}$/;
@@ -515,12 +514,15 @@ async function workerAssertion(env, workerId, operation, scope, extra = {}) {
   }
 }
 
-function getLedger(env) {
+function getLedger(env, tenantId) {
+  if (!validIdentifier(tenantId)) {
+    throw Object.assign(new Error("Tenant scope is required."), { status: 400 });
+  }
   const binding = env?.ORCHESTRATOR_LEDGER;
   if (!binding || typeof binding.idFromName !== "function" || typeof binding.get !== "function") {
     throw Object.assign(new Error("Orchestrator Ledger binding is unavailable."), { status: 503 });
   }
-  return binding.get(binding.idFromName(LEDGER_OBJECT_NAME));
+  return binding.get(binding.idFromName(tenantId));
 }
 
 async function rateLimit(env, workerId) {
@@ -569,7 +571,7 @@ export async function handlePlatformExecutorRequest(request, env) {
     }
     await rateLimit(env, executor.workerId);
     const body = await readJsonLimited(request);
-    const ledger = getLedger(env);
+    const ledger = getLedger(env, body?.tenantId);
 
     if (operation === "claim") {
       validateClaim(body);

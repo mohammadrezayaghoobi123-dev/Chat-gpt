@@ -16,6 +16,7 @@ const digest = value => createHash("sha256").update(value).digest("hex");
 
 function makeEnv({ status = "active", rateLimit = async () => ({ success: true }), ledger = {} } = {}) {
   const calls = [];
+  const ledgerNames = [];
   const stub = {
     async claimTask(input) {
       calls.push(["claimTask", input]);
@@ -95,15 +96,18 @@ function makeEnv({ status = "active", rateLimit = async () => ({ success: true }
     LEDGER_WORKER_ASSERTION_KEYS: KEY_SET,
     LEDGER_WORKER_ASSERTION_ACTIVE_KID: "test",
     ORCHESTRATOR_LEDGER: {
-      idFromName: name => name,
+      idFromName: name => {
+        ledgerNames.push(name);
+        return name;
+      },
       get: name => {
-        assert.equal(name, "platform-task-admission-global-v1");
+        assert.equal(name, ledgerNames.at(-1));
         return stub;
       },
     },
     MCP_RATE_LIMITER: { limit: rateLimit },
   };
-  return { env, calls };
+  return { env, calls, ledgerNames };
 }
 
 
@@ -170,6 +174,24 @@ function request(path, body, authorization = "Bearer oec1.executor-kid." + SECRE
     body: JSON.stringify(body),
   });
 }
+
+test("Executor Ledger Durable Object is selected by Tenant ID, not a global singleton", async () => {
+  const { env, ledgerNames } = makeEnv({
+    ledger: {
+      async readExecutionState() {
+        return { read: false, reason: "NOT_FOUND" };
+      },
+    },
+  });
+  const response = await worker.fetch(request("/v1/executor/state", {
+    tenantId: "tenant-beta",
+    projectId: PROJECT_ID,
+    taskId: TASK_ID,
+  }), env);
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { read: false, reason: "NOT_FOUND" });
+  assert.deepEqual(ledgerNames, ["tenant-beta"]);
+});
 
 test("Executor claim authenticates per-worker credential and mints a scope-bound Ledger assertion", async () => {
   const { env, calls } = makeEnv();

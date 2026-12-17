@@ -635,7 +635,7 @@ The separate `TenantRegistry.reservePermitAdmission` method is not this call pat
 
 ### 18.4 Current PR #715 scan snapshot
 
-GitHub returned Full History Secret Scan run `49941253339` as completed/successful for the exact queried PR #715 HEAD `c6082861738a6944f7ca0c4454501203c0650300`. The run contains the Full History Secret Scan job only. The commit's combined status endpoint returned no status entries. This establishes that scan result for that exact SHA only; it is not evidence that the full CI matrix ran, and it does not resolve allowlist necessity.
+GitHub's live PR metadata now reports PR #715 HEAD `4c6bd95879536507524e4081cba90f0279f0f26c`. Full History Secret Scan run `49994368898` completed successfully for that exact HEAD; its only job, `Gitleaks PR diff and all fetched refs`, completed successfully. The commit's combined status endpoint returned no status entries. An earlier scan `49941253339` passed on prior HEAD `c6082861738a6944f7ca0c4454501203c0650300` and is superseded for current-head reporting. This establishes the secret-scan result for current PR #715 HEAD only; it is not evidence that the full CI matrix ran, and it does not resolve allowlist necessity.
 
 ### 18.5 Updated disposition
 

@@ -50,14 +50,14 @@ Until these fields are completed, disposition remains `UNINSPECTED`. Do not infe
 | 9 | `cloud-engineering-connector/cloudflare-test/orchestrator-ledger-tenant-scope-migration.test.js` | Tenant scope migration | PORT_SELECTED_HUNKS (restore/rewrite stale-Candidate v24 regression under canonical migration identity) |
 | 10 | `cloud-engineering-connector/cloudflare-test/task-admission-test-helper.js` | Admission test fixture / proof shape | UNINSPECTED |
 | 11 | `cloud-engineering-connector/cloudflare-test/tenant-directory-execution-start.test.js` | Directory execution-start boundary | UNINSPECTED |
-| 12 | `cloud-engineering-connector/identity/tenant-directory-signer-assertion.js` | Signed Directory assertion contract | UNINSPECTED |
-| 13 | `cloud-engineering-connector/orchestrator-admission.js` | Scheduler/Ledger admission orchestration | UNINSPECTED |
+| 12 | `cloud-engineering-connector/identity/tenant-directory-signer-assertion.js` | Signed Directory assertion contract | KEEP_683 (tds1/tds2 operation versioning + key lifecycle) |
+| 13 | `cloud-engineering-connector/orchestrator-admission.js` | Scheduler/Ledger admission orchestration | KEEP_683 (optional validated Registry linkage digest; canonical contract) |
 | 14 | `cloud-engineering-connector/orchestrator-execution-permit.js` | Execution permit / authorization | KEEP_683 (Start + Lease-renewal permit; bounded verify-only key grace) |
-| 15 | `cloud-engineering-connector/orchestrator-ledger.js` | Ledger authority, schema, transaction boundaries | UNINSPECTED |
-| 16 | `cloud-engineering-connector/orchestrator-protocol.js` | Cross-service protocol / canonical contract | UNINSPECTED |
+| 15 | `cloud-engineering-connector/orchestrator-ledger.js` | Ledger authority, schema, transaction boundaries | KEEP_683 source baseline; BLOCKED on migration-ID collision (§10) |
+| 16 | `cloud-engineering-connector/orchestrator-protocol.js` | Cross-service protocol / canonical contract | NO_CHANGE for canonical comparator only; other deltas/callers UNINSPECTED |
 | 17 | `cloud-engineering-connector/orchestrator-worker-identity.js` | Worker identity / trust boundary | KEEP_683 (registry outbox claim + lease-renewal reservation + canonical comparator) |
 | 18 | `cloud-engineering-connector/package.json` | Runtime and test dependency contract | UNINSPECTED |
-| 19 | `cloud-engineering-connector/platform-admission-directory-signer/worker.js` | Directory Signer trust and reservation issuance | UNINSPECTED |
+| 19 | `cloud-engineering-connector/platform-admission-directory-signer/worker.js` | Directory Signer trust and reservation issuance | KEEP_683 (Registry reservation + exact scope/environment binding) |
 | 20 | `cloud-engineering-connector/platform-admission-directory-signer/wrangler.toml` | Directory Signer deployment bindings | UNINSPECTED |
 | 21 | `cloud-engineering-connector/platform-admission-scheduler/cloudflare-test/intent-queue.test.js` | Scheduler intent queue | UNINSPECTED |
 | 22 | `cloud-engineering-connector/platform-admission-scheduler/vitest.config.js` | Scheduler test isolation/config | UNINSPECTED |
@@ -70,7 +70,7 @@ Until these fields are completed, disposition remains `UNINSPECTED`. Do not infe
 | 29 | `cloud-engineering-connector/platform-admission-signer/wrangler.toml` | Admission signer deployment bindings | UNINSPECTED |
 | 30 | `cloud-engineering-connector/test/cloudflare-workers-stub.js` | Worker RPC / Durable Object test semantics | UNINSPECTED |
 | 31 | `cloud-engineering-connector/test/orchestrator-admission.test.js` | Admission integration regression | UNINSPECTED |
-| 32 | `cloud-engineering-connector/test/orchestrator-protocol-canonical-order.test.js` | Canonical serialization / digest stability | UNINSPECTED |
+| 32 | `cloud-engineering-connector/test/orchestrator-protocol-canonical-order.test.js` | Canonical serialization / digest stability | NO_CHANGE (same exact test blob on both heads) |
 | 33 | `cloud-engineering-connector/test/platform-admission-directory-signer.test.js` | Directory Signer contract tests | UNINSPECTED |
 | 34 | `cloud-engineering-connector/test/platform-admission-scheduler.test.js` | Scheduler integration tests | UNINSPECTED |
 | 35 | `cloud-engineering-connector/test/platform-admission-signer.test.js` | Admission signer tests | UNINSPECTED |

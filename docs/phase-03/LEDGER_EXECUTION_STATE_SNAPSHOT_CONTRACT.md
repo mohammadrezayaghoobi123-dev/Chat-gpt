@@ -23,7 +23,7 @@ A digest is a commitment to bytes; it is not a reversible snapshot. The current 
 5. **Scope binding:** Every lookup and join is constrained by `task_id`, `tenant_id`, and `project_id`; a task ID alone is never an authorization boundary.
 6. **No synthetic historical proof:** Existing Tasks without a verifiable original snapshot remain `SNAPSHOT_UNAVAILABLE`. Do not manufacture snapshots from their mutable current Task JSON.
 7. **Fail closed:** Missing, duplicate, malformed, cross-scope, digest-mismatched, or unsupported-version evidence yields a typed invalid result and must not authorize execution.
-8. **No side effects on read:** `readExecutionState()` must not consume assertions, mutate leases, advance lifecycle state, enqueue Outbox events, or update Task version/timestamps.
+8. **No business-state side effects on read:** `readExecutionState()` must not mutate Task, Lease, lifecycle state, or Outbox records. The established worker-assertion protocol is one-time-use: consume the exact scope-bound assertion JTI atomically with successful read authorization as security metadata only; failed authorization must not consume it.
 
 ## 3. Proposed schema v32
 
@@ -97,7 +97,7 @@ The operation must:
 - Return the immutable admitted Task snapshot separately from the mutable current Task projection and current Lease fence.
 - Return explicit Lease state, generation, owner, and expiry; expired or released Lease is not an active execution permit.
 - Never return an execution permit or imply that a read itself authorizes execution.
-- Consume the one-time assertion only if the established worker-assertion protocol requires one-time use; if so, consumption must be atomic with the successful read authorization and must not mutate Task/Lease/Outbox state. This detail must match the existing assertion semantics and be tested.
+- Consume the exact scope-bound worker assertion JTI once, atomically with successful read authorization, matching the existing Ledger worker-assertion protocol used by the Executor state-read candidate. Assertion consumption is anti-replay security metadata, not permission to mutate Task, Lease, lifecycle state, or Outbox records.
 - Return typed fail-closed reasons such as `TASK_NOT_FOUND`, `TASK_ADMISSION_RECEIPT_MISSING`, `TASK_ADMISSION_SNAPSHOT_MISSING`, `TASK_ADMISSION_SNAPSHOT_INVALID`, `TENANT_PROJECT_SCOPE_MISMATCH`, `AUTHENTICATED_WORKER_REQUIRED`, and `LEASE_NOT_ACTIVE`.
 
 The exact response fields must be minimized to the Gateway's demonstrated needs. Do not expose unrelated Task metadata, secrets, signed grant contents, or cross-tenant existence signals.

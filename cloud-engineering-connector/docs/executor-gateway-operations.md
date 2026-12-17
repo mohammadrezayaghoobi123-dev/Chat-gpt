@@ -163,10 +163,13 @@ Never remove the active key. Never reuse an executor bearer token as an HMAC key
   GitHub CI run.
 - Verify that the Worker environment has `ORCHESTRATOR_LEDGER` and
   `MCP_RATE_LIMITER` bindings. Missing bindings must remain fail-closed.
-- The rate-limit key is currently `executor:<workerId>`; executors sharing a worker
-  identity share the same quota across tenants. This is a fairness/isolation limitation
-  to evaluate before high-volume multi-tenant production use, not a reason to bypass
-  rate limiting.
+- Rate limiting uses two fail-closed buckets: an aggregate `executor:<workerId>`
+  ceiling before body parsing, followed by `executor:<workerId>:tenant:<tenantId>`
+  after bounded JSON parsing and tenant-ID validation. This preserves a global abuse
+  ceiling while preventing one tenant from consuming another tenant's per-tenant
+  allowance under a shared executor identity. The aggregate worker ceiling remains
+  shared by design; a noisy tenant can still exhaust that aggregate cap, so production
+  thresholds must be sized and monitored accordingly.
 - `VERIFYING` remains deliberately unavailable. A caller-supplied `resultDigest`
   is not an authoritative artifact verification receipt.
 - CI success validates repository tests and static configuration only. It does not

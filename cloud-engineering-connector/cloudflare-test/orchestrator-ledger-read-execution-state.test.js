@@ -79,6 +79,20 @@ describe("OrchestratorLedger immutable Admission Snapshot and execution-state re
     });
   });
 
+  it("fails readiness when a Snapshot trigger keeps its name but loses its enforcement body", async () => {
+    const { task, now } = makeTask("task-read-state-trigger-tamper-" + crypto.randomUUID());
+    const ledger = ledgerFor("read-state-trigger-tamper-" + crypto.randomUUID());
+    await runInDurableObject(ledger, async instance => {
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
+      expect((await admit(instance, task, now)).created).toBe(true);
+      const sql = instance.ctx.storage.sql;
+      sql.exec("DROP TRIGGER orchestrator_task_admission_snapshots_insert_binding");
+      sql.exec("CREATE TRIGGER orchestrator_task_admission_snapshots_insert_binding BEFORE INSERT ON orchestrator_task_admission_snapshots BEGIN SELECT 1; END");
+      const health = instance.ping();
+      expect(health.storage.admissionSnapshotIntegrity).toBe(false);
+      expect(health.ok).toBe(false);
+    });
+  });
   it("fails closed for cross-scope reads and rejects replay of a consumed read assertion", async () => {
     const { task, now } = makeTask("task-read-state-scope-" + crypto.randomUUID());
     const ledger = ledgerFor("read-state-scope-" + crypto.randomUUID());

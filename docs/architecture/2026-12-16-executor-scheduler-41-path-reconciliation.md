@@ -954,3 +954,52 @@ Exact PR #720 head: `f9ce64fd6400aa79d07af4535bc88b082c072984`.
 - Merge-resolution coverage: **PASS (238/238)**.
 - Non-merge commit coverage reconciliation: **BLOCKED (108 unresolved)**.
 - No production code, schema, migration, Wrangler binding, secret, Main, Production, staging resource, merge, or deployment changed in PR #720.
+
+
+## 25 — Owner-command terminalization bypass: RED reproduced, guarded, and CI-verified
+
+Exact source baseline: PR #683 head `8440c484f0e7f3ed599561228c6209e50be4477d`.
+
+### Bypass found
+
+- `OrchestratorLedger.executeOwnerCommand` accepts `cancel`, `quarantine`, and `release`. It derives a Task transition and mutates the Task row directly inside its own `transactionSync`; it does not call the ordinary `transitionTask` method.
+- Before this repair, the `cancel` branch allowed every non-terminal Task and then wrote `CANCELLED`, incremented/fenced the execution Lease, and dead-lettered pending/in-progress Outbox events.
+- Unlike `transitionTask` and `submitCompletionReview`, it did not call `hasRegistryTerminalizationBinding`. A Task with a Registry linkage digest or any immutable Registry claim-attempt row could therefore be marked `CANCELLED` without independent terminal attestation.
+- This did **not** directly release the Registry Scope Lock; the Registry resolver still requires its Ledger and Directory terminal receipts. The defect was a Ledger terminal-state/Lease-evidence bypass that could strand the cross-DO protocol and misstate Task outcome.
+
+### Test-first RED evidence
+
+Child PR #721 introduced a Cloudflare Durable Object regression test:
+- creates a Task with a valid Task Admission receipt;
+- inserts a valid PREPARED Registry claim-attempt record;
+- invokes a cryptographically authenticated Owner `cancel`;
+- expects `REGISTRY_TERMINALIZATION_NOT_READY`;
+- verifies Task state/version, Lease, and Outbox remain unchanged;
+- verifies the rejected Owner assertion is consumed and the rejection audit/receipt is persisted;
+- includes a positive control proving non-Registry-bound Owner cancellation remains allowed.
+
+On test-only head `378f4cb3f70cdb335ed652c6e4dd5a207d401a`, CI run `50120909237` failed exactly as expected: actual result was `applied=true`, while the test required fail-closed rejection. The other 47 Vitest files and 473 tests passed.
+
+### Narrow production correction
+
+On child PR #721 head `7b1955e7eb1cacd61b27fdc3ea153585f631e485`, `executeOwnerCommand` now applies `hasRegistryTerminalizationBinding` to `cancel` before any Task, Lease, or Outbox mutation. A Registry-bound cancellation returns `REGISTRY_TERMINALIZATION_NOT_READY`; the Owner assertion remains one-time consumed and the rejected command/audit receipt is committed atomically. Non-Registry-bound cancellation remains unchanged. No schema or migration change was required.
+
+Exact-head Cloud Engineering Connector CI run `50121703153`: **SUCCESS**:
+- Node test runner: 328/328 passed.
+- Vitest: 48 files / 475 tests passed, including both new owner-terminalization cases.
+- Additional configured suites: 10/10 and 10/10.
+- npm audit, JavaScript syntax checks, and Wrangler dry-runs passed.
+- Staging smoke was skipped; no deployment occurred.
+
+### Security scan remains a separate blocker
+
+Full History Secret Scan run `50121703105` on the same PR #721 head failed only at the full-history baseline step. Merge-resolution coverage passed 238/238 (237 eligible two-parent merges, zero unsupported, zero unscanned). Gitleaks reported the same four historical public rule-fingerprint/test-metadata coordinates documented earlier. Git object audit counted 10,315 reachable commits and 238 merges; 10,077 non-merge commits versus 9,969 reported scanned leaves a 108-commit delta, still **UNRECONCILED**. No full-history security PASS is claimed.
+
+### Disposition
+
+- Owner `cancel` bypass: **REPRODUCED / FIXED IN CHILD PR #721 / EXACT-HEAD CI PASS**.
+- Owner `quarantine` and `release`: remain non-terminal transitions; no new restriction was added in this patch.
+- Registry-bound ordinary worker/reviewer terminal guards: unchanged and preserved.
+- Independent Terminal Attestation and Directory terminal ACK: still **NOT IMPLEMENTED / BLOCKED**.
+- End-to-end Registry terminalization: **NO-GO**.
+- PR #721 remains OPEN/DRAFT/NOT MERGED, stacked on PR #720. No Main/Production, schema, migration, Wrangler binding, secret, staging resource, merge, or deployment changed.

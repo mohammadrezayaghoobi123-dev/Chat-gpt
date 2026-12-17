@@ -853,3 +853,28 @@ A future narrowly scoped implementation must provide, in order:
 - Production adapter/caller wiring and cross-DO recovery: **MISSING / NOT QUALIFIED**.
 - End-to-end terminalization: **NO-GO**.
 - No runtime source, schema, migration, Wrangler binding, secret, Main, Production, staging resource, merge, or deployment changed. No tests were run in this documentation-only step.
+
+
+## 22 — Full-history secret scan failure: exact false-positive coordinates and unresolved count parity
+
+Workflow run `50079446706` (Full History Secret Scan) was executed on the then-current PR #705 HEAD `7ca0c1f31f2e17a841553412ad8242b7c12a8683`. Its merge-resolution stage completed with `covered=238`, `eligible=237`, `unsupported=0`, `unscanned=0`; the full-history baseline stage then exited 2 and failed closed.
+
+The redacted-safe log reported four `generic-api-key` findings:
+
+- `8d00c96d0817be5aa6437be9cf10cc05c7314575`, `security/tests/test_full_history_scan_orchestration.py:315`
+- `a0eacc025682d4f5dc174a8f1344e3bb67974d23`, same path and line
+- `fb79e2eb4ca471356b41a4e605149bc906b7d47f`, same path and line
+- `6cb32e784ead2c2e7604093a8490e4d2cede46c0`, `security/validate_gitleaks_allowlists.py:458`
+
+Exact historical source inspection shows these spans are not live credentials: they contain the SHA-256 pin for the Gitleaks `generic-api-key` rule regex, referenced by a regression test and by the validator itself. The test file at the audited current head no longer contains the historical line. This supports a **false-positive classification for the four inspected spans only**; it does not waive the scanner's failure or establish that the rest of history is clean.
+
+The workflow's preceding Git object inventory reported 10,293 reachable commits and 238 merges. Gitleaks reported 9,947 commits scanned. Subtracting the 238 merges leaves 10,055 non-merge commits, still 108 more than Gitleaks' reported count. The meaning of Gitleaks' commit count and the 108-commit delta are **UNRECONCILED**; do not describe the baseline as a complete history pass until a deterministic commit-coverage reconciliation explains it.
+
+### Required bounded repair
+
+1. Preserve the `generic-api-key` detector and fail-closed baseline.
+2. If the four spans are admitted as historical synthetic metadata, add only exact commit + path + line + rule + literal-pattern allowlist records, and add independent validator tests proving that changing any one coordinate causes rejection. Do not add a path-wide, rule-wide, or regex-only exception.
+3. Reconcile the 108-commit count delta against the captured reachable commit graph. Produce a machine-checkable partition of every reachable commit into scanned, merge-resolution-scanned, intentionally empty/no-diff, or unsupported; every category needs an exact commit SHA and reason. Unknown or omitted commits fail closed.
+4. Rerun the baseline on the exact new HEAD. Only after a clean baseline may the separate legacy allowlist-necessity proof run. Necessity remains **UNKNOWN / NOT RUN**.
+
+No Gitleaks rule, allowlist, workflow, runtime file, schema, migration, binding, secret, Main, Production, staging resource, merge, or deployment was changed in this audit update.

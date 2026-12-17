@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import pathlib
 import shutil
 import subprocess
@@ -17,6 +18,7 @@ from validate_gitleaks_allowlists import (
     build_necessity_config,
     verify_baseline_report,
     verify_necessity_report,
+    validate_config,
     write_toml_config,
 )
 
@@ -235,13 +237,13 @@ class GitleaksNecessityContractTests(unittest.TestCase):
         self.assertTrue(verify_baseline_report({}))
         self.assertTrue(verify_baseline_report(None))
 
-    def test_necessity_config_removes_only_the_exact_twenty_seven_line_exceptions(self):
+    def test_necessity_config_removes_only_the_exact_twenty_eight_line_exceptions(self):
         with (ROOT / ".gitleaks.toml").open("rb") as handle:
             config = tomllib.load(handle)
         reduced = build_necessity_config(config)
         original = config["allowlists"]
         remaining = reduced["allowlists"]
-        self.assertEqual(len(original), 44)
+        self.assertEqual(len(original), 45)
         self.assertEqual(len(remaining), 17)
         removed = {
             entry["description"] for entry in original
@@ -255,7 +257,7 @@ class GitleaksNecessityContractTests(unittest.TestCase):
             reparsed = tomllib.loads(output.read_text(encoding="utf-8"))
             self.assertEqual(reparsed, reduced)
 
-    def test_necessity_report_requires_exactly_twenty_seven_unique_full_coordinate_findings(self):
+    def test_necessity_report_requires_exactly_twenty_eight_unique_full_coordinate_findings(self):
         manifest = [
             {
                 "Commit": commit,
@@ -279,6 +281,47 @@ class GitleaksNecessityContractTests(unittest.TestCase):
         self.assertTrue(verify_necessity_report(changed_column, manifest))
         self.assertTrue(verify_necessity_report([{"Commit": "not-a-sha"}], manifest))
         self.assertTrue(verify_necessity_report(manifest, manifest[:-1]))
+
+
+    def test_gitleaks_rule_fingerprint_is_pinned_as_one_exact_historical_line(self):
+        description = (
+            "Historical Gitleaks generic-api-key rule fingerprint line 458 "
+            "(6cb32e78); public rule-integrity metadata, not a credential."
+        )
+        expected = (
+            "6cb32e784ead2c2e7604093a8490e4d2cede46c0",
+            "security/validate_gitleaks_allowlists.py",
+            458,
+        )
+        self.assertEqual(EXPECTED_LINE_EXCEPTIONS.get(description), expected)
+
+        with (ROOT / ".gitleaks.toml").open("rb") as handle:
+            config = tomllib.load(handle)
+        entries = [
+            entry for entry in config["allowlists"]
+            if entry.get("description") == description
+        ]
+        self.assertEqual(len(entries), 1)
+        entry = entries[0]
+        self.assertEqual(entry.get("targetRules"), ["generic-api-key"])
+        self.assertEqual(entry.get("condition"), "AND")
+        self.assertEqual(entry.get("commits"), [expected[0]])
+        self.assertEqual(
+            entry.get("paths"),
+            [r"^security/validate_gitleaks_allowlists\.py$"],
+        )
+        self.assertEqual(entry.get("regexTarget"), "line")
+        source = subprocess.run(
+            ["git", "show", f"{expected[0]}:{expected[1]}"],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.splitlines()[expected[2] - 1]
+        self.assertTrue(source.startswith("GENERIC_API_KEY_RULE_REGEX_SHA256 = "))
+        expected_regex = r"^\s*" + re.escape(source.lstrip()) + "$"
+        self.assertEqual(entry.get("regexes"), [expected_regex])
+        self.assertEqual(validate_config(config, ROOT), [])
 
 
 if __name__ == "__main__":

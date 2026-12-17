@@ -376,3 +376,64 @@ The #683 worker's new immutable completion-evidence contract is a positive sourc
 - Scheduler Wrangler and Platform Admission Signer Wrangler: `NO_CHANGE` based on identical exact blob SHAs.
 - Main connector Wrangler: remains `UNINSPECTED` for full environment/binding ownership and default-vs-Staging compatibility.
 - No tests were run by this read-only source inspection. No runtime source, schema, migration, Wrangler binding, secret, Main, Production, or staging resource was changed.
+
+
+## 13. Fifth atomic inspection — Gitleaks allowlist and full-history completeness contract
+
+**Inspection date:** 2026-12-17.  
+**Exact comparison baseline:** PR #603 HEAD `8e1776aac0cf2fc9649f43b51614e304b355bfe2`; PR #683 HEAD `8440c484f0e7f3ed599561228c6209e50be4477d`. The current PR #715 HEAD was separately read at `4c6bd95879536507524e4081cba90f0279f0f26c`.
+
+### 13.1 Allowlist inventory delta
+
+| Evidence | PR #603 | PR #683 | Current PR #715 HEAD |
+|---|---:|---:|---:|
+| `.gitleaks.toml` blob | `fc7486f957bd926712385675c3d6c4d3d082a76c` | `9a28c2e6ba27e362817b9726706cf1a1a9872b65` | `05612962b2f10475894ae6ea89fd5b0b707f4d4a` |
+| Allowlist blocks | 38 | 44 | 45 |
+| Validator expected count | 38 | 44 | 45 |
+
+The six #683 additions are each constrained by an exact commit SHA, exact repository path, and exact line regex. Their descriptions cover: a historical Backend blob identifier in a project-state document; a historical signer source-code identifier; two historical synthetic Gitleaks test fixtures; and two scheduler idempotency test literals. No newly added block in this six-entry delta is a global/unscoped allowlist. This establishes narrow syntactic scope only; it does not prove that each exception is necessary or that the underlying finding is harmless in every context.
+
+The #603 and #683 `test_gitleaks_allowlist_integrity.py` files have the same 15 top-level test names; the observed content delta is the expected block count changing from 38 to 44. The current PR #715 HEAD has 45 allowlist blocks and validator expected count 45. The allowlist-integrity suite includes adversarial scope mutation, global/unscoped exception rejection, exact extracted-fixture matching, and line-exact historical exception checks.
+
+### 13.2 Full-history scan orchestration regression inventory
+
+| Evidence | PR #603 | PR #683 | Current PR #715 HEAD |
+|---|---:|---:|---:|
+| Test file blob | `5f84489ccc0d6a3942d897d82e1ca9ae2fb1d840` | `da38b53feb3a7e086bc5f207aaec6a97ac120a43` | `bef1bcd4214c73ff8f77e5ea0a0ff4ab8f316995` |
+| Top-level test methods | 17 | 10 | 10 |
+
+The #603 version contains seven completeness/preflight tests not present by name in the #683 or current #715 version:
+- Gitleaks semantics preflight must stop before history scanning on failure;
+- coverage-parity failure must stop before allowlist validation;
+- accept only the exact eligible non-merge commit count;
+- reject a scan count omitting scannable commits;
+- reject missing/ambiguous scanned-count evidence;
+- reject zero commits scanned;
+- bound the number of Git processes used for history enumeration.
+
+The #683 version changes the necessity fixture contract from exactly 21 to exactly 27 full-coordinate exceptions and removes those completeness/preflight tests. Current PR #715 changes the necessity contract to exactly 28 exceptions but still has the same 10 top-level orchestration tests and no coverage-parity or scanned-commit-count tests. Therefore the test-inventory gap persists at the current PR #715 HEAD; it is not merely an old #683 snapshot issue.
+
+### 13.3 Exact-head scan interpretation
+
+Current PR #715 Full History Secret Scan run `49994368898` succeeded on exact HEAD `4c6bd95879536507524e4081cba90f0279f0f26c`. Its log reports 10,255 reachable commits, 238 merges, 237 eligible two-parent merges, merge-resolution coverage 238/238 with unsupported=0 and unscanned=0, and Gitleaks v8.30.1 scanning 9,910 commits (~33.27 MB) with no leaks.
+
+The raw difference between 10,255 reachable commits minus 238 merges (10,017 non-merge commits) and 9,910 Gitleaks-scanned commits is 107. This arithmetic is an observed discrepancy, **not yet proof of omitted scannable commits**: exact Gitleaks commit-enumeration semantics and any intentionally excluded empty/non-scannable commits have not been independently reconciled. The current scan's successful exit and merge-resolution coverage do not resolve this separate count-parity question.
+
+The scan log explicitly reports `NECESSITY_NOT_RUN: UNKNOWN`; the independent full-coordinate oracle and reviewed 16-scan legacy matrix are absent. Do not describe the allowlist as necessary, minimal, or fully justified. A clean baseline is not an allowlist-necessity proof.
+
+### 13.4 Required security repair gate
+
+Before claiming full-history completeness:
+1. Restore or replace RED-first tests for Gitleaks semantics preflight, exact eligible commit count, missing/ambiguous/zero count rejection, bounded history enumeration, and coverage-parity failure.
+2. Define the exact eligible-commit universe from the complete fetched-ref/reachable-object snapshot and prove how Gitleaks v8.30.1 enumerates commits for this repository. Reconcile the observed 107-count difference with per-commit evidence; do not waive it by assumption.
+3. Keep merge-resolution coverage as a separate dimension. A 238/238 merge-resolution pass cannot substitute for proving the non-merge commit inventory was scanned.
+4. Implement the independent full-coordinate oracle and reviewed 16-scan legacy matrix before any allowlist-necessity PASS.
+5. Re-run the exact-head suite and full-history scan after any repair; bind results to the exact resulting SHA.
+
+### 13.5 Disposition and limits
+
+- `.gitleaks.toml`: additions are exact-coordinate scoped, but necessity remains UNKNOWN; row 1 stays UNINSPECTED pending the complete per-entry source/scan review.
+- `security/tests/test_full_history_scan_orchestration.py`: material completeness-test inventory regression; row 39 remains UNINSPECTED pending restoration/replacement and exact-head test execution.
+- `security/tests/test_gitleaks_allowlist_integrity.py`: scope tests are present, but full behavioral equivalence is not proven solely by matching names; row 40 remains UNINSPECTED.
+- `security/validate_gitleaks_allowlists.py`: 24 function names are unchanged across #603/#683, with six new exact-coordinate source entries and expected count 38→44; current PR #715 has count 45. Row 41 remains UNINSPECTED pending body-level validator comparison and oracle verification.
+- No tests were run by this read-only comparison. No runtime source, schema, migration, Wrangler binding, secret, Main, Production, or staging resource was changed.

@@ -272,3 +272,64 @@ This changes the H3 dependency status:
 H3.0 cannot pass until a concrete authenticator is identified and source-audited, the OAuth authorization handler is no longer the 503 placeholder (or a separately approved OIDC verifier is supplied), and adversarial tests prove invalid issuer, wrong audience, expired token, unknown KID, algorithm confusion, key rotation, replay/state mismatch, and missing configuration all fail closed.
 
 **Disposition:** Tenant Directory membership/policy code exists; the upstream OIDC authorization flow and concrete Backend authenticator remain **NOT IMPLEMENTED / UNKNOWN**. The Backend's shared API_TOKEN remains possession-only and must not be promoted to Actor identity.
+
+## 12. Cloud Connector ingress and tool authorization audit — shared bearer is the only active identity
+
+**Source baseline:** `mohammadrezayaghoobi123-dev/Chat-gpt` `main` at the inspected file blobs below (source inspected 2026-12-18):
+- `cloud-engineering-connector/worker.js` blob `8911b4fc7df279ecbea7689506e0f814b2414dff`
+- `cloud-engineering-connector/wrangler.toml` blob `29017471a2589d8dfae43318df1dc39418c57d9a`
+- `cloud-engineering-connector/identity/tenant-context.js` blob `e37f6db402505f028f367f15294b72d4ccc876f9`
+- `cloud-engineering-connector/identity/tenant-directory-adapter.js` blob `a0efff296235b6b52ab6fcd568f1f0858744b84b`
+
+### 12.1 Observed ingress authentication
+
+The active `worker.js` request path does not invoke an OIDC/JWKS verifier. It reads `MCP_AUTH_TOKEN`, compares the incoming Authorization value to the single configured string using a constant-time comparison helper, and for every valid credential constructs the same fixed principal:
+
+- principal ID: `service:shared-mcp-bearer`
+- principal type: `service`
+
+This is possession authentication for one shared service credential. It does not identify a human Actor, a distinct workload, a calling installation, or a delegated Actor. Different holders of the same bearer token collapse to the same principal identity.
+
+If `MCP_AUTH_TOKEN` is absent, the worker fails closed unless `PUBLIC_READ_ONLY=true`; in that explicitly configured mode, only the four read-only tools in `PUBLIC_READ_ONLY_TOOLS` are exposed to unauthenticated callers. This public mode is a deliberate read-only surface, not an authenticated identity path.
+
+The Wrangler configuration declares the `TENANT_DIRECTORY` Durable Object binding in the default and Staging environments. This establishes a configured binding declaration in source, not a live deployment or successful network/runtime integration.
+
+### 12.2 Authorization is currently asymmetric across tools
+
+Observed tool paths:
+
+| Tool | Tenant/Project policy check in Worker | Current source-level conclusion |
+|---|---|---|
+| `project_inspect` | No | Repository metadata read is not tenant/project authorized by the Directory |
+| `read_project_file` | No | File read is not tenant/project authorized by the Directory |
+| `engineering_standards` | No | Static response; no resource authorization |
+| `architecture_review` | No | Static review response; no resource authorization |
+| `create_change_pr` | Yes | Resolves membership and checks `project.create_pr` against Tenant Directory before first GitHub API call |
+
+The `create_change_pr` path has a useful fail-closed ordering: it constructs file digests, resolves tenant membership, and obtains a project/action/resource-bound decision before its first GitHub API request. It also writes only a new `assistant/*` branch and opens a Draft PR; it does not merge or deploy.
+
+However, that policy decision is evaluated for the fixed shared service principal, not for a verified human Actor plus acting service. The PR body explicitly records that the requesting principal is a shared bearer and not a human identity. The current code therefore implements a service-only authorization gate for this one write tool; it does not implement the agreed hybrid Actor + Service Principal delegation model.
+
+### 12.3 Security consequences and required correction
+
+1. **No Actor attribution:** requests from different users/agents holding the same shared token are indistinguishable to the authorization layer and audit trail.
+2. **No delegation proof:** there is no signed, audience-bound assertion linking an authenticated Actor to the service principal and requested action.
+3. **Uneven authorization:** repository read tools bypass Tenant Directory membership and project policy checks, even when the caller is authenticated with the shared bearer.
+4. **Do not solve by trusting caller fields:** adding `actor_id`, `tenant_id`, or `project_id` to MCP arguments would not create trusted identity and would be unsafe.
+5. **Do not silently remove current service controls:** the shared bearer can remain a separately bounded Service Plane credential during migration, but it must not be relabeled as Actor identity or gain broader privileges.
+6. **Resource-boundary requirement:** every tool that reads or mutates tenant-owned resources must receive a verified authorization context and check the exact action/resource before accessing GitHub or another resource. Pure static tools may remain explicitly classified as non-resource operations.
+
+### 12.4 Atomic remediation sequence
+
+- **C0 — Identity contract:** preserve the existing shared bearer as Service Principal authentication only; define an independent Actor token verifier and a signed delegation/token-exchange contract. No provider is selected here.
+- **C1 — Typed request context:** construct immutable `ActorContext`, `ServiceContext`, and `DelegationContext` from trusted verification only. Reject caller-supplied identity claims.
+- **C2 — Policy coverage inventory:** classify every MCP tool as public-static, service-only, Actor+Service delegated, or deny-by-default. Require an explicit action/resource mapping for each resource-bearing tool.
+- **C3 — Enforcement wrapper:** add one centralized authorization boundary around tool execution. It must validate issuer, signature/algorithm, audience, expiry, actor subject, service identity, delegation scope, tenant/project membership, exact action, resource digest, decision ID, policy version, and revocation/freshness constraints. A missing or unavailable dependency denies.
+- **C4 — Read-tool cutover:** apply the same authorization boundary to `project_inspect` and `read_project_file` wherever the repository/resource is tenant-owned. If those tools are intentionally global, document the classification and enforce an explicit allowlist rather than relying on absence of checks.
+- **C5 — Write-tool migration:** preserve the current pre-GitHub policy-before-side-effect ordering for `create_change_pr`, but require Actor + Service delegation in addition to the service's own least-privilege permission. Do not let the Actor token substitute for GitHub's service credential.
+- **C6 — Adversarial proof:** test two distinct Actors using the same Service Principal; Actor A cannot inherit Actor B membership; token audience/issuer/expiry/signature failures deny; altered delegation scope denies; service without Actor delegation cannot perform Actor-only actions; every resource-bearing tool denies on Directory outage; public read-only mode exposes only the documented static/read-only subset; no GitHub side effect occurs before authorization.
+- **C7 — Evidence:** bind all test results to exact Worker SHA, test harness version, Directory deployment/version, and exact policy configuration. A Wrangler binding declaration or unit test is not live integration evidence.
+
+### 12.5 Revised disposition
+
+The Worker has a working **shared Service Bearer** ingress path and a Directory-backed project authorization check for `create_change_pr`. It does **not** yet have an operational Actor/OIDC verifier, Actor-to-Service delegation, or consistent Tenant/Project authorization coverage for resource-bearing read tools. Hybrid identity is therefore **PARTIALLY REPRESENTED IN DESIGN / NOT IMPLEMENTED AT INGRESS**. No live deployment, production identity, or end-to-end authorization claim is made by this source audit.

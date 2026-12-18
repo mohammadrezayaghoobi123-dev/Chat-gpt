@@ -50,6 +50,10 @@ export function createTenantDirectoryAdapters(namespace, selectedTenantId) {
         assertTenant(input);
         return stub.upsertProjectPolicy(input);
       },
+      async upsertTenantPolicy(input) {
+        assertTenant(input);
+        return stub.upsertTenantPolicy(input);
+      },
     }),
   });
 }

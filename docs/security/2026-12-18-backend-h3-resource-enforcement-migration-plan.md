@@ -446,3 +446,27 @@ The two test-only synthetic `SECRET` fixtures remain subject to a repository-wid
 - Do not claim the H3 identity design or signer cryptography is independently security-certified by this scanner run.
 
 **Next atomic gate:** perform repository-wide exact-value reuse checks for the two synthetic fixtures and any finding whose provenance is not conclusive; classify each finding as confirmed non-secret, confirmed exposed credential, or unresolved. Only confirmed credentials trigger revocation/rotation. Any later exception must be narrowly commit/path/rule/coordinate-bound and separately justified; no blanket baseline acceptance is permitted.
+
+
+## 18. Follow-up scan on documentation commit aefe95e (2026-12-18)
+
+**Exact commit:** `aefe95e9da1a6e9d91dd9260ce308ede6ea52285`.  
+**Workflow run:** `50344902249`; Gitleaks job `155306813196`.  
+**Final job result:** **FAILED**, specifically at the full-history baseline gate.
+
+### 18.1 Exact checks
+
+- SonarCloud Code Analysis: SUCCESS.
+- Gitar: SUCCESS.
+- Gitleaks PR diff and all fetched refs: FAILED.
+- All preceding unit/integration test groups in this job passed, including merge-diff behavior, fail-closed merge inventory, Git object observation, exact merge allowlist binding, merge-resolution scanner integration, and full-history orchestration.
+- Git object audit: SHA-1; 10,503 reachable commits; 238 merges; 237 eligible merge resolutions.
+- Merge-resolution scanner: complete; 238 covered; 237 eligible; 0 unsupported; 0 unscanned.
+- Gitleaks full-history scan: 10,155 commits; approximately 33.99 MB; 16 findings; 16 identities emitted; 0 malformed; 0 truncated.
+- The 16 finding coordinates are unchanged from §16. The workflow exited with code 2 because the baseline is required to be clean.
+
+### 18.2 Interpretation
+
+The new run confirms that the scanner's merge-coverage and fail-closed test machinery pass on this commit, while the repository's historical secret baseline remains unresolved. It does not establish that the 16 values are all harmless, and it does not establish a newly introduced leak in this documentation-only commit.
+
+No allowlist, suppression, ignore rule, or baseline exception was added. The PR remains Draft and unmerged. This scan does not authorize merge, deployment, or a production migration.

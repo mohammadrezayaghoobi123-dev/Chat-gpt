@@ -225,6 +225,23 @@ describe("OrchestratorLedger validation request idempotency schema v33", () => {
     });
   });
 
+  it("rejects altered case-sensitive SQL literals in the canonical trigger DDL", async () => {
+    const ledger = ledgerFor("validation-request-idempotency-altered-trigger-literal-v33");
+    await runInDurableObject(ledger, async instance => {
+      const sql = instance.ctx.storage.sql;
+      sql.exec("DROP TRIGGER orchestrator_validation_request_idempotency_no_update");
+      sql.exec(`
+        CREATE TRIGGER orchestrator_validation_request_idempotency_no_update
+        BEFORE UPDATE ON orchestrator_validation_request_idempotency
+        BEGIN SELECT RAISE(ABORT, 'validation request idempotency results are IMMUTABLE'); END
+      `);
+      expect(instance.ping()).toMatchObject({
+        ok: false,
+        storage: { validationRequestIdempotencyIntegrity: false },
+      });
+    });
+  });
+
   it("fails closed when the immutable DELETE trigger is syntactically present but disabled", async () => {
     const ledger = ledgerFor("validation-request-idempotency-disabled-delete-trigger-v33");
     await runInDurableObject(ledger, async instance => {

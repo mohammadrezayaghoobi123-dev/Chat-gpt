@@ -1054,3 +1054,50 @@ test("create_change_pr records the verified shared-bearer service principal with
     globalThis.fetch = originalFetch;
   }
 });
+
+
+test("caller-supplied identity headers cannot replace the authenticated shared service principal",async()=>{
+ const membershipLookups=[];
+ const policyDecisions=[];
+ const directory={
+  idFromName:name=>name,
+  get:name=>({
+   async getActiveMembership(input){
+    membershipLookups.push(input);
+    return{tenantId:input.tenantId,principalId:input.principalId,membershipId:"identity-boundary-membership",role:"service-operator",status:"active",version:1};
+   },
+   async authorizeProjectAction(input){
+    policyDecisions.push(input);
+    return{principalId:input.principalId,tenantId:input.tenantId,projectId:input.projectId,action:input.action,resourceDigest:input.resourceDigest,membershipId:"identity-boundary-membership",membershipVersion:input.expectedMembershipVersion,policyScopeEpoch:1,policyRuleVersion:1,effect:"allow",decisionId:"identity-boundary-decision",policyVersion:"identity-boundary-policy-v1"};
+   }
+  })
+ };
+ const originalFetch=globalThis.fetch;
+ globalThis.fetch=async input=>{
+  const url=String(input);
+  if(url.endsWith("/repos/mohammadrezayaghoobi123-dev/Chat-gpt"))return new Response(JSON.stringify({full_name:"mohammadrezayaghoobi123-dev/Chat-gpt",private:false,default_branch:"feature/cloud-engineering-connector"}),{status:200});
+  if(url.endsWith("/commits/feature/cloud-engineering-connector"))return new Response(JSON.stringify({sha:"identity-boundary-commit",commit:{message:"test",committer:{date:"2026-12-19T00:00:00Z"},tree:{sha:"identity-boundary-tree"}}}),{status:200});
+  if(url.includes("/git/trees/identity-boundary-tree?recursive=1"))return new Response(JSON.stringify({tree:[],truncated:false}),{status:200});
+  throw new Error("Unexpected mocked GitHub request: "+url);
+ };
+ try{
+  const original=rpc("tools/call",{name:"project_inspect",arguments:{owner:"mohammadrezayaghoobi123-dev",repo:"Chat-gpt"}});
+  const headers=new Headers(original.headers);
+  headers.set("x-actor-id","oidc:v1:attacker-controlled");
+  headers.set("x-user-id","attacker-controlled-user");
+  headers.set("x-principal-id","service:administrator");
+  headers.set("x-workload-id","workload:forged");
+  const request=new Request(original,{headers});
+  const response=await worker.fetch(request,{...env,TENANT_DIRECTORY:directory,GITHUB_TOKEN:"test-github-token"});
+  const body=await response.json();
+  assert.equal(response.status,200);
+  assert.equal(body.result.isError,undefined);
+  assert.equal(membershipLookups.length,1);
+  assert.equal(policyDecisions.length,1);
+  assert.equal(membershipLookups[0].principalId,"service:shared-mcp-bearer");
+  assert.equal(policyDecisions[0].principalId,"service:shared-mcp-bearer");
+  assert.equal(policyDecisions[0].action,"project.read");
+ }finally{
+  globalThis.fetch=originalFetch;
+ }
+});

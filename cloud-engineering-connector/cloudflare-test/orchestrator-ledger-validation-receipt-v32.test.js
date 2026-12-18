@@ -234,6 +234,21 @@ describe("OrchestratorLedger validation receipt schema v32", () => {
     });
   });
 
+  it("does not silently recreate a missing v32 integrity trigger after migration", async () => {
+    const ledger = ledgerFor("validation-missing-trigger-v32");
+    await runInDurableObject(ledger, async instance => {
+      const sql = instance.ctx.storage.sql;
+      sql.exec("DROP TRIGGER orchestrator_validation_receipts_no_delete");
+      expect(instance.ping().ok).toBe(false);
+      expect(() => instance.ensureSchema()).toThrowError(expect.objectContaining({
+        code: "LEDGER_SCHEMA_CORRUPT",
+      }));
+      expect(sql.exec(
+        "SELECT name FROM sqlite_master WHERE type='trigger' AND name='orchestrator_validation_receipts_no_delete'",
+      ).toArray()).toHaveLength(0);
+    });
+  });
+
   it("fails closed when v32 is recorded but a required trust-boundary table is missing", async () => {
     const ledger = ledgerFor("validation-schema-v32-corruption");
     await runInDurableObject(ledger, async instance => {

@@ -256,7 +256,7 @@ esac
                 self.assert_temp_workspace_cleaned()
 
     def test_multiple_commit_count_records_fail_closed(self):
-        result = self.run_orchestrator(BASELINE_LOG_CONTENT="INF 42 commits scanned.\\nINF 43 commits scanned.")
+        result = self.run_orchestrator(BASELINE_LOG_CONTENT="\n".join(("INF 42 commits scanned.", "INF 43 commits scanned.")))
         self.assertNotEqual(result.returncode, 0, result.stdout)
         self.assertIn("GITLEAKS_SCAN_COVERAGE_INVALID", result.stderr)
         self.assertEqual(self.calls(), ["gitleaks-baseline"])

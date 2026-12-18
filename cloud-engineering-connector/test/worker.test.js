@@ -132,7 +132,7 @@ function scopedRpc(name, args, authorization, { params = {}, headers = {} } = {}
  const defaults = name === "create_change_pr"
   ? { tenant_id: "tenant-test", project_id: "project-test", base_branch: "feature/cloud-engineering-connector" }
   : { tenant_id: "tenant-test", project_id: "project-test" };
- return req("/mcp", {
+ return new Request(OAUTH_ISSUER + "/mcp", {
   method: "POST",
   headers: {
    authorization: "Bearer " + authorization,

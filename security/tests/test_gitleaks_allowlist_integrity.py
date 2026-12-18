@@ -10,7 +10,7 @@ import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "security"))
-from validate_gitleaks_allowlists import EXPECTED_FIXTURES, EXPECTED_LINE_EXCEPTIONS, _source_fixture_line, validate_config
+from validate_gitleaks_allowlists import EXPECTED_ALLOWLIST_COUNT, EXPECTED_AWS_LINE_EXCEPTIONS, EXPECTED_FIXTURES, EXPECTED_LINE_EXCEPTIONS, _source_fixture_line, validate_config
 
 
 class GitleaksAllowlistIntegrityTests(unittest.TestCase):
@@ -61,6 +61,7 @@ class GitleaksAllowlistIntegrityTests(unittest.TestCase):
             entry for entry in changed["allowlists"]
             if entry.get("description") not in EXPECTED_FIXTURES
             and entry.get("description") not in EXPECTED_LINE_EXCEPTIONS
+            and entry.get("description") not in EXPECTED_AWS_LINE_EXCEPTIONS
         )
         legacy_entry["regexes"] = [".*"]
         self.assertTrue(validate_config(changed, ROOT))
@@ -274,7 +275,7 @@ class GitleaksAllowlistIntegrityTests(unittest.TestCase):
             ("Synthetic platform scheduler idempotency test line 181 (da274eb8)", "da274eb8ed472c543465205384df0572f37f6c0f", "cloud-engineering-connector/test/platform-admission-scheduler.test.js", 181),
         ]
         entries = {entry.get("description"): entry for entry in self.config.get("allowlists", [])}
-        self.assertEqual(len(self.config.get("allowlists", [])), 48)
+        self.assertEqual(len(self.config.get("allowlists", [])), EXPECTED_ALLOWLIST_COUNT)
         self.assertEqual(len(specs), len({description for description, *_ in specs}))
         for description, commit, path, line_number in specs:
             with self.subTest(description=description):
@@ -301,6 +302,28 @@ class GitleaksAllowlistIntegrityTests(unittest.TestCase):
                 self.assertTrue(pattern.fullmatch("\n" + line), description)
                 self.assertIsNone(pattern.fullmatch(line + "x"), description)
 
+
+    def test_historical_aws_archive_fixture_exception_is_exact_and_fail_closed(self):
+        description, (commit, path, line_number, source_line) = next(iter(EXPECTED_AWS_LINE_EXCEPTIONS.items()))
+        entries = [entry for entry in self.config["allowlists"] if entry.get("description") == description]
+        self.assertEqual(len(entries), 1)
+        entry = entries[0]
+        self.assertEqual(entry["targetRules"], ["aws-access-token"])
+        self.assertEqual(entry["condition"], "AND")
+        self.assertEqual(entry["commits"], [commit])
+        self.assertEqual(entry["paths"], [r"^security/tests/test_archive_blob_scan\.py$"])
+        self.assertEqual(entry["regexTarget"], "line")
+        self.assertEqual(line_number, 14)
+        self.assertEqual(source_line, 'FAKE_AWS_KEY = "AKIA' + 'ABCDEFGHIJKLMNOP' + '"')
+        regex = re.compile(entry["regexes"][0])
+        self.assertTrue(regex.fullmatch(source_line))
+        self.assertFalse(regex.fullmatch(source_line + "x"))
+        self.assertEqual(validate_config(self.config, ROOT), [])
+        for field, value in (("targetRules", ["generic-api-key"]), ("commits", ["0" * 40]), ("paths", [".*"]), ("regexes", [".*"])):
+            changed = copy.deepcopy(self.config)
+            target = next(item for item in changed["allowlists"] if item.get("description") == description)
+            target[field] = value
+            self.assertTrue(validate_config(changed, ROOT), field)
 
     def test_validator_rejects_non_literal_line_pattern(self):
         changed = copy.deepcopy(self.config)

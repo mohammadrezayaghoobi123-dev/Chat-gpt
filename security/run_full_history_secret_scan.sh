@@ -40,7 +40,7 @@ except OSError:
 
 counts = []
 for line in lines:
-    match = re.fullmatch(r"\\s*INF\\s+([0-9]+)\\s+commits scanned\\.\\s*", line)
+    match = re.fullmatch(r"\s*INF\s+([0-9]+)\s+commits scanned\.\s*", line)
     if match is not None:
         counts.append(int(match.group(1)))
 

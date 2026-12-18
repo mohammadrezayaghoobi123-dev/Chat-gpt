@@ -137,7 +137,7 @@ esac
     def assert_baseline_findings_fail_closed(self, script=SCRIPT):
         result = self.run_orchestrator(BASELINE_STATUS=2)
         self.assertEqual(result.returncode, 2, result.stderr)
-        self.assertEqual(self.calls(), ["gitleaks-baseline", "scan-count-validator"])
+        self.assertEqual(self.calls(), ["gitleaks-baseline"])
         self.assert_temp_workspace_cleaned()
 
     def test_baseline_findings_stop_before_any_downstream_action(self):
@@ -185,7 +185,7 @@ esac
             "NEVER_PRINT_COMMIT_MESSAGE_SENTINEL",
         ):
             self.assertNotIn(sentinel, result.stdout + result.stderr)
-        self.assertEqual(self.calls(), ["gitleaks-baseline", "scan-count-validator"])
+        self.assertEqual(self.calls(), ["gitleaks-baseline"])
         self.assert_temp_workspace_cleaned()
 
     def test_baseline_failure_writes_only_redacted_machine_readable_diagnostics(self):
@@ -238,7 +238,7 @@ esac
         ):
             self.assertNotIn(forbidden, serialized)
         diagnostics_path.unlink()
-        self.assertEqual(self.calls(), ["gitleaks-baseline", "scan-count-validator"])
+        self.assertEqual(self.calls(), ["gitleaks-baseline"])
         self.assert_temp_workspace_cleaned()
 
     def test_zero_commits_scanned_is_not_a_clean_baseline(self):
@@ -281,7 +281,7 @@ esac
                 self.log.unlink(missing_ok=True)
                 result = self.run_orchestrator(BASELINE_STATUS=status)
                 self.assertEqual(result.returncode, status, result.stderr)
-                self.assertEqual(self.calls(), ["gitleaks-baseline", "scan-count-validator"])
+                self.assertEqual(self.calls(), ["gitleaks-baseline"])
                 self.assert_temp_workspace_cleaned()
 
     def test_missing_or_empty_baseline_report_stops_before_downstream_action(self):

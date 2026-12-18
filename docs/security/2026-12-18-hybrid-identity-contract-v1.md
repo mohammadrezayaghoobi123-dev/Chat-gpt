@@ -222,6 +222,102 @@ Tests MUST assert both the response and absence of unauthorized side effects.
 
 Any compatibility exception MUST have an owner, expiry date, exact scope, audit marker, and negative test.
 
+## 14. H2 — Tenant / Project Authorization Policy Model
+
+**Status:** Normative policy contract proposal; membership authority and role assignments remain unselected. This section defines the enforcement interface and deny rules, not a production permission grant.
+
+### 14.1 Authority and provenance
+
+1. The Policy Decision Point (PDP) MUST consume a verified identity context produced by the trusted token verifier. It MUST NOT reconstruct identity from request JSON, query parameters, arbitrary headers, MCP tool arguments, or source.user_id.
+2. Tenant/project membership MUST be resolved through a pluggable authoritative membership interface. The source of truth remains an explicit open decision; until configured and verified, tenant-scoped access is denied.
+3. A request may name a requested tenant/project as a selector, but that selector is untrusted input. The PDP MUST prove the subject's membership and the service's delegated permission for that exact scope before returning ALLOW.
+4. A resource MUST derive effective tenant/project from the verified authorization decision, not copy it from caller payload. Conflicting caller-supplied scope MUST be rejected or ignored with an audit event; it MUST never widen access.
+5. source.user_id remains non-authoritative metadata. New writes SHOULD persist separate server-derived created_by_subject and created_by_subject_type fields; legacy values MUST NOT be backfilled into authenticated identity fields.
+
+### 14.2 Canonical policy input and decision
+
+The PDP input MUST contain:
+- Verified subject identifier and type (actor or workload).
+- Verified acting Service Principal identifier.
+- Delegation-chain identifier and validated grant.
+- Effective tenant and project identifiers, each with provenance.
+- Resource type and stable resource identifier, when applicable.
+- Canonical action.
+- Target service audience and requested scope.
+- Authentication assurance / credential status.
+- Policy version, request time, and relevant resource state.
+
+The PDP returns exactly one of:
+- **ALLOW** — explicit matching policy and membership evidence exist.
+- **DENY** — an explicit policy prohibition or failed requirement exists.
+- **INDETERMINATE** — membership, policy, key status, resource ownership, or dependency evidence is unavailable or ambiguous.
+
+INDETERMINATE MUST be enforced as DENY. The decision record MUST include a stable decision ID, policy version, evaluated subject/service/scope, reason code, and timestamp. Error responses MUST NOT disclose whether a resource exists in another tenant.
+
+### 14.3 Minimum role/action matrix (proposed baseline)
+
+Roles are tenant/project-scoped grants, not global labels. These names define minimum capabilities for implementation and are not assertions that such roles currently exist.
+
+| Principal / grant | Read recent | Search | Read stats | Create entry | Delete own | Delete others | Cross-tenant admin |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Actor: Viewer | Allow | Allow | Allow (scoped) | Deny | Deny | Deny | Deny |
+| Actor: Contributor | Allow | Allow | Allow (scoped) | Allow | Allow | Deny | Deny |
+| Actor: Maintainer | Allow | Allow | Allow (scoped) | Allow | Allow | Allow (same scope) | Deny |
+| Workload: explicitly granted | By scope only | By scope only | By scope only | By scope only | By scope only | Deny by default | Deny |
+| Service Principal alone | Deny | Deny | Deny | Deny | Deny | Deny | Deny |
+| Break-glass administrator | Deny unless separately granted | Deny unless separately granted | Deny unless separately granted | Deny unless separately granted | Deny unless separately granted | Deny unless separately granted | Deny unless separately granted |
+
+A workload grant MUST name tenant/project, resource, action, purpose, audience, expiry, and issuer. It MUST NOT inherit a human Actor's role merely because it executes on that Actor's behalf. Delegated Actor requests require both the Actor's permission and the Service Principal's permission; effective permissions are their intersection.
+
+Cross-tenant administration is not implied by Maintainer or Service Principal status. It requires a separate high-assurance capability, explicit target scope, short expiry, reason/ticket reference, and immutable audit evidence. No such grant is currently configured.
+
+### 14.4 Backend route-to-policy mapping
+
+| Backend surface | Canonical action | Mandatory scope / ownership enforcement |
+|---|---|---|
+| POST /api/brain/entries | brain.entry.create | Bind tenant/project from verified context; derive creator subject server-side; reject scope mismatch |
+| GET /api/brain/recent | brain.entry.list | Filter rows and all pagination/count metadata by effective tenant/project |
+| GET /api/brain/search | brain.entry.search | Apply tenant/project predicate before ranking, result selection, and count aggregation |
+| GET /api/brain/stats | brain.stats.read | Aggregate only within effective tenant/project; no global totals for tenant-scoped callers |
+| DELETE /api/brain/entries/:id | brain.entry.delete | Mutation predicate MUST include resource ID and effective tenant/project; enforce own-vs-others role |
+| Legacy /memory/* | Explicit legacy action per operation | Deny tenant-scoped access until equivalent scope and ownership checks exist; no shared-token bypass |
+| GET /api/brain/health | system.health.read | Public health-only response; no tenant data, counts, credentials, or internal exception detail |
+
+Every list/search/stats endpoint MUST scope both primary data and secondary metadata (counts, facets, pagination totals, timing-derived existence signals where feasible). Delete of an out-of-scope identifier MUST produce the same externally observable not-found behavior as a nonexistent identifier.
+
+### 14.5 Resource-boundary invariants
+
+- Backend MUST independently verify audience, signature, expiry, issuer/key status, subject type, acting service, delegation, scope, and policy decision.
+- A Hub ALLOW decision is not a Backend authorization receipt. Backend MUST evaluate its own resource boundary.
+- Tenant/project predicates MUST be present in the database operation or enforced by a demonstrably equivalent database isolation mechanism. Application-side filtering after a global query is insufficient.
+- Create, update, delete, export, search, artifact fetch, and aggregate operations MUST share the same scope semantics.
+- Idempotency keys and durable receipts MUST be namespaced by effective tenant, project, action, and resource/service; a collision in another tenant MUST NOT disclose or replay its result.
+- Audit events MUST record requested scope separately from effective authorized scope, so attempted scope escalation remains visible.
+- Membership or grant revocation MUST have a documented freshness bound. If freshness cannot be established, high-risk writes and deletes fail closed.
+
+### 14.6 Migration and legacy-data rules
+
+1. No existing row may be assigned to a tenant by guessing from source.user_id, timestamps, caller metadata, or current shared-token possession.
+2. Rows with unknown ownership remain quarantined / inaccessible to tenant-scoped APIs until a separately evidenced ownership reconciliation is approved.
+3. Migration MUST define deterministic mapping, duplicate/orphan handling, indexes, constraints, backup, rollback, and a no-cross-tenant regression suite before execution.
+4. During migration, old global endpoints MUST be disabled or isolated from tenant-scoped traffic. There MUST NOT be a compatibility fallback that returns unscoped rows when tenant context is missing.
+5. Rollback MUST NOT restore globally readable endpoints or discard ownership/audit evidence.
+
+### 14.7 H2 acceptance tests
+
+H2 is not complete until automated tests demonstrate:
+- Actor A cannot list, search, count, read stats for, or delete Tenant B data by changing body, header, query, path ID, or MCP arguments.
+- A Contributor cannot delete another Actor's row; a Maintainer can only do so within the same authorized tenant/project.
+- Workload without an explicit scoped grant is denied; workload cannot claim an Actor subject or inherit Actor roles.
+- Service Principal without a valid Actor delegation or explicit workload grant cannot access Brain data.
+- Search ranking, count, pagination, stats, and error behavior do not leak cross-tenant existence or metadata.
+- Legacy /memory/* cannot bypass the canonical policy.
+- Unknown membership, stale/revoked grant, PDP outage, ambiguous project, invalid audience, or missing tenant all fail closed with no side effect.
+- Same idempotency key across two tenants yields isolated receipts and no cross-tenant response replay.
+- Every denial and consequential allow has an audit record with decision ID and policy version, without secrets.
+
+**H2 status at this revision:** Specified at contract level; implementation, authoritative membership source, role assignment, migration, adversarial test execution, and runtime isolation evidence remain **UNKNOWN / NOT IMPLEMENTED**.
+
 ## 14. Acceptance gates
 
 - **H0 — Trust Model:** two independent identity authorities and threat boundaries approved.

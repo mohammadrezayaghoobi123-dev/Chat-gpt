@@ -155,9 +155,16 @@ export function createOidcBearerAuthenticator({
       if (!claims || typeof claims !== "object" || Array.isArray(claims)) fail();
 
       const nowSeconds = Math.floor(clock() / 1000);
+      const audienceMatches =
+        claims.aud === audience ||
+        (Array.isArray(claims.aud) && claims.aud.length > 0 && claims.aud.includes(audience));
+      const multipleAudiences = Array.isArray(claims.aud) && claims.aud.length > 1;
       if (
+        !Number.isFinite(nowSeconds) ||
         claims.iss !== issuer ||
-        !(claims.aud === audience || (Array.isArray(claims.aud) && claims.aud.includes(audience))) ||
+        !audienceMatches ||
+        (multipleAudiences && claims.azp !== audience) ||
+        (claims.azp !== undefined && claims.azp !== audience) ||
         typeof claims.sub !== "string" || !claims.sub ||
         claims.sub.length > 256 || claims.sub.trim() !== claims.sub ||
         !Number.isFinite(claims.iat) ||
@@ -200,7 +207,8 @@ export function createOidcBearerAuthenticator({
         key.kid === header.kid && key.kty === "RSA" &&
         (key.use === undefined || key.use === "sig") &&
         (key.alg === undefined || key.alg === "RS256") &&
-        (key.key_ops === undefined || (Array.isArray(key.key_ops) && key.key_ops.includes("verify"))),
+        (key.key_ops === undefined || (Array.isArray(key.key_ops) && key.key_ops.includes("verify"))) &&
+        !["d", "p", "q", "dp", "dq", "qi", "oth"].some(field => Object.hasOwn(key, field)),
       );
       if (candidates.length !== 1) fail();
 

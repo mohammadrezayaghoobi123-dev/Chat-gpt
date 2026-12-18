@@ -297,6 +297,7 @@ test("cancels an oversized JWKS response stream before buffering it completely",
   let reads = 0;
   const oversizedResponse = {
     status: 200,
+    headers: new Headers({ "content-type": "application/json" }),
     body: {
       getReader() {
         return {

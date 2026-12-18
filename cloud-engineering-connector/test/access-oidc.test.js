@@ -171,3 +171,40 @@ test("rejects a signature that does not match the issuer's JWKS key", async () =
     /OIDC token rejected/,
   );
 });
+
+test("rejects multiple audiences when the authorized-party claim is absent", async () => {
+  const value = await fixture({ claims: { aud: [AUDIENCE, "another-resource"] } });
+  await assert.rejects(verifyAccessIdToken(value.options), /OIDC token rejected/);
+});
+
+test("accepts multiple audiences only when azp identifies this client", async () => {
+  const value = await fixture({ claims: { aud: [AUDIENCE, "another-resource"], azp: AUDIENCE } });
+  const identity = await verifyAccessIdToken(value.options);
+  assert.equal(identity.subject, "access-subject-001");
+});
+
+test("cancels an oversized JWKS response stream before buffering it completely", async () => {
+  const value = await fixture();
+  let cancelled = false;
+  let reads = 0;
+  const oversizedResponse = {
+    status: 200,
+    body: {
+      getReader() {
+        return {
+          async read() {
+            reads += 1;
+            return { done: false, value: new Uint8Array(40_000) };
+          },
+          async cancel() { cancelled = true; },
+        };
+      },
+    },
+  };
+  await assert.rejects(
+    verifyAccessIdToken({ ...value.options, fetcher: async () => oversizedResponse }),
+    /OIDC token rejected/,
+  );
+  assert.equal(cancelled, true);
+  assert.equal(reads, 2);
+});

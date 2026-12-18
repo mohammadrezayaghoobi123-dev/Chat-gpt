@@ -7,6 +7,7 @@ const ISSUER = "https://team.cloudflareaccess.com/cdn-cgi/access/sso/oidc/client
 const AUDIENCE = "client-123";
 const NONCE = "nonce-value-that-is-long-enough-for-a-test";
 const NOW = 1_800_000_000_000;
+let fixtureSequence = 0;
 
 function base64url(bytes) {
   return Buffer.from(bytes).toString("base64url");
@@ -45,7 +46,7 @@ async function fixture(overrides = {}) {
     new TextEncoder().encode(signingInput),
   );
   const token = signingInput + "." + base64url(signature);
-  const jwksUri = "https://team.cloudflareaccess.com/test-jwks/" + Math.random().toString(36).slice(2);
+  const jwksUri = "https://team.cloudflareaccess.com/test-jwks/" + (++fixtureSequence);
   const fetcher = async (url) => {
     assert.equal(url, jwksUri);
     return Response.json({ keys: overrides.jwks || [jwk] });

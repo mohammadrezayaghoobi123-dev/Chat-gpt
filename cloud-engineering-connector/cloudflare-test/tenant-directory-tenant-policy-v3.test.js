@@ -120,4 +120,17 @@ describe("Tenant Directory tenant-level policy v3", () => {
     const ping = await runInDurableObject(stub, instance => instance.ping());
     expect(ping).toEqual({ ok: true, schemaVersion: 3 });
   });
+  it("creates a tenant-bound admin assertion for tenant policy provisioning", async () => {
+    const tenantId = "tenant-v3-provisioning-assertion";
+    const keySet = JSON.stringify({ test: "c".repeat(64) });
+    const now = 1_800_100_300_000;
+    const target = {
+      principalId: "principal-v3-assertion", action: "project.create",
+      resourceDigest: "c".repeat(64), effect: "allow",
+      policyVersion: "tenant-policy-v1", status: "active", expectedVersion: 0,
+    };
+    const assertion = await adminAssertion(keySet, "upsertTenantPolicy", tenantId, now, target);
+    expect(assertion).toMatch(/^v1\.test\./);
+  });
+
 });

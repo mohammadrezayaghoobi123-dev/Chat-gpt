@@ -72,7 +72,7 @@ test("a thrown fetch error is redacted and a null JSON body does not leak intern
   const original = globalThis.fetch;
   const run = async (impl) => { globalThis.fetch = impl; try {
     const r = await worker.fetch(new Request("https://example.test/mcp", { method: "POST", headers,
-      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "project_inspect", arguments: { owner: OWNER, repo: REPO } } }) }),
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "project_inspect", arguments: { owner: OWNER, repo: REPO, tenant_id: "tenant-test", project_id: "project-test" } } }) }),
       { MCP_AUTH_TOKEN: MCP, GITHUB_TOKEN: GH, TENANT_DIRECTORY, MCP_RATE_LIMITER: { limit: async () => ({ success: true }) } });
     return await r.text(); } finally { globalThis.fetch = original; } };
   const thrown = await run(async () => { throw new TypeError("fetch failed token=" + GH + " " + MCP); });

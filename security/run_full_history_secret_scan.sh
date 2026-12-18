@@ -5,6 +5,7 @@ umask 077
 GITLEAKS_BIN="${GITLEAKS_BIN:-/tmp/gitleaks-8.30.1/gitleaks}"
 PYTHON_BIN="${PYTHON_BIN:-python3}"
 VALIDATOR_SCRIPT="${VALIDATOR_SCRIPT:-security/validate_gitleaks_allowlists.py}"
+COMMIT_INVENTORY_SCRIPT="${COMMIT_INVENTORY_SCRIPT:-security/count_git_addition_commits.py}"
 TEMP_ROOT="${TMPDIR:-${RUNNER_TEMP:-/tmp}}"
 workspace="$(mktemp -d "${TEMP_ROOT%/}/gitleaks-history.XXXXXXXX")"
 full_report="$workspace/full-history-redacted.json"
@@ -25,7 +26,10 @@ fi
 # require exactly one positive scan-count record. Keep the raw diagnostic stream
 # inside the private temporary workspace and never echo or upload it.
 if [ "$baseline_status" -eq 0 ]; then
-  "$PYTHON_BIN" - "$baseline_log" <<'PY'
+  coverage_inventory="$workspace/git-addition-inventory.json"
+  "$PYTHON_BIN" "$COMMIT_INVENTORY_SCRIPT" --output "$coverage_inventory"
+  "$PYTHON_BIN" - "$baseline_log" "$coverage_inventory" <<'PY'
+import json
 import pathlib
 import re
 import sys
@@ -34,7 +38,8 @@ try:
     lines = pathlib.Path(sys.argv[1]).read_text(
         encoding="utf-8", errors="replace"
     ).splitlines()
-except OSError:
+    inventory = json.loads(pathlib.Path(sys.argv[2]).read_text(encoding="utf-8"))
+except (OSError, UnicodeDecodeError, json.JSONDecodeError):
     print("GITLEAKS_SCAN_COVERAGE_INVALID", file=sys.stderr)
     raise SystemExit(1)
 
@@ -44,9 +49,24 @@ for line in lines:
     if match is not None:
         counts.append(int(match.group(1)))
 
-if len(counts) != 1 or counts[0] <= 0:
+expected = inventory.get("eligible_addition_commit_count") if isinstance(inventory, dict) else None
+if (
+    len(counts) != 1
+    or counts[0] <= 0
+    or type(expected) is not int
+    or expected <= 0
+):
     print("GITLEAKS_SCAN_COVERAGE_INVALID", file=sys.stderr)
     raise SystemExit(1)
+
+if counts[0] != expected:
+    print(
+        f"GITLEAKS_SCAN_COVERAGE_MISMATCH expected={expected} observed={counts[0]}",
+        file=sys.stderr,
+    )
+    raise SystemExit(1)
+
+print(f"GITLEAKS_SCAN_COVERAGE_PARITY commits={expected}")
 PY
 fi
 

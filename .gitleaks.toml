@@ -326,7 +326,7 @@ regexes = ["^\\s*\\[r'\\^\\\\s\\*GENERIC_API_KEY_RULE_REGEX_SHA256 = \"7495022a3
 description = "Historical scanner regex-digest assertion line 315 (a0eacc02)."
 targetRules = ["generic-api-key"]
 condition = "AND"
-commits = ["a0eacc025682d4c2e7604093a8490e4d2cede46c0"]
+commits = ["a0eacc025682d4f5dc174a8f1344e3bb67974d23"]
 paths = ["^security/tests/test_full_history_scan_orchestration\\.py$"]
 regexTarget = "line"
 regexes = ["^\\s*\\[r'\\^\\\\\\\\s\\*GENERIC_API_KEY_RULE_REGEX_SHA256 = \"7495022a38032a23021a467d3489c2092ffc4d38de187712c81413ef3cdbf7fa\"    unittest\\.main\\(\\)$"]

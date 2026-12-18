@@ -55,8 +55,9 @@ EXPECTED_LINE_EXCEPTIONS = {
     "Historical regex-fingerprint metadata line 315 (8d00c96d).": ("8d00c96d0817be5aa6437be9cf10cc05c7314575", "security/tests/test_full_history_scan_orchestration.py", 315),
     "Historical regex-fingerprint metadata line 315 (a0eacc02).": ("a0eacc025682d4f5dc174a8f1344e3bb67974d23", "security/tests/test_full_history_scan_orchestration.py", 315),
     "Historical regex-fingerprint metadata line 458 (6cb32e78).": ("6cb32e784ead2c2e7604093a8490e4d2cede46c0", "security/validate_gitleaks_allowlists.py", 458),
+    "Public Git commit SHA in historical OIDC execution-ledger evidence line 155 (1614dc26).": ("1614dc26851bcf39385309d4883f990a44d75fcd", "docs/security/2026-12-18-worker-access-oidc-integration-execution-ledger.md", 155),
 }
-EXPECTED_ALLOWLIST_COUNT = 48
+EXPECTED_ALLOWLIST_COUNT = 49
 TRUSTED_BASELINE_COMMIT = "919b19ca3d3887352cdef06b03c668ead04fbce7"
 
 

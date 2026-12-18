@@ -8,15 +8,46 @@ VALIDATOR_SCRIPT="${VALIDATOR_SCRIPT:-security/validate_gitleaks_allowlists.py}"
 TEMP_ROOT="${TMPDIR:-${RUNNER_TEMP:-/tmp}}"
 workspace="$(mktemp -d "${TEMP_ROOT%/}/gitleaks-history.XXXXXXXX")"
 full_report="$workspace/full-history-redacted.json"
+baseline_log="$workspace/gitleaks-baseline.log"
 # The previous one-scan/13-line diagnostic is not the reviewed 16-scan
 # legacy allowlist matrix and must not be reported as a necessity proof.
 trap 'rm -rf "$workspace"' EXIT
 
 if "$GITLEAKS_BIN" git --config .gitleaks.toml --redact --exit-code 2 \
-  --report-format json --report-path "$full_report" --log-opts="--all" .; then
+  --report-format json --report-path "$full_report" --log-opts="--all" . >"$baseline_log" 2>&1; then
   baseline_status=0
 else
   baseline_status=$?
+fi
+
+# Gitleaks v8.30.1 can report "no leaks found" and exit 0 after its internal
+# git-log stream aborts before scanning any commits. Never trust exit 0 alone:
+# require exactly one positive scan-count record. Keep the raw diagnostic stream
+# inside the private temporary workspace and never echo or upload it.
+if [ "$baseline_status" -eq 0 ]; then
+  "$PYTHON_BIN" - "$baseline_log" <<'PY'
+import pathlib
+import re
+import sys
+
+try:
+    lines = pathlib.Path(sys.argv[1]).read_text(
+        encoding="utf-8", errors="replace"
+    ).splitlines()
+except OSError:
+    print("GITLEAKS_SCAN_COVERAGE_INVALID", file=sys.stderr)
+    raise SystemExit(1)
+
+counts = []
+for line in lines:
+    match = re.fullmatch(r"\\s*INF\\s+([0-9]+)\\s+commits scanned\\.\\s*", line)
+    if match is not None:
+        counts.append(int(match.group(1)))
+
+if len(counts) != 1 or counts[0] <= 0:
+    print("GITLEAKS_SCAN_COVERAGE_INVALID", file=sys.stderr)
+    raise SystemExit(1)
+PY
 fi
 
 # Baseline findings and operational errors are both hard stops.

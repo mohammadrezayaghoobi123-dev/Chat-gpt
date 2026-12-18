@@ -1,7 +1,7 @@
 # BrainEntry API v1 — Hub/Backend Contract Reconciliation
 
 - **Date:** 2026-12-18
-- **Status:** Proposed canonical contract; implementation NOT PRESENT / NOT VERIFIED
+- **Status:** Candidate implementation verified on exact PR branches; not merged or deployed
 - **Evidence parent:** PR #731 cross-repository source audit
 - **Source snapshots inspected:** Hub BrainClient blob `5bb61995950aeb061ec6afc0939ed8d0dec663b6`; Hub types blob `49605a09d0fc4c085e5a4d743c26d94748a5ce20`; Backend runtime blob `a71179201b7f37dc997f26fd5522e0dcdf378f95`; Backend schema blob `5986259ca4c9078406868814a381504b4fc96fa2`.
 - **Scope:** API shape and compatibility boundary only.
@@ -207,3 +207,48 @@ For each operation, run Hub consumer tests against the actual Backend provider i
 **Source compatibility today: FAIL. Proposed v1 contract: DOCUMENTED. Provider implementation: NOT IMPLEMENTED. Hub migration: NOT IMPLEMENTED. Consumer/provider tests: NOT RUN. Runtime/staging: UNKNOWN. Tenant isolation: NOT ESTABLISHED.**
 
 No code, database schema, credentials, source-repository content, Cloudflare resources, deployment, merge, or production state was changed by this specification.
+
+
+## 11. Candidate implementation reconciliation — 2026-12-18 (supersedes earlier implementation status)
+
+The source snapshots in §§2 and 10 are historical baseline evidence. A subsequent additive implementation now exists on two exact, open Draft PR branches:
+
+- Canonical Backend: personal fork PR #2, head 6b565a24b3c6a4492b1bc7010b78b18c64d51171, stacked on Backend auth-boundary PR #1.
+- MCP Hub: personal fork PR #81, head 1bc4c0460bef855fe7ed2720cca2adb2047d88dd, stacked on mandatory-Bearer PR #79.
+- Canonical Backend integration is pinned by immutable SHA 6b565a24b3c6a4492b1bc7010b78b18c64d51171; the workflow does not follow a mutable branch.
+
+### 11.1 Ratified contract shape for this candidate
+
+- Preserve the Hub's existing unversioned route paths under /api/brain/*; contract version is 1.2.0. Do not introduce the previously proposed /api/brain/v1 path without a separate consumer migration.
+- Preserve legacy Backend /api/memory/* routes additively.
+- BrainEntry persists id, type, content, summary, tags, source, timestamp and metadata.
+- Receiver-side idempotency is durable and atomic. Scope is (orgId, projectId, operation, idempotencyKey); identical requests replay the original response, while key reuse with a different request returns 409.
+- Keyword is the only implemented search mode. Exact type filtering and AND semantics for multiple tags are enforced. Semantic/hybrid return 501 UNSUPPORTED_SEARCH_MODE; the Hub preserves this stable Backend code in details.backendCode and never silently falls back.
+- Stats expose nullable lastUpdated and a measured main-database-plus-WAL physical footprint.
+- Delete is soft-only; tombstone and audit insertion are one transaction. Audit UPDATE/DELETE are rejected at the SQLite trigger boundary.
+- HTTP authorization uses a required Bearer credential and one server-configured service principal per Backend process. Tenant/project scope is server-owned and fixed for that process.
+
+### 11.2 Exact verification evidence
+
+Backend PR #2 head 6b565a24b3c6a4492b1bc7010b78b18c64d51171:
+- Local Node 22.14.0: 33/33 tests passed.
+- npm audit --audit-level=moderate: 0 vulnerabilities.
+- GitHub Actions The-Brain CI run 50371110073: SUCCESS on Node 22 and 24, including build, all tests and dependency audit.
+- Backend hostile-review findings on repeated query parameters and internal SQLite error-code disclosure were fixed; regression tests were added and both review threads are resolved.
+
+Hub PR #81 head 1bc4c0460bef855fe7ed2720cca2adb2047d88dd:
+- Hub CI run 50371301406: SUCCESS on Node 22.14, 24 and 26, including typecheck, unit tests, native SQLite smoke, build and moderate-plus dependency audit.
+- Exact-pair canonical integration run 50371301380: SUCCESS. The workflow checked out the exact Backend SHA above, installed locked dependencies, built both projects and ran the real compiled Hub BrainClient against an isolated provisioned Backend.
+- All five Gitar review threads on PR #81 are resolved.
+
+### 11.3 What this does not establish
+
+- These are personal-fork feature branches, not merged canonical default-branch releases.
+- No live deployment, production secret provisioning, production database migration or cloud binding change occurred.
+- The service principal is fixed per process; this is not human Actor authentication, dynamic multi-tenant federation, or TenantDirectory-backed authorization.
+- Auto-Memory passive capture remains unestablished and is outside these two PRs.
+- Semantic/hybrid retrieval remains unsupported.
+
+### 11.4 Current disposition
+
+For the exact candidate pair, API route/payload compatibility and isolated consumer/provider integration are VERIFIED. Production/runtime deployment remains UNKNOWN. Full Actor/Workload identity, dynamic tenant authorization, TenantDirectory integration and Auto-Memory wiring remain NOT ESTABLISHED. The two PRs remain OPEN / DRAFT / UNMERGED.

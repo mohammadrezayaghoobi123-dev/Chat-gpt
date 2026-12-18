@@ -1,5 +1,6 @@
 import { getOAuthApi } from "@cloudflare/workers-oauth-provider";
 import { verifyAccessIdToken } from "./access-oidc.js";
+import { deriveOidcIdentityIds } from "./tenant-context.js";
 
 const CALLBACK_PATH = "/oauth/access/callback";
 const MAX_FORM_BYTES = 8_192;
@@ -228,11 +229,6 @@ async function exchangeAuthorizationCode(config, code, codeVerifier) {
   return tokenResponse.id_token;
 }
 
-async function stableIdentityDigest(issuer, subject) {
-  const source = JSON.stringify(["oidc:v1", issuer, subject]);
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(source));
-  return Array.from(new Uint8Array(digest), value => value.toString(16).padStart(2, "0")).join("");
-}
 
 function validTransactionData(value) {
   return value &&
@@ -324,13 +320,16 @@ async function callbackGet(request, env, api, config) {
       nonce: resumed.data.nonce,
       jwksUri: config.jwksUri,
     });
-    const digest = await stableIdentityDigest(identity.issuer, identity.subject);
-    const userId = "oidc-v1-" + digest;
+    const identityIds = await deriveOidcIdentityIds({
+      issuer: identity.issuer,
+      subject: identity.subject,
+    });
+    const userId = identityIds.oauthUserId;
     const props = {
       identityVersion: 1,
       issuer: identity.issuer,
       subject: identity.subject,
-      principalId: "oidc:v1:" + digest,
+      principalId: identityIds.principalId,
       ...(identity.email ? { email: identity.email } : {}),
       ...(typeof identity.emailVerified === "boolean" ? { emailVerified: identity.emailVerified } : {}),
     };

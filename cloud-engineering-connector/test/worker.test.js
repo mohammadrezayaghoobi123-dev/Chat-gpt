@@ -1017,6 +1017,18 @@ test("public and authentication-failure requests use independent key spaces",asy
  assert.deepEqual(keys,["auth-failure:203.0.113.10","public-mcp:203.0.113.10"]);
 });
 
+test("public read-only mode does not downgrade an invalid Authorization header when no shared token is configured",async()=>{
+ let key;
+ const response=await worker.fetch(requestWithAuthorization("Bearer invalid"),{
+  PUBLIC_READ_ONLY:"true",
+  MCP_RATE_LIMITER:{limit:async({key:rateKey})=>{key=rateKey;return{success:true}}}
+ });
+ assert.equal(key,"auth-failure:203.0.113.10");
+ assert.equal(response.status,401);
+ assert.equal(response.headers.get("www-authenticate"),"Bearer");
+ assert.deepEqual(await response.json(),{error:"unauthorized"});
+});
+
 
 test("health endpoint does not disclose whether credentials are configured",async()=>{
  const response=await worker.fetch(req("/healthz"),{GITHUB_TOKEN:"configured",MCP_AUTH_TOKEN:"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"});

@@ -67,6 +67,10 @@ describe("OrchestratorLedger validation request idempotency schema v33", () => {
     const ledger = ledgerFor("validation-request-idempotency-schema-v33");
     await runInDurableObject(ledger, async instance => {
       const sql = instance.ctx.storage.sql;
+      expect(sql.exec(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?",
+        "orchestrator_validation_request_idempotency",
+      ).toArray()).toHaveLength(1);
       const columns = new Set(
         sql.exec("PRAGMA table_info(orchestrator_validation_request_idempotency)")
           .toArray().map(row => row.name),
@@ -91,6 +95,10 @@ describe("OrchestratorLedger validation request idempotency schema v33", () => {
     const ledger = ledgerFor("validation-request-idempotency-uniqueness-v33");
     await runInDurableObject(ledger, async instance => {
       const sql = instance.ctx.storage.sql;
+      expect(sql.exec(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?",
+        "orchestrator_validation_request_idempotency",
+      ).toArray()).toHaveLength(1);
       insertIdempotencyResult(sql);
       const stored = sql.exec(
         "SELECT principal_id, environment, operation, idempotency_key_sha256, receipt_jti, " +
@@ -120,18 +128,18 @@ describe("OrchestratorLedger validation request idempotency schema v33", () => {
         receipt_sha256: "d".repeat(64),
         outbox_event_id: "outbox-conflict",
         audit_event_id: "audit-conflict",
-      })).toThrow();
+      })).toThrow(/UNIQUE constraint failed/);
       expect(() => insertIdempotencyResult(sql, {
         tenant_id: "tenant-other",
         project_id: "project-other",
         result_snapshot_json: JSON.stringify({ status: "different" }),
-      })).toThrow();
+      })).toThrow(/UNIQUE constraint failed/);
 
       // A receipt JTI cannot be replayed under a different key or principal.
       expect(() => insertIdempotencyResult(sql, {
         principal_id: "other-validator",
         idempotency_key_sha256: "e".repeat(64),
-      })).toThrow();
+      })).toThrow(/UNIQUE constraint failed/);
 
       // The stored success snapshot and its audit/outbox references are immutable.
       expect(() => sql.exec(
@@ -139,11 +147,11 @@ describe("OrchestratorLedger validation request idempotency schema v33", () => {
           "SET result_snapshot_json = ? WHERE idempotency_key_sha256 = ?",
         JSON.stringify({ status: "rewritten" }),
         KEY_DIGEST,
-      )).toThrow();
+      )).toThrow(/immutable/i);
       expect(() => sql.exec(
         "DELETE FROM orchestrator_validation_request_idempotency WHERE idempotency_key_sha256 = ?",
         KEY_DIGEST,
-      )).toThrow();
+      )).toThrow(/immutable/i);
       expect(() => insertIdempotencyResult(sql, {
         idempotency_key_sha256: KEY_DIGEST,
         receipt_jti: "mbv-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
@@ -164,15 +172,19 @@ describe("OrchestratorLedger validation request idempotency schema v33", () => {
     const ledger = ledgerFor("validation-request-idempotency-checks-v33");
     await runInDurableObject(ledger, async instance => {
       const sql = instance.ctx.storage.sql;
+      expect(sql.exec(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?",
+        "orchestrator_validation_request_idempotency",
+      ).toArray()).toHaveLength(1);
       expect(() => insertIdempotencyResult(sql, {
         idempotency_key_sha256: "not-a-digest",
-      })).toThrow();
+      })).toThrow(/CHECK constraint failed/);
       expect(() => insertIdempotencyResult(sql, {
         result_snapshot_json: "",
-      })).toThrow();
+      })).toThrow(/CHECK constraint failed/);
       expect(() => insertIdempotencyResult(sql, {
         result_snapshot_sha256: "not-a-digest",
-      })).toThrow();
+      })).toThrow(/CHECK constraint failed/);
     });
   });
 });

@@ -14,10 +14,15 @@ from count_git_addition_commits import build_inventory
 GITLEAKS_BIN = os.environ.get("GITLEAKS_BIN", "/tmp/gitleaks-8.30.1/gitleaks")
 
 
-def run(command, *, cwd=None):
-    return subprocess.run(
+def run(command, *, cwd=None, expected=0):
+    result = subprocess.run(
         command, cwd=cwd, text=True, capture_output=True, check=False,
     )
+    if result.returncode != expected:
+        raise AssertionError(
+            f"command returned {result.returncode}, expected {expected}: {command!r}"
+        )
+    return result
 
 
 @unittest.skipUnless(pathlib.Path(GITLEAKS_BIN).is_file(), "pinned Gitleaks binary is unavailable")

@@ -99,18 +99,18 @@
 - Consumes: `OAuthProvider` configuration, exported `getOAuthApi(providerOptions, env)` helper from package v1.4.0, and `verifyAccessIdToken`.
 - Produces: application-owned authorization/callback handlers that complete OAuth authorization only after a verified Access identity.
 
-- [ ] Inspect the pinned v1.4.0 package contract and test harness before implementation. In this version, `OAuthProvider` exposes `fetch()`; interactive helpers are obtained with the exported `getOAuthApi(options, env)` function. Do not assume an instance method `provider.getOAuthApi()` or that `env.OAUTH_PROVIDER` is injected into the default authorization handler.
-- [ ] Add failing tests for `/authorize` parsing, exact redirect validation, explicit OAuth client consent, denial, browser-bound single-use `beginUpstream`/`finishUpstream` state, and absent OIDC configuration returning a no-store fail-closed response.
-- [ ] Run focused tests and confirm failures before implementation.
-- [ ] Build authorization URL using only configured Access authorization endpoint, client ID, exact callback URI, `response_type=code`, required OIDC scopes, cryptographically random nonce, and PKCE S256 challenge.
-- [ ] Use `beginConsent`/`approveConsent` (or `denyConsent`) for OAuth client consent; do not silently auto-approve client scopes.
-- [ ] Use `beginUpstream(authRequest, { data, headers })` and `finishUpstream(request)` for the Access state transaction; store nonce and PKCE verifier only in the library-managed transaction data, never in caller-visible state.
-- [ ] On callback, reject OAuth error, missing code, invalid/replayed state, cookie mismatch, and malformed transaction data before token exchange.
-- [ ] Exchange the authorization code using the configured token endpoint and the exact client-authentication method confirmed by the Access OIDC discovery/configuration; do not guess between `client_secret_basic` and `client_secret_post`. Require TLS and `redirect: "error"`.
-- [ ] Verify the returned ID token with the configured exact issuer, audience, nonce, and JWKS URI; reject missing or invalid ID token.
-- [ ] Derive OAuth `userId` as a colon-free stable encoding of the verified `issuer + subject` (the provider v1.4.0 rejects colons in user IDs). Store verified issuer+subject and optional email as encrypted OAuth `props`.
-- [ ] Call `completeAuthorization` only after verification; set userId, props, metadata, and approved scopes from the validated transaction, never from callback parameters.
-- [ ] Run focused tests and then `npm test`; commit this OAuth transaction layer separately.
+- [x] Inspect the pinned v1.4.0 package contract and test harness before implementation. The package exposes both exported `getOAuthApi(options, env)` and an instance `OAuthProvider.getOAuthApi(env)` method; this implementation deliberately uses the exported helper with the exact provider options. No `env.OAUTH_PROVIDER` injection is assumed.
+- [x] Add failing tests for `/authorize` parsing, exact redirect validation, explicit OAuth client consent, denial, browser-bound single-use `beginUpstream`/`finishUpstream` state, and absent OIDC configuration returning a no-store fail-closed response.
+- [x] Run the Node CI suite before the Access handler existed; the consent/callback route tests failed on the unavailable authorization handler (CI run 50381273536).
+- [x] Build authorization URL using only configured Access authorization endpoint, client ID, exact callback URI, `response_type=code`, `openid email` scopes, cryptographically random nonce, and PKCE S256 challenge.
+- [x] Use `beginConsent`/`approveConsent` and `denyConsent` for explicit OAuth client consent; no silent auto-approval.
+- [x] Use `beginUpstream(authRequest, { data, headers })` and `finishUpstream(request)` for the Access state transaction; nonce and PKCE verifier are stored only in the library-managed encrypted transaction data.
+- [x] On callback, reject OAuth error, missing code, invalid/replayed state, cookie mismatch, and malformed transaction data before token exchange.
+- [x] Exchange the authorization code using the configured token endpoint and an explicitly required `ACCESS_OIDC_TOKEN_AUTH_METHOD` (`client_secret_basic` or `client_secret_post`); no default or guess is made. Require TLS and `redirect: "error"`. The actual deployed method remains unverified until Access configuration is supplied.
+- [x] Verify the returned ID token with the configured exact issuer, audience, nonce, and JWKS URI; reject missing or invalid ID token.
+- [x] Derive OAuth `userId` as `oidc-v1-` plus the stable digest of verified `issuer + subject` (colon-free). Store verified issuer+subject and optional email as encrypted OAuth `props`.
+- [x] Call `completeAuthorization` only after verification; userId, props, metadata, and approved scopes come from the validated transaction, never from callback parameters.
+- [x] Run full `npm test`; exact-head CI 50382291526 passed 258/258 Node tests, Workers/Vitest, npm audit, syntax checks, and both Wrangler dry-runs. Staging smoke remained skipped.
 
 ### Task 5: Wire the single Worker while keeping Actor and Service Principal paths separate
 

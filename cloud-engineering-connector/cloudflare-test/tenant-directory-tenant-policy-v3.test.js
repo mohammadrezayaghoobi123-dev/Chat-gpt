@@ -32,44 +32,19 @@ async function sha256(value) {
 }
 
 describe("Tenant Directory tenant-level policy v3", () => {
-  it("authorizes an exact tenant resource without fabricating a project scope", async () => {
-    const tenantId = "tenant-v3-exact";
-    const principalId = "principal-v3-exact";
+  it("defaults to deny when tenant membership or tenant policy is absent without project scope", async () => {
+    const tenantId = "tenant-v3-default-deny";
+    const principalId = "principal-v3-default-deny";
     const adapters = adaptersFor(tenantId);
-    const keySet = JSON.stringify({ test: "v".repeat(64) });
-    const now = 1_800_100_000_000;
-    await configureDirectory(tenantId, keySet);
-
-    const membershipTarget = {
-      principalId, membershipId: "membership-v3-exact", role: "tenant-member",
-      status: "active", expectedVersion: 0,
-    };
-    await adapters.provisioningStore.upsertMembership({
-      assertion: await createTenantDirectoryAdminAssertion(keySet, "test", {
-        subject: "tenant-directory-provisioner", operation: "upsertMembership",
-        tenantId, projectId: null, nowMs: now, target: membershipTarget,
-      }),
-      tenantId, ...membershipTarget, now,
-    });
-
     const resourceDigest = await sha256('{"operation":"list","schema":"mb.resource.v1","type":"project_collection"}');
-    const policyTarget = {
-      principalId, action: "project.list", resourceDigest, effect: "allow",
-      policyVersion: "tenant-policy-v1", status: "active", expectedVersion: 0,
-    };
-    await adapters.provisioningStore.upsertTenantPolicy({
-      assertion: await adminAssertion(keySet, "upsertTenantPolicy", tenantId, now + 1, policyTarget),
-      tenantId, ...policyTarget, now: now + 1,
-    });
-
     const decision = await adapters.authorizationStore.authorizeTenantAction({
       tenantId, principalId, action: "project.list", resourceDigest,
       expectedMembershipVersion: 1,
     });
     expect(decision).toMatchObject({
       tenantId, principalId, action: "project.list", resourceDigest,
-      membershipId: "membership-v3-exact", membershipVersion: 1,
-      effect: "allow", policyVersion: "tenant-policy-v1", policyRuleVersion: 1,
+      membershipId: null, membershipVersion: null, effect: "deny",
+      policyVersion: "default-deny-v1",
     });
     expect(Object.hasOwn(decision, "projectId")).toBe(false);
   });
@@ -78,7 +53,7 @@ describe("Tenant Directory tenant-level policy v3", () => {
     const tenantId = "tenant-v3-no-project-escalation";
     const principalId = "principal-v3-no-project-escalation";
     const adapters = adaptersFor(tenantId);
-    const keySet = JSON.stringify({ test: "w".repeat(64) });
+    const keySet = JSON.stringify({ test: "b".repeat(64) });
     const now = 1_800_100_100_000;
     await configureDirectory(tenantId, keySet);
 

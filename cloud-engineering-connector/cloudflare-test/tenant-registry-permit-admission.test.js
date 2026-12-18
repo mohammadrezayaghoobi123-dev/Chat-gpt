@@ -504,6 +504,55 @@ describe("TenantRegistry permit admission fence", () => {
     });
   });
 
+  it("does not release the scope when the historical Directory reservation proof is unavailable", async () => {
+    const stub = env.TENANT_REGISTRY.get(env.TENANT_REGISTRY.idFromName("permit-reservation-proof-missing"));
+    await setupTenant(stub, "tenant-reservation-proof-missing");
+    const admission = await reserve(stub, {
+      tenantId: "tenant-reservation-proof-missing",
+      taskId: "task-reservation-proof-missing",
+      permitJti: "esp-reservation-proof-missing",
+    });
+    const receipt = await makeLedgerReceipt({
+      tenantId: "tenant-reservation-proof-missing",
+      taskId: "task-reservation-proof-missing",
+    });
+    await installLedgerReceipt(stub, receipt);
+    await installDirectoryOperationReceipt(stub, {
+      found: true,
+      valid: true,
+      terminal: true,
+      environment: "staging",
+      tenantId: "tenant-reservation-proof-missing",
+      operationId: admission.operationId,
+      requestDigest,
+      operationState: "COMPLETED",
+      outboxState: "ACKNOWLEDGED",
+      attemptNumber: 1,
+      eventId: "directory-terminal-without-reservation-proof",
+      eventRevision: 2,
+      sourceLedgerReceiptDigest: receipt.receiptDigest,
+    });
+
+    const result = await stub.resolvePermitAdmission({
+      tenantId: "tenant-reservation-proof-missing",
+      operationType: "execution_start",
+      schedulerNamespace: "scheduler-default",
+      scheduledWindow: "window-001",
+    });
+
+    expect(result).toMatchObject({
+      resolved: false,
+      replayed: false,
+      operatorHold: true,
+      reason: "DIRECTORY_RESERVATION_PROOF_UNAVAILABLE",
+    });
+    expect(await admissionCounts(stub, "tenant-reservation-proof-missing")).toMatchObject({
+      roots: 1,
+      locks: 1,
+      resolutionReceipts: 0,
+    });
+  });
+
   it("releases the operation scope only after a Directory terminal receipt bound to the Ledger completion", async () => {
     const stub = env.TENANT_REGISTRY.get(env.TENANT_REGISTRY.idFromName("permit-scope-release"));
     await setupTenant(stub, "tenant-permit-release");

@@ -12,8 +12,8 @@ const WRITE_BLOCKED_PATHS=[/(^|\/)(?:\.gitmodules|\.gitattributes|CODEOWNERS)$/i
 // Unauthenticated mode exposes static guidance only; repository-backed reads require authentication.
 const PUBLIC_READ_ONLY_TOOLS=new Set(["engineering_standards","architecture_review"]);
 const TOOLS = [
-{name:"project_inspect",description:"Inspect repository metadata, default branch, latest commit, and file tree. Read-only.",inputSchema:{type:"object",properties:{owner:{type:"string"},repo:{type:"string"},branch:{type:"string"}},required:["owner","repo"],additionalProperties:false}},
-{name:"read_project_file",description:"Read a text file from a GitHub repository at a ref. Read-only.",inputSchema:{type:"object",properties:{owner:{type:"string"},repo:{type:"string"},path:{type:"string"},ref:{type:"string"}},required:["owner","repo","path"],additionalProperties:false}},
+{name:"project_inspect",description:"Inspect repository metadata only after Tenant Directory membership and project.read authorization. Requires tenant_id and project_id.",inputSchema:{type:"object",properties:{owner:{type:"string"},repo:{type:"string"},tenant_id:{type:"string",minLength:1,maxLength:128},project_id:{type:"string",minLength:1,maxLength:128},branch:{type:"string"}},required:["owner","repo","tenant_id","project_id"],additionalProperties:false}},
+{name:"read_project_file",description:"Read a repository file only after Tenant Directory membership and project.read authorization. Requires tenant_id and project_id.",inputSchema:{type:"object",properties:{owner:{type:"string"},repo:{type:"string"},tenant_id:{type:"string",minLength:1,maxLength:128},project_id:{type:"string",minLength:1,maxLength:128},path:{type:"string"},ref:{type:"string"}},required:["owner","repo","tenant_id","project_id","path"],additionalProperties:false}},
 {name:"engineering_standards",description:"Return mandatory operating standards for rigorous, evidence-aware software engineering assistance.",inputSchema:{type:"object",properties:{},additionalProperties:false}},
 {name:"architecture_review",description:"Return a strict architecture and engineering review rubric separating facts, assumptions, risks, evidence gaps, and required verification.",inputSchema:{type:"object",properties:{project_goal:{type:"string"},constraints:{type:"array",items:{type:"string"}},architecture_summary:{type:"string"},proposed_change:{type:"string"}},required:["project_goal","proposed_change"],additionalProperties:false}},
 {name:"create_change_pr",description:"Create an assistant/* branch and open a draft pull request containing proposed file changes. Never writes to base branch or merges. Protected paths and oversized changes are rejected.",inputSchema:{type:"object",properties:{owner:{type:"string",minLength:1,maxLength:100},repo:{type:"string",minLength:1,maxLength:100},tenant_id:{type:"string",minLength:1,maxLength:128},project_id:{type:"string",minLength:1,maxLength:128},base_branch:{type:"string",minLength:1,maxLength:255},title:{type:"string",minLength:1,maxLength:200},summary:{type:"string",minLength:1,maxLength:8000},files:{type:"array",minItems:1,maxItems:MAX_FILES,items:{type:"object",properties:{path:{type:"string",minLength:1,maxLength:240},content:{type:"string"}},required:["path","content"],additionalProperties:false}}},required:["owner","repo","tenant_id","project_id","base_branch","title","summary","files"],additionalProperties:false}}
@@ -76,8 +76,58 @@ async function github(env,path,options={}){const {maxResponseBytes,...fetchOptio
 const ALLOWED_REPOSITORY="mohammadrezayaghoobi123-dev/Chat-gpt";
 function repoPath(owner,repo){if(!validSlug(owner)||!validSlug(repo))throw new Error("Invalid GitHub owner or repository name.");if((owner+"/"+repo).toLowerCase()!==ALLOWED_REPOSITORY.toLowerCase())throw new Error("Repository is not in the connector allowlist.");return"/repos/"+encodeURIComponent("mohammadrezayaghoobi123-dev")+"/"+encodeURIComponent("Chat-gpt")}
 function decodeBase64Utf8(value){const binary=atob(value.replace(/\n/g,""));return new TextDecoder("utf-8",{fatal:true}).decode(Uint8Array.from(binary,c=>c.charCodeAt(0)))}
-async function projectInspect(args,env){const base=repoPath(args.owner,args.repo);const repo=await github(env,base);const branch=args.branch||repo.default_branch;if(!validBranchName(branch))throw new Error("Invalid branch name.");const ref=await github(env,base+"/commits/"+encodeURIComponent(branch).replace(/%2F/g,"/"));const tree=await github(env,base+"/git/trees/"+encodeURIComponent(ref.commit.tree.sha)+"?recursive=1");const files=(tree.tree||[]).filter(x=>x.type==="blob");return{repository:repo.full_name,visibility:repo.private?"private":"public",default_branch:repo.default_branch,inspected_branch:branch,latest_commit:{sha:ref.sha,message:ref.commit.message,date:ref.commit.committer?.date},tree_truncated:Boolean(tree.truncated),files:files.slice(0,500).map(x=>({path:x.path,size:x.size})),file_count_returned:Math.min(500,files.length),note:"Repository metadata is observed data; architectural conclusions must be grounded in returned files and explicit assumptions."}}
-async function readProjectFile(args,env){const base=repoPath(args.owner,args.repo);validatePath(args.path);const ref=args.ref?"?ref="+encodeURIComponent(args.ref):"";const file=await github(env,base+"/contents/"+args.path.split("/").map(encodeURIComponent).join("/") + ref,{maxResponseBytes:150_000});if(Array.isArray(file)||file.type!=="file"||typeof file.content!=="string")throw new Error("Path is not a readable text file.");if(!Number.isSafeInteger(file.size)||file.size<0)throw new Error("File size metadata is invalid; refusing to read the file.");if(file.size>MAX_READ_FILE_BYTES)throw new Error("File exceeds the maximum readable size of "+MAX_READ_FILE_BYTES+" bytes.");const content=decodeBase64Utf8(file.content);const actualBytes=new TextEncoder().encode(content).byteLength;if(actualBytes>MAX_READ_FILE_BYTES)throw new Error("Decoded file exceeds the maximum readable size of "+MAX_READ_FILE_BYTES+" bytes.");if(actualBytes!==file.size)throw new Error("File size metadata does not match decoded content; refusing to return potentially inconsistent data.");return{repository:args.owner+"/"+args.repo,path:file.path,ref:args.ref||"default branch",size:actualBytes,content}}
+async function authorizeProjectRead(args,env,principal,resource){
+ if(!principal||principal.authenticated!==true)throw new Error("Repository reads require an authenticated principal.");
+ const directory=createTenantDirectoryAdapters(env.TENANT_DIRECTORY,args.tenant_id);
+ const tenantContext=await resolveTenantContext({
+  principal,
+  tenantSelector:args.tenant_id,
+  membershipStore:directory.membershipStore,
+ });
+ return authorizeProjectAction({
+  principal,
+  tenantContext,
+  projectSelector:args.project_id,
+  action:"project.read",
+  resource,
+  authorizationStore:directory.authorizationStore,
+ });
+}
+async function projectInspect(args,env,principal){
+ const base=repoPath(args.owner,args.repo);
+ if(args.branch&&!validBranchName(args.branch))throw new Error("Invalid branch name.");
+ const authorization=await authorizeProjectRead(args,env,principal,{
+  repository:args.owner+"/"+args.repo,
+  operation:"inspect",
+  branch:args.branch||null,
+ });
+ const repo=await github(env,base);
+ const branch=args.branch||repo.default_branch;
+ const ref=await github(env,base+"/commits/"+encodeURIComponent(branch).replace(/%2F/g,"/"));
+ const tree=await github(env,base+"/git/trees/"+encodeURIComponent(ref.commit.tree.sha)+"?recursive=1");
+ const files=(tree.tree||[]).filter(x=>x.type==="blob");
+ return{repository:repo.full_name,visibility:repo.private?"private":"public",default_branch:repo.default_branch,inspected_branch:branch,latest_commit:{sha:ref.sha,message:ref.commit.message,date:ref.commit.committer?.date},tree_truncated:Boolean(tree.truncated),files:files.slice(0,500).map(x=>({path:x.path,size:x.size})),file_count_returned:Math.min(500,files.length),authorization:{decision_id:authorization.decisionId,policy_version:authorization.policyVersion,policy_scope_epoch:authorization.policyScopeEpoch},note:"Repository metadata is observed data; architectural conclusions must be grounded in returned files and explicit assumptions."}
+}
+async function readProjectFile(args,env,principal){
+ const base=repoPath(args.owner,args.repo);
+ validatePath(args.path);
+ const authorization=await authorizeProjectRead(args,env,principal,{
+  repository:args.owner+"/"+args.repo,
+  operation:"read_file",
+  path:args.path,
+  ref:args.ref||null,
+ });
+ const ref=args.ref?"?ref="+encodeURIComponent(args.ref):"";
+ const file=await github(env,base+"/contents/"+args.path.split("/").map(encodeURIComponent).join("/") + ref,{maxResponseBytes:150_000});
+ if(Array.isArray(file)||file.type!=="file"||typeof file.content!=="string")throw new Error("Path is not a readable text file.");
+ if(!Number.isSafeInteger(file.size)||file.size<0)throw new Error("File size metadata is invalid; refusing to read the file.");
+ if(file.size>MAX_READ_FILE_BYTES)throw new Error("File exceeds the maximum readable size of "+MAX_READ_FILE_BYTES+" bytes.");
+ const content=decodeBase64Utf8(file.content);
+ const actualBytes=new TextEncoder().encode(content).byteLength;
+ if(actualBytes>MAX_READ_FILE_BYTES)throw new Error("Decoded file exceeds the maximum readable size of "+MAX_READ_FILE_BYTES+" bytes.");
+ if(actualBytes!==file.size)throw new Error("File size metadata does not match decoded content; refusing to return potentially inconsistent data.");
+ return{repository:args.owner+"/"+args.repo,path:file.path,ref:args.ref||"default branch",size:actualBytes,authorization:{decision_id:authorization.decisionId,policy_version:authorization.policyVersion,policy_scope_epoch:authorization.policyScopeEpoch},content};
+}
 function architectureReview(args){return{status:"review_framework_generated_not_independently_verified",project_goal:args.project_goal,proposed_change:args.proposed_change,supplied_architecture:args.architecture_summary||null,constraints:Array.isArray(args.constraints)?args.constraints:[],required_review:[{area:"Requirements",questions:["Are functional and non-functional requirements explicit?","What is out of scope?","What acceptance criteria make success testable?"]},{area:"Architecture",questions:["Are module boundaries and ownership explicit?","Are contracts, data flows, and failure modes defined?","Were simpler alternatives compared?"]},{area:"Correctness",questions:["What invariants must hold?","What edge cases and concurrency conditions exist?","What evidence supports key design claims?"]},{area:"Security and privacy",questions:["Are secrets excluded from code and logs?","Are permissions least-privilege?","Are untrusted inputs validated and external calls bounded?"]},{area:"Reliability and operations",questions:["What are timeout, retry, idempotency, and rollback behaviors?","What resource limits and observability signals exist?","What happens when dependencies fail?"]},{area:"Testing",questions:["Are unit, integration, regression, and negative tests defined?","Which tests were actually executed?","Are results and environment recorded?"]},{area:"Evidence quality",questions:["Separate observed facts from assumptions and hypotheses.","Use primary documentation or reproducible test results for material claims.","Record counter-evidence and unresolved questions."]}],mandatory_output_sections:["Decision and rationale","Known facts with sources","Assumptions","Options and trade-offs","Architecture and interfaces","Threats and failure modes","Test plan","Rollback plan","Open questions","Verification status"],rule:"Do not mark anything verified unless a cited source or an actually executed test supports it."}}
 async function sha256Hex(value) {
  const bytes=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(value));
@@ -210,7 +260,7 @@ function validateToolArguments(value,schema,path="$"){
  if(schema.type==="null")return value===null?null:path+" must be null.";
  return null;
 }
-async function callTool(name,args,env,principal){switch(name){case"project_inspect":return projectInspect(args,env);case"read_project_file":return readProjectFile(args,env);case"architecture_review":return architectureReview(args);case"engineering_standards":return engineeringStandards();case"create_change_pr":return createChangePr(args,env,principal);default:throw new Error("Unknown tool: "+name)}}
+async function callTool(name,args,env,principal){switch(name){case"project_inspect":return projectInspect(args,env,principal);case"read_project_file":return readProjectFile(args,env,principal);case"architecture_review":return architectureReview(args);case"engineering_standards":return engineeringStandards();case"create_change_pr":return createChangePr(args,env,principal);default:throw new Error("Unknown tool: "+name)}}
 async function enforceRateLimit(request,env,keyPrefix){const limiter=env.MCP_RATE_LIMITER;if(!limiter||typeof limiter.limit!=="function")return json({error:"rate_limiter_unavailable"},503);const clientIp=request.headers.get("cf-connecting-ip");const clientKey=clientIp&&clientIp.length<=128?rateLimitClientKey(clientIp):null;if(!clientKey)return json({error:"client_identity_unavailable"},503);let limitResult;try{limitResult=await limiter.limit({key:keyPrefix+clientKey})}catch{return json({error:"rate_limiter_unavailable"},503)}if(!limitResult||typeof limitResult.success!=="boolean")return json({error:"rate_limiter_unavailable"},503);if(limitResult.success===false)return json({error:"rate_limited"},429,{"retry-after":"60"});return null}
 const MAX_AUTHORIZATION_LENGTH=519;
 function constantTimeEqual(left,right){if(typeof left!=="string"||typeof right!=="string"||left.length>MAX_AUTHORIZATION_LENGTH||right.length>MAX_AUTHORIZATION_LENGTH)return false;let difference=left.length^right.length;for(let i=0;i<MAX_AUTHORIZATION_LENGTH;i++)difference|=(left.charCodeAt(i)||0)^(right.charCodeAt(i)||0);return difference===0}

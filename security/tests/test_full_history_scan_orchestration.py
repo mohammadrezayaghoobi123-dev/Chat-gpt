@@ -41,6 +41,9 @@ for argument in "$@"; do
   if [[ "$previous" == "--report-path" ]]; then report_path="$argument"; fi
   previous="$argument"
 done
+if [[ -n "${BASELINE_LOG_CONTENT:-}" ]]; then
+  printf '%s\n' "$BASELINE_LOG_CONTENT" >&2
+fi
 if [[ "$*" == *"--config .gitleaks.toml"* ]]; then
   echo gitleaks-baseline >> "$CALL_LOG"
   status="${BASELINE_STATUS:-0}"
@@ -66,6 +69,16 @@ exit "$status"
 set -euo pipefail
 validator="$1"
 shift
+if [[ "$validator" == "-" ]]; then
+  echo scan-count-validator >> "$CALL_LOG"
+  exec python3 - "$@"
+fi
+if [[ "$validator" == *"count_git_addition_commits.py" ]]; then
+  echo commit-inventory >> "$CALL_LOG"
+  output="$2"
+  printf '{"schema_version":1,"reachable_non_merge_commit_count":42,"eligible_text_diff_commit_count":%s,"commit_set_sha256":"%064d","eligible_commit_set_sha256":"%064d"}\n' "${EXPECTED_ELIGIBLE_COMMITS:-42}" 0 0 > "$output"
+  exit "${INVENTORY_STATUS:-0}"
+fi
 case "${1:-}" in
   --baseline-report)
     echo validator-baseline >> "$CALL_LOG"
@@ -106,7 +119,9 @@ esac
                 "GITLEAKS_BIN": str(self.gitleaks),
                 "PYTHON_BIN": str(self.python),
                 "VALIDATOR_SCRIPT": "validator-under-test.py",
+                "COMMIT_INVENTORY_SCRIPT": "security/count_git_addition_commits.py",
                 "BASELINE_STATUS": "0",
+                "BASELINE_LOG_CONTENT": "INF 42 commits scanned.",
                 "NECESSITY_STATUS": "2",
             }
         )
@@ -180,6 +195,127 @@ esac
         self.assertEqual(self.calls(), ["gitleaks-baseline"])
         self.assert_temp_workspace_cleaned()
 
+    def test_baseline_failure_writes_only_redacted_machine_readable_diagnostics(self):
+        diagnostics_path = self.tmpdir / "safe-diagnostics.json"
+        finding = {
+            "Commit": "a" * 40,
+            "File": "security/tests/example.py",
+            "RuleID": "generic-api-key",
+            "StartLine": 315,
+            "StartColumn": 5,
+            "EndLine": 315,
+            "EndColumn": 80,
+            "Secret": "NEVER_WRITE_SECRET_SENTINEL",
+            "Match": "NEVER_WRITE_MATCH_SENTINEL",
+            "Line": "NEVER_WRITE_LINE_SENTINEL",
+            "Author": "NEVER_WRITE_AUTHOR_SENTINEL",
+            "Message": "NEVER_WRITE_MESSAGE_SENTINEL",
+        }
+        result = self.run_orchestrator(
+            BASELINE_STATUS=2,
+            BASELINE_REPORT_CONTENT=json.dumps([finding]),
+            GITLEAKS_DIAGNOSTICS_PATH=diagnostics_path,
+        )
+        self.assertEqual(result.returncode, 2, result.stderr)
+        diagnostic = json.loads(diagnostics_path.read_text(encoding="utf-8"))
+        self.assertEqual(set(diagnostic), {
+            "schemaVersion", "status", "findingCount", "identities",
+            "malformedCount", "truncatedCount",
+        })
+        self.assertEqual(diagnostic["schemaVersion"], 1)
+        self.assertEqual(diagnostic["status"], "parsed")
+        self.assertEqual(diagnostic["findingCount"], 1)
+        self.assertEqual(diagnostic["malformedCount"], 0)
+        self.assertEqual(diagnostic["truncatedCount"], 0)
+        self.assertEqual(diagnostic["identities"], [{
+            "commit": "a" * 40,
+            "path": "security/tests/example.py",
+            "rule": "generic-api-key",
+            "startLine": 315,
+            "startColumn": 5,
+            "endLine": 315,
+            "endColumn": 80,
+        }])
+        serialized = diagnostics_path.read_text(encoding="utf-8")
+        for forbidden in (
+            '"Secret":', '"Match":', '"Line":', '"Author":', '"Message":',
+            "NEVER_WRITE_SECRET_SENTINEL", "NEVER_WRITE_MATCH_SENTINEL",
+            "NEVER_WRITE_LINE_SENTINEL", "NEVER_WRITE_AUTHOR_SENTINEL",
+            "NEVER_WRITE_MESSAGE_SENTINEL",
+        ):
+            self.assertNotIn(forbidden, serialized)
+        diagnostics_path.unlink()
+        self.assertEqual(self.calls(), ["gitleaks-baseline"])
+        self.assert_temp_workspace_cleaned()
+
+    def test_zero_commits_scanned_is_not_a_clean_baseline(self):
+        result = self.run_orchestrator(BASELINE_LOG_CONTENT="INF 0 commits scanned.")
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("GITLEAKS_SCAN_COVERAGE_INVALID", result.stderr)
+        self.assertNotIn("INF 0 commits scanned", result.stdout + result.stderr)
+        self.assertEqual(self.calls(), ["gitleaks-baseline", "commit-inventory", "scan-count-validator"])
+        self.assert_temp_workspace_cleaned()
+
+    def test_missing_or_malformed_commit_count_fails_closed(self):
+        for log_content in ("INF no leaks found.", "INF many commits scanned.", ""):
+            with self.subTest(log_content=log_content):
+                self.log.unlink(missing_ok=True)
+                result = self.run_orchestrator(BASELINE_LOG_CONTENT=log_content)
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn("GITLEAKS_SCAN_COVERAGE_INVALID", result.stderr)
+                if log_content:
+                    self.assertNotIn(log_content, result.stdout + result.stderr)
+                self.assertEqual(self.calls(), ["gitleaks-baseline", "commit-inventory", "scan-count-validator"])
+                self.assert_temp_workspace_cleaned()
+
+    def test_multiple_commit_count_records_fail_closed(self):
+        result = self.run_orchestrator(BASELINE_LOG_CONTENT="\n".join(("INF 42 commits scanned.", "INF 43 commits scanned.")))
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("GITLEAKS_SCAN_COVERAGE_INVALID", result.stderr)
+        self.assertEqual(self.calls(), ["gitleaks-baseline", "commit-inventory", "scan-count-validator"])
+        self.assert_temp_workspace_cleaned()
+
+    def test_positive_commit_count_allows_baseline_validation(self):
+        result = self.run_orchestrator(BASELINE_LOG_CONTENT="INF 42 commits scanned.")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("full-history baseline: PASS", result.stdout)
+        self.assertNotIn("INF 42 commits scanned", result.stdout + result.stderr)
+        self.assertEqual(self.calls(), ["gitleaks-baseline", "commit-inventory", "scan-count-validator", "validator-baseline"])
+        self.assert_temp_workspace_cleaned()
+
+    def test_timestamped_positive_commit_count_allows_baseline_validation(self):
+        result = self.run_orchestrator(
+            BASELINE_LOG_CONTENT="11:54AM \x1b[32mINF\x1b[0m 42 commits scanned.",
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("GITLEAKS_SCAN_COVERAGE_PARITY commits=42", result.stdout)
+        self.assertIn("full-history baseline: PASS", result.stdout)
+        self.assertEqual(
+            self.calls(),
+            ["gitleaks-baseline", "commit-inventory", "scan-count-validator", "validator-baseline"],
+        )
+        self.assert_temp_workspace_cleaned()
+
+    def test_positive_but_incomplete_commit_count_fails_closed(self):
+        result = self.run_orchestrator(
+            BASELINE_LOG_CONTENT="INF 42 commits scanned.",
+            EXPECTED_ELIGIBLE_COMMITS=43,
+        )
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("GITLEAKS_SCAN_COVERAGE_MISMATCH expected=43 observed=42", result.stderr)
+        self.assertNotIn("full-history baseline: PASS", result.stdout)
+        self.assertEqual(
+            self.calls(),
+            ["gitleaks-baseline", "commit-inventory", "scan-count-validator"],
+        )
+        self.assert_temp_workspace_cleaned()
+
+    def test_git_inventory_failure_fails_closed_before_baseline_validation(self):
+        result = self.run_orchestrator(INVENTORY_STATUS=7)
+        self.assertEqual(result.returncode, 7, result.stderr)
+        self.assertEqual(self.calls(), ["gitleaks-baseline", "commit-inventory"])
+        self.assert_temp_workspace_cleaned()
+
     def test_baseline_operational_errors_fail_closed(self):
         for status in (1, 7, 124, 137, 143):
             with self.subTest(status=status):
@@ -195,13 +331,13 @@ esac
                 self.log.unlink(missing_ok=True)
                 result = self.run_orchestrator(BASELINE_REPORT_MODE=mode)
                 self.assertEqual(result.returncode, 1, result.stderr)
-                self.assertEqual(self.calls(), ["gitleaks-baseline"])
+                self.assertEqual(self.calls(), ["gitleaks-baseline", "commit-inventory", "scan-count-validator"])
                 self.assert_temp_workspace_cleaned()
 
     def test_baseline_report_validation_failure_stops_before_necessity(self):
         result = self.run_orchestrator(BASELINE_VALIDATOR_STATUS=1)
         self.assertEqual(result.returncode, 1, result.stderr)
-        self.assertEqual(self.calls(), ["gitleaks-baseline", "validator-baseline"])
+        self.assertEqual(self.calls(), ["gitleaks-baseline", "commit-inventory", "scan-count-validator", "validator-baseline"])
         self.assert_temp_workspace_cleaned()
 
     def test_legacy_necessity_proof_is_explicitly_not_run_without_reviewed_manifest(self):
@@ -209,7 +345,7 @@ esac
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("NECESSITY_NOT_RUN", result.stdout)
         self.assertIn("UNKNOWN", result.stdout)
-        self.assertEqual(self.calls(), ["gitleaks-baseline", "validator-baseline"])
+        self.assertEqual(self.calls(), ["gitleaks-baseline", "commit-inventory", "scan-count-validator", "validator-baseline"])
         arguments = self.args_log.read_text(encoding="utf-8").splitlines()
         self.assertEqual(arguments.count("--log-opts=--all"), 1, arguments)
         self.assertNotIn("--necessity-report", arguments)
@@ -223,7 +359,7 @@ esac
         self.assertIn("NECESSITY_NOT_RUN", result.stdout)
         self.assertEqual(
             self.calls(),
-            ["gitleaks-baseline", "validator-baseline"],
+            ["gitleaks-baseline", "commit-inventory", "scan-count-validator", "validator-baseline"],
         )
         self.assert_temp_workspace_cleaned()
 
@@ -235,13 +371,13 @@ class GitleaksNecessityContractTests(unittest.TestCase):
         self.assertTrue(verify_baseline_report({}))
         self.assertTrue(verify_baseline_report(None))
 
-    def test_necessity_config_removes_only_the_exact_twenty_eight_line_exceptions(self):
+    def test_necessity_config_removes_only_the_exact_thirty_two_line_exceptions(self):
         with (ROOT / ".gitleaks.toml").open("rb") as handle:
             config = tomllib.load(handle)
         reduced = build_necessity_config(config)
         original = config["allowlists"]
         remaining = reduced["allowlists"]
-        self.assertEqual(len(original), 45)
+        self.assertEqual(len(original), 49)
         self.assertEqual(len(remaining), 17)
         removed = {
             entry["description"] for entry in original
@@ -255,7 +391,7 @@ class GitleaksNecessityContractTests(unittest.TestCase):
             reparsed = tomllib.loads(output.read_text(encoding="utf-8"))
             self.assertEqual(reparsed, reduced)
 
-    def test_necessity_report_requires_exactly_twenty_eight_unique_full_coordinate_findings(self):
+    def test_necessity_report_requires_exactly_thirty_one_unique_full_coordinate_findings(self):
         manifest = [
             {
                 "Commit": commit,

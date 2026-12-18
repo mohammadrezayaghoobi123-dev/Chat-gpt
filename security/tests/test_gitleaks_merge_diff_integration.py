@@ -2,9 +2,15 @@ import json
 import os
 import pathlib
 import subprocess
+import re
 import tempfile
 import unittest
+import sys
 
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "security"))
+from count_git_addition_commits import build_inventory
 
 GITLEAKS_BIN = os.environ.get("GITLEAKS_BIN", "/tmp/gitleaks-8.30.1/gitleaks")
 

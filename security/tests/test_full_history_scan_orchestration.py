@@ -302,5 +302,15 @@ class GitleaksNecessityContractTests(unittest.TestCase):
         self.assertTrue(verify_necessity_report(manifest, manifest[:-1]))
 
 
+    def test_manifest_diagnostic_is_pending_until_validator_has_passed(self):
+        source = SCRIPT.read_text(encoding="utf-8")
+        pending = source.index("manifest_verification=PENDING")
+        validator = source.index('--necessity-report "$necessity_report"')
+        success = source.index("GITLEAKS_ALLOWLIST_NECESSITY: PASS")
+        self.assertLess(pending, validator)
+        self.assertLess(validator, success)
+        self.assertNotIn("manifest_verification=NOT_RUN", source)
+
+
 if __name__ == "__main__":
     unittest.main()

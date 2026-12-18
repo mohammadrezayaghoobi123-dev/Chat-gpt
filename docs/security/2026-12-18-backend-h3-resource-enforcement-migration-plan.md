@@ -252,3 +252,23 @@ Tenant-level operations require a separately defined policy action and explicit 
 ### 10.6 Revised disposition
 
 The authoritative Tenant/Project membership and policy mechanism is **already represented in source code** in 'Chat-gpt'; it should be reused rather than duplicated. Backend integration, production availability of the Directory, verified Actor/Workload authentication, PostgreSQL tenant columns/predicates, revocation-race handling, and end-to-end isolation remain **NOT IMPLEMENTED / UNKNOWN** until directly verified.
+
+
+## 11. Authentication provider audit — the OIDC path is not operational
+
+A further source inspection of 'cloud-engineering-connector/identity/oauth-provider.js' shows that the repository contains an OAuth provider wrapper, but its default authorization handler explicitly returns HTTP 503 for '/authorize' with the message that interactive sign-in is not configured. Its own module documentation states that authorization remains unavailable until the upstream OIDC flow is implemented and verified.
+
+This changes the H3 dependency status:
+
+- The presence of 'resolvePrincipal' is a principal-construction contract; it is not itself a credential verifier.
+- 'resolvePrincipal' delegates credential verification to an injected trusted server-side 'authenticator.authenticate' adapter. The inspected module does not supply that concrete verifier.
+- The OAuth provider wrapper validates canonical HTTPS issuer/resource URLs and delegates to the Cloudflare provider, but its authorization handler is intentionally unavailable.
+- Therefore, the current source does **not** establish a completed end-user OIDC login/token issuance path or a production-ready Backend Actor authenticator.
+- Do not connect Backend to the OAuth wrapper and assume that it can verify incoming Actor tokens. First implement and test the upstream OIDC flow, issuer/JWKS trust configuration, signature and algorithm allowlist, issuer/audience/azp validation, expiry/not-before, nonce/state/PKCE as applicable, key rotation/revocation behavior, and token-to-principal mapping.
+- Workload/Service Principal authentication remains a separate contract and must not be inferred from the human OAuth flow.
+
+### H3.0 revised gate
+
+H3.0 cannot pass until a concrete authenticator is identified and source-audited, the OAuth authorization handler is no longer the 503 placeholder (or a separately approved OIDC verifier is supplied), and adversarial tests prove invalid issuer, wrong audience, expired token, unknown KID, algorithm confusion, key rotation, replay/state mismatch, and missing configuration all fail closed.
+
+**Disposition:** Tenant Directory membership/policy code exists; the upstream OIDC authorization flow and concrete Backend authenticator remain **NOT IMPLEMENTED / UNKNOWN**. The Backend's shared API_TOKEN remains possession-only and must not be promoted to Actor identity.

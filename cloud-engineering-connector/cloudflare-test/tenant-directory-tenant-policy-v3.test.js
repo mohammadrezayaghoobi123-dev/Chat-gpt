@@ -120,6 +120,71 @@ describe("Tenant Directory tenant-level policy v3", () => {
     const ping = await runInDurableObject(stub, instance => instance.ping());
     expect(ping).toEqual({ ok: true, schemaVersion: 3 });
   });
+  it("atomically disables tenant policies and advances the epoch when membership is suspended", async () => {
+    const tenantId = "tenant-v3-membership-suspend";
+    const principalId = "principal-v3-membership-suspend";
+    const adapters = adaptersFor(tenantId);
+    const keySet = JSON.stringify({ test: "e".repeat(64) });
+    const now = 1_800_100_500_000;
+    await configureDirectory(tenantId, keySet);
+
+    const membership = {
+      principalId, membershipId: "membership-v3-membership-suspend", role: "tenant-member",
+      status: "active", expectedVersion: 0,
+    };
+    await adapters.provisioningStore.upsertMembership({
+      assertion: await createTenantDirectoryAdminAssertion(keySet, "test", {
+        subject: "tenant-directory-provisioner", operation: "upsertMembership",
+        tenantId, projectId: null, nowMs: now, target: membership,
+      }),
+      tenantId, ...membership, now,
+    });
+
+    const resourceDigest = await sha256("membership-suspend-resource");
+    const policy = {
+      principalId, action: "project.create", resourceDigest, effect: "allow",
+      policyVersion: "tenant-policy-suspend-v1", status: "active", expectedVersion: 0,
+    };
+    await adapters.provisioningStore.upsertTenantPolicy({
+      assertion: await adminAssertion(keySet, "upsertTenantPolicy", tenantId, now + 1, policy),
+      tenantId, ...policy, now: now + 1,
+    });
+
+    const suspendedMembership = {
+      principalId, membershipId: membership.membershipId, role: "tenant-member",
+      status: "suspended", expectedVersion: 1,
+    };
+    const suspended = await adapters.provisioningStore.upsertMembership({
+      assertion: await createTenantDirectoryAdminAssertion(keySet, "test", {
+        subject: "tenant-directory-provisioner", operation: "upsertMembership",
+        tenantId, projectId: null, nowMs: now + 2, target: suspendedMembership,
+      }),
+      tenantId, ...suspendedMembership, now: now + 2,
+    });
+    expect(suspended.affectedTenantPolicyScopes).toEqual([{ action: "project.create", epoch: 2 }]);
+
+    const decision = await adapters.authorizationStore.authorizeTenantAction({
+      tenantId, principalId, action: "project.create", resourceDigest,
+      expectedMembershipVersion: 2,
+    });
+    expect(decision).toMatchObject({ effect: "deny", membershipVersion: 2, policyScopeEpoch: 2 });
+
+    const stub = env.TENANT_DIRECTORY.get(env.TENANT_DIRECTORY.idFromName(tenantId));
+    await runInDurableObject(stub, instance => {
+      const rule = instance.ctx.storage.sql.exec(
+        "SELECT status, version FROM tenant_action_policy_rules WHERE tenant_id=? AND principal_id=? AND action=? AND resource_digest=?",
+        tenantId, principalId, "project.create", resourceDigest,
+      ).one();
+      expect(rule).toEqual({ status: "disabled", version: 2 });
+      const audit = instance.ctx.storage.sql.exec(
+        "SELECT operation, details_json FROM tenant_directory_audit_events WHERE tenant_id=? ORDER BY sequence DESC LIMIT 1",
+        tenantId,
+      ).one();
+      expect(audit.operation).toBe("upsertMembership");
+      expect(JSON.parse(audit.details_json).affectedTenantPolicyScopes).toEqual([{ action: "project.create", epoch: 2 }]);
+    });
+  });
+
   it("persists a tenant policy and authorizes its exact resource digest", async () => {
     const tenantId = "tenant-v3-policy-write";
     const principalId = "principal-v3-policy-write";

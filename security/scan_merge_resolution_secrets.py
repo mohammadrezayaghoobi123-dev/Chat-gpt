@@ -66,6 +66,8 @@ def scan_one_merge(
                 "git",
                 "--config",
                 str(config_path),
+                "--max-archive-depth",
+                "0",
                 "--redact",
                 "--exit-code",
                 "2",

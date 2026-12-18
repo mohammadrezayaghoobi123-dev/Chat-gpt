@@ -128,18 +128,18 @@ describe("OrchestratorLedger validation request idempotency schema v33", () => {
         receipt_sha256: "d".repeat(64),
         outbox_event_id: "outbox-conflict",
         audit_event_id: "audit-conflict",
-      })).toThrow(/UNIQUE constraint failed/);
+      })).toThrow(/validation request idempotency result cannot be replaced/i);
       expect(() => insertIdempotencyResult(sql, {
         tenant_id: "tenant-other",
         project_id: "project-other",
         result_snapshot_json: JSON.stringify({ status: "different" }),
-      })).toThrow(/UNIQUE constraint failed/);
+      })).toThrow(/validation request idempotency result cannot be replaced/i);
 
       // A receipt JTI cannot be replayed under a different key or principal.
       expect(() => insertIdempotencyResult(sql, {
         principal_id: "other-validator",
         idempotency_key_sha256: "e".repeat(64),
-      })).toThrow(/UNIQUE constraint failed/);
+      })).toThrow(/validation request idempotency result cannot be replaced/i);
 
       // The stored success snapshot and its audit/outbox references are immutable.
       expect(() => sql.exec(
@@ -155,7 +155,7 @@ describe("OrchestratorLedger validation request idempotency schema v33", () => {
       expect(() => insertIdempotencyResult(sql, {
         idempotency_key_sha256: KEY_DIGEST,
         receipt_jti: "mbv-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
-      })).toThrow(/UNIQUE constraint failed/);
+      })).toThrow(/validation request idempotency result cannot be replaced/i);
       expect(sql.exec(
         "SELECT result_snapshot_json, audit_event_id, outbox_event_id " +
           "FROM orchestrator_validation_request_idempotency WHERE idempotency_key_sha256 = ?",

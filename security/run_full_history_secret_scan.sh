@@ -57,7 +57,7 @@ fi
 
 # Print only the seven canonical identity fields. Never print Secret, Match,
 # Line, author, email, or commit message. This is diagnostic evidence only.
-"$PYTHON_BIN" - "$necessity_report" <<'PY'
+python3 - "$necessity_report" <<'PY'
 import json
 import pathlib
 import re

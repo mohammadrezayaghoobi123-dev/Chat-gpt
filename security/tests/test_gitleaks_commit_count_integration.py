@@ -88,7 +88,7 @@ class GitleaksCommitCountIntegrationTests(unittest.TestCase):
                 re.search(r"\bINF\s+[0-9]+\s+commits scanned\.\s*$", normalized, re.IGNORECASE)
             ]
             observed = (
-                int(re.search(r"([0-9]+)", count_lines[0]).group(1))
+                int(re.search(r"\bINF\s+([0-9]+)\s+commits scanned\.", count_lines[0], re.IGNORECASE).group(1))
                 if len(count_lines) == 1 else -1
             )
             diagnostic = {

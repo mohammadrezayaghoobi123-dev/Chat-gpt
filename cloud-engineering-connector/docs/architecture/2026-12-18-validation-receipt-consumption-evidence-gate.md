@@ -16,6 +16,7 @@ Base evidence: Ledger schema-v32 branch head `2873067b192640fcaf0b477f5386ef5f87
 6. Membership authorization fences expose membership version and authorization epoch, but a fence row alone is not proof that the current external membership remains active or that the exact membership snapshot was authoritatively revalidated.
 7. The Task row has version/state and tenant/project scope. The inspected Task storage schema does not expose a durable per-Task environment column. Environment must come from an authenticated, deployment-controlled Ledger scope—not a caller-supplied request field.
 8. No Ledger-owned Artifact Verifier receipt store/API was found in the inspected transition path. A worker-supplied digest is explicitly insufficient.
+9. Schema v32 does not persist a request idempotency-key digest or a replayable response snapshot for consumeValidationReceipt; an API-level idempotent retry contract therefore requires a subsequent additive schema change.
 
 ## 2. Hard blockers — do not implement a state transition until resolved
 
@@ -26,6 +27,7 @@ Base evidence: Ledger schema-v32 branch head `2873067b192640fcaf0b477f5386ef5f87
 | Registry revision | Claim-attempt history only; no proven monotonic revision or signed terminalization receipt | Registry-owned monotonic revision plus a verifiable scoped snapshot/terminalization proof |
 | Membership revision | Authorization fence has membership version/epoch | Authoritative active-membership snapshot or signed membership assertion with monotonic version/epoch and revocation check |
 | Validator identity | Ed25519 receipt primitive exists; no deployed/configured independent Validator authority is proven | Isolated Validator service identity, key custody, public-key distribution, rotation policy and runtime binding |
+| Request idempotency | Schema v32 stores JTI consumption but not request-key identity or a replayable response | Ledger-owned request-key digest, caller/operation scope, uniqueness fence and immutable result snapshot |
 | Scheduler resume | No verified `task.validated` consumer established here | Idempotent consumer that accepts only Ledger-committed validation events and safely schedules READY Tasks |
 
 **Fail-closed rule:** never fill an unavailable revision with `0`, infer a Registry revision from attempt_number, treat a linkage digest as terminalization proof, or accept a digest supplied by the request caller.
@@ -58,6 +60,15 @@ Then, inside one synchronous Ledger transaction, re-read and fence every mutable
 7. Append the hash-chained Audit event and enqueue exactly one idempotent `task.validated` Outbox event.
 8. Commit all writes together. Any failed fence, uniqueness conflict, Audit failure, or Outbox failure rolls back the entire transition.
 
+**Request idempotency and lost-response retry contract (required; not implemented by schema v32):**
+
+- Derive a request-key digest from the high-entropy client idempotency key and bind its uniqueness to the authenticated Validator principal, Ledger environment, and operation. Persist the digest, receipt digest, exact Task/Tenant/Project scope, resulting Task version, and original Audit/Outbox identifiers in an immutable Ledger-owned result record. Never persist the raw idempotency key or bearer receipt token.
+- Same authenticated principal + environment + operation + idempotency-key digest + receipt digest + exact scope, after a committed consume: return the stored original success result and resulting `READY` Task version. Do not write another receipt consumption, Task transition, Audit event, or Outbox event.
+- Same idempotency key with a different receipt digest or scope: reject as an idempotency conflict.
+- Same JTI with a different idempotency key, principal, environment, or receipt digest: reject as replay/conflict. Do not infer that it is a safe retry merely because the Task is already `READY`.
+- Concurrent identical requests must converge on the one committed result using a unique constraint/CAS and a read-after-conflict path. If the prior transaction's outcome cannot be determined, return an indeterminate/retryable transport result without creating new effects.
+- This requires an additive migration and tests; do not claim schema v32 already supports it.
+
 The exact semantics for whether a validation Lease is retained, released, or invalidated must be explicitly specified and tested. Do not silently reuse the worker execution Lease semantics.
 
 ## 4. Scheduler consumer contract
@@ -82,6 +93,8 @@ At minimum, test:
 - Registry revision rollback/change and absent terminalization proof;
 - Membership version/epoch change, revocation, missing authority snapshot;
 - transaction rollback if Task update, Audit append, or Outbox enqueue fails;
+- identical retry after lost response returns the original result with no duplicate Audit/Outbox writes;
+- same idempotency key with a different receipt digest/scope is rejected; same JTI under a different key/principal/environment is rejected as replay; concurrent identical requests converge on one result;
 - duplicate/out-of-order Scheduler delivery and Ledger-state mismatch;
 - production/staging environment cross-over.
 
@@ -100,7 +113,7 @@ Unknown authority inputs must produce a rejected/blocked result, not a passing t
 - [ ] Cross-repository contract tests cover Validator ↔ Ledger ↔ Scheduler.
 - [ ] CI, security scans and exact commit evidence are green; historical secret-scan findings are separately resolved.
 
-Until all applicable gates pass, the quarantine-release liveness gap remains **OPEN** and Phase 03 remains **BLOCKED**.
+Phase 03 in this evidence gate means the implementation and cross-repository qualification of the independent Validation Authority, Ledger-owned receipt verification/consumption, authoritative Artifact/Registry/Membership evidence, and idempotent Scheduler resume path. Until all applicable gates pass, the quarantine-release liveness gap remains **OPEN** and this Phase 03 scope remains **BLOCKED**.
 
 ## 7. Scope and safety
 

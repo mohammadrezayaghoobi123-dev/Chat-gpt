@@ -212,12 +212,22 @@ esac
         self.assertIn("NECESSITY_COORDINATE", result.stdout)
         self.assertIn('"StartColumn":3', result.stdout)
         self.assertIn("NECESSITY_DIAGNOSTIC findings=1 identity_fields_only=true", result.stdout)
-        self.assertIn("NECESSITY_NOT_RUN: UNKNOWN", result.stdout)
+        self.assertIn("GITLEAKS_ALLOWLIST_NECESSITY: PASS", result.stdout)
         for sentinel in ("NEVER_PRINT_SECRET_SENTINEL", "NEVER_PRINT_MATCH_SENTINEL", "NEVER_PRINT_LINE_SENTINEL"):
             self.assertNotIn(sentinel, result.stdout + result.stderr)
-        self.assertEqual(self.calls(), ["gitleaks-baseline", "validator-baseline", "validator-config", "gitleaks-necessity"])
+        self.assertEqual(self.calls(), ["gitleaks-baseline", "validator-baseline", "validator-config", "gitleaks-necessity", "validator-necessity"])
         arguments = self.args_log.read_text(encoding="utf-8").splitlines()
         self.assertEqual(arguments.count("--log-opts=--all"), 2, arguments)
+        self.assert_temp_workspace_cleaned()
+
+    def test_necessity_manifest_mismatch_stops_before_success(self):
+        result = self.run_orchestrator(NECESSITY_VALIDATOR_STATUS=1)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotIn("GITLEAKS_ALLOWLIST_NECESSITY: PASS", result.stdout)
+        self.assertEqual(
+            self.calls(),
+            ["gitleaks-baseline", "validator-baseline", "validator-config", "gitleaks-necessity", "validator-necessity"],
+        )
         self.assert_temp_workspace_cleaned()
 
     def test_necessity_scan_rejects_clean_result_and_operational_errors(self):

@@ -104,7 +104,9 @@ function hasExpectedValidationReceiptStorage(sql) {
       "policy_revision integer not null check(policy_revision > 0)",
       "policy_fingerprint text not null check(length(policy_fingerprint) = 64 and policy_fingerprint not glob '*[^0-9a-f]*')",
       "active_kid text not null check(length(active_kid) between 1 and 32 and active_kid not glob '*[^a-za-z0-9_-]*')",
+      "verify_only_kid text check(verify_only_kid is null or (length(verify_only_kid) between 1 and 32 and verify_only_kid not glob '*[^a-za-z0-9_-]*'))",
       "verify_only_until integer not null check(verify_only_until >= 0)",
+      "check((verify_only_kid is null and verify_only_until = 0) or (verify_only_kid is not null and verify_only_until > 0))",
       "observed_at integer not null check(observed_at > 0)",
     ]],
     ["orchestrator_validation_receipts", [
@@ -2387,8 +2389,11 @@ export class OrchestratorLedger extends DurableObject {
           policy_revision INTEGER NOT NULL CHECK(policy_revision > 0),
           policy_fingerprint TEXT NOT NULL CHECK(length(policy_fingerprint) = 64 AND policy_fingerprint NOT GLOB '*[^0-9a-f]*'),
           active_kid TEXT NOT NULL CHECK(length(active_kid) BETWEEN 1 AND 32 AND active_kid NOT GLOB '*[^A-Za-z0-9_-]*'),
+          verify_only_kid TEXT CHECK(verify_only_kid IS NULL OR (length(verify_only_kid) BETWEEN 1 AND 32 AND verify_only_kid NOT GLOB '*[^A-Za-z0-9_-]*')),
           verify_only_until INTEGER NOT NULL CHECK(verify_only_until >= 0),
-          observed_at INTEGER NOT NULL CHECK(observed_at > 0)
+          observed_at INTEGER NOT NULL CHECK(observed_at > 0),
+          CHECK((verify_only_kid IS NULL AND verify_only_until = 0) OR
+                (verify_only_kid IS NOT NULL AND verify_only_until > 0))
         )
       `);
       sql.exec(`

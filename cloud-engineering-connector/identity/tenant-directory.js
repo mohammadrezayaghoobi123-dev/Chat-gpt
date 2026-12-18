@@ -44,6 +44,14 @@ function defaultDeny({
     decisionId: "default-deny-" + crypto.randomUUID(), policyVersion: "default-deny-v1",
   };
 }
+function tenantDefaultDeny({ principalId, tenantId, action, resourceDigest, membershipId = null, membershipVersion = null, policyScopeEpoch = 0 }) {
+  return {
+    principalId, tenantId, action, resourceDigest, membershipId, membershipVersion,
+    policyScopeEpoch, policyRuleVersion: null, effect: "deny",
+    decisionId: "default-deny-" + crypto.randomUUID(), policyVersion: "default-deny-v1",
+  };
+}
+
 function membershipRecord(row) {
   if (!row) return null;
   if (!Number.isSafeInteger(row.version) || row.version < 1) {
@@ -70,7 +78,7 @@ export class TenantDirectory extends DurableObject {
       "SELECT MAX(version) AS version FROM tenant_directory_schema_migrations"
     ).one();
     const schemaVersionBefore = Number(migrationRow.version ?? 0);
-    if (!Number.isSafeInteger(schemaVersionBefore) || schemaVersionBefore < 0 || schemaVersionBefore > 2) {
+    if (!Number.isSafeInteger(schemaVersionBefore) || schemaVersionBefore < 0 || schemaVersionBefore > 3) {
       throw fail("TENANT_DIRECTORY_SCHEMA_UNSUPPORTED", "Tenant Directory schema version is unsupported.");
     }
 
@@ -139,7 +147,7 @@ export class TenantDirectory extends DurableObject {
           Date.now()
         );
       });
-      return;
+      return this.ensureSchema();
     }
 
     // Once v2 is committed, missing authorization history is corruption.
@@ -156,11 +164,54 @@ export class TenantDirectory extends DurableObject {
         "Schema version 2 is missing a valid epoch for persisted policy history."
       );
     }
+
+    const tenantPolicyTables = sql.exec(
+      "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('tenant_action_policy_rules','tenant_action_policy_epochs') ORDER BY name"
+    ).toArray();
+    if (schemaVersionBefore < 3) {
+      if (tenantPolicyTables.length !== 0) {
+        throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "A partial tenant-action policy schema exists before migration v3.");
+      }
+      this.ctx.storage.transactionSync(() => {
+        sql.exec(
+          "CREATE TABLE tenant_action_policy_rules (" +
+          "tenant_id TEXT NOT NULL, principal_id TEXT NOT NULL, action TEXT NOT NULL, resource_digest TEXT NOT NULL, " +
+          "effect TEXT NOT NULL CHECK(effect IN ('allow','deny')), policy_version TEXT NOT NULL, decision_id TEXT NOT NULL, " +
+          "status TEXT NOT NULL CHECK(status IN ('active','disabled')), version INTEGER NOT NULL CHECK(version > 0), " +
+          "created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, " +
+          "PRIMARY KEY(tenant_id, principal_id, action, resource_digest))"
+        );
+        sql.exec(
+          "CREATE INDEX tenant_action_policy_rules_active ON tenant_action_policy_rules(tenant_id, principal_id, action, status)"
+        );
+        sql.exec(
+          "CREATE TABLE tenant_action_policy_epochs (" +
+          "tenant_id TEXT NOT NULL, principal_id TEXT NOT NULL, action TEXT NOT NULL, " +
+          "epoch INTEGER NOT NULL CHECK(epoch > 0), updated_at INTEGER NOT NULL, " +
+          "PRIMARY KEY(tenant_id, principal_id, action))"
+        );
+        sql.exec(
+          "INSERT INTO tenant_directory_schema_migrations(version, applied_at) VALUES(3, ?)",
+          Date.now()
+        );
+      });
+    } else if (tenantPolicyTables.length !== 2) {
+      throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "Schema version 3 requires both tenant-action policy tables.");
+    }
+
+    const missingTenantEpoch = sql.exec(
+      "SELECT p.tenant_id, p.principal_id, p.action FROM tenant_action_policy_rules p " +
+      "LEFT JOIN tenant_action_policy_epochs e ON e.tenant_id=p.tenant_id AND e.principal_id=p.principal_id AND e.action=p.action " +
+      "WHERE e.tenant_id IS NULL OR typeof(e.epoch) <> 'integer' OR e.epoch < 1 LIMIT 1"
+    ).toArray()[0];
+    if (missingTenantEpoch) {
+      throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "Schema version 3 is missing a valid epoch for tenant policy history.");
+    }
   }
 
   ping() {
     const row = this.ctx.storage.sql.exec("SELECT MAX(version) AS version FROM tenant_directory_schema_migrations").one();
-    return { ok: Number(row.version) === 2, schemaVersion: Number(row.version ?? 0) };
+    return { ok: Number(row.version) === 3, schemaVersion: Number(row.version ?? 0) };
   }
   async #verifyAdmin(assertion, operation, tenantId, projectId, target, now) {
     try {

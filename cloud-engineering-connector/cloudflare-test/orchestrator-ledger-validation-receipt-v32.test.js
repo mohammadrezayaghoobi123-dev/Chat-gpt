@@ -140,6 +140,71 @@ describe("OrchestratorLedger validation receipt schema v32", () => {
     });
   });
 
+  it("rejects SQLite REPLACE from overwriting key policy, receipt, and consumption identities", async () => {
+    const ledger = ledgerFor("validation-no-replace-v32");
+    await runInDurableObject(ledger, async instance => {
+      const sql = instance.ctx.storage.sql;
+      sql.exec(
+        "INSERT INTO orchestrator_validation_key_policy_high_water " +
+        "(singleton_id, policy_revision, policy_fingerprint, active_kid, verify_only_until, observed_at) " +
+        "VALUES (1, 1, ?, 'validator-key-1', 0, 100)",
+        POLICY_FINGERPRINT,
+      );
+      expect(() => sql.exec(
+        "INSERT OR REPLACE INTO orchestrator_validation_key_policy_high_water " +
+        "(singleton_id, policy_revision, policy_fingerprint, active_kid, verify_only_until, observed_at) " +
+        "VALUES (1, 2, ?, 'validator-key-2', 0, 101)",
+        "d".repeat(64),
+      )).toThrow();
+
+      sql.exec(
+        "INSERT INTO orchestrator_validation_receipts " +
+        "(jti, receipt_sha256, key_id, key_policy_revision, environment, task_id, tenant_id, project_id, " +
+        "task_version, lease_generation, evidence_digest, registry_revision, membership_revision, issued_at, expires_at, recorded_at) " +
+        "VALUES (?, ?, 'validator-key-1', 1, 'staging', 'task-1', 'tenant-1', 'project-1', 4, 2, ?, 7, 9, 100, 160, 101)",
+        "mbv-CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC",
+        RECEIPT_DIGEST,
+        EVIDENCE_DIGEST,
+      );
+      expect(() => sql.exec(
+        "INSERT OR REPLACE INTO orchestrator_validation_receipts " +
+        "(jti, receipt_sha256, key_id, key_policy_revision, environment, task_id, tenant_id, project_id, " +
+        "task_version, lease_generation, evidence_digest, registry_revision, membership_revision, issued_at, expires_at, recorded_at) " +
+        "VALUES (?, ?, 'validator-key-1', 1, 'staging', 'task-1', 'tenant-1', 'project-1', 4, 2, ?, 7, 9, 100, 160, 101)",
+        "mbv-CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC",
+        "d".repeat(64),
+        EVIDENCE_DIGEST,
+      )).toThrow();
+      sql.exec(
+        "INSERT INTO orchestrator_validation_receipt_consumptions " +
+        "(jti, task_id, tenant_id, project_id, consumed_at, resulting_task_version, outbox_event_id, audit_event_id) " +
+        "VALUES (?, 'task-1', 'tenant-1', 'project-1', 110, 5, 'outbox-1', 'audit-1')",
+        "mbv-CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC",
+      );
+      expect(() => sql.exec(
+        "INSERT OR REPLACE INTO orchestrator_validation_receipt_consumptions " +
+        "(jti, task_id, tenant_id, project_id, consumed_at, resulting_task_version, outbox_event_id, audit_event_id) " +
+        "VALUES (?, 'task-1', 'tenant-1', 'project-1', 111, 6, 'outbox-2', 'audit-2')",
+        "mbv-CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC",
+      )).toThrow();
+      instance.ensureSchema();
+      expect(instance.ping().schemaVersion).toBe(32);
+    });
+  });
+
+  it("fails readiness when a Validation receipt table loses its required CHECK constraints", async () => {
+    const ledger = ledgerFor("validation-table-tamper-v32");
+    await runInDurableObject(ledger, async instance => {
+      const sql = instance.ctx.storage.sql;
+      sql.exec("ALTER TABLE orchestrator_validation_receipts RENAME TO orchestrator_validation_receipts_tampered");
+      sql.exec("CREATE TABLE orchestrator_validation_receipts (jti TEXT PRIMARY KEY, receipt_sha256 TEXT)");
+      expect(instance.ping().ok).toBe(false);
+      expect(() => instance.ensureSchema()).toThrowError(expect.objectContaining({
+        code: "LEDGER_SCHEMA_CORRUPT",
+      }));
+    });
+  });
+
   it("fails readiness when a named Validation receipt immutability trigger is weakened", async () => {
     const ledger = ledgerFor("validation-trigger-tamper-v32");
     await runInDurableObject(ledger, async instance => {

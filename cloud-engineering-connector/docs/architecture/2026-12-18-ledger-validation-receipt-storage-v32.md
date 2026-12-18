@@ -41,7 +41,7 @@ Append-only, one-time consumption identity keyed by JTI. Unique Outbox and Audit
 
 ## Readiness and corruption handling
 
-Ledger readiness checks all three tables and the named trigger definitions, including required CHECK fragments. A missing table after the v32 migration marker, weakened trigger, or weakened table constraint fails closed as `LEDGER_SCHEMA_CORRUPT` / `ping().ok = false`; initialization does not silently reconstruct a damaged trust boundary.
+Ledger readiness checks all three tables and the named trigger definitions, including required CHECK fragments. A missing table or trigger after the v32 migration marker, weakened trigger, or weakened table constraint fails closed; the initializer checks the committed schema before attempting any `IF NOT EXISTS` repair and does not silently reconstruct damaged trust controls as `LEDGER_SCHEMA_CORRUPT` / `ping().ok = false`; initialization does not silently reconstruct a damaged trust boundary.
 
 The migration is additive. It does not rewrite existing Task, Admission, Lease, Registry, Membership, Audit or Outbox rows.
 

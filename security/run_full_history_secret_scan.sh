@@ -51,7 +51,7 @@ for line in lines:
     if match is not None:
         counts.append(int(match.group(1)))
 
-expected = inventory.get("eligible_addition_commit_count") if isinstance(inventory, dict) else None
+expected = inventory.get("eligible_text_diff_commit_count") if isinstance(inventory, dict) else None
 if (
     len(counts) != 1
     or counts[0] <= 0

@@ -54,15 +54,13 @@ class GitleaksCommitCountIntegrationTests(unittest.TestCase):
                 handle.write("one more ordinary line\n")
             run(["git", "commit", "-am", "modification addition"], cwd=repo)
 
-            inventory = build_inventory(repo)
-            expected = inventory["eligible_addition_commit_count"]
-            self.assertEqual(expected, 3)
+            (repo / "root.txt").write_text("ordinary root text\n", encoding="utf-8")
+            run(["git", "commit", "-am", "deletion-only modification"], cwd=repo)
 
-            (repo / "binary.bin").write_bytes(b"\x00\x01\x02\xff")
-            run(["git", "add", "binary.bin"], cwd=repo)
-            run(["git", "commit", "-m", "binary-only addition"], cwd=repo)
-            inventory_with_binary = build_inventory(repo)
-            self.assertEqual(inventory_with_binary["eligible_addition_commit_count"], expected)
+            inventory = build_inventory(repo)
+            expected = inventory["eligible_text_diff_commit_count"]
+            self.assertEqual(expected, 4)
+
 
             config = root / "gitleaks.toml"
             config.write_text(

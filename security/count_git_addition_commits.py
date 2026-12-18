@@ -1,25 +1,29 @@
 #!/usr/bin/env python3
-"""Independent inventory of reachable non-merge commits containing added text.
+"""Fail-closed inventory of non-merge commits with scannable text diffs.
 
-This is an aggregate cross-check for Gitleaks' reported commit count. It does
-not prove per-commit scanner identity or replace the separate merge-resolution
-scanner. Any incomplete Git enumeration fails closed.
+Gitleaks' git source counts a commit when it yields a text diff fragment from a
+non-deleted file. This includes deletion-only hunks in a file that remains in
+the tree. Deleted files, empty commits, and non-archive binary files are not
+yielded by that source. Binary changes are rejected here because archive
+classification must match Gitleaks' pinned archive detector; silently
+excluding them would make aggregate parity unsafe.
 """
 from __future__ import annotations
 
 import argparse
 import hashlib
+import json
 import os
 from pathlib import Path
 import re
 import subprocess
 import sys
 import tempfile
-import json
 
 _OBJECT_ID = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})\Z")
 _MAX_OUTPUT_BYTES = 64 * 1024 * 1024
 _TIMEOUT_SECONDS = 180
+_STATUS_CODES = {"A", "M", "D", "T", "U", "X", "B"}
 
 
 def _environment() -> dict[str, str]:
@@ -58,10 +62,33 @@ def _git(repository: Path, args: list[str]) -> bytes:
     return result.stdout
 
 
+def _commit_records(output: bytes, kind: str) -> dict[str, list[str]]:
+    try:
+        lines = output.decode("utf-8", errors="strict").splitlines()
+    except UnicodeError as exc:
+        raise RuntimeError(f"{kind} inventory was not valid UTF-8") from exc
+    records: dict[str, list[str]] = {}
+    current: str | None = None
+    for line in lines:
+        if not line:
+            continue
+        if _OBJECT_ID.fullmatch(line):
+            if line in records:
+                raise RuntimeError(f"{kind} inventory contains duplicate commit IDs")
+            records[line] = []
+            current = line
+            continue
+        if current is None:
+            raise RuntimeError(f"{kind} inventory record has no commit")
+        records[current].append(line)
+    return records
+
+
 def build_inventory(repository: str | os.PathLike[str]) -> dict[str, object]:
     repo = Path(repository).resolve()
     if not repo.is_dir():
         raise ValueError("repository must be an existing directory")
+
     rev_output = _git(repo, ["rev-list", "--all", "--no-merges"])
     try:
         rev_ids = rev_output.decode("ascii").splitlines()
@@ -73,45 +100,53 @@ def build_inventory(repository: str | os.PathLike[str]) -> dict[str, object]:
         raise RuntimeError("rev-list returned duplicate commit IDs")
     rev_set = set(rev_ids)
 
-    log_output = _git(
-        repo,
-        ["log", "--all", "--no-merges", "--root", "--format=%H", "--numstat"],
+    common = ["log", "--all", "--no-merges", "--root", "--no-renames", "--format=%H"]
+    status_records = _commit_records(
+        _git(repo, [*common, "--name-status"]),
+        "name-status",
     )
-    try:
-        lines = log_output.decode("utf-8", errors="strict").splitlines()
-    except UnicodeError as exc:
-        raise RuntimeError("git log inventory was not valid UTF-8") from exc
+    numstat_records = _commit_records(
+        _git(repo, [*common, "--numstat"]),
+        "numstat",
+    )
+    if set(status_records) != rev_set or set(numstat_records) != rev_set:
+        raise RuntimeError("Git log and rev-list commit inventories disagree")
 
-    log_ids: list[str] = []
     eligible: set[str] = set()
-    current: str | None = None
-    for line in lines:
-        if not line:
-            continue
-        if _OBJECT_ID.fullmatch(line):
-            if line in log_ids:
-                raise RuntimeError("git log returned duplicate commit IDs")
-            log_ids.append(line)
-            current = line
-            continue
-        fields = line.split("\t", 2)
-        if current is None or len(fields) != 3:
-            raise RuntimeError("git log returned a malformed numstat record")
-        additions = fields[0]
-        if additions.isdecimal() and int(additions) > 0:
-            eligible.add(current)
-        # Binary numstat records use '-' and are not counted as text additions.
-        # Pinned Gitleaks integration tests characterize this aggregate rule.
+    for commit in sorted(rev_set):
+        statuses: dict[str, str] = {}
+        for record in status_records[commit]:
+            fields = record.split("\t")
+            if len(fields) != 2 or fields[0] not in _STATUS_CODES:
+                raise RuntimeError("Git name-status record is malformed or unsupported")
+            status, path = fields
+            if path in statuses:
+                raise RuntimeError("Git name-status inventory contains duplicate paths")
+            statuses[path] = status
 
-    if set(log_ids) != rev_set:
-        raise RuntimeError("git log and rev-list commit inventories disagree")
+        for record in numstat_records[commit]:
+            fields = record.split("\t", 2)
+            if len(fields) != 3:
+                raise RuntimeError("Git numstat record is malformed")
+            additions, deletions, path = fields
+            status = statuses.get(path)
+            if status is None:
+                raise RuntimeError("Git numstat path has no matching name-status record")
+            if status == "D":
+                continue
+            if additions == "-" or deletions == "-":
+                raise RuntimeError("binary diff requires archive classification")
+            if not additions.isdecimal() or not deletions.isdecimal():
+                raise RuntimeError("Git numstat counts are malformed")
+            if int(additions) + int(deletions) > 0:
+                eligible.add(commit)
 
     ordered_all = "\n".join(sorted(rev_set)).encode("ascii")
     ordered_eligible = "\n".join(sorted(eligible)).encode("ascii")
     return {
-        "schema_version": 1,
+        "schema_version": 2,
         "reachable_non_merge_commit_count": len(rev_set),
-        "eligible_addition_commit_count": len(eligible),
+        "eligible_text_diff_commit_count": len(eligible),
         "commit_set_sha256": hashlib.sha256(ordered_all).hexdigest(),
         "eligible_commit_set_sha256": hashlib.sha256(ordered_eligible).hexdigest(),
     }
@@ -126,7 +161,7 @@ def main() -> int:
         inventory = build_inventory(args.repo)
         destination = Path(args.output)
         destination.parent.mkdir(parents=True, exist_ok=True)
-        fd, temporary = tempfile.mkstemp(prefix=".git-addition-inventory-", dir=destination.parent)
+        fd, temporary = tempfile.mkstemp(prefix=".git-scannable-inventory-", dir=destination.parent)
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as handle:
                 json.dump(inventory, handle, sort_keys=True, separators=(",", ":"))
@@ -137,13 +172,13 @@ def main() -> int:
             if os.path.exists(temporary):
                 os.unlink(temporary)
         print(
-            "GIT_ADDITION_INVENTORY "
+            "GIT_SCANNABLE_INVENTORY "
             f"commits={inventory['reachable_non_merge_commit_count']} "
-            f"eligible={inventory['eligible_addition_commit_count']}"
+            f"eligible={inventory['eligible_text_diff_commit_count']}"
         )
         return 0
     except (OSError, ValueError, RuntimeError) as exc:
-        print(f"GIT_ADDITION_INVENTORY_INVALID reason={type(exc).__name__}", file=sys.stderr)
+        print(f"GIT_SCANNABLE_INVENTORY_INVALID reason={type(exc).__name__}", file=sys.stderr)
         return 1
 
 

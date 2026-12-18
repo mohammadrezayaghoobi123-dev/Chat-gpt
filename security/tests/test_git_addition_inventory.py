@@ -45,7 +45,7 @@ class GitAdditionInventoryTests(unittest.TestCase):
 
         inventory = build_inventory(self.repo)
         self.assertEqual(inventory["reachable_non_merge_commit_count"], 5)
-        self.assertEqual(inventory["eligible_addition_commit_count"], 3)
+        self.assertEqual(inventory["eligible_text_diff_commit_count"], 3)
         self.assertEqual(len(inventory["commit_set_sha256"]), 64)
         self.assertEqual(len(inventory["eligible_commit_set_sha256"]), 64)
 
@@ -58,6 +58,14 @@ class GitAdditionInventoryTests(unittest.TestCase):
         inventory = build_inventory(self.repo)
         self.assertEqual(inventory["reachable_non_merge_commit_count"], 2)
         self.assertEqual(inventory["eligible_addition_commit_count"], 2)
+
+    def test_non_deleted_binary_change_fails_closed_until_archive_classification(self):
+        (self.repo / "source.txt").write_text("ordinary text\n", encoding="utf-8")
+        self.commit("initial text")
+        (self.repo / "binary.bin").write_bytes(b"\x00\x01\x02\xff")
+        self.commit("binary change")
+        with self.assertRaisesRegex(RuntimeError, "binary diff requires archive classification"):
+            build_inventory(self.repo)
 
     def test_inventory_includes_commits_reachable_only_from_another_ref(self):
         (self.repo / "root.txt").write_text("root\n", encoding="utf-8")

@@ -76,7 +76,7 @@ fi
 if [[ "$validator" == *"count_git_addition_commits.py" ]]; then
   echo commit-inventory >> "$CALL_LOG"
   output="$2"
-  printf '{"schema_version":1,"reachable_non_merge_commit_count":42,"eligible_addition_commit_count":%s,"commit_set_sha256":"%064d","eligible_commit_set_sha256":"%064d"}\n' "${EXPECTED_ELIGIBLE_COMMITS:-42}" 0 0 > "$output"
+  printf '{"schema_version":1,"reachable_non_merge_commit_count":42,"eligible_text_diff_commit_count":%s,"commit_set_sha256":"%064d","eligible_commit_set_sha256":"%064d"}\n' "${EXPECTED_ELIGIBLE_COMMITS:-42}" 0 0 > "$output"
   exit "${INVENTORY_STATUS:-0}"
 fi
 case "${1:-}" in

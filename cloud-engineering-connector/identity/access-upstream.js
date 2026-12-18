@@ -238,11 +238,15 @@ function validTransactionData(value) {
     /^[A-Za-z0-9._~-]{43,128}$/.test(value.codeVerifier);
 }
 
-async function authorizeGet(request, env, api, config) {
+async function authorizeGet(request, env, api, config, providerOptions) {
   let authRequest;
   let description;
   try {
     authRequest = await api.parseAuthRequest(request);
+    if (
+      !Array.isArray(authRequest.scope) ||
+      authRequest.scope.some(scope => !providerOptions.scopesSupported.includes(scope))
+    ) return failResponse(400);
     description = await api.describeConsent(authRequest);
   } catch {
     return failResponse(400);
@@ -370,7 +374,7 @@ export function createAccessUpstreamHandler({ providerOptions, issuer, resource 
       catch { return failResponse(503, "OAuth storage is unavailable."); }
       if (pathname === "/authorize") {
         return request.method === "GET"
-          ? authorizeGet(request, env, api, config)
+          ? authorizeGet(request, env, api, config, providerOptions)
           : authorizePost(request, api, config);
       }
       return callbackGet(request, env, api, config);

@@ -49,6 +49,16 @@ class GitAdditionInventoryTests(unittest.TestCase):
         self.assertEqual(len(inventory["commit_set_sha256"]), 64)
         self.assertEqual(len(inventory["eligible_commit_set_sha256"]), 64)
 
+    def test_deletion_only_change_to_existing_text_file_is_counted(self):
+        (self.repo / "source.txt").write_text("first line\nsecond line\n", encoding="utf-8")
+        self.commit("initial two-line file")
+        (self.repo / "source.txt").write_text("first line\n", encoding="utf-8")
+        self.commit("delete one line but retain file")
+
+        inventory = build_inventory(self.repo)
+        self.assertEqual(inventory["reachable_non_merge_commit_count"], 2)
+        self.assertEqual(inventory["eligible_addition_commit_count"], 2)
+
     def test_inventory_includes_commits_reachable_only_from_another_ref(self):
         (self.repo / "root.txt").write_text("root\n", encoding="utf-8")
         self.commit("root")

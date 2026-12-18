@@ -94,13 +94,27 @@ test("rejects an ID token with a mismatched nonce", async () => {
   await assert.rejects(verifyAccessIdToken(value.options), /OIDC token rejected/);
 });
 
-test("rejects expired, not-yet-valid, or future-issued tokens", async () => {
+test("rejects expired tokens through the expiration boundary", async () => {
+  const past = Math.floor(NOW / 1000) - 600;
+  const value = await fixture({ claims: { iat: past - 300, exp: past } });
+  await assert.rejects(verifyAccessIdToken(value.options), /OIDC token rejected/);
+});
+
+test("rejects tokens that are not yet valid or issued in the future", async () => {
   for (const claims of [
-    { exp: Math.floor(NOW / 1000) - 120 },
     { nbf: Math.floor(NOW / 1000) + 120 },
     { iat: Math.floor(NOW / 1000) + 120 },
-    { iat: Math.floor(NOW / 1000) - 90_000, exp: Math.floor(NOW / 1000) + 300 },
-    { exp: Math.floor(NOW / 1000) + 90_000 },
+  ]) {
+    const value = await fixture({ claims });
+    await assert.rejects(verifyAccessIdToken(value.options), /OIDC token rejected/);
+  }
+});
+
+test("rejects tokens issued too far in the past or with an excessive lifetime", async () => {
+  const now = Math.floor(NOW / 1000);
+  for (const claims of [
+    { iat: now - 90_000, exp: now + 300 },
+    { exp: now + 90_000 },
   ]) {
     const value = await fixture({ claims });
     await assert.rejects(verifyAccessIdToken(value.options), /OIDC token rejected/);

@@ -97,6 +97,116 @@ function hasExpectedAdmissionKeysetTriggers(sql) {
   return true;
 }
 
+function hasExpectedValidationReceiptStorage(sql) {
+  const tableRequirements = new Map([
+    ["orchestrator_validation_key_policy_high_water", [
+      "singleton_id integer primary key check(singleton_id = 1)",
+      "policy_revision integer not null check(policy_revision > 0)",
+      "policy_fingerprint text not null check(length(policy_fingerprint) = 64 and policy_fingerprint not glob '*[^0-9a-f]*')",
+      "active_kid text not null check(length(active_kid) between 1 and 32 and active_kid not glob '*[^a-za-z0-9_-]*')",
+      "verify_only_until integer not null check(verify_only_until >= 0)",
+      "observed_at integer not null check(observed_at > 0)",
+    ]],
+    ["orchestrator_validation_receipts", [
+      "jti text primary key check(length(jti) = 36 and substr(jti, 1, 4) = 'mbv-' and jti not glob '*[^a-za-z0-9_-]*')",
+      "receipt_sha256 text not null check(length(receipt_sha256) = 64 and receipt_sha256 not glob '*[^0-9a-f]*')",
+      "key_id text not null check(length(key_id) between 1 and 32 and key_id not glob '*[^a-za-z0-9_-]*')",
+      "key_policy_revision integer not null check(key_policy_revision > 0)",
+      "environment text not null check(environment in ('staging','production'))",
+      "task_version integer not null check(task_version > 0)",
+      "lease_generation integer not null check(lease_generation >= 0)",
+      "evidence_digest text not null check(length(evidence_digest) = 64 and evidence_digest not glob '*[^0-9a-f]*')",
+      "registry_revision integer not null check(registry_revision >= 0)",
+      "membership_revision integer not null check(membership_revision >= 0)",
+      "expires_at integer not null check(expires_at > issued_at and expires_at <= issued_at + 60)",
+    ]],
+    ["orchestrator_validation_receipt_consumptions", [
+      "jti text primary key",
+      "resulting_task_version integer not null check(resulting_task_version > 1)",
+      "outbox_event_id text not null unique",
+      "audit_event_id text not null unique",
+    ]],
+  ]);
+  const tableRows = sql.exec(
+    "SELECT name, sql FROM sqlite_master WHERE type='table' AND name IN (" +
+      "'orchestrator_validation_key_policy_high_water'," +
+      "'orchestrator_validation_receipts'," +
+      "'orchestrator_validation_receipt_consumptions')",
+  ).toArray();
+  if (tableRows.length !== tableRequirements.size) return false;
+  for (const row of tableRows) {
+    const definition = typeof row.sql === "string"
+      ? row.sql.replace(/\\s+/g, " ").trim().toLowerCase()
+      : "";
+    const required = tableRequirements.get(row.name);
+    if (!required || required.some(fragment => !definition.includes(fragment))) return false;
+  }
+
+  const triggerRequirements = new Map([
+    ["orchestrator_validation_key_policy_high_water_monotonic", [
+      "before update on orchestrator_validation_key_policy_high_water",
+      "new.policy_revision <= old.policy_revision",
+      "new.observed_at <= old.observed_at",
+      "raise(abort, 'validation key-policy high-water must increase')",
+    ]],
+    ["orchestrator_validation_key_policy_high_water_no_delete", [
+      "before delete on orchestrator_validation_key_policy_high_water",
+      "raise(abort, 'validation key-policy high-water is immutable')",
+    ]],
+    ["orchestrator_validation_key_policy_high_water_no_replace", [
+      "before insert on orchestrator_validation_key_policy_high_water",
+      "when exists ( select 1 from orchestrator_validation_key_policy_high_water",
+      "raise(abort, 'validation key-policy high-water cannot be replaced')",
+    ]],
+    ["orchestrator_validation_receipts_no_update", [
+      "before update on orchestrator_validation_receipts",
+      "raise(abort, 'validation receipts are immutable')",
+    ]],
+    ["orchestrator_validation_receipts_no_delete", [
+      "before delete on orchestrator_validation_receipts",
+      "raise(abort, 'validation receipts are immutable')",
+    ]],
+    ["orchestrator_validation_receipts_no_replace", [
+      "before insert on orchestrator_validation_receipts",
+      "when exists ( select 1 from orchestrator_validation_receipts where jti = new.jti )",
+      "raise(abort, 'validation receipt jti cannot be replaced')",
+    ]],
+    ["orchestrator_validation_receipt_consumptions_insert_guard", [
+      "before insert on orchestrator_validation_receipt_consumptions",
+      "not exists ( select 1 from orchestrator_validation_receipts as receipt",
+      "receipt.task_version + 1 = new.resulting_task_version",
+      "new.consumed_at between receipt.issued_at and receipt.expires_at",
+      "raise(abort, 'validation receipt consumption does not match an unexpired receipt')",
+    ]],
+    ["orchestrator_validation_receipt_consumptions_no_update", [
+      "before update on orchestrator_validation_receipt_consumptions",
+      "raise(abort, 'validation receipt consumption is immutable')",
+    ]],
+    ["orchestrator_validation_receipt_consumptions_no_delete", [
+      "before delete on orchestrator_validation_receipt_consumptions",
+      "raise(abort, 'validation receipt consumption is immutable')",
+    ]],
+    ["orchestrator_validation_receipt_consumptions_no_replace", [
+      "before insert on orchestrator_validation_receipt_consumptions",
+      "when exists ( select 1 from orchestrator_validation_receipt_consumptions where jti = new.jti )",
+      "raise(abort, 'validation receipt jti can only be consumed once')",
+    ]],
+  ]);
+  const triggerRows = sql.exec(
+    "SELECT name, sql FROM sqlite_master WHERE type='trigger' AND name IN (" +
+      Array.from(triggerRequirements.keys()).map(name => "'" + name + "'").join(",") + ")",
+  ).toArray();
+  if (triggerRows.length !== triggerRequirements.size) return false;
+  for (const row of triggerRows) {
+    const definition = typeof row.sql === "string"
+      ? row.sql.replace(/\\s+/g, " ").trim().toLowerCase()
+      : "";
+    const required = triggerRequirements.get(row.name);
+    if (!required || required.some(fragment => !definition.includes(fragment))) return false;
+  }
+  return true;
+}
+
 function hasExpectedRegistryClaimIntentNoReplaceTrigger(sql) {
   const row = sql.exec(
     "SELECT sql FROM sqlite_master WHERE type='trigger' AND name='orchestrator_registry_claim_attempts_no_replace'",
@@ -2455,7 +2565,8 @@ export class OrchestratorLedger extends DurableObject {
         "task_id", "tenant_id", "project_id", "task_version", "lease_generation",
         "evidence_digest", "registry_revision", "membership_revision", "issued_at",
         "expires_at", "recorded_at",
-      ].every(column => validationReceiptColumns.has(column))) {
+      ].every(column => validationReceiptColumns.has(column)) ||
+      !hasExpectedValidationReceiptStorage(sql)) {
       throw fail("Schema version 32 requires durable immutable Validation receipt controls.", "LEDGER_SCHEMA_CORRUPT");
     }
   }
@@ -2521,11 +2632,7 @@ export class OrchestratorLedger extends DurableObject {
         "'orchestrator_validation_receipt_consumptions_no_delete'," +
         "'orchestrator_validation_receipt_consumptions_no_replace')",
     ).toArray();
-    const validationReceiptIntegrity =
-      tableNames.has("orchestrator_validation_key_policy_high_water") &&
-      tableNames.has("orchestrator_validation_receipts") &&
-      tableNames.has("orchestrator_validation_receipt_consumptions") &&
-      validationReceiptTriggers.length === 10;
+    const validationReceiptIntegrity = hasExpectedValidationReceiptStorage(sql);
     const membershipFenceTriggers = sql.exec(
       "SELECT name FROM sqlite_master WHERE type='trigger' AND name IN (" +
         "'orchestrator_membership_authorization_fences_no_delete'," +

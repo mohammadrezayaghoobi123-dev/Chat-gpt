@@ -181,6 +181,47 @@ if diagnostics_path:
     destination.chmod(0o600)
 PY
   fi
+  if [ -n "${GITHUB_OUTPUT:-}" ]; then
+    python3 - "${GITLEAKS_DIAGNOSTICS_PATH:-}" "$baseline_status" "$GITHUB_OUTPUT" <<'PY'
+import json
+import pathlib
+import sys
+
+diagnostics_path = sys.argv[1]
+exit_code = int(sys.argv[2])
+output_path = pathlib.Path(sys.argv[3])
+diagnostics = {}
+if diagnostics_path:
+    try:
+        diagnostics = json.loads(pathlib.Path(diagnostics_path).read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        diagnostics = {}
+
+status = diagnostics.get("status")
+if status not in {"parsed", "unavailable"}:
+    status = "unavailable"
+
+def safe_count(key):
+    value = diagnostics.get(key)
+    return value if type(value) is int and value >= 0 else -1
+
+finding_count = safe_count("findingCount")
+malformed_count = safe_count("malformedCount")
+truncated_count = safe_count("truncatedCount")
+with output_path.open("a", encoding="utf-8") as handle:
+    handle.write(f"baseline_exit_code={exit_code}\n")
+    handle.write(f"diagnostic_status={status}\n")
+    handle.write(f"finding_count={finding_count}\n")
+    handle.write(f"malformed_count={malformed_count}\n")
+    handle.write(f"truncated_count={truncated_count}\n")
+print(
+    "GITLEAKS_BASELINE_SUMMARY "
+    f"exit={exit_code} status={status} findings={finding_count} "
+    f"malformed={malformed_count} truncated={truncated_count}",
+    file=sys.stderr,
+)
+PY
+  fi
   echo "Full-history baseline scan must be clean; observed exit code $baseline_status" >&2
   exit "$baseline_status"
 fi

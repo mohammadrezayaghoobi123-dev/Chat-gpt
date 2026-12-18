@@ -89,6 +89,11 @@ test("rejects an ID token with a different audience", async () => {
   await assert.rejects(verifyAccessIdToken(value.options), /OIDC token rejected/);
 });
 
+test("rejects a mismatched authorized party claim even with a single audience", async () => {
+  const value = await fixture({ claims: { azp: "another-client" } });
+  await assert.rejects(verifyAccessIdToken(value.options), /OIDC token rejected/);
+});
+
 test("rejects an ID token with a mismatched nonce", async () => {
   const value = await fixture({ claims: { nonce: "attacker-nonce" } });
   await assert.rejects(verifyAccessIdToken(value.options), /OIDC token rejected/);

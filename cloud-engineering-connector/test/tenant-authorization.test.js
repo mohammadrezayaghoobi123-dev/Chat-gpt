@@ -485,18 +485,51 @@ test("resolvePrincipal derives a stable opaque human ID from verified OIDC issue
   });
 });
 
-test("resolvePrincipal rejects OIDC identity without a verified email claim", async () => {
+test("resolvePrincipal accepts stable OIDC issuer and subject when email is absent", async () => {
+  const identity = await resolvePrincipal({
+    credential: "oauth-session-no-email",
+    authenticator: {
+      async authenticate() {
+        return {
+          authenticated: true,
+          issuer: "https://identity.example.test",
+          subject: "user-opaque-45",
+        };
+      },
+    },
+  });
+  assert.match(identity.id, /^oidc:v1:[a-f0-9]{64}$/);
+  assert.equal(identity.type, "human");
+});
+
+test("resolvePrincipal does not require email verification for OIDC identity", async () => {
+  const identity = await resolvePrincipal({
+    credential: "oauth-session-unverified-email",
+    authenticator: {
+      async authenticate() {
+        return {
+          authenticated: true,
+          issuer: "https://identity.example.test",
+          subject: "user-opaque-44",
+          email: "unverified@example.test",
+          emailVerified: false,
+        };
+      },
+    },
+  });
+  assert.match(identity.id, /^oidc:v1:[a-f0-9]{64}$/);
+});
+
+test("resolvePrincipal rejects partial OIDC claims without a stable subject", async () => {
   await assert.rejects(
     resolvePrincipal({
-      credential: "oauth-session-unverified",
+      credential: "oauth-session-email-only",
       authenticator: {
         async authenticate() {
           return {
             authenticated: true,
-            issuer: "https://identity.example.test",
-            subject: "user-opaque-44",
-            email: "unverified@example.test",
-            emailVerified: false,
+            email: "profile@example.test",
+            emailVerified: true,
           };
         },
       },

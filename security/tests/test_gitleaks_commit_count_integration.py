@@ -57,7 +57,7 @@ class GitleaksCommitCountIntegrationTests(unittest.TestCase):
             inventory = build_inventory(repo)
             self.assertEqual(inventory["eligible_addition_commit_count"], 3)
 
-            (repo / "binary.bin").write_bytes(b"\\x00\\x01\\x02\\xff")
+            (repo / "binary.bin").write_bytes(b"\x00\x01\x02\xff")
             run(["git", "add", "binary.bin"], cwd=repo)
             run(["git", "commit", "-m", "binary-only addition"], cwd=repo)
             inventory_with_binary = build_inventory(repo)

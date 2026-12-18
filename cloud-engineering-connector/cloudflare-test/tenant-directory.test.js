@@ -299,6 +299,8 @@ describe("persistent Tenant Directory", () => {
       // The constructor has initialized the current v2 schema. Rewind only this
       // isolated test DO to the persisted v1 shape to model an upgrade from legacy data.
       sql.exec("DROP TABLE tenant_policy_scope_epochs");
+      sql.exec("DROP TABLE IF EXISTS tenant_action_policy_rules");
+      sql.exec("DROP TABLE IF EXISTS tenant_action_policy_epochs");
       sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version > 1");
       sql.exec(
         "INSERT INTO tenant_project_policy_rules(tenant_id, project_id, principal_id, action, resource_digest, effect, policy_version, decision_id, status, version, created_at, updated_at) " +
@@ -709,7 +711,9 @@ describe("persistent Tenant Directory", () => {
     const stub = env.TENANT_DIRECTORY.get(env.TENANT_DIRECTORY.idFromName(tenantId));
     await runInDurableObject(stub, instance => {
       instance.ctx.storage.sql.exec("DROP TABLE tenant_policy_scope_epochs");
-      instance.ctx.storage.sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version=2");
+      instance.ctx.storage.sql.exec("DROP TABLE IF EXISTS tenant_action_policy_rules");
+      instance.ctx.storage.sql.exec("DROP TABLE IF EXISTS tenant_action_policy_epochs");
+      instance.ctx.storage.sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version > 1");
       instance.ensureSchema();
     });
 

@@ -206,4 +206,66 @@ describe("OrchestratorLedger validation request idempotency schema v33", () => {
       })).toThrow(/CHECK constraint failed/);
     });
   });
+
+  it("fails closed when the immutable UPDATE trigger is syntactically present but disabled", async () => {
+    const ledger = ledgerFor("validation-request-idempotency-disabled-update-trigger-v33");
+    await runInDurableObject(ledger, async instance => {
+      const sql = instance.ctx.storage.sql;
+      sql.exec("DROP TRIGGER orchestrator_validation_request_idempotency_no_update");
+      sql.exec(`
+        CREATE TRIGGER orchestrator_validation_request_idempotency_no_update
+        BEFORE UPDATE ON orchestrator_validation_request_idempotency
+        WHEN 0
+        BEGIN SELECT RAISE(ABORT, 'validation request idempotency results are immutable'); END
+      `);
+      expect(instance.ping()).toMatchObject({
+        ok: false,
+        storage: { validationRequestIdempotencyIntegrity: false },
+      });
+    });
+  });
+
+  it("fails closed when the immutable DELETE trigger is syntactically present but disabled", async () => {
+    const ledger = ledgerFor("validation-request-idempotency-disabled-delete-trigger-v33");
+    await runInDurableObject(ledger, async instance => {
+      const sql = instance.ctx.storage.sql;
+      sql.exec("DROP TRIGGER orchestrator_validation_request_idempotency_no_delete");
+      sql.exec(`
+        CREATE TRIGGER orchestrator_validation_request_idempotency_no_delete
+        BEFORE DELETE ON orchestrator_validation_request_idempotency
+        WHEN 0
+        BEGIN SELECT RAISE(ABORT, 'validation request idempotency results are immutable'); END
+      `);
+      expect(instance.ping()).toMatchObject({
+        ok: false,
+        storage: { validationRequestIdempotencyIntegrity: false },
+      });
+    });
+  });
+
+  it("fails closed when the no-replace trigger retains expected clauses but adds a bypass", async () => {
+    const ledger = ledgerFor("validation-request-idempotency-disabled-replace-trigger-v33");
+    await runInDurableObject(ledger, async instance => {
+      const sql = instance.ctx.storage.sql;
+      sql.exec("DROP TRIGGER orchestrator_validation_request_idempotency_no_replace");
+      sql.exec(`
+        CREATE TRIGGER orchestrator_validation_request_idempotency_no_replace
+        BEFORE INSERT ON orchestrator_validation_request_idempotency
+        WHEN EXISTS (
+          SELECT 1 FROM orchestrator_validation_request_idempotency AS existing
+          WHERE (existing.principal_id = NEW.principal_id AND existing.environment = NEW.environment
+            AND existing.operation = NEW.operation AND existing.idempotency_key_sha256 = NEW.idempotency_key_sha256)
+            OR existing.receipt_jti = NEW.receipt_jti
+            OR existing.audit_event_id = NEW.audit_event_id
+            OR existing.outbox_event_id = NEW.outbox_event_id
+        ) AND 0
+        BEGIN SELECT RAISE(ABORT, 'validation request idempotency result cannot be replaced'); END
+      `);
+      expect(instance.ping()).toMatchObject({
+        ok: false,
+        storage: { validationRequestIdempotencyIntegrity: false },
+      });
+    });
+  });
+
 });

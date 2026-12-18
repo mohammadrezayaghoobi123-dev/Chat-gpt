@@ -24,6 +24,16 @@ Use the existing pinned `@cloudflare/workers-oauth-provider@1.4.0` package as th
 8. `service:shared-mcp-bearer` remains a service principal only. It must never be upgraded, mapped, or interpreted as a human principal.
 9. No credentials, ID tokens, authorization codes, OTPs, cookies, or raw claims may be committed or logged.
 
+## Cross-component principal identifier boundary
+
+The current `tenant-context.js` produces human principal IDs with the versioned prefix `oidc:v1:`. The pinned `@cloudflare/workers-oauth-provider@1.4.0` rejects OAuth `userId` values containing a colon. Therefore, the future authorization callback must **not** pass the Tenant Directory principal ID directly to `completeAuthorization()`.
+
+Instead:
+- Derive a separate stable OAuth storage `userId` such as `oidc-v1-<sha256>` (no colon, no email, no raw subject).
+- Store only the validated `issuer`, `subject`, `email`, and `emailVerified` identity claims in OAuth Provider `props` (the provider encrypts props).
+- At the MCP resource boundary, reconstruct the trusted human Principal through the existing `resolvePrincipal` path from those provider-validated props. Do not accept client-supplied identity headers.
+- Never map this human principal to `service:shared-mcp-bearer`. Existing service-only write tools remain service-only until an independent project/action authorization contract explicitly permits a human principal.
+
 ## Required Access OIDC configuration
 
 Create a dedicated Access SaaS application for the connector with:

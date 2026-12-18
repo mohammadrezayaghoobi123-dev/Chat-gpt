@@ -100,14 +100,16 @@ test("Tenant Directory denies repository reads before any GitHub request",async(
  try{
   for(const name of ["project_inspect","read_project_file"]){
    const args=name==="project_inspect"
-    ?{owner:"mohammadrezayaghoobi123-dev",repo:"Chat-gpt"}
-    :{owner:"mohammadrezayaghoobi123-dev",repo:"Chat-gpt",path:"README.md"};
+    ?{owner:"MOHAMMADREZAYAGHOOBI123-DEV",repo:"chat-gpt"}
+    :{owner:"MOHAMMADREZAYAGHOOBI123-DEV",repo:"chat-gpt",path:"README.md"};
    const response=await worker.fetch(rpc("tools/call",{name,arguments:args}),{...env,TENANT_DIRECTORY:deniedDirectory,GITHUB_TOKEN:"test-github-token"});
    const body=await response.json();
    assert.equal(body.result.isError,true,name);
    assert.match(body.result.content[0].text,/PROJECT_ACCESS_DENIED/,name);
   }
   assert.equal(policyInputs.length,2);
+  assert.equal(policyInputs[0].resource.repository,"mohammadrezayaghoobi123-dev/Chat-gpt");
+  assert.equal(policyInputs[1].resource.repository,"mohammadrezayaghoobi123-dev/Chat-gpt");
   assert.equal(policyInputs[0].action,"project.read");
   assert.deepEqual(policyInputs[0].resource,{repository:"mohammadrezayaghoobi123-dev/Chat-gpt",operation:"inspect",branch:null});
   assert.equal(policyInputs[1].action,"project.read");

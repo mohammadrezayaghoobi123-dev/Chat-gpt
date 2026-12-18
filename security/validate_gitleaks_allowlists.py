@@ -55,8 +55,9 @@ EXPECTED_LINE_EXCEPTIONS = {
     "Historical public generic-api-key rule regex SHA-256 assertion line 315 (a0eacc02); not a credential.": ("a0eacc025682d4f5dc174a8f1344e3bb67974d23", "security/tests/test_full_history_scan_orchestration.py", 315),
     "Historical public generic-api-key rule regex SHA-256 assertion line 315 (fb79e2eb); not a credential.": ("fb79e2eb4ca471356b41a4e605149bc906b7d47f", "security/tests/test_full_history_scan_orchestration.py", 315),
     "Historical public generic-api-key rule regex SHA-256 assertion line 315 (8d00c96d); not a credential.": ("8d00c96d0817be5aa6437be9cf10cc05c7314575", "security/tests/test_full_history_scan_orchestration.py", 315),
+    "Public Git commit SHA for Worker OAuth routing implementation, documented at line 155; not a credential.": ("1614dc26851bcf39385309d4883f990a44d75fcd", "docs/security/2026-12-18-worker-access-oidc-integration-execution-ledger.md", 155),
 }
-EXPECTED_ALLOWLIST_COUNT = 48
+EXPECTED_ALLOWLIST_COUNT = 49
 TRUSTED_BASELINE_COMMIT = "919b19ca3d3887352cdef06b03c668ead04fbce7"
 
 

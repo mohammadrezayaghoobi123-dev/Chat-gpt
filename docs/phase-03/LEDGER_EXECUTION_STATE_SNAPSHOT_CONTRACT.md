@@ -32,9 +32,18 @@ Before using migration version 32, compare all known branches and persisted migr
 Proposed table (final SQL must be reviewed against the repository's SQLite/Durable Object constraints):
 
 ```sql
+-- Migration prerequisites; these parent keys do not exist in the current v31 schema.
+-- Rebuild/extend the parent tables transactionally before creating this child table.
+-- orchestrator_tasks must have NOT NULL tenant_id/project_id columns and:
+--   UNIQUE(task_id, tenant_id, project_id)
+-- orchestrator_task_admission_receipts must have:
+--   UNIQUE(admission_id, task_id, tenant_id, project_id)
+-- and a composite FK:
+--   FOREIGN KEY(task_id, tenant_id, project_id)
+--     REFERENCES orchestrator_tasks(task_id, tenant_id, project_id)
+-- The receipt's composite parent key must be backed by a UNIQUE constraint/index.
 CREATE TABLE IF NOT EXISTS orchestrator_task_admission_snapshots (
-  task_id TEXT PRIMARY KEY
-    REFERENCES orchestrator_tasks(task_id) ON DELETE RESTRICT,
+  task_id TEXT PRIMARY KEY,
   admission_id TEXT NOT NULL UNIQUE,
   tenant_id TEXT NOT NULL,
   project_id TEXT NOT NULL,
@@ -44,15 +53,28 @@ CREATE TABLE IF NOT EXISTS orchestrator_task_admission_snapshots (
     CHECK(length(task_snapshot_digest) = 64
       AND task_snapshot_digest NOT GLOB '*[^0-9a-f]*'),
   created_at INTEGER NOT NULL,
-  UNIQUE(task_id, tenant_id, project_id),
-  FOREIGN KEY(admission_id) REFERENCES orchestrator_task_admission_receipts(admission_id)
+  FOREIGN KEY(task_id, tenant_id, project_id)
+    REFERENCES orchestrator_tasks(task_id, tenant_id, project_id)
+    ON DELETE RESTRICT,
+  FOREIGN KEY(admission_id, task_id, tenant_id, project_id)
+    REFERENCES orchestrator_task_admission_receipts(admission_id, task_id, tenant_id, project_id)
     ON DELETE RESTRICT
 );
 CREATE INDEX IF NOT EXISTS orchestrator_task_admission_snapshots_by_scope
   ON orchestrator_task_admission_snapshots(tenant_id, project_id, task_id);
 ```
 
-Add BEFORE UPDATE and BEFORE DELETE triggers that abort with a stable `TASK_ADMISSION_SNAPSHOT_IMMUTABLE` code. If SQLite's FK/table creation order prevents the proposed composite relationships, retain the explicit scope columns and enforce exact scoped joins in the Ledger transaction; do not weaken the invariant to task-ID-only lookup.
+Add BEFORE UPDATE and BEFORE DELETE triggers that abort with a stable `TASK_ADMISSION_SNAPSHOT_IMMUTABLE` code. **Do not fall back to application-only scoped joins if either composite FK cannot be installed.** If the parent schema or migration lineage cannot support these keys, the snapshot contract is BLOCKED and must not be implemented with weaker relational guarantees.
+
+### Exact parent-schema finding at the inspected v31 candidate
+
+The exact Ledger source blob `afca06e4b5e1717212c6099c648110493a421ae7` shows:
+
+- `orchestrator_tasks` currently has `task_id TEXT PRIMARY KEY` but no normalized `tenant_id` or `project_id` columns.
+- `orchestrator_task_admission_receipts` currently has `task_id TEXT NOT NULL UNIQUE REFERENCES orchestrator_tasks(task_id)`, plus separate `tenant_id` and `project_id` columns; it does not declare the required composite foreign key or composite UNIQUE parent key.
+- Therefore the original single-column FK proposal did not make database-level Task/Receipt/Snapshot scope congruence enforceable. The revised DDL is a target contract, not executable migration SQL.
+
+Migration v32, if retained as a candidate, must first add and validate normalized Task scope columns, establish the Task composite UNIQUE key, rebuild or otherwise safely revise the immutable Admission Receipt table to install its composite FK and composite UNIQUE key, preserve all existing indexes/triggers, and prove migration/rollback behavior against every relevant lineage. Existing rows may be backfilled only from validated canonical Task payloads with exact scope agreement; ambiguous or mismatched rows must be quarantined and remain unavailable. Do not silently coerce, synthesize, or authorize legacy rows.
 
 The stored snapshot digest should be the same canonical digest used by the Admission Receipt (`task_digest`), or a separately versioned digest only if the canonicalization contract explicitly proves equivalence. Prefer one canonical serialization function and one digest computation rather than maintaining two independently evolving canonicalizers.
 

@@ -17,10 +17,10 @@ Singleton row containing:
 - positive monotonic `policy_revision`;
 - canonical 64-character lowercase SHA-256 `policy_fingerprint`;
 - active key ID;
-- verify-only overlap expiry;
+- at most one verify-only predecessor key ID and its overlap expiry (the verifier protocol currently permits at most two keys total);
 - observation timestamp.
 
-Database triggers prevent non-increasing policy revisions, non-increasing observation time, deletion, and replacement. A policy fingerprint must be changed only with a strictly higher revision.
+Database triggers prevent non-increasing policy revisions, non-increasing observation time, deletion, and replacement. A policy fingerprint must be changed only with a strictly higher revision. The verify-only key ID and expiry must either both be absent/zero or both be present/positive, so the Ledger cannot persist an expiry detached from the predecessor key it authorizes.
 
 ### 2. `orchestrator_validation_receipts`
 

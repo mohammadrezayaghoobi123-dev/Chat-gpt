@@ -19,7 +19,7 @@ const RESULT_JSON = JSON.stringify({
 });
 const RESULT_DIGEST = "c".repeat(64);
 
-function insertIdempotencyResult(sql, overrides = {}) {
+function insertIdempotencyResult(sql, overrides = {}, conflictVerb = "INSERT") {
   const row = {
     principal_id: "validator-service",
     environment: "staging",
@@ -39,7 +39,7 @@ function insertIdempotencyResult(sql, overrides = {}) {
     ...overrides,
   };
   sql.exec(
-    "INSERT INTO orchestrator_validation_request_idempotency (" +
+    " + conflictVerb + " INTO orchestrator_validation_request_idempotency (" +
       "principal_id, environment, operation, idempotency_key_sha256, receipt_jti, receipt_sha256, " +
       "task_id, tenant_id, project_id, resulting_task_version, result_snapshot_json, " +
       "result_snapshot_sha256, audit_event_id, outbox_event_id, created_at" +
@@ -140,6 +140,18 @@ describe("OrchestratorLedger validation request idempotency schema v33", () => {
         principal_id: "other-validator",
         idempotency_key_sha256: "e".repeat(64),
       })).toThrow(/validation request idempotency result cannot be replaced/i);
+      expect(() => insertIdempotencyResult(sql, {
+        idempotency_key_sha256: "f".repeat(64),
+        receipt_jti: "mbv-BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB",
+        audit_event_id: "audit-1",
+        outbox_event_id: "outbox-new",
+      }, "INSERT OR REPLACE")).toThrow(/validation request idempotency result cannot be replaced/i);
+      expect(() => insertIdempotencyResult(sql, {
+        idempotency_key_sha256: "f".repeat(64),
+        receipt_jti: "mbv-CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC",
+        audit_event_id: "audit-new",
+        outbox_event_id: "outbox-1",
+      }, "INSERT OR REPLACE")).toThrow(/validation request idempotency result cannot be replaced/i);
 
       // The stored success snapshot and its audit/outbox references are immutable.
       expect(() => sql.exec(

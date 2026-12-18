@@ -252,6 +252,8 @@ function hasExpectedValidationRequestIdempotencyStorage(sql) {
       "existing.operation = new.operation",
       "existing.idempotency_key_sha256 = new.idempotency_key_sha256",
       "existing.receipt_jti = new.receipt_jti",
+      "existing.audit_event_id = new.audit_event_id",
+      "existing.outbox_event_id = new.outbox_event_id",
       "raise(abort, 'validation request idempotency result cannot be replaced')",
     ]],
   ]);
@@ -2698,6 +2700,8 @@ export class OrchestratorLedger extends DurableObject {
           WHERE (existing.principal_id = NEW.principal_id AND existing.environment = NEW.environment
             AND existing.operation = NEW.operation AND existing.idempotency_key_sha256 = NEW.idempotency_key_sha256)
             OR existing.receipt_jti = NEW.receipt_jti
+            OR existing.audit_event_id = NEW.audit_event_id
+            OR existing.outbox_event_id = NEW.outbox_event_id
         )
         BEGIN SELECT RAISE(ABORT, 'validation request idempotency result cannot be replaced'); END
       `);

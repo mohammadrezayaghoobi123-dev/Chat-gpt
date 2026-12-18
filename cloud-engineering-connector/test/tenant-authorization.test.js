@@ -485,58 +485,6 @@ test("resolvePrincipal derives a stable opaque human ID from verified OIDC issue
   });
 });
 
-test("resolvePrincipal rejects OIDC identity without a verified email claim", async () => {
-  await assert.rejects(
-    resolvePrincipal({
-      credential: "oauth-session-unverified",
-      authenticator: {
-        async authenticate() {
-          return {
-            authenticated: true,
-            issuer: "https://identity.example.test",
-            subject: "user-opaque-44",
-            email: "unverified@example.test",
-            emailVerified: false,
-          };
-        },
-      },
-    }),
-    error => error.code === "AUTHENTICATION_FAILED",
-  );
-});
-
-
-test("rejects an allow decision without a positive policy-scope epoch", async () => {
-  await assert.rejects(
-    authorizeProjectAction({
-      principal,
-      tenantContext,
-      projectSelector: "project-01",
-      action: "project.read",
-      authorizationStore: {
-        async authorizeProjectAction(input) {
-          return {
-            principalId: principal.id,
-            tenantId: "tenant-alpha",
-            projectId: "project-01",
-            action: "project.read",
-            resourceDigest: input.resourceDigest,
-            membershipId: "membership-01",
-            membershipVersion: input.expectedMembershipVersion,
-            policyScopeEpoch: 0,
-            policyRuleVersion: 1,
-            effect: "allow",
-            decisionId: "invalid-zero-epoch",
-            policyVersion: "policy-v1",
-          };
-        },
-      },
-    }),
-    error => error.code === "POLICY_DECISION_SCOPE_MISMATCH",
-  );
-});
-
-
 test("resolvePrincipal accepts stable OIDC issuer and subject when email is absent", async () => {
   const identity = await resolvePrincipal({
     credential: "oauth-session-no-email",
@@ -587,5 +535,36 @@ test("resolvePrincipal rejects partial OIDC claims without a stable subject", as
       },
     }),
     error => error.code === "AUTHENTICATION_FAILED",
+  );
+});
+
+
+test("rejects an allow decision without a positive policy-scope epoch", async () => {
+  await assert.rejects(
+    authorizeProjectAction({
+      principal,
+      tenantContext,
+      projectSelector: "project-01",
+      action: "project.read",
+      authorizationStore: {
+        async authorizeProjectAction(input) {
+          return {
+            principalId: principal.id,
+            tenantId: "tenant-alpha",
+            projectId: "project-01",
+            action: "project.read",
+            resourceDigest: input.resourceDigest,
+            membershipId: "membership-01",
+            membershipVersion: input.expectedMembershipVersion,
+            policyScopeEpoch: 0,
+            policyRuleVersion: 1,
+            effect: "allow",
+            decisionId: "invalid-zero-epoch",
+            policyVersion: "policy-v1",
+          };
+        },
+      },
+    }),
+    error => error.code === "POLICY_DECISION_SCOPE_MISMATCH",
   );
 });

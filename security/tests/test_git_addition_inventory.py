@@ -57,7 +57,7 @@ class GitAdditionInventoryTests(unittest.TestCase):
 
         inventory = build_inventory(self.repo)
         self.assertEqual(inventory["reachable_non_merge_commit_count"], 2)
-        self.assertEqual(inventory["eligible_addition_commit_count"], 2)
+        self.assertEqual(inventory["eligible_text_diff_commit_count"], 2)
 
     def test_non_deleted_binary_change_fails_closed_until_archive_classification(self):
         (self.repo / "source.txt").write_text("ordinary text\n", encoding="utf-8")
@@ -76,7 +76,7 @@ class GitAdditionInventoryTests(unittest.TestCase):
         self.git("checkout", "main")
         inventory = build_inventory(self.repo)
         self.assertEqual(inventory["reachable_non_merge_commit_count"], 2)
-        self.assertEqual(inventory["eligible_addition_commit_count"], 2)
+        self.assertEqual(inventory["eligible_text_diff_commit_count"], 2)
 
 
 if __name__ == "__main__":

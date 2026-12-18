@@ -84,10 +84,10 @@ async function loadJwks(jwksUri, fetcher) {
   }
   if (!response || response.status !== 200 || !response.body) reject();
   const contentType = response.headers?.get?.("content-type") || "";
-  if (!/^application\\/json(?:\\s*;|$)/i.test(contentType)) reject();
+  if (!/^application\/json(?:\s*;|$)/i.test(contentType)) reject();
   const declaredLength = response.headers?.get?.("content-length");
   if (declaredLength !== null && declaredLength !== undefined) {
-    if (!/^\\d+$/.test(declaredLength) || Number(declaredLength) > MAX_JWKS_BYTES) {
+    if (!/^\d+$/.test(declaredLength) || Number(declaredLength) > MAX_JWKS_BYTES) {
       try { await response.body.cancel(); } catch {}
       reject();
     }

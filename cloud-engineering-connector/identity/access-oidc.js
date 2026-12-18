@@ -76,6 +76,7 @@ async function loadJwks(jwksUri, fetcher) {
     response = await fetcher(jwksUri, {
       method: "GET",
       headers: { accept: "application/json" },
+      redirect: "error",
       signal: AbortSignal.timeout(5_000),
     });
   } catch {

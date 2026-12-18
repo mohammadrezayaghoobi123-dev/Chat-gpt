@@ -138,6 +138,7 @@ function scopedRpc(name, args, authorization, { params = {}, headers = {} } = {}
    authorization: "Bearer " + authorization,
    "content-type": "application/json",
    accept: "application/json, text/event-stream",
+   "cf-connecting-ip": "203.0.113.10",
    ...headers,
   },
   body: JSON.stringify({

@@ -539,7 +539,7 @@ Do not simply route all traffic to the standalone OAuthProvider or accept arbitr
 
 ### 20.4 Recommendation and non-goals
 
-Recommend **C**, with the first implementation slice limited to a vendor-neutral, injected Actor access-token verifier contract plus a strict Worker ingress split. Do not implement a home-grown authorization server. Do not select an IdP without the user's decision. Service-only compatibility must not authorize Actor-scoped actions. No provider, issuer, client, key, secret, or production binding is assumed to exist.
+Recommend **C**, with the first implementation slice limited to a vendor-neutral, injected Actor access-token verifier contract plus a strict Worker ingress split. Do not implement a home-grown authorization server. At the time of this source audit, no IdP decision had yet been recorded; the user subsequently approved Cloudflare Access for SaaS OIDC with Email One-time PIN for v1 (see §22 and PR #737). Service-only compatibility must not authorize Actor-scoped actions. No live issuer, client, key, secret, or production binding is assumed to exist.
 
 Acceptance tests must prove: valid Actor token accepted only for the configured issuer/audience; wrong issuer/audience, unsupported algorithm, bad signature, unknown KID, expired/not-yet-valid token, malformed claims, replayed token where required, and missing verifier/config all fail closed; shared bearer remains Service identity only; a service token cannot create or override Actor claims; and no outbound GitHub/Backend side effect occurs before the relevant authorization decision.
 
@@ -579,7 +579,7 @@ Correct classification:
 - TenantDirectory as an authoritative membership/policy check on Brain API operations: NOT IMPLEMENTED.
 - Live connectivity, deployed credentials and runtime policy: UNKNOWN.
 
-### 21.4 Required next identity integration — provider-neutral
+### 21.4 Required next identity integration — approved Access OIDC upstream, provider-neutral internal contract
 
 Do not convert the shared Bearer secret or source.user_id into Actor identity. The next identity phase must preserve separate principals:
 

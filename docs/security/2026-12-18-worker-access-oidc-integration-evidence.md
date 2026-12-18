@@ -35,9 +35,12 @@
 | `50380555621` | Access ID-token verifier | 248 passed, 0 failed | Workers/Vitest, npm audit, syntax, Wrangler dry-runs passed |
 | `50382291526` | Access OAuth upstream transaction | 258 passed, 0 failed | Workers/Vitest, npm audit, syntax, Wrangler dry-runs passed |
 | `50383919513` | Single Worker Actor/Service separation | 266 passed, 0 failed | Workers/Vitest, npm audit, syntax, Wrangler dry-runs passed |
-| `50384518188` | Adversarial additions before scope gate | 268 passed, 0 failed | Workers/Vitest, npm audit, syntax, both Wrangler dry-runs passed; staging smoke skipped |\n| `50385473695` / `50385478761` | Final read-only scope gate | 269 passed, 0 failed | Workers/Vitest, npm audit, syntax, both Wrangler dry-runs passed; staging smoke skipped; push and PR CI succeeded |
+| `50384518188` | Adversarial additions before scope gate | 268 passed, 0 failed | Workers/Vitest, npm audit, syntax, both Wrangler dry-runs passed; staging smoke skipped |
+| `50385473695` / `50385478761` | Final read-only scope gate | 269 passed, 0 failed | Workers/Vitest, npm audit, syntax, both Wrangler dry-runs passed; staging smoke skipped; push and PR CI succeeded |
 
-| `50400745956` / `50400750347` | Latest source-code head `3b4bfd1` | 274 passed, 0 failed | Vitest 26 files / 191 tests, npm audit 0 vulnerabilities, syntax and Wrangler checks passed; staging smoke skipped |\n\nThe CI tests use in-memory KV, deterministic Tenant Directory fixtures, mocked GitHub APIs, and generated signing keys. They do not prove live Cloudflare Access login, live KV durability, live Tenant Directory deployment, or live GitHub authorization.
+| `50400745956` / `50400750347` | Latest source-code head `3b4bfd1` | 274 passed, 0 failed | Vitest 26 files / 191 tests, npm audit 0 vulnerabilities, syntax and Wrangler checks passed; staging smoke skipped |
+
+The CI tests use in-memory KV, deterministic Tenant Directory fixtures, mocked GitHub APIs, and generated signing keys. They do not prove live Cloudflare Access login, live KV durability, live Tenant Directory deployment, or live GitHub authorization.
 
 ## 3. Branch and secret hygiene
 
@@ -45,7 +48,8 @@
 - No `.gitleaks.toml`, `security/**`, secret-scanner workflow, historical necessity manifest, or allowlist file was changed.
 - No live Access client secret, production token, nonce, or PKCE verifier is included in configuration or documentation.
 - Automated tests contain deterministic synthetic placeholders only (e.g. the test client secret string and generated test nonces/verifiers); they are not credentials and are never used outside the test harness.
-- Gitleaks PR-diff scan: **PASS** — 30 commits scanned, `No leaks detected` (run `50385479004`).\n- Full fetched-ref/reachable-history scan: **FAIL / pre-existing baseline** — 10,255 commits scanned; 17 finding identities under `generic-api-key`; malformed=0, truncated=0. Every finding was emitted as `GITLEAKS_BASELINE_FINDING`, not as a PR-diff finding. No suppressions, allowlist exceptions, or historical necessity entries were added.
+- Gitleaks PR-diff scan: **PASS** — 30 commits scanned, `No leaks detected` (run `50385479004`).
+- Full fetched-ref/reachable-history scan: **FAIL / pre-existing baseline** — 10,255 commits scanned; 17 finding identities under `generic-api-key`; malformed=0, truncated=0. Every finding was emitted as `GITLEAKS_BASELINE_FINDING`, not as a PR-diff finding. No suppressions, allowlist exceptions, or historical necessity entries were added.
 - Manual adjudication of all 17 exact commit/path/line hits: (a) one documentation sentence containing the words `client secret`, with no value; (b) four Gitleaks rule-fingerprint/hash or regex-definition values; (c) two scheduler idempotency-key fixtures; (d) two deterministic synthetic `SECRET` test fixtures in the scanner's own shell tests; (e) one signer claim-key identifier; (f) one document containing public Git commit/object identifiers; (g) three test descriptions for synthetic API_KEY placeholders / metadata; and (h) three scheduler test values (a deterministic HMAC test key and idempotency identifiers). These are test fixtures, public hashes, identifiers, or prose—not production credentials. This is a contextual manual classification, not a clean scanner result.
 - The standalone old-base all-history job failed closed, but the reconciled scan on PR #748 passed under the independently reviewed necessity manifest. This does not mean the old-base run passed. If any value is later found to have been used as a live credential, it must be revoked/rotated separately.
 

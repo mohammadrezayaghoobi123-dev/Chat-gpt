@@ -41,6 +41,9 @@ for argument in "$@"; do
   if [[ "$previous" == "--report-path" ]]; then report_path="$argument"; fi
   previous="$argument"
 done
+if [[ -n "${BASELINE_LOG_CONTENT:-}" ]]; then
+  printf '%s\n' "$BASELINE_LOG_CONTENT" >&2
+fi
 if [[ "$*" == *"--config .gitleaks.toml"* ]]; then
   echo gitleaks-baseline >> "$CALL_LOG"
   status="${BASELINE_STATUS:-0}"
@@ -231,6 +234,40 @@ esac
             self.assertNotIn(forbidden, serialized)
         diagnostics_path.unlink()
         self.assertEqual(self.calls(), ["gitleaks-baseline"])
+        self.assert_temp_workspace_cleaned()
+
+    def test_zero_commits_scanned_is_not_a_clean_baseline(self):
+        result = self.run_orchestrator(BASELINE_LOG_CONTENT="INF 0 commits scanned.")
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("GITLEAKS_SCAN_COVERAGE_INVALID", result.stderr)
+        self.assertNotIn("INF 0 commits scanned", result.stdout + result.stderr)
+        self.assertEqual(self.calls(), ["gitleaks-baseline"])
+        self.assert_temp_workspace_cleaned()
+
+    def test_missing_or_malformed_commit_count_fails_closed(self):
+        for log_content in ("INF no leaks found.", "INF many commits scanned.", ""):
+            with self.subTest(log_content=log_content):
+                self.log.unlink(missing_ok=True)
+                result = self.run_orchestrator(BASELINE_LOG_CONTENT=log_content)
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn("GITLEAKS_SCAN_COVERAGE_INVALID", result.stderr)
+                self.assertNotIn(log_content, result.stdout + result.stderr)
+                self.assertEqual(self.calls(), ["gitleaks-baseline"])
+                self.assert_temp_workspace_cleaned()
+
+    def test_multiple_commit_count_records_fail_closed(self):
+        result = self.run_orchestrator(BASELINE_LOG_CONTENT="INF 42 commits scanned.\\nINF 43 commits scanned.")
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("GITLEAKS_SCAN_COVERAGE_INVALID", result.stderr)
+        self.assertEqual(self.calls(), ["gitleaks-baseline"])
+        self.assert_temp_workspace_cleaned()
+
+    def test_positive_commit_count_allows_baseline_validation(self):
+        result = self.run_orchestrator(BASELINE_LOG_CONTENT="INF 42 commits scanned.")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("full-history baseline: PASS", result.stdout)
+        self.assertNotIn("INF 42 commits scanned", result.stdout + result.stderr)
+        self.assertEqual(self.calls(), ["gitleaks-baseline", "validator-baseline"])
         self.assert_temp_workspace_cleaned()
 
     def test_baseline_operational_errors_fail_closed(self):

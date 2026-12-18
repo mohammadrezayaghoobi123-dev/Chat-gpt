@@ -210,52 +210,62 @@ function hasExpectedValidationReceiptStorage(sql) {
 }
 
 function hasExpectedValidationRequestIdempotencyStorage(sql) {
+  const normalizeDdl = value => typeof value === "string"
+    ? value.replace(/\\s+/g, " ").trim().toLowerCase()
+    : "";
+
+  // Compare the complete persisted SQLite DDL. Fragment checks are unsafe:
+  // a weakened trigger can retain every expected phrase while adding WHEN 0
+  // or another bypass condition.
+  const expectedTable = normalizeDdl(`
+    CREATE TABLE orchestrator_validation_request_idempotency (
+      principal_id TEXT NOT NULL CHECK(length(trim(principal_id)) BETWEEN 1 AND 160),
+      environment TEXT NOT NULL CHECK(environment IN ('staging','production')),
+      operation TEXT NOT NULL CHECK(operation = 'consumeValidationReceipt'),
+      idempotency_key_sha256 TEXT NOT NULL CHECK(length(idempotency_key_sha256) = 64 AND idempotency_key_sha256 NOT GLOB '*[^0-9a-f]*'),
+      receipt_jti TEXT NOT NULL UNIQUE CHECK(length(receipt_jti) = 36 AND substr(receipt_jti, 1, 4) = 'mbv-' AND receipt_jti NOT GLOB '*[^A-Za-z0-9_-]*'),
+      receipt_sha256 TEXT NOT NULL CHECK(length(receipt_sha256) = 64 AND receipt_sha256 NOT GLOB '*[^0-9a-f]*'),
+      task_id TEXT NOT NULL CHECK(length(trim(task_id)) BETWEEN 1 AND 160),
+      tenant_id TEXT NOT NULL CHECK(length(trim(tenant_id)) BETWEEN 1 AND 160),
+      project_id TEXT NOT NULL CHECK(length(trim(project_id)) BETWEEN 1 AND 160),
+      resulting_task_version INTEGER NOT NULL CHECK(resulting_task_version > 1),
+      result_snapshot_json TEXT NOT NULL CHECK(length(trim(result_snapshot_json)) > 0 AND length(CAST(result_snapshot_json AS BLOB)) <= 32768 AND json_valid(result_snapshot_json)),
+      result_snapshot_sha256 TEXT NOT NULL CHECK(length(result_snapshot_sha256) = 64 AND result_snapshot_sha256 NOT GLOB '*[^0-9a-f]*'),
+      audit_event_id TEXT NOT NULL UNIQUE CHECK(length(trim(audit_event_id)) BETWEEN 1 AND 160),
+      outbox_event_id TEXT NOT NULL UNIQUE CHECK(length(trim(outbox_event_id)) BETWEEN 1 AND 160),
+      created_at INTEGER NOT NULL CHECK(created_at > 0),
+      PRIMARY KEY (principal_id, environment, operation, idempotency_key_sha256)
+    )
+  `);
   const table = sql.exec(
     "SELECT sql FROM sqlite_master WHERE type='table' AND name='orchestrator_validation_request_idempotency'",
   ).toArray()[0];
-  const definition = typeof table?.sql === "string"
-    ? table.sql.replace(/\s+/g, " ").trim().toLowerCase()
-    : "";
-  const requiredColumns = [
-    "principal_id text not null check(length(trim(principal_id)) between 1 and 160)",
-    "environment text not null check(environment in ('staging','production'))",
-    "operation text not null check(operation = 'consumevalidationreceipt')",
-    "idempotency_key_sha256 text not null check(length(idempotency_key_sha256) = 64 and idempotency_key_sha256 not glob '*[^0-9a-f]*')",
-    "receipt_jti text not null unique check(length(receipt_jti) = 36 and substr(receipt_jti, 1, 4) = 'mbv-' and receipt_jti not glob '*[^a-za-z0-9_-]*')",
-    "receipt_sha256 text not null check(length(receipt_sha256) = 64 and receipt_sha256 not glob '*[^0-9a-f]*')",
-    "task_id text not null check(length(trim(task_id)) between 1 and 160)",
-    "tenant_id text not null check(length(trim(tenant_id)) between 1 and 160)",
-    "project_id text not null check(length(trim(project_id)) between 1 and 160)",
-    "resulting_task_version integer not null check(resulting_task_version > 1)",
-    "result_snapshot_json text not null check(length(trim(result_snapshot_json)) > 0 and length(cast(result_snapshot_json as blob)) <= 32768 and json_valid(result_snapshot_json))",
-    "result_snapshot_sha256 text not null check(length(result_snapshot_sha256) = 64 and result_snapshot_sha256 not glob '*[^0-9a-f]*')",
-    "audit_event_id text not null unique check(length(trim(audit_event_id)) between 1 and 160)",
-    "outbox_event_id text not null unique check(length(trim(outbox_event_id)) between 1 and 160)",
-    "created_at integer not null check(created_at > 0)",
-    "primary key (principal_id, environment, operation, idempotency_key_sha256)",
-  ];
-  if (!definition || requiredColumns.some(fragment => !definition.includes(fragment))) return false;
+  if (normalizeDdl(table?.sql) !== expectedTable) return false;
 
-  const triggerRequirements = new Map([
-    ["orchestrator_validation_request_idempotency_no_update", [
-      "before update on orchestrator_validation_request_idempotency",
-      "raise(abort, 'validation request idempotency results are immutable')",
-    ]],
-    ["orchestrator_validation_request_idempotency_no_delete", [
-      "before delete on orchestrator_validation_request_idempotency",
-      "raise(abort, 'validation request idempotency results are immutable')",
-    ]],
-    ["orchestrator_validation_request_idempotency_no_replace", [
-      "before insert on orchestrator_validation_request_idempotency",
-      "existing.principal_id = new.principal_id",
-      "existing.environment = new.environment",
-      "existing.operation = new.operation",
-      "existing.idempotency_key_sha256 = new.idempotency_key_sha256",
-      "existing.receipt_jti = new.receipt_jti",
-      "existing.audit_event_id = new.audit_event_id",
-      "existing.outbox_event_id = new.outbox_event_id",
-      "raise(abort, 'validation request idempotency result cannot be replaced')",
-    ]],
+  const expectedTriggers = new Map([
+    ["orchestrator_validation_request_idempotency_no_update", normalizeDdl(`
+      CREATE TRIGGER orchestrator_validation_request_idempotency_no_update
+      BEFORE UPDATE ON orchestrator_validation_request_idempotency
+      BEGIN SELECT RAISE(ABORT, 'validation request idempotency results are immutable'); END
+    `)],
+    ["orchestrator_validation_request_idempotency_no_delete", normalizeDdl(`
+      CREATE TRIGGER orchestrator_validation_request_idempotency_no_delete
+      BEFORE DELETE ON orchestrator_validation_request_idempotency
+      BEGIN SELECT RAISE(ABORT, 'validation request idempotency results are immutable'); END
+    `)],
+    ["orchestrator_validation_request_idempotency_no_replace", normalizeDdl(`
+      CREATE TRIGGER orchestrator_validation_request_idempotency_no_replace
+      BEFORE INSERT ON orchestrator_validation_request_idempotency
+      WHEN EXISTS (
+        SELECT 1 FROM orchestrator_validation_request_idempotency AS existing
+        WHERE (existing.principal_id = NEW.principal_id AND existing.environment = NEW.environment
+          AND existing.operation = NEW.operation AND existing.idempotency_key_sha256 = NEW.idempotency_key_sha256)
+          OR existing.receipt_jti = NEW.receipt_jti
+          OR existing.audit_event_id = NEW.audit_event_id
+          OR existing.outbox_event_id = NEW.outbox_event_id
+      )
+      BEGIN SELECT RAISE(ABORT, 'validation request idempotency result cannot be replaced'); END
+    `)],
   ]);
   const triggers = sql.exec(
     "SELECT name, sql FROM sqlite_master WHERE type='trigger' AND name IN (" +
@@ -263,24 +273,19 @@ function hasExpectedValidationRequestIdempotencyStorage(sql) {
       "'orchestrator_validation_request_idempotency_no_delete'," +
       "'orchestrator_validation_request_idempotency_no_replace')",
   ).toArray();
-  if (triggers.length !== triggerRequirements.size) return false;
+  if (triggers.length !== expectedTriggers.size) return false;
   for (const trigger of triggers) {
-    const triggerSql = typeof trigger.sql === "string"
-      ? trigger.sql.replace(/\s+/g, " ").trim().toLowerCase()
-      : "";
-    const required = triggerRequirements.get(trigger.name);
-    if (!required || required.some(fragment => !triggerSql.includes(fragment))) return false;
+    if (normalizeDdl(trigger.sql) !== expectedTriggers.get(trigger.name)) return false;
   }
 
+  const expectedIndex = normalizeDdl(
+    "CREATE INDEX orchestrator_validation_request_idempotency_by_task " +
+    "ON orchestrator_validation_request_idempotency(tenant_id, project_id, task_id, created_at)",
+  );
   const index = sql.exec(
     "SELECT sql FROM sqlite_master WHERE type='index' AND name='orchestrator_validation_request_idempotency_by_task'",
   ).toArray()[0];
-  const indexSql = typeof index?.sql === "string"
-    ? index.sql.replace(/\s+/g, " ").trim().toLowerCase()
-    : "";
-  return indexSql ===
-    "create index orchestrator_validation_request_idempotency_by_task " +
-    "on orchestrator_validation_request_idempotency(tenant_id, project_id, task_id, created_at)";
+  return normalizeDdl(index?.sql) === expectedIndex;
 }
 
 function hasExpectedRegistryClaimIntentNoReplaceTrigger(sql) {
